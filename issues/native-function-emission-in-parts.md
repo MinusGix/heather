@@ -1,11 +1,11 @@
 ---
 title: Emit a function a region at a time, so the budget bounds a region and not the function
-status: open
+status: closed
 labels: [native,compiler,performance]
 area: heather-in-heather
 milestone: [nh-front]
 created: 2026-11-10
-updated: 2026-11-11
+updated: 2026-12-24
 ---
 
 `{p}_emits_k` is one conversion: the whole verified lowering of function
@@ -69,3 +69,4 @@ it.
 ## Log
 
 - 2026-11-11: `write-elf` has the same limit since the one-compiler round U2 ([[native-one-compiler]]): the functions a tool calls are linked onto the program in one statement (`<source>_elf_deep`, by `Prog::links`). Emitting a function a region at a time should serve both doors: `emit_functions_after` is `emit_functions` from a program instead of `Start`, so the per-function and per-region statements carry over.
+- 2026-12-24: Closed: merged into [[native-certificate-whole-program-evaluations]]. Checking a function in parts is a goal there

@@ -1,10 +1,10 @@
 ---
 title: Improve parser certificate composition and inference
-status: open
+status: closed
 labels: [stdlib,parsing,proofs]
 area: heather-in-heather
 created: 2026-09-15
-updated: 2026-09-15
+updated: 2026-12-24
 ---
 
 ## Problem
@@ -24,3 +24,4 @@ Acceptance: shorter checked clients, rejection of certificates borrowed from a d
 ## Log
 
 - 2026-09-15: The grammar client motivated flattened Certified fields, certified recognition and generic Result folding. [[parser-certified-composition-cost]] owns the substantial checking cost exposed by this client; ergonomics changes must be evaluated against it.
+- 2026-12-24: Closed: merged into [[sequence-parser-source]]. Shorter proofs about parsers are on the target's list

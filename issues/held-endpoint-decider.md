@@ -1,23 +1,38 @@
 ---
-title: A decider for a holding's validity over its spans' endpoints, not every address
+title: Decide by computation that no address has two owners
 status: open
-labels: [algebra,ownership]
+labels: [algebra, ownership, lost-in-cutover]
 area: mathematics
-milestone: [nh-ownership]
+milestone: [nc-ownership]
 created: 2026-11-25
-updated: 2026-11-25
+updated: 2026-12-23
 ---
 
-`Held::valid` (`lib/std/data/set/held.hthr`) decides a holding's validity by checking every address below the last end of its spans (`Held::bound`): sound and complete, but its cost is linear in the largest address, not in the number of spans. Holdings over a 16-word arena or a record's bytes are cheap; holdings at real addresses (a buffer at `0x1000`) are not (residue of [[ownership-library-join]]).
+`Held` in `lib/std/sys/machine/access_frame.hthr` records who holds which
+addresses, and with which share. `Held::Valid(f)` says that nowhere more than
+one whole is given out. Two owners of the same byte are not valid.
 
-## Scope
+Today that can only be proved by hand. The old library could compute it:
+`Held::valid` checked a list of spans and `valid_sound` turned the answer into
+a proof. The new `Held` is a function from addresses to shares, so there is
+nothing to compute on.
 
-- A decider that checks only the spans' bases: the sum of shares at an address is at most the sum at the largest base at or below it among the spans that hold it, so validity at every base is validity everywhere. Sound (that domination argument) and complete (it checks real addresses), stated beside `Held::valid` with the same `valid_sound`/`valid_complete` shape.
+The old check also had a flaw worth fixing on the way. It looked at every
+address below the last end, so a buffer at `0x1000` cost 4096 steps.
+
+## What is needed
+
+- A holding as a list of spans with shares, with its reading as a `Held`.
+- A check that looks only at the start of each span. The shares at an address
+  add up to at most the shares at the largest span start at or below it, so
+  checking the starts is enough.
+- `valid_sound` and `valid_complete` for it.
 
 ## Done when
 
-A closed holding at large addresses (a span at `2^20`) is decided by evaluation at a cost in its number of spans, with a negative control (three overlapping halves refused).
+A holding with a span at `2^20` is decided by evaluation, at a cost that
+depends on the number of spans, and three overlapping halves are refused.
 
-## What it assumes from elsewhere
+Old code: `git show legacy-final-2026-12:lib/std/data/set/held.hthr`.
 
-- **[[separation-algebra-paths-instance]]** owns the `Held` carrier and its instance. Assumed here: only `Held::share_at` and `Held::Valid`.
+The text before the move to K1: `git show legacy-final-2026-12:issues/held-endpoint-decider.md`.

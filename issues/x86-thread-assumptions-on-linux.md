@@ -4,7 +4,8 @@ status: open
 labels: [native,proofs]
 area: heather-in-heather
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-24
+milestone: [nc-programs]
 ---
 
 `Undisturbed` (`lib/x86/Thread/Assumptions.hthr`) says what a run of Rattle's machine must respect for

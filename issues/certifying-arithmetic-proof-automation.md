@@ -1,10 +1,10 @@
 ---
 title: Certifying arithmetic and bitvector proof automation
-status: open
+status: closed
 labels: [proofs,elaboration,metaprogramming,stdlib,ergonomics]
 area: tactics
 created: 2026-08-26
-updated: 2026-09-26
+updated: 2026-12-24
 ---
 
 The proof of executable carry correspondence is the right refinement theorem
@@ -137,3 +137,4 @@ unary closed computations is compatible with that division.
 - 2026-09-25: Customer from certified wc -l's formatter (lib/decimal_line.hthr): most of its hand work is word-to-Nat plumbing. That slice is filed as [[bitvec-nat-lifting-tactic]], and the Nat division lemmas it cites as [[nat-div-mod-lemma-kit]].
 - 2026-09-26: The word-to-Nat slice landed as `bv_omega` (docs/tactics/bv-omega-design.md); see [[bitvec-nat-lifting-tactic]]. Its cost is [[bv-omega-check-cost]].
 - 2026-11-05: gardener: cites a file it shares with [[bv-omega-definition-summaries]] (`docs/tactics/bv-omega-design.md`).
+- 2026-12-24: Closed: done. Its first customer, the carry theorem, is in the library and short; omega, bv_decide and ground do such steps. lib/std/data/bitvec/bits.hthr (toNat_add_bits, carry_digit, carry_weight_step by omega); lib/std/tactic/bv_decide.hthr

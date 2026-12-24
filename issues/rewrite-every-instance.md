@@ -1,34 +1,49 @@
 ---
-title: Rewrite every instance of an unapplied law in one walk
+title: "rw: all instances, one step of computing, and inside ∧ ∨ → ↔"
 status: open
-labels: [tactics,proofs,performance,ergonomics]
+labels: [tactics, proofs, performance, ergonomics, lost-in-cutover]
 area: tactics
 milestone: [tac-general]
 created: 2026-10-26
-updated: 2026-11-11
+updated: 2026-12-24
 ---
 
-`rewrite(h, e)` with an unapplied law instantiates it once, at the first node
-that matches, and rewrites every occurrence of *that* instance
-(`docs/tactics/equation-rewrite-design.md` §6.1, Lean's `rw`). Rewriting `g(f(f(…f(a))))`
-to `g(a)` by `h: (x) → f(x) = x` is therefore n rewrites, each a walk of the
-goal, and the bench families with linear lower bounds read n² for that reason
-alone: `rewrite/fa`, `rewrite/repeat-mod`, and `rewrite/let-addr0` since its
-abstraction stopped being a tree walk (§9.5).
+`rw(h); p` changes every place of the goal along `h: a = b` or `h: a ≈ b`, also under a `λ`, and `rw(h) in q;` changes a
+hypothesis (`docs/language/working-on-goals-design.md`, section 3). It was built in December 2026 ([[rewrite-on-any-goal]]).
+These still fail, tried on 2026-12-24:
 
-mengine (and Lean's `simp only [h]`, Rocq's `rewrite_strat`) rewrite every
-instance in one walk: each node is matched against the law on its own, and a
-node whose arguments were already rewritten is matched in its rewritten form.
-The relation walk (§9.3) already visits each node once, children first, and
-keeps one result per node; matching the law at every node instead of
-comparing with one instance is the change, for `=` and relations alike.
+| Situation | Today |
+|---|---|
+| `h: ∀ x, f(x) = x ⊢ g(f(f(f(a)))) = g(a)` with `rw(h)` | one `x` is chosen, so `g(f(f(a)))` is left. `rw(h, h, h)` or `by ground(h)` work |
+| `idr(N(a, b)) = N(a, b)` with `rw(ok(a), ok(b))`, where `idr(N(a, b))` computes to `N(idr(a), idr(b))` | "rw found no `idr(a)` in the goal". `by ground(idr, ok(a), ok(b))` works |
+| `h: a ≈ b ⊢ a <= c ∧ c <= a`, and the same with `↔`, `∨`, `→`, `∃` | "no theorem says that this respects `≈`". Split the goal first |
+| `h: P ↔ Q ⊢ P ∧ R` | "rw takes proofs of `=` and `≈`" |
+| `h: ∀ n, P(n) ↔ Q(n), p: Q(a) ⊢ P(a)` | neither `rw` nor `ground` |
+| a law about every `K: OrderedRing` used in a goal about `Rat` | "rw found no `a + b` in the goal", though the goal shows `a + b` |
+| `k(a, a)` with one theorem for each argument of `k` | only one of the two changes. One theorem about both arguments works |
 
-Design questions this owns: the spelling (a named argument on `rewrite`, or
-another entry point, since `rw` semantics are what the library relies on), and
-termination: a law whose right side matches its own left side
-(commutativity) must not loop, so a rewritten node is not matched again.
+## Wanted
 
-## Log
+1. A rule `∀ x, …` changes all its instances in one go. If that could run forever (`x + y = y + x`), it says so.
+2. If `a` isn't in the goal, `rw` also looks at what the calls in it compute to in one step.
+3. `rw` along `≈` goes into `∧ ∨ → ↔ ∃`: their theorems are known and need no `register`.
+4. `P ↔ Q` is a rule like an equation.
+5. Two operations are the same if their instance is known and computes to it, so a law of a class applies to `Rat` and to `x.clone()`.
+6. Two changed arguments go one after the other if there is no theorem about both.
 
-- 2026-11-08: 2026-11-08: [[simp-tactic]] builds on this walk with a set of laws in place of one.
-- 2026-11-11: `simp_only(h)` ([[simp-tactic]], `crates/elab/src/rewrite/simp.rs`) is the entry point that rewrites every instance of an unapplied law, and it detects a commuting law's loop. Its cost is still one walk and one `J` (or one relation plan) per instance: the driver calls the existing step until nothing fires. The one-walk matcher this issue asks for would go under it without changing the surface.
+Decided: `rw` doesn't count places. When only one should change, write a step of `calc` or a `have`.
+
+Laws that say that a function respects `≈` are found by `register rw name;` or in scope. Generating them is [[setoid-auto-lifting]].
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/rewrite-every-instance.md`.
+
+## From merged issues
+
+- [[rewrite-by-ih-after-unfolding]]: This is the usual shape of an induction proof: the arm for `N(a, b)` has the goal about `f(N(a, b))`, and the hypotheses are about `f(a)` and `f(b)`.
+- [[rewrite-inherited-field-head]]: The first case was `x.clone() + y = x + y` with a law stated in a class that extends the one that `clone` comes from.
+- [[rewrite-setoid-iff-goals]]: For `P ↔ Q` each direction uses the change once forward and once backward, so the relation has to be symmetric.
+- [[rewrite-setoid-sequenced-arguments]]: The same holds for a `λ` beside an argument and for two parts of a constructor.
+
+## From the audit of 2026-12-24
+
+- The audit counts `rewrite(…)` 3,286 times in 399 files, `in :=` 889 times and `at :=` 69 times. `in`, `≈`, goals that aren't equations and the statement form work today. Choosing several places, `at := [0, 2]`, doesn't.

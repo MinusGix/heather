@@ -1,11 +1,11 @@
 ---
 title: Sign extension and signed division in rt
-status: open
+status: closed
 labels: [native, runtime-fn]
 area: heather-in-heather
 milestone: [nh-front]
 created: 2026-11-08
-updated: 2026-11-19
+updated: 2026-12-24
 ---
 
 Of [[sint-native-lowering]]'s four signed operations, `lt_bit` (`Slt`,
@@ -33,3 +33,4 @@ Neither reaches the x86 back end yet in any case: S4 refuses shifts and
 - 2026-11-08: 2026-11-08: i64 round 4: sign extension done. BitVec::sign_extend reflects to rt Sext(n, extra), lowered to the new FunctionIR SignResize node (value BitVec::sresize, tied to sign_extend by sresize_sign_extend). S4 refuses SignResize as it refuses Resize, so it reaches x86 with narrow words. Division still waits on x86-undefined-flags and on Minus's choice about IDIV's flags.
 - 2026-11-08: Division now waits on [[x86-idiv-signed-division]]: the flags mask landed ([[x86-undefined-flags]] closed).
 - 2026-11-19: 2026-11-19: unsigned `udiv`/`urem` reflect (rt `Apply(UDiv|URem, w)`), lowered by a constant divisor's reciprocal; signed division is still open.
+- 2026-12-24: Closed: merged into [[x86-idiv-signed-division]]. Signed words have one issue

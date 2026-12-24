@@ -1,11 +1,11 @@
 ---
 title: Revise the book chapters for K1
 status: open
-labels: [k1,docs]
+labels: [k1, docs, lost-in-cutover]
 area: infrastructure
 milestone: [none]
 created: 2026-12-21
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 Only `book/src/README.md` and `book/src/getting-started.md` describe the

@@ -1,0 +1,55 @@
+---
+title: Bring back the proved UTF-8 check and edit distance
+status: open
+labels: [native, library, examples, lost-in-cutover]
+area: heather-in-heather
+milestone: [nc-programs]
+created: 2026-12-24
+updated: 2026-12-24
+---
+
+Two programs showed best what Heather is for: a person can read what they promise, and the code is fast
+C-like code. Neither has a place in the plan for the new compiler, and no other issue owns them.
+
+- **Is this text UTF-8?** One loop over the bytes, compiled, with the theorem that it accepts exactly what the
+  strict decoder accepts. It was a tool with a small C part, and a whole program without C.
+- **How many edits apart are two words?** The definition was the usual table. A second theorem said that this is
+  the *smallest* number of edits. The compiled function used Myers' method (the whole column in two words), and the
+  theorem said that it gives the same number for a pattern of up to 64 bytes.
+
+## Today
+
+The library has the decoder (`lib/std/text/utf8.hthr`) and nothing on edit distance. The old examples don't check.
+
+I tried a UTF-8 check as a table of nine states on 2026-12-24. The function is right on examples by `Refl()`, and `by read`
+makes code for the step and for the loop within 3 seconds:
+
+```heather
+fn step(s: u64, b: u8) → u64 { if s == 0 { if b < 0x80 { 0 } else if b < 0xC2 { 8 } else … } else … }
+fn valid(xs: List<u8>) → Bool { let mut s: u64 := 0; for x in xs { s := step(s, x); } s == 0 }
+fn valid_native → Native(valid) { by read }
+```
+
+Then `(compile_native(step_native)).ok = true { Refl() }` says `the kernel ran out of steps before it could decide this
+declaration`. The step alone, about 25 comparisons, is too large ([[self-hosted-compiler]]).
+
+## What should happen
+
+1. The theorem about UTF-8, for the function above. This needs no compiler: `valid(xs) = true` exactly when the decoder gives a text.
+2. Edit distance in `lib/std/text`: the definition, and that it is the smallest number of edits. The old proof was
+   about 240 lines and uses only lists and numbers.
+3. Myers' method with its theorem. Compiled, it needs a count of bits ([[verified-lowering-instruction-coverage]]) and a
+   table of 256 words that it fills.
+4. Both as functions that C can call, next to the usual C versions in speed ([[machine-code-speed-tools]]).
+
+1 and 2 can be done now, by different people. What the old UTF-8 proof read like, and why, is in [[utf8-example-elegance]].
+
+## Worth reusing
+
+`git show legacy-final-2026-12:examples/utf8/utf8_check.hthr`, and in `legacy-final-2026-12:examples/owned-native/` the files
+`levenshtein_spec.hthr`, `levenshtein_optimal.hthr`, `levenshtein_bits.hthr` and `levenshtein_proof.hthr`.
+`docs/library/levenshtein-design.md` lists what was still open: patterns longer than 64 bytes, and that the distance is symmetric.
+
+## From merged issues
+
+- [[utf8-example-elegance]]: What Minus found hard to read in the old example (2026-11-18), for the new one: reading bytes by index with a default of 0, tests that return 0 or 1, statements as equations between Bools where a reader wants `↔`, and thirteen cases that pass facts by position. The plan was: the program is Unicode's table of well-formed bytes (Table 3-7), a lead byte is classified once for the program and the decoder, there is one lemma for each length, and the result is like Rust's: valid, or an error with the position up to which the text is fine.

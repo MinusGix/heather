@@ -1,11 +1,11 @@
 ---
 title: Certificate emission in-language: the Psi-staging route, and its two rivals
-status: open
+status: closed
 labels: [compiler,metaprogramming,kernel,design,delam]
 area: heather-in-heather
 milestone: [hih-passes]
 created: 2026-08-11
-updated: 2026-10-31
+updated: 2026-12-24
 ---
 
 Research direction from the transcriber round's user review (2026-08-11), sharpening certgen-transcriber-in-language-design sec. 5's 'two futures' into three routes with a lean.
@@ -31,3 +31,4 @@ Related: [[certifying-generator]] (owner of the staged list), [[prog-extension-l
 - 2026-10-24: B2 (2026-10-24) deleted certgen, this issue's consumer. The route-1 pin (a staged meta fn citing `ret_conv`) still runs against the frozen corpus in `crates/elab/tests/ir_v1.rs`; what is statable in a code type is the question left, for [[generators-in-the-language]].
 - 2026-10-31: 2026-10-31: `docs/native/runtime-fn-setups-design.md` §6.3 takes route 2 for the native front end: the default setup's lowering is proved once over the reflected language, and each function keeps only a pin by conversion between its reflection's meaning and itself. The lifecycle (experimental constructs certifying, stable ones in the induction) is kept per construct. Pending Minus's decision 1 there.
 - 2026-11-05: gardener: cites a file it shares with [[meta-body-statement-loop]] (`docs/archive/certgen-emission-route1-spike.md`).
+- 2026-12-24: Closed: this can't come up any more. Nothing is generated as source any more: the compiler is a Heather function with a theorem, and the kernel runs it. docs/native/compiler-design.md §8, §12 and §18: certificates generated as megabytes of source are left behind

@@ -4,12 +4,12 @@ status: open
 labels: [mathematics,tactics,reals]
 area: mathematics
 created: 2026-10-28
-updated: 2026-10-28
+updated: 2026-12-24
 ---
 
-`by intervals()` proves closed comparisons by evaluating enclosures, and
-refuses a leaf that does not compute, such as a variable
-(`lib/std/tactic/interval_tactic.hthr`, docs/library/floating-point-design.md §16).
+Enclosures prove a closed comparison such as `exp(1) < 3` by evaluation
+(`enclosed_lt_of_search`, `lib/std/float/creal_interval.hthr`; the tactic for it is
+[[interval-log-and-reduction]]). A variable can't be enclosed.
 CoqInterval and Flyspeck prove inequalities with free variables by
 confining each variable to a box and bisecting it.
 
@@ -33,13 +33,15 @@ bisected.
 
 No customer yet. Candidates are the float error bounds and the analysis
 layers' sign facts (docs/library/analysis-foundations-design.md §3.5, where Gruntz's
-sign facts come from `by intervals()`).
+sign facts come from enclosures).
 
 ## What it assumes from elsewhere
 
 - **[[dyadic-interval-enclosures]]** (closed) owns the enclosures and the
   verdict lemmas. Assumed here: `lt_of_search`/`le_of_search` and their
   vacuous reading of crossed bounds.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/interval-variable-boxes.md`.
 
 ## Log
 

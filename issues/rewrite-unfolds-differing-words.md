@@ -1,10 +1,10 @@
 ---
 title: `rw` and `calc` run out of steps comparing 64-bit words that differ
-status: open
+status: closed
 labels: [tactics,bitvec,performance]
 area: tactics
 created: 2026-12-21
-updated: 2026-12-22
+updated: 2026-12-24
 ---
 
 Found while proving `add rax, rcx` correct on Rattle's x86 model (`lib/x86`).
@@ -35,3 +35,4 @@ Until then, state word lemmas for any `n` (`docs/proof-guide.md`).
 ## Log
 
 - 2026-12-22: `by bv_decide` proves `BitVec::ofNat(toNat(a) + toNat(b)) == a + b` directly at 64 bits (`wrapped_sum` in `lib/std/tactic/bv/tests.hthr`), so the lemma for any `n` isn't needed for goals like this one. `rw` and `calc` themselves are unchanged.
+- 2026-12-24: Closed: done. The example passes at 64 bits now. crates/k1-tactics/src/rw.rs; I ran the issue's example (widened(widened(a) + widened(b)) = a + b by rw with three rules, 64 bits) and it checks

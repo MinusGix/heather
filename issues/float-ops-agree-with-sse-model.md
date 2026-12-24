@@ -1,55 +1,66 @@
 ---
-title: Check and prove the float library against the generated SSE operations
+title: Prove that the library's float operations are the processor's
 status: open
 labels: [mathematics,floating-point,x86,native]
 area: mathematics
 milestone: [math-float]
 created: 2026-12-10
-updated: 2026-12-11
+updated: 2026-12-23
 ---
 
-Heather's floating point is proved against the reals
-([[floating-point-formalization]]). The generated x86-64 model
-(`vendor/sequent-isa/x86isa.hthr`) contains Sequent's binary16, binary32
-and binary64 kernels, which they prove in HOL against HOL's real-valued
-IEEE theory and test on processors. Two things follow, of very different
-size.
+"This compiled code computes the correctly rounded result" needs one chain from the real
+numbers down to the instruction. Both ends exist and nothing joins them:
 
-## The cheap part: hardware vectors
+- `lib/std/float` says what a rounded sum is (`RoundsTo`), over any format.
+- `lib/x86/Arith` has the floating point of the processor model: `Ieee::unpack`, `round`,
+  `add`, `mul`, `div`, `sqrt` and `mulAdd` on bit patterns, with NaN rules, MXCSR and
+  flags (`Ieee.hthr`), and the instructions over them (`FloatArith.hthr`,
+  `FloatLane.hthr`, `Convert.hthr`). It agrees with recorded runs of real processors
+  (`docs/native/rattle-x86-port.md`, the table under "floating-point arithmetic").
 
-[[float-conformance-vectors]] owns checking the float specification against
-an independent IEEE implementation, and proposes generating vectors from
-the host's `f32`. x86-hol's floating-point corpus (1,137 cases with the
-AVX, FMA and F16C ones, MXCSR flags included) is the same kind of evidence
-recorded from processors. It becomes usable once the replay harness reads
-MXCSR ([[hol-generated-isa-models]] item 1), and the same run is what the
-three hand-written float predicates of the translation need before they
-are believed.
+No file in either folder imports the other. Without the link, no theorem about a float
+program in Heather says anything about its machine code. It is evidence for our
+definitions too: the model was checked against chips and written by others.
 
-Why it is worth more than it looks: the specification bugs found in Coq's
-primitive floats (a typo in `leb`, zero classification) satisfied every
-internal law. Only an outside implementation catches that kind.
+## The theorem
 
-## The larger part: the bridge theorem
+For finite operands, with DAZ and FTZ clear:
 
-For each scalar operation, prove that Heather's operation on
-`Finite(binary32())` and `Finite(binary64())` values, with the special
-values, agrees with the generated model's `ADDSS`/`ADDSD` family on the
-encoded bits, under each rounding mode MXCSR selects. Then "this compiled
-code computes the correctly rounded real result" is one chain from the
-reals to the instruction, which the error-free-transformation and
-summation proofs, and later the GPU and ML areas, can use.
+```
+Ieee::binary(t, c, add(c.mode), bits(a), bits(b)).value = bits(float_add(F, a, b, mode_of(c.mode)))
+```
+
+and the same for the other operations. `bits` is [[float-ieee-interchange-encoding]], and
+`t` and `F` are the same format in the two libraries.
+
+## The steps
+
+1. **A pattern's magnitude is the float's value.** The model counts in units of the
+   smallest subnormal, which is also the library's grid.
+2. **The model's `round` meets `RoundsTo`.** `Ieee::round(t, c, negative, a, b)` rounds the
+   magnitude `a / b` and attaches the sign. It finds the shift from
+   `Nat::log2(a / b) - fraction`, then `roundDiv` compares twice the remainder with the
+   divisor. So nearest-even is a comparison with half a unit, the directed modes are one
+   sign test (`away`), and overflow is a test against the pattern of infinity. "Toward
+   positive" on a negative value is "toward zero" on its magnitude. State it once over the
+   width of the fraction, so that binary64 needs no evaluation.
+3. **Uniqueness.** With `fadd_correct` ([[floating-point-formalization]]) both results
+   satisfy `RoundsTo` at the same number, and `rounds_unique` says they are the same float.
+   Two equal floats that aren't zero have the same bits.
+4. **Exact zero sums** are a finite check over signs and modes: the model's rule against
+   `sum_zero_neg`.
+
+Start with addition at binary64, to nearest. Multiplication, division, square root, fused
+multiply-add and the conversions differ only in `a / b`. The model's square root is a ratio
+that no rounding can tell from the root (`Ieee::sqrt`), so it needs that fact as a lemma.
+
+Not here: infinities and NaN operands are a small case split afterwards; NaN results agree
+only as "is a NaN" ([[float-nan-payloads]]); flags are [[float-exception-flags]].
 
 Minus (2026-12-10): agreed on the value, not urgent.
 
-## Open
+The text before the move to K1: `git show legacy-final-2026-12:issues/float-ops-agree-with-sse-model.md`.
 
-- Which operation first. Addition in binary64, round to nearest even, is
-  the smallest honest instance.
-- Exception flags: the model computes them; the library's operations may
-  not all state them.
+## From merged issues
 
-## Log
-
-- 2026-12-11: The cheap part is done in both directions. Model against processor: the replay harness reads MXCSR, the upper YMM halves and FS/GS, and of x86-hol's 957 floating-point observations 583 run on the generated model and all 583 agree (`fp` 387 of 516, `avx_fp` 196 of 441); the rest give no answer, being the instructions that round a binary64 result and some multi-lane binary32 ones ([[nat-wide-evaluation]]). The three hand-written float predicates are exercised by every comparison, minimum, maximum and NaN case, all of which ran. Library against processor: [[float-conformance-vectors]]. What neither gives is the bridge theorem, and binary64 arithmetic of the model has no evidence here beyond Sequent's own.
-- 2026-12-11: The bridge is split into pieces that can be picked up one at a time: reading bit patterns as library values ([[float-ieee-interchange-encoding]]); the model's rounding meets `RoundsTo`, generically in the fraction width, with `ADDSS` on finite operands as the first instruction ([[float-model-rounding-rounds-to]]); and the three things the first theorem leaves out, each with a decision proposed: NaN choice ([[float-nan-payloads]]), status flags ([[float-exception-flags]]), MXCSR modes ([[x86-mxcsr-entry-assumption]]). [[float-ops-evaluate-at-binary64]] is independent of the bridge and makes the library side computable at binary64.
+- [[float-model-rounding-rounds-to]]: A proof covers what evaluation cannot: with the earlier model, 268 of 344 recorded binary64 rounding cases got no answer from the evaluator. Overflow: the constant to compare with is the largest finite value plus half a unit in its last place, the library's `ovf`. If unfolding the model's definitions is what costs, state each one's equation once as a readable lemma and work from those.

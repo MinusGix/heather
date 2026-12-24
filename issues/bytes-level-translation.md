@@ -1,11 +1,11 @@
 ---
 title: FunctionIR programs translated to the bytes level, and crates/linked's exports compiled both ways
-status: open
+status: closed
 labels: [native,function-ir,memory,ownership]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-11-25
-updated: 2026-12-16
+updated: 2026-12-24
 ---
 
 Stage 2 of `docs/language/ownership-design.md` §17.5, its last part: every FunctionIR program translated into the bytes level, and the evidence that the new layer can replace the old in one move (stage 3): every row of `crates/linked`'s exports compiled both ways gives the same assembly, or a reviewed difference.
@@ -313,3 +313,4 @@ The translation and its theorem pass the library gate; the comparison runs over 
 - 2026-12-15: Eleven runtime programs now use the same checked Program::lower and planner as owned code. Six SHA word helpers use descending calls, count_newlines uses checked evaluation and a completion proof, and four writers have executable equivalence over mutable buffers. All five span exports passed 122,910 protected-page calls in total. scripts/bytes-level-compare now reconstructs an independent legacy plan after a program migrates. The two scanners and four SHA context operations remain.
 - 2026-12-16: All 17 linked runtime programs and 20 symbols, including the scanners and SHA-256 context operations, now use the shared planner and lowering. Hand-placed ELF workers go through Prog::links. The execution cross-check compares every entry with revision 0673e89e8 and independently checks SHA-256 streams. Reconstructing a legacy plan for the optimized cut still fails on sha256_init, sha256_update and scan_tokens. The disassembly tool labels comparisons using original source separately.
 - 2026-12-16: The direct FunctionIR compiler is isolated in six reference modules for tests and comparisons. Production support excludes them. The 17 runtime images total 47,451 bytes against 54,984 at 0673e89e8. The cross-check covers all 20 labels. Runtime measurement and direct comparisons for the three refused optimized plans remain separate.
+- 2026-12-24: Closed: this can't come up any more. It translated programs from one old intermediate language to the other; there is one language now. docs/native/compiler-design.md §2 and §18: two intermediate languages are left behind

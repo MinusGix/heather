@@ -1,19 +1,19 @@
 ---
 title: Find out which optimizations actually make programs faster
-reviewed: 2026-12-17
-milestone: hih-passes
+reviewed: 2026-12-23
+milestone: [nc-optimizer, nc-way-down]
 ---
 ## Done when
 When Heather chooses how to arrange instructions or use registers, you can see how much faster the program ran, how big it got and how much longer the proof took.
 
 ## Evidence
-Heather can estimate the cost of a plan and check that it gives the same answer. We can also time native programs. We don’t yet know how often the cheaper estimate wins.
+The first measurements of the new compiler: byte loops take 1.5 to 3 times as long as `gcc -O2` without vectors, and binary search 5.6 times. Choices follow fixed rules, no processor model yet. The tables for one are in `profiles/llvm`.
 
 ## Remaining
-Compare the choices on a lookup, the scanner, a solver and an allocator. Include inputs large enough to stop fitting in the CPU cache.
+Connect the model, first for choosing between two forms of one operation. Compare the choices on a lookup, a scanner, a sort and an allocator. Include inputs large enough to stop fitting in the CPU cache.
 
 ## Resume
-Start with two checked plans for the same routine. Compare predictions with repeated runs via `scripts/race` ([bench](../bench/README.md)). Record CPU, input sizes, build time, checking time, peak memory and code size separately.
+Take one multiplication by a constant, which has several forms. Let the model name the cheaper one, load both as bytes from a C program and time them. `crates/k1-bench/examples/print.rs` prints the bytes.
 
 ## Handoff
-See M and O in `docs/native/priorities.md`, `docs/archive/native-benchmarking.md`, `docs/native/performance-modeling-showcase.md` and [[bytes-level-passes]]. Retain a case where the model guesses wrong if one turns up.
+See "The processor model" in §10 of the [design](../docs/native/compiler-design.md), `docs/native/performance-models-design.md` and [bench/README.md](../bench/README.md), which has `scripts/race` for the timing. The model must never be part of a proof about the result. Record the processor, input sizes, build time, checking time, peak memory and code size separately. Keep a case where the model guesses wrong if one turns up.

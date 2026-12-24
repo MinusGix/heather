@@ -1,11 +1,11 @@
 ---
 title: Put log at floats off the rounding grid, read through exp's Padé gap
-status: open
+status: closed
 labels: [mathematics,reals,float]
 area: mathematics
 milestone: [float-transcendental]
 created: 2026-10-31
-updated: 2026-11-01
+updated: 2026-12-24
 ---
 
 exp's gap is done (`Format::exp_off_grid`, lib/std/num/float/pade.hthr).
@@ -41,3 +41,4 @@ The argument, once that law exists:
 - 2026-11-01: Blocked on [[exp-log-inverse]] now; exp's monotonicity and Lipschitz bound at real arguments are done.
 - 2026-11-01: Unblocked: `CReal::exp_log_rat(q, pos): exp(log_rat(q, pos)) ≈ ofRat(q)` is in lib/std/analysis/real/real_log.hthr ([[exp-log-inverse]]).
 - 2026-11-05: gardener: cites a file it shares with [[real-functions-and-derivatives]] (`lib/std/analysis/real/real_log.hthr`).
+- 2026-12-24: Closed: merged into [[exp-box-narrowing]]. One need: the search for a correctly rounded exp or log ends.

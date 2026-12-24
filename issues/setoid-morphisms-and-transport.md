@@ -1,10 +1,10 @@
 ---
 title: Transfer operations and theorems across related representations
-status: open
+status: closed
 labels: [stdlib,mathematics,setoids,automation,design]
 area: mathematics
 created: 2026-09-02
-updated: 2026-09-04
+updated: 2026-12-23
 ---
 
 Grow from respectful functions to homomorphisms, embeddings, and equivalences,
@@ -66,3 +66,4 @@ semantics by itself, and current module organization is not abstract sealing.
   transport determines what automation should eventually produce.
 - 2026-09-04: Expanded from the agreed relational-transfer design; implementation remains open.
 - 2026-09-04: Added finite sets as the client-first interface/correspondence probe.
+- 2026-12-23: Closed: merged into [[relational-transfer-core]]. Same need; its remaining items are in the target's list of what is missing

@@ -1,10 +1,10 @@
 ---
 title: Mark the remaining hand-written module lists for lib-closures
-status: open
+status: closed
 labels: [testing,tactics]
 area: infrastructure
 created: 2026-11-06
-updated: 2026-11-06
+updated: 2026-12-24
 milestone: [tac-general]
 ---
 
@@ -33,3 +33,7 @@ closure.
 ## What it assumes from elsewhere
 - **[[grind-closure-cost]]** owns the marker format and the script. Assumed
   here: only that `scripts/lib-closures --fix` and the loader test exist.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. No Rust test lists library modules by hand. crates/k1-modules/README.md, Incremental builds: imports are followed from the file; crates/k1-bench/src/library.rs does so for the kernel tests

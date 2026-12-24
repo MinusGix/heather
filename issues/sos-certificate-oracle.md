@@ -1,10 +1,10 @@
 ---
 title: Suggest sum-of-squares hints for nlinarith by an offline SDP oracle
-status: open
+status: closed
 labels: [tactics,arith,solver]
 area: tactics
 created: 2026-10-28
-updated: 2026-10-28
+updated: 2026-12-24
 ---
 
 `nlinarith` finds only the squares that the problem shows, or that a hint
@@ -39,3 +39,4 @@ long enough that finding it by hand is the work.
 ## Log
 
 - 2026-11-05: gardener: cites a file it shares with [[interval-variable-boxes]] (`docs/tactics/nonlinear-arithmetic-design.md`); [[linarith-simplex-search]] (`docs/tactics/nonlinear-arithmetic-design.md`).
+- 2026-12-24: Closed: merged into [[ring-for-any-class]]. An idea for the same tactic; its text is kept there under Later.

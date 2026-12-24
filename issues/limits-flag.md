@@ -1,57 +1,54 @@
 ---
-title: Development resource limits as a `heather` flag, not a shell `ulimit`
+title: Say it when a check runs out of time or memory
 status: open
-labels: [tooling, cli]
+labels: [tooling, cli, lost-in-cutover]
 area: infrastructure
 created: 2026-11-15
-updated: 2026-12-12
+updated: 2026-12-24
+milestone: [none]
 ---
 
-The rails that keep a development run from taking the whole machine
-(CLAUDE.md: 8 GiB of address space, 120 CPU-s, no core) were a shell
-`ulimit` written around every command. That put `ulimit` into commands meant
-for users, who need none of it (Minus, 2026-11-15: "ulimits are primarily
-for avoiding devtime being problematic … possibly we should include
-something like that in the language itself, but as a flag, but it shouldn't
-be in the command line").
+`heather` has no limits of its own. In the repository `scripts/capped` sets them from outside, and then a
+check ends like this:
 
-## Built (2026-11-15)
+```text
+$ CPU_SECONDS=2 scripts/capped target/release/heather check --timings --profile p.json …
+Killed                        (exit 137, no timings printed, no p.json written)
+$ MEMORY_GIB=1 scripts/capped target/release/heather check …
+thread '<unnamed>' panicked at crates/k1/src/nesting.rs:40:10:
+a thread for deep terms: Os { code: 11, kind: WouldBlock, … }
+```
 
-`--limits <spec>` on every subcommand, and `HEATHER_LIMITS` in the
-environment (`crates/cli/src/limits.rs`). Off unless asked for. `dev` is
-the CLAUDE.md rail; `memory=<size>`, `cpu=<seconds>`, `core=<size>` and
-`off` adjust it, read left to right (`dev,cpu=600`). The flag wins over the
-environment. Each limit is set soft and hard by `setrlimit`, as `ulimit`
-does, and only ever lowered: under the suite's 6 GiB rail, `dev` stays at
-6 GiB.
+Neither says that a limit was reached, or which declaration was being checked. That name is
+the one thing you need. The old command had `--limits dev,cpu=600` and a variable for it, stopped with
+`error[rail/cpu]` or `error[rail/memory]` and the running declaration, and `--timings` had written its
+rows up to there.
 
-The CLI crate's lint goes from `forbid` to `deny` for the one function
-that calls `getrlimit`/`setrlimit`, as `crates/cache` and `crates/linked`
-do for theirs.
+## Wanted
 
-Moved to it: CLAUDE.md's rail, `scripts/fmt`, `scripts/linked`'s
-`compile-x86` runs, `scripts/sentinel`'s library check.
+- An option or a setting for time and memory. Off for users unless they ask: Minus said on 2026-11-15 that the limits
+  are for development and shouldn't be in commands that users type.
+- At a limit, a message with its name, its size and the declaration, and an exit status of its own.
+- `--timings` and `--profile` write what they have when the run is stopped.
+- Too little memory for the first thread is an error message, not a panic.
+- For each declaration the timings also say by how much the memory grew. The old table had that, and it's what finds the one that eats the machine.
+- `scripts/capped` can then go. The file `.heather/config.toml`, where the old command found its limits, was deleted on
+  2026-12-23 because nothing read it. A setting could go into `heather.toml` instead.
 
-## Left
+How it was done: a soft CPU limit two seconds under the hard one, so that SIGXCPU arrives first
+and a handler can speak (`git show legacy-final-2026-12:crates/cli/src/rails.rs`), and a message when an
+allocation fails under a limit on addresses. That limit counts reserved addresses, not used memory,
+so a process can fail far below it: threads and allocators reserve more than they use.
 
-- Scripts that cap a `heather` child from Python with `preexec_fn`
-  (`scripts/showcase`, `scripts/perf`, `scripts/bench-probes`,
-  `scripts/probe-whnf-sharing`) still do; nothing a user types carries it.
-  `scripts/showcase --heather` can point at an older binary, which would
-  not know the flag.
-- `scripts/test`, `scripts/bench*` and `run-test-targets.mjs` cap `cargo`
-  and test binaries, which are not `heather`: those stay `ulimit`.
-- Limits are set in `main`, after the process has started; a memory limit
-  below what it reserves before `main` (about a gibibyte) crashes rather
-  than refuses. Setting them before the allocator's first arena would take
-  re-running the binary (as `one_malloc_arena` in PR #649 does for
-  `MALLOC_ARENA_MAX`); the two could share that one `exec`.
-- A rail kill still reads as `signal 9` (CPU) or an abort (memory) with no
-  message. Saying which rail was met needs a `SIGXCPU` handler (a soft CPU
-  limit under the hard one) or a check in the allocator.
+## Done when
 
-## Log
+A proof that never ends, checked with a limit of 5 seconds, gives an error that names it.
 
-- 2026-12-11: [[cli-frontend-redesign]] proposes the rails as a workspace default (heather.toml [defaults]) and a supervisor process that closes the two 'Left' items: limits set before the allocator's first arena, and a rail stop that names the rail and the declaration (docs/infrastructure/cli-design.md §5.1, §8.2).
-- 2026-12-12: The rail is now a workspace default: the checkout's `.heather/config.toml` sets `[defaults] limits = "dev"`, which `--limits` and `HEATHER_LIMITS` beat; `daemon` and `watch` take only its core limit (the daemon bounds its own memory), a railed process's children inherit rather than re-apply it (`HEATHER_LIMITS_INHERITED`), and the limits are now set before `one_malloc_arena`'s re-execution (docs/infrastructure/cli-design.md §11.1.3). The supervisor (§8.2) is still to come.
-- 2026-12-12: The CPU limit's soft value is now 2 CPU-s under its hard one (equal at 4 s and below), so a run reaching it gets SIGXCPU first and reports error[rail/cpu] with exit 3 and the running declaration (crates/cli/src/rails.rs) instead of dying silently; an abort under an address-space limit reports error[rail/memory]. A limit set before main still cannot be refused cleanly (the supervisor that would set it with prlimit was not built; cli-design §11.1.4).
+The text before the move to K1: `git show legacy-final-2026-12:issues/limits-flag.md`.
+
+## From merged issues
+
+- [[timings-killed-run-test-races-stop]]: Write the table so that a reader never sees it half replaced: append only, or write a new file and rename it. The old one lost a row when it was killed while rewriting.
+- [[worker-rail-virtual-address-headroom]]: Seen once with eight threads under 6 GiB: an allocation of 144 bytes failed at about 2 GB in use. Suspects are 8 MiB of stack per thread and the 64 MiB that glibc reserves per thread, which MALLOC_ARENA_MAX=2 would show.
+- [[ownership-join-chain-cost]]: `let a1 = if a0 < 5 { a0 + 1 } else { a0 + 3 }; let a2 = if a1 < 6 { a1 + 1 } else { a1 + 3 }; …` checks with 12 such lines. The 13th gives "elaboration exceeded its limit (fuel)". The value of each line is written into the next one, so the work doubles. The compiler and proofs meet this in ordinary code.
+- [[runtime-generator-large-function-limits]]: A chain of 110 `else if x == k { … }` is refused with "expected shallower nesting", and 60 are accepted. The old compiler had its own limit near 100. A long `else if` isn't nested for the person who writes it.

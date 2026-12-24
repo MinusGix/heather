@@ -1,10 +1,10 @@
 ---
 title: One unfold-to-head primitive for the seventeen bounded reduct walks
-status: open
+status: closed
 labels: [elaboration,refactor]
 area: language
 created: 2026-11-02
-updated: 2026-11-02
+updated: 2026-12-24
 ---
 
 Seventeen call sites walk "up to N reducts of a term, take the first whose
@@ -54,4 +54,4 @@ from the budget list in step 2 cites the probe that shows it unchanged.
   walk is transparent today, and an interface definition is withheld on the
   kernel Ψ the walk reads, so the parameter waits for a walk that needs
   another setting. Step 2 retires the variants one at a time.
-
+- 2026-12-24: Closed: this can't come up any more. The seventeen reduction walks went with the old elaborator. crates/elab-v2-arena/README.md: one head reduction with a limit; crates/elab-v2-arena/src/conversion.rs

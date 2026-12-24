@@ -1,10 +1,10 @@
 ---
 title: Run the register allocator's heuristic cheaply
-status: open
+status: closed
 labels: [native,perf]
 area: heather-in-heather
 created: 2026-10-28
-updated: 2026-10-28
+updated: 2026-12-24
 ---
 
 `Greedy::colouring` (`lib/native/native_alloc.hthr`) costs more than one
@@ -50,3 +50,4 @@ certificate states the check over the emission's parts
   the check by parts landed with [[native-tool-certificate-budget]]; the
   better choices are what is left.
 - 2026-11-05: gardener: cites a file it shares with [[native-procedures-write-elf-capacity]] (`lib/native/native_alloc.hthr`).
+- 2026-12-24: Closed: merged into [[native-certificate-whole-program-evaluations]]. One issue for the cost of compiling

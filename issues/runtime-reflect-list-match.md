@@ -1,11 +1,11 @@
 ---
 title: Reflect a match on a list into rt
-status: open
+status: closed
 labels: [native,runtime,frontend]
 area: heather-in-heather
 milestone: [nh-heap]
 created: 2026-11-02
-updated: 2026-11-02
+updated: 2026-12-24
 ---
 
 The `rt` reflector cannot read a `match` on a `List`. The host's `Arms`
@@ -42,3 +42,4 @@ inductive still refuses, and the refusal names the type.
 ## Log
 
 - 2026-11-05: gardener: cites a file it shares with [[elaborated-let-sharing-lost]] (`lib/native/runtime/rt_reflect.hthr`); [[runtime-body-reflection-requests]] (`lib/native/runtime/rt_reflect.hthr`).
+- 2026-12-24: Closed: merged into [[owned-packed-records-followups]]. A match on a list in compiled code needs a representation of the list that has cells

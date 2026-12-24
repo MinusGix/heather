@@ -1,10 +1,10 @@
 ---
 title: Give compiled procedures target contracts derived from their source contracts
-status: open
+status: closed
 labels: [native,proofs,design]
 area: heather-in-heather
 created: 2026-10-28
-updated: 2026-11-11
+updated: 2026-12-24
 milestone: [nh-procedures]
 ---
 
@@ -76,3 +76,4 @@ This issue records that shape so the procedures round starts from it.
     - Positive control: `alternating` (`native_compile_tests`): two procedures calling each other until a word handed across each call reaches zero, each keeping its own copy across its call. Stated by evaluation and run as an executable (`procedures_run`).
 
     What keeps this open: the negative control. In `Source` it cannot be written (a callee's words are its own by the meaning). At the machine level it is a hand-made callee that stores above its entry and a proof of `¬ Target::Callable` for it, which needs a concrete target and an inversion of `SimPaid` at a state the callee reached; no lemma gives that inversion yet. The relational frame for `Proved` items ([[wp-proved-memory-contracts]]) is also not this contract's.
+- 2026-12-24: Closed: merged into [[x86-calls-stack-frames]]. Calls belong to that issue; a missing negative test and register sets are kept

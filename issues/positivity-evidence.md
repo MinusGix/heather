@@ -1,56 +1,68 @@
 ---
-title: Replace the shifted Pos with Pos<A> binder sugar over a smarter infer
+title: Find the proof that an argument is positive
 status: open
-labels: [stdlib,elaboration,traits,design,ergonomics]
+labels: [stdlib, elaboration, traits, design, ergonomics, lost-in-cutover]
 area: language
 created: 2026-10-10
-updated: 2026-10-14
+updated: 2026-12-23
+milestone: [tac-general]
 ---
 
-Decide whether `lib/std/pos.hthr`'s shifted `Pos { pred }` stays, and how
-positivity is spelled and discharged. The options, the probes of what
-`:= infer` does today, and a costed recommendation are in
-`docs/library/positivity-evidence-design.md`.
+Many theorems need an argument to be positive: a divisor, a capacity, the
+length of a step. Writing that proof at each call is noise. The old checker
+found most of these proofs by itself. The new one looks only at what is in
+scope:
 
-The recommendation: grow `:= infer` at proposition goals (computation to
-`True`, then registered evidence rules keyed by the positive term's head),
-make `Pos<A>` binder sugar for `x: A, x_pos: 0 < x := infer` rather than a
-type, migrate `Rat`, and delete the shifted representation. A real
-refinement type for function domains and containers waits for
-[[regular-cauchy-reals]].
+```heather
+import std::num;
+theorem mk(n: Nat, h: 0 < n): 0 < n + n { by omega }
 
-## Decided (2026-10-10, design note §7)
+theorem a(n: Nat, h: 0 < n): 0 < n + n { mk(n) }                  // fine
+theorem b(n: Nat): 0 < (n + 1) + (n + 1) { mk(n + 1) }
+```
 
-Sugar over search, spelled `n: Pos<Nat>`; no `Fact`-style class; parameter
-defaults such as `h: 0 < n := omega` should parse; a positivity tactic
-eventually; result facts named under the function (`ten_pow::pos`), which
-needs function-owned members.
+```
+error: `mk` needs `0 < n + 1`, and nothing in scope proves it
+```
 
-Rules live in `infer` (Minus) and are spelled `evidence theorem` (round 1).
-Open: `∧` projections in `infer`. The rounds are
-listed in the note's §8; this issue closes when they are filed.
+A default does work: `h: 0 < n := by omega` in the statement of `mk` makes
+theorem `b` pass. It has to be written on each parameter, and `omega` knows
+nothing about `Rat`, reals or a class.
 
-## What it assumes from elsewhere
+## What was lost
 
-- **[[implicit-logical-assumptions]]** owns `infer`'s precedence across
-  `assuming`/`using` scopes. Assumed here: new sources slot after locals and
-  derivations and do not reorder them.
-- **[[field-defaults-under-locals]]** owns stored-goal defaults. Assumed
-  here: parameter defaults, if ever wanted for positivity, share it.
-- **[[subtype-transfer-and-evidence]]** owns evidence policies for real
-  subtypes, which the deferred refinement type would use.
-- **[[positive-naturals-and-rationals]]** landed the current `Pos`.
+- **Rules.** `evidence theorem succ_pos(n: Nat): 0 < n + 1 { … }` told the
+  search how to prove such a goal. The words still parse, and do nothing.
+- **`Pos<Nat>` in a parameter list**, short for `n: Nat` and a searched proof
+  `n_pos: 0 < n`. As a result type it gave the fact the name `f::pos`. Today:
+  `unexpected primitive arguments`.
+- **The tactic `positivity`**, which goes through sums, products, powers and
+  quotients. Today: ``unknown tactic `positivity` ``.
 
-## Log
+## What Minus decided in October 2026
 
-- 2026-10-10: Filed with the design note, from Minus's question whether
-  `Pos` should exist at all.
-- 2026-10-10: Minus chose sugar over search, spelled `n: Pos<Nat>`, no `Fact`, `h := omega` parameter defaults, and function-owned result facts (`ten_pow::pos`). Note §7–§8 updated; title changed to match.
-- 2026-10-10: Rounds filed: [[infer-proposition-evidence]], [[named-arguments]] (parameter defaults), [[function-owned-members]], [[pos-binder-sugar]], [[retire-shifted-pos]], [[positivity-tactic]], [[positive-refinement-type]].
-- 2026-10-10: Round 1 implemented ([[infer-proposition-evidence]]): Minus chose rules in `infer`; hand-written rules are spelled `evidence theorem`.
-- 2026-10-11: Round 3 landed: [[function-owned-members]] (`theorem f::name`).
-- 2026-10-11: Round 6, the `positivity` tactic, landed ([[positivity-tactic]], note §10).
-- 2026-10-12: 2026-10-12: Round 2 landed: parameter defaults `h: 0 < n := omega` and `:= positivity` run at the call over the caller's hypotheses ([[named-arguments]], docs/language/named-arguments-design.md §9.6).
-- 2026-10-13: 2026-10-13: Round 4 landed: [[pos-binder-sugar]] (parameters, results with `f::pos`, record fields; note §11).
-- 2026-10-14: Round 5 landed: [[retire-shifted-pos]] (design §14).
-- 2026-11-05: gardener: cites a file it shares with [[pos-sugar-library-adoption]] (`docs/library/positivity-evidence-design.md`); [[setoid-roadmap-and-resumption]] (`lib/std/pos.hthr`).
+Sugar over search, spelled `n: Pos<Nat>`. No class in the style of Lean's
+`Fact`. Rules live in the ordinary search for a missing argument and are
+spelled `evidence theorem`. Defaults such as `h: 0 < n := by omega` parse.
+
+## Also wanted, never built
+
+- A real type of positive numbers for places where there is no parameter to
+  hang the proof on: `List<Pos<Nat>>`, `Pos<Rat> → Rat`. The proof inside
+  should be hidden, so that two such numbers with the same value are equal.
+- The same search inside a proof about any ordered field, where `<` is a
+  parameter and not a fixed name. The old library had `PositiveBy`,
+  `NegativeBy` and `NonNegBy` for this. Division for classes itself is
+  [[k1-math-notation]].
+- Then use it in the library: `mod_lt` and the lemmas about division take
+  `0 < d`, and callers pass it by hand.
+
+Old parts to reuse: `docs/library/positivity-evidence-design.md` (options,
+decisions, what each call site became), and
+`git show legacy-final-2026-12:lib/std/algebra/field_division.hthr`.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/positivity-evidence.md`.
+
+## From merged issues
+
+- [[class-carrier-division-gaps]]: Inside a section over an ordered field, a goal written `K.unit < e` had the section's own `<` at its head, so no rule could be found for it and it had to be written with `PositiveBy`. Rules should be found by the class argument the relation fills. Messages from the search should show the names the user wrote, not the hidden ones.

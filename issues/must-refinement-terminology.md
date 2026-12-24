@@ -1,10 +1,10 @@
 ---
 title: Decide what MustRefines should mean—or whether to keep the name
-status: open
+status: closed
 labels: [stdlib,logic,semantics,design]
 area: heather-in-heather
 created: 2026-08-26
-updated: 2026-08-26
+updated: 2026-12-23
 ---
 
 `std/relation` currently defines `MustRefines(implementation, specification)`
@@ -23,3 +23,7 @@ unchanged” is a valid outcome if the boundary can be stated without ambiguity.
 - **[[relational-semantics-refinement-kit]]** owns the current definition.
 - **[[effects-direction]]** owns the richer observations that may eventually
   make reverse inclusion insufficient.
+
+## Log
+
+- 2026-12-23: Closed: merged into [[relation-combinator-shape]]. The name question is one paragraph of the joint issue on the relation library

@@ -1,10 +1,10 @@
 ---
 title: The web module's size and start-up: optimisation, compression and caching
-status: open
+status: closed
 labels: [wasm,web,performance]
 area: infrastructure
 created: 2026-12-09
-updated: 2026-12-11
+updated: 2026-12-23
 ---
 
 The release WebAssembly module ([[wasm-build]]) is about 15 MB
@@ -49,3 +49,4 @@ JavaScriptCore) against Node and native, and recording the shape in
   `docs/infrastructure/web-build-design.md` §5, from `web/test/measure.mjs`.
   Still to measure: Firefox, Safari and a phone. DevTools throttling is no
   stand-in, because it does not slow the worker.
+- 2026-12-23: Closed: merged into [[wasm-build]]. Part of bringing the page back
