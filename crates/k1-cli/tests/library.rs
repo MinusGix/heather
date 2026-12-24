@@ -67,7 +67,8 @@ const RESULTS: &[(&str, &str, &str)] = &[
         list_join_assoc option_join_assoc nat_comp_example"),
     ("std", "std::data", "XorFilter::no_false_negatives uf_find_is_root uf_find_compress_valid uf_union_parents \
         eg_close_agrees eg_preview_spec eg_winner_minimum eg_advance_exact cc_undo_restore cc_close_connected_sound \
-        cc_rollback_close fenwick_range_sum_spec seg_lookup_modify_other seg_query_modify wb_insert_spec \
+        cc_rollback_close fenwick_range_sum_spec seg_lookup_modify_other seg_query_modify TreeMap::get_insert \
+        TreeMap::get_remove TreeMap::to_map_insert TreeMap::to_map_remove TreeMap::depth_bound \
         rh_lookup_some_iff finite_image_union tree_image_composition tree_of_list_image span_minus_has"),
 ];
 

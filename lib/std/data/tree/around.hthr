@@ -114,7 +114,8 @@ namespace InOrder<K: Compare, V: Type> {
                 have before: e.fst < k := (split(h)).right.left(e.fst, Inl(Refl()));
                 if le: a <= e.fst {
                     have low: a < k := K.lt_of_le_of_lt(le, before);
-                    by ground(List::put, ih(h.snd), le, K.ne_of_lt(low), decide_bit_of(K.le_decide(a, k), K.le_of_lt(low)), K.eq_bit(a, k))
+                    have before_k: K.is_le(a, k) = true := decide_bit_of(K.le_decide(a, k), K.le_of_lt(low));
+                    by ground(List::put, ih(h.snd), le, K.ne_of_lt(low), before_k, K.eq_bit(a, k))
                 } else { by ground(List::put, ih(h.snd), le, K.eq_bit(a, e.fst), K.le_refl(e.fst)) }
             }
         }

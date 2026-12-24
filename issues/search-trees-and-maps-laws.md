@@ -30,7 +30,7 @@ what it gave before. Then the same for `remove`, and that `to_list` is sorted.
 
 | File in `lib/std/data` | Proved today | In the old file and not here |
 |---|---|---|
-| `tree/wbtree.hthr` (balanced tree) | lookup in an empty tree and in a tree of one entry; sizes; the entries after an insert | the lookup laws; `remove`, splitting at a key, smallest and largest entry, `map`, `filter`; the order |
+| `tree/wbtree.hthr` (balanced tree) | **replaced** by `tree/tree_map.hthr`: `TreeMap` carries its proofs, and has the lookup laws, the entries in order, that it is balanced and not deep. Only the interval tree still uses the old file | first and last entry, splitting at a key, union and the others, `map`, `filter` |
 | `map/patricia.hthr` (trie on numbers) | lookup of the key just set | lookup of other keys, laws for `remove`; union, intersection and difference; the sorted list |
 | `map/byte_trie.hthr` (trie on bytes) | the laws for set, remove and subtrie | the longest stored prefix, union and the others, the list of keys |
 | `tree/bit_tree.hthr` (set of numbers) | insert and union | remove, smallest and largest, next and previous member, count, the sorted list |
@@ -44,7 +44,9 @@ what a lookup finds is in the list.
 
 An old map carried the proof that it is well formed, so its laws needed no
 premise. A new one asks the caller for it (`WBCached(o, t)`, `RHInvariant(m)`).
-Decide this once for all of them. The old versions of the tries worked with
+Minus decided that the type carries the proof, for all of them. `TreeMap` shows the
+form: `to_map` says which `FinMap` it is, and the laws have the names that they have
+there (`get_insert`, `get_remove`, `to_map_insert`). The old versions of the tries worked with
 `u64` and bytes, and the new ones take a `Nat`.
 
 Hash tables come with their storage: [[data-structures-stored-in-lists]].
@@ -74,3 +76,8 @@ git show legacy-final-2026-12:lib/std/data/interval_tree.hthr
 
 One class that all maps share is [[view-class-and-syntax]]. Heaps and
 sequences are [[heaps-sequences-and-range-trees-laws]].
+
+## Log
+
+- 2026-12-24: `lib/std/data/tree/tree_map.hthr` is done. The interval tree keeps the largest end below each node, which turning a branch has to compute again. So it needs the tree of
+  `balanced.hthr` with a value at each node that is made from the ones below, or its own copy. Then `wbtree.hthr` can go.

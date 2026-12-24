@@ -1,5 +1,5 @@
 // A map in a balanced search tree. Finding, inserting and removing a key take as
-// many steps as the tree is deep, and the tree is never deep.
+// many steps as the tree is deep: at most 48 for a million entries (`depth.hthr`).
 //
 //     let ages := TreeMap::empty.insert(3, 40).insert(1, 25);
 //     ages.get(1)         // Some(25)

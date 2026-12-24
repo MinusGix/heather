@@ -90,3 +90,4 @@ The five programs check, and `find_round` in the sketch no longer takes its two 
   In the first branch the goal is still `(if m <= n { 1 } else { 2 }) == 1`. `rw(Condition::taken(k));` takes the step, if the `if` is written
   in the goal. If it is inside a function such as `xs.insert(x)`, one needs a theorem for each branch first
   (`insert_le` and `insert_gt` in `lib/std/finite/sorted.hthr`).
+- 2026-12-24: `match f(n) generalizing (h) { … }` changes neither the goal nor `h`: only a variable is replaced. Where `h: P(f(n))` says what `f` gave, one needs a theorem about any value first. In `lib/std/data/tree/balanced.hthr` these are `popped_node` and `balanced_followed_by`, and `first_of` and `followed_by` are functions of their own only for that.
