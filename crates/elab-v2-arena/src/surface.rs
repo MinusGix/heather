@@ -674,6 +674,7 @@ impl Elab<'_, '_> {
         Ok((self.a.put(Snd(x))?, self.a.sub(b, first)?))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn arrange(
         &mut self,
         (mut x, t): (E, E),
