@@ -1322,17 +1322,35 @@ Each was in the outline or in the operations, and no example had shown it. The p
 
 I was wrong by a third again. In both cases it was the same: the idea was right and short, and I hadn't counted what stands between. Where two ways lead to one label, everything that is known has to be shown again for what both know. And between the caller's registers and the routine's there are the copies of the arguments, the places that are lent, the numbers of the results, and a test for each way to return.
 
-**What the 6,510 lines are, and what would make them fewer.** Counted, and tried out where that was possible:
+**What the 6,510 lines were.** 546 were imports that nobody needed, since an import passes on what it imports itself. They are gone, and with 13 case splits that I had written out by hand it is 5,970 now. 480 more put equations together by hand (`chain`, `mapped`, `along`). I replaced 50 of them by `by ground`, and it found 10. Of the other 40, 17 end with the message `constructor arity`. The [known cause](../../issues/ground-applies-a-number.md) is that `ground` misreads a function that returns a function, and `find`, `outward` and `loans` are such functions. So better tools would make it shorter by a tenth, and not small.
+
+##### What would have made it small
+
+Minus: "Proof getting huge is usually a sign of needing more compositional pieces that can abstract over all the random tricky obtuse details." So, for all of `owning/proofs`:
 
 | | Lines | |
 | --- | ---: | --- |
-| Braces, empty lines, comments | 2,210 | |
-| Imports | 546 | **my surplus.** An import passes on what it imports itself. Tried on four of the 21 files: 27 to 42 imports each, and one or two are enough |
-| Equations put together by hand (`chain`, `mapped`, `along`) | 480 | I replaced 50 of them by `by ground`. It found 10. Of the other 40, 17 end with the message `constructor arity`. The [known cause](../../issues/ground-applies-a-number.md) is that `ground` misreads a function that returns a function, and `find`, `outward` and `loans` are such functions |
-| Going through a computation case by case, written out by hand | 68 places | **my mistake, and no lack of the language.** `match m: f(x) { … }` puts `m` in place of `f(x)` everywhere, and I had written the statement again each time. One of the 68 is tried the short way, and passes |
-| The rest | about 3,200 | the cases themselves. Half of the 475 theorems are used once |
+| What the rules mean in memory | 5,360 | needed |
+| The short table says no more than the rules | 6,120 | |
+| Part 5: from the compiler's code to the small language | 5,970 | |
+| Loops always settle, and Rust's sentence about two references | 3,410 | **not needed for the theorem about the machine.** It doesn't import them |
+| `&` as a copy | 940 | not needed for it either |
+| The check, put together | 950 | needed |
+| **Together** | **22,740** | |
 
-So the language lacks less than I thought. What helps from outside is that mistake in `ground`. About 500 lines of imports and most of the 68 places I can take out myself. The rest is that a call is one thing in one language and five in the other.
+**1. A block needs a name of its own.** *This is the large one.* I named each thing by its *way there*: "the rest of the first list" is `[1, 0]`. Such a name is only right for one routine, and only until something moves. So each call renames everything on the way in and on the way out, and `swap` renames all that lies in the two trees. About 5,300 lines are in theorems that speak of these renamings, a quarter of all: in the rules for memory, in the table after a call, and once more in part 5.
+
+A block that has one name for good is renamed by nobody. In [`blocks_in_heap.hthr`](../../examples/compiler-sketch/blocks_in_heap.hthr) "everything else is as it was" is half a line in each theorem, and comes straight from the contract of a heap. A call is then a routine that works on the same heap, and `swap` exchanges two words.
+
+*What it costs:* in the source `&mut` is about ways: the function gives back a new tree, with something else at one place in it. So one has to show once that the tree which one reads off the blocks changes at just that place. That is true because each block has one owner. I haven't tried how long that is.
+
+**2. Check the answer, and not the one who finds it.** The check keeps a table that is quick to look things up in. 6,120 lines prove that each step on this table is right: a new row, a renamed one, two tables that meet, a call. But one short theorem (`tells_weaker`, 19 lines) already says: *if a comparison finds that this table claims no more than that one, it is so*. The check uses it where a routine begins and where it ends. Used after every step, nobody would have to prove how the table is made, and that a loop settles wouldn't matter either.
+
+*What it costs:* time. Comparing two whole tables after each operation is what the first version did, and it was too slow with a hundred names. It would have to compare only the rows that an operation touches. I believe that this works, and I haven't tried it.
+
+**3. Values, and not registers.** The small language has registers that are written again. The compiler's code has values, and each keeps its number for good. About 1,200 lines of part 5 are only about copying values into registers before a jump, and that none is overwritten too early.
+
+**What follows from it.** I wouldn't rewrite what is there: it is proved, and it is used. But the owned block of [`Vec`](../native/push-to-memory.md) gets all three from the start: a name for good, facts that are compared, and values. When references into blocks come (`&mut v[i]`), they should be built on that and not on the trees. If it stays small, it can take the place of the rest.
 
 The other way would be that the check reads `Code` directly. Then this part goes away, but the 19,700 lines about the small language would have to be proved again for a language with types, scopes and labels that take values.
 
