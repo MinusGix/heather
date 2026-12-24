@@ -539,12 +539,12 @@ fn real_modules(vm: &Rc<Runner>, module: &Module) {
         "Bool::and_assoc", "Bool::and_true_l", "Bool::and_true_r", "Bool::and_comm",
     ]));
     run("option", &core("option", &[
-        "Option", "Option::map", "Option::and_then", "Option::unwrap_or",
+        "Option", "Option::map", "Option::bind", "Option::unwrap_or",
         "Option::unwrap_or_some", "Option::unwrap_or_of_some", "Option::unwrap_or_of_none",
     ]));
     run("pair", include_str!("../../../lib/std/core/pair.hthr"));
     run("result", &format!("{}\n{}", core("logic", &["Bind", "Pointed"]), core("result", &[
-        "Result", "Result::map", "Result::and_then", "Result::map_err", "Result::unwrap_or",
+        "Result", "Result::map", "Result::bind", "Result::map_err", "Result::unwrap_or",
         "Result::fold", "Result::fold_ok", "Result::fold_err", "bind_result", "pointed_result",
     ])));
     let list = [
@@ -620,7 +620,7 @@ fn check_core() {
     let mut records = Vec::new();
     let mut host = Module::with_interning(true);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/std/core");
-    for (name, count) in [("logic", 67), ("bool", 149), ("option", 29), ("pair", 3), ("result", 10)] {
+    for (name, count) in [("logic", 67), ("bool", 149), ("option", 32), ("pair", 3), ("result", 13)] {
         let src = fs::read_to_string(root.join(format!("{name}.hthr"))).unwrap();
         let mut ast = parse_file(&src);
         assert!(ast.errors.is_empty());
