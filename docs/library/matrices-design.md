@@ -178,13 +178,14 @@ The [fifth trial](matrices/5-determinant.hthr) has it over any commutative ring,
 | `Alternating(D)` | `D` is linear in each row, and 0 if two neighbouring rows are equal. `det_alternating`: `det` is one |
 | `Alternating::is_det` | `D(A) ≈ det(A) * D(1)`: up to a number, there is no other |
 | `det_mul` | `det(A * B) ≈ det(A) * det(B)`. `A ↦ det(A * B)` is `Alternating`, and at the identity it is `det(B)` |
+| `det_transpose` | `det(Aᵀ) ≈ det(A)` |
 | `det_dependent` | If a combination of the rows is 0 and one row counts once in it, the determinant is 0 |
 | `Matrix::inverse_of_det`, `Inverse::det_apart` | Over a field, `A` has an inverse exactly if `det(A)` isn't 0 |
 
-I took the three laws and not the sum over all permutations, since the laws are what one uses. The definition is opened in three proofs only: `det_congr`, `det_alternating` and `det_one`.
+I took the three laws and not the sum over all permutations, since the laws are what one uses. The definition is opened in four proofs only: `det_congr`, `det_alternating`, `det_column_linear` and `det_one`.
 
-- `det(Aᵀ) ≈ det(A)` is missing. By `is_det`, it is enough that `det` has the same laws for columns. Linear is an induction as for the rows. For two equal columns `p` and `p + 1`, `A` is `A * E`,
-  where `E` is the identity with row `p + 1` replaced by 0 and a 1 at `(p, p + 1)`. Then `det(A) ≈ det(A) * det(E)`, and `det(E)` is 0.
+- For columns: if two are equal, `A` is `A * E`, where `E` takes the first one for both. The other row of `E` is 0, so `det(A) ≈ det(A) * 0`. With that, `A ↦ det(Aᵀ)` is `Alternating` too,
+  and `is_det` gives `det_transpose`.
 - As a program, the definition takes `n!` steps. Elimination takes `n³`, and `is_det` is the way to prove that it computes the same.
 - Half of the file is about which row is where: 16 theorems only say which way an `if` goes ([[rw-takes-the-way-of-an-if]]).
 
