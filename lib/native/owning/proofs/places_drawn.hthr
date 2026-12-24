@@ -237,7 +237,7 @@ namespace Native {
                     Nil => |ns, _, e| Places::along(|ns: List<Nat>| Places_at(g, ns)(Nil), flip(e), Refl()),
                     Cons(w, _) with (ih) => |ns, vs| match ns {
                         Nil => |h| false_elim(h),
-                        Cons(n, ns) => |h| (Place_at::mk(_, h.fst, place_in_ref(is_look(w), vs.fst)), ih(ns, vs.snd, h.snd))
+                        Cons(n, ns) => |h| (Place_at::mk(_, h.fst, place_in_ref(is_look(w), vs.fst), ⟨is_look(w), Refl()⟩), ih(ns, vs.snd, h.snd))
                     }
                 }
             }
@@ -279,7 +279,7 @@ namespace Native {
 
             theorem named_right({ L: Places::Language(Places::State) }, { a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), r: Bool, j, p: Nat, v: Val(ref_ty(r)), is_: g(p) == Some(Value::mk(ref_ty(r), v)), x: Next(g, h, size, Value::mk(ref_ty(r), as_ref(r)(Option::map(at_ref(r)(v), |_| [j]))))): Follows(L, a, size, h, s, Step::mk(Nil, Is::named(j, p), a.now)) {
                 let new = as_ref(r)(Option::map(at_ref(r)(v), |_| [j]));
-                silent(sh, _, x, Is::named(j, p), a.now, ⟨at_ref(r)(v), (more_place(next_more(sh, x), p, _, Place_at::mk(_, is_, place_in_ref(r, v))), chain(place_in_ref(r, new), ref_back_(r, _)))⟩, more_owned(next_more(sh, x), a.now, s.tree, sh.owners))
+                silent(sh, _, x, Is::named(j, p), a.now, ⟨at_ref(r)(v), (more_place(next_more(sh, x), p, _, Place_at::mk(_, is_, place_in_ref(r, v), ⟨r, Refl()⟩)), chain(place_in_ref(r, new), ref_back_(r, _)))⟩, more_owned(next_more(sh, x), a.now, s.tree, sh.owners))
             }
 
             theorem same_all_so(xs: List<Nat>): (ys: List<Nat>) → same_all(xs)(ys) == true → xs == ys {
