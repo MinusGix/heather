@@ -67,8 +67,9 @@ theorem rows_and_tops_low(count: Nat, some: 1 <= count): (count + 63) / 64 <= co
 
 // Up to 42 pages, which are 168 KiB, the table fits in one.
 theorem small_table(count: Nat, some: 1 <= count, small: count <= 42): table_pages(count) = 1 {
-    have is: (8 * count + 136 + 18 * ((count + 63) / 64 + ((count + 63) / 64 + 63) / 64) + (count + 63) / 64 + 511) / 512 = 1 := by omega;
-    is
+    have row: (count + 63) / 64 = 1 := by omega;
+    have is: (8 * count + 136 + 18 * (1 + 1) + 1 + 511) / 512 = 1 := by omega;
+    eq_subst_l(λ(r: Nat) => (8 * count + 136 + 18 * (r + (r + 63) / 64) + r + 511) / 512 = 1, row, is)
 }
 
 theorem words_low({ n, q, r: Nat }, some: 1 <= n, few: r <= n, all: q <= n + 1): 8 * n + 136 + 18 * q + r <= 512 * n { by omega }

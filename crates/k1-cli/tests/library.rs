@@ -135,13 +135,14 @@ fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEP
 /// (issues/small-kernel-repeats-shared-terms.md). `std/data/lanes`, and SHA-2 by
 /// four, have 37 for the last reason: loops over buffers and what is proved of them.
 /// The heap in `std/memory`
-/// has 134: it computes with words, and more steps help few of them. One more
-/// case in the small kernel would leave 92 of those
+/// has 247, and the hash table on its blocks 111: they compute with words, and more
+/// steps help few of them. When the heap had 134, one more
+/// case in the small kernel would have left 92 of those
 /// (issues/small-kernel-opens-numbers-under-succ.md).
 #[test]
 fn the_rest_of_std_in_the_small_kernel() {
     let done: Vec<_> = MATHEMATICS.into_iter().chain(["std/category", "std/cost"]).collect();
-    check("std", &["std"], &done, 5_000_000, 695)
+    check("std", &["std"], &done, 5_000_000, 919)
 }
 
 /// What `omega` proves about a shift. The small kernel would never finish if it

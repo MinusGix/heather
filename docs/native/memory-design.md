@@ -244,7 +244,9 @@ The first three heaps are models. The real one is a program in Heather. It hands
 | `give` | 143 |
 | both, measured | 27 to 31 ns, where `malloc` and `free` of glibc take 8 to 10 |
 
-So it is about three times as slow, on a machine that was doing other work too. Most of it is reading and writing the table again for each block. `Pages::new` is too large to be built today: the kernel reaches its nesting limit.
+So it is about three times as slow, on a machine that was doing other work too. Most of it is reading and writing the table again for each block.
+
+With the compiler that `master` and `claude/next` have now, both are refused: the proof takes too many steps. Most of them come from two rules of the optimizer, which write down every order of the constants in an address. `Pages::new` never compiled. [What is in the way](../../issues/heap-functions-too-large-to-compile.md), part by part.
 
 **It fits the ownership prototype.** There, memory is numbered blocks of words too, a block is in use or not, and there is always a free one. `new_block` says what our heap's *yes* means in those words: the block wasn't in use, now it is, and no word outside of it has changed. What changes for them is only that the answer can be *no*, and that a new block isn't full of zeros.
 
