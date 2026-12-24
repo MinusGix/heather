@@ -24,11 +24,11 @@ import self::data::vec::vector;
 
 // These compute: the sum of the first four naturals, and the second derivative
 // at zero of `exp(2 * x) * exp(3 * x)`.
-theorem sum_first_four: Semiring::sum(4, λ i => i) = 6 { Refl() }
+theorem sum_first_four: AddCommMonoid::sum(4, λ i => i) = 6 { Refl() }
 
 theorem exponential_product: (Hurwitz::exp(OfNat(2)) * Hurwitz::exp(OfNat(3))).coeff(2) = OfNat(25) { Refl() }
 
-theorem finite_index_sum(n: Nat): over(Nat::semiring.same, add, AddCommMonoid::monoid<Nat>().monoid, finite_fin(n), fin_to_nat(n)) = Semiring::sum(n, λ i => i) {
+theorem finite_index_sum(n: Nat): over(Nat::semiring.same, add, AddCommMonoid::monoid<Nat>().monoid, finite_fin(n), fin_to_nat(n)) = AddCommMonoid::sum(n, λ i => i) {
     over_fin(Nat::semiring.same, add, AddCommMonoid::monoid<Nat>().monoid, n, λ i => i)
 }
 

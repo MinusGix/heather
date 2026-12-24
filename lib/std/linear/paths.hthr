@@ -50,7 +50,7 @@ theorem len_ways(n: ℕ, road: ℕ → ℕ → Bool, k, i: ℕ, from: i < n): �
             };
             calc {
                 len(gather(n, last)) = ∑ l < n, len(last(l)) := len_gather(n, last),
-                = ∑ l < n, A.entry(i, l) * (if road(l, j) { 1 } else { 0 }) := Semiring::sum_congr(n, each),
+                = ∑ l < n, A.entry(i, l) * (if road(l, j) { 1 } else { 0 }) := AddCommMonoid::sum_congr(n, each),
             }
         },
     }
