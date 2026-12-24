@@ -20,7 +20,7 @@ From an empty cache, in billions of instructions:
 | Part | Master | Branch | |
 |---|---:|---:|---:|
 | `lib/std` | 116.2 | 97.1 | −16% |
-| `lib/x86`, with what it uses of `lib/std` cached | still being counted | | |
+| `lib/x86`, with what it uses of `lib/std` cached | 814.1 | 686.2 | −16% |
 
 Both together took 170.6 and 164.3 s of CPU time on master, and 131.0 and
 133.8 s on the branch (`fc97f26fb`, two rounds in turns): about 21% less.
