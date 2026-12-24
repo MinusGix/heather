@@ -136,7 +136,7 @@ fn generated_names_and_diagnostics() {
     )
     .unwrap();
     for (expr, head, form) in [
-        ("0 ++ 1", "Concat", "++"),
+        ("0 ++ 1", "std::data::list::list", "++"),
         ("[Nat; 1]", "Vec", "[T; n]"),
         ("⟨0⟩", "one constructor", "⟨…⟩"),
         ("0 ≈ 1", "Same", "≈"),

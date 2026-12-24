@@ -384,7 +384,10 @@ impl Elab<'_, '_> {
                 {
                     ensure(!decorated, "recursive calls inherit universes")?;
                     return self.recursive_call(h, header, args, types, d);
-                } else if let Some(mut id) = self.module.call_head(&name, types.len(), args.len()).or_else(|| self.owned_constructor(p)) {
+                } else if let Some(mut id) = match self.module.call_head(&name, types.len(), args.len()).or_else(|| self.owned_constructor(p)) {
+                    None if name == notation::CONCAT => Some(self.module.joined().map_err(|e| e.at(head_span))?),
+                    id => id,
+                } {
                     let literal = named && self.ast.tokens.get(self.ast.tokens.partition_point(|t| t.span.start < end))
                         .is_some_and(|t| t.kind == s::Kind::LBrace);
                     if named

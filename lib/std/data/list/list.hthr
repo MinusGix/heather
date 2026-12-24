@@ -1,7 +1,7 @@
 import std::core::fintype;
 import self::words;
 
-fn append<A>(xs, ys: List<A>) → List<A> {
+fn append as ++<A>(xs, ys: List<A>) → List<A> {
     match xs {
         Nil => ys,
         Cons(x, t) with (ih) => Cons(x, ih)

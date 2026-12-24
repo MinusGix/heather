@@ -45,6 +45,8 @@ fn powers(op: &str) -> (u8, u8, u8) {
         "^" => return (12, PREFIX + 1, 12),
         "⊕" => 7,
         "≫" | "∘" => return (12, PREFIX, PREFIX),
+        // `a ++ b ++ c` is `a ++ (b ++ c)`.
+        "++" => return (10, 11, 10),
         _ => return (COMPARE, COMPARE + 1, COMPARE + 1),
     };
     (own, own, own + 1)
@@ -551,6 +553,11 @@ impl<'a> Printer<'a> {
                 let (own, l, r) = powers("^");
                 let (x, y) = (self.term(x, l, known), self.term(y, r, true));
                 (own, format!("{x} ^ {y}"))
+            }
+            notation::JOINED => {
+                let (own, l, r) = powers("++");
+                let (x, y) = (self.term(x, l, known), self.term(y, r, known));
+                (own, format!("{x} ++ {y}"))
             }
             notation::WITHIN => {
                 let (x, y) = (self.term(x, 0, false), self.term(y, COMPARE + 1, true));
