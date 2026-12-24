@@ -385,15 +385,14 @@ impl<'a> Index<'a> {
         let mut restarts = 0;
         loop {
             let mut loaded = Loaded { index: self, sources: HashMap::default(), slots: vec![false; self.slots.len()], live, grind: needs.grind, facts, restart: None };
-            let (first, mut m) = if let Some(Fork { module, slots, next }) = fork.take() {
+            let (begun, first, mut m) = if let Some(Fork { module, slots, next }) = fork.take() {
                 loaded.slots = slots;
-                (next, module)
+                (Ok(()), next, module)
             } else {
                 let mut m = Module::with_interning(true);
-                loaded.begin(&mut m, name, &wanted, &links, registered.clone())?;
-                (0, m)
+                (loaded.begin(&mut m, name, &wanted, &links, registered.clone()), 0, m)
             };
-            let result = run(first, &mut m, &mut loaded);
+            let result = begun.and_then(|()| run(first, &mut m, &mut loaded));
             let touched = (0..self.slots.len()).filter(|&i| loaded.slots[i]).collect();
             if let Some(more) = loaded.restart {
                 wanted = [touched, more].concat();
@@ -544,6 +543,17 @@ impl Loaded<'_, '_> {
         Ok(new)
     }
 
+    /// Import a declaration. One that is elaborated from its source again can
+    /// need more than it mentions, and then everything begins again with that.
+    fn bring(&mut self, m: &mut Module, i: usize) -> Result<()> {
+        let result = self.index.import(m, i, self.live, &mut self.sources);
+        if result.is_err() {
+            let wanted: Vec<_> = m.take_wanted().into_iter().map(|i| i as usize).collect();
+            self.restart = Some(self.close(&wanted)?).filter(|new| !new.is_empty());
+        }
+        result
+    }
+
     fn rules(&self, slots: &[usize]) -> impl Iterator<Item = &RegistryRow> {
         slots.iter().filter(|_| self.grind).filter_map(|&i| self.index.rules.get(self.index.slots[i].name.as_str())).flatten().copied()
     }
@@ -568,7 +578,7 @@ impl Loaded<'_, '_> {
             first += dep.rows.len() as u32;
         }
         m.expect(name, runs, index.slots.len(), index.catalog.clone());
-        for i in all { if i == index.rows[i].first { index.import(m, i, self.live, &mut self.sources)?; } }
+        for i in all { if i == index.rows[i].first { self.bring(m, i)?; } }
         for &(row, class) in links { m.import_designation(row, class as u32).map_err(invalid)?; }
         m.begin();
         m.import_registrations(&RegistryView::merge(&[&registered])).map_err(invalid)
@@ -595,7 +605,7 @@ impl Load for Loaded<'_, '_> {
             self.restart = Some(new);
             return Err(invalid("begin again"))
         }
-        for i in new { if i == index.rows[i].first { index.import(m, i, self.live, &mut self.sources)?; } }
+        for i in new { if i == index.rows[i].first { self.bring(m, i)?; } }
         Ok(true)
     }
 }

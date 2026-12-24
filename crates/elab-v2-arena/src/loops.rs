@@ -211,7 +211,7 @@ impl Elab<'_, '_> {
                 let sizes = (self.ctx.len(), self.lets.len(), self.facts.len());
                 match self.decrease(goal, d) {
                     Ok(proof) => { (less, p.chosen, first) = (proof, i, None); break }
-                    Err(e) if e.message == hooks::SYNC || e.message == omega::MISSING_ARITHMETIC => return Err(e),
+                    Err(e) if e.wants_more() => return Err(e),
                     Err(e) => {
                         self.ctx.truncate(sizes.0);
                         self.lets.truncate(sizes.1);

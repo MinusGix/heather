@@ -33,11 +33,13 @@ pub(super) struct Demand {
     loaded: Vec<bool>,
     wanted: RefCell<BTreeSet<u32>>,
     searched: RefCell<heather_k1::hash::HashSet<Vec<instance::Head>>>,
+    /// Nothing from this slot on exists. An import can't mean what comes after it.
+    end: u32,
 }
 
 impl Demand {
     fn want(&self, slot: u32) {
-        if self.loaded.get(slot as usize) == Some(&false) { self.wanted.borrow_mut().insert(slot); }
+        if slot < self.end && self.loaded.get(slot as usize) == Some(&false) { self.wanted.borrow_mut().insert(slot); }
     }
 
     /// Ask even for a name that is known. Another import could have it too,
@@ -171,7 +173,7 @@ impl Module {
     pub fn expect(&mut self, module: &str, runs: Vec<(u32, String)>, slots: usize, offer: Arc<dyn Imports>) {
         assert!(self.is_empty());
         self.names.expect(module, runs, Demand {
-            offer, loaded: vec![false; slots], wanted: Default::default(), searched: Default::default(),
+            offer, loaded: vec![false; slots], wanted: Default::default(), searched: Default::default(), end: slots as u32,
         });
     }
 
@@ -193,7 +195,7 @@ impl Module {
     pub(super) fn facts(&self) -> Vec<u32> {
         let mut out = vec![];
         if let Some(d) = &self.names.demand {
-            d.offer.facts(&|slot| d.loaded[slot as usize], &mut |slot| { d.want(slot); out.push(slot) });
+            d.offer.facts(&|slot| d.loaded[slot as usize], &mut |slot| if slot < d.end { d.want(slot); out.push(slot) });
         }
         out.extend(&self.registrations.facts);
         out
@@ -228,7 +230,9 @@ impl Module {
         let within = (slot as usize) < end;
         if within { self.db.get_mut().open(slot).map_err(|e| Error::kernel(e, "import slot"))? } else { self.db.get_mut().leave(slot) }
         self.count = slot as usize;
+        let outer = self.names.demand.as_mut().map(|d| (std::mem::replace(&mut d.end, slot), d.searched.take()));
         let result = f(self);
+        if let (Some(d), Some((end, searched))) = (&mut self.names.demand, outer) { (d.end, d.searched) = (end, searched.into()); }
         let next = std::mem::replace(&mut self.count, end);
         if within { self.db.get_mut().close().map_err(|e| Error::kernel(e, "import slot"))?; }
         self.count = end.max(next);
