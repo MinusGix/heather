@@ -129,7 +129,7 @@ fn Arrived(text, all: Text, trouble: Option<Error>) → Sort {
 }
 
 theorem Arrived::after({ text, all: Text }, { trouble: Option<Error> }, h: Arrived(text, all, trouble), t: Text): Arrived(t ++ text, t ++ all, trouble) {
-    match trouble generalizing (h) {
+    match trouble {
         None => by rw(h),
         Some(_) => Begins::after(h, t),
     }

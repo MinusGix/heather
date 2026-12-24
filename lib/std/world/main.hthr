@@ -52,14 +52,7 @@ fn run<R: Fetch, W: Attempts, X>(program: Program<Input<R>, Buffered<Careful<W>>
 }
 
 theorem worse_is_not_zero(status: u8): ¬(worse(status) = 0) {
-    rw(worse);
-    if h: status = 0 {
-        rw(Condition::taken(h));
-        by bv_decide
-    } else {
-        rw(Condition::skipped(h));
-        h
-    }
+    if h: status = 0 { by bv_decide } else { h }
 }
 
 // What a status of 0 says: `main` said so too, and nothing went wrong while reading or

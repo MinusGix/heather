@@ -1,0 +1,113 @@
+// What the numeric functions of the model take from MXCSR. This file is ours.
+import std::core::loop::{ chain, flip };
+import std::num;
+import x86::Arith::Convert;
+import x86::Arith::FloatArith;
+import x86::Arith::FloatCompare;
+import x86::Arith::FloatLane;
+import x86::Arith::Ieee;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Table;
+import x86::Init::Basic;
+import x86::Insn::Simd::SimdMath;
+import x86::State::Mxcsr;
+import x86::Std::BitVec;
+import x86::Std::Int;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Syntax::LaneSize;
+import x86::Syntax::General;
+import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::Thread::View;
+
+theorem FloatOp::steady(p: Precision, op: FloatOp, c: Mxcsr, old, x, y: Bits(FloatFormat::width(Precision::format(p)))): FloatOp::apply(p, op, Mxcsr::settings(c), old, x, y) == FloatOp::apply(p, op, c, old, x, y) {
+    match op {
+        _ => Refl()
+    }
+}
+
+theorem FloatArith::root_steady(p: Precision, c: Mxcsr, old, x, y: Bits(FloatFormat::width(Precision::format(p)))): FloatArith::squareRoot(p, Mxcsr::settings(c), old, x, y) == FloatArith::squareRoot(p, c, old, x, y) { Refl() }
+
+theorem FloatUnaryOp::round_steady(g: RoundGrid, p: Precision, c: Mxcsr, old, x, y: Bits(FloatFormat::width(Precision::format(p)))): FloatUnaryOp::lane(FloatUnaryOp::round(g), p, false, Mxcsr::settings(c), old, x, y) == FloatUnaryOp::lane(FloatUnaryOp::round(g), p, false, c, old, x, y) { Refl() }
+
+theorem FmaOrder::steady(op: FmaOp, p: Precision, order: FmaOrder, c: Mxcsr, old, x, y: Bits(FloatFormat::width(Precision::format(p)))): FmaOrder::apply(op, p, order, Mxcsr::settings(c), old, x, y) == FmaOrder::apply(op, p, order, c, old, x, y) {
+    match order {
+        _ => match op {
+            _ => Refl()
+        }
+    }
+}
+
+theorem FloatPredicate::steady(q: FloatPredicate, p: Precision, c: Mxcsr, old, x, y: Bits(FloatFormat::width(Precision::format(p)))): FloatPredicate::apply(q, p, Mxcsr::settings(c), old, x, y) == FloatPredicate::apply(q, p, c, old, x, y) { Refl() }
+
+theorem Rounding::steady(c: Mxcsr, y: Rounding): Mxcsr::settings(Rounding::apply(c, y)) == Rounding::apply(Mxcsr::settings(c), y) {
+    match y {
+        _ => Refl()
+    }
+}
+
+theorem Precision::steady(c: Mxcsr, p: Precision): Precision::control(Mxcsr::settings(c), p) == Mxcsr::settings(Precision::control(c, p)) {
+    match p {
+        _ => Refl()
+    }
+}
+
+theorem Fraction::steady(c: Mxcsr, k: Fraction): Fraction::control(Mxcsr::settings(c), k) == Mxcsr::settings(Fraction::control(c, k)) {
+    match k {
+        _ => Refl()
+    }
+}
+
+theorem Ieee::convert_steady(source, target: FloatFormat, c: Mxcsr, x: Bits(FloatFormat::width(source))): Ieee::convert(source, target, Mxcsr::settings(c), x) == Ieee::convert(source, target, c, x) { Refl() }
+
+theorem Ieee::of_int_steady(t: FloatFormat, c: Mxcsr, x: Int): Ieee::ofInt(t, Mxcsr::settings(c), x) == Ieee::ofInt(t, c, x) { Refl() }
+
+namespace Convert {
+    // What a conversion takes from MXCSR: the source decides how denormals are read, and the target
+    // how they are written.
+    fn between(src, dst: Precision, c: Mxcsr) → Mxcsr { Precision::control(c, src) with { flushToZero = (Precision::control(c, dst)).flushToZero } }
+
+    theorem between_steady(src, dst: Precision, c: Mxcsr): between(src, dst, Mxcsr::settings(c)) == Mxcsr::settings(between(src, dst, c)) {
+        match src {
+            _ => match dst {
+                _ => Refl()
+            }
+        }
+    }
+
+    theorem float_steady({ n: Nat }, src, dst: Precision, c: Mxcsr, x: Bits(n)): convertFloat(src, dst, Mxcsr::settings(c), x) == convertFloat(src, dst, c, x) {
+        let of = |d: Mxcsr| Ieee::convert(Precision::format(src), Precision::format(dst), d, Bits::zext(FloatFormat::width(Precision::format(src)), x));
+        chain(map_eq(of, _, _, between_steady(src, dst, c)), Ieee::convert_steady(Precision::format(src), Precision::format(dst), between(src, dst, c), Bits::zext(FloatFormat::width(Precision::format(src)), x)))
+    }
+
+    theorem int_steady({ n: Nat }, t: FloatFormat, c: Mxcsr, m: Nat, x: Bits(n), sign: Sign): floatToInt(t, Mxcsr::settings(c), m, x, sign) == floatToInt(t, c, m, x, sign) {
+        match sign {
+            _ => Refl()
+        }
+    }
+
+    theorem saturated_steady({ n: Nat }, t: FloatFormat, c: Mxcsr, m: Nat, x: Bits(n), sign: Sign): floatToSaturated(t, Mxcsr::settings(c), m, x, sign) == floatToSaturated(t, c, m, x, sign) { map_eq(|r: FloatResult(m)| FloatResult(value = if List::contains(r.raised, FloatException::invalid) { Sign::limit(sign, m, Ieee::unpack(t, c, Bits::zext(FloatFormat::width(t), x))) } else { r.value }, raised = r.raised), _, _, int_steady(t, c, m, x, sign)) }
+}
+
+theorem Conversion::steady({ n: Nat }, k: Conversion, c: Mxcsr, m: Nat, x: Bits(n)): Conversion::apply(Mxcsr::settings(c), m, x, k) == Conversion::apply(c, m, x, k) {
+    let whole = |src: Precision, fraction: Fraction, c: Mxcsr| Fraction::control(Precision::control(c, src), fraction);
+    have whole_steady: (src: Precision, fraction: Fraction) → whole(src, fraction, Mxcsr::settings(c)) == Mxcsr::settings(whole(src, fraction, c)) = |src, fraction| chain(map_eq(|c: Mxcsr| Fraction::control(c, fraction), _, _, Precision::steady(c, src)), Fraction::steady(Precision::control(c, src), fraction));
+    match k {
+        float(src, dst) => map_eq(FloatResult::resize(m), _, _, Convert::float_steady(IeeePrecision::precision(src), IeeePrecision::precision(dst), c, x)),
+        fromInt(sign, _, dst) => {
+            let last = |r: FloatResult(_)| if List::contains((FloatResult::resize(m, r)).raised, FloatException::overflow) { (FloatResult::resize(m, r)) with { raised = Cons(FloatException::inexact, (FloatResult::resize(m, r)).raised) } } else { FloatResult::resize(m, r) };
+            map_eq(last, _, _, Ieee::of_int_steady(Precision::format(IeeePrecision::precision(dst)), c, Sign::toInt(x, sign)))
+        },
+        toInt(fraction, src, sign, _) => {
+            let p = IeeePrecision::precision(src);
+            chain(map_eq(|d: Mxcsr| Convert::floatToInt(Precision::format(p), d, m, x, sign), _, _, whole_steady(p, fraction)), Convert::int_steady(Precision::format(p), whole(p, fraction, c), m, x, sign))
+        },
+        toSaturated(src, sign, _) => {
+            let p = SsePrecision::precision(src);
+            chain(map_eq(|d: Mxcsr| Convert::floatToSaturated(Precision::format(p), d, m, x, sign), _, _, Fraction::steady(c, Fraction::truncated)), Convert::saturated_steady(Precision::format(p), Fraction::control(c, Fraction::truncated), m, x, sign))
+        },
+        toByte(fraction, p, sign) => map_eq(FloatResult::resize(m), _, _, chain(map_eq(|d: Mxcsr| Convert::floatToSaturated(Precision::format(p), d, 8, x, sign), _, _, whole_steady(p, fraction)), Convert::saturated_steady(Precision::format(p), whole(p, fraction, c), 8, x, sign)))
+    }
+}

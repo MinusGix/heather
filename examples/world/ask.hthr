@@ -73,7 +73,7 @@ theorem ask_answers<R: Read, W: Write>(from: R, out: W, question: Text): {
         (Some(n), (after, _)) => answer(coming(from)) = Some((n, coming(after))),
     }, λ from later out => {
         rw(ask_eq(from, out, question), pull_is(from, _, _), coming_next(from));
-        match R.next(from) generalizing (later) {
+        match R.next(from) {
             (None, _) => Refl(),
             (Some(line), after) => {
                 rw(answer_next(line, coming(after)));

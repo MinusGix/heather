@@ -63,7 +63,7 @@ fn begun(t: Text, inside: Bool) → Nat {
 }
 
 theorem len_onto(c: u8, ws: List<Text>, some: 0 < len(ws)): len(onto(c, ws)) = len(ws) {
-    match ws generalizing (some) {
+    match ws {
         Nil => by omega,
         Cons(_, _) => Refl(),
     }

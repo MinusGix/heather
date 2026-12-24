@@ -22,6 +22,9 @@ struct Frame {
     file: Source,
     pending: std::vec::IntoIter<(PathBuf, Span)>,
 }
+impl Frame {
+    fn paths(&self) -> Vec<PathBuf> { self.pending.as_slice().iter().map(|(path, _)| path.clone()).collect() }
+}
 
 /// The folders where imports start. A project has its own files and the
 /// library. `a::b` is in the library if the project has no `a`.
@@ -196,6 +199,10 @@ fn resolve_import(roots: &Roots, path: &Path, names: &[&str]) -> Result<PathBuf,
         return Err(fail(escapes(own)));
     }
     Ok(resolved)
+}
+
+fn text(path: &Path, overlays: &BTreeMap<PathBuf, String>) -> std::io::Result<String> {
+    overlays.get(path).map_or_else(|| fs::read_to_string(path), |text| Ok(text.clone()))
 }
 
 fn frame(roots: &Roots, path: PathBuf, text: String) -> Result<Frame, String> {
@@ -399,7 +406,8 @@ pub fn discover_all(entries: &[&Path], roots: impl Into<Roots>) -> Result<Vec<So
 
 struct Search {
     roots: Roots,
-    /// Entries that nothing has imported so far.
+    /// Files that were read before their turn. An entry stays here until
+    /// something imports it.
     read: HashMap<PathBuf, Frame>,
     /// The place on the stack, or nothing once the file is in `order`.
     visited: HashMap<PathBuf, Option<usize>>,
@@ -420,7 +428,24 @@ impl Search {
         self.visit_inner(entry, Some(root_name), overlays)
     }
 
+    /// Read what a file imports on all cores. One that can't be read is left
+    /// for its turn, which says what is wrong and where.
+    fn read_ahead(&mut self, entry: &Frame, overlays: &BTreeMap<PathBuf, String>) {
+        let mut next = entry.paths();
+        loop {
+            next.sort_unstable();
+            next.dedup();
+            next.retain(|path| !self.visited.contains_key(path) && !self.read.contains_key(path));
+            if next.is_empty() { return }
+            let roots = &self.roots;
+            let frames = super::schedule::map(&next, |path| frame(roots, path.clone(), text(path, overlays).ok()?).ok());
+            next = frames.iter().flatten().flat_map(Frame::paths).collect();
+            self.read.extend(frames.into_iter().flatten().map(|frame| (frame.file.path.clone(), frame)));
+        }
+    }
+
     fn visit_inner(&mut self, entry: Frame, root_name: Option<&str>, overlays: &BTreeMap<PathBuf, String>) -> Result<(), String> {
+        self.read_ahead(&entry, overlays);
         let base = usize::from(root_name.is_some());
         self.visited.insert(entry.file.path.clone(), Some(base));
         let mut stack = vec![entry];
@@ -458,17 +483,14 @@ impl Search {
                     let child = match self.read.remove(&path) {
                         Some(frame) => frame,
                         None => {
-                            let text = match overlays.get(&path) {
-                                Some(overlay) => overlay.clone(),
-                                None => fs::read_to_string(&path).map_err(|e| {
-                                    diagnostic(
-                                        &label(&top.file.path),
-                                        &top.file.text,
-                                        span,
-                                        &format!("cannot read {}: {e}", path.display()),
-                                    )
-                                })?,
-                            };
+                            let text = text(&path, overlays).map_err(|e| {
+                                diagnostic(
+                                    &label(&top.file.path),
+                                    &top.file.text,
+                                    span,
+                                    &format!("cannot read {}: {e}", path.display()),
+                                )
+                            })?;
                             frame(&self.roots, path.clone(), text)?
                         }
                     };

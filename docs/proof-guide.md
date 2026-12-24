@@ -40,16 +40,15 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   `positivity`, from what is in scope: `d / (1 - c)` with `h: c < 1`. Where that fails, the message
   says which part it knows too little about. A hypothesis has to come before the `⁻¹` that needs it.
   `K.inv(x, h)` takes a proof of your own. See [the design](language/division-design.md).
-- `match f(x) { … }` in a proof splits on the value of `f(x)`, and the goal says in each arm what
-  it is there. Hypotheses about it change too if you list them: `match f(x) generalizing (h) { … }`.
 - `m + 1` is a pattern for `Succ(m)`, and `m + 2` for `Succ(Succ(m))`. As an expression, `m + 1` is still
   a sum, and the goal in that arm shows `Succ(m)`. `ℕ` can be written for `Nat`.
 - After `have h: P := …;` the name `h` stands for some proof of `P`, and nothing sees
   which one. The proof is checked once, however often `h` is used. That matters most where
   a value contains it, as in `K.inv(c + 1, Inr(pos))`. `let` keeps the value, and each use
   is a copy of it, so take `let` for numbers and functions and `have` for proofs.
-  `have ⟨x, h⟩ := lemma(…);` does this for an `∃`. With
-  `let ⟨x, h⟩`, the whole call is there once for each part, and again in their types.
+  `have h := lemma(…);` needs no type, since the lemma says it, and `have ⟨x, h⟩ := lemma(…);`
+  is the same for an `∃`. With `let ⟨x, h⟩`, the whole call is there once for each part, and
+  again in their types. An arm of a `match` changes what a `have` says and not what a `let` says.
 - `namespace Bound<K: OrderedRing>({ d: K → Sort }) { … }` puts these parameters in
   front of every `fn` and `theorem` inside. `section<…>(…) { … }` does it without a name.
 - A theorem's name can stand where a `∀` is expected, also when calls leave out some
@@ -107,6 +106,21 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   - `?3` is something the elaborator still has to find.
 - `match` on an argument is induction. Call the theorem on the smaller value. A part
   of a part is smaller too: `Cons(a, Cons(b, rest))` may recurse on `rest`.
+- In an arm of `match x { … }`, `x` is what the arm says it is, in the goal and in everything in scope
+  that mentions it. With `h: 0 < n`, the first arm of `match n { 0 => …, k + 1 => … }` has `h: 0 < 0`.
+  `match f(n) { true => …, false => … }` does the same for `f(n)`, as far as it is written that way. Three
+  rules go with it:
+  - `match h: f(n) { … }` gives each arm `h: f(n) = true` or `h: f(n) = false`. Use it for a lemma that
+    isn't in scope. A fact in scope says `true` already, and takes `h` too. `if let h: Some(x) = o { … } else { … }`
+    has `h: o = None` in the `else`.
+  - A call in the goal that computes by the value takes its step: in the `true` arm of `match p(k)`,
+    `count(Succ(k), p)` is `count(k, p) + 1`. The same goes for `if`, so
+    `theorem le_max(a, b: ℕ): a <= max(a, b) { if h: a <= b { h } else { by omega } }` needs no lemma about
+    `max`. A lemma that says what the call does finds nothing to rewrite afterwards. Leave it out.
+  - With `k + 1 with (ih)`, `ih` takes the facts about `n` as arguments: `ih(by omega)`. A call of the
+    theorem itself, `t(k, by omega)`, reads better.
+- `generalizing (acc)` after the value is only for `with (ih)`, and for something that doesn't mention the
+  value, so that `ih` holds for any `acc`. For a fact about the value it does nothing.
 - `P ∧ Q`, `P ∨ Q` and `P ↔ Q` are `And<P, Q>`, `Or<P, Q>` and `Iff<P, Q>`. With
   `h: P ↔ Q`, `h.mp` goes from left to right and `h.mpr` back. `&&` and `||` are
   for `Bool`.

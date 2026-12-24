@@ -47,6 +47,7 @@ about 10% means nothing. Two versions with the same instructions can differ by t
 - **Cycles** are time stamp ticks, divided by the ticks of a chain of additions that takes one cycle for each. It runs before and after, so a change of the clock doesn't matter.
 - **Turns.** All versions take a turn, then all take another, three times. The tables have the best round, and the worst in brackets. If the two are far apart, something else was running.
 - **One function in each file**, starting at a multiple of 64. Otherwise its place would depend on what was compiled before it.
+- **All that a call runs** counts: the test at its start, if the function has one, and the routines that it calls. On a page, "a call starts here" marks where C enters.
 
 Two things that misled us before: a compiler can drop work whose result nobody uses, so every answer is used. And a short input that comes again
 and again teaches the processor its jumps. `lower_bound`, `hash_probe` and `parse_decimal` go through many different inputs for this reason. `utf8_valid` with 16 KB is learned by heart, so

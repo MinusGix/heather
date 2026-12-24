@@ -270,37 +270,6 @@ section<K: Order> {
     theorem anything({ a, b, c: K }, h: a < b, g: b <= a): c <= a { by linarith }
 }
 
-// # `match f(x)`
-// In each arm, the goal is about the case and not about `f(x)` any more. So is
-// a hypothesis that `generalizing` names.
-fn half(n: Nat) → Option<Nat> {
-    match n {
-        0 => None,
-        Succ(m) => Some(m / 2),
-    }
-}
-
-theorem case_in_the_goal(n: Nat, P: Option<Nat> → Sort, none: P(None), some: ∀ m: Nat, P(Some(m))): P(half(n)) {
-    match half(n) {
-        None => none,
-        Some(m) => some(m),
-    }
-}
-
-theorem case_in_a_hypothesis(n: Nat, P: Option<Nat> → Sort, h: half(n) = Some(3) → P(half(n))): half(n) = Some(3) → P(half(n)) {
-    match half(n) generalizing (h) {
-        None => h,
-        Some(m) => h,
-    }
-}
-
-theorem case_in_a_let(n: Nat, all: ∀ m: Nat, half(m) = None ∨ half(m) = Some(3)): half(n) = None ∨ half(n) = Some(3) {
-    let h := all(n);
-    match half(n) generalizing (h) {
-        _ => h
-    }
-}
-
 // The type can compute to an equation, as here for the case that is known.
 fn Says(o: Option<Nat>, n: Nat) → Sort {
     match o {

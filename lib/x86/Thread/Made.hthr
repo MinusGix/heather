@@ -1,0 +1,32 @@
+// Values that stay folded. An instruction can make a value that is long to compute, such as the high
+// half of a product or a whole vector register. When a proof compares it with what was expected, it
+// should be compared as written: by its function and its inputs, and not bit by bit.
+//
+// A theorem is opaque once it is checked, so a function taken out of one is never unfolded, and
+// `Made::is` says what it computes. This file is ours.
+import std::core::loop::{ flip };
+import std::num;
+import x86::Base::Bits;
+import x86::Std::BitVec;
+import x86::Std::List;
+
+// Words of these widths, one after the other.
+fn Words(widths: List<Nat>) → Sort {
+    match widths {
+        Nil => Unit,
+        Cons(n, rest) => Pair<Bits(n), Words(rest)>
+    }
+}
+
+theorem Made::same_as(widths: List<Nat>, n: Nat, f: Words(widths) → Bits(n)): Sigma(|g: Words(widths) → Bits(n)| (x: Words(widths)) → g(x) == f(x)) { (f, |_| Refl()) }
+
+namespace Made {
+    // `f(x)`, folded.
+    fn by ({ widths: List<Nat> }, { n: Nat }, f: Words(widths) → Bits(n), x: Words(widths)) → Bits(n) { (same_as(widths, n, f)).fst(x) }
+
+    theorem is({ widths: List<Nat> }, { n: Nat }, f: Words(widths) → Bits(n), x: Words(widths)): by (f, x) == f(x) { (same_as(widths, n, f)).snd(x) }
+
+    // For a function of one word. workaround: [[k1-projection-against-a-slice]]. `is` gives `f((x, ()))`, and the
+    // kernel computes the word in it instead of seeing that it is `x`.
+    theorem one({ k, n: Nat }, g: Bits(k) → Bits(n), x: Bits(k)): by (|x: Words([k])| g(x.fst), (x, ())) == g(x) { is(|x: Words([k])| g(x.fst), (x, ())) }
+}

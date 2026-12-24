@@ -54,7 +54,7 @@ theorem not_nil<A>(xs: List<A>, x: A): is_nil(xs ++ [x]) = false {
 }
 
 theorem decimal_is_digits(fuel, n: Nat, room: n <= fuel): all_bit(decimal_digits(fuel, n), is_digit) = true ∧ is_nil(decimal_digits(fuel, n)) = false {
-    match fuel generalizing (n, room) {
+    match fuel {
         Zero => by ground(decimal_digits, digit_is(n, by omega), all_bit),
         Succ(rest) => match lt_or_ge(n, 10) {
             Inl(small) => by ground(decimal_one(Succ(rest), n, by omega), digit_is(n, small), all_bit),

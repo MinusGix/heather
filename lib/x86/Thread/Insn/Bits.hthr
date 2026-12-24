@@ -55,19 +55,13 @@ import x86::Thread::Tree;
 import x86::Thread::Update;
 import x86::Thread::View::{ View };
 import x86::Thread::Insn::Common;
+import x86::Syntax::Instr;
+import x86::Thread::Again;
+import x86::Thread::InstrRecipe;
+import x86::Thread::Recipe;
+import x86::Thread::Insn::Recipes;
 
 namespace Follows {
-    theorem quirk({ cx: Running }, { a, b: Bool }, q: Quirk, { β: Sort }, f: Bool → Sem(β), y: Undefined → Act(β), v: View, each: (c: Bool) → From(cx, a, b, v, f(c), y)): From(cx, a, b, v, Sem::bind(Sem::quirk(q), f), y) {
-        have at: (o: Option<Choice>) → From(cx, a, b, v, Sem::bind(match o {
-            Some(d) => Sem::usually(d, CpuModel::hasQuirk(cx.env.cpu, q)),
-            None => Sem::pure(CpuModel::hasQuirk(cx.env.cpu, q))
-        }, f), y) = |o| match o {
-            Some(d) => |p, s, m, w, same, clean, met| |c| each(_, p, s, m, w, same, clean, met),
-            None => each(_)
-        };
-        |p, s, m, w, same, clean, met| at(Quirk::liftedBy(q), p, s, m, w, same, clean, met)
-    }
-
     theorem set_nat(cx: Running, sz: Size, dst: Gpr, k: Nat, c: FlagChange, e: FlagEffect): Follows(cx, false, false, Sem::bind(BitOps::writeNat(sz, dst, k), |_| FlagEffect::write(c, e)), |u| Act::bind(Act::writeGpr(sz, dst, Bits::ofNat(Size::bits(sz), k)), |_| Act::effect(u.flags, c, e))) { then(cx := cx, a := false, b := false, c := false, BitOps::writeNat(sz, dst, k), |_| FlagEffect::write(c, e), Act::writeGpr(sz, dst, Bits::ofNat(Size::bits(sz), k)), |_, u| Act::effect(u.flags, c, e), write_gpr(cx := cx, b := false, sz, dst, Bits::ofNat(Size::bits(sz), k)), |_| effect(cx := cx, b := false, c, e)) }
 
     theorem count_zeros(cx: Running, start: Half, size: Size16Up, dst: Gpr, src: RegMem(Size16Up::size(size)), e: FlagEffect): Follows(cx, false, false, BitOps::run(BitOps::countZeros(start, size, dst, src, e)), |u| Act::bitOps(u, BitOps::countZeros(start, size, dst, src, e))) {
@@ -174,13 +168,14 @@ namespace Follows {
         }), h)
     }
 
-    theorem bit_ops(cx: Running, i: BitOps): Follows(cx, false, true, BitOps::run(i), |u| Act::bitOps(u, i)) {
-        match i {
-            scan(start, size, dst, src) => later(cx := cx, a := false, code := BitOps::run(BitOps::scan(start, size, dst, src)), x := |u| Act::bitOps(u, BitOps::scan(start, size, dst, src)), scan(cx, start, size, dst, src)),
-            countZeros(start, size, dst, src, e) => later(cx := cx, a := false, code := BitOps::run(BitOps::countZeros(start, size, dst, src, e)), x := |u| Act::bitOps(u, BitOps::countZeros(start, size, dst, src, e)), count_zeros(cx, start, size, dst, src, e)),
-            popcnt(size, dst, src, e) => later(cx := cx, a := false, code := BitOps::run(BitOps::popcnt(size, dst, src, e)), x := |u| Act::bitOps(u, BitOps::popcnt(size, dst, src, e)), popcnt(cx, size, dst, src, e)),
-            setcc(cond, dst) => setcc(cx, cond, dst),
-            _ => never(cx := cx, a := false, b := true, BitOps::run(i), ())
+    theorem bit_ops(cx: Running, i: BitOps, v: View, keeps: Stays(cx, Instr::savesFlags(Instr::bitOps(i)), Instr::tears(Instr::bitOps(i)), |u| Act::bitOps(u, i), v)): From(cx, false, true, v, BitOps::run(i), |u| Act::bitOps(u, i)) {
+        have loads: (i: BitOps) → Follows(cx, false, false, BitOps::run(i), |u| Act::bitOps(u, i)) → From(cx, false, true, v, BitOps::run(i), |u| Act::bitOps(u, i)) = |i, h| later(cx := cx, a := false, code := BitOps::run(i), x := |u| Act::bitOps(u, i), h)(v);
+        match i generalizing (keeps) {
+            scan(start, size, dst, src) => loads(BitOps::scan(start, size, dst, src), scan(cx, start, size, dst, src)),
+            countZeros(start, size, dst, src, e) => loads(BitOps::countZeros(start, size, dst, src, e), count_zeros(cx, start, size, dst, src, e)),
+            popcnt(size, dst, src, e) => loads(BitOps::popcnt(size, dst, src, e), popcnt(cx, size, dst, src, e)),
+            setcc(cond, dst) => setcc(cx, cond, dst)(v),
+            _ => described(cx, BitOps::run(i), BitOps::recipe(i), BitOps::recipe_runs(i), Instr::recipe_fits(Instr::bitOps(i)), v, keeps)
         }
     }
 }

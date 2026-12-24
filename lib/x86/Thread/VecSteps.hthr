@@ -1,0 +1,138 @@
+// The steps of vector instructions, for `Recipe`. Each stands for one function of the model. This
+// file is ours.
+import std::num;
+import x86::Arith::Ieee;
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Init::Basic;
+import x86::Sem::Physical;
+import x86::State::Regs;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Syntax::LaneSize;
+import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::Syntax::VecShape;
+import x86::Thread::FloatSteps;
+import x86::Thread::Made;
+import x86::Thread::Spans;
+
+// Steps that give a value.
+inductive VecAsk {
+    // A part of a register.
+    part(w: Span, r: VReg),
+    // The right operand of an operation: a register, or memory. An SSE form needs an address that is a
+    // multiple of 16.
+    source(s: VecShape::Shape, w: Span, x: VecSource),
+    // Both operands of a comparison.
+    pair(s: VecShape::Shape, left: VReg, right: VecSource),
+    // What a move asks of its address.
+    alignment(x: Alignment, s: VecShape::Shape, a: Address),
+    // The memory operand of a move, which needs no alignment.
+    load(s: VecShape::Shape, a: Address),
+    // An operand of one element.
+    scalar(s: VecShape::Shape, x: VecSource),
+    // The second operand of a SHA instruction. Some processors take any address for it, and the view asks
+    // for a multiple of 16 on all of them.
+    shaSource(x: VecMem),
+    // A general register or memory.
+    general(sz: Size, x: GprMem),
+    // Lanes of numbers, and an operand that they read.
+    float(a: FloatAsk),
+    // How the lowest numbers of a register and of an operand compare.
+    order(kind: CompareKind, p: SsePrecision, e: Encoding, left: VReg, right: VecMem)
+}
+
+// Steps that change something.
+inductive VecTell {
+    // A result, one element after the other.
+    lanes(s: VecShape::Shape, r: VReg),
+    // A result as one value.
+    whole(e: Encoding, l: Length, r: VReg),
+    // A result in the lowest element, with what goes above it.
+    scalar(s: VecShape::Shape, r: VReg),
+    // A result of 64 bits, with zeros above it.
+    half(s: VecShape::Shape, r: VReg),
+    store(s: VecShape::Shape, a: Address),
+    // A general register or memory. A narrow result clears the rest of the register.
+    general(sz: Size, x: GprMem),
+    gpr(g: Gpr),
+    // Every register keeps only its low half.
+    clearUpper
+}
+
+namespace VecAsk {
+    fn sha → VecShape::Shape { Shape::whole(Encoding::legacy, Length::v128, Size::b64) }
+
+    fn In(a: VecAsk) → Sort {
+        match a {
+            load(_, _) => Atomicity,
+            float(a) => Words(a.widths),
+            _ => Unit
+        }
+    }
+
+    fn Out(a: VecAsk) → Sort {
+        match a {
+            part(w, _) => Bits(Span::bits(w)),
+            source(_, w, _) => Bits(Span::bits(w)),
+            pair(s, _, _) => Pair<Bits(Shape::bits(s)), Bits(Shape::bits(s))>,
+            alignment(_, _, _) => Atomicity,
+            load(s, _) => Bits(Shape::bits(s)),
+            scalar(s, _) => Bits(Size::bits(s.lane)),
+            shaSource(_) => Bits(128),
+            general(sz, _) => Bits(Size::bits(sz)),
+            float(a) => Bits(a.n),
+            order(_, _, _, _, _) => FloatOrder
+        }
+    }
+
+    // Whether the step may read memory, and so refuse with a page fault.
+    fn faults(a: VecAsk) → Bool {
+        match a {
+            part(_, _) => false,
+            alignment(_, _, _) => false,
+            float(a) => FloatRead::faults(a.from),
+            _ => true
+        }
+    }
+}
+
+namespace VecTell {
+    fn In(t: VecTell) → Sort {
+        match t {
+            lanes(s, _) => Bits(Shape::bits(s)),
+            whole(_, l, _) => Bits(Length::bits(l)),
+            scalar(_, _) => Bits(128),
+            half(_, _) => Bits(64),
+            store(s, _) => Pair<Atomicity, Bits(Shape::bits(s))>,
+            general(sz, _) => Bits(Size::bits(sz)),
+            gpr(_) => Bits(64),
+            clearUpper => Unit
+        }
+    }
+
+    fn faults(t: VecTell) → Bool {
+        match t {
+            store(_, _) => true,
+            general(_, _) => true,
+            _ => false
+        }
+    }
+
+    // A store of more than 8 bytes may be stopped halfway by a page fault.
+    fn tears(t: VecTell) → Bool {
+        match t {
+            store(_, _) => true,
+            _ => false
+        }
+    }
+}
+
+namespace VecTell {
+    // The registers that VEX can name.
+    fn named → List<VReg> { [bv(0, 5), bv(1, 5), bv(2, 5), bv(3, 5), bv(4, 5), bv(5, 5), bv(6, 5), bv(7, 5), bv(8, 5), bv(9, 5), bv(10, 5), bv(11, 5), bv(12, 5), bv(13, 5), bv(14, 5), bv(15, 5)] }
+}

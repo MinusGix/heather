@@ -1,0 +1,31 @@
+// Every recipe of `InstrRecipe` is what the model does. This file is ours.
+import std::num;
+import x86::Init::Basic;
+import x86::Insn::Instr;
+import x86::Syntax::Instr;
+import x86::Thread::Insn::CryptoRecipes;
+import x86::Thread::Insn::FloatRecipes;
+import x86::Thread::Insn::Recipes;
+import x86::Thread::Insn::VecRecipes;
+import x86::Thread::InstrRecipe;
+
+theorem Instr::recipe_runs(i: Instr): Recipe::Runs(Instr::exec(i), Instr::recipe(i)) {
+    match i {
+        move(i) => Move::recipe_runs(i),
+        arithmetic(i) => Arithmetic::recipe_runs(i),
+        shift(i) => Shift::recipe_runs(i),
+        bitOps(i) => BitOps::recipe_runs(i),
+        exchange(i) => Exchange::recipe_runs(i),
+        flag(i) => FlagInstr::recipe_runs(i),
+        simdMove(i) => SimdMove::recipe_runs(i),
+        simdInt(i) => SimdInt::recipe_runs(i),
+        simdCompare(i) => SimdCompare::recipe_runs(i),
+        simdShuffle(i) => SimdShuffle::recipe_runs(i),
+        crypto(i) => Crypto::recipe_runs(i),
+        state(i) => StateInstr::recipe_runs(i),
+        simdFloat(i) => SimdFloat::recipe_runs(i),
+        simdMath(i) => SimdMath::recipe_runs(i),
+        simdConvert(i) => SimdConvert::recipe_runs(i),
+        _ => ()
+    }
+}

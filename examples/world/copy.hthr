@@ -45,10 +45,10 @@ theorem fill_whole<R: Fetches, F: Attempts>(draft: F, from: R, empty: F.text(dra
     let out := (copy(input, writer(draft))).snd;
     have all: out.close.text = F.text(draft) ++ contents(input) := writer_text(copy_adds(input, writer(draft)));
     rw(empty) in all;
-    let came := Input::reads(from);
+    have came := Input::reads(from);
     rw(fill, Input::close, copy_drains(input, writer(draft)));
     match out.close.finish {
-        complete(_, whole) => match (drained(input)).trouble generalizing (came) {
+        complete(_, whole) => match (drained(input)).trouble {
             None => chain(whole, chain(all, came)),
             Some(_) => (),
         },
@@ -63,16 +63,16 @@ theorem copy_to_is_safe<R: Fetches, F: Attempts, D: Safe<F>>(from: R, disk: D, n
     let trouble := copy_to(from, &mut disk, name);
     Placed(was, D.held(disk, name), R.rest(from), trouble)
 } {
-    let empty := D.fresh(disk, name);
-    let start := D.drafted(disk, name, name);
+    have empty := D.fresh(disk, name);
+    have start := D.drafted(disk, name, name);
     rw(copy_to);
-    match D.draft(disk, name) generalizing (empty, start) {
-        (made, disk) => match made generalizing (empty) {
+    match D.draft(disk, name) {
+        (made, disk) => match made {
             Err(_) => by ground(start, Placed),
             Ok(draft) => {
-                let whole := fill_whole(draft, from, empty);
-                match fill(draft, from) generalizing (whole) {
-                    (draft, trouble) => match trouble generalizing (whole) {
+                have whole := fill_whole(draft, from, empty);
+                match fill(draft, from) {
+                    (draft, trouble) => match trouble {
                         None => by ground(D.placed(disk, draft, name), whole, start, Placed),
                         Some(_) => by ground(D.discarded(disk, draft, name), start, Placed),
                     }

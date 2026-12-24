@@ -146,7 +146,7 @@ fn InTurn<R, A, S>(inst source: Operator::Source<R, A>, body: A → S → S, fro
 theorem in_turn_rounds<R, A, S>(inst source: Operator::Source<R, A>, body: A → S → S, from: R): InTurn(body, from) {
     Source::induct(InTurn(body), λ from later s => {
         rw(in_turn_next(body, from, s), ended_next(from), coming_next(from));
-        match source.next(from) generalizing (later) {
+        match source.next(from) {
             (None, _) => Refl(),
             (Some(a), after) => later(body(a, s)),
         }

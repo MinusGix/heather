@@ -873,7 +873,7 @@ its own slots and one word for the address to return to. `room` takes the larges
 theorem fibonacci_room(depth: Nat): room(…, depth)(fibonacci) = 2 * depth
 ```
 
-- **Without recursion**, `room` is one number for the program, and `native_answers` doesn't mention the depth. `no_recursion` is the test for it: looking one level deeper than there are routines finds nothing more.
+- **Without recursion**, `room` is one number for the program, and `native_answers` doesn't mention the depth. `no_recursion` is the test for it: neither the routine nor one that it gets to can come back to itself.
 - **With recursion** it grows with the depth, and the depth depends on the arguments. `compiled_right` says it for each depth. Whoever starts the program must give it that much stack, or show that the depth is small. A processor
   wouldn't tell us: it only stops at a page that isn't there.
 
@@ -1033,8 +1033,8 @@ depends on there being only one row.
 ## 11. The machine underneath
 
 **Agreed:** all of [Rattle's model](rattle-x86-model-design.md), never a reduced copy, with views on top. It
-[matched real processors](rattle-x86-port.md#checking-it-against-real-processors) on 12,257 cases, with no difference
-found and 29 cases undecided.
+[matched real processors](rattle-x86-port.md#checking-it-against-real-processors) in 13,396 cases. No difference was
+found, and 134 cases are undecided.
 
 The full model has several processors, store buffers, page tables, interrupts and guests. A
 compiler proof can't mention all that at every step. So there are views, each proved from
@@ -1077,7 +1077,8 @@ bytes that we emit.
     accessed or dirty.
   - After an interrupt or a page fault the kernel brings the thread back with the same view. It may be on another
     processor, in other physical memory, with other page tables.
-  - The kernel doesn't interrupt the same instruction forever.
+  - The kernel doesn't interrupt the same instruction forever. A `rep movsb` may stop halfway as often as it likes, but
+    has to finish at some point.
   - Processors keep running.
 
 **How this fits a real Linux process:**
@@ -1108,13 +1109,20 @@ bytes that we emit.
 
 **Instructions.** One function, [`Act`](../../lib/x86/Thread/Act.hthr), says what each instruction does to a view, using the model's own
 arithmetic. One theorem says that the full model does the same (`Insn/Run`). It covers the 64-bit integer
-instructions in all four sizes: moves, extensions, LEA, CMOV, the ALU operations, multiply and divide, shifts and
-rotates, bit scans and counts, SETcc, push, pop to a register, jumps, calls and returns.
+instructions in all four sizes with BMI1, BMI2 and ADX, vectors of 128 and 256 bits with SSE and AVX, SHA, AES,
+PCLMULQDQ, scalar and packed floating point, and MOVS and STOS with REP. [The list](x86-instructions.md#what-is-covered) also says what is missing:
+above all locked forms, FS and GS, AVX-512 and x87. If the code generator uses one of these, the proof asks for something
+false.
 
-It doesn't cover: BSWAP, the BT family, ANDN, BEXTR, BZHI, BLSR, PDEP and PEXT, CRC32, MULX, ADCX and ADOX, double shifts,
-rotates through the carry, LEAVE, pop to memory, locked forms, XCHG, FS and GS, 32-bit addresses, the APX forms, string
-instructions, or anything with vectors. If the code generator uses one of these, the proof asks for something false.
-[The issue](../../issues/x86-view-more-instructions.md) says how to add one.
+Most instructions are a *recipe*, a few lines that say what is read, computed and written, and one line of proof. Everything else follows
+from that. [How to add one](x86-instructions.md#adding-one).
+
+[How the view shows vectors](x86-vectors.md): XMM and YMM registers as the value that was written, and lanes in theorems about
+bits. MXCSR's settings are in the view, and its flags aren't.
+
+**What a program needs of the processor** is a list of features, such as `[avx, avx2, bmi1]`. `Code::RightWith(features, code)`
+computes that the bytes are these instructions on a processor with these features, and `Rights::using(own, features)`
+gives the right to use them.
 
 **What an instruction leaves undefined** is chosen anew at each step, so a proof can't use it.
 
@@ -1127,20 +1135,11 @@ returns the wrong register: for each, what `Program::run` asks for is
 [proved false](../../lib/x86/Thread/Programs/Wrong.hthr). That says the rule can't be used on them. It doesn't say
 that no proof exists by another way.
 
-**Checking time grows with the length of the code**, for code without jumps:
-
-| Instructions | Elaborator steps, registers only | Kernel time | Steps, every 4th a load | Kernel time |
-| --- | --- | --- | --- | --- |
-| 32 | 0.79 million | 3 ms | 0.80 million | 10 ms |
-| 64 | 1.56 million | 6 ms | 1.59 million | 22 ms |
-| 128 | 3.11 million | 10 ms | 3.21 million | 110 ms |
-
-The steps are exact. The times are from a busy machine, where the last one was 24 ms on another run. Checking that 128
-instructions' bytes decode takes 32,000 steps.
-
-A path is one declaration, and one declaration may take 10 million steps. So about 400 instructions fit in
-a path. Longer code needs a stop in between. The code after an `if` is followed once for each way,
-so several `if`s in a row need stops where they meet.
+**Checking time is linear in the length of the code**, for code without jumps: 6 to 10 thousand steps for each instruction,
+elaborator and kernel together, also with loads and vectors ([the numbers](x86-instructions.md#what-checking-costs)). A path is one
+declaration, and one declaration may take 10 million steps. So about 1,500 instructions fit in a path. Longer code needs
+a stop in between. The code after an `if` is followed once for each way, so several `if`s in a row need stops where they
+meet.
 
 Threads later mean a weaker assumption and another view, not another machine.
 
@@ -1177,7 +1176,7 @@ about 250 bytes: `lower_bound` (451 bytes, 19 million steps, half a second) is p
 | --- | --- | --- |
 | `Elf::read` | the format: a function that takes a file apart into sections and symbols, or refuses it | yes, it is the specification |
 | `Elf::Linked` | what a linker and a loader make of such a file | yes, an assumption about them |
-| `object` | writes the file from names and code | no, `object_reads` says what `Elf::read` finds in it |
+| `object` | writes the file from the code and the names, each with its place in it | no, `object_reads` says what `Elf::read` finds in it |
 | `Exported` | the claim about one function in the file | read it to know what you get |
 
 **The format is a reader, not a list of bytes.** `Elf::read` says what a file *means*, for any file that it accepts, and knows nothing of our writer. So the
@@ -1187,10 +1186,10 @@ relocations, or with a kind of section that isn't described, is refused. Accepti
 **What the linker is assumed to do**, in words: each section that the program has in memory gets an address, its bytes are there, all of it is in the lower half of the
 addresses, and a global symbol's address is the start of its section plus the symbol's value. The code section holds what the thread may run (`Rights::Holds`).
 
-**What the theorem says.** `Exported(file, name, parts, n, tested, stack)`: whoever links and loads this file and calls the address of `name` with any arguments in place gets one of two things.
+**What the theorem says.** `Exported(file, name, n, facts, tested, stack)`: whoever links and loads this file and calls the address of `name` with any arguments in place gets one of two things.
 
 - The call returns the function's result, as in `Answers` (§10).
-- The call stops the program, because a tested precondition doesn't hold, or a buffer that changes has a byte in common with another one. `tested` says which preconditions are tested.
+- The call stops the program, because a tested precondition doesn't hold, or a buffer that changes has a byte in common with another one. `tested` says which preconditions are tested, and `facts` which buffers change and which ones come back.
 
 The three facts that `Answers` asks for, that the bytes are there, that they are in the lower half, and that the call goes to their first byte, come from `Linked`. The others stay with the caller: the stack, the return address,
 and that the buffers are as long as the caller says.
@@ -1206,9 +1205,8 @@ memcpy:  call  separate      do to and from have a byte in common?
          ud2                 yes: the program stops here
 next:    call  small         is n <= len(to) and n <= len(from)?
          cmp   eax, 0
-         jne   copy
+         jne   copy          copy is the function's code
          ud2
-copy:    …
 ```
 
 | | Example | At a call from C |
@@ -1224,7 +1222,7 @@ copy:    …
 also at `NULL`. Two buffers that are only read may be the same memory.
 
 **The theorem covers them.** It has no hypothesis that the preconditions hold or that the buffers are separate. If a test fails, the program stops at the `ud2`, and nothing in the buffers has changed. If all of them succeed, the function has the proofs that it asked for.
-A function without anything to test has no extra code. `memcpy` grows from 47 bytes to 270.
+A function without anything to test has no extra code, and its name is at its code. `memcpy` has 47 bytes, 32 for the drawing above, and 191 for the two tests.
 
 **What isn't tested is an assumption about the caller, and is listed like an axiom**, in the output of `heather build` and in the header:
 
@@ -1237,33 +1235,47 @@ Assumed about the caller:
 
 A call from Heather has the proofs, so it needs no tests and goes to the function's own code.
 
-**A function that calls others** has them in its own code. `parts` is a program: the function first, then all that it calls, directly or not. The command finds
-them in the `needs` of the code (§7), and the whole program is what stands at the function's name. So no linker has to join calls, and the proof about one name
-needs no other. Two exported functions that call the same third one have a copy each. One copy needs either one theorem for the whole file, which is longer than
-one proof may be for more than a few functions, or relocations.
+**A file has each routine once.** Its code is one program: the exported functions, all that they call, directly or not, and the tests. The command finds what is called
+in the `needs` of the code (§7). If five functions call `mix`, or `mix` is exported, too, there is one `mix`. Functions that take the same buffers share one test for them. Calls inside of a
+file are finished when it is written, so no linker has to join them. The calls and the jumps in the drawing come last, 16 bytes for each test.
+
+**Each routine has a theorem of its own**, since the kernel can't evaluate a whole file in one proof. They fit together because the file says beforehand what it claims
+([placed.hthr](../../lib/native/object/placed.hthr)). For each routine it lists
+
+- where it starts,
+- its facts: the buffers that it changes, those that it gives back, and its words of stack,
+- its code, as literal bytes.
+
+`made(layout, x)` says that the compiler gives exactly these bytes and facts for `x`, if all others are as listed. Nothing has to be assumed about the order: a routine may call one that
+comes later, or itself. `file_there` takes one such proof for each routine and a cheap test that each starts where the one before it ends. It says that the file, wherever it is loaded, is a program in
+memory, which is all that the theorems of §10 ask for. So one more function in a file is one more theorem, and makes none of the others longer.
 
 `stack` is how many words the caller has to leave free below the function's own. It is a number that the kernel computed, or `None` for a function that calls itself, where the number depends on the
 arguments. Then the theorem says only that some number is enough. The header has it in bytes: `Uses 48 bytes of stack.`
 
-**What the kernel evaluates: all of it.** For each function the kernel checks that `compile` gives these literal bytes, and once that `object` gives this literal file. Measured in its steps:
+**What the kernel evaluates: all of it.** For each routine the kernel checks that the compiler gives these literal bytes, and once that `object` gives this literal file. Measured in its steps:
 
 | | code | steps |
 | --- | --- | --- |
-| `memcpy`, with 223 bytes of tests | 270 bytes | 10.6 million |
-| `sum`, which has nothing to test | 92 | 3.7 |
-| `memchr` | 154 | 5.4 |
-| `memcmp` | 205 | 7.1 |
-| `lower_bound` | 481 | 20 |
+| `sum` | 92 bytes | 3.7 million |
+| `memchr` | 124 | 4.4 |
+| `memcmp` | 158 | 5.4 |
+| `lower_bound` | 451 | 19 |
+| `memcpy` | 47 | 2.0 |
+| the test that two buffers are separate | 160 | 6.8 |
+| the test of `n <= len(to)` and `n <= len(from)` | 31 | 1.2 |
+| the file with all five and their tests | 1,806 | 1.5 |
 
 A theorem that evaluates a program may take 100 million steps, ten times as many as others. So there is room for about 2,500 bytes of code in one function. The reader's limit comes first
 for long chains of operations: [about 55 in a row](../../issues/native-reader-long-functions.md), or 1,000 bytes. A longer function is refused, with that reason. A file can have many functions, since each has its own theorem.
-A build of all five takes 7 seconds. Most of it is
+A build of all five takes 5.5 seconds. Most of it is
 [loading `lib/native`](../../issues/many-imports-rescope-names.md).
 
 So there is one kind of file, and none whose bytes were only computed by a program that nobody checked. When the compiled compiler
 runs (stage 3 below), that will be a second kind, and the output must say which one it is.
 
-**How the command does it.** First it asks the kernel for the bytes: `Native::outcome` gives the code or the reason why there is none, and `Elf::file_outcome` the file. Nothing rests on these answers.
+**How the command does it.** First it asks the kernel for the bytes: `Native::outcome` gives the code of a routine or the reason why there is none, and `Native::file_outcome` the file. Nothing rests on these answers.
+All routines that call nothing are in one question, since each question has to load what it mentions. The others come after what they call, because a call has the distance in it.
 Then it writes a module with the literal bytes and the theorems above. The file is written only if the kernel accepts that module. `--proof <file>` keeps it, and `heather check` proves it again.
 
 **Tables, more routines and relocations** fit without a new start. A section is a name, a kind, flags and contents, and the writer takes a list of them. A table is one more section. A relocation is
@@ -1319,7 +1331,7 @@ For Minus. Each works in the recommended way today.
 25. **Where are the library's checked modules kept?** The first `heather run` or `heather build` checks this compiler's proofs, 41 seconds on four cores. They are kept in `~/.cache/heather` for all projects of a user. On
    2026-12-23 you agreed that each project keeps everything in its own `target/cache`, before the compiler was among it, and then each new project would start with that wait. *Recommended:* the library's modules in one
    place, a project's own in its `target/cache`. [Decision 1 of the projects](../infrastructure/projects-and-packaging-design.md#6-decisions-for-minus) has the reasons on both sides.
-26. **Does `heather run` check the proof about the bytes that it runs?** *Example:* `heather run main::sum 10,20,12` takes about 3.5 seconds, and most of that is loading the compiler and checking. *Recommended:* yes, and it does since 2026-12-24. Before,
+26. **Does `heather run` check the proof about the bytes that it runs?** *Example:* `heather run main::sum 10,20,12` takes about 1.8 seconds, and most of that is loading the compiler and checking. *Recommended:* yes, and it does since 2026-12-24. Before,
    the recommendation was no. Answer 23 speaks for it, and without C nothing else stands behind the answer on the screen. The other way is faster, and then the output has to say that nothing was checked.
 29. **What happens when a test at the entry fails?** *Example:* C calls `memcpy(to, 4, from, 4, 9)`. The program stops at a `ud2`, and the shell says "Illegal instruction". *Recommended:* leave it so. The C signature is the same as without
    tests, nobody can overlook it, and nothing was changed. The other way is one more way to return, which C has to look at and can forget. `memcpy` has no room for it: its result already takes both registers that C reads.

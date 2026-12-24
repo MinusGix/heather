@@ -121,22 +121,34 @@ impl Elab<'_, '_> {
     }
 
     /// Replace the fields of known instances by what they are.
-    pub(super) fn opened(&mut self, x: E, d: usize) -> Result<E> {
+    pub(super) fn opened(&mut self, x: E, d: usize) -> Result<E> { self.opened_in(x, &mut HashMap::default(), d) }
+
+    fn opened_in(&mut self, x: E, done: &mut HashMap<E, E>, d: usize) -> Result<E> {
+        if let Some(&y) = done.get(&x) { return Ok(y) }
         self.a.tick(d)?;
         let node = self.a.get(x);
-        if let App(f, instance) = node && let Global(id, _) = self.a.head_of(f)
-            && let Some(&(of, _)) = self.module.observations.get(&id) && let family = &self.module.families[&of] && family.class && family.eta
-            && self.a.head_args(f).1.len() == family.params.len()
-        {
-            let built = self.a.whnf(self.module, instance, d)?;
-            if let (Global(ctor, _), fields) = self.a.head_args(built) && self.module.built_by(ctor) == Some(of) {
-                let at = family.params.len() + (id - of - 2) as usize;
-                return self.opened(fields[at], d + 1);
+        let y = if let Some(field) = self.given_field(x, d)? { self.opened_in(field, done, d + 1)? } else {
+            let node = node.map(|child, _| self.opened_in(child, done, d + 1))?;
+            if node == self.a.get(x) { x } else {
+                let y = self.a.put(node)?;
+                if matches!(node, App(..)) { self.a.beta(y)? } else { y }
             }
-        }
-        let node = node.map(|child, _| self.opened(child, d + 1))?;
-        let x = self.a.put(node)?;
-        if matches!(node, App(..)) { self.a.beta(x) } else { Ok(x) }
+        };
+        done.insert(x, y);
+        Ok(y)
+    }
+
+    /// What a known instance has for this field.
+    fn given_field(&mut self, x: E, d: usize) -> Result<Option<E>> {
+        let App(f, instance) = self.a.get(x) else { return Ok(None) };
+        let Global(id, _) = self.a.head_of(f) else { return Ok(None) };
+        let Some(&(of, _)) = self.module.observations.get(&id) else { return Ok(None) };
+        let family = &self.module.families[&of];
+        if !family.class || !family.eta || self.a.head_args(f).1.len() != family.params.len() { return Ok(None) }
+        let at = family.params.len() + (id - of - 2) as usize;
+        let built = self.a.whnf(self.module, instance, d)?;
+        let (Global(ctor, _), fields) = self.a.head_args(built) else { return Ok(None) };
+        Ok((self.module.built_by(ctor) == Some(of)).then(|| fields[at]))
     }
 
     /// `method` of `class` at this type, with the operands.

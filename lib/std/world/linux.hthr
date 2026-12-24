@@ -180,14 +180,14 @@ fn Asked<F>(sent: F → Text, t: Text, file: F, got: Pair<Result<Nat, Error>, F>
 }
 
 theorem asked_later<F>({ sent: F → Text }, { t: Text }, { before, file: F }, same: sent(file) = sent(before), got: Pair<Result<Nat, Error>, F>, asked: Asked(sent, t, file, got)): Asked(sent, t, before, got) {
-    match got generalizing (asked) {
+    match got {
         (Ok(_), _) => by ground(asked, same),
         (Err(_), _) => by ground(asked, same),
     }
 }
 
 theorem asks_once<F>({ sent: F → Text }, { file: F }, { t: Text }, got: Pair<Answer<Nat>, F>, took: Took(sent, file, t, got)): Insist(Asked(sent, t), file, got) {
-    match got generalizing (took) {
+    match got {
         (Answer::did(_), _) => took,
         (Answer::interrupted, _) => λ last asked => asked_later(took, last, asked),
         (Answer::failed(_), _) => took,
@@ -201,15 +201,14 @@ theorem File::sends_some<F: Takes>(file: F, t: Text): Asked(F.sent, t, file, Fil
 
 theorem File::sends_all<F: Takes>(t: Text, file: F): Arrived(F.sent((File::send_all(file, t)).snd), F.sent(file) ++ t, (File::send_all(file, t)).fst) {
     measure_induction(λ(t: Text) => len(t), λ t => ∀ file: F, Arrived(F.sent((File::send_all(file, t)).snd), F.sent(file) ++ t, (File::send_all(file, t)).fst), λ t shorter file => {
-        let asked := File::sends_some(file, t);
+        have asked := File::sends_some(file, t);
         rw(File::send_all);
         if empty: t = b"" {
-            rw(Condition::taken(empty), empty);
+            rw(empty);
             flip(append_nil(F.sent(file)))
         } else {
-            rw(Condition::skipped(empty));
-            match File::send_some(file, t) generalizing (asked) {
-                (answer, after) => match answer generalizing (asked) {
+            match File::send_some(file, t) {
+                (answer, after) => match answer {
                     Err(_) => ⟨t, {
                         rw(asked);
                         Refl()
@@ -224,12 +223,10 @@ theorem File::sends_all<F: Takes>(t: Text, file: F): Arrived(F.sent((File::send_
                             = F.sent(file) ++ t := by rw(take_append_drop(t, n)),
                         };
                         if some: 0 < n && n <= len(t) {
-                            rw(Condition::taken(some));
                             let rest := shorter(drop(t, n), drop_shorter(t, n, some), after);
                             rw(whole) in rest;
                             rest
                         } else {
-                            rw(Condition::skipped(some));
                             ⟨drop(t, n), flip(whole)⟩
                         }
                     },
@@ -286,7 +283,7 @@ class Gives<F: Receive> {
 }
 
 theorem Received::signals<F>(left: F → Nat, from: F, got: Pair<Answer<Text>, F>, less: Received::Less(left, from, got)): Answer::Less(left, from, got) {
-    match got generalizing (less) {
+    match got {
         (Answer::did(_), _) => (),
         (Answer::interrupted, _) => less,
         (Answer::failed(_), _) => (),
@@ -305,13 +302,13 @@ fn receive_some<F: Receive>(file: F) → Pair<Got, F> { Got::of(insist(F.left, F
 
 theorem receives_less<F: Receive>(file: F): Got::Less(F.left, file, receive_some(file)) {
     insist_rule(F.left, F.receive, _, λ file got => Got::Less(F.left, file, Got::of(got)), λ file => {
-        let less := F.less(file);
-        match F.receive(file) generalizing (less) {
+        have less := F.less(file);
+        match F.receive(file) {
             (Answer::did(Nil), _) => (),
             (Answer::did(Cons(_, _)), _) => less,
             (Answer::interrupted, after) => λ last later => {
                 have less: F.left(after) < F.left(file) := less;
-                match Got::of(last) generalizing (later) {
+                match Got::of(last) {
                     (Got::some(_), end) => {
                         have later: F.left(end) < F.left(after) := later;
                         have both: F.left(end) < F.left(file) := by omega;
@@ -328,13 +325,13 @@ theorem receives_less<F: Receive>(file: F): Got::Less(F.left, file, receive_some
 
 theorem receives_next<F: Gives>(file: F): Got::Comes(F.rest, file, receive_some(file)) {
     insist_rule(F.left, F.receive, _, λ file got => Got::Comes(F.rest, file, Got::of(got)), λ file => {
-        let gave := F.gave(file);
-        match F.receive(file) generalizing (gave) {
+        have gave := F.gave(file);
+        match F.receive(file) {
             (Answer::did(Nil), _) => gave,
             (Answer::did(Cons(_, _)), _) => gave,
             (Answer::interrupted, after) => λ last later => {
                 have same: F.rest(file) = F.rest(after) := gave;
-                match Got::of(last) generalizing (later) {
+                match Got::of(last) {
                     (Got::some(_), _) => chain(same, later),
                     (Got::end, _) => chain(same, later),
                     (Got::failed(_), _) => (),
@@ -353,8 +350,8 @@ instance<F: Receive> Fetch<File<F>> {
     close := λ file => F.close(file.raw),
     left := λ file => F.left(file.raw),
     less := λ file => {
-        let less := receives_less(file.raw);
-        match receive_some(file.raw) generalizing (less) {
+        have less := receives_less(file.raw);
+        match receive_some(file.raw) {
             (Got::some(_), _) => less,
             (Got::end, _) => (),
             (Got::failed(_), _) => (),
@@ -365,8 +362,8 @@ instance<F: Receive> Fetch<File<F>> {
 instance<F: Gives> Fetches<File<F>> {
     rest := λ file => F.rest(file.raw),
     comes := λ file => {
-        let next := receives_next(file.raw);
-        match receive_some(file.raw) generalizing (next) {
+        have next := receives_next(file.raw);
+        match receive_some(file.raw) {
             (Got::some(_), _) => next,
             (Got::end, _) => next,
             (Got::failed(_), _) => (),
@@ -480,9 +477,9 @@ fn Made<D, F: Takes>(held: D → Text → List<Text>, disk: D, got: Pair<Result<
 
 theorem Folder::makes<F: Takes, D: Renames<F>>(disk: D, name: Text): Made(D.held, disk, insist(D.signals, λ disk => D.create(disk, name), λ disk => D.less(disk, name), disk)) {
     insist_rule(D.signals, λ disk => D.create(disk, name), _, Made(D.held), λ disk => {
-        let created := D.created(disk, name);
-        match D.create(disk, name) generalizing (created) {
-            (answer, after) => match answer generalizing (created) {
+        have created := D.created(disk, name);
+        match D.create(disk, name) {
+            (answer, after) => match answer {
                 Answer::did(_) => created,
                 Answer::interrupted => λ last later => {
                     let ⟨same, _⟩ := created;
@@ -498,8 +495,8 @@ theorem Folder::makes<F: Takes, D: Renames<F>>(disk: D, name: Text): Made(D.held
 theorem Folder::starts_empty<F: Takes, D: Renames<F>>(disk: Folder<D>, name: Text): Fresh((Folder::draft(disk, name)).fst) {
     let ⟨_, empty⟩ := Folder::makes(disk.raw, name);
     rw(Folder::draft, Folder::got, File::of);
-    match insist(D.signals, λ disk => D.create(disk, name), λ disk => D.less(disk, name), disk.raw) generalizing (empty) {
-        (made, _) => match made generalizing (empty) {
+    match insist(D.signals, λ disk => D.create(disk, name), λ disk => D.less(disk, name), disk.raw) {
+        (made, _) => match made {
             Ok(_) => empty,
             Err(_) => (),
         },
@@ -511,9 +508,9 @@ theorem Folder::places<F: Takes, D: Renames<F>>(disk: Folder<D>, draft: File<F>,
     let trouble := Folder::place(&mut after, draft, name);
     Placed(D.held(disk.raw, name), D.held(after.raw, name), F.sent(draft.raw), trouble)
 } {
-    let synced := D.synced(disk.raw, draft.raw, name);
+    have synced := D.synced(disk.raw, draft.raw, name);
     rw(Folder::place);
-    match D.sync(disk.raw, draft.raw) generalizing (synced) {
+    match D.sync(disk.raw, draft.raw) {
         (answer, after) => match answer.trouble {
             Some(_) => {
                 rw(D.removed(after, draft.raw, name));
@@ -529,9 +526,9 @@ theorem Folder::places<F: Takes, D: Renames<F>>(disk: Folder<D>, draft: File<F>,
 }
 
 theorem Folder::leaves_others<F: Takes, D: Renames<F>>(disk: Folder<D>, draft: File<F>, name, other: Text, apart: ¬(other = name)): D.held((Folder::place(disk, draft, name)).snd.raw, other) = D.held(disk.raw, other) {
-    let synced := D.synced(disk.raw, draft.raw, other);
+    have synced := D.synced(disk.raw, draft.raw, other);
     rw(Folder::place);
-    match D.sync(disk.raw, draft.raw) generalizing (synced) {
+    match D.sync(disk.raw, draft.raw) {
         (answer, after) => match answer.trouble {
             Some(_) => chain(D.removed(after, draft.raw, other), synced),
             None => chain(D.beside(after, draft.raw, name, other, apart), synced),

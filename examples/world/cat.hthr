@@ -137,7 +137,7 @@ fn whole<R: Fetches>(file: Pair<Text, Result<R, Error>>) → Text {
 }
 
 theorem shows_whole<R: Fetches>(file: Pair<Text, Result<R, Error>>, h: well(file) = true): shown(file) = whole(file) {
-    match file generalizing (h) {
+    match file {
         (_, Err(_)) => Refl(),
         (_, Ok(file)) => {
             have fine: (drained(Input::new(file))).close = None := by ground(h, well, trouble, Input::close);
@@ -147,7 +147,7 @@ theorem shows_whole<R: Fetches>(file: Pair<Text, Result<R, Error>>, h: well(file
 }
 
 theorem all_whole<R: Fetches>(files: List<Pair<Text, Result<R, Error>>>, h: all_bit(files, well) = true): map(files, shown) = map(files, whole) {
-    match files generalizing (h) {
+    match files {
         Nil => Refl(),
         Cons(file, rest) with (ih) => by ground(h, all_bit, map, ih, shows_whole<R>(file)),
     }

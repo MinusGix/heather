@@ -34,8 +34,9 @@ import std::num;
 // The processor turns to the kernel: it takes an interrupt or an exception.
 fn EntersKernel({ n: Nat }, j: Fin(n), l: Label(n)) → Sort { Or::<Sigma(|e: Accepted| l == Label::processor(j, ProcessorEvent::interrupt(e))), Sigma(|e: Exception| l == Label::processor(j, ProcessorEvent::raise(e)))> }
 
-// It completes an instruction.
-fn Completes({ n: Nat }, j: Fin(n), l: Label(n)) → Sort { Sigma(|r: Regs| l == Label::processor(j, ProcessorEvent::commit(EntryPoint::instruction, r))) }
+// It completes an instruction. A string instruction with a repeat prefix also gives up the processor
+// when it is only partly done, with the resume flag, RF, set. Then it has not completed.
+fn Completes({ n: Nat }, j: Fin(n), l: Label(n)) → Sort { Sigma(|r: Regs| Pair<l == Label::processor(j, ProcessorEvent::commit(EntryPoint::instruction, r)), r.systemFlags.rf == false>) }
 
 // If the event is an exception, it is a page fault on an access that the thread may make.
 fn Allowed({ n: Nat }, own: Rights, j: Fin(n), l: Label(n)) → Sort { (e: Exception) → l == Label::processor(j, ProcessorEvent::raise(e)) → Sigma(|la: Linear| Sigma(|kind: AccessKind| Sigma(|cause: PageFaultCause| Pair<e == Exception::pageFault(la, Access(kind = kind, privilege = Privilege::user, width = Size32Up::b64), cause), Rights::Permits(own, kind, la)>))) }

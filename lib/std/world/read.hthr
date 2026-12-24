@@ -201,7 +201,7 @@ theorem Input::tells<R: Fetches>(from: Input<R>): Input::Tells(from) {
         have comes: Got::Comes(R.rest, from.inner, R.fetch(from.inner)) := R.comes(from.inner);
         rw(Input::next_is(from, fresh, fine)) in later;
         rw(contents_next(from), drained_next(from), Input::next_is(from, fresh, fine));
-        match R.fetch(from.inner) generalizing (comes, later) {
+        match R.fetch(from.inner) {
             (Got::some(t), after) => {
                 rw(comes);
                 Arrived::after(later(Refl(), Refl()), t)

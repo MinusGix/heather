@@ -1,0 +1,442 @@
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop::{ chain, flip };
+import std::num;
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Base::Table;
+import x86::Config::Choice::{ Choice };
+import x86::Config::Config;
+import x86::Init::Basic;
+import x86::Arith::Scalar;
+import x86::Config::ChipResult::{ ChipResult };
+import x86::Insn::General::Arithmetic;
+import x86::Insn::General::BitOps;
+import x86::Insn::General::FlagChange;
+import x86::Insn::General::Move;
+import x86::Insn::General::Shift;
+import x86::Insn::ReadWrite;
+import x86::Machine::Prog;
+import x86::Machine::Memory;
+import x86::Sem::Access;
+import x86::Sem::Fault;
+import x86::Sem::Physical;
+import x86::Sem::Registers;
+import x86::Sem::Segmentation;
+import x86::Sem::Sem;
+import x86::State::Control;
+import x86::State::Interrupt;
+import x86::State::Mode;
+import x86::State::Regs;
+import x86::State::Translation;
+import x86::State::Virt;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Syntax::General::{ Sign };
+import x86::Syntax::General;
+import x86::Syntax::Operand;
+import x86::Syntax::Instr;
+import x86::Thread::Act;
+import x86::Thread::Again;
+import x86::Thread::Ends::{ Ends, Refused, Views };
+import x86::Thread::Flags;
+import x86::Thread::Follows;
+import x86::Thread::LoadStore;
+import x86::Thread::Locate;
+import x86::Thread::Low;
+import x86::Thread::Machine::Lists;
+import x86::Thread::Memory;
+import x86::Thread::Modify;
+import x86::Thread::Operands;
+import x86::Thread::Pieces;
+import x86::Thread::Quiet;
+import x86::Thread::Tree;
+import x86::Thread::Update;
+import x86::Thread::View::{ View };
+import x86::Thread::Insn::Common;
+import x86::Thread::Insn::Vectors;
+import x86::Thread::VecSteps;
+import x86::Insn::ExecUnit;
+import x86::Thread::Words;
+import x86::Insn::General::Exchange;
+import x86::Insn::System::FlagInstr;
+import x86::Thread::Made;
+import x86::Thread::Recipe;
+import x86::Thread::Recipe::{ Ask, Step };
+import x86::Thread::Insn::BitString;
+import x86::Thread::Insn::BitTest;
+import x86::Thread::Insn::ByCount;
+import x86::Thread::Insn::NoShift;
+import x86::Arith::Lanes;
+
+// The model runs every recipe as `Act` says. This file is ours. To cover one more instruction, give
+// its recipe in `Recipe` and add it to the list at the end, where `Refl()` says that the model takes
+// the same steps.
+
+namespace Ask {
+    fn model(a: Ask, x: Ask::In(a)) → Sem(Ask::Out(a)) {
+        match a generalizing (x) {
+            flags => Sem::bind(Sem::regs, |r| Sem::pure(r.flags)),
+            gpr(g) => Registers::gpr(g),
+            reg(_, r) => ReadWrite::readReg(r),
+            regImm(_, x) => RegImm::read(x),
+            regMem(_, x) => RegMem::read(x),
+            count(c) => ShiftCount::read(c),
+            update(_, t) => RmwDest::modify(RegMem::rmwDest(Lock::unlocked, t), x),
+            bitAt(sz, a) => BitOps::readBit(x, RegMem::mem::<sz>(a)),
+            made(_, _, f) => Sem::pure(f(x)),
+            vector(a) => VecAsk::model(a, x)
+        }
+    }
+}
+
+namespace Tell {
+    fn model(t: Tell, x: Tell::In(t)) → Sem(Unit) {
+        match t generalizing (x) {
+            reg(_, r) => ReadWrite::writeReg(r, x),
+            mem(sz, a) => ReadWrite::writeMem(sz, a, x),
+            flags => FlagEffect::write(x.fst, x.snd),
+            setFlags => Registers::setFlags(x),
+            bitTest => BitOps::setBitTestFlags(x),
+            bitChange(op, sz, a) => Sem::bind(BtOp::run(op, x, RmwDest::mem::<sz>(Lock::unlocked, a)), BitOps::setBitTestFlags),
+            shiftIn(direction, size, dst, count, e) => if blt(Size16Up::bits(size), x.fst) { Shift::shiftTooFar(e, direction, x.snd, count, x.fst, Ndd::inPlace(dst)) } else { Shift::shiftWithFlags(count, x.fst, |a| Direction::shiftIn(a, x.snd, x.fst, direction), Ndd::inPlace(dst), |a, y| FlagEffect::write(Shift::shiftFlags(Direction::pick(ChipResult::shld, ChipResult::shrd, direction), a, y, x.fst, Direction::lastOut(a, x.fst, direction), false, true), e)) },
+            vector(t) => VecTell::model(t, x)
+        }
+    }
+}
+
+namespace Recipe {
+    fn model({ steps: List<Step> }, r: Recipe(steps)) → Sem(Unit) {
+        match r {
+            done => Sem::pure(()),
+            ask(a, _, x, next) with (rec) => Sem::bind(Ask::model(a, x), rec),
+            tell(t, _, x, next, _) with (rec) => Sem::bind(Tell::model(t, x), |_| rec),
+            last(t, x) => Tell::model(t, x)
+        }
+    }
+
+    // `code` takes the steps of the recipe.
+    fn Runs(code: Sem(Unit), o: Option<Described>) → Sort {
+        match o {
+            Some(d) => code == model(d.recipe),
+            None => Unit
+        }
+    }
+}
+
+namespace Follows {
+    theorem made({ widths: List<Nat> }, { n: Nat }, cx: Running, b: Bool, f: Words(widths) → Bits(n), x: Words(widths)): Follows(cx, b, b, Sem::pure(f(x)), |_| Act::pure(Made::by (f, x))) { eq_subst_r(|y: Bits(n)| Follows(cx, b, b, Sem::pure(f(x)), |_| Act::pure(y)), flip(Made::is(f, x)), pure(cx := cx, b := b, f(x))) }
+
+    theorem asked(cx: Running, a: Ask, x: Ask::In(a), stored: Bool, early: (stored && Ask::faults(a)) == false): Follows(cx, stored, stored || Ask::stores(a), Ask::model(a, x), |_| Act::asked(a, x)) {
+        match stored generalizing (early) {
+            true => match a generalizing (x, early) {
+                flags => read_flags(cx := cx, b := true),
+                gpr(g) => gpr(cx := cx, b := true, g),
+                reg(_, r) => read_reg(cx := cx, b := true, r),
+                regImm(_, x) => read_reg_imm(cx, x),
+                count(c) => count(cx, c),
+                made(_, _, f) => made(cx, true, f, x),
+                vector(a) => vec_asked(cx, a, x, true, early),
+                _ => impossible_tf(early)
+            },
+            false => match a generalizing (x, early) {
+                flags => read_flags(cx := cx, b := false),
+                gpr(g) => gpr(cx := cx, b := false, g),
+                reg(_, r) => read_reg(cx := cx, b := false, r),
+                regImm(_, x) => read_reg_imm(cx, x),
+                regMem(_, x) => read_reg_mem(cx, x),
+                count(c) => count(cx, c),
+                update(_, t) => modify(cx, t, x),
+                bitAt(sz, a) => read_bit(cx, sz, a, x),
+                made(_, _, f) => made(cx, false, f, x),
+                vector(a) => vec_asked(cx, a, x, false, early)
+            }
+        }
+    }
+
+    // A step after which others follow.
+    theorem told(cx: Running, t: Tell, x: Tell::In(t), stored: Bool, early: (stored && Tell::faults(t)) == false, late: Tell::leaves(t) == false, u: Undefined): Follows(cx, stored, stored || Tell::faults(t), Tell::model(t, x), |_| Act::told(u, t, x)) {
+        match stored generalizing (early) {
+            true => match t generalizing (x, early, late) {
+                reg(_, r) => write_reg(cx := cx, b := true, r, x),
+                mem(_, _) => impossible_tf(early),
+                setFlags => set_flags(cx := cx, b := true, x),
+                vector(t) => vec_told(cx, t, x, true, early, late),
+                _ => impossible_tf(late)
+            },
+            false => match t generalizing (x, early, late) {
+                reg(_, r) => write_reg(cx := cx, b := false, r, x),
+                mem(sz, a) => write_mem(cx, sz, a, x),
+                setFlags => set_flags(cx := cx, b := false, x),
+                vector(t) => vec_told(cx, t, x, false, early, late),
+                _ => impossible_tf(late)
+            }
+        }
+    }
+
+    // A step that leaves nothing undefined does the same whatever `u` says.
+    theorem told_same(t: Tell, x: Tell::In(t), late: Tell::leaves(t) == false, u, u': Undefined): Act::told(u, t, x) == Act::told(u', t, x) {
+        match t generalizing (x, late) {
+            reg(_, _) => Refl(),
+            mem(_, _) => Refl(),
+            setFlags => Refl(),
+            vector(_) => Refl(),
+            _ => impossible_tf(late)
+        }
+    }
+
+    theorem told_then(cx: Running, t: Tell, x: Tell::In(t), stored: Bool, early: (stored && Tell::faults(t)) == false, late: Tell::leaves(t) == false, v: View, code: Sem(Unit), y: Undefined → Act(Unit), next: From(cx, stored || Tell::faults(t), true, (Act::told(Undefined::some, t, x)(v)).view, code, y)): From(cx, stored, true, v, Sem::bind(Tell::model(t, x), |_| code), |u| Act::bind(Act::told(u, t, x), |_| y(u))) {
+        have first: From(cx, stored, stored || Tell::faults(t), v, Tell::model(t, x), |_| Act::told(Undefined::some, t, x)) = told(cx, t, x, stored, early, late, Undefined::some)(v);
+        match t generalizing (x, early, late, next, first) {
+            reg(sz, r) => step(cx := cx, a := stored, b := stored || false, c := true, ReadWrite::writeReg(r, x), |_| code, Act::writeReg(r, x), |_| y, v, first, next),
+            mem(sz, a) => step(cx := cx, a := stored, b := stored || true, c := true, ReadWrite::writeMem(sz, a, x), |_| code, Act::writeMem(sz, a, x), |_| y, v, first, next),
+            setFlags => step(cx := cx, a := stored, b := stored || false, c := true, Registers::setFlags(x), |_| code, Act::setFlags(x), |_| y, v, first, next),
+            vector(t) => step(cx := cx, a := stored, b := stored || VecTell::faults(t), c := true, VecTell::model(t, x), |_| code, Act::vecTold(t, x), |_| y, v, first, next),
+            _ => impossible_tf(late)
+        }
+    }
+
+    theorem too_far(n, k: Nat, far: blt(n, k) == true, near: ble(k, n) == true): Empty { excludes_le(n, k, le_of_leb(Succ(n), k, far), le_of_leb(k, n, near)) }
+
+    // SHLD and SHRD with a known count and fill.
+    theorem shift_in(cx: Running, direction: Direction, size: Size16Up, d: RegMem(Size16Up::size(size)), c: ShiftCount, e: FlagEffect, k: Nat, fill: Bits(Size16Up::bits(size)), v: View, keeps: (u: Undefined) → Persists(cx, (Act::told(u, Tell::shiftIn(direction, size, d, c, e), (k, fill))(v)).view.flags)): From(cx, false, true, v, Tell::model(Tell::shiftIn(direction, size, d, c, e), (k, fill)), |u| Act::told(u, Tell::shiftIn(direction, size, d, c, e), (k, fill))) {
+        let f = |k: Nat, a: Bits(Size16Up::bits(size))| Direction::shiftIn(a, fill, k, direction);
+        let change = |k: Nat, a, x: Bits(Size16Up::bits(size))| Shift::shiftFlags(Direction::pick(ChipResult::shld, ChipResult::shrd, direction), a, x, k, Direction::lastOut(a, k, direction), false, true);
+        let flags = |k: Nat, a, x: Bits(Size16Up::bits(size))| FlagEffect::write(change(k, a, x), e);
+        let does = |u: Undefined| Act::bind(Act::update(d, f(k)), |a| if beq(k, 0) { Act::pure(()) } else { Act::effect(u.flags, change(k, a, f(k, a)), e) });
+        let goal = |u: Undefined| Act::told(u, Tell::shiftIn(direction, size, d, c, e), (k, fill));
+        let known = Shift::shiftWithFlags(c, k, f(k), Ndd::inPlace(d), flags(k));
+        have inside: From(cx, false, true, v, known, goal) = covered_from(cx := cx, a := false, b := true, v, known, does, goal, |u| covers(does(u)(v), goal(u)(v), Refl(), Refl(), |met| met.snd), shift_with_flags(cx, d, c, k, f, shift_in_none(size, direction, fill), flags, |k, u, a| Act::effected(u.flags, change(k, a, f(k, a)), e), |b, a| effect(cx := cx, b := b, change(k, a, f(k, a)), e), v, keeps));
+        have outside: blt(Size16Up::bits(size), k) == true → From(cx, false, true, v, Shift::shiftTooFar(e, direction, fill, c, k, Ndd::inPlace(d)), goal) = |far| unmet(cx := cx, a := false, c := true, v, Shift::shiftTooFar(e, direction, fill, c, k, Ndd::inPlace(d)), goal, |met| too_far(Size16Up::bits(size), k, far, met.fst));
+        have either: (far: Bool) → (far == true → blt(Size16Up::bits(size), k) == true) → From(cx, false, true, v, if far { Shift::shiftTooFar(e, direction, fill, c, k, Ndd::inPlace(d)) } else { known }, goal) = |far, h| match far generalizing (h) {
+            true => outside(h(Refl())),
+            false => inside
+        };
+        either(_, |h| h)
+    }
+
+    theorem told_last(cx: Running, t: Tell, x: Tell::In(t), stored: Bool, early: (stored && Tell::faults(t)) == false, v: View, keeps: Stays(cx, Tell::savesFlags(t), Tell::tears(t), |u| Act::told(u, t, x), v)): From(cx, stored, true, v, Tell::model(t, x), |u| Act::told(u, t, x)) {
+        match stored generalizing (early) {
+            true => match t generalizing (x, early, keeps) {
+                reg(_, r) => ends(cx, true, ReadWrite::writeReg(r, x), |_| Act::writeReg(r, x), write_reg(cx := cx, b := true, r, x))(v),
+                flags => ends(cx, true, FlagEffect::write(x.fst, x.snd), |u| Act::effect(u.flags, x.fst, x.snd), effect(cx := cx, b := true, x.fst, x.snd))(v),
+                setFlags => ends(cx, true, Registers::setFlags(x), |_| Act::setFlags(x), set_flags(cx := cx, b := true, x))(v),
+                bitTest => ends(cx, true, BitOps::setBitTestFlags(x), |u| Act::setFlags(Act::bitTested(u.flags, x)), bit_test(cx := cx, b := true, x))(v),
+                vector(t) => vec_told_last(cx, t, x, true, early, v, |tears| keeps.mem(tears, Undefined::some)),
+                _ => impossible_tf(early)
+            },
+            false => match t generalizing (x, early, keeps) {
+                reg(_, r) => ends(cx, false, ReadWrite::writeReg(r, x), |_| Act::writeReg(r, x), write_reg(cx := cx, b := false, r, x))(v),
+                mem(sz, a) => write_mem(cx, sz, a, x)(v),
+                flags => ends(cx, false, FlagEffect::write(x.fst, x.snd), |u| Act::effect(u.flags, x.fst, x.snd), effect(cx := cx, b := false, x.fst, x.snd))(v),
+                setFlags => ends(cx, false, Registers::setFlags(x), |_| Act::setFlags(x), set_flags(cx := cx, b := false, x))(v),
+                bitTest => ends(cx, false, BitOps::setBitTestFlags(x), |u| Act::setFlags(Act::bitTested(u.flags, x)), bit_test(cx := cx, b := false, x))(v),
+                bitChange(op, sz, a) => change_bit(cx, op, sz, a, x, v, keeps.flags(Refl())),
+                shiftIn(direction, size, d, c, e) => shift_in(cx, direction, size, d, c, e, x.fst, x.snd, v, keeps.flags(Refl())),
+                vector(t) => vec_told_last(cx, t, x, false, early, v, |tears| keeps.mem(tears, Undefined::some))
+            }
+        }
+    }
+
+    theorem recipe(cx: Running, { steps: List<Step> }, r: Recipe(steps), stored: Bool, fits: Steps::fit(stored, steps) == true, v: View, keeps: Stays(cx, Steps::savesFlags(steps), Steps::tears(steps), |u| Act::recipe(u, r), v)): From(cx, stored, true, v, Recipe::model(r), |u| Act::recipe(u, r)) {
+        match r generalizing (stored, fits, v, keeps) {
+            done => ends(cx, stored, Sem::pure(()), |_| Act::pure(()), pure(cx := cx, b := stored, ()))(v),
+            ask(a, rest, x, next) with (rec) => {
+                let h = Fits::first(fits);
+                let o = Act::asked(a, x)(v);
+                step(cx := cx, a := stored, b := stored || Ask::stores(a), c := true, Ask::model(a, x), |y| Recipe::model(next(y)), Act::asked(a, x), |y, u| Act::recipe(u, next(y)), v, asked(cx, a, x, stored, h.early)(v), rec(o.value, _, h.rest, o.view, Stays(flags = keeps.flags, mem = keeps.mem)))
+            },
+            tell(t, rest, x, next, late) with (rec) => {
+                let h = Fits::first(fits);
+                let o = Act::told(Undefined::some, t, x)(v);
+                have later: Stays(cx, Steps::savesFlags(rest), Steps::tears(rest), |u| Act::recipe(u, next), o.view) = Stays(flags = |saves, u| eq_subst_r(|w: Act(Unit)| Persists(cx, (Act::recipe(u, next)((w(v)).view)).view.flags), told_same(t, x, late, u, Undefined::some), keeps.flags(or_right(Tell::savesFlags(t), saves), u)), mem = |tears, u| eq_subst_r(|w: Act(Unit)| Endures(cx, (Act::recipe(u, next)((w(v)).view)).view.mem), told_same(t, x, late, u, Undefined::some), keeps.mem(or_right(Tell::tears(t), tears), u)));
+                told_then(cx, t, x, stored, h.early, late, v, Recipe::model(next), |u| Act::recipe(u, next), rec(_, h.rest, o.view, later))
+            },
+            last(t, x) => told_last(cx, t, x, stored, (Fits::first(fits)).early, v, Stays(flags = |saves| keeps.flags(chain(Bool::or_false_r(Tell::savesFlags(t)), saves)), mem = |tears| keeps.mem(chain(Bool::or_false_r(Tell::tears(t)), tears))))
+        }
+    }
+
+    // An instruction whose code is its recipe.
+    theorem described(cx: Running, code: Sem(Unit), o: Option<Described>, h: Recipe::Runs(code, o), fits: Described::fit(o) == true, v: View, keeps: Stays(cx, Described::savesFlags(o), Described::tears(o), |u| Act::described(u, o), v)): From(cx, false, true, v, code, |u| Act::described(u, o)) {
+        match o generalizing (h, fits, keeps) {
+            Some(d) => eq_subst_r(|code: Sem(Unit)| From(cx, false, true, v, code, |u| Act::recipe(u, d.recipe)), flip(h), recipe(cx, d.recipe, false, fits, v, keeps)),
+            None => never(cx := cx, a := false, b := true, code, ())(v)
+        }
+    }
+
+    // An instruction for which the kernel must have switched something on.
+    theorem dispatched(cx: Running, x: ExecUnit, code: Sem(Unit), o: Option<Described>, h: Recipe::Runs(code, o), fits: Described::fit(o) == true, v: View, keeps: Stays(cx, Described::savesFlags(o), Described::tears(o), |u| Act::dispatched(u, x, o), v)): From(cx, false, true, v, Sem::bind(ExecUnit::enter(x), |_| code), |u| Act::dispatched(u, x, o)) { step(cx := cx, a := false, b := false, c := true, ExecUnit::enter(x), |_| code, Act::enter(x), |_, u| Act::described(u, o), v, enter(cx := cx, b := false, x)(v), described(cx, code, o, h, fits, (Act::enter(x)(v)).view, Stays(flags = keeps.flags, mem = keeps.mem))) }
+}
+
+// ## The instructions
+// `Refl()` says that the model's code is the recipe, once it is known what kind each operand is.
+theorem Move::recipe_runs(i: Move): Recipe::Runs(Move::run(i), Move::recipe(i)) {
+    match i {
+        movbeLoad(size, dst, src) => Refl(),
+        movbeStore(size, dst, src) => Refl(),
+        bswap(size, dst) => match size {
+            b16 => (),
+            b32 => Refl(),
+            b64 => Refl()
+        },
+        _ => ()
+    }
+}
+
+theorem Exchange::recipe_runs(i: Exchange): Recipe::Runs(Exchange::run(i), Exchange::recipe(i)) {
+    match i {
+        xchg(_, left, right) => match left {
+            reg(_) => Refl(),
+            mem(_) => ()
+        },
+        xadd(_, dst, src) => match dst {
+            reg(_) => Refl(),
+            mem(_, _) => ()
+        },
+        _ => ()
+    }
+}
+
+theorem Arithmetic::recipe_runs(i: Arithmetic): Recipe::Runs(Arithmetic::run(i), Arithmetic::recipe(i)) {
+    match i {
+        adx(op, size, dst, src) => match dst {
+            inPlace(_) => Refl(),
+            into(_, _) => ()
+        },
+        mulx(size, high, low, src) => Refl(),
+        _ => ()
+    }
+}
+
+theorem Shift::recipe_runs(i: Shift): Recipe::Runs(Shift::run(i), Shift::recipe(i)) {
+    match i {
+        doubleShift(direction, size, dst, fill, count, e) => match dst {
+            inPlace(_) => match count {
+                cl => Refl(),
+                imm(_) => Refl()
+            },
+            into(_, _) => ()
+        },
+        _ => ()
+    }
+}
+
+// The low part of a register and a high byte are read and written in the same way: through one
+// 64-bit register. It is stated for every size because the instructions have sizes such as
+// `Size16Up::size(size)`, where a match on the register fails.
+// workaround: [[k1-indexed-match-index-not-variable]]
+record Through({ sz: Size }, r: Reg(sz)) {
+    gpr: Gpr,
+    get: Bits(64) → Bits(Size::bits(sz)),
+    set: Bits(64) → Bits(Size::bits(sz)) → Bits(64),
+    reads: ReadWrite::readReg(r) == Sem::bind(Registers::gpr(gpr), |x| Sem::pure(get(x))),
+    writes: ReadWrite::writeReg(r) == (|x| Sem::bind(Registers::gpr(gpr), |old| Registers::setGpr(gpr, set(old, x))))
+}
+
+theorem Reg::through({ sz: Size }, r: Reg(sz)): Through::<sz>(r) {
+    match r {
+        low(sz, g) => Through(gpr = g, get = |x| Bits::zext(Size::bits(sz), x), set = |old, v| if blt(Size::bits(sz), 32) { Bits::splice(old, 0, v) } else { Bits::zext(64, v) }, reads = Refl(), writes = Refl()),
+        high(h) => Through(gpr = HighByte::gpr(h), get = |x| Bits::slice(x, 8, 8), set = |old, v| Bits::splice(old, 8, v), reads = Refl(), writes = Refl())
+    }
+}
+
+namespace BitString {
+    // The code of the model, for any size.
+    fn testCode({ sz: Size }, base: RegMem(sz), offset: RegImm(sz)) → Sem(Unit) { BitOps::setBitTestFlags((<- BitOps::readBit((<- BitOps::bitOffset(offset)), base))) }
+
+    fn changeCode({ sz: Size }, op: BtOp, base: RmwDest(sz), offset: RegImm(sz)) → Sem(Unit) { BitOps::setBitTestFlags((<- BtOp::run(op, (<- BitOps::bitOffset(offset)), base))) }
+
+    // How the model gets the offset, and how the recipe does.
+    fn offsetCode({ sz: Size }, read: Sem(Bits(Size::bits(sz)))) → Sem(Bits(64)) { Sem::bind(read, |x| Sem::pure(Bits::sext(64, x))) }
+
+    theorem test_runs({ sz: Size }, r: Reg(sz), offset: RegImm(sz)): testCode(RegMem::reg(r), offset) == Recipe::model(test(r, offset)) {
+        let a = Reg::through(r);
+        let word = Sem(Bits(Size::bits(sz)));
+        let code = |read: word, k: Bits(64)| Sem::bind(Sem::bind(read, |x| Sem::pure(Bits::bit(x, place(sz, k)))), BitOps::setBitTestFlags);
+        let steps = |read: word, k: Bits(64)| Sem::bind(read, |x| BitOps::setBitTestFlags(Bits::bit(x, place(sz, k))));
+        match offset {
+            imm(v) => {
+                let k = Bits::ofNat(64, Bits::toNat(v) % Size::bits(sz));
+                eq_subst_r(|read: word| code(read, k) == steps(read, k), flip(a.reads), Refl())
+            },
+            reg(o) => {
+                let b = Reg::through(o);
+                eq_subst_r(|read: word| Sem::bind(offsetCode(ReadWrite::readReg(o)), code(read)) == Sem::bind(ReadWrite::readReg(o), |k| steps(read, Bits::sext(64, k))), flip(a.reads), eq_subst_r(|from: word| Sem::bind(offsetCode(from), code(Sem::bind(Registers::gpr(a.gpr), |x| Sem::pure(a.get(x))))) == Sem::bind(from, |k| steps(Sem::bind(Registers::gpr(a.gpr), |x| Sem::pure(a.get(x))), Bits::sext(64, k))), flip(b.reads), Refl()))
+            }
+        }
+    }
+
+    theorem test_mem_runs({ sz: Size }, a: Address, offset: RegImm(sz)): testCode(RegMem::mem(a), offset) == Recipe::model(testMem(a, offset)) {
+        match offset {
+            imm(v) => Refl(),
+            reg(k) => eq_subst_r(|read: Sem(Bits(Size::bits(sz)))| Sem::bind(offsetCode(read), |k| Sem::bind(BitOps::readBit(k, RegMem::mem::<sz>(a)), BitOps::setBitTestFlags)) == Sem::bind(read, |k| Sem::bind(BitOps::readBit(Bits::sext(64, k), RegMem::mem::<sz>(a)), BitOps::setBitTestFlags)), flip((Reg::through(k)).reads), Refl())
+        }
+    }
+
+    theorem change_runs({ sz: Size }, op: BtOp, r: Reg(sz), offset: RegImm(sz)): changeCode(op, RmwDest::reg(r), offset) == Recipe::model(change(op, r, offset)) {
+        let a = Reg::through(r);
+        let word = Sem(Bits(Size::bits(sz)));
+        let into = Bits(Size::bits(sz)) → Sem(Unit);
+        let changed = |read: word, write: into, i: Nat| Sem::bind(read, |x| Sem::bind(write(BtOp::apply(x, i, op)), |_| Sem::pure(x)));
+        let code = |read: word, write: into, k: Bits(64)| Sem::bind(Sem::bind(changed(read, write, place(sz, k)), |x| Sem::pure(Bits::bit(x, place(sz, k)))), BitOps::setBitTestFlags);
+        let steps = |read: word, write: into, k: Bits(64)| Sem::bind(changed(read, write, place(sz, k)), |x| BitOps::setBitTestFlags(Bits::bit(x, place(sz, k))));
+        let read' = Sem::bind(Registers::gpr(a.gpr), |x| Sem::pure(a.get(x)));
+        let write' = |x: Bits(Size::bits(sz))| Sem::bind(Registers::gpr(a.gpr), |old| Registers::setGpr(a.gpr, a.set(old, x)));
+        match offset {
+            imm(v) => {
+                let k = Bits::ofNat(64, Bits::toNat(v) % Size::bits(sz));
+                eq_subst_r(|read: word| code(read, ReadWrite::writeReg(r), k) == steps(read, ReadWrite::writeReg(r), k), flip(a.reads), eq_subst_r(|write: into| code(read', write, k) == steps(read', write, k), flip(a.writes), Refl()))
+            },
+            reg(o) => {
+                let b = Reg::through(o);
+                let from' = Sem::bind(Registers::gpr(b.gpr), |x| Sem::pure(b.get(x)));
+                eq_subst_r(|from: word| Sem::bind(offsetCode(from), code(ReadWrite::readReg(r), ReadWrite::writeReg(r))) == Sem::bind(from, |k| steps(ReadWrite::readReg(r), ReadWrite::writeReg(r), Bits::sext(64, k))), flip(b.reads), eq_subst_r(|read: word| Sem::bind(offsetCode(from'), code(read, ReadWrite::writeReg(r))) == Sem::bind(from', |k| steps(read, ReadWrite::writeReg(r), Bits::sext(64, k))), flip(a.reads), eq_subst_r(|write: into| Sem::bind(offsetCode(from'), code(read', write)) == Sem::bind(from', |k| steps(read', write, Bits::sext(64, k))), flip(a.writes), Refl())))
+            }
+        }
+    }
+
+    theorem change_mem_runs({ sz: Size }, op: BtOp, a: Address, offset: RegImm(sz)): changeCode(op, RmwDest::mem(Lock::unlocked, a), offset) == Recipe::model(changeMem(op, a, offset)) {
+        match offset {
+            imm(v) => Refl(),
+            reg(k) => eq_subst_r(|read: Sem(Bits(Size::bits(sz)))| Sem::bind(offsetCode(read), |k| Sem::bind(BtOp::run(op, k, RmwDest::mem::<sz>(Lock::unlocked, a)), BitOps::setBitTestFlags)) == Sem::bind(read, |k| Sem::bind(BtOp::run(op, Bits::sext(64, k), RmwDest::mem::<sz>(Lock::unlocked, a)), BitOps::setBitTestFlags)), flip((Reg::through(k)).reads), Refl())
+        }
+    }
+}
+
+theorem BitOps::recipe_runs(i: BitOps): Recipe::Runs(BitOps::run(i), BitOps::recipe(i)) {
+    match i {
+        bt(size, base, offset) => match base {
+            reg(r) => BitString::test_runs(r, offset),
+            mem(a) => BitString::test_mem_runs(a, offset)
+        },
+        bitModify(op, size, base, offset) => match base {
+            reg(r) => BitString::change_runs(op, r, offset),
+            mem(lock, a) => match lock {
+                unlocked => BitString::change_mem_runs(op, a, offset),
+                locked => ()
+            }
+        },
+        bls(op, size, dst, src, e) => Refl(),
+        andn(size, dst, left, right, e) => Refl(),
+        bextr(size, dst, src, control, e) => Refl(),
+        bzhi(size, dst, src, index, e) => Refl(),
+        pdep(size, dst, src, mask) => Refl(),
+        pext(size, dst, src, mask) => Refl(),
+        crc32(size, dst, src) => Refl(),
+        _ => ()
+    }
+}
+
+theorem FlagInstr::recipe_runs(i: FlagInstr): Recipe::Runs(FlagInstr::run(i), FlagInstr::recipe(i)) {
+    match i {
+        sahf => Refl(),
+        clc => Refl(),
+        stc => Refl(),
+        cmc => Refl(),
+        cld => Refl(),
+        std => Refl(),
+        _ => ()
+    }
+}

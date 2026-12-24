@@ -392,10 +392,10 @@ namespace Table<K: Hash + Compare, V>({ homes, room: Nat }) {
     theorem place_test<B>(a, k: K, x, y: B): (if place(homes, a) = place(homes, k) { x } else { y }) = (if a = k { x } else { y }) {
         if same: a = k {
             have places: place(homes, a) = place(homes, k) := cong(λ k => place(homes, k), _, _, same);
-            trans(_, _, _, Condition::taken(places), sym(_, _, Condition::taken(same)))
+            Condition::taken(places)
         } else {
             have places: ¬(place(homes, a) = place(homes, k)) := λ e => same(place_same(e));
-            trans(_, _, _, Condition::skipped(places), sym(_, _, Condition::skipped(same)))
+            Condition::skipped(places)
         }
     }
 
