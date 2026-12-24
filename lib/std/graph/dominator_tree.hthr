@@ -131,7 +131,7 @@ struct Meeting<V: Compare>(g: Rooted<V>, t: FinMap<V, V>, p, q, m: V) {
 }
 
 namespace Rooted<V: Compare> {
-    theorem place_start(g: Rooted<V>): g.place(g.start) = 0 { Condition::taken(Refl()) }
+    theorem place_start(g: Rooted<V>): g.place(g.start) = 0 { by ground(V.eq_bit(g.start, g.start)) }
 
     theorem after_start(g: Rooted<V>, { b: V }, later: ¬(b = g.start)): 0 < g.place(b) { by ground(V.eq_bit(b, g.start)) }
 
