@@ -455,7 +455,7 @@ impl Elab<'_, '_> {
             if self.same(t, constant)? && let Some(done) = self.read_by(r, rule, r.known[rule].1.clone(), d)? { return Ok(done) }
         }
         let mut place = None;
-        for i in 0..r.unknowns.len() { if self.same(x, r.unknowns[i])? { place = Some(i); break } }
+        for (i, &unknown) in r.unknowns.iter().enumerate() { if self.same(x, unknown)? { place = Some(i); break } }
         let place = place.unwrap_or_else(|| { r.unknowns.push(x); r.unknowns.len() - 1 });
         let place = self.a.put(Lit(place as u64))?;
         let (ls, mut places) = r.unknown.clone();
@@ -493,8 +493,8 @@ impl Elab<'_, '_> {
         if !r.operations.iter().any(|o| o.args == args) { return Ok(None) }
         if let Some(&found) = r.seen.get(&(f, args)) { return Ok(found) }
         let mut found = None;
-        for i in 0..r.operations.len() {
-            if r.operations[i].args == args && self.same(f, r.operations[i].function)? { found = Some(i); break }
+        for (i, o) in r.operations.iter().enumerate() {
+            if o.args == args && self.same(f, o.function)? { found = Some(i); break }
         }
         r.seen.insert((f, args), found);
         Ok(found)

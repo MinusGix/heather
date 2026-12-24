@@ -226,11 +226,11 @@ theorem at_most_64_questions<A, F: Operation<Pair<A, A>, Bool>>(before: F, xs: L
 }
 
 // The search from the top of the file, in ℕ and in `u8`. Both ask whether 11, 5 and 7 go before 11.
-theorem eleven: {
+theorem eleven(fits: 8 <= 8, fits_too: (8: u8).toNat() <= 8): {
     let before = Counting { does: Plain { does: λ(p: Pair<ℕ, ℕ>) => leb(Succ(p.fst), p.snd) }, calls: 0 };
     let xs = [2, 3, 5, 7, 11, 13, 17, 19];
-    let in_nat = lower_bound(before, xs, 8, 11, by omega);
-    let in_word = lower_bound(before, xs, (8: u8), 11, by omega);
+    let in_nat = lower_bound(before, xs, 8, 11, fits);
+    let in_word = lower_bound(before, xs, (8: u8), 11, fits_too);
     (in_nat.fst, in_nat.snd.calls) = (4, 3) ∧ (in_word.fst, in_word.snd.calls) = (4, 3)
 } {
     ⟨Refl(), Refl()⟩
