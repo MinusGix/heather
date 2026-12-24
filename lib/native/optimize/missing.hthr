@@ -140,12 +140,34 @@ namespace Native {
                 }
             }
 
+            fn compare_sign(k: Compare) → Text() {
+                match k {
+                    equal => b" == ",
+                    below => b" < ",
+                    at_most => b" <= ",
+                    signed_below => b" <s "
+                }
+            }
+
+            fn logic_sign(k: Logic) → Text() {
+                match k {
+                    and => b" && ",
+                    or => b" || ",
+                    xor => b" != "
+                }
+            }
+
             fn lanes_shown(n: Nat, o: LaneOp, xs: List<Text()>) → Text() {
                 match o {
                     each_lane(k, _) => between(arith_sign(k), xs),
                     every_lane(_) => called(b"Lanes::all", xs),
                     load_lanes(_) => called(b"Lanes::load", xs),
-                    fold_lanes(_, _) => called(b"Lanes::together", xs)
+                    fold_lanes(_, _) => called(b"Lanes::together", xs),
+                    compare_lanes(k, _) => between(compare_sign(k), xs),
+                    logic_lanes(k) => between(logic_sign(k), xs),
+                    invert_lanes => append(b"!", nth_text(xs, 0)),
+                    any_lane => called(b"Lanes::any", xs),
+                    lane_bits(_) => called(b"Lanes::bits", xs)
                 }
             }
 
@@ -157,12 +179,7 @@ namespace Native {
                     data(_, _) => b"a table",
                     arith(k, _) => between(arith_sign(k), xs),
                     unary(k, _) => called(unary_name(k), xs),
-                    compare(k, _) => between(match k {
-                        equal => b" == ",
-                        below => b" < ",
-                        at_most => b" <= ",
-                        signed_below => b" <s "
-                    }, xs),
+                    compare(k, _) => between(compare_sign(k), xs),
                     shift(k, _) => between(match k {
                         left => b" << ",
                         right => b" >> ",
@@ -175,11 +192,7 @@ namespace Native {
                         signed_quotient => b" /s ",
                         signed_remainder => b" %s "
                     }, xs),
-                    logic(k) => between(match k {
-                        and => b" && ",
-                        or => b" || ",
-                        xor => b" != "
-                    }, xs),
+                    logic(k) => between(logic_sign(k), xs),
                     high_product => called(b"high_product", xs),
                     invert => append(b"!", nth_text(xs, 0)),
                     select(_) => joined([b"if ", nth_text(xs, 0), b" { ", nth_text(xs, 1), b" } else { ", nth_text(xs, 2), b" }"]),
