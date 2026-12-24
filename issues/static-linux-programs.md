@@ -40,3 +40,4 @@ GNU's on ordinary and random input. The others should then be short.
 ## From merged issues
 
 - [[wc-words-no-break-space]]: GNU wc 9.11 ends a word at byte 0xA0 (no-break space) also in the C locale: printf 'a\240a' | LC_ALL=C wc -w prints 2. The old wc used only the POSIX spaces, 9 to 13 and 32. Either count 0xA0 too, or say that it is POSIX's rule.
+- [[call-contract-whole-program]]: - [[call-contract-whole-program]]: The theorem starts at the loaded file. Everything that the running program does to the outside, also if it never ends, is something that the source does, in the same order. It follows from the claim about the entry routine and no function is looked at again.

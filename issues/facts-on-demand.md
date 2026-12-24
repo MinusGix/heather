@@ -46,3 +46,7 @@ removes the test.
 `docs/native/facts-on-demand-design.md`, `git show legacy-final-2026-12:lib/std/tactic/fact_request.hthr`, and `lib/lang/facts/` in the same tag.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/facts-on-demand.md`.
+
+## From merged issues
+
+- [[proof-carrying-function-analysis]]: Results of an analysis that would be useful outside the compiler too: a function doesn't read an argument, is constant in it, or always ends within so many steps.

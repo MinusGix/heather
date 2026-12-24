@@ -42,3 +42,7 @@ a function with a long loop around a call asks for one frame.
 in `git show legacy-final-2026-12:lib/native/bytes_level/`.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/bytes-level-out-of-room.md`.
+
+## From merged issues
+
+- [[call-contract-tracks]]: For a program that never ends, the claim is about each finite part of its run: what the code has done so far is what the source does so far. A claim only about finished runs says nothing there.

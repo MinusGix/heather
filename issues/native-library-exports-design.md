@@ -1,11 +1,11 @@
 ---
 title: Design native library exports: runtime fns over caller-owned memory, linked into a Rust binary
-status: open
+status: closed
 labels: [native,design,compiler,memory]
 area: heather-in-heather
 milestone: [nh-library]
 created: 2026-11-10
-updated: 2026-11-12
+updated: 2026-12-24
 ---
 
 Design round: a `runtime fn` over memory its caller owns, exported under a
@@ -97,3 +97,4 @@ a misaligned stack), and the implementation rounds filed against it.
 
   Left: SHA-256's state as the customer (waits on `rt-fixed-arrays-and-tables`), a writer of more than one span, and the lexer's values written by compiled code (L4 of the roadmap).
 - 2026-11-12: Exports that share a program are one program with several labels (2026-11-12, §6.3 of the note): `compile-x86 --entry`, the generator's `f::sources`, `f::sourced` and `f::names`, `compiled_returns_unlent`, the table's fourth column. The scanner's four exports are one file and one certificate. `issues/linked-exports-share-one-program.md` is closed by it and `issues/linked-program-entries-limits.md` holds what is left (two roots, entries lent spans, entries of a writer, the stack bound by index).
+- 2026-12-24: Closed: merged into [[elf64-structured-image]]. Exporting functions to C and Rust is owned there
