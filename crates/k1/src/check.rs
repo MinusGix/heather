@@ -289,22 +289,20 @@ impl Checker<'_> {
     /// is a limit.
     pub(super) fn same(&mut self, a: &Expr, b: &Expr) -> Result<bool> {
         if a.structural_hash() != b.structural_hash() { return Ok(false); }
-        let mut todo = vec![(a, b)];
+        // A term without its parts, and the parts.
+        let open = |e: &Expr| {
+            let (mut parts, hole) = (vec![], nat());
+            let rest = e.map(&mut parts, |parts, x, _| { parts.push(x.clone()); Ok(hole.clone()) }, |_, l| Ok(l.clone()))?;
+            Ok((rest, parts))
+        };
+        let mut todo = vec![(a.clone(), b.clone())];
         for _ in 0..4096 {
             let Some((x, y)) = todo.pop() else { return Ok(true) };
             self.f.charge(1 + x.bulk() + y.bulk())?;
-            if same_atom(x, y) { continue; }
-            match (&**x, &**y) {
-                (App(a, b), App(c, d)) | (Lam(a, b), Lam(c, d)) | (Pi(a, b), Pi(c, d)) | (Sigma(a, b), Sigma(c, d))
-                | (Refl(a, b), Refl(c, d)) | (ElimEmpty(a, b), ElimEmpty(c, d)) | (MkSquash(a, b), MkSquash(c, d)) => todo.extend([(a, c), (b, d)]),
-                (Succ(a), Succ(b)) | (Fst(a), Fst(b)) | (Snd(a), Snd(b)) | (Squash(a), Squash(b)) => todo.push((a, b)),
-                (Pair(a, b, c), Pair(d, e, f)) | (Id(a, b, c), Id(d, e, f)) | (J(a, b, c), J(d, e, f))
-                | (SEq(a, b, c), SEq(d, e, f)) | (ElimSquash(a, b, c), ElimSquash(d, e, f)) => todo.extend([(a, d), (b, e), (c, f)]),
-                (ElimNat(a, b, c, d), ElimNat(e, f, g, h)) => todo.extend([(a, e), (b, f), (c, g), (d, h)]),
-                (Sort(l), Sort(r)) | (Unit(l), Unit(r)) | (Triv(l), Triv(r)) | (Empty(l), Empty(r)) if l == r => {}
-                (Const(i, l), Const(j, r)) if i == j && l == r => {}
-                _ => return Ok(false),
-            }
+            if same_atom(&x, &y) { continue; }
+            let ((x, xs), (y, ys)) = (open(&x)?, open(&y)?);
+            if x != y { return Ok(false); }
+            todo.extend(xs.into_iter().zip(ys));
         }
         Ok(todo.is_empty())
     }
