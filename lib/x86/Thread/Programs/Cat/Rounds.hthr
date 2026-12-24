@@ -128,6 +128,7 @@ namespace Cat {
         errors_number: s.errors.number = bv(2, 64),
         one: o.numbers.file(bv(1, 64)) = Some(1),
         two: o.numbers.file(bv(2, 64)) = Some(2),
+        sorts: o.numbers.sorts = About::apart,
         count: o.numbers.count = 3 + s.count,
         others: (j: Nat) → (s.count <= j) → (o.thing(About::file(3 + j))).answers = files(j),
     }
@@ -144,6 +145,7 @@ namespace Cat {
         finds: Rights::Finds(given, own.without(under(rsp)), mem, mem),
         nowhere: ¬(Rights::Readable(given, bv(0, 64))),
         last: plan.last = About::process,
+        sorts: plan.sorts = About::apart,
     }
 
     // Somewhere in the middle: `left` is what `cat` still asks for.
@@ -170,6 +172,7 @@ namespace Cat {
             process => Refl(),
             disk => Refl(),
             clock => Refl(),
+            memory => Refl(),
             file(n) => match n {
                 0 => Refl(),
                 1 => Refl(),
@@ -187,19 +190,9 @@ namespace Cat {
     }
 
     // The number 2 is still that of the errors.
-    theorem about_errors({ n: Numbers }, two: n.file(bv(2, 64)) = Some(2), t: List<Byte>): n.about(Linux::Request::write(bv(2, 64), t)) = About::errors {
-        map_eq(λ(f: Option<Nat>) => match f {
-            Some(n) => About::file(n),
-            None => About::process
-        }, _, _, two)
-    }
+    theorem about_errors({ n: Numbers }, sorts: n.sorts = About::apart, two: n.file(bv(2, 64)) = Some(2), t: List<Byte>): n.about(Linux::Request::write(bv(2, 64), t)) = About::errors { map_eq(n.sorts, _, _, two).trans(map_eq(λ(sorts: Option<Nat> → About) => sorts(Some(2)), _, _, sorts)) }
 
-    theorem about_output({ n: Numbers }, one: n.file(bv(1, 64)) = Some(1), t: List<Byte>): n.about(Linux::Request::write(bv(1, 64), t)) = About::output {
-        map_eq(λ(f: Option<Nat>) => match f {
-            Some(n) => About::file(n),
-            None => About::process
-        }, _, _, one)
-    }
+    theorem about_output({ n: Numbers }, sorts: n.sorts = About::apart, one: n.file(bv(1, 64)) = Some(1), t: List<Byte>): n.about(Linux::Request::write(bv(1, 64), t)) = About::output { map_eq(n.sorts, _, _, one).trans(map_eq(λ(sorts: Option<Nat> → About) => sorts(Some(1)), _, _, sorts)) }
 
     // The errors were written, and nothing else was asked.
     theorem Stand::told({ files: Nat → List<Linux::Reply> }, { s: Now }, { o, o': World }, h: Stand(files, s, o), name: List<Byte>, trouble: Option<Error>, only: World::Only(About::errors, (s.errors.after_all(complaint(name, trouble))).answers, o.numbers, o, o')): Stand(files, s.told(name, trouble), o') {
@@ -209,7 +202,7 @@ namespace Cat {
         }, two = {
             rw(only.numbers);
             h.two
-        }, count = {
+        }, sorts = map_eq(λ(n: Numbers) => n.sorts, _, _, only.numbers).trans(h.sorts), count = {
             rw(only.numbers);
             h.count
         }, others = λ j from => only.others(About::file(3 + j), Refl()).trans(h.others(j, from)))
@@ -229,7 +222,7 @@ namespace Cat {
         have found: Linux::Marked(own, v.mem, rbx, name) := Linux::Marked::found(Rights::Finds::then(c.finds, m.only.finds), marked);
         have found: Linux::Marked(own, v.mem, v.gpr.rbx, name) := eq_subst_l(λ(a: Linear) => Linux::Marked(own, v.mem, a, name), rbx_is, found);
         have there: Linux::Text(own.without((telling(v)).notes), v.mem, base + bv(553, 64), texts) := Linux::Text::found(finds_outside(inside, m.only), base + bv(553, 64), texts, c.texts);
-        have speaker: Speaker(own, base, plan, answers, λ errors => (more.saying(errors)).things, o) := Speaker(writes = Writes(program = c.program, places = saying_places(more), other = not_last(c.last, About::errors, Refl())), low = c.low, about = λ t => about_errors(m.stand.two, t));
+        have speaker: Speaker(own, base, plan, answers, λ errors => (more.saying(errors)).things, o) := Speaker(writes = Writes(program = c.program, places = saying_places(more), other = not_last(c.last, About::errors, Refl())), low = c.low, about = λ t => about_errors(m.stand.sorts, m.stand.two, t));
         Proceeds::mono(λ o' w h => {
             have all: held(w) = (held(v)).told(bit((s.errors.after_all(complaint(name, trouble))).broken), w.mem) := map_eq(held_of, _, _, h.same);
             have all: held(w) = (s.told(name, trouble)).held(rbx, place, rsp, w.mem) := all.trans(map_eq(λ(k: Held) => k.told(bit((s.errors.after_all(complaint(name, trouble))).broken), w.mem), _, _, m.same));

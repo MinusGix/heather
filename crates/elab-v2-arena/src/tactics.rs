@@ -93,7 +93,9 @@ impl Elab<'_, '_> {
     }
     fn run_tactic(&mut self, name: &str, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
         let (instances, types) = self.set_aside(goal)?;
-        let result = self.run_alone(name, args, goal, d);
+        // An instance can fill what is open in the goal.
+        if !self.pending.is_empty() && self.a.unsolved(goal)? != 0 { self.resolve()?; }
+        let result = self.without_bars(name, goal, d, |el, goal| el.with_first_proofs(goal, |el, goal| el.run_alone(name, args, goal, d)));
         self.pending.splice(0..0, instances);
         self.inferred.splice(0..0, types);
         result
@@ -249,6 +251,7 @@ impl Elab<'_, '_> {
         // Any theorem can stand here too. It is used as if there were no `by`.
         let X::Path(p) = &self.ast[h].kind else { return self.check(call, goal, d) };
         let [n] = p.as_slice() else { return self.check(call, goal, d) };
+        let goal = self.a.said(self.module, goal, d)?;
         let name = self.ast[n.kind];
         let m = self.module;
         if !is_tactic(name) && !m.producers.contains_key(name) && !m.registrations.tactics.contains_key(name)
@@ -567,7 +570,10 @@ impl Elab<'_, '_> {
     pub(super) fn format_context(&mut self, goal: &str) -> String {
         self.format_context_entries(goal)
             .into_iter()
-            .map(|(name, ty)| format!("  {name}: {ty}"))
+            .map(|(name, ty)| match self.signs.iter().find(|s| self.ctx.get(s.1).and_then(|x| x.0).is_some_and(|n| *self.ast[n] == *name)) {
+                Some(s) => format!("  {name} as {}: {ty}", super::declared::spelled(s.0)),
+                None => format!("  {name}: {ty}"),
+            })
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -605,6 +611,12 @@ impl Elab<'_, '_> {
 
     fn typed_rule(&mut self, i: Index, x: Local, t: Local) -> Result<(E,E)> {
         let (term, ty) = self.checked_argument(i, x, t)?;
+        // It says the same with the proofs in bars that the goal has.
+        let (t, shared) = (self.a.zonk(t)?, self.first_proofs(t)?);
+        if shared != t && self.a.unsolved(shared)? == 0 {
+            let ty = self.kernel_term(shared)?;
+            return Ok((Lam(ty.clone(), var(0)).expr().app(term), ty))
+        }
         // A local proof says what its `have` says, not what its value does.
         let named = matches!(&self.ast[i].kind, X::Path(p) if p.len() == 1 && self.visible(p[0].kind).is_some());
         if named && !matches!(*term, Var(_)) { return Ok((Lam(ty.clone(), var(0)).expr().app(term), ty)) }

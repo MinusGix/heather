@@ -69,7 +69,7 @@ fn moments(xs: List<u64>) → u64 {
     squares - total
 }
 
-theorem moments_found(xs: List<u64>, fits: len(xs) < pow(2, 64)): ∃ fast: Sigma(λ(_: u64) => u64), Loop::run(moments::loop, (xs, (0, 0))) = fast { ⟨_, each_rounds(4, by omega, xs, fits)⟩ }
+theorem moments_found(xs: List<u64>, fits: len(xs) < pow(2, 64)): ∃ fast: u64 × u64, Loop::run(moments::loop, (xs, (0, 0))) = fast { ⟨_, each_rounds(4, by omega, xs, fits)⟩ }
 
 // A copy with a checksum.
 fn copied(m: Nat, xs: List<u8>, out: Buffer(u8, m), p: m <= len(xs)) → Pair<Buffer(u8, m), u8> {
@@ -82,7 +82,7 @@ fn copied(m: Nat, xs: List<u8>, out: Buffer(u8, m), p: m <= len(xs)) → Pair<Bu
     (out, check)
 }
 
-theorem copied_found(m: Nat, xs: List<u8>, out: Buffer(u8, m), p: m <= len(xs), fits: m < pow(2, 64)): ∃ fast: Sigma(λ(_: Buffer(u8, m)) => u8), Loop::run(copied::loop(m, xs, out, p), (0, (out, 0))) = fast { ⟨_, count_rounds(16, m, by omega, fits)⟩ }
+theorem copied_found(m: Nat, xs: List<u8>, out: Buffer(u8, m), p: m <= len(xs), fits: m < pow(2, 64)): ∃ fast: Buffer(u8, m) × u8, Loop::run(copied::loop(m, xs, out, p), (0, (out, 0))) = fast { ⟨_, count_rounds(16, m, by omega, fits)⟩ }
 
 fn dot(m: Nat, xs, ys: List<u32>, p: m <= len(xs), q: m <= len(ys)) → u32 {
     let mut total = 0;
@@ -136,6 +136,6 @@ fn masked_sum(m: Nat, key: u32, out: Buffer(u32, m), xs: List<u32>, p: m <= len(
     (out, sum)
 }
 
-theorem masked_sum_found(m: Nat, key: u32, out: Buffer(u32, m), xs: List<u32>, p: m <= len(xs), fits: m < pow(2, 64)): ∃ fast: Sigma(λ(_: Buffer(u32, m)) => u32), Loop::run(masked_sum::loop(m, key, out, xs, p), (0, (out, 0))) = fast { ⟨_, count_rounds(4, m, by omega, fits)⟩ }
+theorem masked_sum_found(m: Nat, key: u32, out: Buffer(u32, m), xs: List<u32>, p: m <= len(xs), fits: m < pow(2, 64)): ∃ fast: Buffer(u32, m) × u32, Loop::run(masked_sum::loop(m, key, out, xs, p), (0, (out, 0))) = fast { ⟨_, count_rounds(4, m, by omega, fits)⟩ }
 
 // It looks at another place. In a round of four, that would be a place that it has just written.

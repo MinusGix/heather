@@ -154,8 +154,7 @@ fn all_kernel_tags_round_trip_with_ordered_children() -> Result<()> {
             T::NatBig => m.db.get_mut().number(&[0, 1]),
             t if solve::Node::at_level(t) => m.db.get_mut().at_level(t, level),
             t => {
-                let arity = k1_arena::Node { tag, loose_bvars: 0, operands: [0; 4] }.children().count();
-                let children: Vec<_> = (0..arity).map(|i| m.db.get_mut().var(i as u32).unwrap()).collect();
+                let children: Vec<_> = (0..t.arity()).map(|i| m.db.get_mut().var(i as u32).unwrap()).collect();
                 m.db.get_mut().make(t, &children)
             }
         }.unwrap();

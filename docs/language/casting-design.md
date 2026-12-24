@@ -2,6 +2,7 @@
 
 Date: 2026-10-30. Status: **decided 2026-10-30** (§8: option B, `↑`, and the
 recommended answer to every other question); §6.4 is the open design.
+**What is built in K1 is §18.** §9 to §17 are about the toolchain before it.
 Owner: [casting-standard](../../issues/casting-standard.md). Consumer:
 [push-cast-through-embeddings](../../issues/push-cast-through-embeddings.md).
 
@@ -957,3 +958,30 @@ the widened word its operand's value (`zero_extend_value`), and `bv_decide`
 unfolds the map. `examples/utf8/utf8_check.hthr` reads its bytes as `u8`
 and widens them with `↑` where a word is wanted. Pinned in
 `lib/_tests/std/bitvec/bitvec_widen_tests.hthr`.
+
+## 18. In K1 (2026-12-24)
+
+`crates/elab-v2-arena/src/cast.rs`. A function to a larger type says so at its own declaration, and that is all there is to an edge:
+
+```heather
+fn ofInt as ↑(n: Int) → Rat { … }
+```
+
+| From | To | The step |
+|---|---|---|
+| ℕ | every type with numerals of any size | what numerals use there: `OfNat`, `Rat::of_nat`, `Mod::of_nat`, `K.of_nat` |
+| ℤ | ℚ, `Dyadic`, every `Ring` | `ofInt`, `dofInt`, `Ring::of_int` |
+| ℚ | ℝ | `ofRat` |
+| `Dyadic` | ℚ | `drat` |
+| `BitVec(n)` | `BitVec(m)` | `BitVec::widen`, which needs `n <= m` by `omega` |
+
+- The type comes from the place. `(↑n: ℚ)` says it where no place does. There is no `cast<B>(e)`.
+- The term is the call of those functions, with nothing around it. `(↑n: ℤ) = OfNat(n)` is `Refl()`.
+- The shortest way is taken, and two are an error that names both. A function to every type of a class counts only where no other way goes, so `(↑i: ℚ)` is `ofInt(i)` and not `Ring::of_int(i)`.
+- A type whose numerals end gets no `↑n` from ℕ, since different numbers would become the same. `Operator::Literal` has the limit. `Mod(n)` also makes numbers the same, and is allowed (Minus, question 411): that is what one wants there.
+- Refused, each with its reason: the way down, `↑3`, `↑↑n`, and `↑x` where `x` has the type already.
+- Goals print `↑x`, and a type where one is needed to read it back: `(↑a ^ k: Mod(n)) == ↑(a ^ k)`.
+- A missing `↑` is found: "expected `Int`, found `Nat`. `↑n` is the same number in `Int`".
+
+Not built: `ring`, `linarith` and `omega` see through `ofNat` and the like as they did before, and no further ([[cast-carrier-reader]]). `↑A` for a matrix whose size is
+equal by `omega` is question 235.

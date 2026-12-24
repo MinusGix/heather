@@ -1,0 +1,17 @@
+// The longest match of a regular expression at the start of a text. The automaton is a table: 256 next
+// states for each state. State 0 is the end without a match, and those from `accepts` on are matches.
+import std::word;
+
+fn automaton(table: List<u8>, xs: List<u8>, n, states, accepts: u64, fits: n.toNat() <= len(xs), full: states.toNat() * 256 <= len(table)) → u64 {
+    let mut state: u64 = 1;
+    let mut i: u64 = 0;
+    let mut longest: u64 = 0;
+    while i < n && state != 0 && state < states {
+        state := table[state * 256 + xs[i].resize(64)].resize(64);
+        i := i + 1;
+        if accepts <= state {
+            longest := i;
+        }
+    }
+    longest
+}

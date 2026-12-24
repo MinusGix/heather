@@ -7,56 +7,49 @@ The [design](../../../docs/library/cost-design.md) says why it is made this way,
 
 ## Start here
 
-[merge_sort.hthr](merge_sort.hthr) shows how a program that calls itself is counted. [euclid.hthr](euclid.hthr) shows a loop, and is shorter.
+[lower_bound.hthr](lower_bound.hthr) shows how a loop is counted, and [merge_sort.hthr](merge_sort.hthr) a program that calls itself.
 
 ## To count something in a program
 
-**What a program calls** (comparisons, copies, reads): lend it to the program as an `Operation`.
+**The program stays as it is.** Nobody who reads it has to know that somebody counts.
+
+**Rounds of a `while` or `for`:** the loop of `f` is `f::loop`. `Loop::round_count` counts its rounds, and `Loop::work` adds up a price for each:
 
 ```heather
-fn total<F: Operation<Pair<ℕ, ℕ>, ℕ>>(add: &mut F, xs: List<ℕ>) → ℕ {
-    let mut sum = 0;
-    for x in xs {
-        sum := add.call((sum, x));
+theorem euclid_rounds(a, b: ℕ, h: b <= a): Loop::round_count(euclid::loop, (a, b)) <= width(a) + width(b)
+```
+
+`Loop::round_count_le` proves such a bound. One says how many rounds are left at most in each state, and shows that a round makes it less.
+
+**A function that calls itself:** write a second one with the same branches, which gives a number in place of the result:
+
+```heather
+fn increment(bits: List<Bool>) → List<Bool> {
+    match bits {
+        Nil => [true],
+        Cons(bit, more) with (carried) => if bit { [false, ..carried] } else { [true, ..more] },
     }
-    sum
+}
+
+fn increment::flips(bits: List<Bool>) → ℕ {
+    match bits {
+        Nil => 1,
+        Cons(bit, _) with (carried) => if bit { 1 + carried } else { 1 },
+    }
 }
 ```
 
-A program lends `Plain { does: … }`, which only adds. A theorem says it for everything that can be lent, and for everything that keeps an account of what it `spent`:
+No theorem can say that the second counts what the first does ([why](../../../docs/library/cost-design.md#1-the-problem)). So keep the two next to each other, with the same branches in the same order. [Heather should write it](../../../docs/library/counting-design.md) one day.
 
-```heather
-theorem total_cost<F: Operation<Pair<ℕ, ℕ>, ℕ>, K: OrderedRing>({ spent: F → K }, { price: K }, meter: Meter(spent, λ _ => price), add: F, xs: List<ℕ>): {
-    let was = spent(add);
-    let _ = total(&mut add, xs);
-    spent(add) <= was + K.of_nat(len(xs)) * price
-} {
-    Loop::each_amortized(total::loop, Refl(), λ s => spent(s.fst), price, λ x s => meter.each(_, _), xs, (add, 0))
-}
-```
-
-To speak of a number of calls, lend `Counting { does: …, calls: 0 }`:
-
-```heather
-theorem total_calls<F: Operation<Pair<ℕ, ℕ>, ℕ>>(add: F, xs: List<ℕ>): {
-    let mut counting = Counting { does: add, calls: 0 };
-    let _ = total(&mut counting, xs);
-    counting.calls <= len(xs)
-} {
-    Counting::calls_le(total_cost(Counting::meter::<Pair<ℕ, ℕ>, ℕ, F, Int>(), Counting { does: add, calls: 0 }, xs))
-}
-```
-
-**Rounds of a `while` or `for`**: the program stays as it is. The loop of `f` is `f::loop`, `Loop::round_count` counts its rounds, and `Loop::work` adds up a price for each.
+**A few calls that are expensive,** among many that aren't: say what the cheap ones save for them. [amortized.hthr](amortized.hthr) has the idea and the theorems.
 
 ## The programs
 
 | File | What is proved |
 | --- | --- |
-| [merge_sort](merge_sort.hthr) | the result is sorted, has the same elements, equal ones keep their order, and it takes at most `n * ⌈log₂ n⌉` comparisons |
-| [binary_search](binary_search.hthr) | what is in the list is found, with at most `log₂ n + 1` comparisons |
-| [lower_bound](lower_bound.hthr) | the same for every kind of number: on ℕ it is counted, and [on words](native/lower_bound.hthr) it is compiled, as well as if it were written for them |
-| [growing_vector](growing_vector.hthr) | `n` pushes copy fewer than `2 * n` elements |
+| [merge_sort](merge_sort.hthr) | the result is sorted by a key and has the same elements, equal keys keep their order, and it takes at most `n * ⌈log₂ n⌉` comparisons |
+| [lower_bound](lower_bound.hthr) | binary search finds the place in at most `log₂ n + 1` rounds, for every kind of number. [On words](native/lower_bound.hthr) it is compiled, as well as if it were written for them |
+| [growing_vector](growing_vector.hthr) | `n` pushes copy at most `2 * n` elements |
 | [binary_counter](binary_counter.hthr) | counting to `n` flips fewer than `2 * n` bits |
 | [euclid](euclid.hthr) | at most as many rounds as both numbers have binary digits together |
 | [methods](methods.hthr) | nobody finds a place in a sorted list with fewer questions than binary search |
@@ -65,7 +58,7 @@ theorem total_calls<F: Operation<Pair<ℕ, ℕ>, ℕ>>(add: F, xs: List<ℕ>): {
 
 ## Running time
 
-How many operations the compiled code does. Nothing is lent, and any function will do that `by read` can read. The [design](../../../docs/library/cost-design.md#the-same-search-as-one-writes-it) says how it works, and [when to use this and when to lend](../../../docs/library/cost-design.md#a-guard-and-the-complexity-of-a-method).
+How many operations the compiled code does, for any function that `by read` can read. The [design](../../../docs/library/cost-design.md#the-same-search-as-one-writes-it) says how it works, and [when to use this and when to count rounds](../../../docs/library/cost-design.md#a-guard-and-the-complexity-of-a-method).
 
 **A loop that counts up needs no proof.** One writes the bound, and Heather computes it and compares:
 
@@ -119,7 +112,6 @@ And what it is made of:
 
 | File | |
 | --- | --- |
-| [operation](operation.hthr) | `Operation`, `Plain`, `Counting`, `Meter`, which says what a call costs, and `Answers`, which says what it answers |
 | [rounds](rounds.hthr) | the rounds of a loop, and what they cost |
 | [amortized](amortized.hthr) | costs that are saved for: one step may be expensive if all of them together are cheap |
 | [recurrence](recurrence.hthr) | `T(n) <= a * T(n / b) + f(n)`, solved for all three cases, and seven common ones ready to use |
@@ -130,26 +122,14 @@ And what it is made of:
 
 ## To prove that the result is right
 
-What an operation costs and what it answers are two promises, and a theorem asks only for those that it needs. `Meter` is the first. The second is `Answers(before, less)`: `before` may
-remember what it likes, but it always answers like the function `less`. `Comparison(le, less)` says that `less` compares by the order `le`. With both, sorting sorts:
-
-```heather
-theorem sorted_numbers(xs: List<ℕ>): {
-    let before = Counting { does: Plain { does: λ(p: Pair<ℕ, ℕ>) => leb(Succ(p.fst), p.snd) }, calls: 0 };
-    Pairwise(merge_sort(before, xs).fst, λ x y => x <= y)
-} {
-    sorted_merge_sort(Comparison::along(λ n => n), _, Counting::answers(Plain::answers(_), 0), xs)
-}
-```
-
-An operation that answers at random still gets the same elements back (`perm_merge_sort`), at the same cost.
-
-For every type of the class `Compare` the comparison is there already. If `before` answers like `goes_before`, then `merge_sort(before, xs).fst = xs.sort()` (`merge_sort_is_sort`).
+This is about the same program, so it needs nothing special. [merge_sort.hthr](merge_sort.hthr) shows how such a proof follows a program that calls itself, and [lower_bound.hthr](lower_bound.hthr) how it goes through a loop.
 
 ## Common questions
 
-**Why are costs in a ring `K`, and not in ℕ?** So that proofs may subtract, and a price may be a time. At the end, `Counting::calls_le` and `Counting::amortized` go back to numbers of calls.
+**Is it all the work that a program does?** No, only what somebody counts. `merge_sort` also takes lists apart, and the theorem doesn't mention that. For all of it, see [running time](#running-time).
 
-**A price is the same for each call. Can it depend on the call?** Yes, `Meter(spent, price)` has a function `price`. Comparing two texts can cost the length of the shorter one.
+**Can a price depend on what is done?** Yes, the price for a round in `Loop::work` is a function of the state. Comparing two texts can cost the length of the shorter one.
 
-**Is it all the work that a program does?** No, only what is lent, or the rounds. `merge_sort` also takes lists apart, and the theorem doesn't count that. For all of it, see [running time](#running-time).
+**In what does one count?** Mostly in ℕ. `Loop::work` takes any semiring, such as fractions of a second. The theorems about [recurrences](recurrence.hthr) and [sums](sums.hthr) are about any ordered ring, so that one can subtract.
+
+**Why isn't the comparison lent to the program, with a counter in it?** That was the first version, and it made [programs and proofs worse](../../../docs/library/cost-design.md#2-lending-what-is-counted-tried-and-given-up).

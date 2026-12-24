@@ -1049,7 +1049,7 @@ lets = (λ _: u64. λ r: Unit. r)(t * 2)((λ _: u64. λ r: Unit. r)(t * 2 + 1)(t
 It had the first spelling until then, and the same growth came back in another place: a row of `if`s with a `let` in each. Each `if` has the one before it in the `let` and in the result, so the kernel looked at the first one `2ⁿ` times. 20 were too many, and now 80 check in no time.
 The value comes first, because `rw` looks for what it can rewrite in the order of the term, and nobody means an unused `let`.
 `closed_block` in [block.rs](../../crates/elab-v2-arena/src/block.rs) writes it, and the reader and the printer know a block by it. An arm that ends with its last assignment, `{ t := t + 1; }`, is just `t + 1`.
-What still doubles is a `match` that changes a variable, since the arm for `Some(v)` has a binder that no spelling takes away ([issue](../../issues/block-values-under-binders.md)).
+A `match` that changes a variable has a binder in the arm for `Some(v)` that no spelling takes away. The fast kernel is quick there because it [remembers a type by the innermost variable that a term mentions](../kernel/k1-fast-kernel-design.md#the-type-of-an-open-term). The small kernel still doubles its work for each ([issue](../../issues/block-values-under-binders.md)).
 
 **A renaming `let` has no value of its own.** `let y = x;` with `x` a local
 or an alias, unannotated, is what `match` desugaring writes for every pattern

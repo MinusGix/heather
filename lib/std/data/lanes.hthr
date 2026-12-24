@@ -12,6 +12,7 @@ import std::word;
 import self::list::buffer;
 export import self::lanes::bits;
 export import self::lanes::core;
+export import self::lanes::count;
 export import self::lanes::first;
 export import self::lanes::fold;
 export import self::lanes::halves;

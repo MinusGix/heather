@@ -160,6 +160,11 @@ pub(super) struct Place {
     at: Index,
 }
 
+impl Place {
+    /// The variable that it is in.
+    pub(super) fn root(&self, slots: &[usize]) -> usize { slots[self.slot] }
+}
+
 /// A call that lends: the parameter and the place of each loan, in the order
 /// of the parameters.
 struct Loans {

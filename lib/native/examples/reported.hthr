@@ -51,7 +51,7 @@ namespace Native {
         // The hypothesis `j < 32` shouldn't be either (issues/report-counts-what-the-source-proves.md).
         theorem column_sum_did: Optimize::Report::did(usual_rules, [b"xs", b"j"], part(column_sum::native)) = [
             b"`j < 32` always holds",
-            b"`(v5_2 * 32) + j` goes from one round to the next, with a sum in each"
+            b"`(v8_1 * 32) + j` goes from one round to the next, with a sum in each"
         ]
         { Refl() }
 

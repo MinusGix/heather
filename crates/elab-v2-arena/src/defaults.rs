@@ -67,6 +67,7 @@ impl Elab<'_, '_> {
                 }));
                 ensure(i < 63 && matches!(p.kind.mode, Mode::Explicit | Mode::Mut), "bad default")?;
                 self.ctx.push((Some(p.kind.name.kind), ty));
+                self.declare_sign_of(p.kind.name)?;
             } else {
                 self.parameters(std::slice::from_ref(p), 0, mutable)?;
             }

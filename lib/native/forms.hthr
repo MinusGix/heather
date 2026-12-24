@@ -153,9 +153,15 @@ namespace Native {
         // ## Buffers
         theorem size(w: Width, xs: List<BitVec(bits(w))>, h: small(Ty::buffer(w))(xs)): Computes(Op::size(w), (xs, ()), BitVec::ofNat(len(xs), n := 64)) { (h, Refl()) }
 
-        theorem at(w: Width, xs: List<BitVec(bits(w))>, i: BitVec(64), n: Nat, h: n < len(xs), p: BitVec::toNat(i) == n): Computes(Op::load(w), (xs, (i, ())), std::data::list::words::at(xs, n, h)) { (along(|n: Nat| n < len(xs), p.symm, h), mapped(word_at(xs), p).trans(word_at_right(xs, n, h))) }
+        theorem at(w: Width, xs: List<BitVec(bits(w))>, i: BitVec(64), n: Nat, h: ∥n < len(xs)∥, p: BitVec::toNat(i) == n): Computes(Op::load(w), (xs, (i, ())), std::data::list::words::at(xs, n, h)) {
+            have here: BitVec::toNat(i) < len(xs) := by omega;
+            (here, mapped(word_at(xs), p).trans(word_at_right(xs, n, by omega)))
+        }
 
-        theorem put_at(w: Width, xs: List<BitVec(bits(w))>, i: BitVec(64), v: BitVec(bits(w)), n: Nat, h: n < len(xs), p: BitVec::toNat(i) == n): Computes(Op::store(w), (xs, (i, (v, ()))), std::data::list::words::put_at(xs, n, v, h)) { (along(|n: Nat| n < len(xs), p.symm, h), mapped(|n: Nat| replace(xs, n, v), p)) }
+        theorem put_at(w: Width, xs: List<BitVec(bits(w))>, i: BitVec(64), v: BitVec(bits(w)), n: Nat, h: ∥n < len(xs)∥, p: BitVec::toNat(i) == n): Computes(Op::store(w), (xs, (i, (v, ()))), std::data::list::words::put_at(xs, n, v, h)) {
+            have here: BitVec::toNat(i) < len(xs) := by omega;
+            (here, mapped(|n: Nat| replace(xs, n, v), p))
+        }
 
         theorem within<A>(xs: List<A>, k: BitVec(64), n: Nat, p: BitVec::toNat(k) == n, h: leb(n, len(xs)) == true): BitVec::toNat(k) <= len(xs) { along(|n: Nat| n <= len(xs), p.symm, le_of_leb(n, len(xs), h)) }
 
@@ -284,23 +290,17 @@ namespace Native {
             BitVec::toNat_ofNat(64, n, by omega).symm
         }
 
-        // A place can be written in two ways, each with its own proof that it is one.
-        theorem place_written<B>(P: Nat → Sort, f: (i: Nat) → P(i) → B, one: ∀ i: Nat, ∀ g: P(i), ∀ h: P(i), f(i, g) == f(i, h), i, k: Nat, e: i == k, h: P(i)): f(i, h) == f(k, along(P, e, h)) {
-            have all: (∀ g: P(k), f(i, h) == f(k, g)) := along(λ k => ∀ g: P(k), f(i, h) == f(k, g), e, λ g => one(i, h, g));
-            all(_)
+        theorem word_inside(w: Width, xs: List<BitVec(bits(w))>, n: Nat, h: ∥n < len(xs)∥, s: small(Ty::buffer(w))(xs)): ∥BitVec::toNat(BitVec::ofNat(n, n := 64)) < len(xs)∥ {
+            have is := place_fits(w, xs, n, by omega, s);
+            by omega
         }
 
-        // The item at the word for `n`.
-        fn at_word(w: Width, xs: List<BitVec(bits(w))>, n: Nat, h: n < len(xs), s: small(Ty::buffer(w))(xs)) → BitVec(bits(w)) {
-            std::data::list::words::at(xs, BitVec::toNat(BitVec::ofNat(n, n := 64)), along(|k: Nat| k < len(xs), place_fits(w, xs, n, le_of_lt(_, _, h), s), h))
+        theorem at_sum(w: Width, xs: List<BitVec(bits(w))>, n: Nat, h: ∥n < len(xs)∥, s: small(Ty::buffer(w))(xs)): std::data::list::words::at(xs, n, h) == std::data::list::words::at(xs, BitVec::toNat(BitVec::ofNat(n, n := 64)), word_inside(w, xs, n, h, s)) {
+            at_of_nth_eq(xs, xs, n, _, h, _, mapped(|k: Nat| nth(xs, k), place_fits(w, xs, n, by omega, s)))
         }
 
-        theorem at_sum(w: Width, xs: List<BitVec(bits(w))>, n: Nat, h: n < len(xs), s: small(Ty::buffer(w))(xs)): std::data::list::words::at(xs, n, h) == at_word(w, xs, n, h, s) {
-            place_written(|k: Nat| k < len(xs), |k, h| std::data::list::words::at(xs, k, h), |k, g, h| cong_fn(|h: k < len(xs)| std::data::list::words::at(xs, k, h), le_unique(_, _, g, h)), n, _, place_fits(w, xs, n, le_of_lt(_, _, h), s), h)
-        }
-
-        theorem put_at_sum(w: Width, xs: List<BitVec(bits(w))>, n: Nat, v: BitVec(bits(w)), h: n < len(xs), s: small(Ty::buffer(w))(xs)): std::data::list::words::put_at(xs, n, v, h) == std::data::list::words::put_at(xs, BitVec::toNat(BitVec::ofNat(n, n := 64)), v, along(|k: Nat| k < len(xs), place_fits(w, xs, n, le_of_lt(_, _, h), s), h)) {
-            mapped(|k: Nat| replace(xs, k, v), place_fits(w, xs, n, le_of_lt(_, _, h), s))
+        theorem put_at_sum(w: Width, xs: List<BitVec(bits(w))>, n: Nat, v: BitVec(bits(w)), h: ∥n < len(xs)∥, s: small(Ty::buffer(w))(xs)): std::data::list::words::put_at(xs, n, v, h) == std::data::list::words::put_at(xs, BitVec::toNat(BitVec::ofNat(n, n := 64)), v, word_inside(w, xs, n, h, s)) {
+            mapped(|k: Nat| replace(xs, k, v), place_fits(w, xs, n, by omega, s))
         }
 
         theorem first_sum(w: Width, xs: List<BitVec(bits(w))>, n: Nat, h: leb(n, len(xs)) == true, s: small(Ty::buffer(w))(xs)): first(xs, n, h) == first(xs, BitVec::toNat(BitVec::ofNat(n, n := 64)), along(|k: Nat| leb(k, len(xs)) == true, place_fits(w, xs, n, le_of_leb(n, len(xs), h), s), h)) {
@@ -309,6 +309,12 @@ namespace Native {
 
         theorem after_sum(w: Width, xs: List<BitVec(bits(w))>, n: Nat, h: leb(n, len(xs)) == true, s: small(Ty::buffer(w))(xs)): after(xs, n, h) == after(xs, BitVec::toNat(BitVec::ofNat(n, n := 64)), along(|k: Nat| leb(k, len(xs)) == true, place_fits(w, xs, n, le_of_leb(n, len(xs), h), s), h)) {
             mapped(|k: Nat| drop(xs, k), place_fits(w, xs, n, le_of_leb(n, len(xs), h), s))
+        }
+
+        // A place can be written in two ways, each with its own proof that it is one.
+        theorem place_written<B>(P: Nat → Sort, f: (i: Nat) → P(i) → B, one: ∀ i: Nat, ∀ g: P(i), ∀ h: P(i), f(i, g) == f(i, h), i, k: Nat, e: i == k, h: P(i)): f(i, h) == f(k, along(P, e, h)) {
+            have all: (∀ g: P(k), f(i, h) == f(k, g)) := along(λ k => ∀ g: P(k), f(i, h) == f(k, g), e, λ g => one(i, h, g));
+            all(_)
         }
 
         // Several places from `k` on, in the lanes of a register.

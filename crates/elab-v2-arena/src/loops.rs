@@ -777,6 +777,37 @@ impl Elab<'_, '_> {
     /// `for x in &mut from`. It goes over the list of all that comes from this
     /// place, and leaves there what is left then.
     pub(super) fn source_loop(&mut self, stmt: s::StmtId, from: Index, capture: SymId, body: Index, slots: &mut [usize], d: usize) -> Result<()> {
+        if self.ends_early(body).is_some() {
+            let (inner, head) = self.answers_of(from, capture, body, slots, d)?;
+            let state = self.pack_named(&inner)?.1;
+            let result = self.library_loop(stmt, head, body, &inner, None, d + 1)?;
+            return self.unpack((result, state), &inner, slots)
+        }
+        let (place, given, item) = self.source(from, body, slots, d)?;
+        let coming = self.library_call(SOURCE, "coming", &given, true)?;
+        let (ended, _) = self.library_call(SOURCE, "ended", &given, true)?;
+        self.update(slots, vec![body], Some(capture), |el, inner, _| el.library_loop(stmt, Head::Each(capture, item, coming), body, inner, None, d + 1))?;
+        self.give(&place, ended, slots, d)
+    }
+
+    /// The same if the body can leave the loop. Then it goes over the answers of
+    /// `next`, the last of them `None`, each with what is left after it. That
+    /// is what `from` is in the next round, so it is a variable of the loop.
+    pub(super) fn answers_of(&mut self, from: Index, capture: SymId, body: Index, slots: &[usize], d: usize) -> Result<(Vec<usize>, Head)> {
+        let (place, given, item) = self.source(from, body, slots, d)?;
+        let mut inner = self.assigned(vec![body], slots)?;
+        inner.push(place.root(slots));
+        let inner = slots.iter().copied().filter(|&id| inner.contains(&id) && self.shown(id) && self.lets[id].0 != Some(capture)).collect();
+        let answers = self.library_call(SOURCE, "Source::answers", &given, true)?;
+        let list = self.a.whnf(self.module, answers.1, d)?;
+        let answer = *self.a.head_args(list).1.first().ok_or("expected List")?;
+        self.taken = Some(leave::Taken { from, capture, item, depth: self.ctx.len() });
+        Ok((inner, Head::Each(capture, answer, answers)))
+    }
+
+    /// The place, what the library's functions about it are given, and what
+    /// comes from there.
+    fn source(&mut self, from: Index, body: Index, slots: &[usize], d: usize) -> Result<(lend::Place, [Typed; 4], E)> {
         if let Some(i) = lend::user_of(self.ast, from, body) {
             return Err(tactics::err(format!("this loop takes everything that comes from `{0}`, so its body can't use `{0}`", lend::text(self.ast, from).unwrap_or_default())).at(self.ast[i].span))
         }
@@ -800,11 +831,7 @@ impl Elab<'_, '_> {
             let level = self.carrier_level(*t, d)?;
             *t = self.a.put(Sort(level))?;
         }
-        let given = [(ty, sorts[0]), (item, sorts[1]), source, (value, ty)];
-        let coming = self.library_call(SOURCE, "coming", &given, true)?;
-        let (ended, _) = self.library_call(SOURCE, "ended", &given, true)?;
-        self.update(slots, vec![body], Some(capture), |el, inner, _| el.library_loop(stmt, Head::Each(capture, item, coming), body, inner, None, d + 1))?;
-        self.give(&place, ended, slots, d)
+        Ok((place, [(ty, sorts[0]), (item, sorts[1]), source, (value, ty)], item))
     }
 
     /// What a `for` goes over: a number, or a list. Other types with the

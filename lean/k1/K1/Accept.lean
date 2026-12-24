@@ -353,6 +353,19 @@ private def eta : Decl := .defn 0
   (.Lam (.Const 0 []) (.Lam (.Const 0 []) (.Refl (.Const 0 []) (.Var 0)))) false
 #guard says [.struct 0 one, eta]
 #guard !says [.ind 0 one, eta]
+-- η where the type of the second field mentions the first: `x.0 = (mk x.0 x.1).0`, and then `x = mk x.0 x.1`. The first
+-- question leads to the second and back to itself, and that no isn't an answer to the second.
+private def two : IndBlock :=
+  ⟨[], [⟨[], .zero, [⟨plain [.Nat, .ElimNat (.Lam .Nat (.Sort .zero)) .Nat (.Lam .Nat (.Lam (.Sort .zero) .Nat)) (.Var 0)], []⟩]⟩]⟩
+private def again : Decl :=
+  let x := .Var 0
+  let made := apps (.Const 1 []) [.App (.Const 2 []) x, .App (.Const 3 []) x]
+  let first := .Id .Nat (.App (.Const 2 []) x) (.App (.Const 2 []) made)
+  let all := .Sigma first ((Expr.Id (.Const 0 []) x made).shift 1 0)
+  .defn 0 (.Pi (.Const 0 []) all)
+    (.Lam (.Const 0 []) (.Pair all (.Refl .Nat (.App (.Const 2 []) x)) (.Refl (.Const 0 []) x))) false
+#guard says [.struct 0 two, again]
+#guard !says [.ind 0 two, again]
 -- A declaration can't use itself.
 #guard !says [.defn 0 (.Empty .zero) (.Const 0 []) true]
 

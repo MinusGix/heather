@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
-"""Damage the library, and compare what two versions of the small kernel say about it.
+"""Damage the library, and compare what two versions of a kernel say about it.
 
     scripts/kernel-damage                       this checkout against origin/master
     scripts/kernel-damage --base 854582137 --count 600000 --from 1
+    scripts/kernel-damage --fast                the fast kernel in place of the small one
 
-For a change that makes `crates/k1` faster and nothing else. Each declaration of
+For a change that makes `crates/k1` or `crates/k1-arena` faster and nothing else. Each declaration of
 `lib/std` that it picks is changed in one place: a universe, a variable under
 binders, the type of a λ, a motive, a part of an equation, a proof in bars, and so
 on. Then both versions check it. They may stop at different limits. But if one
 accepts what the other refuses, one of them is wrong, and the script fails.
 
 What only this version accepts, because the other one ran out of steps, is
-checked again by the other one with 100 times the steps, and by the fast kernel
-if that isn't enough. It fails if the fast kernel doesn't accept it either.
+checked again by the other one with 100 times the steps. If that isn't enough,
+the kernel that wasn't changed decides, and the script fails if that one doesn't
+accept it either.
 """
 import argparse, collections, io, os, shutil, subprocess, sys, tarfile
 from pathlib import Path
@@ -27,7 +29,12 @@ edition = "2024"
 name = "damage"
 path = "damage.rs"
 [dependencies]
-heather-k1 = {{ path = "k1" }}
+heather-k1 = {{ path = "crates/k1" }}
+heather-k1-arena = {{ path = "crates/k1-arena", optional = true }}
+[features]
+fast = ["dep:heather-k1-arena"]
+[lints.rust]
+warnings = "allow"
 [workspace]
 [workspace.package]
 {package}
@@ -35,22 +42,24 @@ heather-k1 = {{ path = "k1" }}
 
 def git(*args, **more): return subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True, **more).stdout
 
-def build(name, base):
-    """A program with the small kernel of `base`, or of this checkout."""
+KERNELS = ["crates/k1", "crates/k1-arena"]
+
+def build(name, base, fast):
+    """A program with a kernel of `base`, or of this checkout."""
     folder = WORK / name
-    shutil.rmtree(folder / "k1", ignore_errors=True)
+    shutil.rmtree(folder / "crates", ignore_errors=True)
     folder.mkdir(parents=True, exist_ok=True)
-    if base:
-        tarfile.open(fileobj=io.BytesIO(git("archive", base, "crates/k1"))).extractall(folder, filter="data")
-        (folder / "crates/k1").rename(folder / "k1")
-    else: shutil.copytree(ROOT / "crates/k1", folder / "k1")
+    if base: tarfile.open(fileobj=io.BytesIO(git("archive", base, *KERNELS))).extractall(folder, filter="data")
+    else:
+        for kernel in KERNELS: shutil.copytree(ROOT / kernel, folder / kernel)
     shutil.copy(ROOT / "scripts/kernel-damage.rs", folder / "damage.rs")
-    manifest = folder / "k1/Cargo.toml"
     # The workspace says which lints to use. They don't matter here.
-    manifest.write_text(manifest.read_text().replace("[lints]\nworkspace = true\n", ""))
+    for kernel in KERNELS:
+        manifest = folder / kernel / "Cargo.toml"
+        manifest.write_text(manifest.read_text().replace("[lints]\nworkspace = true\n", ""))
     package = (ROOT / "Cargo.toml").read_text().split("[workspace.package]\n")[1].split("\n[")[0]
     (folder / "Cargo.toml").write_text(CARGO.format(package=package))
-    subprocess.run(["cargo", "build", "--release", "--quiet"], cwd=folder, check=True, env={k: v for k, v in os.environ.items() if k != "CARGO_TARGET_DIR"})
+    subprocess.run(["cargo", "build", "--release", "--quiet", *(["--features", "fast"] if fast else [])], cwd=folder, check=True, env={k: v for k, v in os.environ.items() if k != "CARGO_TARGET_DIR"})
     return folder / "target/release/damage"
 
 def library(again):
@@ -75,10 +84,11 @@ def main():
     options.add_argument("--count", type=int, default=100_000)
     options.add_argument("--from", type=int, default=0, dest="start", help="the first number. Others give other damage")
     options.add_argument("--fuel", type=int, default=200_000, help="steps for each declaration")
+    options.add_argument("--fast", action="store_true", help="compare the fast kernel")
     options.add_argument("--again", action="store_true", help="damage the library as the last run wrote it")
     options = options.parse_args()
     WORK.mkdir(parents=True, exist_ok=True)
-    old, new, (heather, wire) = build("old", options.base), build("new", None), library(options.again)
+    old, new, (heather, wire) = build("old", options.base, options.fast), build("new", None, options.fast), library(options.again)
     numbers = [options.fuel, options.start, options.count]
     capped([old, wire, *numbers, WORK / "old.txt"])
     capped([new, wire, *numbers, WORK / "new.txt"])
@@ -101,8 +111,8 @@ def main():
     if slow := [n for n in only if before[n][0] == "stops"]:
         (WORK / "slow.txt").write_text(" ".join(map(str, slow)))
         capped([old, wire, 0, WORK / "slow.txt", WORK / "slow.k1"])
-        third = capped([heather, "replay", WORK / "slow.k1", "--arena", "--fuel", 10 ** 10], check=False)
-        print(f"\n{len(slow)} of them are too slow before even with 100 times the steps. The fast kernel {'accepts them all' if third == 0 else 'does not accept them all, see above'}.")
+        third = capped([heather, "replay", WORK / "slow.k1", *([] if options.fast else ["--arena"]), "--fuel", 10 ** 10], check=False)
+        print(f"\n{len(slow)} of them are too slow before even with 100 times the steps. The other kernel {'accepts them all' if third == 0 else 'does not accept them all, see above'}.")
         if third: wrong.append(f"one of {slow}")
     if wrong: sys.exit("\n".join(["The two versions contradict each other:", *wrong[:20], f"{len(wrong)} in all"]))
 

@@ -26,6 +26,7 @@ fn unresolved(name: &str, got: usize) -> Box<Error> {
         return tactics::err(format!("`{name}` takes {want} argument{}, got {got}", plural(want)))
     }
     if name == s::rules::SIDES { return tactics::err("a `rule theorem` needs `import native::optimize::rules;`") }
+    if name == declared::DIAMOND { return tactics::err(format!("`{name}` has no meaning here. It is the symbol of a parameter, as in `op as {name}: A → A → A`")) }
     let mut message = format!("unknown name `{name}`");
     if let Some((home, owner)) = name.rfind("Mk").map(|i| (&name[..i], &name[i + 2..]))
         && (home.is_empty() || home.ends_with("::")) && owner.starts_with(char::is_uppercase)
@@ -195,7 +196,7 @@ impl Elab<'_, '_> {
                 return Ok((t, self.a.put(Sort(level))?));
             }
             _ => {
-                let mut e = unresolved(name, args.len());
+                let mut e = self.module.unknown_sign(name).map_or_else(|| unresolved(name, args.len()), tactics::err);
                 if self.comes_later(name) {
                     e.message.push_str(LATER);
                 }

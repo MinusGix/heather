@@ -20,26 +20,21 @@ fn checksum(xs: List<u32>) → u32 {
     total
 }
 
-// What is there so far, with what is left, is always all of it.
-// workaround: [[inferred-word-type-is-a-type-mismatch]]. That is why the facts about sums say `<u32>`.
+// The sum so far, with that of what is left, is always the whole sum.
 theorem checksum_adds(xs: List<u32>, fits: Fits<u64>(len(xs))): checksum(xs) = ∑ x ∈ xs, x {
     let all := ∑ x ∈ xs, x;
     let left := λ(i: u64) => ∑ x ∈ drop(xs, i.toNat()), x;
+    rw(checksum);
 
-    // while i + 16 <= n
-    have by_sixteen := Loop::keeps(checksum::loop(xs), λ now => now.totals.sum() + left(now.i) = all, (Lanes::all(16, 0), 0), Q = λ now => now.totals.sum() + left(now.i) = all,
-        start = Lanes::sum_start<u32>(),
-        round = λ now more so_far => {
-            have step: (now.i + 16).toNat() = now.i.toNat() + 16 := by omega;
-            Lanes::sum_next<u32>(so_far, step)
-        });
-
-    // while i < n
-    Loop::keeps(checksum::loop2(xs), λ now => now.total + left(now.i) = all, _, Q = λ end => end.total = all,
-        start = by_sixteen,
-        round = λ now more so_far => {
-            have step: (now.i + 1).toNat() = now.i.toNat() + 1 := by omega;
-            List::sum_next<u32>(so_far, step)
-        },
-        end = λ now over so_far => List::sum_end<u32>(so_far))
+    // sixteen at a time
+    apply Loop::keeps(checksum::loop(xs), λ now => now.totals.sum() + left(now.i) = all);
+    ?start := Lanes::sum_start();
+    ?round := λ now more so_far => Lanes::sum_next(so_far);
+    ?end := λ now over so_far => {
+        // and then one at a time
+        apply Loop::keeps(checksum::loop2(xs), λ now => now.total + left(now.i) = all);
+        ?start := so_far;
+        ?round := λ now more so_far => List::sum_next(so_far);
+        ?end := λ now over so_far => List::sum_end(so_far);
+    };
 }

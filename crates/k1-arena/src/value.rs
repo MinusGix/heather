@@ -154,8 +154,15 @@ pub(super) struct Values {
     level_memo: HashMap<(u32, Ls), u32>,
     /// Closed terms don't depend on the environment, so share their work.
     closed: HashMap<(E, Ls), T>,
-    /// Open calls, by the environment they are in.
-    open: HashMap<(E, N), T>,
+    /// Open calls, by the environment they are in, from the innermost variable
+    /// that they mention. A call only looks up its own variables, and what is
+    /// outside of an entry never changes. See section 6 of
+    /// `docs/kernel/k1-fast-kernel-design.md`.
+    pub open: HashMap<(E, N), T>,
+    /// With [Arena::doubts], the calls that were found in another environment than
+    /// their first. While they are looked at again, a call goes by all of its environment.
+    pub reused: HashSet<(T, E, N, N)>,
+    pub whole: bool,
     /// Numbers of at least 2^64, each stored once.
     big: Vec<Arc<[u64]>>,
     big_ids: HashMap<Arc<[u64]>, u32>,
@@ -174,16 +181,20 @@ pub(super) struct Values {
     /// The numbers of terms, by environment and by how many of their variables
     /// are bound inside the term being numbered. One that doesn't mention its
     /// environment is under the empty one.
-    spelled: HashMap<(E, N, u32), u32>,
+    pub spelled: HashMap<(E, N, u32), u32>,
     /// Induction hypotheses and corecursive observations as terms over the
     /// eliminator's arguments, by constructor or projection.
     templates: HashMap<u32, Arc<[Option<E>]>>,
     vars: Vec<T>,
     pub ctx: Vec<Local>,
-    /// Types so far. Closed terms are under environment 0. An open one has the
-    /// same type wherever its environment is the same, and no number for an
-    /// environment is used twice.
+    /// Types so far. Closed terms are under environment 0. An open one is under
+    /// the context from the innermost variable that it mentions. That fixes all
+    /// variables that it mentions, with their types: no two variables share an
+    /// environment, and what is outside of one never changes. See section 6 of
+    /// `docs/kernel/k1-fast-kernel-design.md`.
     pub inferred: HashMap<(E, N), T>,
+    /// With [Arena::doubts], the terms in each context that were looked at again.
+    pub rechecked: HashSet<(E, N)>,
     /// Closed functions, with the spelling of a type each was checked at.
     pub checked: HashSet<(E, u32)>,
     pub converted: HashSet<(V, V)>,
@@ -307,6 +318,15 @@ impl Values {
         if first == N(0) { self.envs[up.0 as usize].first = n; } else { self.extended.insert((up, t), n); }
         Ok(n)
     }
+    /// An environment without its innermost `i` entries.
+    fn outside(&self, mut n: N, i: u32) -> Result<N> {
+        for _ in 0..i {
+            let e = self.envs[n.0 as usize];
+            if e.t == NONE { return Err(Error::Unbound(i)); }
+            n = e.up;
+        }
+        Ok(n)
+    }
     fn lookup(&self, mut n: N, mut i: u32) -> Result<T> {
         loop {
             let e = self.envs[n.0 as usize];
@@ -324,6 +344,10 @@ impl Values {
     }
     pub fn var_ty(&self, v: u32) -> T { self.vars[v as usize] }
     pub fn env(&self) -> N { self.ctx.last().map_or(N(0), |l| l.env) }
+    /// The context from its variable `i` outwards.
+    pub fn env_from(&self, i: u32) -> Result<N> {
+        self.ctx.iter().nth_back(i as usize).map(|l| l.env).ok_or(Error::Unbound(i))
+    }
     fn list(&mut self, ls: Vec<u32>) -> Result<Ls> {
         if ls.is_empty() { return Ok(0); }
         if let Some(&i) = self.list_ids.get(&ls) { return Ok(i); }
@@ -424,10 +448,18 @@ impl Checker<'_> {
             return Ok(t);
         }
         if n.tag != App { return self.vm.thunk(Src::Term(e, env), None); }
-        // A call written twice in one body is worked out once.
-        if let Some(&t) = self.vm.open.get(&(e, env)) { return Ok(t); }
+        // A call is worked out once, also below variables that it doesn't mention.
+        let i = if self.vm.whole { 0 } else { n.innermost() };
+        self.f.charge(i as usize / 16)?;
+        let place = (e, self.vm.outside(env, i)?);
+        if let Some(&t) = self.vm.open.get(&place) {
+            if self.db.doubts.is_some() && let Src::Term(_, first) = self.vm.thunks[t.0 as usize].src && first != env {
+                self.vm.reused.insert((t, e, first, env));
+            }
+            return Ok(t);
+        }
         let t = self.vm.thunk(Src::Term(e, env), None)?;
-        self.vm.open.insert((e, env), t);
+        self.vm.open.insert(place, t);
         Ok(t)
     }
     /// The body of a binder with its variable standing for `x`.

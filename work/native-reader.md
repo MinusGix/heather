@@ -24,7 +24,6 @@ Every function on words, buffers, and structs and choices of them is read, with 
 - Loops with lanes that count with a word, and those that add up wider words: [[native-plain-loops-in-lanes]].
 - Tests with a product of two words, `i * width + j < n`: [[native-reader-product-of-two-words]]. That needs the upper half of a multiplication as an operation.
 - `heather build` stops at about 100 operations, because the kernel runs the compiler for its proof, and that takes a million steps for each.
-- A row of `match`es whose arms name what is in the value doubles the kernel's work, and more than about 15 run out of steps: [[block-values-under-binders]]. `if`s with `let`s in them no longer do.
 - [[native-reader-dependent-arms]] waits for a program that needs it.
 
 ## Decision

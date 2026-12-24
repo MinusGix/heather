@@ -163,6 +163,7 @@ pub enum Surface {
     CompoundAssign(StmtId, Name),
     /// True when the lower endpoint is absent.
     OpenRange(ExprId, bool),
+    /// `[x, ..rest]` or `[x, y]`, which the tree has as `Cons` and `Nil`, and the rest.
     ListPattern(PatId, Option<PatId>),
     /// `C { a, .. }`, or `{ a, .. }` without the constructor.
     BracedPattern(PatId),

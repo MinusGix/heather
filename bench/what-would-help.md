@@ -1,5 +1,45 @@
 # What would help most
 
+The first part is about seven larger programs, and new. [The second](#the-first-23-programs) is about the first 23, and mostly done.
+
+## Seven programs like real ones
+
+Written on 2026-12-24. Most of the race is one loop. These have several, with tests that depend on the data and calls: [`queens`](programs/queens/queens.hthr),
+[`radix_sort`](programs/radix_sort/radix_sort.hthr), [`interpreter`](programs/interpreter/interpreter.hthr), [`count_words`](programs/count_words/count_words.hthr) (a hash table),
+[`automaton`](programs/automaton/automaton.hthr) (a regular expression), [`lz4`](programs/lz4/lz4.hthr) and [`json_scan`](programs/json_scan/json_scan.hthr).
+All seven compile and give C's answers. Two are as fast as `gcc -O2`, and five are slower. For four of those one change explains most of it:
+
+| | Change | For | What it brings, in cycles for an item in the first cache |
+| --- | --- | --- | --- |
+| 1 | [**Tests of one word as a tree**](../issues/optimizer-tests-on-one-word-as-a-tree.md), and not one after the other | optimizer | `interpreter` 10.3 to 7.8, `json_scan` 6.5 to 5.0 |
+| 2 | [**The count of a shift stays in `rcx`**](../issues/native-shift-count-stays-in-rcx.md) | plan of the registers | `radix_sort` 22.3 to 16.1, and gcc takes 17.2 |
+| 3 | [**A function that calls itself last jumps to its start**](../issues/optimizer-last-call-is-a-jump.md) | optimizer | `queens` 12.8 to 9.3 |
+| 4 | [**The compiler chooses what is a routine**](../issues/optimizer-chooses-what-is-a-routine.md) | optimizer | `lz4` 5.8 to 3.6. In the race it's chosen by hand |
+
+### What was refused
+
+This is where I had to write something else than I wanted to. The last column says how much it matters.
+
+| What I wanted to write | In | What Heather says | What I wrote instead | |
+| --- | --- | --- | --- | --- |
+| A loop over the free places, with a call of the function itself inside | `queens` | [the equation `place_eq` can't be proved](../issues/loop-around-a-call-of-the-function-itself.md) | the loop as a second call | every search is like this, and it costs time |
+| One loop that reads a part, tests it, and goes on or gives up | `lz4` | [nothing shows that this loop ends: fuel](../issues/loop-ends-through-three-ifs.md), after 75 s | a function for one part, and a test that `i` has moved | every decoder is like this |
+| A loop with two tests, `at < n && 0 < left` | `interpreter` | [elaboration exceeded its limit (fuel)](../issues/loop-with-two-tests-and-many-arms.md), after 45 s | `decreases left.toNat()` | easy, if one knows it |
+| Small functions, and no word about machine code | `lz4`, `json_scan`, `radix_sort` | [the proof takes more than 100 million steps](../issues/optimizer-chooses-what-is-a-routine.md) | two lines that make a routine of a function | which function is a guess |
+| A buffer and a number as the result | `lz4` | [its result takes 4 words, and C can receive two](../issues/native-results-of-three-words.md) | only the buffer | C needs the length |
+| `match what { 0 => …, 1 => …, _ => … }` on a byte | `interpreter` | [numeric pattern requires Nat](../issues/decimals-suffixes-and-word-patterns.md) | `if what == 0 { … } else if …` | more to write |
+| `let all = (1 << n) - 1;` | `queens` | [`<<` has no meaning on `Nat`](../issues/shift-of-a-number-in-a-let.md) | `let all: u32 = …` | the message leads the wrong way |
+| `table[find(table, key)]` | `count_words` | nothing here shows that this position is in range | a theorem of one line, that what `find` returns is at most `mask` | fine as it is |
+
+**Ownership** was in the way only once: a buffer can't be returned to C with something else. All buffers here are changed in place, and none of the seven copies one.
+
+### What is fast only when it's written strangely
+
+Two of the seven: the tests as a tree in `interpreter`, and `if b <= 32 { … } else { … }` around four comparisons in `json_scan`. Nobody should have to write either.
+With changes 1 to 3, `radix_sort` is faster than `gcc -O2`, `interpreter` takes 1.1 times as long, `queens` 1.2 and `json_scan` 1.4. `lz4` stays at twice as long in the first cache, until [a loop that copies](../issues/optimizer-loop-that-copies.md) is one copy.
+
+## The first 23 programs
+
 Written on 2026-12-24 for commit a1a8ee2d9, with an Intel Xeon (family 6, model 207). The [last run](results/README.md) may be newer.
 
 **Changes 1 and 2 are done.** The reader reads everything once, a store after a loop, and sums in tests. So 22 of 23 programs compiled and took about 2 times as long as with `gcc -O2`, in the middle. Before that it was 14 programs and 4 times.
@@ -27,7 +67,7 @@ Close behind: [saving registers before a loop, not in it](../issues/native-regis
 
 **The cheapest are 6 and 9.** A shift for `/ 2` is one rule. For 3, a program that is [written with `Lanes`](../docs/native/vectors-in-the-source.md) has vectors now, as [`checksum`](programs/checksum/checksum.hthr) shows. What is left is that the compiler finds them in a plain loop.
 
-## One example: `lower_bound`
+### One example: `lower_bound`
 
 A search in 4,096 sorted words. The number is cycles for one search.
 
@@ -53,7 +93,7 @@ mov rax,r10
 mov rdx,r11
 ```
 
-## What surprised us
+### What surprised us
 
 - **An index in the address can cost four cycles.** One pass of bubble sort stores a word and loads it again in the next round. With `[p + 4]` and `[p]` this processor hands the word over at
   once. With `[start + i * 4 + 4]` it waits: 4.9 cycles for a word and not 1.4, with the same number of instructions. Two `lea` in each round that compute the addresses first are nearly as good as a pointer (1.8). Rust writes it with an index too, and is as slow as we are.
@@ -61,7 +101,7 @@ mov rdx,r11
 - **Where each byte waits for the one before, plain code is good enough.** `crc32` is as fast as gcc's today, and `fnv1a` will be with change 1. All the rest fits in between.
 - **Checking can be slower than anything here.** A merge with three loops took 31 s to check, and 1.4 s with the last two in [a function of their own](../issues/omega-cost-after-earlier-loops.md).
 
-## How the numbers were made
+### How the numbers were made
 
 Change 1 is the code of the reader's branch before change 2. Changes 4 to 7, 9 and 10 were made by hand in that code, one at a time, in [what-if](what-if). Change 3 is the distance from our
 best code by hand to `gcc -O3 -march=native`. All gave the right answers. They were measured together, in a run of their own, so the cycles here can differ by some percent from the

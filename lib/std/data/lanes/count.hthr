@@ -1,0 +1,29 @@
+// How many lanes a loop takes in a round, if nobody says it.
+//
+// It is 32 bytes, so two registers on the default processor. That was measured, on sums of lists of `u32` and of `u8` with up to
+// 4,000 items, in the first cache:
+//
+// - A list that is shorter than a block takes the plain loop after one comparison. That costs up to 3 cycles with words, and
+//   mostly 5 or 6 with bytes, where a block has more items.
+// - With words it is never slower from one block on, and at last 6 times as fast. With bytes it is 24 times.
+// - Four registers are another 1.4 times as fast from about a thousand words on, but up to 16 cycles slower where a list just
+//   misses the block.
+//
+// 16 and 64 bits follow from that and weren't measured. docs/native/vectors-in-the-source.md has the table.
+//
+// `A` is what the lanes hold in a round. So a sum of `u32` in a `u64` takes four. A processor with wider registers can have
+// other instances.
+import std::word;
+
+class Lanes::Count<A> {
+    count: Nat,
+    some: 0 < count,
+}
+
+inst fn Lanes::Count::of_u8 → Lanes::Count<u8> { Lanes::Count::mk(32, by omega) }
+
+inst fn Lanes::Count::of_u16 → Lanes::Count<u16> { Lanes::Count::mk(16, by omega) }
+
+inst fn Lanes::Count::of_u32 → Lanes::Count<u32> { Lanes::Count::mk(8, by omega) }
+
+inst fn Lanes::Count::of_u64 → Lanes::Count<u64> { Lanes::Count::mk(4, by omega) }

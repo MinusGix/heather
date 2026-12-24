@@ -10,6 +10,7 @@ import std::algebra::algebra;
 import std::core::loop;
 import super::list::buffer;
 import self::core;
+import self::count;
 import self::fold;
 import self::rounds;
 import self::write;
@@ -58,17 +59,21 @@ namespace Lanes {
         }
     }
 
-    inst fn block_load<A>({ n, m: Nat }, { xs: List<A> }, { place: (i: Nat) → i < m → Nat }, { one: ∀ i: Nat, ∀ h: i < m, place(i, h) < len(xs) }, inst p: Place(m, place)) → Block(n, m, λ i h => at(xs, place(i, h), one(i, h))) {
-        have here: (∀ i: Nat, i < m → i < len(xs)) := λ i h => eq_subst_r(λ k => k < len(xs), p.is(i, h), one(i, h));
+    inst fn block_load<A>({ n, m: Nat }, { xs: List<A> }, { place: (i: Nat) → i < m → Nat }, { one: ∀ i: Nat, ∀ h: i < m, ∥place(i, h) < len(xs)∥ }, inst p: Place(m, place)) → Block(n, m, λ i h => at(xs, place(i, h), one(i, h))) {
+        have here: (∀ i: Nat, i < m → i < len(xs)) := λ i h => {
+            have is: place(i, h) = i := p.is(i, h);
+            have there: ∥place(i, h) < len(xs)∥ := one(i, h);
+            by omega
+        };
         have there: (∀ i: Nat, i + n <= m → i + n <= len(xs)) := λ i there => many_of(n, m, len(xs), here, i, there);
-        Block::mk(λ i inside => Lanes::load(xs, i, n, there(i, inside)), λ i j inside h less => Gives::load(n, m, xs, one = here, many = there)(i, j, inside, h, less).trans(cong_fn(λ x => Some(x), at_place(λ k g => at(xs, k, g), p.is(i + j, h), here(i + j, h), one(i + j, h)))))
+        Block::mk(λ i inside => Lanes::load(xs, i, n, there(i, inside)), λ i j inside h less => Gives::load(n, m, xs, one = λ i h => Squash::mk(here(i, h)), many = there)(i, j, inside, h, less).trans(cong_fn(λ x => Some(x), at_of_nth_eq(xs, xs, _, _, _, one(i + j, h), cong(nth(xs), _, _, p.is(i + j, h).symm)))))
     }
 
     inst fn block_each<A, B>({ n, m: Nat }, { f: A → B }, { x: (i: Nat) → i < m → A }, inst v: Block(n, m, x)) → Block(n, m, λ i h => f(x(i, h))) { Block::mk(_, Gives::each(f, v.gives)) }
 
     inst fn block_both<A, B, C>({ n, m: Nat }, { f: A → B → C }, { x: (i: Nat) → i < m → A }, { y: (i: Nat) → i < m → B }, inst v: Block(n, m, x), inst w: Block(n, m, y)) → Block(n, m, λ i h => f(x(i, h), y(i, h))) { Block::mk(_, Gives::both(f, v.gives, w.gives)) }
 
-    inst fn round_both<S, S'>({ n, m: Nat }, { one: (i: Nat) → S → i < m → S }, { one': (i: Nat) → S' → i < m → S' }, { s: S }, { s': S' }, inst p: Round(n, m, one, s), inst q: Round(n, m, one', s')) → @Round(Sigma(λ(_: S) => S'), n, m, λ i s h => (one(i, s.fst, h), one'(i, s.snd, h)), (s, s')) { Round::mk(Widened::both(p.body, q.body)) }
+    inst fn round_both<S, S'>({ n, m: Nat }, { one: (i: Nat) → S → i < m → S }, { one': (i: Nat) → S' → i < m → S' }, { s: S }, { s': S' }, inst p: Round(n, m, one, s), inst q: Round(n, m, one', s')) → @Round(S × S', n, m, λ i s h => (one(i, s.fst, h), one'(i, s.snd, h)), (s, s')) { Round::mk(Widened::both(p.body, q.body)) }
 
     // `out[i] := value`, where `value` may look at `out[i]`.
     theorem one_by_one_same<S>(n: Nat, one, other: (j: Nat) → j < n → S → S, all: ∀ j: Nat, ∀ less: j < n, ∀ s: S, one(j, less, s) = other(j, less, s), s: S): one_by_one(n, one, s) = one_by_one(n, other, s) {
@@ -135,24 +140,11 @@ namespace Lanes {
 
     inst fn round_add<A>({ n, m: Nat }, { op: A → A → A }, { x, y: (i: Nat) → A → i < m → A }, inst laws: CommMonoid<A>(op), inst a: Adds(n, m, op, λ i t h => op(x(i, t, h), y(i, t, h))), { s: A }) → Round(n, m, λ i t h => op(x(i, t, h), y(i, t, h)), s) { Round::mk(Widened::alike(Widened::add(a.gives, s), a.same)) }
 
-    // How many places a loop over this state does in a round: 32 bytes of the widest part. That is two
-    // registers, so that a sum doesn't wait for itself. Fewer would do for a loop that only writes.
-    class Count<S> {
-        count: Nat,
-        some: 0 < count
-    }
-
-    inst fn count_u8() → Count<u8> { Count::mk(32, by omega) }
-
-    inst fn count_u16() → Count<u16> { Count::mk(16, by omega) }
-
-    inst fn count_u32() → Count<u32> { Count::mk(8, by omega) }
-
-    inst fn count_u64() → Count<u64> { Count::mk(4, by omega) }
-
+    // How many places a round of this loop does. `Count` has the number for each kind of word. Where a loop
+    // has several parts, the widest ones say it.
     inst fn count_buffer<A>({ m: Nat }, inst c: Count<A>) → Count<Buffer(A, m)> { Count::mk(c.count, c.some) }
 
-    inst fn count_both<S, S'>(inst c: Count<S>, inst d: Count<S'>) → Count<Sigma(λ(_: S) => S')> { Count::mk(min(c.count, d.count), le_min(c.count, d.count, 1, c.some, d.some)) }
+    inst fn count_both<S, S'>(inst c: Count<S>, inst d: Count<S'>) → Count<S × S'> { Count::mk(min(c.count, d.count), le_min(c.count, d.count, 1, c.some, d.some)) }
 }
 
 // # Loops that count with a word

@@ -6,8 +6,10 @@ use std::rc::Rc;
 /// How to write the recursive call in a function's body as a call again.
 /// `subject` is the argument that recursion goes down on, `extra` are the
 /// arguments that follow the recursor. The type of the subject has `index`.
+/// The function has so many `params`. A call can have more arguments, if it
+/// gives a function.
 #[derive(Clone)]
-pub(super) struct Fold { subject: usize, extra: Vec<usize>, index: Option<usize> }
+pub(super) struct Fold { subject: usize, extra: Vec<usize>, index: Option<usize>, params: usize }
 
 /// What a function's body starts with, below its parameters.
 #[derive(Clone)]
@@ -54,10 +56,52 @@ impl Ground<'_, '_, '_> {
         self.inside += 1;
         let y = self.normal(x);
         self.inside -= 1;
-        let y = y?;
+        let y = self.with_first_proofs(y?)?;
         self.values.insert(x, y);
         self.values.insert(y, y);
         Ok(y)
+    }
+
+    /// A call with the proofs in bars that it was seen with first, so that it
+    /// has one normal form whatever proofs it got.
+    fn with_first_proofs(&mut self, x: Local) -> Result<Local> {
+        let N::App(f, p) = self.el.a.get(x) else { return Ok(x) };
+        let g = self.with_first_proofs(f)?;
+        let mut q = p;
+        if self.el.a.is_closed(g) && self.el.a.call_takes_bars(self.el.module, g) {
+            match self.first.get(&g) {
+                Some(&first) => q = first,
+                None => if let Some(everywhere) = self.is_known_here(p)? {
+                    self.first.insert(g, p);
+                    if !everywhere { self.passing.push(g); }
+                }
+            }
+        }
+        if (f, p) == (g, q) { Ok(x) } else { self.el.a.put(N::App(g, q)) }
+    }
+
+    /// Forget the proofs that only existed in a branch.
+    pub(super) fn leave_branch(&mut self, passing: usize) {
+        if self.passing.len() == passing { return }
+        for g in self.passing.drain(passing..) { self.first.remove(&g); }
+        self.values.clear();
+    }
+
+    /// Whether all variables in `x` are those of the context. None if one of
+    /// them only stands for something, as the place in a motive.
+    fn is_known_here(&mut self, x: Local) -> Result<Option<bool>> {
+        if !self.el.a.is_closed(x) { return Ok(None) }
+        let (mut todo, mut seen, mut everywhere) = (vec![x], self.walks.start(), true);
+        while let Some(x) = todo.pop() {
+            if !self.is_open(x)? || !seen.insert(x) { continue }
+            self.el.a.tick(0)?;
+            if matches!(self.el.a.get(x), N::Meta(_)) && !self.context.contains(&x) {
+                if !self.scope.contains(&x) { return Ok(None) }
+                everywhere = false;
+            }
+            todo.extend(self.el.a.get(x).children());
+        }
+        Ok(Some(everywhere))
     }
 
     fn normal(&mut self, x: Local) -> Result<Local> {
@@ -502,7 +546,7 @@ impl Ground<'_, '_, '_> {
 
     /// The function `id` at `part`, as a function of what follows the recursor.
     fn recalled(&mut self, id: u32, levels: u32, fold: &Fold, all: &[Local], part: Local) -> Result<Option<Local>> {
-        let mut args = all.to_vec();
+        let mut args = all[..all.len().min(fold.params)].to_vec();
         args[fold.subject] = part;
         if let Some(i) = fold.index {
             let Some(ty) = self.type_of(part)? else { return Ok(None) };
@@ -630,7 +674,7 @@ impl Ground<'_, '_, '_> {
         for &i in extra.iter().chain([&subject]).chain(&index) {
             for &x in &prefix { if self.el.a.depends_on(x, n - 1 - i as u32, 0)? { return Ok(None) } }
         }
-        Ok(Some(Fold { subject, extra, index }))
+        Ok(Some(Fold { subject, extra, index, params: n as usize }))
     }
 
     fn is_wrapper(&self, x: Local) -> bool {

@@ -49,3 +49,39 @@ inst fn Natural::word16 → Natural<u16> { BitVec::natural(16, by omega) }
 inst fn Natural::word32 → Natural<u32> { BitVec::natural(32, by omega) }
 
 inst fn Natural::word64 → Natural<u64> { BitVec::natural(64, by omega) }
+
+// `omega` reads `Fits<u64>(n)` as `n < 2 ^ 64`.
+// workaround: [[omega-takes-the-general-rule-first]]. One rule for every kind of number would be enough.
+namespace Natural {
+    theorem byte_fits(n: ℕ, h: u8.Fits(n)): n < 2 ^ 8 { h }
+
+    theorem word16_fits(n: ℕ, h: u16.Fits(n)): n < 2 ^ 16 { h }
+
+    theorem word32_fits(n: ℕ, h: u32.Fits(n)): n < 2 ^ 32 { h }
+
+    theorem word64_fits(n: ℕ, h: u64.Fits(n)): n < 2 ^ 64 { h }
+
+    theorem fits_byte(n: ℕ, h: n < 2 ^ 8): u8.Fits(n) { h }
+
+    theorem fits_word16(n: ℕ, h: n < 2 ^ 16): u16.Fits(n) { h }
+
+    theorem fits_word32(n: ℕ, h: n < 2 ^ 32): u32.Fits(n) { h }
+
+    theorem fits_word64(n: ℕ, h: n < 2 ^ 64): u64.Fits(n) { h }
+}
+
+register omega Natural::byte_fits;
+
+register omega Natural::word16_fits;
+
+register omega Natural::word32_fits;
+
+register omega Natural::word64_fits;
+
+register omega Natural::fits_byte;
+
+register omega Natural::fits_word16;
+
+register omega Natural::fits_word32;
+
+register omega Natural::fits_word64;

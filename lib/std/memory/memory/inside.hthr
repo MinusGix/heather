@@ -1,0 +1,43 @@
+// Whether some words are inside of a memory. What the kinds of memory have in common.
+import std::word;
+import std::num;
+import std::core::condition;
+import std::data::list::list;
+import std::data::list::window;
+import std::memory::lists;
+import std::memory::memory;
+import std::memory::heap::contents;
+
+// The words from `b` on, if the heap has so many.
+fn inside(b, n, all: u64) → Bool { b <= all && n <= all - b }
+
+theorem inside_is({ b, n, all: u64 }, yes: inside(b, n, all) = true): b.toNat() + n.toNat() <= all.toNat() {
+    rw(inside) in yes;
+    have ⟨first, more⟩ := Bool::and_true_split(_, _, yes);
+    have first: b <= all := by ground(first);
+    have more: n <= all - b := by ground(more);
+    by omega
+}
+
+theorem inside_yes({ b, n, all: u64 }, fits: b.toNat() + n.toNat() <= all.toNat()): inside(b, n, all) = true {
+    have first: b <= all := by omega;
+    have more: n <= all - b := by omega;
+    rw(inside);
+    by ground(first, more)
+}
+
+// The beginning of a part.
+theorem List::part_part<A>(xs: List<A>, b, n, m: Nat, less: n <= m): List::part(xs, b, n) = take(List::part(xs, b, m), n) { take_take(drop(xs, b), m, n, less) }
+
+theorem in_all({ b, n, m, k, all: Nat }, room: b + m <= all, less: n <= k, size: k = m): b + n <= all { by omega }
+
+// One block changed, and the others didn't.
+theorem Contents::goes_on({ bs, cs, ds: Contents }, b: Nat, now: Option<List<u64>>, here: ds(b) = now, others: ∀ c: Nat, ¬(c = b) → ds(c) = cs(c), same: ∀ c: Nat, cs(c) = bs(c), c: Nat): ds(c) = (bs.with (b, now))(c) {
+    match eq_dec(c, b) {
+        Inl(is) => {
+            rw(is);
+            Eq::trans(here, bs.here(b, now))
+        },
+        Inr(not) => Eq::trans(others(c, not), Eq::trans(same(c), bs.other(b, now, not)))
+    }
+}

@@ -16,7 +16,7 @@ Not built: the optimizer doesn't use it yet, and there are no theorems about cyc
 | --- | --- |
 | **What does it see?** | The small model sees *steps*: a part of the processor, how long it takes, which values it needs, and which one it gives. Both the optimizer's operations and the final instructions can be written that way. The replay sees final instructions only |
 | **Is it a Heather function?** | The small one is, so the compiler can ask it and a theorem can speak of it. The replay is a tool. It judges the small one, and finds out why a program is slow |
-| **What does it cost in the checker?** | 2 to 3 ms for a loop of 10 steps, and 8 to 21 for one of 70 |
+| **What does it cost in the checker?** | 2 to 3 ms for a loop of 10 steps, and 8 to 21 for one of 70. The small kernel counts in unary and doesn't finish such examples, which matters once a theorem rests on them |
 | **How far is it off?** | The replay: 8% on average over 30 programs in three languages, and of 414 pairs of our programs, one is in the wrong order. The small one: 18% on average, and 16 of 385 pairs. [Two decisions](#where-it-is-wrong) it gets wrong are below |
 | **What is measured?** | [All times of instructions](../../bench/clock/README.md#where-the-numbers-are-from), and what a wrong guess costs. Taken from tables: how many instructions are on the way at once |
 

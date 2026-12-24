@@ -33,6 +33,8 @@ mod text;
 mod primitive;
 mod ask;
 mod calls;
+mod bars;
+mod cast;
 mod conversion;
 mod instance;
 mod recursion;
@@ -314,6 +316,7 @@ pub struct Module {
     nat: k1_arena::ExprId,
     vars: [k1_arena::ExprId; 8],
     arities: HashMap<u32, u16>,
+    bars: bars::Known,
     names: Names,
     /// The loops in functions, and their equations.
     loops: heather_k1::hash::HashSet<u32>,
@@ -418,6 +421,7 @@ impl Module {
             vars: std::array::from_fn(|i| db.var(i as u32).unwrap()),
             nat: db.make(k1_arena::Tag::Nat, &[]).unwrap(),
             arities: HashMap::default(),
+            bars: Default::default(),
             db: db.into(),
             names: Names::default(),
             loops: Default::default(),
@@ -976,58 +980,48 @@ impl Module {
             body = body.map(|x| arena.settled(x, same, 0)).transpose()?;
         }
         self.settled()?;
-        // With variables for some `let`s first. A type can need the value of one.
-        let waiting = self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty());
-        let mut bound = match body {
-            Some(x) if matches!(item, Item::Fn(..)) && named.is_empty() && !waiting && arena.has_lets && arena.repeats(self, x)? => Some(arena.bind_lets(self, x, &mut HashMap::default(), 0)?).filter(|&y| y != x),
-            _ => None,
-        };
-        let (id, ty, decl, checked, defaults) = loop {
-            let cp = self.db.get_mut().checkpoint();
-            let exporting = trace::phase("export");
-            let inputs = (|| {
-                let loops = self.export_loops(&named, arena, memo, univ_params)?;
-                let defaults = self.export_defaults(ast, h, arena, defaults.clone(), memo, univ_params)?;
-                let mut export = |x| arena.export(self, x, memo, 0);
-                let mut ty = export(ty)?;
-                let mut body = bound.or(body).map(export).transpose()?;
-                // Export each domain independently of the depth of the telescope.
-                for &(_, dom) in ctx.iter().rev() {
-                    let dom = arena.zonk(dom)?;
-                    let dom = arena.export(self, dom, memo, 0)?;
-                    ty = self.db.get_mut().make(k1_arena::Tag::Pi, &[dom, ty])?;
-                    if let Some(x) = body {
-                        body = Some(self.db.get_mut().make(k1_arena::Tag::Lam, &[dom, x])?);
-                    }
+        let cp = self.db.get_mut().checkpoint();
+        let exporting = trace::phase("export");
+        let inputs = (|| {
+            let loops = self.export_loops(&named, arena, memo, univ_params)?;
+            let defaults = self.export_defaults(ast, h, arena, defaults.clone(), memo, univ_params)?;
+            let mut export = |x| arena.export(self, x, memo, 0);
+            let mut ty = export(ty)?;
+            let mut body = body.map(export).transpose()?;
+            // Export each domain independently of the depth of the telescope.
+            for &(_, dom) in ctx.iter().rev() {
+                let dom = arena.zonk(dom)?;
+                let dom = arena.export(self, dom, memo, 0)?;
+                ty = self.db.get_mut().make(k1_arena::Tag::Pi, &[dom, ty])?;
+                if let Some(x) = body {
+                    body = Some(self.db.get_mut().make(k1_arena::Tag::Lam, &[dom, x])?);
                 }
-                Ok((ty, body, defaults, loops))
-            })();
-            let (ty, body, defaults, loops) = match if self.has_holes() { Err(HAS_HOLE.into()) } else { inputs } {
-                Ok(pair) => pair,
-                Err(e) => {
-                    self.db.get_mut().rewind(cp).expect("unpublished inputs");
-                    return Err(e);
-                }
-            };
-            let decl = match body {
-                Some(b) if matches!(item, Item::Fn(..)) => Decl::Def(ty, b),
-                Some(b) => Decl::Theorem(ty, b),
-                None => Decl::Axiom(ty),
-            };
-            let checked = Checked::Term(CheckedTerm { decl, univ_params });
-            drop(exporting);
-            let checking = trace::phase_of(trace::KERNEL, "declarations");
-            let id = if !loops.is_empty() || self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
-                self.publish(univ_params, &loops, &checked, arena.fuel, accept)
-                    .map(|range| range.start)
-                    .inspect_err(|e| if self.db.get_mut().rewind(cp).is_err() { panic!("the copy had no error, but here part of the batch is in: {e:?}") })
-            } else {
-                self.db.get_mut().add_checked(cp, univ_params, decl, arena.fuel)
-            };
-            drop(checking);
-            if id.is_err() && bound.take().is_some() { memo.clear(); continue }
-            break (id, ty, decl, checked, defaults)
+            }
+            Ok((ty, body, defaults, loops))
+        })();
+        let (ty, body, defaults, loops) = match if self.has_holes() { Err(HAS_HOLE.into()) } else { inputs } {
+            Ok(pair) => pair,
+            Err(e) => {
+                self.db.get_mut().rewind(cp).expect("unpublished inputs");
+                return Err(e);
+            }
         };
+        let decl = match body {
+            Some(b) if matches!(item, Item::Fn(..)) => Decl::Def(ty, b),
+            Some(b) => Decl::Theorem(ty, b),
+            None => Decl::Axiom(ty),
+        };
+        let checked = Checked::Term(CheckedTerm { decl, univ_params });
+        drop(exporting);
+        let checking = trace::phase_of(trace::KERNEL, "declarations");
+        let id = if !loops.is_empty() || self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
+            self.publish(univ_params, &loops, &checked, arena.fuel, accept)
+                .map(|range| range.start)
+                .inspect_err(|e| if self.db.get_mut().rewind(cp).is_err() { panic!("the copy had no error, but here part of the batch is in: {e:?}") })
+        } else {
+            self.db.get_mut().add_checked(cp, univ_params, decl, arena.fuel)
+        };
+        drop(checking);
         self.count_opened("declarations");
         let id = id.map_err(|e| {
                 let msg = if e == k::Error::Depth {
@@ -1149,6 +1143,8 @@ struct Elab<'a, 'b> {
     splits: Vec<nominal::Split>,
     a: &'b mut Arena,
     lets: Vec<(Option<SymId>, usize, E, E)>,
+    /// While a tactic runs, the proofs in bars that it sees.
+    first: Option<bars::First>,
     pending: Vec<instance::Goal>,
     inferred: Vec<InferredType>,
     locals: Vec<usize>,
@@ -1172,6 +1168,8 @@ struct Elab<'a, 'b> {
     // What this place can leave: the function, and the loops in it that can
     // end early. Nothing in a function without `return` or `?`.
     targets: Vec<leave::Target>,
+    /// For the next loop: what it takes from.
+    taken: Option<leave::Taken>,
     // Where a match put a variable that it generalized, by context position.
     moved: Vec<(usize, usize)>,
     // The names of the equations in `match h: x { … }` around this place.
@@ -1184,6 +1182,8 @@ struct Elab<'a, 'b> {
     // The operators that the class being declared gives a meaning to, with the
     // context positions of their fields. Its later fields can use them.
     symbols: Vec<(String, usize)>,
+    /// The parameters written `op as ⋄`, or with an operator, by context position.
+    signs: Vec<(&'static str, usize)>,
     // What decides the types of names bound to numbers.
     guessed: Vec<guess::Guess>,
     /// The next term to check is an argument, and what it leaves open can wait
@@ -1208,6 +1208,7 @@ impl<'a, 'b> Elab<'a, 'b> {
             ast, module, a, ctx, children,
             splits: vec![],
             symbols: vec![],
+            signs: vec![],
             notes: vec![],
             block_end: 0,
             function: None,
@@ -1227,6 +1228,7 @@ impl<'a, 'b> Elab<'a, 'b> {
             guessing: false,
             aim: None,
             lets: vec![],
+            first: None,
             pending: vec![],
             inferred: vec![],
             locals: vec![],
@@ -1238,7 +1240,7 @@ impl<'a, 'b> Elab<'a, 'b> {
             ran: vec![],
             open: vec![],
             ends: vec![],
-            targets: vec![],
+            targets: vec![], taken: None,
             moved: vec![],
             equations: vec![],
             arms: vec![],
@@ -1285,6 +1287,7 @@ impl<'a> Elab<'a, '_> {
                 self.locals.push(self.ctx.len())
             }
             self.ctx.push((name, a));
+            self.declare_sign_of(p.kind.name)?;
             level = self.a.levels.max(level, l)?;
         }
         Ok(level)
@@ -1669,6 +1672,8 @@ impl<'a> Elab<'a, '_> {
                 if rank == 0 { break; }
             }
             if leave && best.0 >= 2 { return Ok(()) }
+            // An instance can say what a lambda takes, or what was missing.
+            if matches!(best.0, 3 | 4) && !self.pending.is_empty() && self.resolve_known()? { continue }
             let Late { source, ty, hole, depth, proof, failed } = self.late.remove(best.1);
             let unknown = self.a.unsolved(ty)?;
             if let Some((e, before)) = failed && unknown >= before {
@@ -1746,6 +1751,7 @@ impl<'a> Elab<'a, '_> {
             X::Nat(n) if t != E::NAT => if let Some(x) = self.literal_of(self.ast[*n], t, d)? { return Ok(x) },
             X::Str(s) if self.ast[*s].starts_with("b\"") => if let Some(x) = self.bytes_of(self.ast[*s], t, d)? { return Ok(x) },
             X::Binary(..) | X::Unary(s::Unary::Not, _) if let Some((x, _)) = self.tested_bit(i, Some(t), d)? => return Ok(x),
+            X::Call(..) if let Some(x) = self.raised(i) => return self.cast(i, x, t, d),
             X::Path(_) | X::Call(..) if let Some(x) = self.made_from_list(i, t, d)? => return Ok(x),
             X::Binary(..) | X::Unary(s::Unary::Neg, _) | X::Call(..) if let Some(x) = self.numeric(i, t, d)? => return Ok(x),
             &X::Unary(s::Unary::Neg, a) if matches!(self.a.get(self.a.solved(t)), Pi(..)) && self.awaits_type(a, d) => {
@@ -1843,7 +1849,7 @@ impl<'a> Elab<'a, '_> {
                 // A name for a function type, as `Deriv(d, f, p)`.
                 || self.a.whnf(self.module, t, d).is_ok_and(|t| matches!(self.a.get(t), Pi(..))) => {
                 let start = self.ctx.len();
-                let mut goal = t;
+                let mut goal = self.a.said(self.module, t, d)?;
                 for p in ps {
                     let head = self.a.whnf(self.module, goal, d)?;
                     let Pi(dom, cod) = self.a.get(head) else { return Err("expected function".into()) };
@@ -1961,7 +1967,12 @@ impl<'a> Elab<'a, '_> {
     fn check_inferred(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
         if self.module.forward.get() && matches!(self.ast[i].kind, X::Call(..)) { self.aim = Some(t); }
         let found = self.infer_open(i, d + 1)?;
-        let (x, u) = self.with_rest(i, t, found, d)?;
+        let found = self.with_rest(i, t, found, d)?;
+        self.fits_goal(i, found, t, d, body)
+    }
+
+    /// Compare what this is with what is expected.
+    fn fits_goal(&mut self, i: Index, (x, u): (E, E), t: E, d: usize, body: bool) -> Result<E> {
         if self.crossed(u, t)? && let Some(x) = self.turned_to((x, u), t, d)? { return Ok(x) }
         // A solved declaration body is checked against this exact signature
         // by K1. Avoid normalizing both equality endpoints twice. Nested
@@ -1993,6 +2004,8 @@ impl<'a> Elab<'a, '_> {
         if comparison.as_ref().is_err_and(|e| e.message == "type mismatch") && self.resolve_known()? {
             comparison = self.equate(u, t);
         }
+        // Nothing around this call can still say which type `≈` is about.
+        if comparison.is_ok() && !self.waiting && !self.pending.is_empty() && self.a.types_from_equations(self.module)? { self.resolve_known()?; }
         if comparison.as_ref().is_err_and(|e| e.message == "type mismatch") {
             let goal = self.a.whnf(self.module, t, d)?;
             if matches!(self.a.get(goal), Sort(_)) && let Some(claim) = self.as_claim(i, x, u, d)? {
@@ -2004,6 +2017,7 @@ impl<'a> Elab<'a, '_> {
             self.refuse_claim(i, goal)?;
             if let Some(x) = self.fitted(x, u, t, d)? { return Ok(x) }
             if let Some(x) = self.turned_to((x, u), t, d)? { return Ok(x) }
+            if let Some(x) = self.across_bars((x, u), t, d)? { return Ok(x) }
         }
         if !matches!(self.ast[i].kind, X::Path(_)) && let Refl(carrier, _) = self.a.get(x)
             && let Id(expected, _, _) = self.a.get(t)
@@ -2011,7 +2025,13 @@ impl<'a> Elab<'a, '_> {
         {
             self.equate(carrier, expected)?;
         } else {
-            comparison.map_err(|e| self.mismatch(e, t, u))?;
+            comparison.map_err(|e| {
+                let mut e = self.mismatch(e, t, u);
+                if e.message == "type mismatch" && self.module.tells_all() && let Some(way) = self.could_go_up(i, t, u) && let Some(shown) = &e.shown {
+                    e.shown = Some(format!("{shown}\n{way}").into());
+                }
+                e
+            })?;
         }
         Ok(x)
     }
@@ -2317,6 +2337,7 @@ impl<'a> Elab<'a, '_> {
                 }
             }
             X::Call(..) if let Some((symbol, a, b)) = self.bit_operator(i) => return self.bitwise(symbol, a, b, None, d),
+            X::Call(..) if self.raised(i).is_some() => return Err(self.nowhere(i)),
             X::Call(..) if let Some(w) = self.notated(i) => return self.notation(i, w, None, d),
             X::Call(h, args) if self.name(*h) == Some(PRODUCT) => return self.product([args[0].kind.value, args[1].kind.value], d),
             X::Call(..) if let Some((xs, at)) = self.element(i) => return self.indexed(xs, at, d),

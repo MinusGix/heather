@@ -163,7 +163,7 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 On 2026-12-24 the consistency proof got [data types](#data-types), in ten new modules, and three more
 connect it with [what the kernel checks](#one-check-for-all-levels). A [checker that runs](#a-checker-that-runs) replaced
 the one for the core rules. Both audits above
-passed with Lean 4.19.0, over 17,922 declarations in 65 modules. `K1.Sets`, `K1.Model`, `K1.Rename`, `K1.Word`, `K1.Accept` and the new modules
+passed with Lean 4.19.0, over 17,979 declarations in 65 modules. `K1.Sets`, `K1.Model`, `K1.Rename`, `K1.Word`, `K1.Accept` and the new modules
 of the consistency proof use choice. The 1,138 public theorems and 8,409 declarations in the 36 Gpd*, Raw* and Nominal modules don't.
 
 Wave 12 adds 11 public GpdRaw theorems, including three previously
@@ -3872,7 +3872,7 @@ is installed (`crates/k1-cli/tests/lean_checker.rs`), and says so where it isn't
 | 1,000,000 for those 94 | 20,444 | 54 | 0 | 20,388 |
 
 The first row takes 14 minutes of computing time, or 5 minutes with 3 processes of up to 4.5 GB each. With long contexts 920 didn't finish, 214 before
-the theorems about numbers, and 126 before those about words. The 54 are examples that compute a lot, most of them ciphers and graphs: [the list by cause](../../issues/k1-lean-checker-too-slow.md).
+the theorems about numbers, and 126 before those about words. The 54 are examples that compute a lot, most of them ciphers and graphs. Of `x86` it accepts 14,424 of 15,903, and of `native` 11,058 of 11,575, and refuses none: [the list by cause](../../issues/k1-lean-checker-too-slow.md).
 
 The `#guard` examples at the end of these files run during the build. They include declarations that it has to refuse.
 

@@ -4,6 +4,8 @@ use Kind::*;
 
 type Parsed<T> = Result<T, Error>;
 
+/// The symbol for an operation that is a parameter, as in `op as ⋄: A → A → A`.
+const DIAMOND: &str = "⋄";
 const RESULT: &str = "{ after the value of `match`. Write `as` before a type for its result";
 
 fn error_at<T>(Token { span, kind }: Token, expected: &'static str) -> Parsed<T> {
@@ -70,6 +72,8 @@ struct Parser<'s, const ANGLES: bool> {
     depth: usize,
     no_gt_end: usize,
     namespaces: usize,
+    /// The parameters written `op as ⋄` around this place, innermost last.
+    diamonds: Vec<SymId>,
     last_close: Option<usize>,
     // Reuse empty stacks across sibling expressions. No parse results are cached.
     frames: Vec<Frame>,
@@ -150,7 +154,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             tokens, ..Ast::default()
         };
         Self { source, ast, frames: Vec::new(), angles: Vec::new(), given: None, end_above: false, leading: None, ascii: [None; 128], recent: [None; 128], intern: HashMap::with_capacity_and_hasher(items, Default::default()),
-            pos: TokId(0), depth: 0, no_gt_end: 0, namespaces: 0, last_close: None, lifts: Vec::new(), goals: Vec::new(), block_goals: 0 }
+            pos: TokId(0), depth: 0, no_gt_end: 0, namespaces: 0, diamonds: vec![], last_close: None, lifts: Vec::new(), goals: Vec::new(), block_goals: 0 }
     }
 
     fn items(&mut self, namespace: bool) -> Vec<DeclId> {
@@ -409,6 +413,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             if header && self.keyword("as") {
                 let op = self.operator_name()?;
                 self.ast.syntax.push(Surface::Alias(first, op));
+                if self.ast[op.kind] == DIAMOND { self.diamonds.push(first.kind); }
             }
             let mut rest = Vec::new();
             while self.eat(Comma) { rest.push(binder(self)?); }
@@ -512,6 +517,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
     fn symbol_infix(&self, min: u8) -> Option<(&'static str, u8)> {
         match &self.source[self.ast[self.pos].span] {
             "∙" if min <= 11 => Some(("∙", 12)),
+            "⋄" if min <= 10 => Some((DIAMOND, 11)),
             "⊓" if min <= 11 => Some(("⊓", 12)),
             "⊔" if min <= 11 => Some(("⊔", 12)),
             "&" if min <= 8 => Some(("&", 9)),
@@ -570,7 +576,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
         let k = self.kind();
         if !matches!(k, Plus | Minus | Star | Slash | Percent | Then | Compose | Approx | Divides | Concat | Lt | Le |
             Gt | Ge | Bang | Pipe | Eq | Ne | And | Or | Conj | Disj)
-            && !matches!(&self.source[self.ast[self.pos].span], "∙" | "⊓" | "⊔" | "⊕" | "^" | "&" | "~" | "∑" | "∏" | "ᵀ" | "∈" | "∪" | "∩" | "∖" | "⊆")
+            && !matches!(&self.source[self.ast[self.pos].span], "∙" | "⋄" | "⊓" | "⊔" | "⊕" | "^" | "&" | "~" | "∑" | "∏" | "↑" | "ᵀ" | "∈" | "∪" | "∩" | "∖" | "⊆")
         { return self.error("operator"); }
         let first = self.bump().span;
         if matches!(k, Lt | Gt) && self.start() == first.end { self.eat(k); }
@@ -716,6 +722,13 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
     }
 
     fn any_declaration(&mut self, imports: bool) -> Parsed<DeclId> {
+        let around = self.diamonds.len();
+        let result = self.one_declaration(imports);
+        self.diamonds.truncate(around);
+        result
+    }
+
+    fn one_declaration(&mut self, imports: bool) -> Parsed<DeclId> {
         let start = self.start();
         let export = self.keyword("export");
         let public = export || self.eat(Pub);
@@ -806,6 +819,11 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                 if head == Fn && self.keyword("as") {
                     let op = self.operator_name()?;
                     self.ast.syntax.push(Surface::Alias(name, op));
+                }
+                // `struct Rat as ℚ { … }`, a second way to write the type.
+                if matches!(head, Struct | Inductive) && self.keyword("as") {
+                    let sign = self.name()?;
+                    self.ast.syntax.push(Surface::Alias(name, sign));
                 }
                 let universes = if self.eat(Dot) {
                     self.need(LBracket, "[")?;
@@ -1302,6 +1320,8 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                             && !matches!(ts[j+2].kind, LBrace | RBrace | Semi | Comma | RParen | Eof) {
                             return Some(j);
                         }
+                        // `zero<K> - x` subtracts, and nobody writes a sign with a space after it.
+                        if ts[j+1].kind == Minus && ts[j+1].span.end != ts[j+2].span.start { return Some(j) }
                         return (!matches!(ts[j+1].kind,
                             Ident | Nat | Str | Format | FormatStart | Sort | Hole | At | Minus | Bang | Not |
                             Match | If | Corec | By | LAngle | Exists)).then_some(j);
@@ -2217,7 +2237,12 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                         self.ast.syntax.push(Surface::OpenRange(lhs, false));
                         continue;
                     }
-                    stack.push(Frame::Operator(lhs, self.head(span, name), right));
+                    // `x ⋄ y` is `op(x, y)` where a parameter is written `op as ⋄`.
+                    let head = match self.diamonds.last() {
+                        Some(&op) if name == DIAMOND => self.push_node(Node { span, kind: Expr::Path(vec![Node { span, kind: op }]) }),
+                        _ => self.head(span, name),
+                    };
+                    stack.push(Frame::Operator(lhs, head, right));
                     continue 'operand;
                 }
                 if let Some((op, left, right)) = infix(k) && left >= min {
@@ -2595,6 +2620,39 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         })
     }
 
+    /// `[x, y]` is `Cons(x, Cons(y, Nil))`, and `[x, ..rest]` is `Cons(x, rest)`.
+    fn list_pattern(&mut self) -> Parsed<PatId> {
+        let start = self.start();
+        let open = self.bump().span;
+        let (mut items, mut rest) = (vec![], None);
+        while self.kind() != RBracket {
+            if self.kind() == Dot {
+                if items.is_empty() { return self.error("an item before `..`, as in `[x, ..rest]`") }
+                self.bump();
+                self.need(Dot, "`..` before the rest of the list")?;
+                rest = Some(self.pattern()?);
+                break;
+            }
+            items.push(self.pattern()?);
+            if !self.eat(Comma) { break }
+        }
+        self.need(RBracket, "`]`, or a comma")?;
+        let close = self.ast[TokId(self.pos.0 - 1)].span;
+        let put = |p: &mut Self, at: Span, name: &'static str, parts: Vec<PatId>| {
+            let name = p.intern_name(at, name);
+            // With its parts, even if there are none, it can't be a variable.
+            p.ast.patterns.push(p.node(start, Pattern::Path(vec![name], Some(parts))));
+            PatId(p.ast.patterns.len() as u32 - 1)
+        };
+        let mut whole = match rest { Some(rest) => rest, None => put(self, close, "Nil", vec![]) };
+        for (i, item) in items.into_iter().enumerate().rev() {
+            let at = if i == 0 { open } else { self.ast[item].span };
+            whole = put(self, at, "Cons", vec![item, whole]);
+        }
+        self.ast.syntax.push(Surface::ListPattern(whole, rest));
+        Ok(whole)
+    }
+
     fn pattern(&mut self) -> Parsed<PatId> {
         self.nested(|p| {
             let start = p.start();
@@ -2614,24 +2672,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     } else { None };
                     Pattern::Path(path, args)
                 }
-                LBracket => {
-                    p.bump();
-                    let mut items = Vec::new();
-                    let mut tail = None;
-                    while !p.eat(RBracket) {
-                        if p.eat(Dot) {
-                            p.need(Dot, ".. before list tail")?;
-                            tail = Some(p.pattern()?);
-                            p.need(RBracket, "] after list tail")?;
-                            break;
-                        }
-                        items.push(p.pattern()?);
-                        if p.eat(RBracket) { break; }
-                        p.need(Comma, ", or ]")?;
-                    }
-                    p.ast.syntax.push(Surface::ListPattern(PatId(p.ast.patterns.len() as u32), tail));
-                    Pattern::Tuple(items)
-                }
+                LBracket => return p.list_pattern(),
                 LBrace => {
                     p.bump();
                     let fields = p.braced_fields()?;

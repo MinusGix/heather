@@ -68,23 +68,23 @@ theorem nth_group_totals<A>(op: A → A → A, unit: A, g, n: Nat, xs: List<A>, 
     }
 }
 
-namespace CommMonoid<A>({ op: A → A → A }, laws: CommMonoid<A>(op)) {
+namespace CommMonoid<A>({ op as ⋄: A → A → A }, laws: CommMonoid<A>(op)) {
     fn unit → A { laws.laws.monoid.unit }
 
     fn total(xs: List<A>) → A { foldr(xs, op, laws.laws.monoid.unit) }
 
-    theorem swap(a, b, c, d: A): op(op(a, b), op(c, d)) = op(op(a, c), op(b, d)) {
+    theorem swap(a, b, c, d: A): a ⋄ b ⋄ (c ⋄ d) = a ⋄ c ⋄ (b ⋄ d) {
         let m := laws.laws.monoid;
         calc {
-            op(op(a, b), op(c, d)) = op(a, op(b, op(c, d))) := m.assoc(a, b, op(c, d)),
-            = op(a, op(op(b, c), d)) := by rw(m.assoc(b, c, d)),
-            = op(a, op(op(c, b), d)) := by rw(laws.laws.comm(b, c)),
-            = op(a, op(c, op(b, d))) := by rw(m.assoc(c, b, d)),
-            = op(op(a, c), op(b, d)) := m.assoc(a, c, op(b, d)),
+            a ⋄ b ⋄ (c ⋄ d) = a ⋄ (b ⋄ (c ⋄ d)) := m.assoc(a, b, c ⋄ d),
+            = a ⋄ (b ⋄ c ⋄ d) := by rw(m.assoc(b, c, d)),
+            = a ⋄ (c ⋄ b ⋄ d) := by rw(laws.laws.comm(b, c)),
+            = a ⋄ (c ⋄ (b ⋄ d)) := by rw(m.assoc(c, b, d)),
+            = a ⋄ c ⋄ (b ⋄ d) := m.assoc(a, c, b ⋄ d),
         }
     }
 
-    theorem of_append(xs, ys: List<A>): total(laws, append(xs, ys)) = op(total(laws, xs), total(laws, ys)) {
+    theorem of_append(xs, ys: List<A>): total(laws, append(xs, ys)) = total(laws, xs) ⋄ total(laws, ys) {
         match xs {
             Nil => laws.laws.monoid.unit_l(_),
             Cons(x, xs) with (rest) => cong_fn(op(x), rest).trans(laws.laws.monoid.assoc(x, _, _).symm)
@@ -99,7 +99,7 @@ namespace CommMonoid<A>({ op: A → A → A }, laws: CommMonoid<A>(op)) {
     }
 
     // Two lists added item by item have the total of both.
-    theorem of_pairwise(xs, ys: List<A>, h: len(xs) = len(ys)): total(laws, pairwise(op, xs, ys)) = op(total(laws, xs), total(laws, ys)) {
+    theorem of_pairwise(xs, ys: List<A>, h: len(xs) = len(ys)): total(laws, pairwise(op, xs, ys)) = total(laws, xs) ⋄ total(laws, ys) {
         match xs generalizing (ys, h) {
             Nil => match ys generalizing (h) {
                 Nil => laws.laws.monoid.unit_l(_),
@@ -107,7 +107,7 @@ namespace CommMonoid<A>({ op: A → A → A }, laws: CommMonoid<A>(op)) {
             },
             Cons(x, xs) with (rest) => match ys generalizing (h) {
                 Nil => false_elim(by omega),
-                Cons(y, ys) => cong_fn(op(op(x, y)), rest(ys, by omega)).trans(swap(laws, x, y, _, _))
+                Cons(y, ys) => cong_fn(op(x ⋄ y), rest(ys, by omega)).trans(swap(laws, x, y, _, _))
             }
         }
     }

@@ -1,6 +1,6 @@
 ---
 title: apply doesn't take from the goal what it says about a value
-status: open
+status: closed
 labels: [elaborator,proofs,ergonomics]
 area: language
 milestone: [lang-proof-modularity]
@@ -84,3 +84,13 @@ Lean has this as `elab_as_elim`, and Rocq as `elim using`.
 ## Done when
 
 `found` checks with `Refl()` and `λ m ih => by ground(ih)`, and `root_is` in the sketch says only once what it proves.
+
+## Done
+
+2026-12-24, in `call_for` of `goals.rs`. It differs from the plan in three points:
+
+- Only a theorem that ends in such a `Q(t)` is read without its goal (`ends_in_its_own`). So nothing changed for any other `apply`, and the library checked at once.
+- If nothing is known of `t`, as for `apply Nat::rule;`, it is the only variable of that type in the goal. If there are several, the message asks.
+- A goal that has a proof below isn't searched for first. `by ground` spent all the steps of `checksum` on a start that stood three lines below.
+
+**Left:** if the goal needs that this is `t` only inside a `Refl()`, as `P(2 * n, Refl())` for a `P(k, 2 * n = k)`, there is no message. The goals show `P(0, Refl())`, which nobody can prove. The same is true for `rw`.

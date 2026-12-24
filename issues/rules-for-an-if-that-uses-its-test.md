@@ -44,6 +44,19 @@ In `plain` the goal of `?a` is `Good(a, b)`. In `parts` it is still `Good((if x 
 And in binary search, `if on: xs[m] < c` doesn't fit even without that: the proof that `m` is in range is found from other facts than in the program. The test should come from the goal, `if on: _`
 ([question 424](../docs/tactics/proofs-that-follow-the-program-design.md#10-questions)). `Bool::either` in [loops.hthr](../examples/loops-sketch/loops.hthr) does it by hand.
 
+## What is there since 2026-12-24
+
+- The goal has `low` where the program has it, so `some_pick` checks as it is (`named_facts` in `crates/elab-v2-arena/src/condition.rs`).
+- `if low: _ { … } else { … }` takes the test from the goal. `low` says it in the words of the program, `xs[m] < key`, and the goal has taken its step in each branch, also in the parts of a pair.
+- `omega` reads `¬(P ∧ Q)`, `¬(P ∨ Q)` and `¬¬P`, for what is known at the end of `while a && b`.
+
+**Left** are the rules in `lists.hthr` and `Condition::either` in `bits.hthr`, which could go now.
+
 ## Done when
 
 The goal has `low` where the program has it, and `some_pick` checks as it is. Then the rules in `lists.hthr` and `Condition::either` in `bits.hthr` can go, if nothing else needs them.
+
+## Log
+
+- 2026-12-24: From the plain binary search in [lower_bound.hthr](../lib/std/cost/lower_bound.hthr): `ground` is no way around it. One can state both cases for any proof that `m` is inside, `∀ here: m < len(xs), xs[m] < key → Found(…)`, and `by ground(above, below)` should split the program's `if` and use them. It fails for two reasons. It learns `is_le(key, xs[m]) = false` and doesn't know that this is `xs[m] < key`, already for a plain `x < key`. And it takes `xs` apart to look for `xs[m]`, until it runs out of steps. So `if on: _` is what is missing. Until then `either_branch` in `std::cost::run` takes the test from the goal, and `(A.lt_test()).reflects` turns it into `xs[m] < key`.
+- 2026-12-24: `if less: _` is what was missing. `lower_bound_finds`, `lower_bound_rounds` and `lower_bound_is_halves` use it now, in the parts of a pair and with `xs[m]` in the test, and `either_branch` is gone from both files. One thing to know: a lemma for a branch should take the proof that `m` is inside as an implicit parameter, `{ here: m < len(xs) }`. Then it comes from `less`, and is the program's own.

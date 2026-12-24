@@ -1,0 +1,212 @@
+// A new block, or no room for it: then the new code leaves by the way behind all others.
+import std::core;
+import std::core::bool::{ impossible_tf };
+import std::num::nat;
+import std::word;
+import std::data::list::list;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::program;
+import native::outside;
+import native::owning::op;
+import native::owning::written;
+import native::owning::memory;
+import native::owning::memory_says;
+import self::one_block;
+import self::raw_runs;
+import self::ends;
+import self::in_step;
+import self::five_in_step;
+import self::giving_back;
+import self::labels;
+import self::handing_on;
+import self::leaving;
+import self::coming;
+import self::arriving;
+import self::asks_right;
+import self::control_says;
+import self::five_ends;
+import self::control_right;
+import self::loops_right;
+import self::ops_right;
+import self::blocks_right;
+
+namespace Native {
+    namespace Owning {
+        namespace InHeap {
+            // # The things from outside
+            theorem thing_plain(v: Value, k: Lent, x: Value): thing_in(v, k) == Some(x) → is_block(x.ty) == false {
+                match v {
+                    mk(u, v) => match u generalizing (v) {
+                        thing(l) => {
+                            have by_side: (b: Bool) → on_side(b, Some(Value::mk(Ty::thing(l), v)), None) == Some(x) → is_block(x.ty) == false = |b| match b {
+                                true => |is| mapped(|x: Value| is_block(x.ty), (Option::some_inj(_, _, is)).symm),
+                                false => |no| Option::none_ne_some(x, no, _)
+                            };
+                            by_side(Option::is_some(Lent::same_(l, k)))
+                        },
+                        _ => |no| Option::none_ne_some(x, no, _)
+                    }
+                }
+            }
+
+            theorem newest_plain(vals: Table<Value>, k: Lent, x: Value, n: Nat): newest_in(vals, k, n) == Some(x) → is_block(x.ty) == false {
+                match n {
+                    Zero => |no| Option::none_ne_some(x, no, _),
+                    Succ(n) with (ih) => {
+                        have by_side: (o: Option<Value>) → Option::bind(Table::get(vals, n), |v| thing_in(v, k)) == o → or_older(o, newest_in(vals, k, n)) == Some(x) → is_block(x.ty) == false = |o| match o {
+                            None => |_, is| ih(is),
+                            Some(y) => |here, is| {
+                                let v = Option::bind_split(_, _, _, here);
+                                thing_plain(v.witness, k, x, v.proof.right.trans(is))
+                            }
+                        };
+                        by_side(Option::bind(Table::get(vals, n), |v| thing_in(v, k)), Refl())
+                    }
+                }
+            }
+
+            struct Found_things(u: Table<Value>, ks: List<Lent>, w: Outside(), ns: List<Nat>) {
+                things: List<Value>,
+                there: vals_at(u, ns) == Some(things),
+                then: things_then(ks, w) == Some(things)
+            }
+
+            // One thing, with its number in the new code and its value.
+            struct Found_thing(u: Table<Value>, k: Lent, w: Outside(), ns: List<Nat>) {
+                m: Nat,
+                x: Value,
+                is_: ns == [m],
+                there: Table::get(u, m) == Some(x),
+                then: w(k) == Some(x)
+            }
+
+            theorem things_found(now: Now, back: List<Pair<Lent, Nat>>, u: Table<Value>, w: Outside(), each: (k: Lent) → (ns: List<Nat>) → thing_now(now, back, k) == Found::ok(ns) → Found_thing(u, k, w, ns), ks: List<Lent>): (ns: List<Nat>) → things_now(now, back, ks) == Found::ok(ns) → Found_things(u, ks, w, ns) {
+                match ks {
+                    Nil => |ns, is| Found_things::mk(Nil, (mapped(vals_at(u), found_ok(_, _, is))).symm, Refl()),
+                    Cons(k, ks) with (ih) => |ns, is| {
+                        let f = both_ok(thing_now(now, back, k), things_now(now, back, ks), ns, is);
+                        let one = each(k, f.witness, f.proof.proof.fst.fst);
+                        let more = ih(f.proof.witness, f.proof.proof.fst.snd);
+                        have ns_is: ns == Cons(one.m, f.proof.witness) = f.proof.proof.snd.symm.trans(mapped(|a: List<Nat>| append(a, f.proof.witness), one.is_));
+                        Found_things::mk(Cons(one.x, more.things), (mapped(vals_at(u), ns_is)).trans(vals_cons(one.there, more.there)), (mapped(|o: Option<Value>| Option::bind(o, |t| Option::map(things_then(ks, w), |rest| Cons(t, rest))), one.then)).trans(mapped(|o: Option<List<Value>>| Option::map(o, |rest| Cons(one.x, rest)), more.then)))
+                    }
+                }
+            }
+
+            // What the step looks up later is still there.
+            theorem find_later({ now, next: Now }, { t, u: Table<Value> }, { was: Contents() }, { given: List<Nat> }, { who: Names() }, { bs: Contents() }, { v: Nat }, { x: Value }, g: Grows(t, u), free: is_spent(next, v) == false → is_spent(now, v) == false, plain: is_block(x.ty) == false, w: Where): Stands_at(now, t, was, given, who, bs, v, x, w) → (ns: List<Nat>) → find_at(next, v, w) == Found::ok(ns) → Exists<Nat>(|m| Pair<ns == [m], Table::get(u, m) == Some(x)>) {
+                match w {
+                    here(m) => |s, ns| match e: is_spent(next, v) {
+                        true => |no| found_no(no, _),
+                        false => |is| ⟨m, ((found_ok(_, _, is)).symm, g(_, _, s.snd(free(e))))⟩
+                    },
+                    block(_, _) => |s, _, _| impossible_tf((mapped(|x: Value| is_block(x.ty), s.proof.fst)).symm.trans(plain))
+                }
+            }
+
+            // The newest thing of a kind, looked up when the step knows `next`.
+            theorem own_thing<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now: Now }, { ts: Scope() }, e: Env(ts), { t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, e.vals, t, m), next: Now, u: Table<Value>, g: Grows(t, u), things: next.things == now.things, places: (v: Nat) → v < e.vals.size → next.places(v) == now.places(v), free: (v: Nat) → is_spent(next, v) == false → is_spent(now, v) == false, k: Lent, ns: List<Nat>): (match newest(next.things, k) {
+                Some(n) => find_one(next, n),
+                None => Found::no(Refused::not_yet)
+            }) == Found::ok(ns) → Found_thing(u, k, outside(e), ns) {
+                match n: newest(next.things, k) {
+                    None => |no| found_no(no, _),
+                    Some(v) => |is| {
+                        let y = s.things(k, v, (mapped(|ts: List<Pair<Lent, Nat>>| newest(ts, k), things)).symm.trans(n));
+                        let x = y.witness;
+                        let low = Table::get_below(e.vals, v, x, y.proof.fst);
+                        let f = find_later(g, free(v), newest_plain(e.vals, k, x, e.vals.size)(y.proof.snd), now.places(v))(s.values(v, x, y.proof.fst), ns, (mapped(find_at(next, v), places(v, low))).symm.trans(is));
+                        Found_thing::mk(f.witness, x, f.proof.fst, f.proof.snd, (mapped(newest_in(e.vals, k), env_size(e))).symm.trans(y.proof.snd))
+                    }
+                }
+            }
+
+            // # Taking
+            theorem take_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), xs: Native::Places(ts, [index(), index()]), rest: Code(outs, Table::push(ts, block_ty(Width::w64))), b: Right_for(A, outs, Table::push(ts, block_ty(Width::w64)), rest)): Right_for(A, outs, ts, Code::set(outs, ts, Native::Op::owning(Op::take_block(Width::w64)), xs, rest)) {
+                |ls, long, now, d, is, e, t, m, s, fits, gets| {
+                    let o = Native::Op::owning(Op::take_block(Width::w64));
+                    let now1 = at_value(ts.size, now);
+                    let s1 = at_step(s, ts.size);
+                    let x = Native::look(e, xs.fst);
+                    let y = Native::look(e, xs.snd.fst);
+                    let f = with_found_ok(_, _, d, (asked_ok(_, _, _, _, d)(is)).fst);
+                    let two = both_went(_, _, _, d, f.went);
+                    let first = find_next(s1, xs.fst.n, _, look_held(e, xs.fst), Refl(), _, f.ns, f.found);
+                    let second = find_next(s1, xs.snd.fst.n, _, look_held(e, xs.snd.fst), Refl(), Nil, first.rest, first.more);
+                    have ns: f.ns == Cons(first.n, Cons(second.n, second.rest)) = first.is_.trans(mapped(|r: List<Nat>| Cons(first.n, r), second.is_));
+                    let on = place(C, A.plans, A.mine, outs, Table::push(ts, native::op::Native::gives(o)), rest)(ls);
+                    let q = Code::set(outs, ts, o, xs, rest);
+                    let goes = Native::Goes(A.does_, outs, ts, q)(e);
+                    let asks = Asks(A.does_, A.asks, outs, ts, q)(e);
+                    let went = carry(|n: Nat| on(now_taken(C, now1, n)) == Out::ok(two.first), _, _, (env_size(e)).symm, two.one);
+                    let run = take_ends(C, D, A.K, s1, first.n, second.n, x, y, first.there, second.there, |fit, u, m2, g, s2, stayed| after_op(A, outs, ts, o, xs, rest, b, ls, long, now1, e, t, m, s1, fits, gets, fit, |n, asks| carry(|n: Nat| n < pow(2, 64), _, _, asks, fit), now_taken(C, now1, e.vals.size), two.first, went, u, m2, g, s2, stayed),
+                        |u, m2, at_, v, holds, why| {
+                            let after = now_taken(C, now1, ts.size);
+                            let w = with_found_ok(_, _, _, two.two);
+                            let h = things_found(after, Nil, u, outside(e), |k, ns| own_thing(e, s1, after, u, v.grows, Refl(), |n, low| place_else(now1.places, ts.size, _, n, |is| lt_irrefl(ts.size, carry(|n: Nat| n < ts.size, _, _, is, carry(|k: Nat| n < k, _, _, env_size(e), low)))), |_, free| free, k, ns), A.mine)(w.ns, w.found);
+                            have heap: vals_at(u, after.heap) == Some(A.K.is_.moving(m2)) = (mapped(|n: Nat| vals_at(u, Outline::from_on(n + 3, len(C.moving))), s1.size)).symm.trans(v.heap);
+                            let out = Out_of::mk(m2, s1.bs, h.things, why, holds, Refl(), h.then, |c, no, there| (s1.tidy.theirs(c, no, there)).snd);
+                            have ran: Ends(D, Raw::jump(len(ls), append(after.heap, w.ns)), u, Good_end(A, now1, t, s1.who, s1.bs, ls, outs, goes, asks)) = ends_jump(D, len(ls), _, append(A.K.is_.moving(m2), h.things), vals_append(after.heap, w.ns, h.things, h.there)(_, heap), Inr((Refl(), ⟨both_(x, y), ⟨outside(e), (Inl((Refl(), |_| Refl())), out)⟩⟩)));
+                            carry(|c: Raw| Ends(D, c, u, Good_end(A, now1, t, s1.who, s1.bs, ls, outs, goes, asks)), _, _, out_ok(_, _, w.went), ran)
+                        });
+                    let code_of = |ns: List<Nat>| Raw::set(sum_, [Places::at_or(ns, 0)(0), Places::at_or(ns, 0)(1)], call_then(take_routine(C), heap_and(C, now1, [Places::at_or(ns, 0)(0), Places::at_or(ns, 0)(1)]), Cons(Ty::bit, Cons(w64_, C.moving)), Raw::branch(now1.size + 1, two.first, two.second)));
+                    let code = (mapped(code_of, ns)).symm.trans(two.is_);
+                    carry(|d: Raw| Ends(D, d, t, Good_end(A, now, t, s.who, s.bs, ls, outs, goes, asks)), _, _, code, ends_as(run, loop_from_value(ts.size, fits)))
+                }
+            }
+
+            // # Any operation
+            // The step has refused it, so there is nothing to show.
+            theorem refused_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), c: Code(outs, ts), why: (ls: List<Label>) → (now: Now) → Exists<Refused>(|w| place(C, A.plans, A.mine, outs, ts, c)(ls, now) == Out::no(w))): Right_for(A, outs, ts, c) {
+                |ls, _, now, d, is, _, _, _, _, _, _| {
+                    let w = why(ls, now);
+                    out_no(w.proof.symm.trans(is), _)
+                }
+            }
+
+            // **The step is right for every operation, if it is right for what comes after it.**
+            theorem set_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), o: Native::Op): (xs: Native::Places(ts, native::op::Native::takes(o))) → (rest: Code(outs, Table::push(ts, native::op::Native::gives(o)))) → Right_for(A, outs, Table::push(ts, native::op::Native::gives(o)), rest) → Right_for(A, outs, ts, Code::set(outs, ts, o, xs, rest)) {
+                match o {
+                    owning(o) => match o {
+                        take_block(w) => match w {
+                            w64 => |xs, rest, b| take_right(A, outs, ts, xs, rest, b),
+                            _ => |xs, rest, b| refused_right(A, outs, ts, _, |_, _| ⟨_, Refl()⟩)
+                        },
+                        write_block(w) => match w {
+                            w64 => |xs, rest, b| write_right(A, outs, ts, xs, rest, b),
+                            _ => |xs, rest, b| refused_right(A, outs, ts, _, |_, _| ⟨_, Refl()⟩)
+                        },
+                        read_block(w) => match w {
+                            w64 => |xs, rest, b| read_right(A, outs, ts, xs, rest, b),
+                            _ => |xs, rest, b| refused_right(A, outs, ts, _, |_, _| ⟨_, Refl()⟩)
+                        },
+                        size_of_block(w) => match w {
+                            w64 => |xs, rest, b| size_right(A, outs, ts, xs, rest, b),
+                            _ => |xs, rest, b| refused_right(A, outs, ts, _, |_, _| ⟨_, Refl()⟩)
+                        },
+                        part_of_block(_) => |xs, rest, b| refused_right(A, outs, ts, _, |_, _| ⟨_, Refl()⟩),
+                        _ => |xs, rest, b| ordinary_right(A, outs, ts, _, xs, rest, b, Refl())
+                    },
+                    _ => |xs, rest, b| ordinary_right(A, outs, ts, _, xs, rest, b, Refl())
+                }
+            }
+
+            // # Any code
+            // **The step is right for all code, if it is right for calls.**
+            theorem code_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), calls: (outs: Ways()) → (ts: Scope()) → (f: Native::Routine) → (xs: Native::Places(ts, f.params)) → (to: Routes(outs, f.ways)) → Right_for(A, outs, ts, Code::call(outs, ts, f, xs, to)), outs: Ways(), ts: Scope(), c: Code(outs, ts)): Right_for(A, outs, ts, c) {
+                match c {
+                    jump(outs, ts, us, l, xs) => jump_right(A, outs, ts, us, l, xs),
+                    set(outs, ts, o, xs, rest_) with (rest) => set_right(A, outs, ts, o)(xs, rest_, rest),
+                    branch(outs, ts, c, a, b) with (yes, no) => branch_right(A, outs, ts, c, a, b, yes, no),
+                    block(outs, ts, us, a, b) with (first, then) => block_right(A, outs, ts, us, a, b, first, then),
+                    repeat(outs, ts, us, start_, b) with (body) => repeat_right(A, outs, ts, us, start_, b, body),
+                    call(outs, ts, f, xs, to) => calls(outs, ts, f, xs, to)
+                }
+            }
+        }
+    }
+}

@@ -82,6 +82,7 @@ started) or **discuss**.
 | `x ^ n`, `∑ i < n, f(i)`, `2` and `\|x\| <= e` for any class, declared as in `fn pow as ^(…)` | done, see [the design](../language/class-notation-design.md). Used all through `std/algebra` and `std/analysis` | [[k1-math-notation]] |
 | `⊕` for exclusive or, and `^` only for powers | done | [[bitvec-xor-complement-symbols]] |
 | `ℕ` as a second way to write `Nat` | done. Goals print `Nat` | [[k1-math-notation]] |
+| `ℤ`, `ℚ` and `ℝ` for `Int`, `Rat` and `CReal` | done, declared with the type: `struct Rat as ℚ { … }`. Goals print `Rat`, as they print `Nat` (question 417). `lib/` uses them with the spelling pass | [[signs-for-the-kinds-of-numbers]] |
 | `x / y` and `x⁻¹` for an ordered field, and `by positivity` | done, see [the design](../language/division-design.md). Used all through `std/algebra` and `std/analysis` | [[k1-math-notation]] |
 | `*` on `ℕ` computes: `3 * 5 = 15 { Refl() }` | done | [[nat-times-sealed-in-refl]] |
 | `∀ i < n, P`, `∃ i <= n, P` and `∀ x ∈ s, P` | done in the language, and in `ring/sums.hthr` | [[bounded-forall]] |
@@ -280,7 +281,6 @@ The newer files have less of this, but not none. What the "files that show the s
 
 | What one wants to write | Instead of | How often | What it takes |
 |---|---|---|---|
-| `[] => …` and `[x, ..rest] => …` | `Nil =>`, `Cons(x, rest) =>` | 1,648 and 1,647 | [[list-patterns]]. `[x, ..rest]` builds a list already |
 | `∀ i < m, ∀ j < n, A[i, j] ≈ B[i, j]` | `∀ i, j: ℕ, ∀ row: i < m, ∀ column: j < n, …` | about 230, in three spellings | [[bounded-forall]] |
 | `h.symm` and `h.trans(g)`, for `=` and `≈` | `flip(h)`, `chain(h, g)`, `K.symm(h)`, `K.trans(h, g)` | about 4,270 for `=` | [[special-forms-as-declarations]]: a method on an equation |
 | `by omega` in a case that can't happen, whatever the goal is | `false_elim(by omega)`, `match (by omega: Empty) {}` | 29 and 39 | [[omega-closes-any-goal]] |
@@ -304,7 +304,7 @@ Three that were meant to be good, [rsa](../../lib/std/number/rsa.hthr), [clock](
 | Remark | What came of it | State |
 |---|---|---|
 | `match Mod::eq_dec(x, 0)` is weird | `if zero: x = 0 { … } else { … }` | done in `lib/std/number` |
-| `Mod::of_nat(a)` everywhere | `↑a`, see 411 below | open, [[casting-standard]] |
+| `Mod::of_nat(a)` everywhere | `↑a`, see 411 below | done in `lib/std/number` |
 | What does the theorem of RSA mean, is there a function? | `PublicKey`, `SecretKey`, `encrypt`, `decrypt` and `decrypt_encrypt` | done |
 | A theorem whose statement runs a program is nice | `let time := clock.now(); was <= time` in [clock.hthr](../../lib/std/world/clock.hthr#L59). It works today, with a block after the colon | done |
 | What is `Operator::Order`? Is there a proper hierarchy? | The class behind `<` and `<=`, without laws. There was no hierarchy, see 414 below | building, [[one-order-hierarchy]] |
@@ -312,7 +312,7 @@ Three that were meant to be good, [rsa](../../lib/std/number/rsa.hthr), [clock](
 | `have absurd: Empty`, and then a `match` without arms | `False` is a name for it. `false_elim(by omega)` is one step, and later `by omega` alone | `solve.hthr` done, [[omega-closes-any-goal]] |
 | An `if` with one branch closed and one open | All open, or none. 158 places in 101 files | next, [[formatter-keeps-line-breaks]] |
 | `seg_` in front of every name | `SegTree::len` and `t.len()`. `scripts/prefixes` finds 115 such files with 2,301 names | open, [[names-into-namespaces]] |
-| `op` needs a symbol, and shouldn't be passed everywhere | [A trial](seg-tree-after.hthr): `op` is part of the type, and is written `⋄` | open, [[symbol-on-a-parameter]] |
+| `op` needs a symbol, and shouldn't be passed everywhere | [A trial](seg-tree-after.hthr): `op` is part of the type, and is written `⋄` | the symbol is built, [[symbol-on-a-parameter]]. The tree is still to be rewritten |
 | `SegMonoid` should be a monoid | `Monoid<A>(op)` in [algebra.hthr](../../lib/std/algebra/algebra.hthr), with instances for `+`, `*`, `min` and more | in the trial |
 | `seg_two_le`, `seg_build_split` | They go. With `decreases xs.len()` there is no number to count down, and so no proof about it | in the trial |
 | `rat.hthr` is horribly ugly | Its own instance does the rest by `ring` and `linarith` | open, [[rat-by-its-instance]] |

@@ -70,6 +70,18 @@ pub(super) struct Less {
     pub written: bool,
 }
 
+/// A loop over `&mut from` that can be left early. Each round is given an answer
+/// of `next`, with what is left then.
+#[derive(Clone, Copy)]
+pub(super) struct Taken {
+    pub from: Index,
+    pub capture: SymId,
+    /// The type of what comes.
+    pub item: E,
+    /// Where the answer is in the context, and how much of it `item` knows.
+    pub depth: usize,
+}
+
 /// How a place ends, and with what.
 #[derive(Clone)]
 pub(super) struct Ended<'a> {
@@ -690,13 +702,13 @@ impl<'a> Elab<'a, '_> {
     /// A loop whose body can leave the function, and the rest.
     #[allow(clippy::too_many_arguments)]
     fn leaving_loop(&mut self, id: s::StmtId, body: Index, hidden: Option<SymId>, rest: Rest<'a>, goal: E, end: &Ending, d: usize) -> Result<E> {
-        let span = self.ast[id].span;
         let mut slots = end.slots.clone();
         let (start, before) = (self.lets.len(), self.left_slots());
         let mut head = None;
         if let Stmt::For { iter, capture, .. } = self.ast[id].kind {
-            if self.marked(iter).is_some() {
-                return Err(tactics::err("a loop over `&mut …` can't be left early yet, since what is left there isn't given back. Take one at a time in a `while`"))
+            if let Some(from) = self.marked(iter) {
+                let (inner, head) = self.answers_of(from, capture.kind, body, &slots, d)?;
+                return self.loop_and_rest(id, head, body, inner, slots, (start, before), rest, goal, end, d)
             }
             self.lending(iter, &mut slots, d, |el, _| { head = Some(el.counted(iter, capture.kind, d + 1)?); Ok(()) })?;
         } else if let Stmt::While(cond, _) = self.ast[id].kind {
@@ -705,9 +717,18 @@ impl<'a> Elab<'a, '_> {
         }
         let mut inner = self.assigned(vec![body], &slots)?;
         inner.retain(|&id| self.shown(id) && self.lets[id].0 != hidden);
+        self.loop_and_rest(id, head.unwrap(), body, inner, slots, (start, before), rest, goal, end, d)
+    }
+
+    /// With the variables that change in the loop.
+    #[allow(clippy::too_many_arguments)]
+    fn loop_and_rest(&mut self, id: s::StmtId, head: loops::Head, body: Index, inner: Vec<usize>, slots: Vec<usize>, (start, before): (usize, Vec<Vec<usize>>),
+        rest: Rest<'a>, goal: E, end: &Ending, d: usize) -> Result<E>
+    {
+        let span = self.ast[id].span;
         let state = self.pack_named(&inner)?.1;
         let [ty, stay, leave] = self.leaving(state, goal, d)?;
-        let x = self.library_loop(id, head.unwrap(), body, &inner, Some([ty, stay, leave]), d + 1).map_err(|e| e.at(span))?;
+        let x = self.library_loop(id, head, body, &inner, Some([ty, stay, leave]), d + 1).map_err(|e| e.at(span))?;
         let y = self.if_stayed(x, [ty, state, goal], &inner, false, &rest, &Ending { slots, ..end.clone() }, d)?;
         self.put_back(before);
         let y = self.closed_block(start, y, goal)?;
@@ -721,6 +742,7 @@ impl<'a> Elab<'a, '_> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn leaving_round(&mut self, body: Index, (outer, input): (&[usize], &[usize]), (state, result, make): (E, E, E), leave: Option<E>, less: Option<Less>, d: usize) -> Result<[E; 2]> {
         let depth = self.ctx.len();
+        let taken = self.taken.take();
         let X::Block(ss, tail) = &self.ast[body].kind else { return Err("expected a block".into()) };
         let next = match &less { Some(less) => self.at((less.ty, less.depth))?, None => state };
         let [whole, stay, over] = self.leaving(next, result, d)?;
@@ -740,11 +762,44 @@ impl<'a> Elab<'a, '_> {
         let ends = self.a.put(App(over, ends))?;
         let ends = self.a.put(Lam(state, ends))?;
         self.targets.push(Target { end: end.clone(), goal: (whole, depth), around: vec![], result: Some((ends, depth)) });
-        let x = self.sequence_of(ss, *tail, None, whole, &end, d);
+        let x = match taken {
+            Some(taken) => self.taken_round(taken, ss, *tail, whole, &end, d),
+            None => self.sequence_of(ss, *tail, None, whole, &end, d),
+        };
         self.targets = before;
         let x = x?;
         self.resolve()?;
         Ok([self.a.zonk(x)?, whole])
+    }
+
+    /// The body of a loop over `&mut from`: what is left there now is the second
+    /// part of the answer. If the first is `None`, the round has nothing to do.
+    fn taken_round(&mut self, taken: Taken, ss: &'a [s::StmtId], tail: Option<Index>, whole: E, end: &Ending, d: usize) -> Result<E> {
+        let start = self.lets.len();
+        let mut slots = end.slots.clone();
+        let answer = self.a.put(Var((self.ctx.len() - 1 - taken.depth) as u32))?;
+        let place = self.place(taken.from, &slots, d, false)?;
+        let ty = self.at((self.ctx[taken.depth].1, taken.depth))?;
+        let ((got, found), (left, _)) = (self.part((answer, ty), "fst", d)?, self.part((answer, ty), "snd", d)?);
+        self.give(&place, left, &mut slots, d)?;
+        let end = Ending { slots, ..end.clone() };
+        let before = self.left_slots();
+        let unit = self.a.put(Triv(0))?;
+        let nothing = self.gathered(unit, whole, &end, d)?;
+        let item = self.at((taken.item, taken.depth))?;
+        self.ctx.push((Some(taken.capture), item));
+        let inside = self.a.shift(whole, 1)?;
+        let something = self.sequence_of(ss, tail, None, inside, &end, d);
+        self.ctx.pop();
+        let something = self.a.put(Lam(item, something?))?;
+        self.put_back(before);
+        let elim = self.state_elim(found, whole, d)?;
+        let id = self.module.library(OPTION, "Option").ok_or("expected Option")?;
+        let first = self.module.families[&id].ctors[0].name == "Some";
+        let x = self.a.apply(elim, &if first { [something, nothing, got] } else { [nothing, something, got] })?;
+        let x = self.closed_block(start, x, whole)?;
+        self.lets.truncate(start);
+        Ok(x)
     }
 
     /// The result of a round that ended early, or what `goes` makes of the

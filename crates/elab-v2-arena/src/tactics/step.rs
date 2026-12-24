@@ -181,7 +181,7 @@ impl crate::Arena {
     }
 
     /// The parts that mention no variable of a binder inside, from the outside in.
-    fn places(&mut self, x: Local, out: &mut Vec<Local>) -> Result<()> {
+    pub(in super::super) fn places(&mut self, x: Local, out: &mut Vec<Local>) -> Result<()> {
         let mut todo = vec![(x, 0)];
         let mut seen = heather_k1::hash::HashSet::default();
         while let Some((x, depth)) = todo.pop() {
@@ -201,6 +201,9 @@ impl crate::Arena {
         Ok(())
     }
 }
+
+/// What [Elab::carried] replaces, in a context with `base` entries.
+struct Carry { base: usize, ty: Local, from: Local }
 
 impl Elab<'_, '_> {
     #[cold]
@@ -332,14 +335,27 @@ impl Elab<'_, '_> {
             (rule, old) = (found, Some(part));
         }
         if let Some(ty) = rule.equation {
-            let body = self.a.abstracted(goal, rule.from)?;
-            let next = self.a.sub(body, rule.to)?;
+            // Proofs in bars go along with what they are about.
+            let carried = self.carried(ty, rule.from, goal)?;
+            let body = match carried { Some(_) => goal, None => self.a.abstracted(goal, rule.from)? };
+            let next = match carried {
+                Some(x) => { let x = self.a.instantiate(x, &[rule.to, rule.proof])?; self.a.beta(x)? }
+                None => self.a.sub(body, rule.to)?,
+            };
             // For a goal, from `P(to)` back to `P(from)`, along `to = from`.
             let hole = match given { Some(p) => p, None => self.a.fresh(self.ctx, next)? };
             let (path, begin) = if given.is_some() { (rule.proof, rule.from) } else { (self.turn_equation(ty, &rule)?, rule.to) };
-            let whole = self.a.put(S::Lam(ty, body))?;
-            let (whole, v) = (self.a.shift(whole, 2)?, self.a.put(S::Var(1))?);
-            let body = self.a.put(S::App(whole, v))?;
+            let body = if let Some(x) = carried {
+                let path = if given.is_some() { self.a.put(S::Var(0))? } else { self.path_through(ty, &rule)? };
+                let whole = self.a.put(S::Lam(ty, x))?;
+                let whole = self.a.put(S::Lam(ty, whole))?;
+                let (whole, v) = (self.a.shift(whole, 2)?, self.a.put(S::Var(1))?);
+                self.a.apply(whole, &[v, path])?
+            } else {
+                let whole = self.a.put(S::Lam(ty, body))?;
+                let (whole, v) = (self.a.shift(whole, 2)?, self.a.put(S::Var(1))?);
+                self.a.put(S::App(whole, v))?
+            };
             let body = self.a.beta(body)?;
             let begin = self.a.shift(begin, 1)?;
             let (own, v) = (self.a.shift(ty, 1)?, self.a.put(S::Var(0))?);
@@ -367,11 +383,11 @@ impl Elab<'_, '_> {
     }
 
     /// The equation of a function with `decreases`, whose body isn't of use.
-    fn own_equation(&self, id: u32) -> Option<u32> { self.module.equations.get(&id).copied() }
+    pub(in super::super) fn own_equation(&self, id: u32) -> Option<u32> { self.module.equations.get(&id).copied() }
 
     /// `x` with the body of a function in the place of each call that can take
     /// a step. A recursive function can if it knows what it takes apart.
-    fn with_body(&mut self, id: u32, x: Local, d: usize) -> Result<Option<Local>> {
+    pub(in super::super) fn with_body(&mut self, id: u32, x: Local, d: usize) -> Result<Option<Local>> {
         let mut places = vec![];
         self.a.places(x, &mut places)?;
         let mut now = x;
@@ -463,7 +479,7 @@ impl Elab<'_, '_> {
 
     /// Something in the goal whose type mentions the old value, and that stays
     /// the same when the value changes, such as the proof in `x⁻¹`.
-    fn about_old(&mut self, ty: Local, from: Local, goal: Local) -> Result<Option<String>> {
+    pub(in super::super) fn about_old(&mut self, ty: Local, from: Local, goal: Local) -> Result<Option<String>> {
         let ctx = self.ctx.len();
         let mut seen = heather_k1::hash::HashSet::default();
         // The goal for any value in place of `from`. What a binder in it is about
@@ -502,7 +518,8 @@ impl Elab<'_, '_> {
         for &y in args.iter() {
             own = self.a.whnf(self.module, own, 0)?;
             let S::Pi(dom, rest) = self.a.get(own) else { return Ok(None) };
-            if self.a.has_part(any, dom)? {
+            // [Self::carried] takes a proof in bars along.
+            if !self.a.one_value(self.module, dom) && self.a.has_part(any, dom)? {
                 let stays = match self.neutral_type(y, 0) {
                     Ok(t) => !self.same(t, dom)?,
                     Err(e) if e.is_resource_error() => return Err(e),
@@ -518,6 +535,114 @@ impl Elab<'_, '_> {
             own = self.a.sub(rest, y)?;
         }
         Ok(None)
+    }
+
+    /// The goal for any value `v` and any proof of `from = v`, which are its last
+    /// two variables, if it has a proof in bars about `from`. In `f(from, p)`,
+    /// `p` becomes what it is along that equation.
+    fn carried(&mut self, ty: Local, from: Local, goal: Local) -> Result<Option<Local>> {
+        let ctx = self.ctx.len();
+        let goal = self.a.abstracted(goal, from)?;
+        let goal = self.a.shift(goal, 1)?;
+        let (own, start, v) = (self.a.shift(ty, 1)?, self.a.shift(from, 1)?, self.a.put(S::Var(0))?);
+        let path = self.a.put(S::Id(own, start, v))?;
+        self.ctx.push((None, ty));
+        self.ctx.push((None, path));
+        let found = self.carry(&Carry { base: ctx, ty, from }, goal, &mut HashMap::default());
+        self.ctx.truncate(ctx);
+        Ok(Some(found?).filter(|&x| x != goal))
+    }
+
+    fn carry(&mut self, to: &Carry, x: Local, memo: &mut HashMap<(Local, usize), Local>) -> Result<Local> {
+        self.a.tick(self.ctx.len())?;
+        let any = self.a.put(S::Var((self.ctx.len() - to.base - 1) as u32))?;
+        if !self.a.has_part(any, x)? { return Ok(x) }
+        let key = (x, self.ctx.len());
+        if let Some(&y) = memo.get(&key) { return Ok(y) }
+        let y = match self.a.get(x) {
+            node @ (S::Lam(dom, body) | S::Pi(dom, body) | S::Sigma(dom, body)) => {
+                let dom = self.carry(to, dom, memo)?;
+                self.ctx.push((None, dom));
+                // What is known about one body isn't about another.
+                let body = self.carry(to, body, &mut HashMap::default());
+                self.ctx.pop();
+                let body = body?;
+                self.a.put(match node { S::Lam(..) => S::Lam(dom, body), S::Pi(..) => S::Pi(dom, body), _ => S::Sigma(dom, body) })?
+            }
+            S::App(..) => {
+                let args = self.a.head_args(x).1;
+                let mut f = x;
+                while let S::App(g, _) = self.a.get(f) { f = g; }
+                let mut own = match self.neutral_type(f, 0) {
+                    Ok(ty) => Some(ty),
+                    Err(e) if e.is_resource_error() => return Err(e),
+                    Err(_) => None,
+                };
+                let mut call = self.carry(to, f, memo)?;
+                for y in args {
+                    let mut z = self.carry(to, y, memo)?;
+                    if let Some(ty) = own {
+                        let ty = self.a.whnf(self.module, ty, 0)?;
+                        own = if let S::Pi(dom, rest) = self.a.get(ty) {
+                            if self.a.one_value(self.module, dom) && self.a.has_part(any, dom)? && !self.is_new(any, y)? {
+                                z = self.carried_proof(to, any, dom, y)?;
+                            }
+                            Some(self.a.sub(rest, z)?)
+                        } else { None };
+                    }
+                    call = self.a.put(S::App(call, z))?;
+                }
+                call
+            }
+            node => {
+                let new = node.map(|y, _| self.carry(to, y, memo))?;
+                self.a.put(new)?
+            }
+        };
+        memo.insert(key, y);
+        Ok(y)
+    }
+
+    /// Whether a proof uses a variable of the goal that is about the new value.
+    fn is_new(&mut self, any: Local, proof: Local) -> Result<bool> {
+        let S::Var(i) = self.a.get(any) else { unreachable!() };
+        for k in 0..i.saturating_sub(1) {
+            let ty = self.ctx[self.ctx.len() - 1 - k as usize].1;
+            let ty = self.a.shift(ty, k + 1)?;
+            if self.a.depends_on(proof, k, 0)? && self.a.has_part(any, ty)? { return Ok(true) }
+        }
+        Ok(false)
+    }
+
+    /// A proof of `claim`, which is about `any`, from the `proof` about the old value.
+    fn carried_proof(&mut self, to: &Carry, any: Local, claim: Local, proof: Local) -> Result<Local> {
+        let by = (self.ctx.len() - to.base) as u32;
+        let (ty, from) = (self.a.shift(to.ty, by)?, self.a.shift(to.from, by)?);
+        let old = self.a.abstracted(proof, any)?;
+        let old = self.a.sub(old, from)?;
+        let claim = self.a.abstracted(claim, any)?;
+        let claim = self.a.shift(claim, 1)?;
+        let (own, start, v) = (self.a.shift(ty, 1)?, self.a.shift(from, 1)?, self.a.put(S::Var(0))?);
+        let path = self.a.put(S::Id(own, start, v))?;
+        let motive = self.a.put(S::Lam(path, claim))?;
+        let motive = self.a.put(S::Lam(ty, motive))?;
+        let S::Var(i) = self.a.get(any) else { unreachable!() };
+        let way = self.a.put(S::Var(i - 1))?;
+        self.a.put(S::J(motive, old, way))
+    }
+
+    /// Under a value `v` and a proof of `to = v`, one of `from = v`.
+    fn path_through(&mut self, ty: Local, rule: &Rule) -> Result<Local> {
+        let [ty, from, proof] = [ty, rule.from, rule.proof].map(|x| self.a.shift(x, 2));
+        let (ty, from) = (ty?, from?);
+        let (own, start, v) = (self.a.shift(ty, 1)?, self.a.shift(from, 1)?, self.a.put(S::Var(0))?);
+        let claim = self.a.put(S::Id(own, start, v))?;
+        let claim = self.a.shift(claim, 1)?;
+        let to = self.a.shift(rule.to, 3)?;
+        let path = self.a.put(S::Id(own, to, v))?;
+        let motive = self.a.put(S::Lam(path, claim))?;
+        let motive = self.a.put(S::Lam(ty, motive))?;
+        self.a.put(S::J(motive, proof?, v))
     }
 
     /// The goal with one side written out until the rule fits, as in
@@ -569,7 +694,7 @@ impl Elab<'_, '_> {
     }
 
     /// The text of a rule's left side, with `_` for what it takes.
-    fn with_blanks(&mut self, x: Local) -> Result<String> {
+    pub(in super::super) fn with_blanks(&mut self, x: Local) -> Result<String> {
         let text = self.format_local(x, self.ctx.len());
         let mut out = String::new();
         let mut rest = text.chars().peekable();

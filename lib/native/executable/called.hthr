@@ -158,7 +158,7 @@ namespace Elf {
             have later: ((i: Nat) → Range::Inside(comes.areas.at_(Succ(i)), data)) := λ i => eq_subst_l(λ(r: Range) => Range::Inside(r, data), comes.exact(Succ(i)), ranges(i));
             Eventually::then(comes.comes, λ w came => {
                 let t := came.proof;
-                writes_answer(facts, g, few, h.ok.fits, h.ready, size, data_size(g, vs), r, comes.areas, first, later, back, there, w, came.witness, t.witness, t.proof)
+                writes_answer(facts, g, few, h.ok.fits, h.ready, size, data_size(g, vs), r, comes.areas, first, later, λ grows => Native::nowhere_grows(map_eq(λ(r: Range) => r.start, _, _, comes.exact(6)).symm.trans(grows)), back, there, w, came.witness, t.witness, t.proof)
             })
         })
     }

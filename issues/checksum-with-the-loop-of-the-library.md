@@ -39,12 +39,7 @@ Done. It goes in the order of the program, with `Loop::keeps` for each loop, and
 
 `inst laws` alone wouldn't have done it. The three theorems would have to find out from the goal which operation is meant, and `+`, `&` and `|` on words all have such laws ("two instances fit here, `BitVec::add_monoid` and `BitVec::and_monoid`"). [total.hthr](../lib/std/data/list/total.hthr) keeps its `laws` as an argument for the same reason: in `total(laws, xs)` nothing else says what the operation is.
 
-What still stands between this proof and one line for each round:
-
-- `<u32>`: [[inferred-word-type-is-a-type-mismatch]].
-- `have step: (now.snd + 16).toNat() = …`, although `omega` could find it: [[goal-is-a-field-of-a-known-instance]].
-- `Q = …` for the first loop, which says its claim twice: [[lambda-is-checked-before-the-instance-that-gives-its-type]].
-- `now.fst` for `now.totals`: [[tuples-with-names]].
+Since 2026-12-24 each round is one line, nothing is said twice, and the state has the names of its variables.
 
 ## Done when
 

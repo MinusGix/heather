@@ -2,7 +2,7 @@ import self::int;
 import std::core::relation::laws;
 
 // Unreduced signed fractions. The denominator is one plus the stored index.
-struct Rat {
+struct Rat as ℚ {
     num: Int,
     denominator_index: Nat
 }
@@ -17,7 +17,7 @@ fn rLe(x, y: Rat) → Sort { iLe(cross(x, y), cross(y, x)) }
 
 fn rLt(x, y: Rat) → Sort { iLt(cross(x, y), cross(y, x)) }
 
-fn ofInt(n: Int) → Rat { Rat::mk(n, 0) }
+fn ofInt as ↑(n: Int) → Rat { Rat::mk(n, 0) }
 
 fn rzero() → Rat { ofInt(OfNat(0)) }
 

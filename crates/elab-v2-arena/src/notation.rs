@@ -12,6 +12,9 @@
 //! functions can have one symbol, and the type decides which is meant. A
 //! function about one type, such as the power on `Nat`, comes before one
 //! about all types of a class.
+//!
+//! A type can have a sign: after `struct Rat as ℚ { … }`, `ℚ` is `Rat`. `ℕ` is
+//! built in, as `Nat` is.
 use super::{*, declared::Meaning};
 
 const POWER: &str = "^";
@@ -27,7 +30,10 @@ pub(super) const JOINED: &str = "++";
 pub(super) const CONCAT: &str = "Concat";
 /// `Aᵀ`. The parser makes it a call, as for `xs ++ ys`.
 pub(super) const TRANSPOSED: &str = "ᵀ";
-const SYMBOLS: [&str; 12] = [POWER, "∑", "∏", WITHIN, JOINED, TRANSPOSED, two_types::TIMES, sets::MEMBER, "∪", "∩", "∖", sets::WITHIN];
+const SYMBOLS: [&str; 13] = [POWER, "∑", "∏", WITHIN, JOINED, TRANSPOSED, two_types::TIMES, sets::MEMBER, "∪", "∩", "∖", sets::WITHIN, cast::UP];
+
+/// The signs that a type can have.
+const KINDS: [&str; 4] = ["ℤ", "ℚ", "ℝ", "ℂ"];
 
 /// Something written with one of the symbols that isn't an operator elsewhere.
 #[derive(Clone, Copy)]
@@ -40,18 +46,59 @@ impl Module {
             s::Surface::Alias(name, op) if name.span == h.name.span => Some(*op),
             _ => None,
         }) else { return Ok(()) };
-        let given = h.params.iter().filter(|p| !p.kind.generic && p.kind.mode == Mode::Explicit).count();
+        let mut given = h.params.iter().filter(|p| !p.kind.generic && p.kind.mode == Mode::Explicit).count();
+        if ast[op.kind] == cast::UP {
+            // It can ask for a proof that nothing is lost, if a tactic finds it.
+            given -= h.params.iter().filter(|p| ast.defaults.binary_search_by_key(&p.kind.ty.0, |x| x.0.0).is_ok()).count();
+        }
         let refuse = |e: String| Err(tactics::err(e).at(op.span));
         let Some(symbol) = SYMBOLS.into_iter().find(|s| *s == ast[op.kind]) else {
-            return refuse(format!("a function can't be written as `{}`. A class can declare operators such as `+`, and a function `^`, `∑`, `∏`, `++`, `ᵀ`, `|_| <=`, `∈`, `∪`, `∩`, `∖`, `⊆`, or `*` for two types", ast[op.kind]))
+            return refuse(format!("a function can't be written as `{}`. A class can declare operators such as `+`, and a function `^`, `∑`, `∏`, `++`, `ᵀ`, `|_| <=`, `∈`, `∪`, `∩`, `∖`, `⊆`, `↑`, or `*` for two types", ast[op.kind]))
         };
-        let (takes, values) = if symbol == TRANSPOSED { (1, "one value") } else { (2, "two values") };
+        let (takes, values) = if symbol == TRANSPOSED || symbol == cast::UP { (1, "one value") } else { (2, "two values") };
         if given != takes { return refuse(format!("`{symbol}` takes {values}, and this function takes {given}")) }
         if (symbol == two_types::TIMES || sets::SIGNS.contains(&symbol)) && let Some(why) = self.refuses_sign(symbol, id) { return refuse(why) }
+        if symbol == cast::UP && let Err(why) = self.step_of(id) { return refuse(format!("a function can only be `↑` if {why}")) }
         self.notations.push((symbol, id));
         let name = self.global_name(id);
         self.delta.designations.push(registry::DesignationRow { op: format!("{}{symbol}", declared::DECLARED), class_sym: name.clone(), method_sym: name });
         Ok(())
+    }
+
+    /// The sign that a type was declared with, if it can have it.
+    pub(super) fn type_sign(ast: &s::Ast<'_>, h: &s::Header) -> Result<Option<&'static str>> {
+        let Some(op) = ast.syntax.iter().find_map(|note| match note {
+            s::Surface::Alias(name, op) if name.span == h.name.span => Some(*op),
+            _ => None,
+        }) else { return Ok(None) };
+        let (name, sign) = (ast[h.name.kind], ast[op.kind]);
+        if sign == "ℕ" { return Err(tactics::err("`ℕ` is `Nat` already").at(op.span)) }
+        let Some(&sign) = KINDS.iter().find(|s| **s == sign) else {
+            return Err(tactics::err(format!("a type can't be written as `{sign}`. Every type has one name, and the signs for kinds of numbers are `ℤ`, `ℚ`, `ℝ` and `ℂ`")).at(op.span))
+        };
+        if !h.params.is_empty() { return Err(tactics::err(format!("`{sign}` stands for one type, and `{name}` has parameters")).at(op.span)) }
+        Ok(Some(sign))
+    }
+
+    pub(super) fn declare_sign(&mut self, sign: &'static str, id: u32) {
+        self.notations.push((sign, id));
+        let name = self.global_name(id);
+        self.delta.designations.push(registry::DesignationRow { op: format!("{}{sign}", declared::DECLARED), class_sym: name.clone(), method_sym: name });
+    }
+
+    /// The type that `ℚ` stands for here.
+    pub(super) fn type_with_sign(&self, name: &str) -> Option<u32> {
+        if !KINDS.contains(&name) { return None }
+        let mut ids = self.notations.iter().filter(|n| n.0 == name && self.knows(n.1)).map(|n| n.1);
+        ids.next().filter(|_| ids.next().is_none())
+    }
+
+    /// Why a sign has no meaning here.
+    pub(super) fn unknown_sign(&self, name: &str) -> Option<String> {
+        let sign = KINDS.iter().find(|s| **s == name)?;
+        let ids: Vec<_> = self.notations.iter().filter(|n| n.0 == name && self.knows(n.1)).map(|n| format!("`{}`", self.global_name(n.1))).collect();
+        Some(if ids.is_empty() { format!("`{sign}` has no meaning here: no type that is imported has this sign") }
+            else { format!("`{sign}` has more than one meaning here: {}", ids.join(" and ")) })
     }
 
     /// The symbol that a declaration has, as its interface says it.
@@ -63,7 +110,7 @@ impl Module {
     }
 
     pub(super) fn import_notation(&mut self, symbol: &str, id: u32) {
-        if let Some(symbol) = SYMBOLS.into_iter().find(|s| *s == symbol) { self.notations.push((symbol, id)); }
+        if let Some(symbol) = SYMBOLS.into_iter().chain(KINDS).find(|s| *s == symbol) { self.notations.push((symbol, id)); }
     }
 
     /// The function that `xs ++ ys` or `Aᵀ` calls, if `name` is one of these.
@@ -368,7 +415,7 @@ impl Elab<'_, '_> {
     // A function about all types of a class. If this isn't one of them, the
     // name of the class.
     #[allow(clippy::type_complexity)]
-    fn class_function(&mut self, f: E, sort: E, rest: E, carrier: E, d: usize) -> Result<std::result::Result<((E, E), Vec<u32>), Option<String>>> {
+    pub(super) fn class_function(&mut self, f: E, sort: E, rest: E, carrier: E, d: usize) -> Result<std::result::Result<((E, E), Vec<u32>), Option<String>>> {
         let level = self.carrier_level(carrier, d)?;
         let own = self.a.put(Sort(level))?;
         self.a.attempt(self.module, sort, own, false)?;

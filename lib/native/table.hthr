@@ -9,6 +9,34 @@ import std::data::bitvec::nat;
 namespace Native {
     theorem mapped<A, B>(f: A → B, { x, y: A }, p: x == y): f(x) == f(y) { by rw(p) }
 
+    // Two numbers compared, with an answer that computes.
+    fn at_next(n, m: Nat, p: Option<n == m>) → Option<Succ(n) == Succ(m)> {
+        match p {
+            None => None,
+            Some(p) => Some(J(|x: Nat, _: n == x| Succ(n) == Succ(x), Refl(), p))
+        }
+    }
+
+    fn same_count(n: Nat) → (m: Nat) → Option<n == m> {
+        match n {
+            Zero => |m| match m {
+                Zero => Some(Refl()),
+                Succ(_) => None
+            },
+            Succ(n) with (ih) => |m| match m {
+                Zero => None,
+                Succ(m) => at_next(n, m, ih(m))
+            }
+        }
+    }
+
+    theorem same_count_self(n: Nat): same_count(n)(n) == Some(Refl()) {
+        match n {
+            Zero => Refl(),
+            Succ(n) with (ih) => mapped(at_next(n, n), ih)
+        }
+    }
+
     // A tree of 1, 3, 7, 15, … values. The first is on top, then come the `half` values of the
     // near tree, and then those of the far one.
     inductive Tree<A> {
@@ -30,6 +58,10 @@ namespace Native {
         }
     }
 
+    // `x`. The kernel remembers what an argument is that it worked out, and finds it again if the
+    // same call comes back with the same values. So in `fn f(n) { once(g(n)) }`, the second `f(n)` is free.
+    fn once<A>(x: A) → A { x }
+
     // `x` for a place `i` among the first `half`, and otherwise `far` of the distance from there,
     // if `d` is `i + 1 - half`. So one subtraction says both which it is and how far to go.
     fn by_distance<B>(d: Nat, x: B, far: Nat → B) → B {
@@ -49,7 +81,11 @@ namespace Native {
                 },
                 node(a, half, _, _) with (near, far) => |i| match i {
                     Zero => Some(a),
-                    Succ(i) => by_distance(sub(Succ(i), half), near(i), far)
+                    // `by_distance`, written out. The kernel does this for every place in a program, again and again.
+                    Succ(j) => match sub(Succ(j), half) {
+                        Zero => near(j),
+                        Succ(k) => far(k)
+                    }
                 }
             }
         }
@@ -72,7 +108,10 @@ namespace Native {
         fn find<A>(s: Items<A>) → Nat → Option<A> {
             match s {
                 none => |_| None,
-                more(size, t, _) with (rest) => |i| by_distance(sub(Succ(i), size), Tree::find(t)(i), rest)
+                more(size, t, _) with (rest) => |i| match sub(Succ(i), size) {
+                    Zero => Tree::find(t)(i),
+                    Succ(k) => rest(k)
+                }
             }
         }
 
@@ -266,20 +305,6 @@ namespace Native {
         full: Squash(Full(size, items))
     }
 
-    fn if_below<A>(b: Bool, x: Option<A>) → Option<A> {
-        match b {
-            true => x,
-            false => None
-        }
-    }
-
-    theorem if_below_some<A>(b: Bool, x: Option<A>, a: A): if_below(b, x) == Some(a) → b == true {
-        match b {
-            true => |_| Refl(),
-            false => |p| Option::none_ne_some(a, p, _)
-        }
-    }
-
     theorem has_again<A>(o: Option<A>): Squash(Has(o)) → Has(o) {
         match o {
             None => |q| UnsquashEmpty(q),
@@ -309,10 +334,6 @@ namespace Native {
         }
     }
 
-    theorem from_leb(n, m: Nat): leb(n, m) == true → n <= m { le_of_leb(n, m) }
-
-    theorem below_bit(n, m: Nat): n < m → leb(Succ(n), m) == true { |h| leb_true(Succ(n), m, h) }
-
     theorem last_first(n: Nat): sub(n + 1, Succ(n)) == 0 { nat_cong(|m| sub(m, Succ(n)), _, _, one_more(n)).trans(sub_self(Succ(n))) }
 
     theorem new_last(n: Nat): n < n + 1 { by omega }
@@ -336,8 +357,9 @@ namespace Native {
 
         fn push<A>(t: Table<A>, a: A) → Table<A> { Table::mk(t.size + 1, Items::push(t.items, a), squash_map(t.full, |h: Full(t.size, t.items)| push_full(t.size, t.items, a, h))) }
 
-        // Numbers that haven't been given out yet have no value.
-        fn get<A>(t: Table<A>, n: Nat) → Option<A> { if_below(leb(Succ(n), t.size), Items::find(t.items)(sub(t.size, Succ(n)))) }
+        // Numbers that haven't been given out yet have no value. One subtraction says that, and
+        // else how many are newer.
+        fn get<A>(t: Table<A>, n: Nat) → Option<A> { once(by_distance(sub(t.size, n), None, Items::find(t.items))) }
 
         // Another value for a number that was given out.
         fn put<A>(t: Table<A>, n: Nat, a: A) → Table<A> { Table::mk(t.size, Items::put(t.items, a)(sub(t.size, Succ(n))), squash_map(t.full, |h: Full(t.size, t.items)| put_full(t.size, t.items, a, sub(t.size, Succ(n)), h))) }
@@ -351,16 +373,23 @@ namespace Native {
 
         fn of_list<A>(xs: List<A>) → Table<A> { push_all(xs)(empty()) }
 
-        theorem get_there<A>(t: Table<A>, n: Nat, h: n < t.size): get(t, n) == Items::find(t.items)(sub(t.size, Succ(n))) { mapped(|b: Bool| if_below(b, Items::find(t.items)(sub(t.size, Succ(n)))), below_bit(n, t.size, h)) }
+        theorem get_there<A>(t: Table<A>, n: Nat, h: n < t.size): get(t, n) == Items::find(t.items)(sub(t.size, Succ(n))) { mapped(|d: Nat| by_distance(d, None, Items::find(t.items)), one_between(t.size, n, h)) }
 
         theorem get_newest<A>(t: Table<A>, a: A): get(push(t, a), t.size) == Some(a) { get_there(push(t, a), t.size, new_last(t.size)).trans(mapped(Items::find(Items::push(t.items, a)), last_first(t.size)).trans(push_right(t.items, a).fst)) }
 
         theorem get_older<A>(t: Table<A>, a: A, n: Nat, h: n < t.size): get(push(t, a), n) == get(t, n) { get_there(push(t, a), n, new_later(n, t.size, h)).trans(mapped(Items::find(Items::push(t.items, a)), one_further(t.size, n, h)).trans(push_right(t.items, a).snd(sub(t.size, Succ(n))).trans(get_there(t, n, h).symm))) }
 
-        // Only numbers that were given out have a value, and all of them do.
-        theorem get_below<A>(t: Table<A>, n: Nat, a: A, h: get(t, n) == Some(a)): n < t.size { from_leb(Succ(n), t.size, if_below_some(leb(Succ(n), t.size), Items::find(t.items)(sub(t.size, Succ(n))), a)(h)) }
+        theorem get_above<A>(t: Table<A>, n: Nat, h: t.size <= n): get(t, n) == None { mapped(|d: Nat| by_distance(d, None, Items::find(t.items)), sub_zero_of_le(t.size, n, h)) }
 
-        theorem get_above<A>(t: Table<A>, n: Nat, h: t.size <= n): get(t, n) == None { mapped(|b: Bool| if_below(b, Items::find(t.items)(sub(t.size, Succ(n)))), leb_false(Succ(n), t.size, below_next_le(t.size, n, h))) }
+        theorem get_empty<A>(n: Nat): get(empty::<A>(), n) == None { get_above(empty(), n, by omega) }
+
+        // Only numbers that were given out have a value, and all of them do.
+        theorem get_below<A>(t: Table<A>, n: Nat, a: A, h: get(t, n) == Some(a)): n < t.size {
+            match below_or_ge(n, t.size) {
+                Inl(low) => low,
+                Inr(over) => Option::none_ne_some(a, (get_above(t, n, over)).symm.trans(h), _)
+            }
+        }
 
         theorem found<A>(t: Table<A>, i: Nat, h: i < t.size): Has(Items::find(t.items)(i)) { has_again(Items::find(t.items)(i))(squash_map(t.full, |f: Full(t.size, t.items)| f(i, h))) }
 
