@@ -1,6 +1,6 @@
 # How much work a program does
 
-Status: counting questions and rounds is built, in [lib/std/cost](../../lib/std/cost/README.md). The running time of compiled code has a [trial](#what-the-trial-says) and becomes the main way, for [several cost models](#several-cost-models).
+Status: counting questions and rounds is built, in [lib/std/cost](../../lib/std/cost/README.md). The running time of compiled code has a [trial](#what-the-trial-says) with loops, calls, recursion and a cache. [Several cost models](#several-cost-models) says what two kinds of theorems it gives, and what is still to be decided.
 
 ## In short
 
@@ -185,7 +185,7 @@ For a million elements that is at most 183 operations. With a price list in plac
 ```heather
 theorem lower_bound_time: lower_bound_native.time_le(operations, λ xs c n _ => 9 * (n.toNat().log2() + 1) + 3) {
     lower_bound_native.time_by(λ xs _ c _ n _ _ => Account {
-        says: (rounds(n.toNat().log2() + 1, λ lo hi => width((hi - lo).toNat())), done),     // how many rounds are left at lo and hi
+        says: rounds(n.toNat().log2() + 1, λ lo hi => width((hi - lo).toNat()), done),       // how many rounds are left at lo and hi
         holds: λ _ _ => ⟨width_at_first(n), λ lo hi => ⟨λ on => {                             // at the start, and after each round
             let half := halves(lo, hi, n, on);
             ⟨λ _ => half.left, λ _ => half.right⟩                                            // if xs[m] < c, and if not
@@ -197,37 +197,47 @@ theorem lower_bound_time: lower_bound_native.time_le(operations, λ xs c n _ => 
 
 `width(k)` is how many binary digits `k` has. `halves` is the idea of binary search: both halves of a part have fewer digits than the part. It has 5 lines, and `width_at_first` has 4. A search that asks twice gets other numbers here, since its code is different.
 
-| Program | At most | Lines of the proof | Lines of its own lemmas |
-| --- | --- | --- | --- |
-| `memcpy` | `4 * n + 1` | 6 | 0 |
-| `memchr` | `5 * n + 5` | 9 | 0 |
-| `lower_bound` | `9 * (log2(n) + 1) + 3` | 9 | 9 |
-| insertion sort | `(13 * n + 8) * n + 1` | 9 | 0 |
-| [sieve](../../lib/std/cost/native/sieve.hthr), from the race | `(6 * n + 15) * n + 6` | 10 | 9 |
-| insertion sort, after the optimizer (taken out for now, since [the elaborator runs out of steps](../../issues/insertion-sort-time-out-of-steps.md) with the newer optimizer. `git show 264e94398:lib/std/cost/native/optimized.hthr` has it) | `(9 * n + 8) * n + 1` | 24 | 0 |
+A loop that counts up needs none of this. The compiler's code shows what counts and up to what, so the whole proof is one line:
 
-I wrote the sieve last, with everything else finished, to see what a new program costs. The proof took a few tries. The first one failed for a good reason: the sieve starts at 2, and `n - 2` on words is huge for `n = 1`. `matmul_32` went through at once with 333,921 operations. It isn't in the library, because [reading it takes 6 seconds](../../issues/native-reader-runs-loops-with-fixed-bounds.md).
+```heather
+theorem sort_time: sort_native.time_le(operations, λ xs n _ => (13 * n.toNat() + 8) * n.toNat() + 1) { sort_native.time_counted(Refl()) }
+```
 
-**Would I write this for ten programs?** For programs with loops over arrays, yes. The statement is what one wants to say. The proof has one idea in it, how many rounds are left, and the rest is filled in along the code. It is far from the 394 lines of [merge_sort.hthr](../../lib/std/cost/merge_sort.hthr). Three things annoyed me, and I'd want the first two gone before anybody writes many more:
+| Program | At most | The proof |
+| --- | --- | --- |
+| `memcpy` | `4 * n + 1` | inferred |
+| `memchr` | `5 * n + 5` | inferred |
+| insertion sort | `(13 * n + 8) * n + 1` | inferred |
+| [the same, after the optimizer](../../lib/std/cost/native/optimized.hthr) | `(9 * n + 8) * n + 1` | inferred |
+| `lower_bound` | `9 * (log2(n) + 1) + 3` | 9 lines, and 9 for the idea: both halves are smaller |
+| [sieve](../../lib/std/cost/native/sieve.hthr), from the race | `(6 * log2(n) + 21) * n + 6` | by hand, with the sum `n/2 + n/3 + … <= n * (log2(n) + 1)` |
+| [`twice`](../../lib/std/cost/native/calling.hthr), which calls `mix` two times | `9` | 12 lines, with the theorem about `mix` |
+| [`fibonacci`](../../lib/std/cost/native/calling.hthr), which calls itself | `10 * fib(n + 1) - 6` | a recurrence |
 
-1. **One doesn't see what is left to show.** `holds` is a pair for each loop and each test, in the order of the code, and `?goal` prints code of the compiler there and not `n - (i + 1) < n - i`. The same goes for the bound: if the 9 is wrong, the error doesn't say what is right. ([issue](../../issues/compute-a-goal-on-request.md))
-2. **Loops that count up should need no proof.** For `for i in n` all of `says` and `holds` could be written by a tactic, since Heather already knows why such a loop ends. Then `memcpy`, insertion sort and `matmul_32` would be one line each, and in the others only the real idea would be left. Today it fails on something small: `omega` knows words but doesn't read a test, `ground` reads a test but doesn't know words. ([issue](../../issues/omega-closes-arbitrary-goal-by-contradiction.md))
-3. **All rounds count as much as the dearest.** That is right for matrices, and twice too much for insertion sort. For the sieve it gives `n²`, and the truth is about `n * log(log(n))`. A second theorem that adds up the rounds would do it, with the [sums](../../lib/std/cost/sums.hthr) that we have.
+**What is inferred:** a `while` or `for` that goes up in steps of 1, to anything that is known at the start or below something that is: `n`, `len(xs)`, `n / 2`, `n * m`, `100`, or the counter of the loop around it. The test may have `&&` and `||` in it, and be computed before.
+**What isn't:** loops that go down, or in other steps, and loops around a call.
+
+**What is still in the way:** one doesn't see what is left to show. For a loop that one does by hand, `?goal` prints code of the compiler and not `n - (i + 1) < n - i`. If the number in a bound is wrong, the error doesn't say which one is right, though it was computed. And the number has to be exact: if the optimizer gets better, the line fails until somebody writes the smaller one. A guard should let that pass. All of it needs the elaborator ([issue](../../issues/compute-a-goal-on-request.md)).
+Until then one [asks for the number with arguments of one's own](../../lib/std/cost/README.md#running-time).
 
 ### How it is made
 
 1. **The time is a number computed from a run.** [`Goes`](../../lib/native/code.hthr) says that code goes from these values to that end. A proof of it has every value and every round in it, so [`time`](../../lib/std/cost/native/time.hthr) goes through the proof and adds up prices. It isn't a function of the arguments, so the theorem speaks of every run: `time_le` says that however the code gets to an end, it takes no longer.
 2. **The bill comes from the code alone.** [`dearest`](../../lib/std/cost/native/bill.hthr) computes "3 once, and 9 for a round". The rounds are put in at the very end. My first version put them in at once, and then a loop with two ways out had the bound `max(5 * n, 5 * n)`, which doesn't compute for a variable `n`. [`bound.hthr`](../../lib/std/cost/native/bound.hthr) proves that no run costs more than the bill, once for all code.
 3. **The rounds are those of the code's loop.** I looked for the link to the source's loop, and it can't be made from outside. The reader's proof says only that the results are the same, and a proof that is finished can't be taken apart in K1. The reader would have to hand out one more fact for each loop: that a round of the code goes where a round of the source goes. It has that inside. But nothing here needed it. The measure is the same one, about the same `lo` and `hi`. What one loses is that a theorem about `Loop::round_count` can't be used again.
-4. **After the optimizer** the same theorem holds for the new code: `code_time_le` takes any code. Insertion sort goes from 13 operations a round to 9. But the elaborator can't compute that code in the time that it has, only the kernel can, so what has to be shown is written out by hand (point 1 above). A theorem "the optimizer never makes a run longer" would be better, and isn't true as it stands: work that it moves in front of a loop is done even if the loop makes no round.
+4. **After the optimizer** the same theorem holds for the new code: `code_time_le` takes any code. Insertion sort goes from 13 operations a round to 9. Only the bound is written down, and the kernel compares it with what it computes. An earlier version had what is left to show written out by hand, and [broke with the next change of the optimizer](../../issues/insertion-sort-time-out-of-steps.md).
+   A theorem "the optimizer never makes a run longer" would be better, and isn't true as it stands: work that it moves in front of a loop is done even if the loop makes no round.
+5. **What counts up is found by going through the code once,** forwards, with [notes](../../lib/std/cost/native/notes.hthr): what is known if this bit is `true`, what this word is at most, which place it is one more than. `counted` computes the bound with it, and one theorem says that it is right for all code. So nothing is searched for, and no tactic is needed.
+6. **Rounds that differ are added up.** `rounds` counts each round as much as the dearest. `each` gives them growing numbers and says something about round `i` alone, and the bill has `∑ i < most, …`.
+7. **Calls.** `call_time_le` is about every program that has the function and what it calls, and about runs whose calls go at most `depth` deep, for each depth. The proof is by induction on the depth, so the claim itself is there for the calls inside. One rule does for `twice` and for `fibonacci`.
 
 **What isn't there:**
 
-- *Calls.* A call has its place in the bill, but `time_le` knows nothing about the function that is called. So no program with a call has a bound yet, and neither has a function that calls itself. That needs the time by the depth of the calls, as `RunsTo` in [program.hthr](../../lib/native/program.hthr) has the results.
 - *Machine code.* An operation of the code is one or a few instructions, and nothing says so yet. Then the bound would hold for the bytes.
-- *A processor.* A load from memory counts as much as an addition. `Prices` can say something else for each operation, but not that the second load from the same place is cheap.
+- *A processor.* There is a [first model](#a-machine-that-remembers) with a cache of one line, and nothing yet about cycles.
+- *A call inside of a loop that counts up.* One says it by hand.
 
-**What it costs to keep.** The five files of the tool have 980 lines, and nearly half of them are the proof in `bound.hthr`. `std` now imports `native` in this one folder. If this becomes what running time means, the folder belongs into `lib/native`. The small kernel doesn't check it, as with everything about `native`.
+**What it costs to keep.** About 4,300 lines with the examples. Nearly half are for the loops that count up, and a program with such loops costs one line for that. `std` now imports `native` in this one folder. If this becomes what running time means, the folder belongs into `lib/native`. The small kernel doesn't check it, as with everything about `native`.
 
 **What it can't do.** A function that isn't compiled has no running time. That is most of the library today: everything on ℕ and on linked lists. I think that is honest, because whether `xs[i]` is one step depends on how `xs` is kept. For such functions there are only the rounds of their loops and the calls of what they are handed. Functions that call themselves
 need a recurrence, which can be made from the code as in §4, and there with a proof.
@@ -242,15 +252,7 @@ Minus, 2026-12-24, about the trial above:
 
 > It'd be neat for it to autoinfer what it can, but then we can refine the proof to be more accurate [...] As well as ensuring its *correct* so that it won't give us something that sounds "fine" but is actually ignoring some complex bit of behavior.
 
-This answers question 190: running time is about the compiled program, and **a theorem always names the model that it is about**. The rest of this section is a proposal, and nothing of it is built except `Prices`.
-
-**The names.** What belongs to a function stands below its name:
-
-```heather
-fn lower_bound::native → Native(lower_bound) { by read }          // today: lower_bound_native
-
-theorem lower_bound::time: lower_bound::native.time_le(operations, λ xs c n _ => 9 * (n.toNat().log2() + 1) + 3)
-```
+This answers question 190: running time is about the compiled program, and **a theorem always names the model that it is about**.
 
 **Two models come with Heather.** They are about different programs, too:
 
@@ -258,65 +260,154 @@ theorem lower_bound::time: lower_bound::native.time_le(operations, λ xs c n _ =
 | --- | --- | --- |
 | Looks at | the code as it was read, before the optimizer | the instructions, after everything |
 | Counts | operations. All memory is equally far away | cycles, on one described processor |
-| Changes with | the source | the compiler, the target, the processor |
-| Good for | "binary search takes `log₂ n` steps", comparing two methods | "is this faster?", and what the optimizer goes by. The default |
+| Changes with | the source, and the compiler's reader | the compiler, the target, the processor |
+| Good for | "did somebody make this quadratic?" | "is this faster?", and what the optimizer goes by. The default |
 | Exists | yes: `operations` in [time.hthr](../../lib/std/cost/native/time.hthr) | no. The [model of the old compiler](../native/performance-models-design.md) comes back |
 
-**Perhaps the two shouldn't be one thing.** Minus, 2026-12-24:
+**Anybody can define another one.** `Prices` says what each operation costs. This one counts how often two bytes are compared, and the bound for insertion sort is inferred as before:
+
+```heather
+fn byte_comparisons → Prices {
+    Prices { op: λ o => match o { compare(_, w) => match w { w8 => 1, _ => 0 }, _ => 0 }, test: 0, call: 0 }
+}
+
+theorem sort_comparisons: sort_native.time_le(byte_comparisons, λ xs n _ => (1 * n.toNat() + 1) * n.toNat()) { sort_native.time_counted(Refl()) }
+```
+
+**The names.** What belongs to a function stands below its name: `fn add_up::native → Native(add_up) { by read }`, and then `add_up::native.time_le(…)`. This works today, and the new files use it. The old programs still have `lower_bound_native`.
+
+### A machine that remembers
+
+A list of prices isn't enough for a processor, where the price depends on what came before: the second load from the same 64 bytes is cheap. So [a model has a state](../../lib/std/cost/native/model.hthr), and a list of prices is the case without one:
+
+```heather
+struct CostModel<S> {
+    step: S → ∀ o: Op, (ℕ → ℕ) → Vals(takes(o)) → Pair<S, ℕ>,      // the next state, and the cost
+    test: ℕ,
+    constant: Op → ℕ                                                // where the words of a constant are
+}
+```
+
+My first sketch had no `ℕ → ℕ`, and it couldn't have worked. A step has to know where in memory a load reads, and the values don't say it: `xs` is a list, and two lists with the same words are one value, but may lie in two places. So a run carries the address of each buffer beside the values.
+A theorem holds wherever the buffers are, and whatever the cache has in it at the start.
+
+[The example](../../lib/std/cost/native/adding_up.hthr) adds up `n` words of 4 bytes. A load costs 4 in the line of 64 bytes that was used last, and 200 elsewhere:
+
+| | The theorem | Who proves it |
+| --- | --- | --- |
+| 1 | `add_up::native.cost_le(memory, λ xs n _ => 200 * n.toNat())`: each word may be far away | nobody, it is computed |
+| 2 | `add_up::native.cost_le(memory, λ xs n _ => 4 * n.toNat() + 196 * (n.toNat() / 16 + 2))`: the words lie in a row, and 16 of them are in 64 bytes | a person: 9 small lemmas |
+
+For a million words that is 200 million and about 16 million. **The statement has the same form both times,** for `Prices` as well. So a better proof takes the place of the inferred one, and whoever uses the theorem changes nothing. **The proofs are two.** The inferred one takes the dearest price of each operation in any state, and needs no state.
+The one by hand says for each loop what the rest of it costs at most, `to_read`, and shows that a round costs no more than it takes away from that. A rule for loops that walk along a list could write the second one, too.
+
+**What keeps it honest:**
+
+1. **Nothing costs 0 by accident.** `memory` goes through all operations by name, so it doesn't check any more when the compiler gets a new one, until somebody says what that one costs. A function that is called has to have a bound, or there is no theorem. In `Prices` one can write `_ => 0`, and then it is there to read.
+2. **An inferred number is a theorem,** and says "at most". A guess, such as what the optimizer goes by, says "about".
+3. **Each model says what it leaves out,** beside its definition. `operations` knows no caches, no page that has to be fetched, and nothing that runs at the same time. `memory` remembers one line, where a processor remembers many and fetches the next before it is asked for.
+4. **The model of a processor is measured** against the processor, with the programs of the race. A theorem about the model isn't one about the chip, and how far they are apart is written down.
+
+### A guard, and the complexity of a method
+
+Minus, 2026-12-24:
 
 > counting on compiled code does have issue that it changes with language and can depend on the optimizer. This makes some sense, things that we are more guarding *against* it being quadratic or whatnot. [...] It is worse via a computational complexity view, where we're in some sense trying to get at the fundamental. Especially since optimizations can directly change the implemented algorithm. It may be we simply separate them?
 
-This is open. There seem to be two questions, and each wants another kind of theorem:
+There are two questions, and each wants another kind of theorem:
 
 | | **A guard** | **The complexity of a method** |
 | --- | --- | --- |
 | Asks | does this program do what I expect in practice? | how much work does this way of doing it need? |
-| Says | a number, `9 * (log₂ n + 1) + 3` | how it grows, `O(log n)`, or an exact count of one thing, such as comparisons |
 | About | the compiled code | the method as it is written down |
 | When the compiler changes | the number may change, and the check is made again. That is its purpose | nothing may change |
 | Proof | mostly inferred | a person's idea |
 
-The row about the compiler is the test for any design. The abstract model above fails it in one way: it counts what the reader makes of the source, so `9` becomes `8` if the reader gets better. How it grows stays the same, as long as the reader only
-follows the source. An optimizer may not promise that: it can turn a loop that adds up `1` to `n` into `n * (n + 1) / 2`, and then `O(n)` is `O(1)`. So a theorem about a method can't be about optimized code.
-
-One theorem may give both. The number is computed from the code, and "there is a constant `c` with `time <= c * (log₂ n + 1)`" follows from it. A better reader changes the first and not the second. Whether that is enough for the fundamental view,
-or whether a method needs a language of its own, is for the trial to show.
-
-**Anybody can define another one.** With a price for `< u32` alone it counts comparisons, with a price for loads alone it counts how often memory is read. Today such a model is a list of prices. That isn't enough for a processor, where the price
-depends on what came before: the second load from the same 64 bytes is cheap. So a model has a state, and a list of prices is the case without one:
+For the second kind there are three candidates. I took two programs through them: binary search, and the sum of the numbers below `n`:
 
 ```heather
-struct CostModel<S> {
-    start: S → Prop,                          // what the caches may hold at first
-    step: S → (o: Op) → Vals(takes(o)) → Pair<S, ℕ>
+fn gauss(n: u64) → u64 {
+    let mut sum: u64 = 0;
+    for i in n { sum := sum + i; }
+    sum
 }
 ```
 
-A run has the values of every operation in it, so its time can be computed for such a model as well.
+Its time is inferred as `3 * n + 1`, for the code as it is read, and after today's optimizer too. An optimizer may turn it into `n * (n - 1) / 2`, as clang does for C. Then the same source takes 4 operations or so.
 
-**Inferred first, made better by hand.** Take a loop that adds up `n` words of 4 bytes, where a load costs 4 cycles if it is near and 200 if not:
+**Candidate 1: how the number grows.** The number is computed from the code, and one says only how it grows: "there is a `c` with `time <= c * (log₂ n + 1)`".
 
-| | The theorem | Who proves it |
-| --- | --- | --- |
-| 1 | at most `200 * n` for the loads: each may be far away | nobody, it is computed |
-| 2 | at most `4 * n + 196 * (n / 16 + 2)`: the words lie in a row, and 16 of them are in 64 bytes | a person, or later a rule for loops that walk along a list |
+- *What a person writes:* next to nothing, once the number is there. [`lower_bound_log`](../../lib/std/cost/native/examples.hthr) says that `9 * (log₂ n + 1) + 3` is `O(log n)`.
+- *True and misleading:* **on words everything is O(1).** `n` is below 2⁶⁴, so insertion sort never takes more than `(13 * 2 ^ 64 + 8) * 2 ^ 64 + 1`. That is a constant, and [`sort_constant`](../../lib/std/cost/native/examples.hthr) proves it. "There is a `c`" is true of each program on words that always ends, with any growth one likes.
+- *When the compiler changes:* `gauss` goes from `O(n)` to `O(1)`, and nobody touched the method.
 
-The statement has the same form both times. So a better proof takes the place of the inferred one, and whoever uses the theorem changes nothing.
+**Candidate 2: operations that are lent.** This is what [§2](#2-lending-what-is-counted) has. The program doesn't compare, it asks what it is lent.
 
-**What keeps it honest:**
+- *What the theorem says:* [`search`](../../lib/std/cost/binary_search.hthr) asks at most `log₂ n + 1` times, for lists of any length, any type and anything that compares. A sum that is lent its `+` calls it `n` times. The formula is another program, and has another theorem.
+- *What a person writes:* one more parameter, and the proof of the recurrence. For `search` that is about 50 lines.
+- *True and misleading:* **what isn't lent isn't counted.** `search` takes a `List`, and in a linked list `xs[middle]` walks past `middle` elements. So it asks 20 questions about a million elements, and walks past a million of them or more. The theorem is right, and silent about it. If reading matters, one lends reading too.
+- *When the compiler changes:* nothing. It doesn't know what it was lent, so it can't replace `n` calls with a formula.
 
-1. **Nothing costs 0 by accident.** If a model has no price for an operation, or a function that is called has no bound, there is no theorem. The message says which one is missing.
-2. **An inferred number is a theorem,** and says "at most". A guess, such as what the optimizer goes by, says "about".
-3. **Each model says what it leaves out,** beside its definition: `operations` knows no caches, no page that has to be fetched, and nothing that runs at the same time.
-4. **The model of a processor is measured** against the processor, with the programs of the race. A theorem about the model isn't one about the chip, and how far they are apart is written down.
+**Candidate 3: methods as values.** A small language with two words, *done* and *ask*, in [methods.hthr](../../lib/std/cost/methods.hthr):
 
-**To be decided for the abstract model,** each with an example and what the usual textbook does:
+```heather
+inductive Method<Q, A, R> {
+    done(r: R),
+    ask(q: Q, then: A → Method<Q, A, R>)
+}
+```
 
-- *Growth.* A `u64` is below 2⁶⁴, so for it everything is `O(1)`. Our theorems say the number, and so they mean something. To speak of `O(log n)`, the size of a word has to be able to grow.
-- *Numbers of any size.* An addition of numbers with 1,000 digits isn't one step.
-- *New memory.* Asking the heap for `n` words is one step, or `n`.
-- *Division.* It is as dear as an addition here, and 10 to 40 times as dear on a processor.
-- *Calls,* and work that is done at the same time.
+- *What the theorem says:* what no other can say, something about **every** method. `search_needs`: whoever finds the place of each key among `n` elements needs `log₂ n + 1` questions for some key, rounded down. So nobody finds a better way than binary search.
+- *What a person writes:* the method a second time, as a value (10 lines), and that the program is this method (40 lines).
+- *True and misleading:* **the method may not be the program.** "They return the same" isn't enough, by the trap of [§1](#1-the-problem). But for a program with a lent operation it is enough: `search_is_halves` says that they are equal for *everything* that one lends, so also for what writes down each question. And the questions are chosen: a hash table asks another one, and is faster.
+- *When the compiler changes:* nothing.
+
+**Recommended (question 194): separate them,** and don't derive one from the other.
+
+- *The guard* is `time_le`, about compiled code. It is one line for most loops, and says the number. If the optimizer finds a formula, it gets better, and should.
+- *The method* is counted with lent operations. That is built, no compiler is in it, and it holds for lists of any length.
+- *Methods as values* only where one wants to say that nothing better exists.
+- `BigO` of a computed number is a short way to read it, and never the only thing that is claimed.
+
+### Decisions for the abstract model
+
+Each has a recommendation, and `operations` does it that way today, where it can. All of them can be changed later, with the numbers in the theorems.
+
+**195. How does something grow if a word has 64 bits?** See `sort_constant` above.
+
+- *A textbook* lets a word grow with the input: it has at least `log₂ n` bits, so that it can hold a place in the list. For each input size that is another machine.
+- *(a)* Theorems about compiled code say the number. *Recommended.* `(13 * n + 8) * n + 1` means something for `n = 1000`, and "O(n²)" doesn't.
+- *(b)* The program is read once for each size of a word, and the theorem is about all of them. But then it's about programs that nobody runs, and the compiler has only words of 8, 16, 32 and 64 bits.
+
+**196. What does an addition of numbers of any size cost?** Take the millionth Fibonacci number, with a loop on ℕ: a million additions. But the result has 694,241 binary digits, or 10,848 words, and the numbers on the way are half as long. So about 5 billion words are added.
+
+- *A textbook* has both: 1 for each operation, or as much as the numbers have digits. With the first, one can hide any amount of work in a few multiplications.
+- *(a)* ℕ gets no price at all. *Recommended.* Today a function on ℕ isn't compiled. If it is one day, `+` on ℕ is a loop over words, and has a theorem about its time like every function that is called.
+- *(b)* A price of 1. It would be the first operation that costs less than it does.
+
+With lent operations one can choose: `Meter(spent, price)` has a price that may look at the numbers.
+
+**197. What do `n` words of new memory cost?** A table with a million places, for ten entries: is that ten steps or a million?
+
+- *A textbook* says 1 if anything may be in it, and `n` if it has to be zero.
+- *(a)* `1 + n`. *Recommended.* Somebody clears each page before a program gets it, and that is work. The number may be too large, for a page that is never touched, but it's never too small. A growing vector stays at `O(n)`, since it fills at least a fixed part of what it asks for.
+- *(b)* 1, and what is written counts when it is written. That is closer for the ten entries, and wrong for a program that asks for much and reads the zeros.
+
+Nothing waits for this until programs with a heap are compiled. The heap's own search for a free place is a function, and has a time of its own.
+
+**198. Is a division as dear as an addition?** `a % b` in Euclid's algorithm takes 10 to 40 times as long as `a + b` on a processor.
+
+- *A textbook* says 1 for each operation on words.
+- *(a)* 1 in `operations`. *Recommended.* It changes a number by a factor, and never how many rounds there are. Who cares about divisions writes a list of prices, as above, and the same line proves it. The real price is in the model of the processor.
+- *(b)* 40, or some other number, in `operations`. Then it's half a processor, and not a good one.
+
+**199. What does a call cost?** [`twice`](../../lib/std/cost/native/calling.hthr) calls `mix`, which takes 3, two times, and subtracts: 9.
+
+- *A textbook* says a constant, for the call and its arguments.
+- *(a)* 1, and the time of what is called. *Recommended.* A list as an argument is an address, so its length doesn't matter.
+- *(b)* Nothing for the call. Then a function that only calls itself, a million times, takes no time.
+
+After the optimizer there may be no call left, and the time is another one. Work that is done at the same time needs two numbers, all of it and the longest chain. That comes with threads, and isn't decided here.
 
 ## 1. The problem
 
@@ -614,13 +705,15 @@ All of it is in `lib/std/cost` and doesn't depend on §2. It holds in any ordere
 
 - **What the vector holds.** That it holds what was pushed is shown by an example, and not proved.
 - **Long sequences in a union-find.** Each `find` climbs at most `log₂ n` steps. Because `find` shortens the way for later ones, many of them need far fewer together. That proof is long and isn't here.
-- **Compiled programs.** [What has to be built](#what-has-to-be-built).
+- **Compiled programs.** [What isn't there yet](#how-it-is-made): loops that count down or in other steps, machine code, and a model of a processor.
 - **The rules of functions that call themselves** are written by hand (question 192).
 - **More of the small kernel.** 32 of the proofs take it more than 20 million steps, mostly because of [one known cost](../../issues/small-kernel-repeats-shared-terms.md). Those rest on the fast kernel alone.
 
 ## Questions for Minus
 
-**190.** Running time is about the compiled program, for a model that the theorem names (answered, 2026-12-24). What is lent and counted stays for claims about a method. [Several cost models](#several-cost-models) has what is still to be decided.
+**190.** Running time is about the compiled program, for a model that the theorem names (answered, 2026-12-24).
+
+**194 to 199** are new: whether a guard and the complexity of a method are [two things](#a-guard-and-the-complexity-of-a-method), and [five decisions](#decisions-for-the-abstract-model) about what the abstract model counts.
 
 191 is gone with it: a plain `sort(xs)` needs nothing handed in.
 

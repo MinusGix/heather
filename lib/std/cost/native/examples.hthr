@@ -33,6 +33,7 @@ import native::examples::loops;
 import native::examples::sort;
 import native::code;
 import native::native;
+import native::op::{ Native::Op };
 import native::program;
 import native::scope;
 import native::table;
@@ -56,6 +57,24 @@ namespace Native {
     // Each of the `n` rounds moves a byte down to its place. The loop for that counts its steps
     // `k` up to `i`, and `i` is below `n`.
     theorem sort_time: sort_native.time_le(operations, λ xs n _ => (13 * n.toNat() + 8) * n.toNat() + 1) { sort_native.time_counted(Refl()) }
+
+    // With other prices it counts something else. Here a comparison of two bytes costs 1, and
+    // everything else nothing.
+    fn byte_comparisons → Prices {
+        Prices {
+            op: λ o => match o {
+                compare(_, w) => match w {
+                    w8 => 1,
+                    _ => 0,
+                },
+                _ => 0,
+            },
+            test: 0,
+            call: 0
+        }
+    }
+
+    theorem sort_comparisons: sort_native.time_le(byte_comparisons, λ xs n _ => (1 * n.toNat() + 1) * n.toNat()) { sort_native.time_counted(Refl()) }
 
     // The end can be computed from the arguments.
     fn up_to_half(n: u64) → u64 {
