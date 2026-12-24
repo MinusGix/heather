@@ -184,7 +184,6 @@ std::data::lanes::Bytes::copy_sum::loop_eq
 std::data::lanes::Bytes::copy_sum_by_same
 std::data::lanes::Bytes::copy_until::loop_eq
 std::data::lanes::Bytes::copy_until_by_same
-std::data::lanes::Bytes::find::loop_eq
 std::data::lanes::Bytes::find_by_same
 std::data::lanes::Bytes::mask::loop_eq
 std::data::lanes::Bytes::mask_by_same
@@ -203,7 +202,6 @@ std::data::lanes::first::Lanes::skip::loop_eq
 std::data::lanes::first::Lanes::stops
 std::data::lanes::first::Loop::search_in_lanes
 std::data::lanes::first::Loop::search_on
-std::data::lanes::first::first_from::loop_eq
 std::data::lanes::fold::Lanes::fold_below
 std::data::lanes::fold::Lanes::fold_gathered::loop_eq
 std::data::lanes::fold::Lanes::fold_groups_same
@@ -437,6 +435,14 @@ std::graph::shortest::small_distance
 std::graph::shortest::small_distances
 std::graph::topological::Acyclic::iff_test
 std::graph::ways::Link::ways_right
+# std::linear: three examples that compute, `fast_pow`, where instances of `Semiring` are compared (issues/small-kernel-opens-structures-first.md), and the rule for loops that count with a word, for the same reason as std::data::lanes
+std::linear::inverse::Matrix::example_inverse_is
+std::linear::power::Matrix::example_hundredth
+std::linear::power::Matrix::fast_pow_eq
+std::linear::power::Matrix::pow_fast
+std::linear::rows::Rows::fill_rule
+std::linear::solve::Matrix::hilbert_answer
+std::linear::solve::Matrix::textbook_answer
 # std::memory: hash tables, which are structures that hold finite maps (issues/small-kernel-opens-structures-first.md)
 std::memory::examples::any_order
 std::memory::examples::count_words::loop_eq
@@ -907,6 +913,7 @@ std::number::euler::euler_pos
 std::number::euler::totient_of_12
 std::number::euler::totient_prime
 std::number::factorization::factors_of_360
+std::number::fractions::Rat::reduced_example
 std::number::gcd::bezout_computes
 std::number::gcd::bezout_eq
 std::number::gcd::gcd_computes
