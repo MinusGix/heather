@@ -1,6 +1,6 @@
 # count_bits: an instruction that not every processor has
 
-2026-12-24 15:57 UTC, commit a3092a424  
+2026-12-24 16:43 UTC, commit 5bda407bb  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,11 +10,11 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 2,048 | 3.95 (3.97) | 4.57 (4.67) | 0.30 (0.30) | 2.19 (2.22) |
-| 65,536 | 3.90 (3.93) | 4.53 (4.56) | 0.27 (0.28) | 2.09 (2.19) |
-| 2,097,152 | 13.42 (14.21) | 12.73 (13.85) | 1.04 (1.07) | 3.28 (3.63) |
-| instructions | 24.03 | 28.05 | 1.34 | 8.83 |
-| bytes of code | 138 | 74 | 193 | 386 |
+| 2,048 | 3.93 (4.13) | 4.57 (4.98) | 0.28 (0.30) | 2.12 (2.26) |
+| 65,536 | 3.93 (4.73) | 4.53 (7.76) | 0.28 (0.28) | 2.08 (2.19) |
+| 2,097,152 | 11.92 (16.78) | 11.67 (13.26) | 0.91 (1.10) | 3.30 (3.37) |
+| instructions | 24.02 | 28.05 | 1.34 | 8.83 |
+| bytes of code | 132 | 74 | 193 | 386 |
 
 ## Heather, `count_bits` is measured
 
@@ -77,44 +77,41 @@ uint64_t count_bits(const uint64_t *xs, size_t n) {
 In front of each instruction is how often it runs for one word. A dot stands for a few times in all, and nothing for never.
 
 ```
-Heather                                    gcc -O2
-L1:                                               ·  push r12
-       ·  mov eax,0x0                             ·  push rbp
-       ·  mov ecx,0x0                             ·  push rbx
-       ·  cmp rax,rsi                             ·  test rsi,rsi
-       ·  jae L3                                  ·  je L2
-L2:                                               ·  mov rbx,rdi
-    1.00  mov rdx,QWORD PTR [rdi+rax*8]           ·  lea r12,[rdi+rsi*8]
-    1.00  add rax,0x1                             ·  xor ebp,ebp
-    1.00  mov r8,rdx                              ·  nop WORD PTR [rax+rax*1+0x0]
-    1.00  shr r8,1                         L1:
-    1.00  movabs r9,0x5555555555555555         1.00  mov rdi,QWORD PTR [rbx]
-    1.00  and r8,r9                            1.00  add rbx,0x8
-    1.00  sub rdx,r8                           1.00  call <__popcountdi2>
-    1.00  mov r8,rdx                           1.00  cdqe
-    1.00  shr r8,0x2                           1.00  add rbp,rax
-    1.00  movabs r9,0x3333333333333333         1.00  cmp r12,rbx
-    1.00  and r8,r9                            1.00  jne L1
-    1.00  and rdx,r9                              ·  mov rax,rbp
-    1.00  add rdx,r8                              ·  pop rbx
-    1.00  mov r8,rdx                              ·  pop rbp
-    1.00  shr r8,0x4                              ·  pop r12
-    1.00  add rdx,r8                              ·  ret
-    1.00  movabs r8,0xf0f0f0f0f0f0f0f                cs nop WORD PTR [rax+rax*1+0x0]
-    1.00  and rdx,r8                       L2:
-    1.00  movabs r8,0x101010101010101                xor ebp,ebp
-    1.00  imul rdx,r8                                pop rbx
-    1.00  shr rdx,0x38                               mov rax,rbp
-    1.00  add rcx,rdx                                pop rbp
-    1.00  cmp rax,rsi                                pop r12
-    1.00  jb L2                                      ret
-L3:                                                  nop WORD PTR [rax+rax*1+0x0]
-       ·  mov rax,rcx                         21.00  in __popcountdi2
-       ·  ret
-a call starts here:
-       ·  cld
-       ·  jmp L1
-          nop WORD PTR [rax+rax*1+0x0]
+Heather                                      gcc -O2
+       ·  mov eax,0x0                               ·  push r12
+       ·  mov ecx,0x0                               ·  push rbp
+       ·  cmp rax,rsi                               ·  push rbx
+       ·  jae L2                                    ·  test rsi,rsi
+L1:                                                 ·  je L2
+    1.00  mov rdx,QWORD PTR [rdi+rax*8]             ·  mov rbx,rdi
+    1.00  add rax,0x1                               ·  lea r12,[rdi+rsi*8]
+    1.00  mov r8,rdx                                ·  xor ebp,ebp
+    1.00  shr r8,1                                  ·  nop WORD PTR [rax+rax*1+0x0]
+    1.00  movabs r9,0x5555555555555555       L1:
+    1.00  and r8,r9                              1.00  mov rdi,QWORD PTR [rbx]
+    1.00  sub rdx,r8                             1.00  add rbx,0x8
+    1.00  mov r8,rdx                             1.00  call <__popcountdi2>
+    1.00  shr r8,0x2                             1.00  cdqe
+    1.00  movabs r9,0x3333333333333333           1.00  add rbp,rax
+    1.00  and r8,r9                              1.00  cmp r12,rbx
+    1.00  and rdx,r9                             1.00  jne L1
+    1.00  add rdx,r8                                ·  mov rax,rbp
+    1.00  mov r8,rdx                                ·  pop rbx
+    1.00  shr r8,0x4                                ·  pop rbp
+    1.00  add rdx,r8                                ·  pop r12
+    1.00  movabs r8,0xf0f0f0f0f0f0f0f               ·  ret
+    1.00  and rdx,r8                                   cs nop WORD PTR [rax+rax*1+0x0]
+    1.00  movabs r8,0x101010101010101        L2:
+    1.00  imul rdx,r8                                  xor ebp,ebp
+    1.00  shr rdx,0x38                                 pop rbx
+    1.00  add rcx,rdx                                  mov rax,rbp
+    1.00  cmp rax,rsi                                  pop rbp
+    1.00  jb L1                                        pop r12
+L2:                                                    ret
+       ·  mov rax,rcx                                  nop WORD PTR [rax+rax*1+0x0]
+       ·  ret                                   21.00  in __popcountdi2
+          cs nop WORD PTR [rax+rax*1+0x0]
+          xchg ax,ax
 ```
 
-`instructions` in bench/programs.toml is 24.03 for this machine code.
+`instructions` in bench/programs.toml is 24.02 for this machine code.

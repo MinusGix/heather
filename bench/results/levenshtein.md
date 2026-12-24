@@ -1,6 +1,6 @@
 # levenshtein: choosing the least of three, and a row that is read and written
 
-2026-12-24 15:57 UTC, commit a3092a424  
+2026-12-24 16:43 UTC, commit 5bda407bb  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,10 +10,10 @@ Cycles for one entry: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 128 | 4.52 (4.55) | 6.42 (6.44) | 6.40 (6.44) | 3.12 (3.15) |
-| 1,024 | 4.91 (4.94) | 6.89 (6.93) | 6.90 (6.95) | 3.35 (3.38) |
+| 128 | 4.52 (4.64) | 6.40 (6.44) | 6.42 (6.44) | 3.13 (3.15) |
+| 1,024 | 4.91 (5.06) | 6.91 (6.97) | 6.89 (6.91) | 3.35 (3.39) |
 | instructions | 18.58 | 15.49 | 15.39 | 15.94 |
-| bytes of code | 650 | 175 | 431 | 438 |
+| bytes of code | 649 | 175 | 431 | 438 |
 
 ## Heather
 
@@ -264,7 +264,6 @@ L22:
        ·  add rsp,0x10
        ·  ret
 a call starts here:
-       ·  cld
        ·  call L13
        ·  cmp eax,0x0
        ·  jne L23
@@ -274,7 +273,7 @@ L23:
        ·  cmp eax,0x0
        ·  jne L1
           ud2
-          nop WORD PTR [rax+rax*1+0x0]
+          nop DWORD PTR [rax+0x0]
 ```
 
 `instructions` in bench/programs.toml is 18.58 for this machine code.
