@@ -525,7 +525,7 @@ I worked this out on paper. Nothing of it is built or proved. The old compiler's
 
 **The theorem,** `references_right` in [`check_right.hthr`](../../examples/compiler-sketch/references/check_right.hthr), in words:
 
-> Take a program in which every routine passes the check, and start with memory that holds what its owners are. Whenever a routine means something, that is, whenever its run on values and places ends in a state `u`, the machine has a run on addresses and stores that ends too, and:
+> Take a program in which every routine passes the check, and start with memory that holds what its owners are. What the arguments and those owners refer to has to be lent too. Whenever a routine means something, that is, whenever its run on values and places ends in a state `u`, the machine has a run on addresses and stores that ends too, and:
 > 1. memory holds what the owners are in `u`, each cell at an address of its own,
 > 2. every name that the check calls good holds the present address of its place, and so does every stored reference,
 > 3. what the signature says at the end is true,
@@ -540,12 +540,12 @@ address of its place*. So names have nothing to do with each other, until someth
 
 - **Returning and storing cost nothing extra.** They are the same case as a local reference: a place in what was lent. I had expected that to be the hard part.
 - **The hard part is calls,** about a quarter of the proof. After a call, memory consists of what the routine left and what it never saw, and one has to show that the two fit together. A routine sees only its own trees, so this is proved once.
-- **Loops were easy** (about 40 lines), because the table only shrinks.
+- **Loops were easy** (about 40 lines) in the theorem, because the table only shrinks. That they always settle is another question, and took far more (below).
 - **I expected fewer than 2,000 lines** for the rules alone, and it is more. The reason isn't a rule that grew cases. No construct needs another one's proof. Memory as trees of blocks has eleven conditions, and the calls and the two built-in routines each show all of them. The formatter's wide layout does the rest.
 - **A first version refused `longest`.** The routine wasn't told that its unused registers hold no reference. That was one line in the check, and the proof took the change.
 - **Two names for one field cost little.** `swap(it.next(), it.next())` and the rule of §2 were the last two gaps. The first took about 700 lines, nearly all for calls, and the second about 240, since it is a layer on top. That is 22% more in all, and no older proof had to be thought out again.
-- **A function's own variables needed no new rule.** They took about 900 lines, and the next part is about them.
-- **The rules aren't a fast check.** The one that is run has a shorter table, and is proved to say no more than the rules. That is the next section.
+- **A function's own variables needed no new rule.** They took about 1,100 lines, and the next part is about them.
+- **The rules aren't a fast check.** The one that is run has a shorter table, and is proved to say no more than the rules. It has [a part of its own](#a-function-with-100-names).
 
 ### Variables of its own
 
