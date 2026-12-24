@@ -6,11 +6,20 @@
 // this many operations. The bound is a function of the same arguments as `lower_bound`. The
 // last one is the proof that `n` isn't larger than the list.
 //
-// To prove it, one gives an `Account` for these arguments. [examples.hthr](examples.hthr) has
-// this one, and [optimized.hthr](optimized.hthr) one for the code after the optimizer.
+// If all loops count up, the proof is `lower_bound_native.time_counted(Refl())`, or whatever the
+// function is (counting.hthr). This isn't so for `lower_bound`. Then one gives an `Account` for
+// these arguments, with what is left of each loop. [examples.hthr](examples.hthr) has both.
+//
+// `time_le` is about the code as the compiler reads it, before the optimizer. `code_time_le` is
+// about any code for the same function, such as what the optimizer makes of it
+// ([optimized.hthr](optimized.hthr)).
 import self::bill;
 import self::bound;
+import self::counting;
+import self::facts;
+import self::labels;
 import self::loops;
+import self::notes;
 import self::time;
 import std::core;
 import std::core::loop;
@@ -29,14 +38,16 @@ import native::native;
 namespace Native {
     fn Body(f: Routine) → Sort { Code(f.ways, Table::of_list(f.params)) }
 
-    // A bound for each choice of arguments.
-    fn Bound({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways)) → Sort {
+    // An `R` for each choice of arguments.
+    fn For({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways), R: Sort) → Sort {
         match how {
             takes(T, _, _, _, _, _, _) with (rest) => ∀ x: T, rest(x),
             knows(T, _, _, _, _) with (rest) => ∀ x: T, rest(x),
-            gives(_, _, _) => ℕ,
+            gives(_, _, _) => R,
         }
     }
+
+    fn Bound({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways)) → Sort { For(how, ℕ) }
 
     fn Each.[u]({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways)) → Bound(how) → (Vals(ps) → ℕ → Sort(u)) → Sort(u) {
         match how {
@@ -64,29 +75,8 @@ namespace Native {
         bound: dearest_way(p, f.ways, Table::of_list(f.params), c)(says) <= most
     }
 
-    // The same with what has to be shown written out as `P`. Then `is` and `bound` are `Refl()`,
-    // and the kernel computes the code only there.
-    fn Account::written_out(
-        { p: Prices }, { f: Routine }, { c: Body(f) }, { v: Vals(f.params) }, { most: ℕ }, says: Said(f.ways, Table::of_list(f.params), c)(End), { P: Sort },
-        is: ∀ D: Does(), ∀ clock: Clock(D), P = Ensures(D, clock, f.ways, Table::of_list(f.params), c)(End, says, start(f.params, v), λ _ => Unit),
-        bound: dearest_way(p, f.ways, Table::of_list(f.params), c)(says) = most, so: P
-    ) → Account(p, f, c, v, most)
-    {
-        Account {
-            says: says,
-            holds: λ D clock => {
-                rw(-is(D, clock));
-                so
-            },
-            bound: {
-                rw(bound);
-                le_refl(_)
-            }
-        }
-    }
-
-    theorem each_from({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways)):
-        ∀ most: Bound(how), ∀ K, L: Vals(ps) → ℕ → Sort(1), (∀ v: Vals(ps), ∀ n: ℕ, K(v, n) → L(v, n)) → Each(how)(most, K) → Each(how)(most, L)
+    theorem each_from.[u]({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways)):
+        ∀ most: Bound(how), ∀ K: Vals(ps) → ℕ → Sort(u), ∀ L: Vals(ps) → ℕ → Sort(1), (∀ v: Vals(ps), ∀ n: ℕ, K(v, n) → L(v, n)) → Each(how)(most, K) → Each(how)(most, L)
     {
         match how {
             takes(T, us, put, _, ps, _, _) with (rest) => λ most K L f h x small => {
@@ -103,6 +93,93 @@ namespace Native {
     }
 
     theorem NativeCode::time_by({ A: Sort }, { f: A }, n: NativeCode(A, f), { p: Prices }, { most: Bound(n.how) }, account: Each(n.how)(most, Account(p, n.routine, n.code))): n.time_le(p, most) { n.code_time_by(account) }
+
+    // ## Loops that count up
+    // Nothing has to be said about them. `counted_bound` is the bound if all loops in `c` count up.
+    // At the start it is known of each argument that it is at most itself.
+    fn arguments(us: List<Ty>) → ℕ → Notes(us) {
+        match us {
+            Nil => λ _ => (),
+            Cons(_, _) with (rest) => λ n => (only_most(Some(argument(n))), rest(Succ(n))),
+        }
+    }
+
+    // The number of the argument in place `n`.
+    fn numbers(us: List<Ty>) → Vals(us) → ℕ → ℕ {
+        match us {
+            Nil => λ _ _ => 0,
+            Cons(t, _) with (rest) => λ v n => match n {
+                0 => as_number(t)(v.fst),
+                m + 1 => rest(v.snd)(m),
+            },
+        }
+    }
+
+    fn counted_bound(p: Prices, f: Routine, c: Body(f), v: Vals(f.params)) → Option<ℕ> {
+        let args = numbers(f.params)(v);
+        let notes = push_notes(f.params)(Table::empty(), arguments(f.params)(0));
+        if_some(counts(args, f.ways, _, c)(notes, no_facts()), Some(dearest_way(p, f.ways, _, c)(says(args, f.ways, _, c)(End, done, notes, no_facts()))))
+    }
+
+    theorem at_most_itself({ m, n: ℕ }, h: n = m): m <= n { by omega }
+
+    theorem arguments_fit(V: View, us: List<Ty>): ∀ v: Vals(us), ∀ n: ℕ, (∀ m: ℕ, V.args(m + n) = numbers(us)(v)(m)) → Fit(V, us)(arguments(us)(n), v) {
+        match us {
+            Nil => λ _ _ _ => (),
+            Cons(_, _) with (ih) => λ v n h => ⟨only_most_holds(_, _, λ t is => at_most_itself(chain(mapped(λ(t: Top) => t.worth(V.args), flip(Option::some_inj(_, _, is))), h(0)))), ih(v.snd, Succ(n), λ m => chain(mapped(V.args, (by omega: m + Succ(n) = Succ(m) + n)), h(Succ(m))))⟩,
+        }
+    }
+
+    theorem noted_nothing(args: ℕ → ℕ): Noted(Table::empty(), args, Table::empty(), no_facts(), no_values()) { Noted { size: Refl(), each: λ n a no => Option::none_ne_some(a, no, _), facts: all_none() } }
+
+    theorem noted_start(us: List<Ty>, v: Vals(us)): Noted(Table::of_list(us), numbers(us)(v), push_notes(us)(Table::empty(), arguments(us)(0)), no_facts(), start(us, v)) {
+        noted_push_all(us, _)(_, _, _, _, _, v, noted_nothing(_), arguments_fit(_, us)(v, 0, λ m => mapped(numbers(us)(v), (by omega: m + 0 = m))))
+    }
+
+    theorem counted_account(p: Prices, f: Routine, c: Body(f), v: Vals(f.params), most: ℕ, is: counted_bound(p, f, c, v) = Some(most)): Account(p, f, c, v, most) {
+        let ⟨ok, bound⟩ := if_some_is(_, _, most, is);
+        Account {
+            says: says(numbers(f.params)(v), f.ways, _, c)(End, done, _, no_facts()), holds: λ D clock => counted(_, D, clock, f.ways, _, c)(End, done, _, _, _, _, noted_start(f.params, v), ok, λ _ _ => ()),
+            bound: {
+                rw(Option::some_inj(_, _, bound));
+                le_refl(_)
+            }
+        }
+    }
+
+    // The same bound, as a function of the arguments.
+    fn for_all({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways), { R: Sort }) → (Vals(ps) → R) → For(how, R) {
+        match how {
+            takes(_, us, put, _, ps, _, _) with (rest) => λ g x => rest(x)(λ v => g(joined(us, ps)(put(x), v))),
+            knows(_, _, _, _, _) with (rest) => λ g x => rest(x)(g),
+            gives(_, _, _) => λ g => g(()),
+        }
+    }
+
+    fn some_for({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways), { R: Sort }) → For(how, R) → For(how, Option<R>) {
+        match how {
+            takes(_, _, _, _, _, _, _) with (rest) => λ g x => rest(x)(g(x)),
+            knows(_, _, _, _, _) with (rest) => λ g x => rest(x)(g(x)),
+            gives(_, _, _) => λ n => Some(n),
+        }
+    }
+
+    theorem each_is({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways)): ∀ g: Vals(ps) → Option<ℕ>, ∀ most: Bound(how), for_all(how)(g) = some_for(how)(most) → Each(how)(most, λ v n => g(v) = Some(n)) {
+        match how {
+            takes(T, us, put, _, ps, _, _) with (rest) => λ g most same x _ => rest(x)(λ v => g(joined(us, ps)(put(x), v)), most(x), mapped(λ f => f(x), same)),
+            knows(T, _, _, _, _) with (rest) => λ g most same x => rest(x)(g, most(x), mapped(λ f => f(x), same)),
+            gives(_, _, _) => λ g most same => same,
+        }
+    }
+
+    // The bound of `n` for all arguments, or `None`.
+    fn NativeCode::counted({ A: Sort }, { f: A }, n: NativeCode(A, f), p: Prices, c: Body(n.routine)) → For(n.how, Option<ℕ>) { for_all(n.how)(counted_bound(p, n.routine, c)) }
+
+    theorem NativeCode::code_time_counted({ A: Sort }, { f: A }, n: NativeCode(A, f), { p: Prices }, { c: Body(n.routine) }, { most: Bound(n.how) }, is: n.counted(p, c) = some_for(n.how)(most)): n.code_time_le(p, c, most) {
+        n.code_time_by(each_from(n.how)(most, _, _, λ v b is => counted_account(p, n.routine, c, v, b, is), each_is(n.how)(_, most, is)))
+    }
+
+    theorem NativeCode::time_counted({ A: Sort }, { f: A }, n: NativeCode(A, f), { p: Prices }, { most: Bound(n.how) }, is: n.counted(p, n.code) = some_for(n.how)(most)): n.time_le(p, most) { n.code_time_counted(is) }
 
     // ## Counting up
     // `n - i` is how many rounds are left of a loop that counts `i` up to `n`. The difference is

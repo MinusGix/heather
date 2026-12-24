@@ -1,0 +1,355 @@
+// What is known of a value.
+//
+// Behind `i < n` one knows more than before, and the code tests a bit that may have been computed
+// long before that. So the bit has a note with what follows if it is `true`, and if it isn't. A
+// word has one with a number that it is at most, made of the arguments of the function (`Top`),
+// and with the place that it was one more than.
+//
+// `Holds` says that a note is right for a number, and `Noted` that all notes are right for the
+// values that a run has there.
+import self::facts;
+import std::core;
+import std::core::loop;
+import std::num;
+import std::num::facts;
+import std::word;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+
+namespace Native {
+    // Every value as a number: a word is one, a buffer has its length, and a bit is 0 or 1.
+    fn as_number(t: Ty) → Val(t) → ℕ {
+        match t {
+            word(_) => λ x => x.toNat(),
+            bit => λ b => if b { 1 } else { 0 },
+            buffer(_) => λ xs => len(xs),
+            thing(_) => λ _ => 0,
+            owning(_) => λ _ => 0,
+        }
+    }
+
+    // Every number of this type is less than that, if it is a word.
+    fn limit(t: Ty) → ℕ {
+        match t {
+            word(w) => 2 ^ bits(w),
+            _ => 0,
+        }
+    }
+
+    // A number, and the limit of its type.
+    fn Number → Sort { Pair<ℕ, ℕ> }
+
+    fn number(t: Ty, x: Val(t)) → Number() { (as_number(t)(x), limit(t)) }
+
+    fn number_held(v: Option<Value>) → Option<Number()> {
+        match v {
+            None => None,
+            Some(v) => Some(number(v.ty, v.val)),
+        }
+    }
+
+    // What the place with this number holds.
+    fn held({ ts: Scope() }, e: Env(ts), n: ℕ) → Option<Number()> { number_held(Table::get(e.vals, n)) }
+
+    theorem number_carried(v: Value, { t: Ty }, same: Option<v.ty == t>, x: Val(t)): carried(t, v, same) = Some(x) → Some(number(v.ty, v.val)) = Some(number(t, x)) {
+        match same {
+            None => λ h => Option::none_ne_some(x, h, _),
+            Some(p) => J(λ(t: Ty) => λ(p: v.ty == t) => ∀ x: Val(t), carried(t, v, Some(p)) = Some(x) → Some(number(v.ty, v.val)) = Some(number(t, x)), λ x h => {
+                have is: v.val = x := Option::some_inj(_, _, h);
+                rw(is);
+                Refl()
+            }, p)(x),
+        }
+    }
+
+    theorem held_is(v: Option<Value>, { t: Ty }, x: Val(t)): val_of(v, t) = Some(x) → number_held(v) = Some(number(t, x)) {
+        match v {
+            None => λ h => Option::none_ne_some(x, h, _),
+            Some(v) => number_carried(v, same_ty(v.ty, t), x),
+        }
+    }
+
+    theorem held_look({ ts: Scope() }, { t: Ty }, e: Env(ts), x: Place(ts, t)): held(e, x.n) = Some(number(t, look(e, x))) { held_is(_, _, known_right(_, _)) }
+
+    theorem held_older({ ts: Scope() }, { t: Ty }, e: Env(ts), v: Val(t), n: ℕ, old: n < ts.size): held(push(e, v), n) = held(e, n) {
+        have old: n < e.vals.size := {
+            rw(env_size(e));
+            old
+        };
+        mapped(number_held, Table::get_older(e.vals, Value::mk(t, v), n, old))
+    }
+
+    theorem held_newest({ ts: Scope() }, { t: Ty }, e: Env(ts), v: Val(t)): held(push(e, v), ts.size) = Some(number(t, v)) { mapped(number_held, get_pushed(e, v)) }
+
+    theorem held_below({ ts: Scope() }, e: Env(ts), n: ℕ, a: Number(), h: held(e, n) = Some(a)): n < ts.size {
+        match below_or_ge(n, ts.size) {
+            Inl(there) => there,
+            Inr(over) => {
+                rw(-(env_size(e))) in over;
+                Option::none_ne_some(a, chain(flip(mapped(number_held, Table::get_above(e.vals, n, over))), h), _)
+            },
+        }
+    }
+
+    // ## Numbers that are known at the start
+    // They are made of the arguments, by their places: `n`, `100`, `n + m`. Unlike the numbers
+    // themselves, for any `n`, they can be compared.
+    inductive Top {
+        literal(k: ℕ),
+        argument(n: ℕ),
+        plus_top(a: Top, b: Top),
+        times_top(a: Top, b: Top)
+    }
+
+    fn Top::worth(t: Top, args: ℕ → ℕ) → ℕ {
+        match t {
+            literal(k) => k,
+            argument(n) => args(n),
+            plus_top(_, _) with (a, b) => a + b,
+            times_top(_, _) with (a, b) => a * b,
+        }
+    }
+
+    fn same_top(a: Top) → Top → Bool {
+        match a {
+            literal(j) => λ b => match b {
+                literal(k) => same(j, k),
+                _ => false,
+            },
+            argument(m) => λ b => match b {
+                argument(n) => same(m, n),
+                _ => false,
+            },
+            plus_top(_, _) with (f, g) => λ b => match b {
+                plus_top(x, y) => f(x) && g(y),
+                _ => false,
+            },
+            times_top(_, _) with (f, g) => λ b => match b {
+                times_top(x, y) => f(x) && g(y),
+                _ => false,
+            },
+        }
+    }
+
+    theorem same_top_is(a: Top): ∀ b: Top, same_top(a)(b) = true → a = b {
+        match a {
+            literal(j) => λ b => match b {
+                literal(k) => λ h => mapped(λ k => literal(k), same_sound(j, k, h)),
+                argument(_) => λ no => impossible_ft(no),
+                plus_top(_, _) => λ no => impossible_ft(no),
+                times_top(_, _) => λ no => impossible_ft(no),
+            },
+            argument(m) => λ b => match b {
+                literal(_) => λ no => impossible_ft(no),
+                argument(n) => λ h => mapped(λ n => argument(n), same_sound(m, n, h)),
+                plus_top(_, _) => λ no => impossible_ft(no),
+                times_top(_, _) => λ no => impossible_ft(no),
+            },
+            plus_top(c, d) with (f, g) => λ b => match b {
+                literal(_) => λ no => impossible_ft(no),
+                argument(_) => λ no => impossible_ft(no),
+                plus_top(x, y) => λ h => {
+                    let both := Bool::and_true_split(_, _, h);
+                    rw(f(x, both.left), g(y, both.right));
+                    Refl()
+                },
+                times_top(_, _) => λ no => impossible_ft(no),
+            },
+            times_top(c, d) with (f, g) => λ b => match b {
+                literal(_) => λ no => impossible_ft(no),
+                argument(_) => λ no => impossible_ft(no),
+                plus_top(_, _) => λ no => impossible_ft(no),
+                times_top(x, y) => λ h => {
+                    let both := Bool::and_true_split(_, _, h);
+                    rw(f(x, both.left), g(y, both.right));
+                    Refl()
+                },
+            },
+        }
+    }
+
+    // ## Notes
+    // `next` is for the new value of a variable that counts: it is one more than this place holds,
+    // and that is less than this number.
+    struct Note {
+        // What follows if it is `true`, and if it is `false`.
+        yes: Facts(),
+        no: Facts(),
+        known: Option<ℕ>,
+        most: Option<Top>,
+        next: Option<Pair<ℕ, Top>>
+    }
+
+    fn only_most(most: Option<Top>) → Note { Note { yes: no_facts(), no: no_facts(), known: None, most: most, next: None } }
+
+    // What the notes are about: the numbers of the arguments, which places are in scope, and what
+    // they hold.
+    struct View {
+        args: ℕ → ℕ,
+        inside: ℕ → Sort,
+        holds: ℕ → Option<Number()>
+    }
+
+    // The first holds less than the second, so one more than that still fits in a word.
+    fn Fact(V: View, x: Less()) → Sort { (V.inside(x.fst) ∧ V.inside(x.snd)) ∧ (∀ a, b: Number(), V.holds(x.fst) = Some(a) → V.holds(x.snd) = Some(b) → a.fst < b.fst ∧ b.fst < a.snd) }
+
+    struct One_more(V: View, a: ℕ, x: Pair<ℕ, Top>) {
+        inside: V.inside(x.fst),
+        is: ∀ p: Number(), V.holds(x.fst) = Some(p) → a = p.fst + 1 ∧ p.fst < x.snd.worth(V.args)
+    }
+
+    // The note is right for the number `a`.
+    struct Holds(V: View, note: Note, a: ℕ) {
+        yes: 0 < a → All(Fact(V), note.yes),
+        no: a = 0 → All(Fact(V), note.no),
+        known: ∀ k: ℕ, note.known = Some(k) → a = k,
+        most: ∀ t: Top, note.most = Some(t) → a <= t.worth(V.args),
+        next: ∀ x: Pair<ℕ, Top>, note.next = Some(x) → One_more(V, a, x)
+    }
+
+    theorem only_most_holds({ V: View }, most: Option<Top>, a: ℕ, h: ∀ t: Top, most = Some(t) → a <= t.worth(V.args)): Holds(V, only_most(most), a) {
+        Holds { yes: λ _ => all_none(), no: λ _ => all_none(), known: λ k no => Option::none_ne_some(k, no, _), most: h, next: λ x no => Option::none_ne_some(x, no, _) }
+    }
+
+    theorem nothing_known({ V: View }, a: ℕ): Holds(V, only_most(None), a) { only_most_holds(None, a, λ t no => Option::none_ne_some(t, no, _)) }
+
+    // What is right in one view is right in another one, if that doesn't show more.
+    struct Into(V, W: View) {
+        args: ∀ t: Top, t.worth(V.args) <= t.worth(W.args),
+        inside: ∀ n: ℕ, V.inside(n) → W.inside(n),
+        holds: ∀ n: ℕ, V.inside(n) → ∀ p: Number(), W.holds(n) = Some(p) → V.holds(n) = Some(p)
+    }
+
+    theorem fact_into({ V, W: View }, i: Into(V, W), x: Less(), h: Fact(V, x)): Fact(W, x) {
+        let ⟨⟨a, b⟩, less⟩ := h;
+        ⟨⟨i.inside(_, a), i.inside(_, b)⟩, λ p q at_p at_q => less(p, q, i.holds(_, a, p, at_p), i.holds(_, b, q, at_q))⟩
+    }
+
+    theorem holds_into({ V, W: View }, i: Into(V, W), { note: Note }, { a: ℕ }, h: Holds(V, note, a)): Holds(W, note, a) {
+        Holds {
+            yes: λ is => all_map(fact_into(i), _, h.yes(is)), no: λ is => all_map(fact_into(i), _, h.no(is)), known: h.known, most: λ t is => le_trans(_, _, _, h.most(t, is), i.args(t)),
+            next: λ x is => {
+                let old := h.next(x, is);
+                One_more {
+                    inside: i.inside(_, old.inside), is: λ p at => {
+                        let ⟨more, less⟩ := old.is(p, i.holds(_, old.inside, p, at));
+                        ⟨more, lt_of_lt_of_le(_, _, _, less, i.args(x.snd))⟩
+                    }
+                }
+            }
+        }
+    }
+
+    fn Note::and_also(note: Note, facts: Facts()) → Note { Note { yes: note.yes.together(facts), no: note.no.together(facts), known: note.known, most: note.most, next: note.next } }
+
+    theorem holds_and_also({ V: View }, note: Note, a: ℕ, facts: Facts(), h: Holds(V, note, a), g: All(Fact(V), facts)): Holds(V, note.and_also(facts), a) {
+        Holds { yes: λ is => all_together(_, _, _, h.yes(is), g), no: λ is => all_together(_, _, _, h.no(is), g), known: h.known, most: h.most, next: h.next }
+    }
+
+    // What two notes both say.
+    fn if_some<A>(b: Bool, a: Option<A>) → Option<A> {
+        match b {
+            true => a,
+            false => None,
+        }
+    }
+
+    theorem if_some_is<A>(b: Bool, a: Option<A>, x: A): if_some(b, a) = Some(x) → b = true ∧ a = Some(x) {
+        match b {
+            true => λ h => ⟨Refl(), h⟩,
+            false => λ no => Option::none_ne_some(x, no, _),
+        }
+    }
+
+    fn common_of<A>(equal: A → A → Bool, a, b: Option<A>) → Option<A> {
+        match a {
+            None => None,
+            Some(x) => match b {
+                None => None,
+                Some(y) => if_some(equal(x)(y), Some(x)),
+            },
+        }
+    }
+
+    theorem common_of_is<A>(equal: A → A → Bool, right: ∀ x, y: A, equal(x)(y) = true → x = y, a, b: Option<A>, z: A): common_of(equal, a, b) = Some(z) → a = Some(z) ∧ b = Some(z) {
+        match a {
+            None => λ no => Option::none_ne_some(z, no, _),
+            Some(x) => match b {
+                None => λ no => Option::none_ne_some(z, no, _),
+                Some(y) => λ h => {
+                    let ⟨is, one⟩ := if_some_is(_, _, z, h);
+                    ⟨one, chain(mapped(λ y => Some(y), flip(right(x, y, is))), one)⟩
+                },
+            },
+        }
+    }
+
+    fn same_next(x, y: Pair<ℕ, Top>) → Bool { same(x.fst, y.fst) && same_top(x.snd)(y.snd) }
+
+    theorem same_next_is(x, y: Pair<ℕ, Top>, h: same_next(x, y) = true): x = y {
+        let both := Bool::and_true_split(_, _, h);
+        both_same(same_sound(_, _, both.left), same_top_is(_, _, both.right))
+    }
+
+    fn Note::common(a, b: Note) → Note { Note { yes: a.yes.common(b.yes), no: a.no.common(b.no), known: common_of(same, a.known, b.known), most: common_of(same_top, a.most, b.most), next: common_of(same_next, a.next, b.next) } }
+
+    theorem holds_common_left({ V: View }, a, b: Note, n: ℕ, h: Holds(V, a, n)): Holds(V, a.common(b), n) {
+        Holds {
+            yes: λ is => common_left(_, _, _, h.yes(is)), no: λ is => common_left(_, _, _, h.no(is)), known: λ k is => h.known(k, (common_of_is(same, same_sound, _, _, k, is)).left),
+            most: λ t is => h.most(t, (common_of_is(same_top, same_top_is, _, _, t, is)).left), next: λ x is => h.next(x, (common_of_is(same_next, same_next_is, _, _, x, is)).left)
+        }
+    }
+
+    theorem holds_common_right({ V: View }, a, b: Note, n: ℕ, h: Holds(V, b, n)): Holds(V, a.common(b), n) {
+        Holds {
+            yes: λ is => common_right(_, _, _, h.yes(is)), no: λ is => common_right(_, _, _, h.no(is)), known: λ k is => h.known(k, (common_of_is(same, same_sound, _, _, k, is)).right),
+            most: λ t is => h.most(t, (common_of_is(same_top, same_top_is, _, _, t, is)).right), next: λ x is => h.next(x, (common_of_is(same_next, same_next_is, _, _, x, is)).right)
+        }
+    }
+
+    // ## Notes for everything in scope
+    fn seen({ ts: Scope() }, args: ℕ → ℕ, e: Env(ts)) → View { View { args: args, inside: λ n => n < ts.size, holds: held(e) } }
+
+    struct Noted(ts: Scope(), args: ℕ → ℕ, notes: Table<Note>, facts: Facts(), e: Env(ts)) {
+        size: notes.size = ts.size,
+        each: ∀ n: ℕ, ∀ a: Number(), held(e, n) = Some(a) → ∀ note: Note, Table::get(notes, n) = Some(note) → Holds(seen(args, e), note, a.fst),
+        facts: All(Fact(seen(args, e)), facts)
+    }
+
+    theorem pushed({ ts: Scope() }, { t: Ty }, args: ℕ → ℕ, e: Env(ts), v: Val(t)): Into(seen(args, e), seen(args, push(e, v))) { Into { args: λ t => le_refl(_), inside: λ n => new_later(n, _), holds: λ n old p at => chain(flip(held_older(e, v, n, old)), at) } }
+
+    theorem noted_push({ ts: Scope() }, { t: Ty }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts() }, e: Env(ts), v: Val(t), note: Note, h: Noted(ts, args, notes, facts, e), new: Holds(seen(args, e), note, as_number(t)(v))): Noted(Table::push(ts, t), args, Table::push(notes, note), facts, push(e, v)) {
+        Noted {
+            size: mapped(λ n => n + 1, h.size),
+            each: λ n a is found g => match split(n, notes.size, Table::get_below(Table::push(notes, note), n, found, g)) {
+                before(old) => {
+                    let old_note := chain(flip(Table::get_older(notes, note, n, old)), g);
+                    rw(h.size) in old;
+                    holds_into(pushed(args, e, v), h.each(n, a, chain(flip(held_older(e, v, n, old)), is), found, old_note))
+                },
+                last(at_end) => {
+                    rw(at_end) in g;
+                    rw(at_end, h.size) in is;
+                    let same_note := Option::some_inj(_, _, chain(flip(Table::get_newest(notes, note)), g));
+                    let same_number := Option::some_inj(_, _, chain(flip(held_newest(e, v)), is));
+                    rw(-same_note, -same_number);
+                    holds_into(pushed(args, e, v), new)
+                },
+            },
+            facts: all_map(fact_into(pushed(args, e, v)), _, h.facts)
+        }
+    }
+
+    fn note_at(notes: Table<Note>, n: ℕ) → Note { Option::unwrap_or(Table::get(notes, n), only_most(None)) }
+
+    theorem note_at_holds({ ts: Scope() }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts() }, e: Env(ts), h: Noted(ts, args, notes, facts, e), n: ℕ, a: Number(), at: held(e, n) = Some(a)): Holds(seen(args, e), note_at(notes, n), a.fst) {
+        match is: Table::get(notes, n) {
+            None => nothing_known(_),
+            Some(note) => h.each(n, a, at, note, is),
+        }
+    }
+
+    theorem note_holds({ ts: Scope() }, { t: Ty }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts() }, e: Env(ts), h: Noted(ts, args, notes, facts, e), x: Place(ts, t)): Holds(seen(args, e), note_at(notes, x.n), as_number(t)(look(e, x))) { note_at_holds(e, h, x.n, _, held_look(e, x)) }
+}
