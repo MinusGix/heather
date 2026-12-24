@@ -110,8 +110,8 @@ by the rules. A proof of `Empty` from them would need `Sort(3)` or higher somewh
    that checker is proved to follow the rules. It accepts 18,604 of the 19,378 declarations of `std`, and 17,157 of them
    use nothing that it hasn't accepted. The others need [more time than we gave it](../issues/k1-lean-checker-too-slow.md). It refused none.
 2. **Universes from `Sort(3)` on** are left out. Nothing in `lib/` needs them. The test `the_library_needs_no_sort_3`
-   starts from all 40,997 declarations and follows each generic definition to the levels it is used at. The highest
-   sort is `Sort(2)`, once: in `Category.[1]`, which the category of all small setoids is one of. Everything else stays at `Sort(1)`
+   starts from every declaration (43,189 on 2026-12-24) and follows each generic definition to the levels it is used at. The highest
+   sort is `Sort(2)`, once: for `Category.[1]`, the type that the category of small setoids has. Everything else stays at `Sort(1)`
    or below, except eliminators into `Sort(1)`, whose types name `Sort(2)`. So the theorem covers the whole
    library. If a declaration goes higher one day, that test fails.
 3. **Axioms.** The theorem allows none, so it says nothing about a development that has one.

@@ -98,12 +98,13 @@ fn the_library_needs_no_sort_3() {
     heather_k1::nesting::deep(|| {
         let lib = Path::new(LIB);
         // `c0` imports its own modules by name, as a separate project.
-        let roots = [(lib.into(), vec!["std", "x86", "native", "k1"]), (lib.join("c0"), vec!["."])];
-        let highest = roots.map(|(root, folders): (PathBuf, _)| {
+        let c0 = lib.join("c0");
+        let highest = [lib, &c0].map(|root| {
             let mut entries = vec![];
-            for folder in folders { modules(root.join(folder), &mut entries) }
+            modules(root.into(), &mut entries);
+            if root != c0 { entries.retain(|path| !path.starts_with(&c0)) }
             entries.sort();
-            let sources = files::discover_all(&entries.iter().map(|p| p.as_path()).collect::<Vec<_>>(), &root).unwrap();
+            let sources = files::discover_all(&entries.iter().map(|p| p.as_path()).collect::<Vec<_>>(), root).unwrap();
             let build = build_files(&lib.join("../target/k1-cache"), &sources).unwrap();
             highest(&build.link(build.batches.iter().flatten().map(String::as_str)).unwrap().decls)
         });
