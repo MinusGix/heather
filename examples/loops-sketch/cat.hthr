@@ -1,0 +1,148 @@
+// `cat`, with a proof that goes the way the program goes. The program and what it says about one file (`one_does`) are those of
+// examples/world/cat.hthr. Only the proof about the loop is new.
+import std::world;
+import std::world::number;
+import std::core::loop;
+import std::core::result;
+import std::data::list::pointwise;
+import std::tactic::ground;
+import loops;
+
+fn complain<E: Write>(errors: &mut E, name: Text, why: Error) {
+    errors.write(b"cat: ");
+    errors.write(name);
+    errors.write(b": ");
+    errors.write(why.text);
+    errors.write(b"\n");
+}
+
+// What went wrong on the way, if something did.
+fn show<R: Fetch, D: Files<R>, O: Write>(disk: &mut D, file: R, out: &mut O) → Option<Error> {
+    let mut input := Input::new(file);
+    copy(&mut input, &mut out);
+    disk.close(input.inner);
+    input.trouble
+}
+
+// Whether it went well.
+fn one<R: Fetch, D: Files<R>, O: Write, E: Write>(disk: &mut D, name: Text, out: &mut O, errors: &mut E) → Bool {
+    let trouble: Option<Error> := match disk.open(name) {
+        Ok(file) => show(&mut disk, file, &mut out),
+        Err(why) => Some(why),
+    };
+    match trouble {
+        None => true,
+        Some(why) => {
+            complain(&mut errors, name, why);
+            false
+        },
+    }
+}
+
+fn cat<R: Fetch, D: Files<R>, O: Write, E: Write>(disk: &mut D, names: List<Text>, out: &mut O, errors: &mut E) → Bool {
+    let mut fine := true;
+    for name in names {
+        if ! one(&mut disk, name, &mut out, &mut errors) {
+            fine := false;
+        }
+    }
+    fine
+}
+
+// # On a small disk
+fn disk → Disk { Disk { files: [(b"roses", b"Roses are red,\n"), (b"violets", b"violets are blue.\n")] } }
+
+// `lilies` isn't there, and the others are shown.
+theorem poem: cat(disk, [b"roses", b"lilies", b"violets"], b"", b"") = (false, (disk, (b"Roses are red,\nviolets are blue.\n", b"cat: lilies: no such file\n"))) { Refl() }
+
+// # What it does
+// What there is to say about a file: what `open` found, and what came out of it.
+fn shown<R: Fetch>(file: Pair<Text, Result<R, Error>>) → Text {
+    match file.snd {
+        Ok(file) => contents(Input::new(file)),
+        Err(_) => b"",
+    }
+}
+
+fn trouble<R: Fetch>(file: Pair<Text, Result<R, Error>>) → Option<Error> {
+    match file.snd {
+        Ok(file) => (drained(Input::new(file))).trouble,
+        Err(why) => Some(why),
+    }
+}
+
+fn complaint<R: Fetch>(file: Pair<Text, Result<R, Error>>) → Text {
+    match trouble(file) {
+        None => b"",
+        Some(why) => b"cat: " ++ file.fst ++ b": " ++ why.text ++ b"\n",
+    }
+}
+
+fn well<R: Fetch>(file: Pair<Text, Result<R, Error>>) → Bool {
+    match trouble(file) {
+        None => true,
+        Some(_) => false,
+    }
+}
+
+theorem show_is<R: Fetch, D: Files<R>, O: Write>(disk: D, file: R, out: O): show(disk, file, out) = {
+    let read := drained(Input::new(file));
+    (read.trouble, (D.close(disk, read.inner), (copy(Input::new(file), out)).snd))
+} { Refl() }
+
+theorem complain_adds<E: Writes>(errors: E, name: Text, why: Error): {
+    let was := errors.text;
+    complain(&mut errors, name, why);
+    errors.text = was ++ b"cat: " ++ name ++ b": " ++ why.text ++ b"\n"
+} { by ground(complain, E.adds(_, _), append_assoc) }
+
+theorem one_does<R: Fetch, D: Files<R>, O: Writes, E: Writes>(disk: D, name: Text, out: O, errors: E): {
+    let shows := out.text;
+    let says := errors.text;
+    let mut then := disk;
+    let file := (name, Files::gives(&mut then, name));
+    let fine := one(&mut disk, name, &mut out, &mut errors);
+    disk = then ∧ out.text = shows ++ shown(file) ∧ errors.text = says ++ complaint(file) ∧ fine = well(file)
+} { by ground(one, Files::gives, well, shown, trouble, complaint, show_is<R, D, O>(_, _, _), copy_adds<Input<R>, O>(_, _), complain_adds<E>(_, _, _), append_nil) }
+
+// # The loop
+// Reads one file: what the name gives, and the disk after it.
+fn reads<R: Fetch, D: Files<R>>(disk: &mut D, name: Text) → Pair<Text, Result<R, Error>> { (name, Files::gives(&mut disk, name)) }
+
+// With `each_reads`: one fact about all three, and one goal about one round.
+theorem cat_does<R: Fetch, D: Files<R>, O: Writes, E: Writes>(disk: D, names: List<Text>, out: O, errors: E): {
+    let shows := out.text;
+    let says := errors.text;
+    let files := (names.through(disk, reads<R, D>)).fst;
+    let fine := cat(&mut disk, names, &mut out, &mut errors);
+    out.text = shows ++ joined(map(files, shown)) ∧ errors.text = says ++ joined(map(files, complaint)) ∧ fine = all_bit(files, well)
+} {
+    have ⟨_, all⟩ := Loop::each_reads(cat::loop<R, D, O, E>, Refl(), λ now => now.fst, reads<R, D>, λ files now => match now {
+        (_, out_now, errors_now, fine) => out_now.text = out.text ++ joined(map(files, shown)) ∧ errors_now.text = errors.text ++ joined(map(files, complaint)) ∧ fine = all_bit(files, well)
+    }, names, (disk, (out, (errors, true))), start = ⟨flip(append_nil(O.text(out))), flip(append_nil(E.text(errors))), Refl()⟩, round = ?round);
+    ?round := λ files name now so_far => match now {
+        (disk, out_now, errors_now, fine) => {
+            let ⟨shows, says, fine_is⟩ := so_far;
+            rw(map_append, map_append, joined_append, joined_append, all_bit_append, -append_assoc(O.text(out), _, _), -append_assoc(E.text(errors), _, _), -shows, -says, -fine_is);
+            by ground(one_does(disk, name, out_now, errors_now), reads, append_nil, joined, all_bit)
+        }
+    };
+    all
+}
+
+// With `Kept`: one value for each thing that the loop keeps, joined by `and`. Each has its own goal about one round.
+theorem cat_does_too<R: Fetch, D: Files<R>, O: Writes, E: Writes>(disk: D, names: List<Text>, out: O, errors: E): {
+    let shows := out.text;
+    let says := errors.text;
+    let files := (names.through(disk, reads<R, D>)).fst;
+    let fine := cat(&mut disk, names, &mut out, &mut errors);
+    out.text = shows ++ joined(map(files, shown)) ∧ errors.text = says ++ joined(map(files, complaint)) ∧ fine = all_bit(files, well)
+} {
+    have ⟨_, all⟩ := Loop::each_keeping(cat::loop<R, D, O, E>, Refl(), λ now => now.fst, reads<R, D>, names, (disk, (out, (errors, true))), ?moves,
+        Kept::and(Kept::adds(λ now => O.text(now.snd.fst), shown, ?out), Kept::and(Kept::adds(λ now => E.text(now.snd.snd.fst), complaint, ?errors), Kept::all(λ now => now.snd.snd.snd, well, Refl(), ?fine))));
+    ?moves := λ name now => by ground(one_does(now.fst, name, now.snd.fst, now.snd.snd.fst), reads);
+    ?out := λ name now => by ground(one_does(now.fst, name, now.snd.fst, now.snd.snd.fst), reads);
+    ?errors := λ name now => by ground(one_does(now.fst, name, now.snd.fst, now.snd.snd.fst), reads);
+    ?fine := λ name now => by ground(one_does(now.fst, name, now.snd.fst, now.snd.snd.fst), reads);
+    all
+}
