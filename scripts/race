@@ -21,6 +21,8 @@ HEATHER = Path(os.environ.get("HEATHER", ROOT / "target/release/heather"))
 CACHE = os.environ.get("HEATHER_CACHE", ROOT / "target/k1-cache")
 JOBS = os.cpu_count() or 1
 C = ["-std=gnu11", "-Wall", "-Wextra", "-Werror", "-fno-pie", "-fcf-protection=none", "-fno-stack-protector", "-fno-asynchronous-unwind-tables"]
+# Where a loop lies in a line of 64 bytes can matter more than what is in it. So each version is timed at these places.
+PLACES = (0, 16, 32, 48)
 NAMES = {"heather": "Heather", "gcc": "gcc -O2", "gccv": "gcc -O3 -march=native", "rust": "rustc -O"}
 
 
@@ -105,8 +107,19 @@ def parts(symbol):
     return f"{symbol}.before", symbol
 
 
+def room(far):
+    """An object file that is linked before the code, so that the code starts `far` bytes after a multiple of 64."""
+    obj = OUT / f"room-{far}.o"
+    if not obj.exists(): sh("gcc", "-x", "assembler", "-c", "-", "-o", obj, input=f'.section .text,"axR",@progbits\n.p2align 6\n.skip {far}, 0x90\n.section .note.GNU-stack,"",@progbits\n')
+    return obj
+
+
+def moved(exe, far): return exe.with_name(f"{exe.name}+{far}") if far else exe
+
+
 def executables(name, about, forms, also, peers):
-    """One executable for each version: {version: (path, the function's symbol)}."""
+    """The executables of each version: {version: (path, the function's symbol)}. The path is the one with the code
+    at a multiple of 64, and `moved` has the others."""
     source, place = BENCH / "programs" / name, OUT / "bin" / name
     place.mkdir(parents=True, exist_ok=True)
     symbol = about["forms"][0]
@@ -114,20 +127,20 @@ def executables(name, about, forms, also, peers):
     made = {}
 
     def link(version, obj, symbol=symbol, *flags):
-        exe = place / version
-        sh("gcc", "-O2", *C, *flags, "-no-pie", "-static", BENCH / "race.c", source / "case.c", obj, "-Wl,--gc-sections", "-z", "noexecstack", "-o", exe)
-        made[version] = (exe, symbol)
+        for far in PLACES:
+            sh("gcc", "-O2", *C, *flags, "-no-pie", "-static", BENCH / "race.c", source / "case.c", room(far), obj, "-Wl,--gc-sections", "-z", "noexecstack", "-o", moved(place / version, far))
+        made[version] = (place / version, symbol)
 
     def ours(version, assembly, header):
         symbol = re.search(r"^\.globl (\w+)", assembly, re.M)[1]
         (place / f"{version}.h").write_text(header)
-        (place / f"{version}.s").write_text(assembly)
+        (place / f"{version}.s").write_text(assembly.replace(".p2align 6", ".p2align 4"))
         sh("gcc", "-c", place / f"{version}.s", "-o", place / f"{version}.o")
         link(version, place / f"{version}.o", symbol, f'-DHEATHER="{place / version}.h"', f"-DFORM_{symbol}")
     if form:
         code = bytes.fromhex(forms[form]["code"])
         start = forms[form]["start"]
-        lines = [f".globl {form}", ".p2align 6"]
+        lines = [f".globl {form}", ".p2align 4"]
         for part, piece in zip(parts(form), (code[:start], code[start:])):
             if piece: lines += [f".type {part}, @function", f"{part}:", *(".byte " + ",".join(map(str, piece[i:i + 16])) for i in range(0, len(piece), 16)), f".size {part}, .-{part}"]
         ours("heather", "\n".join(lines) + "\n", forms[form]["header"])
@@ -216,8 +229,8 @@ def main():
     # Is it right?
     wrong = [f"{p} compiled in the last run, and doesn't now: {forms[a['forms'][0]]['said']}" for p, a in chosen.items() if args.check and not built[p][1]]
     for p, (versions, _) in built.items():
-        said = dict(zip(versions, parallel(lambda v: sh(versions[v][0], "check"), versions)))
-        wrong += [f"{p}: {NAMES.get(v, v)} and gcc -O2 don't give the same answers" for v in versions if said[v] != said["gcc"]]
+        said = {v: {sh(moved(versions[v][0], far), "check") for far in PLACES} for v in versions}
+        wrong += [f"{p}: {NAMES.get(v, v)} and gcc -O2 don't give the same answers" for v in versions if said[v] != said["gcc"] or len(said[v]) > 1]
     if wrong: sys.exit("\n".join(wrong))
     print(f"{sum(f is not None for _, f in built.values())} of {len(chosen)} programs compile, and all versions give the same answers")
     for p, about in chosen.items():
@@ -229,16 +242,20 @@ def main():
     small = {p: next(int(m) for m in re.findall(r"counted = (\d+)", (BENCH / "programs" / p / "case.c").read_text())) for p in chosen}
     jobs = [(p, v) for p in chosen for v in built[p][0]]
     counts = dict(zip(jobs, parallel(lambda j: count(*built[j[0]][0][j[1]], small[j[0]]), jobs)))
-    times = {j: [] for j in jobs}
+    times = {j: {far: [] for far in PLACES} for j in jobs}
     for _ in range(args.rounds):
-        for j in jobs: times[j].append(timed(built[j[0]][0][j[1]][0], quiet(), args.ms))
+        for far in PLACES:
+            for j in jobs: times[j][far].append(timed(moved(built[j[0]][0][j[1]][0], far), quiet(), args.ms))
 
     found = {}
     for p in chosen:
         found[p] = {"form": built[p][1], "refused": {f: forms[f]["said"] for f in chosen[p]["forms"] if not forms[f]["ok"]}, "versions": {}}
         for v in built[p][0]:
             c, t = counts[p, v], times[p, v]
-            sizes = [{"size": r[0][0], "items": r[0][3], "cycles": min(x[1] for x in r), "worst": max(x[1] for x in r), "half": min(x[2] for x in r)} for r in zip(*t)]
+            sizes = []
+            for i, (size, _, _, items) in enumerate(t[0][0]):
+                best = {far: min(r[i][1] for r in rounds) for far, rounds in t.items()}
+                sizes.append({"size": size, "items": items, "cycles": statistics.median(best.values()), "places": best})
             found[p]["versions"][v] = {"instructions": c["all"] / c["items"], "bytes": code_size(built[p][0][v]), "sizes": sizes, "counts": c}
     show(found)
     # For `scripts/clock`, which compares its model with this run.
@@ -248,17 +265,20 @@ def main():
     if not args.programs and not also: write(programs, found)
 
 
+def span(size): return f"({min(size['places'].values()):.2f}–{max(size['places'].values()):.2f})"
+
+
 def code_size(version):
     exe, symbol = version
     return sum(int(l.split()[1], 16) for l in sh("nm", "-S", exe).splitlines() if l.split()[-1] in parts(symbol))
 
 
 def show(found):
-    print("\nCycles for an item at each size, and the worst round in brackets.")
+    print("\nCycles for an item at each size: the middle of four places for the code, and from the best to the worst place.")
     for p, f in found.items():
-        print(f"\n{p:22}" + "".join(f"{s['size']:>19,}" for s in f["versions"]["gcc"]["sizes"]) + "   instructions")
+        print(f"\n{p:22}" + "".join(f"{s['size']:>25,}" for s in f["versions"]["gcc"]["sizes"]) + "   instructions")
         for v, r in f["versions"].items():
-            print(f"  {NAMES.get(v, v):20}" + "".join(f"{s['cycles']:10.2f} {'(%.2f)' % s['worst']:>8}" for s in r["sizes"]) + f"{r['instructions']:15.2f}")
+            print(f"  {NAMES.get(v, v):20}" + "".join(f"{s['cycles']:9.2f} {span(s):>15}" for s in r["sizes"]) + f"{r['instructions']:15.2f}")
 
 
 # ## The pages in bench/results
@@ -331,9 +351,9 @@ def page(name, about, f, facts):
     now = versions["heather"]["instructions"] if form else None
     old = "why" in about and changed_much(about.get("instructions"), now)
     out.append(about.get("why", "Nobody has looked into this one yet.") + (f" **This was written for older machine code, {old}.**" if old else "") + "\n")
-    out.append(f"Cycles for one {about['item']}: the best round, and the worst in brackets.\n\n| size | " + " | ".join(NAMES[v] for v in versions) + " |\n|--:|" + "--:|" * len(versions))
+    out.append(f"Cycles for one {about['item']}: the middle of four places for the code, and from the best to the worst place in brackets.\n\n| size | " + " | ".join(NAMES[v] for v in versions) + " |\n|--:|" + "--:|" * len(versions))
     for i, s in enumerate(versions["gcc"]["sizes"]):
-        out.append(f"| {s['size']:,} | " + " | ".join(f"{r['sizes'][i]['cycles']:.2f} ({r['sizes'][i]['worst']:.2f})" for r in versions.values()) + " |")
+        out.append(f"| {s['size']:,} | " + " | ".join(f"{r['sizes'][i]['cycles']:.2f} {span(r['sizes'][i])}" for r in versions.values()) + " |")
     out.append("| instructions | " + " | ".join(f"{r['instructions']:.2f}" for r in versions.values()) + " |")
     out.append("| bytes of code | " + " | ".join(str(r["bytes"]) for r in versions.values()) + " |\n")
     for refused, said in f["refused"].items(): out.append(f"The compiler refuses `{refused}`:\n\n```\n{said.split(chr(10) + 'exports = ')[0]}\n```\n")

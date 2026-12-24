@@ -38,7 +38,7 @@ in the second, and in neither.
 | rustc -O | Rust as one writes it, with its tests of places |
 
 On a page, the number in front of an instruction says how often it runs for one item. **These counts are exact, and the times aren't.** The machine is shared, so a difference below
-about 10% means nothing. Two versions with the same instructions can differ by that much through where a loop starts.
+about 10% means nothing.
 
 ## How it measures
 
@@ -46,8 +46,10 @@ about 10% means nothing. Two versions with the same instructions can differ by t
   All answers have to be those of `gcc -O2`.
 - **Instructions** are counted by stopping the processor after each one. This works on machines that hide their counters, as most cloud machines do.
 - **Cycles** are time stamp ticks, divided by the ticks of a chain of additions that takes one cycle for each. It runs before and after, so a change of the clock doesn't matter.
-- **Turns.** All versions take a turn, then all take another, three times. The tables have the best round, and the worst in brackets. If the two are far apart, something else was running.
-- **One function in each file**, starting at a multiple of 64. Otherwise its place would depend on what was compiled before it.
+- **Turns.** All versions take a turn, then all take another, three times, and the best round counts.
+- **Four places.** The same code can take 1.4 times as long when it starts 16 bytes later, and [nobody knows why yet](../issues/native-loop-placement.md). So each version runs with its start at 0, 16, 32 and
+  48 bytes after a multiple of 64. The tables have the middle of the four, and in brackets the best and the worst place. If two versions' brackets overlap, neither is faster for certain.
+- **One function in each file.** Otherwise its place would depend on what was compiled before it.
 - **All that a call runs** counts: the test at its start, if the function has one, and the routines that it calls. On a page, "a call starts here" marks where C enters.
 
 Two things that misled us before: a compiler can drop work whose result nobody uses, so every answer is used. And a short input that comes again
