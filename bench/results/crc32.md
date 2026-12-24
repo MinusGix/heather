@@ -1,6 +1,6 @@
 # crc32: a table of constants, and a load that waits for another
 
-2026-12-24 10:29 UTC, commit 99bbe3464 with changes  
+2026-12-24 11:13 UTC, commit 50e2567f4  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 7.84 (7.84) | 7.85 (7.85) | 7.85 (7.85) | 7.84 (7.86) |
-| 524,288 | 7.92 (7.93) | 7.94 (7.94) | 7.94 (7.94) | 7.95 (7.97) |
-| 16,777,216 | 7.99 (8.06) | 8.03 (8.16) | 8.01 (8.05) | 8.02 (8.15) |
+| 16,384 | 7.49 (7.83) | 7.54 (7.86) | 7.45 (7.75) | 7.67 (7.86) |
+| 524,288 | 7.61 (8.13) | 7.73 (7.96) | 7.44 (7.94) | 7.86 (7.94) |
+| 16,777,216 | 7.98 (8.64) | 7.87 (8.28) | 7.96 (8.02) | 7.99 (8.25) |
 | instructions | 10.03 | 9.03 | 9.03 | 6.55 |
 | bytes of code | 1094 | 51 | 51 | 132 |
 
