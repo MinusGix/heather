@@ -1334,7 +1334,7 @@ Minus: "Proof getting huge is usually a sign of needing more compositional piece
 | The short table says no more than the rules | 6,120 | |
 | Part 5: from the compiler's code to the small language | 5,970 | |
 | Loops always settle, and Rust's sentence about two references | 3,410 | **not needed for the theorem about the machine.** It doesn't import them |
-| `&` as a copy | 940 | not needed for it either |
+| `&` as a copy | 940 | not needed for it either. [What both are good for](../../issues/ownership-theorems-for-people.md) |
 | The check, put together | 950 | needed |
 | **Together** | **22,740** | |
 
@@ -1346,7 +1346,7 @@ A block that has one name for good is renamed by nobody. In [`blocks_in_heap.hth
 
 **2. Check the answer, and not the one who finds it.** The check keeps a table that is quick to look things up in. 6,120 lines prove that each step on this table is right: a new row, a renamed one, two tables that meet, a call. But one short theorem (`tells_weaker`, 19 lines) already says: *if a comparison finds that this table claims no more than that one, it is so*. The check uses it where a routine begins and where it ends. Used after every step, nobody would have to prove how the table is made, and that a loop settles wouldn't matter either.
 
-*What it costs:* time. Comparing two whole tables after each operation is what the first version did, and it was too slow with a hundred names. It would have to compare only the rows that an operation touches. I believe that this works, and I haven't tried it.
+*What it costs:* time. Comparing two whole tables after each operation is what the first version did, and it was too slow with a hundred names. It would have to compare only the rows that an operation touches. I believe that this works, and I haven't tried it. [What one comparison costs](../../issues/ownership-compare-tables.md) is measured.
 
 **3. Values, and not registers.** The small language has registers that are written again. The compiler's code has values, and each keeps its number for good. About 1,200 lines of part 5 are only about copying values into registers before a jump, and that none is overwritten too early.
 
