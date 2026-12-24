@@ -9,14 +9,16 @@
 ## Class F branches verified on `origin` (after `git fetch origin`)
 
 Present on `origin`:
-- `origin/claude/build-notation` (`62776fdeb`)
+- `origin/claude/build-notation` (`8f4629adf`)
 - `origin/claude/machine-code` (`f56709cdd`)
+- `origin/claude/optimizer` (`74bc518a6`)
+- `origin/claude/ownership-design` (`c4540724e`)
 - `origin/claude/editor` (`431efaa7c`)
-- Also active on 2026-12-23: `origin/claude/cli-projects` (`2061e3289`), `origin/claude/design-calls` (`d163c90e6`), `origin/claude/design-division` (`3ab0e1a79`), `origin/claude/design-goals` (`09eed1379`), `origin/claude/design-notation` (`02d7a54b9`), `origin/claude/sentinel-images`, `origin/claude/sentinel-status`, `origin/claude/style-d71c8c`
-- Older optimizer branches: `origin/claude/bytes-level-optimizer-integration-t4afv7`, `origin/claude/bytes-level-optimizer-r3-zg70kz`, `origin/claude/bytes-level-optimizer-round-2-tmcvy1`
+- `origin/claude/check-speed` (`8d3d3284f`)
+- Also active: `origin/claude/nice-einstein-bw01bs` (kernel soundness/fuzz/limits), `origin/claude/cli-projects` (`2061e3289`), `origin/claude/design-calls` (`d163c90e6`), `origin/claude/design-division` (`3ab0e1a79`), `origin/claude/design-goals` (`09eed1379`), `origin/claude/design-notation` (`02d7a54b9`), `origin/claude/sentinel-images`, `origin/claude/sentinel-status`, `origin/claude/style-d71c8c`
 
 Not found on `origin`:
-- `claude/object-files`, `claude/optimizer`, `claude/ownership-design`, `claude/check-speed`, `claude/kernel-review`
+- `claude/object-files`, `claude/kernel-review`
 
 ## Area Status
 
@@ -26,7 +28,7 @@ Not found on `origin`:
 | 2 | Tactics & automation | 30 | 47,492 | `02-tactics.md` | **done** (30/30) | **done** (0 removed, 13 reclass, 7 conf) |
 | 3 | Messages | 12 | 11,105 | `03-messages.md` | **done** (12/12) | **done** (0 removed, 2 reclass, 9 conf) |
 | 4 | Library | 1,053 | 813,718 | `04-library.md` | pending | pending |
-| 5 | Tests | 1,191 | 266,788 | `05-tests.md` | pending | pending |
+| 5 | Tests | 1,191 | 266,788 | `05-tests.md` | **done** (1,191/1,191) | **done** (2 sub-claims removed, 7 reclass, 11 conf) |
 | 6 | Kernel & trust | 55 | 64,309 | `06-kernel-trust.md` | **done** (55/55) | **done** (0 removed, 2 reclass, 8 conf) |
 | 7 | Commands | 52 | 58,652 | `07-commands.md` | **done** (52/52) | **done** (0 removed, 8 reclass, 11 conf) |
 | 8 | Editors & web | 56 | 11,785 | `08-editors-web.md` | **done** (56/56) | **done** (0 removed, 7 reclass, 12 conf) |
