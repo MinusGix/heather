@@ -83,6 +83,14 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
 - `let (a, b) := f(x);` in a proof names the parts of a pair or another record: `a` is `f(x).fst`, so what is
   proved about one is proved about the other. If the goal should say `(a, b)` where it says `f(x)`, take
   `match f(x) { (a, b) => … }`.
+- The parts of a tuple can have names: `(out: a, errors: b)` has the type `(out: Text, errors: Text)`, and `t.out` takes
+  a part. `let (out: o, errors: e) := t`, `let (errors: e, ..) := t` and `let (o, e) := t` take it apart. A result type is
+  written the same way: `fn split(xs: List<A>) → (left: List<A>, right: List<A>)`. Underneath it is the pair `(a, b)`, so a
+  tuple without names can stand for it, `t.fst` works, and nothing is declared. Two types with the same parts under
+  different names don't fit. In a theorem about something that changes,
+  `let was := (out: out.text, errors: errors.text);` keeps what was there before
+  ([named.hthr](../crates/k1-cli/tests/named.hthr)). One gap: `(x: A, y: B) → C` is a function with two arguments, so one
+  that takes such a tuple is `((x: A, y: B)) → C`.
 - `namespace Bound<K: OrderedRing>({ d: K → Sort }) { … }` puts these parameters in
   front of every `fn` and `theorem` inside. `section<…>(…) { … }` does it without a name.
 - A theorem's name can stand where a `∀` is expected, also when calls leave out some
@@ -366,8 +374,9 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
   loop uses parameters of `f` or other locals from outside, it takes them as arguments:
   `f::loop(n)`. So does its equation, before the variables.
 - The state of a loop is a tuple of the variables that its body assigns, in the order of
-  their declarations. One variable is the state by itself. A `for` puts the round's
-  number, or the rest of the list, in front: `(i, state)`.
+  their declarations, and the parts have their names: `now.total`, and in a type `(i: u64, total: ℕ)`. Of two variables with
+  the same name the later one has it. One variable is the state by itself. A `for` puts the round's number, or the rest of
+  the list, in front: `(i, state)`. An `if` or a `match` that assigns several variables gives the same tuple.
 - `f::loop_eq(i, total)` says what one round does, for any values of the variables:
   `Loop::run(f::loop, (i, total))` is a choice between the next round and the result.
   Use it as you use `f_eq`, usually in an induction.

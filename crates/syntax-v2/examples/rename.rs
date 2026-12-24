@@ -222,7 +222,7 @@ impl Source {
                 Surface::WithinFor(_, n, _)
                     | Surface::WithinUntyped(_, n) => names.push(*n),
                 Surface::Invert(_, ns) => names.extend(ns),
-                Surface::Section(_, params) | Surface::NamedResult(_, params) | Surface::Method(_, params, _) =>
+                Surface::Section(_, params) | Surface::NamedTuple(_, params) | Surface::Method(_, params, _) =>
                     names.extend(params.iter().map(|p| p.kind.name)),
                 _ => {}
             }

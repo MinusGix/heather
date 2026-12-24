@@ -1613,7 +1613,7 @@ impl Arena {
         equal
     }
 
-    fn within(&mut self, f: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
+    pub(super) fn within(&mut self, f: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
         let rest = self.levels.fuel.saturating_sub(super::calls::TRIAL);
         self.levels.fuel -= rest;
         self.next_ask = self.next_ask.saturating_sub(rest);

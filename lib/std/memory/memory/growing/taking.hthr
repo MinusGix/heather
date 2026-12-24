@@ -238,7 +238,7 @@ theorem refuse_next({ ps: List<Piece> }, { n, k: Nat }, so_far: Refuse(ps, n, k)
 }
 
 // The memory, and the block if there is one.
-fn So_far → Type { Sigma(λ(_: Growing) => Sigma(λ(_: Bool) => u64)) }
+fn So_far → Type { (self: Growing, found: Bool, b: u64) }
 
 fn any_next(n, i, k: u64, g: Growing, found: Bool, b: u64) → So_far {
     match (Growing::take_in(g, k - 1 - i, n)).fst {

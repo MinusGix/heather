@@ -79,7 +79,7 @@ fn Given_back(h: Growing, ps: List<Piece>, b: Nat, at, k: Nat, after: Growing, f
 }
 
 // One round of `give`.
-fn give_round(k, b, n, i: u64, g: Growing, found: Bool) → Sigma(λ(_: Growing) => Bool) {
+fn give_round(k, b, n, i: u64, g: Growing, found: Bool) → (self: Growing, found: Bool) {
     let next := Growing::give_if(g, found, k - 1 - i, b, n);
     if ! found { (next.fst, next.snd) } else { (g, found) }
 }

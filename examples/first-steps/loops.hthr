@@ -31,7 +31,7 @@ theorem sum_from(i: Nat):
         Succ(j) with (ih) => λ total => {
             have round: Loop::run(sum_to::loop, (Succ(j), total)) == Loop::run(sum_to::loop, (j, total + Succ(j))) =
                 one_round(Succ(j), total, by omega);
-            have rest: Loop::run(sum_to::loop, (Succ(j), total)).snd == total + Succ(j) + up_to(j) =
+            have rest: Loop::run(sum_to::loop, (Succ(j), total)).total == total + Succ(j) + up_to(j) =
                 by rw(round, ih(total + Succ(j)));
             chain(rest, by omega)
         }
@@ -51,7 +51,7 @@ fn move(n: Nat) → Nat {
 }
 theorem move_all(n: Nat): move(n) == n {
     // What the loop keeps, the variables at the start, and what one wants to know.
-    Loop::keeps(move::loop, λ now => now.fst + now.snd == n, (n, 0), Q = λ now => now.snd == n,
+    Loop::keeps(move::loop, λ now => now.left + now.out == n, (n, 0), Q = λ now => now.out == n,
         // It is still true after a round.
         round = λ now more same => by omega,
         // It gives the result once the test fails.

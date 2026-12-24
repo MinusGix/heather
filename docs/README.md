@@ -50,7 +50,7 @@ Language:
 - [Operations on places](native/place-operations.md): what references add to the compiler's language. One page, for whoever works on the reader, the optimizer or machine code.
 - [Running out of memory](native/ran-out.md), as a second way to return: what comes back, what a caller does, the two theorems, and what it costs. One page, for the same readers.
 - [From `Vec` to memory](native/push-to-memory.md): `Vec` as library code on owned blocks, what the compiler has to know of a block, and what the reader, memory and ownership each do for it.
-- [Memory](native/memory-design.md): who gives it, what happens when there is none left, what new memory holds, who gives it back, and why that needs no effects. [One program](native/program-memory.md) goes all the way, from a growing list to the file that Linux starts.
+- [Memory](native/memory-design.md): who gives it, what happens when there is none left, what new memory holds, who gives it back, and why that needs no effects. [One page](native/program-memory.md) shows what happens at each `push`, with a memory that asks Linux, a fixed room, and an arena.
 
 Proofs, library and tests:
 
