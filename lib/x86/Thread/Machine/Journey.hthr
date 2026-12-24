@@ -75,7 +75,7 @@ import x86::Machine::Fair;
 
 // Where the thread is at time `x`: on a processor, or away until the kernel gives it back.
 inductive Where(n: Nat, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), I, K: Views, x: Nat) {
-    amid(j: Home(n), rest: Prog<Regs>, runs: calm.runs(x) == Some(j), now: RunningTime(_, isa, cfg, own, run, I, K, x, j, rest)),
+    amid(j: Home(n), rest: Prog<Regs>, resumed: Bool, runs: calm.runs(x) == Some(j), now: RunningTime(_, isa, cfg, own, run, I, K, resumed, x, j, rest)),
     between(back: Back(_, isa, cfg, own, run, calm, I, x)),
     gone(until: Nat, later: Lt(x, until), none: (w: Nat) → Le(x, w) → Lt(w, until) → calm.runs(w) == None, back: Back(_, isa, cfg, own, run, calm, I, until))
 }
@@ -99,12 +99,13 @@ namespace Undisturbed {
 
     theorem travels_one({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), I, K: Views, leads: (j: Home(n)) → At::Leads(isa, cfg.cpu(j.processor), own, I, K), t, x: Nat, h: Place(_, isa, cfg, own, run, calm, I, K, t, x)): Or::<Place(_, isa, cfg, own, run, calm, I, K, t, x + 1), Reached(_, isa, cfg, own, run, calm, K, t)> {
         match h.at {
-            amid(j, rest, runs, now) => {
+            amid(j, rest, resumed, runs, now) => {
                 have safe: Safe(_, isa, cfg, own, run, calm, t, x + 1) = safe_next(calm, t, x, h.safe, able(calm, x, j, runs, Running::runnable(now)));
                 match mid_step(calm, x, j, runs, now) {
-                    idle(now, idles) => Inl(Place(from = up_one(h.from), safe = safe, at = Where::amid(j, rest, calm.stays(x, j, runs, Label::goes_stays(Label::idles_goes(idles))), now))),
-                    replied(q1, k1, a1, asked, now, goes) => Inl(Place(from = up_one(h.from), safe = safe, at = Where::amid(j, k1(a1), calm.stays(x, j, runs, Label::goes_stays(goes)), now))),
+                    idle(now, idles) => Inl(Place(from = up_one(h.from), safe = safe, at = Where::amid(j, rest, resumed, calm.stays(x, j, runs, Label::goes_stays(Label::idles_goes(idles))), now))),
+                    replied(q1, k1, a1, asked, now, goes) => Inl(Place(from = up_one(h.from), safe = safe, at = Where::amid(j, k1(a1), resumed, calm.stays(x, j, runs, Label::goes_stays(goes)), now))),
                     finished(now, ready', stays) => Inr(Reached(until = x + 1, from = up_one(h.from), safe = safe, back = Back(home = j, runs = calm.stays(x, j, runs, stays), at = now, ready = ready'))),
+                    stalled(_, label, _, _, _, now, ready') => Inl(Place(from = up_one(h.from), safe = safe, at = Where::between(Back(home = j, runs = calm.stays(x, j, runs, Label::commit_stays(label)), at = now, ready = ready')))),
                     away(w) => Inl(Place(from = up_one(h.from), safe = safe, at = arrives(calm, K, x, w.until, w.later, w.none, w.back)))
                 }
             },
@@ -112,8 +113,8 @@ namespace Undisturbed {
                 let j = back.home;
                 have safe: Safe(_, isa, cfg, own, run, calm, t, x + 1) = safe_next(calm, t, x, h.safe, able(calm, x, j, back.runs, same_image(Status::runnable, back.ready)));
                 match first_step(calm, x, j, leads(j), back.runs, back.at, back.ready) {
-                    idle(now, ready', idles) => Inl(Place(from = up_one(h.from), safe = safe, at = Where::between(Back(home = j, runs = calm.stays(x, j, back.runs, Label::goes_stays(Label::idles_goes(idles))), at = now, ready = ready')))),
-                    begun(rest, now, goes) => Inl(Place(from = up_one(h.from), safe = safe, at = Where::amid(j, rest, calm.stays(x, j, back.runs, Label::goes_stays(goes)), now))),
+                    idle(now, ready', _, idles) => Inl(Place(from = up_one(h.from), safe = safe, at = Where::between(Back(home = j, runs = calm.stays(x, j, back.runs, Label::goes_stays(Label::idles_goes(idles))), at = now, ready = ready')))),
+                    begun(rest, now, goes) => Inl(Place(from = up_one(h.from), safe = safe, at = Where::amid(j, rest, resumeAt(run.state(x), j.processor), calm.stays(x, j, back.runs, Label::goes_stays(goes)), now))),
                     away(w) => Inl(Place(from = up_one(h.from), safe = safe, at = arrives(calm, K, x, w.until, w.later, w.none, w.back)))
                 }
             },
@@ -138,7 +139,10 @@ namespace Undisturbed {
     theorem settles_down({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), I, K: Views, leads: (j: Home(n)) → At::Leads(isa, cfg.cpu(j.processor), own, I, K), t, u: Nat, settled: Settled(_, isa, cfg, own, run, calm, u), h: Place(_, isa, cfg, own, run, calm, I, K, t, u)): Reached(_, isa, cfg, own, run, calm, K, t) {
         have still: Quiet(_, isa, cfg, own, run, calm, u, u) = |y, k, from, before, runs, completes| no_time(from, before);
         match h.at {
-            amid(j, rest, runs, now) => finishes(calm, I, K, t, u, settled, j, rest)(u, Onward(from = h.from, after = le_refl(u), quiet = still, safe = h.safe, runs = runs), now),
+            amid(j, rest, resumed, runs, now) => match finishes(calm, I, K, resumed, t, u, settled, j, rest)(u, Onward(from = h.from, after = le_refl(u), quiet = still, safe = h.safe, runs = runs), now) {
+                Inl(done) => done,
+                Inr(w) => again(calm, I, K, leads, t, u, settled, j, w.snd)
+            },
             between(back) => begins(calm, I, K, leads, t, u, settled, back.home, u, Onward(from = h.from, after = le_refl(u), quiet = still, safe = h.safe, runs = back.runs), back.at, back.ready),
             gone(until, later, none, back) => {
                 have quiet: Quiet(_, isa, cfg, own, run, calm, u, until) = |y, k, from, before, runs, completes| nobody(calm, none(y, from, before), runs);

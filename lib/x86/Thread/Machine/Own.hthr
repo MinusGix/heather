@@ -134,20 +134,27 @@ namespace Holding {
 
     theorem after_same(s: Stored, mem: Bytewise, la: Linear, b: Byte, h: b == mem(la)): List::foldl(|b, x| if beq(la, x.fst) { x.snd } else { b }, b, s) == Stored::after(s, mem)(la) { same_image(|b: Byte| List::foldl(|b, x| if beq(la, x.fst) { x.snd } else { b }, b, s), h) }
 
-    // Processor `j` stores.
-    theorem stores({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, placed: Placed(own, f, t), h: Holding(_, own, f, t, j, m, mem), s: Stored, may: Each(|x| own.writes(x.fst) == true, s)): Holding(_, own, f, t, j, Memory::noteWrites(Memory::enqueue(m, Agent::processor(j), BufferEntry::write(StoreKind::plain, Stored::at(Frames::place(f), s))), Agent::processor(j), StoreKind::plain, Bytes::loc(Stored::at(Frames::place(f), s))), Stored::after(s, mem)) {
+    // Processor `j` puts the entry `e` in its buffer: a store of the thread or a fence.
+    theorem waits({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, placed: Placed(own, f, t), h: Holding(_, own, f, t, j, m, mem), s: Stored, may: Each(|x| own.writes(x.fst) == true, s), e: BufferEntry, bytes: BufferEntry::bytes(e) == Stored::at(Frames::place(f), s)): Holding(_, own, f, t, j, Memory::enqueue(m, Agent::processor(j), e), Stored::after(s, mem)) {
         let me = Agent::processor(j);
-        let e = BufferEntry::write(StoreKind::plain, Stored::at(Frames::place(f), s));
         let q = Table::get(m.buffer, me);
         have waiting: Table::get(Table::set(m.buffer, me, append(q, [e])), me) == append(q, [e]) = same_key(m.buffer, me, append(q, [e]));
-        have seen: (la: Linear) → through(m.contents, Table::get(Table::set(m.buffer, me, append(q, [e])), me), Frames::place(f, la)) == Address::byteAfter(Frames::place(f, la), seenAt(m, j, f, la), Stored::at(Frames::place(f), s)) = |la| chain(same_image(|q| through(m.contents, q, Frames::place(f, la)), waiting), through_store(m.contents, q, e, Frames::place(f, la)));
-        let m' = Memory::noteWrites(Memory::enqueue(m, me, e), me, StoreKind::plain, Bytes::loc(Stored::at(Frames::place(f), s)));
-        make(own, f, t, j, m', Stored::after(s, mem), h.entries, |la, r| chain(seen(la), chain(Placed::stored(placed, la, Inl(r), s, seenAt(m, j, f, la), may), after_same(s, mem, la, seenAt(m, j, f, la), h.data(la, r)))), |la, b, c| chain(seen(la), chain(code_stays(placed, la, b, c, s, seenAt(m, j, f, la), may), h.code(la, b, c))), |a, other| eq_subst_l(AllAvoid(own, f, t), other_key(m.buffer, me, append(q, [e]), a, other), h.others(a, other)), eq_subst_l(AllAvoid(Rights::fixed(own), f, t), waiting, |x, held| match Member::split(q, [e], held) {
+        have seen: (la: Linear) → through(m.contents, Table::get(Table::set(m.buffer, me, append(q, [e])), me), Frames::place(f, la)) == Address::byteAfter(Frames::place(f, la), seenAt(m, j, f, la), Stored::at(Frames::place(f), s)) = |la| chain(same_image(|q| through(m.contents, q, Frames::place(f, la)), waiting), chain(through_store(m.contents, q, e, Frames::place(f, la)), same_image(|b: Bytes| Address::byteAfter(Frames::place(f, la), seenAt(m, j, f, la), b), bytes)));
+        make(own, f, t, j, Memory::enqueue(m, me, e), Stored::after(s, mem), h.entries, |la, r| chain(seen(la), chain(Placed::stored(placed, la, Inl(r), s, seenAt(m, j, f, la), may), after_same(s, mem, la, seenAt(m, j, f, la), h.data(la, r)))), |la, b, c| chain(seen(la), chain(code_stays(placed, la, b, c, s, seenAt(m, j, f, la), may), h.code(la, b, c))), |a, other| eq_subst_l(AllAvoid(own, f, t), other_key(m.buffer, me, append(q, [e]), a, other), h.others(a, other)), eq_subst_l(AllAvoid(Rights::fixed(own), f, t), waiting, |x, held| match Member::split(q, [e], held) {
             Inl(old) => h.pending(x, old),
             Inr(new) => match Member::cases(new) {
-                Inl(here) => eq_subst_l(|x: BufferEntry| Avoids(Rights::fixed(own), f, t, BufferEntry::bytes(x)), here, Placed::store_avoids(placed, s, may)),
+                Inl(here) => eq_subst_l(|x: BufferEntry| Avoids(Rights::fixed(own), f, t, BufferEntry::bytes(x)), here, eq_subst_l(Avoids(Rights::fixed(own), f, t), bytes, Placed::store_avoids(placed, s, may))),
                 Inr(more) => Member::none(more)
             }
-        }), eq_subst_l(RightCopies(own, f), same_key(m.prefetched, me, List::map(|x| Prefetched::note(x, StoreKind::plain, Bytes::loc(Stored::at(Frames::place(f), s))), Table::get(m.prefetched, me))), noted(h.copies, StoreKind::plain, Bytes::loc(Stored::at(Frames::place(f), s)))))
+        }), h.copies)
+    }
+
+    // Processor `j` stores.
+    theorem stores({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, placed: Placed(own, f, t), h: Holding(_, own, f, t, j, m, mem), kind: StoreKind, s: Stored, may: Each(|x| own.writes(x.fst) == true, s)): Holding(_, own, f, t, j, Memory::noteWrites(Memory::enqueue(m, Agent::processor(j), BufferEntry::write(kind, Stored::at(Frames::place(f), s))), Agent::processor(j), kind, Bytes::loc(Stored::at(Frames::place(f), s))), Stored::after(s, mem)) {
+        let me = Agent::processor(j);
+        let bytes = Stored::at(Frames::place(f), s);
+        let e = BufferEntry::write(kind, bytes);
+        let w = waits(placed, h, s, may, e, Refl());
+        make(own, f, t, j, Memory::noteWrites(Memory::enqueue(m, me, e), me, kind, Bytes::loc(bytes)), Stored::after(s, mem), w.entries, w.data, w.code, w.others, w.pending, eq_subst_l(RightCopies(own, f), same_key(m.prefetched, me, List::map(|x| Prefetched::note(x, kind, Bytes::loc(bytes)), Table::get(m.prefetched, me))), noted(h.copies, kind, Bytes::loc(bytes))))
     }
 }

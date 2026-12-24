@@ -3,6 +3,8 @@
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop::{ chain, flip };
 import std::num;
+import x86::Config::Feature;
+import x86::Thread::Features;
 import x86::Base::Address;
 import x86::Base::Bits;
 import x86::Base::Prelude;
@@ -65,6 +67,11 @@ fn Rights::Holds(own: Rights, la: Linear, bytes: List<Byte>) → Sort {
 // The bytes encode `i` in 64-bit code on every processor, with APX or without.
 fn Decodes(bytes: List<Byte>, i: Instr) → Sort { (cpu: CpuModel, apx: Bool) → Encodable::decodeBytes(Dialect(cpu = cpu, mode = Mode::long64, apxEnabled = apx, allSegments = false), bytes) == Some(i) }
 
+// The same for every processor that has these features.
+fn DecodesWith(features: List<Feature>, bytes: List<Byte>, i: Instr) → Sort { (cpu: CpuModel, apx: Bool) → CpuModel::HasAll(cpu, features) → Encodable::decodeBytes(Dialect(cpu = cpu, mode = Mode::long64, apxEnabled = apx, allSegments = false), bytes) == Some(i) }
+
+theorem Decodes::with_features(features: List<Feature>, bytes: List<Byte>, i: Instr, h: Decodes(bytes, i)): DecodesWith(features, bytes, i) { |cpu, apx, _| h(cpu, apx) }
+
 theorem self_bytes(xs: List<Byte>): beq(xs, xs) == true {
     match xs {
         Nil => Refl(),
@@ -76,7 +83,7 @@ theorem none_not_some<A>({ P: Sort }, { x: A }, h: None<A> == Some(x)): P { impo
 
 theorem at_rip(v: View, la: Linear, e: v.rip == la): v == v with { rip = la } {
     match v generalizing (e) {
-        View::mk(gpr, flags, rip, mem, kept) => map_eq(|la: Linear| View(gpr = gpr, flags = flags, rip = la, mem = mem, kept = kept), rip, la, e)
+        View::mk(gpr, flags, rip, mem, vec, kept) => map_eq(|la: Linear| View(gpr = gpr, flags = flags, rip = la, mem = mem, vec = vec, kept = kept), rip, la, e)
     }
 }
 
