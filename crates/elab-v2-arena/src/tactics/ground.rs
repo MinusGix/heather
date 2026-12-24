@@ -461,17 +461,20 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
 
     fn run(&mut self, goal: Local, facts: &[(Local, Local, bool)]) -> Result<Local> {
         if facts.is_empty() && let Some(proof) = self.run_alone(goal)? { return Ok(proof) }
-        let mut queue = self.enter_context()?;
+        let (types, mut given) = (self.enter_variables()?, VecDeque::new());
         for &(proof, prop, back) in facts {
             let f = self.enter_fact(prop, proof)?;
             let atoms = self.stuck_parts(f.prop)?;
             self.focus.extend_from_slice(&atoms);
             self.given.insert(f.proof);
-            if !self.general(f, back)? { queue.push_back(f); self.offer(f)?; }
+            if !self.general(f, back)? { given.push_back(f); self.offer(f)?; }
         }
         self.keep_rules()?;
         let goal = self.enter(goal)?;
         let vars = self.context.clone();
+        if let Some(proof) = self.given_alone(given.clone(), goal)? { return self.abstracted(proof, &vars) }
+        let mut queue = self.facts_around(types)?;
+        queue.extend(given);
         if let Some(proof) = self.unopened(queue.iter().copied().collect(), goal)? { return self.abstracted(proof, &vars) }
         let atoms = self.stuck_parts(goal)?;
         self.focus.extend_from_slice(&atoms);
@@ -493,6 +496,27 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         self.abstracted(proof, &vars)
     }
 
+    /// A proof from the given facts alone, without cases. What is around can be large
+    /// and have nothing to do with a contradiction in them.
+    fn given_alone(&mut self, queue: VecDeque<Fact>, goal: Local) -> Result<Option<Local>> {
+        if queue.is_empty() || self.context.is_empty() { return Ok(None) }
+        if let Some(proof) = self.unopened(queue.iter().copied().collect(), goal)? { return Ok(Some(proof)) }
+        let mut s = State { facts: vec![], equations: vec![], index: HashMap::default(), queue, goal, depth: 0 };
+        let rules = self.rules.clone();
+        let bad = self.saturate(&mut s)?;
+        self.rules = rules;
+        let bad = match bad {
+            None if s.facts.iter().any(|f| self.is_number_claim(f.prop)) => {
+                s.goal = self.el.a.put(N::Empty(0))?;
+                let bad = self.arithmetic(&s)?;
+                self.doubts.clear();
+                bad
+            }
+            bad => bad,
+        };
+        bad.map(|bad| self.absurd(goal, bad)).transpose()
+    }
+
     fn search(&mut self, how: &str, state: State) -> Result<Option<Local>> {
         let (span, steps) = (trace::span("search", None, String::new), self.el.a.levels.steps());
         let found = self.solve(state);
@@ -510,14 +534,29 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         Ok(false)
     }
 
-    /// Make our variables for those of the context, whose claims are facts.
     fn enter_context(&mut self) -> Result<VecDeque<Fact>> {
-        let mut queue = VecDeque::new();
-        let unnamed = self.el.unnamed_equations();
+        let types = self.enter_variables()?;
+        self.facts_around(types)
+    }
+
+    /// Make our variables for those of the context. Gives their types.
+    fn enter_variables(&mut self) -> Result<Vec<Local>> {
+        let mut types = vec![];
         for i in 0..self.el.ctx.len() {
             let ty = self.enter(self.el.ctx[i].1)?;
             let x = self.variable(ty)?;
             self.context.push(x);
+            types.push(ty);
+        }
+        Ok(types)
+    }
+
+    /// The claims in the context. To find them, every type is opened.
+    fn facts_around(&mut self, types: Vec<Local>) -> Result<VecDeque<Fact>> {
+        let mut queue = VecDeque::new();
+        let unnamed = self.el.unnamed_equations();
+        for (i, ty) in types.into_iter().enumerate() {
+            let x = self.context[i];
             if unnamed.contains(&i) { continue }
             if self.claims(ty)? { queue.push_back(Fact { prop: ty, proof: x }) } else { self.known_fields(ty, x, 0, &mut queue)? }
         }
@@ -956,7 +995,11 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
 
     /// A proof that takes no case distinction and at most a choice of sides.
     fn obvious(&mut self, s: &State, goal: Local) -> Result<Option<Local>> {
+        // `¬p` is a name for `p → Void`, and that is one for `Empty`. The facts are written without.
+        let goal = self.value(goal)?;
+        let goal = self.exposed_within(goal)?;
         if let Some(proof) = self.evident(s, goal)? { return Ok(Some(proof)) }
+        if let N::Pi(p, q) = self.el.a.get(goal) && matches!(self.el.a.get(q), N::Empty(0)) { return self.refuted(s, p) }
         for (ctor, params, field) in self.alternatives(goal)? {
             if let Some(x) = self.obvious(s, field)? {
                 let c = self.constructor(ctor, goal)?;
@@ -983,6 +1026,41 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         let c = self.constructor(ctor, goal)?;
         let c = self.el.a.apply(c, &params)?;
         self.el.a.apply(c, &made).map(Some)
+    }
+
+    /// A function from `claim` to `Empty`, where one can be made from what is known
+    /// about the parts of the claim.
+    fn refuted(&mut self, s: &State, claim: Local) -> Result<Option<Local>> {
+        let empty = self.el.a.put(N::Empty(0))?;
+        // From `¬p`, a proof of `p` makes the contradiction.
+        if let N::Pi(p, q) = self.el.a.get(claim) {
+            if q != empty { return Ok(None) }
+            let Some(x) = self.obvious(s, p)? else { return Ok(None) };
+            let h = self.variable(claim)?;
+            let bad = self.el.a.put(N::App(h, x))?;
+            return self.lambda(claim, h, bad).map(Some);
+        }
+        let h = self.variable(claim)?;
+        if let Some(parts) = self.parts_of(claim, h)? {
+            for Fact { prop, proof } in parts {
+                let not = self.el.a.put(N::Pi(prop, empty))?;
+                let Some(f) = self.obvious(s, not)? else { continue };
+                let bad = self.el.a.put(N::App(f, proof))?;
+                return self.lambda(claim, h, bad).map(Some);
+            }
+            return Ok(None)
+        }
+        let cases = self.alternatives(claim)?;
+        if cases.is_empty() { return Ok(None) }
+        let mut minors = vec![];
+        for (_, _, field) in cases {
+            let not = self.el.a.put(N::Pi(field, empty))?;
+            let Some(f) = self.obvious(s, not)? else { return Ok(None) };
+            minors.push(f);
+        }
+        let shape = self.shape(claim)?;
+        let motive = self.el.a.put(N::Lam(claim, empty))?;
+        self.recursor(&shape, 0, motive, &minors).map(Some)
     }
 
     /// The goal and the facts are in their final form.
