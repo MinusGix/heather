@@ -11,6 +11,7 @@ document that this section links to.
 
 - [The principles](../PRINCIPLES.md): one language to machine bytes, optimization that carries its proof, a small kernel, an honest account of what a binary rests on, and independent checks.
 - [The trust base](trust-base.md): what you trust when Heather says "proved", in plain language. Update it whenever the kernels, their shortcuts or the build path change.
+- [Questions for Minus](questions.md): what waits for a decision, and what to read for it.
 - [Core queue](../work/README.md) for current requests, handoffs and decisions.
 - [Roadmap](roadmap.md): the areas, their priority, the milestones.
 - [Review of the issues, December 2026](infrastructure/issue-review-2026-12.md): what the change of kernels lost, and what to bring back first.
