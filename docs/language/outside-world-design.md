@@ -5,7 +5,8 @@ compiling and not a kernel rule. `main` is generic too, so there is no `Io` type
 callbacks (§8) and the meaning of loops without an end (§9). §11 has the open questions.
 
 **The library is built, 2026-12-24.** [What is built](#13-what-is-built) shows it, with seven programs, the three assumptions about Linux, and what
-came out different from the plan. [What machine code has to give](#14-what-machine-code-has-to-give) is for the thread that compiles `main`.
+came out different from the plan. [What machine code has to give](#14-what-machine-code-has-to-give) is for the thread that compiles `main`. With the machine code
+of ec6930e23 merged in, the full `scripts/test` has passed.
 
 What is called *proved* in §2 to §9 is in [`world.hthr`](../../examples/compiler-sketch/world.hthr) or [`in_place.hthr`](../../examples/compiler-sketch/in_place.hthr),
 the first sketches. Both check without axioms.
