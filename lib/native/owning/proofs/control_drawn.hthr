@@ -60,7 +60,7 @@ namespace Native {
                 language: Places::Language(Places::State),
                 speaks: Speaks(language),
                 at_calls: Places::Call → Places::State → Sort,
-                apart: (name: Nat) → (c: Places::Call) → (s: Places::State) → c.routine == Succ(Succ(name)) → at_calls(c, s) → Lent_apart(hows(name), c, s),
+                apart: (f: Native::Routine) → (vs: Vals(f.params)) → (r: Left(f.ways)) → does_(f, vs, r) → (c: Places::Call) → (s: Places::State) → c.routine == Succ(Succ(f.name)) → at_calls(c, s) → Lent_apart(hows(f.name), c, s),
                 answers: (f: Native::Routine) → (vs: Vals(f.params)) → (r: Left(f.ways)) → does_(f, vs, r) → (c: Places::Call) → (s: Places::State) → c.routine == Succ(Succ(f.name)) → c.slices == Nil<Nat> → Places::Lends(c, s) → at_calls(c, s) → Begins(f.params, vs, Places::enter(c, s)) → Exists<Places::State>(|v| Pair<language.call(c)(s)(Places::leave(c, s, Places::without_own(Places::count(c), v))), Left_by(Succ(total(f.ways)), first_owners(f.params)(from_on(0, len(f.params))), start_values(f.params, vs), v, f.ways)(0, 1, r)>)
             }
 

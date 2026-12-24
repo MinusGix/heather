@@ -344,7 +344,7 @@ namespace Native {
                     have wide: n < size + len(us) := lt_of_lt_of_le(n, size, _, low, first_le(size, len(us)));
                     have wider_: n < free := lt_of_lt_of_le(n, size + len(us), _, wide, first_le(_, _));
                     chain(Places::mapped(|o: Option<Nat>| Places::from_arg(o, R.regs(n), |l| Places::outward(S, (Places::without_own(Places::count(c), v)).regs(l))), not_picked_low(free, n, total(f.ways), wider_)), chain(R.low(n, wide), P.low(n, low)))
-                }, reg(free, 0, picked_first(free, total(f.ways))), |i, low| reg(Succ(Succ(free)) + i, Succ(i), picked_result(free, i, total(f.ways), low)), came.snd, |q| Places::mapped(|n: Nat| Places::grafted(n, S, s.tree, (Places::without_own(n, v)).tree)(q), many), spots, writes_apart(k.ps, K.ways, Z.hows(f.name), K.refs, as_many_places(g, K.refs)(k.ps, k.places), R.same_, c, s2, spots, Z.apart(f.name, c, s2, Refl(), at_call)))
+                }, reg(free, 0, picked_first(free, total(f.ways))), |i, low| reg(Succ(Succ(free)) + i, Succ(i), picked_result(free, i, total(f.ways), low)), came.snd, |q| Places::mapped(|n: Nat| Places::grafted(n, S, s.tree, (Places::without_own(n, v)).tree)(q), many), spots, writes_apart(k.ps, K.ways, Z.hows(f.name), K.refs, as_many_places(g, K.refs)(k.ps, k.places), R.same_, c, s2, spots, Z.apart(f, vs, r, did, c, s2, Refl(), at_call)))
             }
         }
     }

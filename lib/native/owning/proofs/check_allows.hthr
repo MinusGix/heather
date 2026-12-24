@@ -1,0 +1,310 @@
+// Whatever passes the check is allowed. So the outline of a program that passes does what the program does.
+//
+// The proof goes through code as `code_right` does. At each step the check has a table, and `World` says that it
+// is true of the state there.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::num::nat;
+import std::num::nat::{ same };
+import std::data::list::list;
+import native::table;
+import native::value;
+import native::code;
+import native::program;
+import native::owning::rules;
+import native::owning::table;
+import native::owning::behind;
+import native::owning::check;
+import native::owning::outline;
+import self::rules_right;
+import self::own_right;
+import self::opened_right;
+import self::table_right;
+import self::calls_right;
+import self::flow_right;
+import self::check_right;
+import self::named_right;
+import self::steps_drawn;
+import self::allowed;
+import self::control_drawn;
+import self::routines_drawn;
+import self::outline_right;
+
+namespace Places {
+    namespace Short {
+        // `In` is what has to hold at a call.
+        fn Fine_in(L: Language(State), In: Call → State → Sort, c: Code) → State → Sort { Native::Owning::Outline::Allowed(L, In, c) }
+
+        // If the check accepts `c` from the table `t`, then `c` is allowed wherever that table is true.
+        fn Sure(k: Nat, s0: Start, L: Language(State), In: Call → State → Sort, c: Code, t: Known, r: Found) → Sort {
+            match r {
+                refused(_) => Unit,
+                ok(_, _) => (s: State) → (m: Machine) → (at_: Path() → Adr) → World(k, s0, what(k, t), s, m, at_) → Fine_in(L, In, c)(s)
+            }
+        }
+
+        theorem unless_sure({ k: Nat }, { s0: Start }, { L: Language(State) }, { In: Call → State → Sort }, { c: Code }, { t: Known }, w: Option<Why>, r: Found, h: w == None → Sure(k, s0, L, In, c, t, r)): Sure(k, s0, L, In, c, t, unless(w, r)) {
+            match w generalizing (h) {
+                None => h(Refl()),
+                Some(_) => ()
+            }
+        }
+
+        theorem sure_less({ k: Nat }, { s0: Start }, { L: Language(State) }, { In: Call → State → Sort }, { c: Code }, r: Found, t, u: Known, less: Weaker(what(k, u), what(k, t))): Sure(k, s0, L, In, c, u, r) → Sure(k, s0, L, In, c, t, r) {
+            match r {
+                refused(_) => |_| (),
+                ok(_, _) => |h, s, m, at_, w| h(s, m, at_, world_weaker(less, w))
+            }
+        }
+
+        // An operation uses only names whose registers hold something.
+        theorem op_sure({ s0: State }, G: Nat → Signature, k: Nat, firm: Nat → Bool, ways: Nat → Way, o: Op, t: Known, F: Fine(k, t), L: Language(State), In: Call → State → Sort): Sure(k, begun(ways, s0), L, In, Code::op(o), t, flow(G, k, firm, ways, Code::op(o))(t)) {
+            match o {
+                same(d, r, reads) => unless_sure(_, _, |ok, s, m, at_, w| {
+                    let A = ahead_right(F, Nil);
+                    let use_ = ready_all([r], (none_first(_, _, ok)).fst);
+                    (world_weaker(A.less, w)).holds(r, use_.fst)
+                }),
+                _ => unless_sure(_, _, |_, _, _, _, _| ())
+            }
+        }
+
+        theorem seq_sure({ k: Nat }, { s0: Start }, { firm: Nat → Bool }, { L: Language(State) }, { A: Language(Machine) }, { In: Call → State → Sort }, a, b: Code, t: Known, r: Found, then: Known → Found, E: Exits(k, t, r), runs: Both(k, s0, firm, L, A, a, t, r), one: Sure(k, s0, L, In, a, t, r), two: (u: Known) → Fine(k, u) → Sure(k, s0, L, In, b, u, then(u))): Sure(k, s0, L, In, Code::seq(a, b), t, and_then(k, t, r, then)) {
+            match r generalizing (runs, one, E) {
+                refused(_) => (),
+                ok(n, xs) => match n generalizing (runs, one, E) {
+                    None => |s, m, at_, w| (one(s, m, at_, w), |s2, run| false_elim((runs(s, m, at_, w, None, s2, run)).world)),
+                    Some(u) => {
+                        let go: (q: Found) → Sure(k, s0, L, In, b, u, q) → Sure(k, s0, L, In, Code::seq(a, b), t, and_if(q, |o, ys| Found::ok(o, join_exits(k, t, xs, ys)))) = |q| match q {
+                            refused(_) => |_| (),
+                            ok(_, _) => |two, s, m, at_, w| (one(s, m, at_, w), |s2, run| {
+                                let went = runs(s, m, at_, w, None, s2, run);
+                                two(s2, went.machine, went.to, went.world)
+                            })
+                        };
+                        go(then(u), two(u, E.fst.fine))
+                    }
+                }
+            }
+        }
+
+        theorem branch_sure({ k: Nat }, { s0: Start }, { L: Language(State) }, { In: Call → State → Sort }, x: Nat, a, b: Code, t: Known, r, q: Found, one: Sure(k, s0, L, In, a, t, r), two: Sure(k, s0, L, In, b, t, q)): Sure(k, s0, L, In, Code::branch(x, a, b), t, either_way(k, t, r, q)) {
+            match r generalizing (one) {
+                refused(_) => (),
+                ok(_, _) => match q generalizing (two) {
+                    refused(_) => (),
+                    ok(_, _) => |s, m, at_, w, _, _| (|_| one(s, m, at_, w), |_| two(s, m, at_, w))
+                }
+            }
+        }
+
+        theorem block_sure({ k: Nat }, { s0: Start }, { L: Language(State) }, { In: Call → State → Sort }, a: Code, t: Known, r: Found, one: Sure(k, s0, L, In, a, t, r)): Sure(k, s0, L, In, Code::block(a), t, closed(k, t, r)) {
+            match r generalizing (one) {
+                refused(_) => (),
+                ok(_, _) => one
+            }
+        }
+
+        // ## Loops
+        // If the table `h` is true again after each round, it is true wherever the loop gets to.
+        theorem world_reached({ k: Nat }, { s0: Start }, R: State → Option<Nat> → State → Sort, h: Known, again: (s: State) → (m: Machine) → (at_: Path() → Adr) → World(k, s0, what(k, h), s, m, at_) → (u: State) → R(s, None, u) → Exists<Machine>(|m| Exists<Path() → Adr>(|to| World(k, s0, what(k, h), u, m, to))), s, t: State, way: Native::Owning::Outline::Reached(R, s, t)): (m: Machine) → (at_: Path() → Adr) → World(k, s0, what(k, h), s, m, at_) → Exists<Machine>(|m| Exists<Path() → Adr>(|to| World(k, s0, what(k, h), t, m, to))) {
+            match way {
+                here(_) => |m, at_, w| ⟨m, ⟨at_, w⟩⟩,
+                further(s, u, _, one, _) with (ih) => |m, at_, w| {
+                    let ⟨m2, ⟨to, w2⟩⟩ = again(s, m, at_, w, u, one);
+                    ih(m2, to, w2)
+                }
+            }
+        }
+
+        theorem loop_sure({ k: Nat }, { s0: Start }, { L: Language(State) }, { In: Call → State → Sort }, a: Code, h: Known, one: (s: State) → (m: Machine) → (at_: Path() → Adr) → World(k, s0, what(k, h), s, m, at_) → Fine_in(L, In, a)(s), again: (s: State) → (m: Machine) → (at_: Path() → Adr) → World(k, s0, what(k, h), s, m, at_) → (u: State) → Runs(L, a)(s, None, u) → Exists<Machine>(|m| Exists<Path() → Adr>(|to| World(k, s0, what(k, h), u, m, to))), s: State, m: Machine, at_: Path() → Adr, w: World(k, s0, what(k, h), s, m, at_)): Fine_in(L, In, Code::repeat(a))(s) {
+            |t, way| {
+                let ⟨m2, ⟨to, w2⟩⟩ = world_reached(Runs(L, a), h, again, s, t, way)(m, at_, w);
+                one(t, m2, to, w2)
+            }
+        }
+
+        theorem settle_sure({ k: Nat }, { s0: Start }, { firm: Nat → Bool }, { L: Language(State) }, { A: Language(Machine) }, { In: Call → State → Sort }, { t: Known }, F: Fine(k, t), wants: Nat → Bool, a: Code, body: Known → Found, fine: (u: Known) → Fine(k, u) → Exits(k, u, body(u)), runs: (u: Known) → Fine(k, u) → Both(k, s0, firm, L, A, a, u, body(u)), one: (u: Known) → Fine(k, u) → Sure(k, s0, L, In, a, u, body(u)), tries: Nat): (h: Known) → Goes(k, t, h) → Sure(k, s0, L, In, Code::repeat(a), h, settle(k, wants, t, body, tries)(h)) {
+            match tries {
+                Zero => |_, _| (),
+                Succ(tries) with (ih) => |h, G| {
+                    let again: Found → Found = |r| and_if(r, |n, xs| match n {
+                        None => Found::ok(None, xs),
+                        Some(u) => {
+                            let v = join(k, wants, t, h, u);
+                            on_side(holds_again(k, t, h, v), Found::ok(None, xs), settle(k, wants, t, body, tries)(v))
+                        }
+                    });
+                    let go: (r: Found) → Exits(k, h, r) → Both(k, s0, firm, L, A, a, h, r) → Sure(k, s0, L, In, a, h, r) → Sure(k, s0, L, In, Code::repeat(a), h, again(r)) = |r| match r {
+                        refused(_) => |_, _, _| (),
+                        ok(n, xs) => match n {
+                            None => |_, runs, one, s, m, at_, w| loop_sure(a, h, one, |s, m, at_, w, u, run| false_elim((runs(s, m, at_, w, None, u, run)).world), s, m, at_, w),
+                            Some(u) => |E, runs, one| {
+                                let v = join(k, wants, t, h, u);
+                                let J = join_right(wants, F, G, goes_past(G, E.fst));
+                                side_when(holds_again(k, t, h, v), Sure(k, s0, L, In, Code::repeat(a), h), |yes| |s, m, at_, w| loop_sure(a, h, one, |s, m, at_, w, u2, run| {
+                                    let went = runs(s, m, at_, w, None, u2, run);
+                                    ⟨went.machine, ⟨went.to, world_weaker(holds_right(G, J.goes, yes), world_weaker(J.right, went.world))⟩⟩
+                                }, s, m, at_, w), |_| sure_less(_, h, v, J.left, ih(v, J.goes)))
+                            }
+                        }
+                    };
+                    go(body(h), fine(h, G.fine), runs(h, G.fine), one(h, G.fine))
+                }
+            }
+        }
+
+        // ## Any code
+        theorem code_sure({ s0: State }, G: Nat → Signature, O: In_order(G), L: Language(State), A: Language(Machine), In: Call → State → Sort, k: Nat, firm: Nat → Bool, ways: Nat → Way, runs: (c: Code) → (t: Known) → Fine(k, t) → Both(k, begun(ways, s0), firm, L, A, c, t, flow(G, k, firm, ways, c)(t)), calls: (c: Call) → (t: Known) → Fine(k, t) → Sure(k, begun(ways, s0), L, In, Code::call(c), t, flow(G, k, firm, ways, Code::call(c))(t)), c: Code): (t: Known) → Fine(k, t) → Sure(k, begun(ways, s0), L, In, c, t, flow(G, k, firm, ways, c)(t)) {
+            let fine = flow_fine(G, O.ends, k, firm, ways);
+            match c {
+                skip => |_, _, _, _, _, _| (),
+                only(_) => |_, _, _, _, _, _| (),
+                op(o) => |t, F| op_sure(G, k, firm, ways, o, t, F, L, In),
+                call(c) => calls(c),
+                seq(a, b) with (first, then) => |t, F| seq_sure(a, b, t, _, _, fine(a, t, F), runs(a, t, F), first(t, F), then),
+                branch(x, a, b) with (yes, no) => |t, F| branch_sure(x, a, b, t, _, _, yes(t, F), no(t, F)),
+                block(a) with (body) => |t, F| block_sure(a, t, _, body(t, F)),
+                leave(_) => |_, _, _, _, _, _| (),
+                repeat(a) with (body) => |t, F| {
+                    let J = join_right(writes(a), F, goes_self(F), goes_self(F));
+                    sure_less(_, t, join(k, writes(a), t, t, t), J.left, settle_sure(F, writes(a), a, _, fine(a), runs(a), body, tries(k, t), _, J.goes))
+                }
+            }
+        }
+
+        // # Calls
+        theorem spot_arg(regs: Nat → Cell, xs: List<Nat>): (j: Nat) → (p: Path()) → lent_value(regs, arg(xs, j)) == Cell::ref(p) → Exists<Nat>(|a| Pair<arg(xs, j) == Some(a), regs(a) == Cell::ref(p)>) {
+            |j, p| {
+                let on: (o: Option<Nat>) → arg(xs, j) == o → lent_value(regs, o) == Cell::ref(p) → Exists<Nat>(|a| Pair<arg(xs, j) == Some(a), regs(a) == Cell::ref(p)>) = |o| match o {
+                    None => |_, e| impossible_ft(mapped(is_ref, e)),
+                    Some(a) => |is_, e| ⟨a, (is_, e)⟩
+                };
+                on(_, Refl())
+            }
+        }
+
+        // What the tests at a call say of the places that are lent.
+        theorem lent_known({ k: Nat }, { s0: Start }, { firm, fixed: Nat → Bool }, { p: Known }, { s: State }, { m: Machine }, { at_: Path() → Adr }, w: World(k, s0, what(k, p), s, m, at_), g: Signature, c: Call, T: Call_tests(k, firm, fixed, p, g, c), hows: List<Way>, ways_: g.ways == hows, many_: g.count == len(hows)): Native::Owning::Outline::Lent_apart(hows, c, s) {
+            Native::Owning::Outline::Lent_apart::mk(chain(T.many, many_), |i, j, x, y, no, at_i, at_j, writes| {
+                let ⟨a, one⟩ = spot_arg(s.regs, c.lent)(i, x, at_i);
+                let ⟨b, two⟩ = spot_arg(s.regs, c.lent)(j, y, at_j);
+                have loose: fixed_in(g)(i) == false := chain(mapped(|ways: List<Way>| is_fixed(at_or(ways, Way::write)(i)), ways_), writes);
+                match lent_apart(what(k, p), c.lent, fixed_in(g), T.apart_, i, j, a, b, no, one.fst, two.fst) {
+                    Inl(both) => impossible_tf(chain(flip(both.fst), loose)),
+                    Inr(e) => along(|K: Know| Fact(K, x, y), e, w.known(Name::reg(a), Name::reg(b), x, y, along(|v: Cell| Points(v, x), flip(one.snd), Refl()), along(|v: Cell| Points(v, y), flip(two.snd), Refl())))
+                }
+            })
+        }
+
+        // What the routine finds at its start, as in `call_done`.
+        struct Starts_in(n: Nat, g: Signature, s: State) {
+            machine: Machine,
+            at_: Path() → Adr,
+            world: World(n, Start::mk(s, fixed_in(g)), what(n, g.start), s, machine, at_),
+            owned: Owned(n, s)
+        }
+
+        theorem starts_in({ k: Nat }, { s0: State }, { p: Known }, { s: State }, { m: Machine }, { at_: Path() → Adr }, F: Fine(k, p), firm: Nat → Bool, ways: Nat → Way, w: World(k, begun(ways, s0), what(k, p), s, m, at_), c: Call, g: Signature, no: Nameless(g.count, g.start.rows), ok: no_call(k, firm, ways, p, g, c) == None, sent: Sent(g.empty, c, s)): Starts_in(g.count, g, Places::enter(c, s)) {
+            let T = call_tests(k, firm, ways, p, g, c, ok);
+            let f = what(k, p);
+            let fit = Places::sent_right(w, c, all_use(f, c.lent, T.lent), g.empty, sent, T.along_);
+            let lend = Lendable::mk(T.lent, lent_apart(f, c.lent, fixed_in(g), T.apart_));
+            let stays_ = still_fixed(k, f, c, fixed_in(g), _, T.fixed_);
+            let inside_ = along(|n: Nat| World(n, Start::mk(Places::enter(c, s), fixed_in(g)), lifted(k, f, c), Places::enter(c, s), enter_machine(c, m), |q| at_(outer(spots(s, c))(q))), T.many, enter_right(w, c, lend, fit, |i, j, a, low, yes, e| stays_(i, j, a, low, yes, e)));
+            Starts_in::mk(enter_machine(c, m), |q| at_(outer(spots(s, c))(q)), world_weaker(start_told(g, lifted(k, f, c), no, |_, _| Refl(), T.tells_), inside_), along(|n: Nat| Owned(n, Places::enter(c, s)), T.many, enter_owned(c, s)))
+        }
+
+        // # Routines
+        // The body of a routine that passes is allowed, from every start for which its signature is true.
+        theorem body_sure(P: Nat → Program, O: In_order(sigs(P)), p: Program, pass: passes_check(P, p) == true, L: Language(State), In: Call → State → Sort, code: (s0: State) → (k: Nat) → (firm: Nat → Bool) → (ways: Nat → Way) → (c: Code) → (t: Known) → Fine(k, t) → Sure(k, begun(ways, s0), L, In, c, t, flow(sigs(P), k, firm, ways, c)(t)), s: State, S: Starts_in((sig_of(p)).count, sig_of(p), s)): Fine_in(L, In, Native::Owning::Outline::body_of(routine_of(p)))(with_own((sig_of(p)).count, Native::Owning::Outline::own_of(routine_of(p)), s)) {
+            match p generalizing (pass, S) {
+                mk(g, b) => match b generalizing (pass, S) {
+                    fresh(_) => (),
+                    swap => (),
+                    code(own, c) => {
+                        let n = g.count;
+                        let both = and_parts_(_, _, pass);
+                        let two = and_parts_(_, _, both.fst);
+                        let start_ = in_order_right(n, g.start, two.fst);
+                        let t0 = opened(n, own, g.start);
+                        let ⟨b, room⟩ = S.machine.mem.room;
+                        let go: (q: Found) → Sure(n + own, begun(way_in(g), with_own(n, own, s)), L, In, c, t0, q) → is_ok(keeps_promise(g, own, q)) == true → Fine_in(L, In, c)(with_own(n, own, s)) = |q| match q {
+                            refused(_) => |_, h| impossible_ft(h),
+                            ok(_, _) => |sure, _| sure(_, _, _, open_right(own, b, S.world, opened_says(own, start_), S.owned, room(b, le_self(b))))
+                        };
+                        go(_, code(with_own(n, own, s), n + own, firm_of(g), way_in(g), c, t0, opened_fine(n, own, g.start, start_)), both.snd)
+                    }
+                }
+            }
+        }
+
+        // `hows` says what each routine is lent, as the signatures do.
+        fn Signed(P: Nat → Program, hows: Nat → List<Way>) → Sort { (name: Nat) → (sigs(P)(Succ(Succ(name)))).ways == hows(name) }
+
+        theorem all_sure(P: Nat → Program, pass: (i: Nat) → passes_check(P, P(i)) == true, O: In_order(sigs(P)), hows: Nat → List<Way>, signed: Signed(P, hows), d: Nat): (s0: State) → (k: Nat) → (firm: Nat → Bool) → (ways: Nat → Way) → (c: Code) → (t: Known) → Fine(k, t) → Sure(k, begun(ways, s0), Meaning(routines(P), d), Native::Owning::Outline::Fine_calls(routines(P), hows, d), c, t, flow(sigs(P), k, firm, ways, c)(t)) {
+            let known: (k: Nat) → (firm: Nat → Bool) → (ways: Nat → Way) → (s0: State) → (t: Known) → Fine(k, t) → (c: Call) → no_call(k, firm, ways, ahead(k, t, loose_lent(sigs(P)(c.routine), c)), sigs(P)(c.routine), c) == None → (s: State) → (m: Machine) → (at_: Path() → Adr) → World(k, begun(ways, s0), what(k, t), s, m, at_) → (name: Nat) → c.routine == Succ(Succ(name)) → Native::Owning::Outline::Is_there(routines(P), hows, name) → Native::Owning::Outline::Lent_apart(hows(name), c, s) = |k, firm, ways, s0, t, F, c, ok, s, m, at_, w, name, is_, there_| {
+                let g = sigs(P)(c.routine);
+                let A = ahead_right(F, loose_lent(g, c));
+                have ways_: g.ways == hows(name) := chain(mapped(|i: Nat| (sigs(P)(i)).ways, is_), signed(name));
+                have many_: g.count == len(hows(name)) := chain(mapped(|i: Nat| (sigs(P)(i)).count, is_), there_.fst);
+                lent_known(world_weaker(A.less, w), g, c, call_tests(k, firm, ways, ahead(k, t, loose_lent(g, c)), g, c, ok), hows(name), ways_, many_)
+            };
+            match d {
+                Zero => |s0, k, firm, ways, c| code_sure(sigs(P), O, Meaning(routines(P), 0), Machinery(routines(P), 0), _, k, firm, ways, |c, t, F| all_right(P, pass, O, 0)(s0, k, firm, ways, c, t, F), |c, t, F| unless_sure(_, _, |ok, s, m, at_, w, name, is_, there_| known(k, firm, ways, s0, t, F, c, ok, s, m, at_, w, name, is_, there_)), c),
+                Succ(d) with (ih) => |s0, k, firm, ways, c| code_sure(sigs(P), O, Meaning(routines(P), Succ(d)), Machinery(routines(P), Succ(d)), _, k, firm, ways, |c, t, F| all_right(P, pass, O, Succ(d))(s0, k, firm, ways, c, t, F), |c, t, F| unless_sure(_, _, |ok, s, m, at_, w, name, is_, there_| {
+                    let g = sigs(P)(c.routine);
+                    let A = ahead_right(F, loose_lent(g, c));
+                    (known(k, firm, ways, s0, t, F, c, ok, s, m, at_, w, name, is_, there_), |lends| {
+                        have empty_: g.empty == false := chain(mapped(|i: Nat| (sigs(P)(i)).empty, is_), there_.snd);
+                        let S = starts_in(A.goes.fine, firm, ways, world_weaker(A.less, w), c, g, O.starts_(c.routine), ok, along(|b: Bool| Sent(b, c, s), flip(empty_), lends));
+                        let T = call_tests(k, firm, ways, ahead(k, t, loose_lent(g, c)), g, c, ok);
+                        along(|n: Nat| Fine_in(Meaning(routines(P), d), Native::Owning::Outline::Fine_calls(routines(P), hows, d), Native::Owning::Outline::body_of(routines(P)(c.routine)))(with_own(n, Native::Owning::Outline::own_of(routines(P)(c.routine)), Places::enter(c, s))), flip(T.many), body_sure(P, O, P(c.routine), pass(c.routine), Meaning(routines(P), d), _, ih, Places::enter(c, s), S))
+                    })
+                }), c)
+            }
+        }
+    }
+}
+
+namespace Native {
+    namespace Owning {
+        namespace Outline {
+            // # From the compiler's code to the machine
+            // The routine `f` returned by way `r`. So its outline did, on values and on the machine. What it leaves is in
+            // the registers of `v` and in its tree (`left`), and the machine has the same (`went`).
+            struct Runs_there(Q: Nat → Places::Short::Program, d: Nat, f: Native::Routine, vs: Vals(f.params), r: Left(f.ways), s: Places::State, m: Places::Machine, at_: Places::Path() → Places::Adr) {
+                v: Places::State,
+                left: Left_by(Succ(total(f.ways)), first_owners(f.params)(from_on(0, len(f.params))), start_values(f.params, vs), v, f.ways)(0, 1, r),
+                went: Places::Went((Places::Short::sigs(Q)(Succ(Succ(f.name)))).count, Places::Start::mk(s, Places::Short::fixed_in(Places::Short::sigs(Q)(Succ(Succ(f.name))))), Places::Short::firm_of(Places::Short::sigs(Q)(Succ(Succ(f.name)))), Places::Short::what((Places::Short::sigs(Q)(Succ(Succ(f.name)))).count, (Places::Short::sigs(Q)(Succ(Succ(f.name)))).finish), s, m, at_, Places::without_own((Places::Short::sigs(Q)(Succ(Succ(f.name)))).count, v), Places::Routine_acts(Places::Machinery(Places::Short::routines(Q), d), Places::Short::routines(Q)(Succ(Succ(f.name))))(m))
+            }
+
+            // **A program that passes the check runs on the machine as it runs in the code.** `p` is the program, and `Q`
+            // its outline with a signature for each routine. The hypotheses about `s`, `m` and `at_` say that the machine
+            // has what the routine is lent, and that its signature is true of that.
+            theorem passes_so_runs(p: Program(), Q: Nat → Places::Short::Program, hows: Nat → List<Places::Way>, O: Outlined_program(p, Places::Short::routines(Q), hows), signed: Places::Short::Signed(Q, hows), pass: (i: Nat) → Places::Short::passes_check(Q, Q(i)) == true, d: Nat, f: Native::Routine, vs: Vals(f.params), r: Left(f.ways), runs: RunsTo(p, Succ(d))(f, vs, r), s: Places::State, B: Begins(f.params, vs, s), m: Places::Machine, at_: Places::Path() → Places::Adr, w: Places::World((Places::Short::sigs(Q)(Succ(Succ(f.name)))).count, Places::Start::mk(s, Places::Short::fixed_in(Places::Short::sigs(Q)(Succ(Succ(f.name))))), Places::Short::what((Places::Short::sigs(Q)(Succ(Succ(f.name)))).count, (Places::Short::sigs(Q)(Succ(Succ(f.name)))).start), s, m, at_), owned: Places::Owned((Places::Short::sigs(Q)(Succ(Succ(f.name)))).count, s)): Runs_there(Q, d, f, vs, r, s, m, at_) {
+                let P = Places::Short::routines(Q);
+                let i = Succ(Succ(f.name));
+                let g = Places::Short::sigs(Q)(i);
+                let L = Places::Meaning(P, d);
+                let In = Fine_calls(P, hows, d);
+                let order = Places::Short::In_order::mk(|i| (Places::Short::pass_order(Q, Q(i), pass(i))).fst, |i| (Places::Short::pass_order(Q, Q(i), pass(i))).snd);
+                let on: (b: Option<Code(f.ways, Table::of_list(f.params))>) → p(f) == b → RunsOnce(RunsTo(p, d), f, b, vs, r) → Runs_there(Q, d, f, vs, r, s, m, at_) = |b| match b {
+                    None => |none_, h| false_elim(O.none(f, vs, r, none_, h)),
+                    Some(code) => |some_, goes| {
+                        let E = O.each(f, code, some_);
+                        let ⟨b, ⟨ends, two⟩⟩ = E.snd;
+                        let fine = Places::Short::body_sure(Q, order, Q(i), pass(i), L, In, Places::Short::all_sure(Q, pass, order, hows, signed, d), s, Places::Short::Starts_in::mk(m, at_, w, owned));
+                        let s0 = Places::with_own(g.count, 0, s);
+                        let fine0: Allowed(L, In, b)(s0) = Places::along(|r: Places::Routine| Allowed(L, In, body_of(r))(Places::with_own(g.count, own_of(r), s)), two.snd, fine);
+                        let R = routine_right(setting(p, P, hows, O, d, program_answers(p, P, hows, O, d)), f, code, E.fst, b, ends, two.fst, vs, s0, begins_own(f.params, vs, g.count, s, B), fine0, r, goes);
+                        have many: g.count == len(hows(f.name)) := Places::mapped(|r: Places::Routine| r.count, two.snd);
+                        let does_: Places::Routine_does(L, P(i))(s)(Places::without_own(g.count, R.t)) = Places::along(|r: Places::Routine| Places::Routine_does(L, r)(s)(Places::without_own(g.count, R.t)), flip(chain(two.snd, Places::mapped(|n: Nat| Places::Routine::mk(n, false, Places::Body::code(0, b)), flip(many)))), ⟨R.t, (R.runs, Refl())⟩);
+                        Runs_there::mk(R.t, R.left, Places::Short::references_right(Q, pass, d, i)(s, m, at_, w, owned, _, does_))
+                    }
+                };
+                on(_, Refl(), runs)
+            }
+        }
+    }
+}
