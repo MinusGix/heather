@@ -12,6 +12,7 @@ import std::core::range;
 import std::num::operators;
 import std::num::nat;
 import std::data::bitvec::core;
+import std::data::bitvec::rotate;
 import std::data::bitvec::nat;
 import std::data::bitvec::bits;
 import std::data::bitvec::shift_nat;
@@ -151,6 +152,8 @@ namespace Native {
 
         fn shr({ n: Nat }, x: BitVec(n), k: Nat, h: leb(Succ(k), n) == true) → BitVec(n) { BitVec::shift_right(x, k) }
 
+        fn ror({ n: Nat }, x: BitVec(n), k: Nat, h: leb(Succ(k), n) == true) → BitVec(n) { BitVec::rotr(x, k) }
+
         fn sar({ n: Nat }, x: BitVec(n), k: Nat, h: leb(Succ(k), n) == true) → BitVec(n) { BitVec::arithmetic_shift_right(x, k) }
 
         theorem shift_left(w: Width, x, c: BitVec(bits(w)), n: Nat, p: BitVec::toNat(c) == n, h: leb(Succ(n), bits(w)) == true): Computes(Op::shift(Shift::left, w), (x, (c, ())), BitVec::shift_left(x, n)) { (count_fits(w, c, n, p, h), mapped(BitVec::shift_left(x), p)) }
@@ -158,6 +161,8 @@ namespace Native {
         theorem shift_right(w: Width, x, c: BitVec(bits(w)), n: Nat, p: BitVec::toNat(c) == n, h: leb(Succ(n), bits(w)) == true): Computes(Op::shift(Shift::right, w), (x, (c, ())), BitVec::shift_right(x, n)) { (count_fits(w, c, n, p, h), mapped(BitVec::shift_right(x), p)) }
 
         theorem signed_shift_right(w: Width, x, c: BitVec(bits(w)), n: Nat, p: BitVec::toNat(c) == n, h: leb(Succ(n), bits(w)) == true): Computes(Op::shift(Shift::signed_right, w), (x, (c, ())), BitVec::arithmetic_shift_right(x, n)) { (count_fits(w, c, n, p, h), mapped(BitVec::arithmetic_shift_right(x), p)) }
+
+        theorem rotate_right(w: Width, x, c: BitVec(bits(w)), n: Nat, p: BitVec::toNat(c) == n, h: leb(Succ(n), bits(w)) == true): Computes(Op::shift(Shift::rotate_right, w), (x, (c, ())), BitVec::rotr(x, n)) { (count_fits(w, c, n, p, h), mapped(BitVec::rotr(x), p)) }
 
         theorem bit_at(w: Width, x, c: BitVec(bits(w)), n: Nat, p: BitVec::toNat(c) == n, h: leb(Succ(n), bits(w)) == true): Computes(Op::bit_of_word(w), (x, (c, ())), BitVec::bit_at(x, n)) { (count_fits(w, c, n, p, h), mapped(BitVec::bit_at(x), p)) }
 
@@ -202,9 +207,18 @@ namespace Native {
 
         theorem shr_tested({ n: Nat }, x: BitVec(n), k: Nat): BitVec::shift_right(x, k) == by_test(leb(Succ(k), n), |h| shr(x, k, h), |_| BitVec::zero()) { by_test_is(_, _, _, _, |_| Refl(), |h| shr_past(x, k, not_below(n, k, h))) }
 
+        theorem nothing_left(n, k: Nat, h: n <= k): rotation_rest(n, k) == 0 { by omega }
+
+        // A turn by the width or more leaves the word as it is.
+        theorem ror_past({ n: Nat }, x: BitVec(n), k: Nat, h: n <= k): BitVec::rotr(x, k) == x { chain(cong_args(BitVec::bor, shr_past(x, k, h), chain(mapped(BitVec::shift_left(x), nothing_left(n, k, h)), Refl())), BitVec::bor_zero_l(n, x)) }
+
+        theorem ror_tested({ n: Nat }, x: BitVec(n), k: Nat): BitVec::rotr(x, k) == by_test(leb(Succ(k), n), |h| ror(x, k, h), |_| x) { by_test_is(_, _, _, _, |_| Refl(), |h| ror_past(x, k, not_below(n, k, h))) }
+
         theorem shl_by(w: Width, x, c: BitVec(bits(w)), n: Nat, h: leb(Succ(n), bits(w)) == true, p: BitVec::toNat(c) == n): Computes(Op::shift(Shift::left, w), (x, (c, ())), shl(x, n, h)) { shift_left(w, x, c, n, p, h) }
 
         theorem shr_by(w: Width, x, c: BitVec(bits(w)), n: Nat, h: leb(Succ(n), bits(w)) == true, p: BitVec::toNat(c) == n): Computes(Op::shift(Shift::right, w), (x, (c, ())), shr(x, n, h)) { shift_right(w, x, c, n, p, h) }
+
+        theorem ror_by(w: Width, x, c: BitVec(bits(w)), n: Nat, h: leb(Succ(n), bits(w)) == true, p: BitVec::toNat(c) == n): Computes(Op::shift(Shift::rotate_right, w), (x, (c, ())), ror(x, n, h)) { rotate_right(w, x, c, n, p, h) }
 
         theorem sar_by(w: Width, x, c: BitVec(bits(w)), n: Nat, h: leb(Succ(n), bits(w)) == true, p: BitVec::toNat(c) == n): Computes(Op::shift(Shift::signed_right, w), (x, (c, ())), sar(x, n, h)) { signed_shift_right(w, x, c, n, p, h) }
     }
@@ -290,6 +304,8 @@ namespace Native {
 
     register native Form::signed_shift_right;
 
+    register native Form::rotate_right;
+
     register native Form::bit_at;
 
     register native Form::shl_by;
@@ -298,9 +314,13 @@ namespace Native {
 
     register native Form::sar_by;
 
+    register native Form::ror_by;
+
     register native Form::shl_tested;
 
     register native Form::shr_tested;
+
+    register native Form::ror_tested;
 
     register native Form::divide;
 

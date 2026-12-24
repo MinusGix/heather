@@ -1,6 +1,6 @@
 ---
 title: Turn two shifts and an or into one rotate
-status: open
+status: closed
 labels: [native, compiler, function-ir, x86, lost-in-cutover]
 area: heather-in-heather
 milestone: [nc-optimizer]
@@ -35,3 +35,7 @@ Worth reusing: `rotate_right_of_shifts` and its neighbours in
 `git show legacy-final-2026-12:lib/native/function_ir/function_ir.hthr`.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/rotate-idiom-pass.md`.
+
+## Log
+
+- 2026-12-24: Done. `turn` is one `ror`, with `|` or `⊕`, for the library's `rotr` and `rotl` by a constant, and after other rules have changed the shifts. `(x >> 6) | (x << 25)` stays two shifts, and so does a word that was made wider first. `lib/native/examples/turning.hthr` shows these. With `+` it stays too, since the library has no theorem yet that adding words without common bits is `|`. Counts that aren't known are in [[x86-narrow-and-rotate-forms]].

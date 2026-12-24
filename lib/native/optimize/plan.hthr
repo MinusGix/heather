@@ -22,18 +22,35 @@ namespace Native {
             args: List<Nat>
         }
 
-        // The values that a jump brings, as numbers where they are known.
+        // What a jump brings.
+        inductive Coming {
+            anything,
+            constant(v: Nat),
+            // A test of two parts that should get a jump each. `alone` is what either of them answers
+            // alone: `false` for `a && b`.
+            test(alone: Bool)
+        }
+
         struct Arrival {
-            values: List<Option<Nat>>
+            values: List<Coming>
+        }
+
+        // How a test that is made of others is written. For `a && b` there can be a branch on `a` and
+        // then one on `b`, and both lead to the side for `false`.
+        inductive Apart {
+            // A side may be written more than once, or not. If it may not, `a && b` is computed.
+            copies(yes, no: Bool),
+            // There is a label in front of the side `yes`, or else `no`. `other` says whether the other
+            // side may be written more than once.
+            label(yes, other: Bool)
         }
 
         inductive Plan {
             simple,
             // An operation.
             step(rest: Plan),
-            // Before the test, the values `needs` are computed: those that both sides use. `twice`
-            // says of each side whether it may be written more than once.
-            sides(needs: List<Nat>, twice: Pair<Bool, Bool>, yes, no: Plan),
+            // Before the test, the values `needs` are computed: those that both sides use.
+            sides(needs: List<Nat>, how: Apart, yes, no: Plan),
             // The second part stands where the first jumps to it.
             inline(first, then: Plan),
             // The second part is a label. Before that, `needs` are computed. For a jump that brings
@@ -127,10 +144,10 @@ namespace Native {
                 }
             }
 
-            fn twice(p: Plan) → Pair<Bool, Bool> {
+            fn how(p: Plan) → Apart {
                 match p {
-                    sides(_, two, _, _) => two,
-                    _ => (false, false)
+                    sides(_, how, _, _) => how,
+                    _ => Apart::copies(false, false)
                 }
             }
 
@@ -168,7 +185,7 @@ namespace Native {
                 match p {
                     simple => Plan::simple,
                     step(_) with (a) => Plan::step(a),
-                    sides(ns, two, _, _) with (a, b) => Plan::sides(ns, two, a, b),
+                    sides(ns, how, _, _) with (a, b) => Plan::sides(ns, how, a, b),
                     inline(_, _) with (a, b) => Plan::inline(a, b),
                     label(ns, ks, _, _) with (a, b) => Plan::label(ns, ks, a, b),
                     loop(us, ns, xs, ks, m, _, n, k, _) with (a) => Plan::loop(us, ns, xs, ks, m, Nil, n, k, a)
