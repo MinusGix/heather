@@ -245,7 +245,7 @@ namespace Stored {
         |bs: List<BitVec(8)>, h: len(bs) == k| {
             let v := Array::padded(bs, k, BitVec::zero(n := 8));
             let u := BitVec::bytes_be(k, BitVec::of_bytes_be(v));
-            trans(u.value, v.value, bs, cong(λ (x: [BitVec(8); k]) => x.value, u, v, BitVec::bytes_be_of_bytes_be(k, v)), Array::value_padded(k, BitVec::zero(), bs, h))
+            trans(u.value, v.value, bs, cong(λ(x: [BitVec(8); k]) => x.value, u, v, BitVec::bytes_be_of_bytes_be(k, v)), Array::value_padded(k, BitVec::zero(), bs, h))
         }
     }
 
@@ -258,7 +258,7 @@ namespace Stored {
         |bs: List<BitVec(8)>, h: len(bs) == k| {
             let v := Array::padded(bs, k, BitVec::zero(n := 8));
             let u := BitVec::bytes_le(k, BitVec::of_bytes_le(v));
-            trans(u.value, v.value, bs, cong(λ (x: [BitVec(8); k]) => x.value, u, v, BitVec::bytes_le_of_bytes_le(k, v)), Array::value_padded(k, BitVec::zero(), bs, h))
+            trans(u.value, v.value, bs, cong(λ(x: [BitVec(8); k]) => x.value, u, v, BitVec::bytes_le_of_bytes_le(k, v)), Array::value_padded(k, BitVec::zero(), bs, h))
         }
     }
 

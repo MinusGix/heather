@@ -180,7 +180,7 @@ namespace Memory {
     theorem get_from_agree<A, B, C>(k: Nat, m: Memory<A, C>, n: Memory<B, C>, a: A, b: B, i: Nat, agree: (p: Nat) → i <= p → p < k + i → get(m, m.space.offset(a, p)) == get(n, n.space.offset(b, p))): get_from(m, a, i, k) == get_from(n, b, i, k) {
         match k generalizing (i, agree) {
             Zero => Refl(),
-            Succ(j) with (ih) => cong_args(λ (x: C) (v: [C; j]) => Array::cons(x, v), agree(i, le_refl(i), Bounds::first(i, j)), ih(Succ(i), |p: Nat, lo: Succ(i) <= p, hi: p < j + Succ(i)| agree(p, Bounds::weaken(i, p, lo), Bounds::shift(i, j, p, hi)))),
+            Succ(j) with (ih) => cong_args(λ(x: C)(v: [C; j]) => Array::cons(x, v), agree(i, le_refl(i), Bounds::first(i, j)), ih(Succ(i), |p: Nat, lo: Succ(i) <= p, hi: p < j + Succ(i)| agree(p, Bounds::weaken(i, p, lo), Bounds::shift(i, j, p, hi)))),
         }
     }
 

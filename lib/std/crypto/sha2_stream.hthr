@@ -371,7 +371,7 @@ namespace Sha2 {
 
     theorem spelling_update(k: Nat, w: BitVec(byte_width(k)), r: Nat, b: BitVec(8)): spelling(k, BitVec::with_byte_be(k, w, r, b)) == BitVec::bytes_be(k, w).put(r, b).value {
         let v := BitVec::bytes_be(k, w).put(r, b);
-        map_eq(λ (x: [BitVec(8); k]) => x.value, BitVec::bytes_be(k, BitVec::of_bytes_be(v)), v, BitVec::bytes_be_of_bytes_be(k, v))
+        map_eq(λ(x: [BitVec(8); k]) => x.value, BitVec::bytes_be(k, BitVec::of_bytes_be(v)), v, BitVec::bytes_be_of_bytes_be(k, v))
     }
 }
 
