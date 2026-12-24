@@ -2,6 +2,7 @@
 // for one more word than `ys` has bytes.
 import std::word;
 import std::data::list::buffer;
+import std::text::edit_row;
 
 fn smaller(a, b: u32) → u32 { if a < b { a } else { b } }
 
@@ -32,3 +33,6 @@ fn levenshtein(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small
     }
     if k.toNat() < Succ(len(ys)) { r[k] } else { 0 }
 }
+
+// It is the library's `EditRow::distance`. `EditRow::distance_is` proves that this is the least number of edits.
+theorem levenshtein_is(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small: len(row) < pow(2, 64)): levenshtein(row, xs, ys, room, small) = EditRow::distance(row, xs, ys, room, small) { Refl() }

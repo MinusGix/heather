@@ -8,6 +8,7 @@
 //
 // On a machine it is a buffer of marks, filled with `false` at the start, and `Slots`,
 // which nobody has to fill. The proof in it says that they agree.
+import std::core::loop;
 import self::buffer;
 import self::slots;
 
