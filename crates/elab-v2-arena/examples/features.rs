@@ -17,7 +17,7 @@ fn main() {
     for i in 0..n {
         match mode.as_str() {
             "match" => writeln!(src, "fn f{i}(n: Nat) -> n == n {{
-                match n : |k: Nat| k == k {{
+                match n as |k: Nat| k == k {{
                     Zero => Refl(), Succ(Zero) => Refl(), Succ(Succ(j)) => Refl()
                 }} }}"),
             "nested" => writeln!(src, "fn f{i}(n: Nat) -> Nat {{

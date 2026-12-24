@@ -86,12 +86,8 @@ namespace List<A> {
                 match t {
                     Nil => Refl(),
                     Cons(y, u) => if first: home(y) <= i {
-                        rw(lay_first(home, y, u, m, first));
                         cong(Cons(Some(x)), _, _, ih(Succ(i), y, u, by omega))
-                    } else {
-                        rw(lay_gap(home, y, u, m, first));
-                        Refl()
-                    }
+                    } else { Refl() }
                 }
             }
         }
@@ -110,20 +106,15 @@ namespace List<A> {
             },
             m + 1 with (ih) => λ i t => match t {
                 Nil => λ _ => Refl(),
-                Cons(y, u) => λ fits => if back: home(y) <= i {
-                    have first: home(y) <= Succ(i) := by omega;
+                Cons(y, u) => λ fits => if first: home(y) <= Succ(i) {
                     rw(lay_first(home, y, u, m, first)) in fits;
-                    rw(lay_first(home, y, u, m, first), close_up_move(home, y, _, back), lay_first(home, y, u, Succ(m), back));
-                    cong(Cons(Some(y)), _, _, ih(Succ(i), u, (cons_inj(_, _, _, _, fits)).snd))
+                    if home(y) <= i {
+                        cong(Cons(Some(y)), _, _, ih(Succ(i), u, (cons_inj(_, _, _, _, fits)).snd))
+                    } else { cong(Cons(None), _, _, sym(_, _, lay_first(home, y, u, m, first))) }
                 } else {
-                    rw(lay_gap(home, y, u, Succ(m), back));
-                    if first: home(y) <= Succ(i) {
-                        rw(lay_first(home, y, u, m, first));
-                        close_up_stay(home, y, _, back)
-                    } else {
-                        rw(lay_gap(home, y, u, m, first));
-                        Refl()
-                    }
+                    have back: ¬(home(y) <= i) := by omega;
+                    rw(lay_gap(home, y, u, Succ(m), back), lay_gap(home, y, u, m, first));
+                    Refl()
                 }
             }
         }
@@ -147,10 +138,8 @@ namespace List<A> {
             m + 1 with (ih) => λ i t => match t {
                 Nil => λ below fits room => ih(Succ(i), Nil, below, by omega, by omega),
                 Cons(y, u) => λ below fits room => if first: home(y) <= i {
-                    rw(lay_first(home, y, u, m, first));
                     cong(Cons(y), _, _, ih(Succ(i), u, λ x h => below(x, Inr(h)), by omega, by omega))
                 } else {
-                    rw(lay_gap(home, y, u, m, first));
                     have further: home(y) < homes := below(y, Inl(Refl()));
                     ih(Succ(i), Cons(y, u), below, by omega, by omega)
                 }
@@ -171,10 +160,10 @@ namespace List<A> {
             m + 1 with (ih) => λ i t => match t {
                 Nil => cong(Cons(None), _, _, ih(Succ(i), Nil)),
                 Cons(x, u) => if first: home(f(x)) <= i {
-                    rw(lay_first(λ x => home(f(x)), x, u, m, first), lay_first(home, f(x), map(u, f), m, first));
+                    rw(lay_first(λ x => home(f(x)), x, u, m, first));
                     cong(Cons(Some(f(x))), _, _, ih(Succ(i), u))
                 } else {
-                    rw(lay_gap(λ x => home(f(x)), x, u, m, first), lay_gap(home, f(x), map(u, f), m, first));
+                    rw(lay_gap(λ x => home(f(x)), x, u, m, first));
                     cong(Cons(None), _, _, ih(Succ(i), Cons(x, u)))
                 }
             }
@@ -305,15 +294,15 @@ namespace List<P: Compare, V> {
                 if same: p = e.fst {
                     rw(without_same(p, e, t, same), same);
                     if here: a = e.fst {
-                        rw(Condition::taken(here), here);
+                        rw(here);
                         lookup_below(e.fst, t, h.fst)
-                    } else { trans(_, _, _, sym(_, _, Condition::skipped(here)), sym(_, _, Condition::skipped(here))) }
+                    } else { sym(_, _, Condition::skipped(here)) }
                 } else {
                     rw(without_before(p, e, t, same, stop));
                     if here: a = p {
-                        rw(Condition::taken(here), here);
+                        rw(here);
                         lookup_before(P.lt_of_not_le(λ back => same(P.eq_of_le(stop, back))), h)
-                    } else { sym(_, _, Condition::skipped(here)) }
+                    } else { Refl() }
                 }
             } else {
                 rw(without_after(p, e, t, stop));

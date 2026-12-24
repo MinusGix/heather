@@ -1,7 +1,7 @@
 # sha256_block: eight values that change places, rotations, and too few registers
 
-2026-12-24 02:13 UTC, commit c6a199d86  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 04:50 UTC, commit 23cbfd8b1  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 Eight values change places in each round, and each gets a loop of its own, so the function becomes too long. The reader's branch has repaired this. The constants come from the caller, since tables are refused too.
@@ -10,11 +10,11 @@ Cycles for one byte: the best round, and the worst in brackets.
 
 | size | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|
-| 256 | 10.92 (11.78) | 10.19 (11.44) | 11.44 (15.61) |
-| 8,192 | 11.39 (16.38) | 10.30 (14.80) | 12.09 (12.31) |
-| 262,144 | 11.74 (12.88) | 11.85 (12.25) | 12.01 (21.44) |
-| instructions | 61.50 | 50.38 | 62.38 |
-| bytes of code | 568 | 527 | 493 |
+| 256 | 11.21 (15.48) | 11.59 (12.17) | 12.34 (14.00) |
+| 8,192 | 11.90 (17.73) | 13.02 (15.39) | 12.84 (15.54) |
+| 262,144 | 13.63 (17.72) | 11.91 (17.18) | 15.08 (17.37) |
+| instructions | 61.50 | 50.19 | 62.38 |
+| bytes of code | 568 | 479 | 493 |
 
 The compiler refuses `sha256_block`:
 

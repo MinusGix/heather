@@ -1,6 +1,6 @@
 // An instruction that starts again, after a page fault that already saved its new flags, still ends
 // as it would have. This file is ours.
-import std::core::bool::{ impossible_ft };
+import std::core::bool::{ impossible_ft, impossible_tf, Bool };
 import std::core::loop::{ chain, flip };
 import x86::Insn::General::Shift;
 import std::num;
@@ -15,8 +15,12 @@ import x86::Insn::General::Arithmetic;
 import x86::Insn::General::BitOps;
 import x86::Insn::General::FlagChange;
 import x86::Insn::General::Shift;
+import x86::Config::Feature;
+import x86::Insn::ExecUnit;
 import x86::Insn::ReadWrite;
+import x86::Sem::Physical;
 import x86::State::Control;
+import x86::State::Mxcsr;
 import x86::State::Regs;
 import x86::Std::BitVec;
 import x86::Std::List;
@@ -24,12 +28,23 @@ import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Syntax::General;
 import x86::Syntax::Instr;
+import x86::Syntax::LaneSize;
 import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::Syntax::VecShape;
+import x86::Thread::FloatSteps;
 import x86::Thread::LoadStore;
 import x86::Thread::Pieces;
 import x86::Thread::Tree;
 import x86::Thread::View;
 import x86::Thread::Act;
+import x86::Thread::Made;
+import x86::Thread::Recipe;
+import x86::Thread::InstrRecipe;
+import x86::Thread::VecRecipe;
+import x86::Thread::Spans;
+import x86::Thread::Vecs;
+import x86::Thread::VecSteps;
 
 // The outcome, but for the flags.
 fn Outcome::withFlags<α>(o: Outcome<α>, f: Flags) → Outcome<α> { Outcome(value = o.value, view = o.view with { flags = f }, needs = o.needs) }
@@ -158,6 +173,207 @@ namespace Blind {
             imm(k) => pure(k)
         }
     }
+
+    theorem need(n: Need): Blind<_>(Act::need(n)) { |_, _| Refl() }
+
+    theorem writeMem(sz: Size, a: Address, x: Bits(Size::bits(sz))): Blind<_>(Act::writeMem(sz, a, x)) { bind(Act::address(a), |la| Act::store(sz, la, x), address(a), |la| store(sz, la, x)) }
+
+    theorem readRegMem({ sz: Size }, x: RegMem(sz)): Blind<_>(Act::readRegMem(x)) {
+        match x {
+            reg(r) => readReg(r),
+            mem(a) => readMem(sz, a)
+        }
+    }
+
+    // ## Vectors
+    theorem part(w: Span, r: VReg): Blind<_>(Act::part(w, r)) {
+        |v, f| {
+            have by_reg: (o: Option<Xmm>) → Act::partOf(o, w, v with { flags = f }) == Outcome::withFlags(Act::partOf(o, w, v), f) = |o| match o {
+                Some(_) => Refl(),
+                None => Refl()
+            };
+            by_reg(Xmm::of(r))
+        }
+    }
+
+    theorem setVec(e: Encoding, l: Length, r: VReg, y: Bits(Length::bits(l))): Blind<_>(Act::setVec(e, l, r, y)) {
+        |v, f| {
+            have by_reg: (o: Option<Xmm>) → Act::setVecOf(o, e, l, y, v with { flags = f }) == Outcome::withFlags(Act::setVecOf(o, e, l, y, v), f) = |o| match o {
+                Some(_) => Refl(),
+                None => Refl()
+            };
+            by_reg(Xmm::of(r))
+        }
+    }
+
+    theorem clearUpper(rs: List<VReg>): Blind<_>(Act::clearUpper(rs)) {
+        match rs {
+            Nil => pure(()),
+            Cons(r, rest) => {
+                let w = Span::vec(Length::v128);
+                let set = |x: Bits(128)| Act::setVec(Encoding::vex, Length::v128, r, x);
+                bind(Act::part(w, r), |x| Act::bind(set(x), |_| Act::clearUpper(rest)), part(w, r), |x| bind(set(x), |_| Act::clearUpper(rest), setVec(Encoding::vex, Length::v128, r, x), |_| clearUpper(rest)))
+            }
+        }
+    }
+
+    theorem loadSpan(w: Span, la: Linear): Blind<_>(Act::loadSpan(w, la)) { |_, _| Refl() }
+
+    theorem storeVec(l: Length, la: Linear, x: Bits(Length::bits(l))): Blind<_>(Act::storeVec(l, la, x)) { |_, _| Refl() }
+
+    theorem unmasked({ α: Sort }, z: Masking, a: α, x: Act(α), h: Blind<_>(x)): Blind<_>(Act::unmasked(z, a, x)) {
+        match z {
+            none => h,
+            _ => never(a)
+        }
+    }
+
+    theorem multiple(n: Nat, a: Address): Blind<_>(Act::multiple(n, a)) { bind(Act::address(a), |la| Act::need(Need::holds(beq(Bits::toNat(la) % n, 0))), address(a), |la| need(Need::holds(beq(Bits::toNat(la) % n, 0)))) }
+
+    theorem moveAligned(x: Alignment, n: Nat, a: Address): Blind<_>(Act::moveAligned(x, n, a)) {
+        match x {
+            aligned => bind(Act::multiple(n, a), |_| Act::pure(Atomicity::alignedMove), multiple(n, a), |_| pure(Atomicity::alignedMove)),
+            unaligned => pure(Atomicity::move)
+        }
+    }
+
+    theorem sseAligned(b: Bool, a: Address): Blind<_>(Act::sseAligned(b, a)) {
+        match b {
+            true => multiple(16, a),
+            false => pure(())
+        }
+    }
+
+    theorem readSource(s: VecShape::Shape, w: Span, x: VecSource): Blind<_>(Act::readSource(s, w, x)) {
+        match x {
+            reg(r) => part(w, r),
+            mem(a) => {
+                let b = beq(s.encoding, Encoding::legacy) && beq(Span::bits(w), 128);
+                let last = |_: Unit| Act::bind(Act::address(a), Act::loadSpan(w));
+                unmasked(s.masking, bv(0, Span::bits(w)), Act::bind(Act::sseAligned(b, a), last), bind(Act::sseAligned(b, a), last, sseAligned(b, a), |_| bind(Act::address(a), Act::loadSpan(w), address(a), loadSpan(w))))
+            },
+            broadcast(_) => never(bv(0, Span::bits(w)))
+        }
+    }
+
+    theorem readPair(s: VecShape::Shape, left: VReg, right: VecSource): Blind<_>(Act::readPair(s, left, right)) {
+        let w = Span::vec(s.length);
+        bind(Act::part(w, left), |x| Act::bind(Act::readSource(s, w, right), |y| Act::pure((x, y))), part(w, left), |x| bind(Act::readSource(s, w, right), |y| Act::pure((x, y)), readSource(s, w, right), |y| pure((x, y))))
+    }
+
+    theorem readScalar(s: VecShape::Shape, x: VecSource): Blind<_>(Act::readScalar(s, x)) {
+        match x {
+            reg(r) => part(Span::low(s.lane), r),
+            mem(a) => unmasked(s.masking, bv(0, Size::bits(s.lane)), Act::readMem(s.lane, a), readMem(s.lane, a)),
+            broadcast(_) => never(bv(0, Size::bits(s.lane)))
+        }
+    }
+
+    theorem readGeneral(sz: Size, x: GprMem): Blind<_>(Act::readGeneral(sz, x)) {
+        match x {
+            reg(g) => bind(Act::gpr(g), |x| Act::pure(Act::low(sz, x)), gpr(g), |x| pure(Act::low(sz, x))),
+            mem(a) => readMem(sz, a),
+            anyRsp => never(bv(0, Size::bits(sz)))
+        }
+    }
+
+    theorem settings: Blind<_>(Act::settings) { |_, _| Refl() }
+
+    theorem readFloat(r: FloatRead): Blind<_>(Act::readFloat(r)) {
+        match r {
+            nowhere => pure(bv(0, 0)),
+            source(s, w, x) => readSource(s, w, x),
+            scalar(s, x) => readScalar(s, x)
+        }
+    }
+
+    theorem float(a: FloatAsk, x: Words(a.widths)): Blind<_>(Act::float(a, x)) {
+        let last = |y: Bits(FloatRead::bits(a.from)), c: Mxcsr| Act::pure(FloatAsk::value(a, c, y, x));
+        bind(Act::readFloat(a.from), |y| Act::bind(Act::settings, last(y)), readFloat(a.from), |y| bind(Act::settings, last(y), settings, |c| pure(FloatAsk::value(a, c, y, x))))
+    }
+
+    theorem order(p: SsePrecision, e: Encoding, left: VReg, right: VecMem): Blind<_>(Act::order(p, e, left, right)) {
+        let lane = Precision::lane(SsePrecision::precision(p));
+        let from = Act::readScalar(Shape::whole(e, Length::v128, lane), VecMem::source(right));
+        let last = |c: Mxcsr, x, y: Bits(Size::bits(lane))| Act::pure(FloatOrder::seen(p, c, x, y));
+        bind(Act::settings, |c| Act::bind(Act::part(Span::low(lane), left), |x| Act::bind(from, last(c, x))), settings, |c| bind(Act::part(Span::low(lane), left), |x| Act::bind(from, last(c, x)), part(Span::low(lane), left), |x| bind(from, last(c, x), readScalar(Shape::whole(e, Length::v128, lane), VecMem::source(right)), |y| pure(FloatOrder::seen(p, c, x, y)))))
+    }
+
+    theorem vecAsked(a: VecAsk, x: VecAsk::In(a)): Blind<_>(Act::vecAsked(a, x)) {
+        match a generalizing (x) {
+            part(w, r) => part(w, r),
+            source(s, w, x) => readSource(s, w, x),
+            pair(s, left, right) => readPair(s, left, right),
+            alignment(x, s, a) => unmasked(s.masking, Atomicity::move, Act::moveAligned(x, Shape::bytes(s), a), moveAligned(x, Shape::bytes(s), a)),
+            load(s, a) => unmasked(s.masking, bv(0, Shape::bits(s)), Act::bind(Act::address(a), Act::loadSpan(Span::vec(s.length))), bind(Act::address(a), Act::loadSpan(Span::vec(s.length)), address(a), loadSpan(Span::vec(s.length)))),
+            scalar(s, x) => readScalar(s, x),
+            shaSource(x) => readSource(VecAsk::sha, Span::vec(Length::v128), VecMem::source(x)),
+            general(sz, x) => readGeneral(sz, x),
+            float(a) => float(a, x),
+            order(_, p, e, left, right) => order(p, e, left, right)
+        }
+    }
+
+    theorem vecTold(t: VecTell, x: VecTell::In(t)): Blind<_>(Act::vecTold(t, x)) {
+        match t generalizing (x) {
+            lanes(s, r) => unmasked(s.masking, (), Act::setVec(s.encoding, s.length, r, x), setVec(s.encoding, s.length, r, x)),
+            whole(e, l, r) => setVec(e, l, r, x),
+            scalar(s, r) => unmasked(s.masking, (), Act::setVec(s.encoding, Length::v128, r, x), setVec(s.encoding, Length::v128, r, x)),
+            half(s, r) => unmasked(s.masking, (), Act::setVec(s.encoding, Length::v128, r, Bits::zext(128, x)), setVec(s.encoding, Length::v128, r, Bits::zext(128, x))),
+            store(s, a) => unmasked(s.masking, (), Act::bind(Act::address(a), |la| Act::storeVec(s.length, la, x.snd)), bind(Act::address(a), |la| Act::storeVec(s.length, la, x.snd), address(a), |la| storeVec(s.length, la, x.snd))),
+            general(sz, d) => match d {
+                reg(g) => setGpr(g, Act::widened(sz, x)),
+                mem(a) => writeMem(sz, a, x),
+                anyRsp => never(())
+            },
+            gpr(g) => setGpr(g, x),
+            clearUpper => clearUpper(VecTell::named)
+        }
+    }
+
+    theorem entered(e: Encoding): Blind<_>(Act::entered(e)) {
+        match e {
+            legacy => need(Need::uses(Feature::sse2)),
+            vex => need(Need::uses(Feature::avx)),
+            evex => never(())
+        }
+    }
+
+    theorem enter(x: ExecUnit): Blind<_>(Act::enter(x)) {
+        match x {
+            general => pure(()),
+            simd(e) => entered(e),
+            simdDistinct(e, repeated) => match repeated {
+                true => never(()),
+                false => entered(e)
+            },
+            _ => never(())
+        }
+    }
+
+    theorem asked(a: Ask, x: Ask::In(a), h: Ask::looks(a) == false): Blind<_>(Act::asked(a, x)) {
+        match a generalizing (x, h) {
+            flags => impossible_tf(h),
+            gpr(g) => gpr(g),
+            reg(_, r) => readReg(r),
+            regImm(_, x) => readRegImm(x),
+            regMem(_, x) => readRegMem(x),
+            count(c) => count(c),
+            update(_, t) => update(t, x),
+            bitAt(sz, a) => bind(Act::readMem(sz, BitString::word(sz, x, a)), |w| Act::pure(Bits::bit(w, BitString::place(sz, x))), readMem(sz, BitString::word(sz, x, a)), |w| pure(Bits::bit(w, BitString::place(sz, x)))),
+            made(_, _, f) => pure(Made::by (f, x)),
+            vector(a) => vecAsked(a, x)
+        }
+    }
+
+    theorem told(u: Undefined, t: Tell, x: Tell::In(t), h: Tell::looks(t) == false): Blind<_>(Act::told(u, t, x)) {
+        match t generalizing (x, h) {
+            reg(_, r) => writeReg(r, x),
+            mem(sz, a) => writeMem(sz, a, x),
+            vector(t) => vecTold(t, x),
+            _ => impossible_tf(h)
+        }
+    }
 }
 
 namespace Again {
@@ -168,7 +384,7 @@ namespace Again {
 
     theorem pure: Again(|_| Act::pure(())) {
         |u, u', v| match v {
-            View::mk(gpr, flags, rip, mem, kept) => Refl()
+            View::mk(gpr, flags, rip, mem, vec, kept) => Refl()
         }
     }
 
@@ -287,7 +503,7 @@ namespace Instr {
             arithmetic(alu(_, _, inPlace(_), _)) => true,
             arithmetic(unary(_, _, inPlace(_), _)) => true,
             shift(shift(_, _, inPlace(_), _, _)) => true,
-            _ => false
+            _ => Described::savesFlags(recipe(i))
         }
     }
 }
@@ -320,10 +536,119 @@ namespace Again {
     theorem shift_by(op: ShiftOp, sz: Size, d: RegMem(sz), direct: Bool, e: FlagEffect, k: Nat): Again(shiftBy(op, sz, d, direct, e, k)) { bind(Act::update(d, |a| ShiftOp::apply(a, k, op)), |a| shifted(op, sz, direct, e, k, a, beq(k, 0)), Blind::update(d, |a| ShiftOp::apply(a, k, op)), |a| shifted_again(op, sz, direct, e, k, a, beq(k, 0))) }
 
     theorem shift(op: ShiftOp, sz: Size, d: RegMem(sz), c: ShiftCount, e: FlagEffect): Again(|u| Act::shift(u, Shift::shift(op, sz, Ndd::inPlace(d), c, e))) { bind(Act::count(c), |c'| shiftBy(op, sz, d, ShiftCount::isDirect(c, Ndd::inPlace(d)), e, Bits::field(c', 0, Scalar::countBits(sz))), Blind::count(c), |c'| shift_by(op, sz, d, ShiftCount::isDirect(c, Ndd::inPlace(d)), e, Bits::field(c', 0, Scalar::countBits(sz)))) }
+}
+
+namespace Again {
+    // Changing an operand, and then the flags in a way that depends on its old value.
+    theorem update({ sz: Size }, x: RegMem(sz), f: Bits(Size::bits(sz)) → Bits(Size::bits(sz)), g: Bits(Size::bits(sz)) → Undefined → Act(Unit), h: (old: Bits(Size::bits(sz))) → Again(g(old))): Again(|u| Act::bind(Act::update(x, f), |old| g(old, u))) { bind(Act::update(x, f), g, Blind::update(x, f), h) }
+
+    theorem told(t: Tell, x: Tell::In(t), saves: Tell::savesFlags(t) == true): Again(|u| Act::told(u, t, x)) {
+        match t generalizing (x, saves) {
+            bitChange(op, sz, a) => {
+                let bit = |w: Bits(Size::bits(sz))| Bits::bit(w, BitString::place(sz, x));
+                update(sz := sz, RegMem::mem(BitString::word(sz, x, a)), |w| BtOp::apply(w, BitString::place(sz, x), op), |w, u| Act::setFlags(Act::bitTested(u.flags, bit(w))), |w| setFlags(|u| Act::bitTested(u.flags, bit(w)), |_, _, _| Refl()))
+            },
+            shiftIn(direction, size, d, _, e) => {
+                let sz = Size16Up::size(size);
+                let f = |a: Bits(Size::bits(sz))| Direction::shiftIn(a, x.snd, x.fst, direction);
+                let change = |a: Bits(Size::bits(sz))| Shift::shiftFlags(Direction::pick(ChipResult::shld, ChipResult::shrd, direction), a, f(a), x.fst, Direction::lastOut(a, x.fst, direction), false, true);
+                let last = |none: Bool, a: Bits(Size::bits(sz)), u: Undefined| if none { Act::pure(()) } else { Act::effect(u.flags, change(a), e) };
+                have ends: (none: Bool, a: Bits(Size::bits(sz))) → Again(last(none, a)) = |none, a| match none {
+                    true => pure,
+                    false => effect(|_| change(a), e, shift_flags(Direction::pick(ChipResult::shld, ChipResult::shrd, direction), a, f(a), x.fst, Direction::lastOut(a, x.fst, direction), |_| false, |_| true))
+                };
+                bind(Act::need(Need::holds(ble(x.fst, Size16Up::bits(size)))), |_, u| Act::bind(Act::update(d, f), |a| last(beq(x.fst, 0), a, u)), Blind::need(Need::holds(ble(x.fst, Size16Up::bits(size)))), |_| update(d, f, last(beq(x.fst, 0)), ends(beq(x.fst, 0))))
+            },
+            _ => impossible_ft(saves)
+        }
+    }
+}
+
+// What `Steps::fit` says of the first step.
+record Fits(s: Step, stored: Bool, rest: List<Step>) {
+    early: (stored && Step::faults(s)) == false,
+    unseen: Steps::savesFlags(rest) == true → Step::looks(s) == false,
+    unread: Steps::tears(rest) == true → Step::reads(s) == false,
+    rest: Steps::fit(stored || Step::stores(s), rest) == true
+}
+
+theorem not_true(b: Bool, h: (! b) == true): b == false {
+    match b generalizing (h) {
+        true => impossible_ft(h),
+        false => Refl()
+    }
+}
+
+theorem Fits::first({ s: Step }, { stored: Bool }, { rest: List<Step> }, h: Steps::fit(stored, Cons(s, rest)) == true): Fits(s, stored, rest) {
+    let later = Steps::fit(stored || Step::stores(s), rest);
+    let untorn = ! (Steps::tears(rest) && Step::reads(s));
+    let k = Bool::and_true_split(! (stored && Step::faults(s)), ! (Steps::savesFlags(rest) && Step::looks(s)) && (untorn && later), h);
+    let l = Bool::and_true_split(! (Steps::savesFlags(rest) && Step::looks(s)), untorn && later, k.right);
+    let j = Bool::and_true_split(untorn, later, l.right);
+    Fits(early = not_true(_, k.left), unseen = |saves| eq_subst_r(|b: Bool| (b && Step::looks(s)) == false, saves, not_true(_, l.left)), unread = |tears| eq_subst_r(|b: Bool| (b && Step::reads(s)) == false, tears, not_true(_, j.left)), rest = j.right)
+}
+
+theorem Tell::saves_last(t: Tell, h: Tell::leaves(t) == false): Tell::savesFlags(t) == false {
+    match t generalizing (h) {
+        bitChange(_, _, _) => impossible_tf(h),
+        shiftIn(_, _, _, _, _) => impossible_tf(h),
+        _ => Refl()
+    }
+}
+
+// An early step does not save the flags, so a later one does.
+theorem Steps::saves_later(t: Tell, rest: List<Step>, h: Tell::leaves(t) == false, saves: Steps::savesFlags(Cons(Step::tell(t), rest)) == true): Steps::savesFlags(rest) == true { eq_subst_r(|b: Bool| (b || Steps::savesFlags(rest)) == true, Tell::saves_last(t, h), saves) }
+
+theorem Steps::saves_last(t: Tell, saves: Steps::savesFlags([Step::tell(t)]) == true): Tell::savesFlags(t) == true { chain(flip(Bool::or_false_r(Tell::savesFlags(t))), saves) }
+
+namespace Again {
+    theorem bind_told(t: Tell, x: Tell::In(t), rest: Undefined → Act(Unit), look: Tell::looks(t) == false, h: Again(rest)): Again(|u| Act::bind(Act::told(u, t, x), |_| rest(u))) {
+        match t generalizing (x, look) {
+            reg(_, r) => bind(Act::writeReg(r, x), |_| rest, Blind::writeReg(r, x), |_| h),
+            mem(sz, a) => bind(Act::writeMem(sz, a, x), |_| rest, Blind::writeMem(sz, a, x), |_| h),
+            vector(t) => bind(Act::vecTold(t, x), |_| rest, Blind::vecTold(t, x), |_| h),
+            _ => impossible_tf(look)
+        }
+    }
+
+    theorem recipe({ steps: List<Step> }, r: Recipe(steps), stored: Bool, fits: Steps::fit(stored, steps) == true, saves: Steps::savesFlags(steps) == true): Again(|u| Act::recipe(u, r)) {
+        match r generalizing (stored, fits, saves) {
+            done => impossible_ft(saves),
+            ask(a, rest, x, next) with (rec) => {
+                let h = Fits::first(fits);
+                bind(Act::asked(a, x), |y, u| Act::recipe(u, next(y)), Blind::asked(a, x, h.unseen(saves)), |y| rec(y, _, h.rest, saves))
+            },
+            tell(t, rest, x, next, late) with (rec) => {
+                let h = Fits::first(fits);
+                have later: Steps::savesFlags(rest) == true = Steps::saves_later(t, rest, late, saves);
+                bind_told(t, x, |u| Act::recipe(u, next), h.unseen(later), rec(_, h.rest, later))
+            },
+            last(t, x) => told(t, x, Steps::saves_last(t, saves))
+        }
+    }
+
+    theorem described(d: Option<Described>, fits: Described::fit(d) == true, saves: Described::savesFlags(d) == true): Again(|u| Act::described(u, d)) {
+        match d generalizing (fits, saves) {
+            Some(d) => recipe(d.recipe, false, fits, saves),
+            None => impossible_ft(saves)
+        }
+    }
+
+    theorem dispatched(x: ExecUnit, d: Option<Described>, fits: Described::fit(d) == true, saves: Described::savesFlags(d) == true): Again(|u| Act::dispatched(u, x, d)) { bind(Act::enter(x), |_, u| Act::described(u, d), Blind::enter(x), |_| described(d, fits, saves)) }
 
     theorem instr(i: Instr, saves: Instr::savesFlags(i) == true): Again(|u| Act::run(u, i)) {
-        match i generalizing (saves) {
-            arithmetic(x) => match x generalizing (saves) {
+        have fits: Described::fit(Instr::recipe(i)) == true = Instr::recipe_fits(i);
+        match i generalizing (saves, fits) {
+            move(x) => match x generalizing (saves, fits) {
+                mov(_, _) => impossible_ft(saves),
+                extend(_, _, _, _, _) => impossible_ft(saves),
+                cwd(_) => impossible_ft(saves),
+                lea(_, _, _) => impossible_ft(saves),
+                cmovcc(_, _, _, _) => impossible_ft(saves),
+                nop => impossible_ft(saves),
+                _ => described(Move::recipe(x), fits, saves)
+            },
+            arithmetic(x) => match x generalizing (saves, fits) {
                 alu(op, sz, d, e) => match d generalizing (saves) {
                     inPlace(p) => alu(op, sz, p, e),
                     _ => impossible_ft(saves)
@@ -332,16 +657,38 @@ namespace Again {
                     inPlace(d) => unary(op, sz, d, e),
                     _ => impossible_ft(saves)
                 },
-                _ => impossible_ft(saves)
+                withCarry(_, _, _) => impossible_ft(saves),
+                not(_, _) => impossible_ft(saves),
+                cmp(_, _) => impossible_ft(saves),
+                test(_, _, _) => impossible_ft(saves),
+                mul(_, _, _, _) => impossible_ft(saves),
+                imul(_, _, _, _) => impossible_ft(saves),
+                imulImm(_, _, _, _, _) => impossible_ft(saves),
+                div(_, _, _, _) => impossible_ft(saves),
+                _ => described(Arithmetic::recipe(x), fits, saves)
             },
-            shift(x) => match x generalizing (saves) {
+            shift(x) => match x generalizing (saves, fits) {
                 shift(op, sz, d, c, e) => match d generalizing (saves) {
                     inPlace(d) => shift(op, sz, d, c, e),
                     _ => impossible_ft(saves)
                 },
-                _ => impossible_ft(saves)
+                shiftx(_, _, _, _, _) => impossible_ft(saves),
+                rorx(_, _, _, _) => impossible_ft(saves),
+                _ => described(Shift::recipe(x), fits, saves)
             },
-            _ => impossible_ft(saves)
+            bitOps(x) => match x generalizing (saves, fits) {
+                scan(_, _, _, _) => impossible_ft(saves),
+                countZeros(_, _, _, _, _) => impossible_ft(saves),
+                popcnt(_, _, _, _) => impossible_ft(saves),
+                setcc(_, _) => impossible_ft(saves),
+                _ => described(BitOps::recipe(x), fits, saves)
+            },
+            exchange(x) => described(Exchange::recipe(x), fits, saves),
+            flag(x) => described(FlagInstr::recipe(x), fits, saves),
+            stack(_) => impossible_ft(saves),
+            branch(_) => impossible_ft(saves),
+            string(_) => impossible_ft(saves),
+            _ => dispatched(Instr::unit(i), Instr::recipe(i), fits, saves)
         }
     }
 }

@@ -20,6 +20,8 @@ import x86::State::Regs;
 import x86::State::Translation;
 import x86::Std::BitVec;
 import x86::Std::List;
+import x86::Config::Feature;
+import x86::Thread::Features;
 import std::num;
 
 fn Linear → Sort { Bits(64) }
@@ -27,13 +29,19 @@ fn Linear → Sort { Bits(64) }
 // The bytes of a thread's memory, by linear address.
 fn Bytewise → Sort { Linear → Byte }
 
-// What a thread may do with each byte of its address space. A byte it may write may also be read.
+// What a thread may do with each byte of its address space, and which features of the processor it may
+// use. A byte it may write may also be read.
 record Rights {
     reads: Linear → Bool,
     writes: Linear → Bool,
     // The program, which never changes.
-    code: Linear → Option<Byte>
+    code: Linear → Option<Byte>,
+    // None, unless it is said.
+    features: List<Feature> := Nil
 }
+
+// The same rights with these features, which a theorem about a program can name.
+fn Rights::using(own: Rights, features: List<Feature>) → Rights { own with { features = features } }
 
 namespace Rights {
     fn Readable(own: Rights, la: Linear) → Sort { Or::<own.reads(la) == true, own.writes(la) == true> }
@@ -47,6 +55,9 @@ namespace Rights {
             _ => Empty
         }
     }
+
+    // The byte belongs to the thread.
+    fn Owned(own: Rights, la: Linear) → Sort { Or::<Readable(own, la), Sigma(|b: Byte| own.code(la) == Some(b))> }
 }
 
 // Where each byte of the thread is in physical memory.
@@ -59,6 +70,9 @@ record Frames {
 
 namespace Frames {
     fn place(f: Frames, la: Linear) → PAddr { f.base(Bits::toNat(la) / Address::pageBytes) + Bits::toNat(la) % Address::pageBytes }
+
+    // Different bytes of the thread are in different places.
+    fn Apart(own: Rights, f: Frames) → Sort { (la, lb: Linear) → Rights::Owned(own, la) → Rights::Owned(own, lb) → place(f, la) == place(f, lb) → la == lb }
 }
 
 // A byte to store, by linear address.
@@ -94,10 +108,11 @@ namespace Prog {
                 translate(la, acc) => Pair<Pair<acc == Access(kind = acc.kind, privilege = Privilege::user, width = Size32Up::b64), Rights::Permits(own, acc.kind, la)>, Pair<rec(Translation::ok(place(la)), r, m), (c: PageFaultCause) → rec(Translation::pageFault(c), r, m)>>,
                 fetch(loc) => Sigma(|bytes: Stored| Pair<Pair<loc == Bytes::loc(Stored::at(place, bytes)), Each(|x| own.code(x.fst) == Some(x.snd), bytes)>, rec(Some(List::map(|x| x.snd, bytes)), r, m)>),
                 load(loc) => Sigma(|las: List<Linear>| Pair<Pair<loc == List::map(place, las), Each(Rights::Readable(own), las)>, rec(Bits::ofBytes(8 * List::length(loc), List::map(m, las)), r, m)>),
-                store(kind, bytes) => Sigma(|s: Stored| Pair<Pair<Pair<kind == StoreKind::plain, bytes == Stored::at(place, s)>, Each(|x| own.writes(x.fst) == true, s)>, rec((), r, Stored::after(s, m))>),
-                persist(f) => Pair<Regs::paging(f(r)) == Regs::paging(r), rec((), f(r), m)>,
-                // Every near jump asks for this one.
-                fence(f) => Pair<f == Fence::discardRewritten, rec((), r, m)>,
+                // The thread sees its own stores in the order in which it made them, whatever their kind.
+                store(kind, bytes) => Sigma(|s: Stored| Pair<Pair<bytes == Stored::at(place, s), Each(|x| own.writes(x.fst) == true, s)>, rec((), r, Stored::after(s, m))>),
+                persist(f) => Pair<Regs::switches(f(r)) == Regs::switches(r), rec((), f(r), m)>,
+                // A fence orders what other processors see. The thread sees no difference.
+                fence(f) => rec((), r, m),
                 _ => Empty
             }
         }
@@ -119,7 +134,7 @@ namespace Prog {
                 load(loc) => (h.fst, (h.snd.fst, rec(_, r, m, h.snd.snd))),
                 store(kind, bytes) => (h.fst, (h.snd.fst, rec(_, r, _, h.snd.snd))),
                 persist(f) => (h.fst, rec(_, f(r), m, h.snd)),
-                fence(f) => (h.fst, rec(_, r, m, h.snd)),
+                fence(f) => rec(_, r, m, h),
                 _ => h
             }
         }
@@ -140,7 +155,7 @@ namespace Prog {
                 load(loc) => (h.fst, (h.snd.fst, rec(_, r, m, h.snd.snd))),
                 store(kind, bytes) => (h.fst, (h.snd.fst, rec(_, r, _, h.snd.snd))),
                 persist(f) => (h.fst, rec(_, f(r), m, h.snd)),
-                fence(f) => (h.fst, rec(_, r, m, h.snd)),
+                fence(f) => rec(_, r, m, h),
                 _ => h
             }
         }
@@ -162,7 +177,7 @@ namespace Prog {
                 load(loc) => (h.fst, (h.snd.fst, rec(_, r, m, h.snd.snd))),
                 store(kind, bytes) => (h.fst, (h.snd.fst, rec(_, r, _, h.snd.snd))),
                 persist(f) => (h.fst, rec(_, f(r), m, h.snd)),
-                fence(f) => (h.fst, rec(_, r, m, h.snd)),
+                fence(f) => rec(_, r, m, h),
                 _ => h
             }
         }

@@ -273,7 +273,7 @@ They prove what given bytes do on Rattle's full model, in every run that meets t
 assumptions. They use no axioms. They rest on:
 
 - **The processor behaves as the model says.** Real ones agreed in
-  [12,257 cases](native/rattle-x86-port.md#checking-it-against-real-processors), and 29 more are
+  [13,396 cases](native/rattle-x86-port.md#checking-it-against-real-processors), and 134 more are
   undecided. Those are single instructions. Page tables, store buffers and interrupts, which these
   proofs also rely on, were not compared with a processor.
 - **The program starts as the proof says**: its bytes, its registers and its memory are in

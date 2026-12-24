@@ -1,7 +1,7 @@
 # sieve: stores with a stride, in a loop inside a loop
 
-2026-12-24 02:13 UTC, commit c6a199d86  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 04:50 UTC, commit 23cbfd8b1  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 A store right after the inner loop can't be read.
@@ -10,16 +10,16 @@ Cycles for one byte: the best round, and the worst in brackets.
 
 | size | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|
-| 16,384 | 1.66 (2.01) | 1.57 (1.67) | 3.17 (3.38) |
-| 524,288 | 3.20 (3.37) | 3.19 (3.29) | 4.56 (5.02) |
-| 16,777,216 | 9.81 (10.20) | 9.61 (10.99) | 11.78 (11.96) |
+| 16,384 | 1.61 (1.78) | 1.76 (1.77) | 1.85 (2.04) |
+| 524,288 | 3.05 (3.47) | 3.46 (3.59) | 3.84 (4.30) |
+| 16,777,216 | 12.72 (22.42) | 11.34 (12.66) | 13.07 (13.87) |
 | instructions | 5.90 | 5.93 | 8.93 |
 | bytes of code | 78 | 152 | 159 |
 
 The compiler refuses `sieve`:
 
 ```
-`read` can't make code for `Loop::run(Loop::mk(|x: …| …, |x: …| …), (v5.fst, BitVec::mul(…, …))).fst.items`: this is not there at run time (in `Buffer::set`, used by `Pass::when_bit`, used by `Loop::repeat`, used by `sieve::loop`, used by `sieve`)
+`read` can't make code for `Loop::run(Loop::mk(|x: …| …, |x: …| …), (v5.fst, BitVec::mul(…, …))).fst.items`: this is not there at run time (in `Buffer::set`, used by `Pass::when_bit`, used by `Loop::repeat`, used by `loop`, used by `sieve`)
 ```
 
 ## Heather

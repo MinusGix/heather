@@ -176,11 +176,10 @@ namespace Native {
     struct Built {
         ok: Bool,
         f: Routine,
-        done: Finished,
-        calls: List<Routine>
+        done: Finished
     }
 
-    fn not_built → Built { Built::mk(false, Routine::mk(0, Nil, Nil), Finished::mk(false, Native::Flow::go(0), Native::Flow::go(0), 0), Nil) }
+    fn not_built → Built { Built::mk(false, Routine::mk(0, Nil, Nil), Finished::mk(false, Native::Flow::go(0), Native::Flow::go(0), 0)) }
 
     // The word code of a routine.
     fn pick_code(conv: Routine → Convention, sums: Routine → Summary, x: Part) → Picked { select_all(sums, changing((sums(x.f)).wrote), edges(conv(x.f), x.f.params, x.f.ways), x.f.params, x.f.ways, x.code) }
@@ -195,7 +194,7 @@ namespace Native {
         and_then(done.ok, and_then(of_regs(conv(x.f)), and_then(all_may(changing(it.wrote), all_marked((pick_code(conv, sums, x)).wrote)), and_then(same_backs(len(x.f.ways))(back_areas(sums, conv(x.f), x.f.params, x.f.ways, x.code), it.back), leb(Succ(8 * done.slots), pow(2, 31))))))
     }
 
-    fn build(conv: Routine → Convention, sums: Routine → Summary, plans: Part → Picked → Plan, x: Part) → Built { Built::mk(built_ok(conv, sums, plans, x), x.f, finish(conv, sums, plans, x), calls_in(x.code)) }
+    fn build(conv: Routine → Convention, sums: Routine → Summary, plans: Part → Picked → Plan, x: Part) → Built { Built::mk(built_ok(conv, sums, plans, x), x.f, finish(conv, sums, plans, x)) }
 
     fn all_built(ms: List<Built>) → Bool {
         match ms {
@@ -251,7 +250,7 @@ namespace Native {
         let ms := map(parts, build(conv, sums, plans));
         let layout := layout_of(conv, sums, parts, ms);
         let lines := lines_from(layout.start, ms)(0);
-        Compiled::mk(and_then(all_built(ms), well_encoded(target, lines)), target, bytes_of_lines(lines), layout, λ f => (built_at(parts, ms, f)).calls)
+        Compiled::mk(and_then(all_built(ms), well_encoded(target, lines)), target, bytes_of_lines(lines), layout, callees(parts))
     }
 
     theorem with_true(b: Bool): and_then(b, true) = b {
@@ -312,14 +311,7 @@ namespace Native {
     // this many levels deep.
     fn room(c: Compiled, depth: Nat) → Routine → Nat { room_below(c.calls, c.layout.slots, depth) }
 
-    fn all_leb(parts: List<Part>, a, b: Routine → Nat) → Bool {
-        match parts {
-            Nil => true,
-            Cons(x, _) with (rest) => and_then(leb(a(x.f), b(x.f)), rest)
-        }
-    }
-
-    // The same room is enough however deep the calls go. That is so if no routine can call
-    // itself, not even by way of others.
-    fn no_recursion(c: Compiled, parts: List<Part>) → Bool { all_leb(parts, room(c, Succ(len(parts))), room(c, len(parts))) }
+    // The same room is enough however deep the calls from `f` go. That is so if neither `f`
+    // nor a routine that it gets to can come back to itself.
+    fn no_recursion(c: Compiled, parts: List<Part>, f: Routine) → Bool { calls_end(c.calls, len(parts))(f) }
 }

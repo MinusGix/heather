@@ -212,7 +212,7 @@ namespace Follows {
         }
     }
 
-    theorem working_mem(cx: Running, v: View, p: Regs, w: Working(cx, v, p), m: Bytewise): Working(cx, v with { mem = m }, p) { working_at(v with { mem = m }, p, w.paging, registers_at(v with { mem = m }, p, w.regs.user, w.regs.gpr, w.regs.flags, w.regs.rip, w.regs.kept)) }
+    theorem working_mem(cx: Running, v: View, p: Regs, w: Working(cx, v, p), m: Bytewise): Working(cx, v with { mem = m }, p) { working_at(v with { mem = m }, p, w.switches, registers_at(v with { mem = m }, p, w.regs.user, w.regs.gpr, w.regs.flags, w.regs.rip, w.regs.vec, w.regs.kept)) }
 
     theorem stored(cx: Running, { b: Bool }, sz: Size, la: Linear, x: Bits(Size::bits(sz))): Follows(cx, b, true, Access::store(List::map(Frames::place(cx.frames), Linear::span(la, Size::bytes(sz))), x), |_| Act::store(sz, la, x)) {
         |v, p, s, m, w, same, _, met| {
