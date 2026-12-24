@@ -20,6 +20,31 @@ longer than 100 columns.
 - [ ] A trailing comma when there is one item per line, and none otherwise.
 - [ ] `} out` after a loop stays on one line unless the author broke it.
 
+Decided by Minus on 2026-12-24. The text is enough for all four:
+
+- [ ] A comma after the last arm of a `match`. 5,970 have one and 3,351 don't.
+- [ ] `f(x).left` for `(f(x)).left`, about 650 places.
+- [ ] `_ = b := h` for `= b := h` in a `calc`, 86 calculations.
+- [ ] If one branch of an `if` is open, all are. 158 places in 101 files have `if c { x } else {` at the end of a line.
+- [ ] A long signature is broken by what its parameters are, and never reordered. A trial on the 12,222 theorems in `lib/std` whose header is on one line: 6,309 have a signature
+  of more than 120 characters. The rule breaks 3,636 of them, and 3,280 then fit into 120. In the others every parameter is a value, or the trial couldn't read them.
+
+The rule, from top to bottom. A parameter that something later mentions, or the claim, is a value. Any other is a fact. Values that follow each other share a line. So do facts that mention at
+most one value and have no `∀` or `→`, such as `hp: Prime(p), hq: Prime(q)`. Every other fact has a line of its own:
+
+```heather
+theorem chinese_unique(
+    { m, n: ℕ },
+    h: Coprime(m, n),
+    { x, y: ℕ },
+    left: x % m = y % m,
+    right: x % n = y % n,
+): x % (m * n) = y % (m * n)
+{
+```
+
+It is for theorems. In a function the result often mentions no parameter, so the text doesn't say what is a value.
+
 There is no width limit. `crates/syntax-v2/examples/wrap.rs` tries one, and can
 break a file that has no line breaks yet.
 

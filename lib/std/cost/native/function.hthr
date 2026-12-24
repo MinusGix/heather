@@ -7,7 +7,7 @@
 // last one is the proof that `n` isn't larger than the list.
 //
 // To prove it, one gives an `Account` for these arguments. [examples.hthr](examples.hthr) has
-// this one, and [optimized.hthr](optimized.hthr) one for the code after the optimizer.
+// this one.
 import self::bill;
 import self::bound;
 import self::loops;

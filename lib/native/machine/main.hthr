@@ -478,7 +478,7 @@ namespace Native {
                 ⟨t, g⟩ => match g.snd {
                     ⟨l, c⟩ => {
                         let r := way_lent(_, ks, status, after, _, l, _, c.results);
-                        have rax: (status = true → t.at(nth_place((o.conv(f)).results)(0)) = w.gpr.rax) := λ on => chain(map_eq(t.at, _, _, h.first(on)), flip(some_same(_, _, c.home.regs(0, by omega))));
+                        have rax: (status = true → t.at(nth_place(all_inside(o.slots(f), (o.conv(f)).results))(0)) = w.gpr.rax) := λ on => chain(map_eq(t.at, _, _, chain(nth_inside(o.slots(f), _, 0), map_eq(λ(p: Nat) => seen_inside(o.slots(f), p), _, 0, h.first(on)))), flip(some_same(_, _, c.home.regs(0, by omega))));
                         (eq_subst_l(λ(p: World) => Ended(ks, may, things, world, p), flip(g.fst), Ended::mk(r.fst, c.mem.things, c.mem.others)), (c.home.rip, status_moved(status, _, _, is_, rax, r.snd)))
                     }
                 }

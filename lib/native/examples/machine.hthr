@@ -57,6 +57,18 @@ fn first_or_clear(xs: &mut List<u8>, clear: Bool, some: 0 < len(xs)) → u8 {
 
 fn first_or_clear_native → native::native::Native(first_or_clear) { by read }
 
+// These items start 24 billion and 2 billion bytes on. The processor's addresses have room for less, so
+// the place goes to a register first.
+fn far_item(xs: List<u64>, h: 3000000000 < len(xs)) → u64 { xs[3000000000] }
+
+fn far_item_native → native::native::Native(far_item) { by read }
+
+fn far_store(xs: &mut List<u32>, h: 536870912 < len(xs)) {
+    xs[536870912] := 7;
+}
+
+fn far_store_native → native::native::Native(far_store) { by read }
+
 namespace Native {
     // The compiler's tests passed for these.
     fn sum_only → List<Part> { [part(sum_native)] }
@@ -105,6 +117,10 @@ namespace Native {
     theorem last_zero_compiles: (compile_native(Target::usual, usual_rules, [part(last_zero_native())])).ok = true { Refl() }
 
     theorem turn_shape_compiles: (compile_native(Target::usual, usual_rules, [part(turn_shape_native)])).ok = true { Refl() }
+
+    theorem far_item_compiles: (compile_native(Target::usual, usual_rules, [part(far_item_native)])).ok = true { Refl() }
+
+    theorem far_store_compiles: (compile_native(Target::usual, usual_rules, [part(far_store_native)])).ok = true { Refl() }
 
     theorem look_up_compiles: (compile_native(Target::usual, usual_rules, [part(look_up_native())])).ok = true { Refl() }
 

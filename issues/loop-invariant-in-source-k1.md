@@ -59,3 +59,16 @@ Binary search over a sorted `List<u32>` is written with one comparison in its te
 
   "counterexample to i < len(new)". With `new: Buffer(ℕ, room)` it checks.
 - 2026-12-24: `while … invariant …` was parsed, and nothing read it. It is an error now, which points to `Loop::repeat_rule`.
+- 2026-12-24: The union-find of [Kruskal's algorithm](../bench/programs/kruskal/kruskal.hthr) has two such facts. Every parent is below `n`, and no walk to the root goes in a circle. The program tests the first in each
+  round and has a counter for the second. With a struct that holds the buffer and the proof both go, for about 40 lines more.
+
+  What is true when a loop ends isn't known after it either, not even its own test:
+
+  ```heather
+  fn after(n: u64) → u64 {
+      let mut i: u64 := 0;
+      while i < n { i := i + 1; }
+      have done: n.toNat() <= i.toNat() := by omega;      // counterexample
+      i
+  }
+  ```

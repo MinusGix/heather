@@ -382,7 +382,7 @@ namespace Native {
         let v := system_v(words, ways);
         let k := sub(words, 6);
         have all: all_inside(0, v.args) = (looking(words, [[Ty::bit]])).args := map_eq(λ(ps: List<Nat>) => append([4, 3, 2, 1, 5, 6], ps), _, _, places_before(k)(0));
-        λ i _ => (chain(map_eq(λ(ps: List<Nat>) => nth_place(ps)(i), _, _, flip(all)), nth_inside(0, v.args)(i)), nth_given(k, v.args, (both_true(_, _, usual_regs(words, ways))).fst)(i))
+        λ i _ => (chain(map_eq(λ(ps: List<Nat>) => nth_place(ps)(i), _, _, flip(all)), nth_inside(0, v.args)(i)), nth_given(v.over, v.args, (both_true(_, _, usual_regs(words, ways))).fst)(i))
     }
 
     theorem back_from(v: Convention, k: Nat): (i: Nat) → each_is(gives_back(v), places_from(k)(15 + i)) = true {
@@ -402,17 +402,16 @@ namespace Native {
     }
 
     theorem usual_words(m, n: Nat, ways: Ways(), h: sub(m, 6) = sub(n, 6)): system_v(m, ways) = system_v(n, ways) {
-        map_eq(λ(k: Nat) => Convention::mk(append([4, 3, 2, 1, 5, 6], places_from(k)(15)), match ways {
-            Cons(_, Nil) => [0, 2, 1, 3, 4, 5, 6, 7, 8],
-            _ => [2, 1, 3, 4, 5, 6, 7, 8]
-        }, [9, 10, 11, 12, 13, 14], k), _, _, h)
+        map_eq(λ(k: Nat) => Convention::mk(append([4, 3, 2, 1, 5, 6], places_from(k)(15)), (system_v(0, ways)).results, [9, 10, 11, 12, 13, 14], larger_of(k, results_over(ways))), _, _, h)
     }
+
+    theorem and_one(k, a, b: Nat, h: k <= Succ(a), g: a <= b): k <= Succ(b) { by omega }
 
     // A guard fits a routine if it takes as many words on the stack.
     theorem usual_guards(o: Layout, g: Routine, words: Nat, ways: Ways(), same_: sub(args_count(g), 6) = sub(words, 6), conv: o.conv(g) = looking(args_count(g), [[Ty::bit]]), changes: (o.sums(g)).wrote = Nil): Guards(o, g, system_v(words, ways)) {
         let n := args_count(g);
         let at_ := λ(P: Convention → Sort)(h: P(looking(n, [[Ty::bit]]))) => eq_subst_l(P, conv, h);
-        eq_subst_r(λ(v: Convention) => Guards(o, g, v), usual_words(n, words, ways, same_), Guards::mk(Looks::mk(at_(λ v => of_regs(v) = true, guard_regs(n)), at_(λ v => (i: Nat) → i < v.over → within(15 + i, v.kept) = true, guard_stays(n)), changes), at_(λ v => v.over <= Succ(sub(n, 6)), over_fits(n, over_is(n))), at_(λ v => SameArgs(n, system_v(n, ways), v), usual_same(n, ways)), at_(λ v => nth_place(v.results)(0) = 0, Refl()), at_(λ v => each_is(gives_back(v), append((system_v(n, ways)).kept, (system_v(n, ways)).args)) = true, usual_back(n, ways)), usual_regs(n, ways)))
+        eq_subst_r(λ(v: Convention) => Guards(o, g, v), usual_words(n, words, ways, same_), Guards::mk(Looks::mk(at_(λ v => of_regs(v) = true, guard_regs(n)), at_(λ v => (i: Nat) → i < v.over → within(15 + i, v.kept) = true, guard_stays(n)), changes), at_(λ v => v.over <= Succ((system_v(n, ways)).over), and_one(_, _, _, over_fits(n, over_is(n)), (larger_right(_, _, _, le_refl((system_v(n, ways)).over))).fst)), at_(λ v => SameArgs(n, system_v(n, ways), v), usual_same(n, ways)), at_(λ v => nth_place(v.results)(0) = 0, Refl()), at_(λ v => each_is(gives_back(v), append((system_v(n, ways)).kept, (system_v(n, ways)).args)) = true, usual_back(n, ways)), usual_regs(n, ways)))
     }
 
     theorem enough_room(n, m, s, b: Nat, h: sub(n + m, s) <= b): n + m <= b + s { by omega }
