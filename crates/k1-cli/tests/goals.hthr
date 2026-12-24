@@ -269,3 +269,15 @@ section<K: Order> {
 
     theorem anything({ a, b, c: K }, h: a < b, g: b <= a): c <= a { by linarith }
 }
+
+// `rw` in a goal that binds a proof about the old value. That proof is about the
+// new one then, so nothing is in the way.
+struct Few { items: List<Nat>, few: ∥len(items) <= 3∥ }
+
+theorem Few::known_by_items(m, n: Few, h: m.items = n.items): m = n {
+    have fields: (∀ xs: List<Nat>, m.items = xs → ∀ few: ∥len(xs) <= 3∥, m = Few::mk(xs, few)) := λ xs h => {
+        rw(-h);
+        λ few => Refl()
+    };
+    fields(n.items, h, n.few)
+}
