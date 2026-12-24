@@ -1,9 +1,5 @@
 // Asks until the answer is a number.
-import std::world::text;
-import std::world::write;
-import std::world::read;
-import std::world::lines;
-import std::world::number;
+import std::world;
 import std::text::decimal;
 import std::tactic::ground;
 

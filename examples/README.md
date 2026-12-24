@@ -33,6 +33,7 @@ its user would want. They use [`std::world`](../lib/std/world), which is explain
 | [`ask.hthr`](world/ask.hthr) | A question that is asked until the answer is a number |
 | [`copy.hthr`](world/copy.hthr) | A copy that is never half written, and why writing over the old file is no such copy |
 | [`timed.hthr`](world/timed.hthr) | How long the copying took, and that the number is about the copying |
+| [`world/shop.hthr`](world/shop.hthr) | Confirms orders, and has each one in its log before |
 | [`unheard.hthr`](world/unheard.hthr) | Refused: it writes to a file, and nobody would hear that something went wrong |
 
 [`language_tour.hthr`](../book/src/examples/language_tour.hthr) and the

@@ -253,3 +253,59 @@ theorem Lines::come<R: Read>(from: Lines<R>): coming(from) = lines(from.text) {
 }
 
 theorem lines_come<R: Read>(from: R): coming(Lines::new(from)) = lines(contents(from)) { Lines::come(Lines::new(from)) }
+
+// # What is left of the input
+namespace Lines {
+    fn end<R: Read>(self: Lines<R>) → R { if self.ended { self.inner } else { drained(self.inner) } }
+
+    fn Leads<R: Read>(end: R, got: Pair<Option<Text>, Lines<R>>) → Sort {
+        match got {
+            (None, after) => after.inner = end,
+            (Some(_), after) => after.end = end,
+        }
+    }
+
+    theorem last_leads<R: Read>(t: Text, after: R): Leads(after, (unless_empty(t), Lines { inner: after, held: b"", ended: true })) {
+        match t {
+            Nil => Refl(),
+            Cons(_, _) => Refl(),
+        }
+    }
+
+    theorem gather_leads<R: Read>(from: R): ∀ line, held: Text, Leads(drained(from), gather(from, line, held)) {
+        Read::induct(λ(from: R) => ∀ line, held: Text, Leads(drained(from), gather(from, line, held)), λ from later line held => {
+            rw(gather_next(from, line, held));
+            match cut(held) {
+                Some(_) => Refl(),
+                None => {
+                    rw(drained_next(from));
+                    match R.next(from) generalizing (later) {
+                        (None, after) => last_leads(_, after),
+                        (Some(piece), _) => later(_, piece),
+                    }
+                },
+            }
+        }, from)
+    }
+
+    theorem next_leads<R: Read>(from: Lines<R>): Leads(from.end, next(from)) {
+        match from {
+            Lines::mk(_, _, true) => Refl(),
+            Lines::mk(inner, held, false) => gather_leads(inner, b"", held),
+        }
+    }
+
+    theorem ends<R: Read>(from: Lines<R>): (drained(from)).inner = from.end {
+        Read::induct(λ(from: Lines<R>) => (drained(from)).inner = from.end, λ from later => {
+            let leads := next_leads(from);
+            rw(drained_next(from));
+            match Lines::next(from) generalizing (leads, later) {
+                (None, _) => leads,
+                (Some(_), _) => chain(later, leads),
+            }
+        }, from)
+    }
+}
+
+// Whoever goes through all lines has read all of the input.
+theorem lines_drain<R: Read>(from: R): (drained(Lines::new(from))).inner = drained(from) { Lines::ends(Lines::new(from)) }

@@ -1,8 +1,5 @@
 // Copies a file, and says how long it took.
-import std::world::text;
-import std::world::write;
-import std::world::read;
-import std::world::clock;
+import std::world;
 import std::core::loop;
 import std::core::source;
 import std::data::list::list;

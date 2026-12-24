@@ -1,12 +1,6 @@
 // Copies a file so that it is never half written: whoever opens the new name finds the
 // old text or all of the new one, also if the disk is full or something can't be read.
-import std::world::text;
-import std::world::error;
-import std::world::write;
-import std::world::read;
-import std::world::files;
-import std::world::drafts;
-import std::world::linux;
+import std::world;
 import std::world::pretend;
 import std::core::result;
 import std::tactic::ground;

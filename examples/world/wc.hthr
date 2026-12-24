@@ -1,7 +1,5 @@
 // `wc`: how many lines, words and bytes an input has.
-import std::world::text;
-import std::world::read;
-import std::world::lines;
+import std::world;
 import std::tactic::ground;
 
 struct Counts {

@@ -1,10 +1,6 @@
 // A shop on a terminal: each line is an order, and is confirmed. An order is in the log
 // before it is confirmed, so none is lost if the machine stops.
-import std::world::text;
-import std::world::write;
-import std::world::read;
-import std::world::lines;
-import std::world::logged;
+import std::world;
 import std::core::loop;
 import std::core::source;
 import std::tactic::ground;

@@ -1,9 +1,5 @@
 // `cat a b c`: the files one after the other. One that can't be read doesn't stop it.
-import std::world::text;
-import std::world::error;
-import std::world::write;
-import std::world::read;
-import std::world::files;
+import std::world;
 import std::core::result;
 import std::data::list::pointwise;
 import std::tactic::ground;
