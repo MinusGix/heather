@@ -7,6 +7,13 @@ struct HasDeriv<K: OrderedField>(f, p: K → K) {
     bound: ∀ r: K, 0 <= r → ∃ m: K, Bounded(Interval(-r, r), p, m),
 }
 
+// Every interval lies in one around `0`.
+theorem Interval::widen<K: OrderedField>(a, b: K): ∃ r: K, 0 <= r ∧ (∀ x: K, Interval(a, b, x) → Interval(-r, r, x)) {
+    let ha := Bound::square_add_one(a);
+    let hb := Bound::square_add_one(b);
+    ⟨(a * a + 1) + (b * b + 1), K.add_nonneg(Bound::nonneg(ha), Bound::nonneg(hb)), λ x hx => by linarith(ha, hb)⟩
+}
+
 namespace HasDeriv<K: OrderedField + Archimedean>({ f, g, p, q: K → K }) {
     theorem lipschitz(hf: HasDeriv(f, p), r: K, hr: 0 <= r): ∃ l: K, Lipschitz(Interval(-r, r), f, l) {
         let ⟨m, small⟩ := hf.bound(r, hr);
@@ -91,13 +98,43 @@ namespace HasDeriv<K: OrderedField + Archimedean>({ f, g, p, q: K → K }) {
         by linarith(change.right(a, b, r + r, ha, hb, by linarith(ha, hb)))
     }
 
-    theorem continuous(hf: HasDeriv(f, p), r: K, hr: 0 <= r): UnifCont(Interval(-r, r), f) { UnifCont::of_deriv(hf.on(r, hr), (hf.bound(r, hr)).proof) }
+    theorem on_interval(hf: HasDeriv(f, p), a, b: K): Deriv(Interval(a, b), f, p) {
+        let ⟨r, hr, inside⟩ := Interval::widen(a, b);
+        Deriv::on_part(hf.on(r, hr), inside)
+    }
+
+    theorem bound_on(hf: HasDeriv(f, p), a, b: K): ∃ m: K, Bounded(Interval(a, b), p, m) {
+        let ⟨r, hr, inside⟩ := Interval::widen(a, b);
+        let ⟨m, small⟩ := hf.bound(r, hr);
+        ⟨m, small.left, λ x hx => small.right(x, inside(x, hx))⟩
+    }
+
+    theorem continuous(hf: HasDeriv(f, p), a, b: K): UnifCont(Interval(a, b), f) { UnifCont::of_deriv(on_interval(hf, a, b), (bound_on(hf, a, b)).proof) }
 
     // Where the derivative isn't negative, `f` doesn't fall.
     theorem mono(hf: HasDeriv(f, p), { a, b: K }, h: a <= b, hp: ∀ x: K, Interval(a, b, x) → 0 <= p(x)): f(a) <= f(b) {
-        let r := (a * a + 1) + (b * b + 1);
-        have inside: ∀ x: K, Interval(a, b, x) → Interval(-r, r, x) := λ x hx => by linarith(Bound::square_add_one(a), Bound::square_add_one(b));
-        have hr: 0 <= r := by linarith(Bound::nonneg(Bound::square_add_one(a)), Bound::nonneg(Bound::square_add_one(b)));
-        Deriv::mono(Interval::convex(a, b), Deriv::on_part(hf.on(r, hr), inside), hp, by linarith, by linarith, h)
+        Deriv::mono(Interval::convex(a, b), on_interval(hf, a, b), hp, by linarith, by linarith, h)
     }
+}
+
+// The same for functions that aren't defined everywhere, such as `log`: on `d`, `f`
+// and `p` get a proof of `d(x)`.
+fn DerivOn<K: OrderedField>(d: K → Sort, f, p: ∀ x: K, d(x) → K) → Sort {
+    ∀ e: K, 0 < e → ∃ t: K, 0 < t ∧ (∀ x, y, h: K, ∀ hx: d(x), ∀ hy: d(y), |y - x| <= h → h <= t → |f(y, hy) - f(x, hx) - p(x, hx) * (y - x)| <= e * h)
+}
+
+// A function on the whole line that agrees with `f` on `d` has the same derivative there.
+theorem DerivOn::total<K: OrderedField>({ d: K → Sort }, { f, p: ∀ x: K, d(x) → K }, { g, q: K → K }, hf: DerivOn(d, f, p), hg: ∀ x: K, ∀ hx: d(x), g(x) ≈ f(x, hx), hq: ∀ x: K, ∀ hx: d(x), q(x) ≈ p(x, hx)): Deriv(d, g, q) {
+    λ e he => {
+        let ⟨t, ht, near⟩ := hf(e, he);
+        ⟨t, ht, λ x y h hx hy hxy small => Bound::weaken(near(x, y, h, hx, hy, hxy, small), by ring(hg(x, hx), hg(y, hy), hq(x, hx)), K.le_refl(_))⟩
+    }
+}
+
+// Away from `0`, `1 / x` is bounded.
+theorem inv_bound<K: OrderedField>({ a, x: K }, ha: 0 < a, h: a <= x): |1 / x| <= 1 / a {
+    have hx: 0 < x := K.lt_of_lt_of_le(ha, h);
+    have less: 0 <= (x - a) * (1 / x * (1 / a)) := K.mul_nonneg(K.sub_nonneg(h), by positivity);
+    have pos: 0 < 1 / x := by positivity;
+    by linarith(pos, less, (by ring: (x - a) * (1 / x * (1 / a)) ≈ 1 / a - 1 / x))
 }
