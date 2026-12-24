@@ -595,7 +595,15 @@ impl Elab<'_, '_> {
         let mut parts = vec![];
         let (mut name, mut unfold) = match head {
             Head::While(..) if early.is_some() => {
-                for part in [(m, E::NAT), (claim.0, sort), decision, (whole, out)] { parts.push(self.over_state(&state, 0, part)?); }
+                for part in [(m, E::NAT), (claim.0, sort), decision] { parts.push(self.over_state(&state, 0, part)?); }
+                // The library speaks of the state, and not of the tuple of its parts.
+                let (tuple, whole) = (self.on_state(&state, here)?, (self.on_state(&state, whole)?, self.on_state(&state, out)?));
+                let mut whole_state = |x| -> Result<E> {
+                    let (x, state) = (self.a.in_place_of(tuple, x)?, self.a.put(Var(0))?);
+                    self.a.sub(x, state)
+                };
+                let (whole, out) = (whole_state(whole.0)?, whole_state(whole.1)?);
+                parts.push((self.a.put(Lam(state.ty, whole))?, self.pi(state.ty, out)?));
                 ("Loop::repeat_until", ["Loop::repeat_until_unfold", "Loop::repeat_until_next"])
             }
             Head::While(..) => {

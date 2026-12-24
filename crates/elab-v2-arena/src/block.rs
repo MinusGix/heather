@@ -209,11 +209,11 @@ impl Arena {
     }
 
     /// `x` one binder further in, with that variable in the place of `v`.
-    fn in_place_of(&mut self, v: E, x: E) -> Result<E> {
+    pub(super) fn in_place_of(&mut self, v: E, x: E) -> Result<E> {
         fn go(a: &mut Arena, v: E, x: E, depth: u32, memo: &mut HashMap<(E, u32), E>) -> Result<E> {
             a.tick(depth as usize)?;
             if a.loose(x) <= depth { return Ok(x) }
-            if a.loose(x) == a.loose(v) + depth && matches!(a.get(x), App(..)) && a.shift(v, depth)? == x { return a.put(Var(depth)) }
+            if a.loose(x) == a.loose(v) + depth && matches!(a.get(x), App(..) | Pair(..)) && a.shift(v, depth)? == x { return a.put(Var(depth)) }
             if let Some(&y) = memo.get(&(x, depth)) { return Ok(y) }
             let y = match a.get(x) {
                 Var(i) => a.put(Var(i + 1))?,
