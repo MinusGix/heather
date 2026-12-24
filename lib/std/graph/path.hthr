@@ -3,6 +3,7 @@
 // `Path(g, a, via, b)` says that the nodes in `via`, one after the other, lead from
 // `a` to `b`. The last one is `b`, and the empty list stays at `a`.
 export import self::graph;
+import std::core::relation::transition;
 import std::tactic::ground;
 
 fn Path<V: Compare>(g: Graph<V>, a: V, via: List<V>, b: V) → Sort {
@@ -156,4 +157,18 @@ namespace Reaches<V: Compare> {
         };
         all(via, a, start, p)
     }
+}
+
+// A path as a run of the steps `R`.
+theorem Reaches::star<V: Compare>({ g: Graph<V> }, { R: V → V → Sort }, step: ∀ a, b: V, g.edge(a, b) = true → R(a, b), { a, b: V }, h: Reaches(g, a, b)): Star(R, a, b) {
+    have walk: (∀ via: List<V>, ∀ a: V, Path(g, a, via, b) → Star(R, a, b)) := λ via => match via {
+        Nil => λ a p => {
+            have same: a = b := p;
+            rw(same);
+            Star::refl(R, b)
+        },
+        Cons(x, _) with (ih) => λ a p => Star::cons(R, a, x, b, step(a, x, p.left), ih(x, p.right))
+    };
+    let ⟨via, p⟩ := h;
+    walk(via, a, p)
 }

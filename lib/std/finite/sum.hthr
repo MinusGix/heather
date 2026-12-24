@@ -124,7 +124,8 @@ theorem FinSet::sum_swap<A: Compare, C: Compare, B: AddCommMonoid>(s: FinSet<A>,
 }
 
 // `m.sum(f)` adds up `f(k, v)` for the entries.
-namespace FinMap<K: Compare, V, B: AddCommMonoid> {
+// workaround: [[check-hangs-when-a-namespace-shares-a-type]]. `V` and `A` alone would do, here and below.
+namespace FinMap<K: Compare, V: Type, B: AddCommMonoid> {
     fn sum(m: FinMap<K, V>, f: K → V → B) → B { m.entries.sum(λ e => f(e.fst, e.snd)) }
 }
 
@@ -143,7 +144,7 @@ fn CommRing::product_monoid<K: CommRing> → AddCommMonoid<K> {
 fn FinSet::prod<A: Compare, K: CommRing>(s: FinSet<A>, f: A → K) → K { @FinSet::sum(A, K, _, _, _, _, CommRing::product_monoid, s, f) }
 
 // Sums of numbers grow with what is added up.
-namespace List<A> {
+namespace List<A: Type> {
     theorem sum_le(xs: List<A>, f, g: A → ℕ): (∀ a: A, Mem(a, xs) → f(a) <= g(a)) → xs.sum(f) <= xs.sum(g) {
         match xs {
             Nil => λ _ => by omega,
