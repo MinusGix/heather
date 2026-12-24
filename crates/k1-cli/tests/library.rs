@@ -94,8 +94,8 @@ fn replay(name: &str, build: &Build, skip: &[&str], steps: u64) {
         list.names = unfinished;
         list.write();
     } else {
-        // Written like this, it is shown for a test that passes too.
-        if !absent.is_empty() || done * 10 > there.len() { writeln!(std::io::stderr(), "== {counts}. `{how}` tidies up ==").unwrap(); }
+        // `eprintln` would be hidden for a test that passes.
+        if !absent.is_empty() || done * 10 > there.len() { std::io::stderr().write_all(format!("== {counts}. `{how}` tidies up ==\n").as_bytes()).unwrap(); }
         let advice = if list.path.exists() { format!("If it has to be so, or they are new, run `{how}`. The commit says why") }
             else { "Nothing else here is unfinished, so there is no list for it".into() };
         assert!(new.is_empty(), "{name}: the small kernel doesn't finish these in {steps} steps:\n  {}\nDid your change make them more expensive? {advice}.", new.join("\n  "));
