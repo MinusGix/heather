@@ -80,8 +80,17 @@ fn a_measure_that_was_found_is_there_for_others() {
 fn neighbours_call_each_other() {
     let (ok, text) = check("together", &[include_str!("together.hthr").to_owned()]).remove(0);
     assert!(ok, "{text}");
-    // What is made for a group isn't counted.
-    assert!(text.contains("checked 48 declarations in 1 file"), "{text}");
+}
+
+/// What is made for a group isn't counted.
+#[test]
+fn a_group_counts_as_what_is_written() {
+    let group = "fn f(n: ℕ) → ℕ { match n { Zero => 0, Succ(k) => g(k) } } fn g(n: ℕ) → ℕ { match n { Zero => 0, Succ(k) => f(k) } }";
+    let counts: Vec<usize> = check("together-count", &[LIBRARY.to_owned(), format!("{LIBRARY}{group}")]).into_iter().map(|(ok, text)| {
+        assert!(ok, "{text}");
+        text.split_once("checked ").unwrap().1.split_once(' ').unwrap().0.parse().unwrap()
+    }).collect();
+    assert_eq!(counts[1], counts[0] + 2);
 }
 
 const ROSES: &str = "mutual { inductive Rose { Node(label: ℕ, kids: Roses) } inductive Roses { RNil, RCons(head: Rose, tail: Roses) } } ";
