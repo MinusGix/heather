@@ -155,7 +155,7 @@ theorem merge_sort_cost<A, F: Operation<Pair<A, A>, Bool>, K: OrderedRing>({ spe
     cost.right
 }
 
-// The same for a before that counts, in natural numbers.
+// The same for an operation that counts, in natural numbers.
 theorem merge_sort_comparisons<A, F: Operation<Pair<A, A>, Bool>>(before: F, xs: List<A>): {
     let mut counting = Counting { does: before, calls: 0 };
     let _ = merge_sort(&mut counting, xs);
@@ -163,6 +163,46 @@ theorem merge_sort_comparisons<A, F: Operation<Pair<A, A>, Bool>>(before: F, xs:
 } {
     let cost := merge_sort_cost(Counting::meter::<Pair<A, A>, Bool, F, Int>(), by linarith, Counting { does: before, calls: 0 }, xs);
     OrderedRing::le_mul_of_of_nat::<Int>(by linarith(cost))
+}
+
+// Counting changes nothing. Two operations that give the same answers, whatever each
+// of them remembers, sort to the same list.
+theorem merge_same<A, F: Operation<Pair<A, A>, Bool>, G: Operation<Pair<A, A>, Bool>>(same: ∀ f: F, ∀ g: G, ∀ p: Pair<A, A>, F.call(f, p).fst = G.call(g, p).fst, before: F, other: G, xs, ys: List<A>):
+    merge(before, xs, ys).fst = merge(other, xs, ys).fst
+{
+    merge_rule(
+        λ _ xs ys out _ => ∀ g: G, out = merge(g, xs, ys).fst,
+        λ _ ys g => along(λ(r: Pair<List<A>, G>) => ys = r.fst, merge_eq(g, Nil, ys), Refl()),
+        λ _ xs g => along(λ(r: Pair<List<A>, G>) => xs = r.fst, merge_eq(g, xs, Nil), match xs {
+            Nil => Refl(),
+            Cons(_, _) => Refl(),
+        }),
+        λ f _ x y xs ys out yes ih g => {
+            let good = λ(r: Pair<List<A>, G>) => Cons(y, out) = r.fst;
+            let agree := same(f, g, (y, x));
+            along(good, merge_eq(g, Cons(x, xs), Cons(y, ys)), either_branch(G.call(g, (y, x)).fst, good, λ _ => cong(Cons(y), _, _, ih(_)), λ no => impossible_tf(trans(_, _, _, sym(_, _, yes), trans(_, _, _, agree, no)))))
+        },
+        λ f _ x y xs ys out no ih g => {
+            let good = λ(r: Pair<List<A>, G>) => Cons(x, out) = r.fst;
+            let agree := same(f, g, (y, x));
+            along(good, merge_eq(g, Cons(x, xs), Cons(y, ys)), either_branch(G.call(g, (y, x)).fst, good, λ yes => impossible_ft(trans(_, _, _, sym(_, _, no), trans(_, _, _, agree, yes))), λ _ => cong(Cons(x), _, _, ih(_))))
+        },
+        before, xs, ys
+    )(other)
+}
+
+theorem merge_sort_same<A, F: Operation<Pair<A, A>, Bool>, G: Operation<Pair<A, A>, Bool>>(same: ∀ f: F, ∀ g: G, ∀ p: Pair<A, A>, F.call(f, p).fst = G.call(g, p).fst, before: F, other: G, xs: List<A>):
+    merge_sort(before, xs).fst = merge_sort(other, xs).fst
+{
+    merge_sort_rule(
+        λ _ xs out _ => ∀ g: G, out = merge_sort(g, xs).fst,
+        λ _ xs few g => either_case(len(xs) < 2, λ(r: Pair<List<A>, G>) => xs = r.fst, merge_sort_eq(g, xs), λ _ => Refl(), λ many => match (by omega: Empty) {}),
+        λ _ _ last xs left right many hl hr g => either_case(len(xs) < 2, λ(r: Pair<List<A>, G>) => merge(last, left, right).fst = r.fst, merge_sort_eq(g, xs), λ few => match (by omega: Empty) {}, λ _ => {
+            rw(hl(g), hr(merge_sort(g, take(xs, len(xs) / 2)).snd));
+            merge_same(same, last, _, _, _)
+        }),
+        before, xs
+    )(other)
 }
 
 // Ten cards are sorted with 23 questions. The bound says at most 10 * 4 = 40.
