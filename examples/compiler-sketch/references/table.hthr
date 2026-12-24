@@ -668,15 +668,19 @@ namespace Places {
 
         fn is_home(k: Nat, t: Rows(), c: Call, i: Nat) → Bool { Bool::not(every(count(c), |j| all_of(homes_of(k, t, c, j), |h| Bool::not(same(h, i))))) }
 
-        // The owners from which something is lent, those that are lent and not only go along, and
-        // what is passed.
-        fn turns(k: Nat, t: Rows(), c: Call, open: Nat → Bool) → List<Nat> {
-            let owners: Nat → List<Nat> = |n| match n {
+        fn lent_owners(k: Nat, t: Rows(), c: Call) → Nat → List<Nat> {
+            |n| match n {
                 Zero => Nil,
                 Succ(i) with (ih) => on_side(is_home(k, t, c, i), Cons(i, ih), ih)
-            };
-            append(owners(k), each(up(k), append(c.passed, lent_open(c.lent)(open))))
+            }
         }
+
+        // The references that the routine uses: what is passed, and those that are lent and not only
+        // go along.
+        fn sent_regs(c: Call, open: Nat → Bool) → List<Nat> { append(c.passed, lent_open(c.lent)(open)) }
+
+        // They come after the owners from which something is lent, so that those are used last.
+        fn turns(k: Nat, t: Rows(), c: Call, open: Nat → Bool) → List<Nat> { append(lent_owners(k, t, c)(k), each(up(k), sent_regs(c, open))) }
 
         fn after_call(k: Nat, t: Rows(), c: Call, open, steady: Nat → Bool, end: Rows()) → Rows() {
             let v = use_all(k, t, turns(k, t, c, open));

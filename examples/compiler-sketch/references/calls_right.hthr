@@ -21,12 +21,13 @@ namespace Places {
             was: (i: Nat) → Here(row_at(v, i)) → Here(row_at(t, i)),
             use_: (i: Nat) → usable(row_at(v, i)) == true → usable(row_at(t, i)) == true,
             near: (i, j: Nat) → Here(row_at(v, i)) → Here(row_at(v, j)) → pair_of(v, i, j) == pair_of(t, i, j),
-            from: (i: Nat) → Here(row_at(v, i)) → from_of(row_at(v, i)) == from_of(row_at(t, i))
+            from: (i: Nat) → Here(row_at(v, i)) → from_of(row_at(v, i)) == from_of(row_at(t, i)),
+            mine: (i: Nat) → is_mine(row_at(v, i)) == true → is_mine(row_at(t, i)) == true
         }
 
-        theorem fewer_self({ k: Nat }, { t: Rows() }, G: Good(k, t)): Fewer(k, t, t) { Fewer::mk(G, Refl(), |_, h| h, |_, h| h, |_, _, _, _| Refl(), |_, _| Refl()) }
+        theorem fewer_self({ k: Nat }, { t: Rows() }, G: Good(k, t)): Fewer(k, t, t) { Fewer::mk(G, Refl(), |_, h| h, |_, h| h, |_, _, _, _| Refl(), |_, _| Refl(), |_, h| h) }
 
-        theorem fewer_past({ k: Nat }, { t, u, v: Rows() }, F: Fewer(k, t, u), Q: Fewer(k, u, v)): Fewer(k, t, v) { Fewer::mk(Q.good, chain(Q.size, F.size), |i, h| F.was(i, Q.was(i, h)), |i, h| F.use_(i, Q.use_(i, h)), |i, j, h, g| chain(Q.near(i, j, h, g), F.near(i, j, Q.was(i, h), Q.was(j, g))), |i, h| chain(Q.from(i, h), F.from(i, Q.was(i, h)))) }
+        theorem fewer_past({ k: Nat }, { t, u, v: Rows() }, F: Fewer(k, t, u), Q: Fewer(k, u, v)): Fewer(k, t, v) { Fewer::mk(Q.good, chain(Q.size, F.size), |i, h| F.was(i, Q.was(i, h)), |i, h| F.use_(i, Q.use_(i, h)), |i, j, h, g| chain(Q.near(i, j, h, g), F.near(i, j, Q.was(i, h), Q.was(j, g))), |i, h| chain(Q.from(i, h), F.from(i, Q.was(i, h))), |i, h| F.mine(i, Q.mine(i, h))) }
 
         theorem use_gone(k: Nat, t: Rows(), y, b: Nat, p: row_at(t, y) == Row::gone(b)): use_one(k, t, y) == t {
             mapped(|r: Row| match r {
@@ -41,7 +42,7 @@ namespace Places {
         theorem fewer_use({ k: Nat }, { t: Rows() }, G: Good(k, t), y: Nat): Fewer(k, t, use_one(k, t, y)) {
             let used_: Here(row_at(t, y)) → Fewer(k, t, use_one(k, t, y)) = |h| {
                 let U = used_right(k, t, y, G, h);
-                Fewer::mk(U.good, U.size, U.was, U.use_, U.near, U.from)
+                Fewer::mk(U.good, U.size, U.was, U.use_, U.near, U.from, |i, h| (U.mine(i, h)).fst)
             };
             let go: (r: Row) → row_at(t, y) == r → (Here(r) → Fewer(k, t, use_one(k, t, y))) → Fewer(k, t, use_one(k, t, y)) = |r| match r {
                 gone(b) => |p, _| along(Fewer(k, t), flip(use_gone(k, t, y, b, p)), fewer_self(G)),
@@ -63,14 +64,15 @@ namespace Places {
             back: Here(r) → Here(q),
             use_: usable(q) == true → usable(r) == true,
             near: near_of(q) == near_of(r),
-            from: from_of(q) == from_of(r)
+            from: from_of(q) == from_of(r),
+            mine: is_mine(q) == true → is_mine(r) == true
         }
 
-        theorem dimmer_self(r: Row): Dimmer(r, r) { Dimmer::mk(|h| h, |h| h, |h| h, Refl(), Refl()) }
+        theorem dimmer_self(r: Row): Dimmer(r, r) { Dimmer::mk(|h| h, |h| h, |h| h, Refl(), Refl(), |h| h) }
 
         theorem fewer_dimmer({ k: Nat }, { t, v: Rows() }, G: Good(k, t), size: v.size == t.size, D: (i: Nat) → Dimmer(row_at(t, i), row_at(v, i))): Fewer(k, t, v) {
             let near: (i, j: Nat) → pair_of(v, i, j) == pair_of(t, i, j) = |i, j| mapped(|xs: List<Near>| about(xs, j), (D(i)).near);
-            Fewer::mk(Good::mk(|j, low| (D(j)).back(G.owners(j, low)), |i, j, no, h, g| chain(near(i, j), chain(G.paired(i, j, no, (D(i)).here_(h), (D(j)).here_(g)), flip(mapped(flipped, near(j, i))))), |i, n, over| chain(near(i, n), G.fresh(i, n, along(|m: Nat| m <= n, size, over))), |i, h| along(OfItself, flip(near(i, i)), G.self_(i, (D(i)).here_(h)))), size, |i| (D(i)).here_, |i| (D(i)).use_, |i, j, _, _| near(i, j), |i, _| (D(i)).from)
+            Fewer::mk(Good::mk(|j, low| (D(j)).back(G.owners(j, low)), |i, j, no, h, g| chain(near(i, j), chain(G.paired(i, j, no, (D(i)).here_(h), (D(j)).here_(g)), flip(mapped(flipped, near(j, i))))), |i, n, over| chain(near(i, n), G.fresh(i, n, along(|m: Nat| m <= n, size, over))), |i, h| along(OfItself, flip(near(i, i)), G.self_(i, (D(i)).here_(h)))), size, |i| (D(i)).here_, |i| (D(i)).use_, |i, j, _, _| near(i, j), |i, _| (D(i)).from, |i| (D(i)).mine)
         }
 
         struct Dimmed_row(k: Nat, t: Rows(), n: Nat, v: Rows()) {
@@ -86,7 +88,7 @@ namespace Places {
                     let low = here_below(t, n, along(Here, flip(p), ()));
                     let new_ = put_same(t, n, R, low);
                     Dimmed_row::mk(fewer_dimmer(G, Refl(), |i| match eq_dec(n, i) {
-                        Inl(e) => along(|i: Nat| Dimmer(row_at(t, i), row_at(Native::Table::put(t, n, R), i)), e, along(Dimmer(row_at(t, n)), flip(new_), along(|r: Row| Dimmer(r, R), flip(p), Dimmer::mk(|_| (), |_| (), |h| impossible_ft(h), Refl(), Refl())))),
+                        Inl(e) => along(|i: Nat| Dimmer(row_at(t, i), row_at(Native::Table::put(t, n, R), i)), e, along(Dimmer(row_at(t, n)), flip(new_), along(|r: Row| Dimmer(r, R), flip(p), Dimmer::mk(|_| (), |_| (), |h| impossible_ft(h), Refl(), Refl(), |h| h)))),
                         Inr(no) => along(Dimmer(row_at(t, i)), flip(put_other(t, n, R, i, low, no)), dimmer_self(_))
                     }), mapped(usable, new_))
                 }
@@ -314,11 +316,59 @@ namespace Places {
             }
         }
 
+        // Of two names that aren't names for one place, `v` says just what `u` says.
+        fn Exact(named: Nat → Nat, v: Rows(), u: View) → Sort { (i, j: Nat) → (named(i) == named(j) → Empty) → Here(row_at(v, i)) → Here(row_at(v, j)) → pair_of(v, i, j) == u.says(named(i))(named(j)) }
+
+        // The results that were given, each behind the one before.
+        fn Falls(gave: List<Pair<Nat, Nat>>) → Nat → Sort {
+            match gave {
+                Nil => |_| Unit,
+                Cons(e, _) with (ih) => |size| Pair<e.fst < size, ih(e.fst)>
+            }
+        }
+
+        theorem lt_lt(a, b, c: Nat, h: a < b, g: b < c): a < c { by omega }
+
+        theorem falls_low(gave: List<Pair<Nat, Nat>>, i: Nat): (size: Nat) → Falls(gave)(size) → Listed(each(|e: Pair<Nat, Nat>| e.fst, gave), i) → i < size {
+            match gave {
+                Nil => |_, _, h| false_elim(h),
+                Cons(e, gave) with (ih) => |size, f, h| match h {
+                    Inl(p) => along(|n: Nat| n < size, p, f.fst),
+                    Inr(h) => lt_lt(i, e.fst, size, ih(e.fst, f.snd, h), f.fst)
+                }
+            }
+        }
+
+        theorem given_quiet(near: List<Near>, i: Nat, gave: List<Pair<Nat, Nat>>): (Listed(each(|e: Pair<Nat, Nat>| e.fst, gave), i) → Empty) → about(each(|e: Pair<Nat, Nat>| Near::mk(e.fst, about(near, e.snd)), gave), i) == quiet() {
+            match gave {
+                Nil => |_| Refl(),
+                Cons(e, gave) with (ih) => |no| chain(mapped(|s: Says| either(s, about(each(|e: Pair<Nat, Nat>| Near::mk(e.fst, about(near, e.snd)), gave), i)), of_other(Near::mk(e.fst, about(near, e.snd)), i, not_same(_, _, |p| no(Inl(p))))), ih(|h| no(Inr(h))))
+            }
+        }
+
+        theorem given_exact(near: List<Near>, i: Nat, gave: List<Pair<Nat, Nat>>): (size: Nat) → Falls(gave)(size) → Listed(each(|e: Pair<Nat, Nat>| e.fst, gave), i) → about(each(|e: Pair<Nat, Nat>| Near::mk(e.fst, about(near, e.snd)), gave), i) == about(near, called(gave, i)) {
+            match gave {
+                Nil => |_, _, h| false_elim(h),
+                Cons(e, gave) with (ih) => |_, f, h| {
+                    let rest = about(each(|e: Pair<Nat, Nat>| Near::mk(e.fst, about(near, e.snd)), gave), i);
+                    match eq_dec(e.fst, i) {
+                        Inl(p) => chain(mapped(|s: Says| either(s, rest), of_same(Near::mk(e.fst, about(near, e.snd)), i, p)), chain(mapped(either(about(near, e.snd)), given_quiet(near, i, gave)(|l| less_ne(i, e.fst, falls_low(gave, i)(e.fst, f.snd, l), flip(p)))), chain(quiet_last(_), mapped(about(near), flip(side_true(_, _, _, same_yes(_, _, p)))))))
+,
+                        Inr(no) => chain(mapped(|s: Says| either(s, rest), of_other(Near::mk(e.fst, about(near, e.snd)), i, not_same(_, _, no))), chain(ih(e.fst, f.snd, match h {
+                            Inl(p) => false_elim(no(p)),
+                            Inr(h) => h
+                        }), mapped(about(near), flip(side_false(_, _, _, not_same(_, _, no))))))
+                    }
+                }
+            }
+        }
+
         struct Given_back(k: Nat, c: Call, w, end: Rows(), x: Nat → Row, back: List<Pair<Nat, Nat>>, v0: Rows(), named0: Nat → Nat, d: Nat, v: Rows()) {
             good: Good(k, v),
             steady: Steady(k, w, v),
             named: Nat → Nat,
             reads: Reads(k, named, v, beside_results(w, end, x)),
+            exact: Exact(named, v, beside_results(w, end, x)),
             before: (i: Nat) → i < v0.size → named(i) == named0(i),
             old: (r: Nat) → r < d → pick(back, r) == None,
             new_: (r: Nat) → d <= r → Here(row_at(v, up(k, r))) → Exists<Nat>(|l| Pair<pick(back, r) == Some(l), named(up(k, r)) == w.size + up(count(c), l)>)
@@ -340,14 +390,14 @@ namespace Places {
 
         theorem up_less(k, a, b: Nat, h: up(k, a) < up(k, b)): a < b { less_plus(a, b, k, along(|n: Nat| n < b + k, up_is(k, a), along(|n: Nat| up(k, a) < n, up_is(k, b), h))) }
 
-        theorem given_back(k: Nat, t: Rows(), c: Call, w, end: Rows(), E: Good(count(c), end), alone: Alone(count(c), end), big: k <= w.size, back: List<Pair<Nat, Nat>>): (d: Nat) → (v: Rows()) → (gave: List<Pair<Nat, Nat>>) → Fresh(count(c), end, back)(d) → up(k, d) == v.size → Good(k, v) → Steady(k, w, v) → Reads(k, out_as(w.size, gave), v, beside_results(w, end, result(k, t, c, end))) → All_given(w.size, gave, v.size) → ((j: Nat) → Listed(each(|e: Pair<Nat, Nat>| e.fst, gave), j) → w.size <= j) → Given_back(k, c, w, end, result(k, t, c, end), back, v, out_as(w.size, gave), d, give_back(k, t, c, end, back)(v, gave)) {
+        theorem given_back(k: Nat, t: Rows(), c: Call, w, end: Rows(), E: Good(count(c), end), alone: Alone(count(c), end), big: k <= w.size, new: (l, i: Nat) → w.size <= i → about(near_of(result(k, t, c, end, l)), i) == quiet(), back: List<Pair<Nat, Nat>>): (d: Nat) → (v: Rows()) → (gave: List<Pair<Nat, Nat>>) → Fresh(count(c), end, back)(d) → up(k, d) == v.size → Good(k, v) → Steady(k, w, v) → Reads(k, out_as(w.size, gave), v, beside_results(w, end, result(k, t, c, end))) → All_given(w.size, gave, v.size) → ((j: Nat) → Listed(each(|e: Pair<Nat, Nat>| e.fst, gave), j) → w.size <= j) → Falls(gave)(v.size) → Exact(out_as(w.size, gave), v, beside_results(w, end, result(k, t, c, end))) → Given_back(k, c, w, end, result(k, t, c, end), back, v, out_as(w.size, gave), d, give_back(k, t, c, end, back)(v, gave)) {
             let x = result(k, t, c, end);
             let n = w.size;
             let m = count(c);
             let V = beside_results(w, end, x);
             match back {
-                Nil => |d, v, gave, _, size, G, S, R, _, _| Given_back::mk(G, S, out_as(n, gave), R, |_, _| Refl(), |_, _| Refl(), |r, le, h| false_elim(not_over(_, _, up_less(k, r, d, along(|m: Nat| up(k, r) < m, flip(size), here_below(v, up(k, r), h))), le))),
-                Cons(b, back) with (ih) => |d, v, gave, fresh, size, G, S, R, all, over| {
+                Nil => |d, v, gave, _, size, G, S, R, _, _, _, X| Given_back::mk(G, S, out_as(n, gave), R, X, |_, _| Refl(), |_, _| Refl(), |r, le, h| false_elim(not_over(_, _, up_less(k, r, d, along(|m: Nat| up(k, r) < m, flip(size), here_below(v, up(k, r), h))), le))),
+                Cons(b, back) with (ih) => |d, v, gave, fresh, size, G, S, R, all, over, falls, X| {
                     let l = up(m, b.snd);
                     let near = near_of(row_at(end, l));
                     let news = each(|e: Pair<Nat, Nat>| Near::mk(e.fst, about(near, e.snd)), gave);
@@ -355,10 +405,11 @@ namespace Places {
                     let I = entered_right(k, v, false, usable(x(l)), is_mine(x(l)), xs, from_of(x(l)), G);
                     let there_ = fresh.fst.snd;
                     let low_n: (i: Nat) → V.here_(i) → n <= i → Here(row_at(end, i - n)) = |i, h, o| there_here(_)(chain(flip(side_true(_, _, _, leb_true(n, i, o))), h));
-                    let R2 = reads_next(n + l, |y, no, h| match below_or_ge(y, n) {
+                    let paired: (y: Nat) → (n + l == y → Empty) → V.here_(y) → V.says(y)(n + l) == flipped(V.says(n + l)(y)) = |y, no, h| match below_or_ge(y, n) {
                         Inl(low) => chain(says_old(w, end, x, l, y, low), flip(mapped(flipped, says_new(w, end, x, l, y, low)))),
                         Inr(o) => along(|y: Nat| V.says(y)(n + l) == flipped(V.says(n + l)(y)), back_over(n, y, o), chain(says_both(w, end, x, y - n, l), chain(E.paired(y - n, l, |p| no(chain(flip(mapped(|a: Nat| n + a, p)), back_over(n, y, o))), low_n(y, h, o), there_), flip(mapped(flipped, says_both(w, end, x, l, y - n))))))
-                    }, le_le(_, _, _, big, S.size), R, I, le_le(_, _, _, big, behind_all(n, l)), chain(at_new(n, l, |j| there(row_at(end, j)), _), here_there(_, there_)), chain(says_both(w, end, x, l, l), alone(l, owners_first(m, b.snd), there_)), |u| chain(at_new(n, l, |j| usable(row_at(end, j)), _), u), |u| chain(at_new(n, l, |j| is_mine(row_at(end, j)), _), u), |i, less| {
+                    };
+                    let R2 = reads_next(n + l, paired, le_le(_, _, _, big, S.size), R, I, le_le(_, _, _, big, behind_all(n, l)), chain(at_new(n, l, |j| there(row_at(end, j)), _), here_there(_, there_)), chain(says_both(w, end, x, l, l), alone(l, owners_first(m, b.snd), there_)), |u| chain(at_new(n, l, |j| usable(row_at(end, j)), _), u), |u| chain(at_new(n, l, |j| is_mine(row_at(end, j)), _), u), |i, less| {
                         let both: Allowed(either(about(news, i), about(near_of(x(l)), i)), V.says(n + l)(out_as(n, gave)(i))) = match below_or_ge(i, n) {
                             Inl(low) => along(|j: Nat| Allowed(either(about(news, i), about(near_of(x(l)), i)), V.says(n + l)(j)), flip(out_old(n, i, low, gave)(over)), along(Allowed(either(about(news, i), about(near_of(x(l)), i))), flip(says_new(w, end, x, l, i, low)), allowed_right(_, _))),
                             Inr(o) => {
@@ -369,13 +420,34 @@ namespace Places {
                         along(|s: Says| Allowed(s, V.says(n + l)(out_as(n, gave)(i))), flip(about_append(news, near_of(x(l)), i)), both)
                     }, |z, h| along(|ys: List<Source>| missing(ys, z) == true, flip(at_new(n, l, |j| from_of(x(j)), _)), h));
                     let v2 = enter(k, v, false, usable(x(l)), is_mine(x(l)), xs, from_of(x(l)));
+                    // What the new row says of an old name.
+                    let row_: (i: Nat) → i < v.size → about(xs, i) == V.says(n + l)(out_as(n, gave)(i)) = |i, less| chain(about_append(news, near_of(x(l)), i), match below_or_ge(i, n) {
+                        Inl(low) => chain(mapped(|s: Says| either(s, about(near_of(x(l)), i)), given_quiet(near, i, gave)(|h| not_over(_, _, low, over(i, h)))), chain(flip(says_new(w, end, x, l, i, low)), mapped(V.says(n + l), flip(out_old(n, i, low, gave)(over))))),
+                        Inr(o) => {
+                            let in_ = all(i, o, less);
+                            chain(mapped(either(about(news, i)), new(l, i, o)), chain(quiet_last(_), chain(given_exact(near, i, gave)(v.size, falls, in_), chain(flip(says_both(w, end, x, l, called(gave, i))), mapped(V.says(n + l), flip(out_given(n, i, gave)(in_)))))))
+                        }
+                    });
+                    let after_ = out_as(n, Cons((v.size, l), gave));
+                    let named_new: after_(v.size) == n + l = side_true(_, _, _, same_self(v.size));
+                    let named_old: (i: Nat) → i < v.size → after_(i) == out_as(n, gave)(i) = |i, low| side_false(_, _, _, not_same(_, _, |p| less_ne(i, v.size, low, flip(p))));
+                    let exact_: Exact(after_, v2, V) = |i, j, no, a, b| match I.which(i, a) {
+                        Inl(p) => match I.which(j, b) {
+                            Inl(q) => false_elim(no(mapped(after_, chain(p, flip(q))))),
+                            Inr(q) => along(|i: Nat| pair_of(v2, i, j) == V.says(after_(i))(after_(j)), flip(p), chain(I.to(j, q.fst, b), chain(row_(j, q.fst), chain(mapped(V.says(n + l), flip(named_old(j, q.fst))), mapped(|y: Nat| V.says(y)(after_(j)), flip(named_new))))))
+                        },
+                        Inr(p) => match I.which(j, b) {
+                            Inl(q) => along(|j: Nat| pair_of(v2, i, j) == V.says(after_(i))(after_(j)), flip(q), chain(I.back(i, p.fst, a), chain(mapped(flipped, row_(i, p.fst)), chain(flip(paired(_, |e| no(chain(named_old(i, p.fst), chain(flip(e), chain(flip(named_new), mapped(after_, flip(q)))))), R.here_(i, p.snd))), chain(mapped(|y: Nat| V.says(y)(n + l), flip(named_old(i, p.fst))), mapped(V.says(after_(i)), flip(named_new))))))),
+                            Inr(q) => chain(I.old(i, j, p.fst, q.fst, a, b), chain(X(i, j, |e| no(chain(named_old(i, p.fst), chain(e, flip(named_old(j, q.fst))))), p.snd, q.snd), chain(mapped(|y: Nat| V.says(y)(out_as(n, gave)(j)), flip(named_old(i, p.fst))), mapped(V.says(after_(i)), flip(named_old(j, q.fst))))))
+                        }
+                    };
                     let D = ih(Succ(d), v2, Cons((v.size, l), gave), fresh.snd, chain(up_next(k, d, v.size, size), flip(I.size)), I.good, steady_enter(S, I), R2, more_given(_, _, _, _, _, all, I.size), |j, h| match h {
                         Inl(p) => along(|j: Nat| n <= j, p, S.size),
                         Inr(h) => over(j, h)
-                    });
+                    }, (along(|m: Nat| v.size < m, flip(I.size), self_more(v.size)), falls), exact_);
                     let grown: (i: Nat) → i < v.size + 1 → i < v2.size = |i, h| along(|n: Nat| i < n, flip(I.size), h);
                     let first: (r: Nat) → (r == d → Empty) → pick(Cons(b, back), r) == pick(back, r) = |r, no| side_false(_, _, _, not_same(_, _, |p| no(chain(p, fresh.fst.fst))));
-                    Given_back::mk(D.good, D.steady, D.named, D.reads, |i, less| chain(D.before(i, grown(i, less_more(i, _, less))), side_false(_, _, _, not_same(_, _, |p| less_ne(i, v.size, less, flip(p))))), |r, less| chain(first(r, less_ne(r, d, less)), D.old(r, less_succ(r, d, less))), |r, le, h| match eq_dec(d, r) {
+                    Given_back::mk(D.good, D.steady, D.named, D.reads, D.exact, |i, less| chain(D.before(i, grown(i, less_more(i, _, less))), side_false(_, _, _, not_same(_, _, |p| less_ne(i, v.size, less, flip(p))))), |r, less| chain(first(r, less_ne(r, d, less)), D.old(r, less_succ(r, d, less))), |r, le, h| match eq_dec(d, r) {
                         Inl(p) => along(|r: Nat| Exists<Nat>(|l| Pair<pick(Cons(b, back), r) == Some(l), D.named(up(k, r)) == n + up(m, l)>), p, ⟨b.snd, (side_true(_, _, _, same_yes(d, b.fst, flip(fresh.fst.fst))), chain(mapped(D.named, size), chain(D.before(v.size, grown(v.size, self_more(v.size))), side_true(_, _, _, same_self(v.size)))))⟩),
                         Inr(no) => {
                             let e = D.new_(r, le_next(d, r, le, no), h);
@@ -857,32 +929,46 @@ namespace Places {
             right: Weaker(facts(k, v), returned(k, facts(k, t), c, facts(count(c), end), steady))
         }
 
-        theorem call_right(k: Nat, t: Rows(), c: Call, open, steady: Nat → Bool, end: Rows(), d: Nat, G: Good(k, t), F: Call_fits(k, t, c, end, d)): Called(k, t, c, steady, end, after_call(k, t, c, open, steady, end)) {
-            let f = facts(k, t);
-            let g = facts(count(c), end);
+        // The table before the routine runs, with what was put back, and with the results.
+        fn before_call(k: Nat, t: Rows(), c: Call, open, steady: Nat → Bool) → Rows() { dim_all(k, t, c, steady, use_all(k, t, turns(k, t, c, open)))(count(c)) }
+
+        fn put_all(k: Nat, t: Rows(), c: Call, open, steady: Nat → Bool, end: Rows()) → Rows() { put_each(k, homes_of(k, t, c), left_in(k, t, c, end), before_call(k, t, c, open, steady))(count(c)) }
+
+        struct Steps(k: Nat, t: Rows(), c: Call, open, steady: Nat → Bool, end: Rows(), d: Nat) {
+            used_: Fewer(k, t, use_all(k, t, turns(k, t, c, open))),
+            dims: Fewer(k, use_all(k, t, turns(k, t, c, open)), before_call(k, t, c, open, steady)),
+            around: Around(k, t, before_call(k, t, c, open, steady), put_all(k, t, c, open, steady, end), c, steady, end, d),
+            size: (put_all(k, t, c, open, steady, end)).size == t.size,
+            back: Given_back(k, c, put_all(k, t, c, open, steady, end), end, result(k, t, c, end), c.back, put_all(k, t, c, open, steady, end), out_as((put_all(k, t, c, open, steady, end)).size, Nil), d, after_call(k, t, c, open, steady, end))
+        }
+
+        theorem call_steps(k: Nat, t: Rows(), c: Call, open, steady: Nat → Bool, end: Rows(), d: Nat, G: Good(k, t), F: Call_fits(k, t, c, end, d)): Steps(k, t, c, open, steady, end, d) {
             let m = count(c);
-            let js = homes_of(k, t, c);
-            let x_ = left_in(k, t, c, end);
             let y_ = result(k, t, c, end);
-            let h_ = returned(k, f, c, g, steady);
             let U = fewer_all(G, turns(k, t, c, open));
-            let u0 = use_all(k, t, turns(k, t, c, open));
-            let Q = all_dimmed(k, t, c, steady, u0, U.good, m);
-            let u = dim_all(k, t, c, steady, u0)(m);
+            let Q = all_dimmed(k, t, c, steady, use_all(k, t, turns(k, t, c, open)), U.good, m);
+            let u = before_call(k, t, c, open, steady);
             let W: Fewer(k, t, u) = fewer_past(U, Q.fewer);
-            let P = put_back_right(k, js, x_, u, W.good, |j, i| homes_low(k, t, c, j, i), |j, n, over| came_fresh(k, t, c, row_at(end, j), _, G, F.big, n, along(|m: Nat| m <= n, W.size, over)), m);
-            let w = put_each(k, js, x_, u)(m);
+            let P = put_back_right(k, homes_of(k, t, c), left_in(k, t, c, end), u, W.good, |j, i| homes_low(k, t, c, j, i), |j, n, over| came_fresh(k, t, c, row_at(end, j), _, G, F.big, n, along(|m: Nat| m <= n, W.size, over)), m);
+            let w = put_all(k, t, c, open, steady, end);
             let size: w.size == t.size = chain(P.size, W.size);
             let n0 = w.size;
-            let first: Reads(k, out_as(w.size, Nil), w, beside_results(w, end, y_)) = Reads::mk(|i, a| chain(at_old(n0, i, here_below(w, i, a), _, _), here_there(_, a)), |i, a| chain(at_old(n0, i, here_below(w, i, used_here(_)(a)), _, _), a), |i, a| chain(at_old(n0, i, here_below(w, i, mine_here(_)(a)), _, _), a), |i, j, a, b| along(Less_known(pair_of(w, i, j)), flip(chain(at_old(n0, i, here_below(w, i, a), _, _), at_old(n0, j, here_below(w, j, b), _, _))), less_known(allowed_self(_))), |i, a, z, b| along(|ys: List<Source>| missing(ys, z) == true, flip(at_old(n0, i, here_below(w, i, a), _, _)), b), |_, _| Refl(), |_, a| a);
+            let both_: (i, j: Nat) → Here(row_at(w, i)) → Here(row_at(w, j)) → (beside_results(w, end, y_)).says(i)(j) == pair_of(w, i, j) = |i, j, a, b| chain(at_old(n0, i, here_below(w, i, a), _, _), at_old(n0, j, here_below(w, j, b), _, _));
+            let first: Reads(k, out_as(w.size, Nil), w, beside_results(w, end, y_)) = Reads::mk(|i, a| chain(at_old(n0, i, here_below(w, i, a), _, _), here_there(_, a)), |i, a| chain(at_old(n0, i, here_below(w, i, used_here(_)(a)), _, _), a), |i, a| chain(at_old(n0, i, here_below(w, i, mine_here(_)(a)), _, _), a), |i, j, a, b| along(Less_known(pair_of(w, i, j)), flip(both_(i, j, a, b)), less_known(allowed_self(_))), |i, a, z, b| along(|ys: List<Source>| missing(ys, z) == true, flip(at_old(n0, i, here_below(w, i, a), _, _)), b), |_, _| Refl(), |_, a| a);
             let big: k <= n0 = along(|n: Nat| k <= n, flip(size), F.big);
-            let D = given_back(k, t, c, w, end, F.good, F.alone, big, c.back)(d, w, Nil, F.fresh, chain(F.size, flip(size)), P.good, steady_self(k, w), first, |i, over, low| false_elim(not_over(_, _, low, over)), |_, h| false_elim(h));
+            Steps::mk(U, Q.fewer, Around::mk(G, F, W, Q.safe_, P), size, given_back(k, t, c, w, end, F.good, F.alone, big, |l, n, over| came_fresh(k, t, c, row_at(end, l), _, G, F.big, n, along(|m: Nat| m <= n, size, over)), c.back)(d, w, Nil, F.fresh, chain(F.size, flip(size)), P.good, steady_self(k, w), first, |i, over, low| false_elim(not_over(_, _, low, over)), |_, h| false_elim(h), (), |i, j, _, a, b| flip(both_(i, j, a, b))))
+        }
+
+        theorem call_right(k: Nat, t: Rows(), c: Call, open, steady: Nat → Bool, end: Rows(), d: Nat, G: Good(k, t), F: Call_fits(k, t, c, end, d)): Called(k, t, c, steady, end, after_call(k, t, c, open, steady, end)) {
+            let S = call_steps(k, t, c, open, steady, end, d, G, F);
+            let P = S.around.put_;
+            let W = S.around.fewer;
+            let D = S.back;
+            let w = put_all(k, t, c, open, steady, end);
             let v = after_call(k, t, c, open, steady, end);
-            let V = beside_results(w, end, y_);
-            let steady_t: Steady(k, t, w) = steady_same(size, |i, a| W.was(i, P.here_(i, a)), |i, j, a, b, h, l| chain(P.regs(i, j, a, b), W.near(i, j, P.here_(i, h), P.here_(j, l))), |i, a, h| chain(P.regs_from(i, a), W.from(i, P.here_(i, h))));
-            let A: Around(k, t, u, w, c, steady, end, d) = Around::mk(G, F, W, Q.safe_, P);
-            let kind: (x: Name) → (i: Nat) → number(k, x) == Some(i) → Here(row_at(v, i)) → Kind(c, n0, D.named, x, i) = |x, i, e, h| kind_right(D, chain(F.size, flip(size)), big, x, i, e, h);
-            Called::mk(D.good, steady_past(steady_t, D.steady), call_weaker(A, D.named, v, D.reads, |i, low| D.before(i, le_le(_, _, _, low, big)), kind))
+            let big: k <= w.size = along(|n: Nat| k <= n, flip(S.size), F.big);
+            let steady_t: Steady(k, t, w) = steady_same(S.size, |i, a| W.was(i, P.here_(i, a)), |i, j, a, b, h, l| chain(P.regs(i, j, a, b), W.near(i, j, P.here_(i, h), P.here_(j, l))), |i, a, h| chain(P.regs_from(i, a), W.from(i, P.here_(i, h))));
+            Called::mk(D.good, steady_past(steady_t, D.steady), call_weaker(S.around, D.named, v, D.reads, |i, low| D.before(i, le_le(_, _, _, low, big)), |x, i, e, h| kind_right(D, chain(F.size, flip(S.size)), big, x, i, e, h)))
         }
 
         // Behind a call the machine is one that the table allows.
