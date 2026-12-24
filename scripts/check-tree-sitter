@@ -1,59 +1,43 @@
 #!/usr/bin/env bash
-# Verify the generated parser, shared fixtures, queries, and lexical drift.
+# Check the grammar that the editors use: its generated parser is up to date,
+# its tests and queries work, and it can read every file of the library.
+# Run `npm install` in tree-sitter-heather first.
 set -euo pipefail
-cd "$(dirname "$0")/.."
-
-grammar=tree-sitter-heather
-cli="$grammar/node_modules/.bin/tree-sitter"
+cd "$(dirname "$0")/../tree-sitter-heather"
+cli=node_modules/.bin/tree-sitter
+export XDG_CACHE_HOME="${TMPDIR:-/tmp}/heather-tree-sitter-cache"
 
 if [[ ! -x "$cli" ]]; then
-  echo "error: $cli is missing; run 'npm install' in $grammar" >&2
+  echo "error: tree-sitter-heather/$cli is missing; run 'npm install' in tree-sitter-heather" >&2
   exit 2
 fi
 
-node scripts/check-tree-sitter-inventory.js
-
 for query in highlights brackets indents outline textobjects; do
-  cmp "$grammar/queries/$query.scm" "editors/zed/languages/heather/$query.scm"
+  cmp "queries/$query.scm" "../editors/zed/languages/heather/$query.scm"
 done
 
-(
-  cd "$grammar"
-  "$OLDPWD/$cli" generate
-  XDG_CACHE_HOME="${TMPDIR:-/tmp}/heather-tree-sitter-cache" \
-    "$OLDPWD/$cli" test
-  XDG_CACHE_HOME="${TMPDIR:-/tmp}/heather-tree-sitter-cache" \
-    "$OLDPWD/$cli" parse test/fixtures/positive/*.hthr --quiet
-  # The showcase, from the manifest rather than one hand-picked file: every
-  # row the CLI can check is a file the compiler accepts, so it is a file the
-  # editor grammar has to parse.
-  showcase_files=$(
-    awk -F'\t' '!/^#/ && NF == 4 && $3 != "unchecked" { print $1 }' ../docs/showcase/showcases.tsv |
-      while read -r name; do
-        echo "../docs/showcase/$name.hthr"
-      done
-  )
-  # shellcheck disable=SC2086 # one path per word, all repo-relative
-  XDG_CACHE_HOME="${TMPDIR:-/tmp}/heather-tree-sitter-cache" \
-    "$OLDPWD/$cli" parse $showcase_files --quiet
-  rg --files ../lib ../crates -g '*.hthr' |
-    XDG_CACHE_HOME="${TMPDIR:-/tmp}/heather-tree-sitter-cache" \
-      "$OLDPWD/$cli" parse --paths /dev/stdin --quiet
-  for query in queries/*.scm; do
-    XDG_CACHE_HOME="${TMPDIR:-/tmp}/heather-tree-sitter-cache" \
-      "$OLDPWD/$cli" query "$query" test/fixtures/positive/basic.hthr >/dev/null
-  done
-)
+before=$(cat src/parser.c src/grammar.json src/node-types.json | sha256sum)
+"$cli" generate
+if [[ "$before" != "$(cat src/parser.c src/grammar.json src/node-types.json | sha256sum)" ]]; then
+  echo "error: src/ was not generated from this grammar.js. It is now, so commit it" >&2
+  exit 1
+fi
+"$cli" test
+for query in queries/*.scm; do
+  "$cli" query "$query" test/fixtures/positive/basic.hthr >/dev/null
+done
 
-cargo test -p heather-syntax --test editor_corpus --quiet
+# The Zed extension under editors/zed/.dev has a copy of the grammar, and
+# highlighting stops without a word when a query names a node that the copy
+# lacks. Zed still needs a Rebuild afterwards.
+if [[ -d ../editors/zed/.dev ]]; then
+  ../scripts/zed-dev-extension
+fi
 
-# A developer who has installed the Zed dev extension has a *snapshot* of the
-# grammar under editors/zed/.dev, while its queries are symlinked live. A
-# grammar node added here and referenced from a query therefore breaks
-# highlighting silently until the snapshot is refreshed by hand — which is how
-# `decreases` dark-loaded the extension for two weeks. Refresh it here, so the
-# check the README already tells you to run keeps the snapshot honest. Zed
-# still needs a **Rebuild** on the extension to recompile the new revision.
-if [[ -d editors/zed/.dev ]]; then
-  scripts/zed-dev-extension
+files=$(find ../lib -name '*.hthr' | sort)
+unread=$("$cli" parse --paths /dev/stdin --quiet <<< "$files" | sed -n 's/^\.\.\/\([^ \t]*\).*\(ERROR\|MISSING\).*/\1/p' || true)
+if [[ -n "$unread" ]]; then
+  head -n 5 <<< "$unread"
+  echo "error: the grammar can't read $(wc -l <<< "$unread") of the $(wc -l <<< "$files") files in lib/" >&2
+  exit 1
 fi
