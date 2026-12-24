@@ -200,8 +200,8 @@ impl Filter {
 /// How to import a root from its checked declarations. With default arguments
 /// it has no shape, and is elaborated again.
 enum Shape {
-    /// The form is that of the last one, and with the flag also of the one
-    /// before it: a function with a measure, and its equation.
+    /// The form is that of the last one, and with the flag also of the third
+    /// from the end: a function with a measure, and its equation.
     Terms(Form, bool),
     Block(BlockForm),
 }
@@ -436,7 +436,7 @@ impl<'a> Unit<'a> {
                 let params = if explicit && tactics.is_empty() { vec![] } else {
                     h.params.iter().map(|p| (p.kind.mode, ast[p.kind.name.kind].to_owned())).collect()
                 };
-                forms.insert(widths.len(), Shape::Terms(Form { params, generic: h.params.partition_point(|p| p.kind.generic), lends, instance: decl.kind.instance, tactics, notation: Module::notation_of(&ast, h) }, measured));
+                forms.insert(widths.len(), Shape::Terms(Form { params, generic: h.params.partition_point(|p| p.kind.generic), lends, instance: decl.kind.instance, private: hidden, tactics, notation: Module::notation_of(&ast, h) }, measured));
             }
             if measured {
                 if tag == MODULE_OPAQUE {
@@ -649,6 +649,38 @@ fn private_slots(deps: &[Import<'_>]) -> Vec<bool> {
         .map(|&i| dep.segment.private.contains(&dep.segment.declarations()[i].name))).collect()
 }
 
+/// The operators that are linked where a root of a module stands. Its imports
+/// link some, and so do the directives before that root.
+fn links_before<'a>(dep: &Import<'a>, ast: &s::Ast<'_>, root: usize) -> impl Iterator<Item = &'a DesignationRow> {
+    let seg = dep.segment;
+    let own = ast.roots[..root].iter().filter(|&&root| matches!(ast[leaf(ast, root).1].kind.item, Item::LinkedDesignation(..))).count();
+    linked(&seg.registry_view).chain(seg.registry_delta.designations.iter().filter(|row| Module::linked_operator(row).is_some()).take(own))
+}
+
+/// The operators that these modules link for others.
+fn linked(view: &RegistryView) -> impl Iterator<Item = &DesignationRow> {
+    view.all_designations().values().flatten().filter(|row| Module::linked_operator(row).is_some_and(|(_, private)| !private))
+}
+
+/// The class of an operator, as the module that linked it meant it. `named`
+/// has all slots with the name of that class.
+fn class_of(deps: &[Import<'_>], slots: &[Symbol], row: &DesignationRow, named: &[usize]) -> Result<usize> {
+    let owner = deps.iter().find(|d| d.segment.registry_delta.designations.contains(row))
+        .ok_or_else(|| invalid("unknown designation"))?.segment;
+    let class = owner.known_as(&row.class_sym);
+    named.iter().copied().find(|&i| Some(&slots[i]) == class).ok_or_else(|| invalid("unknown designation class"))
+}
+
+/// Link these operators, and no others, where all imports are loaded in order.
+fn link_all<'r>(m: &mut Module, deps: &[Import<'_>], slots: &[Symbol], rows: impl Iterator<Item = &'r DesignationRow>) -> Result<()> {
+    let rows = rows.map(|row| {
+        let named: Vec<_> = slots.iter().enumerate().filter(|(_, s)| s.name == row.class_sym).map(|(i, _)| i).collect();
+        Ok((row, class_of(deps, slots, row, &named)? as u32))
+    }).collect::<Result<Vec<_>>>()?;
+    m.import_links(rows.into_iter()).map_err(invalid)?;
+    Ok(())
+}
+
 fn replay_imports(m: &mut Module, deps: &[Import<'_>], slots: &[Symbol], keep_proofs: bool, scoped: bool) -> Result<()> {
     // Resolve persistent symbols once per import plan, not by scanning
     // the full namespace for each constant in each declaration.
@@ -670,6 +702,7 @@ fn replay_imports(m: &mut Module, deps: &[Import<'_>], slots: &[Symbol], keep_pr
             seg.symbol(id).and_then(|s| ids.get(s)).copied().ok_or(k::Error::Unknown(id))
         });
         let mut ast = dep.unit.ast();
+        link_all(m, deps, slots, links_before(dep, &ast, dep.roots.start))?;
         ast.roots = ast.roots[dep.roots.clone()].to_vec();
         // Generated arithmetic helpers precede the source declaration.
         let mut rows = dep.rows.iter().map(|&i| &seg.declarations()[i]).peekable();
@@ -753,6 +786,7 @@ fn with_imports(name: &str, deps: &[Import<'_>], slots: &[Symbol], prefix: Optio
         let private = private_slots(deps);
         m.import_scope(|id| access(scope.contains(&slots[id as usize]), private[id as usize]));
     }
+    link_all(&mut m, deps, slots, linked(view))?;
     m.import_registrations(view).map_err(invalid)?;
     m.take_registry();
     Ok(m)

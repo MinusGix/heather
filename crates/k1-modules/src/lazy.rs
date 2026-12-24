@@ -11,6 +11,8 @@ use std::sync::Arc;
 struct Source<'a> {
     ast: s::Ast<'a>,
     roots: Vec<s::DeclId>,
+    /// The modules that it can use something of.
+    known: HashSet<&'a str>,
 }
 
 #[derive(Clone, Copy)]
@@ -153,14 +155,12 @@ impl Needs {
         let signs = uses("positivity");
         if uses("ring") || uses("linarith") || signs { Module::ring_names().for_each(|name| add(&name)); }
         if uses("linarith") || signs { Module::order_names().for_each(|name| add(&name)); }
-        let tokens: BTreeSet<_> = ast.tokens.iter().map(|t| &source[t.span]).collect();
+        let tokens = written(source, ast, s::Span { start: 0, end: u32::MAX });
         for (op, class) in [("!", "Not"), ("&&", "And"), ("||", "Or"), ("<=", "Ord"), ("∧", "And"), ("∨", "Or"), ("↔", "Iff")] {
             if tokens.contains(op) { add(class); }
         }
-        // The lexer leaves the two halves of a shift apart.
-        let shifts = [("<", "<<"), (">", ">>")].into_iter().filter(|(half, _)| tokens.contains(half)).map(|s| s.1);
         let known = |op: &&str| !view.designations(op).is_empty();
-        let operators = tokens.iter().copied().chain(shifts).filter(known).map(str::to_owned).collect();
+        let operators = tokens.iter().copied().filter(known).map(str::to_owned).collect();
         let declared = tokens.iter().flat_map(|token| Module::declared_rows(token)).filter(known).collect();
         // `read` takes whatever is registered for native code, and no `spec fn`.
         if uses("read") { tables.extend(["native", "spec"]); }
@@ -188,6 +188,14 @@ impl Needs {
     pub(super) fn live(&self) -> bool { !self.tactics.is_empty() }
 }
 
+/// The tokens of a part of a source.
+fn written<'a>(source: &'a str, ast: &s::Ast<'_>, span: s::Span) -> BTreeSet<&'a str> {
+    let mut tokens: BTreeSet<_> = ast.tokens.iter().filter(|t| span.start <= t.span.start && t.span.end <= span.end).map(|t| &source[t.span]).collect();
+    // The lexer leaves the two halves of a shift apart.
+    for (half, shift) in [("<", "<<"), (">", ">>")] { if tokens.contains(half) { tokens.insert(shift); } }
+    tokens
+}
+
 /// The imports of one module so far.
 struct Loaded<'i, 'a> {
     index: &'i Index<'a>,
@@ -197,6 +205,8 @@ struct Loaded<'i, 'a> {
     /// Live producers audit the proofs that they use, too.
     live: bool,
     grind: bool,
+    /// Whether to bring the theorems of `omega` along with the names in them.
+    facts: bool,
     /// What to begin again with. Some imports can't come late.
     restart: Option<Vec<usize>>,
 }
@@ -279,21 +289,16 @@ impl<'a> Index<'a> {
         out
     }
 
-    /// The class of an operator, as the module that linked it meant it.
-    fn class_of(&self, row: &DesignationRow) -> Result<usize> {
-        let owner = self.deps.iter().find(|d| d.segment.registry_delta.designations.contains(row))
-            .ok_or_else(|| invalid("unknown designation"))?.segment;
-        let ids = self.named(&row.class_sym);
-        ids.iter().copied().find(|&i| self.slots[i].module == owner.name)
-            .or_else(|| ids.iter().copied().find(|&i| {
-                let s = &self.slots[i];
-                owner.scope.as_ref().map_or_else(|| owner.slots.contains(s), |scope| scope.contains(s))
-            })).ok_or_else(|| invalid("unknown designation class"))
-    }
+    fn class_of(&self, row: &DesignationRow) -> Result<usize> { class_of(self.deps, self.slots, row, &self.named(&row.class_sym)) }
 
-    /// The classes that say what the operators among these tokens mean.
-    fn operator_classes<'t>(&self, tokens: impl Iterator<Item = &'t str>, view: &RegistryView) -> Result<BTreeSet<usize>> {
-        tokens.flat_map(Module::declared_rows).flat_map(|op| view.designations(op)).map(|row| self.class_of(row)).collect()
+    /// The operators that are linked for a root of an import, and that it has
+    /// among its tokens, with their classes.
+    fn links(&self, dep: &Import<'a>, ast: &s::Ast<'_>, root: usize) -> Result<Vec<(&'a DesignationRow, usize)>> {
+        let mut rows = links_before(dep, ast, root).peekable();
+        if rows.peek().is_none() { return Ok(vec![]) }
+        let tokens = written(dep.unit.source, ast, ast[leaf(ast, ast.roots[root]).1].span);
+        rows.filter(|row| Module::linked_operator(row).is_some_and(|(op, _)| tokens.contains(op)))
+            .map(|row| Ok((row, self.class_of(row)?))).collect()
     }
 
     pub(super) fn compile(&self, crew: &Crew, name: &str, unit: &Unit<'_>) -> Result<(Compiled, Module)> {
@@ -336,14 +341,28 @@ impl<'a> Index<'a> {
         self.within_text(name, unit.source, &unit.ast(), rows, fork, run)
     }
 
+    /// What a text probably needs besides the names that it has in full. In
+    /// `K.mul_le(h)` that is `OrderedRing::mul_le`, if `OrderedRing` is there too.
+    /// A declaration that asks for an import later starts again, so it's worth
+    /// loading a few that nothing needs.
+    fn likely(&self, ast: &s::Ast<'_>) -> impl Iterator<Item = usize> {
+        let words: HashSet<&str> = ast.symbols.iter().flat_map(|name| name.split("::")).collect();
+        self.slots.iter().enumerate().filter(move |&(i, slot)| self.catalog.access[i] != Access::Private
+            && slot.name.rsplit_once("::").is_some_and(|(space, last)| words.contains(last) && words.contains(space.rsplit("::").next().unwrap())))
+            .map(|(i, _)| i)
+    }
+
     /// The same for a text that an editor has, which may have errors.
     pub(super) fn within_text<'n, T>(&self, name: &str, source: &str, ast: &s::Ast<'_>, rows: impl Iterator<Item = &'n str>,
         mut fork: Option<Fork>, run: impl Fn(usize, &mut Module, &mut dyn Load) -> Result<T>) -> Result<Found<T>>
     {
         let view = self.view;
         let needs = Needs::of(source, ast, &implied(ast, self.deps), view);
-        let mut wanted = BTreeSet::new();
+        let mut wanted: BTreeSet<_> = self.likely(ast).collect();
         let mut seed = |name: &str| wanted.extend(self.named(name));
+        let facts = ["omega", "ground", "linarith", "positivity"].iter().any(|name| ast.symbols.contains(name));
+        if facts { Module::library_names().for_each(|name| seed(&name)); }
+        if ast.symbols.contains(&"bv_decide") { Module::bv_names().for_each(&mut seed); }
         for name in &ast.symbols { seed(name); }
         for name in rows { seed(name); }
         for expr in &ast.exprs {
@@ -365,7 +384,7 @@ impl<'a> Index<'a> {
         let mut wanted: Vec<_> = wanted.into_iter().collect();
         let mut restarts = 0;
         loop {
-            let mut loaded = Loaded { index: self, sources: HashMap::default(), slots: vec![false; self.slots.len()], live, grind: needs.grind, restart: None };
+            let mut loaded = Loaded { index: self, sources: HashMap::default(), slots: vec![false; self.slots.len()], live, grind: needs.grind, facts, restart: None };
             let (first, mut m) = if let Some(Fork { module, slots, next }) = fork.take() {
                 loaded.slots = slots;
                 (next, module)
@@ -416,13 +435,15 @@ impl<'a> Index<'a> {
             Some(Shape::Terms(form, measured)) => locals.into_iter().enumerate().try_for_each(|(j, local)| {
                 let sig = &seg.declarations()[local];
                 let left = r.width - j;
-                let main = if *measured { left == 2 } else { left == 1 };
+                // After a function with a measure come `f#agrees` and `f_eq`.
+                let main = if *measured { left == 3 } else { left == 1 };
                 let slot = slot + j as u32;
                 let form = Form {
                     params: if main || left == 1 { form.params.clone() } else { vec![] },
                     generic: if main || left == 1 { form.generic } else { 0 },
                     lends: form.lends.clone().filter(|_| main),
                     instance: form.instance,
+                    private: form.private,
                     tactics: if main || left == 1 { form.tactics.clone() } else { vec![] },
                     notation: form.notation.clone().filter(|_| main),
                 };
@@ -436,8 +457,14 @@ impl<'a> Index<'a> {
                 let source = sources.entry(r.part).or_insert_with(|| {
                     let mut ast = dep.unit.ast();
                     let roots = std::mem::take(&mut ast.roots);
-                    Source { ast, roots }
+                    Source { ast, roots, known: seg.dependencies.iter().chain([&seg.name]).map(String::as_str).collect() }
                 });
+                // It means what it meant in its own module.
+                source.ast.roots.clone_from(&source.roots);
+                let links = self.links(dep, &source.ast, r.root)?;
+                let known = &source.known;
+                m.scope_operators(|id| known.contains(&*self.slots[id as usize].module));
+                let links = m.import_links(links.into_iter().map(|(row, class)| (row, class as u32))).map_err(invalid)?;
                 source.ast.roots.clear();
                 source.ast.roots.push(source.roots[r.root]);
                 // Specializing a signature changes the syntax, so do that to
@@ -457,9 +484,9 @@ impl<'a> Index<'a> {
                     let owner = &self.deps[self.rows[id as usize].part];
                     access(open, owner.segment.private.contains(&s.name))
                 };
-                m.scope_operators(|id| seg.slots.contains(&self.slots[id as usize]));
                 m.import_source(slot, &seg.name, scope, ast, |d| batch.push(d)).map_err(|e| inside(&seg.name, rejected(e)))?;
                 m.scope_operators(|_| true);
+                m.restore_links(links);
                 compare(seg, &locals, self.slots, exported(m, i, &batch)?, link)
             }
         }
@@ -478,7 +505,8 @@ impl Loaded<'_, '_> {
         loop {
             let Some(i) = round.pop() else {
                 if pending.is_empty() {
-                    pending.extend(index.instances.iter().filter(|x| !self.slots[x.1 as usize] && applies(x, |i| self.slots[i as usize])).map(|x| x.1 as usize));
+                    let facts = index.catalog.facts.iter().filter(|_| self.facts);
+                    pending.extend(index.instances.iter().chain(facts).filter(|x| !self.slots[x.1 as usize] && applies(x, |i| self.slots[i as usize])).map(|x| x.1 as usize));
                     if pending.is_empty() { break }
                 }
                 round = std::mem::take(&mut pending);
@@ -491,11 +519,17 @@ impl Loaded<'_, '_> {
             if index.slots[i].name.starts_with('#') { pending.extend(&index.helpers); continue }
             let dep = &index.deps[r.part];
             if i == r.first && !dep.unit.forms.contains_key(&r.root) {
-                // This is elaborated again, so its operators need their meaning.
+                // This is elaborated again, so its operators need their meaning,
+                // and its loops and measures the theorems about them.
                 let source = dep.unit.ast();
                 let span = source[leaf(&source, source.roots[r.root]).1].span;
-                let tokens = source.tokens.iter().filter(|t| span.start <= t.span.start && t.span.end <= span.end);
-                pending.extend(index.operator_classes(tokens.map(|t| &dep.unit.source[t.span]), &dep.segment.registry_view)?);
+                let (view, tokens) = (&dep.segment.registry_view, written(dep.unit.source, &source, span));
+                for row in tokens.iter().copied().flat_map(Module::declared_rows).flat_map(|op| view.designations(op)) {
+                    pending.push(index.class_of(row)?);
+                }
+                pending.extend(index.links(dep, &source, r.root)?.into_iter().map(|l| l.1));
+                let forms = ["decreases", "while", "for", "mut"].iter().any(|t| tokens.contains(t));
+                if forms { pending.extend(Module::condition_names(|t| tokens.contains(t)).flat_map(|name| index.named(name))); }
             }
             if i == r.first { pending.extend(r.first + 1..r.first + r.width); } else { pending.push(r.first); }
             let seg = index.deps[r.part].segment;

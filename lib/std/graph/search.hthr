@@ -68,7 +68,6 @@ namespace Graph<V: Compare> {
                     have here: g.nodes.has(x) = true := inside(x, by ground(V.eq_bit(x, x)));
                     have others: (∀ y: V, t.has(y) = true → g.nodes.has(y) = true) := λ y m => inside(y, by ground(V.eq_bit(y, x)));
                     if old: seen.has(x) = true {
-                        rw(g.explore_skip(m, old, t));
                         Search::Skip(seen, t, _, x, old, rest(seen, enough, others))
                     } else {
                         let below := [x, ..g.explore(m, [x, ..seen], g.next(x).elems)];
@@ -80,7 +79,6 @@ namespace Graph<V: Compare> {
                             FinSet::size_le(λ a m => by ground(g.has_unseen(append(below, seen), a), g.has_unseen(seen, a), List::has_append(below, seen, a)));
                         let deep := deeper([x, ..seen], g.next(x).elems, by omega, λ y m => by ground(g.has_next(x, y), g.ends(a := x, b := y)));
                         let wide := rest(append(below, seen), by omega, others);
-                        rw(g.explore_visit(m, old, t));
                         Search::Visit(seen, t, _, _, x, Condition::is_false(_, old), deep, wide)
                     }
                 }

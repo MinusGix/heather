@@ -201,7 +201,7 @@ impl Elab<'_, '_> {
     }
 
     pub(super) fn report_goal(&mut self, label: &str, expected: Local) -> Box<Error> {
-        let goal = self.format_local(expected, self.ctx.len());
+        let goal = self.format_plain(expected, self.ctx.len());
         let ctx = self.format_context(&goal);
         err(if ctx.is_empty() {
             format!("{label}: {goal}\ncontext: (empty)")
@@ -429,13 +429,13 @@ impl Elab<'_, '_> {
         let mut lines = Vec::new();
         for (idx, name) in names.into_iter().enumerate() {
             if self.ctx[idx].0.is_none() { continue }
-            let ty = self.format_local(self.ctx[idx].1, idx);
+            let ty = self.format_plain(self.ctx[idx].1, idx);
             lines.push((name.ends_with('✝'), name, ty));
         }
         for id in 0..self.lets.len() {
             let Some(sym) = self.lets[id].0 else { continue };
             if self.visible(sym) != Some(id) { continue }
-            let ty = self.format_local(self.lets[id].3, self.lets[id].1);
+            let ty = self.format_plain(self.lets[id].3, self.lets[id].1);
             lines.push((false, self.ast[sym].to_owned(), ty));
         }
         // From the last, since a type only mentions what is before it.
@@ -603,7 +603,11 @@ impl Elab<'_, '_> {
                     _ => std::slice::from_ref(&first.kind.value),
                 };
                 for &x in xs {
-                    let id = if let X::Path(p) = &self.ast[x].kind { self.module.lookup(&p.iter().map(|n|self.ast[n.kind]).collect::<Vec<_>>().join("::")) } else { None }
+                    let id = if let X::Path(p) = &self.ast[x].kind {
+                        let name = p.iter().map(|n|self.ast[n.kind]).collect::<Vec<_>>().join("::");
+                        if self.is_own(p) { return Err(self.itself(&name, self.module.lookup(&name)).at(self.ast[x].span)) }
+                        self.module.lookup(&name)
+                    } else { None }
                         .filter(|&id|matches!(self.state().env.decl(id).map(|d|&d.kind),Ok(Kind::Def(_))))
                         .ok_or_else(||err("expected reducible definition").at(self.ast[x].span))?;
                     folds.push(id);

@@ -32,7 +32,7 @@ fn call_all<F: Operation<ℕ, ℕ>>(f: &mut F, n: &mut ℕ, xs: List<ℕ>) { for
 ```
 
 20 million steps aren't enough for one of its entries. Without `n` all of the file is replayed. I haven't looked at the term, so the cause is a guess. Seven such equations in `lib/std/cost`,
-for instance `push_all::loop_eq` and `merge#agrees`, and what rests on them, are most of the 32 that `costs_in_the_small_kernel` leaves unfinished.
+for instance `push_all::loop_eq` and `merge#agrees`, and what rests on them, are most of the 29 that `costs_in_the_small_kernel` leaves unfinished.
 
 The other large cost in this kernel is [[proofs-in-definitions-as-theorems]].
 
@@ -40,3 +40,16 @@ The other large cost in this kernel is [[proofs-in-definitions-as-theorems]].
 
 The two cases in `growth.rs` no longer carry this issue, or we decide that the cost is acceptable and say so in the
 kernel's documentation.
+
+## Log
+
+- 2026-12-24: How much this is in `std::world` and what it imports. 66 of its 5,383 declarations don't finish in 5 million steps, and 41 don't in 50 million. I tried two changes to the small kernel, without keeping them, and counted again at 5 million:
+
+  | Change | Unfinished |
+  | --- | --- |
+  | none | 66 |
+  | `infer` remembers the type of a node in its context (this issue) | 55 |
+  | structures are compared by their spelling first ([[small-kernel-opens-structures-first]]) | 66 |
+
+  Among the 11 that finish then are `Loop::each_unfold` and `StarT::trans`. Of the others, `Error::text` is a `match` on numbers up to 28, which goes one step at a time, and the closed computations compute with bytes. `each_append` in
+  [text.hthr](../lib/std/world/text.hthr) is neither: a general statement with a proof of a few lines, unfinished after 50 million steps and with both changes. It is a good one to start with.

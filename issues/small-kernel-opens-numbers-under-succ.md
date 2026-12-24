@@ -24,7 +24,7 @@ The fast kernel takes no time for this. The small one doesn't finish it in 5 mil
 (Succ(x), Succ(y)) => todo.push((x, y)),
 ```
 
-Measured with that line in a build that wasn't committed, and 5 million steps for each theorem:
+Measured with that line in a build that wasn't committed, and 5 million steps for each theorem. This was before `lib/std/world` and the trees of `lib/std/data` came in, which add 110 to the rest:
 
 | Unfinished in `lib/std` | Today | With the line |
 | --- | --- | --- |

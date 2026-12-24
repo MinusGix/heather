@@ -52,7 +52,7 @@ impl Module {
             (&["while"], &["sub"]),
             (&["while"], &["Loop::repeat", "Loop::repeat_unfold", "Loop::repeat_next", "Condition::positive_if", "Condition::positive_unless"]),
             (&["mut"], &["Pair", "Pair::mk"]),
-            (&["for"], &["Loop::count", "Loop::count_unfold", "Loop::count_next", "Loop::count_by", "Loop::count_by_unfold", "Loop::count_by_next", "Operator::Count", "Nat::le_decide", "Loop::each", "Loop::each_unfold", "List"]),
+            (&["for"], &["Loop::count", "Loop::count_unfold", "Loop::count_next", "Loop::count_by", "Loop::count_by_unfold", "Loop::count_by_next", "Operator::Count", "Nat::le_decide", "Loop::each", "Loop::each_unfold", "List", "Operator::Source", "coming", "ended"]),
             (&["!", "!="], &["Bool::not", "Condition::not", "Condition::not_not"]),
             (&["&&"], &["Bool::and", "Condition::and", "Condition::left", "Condition::right", "Condition::not_both", "Or"]),
             (&["||"], &["Or", "Bool::or", "Condition::or", "Condition::not_left", "Condition::not_right"]),
@@ -66,7 +66,7 @@ impl Module {
         let classes = operators::OPERATORS.iter().map(|o| o.1).chain(["Literal", "Position", "Index", "Store", "Count"]);
         classes.map(|class| format!("Operator::{class}")).chain([
             "Bool", "And", "Or", "Exists", "Not", "sub", "div", "mod", "mul", "pow", "le_of_leb", "Nat::large_power", "Nat::power_gap", "Nat::power_value",
-            "BitVec::toNat", "BitVec::ofNat", "Word::literal_value",
+            "BitVec::toNat", "BitVec::ofNat", "Word::literal_value", "iLe", "rSame",
         ].map(str::to_owned))
     }
 }
@@ -147,6 +147,11 @@ impl Elab<'_, '_> {
 
     /// Apply a library declaration to its explicit arguments.
     pub(super) fn known_call(&mut self, home: &str, name: &str, given: &[(E, E)]) -> Result<(E, E)> {
+        self.library_call(home, name, given, false)
+    }
+
+    /// The same. With `all`, the other arguments are given too.
+    pub(super) fn library_call(&mut self, home: &str, name: &str, given: &[(E, E)], all: bool) -> Result<(E, E)> {
         let id = self.library(home, name)?;
         let (mut x, mut t) = self.global(id, None)?;
         let modes = self.module.modes.get(&id);
@@ -155,7 +160,7 @@ impl Elab<'_, '_> {
             if given.as_slice().is_empty() { break }
             t = self.a.whnf(self.module, t, 0)?;
             let Pi(dom, cod) = self.a.get(t) else { return Err("library arity".into()) };
-            let arg = if modes.and_then(|m| m.get(i)).is_none_or(|p| p.mode == Mode::Explicit) {
+            let arg = if all || modes.and_then(|m| m.get(i)).is_none_or(|p| p.mode == Mode::Explicit) {
                 let &(value, ty) = given.next().unwrap();
                 if let Err(e) = self.a.attempt(self.module, ty, dom, true) { return Err(self.mismatch(e, dom, ty)) }
                 value
@@ -547,7 +552,10 @@ impl Elab<'_, '_> {
             // A goal about a function with the same test computes in each arm.
             let shown = self.a.zonk(goal)?;
             let shown = self.written_out(shown, c.bit, d)?;
-            if self.chose(shown, c.bit, &mut |_, arms, _| Ok(arms[0]), d)? != shown {
+            // The test can be in the arm of a `match` on a constructor.
+            let plain = self.a.plain(self.module, shown, d)?;
+            for shown in [shown, plain] {
+                if self.chose(shown, c.bit, &mut |_, arms, _| Ok(arms[0]), d)? == shown { continue }
                 let x = self.chosen_in(&c, shown, name, &mut |el, b, goal| arm(if b { yes } else { no })(el, b, goal), d)?;
                 return Ok((x, goal))
             }
@@ -686,6 +694,13 @@ impl Elab<'_, '_> {
         }, d)
     }
 
+    /// Whether an eliminator in `x` is applied to this value.
+    pub(super) fn chooses_by(&mut self, x: E, value: E, d: usize) -> Result<bool> {
+        let mut found = false;
+        self.replaced(x, value, &mut |_, elim, _| { found = true; Ok(elim) }, d)?;
+        Ok(found)
+    }
+
     /// Put another term for each eliminator applied to this bit. The flag
     /// says whether it is also applied to `Refl()`, for arms with facts.
     fn replaced(&mut self, x: E, bit: E, with: &mut dyn FnMut(&mut Self, E, bool) -> Result<E>, d: usize) -> Result<E> {
@@ -693,8 +708,8 @@ impl Elab<'_, '_> {
         let node = self.a.get(x);
         match node {
             Lam(..) | Pi(..) | Sigma(..) => return Ok(x),
-            App(f, refl) if let App(f, b) = self.a.get(f) && matches!(self.a.get(refl), Refl(..)) && self.splits_on(f) && self.a.alike(b, bit)? => return with(self, f, true),
-            App(f, b) if self.splits_on(f) && self.a.alike(b, bit)? => return with(self, f, false),
+            App(f, refl) if let App(f, b) = self.a.get(f) && matches!(self.a.get(refl), Refl(..)) && self.splits_on(f) && self.a.alike_with_universes(b, bit)? => return with(self, f, true),
+            App(f, b) if self.splits_on(f) && self.a.alike_with_universes(b, bit)? => return with(self, f, false),
             _ => {}
         }
         let node = node.map(|child, _| self.replaced(child, bit, with, d + 1))?;

@@ -1,0 +1,84 @@
+// `grep rose poem.txt`: the lines with a word in them. The file may be larger than memory:
+// there is never more than a line and a piece of it at a time.
+import std::world;
+import std::tactic::ground;
+
+// Whether `t` starts with `word`.
+fn starts(word, t: Text) → Bool {
+    match word {
+        Nil => true,
+        Cons(c, more) => match t {
+            Nil => false,
+            Cons(d, rest) => if c == d { starts(more, rest) } else { false },
+        },
+    }
+}
+
+fn has(word, t: Text) → Bool {
+    match t {
+        Nil => starts(word, t),
+        Cons(_, rest) => starts(word, t) || has(word, rest),
+    }
+}
+
+fn grep<R: Read, W: Write>(word: Text, input: &mut R, out: &mut W) {
+    let mut each := Lines::new(input);
+    for line in &mut each {
+        if has(word, line) {
+            out.write(line);
+        }
+    }
+    input := each.inner;
+}
+
+// The file comes in pieces, wherever they are cut.
+theorem poem: {
+    let mut input := [b"a rose is a r", b"ose\nis\na ro", b"se"];
+    let mut out := b"";
+    grep(b"rose", &mut input, &mut out);
+    out = b"a rose is a rose\na rose"
+} { Refl() }
+
+theorem joined_filter(ts: List<Text>, keep: Text → Bool): joined(map(ts, λ t => if keep(t) { t } else { b"" })) = joined(filter(ts, keep)) {
+    match ts {
+        Nil => Refl(),
+        Cons(t, rest) => by ground(joined, joined_filter(rest, keep), filter, map),
+    }
+}
+
+// What comes out are the lines of the file that have the word, in order.
+theorem grep_adds<R: Read, W: Writes>(word: Text, input: R, out: W): {
+    let was := out.text;
+    let all := contents(input);
+    grep(word, &mut input, &mut out);
+    out.text = was ++ joined(filter(lines(all), has(word)))
+} {
+    rw(each_adds(grep::loop(word), Refl(), λ out => W.text(out), λ line => if has(word, line) { line } else { b"" }, λ line out => by ground(W.adds(_, _), append_nil), coming(Lines::new(input)), out), lines_come(input), joined_filter(lines(contents(input)), has(word)));
+    Refl()
+}
+
+// # The program
+fn main<R: Read, W: Write, E: Write>(args: List<Text>, input: &mut R, out: &mut W, errors: &mut E) → u8 {
+    match args {
+        Cons(word, Nil) => {
+            grep(word, &mut input, &mut out);
+            0
+        },
+        _ => {
+            errors.write(b"usage: grep WORD\n");
+            2
+        },
+    }
+}
+
+// `grep WORD < file > found`: if the status is 0, then all lines of the file that have the
+// word are in `found`. This speaks of what `read` gave and `write` took.
+theorem grep_on_linux<R: Gives, W: Takes, E: Write>(word: Text, input: R, out: W, errors: E): {
+    let mut found := File { raw: out };
+    let status := run(Program { main: main([word]) }, File { raw: input }, &mut found, &mut errors);
+    status = 0 → W.sent(found.raw) = W.sent(out) ++ joined(filter(lines(R.rest(input)), has(word)))
+} {
+    let from := File { raw: input };
+    let to := File { raw: out };
+    zero_means_all(Program { main: main([word]) }, λ t => joined(filter(lines(t), has(word))), from, to, errors, λ _ => ⟨lines_drain(Input::new(from)), grep_adds(word, Input::new(from), writer(to))⟩)
+}

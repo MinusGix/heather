@@ -1,0 +1,306 @@
+// A leftist heap: a tree whose smallest item is on top.
+//
+//          2
+//        /   \
+//       5     3          every item is at most the ones below it
+//      / \   /
+//     9   6 4
+//
+// Two heaps are merged along their right edges, and everything else is a merge: to
+// insert an item, merge a heap with one item, and without the top, merge the two
+// sides. To keep the right edge short, each node knows its length (`rank`), and
+// `join` puts the side with the longer one on the left.
+import std::core::condition;
+import std::finite::multiset;
+import std::tactic::ground;
+
+inductive HeapTree<A> {
+    leaf,
+    node(rank: ℕ, top: A, left: HeapTree<A>, right: HeapTree<A>),
+}
+
+namespace HeapTree<A: Compare> {
+    // How many nodes the right edge has.
+    fn rank(t: HeapTree<A>) → ℕ {
+        match t {
+            leaf => 0,
+            node(n, _, _, _) => n,
+        }
+    }
+
+    // How many items there are.
+    fn size(t: HeapTree<A>) → ℕ {
+        match t {
+            leaf => 0,
+            node(_, _, _, _) with (left, right) => left + right + 1,
+        }
+    }
+
+    fn join(x: A, s, t: HeapTree<A>) → HeapTree<A> { if t.rank() <= s.rank() { node(Succ(t.rank()), x, s, t) } else { node(Succ(s.rank()), x, t, s) } }
+
+    // The smaller top stays on top, and the other heap goes into its right side.
+    fn merge(s, t: HeapTree<A>) → HeapTree<A> {
+        match s generalizing (t) {
+            leaf => t,
+            node(m, x, a, b) with (_, into_b) => match t {
+                leaf => node(m, x, a, b),
+                node(n, y, c, d) with (_, into_d) => if x <= y { join(x, a, into_b(node(n, y, c, d))) } else { join(y, c, into_d) },
+            },
+        }
+    }
+
+    fn top(t: HeapTree<A>) → Option<A> {
+        match t {
+            leaf => None,
+            node(_, x, _, _) => Some(x),
+        }
+    }
+
+    // Without the top.
+    fn rest(t: HeapTree<A>) → HeapTree<A> {
+        match t {
+            leaf => leaf,
+            node(_, _, s, t) => s.merge(t),
+        }
+    }
+
+    // What is in the heap, and how often.
+    fn items(t: HeapTree<A>) → Multiset<A> {
+        match t {
+            leaf => Multiset::empty,
+            node(_, x, _, _) with (left, right) => Multiset::single(x) + (left + right),
+        }
+    }
+
+    theorem join_either(x: A, s, t: HeapTree<A>): t.rank() <= s.rank() ∧ join(x, s, t) = node(Succ(t.rank()), x, s, t) ∨ s.rank() <= t.rank() ∧ join(x, s, t) = node(Succ(s.rank()), x, t, s) {
+        if side: t.rank() <= s.rank() { Inl(⟨side, Refl()⟩) } else { Inr(⟨by omega, Refl()⟩) }
+    }
+}
+
+// # Nothing is lost
+namespace HeapTree<A: Compare> {
+    fn count(t: HeapTree<A>, a: A) → ℕ { t.items().count(a) }
+
+    theorem count_node(n: ℕ, x: A, s, t: HeapTree<A>, a: A): node(n, x, s, t).count(a) = (if a = x { 1 } else { 0 }) + (s.count(a) + t.count(a)) {
+        by ground(Multiset::count_add(Multiset::single(x), s.items() + t.items(), a), Multiset::count_add(s.items(), t.items(), a), Multiset::count_single(x, a))
+    }
+
+    theorem count_join(x: A, s, t: HeapTree<A>, a: A): (join(x, s, t)).count(a) = (if a = x { 1 } else { 0 }) + (s.count(a) + t.count(a)) {
+        by ground(join, count_node(Succ(t.rank()), x, s, t, a), count_node(Succ(s.rank()), x, t, s, a))
+    }
+
+    theorem count_merge(s, t: HeapTree<A>, a: A): s.merge(t).count(a) = s.count(a) + t.count(a) {
+        match s generalizing (t) {
+            leaf => sym(_, _, add_left_zero(t.count(a))),
+            node(m, x, b, c) with (_, into_c) => match t {
+                leaf => sym(_, _, plus_zero_right(node(m, x, b, c).count(a))),
+                node(n, y, d, e) with (_, into_e) => if le: x <= y {
+                    rw(count_join(x, b, c.merge(node(n, y, d, e)), a), into_c(node(n, y, d, e)), count_node(m, x, b, c, a));
+                    by omega
+                } else {
+                    rw(count_join(y, d, node(m, x, b, c).merge(e), a), into_e, count_node(n, y, d, e, a));
+                    by omega
+                },
+            },
+        }
+    }
+
+    theorem items_of_none({ t: HeapTree<A> }, h: t.top() = None): t.items() = Multiset::empty {
+        match t generalizing (h) {
+            leaf => Refl(),
+            node(_, x, _, _) => Option::none_ne_some(x, sym(_, _, h), _),
+        }
+    }
+
+    theorem count_rest({ t: HeapTree<A> }, { x: A }, h: t.top() = Some(x), a: A): t.count(a) = (if a = x { 1 } else { 0 }) + t.rest().count(a) {
+        match t generalizing (h) {
+            leaf => by ground(top, h),
+            node(n, y, s, t) => {
+                rw(count_node(n, y, s, t, a), Option::some_inj(y, x, h));
+                rw(-count_merge(s, t, a));
+                Refl()
+            },
+        }
+    }
+}
+
+// # The smallest on top
+namespace HeapTree<A: Compare> {
+    // `x` is at most everything in `t`.
+    fn AtMost(x: A, t: HeapTree<A>) → Sort { ∀ a: A, 0 < t.count(a) → x <= a }
+
+    fn Ordered(t: HeapTree<A>) → Sort {
+        match t {
+            leaf => Unit,
+            node(_, x, s, t) with (left, right) => AtMost(x, s) ∧ AtMost(x, t) ∧ left ∧ right,
+        }
+    }
+
+    theorem at_most_leaf(x: A): AtMost(x, leaf) { λ a some => match nat_succ_not_le_zero(_, some) {} }
+
+    theorem at_most_top({ x, y: A }, le: x <= y, { n: ℕ }, { s, t: HeapTree<A> }, h: Ordered(node(n, y, s, t))): AtMost(x, node(n, y, s, t)) {
+        let ⟨left, right, _, _⟩ := h;
+        λ a some => {
+            rw(count_node(n, y, s, t, a)) in some;
+            if top: a = y {
+                rw(top);
+                le
+            } else {
+                if there: 0 < s.count(a) { A.le_trans(le, left(a, there)) } else { A.le_trans(le, right(a, by ground(some, there, top))) }
+            }
+        }
+    }
+
+    theorem at_most_merge({ x: A }, { s, t: HeapTree<A> }, hs: AtMost(x, s), ht: AtMost(x, t)): AtMost(x, s.merge(t)) {
+        λ a some => {
+            rw(count_merge(s, t, a)) in some;
+            if there: 0 < s.count(a) { hs(a, there) } else { ht(a, by omega) }
+        }
+    }
+
+    theorem ordered_join(x: A, { s, t: HeapTree<A> }, hs: AtMost(x, s), ht: AtMost(x, t), os: Ordered(s), ot: Ordered(t)): Ordered(join(x, s, t)) {
+        match join_either(x, s, t) {
+            Inl(⟨_, e⟩) => {
+                rw(e);
+                ⟨hs, ht, os, ot⟩
+            },
+            Inr(⟨_, e⟩) => {
+                rw(e);
+                ⟨ht, hs, ot, os⟩
+            },
+        }
+    }
+
+    theorem ordered_merge({ s, t: HeapTree<A> }, hs: Ordered(s), ht: Ordered(t)): Ordered(s.merge(t)) {
+        match s generalizing (t, hs, ht) {
+            leaf => ht,
+            node(m, x, a, b) with (_, into_b) => match t generalizing (ht) {
+                leaf => hs,
+                node(n, y, c, d) with (_, into_d) => {
+                    let ⟨xa, xb, oa, ob⟩ := hs;
+                    let ⟨yc, yd, oc, od⟩ := ht;
+                    if le: x <= y {
+                        ordered_join(x, xa, at_most_merge(xb, at_most_top(le, ht)), oa, into_b(node(n, y, c, d), ob, ht))
+                    } else {
+                        ordered_join(y, yc, at_most_merge(at_most_top(A.le_of_lt(A.lt_of_not_le(le)), hs), yd), oc, into_d(od))
+                    }
+                },
+            },
+        }
+    }
+
+    theorem ordered_rest({ t: HeapTree<A> }, h: Ordered(t)): Ordered(t.rest()) {
+        match t generalizing (h) {
+            leaf => Triv,
+            node(_, _, s, t) => ordered_merge(h.right.right.left, h.right.right.right),
+        }
+    }
+
+    theorem top_least({ t: HeapTree<A> }, { x: A }, h: Ordered(t), top: t.top() = Some(x)): AtMost(x, t) {
+        match t generalizing (h, top) {
+            leaf => by ground(HeapTree::top, top),
+            node(n, y, s, t) => at_most_top(by ground(A.le_refl(x), Option::some_inj(y, x, top)), h),
+        }
+    }
+}
+
+// # The right edge is short
+//
+// A right edge with `n` nodes needs `2 ^ n - 1` items. So two heaps with a million items
+// each are merged in at most 40 steps.
+namespace HeapTree<A: Compare> {
+    fn Leaning(t: HeapTree<A>) → Sort {
+        match t {
+            leaf => Unit,
+            node(n, _, s, t) with (left, right) => n = Succ(t.rank()) ∧ t.rank() <= s.rank() ∧ left ∧ right,
+        }
+    }
+
+    theorem leaning_join(x: A, { s, t: HeapTree<A> }, hs: Leaning(s), ht: Leaning(t)): Leaning(join(x, s, t)) {
+        match join_either(x, s, t) {
+            Inl(⟨side, e⟩) => {
+                rw(e);
+                ⟨Refl(), side, hs, ht⟩
+            },
+            Inr(⟨side, e⟩) => {
+                rw(e);
+                ⟨Refl(), side, ht, hs⟩
+            },
+        }
+    }
+
+    theorem leaning_merge({ s, t: HeapTree<A> }, hs: Leaning(s), ht: Leaning(t)): Leaning(s.merge(t)) {
+        match s generalizing (t, hs, ht) {
+            leaf => ht,
+            node(m, x, a, b) with (_, into_b) => match t generalizing (ht) {
+                leaf => hs,
+                node(n, y, c, d) with (_, into_d) => if le: x <= y {
+                    leaning_join(x, hs.right.right.left, into_b(node(n, y, c, d), hs.right.right.right, ht))
+                } else {
+                    leaning_join(y, ht.right.right.left, into_d(ht.right.right.right))
+                },
+            },
+        }
+    }
+
+    theorem leaning_rest({ t: HeapTree<A> }, h: Leaning(t)): Leaning(t.rest()) {
+        match t generalizing (h) {
+            leaf => Triv,
+            node(_, _, s, t) => leaning_merge(h.right.right.left, h.right.right.right),
+        }
+    }
+
+    theorem rank_bound({ t: HeapTree<A> }, h: Leaning(t)): 2 ^ t.rank() <= t.size() + 1 {
+        match t generalizing (h) {
+            leaf => le_refl(1),
+            node(n, x, s, t) with (left, right) => {
+                let ⟨edge, lean, hs, ht⟩ := h;
+                have wide: 2 ^ t.rank() <= 2 ^ s.rank() := pow_le_pow_r(2, t.rank(), s.rank(), by omega, lean);
+                let double := pow_two_succ_add(t.rank());
+                let many := left(hs);
+                let more := right(ht);
+                rw(edge);
+                calc {
+                    2 ^ Succ(t.rank()) = 2 ^ t.rank() + 2 ^ t.rank() := double,
+                    <= (s.size() + 1) + (t.size() + 1) := by omega,
+                    = s.size() + t.size() + 1 + 1 := by omega,
+                }
+            },
+        }
+    }
+
+    theorem size_join(x: A, s, t: HeapTree<A>): (join(x, s, t)).size() = s.size() + t.size() + 1 { by ground(join, size) }
+
+    theorem size_merge(s, t: HeapTree<A>): s.merge(t).size() = s.size() + t.size() {
+        match s generalizing (t) {
+            leaf => sym(_, _, add_left_zero(t.size())),
+            node(m, x, a, b) with (_, into_b) => match t {
+                leaf => sym(_, _, plus_zero_right(node(m, x, a, b).size())),
+                node(n, y, c, d) with (_, into_d) => if le: x <= y {
+                    rw(size_join(x, a, b.merge(node(n, y, c, d))), into_b(node(n, y, c, d)));
+                    by ground(size)
+                } else {
+                    rw(size_join(y, c, node(m, x, a, b).merge(d)), into_d);
+                    by ground(size)
+                },
+            },
+        }
+    }
+
+    theorem size_rest({ t: HeapTree<A> }, { x: A }, h: t.top() = Some(x)): t.size() = t.rest().size() + 1 {
+        match t generalizing (h) {
+            leaf => Option::none_ne_some(x, h, _),
+            node(_, _, s, t) => sym(_, _, cong(λ n => n + 1, _, _, size_merge(s, t))),
+        }
+    }
+
+    theorem size_items(t: HeapTree<A>): t.items().size() = t.size() {
+        match t {
+            leaf => Refl(),
+            node(_, x, s, t) with (left, right) => {
+                rw(Multiset::size_add(Multiset::single(x), s.items() + t.items()), Multiset::size_add(s.items(), t.items()), left, right);
+                by ground(size)
+            },
+        }
+    }
+}

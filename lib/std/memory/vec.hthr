@@ -26,7 +26,7 @@ namespace Vec<A> {
     // Takes room for `n` more, so that the next `n` pushes don't have to.
     fn reserve(self: &mut Vec<A>, n: Nat) {}
 
-    fn len(self: Vec<A>) → Nat { len(self.items) }
+    fn len(self: Vec<A>) → Nat { std::data::store::support::len(self.items) }
 
     fn get(self: Vec<A>, i: Nat) → Option<A> { nth(self.items, i) }
 

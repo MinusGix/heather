@@ -687,9 +687,10 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
         let export = self.keyword("export");
         let public = export || self.eat(Pub);
         let prefix = if !export && self.kind() == Ident { self.generator_prefix()? } else { None };
-        let register = !export && self.word() == "register"
-            && &self.source[self.ast[TokId(self.pos.0+1)].span] != "def";
+        let registers = |p: &Self| p.word() == "register" && &p.source[p.ast[TokId(p.pos.0+1)].span] != "def";
+        let mut register = !export && registers(self);
         let modifier = (!register && !export && self.is_modifier()).then(|| self.symbol());
+        register |= modifier.is_some_and(|m| self.ast[m.kind] == "priv") && registers(self);
         let mut instance = !export && self.eat(Inst);
         if instance && !matches!(self.kind(), Fn | Theorem | Axiom) {
             return self.error("instance function, theorem or axiom");
@@ -702,6 +703,8 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                 "owned" | "interface" | "runtime" | "partial" | "meta" => self.kind() == Fn,
                 "evidence" | "csimp" | "rule" => self.kind() == Theorem,
                 "register" | "regex" | "native_regex" | "native_matcher" => self.word() == "def",
+                "priv" => register || matches!(self.kind(), Fn | Struct | Inductive | Coinductive | Theorem | Axiom)
+                    || matches!(self.word(), "record" | "class" | "def" | "instance" | "designation"),
                 _ => matches!(self.kind(), Fn | Struct | Inductive | Theorem) || self.word() == "record",
             };
             if !valid { return self.error("declaration after modifier"); }
@@ -2212,7 +2215,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 }
                 let capture = if prefix.is_none() && self.kind() == Pipe { Some(self.capture()?) } else { prefix };
                 let yes = self.block()?;
-                let no = if statement && self.kind() != Else && pat.is_none() {
+                let no = if statement && self.kind() != Else {
                     self.push(self.ast[yes].span.start, Expr::Block(vec![], None))
                 } else {
                     self.need(Else, "else")?;
@@ -2736,8 +2739,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     let name = if k == Let && matches!(self.kind(), Hole | Fn | By | Inductive | Where | Theorem) { self.symbol() } else { self.name()? };
                     let ty = if self.eat(Colon) {
                         Some(self.nested(|p| p.pratt(Context::Binding))?)
-                    } else if k == Ident { return self.error("typed `have` requires `: T`"); }
-                    else { None };
+                    } else { None };
                     if k == Let && self.bind_arrow() {
                         tail = Some(self.sequence(start, name, ty)?);
                         break;
