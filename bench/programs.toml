@@ -100,6 +100,13 @@ forms = ["find_in_lanes"]
 why = """`find_byte` again, 64 bytes in a round, with a theorem that it is the plain loop. It is 10 to 14 times as fast as gcc and rustc, who have the plain loop: they make no vectors where a loop may stop early. It is also as fast as the `memchr` with AVX2 that is proved from its bytes (`lib/x86/Thread/Programs/MemchrAvx.hthr`), although it uses only what every processor has. That of the C library is about twice as fast while everything is in the cache."""
 instructions = 0.50
 
+[find_word]
+asks = "A search for a word, with vector registers and a comparison where they say yes"
+item = "byte"
+forms = ["find_word"]
+why = """The first place of a word in a text, with a theorem that it is the first one. At 64 places in a round the first and the last letter are compared, and all letters only where both are right. C has `memmem` of its library here, which is made for this and takes about twice as long. Rust compares at each place, as `windows` and `position` say."""
+instructions = 2.21
+
 [count_bits]
 asks = "An instruction that not every processor has"
 item = "word"
