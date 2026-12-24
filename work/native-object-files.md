@@ -13,6 +13,8 @@ reviewed: 2026-12-24
 - A function that can't be compiled is refused by name and with the reason. So is a `spec fn`, and a file with an axiom.
 - Small wrong files are refused, and a file with a symbol at the wrong place is proved to break the claim (`lib/native/examples/object.hthr`).
 
+- On d9fd3650b, which has master c7e452a7d: `scripts/test` gives 1120 passed, 0 failed, 17 ignored, and the lints pass. All of `lib/` checks from an empty cache with `--deny-axioms`.
+
 ## Remaining
 - A file has only code: no tables of constants and no relocations.
 - A function has what it calls in its own code, so two that call the same one have a copy each.
