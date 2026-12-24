@@ -84,7 +84,7 @@ theorem moduli_product_cons(x: Pair<ℕ, ℕ>, rest: List<Pair<ℕ, ℕ>>): modu
 
 fn CoprimeModuli(x, y: Pair<ℕ, ℕ>) → Sort { Coprime(x.snd, y.snd) }
 
-theorem divides_moduli_product(goals: List<Pair<ℕ, ℕ>>, x: Pair<ℕ, ℕ>, h: Mem(x, goals)): Divides(x.snd, moduli_product(goals)) {
+theorem divides_moduli_product(goals: List<Pair<ℕ, ℕ>>, x: Pair<ℕ, ℕ>, h: Mem(x, goals)): x.snd ∣ moduli_product(goals) {
     match goals generalizing (h) {
         Nil => false_elim(h),
         Cons(y, rest) => {

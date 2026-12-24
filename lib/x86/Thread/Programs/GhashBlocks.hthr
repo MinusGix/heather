@@ -27,6 +27,7 @@ import x86::Syntax::Simd;
 import x86::State::Regs;
 import x86::Thread::Act::{ Need };
 import x86::Thread::Asm;
+import x86::Thread::BigEndian;
 import x86::Thread::Calls;
 import x86::Thread::Compare;
 import x86::Thread::Count;
@@ -140,7 +141,7 @@ namespace GhashBlocks {
         Quad::xored(Ghash::multiplied(Half::high, Half::high, x, k), folded(once, once, Quad::xored(middle, once), c))
     }
 
-    fn turned(y, b, k, c, order: Bits(128)) → Bits(128) { product(Quad::xored(y, Ghash::shuffled(b, order)), k, c) }
+    fn turned(y, b, k, c, order: Bits(128)) → Bits(128) { product(Quad::xored(y, BigEndian::shuffled(b, order)), k, c) }
 
     theorem folded_is(old, left, a, c: Bits(128), fold: Gcm::half(c, 0) == Gcm::folding): folded(old, left, a, c) == Gcm::folded(a) {
         chain(Quad::xored_is(_, _), eq_congr(cong_fn(BitVec::bxor, Ghash::turned_over_is(old, left, a)), chain(Ghash::multiplied_is(Half::low, Half::low, a, c), cong_fn(Gcm::carryless(Gcm::half(a, 0)), fold))))
@@ -159,7 +160,7 @@ namespace GhashBlocks {
     }
 
     theorem turned_is(y, b, k, c, order: Bits(128), fold: Gcm::half(c, 0) == Gcm::folding, turn: order == Ghash::mask): turned(y, b, k, c, order) == Gcm::reduced(y ⊕ Ghash::reversed(b), k) {
-        have added: Quad::xored(y, Ghash::shuffled(b, order)) == y ⊕ Ghash::reversed(b) := chain(Quad::xored_is(_, _), cong_fn(BitVec::bxor(y), chain(Ghash::shuffled_is(b, order), cong_fn(Shuffle::shuffleBytes(b), turn))));
+        have added: Quad::xored(y, BigEndian::shuffled(b, order)) == y ⊕ Ghash::reversed(b) := chain(Quad::xored_is(_, _), cong_fn(BitVec::bxor(y), chain(BigEndian::shuffled_is(b, order), cong_fn(Shuffle::shuffleBytes(b), turn))));
         chain(product_is(_, k, c, fold), cong_fn(λ a => Gcm::reduced(a, k), added))
     }
 
@@ -217,13 +218,6 @@ namespace GhashBlocks {
 
     theorem next_place(p: Linear, i: Nat): p + bv(16 * i, 64) + bv(16, 64) == p + bv(16 * Succ(i), 64) { chain(Linear::plus_plus(p, 16 * i, 16), cong_fn(λ k => p + bv(k, 64), by omega)) }
 
-    theorem negated(b, c: Bool, e: Bool::not(b) == c): b == Bool::not(c) {
-        match b {
-            true => cong_fn(Bool::not, e),
-            false => cong_fn(Bool::not, e)
-        }
-    }
-
     theorem turn({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), v: View, g: Given(own, v), k: Nat, w: View, h: Turning(v, base, k, w)): Eventually(Rights::using(own, features), Eventually::Around(Turning(v, base), Done(v), k), head(v, base, h.s)) {
         let s := h.s;
         let i := h.i;
@@ -238,11 +232,11 @@ namespace GhashBlocks {
         // One block less, with the hash one further.
         have on: hash(v, s.rdx + bv(16, 64), k, x) == hash(v, v.gpr.rdx, blocks(v), load(v.mem, v.gpr.rdi)) := chain(cong_fn(hash(v, s.rdx + bv(16, 64), k), value), h.hash);
         Program::run(own := Rights::using(own, features), base := base, lines := code, p, [20], Eventually::Around(Turning(v, base), Done(v), k), 20, head(v, base, s), Refl(), |us| (Rights::reading(s.rdx, 16, readable), (|more| {
-            have some: Succ(i) < blocks(v) := turns_left(Succ(i), k, blocks(v), left, |e| Compare::unequal(s.rax + bv(1, 64), v.gpr.rcx, negated(_, true, more), chain(counted, chain(cong_fn(λ j => bv(j, 64), e), BitVec::ofNat_toNat(v.gpr.rcx)))));
+            have some: Succ(i) < blocks(v) := turns_left(Succ(i), k, blocks(v), left, |e| Compare::unequal(s.rax + bv(1, 64), v.gpr.rcx, Compare::negated(_, true, more), chain(counted, chain(cong_fn(λ j => bv(j, 64), e), BitVec::ofNat_toNat(v.gpr.rcx)))));
             have one_less: Succ(sub(k, 1)) == k := by omega;
             Eventually::Around::turned(k - 1, turn_down(Succ(i), k, blocks(v), left, some), Turning(i = Succ(i), s = _, left = turn_kept(Succ(i), k, blocks(v), left, some), count = counted, place = chain(cong_fn(λ p => p + bv(16, 64), h.place), next_place(v.gpr.rdx, i)), key = h.key, fold = h.fold, order = h.order, hash = chain(cong_fn(λ n => hash(v, s.rdx + bv(16, 64), n, x), one_less), on), at = Refl()))
         }, |end| {
-            have all: Succ(i) == blocks(v) := Bits::counted(Succ(i), v.gpr.rcx, by omega, chain(flip(counted), Compare::equal(s.rax + bv(1, 64), v.gpr.rcx, negated(_, false, end))));
+            have all: Succ(i) == blocks(v) := Bits::counted(Succ(i), v.gpr.rcx, by omega, chain(flip(counted), Compare::equal(s.rax + bv(1, 64), v.gpr.rcx, Compare::negated(_, false, end))));
             have none: k == 0 := by omega;
             have value: load(after(v, x), v.gpr.rdi) == hash(v, v.gpr.rdx, blocks(v), load(v.mem, v.gpr.rdi)) := chain(stored, chain(flip(cong_fn(λ n => hash(v, s.rdx + bv(16, 64), n, x), none)), on));
             (Rights::writing(v.gpr.rdi, 16, |a, at| g.state(a, at)), (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(|a: Linear| Lt(Bits::toNat(a), pow(2, 47)), flip(back), g.call.lands),
@@ -260,7 +254,7 @@ namespace GhashBlocks {
 
     // ## In the words of the standard
     // If it starts at 0 and the key is ready, that is GHASH of the bytes in memory.
-    theorem hashes(v: View, h: Bits(128), ready: key(v) == Gcm::up(h), start: load(v.mem, v.gpr.rdi) == 0): hash(v, v.gpr.rdx, blocks(v), load(v.mem, v.gpr.rdi)) == Gcm::ghash(h, Ghash::bytes(v.mem, v.gpr.rdx, mul(16, blocks(v)))) {
+    theorem hashes(v: View, h: Bits(128), ready: key(v) == Gcm::up(h), start: load(v.mem, v.gpr.rdi) == 0): hash(v, v.gpr.rdx, blocks(v), load(v.mem, v.gpr.rdi)) == Gcm::ghash(h, BigEndian::bytes(v.mem, v.gpr.rdx, mul(16, blocks(v)))) {
         chain(cong_fn(hash(v, v.gpr.rdx, blocks(v)), start), Ghash::ghash_is(v.mem, v.gpr.rdx, blocks(v), key(v), h, ready))
     }
 }

@@ -38,12 +38,19 @@ limit. When a line gets very long, look for what makes it long.
 Agreed with Minus on 2026-12-22. The formatter does not make these changes yet
 ([[one-spelling-pass]]), so write new code this way.
 
-- A lambda is `λ x => e`.
+- A lambda is `λ x => e`. If its argument is `Unit`, it is `λ => e`.
+- "`d` divides `n`" is `d ∣ n`.
 - A theorem ends in a block: `theorem t(…): P { proof }`.
 - A statement says `a = b`. `a == b` is the test that gives a `Bool`.
 - `let` and `have` use `:=`, and so does assignment in a loop.
 - A signature broken over lines has its `{` on a line of its own. A signature on
   one line ends with it.
+- A function that is called has its `()`, also when there is nothing in it:
+  `it.next()`, `xs.partition()`. A field has none: `p.fst`.
+- What a type holds comes before its sizes: `Matrix<K, m, n>`, and the same in
+  functions, `<K: Semiring, n: ℕ>`.
+- Code in documents, comments and sketches follows these rules too: `a * b` and
+  `1`, not `M.mul(a, b)` and `M.one`.
 
 [The surface plan](library/surface-plan.md) lists the notation that is still
 missing, and where each piece stands.

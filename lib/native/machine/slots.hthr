@@ -24,6 +24,7 @@ import native::code;
 import self::flow;
 import self::laid;
 import self::frame;
+import self::row;
 import self::convention;
 import self::does;
 import self::divide;
@@ -776,7 +777,7 @@ namespace Native {
         run_all(bring(up, from_word(v.args)(args_count(c.c.f))(c.base)), Native::Flow::run(Step::call(c.c), run_all(stow(up, result_places(v, c.c.f.ways))(results_count(c.c.f), c.d), rest)))
     }
 
-    theorem slot_stays(up: Nat, v: Convention, k: Nat, few: v.over <= up): stays_put(v, 15 + (up + k)) = true { chain(way_true(_, _, _, leb_true(15, 15 + (up + k), by omega)), leb_true(15 + v.over, 15 + (up + k), by omega)) }
+    theorem slot_stays(up: Nat, v: Convention, k: Nat, few: v.over <= up, slot: 15 + (up + k) < first_wide()): stays_put(v, 15 + (up + k)) = true { chain(way_true(_, _, _, leb_true(15, 15 + (up + k), by omega)), chain(way_false(_, _, _, leb_false(first_wide(), 15 + (up + k), slot)), leb_true(15 + v.over, 15 + (up + k), by omega))) }
 
     theorem call_in_slots_right({ own: Rights }, up: Nat, f: Frame(own), conv: Routine → Convention, K: Calls, n: Nat, le: up + n <= f.slots, c: WordCall, rest: PlaceFlow(), P: Mach → Sort, Q: Nat → Mach → Sort, w, s: Mach, top: call_top(c) <= n, ok: can_call(up, n, f.slots, conv(c.c.f), c.c.f) = true, g: InSlots(up, n, w, s), mem: s.mem = w.mem, h: word_call_runs(K, c, w, P), then: (u, t: Mach) → P(u) → InSlots(up, n, u, t) → t.mem = u.mem → Ends(machine(f, conv, K), rest)(Q)(t)): Ends(machine(f, conv, K), call_in_slots(up, conv, c, rest))(Q)(s) {
         let v := conv(c.c.f);
@@ -797,7 +798,7 @@ namespace Native {
             let e := after_all(stow(up, result_places(v, c.c.f.ways))(results_count(c.c.f), c.d))(t');
             // The words are whatever the slots hold now.
             let u := Mach::mk(λ k => e.at(15 + (up + k)), m);
-            run_first(conv, K, _, rest, Q, t', q.runs, then(u, e, go(u, WordsBack::mk(λ k small => chain(q.before(k, small), chain(back.others(15 + (up + k), slot_stays(up, v, k, few)), r.slots(k, by omega))), λ i small => chain(q.there(i, small), back.results(i, small)), Refl())), λ _ _ => Refl(), chain(q.same_mem, back.mem)))
+            run_first(conv, K, _, rest, Q, t', q.runs, then(u, e, go(u, WordsBack::mk(λ k small => chain(q.before(k, small), chain(back.others(15 + (up + k), slot_stays(up, v, k, few, slot_not_wide(up + k, f.slots, f.under, by omega, f.small))), r.slots(k, by omega))), λ i small => chain(q.there(i, small), back.results(i, small)), Refl())), λ _ _ => Refl(), chain(q.same_mem, back.mem)))
         }, h.proof.snd);
         run_first(conv, K, _, _, Q, s, r.runs, (both_hold(_, _, leb_true(_, _, (by omega: v.over <= f.slots)), b.fst), ⟨xs, (there, eq_subst_l(λ(m: Memory) => K.Runs(c.c, xs, m)(λ ys m => (t': Mach) → PlacesBack(v, c.c, t, ys, m, t') → Ends(machine(f, conv, K), last)(Q)(t')), chain(r.same_mem, mem), runs))⟩))
     }

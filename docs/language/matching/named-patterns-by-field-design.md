@@ -1,6 +1,11 @@
 # Named pattern fields
 
-Implementation record for `issues/named-patterns-by-field.md`.
+Implementation record for `issues/named-patterns-by-field.md`, in the checker before K1.
+
+**Today**, with K1, the three forms are the same, and two rules differ. A field that is left out is an
+error without `..`, so that a new field shows every pattern that has to change. And patterns without a name
+may come first, as in `C(x, c := z, ..)`. `Elab::in_order` in `crates/elab-v2-arena/src/nominal.rs` puts
+the fields in order, and `crates/k1-cli/tests/fields_by_name.hthr` has an example of each form.
 
 ## 1. Surface rule
 

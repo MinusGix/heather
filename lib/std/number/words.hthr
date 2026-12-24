@@ -65,7 +65,7 @@ fn redc_word({ w: ℕ }, n, inverse: BitVec(w), t: BitVec(w + w)) → BitVec(w) 
 // What `redc_word` needs of `n` and `inverse`. With the highest bit of `n` free, the sum
 // fits a double word.
 struct MontgomeryWords(w: ℕ, n, inverse: BitVec(w)) {
-    exact: Divides(2 ^ w, n.toNat() * inverse.toNat() + 1),
+    exact: 2 ^ w ∣ n.toNat() * inverse.toNat() + 1,
     room: 2 * n.toNat() <= 2 ^ w,
 }
 

@@ -125,7 +125,6 @@ pub enum Surface {
     WithinFor(ExprId, Name, ExprId),
     Require(StmtId, Name),
     Invert(StmtId, Vec<Name>),
-    RecordBind(StmtId, Vec<(Name, Name)>),
     Decreasing(ExprId, Name),
     /// `?name`, whose proof comes later in the block. The tree has the proof
     /// here, so that is where it is checked.
@@ -141,12 +140,11 @@ pub enum Surface {
     /// True when the lower endpoint is absent.
     OpenRange(ExprId, bool),
     ListPattern(PatId, Option<PatId>),
+    /// `C { a, .. }`, or `{ a, .. }` without the constructor.
     BracedPattern(PatId),
     Suffices(StmtId, Option<Name>, ExprId),
     /// True for the right alternative in a sum constructor.
     Injection(ExprId, bool),
-    /// True for monadic destructuring with a left arrow.
-    RecordPattern(StmtId, Vec<(Name, Option<PatId>)>, bool),
     RestUpdate(ExprId),
     /// A block for `have ⟨x, h⟩ := v;` and what follows it.
     HaveParts(ExprId),
@@ -306,7 +304,10 @@ pub enum Binary {
     Disj, Conj,
     /// `a || b` and `a && b`, of values.
     Or, And,
-    Eq, Ne, Lt, Le, Gt, Ge, Add, Sub, Mul, Div, Rem, Then, Compose,
+    Eq, Ne, Lt, Le, Gt, Ge,
+    /// `d ∣ n`: `d` divides `n`.
+    Divides,
+    Add, Sub, Mul, Div, Rem, Then, Compose,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -350,7 +351,8 @@ pub enum Pattern {
     Nat(SymId),
     Path(Path, Option<Vec<PatId>>),
     Tuple(Vec<PatId>),
-    /// `field := pattern`, only directly inside a constructor.
+    /// `field := pattern`, only directly inside a constructor. In braces
+    /// `field` alone is short for `field := field`.
     Field(Name, PatId),
     /// `..` for all other fields, in the same place.
     Rest,

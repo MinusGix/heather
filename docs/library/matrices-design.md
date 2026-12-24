@@ -1,7 +1,9 @@
 # Matrices
 
-A design for `lib/std/linear`. The trials are three files in [matrices/](matrices), and all of them pass `check --deny-axioms`. **Checked** means
-that one of them contains it, or, for something that is refused, that I tried it. **Planned** means that nobody has. The trials go when the library has what they show.
+A design for `lib/std/linear`. The [first file](../../lib/std/linear/matrix.hthr) is there. What isn't in the library yet stands in four trials in
+[matrices/](matrices), and all of it passes `check --deny-axioms`. **Checked** means that the library or a trial contains it, or, for something that is refused, that I
+tried it. **Planned** means that nobody has. The trials go when the library has what they show. A [fifth one](matrices/5-after.hthr) is only about how the file reads,
+and isn't checked yet ([why](surface-plan.md#minuss-reading-of-matrixhthr-2026-12-24)).
 
 ## What one writes
 
@@ -10,7 +12,7 @@ fn A → Matrix<2, 3, Int> { Matrix::of([[1, 2, 3], [4, 5, 6]]) }
 
 fn B → Matrix<3, 2, Int> { Matrix::of([[1, 2], [3, 4], [5, 6]]) }
 
-theorem example: (A * B).lists = [[22, 28], [49, 64]] { Refl() }
+theorem example: (A * B).rows = [[22, 28], [49, 64]] { Refl() }
 
 theorem mul_assoc<K: Semiring>({ m, n, p, q: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>, C: Matrix<p, q, K>): (A * B) * C ≈ A * (B * C)
 
@@ -19,8 +21,8 @@ theorem transpose_mul<K: CommSemiring>({ m, n, p: ℕ }, A: Matrix<m, n, K>, B: 
 theorem dot_transpose<K: CommSemiring>({ m, n: ℕ }, A: Matrix<m, n, K>, x: Vector<n, K>, y: Vector<m, K>): dot(A * x, y) ≈ dot(x, Aᵀ * y)
 ```
 
-All of this is checked, apart from the spelling. Today `A * B` is `A.mul(B)` when the sizes differ, and `Aᵀ` is `A.transpose`
-([what is missing](#what-is-missing-in-the-language)). `Matrix::of` takes both sizes from the rows. A row that is too short is an error there, and so is
+All of this is checked, in the spelling of the trials: `A.mul(B)` and `A.transpose`. Since then it can be written as here
+([what was missing](#what-is-missing-in-the-language)). `Matrix::of` takes both sizes from the rows. A row that is too short is an error there, and so is
 `Matrix<2, 4, Int>` for `A`.
 
 No statement and no proof here has a cast. `B` has `n` rows since `A` has `n` columns, and both say `n`.
@@ -62,7 +64,8 @@ to show each time that places are different. Only `Rows` does that, once, in `se
 | `A` with `n + m` rows in place of `m + n` | the same function | the proofs have to be changed |
 
 What we lose is that nothing stops `A.entry(7, 9)`. That is what `A[i, j]` is for: it demands `i < m ∧ j < n`, and leaves the proof out of the term. One writes that,
-and `entry` is only for definitions.
+and `entry` is only for definitions. `matrix.hthr` still has `A.at(i, j)` from before `A[i, j]` could be written. It demands the same, but the proofs stay in its term, so
+inside of a sum it has to be `entry`: the terms of a sum are a function of `k` alone.
 
 ## Vectors
 
@@ -92,7 +95,7 @@ Blocks need nothing more. `A.beside(B)` has the size `m × (n + p)`, and `(A.bes
 
 | | |
 | --- | --- |
-| `Aᵀ`, blocks, rows, `lists` | nothing |
+| `Aᵀ`, blocks, `row`, `rows` | nothing |
 | `A ≈ B` | `Setoid` |
 | `A + B` and its laws | `AddCommMonoid` |
 | `(A * B) * C`, `1 * A`, `A * (B + C)` | `Semiring`, so also `ℕ`, as for counting paths |
@@ -104,19 +107,36 @@ Matrices of size `n × n` are a `Semiring` themselves (checked), so `A + B`, `A 
 
 ## Elimination
 
-Planned, for step 3. The answer to `A * x ≈ b` proves itself, whichever it is:
+Checked, in the [fourth trial](matrices/4-solve.hthr). `solve` answers every system `A * x ≈ b`, for all sizes and over every field whose zero can be tested. It
+never gives up, and the answer proves itself, whichever it is:
 
 ```heather
 inductive Solution<m: ℕ, n: ℕ, K: Field>(A: Matrix<m, n, K>, b: Vector<m, K>) {
     solved(x: Vector<n, K>, right: A * x ≈ b),
-    none(y: Vector<m, K>, left: Aᵀ * y ≈ 0, apart: ¬(dot(y, b) ≈ 0)),
+    none(y: Vector<m, K>, orthogonal: Aᵀ * y ≈ 0, apart: ¬(dot(b, y) ≈ 0)),
 }
+
+fn solve<K: Field>(test: ∀ x: K, x ≈ 0 ∨ ¬(x ≈ 0), { m: ℕ }, n: ℕ) → (A: Matrix<m, n, K>) → (b: Vector<m, K>) → Solution<m, n, K>(A, b)
 ```
 
-The second case says why there is no solution. If `A * x ≈ b`, then `dot(y, b) ≈ dot(y, A * x) ≈ dot(Aᵀ * y, x) ≈ 0`, which is `dot_transpose`. Elimination finds such a `y` by doing to a unit
-matrix what it does to the rows of `A`.
+The second case says why there is no solution. If `A * x ≈ b`, then `dot(b, y) ≈ dot(A * x, y) ≈ dot(x, Aᵀ * y) ≈ 0`, which is `dot_transpose` (`none_is_right`).
 
-The rational numbers and `Mod(p)` can use it. Real numbers can't, since nothing decides whether one is zero. `Rat` is only an `OrderedField` today, so it needs an instance of `Field`.
+The recursion is on the columns. A row `p` whose first number isn't 0 is subtracted from all rows, `c(i)` times from row `i`, and the other columns are a system with one unknown
+less. Its `x` gets the first unknown from row `p`. Its `y` goes back to the rows of `A` by one theorem about sums, `sum_back`, which serves the first column, the others and `b`.
+
+Mod 7 it finds `x = 2, y = 1` for `2x + y = 5, x + 3y = 5`, and for `2x + y = 5, 4x + 2y = 1` the reason `(5, 1)`: five times the first row and once the second are 0 on the left and 5
+on the right. Both are `Refl()`.
+
+Each step is kept as rows (`Matrix::kept`), and `Solution::move` takes the answer back to the matrix that was meant. So a system with 16 unknowns computes in the kernel, and one with 20
+runs out of steps. As functions alone it was 7 and 8. The rows have to be an argument: bound by `let`, they were no better than functions
+([[let-before-a-matrix-computed-for-each-entry]]).
+
+What has to happen before it goes into the library:
+
+- **A test for zero.** `test` is an argument now. `Mod(p)` has one in `Mod::decide`. A class for it is better, so that one writes `solve(A, b)`. Planned.
+- **`Field<Rat>`.** `Rat` is only an `OrderedField` today. Real numbers can't be used, since nothing decides whether one is zero.
+
+The rank and the determinant don't fall out of this: `solve` doesn't return the steps that it took.
 
 ## What is missing in the language
 
@@ -124,17 +144,20 @@ In the order in which I would like them. I leave all of them to whoever has the 
 
 1. [[rw-between-two-types]]: `rw(h)` with `h: A ≈ B` in `A * C`. **Done**, also for `rw(Matrix::mul_assoc)` without arguments. It needs
    `register rw Matrix::mul_congr;`.
-2. [[matrix-symbols]]: `A * B` and `c * A` for two types, `Aᵀ`, `A[i, j]`, and goals that show them.
+2. [[matrix-symbols]]: `A * B` and `c * A` for two types, `Aᵀ`, `A[i, j]`, and goals that show them. **Done**, and written like that in `crates/k1-cli/tests/matrices.hthr`. The goal shows an entry as `A.entry(i, j)`.
 3. [[sum-body-knows-its-range]]: `∑ k < n, A[i, k]` has to know that `k < n`. **Done.** For `∑ i < len(xs), xs[i]` the message says what to write.
 4. [[omega-proves-and]]: the bound of `A[i, j]` is `i < m ∧ j < n`. **Done.**
-5. [[ring-without-commutativity]]: `by ring` for `n × n` matrices.
+5. [[calc-along-an-instance-of-setoid]]: `calc` doesn't chain `A ≈ B ≈ C` for matrices, though it does for numbers.
+6. [[ring-without-commutativity]]: `by ring` for `n × n` matrices.
 
-Step 2 can start without them, with `A.mul(B)` and `A.transpose`. When the symbols come, only the spelling changes.
+The first file does without them, with `A.mul(B)` and `A.transpose`. When the symbols come, only the spelling changes.
 
 ## Not decided
 
 - `mul_into_right` has 35 lines, and two of its three loops only say "everything up to here is written". That is the same for each program that fills a matrix. One theorem about
   `out[i, j] := value(i, j)` should do it, as `Written` does for lists. Planned.
-- The compiler: `mul_into` counts with `ℕ`, and `matmul_32` in `bench/programs` with 64-bit words. I haven't tried whether `Rows` compiles, or whether the theorem carries over.
+- The compiler. `matmul_32` of `bench/programs` compiles with `Rows<32, 32, u32>` for its arguments and its result, with 64-bit words as counters (tried), and so does a sum over
+  `Rows<1, n.toNat(), u32>`, whose size is only known when it runs. C passes a pointer and a length, and the size of the matrix is listed under "Assumed about the caller". For now, the proof that the
+  result is long enough has to be a theorem of its own ([[publishing-a-function-with-loops-panics]]). The theorem that connects `matmul_32` with `R.matrix.mul(S.matrix)` is planned.
 
-Questions 233 to 235 in [questions.md](../questions.md) are about this page.
+An entry is written `A[i, j]` (Minus, 2026-12-24). Questions 234 and 235 in [questions.md](../questions.md) are about this page.
