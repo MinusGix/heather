@@ -75,8 +75,6 @@ fn part(m: Nat, out: &mut Buffer(u8, m), xs: List<u8>, n, i, o, end: u64, fits: 
     }
 }
 
-
-
 // The answer is how many bytes came out, or `None` if the block is broken or the room too small.
 fn lz4(m: u64, out: &mut Buffer(u8, m.toNat()), xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)) → Option<u64> {
     let mut i: u64 = 0;

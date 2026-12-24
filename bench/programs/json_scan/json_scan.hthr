@@ -24,10 +24,6 @@ fn word_end(xs: List<u8>, n, i: u64, fits: n.toNat() <= len(xs)) → u64 {
     i
 }
 
-
-
-
-
 fn json_scan(xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)) → Option<u64> {
     let mut i: u64 = 0;
     let mut values: u64 = 0;
