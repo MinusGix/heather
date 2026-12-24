@@ -703,7 +703,12 @@ impl Elab<'_, '_> {
             let domains = self.domains()?;
             let more = self.module.has_facts() || self.takes_apart(&domains);
             return match self.omega_once(&domains, &goal, &[], more, false) {
-                Err(_) if more || self.module.operations().is_some() => self.omega_facts(&goal),
+                Err(_) if more => self.omega_facts(&goal),
+                // The numbers in the goal can still be too large to count up to, or
+                // the counterexample can have a product that isn't one.
+                Err(first) if self.module.operations().is_some() => self.omega_facts(&goal).map_err(|e| {
+                    if first.resource || e.message.contains("can't work out") { e } else { first }
+                }),
                 done => done,
             }
         }

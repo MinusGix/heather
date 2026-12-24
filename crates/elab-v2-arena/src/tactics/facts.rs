@@ -235,7 +235,7 @@ impl Problem<'_> {
     fn unknown(&mut self, term: E, reduced: Option<E>, literal: Option<Vec<u64>>) -> E {
         let same = |u: &Unknown| u.term == term || reduced.is_some() && u.reduced == reduced || literal.is_some() && u.literal == literal;
         let i = self.unknowns.iter().position(same)
-            .or_else(|| if literal.is_none() { self.convertible(&term) } else { None })
+            .or_else(|| if literal.is_none() { self.convertible(&term).or_else(|| self.convertible(reduced.as_ref()?)) } else { None })
             .unwrap_or_else(|| {
                 self.unknowns.push(Unknown { term, reduced, literal });
                 self.unknowns.len() - 1
@@ -247,8 +247,8 @@ impl Problem<'_> {
     fn convertible(&self, t: &E) -> Option<usize> {
         let Const(head, _) = **t.spine().0 else { return None };
         let close = |t: &E| bind(self.domains, t.clone(), true);
-        self.unknowns.iter().position(|u| constant(&u.term) == Some(head) && u.literal.is_none()
-            && self.env.def_eq(self.universes, &close(&u.term), &close(t), 100_000) == Ok(true))
+        self.unknowns.iter().position(|u| u.literal.is_none() && std::iter::once(&u.term).chain(&u.reduced).any(|x| constant(x) == Some(head)
+            && self.env.def_eq(self.universes, &close(x), &close(t), 100_000) == Ok(true)))
     }
 
     /// A theorem about this term, applied to it.
@@ -357,7 +357,7 @@ impl Problem<'_> {
         for _ in 0..NAMES {
             if let Some(factors) = of(&t, Some(self.signature.mul)) {
                 return Ok(match factors {
-                    (Some(a), Some(b)) => a.checked_mul(b).is_none_or(|y| x == y),
+                    (Some(a), Some(b)) => a.checked_mul(b) == Some(x),
                     (Some(a), None) | (None, Some(a)) => x == 0 || a != 0 && x % a == 0,
                     (None, None) => true,
                 })

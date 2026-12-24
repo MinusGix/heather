@@ -432,3 +432,17 @@ theorem count_two(n, a, b: ℕ, soon: a <= b + 1): a <= b ∨ count_from(Succ(Su
 fn small(n: ℕ) → ℕ { if n < 5 { 0 } else { n } }
 
 theorem fact_before(n, m: ℕ, h: small(n) = m): 0 = m ∨ n = m { if n < 5 { Inl(h) } else { Inr(h) } }
+
+inductive Tree {
+    leaf,
+    node(left: Tree, value: ℕ, right: Tree)
+}
+
+fn weight(t: Tree) → ℕ {
+    match t {
+        leaf => 0,
+        node(l, _, r) => weight(l) + weight(r) + 1
+    }
+}
+
+theorem left_of_pair(l, r: Tree): weight((l, r).fst) < weight(node(l, 3, r)) { by omega }
