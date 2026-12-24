@@ -4091,6 +4091,8 @@ namespace Places {
     // The place that `longest` returned lies in `a` or in `b`.
     theorem stale_after_longest(): tries(3, 9, [lend(1, 0), lend(2, 1), call(3, [1, 2], [0], [(3, 1)]), step(3, 3, 7), lend(4, 2), swap_(1, 4), store(3, 7)]) == Answer::no(Why::stale(3)) { Refl() }
 
+    theorem stale_after_the_other(): tries(3, 9, [lend(1, 0), lend(2, 1), call(3, [1, 2], [0], [(3, 1)]), step(3, 3, 7), lend(4, 2), swap_(2, 4), store(3, 7)]) == Answer::no(Why::stale(3)) { Refl() }
+
     // for x in xs.iter_mut() { swap(xs, ys); }
     // The place is stored in `it`, and the call to `next` counts on it.
     fn next_after_swap() → List<Code> { append(iter_start(), [lend(5, 2), loop_(one_after([next_call(2, 3), swap_(1, 5)]))]) }
