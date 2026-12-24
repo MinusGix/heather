@@ -93,7 +93,7 @@ namespace Native {
                 unsigned => clear_loaded(Size32Down::size(from), _),
                 signed => word_low64(_)
             },
-            sum(_, _) => word_low64(_),
+            address(_) => word_low64(_),
             load(size, _) => clear_loaded(size, _)
         }
     }

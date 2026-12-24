@@ -5,6 +5,7 @@ import std::core::bool::{ impossible_ft };
 import std::core::loop;
 import std::num::nat;
 import std::data::bitvec::core;
+import std::data::list::window::{ index_sub_is };
 import std::data::bitvec::nat;
 import std::data::bitvec::facts;
 import std::data::bitvec::count;
@@ -170,6 +171,36 @@ namespace Native {
             carry(|k: Nat| Within(sized(l), k), _, _, flip(BitVec::toNat_ofNat(64, n, small)), go(l.most)(most))
         }
 
+        // A part of a buffer: its first words, and what comes after them.
+        fn first_length(i: Range) → Length { Length::mk(i.lo, Some(i.hi)) }
+
+        fn rest_length(l: Length, i: Range) → Length {
+            Length::mk(sub(l.least, i.hi), match l.most {
+                None => None,
+                Some(m) => Some(sub(m, i.lo))
+            })
+        }
+
+        theorem first_length_right<A>(xs: List<A>, i: Range, n: Nat, h: Within(i, n), fits: n <= len(xs)): Pair<i.lo <= len(take(xs, n)), len(take(xs, n)) <= i.hi> { carry(|k: Nat| Pair<i.lo <= k, k <= i.hi>, _, _, flip(len_take(xs, n, fits)), h) }
+
+        theorem rest_least(n, least, k, hi: Nat, h: least <= n, g: k <= hi): sub(least, hi) <= sub(n, k) { by omega }
+
+        theorem rest_most(n, m, k, lo: Nat, h: n <= m, g: lo <= k): sub(n, k) <= sub(m, lo) { by omega }
+
+        theorem rest_length_right<A>(xs: List<A>, l: Length, i: Range, n: Nat, least: l.least <= len(xs), most: at_most_some(len(xs), l.most), h: Within(i, n)): Pair<(rest_length(l, i)).least <= len(drop(xs, n)), at_most_some(len(drop(xs, n)), (rest_length(l, i)).most)> {
+            let lo = h.fst;
+            let hi = h.snd;
+            let is_: len(drop(xs, n)) == sub(len(xs), n) = chain(len_drop(xs, n), index_sub_is(len(xs), n));
+            let go: (m: Option<Nat>) → at_most_some(len(xs), m) → at_most_some(sub(len(xs), n), match m {
+                None => None,
+                Some(m) => Some(sub(m, i.lo))
+            }) = |m| match m {
+                None => |_| (),
+                Some(m) => |most| rest_most(_, _, _, _, most, lo)
+            };
+            carry(|k: Nat| Pair<(rest_length(l, i)).least <= k, at_most_some(k, (rest_length(l, i)).most)>, _, _, flip(is_), (rest_least(_, _, _, _, least, hi), go(l.most)(most)))
+        }
+
         // What is known without knowing all arguments.
         fn derived(o: Op) → Each(facts(), takes(o)) → Fact(gives(o)) {
             match o {
@@ -192,7 +223,10 @@ namespace Native {
                 load(w) => |_| Range::all(bits(w)),
                 store(_) => |a| a.fst,
                 size(_) => |a| sized(a.fst),
-                known => |_| Some(true)
+                prefix(_) => |a| first_length(a.snd.fst),
+                suffix(_) => |a| rest_length(a.fst, a.snd.fst),
+                known => |_| Some(true),
+                random => |a| a.fst
             }
         }
 
@@ -217,7 +251,10 @@ namespace Native {
                 load(w) => |_, _, _, _| all_right(bits(w), _),
                 store(_) => |a, v, i, _| carry(|n: Nat| Pair<a.fst.least <= n, at_most_some(n, a.fst.most)>, _, _, flip(length_replace(v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst)), i.fst),
                 size(_) => |a, v, i, f| sized_right(a.fst, _, i.fst.fst, i.fst.snd, f),
-                known => |_, _, _, _| Refl()
+                prefix(_) => |a, v, i, f| first_length_right(v.fst, a.snd.fst, _, i.snd.fst, f),
+                suffix(_) => |a, v, i, _| rest_length_right(v.fst, a.fst, a.snd.fst, _, i.fst.fst, i.fst.snd, i.snd.fst),
+                known => |_, _, _, _| Refl(),
+                random => |_, _, i, _| i.fst
             }
         }
 
@@ -425,6 +462,8 @@ namespace Native {
                 load(_) => |a| leb(Succ(a.snd.fst.hi), a.fst.least),
                 store(_) => |a| leb(Succ(a.snd.fst.hi), a.fst.least),
                 size(_) => |_| false,
+                prefix(_) => |a| leb(a.snd.fst.hi, a.fst.least),
+                suffix(_) => |a| leb(a.snd.fst.hi, a.fst.least),
                 data(_, xs) => |_| leb(Succ(len(xs)), pow(2, 64)),
                 known => |a| is_true(a.fst),
                 _ => |_| true
@@ -482,6 +521,8 @@ namespace Native {
                 load(_) => |a, _, i, t| inside(a.fst, a.snd.fst, _, _, t, i.snd.fst.snd, i.fst.fst),
                 store(_) => |a, _, i, t| inside(a.fst, a.snd.fst, _, _, t, i.snd.fst.snd, i.fst.fst),
                 size(_) => |_, _, _, t| impossible_ft(t),
+                prefix(_) => |a, _, i, t| le_trans(_, _, _, i.snd.fst.snd, le_trans(_, _, _, yes_le(_, _, t), i.fst.fst)),
+                suffix(_) => |a, _, i, t| le_trans(_, _, _, i.snd.fst.snd, le_trans(_, _, _, yes_le(_, _, t), i.fst.fst)),
                 data(_, _) => |_, _, _, t| yes_le(_, _, t),
                 known => |a, v, i, t| is_true_right(a.fst, v.fst)(t, i.fst),
                 _ => |_, _, _, _| ()

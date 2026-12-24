@@ -8,6 +8,7 @@ import std::data::bitvec::div;
 import std::data::bitvec::count;
 import std::data::bitvec::resize;
 import std::data::bitvec::rotate;
+import std::data::list::list;
 import std::data::list::words;
 import self::value;
 
@@ -82,9 +83,16 @@ namespace Native {
         load(w: Width),
         store(w: Width),
         size(w: Width),
+        // The first words of a buffer, and what comes after them. Nothing is copied: a part of a
+        // buffer is where the buffer is.
+        prefix(w: Width),
+        suffix(w: Width),
         // A bit that is `true`, because the source proves it. There is no code for this. It is how
         // the optimizer hears of it.
-        known
+        known,
+        // The bit itself. Its data goes both ways, and nobody can guess which. There is no code for this
+        // either.
+        random
     }
 
     fn two(w: Width) → List<Ty> { [Ty::word(w), Ty::word(w)] }
@@ -110,7 +118,10 @@ namespace Native {
             load(w) => [Ty::buffer(w), Ty::word(Width::w64)],
             store(w) => [Ty::buffer(w), Ty::word(Width::w64), Ty::word(w)],
             size(w) => [Ty::buffer(w)],
-            known => [Ty::bit]
+            prefix(w) => [Ty::buffer(w), Ty::word(Width::w64)],
+            suffix(w) => [Ty::buffer(w), Ty::word(Width::w64)],
+            known => [Ty::bit],
+            random => [Ty::bit]
         }
     }
 
@@ -135,7 +146,10 @@ namespace Native {
             load(w) => Ty::word(w),
             store(w) => Ty::buffer(w),
             size(_) => Ty::word(Width::w64),
-            known => Ty::bit
+            prefix(w) => Ty::buffer(w),
+            suffix(w) => Ty::buffer(w),
+            known => Ty::bit,
+            random => Ty::bit
         }
     }
 
@@ -232,7 +246,10 @@ namespace Native {
             load(_) => |v| word_at(v.fst, BitVec::toNat(v.snd.fst)),
             store(_) => |v| replace(v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst),
             size(_) => |v| BitVec::ofNat(len(v.fst)),
-            known => |_| true
+            prefix(_) => |v| take(v.fst, BitVec::toNat(v.snd.fst)),
+            suffix(_) => |v| drop(v.fst, BitVec::toNat(v.snd.fst)),
+            known => |_| true,
+            random => |v| v.fst
         }
     }
 
@@ -262,6 +279,8 @@ namespace Native {
             load(_) => |v| BitVec::toNat(v.snd.fst) < len(v.fst),
             store(_) => |v| BitVec::toNat(v.snd.fst) < len(v.fst),
             size(_) => |v| len(v.fst) < pow(2, 64),
+            prefix(_) => |v| BitVec::toNat(v.snd.fst) <= len(v.fst),
+            suffix(_) => |v| BitVec::toNat(v.snd.fst) <= len(v.fst),
             data(_, xs) => |_| len(xs) < pow(2, 64),
             known => |v| v.fst == true,
             _ => |_| Unit

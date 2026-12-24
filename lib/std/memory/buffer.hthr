@@ -1,6 +1,6 @@
-// `Buffer<A>(n)` is a list of at most `n` items, with room for `n` from the start.
+// `Buffer<A, n>` is a list of at most `n` items, with room for `n` from the start.
 //
-//     let mut line := Buffer::new<u8>(80);
+//     let mut line := Buffer::new<u8, 80>();
 //     if line.len() < 80 { line.push(c); }
 //
 // It is for code that must not run out of memory on the way: only `Buffer::new` takes
@@ -8,72 +8,72 @@
 // test before it. A `Vec` never asks, since nobody can see its room.
 import self::lists;
 
-struct Buffer<A>(n: Nat) {
+struct Buffer<A, n: Nat> {
     items: List<A>,
     fits: len(items) <= n
 }
 
-namespace Buffer<A>({ n: Nat }) {
-    fn len(self: Buffer<A>(n)) → Nat { std::data::store::support::len(self.items) }
+namespace Buffer<A, n: Nat> {
+    fn len(self: Buffer<A, n>) → Nat { std::data::store::support::len(self.items) }
 
-    fn get(self: Buffer<A>(n), i: Nat) → Option<A> { nth(self.items, i) }
+    fn get(self: Buffer<A, n>, i: Nat) → Option<A> { nth(self.items, i) }
 
     // Takes the last item away.
-    fn pop(self: &mut Buffer<A>(n)) → Option<A> {
+    fn pop(self: &mut Buffer<A, n>) → Option<A> {
         let split := List::split_last(self.items);
         self := Buffer { items: split.fst, fits: List::split_last_fits(self.items, self.fits) };
         split.snd
     }
 
-    fn push(self: &mut Buffer<A>(n), x: A, room: self.len() < n := by omega) {
+    fn push(self: &mut Buffer<A, n>, x: A, room: self.len() < n := by omega) {
         self := Buffer { items: append(self.items, [x]), fits: by omega };
     }
 
-    fn clear(self: &mut Buffer<A>(n)) {
+    fn clear(self: &mut Buffer<A, n>) {
         self := Buffer { items: Nil, fits: by omega };
     }
 }
 
-fn Buffer::new<A>(n: Nat) → Buffer<A>(n) { Buffer { items: Nil, fits: by omega } }
+fn Buffer::new<A, n: Nat>() → Buffer<A, n> { Buffer { items: Nil, fits: by omega } }
 
 // Full from the start, with `n` times `x`.
-fn Buffer::filled<A>(n: Nat, x: A) → Buffer<A>(n) { Buffer { items: replicate(n, x), fits: List::replicate_fits(n, x) } }
+fn Buffer::filled<A, n: Nat>(x: A) → Buffer<A, n> { Buffer { items: replicate(n, x), fits: List::replicate_fits(n, x) } }
 
 // What `omega` knows about a buffer.
-theorem Buffer::len_at_most<A>({ n: Nat }, b: Buffer<A>(n)): b.len() <= n { b.fits }
+theorem Buffer::len_at_most<A, n: Nat>(b: Buffer<A, n>): b.len() <= n { b.fits }
 
 register omega Buffer::len_at_most;
 
 // `b[i]` and `b[i] := x`.
-instance<A, I: Operator::Position>({ n: Nat }) Operator::Index<Buffer<A>(n), I, A> {
+instance<A, n: Nat, I: Operator::Position> Operator::Index<Buffer<A, n>, I, A> {
     within := λ b i => I.position(i) < b.len(),
     get := λ b i h => at(b.items, I.position(i), h)
 }
 
-instance<A, I: Operator::Position>({ n: Nat }) Operator::Store<Buffer<A>(n), I, A> {
+instance<A, n: Nat, I: Operator::Position> Operator::Store<Buffer<A, n>, I, A> {
     room := λ b i => I.position(i) < b.len(),
     put := λ b i x h => Buffer { items: put_at(b.items, I.position(i), x, h), fits: List::put_at_fits(b.items, x, h, b.fits) }
 }
 
 // # What each operation does
-theorem Buffer::ext<A>({ n: Nat }, { b, c: Buffer<A>(n) }, same: b.items = c.items): b = c { List::with_fits(Buffer::mk<A, n>, same, b.fits, c.fits) }
+theorem Buffer::ext<A, n: Nat>({ b, c: Buffer<A, n> }, same: b.items = c.items): b = c { List::with_fits(Buffer::mk<A, n>, same, b.fits, c.fits) }
 
-theorem Buffer::items_push<A>({ n: Nat }, b: Buffer<A>(n), x: A, room: b.len() < n): let was := b; b.push(x); b.items = append(was.items, [x]) { Refl() }
+theorem Buffer::items_push<A, n: Nat>(b: Buffer<A, n>, x: A, room: b.len() < n): let was := b; b.push(x); b.items = append(was.items, [x]) { Refl() }
 
-theorem Buffer::len_push<A>({ n: Nat }, b: Buffer<A>(n), x: A, room: b.len() < n): let was := b; b.push(x); b.len() = was.len() + 1 { len_append(b.items, [x]) }
+theorem Buffer::len_push<A, n: Nat>(b: Buffer<A, n>, x: A, room: b.len() < n): let was := b; b.push(x); b.len() = was.len() + 1 { len_append(b.items, [x]) }
 
-theorem Buffer::get_push<A>({ n: Nat }, b: Buffer<A>(n), x: A, room: b.len() < n, i: Nat): let was := b; b.push(x); b.get(i) = if i = was.len() { Some(x) } else { was.get(i) } { List::nth_append_last(b.items, x, i) }
+theorem Buffer::get_push<A, n: Nat>(b: Buffer<A, n>, x: A, room: b.len() < n, i: Nat): let was := b; b.push(x); b.get(i) = if i = was.len() { Some(x) } else { was.get(i) } { List::nth_append_last(b.items, x, i) }
 
 // `pop` gives back what was pushed last, and leaves the buffer from before.
-theorem Buffer::pop_push<A>({ n: Nat }, b: Buffer<A>(n), x: A, room: b.len() < n): let was := b; b.push(x); let last := b.pop(); last = Some(x) ∧ b = was {
+theorem Buffer::pop_push<A, n: Nat>(b: Buffer<A, n>, x: A, room: b.len() < n): let was := b; b.push(x); let last := b.pop(); last = Some(x) ∧ b = was {
     let split := List::split_last_append(b.items, x);
     ⟨cong(λ s => s.snd, _, _, split), Buffer::ext(cong(λ s => s.fst, _, _, split))⟩
 }
 
-theorem Buffer::get_set<A>({ n: Nat }, b: Buffer<A>(n), i: Nat, x: A, h: i < b.len(), j: Nat): {
+theorem Buffer::get_set<A, n: Nat>(b: Buffer<A, n>, i: Nat, x: A, h: i < b.len(), j: Nat): {
     let was := b;
     b[i] := x;
     b.get(j) = if j = i { Some(x) } else { was.get(j) }
 } { List::nth_replace(b.items, x, i, j, h) }
 
-theorem Buffer::get_at<A>({ n: Nat }, b: Buffer<A>(n), i: Nat, h: i < b.len()): b.get(i) = Some(b[i]) { read_index(b.items, i, _).found }
+theorem Buffer::get_at<A, n: Nat>(b: Buffer<A, n>, i: Nat, h: i < b.len()): b.get(i) = Some(b[i]) { read_index(b.items, i, _).found }

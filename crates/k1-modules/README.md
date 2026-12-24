@@ -41,6 +41,32 @@ A module uses the instances that it declares and those in the modules that it
 imports, directly or through others, unless they are `priv`. What else is loaded
 beside it changes nothing.
 
+**If instances of several modules fit, they have to be the same.** An import can
+make a line an error, but it never changes what the line means, and the order of
+the imports doesn't matter:
+
+- What the file itself declares comes first. So to choose one of two, declare it
+  again: `inst fn mine → C<Nat> { nine }`.
+- Of the others, all that fit have to be equal by computing. Otherwise it is an
+  error at the use, which names two of them and their modules. An instance for
+  every type isn't weaker than one for `Nat` in another module. Two that only
+  prove their laws in different ways are fine.
+- If they are equal, the one of the oldest module is taken. A module is older
+  than all that import it.
+- If the type isn't known yet and instances of two modules fit, that is an error
+  too. Taking one would choose the type.
+
+Two instances are not compared if whoever has the one has the other too: both
+are in one module, or come with the type that they are for. Then the more special
+one is taken, and after that the last. So a type's own `Decide` comes before one
+that fits every type like it.
+
+Operators, `0` and `1`, `-x`, `x⁻¹`, `xs[i]`, `x ^ n`, `for` and `U.get(u)` follow
+the same rule, also when two classes give them, or a class and a function such as
+`fn Matrix::mul as *`. Only a `designation` doesn't: it
+goes before all instances, [wherever it is from](../../issues/x86-import-changes-number-operators.md).
+The rule is in `crates/elab-v2-arena/src/instance.rs`, and for operators in `declared.rs`.
+
 `priv` keeps a declaration in its module. Importers can't use its name, and an
 instance, a symbol such as `fn pow as ^`, a `designation`, a class with operators
 or a `register` line that is `priv` does nothing for them, also through a second
@@ -128,7 +154,8 @@ on what was loaded, or when. `Segment::hydrated` counts the loaded slots on a
 miss. A cache hit reports zero. Nominal families include their generated
 slots.
 
-The initial selection comes from the client's symbols and operators. The
+The initial selection comes from the client's symbols and operators, without
+those of its import lines, which name modules. The
 loader follows the constants in signatures, whole nominal blocks and the
 bodies that can unfold. While a declaration is elaborated, the module asks
 `Imports` about each name and each instance search. If a slot that could
@@ -288,9 +315,13 @@ scripts/test -p heather-k1-modules --test read_back -- --nocapture
 
 ## Repeated client edits
 
-For a non-exporting client, `build.with_client(name, |client| ...)` prepares
+`open` and `open_files` build, and keep the parsed texts to ask questions with.
+For a non-exporting client, `opened.with_client(name, |client| ...)` prepares
 one index over the build's pinned dependencies. `client.check(source)` checks
 an edit and returns its imported slot count. It does not write a segment.
+The next edit starts from the imports that this one has loaded, and gets the
+same answer as alone. Only one that uses `grind` begins anew, since that tactic
+tries every rule in scope.
 Use a fresh build for import changes, dependency edits or publication.
 Ordinary `build` and `build_file` calls include source discovery, parsing,
 signature validation and complete slot planning on each invocation.

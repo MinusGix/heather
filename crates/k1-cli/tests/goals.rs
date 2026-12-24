@@ -62,7 +62,7 @@ const REFUSED: &[(&str, &[&str])] = &[
     ("fn plus_itself<K: Ring>(x: K) → K { x + x }\nfn f(b: Bool) → Bool { plus_itself(b) }", &["error: there is no instance of `Ring<Bool>`\n"]),
     // `xs[i] := v` uses what is in scope, so the goal shows a name and no long proof.
     ("import std::memory::marked;
-        theorem t({ n: Nat }, s: Marked<Nat>(n), i: Nat, h: i < n): { s[i] := 3; s.get(i) = Some(3) } { ?g }", &["\ngoal: Marked::get(Marked::set(s, i, 3, h), i) == Some(3)\n"]),
+        theorem t<n: Nat>(s: Marked<Nat, n>, i: Nat, h: i < n): { s[i] := 3; s.get(i) = Some(3) } { ?g }", &["\ngoal: Marked::get(Marked::set(s, i, 3, h), i) == Some(3)\n"]),
     // The operation of a class, by the type that has it or by the parameter.
     ("import std::data::list::list;\nclass Has<A> { get: A → Nat }\nstruct U { n: Nat }\ninstance Has<U> { get := λ _ => 0 }\ninstance Has<List<U>> { get := λ _ => 1 }
         fn all<A: Has>(a: A) → Nat { A.get(a) }

@@ -59,12 +59,12 @@ namespace First(m: Nat, test: (i: Nat) → i < m → Bool) {
 
 namespace Lanes {
     // Goes over the blocks until one has a place that passes, and looks for it there.
-    fn first(n, m: Nat, test: (i: Nat) → i < m → Bool, block: (i: Nat) → i + n <= m → Lanes(n, Bool)) → Nat {
+    fn first(n, m: Nat, test: (i: Nat) → i < m → Bool, block: (i: Nat) → i + n <= m → Lanes<Bool, n>) → Nat {
         let k = first_from(m / n, λ k h => any(block(n * k, round_there(n, m, k, h))), 0);
         first_from(m, test, n * k)
     }
 
-    theorem none_in_block({ n, m: Nat }, { test: (i: Nat) → i < m → Bool }, { block: (i: Nat) → i + n <= m → Lanes(n, Bool) }, gives: Gives(n, m, test, block), i: Nat, there: i + n <= m, none: any(block(i, there)) = false, k: Nat, h: k < m, from: i <= k, to: k < i + n): test(k, h) = false {
+    theorem none_in_block({ n, m: Nat }, { test: (i: Nat) → i < m → Bool }, { block: (i: Nat) → i + n <= m → Lanes<Bool, n> }, gives: Gives(n, m, test, block), i: Nat, there: i + n <= m, none: any(block(i, there)) = false, k: Nat, h: k < m, from: i <= k, to: k < i + n): test(k, h) = false {
         let j := k - i;
         have split: k = i + j := by omega;
         have inside: i + j < m := by omega;
@@ -72,7 +72,7 @@ namespace Lanes {
         chain(First::same_test(m, test, split, h, inside), fails)
     }
 
-    theorem first_same(n, m: Nat, { test: (i: Nat) → i < m → Bool }, { block: (i: Nat) → i + n <= m → Lanes(n, Bool) }, gives: Gives(n, m, test, block)): first(n, m, test, block) = first_from(m, test, 0) {
+    theorem first_same(n, m: Nat, { test: (i: Nat) → i < m → Bool }, { block: (i: Nat) → i + n <= m → Lanes<Bool, n> }, gives: Gives(n, m, test, block)): first(n, m, test, block) = first_from(m, test, 0) {
         let passes := λ(k: Nat)(h: k < m / n) => any(block(n * k, round_there(n, m, k, h)));
         let k := first_from(m / n, passes, 0);
         have found: First(m / n, passes, 0, k) := First::of_loop(m / n, passes, 0, by omega);
@@ -107,7 +107,7 @@ namespace Loop {
 
 namespace Lanes {
     // The lanes of a block at which the loop stops.
-    fn stops(n, m: Nat, fits: m < pow(2, 64), go: (i: u64) → There(m, i) = true → Bool, i: u64, there: i.toNat() + n <= m) → Lanes(n, Bool) {
+    fn stops(n, m: Nat, fits: m < pow(2, 64), go: (i: u64) → There(m, i) = true → Bool, i: u64, there: i.toNat() + n <= m) → Lanes<Bool, n> {
         of(n, λ j less => ! go(i + BitVec::ofNat(j), There::yes(by omega)))
     }
 

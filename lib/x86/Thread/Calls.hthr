@@ -43,7 +43,10 @@ namespace View {
 // The return address is there to be read, and is an address of ordinary code.
 record Called(own: Rights, v: View) {
     readable: Rights::Reads(own, View::top(v)),
-    lands: Lt(Bits::toNat(View::returnTo(v)), pow(2, 47))
+    lands: Lt(Bits::toNat(View::returnTo(v)), pow(2, 47)),
+    // The direction flag is clear, so `rep movsb` copies upwards. The calling
+    // rules promise it.
+    up: v.flags.df == false
 }
 
 // `w` is `v` after the function returned.
@@ -51,7 +54,8 @@ record HasReturned(v, w: View) {
     rip: w.rip == View::returnTo(v),
     rsp: w.gpr.rsp == v.gpr.rsp + bv(8, 64),
     saved: View::saved(w) == View::saved(v),
-    kept: w.kept == v.kept
+    kept: w.kept == v.kept,
+    up: w.flags.df == false
 }
 
 namespace Bits {
@@ -95,12 +99,13 @@ record Resumed(v: View, back: Linear, w: View) {
     rip: w.rip == back,
     rsp: w.gpr.rsp == v.gpr.rsp,
     saved: View::saved(w) == View::saved(v),
-    kept: w.kept == v.kept
+    kept: w.kept == v.kept,
+    up: w.flags.df == false
 }
 
 namespace View {
     // A caller that may write the 8 bytes below its stack gives its function what `Called` says.
-    theorem calls({ own: Rights }, v: View, back, to: Linear, room: Rights::Writes(own, Range::mk(down(v), 8)), lands: Lt(Bits::toNat(back), pow(2, 47))): Called(own, called(v, back, to)) { Called(readable = |a, at| Inr(room(a, at)), lands = eq_subst_r(|a: Linear| Lt(Bits::toNat(a), pow(2, 47)), flip(called_returns(v, back, to)), lands)) }
+    theorem calls({ own: Rights }, v: View, back, to: Linear, room: Rights::Writes(own, Range::mk(down(v), 8)), lands: Lt(Bits::toNat(back), pow(2, 47)), up: v.flags.df == false): Called(own, called(v, back, to)) { Called(readable = |a, at| Inr(room(a, at)), lands = eq_subst_r(|a: Linear| Lt(Bits::toNat(a), pow(2, 47)), flip(called_returns(v, back, to)), lands), up = up) }
 
-    theorem resumes(v: View, back, to: Linear, w: View, h: HasReturned(called(v, back, to), w)): Resumed(v, back, w) { Resumed(rip = chain(h.rip, called_returns(v, back, to)), rsp = chain(h.rsp, Bits::down_up(v.gpr.rsp)), saved = h.saved, kept = h.kept) }
+    theorem resumes(v: View, back, to: Linear, w: View, h: HasReturned(called(v, back, to), w)): Resumed(v, back, w) { Resumed(rip = chain(h.rip, called_returns(v, back, to)), rsp = chain(h.rsp, Bits::down_up(v.gpr.rsp)), saved = h.saved, kept = h.kept, up = h.up) }
 }

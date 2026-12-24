@@ -182,7 +182,7 @@ error: `main` can stop when memory runs out
 **One that reads too early:**
 
 ```heather
-let mut s := Slots::new(8);
+let mut s := Slots::new<u64, 8>();
 s.write(0, x);
 s.get(3)
 ```
@@ -236,17 +236,15 @@ The first three heaps are models. The real one is a program in Heather. It hands
 - *An `attempt` in the middle of a program,* and with it the theorem that joins the two files.
 - References, vectors in vectors, recursion, and threads. Nothing was compiled.
 
-**As machine code.** `take` and `give` of the real heap compiled on 2026-12-24, with the proof about their bytes, with the reader of `claude/reader`, which returns `Some` and `None` next to a changed `&mut`. [heap_for_c.hthr](../../examples/compiler-sketch/heap_for_c.hthr) is built and [run from C](../../examples/compiler-sketch/heap_for_c.c): it gives the same blocks as in the checker. For blocks of 3 words:
+**As machine code.** `heather build` compiles `Pages::new`, `take` and `give` of the real heap, with a proof about their bytes. [heap_for_c.hthr](../../examples/compiler-sketch/heap_for_c.hthr), [run from C](../../examples/compiler-sketch/heap_for_c.c), gives the same blocks as in the checker, and `the_heap_runs_in_c` tests that. For blocks of 3 words:
 
 | | Instructions |
 | --- | --- |
-| `take`, with an open page | 213 |
-| `give` | 143 |
-| both, measured | 27 to 31 ns, where `malloc` and `free` of glibc take 8 to 10 |
+| `take`, with an open page | 178 |
+| `give` | 128 |
+| both, measured | 22 ns, where `malloc` and `free` of glibc take 9 |
 
-So it is about three times as slow, on a machine that was doing other work too. Most of it is reading and writing the table again for each block.
-
-With the compiler that `master` has now, both are refused: the proof takes too many steps. Most of them come from two rules of the optimizer, which write down every order of the constants in an address. `Pages::new` never compiled. [What is in the way](../../issues/heap-functions-too-large-to-compile.md), part by part.
+So it is two to three times as slow. Most of it is reading and writing the table again for each block. Making an empty heap of 32 pages takes 27,000 instructions, since each bit is written alone.
 
 **It fits the ownership prototype.** There, memory is numbered blocks of words too, a block is in use or not, and there is always a free one. `new_block` says what our heap's *yes* means in those words: the block wasn't in use, now it is, and no word outside of it has changed. What changes for them is only that the answer can be *no*, and that a new block isn't full of zeros.
 
@@ -443,15 +441,15 @@ yes(b: Nat, found: List<Nat>, after: S, size: len(found) = n, …)
 | --- | --- | --- | --- |
 | `List<A>`, a plain buffer | the list | pointer and length | when it is made |
 | `Vec<A>` | **the list, and nothing else** | pointer, length, room | when it is full, and in `with_room` and `reserve` |
-| `Buffer<A>(n)` | a list, with a proof that it has at most `n` | pointer, length, and `n` if it isn't known when compiling | when it is made, with `n`. Never later |
-| `Slots<A>(n)` | `n` slots, each written with `x` or not written | pointer, and `n` likewise | when it is made |
+| `Buffer<A, n>` | a list, with a proof that it has at most `n` | pointer, length, and `n` if it isn't known when compiling | when it is made, with `n`. Never later |
+| `Slots<A, n>` | `n` slots, each written with `x` or not written | pointer, and `n` likewise | when it is made |
 
 So whoever gives a block back knows how large it is, and tells the heap. The blocks need no header.
 
 **`Vec`: room that nobody can see.** `Vec::with_room(100)` *is* the empty vector, and `v.reserve(n)` *is* `v`. There is no `v.room()`: two equal vectors could give different answers, so it can't be a function. Lean does the same: `Array.emptyWithCapacity(n)`
 [is equal to `#[]`](https://raw.githubusercontent.com/leanprover/lean4/master/src/Init/Prelude.lean). So `v` can be compared, printed and reasoned about as a list, and how it grows can change without breaking a proof.
 
-**`Buffer`: room that everybody can see.** It is for code that must not ask: `b.push(x, fits)` takes a proof of `len(b) < n`. After `Buffer::new(n)` nothing asks any more, so `NeverStops` sees it at once. Zig came to the same split from the other side: `append(gpa, x)` can fail
+**`Buffer`: room that everybody can see.** It is for code that must not ask: `b.push(x, fits)` takes a proof of `len(b) < n`. After `Buffer::new<A, n>()` nothing asks any more, so `NeverStops` sees it at once. Zig came to the same split from the other side: `append(gpa, x)` can fail
 and names the allocator, `appendAssumeCapacity(x)` can't and doesn't. Theirs assumes, ours proves.
 
 **`Slots`: memory that is written in any order,** as in a hash table. Its value is a list of `Option<A>`, where `None` means "not written". The machine stores no `None`. It has `n` elements and doesn't know which of them count:
@@ -462,11 +460,11 @@ theorem load_right(…): Holds(slots)(mem) → slot_at(slots)(i) = Some(x) → l
 ```
 
 - *Reading needs a proof* that the slot was written. Without it there is no call that one could write. So it is impossible, and not undefined.
-- *Asking "was it written?"* is fine in a proof. Compiled, it is refused, because nobody remembers. A hash table remembers in marks of its own: one byte for each slot, filled at the start, and a proof in its record that the marks tell the truth. Then finding a mark *is* the proof. The library has this as a type, `Marked<A>(n)`.
+- *Asking "was it written?"* is fine in a proof. Compiled, it is refused, because nobody remembers. A hash table remembers in marks of its own: one byte for each slot, filled at the start, and a proof in its record that the marks tell the truth. Then finding a mark *is* the proof. The library has this as a type, `Marked<A, n>`.
 - *If the elements own memory,* giving back the table means giving back each written one. Only the marks know which. So a type with `Slots` of such elements has to say how it finds them, with a proof that it agrees. `Vec` and `Buffer` say "the first `len`".
 
 **In the library** these are in [lib/std/memory](../../lib/std/memory/README.md), with their theorems and two hash tables on top. `Slots` calls it `s.Written(i)`, and `s.look(i)` is what a proof may ask.
-`Table<K, V>(homes, room)` has a fixed size and asks once. `HashMap<K, V>` grows. In both, the entries stand in the order of their homes and keys, so where they are doesn't depend on how they got there.
+`Table<K, V, homes, room>` has a fixed size and asks once. `HashMap<K, V>` grows. In both, the entries stand in the order of their homes and keys, so where they are doesn't depend on how they got there.
 
 **A list of `n` zeros** is something else: `List::filled(n, 0)` has contents, the same ones each time, and somebody has to write them. New pages from Linux are zero, so a large one can be free. That uses a promise of Linux, with a name of its own: `ZeroPages`.
 
@@ -508,7 +506,7 @@ number.
 **Who gives the first stack?** Linux gives each program one that grows when it is touched, up to a limit. If it can't grow, the program is killed without a word. So `main` doesn't run on it. The few instructions before `main` ask Linux for a stack of our own, of the computed size, or of a chosen one (say 8 MiB) if the depth isn't known, with a page below it that may not be touched. A no is then
 an ordinary answer, before anything has happened.
 
-**Arrays on the stack** need no word. `let mut line := Buffer::new(4096)` has a size that the compiler knows, and `line` doesn't leave the function. So it goes into the frame. Whether it is there or on the heap changes no value, so it is the compiler's choice, like registers. Who relies on it writes `NeverStops`: a buffer in the frame isn't a request, and
+**Arrays on the stack** need no word. `let mut line := Buffer::new<u8, 4096>()` has a size that the compiler knows, and `line` doesn't leave the function. So it goes into the frame. Whether it is there or on the heap changes no value, so it is the compiler's choice, like registers. Who relies on it writes `NeverStops`: a buffer in the frame isn't a request, and
 one that ended up on the heap would be named. Large ones stay on the heap (say, above 64 KiB), since stack is what runs out first. A frame larger than a page has to touch each page in order, or it could jump over the guard page.
 
 **A constant table is in the file.** `fn crc_table → List<u32> { … }` is closed, so its value is known when compiling. It becomes bytes that may only be read:
@@ -890,7 +888,7 @@ Choices: (a) Yes. (b) `v.room()` exists, and two vectors with the same elements 
 
 *Agreed on 2026-12-23: (a).*
 
-`let mut line := Buffer::new(4096)`. Choices: (a) Yes. Into the frame if its size is known, it is below a limit, and it doesn't leave the function. (b) A word for it, such as `Buffer::on_stack(4096)`, that is refused if it can't be done. *Recommended:* (a). `NeverStops` finds out if it went to the heap.
+`let mut line := Buffer::new<u8, 4096>()`. Choices: (a) Yes. Into the frame if its size is known, it is below a limit, and it doesn't leave the function. (b) A word for it, such as `Buffer::on_stack<u8, 4096>()`, that is refused if it can't be done. *Recommended:* (a). `NeverStops` finds out if it went to the heap.
 
 **118. Do we close the question of effects for memory?**
 

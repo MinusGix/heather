@@ -1,0 +1,86 @@
+// How long the compiled code runs, counted in operations.
+//
+// The compiler reads `lower_bound` into this code. It halves the part of the list between `lo`
+// and `hi` until nothing is left:
+//
+//     lo, hi := 0, n
+//     repeat
+//         a := lo < hi;  b := hi <= n;  c := a && b
+//         if c
+//             d := hi - lo;  e := d / 2;  m := lo + e
+//             x := xs[m];  f := x < c
+//             if f { lo := m + 1 }  or else  { hi := m }
+//         or else leave with lo
+//
+// A run of it is a proof of `Goes`: it has, for each operation, the values that went in, and
+// for each loop its rounds. So the time is a number that is computed from the run. `Prices`
+// says what an operation costs. With 1 for each of them, a round that goes on takes 9 at most,
+// and the last one takes 3.
+//
+// Nothing is lent to `lower_bound` for this, and nothing in it is changed.
+import std::core;
+import std::core::loop;
+import std::num;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+
+namespace Native {
+    // `test` is what it costs to go one way or another.
+    struct Prices {
+        op: Op → ℕ,
+        test: ℕ
+    }
+
+    // Each operation is 1. A constant is part of the instruction that uses it, and there is no
+    // code for `known`.
+    fn operations → Prices {
+        Prices {
+            op: λ o => match o {
+                word(_, _) => 0,
+                flag(_) => 0,
+                data(_, _) => 0,
+                known => 0,
+                _ => 1,
+            },
+            test: 0
+        }
+    }
+
+    // How long each call takes.
+    fn Clock(D: Does()) → Sort { ∀ f: Routine, ∀ v: Vals(f.params), ∀ x: Left(f.ways), D(f, v, x) → ℕ }
+
+    fn after_time<V, R>(x: Or<V, R>, { then: V → Sort }, { r: R }, cost: ∀ v: V, then(v) → ℕ) → After(x, then, r) → ℕ {
+        match x {
+            Inl(v) => λ h => cost(v, h),
+            Inr(_) => λ _ => 0,
+        }
+    }
+
+    fn taken_time(c: Bool, { yes, no: Sort }, a: yes → ℕ, b: no → ℕ) → Taken(c, yes, no) → ℕ {
+        match c {
+            true => a,
+            false => b,
+        }
+    }
+
+    fn rounds_time<S, R>({ round: S → Or<S, R> → Sort }, cost: ∀ s: S, ∀ x: Or<S, R>, round(s, x) → ℕ, { s: S }, { r: R }, h: Rounds<S, R>(round, s, r)) → ℕ {
+        match h {
+            last(s, r, h) => cost(s, Inr(r), h),
+            next(s, t, r, h, _) with (rest) => cost(s, Inl(t), h) + rest,
+        }
+    }
+
+    fn time(p: Prices, D: Does(), clock: Clock(D), outs: Ways(), ts: Scope(), c: Code(outs, ts)) → ∀ e: Env(ts), ∀ r: Left(outs), Goes(D, outs, ts, c)(e, r) → ℕ {
+        match c {
+            jump(_, _, _, _, _) => λ e r h => 0,
+            set(_, _, o, _, _) with (rest) => λ e r h => p.op(o) + rest(_, r, h.snd),
+            branch(_, _, c, _, _) with (yes, no) => λ e r h => p.test + taken_time(look(e, c), yes(e, r), no(e, r), h),
+            block(_, ts, us, _, _) with (first, then) => λ e r h => first(e, h.witness, h.proof.fst) + after_time(h.witness, λ v => then(push_vals(us)(ts, e, v), r), h.proof.snd),
+            repeat(_, ts, us, _, _) with (body) => λ e r h => rounds_time(λ s x => body(push_vals(us)(ts, e, s), x), h),
+            call(_, ts, f, xs, _) => λ e r h => clock(f, read(f.params, e)(xs), h.witness, h.proof.fst),
+        }
+    }
+}

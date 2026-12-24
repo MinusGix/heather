@@ -85,7 +85,7 @@ theorem one_by_one_both<S, S'>(n: Nat, one: (j: Nat) → j < n → S → S, one'
 }
 
 // `n` more values, added one by one or all at once.
-theorem one_by_one_add<A>({ op: A → A → A }, laws: CommMonoid<A>(op), { n: Nat }, value: (j: Nat) → j < n → A, b: Lanes(n, A), gives: ∀ j: Nat, ∀ less: j < n, nth(b.items, j) = Some(value(j, less)), s: A): one_by_one(n, λ j less total => op(total, value(j, less)), s) = op(s, CommMonoid::total(laws, b.items)) {
+theorem one_by_one_add<A>({ op: A → A → A }, laws: CommMonoid<A>(op), { n: Nat }, value: (j: Nat) → j < n → A, b: Lanes<A, n>, gives: ∀ j: Nat, ∀ less: j < n, nth(b.items, j) = Some(value(j, less)), s: A): one_by_one(n, λ j less total => op(total, value(j, less)), s) = op(s, CommMonoid::total(laws, b.items)) {
     let monoid := laws.laws.monoid;
     have full: len(b.items) = n := b.full;
     have there: 0 + len(b.items) <= n := by omega;
@@ -107,7 +107,7 @@ namespace Rounds({ n, m: Nat }) {
     }
 
     // `total := op(total, value(i))`, with `t` totals side by side. `gather` makes them out of `n` values.
-    theorem gathered<A>({ t: Nat }, { op: A → A → A }, laws: CommMonoid<A>(op), gather: Lanes(n, A) → Lanes(t, A), keeps: ∀ x: Lanes(n, A), CommMonoid::total(laws, (gather(x)).items) = CommMonoid::total(laws, x.items), { value: (i: Nat) → i < m → A }, { block: (i: Nat) → i + n <= m → Lanes(n, A) }, gives: Gives(n, m, value, block), start: A):
+    theorem gathered<A>({ t: Nat }, { op: A → A → A }, laws: CommMonoid<A>(op), gather: Lanes<A, n> → Lanes<A, t>, keeps: ∀ x: Lanes<A, n>, CommMonoid::total(laws, (gather(x)).items) = CommMonoid::total(laws, x.items), { value: (i: Nat) → i < m → A }, { block: (i: Nat) → i + n <= m → Lanes<A, n> }, gives: Gives(n, m, value, block), start: A):
         Rounds(n, m, λ i total h => op(total, value(i, h)), λ i there totals => Lanes::both(op, totals, gather(block(i, there))), λ totals => op(start, Lanes::together(op, laws.laws.monoid.unit, totals)))
     {
         λ i there totals => {
@@ -120,7 +120,7 @@ namespace Rounds({ n, m: Nat }) {
     }
 
     // `out[i] := value(i, out[i])`
-    theorem write<A>({ value: (i: Nat) → i < m → A → A }, { block: (i: Nat) → i + n <= m → Lanes(n, A) → Lanes(n, A) }, gives: Lanes::GivesNew(n, m, value, block)):
+    theorem write<A>({ value: (i: Nat) → i < m → A → A }, { block: (i: Nat) → i + n <= m → Lanes<A, n> → Lanes<A, n> }, gives: Lanes::GivesNew(n, m, value, block)):
         Rounds(n, m, λ i out h => Buffer::set(m, out, i, value(i, h, Buffer::get(m, out, i, h)), h), λ i there out => Lanes::store(out, i, block(i, there, Lanes::present(n, out, i, there)), there), λ(out: Buffer(A, m)) => out)
     {
         λ i there out => Written::unique(there, Lanes::write_round(gives, out, i, there), one_by_one_rule(n, _, λ j b => Written(m, value, i, i + j, out, b), λ j less b so_far => Written::up_to(by omega, Written::then(by omega, by omega, so_far, Written::one(b, i + j))), out, Written::up_to(by omega, Written::none(i, out))))
@@ -242,25 +242,25 @@ struct Widened<S>(n, m: Nat, one: (i: Nat) → S → i < m → S, s: S) {
 
 namespace Widened({ n, m: Nat }) {
     // `total := op(total, value(i))`, with `t` totals side by side.
-    fn gathered<A>({ t: Nat }, { op: A → A → A }, laws: CommMonoid<A>(op), gather: Lanes(n, A) → Lanes(t, A), keeps: ∀ x: Lanes(n, A), CommMonoid::total(laws, (gather(x)).items) = CommMonoid::total(laws, x.items), { value: (i: Nat) → i < m → A }, { block: (i: Nat) → i + n <= m → Lanes(n, A) }, gives: Gives(n, m, value, block), s: A) → Widened(n, m, λ i total h => op(total, value(i, h)), s) {
+    fn gathered<A>({ t: Nat }, { op: A → A → A }, laws: CommMonoid<A>(op), gather: Lanes<A, n> → Lanes<A, t>, keeps: ∀ x: Lanes<A, n>, CommMonoid::total(laws, (gather(x)).items) = CommMonoid::total(laws, x.items), { value: (i: Nat) → i < m → A }, { block: (i: Nat) → i + n <= m → Lanes<A, n> }, gives: Gives(n, m, value, block), s: A) → Widened(n, m, λ i total h => op(total, value(i, h)), s) {
         let monoid := laws.laws.monoid;
-        Widened::mk(Lanes(t, A), λ i there totals => Lanes::both(op, totals, gather(block(i, there))), λ totals => op(s, Lanes::together(op, monoid.unit, totals)), Rounds::gathered(laws, gather, keeps, gives, s), Lanes::all(t, monoid.unit), chain(cong_fn(op(s), CommMonoid::of_units(laws, t)), monoid.unit_r(s)))
+        Widened::mk(Lanes<A, t>, λ i there totals => Lanes::both(op, totals, gather(block(i, there))), λ totals => op(s, Lanes::together(op, monoid.unit, totals)), Rounds::gathered(laws, gather, keeps, gives, s), Lanes::all(t, monoid.unit), chain(cong_fn(op(s), CommMonoid::of_units(laws, t)), monoid.unit_r(s)))
     }
 
-    fn add<A>({ op: A → A → A }, inst laws: CommMonoid<A>(op), { value: (i: Nat) → i < m → A }, { block: (i: Nat) → i + n <= m → Lanes(n, A) }, gives: Gives(n, m, value, block), s: A) → Widened(n, m, λ i total h => op(total, value(i, h)), s) { gathered(laws, λ x => x, λ _ => Refl(), gives, s) }
+    fn add<A>({ op: A → A → A }, inst laws: CommMonoid<A>(op), { value: (i: Nat) → i < m → A }, { block: (i: Nat) → i + n <= m → Lanes<A, n> }, gives: Gives(n, m, value, block), s: A) → Widened(n, m, λ i total h => op(total, value(i, h)), s) { gathered(laws, λ x => x, λ _ => Refl(), gives, s) }
 
     // `n` totals, each of `g` neighbours.
-    fn groups<A>({ g: Nat }, { op: A → A → A }, inst laws: CommMonoid<A>(op), { value: (i: Nat) → i < m → A }, { block: (i: Nat) → i + n * g <= m → Lanes(n * g, A) }, gives: Gives(n * g, m, value, block), s: A) → Widened(n * g, m, λ i total h => op(total, value(i, h)), s) {
+    fn groups<A>({ g: Nat }, { op: A → A → A }, inst laws: CommMonoid<A>(op), { value: (i: Nat) → i < m → A }, { block: (i: Nat) → i + n * g <= m → Lanes<A, n * g> }, gives: Gives(n * g, m, value, block), s: A) → Widened(n * g, m, λ i total h => op(total, value(i, h)), s) {
         gathered(laws, Lanes::neighbours(n, g, op, laws.laws.monoid.unit), λ x => CommMonoid::of_groups(laws, g, n, x.items, x.full), gives, s)
     }
 
     // `out[i] := value(i, out[i])`
-    fn change<A>(value: (i: Nat) → i < m → A → A, { block: (i: Nat) → i + n <= m → Lanes(n, A) → Lanes(n, A) }, gives: Lanes::GivesNew(n, m, value, block), out: Buffer(A, m)) → Widened(n, m, λ i out h => Buffer::set(m, out, i, value(i, h, Buffer::get(m, out, i, h)), h), out) {
+    fn change<A>(value: (i: Nat) → i < m → A → A, { block: (i: Nat) → i + n <= m → Lanes<A, n> → Lanes<A, n> }, gives: Lanes::GivesNew(n, m, value, block), out: Buffer(A, m)) → Widened(n, m, λ i out h => Buffer::set(m, out, i, value(i, h, Buffer::get(m, out, i, h)), h), out) {
         Widened::mk(Buffer(A, m), λ i there out => Lanes::store(out, i, block(i, there, Lanes::present(n, out, i, there)), there), λ out => out, Rounds::write(gives), out, Refl())
     }
 
     // `out[i] := value(i)`
-    fn write<A>({ value: (i: Nat) → i < m → A }, { block: (i: Nat) → i + n <= m → Lanes(n, A) }, gives: Gives(n, m, value, block), out: Buffer(A, m)) → Widened(n, m, λ i out h => Buffer::set(m, out, i, value(i, h), h), out) {
+    fn write<A>({ value: (i: Nat) → i < m → A }, { block: (i: Nat) → i + n <= m → Lanes<A, n> }, gives: Gives(n, m, value, block), out: Buffer(A, m)) → Widened(n, m, λ i out h => Buffer::set(m, out, i, value(i, h), h), out) {
         change(λ i h _ => value(i, h), block = λ i there _ => block(i, there), λ _ => gives, out)
     }
 

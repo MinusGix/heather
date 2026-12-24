@@ -1,0 +1,351 @@
+// The start of a program: what Linux gives a new one, and what a program does from there. Its theorem needs
+// nothing about registers or memory in its statement. This file is ours.
+//
+// docs/language/outside-world-design.md, section 14, explains it. In what follows, "psABI" is the System V ABI
+// for AMD64, and "gABI" the generic one, chapter "Program Loading and Dynamic Linking".
+import std::core::loop::{ chain, flip };
+import std::data::list::list;
+import std::num;
+import x86::Base::Bits;
+import x86::Base::Lts;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Init::Basic;
+import x86::Isa;
+import x86::Machine::Step;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Thread::Asm;
+import x86::Thread::Assumptions;
+import x86::Thread::Conversation;
+import x86::Thread::Image;
+import x86::Thread::Linux;
+import x86::Thread::Pieces;
+import x86::Thread::Placed;
+import x86::Thread::Proceeds;
+import x86::Thread::Program;
+import x86::Thread::Ranges;
+import x86::Thread::Shows;
+import x86::Thread::Talks;
+import x86::Thread::Theorem::{ Stands };
+import x86::Thread::Tree;
+import x86::Thread::View;
+import x86::Thread::View::{ View };
+import x86::Thread::WholeRun;
+
+// What is started: what the file says, the features of the processor that the program uses, and how many bytes
+// of stack it needs.
+struct Executable {
+    image: Image,
+    features: List<Feature>,
+    room: Nat,
+}
+
+fn Executable::rights(program: Executable, stack: Stack) → Rights { program.image.rights(stack, program.features) }
+
+// How it is started: the name that it is called by, its arguments, and the environment.
+struct Command {
+    name: List<Byte>,
+    args: List<List<Byte>>,
+    settings: List<List<Byte>>,
+}
+
+// To read the stack from RSP on, and nothing else. What Linux put there can be read with these rights.
+fn Stack::given(s: Stack) → Rights { Rights(reads = λ la => ble(s.top, Bits::toNat(la)) && blt(Bits::toNat(la), s.end), writes = λ _ => false, code = λ _ => None, features = Nil) }
+
+namespace Linux {
+    // # The words on the stack
+    // The text `t` is in memory from `start` on, and its end is marked with a zero. There is no other in it.
+    record Marked(own: Rights, mem: Bytewise, start: Linear, t: List<Byte>) {
+        there: Text(own, mem, start, t ++ [bv(0, 8)]),
+        whole: List::any(t, λ b => beq(b, bv(0, 8))) = false,
+    }
+
+    // The word at `start` is `x`.
+    record Word(own: Rights, mem: Bytewise, start: Linear, x: Bits(64)) {
+        may: Rights::Reads(own, Range(start = start, size = 8)),
+        is: Bytewise::word(mem, 64, 8, start) = x,
+    }
+
+    // From `start` on there is the address of each text, and then a zero.
+    fn Addresses(own: Rights, mem: Bytewise, start: Linear, texts: List<List<Byte>>) → Sort {
+        match texts generalizing (start) {
+            Nil => Word(own, mem, start, bv(0, 64)),
+            Cons(t, _) with (Later) => Pair<Sigma(λ(at: Linear) => Pair<Word(own, mem, start, at), Marked(own, mem, at, t)>), Later(start + bv(8, 64))>
+        }
+    }
+
+    // # What Linux gives a new program
+    // The registers that aren't here can hold anything, and so can the stack below RSP.
+    record Begins(program: Executable, command: Command, stack: Stack, v: View) {
+        // The first instruction is the one that the file names. gABI, `e_entry`.
+        entry: v.rip = bv(program.image.entry, 64),
+        // Every byte of the file's parts is at its address. gABI, `PT_LOAD`.
+        parts: (la: Linear) → (use: Use) → (b: Byte) → program.image.at(la) = Some((use, b)) → v.mem(la) = b,
+        // The stack is somewhere else, in the lower half of the addresses, and there is enough of it: Linux
+        // lets it grow to 8 MiB unless it is told otherwise. execve(2), and getrlimit(2) with `RLIMIT_STACK`.
+        apart: program.image.Apart(stack),
+        ends: stack.end <= pow(2, 47),
+        enough: program.room <= stack.below,
+        // RSP is a multiple of 16. psABI, section 3.4.1.
+        top: v.gpr.rsp = bv(stack.top, 64),
+        even: stack.top % 16 = 0,
+        // There is the number of words, then where each of them is, a zero, and the same for the environment.
+        // All of it, the texts too, is in the stack from RSP on. What comes after that isn't said. psABI,
+        // section 3.4.1, "Initial Process Stack".
+        count: Word(stack.given, v.mem, v.gpr.rsp, bv(1 + List::length(command.args), 64)),
+        words: Addresses(stack.given, v.mem, v.gpr.rsp + bv(8, 64), Cons(command.name, command.args)),
+        settings: Addresses(stack.given, v.mem, v.gpr.rsp + bv(8 * (3 + List::length(command.args)), 64), command.settings),
+    }
+}
+
+// Linux started the program with this command.
+record Process(n: Nat, cfg: Config(n), program: Executable, command: Command) {
+    // Linux chose where the stack is. The program may do with each byte what the file says, and use its stack
+    // (`Image::rights`). gABI, `p_flags`, and elf(5), `PT_GNU_STACK`.
+    stack: Stack,
+    // What the whole machine does, with everything else that runs on it.
+    run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)),
+    calm: Undisturbed(_, Isa::x86Isa, cfg, program.rights(stack), run),
+    linux: Heeds(n, cfg, program.rights(stack), run, calm, Linux::kernel(program.rights(stack))),
+    // It gets to its first instruction. The processor has the features, and SYSCALL works if it is one of them:
+    // psABI, section A.2.1.
+    time: Nat,
+    view: View,
+    stands: Stands(n, cfg, program.rights(stack), run, calm, time, view),
+    begins: Linux::Begins(program, command, stack, view),
+    // The first three files are open from the start, as a shell does it. And whenever Linux opens a file, the
+    // number that it gives has no other file. open(2).
+    numbers: (calls: History) → (u: Nat) → Made(n, cfg, program.rights(stack), run, calm, time, calls, u) → World::Fresh(calls),
+}
+
+namespace Process {
+    // Until `u` it made these calls, the newest first, and got their answers.
+    fn Did({ n: Nat }, { cfg: Config(n) }, { program: Executable }, { command: Command }, p: Process(n, cfg, program, command), calls: History, u: Nat) → Sort { Made(n, cfg, program.rights(p.stack), p.run, p.calm, p.time, calls, u) }
+
+    // After that it gets to its next call, and `Says` is true of it.
+    fn Next({ n: Nat }, { cfg: Config(n) }, { program: Executable }, { command: Command }, p: Process(n, cfg, program, command), Says: History → Sight → Sort, calls: History, u: Nat) → Sort { AsksNext(n, cfg, program.rights(p.stack), p.run, p.calm, Says, calls, u) }
+}
+
+// # From the start on
+// Whatever Linux answers, the machine code goes from its first instruction to calls that fit to what `Stopped`
+// says, for every place of the stack and everything that a register can hold.
+fn Executable::Works(program: Executable, command: Command, Stopped: (About → List<Linux::Reply>) → World → Sort) → Sort(1) {
+    (stack: Stack) → (v: View) → Linux::Begins(program, command, stack, v) → (answers: About → List<Linux::Reply>) → Proceeds(program.rights(stack), λ _ _ => Empty, Stopped(answers), World::start(answers), v)
+}
+
+// **Linux started the program. Then its next call, after any number of calls, is as `Stopped` says, and it gets
+// there.**
+theorem Process::follows({ n: Nat }, { cfg: Config(n) }, { program: Executable }, { command: Command }, p: Process(n, cfg, program, command), uses: List::contains(program.features, Feature::syscall) = true, { Stopped: (About → List<Linux::Reply>) → World → Sort }, works: program.Works(command, Stopped), { calls: History }, { u: Nat }, did: p.Did(calls, u)): p.Next(World::Follows(Stopped), calls, u) {
+    calls_of_a_program(cfg, program.rights(p.stack), p.run, p.calm, p.linux, uses, Stopped, p.time, p.view, p.stands, works(p.stack, p.view, p.begins), calls, p.numbers(calls, u, did), u, did)
+}
+
+// The same for a program that is described by what it asks each thing for.
+theorem Process::follows_plan({ n: Nat }, { cfg: Config(n) }, { program: Executable }, { command: Command }, p: Process(n, cfg, program, command), uses: List::contains(program.features, Feature::syscall) = true, plan: World::Plan, works: program.Works(command, λ answers o => World::Within(plan, answers, World::all_asked(o))), { calls: History }, { u: Nat }, did: p.Did(calls, u)): p.Next(World::Planned(plan), calls, u) {
+    AsksNext::allow(World::planned(plan, calls, p.numbers(calls, u, did)), p.follows(uses, works, did))
+}
+
+// The code is in memory where the program starts, if a part of the file begins with it.
+theorem Linux::Begins::code({ program: Executable }, { command: Command }, { stack: Stack }, { v: View }, begins: Linux::Begins(program, command, stack, v), ordered: program.image.ordered = true, code: Code, right: Code::RightWith(program.features, code), more: List<Byte>, one: Mem(Part { start: program.image.entry, use: Use::run, bytes: Code::bytes(code) ++ more }, program.image.parts)): Program(program.rights(stack), v.rip, code) {
+    let own := program.rights(stack);
+    have held: Rights::Holds(own, bv(program.image.entry, 64), Code::bytes(code) ++ more) := program.image.runs(stack, program.features, ordered, begins.apart, _, one, Refl());
+    have placed: Code::Placed(own, v.rip, code) := eq_subst_l(λ(a: Linear) => Code::Placed(own, a, code), begins.entry, Code::placed_in(own, _, code, more, held));
+    Program(sound = program.image.sound(stack, program.features, ordered, begins.ends), right = right, placed = placed)
+}
+
+// Each part of the file is there, and the program may read it.
+theorem Linux::Begins::part({ program: Executable }, { command: Command }, { stack: Stack }, { v: View }, begins: Linux::Begins(program, command, stack, v), ordered: program.image.ordered = true, p: Part, one: Mem(p, program.image.parts)): Linux::Text(program.rights(stack), v.mem, bv(p.start, 64), p.bytes) {
+    Linux::Text::made(_, _, _, _, λ i b is => {
+        have here := program.image.byte_at(ordered, p, one, i, b, is);
+        ⟨program.image.reads(stack, program.features, _, _, here), begins.parts(_, _, _, here)⟩
+    })
+}
+
+theorem Linux::Text::itself(own: Rights, mem: Bytewise, start: Linear, n: Nat, may: Rights::Reads(own, Range(start = start, size = n))): Linux::Text(own, mem, start, Linux::bytes(mem, start, n)) {
+    match n generalizing (start, may) {
+        Zero => (),
+        Succ(n) with (ih) => {
+            have first: Rights::Readable(own, start) := may(start, Range::begins(start, Succ(n), zero_below(n)));
+            have later: Rights::Reads(own, Range(start = start + bv(1, 64), size = n)) := λ a at => may(a, Range::part(start, Succ(n), 1, n, le_refl(_), a, at));
+            ((first, Refl()), ih(start + bv(1, 64), later))
+        }
+    }
+}
+
+// A text is there if the bytes are, and the program may read them.
+theorem Linux::Text::read(own: Rights, mem: Bytewise, start: Linear, n: Nat, t: List<Byte>, may: Rights::Reads(own, Range(start = start, size = n)), is: Linux::bytes(mem, start, n) = t): Linux::Text(own, mem, start, t) { eq_subst_r(λ(t: List<Byte>) => Linux::Text(own, mem, start, t), is, Linux::Text::itself(own, mem, start, n, may)) }
+
+theorem Linux::Text::later({ own: Rights }, { mem: Bytewise }, start: Linear, xs, ys: List<Byte>, h: Linux::Text(own, mem, start, xs ++ ys)): Linux::Text(own, mem, start + bv(List::length(xs), 64), ys) {
+    match xs generalizing (start, h) {
+        Nil => eq_subst_l(λ(a: Linear) => Linux::Text(own, mem, a, ys), Linear::plus_zero(start), h),
+        Cons(_, xs) with (ih) => eq_subst_r(λ(a: Linear) => Linux::Text(own, mem, a, ys), Linear::step(start, List::length(xs)), ih(start + bv(1, 64), h.snd))
+    }
+}
+
+// # What stays as it was
+// Whoever has the rights `own` may read all that `few` may read, and finds the same there in `mem'`.
+fn Rights::Finds(few, own: Rights, mem, mem': Bytewise) → Sort { (la: Linear) → Rights::Readable(few, la) → Rights::Readable(own, la) ∧ mem'(la) = mem(la) }
+
+theorem Linux::Text::found({ few, own: Rights }, { mem, mem': Bytewise }, finds: Rights::Finds(few, own, mem, mem'), start: Linear, t: List<Byte>, h: Linux::Text(few, mem, start, t)): Linux::Text(own, mem', start, t) {
+    match t generalizing (start, h) {
+        Nil => (),
+        Cons(_, t) with (ih) => {
+            let ⟨may, same⟩ := finds(start, h.fst.fst);
+            ((may, chain(same, h.fst.snd)), ih(start + bv(1, 64), h.snd))
+        }
+    }
+}
+
+theorem Linux::Marked::found({ few, own: Rights }, { mem, mem': Bytewise }, finds: Rights::Finds(few, own, mem, mem'), { start: Linear }, { t: List<Byte> }, h: Linux::Marked(few, mem, start, t)): Linux::Marked(own, mem', start, t) { Linux::Marked(there = Linux::Text::found(finds, start, _, h.there), whole = h.whole) }
+
+theorem bytes_found({ few, own: Rights }, { mem, mem': Bytewise }, finds: Rights::Finds(few, own, mem, mem'), start: Linear, n: Nat, may: Rights::Reads(few, Range(start = start, size = n))): List::map(mem', Linear::span(start, n)) = List::map(mem, Linear::span(start, n)) {
+    match n generalizing (start, may) {
+        Zero => Refl(),
+        Succ(n) with (ih) => {
+            let ⟨_, first⟩ := finds(start, may(start, Range::begins(start, Succ(n), zero_below(n))));
+            have later := ih(start + bv(1, 64), λ a at => may(a, Range::part(start, Succ(n), 1, n, le_refl(_), a, at)));
+            chain(map_eq(λ(b: Byte) => Cons(b, List::map(mem', Linear::span(start + bv(1, 64), n))), _, _, first), map_eq(λ(rest: List<Byte>) => Cons(mem(start), rest), _, _, later))
+        }
+    }
+}
+
+theorem Linux::Word::found({ few, own: Rights }, { mem, mem': Bytewise }, finds: Rights::Finds(few, own, mem, mem'), { start: Linear }, { x: Bits(64) }, h: Linux::Word(few, mem, start, x)): Linux::Word(own, mem', start, x) {
+    have same: Bytewise::word(mem', 64, 8, start) = Bytewise::word(mem, 64, 8, start) := map_eq(λ(bytes: List<Byte>) => Bits::ofBytes(64, bytes), _, _, bytes_found(finds, start, 8, h.may));
+    Linux::Word(may = λ a at => (finds(a, h.may(a, at))).left, is = chain(same, h.is))
+}
+
+theorem Linux::Addresses::found({ few, own: Rights }, { mem, mem': Bytewise }, finds: Rights::Finds(few, own, mem, mem'), start: Linear, texts: List<List<Byte>>, h: Linux::Addresses(few, mem, start, texts)): Linux::Addresses(own, mem', start, texts) {
+    match texts generalizing (start, h) {
+        Nil => Linux::Word::found(finds, h),
+        Cons(_, _) with (ih) => {
+            let one := h.fst.snd;
+            ((h.fst.fst, (Linux::Word::found(finds, one.fst), Linux::Marked::found(finds, one.snd))), ih(start + bv(8, 64), h.snd))
+        }
+    }
+}
+
+// So is what comes after the code in the same part, such as the texts that the program writes.
+theorem Linux::Begins::after_code({ program: Executable }, { command: Command }, { stack: Stack }, { v: View }, begins: Linux::Begins(program, command, stack, v), ordered: program.image.ordered = true, code: Code, more: List<Byte>, one: Mem(Part { start: program.image.entry, use: Use::run, bytes: Code::bytes(code) ++ more }, program.image.parts)): Linux::Text(program.rights(stack), v.mem, v.rip + bv(List::length(Code::bytes(code)), 64), more) {
+    have all := begins.part(ordered, _, one);
+    eq_subst_l(λ(a: Linear) => Linux::Text(program.rights(stack), v.mem, a + bv(List::length(Code::bytes(code)), 64), more), begins.entry, Linux::Text::later(_, Code::bytes(code), more, all))
+}
+
+theorem below_top(start, below, n: Nat, h: n <= below): (start + (below - n)) + n = start + below {
+    have whole: n + (below - n) = below := le_add(n, below, h);
+    by omega
+}
+
+theorem before_top({ first, i, n, end: Nat }, h: i < n, k: first + n <= end): first + i < end { by omega }
+
+theorem up_to({ first, top, end: Nat }, h: first = top, k: top <= end): first <= end { by omega }
+
+// A byte of these is where one thinks it is.
+theorem Range::place({ end: Nat }, ends: end <= pow(2, 47), first, n: Nat, to: first + n <= end, la: Linear, inside: Range::Has(Range(start = bv(first, 64), size = n), la)): first <= Bits::toNat(la) ∧ Bits::toNat(la) < end {
+    let i := Bits::toNat(la - bv(first, 64));
+    have inside: i < n := inside;
+    have before: first + i < end := before_top(inside, to);
+    have here: Bits::toNat(la) = first + i := chain(map_eq(λ(a: Linear) => Bits::toNat(a), _, _, chain(flip(Linear::reach(bv(first, 64), la)), flip(BitVec::ofNat_add(64, first, i)))), small_address(lt_of_lt_of_le(_, _, _, before, ends)));
+    ⟨eq_subst_l(λ(a: Nat) => first <= a, here, from_start(first, i)), eq_subst_l(λ(a: Nat) => a < end, here, before)⟩
+}
+
+// It belongs to the stack.
+theorem Stack::has(stack: Stack, ends: stack.end <= pow(2, 47), first, n: Nat, from: stack.low <= first, to: first + n <= stack.end, la: Linear, inside: Range::Has(Range(start = bv(first, 64), size = n), la)): stack.covers(la) = true {
+    let ⟨after, before⟩ := Range::place(ends, first, n, to, la, inside);
+    both_true(leb_true(_, _, le_trans(_, _, _, from, after)), leb_true(_, _, before))
+}
+
+// And if it isn't below RSP, then it is from Linux.
+theorem Stack::given_reads(stack: Stack, ends: stack.end <= pow(2, 47), first, n: Nat, from: stack.top <= first, to: first + n <= stack.end): Rights::Reads(stack.given, Range(start = bv(first, 64), size = n)) {
+    λ la inside => {
+        let ⟨after, before⟩ := Range::place(ends, first, n, to, la, inside);
+        Inl(both_true(leb_true(_, _, le_trans(_, _, _, from, after)), leb_true(_, _, before)))
+    }
+}
+
+// The program may write to any part of its stack.
+theorem Stack::writes(program: Executable, stack: Stack, ends: stack.end <= pow(2, 47), first, n: Nat, from: stack.low <= first, to: first + n <= stack.end): Rights::Writes(program.rights(stack), Range(start = bv(first, 64), size = n)) { λ la inside => program.image.stack_writes(stack, program.features, la, stack.has(ends, first, n, from, to, la, inside)) }
+
+// The `n` bytes below RSP are the stack's, if the program asked for so many.
+theorem Linux::Begins::below({ program: Executable }, { command: Command }, { stack: Stack }, { v: View }, begins: Linux::Begins(program, command, stack, v), n: Nat, few: n <= program.room, la: Linear, inside: Range::Has(Range(start = v.gpr.rsp + Asm::back(n), size = n), la)): stack.low <= Bits::toNat(la) ∧ Bits::toNat(la) < stack.top {
+    let first := stack.low + (stack.below - n);
+    have top: first + n = stack.top := below_top(stack.low, stack.below, n, le_trans(_, _, _, few, begins.enough));
+    have start: v.gpr.rsp + Asm::back(n) = bv(first, 64) := chain(map_eq(λ(a: Linear) => a + Asm::back(n), _, _, chain(begins.top, chain(map_eq(λ(a: Nat) => bv(a, 64), _, _, flip(top)), BitVec::ofNat_add(64, first, n)))), BitVec::add_add_neg(bv(first, 64), bv(n, 64)));
+    have ends: stack.top <= pow(2, 47) := le_trans(_, _, _, from_start(stack.top, stack.above), begins.ends);
+    let ⟨after, before⟩ := Range::place(ends, first, n, up_to(top, le_refl(_)), la, eq_subst_r(λ(start: Linear) => Range::Has(Range(start = start, size = n), la), start, inside));
+    ⟨le_trans(_, _, _, from_start(stack.low, _), after), before⟩
+}
+
+theorem Stack::under(stack: Stack, la: Linear, h: stack.low <= Bits::toNat(la) ∧ Bits::toNat(la) < stack.top): stack.covers(la) = true { both_true(leb_true(_, _, h.left), leb_true(_, _, lt_of_lt_of_le(_, _, _, h.right, from_start(stack.top, stack.above)))) }
+
+// And they are the program's to write to.
+theorem Linux::Begins::room({ program: Executable }, { command: Command }, { stack: Stack }, { v: View }, begins: Linux::Begins(program, command, stack, v), n: Nat, few: n <= program.room): Rights::Writes(program.rights(stack), Range(start = v.gpr.rsp + Asm::back(n), size = n)) { λ la inside => program.image.stack_writes(stack, program.features, la, stack.under(la, begins.below(n, few, la, inside))) }
+
+// # Room to write in
+// All that a program may read, but for the bytes of `r`.
+fn Rights::without(own: Rights, r: Range) → Rights { Rights(reads = λ la => (own.reads(la) || own.writes(la)) && ! Linux::Fills::within(r.start, r.size, la), writes = λ _ => false, code = λ _ => None, features = Nil) }
+
+// Only the bytes of `r` may have changed.
+fn Range::Only(r: Range, mem, mem': Bytewise) → Sort { (la: Linear) → Linux::Fills::within(r.start, r.size, la) = false → mem'(la) = mem(la) }
+
+theorem Rights::without_reads({ own: Rights }, { r: Range }, { la: Linear }, may: Rights::Readable(own, la), far: Linux::Fills::within(r.start, r.size, la) = false): Rights::Readable(own.without(r), la) {
+    have far: (! Linux::Fills::within(r.start, r.size, la)) = true := map_eq(λ(b: Bool) => ! b, _, _, far);
+    match may {
+        Inl(reads) => Inl(both_true(by rw(reads), far)),
+        Inr(writes) => Inl(both_true(chain(map_eq(λ(b: Bool) => own.reads(la) || b, _, _, writes), or_true(_)), far))
+    }
+}
+
+theorem not_false({ b: Bool }, h: (! b) = true): b = false { by ground(h) }
+
+theorem Range::Only::finds({ r: Range }, { own: Rights }, { mem, mem': Bytewise }, only: Range::Only(r, mem, mem')): Rights::Finds(own.without(r), own, mem, mem') {
+    λ la may => match may {
+        Inl(reads) => {
+            let ⟨may, far⟩ := Bool::and_true_split(_, _, reads);
+            ⟨match one: own.reads(la) {
+                true => Inl(one),
+                false => Inr(may)
+            }, only(la, not_false(far))⟩
+        },
+        Inr(no) => impossible_ft(no)
+    }
+}
+
+// The `n` bytes below RSP are one place for a program to write to. It finds everything else as it was.
+fn View::below(v: View, n: Nat) → Range { Range(start = v.gpr.rsp + Asm::back(n), size = n) }
+
+theorem Linux::Begins::far({ program: Executable }, { command: Command }, { stack: Stack }, { v: View }, begins: Linux::Begins(program, command, stack, v), n: Nat, few: n <= program.room, la: Linear, above: ¬(stack.low <= Bits::toNat(la) ∧ Bits::toNat(la) < stack.top)): Linux::Fills::within(v.gpr.rsp + Asm::back(n), n, la) = false {
+    match inside: Linux::Fills::within(v.gpr.rsp + Asm::back(n), n, la) {
+        false => Refl(),
+        true => false_elim(above(begins.below(n, few, la, le_of_leb(_, _, inside))))
+    }
+}
+
+theorem Linux::Begins::given_finds({ program: Executable }, { command: Command }, { stack: Stack }, { v: View }, begins: Linux::Begins(program, command, stack, v), n: Nat, few: n <= program.room): Rights::Finds(stack.given, (program.rights(stack)).without(v.below(n)), v.mem, v.mem) {
+    λ la may => match may {
+        Inl(may) => {
+            let ⟨after, before⟩ := Bool::and_true_split(_, _, may);
+            have after := le_of_leb(_, _, after);
+            have covers: stack.covers(la) = true := both_true(leb_true(_, _, le_trans(_, _, _, from_start(stack.low, stack.below), after)), before);
+            ⟨Rights::without_reads(Inr(program.image.stack_writes(stack, program.features, la, covers)), begins.far(n, few, la, λ low => crossed(after, low.right))), Refl()⟩
+        },
+        Inr(no) => impossible_ft(no)
+    }
+}
+
+// The arguments, whatever the program writes there.
+theorem Linux::Begins::args({ program: Executable }, { command: Command }, { stack: Stack }, { v: View }, begins: Linux::Begins(program, command, stack, v), n: Nat, few: n <= program.room): Linux::Addresses((program.rights(stack)).without(v.below(n)), v.mem, (v.gpr.rsp + bv(8, 64)) + bv(8, 64), command.args) { (Linux::Addresses::found(begins.given_finds(n, few), _, _, begins.words)).snd }
+
+// And the parts of the file.
+theorem Linux::Begins::part_stays({ program: Executable }, { command: Command }, { stack: Stack }, { v: View }, begins: Linux::Begins(program, command, stack, v), n: Nat, few: n <= program.room, ordered: program.image.ordered = true, p: Part, one: Mem(p, program.image.parts)): Linux::Text((program.rights(stack)).without(v.below(n)), v.mem, bv(p.start, 64), p.bytes) {
+    Linux::Text::made(_, _, _, _, λ i b is => {
+        have here := program.image.byte_at(ordered, p, one, i, b, is);
+        have apart: ¬(stack.covers(bv(p.start, 64) + bv(i, 64)) = true) := λ on => none_some(chain(flip(begins.apart(_, on)), here));
+        have far := begins.far(n, few, bv(p.start, 64) + bv(i, 64), λ low => apart(stack.under(_, low)));
+        ⟨Rights::without_reads(program.image.reads(stack, program.features, _, _, here), far), begins.parts(_, _, _, here)⟩
+    })
+}
+
+theorem Linux::Begins::after_code_stays({ program: Executable }, { command: Command }, { stack: Stack }, { v: View }, begins: Linux::Begins(program, command, stack, v), n: Nat, few: n <= program.room, ordered: program.image.ordered = true, code: Code, more: List<Byte>, one: Mem(Part { start: program.image.entry, use: Use::run, bytes: Code::bytes(code) ++ more }, program.image.parts)): Linux::Text((program.rights(stack)).without(v.below(n)), v.mem, v.rip + bv(List::length(Code::bytes(code)), 64), more) {
+    have all := begins.part_stays(n, few, ordered, _, one);
+    eq_subst_l(λ(a: Linear) => Linux::Text((program.rights(stack)).without(v.below(n)), v.mem, a + bv(List::length(Code::bytes(code)), 64), more), begins.entry, Linux::Text::later(_, Code::bytes(code), more, all))
+}

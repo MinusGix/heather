@@ -77,7 +77,7 @@ namespace Elf {
 
     // ## What a call does
     // Calls of `f` that go to `at_`, by callers whose buffers are separate. `tested` says which
-    // preconditions are tested, and the tables start at `home`.
+    // parameters are tested, and the tables start at `home`.
     struct Starts(own: Rights, tables: List<u8>, home, at_: Linear, facts: Native::Facts, A: Sort, f: A, n: Native::NativeCode(A, f), tested: List<Bool>, stack: Option<Nat>) {
         serves: Native::Implements(n.how)(f, λ vs r => WithStack(stack, λ words => Native::Serves_alone(own, facts.layout(tables), words, home, at_, n.routine, vs, r))),
         stops: Native::Fails(n.how)(tested, λ vs => WithStack(stack, λ words => Native::Stops(own, facts.layout(tables), words, home, at_, n.routine, vs)))
@@ -88,7 +88,7 @@ namespace Elf {
         // The call returns what `f` returns. But if a buffer that changes has a byte in
         // common with another one, it stops the program.
         serves: Native::Implements(n.how)(f, λ vs r => WithStack(stack, λ words => Native::Handles(own, facts.layout(tables), words, home, at_, n.routine, vs, r))),
-        // If a tested precondition doesn't hold, it stops the program.
+        // If what is passed for one of these can't be right, it stops the program.
         stops: Native::Fails(n.how)(tested, λ vs => WithStack(stack, λ words => Native::Refuses(own, facts.layout(tables), words, home, at_, n.routine, vs)))
     }
 
@@ -123,7 +123,7 @@ namespace Native {
 
     // All that a caller has to do with is in the facts.
     theorem serves_callers(own: Rights, all: Contents, f: Routine, facts: Facts, known: seen_by_callers(find(all, f)) = Some(facts), words: Nat, home, at_: Linear, vs: Vals(f.params), r: Left(f.ways), h: Serves_alone(own, file_layout(all), words, home, at_, f, vs, r)): Serves_alone(own, facts.layout(all.tables), words, home, at_, f, vs, r) {
-        let one := λ(x: Option<Placed>) => Layout::mk(λ f => convention_of(is_guard(x), f), λ _ => (facts_of(x)).summary, λ _ => (facts_of(x)).slots, λ _ => 0, all.tables, false);
+        let one := λ(x: Option<Placed>) => Layout::mk(λ f => conv_of(x, f), λ f => sum_of(x, f), λ _ => (facts_of(x)).slots, λ _ => 0, all.tables, false);
         have by_place: ((x: Option<Placed>) → seen_by_callers(x) = Some(facts) → Serves_alone(own, one(x), words, home, at_, f, vs, r) → Serves_alone(own, facts.layout(all.tables), words, home, at_, f, vs, r)) := λ x => match x {
             None => λ no _ => false_elim(none_is_some(_, no)),
             Some(x) => match x {

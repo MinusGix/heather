@@ -1,6 +1,5 @@
-// The heap of `std::memory::heap` as two functions that C can call. `heap_for_c.c` runs them
-// and counts. That worked on 2026-12-24 with the compiler of that morning. With today's, the proof
-// takes too many steps (issues/heap-functions-too-large-to-compile.md).
+// The heap of `std::memory::heap` as three functions that C can call. `heap_for_c.c` runs them,
+// counts, and compares with malloc. `the_heap_runs_in_c` in crates/k1-cli/tests/objects.rs builds both.
 import std::word;
 import std::num;
 import std::memory::lists;
@@ -9,6 +8,9 @@ import std::memory::heap::table;
 
 // 32 pages, which are 128 KiB.
 fn region → Region(32) { Region::mk(by omega, by omega) }
+
+// All pages but those of the table are free.
+fn empty_heap(mem: List<u64>, size: u64, is: size.toNat() <= len(mem)) → List<u64> { if room: 16384 <= size { (Pages::new(mem, by omega, region())).words } else { mem } }
 
 // C can receive two words, and the memory is two already. So the answer goes behind the
 // region, and 0 is "no", since the first page has the table.

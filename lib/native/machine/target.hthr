@@ -26,10 +26,10 @@ namespace Native {
         }
 
         // What all processors of the target have, apart from the 64-bit instructions that no
-        // processor in 64-bit mode lacks. The model asks for `cmov` by name.
+        // processor in 64-bit mode lacks. The model asks for `cmov` and `sse2` by name.
         fn features(t: Target) → List<Feature> {
             match t {
-                x86_64 => [Feature::cmov]
+                x86_64 => [Feature::cmov, Feature::sse2]
             }
         }
 

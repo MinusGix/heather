@@ -18,7 +18,7 @@ has a proof of its own kind:
 | Simple view | Detailed view | The link |
 | --- | --- | --- |
 | a recursive function, `append` | a loop that moves a reference to the end of the list | `same_meaning` in `examples/compiler-sketch/meaning.hthr` |
-| owners and places | addresses, loads and stores | `references_right` in `examples/compiler-sketch/references/check_right.hthr` |
+| owners and places | addresses, loads and stores | `references_right` in `lib/native/owning/proofs/check_right.hthr` |
 | a list that grows | blocks of a heap that may refuse | `run_right` in `examples/compiler-sketch/memory.hthr` |
 | one thread that runs alone | all threads, with what they see of each other | `lib/x86/Thread` |
 | a routine with its own stack | the whole program | `lib/native/machine/program.hthr` |
@@ -63,6 +63,23 @@ A theorem that asks for less holds for more: the second row would do for x86, fo
 ARM is the first test: its view promises only what one thread needs ([the design](../docs/native/arm-design.md#order-of-work)).
 
 A small first step: take ten theorems of the optimizer and of `lib/x86/Thread/Programs`, and write next to each what it really uses of its machine.
+
+**What ten theorems of the optimizer use.** All of them speak about *code that computes values*. A buffer is a list there, and a place in it is a number of 64 bits. None mentions an address, a register, a flag, or a second thread:
+
+| Theorem, in `lib/native/optimize` | Uses |
+| --- | --- |
+| `sub_known`, `div_power`, `rem_known`, and all other rules in `standard` | words |
+| `divided_adding`, for `x / 10` | words, of any width up to 32 |
+| `shifted_sum` | words of any width |
+| `read_replaced`, for a load after a store | a list of words |
+| `derived_right`, what an operation says about its result | the meaning of one operation |
+| `known_bit_right`, a test that is known | a table of values. What a value is doesn't matter, and it holds for every property |
+| `less_room`, no more stack than before | which routine calls which, and a number for each. No code at all |
+| `delayed_goes`, a value computed in the arm that needs it | code, for any meaning of the calls |
+| `chosen_goes`, a choice in place of a jump | the same, and that an operation is *allowed* where it stands |
+| `optimized_ends`, the whole optimizer | the same, and that the old code ends |
+
+So the second row of the table above can be split. The optimizer asks for memory as a value, which is less than memory with addresses and places that are apart. That a buffer is overwritten in place, and that two don't overlap, is asked for the first time when code gets its registers. Three of the ten don't even use code.
 
 ## Questions
 

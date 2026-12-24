@@ -1,6 +1,6 @@
 //! Runs what the README and Getting Started tell a new user to run, in a copy
 //! of the files they mention, and checks the examples listed as working.
-use std::{fs, path::{Path, PathBuf}, process::Command};
+use std::{collections::BTreeMap, fs, path::{Path, PathBuf}, process::Command};
 
 const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 const DOCS: [&str; 4] = ["README.md", "book/src/getting-started.md", "examples/README.md", "docs/proof-guide.md"];
@@ -181,30 +181,35 @@ fn links(text: &str) -> Vec<String> {
     found
 }
 
-fn markdown_files(dir: &str, wanted: fn(&str) -> bool, found: &mut Vec<String>) {
+/// The files in a folder and the folders in it, as paths in the repository.
+fn files_in(dir: &str, wanted: fn(&str) -> bool, found: &mut Vec<String>) {
     for entry in fs::read_dir(Path::new(REPO).join(dir)).unwrap() {
         let entry = entry.unwrap();
         let path = format!("{dir}/{}", entry.file_name().to_str().unwrap());
-        if entry.file_type().unwrap().is_dir() { markdown_files(&path, wanted, found) }
-        else if path.ends_with(".md") && wanted(&path) { found.push(path) }
+        if entry.file_type().unwrap().is_dir() { files_in(&path, wanted, found) }
+        else if wanted(&path) { found.push(path) }
     }
 }
 
 /// The front door, the book, the READMEs of crates and library, and what
 /// docs/README.md says to read first. Other documents may be of another time,
 /// and keep their dead links.
-#[test]
-fn the_links_of_current_documents_lead_somewhere() {
-    let mut documents: Vec<String> = DOCS.into_iter().chain(["AGENTS.md", "CLAUDE.md", "docs/README.md"]).map(str::to_owned).collect();
-    markdown_files("book/src", |_| true, &mut documents);
-    markdown_files("crates", |path| path.ends_with("/README.md"), &mut documents);
-    markdown_files("lib", |_| true, &mut documents);
+fn current_documents() -> Vec<String> {
+    let mut documents: Vec<String> = DOCS.into_iter().chain(["AGENTS.md", "CLAUDE.md", "docs/README.md", "docs/style-guide.md"]).map(str::to_owned).collect();
+    files_in("book/src", |path| path.ends_with(".md"), &mut documents);
+    files_in("crates", |path| path.ends_with("/README.md"), &mut documents);
+    files_in("lib", |path| path.ends_with(".md"), &mut documents);
     let index = read("docs/README.md");
     let first = index.split("\n## ").find(|section| section.starts_with("Read first")).unwrap();
     let listed = links(first);
     assert!(listed.len() > 20, "docs/README.md links to {} documents under Read first", listed.len());
     documents.extend(listed.into_iter().map(|path| format!("docs/{path}")));
+    documents
+}
 
+#[test]
+fn the_links_of_current_documents_lead_somewhere() {
+    let documents = current_documents();
     let dead: Vec<String> = documents.iter().filter(|doc| Path::new(REPO).join(doc).exists()).flat_map(|doc| {
         let folder = Path::new(REPO).join(doc).parent().unwrap().to_owned();
         links(&read(doc)).into_iter().filter(move |path| !folder.join(path).exists()).map(move |path| format!("{doc} links to {path}"))
@@ -217,4 +222,109 @@ fn links_are_found_in_prose_and_not_in_code() {
     let text = "See [a](a.md#part), [`b`](../b/README.md \"B\") and [web](https://example.org) or [here](#x).\n\
                 Not `[c](c.md)`.\n```text\n[d](d.md)\n```\n[e]: e.md\n";
     assert_eq!(links(text), ["a.md", "../b/README.md", "e.md"]);
+}
+
+/// The operations that a class of the library gives a sign, as `mul as *: A → A → A`
+/// does, with the sign and how many arguments it takes. Numbers aren't among them:
+/// `K.one` has to be written where nothing else tells that it is a `K`.
+type Signs = BTreeMap<String, (String, usize)>;
+fn signs() -> Signs {
+    let mut sources = Vec::new();
+    files_in("lib/std", |path| path.ends_with(".hthr"), &mut sources);
+    let mut signs = Signs::new();
+    for line in sources.iter().flat_map(|path| read(path).lines().map(str::to_owned).collect::<Vec<_>>()) {
+        let Some((name, rest)) = line.trim().split_once(" as ") else { continue };
+        let Some((sign, ty)) = rest.split_once(": ") else { continue };
+        let arguments = ty.matches('→').count();
+        if name.chars().all(in_name) && !sign.contains(|c: char| c.is_alphanumeric() || " (".contains(c)) && arguments > 0 {
+            signs.insert(name.to_owned(), (sign.to_owned(), arguments));
+        }
+    }
+    signs
+}
+
+fn in_name(c: char) -> bool { c.is_alphanumeric() || c == '_' }
+
+/// The arguments of a call, from its `(` on, and what comes after its `)`.
+fn arguments(call: &str) -> Option<(Vec<&str>, &str)> {
+    let (mut depth, mut start, mut found) = (0, 1, Vec::new());
+    for (i, c) in call.char_indices() {
+        match c {
+            '(' | '[' | '{' | '⟨' => depth += 1,
+            ')' | ']' | '}' | '⟩' => depth -= 1,
+            _ => {}
+        }
+        if depth == 0 || depth == 1 && c == ',' { found.push(call[start..i].trim()); start = i + 1 }
+        if depth == 0 { return Some((found, &call[start..])) }
+    }
+    None
+}
+
+/// `line` with signs for the calls that have one: `x * y` for `K.mul(x, y)`.
+/// `A.mul(b)` has an argument too few, so there `A` is a value and not a type.
+fn with_signs(line: &str, signs: &Signs) -> String {
+    let grouped = |x: &str| {
+        let x = with_signs(x, signs);
+        let mut depth = 0;
+        let whole = x.chars().all(|c| { depth += i32::from("([{⟨".contains(c)) - i32::from(")]}⟩".contains(c)); depth > 0 || c != ' ' });
+        if whole { x } else { format!("({x})") }
+    };
+    let (mut out, mut rest) = (String::new(), line);
+    while let Some(dot) = rest.find('.') {
+        let (before, after) = (&rest[..dot], &rest[dot + 1..]);
+        let owner = &before[before.trim_end_matches(in_name).len()..];
+        let name = &after[..after.len() - after.trim_start_matches(in_name).len()];
+        let front = &before[..before.len() - owner.len()];
+        let call = &after[name.len()..];
+        let found = signs.get(name).filter(|_| owner.starts_with(char::is_uppercase) && !front.ends_with(['.', ':']) && call.starts_with('('))
+            .and_then(|sign| Some((sign, arguments(call)?))).filter(|((_, count), (given, _))| given.len() == *count);
+        let Some(((sign, _), (given, behind))) = found else {
+            out.push_str(&rest[..=dot]);
+            rest = after;
+            continue;
+        };
+        let text = if let [x, y] = given[..] { format!("{} {sign} {}", grouped(x), grouped(y)) } else { format!("{sign}{}", grouped(given[0])) };
+        out.push_str(front);
+        let alone = out.trim_end().ends_with(['(', '[', '{', '⟨', ',', ';', ':', '=', '→', '>']) || out.trim().is_empty();
+        let ends = behind.trim_start().starts_with([')', ']', '}', '⟩', ',', ';', ':', '=', '→', '{', '≈', '↔']) || behind.trim().is_empty();
+        out.push_str(&if alone && ends { text } else { format!("({text})") });
+        rest = behind;
+    }
+    out + rest
+}
+
+/// A class says itself which sign its operation has, so nobody has to write
+/// `K.mul(x, y)`: neither the library and the examples, nor the code in documents.
+#[test]
+fn an_operation_with_a_sign_is_written_with_it() {
+    let signs = signs();
+    let mut sources = Vec::new();
+    for dir in ["lib", "examples", "book/src", "web"] { files_in(dir, |path| path.ends_with(".hthr"), &mut sources) }
+    let documents = current_documents().into_iter().filter(|doc| Path::new(REPO).join(doc).exists());
+    let mut long = Vec::new();
+    for path in sources.into_iter().chain(documents) {
+        let mut code = path.ends_with(".hthr");
+        for (i, line) in read(&path).lines().enumerate() {
+            if line.trim_start().starts_with("```") { code = !code }
+            if !code { continue }
+            let short = with_signs(line, &signs);
+            if short != line { long.push(format!("{path}:{}\n    {}\n    can be\n    {}", i + 1, line.trim(), short.trim())) }
+        }
+    }
+    assert!(long.is_empty(), "These operations have a sign. If the class is declared next to them, let it say so there, as in `mul as *: A → A → A`.\n\n{}\n", long.join("\n"));
+}
+
+#[test]
+fn signs_replace_calls_and_nothing_else() {
+    let signs = signs();
+    for name in ["add", "mul", "neg", "same", "le", "lt"] { assert!(signs.contains_key(name), "{name} in {signs:?}") }
+    for (long, short) in [
+        ("K.mul(a, K.mul(b, c)) = K.mul(K.mul(a, b), c)", "a * (b * c) = (a * b) * c"),
+        ("h: K.le(K.neg(K.add(x, y)), f(x, y))) {", "h: -(x + y) <= f(x, y)) {"),
+        ("K.add(x, y) * z", "(x + y) * z"),
+        ("K.add(x, y).pos", "(x + y).pos"),
+        ("M.mul_assoc(a, b, M.mul(c, d))", "M.mul_assoc(a, b, c * d)"),
+    ] { assert_eq!(with_signs(long, &signs), short) }
+    // A function as a value, a method of a value, an operation with a proof, and a call that goes on in the next line.
+    for fine in ["cong_args(M.mul, p, q)", "A.mul(b)", "K.inv(x, h)", "Nat::K.mul(a, b)", "x.mul(a, b)", "K.mul(a,", "1.5 + K.one"] { assert_eq!(with_signs(fine, &signs), fine) }
 }

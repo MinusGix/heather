@@ -39,6 +39,15 @@ namespace Native {
     // it: with `h: x < 256`, nothing is left of `if proved(h) { x & 255 } else { 0 }` but `x`.
     fn proved<P>(inst d: Decide<P>, h: P) → Bool { proved_bit(d.bit, decide_bit_of(d, h)) }
 
+    fn unguessable_bit(b: Bool) → Bool { b }
+
+    // A test that random data decides, as in a search. `if unguessable(xs[m] < c) { … }` means the same
+    // as without it, for `if` as for proofs. The compiler hears that a processor guesses this test wrong
+    // half of the time, and computes both sides where that is faster.
+    fn unguessable(P: Sort) → Sort { P }
+
+    inst fn unguessable_decide<P>(inst d: Decide<P>) → Decide<unguessable(P)> { Decide::mk<unguessable(P)>(d.dec, unguessable_bit(d.bit), d.reflects) }
+
     namespace Form {
         theorem computed(o: Op, v: Vals(takes(o)), h: Fine(o)(v)): Computes(o, v, compute(o)(v)) { (h, Refl()) }
 
@@ -97,6 +106,8 @@ namespace Native {
         theorem not(a: Bool): Computes(Op::invert, (a, ()), Bool::not(a)) { ((), Refl()) }
 
         theorem proved(b: Bool, h: b == true): Computes(Op::known, (b, ()), Native::proved_bit(b, h)) { (h, flip(h)) }
+
+        theorem unguessable(b: Bool): Computes(Op::random, (b, ()), Native::unguessable_bit(b)) { ((), Refl()) }
 
         theorem and(a, b: Bool): Computes(Op::logic(Logic::and), (a, (b, ())), Bool::and(a, b)) { ((), Refl()) }
 
@@ -277,6 +288,8 @@ namespace Native {
     register native Form::not;
 
     register native Form::proved;
+
+    register native Form::unguessable;
 
     register native Form::and;
 

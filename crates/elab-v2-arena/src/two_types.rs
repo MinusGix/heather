@@ -9,8 +9,13 @@
 //! about the types that it names, here `Matrix`, and it comes first where its
 //! types fit. So a product of two square matrices is the same as any other
 //! product of matrices, and theorems about all sizes are about it too.
+//!
+//! An import must not change what a line means. So a function that others can
+//! have the types without has to be the same as what `*` is there without it.
 use super::*;
+use declared::Meaning;
 use k1_arena::Tag;
+use std::cmp::Reverse;
 
 pub(super) const TIMES: &str = "*";
 
@@ -20,6 +25,11 @@ enum About { Anything, Nat, Named(u32) }
 
 /// A function that is written `*`, and what its two values are about.
 pub(super) struct Times { id: u32, about: [About; 2] }
+
+impl Times {
+    /// How many of its values it names a type for.
+    fn special(&self) -> usize { self.about.iter().filter(|a| **a != About::Anything).count() }
+}
 
 /// A value with its type, or numbers whose type isn't known yet.
 #[derive(Clone, Copy)]
@@ -59,6 +69,9 @@ impl Module {
     }
 }
 
+/// `a * b`, as it is written.
+struct Written { at: [Index; 2], factors: [Factor; 2] }
+
 /// The product with its type, or two operands and the type that they have.
 type Product = std::result::Result<(E, E), (E, E, E)>;
 
@@ -74,29 +87,18 @@ impl Elab<'_, '_> {
         let (x, t) = self.first_operand(first, expected, d)?;
         self.keep_fitting(&mut found, at, t, d)?;
         let mut other = None;
-        if !found.is_empty() {
-            if numbers[1 - at] {
-                found.retain(|f| f.about[1 - at] == About::Anything);
-                if let [f] = &found[..] { return self.multiplied(f.id, order(at, Factor::Value(x, t), Factor::Numbers(second)), [a, b], d).map(Ok) }
-            } else {
-                match self.tried(|el| el.infer(second, d))? {
-                    Ok(y) => other = Some(y),
-                    // `A * _` can only be about the type that the function names.
-                    Err(e) => if found.iter().all(|f| f.about[at] != About::Anything) { return Err(e) },
-                }
+        if numbers[1 - at] { found.retain(|f| f.about[1 - at] == About::Anything); }
+        else if !found.is_empty() {
+            match self.tried(|el| el.infer(second, d))? {
+                Ok((y, u)) => { other = Some((y, u)); self.keep_fitting(&mut found, 1 - at, u, d)?; }
+                // `A * _` can only be about the type that the function names.
+                Err(e) if found.iter().all(|f| f.about[at] != About::Anything) => return Err(e),
+                Err(_) => found.clear(),
             }
         }
-        if let Some((y, u)) = other {
-            self.keep_fitting(&mut found, 1 - at, u, d)?;
-            let named = |f: &Times| f.about.iter().filter(|a| **a != About::Anything).count();
-            let most = found.iter().map(named).max();
-            found.retain(|f| Some(named(f)) == most);
-            match found[..] {
-                [] => {}
-                [Times { id, .. }] => return self.multiplied(id, order(at, Factor::Value(x, t), Factor::Value(y, u)), [a, b], d).map(Ok),
-                [Times { id: f, .. }, Times { id: g, .. }, ..] =>
-                    return Err(tactics::err(format!("`*` has two meanings here, `{}` and `{}`", self.module.global_name(f), self.module.global_name(g)))),
-            }
+        let product = Written { at: [a, b], factors: order(at, Factor::Value(x, t), other.map_or(Factor::Numbers(second), |(y, u)| Factor::Value(y, u))) };
+        if let Some(id) = self.function_for(found, &product, d)? && !self.means_without(id, &product, at, d)? {
+            return self.multiplied(id, &product, d).map(Ok)
         }
         let y = self.other_operand(first, t, second, other, d)?;
         Ok(Err(if at == 1 { (y, x, t) } else { (x, y, t) }))
@@ -114,13 +116,91 @@ impl Elab<'_, '_> {
         Ok(())
     }
 
+    /// Which of these functions to take. The own ones come first, and then the
+    /// most special. Others that fit have to be the same, and then it is the
+    /// oldest, unless whoever has the more special one has the other too.
+    fn function_for(&mut self, mut found: Vec<Times>, product: &Written, d: usize) -> Result<Option<u32>> {
+        if found.len() < 2 { return Ok(found.first().map(|f| f.id)) }
+        let module: &Module = self.module;
+        found.sort_by_cached_key(|f| (!module.names.own(f.id), Reverse(f.special()), module.age_of(&[f.id])));
+        let about = self.about_both(product)?;
+        let brings = |x: u32, y: u32| module.bring(&[&about[..], &[x]].concat(), &[y]);
+        let mut best: Option<&Times> = None;
+        for f in &found {
+            let Some(old) = best else {
+                if self.asked(|el| el.multiplied(f.id, product, d).map(drop))?.is_some() { best = Some(f); }
+                continue
+            };
+            if module.names.own(old.id) && !module.names.own(f.id) { break }
+            if f.special() < old.special() && brings(old.id, f.id) && brings(f.id, old.id) { continue }
+            let same = self.asked(|el| {
+                el.pending.clear();
+                let x = el.multiplied(old.id, product, d)?.0;
+                let y = el.multiplied(f.id, product, d)?.0;
+                el.resolve_known()?;
+                let (x, y) = (el.a.zonk(x)?, el.a.zonk(y)?);
+                Ok(el.a.equal_within(el.module, x, y))
+            })?;
+            match same {
+                None => {}
+                Some(true) => if module.age_of(&[f.id]) < module.age_of(&[old.id]) { best = Some(f); },
+                Some(false) => {
+                    let [f, g] = [old.id, f.id].map(|id| self.instance_name(id));
+                    return Err(instance::two_meanings(format!("`*` has two meanings here, {f} and {g}, and they aren't equal by computing")))
+                }
+            }
+        }
+        // If none fits, the most special one says why.
+        Ok(best.or_else(|| found.iter().min_by_key(|f| Reverse(f.special()))).map(|f| f.id))
+    }
+
+    /// Whether to take what the product means without this function, by a class
+    /// or on ℕ. That is only a question if the types don't bring the function.
+    fn means_without(&mut self, id: u32, product: &Written, at: usize, d: usize) -> Result<bool> {
+        let about = self.about_both(product)?;
+        if self.module.names.own(id) || self.module.bring(&about, &[id]) { return Ok(false) }
+        let Factor::Value(x, t) = product.factors[at] else { return Ok(false) };
+        let other = match product.factors[1 - at] { Factor::Value(y, u) => Some((y, u)), Factor::Numbers(_) => None };
+        let without = self.asked(|el| {
+            el.pending.clear();
+            let y = el.other_operand(product.at[at], t, product.at[1 - at], other, d)?;
+            let given = order(at, x, y);
+            let mut usual = match if t == E::NAT { None } else { el.meaning_of(TIMES, t, d)? } {
+                Some(mut m) => { m.apply(el, &given)?; m }
+                None => Meaning::from(el.operate(TIMES, t, given, product.at[1], d)?, vec![]),
+            };
+            let Ok((mut f, ty)) = el.tried(|el| { let found = el.multiplied(id, product, d)?; el.resolve_known()?; Ok(found) })? else { return Ok(true) };
+            (usual.f, f) = (el.a.zonk(usual.f)?, el.a.zonk(f)?);
+            // The instances that it needs are from somewhere too.
+            let needs = el.a.mentioned(f)?.into_iter().filter(|i| *i != id && !about.contains(i));
+            let own = Meaning::from((f, ty), [id].into_iter().chain(needs).collect());
+            Ok(el.own_or_made(TIMES, t, Some(own), usual)?.by.first() != Some(&id))
+        })?;
+        Ok(without == Some(true))
+    }
+
+    /// What both values and their types mention. Whoever writes this product has it.
+    fn about_both(&mut self, product: &Written) -> Result<Vec<u32>> {
+        let mut found = vec![];
+        for f in product.factors { if let Factor::Value(x, t) = f { found.extend(self.a.mentioned(x)?); found.extend(self.a.mentioned(t)?); } }
+        Ok(found)
+    }
+
+    /// The answer to a question, if it has one, without a trace of asking.
+    fn asked<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<Option<T>> {
+        let mut answer = None;
+        let _: Result<()> = self.tried(|el| { answer = Some(f(el)?); Err("only a question".into()) })?;
+        Ok(answer)
+    }
+
     /// The function at two values. What they are says what its other arguments are.
-    fn multiplied(&mut self, id: u32, factors: [Factor; 2], at: [Index; 2], d: usize) -> Result<(E, E)> {
-        let modes: Vec<_> = self.module.modes.get(&id).map_or(&[][..], Vec::as_slice).iter().map(|p| p.mode).collect();
+    fn multiplied(&mut self, id: u32, &Written { at, factors }: &Written, d: usize) -> Result<(E, E)> {
+        let mut modes = self.module.modes.get(&id).map_or(&[][..], Vec::as_slice).iter().map(|p| p.mode);
         let (mut f, mut ty) = self.global(id, None)?;
         let mut factors = factors.into_iter().zip(at);
         let mut numbers = None;
-        for mode in modes {
+        // A function without implicit parameters has no list of them.
+        while let Some(mode) = modes.next().or((factors.len() != 0).then_some(Mode::Explicit)) {
             let pi = self.a.whnf(self.module, ty, d)?;
             let Pi(dom, rest) = self.a.get(pi) else { return Err("a function with two values".into()) };
             let x = match mode {

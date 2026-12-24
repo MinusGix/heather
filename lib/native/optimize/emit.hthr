@@ -25,7 +25,7 @@ namespace Native {
     namespace Optimize {
         // ## Writing a value out
         namespace Graph {
-            fn held_at(p: Property, m: Nat, c: Class(p)) → Class(p) { c with { held = Some(m), cost = 0 } }
+            fn held_at(p: Property, m: Nat, c: Class(p)) → Class(p) { c with { held = Some(m), cost = Cost::none() } }
 
             // Class `n` is now at place `m`.
             fn hold(p: Property, G: Graph(p), n, m: Nat) → Graph(p) { edit(p, G, n, held_at(p, m)) }

@@ -8,7 +8,7 @@ import std::memory::heap::pretend;
 fn region3 → Region(3) { Region::mk(by omega, by omega) }
 
 // A new heap. What the memory holds before doesn't matter.
-fn three(old: u64) → Room<Alone(3)>(3) { Room::mk(Pages::new(replicate(1536, old), by omega, region3()), Alone::mk()) }
+fn three(old: u64) → Room<Alone(3), 3> { Room::mk(Pages::new(replicate(1536, old), by omega, region3()), Alone::mk()) }
 
 // Blocks begin at the first word that is free in their class, and a page belongs to the class
 // that took its first block.
@@ -41,7 +41,7 @@ theorem two_pages_are: two_pages(9) = [Some(512), None, Some(512), None] { Refl(
 // Four pages, the first for the table. `a` and `c` are given back. So two pages are free, with
 // `b` between them.
 fn scattered<M: Mover>(old: u64, mover: M) → List<Option<u64>> {
-    let mut h: Room<M>(4) := Room::mk(Pages::new(replicate(2048, old), by omega, Region::mk(by omega, by omega)), mover);
+    let mut h: Room<M, 4> := Room::mk(Pages::new(replicate(2048, old), by omega, Region::mk(by omega, by omega)), mover);
     let a := h.take(512);
     let b := h.take(512);
     let c := h.take(512);

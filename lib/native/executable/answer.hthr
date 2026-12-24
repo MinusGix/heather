@@ -119,6 +119,7 @@ namespace Elf {
             Cons(u, us) with (ih) => match u {
                 word(_) => λ vs at_ k n => chain(ih(vs.snd, at_, k, n + 1), next_word(n, _)),
                 bit => λ vs at_ k n => chain(ih(vs.snd, at_, k, n + 1), next_word(n, _)),
+                owning(_) => λ vs at_ k n => chain(ih(vs.snd, at_, k, n + 1), next_word(n, _)),
                 buffer(_) => λ vs at_ k n => chain(ih(vs.snd, at_, _, n + 2), word_after(n, _)),
                 thing(_) => λ vs at_ k n => chain(map_eq(Native::after_params(us), _, _, Native::no_step(n)), ih(vs.snd, at_, k, n))
             }
@@ -126,20 +127,6 @@ namespace Elf {
     }
 
     // ## Several instructions
-    theorem after_append(xs, ys: List<Native::Ins>): (s: Native::Mach) → Native::after_all(append(xs, ys))(s) = Native::after_all(ys)(Native::after_all(xs)(s)) {
-        match xs {
-            Nil => λ _ => Refl(),
-            Cons(i, _) with (ih) => λ s => ih(Native::ins_after(i, s))
-        }
-    }
-
-    theorem mem_append({ own: Rights }, f: Native::Frame(own), xs, ys: List<Native::Ins>): (s: Native::Mach) → Native::AllMem(f, xs)(s) → Native::AllMem(f, ys)(Native::after_all(xs)(s)) → Native::AllMem(f, append(xs, ys))(s) {
-        match xs {
-            Nil => λ _ _ h => h,
-            Cons(i, _) with (ih) => λ s h g => (h.fst, ih(Native::ins_after(i, s), h.snd, g))
-        }
-    }
-
     theorem later_fits(k, n, m: Nat, h: k + 8 * Succ(n) <= m): 8 + k + 8 * n <= m { by omega }
 
     theorem first_fits(k, n, m: Nat, h: k + 8 * Succ(n) <= m): k + 8 <= m { by omega }
@@ -148,7 +135,7 @@ namespace Elf {
     theorem keep_mem({ own: Rights }, f: Native::Frame(own), at_: Linear, n: Nat, can: Native::CanWrite(f, Range::mk(at_, n)), ps: List<Nat>): (k: Nat) → k + 8 * len(ps) <= n → (s: Native::Mach) → s.at(9) = at_ → Native::AllMem(f, keep_words(ps)(k))(s) {
         match ps {
             Nil => λ _ _ _ _ => (),
-            Cons(p, ps) with (ih) => λ k fits s base => (eq_subst_l(λ(a: Linear) => Native::CanWrite(f, Range::mk(a, 8)), kept_at(s, at_, base, k), Native::write_part(f, _, _, Range::part(at_, n, k, 8, first_fits(k, _, n, fits)), can)), ih(8 + k, later_fits(k, _, n, fits), Native::ins_after(Native::Ins::store(Size::b64, Native::Ref::mk(9, None, BitVec::ofNat(k)), p), s), base))
+            Cons(p, ps) with (ih) => λ k fits s base => (eq_subst_l(λ(a: Linear) => Native::CanWrite(f, Range::mk(a, 8)), kept_at(s, at_, base, k), Native::write_part(f, _, _, Range::part(at_, n, k, 8, first_fits(k, _, n, fits)), can)), ih(8 + k, later_fits(k, _, n, fits), Native::ins_after(Native::Ins::store(Size::b64, Native::Ref::mk(9, None, BitVec::ofNat(k)), Native::Arg::at_(p)), s), base))
         }
     }
 
@@ -176,6 +163,7 @@ namespace Elf {
     // the function can use, with the return address.
     struct Ready(own: Rights, tables: List<u8>, base: Linear, buffers: List<u8>, under, slots: Nat, x: View) {
         sound: Rights::Sound(own),
+        offers: Native::Target::Offered(Native::Target::usual, own.features),
         low: Linear,
         top: x.gpr.rsp = BitVec::add(low, BitVec::ofNat(8 * (under + slots))),
         stack: Rights::Writes(own, Range::mk(low, 8 * (under + slots))),
@@ -193,19 +181,19 @@ namespace Elf {
     }
 
     // The stack as the function sees it.
-    fn Ready::inner({ own: Rights }, { tables: List<u8> }, { base: Linear }, { buffers: List<u8> }, { under, slots: Nat }, { x: View }, h: Ready(own, tables, base, buffers, under, slots, x)) → Native::Frame(own) { Native::Frame::mk(h.sound, h.low, under, BitVec::add(h.low, BitVec::ofNat(8 * under)), Refl(), slots, h.stack, h.small, x.kept, false) }
+    fn Ready::inner({ own: Rights }, { tables: List<u8> }, { base: Linear }, { buffers: List<u8> }, { under, slots: Nat }, { x: View }, h: Ready(own, tables, base, buffers, under, slots, x)) → Native::Frame(own) { Native::Frame::mk(h.sound, h.offers, h.low, under, BitVec::add(h.low, BitVec::ofNat(8 * under)), Refl(), slots, h.stack, h.small, x.kept, false, x.flags.df) }
 
     // And as the code that calls it does. It uses none of it itself.
     fn Ready::outer({ own: Rights }, { tables: List<u8> }, { base: Linear }, { buffers: List<u8> }, { under, slots: Nat }, { x: View }, h: Ready(own, tables, base, buffers, under, slots, x)) → Native::Frame(own) {
         have all: under + slots = under + slots + 0 := at_start(_);
-        Native::Frame::mk(h.sound, h.low, under + slots, x.gpr.rsp, h.top, 0, eq_subst_r(λ(n: Nat) => Rights::Writes(own, Range::mk(h.low, 8 * n)), all, h.stack), eq_subst_r(λ(n: Nat) => 8 * n < pow(2, 31), all, h.small), x.kept, false)
+        Native::Frame::mk(h.sound, h.offers, h.low, under + slots, x.gpr.rsp, h.top, 0, eq_subst_r(λ(n: Nat) => Rights::Writes(own, Range::mk(h.low, 8 * n)), all, h.stack), eq_subst_r(λ(n: Nat) => 8 * n < pow(2, 31), all, h.small), x.kept, false, x.flags.df)
     }
 
     theorem same_stack({ own: Rights }, { tables: List<u8> }, { base: Linear }, { buffers: List<u8> }, { under, slots: Nat }, { x: View }, h: Ready(own, tables, base, buffers, under, slots, x)): Native::frame_range(h.inner) = Native::frame_range(h.outer) { map_eq(λ(n: Nat) => Range::mk(h.low, 8 * n), _, _, at_start(under + slots)) }
 
     fn seen(x: View) → Native::Mach { Native::Mach::mk(Native::with_row(Native::word_at(Native::all_regs(x.gpr)), x), Native::bare(x.mem)) }
 
-    theorem seen_holds({ own: Rights }, { tables: List<u8> }, { base: Linear }, { buffers: List<u8> }, { under, slots: Nat }, { x: View }, h: Ready(own, tables, base, buffers, under, slots, x)): Native::Holds(own, h.outer, seen(x), x) { Native::Holds::mk(λ l small => chain(nth_word(Native::all_regs(x.gpr))(l, small), map_eq(λ(w: Bits(64)) => Some(w), _, _, flip(Native::below_row(_, x, l, small)))), Refl(), λ j no => false_elim(below_zero(j, no)), λ _ _ => Refl(), Refl(), Native::row_there(_, x)) }
+    theorem seen_holds({ own: Rights }, { tables: List<u8> }, { base: Linear }, { buffers: List<u8> }, { under, slots: Nat }, { x: View }, h: Ready(own, tables, base, buffers, under, slots, x)): Native::Holds(own, h.outer, seen(x), x) { Native::Holds::mk(λ l small => chain(nth_word(Native::all_regs(x.gpr))(l, small), map_eq(λ(w: Bits(64)) => Some(w), _, _, flip(Native::below_row(_, x, l, small)))), Refl(), λ j no => false_elim(below_zero(j, no)), λ _ _ => Refl(), Refl(), Native::row_there(_, x), λ was => was) }
 
     theorem buffers_place(buffers: List<u8>): Range::Inside(Range::mk(buffers_at, len(buffers)), Range::mk(home, kept_size + len(buffers))) { Range::part(home, kept_size + len(buffers), kept_size, len(buffers), le_refl(_)) }
 
@@ -257,7 +245,7 @@ namespace Elf {
         Native::HandedOver::mk(h.areas, Native::HasConstants::mk(Refl(), Refl()), λ i => match i {
             Zero => λ on => impossible_ft(chain(flip(kept), on)),
             Succ(_) => λ _ => Native::write_part(f, _, _, buffers_place(buffers), (h.data_writes, h.data_out))
-        }, Native::Arrived::mk(Refl(), flip(down_), Native::row_seen(now.row, Refl()), now.regs, now.kept, low, Native::called_view(w, _, back, to, down_), tables_there), arguments_there(h.areas.at_, buffers_at, Native::found_words(f, o, g, s.at, c.mem), g.params)(plain, vs, Nil, buffers, Refl(), at_most_below(_, _, _, most_of(kept_size, _), h.few_buffers), buffers_there, λ _ => Refl(), _, 0, words))
+        }, Native::Arrived::mk(Refl(), flip(down_), Native::row_seen(now.row, Refl()), now.regs, now.kept, low, Native::called_view(w, _, back, to, down_), tables_there, now.up), arguments_there(h.areas.at_, buffers_at, Native::found_words(f, o, g, s.at, c.mem), g.params)(plain, vs, Nil, buffers, Refl(), at_most_below(_, _, _, most_of(kept_size, _), h.few_buffers), buffers_there, λ _ => Refl(), _, 0, words))
     }
 
     // ## After the call
@@ -290,11 +278,11 @@ namespace Elf {
         let m := Bytewise::store(w.mem, home, 0, ws);
         let last := Native::after_all(write_request(home, size))(Native::Mach::mk(s'.at, Native::Memory::mk(m, t.mem.world)));
         have top: w.gpr.rsp = x.gpr.rsp := chain(came.home.sp, chain(Linear::plus_plus(h.low, 8 * under, 8 * Succ(facts.slots)), chain(map_eq(λ(k: Nat) => BitVec::add(h.low, BitVec::ofNat(k)), _, _, back_up(under, facts.slots, _, sub_none(_, 6, few))), flip(h.top))));
-        have now: Native::Holds(own, f, s, w) := Native::Holds::mk(came.home.regs, top, λ j no => false_elim(below_zero(j, no)), λ _ _ => Refl(), came.home.kept, came.home.row);
+        have now: Native::Holds(own, f, s, w) := Native::Holds::mk(came.home.regs, top, λ j no => false_elim(below_zero(j, no)), λ _ _ => Refl(), came.home.kept, came.home.row, came.home.up);
         have in_data: Range::Inside(Range::mk(home, kept_size), Range::mk(home, kept_size + len(buffers))) := λ a in_ => lt_of_lt_of_le(_, _, _, in_, first_of(kept_size, len(buffers)));
         have can: Native::CanWrite(f, Range::mk(home, kept_size)) := (λ a in_ => h.data_writes(a, in_data(a, in_)), λ a bad in_ => h.data_out(a, eq_subst_l(λ(r: Range) => Range::Has(r, a), same_stack(h), bad), in_data(a, in_)));
-        have ends: Native::after_all(is_)(s) = last := chain(after_append(keep_words(answer_places)(0), write_request(home, size))(s'), map_eq(Native::after_all(write_request(home, size)), _, _, words_kept(home, answer_places)(0, s', Refl())));
-        have runs: Native::Runs_(own, f, is_, s) := Native::Runs_::mk(Refl(), ((), mem_append(f, keep_words(answer_places)(0), write_request(home, size))(s', keep_mem(f, home, kept_size, can, answer_places)(0, le_refl(kept_size), s', Refl()), ((), ((), ((), ((), ())))))));
+        have ends: Native::after_all(is_)(s) = last := chain(Native::after_append(keep_words(answer_places)(0), write_request(home, size))(s'), map_eq(Native::after_all(write_request(home, size)), _, _, words_kept(home, answer_places)(0, s', Refl())));
+        have runs: Native::Runs_(own, f, is_, s) := Native::Runs_::mk(Refl(), ((), Native::mem_append(f, keep_words(answer_places)(0), write_request(home, size))(s', keep_mem(f, home, kept_size, can, answer_places)(0, le_refl(kept_size), s', Refl()), ((), ((), ((), ((), ())))))));
         let parts := Native::lines_append(own, back, ins_lines(is_), append(ask_linux, append(ins_lines(end_request), ask_linux)), there);
         Eventually::then(ins_run(f, is_)(back, s, w, runs, now, came.home.rip, parts.fst), λ y g_ => {
             let ask := Native::lines_append(own, _, ask_linux, append(ins_lines(end_request), ask_linux), parts.snd);
