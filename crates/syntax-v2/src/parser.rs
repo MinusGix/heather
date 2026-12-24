@@ -576,7 +576,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
         let k = self.kind();
         if !matches!(k, Plus | Minus | Star | Slash | Percent | Then | Compose | Approx | Divides | Concat | Lt | Le |
             Gt | Ge | Bang | Pipe | Eq | Ne | And | Or | Conj | Disj)
-            && !matches!(&self.source[self.ast[self.pos].span], "∙" | "⋄" | "⊓" | "⊔" | "⊕" | "^" | "&" | "~" | "∑" | "∏" | "ᵀ" | "∈" | "∪" | "∩" | "∖" | "⊆")
+            && !matches!(&self.source[self.ast[self.pos].span], "∙" | "⋄" | "⊓" | "⊔" | "⊕" | "^" | "&" | "~" | "∑" | "∏" | "↑" | "ᵀ" | "∈" | "∪" | "∩" | "∖" | "⊆")
         { return self.error("operator"); }
         let first = self.bump().span;
         if matches!(k, Lt | Gt) && self.start() == first.end { self.eat(k); }
@@ -1320,6 +1320,8 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                             && !matches!(ts[j+2].kind, LBrace | RBrace | Semi | Comma | RParen | Eof) {
                             return Some(j);
                         }
+                        // `zero<K> - x` subtracts, and nobody writes a sign with a space after it.
+                        if ts[j+1].kind == Minus && ts[j+1].span.end != ts[j+2].span.start { return Some(j) }
                         return (!matches!(ts[j+1].kind,
                             Ident | Nat | Str | Format | FormatStart | Sort | Hole | At | Minus | Bang | Not |
                             Match | If | Corec | By | LAngle | Exists)).then_some(j);

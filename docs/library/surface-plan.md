@@ -305,7 +305,7 @@ Three that were meant to be good, [rsa](../../lib/std/number/rsa.hthr), [clock](
 | Remark | What came of it | State |
 |---|---|---|
 | `match Mod::eq_dec(x, 0)` is weird | `if zero: x = 0 { … } else { … }` | done in `lib/std/number` |
-| `Mod::of_nat(a)` everywhere | `↑a`, see 411 below | open, [[casting-standard]] |
+| `Mod::of_nat(a)` everywhere | `↑a`, see 411 below | done in `lib/std/number` |
 | What does the theorem of RSA mean, is there a function? | `PublicKey`, `SecretKey`, `encrypt`, `decrypt` and `decrypt_encrypt` | done |
 | A theorem whose statement runs a program is nice | `let time := clock.now(); was <= time` in [clock.hthr](../../lib/std/world/clock.hthr#L59). It works today, with a block after the colon | done |
 | What is `Operator::Order`? Is there a proper hierarchy? | The class behind `<` and `<=`, without laws. There was no hierarchy, see 414 below | building, [[one-order-hierarchy]] |

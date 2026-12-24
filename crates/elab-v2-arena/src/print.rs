@@ -667,6 +667,10 @@ impl<'a> Printer<'a> {
             let text = self.form("Id", &[(carrier, false), (x, true), (y, true)]);
             return if op == "==" { (ATOM, text) } else { (ARROW, format!("{text} -> Empty")) };
         }
+        if self.both_float(x, y) {
+            let (x, ty) = (self.value(x, 0, true), self.term(carrier, 0, false));
+            return (COMPARE, format!("({x}: {ty}) {op} {}", self.value(y, COMPARE + 1, true)))
+        }
         // The left side gives the type, unless it is a number.
         let number = self.is_number(x);
         let (p, q) = (x, y);
@@ -695,12 +699,20 @@ impl<'a> Printer<'a> {
             && let Some(n) = self.a.words(self.a.get(args[0])) && !matches!(n[..], [] | [1]) {
             return (ATOM, self.write(k1_arena::nat::decimal(&n)))
         }
+        if known && let Some(x) = self.raised(t) {
+            // `↑x` in it would be a step to another type than the shortest way has.
+            let inner = if self.raised(x).is_some() && let Some(ty) = self.float_type(x) {
+                format!("({}: {ty})", self.term(x, 0, true))
+            } else { self.term(x, ATOM, false) };
+            // `↑x ^ 2` is `(↑x) ^ 2`.
+            return (PREFIX + 1, format!("↑{inner}"))
+        }
         if let Some((op, args)) = self.operation(t).filter(|x| x.0 != declared::NUMERAL)
             && (known || !args.is_empty())
         {
             // A sign doesn't hide what type a number has.
             if known && let [x] = args[..] && op == "-" && self.is_number(x) { return (PREFIX, format!("-{}", self.term(x, PREFIX, true))) }
-            return self.infix(op, &args);
+            return self.infix(op, &args, known);
         }
         let (head, args) = self.a.head_args(t);
         match head {
@@ -1072,12 +1084,6 @@ impl<'a> Printer<'a> {
             if let Some(op) = found { return Some((op, vec![x, y])) }
         }
         if let [x] = args[..] && self.is(id, "std::core::bool", "Bool::not") && m.operator("!").is_none() { return Some(("!", vec![x])) }
-        // `x + y` of rationals computes to `radd(x, y)` where their field is known.
-        if args.len() <= 2 && let Some(name) = self.name(id) && let Some((op, n)) = match &*name {
-            "Rat::of_nat" => Some((declared::NUMERAL, 1)), "radd" => Some(("+", 2)), "rmul" => Some(("*", 2)), "rsub" => Some(("-", 2)), "rneg" => Some(("-", 1)),
-            "rLe" => Some(("<=", 2)), "rLt" => Some(("<", 2)), "rzero" => Some(("0", 0)), "rone" => Some(("1", 0)),
-            _ => None,
-        } && args.len() == n && m.is_taken("Rat::field") { return Some((op, args)) }
         if let [x, y] = args[..] && let Some(op) = [("div", "/", Binary::Div), ("mod", "%", Binary::Rem)].into_iter()
             .find(|x| self.is(id, "std::num::nat", x.0) && plain(x.2)) {
             return Some((op.1, vec![x, y]))
@@ -1088,7 +1094,12 @@ impl<'a> Printer<'a> {
                 "/" => Some(Binary::Div), "%" => Some(Binary::Rem), "<" => Some(Binary::Lt), "<=" => Some(Binary::Le),
                 _ => None,
             };
-            if kind.is_none_or(plain) && (kind.is_some() || m.operator(op).is_none()) { return Some((op, given)) }
+            // With everything shown, so is the proof that an inverse takes.
+            if kind.is_none_or(plain) && (kind.is_some() || m.operator(op).is_none()) && !(self.full && op == declared::INVERSE) {
+                if op == "+" && plain(Binary::Sub) && m.operator("-").is_none() && !self.subtracts(id)
+                    && let Some(("-", y)) = self.operation(given[1]) && let [y] = y[..] { return Some(("-", vec![given[0], y])) }
+                return Some((op, given))
+            }
         }
         let (class, field) = self.m.projection(id)?;
         let f = &m.families[&class];
@@ -1133,6 +1144,10 @@ impl<'a> Printer<'a> {
                 .chain(family.params.iter().map(|_| instance::Head::Any)).collect()).map(|x| x.0).filter(|&id| m.knows(id)).collect();
             for id in ids {
                 let Some((params, operands, term)) = self.method(id, class, field) else { continue };
+                // `rem := imod` leaves the operands out.
+                let taken = match symbol { "neg" | "count" | "[]" => operands, _ => operands.max(2) };
+                let Some(term) = self.with_operands(term, taken - operands) else { continue };
+                let operands = taken;
                 let (Global(head, _), args) = self.a.head_args(term) else { continue };
                 // One that only passes its operands on would be found everywhere.
                 if args.is_empty() { continue }
@@ -1140,19 +1155,83 @@ impl<'a> Printer<'a> {
                 found.entry(head).or_default().push(Meaning { symbol, params, operands, term });
             }
         }
+        // `x + y` of rationals computes to `radd(x, y)`, as the instance of their field says.
+        let mut classes: Vec<_> = m.families.iter().filter(|(_, f)| f.class).map(|(&id, f)| (id, f.params.len())).collect();
+        classes.sort_unstable();
+        for (class, params) in classes {
+            let mut ids: Vec<_> = m.instances.candidates(std::iter::once(instance::Head::Global(class))
+                .chain((0..params).map(|_| instance::Head::Any)).collect()).map(|x| x.0).filter(|&id| m.knows(id)).collect();
+            ids.sort_unstable();
+            for id in ids { self.declared_meanings(id, &mut found); }
+        }
         let found = Rc::new(found);
         self.meanings = Some(found.clone());
         found
     }
 
+    /// What an instance has for the operators that its class, or one that the
+    /// class extends, declares.
+    fn declared_meanings(&mut self, id: u32, found: &mut HashMap<u32, Vec<Meaning>>) {
+        let m = self.m;
+        let Some((params, body)) = self.instance_body(id) else { return };
+        let numbers = self.has_every_number(id);
+        let mut todo = vec![body];
+        while let Some(x) = todo.pop() {
+            let (Global(ctor, _), fields) = self.a.head_args(x) else { continue };
+            let Some(family) = m.built_by(ctor).and_then(|id| m.families.get(&id)).filter(|f| f.class) else { continue };
+            let Some(fields) = fields.get(family.params.len()..) else { continue };
+            todo.extend(fields);
+            for (op, field) in &family.operators {
+                let (Some((symbol, taken)), Some(&(mut term))) = (declared::shown(op), fields.get(*field)) else { continue };
+                if matches!(symbol, "0" | "1" | declared::NUMERAL) && !numbers { continue }
+                let mut operands = 0;
+                while let Lam(_, inner) = self.a.get(term) { term = inner; operands += 1; }
+                let Some(term) = self.with_operands(term, taken.saturating_sub(operands)) else { continue };
+                let (Global(head, _), args) = self.a.head_args(term) else { continue };
+                // The function has these operands last, and no others.
+                if operands > taken || args.len() < taken || m.projection(head).is_some() || m.arith_op(head).is_some()
+                    || !args[args.len() - taken..].iter().zip((0..taken as u32).rev()).all(|(&x, i)| self.a.get(x) == Var(i)) { continue }
+                found.entry(head).or_default().push(Meaning { symbol, params, operands: taken, term });
+            }
+        }
+    }
+
+    /// `f(x, y)`, for the `f` of an instance that leaves this many operands out.
+    fn with_operands(&mut self, f: E, count: usize) -> Option<E> {
+        let mut f = self.a.shift(f, count as u32).ok()?;
+        for i in (0..count as u32).rev() { f = self.a.put(Var(i)).and_then(|x| self.a.put(App(f, x))).ok()?; }
+        Some(f)
+    }
+
+    /// Whether numerals of any size stand for values of the type that this
+    /// instance is for. For words they don't, and a multiset has only `0`.
+    fn has_every_number(&mut self, id: u32) -> bool {
+        let m = self.m;
+        let Some(signature) = self.signature(id) else { return false };
+        let (Global(class, _), args) = self.a.head_args(signature.result) else { return false };
+        let Some(Global(carrier, _)) = args.first().map(|&t| self.a.head_of(t)) else { return false };
+        if !m.gives_operators(class).contains(&declared::NUMERAL) { return false }
+        let Some(literal) = m.library(operators::HOME, "Operator::Literal") else { return true };
+        let Some(limit) = m.families[&literal].projections.iter().position(|p| p == "limit") else { return true };
+        let ids: Vec<_> = m.candidates(vec![instance::Head::Global(literal), instance::Head::Global(carrier)]).iter().map(|x| x.0).collect();
+        // `None`, or `Some(most)`.
+        !ids.into_iter().any(|id| self.method(id, literal, limit).is_some_and(|(_, _, limit)| self.a.head_args(limit).1.len() == 2))
+    }
+
+    /// The body of an instance, and how many parameters it is under.
+    fn instance_body(&mut self, id: u32) -> Option<(usize, E)> {
+        let &body = self.m.definitions.get(id as usize)?.as_ref()?;
+        let ls = self.a.levels.list(vec![0; self.m.arity(id) as usize]).ok()?;
+        let mut body = self.a.import(self.m, body, ls, 0).ok()?;
+        let mut params = 0;
+        while let Lam(_, inner) = self.a.get(body) { body = inner; params += 1; }
+        Some((params, body))
+    }
+
     // The body of a method in an instance, under all its parameters.
     fn method(&mut self, id: u32, class: u32, field: usize) -> Option<(usize, usize, E)> {
         let m = self.m;
-        let &body = m.definitions.get(id as usize)?.as_ref()?;
-        let ls = self.a.levels.list(vec![0; m.arity(id) as usize]).ok()?;
-        let mut body = self.a.import(m, body, ls, 0).ok()?;
-        let mut params = 0;
-        while let Lam(_, inner) = self.a.get(body) { body = inner; params += 1; }
+        let (params, body) = self.instance_body(id)?;
         let (Global(ctor, _), fields) = self.a.head_args(body) else { return None };
         if m.built_by(ctor) != Some(class) { return None }
         let mut body = *fields.get(m.families[&class].params.len() + field)?;
@@ -1172,6 +1251,14 @@ impl<'a> Printer<'a> {
             return Some((x.symbol, given))
         }
         None
+    }
+
+    /// Whether the type that this function gives has its own subtraction.
+    fn subtracts(&mut self, id: u32) -> bool {
+        let Some(ty) = self.signature(id).map(|s| self.a.head_of(s.result)) else { return false };
+        let meanings = self.meanings();
+        meanings.iter().any(|(&f, all)| all.iter().any(|x| x.symbol == "-" && x.operands == 2)
+            && self.signature(f).is_some_and(|s| self.a.head_of(s.result) == ty))
     }
 
     // `i`, for the number that `i` counts as.
@@ -1360,11 +1447,62 @@ impl<'a> Printer<'a> {
     /// Whether this is only a number, so that its text doesn't tell its type.
     fn is_number(&mut self, x: E) -> bool {
         matches!(self.a.get(x), Lit(_) | Big(_)) || self.word(x).is_some() || match self.operation(x) {
-            Some((declared::NUMERAL, args)) => matches!(self.a.get(args[0]), Lit(2..) | Big(_)),
-            Some(("-", args)) if let [x] = args[..] => self.is_number(x),
+            Some((declared::NUMERAL, args)) => !matches!(self.a.get(args[0]), Lit(0 | 1)),
+            Some(("+" | "-" | "*" | "/" | "%", args)) => args.iter().all(|&x| self.is_number(x)),
             Some((_, args)) => args.is_empty(),
-            None => false,
+            None => self.raised(x).is_some() || self.base(x).is_some_and(|x| self.is_number(x)),
         }
+    }
+
+    /// The `x` of `x ^ n`.
+    fn base(&mut self, t: E) -> Option<E> {
+        let (Global(id, _), args) = self.a.head_args(t) else { return None };
+        (self.m.symbol_of(id) == Some("^") && args.len() == self.signature(id)?.domains.len()).then(|| args[args.len() - 2])
+    }
+
+    /// The type of a number that is written without it.
+    fn float_type(&mut self, x: E) -> Option<String> {
+        if let Some(x) = self.base(x) { return self.float_type(x) }
+        let Some(ty) = self.type_of(x) else {
+            // The operands have the same type.
+            return self.operation(x)?.1.into_iter().find_map(|x| self.float_type(x))
+        };
+        Some(self.term(ty, 0, false))
+    }
+
+    /// Whether two sides are numbers, and one has a `↑`, so that nothing says what type they have.
+    fn both_float(&mut self, x: E, y: E) -> bool {
+        !self.full && self.is_number(x) && self.is_number(y) && (self.floats(x) || self.floats(y))
+    }
+
+    fn floats(&mut self, x: E) -> bool {
+        self.raised(x).is_some() || self.base(x).is_some_and(|x| self.floats(x)) || self.operation(x).is_some_and(|(_, args)| args.iter().any(|&x| self.floats(x)))
+    }
+
+    /// The `x` of `↑x`, from one step or from the shortest way of several.
+    fn raised(&mut self, t: E) -> Option<E> {
+        if self.full { return None }
+        // A number is written without it.
+        let number = |el: &Self, x| el.a.words(el.a.get(x)).is_some();
+        if let Some((declared::NUMERAL, args)) = self.operation(t) { return args.first().copied().filter(|&x| !number(self, x)) }
+        let (mut found, mut at, mut way) = (None, t, vec![]);
+        while let (Global(id, _), args) = self.a.head_args(at)
+            && (self.m.symbol_of(id) == Some(cast::UP) || self.m.whole_number() == Some(id)) {
+            let modes = self.m.modes.get(&id).map_or(&[][..], Vec::as_slice);
+            let slot = (0..args.len()).find(|&i| !modes.get(i).is_some_and(|p| matches!(p.mode, Mode::Implicit | Mode::Inst)))?;
+            if slot + 1 != args.len() || number(self, args[slot]) { break }
+            way.insert(0, id);
+            let (from, to) = self.m.step_of(id).ok()?;
+            // A function to every type of a class is for those that no other goes to.
+            if to == cast::Kind::Any && !args.first().is_some_and(|&t| matches!(self.a.head_of(t), Var(_))) { break }
+            let (_, to) = self.m.step_of(*way.last()?).ok()?;
+            // One step is always the way. Of several, only the shortest, and a
+            // `Nat` could have a way of its own.
+            if way.len() > 1 && (from == cast::Kind::Nat || self.m.ways(from, to) != [way.clone()]) { break }
+            at = args[slot];
+            found = Some(at);
+        }
+        found
     }
 
     // The number of a word that could be written as one.
@@ -1377,7 +1515,7 @@ impl<'a> Printer<'a> {
         (fits && self.m.library(operators::HOME, "Operator::Literal").is_some()).then(|| k1_arena::nat::decimal(&n))
     }
 
-    fn infix(&mut self, op: &str, args: &[E]) -> (u8, String) {
+    fn infix(&mut self, op: &str, args: &[E], known: bool) -> (u8, String) {
         match *args {
             // The proof that it has an inverse goes without saying.
             [x, _] if op == declared::INVERSE => (ATOM, format!("{}⁻¹", self.term(x, ATOM, false))),
@@ -1393,6 +1531,13 @@ impl<'a> Printer<'a> {
                 let count = matches!(op, "<<" | ">>");
                 let number = !count && self.is_number(x);
                 let y = if count { self.position(y).unwrap_or(y) } else { y };
+                if !count && self.both_float(x, y) {
+                    // Where a module links an operator to a class, only an operand tells the type.
+                    if !matches!(op, "<" | "<=" | "≈" | "∣") && self.m.operator(op).is_none() { return (own, format!("{} {op} {}", self.term(x, l, known), self.term(y, r, true))) }
+                    if let Some(ty) = self.float_type(x) {
+                        return (own, format!("({}: {ty}) {op} {}", self.term(x, 0, true), self.term(y, r, true)))
+                    }
+                }
                 let (x, y) = (self.term(x, l, number), self.term(y, r, !number));
                 (own, format!("{x} {op} {y}"))
             }

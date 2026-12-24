@@ -10,14 +10,14 @@ fn Mod::inverse({ n: ℕ }, x: Mod(n)) → Mod(n) { Mod::of(bezout(x.remainder, 
 theorem inverse_computes: Mod::inverse((3: Mod(7))) = 5 { Refl() }
 
 // `a * x + n * y = 1` says that `a * x = 1` mod `n`.
-theorem Coprime::mul_bezout({ a, n: ℕ }, h: Coprime(a, n)): (Mod::of_nat(a): Mod(n)) * Mod::of(bezout(a, n).fst) = 1 {
+theorem Coprime::mul_bezout({ a, n: ℕ }, h: Coprime(a, n)): (↑a: Mod(n)) * Mod::of(bezout(a, n).fst) = 1 {
     let x := bezout(a, n).fst;
     let y := bezout(a, n).snd;
     have same: (Mod::of(OfNat(a) * x): Mod(n)) = Mod::of(1) := Mod::of_eq(-y, by ring(Coprime::bezout_one(h)));
     trans(_, _, _, Mod::of_mul(n, OfNat(a), x), same)
 }
 
-theorem Coprime::invertible({ a, n: ℕ }, h: Coprime(a, n)): Invertible((Mod::of_nat(a): Mod(n))) { ⟨_, Coprime::mul_bezout(h)⟩ }
+theorem Coprime::invertible({ a, n: ℕ }, h: Coprime(a, n)): Invertible((↑a: Mod(n))) { ⟨_, Coprime::mul_bezout(h)⟩ }
 
 namespace Invertible {
     theorem one({ n: ℕ }): Invertible((1: Mod(n))) { ⟨1, by ring⟩ }
@@ -31,7 +31,7 @@ namespace Invertible {
     theorem cancel({ n: ℕ }, { x, y, z: Mod(n) }, h: Invertible(x), same: x * y = x * z): y = z { by ring(h.proof, same) }
 
     // A common divisor of `a` and `n` divides `a * b - n * k = 1`.
-    theorem coprime({ a, n: ℕ }, h: Invertible((Mod::of_nat(a): Mod(n)))): Coprime(a, n) {
+    theorem coprime({ a, n: ℕ }, h: Invertible((↑a: Mod(n)))): Coprime(a, n) {
         let b: Int := h.witness.value;
         have whole: (Mod::of(OfNat(a) * b): Mod(n)) = Mod::of(1) := {
             rw(-Mod::of_mul(n, OfNat(a), b), Mod::of_value(h.witness));
@@ -48,16 +48,16 @@ namespace Invertible {
 }
 
 theorem Mod::mul_inverse({ n: ℕ }, pos: 0 < n, { x: Mod(n) }, h: Invertible(x)): x * x.inverse = 1 {
-    have same: Mod::of_nat(x.remainder) = x := Mod::of_nat_remainder(pos, x);
+    have same: ↑x.remainder = x := Mod::of_nat_remainder(pos, x);
     rw(-same) in h;
-    have one: Mod::of_nat(x.remainder) * x.inverse = 1 := Coprime::mul_bezout(Invertible::coprime(h));
+    have one: ↑x.remainder * x.inverse = 1 := Coprime::mul_bezout(Invertible::coprime(h));
     rw(same) in one;
     one
 }
 
 namespace Prime {
     theorem invertible({ p: ℕ }, h: Prime(p), { x: Mod(p) }, g: ¬(x = 0)): Invertible(x) {
-        have same: Mod::of_nat(x.remainder) = x := Mod::of_nat_remainder(h.pos, x);
+        have same: ↑x.remainder = x := Mod::of_nat_remainder(h.pos, x);
         have apart: ¬(p ∣ x.remainder) := λ divides => g(?zero);
         rw(-same);
         Coprime::invertible(Coprime::symm(h.coprime(apart)));

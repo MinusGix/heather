@@ -38,7 +38,7 @@ namespace Mod {
     // The number from `0` up to `n - 1` that is `x`, for `0 < n`.
     fn remainder({ n: ℕ }, x: Mod(n)) → ℕ { toNat(x.value) }
 
-    fn of_nat({ n: ℕ }, k: ℕ) → Mod(n) { of(OfNat(k)) }
+    fn of_nat as ↑({ n: ℕ }, k: ℕ) → Mod(n) { of(OfNat(k)) }
 
     fn add({ n: ℕ }, x, y: Mod(n)) → Mod(n) { of(x.value + y.value) }
 
@@ -158,28 +158,28 @@ namespace Mod {
 }
 
 namespace Mod {
-    theorem of_nat_eq({ a, b, n: ℕ }, h: a % n = b % n): (of_nat(a): Mod(n)) = of_nat(b) {
+    theorem of_nat_eq({ a, b, n: ℕ }, h: a % n = b % n): (↑a: Mod(n)) = ↑b {
         have ⟨k, hk⟩ := Nat::factor_of_mod_eq(h);
         of_eq(k, hk)
     }
 
-    theorem of_nat_inj({ a, b, n: ℕ }, h: (of_nat(a): Mod(n)) = of_nat(b)): a % n = b % n {
+    theorem of_nat_inj({ a, b, n: ℕ }, h: (↑a: Mod(n)) = ↑b): a % n = b % n {
         have ⟨k, hk⟩ := factor(h);
         Nat::mod_eq(k, hk)
     }
 
-    theorem same_number({ a, b, n: ℕ }, left: a < n, right: b < n, h: (of_nat(a): Mod(n)) = of_nat(b)): a = b {
+    theorem same_number({ a, b, n: ℕ }, left: a < n, right: b < n, h: (↑a: Mod(n)) = ↑b): a = b {
         have same: a % n = b % n := of_nat_inj(h);
         rw(mod_of_lt(a, n, left), mod_of_lt(b, n, right)) in same;
         same
     }
 
-    theorem remainder_of_nat(a, n: ℕ): remainder((of_nat(a): Mod(n))) = a % n {
+    theorem remainder_of_nat(a, n: ℕ): remainder((↑a: Mod(n))) = a % n {
         have same: toNat(OfNat(a) % OfNat(n)) = a % n := by rw(Int::mod_of_nat(a, n));
         same
     }
 
-    theorem of_nat_remainder({ n: ℕ }, pos: 0 < n, x: Mod(n)): of_nat(remainder(x)) = x {
+    theorem of_nat_remainder({ n: ℕ }, pos: 0 < n, x: Mod(n)): ↑remainder(x) = x {
         have low: 0 <= x.value % OfNat(n) := Int::mod_nonneg(x.value, pos);
         rw(value_mod(x)) in low;
         have same: OfNat(toNat(x.value)) = x.value := ofNat_toNat(x.value, low);
@@ -202,22 +202,22 @@ inst fn Mod::decide(implicit n: ℕ, implicit x: Mod(n), implicit y: Mod(n)) →
 inst fn Mod::same_decidable({ n: ℕ }) → DecidableRel<Mod(n)>(λ x y => x = y) { DecidableRel::mk(λ x y => (Mod::decide: Decide<x = y>).dec) }
 
 namespace Mod {
-    theorem of_nat_add(n, a, b: ℕ): (of_nat(a): Mod(n)) + of_nat(b) = of_nat(a + b) { of_add(n, OfNat(a), OfNat(b)) }
+    theorem of_nat_add(n, a, b: ℕ): (↑a: Mod(n)) + ↑b = ↑(a + b) { of_add(n, OfNat(a), OfNat(b)) }
 
-    theorem of_nat_mul(n, a, b: ℕ): (of_nat(a): Mod(n)) * of_nat(b) = of_nat(a * b) {
+    theorem of_nat_mul(n, a, b: ℕ): (↑a: Mod(n)) * ↑b = ↑(a * b) {
         rw(of_mul(n, OfNat(a), OfNat(b)), Int::of_nat_mul(a, b));
         Refl()
     }
 
-    theorem of_nat_pow(n, a, k: ℕ): (of_nat(a): Mod(n)) ^ k = of_nat(a ^ k) {
+    theorem of_nat_pow(n, a, k: ℕ): (↑a: Mod(n)) ^ k = ↑(a ^ k) {
         match k {
             0 => Refl(),
             j + 1 with (ih) => {
                 have parts: a ^ j * a = a ^ Succ(j) := Refl();
                 calc {
-                    (of_nat(a): Mod(n)) ^ Succ(j) = (of_nat(a ^ j): Mod(n)) * of_nat(a) := by rw(-ih),
-                    _ = of_nat(a ^ j * a) := of_nat_mul(n, a ^ j, a),
-                    _ = of_nat(a ^ Succ(j)) := by rw(parts),
+                    (↑a: Mod(n)) ^ Succ(j) = (↑(a ^ j): Mod(n)) * ↑a := by rw(-ih),
+                    _ = ↑(a ^ j * a) := of_nat_mul(n, a ^ j, a),
+                    _ = ↑(a ^ Succ(j)) := by rw(parts),
                 }
             },
         }
