@@ -473,8 +473,14 @@ impl Reader<'_, '_, '_> {
             let args = [0, at - 1, at].iter().map(|k| self.t.term(&e.args[have - 1 - k])).collect::<Result<Vec<_>>>()?;
             let lanes = self.t.call("Lanes", &args[..2])?;
             if self.machine(lanes)?.is_none() { continue }
+            if name != "Lanes::together" && have == at + if name == "Lanes::both" { 3 } else { 2 } {
+                let key = self.spelled(e)?;
+                if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
+                let all = e.args.iter().rev().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
+                if let Some((rule, found)) = self.apart(have - at - 1, &all)? { return Ok(Some(View::Run(key, Run::Same(rule, found)))) }
+            }
             let from = if name == "Lanes::together" { ". The value that `together` starts with has to be one that changes nothing, such as 0 for `+`" } else { "" };
-            return self.refuse(args[2], &format!("no instruction does this with all lanes at once. There are some for `+`, `-`, `&`, `|` and `⊕`, and for `*` on words of 16 bits{from}"))
+            return self.refuse(args[2], &format!("no instruction does this with all lanes at once. There are some for `+`, `-`, `&`, `|` and `⊕`, for `==`, `<` and `<=` on words of up to 32 bits, and for `*` on words of 16 bits{from}"))
         }
         // A loop that no theorem puts in another form.
         if id == self.t.id("Loop::run") && have == 4 {

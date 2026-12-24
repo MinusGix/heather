@@ -39,8 +39,9 @@ The same types are fine as the statement of a theorem. All of them check with pa
 
 ## Done when
 
-`a`, `b`, `d` and `f` check.
+`a`, `b`, `d` and `f` check, and `g` says what to write.
 
 ## Log
 
+- 2026-12-24: One more: `have h: i + 0 = if i = i { i } else { 0 } := by omega;` says "expected ;, found `:=`" at the `:=`, also with parentheses around the `if`. `(if i = i { i } else { 0 }) = i := …` and `i + 0 = (i) := …` do parse. Found in [paths.hthr](../lib/std/linear/paths.hthr).
 - 2026-12-24: Also in the body of a `fn` that returns a `Sort`, behind an arrow in parentheses: `fn f(G: Sort, a, b: ℕ) → Sort { G ∧ (a <= b → a = b) }` says "expected type" at the second `a`. The same type is read in the statement of a theorem, and with `(a = b)` in parentheses. Found in lib/std/cost/native/notes.hthr, where a struct with two fields reads better anyway.

@@ -173,7 +173,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   filled in the same way, as in `VCons(_, 7, rest)`.
 - `record Regs extends User as user { … }` keeps a `user` field. `r.rip`,
   `r with { rip = v }` and `Regs { rip: v, … }` reach through it. An instance of a
-  class gives the fields of its parents the same way.
+  class gives the fields of its parents the same way. If a parent has an instance already,
+  leave all of its fields out: `Field { inv: …, mul_inv: …, one_ne_zero: … }` finds the ring.
 - With `<K: OrderedField>`, `K.le_of_close(h)` is the theorem `OrderedField::le_of_close`,
   written like the laws of the class.
 - With `hf: Deriv(d, f, p)`, `hf.add(hg)` is `Deriv::add(hf, hg)`, also when `Deriv` only stands
@@ -317,6 +318,8 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
   | `while` | `Loop::repeat_rule` | the state. It also takes what to conclude, and why it follows once the test fails |
   | `for i in n` | `Loop::count_rule` | the number of the round and the state. It holds for `n` at the end |
   | `for i in w`, with a word `w` | `Loop::count_by_rule` | the same: a number, which the word holds |
+  | the same, and the body uses `i` as a word | `Loop::word_rule` in `std::data::bitvec::loop_rule` | `i.toNat()` and the state |
+  | two loops that write a matrix, row after row | `Rows::fill_rule` in `std::linear::rows` | nothing: it takes the matrix, where an entry belongs, and that each value is the entry |
   | `for x in xs` | `Loop::each_rule` | the rest of the list and the state. It holds for `Nil` at the end |
   | `for x in xs` | `Loop::each_same` | nothing: it takes a value of the rest and the state that no round changes, and says that it is the same at the end |
 
