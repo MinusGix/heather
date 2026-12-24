@@ -48,3 +48,4 @@ The three columns are about the same, and the limit in `library.rs` is down agai
 - 2026-12-24: The tries, heaps and union-find with proofs as fields (`lib/std/data/{map,heap,uf}`) have 43 more, so the limit is 344. 19 of them compute examples. With 100 million steps 12 are left:
   `Trie::len_onto`, `get_leave`, `agree_remove` and `agree_insert` of `PriorityQueue`, and 8 in `uf`, four of which are its examples. Again the statements are about functions on structures that hold
   proofs. That those are opened first is still a guess for these.
+- 2026-12-24: Both together, after the merge: 412. 366 with `lib/std/memory`, and 46 in `lib/std/data/{tree,map,heap,uf}`. `UnionFind::eight_elements` counts in the group of `std/cost` now, which has all steps.
