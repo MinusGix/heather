@@ -5,7 +5,7 @@ labels: [k1,native,reader]
 area: heather-in-heather
 milestone: [none]
 created: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 `by read` (`lib/native/read.hthr`) reads a loop with several results once per result. The
@@ -20,5 +20,16 @@ on a value that isn't stored is read twice, and the second time is after a store
 [Section 10 of the design](../docs/native/compiler-design.md) has the numbers: one loop halves the time of
 `sum`. It recommends that the reader does it, as it knows that the values come from one loop.
 
-**Done when** `sort_native` and `planned_native` compile (`(compile_native(…)).ok = true` by `Refl()`), and
+It isn't only about loops with several results. Dumping the code of small functions that keep their list in a `Buffer` showed two copies, though
+only the buffer comes out, for:
+
+- a `for` in a `for`,
+- a call in a loop, when the routine returns a `Buffer`,
+- a loop in a routine that returns a `Buffer` and not its `items`,
+- an `if` in a loop, with stores in one arm.
+
+A single loop that returns `to.items` is read once. The [ownership design](../docs/language/ownership-k1-design.md) needs all of these read once, since a second copy starts from a
+buffer that the first has changed.
+
+**Done when** the four cases above are read once, `sort_native` and `planned_native` compile (`(compile_native(…)).ok = true` by `Refl()`), and
 `sum` has one loop.

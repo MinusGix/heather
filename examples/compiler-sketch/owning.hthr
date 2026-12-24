@@ -2413,8 +2413,8 @@ namespace Native {
 }
 
 // ## Insertion sort
-// `sort` in lib/native/examples/sort.hthr, with its inner loop read once. The reader makes one copy
-// of that loop for the buffer and one for the counter, and the second copy starts from a
+// As `sort` in lib/native/examples/sort.hthr, but written by hand. The reader makes one copy of
+// the inner loop for the buffer and one for the counter, and the second copy starts from a
 // buffer that is gone.
 namespace Native {
     fn sort_code → Code([[bytes()]], Table::of_list([bytes(), count()])) {
@@ -2431,7 +2431,7 @@ namespace Native {
                                     Code::jump(_, _, _, In::here(_, _), (at_place(10, Refl()), (at_place(15, Refl()), ()))))),
                                 Code::jump(_, _, _, In::there(_, _, _, In::here(_, _)), (at_place(7, Refl()), ())))))))),
                     Code::jump(_, _, _, In::there(_, _, _, In::here(_, _)), (at_place(7, Refl()), ()))))),
-                    Code::set(_, _, Op::word(Width::w64, 1), (), Code::set(_, _, Op::arith(Arith::plus, Width::w64), (at_place(3, Refl()), (at_place(7, Refl()), ())), Code::jump(_, _, _, In::here(_, _), (at_place(8, Refl()), (at_place(6, Refl()), ())))))
+                Code::set(_, _, Op::word(Width::w64, 1), (), Code::set(_, _, Op::arith(Arith::plus, Width::w64), (at_place(3, Refl()), (at_place(7, Refl()), ())), Code::jump(_, _, _, In::here(_, _), (at_place(8, Refl()), (at_place(6, Refl()), ())))))
             ),
             Code::jump(_, _, _, In::there(_, _, _, In::here(_, _)), (at_place(4, Refl()), ()))))))
     }
@@ -2452,6 +2452,17 @@ fn first_then_native → Native(first_then) { by read }
 
 // `xs` (0) is used, but the result of the store (3) has taken its place.
 theorem read_too_late: owns(first_then_native(), Native::lends_first()) == Some(Native::Refused::used_up(0, 3)) { Refl() }
+
+// `old` is the list before the store.
+fn first_lent(xs: &mut List<u8>, h: 0 < len(xs)) → u8 {
+    let old = xs;
+    xs[(0: u64)] := 7;
+    old[(0: u64)]
+}
+
+fn first_lent_native → Native(first_lent) { by read }
+
+theorem lent_and_read_too_late: owns(first_lent_native(), Native::Deal::mk([0], |_| [Native::Held::other, Native::Held::is_(0)])) == Some(Native::Refused::used_up(0, 3)) { Refl() }
 
 // A caller who only lends `xs` for reading doesn't want it changed.
 theorem only_lent_for_reading: owns(first_then_native(), Native::Deal::mk([], |_| [])) == Some(Native::Refused::only_read(0)) { Refl() }

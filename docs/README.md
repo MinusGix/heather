@@ -21,6 +21,7 @@ CLAUDE.md says when each one applies.
 - [The native compiler](native/compiler-design.md) is the main reference for compilation to x86-64: the design in short, a section for each piece, the order of work and the open questions.
 - [Leaving out proofs that are in scope](language/proofs-from-scope-design.md): `K.half_pos` instead of `K.half_pos(hx)`, and `h: P := by omega` for a proof that a tactic finds at each call.
 - [Programs and the outside world](language/outside-world-design.md) says how programs read, write, wait and run forever: they are lent things with `&mut`, without effects or an `Io` value.
+- [Ownership for the new compiler](language/ownership-k1-design.md): when a function may change its buffers in place, what one writes, the proof, and what we take from the old checker.
 - [Adopting Rattle's x86 model](native/rattle-x86-model-design.md) says why the compiler is proved against that machine model, and the order of work.
 - [The x86 model in `lib/x86`](native/rattle-x86-port.md) lists what is translated, every difference from upstream, and how it is compared with Rattle's Lean model.
 - [Native priority graph](native/priorities.md) groups parallel work, proof boundaries and integration tests.
