@@ -30,6 +30,7 @@ namespace Elf {
             Nil => true,
             Cons(u, _) with (rest) => match u {
                 thing(_) => false,
+                owning(_) => false,
                 _ => rest
             }
         }
@@ -54,6 +55,7 @@ namespace Elf {
             Cons(u, _) with (rest) => match u {
                 word(w) => λ vs home k => Cons(Bits::zext(64, vs.fst), rest(vs.snd, home, k)),
                 bit => λ vs home k => Cons(Native::bit_word(vs.fst), rest(vs.snd, home, k)),
+                owning(_) => λ vs home k => Cons(BitVec::ofNat(0), rest(vs.snd, home, k)),
                 buffer(w) => λ vs home k => Cons(Native::constant_at(home, k), Cons(BitVec::ofNat(len(vs.fst)), rest(vs.snd, home, k + len(Native::table_bytes(w, vs.fst))))),
                 thing(_) => λ vs home k => rest(vs.snd, home, k)
             }
@@ -98,6 +100,7 @@ namespace Elf {
             Cons(u, us) with (ih) => match u {
                 word(w) => λ plain vs front all is_ small there at_ a k h => (chain(map_eq(Native::low_part(w), _, _, word_first(_, _, _, _, h)), word_kept(w, vs.fst)), ih(plain, vs.snd, front, all, is_, small, there, at_, a + 1, k, words_later(_, _, _, _, h))),
                 bit => λ plain vs front all is_ small there at_ a k h => (word_first(_, _, _, _, h), ih(plain, vs.snd, front, all, is_, small, there, at_, a + 1, k, words_later(_, _, _, _, h))),
+                owning(_) => λ no => impossible_ft(no),
                 buffer(w) => λ plain vs front all is_ small there at_ a k h => {
                     let xs := Native::table_bytes(w, vs.fst);
                     let rest := buffer_bytes(us)(vs.snd);

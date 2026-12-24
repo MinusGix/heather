@@ -5,7 +5,7 @@ import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
 import std::num::nat::{ same };
 import std::data::list::list;
-import self::rules;
+import native::owning::rules;
 import self::rules_right;
 
 namespace Places {

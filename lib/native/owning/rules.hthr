@@ -1,21 +1,23 @@
 // References that can be returned and stored: what programs mean, on values and on a machine
 // with addresses, and the rules that say which references may still be used.
-// docs/language/ownership-k1-design.md explains it. Nothing in `lib` imports these files.
+// docs/language/ownership-k1-design.md explains it. No program is compiled with it yet.
 //
 // A reference means a place: a path in the value of its owner. On the machine it is an address.
 //
 // In order: places, what a program means, the machine, what is known of the names (`Facts`), how each
 // operation changes that (`after`), calls, whose turn it is, and code with blocks and loops.
 //
-// To read:
+// To read. The programs are in `examples`, and the proofs in `proofs`, which a build doesn't load:
 // - `rules`: this file.
 // - `table`: the same rules as data. Each name has a row, with the names it may have to do with.
 // - `check`: the check of a whole program with that table. This is the program that a compiler runs.
 // - `programs`: programs that pass, and some that are refused, with the reason.
-// - `outline`: how code with typed values and labels can get to this check.
 // - `slices`: programs with slices, like quicksort on two halves, an iterator over an array, and a parser that
 //   keeps slices of its input.
-// - `append_in_place`: one of them all the way, from a list to memory.
+//
+// Two files are still in examples/compiler-sketch/references:
+// - `outline`: how code with typed values and labels can get to this check.
+// - `append_in_place`: one of the programs all the way, from a list to memory.
 //
 // What is proved, without axioms:
 // - `check_right`: what passes the check is right (`references_right`).
@@ -50,62 +52,9 @@ import std::num::nat;
 import std::num::nat::{ same };
 import std::data::list::list;
 import native::table;
+export import self::paths;
 
 namespace Places {
-    theorem mapped<A, B>(f: A → B, { x, y: A }, p: x == y): f(x) == f(y) { by rw(p) }
-
-    fn on_side<B>(near: Bool, x, y: B) → B {
-        match near {
-            true => x,
-            false => y
-        }
-    }
-
-    // # Places
-    // A place is a path in the owners' trees, innermost step first: `[2, 0]` is cell 2 of what
-    // lies in the cell of owner 0. `[0]` is that owner's own cell.
-    fn Path → Sort { List<Nat> }
-
-    // `c` is `p`, or lies somewhere below it.
-    fn Under(c, p: Path()) → Sort { Exists<Path()>(|rest| append(rest, p) == c) }
-
-    // `c` lies below `p` and isn't `p`.
-    fn Below(c, p: Path()) → Sort { Exists<Nat>(|i| Exists<Path()>(|rest| Cons(i, append(rest, p)) == c)) }
-
-    // Neither lies in the other.
-    struct Apart(p, q: Path()) {
-        left: Under(p, q) → Empty,
-        right: Under(q, p) → Empty
-    }
-
-    fn eq_path(xs, ys: Path()) → Bool {
-        match xs generalizing (ys) {
-            Nil => match ys {
-                Nil => true,
-                Cons(_, _) => false
-            },
-            Cons(x, _) with (ih) => match ys {
-                Nil => false,
-                Cons(y, ys) => Bool::and(same(x, y), ih(ys))
-            }
-        }
-    }
-
-    fn one_further(i: Nat, o: Option<Path()>) → Option<Path()> {
-        match o {
-            None => None,
-            Some(rest) => Some(Cons(i, rest))
-        }
-    }
-
-    // `c` without the part `p` that it ends with.
-    fn strip(p, c: Path()) → Option<Path()> {
-        match c {
-            Nil => on_side(eq_path(Nil, p), Some(Nil), None),
-            Cons(i, c) with (ih) => on_side(eq_path(Cons(i, c), p), Some(Nil), one_further(i, ih))
-        }
-    }
-
     // # What a program means
     // A cell holds a word, a place, or owns a node with the cells `0 … last`.
     inductive Cell {
@@ -255,7 +204,7 @@ namespace Places {
         word(d: Nat, f: List<Nat> → Nat, xs: List<Nat>),
         // d := &mut of the owner `j`, or `&` of it.
         lend(d, j: Nat, way: Way),
-        // d := &mut *r, or &*r with `reads`.
+        // d := &mut *r, or &*r with `reads`. `r` may be a slice, or an `Option<&mut A>`.
         same(d, r: Nat, reads: Bool),
         // d := the cell with the number in `i`, of the node that lies at `*r`. It is an `&` if `r` is one.
         // With a length it is a slice: the cells from `i` on. `r` can be a slice too.
@@ -354,7 +303,9 @@ namespace Places {
     inductive Does: Op → State → State → Sort {
         word(d: Nat, f: List<Nat> → Nat, xs, ns: List<Nat>, s: State, args: Numbers(s.regs, xs, ns)): Does(Op::word(d, f, xs), s, State::mk(set(s.regs, d, Cell::num(f(ns))), s.tree)),
         lend(d, j: Nat, way: Way, s: State, there: There(s.tree, [j])): Does(Op::lend(d, j, way), s, State::mk(set(s.regs, d, Cell::ref([j])), s.tree)),
-        same(d, r: Nat, reads: Bool, p: Path(), s: State, at_: s.regs(r) == Cell::ref(p)): Does(Op::same(d, r, reads), s, State::mk(set(s.regs, d, Cell::ref(p)), s.tree)),
+        same(d, r: Nat, reads: Bool, v: Cell, s: State, is_: s.regs(r) == v, place: A_place(v)): Does(Op::same(d, r, reads), s, State::mk(set(s.regs, d, v), s.tree)),
+        // The same with a `None`. A label takes whichever it is.
+        same_none(d, r: Nat, reads: Bool, s: State, is_: s.regs(r) == Cell::num(0)): Does(Op::same(d, r, reads), s, State::mk(set(s.regs, d, Cell::num(0)), s.tree)),
         step(d, r, i, n, a, len, m: Nat, cut: Cut, q: Path(), s: State, of: Row(s.tree, cut.slice, s.regs(r), q, a, len), index: s.regs(i) == Cell::num(n), long: Long(s.regs, cut.long, m), fits: n + m <= len, far: List<Name>, far_: All_far(State::mk(set(s.regs, d, cut_at(cut.long, q, a + n, m)), s.tree), far, cut_at(cut.long, q, a + n, m))): Does(Op::step(d, r, i, cut, far), s, State::mk(set(s.regs, d, cut_at(cut.long, q, a + n, m)), s.tree)),
         full(d, r, b: Nat, p: Path(), s: State, at_: s.regs(r) == Cell::ref(p), is_: Fullness(s.tree(p))(b)): Does(Op::full(d, r), s, State::mk(set(s.regs, d, Cell::num(b)), s.tree)),
         filled(d, r, b: Nat, s: State, is_: Filled(s.regs(r))(b)): Does(Op::filled(d, r), s, State::mk(set(s.regs, d, Cell::num(b)), s.tree)),
@@ -389,7 +340,7 @@ namespace Places {
     inductive Acts: Op → Machine → Machine → Sort {
         word(d: Nat, f: List<Nat> → Nat, xs, ns: List<Nat>, m: Machine, args: Words(m.regs, xs, ns)): Acts(Op::word(d, f, xs), m, Machine::mk(set(m.regs, d, Word::num(f(ns))), m.roots, m.mem)),
         lend(d, j: Nat, way: Way, m: Machine): Acts(Op::lend(d, j, way), m, Machine::mk(set(m.regs, d, Word::adr(m.roots(j))), m.roots, m.mem)),
-        same(d, r: Nat, reads: Bool, a: Adr, m: Machine, at_: m.regs(r) == Word::adr(a)): Acts(Op::same(d, r, reads), m, Machine::mk(set(m.regs, d, Word::adr(a)), m.roots, m.mem)),
+        same(d, r: Nat, reads: Bool, m: Machine): Acts(Op::same(d, r, reads), m, Machine::mk(set(m.regs, d, m.regs(r)), m.roots, m.mem)),
         step(d, r, i, n: Nat, cut: Cut, x: Adr, m: Machine, begins: Begins(cut.slice, m, m.regs(r), x), index: m.regs(i) == Word::num(n), far: List<Name>): Acts(Op::step(d, r, i, cut, far), m, Machine::mk(set(m.regs, d, Word::adr(Adr::mk(x.block, x.index + n))), m.roots, m.mem)),
         full(d, r, b: Nat, a: Adr, m: Machine, at_: m.regs(r) == Word::adr(a), is_: WordFull(m.mem.at(a))(b)): Acts(Op::full(d, r), m, Machine::mk(set(m.regs, d, Word::num(b)), m.roots, m.mem)),
         filled(d, r, b: Nat, m: Machine, is_: WordFull(m.regs(r))(b)): Acts(Op::filled(d, r), m, Machine::mk(set(m.regs, d, Word::num(b)), m.roots, m.mem)),
