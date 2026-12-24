@@ -1,0 +1,94 @@
+// One word in the middle of others.
+import std::word;
+import std::num;
+import std::core::condition;
+import std::data::list::window;
+import std::memory::lists;
+import std::memory::heap::contents;
+
+theorem List::by_nth<A>(xs: List<A>): ∀ ys: List<A>, len(xs) = len(ys) → (∀ i: Nat, nth(xs, i) = nth(ys, i)) → xs = ys {
+    match xs {
+        Nil => λ ys long _ => match ys {
+            Nil => Refl(),
+            Cons(_, _) => false_elim(succ_ne_zero(_, sym(_, _, long)))
+        },
+        Cons(x, xs) with (ih) => λ ys long same => match ys {
+            Nil => false_elim(succ_ne_zero(_, long)),
+            Cons(y, ys) => cong_cons(x, y, _, _, Option::some_inj(_, _, same(0)), ih(ys, by omega, λ i => same(Succ(i))))
+        }
+    }
+}
+
+theorem List::nth_put<A>(xs: List<A>, i: Nat, x: A, low: i < len(xs), j: Nat): nth(put_at(xs, i, x, low), j) = (if j = i { Some(x) } else { nth(xs, j) }) { List::nth_replace(xs, x, i, j, low) }
+
+// One word in a block, changed in the block or in the memory around it.
+theorem List::put_in_window<A>(xs: List<A>, b, n, i: Nat, x: A, room: b + n <= len(xs), low: i < n, inside: i < len(List::part(xs, b, n)), there: b + i < len(xs)): put_window(xs, b, put_at(List::part(xs, b, n), i, x, inside)) = put_at(xs, b + i, x, there) {
+    let ys := put_at(List::part(xs, b, n), i, x, inside);
+    have long: len(ys) = n := trans(_, _, _, length_replace(_, _, _), List::len_part(xs, b, n, room));
+    have fits: b + len(ys) <= len(xs) := by omega;
+    List::by_nth(_, _, trans(_, _, _, List::len_written(xs, ys, b, fits), sym(_, _, length_replace(xs, _, _))), λ j => {
+        rw(List::nth_put(xs, b + i, x, there, j));
+        match lt_or_ge(j, b) {
+            Inl(before) => {
+                have not: ¬(j = b + i) := λ is => by omega;
+                rw(List::written_other(xs, ys, b, j, fits, Inl(before)), Condition::skipped(not));
+                Refl()
+            },
+            Inr(from) => match lt_or_ge(j, b + n) {
+                Inr(behind) => {
+                    have not: ¬(j = b + i) := λ is => by omega;
+                    rw(List::written_other(xs, ys, b, j, fits, Inr(by omega)), Condition::skipped(not));
+                    Refl()
+                },
+                Inl(inner) => {
+                    have at: j = b + (j - b) := by omega;
+                    have here: nth(put_window(xs, b, ys), b + (j - b)) = nth(ys, j - b) := nth_put_window(xs, b, ys, j - b, by omega, by omega);
+                    have here: nth(put_window(xs, b, ys), j) = nth(ys, j - b) := trans(_, _, _, cong(λ(k: Nat) => nth(put_window(xs, b, ys), k), _, _, at), here);
+                    rw(here, List::nth_put(List::part(xs, b, n), i, x, inside, j - b));
+                    if is: j - b = i {
+                        have is: j = b + i := by omega;
+                        rw(Condition::taken(is));
+                        Refl()
+                    } else {
+                        have not: ¬(j = b + i) := λ is2 => is(by omega);
+                        rw(Condition::skipped(not));
+                        trans(_, _, _, List::nth_start(_, n, j - b, by omega), trans(_, _, _, List::nth_from(xs, b, j - b), cong(λ(k: Nat) => nth(xs, k), _, _, sym(_, _, at))))
+                    }
+                }
+            }
+        }
+    })
+}
+
+theorem List::put_there<A>(xs, ws: List<A>, b, m, i, k: Nat, x: A, is: ws = List::part(xs, b, m), room: b + m <= len(xs), low: i < len(ws), at: k = b + i, there: k < len(xs)): put_window(xs, b, put_at(ws, i, x, low)) = put_at(xs, k, x, there) {
+    have long: len(List::part(xs, b, m)) = m := List::len_part(xs, b, m, room);
+    have less: i < m := eq_subst_r(λ(n: Nat) => i < n, trans(_, _, _, cong(λ(ys: List<A>) => len(ys), _, _, is), long), low);
+    have inside: i < len(List::part(xs, b, m)) := eq_subst_l(λ(n: Nat) => i < n, long, less);
+    trans(_, _, _, cong(λ(ys: List<A>) => put_window(xs, b, replace(ys, i, x)), _, _, is), trans(_, _, _, List::put_in_window(xs, b, m, i, x, room, less, inside, by omega), cong(λ(k: Nat) => replace(xs, k, x), _, _, sym(_, _, at))))
+}
+
+theorem List::take_put<A>(ws: List<A>, i: Nat, x: A, low: i < len(ws)): take(put_at(ws, i, x, low), i) = take(ws, i) {
+    List::same_start(i, _, _, λ j less => {
+        rw(List::nth_put(ws, i, x, low, j));
+        have not: ¬(j = i) := λ is => by omega;
+        Condition::skipped(not)
+    })
+}
+
+theorem List::one_more<A>(ws, old: List<A>, i: Nat, x: A, low: i < len(ws), first: take(ws, i) = take(old, i), is: nth(old, i) = Some(x)): take(put_at(ws, i, x, low), i + 1) = take(old, i + 1) {
+    trans(_, _, _, take_next(_, i, nth_put_at_same(ws, i, x, low)), trans(_, _, _, cong(λ(xs: List<A>) => append(xs, [x]), _, _, trans(_, _, _, List::take_put(ws, i, x, low), first)), sym(_, _, take_next(old, i, is))))
+}
+
+// Seen from the other side: a part is changed where the list is.
+theorem List::part_put<A>(xs: List<A>, b, m, i, k: Nat, x: A, room: b + m <= len(xs), low: i < len(List::part(xs, b, m)), at: k = b + i, there: k < len(xs)): List::part(put_at(xs, k, x, there), b, m) = put_at(List::part(xs, b, m), i, x, low) {
+    have long: len(List::part(xs, b, m)) = m := List::len_part(xs, b, m, room);
+    have size: len(put_at(List::part(xs, b, m), i, x, low)) = m := trans(_, _, _, length_replace(_, _, _), long);
+    trans(_, _, _, cong(λ(ys: List<A>) => List::part(ys, b, m), _, _, sym(_, _, List::put_there(xs, List::part(xs, b, m), b, m, i, k, x, Refl(), room, low, at, there))), trans(_, _, _, cong(λ(n: Nat) => List::part(put_window(xs, b, put_at(List::part(xs, b, m), i, x, low)), b, n), _, _, sym(_, _, size)), List::written_here(xs, _, b, by omega)))
+}
+
+theorem List::part_put_other<A>(xs: List<A>, b, m, k: Nat, x: A, there: k < len(xs), out: k < b ∨ b + m <= k): List::part(put_at(xs, k, x, there), b, m) = List::part(xs, b, m) {
+    List::same_part(xs, _, b, m, λ i from to => nth_put_at_other(xs, k, x, there, i, λ is => match out {
+        Inl(before) => by omega,
+        Inr(after) => by omega
+    }))
+}

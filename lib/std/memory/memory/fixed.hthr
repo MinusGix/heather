@@ -1,0 +1,149 @@
+// A room of a size that never changes, for a program that must know its limit.
+//
+//     let mut h := Fixed::new(words, …);   // `count` pages of 512 words, whatever is in them
+//     h.take(4)                            // Some(512): the first page has the heap's own table
+//
+// It is the heap of `std::memory::heap`, with nobody that it could ask for more. It says no if the
+// requests need more pages than there are (`short_pages`), or if it is asked for a block of several
+// pages. For such a block free pages have to lie side by side, and they may not.
+import std::word;
+import std::num;
+import std::data::list::window;
+import std::memory::lists;
+import std::memory::middle;
+import std::memory::memory;
+import std::memory::heap;
+import std::memory::heap::table;
+import std::memory::heap::blocks;
+import std::memory::heap::contents;
+import std::memory::heap::numbers;
+import std::memory::heap::whole;
+import std::memory::heap::needs;
+import std::memory::heap::sums;
+import std::memory::heap::counting;
+import std::memory::heap::limit;
+import std::memory::heap::in_place;
+import self::inside;
+
+struct Fixed(count: u64) {
+    room: Room<Alone(count), count>,
+    // More than any machine has. So a size in words can be doubled.
+    small: count.toNat() <= pow(2, 53)
+}
+
+namespace Fixed({ count: u64 }) {
+    fn new(words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count), small: count.toNat() <= pow(2, 53)) → Fixed(count) { Fixed::mk(Room::mk(Pages::new(words, room, region), Alone::mk()), small) }
+
+    fn see<R>(h: Fixed(count), b, n: u64, f: List<u64> → R) → R {
+        if inside(b, n, 512 * count) { f(List::part(h.room.pages.words, b.toNat(), n.toNat())) } else { f(Nil) }
+    }
+}
+
+instance({ count: u64 }) Memory<Fixed(count)> {
+    take := λ h n => {
+        let (b, room) := Room::take(h.room, n);
+        (b, Fixed::mk(room, h.small))
+    },
+    give := λ h b n => Fixed::mk(Room::give(h.room, b, n), h.small),
+    word := λ h b i => h.room.pages.word(b, i),
+    set_word := λ h b i x => Fixed::mk(Room::mk(Pages::set_word(h.room.pages, b, i, x), h.room.mover), h.small),
+    see := λ R h b n f => Fixed::see(h, b, n, f)
+}
+
+// # It keeps what it is given
+// Nothing has been taken from the heap yet: all pages are free but those of its table.
+struct Unused(count: u64, was: Own(count)) {
+    free: was.free() = count.toNat() - table_pages(count.toNat()),
+    spare: ∀ c: Nat, was.spare(c) = 0
+}
+
+// What became of the heap `s`, which was new, after these requests. `Own` knows its blocks, and
+// they are what `bs` says.
+struct Fixed::Now(count: u64, s: Fixed(count), log: List<Ask>, h: Fixed(count), bs: Contents) {
+    was: Own(count),
+    unused: Unused(count, was),
+    now: Own(count),
+    first: was.room = s.room,
+    same: now.room = h.room,
+    heard: Heard(heap(count), was, log, now),
+    blocks: ∀ c: Nat, now.block(c) = bs(c)
+}
+
+// The requests need more pages than there are, or one is for a block of more than a page.
+fn Fixed::Short(count: u64, log: List<Ask>) → Sort { count.toNat() < table_pages(count.toNat()) + new_pages(λ _ => 0, in_pages(log)) ∨ large(log) = true }
+
+theorem Unused::short({ count: u64 }, { was: Own(count) }, u: Unused(count, was), log: List<Ask>, little: was.Little(log)): Fixed::Short(count, log) {
+    match little {
+        Inl(short) => {
+            have needs: new_pages(was.spare, in_pages(log)) = new_pages(λ _ => 0, in_pages(log)) := sum_same(17, _, _, λ c _ => cong(λ(n: Nat) => pages_for(c, most(in_pages(log), c) - n), _, _, u.spare(c)));
+            Inl(with_table(short, u.free, needs))
+        },
+        Inr(large) => Inr(large.right)
+    }
+}
+
+theorem Fixed::taken({ count: u64 }, s: Fixed(count), log: List<Ask>, h: Fixed(count), bs: Contents, t: Fixed::Now(count, s, log, h, bs), n: u64, r: Option<u64>, after: Room<Alone(count), count>, a: TakeSays(count, t.now, n, r, after)): Takes(λ log h bs => Fixed::Now(count, s, log, h, bs), Fixed::Short(count), log, bs, n.toNat(), r, Fixed::mk(after, h.small)) {
+    match r generalizing (a) {
+        None => NoBlock::mk(Fixed::Now::mk(t.was, t.unused, t.now, t.first, sym(_, _, a.left), t.heard, t.blocks), t.unused.short(_, State::refused_little(t.was, log, t.now, t.heard, _, a.right.left))),
+        Some(b) => {
+            let f: Fresh(count, t.now, n.toNat(), b.toNat(), after) := a;
+            NewBlock::mk(f.found, f.long, trans(_, _, _, sym(_, _, t.blocks(b.toNat())), f.free), Fixed::Now::mk(t.was, t.unused, f.now, t.first, f.same, Heard::took(_, _, _, _, t.heard, f.took), Contents::goes_on(b.toNat(), Some(f.found), f.here, f.others, t.blocks)))
+        }
+    }
+}
+
+// Any change of one block that `State` knows, too.
+theorem Fixed::Now::changed({ count: u64 }, { s: Fixed(count) }, { log, log2: List<Ask> }, { h, h2: Fixed(count) }, { bs: Contents }, t: Fixed::Now(count, s, log, h, bs), after: Own(count), b: Nat, now: Option<List<u64>>, room: after.room = h2.room, heard: Heard(heap(count), t.was, log2, after), right: ∀ c: Nat, after.block(c) = (if same(c, b) { now } else { t.now.block(c) })): Fixed::Now(count, s, log2, h2, bs.with (b, now)) {
+    Fixed::Now::mk(t.was, t.unused, after, t.first, room, heard, λ c => trans(_, _, _, right(c), cong(λ(o: Option<List<u64>>) => if same(c, b) { now } else { o }, _, _, t.blocks(c))))
+}
+
+theorem Fixed::Now::had({ count: u64 }, { s: Fixed(count) }, { log: List<Ask> }, { h: Fixed(count) }, { bs: Contents }, t: Fixed::Now(count, s, log, h, bs), { b: Nat }, { ws: List<u64> }, here: bs(b) = Some(ws)): t.now.block(b) = Some(ws) { trans(_, _, _, t.blocks(b), here) }
+
+theorem half_word(n, all, count: Nat, low: n <= all, is: all <= 512 * count, small: count <= pow(2, 53)): n + n < pow(2, 64) { by omega }
+
+instance({ count: u64 }) Remembers<Fixed(count)> {
+    Now := λ s log h bs => Fixed::Now(count, s, log, h, bs),
+    Short := λ _ log => Fixed::Short(count, log),
+    taken := λ s log h bs t n => {
+        have says: TakeSays(count, t.now, n, (Room::take(h.room, n)).fst, (Room::take(h.room, n)).snd) := eq_subst_r(λ(r: Room<Alone(count), count>) => TakeSays(count, t.now, n, (Room::take(r, n)).fst, (Room::take(r, n)).snd), t.same, State::take_says(t.now, n));
+        Fixed::taken(s, log, h, bs, t, n, _, _, says)
+    },
+    given := λ s log h bs t b n ws had long => {
+        have here := t.had(had);
+        t.changed(t.now.give(b.toNat(), len(ws)), b.toNat(), None, trans(_, _, _, State::give_says(t.now, b, n, ws, here, long), cong(λ(r: Room<Alone(count), count>) => Room::give(r, b, n), _, _, t.same)), eq_subst_r(λ(k: Nat) => Heard(heap(count), t.was, Cons(Ask::gave(k), log), t.now.give(b.toNat(), len(ws))), long, Heard::gave(_, _, _, _, t.heard, here)), State::give_right(t.now, b.toNat(), ws, here))
+    },
+    read := λ s log h bs t b i ws had low => trans(_, _, _, State::word_is(t.now, b, i, ws, t.had(had), low), cong(λ(r: Room<Alone(count), count>) => Some(r.pages.word(b, i)), _, _, t.same)),
+    written := λ s log h bs t b i x ws had low => {
+        have here := t.had(had);
+        let ys := put_at(ws, i.toNat(), x, low);
+        have long: len(ys) = len(ws) := length_replace(_, _, _);
+        have pages: (t.now.store(b.toNat(), ys)).room.pages = Pages::set_word(h.room.pages, b, i, x) := trans(_, _, _, State::set_word_is(t.now, b, i, ws, here, low, x), cong(λ(r: Room<Alone(count), count>) => Pages::set_word(r.pages, b, i, x), _, _, t.same));
+        t.changed(t.now.store(b.toNat(), ys), b.toNat(), Some(ys), Room::alone(_, _, h.room.mover, pages), Heard::wrote(_, _, _, _, _, t.heard, here, long), State::store_right(t.now, b.toNat(), ws, ys, here, long))
+    },
+    seen := λ s log h bs t b n ws had less R f => {
+        let l := State::lying(t.now, b.toNat(), ws, t.had(had));
+        have fits: inside(b, n, 512 * count) = true := inside_yes(in_all(eq_subst_l(λ(k: Nat) => b.toNat() + l.m.toNat() <= k, sym(_, _, h.room.pages.region.fits), l.inside), less, l.long));
+        rw(Fixed::see, fits);
+        have is: ws = List::part(h.room.pages.words, b.toNat(), l.m.toNat()) := trans(_, _, _, l.is, cong(λ(r: Room<Alone(count), count>) => List::part(r.pages.words, b.toNat(), l.m.toNat()), _, _, t.same));
+        rw(is);
+        cong(f, _, _, List::part_part(h.room.pages.words, b.toNat(), n.toNat(), l.m.toNat(), eq_subst_l(λ(k: Nat) => n.toNat() <= k, l.long, less)))
+    },
+    nothing := λ h b R f => {
+        rw(Fixed::see);
+        if yes: inside(b, 0, 512 * count) { cong(f, _, _, take_zero(_)) } else { Refl() }
+    },
+    bound := λ s log h bs t b ws had => {
+        let l := State::lying(t.now, b, ws, t.had(had));
+        have long := l.long;
+        have end := l.inside;
+        half_word(_, _, count.toNat(), by omega, le_refl(_), h.small)
+    }
+}
+
+// # A new one
+fn new_own({ count: u64 }, words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count)) → Own(count) { State::new(words, room, region, Alone::mk(), le_refl(_), Refl()) }
+
+theorem new_unused({ count: u64 }, words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count)): Unused(count, new_own(words, room, region)) { Unused::mk(State::new_free(words, room, region, Alone::mk(), le_refl(_), Refl()), State::new_spare(words, room, region, Alone::mk(), le_refl(_), Refl())) }
+
+// It has no blocks, whatever is in the words.
+fn Fixed::begins({ count: u64 }, words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count), small: count.toNat() <= pow(2, 53)) → Fixed::Now(count, Fixed::new(words, room, region, small), Nil, Fixed::new(words, room, region, small), λ _ => None) { Fixed::Now::mk(new_own(words, room, region), new_unused(words, room, region), new_own(words, room, region), Refl(), Refl(), Heard::begins, λ _ => Refl()) }

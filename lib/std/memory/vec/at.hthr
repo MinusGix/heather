@@ -1,18 +1,19 @@
-// Where a `Vec` lies on a heap, and its operations on the words themselves.
+// Where a `Vec` lies in the memory of a program, and its operations there.
 //
 //     let mut v := VecAt::none;      // takes nothing yet
-//     v.push(&mut h, 7)              // true: room for 4 came from the heap
+//     v.push(&mut h, 7)              // true: there was room for 4, and `h` gave it
 //     v.at(h, 0)                     // 7
+//     v.see(h, λ xs => len(xs))      // 1
 //
 // This is what a compiled program does for `v.push(7)`. A person writes `Vec`, and nothing
-// about a heap. `Lies(s0, s, v, xs)` says that the list `xs` lies at `v` in the heap `s`, and
-// `push_right` that a push puts `x` behind it, or that the heap has no larger block.
+// about a memory. `h` can be any `M: Memory`. `Lies(s, h, v, xs)` in `right` says that the list
+// `xs` lies at `v` in the memory `h`.
 //
 // If there is no room left, it takes a block twice as large, copies the items, and gives the
 // old one back. Both are there for a moment.
 import std::word;
 import std::num;
-import std::memory::heap;
+import std::memory::memory;
 
 // The items are the first `len` words of a block of `room` words. With `room = 0` there is no
 // block.
@@ -25,14 +26,17 @@ struct VecAt {
 namespace VecAt {
     fn none → VecAt { VecAt::mk(0, 0, 0) }
 
-    fn at({ count: u64 }, v: VecAt, h: Pages(count), i: u64) → u64 { h.word(v.start, i) }
+    fn at<M: Memory>(v: VecAt, h: M, i: u64) → u64 { h.word(v.start, i) }
+
+    // What `f` says about the items. A loop in `f` runs over plain memory.
+    fn see<M: Memory, R>(v: VecAt, h: M, f: List<u64> → R) → R { M.see(R, h, v.start, v.len, f) }
 
     // How much room it takes next.
     fn next_room(v: VecAt) → u64 { if v.room = 0 { 4 } else { v.room + v.room } }
 
-    // Moves to the block at `b`, which has just come from the heap.
-    fn move_to({ count: u64 }, self: &mut VecAt, h: &mut Pages(count), b, x, room: u64) {
-        h.copy_words(self.start, b, self.len);
+    // Moves to the block at `b`, which has just come from the memory.
+    fn move_to<M: Memory>(self: &mut VecAt, h: &mut M, b, x, room: u64) {
+        copy_words(&mut h, self.start, b, self.len);
         h.set_word(b, self.len, x);
         if self.room != 0 {
             h.give(self.start, self.room);
@@ -40,7 +44,7 @@ namespace VecAt {
         self := VecAt::mk(b, self.len + 1, room);
     }
 
-    fn grow({ count: u64 }, self: &mut VecAt, h: &mut Pages(count), x: u64) → Bool {
+    fn grow<M: Memory>(self: &mut VecAt, h: &mut M, x: u64) → Bool {
         match h.take(self.next_room()) {
             None => false,
             Some(b) => {
@@ -50,8 +54,8 @@ namespace VecAt {
         }
     }
 
-    // `false`: the heap has no room for it, and nothing has changed.
-    fn push({ count: u64 }, self: &mut VecAt, h: &mut Pages(count), x: u64) → Bool {
+    // `false`: there is no room for it, and nothing has changed.
+    fn push<M: Memory>(self: &mut VecAt, h: &mut M, x: u64) → Bool {
         if self.len < self.room {
             h.set_word(self.start, self.len, x);
             self := VecAt::mk(self.start, self.len + 1, self.room);
