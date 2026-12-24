@@ -12,7 +12,7 @@ On the test programs, compiled code does everything that `gcc -O2` does without 
 - In [the race](../bench/results/README.md) all 24 programs compile, with the reader that reads everything once, and take 1.6 times as long as with `gcc -O2` in the middle. It was 14 of 23 and four times before.
 - The work grows in proportion to the program, up to 200 operations in a row.
 - `heather build --missing-facts` says which facts would have helped.
-- Checked in full on fff4ceeae, with master 8170ef8b8 and machine code 7a5e19f64: 1164 tests passed and none failed.
+- Checked in full on aff10dd83, with master cb2ea195e: 1178 tests passed and none failed.
 
 ## Remaining
 - A fact that is proved in the source counts where the program says `proved(h)`. The reader could add `known` for each hypothesis by itself (question 301).
