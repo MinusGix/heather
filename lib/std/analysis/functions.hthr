@@ -1,6 +1,7 @@
 // Real numbers and their functions. `lib/std/analysis/functions/README.md` shows what is here.
 export import self::functions::exp;
 export import self::functions::log;
+export import self::functions::atanh;
 export import self::functions::sqrt;
 export import self::functions::sin_cos;
 export import self::functions::pi;

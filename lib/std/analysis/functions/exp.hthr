@@ -100,6 +100,14 @@ namespace exp<K: OrderedField + Archimedean + CauchyComplete> {
     }
 }
 
+// Near `0`, `exp(x)` is `1 + x` up to a square.
+theorem exp::near_line<K: OrderedField + Archimedean + CauchyComplete>({ x, r: K }, h: |x| <= r, hr: r <= 1): |exp(x) - (1 + x)| <= r ^ 2 {
+    have near: |partial_sum(exp_coef, 2, x) - exp(x)| <= 2 * exp_term(2, r) := exp_sum::close(exp_coef::small, h, by linarith(K.zero_lt_one));
+    have line: partial_sum(exp_coef, 2, x) ≈ 1 + x := by ring(exp_term::step(x = x, 0));
+    have square: 2 * exp_term(2, r) ≈ r ^ 2 := by ring(exp_term::step(x = r, 1), exp_term::step(x = r, 0));
+    by linarith(near, line, square)
+}
+
 // How fast it grows: `exp(1)` is at most `4`, and `exp(m)` at most `4^m`.
 theorem exp::one_le_four<K: OrderedField + Archimedean + CauchyComplete>: exp<K>(1) <= 4 {
     have ⟨h, two⟩ := (⟨K.one / 2, by ring⟩: ∃ h: K, h + h ≈ 1);

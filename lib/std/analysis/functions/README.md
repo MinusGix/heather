@@ -7,6 +7,7 @@
 | [real/field](../real/field.hthr) | the real numbers `CReal` are a complete ordered field |
 | [exp](exp.hthr) | `exp`, its sum law and order |
 | [log](log.hthr) | `log`, and powers with real exponents, `power(x, r)` |
+| [atanh](atanh.hthr) | `atanh`, half the logarithm of `(1 + x) / (1 - x)` |
 | [sqrt](sqrt.hthr) | `sqrt` |
 | [sin_cos](sin_cos.hthr) | `sin` and `cos` |
 | [pi](pi.hthr) | `pi`, and what `sin` and `cos` do there |

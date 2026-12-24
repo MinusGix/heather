@@ -52,7 +52,7 @@ fn replay(name: &str, build: &Build, steps: u64, slow: usize) {
 /// without them, so the loss of one would go unnoticed.
 const RESULTS: &[(&str, &str, &str)] = &[
     ("mathematics", "std::analysis", "UnifCont::ivt_nonconst Contraction::fixed_point Deriv::mul Deriv::chain Deriv::poly \
-        CReal::exp_rat_strict_mono CReal::atanh_strict_mono CReal::log_image_mono Deriv::quotient \
+        exp::lt_iff atanh::lt_iff log::le_iff exp::add log::mul sin_sq_add_cos_sq sin::period Deriv::quotient \
         Deriv::mean_value Deriv::mono Deriv::zero_const taylor_remainder exp_taylor_remainder \
         taylor_polynomial_remainder reciprocal_taylor_remainder uniform_integral HasIntegral::bound \
         integral_derivative derivative_integral HasIntegral::adjacent derivative_of_integral Rat::integral \
