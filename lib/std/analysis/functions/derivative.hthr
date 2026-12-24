@@ -1,0 +1,103 @@
+// Derivatives on the whole line, without a word about intervals and bounds.
+export import std::analysis::functions::limit;
+
+// `p` is the derivative of `f`: evenly on `[-r, r]` for every `r`, where `p` is bounded too.
+struct HasDeriv<K: OrderedField>(f, p: K → K) {
+    on: ∀ r: K, 0 <= r → Deriv(Interval(-r, r), f, p),
+    bound: ∀ r: K, 0 <= r → ∃ m: K, Bounded(Interval(-r, r), p, m),
+}
+
+namespace HasDeriv<K: OrderedField + Archimedean>({ f, g, p, q: K → K }) {
+    theorem lipschitz(hf: HasDeriv(f, p), r: K, hr: 0 <= r): ∃ l: K, Lipschitz(Interval(-r, r), f, l) {
+        let ⟨m, small⟩ := hf.bound(r, hr);
+        ⟨m, Deriv::lipschitz(Interval::convex(_, _), hf.on(r, hr), small)⟩
+    }
+
+    theorem respects(hf: HasDeriv(f, p), { x, y: K }, h: x ≈ y): f(x) ≈ f(y) {
+        have hx: |x| <= x * x + 1 := Bound::square_add_one(x);
+        let ⟨l, change⟩ := lipschitz(hf, x * x + 1, Bound::nonneg(hx));
+        have same: |f(y) - f(x)| <= l * 0 := change.right(x, y, 0, hx, by linarith, by linarith);
+        by linarith(same)
+    }
+
+    theorem bounded(hf: HasDeriv(f, p), r: K, hr: 0 <= r): ∃ m: K, Bounded(Interval(-r, r), f, m) {
+        let ⟨l, change⟩ := lipschitz(hf, r, hr);
+        have start: |f(0)| <= f(0) * f(0) + 1 := Bound::square_add_one(f(0));
+        ⟨f(0) * f(0) + 1 + l * r, by linarith(K.mul_nonneg(change.left, hr), Bound::nonneg(start)), λ x hx => by linarith(start, change.right(0, x, r, by linarith, hx, by linarith))⟩
+    }
+
+    theorem congr(hf: HasDeriv(f, p), hfg: ∀ x: K, f(x) ≈ g(x), hpq: ∀ x: K, p(x) ≈ q(x)): HasDeriv(g, q) {
+        HasDeriv {
+            on: λ r hr => Deriv::congr(hf.on(r, hr), λ x _ => hfg(x), λ x _ => hpq(x)),
+            bound: λ r hr => {
+                let ⟨m, small⟩ := hf.bound(r, hr);
+                ⟨m, small.left, λ x hx => by linarith(small.right(x, hx), hpq(x))⟩
+            },
+        }
+    }
+
+    theorem constant(c: K): HasDeriv(λ _ => c, λ _ => 0) {
+        HasDeriv { on: λ r _ => Deriv::constant(c), bound: λ r _ => ⟨0 * 0 + 1, Bounded::constant(0)⟩ }
+    }
+
+    theorem id: HasDeriv<K>(λ x => x, λ _ => 1) {
+        HasDeriv { on: λ r _ => Deriv::id, bound: λ r _ => ⟨1 * 1 + 1, Bounded::constant(1)⟩ }
+    }
+
+    theorem add(hf: HasDeriv(f, p), hg: HasDeriv(g, q)): HasDeriv(λ x => f(x) + g(x), λ x => p(x) + q(x)) {
+        HasDeriv {
+            on: λ r hr => Deriv::add(hf.on(r, hr), hg.on(r, hr)),
+            bound: λ r hr => ⟨_, Bounded::add((hf.bound(r, hr)).proof, (hg.bound(r, hr)).proof)⟩,
+        }
+    }
+
+    theorem mul(hf: HasDeriv(f, p), hg: HasDeriv(g, q)): HasDeriv(λ x => f(x) * g(x), λ x => f(x) * q(x) + g(x) * p(x)) {
+        HasDeriv {
+            on: λ r hr => Deriv::mul(hf.on(r, hr), hg.on(r, hr), (bounded(hf, r, hr)).proof, (bounded(hg, r, hr)).proof, (hf.bound(r, hr)).proof, (hg.bound(r, hr)).proof),
+            bound: λ r hr => ⟨_, Bounded::add(Bounded::mul((bounded(hf, r, hr)).proof, (hg.bound(r, hr)).proof), Bounded::mul((bounded(hg, r, hr)).proof, (hf.bound(r, hr)).proof))⟩,
+        }
+    }
+
+    theorem scale(c: K, hf: HasDeriv(f, p)): HasDeriv(λ x => c * f(x), λ x => c * p(x)) {
+        congr(mul(constant(c), hf), λ x => K.refl(_), λ x => by ring)
+    }
+
+    theorem neg(hf: HasDeriv(f, p)): HasDeriv(λ x => -f(x), λ x => -p(x)) { congr(scale(-1, hf), λ x => by ring, λ x => by ring) }
+
+    theorem sub(hf: HasDeriv(f, p), hg: HasDeriv(g, q)): HasDeriv(λ x => f(x) - g(x), λ x => p(x) - q(x)) { add(hf, neg(hg)) }
+
+    theorem chain(hf: HasDeriv(f, p), hg: HasDeriv(g, q)): HasDeriv(λ x => g(f(x)), λ x => q(f(x)) * p(x)) {
+        HasDeriv {
+            on: λ r hr => {
+                let ⟨m, inside⟩ := bounded(hf, r, hr);
+                Deriv::chain(hf.on(r, hr), hg.on(m, inside.left), inside.right, (hf.bound(r, hr)).proof, (hg.bound(m, inside.left)).proof)
+            },
+            bound: λ r hr => {
+                let ⟨m, inside⟩ := bounded(hf, r, hr);
+                let ⟨a, ha⟩ := hf.bound(r, hr);
+                let ⟨b, hb⟩ := hg.bound(m, inside.left);
+                ⟨b * a, K.mul_nonneg(hb.left, ha.left), λ x hx => Bound::mul(hb.right(f(x), inside.right(x, hx)), ha.right(x, hx))⟩
+            },
+        }
+    }
+
+    // What doesn't change anywhere is the same everywhere.
+    theorem constant_of_zero(hf: HasDeriv(f, p), hp: ∀ x: K, p(x) ≈ 0, a, b: K): f(a) ≈ f(b) {
+        let r := (a * a + 1) + (b * b + 1);
+        have ha: |a| <= r := by linarith(Bound::square_add_one(a), Bound::nonneg(Bound::square_add_one(b)));
+        have hb: |b| <= r := by linarith(Bound::square_add_one(b), Bound::nonneg(Bound::square_add_one(a)));
+        have none: Bounded(Interval(-r, r), p, 0) := ⟨by linarith, λ x _ => by linarith(hp(x))⟩;
+        let change := Deriv::lipschitz(Interval::convex(_, _), hf.on(r, Bound::nonneg(ha)), none);
+        by linarith(change.right(a, b, r + r, ha, hb, by linarith(ha, hb)))
+    }
+
+    theorem continuous(hf: HasDeriv(f, p), r: K, hr: 0 <= r): UnifCont(Interval(-r, r), f) { UnifCont::of_deriv(hf.on(r, hr), (hf.bound(r, hr)).proof) }
+
+    // Where the derivative isn't negative, `f` doesn't fall.
+    theorem mono(hf: HasDeriv(f, p), { a, b: K }, h: a <= b, hp: ∀ x: K, Interval(a, b, x) → 0 <= p(x)): f(a) <= f(b) {
+        let r := (a * a + 1) + (b * b + 1);
+        have inside: ∀ x: K, Interval(a, b, x) → Interval(-r, r, x) := λ x hx => by linarith(Bound::square_add_one(a), Bound::square_add_one(b));
+        have hr: 0 <= r := by linarith(Bound::nonneg(Bound::square_add_one(a)), Bound::nonneg(Bound::square_add_one(b)));
+        Deriv::mono(Interval::convex(a, b), Deriv::on_part(hf.on(r, hr), inside), hp, by linarith, by linarith, h)
+    }
+}

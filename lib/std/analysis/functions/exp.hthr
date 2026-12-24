@@ -1,0 +1,101 @@
+// The exponential function: `exp(x)` is the sum of `x^n / n!`.
+//
+// It is its own derivative, and `exp(0) ≈ 1`. All its laws follow from these two.
+export import std::analysis::functions::derivative;
+import std::analysis::functions::series;
+
+fn exp<K: OrderedField + Archimedean + CauchyComplete>(x: K) → K { exp_sum(λ _ => 1, SmallCoef::ones, x) }
+
+namespace exp<K: OrderedField + Archimedean + CauchyComplete> {
+    theorem deriv: HasDeriv<K>(exp, exp) {
+        HasDeriv::congr(exp_sum::has_deriv(SmallCoef::ones), λ x => K.refl(_), λ x => exp_sum::congr(_, _, λ n => K.refl(_), K.refl(_)))
+    }
+
+    theorem congr({ x, y: K }, h: x ≈ y): exp(x) ≈ exp(y) { HasDeriv::respects(deriv, h) }
+
+    theorem zero: exp<K>(0) ≈ 1 { exp_sum::at_zero(SmallCoef::ones) }
+
+    // `exp(t) * exp(x + y - t)` doesn't change with `t`.
+    theorem add(x, y: K): exp(x + y) ≈ exp(x) * exp(y) {
+        let rest: HasDeriv(λ t => exp(x + y - t), λ t => exp(x + y - t) * (0 - 1)) := HasDeriv::chain(HasDeriv::sub(HasDeriv::constant(x + y), HasDeriv::id), deriv);
+        have same: exp<K>(0) * exp(x + y - 0) ≈ exp(x) * exp(x + y - x) := HasDeriv::constant_of_zero(HasDeriv::mul(deriv, rest), λ t => by ring, 0, x);
+        calc {
+            exp(x + y) ≈ 1 * exp(x + y - 0) := by linarith(congr((by ring: x + y ≈ x + y - 0))),
+            ≈ exp<K>(0) * exp(x + y - 0) := K.mul_congr(K.symm(zero), K.refl(_)),
+            ≈ exp(x) * exp(x + y - x) := same,
+            ≈ exp(x) * exp(y) := K.mul_congr(K.refl(_), congr(by ring)),
+        }
+    }
+
+    theorem mul_neg(x: K): exp(x) * exp(-x) ≈ 1 {
+        calc {
+            exp(x) * exp(-x) ≈ exp(x + -x) := K.symm(add(x, -x)),
+            ≈ exp<K>(0) := congr(by ring),
+            ≈ 1 := zero,
+        }
+    }
+
+    theorem nonneg(x: K): 0 <= exp(x) {
+        calc {
+            0 <= exp(half(x)) * exp(half(x)) := K.square_nonneg(_),
+            ≈ exp(half(x) + half(x)) := K.symm(add(_, _)),
+            ≈ exp(x) := congr(K.half_add_half(x)),
+        }
+    }
+
+    theorem pos(x: K): 0 < exp(x) {
+        have other: 0 < exp(-x) + 1 := by linarith(nonneg(-x), K.zero_lt_one);
+        K.pos_of_mul_pos(other, by linarith(mul_neg(x), nonneg(x), K.zero_lt_one))
+    }
+}
+
+register positivity exp::pos;
+
+namespace exp<K: OrderedField + Archimedean + CauchyComplete> {
+    theorem le({ x, y: K }, h: x <= y): exp(x) <= exp(y) { HasDeriv::mono(deriv, h, λ t _ => nonneg(t)) }
+
+    // Where `x` is positive, `exp` is at least `1`, so `exp(x) - x` grows. Where `x` is
+    // negative, it falls.
+    theorem add_one_le(x: K): x + 1 <= exp(x) {
+        let up: HasDeriv<K>(λ t => exp(t) - t, λ t => exp(t) - 1) := HasDeriv::sub(deriv, HasDeriv::id);
+        let down: HasDeriv<K>(λ t => t - exp(t), λ t => 1 - exp(t)) := HasDeriv::sub(HasDeriv::id, deriv);
+        K.le_of_either(
+            0,
+            x,
+            λ h => by linarith(zero<K>, HasDeriv::mono(up, h, λ t ht => by linarith(zero<K>, le(ht.left)))),
+            λ h => by linarith(zero<K>, HasDeriv::mono(down, h, λ t ht => by linarith(zero<K>, le(ht.right)))),
+        )
+    }
+
+    // The curve lies above the line that touches it at `x`.
+    theorem above_tangent(x, y: K): exp(x) + exp(x) * (y - x) <= exp(y) {
+        have split: exp(y) ≈ exp(x) * exp(y - x) := K.trans(congr(by ring), add(x, y - x));
+        by linarith(split, K.mul_nonneg(nonneg(x), K.sub_nonneg(add_one_le(y - x))))
+    }
+
+    theorem lt_iff(x, y: K): exp(x) < exp(y) ↔ x < y {
+        ⟨λ h => {
+            have more: 0 < exp(y) * (y - x) := by linarith(above_tangent(y, x));
+            by linarith(K.pos_of_mul_pos(pos(y), more))
+        }, λ h => by linarith(above_tangent(x, y), K.mul_pos(pos(x), K.sub_pos(h)))⟩
+    }
+
+    theorem le_iff(x, y: K): exp(x) <= exp(y) ↔ x <= y {
+        ⟨λ h => K.le_of_not_lt(λ back => K.not_lt_of_le(h, (lt_iff(y, x)).mpr(back))), le⟩
+    }
+
+    theorem same_iff(x, y: K): exp(x) ≈ exp(y) ↔ x ≈ y {
+        ⟨λ h => K.le_antisymm((le_iff(x, y)).mp(by linarith), (le_iff(y, x)).mp(by linarith)), congr⟩
+    }
+
+    theorem mul_nat(n: ℕ, x: K): exp(K.of_nat(n) * x) ≈ exp(x) ^ n {
+        match n {
+            0 => K.trans(congr(by ring), zero),
+            Succ(m) with (ih) => calc {
+                exp(K.of_nat(Succ(m)) * x) ≈ exp(K.of_nat(m) * x + x) := congr(by ring),
+                ≈ exp(K.of_nat(m) * x) * exp(x) := add(_, _),
+                ≈ exp(x) ^ m * exp(x) := K.mul_congr(ih, K.refl(_)),
+            },
+        }
+    }
+}
