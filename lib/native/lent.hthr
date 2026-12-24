@@ -32,7 +32,10 @@ namespace Native {
     fn writing(k: Sink) → Given { Given::asks(LinuxCall::write(k)) }
 
     // What it asks for, and what is there afterwards.
-    fn sent(k: Sink, before: Thing, t: List<BitVec(8)>) → Left(Given::ways(writing(k))) { Given::does(writing(k))((Sink::lend(k)(before), (t, ()))) }
+    fn sent(k: Sink, before: Thing, t: List<BitVec(8)>) → Left(Given::ways(writing(k))) {
+        let got = Thing::ask(before, Linux::Request::write(BitVec::ofNat(Sink::file(k)), t));
+        Inl((got.fst.word, (Sink::lend(k)(got.snd), ())))
+    }
 
     // Their numbers come after that of `copy_routine` (`copies`).
     fn sends(k: Sink) → Routine { Routine::mk(16 + Sink::file(k), Given::params(writing(k)), Given::ways(writing(k))) }
@@ -47,8 +50,8 @@ namespace Native {
     // Its arguments are the routine's own.
     theorem sends_right(k: Sink, p: Program(), found: p(sends(k)) == Some(sends_code(k)), left: Leaves(p, writing(k)), before: Thing, t: List<BitVec(8)>): Returns(p)(sends(k), (Sink::lend(k)(before), (t, ())), sent(k, before, t)) {
         match k generalizing (found, left) {
-            output => returns_right(p, sends(Sink::output), sends_code(Sink::output), found, (before, (t, ())), sent(Sink::output, before, t), ⟨sent(Sink::output, before, t), (given_returns(writing(Sink::output), p, left, (before, (t, ()))), Refl())⟩),
-            errors => returns_right(p, sends(Sink::errors), sends_code(Sink::errors), found, (before, (t, ())), sent(Sink::errors, before, t), ⟨sent(Sink::errors, before, t), (given_returns(writing(Sink::errors), p, left, (before, (t, ()))), Refl())⟩)
+            output => returns_right(p, sends(Sink::output), sends_code(Sink::output), found, (before, (t, ())), sent(Sink::output, before, t), ⟨sent(Sink::output, before, t), (given_returns(writing(Sink::output), p, left, (before, (t, ())), _, Refl()), Refl())⟩),
+            errors => returns_right(p, sends(Sink::errors), sends_code(Sink::errors), found, (before, (t, ())), sent(Sink::errors, before, t), ⟨sent(Sink::errors, before, t), (given_returns(writing(Sink::errors), p, left, (before, (t, ())), _, Refl()), Refl())⟩)
         }
     }
 
@@ -74,7 +77,7 @@ namespace Native {
         let k := Given::asks(LinuxCall::receive);
         NativeCode::mk(fills, passes_input, fills_code, |p| Leaves(p, k), |p, found, left, input, _| {
             let v := (input.thing, (input.page, ()));
-            returns_right(p, fills, fills_code, found, v, Given::does(k)(v), ⟨Given::does(k)(v), (given_returns(k, p, left, v), Refl())⟩)
+            returns_right(p, fills, fills_code, found, v, _, ⟨_, (given_returns(k, p, left, v, _, Refl()), Refl())⟩)
         })
     }
 

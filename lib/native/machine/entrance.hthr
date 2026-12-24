@@ -217,8 +217,6 @@ namespace Native {
 
     fn all_words(ws: List<u64>) → Range { Range::mk(later_start, 8 * len(ws)) }
 
-    theorem small_space: 8 * Space::most < pow(2, 60) { le_of_leb(_, _, Refl()) }
-
     theorem word_there(start, i: Nat): BitVec::add(part_start(start), BitVec::ofNat(8 * i)) = BitVec::add(later_start, BitVec::ofNat(8 * (start + i))) { chain(Linear::plus_plus(later_start, 8 * start, 8 * i), map_eq(λ(k: Nat) => BitVec::add(later_start, BitVec::ofNat(k)), _, _, Offsets::eight_words(start, i))) }
 
     // In place, it is a buffer.
@@ -232,8 +230,8 @@ namespace Native {
 
     // A byte of the word `i` that is in the part.
     theorem byte_index(start, n, i, all: Nat, there: start + n <= all, few: all <= Space::most, low: i < all, a: Linear, x: Range::Has(Range::mk(BitVec::add(later_start, BitVec::ofNat(8 * i)), 8), a), y: Range::Has(the_part(start, n), a)): start <= i ∧ i < start + n {
-        let ⟨x_low, x_high⟩ := Offsets::offset_in(a, later_start, 8 * i, 8, Offsets::few_bytes(i, 1, all, Space::most, Offsets::next_low(low), few, small_space), x);
-        let ⟨y_low, y_high⟩ := Offsets::offset_in(a, later_start, 8 * start, 8 * n, Offsets::few_bytes(start, n, all, Space::most, there, few, small_space), y);
+        let ⟨x_low, x_high⟩ := Offsets::offset_in(a, later_start, 8 * i, 8, Offsets::few_bytes(i, 1, all, Space::most, Offsets::next_low(low), few, Offsets::small_space), x);
+        let ⟨y_low, y_high⟩ := Offsets::offset_in(a, later_start, 8 * start, 8 * n, Offsets::few_bytes(start, n, all, Space::most, there, few, Offsets::small_space), y);
         Offsets::word_index(i, start, n, Bits::toNat(BitVec::sub(a, later_start)), x_low, x_high, y_low, y_high)
     }
 
@@ -242,7 +240,7 @@ namespace Native {
         have in_: ∀ i: Nat, i < n → ∀ j: Nat, j < 8 → Bits::toNat(BitVec::sub(BitVec::add(BitVec::add(p, BitVec::ofNat(8 * i)), BitVec::ofNat(j)), r.start)) < 8 * n := λ i low j small => eq_subst_r(λ(k: Nat) => Bits::toNat(BitVec::sub(BitVec::add(BitVec::add(p, BitVec::ofNat(8 * i)), BitVec::ofNat(j)), r.start)) < k, size, h.inside(i, eq_subst_l(λ(k: Nat) => i < k, long, low), _, Range::at(BitVec::add(p, BitVec::ofNat(8 * i)), 8, j, small)));
         have first: Bits::toNat(BitVec::sub(p, r.start)) < 8 * n := eq_subst_r(λ(a: Linear) => Bits::toNat(BitVec::sub(a, r.start)) < 8 * n, chain(Linear::plus_zero(_), Linear::plus_zero(p)), in_(0, some, 0, le_of_leb(1, 8, Refl())));
         have last: Bits::toNat(BitVec::sub(BitVec::add(p, BitVec::ofNat(8 * Offsets::past(n, 1) + 7)), r.start)) < 8 * n := eq_subst_r(λ(a: Linear) => Bits::toNat(BitVec::sub(a, r.start)) < 8 * n, Linear::plus_plus(p, 8 * Offsets::past(n, 1), 7), in_(_, Offsets::last_low(n, some), 7, le_of_leb(8, 8, Refl())));
-        Offsets::no_slack(p, r.start, n, some, Offsets::few_words(n, n, 0, Space::most, le_refl(_), few, small_space), first, last)
+        Offsets::no_slack(p, r.start, n, some, Offsets::few_words(n, n, 0, Space::most, le_refl(_), few, Offsets::small_space), first, last)
     }
 
     // What the routine left in the part, and all that was there before around it.

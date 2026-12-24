@@ -7,7 +7,8 @@
 //
 //   LinuxCall   the system calls that there are
 //   Given       the routines that there are
-//   given       what a routine returns, if it is one of these. The name and the types have to be right
+//   given       what a routine returns, if it is one of these. The name and the types have to be right.
+//               `None` for arguments that it must not be called with
 //
 // docs/native/compiler-design.md, section 10, "System calls", explains it.
 import std::core;
@@ -16,6 +17,7 @@ import std::data::bitvec::core;
 import std::data::list::list;
 import std::data::list::copied;
 import std::num::nat;
+import std::memory::space;
 import std::world::thing;
 import self::table;
 import self::value;
@@ -66,21 +68,38 @@ namespace Native {
         // `out.send(text)`
         write(to: Sink),
         // `input.receive()`, into a buffer that the program has
-        receive
+        receive,
+        // More memory, behind what the program has
+        more
+    }
+
+    // ## More memory
+    // A program may only ask for whole words that come right behind those that it has, and not for more
+    // than there are addresses for.
+    fn comes_next(s: Space, start, size: BitVec(64)) → Bool { Bool::and(same(start.toNat(), Space::first.toNat() + 8 * len(s.words)), Bool::and(same(size.toNat(), 8 * div(size.toNat(), 8)), leb(len(s.words) + div(size.toNat(), 8), Space::most))) }
+
+    // What it has afterwards. Linux gave the memory if its answer is the address.
+    fn after_answer(s: Space, start, size: BitVec(64), a: Linux::Reply, linux: Thing) → Space {
+        Space::mk(match BitVec::eq_bit(a.word, start) {
+            true => append(s.words, words_of(a.bytes, div(size.toNat(), 8))),
+            false => s.words
+        }, linux)
     }
 
     namespace LinuxCall {
         fn name(k: LinuxCall) → Nat {
             match k {
                 write(to) => Sink::file(to),
-                receive => 3
+                receive => 3,
+                more => 5
             }
         }
 
         fn params(k: LinuxCall) → List<Ty> {
             match k {
                 write(to) => [Ty::thing(Sink::lent(to)), Ty::buffer(Width::w8)],
-                receive => [Ty::thing(Lent::input), Ty::buffer(Width::w8)]
+                receive => [Ty::thing(Lent::input), Ty::buffer(Width::w8)],
+                more => [Ty::thing(Lent::memory), Ty::word(Width::w64), Ty::word(Width::w64)]
             }
         }
 
@@ -88,7 +107,8 @@ namespace Native {
         fn ways(k: LinuxCall) → Ways() {
             match k {
                 write(to) => [[Ty::word(Width::w64), Ty::thing(Sink::lent(to))]],
-                receive => [[Ty::word(Width::w64), Ty::thing(Lent::input), Ty::buffer(Width::w8)]]
+                receive => [[Ty::word(Width::w64), Ty::thing(Lent::input), Ty::buffer(Width::w8)]],
+                more => [[Ty::word(Width::w64), Ty::thing(Lent::memory)]]
             }
         }
 
@@ -96,19 +116,28 @@ namespace Native {
         fn request(k: LinuxCall) → Vals(params(k)) → Linux::Request {
             match k {
                 write(to) => |v| Linux::Request::write(BitVec::ofNat(Sink::file(to)), v.snd.fst),
-                receive => |v| Linux::Request::read(BitVec::ofNat(0), len(v.snd.fst))
+                receive => |v| Linux::Request::read(BitVec::ofNat(0), len(v.snd.fst)),
+                more => |v| Linux::Request::memory(v.snd.fst, v.snd.snd.fst.toNat())
             }
         }
 
-        fn does(k: LinuxCall) → Vals(params(k)) → Left(ways(k)) {
+        // `None`: a program must not ask this.
+        fn does(k: LinuxCall) → Vals(params(k)) → Option<Left(ways(k))> {
             match k {
                 write(to) => |v| {
                     let got = Thing::ask(Sink::held(to)(v.fst), request(LinuxCall::write(to))(v));
-                    Inl((got.fst.word, (Sink::lend(to)(got.snd), ())))
+                    Some(Inl((got.fst.word, (Sink::lend(to)(got.snd), ()))))
                 },
                 receive => |v| {
                     let got = Thing::ask(v.fst, request(LinuxCall::receive)(v));
-                    Inl((got.fst.word, (got.snd, (Linux::in_buffer(got.fst.bytes, len(v.snd.fst)), ()))))
+                    Some(Inl((got.fst.word, (got.snd, (Linux::in_buffer(got.fst.bytes, len(v.snd.fst)), ())))))
+                },
+                more => |v| match comes_next(v.fst, v.snd.fst, v.snd.snd.fst) {
+                    true => {
+                        let got = Thing::ask(v.fst.linux, request(LinuxCall::more)(v));
+                        Some(Inl((got.fst.word, (after_answer(v.fst, v.snd.fst, v.snd.snd.fst, got.fst, got.snd), ()))))
+                    },
+                    false => None
                 }
             }
         }
@@ -135,6 +164,7 @@ namespace Native {
                 2 => Some(Given::asks(LinuxCall::write(Sink::errors))),
                 3 => Some(Given::asks(LinuxCall::receive)),
                 4 => Some(Given::copy),
+                5 => Some(Given::asks(LinuxCall::more)),
                 _ => None
             }
         }
@@ -144,7 +174,8 @@ namespace Native {
             match c {
                 asks(k) => match k {
                     LinuxCall::write(_) => b"Native::Given::write",
-                    LinuxCall::receive => b"Native::Given::read"
+                    LinuxCall::receive => b"Native::Given::read",
+                    LinuxCall::more => b"Native::Given::memory"
                 },
                 copy => b"Native::Given::copy"
             }
@@ -166,7 +197,7 @@ namespace Native {
         }
 
         // All of them.
-        fn all → List<Given> { [Given::asks(LinuxCall::write(Sink::output)), Given::asks(LinuxCall::write(Sink::errors)), Given::asks(LinuxCall::receive), Given::copy] }
+        fn all → List<Given> { [Given::asks(LinuxCall::write(Sink::output)), Given::asks(LinuxCall::write(Sink::errors)), Given::asks(LinuxCall::receive), Given::copy, Given::asks(LinuxCall::more)] }
 
         fn params(c: Given) → List<Ty> {
             match c {
@@ -184,10 +215,10 @@ namespace Native {
 
         fn routine(c: Given) → Routine { Routine::mk(name(c), params(c), ways(c)) }
 
-        fn does(c: Given) → Vals(params(c)) → Left(ways(c)) {
+        fn does(c: Given) → Vals(params(c)) → Option<Left(ways(c))> {
             match c {
                 asks(k) => LinuxCall::does(k),
-                copy => |v| Inl((copied(v.fst, v.snd.fst), ()))
+                copy => |v| Some(Inl((copied(v.fst, v.snd.fst), ())))
             }
         }
 
@@ -200,62 +231,63 @@ namespace Native {
         }
 
         // What holds of each of them.
-        theorem each.[u](P: Given → Sort(u), output: P(Given::asks(LinuxCall::write(Sink::output))), errors: P(Given::asks(LinuxCall::write(Sink::errors))), receive_: P(Given::asks(LinuxCall::receive)), copy_: P(Given::copy), c: Given): P(c) {
+        theorem each.[u](P: Given → Sort(u), output: P(Given::asks(LinuxCall::write(Sink::output))), errors: P(Given::asks(LinuxCall::write(Sink::errors))), receive_: P(Given::asks(LinuxCall::receive)), copy_: P(Given::copy), more_: P(Given::asks(LinuxCall::more)), c: Given): P(c) {
             match c {
                 asks(k) => match k {
                     LinuxCall::write(to) => match to {
                         Sink::output => output,
                         Sink::errors => errors
                     },
-                    LinuxCall::receive => receive_
+                    LinuxCall::receive => receive_,
+                    LinuxCall::more => more_
                 },
                 copy => copy_
             }
         }
     }
 
-    fn moved_does(a, b: List<Ty>, u, w: Ways(), p: Option<a == b>, q: Option<u == w>, d: Vals(a) → Left(u)) → Option<Vals(b) → Left(w)> {
+    fn moved_does(a, b: List<Ty>, u, w: Ways(), p: Option<a == b>, q: Option<u == w>, d: Vals(a) → Option<Left(u)>) → Option<Vals(b) → Option<Left(w)>> {
         match p {
             None => None,
             Some(p) => match q {
                 None => None,
-                Some(q) => Some(carry(|w: Ways()| Vals(b) → Left(w), u, w, q, carry(|a: List<Ty>| Vals(a) → Left(u), a, b, p, d)))
+                Some(q) => Some(carry(|w: Ways()| Vals(b) → Option<Left(w)>, u, w, q, carry(|a: List<Ty>| Vals(a) → Option<Left(u)>, a, b, p, d)))
             }
         }
     }
 
     // `f` as one of these routines, if it has the types of this one.
-    fn given_as(c: Option<Given>, f: Routine) → Option<Vals(f.params) → Left(f.ways)> {
+    fn given_as(c: Option<Given>, f: Routine) → Option<Vals(f.params) → Option<Left(f.ways)>> {
         match c {
             None => None,
             Some(c) => moved_does(Given::params(c), f.params, Given::ways(c), f.ways, same_all(same_ty, Given::params(c))(f.params), same_all(same_all(same_ty), Given::ways(c))(f.ways), Given::does(c))
         }
     }
 
-    fn given(f: Routine) → Option<Vals(f.params) → Left(f.ways)> { given_as(Given::named(f.name), f) }
+    fn given(f: Routine) → Option<Vals(f.params) → Option<Left(f.ways)>> { given_as(Given::named(f.name), f) }
 
     // It returns `x` for `v`, if it is one of these.
-    fn Gives(f: Routine, d: Option<Vals(f.params) → Left(f.ways)>, v: Vals(f.params), x: Left(f.ways)) → Sort {
+    fn Gives(f: Routine, d: Option<Vals(f.params) → Option<Left(f.ways)>>, v: Vals(f.params), x: Left(f.ways)) → Sort {
         match d {
             None => Empty,
-            Some(d) => d(v) == x
+            Some(d) => d(v) == Some(x)
         }
     }
 
-    theorem gives_one_way(f: Routine, d: Option<Vals(f.params) → Left(f.ways)>, v: Vals(f.params), x, y: Left(f.ways)): Gives(f, d, v, x) → Gives(f, d, v, y) → x == y {
+    theorem gives_one_way(f: Routine, d: Option<Vals(f.params) → Option<Left(f.ways)>>, v: Vals(f.params), x, y: Left(f.ways)): Gives(f, d, v, x) → Gives(f, d, v, y) → x == y {
         match d {
             None => |h, _| false_elim(h),
-            Some(_) => |h, g| chain(flip(h), g)
+            Some(_) => |h, g| Option::some_inj(_, _, chain(flip(h), g))
         }
     }
 
     // Each of them is what its own routine does.
-    theorem given_self(c: Given): given(Given::routine(c)) == Some(Given::does(c)) { Given::each(|c| given(Given::routine(c)) == Some(Given::does(c)), Refl(), Refl(), Refl(), Refl(), c) }
+    theorem given_self(c: Given): given(Given::routine(c)) == Some(Given::does(c)) { Given::each(|c| given(Given::routine(c)) == Some(Given::does(c)), Refl(), Refl(), Refl(), Refl(), Refl(), c) }
 
     // ## Which one it is
     struct Meant {
         f: Routine,
-        does: Vals(f.params) → Left(f.ways)
+        does: Vals(f.params) → Option<Left(f.ways)>
     }
 
     fn if_meant<A>(o: Option<A>, no: A) → A {
@@ -265,12 +297,12 @@ namespace Native {
         }
     }
 
-    theorem moved_meant(name: Nat, a, b: List<Ty>, u, w: Ways(), p: Option<a == b>, q: Option<u == w>, c: Vals(a) → Left(u), d: Vals(b) → Left(w), h: moved_does(a, b, u, w, p, q, c) == Some(d)): Meant::mk(Routine::mk(name, a, u), c) == Meant::mk(Routine::mk(name, b, w), d) {
+    theorem moved_meant(name: Nat, a, b: List<Ty>, u, w: Ways(), p: Option<a == b>, q: Option<u == w>, c: Vals(a) → Option<Left(u)>, d: Vals(b) → Option<Left(w)>, h: moved_does(a, b, u, w, p, q, c) == Some(d)): Meant::mk(Routine::mk(name, a, u), c) == Meant::mk(Routine::mk(name, b, w), d) {
         match p generalizing (h) {
             None => Option::none_ne_some(d, h)(_),
             Some(p) => match q generalizing (h) {
                 None => Option::none_ne_some(d, h)(_),
-                Some(q) => J(|b: List<Ty>, p: a == b| (d: Vals(b) → Left(w)) → moved_does(a, b, u, w, Some(p), Some(q), c) == Some(d) → Meant::mk(Routine::mk(name, a, u), c) == Meant::mk(Routine::mk(name, b, w), d), J(|w: Ways(), q: u == w| (d: Vals(a) → Left(w)) → moved_does(a, a, u, w, Some(Refl()), Some(q), c) == Some(d) → Meant::mk(Routine::mk(name, a, u), c) == Meant::mk(Routine::mk(name, a, w), d), |d, h| mapped(|e: Vals(a) → Left(u)| Meant::mk(Routine::mk(name, a, u), e), mapped(|o: Option<Vals(a) → Left(u)>| if_meant(o, c), h)), q), p)(d, h)
+                Some(q) => J(|b: List<Ty>, p: a == b| (d: Vals(b) → Option<Left(w)>) → moved_does(a, b, u, w, Some(p), Some(q), c) == Some(d) → Meant::mk(Routine::mk(name, a, u), c) == Meant::mk(Routine::mk(name, b, w), d), J(|w: Ways(), q: u == w| (d: Vals(a) → Option<Left(w)>) → moved_does(a, a, u, w, Some(Refl()), Some(q), c) == Some(d) → Meant::mk(Routine::mk(name, a, u), c) == Meant::mk(Routine::mk(name, a, w), d), |d, h| mapped(|e: Vals(a) → Option<Left(u)>| Meant::mk(Routine::mk(name, a, u), e), mapped(|o: Option<Vals(a) → Option<Left(u)>>| if_meant(o, c), h)), q), p)(d, h)
             }
         }
     }
@@ -281,11 +313,12 @@ namespace Native {
             2 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), flip(h)),
             3 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), flip(h)),
             4 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), flip(h)),
+            5 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), flip(h)),
             _ => Option::none_ne_some(c, h)(_)
         }
     }
 
-    theorem given_is(f: Routine, d: Vals(f.params) → Left(f.ways), h: given(f) == Some(d)): Exists<Given>(|c| Meant::mk(Given::routine(c), Given::does(c)) == Meant::mk(f, d)) {
+    theorem given_is(f: Routine, d: Vals(f.params) → Option<Left(f.ways)>, h: given(f) == Some(d)): Exists<Given>(|c| Meant::mk(Given::routine(c), Given::does(c)) == Meant::mk(f, d)) {
         match f generalizing (d, h) {
             Routine::mk(name, b, w) => {
                 have by_name: ((o: Option<Given>) → Given::named(name) == o → given_as(o, Routine::mk(name, b, w)) == Some(d) → Exists<Given>(|c| Meant::mk(Given::routine(c), Given::does(c)) == Meant::mk(Routine::mk(name, b, w), d))) = |o| match o {
@@ -298,7 +331,7 @@ namespace Native {
     }
 
     // What holds of each of them holds of a routine that is one.
-    theorem given_each.[u](P: (f: Routine) → (Vals(f.params) → Left(f.ways)) → Sort(u), each: (c: Given) → P(Given::routine(c), Given::does(c)), f: Routine, d: Vals(f.params) → Left(f.ways), h: given(f) == Some(d)): P(f, d) {
+    theorem given_each.[u](P: (f: Routine) → (Vals(f.params) → Option<Left(f.ways)>) → Sort(u), each: (c: Given) → P(Given::routine(c), Given::does(c)), f: Routine, d: Vals(f.params) → Option<Left(f.ways)>, h: given(f) == Some(d)): P(f, d) {
         let it = given_is(f, d, h);
         J(|m: Meant, _: Meant::mk(Given::routine(it.witness), Given::does(it.witness)) == m| P(m.f, m.does), each(it.witness), it.proof)
     }

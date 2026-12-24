@@ -37,10 +37,14 @@ namespace Native {
         // are kept.
         //
         // `receive` gives the buffer back, and it is still in rsi and rdx.
+        //
+        // `more` has the address and the size where Linux wants them. Four more registers say what
+        // kind of memory it should be.
         fn convention(k: LinuxCall) → Convention {
             match k {
                 write(_) => Convention::mk([3, 2], [0], [2, 3, 5, 6, 7, 9, 10, 11, 12, 13, 14], 0),
-                receive => Convention::mk([3, 2], [0, 3, 2], [5, 6, 7, 9, 10, 11, 12, 13, 14], 0)
+                receive => Convention::mk([3, 2], [0, 3, 2], [5, 6, 7, 9, 10, 11, 12, 13, 14], 0),
+                more => Convention::mk([4, 3], [0], [3, 9, 10, 11, 12, 13, 14], 0)
             }
         }
 
@@ -54,27 +58,24 @@ namespace Native {
                 receive => Summary::mk([Lent::area(Lent::input), first_own], λ l => match l {
                     Zero => Some([Maybe::mk([first_own], Nil)]),
                     Succ(_) => None
+                }),
+                more => Summary::mk([Lent::area(Lent::memory)], λ l => match l {
+                    Zero => Some(Nil),
+                    Succ(_) => None
                 })
             }
         }
 
-        // The number of the file, and the number that Linux has for the call.
-        fn file(k: LinuxCall) → Nat {
+        // The instructions in front of the SYSCALL: the number of the file and the number that Linux
+        // has for the call. For memory it is how it can be used (read and written), that it is new and
+        // only for this process, that it is no file, and where in that file.
+        fn before(k: LinuxCall) → List<Instr> {
             match k {
-                write(to) => Sink::file(to),
-                receive => 0
+                write(to) => [Asm::movImm(Size::b32, Gpr::rdi, Sink::file(to)), Asm::movImm(Size::b32, Gpr::rax, 1)],
+                receive => [Asm::movImm(Size::b32, Gpr::rdi, 0), Asm::movImm(Size::b32, Gpr::rax, 0)],
+                more => [Asm::movImm(Size::b32, Gpr::rdx, 3), Asm::movImm(Size::b32, Gpr::r10, 0x10_0022), Asm::movImm(Size::b32, Gpr::r8, 0xFFFF_FFFF), Asm::movImm(Size::b32, Gpr::r9, 0), Asm::movImm(Size::b32, Gpr::rax, 9)]
             }
         }
-
-        fn call(k: LinuxCall) → Nat {
-            match k {
-                write(_) => 1,
-                receive => 0
-            }
-        }
-
-        // The instructions in front of the SYSCALL.
-        fn before(k: LinuxCall) → List<Instr> { [Asm::movImm(Size::b32, Gpr::rdi, file(k)), Asm::movImm(Size::b32, Gpr::rax, call(k))] }
 
         // Behind the SYSCALL. Nothing is known of the flags there, so DF has to be cleared again.
         fn after → List<Instr> { [clear_up, Asm::ret] }
@@ -110,7 +111,7 @@ namespace Native {
             }
         }
 
-        theorem named_self(c: Given): named(name(c)) = Some(c) { each(λ c => named(name(c)) = Some(c), Refl(), Refl(), Refl(), Refl(), c) }
+        theorem named_self(c: Given): named(name(c)) = Some(c) { each(λ c => named(name(c)) = Some(c), Refl(), Refl(), Refl(), Refl(), Refl(), c) }
     }
 
     // Which of these routines `f` is. Both the name and the types have to be right.
@@ -124,5 +125,5 @@ namespace Native {
     // Two with the same name are the same.
     theorem same_given(c, d: Given, h: same(Given::name(c), Given::name(d)) = true): c = d { Option::some_inj(_, _, chain(flip(Given::named_self(c)), chain(map_eq(Given::named, _, _, same_sound(_, _, h)), Given::named_self(d)))) }
 
-    theorem given_of_self(c: Given): given_of(Given::routine(c)) = Some(c) { Given::each(λ c => given_of(Given::routine(c)) = Some(c), Refl(), Refl(), Refl(), Refl(), c) }
+    theorem given_of_self(c: Given): given_of(Given::routine(c)) = Some(c) { Given::each(λ c => given_of(Given::routine(c)) = Some(c), Refl(), Refl(), Refl(), Refl(), Refl(), c) }
 }

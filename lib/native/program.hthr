@@ -66,7 +66,7 @@ namespace Native {
         }
     }
 
-    theorem gives_none(f: Routine, d: Option<Vals(f.params) → Left(f.ways)>, v: Vals(f.params), x: Left(f.ways), none: d == None, h: Gives(f, d, v, x)): Empty { along(|d| Gives(f, d, v, x), none, h) }
+    theorem gives_none(f: Routine, d: Option<Vals(f.params) → Option<Left(f.ways)>>, v: Vals(f.params), x: Left(f.ways), none: d == None, h: Gives(f, d, v, x)): Empty { along(|d| Gives(f, d, v, x), none, h) }
 
     // What the routines do when calls go at most this deep. So this also says how
     // much stack a call needs.
@@ -213,10 +213,9 @@ namespace Native {
     fn Leaves(p: Program(), c: Given) → Sort { p(Given::routine(c)) == None }
 
     // So a call of it does what `Given::does` says.
-    theorem given_returns(c: Given, p: Program(), left: Leaves(p, c), v: Vals(Given::params(c))): Returns(p)(Given::routine(c), v, Given::does(c)(v)) {
+    theorem given_returns(c: Given, p: Program(), left: Leaves(p, c), v: Vals(Given::params(c)), x: Left(Given::ways(c)), does: Given::does(c)(v) == Some(x)): Returns(p)(Given::routine(c), v, x) {
         let f = Given::routine(c);
-        let x = Given::does(c)(v);
-        ⟨1, along(|body| RunsOnce(RunsTo(p, 0), f, body, v, x), flip(left), Inl(along(|d| Gives(f, d, v, x), flip(given_self(c)), Refl())))⟩
+        ⟨1, along(|body| RunsOnce(RunsTo(p, 0), f, body, v, x), flip(left), Inl(along(|d| Gives(f, d, v, x), flip(given_self(c)), does)))⟩
     }
 
     theorem smaller_below(m: Nat, h: m < 0): Empty { by omega }

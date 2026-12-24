@@ -4,6 +4,7 @@ import std::num;
 import std::data::list::list;
 import std::data::list::window;
 import std::memory::middle;
+import std::memory::space;
 
 namespace Offsets {
     theorem of_small(k: Nat, small: k < pow(2, 64)): (BitVec::ofNat(k): u64).toNat() = k { BitVec::toNat_ofNat(64, k, small) }
@@ -96,4 +97,14 @@ namespace Offsets {
     theorem next_low({ i, n: Nat }, low: i < n): i + 1 <= n { by omega }
 
     theorem bytes_there({ start, n, all: Nat }, there: start + n <= all): 8 * start + 8 * n <= 8 * all { by omega }
+
+    // All the bytes that could ever come.
+    theorem small_space: 8 * Space::most < pow(2, 60) { le_of_leb(_, _, Refl()) }
+
+    // The address of the first byte behind `k` words.
+    theorem at_words(start: u64, k: Nat, begins: start.toNat() = Space::first.toNat() + 8 * k, few: 8 * k < pow(2, 60)): start = Space::first + BitVec::ofNat(8 * k) {
+        have low: Space::first.toNat() = pow(2, 36) := Refl();
+        have more := of_small(8 * k, by omega);
+        by omega
+    }
 }

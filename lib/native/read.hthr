@@ -182,17 +182,40 @@ namespace Native {
         }
     }
 
+    // `P` holds of what is there, if something is.
+    fn if_some<A>(P: A → Sort, o: Option<A>) → Sort {
+        match o {
+            None => Unit,
+            Some(x) => P(x)
+        }
+    }
+
+    // The memory of a program is no buffer.
+    theorem small_grown(s: Space, start, size: BitVec(64), b: Bool, x: Left(LinuxCall::ways(LinuxCall::more))): if_some(small_left(LinuxCall::ways(LinuxCall::more)), match b {
+        true => Some(x),
+        false => None
+    }) {
+        match b {
+            true => match x {
+                Inl(_) => ((), ((), ())),
+                Inr(no) => ()
+            },
+            false => ()
+        }
+    }
+
     // A buffer that Linux filled is as long as before.
-    theorem small_received(v: Vals(LinuxCall::params(LinuxCall::receive))): small_all(LinuxCall::params(LinuxCall::receive))(v) → small_left(LinuxCall::ways(LinuxCall::receive))(LinuxCall::does(LinuxCall::receive)(v)) { |h| ((), ((), (along(|n: Nat| n < pow(2, 64), flip(Linux::in_buffer_length(_, len(v.snd.fst))), h.snd.fst), ()))) }
+    theorem small_received(v: Vals(LinuxCall::params(LinuxCall::receive))): small_all(LinuxCall::params(LinuxCall::receive))(v) → if_some(small_left(LinuxCall::ways(LinuxCall::receive)), LinuxCall::does(LinuxCall::receive)(v)) { |h| ((), ((), (along(|n: Nat| n < pow(2, 64), flip(Linux::in_buffer_length(_, len(v.snd.fst))), h.snd.fst), ()))) }
 
     // The answer of a system call is a word, and a copy is as long as before.
-    theorem small_gives(f: Routine, v: Vals(f.params), x: Left(f.ways), d: Option<Vals(f.params) → Left(f.ways)>, h: small_all(f.params)(v)): given(f) == d → Gives(f, d, v, x) → small_left(f.ways)(x) {
+    theorem small_gives(f: Routine, v: Vals(f.params), x: Left(f.ways), d: Option<Vals(f.params) → Option<Left(f.ways)>>, h: small_all(f.params)(v)): given(f) == d → Gives(f, d, v, x) → small_left(f.ways)(x) {
         match d {
             None => |_, no| false_elim(no),
-            Some(d) => |is, p| along(small_left(f.ways), p, given_each(|f, d| (v: Vals(f.params)) → small_all(f.params)(v) → small_left(f.ways)(d(v)), |c| match c {
+            Some(d) => |is, p| along(if_some(small_left(f.ways)), p, given_each(|f, d| (v: Vals(f.params)) → small_all(f.params)(v) → if_some(small_left(f.ways), d(v)), |c| match c {
                 Given::asks(k) => match k {
                     LinuxCall::write(_) => |_, _| ((), ((), ())),
-                    LinuxCall::receive => |v| small_received(v)
+                    LinuxCall::receive => |v| small_received(v),
+                    LinuxCall::more => |v, _| small_grown(v.fst, v.snd.fst, v.snd.snd.fst, _, _)
                 },
                 Given::copy => |v, h| (along(|n: Nat| n < pow(2, 64), flip(copied_length(v.fst, v.snd.fst)), h.fst), ())
             }, f, d, is, v, h))
