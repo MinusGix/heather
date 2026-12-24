@@ -140,15 +140,24 @@ impl Elab<'_, '_> {
         if ids.is_empty() { return Err(tactics::err(format!("`{shown}` has no meaning here: nothing that is imported declares it, as `fn name as {symbol}(…)` would"))) }
         let mut needed = None;
         let mut found: Vec<(u32, E)> = vec![];
+        // One about this type alone comes first. What isn't taken leaves nothing
+        // behind, not even the universe that it was tried at.
+        let mut general = vec![];
         for id in ids {
+            let mark = self.a.mark();
             let (f, ty) = self.global(id, None)?;
-            if let Pi(sort, rest) = self.a.get(ty) && let Sort(_) = self.a.get(sort) {
-                let mark = self.a.mark();
-                match self.class_function(f, sort, rest, carrier, d)? {
-                    Ok(f) => found.push((id, f)),
-                    Err(class) => { self.a.rollback(mark); needed = needed.or(class); }
-                }
-            } else if self.is_about(ty, carrier)? { return Ok(f) }
+            if let Pi(sort, _) = self.a.get(ty) && let Sort(_) = self.a.get(sort) { general.push(id); }
+            else if self.is_about(ty, carrier)? { return Ok(f) }
+            self.a.rollback(mark);
+        }
+        for id in general {
+            let mark = self.a.mark();
+            let (f, ty) = self.global(id, None)?;
+            let Pi(sort, rest) = self.a.get(ty) else { unreachable!() };
+            match self.class_function(f, sort, rest, carrier, d)? {
+                Ok(f) => found.push((id, f)),
+                Err(class) => { self.a.rollback(mark); needed = needed.or(class); }
+            }
         }
         let ty = |el: &mut Self| el.format_local(carrier, el.ctx.len());
         match found[..] {

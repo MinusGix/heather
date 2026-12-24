@@ -1,7 +1,9 @@
 //! `rule theorem T(…): l == r { … }` is the theorem `T`, and after it
 //!
-//!     fn T::rules → native::optimize::pieces::Native::Optimize::Rules() { by rule(@T) }
-//!     register rule T::rules;
+//! ```text
+//! fn T::rules → native::optimize::pieces::Native::Optimize::Rules() { by rule(@T) }
+//! register rule T::rules;
+//! ```
 //!
 //! so the compiler can use `T` wherever it is in scope. docs/native/compiler-design.md,
 //! section 9, says what for.
