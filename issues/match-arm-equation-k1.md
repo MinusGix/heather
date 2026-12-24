@@ -79,3 +79,7 @@ The five programs check, and `find_round` in the sketch no longer takes its two 
 - [[match-eq-false-arm-kernel-rejects]]: A test from the old checker: with `cnt(Cons(a, t), p)` branching on `p(a)`, the goal `cnt(Cons(a, t), p) = cnt(Cons(a, t), q)` under `match e: p(a)` was accepted in the `true` arm and refused in the `false` arm. The goal mentions `p(a)` only after unfolding, on both sides.
 - [[match-motive-after-arm-reduction]]: Tests from the float library for the inner match of an outer arm: `Format::project_correct`, `round_odd_fin_spec`, `half_rt`, `neg_rt`. If a predicate is defined by the same `match` as the function that it is about, both copies have to be replaced.
 - [[recursion-case-split-dependent-ih]]: A split whose hypothesis does not fit afterwards has to be refused by the elaborator, with a place, not by the kernel.
+
+## Log
+
+- 2026-12-24: `match h: c as M { … }` was accepted, and `h` was dropped. It is an error now ([[unread-syntax-to-restore]]). Without `as M`, the message is still that `h` is unknown.

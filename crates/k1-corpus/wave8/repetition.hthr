@@ -7,7 +7,6 @@ fn repeat_at(begin, n: Nat) -> Nat {
 }
 theorem repeat_step(begin, k: Nat): repeat_at(begin, Succ(k)) == Succ(repeat_at(begin, k)) = Refl();
 theorem repeat_once(begin: Nat): repeat_at(begin, 1) == Succ(begin) = apply(repeat_step, begin, 0);
-register simp repeat_step;
 theorem repeat_end(begin, n: Nat): repeat_at(begin, n) == n + begin {
     match n {
         Zero => Refl(),

@@ -1,0 +1,31 @@
+---
+title: `xs[i]` and `xs[j]` stay different after `rw(i = j)`, because each carries its own proof
+status: open
+labels: [elaborator,lists]
+area: language
+created: 2026-12-24
+updated: 2026-12-24
+---
+
+`xs[i]` carries the proof of `i < len(xs)` that was found for it. Two of them with different proofs are different terms, also when the positions are the same.
+
+```heather
+import std::core;
+import std::num;
+import std::data::list::list;
+
+theorem same<A>(xs: List<A>, i, j: ℕ, hi: i < len(xs), hj: j < len(xs), e: i = j): xs[i] = xs[j] { rw(e); Refl() }
+```
+
+    error: `Refl()` proves an equality only when both sides compute to the same value
+
+The goal is then `at(xs, j, …hi…) = at(xs, j, …hj…)`. It is worse where both print as `xs[i]`: a lemma `∀ i j, i <= j → le(xs[i], xs[j])` over a sorted list can't be used
+for a claim about `xs[i]` in another statement, and the message shows two proofs of ten lines each.
+
+`at_of_nth_eq(xs, xs, i, j, _, _, cong(nth(xs), i, j, e))` proves it. For binary search ([binary_search.hthr](../lib/std/cost/binary_search.hthr)) I said "the element at place `i`" as `nth(xs, i) = Some(x)`
+instead, which has no proof in it. That reads well too, but `xs[i]` is what one would write.
+
+## Done when
+
+`same` checks as written, or `rw(e)` closes it. Two ways: `at` finds its element without looking at the proof, so that both sides compute to the same value, or `rw` and `Refl()` know that
+the element doesn't depend on the proof.

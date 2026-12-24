@@ -31,6 +31,11 @@ namespace Semiring<K: Semiring> {
         }
     }
 
+    theorem of_nat_congr({ m, n: Nat }, h: m = n): K.of_nat(m) ≈ K.of_nat(n) {
+        rw(h);
+        K.refl(_)
+    }
+
     theorem of_nat_add(m, n: Nat): K.of_nat(m + n) ≈ K.of_nat(m) + K.of_nat(n) {
         let b := K.of_nat(n);
         match m {

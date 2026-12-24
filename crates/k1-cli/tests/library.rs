@@ -61,6 +61,9 @@ const RESULTS: &[(&str, &str, &str)] = &[
         p3109_encode_decode p3109_decode_encode series_enclose_auto_has round_signed_correct round_at_correct \
         round_real_correct round_quot_correct round_rat_correct fproject_correct op_add_projects op_mul_projects \
         op_fma_projects op_div_projects"),
+    ("cost", "std::cost", "merge_sort_comparisons merge_sort_counted perm_merge_sort sorted_merge_sort search_questions search_finds push_all_copies count_to_flips \
+        euclid_rounds UnionFind::find_in_log2_steps Recurrence::top_heavy Recurrence::balanced Recurrence::bottom_heavy \
+        OrderedField::harmonic_le_log2 Int::square_not_n_log2 Loop::watched_result"),
     ("category", "std::category", "op_op recover_unit recover_forth interchange pullback_cancel_right inverse_unique \
         functor_preserves_inverse BZ2::loop_ne_refl path_assoc Yoneda::fully_faithful Yoneda::eta Yoneda::beta \
         Yoneda::natural_obj Yoneda::natural_functor curry_adjunction product_associativity pullback_pasting \
@@ -96,6 +99,12 @@ fn mathematics_in_the_small_kernel() { check("mathematics", &MATHEMATICS, &[], A
 #[test]
 fn category_theory_in_the_small_kernel() { check("category", &["std/category"], &[], ALL_STEPS, 0) }
 
+/// Most of the unfinished ones rest on seven equations that Heather writes for
+/// functions with several `&mut` (issues/small-kernel-repeats-shared-terms.md).
+/// The others are examples that count in unary.
+#[test]
+fn costs_in_the_small_kernel() { check("cost", &["std/cost"], &[], 20_000_000, 32) }
+
 #[test]
 fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEPS, 0) }
 
@@ -106,6 +115,6 @@ fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEP
 /// (issues/small-kernel-opens-structures-first.md).
 #[test]
 fn the_rest_of_std_in_the_small_kernel() {
-    let done: Vec<_> = MATHEMATICS.into_iter().chain(["std/category"]).collect();
+    let done: Vec<_> = MATHEMATICS.into_iter().chain(["std/category", "std/cost"]).collect();
     check("std", &["std"], &done, 5_000_000, 216)
 }

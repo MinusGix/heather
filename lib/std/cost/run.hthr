@@ -1,0 +1,27 @@
+// Following a program step by step in a proof.
+//
+// What a program does with what it was lent is a pair: the result, and the new
+// state. `good` below is any statement about such a pair. Each lemma follows one
+// step of the program. A call does what its body does, and `f_eq` says what that
+// is. An `if` does what one of its branches does.
+import std::core;
+
+theorem along<T>(good: T → Sort, { call, body: T }, same: call = body, h: good(body)): good(call) {
+    rw(same);
+    h
+}
+
+theorem either_branch<T>(test: Bool, good: T → Sort, { p, q: T }, yes: test = true → good(p), no: test = false → good(q)): good(if test { p } else { q }) {
+    match test generalizing (yes, no) {
+        true => yes(Refl()),
+        false => no(Refl()),
+    }
+}
+
+// For a call whose body is an `if` on the proposition `P`.
+theorem either_case<T>(P: Sort, inst test: Decide<P>, good: T → Sort, { call, p, q: T }, same: call = if P { p } else { q }, yes: P → good(p), no: ¬P → good(q)): good(call) {
+    match test.dec {
+        Inl(h) => along(good, same, along(good, Condition::taken(h), yes(h))),
+        Inr(h) => along(good, same, along(good, Condition::skipped(h), no(h))),
+    }
+}

@@ -6,7 +6,7 @@ Status: **design draft** (2026-12-13, updated 2026-12-14). Complements
 [`docs/native/perf-and-optimizer-next-areas.md`](perf-and-optimizer-next-areas.md)
 (prioritized next areas),
 [`docs/native/optimizer-design.md`](optimizer-design.md) (plan-replayer
-architecture), [`docs/native/native-benchmarking.md`](native-benchmarking.md)
+architecture), [`bench`](../../bench/README.md)
 (measured native benchmarks), and
 [`docs/surveys/verified-high-perf-data-structures-survey.md`](../surveys/verified-high-perf-data-structures-survey.md)
 (high-performance verified data structures).
@@ -251,7 +251,7 @@ re-measure basic instruction timings on a noisy desktop:
 
 Before fitting complex kernels, run a deterministic suite of small
 Heather-compiled microbenchmarks (extending
-[`scripts/bench-native`](../../scripts/bench-native) with `perf_event_open` /
+[`scripts/race`](../../bench/README.md) with `perf_event_open` /
 `RDPMC` counters where available, falling back to high-precision timing):
 
 | Probe family | What it isolates in `θ` |
@@ -667,7 +667,7 @@ and only then to full hash-table structures.
    [`docs/surveys/data-oriented-survey.md`](../surveys/data-oriented-survey.md)
    §0). The fitting harness should support full hardware counters on bare-metal
    dev machines, while falling back cleanly to `RDTSC`/wall-clock + `callgrind`
-   (already wired into `scripts/bench-native`) on restricted machines.
+   (`scripts/race` counts instructions by single steps there) on restricted machines.
 4. **Statistical vs. deterministic workloads for branch & cache modeling:**
    Worst-case theorems (`∀ x`) are great for safety/WCET and structural
    dominance, while branch-vs-`CMOV` and hash-table probe costs depend on input

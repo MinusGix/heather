@@ -163,6 +163,7 @@ impl Elab<'_, '_> {
         }
         let saved_ctx = std::mem::take(self.ctx);
         let saved_lets = std::mem::take(&mut self.lets);
+        #[allow(clippy::type_complexity)]
         let mut seen: BTreeSet<(InfoKind, u32, u32, Option<String>, Vec<(String, String)>)> =
             BTreeSet::new();
         let mut items = Vec::with_capacity(notes.len());

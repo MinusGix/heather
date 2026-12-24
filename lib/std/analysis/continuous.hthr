@@ -9,44 +9,44 @@ theorem Interval::convex<K: OrderedField>(a, b: K): Convex(Interval(a, b)) { λ 
 
 // On `d`, `f` changes by at most `e` between points that are close enough, for
 // any `e`. How close is the same everywhere.
-fn UnifCont<K: OrderedField>(d: K → Sort, f: K → K) → Sort { ∀ e: K, 0 < e → Nearby(d, λ x y _ => Bound(f(y) - f(x), e)) }
+fn UnifCont<K: OrderedField>(d: K → Sort, f: K → K) → Sort { ∀ e: K, 0 < e → Nearby(d, λ x y _ => |f(y) - f(x)| <= e) }
 
 // On `d`, `f` changes by at most `l` times the distance.
 fn Lipschitz<K: OrderedField>(d: K → Sort, f: K → K, l: K) → Sort {
-    0 <= l ∧ (∀ x, y, h: K, d(x) → d(y) → Bound(y - x, h) → Bound(f(y) - f(x), l * h))
+    0 <= l ∧ (∀ x, y, h: K, Step(d, x, y, h) → |f(y) - f(x)| <= l * h)
 }
 
 namespace UnifCont<K: OrderedField>({ d: K → Sort }, { f: K → K }) {
     theorem on_part({ part: K → Sort }, hf: UnifCont(d, f), inside: ∀ x: K, part(x) → d(x)): UnifCont(part, f) {
         λ e he => {
             let ⟨t, ht, near⟩ := hf(e, he);
-            ⟨t, ht, λ x y h px py => near(x, y, h, inside(x, px), inside(y, py))⟩
+            ⟨t, ht, λ x y h s => near(x, y, h, s.widen(inside))⟩
         }
     }
 
     theorem of_lipschitz({ l: K }, hf: Lipschitz(d, f, l)): UnifCont(d, f) {
         λ e he => {
-            let ⟨v, pv, hv⟩ := K.small_factor(hf.left, he);
-            Nearby::map(Nearby::within(pv), λ x y h dx dy hxy small => by linarith(hf.right(x, y, h, dx, dy, hxy), K.mul_le(small, hf.left)))
+            let ⟨v, pv, hv⟩ := K.small_factor(l, e, hf.left);
+            Nearby::within(pv).map(λ x y h s small => by linarith(hf.right(x, y, h, s), K.mul_le(small, hf.left)))
         }
     }
 
-    theorem of_deriv({ p: K → K }, { m: K }, hf: Deriv(d, f, p), bp: Bounded(d, p, m)): UnifCont(d, f) { λ e he => Deriv::close(hf, bp, he) }
+    theorem of_deriv({ p: K → K }, { m: K }, hf: Deriv(d, f, p), bp: Bounded(d, p, m)): UnifCont(d, f) { λ e he => hf.close(bp, he) }
 
-    theorem converges({ xs: Nat → K }, { x: K }, hf: UnifCont(d, f), dx: d(x), dxs: ∀ n: Nat, d(xs(n)), hx: SeqConverges(xs, x)): SeqConverges(λ n => f(xs(n)), f(x)) {
+    theorem converges({ xs: Nat → K }, { x: K }, hf: UnifCont(d, f), dx: d(x), dxs: ∀ n: Nat, d(xs(n)), hx: SeqConverges(xs, x)): SeqConverges(f ∘ xs, f(x)) {
         λ e he => {
             let ⟨t, ht, near⟩ := hf(e, he);
-            Eventually::map(hx(t, ht), λ n close => near(x, xs(n), t, dx, dxs(n), close, K.le_refl(t)))
+            hx(t, ht).map(λ n close => near(x, xs(n), t, ⟨dx, dxs(n), close⟩, K.le_refl(t)))
         }
     }
 }
 
 namespace Lipschitz<K: OrderedField>({ d: K → Sort }, { f, g: K → K }, { l, m: K }) {
-    theorem add(hf: Lipschitz(d, f, l), hg: Lipschitz(d, g, m)): Lipschitz(d, λ x => f(x) + g(x), l + m) {
-        ⟨K.add_nonneg(hf.left, hg.left), λ x y h dx dy hxy => by linarith(hf.right(x, y, h, dx, dy, hxy), hg.right(x, y, h, dx, dy, hxy))⟩
+    theorem add(hf: Lipschitz(d, f, l), hg: Lipschitz(d, g, m)): Lipschitz(d, f + g, l + m) {
+        ⟨by positivity, λ x y h s => by linarith(hf.right(x, y, h, s), hg.right(x, y, h, s))⟩
     }
 
-    theorem comp({ u: K → Sort }, hf: Lipschitz(d, f, l), hg: Lipschitz(u, g, m), maps: ∀ x: K, d(x) → u(f(x))): Lipschitz(d, λ x => g(f(x)), m * l) {
-        ⟨K.mul_nonneg(hg.left, hf.left), λ x y h dx dy hxy => by linarith(hg.right(f(x), f(y), l * h, maps(x, dx), maps(y, dy), hf.right(x, y, h, dx, dy, hxy)))⟩
+    theorem comp({ u: K → Sort }, hf: Lipschitz(d, f, l), hg: Lipschitz(u, g, m), maps: ∀ x: K, d(x) → u(f(x))): Lipschitz(d, g ∘ f, m * l) {
+        ⟨by positivity, λ x y h s => by linarith(hg.right(f(x), f(y), l * h, s.map(maps, hf.right(x, y, h, s))))⟩
     }
 }

@@ -56,8 +56,8 @@ static uint8_t *room(uint64_t n) {
 int main(void) {
     uint64_t n = 0;
     CHECK(sum(NULL, 0) == 0);
-    CHECK(memchr(NULL, 0, 0, 7).way == 0);
-    CHECK(memcmp(NULL, 0, NULL, 0, 0) == 1);
+    CHECK(memchr(NULL, 0, 0, 7).way == memchr_None);
+    CHECK(memcmp(NULL, 0, NULL, 0, 0) == memcmp_same);
     CHECK(lower_bound(NULL, 0, 5, 0) == 0);
     /* The upper bits of an argument that is shorter than its register can be anything. */
     struct memchr_result (*wide)(const uint8_t *, uint64_t, uint64_t, uint64_t) = (struct memchr_result (*)(const uint8_t *, uint64_t, uint64_t, uint64_t))(void (*)(void))memchr;
@@ -80,14 +80,14 @@ int main(void) {
 
         for (at = 0; at < count && xs[at] != c; at++) {}
         struct memchr_result found = memchr(xs, n, count, c), same = wide(xs, n, count, 0xabcdef0123456700u | c);
-        CHECK(found.way == (at < count) && (found.way == 0 || found.value == at));
-        CHECK(same.way == found.way && (same.way == 0 || same.value == at));
+        CHECK(found.way == (at < count ? memchr_Some : memchr_None) && (found.way == memchr_None || found.value == at));
+        CHECK(same.way == found.way && (same.way == memchr_None || same.value == at));
 
-        CHECK(memcmp(xs, n, ys, n, n) == 1);
+        CHECK(memcmp(xs, n, ys, n, n) == memcmp_same);
         if (n) {
             ys[next() % n] ^= (uint8_t)(1 + next() % 255);
             for (at = 0; at < count && xs[at] == ys[at]; at++) {}
-            CHECK(memcmp(xs, n, ys, n, count) == (at == count ? 1u : xs[at] < ys[at] ? 0u : 2u));
+            CHECK(memcmp(xs, n, ys, n, count) == (uint64_t)(at == count ? memcmp_same : xs[at] < ys[at] ? memcmp_less : memcmp_more));
         }
 
         w = round % 4 ? next() % (last + 2) : round % 8 ? 0 : UINT32_MAX;
@@ -168,15 +168,15 @@ const SHAPES_CALLER: &str = r#"
 
 int main(void) {
     struct sort_of_result r = sort_of(0, 1);
-    CHECK(r.way == 0);
+    CHECK(r.way == sort_of_nothing);
     r = sort_of(200, 1);
-    CHECK(r.way == 1 && r.value.way1 == 200);
+    CHECK(r.way == sort_of_small && r.value.small == 200);
     r = sort_of(999, 1);
-    CHECK(r.way == 2 && r.value.way2 == true);
+    CHECK(r.way == sort_of_flagged && r.value.flagged == true);
     r = sort_of(1000, 1);
-    CHECK(r.way == 2 && r.value.way2 == false);
+    CHECK(r.way == sort_of_flagged && r.value.flagged == false);
     r = sort_of(4000000000u, 0);
-    CHECK(r.way == 3 && r.value.way3 == 4000000000u);
+    CHECK(r.way == sort_of_large && r.value.large == 4000000000u);
 
     struct halves_result h = halves(0xabcd);
     CHECK(h.first == 0xcd && h.second == 0x1abcd);
@@ -205,8 +205,8 @@ fn the_header_fits_the_code() {
     let exports = ["sort_of", "halves", "same_bits", "six", "count_down", "taken", "copied"].map(|name| ["--export", name]).concat();
     at.ok(&[&["build", "shapes.hthr", "--obj", "shapes.o", "--header", "shapes.h"], &exports[..]].concat());
     let header = at.read("shapes.h");
-    for part in ["1 is small, with a value; 2 is flagged", "The caller has to make sure of this, since C passes no proofs: room: n.toNat() <= len(to),",
-        "Changes to, which must not overlap", "const uint16_t *from", "x is passed by value"] {
+    for part in ["enum { sort_of_nothing, sort_of_small, sort_of_flagged, sort_of_large };", " * Tested at the start. If one of these doesn't hold, the program stops there:\n *   - room: n.toNat() <= len(to)\n",
+        " *   - to has no byte in common with from\n * Assumed", "  - to points to to_length items that can be read and written, or to_length is 0\n", "const uint16_t *from", "x is passed by value"] {
         assert!(header.contains(part), "{part}\n{header}");
     }
     at.write("caller.c", SHAPES_CALLER);
@@ -218,6 +218,113 @@ fn the_header_fits_the_code() {
     at.write("caller.cc", "#include \"shapes.h\"\nint main() { return count_down(5, 5) != 0; }\n");
     at.run("c++", &["-Wall", "-Wextra", "-Werror", "caller.cc", "shapes.o", "-o", "caller"]);
     at.run("./caller", &[]);
+}
+
+/// Preconditions that are tested: with all six registers in use, in a function that calls
+/// itself, with a call of another function, and one after another. Buffers that change are
+/// tested, too. The last two functions have something that isn't tested.
+const TESTED: &str = "import std::data::list::buffer;
+fn even(n: u64) → Bool { n % 2 == 0 }
+fn even_native → Native(even) { by read }
+register native even_native;
+fn joined(xs: List<u8>, ys: List<u32>, i, j: u64, a: i.toNat() < len(xs), b: j.toNat() < len(ys)) → u64 { xs[i].resize(64) * 1000 + ys[j].resize(64) }
+fn halved(n: u64, h: even(n) == true) → u64 { if even(n / 2) { n / 2 } else { n / 2 + 1 } }
+fn fibonacci(n, one: u64, h: one == 1) → u64 decreases n.toNat() { if n < 2 { n } else { fibonacci(n - 1, one, h) + fibonacci(n - 2, one, h) } }
+fn filled(xs: List<u8>, n: u64, c: u8, room: n.toNat() <= len(xs)) → List<u8> {
+    let mut out = Buffer::mk(xs, room);
+    for i in n { out[i] := c; }
+    out.items
+}
+fn widened(to: List<u32>, xs: List<u8>, ys: List<u16>, a: 3 <= len(to), b: 3 <= len(xs), c: 3 <= len(ys)) → List<u32> {
+    let mut out = Buffer::mk(to, a);
+    out[0] := xs[0].resize(32) + ys[0].resize(32);
+    out[2] := xs[2].resize(32) + ys[2].resize(32);
+    out.items
+}
+fn copied(to, from: List<u32>, n: u64, room: n.toNat() <= len(to), fits: n.toNat() <= len(from)) → List<u32> {
+    let mut out = Buffer::mk(to, room);
+    for i in n { out[i] := from[i]; }
+    out.items
+}
+struct Digit { value: u64, small: value < 10 }
+fn digit(d: Digit, low: d.value < 5) → u64 { d.value }
+fn listed(xs: List<u8>, h: xs == [1, 2]) → u64 { 7 }
+";
+const TESTED_CALLER: &str = r#"
+#define _DEFAULT_SOURCE
+#include "tested.h"
+#include <signal.h>
+#include <stdio.h>
+#include <sys/mman.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#define CHECK(x) do { if (!(x)) { printf("%s\n", #x); return 1; } } while (0)
+/* The call ends the program, with an illegal instruction. */
+#define STOPS(x) do { int how; pid_t p = fork(); if (!p) { (void)(x); _exit(0); } \
+    CHECK(waitpid(p, &how, 0) == p); if (!(WIFSIGNALED(how) && WTERMSIG(how) == SIGILL)) { printf("%s goes on\n", #x); return 1; } } while (0)
+
+int main(void) {
+    const uint8_t xs[3] = {1, 2, 3};
+    const uint32_t ys[2] = {40, 50};
+    CHECK(joined(xs, 3, ys, 2, 2, 1) == 3050);
+    STOPS(joined(xs, 3, ys, 2, 3, 1));
+    STOPS(joined(xs, 3, ys, 2, 2, 2));
+    STOPS(joined(NULL, 0, NULL, 0, 0, 0));
+    CHECK(halved(8) == 4 && halved(10) == 6);
+    STOPS(halved(9));
+    CHECK(fibonacci(20, 1) == 6765);
+    STOPS(fibonacci(20, 2));
+    /* Nothing is written before the test. */
+    uint8_t *shared = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    CHECK(shared != MAP_FAILED);
+    STOPS(filled(shared, 4, 5, 9));
+    CHECK(shared[0] == 0 && shared[4] == 0);
+    filled(shared, 4, 4, 9);
+    CHECK(shared[0] == 9 && shared[3] == 9 && shared[4] == 0);
+
+    /* A buffer that changes may touch another one, and have no byte in common with it. */
+    uint32_t *a = (uint32_t *)(void *)shared + 16;
+    for (uint32_t i = 0; i < 16; i++) a[i] = i;
+    copied(a, 8, a + 8, 8, 8);
+    CHECK(a[0] == 8 && a[7] == 15 && a[8] == 8);
+    copied(a + 8, 8, a, 8, 7);
+    STOPS(copied(a, 8, a, 8, 8));
+    STOPS(copied(a, 8, a + 7, 8, 8));
+    STOPS(copied(a + 7, 8, a, 8, 8));
+    STOPS(copied(a, 8, (const uint32_t *)(const void *)((const char *)(a + 8) - 1), 7, 7));
+    STOPS(copied(a, 16, a + 4, 1, 0));
+    CHECK(a[0] == 8 && a[7] == 15 && a[8] == 8 && a[15] == 15);
+    /* No bytes, so none in common, wherever the pointer goes. */
+    copied(a, 16, a + 4, 0, 0);
+    copied(a, 16, NULL, 0, 0);
+    copied(NULL, 0, NULL, 0, 0);
+    /* The two that are only read may be the same. */
+    const uint8_t *bytes = (const uint8_t *)(a + 3);
+    a[3] = 0x04030201;
+    a[4] = 0x08070605;
+    widened(a, 3, bytes, 3, (const uint16_t *)(const void *)bytes, 3);
+    CHECK(a[0] == 0x202 && a[1] == 9 && a[2] == 0x608);
+    STOPS(widened(a, 4, bytes, 3, (const uint16_t *)ys, 3));
+    STOPS(widened(a, 3, xs, 3, (const uint16_t *)(const void *)(a + 2), 3));
+    return 0;
+}
+"#;
+
+#[test]
+fn preconditions_are_tested_before_anything_else() {
+    let at = Place::new("tested");
+    at.write("tested.hthr", &format!("{IMPORTS}{TESTED}"));
+    let exports = ["joined", "halved", "fibonacci", "filled", "widened", "copied", "digit", "listed"].map(|name| ["--export", name]).concat();
+    let said = at.ok(&[&["build", "tested.hthr", "--obj", "tested.o", "--header", "tested.h"], &exports[..]].concat());
+    for part in ["\n  joined: a: i.toNat() < len(xs); b: j.toNat() < len(ys)\n", "\n  digit: d: Digit, with a proof in it that isn't passed; low: d.value < 5\n", "xs_length is 0; h: xs == [1, 2]\n",
+        "c: 3 <= len(ys); to has no byte in common with xs or ys\n"] {
+        assert!(said.contains(part), "{part}\n{said}");
+    }
+    at.write("caller.c", TESTED_CALLER);
+    for level in ["-O0", "-O2"] {
+        at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", level, "caller.c", "tested.o", "-o", "caller"]);
+        at.run("./caller", &[]);
+    }
 }
 
 /// Two files have native code of the same name, and a file calls both.
@@ -309,22 +416,31 @@ fn a_function_without_code_is_refused_with_the_reason() {
 /// The types of a function say which way it goes, and the output says which way
 /// it went.
 #[test]
-fn c_is_used_only_for_nat_or_on_request() {
-    let at = Place::new("ways");
-    at.write("f.hthr", &format!("{IMPORTS}fn more(n: Nat) → Nat {{ Succ(n) }}\nfn inc(x: u8) → u8 {{ x + 1 }}\nfn double(x: u8) → u8 {{ x + x }}\nspec fn view(x: u8) → Nat {{ x.toNat() }}\nspec fn next(x: u8) → u8 {{ x + 1 }}\n"));
-    let said = at.ok(&["build", "f.hthr", "--export", "more", "--obj", "more.o"]);
-    assert!(said.contains("Nothing is proved about this object file: more works with Nat"), "{said}");
+fn wrong_requests_are_refused() {
+    let at = Place::new("requests");
+    let source = format!("{IMPORTS}fn more(n: Nat) → Nat {{ Succ(n) }}\nfn inc(x: u8) → u8 {{ x + 1 }}\nfn double(x: u8) → u8 {{ x + x }}\nspec fn next(x: u8) → u8 {{ x + 1 }}\nfn calls(x: u8) → u8 {{ next(x) }}\nfn unused(xs: List<Nat>, x: u8) → u8 {{ x }}\nfn assumes(x: u8, h: 1 < 2) → u8 {{ x }}\nfn small(x: u8, h: next(x) < 9) → u8 {{ x }}\n");
+    at.write("axiom.hthr", &format!("{IMPORTS}axiom trusted: Nat;\nfn inc(x: u8) → u8 {{ x + 1 }}\n"));
+    at.write("f.hthr", &source);
+    at.write("f.o", "saved");
     for (args, why) in [
-        (&["--export", "more", "--export", "inc"][..], "Build them into two files"),
-        (&["--export", "more", "--proof", "p.hthr"], "more works with Nat, and goes through C, where nothing is proved"),
-        (&["--export", "inc", "--emit-c", "f.c", "--proof", "p.hthr"], "--emit-c asks for C, and nothing proves"),
-        (&["--export", "inc", "--opt", "2"], "takes and gives only Nat, Bool and List<Nat>"),
-        (&["--export", "view"], "cannot compile view: it is a `spec fn`, which is only for proofs"),
-        (&["--export", "next"], "cannot compile next: it is a `spec fn`, which is only for proofs"),
-        (&["--export", "double"], "C has another meaning for this name"),
+        (&["--export", "more", "--obj", "f.o"][..], "Use a word, such as `u64`"),
+        (&["--export", "next", "--obj", "f.o"], "cannot compile next: `read` can't make code for `next`: it is a `spec fn`, which is only for proofs"),
+        (&["--export", "calls", "--obj", "f.o"], "cannot compile calls: `read` can't make code for `next`: it is a `spec fn`, which is only for proofs"),
+        (&["--export", "unused", "--obj", "f.o"], "a call can't pass `xs: List<Nat>`, and it says nothing about the other arguments"),
+        (&["--export", "assumes", "--obj", "f.o"], "a call can't pass `h: 1 < 2`, and it says nothing about the other arguments"),
+        (&["--export", "double", "--obj", "f.o"], "C has another meaning for this name"),
+        (&["--export", "ince", "--obj", "f.o"], "Did you mean `inc`?"),
+        (&["--export", "inc", "--obj", "f.o", "--header", "f.o"], "distinct"),
+        (&["--export", "inc", "--obj", "f.hthr"], "overwrite"),
     ] {
-        let (good, said) = at.heather(&[&["build", "f.hthr", "--obj", "f.o"], args].concat());
+        let (good, said) = at.heather(&[&["build", "f.hthr"], args].concat());
         assert!(!good && said.contains(why), "{args:?}\n{said}");
-        assert!(!at.0.join("f.o").exists());
     }
+    let (good, said) = at.heather(&["build", "axiom.hthr", "--export", "inc", "--obj", "f.o"]);
+    assert!(!good && said.contains("axiom.hthr has the axiom `trusted`"), "{said}");
+    // A precondition may mention a `spec fn`.
+    let (good, said) = at.heather(&["build", "f.hthr", "--export", "small", "--obj", "small.o"]);
+    assert!(good, "{said}");
+    // Whatever goes wrong, the files that are there stay.
+    assert_eq!((at.read("f.hthr"), at.read("f.o")), (source, "saved".into()));
 }
