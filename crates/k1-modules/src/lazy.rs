@@ -147,7 +147,9 @@ impl Needs {
         let mut tables = vec![];
         let mut add = |name: &str| { names.insert(name.to_owned()); };
         let uses = |name| ast.symbols.contains(&name) || implied.contains(name);
-        if uses("read") { Module::read_names().for_each(|name| add(&name)); }
+        let (rules, reads) = (uses("rule") || uses("rules"), uses("read") || uses("rule") || uses("rules"));
+        if reads { Module::read_names().for_each(|name| add(&name)); }
+        if rules { Module::rule_names().for_each(|name| add(&name)); }
         if uses("ground") { Module::ground_names().for_each(&mut add); }
         if ast.exprs.iter().any(|e| matches!(e.kind, s::Expr::Nat(..))) { add("Operator::Literal"); }
         if ast.exprs.iter().any(|e| matches!(&e.kind, s::Expr::Tuple(xs) if xs.len() == 2)) { add("Pair::mk"); }
@@ -163,7 +165,7 @@ impl Needs {
         let operators = tokens.iter().copied().filter(known).map(str::to_owned).collect();
         let declared = tokens.iter().flat_map(|token| Module::declared_rows(token)).filter(known).collect();
         // `read` takes whatever is registered for native code, and no `spec fn`.
-        if uses("read") { tables.extend(["native", "spec"]); }
+        if reads { tables.extend(["native", "rule", "spec"]); }
         if signs { tables.push("positivity"); }
         if uses(":rw") || uses(":rw_in") {
             tables.push("rw");
@@ -250,7 +252,7 @@ impl<'a> Index<'a> {
         let mut tactics = HashMap::<_, Vec<_>>::default();
         let mut rules = HashMap::<_, Vec<_>>::default();
         for row in view.table("tactic").iter().chain(view.table("GrindRule"))
-            .chain(view.table("grind").iter().filter(|r| r.grind_rule().is_some())).chain(view.table("native")).chain(view.table("spec")).chain(view.table("omega"))
+            .chain(view.table("grind").iter().filter(|r| r.grind_rule().is_some())).chain(view.table("native")).chain(view.table("rule")).chain(view.table("spec")).chain(view.table("omega"))
             .chain(LAWS.iter().flat_map(|t| view.table(t))) {
             let target = if let Some((_, name)) = row.tactic() {
                 tactics.entry(name.rsplit("::").next().unwrap()).or_default().push(row);
@@ -260,7 +262,7 @@ impl<'a> Index<'a> {
                 rule.lemma
             } else if let Some((name, _)) = row.law() {
                 name
-            } else if matches!(&*row.table, "native" | "spec") {
+            } else if matches!(&*row.table, "native" | "rule" | "spec") {
                 row.head.as_str()
             } else if let Some((_, name)) = row.fact() {
                 name

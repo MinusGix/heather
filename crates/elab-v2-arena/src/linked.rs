@@ -110,7 +110,7 @@ impl Module {
         if self.register_typed(name, &head, id)? { return Ok(()) }
         // A new table needs a reader first.
         match name {
-            "native" => {}
+            "native" | "rule" => {}
             "grind" => return Err(tactics::err(format!("`grind` can't use `{target}`. It takes an equation whose left side is a call of a definition")).at(table.span)),
             _ => {
                 let laws: String = registry::LAWS.iter().map(|l| format!("`{l}`, ")).collect();
@@ -118,7 +118,7 @@ impl Module {
             }
         }
         self.settled()?;
-        self.registrations.native.push(id);
+        if name == "rule" { self.registrations.optimizer.push(id) } else { self.registrations.native.push(id) }
         self.delta.entries.push(RegistryRow { table: name.to_owned(), payload_hash: sha::digest(head.as_bytes()), head, decl_id: id, priority: 0 });
         Ok(())
     }

@@ -209,12 +209,16 @@ namespace Native {
         }
     }
 
+    // The routines of the program answer from their places, with stack for as many levels as
+    // their calls go.
+    fn AnswersTo(own: Rights, base: Linear, o: Layout, parts: List<Part>) → Sort(1) { (depth: Nat) → (f: Routine) → (vs: Vals(f.params)) → (r: Left(f.ways)) → RunsTo(program_of(parts), Succ(depth))(f, vs, r) → Serves(own, o, room_in(o, parts, depth)(f), base, after_bytes(base, o.start(f)), f, vs, r) }
+
     // What a routine of the program returns, a call of it comes back with, if there is stack
     // for as many levels as the calls go. Without recursion that is a number that the program
     // decides alone.
-    theorem answers_there(own: Rights, base: Linear, o: Layout, plans: Part → Picked → Planned, parts: List<Part>, h: InMemory(own, base, o, plans, parts), f: Routine, ends: calls_end(callees(parts), len(parts))(f) = true, vs: Vals(f.params), r: Left(f.ways), goes: Returns(program_of(parts))(f, vs, r)): Serves(own, o, room_in(o, parts, len(parts))(f), base, after_bytes(base, o.start(f)), f, vs, r) {
+    theorem answers_there(own: Rights, base: Linear, o: Layout, parts: List<Part>, h: AnswersTo(own, base, o, parts), f: Routine, ends: calls_end(callees(parts), len(parts))(f) = true, vs: Vals(f.params), r: Left(f.ways), goes: Returns(program_of(parts))(f, vs, r)): Serves(own, o, room_in(o, parts, len(parts))(f), base, after_bytes(base, o.start(f)), f, vs, r) {
         let depth := goes.witness;
-        serves_more(own, o, _, _, _, _, f, vs, r, room_ends(callees(parts), o.slots, len(parts))(f, ends, depth), serves_to(own, base, o, plans, parts, h, depth)(f, vs, r, runs_next(program_of(parts), depth)(f, vs, r, goes.proof)))
+        serves_more(own, o, _, _, _, _, f, vs, r, room_ends(callees(parts), o.slots, len(parts))(f, ends, depth), h(depth, f, vs, r, runs_next(program_of(parts), depth)(f, vs, r, goes.proof)))
     }
 
     // ## The compiler is right
@@ -254,12 +258,4 @@ namespace Native {
     theorem compiled_right(target: Target, conv: Routine → Convention, plans: Part → Picked → Planned, parts: List<Part>, ok: (compile_with(target, conv, plans, parts)).ok = true, depth: Nat, f: Routine, vs: Vals(f.params), r: Left(f.ways), runs_: RunsTo(program_of(parts), Succ(depth))(f, vs, r)): Answers(compile_with(target, conv, plans, parts), room(compile_with(target, conv, plans, parts), depth)(f), f, vs, r) { λ own base sound h => serves_to(own, base, _, plans, parts, compiled_there(target, conv, plans, parts, ok, own, base, sound, h), depth)(f, vs, r, runs_) }
 
     theorem le_same(a, b: Nat, h: a = b): a <= b { eq_subst_r(λ(b: Nat) => a <= b, h, le_refl(a)) }
-
-    // What a function returns, its bytes return, with this many words of stack for the
-    // routines that it calls. For a recursive function `compiled_right` says it, with the
-    // depth.
-    theorem native_answers(target: Target, parts: List<Part>, { A: Sort }, { f: A }, n: NativeCode(A, f), words: Nat, ok: (compile_native(target, parts)).ok = true, none: no_recursion(compile_native(target, parts), parts, n.routine) = true, need: room(compile_native(target, parts), len(parts))(n.routine) = words, vs: Vals(n.routine.params), r: Left(n.routine.ways), h: Returns(program_of(parts))(n.routine, vs, r)): Answers(compile_native(target, parts), words, n.routine, vs, r) {
-        let plans := choose_plan(usual_convention);
-        λ own base sound l => serves_more(own, _, _, _, _, _, n.routine, vs, r, le_same(_, _, need), answers_there(own, base, _, plans, parts, compiled_there(target, usual_convention, plans, parts, ok, own, base, sound, l), n.routine, none, vs, r, h))
-    }
 }

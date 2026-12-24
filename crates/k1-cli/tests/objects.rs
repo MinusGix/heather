@@ -214,6 +214,17 @@ int main(void) {
 }
 "#;
 
+/// What it says for each function is in `lib/native/examples/missing.hthr`.
+#[test]
+fn the_facts_that_would_have_helped_are_named() {
+    let at = Place::new("facts");
+    at.write("facts.hthr", &format!("{IMPORTS}fn low(x, y: u64) → u64 {{ (x + y) & 255 }}\nfn sum_of(x, y: u64) → u64 {{ x + y }}\n"));
+    let build = ["build", "facts.hthr", "--export", "low", "--export", "sum_of", "--obj", "facts.o"];
+    let said = at.ok(&[&build[..], &["--missing-facts"]].concat());
+    assert!(said.contains("low:\n  `(x + y) & 255` is `x + y`, if this is known: `(x + y) <= 255`\nsum_of: no fact is missing"), "{said}");
+    assert!(!at.ok(&build).contains("is known"));
+}
+
 #[test]
 fn the_header_fits_the_code() {
     let at = Place::new("shapes");
@@ -569,7 +580,7 @@ fn buffers_and_tables_that_are_chosen_when_the_program_runs() {
 const REFUSED: &[(&str, &str)] = &[
     ("fn small → List<u16> { [5, 6, 65535] }\nfn f(x: u16, i: u64, h: i.toNat() < 3) → u16 {\n    let mut ys = small();\n    ys[1] := x;\n    ys[i]\n}", "it writes to a table of constants"),
     ("fn small → List<u16> { [5, 6, 65535] }\nfn at(x: u16, i: u64, h: i.toNat() < 3) → u16 {\n    let mut ys = small();\n    ys[1] := x;\n    ys[i]\n}\nfn at_native → Native(at) { by read }\nregister native at_native;\nfn f(x: u64, h: x.toNat() < 3) → u16 { at(7, x, h) + 1 }", "it calls a function without machine code: it writes to a table of constants"),
-    ("fn f(xs, ys: List<u8>, n: u64) → u8 {\n    let mut zs := if n == 0 { ys } else { xs };\n    if h: 0 < len(zs) { zs[0] := 7; }\n    if h: 0 < len(xs) { xs[0] } else { 0 }\n}", "it needs a buffer as it was before it changed"),
+    ("fn f(xs, ys: List<u8>, n: u64) → u8 {\n    let mut zs := if n == 0 { ys } else { xs };\n    if h: 0 < len(zs) { zs[0] := 7; }\n    let a := if h: 0 < len(xs) { xs[0] } else { 0 };\n    if h: 0 < len(zs) { a + zs[0] } else { a }\n}", "it needs a buffer as it was before it changed"),
     ("fn f(x: u64) → Option<Pair<u64, u64>> { Some(Pair::mk(x, x)) }", "and C can receive two words in all"),
     ("fn f(x: BitVec(24)) → BitVec(24) { x }", "no register or buffer holds it"),
     ("fn f(x, y: u64) → u64 { LONG }", "it is too long"),

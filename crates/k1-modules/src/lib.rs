@@ -265,6 +265,7 @@ fn scoped_ast(source: &str) -> s::Ast<'_> {
     }
     let mut ast = s::parse_file(source);
     ast.splice_sections();
+    ast.add_rules();
     for root in std::mem::take(&mut ast.roots) { visit(&mut ast, root, &mut Vec::new()) }
     ast
 }
