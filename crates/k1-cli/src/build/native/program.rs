@@ -2,7 +2,7 @@
 //! about the whole program (`Standalone` in lib/native/whole.hthr).
 use super::*;
 
-const PROGRAM: [&[&str]; 14] = [&["native", "arguments"], &["std", "world", "read"], &["std", "world", "input"], &["std", "world", "disk"], &["std", "world", "tell"], &["native", "lent"], &["native", "files"], &["native", "sending"], &["native", "telling"], &["native", "routines"], &["native", "whole"], &["native", "object", "outcome"], &["native", "object", "placed"], &["native", "object", "program"]];
+const PROGRAM: [&[&str]; 13] = [&["native", "arguments"], &["std", "world", "read"], &["std", "world", "input"], &["std", "world", "disk"], &["std", "world", "tell"], &["native", "lent"], &["native", "files"], &["native", "sending"], &["native", "routines"], &["native", "whole"], &["native", "object", "outcome"], &["native", "object", "placed"], &["native", "object", "program"]];
 
 /// The bytes that an input or a file can hold at a time (`zero_page` in lib/native/lent.hthr).
 const PAGE: usize = 4096;
@@ -12,11 +12,13 @@ const PAGE: usize = 4096;
 enum Lent { Input, Output, Errors, Disk }
 
 impl Lent {
-    /// What a parameter is lent, as in `out: &mut Output`. An input can also be any `R: Read`, and a disk any `D: Files<R>`.
+    /// What a parameter is lent, as in `out: &mut Output`. An input can also be any `R: Read`, a disk any `D: Files<R>`,
+    /// and an output any `W: Write`. If that parameter is called `errors`, it is for those.
     fn of(param: &str, params: &[(String, String)]) -> Option<Self> {
-        let ty = param.split_once(": ")?.1.strip_prefix("&mut ")?;
-        if let Some(class) = params.iter().find_map(|(name, text)| if name == ty { class_of(text) } else { None }) {
-            return match class { "Read" => Some(Self::Input), "Files" => Some(Self::Disk), _ => None }
+        let (name, ty) = param.split_once(": ")?;
+        let ty = ty.strip_prefix("&mut ")?;
+        if let Some(class) = params.iter().find_map(|(of, text)| if of == ty { class_of(text) } else { None }) {
+            return match class { "Read" => Some(Self::Input), "Files" => Some(Self::Disk), "Write" if name == "errors" => Some(Self::Errors), "Write" => Some(Self::Output), _ => None }
         }
         [Self::Input, Self::Output, Self::Errors, Self::Disk].into_iter().find(|k| short(ty) == k.names().0)
     }
@@ -34,10 +36,10 @@ impl Lent {
     fn given(self) -> String { format!("{}::mk(o.thing(x86::Thread::Proceeds::About::{}))", self.raw(), self.names().1) }
 }
 
-/// The class of a parameter that is a type, as in `R: Read` or `D: Files<R>`.
+/// The class of a parameter that is a type, as in `R: Read`, `W: Write` or `D: Files<R>`.
 fn class_of(param: &str) -> Option<&str> {
     let class = short(param.split_once(": ")?.1);
-    ["Read", "Files"].into_iter().find(|name| class.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with('<')))
+    ["Read", "Files", "Write"].into_iter().find(|name| class.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with('<')))
 }
 
 /// Whether a parameter is for the arguments of the program.
@@ -63,9 +65,9 @@ impl Shape {
         if self.args.is_some() { page + args + ", " } else { page }
     }
 
-    /// What Linux starts. That is `main` itself, if nothing needs a page, it takes no arguments and
-    /// can't fail. Else an input or a disk gets its page first, which is zeros, as all memory of a program at its start. And
-    /// the arguments are read from the stack. And an `Err` becomes a line and a status.
+    /// What Linux starts. That is `main` itself, if nothing needs a page, it takes no arguments and it can't
+    /// fail. Else the input or the disk gets the page first, which is zeros, as all memory of a program at its start.
+    /// And the arguments are read from the stack. And an `Err` becomes a line and a status.
     fn starts(&self, path: &str) -> (String, String) {
         if !self.is_wrapped() { return (String::new(), path.to_owned()) }
         let nested = |all: Vec<String>, open: &str, close: &str, none: &str| all.into_iter().rev().reduce(|rest, one| format!("{open}{one}, {rest}{close}")).unwrap_or_else(|| none.into());
