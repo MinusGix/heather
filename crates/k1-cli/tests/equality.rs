@@ -29,6 +29,8 @@ fn other_arguments_still_differ() {
         ("import std::data; theorem t(xs: List<ℕ>, i: ℕ, h: i + 1 < len(xs)): xs[i] < 2 { by omega }", "counterexample to xs[i] < 2"),
         // Only what can be tested gets out of its bars.
         ("theorem t(P: Sort, h: ∥P∥): P { h }", "error: type mismatch\n"),
+        ("theorem t(P, Q: Sort, h: ∥P ∧ Q∥): P { h.left }", "expected: P\n   found: Squash(P)\n"),
+        ("theorem t(P: ℕ → Sort, h: ∥∃ i: ℕ, P(i)∥): ∥∃ i: ℕ, P(i)∥ { h.proof }", "the type of `proof` mentions the value that is in bars"),
         ("fn f(k, n: ℕ, h: ∥k < n∥) → ℕ { if k < n { k } else { 0 } } theorem small(k, n: ℕ, h: k < n): f(k, n, h) <= n { by omega } register omega small;",
             "Take it in bars too, as `h: ∥i < n∥`"),
         ("theorem t(f: ℕ → ℕ → ℕ, k, p, q: ℕ, h: f(k, p) = 0): f(k, q) = 0 { by omega }", "error: omega: counterexample to f(k, q) == 0"),

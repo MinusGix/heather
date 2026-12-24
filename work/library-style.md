@@ -1,9 +1,14 @@
-# The library should read well: where this stands, and how to go on
+---
+title: The library reads well
+reviewed: 2026-12-24
+---
+## Done when
+Minus reads a file of `lib/std` and finds nothing in the way: methods, signs, lists as `[x, ..rest]`, no `= true`, and one `↔` with implicit parameters for each fact. The rules are in [the style guide, section 5](../docs/library/program-and-proof-style.md#5-what-a-finished-file-reads-like), with [regex.hthr](../examples/compiler-sketch/regex.hthr) as the model.
 
-From the style thread, 2026-12-24, evening. The task is Minus's, in their words in [the style guide, section 5](../docs/library/program-and-proof-style.md#5-what-a-finished-file-reads-like), with
-[regex.hthr](../examples/compiler-sketch/regex.hthr) as the model. It needs a machine where `heather check` can run every minute, so a cloud session does it.
+## Resume
+The editor session does it, in the cloud, since it needs a machine where `heather check` can run every minute. First the names of part 1, then `lib/std/text/regex` and `grep.hthr`, which Minus reads before the other folders follow. All of what follows is by the style thread, 2026-12-24, and from reading only.
 
-## Done
+## Handoff
 
 `[]`, `[x, y]` and `[x, ..rest]` are patterns, and goals show lists like this (660962a53). Nothing in the library uses them yet. `Cons(…)` and `Nil` mean
 the same, so a script can change them anywhere: the terms stay the same (`scripts/same-terms`).
