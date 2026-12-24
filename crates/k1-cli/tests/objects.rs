@@ -56,8 +56,8 @@ static uint8_t *room(uint64_t n) {
 int main(void) {
     uint64_t n = 0;
     CHECK(sum(NULL, 0) == 0);
-    CHECK(memchr(NULL, 0, 0, 7).way == 0);
-    CHECK(memcmp(NULL, 0, NULL, 0, 0) == 1);
+    CHECK(memchr(NULL, 0, 0, 7).way == memchr_None);
+    CHECK(memcmp(NULL, 0, NULL, 0, 0) == memcmp_same);
     CHECK(lower_bound(NULL, 0, 5, 0) == 0);
     /* The upper bits of an argument that is shorter than its register can be anything. */
     struct memchr_result (*wide)(const uint8_t *, uint64_t, uint64_t, uint64_t) = (struct memchr_result (*)(const uint8_t *, uint64_t, uint64_t, uint64_t))(void (*)(void))memchr;
@@ -80,14 +80,14 @@ int main(void) {
 
         for (at = 0; at < count && xs[at] != c; at++) {}
         struct memchr_result found = memchr(xs, n, count, c), same = wide(xs, n, count, 0xabcdef0123456700u | c);
-        CHECK(found.way == (at < count) && (found.way == 0 || found.value == at));
-        CHECK(same.way == found.way && (same.way == 0 || same.value == at));
+        CHECK(found.way == (at < count ? memchr_Some : memchr_None) && (found.way == memchr_None || found.value == at));
+        CHECK(same.way == found.way && (same.way == memchr_None || same.value == at));
 
-        CHECK(memcmp(xs, n, ys, n, n) == 1);
+        CHECK(memcmp(xs, n, ys, n, n) == memcmp_same);
         if (n) {
             ys[next() % n] ^= (uint8_t)(1 + next() % 255);
             for (at = 0; at < count && xs[at] == ys[at]; at++) {}
-            CHECK(memcmp(xs, n, ys, n, count) == (at == count ? 1u : xs[at] < ys[at] ? 0u : 2u));
+            CHECK(memcmp(xs, n, ys, n, count) == (uint64_t)(at == count ? memcmp_same : xs[at] < ys[at] ? memcmp_less : memcmp_more));
         }
 
         w = round % 4 ? next() % (last + 2) : round % 8 ? 0 : UINT32_MAX;
@@ -168,15 +168,15 @@ const SHAPES_CALLER: &str = r#"
 
 int main(void) {
     struct sort_of_result r = sort_of(0, 1);
-    CHECK(r.way == 0);
+    CHECK(r.way == sort_of_nothing);
     r = sort_of(200, 1);
-    CHECK(r.way == 1 && r.value.way1 == 200);
+    CHECK(r.way == sort_of_small && r.value.small == 200);
     r = sort_of(999, 1);
-    CHECK(r.way == 2 && r.value.way2 == true);
+    CHECK(r.way == sort_of_flagged && r.value.flagged == true);
     r = sort_of(1000, 1);
-    CHECK(r.way == 2 && r.value.way2 == false);
+    CHECK(r.way == sort_of_flagged && r.value.flagged == false);
     r = sort_of(4000000000u, 0);
-    CHECK(r.way == 3 && r.value.way3 == 4000000000u);
+    CHECK(r.way == sort_of_large && r.value.large == 4000000000u);
 
     struct halves_result h = halves(0xabcd);
     CHECK(h.first == 0xcd && h.second == 0x1abcd);
@@ -205,7 +205,7 @@ fn the_header_fits_the_code() {
     let exports = ["sort_of", "halves", "same_bits", "six", "count_down", "taken", "copied"].map(|name| ["--export", name]).concat();
     at.ok(&[&["build", "shapes.hthr", "--obj", "shapes.o", "--header", "shapes.h"], &exports[..]].concat());
     let header = at.read("shapes.h");
-    for part in ["1 is small, with a value; 2 is flagged", "The caller has to make sure of this, since C passes no proofs: room: n.toNat() <= len(to),",
+    for part in ["enum { sort_of_nothing, sort_of_small, sort_of_flagged, sort_of_large };", "The caller has to make sure of this, since C passes no proofs: room: n.toNat() <= len(to),",
         "Changes to, which must not overlap", "const uint16_t *from", "x is passed by value"] {
         assert!(header.contains(part), "{part}\n{header}");
     }

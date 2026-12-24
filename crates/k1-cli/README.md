@@ -105,7 +105,7 @@ int main(void) {
     const uint8_t xs[] = {10, 20, 12};
     struct memchr_result at = memchr(xs, 3, 3, 20);
     printf("%d, and 20 is at %d\n", sum(xs, 3), (int)at.value);
-    return at.way != 1;
+    return at.way != memchr_Some;
 }
 ```
 
@@ -116,7 +116,7 @@ header to `target`. The first build or run checks `lib/native`, which takes abou
 - An exported function can call others, and itself. A function that is called needs `register native` for its code in Heather. The header says how many bytes of stack a function
   uses, unless it calls itself, since then that depends on the arguments.
 - A list is passed as a pointer and a number of items. `NULL` is fine for an empty one. A `Bool` argument is a `uint64_t` that is 0 or 1.
-- A result with several constructors is a struct: `way` is the constructor's number. The comments in the header say what each one is.
+- A result with several constructors is a struct. Its `way` says which one it is, with names such as `memchr_None` and `memchr_Some` from the header.
 - C can't pass proofs, so the caller has to meet the preconditions that the header lists. The proof says nothing about other calls.
 - `--proof <file>` keeps the proof. It is a Heather module, and `heather check --root lib --deny-axioms <file>` checks it again.
 - [What the proof rests on](../../docs/trust-base.md#object-files) is short, and worth reading.

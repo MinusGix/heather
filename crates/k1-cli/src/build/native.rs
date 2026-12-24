@@ -197,8 +197,14 @@ pub(crate) struct Made<'a> { pub functions: Vec<Compiled<'a>>, object: Vec<u8>, 
 /// The object file, the header and the proof.
 pub(super) fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], keep_proof: bool) -> Result<Output, String> {
     let made = make(workspace, roots, exports, keep_proof)?;
+    let mut names: HashSet<String> = made.functions.iter().map(|f| f.name.to_owned()).collect();
     for (f, export) in made.functions.iter().zip(exports) {
-        f.result().map_err(|why| (export.refuse)(&format!("cannot compile {}: {why}", export.name)))?;
+        let refuse = |why: String| (export.refuse)(&format!("cannot compile {}: {why}", export.name));
+        f.result().map_err(refuse)?;
+        for name in f.constructors() {
+            if !valid(&name) { return Err(refuse(format!("the header needs the name `{name}` for a constructor of its result, and C names have only letters, digits and `_`"))) }
+            if !names.insert(name.clone()) { return Err(refuse(format!("the header would have `{name}` twice, once for a constructor of its result. Rename one of them"))) }
+        }
     }
     Ok(Output { header: header(&made.functions), object: made.object, proof: made.proof })
 }
@@ -452,6 +458,12 @@ pub(super) fn bad_name(name: &str) -> Option<&'static str> {
 }
 
 impl Compiled<'_> {
+    /// The names in C for the constructors of the result. C has one space of names
+    /// for all functions and constants.
+    fn constructors(&self) -> impl Iterator<Item = String> + '_ {
+        self.ways.iter().filter(|_| self.ways.len() > 1).map(|w| format!("{}_{}", self.name, w.0))
+    }
+
     /// The C type of the result, and the struct that it needs, if any.
     fn result(&self) -> Result<(String, String), String> {
         let words = |way: &[Type]| way.iter().map(|t| t.words()).sum::<usize>();
@@ -473,7 +485,8 @@ impl Compiled<'_> {
                 _ if most > 1 => return Err(format!("its result takes {most} words and the number of the constructor, and C can receive two words in all")),
                 [t] => format!("    uint64_t way;\n    {} value;\n", t.c()),
                 _ => {
-                    let members: String = self.ways.iter().enumerate().filter_map(|(i, w)| Some(format!(" {} way{i};", w.1.first()?.c()))).collect();
+                    let mut taken = Vec::new();
+                    let members: String = self.ways.iter().enumerate().filter_map(|(i, w)| Some(format!(" {} {};", w.1.first()?.c(), c_name(&w.0, i, &mut taken)))).collect();
                     format!("    uint64_t way;\n    union {{{members} }} value;\n")
                 }
             }
@@ -514,8 +527,9 @@ impl Compiled<'_> {
             notes.push(format!("{} is passed by value. Its new value is returned, after any other result.", p.name));
         }
         if self.ways.len() > 1 {
-            let ways: Vec<_> = self.ways.iter().enumerate().map(|(i, w)| format!("{i} is {}{}", w.0, if w.1.is_empty() { "" } else { ", with a value" })).collect();
-            notes.push(format!("{}: {}.", if own.is_empty() { "Returns the number of a constructor" } else { "`way` is the number of a constructor" }, ways.join("; ")));
+            notes.push(format!("{} one of these: {}.", if own.is_empty() { "Returns" } else { "`way` is" }, self.constructors().collect::<Vec<_>>().join(", ")));
+            let without: Vec<_> = self.constructors().zip(&self.ways).filter(|(_, w)| w.1.is_empty()).map(|(name, _)| name).collect();
+            if !own.is_empty() && !without.is_empty() { notes.push(format!("With {} there is no value, and the field can hold anything.", without.join(" or "))) }
         }
         // The call leaves the address to return to there, too.
         notes.push(match self.answer.below {
@@ -527,7 +541,8 @@ impl Compiled<'_> {
         }
         let notes: String = notes.iter().map(|n| format!(" * {}\n", n.replace("*/", "* /").replace("/*", "/ *"))).collect();
         let args = if args.is_empty() { "void".into() } else { args.join(", ") };
-        format!("\n/*\n{notes} */\n{own}{result} {}({args});\n", self.name)
+        let names = if self.ways.len() > 1 { format!("enum {{ {} }};\n", self.constructors().collect::<Vec<_>>().join(", ")) } else { String::new() };
+        format!("\n/*\n{notes} */\n{names}{own}{result} {}({args});\n", self.name)
     }
 }
 
