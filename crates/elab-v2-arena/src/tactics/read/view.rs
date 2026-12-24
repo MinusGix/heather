@@ -460,6 +460,7 @@ impl Reader<'_, '_, '_> {
                     return Ok(Some(match rule.does {
                         forms::Does::Op { .. } => View::Op(rule, found),
                         forms::Does::Holds { .. } => View::Word(rule, found),
+                        forms::Does::Same { both: true, .. } => View::Held(self.first_of_both(rule, found, key, line)?),
                         forms::Does::Same { .. } => View::Run(key, Run::Same(rule, found)),
                     }))
                 }
@@ -535,6 +536,9 @@ impl Reader<'_, '_, '_> {
             return Ok(Some(View::Never(h, self.t.whole(e)?)))
         }
         if self.unfolding(id)?.is_some() {
+            // A rule about a pair may have given it already.
+            let key = self.spelled(e)?;
+            if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
             let mut x = self.t.global_id(id)?;
             // Functions that call each other are one function, and nobody wrote that one.
             if self.t.el.module.display_name(id).is_some_and(|name| name.ends_with("#all")) {
@@ -549,6 +553,21 @@ impl Reader<'_, '_, '_> {
         };
         e.head = Src { x: body, env: None, level: 0, of: Some(Rc::new(terms::Used { id, by: self.spot.clone() })) };
         Ok(None)
+    }
+
+    /// A rule about a pair, found by the first part: run it for both, and give the first.
+    fn first_of_both(&mut self, rule: Rc<Rule>, found: forms::Found, key: Key, line: &mut Line) -> Result<Held> {
+        let forms::Does::Same { ty, e, .. } = rule.does else { unreachable!() };
+        let env = self.filled(&found);
+        let (ty, e) = (self.t.term(&Src { x: ty, ..env.clone() })?, self.t.term(&Src { x: e, ..env })?);
+        let all = self.key(e)?;
+        let held = self.value_of(View::Run(all, Run::Same(rule, found)), ty, line)?;
+        let Some([a, b, x, y]) = self.t.pair(e) else { return Err(err("`read`: this rule isn't about a pair")) };
+        let (first, second) = held.at.split_at(self.parts_types(a)?.len());
+        self.hold(y, b, second)?;
+        let first = self.hold(x, a, first)?;
+        self.note(key, first.clone());
+        Ok(first)
     }
 
     /// A named value of the type `family`, if it is a constructor with its fields.

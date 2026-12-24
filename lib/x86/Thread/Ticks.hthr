@@ -35,7 +35,7 @@ namespace Ticks {
         Moment { seconds: word(0), nanoseconds: word(8) }
     }
 
-    fn told(got: Answer<Nat>, a: Linux::Reply) → Answer<Moment> {
+    fn told(got: Answer<Bits(64)>, a: Linux::Reply) → Answer<Moment> {
         match got {
             Answer::did(_) => Answer::did(moment(a)),
             Answer::interrupted => Answer::interrupted,

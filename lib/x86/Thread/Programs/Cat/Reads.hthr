@@ -89,7 +89,7 @@ namespace Cat {
     // The number of what went wrong with a file, as R9 has it. It is 4096 if nothing did.
     inductive Tells(trouble: Option<Error>, r9: Bits(64)) {
         fine(is: trouble = None, none: r9 = bv(4096, 64)),
-        bad(is: trouble = Some(Error::mk(Bits::toNat(r9))), some: ¬(r9 = bv(4096, 64))),
+        bad(is: trouble = Some(Error::mk(r9)), some: ¬(r9 = bv(4096, 64))),
     }
 
     // Where `lea` with RIP points: behind its `size` bytes at `at`, and `more` further.
@@ -103,7 +103,7 @@ namespace Cat {
         by omega
     }
 
-    theorem tells_error(x: Bits(64), few: Bits::toNat(x) < 4096): Tells(Some(Error::mk(Bits::toNat(x))), x) {
+    theorem tells_error(x: Bits(64), few: Bits::toNat(x) < 4096): Tells(Some(Error::mk(x)), x) {
         Tells::bad(Refl(), λ is => {
             have is: Bits::toNat(x) = 4096 := map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, is);
             by omega
@@ -111,9 +111,9 @@ namespace Cat {
     }
 
     theorem tells_zero(x: Bits(64), zero: x = bv(0, 64)): Tells(Some(Error::impossible), x) {
-        have zero: Bits::toNat(x) = 0 := map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, zero);
+        have none: Bits::toNat(x) = 0 := map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, zero);
         have tells := tells_error(x, by omega);
-        eq_subst_r(λ(n: Nat) => Tells(Some(Error::mk(n)), x), zero, tells)
+        eq_subst_r(λ(n: Bits(64)) => Tells(Some(Error::mk(n)), x), zero, tells)
     }
 
     // What the answer in RAX means.
@@ -140,7 +140,7 @@ namespace Cat {
                 (λ error => {
                     have few: Bits::toNat(BitVec::neg(x)) < 4096 := le_of_leb(_, _, chain(flip(Compare::below64(BitVec::neg(x), bv(4096, 64))), error));
                     have some: 0 < Bits::toNat(BitVec::neg(x)) := le_of_leb(_, _, neg_some(x, some));
-                    have failed: In::answer(a) = Answer::failed(Error::mk(Bits::toNat(BitVec::neg(x)))) := eq_subst_l(λ(x: Bits(64)) => (0 < Bits::toNat(BitVec::neg(x))) → (Bits::toNat(BitVec::neg(x)) < 4096) → (In::answer(a) = Answer::failed(Error::mk(Bits::toNat(BitVec::neg(x))))), is, In::answer_error(a, real))(some, few);
+                    have failed: In::answer(a) = Answer::failed(Error::mk(BitVec::neg(x))) := eq_subst_l(λ(x: Bits(64)) => (0 < Bits::toNat(BitVec::neg(x))) → (Bits::toNat(BitVec::neg(x)) < 4096) → (In::answer(a) = Answer::failed(Error::mk(BitVec::neg(x)))), is, In::answer_error(a, real))(some, few);
                     Reached::failed(_, failed, Refl(), tells_error(BitVec::neg(x), few), Refl())
                 }, λ no => {
                     have far: 4096 <= Bits::toNat(BitVec::neg(a.word)) := eq_subst_r(λ(x: Bits(64)) => 4096 <= Bits::toNat(BitVec::neg(x)), is, not_below(BitVec::neg(x), bv(4096, 64), no));

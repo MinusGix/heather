@@ -1,7 +1,7 @@
 # sum: one loop and one running total
 
-2026-12-24 14:16 UTC, commit 53cc62933  
-Intel(R) Xeon(R) Processor @ 2.80GHz, family 6 model 85, 4 processors  
+2026-12-24 15:57 UTC, commit a3092a424  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 The same loop as gcc's, instruction for instruction. gcc's vectors bring another 2.5 times.
@@ -10,9 +10,9 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 1.02 (1.43) | 1.43 (1.97) | 0.39 (0.39) | 0.52 (0.56) |
-| 131,072 | 0.98 (1.43) | 1.40 (1.93) | 0.36 (0.37) | 0.55 (0.66) |
-| 4,194,304 | 1.70 (2.44) | 1.81 (2.10) | 0.48 (0.95) | 1.33 (1.74) |
+| 4,096 | 0.97 (1.00) | 1.00 (1.00) | 0.37 (0.39) | 0.37 (0.37) |
+| 131,072 | 0.98 (0.98) | 0.97 (0.98) | 0.36 (0.37) | 0.34 (0.35) |
+| 4,194,304 | 1.13 (1.22) | 1.12 (1.19) | 0.56 (0.64) | 0.65 (0.86) |
 | instructions | 5.03 | 5.02 | 1.23 | 2.32 |
 | bytes of code | 48 | 35 | 297 | 119 |
 
@@ -20,6 +20,7 @@ Cycles for one word: the best round, and the worst in brackets.
 
 ```heather
 // Add up a list of words.
+import std::data::list::sum;
 import std::word;
 
 fn sum(xs: List<u32>) → u64 {
@@ -31,8 +32,8 @@ fn sum(xs: List<u32>) → u64 {
 }
 
 // The answer is the sum of the numbers, if that fits in a word.
-theorem sum_adds(xs: List<u32>, fits: sum_map(xs, BitVec::toNat) < 2 ^ 64): sum(xs).toNat() == sum_map(xs, BitVec::toNat) {
-    apply Loop::each_rule(sum::loop, Refl(), λ rest total => sum_map(rest, BitVec::toNat) + total.toNat() == sum_map(xs, BitVec::toNat), start = by omega);
+theorem sum_adds(xs: List<u32>, fits: xs.sum(BitVec::toNat) < 2 ^ 64): sum(xs).toNat() == xs.sum(BitVec::toNat) {
+    apply Loop::each_rule(sum::loop, Refl(), λ rest total => rest.sum(BitVec::toNat) + total.toNat() == xs.sum(BitVec::toNat), start = by omega);
     ?keeps := λ x rest total before => {
         have next: (total + x.resize(64)).toNat() == total.toNat() + x.toNat() := by omega;
         by omega

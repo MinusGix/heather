@@ -5,18 +5,20 @@ import std::core::result;
 import std::text::decimal;
 
 namespace Error {
-    // What to tell a person.
-    fn text(self: Error) → Text {
-        match self.number {
+    fn told(number: Nat) → Text {
+        match number {
             0 => b"impossible answer",
             2 => b"no such file",
             13 => b"permission denied",
             17 => b"exists already",
             21 => b"is a directory",
             28 => b"no space left",
-            _ => b"error " ++ decimal(self.number),
+            _ => b"error " ++ decimal(number),
         }
     }
+
+    // What to tell a person.
+    fn text(self: Error) → Text { told(self.number.toNat()) }
 }
 
 theorem says_missing: Error::missing.text = b"no such file" { Refl() }
@@ -24,7 +26,7 @@ theorem says_missing: Error::missing.text = b"no such file" { Refl() }
 theorem says_another: (Error { number: 104 }).text = b"error 104" { Refl() }
 
 // Linux has more errors than these. They are told with their numbers.
-theorem says_number(number: Nat, a: ¬(number = 0), b: ¬(number = 2), c: ¬(number = 13), d: ¬(number = 17), e: ¬(number = 21), f: ¬(number = 28)): (Error { number: number }).text = b"error " ++ decimal(number) {
+theorem says_number(number: Nat, a: ¬(number = 0), b: ¬(number = 2), c: ¬(number = 13), d: ¬(number = 17), e: ¬(number = 21), f: ¬(number = 28)): Error::told(number) = b"error " ++ decimal(number) {
     match number generalizing (a, b, c, d, e, f) {
         0 => false_elim(a(Refl())),
         2 => false_elim(b(Refl())),
