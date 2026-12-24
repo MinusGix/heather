@@ -457,7 +457,7 @@ No theorem about a caller looks into the code of what it calls. A program with o
 **Agreed:** optimizations are theorems, anyone can add them, and we go to e-graphs directly. **Built** in
 [`lib/native/optimize`](../../lib/native/optimize/walk.hthr): the graph, rules from theorems, facts, and the walk over a program that uses them.
 [`compile_native`](../../lib/native/compile.hthr) runs it on every routine, and there is no way around it. Its theorem says that *the bytes* return what
-*the source* says, so it covers the optimizer. Of the loop optimizations, moving work out, splitting on a test and writing out a few known rounds are built. `heather build --missing-facts` says which facts would have helped.
+*the source* says, so it covers the optimizer. Of the loop optimizations, moving work out, stepping along a line (strength reduction), splitting on a test and writing out a few known rounds are built. `heather build --missing-facts` says which facts would have helped.
 
 ```heather
 // The machine code of a program. `rules` are what the optimizer may use.
@@ -629,12 +629,17 @@ Ours is built like Cranelift's: a value enters the graph when it is created, and
 **The library's [e-graph](../../lib/std/data/egraph.hthr) isn't used.** It has no statement that its equations are true, and its maps are far too slow in the kernel. What we took from it is the idea of
 the cheapest form.
 
-**What it costs.** The work grows in proportion to the program: 25, 50, 100 and 200 operations take 0.7, 1.4, 2.7 and 5.4 million steps of the kernel, with all rules of the library. Without rules it is a third of that. The
-sketch, with its list, ran out of steps at 80 operations. Three things keep it straight:
+**What it costs.** The work grows in proportion to the program: 25, 50, 100 and 200 operations take 0.9, 1.7, 3.5 and 6.9 million steps of the kernel, with all rules of the library. Without rules it is a quarter of that. The
+sketch, with its list, ran out of steps at 80 operations. Five things keep it straight:
 
 - Classes are found by number in a [table](../../lib/native/table.hthr), and expressions and rules by a number made from their operation. Nothing is hashed with a random seed.
 - A rule says what each argument has to look like, such as "a constant" or "made by an addition". Most rules are left out by that, before anything is matched.
 - What a joined class touches again has a depth limit.
+- When classes are joined, some forms say the same as others. The old one goes away when the current one arrives, and a class that uses both is looked at once. Else patterns through several operations match each copy.
+- A test tells the graph something, and that tells it more. This stops where nothing is new.
+
+*Tests on one value inside each other* cost more than a straight line, since each new fact about the value looks at all its users again. `character_width` in [loops.hthr](../../lib/native/examples/loops.hthr) has 21
+operations and takes 9 million steps, and `utf8_valid` of the race takes about half of the 100 million that a build may use.
 
 For small functions, the optimizer pays for itself: `sum` with it compiles in fewer steps than `sum` without it, because the stages after it have less to do.
 
@@ -648,6 +653,10 @@ What tests are made of is in the graph, as with every value. [testing.hthr](../.
 In the intermediate language `a && b` is a block that gives back a bit, and a branch on it. The walk copies a small part behind a label to each jump that leads there. Where the jump
 brings a constant, the test behind the label is then known, and two tests with a bit in between become two branches. The [plan](../../lib/native/optimize/planner.hthr) decides how much is copied:
 up to 8 operations for each jump more than one if there is a test to win, and 2 otherwise. These are guesses, and need no proof.
+
+Where the part is too large for that, single jumps can still go past the label. The plan looks at the code behind it once more for each jump that brings a known value, and if little of it is left, that jump
+gets this little as its own code. So in `while i < n && xs[i] < 10 { … }` each test that fails leaves the loop directly, however long the loop is. `leading_number` in the examples shows it.
+A bit that is known is written as a constant from then on, and its test isn't computed again.
 
 ### What it does to the examples
 
@@ -667,6 +676,8 @@ Operations without the constants, which are mostly part of an instruction. The f
 | `table_sum`, with `y * w + x` in the inner loop | 0 + 36 | 0 + 9 | | |
 | `scaled`, which divides `a / b` in its loop | 0 + 14, with 2 divisions | 2 + 10, one division, before the loop | | |
 | `four_products`, a loop of 4 rounds | 0 + 12 | 15 + 0 | | |
+| `column_sum`, which adds up `xs[k * 32 + j]` | 0 + 12, with 2 products | 0 + 5, no product | | |
+| `leading_number`, with `i < n && xs[i] - 48 < 10` | 0 + 39 | 0 + 8 | | |
 | `digit`, which is `(x / 10, x % 10)` | 2, both divisions | 6, no division | | |
 
 What a loop does once when it ends counts as inside where it stands there. That is why `crc32` seems to get worse: its last operation has moved to the exit.
@@ -689,6 +700,9 @@ Time against `gcc -O2`, version 13, without vectors, on one Xeon of a cloud mach
 
 What is left is in the machine stage: the order of blocks (question 33), which address to use, and which register a value goes to. CRC-32 can't be measured until that stage has tables of constants.
 
+[The race](../../bench/results/README.md) has more programs, with the machine code of each, and `scripts/race` measures them again. In the middle our code took 4 times as long as that of `gcc -O2` before the optimizer. Now it
+is less than 2, and half of the programs that compile are as fast.
+
 ### Loops
 
 One theorem covers most: a loop may be replaced by another whose state is *related* to its own, if each
@@ -706,7 +720,8 @@ round keeps the relation and both leave together.
 | Recursion with a result to build | the partial result | joined with the rest, it is the answer |
 
 **The theorem is built**, for a relation of the form "the new loop carries the old values, and more values that are computed from them". It covers strength reduction, work moved out, unrolling, and rounds that stand
-before the loop. The plan says which of them happen.
+before the loop. The plan says which of them happen. *What came out more general:* the theorem doesn't mention expressions. It takes whatever classes the graph can find from those of a round, as long as their values depend on the
+round's values only. So the values may use what was there before the loop, and other ways to find them need no new theorem about loops.
 
 **Moving work out is built.** The plan looks for values that don't change from round to round, and the walk computes them before the loop. It does so only where the graph knows that the operation is
 allowed there. A round that didn't need the value, or a loop without rounds, then has the work done for
@@ -720,8 +735,12 @@ and not exponentially.
 **A few known rounds are written out.** Where a loop counts from one constant to another, and all its rounds together have at most 48 operations, they stand one after the other, and the graph works out that the last test ends it.
 This uses the rounds that may stand before a loop. The plan only guesses their number. A wrong guess leaves a loop behind the rounds.
 
-The theorem also covers two things that no plan asks for yet: strength reduction, and several rounds in one when their number isn't known. On x86-64 a multiplication takes three cycles and addresses have a factor for free, so both need the model of the
-processor to say when they pay.
+**Stepping along a line is built** (strength reduction, [steps.hthr](../../lib/native/optimize/steps.hthr)). If `k` goes up by a constant in each round, so does `k * 32 + j`. The plan finds such lines and has the loop
+carry them. Nothing says how they step: three rules bring constants to the outside, so the graph finds out that `(k + 1) * 32 + j` is `(k * 32 + j) + 32`, and that this is cheaper. It costs a register, so
+the plan does it only for a line that saves a product or two operations, in a loop with no other loop or call in it, and while at most eight values are kept. In the race's `matmul` there are more, so the line stays
+as it was. It would pay there too, if the machine stage saved a register around the loop and not in each round.
+
+The theorem also covers several rounds in one when their number isn't known. No plan asks for it yet, since a model of the processor should say when it pays.
 
 A user can give their own relation. It is an invariant, which is what people prove about loops anyway.
 

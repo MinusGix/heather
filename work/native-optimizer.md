@@ -9,6 +9,7 @@ On the test programs, compiled code does everything that `gcc -O2` does without 
 - `compile_native` runs the optimizer on every routine, and its theorem is about the bytes. There is no way around it.
 - `sum`, `memchr` and `memcmp` take the same time as with `gcc -O2`. The table is in [section 9 of the design](../docs/native/compiler-design.md#next-to-gcc).
 - `lib/native/examples/optimized.hthr` states how many operations are left of each example. `rules.hthr` beside it has a rule of a user, and wrong ones that are refused.
+- In [the race](../bench/results/README.md) our code takes less than twice the time of `gcc -O2` in the middle. It took four times as long before.
 - The work grows in proportion to the program, up to 200 operations in a row.
 - `heather build --missing-facts` says which facts would have helped.
 
@@ -18,6 +19,7 @@ On the test programs, compiled code does everything that `gcc -O2` does without 
 - Overwritten stores stay ([[bytes-level-passes]]).
 - The report doesn't name rules, or the place in the source ([[optimizer-rules-as-theorems]]).
 - CRC-32 is optimized and has no machine code, since that stage has no tables of constants.
+- Tests on one value inside each other are the most expensive thing to optimize. `utf8_valid` needs half of the steps that a build may use.
 
 ## Decision
 Questions 30 to 34 at the end of [the design](../docs/native/compiler-design.md#19-open-questions), each with a recommendation.
@@ -26,6 +28,6 @@ Questions 30 to 34 at the end of [the design](../docs/native/compiler-design.md#
 Question 31 first: it is small, and other areas need the same. Then what holds in every round, with `hi <= n` in `lower_bound` as the example.
 
 ## Handoff
-- `lib/native/optimize/`: `graph` to `grow` are the e-graph, `walk` the one pass with its theorem, `planner` the guesses, `standard` and its neighbours the rules, `missing` the report.
+- `lib/native/optimize/`: `graph` to `grow` are the e-graph, `walk` the one pass with its theorem, `planner` and `steps` the guesses, `standard` and its neighbours the rules, `missing` the report.
 - `crates/elab-v2-arena/src/tactics/read/rule.rs` makes a rule from a theorem.
 - [[wire-writes-equal-terms]] makes `print` hang on files with equal functions, and [[read-two-divisions-of-words]] came up on the way.
