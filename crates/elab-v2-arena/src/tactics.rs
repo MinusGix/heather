@@ -141,7 +141,7 @@ impl Elab<'_, '_> {
     }
 
     /// The two halves of a goal that is an `∧`, perhaps by a name for it.
-    fn both_parts(&mut self, goal: Local, d: usize) -> Result<Option<(super::solve::Node, [Local; 2])>> {
+    pub(super) fn both_parts(&mut self, goal: Local, d: usize) -> Result<Option<(super::solve::Node, [Local; 2])>> {
         let orders = self.orders();
         let and = self.module.library("std::core::logic", "And");
         let goal = self.a.beta(goal)?;

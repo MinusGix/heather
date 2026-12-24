@@ -93,3 +93,40 @@ fn example_a → Matrix<2, 3, Int> { Matrix { entry: λ i j => OfNat(3 * i + j +
 fn example_b → Matrix<3, 2, Int> { Matrix { entry: λ i j => OfNat(2 * i + j + 1) } }
 
 theorem computed: ((example_a * example_b)[0, 0], (example_a * example_b)[1, 1]) = (22, 64) { Refl() }
+
+// `A[i, j]` has a proof for each of its numbers, and takes both from what is around. So a theorem about any size fits
+// one whose sizes are written another way.
+struct Table(m, n: ℕ) {
+    entry: ℕ → ℕ → ℕ
+}
+
+fn Table::at({ m, n: ℕ }, T: Table(m, n), i, j: ℕ, row: ∥i < m∥, column: ∥j < n∥) → ℕ { T.entry(i, j) }
+
+instance<m: ℕ, n: ℕ> Operator::Index<Table(m, n), Pair<ℕ, ℕ>, ℕ> {
+    within := λ T at => at.fst < m ∧ at.snd < n,
+    get := λ T at inside => T.at(at.fst, at.snd, Squash::mk(inside.left), Squash::mk(inside.right))
+}
+
+theorem at_is({ m, n: ℕ }, { T: Table(m, n) }, { i, j: ℕ }, { row: i < m }, { column: j < n }): T[i, j] = T.entry(i, j) { Refl() }
+
+theorem any_size({ m, n: ℕ }, T: Table(m, n), i, j: ℕ, row: i < m, column: j < n): T[i, j] = T.entry(i, j) { at_is }
+
+theorem three_columns({ m: ℕ }, T: Table(m, 3), i, j: ℕ, row: i < m, column: j < 3): T[i, j] = T.entry(i, j) { at_is }
+
+theorem one_more({ m, n: ℕ }, T: Table(m, Succ(n)), i, j: ℕ, row: i < m, column: j < Succ(n)): T[i, j] = T.entry(i, j) { at_is }
+
+theorem two_columns({ m: ℕ }, T: Table(m, 3), i: ℕ, row: i < m): T[i, 2] = T.entry(i, 2) { Refl() }
+
+// Here the entry takes both proofs as one.
+struct Grid(m, n: ℕ) {
+    cell: ℕ → ℕ → ℕ
+}
+
+fn Grid::at({ m, n: ℕ }, T: Grid(m, n), place: Pair<ℕ, ℕ>, inside: place.fst < m ∧ place.snd < n) → ℕ { T.cell(place.fst, place.snd) }
+
+instance<m: ℕ, n: ℕ> Operator::Index<Grid(m, n), Pair<ℕ, ℕ>, ℕ> {
+    within := λ T at => at.fst < m ∧ at.snd < n,
+    get := λ T at inside => T.at(at, inside)
+}
+
+theorem own_proofs({ m, n: ℕ }, T: Grid(m, n), i, j: ℕ, row: i < m, column: j < n, again: j < n): T[i, j] = T.at((i, j), ⟨row, column⟩) { Refl() }
