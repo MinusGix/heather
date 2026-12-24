@@ -353,7 +353,7 @@ namespace Native {
         fn place(p: Property, make: Maker(p), vars, ts: List<Ty>, c: Terms(vars, ts)) → List<Nat> → Graph(p) → Placed(p) {
             match c {
                 none => |_, G| Placed::mk(G, Nil),
-                var(t, _, x, _) with (rest) => |xs, G| placed_after(p, var_class(vars, t, x)(xs), rest(xs, G)),
+                var (t, _, x, _) with (rest) => |xs, G| placed_after(p, var_class(vars, t, x)(xs), rest(xs, G)),
                 op(o, _, _, _) with (inside, rest) => |xs, G| {
                     let a = inside(xs, G);
                     let m = make(o, a.ns, a.graph);
@@ -366,7 +366,7 @@ namespace Native {
     theorem place_is(p: Property, vals: Table<Value>, make: Maker(p), makes: Makes(p, vals, make), vars, ts: List<Ty>, c: Terms(vars, ts)): (xs: List<Nat>) → (v: Vals(vars)) → (g: Table<Value>) → (G: Graph(p)) → Holds(p, g, vals, G) → HeldAll(g, vars)(xs, v) → Allowed(c, v) → PlacedIs(p, g, vals, ts, worth(c, v), Graph::place(p, make, vars, ts, c)(xs, G)) {
         match c {
             none => |xs, v, g, G, h, a, _| PlacedIs::mk(later_self(p, g, vals, G, h), ()),
-            var(t, _, x, _) with (rest) => |xs, v, g, G, h, a, f| {
+            var (t, _, x, _) with (rest) => |xs, v, g, G, h, a, f| {
                 let r = rest(xs, v, g, G, h, a, f);
                 PlacedIs::mk(r.later, (r.later.more(_, _, var_class_is(g, vars, t, x)(xs, v, a)), r.here))
             },

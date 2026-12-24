@@ -14,7 +14,7 @@ namespace Native {
     // A list of expressions, one for each type of `ts`. `vars` are the variables.
     inductive Terms(vars: List<Ty>): List<Ty> → Sort {
         none: Terms(vars, Nil),
-        var(t: Ty, ts: List<Ty>, x: In<Ty>(vars, t), rest: Terms(vars, ts)): Terms(vars, Cons(t, ts)),
+        var (t: Ty, ts: List<Ty>, x: In<Ty>(vars, t), rest: Terms(vars, ts)): Terms(vars, Cons(t, ts)),
         op(o: Op, ts: List<Ty>, xs: Terms(vars, takes(o)), rest: Terms(vars, ts)): Terms(vars, Cons(gives(o), ts))
     }
 
@@ -29,7 +29,7 @@ namespace Native {
     fn worth({ vars, ts: List<Ty> }, c: Terms(vars, ts), v: Vals(vars)) → Vals(ts) {
         match c {
             none => (),
-            var(t, _, x, _) with (rest) => (var_in(vars, t, x)(v), rest),
+            var (t, _, x, _) with (rest) => (var_in(vars, t, x)(v), rest),
             op(o, _, _, _) with (xs, rest) => (compute(o)(xs), rest)
         }
     }
@@ -38,7 +38,7 @@ namespace Native {
     fn Allowed({ vars, ts: List<Ty> }, c: Terms(vars, ts), v: Vals(vars)) → Sort {
         match c {
             none => Unit,
-            var(_, _, _, _) with (rest) => rest,
+            var (_, _, _, _) with (rest) => rest,
             op(o, _, xs, _) with (inside, rest) => Pair<Pair<inside, Fine(o)(worth(xs, v))>, rest>
         }
     }

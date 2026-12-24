@@ -246,7 +246,7 @@ namespace Native {
         fn matches<R>(p: Property, G: Graph(p), vars, ts: List<Ty>, c: Terms(vars, ts)) → List<Nat> → Found() → (Found() → List<R>) → List<R> {
             match c {
                 none => |_, s, then| then(s),
-                var(t, _, x, _) with (rest) => |ns, s, then| match ns {
+                var (t, _, x, _) with (rest) => |ns, s, then| match ns {
                     Nil => Nil,
                     Cons(n, ns) => if_bound(bind(vars, t, x)(s, root(p, G, n)), |s| rest(ns, s, then))
                 },
@@ -300,7 +300,7 @@ namespace Native {
     theorem matches_are<R>(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), P: R → Sort, vars, ts: List<Ty>, c: Terms(vars, ts)): (ns: List<Nat>) → (w: Vals(ts)) → HeldAll(g, ts)(ns, w) → (s: Found()) → (then: Found() → List<R>) → ((r: Found()) → Matched(g, vars, ts, c, w, s, r) → AllOf(P, then(r))) → AllOf(P, Graph::matches(p, G, vars, ts, c)(ns, s, then)) {
         match c {
             none => |ns, w, _, s, then, k| k(s, |v, i| (i, (Refl(), ()))),
-            var(t, ts, x, c) with (rest) => |ns, w, a, s, then, k| match ns generalizing (a) {
+            var (t, ts, x, c) with (rest) => |ns, w, a, s, then, k| match ns generalizing (a) {
                 Nil => (),
                 Cons(n, ns) => {
                     let m = Graph::root(p, G, n);

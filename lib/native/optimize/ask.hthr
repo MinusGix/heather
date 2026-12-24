@@ -177,7 +177,7 @@ namespace Native {
         fn ask(p: Property, d: Derivation(p), G: Graph(p), vars, ts: List<Ty>, c: Terms(vars, ts)) → List<Nat> → Answers(p, ts) {
             match c {
                 none => |_| (),
-                var(t, _, x, _) with (rest) => |xs| {
+                var (t, _, x, _) with (rest) => |xs| {
                     let n = var_class(vars, t, x)(xs);
                     ((Some(n), known_of(p, t, Table::get(G.classes, root(p, G, n)))), rest(xs))
                 },
@@ -214,7 +214,7 @@ namespace Native {
     theorem ask_is(p: Property, d: Derivation(p), g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), vars, ts: List<Ty>, c: Terms(vars, ts), xs: List<Nat>, v: Vals(vars), a: HeldAll(g, vars)(xs, v)): AnswersAre(p, g, ts)(Graph::ask(p, d, G, vars, ts, c)(xs), worth(c, v)) {
         match c {
             none => (),
-            var(t, _, x, _) with (rest) => {
+            var (t, _, x, _) with (rest) => {
                 let y = var_class_is(g, vars, t, x)(xs, v, a);
                 ((y, known_of_is(p, g, vals, G, h, t, _, _, root_is(p, g, vals, G, h, _, _, y), _)(Refl())), rest)
             },

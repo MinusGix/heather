@@ -189,8 +189,14 @@ namespace Native {
 
     fn same_bit(a, b: Bool) → Option<a == b> {
         match a {
-            true => match b { true => Some(Refl()), false => None },
-            false => match b { true => None, false => Some(Refl()) }
+            true => match b {
+                true => Some(Refl()),
+                false => None
+            },
+            false => match b {
+                true => None,
+                false => Some(Refl())
+            }
         }
     }
 
@@ -228,24 +234,75 @@ namespace Native {
     fn same_op(a, b: Op) → Option<a == b> {
         match a {
             // `same_width` gives a proof that computes, which the values are carried along.
-            word(v, x) => match b { word(w, y) => same_word(v, w, x, y, same_width(v, w)), _ => None },
-            flag(x) => match b { flag(y) => same_one(Op::flag, same_bit(x, y)), _ => None },
+            word(v, x) => match b {
+                word(w, y) => same_word(v, w, x, y, same_width(v, w)),
+                _ => None
+            },
+            flag(x) => match b {
+                flag(y) => same_one(Op::flag, same_bit(x, y)),
+                _ => None
+            },
             data(_, _) => None,
-            arith(k, v) => match b { arith(l, w) => same_with(Op::arith, same_kind(arith_number, arith_back, arith_right, k, l), widths(v, w)), _ => None },
-            unary(k, v) => match b { unary(l, w) => same_with(Op::unary, same_kind(unary_number, unary_back, unary_right, k, l), widths(v, w)), _ => None },
-            compare(k, v) => match b { compare(l, w) => same_with(Op::compare, same_kind(compare_number, compare_back, compare_right, k, l), widths(v, w)), _ => None },
-            shift(k, v) => match b { shift(l, w) => same_with(Op::shift, same_kind(shift_number, shift_back, shift_right, k, l), widths(v, w)), _ => None },
-            divide(k, v) => match b { divide(l, w) => same_with(Op::divide, same_kind(divide_number, divide_back, divide_right, k, l), widths(v, w)), _ => None },
-            logic(k) => match b { logic(l) => same_one(Op::logic, same_kind(logic_number, logic_back, logic_right, k, l)), _ => None },
-            invert => match b { invert => Some(Refl()), _ => None },
-            select(v) => match b { select(w) => same_one(Op::select, widths(v, w)), _ => None },
-            resize(u, v) => match b { resize(t, w) => same_with(Op::resize, widths(u, t), widths(v, w)), _ => None },
-            signed_resize(u, v) => match b { signed_resize(t, w) => same_with(Op::signed_resize, widths(u, t), widths(v, w)), _ => None },
-            word_of_bit(v) => match b { word_of_bit(w) => same_one(Op::word_of_bit, widths(v, w)), _ => None },
-            bit_of_word(v) => match b { bit_of_word(w) => same_one(Op::bit_of_word, widths(v, w)), _ => None },
-            load(v) => match b { load(w) => same_one(Op::load, widths(v, w)), _ => None },
-            store(v) => match b { store(w) => same_one(Op::store, widths(v, w)), _ => None },
-            size(v) => match b { size(w) => same_one(Op::size, widths(v, w)), _ => None }
+            arith(k, v) => match b {
+                arith(l, w) => same_with(Op::arith, same_kind(arith_number, arith_back, arith_right, k, l), widths(v, w)),
+                _ => None
+            },
+            unary(k, v) => match b {
+                unary(l, w) => same_with(Op::unary, same_kind(unary_number, unary_back, unary_right, k, l), widths(v, w)),
+                _ => None
+            },
+            compare(k, v) => match b {
+                compare(l, w) => same_with(Op::compare, same_kind(compare_number, compare_back, compare_right, k, l), widths(v, w)),
+                _ => None
+            },
+            shift(k, v) => match b {
+                shift(l, w) => same_with(Op::shift, same_kind(shift_number, shift_back, shift_right, k, l), widths(v, w)),
+                _ => None
+            },
+            divide(k, v) => match b {
+                divide(l, w) => same_with(Op::divide, same_kind(divide_number, divide_back, divide_right, k, l), widths(v, w)),
+                _ => None
+            },
+            logic(k) => match b {
+                logic(l) => same_one(Op::logic, same_kind(logic_number, logic_back, logic_right, k, l)),
+                _ => None
+            },
+            invert => match b {
+                invert => Some(Refl()),
+                _ => None
+            },
+            select(v) => match b {
+                select(w) => same_one(Op::select, widths(v, w)),
+                _ => None
+            },
+            resize(u, v) => match b {
+                resize(t, w) => same_with(Op::resize, widths(u, t), widths(v, w)),
+                _ => None
+            },
+            signed_resize(u, v) => match b {
+                signed_resize(t, w) => same_with(Op::signed_resize, widths(u, t), widths(v, w)),
+                _ => None
+            },
+            word_of_bit(v) => match b {
+                word_of_bit(w) => same_one(Op::word_of_bit, widths(v, w)),
+                _ => None
+            },
+            bit_of_word(v) => match b {
+                bit_of_word(w) => same_one(Op::bit_of_word, widths(v, w)),
+                _ => None
+            },
+            load(v) => match b {
+                load(w) => same_one(Op::load, widths(v, w)),
+                _ => None
+            },
+            store(v) => match b {
+                store(w) => same_one(Op::store, widths(v, w)),
+                _ => None
+            },
+            size(v) => match b {
+                size(w) => same_one(Op::size, widths(v, w)),
+                _ => None
+            }
         }
     }
 
