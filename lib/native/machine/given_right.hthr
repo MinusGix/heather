@@ -302,8 +302,6 @@ namespace Native {
         results: (t: Mach) → t.at(0) = (reply_of(c, vs, k, o)).word → ((l: Nat) → untouched(l) = true → t.at(l) = reg_words(x.gpr)(l)) → t.mem = Memory::mk(mem_after(call, c, x, (reply_of(c, vs, k, o)).bytes), world_after(c, vs, k, o)) → AtLabel(under(A, who), Given::ways(c))(Given::does(c)(vs))(λ _ => Way::mk(0, few_of(Given::params(c)), Nil))(0)(first_words((Given::convention(c)).results, t))
     }
 
-    theorem entered_reg({ own: Rights }, f: Frame(own), regs: Nat → Bits(64), m: Memory, l: Nat, small: l < 15): (entered(f, regs, m)).at(l) = regs(l) { way_true(_, _, _, leb_true(Succ(l), 15, small)) }
-
     theorem inside_same(p: Nat, small: p < 15): seen_inside(0, p) = p { way_false(_, _, _, leb_false(15, p, small)) }
 
     theorem came_home({ own: Rights }, f: Frame(own), to: Linear, v, z: View, g: Gprs, m: Memory, came: native::machine::called::Native::Back(v, z, to), regs: v.gpr = g, mem_: v.mem = m.bytes, sp: v.gpr.rsp = slot_at(f, 0), kept: v.kept = f.kept): Home(own, f, 0, entered(f, reg_words(g), m), to, z) {

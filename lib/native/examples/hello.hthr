@@ -37,7 +37,7 @@ namespace Native {
 
     fn hello_part → Part {
         let W := [Ty::word(Width::w64), Ty::thing(Lent::output)];
-        let f := main_routine(1000, [Lent::output]);
+        let f := main_routine(1000, 0, [Lent::output]);
         let ts := Table::of_list(f.params);
         let send := Given::routine(Given::write(Sink::output));
         let text := Op::data(Width::w8, b"Hello!\n");
@@ -45,13 +45,13 @@ namespace Native {
         Part::mk(f, Optimize::set_at(f.ways, ts, text, Nil, Native::Code::block(f.ways, with_text, W, Optimize::call_at(Cons(W, f.ways), with_text, send, [0, 1], (In::here(f.ways, W), ())), Optimize::jump_at(f.ways, _, _, In::here(Nil, _), [3]))))
     }
 
-    fn hello_program → Standalone { Standalone { target: Target::usual, rules: usual_rules, parts: [hello_part], name: 1000, depth: 1 } }
+    fn hello_program → Standalone { Standalone { target: Target::usual, rules: usual_rules, parts: [hello_part], name: 1000, buffer: 0, lends: [Lent::output], depth: 1 } }
 
     theorem hello_ok: hello_program.ok = true { Refl() }
 
     // The code does what the function says.
-    theorem hello_does: hello_program.Does(hello) {
-        Standalone::Does::mk(⟨_, Refl()⟩, λ o => {
+    theorem hello_does: hello_program.Does(leaves_output(hello)) {
+        Standalone::Does::mk(⟨_, Refl()⟩, λ o _ _ => {
             let sent := Thing::ask(o.thing(About::output), Linux::Request::write(1, b"Hello!\n"));
             (le_of_leb(_, _, Refl()), ⟨Inl((sent.fst.word, (sent.snd, ()))), (⟨_, (Refl(), Refl())⟩, Refl())⟩)
         })
@@ -60,5 +60,5 @@ namespace Native {
     // **From `out.send(b"Hello!\n")` to the machine.** Linux started the file with whatever
     // arguments, and gives whatever answers. Then the program asks it to write "Hello!\n" to
     // the output, and after that for its end. It gets to both.
-    theorem hello_on_machine({ n: Nat }, { cfg: Config(n) }, { command: Command }, started: Process(n, cfg, hello_program.file, command), { calls: History }, { u: Nat }, did: started.Did(calls, u)): started.Next(World::Planned(World::writes(hello)), calls, u) { hello_program.on_machine(hello, hello_does, hello_ok, started, did) }
+    theorem hello_on_machine({ n: Nat }, { cfg: Config(n) }, { command: Command }, started: Process(n, cfg, hello_program.file, command), { calls: History }, { u: Nat }, did: started.Did(calls, u)): started.Next(World::Planned(World::writes(hello)), calls, u) { hello_program.on_machine(leaves_output(hello), hello_does, hello_ok, (World::writes(hello)).asks, plans_output(hello), started, did) }
 }

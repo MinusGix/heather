@@ -1,0 +1,231 @@
+// A small `cat`, from Heather to the machine that runs it: the input goes to the output, a piece at
+// a time. The function is `Pass::main`, whose machine code was once written by hand. `read` doesn't
+// make this code from the function yet, so it is written here in the compiler's own language.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::list::list;
+import std::world::thing;
+import x86::Base::Bits;
+import x86::Config::Config;
+import x86::Std::BitVec;
+import x86::Thread::Outside;
+import x86::Thread::Proceeds;
+import x86::Thread::Programs::Pass;
+import x86::Thread::Linux;
+import x86::Thread::SendAll;
+import x86::Thread::Start;
+import x86::Thread::SystemCalls;
+import x86::Thread::Talks;
+import x86::Thread::Theorem;
+import x86::Thread::WholeRun;
+import native::table;
+import native::value;
+import native::outside;
+import native::scope;
+import native::op;
+import native::code;
+import native::code::{ Native::Does, Native::Taken };
+import native::given;
+import native::program;
+import native::native;
+import native::whole;
+import native::optimize::write;
+import native::optimize::standard;
+import native::machine::target;
+import native::machine::given;
+import native::machine::compiled;
+import native::machine::main;
+
+namespace Native {
+    fn pass_ways → Ways() { [[Ty::thing(Lent::input), Ty::thing(Lent::output)]] }
+
+    // What a round begins with: the buffer, the input and the output.
+    fn pass_state → List<Ty> { [Ty::buffer(Width::w8), Ty::thing(Lent::input), Ty::thing(Lent::output)] }
+
+    fn pass_scope → Scope() { Table::push_all(pass_state)(Table::of_list(pass_state)) }
+
+    fn pass_outs → Ways() { Cons(pass_state, pass_ways) }
+
+    fn got_types → List<Ty> { [Ty::word(Width::w64), Ty::thing(Lent::input), Ty::buffer(Width::w8)] }
+
+    fn sent_types → List<Ty> { [Ty::word(Width::w64), Ty::thing(Lent::output)] }
+
+    fn word_scope(ts: Scope()) → Scope() { Table::push(ts, Ty::word(Width::w64)) }
+
+    fn bit_scope(ts: Scope()) → Scope() { Table::push(ts, Ty::bit) }
+
+    fn pass_ends(ts: Scope(), input, output: Nat) → Code(pass_outs, ts) { Optimize::jump_at(pass_outs, ts, _, In::there(pass_ways, _, _, In::here(Nil, _)), [input, output]) }
+
+    fn pass_again(ts: Scope(), output: Nat) → Code(pass_outs, ts) { Optimize::jump_at(pass_outs, ts, pass_state, In::here(pass_ways, _), [8, 7, output]) }
+
+    // Behind `write`: the text is number 15, the answer to it 16, and the output 17.
+    fn pass_sent(ts: Scope()) → Code(pass_outs, ts) { Optimize::set_at(pass_outs, ts, Op::compare(Native::Compare::equal, Width::w64), [16, 6], Optimize::branch_at(pass_outs, _, 18, pass_again(_, 17), pass_ends(_, 7, 17))) }
+
+    // There are bytes in the buffer: they go to the output.
+    fn pass_piece(ts: Scope()) → Code(pass_outs, ts) {
+        let with_text := Table::push(ts, Ty::buffer(Width::w8));
+        Optimize::set_at(pass_outs, ts, Op::prefix(Width::w8), [8, 6], Code::block(pass_outs, with_text, sent_types, Optimize::call_at(Cons(sent_types, pass_outs), with_text, Given::routine(Given::write(Sink::output)), [5, 15], (In::here(pass_outs, sent_types), ())), pass_sent(_)))
+    }
+
+    // Behind `read`: its answer is number 6, the input 7, and the buffer 8.
+    fn pass_got(ts: Scope()) → Code(pass_outs, ts) {
+        Optimize::set_at(pass_outs, ts, Op::word(Width::w64, BitVec::neg(BitVec::ofNat(4))), Nil, Optimize::set_at(pass_outs, _, Op::compare(Native::Compare::equal, Width::w64), [6, 9], Optimize::branch_at(pass_outs, _, 10, pass_again(_, 5), Optimize::set_at(pass_outs, _, Op::word(Width::w64, BitVec::ofNat(1)), Nil, Optimize::set_at(pass_outs, _, Op::arith(Arith::minus, Width::w64), [6, 11], Optimize::set_at(pass_outs, _, Op::word(Width::w64, BitVec::ofNat(4096)), Nil, Optimize::set_at(pass_outs, _, Op::compare(Compare::below, Width::w64), [12, 13], Optimize::branch_at(pass_outs, _, 14, pass_piece(_), pass_ends(_, 7, 5)))))))))
+    }
+
+    fn pass_round → Code(pass_outs, pass_scope) { Code::block(pass_outs, pass_scope, got_types, Optimize::call_at(Cons(got_types, pass_outs), pass_scope, Given::routine(Given::receive), [4, 3], (In::here(pass_outs, got_types), ())), pass_got(_)) }
+
+    fn pass_part → Part { Part::mk(main_routine(1000, 4096, [Lent::input, Lent::output]), Optimize::repeat_at(pass_ways, Table::of_list(pass_state), pass_state, [0, 1, 2], pass_round)) }
+
+    fn pass_program → Standalone { Standalone { target: Target::usual, rules: usual_rules, parts: [pass_part], name: 1000, buffer: 4096, lends: [Lent::input, Lent::output], depth: 1 } }
+
+    // ## The code does what `Pass::main` says
+    fn input_of(t: Thing) → x86::Thread::Outside::In { x86::Thread::Outside::In { number: bv(0, 64), thing: t } }
+
+    fn output_of(t: Thing) → Out { Out { number: bv(1, 64), thing: t } }
+
+    fn pass_from(v: Vals(pass_state)) → Pair<x86::Thread::Outside::In, Out> { Pass::main(input_of(v.snd.fst), output_of(v.snd.snd.fst)) }
+
+    fn pass_left(got: Pair<x86::Thread::Outside::In, Out>) → Left(pass_ways) { Inl((got.fst.thing, (got.snd.thing, ()))) }
+
+    // Before each round the rest of `main` comes to `got`, and `n` answers of the input are left.
+    struct Passing(got: Pair<x86::Thread::Outside::In, Out>, n: Nat, v: Vals(pass_state)) {
+        left: List::length(v.snd.fst.answers) = n,
+        long: len(v.fst) = 4096,
+        same: pass_from(v) = got
+    }
+
+    theorem taken_by(c: Bool, yes, no: Sort, a: c = true → yes, b: c = false → no): Taken(c, yes, no) {
+        match c generalizing (a, b) {
+            true => a(Refl()),
+            false => b(Refl())
+        }
+    }
+
+    // The first bytes of the buffer are the text that `In::receive` gives.
+    theorem first_filled(bytes: List<BitVec(8)>, n: Nat): (k: Nat) → k <= n → std::data::list::list::take(buffer_filled(bytes, n), k) = Linux::firsts(bytes, k) {
+        match n generalizing (bytes) {
+            Zero => λ k small => match k generalizing (small) {
+                Zero => Refl(),
+                Succ(_) => false_elim(by omega)
+            },
+            Succ(n) with (ih) => λ k small => match k generalizing (small) {
+                Zero => take_zero(_),
+                Succ(k) => match bytes {
+                    Nil => map_eq(λ(t: List<BitVec(8)>) => Cons(bv(0, 8), t), _, _, ih(Nil, k, by omega)),
+                    Cons(b, bytes) => map_eq(λ(t: List<BitVec(8)>) => Cons(b, t), _, _, ih(bytes, k, by omega))
+                }
+            }
+        }
+    }
+
+    // An answer is taken from the list, or there was none and this is the end of the input.
+    theorem one_fewer(t: Thing, r: Linux::Request): List::length((Thing::ask(t, r)).snd.answers) < List::length(t.answers) ∨ (Thing::ask(t, r)).fst = Linux::Reply { word: bv(0, 64), bytes: Nil } {
+        match t {
+            Thing::mk(answers, asked) => match answers {
+                Nil => Inr(Refl()),
+                Cons(_, rest) => Inl(le_refl(_))
+            }
+        }
+    }
+
+    fn is_signal(w: Bits(64)) → Bool { BitVec::eq_bit(w, BitVec::neg(BitVec::ofNat(4))) }
+
+    // If it goes on, an answer was taken.
+    theorem goes_closer(t: Thing, r: Linux::Request, test: Bits(64) → Bool, on: test((Thing::ask(t, r)).fst.word) = true, end_: test(bv(0, 64)) = false): List::length((Thing::ask(t, r)).snd.answers) < List::length(t.answers) {
+        match one_fewer(t, r) {
+            Inl(closer) => closer,
+            Inr(gone) => impossible_tf(chain(flip(on), chain(map_eq(λ(a: Linux::Reply) => test(a.word), _, _, gone), end_)))
+        }
+    }
+
+    fn round_ends(got: Pair<x86::Thread::Outside::In, Out>, n: Nat) → Left(pass_outs) → Sort { Optimize::Splits(pass_state, pass_ways, Optimize::Fewer(pass_state, Passing(got), n), λ x => x = pass_left(got)) }
+
+    fn pass_does → Does() { RunsTo(program_of(pass_program.parts), 1) }
+
+    // The values at the start of a round: what the routine got, and what the round got.
+    fn round_values(first, s: Vals(pass_state)) → Env(pass_scope) { push_vals(pass_state)(Table::of_list(pass_state), start(pass_state, first), s) }
+
+    // The scope and the values where there are bytes in the buffer.
+    fn piece_scope → Scope() { bit_scope(word_scope(word_scope(word_scope(bit_scope(word_scope(Table::push_all(got_types)(pass_scope))))))) }
+
+    fn piece_values(e, s: Vals(pass_state), w: Bits(64), i: Thing, filled: List<BitVec(8)>) → Env(piece_scope) {
+        let four := BitVec::neg(BitVec::ofNat(4));
+        let one := BitVec::ofNat(1);
+        let m := BitVec::sub(w, one);
+        let room := BitVec::ofNat(4096);
+        push(push(push(push(push(push(push_vals(got_types)(pass_scope, round_values(e, s), (w, (i, (filled, ())))), four), BitVec::eq_bit(w, four)), one), m), room), BitVec::unsigned_lt_bit(m, room))
+    }
+
+    fn sent_scope → Scope() { Table::push_all(sent_types)(Table::push(piece_scope, Ty::buffer(Width::w8))) }
+
+    // Behind `write`, which gave the answer `y`. The output is `o` now.
+    theorem sent_right(got: Pair<x86::Thread::Outside::In, Out>, e, s: Vals(pass_state), n: Nat, w, y: Bits(64), i, o: Thing, filled, t: List<BitVec(8)>, full: len(filled) = 4096, closer: List::length(i.answers) < n, all: BitVec::eq_bit(y, w) = true → Pass::main(input_of(i), output_of(o)) = got, part: BitVec::eq_bit(y, w) = false → (input_of(i), output_of(o)) = got): Optimize::Ends(pass_does, pass_outs, sent_scope, pass_sent(sent_scope))(push_vals(sent_types)(Table::push(piece_scope, Ty::buffer(Width::w8)), push(piece_values(e, s, w, i, filled), t), (y, (o, ()))), round_ends(got, n)) {
+        let Q := round_ends(got, n);
+        Optimize::set_ends(pass_does, pass_outs, _, Op::compare(Native::Compare::equal, Width::w64), [16, 6], _, _, Q, (y, (w, ())), (Refl(), (Refl(), ())), (), Optimize::branch_ends(pass_does, pass_outs, _, 18, _, _, _, Q, BitVec::eq_bit(y, w), Refl(), taken_by(_, _, _, λ same => Optimize::jump_ends(pass_does, pass_outs, _, pass_state, _, _, _, Q, (filled, (i, (o, ()))), (Refl(), (Refl(), (Refl(), ()))), ⟨_, (closer, Passing::mk(Refl(), full, all(same)))⟩), λ other => Optimize::jump_ends(pass_does, pass_outs, _, _, _, _, _, Q, (i, (o, ())), (Refl(), (Refl(), ())), map_eq(pass_left, _, _, part(other))))))
+    }
+
+    theorem piece_right(got: Pair<x86::Thread::Outside::In, Out>, e: Vals(pass_state), n: Nat, a: Linux::Reply, xs: List<BitVec(8)>, before, i, o: Thing, filled: List<BitVec(8)>, full: len(filled) = 4096, text: (k: Nat) → k <= 4096 → std::data::list::list::take(filled, k) = Linux::firsts(a.bytes, k), closer: (test: Bits(64) → Bool) → test(a.word) = true → test(bv(0, 64)) = false → List::length(i.answers) < n, so: Pass::follow(x86::Thread::Outside::In::answer(a), input_of(i), output_of(o)) = got, some: Pass::some(a.word) = true): Optimize::Ends(pass_does, pass_outs, piece_scope, pass_piece(piece_scope))(piece_values(e, (xs, (before, (o, ()))), a.word, i, filled), round_ends(got, n)) {
+        let Q := round_ends(got, n);
+        let k := BitVec::toNat(a.word);
+        let t := std::data::list::list::take(filled, k);
+        have low: k <= 4096 := (Pass::some_is(a.word, some)).right;
+        have is: t = a.text(k) := text(k, low);
+        let sent := Thing::ask(o, Linux::Request::write(BitVec::ofNat(1), t));
+        let v := (sent.fst.word, (sent.snd, ()));
+        have on: (if Pass::whole(Answer::of(sent.fst.word), t) { Pass::main(input_of(i), output_of(sent.snd)) } else { (input_of(i), output_of(sent.snd)) }) = got := chain(map_eq(λ(t: List<BitVec(8)>) => Pass::goes_on(t, input_of(i), Out::send(output_of(o), t)), _, _, is), chain(flip(Pass::piece_is(a, some, input_of(i), output_of(o))), so));
+        let on' := λ(b: Bool)(h: Pass::whole(Answer::of(sent.fst.word), t) = b) => chain(flip(map_eq(λ(b: Bool) => if b { Pass::main(input_of(i), output_of(sent.snd)) } else { (input_of(i), output_of(sent.snd)) }, _, _, h)), on);
+        have after: Optimize::Ends(pass_does, pass_outs, sent_scope, pass_sent(sent_scope))(push_vals(sent_types)(Table::push(piece_scope, Ty::buffer(Width::w8)), push(piece_values(e, (xs, (before, (o, ()))), a.word, i, filled), t), v), Q) := sent_right(got, e, (xs, (before, (o, ()))), n, a.word, sent.fst.word, i, sent.snd, filled, t, full, closer(Pass::some, some, Refl()), λ all => on'(true, chain(cong_args(λ(y: Bits(64))(t: List<BitVec(8)>) => Pass::whole(Answer::of(y), t), BitVec::eq_of_eq_bit(64, _, _, all), is), Pass::all_is(a, some))), λ part => on'(false, chain(map_eq(λ(t: List<BitVec(8)>) => Pass::whole(Answer::of(sent.fst.word), t), _, _, is), Pass::part_is(a, sent.fst.word, BitVec::ne_of_eq_bit(64, _, _, part)))));
+        Optimize::set_ends(pass_does, pass_outs, _, Op::prefix(Width::w8), [8, 6], _, _, Q, (filled, (a.word, ())), (Refl(), (Refl(), ())), eq_subst_l(λ(n: Nat) => k <= n, full, low), Optimize::block_ends(pass_does, pass_outs, _, sent_types, _, _, _, λ w => w = v, Q, Optimize::call_ends(pass_does, Cons(sent_types, pass_outs), _, Given::routine(Given::write(Sink::output)), [5, 15], _, _, _, (o, (t, ())), (Refl(), (Refl(), ())), Inl(v), Refl(), Refl()), λ w is_ => eq_subst_r(λ(w: Vals(sent_types)) => Optimize::Ends(pass_does, pass_outs, sent_scope, pass_sent(sent_scope))(push_vals(sent_types)(Table::push(piece_scope, Ty::buffer(Width::w8)), push(piece_values(e, (xs, (before, (o, ()))), a.word, i, filled), t), w), Q), flip(is_), after)))
+    }
+
+    // Behind `read`, which gave the answer `a`. The input is `i` now, and `filled` is in the buffer.
+    theorem got_right(got: Pair<x86::Thread::Outside::In, Out>, e: Vals(pass_state), n: Nat, a: Linux::Reply, xs: List<BitVec(8)>, before, i, o: Thing, filled: List<BitVec(8)>, full: len(filled) = 4096, text: (k: Nat) → k <= 4096 → std::data::list::list::take(filled, k) = Linux::firsts(a.bytes, k), closer: (test: Bits(64) → Bool) → test(a.word) = true → test(bv(0, 64)) = false → List::length(i.answers) < n, so: Pass::follow(x86::Thread::Outside::In::answer(a), input_of(i), output_of(o)) = got): Optimize::Ends(pass_does, pass_outs, Table::push_all(got_types)(pass_scope), pass_got(Table::push_all(got_types)(pass_scope)))(push_vals(got_types)(pass_scope, round_values(e, (xs, (before, (o, ())))), (a.word, (i, (filled, ())))), round_ends(got, n)) {
+        let Q := round_ends(got, n);
+        let four := BitVec::neg(BitVec::ofNat(4));
+        let one := BitVec::ofNat(1);
+        let m := BitVec::sub(a.word, one);
+        let room := BitVec::ofNat(4096);
+        Optimize::set_ends(pass_does, pass_outs, _, Op::word(Width::w64, four), Nil, _, _, Q, (), (), (), Optimize::set_ends(pass_does, pass_outs, _, Op::compare(Native::Compare::equal, Width::w64), [6, 9], _, _, Q, (a.word, (four, ())), (Refl(), (Refl(), ())), (), Optimize::branch_ends(pass_does, pass_outs, _, 10, _, _, _, Q, BitVec::eq_bit(a.word, four), Refl(), taken_by(_, _, _, λ signal => {
+            have is: Pass::main(input_of(i), output_of(o)) = got := chain(map_eq(λ(x: Answer<List<Byte>>) => Pass::follow(x, input_of(i), output_of(o)), _, _, flip(Pass::signal_is(a, BitVec::eq_of_eq_bit(64, _, _, signal)))), so);
+            Optimize::jump_ends(pass_does, pass_outs, _, pass_state, _, _, _, Q, (filled, (i, (o, ()))), (Refl(), (Refl(), (Refl(), ()))), ⟨_, (closer(is_signal, signal, Refl()), Passing::mk(Refl(), full, is))⟩)
+        }, λ real => Optimize::set_ends(pass_does, pass_outs, _, Op::word(Width::w64, one), Nil, _, _, Q, (), (), (), Optimize::set_ends(pass_does, pass_outs, _, Op::arith(Arith::minus, Width::w64), [6, 11], _, _, Q, (a.word, (one, ())), (Refl(), (Refl(), ())), (), Optimize::set_ends(pass_does, pass_outs, _, Op::word(Width::w64, room), Nil, _, _, Q, (), (), (), Optimize::set_ends(pass_does, pass_outs, _, Op::compare(Native::Compare::below, Width::w64), [12, 13], _, _, Q, (m, (room, ())), (Refl(), (Refl(), ())), (), Optimize::branch_ends(pass_does, pass_outs, _, 14, _, _, _, Q, BitVec::unsigned_lt_bit(m, room), Refl(), taken_by(_, _, _, λ some => piece_right(got, e, n, a, xs, before, i, o, filled, full, text, closer, so, some), λ over => Optimize::jump_ends(pass_does, pass_outs, _, _, _, _, _, Q, (i, (o, ())), (Refl(), (Refl(), ())), map_eq(pass_left, _, _, chain(flip(Pass::over_is(a, BitVec::ne_of_eq_bit(64, _, _, real), over, input_of(i), output_of(o))), so)))))))))))))
+    }
+
+    theorem pass_round_right(got: Pair<x86::Thread::Outside::In, Out>, e: Vals(pass_state), n: Nat, xs: List<BitVec(8)>, i, o: Thing, was: Passing(got, n, (xs, (i, (o, ()))))): Optimize::Ends(pass_does, pass_outs, pass_scope, pass_round)(round_values(e, (xs, (i, (o, ())))), round_ends(got, n)) {
+        let here := round_values(e, (xs, (i, (o, ()))));
+        let r := Linux::Request::read(BitVec::ofNat(0), len(xs));
+        let a := (Thing::ask(i, r)).fst;
+        let i' := (Thing::ask(i, r)).snd;
+        let filled := buffer_filled(a.bytes, len(xs));
+        let Q := round_ends(got, n);
+        let v := (a.word, (i', (filled, ())));
+        have full: len(filled) = 4096 := chain(buffer_filled_length(a.bytes, len(xs)), was.long);
+        have so: Pass::follow(x86::Thread::Outside::In::answer(a), input_of(i'), output_of(o)) = got := {
+            have same: r = Pass::read := map_eq(λ(n: Nat) => Linux::Request::read(BitVec::ofNat(0), n), _, _, was.long);
+            chain(map_eq(λ(r: Linux::Request) => Pass::follow(x86::Thread::Outside::In::answer((Thing::ask(i, r)).fst), input_of((Thing::ask(i, r)).snd), output_of(o)), _, _, same), chain(flip(Pass::once(input_of(i), output_of(o))), was.same))
+        };
+        Optimize::block_ends(pass_does, pass_outs, pass_scope, got_types, _, _, here, λ w => w = v, Q, Optimize::call_ends(pass_does, Cons(got_types, pass_outs), pass_scope, Given::routine(Given::receive), [4, 3], _, here, _, (i, (xs, ())), (Refl(), (Refl(), ())), Inl(v), Refl(), Refl()), λ w is_ => eq_subst_r(λ(w: Vals(got_types)) => Optimize::Ends(pass_does, pass_outs, _, pass_got(_))(push_vals(got_types)(_, here, w), Q), flip(is_), got_right(got, e, n, a, xs, i, i', o, filled, full, λ k small => first_filled(a.bytes, len(xs), k, eq_subst_r(λ(n: Nat) => k <= n, flip(was.long), small)), λ test on end_ => eq_subst_l(λ(n: Nat) => List::length(i'.answers) < n, flip(was.left), goes_closer(i, r, test, on, end_)), so)))
+    }
+
+    theorem each_state(P: Vals(pass_state) → Sort, h: (xs: List<BitVec(8)>) → (i, o: Thing) → P((xs, (i, (o, ()))))): (v: Vals(pass_state)) → P(v) {
+        λ v => match v {
+            (xs, (i, (o, u))) => eq_subst_l(λ(u: Unit) => P((xs, (i, (o, u)))), (Refl(): u = ()), h(xs, i, o))
+        }
+    }
+
+    // The code does what the function says, whatever is in the buffer first.
+    theorem pass_right: pass_program.Does(leaves_both(Pass::main)) {
+        Standalone::Does::mk(⟨_, Refl()⟩, λ o xs long => {
+            let ts := Table::of_list(pass_state);
+            let i := o.thing(About::input);
+            let out := o.thing(About::output);
+            let first := (xs, (i, (out, ())));
+            let e := start(pass_state, first);
+            let got := Pass::main(input_of(i), output_of(out));
+            let r := Optimize::repeat_ends(pass_does, pass_ways, ts, pass_state, [0, 1, 2], pass_round, e, Passing(got), λ x => x = pass_left(got), λ n => each_state(λ v => Passing(got, n, v) → Optimize::Ends(pass_does, pass_outs, pass_scope, pass_round)(round_values(first, v), round_ends(got, n)), pass_round_right(got, first, n)), List::length(i.answers), (xs, (i, (out, ()))), (Refl(), (Refl(), (Refl(), ()))), Passing::mk(Refl(), long, Refl()));
+            eq_subst_r(λ(x: Left(pass_ways)) => Goes(pass_does, pass_ways, ts, Optimize::repeat_at(pass_ways, ts, pass_state, [0, 1, 2], pass_round))(e, x), r.proof.snd, r.proof.fst)
+        })
+    }
+}
