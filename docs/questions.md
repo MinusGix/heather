@@ -86,6 +86,14 @@ A *fast kernel* checks everything that you write. A *small kernel* is written to
 | **290** | The compiler will do a loop over bytes 32 at a time where it can prove that this is the same. Where it can't, as in a hash, the output has a line: `hash: one word at a time: there is no instance of CommMonoid<u64>(mixed)`. Is that enough, or should one be able to say in the source that a loop must be fast? | The line is enough. Whoever needs it writes `Lanes::fold_list(32, …)`, which always goes 32 at a time. So the language gets no new word | |
 | **302** | A `rule theorem` is a theorem that the optimizer may use: `x - (x & y) == x & (x ⊕ y)`. If a file has such rules, does everybody who imports it get them? Then an import can change which code is made, and never what it returns | Yes. The other way is a list in `heather.toml`, which people would forget | |
 
+**A model of the processor** says about how long code takes, so that the compiler can choose. It says why a binary search should do without a jump (52 cycles in place of 214), and a merge of two lists shouldn't (11 in place of 3). [The page](native/processor-model-design.md) has both examples from start to end.
+
+| | Question | Recommended | Waits |
+| --- | --- | --- | --- |
+| **306** | Which processor does the compiler choose for? They differ: a choice without a jump takes one cycle on some, and two on others | Intel's Golden Cove, since it is the one that we can measure. Always the same, wherever one compiles, and a project can name another. Never the machine that compiles, or the same source would give other code on another computer | The optimizer's first use of the model |
+| **307** | How does the compiler know how often a jump is guessed wrong? It doesn't see the data | From the loop: 50 of 100 if each round halves what is left, and 10 otherwise. `Native::unguessable` stays for whoever knows better. Counting it in a real run only comes later, if these aren't enough | The same |
+| **308** | How sure must the model be, before the compiler does something unusual? It is off by 18% on average | A fifth faster in the model. The report says about how many cycles both ways take, and what would change the decision: "faster without a jump if more than 40 of 100 guesses are wrong" | The same |
+
 ### How much work a program does
 
 A theorem can say how long a compiled program takes at most, such as `(13 * n + 8) * n + 1` operations for insertion sort. For loops that count up, Heather finds the number by itself. The number belongs to the compiled code, so it changes with the compiler.
