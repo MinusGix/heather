@@ -21,6 +21,10 @@ A yes takes the recommendation. The link has the reasons.
 | **69** | May four small syntax ideas be closed? They are `x \|> f`, `Result<T, enum EOF \| Unexpected(Char)>`, `type WellFormed(d: D) = …` and `instance Default<Nat> ⟨0⟩` | Yes | |
 | **25** | Where are the library's checked modules kept? The first `heather build` checks the compiler's proofs, 41 seconds. With a cache in each project, each new project would wait that long | The library's in one place for all projects, a project's own in its `target/cache` | |
 | **26** | `heather run` lets the kernel compute the bytes and starts them. Should it also check the written proof about them, as `heather build` does? It would take twice as long | No | |
+| **190** | May a program be lent what its cost counts, as in `merge_sort(&mut before, xs)`? A proof lends a counter, so "at most `n * ⌈log₂ n⌉` comparisons" is about the function that one runs. Loops are counted without any change to the program. [The design](library/cost-design.md) compares this with four other ways | Yes | |
+| **191** | Does such a function also get a plain version, `sort(xs)`, that lends an ordinary comparison? [Example](library/cost-design.md#questions-for-minus) | Yes, for the few functions where the number of calls matters | |
+| **192** | Should Heather make the induction rule of a function that calls itself, so that a proof only says what happens on each way through the body? By hand the two rules are a quarter of [merge_sort.hthr](../lib/std/cost/merge_sort.hthr) | Yes | |
+| **193** | Is `⌈log₂ n⌉` written like that, or `n.log2_up()` as now? | As now, until `⌊x⌋` and `⌈x⌉` exist for the reals. Then all of them together | |
 | **240** | Should `heather verify` check a whole project again with the small kernel, without a cache? | Yes | |
 | **241** | May a theorem be used above the place where it is written? You decided yes on 13 December, for the old toolchain | Inside one file, for theorems. Circles between files later, if packages need them | |
 | **242** | Should `scripts/test --changed` run only the crates that depend on a change? | Yes, and the full run stays the last check | |
