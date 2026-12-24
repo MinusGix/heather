@@ -4,6 +4,7 @@
 //     Alternating::is_det     a function that is linear in each row, and 0 if two neighbouring rows are equal, is `det` times a number
 //     det_transpose           det(Aᵀ) ≈ det(A)
 //     Matrix::inverse_of_det  over a field, `A` has an inverse exactly if `det(A)` isn't 0
+//     find_det                computes it with elimination, and proves that it is the one
 //
 // `is_det` is the main theorem, and `det_mul` follows from it in one line. The laws, with neighbouring rows, are those of Artin's Algebra. After `det_alternating`, nobody
 // looks at the definition of `det` any more.
@@ -926,5 +927,140 @@ theorem Matrix::inverse_of_det<K: CommRing + DecidableField>({ n: ℕ }, A: Matr
     match A.inverse {
         found(B, right, left) => ⟨B, right, left⟩,
         none(y, gone, j, inside, one) => false_elim(apart(det_dependent(A, y, gone, j, inside, one))),
+    }
+}
+
+// # Computing it
+
+// The first `q` rows have lost `c(i)` times row `p`. Row `p` itself stays.
+fn Matrix::without_row<K: CommRing>({ m, n: ℕ }, A: Matrix<m, n, K>, p: ℕ, c: ℕ → K, q: ℕ) → Matrix<m, n, K> {
+    Matrix { entry: λ i => if i < q { if i = p { A.entry(i) } else { λ j => A.entry(i, j) - c(i) * A.entry(p, j) } } else { A.entry(i) } }
+}
+
+namespace Matrix<K: CommRing>({ m, n: ℕ }) {
+    theorem without_row_p(A: Matrix<m, n, K>, p: ℕ, c: ℕ → K, q: ℕ): (A.without_row(p, c, q)).entry(p) = A.entry(p) {
+        rw(Matrix::without_row, Condition::taken(Refl(p)));
+        if low: p < q { Refl() } else { Refl() }
+    }
+
+    theorem without_row_above(A: Matrix<m, n, K>, p: ℕ, c: ℕ → K, q, i: ℕ, h: q <= i := by omega): (A.without_row(p, c, q)).entry(i) = A.entry(i) {
+        have high: ¬(i < q) := by omega;
+        rw(Matrix::without_row, Condition::skipped(high));
+        Refl()
+    }
+
+    theorem without_row_below(A: Matrix<m, n, K>, p: ℕ, c: ℕ → K, q, i: ℕ, other: ¬(i = p), h: i < q := by omega): (A.without_row(p, c, q)).entry(i) = λ j => A.entry(i, j) - c(i) * A.entry(p, j) {
+        rw(Matrix::without_row, Condition::taken(h), Condition::skipped(other));
+        Refl()
+    }
+
+    // Only row `s` is new.
+    theorem without_row_next(A: Matrix<m, n, K>, p: ℕ, c: ℕ → K, s, i: ℕ, other: ¬(i = s)): (A.without_row(p, c, Succ(s))).entry(i) = (A.without_row(p, c, s)).entry(i) {
+        if here: i = p {
+            rw(here, A.without_row_p(p, c, Succ(s)), A.without_row_p(p, c, s));
+            Refl()
+        } else {
+            if low: i < s {
+                rw(A.without_row_below(p, c, s, i, here), A.without_row_below(p, c, Succ(s), i, here));
+                Refl()
+            } else {
+                rw(A.without_row_above(p, c, s, i), A.without_row_above(p, c, Succ(s), i));
+                Refl()
+            }
+        }
+    }
+}
+
+// That changes nothing, since row `p` in place of row `s` would make two rows equal.
+theorem Alternating::without_row<K: CommRing>({ m, n: ℕ }, { D: Matrix<Succ(m), n, K> → K }, h: Alternating<K, Succ(m), n>(D), A: Matrix<Succ(m), n, K>, p: ℕ, inside: p < Succ(m), c: ℕ → K, q: ℕ, below: q <= Succ(m)):
+    D(A.without_row(p, c, q)) ≈ D(A)
+{
+    match q {
+        0 => h.congr(λ i j _ _ => K.refl(_)),
+        s + 1 with (ih) => {
+            let before := A.without_row(p, c, s);
+            let after := A.without_row(p, c, Succ(s));
+            have step: D(after) ≈ D(before) := if here: s = p {
+                h.congr(λ i j _ _ => {
+                    rw(Matrix::at);
+                    if at_p: i = p {
+                        rw(at_p, A.without_row_p(p, c, Succ(s)), A.without_row_p(p, c, s));
+                        K.refl(_)
+                    } else {
+                        rw(A.without_row_next(p, c, s, i, by omega));
+                        K.refl(_)
+                    }
+                })
+            } else {
+                let twice := before.with_row(s, A.entry(p));
+                have none: D(twice) ≈ 0 := h.equal_rows(twice, p, s, inside, by omega, here, λ j _ => {
+                    rw(before.with_row_at(s), before.with_row_other(s, _, p, by omega), A.without_row_p(p, c, s));
+                    K.refl(_)
+                });
+                have linear := h.linear(twice, before, after, s, by omega, -c(s), λ i j _ _ other => {
+                    rw(before.with_row_other(s, _, i, other), A.without_row_next(p, c, s, i, other));
+                    ⟨K.refl(_), K.refl(_)⟩
+                }, λ j _ => {
+                    rw(before.with_row_at(s), A.without_row_below(p, c, Succ(s), s, here), A.without_row_above(p, c, s, s));
+                    by ring
+                });
+                by ring(linear, none)
+            };
+            K.trans(step, ih(by omega))
+        },
+    }
+}
+
+// After taking multiples of row `p` from the others, the first column is 0 but for `A[p, 0]`.
+theorem det_eliminate<K: CommRing>({ k: ℕ }, A: Matrix<Succ(k), Succ(k), K>, p: ℕ, inside: p < Succ(k), d: K, inverse: A.entry(p, 0) * d ≈ 1):
+    det(A) ≈ (-1) ^ p * A.entry(p, 0) * det((A.take_row(p, λ i => A.entry(i, 0) * d)).minor(p))
+{
+    let c: ℕ → K := λ i => A.entry(i, 0) * d;
+    let B := A.without_row(p, c, Succ(k));
+    calc {
+        det(A) ≈ det(B) := K.symm(det_alternating.without_row(A, p, inside, c, Succ(k), by omega)),
+        ≈ (-1) ^ p * B.entry(p, 0) * det(B.minor(p)) := K.sum_single(p, inside, λ i small other => {
+            have zero: B.entry(i, 0) ≈ 0 := {
+                rw(A.without_row_below(p, c, Succ(k), i, other));
+                by ring(inverse)
+            };
+            have term: (-1) ^ i * B.entry(i, 0) * det(B.minor(i)) ≈ 0 := by ring(zero);
+            term
+        }),
+        ≈ (-1) ^ p * A.entry(p, 0) * det((A.take_row(p, c)).minor(p)) := {
+            rw(A.without_row_p(p, c, Succ(k)));
+            K.mul_congr(K.refl(_), det_congr(λ i j row _ => {
+                rw(Matrix::at, Matrix::minor, A.without_row_below(p, c, Succ(k), skip(p, i), skip_other(p, i), skip_inside(p, row)));
+                K.refl(_)
+            }))
+        },
+    }
+}
+
+// The determinant and the proof that it is the one, with elimination: `n³` steps in place of `n!`.
+fn find_det<K: CommRing + DecidableField>({ n: ℕ }, A: Matrix<n, n, K>) → ∃ d: K, d ≈ det(A) {
+    match n generalizing (A) {
+        0 => ⟨1, K.refl(1)⟩,
+        k + 1 with (smaller) => match find_inverse(λ i => A.entry(i, 0), Succ(k)) {
+            Inl(⟨p, inside, d, inverse⟩) => {
+                let B := (A.take_row(p, λ i => A.entry(i, 0) * d)).minor(p);
+                have ⟨rest, is_rest⟩ := smaller(B.kept);
+                have ⟨x, is_x⟩ := K.short((-1) ^ p * A.entry(p, 0) * rest);
+                ⟨x, by ring(is_x, is_rest, det_congr(B.kept_same), det_eliminate(A, p, inside, d, inverse))⟩
+            },
+            Inr(zero) => ⟨0, K.symm(K.sum_zero(Succ(k), λ i small => {
+                have term: (-1) ^ i * A.entry(i, 0) * det(A.minor(i)) ≈ 0 := by ring(zero(i, small));
+                term
+            }))⟩,
+        },
+    }
+}
+
+// `A[i, j]` is `1 / (i + j + 1)`, with 10 rows.
+theorem det_hilbert: det(Matrix::hilbert(10)) ≈ 1 / 46206893947914691316295628839036278726983680000000000 {
+    let found := find_det(Matrix::hilbert(10));
+    calc {
+        det(Matrix::hilbert(10)) ≈ found.witness := same_sym(_, _, found.proof),
+        ≈ 1 / 46206893947914691316295628839036278726983680000000000 := Refl(),
     }
 }

@@ -186,8 +186,10 @@ I took the three laws and not the sum over all permutations, since the laws are 
 
 - For columns: if two are equal, `A` is `A * E`, where `E` takes the first one for both. The other row of `E` is 0, so `det(A) ≈ det(A) * 0`. With that, `A ↦ det(Aᵀ)` is `Alternating` too,
   and `is_det` gives `det_transpose`.
-- As a program, the definition takes `n!` steps. Elimination takes `n³`, and `is_det` is the way to prove that it computes the same.
-- Half of the file is about which row is where: 16 theorems only say which way an `if` goes ([[rw-takes-the-way-of-an-if]]).
+- As a program, the definition takes `n!` steps. `find_det(A)` takes `n³`, with the same elimination as `solve`, and returns the number with the proof that it is `≈ det(A)`. That taking a multiple
+  of one row from the others changes nothing follows from the laws alone (`Alternating::without_row`). With it, the kernel computes the determinant of Hilbert's matrix with 10 rows,
+  `1 / 46206893947914691316295628839036278726983680000000000`.
+- Half of the file is about which row is where: 19 theorems only say which way an `if` goes ([[rw-takes-the-way-of-an-if]]).
 
 ## What is missing in the language
 
