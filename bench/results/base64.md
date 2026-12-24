@@ -1,6 +1,6 @@
 # base64: bytes cut into pieces, and four stores in a round
 
-2026-12-24 01:54 UTC, commit 493f883f5  
+2026-12-24 01:58 UTC, commit 3f2aa1b62  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one byte: the best round, and the worst in brackets.
 
 | size | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|
-| 4,096 | 1.77 (1.88) | 1.88 (1.97) | 1.28 (1.31) |
-| 131,072 | 1.76 (1.96) | 1.76 (1.86) | 1.24 (1.28) |
-| 4,194,304 | 2.05 (2.12) | 1.91 (2.12) | 1.46 (1.58) |
+| 4,096 | 1.77 (1.94) | 1.74 (1.79) | 1.33 (1.42) |
+| 131,072 | 1.76 (1.89) | 1.76 (1.83) | 1.29 (1.34) |
+| 4,194,304 | 1.94 (2.04) | 1.99 (3.85) | 1.47 (2.91) |
 | instructions | 12.35 | 12.35 | 9.04 |
 | bytes of code | 161 | 161 | 178 |
 

@@ -1,6 +1,6 @@
 # hash_probe: multiply, mask, and load from memory that isn't in the cache
 
-2026-12-24 01:54 UTC, commit 493f883f5  
+2026-12-24 01:58 UTC, commit 3f2aa1b62  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one lookup: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 2,048 | 46.06 (63.59) | 39.45 (46.95) | 39.19 (41.06) | 42.75 (46.21) |
-| 65,536 | 47.19 (48.42) | 38.84 (42.18) | 38.02 (41.26) | 47.87 (52.49) |
-| 2,097,152 | 63.74 (70.57) | 52.41 (56.50) | 52.56 (53.07) | 58.82 (63.59) |
+| 2,048 | 46.57 (51.69) | 40.73 (42.34) | 38.61 (41.98) | 45.19 (45.61) |
+| 65,536 | 46.94 (53.06) | 39.63 (42.40) | 38.02 (39.05) | 48.99 (51.37) |
+| 2,097,152 | 66.01 (68.33) | 53.38 (56.63) | 53.82 (56.61) | 58.96 (63.80) |
 | instructions | 97.44 | 18.91 | 18.91 | 22.78 |
 | bytes of code | 215 | 62 | 61 | 78 |
 

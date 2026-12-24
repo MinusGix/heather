@@ -1,6 +1,6 @@
 # count_bits: an instruction that not every processor has
 
-2026-12-24 01:54 UTC, commit 493f883f5  
+2026-12-24 01:58 UTC, commit 3f2aa1b62  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 2,048 | 8.17 (8.85) | 4.43 (4.86) | 0.30 (0.30) | 2.01 (2.04) |
-| 65,536 | 8.12 (8.81) | 4.32 (4.58) | 0.28 (0.38) | 2.00 (2.19) |
-| 2,097,152 | 8.79 (8.94) | 5.82 (5.99) | 0.73 (0.80) | 2.09 (2.39) |
+| 2,048 | 7.82 (8.45) | 4.51 (5.03) | 0.30 (0.30) | 2.09 (2.23) |
+| 65,536 | 7.85 (8.03) | 4.39 (4.59) | 0.30 (0.31) | 2.09 (2.15) |
+| 2,097,152 | 8.87 (9.80) | 5.68 (6.16) | 0.74 (0.81) | 2.13 (2.26) |
 | instructions | 56.04 | 28.05 | 1.34 | 8.83 |
 | bytes of code | 292 | 74 | 193 | 386 |
 
