@@ -1588,6 +1588,34 @@ fn bounds_before_implicit_values_import() {
     b.verify_project_k1(FUEL).unwrap();
 }
 
+// Nobody names the last import, and only the tactics' own copy of the arena is
+// there when the measure is checked.
+#[test]
+fn the_last_import_comes_late() {
+    let cache = Cache::new();
+    let base = "struct Key { n: Nat } fn Key::half(k: Key) -> Nat { k.n }";
+    let app = "import base; fn count(k: Key, n: Nat) -> Nat decreases n { match n { Zero => k.half(), Succ(m) => count(k, m) } }";
+    build(&cache.0, &[("base", base)]).unwrap();
+    let b = build(&cache.0, &[("base", base), ("app", app)]).unwrap();
+    assert_eq!(b.modules["app"].restarts, 0);
+    b.verify_project_k1(FUEL).unwrap();
+}
+
+// `omega` asks for the facts whose terms it can see. A field is a term too.
+#[test]
+fn facts_about_a_field_are_loaded() {
+    let cache = Cache::new();
+    let base = "theorem start(x: Nat): x == x = by omega;
+        struct None { n: Nat, zero: n == 0 }
+        theorem None::is_zero(x: None): x.n == 0 { x.zero }
+        register omega None::is_zero;";
+    let app = "import base; theorem added(x: None, y: Nat): y == y + x.n = by omega;";
+    build(&cache.0, &[("base", base)]).unwrap();
+    let b = build(&cache.0, &[("base", base), ("app", app)]).unwrap();
+    assert_eq!(b.modules["app"].restarts, 0);
+    b.verify_project_k1(FUEL).unwrap();
+}
+
 // A declaration with a default argument is elaborated from its source, so it
 // can't come late. One restart has to be enough for it.
 #[test]

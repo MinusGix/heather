@@ -336,8 +336,24 @@ impl Module {
         self.names.get(key).or_else(|| self.lookup(key))
     }
 
+    /// The record and the position of the field that a projection gives.
+    pub(super) fn projection(&self, id: u32) -> Option<(u32, usize)> {
+        let &(family, _) = self.observations.get(&id)?;
+        // A record has its constructor before the projections.
+        Some((family, (id - family - if self.families[&family].co { 1 } else { 2 }) as usize))
+    }
+
+    /// The name that a stored module has for this slot.
     pub(super) fn global_name(&self, id: u32) -> String {
-        self.names.name(id).map_or_else(|| format!("#{id}"), str::to_owned)
+        if let Some(name) = self.names.name(id) { return name.to_owned() }
+        // Projections and recursors are written in other ways, so no scope has them.
+        let part = if let Some((family, field)) = self.projection(id) {
+            let family = &self.families[&family];
+            Some((family, family.projections[field].as_str()))
+        } else {
+            self.recursors.get(&id).map(|of| &self.families[of]).map(|family| (family, if family.co { "corec" } else { "rec" }))
+        };
+        part.map_or_else(|| format!("#{id}"), |(family, name)| format!("{}::{name}", family.owner))
     }
 
     /// The shortest spelling that resolves to this slot here.

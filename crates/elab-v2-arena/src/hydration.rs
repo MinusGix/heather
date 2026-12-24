@@ -231,7 +231,7 @@ impl Module {
         if within { self.db.get_mut().close().map_err(|e| Error::kernel(e, "import slot"))?; }
         self.count = end.max(next);
         let result = result?;
-        if next < self.count { self.arrived_late(slot) }
+        if within { self.arrived_late(slot) }
         if let Some(d) = &mut self.names.demand {
             for loaded in d.loaded.iter_mut().take(next).skip(slot as usize) { *loaded = true; }
         }
