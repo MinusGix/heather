@@ -23,6 +23,8 @@ import x86::Syntax::Instr;
 import x86::Syntax::Operand;
 import x86::Thread::Carry;
 import x86::Thread::Made;
+import x86::Thread::Spans;
+import x86::Thread::VecSteps;
 
 // A step that gives a value to the steps after it.
 inductive Ask {
@@ -37,7 +39,8 @@ inductive Ask {
     // One bit of the bit string at an address.
     bitAt(sz: Size, a: Address),
     // A value that a function makes, and that stays folded for the steps after it.
-    made(widths: List<Nat>, n: Nat, f: Words(widths) → Bits(n))
+    made(widths: List<Nat>, n: Nat, f: Words(widths) → Bits(n)),
+    vector(a: VecAsk)
 }
 
 // A step that only changes something.
@@ -51,7 +54,8 @@ inductive Tell {
     // Change one bit of the bit string at an address, and set the flags from its old value.
     bitChange(op: BtOp, sz: Size, a: Address),
     // Shift an operand and fill it from a second one, and set the flags.
-    shiftIn(direction: Direction, size: Size16Up, dst: RegMem(Size16Up::size(size)), count: ShiftCount, effect: FlagEffect)
+    shiftIn(direction: Direction, size: Size16Up, dst: RegMem(Size16Up::size(size)), count: ShiftCount, effect: FlagEffect),
+    vector(t: VecTell)
 }
 
 inductive Step {
@@ -66,6 +70,7 @@ namespace Ask {
             update(sz, _) => Bits(Size::bits(sz)) → Bits(Size::bits(sz)),
             bitAt(_, _) => Bits(64),
             made(widths, _, _) => Words(widths),
+            vector(a) => VecAsk::In(a),
             _ => Unit
         }
     }
@@ -80,7 +85,8 @@ namespace Ask {
             count(_) => Bits(8),
             update(sz, _) => Bits(Size::bits(sz)),
             bitAt(_, _) => Bool,
-            made(_, n, _) => Bits(n)
+            made(_, n, _) => Bits(n),
+            vector(a) => VecAsk::Out(a)
         }
     }
 }
@@ -96,7 +102,8 @@ namespace Tell {
             // The offset of the bit.
             bitChange(_, _, _) => Bits(64),
             // The count, and what comes in.
-            shiftIn(_, size, _, _, _) => Pair<Nat, Bits(Size16Up::bits(size))>
+            shiftIn(_, size, _, _, _) => Pair<Nat, Bits(Size16Up::bits(size))>,
+            vector(t) => VecTell::In(t)
         }
     }
 }
@@ -109,6 +116,7 @@ namespace Ask {
             regMem(_, _) => true,
             update(_, _) => true,
             bitAt(_, _) => true,
+            vector(a) => VecAsk::faults(a),
             _ => false
         }
     }
@@ -138,6 +146,7 @@ namespace Tell {
             mem(_, _) => true,
             bitChange(_, _, _) => true,
             shiftIn(_, _, _, _, _) => true,
+            vector(t) => VecTell::faults(t),
             _ => false
         }
     }
@@ -147,16 +156,18 @@ namespace Tell {
         match t {
             reg(_, _) => false,
             mem(_, _) => false,
+            vector(_) => false,
             _ => true
         }
     }
 
-    // Whether it leaves something undefined.
+    // Whether it has to be the last step: it leaves something undefined, or it may stop halfway.
     fn leaves(t: Tell) → Bool {
         match t {
             reg(_, _) => false,
             mem(_, _) => false,
             setFlags => false,
+            vector(t) => VecTell::tears(t),
             _ => true
         }
     }
@@ -173,6 +184,7 @@ namespace Tell {
     // Whether a page fault may come after a part of the store.
     fn tears(t: Tell) → Bool {
         match t {
+            vector(t) => VecTell::tears(t),
             _ => false
         }
     }
@@ -253,8 +265,8 @@ inductive Recipe: List<Step> → Sort {
     done: Recipe(Nil),
     ask(a: Ask, rest: List<Step>, x: Ask::In(a), next: Ask::Out(a) → Recipe(rest)): Recipe(Cons(Step::ask(a), rest)),
     tell(t: Tell, rest: List<Step>, x: Tell::In(t), next: Recipe(rest), late: Tell::leaves(t) == false): Recipe(Cons(Step::tell(t), rest)),
-    // In the model's code nothing comes after this step. One that leaves something undefined is always
-    // the last.
+    // In the model's code nothing comes after this step. One that leaves something undefined, or may
+    // stop halfway, is always the last.
     last(t: Tell, x: Tell::In(t)): Recipe([Step::tell(t)])
 }
 

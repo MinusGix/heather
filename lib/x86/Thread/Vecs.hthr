@@ -79,6 +79,47 @@ namespace Xmm {
     }
 
     fn of(v: VReg) → Option<Xmm> { at(Bits::toNat(v)) }
+
+    fn Is(o: Option<Xmm>, n: Nat) → Sort {
+        match o {
+            Some(x) => number(x) == n,
+            None => Unit
+        }
+    }
+
+    theorem at_is(n: Nat): Is(at(n), n) {
+        match n {
+            0 => Refl(),
+            1 => Refl(),
+            2 => Refl(),
+            3 => Refl(),
+            4 => Refl(),
+            5 => Refl(),
+            6 => Refl(),
+            7 => Refl(),
+            8 => Refl(),
+            9 => Refl(),
+            10 => Refl(),
+            11 => Refl(),
+            12 => Refl(),
+            13 => Refl(),
+            14 => Refl(),
+            15 => Refl(),
+            _ => ()
+        }
+    }
+
+    theorem number_of(r: VReg, x: Xmm, h: of(r) == Some(x)): number(x) == Bits::toNat(r) { eq_subst_r(|o: Option<Xmm>| Is(o, Bits::toNat(r)), h, at_is(Bits::toNat(r))) }
+
+    theorem reg_of(r: VReg, x: Xmm, h: of(r) == Some(x)): reg(x) == r { chain(map_eq(|n: Nat| bv(n, 5), _, _, number_of(r, x, h)), BitVec::ofNat_toNat(r)) }
+
+    theorem reg_eq(k, x: Xmm): beq(reg(k), reg(x)) == beq(number(k), number(x)) {
+        match x {
+            _ => match k {
+                _ => Refl()
+            }
+        }
+    }
 }
 
 // A 256-bit register, as it was last written: whole, or as two halves. So what an instruction reads

@@ -14,11 +14,15 @@ import x86::Std::Nat;
 import x86::Syntax::General;
 import x86::Syntax::Instr;
 import x86::Syntax::Operand;
+import x86::Syntax::VecShape;
 import x86::Thread::Act;
 import x86::Thread::Again;
 import x86::Thread::LoadStore;
 import x86::Thread::Made;
 import x86::Thread::Recipe;
+import x86::Thread::Spans;
+import x86::Thread::Vecs;
+import x86::Thread::VecSteps;
 import x86::Thread::Tree;
 import x86::Thread::View::{ View };
 
@@ -148,6 +152,86 @@ namespace Unread {
         }
     }
 
+    // ## Vectors
+    theorem part(w: Span, r: VReg): Unread<_>(Act::part(w, r)) {
+        have reads: (o: Option<Xmm>, v: View, m: Bytewise) → Act::partOf(o, w, v with { mem = m }) == Outcome::withMem(Act::partOf(o, w, v), m) = |o, v, m| match o {
+            Some(_) => Refl(),
+            None => Refl()
+        };
+        have writes: (o: Option<Xmm>, v: View) → (Act::partOf(o, w, v)).view.mem == v.mem = |o, v| match o {
+            Some(_) => Refl(),
+            None => Refl()
+        };
+        Unread(reads = reads(Xmm::of(r)), writes = writes(Xmm::of(r)))
+    }
+
+    theorem setVec(e: Encoding, l: Length, r: VReg, y: Bits(Length::bits(l))): Unread<_>(Act::setVec(e, l, r, y)) {
+        have reads: (o: Option<Xmm>, v: View, m: Bytewise) → Act::setVecOf(o, e, l, y, v with { mem = m }) == Outcome::withMem(Act::setVecOf(o, e, l, y, v), m) = |o, v, m| match o {
+            Some(_) => Refl(),
+            None => Refl()
+        };
+        have writes: (o: Option<Xmm>, v: View) → (Act::setVecOf(o, e, l, y, v)).view.mem == v.mem = |o, v| match o {
+            Some(_) => Refl(),
+            None => Refl()
+        };
+        Unread(reads = reads(Xmm::of(r)), writes = writes(Xmm::of(r)))
+    }
+
+    theorem unmasked({ α: Sort }, z: Masking, a: α, x: Act(α), h: Unread<_>(x)): Unread<_>(Act::unmasked(z, a, x)) {
+        match z {
+            none => h,
+            _ => never(a)
+        }
+    }
+
+    theorem multiple(n: Nat, a: Address): Unread<_>(Act::multiple(n, a)) { bind(Act::address(a), |la| Act::need(Need::holds(beq(Bits::toNat(la) % n, 0))), address(a), |la| need(Need::holds(beq(Bits::toNat(la) % n, 0)))) }
+
+    theorem moveAligned(x: Alignment, n: Nat, a: Address): Unread<_>(Act::moveAligned(x, n, a)) {
+        match x {
+            aligned => bind(Act::multiple(n, a), |_| Act::pure(Atomicity::alignedMove), multiple(n, a), |_| pure(Atomicity::alignedMove)),
+            unaligned => pure(Atomicity::move)
+        }
+    }
+
+    // Only the steps that read no memory.
+    theorem vecAsked(a: VecAsk, x: VecAsk::In(a), h: VecAsk::faults(a) == false): Unread<_>(Act::vecAsked(a, x)) {
+        match a generalizing (x, h) {
+            part(w, r) => part(w, r),
+            alignment(x, s, a) => unmasked(s.masking, Atomicity::move, Act::moveAligned(x, Shape::bytes(s), a), moveAligned(x, Shape::bytes(s), a)),
+            _ => impossible_tf(h)
+        }
+    }
+
+    theorem vecTold(t: VecTell, x: VecTell::In(t), h: VecTell::faults(t) == false): Unread<_>(Act::vecTold(t, x)) {
+        match t generalizing (x, h) {
+            lanes(s, r) => unmasked(s.masking, (), Act::setVec(s.encoding, s.length, r, x), setVec(s.encoding, s.length, r, x)),
+            whole(e, l, r) => setVec(e, l, r, x),
+            scalar(s, r) => unmasked(s.masking, (), Act::setVec(s.encoding, Length::v128, r, x), setVec(s.encoding, Length::v128, r, x)),
+            gpr(g) => setGpr(g, x),
+            _ => impossible_tf(h)
+        }
+    }
+
+    theorem entered(e: Encoding): Unread<_>(Act::entered(e)) {
+        match e {
+            legacy => need(Need::uses(Feature::sse2)),
+            vex => need(Need::uses(Feature::avx)),
+            evex => never(())
+        }
+    }
+
+    theorem enter(x: ExecUnit): Unread<_>(Act::enter(x)) {
+        match x {
+            general => pure(()),
+            simd(e) => entered(e),
+            simdDistinct(e, repeated) => match repeated {
+                true => never(()),
+                false => entered(e)
+            },
+            _ => never(())
+        }
+    }
+
     theorem asked(a: Ask, x: Ask::In(a), h: Ask::reads(a) == false): Unread<_>(Act::asked(a, x)) {
         match a generalizing (x, h) {
             flags => flags,
@@ -156,6 +240,7 @@ namespace Unread {
             regImm(_, x) => readRegImm(x),
             count(c) => count(c),
             made(_, _, f) => pure(Made::by (f, x)),
+            vector(a) => vecAsked(a, x, h),
             _ => impossible_tf(h)
         }
     }
@@ -165,6 +250,7 @@ theorem Steps::tears_later(t: Tell, rest: List<Step>, h: Tell::tears(t) == false
 
 theorem Tell::tears_last(t: Tell, h: Tell::leaves(t) == false): Tell::tears(t) == false {
     match t generalizing (h) {
+        vector(_) => h,
         _ => Refl()
     }
 }
@@ -182,8 +268,45 @@ namespace Mends {
         }
     }
 
+    theorem never: Mends(|_| Act::never(())) {
+        |u, u', v, m, between| Outcome::Alike(view = View::Alike(gpr = Refl(), flags = Refl(), rip = Refl(), vec = Refl(), kept = Refl(), mem = |la| match between(la) {
+            Inl(h) => h,
+            Inr(h) => h
+        }), needs = Refl())
+    }
+
+    // Every byte that the store covers is written again, and every other one is still the old one.
+    theorem storeVec(l: Length, la: Linear, x: Bits(Length::bits(l))): Mends(|_| Act::storeVec(l, la, x)) {
+        |u, u', v, m, between| {
+            let n = Length::bits(l) / 8;
+            have byte: (b: Linear, inside: Bool) → Or::<m(b) == v.mem(b), m(b) == (if inside { Bits::lane(x, 8, Bits::toNat(b - la)) } else { v.mem(b) })> → (if inside { Bits::lane(x, 8, Bits::toNat(b - la)) } else { m(b) }) == (if inside { Bits::lane(x, 8, Bits::toNat(b - la)) } else { v.mem(b) }) = |b, inside, either| match inside generalizing (either) {
+                true => Refl(),
+                false => match either {
+                    Inl(h) => h,
+                    Inr(h) => h
+                }
+            };
+            Outcome::Alike(view = View::Alike(gpr = Refl(), flags = Refl(), rip = Refl(), vec = Refl(), kept = Refl(), mem = |b| byte(b, blt(Bits::toNat(b - la), n), between(b))), needs = Refl())
+        }
+    }
+
+    theorem unmasked(z: Masking, x: Act(Unit), h: Mends(|_| x)): Mends(|_| Act::unmasked(z, (), x)) {
+        match z {
+            none => h,
+            _ => never
+        }
+    }
+
+    theorem vecTold(t: VecTell, x: VecTell::In(t), tears: VecTell::tears(t) == true): Mends(|_| Act::vecTold(t, x)) {
+        match t generalizing (x, tears) {
+            store(s, a) => unmasked(s.masking, Act::bind(Act::address(a), |la| Act::storeVec(s.length, la, x.snd)), bind(Act::address(a), |la, _| Act::storeVec(s.length, la, x.snd), Unread::address(a), |la| storeVec(s.length, la, x.snd))),
+            _ => impossible_ft(tears)
+        }
+    }
+
     theorem told(t: Tell, x: Tell::In(t), tears: Tell::tears(t) == true): Mends(|u| Act::told(u, t, x)) {
         match t generalizing (x, tears) {
+            vector(t) => vecTold(t, x, tears),
             _ => impossible_ft(tears)
         }
     }
@@ -193,6 +316,7 @@ namespace Mends {
         match t generalizing (x, unread, late) {
             reg(_, r) => bind(Act::writeReg(r, x), |_| rest, Unread::writeReg(r, x), |_| h),
             setFlags => bind(Act::setFlags(x), |_| rest, Unread::setFlags(x), |_| h),
+            vector(t) => bind(Act::vecTold(t, x), |_| rest, Unread::vecTold(t, x, unread), |_| h),
             mem(_, _) => impossible_tf(unread),
             _ => impossible_tf(late)
         }
@@ -220,6 +344,8 @@ namespace Mends {
             None => impossible_ft(tears)
         }
     }
+
+    theorem dispatched(x: ExecUnit, d: Option<Described>, fits: Described::fit(d) == true, tears: Described::tears(d) == true): Mends(|u| Act::dispatched(u, x, d)) { bind(Act::enter(x), |_, u| Act::described(u, d), Unread::enter(x), |_| described(d, fits, tears)) }
 }
 
 // Forms whose store may be stopped halfway by a page fault.

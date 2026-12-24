@@ -56,6 +56,9 @@ import x86::Thread::Tree;
 import x86::Thread::Update;
 import x86::Thread::View::{ View };
 import x86::Thread::Insn::Common;
+import x86::Thread::Insn::Vectors;
+import x86::Thread::VecSteps;
+import x86::Insn::ExecUnit;
 import x86::Thread::Words;
 import x86::Insn::General::Exchange;
 import x86::Insn::System::FlagInstr;
@@ -83,7 +86,8 @@ namespace Ask {
             count(c) => ShiftCount::read(c),
             update(_, t) => RmwDest::modify(RegMem::rmwDest(Lock::unlocked, t), x),
             bitAt(sz, a) => BitOps::readBit(x, RegMem::mem::<sz>(a)),
-            made(_, _, f) => Sem::pure(f(x))
+            made(_, _, f) => Sem::pure(f(x)),
+            vector(a) => VecAsk::model(a, x)
         }
     }
 }
@@ -97,7 +101,8 @@ namespace Tell {
             setFlags => Registers::setFlags(x),
             bitTest => BitOps::setBitTestFlags(x),
             bitChange(op, sz, a) => Sem::bind(BtOp::run(op, x, RmwDest::mem::<sz>(Lock::unlocked, a)), BitOps::setBitTestFlags),
-            shiftIn(direction, size, dst, count, e) => if blt(Size16Up::bits(size), x.fst) { Shift::shiftTooFar(e, direction, x.snd, count, x.fst, Ndd::inPlace(dst)) } else { Shift::shiftWithFlags(count, x.fst, |a| Direction::shiftIn(a, x.snd, x.fst, direction), Ndd::inPlace(dst), |a, y| FlagEffect::write(Shift::shiftFlags(Direction::pick(ChipResult::shld, ChipResult::shrd, direction), a, y, x.fst, Direction::lastOut(a, x.fst, direction), false, true), e)) }
+            shiftIn(direction, size, dst, count, e) => if blt(Size16Up::bits(size), x.fst) { Shift::shiftTooFar(e, direction, x.snd, count, x.fst, Ndd::inPlace(dst)) } else { Shift::shiftWithFlags(count, x.fst, |a| Direction::shiftIn(a, x.snd, x.fst, direction), Ndd::inPlace(dst), |a, y| FlagEffect::write(Shift::shiftFlags(Direction::pick(ChipResult::shld, ChipResult::shrd, direction), a, y, x.fst, Direction::lastOut(a, x.fst, direction), false, true), e)) },
+            vector(t) => VecTell::model(t, x)
         }
     }
 }
@@ -133,6 +138,7 @@ namespace Follows {
                 regImm(_, x) => read_reg_imm(cx, x),
                 count(c) => count(cx, c),
                 made(_, _, f) => made(cx, true, f, x),
+                vector(a) => vec_asked(cx, a, x, true, early),
                 _ => impossible_tf(early)
             },
             false => match a generalizing (x, early) {
@@ -144,7 +150,8 @@ namespace Follows {
                 count(c) => count(cx, c),
                 update(_, t) => modify(cx, t, x),
                 bitAt(sz, a) => read_bit(cx, sz, a, x),
-                made(_, _, f) => made(cx, false, f, x)
+                made(_, _, f) => made(cx, false, f, x),
+                vector(a) => vec_asked(cx, a, x, false, early)
             }
         }
     }
@@ -156,12 +163,14 @@ namespace Follows {
                 reg(_, r) => write_reg(cx := cx, b := true, r, x),
                 mem(_, _) => impossible_tf(early),
                 setFlags => set_flags(cx := cx, b := true, x),
+                vector(t) => vec_told(cx, t, x, true, early, late),
                 _ => impossible_tf(late)
             },
             false => match t generalizing (x, early, late) {
                 reg(_, r) => write_reg(cx := cx, b := false, r, x),
                 mem(sz, a) => write_mem(cx, sz, a, x),
                 setFlags => set_flags(cx := cx, b := false, x),
+                vector(t) => vec_told(cx, t, x, false, early, late),
                 _ => impossible_tf(late)
             }
         }
@@ -173,6 +182,7 @@ namespace Follows {
             reg(_, _) => Refl(),
             mem(_, _) => Refl(),
             setFlags => Refl(),
+            vector(_) => Refl(),
             _ => impossible_tf(late)
         }
     }
@@ -183,6 +193,7 @@ namespace Follows {
             reg(sz, r) => step(cx := cx, a := stored, b := stored || false, c := true, ReadWrite::writeReg(r, x), |_| code, Act::writeReg(r, x), |_| y, v, first, next),
             mem(sz, a) => step(cx := cx, a := stored, b := stored || true, c := true, ReadWrite::writeMem(sz, a, x), |_| code, Act::writeMem(sz, a, x), |_| y, v, first, next),
             setFlags => step(cx := cx, a := stored, b := stored || false, c := true, Registers::setFlags(x), |_| code, Act::setFlags(x), |_| y, v, first, next),
+            vector(t) => step(cx := cx, a := stored, b := stored || VecTell::faults(t), c := true, VecTell::model(t, x), |_| code, Act::vecTold(t, x), |_| y, v, first, next),
             _ => impossible_tf(late)
         }
     }
@@ -213,6 +224,7 @@ namespace Follows {
                 flags => ends(cx, true, FlagEffect::write(x.fst, x.snd), |u| Act::effect(u.flags, x.fst, x.snd), effect(cx := cx, b := true, x.fst, x.snd))(v),
                 setFlags => ends(cx, true, Registers::setFlags(x), |_| Act::setFlags(x), set_flags(cx := cx, b := true, x))(v),
                 bitTest => ends(cx, true, BitOps::setBitTestFlags(x), |u| Act::setFlags(Act::bitTested(u.flags, x)), bit_test(cx := cx, b := true, x))(v),
+                vector(t) => vec_told_last(cx, t, x, true, early, v, |tears| keeps.mem(tears, Undefined::some)),
                 _ => impossible_tf(early)
             },
             false => match t generalizing (x, early, keeps) {
@@ -222,7 +234,8 @@ namespace Follows {
                 setFlags => ends(cx, false, Registers::setFlags(x), |_| Act::setFlags(x), set_flags(cx := cx, b := false, x))(v),
                 bitTest => ends(cx, false, BitOps::setBitTestFlags(x), |u| Act::setFlags(Act::bitTested(u.flags, x)), bit_test(cx := cx, b := false, x))(v),
                 bitChange(op, sz, a) => change_bit(cx, op, sz, a, x, v, keeps.flags(Refl())),
-                shiftIn(direction, size, d, c, e) => shift_in(cx, direction, size, d, c, e, x.fst, x.snd, v, keeps.flags(Refl()))
+                shiftIn(direction, size, d, c, e) => shift_in(cx, direction, size, d, c, e, x.fst, x.snd, v, keeps.flags(Refl())),
+                vector(t) => vec_told_last(cx, t, x, false, early, v, |tears| keeps.mem(tears, Undefined::some))
             }
         }
     }
@@ -252,6 +265,8 @@ namespace Follows {
             None => never(cx := cx, a := false, b := true, code, ())(v)
         }
     }
+    // An instruction for which the kernel must have switched something on.
+    theorem dispatched(cx: Running, x: ExecUnit, code: Sem(Unit), o: Option<Described>, h: Recipe::Runs(code, o), fits: Described::fit(o) == true, v: View, keeps: Stays(cx, Described::savesFlags(o), Described::tears(o), |u| Act::dispatched(u, x, o), v)): From(cx, false, true, v, Sem::bind(ExecUnit::enter(x), |_| code), |u| Act::dispatched(u, x, o)) { step(cx := cx, a := false, b := false, c := true, ExecUnit::enter(x), |_| code, Act::enter(x), |_, u| Act::described(u, o), v, enter(cx := cx, b := false, x)(v), described(cx, code, o, h, fits, (Act::enter(x)(v)).view, Stays(flags = keeps.flags, mem = keeps.mem))) }
 }
 
 // ## The instructions

@@ -273,7 +273,7 @@ namespace Prog {
 
     // ## Run from a memory
     // The load gives the word that is in memory, and changes nothing.
-    theorem quiet_loadUnmasked({ own: Rights }, { f: Frames }, { m: Bytewise }, { env: Env }, { q: Regs }, { a: Address }, { la: Linear }, atomicity: Atomicity, l: Length, p: Points(env, q, a, la), low: AllLow(la, Length::bits(l) / 8), allows: Allows(own, AccessKind::read, la, Length::bits(l) / 8)): Quiet(own, Frames::place(f), m, PageFault(own), |x| x == (Bytewise::word(m, Length::bits(l), Length::bits(l) / 8, la), Regs::asUser(q)), VecMemory::loadUnmasked(atomicity, Length::bits(l), a)(env, Regs::asUser(q))) { looks_loadUnmasked(own := own, f := f, see := Seen::all(m), atomicity, Length::bits(l), Halved::length(l), p, low, allows, |_, _| ()) }
+    theorem quiet_loadUnmasked({ own: Rights }, { f: Frames }, { m: Bytewise }, { env: Env }, { q: Regs }, { a: Address }, { la: Linear }, atomicity: Atomicity, n: Nat, sizes: Halved(n), p: Points(env, q, a, la), low: AllLow(la, n / 8), allows: Allows(own, AccessKind::read, la, n / 8)): Quiet(own, Frames::place(f), m, PageFault(own), |x| x == (Bytewise::word(m, n, n / 8, la), Regs::asUser(q)), VecMemory::loadUnmasked(atomicity, n, a)(env, Regs::asUser(q))) { looks_loadUnmasked(own := own, f := f, see := Seen::all(m), atomicity, n, sizes, p, low, allows, |_, _| ()) }
 
     // The store writes all of its operand. If it meets a page fault, each byte is the old one or the
     // new one. The saved registers `r` stay as they are.

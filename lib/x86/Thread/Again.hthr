@@ -15,7 +15,10 @@ import x86::Insn::General::Arithmetic;
 import x86::Insn::General::BitOps;
 import x86::Insn::General::FlagChange;
 import x86::Insn::General::Shift;
+import x86::Config::Feature;
+import x86::Insn::ExecUnit;
 import x86::Insn::ReadWrite;
+import x86::Sem::Physical;
 import x86::State::Control;
 import x86::State::Regs;
 import x86::Std::BitVec;
@@ -25,6 +28,7 @@ import x86::Std::Option;
 import x86::Syntax::General;
 import x86::Syntax::Instr;
 import x86::Syntax::Operand;
+import x86::Syntax::VecShape;
 import x86::Thread::LoadStore;
 import x86::Thread::Pieces;
 import x86::Thread::Tree;
@@ -32,6 +36,9 @@ import x86::Thread::View;
 import x86::Thread::Act;
 import x86::Thread::Made;
 import x86::Thread::Recipe;
+import x86::Thread::Spans;
+import x86::Thread::Vecs;
+import x86::Thread::VecSteps;
 
 // The outcome, but for the flags.
 fn Outcome::withFlags<α>(o: Outcome<α>, f: Flags) → Outcome<α> { Outcome(value = o.value, view = o.view with { flags = f }, needs = o.needs) }
@@ -172,6 +179,128 @@ namespace Blind {
         }
     }
 
+    // ## Vectors
+    theorem part(w: Span, r: VReg): Blind<_>(Act::part(w, r)) {
+        |v, f| {
+            have by_reg: (o: Option<Xmm>) → Act::partOf(o, w, v with { flags = f }) == Outcome::withFlags(Act::partOf(o, w, v), f) = |o| match o {
+                Some(_) => Refl(),
+                None => Refl()
+            };
+            by_reg(Xmm::of(r))
+        }
+    }
+
+    theorem setVec(e: Encoding, l: Length, r: VReg, y: Bits(Length::bits(l))): Blind<_>(Act::setVec(e, l, r, y)) {
+        |v, f| {
+            have by_reg: (o: Option<Xmm>) → Act::setVecOf(o, e, l, y, v with { flags = f }) == Outcome::withFlags(Act::setVecOf(o, e, l, y, v), f) = |o| match o {
+                Some(_) => Refl(),
+                None => Refl()
+            };
+            by_reg(Xmm::of(r))
+        }
+    }
+
+    theorem loadSpan(w: Span, la: Linear): Blind<_>(Act::loadSpan(w, la)) { |_, _| Refl() }
+
+    theorem storeVec(l: Length, la: Linear, x: Bits(Length::bits(l))): Blind<_>(Act::storeVec(l, la, x)) { |_, _| Refl() }
+
+    theorem unmasked({ α: Sort }, z: Masking, a: α, x: Act(α), h: Blind<_>(x)): Blind<_>(Act::unmasked(z, a, x)) {
+        match z {
+            none => h,
+            _ => never(a)
+        }
+    }
+
+    theorem multiple(n: Nat, a: Address): Blind<_>(Act::multiple(n, a)) { bind(Act::address(a), |la| Act::need(Need::holds(beq(Bits::toNat(la) % n, 0))), address(a), |la| need(Need::holds(beq(Bits::toNat(la) % n, 0)))) }
+
+    theorem moveAligned(x: Alignment, n: Nat, a: Address): Blind<_>(Act::moveAligned(x, n, a)) {
+        match x {
+            aligned => bind(Act::multiple(n, a), |_| Act::pure(Atomicity::alignedMove), multiple(n, a), |_| pure(Atomicity::alignedMove)),
+            unaligned => pure(Atomicity::move)
+        }
+    }
+
+    theorem sseAligned(b: Bool, a: Address): Blind<_>(Act::sseAligned(b, a)) {
+        match b {
+            true => multiple(16, a),
+            false => pure(())
+        }
+    }
+
+    theorem readSource(s: VecShape::Shape, w: Span, x: VecSource): Blind<_>(Act::readSource(s, w, x)) {
+        match x {
+            reg(r) => part(w, r),
+            mem(a) => {
+                let b = beq(s.encoding, Encoding::legacy) && beq(Span::bits(w), 128);
+                let last = |_: Unit| Act::bind(Act::address(a), Act::loadSpan(w));
+                unmasked(s.masking, bv(0, Span::bits(w)), Act::bind(Act::sseAligned(b, a), last), bind(Act::sseAligned(b, a), last, sseAligned(b, a), |_| bind(Act::address(a), Act::loadSpan(w), address(a), loadSpan(w))))
+            },
+            broadcast(_) => never(bv(0, Span::bits(w)))
+        }
+    }
+
+    theorem readScalar(s: VecShape::Shape, x: VecSource): Blind<_>(Act::readScalar(s, x)) {
+        match x {
+            reg(r) => part(Span::low(s.lane), r),
+            mem(a) => unmasked(s.masking, bv(0, Size::bits(s.lane)), Act::readMem(s.lane, a), readMem(s.lane, a)),
+            broadcast(_) => never(bv(0, Size::bits(s.lane)))
+        }
+    }
+
+    theorem readGeneral(sz: Size, x: GprMem): Blind<_>(Act::readGeneral(sz, x)) {
+        match x {
+            reg(g) => bind(Act::gpr(g), |x| Act::pure(Act::low(sz, x)), gpr(g), |x| pure(Act::low(sz, x))),
+            mem(a) => readMem(sz, a),
+            anyRsp => never(bv(0, Size::bits(sz)))
+        }
+    }
+
+    theorem vecAsked(a: VecAsk, x: VecAsk::In(a)): Blind<_>(Act::vecAsked(a, x)) {
+        match a generalizing (x) {
+            part(w, r) => part(w, r),
+            source(s, w, x) => readSource(s, w, x),
+            alignment(x, s, a) => unmasked(s.masking, Atomicity::move, Act::moveAligned(x, Shape::bytes(s), a), moveAligned(x, Shape::bytes(s), a)),
+            load(s, a) => unmasked(s.masking, bv(0, Shape::bits(s)), Act::bind(Act::address(a), Act::loadSpan(Span::vec(s.length))), bind(Act::address(a), Act::loadSpan(Span::vec(s.length)), address(a), loadSpan(Span::vec(s.length)))),
+            scalar(s, x) => readScalar(s, x),
+            general(sz, x) => readGeneral(sz, x)
+        }
+    }
+
+    theorem vecTold(t: VecTell, x: VecTell::In(t)): Blind<_>(Act::vecTold(t, x)) {
+        match t generalizing (x) {
+            lanes(s, r) => unmasked(s.masking, (), Act::setVec(s.encoding, s.length, r, x), setVec(s.encoding, s.length, r, x)),
+            whole(e, l, r) => setVec(e, l, r, x),
+            scalar(s, r) => unmasked(s.masking, (), Act::setVec(s.encoding, Length::v128, r, x), setVec(s.encoding, Length::v128, r, x)),
+            store(s, a) => unmasked(s.masking, (), Act::bind(Act::address(a), |la| Act::storeVec(s.length, la, x.snd)), bind(Act::address(a), |la| Act::storeVec(s.length, la, x.snd), address(a), |la| storeVec(s.length, la, x.snd))),
+            general(sz, d) => match d {
+                reg(g) => setGpr(g, Act::widened(sz, x)),
+                mem(a) => writeMem(sz, a, x),
+                anyRsp => never(())
+            },
+            gpr(g) => setGpr(g, x)
+        }
+    }
+
+    theorem entered(e: Encoding): Blind<_>(Act::entered(e)) {
+        match e {
+            legacy => need(Need::uses(Feature::sse2)),
+            vex => need(Need::uses(Feature::avx)),
+            evex => never(())
+        }
+    }
+
+    theorem enter(x: ExecUnit): Blind<_>(Act::enter(x)) {
+        match x {
+            general => pure(()),
+            simd(e) => entered(e),
+            simdDistinct(e, repeated) => match repeated {
+                true => never(()),
+                false => entered(e)
+            },
+            _ => never(())
+        }
+    }
+
     theorem asked(a: Ask, x: Ask::In(a), h: Ask::looks(a) == false): Blind<_>(Act::asked(a, x)) {
         match a generalizing (x, h) {
             flags => impossible_tf(h),
@@ -182,7 +311,8 @@ namespace Blind {
             count(c) => count(c),
             update(_, t) => update(t, x),
             bitAt(sz, a) => bind(Act::readMem(sz, BitString::word(sz, x, a)), |w| Act::pure(Bits::bit(w, BitString::place(sz, x))), readMem(sz, BitString::word(sz, x, a)), |w| pure(Bits::bit(w, BitString::place(sz, x)))),
-            made(_, _, f) => pure(Made::by (f, x))
+            made(_, _, f) => pure(Made::by (f, x)),
+            vector(a) => vecAsked(a, x)
         }
     }
 
@@ -190,6 +320,7 @@ namespace Blind {
         match t generalizing (x, h) {
             reg(_, r) => writeReg(r, x),
             mem(sz, a) => writeMem(sz, a, x),
+            vector(t) => vecTold(t, x),
             _ => impossible_tf(h)
         }
     }
@@ -425,6 +556,7 @@ namespace Again {
         match t generalizing (x, look) {
             reg(_, r) => bind(Act::writeReg(r, x), |_| rest, Blind::writeReg(r, x), |_| h),
             mem(sz, a) => bind(Act::writeMem(sz, a, x), |_| rest, Blind::writeMem(sz, a, x), |_| h),
+            vector(t) => bind(Act::vecTold(t, x), |_| rest, Blind::vecTold(t, x), |_| h),
             _ => impossible_tf(look)
         }
     }
@@ -451,6 +583,8 @@ namespace Again {
             None => impossible_ft(saves)
         }
     }
+
+    theorem dispatched(x: ExecUnit, d: Option<Described>, fits: Described::fit(d) == true, saves: Described::savesFlags(d) == true): Again(|u| Act::dispatched(u, x, d)) { bind(Act::enter(x), |_, u| Act::described(u, d), Blind::enter(x), |_| described(d, fits, saves)) }
 
     theorem instr(i: Instr, saves: Instr::savesFlags(i) == true): Again(|u| Act::run(u, i)) {
         have fits: Described::fit(Instr::recipe(i)) == true = Instr::recipe_fits(i);
