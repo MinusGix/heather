@@ -87,7 +87,7 @@ namespace Native {
         }
     }
 
-    theorem small_none: Small(no_values()) { |n, v, p| Option::none_ne_some(v, p)(_) }
+    theorem small_none: Small(no_values()) { |n, v, p| Option::none_ne_some(v, (Table::get_empty::<Value>(n)).symm.trans(p))(_) }
 
     theorem small_start(us: List<Ty>, v: Vals(us), h: small_all(us)(v)): Small(start(us, v)) { small_push_all(us)(Table::empty(), no_values(), v, small_none(), h) }
 
@@ -508,15 +508,8 @@ namespace Native {
         }
     }
 
-    theorem ty_below(b: Bool, v: Option<Value>): ty_of(if_below(b, v)) == if_below(b, ty_of(v)) {
-        match b {
-            true => Refl(),
-            false => Refl()
-        }
-    }
-
     theorem alike_full(ts: Scope(), items: Items<Value>, w: Alike_items(ts.items)(items), h: Full(ts.size, ts.items)): Full(ts.size, items) { |i, low| has_of_ty(_, _)(alike_items_find(ts.items)(items, w, i), h(i, low)) }
 
     // Values for a scope.
-    fn valued(ts: Scope(), items: Items<Value>, w: Alike_items(ts.items)(items)) → Env(ts) { Env::mk(Table::mk(ts.size, items, squash_map(ts.full, alike_full(ts, items, w))), Squash::mk(Fits::mk(Refl(), |n| ty_below(_, _).trans(mapped(if_below(leb(Succ(n), ts.size)), alike_items_find(ts.items)(items, w, sub(ts.size, Succ(n)))))))) }
+    fn valued(ts: Scope(), items: Items<Value>, w: Alike_items(ts.items)(items)) → Env(ts) { Env::mk(Table::mk(ts.size, items, squash_map(ts.full, alike_full(ts, items, w))), Squash::mk(Fits::mk(Refl(), |n| same_distance(sub(ts.size, n), None, Items::find(items), None, Items::find(ts.items), Refl(), alike_items_find(ts.items)(items, w))))) }
 }

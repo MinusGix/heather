@@ -40,7 +40,7 @@ namespace Native {
             }
 
             // Every other class leads to its head in a few steps, since the older one of two stays.
-            fn root(p: Property, G: Graph(p), n: Nat) → Nat { follow(p, G, 1000)(n) }
+            fn root(p: Property, G: Graph(p), n: Nat) → Nat { once(follow(p, G, 1000)(n)) }
 
             fn roots(p: Property, G: Graph(p), ns: List<Nat>) → List<Nat> {
                 match ns {
