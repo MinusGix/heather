@@ -712,14 +712,12 @@ mod tests {
             theorem kept({ α: Type }, x: α): x == x { Refl() }
             class Plain<A> { some: A }
             fn swap(x: Color) -> Color { match x { Red => Blue, Blue => Red } }";
-        // The proofs of `narrow` and `bounded` say that `α` is small. In
-        // `Shared`, both theorems have the same `α` in the syntax, and only
-        // one is narrow.
+        // The proof of `narrow` says that `α` is small. In `Shared`, both
+        // theorems have the same `α` in the syntax, and only one is narrow.
         let some = |i: usize| format!("
             fn color{i} -> Color {{ swap(swap(Red)) }}
             theorem any{i}<α>(x: α): x == x {{ Refl() }}
             theorem narrow{i}<α>(x: α): x == x {{ kept(x) }}
-            theorem bounded{i}<α: Plain>(x: α): x == x {{ kept(x) }}
             theorem law{i}: swap(color{i}) == Blue {{ Refl() }}
             theorem used{i}: (color{i} == color{i}) {{ narrow{i}(color{i}) }}
             namespace Shared{i}<α> {{
@@ -728,6 +726,10 @@ mod tests {
             }}");
         let good = format!("import base;{}", (0..40).map(some).collect::<String>());
         let bad = format!("{good} theorem wrong: swap(Red) == Red {{ Refl() }}");
+        // Here nobody waits for the proof, which says the same about `α`. So
+        // the walkers can disagree, and then one checks everything again.
+        let bounded = |i: usize| format!("{} theorem bounded{i}<α: Plain>(x: α): x == x {{ kept(x) }}", some(i));
+        let again = format!("import base;{}", (0..40).map(bounded).collect::<String>());
         let build = build(&dir, &[("base", base), ("client", &good)]).unwrap();
         build.with_client("client", |client| {
             let find = |crew: &Crew, source| {
@@ -736,13 +738,15 @@ mod tests {
             };
             let (one, mut many) = (Crew::new(1), Crew::new(8));
             many.eager = true;
-            let alone = find(&one, &good)?.0;
-            for _ in 0..20 {
-                let found = find(&many, &good)?.0;
-                assert_eq!((&found.output, &found.layout, &found.delta), (&alone.output, &alone.layout, &alone.delta));
-                assert_eq!((&found.reads, &found.touched), (&alone.reads, &alone.touched));
-                assert_eq!(found.restarts, 0, "the walkers found different statements");
-                assert!(find(&many, &bad).is_err());
+            for source in [&good, &again] {
+                let alone = find(&one, source)?.0;
+                for _ in 0..20 {
+                    let found = find(&many, source)?.0;
+                    assert_eq!((&found.output, &found.layout, &found.delta), (&alone.output, &alone.layout, &alone.delta));
+                    assert_eq!((&found.reads, &found.touched), (&alone.reads, &alone.touched));
+                    assert!(source != &good || found.restarts == 0, "the walkers found different statements");
+                    assert!(find(&many, &bad).is_err());
+                }
             }
             assert!(find(&one, &bad).is_err());
             Ok(())

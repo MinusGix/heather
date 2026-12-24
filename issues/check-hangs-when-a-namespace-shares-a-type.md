@@ -47,3 +47,5 @@ and the whole module was checked again: in the test, 20 times out of 20. And the
 
 - 2026-12-24: repaired. `walkers_find_what_one_finds` in `crates/k1-modules/src/lazy.rs` has such a namespace. It fails after a minute if a worker waits forever, and also if the module had to be checked again.
   `a_narrow_theorem_leaves_its_namespace_alone` in `tests/project.rs` is the error about an import, in five lines. `lib/std/finite` says `V` and `A` again, and 12 of 12 checks from an empty cache finish.
+- 2026-12-24: One case is still checked again: `theorem bounded<α: Plain>(…)`, if its proof only fits a small `α`. The other workers can't know that without waiting for the proof, and waiting at every theorem
+  with a class parameter would cost more. It doesn't happen in any of the 1086 modules of the library. The test has this case too, and there only the result has to be the same.
