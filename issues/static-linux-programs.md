@@ -9,8 +9,8 @@ updated: 2026-12-24
 ---
 
 Someone writes a program with a `main`, and wants a file that runs on Linux and a theorem about what
-it prints. The previous toolchain did that. `heather write-elf` built nine small tools that behave
-like GNU's, among them `cat`, `head`, `wc`, `echo`, `yes` and `grep -F`. They needed no C and no libc.
+it prints. The previous toolchain did that. `heather write-elf` built small tools that behave
+like GNU's: `cat`, `head`, `tail`, `tac`, `wc`, `tr`, `echo`, `yes`, `sort` and `grep -F`. They needed no C and no libc.
 The theorem started at the loaded file and covered failed and short reads and writes, and a test
 compared the tools with GNU's.
 

@@ -27,10 +27,9 @@ compiler is good enough (`docs/native/compiler-design.md` §16).
 
 ## Speed
 
-The old code was correct and slow: 6.5 MB/s, where a hash with the processor's SHA instructions gets
-1,400 and a plain scalar version is about 50 times faster than ours was. It took 215,898
-instructions for a block of 64 bytes at first and about 77,000 after the optimizer. Most of what was
-left:
+The old code was correct and slow. At first it did 6.5 MB/s with 215,898 instructions for a block of 64
+bytes. The last record (2026-12-06, a Xeon at 2.3 GHz) is 30 MB/s with 49,497 instructions, next to 278 for a plain
+version in Rust and 1,861 with the processor's SHA instructions. What the old notes named as slow:
 
 - words read and written a byte at a time, with a check for each byte
 - the eight working variables moved through memory in each round

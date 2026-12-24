@@ -38,6 +38,8 @@ that was put in last, and its speed next to Rust's `HashMap` is known.
 
 ## Worth reusing
 
-`git show legacy-final-2026-12:lib/native/data/swiss_native.hthr` and the other 16 files there, the solver parts in
-`legacy-final-2026-12:lib/native/solver/`, and the lists of what was linked in
+`git show legacy-final-2026-12:lib/native/data/swiss_native.hthr` and the other 16 files there. Expect little from their theorems:
+most are examples of one or two elements, or say that a function always answers. The best laws were about a map of words with four slots:
+it is the list of its pairs, before and after each operation, also when a removal shifts the others back
+(`legacy-final-2026-12:lib/native/runtime/word_map_laws.hthr`). Then the lists of what was linked in
 `legacy-final-2026-12:crates/linked/generated/OWNED.tsv`.

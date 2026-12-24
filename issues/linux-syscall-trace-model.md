@@ -28,6 +28,12 @@ the views of `lib/x86/Thread`.
 - **The end.** `exit` ends the run, and so can a signal such as SIGPIPE. A claim should cover runs
   that haven't ended: which calls they made so far.
 
+The move to K1 also thinned the old model: nine files of it had 220 theorems and have 111 now. What didn't
+come along was mostly the link to a real process: the run of the code that touches the stack at the start (`stack_touches_run`), that two
+runs with the same answers ask for the same next call (now a premise, `meets`), and that a loaded file has its code at the entry
+(now a premise, `ImageWindow`). All of it was about the old x86 model, so prove it once, on the new one, and don't
+port it twice. Until then, `import std::sys::os::linux` leaves out `elf64::load`, which works with its own path.
+
 One description of a call (its number, where its arguments and its result go, what it may change)
 should give one theorem for all calls. The old code proved it separately for read, write, open and
 close.

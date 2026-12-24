@@ -20,6 +20,12 @@ The way out is that the compiler compiles itself (`docs/native/compiler-design.m
 3. The compiled compiler runs, and its theorem says that what it writes is right. Nothing has to be
    evaluated in the kernel any more.
 
+Step 3 is for tactics too. The old library had two solvers as compiled functions over one buffer of words: equality
+reasoning and linear arithmetic, each writing down the proof that it found
+(`git show legacy-final-2026-12:lib/native/solver/cc_native.hthr`, and `cutsat_native.hthr` beside it). Their
+theorems said that the code does what the source says, and not that the solver is right. That was enough, because the proof is
+checked. Today `lib/std/tactic` has such solvers as ordinary functions, and the kernel evaluates them.
+
 Until then, compiling in parts, with one theorem for each, would move the limit
 ([[native-function-emission-in-parts]]).
 

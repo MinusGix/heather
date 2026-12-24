@@ -28,9 +28,9 @@ A separate program that prints a file's tokens would do as a first step.
 
 ## What was learned
 
-- **Speed.** The compiled scanner did 37 MB/s, the Rust lexer 101 MB/s. It took 453 instructions a
-  byte at first and about 254 after the optimizer; the Rust lexer took 121. So the code has to get
-  faster before this is turned on.
+- **Speed.** At first the compiled scanner took 453 instructions a byte. The last record (2026-12-06)
+  is 231, and 65 MB/s, next to 102 and 121 MB/s for the Rust lexer. So the code has to get faster
+  before this is turned on.
 - **Whole files.** The loop over all tokens has to be inside the compiled function.
 - **The program that writes the generated file links it**, so a broken file could not be made again.
   There has to be a build without it.

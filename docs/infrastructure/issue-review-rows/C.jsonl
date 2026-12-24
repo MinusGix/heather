@@ -71,3 +71,5 @@
 {"slug": "x86-thread-assumptions-on-linux", "group": "C", "decision": "keep", "reason": "True as written, about today's model", "lost": false, "minus": false}
 {"slug": "x86-view-more-instructions", "group": "C", "decision": "keep", "reason": "True as written; several issues of this group need it", "lost": false, "minus": false}
 {"slug": "compiled-data-structures", "group": "C", "decision": "new", "reason": "", "lost": true, "minus": false}
+{"slug": "cache-lines-touched", "group": "C", "decision": "new", "reason": "audit LIB-C15: 3,300 lines on cache lines had no issue", "lost": true, "minus": false}
+{"slug": "utf8-check-and-edit-distance", "group": "C", "decision": "new", "reason": "audit N-08: two showcase programs without an owner", "lost": true, "minus": false}

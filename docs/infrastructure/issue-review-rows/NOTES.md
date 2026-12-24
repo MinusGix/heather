@@ -131,3 +131,17 @@ Library work, folders of lib/std/data, order of value; side by side except 1 bef
 1 vec/ring_buffer, set/bitset, then hash/ (S, then L; data-structures-stored-in-lists) | 2 tree/wbtree, tree/interval_tree (M; search-trees-and-maps-laws) | 3a list/window (S; heaps-sequences-...) | 3b heap/, graph/dijkstra (M; same) | 4 map/ (M; search-trees) | 5a uf/ (M; undo-and-explanation-laws) | 5b egraph/ (L) | 6 tree/bit_tree, eytzinger, static_btree (M; search-trees) | 7 list/skew, heap/deque, vec/trail_array, tree/fenwick (M; heaps-) | 8 store/, vec/view (M; view-class-and-syntax).
 Settle first: a map carries the proof that it is well formed (recommend) or each law asks for it.
 Candidates: maps you can rely on (L in total); loop-and-invariant-tactics (L, ground); window laws (S); heaps that prove smallest (M); explanations and undo (M).
+
+## G, audit LIB-A, LIB-B09, 05, 12 (44 findings: 32 has, 7 part, 4 new, 1 meant)
+New: supremum-of-a-continuous-function, private-instances-reach-importers (bug), refusals-without-a-test, small-kernel-names-what-it-skips.
+Audit wrong: X-07 worse than said (private instances and operators leak); X-06, 09, 11, 12, 14: refused rightly today, tests missing; LIB-B09 about 60 lemmas not needed; S-02 mostly found by linarith.
+Candidates: CReal in the algebra classes (M; num/creal, analysis/real/complete); x / y (S-M; claude/design-division ready in 5 commits); floats correctly rounded (M; std/float/arith, round/); word bounds for omega (S; data/bitvec); private instances (S; k1-modules); failing blocks (M; 1,428 uses in 375 files); exp/log/sin/cos (L; analysis/real; after CReal); error model and sums (M; after rounding); supremum (S; analysis/closed_interval).
+Side by side: CReal, floats, bitvec, analysis. Division merges first.
+
+## E final (101 of 101, 14 new) and audit 01 (18), 03 (12): has 16, part 9, new 4, meant 1
+Losses: check-reports-every-error, append-and-other-operators-k1, pure-imperative-statements, question-mark-leaves-early / guarded-to-option-adapter, named-and-partial-patterns (silently wrong field), lint-roadmap, json-diagnostics, k1-math-notation, names-into-namespaces, methods-on-the-vector-type, decimals-suffixes-and-word-patterns / casting-standard / collection-literal-spread.
+Question: close pipeline-operator, inline-enum-types, type-declaration-form, instance-shorthand-syntax? (yes)
+Least sure: import-order-moves-goal-spelling, upcast-projection-conversion-cost, let-fanout-diagnostic, traits, requires-placement-syntax.
+New bug: tests-that-lose-their-fact. Audit wrong: L-02 (built), L-11 (refused), L-18, L-30, L-31, L-05, L-07, M-12.
+Candidates: all errors (M); ++ (M; operators, lists, text); early exit and slices (L); decidable_eq gives instance (M; derive_wire.rs, k1-derive); named patterns: refuse (S), build (M; nominal.rs); e? (M); divide (M); Bool in loops (S; condition.rs); name hints (S; files.rs); unused import (M; lazy.rs); record update proves the rest (S); suffixes (S) decimals (M).
+First three: all errors, ++, decidable_eq. Refusing named patterns shouldn't wait.

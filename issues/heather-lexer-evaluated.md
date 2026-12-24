@@ -36,6 +36,8 @@ This is the reference that a compiled lexer is proved against ([[self-lexer-link
 `git show legacy-final-2026-12:lib/lang/lexer/lexer_scan.hthr` (the automaton), `lexer_span.hthr`
 (longest match) and the other 26 files in that folder. The tokens have changed since. The way the
 proofs go can stay.
+That a table's longest match is the longest one is still proved, for any automaton: `lib/std/text/regex/longest.hthr`.
+What has to come back is about Heather's own tokens: escapes in text, numbers in base 2, 8 and 16 with their values, and the slot `·`.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/heather-lexer-evaluated.md`.
 
