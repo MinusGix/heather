@@ -14,11 +14,23 @@ namespace Places {
         by omega
     }
 
+    // What they are lent may be written to.
+    fn loose() → Nat → Bool { |_| false }
+
+    theorem not_fixed_({ c: Path() }, h: Fixed(loose(), c)): Empty { impossible_ft(h.proof.fst) }
+
+    theorem only_left({ A: Sort }, { c, d: Path() }, h: Or<A, Both_fixed(loose(), c, d)>): A {
+        match h {
+            Inl(a) => a,
+            Inr(two) => false_elim(not_fixed_(two.fst))
+        }
+    }
+
     // # Trees with no places in them
     fn Bare(t: Tree()) → Sort { (c, p: Path()) → t(c) == Cell::ref(p) → Empty }
 
-    theorem bare_world({ k: Nat }, { s0: State }, { s: State }, { m: Machine }, { at_: Path() → Adr }, lies: Lies(k, s.tree, at_, m.mem), roots: (j: Nat) → j < k → m.roots(j) == at_([j]), words: (r, n: Nat) → s.regs(r) == Cell::num(n) → m.regs(r) == Word::num(n), bare: Bare(s.tree), regs: (r: Nat) → (p: Path()) → s.regs(r) == Cell::ref(p) → s0.regs(r) == Cell::ref(p)): World(k, s0, starts(plain_facts()), s, m, at_) {
-        World::mk(lies, roots, words, |_, _, no| impossible_ft(no), |_, c, p, _, _, h| false_elim(bare(c, p, h)), |x, _, p, _, h, _| match x generalizing (h) {
+    theorem bare_world({ k: Nat }, { s0: Start }, { s: State }, { m: Machine }, { at_: Path() → Adr }, lies: Lies(k, s0.fixed, s.tree, at_, m.mem), same_: (j: Nat) → (c: Path()) → s0.fixed(j) == true → Under(c, [j]) → s.tree(c) == s0.state.tree(c), roots: (j: Nat) → j < k → m.roots(j) == at_([j]), words: (r, n: Nat) → s.regs(r) == Cell::num(n) → m.regs(r) == Word::num(n), bare: Bare(s.tree), regs: (r: Nat) → (p: Path()) → s.regs(r) == Cell::ref(p) → s0.state.regs(r) == Cell::ref(p)): World(k, s0, starts(plain_facts()), s, m, at_) {
+        World::mk(lies, same_, roots, words, |_, _, no| impossible_ft(no), |_, c, p, _, _, h| false_elim(bare(c, p, h)), |x, _, p, _, h, _| match x generalizing (h) {
             reg(_) => (),
             root(_) => false_elim(bare(h.witness, p, h.proof.snd))
         }, |_, _, c, _, p, _, _, _, _, _, h, _| false_elim(bare(c, p, h)), |x, p, h| match x generalizing (h) {
@@ -96,7 +108,7 @@ namespace Places {
         }, h)
     }
 
-    theorem fresh_lies({ t: Tree() }, { at_: Path() → Adr }, m: Memory, l: Lies(1, t, at_, m), last, b: Nat, new: m.used(b) == false, x: Adr, is_: x == at_([0])): Lies(1, built(last), building(at_, b), write(take(m, b), x, Word::adr(Adr::mk(b, 0)))) {
+    theorem fresh_lies({ t: Tree() }, { at_: Path() → Adr }, m: Memory, l: Lies(1, loose(), t, at_, m), last, b: Nat, new: m.used(b) == false, x: Adr, is_: x == at_([0])): Lies(1, loose(), built(last), building(at_, b), write(take(m, b), x, Word::adr(Adr::mk(b, 0)))) {
         let here = l.used([0], l.roots(0, first_low(0)));
         let far = unused(m, b, new, at_([0]), here);
         let T = built(last);
@@ -118,12 +130,12 @@ namespace Places {
                 along(|c: Path()| mem.at(to(c)) == Word::num(n), flip(e), chain(write_else(take(m, b), x, _, Adr::mk(b, i), |h| far(chain(flip(same_block(is_)), flip(same_block(h))))), chain(side_true(_, Word::num(0), m.at(Adr::mk(b, i)), same_self(b)), mapped(|n: Nat| Word::num(n), zero))))
             },
             gone(e) => false_elim(along(IsSome, chain(flip(h), e), ()))
-        }, |c, n, h| at_node(|c, _| mem.at(to(c)) == Word::adr(to(Cons(0, c))), along(|y: Adr| mem.at(y) == Word::adr(Adr::mk(b, 0)), is_, write_here(take(m, b), x, _)), c, n, h), |c, n, h, i| at_node(|c, _| to(Cons(i, c)) == Adr::mk((to(Cons(0, c))).block, i), Refl(), c, n, h), |c, h| built_there(last, at_, b, c, h, |e| along(|c: Path()| taken(m, b)((to(c)).block) == true, flip(e), or_other(_, _, here)), |i, _, e| along(|c: Path()| taken(m, b)((to(c)).block) == true, flip(e), mapped(|y: Bool| Bool::or(y, m.used(b)), same_self(b)))), |c, d, h, g, e| built_there(last, at_, b, c, h, |p| built_there(last, at_, b, d, g, |q| chain(p, flip(q)), |j, _, q| false_elim(far(chain(flip(same_block(mapped(to, p))), chain(same_block(e), same_block(mapped(to, q))))))), |i, _, p| built_there(last, at_, b, d, g, |q| false_elim(far(chain(flip(same_block(mapped(to, q))), chain(flip(same_block(e)), same_block(mapped(to, p)))))), |j, _, q| chain(p, chain(mapped(|i: Nat| [i, 0], chain(flip(same_index(mapped(to, p))), chain(same_index(e), same_index(mapped(to, q))))), flip(q))))), |c, n, h, d, g, e| at_node(|c, _| (to(d)).block == (to(Cons(0, c))).block → Exists<Nat>(|i| d == Cons(i, c)), |e| built_there(last, at_, b, d, g, |q| false_elim(far(chain(flip(same_block(mapped(to, q))), e))), |i, _, q| ⟨i, q⟩), c, n, h)(e), Refl(), |j, low| along(|j: Nat| There(T, [j]), flip(only_zero(j, low)), |h| along(IsNode, h, ())), |j, h| built_there(last, at_, b, [j], h, |e| along(|j: Nat| j < 1, flip(same_head(e)), first_low(0)), |_, _, e| false_elim(nil_ne_cons(0, Nil, same_tail(e)))), |i, j, c, h| built_there(last, at_, b, _, h, |e| false_elim(nil_ne_cons(j, c, flip(same_tail(e)))), |x, low, e| ⟨last, (mapped(T, same_tail(e)), along(|i: Nat| i <= last, flip(same_head(e)), low))⟩), |c, n, h, i, low| at_node(|c, n| i <= n → There(T, Cons(i, c)), |low| there_(T, [i, 0], _, built_cell(last, i, low), ()), c, n, h)(low))
+        }, |c, n, h| at_node(|c, _| mem.at(to(c)) == Word::adr(to(Cons(0, c))), along(|y: Adr| mem.at(y) == Word::adr(Adr::mk(b, 0)), is_, write_here(take(m, b), x, _)), c, n, h), |c, n, h, i| at_node(|c, _| to(Cons(i, c)) == Adr::mk((to(Cons(0, c))).block, i), Refl(), c, n, h), |c, h| built_there(last, at_, b, c, h, |e| along(|c: Path()| taken(m, b)((to(c)).block) == true, flip(e), or_other(_, _, here)), |i, _, e| along(|c: Path()| taken(m, b)((to(c)).block) == true, flip(e), mapped(|y: Bool| Bool::or(y, m.used(b)), same_self(b)))), |c, d, h, g, e| built_there(last, at_, b, c, h, |p| built_there(last, at_, b, d, g, |q| Inl(chain(p, flip(q))), |j, _, q| false_elim(far(chain(flip(same_block(mapped(to, p))), chain(same_block(e), same_block(mapped(to, q))))))), |i, _, p| built_there(last, at_, b, d, g, |q| false_elim(far(chain(flip(same_block(mapped(to, q))), chain(flip(same_block(e)), same_block(mapped(to, p)))))), |j, _, q| Inl(chain(p, chain(mapped(|i: Nat| [i, 0], chain(flip(same_index(mapped(to, p))), chain(same_index(e), same_index(mapped(to, q))))), flip(q)))))), |c, n, h, d, g, e| at_node(|c, _| (to(d)).block == (to(Cons(0, c))).block → Or<Exists<Nat>(|i| d == Cons(i, c)), Both_fixed(loose(), c, d)>, |e| built_there(last, at_, b, d, g, |q| false_elim(far(chain(flip(same_block(mapped(to, q))), e))), |i, _, q| Inl(⟨i, q⟩)), c, n, h)(e), Refl(), |j, low| along(|j: Nat| There(T, [j]), flip(only_zero(j, low)), |h| along(IsNode, h, ())), |j, h| built_there(last, at_, b, [j], h, |e| along(|j: Nat| j < 1, flip(same_head(e)), first_low(0)), |_, _, e| false_elim(nil_ne_cons(0, Nil, same_tail(e)))), |i, j, c, h| built_there(last, at_, b, _, h, |e| false_elim(nil_ne_cons(j, c, flip(same_tail(e)))), |x, low, e| ⟨last, (mapped(T, same_tail(e)), along(|i: Nat| i <= last, flip(same_head(e)), low))⟩), |c, n, h, i, low| at_node(|c, n| i <= n → There(T, Cons(i, c)), |low| there_(T, [i, 0], _, built_cell(last, i, low), ()), c, n, h)(low))
     }
 
     theorem le_self(n: Nat): n <= n { by omega }
 
-    theorem fresh_right(last: Nat, { f: Facts }, s: State, m: Machine, at_: Path() → Adr, w: World(1, s, f, s, m, at_), u: State, run: Builds(last)(s)(u)): Went(1, s, |_| false, starts(plain_facts()), s, m, at_, u, Builds_there(last)(m)) {
+    theorem fresh_right(last: Nat, { f: Facts }, s: State, m: Machine, at_: Path() → Adr, w: World(1, Start::mk(s, loose()), f, s, m, at_), u: State, run: Builds(last)(s)(u)): Went(1, Start::mk(s, loose()), |_| false, starts(plain_facts()), s, m, at_, u, Builds_there(last)(m)) {
         let ⟨plain, is_⟩ = run;
         let ⟨n, room⟩ = m.mem.room;
         let new = room(n, le_self(n));
@@ -131,10 +143,10 @@ namespace Places {
         let is_x = w.roots(0, first_low(0));
         let lies = fresh_lies(m.mem, w.lies, last, n, new, x, is_x);
         let m2 = Machine::mk(m.regs, m.roots, write(take(m.mem, n), x, Word::adr(Adr::mk(n, 0))));
-        along(|u: State| Went(1, s, |_| false, starts(plain_facts()), s, m, at_, u, Builds_there(last)(m)), flip(is_), Went::mk(m2, building(at_, n), ⟨n, (new, Refl())⟩, bare_world(lies, |j, low| along(|j: Nat| m.roots(j) == building(at_, n)([j]), flip(only_zero(j, low)), is_x), w.words, built_bare(last), |_, _, h| h), Kept::mk(|a, was, foreign| {
+        along(|u: State| Went(1, Start::mk(s, loose()), |_| false, starts(plain_facts()), s, m, at_, u, Builds_there(last)(m)), flip(is_), Went::mk(m2, building(at_, n), ⟨n, (new, Refl())⟩, bare_world(lies, |_, _, no, _| impossible_ft(no), |j, low| along(|j: Nat| m.roots(j) == building(at_, n)([j]), flip(only_zero(j, low)), is_x), w.words, built_bare(last), |_, _, h| h), Kept::mk(|a, was, foreign| {
             let no = unused(m.mem, n, new, a, was);
-            let root = (foreign([0], w.lies.roots(0, first_low(0)))).fst;
-            (((or_other(_, _, was)), chain(write_else(take(m.mem, n), x, _, a, |e| root(chain(flip(is_x), flip(e)))), side_false(_, Word::num(0), m.mem.at(a), by_reg(a.block, n, |y| y == false, |e| false_elim(no(e)), |_| Refl())))), |c, h| (|e| built_there(last, at_, n, c, h, |q| root(chain(flip(mapped(building(at_, n), q)), e)), |i, _, q| no(chain(flip(same_block(e)), same_block(mapped(building(at_, n), q))))), |k, node, e| match look_built(last, at_, n, c) {
+            let root = (foreign([0], not_fixed_, w.lies.roots(0, first_low(0)))).fst;
+            (((or_other(_, _, was)), chain(write_else(take(m.mem, n), x, _, a, |e| root(chain(flip(is_x), flip(e)))), side_false(_, Word::num(0), m.mem.at(a), by_reg(a.block, n, |y| y == false, |e| false_elim(no(e)), |_| Refl())))), |c, _, h| (|e| built_there(last, at_, n, c, h, |q| root(chain(flip(mapped(building(at_, n), q)), e)), |i, _, q| no(chain(flip(same_block(e)), same_block(mapped(building(at_, n), q))))), |k, node, e| match look_built(last, at_, n, c) {
                 root(q) => no(chain(flip(e), same_block(mapped(|c: Path()| building(at_, n)(Cons(0, c)), q)))),
                 cell(i, low, q) => no_num_node(0, k, chain(flip(chain(mapped(built(last), q), built_cell(last, i, low))), node)),
                 gone(q) => h(q)
@@ -241,17 +253,17 @@ namespace Places {
         }
     }
 
-    theorem root_there({ t: Tree() }, { at_: Path() → Adr }, { m: Memory }, l: Lies(2, t, at_, m), j: Nat, h: There(t, crossed([j]))): There(t, [j]) { l.roots(j, along(|j: Nat| j < 2, other_twice(j), other_low(other(j), l.no_more(other(j), along(There(t), crossed_root(j), h))))) }
+    theorem root_there({ t: Tree() }, { at_: Path() → Adr }, { m: Memory }, l: Lies(2, loose(), t, at_, m), j: Nat, h: There(t, crossed([j]))): There(t, [j]) { l.roots(j, along(|j: Nat| j < 2, other_twice(j), other_low(other(j), l.no_more(other(j), along(There(t), crossed_root(j), h))))) }
 
     fn exchanged(m: Memory, a, b: Adr) → Memory { write(write(m, a, m.at(b)), b, m.at(a)) }
 
     theorem absurd_roots(h: 0 == 1): Empty { by omega }
 
-    theorem cross_reads({ t: Tree() }, { at_: Path() → Adr }, m: Memory, l: Lies(2, t, at_, m)): Cross_reads(t, at_, m, exchanged(m, at_([0]), at_([1]))) {
+    theorem cross_reads({ t: Tree() }, { at_: Path() → Adr }, m: Memory, l: Lies(2, loose(), t, at_, m)): Cross_reads(t, at_, m, exchanged(m, at_([0]), at_([1]))) {
         let zero = l.roots(0, less_two(0, Refl()));
         let one = l.roots(1, less_two(1, Refl()));
         let n = exchanged(m, at_([0]), at_([1]));
-        let ne: at_([0]) == at_([1]) → Empty = |e| absurd_roots(same_head(l.apart([0], [1], zero, one, e)));
+        let ne: at_([0]) == at_([1]) → Empty = |e| absurd_roots(same_head(only_left(l.apart([0], [1], zero, one, e))));
         |c| match c {
             Nil => |h| false_elim(h(l.top)),
             Cons(i, c) => match c {
@@ -261,15 +273,15 @@ namespace Places {
                 },
                 Cons(j, c) => |h| {
                     let some: crossed(Cons(j, c)) == Nil → Empty = crossed_some(_, |e| nil_ne_cons(j, c, flip(e)));
-                    chain(write_else(write(m, at_([0]), m.at(at_([1]))), at_([1]), m.at(at_([0])), _, |e| some(same_tail(l.apart(_, _, h, one, e)))), write_else(m, at_([0]), m.at(at_([1])), _, |e| some(same_tail(l.apart(_, _, h, zero, e)))))
+                    chain(write_else(write(m, at_([0]), m.at(at_([1]))), at_([1]), m.at(at_([0])), _, |e| some(same_tail(only_left(l.apart(_, _, h, one, e))))), write_else(m, at_([0]), m.at(at_([1])), _, |e| some(same_tail(only_left(l.apart(_, _, h, zero, e))))))
                 }
             }
         }
     }
 
-    theorem node_some({ k: Nat }, { t: Tree() }, { at_: Path() → Adr }, { m: Memory }, l: Lies(k, t, at_, m), c: Path(), n: Nat, h: t(crossed(c)) == Cell::node(n)): c == Nil → Empty { |e| along(IsSome, chain(flip(h), chain(mapped(|c: Path()| t(crossed(c)), e), l.top)), ()) }
+    theorem node_some({ k: Nat }, { fixed: Nat → Bool }, { t: Tree() }, { at_: Path() → Adr }, { m: Memory }, l: Lies(k, fixed, t, at_, m), c: Path(), n: Nat, h: t(crossed(c)) == Cell::node(n)): c == Nil → Empty { |e| along(IsSome, chain(flip(h), chain(mapped(|c: Path()| t(crossed(c)), e), l.top)), ()) }
 
-    theorem swap_lies({ t: Tree() }, { at_: Path() → Adr }, m: Memory, l: Lies(2, t, at_, m)): Lies(2, |c| t(crossed(c)), crossing(at_), exchanged(m, at_([0]), at_([1]))) {
+    theorem swap_lies({ t: Tree() }, { at_: Path() → Adr }, m: Memory, l: Lies(2, loose(), t, at_, m)): Lies(2, loose(), |c| t(crossed(c)), crossing(at_), exchanged(m, at_([0]), at_([1]))) {
         let to = crossing(at_);
         let reads = cross_reads(m, l);
         let cells: (c: Path()) → (n: Nat) → t(crossed(c)) == Cell::node(n) → (i: Nat) → to(Cons(i, c)) == at_(Cons(i, crossed(c))) = |c, n, h, i| below_crossing(at_, i, c, node_some(l, c, n, h));
@@ -287,8 +299,8 @@ namespace Places {
         }, |c, d, h, g, e| {
             let ⟨x, one, cx⟩ = was(c, h);
             let ⟨y, two, dy⟩ = was(d, g);
-            let xy = l.apart(x, y, one.fst, two.fst, chain(one.snd, chain(e, flip(two.snd))));
-            match cx {
+            let xy = only_left(l.apart(x, y, one.fst, two.fst, chain(one.snd, chain(e, flip(two.snd)))));
+            Inl(match cx {
                 Inl(i) => match dy {
                     Inl(j) => chain(i.proof.fst, chain(flip(i.proof.snd), chain(xy, chain(j.proof.snd, flip(j.proof.fst))))),
                     Inr(no) => false_elim(no.snd(i.witness, chain(flip(xy), i.proof.snd)))
@@ -297,19 +309,19 @@ namespace Places {
                     Inl(j) => false_elim(no.snd(j.witness, chain(xy, j.proof.snd))),
                     Inr(q) => chain(flip(crossed_twice(c)), chain(mapped(crossed, chain(flip(no.fst), chain(xy, q.fst))), crossed_twice(d)))
                 }
-            }
+            })
         }, |c, n, h, d, g, e| {
             let ⟨y, two, dy⟩ = was(d, g);
-            let ⟨i, own⟩ = l.own(crossed(c), n, h, y, two.fst, chain(same_block(two.snd), chain(e, same_block(cells(c, n, h, 0)))));
+            let ⟨i, own⟩ = only_left(l.own(crossed(c), n, h, y, two.fst, chain(same_block(two.snd), chain(e, same_block(cells(c, n, h, 0))))));
             match dy {
                 Inl(j) => false_elim(crossed_some(c, node_some(l, c, n, h), same_tail(chain(flip(own), j.proof.snd)))),
-                Inr(q) => ⟨i, chain(flip(crossed_twice(d)), chain(mapped(crossed, chain(flip(q.fst), own)), chain(crossed_step(i, crossed(c), crossed_some(c, node_some(l, c, n, h))), mapped(|c: Path()| Cons(i, c), crossed_twice(c)))))⟩
+                Inr(q) => Inl(⟨i, chain(flip(crossed_twice(d)), chain(mapped(crossed, chain(flip(q.fst), own)), chain(crossed_step(i, crossed(c), crossed_some(c, node_some(l, c, n, h))), mapped(|c: Path()| Cons(i, c), crossed_twice(c)))))⟩)
             }
         }, l.top, |j, low| along(There(t), flip(crossed_root(j)), l.roots(other(j), other_low(j, low))), |j, h| l.no_more(j, root_there(l, j, h)), |i, j, c, h| lies_up(l, i, crossed(Cons(j, c)), crossed_some(_, |e| nil_ne_cons(j, c, flip(e))), h), |c, n, h, i, low| along(There(t), flip(crossed_step(i, c, node_some(l, c, n, h))), l.down(crossed(c), n, h, i, low)))
     }
 
     // `swap` gets no places inside what it is lent, so none can end up on the wrong side.
-    theorem bare_there({ s: State }, { m: Machine }, { at_: Path() → Adr }, { f: Facts }, w: World(2, s, f, s, m, at_), use_: (i: Nat) → i < 2 → f.use_(Name::root(i)) == true, apart_: (i, j: Nat) → i < 2 → j < 2 → f.know(Name::root(i), Name::root(j)) == Know::apart): Bare(s.tree) {
+    theorem bare_there({ s: State }, { m: Machine }, { at_: Path() → Adr }, { f: Facts }, w: World(2, Start::mk(s, loose()), f, s, m, at_), use_: (i: Nat) → i < 2 → f.use_(Name::root(i)) == true, apart_: (i, j: Nat) → i < 2 → j < 2 → f.know(Name::root(i), Name::root(j)) == Know::apart): Bare(s.tree) {
         |c, p, h| {
             let ⟨i, low, u⟩ = under_root(w.lies, c, there_(s.tree, c, _, h, ()));
             let held: Holds(s, Name::root(i), p) = ⟨c, (u, h)⟩;
@@ -319,20 +331,20 @@ namespace Places {
         }
     }
 
-    theorem swap_right({ f: Facts }, s: State, m: Machine, at_: Path() → Adr, w: World(2, s, f, s, m, at_), u: State, run: Swaps()(s)(u), use_: (i: Nat) → i < 2 → f.use_(Name::root(i)) == true, apart_: (i, j: Nat) → i < 2 → j < 2 → f.know(Name::root(i), Name::root(j)) == Know::apart): Went(2, s, |_| false, starts(plain_facts()), s, m, at_, u, Swaps_there()(m)) {
+    theorem swap_right({ f: Facts }, s: State, m: Machine, at_: Path() → Adr, w: World(2, Start::mk(s, loose()), f, s, m, at_), u: State, run: Swaps()(s)(u), use_: (i: Nat) → i < 2 → f.use_(Name::root(i)) == true, apart_: (i, j: Nat) → i < 2 → j < 2 → f.know(Name::root(i), Name::root(j)) == Know::apart): Went(2, Start::mk(s, loose()), |_| false, starts(plain_facts()), s, m, at_, u, Swaps_there()(m)) {
         let bare = bare_there(w, use_, apart_);
         let zero = w.roots(0, less_two(0, Refl()));
         let one = w.roots(1, less_two(1, Refl()));
         let mem = write(write(m.mem, m.roots(0), m.mem.at(m.roots(1))), m.roots(1), m.mem.at(m.roots(0)));
-        let lies: Lies(2, |c| s.tree(crossed(c)), crossing(at_), mem) = along(|a: Adr| Lies(2, |c| s.tree(crossed(c)), crossing(at_), write(write(m.mem, a, m.mem.at(m.roots(1))), m.roots(1), m.mem.at(a))), flip(zero), along(|b: Adr| Lies(2, |c| s.tree(crossed(c)), crossing(at_), write(write(m.mem, at_([0]), m.mem.at(b)), b, m.mem.at(at_([0])))), flip(one), swap_lies(m.mem, w.lies)));
-        along(|u: State| Went(2, s, |_| false, starts(plain_facts()), s, m, at_, u, Swaps_there()(m)), flip(run), Went::mk(Machine::mk(m.regs, m.roots, mem), crossing(at_), Refl(), bare_world(lies, w.roots, w.words, |c| bare(crossed(c)), |_, _, h| h), Kept::mk(|a, was, foreign| {
-            let no0 = (foreign([0], w.lies.roots(0, less_two(0, Refl())))).fst;
-            let no1 = (foreign([1], w.lies.roots(1, less_two(1, Refl())))).fst;
+        let lies: Lies(2, loose(), |c| s.tree(crossed(c)), crossing(at_), mem) = along(|a: Adr| Lies(2, loose(), |c| s.tree(crossed(c)), crossing(at_), write(write(m.mem, a, m.mem.at(m.roots(1))), m.roots(1), m.mem.at(a))), flip(zero), along(|b: Adr| Lies(2, loose(), |c| s.tree(crossed(c)), crossing(at_), write(write(m.mem, at_([0]), m.mem.at(b)), b, m.mem.at(at_([0])))), flip(one), swap_lies(m.mem, w.lies)));
+        along(|u: State| Went(2, Start::mk(s, loose()), |_| false, starts(plain_facts()), s, m, at_, u, Swaps_there()(m)), flip(run), Went::mk(Machine::mk(m.regs, m.roots, mem), crossing(at_), Refl(), bare_world(lies, |_, _, no, _| impossible_ft(no), w.roots, w.words, |c| bare(crossed(c)), |_, _, h| h), Kept::mk(|a, was, foreign| {
+            let no0 = (foreign([0], not_fixed_, w.lies.roots(0, less_two(0, Refl())))).fst;
+            let no1 = (foreign([1], not_fixed_, w.lies.roots(1, less_two(1, Refl())))).fst;
             ((was, chain(write_else(write(m.mem, m.roots(0), m.mem.at(m.roots(1))), m.roots(1), m.mem.at(m.roots(0)), a, |e| no1(chain(flip(one), flip(e)))), write_else(m.mem, m.roots(0), m.mem.at(m.roots(1)), a, |e| no0(chain(flip(zero), flip(e)))))), |c| match c {
-                Nil => |h| false_elim(h(w.lies.top)),
+                Nil => |_, h| false_elim(h(w.lies.top)),
                 Cons(i, c) => match c {
-                    Nil => |h| ((foreign([i], root_there(w.lies, i, h))).fst, (foreign(crossed([i]), h)).snd),
-                    Cons(j, c) => |h| foreign(crossed(Cons(i, Cons(j, c))), h)
+                    Nil => |_, h| ((foreign([i], not_fixed_, root_there(w.lies, i, h))).fst, (foreign(crossed([i]), not_fixed_, h)).snd),
+                    Cons(j, c) => |_, h| foreign(crossed(Cons(i, Cons(j, c))), not_fixed_, h)
                 }
             })
         }, |_, _, no, _, _| impossible_ft(no), |_, _| Refl(), |_| Refl())))
