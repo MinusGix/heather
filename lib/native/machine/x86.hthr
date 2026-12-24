@@ -28,6 +28,7 @@ import x86::Thread::Rules;
 import x86::Thread::Steps::{ Eventually };
 import x86::Thread::Tree;
 import x86::Thread::View;
+import x86::Config::Feature;
 import native::table;
 import self::flow;
 import self::laid;
@@ -39,6 +40,7 @@ import native::machine::does::{ Native::Does };
 import self::does;
 import self::divide;
 import self::ins;
+import self::wide;
 import self::target;
 
 namespace Native {
@@ -168,7 +170,8 @@ namespace Native {
                 let ok := both_true(_, _, fine.fst);
                 one_runs(f, v, la, _, Refl(), s, _, at_, h, there, λ v h => store_does(h, size, r, l, reg_ok(l, ok.fst), ref_is_ok(r, ok.snd), fine.snd))
             },
-            pair(k, l) => pair_runs(f, v, la, k, l, s, fine.fst, fine.snd, at_, h, there)
+            pair(k, l) => pair_runs(f, v, la, k, l, s, fine.fst, fine.snd, at_, h, there),
+            wide(w) => one_runs(f, v, la, _, Wide::wide_plain(w), s, _, at_, h, there, λ v h => Wide::wide_does(h, f.offers(Feature::sse2, Refl()), w, fine.fst, fine.snd))
         }
     }
 
@@ -242,6 +245,7 @@ namespace Native {
                 divide(_, _) => Refl(),
                 product => Refl()
             },
+            wide(w) => Wide::same_world(w, s),
             _ => Refl()
         }
     }

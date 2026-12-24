@@ -425,7 +425,7 @@ namespace Native {
         let u := from_inside(plenty(), conv(x.f));
         let ends := known_last(u, e, x.f.ways);
         let up := flow_over(conv, picked.code);
-        let p := plan_flow(up, conv, picked.code)(λ l => wanted(ends(l))).given_(ends).plan(known_first(u, e));
+        let p := plan_flow(up, conv, picked.code)(λ l => Live::mk(wanted(ends(l)), Nil)).given_(ends).plan(known_first(u, e));
         let own := plan_slots(p)(up);
         Planned::mk(own, lowered(own, p))
     }

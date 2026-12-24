@@ -89,6 +89,18 @@ namespace Asm {
     // PUNPCKLBW to PUNPCKHQDQ.
     fn punpck(half: Half, lane: Lane, dst, src: Xmm) → Instr { Instr::simdShuffle(SimdShuffle::unpck(half, lane, OrMmx::vec(Packed::legacy(Xmm::reg(dst), VecMem::reg(Xmm::reg(src)))))) }
 
+    fn pcmpeq(lane: Size, dst, src: Xmm) → Instr { Instr::simdCompare(SimdCompare::pcmpeq(lane, OrMmx::vec(Packed::legacy(Xmm::reg(dst), VecMem::reg(Xmm::reg(src)))))) }
+
+    fn pcmpgt(lane: Size, dst, src: Xmm) → Instr { Instr::simdCompare(SimdCompare::pcmpgt(lane, OrMmx::vec(Packed::legacy(Xmm::reg(dst), VecMem::reg(Xmm::reg(src)))))) }
+
+    // PACKSSWB, PACKSSDW, PACKUSWB and PACKUSDW.
+    fn pack(sign: Sign, size: PackSize, dst, src: Xmm) → Instr { Instr::simdShuffle(SimdShuffle::pack(sign, size, OrMmx::vec(Packed::legacy(Xmm::reg(dst), VecMem::reg(Xmm::reg(src)))))) }
+
+    fn psadbw(dst, src: Xmm) → Instr { Instr::simdInt(SimdInt::psadbw(OrMmx::vec(Unmasked::legacy(Xmm::reg(dst), VecMem::reg(Xmm::reg(src)))))) }
+
+    // PSLLW to PSRLQ, and PSRAW and PSRAD, by a constant.
+    fn pshift(op: ShiftOp, lane: Size16Up, dst: Xmm, count: Bits(8)) → Instr { Instr::simdInt(SimdInt::shiftImm(op, lane, Shifted::legacy(Xmm::reg(dst)), count)) }
+
     fn pshufd(dst, src: Xmm, control: Nat) → Instr { Instr::simdShuffle(SimdShuffle::shuffle(ShuffleOp::pshufd, OrMmx::vec(Unary::legacy(Xmm::reg(dst), VecMem::reg(Xmm::reg(src)))), bv(control, 8))) }
 
     fn pshufb(dst, indices: Xmm) → Instr { Instr::simdShuffle(SimdShuffle::pshufb(OrMmx::vec(Packed::legacy(Xmm::reg(dst), VecMem::reg(Xmm::reg(indices)))))) }
