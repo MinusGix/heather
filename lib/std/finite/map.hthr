@@ -90,3 +90,33 @@ namespace FinMap<K: Compare, V> {
 
     fn size(m: FinMap<K, V>) → Nat { len(m.entries) }
 }
+
+// The laws, each one checked at every key.
+namespace FinMap<K: Compare, V> {
+    theorem insert_insert(m: FinMap<K, V>, k: K, v, w: V): m.insert(k, v).insert(k, w) = m.insert(k, w) {
+        ext(λ a => by ground(get_insert(m.insert(k, v), k, w, a), get_insert(m, k, v, a), get_insert(m, k, w, a)))
+    }
+
+    theorem insert_comm(m: FinMap<K, V>, { j, k: K }, h: ¬(j = k), v, w: V): m.insert(j, v).insert(k, w) = m.insert(k, w).insert(j, v) {
+        ext(λ a => {
+            rw(get_insert(m.insert(j, v), k, w, a), get_insert(m, j, v, a), get_insert(m.insert(k, w), j, v, a), get_insert(m, k, w, a));
+            by ground(K.eq_bit(a, j), K.eq_bit(a, k), h)
+        })
+    }
+
+    theorem merge_assoc(m, n, l: FinMap<K, V>): m.merge(n).merge(l) = m.merge(n.merge(l)) {
+        ext(λ a => by ground(get_merge(m.merge(n), l, a), get_merge(m, n, a), get_merge(m, n.merge(l), a), get_merge(n, l, a)))
+    }
+
+    theorem empty_merge(m: FinMap<K, V>): empty.merge(m) = m { ext(λ a => get_merge(empty, m, a)) }
+
+    // A new entry on the left is a new entry of both, and so is one on the right if
+    // the left side has none for its key.
+    theorem insert_merge(m, n: FinMap<K, V>, k: K, v: V): m.insert(k, v).merge(n) = m.merge(n).insert(k, v) {
+        ext(λ a => by ground(get_merge(m.insert(k, v), n, a), get_insert(m, k, v, a), get_insert(m.merge(n), k, v, a), get_merge(m, n, a)))
+    }
+
+    theorem merge_insert({ m: FinMap<K, V> }, n: FinMap<K, V>, { k: K }, new: m.get(k) = None, v: V): m.merge(n.insert(k, v)) = m.merge(n).insert(k, v) {
+        ext(λ a => by ground(get_merge(m, n.insert(k, v), a), get_insert(n, k, v, a), get_insert(m.merge(n), k, v, a), get_merge(m, n, a), K.eq_bit(a, k), new))
+    }
+}

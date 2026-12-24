@@ -12,6 +12,13 @@ fn Option::or<A>(o, other: Option<A>) → Option<A> {
     }
 }
 
+theorem Option::or_none<A>(o: Option<A>): o.or(None) = o {
+    match o {
+        None => Refl(),
+        Some(_) => Refl(),
+    }
+}
+
 fn List::keys<K, V>(xs: List<Pair<K, V>>) → List<K> { map(xs, λ e => e.fst) }
 
 fn List::lookup<K: Compare, V>(xs: List<Pair<K, V>>, k: K) → Option<V> {
