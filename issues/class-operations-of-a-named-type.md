@@ -1,6 +1,6 @@
 ---
 title: Name an operation or a law of a class at a type that has an instance
-status: open
+status: closed
 labels: [elaborator,classes,proofs]
 area: language
 milestone: [none]
@@ -27,3 +27,9 @@ So a law at a concrete type needs a theorem with a name of its own, as `Disk::pl
 `use` and `read` check. If `U` itself has something called `get`, that is meant.
 
 Found while writing [lib/std/world](../lib/std/world), for [[effects-uniqueness-surface]].
+
+## Log
+- 2026-12-24: **Done.** `use` and `read` check, and `text.write(b"…")` lends a `text: &mut Text`. A theorem in the namespace of the class works too: `Has::twice<A: Has>` is `U.twice(u)`.
+  - `U.get` is always the class's, since what `U` has itself is `U::get`. After the dot of a value, what the type has itself comes first.
+  - If two classes with an instance at `U` have a `get`, the error names both. The classes behind `+` and `xs[i]` count only if no other has the name.
+  - The tests are in `goals.hthr`, `goals.rs` and `lending.hthr` in `crates/k1-cli/tests`. `Disk::places` and four more theorems in `lib/std/world` are gone.

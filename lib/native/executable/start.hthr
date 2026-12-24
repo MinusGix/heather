@@ -94,7 +94,7 @@ namespace Elf {
     }
 
     // ## Registers in memory
-    theorem no_index(a, x: Bits(64)): (a + BitVec::ofNat(0)) + x = a + x { map_eq(λ(a: Bits(64)) => a + x, _, _, Linear::plus_zero(a)) }
+    theorem no_index(a, x: Bits(64)): (a + 0) + x = a + x { map_eq(λ(a: Bits(64)) => a + x, _, _, Linear::plus_zero(a)) }
 
     // Where the store with number `k` goes.
     theorem kept_at(s: Native::Mach, home: Linear, base: s.at(9) = home, k: Nat): Native::ref_address(s, Native::Ref::mk(9, None, BitVec::ofNat(k))) = BitVec::add(home, BitVec::ofNat(k)) { chain(no_index(s.at(9), _), map_eq(λ(a: Linear) => BitVec::add(a, BitVec::ofNat(k)), _, _, base)) }

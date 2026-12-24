@@ -1,0 +1,203 @@
+// The table of `rules` and the short one side by side: the same programs through both, with the
+// differences that are meant, and how many steps the short one takes with many names.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::num::nat;
+import std::num::nat::{ same };
+import std::data::list::list;
+import native::table;
+import self::rules;
+import self::rules_right;
+import self::table;
+import self::table_right;
+import self::calls_right;
+
+namespace Places {
+    namespace Short {
+        // ## Compared with the rules, and with many names
+        fn both_after(k, width: Nat, os: List<Op>) → Rows() → Table → Pair<Rows(), Table> {
+            match os {
+                Nil => |t, u| (t, u),
+                Cons(o, _) with (ih) => |t, u| {
+                    let f = read(k, u);
+                    let g = after(k, f, o);
+                    ih(after_op(k, t, o), make(k, width, g, next_turn(k, f, g, turn(k, u), o)))
+                }
+            }
+        }
+
+        fn both_tables(k, width: Nat, os: List<Op>) → Pair<Rows(), Table> { both_after(k, width, os)(start_rows(k), start_table(k, width, plain_facts(), |_| true)) }
+
+        // The same names are left, and the two know the same of those that are.
+        fn agree_tables(k: Nat, t: Rows(), u: Table) → Bool {
+            let f = read(k, u);
+            let g = facts(k, t);
+            let T = turn(k, u);
+            let left = |i: Nat| is_mine(row_at(t, i));
+            let same_bit = |a, b: Bool| Bool::and(le_bit(a, b), le_bit(b, a));
+            let same_know = |a, b: Know| Bool::and(le_know(a, b), le_know(b, a));
+            // Of the name number `i`.
+            let one = |i: Nat| Bool::and(same_bit(g.use_(name(k, i)), f.use_(name(k, i))), Bool::and(every(k + k, |n| same_bit(g.not_from(name(k, i), source(k, n)), f.not_from(name(k, i), source(k, n)))), every(t.size, |j| Bool::or(Bool::not(left(j)), same_know(g.know(name(k, i), name(k, j)), f.know(name(k, i), name(k, j)))))));
+            every(t.size, |i| Bool::and(same_bit(left(i), T.mine(name(k, i))), Bool::or(Bool::not(left(i)), one(i))))
+        }
+
+        fn agree(k: Nat, os: List<Op>) → Bool {
+            let two = both_tables(k, list_len(os), os);
+            agree_tables(k, two.fst, two.snd)
+        }
+
+        // They know the same of which owners may hold one place.
+        fn agree_owners(k: Nat, os: List<Op>) → Bool {
+            let two = both_tables(k, list_len(os), os);
+            let g = facts(k, two.fst);
+            let f = read(k, two.snd);
+            every(k, |i| every(k, |j| Bool::and(le_bit(g.split(i, j), f.split(i, j)), le_bit(f.split(i, j), g.split(i, j)))))
+        }
+
+        // Of two places in an array, one is stored into the other owner, and read again.
+        theorem agree_moved(): agree(2, [Op::lend(0, 0, false), Op::lend(1, 1, false), Op::step(2, 0, 5, Nil), Op::step(3, 0, 6, [Name::reg(2)]), Op::store_ref(1, 3), Op::load_ref(4, 1, Nil), Op::store_word(2, 0)]) == true { Refl() }
+
+        // What was taken from the stored place has ended.
+        theorem agree_ended(): agree(2, [Op::lend(0, 0, false), Op::lend(1, 1, false), Op::step(2, 1, 0, Nil), Op::store_ref(0, 1)]) == true { Refl() }
+
+        // A second store into a whole owner. It has nothing to do with the first place any more.
+        theorem agree_emptied(): agree(3, [Op::lend(0, 0, false), Op::lend(1, 1, false), Op::store_ref(0, 1), Op::lend(2, 2, false), Op::store_ref(0, 2), Op::lend(3, 1, false)]) == true { Refl() }
+
+        // A place of an owner is stored in the same owner.
+        theorem agree_inside(): agree(1, [Op::lend(0, 0, false), Op::step(1, 0, 5, Nil), Op::step(2, 0, 6, [Name::reg(1)]), Op::store_ref(1, 2), Op::lend(3, 0, false)]) == true { Refl() }
+
+        // The place in owner 0 is read and also stored in owner 1.
+        theorem agree_shared(): agree_owners(3, [Op::lend(0, 0, false), Op::lend(1, 1, false), Op::lend(2, 2, false), Op::store_ref(0, 2), Op::load_ref(3, 0, Nil), Op::store_ref(1, 3)]) == true { Refl() }
+
+        // A cursor that goes down a list, with a place kept behind it.
+        theorem agree_cursor(): agree(1, [Op::lend(0, 0, false), Op::step(1, 0, 1, Nil), Op::load_ref(2, 1, Nil), Op::step(3, 2, 1, Nil), Op::load_ref(4, 3, [Name::reg(2)]), Op::full(5, 4), Op::store_word(2, 5), Op::same(6, 0)]) == true { Refl() }
+
+        // ### Calls
+        // A routine starts with the table `start`, does `body`, and is called behind `os`. Then `more`
+        // is done.
+        fn agree_call(k: Nat, os: List<Op>, c: Call, open, steady: Nat → Bool, start: Rows(), body, more: List<Op>) → Bool {
+            let m = count(c);
+            let width = list_len(os) + list_len(more) + len(c.back);
+            let inside_ = both_after(m, start.size + list_len(body), body)(start, make(m, start.size + list_len(body), facts(m, start), Turn::mk(|x| from_arg(number(m, x), false, |i| is_mine(row_at(start, i))), |_, _| true, open)));
+            let two = both_tables(k, width, os);
+            let f = read(k, two.snd);
+            let g = read(m, inside_.snd);
+            let late = both_after(k, width, more)(after_call(k, two.fst, c, open, steady, inside_.fst), make(k, width, returned(k, f, c, g, steady), returned_turn(k, f, used_call(k, f, turn(k, two.snd), c, open), c, g, turn(m, inside_.snd))));
+            agree_tables(k, late.fst, late.snd)
+        }
+
+        // The routine's owners, and then what is passed to it: each apart from all the others. (In the whole
+        // check a passed place also has to lie in something that is lent, which goes along.)
+        fn starts_with(m: Nat) → Nat → Rows() {
+            |n| match n {
+                Zero => start_rows(m),
+                Succ(r) with (ih) => enter(m, ih, false, true, true, Nil, [Source::name(Name::reg(r))])
+            }
+        }
+
+        // fn field(r: &mut Node) → &mut Node { &mut (*r).next }
+        theorem agree_field(): agree_call(1, [Op::lend(0, 0, false)], Call::mk(0, [0], Nil, [(1, 1)]), |_| true, |_| true, starts_with(1)(0), [Op::lend(0, 0, false), Op::step(1, 0, 5, Nil)], [Op::store_word(1, 1)]) == true { Refl() }
+
+        // fn set(r: &mut &mut Node, x: &mut Node) { *r = x }
+        theorem agree_set(): agree_call(2, [Op::lend(0, 0, false), Op::lend(1, 1, false)], Call::mk(0, [0], [1], Nil), |_| true, |_| true, starts_with(1)(1), [Op::lend(1, 0, false), Op::store_ref(1, 0)], [Op::load_ref(2, 0, Nil)]) == true { Refl() }
+
+        // Two references change places.
+        // fn exchange(a, b: &mut &mut Node) { let x = *a; let y = *b; *a = y; *b = x }
+        theorem agree_swap_two(): agree_call(4, [Op::lend(0, 2, false), Op::lend(1, 0, false), Op::store_ref(1, 0), Op::lend(2, 3, false), Op::lend(3, 1, false), Op::store_ref(3, 2), Op::lend(4, 0, false), Op::lend(5, 1, false)], Call::mk(0, [4, 5], Nil, Nil), |_| true, |_| true, starts_with(2)(0), [Op::lend(0, 0, false), Op::lend(1, 1, false), Op::load_ref(2, 0, Nil), Op::load_ref(3, 1, Nil), Op::store_ref(0, 3), Op::store_ref(1, 2)], [Op::lend(6, 0, false), Op::load_ref(7, 6, Nil), Op::lend(8, 1, false), Op::load_ref(9, 8, Nil), Op::store_word(7, 7)]) == true { Refl() }
+
+        // The routine may have moved what lies below the place, so the place below it is gone.
+        theorem agree_unsteady(): agree_call(1, [Op::lend(0, 0, false), Op::step(1, 0, 5, Nil), Op::same(2, 0)], Call::mk(0, [0], Nil, Nil), |_| true, |_| false, starts_with(1)(0), [Op::lend(0, 0, false), Op::store_word(0, 0)], Nil) == true { Refl() }
+
+        theorem agree_steady(): agree_call(1, [Op::lend(0, 0, false), Op::step(1, 0, 5, Nil), Op::step(2, 1, 3, Nil)], Call::mk(0, [2], Nil, Nil), |_| true, |_| true, starts_with(1)(0), [Op::lend(0, 0, false), Op::store_word(0, 0)], [Op::lend(3, 0, false)]) == true { Refl() }
+
+        // What is passed comes back, or a place below it.
+        theorem agree_passed_back(): agree_call(2, [Op::lend(0, 0, false), Op::lend(1, 1, false), Op::step(2, 1, 5, Nil)], Call::mk(0, [0], [2], [(3, 1), (4, 2)]), |_| true, |_| true, starts_with(1)(1), [Op::step(1, 0, 3, Nil), Op::lend(2, 0, false)], [Op::store_ref(4, 3), Op::load_ref(5, 0, Nil)]) == true { Refl() }
+
+        // Two elements of one array, apart from each other.
+        theorem agree_two_results(): agree_call(1, [Op::lend(0, 0, false), Op::step(1, 0, 0, Nil)], Call::mk(0, [1], Nil, [(2, 1), (3, 2)]), |_| true, |_| true, starts_with(1)(0), [Op::lend(0, 0, false), Op::step(1, 0, 5, Nil), Op::step(2, 0, 6, [Name::reg(1)])], [Op::store_word(2, 2), Op::store_word(3, 2)]) == true { Refl() }
+
+        // The place that is lent was read from an owner, and may lie in either of two.
+        theorem agree_below_two(): agree_call(3, [Op::lend(0, 0, false), Op::lend(1, 1, false), Op::store_ref(0, 1), Op::load_ref(2, 0, Nil), Op::lend(3, 2, false)], Call::mk(0, [2], [3], [(4, 1)]), |_| true, |_| true, starts_with(1)(1), [Op::lend(1, 0, false), Op::store_ref(1, 0)], [Op::load_ref(5, 4, Nil)]) == true { Refl() }
+
+        // One place is left in two owners.
+        theorem agree_stored_two(): agree_call(3, [Op::lend(0, 0, false), Op::lend(1, 1, false), Op::lend(2, 2, false)], Call::mk(0, [0, 1], [2], Nil), |_| true, |_| true, starts_with(2)(1), [Op::lend(1, 0, false), Op::store_ref(1, 0), Op::load_ref(2, 1, Nil), Op::lend(3, 1, false), Op::store_ref(3, 2)], Nil) == true { Refl() }
+
+        // The routine stores a place and then uses the one that it was taken from. What our owner
+        // holds has ended.
+        theorem agree_ended_inside(): agree_call(2, [Op::lend(0, 0, false), Op::lend(1, 1, false)], Call::mk(0, [0], [1], Nil), |_| true, |_| true, starts_with(1)(1), [Op::lend(1, 0, false), Op::same(2, 0), Op::store_ref(1, 2), Op::store_word(0, 0)], Nil) == true { Refl() }
+
+        // A call uses what is passed, so a place below that ends.
+        theorem agree_passed_ends(): agree_call(2, [Op::lend(0, 0, false), Op::lend(1, 1, false), Op::step(2, 1, 5, Nil)], Call::mk(0, [0], [1], [(3, 0)]), |_| true, |_| true, starts_with(1)(1), Nil, Nil) == true { Refl() }
+
+        // A call uses the owners in which the lent place may lie, so what was read from them ends.
+        theorem agree_owner_ends(): agree_call(2, [Op::lend(0, 0, false), Op::lend(1, 1, false), Op::store_ref(0, 1), Op::lend(2, 0, false), Op::load_ref(3, 2, Nil), Op::lend(4, 0, false)], Call::mk(0, [4], Nil, Nil), |_| true, |_| true, starts_with(1)(0), [Op::lend(0, 0, false)], Nil) == true { Refl() }
+
+        // The result was read from an owner. Reading it again ends the result.
+        theorem agree_loaded_then(): agree_call(2, [Op::lend(0, 0, false), Op::lend(1, 1, false), Op::store_ref(0, 1), Op::lend(2, 0, false)], Call::mk(0, [2], Nil, [(3, 1)]), |_| true, |_| true, starts_with(1)(0), [Op::lend(0, 0, false), Op::load_ref(1, 0, Nil)], [Op::lend(4, 0, false), Op::load_ref(5, 4, Nil)]) == true { Refl() }
+
+        // The routine stores `x`, and returns what it reads back. Using that leaves the owner alone.
+        theorem agree_read_back(): agree_call(2, [Op::lend(0, 0, false), Op::lend(1, 1, false)], Call::mk(0, [0], [1], [(2, 3)]), |_| true, |_| true, starts_with(1)(1), [Op::lend(1, 0, false), Op::store_ref(1, 0), Op::lend(2, 0, false), Op::load_ref(3, 2, Nil)], [Op::store_word(2, 2)]) == true { Refl() }
+
+        // It stores a place taken from `x`, and returns `x`. Using the owner leaves `x` alone.
+        theorem agree_parent_back(): agree_call(2, [Op::lend(0, 0, false), Op::lend(1, 1, false)], Call::mk(0, [0], [1], [(2, 0)]), |_| true, |_| true, starts_with(1)(1), [Op::lend(1, 0, false), Op::same(2, 0), Op::store_ref(1, 2)], [Op::lend(3, 0, false), Op::load_ref(4, 3, Nil), Op::store_word(4, 4)]) == true { Refl() }
+
+        // The same with an owner that goes along, as the whole check wants it: `x` lies in the owner 1.
+        // fn set(r: &mut &mut{ys} Node, x: &mut{ys} Node) { *r = x }
+        theorem agree_along(): {
+            let x = [Near::mk(1, Says::mk(Know::nothing, Know::apart, false, false, false))];
+            let start = enter(2, start_rows(2), false, true, true, x, [Source::name(Name::reg(0))]);
+            agree_call(2, [Op::lend(0, 1, false), Op::step(1, 0, 3, Nil), Op::lend(2, 0, false), Op::lend(3, 1, true)], Call::mk(0, [2, 3], [1], Nil), |j| same(j, 0), |_| true, start, [Op::lend(1, 0, false), Op::store_ref(1, 0)], [Op::lend(4, 0, false), Op::load_ref(5, 4, Nil), Op::store_word(5, 5)])
+        } == true { Refl() }
+
+        // `n` places in one array, each apart from the others. The first comes last in the list.
+        fn siblings(n: Nat) → Rows() {
+            let far: Nat → List<Name> = |n| match n {
+                Zero => Nil,
+                Succ(m) with (ih) => Cons(Name::reg(Succ(m)), ih)
+            };
+            let go: (n: Nat) → Rows() = |n| match n {
+                Zero => after_op(1, start_rows(1), Op::lend(0, 0, false)),
+                Succ(m) with (ih) => after_op(1, ih, Op::step(Succ(m), 0, 0, far(m)))
+            };
+            go(n)
+        }
+
+        // if c { yes } else { no }
+        // Both ways make the same number of names, and each goes on as the same one in both.
+        fn agree_ways(k: Nat, os, yes, no: List<Op>) → Bool {
+            let width = list_len(os) + list_len(yes);
+            let two = both_tables(k, width, os);
+            let a = both_after(k, width, yes)(two.fst, two.snd);
+            let b = both_after(k, width, no)(two.fst, two.snd);
+            agree_tables(k, (ways_meet(k, two.fst, a.fst, b.fst, tabulate(a.fst.size - two.fst.size, |i| (two.fst.size + i, two.fst.size + i)))).rows, join(a.snd, b.snd))
+        }
+
+        // let r = if c { &mut xs[5] } else { &mut ys[6] };
+        theorem agree_either(): agree_ways(2, [Op::lend(0, 0, false), Op::lend(1, 1, false)], [Op::step(2, 0, 5, Nil)], [Op::step(2, 1, 6, Nil)]) == true { Refl() }
+
+        // A place is stored in one way only.
+        theorem agree_one_way(): agree_ways(2, [Op::lend(0, 0, false), Op::lend(1, 1, false), Op::step(2, 1, 5, Nil)], [Op::store_ref(0, 2)], Nil) == true { Refl() }
+
+        // Each way stores another place, and what is stored is read behind them.
+        theorem agree_two_stores(): agree_ways(3, [Op::lend(0, 0, false), Op::lend(1, 1, false), Op::lend(2, 2, false)], [Op::store_ref(0, 1), Op::load_ref(3, 0, Nil)], [Op::store_ref(0, 2), Op::load_ref(3, 0, Nil)]) == true { Refl() }
+
+        // while r != 0 { r = &mut *(*r).next }
+        // `r` has a name of its own in the loop, and the other names are as before.
+        fn one_round(k, p: Nat, h: Rows()) → Option<Rows()> {
+            let u = enter(k, use_one(k, h, p), false, true, true, Nil, Nil);
+            Some(made_below(k, u, row_at(u, p), Nil))
+        }
+
+        fn goes_round(k: Nat, t: Rows(), r: Nat) → Bool {
+            let p = t.size;
+            let h = (ways_meet(k, t, t, t, [(up(k, r), up(k, r))])).rows;
+            match loop_start(k, t, one_round(k, p), [(p, p + 2)], 3)(h) {
+                None => false,
+                Some(_) => true
+            }
+        }
+
+        // 100 names and then a loop. The full table can't do it with 50.
+        theorem hundred_names(): goes_round(1, siblings(98), 98) == true { Refl() }
+    }
+}

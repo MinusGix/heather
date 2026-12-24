@@ -23,6 +23,8 @@ pub trait Imports: Send + Sync {
     fn named(&self, name: &str, found: &mut dyn FnMut(u32));
     /// The instances that a search for this class and these heads could try.
     fn instances(&self, key: &[String], found: &mut dyn FnMut(u32));
+    /// The classes that have an operation or a law with this name.
+    fn classes_with(&self, _member: &str, _found: &mut dyn FnMut(u32)) {}
     /// The theorems for `omega` whose terms have only names that are loaded.
     fn facts(&self, _loaded: &dyn Fn(u32) -> bool, _found: &mut dyn FnMut(u32)) {}
     fn has_facts(&self) -> bool { false }
@@ -46,6 +48,8 @@ impl Demand {
     /// Ask even for a name that is known. Another import could have it too,
     /// and then using it is an error.
     pub fn name(&self, name: &str) { self.offer.named(name, &mut |slot| self.want(slot)) }
+
+    pub fn classes_with(&self, member: &str) { self.offer.classes_with(member, &mut |slot| self.want(slot)) }
 
     /// How to enter a name that is imported.
     pub fn access(&self, id: u32) -> Option<Access> { ((id as usize) < self.loaded.len()).then(|| self.offer.access(id)) }

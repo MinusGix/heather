@@ -16,6 +16,7 @@ mod folder;
 pub use folder::folder;
 mod nominal;
 mod lazy;
+mod content;
 mod symbol;
 pub use symbol::Symbol;
 use symbol::{Names, Symbols};
@@ -32,6 +33,7 @@ mod together;
 pub use registry::{
     DesignationRow, InstanceRow, RegistryDelta, RegistryReads, RegistryRow, RegistryView,
 };
+use content::Contents;
 use receipt::Receipt;
 use schedule::Finished;
 use sha::{Sha256, digest};
@@ -85,6 +87,9 @@ pub struct Signature {
     pub name: String,
     pub univ_params: u16,
     pub ty: Expr,
+    /// What was checked under this name. See `content.rs`.
+    pub content: Hash,
+    /// All that an importer sees: the content, and how to call it.
     pub interface: Hash,
     pub unfolding: Option<Hash>,
     pub proof: Option<Hash>,
@@ -153,6 +158,7 @@ fn token_bytes(source: &str, tokens: &[s::Token]) -> Vec<u8> {
     bytes
 }
 
+/// Name, kind and frontend facts of a declaration.
 type Row = (String, u8, Hash);
 type Output = Vec<(Decl, Option<Decl>)>;
 
@@ -641,31 +647,6 @@ fn class_of(deps: &[Import<'_>], slots: &[Symbol], row: &DesignationRow, named: 
     named.iter().copied().find(|&i| Some(&slots[i]) == class).ok_or_else(|| invalid("unknown designation class"))
 }
 
-fn compare(seg: &Segment, locals: &[usize], slots: &[Symbol], rows: Output,
-    link: impl Fn(&Expr) -> Result<Expr> + Copy) -> Result<()> {
-    if rows.len() != locals.len() { return Err(invalid("import width")) }
-    for ((d, block), &i) in rows.into_iter().zip(locals) {
-        let sig = &seg.declarations()[i];
-        let sym = seg.local_symbol(i);
-        let pinned = seg.blocks.get(&i);
-        if block != pinned.map(|b| nominal::map(b, link)).transpose()? {
-            return Err(invalid("nominal import changed during replay"))
-        }
-        let (univ_params, ty, unfolding) = match d {
-            Decl::Axiom { univ_params, ty } => (univ_params, ty, None),
-            Decl::Def { univ_params, ty, body, reducible: true } =>
-                (univ_params, ty, Some(term_hash(&body, slots, univ_params)?)),
-            Decl::Def { univ_params, ty, reducible: false, .. } if sig.proof.is_some() =>
-                (univ_params, ty, None),
-            _ => return Err(invalid("unexpected import")),
-        };
-        if univ_params != sig.univ_params || ty != link(&sig.ty)?
-            || unfolding != sig.unfolding
-        { return Err(invalid(("import changed during replay", sym))) }
-    }
-    Ok(())
-}
-
 /// What loads the imports of a module.
 trait Load {
     /// Load what the module asked for, and tell whether that was anything. The
@@ -808,30 +789,21 @@ fn relocate(owner: &Segment, slots: &[Symbol], term: &Expr) -> Result<Expr> {
 
 // Canonicalize sharing and number references by first use. Bind those
 // numbers to persistent names, so unrelated local slot shifts are invisible.
-fn term_hash(term: &Expr, slots: &[Symbol], arity: u16) -> Result<Hash> {
-    canonical_hash(slots, |slot| Ok(Decl::Axiom { univ_params: arity, ty: remap(term, slot)? }))
-}
-
-fn block_hash(block: &Decl, slots: &[Symbol]) -> Result<Hash> {
-    canonical_hash(slots, |slot| nominal::map(block, |e| remap(e, &mut *slot)))
-}
-
-fn canonical_hash(slots: &[Symbol],
-    link: impl FnOnce(&mut dyn FnMut(u32) -> k::Result<u32>) -> Result<Decl>) -> Result<Hash>
-{
+// Also returns the constants in it.
+fn term_hash(term: &Expr, slots: &[Symbol], arity: u16) -> Result<(Hash, Vec<u32>)> {
     let mut refs = Vec::new();
     let mut indices = HashMap::default();
-    let decl = link(&mut |id| Ok(*indices.entry(id).or_insert_with(|| {
+    let ty = remap(term, |id| Ok(*indices.entry(id).or_insert_with(|| {
         refs.push(id);
         (refs.len() - 1) as u32
     })))?;
-    let mut bytes = wire::encode(&[decl]).map_err(invalid)?;
-    for id in refs {
+    let mut bytes = wire::encode(&[Decl::Axiom { univ_params: arity, ty }]).map_err(invalid)?;
+    for &id in &refs {
         let s = slots.get(id as usize).ok_or_else(|| invalid(id))?;
         field(&mut bytes, s.module.as_bytes());
         field(&mut bytes, s.name.as_bytes());
     }
-    Ok(digest(&bytes))
+    Ok((digest(&bytes), refs))
 }
 
 /// Part of every key in the cache: a hash of the checker's own sources, which
@@ -1101,7 +1073,7 @@ fn build_one(crew: &Crew, name: &str, project: &Project<'_>, done: &impl Finishe
         }
     }
     drop(planning);
-    let (mut seg, checked) = storage::materialize(dir, name, unit, context, slots, (order, registry, targets), |slots, view| {
+    let (mut seg, checked) = storage::materialize(dir, name, unit, context, &Contents::new(&deps, &slots), (order, registry, targets), |slots, view| {
         let indexing = trace::phase("index imports");
         let index = lazy::Index::new(&deps, slots, scope.as_ref(), view)?;
         drop(indexing);

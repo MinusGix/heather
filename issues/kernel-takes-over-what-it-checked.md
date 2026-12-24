@@ -88,6 +88,13 @@ change beyond the noise. The cache was the same, byte for byte.
 What is left for data types is building the types of constructors and recursors, not checking them. They
 could be built when somebody asks for them.
 
+## Log
+
+- 2026-12-24: each declaration now has a hash of all that the kernel goes by, with those of its constants in it
+  (`crates/k1-modules/src/content.rs`), and every module's kernel is compared with it at the end. So a mistake in how
+  something is taken over would be noticed there. It doesn't replace the facts: it is outside the kernel, and
+  it comes after the module is checked.
+
 ## What it assumes from elsewhere
 
 - **[[declarations-restart-for-imports]]** owns why the set of loaded imports can differ between two runs.

@@ -79,6 +79,28 @@ also participate in rewriting. The left-hand constant supplies the trigger.
 The sidecar stores the target slot and typed metadata. Each importer uses
 its own relocated registry view and records the tables it reads.
 
+## An importer has what was checked
+
+Importers take a theorem without its proof. They find it by name, give it another
+number, and sometimes elaborate a text again. If any of that went wrong, a theorem
+would say one thing where it is proved and another where it is used, and no kernel
+would notice, since each of them checks only what it is given.
+
+So each declaration has a hash of its *content* (`src/content.rs`): all that the
+kernel goes by, which is its universes, its type, its body if that unfolds, and its
+part in a data type, with its module and name. In place of each constant
+stands the content of that one. The hash is taken from the kernel that checked the
+declaration, and `Contents::check` compares:
+
+- **Every kernel that has imports**, once a module is done and before anything is
+  taken from it. That is each thread on its own, and the editor.
+  It doesn't matter how an import got there.
+- **Every module from the cache.** Its segment names the imports that its statements,
+  definitions and proofs mention, with one hash for what they were. If that isn't what they
+  are now, the module is checked again, whatever its key says.
+
+The keys below use the same hashes. The library takes as long to check as without all this.
+
 ## Incremental builds
 
 `check_files`, which `heather check` uses, opens nothing that did not change.
@@ -231,8 +253,8 @@ slots, seven Acc support slots and 12 NatOrder slots. The Acc family,
 constructor and recursor share a nominal block. Each measured function owns
 its step, definition and opaque equation. The reserved module `#tactics`
 gives siblings stable names such as `#omega/0` and `#order/0` for linking.
-On demand, the builder regenerates checked arithmetic support and compares
-it with the pinned segment. It stages sibling prefixes so structural addition, NatOrder
+On demand, the builder regenerates checked arithmetic support, which is compared
+like all imports. It stages sibling prefixes so structural addition, NatOrder
 and omega retain their original meanings. Both verifiers share one copy of
 each block and check duplicate rows against it.
 

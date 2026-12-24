@@ -258,7 +258,7 @@ namespace Elf {
 
     theorem further(a, la, k: Bits(64)): a - (la + k) = (a - la) - k { by bv_decide }
 
-    theorem wraps(d: Bits(64), h: blt(Bits::toNat(d), 72) = true): ble(18446744073709551544, Bits::toNat(d - BitVec::ofNat(72))) = true { by bv_decide }
+    theorem wraps(d: Bits(64), h: blt(Bits::toNat(d), 72) = true): ble(18446744073709551544, Bits::toNat(d - 72)) = true { by bv_decide }
 
     theorem not_both(m, n: Nat, h: 18446744073709551544 <= m, g: m < n, k: 72 + n < pow(2, 64)): Empty { by omega }
 
