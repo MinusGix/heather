@@ -46,36 +46,6 @@ theorem While::runs_in_words<S, R, Q, T>(inst w: InWords<S, R>, inst v: InWords<
     chain(flip(v.back(_, last)), map_eq(v.means, _, _, chain(map_eq(λ s => v.put(Loop::run(l, s)), _, _, flip(w.back(s, start))), each(w.put(s)))))
 }
 
-// # What is kept as what
-// The compiler would find these by the types of the loop's variables.
-inst fn number_in_word → InWords<ℕ, u64> {
-    InWords { put: λ n => BitVec::ofNat(n), means: λ x => x.toNat(), Small: λ n => n < 2 ^ 64, small: λ x => BitVec::toNat_lt_pow(x), back: λ n h => BitVec::toNat_ofNat(64, n, h) }
-}
-
-inst fn word_as_it_is({ w: ℕ }) → InWords<BitVec(w), BitVec(w)> { InWords { put: λ x => x, means: λ x => x, Small: λ _ => Unit, small: λ _ => (), back: λ _ _ => Refl() } }
-
-inst fn side_by_side<A, R, B, T>(inst a: InWords<A, R>, inst b: InWords<B, T>) → InWords<Sigma(λ(_: A) => B), Sigma(λ(_: R) => T)> {
-    InWords {
-        put: λ s => (a.put(s.fst), b.put(s.snd)), means: λ r => (a.means(r.fst), b.means(r.snd)), Small: λ s => Pair<a.Small(s.fst), b.Small(s.snd)>, small: λ r => (a.small(r.fst), b.small(r.snd)),
-        back: λ s => match s {
-            (x, y) => λ h => cong_args(λ(x: A)(y: B) => ((x, y): Sigma(λ(_: A) => B)), a.back(x, h.fst), b.back(y, h.snd))
-        }
-    }
-}
-
-// # Counting the zeros, on ℕ
-fn count(xs: List<u8>) → u64 {
-    let mut i := 0;
-    let mut zeros: u64 := 0;
-    while i < len(xs) {
-        if xs[i] = 0 {
-            zeros := zeros + 1;
-        }
-        i := i + 1;
-    }
-    zeros
-}
-
 // # One operation at a time
 theorem sum_put(m, n: ℕ): BitVec::ofNat(m + n, n := 64) == BitVec::add(BitVec::ofNat(m), BitVec::ofNat(n)) { BitVec::ofNat_add(64, m, n) }
 
@@ -117,7 +87,18 @@ theorem middle_is(x, y: u64, m, n: ℕ, p: x.toNat() == m, q: y.toNat() == n): (
     chain(all, by omega)
 }
 
-fn two → InWords<Sigma(λ(_: ℕ) => ℕ), Sigma(λ(_: u64) => u64)> { side_by_side(a = number_in_word, b = number_in_word) }
+// How `lo` and `hi` are kept: each in a word.
+fn two → InWords<(lo: ℕ, hi: ℕ), Sigma(λ(_: u64) => u64)> {
+    InWords {
+        put: λ s => (BitVec::ofNat(s.lo), BitVec::ofNat(s.hi)),
+        means: λ r => (r.fst.toNat(), r.snd.toNat()),
+        Small: λ s => Pair<s.lo < 2 ^ 64, s.hi < 2 ^ 64>,
+        small: λ r => (BitVec::toNat_lt_pow(r.fst), BitVec::toNat_lt_pow(r.snd)),
+        back: λ s => match s {
+            (x, y) => λ h => cong_args(λ(x, y: ℕ) => ((x, y): (lo: ℕ, hi: ℕ)), BitVec::toNat_ofNat(64, x, h.fst), BitVec::toNat_ofNat(64, y, h.snd))
+        }
+    }
+}
 
 // A pair of numbers has no form in registers, so it is made in each arm, as words.
 theorem in_the_arms(b: Bool, lo, hi: u64): (if b { (middle(lo, hi) + 1, hi) } else { (lo, middle(lo, hi)) }
@@ -146,7 +127,7 @@ fn lower_bound(xs: List<u32>, c: u32) → ℕ {
     lo
 }
 
-theorem in_both(b: Bool, lo, hi: ℕ, P: Sigma(λ(_: ℕ) => ℕ) → Sort, one: P(((lo + hi) / 2 + 1, hi)), other: P((lo, (lo + hi) / 2))): P(if b { ((lo + hi) / 2 + 1, hi) } else { (lo, (lo + hi) / 2) }) {
+theorem in_both(b: Bool, lo, hi: ℕ, P: ((lo: ℕ, hi: ℕ)) → Sort, one: P(((lo + hi) / 2 + 1, hi)), other: P((lo, (lo + hi) / 2))): P(if b { ((lo + hi) / 2 + 1, hi) } else { (lo, (lo + hi) / 2) }) {
     match b {
         true => one,
         false => other,
@@ -154,14 +135,14 @@ theorem in_both(b: Bool, lo, hi: ℕ, P: Sigma(λ(_: ℕ) => ℕ) → Sort, one:
 }
 
 // The round of `lower_bound`, on ℕ.
-fn round(xs: List<u32>, c: u32, s: Sigma(λ(_: ℕ) => ℕ), h: s.fst < s.snd ∧ s.snd <= len(xs)) → Sigma(λ(_: ℕ) => ℕ) {
+fn round(xs: List<u32>, c: u32, s: (lo: ℕ, hi: ℕ), h: s.fst < s.snd ∧ s.snd <= len(xs)) → (lo: ℕ, hi: ℕ) {
     have more: s.fst < s.snd := h.left;
     have low: s.snd <= len(xs) := h.right;
     have inside: (s.fst + s.snd) / 2 < len(xs) := by omega;
     if xs[(s.fst + s.snd) / 2] < c { ((s.fst + s.snd) / 2 + 1, s.snd) } else { (s.fst, (s.fst + s.snd) / 2) }
 }
 
-theorem round_less(xs: List<u32>, c: u32, s: Sigma(λ(_: ℕ) => ℕ), h: s.fst < s.snd ∧ s.snd <= len(xs)): (round(xs, c, s, h)).snd - (round(xs, c, s, h)).fst < s.snd - s.fst {
+theorem round_less(xs: List<u32>, c: u32, s: (lo: ℕ, hi: ℕ), h: s.fst < s.snd ∧ s.snd <= len(xs)): (round(xs, c, s, h)).snd - (round(xs, c, s, h)).fst < s.snd - s.fst {
     have more: s.fst < s.snd := h.left;
     have one: s.snd - ((s.fst + s.snd) / 2 + 1) < s.snd - s.fst := by omega;
     have other: (s.fst + s.snd) / 2 - s.fst < s.snd - s.fst := by omega;
@@ -169,7 +150,7 @@ theorem round_less(xs: List<u32>, c: u32, s: Sigma(λ(_: ℕ) => ℕ), h: s.fst 
 }
 
 // Why its numbers fit. The reasons come from three places: the length of the list, what the loop tests, and what it keeps.
-theorem round_fits(xs: List<u32>, c: u32, fits: len(xs) < 2 ^ 64, s: Sigma(λ(_: ℕ) => ℕ), small: two.Small(s), h: s.fst < s.snd ∧ s.snd <= len(xs)): two.Small(round(xs, c, s, h)) {
+theorem round_fits(xs: List<u32>, c: u32, fits: len(xs) < 2 ^ 64, s: (lo: ℕ, hi: ℕ), small: two.Small(s), h: s.fst < s.snd ∧ s.snd <= len(xs)): two.Small(round(xs, c, s, h)) {
     have more: s.fst < s.snd := h.left;
     have low: s.snd <= len(xs) := h.right;
     have up: (s.fst + s.snd) / 2 + 1 < 2 ^ 64 := by omega;
@@ -185,7 +166,7 @@ fn round_in_words(xs: List<u32>, c: u32, r: Sigma(λ(_: u64) => u64), h: r.fst.t
     if xs[(r.fst.toNat() + r.snd.toNat()) / 2] < c { (middle(r.fst, r.snd) + 1, r.snd) } else { (r.fst, middle(r.fst, r.snd)) }
 }
 
-fn both(xs: List<u32>, s: Sigma(λ(_: ℕ) => ℕ)) → Decide<s.fst < s.snd ∧ s.snd <= len(xs)> { Decide::and_dec(p = Nat::le_decide(), q = Nat::le_decide()) }
+fn both(xs: List<u32>, s: (lo: ℕ, hi: ℕ)) → Decide<s.fst < s.snd ∧ s.snd <= len(xs)> { Decide::and_dec(p = Nat::le_decide(), q = Nat::le_decide()) }
 
 fn lower_bound_in_words(xs: List<u32>, c: u32, fits: len(xs) < 2 ^ 64) → u64 {
     let end := Loop::run(While::in_words(w = two, v = two, λ s => s.snd - s.fst, λ s => s.fst < s.snd ∧ s.snd <= len(xs), both(xs), round(xs, c), round_less(xs, c), λ s => (s.fst, s.snd), round_fits(xs, c, fits), round_in_words(xs, c), λ r h => in_the_arms(_, r.fst, r.snd)), two.put((0, len(xs))));
@@ -195,7 +176,7 @@ fn lower_bound_in_words(xs: List<u32>, c: u32, fits: len(xs) < 2 ^ 64) → u64 {
 // **Both find the same place,** in every list that is shorter than 2⁶⁴.
 theorem same_place(xs: List<u32>, c: u32, fits: len(xs) < 2 ^ 64): lower_bound(xs, c) = (lower_bound_in_words(xs, c, fits)).toNat() {
     have start: two.Small((0, len(xs))) := ((by omega: 0 < 2 ^ 64), fits);
-    cong(λ(s: Sigma(λ(_: ℕ) => ℕ)) => s.fst, _, _, While::runs_in_words(w = two, v = two, λ s => s.snd - s.fst, λ s => s.fst < s.snd ∧ s.snd <= len(xs), both(xs), round(xs, c), round_less(xs, c), λ s => (s.fst, s.snd), round_fits(xs, c, fits), round_in_words(xs, c), λ r h => in_the_arms(_, r.fst, r.snd), λ s small _ => small, (0, len(xs)), start))
+    cong(λ(s: (lo: ℕ, hi: ℕ)) => s.fst, _, _, While::runs_in_words(w = two, v = two, λ s => s.snd - s.fst, λ s => s.fst < s.snd ∧ s.snd <= len(xs), both(xs), round(xs, c), round_less(xs, c), λ s => (s.fst, s.snd), round_fits(xs, c, fits), round_in_words(xs, c), λ r h => in_the_arms(_, r.fst, r.snd), λ s small _ => small, (0, len(xs)), start))
 }
 
 // # What a function gives back

@@ -151,16 +151,16 @@ fn lower_bound_in_words(xs: List<u32>, c: u32, n: u64, long: n.toNat() = len(xs)
 }
 
 // The two variables of the loop.
-fn lo_and_hi → KeptAs(Sigma(λ(_: ℕ) => ℕ), Sigma(λ(_: u64) => u64)) { KeptAs { means: λ s => (s.fst.toNat(), s.snd.toNat()), good: λ _ => 0 = 0 } }
+fn lo_and_hi → KeptAs((lo: ℕ, hi: ℕ), (lo: u64, hi: u64)) { KeptAs { means: λ s => (s.fst.toNat(), s.snd.toNat()), good: λ _ => 0 = 0 } }
 
 // Where the reasons for a round come from: `lo < hi` is the loop's own test, and `hi <= len(xs)` is what it keeps. No word is
 // tested when the program runs, and nobody has to know how long a list can be.
 theorem search_round(c, a, b: u32, same: b = a, n: ℕ, lo, hi, m: u64, middle: m.toNat() = (lo.toNat() + hi.toNat()) / 2, more: lo.toNat() < hi.toNat(), kept: hi.toNat() <= n): {
     let m' := (lo.toNat() + hi.toNat()) / 2;
-    let next': Sigma(λ(_: ℕ) => ℕ) := if a < c { (m' + 1, hi.toNat()) } else { (lo.toNat(), m') };
-    let next: Sigma(λ(_: ℕ) => ℕ) := (next'.fst, next'.snd);
-    let raw': Sigma(λ(_: u64) => u64) := if b < c { (m + 1, hi) } else { (lo, m) };
-    let raw: Sigma(λ(_: u64) => u64) := (raw'.fst, raw'.snd);
+    let next': (lo: ℕ, hi: ℕ) := if a < c { (m' + 1, hi.toNat()) } else { (lo.toNat(), m') };
+    let next: (lo: ℕ, hi: ℕ) := (next'.fst, next'.snd);
+    let raw': (lo: u64, hi: u64) := if b < c { (m + 1, hi) } else { (lo, m) };
+    let raw: (lo: u64, hi: u64) := (raw'.fst, raw'.snd);
     next.snd <= n ∧ 0 = 0 ∧ lo_and_hi.means(raw) = next
 } {
     rw(same);
@@ -200,7 +200,7 @@ theorem same_search(xs: List<u32>, c: u32, n: u64, long: n.toNat() = len(xs)): (
         },
         λ r _ _ _ => ⟨Refl(), Refl()⟩, (0, n), Refl(), (by omega: n.toNat() <= len(xs)));
     have begins: lo_and_hi.means((0, n)) = (0, len(xs)) := cong(λ k => (0, k), _, _, long);
-    cong(λ(s: Sigma(λ(_: ℕ) => ℕ)) => s.fst, _, _, chain(same, map_eq(Loop::run(lower_bound::loop(xs, c)), _, _, begins)))
+    cong(λ(s: (lo: ℕ, hi: ℕ)) => s.fst, _, _, chain(same, map_eq(Loop::run(lower_bound::loop(xs, c)), _, _, begins)))
 }
 
 // # A table in columns
