@@ -112,6 +112,7 @@ namespace Native {
                     word(_) => Refl(),
                     bit => Refl(),
                     buffer(_) => Refl(),
+                    lanes(_, _) => Refl(),
                     thing(_) => false_elim(h),
                     owning(_) => false_elim(h)
                 }
@@ -122,6 +123,7 @@ namespace Native {
                     word(_) => k,
                     bit => k,
                     buffer(_) => k,
+                    lanes(_, _) => k,
                     thing(_) => false_elim(h),
                     owning(_) => false_elim(h)
                 }
@@ -132,6 +134,7 @@ namespace Native {
                     word(_) => ok,
                     bit => ok,
                     buffer(_) => ok,
+                    lanes(_, _) => ok,
                     thing(_) => false_elim(h),
                     owning(_) => false_elim(h)
                 }

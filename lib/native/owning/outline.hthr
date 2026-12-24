@@ -12,6 +12,7 @@ import std::core;
 import std::num::nat;
 import std::num::nat::{ same };
 import std::data::bitvec::core;
+import std::data::lanes::core;
 import std::data::list::list;
 import native::table;
 import native::value;
@@ -48,15 +49,43 @@ namespace Native {
             }
         }
 
+        // Several lanes are a list of this many words, and a bit is a word of one bit.
+        fn lane_bits(k: LaneTy) → Nat {
+            match k {
+                word(w) => bits(w),
+                bit => 1
+            }
+        }
+
+        fn from_lane(k: LaneTy) → In_lane(k) → BitVec(lane_bits(k)) {
+            match k {
+                word(_) => |v| v,
+                bit => |b| BitVec::ofNat(Places::on_side(b, 1, 0))
+            }
+        }
+
+        fn to_lane(k: LaneTy) → BitVec(lane_bits(k)) → In_lane(k) {
+            match k {
+                word(_) => |v| v,
+                bit => |v| Bool::not(same(BitVec::toNat(v), 0))
+            }
+        }
+
+        fn lanes_if<A>(n: Nat, other: A, xs: List<A>, full: Option<len(xs) == n>) → Lanes<A, n> {
+            match full {
+                None => Lanes::all(n, other),
+                Some(full) => Lanes::mk(xs, full)
+            }
+        }
+
+        fn as_lanes<A>(n: Nat, other: A, xs: List<A>) → Lanes<A, n> { lanes_if(n, other, xs, same_count(len(xs))(n)) }
+
         fn number(t: Ty) → Val(t) → Nat {
             match t {
                 word(_) => |v| BitVec::toNat(v),
                 bit => |b| on_side(b, 1, 0),
                 buffer(w) => digits(bits(w)),
-                lanes(_, k) => match k {
-                    word(w) => |v| digits(bits(w))(v.items),
-                    bit => |v| digits(1)(map(v.items, |b| on_side(b, 1, 0)))
-                },
+                lanes(_, k) => |x| digits(lane_bits(k))(map(x.items, from_lane(k))),
                 _ => |_| 0
             }
         }
@@ -74,11 +103,8 @@ namespace Native {
                 word(_) => |n| BitVec::ofNat(n),
                 bit => |n| Bool::not(same(n, 0)),
                 buffer(w) => |n| undigits(bits(w), n)(n),
-                lanes(m, k) => match k {
-                    word(w) => |n| neighbours(m, undigits(bits(w), n)(n), 0),
-                    bit => |n| Lanes::each(|b| BitVec::eq_bit(b, 1), neighbours(m, undigits(1, n)(n), 0))
-                },
                 thing(_) => |_| std::world::thing::Thing::mk(Nil, Nil),
+                lanes(n, k) => |m| as_lanes(n, to_lane(k)(BitVec::zero()), map(undigits(lane_bits(k), m)(m), to_lane(k))),
                 owning(k) => |_| no_value(k)
             }
         }

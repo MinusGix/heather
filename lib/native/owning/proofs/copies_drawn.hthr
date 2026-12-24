@@ -106,6 +106,7 @@ namespace Native {
                     word(w) => copied_word(S, d, x, _, Ty::word(w), v, s, h, Refl()),
                     bit => copied_word(S, d, x, _, Ty::bit, v, s, h, Refl()),
                     buffer(w) => copied_word(S, d, x, _, Ty::buffer(w), v, s, h, Refl()),
+                    lanes(n, k) => copied_word(S, d, x, _, Ty::lanes(n, k), v, s, h, Refl()),
                     thing(_) => One_copied::mk(s.regs, Refl(), (), Inr(Refl())),
                     owning(k) => match k generalizing (v, h) {
                         place => copied_place(S, d, x, false, v, Ty::owning(Kind::place), v, s, h, Refl()),

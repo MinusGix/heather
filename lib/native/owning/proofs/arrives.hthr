@@ -168,6 +168,7 @@ namespace Native {
                     word(_) => kept_value(sh, x, _, is_, ok),
                     bit => kept_value(sh, x, _, is_, ok),
                     buffer(_) => kept_value(sh, x, _, is_, ok),
+                    lanes(_, _) => kept_value(sh, x, _, is_, ok),
                     thing(_) => (),
                     owning(k) => match k generalizing (v, is_, ok) {
                         place => kept_value(sh, x, _, is_, ok),

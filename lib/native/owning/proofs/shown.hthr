@@ -80,6 +80,7 @@ namespace Native {
                     word(w) => |v, c| c == Places::Cell::num(BitVec::toNat(v)),
                     bit => |b, c| c == Places::Cell::num(number(Ty::bit)(b)),
                     buffer(w) => |xs, c| c == Places::Cell::num(digits(bits(w))(xs)),
+                    lanes(n, k) => |x, c| c == Places::Cell::num(number(Ty::lanes(n, k))(x)),
                     thing(_) => |_, _| Unit,
                     owning(k) => match k {
                         place => |p, c| c == as_cell(p),
