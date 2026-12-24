@@ -23,14 +23,14 @@ pub fn replay_with_interning(bytes: &[u8], limits: Limits, intern: bool) -> Resu
     Ok((db.prefix.len(), axioms))
 }
 
-/// Check a file for a test, and work out every remembered type again wherever
-/// the term comes up in another context. Panics if one is different there.
+/// Check a file for a test, and work out every remembered type and call again
+/// wherever it comes up in another context. Panics if one is different there.
 /// Returns how many it compared.
-pub fn replay_doubting(bytes: &[u8], limits: Limits) -> Result<u64> {
+pub fn replay_doubting(bytes: &[u8], limits: Limits) -> Result<Doubts> {
     let mut db = Arena::new(true);
-    db.doubts = Some(0);
+    db.doubts = Some(Doubts::default());
     check_wire(bytes, limits, &mut db, false)?;
-    Ok(db.doubts.unwrap_or(0))
+    Ok(db.doubts.unwrap_or_default())
 }
 
 impl Arena {

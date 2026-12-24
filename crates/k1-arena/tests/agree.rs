@@ -29,7 +29,7 @@ struct Both { small: Env, fast: Arena }
 impl Both {
     fn new() -> Self {
         let mut fast = Arena::new(true);
-        fast.doubts = Some(0);
+        fast.doubts = Some(Default::default());
         Both { small: Env::default(), fast }
     }
     /// Whether both take the declaration, or `None` if one hits a limit.

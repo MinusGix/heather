@@ -359,6 +359,10 @@ impl Elab<'_, '_> {
                         }
                     }
                     let Some(id) = found else {
+                        if let Squash(claim) = self.a.get(ty) && let Some((x, t)) = self.field_in_bars(v, claim, field, d).map_err(|e| e.at(f.span))? {
+                            ensure(!decorated, "expected global")?;
+                            return self.positional(x, t, args, types, d);
+                        }
                         if let Some((x, t)) = self.linked_by_dot((v, written), field, call.then_some(args), whole, d)? {
                             ensure(!decorated, "expected global")?;
                             return Ok((x, t))

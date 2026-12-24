@@ -56,11 +56,11 @@ Next in line, each when its session says that it is ready. The first five follow
 6. `Decidable(<)`, then the rest of the spelling pass over `lib/` by a script that can run twice (notation).
 7. `rw` along `↔`, and then the trial for `Index(xs)` (issue session).
 8. `claude/reader`, after it has merged `claude/next`.
-9. Question 104 on `claude/fast-kernel-types`, when the kernels session has reviewed it. 100 is in.
+9. `json_scan` below the limit again, by one of [two ways](../../issues/optimizer-looks-ahead-into-every-loop.md): `claude/next` waits for it. Questions 100 and 104 are in.
 
 **The first larger program is a [grep](../../issues/grep-in-heather.md)** that can stand beside ripgrep. The files session makes the first step after `cat`, and the session for x86 instructions makes the patterns run.
 
-What the others do now: the optimizer turns tests on one word into a tree, machine code makes the last call a jump, the memory session compiles the memory that asks Linux, ownership goes on with the proof for the heap, the graph session lets Heather find what a loop keeps, and the speed session looks for what tests and builds spend their time on.
+What the others do now: ownership has proved that a program with `Vec`s does the same once its blocks lie in a heap (`Step_right`), and goes on with the output and the way into `heather build`. The race session looks for what makes `json_scan` too dear to prove, which holds up `claude/next`. The optimizer turns tests on one word into a tree, machine code makes the last call a jump, the memory session compiles the memory that asks Linux, the graph session lets Heather find what a loop keeps, and the speed session makes a new name in a basic module cheap. The reader brings `claude/reader` up to date and compares its machine code with today's.
 
 ## What starts next
 
