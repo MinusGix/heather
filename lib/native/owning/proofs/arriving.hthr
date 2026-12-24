@@ -155,9 +155,22 @@ namespace Native {
                 }
             }
 
+            theorem le_below(n, v: Nat, up: n <= v, low: v < n): n < n { by omega }
+
+            // In step behind the label, and what the label keeps has stayed.
+            struct Arrived<X>(C: Heap_code, H: Heap_is::<X>(C), was: Contents(), given: List<Nat>, now, next: Now, vals, t, vals2, u: Table<Value>, m: X, who: Names(), bs: Contents()) {
+                s: In_step(C, H, was, given, next, vals2, u, m),
+                stayed: Stayed(now, next, who, s.who, bs, s.bs, vals.size),
+                olds: Grows(vals, vals2),
+                more: vals.size <= vals2.size,
+                grows: Grows(t, u)
+            }
+
+            theorem more_all(zs: List<Value>, vals: Table<Value>): vals.size <= (Table::push_all(zs)(vals)).size { carry(|n: Nat| vals.size <= n, _, _, (size_all(zs)(vals)).symm, first_le(vals.size, len(zs))) }
+
             // **What comes at a label puts the new code in step behind it.** `now` is what the step knew where the label was made, and
             // `now2` differs from it only in what is used up.
-            theorem arrive<X>(C: Heap_code, H: Heap_is::<X>(C), was: Contents(), given: List<Nat>, now: Now, vals, t: Table<Value>, m: X, s: In_step(C, H, was, given, now, vals, t, m), keeps: List<Nat>, heap: Option<List<Nat>>, own: (h: List<Nat>) → heap == Some(h) → h == now.heap, now2: Now, size: now2.size == now.size, same_heap: now2.heap == now.heap, places: now2.places == now.places, lent: now2.lent == now.lent, things: now2.things == now.things, spent: (v: Nat) → is_spent(now2, v) == false → is_spent(now, v) == false, zs, ys: List<Value>, h: Handed(C, H, was, given, now, t, s.who, s.bs, Label::mk(keeps, heap), zs, ys)): In_step(C, H, was, given, behind(C, Label::mk(keeps, heap), types(zs), vals.size, now2), Table::push_all(zs)(vals), Table::push_all(ys)(t), h.m) {
+            theorem arrive<X>(C: Heap_code, H: Heap_is::<X>(C), was: Contents(), given: List<Nat>, now: Now, vals, t: Table<Value>, m: X, s: In_step(C, H, was, given, now, vals, t, m), keeps: List<Nat>, heap: Option<List<Nat>>, own: (h: List<Nat>) → heap == Some(h) → h == now.heap, now2: Now, size: now2.size == now.size, same_heap: now2.heap == now.heap, places: now2.places == now.places, lent: now2.lent == now.lent, things: now2.things == now.things, spent: (v: Nat) → is_spent(now2, v) == false → is_spent(now, v) == false, zs, ys: List<Value>, h: Handed(C, H, was, given, now, t, s.who, s.bs, Label::mk(keeps, heap), zs, ys)): Arrived(C, H, was, given, now, behind(C, Label::mk(keeps, heap), types(zs), vals.size, now2), vals, t, Table::push_all(zs)(vals), Table::push_all(ys)(t), h.m, s.who, s.bs) {
                 let n = vals.size;
                 let new = new_names(zs)(h.blocks, n);
                 let who = all_names(new, h.names);
@@ -214,7 +227,15 @@ namespace Native {
                         ((ours(v)).trans(not_so(_, |yes| impossible_tf((h.keeps(v, yes)).symm.trans(x.fst)))), x.snd)
                     },
                     |v, mine| s.ours_old(v, h.keeps(v, (ours(v)).symm.trans(mine))));
-                come_right(h.kept)(start_, vals, start)
+                let c = come_right(h.kept)(start_, vals, start);
+                have keeps_: (v: Nat) → v < n → Places::has((behind(C, Label::mk(keeps, heap), types(zs), n, now2)).ours, v) == true → Places::has(keeps, v) == true = |v, low, mine| (ours(v)).symm.trans((come_ours(types(zs))(n, start_, v, low)).symm.trans(mine));
+                Arrived::mk(c.s, Stayed::mk(|v, low, mine| h.keeps(v, keeps_(v, low, mine)), |c2, v, low, mine, has_| {
+                    let k = stays(c2, v, keeps_(v, low, mine), has_);
+                    ((mapped(|f: Names()| f(c2), c.names)).trans(k.fst), (mapped(|f: Contents()| f(c2), c.blocks)).trans(k.snd))
+                }, |c2, v, low, mine, has_| match of_all(new, h.names, c2, v, (mapped(|f: Names()| f(c2), c.names)).symm.trans(has_)) {
+                    Inl(comes) => false_elim(lt_irrefl(n, le_below(n, v, names_from(zs)(h.blocks, n, c2, v, comes), low))),
+                    Inr(old) => (h.from(c2, v, old.snd)).snd
+                }), grows_all(zs)(vals), more_all(zs, vals), g)
             }
         }
     }
