@@ -29,7 +29,7 @@ done, and 378 places are left. It is open again. A script also compared each mer
 
 ## What to bring back first
 
-At most fifteen, in the order in which they help. "Today" is what the checker said on 2026-12-24. The commands in 10, 14 and 15 don't exist yet.
+At most fifteen, in the order in which they help. "Today" is what the checker said on 2026-12-24. The commands in 14 and 15 don't exist yet.
 The sizes are estimates from reading the code. Small is a change in one place, medium touches several files, and large needs a plan with
 several steps. Numbers 10, 12 and 13 are already being worked on.
 
@@ -114,14 +114,14 @@ theorem t(x, y: CReal): x + y ≈ y + x { by ring }
 
 Today: "`/` has no meaning on `K`", "`+` has no meaning on `CReal`". So no theorem of the calculus library applies to the reals. `exp`, `log`, `sin` and `cos` (thread 147) wait for it.
 
-**10. Compiled programs made of several functions, in a file that C can link.** Large. Under way in the threads for machine code and object files. `lib/native/machine`, `lib/native/object`, `crates/k1-cli/src/build`. [x86-calls-stack-frames](../../issues/x86-calls-stack-frames.md), [elf64-structured-image](../../issues/elf64-structured-image.md)
+**10. Compiled functions that call others, and tables.** Large. Under way in the threads for machine code and object files. `lib/native/machine`, `lib/native/object`, `crates/k1-cli/src/build`. [x86-calls-stack-frames](../../issues/x86-calls-stack-frames.md), [owned-table-after-routine](../../issues/owned-table-after-routine.md), [elf64-structured-image](../../issues/elf64-structured-image.md)
 
 ```heather
-fn twice(a, b: u64) → u64 { let c := mix(a, b); mix(c, a) }
-// heather build main.hthr --export twice --obj twice.o
+fn fib(n: u64) → u64 decreases n.toNat() { if h: 1 < n { fib(n - 1) + fib(n - 2) } else { n } }
+// heather build main.hthr --export fib --obj fib.o
 ```
 
-Today a call is read but gives no machine code. Tables of constants ([owned-table-after-routine](../../issues/owned-table-after-routine.md)) come right after: CRC-32, SHA-256, regular expressions and the lexer wait for them.
+Today: "cannot compile fib: it calls another function, or itself". A function that needs neither builds since 2026-12-24, and C can link the file. CRC-32, SHA-256, regular expressions and the lexer wait for tables of constants.
 
 **11. Proofs that follow a function or a loop.** Large. `crates/elab-v2-arena/src/tactics`, `crates/elab-v2-arena/src/decreases.rs`. [induct-through-result-matches](../../issues/induct-through-result-matches.md), [cases-on-hypothesis-tactic](../../issues/cases-on-hypothesis-tactic.md), [loop-and-invariant-tactics](../../issues/loop-and-invariant-tactics.md)
 
@@ -227,7 +227,7 @@ The most important group comes first, and the same inside each group.
 - The everyday names without an import: [std-prelude-facade](../../issues/std-prelude-facade.md).
 
 **5. Compiled programs**
-- Calls, a file to link, a program with a `main`: [x86-calls-stack-frames](../../issues/x86-calls-stack-frames.md), [elf64-structured-image](../../issues/elf64-structured-image.md), [static-linux-programs](../../issues/static-linux-programs.md), [linux-syscall-trace-model](../../issues/linux-syscall-trace-model.md), [io-program-whole-theorem](../../issues/io-program-whole-theorem.md).
+- Calls, object files with several routines, a program with a `main`: [x86-calls-stack-frames](../../issues/x86-calls-stack-frames.md), [elf64-structured-image](../../issues/elf64-structured-image.md), [static-linux-programs](../../issues/static-linux-programs.md), [linux-syscall-trace-model](../../issues/linux-syscall-trace-model.md), [io-program-whole-theorem](../../issues/io-program-whole-theorem.md).
 - Ownership, records in buffers, buffers that grow: [ownership-checker](../../issues/ownership-checker.md), [owned-packed-records-followups](../../issues/owned-packed-records-followups.md), [arena-handles-push-and-new-vec](../../issues/arena-handles-push-and-new-vec.md), [rt-several-written-spans](../../issues/rt-several-written-spans.md).
 - Tables, signed words, the optimizer: [owned-table-after-routine](../../issues/owned-table-after-routine.md), [x86-idiv-signed-division](../../issues/x86-idiv-signed-division.md), [bytes-level-passes](../../issues/bytes-level-passes.md), [optimizer-rules-as-theorems](../../issues/optimizer-rules-as-theorems.md), [function-ir-divide-rows-remaining](../../issues/function-ir-divide-rows-remaining.md).
 - What was compiled and proved with it: [sha2-compress-native](../../issues/sha2-compress-native.md), [regex-dfa-compiler](../../issues/regex-dfa-compiler.md), [heather-lexer-evaluated](../../issues/heather-lexer-evaluated.md), [self-lexer-linked](../../issues/self-lexer-linked.md), [compiled-data-structures](../../issues/compiled-data-structures.md), [native-constant-time](../../issues/native-constant-time.md).
@@ -301,9 +301,11 @@ about the language and the tactics.
 
 `work/queue.toml` wasn't touched.
 
-- The card `function-ir` is done or pointless: the new compiler has its own design. Its open part is `native-way-down`.
-- The finished entries `owned-generics` and `shared-lowering` speak of removed code.
-- `native-way-down` is in no inbox list.
+- `function-ir` can move from the inbox to done: the new compiler has its own design, and `native-way-down` goes on from there.
+- `native-way-down` and `native-object-files` are in no list. They fit "Native programming", at the top.
+- The finished entries `owned-generics` and `shared-lowering` speak of code that was removed.
+- "Proof experience" and "Mathematics" could follow the list above: errors first, then cases and recursion, then `omega`. Division and
+  the reals come before the other mathematics.
 
 ## Notes for other sessions
 
@@ -556,7 +558,7 @@ about the language and the tactics.
 | [elaborator-literal-tuple-against-conjunction-cost](../../issues/elaborator-literal-tuple-against-conjunction-cost.md) | close: done | A tuple of 200 proofs against 200 joined claims checks at once; the slow path is gone. | I ran theorem t(a0, …, a199: Nat): a0 = a0 ∧ … ∧ a199 = a199 { ⟨Refl(), …, Refl()⟩ } with crates/k1-cli: it checks in a small part of a second |
 | [element-of-element-bound-k1](../../issues/element-of-element-bound-k1.md) | keep | Tried again: same message |  |
 | [elf-touched-runs-exact](../../issues/elf-touched-runs-exact.md) | merge into [linux-syscall-trace-model](../../issues/linux-syscall-trace-model.md) | Part of the theorem about a process, for the old model |  |
-| [elf64-structured-image](../../issues/elf64-structured-image.md) | rewrite **L** | The need is an object file; today the compiler ends with bytes in a theorem |  |
+| [elf64-structured-image](../../issues/elf64-structured-image.md) | rewrite **L** | Object files exist since 2026-12-24; what they lack: several routines, tables, Rust |  |
 | [elf64-typed-flags](../../issues/elf64-typed-flags.md) | merge into [elf64-structured-image](../../issues/elf64-structured-image.md) | Part of the same file format, and in the new text |  |
 | [emission-walker-residual-sites](../../issues/emission-walker-residual-sites.md) | close: can't come up | There is no walk that respells types before they are written | crates/elab-v2-arena/src/nominal.rs builds kernel terms directly; named inductive types need no respelling (docs/kernel/k1-spec.md) |
 | [emit-ty-rewalks-normalized-type](../../issues/emit-ty-rewalks-normalized-type.md) | close: can't come up | There is no walk that respells types before they are written | crates/elab-v2-arena/src/nominal.rs builds kernel terms directly; constructors nested 200 deep take the same time as 25 (2026-12-24) |
