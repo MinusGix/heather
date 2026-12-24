@@ -44,7 +44,7 @@ namespace Linux {
     fn Writing::asks({ own: Rights }, { v: View }, { file: Bits(64) }, { t: List<Byte> }, w: Writing(own, v, file, t)) → Asks(own, v) {
         have listed: service(v.gpr.rax) = Some(Service::write) := eq_subst_l(λ(x: Bits(64)) => service(x) = Some(Service::write), w.number, Refl());
         have text: Rights::Reads(own, Range(start = v.gpr.rsi, size = Bits::toNat(v.gpr.rdx))) := eq_subst_l(λ(size: Nat) => Rights::Reads(own, Range(start = v.gpr.rsi, size = size)), w.size, text_reads(t, v.gpr.rsi, w.text));
-        Asks(here = w.here, known = Known(call = Service::write, listed = listed, room = λ _ none => impossible_ft(none)), texts = (text, ()))
+        Asks(here = w.here, known = Known(call = Service::write, listed = listed, room = λ _ none => impossible_ft(none), meant = ()), texts = (text, ()))
     }
 
     theorem Writing::is({ own: Rights }, { v: View }, { file: Bits(64) }, { t: List<Byte> }, w: Writing(own, v, file, t)): request(v) = Request::write(file, t) {
@@ -66,7 +66,7 @@ namespace Linux {
     fn Reading::asks({ own: Rights }, { v: View }, { file: Bits(64) }, { room: Nat }, r: Reading(own, v, file, room)) → Asks(own, v) {
         have listed: service(v.gpr.rax) = Some(Service::read) := eq_subst_l(λ(x: Bits(64)) => service(x) = Some(Service::read), r.number, Refl());
         have mine: Rights::Writes(own, Range(start = v.gpr.rsi, size = Bits::toNat(v.gpr.rdx))) := eq_subst_l(λ(size: Nat) => Rights::Writes(own, Range(start = v.gpr.rsi, size = size)), r.size, r.mine);
-        Asks(here = r.here, known = Known(call = Service::read, listed = listed, room = λ la covers => mine(la, le_of_leb(_, _, covers))), texts = ())
+        Asks(here = r.here, known = Known(call = Service::read, listed = listed, room = λ la covers => mine(la, le_of_leb(_, _, covers)), meant = ()), texts = ())
     }
 
     theorem Reading::is({ own: Rights }, { v: View }, { file: Bits(64) }, { room: Nat }, r: Reading(own, v, file, room)): request(v) = Request::read(file, room) { chain(map_eq(λ(x: Bits(64)) => asked(x, Fills::word(v.gpr), v.mem), _, _, r.number), chain(map_eq(λ(x: Bits(64)) => Request::read(x, Bits::toNat(v.gpr.rdx)), _, _, r.file), map_eq(Request::read(file), _, _, r.size))) }
@@ -143,7 +143,7 @@ namespace Linux {
 
     fn Exiting::asks({ own: Rights }, { v: View }, { status: Bits(64) }, e: Exiting(own, v, status)) → Asks(own, v) {
         have listed: service(v.gpr.rax) = Some(Service::exit) := eq_subst_l(λ(x: Bits(64)) => service(x) = Some(Service::exit), e.number, Refl());
-        Asks(here = e.here, known = Known(call = Service::exit, listed = listed, room = λ _ none => impossible_ft(none)), texts = ())
+        Asks(here = e.here, known = Known(call = Service::exit, listed = listed, room = λ _ none => impossible_ft(none), meant = ()), texts = ())
     }
 
     theorem Exiting::is({ own: Rights }, { v: View }, { status: Bits(64) }, e: Exiting(own, v, status)): request(v) = Request::exit(status) { chain(map_eq(λ(x: Bits(64)) => asked(x, Fills::word(v.gpr), v.mem), _, _, e.number), map_eq(Request::exit, _, _, e.status)) }
@@ -228,7 +228,7 @@ namespace Linux {
             rw(size) in at;
             text_reads(_, _, h.there, a, below_all(at, few, all))
         };
-        Asks(here = h.here, known = Known(call = Service::open, listed = listed, room = λ _ none => impossible_ft(none)), texts = (may, ()))
+        Asks(here = h.here, known = Known(call = Service::open, listed = listed, room = λ _ none => impossible_ft(none), meant = ()), texts = (may, ()))
     }
 
     theorem opened(b, d, e, f: Bits(64), name: List<Byte>): said(bv(257, 64), Linux::here, b, to_read, d, e, f, [name]) = Request::open(name) { Refl() }
@@ -254,7 +254,7 @@ namespace Linux {
 
     fn Closing::asks({ own: Rights }, { v: View }, { file: Bits(64) }, h: Closing(own, v, file)) → Asks(own, v) {
         have listed: service(v.gpr.rax) = Some(Service::close) := eq_subst_l(λ(x: Bits(64)) => service(x) = Some(Service::close), h.number, Refl());
-        Asks(here = h.here, known = Known(call = Service::close, listed = listed, room = λ _ none => impossible_ft(none)), texts = ())
+        Asks(here = h.here, known = Known(call = Service::close, listed = listed, room = λ _ none => impossible_ft(none), meant = ()), texts = ())
     }
 
     theorem Closing::is({ own: Rights }, { v: View }, { file: Bits(64) }, h: Closing(own, v, file)): request(v) = Request::close(file) { chain(map_eq(λ(x: Bits(64)) => asked(x, Fills::word(v.gpr), v.mem), _, _, h.number), map_eq(Request::close, _, _, h.file)) }
@@ -272,7 +272,7 @@ namespace Linux {
 
     fn Timing::asks({ own: Rights }, { v: View }, { clock: Bits(64) }, h: Timing(own, v, clock)) → Asks(own, v) {
         have listed: service(v.gpr.rax) = Some(Service::time) := eq_subst_l(λ(x: Bits(64)) => service(x) = Some(Service::time), h.number, Refl());
-        Asks(here = h.here, known = Known(call = Service::time, listed = listed, room = λ la covers => h.mine(la, le_of_leb(_, _, covers))), texts = ())
+        Asks(here = h.here, known = Known(call = Service::time, listed = listed, room = λ la covers => h.mine(la, le_of_leb(_, _, covers)), meant = ()), texts = ())
     }
 
     theorem Timing::is({ own: Rights }, { v: View }, { clock: Bits(64) }, h: Timing(own, v, clock)): request(v) = Request::time(clock) { chain(map_eq(λ(x: Bits(64)) => asked(x, Fills::word(v.gpr), v.mem), _, _, h.number), map_eq(Request::time, _, _, h.clock)) }
@@ -282,6 +282,27 @@ namespace Linux {
         have fits: 16 < pow(2, 64) := by omega;
         has_read(v.mem, v.gpr.rsi, 16, 16, a, le_refl(_), fits, h.mine)
     }
+}
+
+namespace Linux {
+    // # More memory
+    fn Service::more → Service { Service(number = 9, looks = Nil, fills = Fills::fresh(Gpr::rdi, Gpr::rsi), returns = true) }
+
+    // A thread at a SYSCALL that asks for `size` bytes more, from `start` on.
+    record Growing(own: Rights, v: View, start: Bits(64), size: Nat) {
+        here: SysCall::Here(own, v),
+        number: v.gpr.rax = bv(9, 64),
+        start: v.gpr.rdi = start,
+        size: Bits::toNat(v.gpr.rsi) = size,
+        meant: Fills::Meant(Fills::fresh(Gpr::rdi, Gpr::rsi), v.gpr),
+    }
+
+    fn Growing::asks({ own: Rights }, { v: View }, { start: Bits(64) }, { size: Nat }, h: Growing(own, v, start, size)) → Asks(own, v) {
+        have listed: service(v.gpr.rax) = Some(Service::more) := eq_subst_l(λ(x: Bits(64)) => service(x) = Some(Service::more), h.number, Refl());
+        Asks(here = h.here, known = Known(call = Service::more, listed = listed, room = λ _ none => impossible_ft(none), meant = h.meant), texts = ())
+    }
+
+    theorem Growing::is({ own: Rights }, { v: View }, { start: Bits(64) }, { size: Nat }, h: Growing(own, v, start, size)): request(v) = Request::memory(start, size) { chain(asks_memory(v.gpr, v.mem, h.number, h.meant), cong_args(Request::memory, h.start, h.size)) }
 }
 
 namespace Proceeds {
