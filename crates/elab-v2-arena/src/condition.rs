@@ -366,8 +366,16 @@ impl Elab<'_, '_> {
             Sort(_) if let shown = self.a.whnf(self.module, x, d)? && let Pi(p, never) = self.a.get(shown)
                 && !self.a.depends_on(never, 0, d)?
                 && let never = self.a.whnf(self.module, never, d)? && matches!(self.a.get(never), Empty(_)) => {
-                let c = self.tested_by(p, ty, d + 1, find)?;
-                return self.joined("not", &[&c], Shape::Not(Box::new(c.clone())));
+                let mark = self.a.mark();
+                let error = match self.tested_by(p, ty, d + 1, find) {
+                    Ok(c) => return self.joined("not", &[&c], Shape::Not(Box::new(c.clone()))),
+                    Err(e) if e.is_resource_error() => return Err(e),
+                    Err(e) => e,
+                };
+                self.a.rollback(mark);
+                // `x <= y` can be a negation, and have a test of its own.
+                let (_, goal) = self.decided((x, x))?;
+                return match find(self, goal) { Ok(decision) => self.by_instance(x, decision, goal, d), Err(e) if e.is_resource_error() => Err(e), Err(_) => Err(error) };
             }
             Sort(_) => x,
             // A number is true when it is positive.
