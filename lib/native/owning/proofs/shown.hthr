@@ -1,0 +1,240 @@
+// When the registers and the tree of the small language show the values of the compiler's code. What the
+// outline knows of a value says how its register shows it.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::num::nat;
+import std::num::nat::{ same };
+import std::data::bitvec::core;
+import std::data::list::list;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::read;
+import native::owning::rules;
+import native::owning::things;
+import native::owning::op;
+import native::owning::outline;
+import self::rules_right;
+import self::things_right;
+import self::seen_as_tree;
+
+namespace Native {
+    namespace Owning {
+        namespace Outline {
+            // # Values by number
+            fn Values → Sort { Nat → Option<Value> }
+
+            fn held({ ts: Scope() }, e: Env(ts)) → Values() { Table::get(e.vals) }
+
+            // `h` has all values of `g`, and perhaps more.
+            fn More(g, h: Values()) → Sort { (n: Nat) → (v: Value) → g(n) == Some(v) → h(n) == Some(v) }
+
+            fn place_in(v: Value) → Place() {
+                match v {
+                    mk(t, v) => match t generalizing (v) {
+                        owning(k) => match k generalizing (v) {
+                            place => v,
+                            look => v,
+                            owners => None
+                        },
+                        _ => None
+                    }
+                }
+            }
+
+            theorem place_in_ref(r: Bool, v: Val(ref_ty(r))): place_in(Value::mk(ref_ty(r), v)) == at_ref(r)(v) {
+                match r generalizing (v) {
+                    _ => Refl()
+                }
+            }
+
+            struct Place_at(g: Values(), n: Nat, p: Place()) {
+                value: Value,
+                there: g(n) == Some(value),
+                is_: place_in(value) == p
+            }
+
+            fn Places_at(g: Values(), ns: List<Nat>) → List<Place()> → Sort {
+                match ns {
+                    Nil => |ps| ps == Nil<Place()>,
+                    Cons(n, _) with (ih) => |ps| match ps {
+                        Nil => Empty,
+                        Cons(p, ps) => Pair<Place_at(g, n, p), ih(ps)>
+                    }
+                }
+            }
+
+            fn Owners_at(g: Values(), n: Nat, o: Thing) → Sort { g(n) == Some(Value::mk(Ty::owning(Kind::owners), o)) }
+
+            fn loans_of(ps: List<Place()>) → (ways: List<Bool>) → List<Loan> {
+                match ps {
+                    Nil => |_| Nil,
+                    Cons(p, _) with (ih) => |ways| Cons(Loan::mk(Places::at_or(ways, false)(0), p), ih(Places::Short::tail(ways)))
+                }
+            }
+
+            // # What a register holds
+            fn Kept(t: Ty) → Val(t) → Places::Cell → Sort {
+                match t {
+                    word(w) => |v, c| c == Places::Cell::num(BitVec::toNat(v)),
+                    bit => |b, c| c == Places::Cell::num(number(Ty::bit)(b)),
+                    buffer(w) => |xs, c| c == Places::Cell::num(digits(bits(w))(xs)),
+                    thing(_) => |_, _| Unit,
+                    owning(k) => match k {
+                        place => |p, c| c == as_cell(p),
+                        look => |p, c| c == as_cell(p),
+                        owners => |_, _| Unit
+                    }
+                }
+            }
+
+            fn Right(i: Is, v: Value, g: Values(), c: Places::Cell) → Sort {
+                match i {
+                    good => Kept(v.ty)(v.val)(c),
+                    own(j) => Pair<Kept(v.ty)(v.val)(c), place_in(v) == Some([j])>,
+                    named(j, x) => Exists<Place()>(|p| Pair<Place_at(g, x, p), place_in(v) == Option::map(p, |_| [j])>),
+                    seen(refs, ways, o) => Exists<List<Place()>>(|ps| Exists<Thing>(|was| Pair<Places_at(g, refs)(ps), Pair<Owners_at(g, o, was), v == Value::mk(Ty::owning(Kind::owners), lent(loans_of(ps)(ways), was))>>)),
+                    back(refs) => Exists<List<Place()>>(|ps| Pair<Places_at(g, refs)(ps), c == as_cell(Option::and_then(place_in(v), outward(loans_of(ps)(Nil))))>),
+                    other => Unit
+                }
+            }
+
+            // # What the tree holds
+            fn Same_tree(t: Places::Tree(), o: Thing) → Sort { (c: Places::Path()) → t(c) == tree_of(o)(c) }
+
+            fn Owned(now: Now, g: Values(), t: Places::Tree()) → Sort {
+                match now {
+                    these(ns) => (n: Nat) → Places::has(ns, n) == true → Exists<Thing>(|o| Pair<Owners_at(g, n, o), Same_tree(t, o)>),
+                    away(refs, ways, was, left) => Exists<List<Place()>>(|ps| Exists<Thing>(|l| Pair<Places_at(g, refs)(ps), Pair<Owners_at(g, left, l), (n: Nat) → Places::has(was, n) == true → Exists<Thing>(|o| Pair<Owners_at(g, n, o), Same_tree(t, given_back(loans_of(ps)(ways), o, l))>)>>))
+                }
+            }
+
+            struct Shown(a: At, size: Nat, g: Values(), s: Places::State) {
+                as_many: a.is_.size == size,
+                no_more: (n: Nat) → size <= n → g(n) == None<Value>,
+                values: (n: Nat) → (v: Value) → g(n) == Some(v) → Right(is_at(a, n), v, g, s.regs(n)),
+                owners: Owned(a.now, g, s.tree)
+            }
+
+            // # More values
+            theorem more_place({ g, h: Values() }, m: More(g, h), n: Nat, p: Place(), a: Place_at(g, n, p)): Place_at(h, n, p) { Place_at::mk(a.value, m(n, a.value, a.there), a.is_) }
+
+            theorem more_places({ g, h: Values() }, m: More(g, h), ns: List<Nat>): (ps: List<Place()>) → Places_at(g, ns)(ps) → Places_at(h, ns)(ps) {
+                match ns {
+                    Nil => |_, h| h,
+                    Cons(n, _) with (ih) => |ps| match ps {
+                        Nil => |h| h,
+                        Cons(p, ps) => |a| (more_place(m, n, p, a.fst), ih(ps, a.snd))
+                    }
+                }
+            }
+
+            theorem more_right({ g, h: Values() }, m: More(g, h), i: Is, v: Value, c: Places::Cell): Right(i, v, g, c) → Right(i, v, h, c) {
+                match i {
+                    good => |r| r,
+                    own(_) => |r| r,
+                    named(_, x) => |r| ⟨r.witness, (more_place(m, x, _, r.proof.fst), r.proof.snd)⟩,
+                    seen(refs, _, o) => |r| ⟨r.witness, ⟨r.proof.witness, (more_places(m, refs)(_, r.proof.proof.fst), (m(o, _, r.proof.proof.snd.fst), r.proof.proof.snd.snd))⟩⟩,
+                    back(refs) => |r| ⟨r.witness, (more_places(m, refs)(_, r.proof.fst), r.proof.snd)⟩,
+                    other => |r| r
+                }
+            }
+
+            theorem more_owned({ g, h: Values() }, m: More(g, h), now: Now, t: Places::Tree()): Owned(now, g, t) → Owned(now, h, t) {
+                match now {
+                    these(ns) => |r, n, in_| ⟨(r(n, in_)).witness, (m(n, _, (r(n, in_)).proof.fst), (r(n, in_)).proof.snd)⟩,
+                    away(refs, _, _, left) => |r| ⟨r.witness, ⟨r.proof.witness, (more_places(m, refs)(_, r.proof.proof.fst), (m(left, _, r.proof.proof.snd.fst), |n, in_| {
+                        let one = r.proof.proof.snd.snd(n, in_);
+                        ⟨one.witness, (m(n, _, one.proof.fst), one.proof.snd)⟩
+                    }))⟩⟩
+                }
+            }
+
+            // One value is there, whatever else is.
+            theorem one_value(g: Values(), n: Nat, { v, w: Value }, a: g(n) == Some(v), b: g(n) == Some(w)): v == w { Option::some_inj(_, _, chain(flip(a), b)) }
+
+            theorem same_value_place(v, w: Value, p, q: Place(), e: v == w, a: place_in(v) == p, b: place_in(w) == q): p == q { chain(flip(a), chain(Places::mapped(place_in, e), b)) }
+
+            theorem same_place(g: Values(), n: Nat, p, q: Place(), a: Place_at(g, n, p), b: Place_at(g, n, q)): p == q { same_value_place(a.value, b.value, p, q, one_value(g, n, a.there, b.there), a.is_, b.is_) }
+
+            theorem same_places({ g: Values() }, ns: List<Nat>): (ps, qs: List<Place()>) → Places_at(g, ns)(ps) → Places_at(g, ns)(qs) → ps == qs {
+                match ns {
+                    Nil => |_, _, a, b| chain(a, flip(b)),
+                    Cons(_, _) with (ih) => |ps, qs| match ps {
+                        Nil => |a, _| false_elim(a),
+                        Cons(p, ps) => match qs {
+                            Nil => |_, b| false_elim(b),
+                            Cons(q, qs) => |a, b| cong_cons(p, q, ps, qs, same_place(g, _, p, q, a.fst, b.fst), ih(ps, qs, a.snd, b.snd))
+                        }
+                    }
+                }
+            }
+
+            // ## The next value
+            struct Next(g, h: Values(), size: Nat, v: Value) {
+                older: (n: Nat) → n < size → h(n) == g(n),
+                newest: h(size) == Some(v),
+                no_more: (n: Nat) → size + 1 <= n → h(n) == None<Value>
+            }
+
+            theorem below_size({ a: At }, { size: Nat }, { g: Values() }, { s: Places::State }, h: Shown(a, size, g, s), n: Nat, v: Value, is_: g(n) == Some(v)): n < size {
+                match below_or_ge(n, size) {
+                    Inl(low) => low,
+                    Inr(high) => Option::none_ne_some(v, chain(flip(h.no_more(n, high)), is_), _)
+                }
+            }
+
+            theorem not_both(n, size: Nat, low: n < size, high: size <= n): Empty { by omega }
+
+            theorem next_below({ g, h: Values() }, { size: Nat }, { v: Value }, x: Next(g, h, size, v), n: Nat, w: Value, is_: h(n) == Some(w)): n < size + 1 {
+                match below_or_ge(n, size + 1) {
+                    Inl(low) => low,
+                    Inr(high) => Option::none_ne_some(w, chain(flip(x.no_more(n, high)), is_), _)
+                }
+            }
+
+            theorem next_more({ a: At }, { size: Nat }, { g: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), { h: Values() }, { v: Value }, x: Next(g, h, size, v)): More(g, h) { |n, w, is_| chain(x.older(n, below_size(sh, n, w, is_)), is_) }
+
+            theorem is_older(a: At, now: Now, i: Is, n: Nat, low: n < a.is_.size): is_at(At::mk(now, Table::push(a.is_, i)), n) == is_at(a, n) {
+                Places::mapped(|o: Option<Is>| match o {
+                    None => Is::other,
+                    Some(x) => x
+                }, Table::get_older(a.is_, i, n, low))
+            }
+
+            theorem is_newest(a: At, now: Now, i: Is): is_at(At::mk(now, Table::push(a.is_, i)), a.is_.size) == i {
+                Places::mapped(|o: Option<Is>| match o {
+                    None => Is::other,
+                    Some(x) => x
+                }, Table::get_newest(a.is_, i))
+            }
+
+            // The registers below `size` are as they were, and the one for the new value is right.
+            theorem shown_next({ a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), v: Value, x: Next(g, h, size, v), now: Now, i: Is, t: Places::State, kept: (n: Nat) → n < size → t.regs(n) == s.regs(n), new: Right(i, v, h, t.regs(size)), owned: Owned(now, h, t.tree)): Shown(At::mk(now, Table::push(a.is_, i)), size + 1, h, t) {
+                let more = next_more(sh, x);
+                Shown::mk(Places::mapped(|n: Nat| n + 1, sh.as_many), x.no_more, |n, w, is_| match below_or_ge(n, size) {
+                    Inl(low) => {
+                        have old := sh.values(n, w, chain(flip(x.older(n, low)), is_));
+                        rw(is_older(a, now, i, n, eq_subst_l(|m: Nat| n < m, sh.as_many, low)));
+                        rw(kept(n, low));
+                        more_right(more, _, w, _, old)
+                    },
+                    Inr(high) => {
+                        have here: n == size := match split(n, size, next_below(x, n, w, is_)) {
+                            before(low) => false_elim(not_both(n, size, low, high)),
+                            last(e) => e
+                        };
+                        rw(here) in is_;
+                        rw(here);
+                        rw(flip(one_value(h, size, x.newest, is_)));
+                        rw(-sh.as_many);
+                        rw(is_newest(a, now, i));
+                        rw(sh.as_many);
+                        new
+                    }
+                }, owned)
+            }
+        }
+    }
+}
