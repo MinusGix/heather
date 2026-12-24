@@ -123,8 +123,8 @@ namespace Hello {
     }
 
     // From its first byte the program makes the calls of `main`, whatever the answers are.
-    theorem works({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), v: View, start: v.rip = base, given: Given(own, base, v.mem), answers: About → List<Linux::Reply>): Proceeds(Rights::using(own, features), λ _ _ => Empty, λ o => World::Within(plan, answers, World::all_asked(o)), World::start(answers), v) {
-        let before := World::start(answers);
+    theorem works({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), v: View, start: v.rip = base, given: Given(own, base, v.mem), answers: About → List<Linux::Reply>): Proceeds(Rights::using(own, features), λ _ _ => Empty, λ o => World::Within(plan, answers, World::all_asked(o)), World::start(About::apart, answers), v) {
+        let before := World::start(About::apart, answers);
         let after := World::ask(before, About::output, write);
         have owes: World::Owes(plan, answers, before, World::to_output([write])) := eq_subst_r(λ(left: List<Linux::Request>) => World::Owes(plan, answers, before, World::to_output(left)), source(answers(About::output)), World::Owes::begins(plan, answers));
         have then: World::Owes(plan, answers, after, World::to_output(Nil)) := owes.asks(About::output, write, _, World::next_to_output(write, Nil), Refl());

@@ -362,6 +362,8 @@ pub(super) struct Arena {
     eager: bool,
     /// Inside such a comparison.
     pub(super) nested: bool,
+    /// Comparing two proofs in bars, to fill their holes.
+    pub(super) within_bars: bool,
     /// Keep an equation that a hole blocks until the hole is filled.
     patient: bool,
     /// Do so in the next attempt before trying anything else.
@@ -562,6 +564,8 @@ impl Arena {
         }
         Ok(x.index().checked_sub(base).map_or(x, |i| kept[i].unwrap()))
     }
+    /// Which of the first 63 variables are free. The top bit is for the rest.
+    pub(super) fn free_bits(&self, x: ExprId) -> u64 { self.about[x.index()].free }
     /// Whether what a term is depends on an unsolved variable.
     pub(super) fn open_head(&self, mut x: ExprId) -> bool {
         loop {
@@ -626,12 +630,10 @@ impl Arena {
     }
     /// How many equations wait for a hole.
     pub(super) fn open_count(&self) -> usize { self.waiting.len() - self.retired.len() }
-    /// A proof can mention a universe that nothing in it determines, such as
-    /// that of a type it only passes on. Any will do then, but one in the
-    /// claim itself has to be known.
-    pub(super) fn settle_proof(&mut self, claim: ExprId) -> Result<()> {
-        if self.levels.finish().is_ok() { return Ok(()) }
-        let (mut todo, mut seen) = (vec![self.zonk(claim)?], HashSet::default());
+    /// Whether every universe in a term is known.
+    pub(super) fn knows_levels(&mut self, x: ExprId) -> Result<bool> {
+        if self.levels.finish().is_ok() { return Ok(true) }
+        let (mut todo, mut seen) = (vec![self.zonk(x)?], HashSet::default());
         while let Some(x) = todo.pop() {
             if !seen.insert(x) { continue }
             self.tick(0)?;
@@ -646,9 +648,16 @@ impl Arena {
                 }
                 _ => true,
             };
-            if !known { return Ok(()) }
+            if !known { return Ok(false) }
             todo.extend(node.children());
         }
+        Ok(true)
+    }
+    /// A proof can mention a universe that nothing in it determines, such as
+    /// that of a type it only passes on. Any will do then, but one in the
+    /// claim itself has to be known.
+    pub(super) fn settle_proof(&mut self, claim: ExprId) -> Result<()> {
+        if self.levels.finish().is_ok() || !self.knows_levels(claim)? { return Ok(()) }
         self.levels.settle_all()
     }
     pub fn finish(&self) -> Result<()> {
@@ -1613,6 +1622,19 @@ impl Arena {
         equal
     }
 
+    /// Leave an eighth of the steps to a search that may find nothing, and keep
+    /// the rest for what comes after it. [Self::give_back] gives them back.
+    pub(super) fn hold_back(&mut self) -> usize {
+        let rest = self.levels.fuel - self.levels.fuel / 8;
+        self.levels.fuel -= rest;
+        self.next_ask = self.next_ask.saturating_sub(rest);
+        rest
+    }
+    pub(super) fn give_back(&mut self, rest: usize) {
+        self.levels.fuel += rest;
+        self.next_ask = self.next_ask.saturating_add(rest);
+    }
+
     pub(super) fn within(&mut self, f: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
         let rest = self.levels.fuel.saturating_sub(super::calls::TRIAL);
         self.levels.fuel -= rest;
@@ -1741,6 +1763,31 @@ impl Arena {
         }
         if self.trail.len() == from { return Ok(false) }
         self.wake(module, from).map(|()| true)
+    }
+
+    /// `?x ≈ ?y` for `a = b` waits for the instance of a type that isn't known.
+    /// It is the type of `a`. Tells whether there was one.
+    pub(super) fn types_from_equations(&mut self, module: &Module) -> Result<bool> {
+        let mut any = false;
+        for j in 0..self.waiting.len() {
+            if !self.waiting[j].active { continue }
+            let (lhs, rhs) = (self.waiting[j].lhs, self.waiting[j].rhs);
+            for (x, y) in [(lhs, rhs), (rhs, lhs)] {
+                let (x, y) = (self.zonk(x)?, self.zonk(y)?);
+                let (Global(field, _), args) = self.head_args(x) else { continue };
+                let Id(ty, ..) = self.get(y) else { continue };
+                let Some(&(class, _)) = module.observations.get(&field) else { continue };
+                let family = &module.families[&class];
+                let similar = family.operators.iter().any(|(sign, i)| sign == "≈" && field == class + 2 + *i as u32);
+                if !similar || args.len() != 4 || !self.open_head(args[0]) { continue }
+                let outer = std::mem::replace(&mut self.scope, self.waiting[j].scope.clone());
+                let found = self.attempt(module, args[0], ty, false);
+                self.scope = outer;
+                found?;
+                any = true;
+            }
+        }
+        Ok(any)
     }
 
     /// Nothing else will fill the holes that equations still wait for, so
@@ -1899,6 +1946,9 @@ impl Arena {
         let (a, wait_a) = self.settle(module, a, d)?;
         let (b, wait_b) = self.settle(module, b, d)?;
         if self.alike(a, b)? { return Ok(None) }
+        if !self.within_bars && (self.in_bars(module, a) || self.in_bars(module, b)) {
+            return self.compare_proofs(module, a, b, d, defer).map(|()| None)
+        }
         // The other side may be the function that the instance will name, so
         // don't unfold it before the instance is found.
         let differ = |x: Node, y: Node| !matches!((x, y), (Global(i, _), Global(j, _)) if i == j);
@@ -2019,6 +2069,11 @@ impl Arena {
                 self.compare(module, a, b, d + 1, defer)?;
                 self.beneath(a, |s| s.compare(module, x, y, d + 1, defer))?;
                 Ok(None)
+            }
+            (App(f, x), App(g, y)) => {
+                self.compare(module, f, g, d + 1, defer)?;
+                let (head, before) = self.head_args(f);
+                self.compare_argument(module, head, before.len(), (x, y), d, defer).map(|()| None)
             }
             (x, y) if x.tag() == y.tag() && x.children().len() != 0 => {
                 for (a, b) in x.children().zip(y.children()) { self.compare(module, a, b, d + 1, defer)?; }

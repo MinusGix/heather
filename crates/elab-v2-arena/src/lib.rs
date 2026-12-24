@@ -33,6 +33,7 @@ mod text;
 mod primitive;
 mod ask;
 mod calls;
+mod bars;
 mod cast;
 mod conversion;
 mod instance;
@@ -315,6 +316,7 @@ pub struct Module {
     nat: k1_arena::ExprId,
     vars: [k1_arena::ExprId; 8],
     arities: HashMap<u32, u16>,
+    bars: bars::Known,
     names: Names,
     /// The loops in functions, and their equations.
     loops: heather_k1::hash::HashSet<u32>,
@@ -414,6 +416,7 @@ impl Module {
             vars: std::array::from_fn(|i| db.var(i as u32).unwrap()),
             nat: db.make(k1_arena::Tag::Nat, &[]).unwrap(),
             arities: HashMap::default(),
+            bars: Default::default(),
             db: db.into(),
             names: Names::default(),
             loops: Default::default(),
@@ -1136,6 +1139,8 @@ struct Elab<'a, 'b> {
     splits: Vec<nominal::Split>,
     a: &'b mut Arena,
     lets: Vec<(Option<SymId>, usize, E, E)>,
+    /// While a tactic runs, the proofs in bars that it sees.
+    first: Option<bars::First>,
     pending: Vec<instance::Goal>,
     inferred: Vec<InferredType>,
     locals: Vec<usize>,
@@ -1159,6 +1164,8 @@ struct Elab<'a, 'b> {
     // What this place can leave: the function, and the loops in it that can
     // end early. Nothing in a function without `return` or `?`.
     targets: Vec<leave::Target>,
+    /// For the next loop: what it takes from.
+    taken: Option<leave::Taken>,
     // Where a match put a variable that it generalized, by context position.
     moved: Vec<(usize, usize)>,
     // The names of the equations in `match h: x { … }` around this place.
@@ -1217,6 +1224,7 @@ impl<'a, 'b> Elab<'a, 'b> {
             guessing: false,
             aim: None,
             lets: vec![],
+            first: None,
             pending: vec![],
             inferred: vec![],
             locals: vec![],
@@ -1228,7 +1236,7 @@ impl<'a, 'b> Elab<'a, 'b> {
             ran: vec![],
             open: vec![],
             ends: vec![],
-            targets: vec![],
+            targets: vec![], taken: None,
             moved: vec![],
             equations: vec![],
             arms: vec![],
@@ -1660,6 +1668,8 @@ impl<'a> Elab<'a, '_> {
                 if rank == 0 { break; }
             }
             if leave && best.0 >= 2 { return Ok(()) }
+            // An instance can say what a lambda takes, or what was missing.
+            if matches!(best.0, 3 | 4) && !self.pending.is_empty() && self.resolve_known()? { continue }
             let Late { source, ty, hole, depth, proof, failed } = self.late.remove(best.1);
             let unknown = self.a.unsolved(ty)?;
             if let Some((e, before)) = failed && unknown >= before {
@@ -1835,7 +1845,7 @@ impl<'a> Elab<'a, '_> {
                 // A name for a function type, as `Deriv(d, f, p)`.
                 || self.a.whnf(self.module, t, d).is_ok_and(|t| matches!(self.a.get(t), Pi(..))) => {
                 let start = self.ctx.len();
-                let mut goal = t;
+                let mut goal = self.a.said(self.module, t, d)?;
                 for p in ps {
                     let head = self.a.whnf(self.module, goal, d)?;
                     let Pi(dom, cod) = self.a.get(head) else { return Err("expected function".into()) };
@@ -1953,7 +1963,12 @@ impl<'a> Elab<'a, '_> {
     fn check_inferred(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
         if self.module.forward.get() && matches!(self.ast[i].kind, X::Call(..)) { self.aim = Some(t); }
         let found = self.infer_open(i, d + 1)?;
-        let (x, u) = self.with_rest(i, t, found, d)?;
+        let found = self.with_rest(i, t, found, d)?;
+        self.fits_goal(i, found, t, d, body)
+    }
+
+    /// Compare what this is with what is expected.
+    fn fits_goal(&mut self, i: Index, (x, u): (E, E), t: E, d: usize, body: bool) -> Result<E> {
         if self.crossed(u, t)? && let Some(x) = self.turned_to((x, u), t, d)? { return Ok(x) }
         // A solved declaration body is checked against this exact signature
         // by K1. Avoid normalizing both equality endpoints twice. Nested
@@ -1985,6 +2000,8 @@ impl<'a> Elab<'a, '_> {
         if comparison.as_ref().is_err_and(|e| e.message == "type mismatch") && self.resolve_known()? {
             comparison = self.equate(u, t);
         }
+        // Nothing around this call can still say which type `≈` is about.
+        if comparison.is_ok() && !self.waiting && !self.pending.is_empty() && self.a.types_from_equations(self.module)? { self.resolve_known()?; }
         if comparison.as_ref().is_err_and(|e| e.message == "type mismatch") {
             let goal = self.a.whnf(self.module, t, d)?;
             if matches!(self.a.get(goal), Sort(_)) && let Some(claim) = self.as_claim(i, x, u, d)? {
@@ -1996,6 +2013,7 @@ impl<'a> Elab<'a, '_> {
             self.refuse_claim(i, goal)?;
             if let Some(x) = self.fitted(x, u, t, d)? { return Ok(x) }
             if let Some(x) = self.turned_to((x, u), t, d)? { return Ok(x) }
+            if let Some(x) = self.across_bars((x, u), t, d)? { return Ok(x) }
         }
         if !matches!(self.ast[i].kind, X::Path(_)) && let Refl(carrier, _) = self.a.get(x)
             && let Id(expected, _, _) = self.a.get(t)

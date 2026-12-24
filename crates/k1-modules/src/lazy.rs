@@ -806,12 +806,16 @@ mod tests {
             theorem near({ a, b: Color }, h: a == b): Near(a, b) { J(|z: Color, q: a == z| Near(a, z), Near::mk(Refl()), h) }";
         // The proof of `narrow` says that `α` is small. In `Shared`, both
         // theorems have the same `α` in the syntax, and only one is narrow.
+        // `named` and `turned` need the parameters of `leads`, whoever proves it.
         let some = |i: usize| format!("
             fn color{i} -> Color {{ swap(swap(Red)) }}
             theorem any{i}<α>(x: α): x == x {{ Refl() }}
             theorem narrow{i}<α>(x: α): x == x {{ kept(x) }}
             theorem law{i}: swap(color{i}) == Blue {{ Refl() }}
             theorem used{i}: (color{i} == color{i}) {{ narrow{i}(color{i}) }}
+            theorem leads{i}(a, b: Color, h: a == b): (b == Red) → (a == Red) {{ |r| h.trans(r) }}
+            theorem named{i}(x, y: Color, h: x == y): (y == Red) → (x == Red) {{ leads{i}(a = x, b = y, h = h) }}
+            theorem turned{i}(x, y: Color, h: y == x): (y == Red) → (x == Red) {{ leads{i}(_, _, h) }}
             namespace Shared{i}<α> {{
                 theorem narrow(x: α): x == x {{ kept(x) }}
                 theorem any(x: α): x == x {{ Refl() }}
@@ -826,12 +830,12 @@ mod tests {
         let bounded = |i: usize| format!("{} theorem bounded{i}<α: Plain>(x: α): x == x {{ kept(x) }}", some(i));
         let again = format!("import base;{}", (0..40).map(bounded).collect::<String>());
         // A theorem is used in the same way whether this walker proved it or not.
-        // In `turned`, the parameters of `close` get their values from the goal, and
-        // then `h` can be turned round. In `named`, they give the goals their names.
+        // In `nearer`, the parameters of `close` get their values from the goal, and
+        // then `h` can be turned round. In `near_by`, they give the goals their names.
         let uses = |i: usize| format!("{}
             theorem close{i}(a, b: Color, h: a == b): Near(a, b) {{ near(h) }}
-            theorem turned{i}(x, y: Color, h: x == y): Near(y, x) {{ close{i}(_, _, h) }}
-            theorem named{i}(x, y: Color, f: Color -> x == y): Near(x, y) {{ apply close{i}; ?h := f(x); }}", some(i));
+            theorem nearer{i}(x, y: Color, h: x == y): Near(y, x) {{ close{i}(_, _, h) }}
+            theorem near_by{i}(x, y: Color, f: Color -> x == y): Near(x, y) {{ apply close{i}; ?h := f(x); }}", some(i));
         let uses = format!("import base;{}", (0..40).map(uses).collect::<String>());
         let build = open(&dir, &[("base", base), ("client", &good)]).unwrap();
         build.with_client("client", |client| {

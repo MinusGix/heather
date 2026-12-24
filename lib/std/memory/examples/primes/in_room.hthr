@@ -1,0 +1,34 @@
+// The primes in a room of 16 pages that never grows. Below 500 it is always enough.
+import std::std;
+import std::word;
+import std::num;
+import std::memory::memory;
+import std::memory::memory::fixed;
+import std::memory::heap::table;
+import std::memory::vec::at;
+import std::memory::vec::right;
+import std::memory::vec::enough;
+import std::world::output;
+import std::memory::examples::primes;
+import self::on_memory;
+import self::right;
+
+theorem region16: Region(16) { Region::mk(by omega, by omega) }
+
+theorem small16: (16: u64).toNat() <= pow(2, 53) { le_of_leb(_, _, Refl()) }
+
+theorem room16({ n: Nat }, long: n = 8192): 512 * (16: u64).toNat() <= n { by omega }
+
+// The room, whatever is in it.
+fn room(mem: List<u64>, long: len(mem) = 8192) → Fixed(16) { Fixed::new(mem, room16(long), region16, small16) }
+
+theorem below_page({ room: Nat }, { limit: u64 }, low: room < limit.toNat(), end: limit <= 500): room < 512 { by omega }
+
+// It never says that there is no room, and its output is that of `print_primes`.
+theorem always_enough(mem: List<u64>, long: len(mem) = 8192, limit: u64, end: limit <= 500, out: Output): (print_primes_on(room(mem, long), out, limit)).fst = true ∧ (print_primes_on(room(mem, long), out, limit)).snd.snd = print_primes(out, limit) {
+    Prints::all(_, _, print_primes_right(Fixed::begins(mem, room16(long), region16, small16), limit, out), λ why => {
+        have ⟨_, more⟩ := why;
+        have ⟨step, low, short⟩ := more;
+        sixteen_pages.never_stuck(step, step_early(step, below_page(low, end)), short)
+    })
+}

@@ -139,12 +139,17 @@ pub(super) fn short(reports: &[Report]) -> String {
     let name = |r: &Report| if reports.iter().filter(|q| q.name == r.name).count() > 1 { r.path.clone() } else { r.name.clone() };
     let mut rows = vec![["".into(), "a round".into(), "what saved most".into(), "left in a round".into()]];
     for r in reports {
-        let gains: Vec<_> = r.of(&["known", "step", "loop"]).filter(|l| l.saves > 0).collect();
-        let most = gains.first().map_or("nothing".into(), |l| {
-            let line = l.place.as_ref().map_or(String::new(), |p| format!(" (line {})", p.line));
-            let more = if gains.len() > 1 { format!(", and {} smaller", gains.len() - 1) } else { String::new() };
-            format!("{}{line}{more}", cut(&format!("{}{}", l.expression(SHOWN / 2), l.says), SHOWN + 10))
-        });
+        let steps: Vec<_> = r.of(&["known", "step", "loop"]).collect();
+        let most = match (steps.iter().find(|l| l.saves > 0), steps.len()) {
+            (_, 0) => "nothing".into(),
+            (None, 1) => "one small step".into(),
+            (None, n) => format!("{n} small steps"),
+            (Some(l), n) => {
+                let line = l.place.as_ref().map_or(String::new(), |p| format!(" (line {})", p.line));
+                let more = if n > 1 { format!(", and {} more", n - 1) } else { String::new() };
+                format!("{}{line}{more}", cut(&format!("{}{}", l.expression(SHOWN / 2), l.says), SHOWN + 10))
+            }
+        };
         rows.push([name(r), format!("{} → {}{}", r.before.operations, r.after.operations, if r.before.loops == 0 { ", no loop" } else { "" }), most, r.left()]);
     }
     let wide: Vec<_> = (0..4).map(|i| rows.iter().map(|r| r[i].chars().count()).max().unwrap_or(0)).collect();

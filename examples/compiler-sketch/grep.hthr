@@ -1,0 +1,62 @@
+// What a grep prints, and that it is right: every line with the pattern in it, and no other.
+//
+// A sketch, and not a fast one: `Regex::matches` goes through the pattern itself, by derivatives.
+// The fast program has a table and vector registers, and is proved to give the same lines.
+// The way there is in issues/grep-in-heather.md.
+import std::std;
+import std::text::regex::language;
+import std::world::lines;
+
+// The numbers of a line's bytes, which is what a pattern speaks of.
+fn codes(line: Text) → List<ℕ> { map(line, λ b => b.toNat()) }
+
+fn any_bytes → Regex { Star(Range(0, 255)) }
+
+fn grep(r: Regex, text: Text) → List<Text> { filter(lines(text), λ line => Regex::matches(Seq(any_bytes, Seq(r, any_bytes)), codes(line))) }
+
+// The pattern is somewhere in the line.
+struct Within(r: Regex, line: Text) {
+    before: List<ℕ>,
+    found: List<ℕ>,
+    after: List<ℕ>,
+    whole: codes(line) = before ++ (found ++ after),
+    fits: Regex::Denotes(r, found),
+}
+
+// What is printed is a line of the text, and has the pattern in it.
+theorem printed_has_it(r: Regex, text, line: Text, printed: line ∈ grep(r, text)): line ∈ lines(text) ∧ Within(r, line) {
+    have there := Regex::matches_sound(_, _, mem_filter_holds(_, _, _, printed));
+    have rest := there.right;
+    have within: Within(r, line) := Within::mk(there.u, rest.u, rest.v, {
+        rw(rest.joined.symm);
+        there.joined
+    }, rest.left);
+    ⟨mem_filter(_, _, _, printed), within⟩
+}
+
+theorem any_bytes_fit(w: List<ℕ>, small: ∀ c: ℕ, c ∈ w → c <= 255): Regex::Denotes(any_bytes, w) {
+    match w {
+        Nil => Regex::Starred::mk(Nil, Refl(), ()),
+        Cons(c, rest) => {
+            have one: Regex::Letter(0, 255, [c]) := Regex::Letter::mk(c, Refl(), leb_true(_, _, small(c, Or::Inl(Refl()))));
+            have more := any_bytes_fit(rest, λ d m => small(d, Or::Inr(m)));
+            Regex::Starred::mk(Cons([c], more.pieces), cong(λ ys => Cons(c, ys), _, _, more.joined), ⟨one, more.each⟩)
+        }
+    }
+}
+
+// And no line that has the pattern in it is left out.
+theorem nothing_is_missed(r: Regex, text, line: Text, there: line ∈ lines(text), within: Within(r, line)): line ∈ grep(r, text) {
+    have byte: ∀ c: ℕ, c ∈ within.before ++ (within.found ++ within.after) → c <= 255 := λ c m => {
+        have inside: c ∈ codes(line) := {
+            rw(within.whole);
+            m
+        };
+        have ⟨b, (_, is)⟩ := mem_map_inv(line, _, c, inside);
+        have small := BitVec::toNat_lt_pow(b);
+        by omega
+    };
+    mem_filter_of(_, _, _, there, Regex::matches_complete(_, _, Regex::Split::mk(within.before, within.found ++ within.after, within.whole, any_bytes_fit(_, λ c m => byte(c, mem_append_l(_, _, _, m))), Regex::Split::mk(within.found, within.after, Refl(), within.fits, any_bytes_fit(_, λ c m => byte(c, mem_append_r(_, _, _, mem_append_r(_, _, _, m))))))))
+}
+
+theorem try_it: Option::map(Regex::parse("(cat|dog)s?"), λ r => grep(r, b"two cats\na bird\nhotdog\n")) = Some([b"two cats\n", b"hotdog\n"]) { Refl() }

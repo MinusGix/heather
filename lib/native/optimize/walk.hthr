@@ -358,6 +358,143 @@ namespace Native {
             }
         }
 
+        // ## What the first round is certain to do
+        // The operations at the start of a loop's body, up to its first test. Whoever comes to the loop does
+        // them, so each is allowed for the values that the loop starts with. The graph hears of that before the
+        // loop, and no code is written. So a length can be computed once before the loop, or a division.
+        namespace Graph {
+            fn leading(p: Property, t: Tools(p), w: Worker(p), outs: Ways(), us: Scope(), c: Code(outs, us)) → Table<Nat> → Graph(p) → Graph(p) {
+                match c {
+                    set(_, us, o, xs, _) with (rest) => |to, G| {
+                        let m = made_allowed(p, t, w, o, args(takes(o), us, to)(xs), G);
+                        rest(Table::push(to, m.n), m.graph)
+                    },
+                    _ => |_, G| G
+                }
+            }
+        }
+
+        theorem leading_keeps(p: Property, t: Tools(p), w: Worker(p), vals: Table<Value>, works: Works(p, vals, w), D: Does(), outs: Ways(), us: Scope(), c: Code(outs, us)): (d: Env(us)) → (z: Left(outs)) → Goes(D, outs, us, c)(d, z) → (to: Table<Nat>) → (g: Table<Value>) → (G: Graph(p)) → Holds(p, g, vals, G) → Named(to, g, d.vals) → Later(p, g, vals, Graph::leading(p, t, w, outs, us, c)(to, G)) {
+            match c {
+                set(_, us, o, xs, _) with (ih) => |d, z, was, to, g, G, h, a| {
+                    let vs = read(takes(o), d)(xs);
+                    let i = made_allowed_is(p, t, w, vals, works, o, args(takes(o), us, to)(xs), vs, g, G, h, args_are(takes(o), us, to, g, d, a)(xs), was.fst);
+                    let l = ih(push(d, compute(o)(vs)), z, was.snd, Table::push(to, (Graph::made_allowed(p, t, w, o, args(takes(o), us, to)(xs), G)).n), i.later.now, _, i.later.holds, named_push(to, i.later.now, d.vals, named_now(to, g, _, d.vals, a, i.later.more), _, _, i.here));
+                    Later::mk(l.now, grows_after(g, _, _, i.later.more, l.more), l.holds)
+                },
+                _ => |_, _, _, _, g, G, h, _| later_self(p, g, vals, G, h)
+            }
+        }
+
+        fn told_by_first(p: Property, t: Tools(p), w: Worker(p), outs: Ways(), us: Scope(), vs: List<Ty>, start: Places(us, vs), body: Code(Cons(vs, outs), Table::push_all(vs)(us)), then: Walk(p, outs)) → Walk(p, outs) { |to, os, L, ts, G| then(to, os, L, ts, Graph::leading(p, t, w, _, _, body)(Table::push_all(args(vs, us, to)(start))(to), G)) }
+
+        theorem told_by_first_ends(p: Property, D: Does(), t: Tools(p), w: Worker(p), works: (vals: Table<Value>) → Works(p, vals, w), outs: Ways(), us: Scope(), vs: List<Ty>, start: Places(us, vs), body: Code(Cons(vs, outs), Table::push_all(vs)(us)), then: Walk(p, outs), ih: WalkEnds(p, D, outs, us, Goes(D, outs, us, Code::repeat(outs, us, vs, start, body)), then)): WalkEnds(p, D, outs, us, Goes(D, outs, us, Code::repeat(outs, us, vs, start, body)), told_by_first(p, t, w, outs, us, vs, start, body, then)) {
+            |to, os, L, ts, e, G, g, d, x, Q, h, named, was, exits| {
+                let v = read(vs, d)(start);
+                let all = named_all(g, vs)(args(vs, us, to)(start), to, us, d, v, named, args_are(vs, us, to, g, d, named)(start));
+                let lead = |z: Left(Cons(vs, outs)), did: Goes(D, Cons(vs, outs), _, body)(push_vals(vs)(us, d, v), z)| leading_keeps(p, t, w, e.vals, works(e.vals), D, _, _, body)(push_vals(vs)(us, d, v), z, did, _, g, G, h, all);
+                let round = OldRound(outs, us, vs, Goes(D, Cons(vs, outs), _, body), d);
+                let rounds = Rounds::<Vals(vs), Left(outs)>(round);
+                let go: Or<round(v, Inr(x)), Exists<Vals(vs)>(|s| Pair<round(v, Inl(s)), rounds(s, x)>)> → Later(p, g, e.vals, Graph::leading(p, t, w, _, _, body)(Table::push_all(args(vs, us, to)(start))(to), G)) = |o| match o {
+                    Inl(only) => lead(Inr(x), only),
+                    Inr(more) => lead(Inl(more.witness), more.proof.fst)
+                };
+                let l = go(first_round::<Vals(vs), Left(outs)>(round, v, x, was));
+                ih(to, os, L, ts, e, _, l.now, d, x, Q, l.holds, named_now(to, g, _, d.vals, named, l.more), was, exits_later(p, D, os, g, _, l.more, Q, outs)(L, x, exits))
+            }
+        }
+
+        // ## Lengths before a loop
+        // A length costs nothing, but others are computed from it. It is an operation on a buffer, so the graph
+        // never writes one by itself. Where the first round is certain to ask for the length of a buffer from
+        // before the loop, it is written there.
+        fn ask_length(p: Property, t: Tools(p), w: Worker(p), outs: Ways(), us: Scope(), x: Early, then: Walk(p, outs)) → Walk(p, outs) {
+            |to, os, L, ts, G| match places_at(us, takes(x.op))(x.args) {
+                None => then(to, os, L, ts, G),
+                Some(ps) => {
+                    let ns = Graph::roots(p, G, args(takes(x.op), us, to)(ps));
+                    let m = w.make(x.op, ns, G);
+                    match one_of(is_length(x.op), t.derive.allows(x.op, Graph::knows(p, G, takes(x.op))(ns)), false) {
+                        false => then(to, os, L, ts, G),
+                        true => match Graph::at_hand(p, m.graph, m.n, 0) {
+                            true => then(to, os, L, ts, G),
+                            false => need_all(p, os, ns)(ts, m.graph, |ts, G, ms| set_at(os, ts, x.op, ms, then(to, os, L, Table::push(ts, gives(x.op)), Graph::hold(p, G, m.n, ts.size))))
+                        }
+                    }
+                }
+            }
+        }
+
+        theorem ask_length_ends(p: Property, D: Does(), t: Tools(p), w: Worker(p), works: (vals: Table<Value>) → Works(p, vals, w), outs: Ways(), us: Scope(), old: Env(us) → Left(outs) → Sort, y: Early, then: Walk(p, outs), ih: WalkEnds(p, D, outs, us, old, then)): WalkEnds(p, D, outs, us, old, ask_length(p, t, w, outs, us, y, then)) {
+            |to, os, L, ts, e, G, g, d, x, Q, h, named, was, exits| {
+                let o = y.op;
+                let same_ = ih(to, os, L, ts, e, G, g, d, x, Q, h, named, was, exits);
+                let go: (ps: Option<Places(us, takes(o))>) → Ends(D, os, ts, match ps {
+                    None => then(to, os, L, ts, G),
+                    Some(ps) => {
+                        let ns = Graph::roots(p, G, args(takes(o), us, to)(ps));
+                        let m = w.make(o, ns, G);
+                        match one_of(is_length(o), t.derive.allows(o, Graph::knows(p, G, takes(o))(ns)), false) {
+                            false => then(to, os, L, ts, G),
+                            true => match Graph::at_hand(p, m.graph, m.n, 0) {
+                                true => then(to, os, L, ts, G),
+                                false => need_all(p, os, ns)(ts, m.graph, |ts, G, ms| set_at(os, ts, o, ms, then(to, os, L, Table::push(ts, gives(o)), Graph::hold(p, G, m.n, ts.size))))
+                            }
+                        }
+                    }
+                })(e, Q) = |ps| match ps {
+                    None => same_,
+                    Some(ps) => {
+                        let ns = Graph::roots(p, G, args(takes(o), us, to)(ps));
+                        let vs = read(takes(o), d)(ps);
+                        let held = roots_are(p, g, e.vals, G, h, takes(o))(_, vs, args_are(takes(o), us, to, g, d, named)(ps));
+                        let m = w.make(o, ns, G);
+                        let written: Fine(o)(vs) → Ends(D, os, ts, need_all(p, os, ns)(ts, m.graph, |ts, G, ms| set_at(os, ts, o, ms, then(to, os, L, Table::push(ts, gives(o)), Graph::hold(p, G, m.n, ts.size)))))(e, Q) = |fine| {
+                            let i = (works(e.vals)).make(o, ns, vs, g, G, h, held, fine);
+                            need_all_ends(p, D, os, i.later.now, Q, takes(o), ns, vs, all_grows(g, _, i.later.more, takes(o))(ns, vs, held), ts, e, m.graph, _, i.later.holds, |ts2, e2, G2, ms, _, h2, b| {
+                                let new = push(e2, compute(o)(vs));
+                                let grown = grows_with(e2, gives(o), compute(o)(vs));
+                                set_ends(D, os, ts2, o, ms, _, e2, Q, vs, b, fine, ih(to, os, L, _, new, _, i.later.now, d, x, Q, hold_holds(p, i.later.now, new.vals, G2, holds_later(p, i.later.now, e2.vals, new.vals, grown, G2, h2), m.n, ts2.size, _, i.here, get_pushed(e2, compute(o)(vs))), named_now(to, g, _, d.vals, named, i.later.more), was, exits_later(p, D, os, g, _, i.later.more, Q, outs)(L, x, exits)))
+                            })
+                        };
+                        let allowed_ = t.derive.allows(o, Graph::knows(p, G, takes(o))(ns));
+                        let pick: (l, a: Bool) → allowed_ == a → (c: Bool) → Ends(D, os, ts, match one_of(l, a, false) {
+                            false => then(to, os, L, ts, G),
+                            true => match c {
+                                true => then(to, os, L, ts, G),
+                                false => need_all(p, os, ns)(ts, m.graph, |ts, G, ms| set_at(os, ts, o, ms, then(to, os, L, Table::push(ts, gives(o)), Graph::hold(p, G, m.n, ts.size))))
+                            }
+                        })(e, Q) = |l, a| match l {
+                            false => |_, _| same_,
+                            true => match a {
+                                false => |_, _| same_,
+                                true => |q, c| match c {
+                                    true => same_,
+                                    false => written(t.derive.allows_right(o, _, vs, knows_is(p, g, e.vals, G, h, takes(o))(ns, vs, held), q))
+                                }
+                            }
+                        };
+                        pick(_, _, Refl(), _)
+                    }
+                };
+                go(_)
+            }
+        }
+
+        fn ask_lengths(p: Property, t: Tools(p), w: Worker(p), outs: Ways(), us: Scope(), xs: List<Early>, then: Walk(p, outs)) → Walk(p, outs) {
+            match xs {
+                Nil => then,
+                Cons(x, _) with (ih) => ask_length(p, t, w, outs, us, x, ih)
+            }
+        }
+
+        theorem ask_lengths_ends(p: Property, D: Does(), t: Tools(p), w: Worker(p), works: (vals: Table<Value>) → Works(p, vals, w), outs: Ways(), us: Scope(), old: Env(us) → Left(outs) → Sort, xs: List<Early>, then: Walk(p, outs), ends: WalkEnds(p, D, outs, us, old, then)): WalkEnds(p, D, outs, us, old, ask_lengths(p, t, w, outs, us, xs, then)) {
+            match xs {
+                Nil => ends,
+                Cons(x, xs) with (ih) => ask_length_ends(p, D, t, w, works, outs, us, old, x, ask_lengths(p, t, w, outs, us, xs, then), ih)
+            }
+        }
+
         // ## Splitting on a test
         // `ks` are places as an operation of `xs` has them: from before, or one of these.
         fn split_on(p: Property, t: Tools(p), w: Worker(p), outs: Ways(), us: Scope(), xs: List<Early>, ks: List<Nat>, then: Walk(p, outs)) → Walk(p, outs) {
@@ -953,7 +1090,7 @@ namespace Native {
                 set(outs, us, o, xs, _) with (rest) => |n| walk_set(p, t, w, outs, us, o, xs, rest(Plan::first(n))),
                 branch(outs, us, c, _, _) with (yes, no) => |n| compute_first(p, outs, |to, G| Bool::not(is_found(Graph::known_bit(p, G, number_in(to, c.n)))), Plan::needs(n), walk_test(p, t, w, outs, us, c.n, Plan::how(n), yes(Plan::first(n)), no(Plan::second(n)))),
                 block(outs, us, vs, _, _) with (first, then) => |n| compute_first(p, outs, |_, _| true, Plan::needs(n), walk_block(p, outs, vs, Plan::is_inline(n), Plan::known(n), first(Plan::first(n)), then(Plan::second(n)))),
-                repeat(outs, us, vs, start, _) with (body) => |n| compute_first(p, outs, |_, _| true, Plan::needs(n), split_on(p, t, w, outs, us, Plan::early(n), Plan::splits(n), compute_early(p, t, w, outs, us, Plan::early(n), walk_loop(p, t, w, outs, us, vs, start, Plan::carried(n, vs), Plan::guesses(n, vs), Plan::peel(n), Plan::turns(n), body(Plan::first(n)), body(Plan::quick(Plan::first(n))))))),
+                repeat(outs, us, vs, start, first) with (body) => |n| compute_first(p, outs, |_, _| true, Plan::needs(n), told_by_first(p, t, w, outs, us, vs, start, first, ask_lengths(p, t, w, outs, us, Plan::early(n), split_on(p, t, w, outs, us, Plan::early(n), Plan::splits(n), compute_early(p, t, w, outs, us, Plan::early(n), walk_loop(p, t, w, outs, us, vs, start, Plan::carried(n, vs), Plan::guesses(n, vs), Plan::peel(n), Plan::turns(n), body(Plan::first(n)), body(Plan::quick(Plan::first(n))))))))),
                 call(outs, us, f, xs, ls) => |_| walk_call(p, outs, us, f, xs, ls)
             }
         }
@@ -964,7 +1101,7 @@ namespace Native {
                 set(outs, us, o, xs, rest) with (ih) => |n| walk_set_ends(p, D, t, w, works, outs, us, o, xs, walk(p, t, w, outs, _, rest)(Plan::first(n)), Goes(D, outs, _, rest), ih(Plan::first(n))),
                 branch(outs, us, c, yes, no) with (a, b) => |n| compute_first_ends(p, D, outs, us, _, _, _, _, walk_test_ends(p, D, t, w, works, outs, us, c, Plan::how(n), walk(p, t, w, outs, us, yes)(Plan::first(n)), walk(p, t, w, outs, us, no)(Plan::second(n)), Goes(D, outs, us, yes), Goes(D, outs, us, no), a(Plan::first(n)), b(Plan::second(n)))),
                 block(outs, us, vs, first, then) with (a, b) => |n| compute_first_ends(p, D, outs, us, _, _, _, _, walk_block_ends(p, D, outs, us, vs, Plan::is_inline(n), Plan::known(n), walk(p, t, w, _, us, first)(Plan::first(n)), walk(p, t, w, outs, _, then)(Plan::second(n)), Goes(D, _, us, first), Goes(D, outs, _, then), a(Plan::first(n)), b(Plan::second(n)))),
-                repeat(outs, us, vs, start, body) with (a) => |n| compute_first_ends(p, D, outs, us, _, _, _, _, split_on_ends(p, D, t, w, works, outs, us, _, _, _, _, compute_early_ends(p, D, t, w, works, outs, us, _, _, _, walk_loop_ends(p, D, t, w, works, outs, us, vs, start, Plan::carried(n, vs), Plan::guesses(n, vs), Plan::peel(n), Plan::turns(n), walk(p, t, w, _, _, body)(Plan::first(n)), walk(p, t, w, _, _, body)(Plan::quick(Plan::first(n))), Goes(D, _, _, body), a(Plan::first(n)))))),
+                repeat(outs, us, vs, start, body) with (a) => |n| compute_first_ends(p, D, outs, us, _, _, _, _, told_by_first_ends(p, D, t, w, works, outs, us, vs, start, body, _, ask_lengths_ends(p, D, t, w, works, outs, us, _, _, _, split_on_ends(p, D, t, w, works, outs, us, _, _, _, _, compute_early_ends(p, D, t, w, works, outs, us, _, _, _, walk_loop_ends(p, D, t, w, works, outs, us, vs, start, Plan::carried(n, vs), Plan::guesses(n, vs), Plan::peel(n), Plan::turns(n), walk(p, t, w, _, _, body)(Plan::first(n)), walk(p, t, w, _, _, body)(Plan::quick(Plan::first(n))), Goes(D, _, _, body), a(Plan::first(n)))))))),
                 call(outs, us, f, xs, ls) => |_| walk_call_ends(p, D, outs, us, f, xs, ls)
             }
         }

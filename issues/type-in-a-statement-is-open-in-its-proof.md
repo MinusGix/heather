@@ -1,6 +1,6 @@
 ---
 title: A type that a statement leaves out is still open when its proof is checked
-status: open
+status: closed
 labels: [diagnostics,classes]
 area: language
 milestone: [lang-proof-modularity]
@@ -33,3 +33,7 @@ Seen in `towns_cost` in [lib/std/cost/kruskal.hthr](../lib/std/cost/kruskal.hthr
 ## Done when
 
 `alone` holds as written: a statement is complete before its proof starts. If something in it stays open, the error is about the statement.
+
+## Log
+
+- 2026-12-24: Checks since instances are looked for before a proof starts. I didn't look for the commit. `towns_cost` doesn't lend anything any more, so it has no such place.

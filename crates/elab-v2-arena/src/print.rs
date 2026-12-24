@@ -121,7 +121,7 @@ impl Elab<'_, '_> {
 
     /// The same, after the steps that are plain to see.
     pub(super) fn format_plain(&mut self, t: E, depth: usize) -> String {
-        let t = self.a.plain(self.module, t, 0).unwrap_or(t);
+        let t = self.a.stated(self.module, t, 0).and_then(|t| self.a.plain(self.module, t, 0)).unwrap_or(t);
         self.format_local(t, depth)
     }
 
@@ -269,6 +269,8 @@ pub(super) struct Printer<'a> {
     full: bool,
     /// For a message: `f * g` for `λ x => f(x) * g(x)`.
     message: bool,
+    /// For a text that says the same when it is read again.
+    statement: bool,
     /// The next term stands where nothing says that it is a proposition, so
     /// `p(a) = true` can't be written `p(a)`.
     in_full: bool,
@@ -276,7 +278,7 @@ pub(super) struct Printer<'a> {
 
 impl<'a> Printer<'a> {
     pub(super) fn new(m: &'a Module, a: &'a mut Arena, ast: Option<&'a s::Ast<'a>>, scope: Vec<String>) -> Self {
-        Self { m, a, ast, scope, types: HashMap::default(), signs: HashMap::default(), signatures: HashMap::default(), names: HashMap::default(), decide: None, shows: None, meanings: None, left: 0, deep: 0, max: 0, full: false, message: false, in_full: false }
+        Self { m, a, ast, scope, types: HashMap::default(), signs: HashMap::default(), signatures: HashMap::default(), names: HashMap::default(), decide: None, shows: None, meanings: None, left: 0, deep: 0, max: 0, full: false, message: false, statement: false, in_full: false }
     }
 
     /// The text of a term. If it is longer than `length`, leave out what is
@@ -301,7 +303,7 @@ impl<'a> Printer<'a> {
     /// `instance` says which of them stand for an instance.
     pub(super) fn statement(&mut self, mut t: E, instance: impl Fn(usize) -> bool) -> String {
         (self.a.levels.fuel, self.a.next_ask) = (FUEL, usize::MAX);
-        (self.left, self.max) = (usize::MAX, k::nesting::limit());
+        (self.left, self.max, self.statement) = (usize::MAX, k::nesting::limit(), true);
         let mut params = vec![];
         while let Pi(a, b) = self.a.get(t) && (self.a.get(b) != Empty(0) || !matches!(self.a.get(a), Id(..))) {
             let ty = self.term(a, 0, false);
@@ -568,7 +570,8 @@ impl<'a> Printer<'a> {
             return Some(self.term(body, power, false))
         }
         let h = self.bind(None, test, true);
-        let text = self.term(body, power, false);
+        // What finds it also finds it in bars.
+        let text = self.term(body, power, false).replace(&format!("Squash::mk({h})"), &h);
         let part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '\'' | '?');
         let (mut out, mut rest) = (String::new(), text.as_str());
         while let Some(at) = rest.find(&h) {
@@ -704,8 +707,8 @@ impl<'a> Printer<'a> {
         let number = self.is_number(x);
         let (p, q) = (x, y);
         let (mut x, mut y) = (self.value(p, COMPARE + 1, number), self.value(q, COMPARE + 1, !number));
-        // `x == x` would hide what is different.
-        if x == y && !self.full && self.left > 0 && !self.same(p, q) {
+        // `x == x` would hide what is different, unless that is only a proof in bars.
+        if x == y && !self.full && self.left > 0 && !self.same(p, q) && !read_back::differing(self.m, self.a, p, q).is_empty() {
             self.full = true;
             (x, y) = (self.value(p, COMPARE + 1, number), self.value(q, COMPARE + 1, !number));
             self.full = false;
@@ -906,7 +909,9 @@ impl<'a> Printer<'a> {
     fn applied(&mut self, head: String, args: &[(E, bool)]) -> String {
         if args.is_empty() { return head }
         if let &[(x, true)] = args && let Some(sign) = self.sign(x) { return format!("{head}({sign})") }
-        let args: Vec<_> = args.iter().map(|&(x, known)| self.value(x, 0, known)).collect();
+        // Any proof in bars does as well as another. Whoever reads a statement again needs one that is found.
+        let hidden = |p: &Self, x| !p.full && !p.statement && !matches!(p.a.get(p.a.solved(x)), Meta(_)) && p.a.in_bars(p.m, x);
+        let args: Vec<_> = args.iter().map(|&(x, known)| if hidden(self, x) { "_".into() } else { self.value(x, 0, known) }).collect();
         format!("{head}({})", args.join(", "))
     }
 
@@ -1824,16 +1829,22 @@ impl<'a> Printer<'a> {
         }
     }
 
+    /// Whether brackets mean this type: it is `List`, and its constructors go by their names.
+    fn is_list(&mut self, family: u32) -> bool {
+        let f = &self.m.families[&family];
+        f.owner == "List" && ["Nil", "Cons"].iter().all(|own| f.named_constructor(own)
+            .is_some_and(|id| self.m.spelling(id, own, false) == *own))
+    }
+
     fn list(&mut self, id: u32, args: &[E], known: bool) -> Option<(u8, String)> {
-        let f = &self.m.families[&self.m.built_by(id)?];
-        if f.owner != "List" || f.named_constructor("Cons") != Some(id) { return None }
-        let name = self.name(id)?;
-        if self.m.spelling(id, &name, false) != "Cons" { return None }
+        let family = self.m.built_by(id)?;
+        if !self.is_list(family) { return None }
+        // Alone it doesn't tell its type, as `Nil<A>` does.
+        if let [_] = args { return known.then(|| (ATOM, "[]".into())) }
         let [_, first, mut rest] = args[..] else { return None };
         let mut items = vec![first];
         while let Some([x, tail]) = self.constructed(rest, "List", "Cons").as_deref() { items.push(*x); rest = *tail; }
         let closed = self.constructed(rest, "List", "Nil").is_some();
-        if items.len() == 1 && !closed { return None }
         let mut parts = vec![];
         for (i, x) in items.into_iter().enumerate() {
             if self.left == 0 || self.max <= 16 && i == 8 { parts.push("…".into()); break }
@@ -1890,7 +1901,7 @@ impl<'a> Printer<'a> {
             && let Some((&base, params)) = of.split_last() && args.iter().enumerate().all(|(i, &x)| self.kept(family, params, i, x).is_some_and(|x| self.same(x, base)))
         {
             let scrutinee = self.term(base, 1, false);
-            let (pattern, body) = self.arm(head, &f.ctors[0], known);
+            let (pattern, body) = self.arm(head, &f.ctors[0], false, known);
             return (0, format!("match {scrutinee} {{ {pattern} => {body} }}"));
         }
         let head = self.lambda(head, false);
@@ -1898,11 +1909,11 @@ impl<'a> Printer<'a> {
     }
 
     /// Pattern and body of an arm, from the function that stands for it.
-    fn arm(&mut self, minor: E, shape: &nominal::Shape, known: bool) -> (String, String) {
-        self.case(minor, &shape.name, shape.fields, shape.children.len(), &shape.labels, known)
+    fn arm(&mut self, minor: E, shape: &nominal::Shape, list: bool, known: bool) -> (String, String) {
+        self.case(minor, (&shape.name, list), shape.fields, shape.children.len(), &shape.labels, known)
     }
 
-    fn case(&mut self, mut body: E, name: &str, fields: usize, results: usize, labels: &[String], known: bool) -> (String, String) {
+    fn case(&mut self, mut body: E, (name, list): (&str, bool), fields: usize, results: usize, labels: &[String], known: bool) -> (String, String) {
         let start = self.scope.len();
         let mut binders = vec![];
         while binders.len() < fields + results && let Lam(ty, inner) = self.a.get(body) {
@@ -1931,8 +1942,12 @@ impl<'a> Printer<'a> {
                 else { labels.get(i).filter(|l| *l != "_").cloned() };
             names.push(self.bind(hint.or(label), ty, used));
         }
-        let mut pattern = self.write(name);
-        if fields != 0 { pattern += &format!("({})", names[..fields].join(", ")) }
+        let mut pattern = match &names[..fields] {
+            [] if list => "[]".into(),
+            [x, rest] if list => format!("[{x}, ..{rest}]"),
+            [] => self.write(name),
+            fields => self.write(name) + &format!("({})", fields.join(", ")),
+        };
         if names[fields..].iter().any(|n| n != "_") { pattern += &format!(" with ({})", names[fields..].join(", ")) }
         let body = self.value(body, 0, known);
         self.scope.truncate(start);
@@ -1969,12 +1984,13 @@ impl<'a> Printer<'a> {
         {
             return (10, format!("{} + {}", self.term(base, 10, true), self.term(x, 11, true)));
         }
-        let arms = vec![(self.write("0"), self.value(base, 0, known)), self.case(step, "Succ", 1, 1, &[], known)];
+        let arms = vec![(self.write("0"), self.value(base, 0, known)), self.case(step, ("Succ", false), 1, 1, &[], known)];
         self.chosen(x, motive, 0, arms, &[])
     }
 
     fn recursor(&mut self, id: u32, args: &[E], known: bool) -> Option<(u8, String)> {
-        let f = self.m.families.get(self.m.recursors.get(&id)?)?;
+        let family = *self.m.recursors.get(&id)?;
+        let f = self.m.families.get(&family)?;
         if f.co || f.members != 1 { return None }
         let motive = f.params.len();
         let scrutinee = motive + 1 + f.ctors.len() + f.indices;
@@ -1985,7 +2001,8 @@ impl<'a> Printer<'a> {
             let arms = if first { [minors[0], minors[1]] } else { [minors[1], minors[0]] };
             if let Some(found) = self.conditional(x, args[motive], arms, rest, known) { return Some(found) }
         }
-        let arms = minors.iter().zip(&f.ctors).map(|(&minor, shape)| self.arm(minor, shape, known)).collect();
+        let list = self.is_list(family);
+        let arms = minors.iter().zip(&f.ctors).map(|(&minor, shape)| self.arm(minor, shape, list, known)).collect();
         Some(self.chosen(x, args[motive], f.indices, arms, rest))
     }
 

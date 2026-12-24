@@ -1,6 +1,6 @@
 ---
 title: `if a < b` fails on lists, Int and String, which have a Compare
-status: open
+status: closed
 labels: [classes,library,elaborator]
 area: language
 milestone: [none]
@@ -32,3 +32,9 @@ Found on 2026-12-24 by trying every comparison on every type of the library that
 ## Done when
 
 `if a < b` and `if a <= b` work for every type with a `Compare`, and in `<A: Compare>`.
+
+## Log
+
+- 2026-12-24: Done. `a < b` on lists is `List::Lt(a, b)`, and `Compare::lt_test` is about the `<` of any order. If no instance fits directly, the search for
+  instances now looks for the order of the type of `a` and compares its `<` with `List::Lt`. `<=` is a negation there, and has a test of its own if the inside has none.
+  So it works for one's own types too, and inside of `∧`, `∨` and `¬` (`crates/k1-cli/tests/less.hthr`). A relation that isn't the `<` of its type stays without a test.

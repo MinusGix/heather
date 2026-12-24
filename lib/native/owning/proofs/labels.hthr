@@ -1,0 +1,137 @@
+// What is handed over at a label: values, their blocks, and a heap in which all others are as they were.
+//
+// There is one notion for every label, and the ways out of a routine are labels that keep nothing. It is said from the point of
+// view of a state on the way there, so it can be carried back over each step (`handed_back`).
+import std::core;
+import std::core::bool::{ impossible_tf };
+import std::core::fintype::{ NoDup };
+import std::num::nat;
+import std::word;
+import std::data::list::list;
+import native::table;
+import native::value;
+import native::code;
+import native::program;
+import native::owning::memory;
+import native::owning::memory_says;
+import self::one_block;
+import self::raw_runs;
+import self::ends;
+import self::in_step;
+import self::five_in_step;
+
+namespace Native {
+    namespace Owning {
+        namespace InHeap {
+            // The heap comes first, or it is the one that the label has.
+            fn Heap_comes<X>(C: Heap_code, H: Heap_is::<X>(C), t: Table<Value>, heap: Option<List<Nat>>, m: X, new, ys: List<Value>) → Sort {
+                match heap {
+                    None => ys == append(H.moving(m), new),
+                    Some(h) => Pair<ys == new, vals_at(t, h) == Some(H.moving(m))>
+                }
+            }
+
+            // Seen from a state with `now`, the names `who` and the blocks `bs`: the label `to` gets `zs` in the old code and `ys`
+            // in the new one. `names` are those of the blocks that the label keeps. The blocks of the values have none here.
+            struct Handed<X>(C: Heap_code, H: Heap_is::<X>(C), was: Contents(), given: List<Nat>, now: Now, t: Table<Value>, who: Names(), bs: Contents(), to: Label, zs, ys: List<Value>) {
+                m: X,
+                after: Contents(),
+                names: Names(),
+                new: List<Value>,
+                blocks: List<Option<Nat>>,
+                holds: H.Holds(m, after),
+                heap: Heap_comes(C, H, t, to.heap, m, new, ys),
+                long: len(H.moving(m)) == len(C.moving),
+                kept: Kept(after, zs, new, blocks),
+                apart: NoDup(there_are(blocks)),
+                keeps: (v: Nat) → Places::has(to.keeps, v) == true → Places::has(now.ours, v) == true,
+                still: (c, v: Nat) → Places::has(to.keeps, v) == true → who(c) == Some(v) → Pair<names(c) == Some(v), after(c) == bs(c)>,
+                from: (c, v: Nat) → names(c) == Some(v) → Pair<Places::has(to.keeps, v) == true, who(c) == Some(v)>,
+                theirs: (c: Nat) → Places::has(given, c) == false → There(was(c)) → Pair<Pair<names(c) == None, Places::has(there_are(blocks), c) == false>, after(c) == was(c)>,
+                free: (c: Nat) → Places::has(there_are(blocks), c) == true → names(c) == None,
+                no_more: (c: Nat) → There(after(c)) → Or<There(names(c)), Or<Places::has(there_are(blocks), c) == true, Pair<Places::has(given, c) == false, There(was(c))>>>
+            }
+
+            // # Back over a step
+            // What a step has done to the values that were there before, so far as a label can keep them: those that are still ours
+            // were ours, and their blocks are the same ones and as they were.
+            struct Stayed(now, next: Now, who, names: Names(), bs, after: Contents(), size: Nat) {
+                ours: (v: Nat) → v < size → Places::has(next.ours, v) == true → Places::has(now.ours, v) == true,
+                on: (c, v: Nat) → v < size → Places::has(next.ours, v) == true → who(c) == Some(v) → Pair<names(c) == Some(v), after(c) == bs(c)>,
+                back: (c, v: Nat) → v < size → Places::has(next.ours, v) == true → names(c) == Some(v) → who(c) == Some(v)
+            }
+
+            // A label may be used from here on. What it keeps are values that are there, and so is its heap.
+            struct Label_fits(to: Label, vals, t: Table<Value>) {
+                old: (v: Nat) → Places::has(to.keeps, v) == true → v < vals.size,
+                heap: (h: List<Nat>) → to.heap == Some(h) → Exists<List<Value>>(|vs| vals_at(t, h) == Some(vs))
+            }
+
+            theorem below_too(a, b, c: Nat, low: a < b, more: b <= c): a < c { by omega }
+
+            theorem label_later({ to: Label }, { vals, vals2, t, u: Table<Value> }, f: Label_fits(to, vals, t), more: vals.size <= vals2.size, g: Grows(t, u)): Label_fits(to, vals2, u) {
+                Label_fits::mk(|v, in_| below_too(v, _, _, f.old(v, in_), more), |h, is| {
+                    let vs = f.heap(h, is);
+                    ⟨vs.witness, vals_grow(g, h)(vs.witness, vs.proof)⟩
+                })
+            }
+
+            theorem heap_back<X>(C: Heap_code, H: Heap_is::<X>(C), { vals, t, u: Table<Value> }, g: Grows(t, u), m: X, new, ys: List<Value>, to: Label, f: Label_fits(to, vals, t)): Heap_comes(C, H, u, to.heap, m, new, ys) → Heap_comes(C, H, t, to.heap, m, new, ys) {
+                match e: to.heap {
+                    None => |is| is,
+                    Some(h) => |is| {
+                        let vs = f.heap(h, e);
+                        (is.fst, vs.proof.trans((vals_grow(g, h)(vs.witness, vs.proof)).symm.trans(is.snd)))
+                    }
+                }
+            }
+
+            // **What is handed over after a step is handed over from before it.**
+            theorem handed_back<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now, next: Now }, { vals, t, u: Table<Value> }, { who, names: Names() }, { bs, after: Contents() }, { to: Label }, { zs, ys: List<Value> }, g: Grows(t, u), f: Label_fits(to, vals, t), s: Stayed(now, next, who, names, bs, after, vals.size), h: Handed(C, H, was, given, next, u, names, after, to, zs, ys)): Handed(C, H, was, given, now, t, who, bs, to, zs, ys) {
+                Handed::mk(h.m, h.after, h.names, h.new, h.blocks, h.holds, heap_back(C, H, g, h.m, h.new, ys, to, f)(h.heap), h.long, h.kept, h.apart,
+                    |v, in_| s.ours(v, f.old(v, in_), h.keeps(v, in_)),
+                    |c, v, in_, has_| {
+                        let one = s.on(c, v, f.old(v, in_), h.keeps(v, in_), has_);
+                        let two = h.still(c, v, in_, one.fst);
+                        (two.fst, two.snd.trans(one.snd))
+                    },
+                    |c, v, has_| {
+                        let one = h.from(c, v, has_);
+                        (one.fst, s.back(c, v, f.old(v, one.fst), h.keeps(v, one.fst), one.snd))
+                    }, h.theirs, h.free, h.no_more)
+            }
+
+            // `v0` was handed on or given back, and `New` is what got a name. That can't be a value from before.
+            theorem stayed_changed<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now: Now }, next: Now, { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), v0: Nat, m2: X, to: Changed(C, H, was, given, v0, s.who, s.bs, m2), { New: Nat → Nat → Sort }, from: Names_from(s.who, to.names, v0, New), newer: (c, v: Nat) → New(c, v) → v < vals.size → Empty, ours: (v: Nat) → v < vals.size → Places::has(next.ours, v) == true → Pair<v == v0 → Empty, Places::has(now.ours, v) == true>): Stayed(now, next, s.who, to.names, s.bs, to.now, vals.size) {
+                Stayed::mk(|v, low, mine| (ours(v, low, mine)).snd, |c, v, low, mine, has_| to.others(c, v, has_, (ours(v, low, mine)).fst), |c, v, low, mine, has_| match from(c, v, has_) {
+                    Inl(before) => before.fst,
+                    Inr(new_) => false_elim(newer(c, v, new_, low))
+                })
+            }
+
+            theorem stayed_same(now, next: Now, who: Names(), bs: Contents(), size: Nat, ours: (v: Nat) → v < size → Places::has(next.ours, v) == true → Places::has(now.ours, v) == true): Stayed(now, next, who, who, bs, bs, size) { Stayed::mk(ours, |_, _, _, _, has_| (has_, Refl()), |_, _, _, _, has_| has_) }
+
+            // One step after another.
+            theorem stayed_both({ now, then, next: Now }, { who, names, names2: Names() }, { bs, after, after2: Contents() }, { size: Nat }, a: Stayed(now, then, who, names, bs, after, size), b: Stayed(then, next, names, names2, after, after2, size)): Stayed(now, next, who, names2, bs, after2, size) {
+                Stayed::mk(|v, low, mine| a.ours(v, low, b.ours(v, low, mine)), |c, v, low, mine, has_| {
+                    let one = a.on(c, v, low, b.ours(v, low, mine), has_);
+                    let two = b.on(c, v, low, mine, one.fst);
+                    (two.fst, two.snd.trans(one.snd))
+                }, |c, v, low, mine, has_| a.back(c, v, low, b.ours(v, low, mine), b.back(c, v, low, mine, has_)))
+            }
+
+            // A new number is none from before.
+            theorem not_new(size, v: Nat, { T: Sort }, is: Pair<v == size, T>, low: v < size): Empty { lt_irrefl(size, carry(|v: Nat| v < size, _, _, is.fst, low)) }
+
+            theorem still_ours(size: Nat, ours: List<Nat>, v: Nat, low: v < size, mine: Places::has(Cons(size, ours), v) == true): Pair<v == size → Empty, Places::has(ours, v) == true> {
+                have other: v == size → Empty = |is| lt_irrefl(size, carry(|v: Nat| v < size, _, _, is, low));
+                (other, (has_cons_else(size, ours, v, other)).symm.trans(mine))
+            }
+
+            theorem ours_without(ours: List<Nat>, v0, v: Nat, mine: Places::has(without(ours, [v0]), v) == true): Pair<v == v0 → Empty, Places::has(ours, v) == true> {
+                have other: v == v0 → Empty = |is| impossible_tf(mine.symm.trans((mapped(Places::has(without(ours, [v0])), is)).trans(without_here(ours, v0))));
+                (other, (without_else(ours, v0, v, other)).symm.trans(mine))
+            }
+        }
+    }
+}

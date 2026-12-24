@@ -25,14 +25,14 @@ accepted either way.
 A loop that changes two variables through calls has the same cost, in the equation that Heather writes for it:
 
 ```heather
-import std::core; import std::num; import std::data::list::list; import std::cost::operation;
+import std::core; import std::num; import std::data::list::list; import std::core::callable;
 
-fn one<F: Operation<ℕ, ℕ>>(f: &mut F, x: ℕ) { let _ = f.call(x); }
-fn call_all<F: Operation<ℕ, ℕ>>(f: &mut F, n: &mut ℕ, xs: List<ℕ>) { for x in xs { one(&mut f, x); n := n + 1; } }
+fn one<F: Callable<ℕ, ℕ>>(f: &mut F, x: ℕ) { let _ = f.call(x); }
+fn call_all<F: Callable<ℕ, ℕ>>(f: &mut F, n: &mut ℕ, xs: List<ℕ>) { for x in xs { one(&mut f, x); n := n + 1; } }
 ```
 
 20 million steps aren't enough for one of its entries. Without `n` all of the file is replayed. I haven't looked at the term, so the cause is a guess. Seven such equations in `lib/std/cost`,
-for instance `push_all::loop_eq` and `merge#agrees`, and what rests on them, are most of the 29 that `costs_in_the_small_kernel` leaves unfinished.
+for instance `push_all::loop_eq` and `merge#agrees`, and what rested on them, were most of the 29 that `costs_in_the_small_kernel` left unfinished. The programs there are lent nothing any more, and with that 16 are left.
 
 The other large cost in this kernel is [[proofs-in-definitions-as-theorems]].
 

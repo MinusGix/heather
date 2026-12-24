@@ -77,7 +77,7 @@ impl Ast<'_> {
             // The tree already means the same. Only the formatter needs these.
             Character(_) | BorrowMut(_) | ImplicitUnit(_) | Record(_) | Definition(_) | Induction(_) | PrefixCapture(_)
             | QuestionHole(_) | Goal(..) | Fills(..) | HaveParts(_) | BindingMatch(_) | Action(..) | RunFirst(..) | Calculation(_) | Signature(_)
-            | BracedPattern(_) | NamedTuple(..) => return None,
+            | BracedPattern(_) | ListPattern(..) | NamedTuple(..) => return None,
 
             Modifier(_, word) => match self[word.kind] {
                 "priv" | "interface" => return None,
@@ -124,8 +124,6 @@ impl Ast<'_> {
             Suffices(id, ..) => (self[id].span, "`suffices` is not supported. Prove it first, with `have h: P := …;`".into()),
             LoopInvariant(_, e) => (self[e].span, "`invariant` is not supported. Leave it out, and use a rule such as `Loop::repeat_rule` in a theorem about the loop".into()),
             CodeBind(id) => (self[id].span, "`let code` is not supported".into()),
-
-            ListPattern(id, _) => (self[id].span, "a list pattern is not supported. Write `Nil` or `Cons(x, rest)`".into()),
 
             DotHole(id) => (self[id].span, "`·` is not supported. Write `λ x => …`, or `_` for a value that can be found".into()),
             Decreasing(_, name) => (name.span, format!("`decreasing {}` is not supported. Leave it out: `omega` looks for the proof in scope", self[name.kind])),

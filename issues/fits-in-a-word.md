@@ -25,8 +25,9 @@ theorem checksum_adds(xs: List<u32>, fits: Fits<u64>(xs.len())): …   // propos
 `Fits<N>(n)` comes with `import std::word;`. `N` is any kind of number: `u8` to `u64`, where it is `n < 2 ^ 64` and the like, and ℕ, where it always holds. The kinds are instances of a class,
 `Natural<N>` ([natural.hthr](../lib/std/num/natural.hthr)), which took the place of `SubNat` and `NatArith` from the old library.
 
-- `omega` and `ground` see through it, in hypotheses and goals, on words as fast as with the limit written out. On words the two are the same by computing, so a proof of one is a proof of the other.
+- `omega` and `ground` see through it on words, in hypotheses and goals, as fast as with the limit written out. On words the two are the same by computing, so a proof of one is a proof of the other.
 - `omega` also knows what `+`, `-`, `*`, `/` and `%` are for any `N`, as long as the result fits.
+- **For an open `N`** `omega` doesn't take `Fits<N>(n)` apart, since that made proofs on words slower ([[omega-takes-the-general-rule-first]]). Three theorems do it: `N.whole(h)` says `(N.of(n)).toNat() = n`, `N.fits_itself(x)` and `N.fits_less(h, le)`.
 - As a precondition of a compiled program it is like the limit written out: `Fits<u8>(x.toNat())` is tested at each call, and `Fits<u64>(len(xs))` costs nothing, since a list in memory is never longer.
 - [words.hthr](../crates/k1-cli/tests/words.hthr) has an example of each.
 

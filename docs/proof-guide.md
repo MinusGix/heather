@@ -135,7 +135,12 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   matter: a fact about `Byte` also rewrites `Bits(8)`.
 - `apply f(…); rest` ends the call early, and `rest` proves the one thing it still needs. If it needs
   more, prove them by name: `apply f; ?up := …; ?down := …;`. The names are those of the parameters.
-  `apply f;` alone prints what `f` needs.
+  `apply f;` alone prints what `f` needs. A proof that you write counts, also if `f` has a default for it.
+- `if h: _ { … } else { … }` is about the next test that the goal takes, so a proof doesn't repeat a test of the program.
+  In each branch, `h` says it, and the goal has taken its step. If the test is inside of a function, `rw(f);` first.
+- If `f` ends in `Q(t)` for a `Q` that it takes, as an induction does, `apply` finds `t` in the goal, and `Q` is the
+  goal for any value in its place. So `t` can be a term, as in `apply Nat::rule(n = len(xs) / 2);`. If the goal says
+  nothing about `t`, or has several, the message says so.
 - `f(x, ?long); ?long := …;` puts a proof after the call that uses it. The proof sees what is in scope
   at the call. `?long: T := …;` also says what it proves.
 - `match x { _ => by omega }` runs the same proof in every case, and `match (a, b) { _ => … }` in every
@@ -156,7 +161,7 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
     text around it doesn't say what it is.
   - `?3` is something the elaborator still has to find.
 - `match` on an argument is induction. Call the theorem on the smaller value. A part
-  of a part is smaller too: `Cons(a, Cons(b, rest))` may recurse on `rest`.
+  of a part is smaller too: `[a, b, ..rest]` may recurse on `rest`.
 - In an arm of `match x { … }`, `x` is what the arm says it is, in the goal and in everything in scope
   that mentions it. With `h: 0 < n`, the first arm of `match n { 0 => …, k + 1 => … }` has `h: 0 < 0`.
   `match f(n) { true => …, false => … }` does the same for `f(n)`, as far as it is written that way. Four
@@ -246,6 +251,11 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   `_` for one argument. If two hypotheses say different things and the choice shows later, it is
   an error that names both. A function takes the oldest proof of a statement, and wants the
   proof of an `∃` written. Data is never searched for.
+- `∥P∥` is `P` with its proof hidden: any two proofs of it are the same. A function that needs a proof takes it in
+  this form, as in `entry(k: ℕ, inside: ∥k < n∥)`. Then `entry(k, p)` and `entry(k, q)` are one term, for a
+  statement and for every tactic, and `rw` with `i = j` takes the proof along. A proof `h: k < n` can be given as it
+  is. `omega` and `ground` read `∥k < n∥` and prove it, and it does where `k < n` is wanted, since that can be tested.
+  Goals show such a proof as `_`. Take it in bars in a theorem about `entry(k, h)` too: then `_` finds it at each use.
 - `theorem f(n, d: Nat, pos: 0 < d := by omega)` runs `omega` at each call that leaves
   `pos` out, if nothing in scope proves it.
 - `class Order<A: Setoid> { … }` is a class that needs another one. `<K: Order>`
@@ -393,13 +403,16 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
 - `f::loop_eq(i, total)` says what one round does, for any values of the variables:
   `Loop::run(f::loop, (i, total))` is a choice between the next round and the result.
   Use it as you use `f_eq`, usually in an induction.
-- A proof about a loop often needs no induction. `Loop::keeps` ([loop.hthr](../lib/std/loop.hthr)) takes the loop,
-  a claim that every round keeps, the state before the first round, and what one wants of the result.
-  `import std::word;` brings it, or `import std::loop;`:
+- A proof about a loop often needs no induction. `Loop::keeps` ([loop.hthr](../lib/std/loop.hthr)) takes the loop and
+  a claim that every round keeps. `import std::word;` brings it, or `import std::loop;`:
 
   ```heather
-  Loop::keeps(below::loop(n), λ i s => s + i == up_to(i), (0, 0), Q = λ s => s + n == up_to(n),
-      round = λ i s h same => by omega)
+  theorem move_all(n: Nat): move(n) == n {
+      rw(move);                                                     // now the loop is in the goal
+      apply Loop::keeps(move::loop, λ now => now.fst + now.snd == n);
+      ?round := λ now more same => by omega;
+      ?end := λ now stop same => by omega;
+  }
   ```
 
   | Loop | The claim is about | `round` gets, before the claim |
@@ -409,10 +422,14 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
   | `for i in w`, with a word `w` | `λ i now`: the same, with a number `i` | `i now h`, with a word `i` |
   | `while` | `λ now`: the variables | `now h`, where `h` is the test |
 
-  `start` says that the claim holds before the first round, and `end` that it gives `Q` at the end. For a `while`, `end`
-  gets the state, that the test fails, and the claim. `by ground` tries both if you leave them out. After
-  `apply Loop::keeps(…);` each of the three that is missing is a goal. If a goal shows as `Pair<…>.Round(…)`, write its
-  `λ` and look again ([why](../issues/goal-is-a-field-of-a-known-instance.md)).
+  `start` says that the claim holds before the first round, and `end` that it gives the goal, with the result of the loop
+  as a variable. For an `if` in the round, `if less: _ { … } else { … }` takes the test from the goal
+  ([plain_search](../examples/loops-sketch/plain_search.hthr)). For a `while`, `end` gets the state, that the test fails, and the claim. `by ground` tries both if you
+  leave them out. With two loops, `?end` of the first is where the second is proved, in the order of the program
+  ([checksum](../examples/loops-sketch/checksum.hthr)). `_` for the loop takes the first one that runs.
+
+  As a term it also needs the variables before the first round, and what you want of the result:
+  `Loop::keeps(move::loop, λ now => …, (n, 0), Q = λ now => now.snd == n, round = …, end = …)`.
 - `Loop::reads` is for a list whose elements stand for something that changes on the way, as the names of files do. Its
   claim is about what was read. `Loop::each_same` says that a value that no round changes is the same at the end, and
   `Loop::each_rule` is about the rest of the list in place of the elements that are done.
@@ -446,7 +463,7 @@ fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= len(xs)) → u64 {
 - `+ - * / %`, `-x`, `& | ⊕`, `<<`, `>>` and the comparisons work on words, without signs. `x + y` *is*
   `BitVec::add(x, y)`, so theorems about one are about the other. Arithmetic wraps, `x / 0` is the largest word, and
   `x % 0` is `x`. The count of a shift can be a number or a word.
-- **A number takes the type that is expected**, also inside `Some(0)`, `Cons(1, xs)` or `[1, 2]`. In `x + 1` it is the
+- **A number takes the type that is expected**, also inside `Some(0)`, `[1, ..xs]` or `[1, 2]`. In `x + 1` it is the
   type of `x`. After `let mut i = 0`, the first use of `i` that needs another type decides. With nothing to tell, it
   is a `Nat`. A number that doesn't fit is an error, and never cut off. In a call inside another generic call, write the
   type, as in `f(g((1: u8)))` ([issue](../issues/number-in-a-nested-generic-call-k1.md)).
@@ -454,8 +471,8 @@ fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= len(xs)) → u64 {
 - **`xs[i]`** takes a number or a word, reads, and with `xs[i] := v;` writes. `omega` finds that `i` is in range from
   the tests around it and the hypotheses. If it can't, the error shows values for which it isn't: `counterexample to
   i.toNat() < len(xs)`. In `a && xs[i] == 0`, the second part knows that `a` holds.
-  If a hypothesis `h` says exactly that `i` is in range, `h` is the proof, so `xs[i]` is `at(xs, i, h)`. Of several,
-  the first counts. An argument with `:= by omega` that a call leaves out is found in the same way.
+  Which proof it finds makes no difference: `xs[i]` in a program and `xs[i]` in a theorem about it are one term. Any
+  function has this if it takes its proof in bars, as `at(xs, i, h: ∥i < len(xs)∥)` does.
 - `omega` knows how words count: that `i < n` keeps `i + 1` from wrapping, what `/`, `%`, `&` and shifts bound, and that
   words with the same number are equal. It also uses what you proved before with `have h: i.toNat() < len(xs) := …;`.
 - `for i in n` counts from 0 to a number or a word. In the body it knows `i < n`. `for x in xs` goes over a list,

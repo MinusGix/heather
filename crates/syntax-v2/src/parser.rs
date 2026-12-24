@@ -2655,6 +2655,39 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         })
     }
 
+    /// `[x, y]` is `Cons(x, Cons(y, Nil))`, and `[x, ..rest]` is `Cons(x, rest)`.
+    fn list_pattern(&mut self) -> Parsed<PatId> {
+        let start = self.start();
+        let open = self.bump().span;
+        let (mut items, mut rest) = (vec![], None);
+        while self.kind() != RBracket {
+            if self.kind() == Dot {
+                if items.is_empty() { return self.error("an item before `..`, as in `[x, ..rest]`") }
+                self.bump();
+                self.need(Dot, "`..` before the rest of the list")?;
+                rest = Some(self.pattern()?);
+                break;
+            }
+            items.push(self.pattern()?);
+            if !self.eat(Comma) { break }
+        }
+        self.need(RBracket, "`]`, or a comma")?;
+        let close = self.ast[TokId(self.pos.0 - 1)].span;
+        let put = |p: &mut Self, at: Span, name: &'static str, parts: Vec<PatId>| {
+            let name = p.intern_name(at, name);
+            // With its parts, even if there are none, it can't be a variable.
+            p.ast.patterns.push(p.node(start, Pattern::Path(vec![name], Some(parts))));
+            PatId(p.ast.patterns.len() as u32 - 1)
+        };
+        let mut whole = match rest { Some(rest) => rest, None => put(self, close, "Nil", vec![]) };
+        for (i, item) in items.into_iter().enumerate().rev() {
+            let at = if i == 0 { open } else { self.ast[item].span };
+            whole = put(self, at, "Cons", vec![item, whole]);
+        }
+        self.ast.syntax.push(Surface::ListPattern(whole, rest));
+        Ok(whole)
+    }
+
     fn pattern(&mut self) -> Parsed<PatId> {
         self.nested(|p| {
             let start = p.start();
@@ -2674,24 +2707,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     } else { None };
                     Pattern::Path(path, args)
                 }
-                LBracket => {
-                    p.bump();
-                    let mut items = Vec::new();
-                    let mut tail = None;
-                    while !p.eat(RBracket) {
-                        if p.eat(Dot) {
-                            p.need(Dot, ".. before list tail")?;
-                            tail = Some(p.pattern()?);
-                            p.need(RBracket, "] after list tail")?;
-                            break;
-                        }
-                        items.push(p.pattern()?);
-                        if p.eat(RBracket) { break; }
-                        p.need(Comma, ", or ]")?;
-                    }
-                    p.ast.syntax.push(Surface::ListPattern(PatId(p.ast.patterns.len() as u32), tail));
-                    Pattern::Tuple(items)
-                }
+                LBracket => return p.list_pattern(),
                 LBrace => {
                     p.bump();
                     let fields = p.braced_fields()?;

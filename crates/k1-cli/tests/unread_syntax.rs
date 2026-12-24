@@ -54,7 +54,6 @@ const REFUSED: &[(&str, &str)] = &[
     ("fn f(n: Nat) → Nat { var i := 0; while i.lt_bool(n) invariant nosuch decreases n - i { i = i + 1; } i }", "`invariant` is not supported. Leave it out, and use a rule such as `Loop::repeat_rule` in a theorem about the loop\n"),
     ("fn f(a: Nat) → Nat { let code x := a; x }", "`let code` is not supported\n"),
     // Patterns.
-    ("struct P { a: Nat, b: Nat } fn f(p: P) → Nat { match p { [a, b, ..rest] => a } }", "a list pattern is not supported. Write `Nil` or `Cons(x, rest)`\n"),
     ("fn f(n: Nat) → Nat { match h: n as λ x => Nat { _ => 3 } }", "`match h: …` can't have a type after `as`. Leave out `as`, or `h: `\n"),
     // Expressions.
     ("fn twice(f: Nat → Nat, x: Nat) → Nat { f(f(x)) } fn g(x: Nat) → Nat { twice(Succ(·), x) }", "`·` is not supported. Write `λ x => …`, or `_` for a value that can be found\n"),
