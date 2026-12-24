@@ -10,7 +10,7 @@ pub(super) struct Imports<'a> {
     pub flat: Option<(Vec<u8>, Vec<&'a super::Signature>)>,
     pub view: RegistryView,
     pub instances: BTreeMap<u32, String>,
-    /// The instances of each class, and what else an importer sees of them.
+    /// The instances of each class, and what they are.
     classes: BTreeMap<String, (RegistryDelta, Vec<u8>)>,
     tables: Hashes,
 }
@@ -75,7 +75,6 @@ impl<'a> Imports<'a> {
                 field(bytes, sym.module.as_bytes());
                 field(bytes, sym.name.as_bytes());
                 bytes.extend(sig.interface);
-                if let Some(value) = sig.unfolding { bytes.extend(value) }
             }
         }
         let found = Self { flat: None, tables: view.table_hashes(), view, instances, classes };

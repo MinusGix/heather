@@ -1,0 +1,150 @@
+// Real numbers that are known up to some multiples of `1/2^p`. A long calculation stays
+// with whole numbers of about `p` binary digits, and counts how much is lost.
+export import std::num::creal::approx;
+import std::num::rat::round;
+
+// `count` is a whole number.
+struct Rounded(x: CReal, p: ℕ) {
+    count: Rat,
+    off: ℕ,
+    near: |x - ofRat(count) * ofRat(inv_pow2(p))| <= CReal::field.of_nat(off) * ofRat(inv_pow2(p)),
+}
+
+// `x` is near `v * u` and `y` near `w * u`, and `z` is `v * w * u` rounded. Then `x * y` is
+// near `z * u`, since `x * y - v * u * (w * u)` is `(x - v * u) * y + v * u * (y - w * u)`.
+theorem Bound::product_near<K: OrderedField>(
+    { x, y, u, v, w, z, o, r, m, n, b, e: K },
+    hu: 0 <= u,
+    hx: |x - v * u| <= o * u,
+    hy: |y - w * u| <= r * u,
+    hv: |v| <= m,
+    hw: |w| <= n,
+    new: |v * w * u - z| <= 1,
+    grown: (o * (n + r) + m * r) * u <= b,
+    total: e ≈ b + 1,
+): |x * y - z * u| <= e * u
+{
+    have unit: |u| <= u := by linarith;
+    have size: |y| <= (n + r) * u := by linarith(hy, hw.mul(unit));
+    have left: |(x - v * u) * y| <= b * u - m * r * u * u := by linarith(hx.mul(size), K.mul_le(grown, hu));
+    have right: |v * u * (y - w * u)| <= m * u * (r * u) := hv.mul(unit).mul(hy);
+    have rounded: |(v * w * u - z) * u| <= 1 * u := new.mul(unit);
+    have same: e * u ≈ b * u + u := by ring(total);
+    by linarith(left, right, rounded, same)
+}
+
+namespace ofRat {
+    theorem abs_ceil_near(q: Rat): |ofRat(q)| <= CReal::field.of_nat(abs_ceil(q)) {
+        have whole: |q| <= Rat::of_nat(abs_ceil(q)) := Rat::abs_iff(_, _).mpr(abs_le_abs_ceil(q));
+        ⟨by linarith(le(whole.left), neg(Rat::of_nat(abs_ceil(q))), of_nat(abs_ceil(q))), by linarith(le(whole.right), of_nat(abs_ceil(q)))⟩
+    }
+
+    // `q` rounded to a whole number.
+    theorem floor_near(q: Rat): |ofRat(q) - ofRat(Rat::round(q, 0))| <= 1 { by linarith(near(Rat::round_near(q, 0)), one) }
+}
+
+// The algebra of the theorems below, for any numbers.
+namespace Bound<K: OrderedField>({ x, y, a, b, c, d, e, f, g, m, n, o, r, u, v, w: K }) {
+    theorem whole_product(near: |a - c| <= 1, ha: a ≈ b * u, hb: b ≈ v * w): |v * w * u - c| <= 1 { by linarith(near, (by ring(ha, hb): a ≈ v * w * u)) }
+
+    theorem scaled_near(near: |x - v * u| <= o * u, hw: w ≈ v * u, ha: a ≈ b * u, hb: b ≈ o, small: a <= e): |x - w| <= e {
+        by linarith(near, hw, small, (by ring(ha, hb): a ≈ o * u))
+    }
+
+    theorem moved(near: |x - w| <= e, h: x ≈ y): |y - w| <= e { by linarith }
+
+    theorem twice_rounded(near: |x - a| <= u, new: |a - b| <= u, hb: b ≈ v * u): |x - v * u| <= 2 * u { by linarith }
+
+    theorem sum_near(hx: |x - v * u| <= o * u, hy: |y - w * u| <= r * u, hc: c ≈ v + w, he: e ≈ o + r): |x + y - c * u| <= e * u {
+        by linarith(hx, hy, (by ring(hc): c * u ≈ v * u + w * u), (by ring(he): e * u ≈ o * u + r * u))
+    }
+
+    theorem neg_near(hx: |x - v * u| <= o * u, hc: c ≈ -v): |-x - c * u| <= o * u { by linarith(hx, (by ring(hc): c * u ≈ -(v * u))) }
+
+    theorem one_near(ha: a ≈ 1, hb: a ≈ v * u, ho: o ≈ 0): |1 - v * u| <= o * u { by linarith(ha, hb, (by ring(ho): o * u ≈ 0)) }
+
+    theorem lost(small: a <= e, ha: a ≈ b * u, hb: b ≈ c + d, hc: c ≈ v * f, hf: f ≈ w + g, hd: d ≈ x * g, hv: v ≈ o, hw: w ≈ n, hg: g ≈ r, hx: x ≈ m): (o * (n + r) + m * r) * u <= e {
+        by linarith(small, (by ring(ha, hb, hc, hf, hd, hv, hw, hg, hx): a ≈ (o * (n + r) + m * r) * u))
+    }
+}
+
+// How far a product is off, if its factors are off by `o` and `r`, and at most `m` and `n`.
+fn lost(o, r, m, n: ℕ, u: Rat) → Rat { (Rat::of_nat(o) * (Rat::of_nat(n) + Rat::of_nat(r)) + Rat::of_nat(m) * Rat::of_nat(r)) * u }
+
+theorem lost::le_ceil(o, r, m, n: ℕ, u: Rat):
+    (CReal::field.of_nat(o) * (CReal::field.of_nat(n) + CReal::field.of_nat(r)) + CReal::field.of_nat(m) * CReal::field.of_nat(r)) * ofRat(u) <= CReal::field.of_nat(abs_ceil(lost(o, r, m, n, u)))
+{
+    let a := Rat::of_nat(o) * (Rat::of_nat(n) + Rat::of_nat(r));
+    let b := Rat::of_nat(m) * Rat::of_nat(r);
+    Bound::lost(
+        ofRat::abs_ceil_near(lost(o, r, m, n, u)).right,
+        ofRat::mul(a + b, u),
+        ofRat::add(a, b),
+        ofRat::mul(Rat::of_nat(o), Rat::of_nat(n) + Rat::of_nat(r)),
+        ofRat::add(Rat::of_nat(n), Rat::of_nat(r)),
+        ofRat::mul(Rat::of_nat(m), Rat::of_nat(r)),
+        ofRat::of_nat(o),
+        ofRat::of_nat(n),
+        ofRat::of_nat(r),
+        ofRat::of_nat(m),
+    )
+}
+
+theorem ofRat::product_near(v, w, u: Rat): |ofRat(v) * ofRat(w) * ofRat(u) - ofRat(Rat::round(v * w * u, 0))| <= 1 {
+    Bound::whole_product(floor_near(v * w * u), mul(v * w, u), mul(v, w))
+}
+
+theorem ofRat::near_scaled({ x: CReal }, { v, u, e: Rat }, { o: ℕ }, near: |x - ofRat(v) * ofRat(u)| <= CReal::field.of_nat(o) * ofRat(u), small: ofRat(Rat::of_nat(o) * u) <= ofRat(e)): |x - ofRat(v * u)| <= ofRat(e) {
+    Bound::scaled_near(near, mul(v, u), mul(Rat::of_nat(o), u), of_nat(o), small)
+}
+
+namespace Rounded({ x, y: CReal }, { p: ℕ }) {
+    fn of_same(a: Rounded(x, p), h: x ≈ y) → Rounded(y, p) { Rounded { count: a.count, off: a.off, near: Bound::moved(a.near, h) } }
+
+    fn of_digits(d: Digits(x, p)) → Rounded(x, p) {
+        let count := ofInt(iquot(Rat::round_step(d.value, p)));
+        Rounded { count: count, off: 2, near: Bound::twice_rounded(d.near, ofRat::near(Rat::round_near(d.value, p)), ofRat::mul(count, inv_pow2(p))) }
+    }
+
+    // `n` places of `x`, if so many are known.
+    fn digits({ n: ℕ }, a: Rounded(x, p), slow: Digits(x, n)) → Digits(x, n) {
+        match rle_dec(Rat::of_nat(a.off) * inv_pow2(p), inv_pow2(n)) {
+            Inl(small) => Digits { value: a.count * inv_pow2(p), near: ofRat::near_scaled(a.near, ofRat::le(small)) },
+            Inr(_) => slow,
+        }
+    }
+
+    fn one → Rounded(1, p) {
+        let whole := Rat::of_nat(pow(2, p));
+        Rounded {
+            count: whole,
+            off: 0,
+            near: Bound::one_near(CReal::field.trans(ofRat::congr(scale_inv_pow2(p, 0)), ofRat::one), ofRat::mul(whole, inv_pow2(p)), CReal::field.of_nat_zero),
+        }
+    }
+
+    fn add(a: Rounded(x, p), b: Rounded(y, p)) → Rounded(x + y, p) {
+        Rounded { count: a.count + b.count, off: a.off + b.off, near: Bound::sum_near(a.near, b.near, ofRat::add(_, _), Semiring::of_nat_add(_, _)) }
+    }
+
+    fn neg(a: Rounded(x, p)) → Rounded(-x, p) { Rounded { count: -a.count, off: a.off, near: Bound::neg_near(a.near, ofRat::neg(_)) } }
+
+    fn mul(a: Rounded(x, p), b: Rounded(y, p)) → Rounded(x * y, p) {
+        let u := inv_pow2(p);
+        let off := abs_ceil(lost(a.off, b.off, abs_ceil(a.count), abs_ceil(b.count), u));
+        Rounded {
+            count: Rat::round(a.count * b.count * u, 0),
+            off: Succ(off),
+            near: Bound::product_near(
+                Order::le_of_lt(CReal::pow2_pos(p)),
+                a.near,
+                b.near,
+                ofRat::abs_ceil_near(a.count),
+                ofRat::abs_ceil_near(b.count),
+                ofRat::product_near(a.count, b.count, u),
+                lost::le_ceil(_, _, _, _, _),
+                CReal::field.of_nat_succ(off),
+            ),
+        }
+    }
+}

@@ -358,3 +358,77 @@ fn without_type_of(a: ℕ) → ℕ {
     };
     x
 }
+
+// ## Facts that come later, and calls that change what they pass on
+
+fn place(s, b: ℕ) → ℕ { if b = s { 0 } else { b + 1 } }
+
+theorem later(s, a, b: ℕ, h: ¬(b = s) → a < place(s, b)): b = s ∨ a < place(s, b) {
+    if first: b = s { Inl(first) } else { Inr(h(first)) }
+}
+
+fn halved(n: ℕ) → Option<ℕ> { if n % 2 = 0 { Some(n / 2) } else { None } }
+
+fn size_of(x: ℕ) → ℕ {
+    match halved(x) {
+        Some(k) => k,
+        None => 0
+    }
+}
+
+theorem earlier(s, a, b: ℕ, h: a < place(s, b)): b = s ∨ a < b + 1 {
+    if first: b = s { Inl(first) } else { Inr(h) }
+}
+
+theorem by_have(s, a, b: ℕ, h: ¬(b = s) → a < place(s, b)): b = s ∨ a < place(s, b) {
+    if first: b = s { Inl(first) } else {
+        have less: a < place(s, b) := h(first);
+        have same: place(s, b) = b + 1 := Refl();
+        have one: a <= b := by omega;
+        Inr(by omega)
+    }
+}
+
+theorem later_within(s, t, b: ℕ, h: ¬(b = s) → ¬(b = t) → place(s, b) < place(t, b)): b = s ∨ b = t ∨ b + 1 < b + 1 {
+    if first: b = s { Inl(first) } else { if second: b = t { Inr(Inl(second)) } else { Inr(Inr(h(first, second))) } }
+}
+
+theorem late(x: ℕ, h: size_of(x) < 10): (match halved(x) {
+    Some(k) => k,
+    None => 3
+}) < 10 {
+    match halved(x) {
+        Some(_) => h,
+        None => by omega
+    }
+}
+
+theorem late_lemma(x: ℕ, h: ∀ y: ℕ, size_of(y) < 10): (match halved(x) {
+    Some(k) => k,
+    None => 3
+}) < 10 {
+    match halved(x) {
+        Some(_) => h(x),
+        None => by omega
+    }
+}
+
+fn count_from(n, a, b: ℕ) → ℕ {
+    match n generalizing (b) {
+        0 => 0,
+        _ + 1 with (more) => if a <= b { more(b + 1) + 1 } else { more(b + 1) }
+    }
+}
+
+theorem count_step(n, a, b: ℕ, h: a <= b): count_from(Succ(n), a, b) = count_from(n, a, b + 1) + 1 { Condition::taken(h) }
+
+theorem count_two(n, a, b: ℕ, soon: a <= b + 1): a <= b ∨ count_from(Succ(Succ(n)), a, b) = count_from(n, a, b + 1 + 1) + 1 {
+    if now: a <= b { Inl(now) } else {
+        rw(count_step(n, a, b + 1, soon));
+        Inr(Refl())
+    }
+}
+
+fn small(n: ℕ) → ℕ { if n < 5 { 0 } else { n } }
+
+theorem fact_before(n, m: ℕ, h: small(n) = m): 0 = m ∨ n = m { if n < 5 { Inl(h) } else { Inr(h) } }

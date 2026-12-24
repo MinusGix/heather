@@ -50,6 +50,8 @@ A yes takes the recommendation. The link has the reasons.
 | **243** | Do you still use the build machine `furnace`? | If not, its issue is closed | |
 | **244** | Do the areas "language" and "infrastructure" get milestones? | Yes, two: *every error is reported and names what is missing*, and *after a change to one proof the answer comes in about a second* | |
 | **202** | Should Dijkstra's and Kruskal's algorithms get the graphs of `lib/std/graph`? Today each has its own type, and [two files](../lib/std/graph/README.md#what-should-be-replaced-later) say what their results mean | Yes, by the thread that has maps and trees, which owns `lib/std/data/graph` | |
+| **231** | May one write `x ^ r` for a real exponent `r`? Today it is `power(x, r)`, and `x ^ n` takes a natural number | Yes, where the type of `r` is known. A number like the `2` in `x ^ 2` stays natural | |
+| **232** | Is `π` a name for `pi`? | Yes, like `ℕ` for `Nat`, and `heather fmt` writes it | |
 | **250** | Do all maps get one class, so that a program can be written for any of them? It would have `get`, `insert`, `remove` and `to_map`, and the laws that say what they do | Yes, but after the tries. Until then every map has the same names and the same statements as `FinMap`, which [`TreeMap`](../lib/std/data/tree/tree_map.hthr) shows | |
 | **245** | Number theory and costs are done, and finite sets are close. Which mathematics comes next? Polynomials and matrices, probability, or something else | Polynomials and matrices. Much builds on them: codes, linear programs, fast multiplication | Free sessions |
 | **120** | When does a hash table shrink? `HashMap` has room for 3, 6, 12, 24, … entries, and today it moves back as soon as the smaller table is enough. Then the same entries always give the same table, whatever was done before. The price: adding and removing one entry again and again, just at a border, moves all of them each time | As it is. A program that can't afford a move takes `Table`, which has a fixed size | |
@@ -62,6 +64,8 @@ A yes takes the recommendation. The link has the reasons.
 | **283** | Does today's `Tac<Expr>` go away when requests with typed answers exist? No file in `lib` runs one | Yes, and nothing is added to it until then | |
 | **284** | Should the type of a tactic say whether "no" means "it is false" or "I didn't find it"? | Yes, two types: `Answer` and `Step` | |
 | **285** | When a solver is compiled one day, does its answer count as a proof? | No. It finds, and the kernel checks | |
+| **101** | May the small kernel have one shortcut? To compare `f(a, b)` with `f(a, c)`, it would compare `b` with `c` first, and only unfold `f` if they differ. We agreed that it gets no shortcuts, so that it stays easy to trust. It is [about 40 lines](https://github.com/MinusGix/heather/blob/claude/nice-einstein-bw01bs/docs/trust-base.md#the-one-shortcut-in-the-small-kernel), and a yes from it is always the ordinary rule for calls. With it, 231 proofs of `lib/std` are too slow for the small kernel, and without it 424 | Yes, as the only exception. Then about 200 more proofs no longer rest on the fast kernel alone | The last commit of the kernel review |
+| **100** | May the fast kernel remember the type of a term by the variables that the term mentions, and not by all that are in scope? Then it would find the type again in more places. But this is trusted code | Yes, try it, and keep it only if it's clearly faster | Nothing is built before your answer |
 | **151** | Going through an input reads `for line in &mut input { … }`, as in Rust. Afterwards `input` is what is left. Is that the spelling? | Yes. `for line in input` stays for a list, which doesn't change | |
 | **152** | Does `main` get its things by the names of its parameters? `fn main(args: List<Text>, input: &mut R, out: &mut W, errors: &mut E) → u8`. The names would be `args`, `input`, `out`, `errors`, `disk` and `clock`, in any order, and the answer is the exit status | Yes. A type can't say which it is, since `out` and `errors` are both `Write`. A name that isn't one of these is an error | Step 7 of [the outside world](language/outside-world-design.md#12-what-to-build) |
 
@@ -121,6 +125,25 @@ s ⊆ t         s ∖ t          ∑ x ∈ s, f(x)             {1, 2}
 `a ∈ s` would stand for `s.has(a) = true`, so that proofs stay as they are. Read: [the issue](../issues/finite-set-notation.md).
 Waits: the lost proofs about trees, maps and heaps would be written with it from the start.
 
+### 230. How does one write the derivative of a function that doesn't exist everywhere?
+
+`log(x)` needs a proof of `0 < x`. Other libraries say that `log(x)` is `0` elsewhere, but nothing decides whether a real number is positive.
+So the calculus has two forms today, and the second is long:
+
+```heather
+theorem exp::deriv: HasDeriv(exp, exp)
+theorem log::deriv(ha: 0 < a): DerivOn(λ x => a <= x, λ x hx => log(x, …), λ x hx => K.inv(x, …))
+
+theorem log::deriv: HasDeriv(λ x => log(x), λ x => 1 / x, on = λ x => 0 < x)      // proposed
+```
+
+- (a) One form, with the place where the function exists. It is the whole line if nothing is said, and `positivity` finds the proofs as it does in `log(x)`. The rules for
+  sums, products and compositions are proved once. *Recommended.*
+- (b) Both forms, as now, and each rule twice.
+
+Read: [the issue](../issues/real-functions-and-derivatives.md).
+Waits: derivatives of `power(x, r)` and `tan`, and a rule for inverse functions, which would replace the estimates for `log` and `sqrt`.
+
 ### 67. What does a program without an end mean?
 
 - (a) A tree of results, `CoTree<B>(E)`. You agreed to it on 31 October.
@@ -173,6 +196,8 @@ Files that show the style of new library code. The others will be written like t
 - [gcd.hthr](../lib/std/number/gcd.hthr) and [chinese.hthr](../lib/std/number/chinese.hthr): number theory, and
   [its README](../lib/std/number/README.md) with an example of each part
 - [derivative.hthr](https://github.com/MinusGix/heather/blob/claude/build-notation/lib/std/analysis/calculus/derivative.hthr): calculus with `f * g` and `hf.add(hg)`
+- [exp.hthr](../lib/std/analysis/functions/exp.hthr) and [sin_cos.hthr](../lib/std/analysis/functions/sin_cos.hthr): functions on the reals, and
+  [their README](../lib/std/analysis/functions/README.md) with an example of each part
 - [vec.hthr](../lib/std/memory/vec.hthr): the list that grows, as programs will use it
 - [merge_sort.hthr](../lib/std/cost/merge_sort.hthr) and [growth.hthr](../lib/std/cost/growth.hthr): how much work a program does
 - [write.hthr](../lib/std/world/write.hthr): writing, buffers and failures, and

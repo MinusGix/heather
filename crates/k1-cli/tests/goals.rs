@@ -60,6 +60,15 @@ const REFUSED: &[(&str, &[&str])] = &[
     // `xs[i] := v` uses what is in scope, so the goal shows a name and no long proof.
     ("import std::memory::marked;
         theorem t({ n: Nat }, s: Marked<Nat>(n), i: Nat, h: i < n): { s[i] := 3; s.get(i) = Some(3) } { ?g }", &["\ngoal: Marked::get(Marked::set(s, i, 3, h), i) == Some(3)\n"]),
+    // The operation of a class, by the type that has it or by the parameter.
+    ("import std::data::list::list;\nclass Has<A> { get: A → Nat }\nstruct U { n: Nat }\ninstance Has<U> { get := λ _ => 0 }\ninstance Has<List<U>> { get := λ _ => 1 }
+        fn all<A: Has>(a: A) → Nat { A.get(a) }
+        theorem t(u, w: U, us: List<U>): all(u) = all(w) + all(us) { rw(all); ?g }", &["\ngoal: U.get(u) == U.get(w) + List<U>.get(us)\n"]),
+    ("class Has<A> { get: A → Nat }\nclass Knows<A: Has> { known: A → Nat }
+        theorem t<A: Knows>(a: A): A.known(a) = A.get(a) { ?g }", &["\ngoal: A.known(a) == A.get(a)\n"]),
+    ("class One<A> { get: A → Nat }\nclass Two<A> { get: A → Nat }\nstruct U { n: Nat }\ninstance One<U> { get := λ _ => 0 }\ninstance Two<U> { get := λ _ => 1 }
+        fn read(u: U) → Nat { u.get }", &["`get` could be from `One` or from `Two` here, since `U` has an instance of both. In a function for any `A: One`, `A.get` is the one of `One`"]),
+    ("class Has<A> { get: A → Nat }\nstruct U { n: Nat }\nfn read(u: U) → Nat { u.get }", &["unknown field or method `get` on `U`"]),
     // A chain of an order has no sums, so the message doesn't mention them.
     ("theorem t<K: Order>(x, y, z: K, h: x <= y, g: y <= z): x < z { by linarith }",
         &["linarith failed: no chain of these gives x < z\n", "\n  x <= y\n  y <= z\n"]),

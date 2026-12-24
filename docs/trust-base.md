@@ -45,7 +45,7 @@ matter for point 3.
 | | `k1` | `k1-arena` |
 | --- | --- | --- |
 | Purpose | small and easy to audit | fast |
-| Size, without tests and command-line tools | 2,240 lines of Rust | 5,706 lines of Rust |
+| Size, without tests and command-line tools | 2,366 lines of Rust | 5,827 lines of Rust |
 | Used by | `heather replay` | `heather check`, `heather replay --arena` |
 | Shortcuts | none | [listed below](#shortcuts-in-the-fast-kernel) |
 
@@ -70,7 +70,7 @@ the kernel written in Heather, with no axioms** and nothing left over.
 
 Proofs about machine words are too slow for it. `heather replay` lists each proof it
 couldn't finish, and everything that rests on one, then fails. `--partial` accepts
-that result. In the rest of `std` the test allows 186 of 13,360 declarations to stay
+that result. In the rest of `std` the test allows 424 declarations to stay
 unfinished after 5 million steps each. The ones that no limit finishes rest on the
 fast kernel alone. So do the libraries outside `std` that work on words, `native` and
 `x86`, which this test leaves out.
@@ -95,10 +95,22 @@ Lean proofs in [`lean/k1`](../lean/k1/README.md) cover part of it:
 | The core rules can't prove falsehood, in the lowest universes | higher universes in that same proof |
 | The same for all universes, when there are no earlier definitions | the two combined |
 | A checker written in Lean follows the core rules | the two Rust kernels |
-| Some facts about data type declarations, and sets that behave like them | **that data types keep the logic consistent** ([plan](kernel/k1-metatheory.md#plan-data-types-keep-the-logic-consistent)) |
+| Definitions, inductive types, structures and coinductive records keep the logic consistent, in the lowest universes ([how](kernel/k1-metatheory.md#plan-data-types-keep-the-logic-consistent)) | **that the Rust kernels follow these rules** |
 
-The last row matters most: nearly all of the library uses data types. Their rules
-are standard, but we haven't proved that ours are safe.
+The last row matters most, because nearly all of the library uses data types. The theorem
+(`Checked.empty_needs`) says: take any list of declarations without axioms, where each one was checked once
+by the rules. A proof of `Empty` from them would need `Sort(3)` or higher somewhere.
+
+**What still separates this theorem from the Rust code:**
+
+1. **Nobody proved that `crates/k1` follows the rules.** They were written down in Lean by hand. If the program has
+   a bug, or a rule in Lean says something else, the theorem doesn't notice. A test compares the generated
+   types and reductions on three examples. The rest is reading and other tests.
+2. **Universes from `Sort(3)` on** are left out. The library writes nothing above `Sort(1)`, but nobody measured at which
+   levels its generic definitions are used.
+3. **Axioms.** The theorem allows none, so it says nothing about a development that has one.
+4. **`heather check` runs the fast kernel**, `k1-arena`. Only tests connect it with `k1`.
+5. **Lean.** You trust its kernel, and its three standard axioms.
 
 ### 2. The kernel program
 
@@ -130,10 +142,44 @@ An axiom is accepted without proof. The standard library has none.
   them. It finds them by **reading the source**, not by asking the kernel.
 - `heather replay` counts axioms **in the kernel**, so it is the stronger check.
 
-### 5. The cache
+### 5. What modules take from each other
+
+`heather check` gives each module a kernel of its own. That one takes what the imports
+declare, without their proofs. So a theorem has to say the same where it is used as where it
+was proved. In December 2026 we found two ways in which it didn't, and each let `heather check` accept a proof of `3 = 4`, and so of anything:
+two declarations with one name, and a result from the cache that rested on an instance
+which had changed since. The kernels were right each time. They had been given different statements.
+
+Now `heather check` compares all of it, instead of each way being closed by itself. For each declaration there
+is a hash of what the kernel that checked it had: its type, its definition if others can
+unfold it, its part in a data type, its name, and the same for every constant in it. Each module's kernel is compared
+with that before its result counts, and so is what a module from the cache rests on
+([how](../crates/k1-modules/README.md#an-importer-has-what-was-checked)). This costs no time that we could measure.
+
+| What a module takes | What notices a mistake in `heather check` | Does `heather replay` notice? |
+| --- | --- | --- |
+| Statements, definitions and data types | the comparison | yes: it checks every proof with what it really refers to |
+| Which declaration each constant in them is | the comparison | yes |
+| What is elaborated or generated again, such as declarations with default arguments and the lemmas of `omega` | the comparison | yes |
+| A result from the cache, after something changed | the comparison, for everything that the statements, definitions and proofs mention | yes, if a proof is wrong now |
+| That a theorem was proved | nothing: the cache says so ([below](#6-the-cache)) | yes |
+| That there are no axioms | nothing: this is [read from the source](#4-axioms) | yes: it counts them |
+| What a name, an operator, an instance, a `register` line or a default argument means in the module's own text | **nothing** | **no** |
+
+The last row can't make the kernel accept a false statement. It decides what your text says, so it belongs to [the
+statement](#3-the-statement). One case is known: when two instances fit equally well, the order of
+the imports [decides](../issues/instances-depend-on-import-order.md). A module from the cache has the meaning that it had when it was
+checked, and only its key says that a new check would give the same.
+
+**`--wire-out` with `heather replay` is the stronger check.** It puts all modules in one file with one numbering, and one
+kernel checks every proof in it from the beginning. It takes nothing without a proof, so it needs neither the comparison
+nor the cache to be right. But the file has no names. It says that everything in it is proved, and not
+which of it is the theorem that you read.
+
+### 6. The cache
 
 `heather check --cache` skips files that passed before. It notices accidental damage,
-but not a file someone changed on purpose. For a result that matters, leave
+and that something a file rests on has changed, but not a file in the cache that someone changed on purpose. For a result that matters, leave
 `--cache` out.
 
 ## Shortcuts in the fast kernel
@@ -283,13 +329,16 @@ run meets all of them. [In detail](native/compiler-design.md#11-the-machine-unde
 ## Known gaps, most important first
 
 1. Compiled functions on `Nat`, and whole programs, have no proof connecting them to their source. Functions on machine words do.
-2. Data types aren't covered by the consistency proof.
-3. Neither Rust kernel is proved to follow the rules.
-4. Nothing shows you the exact statement the kernel checked.
+2. Neither Rust kernel is proved to follow the rules.
+3. The consistency proof stops below `Sort(3)`.
+4. Nothing shows you the exact statement the kernel checked. So nothing notices either if an import
+   changes what a line of yours means.
 5. `--deny-axioms` reads the source instead of asking the kernel.
 6. The tests run the small kernel on `std` and `k1`, but not on `native` and `x86`,
    and it leaves some proofs about words unfinished.
 7. The two kernels share their universe-level code.
+
+8. `heather check --cache` believes what is in the cache, except for damage and changes.
 
 ## Check it yourself
 
@@ -309,6 +358,11 @@ On 2026-12-21, by reading the code and running it:
   syntax or name errors, so they show there was no loophole there and not that the
   kernel caught them.
 - A cache file with one flipped bit was noticed and rebuilt.
+
+On 2026-12-24, for [what modules take from each other](#5-what-modules-take-from-each-other): with two
+imports swapped inside the loader, a module that says something else was refused, and
+without the comparison it was accepted. The same for the cache, with a wrong key.
+All 1,169 modules of the library pass.
 
 On 2026-12-24 all Lean proofs were built again with Lean 4.19.0, and the checks for axioms
 and gaps in that folder's README passed.

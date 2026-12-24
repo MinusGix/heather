@@ -95,8 +95,9 @@ fn transparent_and_signature_edits() {
     let b = c.diamond(&CORE.replace("{ x }", "{ Succ(x) }"));
     checked(&b, &["core","list","arith","app"]);
     let (old, new) = (&a.modules["core"].declarations()[0], &b.modules["core"].declarations()[0]);
-    assert_eq!(old.interface, new.interface);
+    assert_eq!(old.ty, new.ty);
     assert_ne!(old.unfolding, new.unfolding);
+    assert_ne!(old.interface, new.interface);
     let changed = CORE.replace("step(x: Nat) -> Nat", "step(implicit A: Sort, x: A) -> A");
     let d = c.diamond(&changed);
     checked(&d, &["core","list","arith","app"]);
@@ -166,7 +167,8 @@ fn k1db_rows_and_wrong_source_recovery() {
     let bytes = fs::read(path).unwrap();
     let db = heather_k1_store::Segment::open(&bytes).unwrap();
     assert_eq!(db.len(), 3);
-    assert_eq!(db.get(0).unwrap().interface().unwrap().len(), 32);
+    // The key, and that it uses no imports.
+    assert_eq!(db.get(0).unwrap().interface().unwrap().len(), 32 + 36);
     assert!(db.get(1).unwrap().body().unwrap().is_empty());
     assert!(!db.get(2).unwrap().body().unwrap().is_empty());
 
@@ -681,9 +683,11 @@ fn tactic_cache_rejects_corrupt_counts() {
         let mut header = rows[0].interface.to_vec();
         match case {
             0 => {
-                // After the key and first offset comes the producer width.
-                assert_eq!(header[36], 59);
-                header[36] -= 1;
+                // After the key, the imports in use and the first offset comes
+                // the producer width.
+                let width = 32 + 36 + 4;
+                assert_eq!(header[width], 59);
+                header[width] -= 1;
                 rows[0].interface = &header;
             }
             1 => { rows.remove(2); }
@@ -1642,6 +1646,35 @@ fn late_defaults_restart_once() {
         let b = build(&cache.0, &[("base", base), ("app", &app)]).unwrap();
         assert_eq!(b.modules["app"].restarts, restarts, "{get}");
         b.verify_project_k1(FUEL).unwrap();
+    }
+}
+
+// Nobody asks by name for these, and a module without them is checked twice:
+// a fact about a field, which `omega` finds by its term, and what a loop needs
+// when it is elaborated again.
+#[test]
+fn unnamed_needs_are_loaded() {
+    let facts = "import std::num; import std::data::list::list;
+        struct Row<A>(n: Nat) { items: List<A>, size: len(items) = n }
+        theorem Row::has_size<A>({ n: Nat }, r: Row<A>(n)): len(r.items) = n { r.size }
+        register omega Row::has_size;";
+    let loops = "import std::core; import std::num;
+        fn up({ n: Nat }, f: Nat → Bool, least: n = n) → Nat {
+            let mut i := 0;
+            while i < n && f(i) { i := i + 1; }
+            i
+        }";
+    let cache = Cache::new();
+    for (base, text, app) in [
+        ("facts", facts, "import self::facts; import std::num; theorem below({ n: Nat }, r: Row<Nat>(n), i: Nat, h: i < n): i < len(r.items) { by omega }"),
+        ("loops", loops, "import self::loops; fn high(n: Nat, f: Nat → Bool) → Nat { up(f, Refl(n)) }"),
+    ] {
+        std_project(&cache, base, text);
+        let path = cache.0.join("app.hthr");
+        fs::write(&path, app).unwrap();
+        let b = heather_k1_modules::build_file(&cache.0, &path, Some(&cache.0)).unwrap();
+        let (loaded, all) = (b.modules["app"].hydrated, b.modules.values().map(|m| m.declarations().len()).sum::<usize>());
+        assert!(0 < loaded && loaded < all / 2, "{base}: {loaded} of {all}");
     }
 }
 

@@ -87,7 +87,7 @@ theorem inst_fresh (ρ : Env) (f x : Expr) :
   rw [inst_shift, inst_var]
   rfl
 
-theorem inst_step {D : Signature} (ng : ∀ i, D.arity i = none) (ρ : Env)
+theorem inst_step {D : Signature} [bare : Bare D] (ng : ∀ i, D.arity i = none) (ρ : Env)
     {x y} (s : Step D x y) : Step D (inst ρ x) (inst ρ y) := by
   induction s with
   | delta i => have h := i.1; rw [ng] at h; cases h
@@ -110,5 +110,6 @@ theorem inst_step {D : Signature} (ng : ∀ i, D.arity i = none) (ρ : Env)
   | packed _ ih => exact .packed ih
   | inner _ ih => exact .inner ih
   | target _ ih => exact .target ih
+  | rule _ _ r => exact (bare.target r).elim
 
 end K1.Raw
