@@ -1,5 +1,6 @@
 pub(super) mod native;
 mod place;
+mod report;
 
 use heather_k1::hash::HashSet;
 use super::{Args, Workspace, check_output, files, help, project};
@@ -37,14 +38,25 @@ impl<'a> Export<'a> {
 }
 
 pub fn run(flags: &[&str]) -> Result<(), String> {
+    // `--report=NAME` is about one function.
+    let named = flags.iter().find_map(|f| f.strip_prefix("--report="));
+    let flags: Vec<_> = flags.iter().map(|&f| if f.starts_with("--report=") { "--report" } else { f }).collect();
     let args = Args::parse(
-        flags,
-        &["--report"],
+        &flags,
+        &["--report", "--json"],
         &[
             "--export", "--obj", "--header", "--out", "--proof", "--root", "--cache",
         ],
     )
     .map_err(|e| help::hint("build", &e))?;
+    let report = match (args.has("--report"), args.has("--json"), named) {
+        (false, true, _) => return Err(help::hint("build", "--json prints the report, so it needs --report")),
+        (_, true, Some(_)) => return Err(help::hint("build", "--json has all functions, so --report takes no name with it")),
+        (false, ..) => Reporting::Nothing,
+        (_, true, _) => Reporting::Json,
+        (_, _, Some(name)) => Reporting::One(name),
+        _ => Reporting::Short,
+    };
     // What is said about an object file or about a program makes no sense for the other.
     let only = |options: &[&str], needs: &str| match options.iter().find(|option| args.has(option)) {
         Some(option) => Err(format!("{option} is for {needs}")),
@@ -81,7 +93,7 @@ To call functions from C, name them in {}:\n\n[build]\nexports = [\"main::sum\"]
         if !exports.is_empty() {
             let made = |ending| files::label(&target.join(format!("{}.{ending}", project.name)));
             let (obj, header) = (made("o"), made("h"));
-            let out = Output { obj: args.get("--obj").unwrap_or(&obj), header: Some(args.get("--header").unwrap_or(&header)), proof: args.get("--proof"), report: args.has("--report") };
+            let out = Output { obj: args.get("--obj").unwrap_or(&obj), header: Some(args.get("--header").unwrap_or(&header)), proof: args.get("--proof"), report };
             build(&workspace, &roots, &exports, &out)?;
         }
         if has_main {
@@ -112,7 +124,7 @@ To call functions from C, name them in {}:\n\n[build]\nexports = [\"main::sum\"]
     let obj = args.get("--obj").ok_or("missing --obj")?;
     let exports: Vec<_> = args.exports.iter()
         .map(|&name| Export { entry: path.into(), name, prefix: "", refuse: Box::new(move |message: &str| format!("{path}: {message}")) }).collect();
-    let out = Output { obj, header: args.get("--header"), proof: args.get("--proof"), report: args.has("--report") };
+    let out = Output { obj, header: args.get("--header"), proof: args.get("--proof"), report };
     build(&workspace, roots, &exports, &out)
 }
 
@@ -139,7 +151,11 @@ fn build_program(workspace: &Workspace, roots: &files::Roots, main: &Export<'_>,
     Ok(())
 }
 
-struct Output<'a> { obj: &'a str, header: Option<&'a str>, proof: Option<&'a str>, report: bool }
+struct Output<'a> { obj: &'a str, header: Option<&'a str>, proof: Option<&'a str>, report: Reporting<'a> }
+
+/// How much of what the optimizer says is printed.
+#[derive(Clone, Copy, PartialEq)]
+enum Reporting<'a> { Nothing, Short, One(&'a str), Json }
 
 fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], out: &Output<'_>) -> Result<(), String> {
     let mut entries: Vec<_> = exports.iter().map(|export| export.entry.as_path()).collect();
@@ -154,14 +170,25 @@ fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], ou
         if let Some(why) = native::bad_name(short) { return Err(refuse(&format!("cannot compile {name}: {why}"))) }
         names.push(short)
     }
-    let made = native::build(workspace, roots, exports, out.proof.is_some(), out.report)?;
+    let made = native::build(workspace, roots, exports, out.proof.is_some(), out.report != Reporting::Nothing)?;
     let mut staged = vec![Stage::write(out.obj, &made.object)?];
     for (path, text) in [(out.header, &made.header), (out.proof, &made.proof)] {
         if let Some(out) = path { staged.push(Stage::write(out, text.as_bytes())?) }
     }
     publish(staged)?;
-    println!("{}\nwrote {} (export {})", native::report(&made, names.len()), written.join(", "), names.join(", "));
-    if out.report { print!("\nWhat the optimizer did, and what would help it:\n\n{}", made.report.join("\n")) }
+    if out.report != Reporting::Json { println!("{}\nwrote {} (export {})", native::report(&made, names.len()), written.join(", "), names.join(", ")) }
+    let (reports, failed): (Vec<_>, Vec<_>) = made.reports.into_iter().partition(Result::is_ok);
+    let reports: Vec<_> = reports.into_iter().flatten().collect();
+    match out.report {
+        Reporting::Nothing => {}
+        Reporting::Short => print!("\n{}", report::short(&reports)),
+        Reporting::One(name) => match reports.iter().find(|r| r.path == name || r.name == name) {
+            Some(r) => print!("\n{}", r.long()),
+            None => return Err(format!("--report={name}: there is no such function here. The report is about {}", reports.iter().map(|r| r.path.as_str()).collect::<Vec<_>>().join(", "))),
+        },
+        Reporting::Json => print!("{}", report::json(&reports)),
+    }
+    for why in failed.into_iter().filter_map(Result::err) { eprintln!("{why}") }
     Ok(())
 }
 

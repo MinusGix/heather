@@ -1,7 +1,7 @@
 # lower_bound: branches that nobody can predict
 
-2026-12-24 14:16 UTC, commit 53cc62933  
-Intel(R) Xeon(R) Processor @ 2.80GHz, family 6 model 85, 4 processors  
+2026-12-24 15:57 UTC, commit a3092a424  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 The same steps as gcc's, and the test `hi <= n` of the source is gone, since the optimizer finds that it holds in every round. Both jump on the comparison, and nobody can predict that. [By hand, without this jump](../what-if/steers/lower_bound.s), a search in the first cache takes 50 cycles, but in other programs such a choice makes it slower. The compiler can't see which it is. **This was written for older machine code, with 125.91 instructions.**
@@ -10,11 +10,11 @@ Cycles for one search: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 207.42 (218.63) | 220.10 (269.26) | 220.55 (267.13) | 206.88 (245.93) |
-| 131,072 | 363.68 (368.61) | 367.87 (438.78) | 367.51 (441.12) | 351.19 (395.17) |
-| 4,194,304 | 1178.04 (1345.60) | 936.37 (1232.73) | 974.08 (1290.87) | 949.25 (1176.20) |
-| instructions | 122.34 | 100.91 | 100.91 | 120.91 |
-| bytes of code | 101 | 46 | 46 | 72 |
+| 4,096 | 209.22 (214.54) | 211.87 (213.06) | 213.25 (214.03) | 206.84 (207.21) |
+| 131,072 | 354.69 (364.45) | 359.22 (359.93) | 358.57 (359.55) | 352.71 (354.69) |
+| 4,194,304 | 1398.28 (1657.03) | 1308.28 (1468.31) | 1298.39 (1403.89) | 1301.93 (1454.52) |
+| instructions | 112.34 | 100.91 | 100.91 | 120.91 |
+| bytes of code | 99 | 46 | 46 | 72 |
 
 ## Heather
 
@@ -68,20 +68,19 @@ L2:                                             10.00  mov rax,rsi
    10.00  mov rsi,rdx                           10.00  sub rax,rcx
    10.00  sub rsi,rax                           10.00  shr rax,1
    10.00  shr rsi,1                             10.00  add rax,rcx
-   10.00  mov r8,rax                            10.00  cmp DWORD PTR [rdi+rax*4],edx
-   10.00  add r8,rsi                            10.00  jb L3
-   10.00  mov esi,DWORD PTR [rdi+r8*4]           5.09  mov rsi,rax
-   10.00  cmp esi,ecx                        L2:
-   10.00  jae L3                                11.00  cmp rcx,rsi
-    4.91  lea rax,[r8+0x1]                      11.00  jb L1
-    4.91  cmp rax,rdx                            1.00  mov rax,rcx
-    4.91  jb L2                                  1.00  ret
-    0.34  jmp L4                                       nop DWORD PTR [rax]
-L3:                                          L3:
-    5.09  mov rdx,r8                             4.91  lea rcx,[rax+0x1]
-    5.09  cmp rax,rdx                            4.91  jmp L2
-    5.09  jb L2                                        xchg ax,ax
-L4:
+   10.00  add rsi,rax                           10.00  cmp DWORD PTR [rdi+rax*4],edx
+   10.00  mov r8d,DWORD PTR [rdi+rsi*4]         10.00  jb L3
+   10.00  cmp r8d,ecx                            5.09  mov rsi,rax
+   10.00  jae L3                             L2:
+    4.91  lea rax,[rsi+0x1]                     11.00  cmp rcx,rsi
+    4.91  cmp rax,rdx                           11.00  jb L1
+    4.91  jb L2                                  1.00  mov rax,rcx
+    0.34  jmp L4                                 1.00  ret
+L3:                                                    nop DWORD PTR [rax]
+    5.09  mov rdx,rsi                        L3:
+    5.09  cmp rax,rdx                            4.91  lea rcx,[rax+0x1]
+    5.09  jb L2                                  4.91  jmp L2
+L4:                                                    xchg ax,ax
     1.00  ret
 L5:
     1.00  mov eax,0x0
@@ -95,7 +94,7 @@ a call starts here:
     1.00  jne L1
           ud2
           cs nop WORD PTR [rax+rax*1+0x0]
-          nop
+          nop DWORD PTR [rax]
 ```
 
-`instructions` in bench/programs.toml is 122.34 for this machine code.
+`instructions` in bench/programs.toml is 112.34 for this machine code.

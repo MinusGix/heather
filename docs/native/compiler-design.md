@@ -771,28 +771,52 @@ The optimizer has the first three. A condition of a rule is asked in this way: i
 
 ### What the optimizer says
 
-`heather build --report` prints for each function what was done to it, and which facts would have helped. This is from `lower_bound` and `base64` of [the race](../../bench/README.md), shortened:
+The report shows where the compiler succeeds and where it falters. It has three forms. `heather build --report` prints a line for each function, and three facts that would help most. This is a part of what it says about [the race](../../bench/README.md), and `scripts/race --report` prints all of it:
+
+```text
+                  a round          what saved most                                                                         left in a round
+lower_bound       9 → 7            `(hi - lo) / 2` is `(hi - lo) >> 1` (line 9), and 1 smaller                             1 load, 2 tests
+insertion_sort    9 → 5            `v10 <= v3` always holds                                                                1 load, 1 store, 2 tests
+partition         12 → 10          `lo <= i && i <= j && j < hi -…` has a jump for each part (line 13)                     2 loads, 2 stores, 4 tests
+```
+
+A round is the dearest way through a round of the innermost loop, counted in operations, before the optimizer and after. `--report=NAME` prints all about one function:
 
 ```text
 lower_bound
+  a round of the innermost loop: 9 operations at most before, and 7 after
+
   did
-    lower_bound.hthr:9:22: `(hi - lo) / 2` is `(hi - lo) >> 1` by the rule `Native::Optimize::Standard::div_power`
+    lower_bound.hthr:9:22: `(hi - lo) / 2` is `(hi - lo) >> 1` by the rule `Native::Optimize::Standard::div_power`. That saves about 24 cycles in each round
+    lower_bound.hthr:8:22: `hi <= n` always holds. That saves about 2 cycles in each round
+    lower_bound.hthr:8:22: `hi <= n` holds at the start of each round
+
+  is left in a round
+    lower_bound.hthr:10:12: `xs[m]` is loaded
+    lower_bound.hthr:10:12: `xs[m] < c` is tested
+    `v4 < v5` is tested
+
   would help
     no fact that a rule asks for is missing
-
-base64
-  did
-    `v4 * 3` goes from one round to the next, with a sum in each
-  would help
-    base64.hthr:17:36: `xs[v8] & 3` is `xs[v8]` by the rule `Native::Optimize::Standard::and_low`, if this is known: `xs[v8] <= 3`
 ```
 
-Both parts are functions on code like the rest, so examples can state what they say ([steps](../../lib/native/examples/reported.hthr), [facts](../../lib/native/examples/missing.hthr)). Normal builds don't pay for them.
+And `--report --json` prints the long form of every function for a script, and nothing else.
 
-- **The steps** ([report.hthr](../../lib/native/optimize/report.hthr)). The graph writes down each use of a rule: its name, the operation before, and the form that it got. That is a list beside the classes, and nothing that is proved is about it. The report goes the
-  way of the optimizer once more and reads the list. It names a use only if the value is needed and its cheapest form is the one from that rule, since most rules only offer another way. What becomes of a loop is read from the plan.
-- **The facts** ([missing.hthr](../../lib/native/optimize/missing.hthr)). This goes through the finished code with the same graph. At each value it asks which rules fit but for a condition that is neither known nor known to be false, and at each loop which
-  operations stay in it since they may not be allowed before it.
+**What comes first.** Nobody knows how many rounds a loop makes, so a deeper loop comes first, and in the same loop the larger gain, by [the prices](../../lib/native/optimize/price.hthr) that the optimizer chooses by. *The gain is that of the use, and not of the rule:* the price of the operation less that of the rule's
+new side, where whatever is computed from constants costs nothing. So `x % 10` as `x - x / 10 * 10` saves nothing, and the product in place of its division saves 20. *Where this is wrong:* a price is about one operation. It doesn't know what runs side by side, or that a load is far away. So the report says "about".
+
+**What is said, and how it knows:**
+
+- **Each use of a rule.** The graph writes it down: the name, the operation before, the form that it got and the operations that this brought. That is a list beside the classes, and nothing that is proved is about it. The report goes the way of the optimizer once more ([through.hthr](../../lib/native/optimize/through.hthr)) and
+  reads the list ([report.hthr](../../lib/native/optimize/report.hthr)). It names a use if the value is needed and its cheapest form is the one from that rule, since most rules only offer another way.
+- **Tests and values that are known.** At a loop the report calls the same search as the optimizer for what holds in each round, so the two agree. Code that the plan writes at several jumps is followed from each. A test "always holds" only if the answer is the same on all ways.
+- **Loops, tests in parts, choices** come from the plan.
+- **Marks that changed nothing,** with the reason: a jump stays on a test with `Native::unguessable`, since an arm has a load, or costs too much.
+- **What is left in the round:** loads, stores, divisions and tests ([missing.hthr](../../lib/native/optimize/missing.hthr) and [round.hthr](../../lib/native/optimize/round.hthr)).
+- **What would help.** Rules that fit but for a condition that is neither known nor known to be false, and work that stays in a loop since it may not be allowed before it. And tests in a loop that a proof could answer. Of these it leaves out what a proof can't change: a test about loaded words, and the only test that ends a loop. Words shorter than 64 bits and tests for one
+  value count as loaded, since places and lengths have 64 bits and are compared by their order. That is a guess: for `total < 1844674407370955161` in `parse_decimal` it is wrong.
+
+All of it is a function on code, so examples state it ([steps](../../lib/native/examples/reported.hthr), [facts](../../lib/native/examples/missing.hthr)). Normal builds pay less than 1% more steps for the list, and nothing else.
 
 **A rule has the name of its theorem.** `by rules` writes it into the rules, so nobody states it, and code can ask for it too. The name isn't a part of any proof.
 
@@ -801,8 +825,7 @@ function's source, where a name counts as the value that it stands for, and a ch
 
 The same comparison says what the report's `v5` is there, so a line with a place has the names of the source.
 
-What it doesn't have yet ([the issue](../../issues/optimizer-says-what-it-did.md)): the largest gain first, marks that did nothing, what the facts alone decided (a test that always gives `true` is named, a value that is always 3 isn't), and what is known
-at a label because of the jumps to it. The report starts each label and each round with nothing known, so it can miss a step that the optimizer took. Then it says too little, and never something that didn't happen for the graph.
+What the report doesn't have yet ([the issue](../../issues/optimizer-says-what-it-did.md)): what the machine stage did, such as moves to the stack, and that a computation moved into the arm that needs it. Rounds of a loop that are written out are looked at as one round of which nothing is known.
 
 **What the source proves counts too.** The operation `known(b)` takes a bit. Its condition is that the bit is `true`, and on the machine it is nothing. In a program, `proved(h)` writes it:
 
@@ -1827,7 +1850,11 @@ What happens in a loop happens in every round, so the plan looks at a whole loop
 whether there is a call.
 
 - **More words than registers.** A word that the loop never reads, and that is only needed after it, goes to a slot *before* the loop, and not in each round. One of these is what the caller has in `rbx`.
+  Code that only runs when the loop is left can stand inside it, and what it reads isn't read by the loop.
 - **A call in the loop.** The words that the loop reads and needs again after the call get registers that the callee keeps. What those held before goes to slots, again before the loop.
+
+An instruction with two operands puts its result over one of them. If the first one is needed later, the result goes over the second one, for `add`, `and`, `or`, `xor` and `imul`. If both are, a sum of two whole words is one
+`lea`, and only the rest is copied first. In `sha256_block` the three rules together took 84 instructions for a byte to 70, and gcc has 61.5.
 
 In the inner loop of a matrix product, nothing is saved any more. With the change that reads each loop once, and `scripts/race` on one Xeon:
 
