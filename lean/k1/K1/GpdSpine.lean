@@ -411,7 +411,7 @@ private theorem edgeTests [Bare D] {u} (ok : Local D G) (a : HasType D G S (.Sor
   cases h <;> try contradiction
   case compute c => exact seeStep c
   case change c d => cases eq; exact ok a b (.change c d) (.change c d)
-  case struct s _ => exact (Bare.struct s).elim
+  case struct s _ => exact (Bare.struct (by assumption)).elim
   case app c d =>
     refine ok a b ?_ (.app c d eq.symm)
     rw [eq]

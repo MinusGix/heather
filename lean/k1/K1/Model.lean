@@ -19,7 +19,9 @@ structure LevelSubst (D E : Signature) (σ : Nat → Level) : Prop where
   rule : ∀ {i ls args a b}, InstanceOf D i ls → D.rule i ls args a = some b →
     E.rule i (ls.map (·.subst σ)) (args.map (Expr.substLevel σ)) (a.substLevel σ) =
       some (b.substLevel σ)
-  struct : ∀ {T fs}, D.struct T fs → E.struct (T.substLevel σ) (fs.map (Expr.substLevel σ))
+  struct : ∀ {i ls ps fs}, InstanceOf D i ls → D.struct i ls ps = some fs →
+    E.struct i (ls.map (·.subst σ)) (ps.map (Expr.substLevel σ)) =
+      some (fs.map (Expr.substLevel σ))
 
 variable {D E : Signature} {σ : Nat → Level} {G : Ctx} {A x y : Expr}
 
@@ -191,8 +193,9 @@ theorem Conv.substLevel (t : Conv D G A x y) (h : LevelSubst D E σ) :
   · rename_i a b; exact .elimSEmpty a b
   · rename_i a b c; exact .j a b c
   · apply Edge.elimNat <;> assumption
-  · rename_i fs _ _ _ F s _ ih
-    refine .struct (fun i => (F i).substLevel σ) (h.struct s) fun i f e => ?_
+  · rename_i fs _ _ _ F hi t s _ ih
+    subst t
+    refine .struct (fun i => (F i).substLevel σ) (h.inst hi) (levels_apps ..) (h.struct hi s) fun i f e => ?_
     obtain ⟨g, eq, rfl⟩ := (by simpa using e : ∃ g, fs[i]? = some g ∧ g.substLevel σ = f)
     exact ih i g eq
 
@@ -312,7 +315,8 @@ inductive Edge (ν : Nat → Nat) (D : Signature) : Ctx → Expr → Expr → Ex
   | elimNat : Conv ν D G F m n → Conv ν D G (.App m .Zero) b c →
       Conv ν D G (natStep m) s r → Conv ν D G .Nat x y →
       Edge ν D G (.App m x) (.ElimNat m b s x) (.ElimNat n c r y)
-  | struct (F : Nat → Expr) : D.struct T fs →
+  | struct (F : Nat → Expr) : InstanceOf D i ls → T = apps (.Const i ls) ps →
+      D.struct i ls ps = some fs →
       (∀ i f, fs[i]? = some f → Conv ν D G (F i) (.App f x) (.App f y)) → Edge ν D G T x y
 end
 
@@ -590,7 +594,8 @@ structure EnvValid (v : Nat → Nat) (d : Signature) (g : Globals) : Prop where
   rule : ∀ {i ls args a b}, InstanceOf d i ls → d.target i = some args.length →
     d.rule i ls args a = some b → ∀ ρ : Env, Fits v g ρ (.App (apps (.Const i ls) args) a) →
     eval v g ρ (.App (apps (.Const i ls) args) a) = eval v g ρ b
-  struct : ∀ {T fs}, d.struct T fs → ∀ (ρ : Env) {x y : V}, x ∈' eval v g ρ T → y ∈' eval v g ρ T →
+  struct : ∀ {i ls ps fs}, InstanceOf d i ls → d.struct i ls ps = some fs → ∀ (ρ : Env) {x y : V},
+    x ∈' eval v g ρ (apps (.Const i ls) ps) → y ∈' eval v g ρ (apps (.Const i ls) ps) →
     (∀ (i : Nat) (f : Expr), fs[i]? = some f → appSet (eval v g ρ f) x = appSet (eval v g ρ f) y) → x = y
 
 /-- A reduction keeps the value, if the terms before and after it fit. -/
@@ -828,8 +833,9 @@ theorem fundamental (ok : EnvValid ν D γ) (h : Conv ν D G A x y) : Related ν
     intro ρ hρ _ _; exact (b ρ hρ).2
   · rename_i b s n
     intro ρ hρ _ _; simp only [eval, (b ρ hρ).2, (s ρ hρ).2, (n ρ hρ).2]
-  · rename_i s _ c
-    exact fun ρ hρ a b => ok.struct s ρ a.1 b.1 fun i f e => (c i f e ρ hρ).2
+  · rename_i i t s _ c
+    subst t
+    exact fun ρ hρ a b => ok.struct i s ρ a.1 b.1 fun i f e => (c i f e ρ hρ).2
 
 /-- Restricting the local and global environments to the scope of an
 expression suffices. In particular adding a fresh global preserves old values. -/
@@ -868,7 +874,7 @@ def declare (d : Signature) (n arity : Nat) (ty : List Level → Expr)
   bodyAt i := if i = n then body else d.bodyAt i
   target i := if i = n then none else d.target i
   rule := d.rule
-  struct := d.struct
+  struct i := if i = n then fun _ _ => none else d.struct i
 
 def bindGlobal (g : Globals) (n : Nat) (value : List Level → V) : Globals :=
   fun i => if i = n then value else g i
@@ -915,7 +921,7 @@ theorem poly_def_valid {k : Nat} {ty e : Expr} (scheme : Scheme k ty e)
     rw [instantiate, eval_substLevel]
     exact eval_raw raw (by simp) (by simp)
   have ok : EnvValid w (schematicSig k) globals := by
-    exact ⟨fun inst => (by cases inst.1), nofun, nofun⟩
+    exact ⟨fun inst => (by cases inst.1), nofun, fun _ => nofun⟩
   have mem := (fundamental ok (.nil (scheme.typing w)) baseEnv trivial).1.1
   obtain ⟨u, ht⟩ := scheme.formation w
   rw [stable scheme.typeClosed, stable scheme.bodyClosed, stable scheme.bodyClosed]
@@ -951,19 +957,28 @@ private theorem declare_rule {k ty body} {P : Nat → List Level → List Expr �
   · simp only [declare, if_neg e] at t
     exact h ⟨by simpa [declare, e] using hi.1, hi.2⟩ t r
 
+private theorem declare_struct {k ty body} {P : Nat → List Level → List Expr → List Expr → Prop}
+    (h : ∀ {i ls ps fs}, InstanceOf D i ls → D.struct i ls ps = some fs → P i ls ps fs)
+    {i ls ps fs} (hi : InstanceOf (declare D n k ty body) i ls)
+    (s : (declare D n k ty body).struct i ls ps = some fs) : P i ls ps fs := by
+  by_cases e : i = n
+  · simp [declare, e] at s
+  · simp only [declare, if_neg e] at s
+    exact h ⟨by simpa [declare, e] using hi.1, hi.2⟩ s
+
 -- Quantify over future extensions so old entries need no rechecking.
 private theorem valid_extension (h : SigValid ν n D γ) :
     ∀ δ : Globals, (∀ i, i < n → γ i = δ i) → EnvValid ν D δ := by
   induction h with
   | empty =>
     intro δ _
-    exact ⟨fun hi => (by cases hi.1), nofun, nofun⟩
+    exact ⟨fun hi => (by cases hi.1), nofun, fun _ => nofun⟩
   | @of_schematic n k d g ty e _ scheme ih =>
     intro δ agree
     have old : ∀ j, j < n → g j = δ j := by
       intro j hj
       simpa only [bindGlobal, if_neg (Nat.ne_of_lt hj)] using agree j (by omega)
-    refine ⟨fun {i ls} hi ρ => ?_, declare_rule (ih δ old).rule, (ih δ old).struct⟩
+    refine ⟨fun {i ls} hi ρ => ?_, declare_rule (ih δ old).rule, declare_struct (ih δ old).struct⟩
     by_cases eq : i = n
     · subst i
       have atN : δ n ls = eval ν g baseEnv (instantiate e ls) := by
@@ -978,7 +993,7 @@ private theorem valid_extension (h : SigValid ν n D γ) :
     have old : ∀ j, j < n → g j = δ j := by
       intro j hj
       simpa only [bindGlobal, if_neg (Nat.ne_of_lt hj)] using agree j (by omega)
-    refine ⟨fun {i ls} hi ρ => ?_, declare_rule (ih δ old).rule, (ih δ old).struct⟩
+    refine ⟨fun {i ls} hi ρ => ?_, declare_rule (ih δ old).rule, declare_struct (ih δ old).struct⟩
     by_cases eq : i = n
     · subst i
       have len : ls.length = k := by

@@ -621,7 +621,7 @@ left is mostly bookkeeping with de Bruijn indices, and `ZFSet.{4}` is large enou
 | --- | --- | --- |
 | 0 | Sets for mutual indexed families and indexed records. **Done** | 224 |
 | 1 | Prove the core for K1's own rules, not for a stricter version. **Done** | 24 fewer |
-| 2 | Write down in Lean what a declaration adds | 500 to 700 |
+| 2 | Write down in Lean what a declaration adds. **Done** | 340 |
 | 3 | Give telescopes, constructor fields and recursive positions their sets | 600 to 800 |
 | 4 | Show that each new constant is in its type, and that its reduction is true | 900 to 1,200 |
 | 5 | Add the new rules to the main induction, and conclude | 300 to 500 |
@@ -634,9 +634,9 @@ constructor, eliminator, computation rules and universe. Two questions were open
   `A`. `tree_restrict` shows that a tree in `A` only uses constructors that `A` can reach,
   and those are small.
 - *Is it safe that ι doesn't compare parameters?* `Rec p … (C p' f)` reduces without a look
-  at whether `p` and `p'` agree. For typed terms it's safe. The constructor's value doesn't
-  mention `p'`, a tree determines its label, children and index (`tree_inv`), and a
-  function determines its domain (`piSet_domain`). So this proof doesn't need injectivity
+  at whether `p` and `p'` agree. For typed terms it's safe. A tree determines its label,
+  children and index (`tree_inv`), and a function determines its domain (`piSet_domain`). The
+  label has everything that the reduction needs from `p'` (step 3). So this proof doesn't need injectivity
   of `Const` applied to arguments, which subject reduction does.
 
 **Step 1, done.** `K1.Model` used to ask for more than K1 does. For `(λ x: A. b) a → b[a]` it wanted
@@ -649,17 +649,27 @@ set that contains the value of `a`. For a λ that set must be its own domain, by
 now the only difference between the rules in `Model.lean` and in `Typing.lean`, which
 the checker in `CheckSound` is proved to follow.
 
-**Step 2.** `Nominal.lean` has the shape of declarations and the positivity check. Missing are
-the generated types of families, constructors, recursors, projections and `Corec`, and the
-reductions. Don't add each of them to `Step`: every proof in the 43 modules goes through
-its cases. Add one case, "a reduction that the signature lists", and one comparison for structures
-with η. The proofs about the bare signature list none, so they close these cases as they
-do for definitions today. The generated types are long and easy to get wrong. Compare them
-with what `crates/k1` generates for the blocks in its tests, by exporting both.
+**Step 2, done.** `Declare.lean` has the generated types of families, constructors, recursors,
+projections and `Corec`, and the reductions. `Step` got one new case, "a reduction that the
+signature lists", and the comparison got one for structures with η. Proofs about signatures
+without data types say so (`Bare`) and close these cases at once. Reduction is still
+deterministic for every signature (`step_unique`).
+
+The generated types are long and easy to get wrong. A Rust test
+(`crates/k1/src/lean_tests.rs`) writes `Generated.lean`, which has the types and reductions that
+`crates/k1` gives three examples: a mutual indexed block, a structure with η and a record. Lean
+checks that `Declare.lean` gives the same, and the test fails if the file isn't
+current. I put 15 mistakes into `Declare.lean`, such as a shift that is off by one, or the levels
+of the recursor in place of those of the constructor. The comparison found each of them.
 
 **Step 3.** Parameters are part of the environment. A label is a constructor's number with a
 tuple of its plain fields, a position is a recursive field with a tuple of its
-arguments. Later fields can't mention a recursive one, and `Nominal.Raw` says so. The
+arguments. The label must also remember the domains and index arguments of
+each recursive field. Otherwise ι would fail in the model. Take a field
+`Π (x : p) (e : Empty). X p`. No value of `x` and `e` exists, so without a record of the domains,
+the trees for `p` and for `p'` are the same set. But the hypothesis is a λ over `p'`, and the
+minor premise expects one over `p`. The domains and indices fit into the label
+because the kernel requires them to be small. Later fields can't mention a recursive one, and `Nominal.Raw` says so. The
 values of indices and arguments therefore depend on the label only. `eval_raw` in
 `Model.lean` is this kind of lemma.
 

@@ -14,13 +14,13 @@ structure Signature where
   target : Nat → Option Nat := fun _ => none
   /-- What it reduces to, given those arguments and a target. -/
   rule : Nat → List Level → List Expr → Expr → Option Expr := fun _ _ _ _ => none
-  /-- The types of structures with η, each with its projections at the type's arguments. -/
-  struct : Expr → List Expr → Prop := fun _ _ => False
+  /-- For a structure with η at these arguments, its projections there. -/
+  struct : Nat → List Level → List Expr → Option (List Expr) := fun _ _ _ => none
 
 /-- No data types, so only definitions add reductions. -/
 class Bare (D : Signature) : Prop where
   target : ∀ {i n}, D.target i ≠ some n
-  struct : ∀ {T fs}, ¬ D.struct T fs
+  struct : ∀ {i ls ps fs}, D.struct i ls ps ≠ some fs
 
 def Valid (D : Signature) (u : Level) :=
   u.Canonical ∧ ∀ p ∈ u.params, p.1 < D.universes
@@ -272,7 +272,8 @@ inductive Edge (D : Signature) : Ctx → Expr → Expr → Expr → Prop where
   | elimNat : Conv D G F m n → Conv D G (.App m .Zero) b c →
       Conv D G (natStep m) s r → Conv D G .Nat x y →
       Edge D G (.App m x) (.ElimNat m b s x) (.ElimNat n c r y)
-  | struct (F : Nat → Expr) : D.struct T fs →
+  | struct (F : Nat → Expr) : InstanceOf D i ls → T = apps (.Const i ls) ps →
+      D.struct i ls ps = some fs →
       (∀ i f, fs[i]? = some f → Conv D G (F i) (.App f x) (.App f y)) → Edge D G T x y
 end
 

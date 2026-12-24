@@ -99,7 +99,7 @@ theorem zeroLevels [Bare D] {F : Signature} (ng : ∀ i, D.arity i = none) :
   bodyNone i := by have e := i.1; rw [ng] at e; contradiction
   target t := (Bare.target t).elim
   rule i := by have e := i.1; rw [ng] at e; contradiction
-  struct s := (Bare.struct s).elim
+  struct _ s := (Bare.struct s).elim
 
 /-- A raw context may supply a term at an invalid sort. Substituting zero
 for every parameter makes even that level valid, preserving the demand. -/

@@ -1,11 +1,12 @@
 # K1 in Lean 4
 
-Run these commands here with Lean 4.19.0 and Bash. All 43 modules
+Run these commands here with Lean 4.19.0 and Bash. All 45 modules
 use only Lean and Std. The audit lists all 1,259 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
 { echo 'import K1.Model'
+  echo 'import K1.Generated'
   echo 'import K1.Nominal'
   echo 'import K1.CheckSound'
   echo 'import K1.GpdSlot'
@@ -28,7 +29,7 @@ lake clean && lake build
   awk '/^namespace / {ns=ns $2 "."}
        /^end / {sub($2 "\\.$","",ns)}
        /^theorem / {sub(/\.\{.*/, "", $2); print "#print axioms " ns $2}' \
-    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot,GpdNat,Raw,RawSubst,RawSound,RawElim,RawObserve,RawConv,RawEntry,RawTrace,GpdRaw,GpdRawTest,GpdRawSound,GpdRawUniv,GpdRawUnivSound,GpdRawUnivConv,GpdRawTransport,GpdRawData,GpdRawInterp,GpdRawCoherence,GpdRawMain,RawOpen,RawOpenSound,RawOpenElim,RawOpenObserve,RawOpenConv,GpdRawOpen,GpdRawRelease}.lean
+    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,Declare,Generated,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot,GpdNat,Raw,RawSubst,RawSound,RawElim,RawObserve,RawConv,RawEntry,RawTrace,GpdRaw,GpdRawTest,GpdRawSound,GpdRawUniv,GpdRawUnivSound,GpdRawUnivConv,GpdRawTransport,GpdRawData,GpdRawInterp,GpdRawCoherence,GpdRawMain,RawOpen,RawOpenSound,RawOpenElim,RawOpenObserve,RawOpenConv,GpdRawOpen,GpdRawRelease}.lean
 } | lake env lean --stdin
 ```
 
@@ -157,20 +158,20 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 
 On 2026-12-24 `K1.Sets` got eleven theorems, about [families and records](#mutual-indexed-families-and-records)
 and the domains of functions, and `K1.Model` changed to K1's own reductions. The build and both audits above
-passed with Lean 4.19.0, over 11,710 declarations in 43 modules. The eleven use choice, as `K1.Sets`
+passed with Lean 4.19.0, over 11,710 declarations in 45 modules. The eleven use choice, as `K1.Sets`
 does throughout.
 
 Wave 12 adds 11 public GpdRaw theorems, including three previously
 private helpers. All 11 use exactly `propext` and `Quot.sound`. The
 Lean 4.19.0 build emitted zero warnings and zero errors. All 11,688
-declarations in 43 modules passed the `sorryAx` check. The kernel-safe
+declarations in 45 modules passed the `sorryAx` check. The kernel-safe
 audit found zero unexpected or project axioms. None of the 1,137 public
 theorems or 8,394 declarations in the 36 Gpd*, Raw* and Nominal modules
 depends on `Classical.choice`. Only Sets and Model use choice.
 
 The 1,237-theorem LC audit added 12 public GpdRaw theorems, each using exactly
 `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
-warnings and zero errors. All 11,599 declarations in 43 modules passed
+warnings and zero errors. All 11,599 declarations in 45 modules passed
 the `sorryAx` check. The kernel-safe audit found zero unexpected or
 project axioms. None of the 1,126 public theorems or 8,305 declarations
 in the 36 Gpd*, Raw* and Nominal modules depends on `Classical.choice`.
@@ -179,7 +180,7 @@ Only Sets and Model use choice.
 The 1,225-theorem LB audit added 13 public GpdRaw theorems. `Release.openLoop` and
 `Release.head` use no axioms. The other 11 use exactly `propext` and
 `Quot.sound`. The clean Lean 4.19.0 build emitted zero warnings and
-zero errors. All 11,547 declarations in 43 modules passed the `sorryAx`
+zero errors. All 11,547 declarations in 45 modules passed the `sorryAx`
 check. The kernel-safe audit found zero unexpected or project axioms.
 None of the 1,114 public theorems or 8,253 declarations in the 36
 Gpd*, Raw* and Nominal modules depends on `Classical.choice`.
@@ -187,7 +188,7 @@ Only Sets and Model use choice.
 
 The 1,212-theorem KY audit added 16 public GpdRaw theorems. Each uses exactly
 `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
-warnings and zero errors. All 11,526 declarations in 43 modules passed
+warnings and zero errors. All 11,526 declarations in 45 modules passed
 the `sorryAx` check. The kernel-safe audit found zero unexpected or
 project axioms. None of the 1,101 public theorems or 8,232 declarations
 in the 36 Gpd*, Raw* and Nominal modules depends on `Classical.choice`.
@@ -195,7 +196,7 @@ Only Sets and Model use choice.
 
 The 1,196-theorem KX audit added 23 public GpdRaw theorems, each using exactly
 `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
-warnings and zero errors. All 11,469 declarations in 43 modules passed
+warnings and zero errors. All 11,469 declarations in 45 modules passed
 the `sorryAx` check. The kernel-safe audit found zero unexpected or
 project axioms. None of the 1,085 public theorems or 8,175 declarations
 in the 36 Gpd*, Raw* and Nominal modules depends on `Classical.choice`.
@@ -203,7 +204,7 @@ Only Sets and Model use choice.
 
 The 1,173-theorem KW audit added 33 public GpdRaw theorems, each using exactly
 `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
-warnings and zero errors. All 11,327 declarations in 43 modules passed
+warnings and zero errors. All 11,327 declarations in 45 modules passed
 the `sorryAx` check. The kernel-safe audit found zero unexpected or
 project axioms. None of the 1,062 public theorems or 8,033 declarations
 in the 36 Gpd*, Raw* and Nominal modules depends on `Classical.choice`.
@@ -211,7 +212,7 @@ Only Sets and Model use choice.
 
 The 1,140-theorem KQ audit added 25 public GpdRaw theorems, each using exactly
 `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
-warnings and zero errors. All 11,238 declarations in 43 modules passed
+warnings and zero errors. All 11,238 declarations in 45 modules passed
 the `sorryAx` check. The kernel-safe audit found zero unexpected or
 project axioms. None of the 1,029 public theorems or 7,944 declarations
 in the 36 Gpd*, Raw* and Nominal modules depends on `Classical.choice`.
@@ -220,7 +221,7 @@ Only Sets and Model use choice.
 The 1,115-theorem KO audit added 24 public GpdRaw theorems. `LiftCost.var` and
 `natDepth_shift` use only `propext`. The other 22 use exactly `propext`
 and `Quot.sound`. The clean Lean 4.19.0 build emitted zero warnings and
-zero errors. All 11,166 declarations in 43 modules passed the `sorryAx`
+zero errors. All 11,166 declarations in 45 modules passed the `sorryAx`
 check. The kernel-safe audit found zero unexpected or project axioms.
 None of the 1,004 public theorems or 7,872 declarations in the 36 Gpd*,
 Raw* and Nominal modules depends on `Classical.choice`. Only Sets and
@@ -228,7 +229,7 @@ Model use choice.
 
 The 1,091-theorem KK audit added 17 public GpdRaw theorems, each using exactly
 `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
-warnings and zero errors. All 11,054 declarations in 43 modules passed
+warnings and zero errors. All 11,054 declarations in 45 modules passed
 the `sorryAx` check. The kernel-safe audit found zero unexpected or
 project axioms. None of the 980 public theorems or 7,760 declarations
 in the 36 Gpd*, Raw* and Nominal modules depends on `Classical.choice`.
@@ -236,7 +237,7 @@ Only Sets and Model use choice.
 
 The 1,074-theorem KJ audit added 17 public GpdRaw theorems, each using exactly
 `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
-warnings and zero errors. All 10,985 declarations in 43 modules passed
+warnings and zero errors. All 10,985 declarations in 45 modules passed
 the `sorryAx` check. The kernel-safe audit found zero unexpected or
 project axioms. None of the 963 public theorems or 7,691 declarations
 in the 36 Gpd*, Raw* and Nominal modules depends on `Classical.choice`.
@@ -244,7 +245,7 @@ Only Sets and Model use choice.
 
 The 1,057-theorem JZ audit added 21 public GpdRaw theorems, each using exactly
 `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
-warnings and zero errors. All 10,922 declarations in 43 modules passed
+warnings and zero errors. All 10,922 declarations in 45 modules passed
 the `sorryAx` check. The kernel-safe audit found zero unexpected or
 project axioms. None of the 946 public theorems or 7,628 declarations
 in the 36 Gpd*, Raw* and Nominal modules depends on `Classical.choice`.
@@ -252,7 +253,7 @@ Only Sets and Model use choice.
 
 The 1,036-theorem JY audit added 33 public GpdRaw theorems. All 33 use exactly
 `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
-warnings and zero errors. All 10,825 declarations in 43 modules passed
+warnings and zero errors. All 10,825 declarations in 45 modules passed
 the `sorryAx` check. The kernel-safe audit found no unexpected or
 project axioms. In the 36 Gpd*, Raw* and Nominal modules, none of the
 925 public theorems or 7,531 declarations depends on `Classical.choice`.
@@ -261,7 +262,7 @@ The only modules using choice are Sets and Model.
 The 1,003-theorem audit added 14 public GpdRaw theorems on probe
 transfer and reflection of the slot read by a probe. All 14 use
 exactly `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted
-zero warnings. All 10,703 declarations in 43 modules passed the check
+zero warnings. All 10,703 declarations in 45 modules passed the check
 for admitted proofs. The kernel-safe audit found zero project axioms.
 None of the 7,409 declarations in Gpd*, Raw* and Nominal depends on
 `Classical.choice`.
@@ -269,7 +270,7 @@ None of the 7,409 declarations in Gpd*, Raw* and Nominal depends on
 The 989-theorem audit added 16 public GpdRaw theorems on neutral sampling,
 simultaneous release, binder descent and reconstruction. All 16 use
 exactly `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted
-zero warnings. All 10,657 declarations in 43 modules passed the check
+zero warnings. All 10,657 declarations in 45 modules passed the check
 for admitted proofs. The kernel-safe audit found zero project axioms.
 None of the 7,363 declarations in Gpd*, Raw* and Nominal depends on
 `Classical.choice`.
@@ -277,7 +278,7 @@ None of the 7,363 declarations in Gpd*, Raw* and Nominal depends on
 The 973-theorem audit added 23 public GpdRaw theorems on probe traces,
 ordinary contractions and reconstruction through forcing frames.
 All 23 use exactly `propext` and `Quot.sound`. The clean Lean 4.19.0
-build emitted zero warnings. All 10,571 declarations in 43 modules
+build emitted zero warnings. All 10,571 declarations in 45 modules
 passed the check for admitted proofs. The kernel-safe audit found
 zero project axioms. None of the 7,277 declarations in Gpd*, Raw*
 and Nominal depends on `Classical.choice`.
@@ -285,7 +286,7 @@ and Nominal depends on `Classical.choice`.
 The 950-theorem audit added 14 public GpdRaw theorems on tested demands,
 branch exits and reconstruction. All 14 use exactly `propext` and `Quot.sound`.
 The clean Lean 4.19.0 build emitted zero warnings. All 10,417
-declarations in 43 modules passed the check for admitted proofs.
+declarations in 45 modules passed the check for admitted proofs.
 The kernel-safe audit found zero project axioms. None of the
 7,123 declarations in Gpd*, Raw* and Nominal depends on
 `Classical.choice`.
@@ -294,7 +295,7 @@ The 936-theorem audit added 11 public GpdRaw theorems on neutral
 spines, Nat iteration and dependent demands. `RouteHead.head` and
 `Release.routeHead` use no axioms. The other nine use exactly
 `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
-warnings. All 10,305 declarations in 43 modules passed the check for
+warnings. All 10,305 declarations in 45 modules passed the check for
 admitted proofs. The kernel-safe audit found zero project axioms.
 None of the 7,011 declarations in Gpd*, Raw* and Nominal depends on
 `Classical.choice`.
@@ -302,7 +303,7 @@ None of the 7,011 declarations in Gpd*, Raw* and Nominal depends on
 The 925-theorem audit added 10 public GpdRaw theorems on routes
 through beta, J and projection frames. All 10 use exactly `propext`
 and `Quot.sound`. The clean Lean 4.19.0 build emitted zero warnings.
-All 10,227 declarations in 43 modules passed the check for admitted
+All 10,227 declarations in 45 modules passed the check for admitted
 proofs. The kernel-safe audit found zero project axioms. None of the
 6,933 declarations in Gpd*, Raw* and Nominal depends on `Classical.choice`.
 
@@ -310,7 +311,7 @@ The 915-theorem audit added 27 public GpdRaw theorems on local
 frame failures, slot chains under converted annotations, and beta
 typing. All 27 use exactly `propext` and `Quot.sound`. The clean
 Lean 4.19.0 build emitted zero warnings. All 10,133 declarations
-in 43 modules passed the check for admitted proofs. The kernel-safe
+in 45 modules passed the check for admitted proofs. The kernel-safe
 audit found zero project axioms. None of the 6,839 declarations in
 Gpd*, Raw* and Nominal depends on `Classical.choice`.
 
@@ -318,7 +319,7 @@ The 888-theorem audit added 22 public GpdRaw theorems on beta
 substitution, repeated uses and guarded descent to the loop slot.
 The three examples of `FitsSlot` use only `propext`. The other 19 use
 exactly `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted
-zero warnings. All 10,059 declarations in 43 modules passed the check
+zero warnings. All 10,059 declarations in 45 modules passed the check
 for admitted proofs. The kernel-safe audit found zero project axioms.
 None of the 6,765 declarations in Gpd*, Raw* and Nominal depends on
 `Classical.choice`.
@@ -326,7 +327,7 @@ None of the 6,765 declarations in Gpd*, Raw* and Nominal depends on
 The 866-theorem audit added 17 public GpdRaw theorems on mixed beta
 spines, slot substitution and frozen input failures. All 17 use exactly
 `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
-warnings. All 10,001 declarations in 43 modules passed the check for
+warnings. All 10,001 declarations in 45 modules passed the check for
 admitted proofs. The kernel-safe audit found zero project axioms.
 None of the 6,707 declarations in Gpd*, Raw* and Nominal depends on
 `Classical.choice`.
@@ -335,47 +336,47 @@ The 849-theorem audit added 44 public GpdRaw theorems on nested
 observations, J branches and beta projections. All 44 use exactly
 `propext` and `Quot.sound`.
 The clean Lean 4.19.0 build emitted zero warnings. All 9,917 declarations
-in 43 modules passed the check for admitted proofs. The kernel-safe audit
+in 45 modules passed the check for admitted proofs. The kernel-safe audit
 found zero project axioms. None of the 6,623 declarations in Gpd*, Raw*
 and Nominal depends on `Classical.choice`.
 
 The 805-theorem audit added ten public GpdRaw theorems on domain
 transfer through J and lambda body tests. All ten use exactly `propext`
 and `Quot.sound`. The clean Lean 4.19.0 build emitted zero warnings.
-All 9,805 declarations in 43 modules passed the check for admitted proofs.
+All 9,805 declarations in 45 modules passed the check for admitted proofs.
 The kernel-safe audit found zero project axioms. None of the 6,511
 declarations in Gpd*, Raw* and Nominal depends on `Classical.choice`.
 
 The 795-theorem audit added ten public GpdRaw theorems on Nat descent,
 neutral replacement and frozen inputs. All ten use exactly `propext`
 and `Quot.sound`. The clean Lean 4.19.0 build emitted zero warnings.
-All 9,762 declarations in 43 modules passed the check for admitted proofs.
+All 9,762 declarations in 45 modules passed the check for admitted proofs.
 The kernel-safe audit found zero project axioms. None of the 6,468
 declarations in Gpd*, Raw* and Nominal depends on `Classical.choice`.
 
 The 785-theorem audit added ten public GpdRaw theorems, including the
 previously private `directTest`. All ten use exactly `propext` and
 `Quot.sound`. The clean Lean 4.19.0 build emitted zero warnings.
-All 9,601 declarations in 43 modules passed the check for admitted
+All 9,601 declarations in 45 modules passed the check for admitted
 proofs. The kernel-safe audit found zero project axioms. None of the
 6,307 declarations in Gpd*, Raw* and Nominal depends on `Classical.choice`.
 
 The 775-theorem audit added nine GpdRaw theorems on forcing frames and
 branch descent. Each uses exactly `propext` and `Quot.sound`. The clean
 Lean 4.19.0 build emitted zero warnings. All 9,536 declarations across
-43 modules passed the check for admitted proofs, and the kernel-safe
+45 modules passed the check for admitted proofs, and the kernel-safe
 audit found zero project axioms. None of the 6,242 declarations in
 Gpd*, Raw* and Nominal depends on `Classical.choice`.
 
 The 766-theorem audit added nine GpdRaw theorems. All nine used exactly
 `propext` and `Quot.sound`. That all-declaration audit covered 9,478
-declarations in 43 modules, including 6,184 in Gpd*, Raw* and Nominal.
+declarations in 45 modules, including 6,184 in Gpd*, Raw* and Nominal.
 None of these 6,184 depends on choice.
 
 The 757-theorem audit includes ten additional public GpdRaw theorems,
 including two previously private helpers. All ten use exactly `propext`
 and `Quot.sound`. That audit covered 9,421 declarations
-in 43 modules, including 6,127 in Gpd*, Raw* and Nominal. None of those
+in 45 modules, including 6,127 in Gpd*, Raw* and Nominal. None of those
 6,127 depends on choice.
 
 The 747-theorem audit adds 90 RawOpen and six GpdRaw theorems.

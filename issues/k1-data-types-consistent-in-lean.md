@@ -20,3 +20,5 @@ six steps. The rest is about 2,500 to 3,500 lines.
 - 2026-12-24: Step 0, the sets, is done (`treeSet` and `recordSet` in `K1/Sets.lean`).
 - 2026-12-24: Step 1 is done. The core is proved for K1's own rules, with the bound on
   universes as the only difference. No rule needed another condition.
+- 2026-12-24: Step 2 is done. `Declare.lean` has the types and reductions that a data type adds, and
+  `Generated.lean` compares them with what `crates/k1` does.
