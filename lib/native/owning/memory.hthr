@@ -36,6 +36,9 @@ namespace Native {
                 // A routine that is lent two outputs. Then nobody could say which one is the newest. The memory that Linux gives
                 // belongs to the heap, so no routine is lent it beside that.
                 two_of_a_kind,
+                // The step said that the heap doesn't change on the way to a label, and it did. This is a mistake of the step, and no
+                // program can cause it.
+                other_heap,
                 // Blocks of something else than words of 64 bits aren't built yet, and neither is reading a part as a buffer.
                 not_yet
             }
@@ -65,8 +68,9 @@ namespace Native {
             struct Label {
                 // Those of ours that are still ours behind the label.
                 keeps: List<Nat>,
-                // Whether the heap changes on the way, so that the label takes it.
-                heap: Bool
+                // `None` if the heap may change on the way, so that the label takes it. Otherwise these are its numbers, and they
+                // are the same behind the label.
+                heap: Option<List<Nat>>
             }
 
             // For each parameter of a routine that is a block: is it given to the routine for good? If not, it is
@@ -348,6 +352,19 @@ namespace Native {
                 }
             }
 
+            fn same_numbers(xs: List<Nat>) → List<Nat> → Bool {
+                match xs {
+                    Nil => |ys| match ys {
+                        Nil => true,
+                        Cons(_, _) => false
+                    },
+                    Cons(x, _) with (ih) => |ys| match ys {
+                        Nil => false,
+                        Cons(y, ys) => Bool::and(same(x, y), ih(ys))
+                    }
+                }
+            }
+
             fn first_gone(keeps, ours: List<Nat>) → Option<Nat> {
                 match keeps {
                     Nil => None,
@@ -355,12 +372,22 @@ namespace Native {
                 }
             }
 
+            fn label_at(ls: List<Label>, l: Nat) → Label { Places::at_or(ls, Label::mk(Nil, None))(l) }
+
+            // With the heap, or without it, if it is still the one that the label has.
+            fn jump_with(heap: Option<List<Nat>>, l: Nat, ns: List<Nat>) → Now → Out {
+                match heap {
+                    None => |now| Out::ok(Raw::jump(l, append(now.heap, ns))),
+                    Some(h) => |now| on_side(same_numbers(now.heap, h), Out::ok(Raw::jump(l, ns)), Out::no(Refused::other_heap))
+                }
+            }
+
             // To the label `l`, with these values of the new code. `up` labels were put around this code.
             fn leave_to(C: Heap_code, ls: List<Label>, up, l: Nat, ns: List<Nat>, now: Now) → Out {
-                let to = Places::at_or(ls, Label::mk(Nil, true))(l);
+                let to = label_at(ls, l);
                 match first_gone(to.keeps, now.ours) {
                     Some(v) => Out::no(gone_(now, v)),
-                    None => give_back(C, without(now.ours, to.keeps))(now, |now| Out::ok(Raw::jump(up + l, on_side(to.heap, append(now.heap, ns), ns))))
+                    None => give_back(C, without(now.ours, to.keeps))(now, jump_with(to.heap, up + l, ns))
                 }
             }
 
@@ -415,10 +442,19 @@ namespace Native {
             // These are gone, and what stands at `by` is why.
             fn spends(now: Now, vs: List<Nat>, by: Nat) → Now { Now::mk(now.size, now.heap, now.ours, now.lent, now.places, now.things, append(map(vs, |v| (v, by)), now.spent), now.at) }
 
+            fn takes_heap(l: Label) → Bool {
+                match l.heap {
+                    None => true,
+                    Some(_) => false
+                }
+            }
+
+            fn heap_for(changes_: Bool, now: Now) → Option<List<Nat>> { on_side(changes_, None, Some(now.heap)) }
+
             // Behind a label.
             fn behind(C: Heap_code, l: Label, us: List<Ty>, n: Nat, now: Now) → Now {
                 let now = now_with(now, now.size, now.heap, l.keeps, now.places);
-                come(us)(n, on_side(l.heap, new_heap(C, now), now))
+                come(us)(n, on_side(takes_heap(l), new_heap(C, now), now))
             }
 
             // ## Operations
@@ -519,15 +555,15 @@ namespace Native {
                     branch(_, ts, c, _, _) with (yes, no) => |ls, now| with_found(find_one(at_value(ts.size, now), c.n), |ns| both(yes(ls, now), no(ls, now), Raw::branch(Places::at_or(ns, 0)(0)))),
                     block(outs, ts, us, first_, _) with (first, then) => |ls, now| {
                         let used = older_than(ts.size, uses_up(G, Cons(us, outs), ts, first_));
-                        let l = Label::mk(without(now.ours, used), changes(G, Cons(us, outs), ts, first_));
-                        both(first(Cons(l, ls), now), then(ls, behind(C, l, us, ts.size, spends(now, used, ts.size))), Raw::block(with_heap(C, l.heap, us)))
+                        let l = Label::mk(without(now.ours, used), heap_for(changes(G, Cons(us, outs), ts, first_), now));
+                        both(first(Cons(l, ls), now), then(ls, behind(C, l, us, ts.size, spends(now, used, ts.size))), Raw::block(with_heap(C, takes_heap(l), us)))
                     },
                     repeat(outs, ts, us, start_, body_) with (body) => |ls, now| {
                         let now = at_value(ts.size, now);
                         let xs = number_in(us, start_);
                         with_found(find_all(now, xs), |ns| hand_on(once_in(us)(xs))(now, |now| {
-                            let l = Label::mk(now.ours, Bool::or(some_block(us), changes(G, Cons(us, outs), Table::push_all(us)(ts), body_)));
-                            on_code(body(Cons(l, ls), behind(C, l, us, ts.size, now)), Raw::repeat(with_heap(C, l.heap, us), on_side(l.heap, append(now.heap, ns), ns)))
+                            let l = Label::mk(now.ours, heap_for(Bool::or(some_block(us), changes(G, Cons(us, outs), Table::push_all(us)(ts), body_)), now));
+                            on_code(body(Cons(l, ls), behind(C, l, us, ts.size, now)), Raw::repeat(with_heap(C, takes_heap(l), us), on_side(takes_heap(l), append(now.heap, ns), ns)))
                         }))
                     },
                     call(_, ts, f, xs, to) => |ls, now| call_to(C, G, ls, mine, f, number_in(f.params, xs), Outline::routes(_, f.ways)(to), at_value(ts.size, now))
@@ -566,7 +602,7 @@ namespace Native {
             }
 
             fn routine(C: Heap_code, G: Plans(), f: Native::Routine, takes: List<Bool>, c: Code(f.ways, Table::of_list(f.params))) → Out {
-                on_side(one_of_each(append(things_of(C.moving), things_of(f.params))), place(C, G, things_of(f.params), f.ways, Table::of_list(f.params), c)(map(f.ways, |_| Label::mk(Nil, true)), at_start(C, f.params, takes)), Out::no(Refused::two_of_a_kind))
+                on_side(one_of_each(append(things_of(C.moving), things_of(f.params))), place(C, G, things_of(f.params), f.ways, Table::of_list(f.params), c)(map(f.ways, |_| Label::mk(Nil, None)), at_start(C, f.params, takes)), Out::no(Refused::two_of_a_kind))
             }
 
             fn code_in(o: Out) → Option<Raw> {
