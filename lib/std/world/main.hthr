@@ -62,46 +62,52 @@ theorem worse_is_not_zero(status: u8): ¬(worse(status) = 0) {
     }
 }
 
-// If the status is 0, then everything that there was to read was read, and what `main` makes
-// of it was written, to the end.
-theorem zero_means_all<R: Fetches, W: Attempts, X>(program: Program<Input<R>, Buffered<Careful<W>>, X>, makes: Text → Text, input: R, out: W, others: X, ran: {
+// What a status of 0 says: `main` said so too, and nothing went wrong while reading or
+// writing. So all that `main` wrote arrived.
+theorem zero_says<R: Fetch, W: Attempts, X>(program: Program<Input<R>, Buffered<Careful<W>>, X>, input: R, out: W, others: X): {
     let mut from := Input::new(input);
     let mut writes := writer(out);
     let mut after := others;
-    let status := program.main(&mut from, &mut writes, &mut after);
-    status = 0 → from = drained(Input::new(input)) ∧ writes.text = (writer(out)).text ++ makes(contents(Input::new(input)))
-}): {
-    let was := W.text(out);
+    let said := program.main(&mut from, &mut writes, &mut after);
     let status := run(program, input, &mut out, &mut others);
-    status = 0 → W.text(out) = was ++ makes(R.rest(input))
+    status = 0 → said = 0 ∧ from.close = None ∧ W.text(out) = writes.close.text
 } {
-    let came := Input::reads(input);
     rw(run);
-    match program.main(Input::new(input), writer(out), others) generalizing (ran) {
-        (status, rest) => match rest generalizing (ran) {
-            (from, last) => match last generalizing (ran) {
+    match program.main(Input::new(input), writer(out), others) {
+        (said, rest) => match rest {
+            (from, last) => match last {
                 (writes, _) => {
-                    have fine: (status = 0 → from = drained(Input::new(input)) ∧ writes.close.text = W.text(out) ++ makes(contents(Input::new(input)))) := λ zero => {
-                        let ⟨read, wrote⟩ := ran(zero);
-                        ⟨read, writer_text(wrote)⟩
-                    };
                     match writes.close.finish {
                         failed(_, _, _) => λ zero => absurd_of(zero, worse_is_not_zero(_)),
-                        complete(_, whole) => match from generalizing (fine) {
-                            Input::mk(_, _, trouble) => match trouble generalizing (fine) {
-                                Some(_) => λ zero => absurd_of(zero, worse_is_not_zero(_)),
-                                None => λ zero => {
-                                    let ⟨read, wrote⟩ := fine(zero);
-                                    rw(-read) in came;
-                                    have all: contents(Input::new(input)) = R.rest(input) := came;
-                                    rw(-all);
-                                    chain(whole, wrote)
-                                },
-                            },
+                        complete(_, whole) => match from.close {
+                            Some(_) => λ zero => absurd_of(zero, worse_is_not_zero(_)),
+                            None => λ zero => ⟨zero, Refl(), whole⟩,
                         },
                     }
                 },
             },
         },
+    }
+}
+
+// If `main` read all of its input too, and wrote what `makes` makes of that, then what
+// arrives is what it makes of all that there was to read.
+theorem zero_means_all<R: Fetches, W: Attempts, X>(program: Program<Input<R>, Buffered<Careful<W>>, X>, makes: Text → Text, input: R, out: W, others: X, ran: {
+    let mut from := Input::new(input);
+    let mut writes := writer(out);
+    let mut after := others;
+    let said := program.main(&mut from, &mut writes, &mut after);
+    said = 0 → from = drained(Input::new(input)) ∧ writes.text = (writer(out)).text ++ makes(contents(Input::new(input)))
+}): {
+    let was := W.text(out);
+    let status := run(program, input, &mut out, &mut others);
+    status = 0 → W.text(out) = was ++ makes(R.rest(input))
+} {
+    λ zero => {
+        let ⟨said, fine, arrived⟩ := zero_says(program, input, out, others, zero);
+        let ⟨read, wrote⟩ := ran(said);
+        rw(read) in fine;
+        rw(-Input::reads_all(input, fine));
+        chain(arrived, writer_text(wrote))
     }
 }

@@ -213,3 +213,10 @@ theorem Input::tells<R: Fetches>(from: Input<R>): Input::Tells(from) {
 }
 
 theorem Input::reads<R: Fetches>(file: R): Arrived(contents(Input::new(file)), R.rest(file), (drained(Input::new(file))).trouble) { Input::tells(Input::new(file), Refl(), Refl()) }
+
+theorem Input::reads_all<R: Fetches>(from: R, fine: (drained(Input::new(from))).close = None): contents(Input::new(from)) = R.rest(from) {
+    have fine: (drained(Input::new(from))).trouble = None := fine;
+    let reads := Input::reads(from);
+    rw(fine) in reads;
+    reads
+}
