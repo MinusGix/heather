@@ -94,7 +94,7 @@ theorem log_error<K: OrderedField>(
 }
 
 namespace log<K: OrderedField + Archimedean + CauchyComplete> {
-    theorem one: log<K>(1) ≈ 0 { unique(K.zero_lt_one, exp::zero) }
+    theorem one(h: K.zero < 1 := by positivity): log<K>(1, h) ≈ 0 { unique(h, exp::zero) }
 
     // By `sub_le` from both sides, the error is at most `(y - x)^2 / (x * y)`.
     theorem deriv({ a: K }, ha: 0 < a): DerivOn(λ x => a <= x, λ x hx => log(x, K.lt_of_lt_of_le(ha, hx)), λ x hx => K.inv(x, Inr(K.lt_of_lt_of_le(ha, hx)))) {
@@ -138,7 +138,7 @@ namespace power<K: OrderedField + Archimedean + CauchyComplete>({ x, y: K }) {
 
     // Above `1`, a larger exponent gives a larger number.
     theorem lt(hx: 1 < x, { r, s: K }, h: r < s): power(x, r, K.lt_trans(K.zero_lt_one, hx)) < power(x, s, K.lt_trans(K.zero_lt_one, hx)) {
-        have grows: 0 < log(x, K.lt_trans(K.zero_lt_one, hx)) := by linarith((log::lt_iff(K.zero_lt_one, _)).mpr(hx), log::one<K>);
+        have grows: 0 < log(x, K.lt_trans(K.zero_lt_one, hx)) := by linarith((log::lt_iff(K.zero_lt_one, _)).mpr(hx), log::one(K.zero_lt_one));
         (exp::lt_iff(_, _)).mpr(by linarith(K.mul_pos(K.sub_pos(h), grows)))
     }
 }
