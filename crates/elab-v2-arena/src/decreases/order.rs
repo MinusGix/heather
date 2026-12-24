@@ -17,6 +17,8 @@ use super::super::{instance, strip_groups, tactics};
 /// What a pair has to do that doesn't get smaller.
 const LEFT_TO_RIGHT: &str = ". The first part of a pair has to get smaller, or stay the same while the second one gets smaller";
 
+const A_TYPE: &str = "is a type";
+
 /// Where the library has its orders.
 const HOME: &str = "std::core::relation::descent";
 
@@ -106,17 +108,27 @@ impl Elab<'_, '_> {
         let number = if several { None } else {
             match self.measure(i, d) { Ok(x) => return Ok((x, None)), Err(e) => Some(e) }
         };
-        if !self.module.compares_pairs() {
-            return Err(number.unwrap_or_else(|| tactics::err("a pair of numbers is compared from left to right with an order of the library. Add `import std::core;`")))
+        if several && !self.module.compares_pairs() {
+            return Err(tactics::err("a pair of numbers is compared from left to right with an order of the library. Add `import std::core;`"))
         }
-        let (x, ty) = self.in_an_order(i, d).map_err(|e| number.filter(|_| !e.is_resource_error()).unwrap_or(e))?;
+        let (x, ty) = self.in_an_order(i, d).map_err(|e| number.filter(|_| !e.is_resource_error() && !e.message.contains(A_TYPE)).unwrap_or(e))?;
+        if !self.module.compares_pairs() {
+            let ty = self.format_local(ty, self.ctx.len());
+            return Err(tactics::err(format!("its type is `{ty}`, and only numbers have an order here. The library has orders for other types. Add `import std::core;`")))
+        }
         Ok((x, Some(self.order_on(ty)?)))
     }
 
     /// The value and its type. In a pair, a part that has a size counts as a number.
     fn in_an_order(&mut self, i: Index, d: usize) -> Result<(E, E)> {
         let i = strip_groups(self.ast, i);
-        let s::Expr::Tuple(parts) = &self.ast[i].kind else { return self.infer(i, d) };
+        let s::Expr::Tuple(parts) = &self.ast[i].kind else {
+            let (x, ty) = self.infer(i, d)?;
+            let sort = self.a.whnf(self.module, ty, d)?;
+            if !matches!(self.a.get(sort), S::Sort(_)) { return Ok((x, ty)) }
+            let shown = self.format_local(x, self.ctx.len());
+            return Err(tactics::err(format!("`{shown}` {A_TYPE}, and a value has to get smaller. Write the one that does at each call, as in `decreases n`")).at(self.ast[i].span))
+        };
         let mut found = vec![];
         for part in parts.iter().copied() {
             let number = self.tried(|el| el.measure(part, d))?;

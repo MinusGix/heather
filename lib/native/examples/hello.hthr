@@ -13,6 +13,7 @@ import x86::Thread::WholeRun;
 import native::value;
 import native::outside;
 import native::code;
+import native::compile;
 import native::given;
 import native::program;
 import native::native;
@@ -36,7 +37,9 @@ fn hello(out: &mut Output) {
 fn hello::native → Native(hello) { by read }
 
 namespace Native {
-    fn hello_program → Standalone { Standalone { target: Target::usual, rules: usual_rules, parts: [part(hello::native), part(write::native)], name: hello::native.routine.name, room: Room::none, lent: [Lent::output], status: false } }
+    fn hello_parts → List<Part> { [part(hello::native), part(write::native)] }
+
+    fn hello_program → Standalone { Standalone::in_one(Target::usual, usual_rules, hello_parts, hello::native.routine.name, Room::none, [Lent::output], false) }
 
     theorem hello_ok: hello_program.ok = true { Refl() }
 
@@ -55,7 +58,7 @@ namespace Native {
     // **From `out.send(b"Hello!\n")` to the machine.** Linux started the file with whatever
     // arguments, and gives whatever answers. Then the program asks it to write "Hello!\n" to
     // the output, and after that for its end. It gets to both.
-    theorem hello_on_machine({ n: Nat }, { cfg: Config(n) }, { command: Command }, started: Process(n, cfg, hello_program.file, command), { calls: History }, { u: Nat }, did: started.Did(calls, u)): started.Next(World::Planned(hello_program.plan(hello_main)), calls, u) { hello_program.on_machine(hello_main, hello_does, hello_ok, started, did) }
+    theorem hello_on_machine({ n: Nat }, { cfg: Config(n) }, { command: Command }, started: Process(n, cfg, hello_program.file, command), { calls: History }, { u: Nat }, did: started.Did(calls, u)): started.Next(World::Planned(hello_program.plan(hello_main)), calls, u) { hello_program.on_machine(Standalone::in_one_right(_, _, _, _, _, _, _), hello_main, hello_does, hello_ok, started, did) }
 
     // This is all that it asks for, if these are the answers.
     theorem hello_asks(answers: About → List<Linux::Reply>): hello_program.plan(hello_main).asks(answers, About::output) = [Linux::Request::write(1, b"Hello!\n")] { World::asks_one(World::start(About::together, answers).thing(About::output), Linux::Request::write(1, b"Hello!\n")) }

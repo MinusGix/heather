@@ -1,7 +1,7 @@
 # levenshtein: choosing the least of three, and a row that is read and written
 
-2026-12-24 16:43 UTC, commit 5bda407bb  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 17:58 UTC, commit 43e999a7d with changes  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 Faster than gcc -O2, with one loop and no saves in it. Both find the least of three without a jump. gcc does it with `cmovbe`, which takes a cycle longer than our `cmovb`, and each entry waits for the one before.
@@ -10,8 +10,8 @@ Cycles for one entry: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 128 | 4.52 (4.64) | 6.40 (6.44) | 6.42 (6.44) | 3.13 (3.15) |
-| 1,024 | 4.91 (5.06) | 6.91 (6.97) | 6.89 (6.91) | 3.35 (3.39) |
+| 128 | 4.53 (4.54) | 6.42 (6.60) | 6.43 (6.63) | 3.65 (4.46) |
+| 1,024 | 4.90 (4.92) | 6.88 (6.91) | 6.90 (7.27) | 4.96 (5.15) |
 | instructions | 18.58 | 15.49 | 15.39 | 15.94 |
 | bytes of code | 649 | 175 | 431 | 438 |
 

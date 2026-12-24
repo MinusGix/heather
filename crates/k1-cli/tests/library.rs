@@ -76,7 +76,9 @@ fn replay(name: &str, build: &Build, skip: &[&str], steps: u64) {
     // today and off it tomorrow, when it takes a few steps more or less.
     let write = std::env::var_os("UNFINISHED").is_some() && list.path.exists();
     let steps = if write { steps / 5 * 4 } else { steps };
-    let decls = wire::decode(&wire::encode(&linked.decls).unwrap()).unwrap();
+    // The limits are for files from elsewhere, and all of std is larger.
+    let all = wire::Limits { nodes: u32::MAX, elements: u32::MAX, offsets: u32::MAX, declarations: u32::MAX, fuel: u64::MAX };
+    let decls = wire::decode_within(&wire::encode(&linked.decls).unwrap(), all).unwrap();
     let report = reference_where(&decls, steps, |slot| !below(&linked.symbols[slot as usize].module, skip))
         .unwrap_or_else(|(i, e)| panic!("{name}: the small kernel refuses declaration {}: {e:?}", i + 1));
     assert_eq!((report.entries, report.axioms), (linked.symbols.len(), 0));
@@ -121,7 +123,7 @@ const RESULTS: &[(&str, &str, &str)] = &[
         round_real_correct round_quot_correct round_rat_correct fproject_correct op_add_projects op_mul_projects \
         op_fma_projects op_div_projects"),
     ("cost", "std::cost", "merge_sort_comparisons merge_sort_counted perm_merge_sort sorted_merge_sort stable_merge_sort \
-        merge_sort_is_sort search_questions search_finds search_needs search_is_halves push_all_copies count_to_flips \
+        merge_sort_is_sort search_questions search_finds search_needs search_is_halves lower_bound_finds lower_bound_questions push_all_copies count_to_flips \
         euclid_rounds UnionFind::find_in_log2_steps Recurrence::top_heavy Recurrence::balanced Recurrence::bottom_heavy \
         OrderedField::harmonic_le_log2 Int::square_not_n_log2 Loop::watched_result"),
     ("category", "std::category", "op_op recover_unit recover_forth interchange pullback_cancel_right inverse_unique \

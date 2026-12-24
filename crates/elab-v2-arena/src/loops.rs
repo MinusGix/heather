@@ -211,18 +211,22 @@ impl Elab<'_, '_> {
         Ok(input)
     }
 
-    /// Replace those locals, which are innermost, by a single state.
-    fn on_state(&mut self, state: &State, x: E) -> Result<E> {
+    /// Replace those locals, which are innermost, by a single state. `by` is
+    /// how many came before them that the state's type doesn't know.
+    fn on_state(&mut self, state: &State, by: usize, x: E) -> Result<E> {
         let n = state.slots.len();
         let mut x = x;
         for _ in 0..n { x = self.a.put(Lam(E::NAT, x))? }
         x = self.a.shift(x, 1)?;
-        let mut rest = self.a.put(Var(0))?;
+        let mut rest = (self.a.put(Var(0))?, self.a.shift(state.ty, by as u32 + 1)?);
         for i in 0..n {
-            let value = if i + 1 == n { rest } else { self.a.put(Fst(rest))? };
+            let value = if i + 1 == n { rest.0 } else {
+                let [first, more] = self.first_and_rest(rest.0, rest.1)?;
+                rest = more;
+                first.0
+            };
             let Lam(_, body) = self.a.get(x) else { unreachable!() };
             x = self.a.sub(body, value)?;
-            if i + 1 < n { rest = self.a.put(Snd(rest))? }
         }
         Ok(x)
     }
@@ -230,7 +234,7 @@ impl Elab<'_, '_> {
     /// A function on the state and its type. `by` binders are between the
     /// state's own type and here.
     fn over_state(&mut self, state: &State, by: usize, (x, ty): Typed) -> Result<Typed> {
-        let (x, ty) = (self.on_state(state, x)?, self.on_state(state, ty)?);
+        let (x, ty) = (self.on_state(state, by, x)?, self.on_state(state, by, ty)?);
         let dom = self.a.shift(state.ty, by as u32)?;
         Ok((self.a.put(Lam(dom, x))?, self.pi(dom, ty)?))
     }
@@ -244,7 +248,7 @@ impl Elab<'_, '_> {
         let mut slots = input.to_vec();
         self.statements(ss, &mut slots, None, d)?;
         if let Some(i) = tail { self.effect(*i, &mut slots, true, d)?; }
-        let next = self.pack(&slots[..input.len()])?.0;
+        let next = self.pack_named(&slots[..input.len()])?.0;
         self.resolve()?;
         let (mut goal, mut less) = (E::NAT, E::NAT);
         if let Some(p) = progress {
@@ -455,7 +459,7 @@ impl Elab<'_, '_> {
         let early = self.ends_early(body);
         if early == Some(true) && leave.is_none() { return Err(self.cannot_leave("return")) }
         let (outer, lets, known, starts) = (self.ctx.len(), self.lets.len(), self.facts.len(), self.starts.len());
-        let (initial, ty) = self.pack(slots)?;
+        let (initial, ty) = self.pack_named(slots)?;
         let mut state = State { slots: vec![], ty };
         for &i in slots { state.slots.push((self.lets[i].0.unwrap(), self.read_slot(i)?.1)) }
 
@@ -473,7 +477,7 @@ impl Elab<'_, '_> {
         let lead = self.ctx.len() - outer;
         let input = self.enter(&state, outer)?;
         let bound = (self.ctx.len() - outer) as u32;
-        let (here, result) = self.pack(&input)?;
+        let (here, result) = self.pack_named(&input)?;
         let mut measures = vec![];
         let test = match head {
             Head::While(cond, measure) => {
@@ -597,7 +601,7 @@ impl Elab<'_, '_> {
             Head::While(..) if early.is_some() => {
                 for part in [(m, E::NAT), (claim.0, sort), decision] { parts.push(self.over_state(&state, 0, part)?); }
                 // The library speaks of the state, and not of the tuple of its parts.
-                let (tuple, whole) = (self.on_state(&state, here)?, (self.on_state(&state, whole)?, self.on_state(&state, out)?));
+                let (tuple, whole) = (self.on_state(&state, 0, here)?, (self.on_state(&state, 0, whole)?, self.on_state(&state, 0, out)?));
                 let mut whole_state = |x| -> Result<E> {
                     let (x, state) = (self.a.in_place_of(tuple, x)?, self.a.put(Var(0))?);
                     self.a.sub(x, state)
@@ -775,8 +779,9 @@ impl Elab<'_, '_> {
     pub(super) fn source_loop(&mut self, stmt: s::StmtId, from: Index, capture: SymId, body: Index, slots: &mut [usize], d: usize) -> Result<()> {
         if self.ends_early(body).is_some() {
             let (inner, head) = self.answers_of(from, capture, body, slots, d)?;
+            let state = self.pack_named(&inner)?.1;
             let result = self.library_loop(stmt, head, body, &inner, None, d + 1)?;
-            return self.unpack(result, &inner, slots)
+            return self.unpack((result, state), &inner, slots)
         }
         let (place, given, item) = self.source(from, body, slots, d)?;
         let coming = self.library_call(SOURCE, "coming", &given, true)?;

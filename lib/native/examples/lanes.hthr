@@ -115,6 +115,24 @@ fn over_one_another(xs, ys: List<u16>, i: u64, h: i.toNat() + 20 <= len(xs), k: 
 
 fn over_one_another::native → Native(over_one_another) { by read }
 
+// # Longer words
+// Every step doubles the width, and the value then takes twice as many registers.
+fn far_apart(xs, ys: List<u8>, h: 16 <= len(xs), k: 16 <= len(ys)) → u64 { Lanes::together(λ a b => a ⊕ b, 0, Lanes::both(λ x y => x.resize(64) - y.resize(64), Lanes::load(xs, 0, 16, h), Lanes::load(ys, 0, 16, k))) }
+
+fn far_apart::native → Native(far_apart) { by read }
+
+// With the sign, from each width to the next ones.
+fn signed_total(xs: List<u16>, ys: List<u32>, h: 24 <= len(xs), k: 8 <= len(ys)) → u64 {
+    let short = Lanes::together(λ a b => a + b, 0, Lanes::each(λ x => x.sresize(64), Lanes::load(xs, 0, 24, h)));
+    short + Lanes::together(λ a b => a + b, 0, Lanes::each(λ y => y.sresize(64), Lanes::load(ys, 0, 8, k)))
+}
+
+fn signed_total::native → Native(signed_total) { by read }
+
+fn signed_bytes(xs: List<u8>, h: 32 <= len(xs)) → u32 { Lanes::together(λ a b => a + b, 0, Lanes::each(λ x => x.sresize(32), Lanes::load(xs, 0, 32, h))) }
+
+fn signed_bytes::native → Native(signed_bytes) { by read }
+
 // # Tests
 // A comparison gives `Lanes<Bool, n>`, and `Lanes::bits` a word with a bit for each lane. A function with
 // several operations is done one operation at a time, each with all lanes.

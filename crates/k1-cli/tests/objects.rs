@@ -674,6 +674,19 @@ int main(void) {
         for (uint64_t k = 0; k < 8; k++) { shorts[count + k] |= 1; product = (uint16_t)(product * (uint16_t)((uint32_t)shorts[count + k] * factor)); }
         CHECK(products(shorts, 8 + count, factor, count) == product);
 
+        /* Longer words, where half of the lanes have the top bit. */
+        uint8_t *left = room(16), *right = room(16), *signs = room(32);
+        uint16_t *halves = room(48);
+        uint64_t apart = 0, total = 0;
+        uint32_t of_bytes = 0;
+        for (uint64_t k = 0; k < 16; k++) apart ^= (uint64_t)left[k] - (uint64_t)right[k];
+        CHECK(far_apart(left, 16, right, 16) == apart);
+        for (uint64_t k = 0; k < 24; k++) total += (uint64_t)(int64_t)(int16_t)halves[k];
+        for (uint64_t k = 0; k < 8; k++) total += (uint64_t)(int64_t)(int32_t)ys[k];
+        CHECK(signed_total(halves, 24, ys, 8) == total);
+        for (uint64_t k = 0; k < 32; k++) of_bytes += (uint32_t)(int32_t)(int8_t)signs[k];
+        CHECK(signed_bytes(signs, 32) == of_bytes);
+
         /* Answers to tests, for close and equal values too, and for ones with the top bit. */
         uint8_t *text = room(32 + count);
         uint32_t *us = room(64), *vs = room(64), *few = room(16), letters = 0, less = 0;
@@ -721,7 +734,7 @@ int main(void) {
 #[test]
 fn lanes_give_what_c_gives_one_by_one() {
     let at = Place::new("lanes");
-    let exports = ["mixed", "products", "parity", "common_bits", "over_a_call", "two_gib_along", "small_letters", "less_or_seven", "less_with_sign", "any_far", "polynomial", "crossed", "over_one_another"].map(|name| ["--export", name]).concat();
+    let exports = ["mixed", "products", "parity", "common_bits", "over_a_call", "far_apart", "signed_total", "signed_bytes", "two_gib_along", "small_letters", "less_or_seven", "less_with_sign", "any_far", "polynomial", "crossed", "over_one_another"].map(|name| ["--export", name]).concat();
     at.ok(&[&["build", &format!("{ROOT}/lib/native/examples/lanes.hthr"), "--obj", "lanes.o", "--header", "lanes.h"], &exports[..]].concat());
     at.write("caller.c", LANES_CALLER);
     at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "-O2", "caller.c", "lanes.o", "-o", "caller"]);
@@ -994,6 +1007,50 @@ int main(void) {
 }
 "#;
 
+/// The object file for `f` of this program. The names in it are the same for each `text`.
+fn object_of(test: &str, text: &str) -> Vec<u8> {
+    let at = Place::new(test);
+    at.write("one.hthr", text);
+    at.ok(&["build", "one.hthr", "--export", "f", "--obj", "one.o"]);
+    fs::read(at.0.join("one.o")).unwrap()
+}
+
+/// `lower_bound` of std::cost is written for any kind of number, any elements and any comparison
+/// that it is lent. On words that must not cost anything: the object files are equal, byte for byte.
+#[test]
+fn a_program_for_any_kind_of_number_is_as_good_as_one_for_words() {
+    let any = r#"
+import std::word;
+import std::cost::lower_bound;
+import std::cost::operation;
+struct Less { }
+instance Operation<Less, Pair<u32, u32>, Bool> { call := λ less p => (BitVec::unsigned_lt_bit(p.fst, p.snd), less) }
+fn f(xs: List<u32>, key: u32, n: u64, fits: n.toNat() <= len(xs)) → u64 { (lower_bound(Less::mk, xs, n, key, fits)).fst }
+"#;
+    let words = r#"
+import std::word;
+fn f(xs: List<u32>, key: u32, n: u64, fits: n.toNat() <= len(xs)) → u64 {
+    let mut lo = 0;
+    let mut hi = n;
+    while lo < hi && hi <= n {
+        let m = lo + (hi - lo) / 2;
+        if xs[m] < key { lo := m + 1; } else { hi := m; }
+    }
+    lo
+}
+"#;
+    assert!(object_of("any-number", any) == object_of("words", words), "`lower_bound` at u64 has other code than the search written for u64");
+}
+
+/// The compiler has rules about `n < 2 ^ 64`, and has to see that `Fits<u64>(n)` is that.
+#[test]
+fn a_limit_is_tested_the_same_with_and_without_its_name() {
+    let program = |list: &str, byte: &str| format!("import std::word;\nfn f(xs: List<u32>, x: u64, a: {list}, b: {byte}) → u64 {{ BitVec::ofNat(len(xs)) + x }}\n");
+    let named = program("Fits<u64>(len(xs))", "Fits<u8>(x.toNat())");
+    let written = program("len(xs) < 2 ^ 64", "x.toNat() < 2 ^ 8");
+    assert!(object_of("named-limit", &named) == object_of("written-limit", &written), "`Fits` has another test than the limit written out");
+}
+
 #[test]
 fn buffers_and_tables_that_are_chosen_when_the_program_runs() {
     let at = Place::new("chosen");
@@ -1068,7 +1125,8 @@ fn a_main_becomes_a_program_without_a_linker() {
     let at = Place::new("program");
     at.write("prints.hthr", PRINTS);
     let said = at.beside(&["build", "prints.hthr", "--proof", "proof.hthr"]);
-    assert!(said.contains("Proved: when Linux starts the program, ") && said.ends_with("wrote prints, proof.hthr\n"), "{said}");
+    // The first build after a change of the compiler also says that it checks the compiler.
+    assert!(said.contains("Proved: when Linux starts the program, ") && said.contains("\nwrote prints, proof.hthr\n"), "{said}");
     let start = |to: Stdio| Command::new(at.0.join("prints")).env_clear().stdout(to).stderr(Stdio::piped()).output().unwrap();
     let out = start(Stdio::piped());
     assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(200), &b"...HELLO\nend\n"[..], &b"hello\n"[..]));

@@ -1,0 +1,69 @@
+// The routines of a file, as a program. Each has its own proof that the compiler makes its bytes, so
+// one more routine in a program makes none of the other proofs longer. A routine only uses what the
+// list says of the others: where they are, and their facts.
+//
+// docs/native/compiler-design.md, section 10, "A whole program", explains it.
+import std::core;
+import std::num::nat;
+import std::data::list::list;
+import x86::Base::Prelude;
+import x86::Std::List;
+import x86::Thread::Tree;
+import native::value;
+import native::scope;
+import native::code;
+import native::program;
+import native::native;
+import native::given;
+import native::machine::ins;
+import native::machine::laid;
+import native::machine::given;
+import native::machine::called;
+import native::machine::called_back;
+import native::machine::target;
+import native::machine::parts;
+import native::machine::program;
+import native::machine::compiled;
+import native::machine::place;
+import native::machine::routine;
+import native::optimize::standard;
+import self::linked;
+import self::placed;
+
+namespace Native {
+    // What Linux starts may ask it for things. `ok` is what is tested of all routines together.
+    fn Contents::compiled(all: Contents) → Compiled {
+        let o := layout_in(true, all);
+        Compiled {
+            ok: and_then(laid_out(o, all.placed)(len(all.front)), below_far_(len(code_of(all)))),
+            target: Target::usual,
+            bytes: code_of(all),
+            layout: o,
+            calls: callees(routines(all))
+        }
+    }
+
+    theorem sum_below(a, n, p, q, top: Nat, low: a < p, small: Succ(n) <= q, big: p + q <= top): a + n < top { by omega }
+
+    theorem far_below(n, p, q: Nat, h: Succ(n) <= p, g: p <= q): n < q { by omega }
+
+    // Where a short code ends, if it begins low and doesn't end high.
+    theorem ends_low(la: Linear, n: Nat, low: Low(la), small: Succ(n) <= pow(2, 31), end: Low(after_bytes(la, n))): BitVec::toNat(la) + n < pow(2, 47) {
+        have few: n < pow(2, 64) := far_below(n, _, _, small, le_of_leb(pow(2, 31), pow(2, 64), Refl()));
+        have sum: BitVec::toNat(after_bytes(la, n)) = BitVec::toNat(la) + n := chain(BitVec::toNat_add_mod(la, BitVec::ofNat(n)), chain(map_eq(λ(m: Nat) => mod(BitVec::toNat(la) + m, bv_limit(64)), _, _, BitVec::toNat_ofNat(64, n, few)), mod_of_lt(_, _, sum_below(_, n, _, _, _, low, small, le_of_leb(pow(2, 47) + pow(2, 31), pow(2, 64), Refl())))));
+        eq_subst_r(λ(k: Nat) => k < pow(2, 47), sum, end)
+    }
+
+    // **A program in pieces.** If the compiler makes the bytes of each routine, and they lie one after another,
+    // all together are code for the program.
+    theorem pieces_compile(rules: Optimize::Rules(), all: Contents, each: AllMade(rules, all.given, layout_in(true, all), all.placed), ok: (all.compiled).ok = true): Compiles(all.compiled, routines(all)) {
+        let o := layout_in(true, all);
+        let parts := routines(all);
+        let t := both_true(_, _, ok);
+        Compiles::mk(TablesFirst::mk(append(given_bytes(all.given), codes(all.placed)), append_assoc(_, _, _)), λ f found none vs r goes own base sound h => {
+            have low: Low(base) := low_before(own, sound, base, code_of(all), h.there, h.low);
+            have there: Elf::Loaded(own, base, code_of(all)) := Elf::Loaded::mk(h.offers, h.there, ends_low(base, _, low, le_of_leb(_, _, t.snd), eq_subst_r(λ(n: Nat) => Low(after_bytes(base, n)), Elf::length_same(code_of(all)), h.low)));
+            answers_there(own, base, o, parts, file_answers(own, base, all, FileFits::mk(rules, each, t.fst), there), f, found, none, vs, r, goes)
+        })
+    }
+}

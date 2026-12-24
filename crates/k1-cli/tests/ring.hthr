@@ -1,0 +1,64 @@
+// How `ring` reads a term is said by instances, so a file can add an operation.
+import std::algebra;
+import std::num;
+import std::tactic::arith::ring;
+
+// # Powers and numbers with an unknown in them
+theorem powers<K: CommRing>(x, y: K, n: Nat): (x + y) ^ (n + 2) ≈ (x + y) ^ n * (x ^ 2 + 2 * x * y + y ^ 2) { by ring }
+
+theorem powers_of_powers<K: CommRing>(x: K, m, n: Nat): x ^ (m * n + n) ≈ (x ^ n) ^ m * x ^ n { by ring }
+
+theorem counted<K: CommRing>(m, n: Nat): K.of_nat((m + 1) * (n + 3)) ≈ K.of_nat(m) * K.of_nat(n) + 3 * K.of_nat(m) + K.of_nat(n) + 3 { by ring }
+
+theorem of_integers(x: Int, n: Nat): x ^ (n + 3) = x * x ^ n * x * x { by ring }
+
+theorem of_naturals(a, b, m, n: Nat): (a + b) ^ (m * n + 1) = b * ((a + b) ^ m) ^ n + ((a + b) ^ m) ^ n * a { by ring }
+
+theorem large(k: Nat): 1000003 * k + 2 ^ 70 = k + 2 ^ 69 * 2 + 1000002 * k { by ring }
+
+// # An operation for any ring
+fn sqr<K: CommRing>(x: K) → K { x * x }
+
+inst fn RingExpr::reads_sqr<K: CommRing>({ xs: List<K> }, { x: K }, inst a: RingExpr::Reads<K>(xs, x)) → RingExpr::Reads<K>(xs, sqr(x)) {
+    RingExpr::Reads::mk(RMul(a.expr, a.expr), K.mul_congr(a.means, a.means))
+}
+
+theorem sqr_add<K: CommRing>(x, y: K): sqr(x + y) ≈ sqr(x) + 2 * x * y + sqr(y) { by ring }
+
+theorem sqr_of_square<K: CommRing>(x, y: K, h: sqr(x) ≈ y): sqr(sqr(x)) ≈ y * y { by ring(h) }
+
+// # An operation of one type, read in another order than it computes
+fn twist(x, y: Int) → Int { y * x + 1 }
+
+theorem twist_is(x, y: Int): twist(x, y) = x * y + 1 { by ring }
+
+inst fn RingExpr::reads_twist({ xs: List<Int> }, { x, y: Int }, inst a: RingExpr::Reads<Int>(xs, x), inst b: RingExpr::Reads<Int>(xs, y)) → RingExpr::Reads<Int>(xs, twist(x, y)) {
+    have parts: RingExpr::value(a.expr, xs) * RingExpr::value(b.expr, xs) + 1 = twist(x, y) := by rw(twist_is(x, y), a.means, b.means);
+    RingExpr::Reads::mk(RAdd(RMul(a.expr, b.expr), RConst(OfNat(1))), parts)
+}
+
+theorem twist_comm(x, y: Int): twist(x, y) = twist(y, x) { by ring }
+
+theorem twist_next(x, y: Int): twist(sqr(x) + 1, y) = sqr(x) * y + twist(y, 1) { by ring }
+
+// # An operation on ℕ
+fn triple(n: Nat) → Nat {
+    match n {
+        Zero => 0,
+        Succ(_) with (before) => before + 3,
+    }
+}
+
+theorem triple_is(n: Nat): triple(n) = 3 * n {
+    match n {
+        Zero => Refl(),
+        Succ(_) with (ih) => by omega,
+    }
+}
+
+inst fn NatExpr::reads_triple({ xs: List<Nat> }, { n: Nat }, inst a: NatExpr::Reads(xs, n)) → NatExpr::Reads(xs, triple(n)) {
+    have parts: 3 * NatExpr::value(a.expr, xs) = triple(n) := by rw(a.means, triple_is(n));
+    NatExpr::Reads::mk(NMul(NConst(3), a.expr), parts)
+}
+
+theorem triple_product(m, n: Nat): triple(m * n + 1) = triple(m) * n + 3 { by ring }
