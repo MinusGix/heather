@@ -1,6 +1,6 @@
 # utf8_valid: many tests in a row
 
-2026-12-24 16:43 UTC, commit 5bda407bb  
+2026-12-24 17:54 UTC, commit d2c0962bf with changes  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 1.80 (1.84) | 1.32 (1.61) | 1.32 (1.36) | 1.29 (1.29) |
-| 524,288 | 5.67 (5.94) | 4.99 (5.87) | 5.26 (5.37) | 4.99 (5.05) |
-| 16,777,216 | 6.28 (6.44) | 5.35 (6.10) | 5.56 (5.72) | 5.35 (5.36) |
+| 16,384 | 1.80 (1.90) | 2.05 (2.05) | 1.33 (1.34) | 1.86 (1.92) |
+| 524,288 | 5.56 (5.87) | 4.99 (5.03) | 5.20 (5.23) | 4.21 (4.34) |
+| 16,777,216 | 6.43 (6.57) | 5.24 (5.28) | 5.56 (5.58) | 4.65 (4.69) |
 | instructions | 7.64 | 6.74 | 6.74 | 7.25 |
 | bytes of code | 932 | 303 | 303 | 244 |
 

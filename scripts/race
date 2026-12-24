@@ -11,7 +11,7 @@
 
 bench/README.md says how to read the results, and how to add a program.
 """
-import argparse, concurrent.futures as futures, datetime, fcntl, hashlib, json, math, os, re, shutil, subprocess, sys, time, tomllib
+import argparse, concurrent.futures as futures, datetime, fcntl, hashlib, json, math, os, re, shutil, statistics, subprocess, sys, time, tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -272,9 +272,11 @@ def write(programs, found):
              "processor": f"{cpu['model name']}, family {cpu['cpu family']} model {cpu['model']}, {JOBS} processors",
              "compilers": f"{sh('gcc', '--version').splitlines()[0]}, {sh('rustc', '--version').strip()}"}
     compiled = {p: f for p, f in found.items() if "heather" in f["versions"]}
-    # Next to gcc -O2, and to all that gcc can do with this processor.
+    # Next to gcc -O2, and to all that gcc can do with this processor. The average is a geometric mean.
     slower = {mark: {p: speed(f, "heather") / speed(f, mark) for p, f in compiled.items()} for mark in ("gcc", "gccv")}
     middle = {mark: 2 ** (sum(map(math.log2, r.values())) / len(r)) if r else 0 for mark, r in slower.items()}
+    half = {mark: statistics.median(r.values()) if r else 0 for mark, r in slower.items()}
+    far = sum(not 0.5 < r < 2 for r in slower["gcc"].values())
     facts = f"{about['date']}, commit {about['commit']}  \n{about['processor']}  \n{about['compilers']}\n"
     rows = []
     for p, f in found.items():
@@ -286,8 +288,9 @@ def write(programs, found):
 Written by `scripts/race`. [How to read it](../README.md), and [what would help most](../what-would-help.md).
 
 {facts}
-{len(compiled)} of {len(found)} programs compile. In the middle, their code takes {middle['gcc']:.2f} times as long as that of `gcc -O2`, and
-{middle['gccv']:.2f} times as long as that of `gcc -O3 -march=native`, which uses vectors.
+{len(compiled)} of {len(found)} programs compile. In the middle, their code takes {half['gcc']:.1f} times as long as that of `gcc -O2`, and
+{half['gccv']:.1f} times as long as that of `gcc -O3 -march=native`, which uses vectors. On average it is {middle['gcc']:.2f} and {middle['gccv']:.2f}.
+A few programs move the average a lot: {far} are at least twice as fast or slow as `gcc -O2`.
 
 The numbers are cycles for one item, with data that fits in the first cache. A page for each program has the larger sizes and the machine code.
 
@@ -300,7 +303,7 @@ The numbers are cycles for one item, with data that fits in the first cache. A p
     kept = {p: {**f, "versions": {v: {k: x for k, x in r.items() if k != "counts"} for v, r in f["versions"].items()}} for p, f in found.items()}
     (RESULTS / "results.json").write_text(json.dumps({**about, "programs": kept}, indent=1, ensure_ascii=False) + "\n")
     history = RESULTS / "history.md"
-    if not history.exists(): history.write_text("# Each full run\n\n| date | commit | processor | programs that compile | Heather ÷ gcc -O2, in the middle | ÷ gcc -O3 -march=native | instructions for one item, where they changed |\n|---|---|---|--:|--:|--:|---|\n")
+    if not history.exists(): history.write_text("# Each full run\n\n| date | commit | processor | programs that compile | Heather ÷ gcc -O2, on average | ÷ gcc -O3 -march=native | instructions for one item, where they changed |\n|---|---|---|--:|--:|--:|---|\n")
     with history.open("a") as out: out.write(f"| {about['date']} | {commit} | {about['processor']} | {len(compiled)} of {len(found)} | {middle['gcc']:.2f} | {middle['gccv']:.2f} | {changed} |\n")
     print(f"\nchanged since the last run: {changed}\nwrote {(RESULTS / 'README.md').relative_to(ROOT)}")
 

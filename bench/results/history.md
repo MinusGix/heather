@@ -1,6 +1,6 @@
 # Each full run
 
-| date | commit | processor | programs that compile | Heather ÷ gcc -O2, in the middle | ÷ gcc -O3 -march=native | instructions for one item, where they changed |
+| date | commit | processor | programs that compile | Heather ÷ gcc -O2, on average | ÷ gcc -O3 -march=native | instructions for one item, where they changed |
 |---|---|---|--:|--:|--:|---|
 | 2026-12-24 01:45 UTC | d344c2d67 | Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors | 14 of 23 | 4.02 |  | the first run |
 | 2026-12-24 01:54 UTC | 493f883f5 | Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors | 14 of 23 | 4.08 |  | nothing |
@@ -21,3 +21,4 @@
 | 2026-12-24 15:57 UTC | a3092a424 | Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors | 27 of 27 | 1.10 |  | count_bits 25.03 to 24.03; crc32 10.04 to 9.04; sha256_block 83.98 to 70.23; lower_bound 122.34 to 112.34; hash_probe 40.41 to 39.41; parse_decimal 170.59 to 159.83; base64 13.17 to 13.17; kruskal 350.11 to 337.10; merge 12.37 to 11.37; matmul 10.35 to 9.32 |
 | 2026-12-24 16:43 UTC | 5bda407bb | Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors | 28 of 28 | 0.98 |  | sum 5.03 to 5.02; checksum 0.99 to 0.91; find_in_lanes compiles now; count_bits 24.03 to 24.02; fnv1a 7.03 to 7.02; sha256_block 70.23 to 70.19; lower_bound 112.34 to 111.34; hash_probe 39.41 to 38.41; parse_decimal 159.83 to 158.83; utf8_valid 7.77 to 7.64; base64 13.17 to 13.16; bubble_pass 11.95 to 11.95; insertion_sort 138.48 to 138.47; quicksort 156.27 to 154.26; heapsort 213.82 to 198.85; kruskal 337.10 to 322.12; merge 11.37 to 11.34; sieve 6.06 to 6.03 |
 | 2026-12-24 17:22 UTC | 0028481ef with changes | Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors | 28 of 28 | 0.99 |  | sum 5.03 to 5.02; checksum 0.99 to 0.98; find_in_lanes compiles now; count_bits 24.03 to 24.02; fnv1a 7.03 to 7.02; sha256_block 70.23 to 70.22; lower_bound 112.34 to 111.34; hash_probe 39.41 to 38.41; parse_decimal 159.83 to 158.83; insertion_sort 138.48 to 138.47 |
+| 2026-12-24 17:54 UTC | d2c0962bf with changes | Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors | 30 of 30 | 0.84 | 1.39 | **checksum 0.91 to 0.99**; checksum_by_hand compiles now; xor_into compiles now |

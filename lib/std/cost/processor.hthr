@@ -27,7 +27,14 @@ import std::num;
 namespace Processor {
     // Which part of the processor does it. Shifts, choices, `set…` and jumps have the same two
     // places. All of these but loads and stores share the places for `simple` ones.
-    inductive Part { free, simple, shift, multiply, load, store }
+    inductive Part {
+        free,
+        simple,
+        shift,
+        multiply,
+        load,
+        store
+    }
 
     // Values have numbers. A step reads some and gives one, `takes` cycles after it has them. If
     // it is a jump, it is guessed `wrong` so many times in 100. `slots` is 0 if it goes together with
@@ -66,15 +73,46 @@ namespace Processor {
 
     fn one(b: Bool) → ℕ { if b { 1 } else { 0 } }
 
-    fn Part::is_shift(self p: Part) → Bool { match p { shift => true, _ => false } }
-    fn Part::is_multiply(self p: Part) → Bool { match p { multiply => true, _ => false } }
-    fn Part::is_load(self p: Part) → Bool { match p { load => true, _ => false } }
-    fn Part::is_store(self p: Part) → Bool { match p { store => true, _ => false } }
-    fn Part::is_simple(self p: Part) → Bool { match p { simple => true, shift => true, multiply => true, _ => false } }
+    fn Part::is_shift(self p: Part) → Bool {
+        match p {
+            shift => true,
+            _ => false
+        }
+    }
+
+    fn Part::is_multiply(self p: Part) → Bool {
+        match p {
+            multiply => true,
+            _ => false
+        }
+    }
+
+    fn Part::is_load(self p: Part) → Bool {
+        match p {
+            load => true,
+            _ => false
+        }
+    }
+
+    fn Part::is_store(self p: Part) → Bool {
+        match p {
+            store => true,
+            _ => false
+        }
+    }
+
+    fn Part::is_simple(self p: Part) → Bool {
+        match p {
+            simple => true,
+            shift => true,
+            multiply => true,
+            _ => false
+        }
+    }
 
     // So many cycles 100 rounds take at least, however they are arranged.
     fn Speeds::crowd(self v: Speeds, ss: List<Step>) → ℕ {
-        let need = λ (n, each: ℕ) => 100 * n / each;
+        let need = λ(n, each: ℕ) => 100 * n / each;
         max(need(count(ss, λ s => s.slots), v.all),
             max(need(count(ss, λ s => one(s.part.is_simple())), v.simple),
                 max(need(count(ss, λ s => one(s.part.is_shift())), v.shift),
@@ -185,6 +223,8 @@ namespace Processor {
     }
 
     theorem fnv1a_waits: golden_cove.chain(fnv1a) = 400 { by decide }
+
     theorem fnv1a_has_room: golden_cove.crowd(fnv1a) = 100 { by decide }
+
     theorem fnv1a_takes: golden_cove.for_100(fnv1a) = 400 { by decide }
 }
