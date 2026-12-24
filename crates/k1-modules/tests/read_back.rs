@@ -112,7 +112,7 @@ axiom hypothesis(n: Nat): (match n { 0 => 1, Succ(k) with (ih) => ih + k }) == n
 axiom two_hypotheses(s: Shape): (match s { Dot => 1, Line(n) => n, Join(a, b) with (l, r) => l + r }) == 0;
 axiom dependent(n: Nat): (match n as |m: Nat| m == m { 0 => Refl(), Succ(k) => Refl() }) == Refl(n);
 axiom taken_apart(c: Counter): (match c { Counter::mk(l, o) => o + len(l) }) == 0;
-axiom bytes(xs: List<BitVec(8)>): append(b"ab\n\"", xs) == b"\\x";
+axiom bytes(xs: List<BitVec(8)>): b"ab\n\"" ++ xs == b"\\x";
 axiom characters(c: Char): c != 'a' -> c != '\'' -> c == '\n';
 axiom text(s: String): s != "a\tb\"\\é" -> s == "";
 axiom with_fact(a, b: Nat): (if h: a < b { a } else { b }) == 0;
@@ -163,7 +163,7 @@ fn other_forms_read_back() {
     shows("both", "(P: Nat -> Type, Q: Nat -> Type, x: P(1) ↔ Q(1)): P(1) ↔ Q(1)");
     shows("two_hypotheses", "(x: Shape): (match x { Dot => 1, Line(length) => length, Join(_, _) with (ih, ih1) => ih + ih1 }) == 0");
     shows("dependent", "(n: Nat): (match n as (|m: Nat| m == m) { 0 => Refl(0), Succ(m) => Refl(Succ(m)) }) == Refl()");
-    shows("bytes", r#"(x: List<BitVec(8)>): append(b"ab\n\"", x) == b"\\x""#);
+    shows("bytes", r#"(x: List<BitVec(8)>): b"ab\n\"" ++ x == b"\\x""#);
     shows("conditions", "(n: Nat, m: Nat, x: Bool): (if n != m && !(x || n <= m) { 1 } else if x { 2 } else { 3 }) == 0");
     shows("changed", "(x: Counter): x with { log = Cons(1, x.log) } == x");
     shows("changed_type", "(x: Pair<Nat, Nat>): (x.fst, true) == (x.fst, false)");

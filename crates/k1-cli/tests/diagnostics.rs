@@ -651,7 +651,7 @@ fn goals_print_as_source() {
         ("s: String", r#"s == "Hi""#),
         ("s: String", r#"s == "a\n\"b\"" -> 'x' == '\''"#),
         ("n, i, t: Nat", "Loop::run(sum::loop(n), (t, i)) == Loop::run(sum::loop(n), (i, t))"),
-        ("xs: List<Nat>", "append([1, 2, 3], xs) == Nil"),
+        ("xs: List<Nat>", "[1, 2, 3] ++ xs == Nil"),
         ("a, b: Nat", "(a, b) == (b, a)"),
         ("P: Nat -> Type, Q: Nat -> Type", "(P(3) ↔ Q(3)) -> (∃ x: Nat, P(x)) -> 1 != 2"),
         ("a, b, c: Nat", "a * (b + c) - 1 <= a - (b - c)"),
