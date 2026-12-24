@@ -100,6 +100,10 @@ theorem copy_drains<R: Read, W: Write>(from: R, to: W): {
     from = all
 } { Refl() }
 
+// For a claim about what it writes to. `what` looks at the pieces that are still to come
+// and at `to`, and no single write changes it.
+theorem copy_same<R: Read, W: Write, B>(what: List<Text> → W → B, round: ∀ piece: Text, ∀ rest: List<Text>, ∀ to: W, what(rest, W.write(to, piece)) = what(Cons(piece, rest), to), from: R, to: W): what(Nil, (copy(from, to)).snd) = what(coming(from), to) { Loop::each_same(copy::loop, Refl(), what, round, coming(from), to) }
+
 // # Reading that may fail
 inductive Got {
     some(t: Text),
