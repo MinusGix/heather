@@ -257,9 +257,12 @@ impl Problem<'_> {
     /// An unknown with the same head and equal arguments. Give up on a hard comparison.
     fn convertible(&self, t: &E) -> Option<usize> {
         let Const(head, _) = **t.spine().0 else { return None };
-        let close = |t: &E| bind(self.domains, t.clone(), true);
-        self.unknowns.iter().position(|u| u.literal.is_none() && std::iter::once(&u.term).chain(&u.reduced).any(|x| constant(x) == Some(head)
-            && self.env.def_eq(self.universes, &close(x), &close(t), 100_000) == Ok(true)))
+        self.unknowns.iter().position(|u| u.literal.is_none() && std::iter::once(&u.term).chain(&u.reduced).any(|x| {
+            if constant(x) != Some(head) { return false }
+            let scope = needed_scope(self.domains, &[x, t]);
+            let close = |t: &E| bind(&scope, t.clone(), true);
+            self.env.def_eq(self.universes, &close(x), &close(t), 100_000) == Ok(true)
+        }))
     }
 
     /// A theorem about this term, applied to it.
@@ -427,7 +430,7 @@ impl Problem<'_> {
         // A name for something known, such as a measure. Reducing it all the
         // way would unfold what is known as well.
         if let Some(t) = unfolded(self.env, t)? && self.about(&t, d)? { return self.number(&t, d + 1) }
-        let reduced = match self.env.whnf_in(self.universes, self.domains, t, SHORT) {
+        let reduced = match self.env.whnf_in(self.universes, &needed_scope(self.domains, &[t]), t, SHORT) {
             Ok(x) => super::super::omega::predecessors(&x, self.env, &mut k::Fuel::new(GAS))?,
             Err(k::Error::Fuel | k::Error::Depth) => t.clone(),
             Err(e) => return Err(e.into()),

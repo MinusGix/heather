@@ -939,7 +939,7 @@ namespace Native {
     }
 
     // Both end before the place where memory from Linux can come.
-    theorem parts_before(p: x86::Thread::Image::Part, r: Room, h: p.start + List::length(p.bytes) <= pow(2, 36), few: r.count < pow(2, 32)): List::all(Cons(p, room_part(r)), λ q => ble(q.start + List::length(q.bytes), pow(2, 36))) = true {
+    theorem parts_before(p: x86::Thread::Image::Part, r: Room, h: p.start + List::length(p.bytes) <= pow(2, 36), few: r.count < pow(2, 32)): x86::Std::List::List::all(Cons(p, room_part(r)), λ q => ble(q.start + List::length(q.bytes), pow(2, 36))) = true {
         have ends: room_at + r.bytes <= pow(2, 36) := le_trans(_, _, _, add_le_mono_l(room_at, _, _, room_size(r, few)), le_of_leb(room_at + pow(2, 35), pow(2, 36), Refl()));
         match r generalizing (few, ends) {
             Room::mk(w, count, args) => match count generalizing (few, ends) {

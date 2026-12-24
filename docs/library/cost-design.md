@@ -190,7 +190,7 @@ Until then one [asks for the number with arguments of one's own](../../lib/std/c
 
 **What isn't there:**
 
-- *Machine code.* An operation of the code is one or a few instructions, and nothing says so yet. Then the bound would hold for the bytes.
+- *Machine code.* An operation of the code is one or a few instructions, and nothing says so yet. Then the bound would hold for the bytes ([what it needs](../../issues/time-of-the-bytes.md)).
 - *A processor.* There is a [first model](#a-machine-that-remembers) with a cache of one line, and nothing yet about cycles.
 - *A call inside of a loop that counts up.* One says it by hand.
 
@@ -200,6 +200,34 @@ Until then one [asks for the number with arguments of one's own](../../lib/std/c
 need a recurrence, which can be made from the code as in §4, and there with a proof.
 
 **What becomes of `lib/std/cost`?** Rounds, sums, recurrences and growth are needed either way. No code is written differently to be counted. A plain `sort(xs)` is simply a plain sort.
+
+### The programs of the race
+
+The [race](../../bench/README.md) has 39 programs, and none was written for this. **For 17 of them Heather finds the time by itself**, among them SHA-256, the Levenshtein distance and base64. Two of the seven larger ones are there, each with the time beside the program:
+
+| Program | At most, after the optimizer | |
+| --- | --- | --- |
+| [a regular expression](../../bench/programs/automaton/time.hthr), as a table | `12 * n + 3` operations | `n` is the length of the text. It is the same for every expression |
+| [counting words](../../bench/programs/count_words/time.hthr) with a hash table | `(10 * mask + 21) * n + 1` | The worst case: each of the `n` words goes past the whole table |
+
+**What people ask is often simpler: does a search look at each byte only once?** That is a claim about each place `k`. So there is a [model that pays for place `k` only](../../lib/std/cost/native/visits.hthr), and the theorem holds for every `k`:
+
+```heather
+theorem looks_at_each_byte_once(k: ℕ): find_byte::native.cost_le(visits(k), λ xs n c _ => 1)
+```
+
+"At most `n` bytes in all" would be less: that could be one byte, `n` times. [`find_in_lanes`](../../bench/programs/find_in_lanes/time.hthr), which reads 64 bytes in a round, has a 2 there. It reads the block with the answer once more, to see where in it the byte is.
+
+**What the other five larger programs need:**
+
+| Program | Why not yet |
+| --- | --- |
+| `interpreter` | It counts down. By hand that is one sentence for each of its ten instructions, and [Heather could see it](../../issues/time-of-loops-in-other-steps.md) |
+| `radix_sort` | Its loops go up to a `u32`, and [the widened numbers aren't recognized](../../issues/time-of-loops-in-other-steps.md). Then four calls, by hand |
+| `json_scan`, `lz4` | They call functions that go on from a place and say where they stopped. A good bound needs [the time as a function of the answer](../../issues/time-that-knows-the-answer.md). Without it one gets `n²` |
+| `queens` | It calls itself as often as there are ways to begin a solution. A bound is a recurrence as for `fibonacci`, and nobody has a short formula for it |
+
+Of the smaller ones, six go in steps of 8, 16 or 64, since they use the vector registers. This is what would bring the most: with steps and counting down, eight more of the 39 would need no word from anybody.
 
 ## Several cost models
 

@@ -295,7 +295,7 @@ impl Module {
         let mut hidden = true;
         for ((&id, name), at) in ids.iter().zip(&names).zip(own..) {
             let (s::Item::Fn(h, ret, _) | s::Item::Theorem(h, ret, _)) = &ast[id].kind.item else { unreachable!() };
-            let (modes, private) = (modes(ast, h, theorem), Self::modifier(ast, id) == Some("priv"));
+            let (modes, private) = (modes(ast, h), Self::modifier(ast, id) == Some("priv"));
             hidden &= private;
             if theorem {
                 let ty = self.db.borrow().decl_type(at).map_err(|_| "missing theorem")?;

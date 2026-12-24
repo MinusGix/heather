@@ -61,7 +61,7 @@ namespace Native {
 
     // **A program in pieces.** If the compiler makes the bytes of each routine, and they lie one after another,
     // all together are code for the program.
-    theorem pieces_compile(rules: Optimize::Rules(), all: Contents, each: AllMade(rules, all.given, all.entrances, layout_in(true, all), all.placed), ok: (all.compiled).ok = true): Compiles(all.compiled, routines(all)) {
+    theorem pieces_compile(rules: Optimize::Rules(), all: Contents, each: AllMade(Optimize::in_program(rules, routines(all)), all.given, all.entrances, layout_in(true, all), all.placed), ok: (all.compiled).ok = true): Compiles(all.compiled, routines(all)) {
         let o := layout_in(true, all);
         let parts := routines(all);
         let t := both_true(_, _, ok);

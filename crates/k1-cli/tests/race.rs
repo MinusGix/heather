@@ -17,3 +17,18 @@ fn matmul_in_machine_code_is_the_product_of_matrices() {
         .args(["check", "--deny-axioms", "--cache", "target/k1-cache", "bench/programs/matmul/compiled.hthr"]).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8([out.stdout, out.stderr].concat()).unwrap());
 }
+
+/// `time.hthr` beside a program says how long it takes at most, or how often it looks at a byte.
+/// It is about the program that the race compiles, so whoever changes that hears of it here.
+#[test]
+fn times_of_programs_hold() {
+    let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
+    let mut files: Vec<_> = std::fs::read_dir(root.join("bench/programs")).unwrap()
+        .map(|folder| folder.unwrap().path().join("time.hthr")).filter(|file| file.exists()).collect();
+    files.sort();
+    assert!(files.len() >= 4, "{files:?}");
+    let out = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(root)
+        .args(["check", "--deny-axioms", "--cache", "target/k1-cache"])
+        .args(files.iter().map(|file| file.strip_prefix(root).unwrap())).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8([out.stdout, out.stderr].concat()).unwrap());
+}
