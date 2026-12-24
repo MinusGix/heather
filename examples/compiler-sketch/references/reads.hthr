@@ -32,7 +32,7 @@ namespace Places {
     // in such a place.
     inductive Seen_from(s: State, p: Path()): Path() → Sort {
         itself: Seen_from(s, p, p),
-        behind(e, c, z: Path(), h: Seen_from(s, p, e), under: Under(c, e), cell: s.tree(c) == Cell::ref(z)): Seen_from(s, p, z)
+        behind(e, c, z: Path(), h: Seen_from(s, p, e), under: Under(c, e), holds: Points(s.tree(c), z)): Seen_from(s, p, z)
     }
 
     // All that one can read from `p` is the same.
@@ -42,7 +42,7 @@ namespace Places {
     theorem same_places({ s, s2: State }, { p: Path() }, h: Same_to(s, s2, p), e: Path(), seen: Seen_from(s2, p, e)): Seen_from(s, p, e) {
         match seen {
             itself => Seen_from::itself,
-            behind(e, c, z, _, under, cell) with (ih) => Seen_from::behind(e, c, z, ih, under, chain(flip(h(e, ih, c, under)), cell))
+            behind(e, c, z, _, under, holds) with (ih) => Seen_from::behind(e, c, z, ih, under, along(|v: Cell| Points(v, z), h(e, ih, c, under), holds))
         }
     }
 
@@ -75,7 +75,7 @@ namespace Places {
     theorem op_leaves({ o: Op }, { s, s2: State }, does: Does(o, s, s2), p: Path(), far: (r: Nat) → (q: Path()) → Written(o, r) → s.regs(r) == Cell::ref(q) → Apart(p, q)): Untouched(s, s2, p) {
         match does generalizing (far) {
             store_word(r, _, _, q, _, at_, _, _) => put_apart(_, q, _, p, far(r, q, Refl(), at_)),
-            store_ref(r, _, q, _, _, at_, _, _) => put_apart(_, q, _, p, far(r, q, Refl(), at_)),
+            store_ref(r, _, q, _, _, at_, _, _, _) => put_apart(_, q, _, p, far(r, q, Refl(), at_)),
             store_none(r, _, q, _, at_, _, _) => put_apart(_, q, _, p, far(r, q, Refl(), at_)),
             _ => |_, _| Refl()
         }
@@ -147,11 +147,11 @@ namespace Places {
             };
             let go: Pair<Apart(e, z), Out(e)> = match seen {
                 itself => (far, first),
-                behind(e, c, q, _, under, cell) with (ih) => {
-                    let ⟨i, low, root⟩ = under_root(w.lies, c)(Places::there_(s.tree, c, _, cell, ()));
+                behind(e, c, q, _, under, holds) with (ih) => {
+                    let ⟨i, low, root⟩ = under_root(w.lies, c)(points_there(_, _, holds));
                     let out = ih.snd(i, c, low, under, root);
                     let i_ = F.good.owners(i, low);
-                    let held: Holds(s, Name::root(i), q) = ⟨c, (root, cell)⟩;
+                    let held: Holds(s, Name::root(i), q) = ⟨c, (root, holds)⟩;
                     (match told_bool(is_apart(f.know(Name::root(i), Name::reg(r)))) {
                         Inl(yes) => fact_apart(_, q, z, yes, w.known(Name::root(i), Name::reg(r), q, z, held, at_r)),
                         Inr(no) => {

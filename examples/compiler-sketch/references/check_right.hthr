@@ -653,8 +653,8 @@ namespace Places {
                 },
                 root(_) => {
                     let ⟨z, _, h⟩ = h;
-                    let see = Places::seen(s.tree, z, there_(inside(n, ps, s.tree), z, _, h, ()));
-                    ours_in((into_ref(_, p, chain(flip(see.is_), h))).in_)
+                    let see = Places::seen(s.tree, z, points_there(_, _, h));
+                    ours_in((into_points(_, p, along(|v: Cell| Points(v, p), see.is_, h))).fst)
                 }
             }
         }

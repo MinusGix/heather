@@ -13,7 +13,8 @@
 // - `check`: the check of a whole program with that table. This is the program that a compiler runs.
 // - `programs`: programs that pass, and some that are refused, with the reason.
 // - `outline`: how code with typed values and labels can get to this check.
-// - `slices`: programs with slices, like quicksort on two halves, and what a proof of `i ≠ j` gives.
+// - `slices`: programs with slices, like quicksort on two halves, an iterator over an array, and a parser that
+//   keeps slices of its input.
 // - `append_in_place`: one of them all the way, from a list to memory.
 //
 // What is proved, without axioms:
@@ -36,12 +37,12 @@
 //   without a reason.
 //
 // A type with several shapes is a number that says which one it is, and the places that it holds.
-// `Option<&mut A>` is one word, and `None` is 0. An `&` to something that holds an `&mut` is refused.
+// `Option<&mut A>` is one word, and `None` is 0.
 //
-// A slice is an address, with its length as an ordinary number beside it. It can be returned and lent,
-// but not stored in memory.
+// A slice is an address, with its length as an ordinary number beside it. It can be returned, lent and
+// stored. In memory it is two cells, the address and the number.
 //
-// Left out: slices in memory, generics with traits, threads, freeing memory and running out of it.
+// Left out: generics with traits, threads, freeing memory and running out of it.
 // A routine gives back the block of its own variables, and not the blocks that hang under them.
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
@@ -112,7 +113,7 @@ namespace Places {
         num(n: Nat),
         ref(p: Path()),
         node(last: Nat),
-        // A slice: `n` cells of the node at `p`, from number `a` on. Only a register can hold one.
+        // A slice: `n` cells of the node at `p`, from number `a` on.
         part(p: Path(), a, n: Nat)
     }
 
@@ -181,7 +182,7 @@ namespace Places {
     fn Holds(s: State, x: Name, p: Path()) → Sort {
         match x {
             reg(r) => Points(s.regs(r), p),
-            root(j) => Exists<Path()>(|c| Pair<Under(c, [j]), s.tree(c) == Cell::ref(p)>)
+            root(j) => Exists<Path()>(|c| Pair<Under(c, [j]), Points(s.tree(c), p)>)
         }
     }
 
@@ -263,8 +264,18 @@ namespace Places {
     fn Filled(c: Cell) → Nat → Sort {
         match c {
             ref(_) => |b| b == 1,
+            part(_, _, _) => |b| b == 1,
             num(n) => |b| Pair<n == 0, b == 0>,
             _ => |_| Empty
+        }
+    }
+
+    // A reference, or a slice.
+    fn A_place(v: Cell) → Sort {
+        match v {
+            ref(_) => Unit,
+            part(_, _, _) => Unit,
+            _ => Empty
         }
     }
 
@@ -273,6 +284,7 @@ namespace Places {
         match c {
             num(_) => Unit,
             ref(_) => Unit,
+            part(_, _, _) => Unit,
             _ => Empty
         }
     }
@@ -329,11 +341,13 @@ namespace Places {
         full(d, r, b: Nat, p: Path(), s: State, at_: s.regs(r) == Cell::ref(p), is_: Fullness(s.tree(p))(b)): Does(Op::full(d, r), s, State::mk(set(s.regs, d, Cell::num(b)), s.tree)),
         filled(d, r, b: Nat, s: State, is_: Filled(s.regs(r))(b)): Does(Op::filled(d, r), s, State::mk(set(s.regs, d, Cell::num(b)), s.tree)),
         load_word(d, r, n: Nat, p: Path(), s: State, at_: s.regs(r) == Cell::ref(p), is_: s.tree(p) == Cell::num(n)): Does(Op::load_word(d, r), s, State::mk(set(s.regs, d, Cell::num(n)), s.tree)),
-        load_ref(d, r: Nat, p, q: Path(), s: State, at_: s.regs(r) == Cell::ref(p), is_: s.tree(p) == Cell::ref(q), far: List<Name>, far_: Far(State::mk(set(s.regs, d, Cell::ref(q)), s.tree), far, q)): Does(Op::load_ref(d, r, far), s, State::mk(set(s.regs, d, Cell::ref(q)), s.tree)),
+        // What is loaded or stored can be a slice too. That is one word, its address. The length is a number in
+        // a cell of its own.
+        load_ref(d, r: Nat, p: Path(), v: Cell, s: State, at_: s.regs(r) == Cell::ref(p), is_: s.tree(p) == v, place: A_place(v), far: List<Name>, far_: All_far(State::mk(set(s.regs, d, v), s.tree), far, v)): Does(Op::load_ref(d, r, far), s, State::mk(set(s.regs, d, v), s.tree)),
         // The same with a `None`.
         load_none(d, r: Nat, p: Path(), s: State, at_: s.regs(r) == Cell::ref(p), is_: s.tree(p) == Cell::num(0), far: List<Name>): Does(Op::load_ref(d, r, far), s, State::mk(set(s.regs, d, Cell::num(0)), s.tree)),
         store_word(r, x, n: Nat, p: Path(), s: State, at_: s.regs(r) == Cell::ref(p), is_: s.regs(x) == Cell::num(n), over: Plain(s.tree(p))): Does(Op::store_word(r, x), s, State::mk(s.regs, put(s.tree, p, Cell::num(n)))),
-        store_ref(r, x: Nat, p, q: Path(), s: State, at_: s.regs(r) == Cell::ref(p), is_: s.regs(x) == Cell::ref(q), over: Plain(s.tree(p))): Does(Op::store_ref(r, x), s, State::mk(s.regs, put(s.tree, p, Cell::ref(q)))),
+        store_ref(r, x: Nat, p: Path(), v: Cell, s: State, at_: s.regs(r) == Cell::ref(p), is_: s.regs(x) == v, place: A_place(v), over: Plain(s.tree(p))): Does(Op::store_ref(r, x), s, State::mk(s.regs, put(s.tree, p, v))),
         store_none(r, x: Nat, p: Path(), s: State, at_: s.regs(r) == Cell::ref(p), is_: s.regs(x) == Cell::num(0), over: Plain(s.tree(p))): Does(Op::store_ref(r, x), s, State::mk(s.regs, put(s.tree, p, Cell::num(0))))
     }
 
@@ -426,6 +440,8 @@ namespace Places {
 
     fn Both_fixed(fixed: Nat → Bool, c, d: Path()) → Sort { Pair<Fixed(fixed, c), Fixed(fixed, d)> }
 
+    fn Sits(v: Cell) → Sort { (q: Path()) → (a, n: Nat) → v == Cell::part(q, a, n) → 0 < n → q == Nil → Empty }
+
     struct Lies(k: Nat, fixed: Nat → Bool, t: Tree(), at_: Path() → Adr, m: Memory) {
         number: (c: Path()) → (n: Nat) → t(c) == Cell::num(n) → m.at(at_(c)) == Word::num(n),
         points: (c: Path()) → (n: Nat) → t(c) == Cell::node(n) → m.at(at_(c)) == Word::adr(at_(Cons(0, c))),
@@ -439,13 +455,14 @@ namespace Places {
         top: t(Nil) == Cell::none,
         no_more: (j: Nat) → There(t, [j]) → j < k,
         up: (i, j: Nat) → (c: Path()) → There(t, Cons(i, Cons(j, c))) → Or<Exists<Nat>(|n| Pair<t(Cons(j, c)) == Cell::node(n), i <= n>), Pair<Pair<c == Nil, t([j]) == Cell::none>, j < k>>,
-        flat: (c, q: Path()) → (a, n: Nat) → t(c) == Cell::part(q, a, n) → Empty,
+        // The cells of a slice are cells of a node, and not the owners' own.
+        seated: (c: Path()) → Sits(t(c)),
         down: (c: Path()) → (n: Nat) → t(c) == Cell::node(n) → (i: Nat) → i <= n → There(t, Cons(i, c))
     }
 
     fn Live(t: Tree(), at_: Path() → Adr, p: Path(), w: Word) → Sort { Pair<There(t, p), w == Word::adr(at_(p))> }
 
-    // The word for what a register holds.
+    // The word for what a register or a cell holds.
     fn Leads(t: Tree(), at_: Path() → Adr, v: Cell, w: Word) → Sort {
         match v {
             ref(p) => Live(t, at_, p, w),
@@ -474,14 +491,13 @@ namespace Places {
         same_: (j: Nat) → (c: Path()) → s0.fixed(j) == true → Under(c, [j]) → s.tree(c) == s0.state.tree(c),
         roots: (j: Nat) → There(s.tree, [j]) → m.roots(j) == at_([j]),
         still: (j: Nat) → There(s.tree, [j]) → There(s0.state.tree, [j]),
-        // The cells of a slice are cells of a node, and not the owners' own.
-        sits: (r: Nat) → (q: Path()) → (a, n: Nat) → s.regs(r) == Cell::part(q, a, n) → 0 < n → q == Nil → Empty,
+        sits: (r: Nat) → Sits(s.regs(r)),
         words: (r, n: Nat) → s.regs(r) == Cell::num(n) → m.regs(r) == Word::num(n),
         // A name that may be used holds the present address of its place.
         live: (r: Nat) → f.use_(Name::reg(r)) == true → Leads(s.tree, at_, s.regs(r), m.regs(r)),
-        stored: (j: Nat) → (c, p: Path()) → f.use_(Name::root(j)) == true → Under(c, [j]) → s.tree(c) == Cell::ref(p) → Live(s.tree, at_, p, m.mem.at(at_(c))),
+        stored: (j: Nat) → (c: Path()) → f.use_(Name::root(j)) == true → Under(c, [j]) → Leads(s.tree, at_, s.tree(c), m.mem.at(at_(c))),
         known: (x, y: Name) → (p, q: Path()) → Holds(s, x, p) → Spot(s, y, q) → Fact(f.know(x, y), p, q),
-        split: (i, j: Nat) → (c, e, p, q: Path()) → f.split(i, j) == true → (c == e → Empty) → Under(c, [i]) → Under(e, [j]) → s.tree(c) == Cell::ref(p) → s.tree(e) == Cell::ref(q) → Apart(p, q),
+        split: (i, j: Nat) → (c, e, p, q: Path()) → f.split(i, j) == true → (c == e → Empty) → Under(c, [i]) → Under(e, [j]) → Points(s.tree(c), p) → Points(s.tree(e), q) → Apart(p, q),
         born: (x: Name) → (p: Path()) → Holds(s, x, p) → Born(k, s0.state, f.not_from(x), p),
         // There is something in a register that may be used.
         holds: (r: Nat) → f.use_(Name::reg(r)) == true → s.regs(r) == Cell::none → Empty
@@ -836,14 +852,16 @@ namespace Places {
         }
     }
 
+    // Are these cells some of the slice `v`?
     fn is_part(v: Cell, q: Path(), a, m: Nat) → Bool {
         match v {
-            part(p, b, n) => Bool::and(eq_path(p, q), Bool::and(same(b, a), same(n, m))),
+            part(p, b, n) => Bool::and(eq_path(p, q), Bool::and(leb(b, a), leb(a + m, b + n))),
             _ => false
         }
     }
 
-    // A slice goes in if it was lent itself.
+    // A slice goes in if it is a piece of a slice that was lent, or lies in a node that was. One without
+    // cells leads nowhere, and stays as it is.
     fn inner_part(n: Nat, ps: Nat → Cell, q: Path(), a, m: Nat) → Cell {
         match n {
             Zero => Cell::none,
@@ -851,10 +869,26 @@ namespace Places {
         }
     }
 
+    fn node_part(o: Option<Path()>, a, m: Nat) → Cell {
+        match o {
+            None => Cell::none,
+            Some(c) => Cell::part(c, a, m)
+        }
+    }
+
+    fn or_else(v, w: Cell) → Cell {
+        match v {
+            none => w,
+            _ => v
+        }
+    }
+
+    fn into_part(n: Nat, ps: Nat → Cell, q: Path(), a, m: Nat) → Cell { on_side(same(m, 0), Cell::part(q, a, m), or_else(inner_part(n, ps, q, a, m), node_part(inner(n, ps, q), a, m))) }
+
     fn into(n: Nat, ps: Nat → Cell, v: Cell) → Cell {
         match v {
             ref(p) => inner_ref(inner(n, ps, p)),
-            part(q, a, m) => inner_part(n, ps, q, a, m),
+            part(q, a, m) => into_part(n, ps, q, a, m),
             _ => v
         }
     }
@@ -875,7 +909,7 @@ namespace Places {
     fn Covered(n: Nat, ps: Nat → Cell, v: Cell) → Sort {
         match v {
             ref(p) => Exists<Path()>(|c| inner(n, ps, p) == Some(c)),
-            part(q, a, m) => Exists<Nat>(|j| Pair<j < n, ps(j) == v>),
+            part(q, a, m) => into_part(n, ps, q, a, m) == Cell::none → Empty,
             _ => Unit
         }
     }
@@ -992,12 +1026,10 @@ namespace Places {
         stored: (q: Path()) → Ours(count(c), spots(s, c), q) → Covered(count(c), spots(s, c), s.tree(outer(spots(s, c))(q)))
     }
 
-    // What the meaning of a call asks for: that what is lent are places, and that a slice in a register
-    // of the routine is one of those. That is a matter of types. The rest of `Fit` is what the check
-    // finds out.
+    // What the meaning of a call asks for: that what is lent are places. That is a matter of types. The
+    // rest of `Fit` is what the check finds out.
     struct Lends(c: Call, s: State) {
-        places: (j, a: Nat) → arg(c.lent, j) == Some(a) → Lent_as(c, j, s.regs(a)),
-        slices: (r, a: Nat) → arg(c.passed, r) == Some(a) → A_part(s.regs(a)) → Exists<Nat>(|j| arg(c.lent, j) == Some(a))
+        places: (j, a: Nat) → arg(c.lent, j) == Some(a) → Lent_as(c, j, s.regs(a))
     }
 
     fn Sent(empty: Bool, c: Call, s: State) → Sort {
@@ -1018,7 +1050,7 @@ namespace Places {
     fn outward(ps: Nat → Cell, v: Cell) → Cell {
         match v {
             ref(c) => Cell::ref(outer(ps)(c)),
-            part(c, a, m) => Cell::part(outer(ps)(c), a, m),
+            part(c, a, m) => on_side(same(m, 0), v, Cell::part(outer(ps)(c), a, m)),
             _ => v
         }
     }

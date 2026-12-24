@@ -100,7 +100,7 @@ One piece of the rule is already known to be spare. Reading through an `&` ends 
 Two kinds of lists come up. `LinkedList<A>` is a chain of nodes, for programs that hang nodes on each other. `List<A>` is the ordinary list, and its elements may lie side by side in memory. In a proof both are the same list.
 
 Each one shows what you write, what it means, what the check knows, and what the machine does. The names in brackets are the tests in [`programs.hthr`](../../examples/compiler-sketch/references/programs.hthr).
-The prototype has lists of nodes and cells, and slices. One program is marked **not in the prototype**.
+The prototype has all of them, for lists of nodes and cells, and for slices.
 
 ### An iterator that gives out `&mut`
 
@@ -124,6 +124,21 @@ swap(a, b);
 - **The machine:** a load of `it.at`, a test for the end, an addition, and a store. `Option<&mut A>` is one address, or 0.
 
 *Checked:* `next`, which returns one word as here, the program above (`swaps_two_next`), three results at once, an iterator that lies in a list (`swaps_from_list`), one with a counter as a second field (`swaps_two_counted`), and the loop, `adds_one`. §6 shows why `a` and `b` are apart.
+
+**The same source on a flat list.** If the elements of a `List<A>` lie side by side, the iterator is `struct Iter<A> { rest: &mut [A] }`. `next` doesn't change:
+
+```heather
+match it.rest {
+    Nil => None,
+    Cons(x, rest) => { it.rest := rest; Some(x) }
+}
+```
+
+Here `Cons(x, rest)` is `split` at 1: `x` is the first cell, and `rest` is the slice from 1 on. That the two are apart is the theorem for `split`, used once. So a program doesn't have to say which kind of list it walks through. On the machine the test for the end is a test of the length, and nothing is loaded from the list.
+
+*Checked,* in [`slices.hthr`](../../examples/compiler-sketch/references/slices.hthr): `next_cell`, two results used together (`two_cells`), and the loop, after which the array is used again (`over_cells`). *Refused:* the array is written to between two calls (`array_under_iter`), the iterator starts again while `a` is still in use (`starts_again`), and `rest` isn't shown to be apart from `x` (`needs_apart`).
+
+**An iterator needn't be in memory.** `next` can also take the slice and give back the rest, `next(rest) → (Option<&mut A>, &mut [A])`. That is what `&mut self` means anyway: the new value comes back. For an iterator that never leaves a function, as in every `for`, this is the better code, and the check is three times as fast (`over_slice`). I would let the compiler do this for each small struct of which nobody takes the address.
 
 **For a proof** this has to be better than places, since `for x in xs.iter_mut() { *x += 1 }` should be a `map`. It is: the library proves `for_each(xs, f) == map(xs, f)` once (`each_place` in `meaning.hthr`), and no later proof mentions a place.
 
@@ -294,7 +309,7 @@ fn swap_cells(xs: &mut [u8], i, j: u64) {
 
 The two elements are apart because of `i ≠ j` (`cells_far`). Here that comes from the `if`. It can also be a condition of the function, and then nothing is tested at run time. `partition` does this at each step. Without the fact the call is refused, as in §2.
 
-### A parser that keeps slices of its input: not in the prototype
+### A parser that keeps slices of its input
 
 ```heather
 struct Parser { rest: &{input} [u8] }
@@ -309,8 +324,11 @@ fn word(p: &mut Parser) → &{input} [u8] {
 
 - **Means:** `rest` is a list of bytes, and so is `w`. A proof about the parser never sees a reference.
 - **The check:** the words lie in `input`. They are good until `input` is changed or gone, however often the parser is lent.
-- **The machine:** pointer and length for each.
-- **What is missing:** the prototype can lend a slice, pass it, return it and carry it round a loop. It can't store one in memory, as `rest` is here.
+- **The machine:** pointer and length for each. In memory a slice is two cells, and the length is an ordinary number.
+
+*Checked:* `word_`, two words that are read in turns (`two_words`), and one that is stored somewhere else while the parser goes on (`keeps_words`).
+
+*Refused:* the input is changed and a word is read after it (`input_changed`), also if the word was stored (`input_changed_behind`), and the parser goes on after such a change (`parses_changed`).
 
 ## 4. Things that aren't trees
 
@@ -472,7 +490,7 @@ There are ten, and each names what to look at:
 | `xs: &mut List<u8>` | I may change it |
 | `move xs: List<u8>`, and at the call `f(move ys)` | It is mine now. One sees at the call that `ys` is gone |
 | `→ &mut{a, b} T`, `→ &{xs[2..]} T` | a reference into what is named in the braces. If only one parameter is possible, leave them out |
-| `struct Iter<A> { at: &mut List<A> }` | data with a reference in it |
+| `struct Iter<A> { rest: &mut [A] }` | data with a reference in it |
 | `v.push(x)`, `v.grow()` | methods on `&mut self`. The compiler may turn them into "old one in, new one out" |
 
 There is no `owned fn`. Every function that is compiled is checked.
@@ -750,7 +768,7 @@ Measured in millions of kernel steps, for a whole function (the machine here doe
 | calls of `append` on one list | 1.0 | 1.8 | 3.4 | 3.6 (0.2 s) |
 | calls of `it.next()`, with all results still in use | 3.7 | a little over 10 | over 20 | over 20 |
 
-I measured again after slices came in, and nothing changed. `partition` takes 2.6 million (55 ms), and `sort` 1.2 million (25 ms).
+I measured again after slices came in, and nothing changed. `partition` takes 2.1 million (68 ms), and `sort` 1.1 million (30 ms). For slices in memory: `next` on a flat list takes 0.6 million (22 ms), the loop over it 1.6 million (46 ms), or 0.5 million (12 ms) with the iterator as a value, and `word` of the parser 1.8 million (52 ms).
 
 With 100 names and then a loop: 3.1 million for numbers (0.13 s) and 7.8 million for the second line (0.4 s). Five nested loops take 3.6 million (0.1 s).
 
@@ -819,11 +837,12 @@ The limit is the sum of all that. It took 1,360 lines, more than I expected, bec
 - A name that a call doesn't pass was counted as good inside the routine.
 - At its end a routine couldn't leave a name out, even if its signature said that the caller doesn't get it. That refused good programs.
 
-**Sizes.** What a compiler runs is the table and the check, 1,740 lines. The rules, with the meaning of programs and the machine, are 1,680. The proofs are 16,060, of which 4,620 are for the rules, 6,080 for the table, 3,130 for the whole check, 1,470 for the loops, and 760 for the meaning of `&T`. The examples are 1,480. Plain parameters (§6) are apart from that: 630 lines with the examples, and 1,440 of proofs.
+**Sizes.** What a compiler runs is the table and the check, 1,740 lines. The rules, with the meaning of programs and the machine, are 1,720. The proofs are 16,150, of which 4,710 are for the rules, 6,080 for the table, 3,130 for the whole check, 1,470 for the loops, and 760 for the meaning of `&T`. The examples are 1,590. Plain parameters (§6) are apart from that: 630 lines with the examples, and 1,440 of proofs.
 
 **What is left out, or weaker than it sounds**
 
-- *Not there at all:* slices that are stored in memory, traits, threads, freeing, and running out of memory.
+- *Not there at all:* traits, threads, freeing, and running out of memory.
+- *A stored slice of a slice parameter.* In `fn f(xs: &mut [u64])` an iterator over `xs` that lies in memory can't be lent to a function (`in_memory_over_slice` is refused, with `escapes`). What the iterator points into has to go along, as a whole owner, and the check has no fact that says "this slice is all of what I was lent". The iterator as a value is fine there, so a `for` loop is. What helps is such a fact, which a slice loses when it is cut.
 - *An owner that holds both* an `&` and an `&mut` counts as holding an `&mut`. The real language knows more from the types.
 - *An `&` into a list ends when an iterator over it moves on,* if it was taken from what `it.next()` gave out (`reads_over_next`). One takes it again.
 - *Types.* A run on values that makes no sense, like reading a number where a reference is, has no meaning, so the theorem says nothing about it. One such condition was missing in the check and is there now: what a lent thing points to has to be lent too (`along_right`, and `list_not_lent` is refused). In
@@ -1006,6 +1025,8 @@ None of it is one idea proved again for another shape of code, which was the dis
   Everything that says what memory holds at the start and end of a call used the second one.
 - 200 are examples, and 100 the meaning of `&`, now for slices as well.
 
+**Storing them came almost for free.** 35 more lines in the rules, 90 in the proofs, and 110 of examples. No line of the check or the table changed, and two lines in their proofs. A word that is a place can be loaded and stored, whether it is a reference or a slice, and all that the proofs say of what is stored is "where it leads". Before, they said "it is this reference".
+
 That is one idea, proved once. No operation got a second proof for slices: taking an element and taking a slice are one operation, `step`. So here too I would keep the design. But my estimates were too low by half or more nearly every time (plain parameters in §6: 600 expected, 2,080 written). Those for the real language should be read in the same way.
 
 ### The bugs, as tests
@@ -1059,7 +1080,7 @@ Each step is useful if the next one never comes.
 | 3 | **`&T`, types with several shapes, `move`.** The prototype has the first two, and which version of a function reads or takes a plain parameter | the parser, `Option<&mut A>` as one word, `entry` | `lib/native/owning/` | step 2 |
 | 4 | **Down to addresses:** the code after the check, and the table as facts | a load moves over a store only with `apart`. Then no second check, by a theorem | `lib/native/owning/`, then `optimize/` and `machine/` by their threads | steps 2 and 3, calls in machine code |
 | 5 | **The surface:** references in results and fields, `move`, messages with source lines, the `T → T` reading | the messages of §5 from the command line. `iter_mut` in a proof is a `map` | elaborator, `lend.rs` | the notation thread |
-| 6 | **Ranges:** `split`, slices, two elements at once. The prototype has all of it but slices that are stored | quicksort on two halves. The parser keeps slices | `lib/native/owning/`, a few laws in `lib/std/data/list` | step 2. It can go beside 3 to 5 |
+| 6 | **Ranges:** `split`, slices, two elements at once. The prototype has all of it | quicksort on two halves. The parser keeps slices | `lib/native/owning/`, a few laws in `lib/std/data/list` | step 2. It can go beside 3 to 5 |
 | 7 | **Memory:** `Vec` that grows, freeing, running out | a growing hash table, and nothing is lost | `lib/native/owning/`, `lib/std` | the memory design |
 | 8 | **Threads:** `par`, then locks | the answer of `par` is the answer of one after the other | | step 4 |
 
