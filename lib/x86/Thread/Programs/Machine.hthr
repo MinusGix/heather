@@ -19,6 +19,7 @@ import x86::Thread::Placed;
 import x86::Thread::Program;
 import x86::Thread::Programs::Memchr;
 import x86::Thread::Programs::Memcpy;
+import x86::Thread::Programs::MulAdd;
 import x86::Thread::Programs::MulRow;
 import x86::Thread::Programs::Popcount;
 import x86::Thread::Programs::Call;
@@ -57,3 +58,6 @@ theorem Popcount::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights 
 
 // BMI2 for MULX, and ADX.
 theorem MulRow::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights }, sub: Rights::Within(Rights::using(own, MulRow::features), all), { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { t: Nat }, { v: View }, at: Stands(n, cfg, all, run, calm, t, v), p: Program(Rights::using(own, MulRow::features), v.rip, MulRow::code), given: MulRow::Given(own, v)): Arrives(n, cfg, all, run, calm, Eventually::Keeping(Rights::using(own, MulRow::features), v.mem, MulRow::Done(v)), t) { Eventually::on_machine(n := n, cfg := cfg, own := Rights::using(own, MulRow::features), all := all, sub, run := run, calm := calm, Q := MulRow::Done(v), t := t, v := v, at, MulRow::works(own := own, base := v.rip, p, v, given, Refl())) }
+
+// SSE2, which every x86-64 processor has.
+theorem MulAdd::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights }, sub: Rights::Within(Rights::using(own, MulAdd::features), all), { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { t: Nat }, { v: View }, at: Stands(n, cfg, all, run, calm, t, v), p: Program(Rights::using(own, MulAdd::features), v.rip, MulAdd::code), given: MulAdd::Given(own, v)): Arrives(n, cfg, all, run, calm, Eventually::Keeping(Rights::using(own, MulAdd::features), v.mem, MulAdd::Done(v)), t) { Eventually::on_machine(n := n, cfg := cfg, own := Rights::using(own, MulAdd::features), all := all, sub, run := run, calm := calm, Q := MulAdd::Done(v), t := t, v := v, at, MulAdd::works(own := own, base := v.rip, p, v, given, Refl())) }
