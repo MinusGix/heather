@@ -77,7 +77,7 @@ started) or **discuss**.
 | `P ∧ Q`, `P ∨ Q` and `P ↔ Q` as propositions | done | [[proposition-operators]] |
 | `P ↔ Q` and `Iff<P, Q>` are one type, with `.mp` and `.mpr` | done | [[proposition-operators]] |
 | The library's own classes declare their operators, and no class names are built into the elaborator | with the pilot | [[operators-for-any-class]] |
-| `[a] ++ xs` | open | [[list-literal-left-of-append]] |
+| `[a] ++ xs`, and `[a] + m` for a multiset `m` | done | [[list-literal-left-of-append]] |
 | `⟨a, b⟩` for a witness or a conjunction, as a value and as a pattern | done | [[k1-anonymous-constructor-literals]] |
 | `x ^ n`, `∑ i < n, f(i)`, `2` and `\|x\| <= e` for any class, declared as in `fn pow as ^(…)` | done, see [the design](../language/class-notation-design.md). Used all through `std/algebra` and `std/analysis` | [[k1-math-notation]] |
 | `⊕` for exclusive or, and `^` only for powers | done | [[bitvec-xor-complement-symbols]] |
@@ -90,8 +90,8 @@ started) or **discuss**.
 | `d ∣ n` for "divides", on any type with an instance of `Divisibility`. `a ≡ b (mod n)` is open | done | [[divides-and-congruence-notation]] |
 | `λ => e` for a function of `Unit` | done | |
 | `A * B` for two types, `Aᵀ` and `A[i, j]`, as a library declares them | done, see [the design](../language/class-notation-design.md). The matrices themselves are [planned](matrices-design.md) | [[matrix-symbols]] |
-| The body of `∑ i < n` knows that `i < n` | done. Whether `∑ i < len(xs), xs[i]` should write its own `else 0` is a question for Minus | [[sum-body-knows-its-range]] |
-| `(a, b)` for `Pair<A, B>` | open | [[k1-anonymous-constructor-literals]] |
+| The body of `∑ i < n` knows that `i < n` | done. Where `∑` is declared with terms `(i: ℕ) → i < n → K`, they get the proof, so `∑ i < len(xs), xs[i]` works. `Semiring::sum` isn't declared that way yet | [[sum-body-knows-its-range]] |
+| `A × B` for the type of a pair, and `(a, b, c)` for `(a, (b, c))` | done, and what goals show. `lib/` still writes `Pair<A, B>` | [[product-type-sign]] |
 | `∃ x, P(x)` without writing the type | open | [[proposition-operators]] |
 
 ### Proofs
