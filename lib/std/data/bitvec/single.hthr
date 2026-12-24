@@ -1,0 +1,191 @@
+// Single bits of a word: to set one, to clear one, and to find the first set bit from a
+// place on or the last one up to a place.
+//
+//     let w: u8 := 0b10100;
+//     w.with_bit(0) = 0b10101
+//     w.first_from(3) = Some(4)
+//     w.last_to(3) = Some(2)
+//
+// A search looks at the word once: it clears the bits that don't count, and then counts
+// the zeros at one end.
+import std::word;
+import std::num::facts;
+import std::core::condition;
+import self::bits;
+import self::count;
+import self::shift_nat;
+import std::tactic::ground;
+
+theorem or_same(b: Bool, i, j: ℕ): either(b, same(i, j)) = (if i = j { true } else { b }) {
+    match b {
+        _ => by ground
+    }
+}
+
+theorem and_not_same(b: Bool, i, j: ℕ): both(b, neg(same(i, j))) = (if i = j { false } else { b }) {
+    match b {
+        _ => by ground
+    }
+}
+
+namespace BitVec {
+    fn with_bit({ n: ℕ }, w: BitVec(n), j: ℕ) → BitVec(n) { bor(w, single_bit(n, j)) }
+
+    fn without_bit({ n: ℕ }, w: BitVec(n), j: ℕ) → BitVec(n) { band(w, complement(single_bit(n, j))) }
+
+    theorem bit_at_with_bit({ n: ℕ }, w: BitVec(n), j, i: ℕ, h: j < n): bit_at(with_bit(w, j), i) = (if i = j { true } else { bit_at(w, i) }) {
+        if inside: i < n {
+            have single: bit_at(single_bit(n, j), i) = same(i, j) := bit_at_tabulate(n, λ v => same(v, j), i, inside);
+            have parts: bit_at(with_bit(w, j), i) = either(bit_at(w, i), bit_at(single_bit(n, j), i)) := bit_at_bor(n, w, single_bit(n, j), i);
+            rw(parts, single);
+            or_same(bit_at(w, i), i, j)
+        } else {
+            have other: ¬(i = j) := by omega;
+            rw(bit_at_ge(n, with_bit(w, j), i, by omega), bit_at_ge(n, w, i, by omega));
+            by ground(other)
+        }
+    }
+
+    theorem bit_at_without_bit({ n: ℕ }, w: BitVec(n), j, i: ℕ): bit_at(without_bit(w, j), i) = (if i = j { false } else { bit_at(w, i) }) {
+        if inside: i < n {
+            have single: bit_at(single_bit(n, j), i) = same(i, j) := bit_at_tabulate(n, λ v => same(v, j), i, inside);
+            have parts: bit_at(without_bit(w, j), i) = both(bit_at(w, i), bit_at(complement(single_bit(n, j)), i)) := bit_at_band(n, w, complement(single_bit(n, j)), i);
+            rw(parts, bit_at_complement(n, single_bit(n, j), i, inside), single);
+            and_not_same(bit_at(w, i), i, j)
+        } else {
+            rw(bit_at_ge(n, without_bit(w, j), i, by omega), bit_at_ge(n, w, i, by omega));
+            by ground
+        }
+    }
+}
+
+// `y` is the first number from `x` on for which `p` says yes, and `None` says that there is none.
+fn FirstFrom(p: ℕ → Bool, x: ℕ, found: Option<ℕ>) → Sort {
+    match found {
+        None => ∀ z: ℕ, x <= z → p(z) = false,
+        Some(y) => p(y) = true ∧ x <= y ∧ (∀ z: ℕ, x <= z → p(z) = true → y <= z),
+    }
+}
+
+// The same downwards.
+fn LastTo(p: ℕ → Bool, x: ℕ, found: Option<ℕ>) → Sort {
+    match found {
+        None => ∀ z: ℕ, z <= x → p(z) = false,
+        Some(y) => p(y) = true ∧ y <= x ∧ (∀ z: ℕ, z <= x → p(z) = true → z <= y),
+    }
+}
+
+theorem both_leb(b: Bool, x, y: ℕ): both(b, leb(x, y)) = true ↔ b = true ∧ x <= y { by ground }
+
+namespace BitVec {
+    // The first bit of a word that is set, from `j` on. It looks at the word once.
+    fn first_from({ n: ℕ }, w: BitVec(n), j: ℕ) → Option<ℕ> {
+        let rest := trailing_zeros(band(w, mask_ge(n, j)));
+        if rest < n { Some(rest) } else { None }
+    }
+
+    fn last_to({ n: ℕ }, w: BitVec(n), j: ℕ) → Option<ℕ> {
+        match bit_length(band(w, mask_le(n, j))) {
+            0 => None,
+            k + 1 => Some(k),
+        }
+    }
+
+    theorem bit_at_from({ n: ℕ }, w: BitVec(n), j, i: ℕ): bit_at(band(w, mask_ge(n, j)), i) = both(bit_at(w, i), leb(j, i)) {
+        if h: i < n {
+            have mask: bit_at(mask_ge(n, j), i) = leb(j, i) := bit_at_tabulate(n, leb(j), i, h);
+            by rw(bit_at_band(n, w, mask_ge(n, j), i), mask)
+        } else {
+            by rw(bit_at_ge(n, w, i, by omega), bit_at_ge(n, band(w, mask_ge(n, j)), i, by omega))
+        }
+    }
+
+    theorem bit_at_to({ n: ℕ }, w: BitVec(n), j, i: ℕ): bit_at(band(w, mask_le(n, j)), i) = both(bit_at(w, i), leb(i, j)) {
+        if h: i < n {
+            have mask: bit_at(mask_le(n, j), i) = leb(i, j) := bit_at_tabulate(n, λ v => leb(v, j), i, h);
+            by rw(bit_at_band(n, w, mask_le(n, j), i), mask)
+        } else {
+            by rw(bit_at_ge(n, w, i, by omega), bit_at_ge(n, band(w, mask_le(n, j)), i, by omega))
+        }
+    }
+
+    theorem no_bits({ n: ℕ }, { w: BitVec(n) }, none: bit_length(w) = 0, i: ℕ): bit_at(w, i) = false { by rw(eq_zero_of_bit_length(n, w, none), bit_at_zero(n, i)) }
+
+    theorem bit_at_last({ n: ℕ }, w: BitVec(n), k: ℕ): bit_length(w) = Succ(k) → bit_at(w, k) = true ∧ (∀ i: ℕ, bit_at(w, i) = true → i <= k) {
+        match w generalizing (k) {
+            BNil => λ h => {
+                have none: 0 = Succ(k) := h;
+                match (by omega: Empty) {}
+            },
+            BCons(m, b, t) with (ih) => match rest: bit_length(t) {
+                0 => λ h => {
+                    have only: of_bit(b) = Succ(k) := by ground(h, rest);
+                    match b {
+                        false => {
+                            have none: 0 = Succ(k) := only;
+                            match (by omega: Empty) {}
+                        },
+                        true => {
+                            have one: 1 = Succ(k) := only;
+                            have here: k = 0 := by omega;
+                            rw(here);
+                            ⟨Refl(), λ i set => match i {
+                                0 => by omega,
+                                i + 1 => impossible_ft(trans(_, _, _, sym(_, _, no_bits(rest, i)), set))
+                            }⟩
+                        },
+                    }
+                },
+                j + 1 => λ h => {
+                    have more: Succ(Succ(j)) = Succ(k) := by ground(h, rest);
+                    have next: k = Succ(j) := by omega;
+                    rw(next);
+                    let ⟨top, above⟩ := ih(j, rest);
+                    ⟨top, λ i set => match i {
+                        0 => by omega,
+                        i + 1 => {
+                            have low: i <= j := above(i, set);
+                            by omega
+                        }
+                    }⟩
+                },
+            },
+        }
+    }
+
+    theorem first_from_first({ n: ℕ }, w: BitVec(n), j: ℕ): FirstFrom(bit_at(w), j, first_from(w, j)) {
+        let rest := band(w, mask_ge(n, j));
+        have bits: (∀ i: ℕ, bit_at(rest, i) = both(bit_at(w, i), leb(j, i))) := bit_at_from(w, j);
+        if h: trailing_zeros(rest) < n {
+            let y := trailing_zeros(rest);
+            have set: bit_at(rest, y) = true := bit_at_trailing_zeros(n, rest, h);
+            let ⟨there, late⟩ := (both_leb(bit_at(w, y), j, y)).mp(trans(_, _, _, sym(_, _, bits(y)), set));
+            ⟨there, late, λ z le there => trailing_zeros_le_of_bit_true(n, rest, z, by ground(bits(z), le, there))⟩
+        } else {
+            λ z le => {
+                have none: bit_at(rest, z) = false := if inside: z < n { bit_at_under_trailing_zeros(n, rest, z, by omega) } else { bit_at_ge(n, rest, z, by omega) };
+                by ground(bits(z), none, le)
+            }
+        }
+    }
+
+    theorem last_to_last({ n: ℕ }, w: BitVec(n), j: ℕ): LastTo(bit_at(w), j, last_to(w, j)) {
+        let rest := band(w, mask_le(n, j));
+        have bits: (∀ i: ℕ, bit_at(rest, i) = both(bit_at(w, i), leb(i, j))) := bit_at_to(w, j);
+        match long: bit_length(rest) {
+            0 => λ z le => {
+                have none: bit_at(rest, z) = false := no_bits(long, z);
+                by ground(bits(z), none, le)
+            },
+            y + 1 => {
+                let ⟨set, above⟩ := bit_at_last(rest, y, long);
+                let ⟨there, early⟩ := (both_leb(bit_at(w, y), y, j)).mp(trans(_, _, _, sym(_, _, bits(y)), set));
+                ⟨there, early, λ z le there => above(z, by ground(bits(z), le, there))⟩
+            },
+        }
+    }
+}
+
+theorem BitVec::first_from_example: (0b10100: u8).first_from(3) = Some(4) { Refl() }
+
+theorem BitVec::last_to_example: (0b10100: u8).last_to(3) = Some(2) { Refl() }
