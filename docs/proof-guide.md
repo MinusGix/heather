@@ -35,7 +35,7 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
 - `2 * x`, `x ^ 2`, `∑ i < n, f(i)`, `∏ i <= n, f(i)` and `|x| <= e` work in every class that has them.
   In the body of `∑ i < n`, `i < n` is known, so `x[i]` finds its proof if `x` has a value everywhere, as a
   matrix does. For a list, say what there is outside: `∑ i < len(xs), if i < len(xs) { xs[i] } else { 0 }`.
-  `A * B` for two types, `Aᵀ` and an entry `A[(i, j)]` are there for a library that declares them, as
+  `A * B` for two types, `Aᵀ` and `A[i, j]` are there for a library that declares them, as
   `fn Matrix::mul as *<…>(…)` (`crates/k1-cli/tests/matrices.hthr`).
   A numeral takes its type from the other operand or from what is expected, and an exponent is always
   a `Nat`. Where only numbers are written and a class is in scope, say which: `(0: K) < 2`.

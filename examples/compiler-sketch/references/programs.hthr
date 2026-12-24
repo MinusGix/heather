@@ -332,6 +332,23 @@ namespace Places {
         // every call, and this took too long.
         theorem twenty_calls(): passes(1, append([lend(1, 0)], append(repeated(20, insert(1)), [loop_(Code::branch(0, insert(1), Code::leave(0)))]))) == Answer::fine { Refl() }
 
+        // A long function: a thousand values, each in a variable of its own, and then ten loops, one after
+        // the other. Each loop walks down the list. Only the variable 0 is read again behind the
+        // thousand, and the mark says so. Without it, each loop would look at all of them.
+        fn numbers(n: Nat) → List<Code> {
+            match n {
+                Zero => Nil,
+                Succ(i) with (ih) => Cons(let_(i + 10, 1), ih)
+            }
+        }
+
+        fn walk_down() → Code { one_after([lend(1, 0), loop_(one_after([full(3, 1), Code::branch(3, one_after([let_(4, 1), step(1, 1, 4)]), Code::leave(0))]))]) }
+
+        theorem long_function(): passes(1, append(numbers(1000), append([Code::only([true])], repeated(10, walk_down())))) == Answer::fine { Refl() }
+
+        // The mark says that nothing but 0 is needed, and then the place in 1 is used.
+        theorem forgets_too_much(): passes(1, [lend(1, 0), let_(2, 5), Code::only([true]), store(1, 2)]) == Answer::no(Why::stale(1)) { Refl() }
+
         // Sixty places in one array and then a loop that makes another one. The check has all of them in
         // its table.
         fn places(n: Nat) → List<Code> {

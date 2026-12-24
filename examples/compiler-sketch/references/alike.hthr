@@ -129,6 +129,7 @@ namespace Places {
     theorem code_alike(L: Language(State), S: Alike_steps(L), c: Code): Runs_alike(Runs(L, c)) {
         match c {
             skip => |_, s, t, a, u, h| Also::mk(t, (h.fst, Refl()), along(|s: State| Alike(s, t), h.snd, a)),
+            only(_) => |_, s, t, a, u, h| Also::mk(t, (h.fst, Refl()), along(|s: State| Alike(s, t), h.snd, a)),
             op(o) => |_, s, t, a, u, h| {
                 let U = S.op(o)(s, t, a, u, h.snd);
                 Also::mk(U.end, (h.fst, U.does), U.alike)

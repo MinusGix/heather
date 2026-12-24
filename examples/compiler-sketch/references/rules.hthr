@@ -1461,7 +1461,10 @@ namespace Places {
         block(body: Code),
         leave(l: Nat),
         // Only a `leave` ends it.
-        repeat(body: Code)
+        repeat(body: Code),
+        // Does nothing. It tells the check that nobody reads the other registers any more, so that it
+        // can forget them. If that is wrong, a later use is refused.
+        only(keep: List<Bool>)
     }
 
     // What a language needs to run code: its states, operations and calls, and the numbers in
@@ -1487,7 +1490,8 @@ namespace Places {
             branch(r, _, _) with (yes, no) => |s, e, t| Exists<Nat>(|n| Pair<L.number(s)(r)(n), Pair<same(n, 0) == false → yes(s, e, t), same(n, 0) == true → no(s, e, t)>>),
             block(_) with (body) => |s, e, t| Or<Pair<e == None<Nat>, Or<body(s, None, t), body(s, Some(0), t)>>, Exists<Nat>(|l| Pair<e == Some(l), body(s, Some(Succ(l)), t)>)>,
             leave(l) => |s, e, t| Pair<e == Some(l), s == t>,
-            repeat(_) with (body) => Turns::<S>(body)
+            repeat(_) with (body) => Turns::<S>(body),
+            only(_) => |s, e, t| Pair<e == None<Nat>, s == t>
         }
     }
 

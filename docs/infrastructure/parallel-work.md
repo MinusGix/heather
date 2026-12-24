@@ -61,7 +61,7 @@ When a thread finishes, the next one in this list starts that isn't waiting for 
 | --- | --- | --- |
 | 145 | ARM: the view of one thread. The [design](../native/arm-design.md) is written, by the thread of the race | questions 270 and 271 in [questions.md](../questions.md) |
 | 146 | Several threads: whoever holds a lock can reason as if alone | step 4 of [ownership](../language/ownership-k1-design.md#12-the-order-of-work-and-the-questions) |
-| 149 | Tactics written in Heather | question 280 in [questions.md](../questions.md). The [comparison of designs](../metaprogramming/tactics-in-heather-design.md) is written |
+| 149 | Tactics written in Heather | nothing any more: Minus agreed on 2026-12-24. Reading for `ring` by instances comes first, after the rule for instances. The [comparison of designs](../metaprogramming/tactics-in-heather-design.md) is written |
 
 A library thread first finishes one file for Minus to read. The others are written like it.
 
