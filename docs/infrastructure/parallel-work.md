@@ -56,7 +56,7 @@ Next in line, each when its session says that it is ready. The first five follow
 6. `Decidable(<)`, then the rest of the spelling pass over `lib/` by a script that can run twice (notation).
 7. `rw` along `↔`, and then the trial for `Index(xs)` (issue session).
 8. `claude/reader`, after it has merged `claude/next`.
-9. Question 104 on `claude/fast-kernel-types`, when the kernels session has reviewed it. 100 is in.
+9. `json_scan` below the limit again, by one of [two ways](../../issues/optimizer-looks-ahead-into-every-loop.md): `claude/next` waits for it. Questions 100 and 104 are in.
 
 **The first larger program is a [grep](../../issues/grep-in-heather.md)** that can stand beside ripgrep. The files session makes the first step after `cat`, and the session for x86 instructions makes the patterns run.
 
