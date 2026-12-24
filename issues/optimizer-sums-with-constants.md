@@ -14,31 +14,83 @@ fn four(x: u64) → u64 { x + 1 + 2 + 3 + 4 }
 
 `heather build --export four` says that the kernel needs more than 100 million steps to run the compiler, and "Split the function into shorter ones". It is as short as that.
 
-Steps of the kernel for one function, in millions, with `claude/next` at 622ac901a, which is on `master` now:
+## The cause
 
-| | Steps | Without `add_later` |
-| --- | --- | --- |
-| `x + 1 + 2` | 0.9 | 0.6 |
-| `x + 1 + 2 + 3` | 8.7 | 1.2 |
-| `x + 1 + 2 + 3 + 4` | over 183 | 3.0 |
-| `x + 1 + 2 + 3 + 4 + 5 + 6` | over 183 | 21 |
-| `x + 1 + 1 + 1 + 1` | 3.3 | |
-| `x - 1 - 2 - 3 - 4` | 4.7 | |
-| `x + y + z + u + v` | 1.2 | |
+Every way to compute a value is kept, and the rules look at all of them (`Graph::forms` in [matching.hthr](../lib/native/optimize/matching.hthr)). So they do for a constant. The 10 above is also `4 + 6`, `7 + 3`, `9 + 1`, and so on, and for a rule that asks for a sum plus a constant, each of these is a sum. Each match makes more sums of constants, which are forms of constants again.
 
-At some 180 million the kernel stops with `Overflow`, also if it may take more steps.
+It gets worse when a value is found to be a constant late. After `if p < 32`, the word `p >> 6` is 0, and `392 + 18 * (1 + (p >> 6 >> 6))` is 410. The same function with `410` written out took 31 million steps, and with the sum over 178.
 
-## The rules
+## The change
 
-There are two of them, in [standard.hthr](../lib/native/optimize/standard.hthr). I found out by taking away `rule` from one after the other.
+Of a constant, the rules only see the constant. This is all of it, with its proof. It isn't on my branch, since the optimizer isn't my part.
 
-1. `add_later`: `(x + c) + y == (x + y) + c`, where `c` is a constant. If `y` is a constant too, it trades places with `c`. So every order of the constants is written down, and `add_add` adds up every part of each. `add_add` alone puts them together, so `add_later` has nothing to do when `y` is a constant.
-2. `mul_add`: `(x + b) * c == x * c + b * c`. An address such as `8 * count + 136 + 18 * (rows + t) + set` gets two more constants from it. One loop that looks at the words at such places (`Pages::top` in [pages.hthr](../lib/std/memory/heap/pages.hthr)) takes 92 million steps as it is, 72 without `add_later`, and 5 without both.
+```diff
+--- a/lib/native/optimize/matching.hthr
++++ b/lib/native/optimize/matching.hthr
+@@ -235,10 +235,18 @@ namespace Native {
+         }
+ 
+         namespace Graph {
++            // The ways to compute a class that rules look at. Of a constant that is the constant.
++            fn seen_forms(f: Option<Node>, fs: List<Node>) → List<Node> {
++                match f {
++                    None => fs,
++                    Some(f) => one_of(is_constant(f.op), [f], fs)
++                }
++            }
++
+             fn forms(p: Property, c: Option<Class(p)>) → List<Node> {
+                 match c {
+                     None => Nil,
+-                    Some(c) => c.forms
++                    Some(c) => seen_forms(c.cheap, c.forms)
+                 }
+             }
+ 
+@@ -283,12 +291,19 @@ namespace Native {
+             }
+         }
+ 
++        theorem seen_forms_are(g: Table<Value>, f: Option<Node>, fs: List<Node>, w: Value): MaybeIs(g, f, w) → NodesAre(g, fs, w) → NodesAre(g, Graph::seen_forms(f, fs), w) {
++            match f {
++                None => |_, i| i,
++                Some(f) => |c, i| one_of_is(|fs: List<Node>| NodesAre(g, fs, w), is_constant(f.op), [f], fs, (c, ()), i)
++            }
++        }
++
+         theorem forms_are(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n: Nat, w: Value, x: Table::get(g, n) == Some(w), o: Option<Class(p)>): Table::get(G.classes, n) == o → NodesAre(g, Graph::forms(p, o), w) {
+             match o {
+                 None => |_| (),
+                 Some(c) => |q| {
+                     let i = h.each(n, c, q);
+-                    carry(NodesAre(g, c.forms), _, w, Option::some_inj(_, _, chain(flip(i.here), x)), i.forms)
++                    carry(NodesAre(g, Graph::seen_forms(c.cheap, c.forms)), _, w, Option::some_inj(_, _, chain(flip(i.here), x)), seen_forms_are(g, c.cheap, c.forms, _, i.cheap, i.forms))
+                 }
+             }
+         }
+```
 
-## Why it matters
+Steps of the kernel for one function, in millions, with `claude/next` at 29042e699. "Over" means that the kernel stopped there with `Overflow`.
 
-Whoever keeps a table in memory computes such addresses. It is why the heap can't be compiled at the moment ([[heap-functions-too-large-to-compile]]).
+| | Now | With the change | And without `add_later` |
+| --- | --- | --- | --- |
+| `x + 1 + 2 + 3` | 8.7 | 2.4 | |
+| `x + 1 + 2 + 3 + 4` | over 183 | 11 | 1.3 |
+| `x + 1 + 2 + … + 10` | over 183 | over 173 | 8.5 |
+| `392 + 18 * (1 + (p >> 6)) + (x + 1)` after `p < 32` | over 184 | 2.0 | |
+| `5 + (4 + (3 + (2 + (1 + (p >> 6)))))` after `p < 100000` | over 187 | 114 | 2.8 |
+| `take` of the heap | over 180 | 99.3 | 97 |
+| `give` of the heap | over 180 | 56 | 55 |
+| all of `Pages::new` | over 180 | 42 | 41 |
+
+The three of the heap compile and run from C, and most of their parts have as many instructions as before (two have two fewer). All of `lib` checks with the change (43,415 declarations). Of the tests I ran `race`, `native_read`, `objects`, `division`, `calls`, `words`, `matrices` and `ground`. One of them fails, `what_has_no_code_is_refused_with_the_expression_at_fault`, and it fails in the same way without the change. I haven't run the full suite with it.
+
+## What is left for `add_later`
+
+`(x + c) + y == (x + y) + c`, where `c` is a constant. If `y` is a constant too, they trade places, so every order of the constants is written down. `add_add` puts them together anyway, so the rule has nothing to do there. A rule can say that something is a constant, but not that it isn't.
+
+My first version of this issue also blamed `mul_add`. With the change above it can stay.
 
 ## Done when
 
-`x + 1 + 2 + … + 10` compiles, and the steps grow with the number of constants and not with the number of their orders. `d_page_in` in [[heap-functions-too-large-to-compile]] stays below 15 million.
+`x + 1 + 2 + … + 10` compiles, `take` stays well below the limit, and the two sums with `p` above are among the tests.

@@ -189,7 +189,7 @@ namespace Places {
         //     }
         // }
         // `Cons(x, rest)` on a slice is its first cell, and the slice from 1 on, which is apart from it.
-        fn next_cell() → Program { routine(library0(), 3, [true, true, true], [Way::write, Way::write, Way::along], begins(3, [(0, may_lie_in(2)), (1, may_lie_in(2))], Nil), one_after([nowhere(4), lend(1, 1), load(2, 1), Code::branch(2, one_after([lend(0, 0), load_ref(3, 0), let_(5, 0), let_(6, 1), minus(7, 2, 6), cell_(4, 3, 5, Nil), part_(8, 3, 6, 7, [4]), store_ref(0, 8), store(1, 7)]), Code::skip)])) }
+        fn next_cell() → Program { routine(library0(), 3, [true, true, true], [Way::write, Way::write, Way::unwritten], begins(3, [(0, may_lie_in(2)), (1, may_lie_in(2))], Nil), one_after([nowhere(4), lend(1, 1), load(2, 1), Code::branch(2, one_after([lend(0, 0), load_ref(3, 0), let_(5, 0), let_(6, 1), minus(7, 2, 6), cell_(4, 3, 5, Nil), part_(8, 3, 6, 7, [4]), store_ref(0, 8), store(1, 7)]), Code::skip)])) }
 
         fn storing() → List<Program> { append(sorting(), [next_cell()]) }
 

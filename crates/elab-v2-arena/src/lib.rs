@@ -559,7 +559,7 @@ impl Module {
         // Stage their IDs too: switching arenas after publication is unsafe.
         if self.auto_intern && self.is_empty()
             && ((ast.symbols.contains(&"omega")
-                && omega::requested(ast, Span { start: 0, end: u32::MAX }).1)
+                && omega::requested(ast, Span { start: 0, end: u32::MAX }).omega)
                 || decreases::has_decreases(ast))
         {
             let mut candidate = Self::with_interning(true);
