@@ -35,7 +35,7 @@ nothing about `Rat`, reals or a class.
   search how to prove such a goal. The words still parse, and do nothing.
 - **`Pos<Nat>` in a parameter list**, short for `n: Nat` and a searched proof
   `n_pos: 0 < n`. As a result type it gave the fact the name `f::pos`. Today:
-  `unexpected primitive arguments`.
+  ``unknown name `Pos` ``.
 - **The tactic `positivity`**, which goes through sums, products, powers and
   quotients. Today: ``unknown tactic `positivity` ``.
 

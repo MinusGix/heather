@@ -6,11 +6,13 @@ a sort keeps the *multiset* of a list, a search tree is a *finite map*, and so o
 ```heather
 import std::finite;
 
-theorem small: FinSet::of([3, 1, 2, 3]) | FinSet::of([5, 1]) = FinSet::of([1, 2, 3, 5]) { Refl() }
+theorem small: ([3, 1, 2, 3]: FinSet<ℕ>) ∪ [5, 1] = [1, 2, 3, 5] { Refl() }
 
-theorem absorb<A: Compare>(s, t: FinSet<A>): s | (s & t) = s {
-    FinSet::ext(λ a => by ground(FinSet::has_union(s, s & t, a), FinSet::has_inter(s, t, a)))
+theorem absorb<A: Compare>(s, t: FinSet<A>): s ∪ (s ∩ t) = s {
+    FinSet::ext(λ a => by ground(FinSet::has_union(s, s ∩ t, a), FinSet::has_inter(s, t, a)))
 }
+
+theorem still_there<A: Compare>(s, t: FinSet<A>, a: A, h: s ⊆ t, m: a ∈ s): a ∈ t { h(a, m) }
 ```
 
 | File | What is there |
@@ -20,10 +22,10 @@ theorem absorb<A: Compare>(s, t: FinSet<A>): s | (s & t) = s {
 | [sorted.hthr](sorted.hthr) | `xs.count(a)`, `Sorted`, insertion sort, and that a list has one sorted permutation (`List::sort_unique`) |
 | [multiset.hthr](multiset.hthr) | `Multiset`: `+`, `-`, `<=`, `size`, `filter`, `image`. `Multiset::of(xs) = Multiset::of(ys)` says that `ys` is a permutation of `xs` |
 | [distinct.hthr](distinct.hthr) | Lists in order and without repetitions |
-| [set.hthr](set.hthr) | `FinSet`: `\|`, `&`, `-`, `⊕`, `<=` for inclusion, `size`, `filter`, `image`, `all`, `any`, `find`, and induction |
+| [set.hthr](set.hthr) | `FinSet`: `∈`, `∪`, `∩`, `∖`, `⊆`, `size`, `filter`, `image`, `all`, `any`, `find`, and induction |
 | [entries.hthr](entries.hthr) | Lists of keys with values |
 | [map.hthr](map.hthr) | `FinMap`: `get`, `insert`, `remove`, `keep`, `restrict`, `merge`, `map_values`, `keys`, and `tabulate(s, f)` for a function on a set |
-| [sum.hthr](sum.hthr) | `s.sum(f)` over lists, multisets, sets and maps, for every commutative `+`, and `s.prod(f)` |
+| [sum.hthr](sum.hthr) | `∑ x ∈ s, f(x)`, which is `s.sum(f)`, over lists, multisets and sets, for every commutative `+`, and `∏ x ∈ s, f(x)`. `m.sum(f)` for a map |
 | [counting.hthr](counting.hthr) | Inclusion and exclusion, sizes of subsets and images, the pigeonhole principle |
 | [product.hthr](product.hthr) | Pairs, subsets and lists of length `n` over a set: `m * n`, `2 ^ n` and `m ^ n` of them |
 | [examples.hthr](examples.hthr) | What insertion sort, a heap and a search tree mean |
@@ -58,8 +60,22 @@ We chose canonical forms. The price is that elements have to be comparable, and 
 when a closed example computes. In a proof, `of(xs)` stays as it is, and `count_of`, `has_of` and `get_of` say what it holds.
 The proof that the list is in order is hidden (`∥…∥`), so it never stands in the way of an equation.
 
-`<=` on sets is inclusion, so a set of sets has no order to be sorted by. `s.subsets()` is therefore a list. With `⊆` for
-inclusion (agreed, not built yet), `<=` would be free for it.
+Sets have no order of their own to compare elements by, since inclusion is `⊆`. So a set can't be an element of a set, and `s.subsets()` is a list. An instance of `Compare`
+that compares the lists of elements would change that.
+
+## Signs
+
+| Written | Is | |
+| --- | --- | --- |
+| `a ∈ s`, `a ∉ s` | `s.has(a)`, `¬(a ∈ s)` | A test in a program, a statement in a theorem |
+| `s ∪ t`, `s ∩ t`, `s ∖ t` | `s.union(t)`, `s.inter(t)`, `s.diff(t)` | `∩` and `∖` bind like `*`, and `∪` like `+` |
+| `∀ a ∈ s, P(a)`, `∃ a ∈ s, P(a)` | `∀ a: A, a ∈ s → P(a)`, `∃ a: A, a ∈ s ∧ P(a)` | `h(a, m)` uses the first |
+| `s ⊆ t` | `∀ a ∈ s, a ∈ t` | |
+| `[1, 2]`, `[]` | `FinSet::of([1, 2])` | Where a set is expected and its type is known. Elsewhere `FinSet::of([1, 2])` |
+| `∑ x ∈ s, f(x)` | `s.sum(λ x => f(x))` | Also for lists and multisets |
+
+Multisets have `+`, `-` and `<=`, because they count. Laws that say how a test comes out are equations between tests, so
+that `rw` and `ground` can use them: `(s ∪ t).has(a) = (s.has(a) || t.has(a))`.
 
 ## What this should replace
 

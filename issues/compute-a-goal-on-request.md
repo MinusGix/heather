@@ -38,3 +38,17 @@ That goals are shown as they are written is right in general (they can be pasted
 
 - The goal above can be shown as `n.toNat() - (i + 1).toNat() < n.toNat() - i.toNat()`.
 - `sort_better_time` in `lib/std/cost/native/optimized.hthr` is as short as `sort_time` in the file beside it.
+
+## Log
+
+- 2026-12-24: From the second round on costs (`lib/std/cost/native`):
+
+  - **The second "Done when" is met.** `sort_better_time` is one line, as `sort_time` is. What is left to show for loops that count up is
+    computed by one function (`counted`), so the bound is an equation and `Refl()` proves it, in the kernel for the optimizer's code too.
+  - **What is still missing is to see the number.** If the bound in the statement is wrong, `Refl()` fails and shows only
+    `goal: Native::NativeCode::counted(whole::native, …) == Native::some_for(…, |xs, n, _| 5 * n.toNat() + 2)`. With `left:` and `right:`, as for closed terms, it
+    would say `4 * n.toNat() + 1`. Until then one asks with closed arguments:
+    `Option::unwrap_or(f.counted(operations, f.code)(10), 0) = 1 { Refl() }` prints `left: 22`, and one guesses the formula from a few of those.
+  - `?goal` for a loop that one does by hand is as before, for example in `lower_bound_time` (`lib/std/cost/native/examples.hthr`).
+  - `omega` and `ring` don't see through the computed side either. So "at most `(13 * n + 8) * n + 1`" can't be shown by a tactic for code that takes less,
+    and a better optimizer breaks the line until somebody writes the new number. `le_refl(_)` and `Refl()` want the exact one.

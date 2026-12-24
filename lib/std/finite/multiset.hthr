@@ -24,6 +24,8 @@ struct Multiset<A: Compare> {
 namespace Multiset<A: Compare> {
     fn of(xs: List<A>) → Multiset<A> { Multiset { elems: xs.sort(), sorted: Squash::mk(List::sorted_sort(xs)) } }
 
+    instance Operator::FromList<Multiset<A>, A> { from_list := of }
+
     fn count(m: Multiset<A>, a: A) → Nat { m.elems.count(a) }
 
     theorem count_of(xs: List<A>, a: A): of(xs).count(a) = xs.count(a) { List::count_sort(xs, a) }

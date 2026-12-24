@@ -73,7 +73,7 @@ namespace Native {
                 }
             }
 
-            theorem read_args({ ts: Scope() }, e: Env(ts), us: List<Ty>): (xs: Native::Places(ts, us)) → Args(held(e), us)(numbers(us)(xs), read(us, e)(xs)) {
+            theorem read_args({ ts: Scope() }, e: Env(ts), us: List<Ty>): (xs: Native::Places(ts, us)) → Args(held(e), us)(numbers(us)(xs), Native::read(us, e)(xs)) {
                 match us {
                     Nil => |_| Refl(),
                     Cons(_, _) with (ih) => |xs| (look_held(e, xs.fst), ih(xs.snd))
@@ -112,6 +112,7 @@ namespace Native {
                     word(_) => Refl(),
                     bit => Refl(),
                     buffer(_) => Refl(),
+                    lanes(_, _) => Refl(),
                     thing(_) => false_elim(h),
                     owning(_) => false_elim(h)
                 }
@@ -122,6 +123,7 @@ namespace Native {
                     word(_) => k,
                     bit => k,
                     buffer(_) => k,
+                    lanes(_, _) => k,
                     thing(_) => false_elim(h),
                     owning(_) => false_elim(h)
                 }
@@ -132,6 +134,7 @@ namespace Native {
                     word(_) => ok,
                     bit => ok,
                     buffer(_) => ok,
+                    lanes(_, _) => ok,
                     thing(_) => false_elim(h),
                     owning(_) => false_elim(h)
                 }

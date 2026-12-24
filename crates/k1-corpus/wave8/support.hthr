@@ -58,3 +58,19 @@ inst fn below_below -> Trans(Nat, |a, b: Nat| a < b, |a, b: Nat| a < b, |a, b: N
 inst fn at_most_below -> Trans(Nat, |a, b: Nat| a <= b, |a, b: Nat| a < b, |a, b: Nat| a < b) {
     Trans::mk(|x, y, z: Nat, p: x <= y, q: y < z| omega())
 }
+fn Bool::and(a, b: Bool) -> Bool {
+    match a {
+        False => False,
+        True => b,
+    }
+}
+class DecEq(A: Sort(0)) {
+    eq_bit: A -> A -> Bool,
+    eq_cases: Pi(|x: A, y: A| Pi(|R: Bool -> Sort(0)| (x == y -> R(True)) -> ((x == y -> Empty) -> R(False)) -> R(eq_bit(x, y)))),
+}
+fn DecEq::of(implicit A: Sort(0), test: A -> A -> Bool, cases: Pi(|x: A, y: A| Pi(|R: Bool -> Sort(0)| (x == y -> R(True)) -> ((x == y -> Empty) -> R(False)) -> R(test(x, y))))) -> DecEq(A) {
+    DecEq::mk(test, cases)
+}
+fn DecEq::cases(implicit A: Sort(0), inst d: DecEq(A), x: A, y: A, R: Bool -> Sort(0), yes: x == y -> R(True), no: (x == y -> Empty) -> R(False)) -> R(d.eq_bit(x, y)) {
+    d.eq_cases(x, y, R, yes, no)
+}

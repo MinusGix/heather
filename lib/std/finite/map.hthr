@@ -69,7 +69,7 @@ namespace FinMap<K: Compare, V> {
     // Only the keys in `s`.
     fn restrict(m: FinMap<K, V>, s: FinSet<K>) → FinMap<K, V> { m.keep(s.has) }
 
-    theorem get_restrict(m: FinMap<K, V>, s: FinSet<K>, a: K): m.restrict(s).get(a) = (if s.has(a) { m.get(a) } else { None }) { get_keep(m, s.has, a) }
+    theorem get_restrict(m: FinMap<K, V>, s: FinSet<K>, a: K): m.restrict(s).get(a) = (if a ∈ s { m.get(a) } else { None }) { get_keep(m, s.has, a) }
 
     // Both maps, and `m` where they differ.
     fn merge(m, n: FinMap<K, V>) → FinMap<K, V> { of(m.entries ++ n.entries) }
@@ -88,7 +88,7 @@ namespace FinMap<K: Compare, V> {
     // The map with `f(k)` at every key `k` in `s`.
     fn tabulate(s: FinSet<K>, f: K → V) → FinMap<K, V> { of(map(s.elems, λ k => (k, f(k)))) }
 
-    theorem get_tabulate(s: FinSet<K>, f: K → V, a: K): tabulate(s, f).get(a) = (if s.has(a) { Some(f(a)) } else { None }) {
+    theorem get_tabulate(s: FinSet<K>, f: K → V, a: K): tabulate(s, f).get(a) = (if a ∈ s { Some(f(a)) } else { None }) {
         rw(get_of(map(s.elems, λ k => (k, f(k))), a));
         List::lookup_tabulate(s.elems, f, a)
     }

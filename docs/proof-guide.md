@@ -72,6 +72,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   field builds that field, so `∃ x: Nat, P(x) ∧ Q(x)` takes three values. `(a, b)`
   is for plain pairs.
 - `∀ x, y: Nat, P(x, y)` and `∃ x, y: Nat, P(x, y)` bind several names of one type.
+- `by decide` computes the answer of a question without variables, such as `7 < 100 ∧ ¬([1, 2] = [1, 3])`. It
+  uses the test that `if` uses, and says whether the claim is false or has no test.
 - `by bv_decide` proves claims about words of a known size and about single bits:
   arithmetic, masks, shifts, slices, carries, signed and unsigned comparisons. It uses
   the hypotheses in scope and shows values for a false claim. Put
@@ -219,6 +221,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   bit, and `by rw(…)` can run out of steps.
 - `"Hi"` is a `String` and `'é'` a `Char`, with `import std::text::string;`. `b"Hi\n"` is a list of
   bytes, `List<BitVec(8)>`, and `b'H'` one byte, with `import std::data::bitvec::core;`.
+- `generate decidable_eq(Color);` after a type of your own makes `a == b`, `if a = b` and `by decide` work for its
+  values ([examples](../crates/k1-cli/tests/equality.hthr)). A field can have any type that is compared like this. If the type has parameters, a function that compares its values asks for `<A: DecEq>`.
 - `designation & := Class::method;` lets an operator work on your own types. It
   accepts `+ - * / % & | ^ << >> < <= ! && ||` and a few more.
 
@@ -326,6 +330,8 @@ fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= len(xs)) → u64 {
 - **`xs[i]`** takes a number or a word, reads, and with `xs[i] := v;` writes. `omega` finds that `i` is in range from
   the tests around it and the hypotheses. If it can't, the error shows values for which it isn't: `counterexample to
   i.toNat() < len(xs)`. In `a && xs[i] == 0`, the second part knows that `a` holds.
+  If a hypothesis `h` says exactly that `i` is in range, `h` is the proof, so `xs[i]` is `at(xs, i, h)`. Of several,
+  the first counts. An argument with `:= by omega` that a call leaves out is found in the same way.
 - `omega` knows how words count: that `i < n` keeps `i + 1` from wrapping, what `/`, `%`, `&` and shifts bound, and that
   words with the same number are equal. It also uses what you proved before with `have h: i.toNat() < len(xs) := …;`.
 - `for i in n` counts from 0 to a number or a word. In the body it knows `i < n`. `for x in xs` goes over a list,
@@ -333,6 +339,9 @@ fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= len(xs)) → u64 {
   ([std::core::source](../lib/std/core/source.hthr)).
 - `Buffer(A, n)` is a list with room for `n` elements. Use it for a list that a loop writes to: the bound of `out[i]` is
   `i < n` in every round, whatever was stored before.
+- `[A; n]`, short for `Array<A, n>`, is a list of exactly `n` items ([array.hthr](../lib/std/data/vec/array.hthr)).
+  `Array::of([2, 3, 5])` makes one. It has `v[i]`, `v[i] := x`, `v.put(i, x)`, `v.push(x)` and `v.rev()`, and `v.value`
+  is the list. No call takes the length, since the type says it. `v.cast()` turns a `[A; n + 2]` into a `[A; 2 + n]`.
 
 **Your own type** gets these from an instance of a class in [operators.hthr](../lib/std/num/operators.hthr), such as
 `Operator::Add`, `Operator::Literal`, `Operator::Index`, `Operator::Position` for a type that counts something, and

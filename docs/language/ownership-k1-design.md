@@ -1268,13 +1268,13 @@ times as many. `Width` has to stay in `value.hthr`: the reader asks for it by it
 
 **One operation came with it: `named(j)`,** what the routine calls the lent thing number `j`. Before, `into` was meant for that. But with `f(&x, &x)` it gives both parameters the same name, and the routine has two owners. `into` stays for a place that goes along without being lent itself, such as an `Option<&mut A>` as a parameter. The outline doesn't have that yet, and refuses it.
 
-#### Part 5: the statement, and its first piece
+#### Part 5: the statement, and how far it is proved
 
-The whole theorem is proved for the smallest piece of the language: words, `get` and `put` of a word, and a jump out of the routine. So it holds for `fn increase(x: &mut u64) → u64 { *x := *x + 1; *x }`, and [`followed.hthr`](../../lib/native/owning/examples/followed.hthr) uses it on the run that makes 42 out of 41.
+The theorem is proved for code that goes straight on to its end, with every operation but `swap` and `into`. `block`, `branch`, `repeat` and the call itself are missing. So it holds for `fn increase(x: &mut u64) → u64 { *x := *x + 1; *x }`, and [`followed.hthr`](../../lib/native/owning/examples/followed.hthr) uses it on the run that makes 42 out of 41.
 
-> If the code of a routine leaves in some way with some values, then its outline returns too. Register 0 says which way it was, the results are in the registers behind it, and at each place the tree has what the owners have there. (`routine_first`)
+> If the code of a routine leaves in some way with some values, then its outline returns too. Register 0 says which way it was, the results are in the registers behind it, and at each place the tree has what the owners have there. (`routine_right`)
 
-Inside of the code it says the same of labels (`draws_first`), and that every register from before the label is as it was. What a register shows depends on what the outline knows of the value (`Right`, in [`shown.hthr`](../../lib/native/owning/proofs/shown.hthr)):
+Inside of the code it says the same of labels (`draws`), and that every register from before the label is as it was. What a register shows depends on what the outline knows of the value (`Right`, in [`shown.hthr`](../../lib/native/owning/proofs/shown.hthr)):
 
 | The outline says | The register has |
 | --- | --- |
@@ -1283,12 +1283,34 @@ Inside of the code it says the same of labels (`draws_first`), and that every re
 | `named(j, x)`, `seen(…)` | nothing. The *value* is what `named` and `lend` make of those before it |
 | `back(refs)` | the place in our names, while the value is in the names of the routine |
 
-This is where I expected the statement to break, since a call is one step there and five here. So the last three lines are in it from the start, though the first piece doesn't use them.
+This is where I expected the statement to break, since a call is one step there and five here. It didn't, and `lend`, `named`, `take_back` and `out_of` are proved with these lines.
 
-**It found a mistake in the outline.** `put` looked at the place that is written to, and not at the value that goes there. So a place that was still in the names of another routine could be stored, and the outline took it for one of ours. No example had noticed (`stores_abroad` does now).
+**It found mistakes in the outline,** which no example had noticed:
 
-**The size.** The first piece took 2,350 lines, though most of it isn't about the first piece: copying at a jump, labels, scopes, and the start and end of a routine are done for the whole language. Left are the other operations (about 300), `block`, `branch` and `repeat` (about 300), and calls (about 800). That makes 3,700, and my limit was 3,000.
-The other way would be that the check reads `Code` directly. Then this part goes away, but the 19,700 lines about the small language would have to be proved again for a language with types, scopes and labels that take values. Everything about names in them speaks of registers that can be written again, which `Code` doesn't have. So I would go on.
+- `put` looked at the place that is written to, and not at the value that goes there. So a place that was still in the names of another routine could be stored, and the outline took it for one of ours (`stores_abroad`). `step` didn't look at its index either.
+- The list behind `it.at` was lent "for writing", though nobody writes there. Two such things may overlap, and then the code and its outline give them back differently. So `lend` has a third way, `along`.
+- `take_back` asked too little. Now it is the mirror image of `lend`: every reference that comes back leads to something that was lent, and what wasn't lent for writing is as it was.
+
+**What a call means is proved for the trees** ([`lent_as_tree.hthr`](../../lib/native/owning/proofs/lent_as_tree.hthr)). `goes_in`: the routine sees the same in both languages. `comes_back`: so does the caller afterwards.
+
+**The size, and why it is more than I said.** The proof has 3,600 lines now, and I expect about 4,850:
+
+| | At first | Now |
+| --- | ---: | ---: |
+| Copies, labels, scopes, start and end of a routine, words | 2,350 | 2,350 |
+| The other operations | 300 | 550, done |
+| `block`, `branch`, `repeat` | 300 | 250 |
+| Calls: the trees | in 800 | 700, done |
+| Calls: the registers, and several ways to return | in 800 | 600 |
+| Calls: `swap` | not counted | 100 |
+| Calls: what the check has to say | not counted | 300 |
+
+I had missed two things about calls:
+
+1. **The code gives back one thing after another, the small language all at once.** That is the same only if what is lent for writing is apart from the rest. The code doesn't know that, and the check does. So the theorem for calls gets a condition, "this call lends things that are apart", and a second theorem has to say that the check makes sure of it. `call_tests` in `calls_right` already has the main step.
+2. **Whether a returned reference leads to something of the caller** is also known to the check alone, for the same reason.
+
+The other way would be that the check reads `Code` directly. Then this part goes away, but the 19,700 lines about the small language would have to be proved again for a language with types, scopes and labels that take values. So I would go on. The question whether 4,850 lines are fine is open.
 
 #### The order with the other branches
 
@@ -1320,7 +1342,7 @@ My estimates have been too low by half or more nearly every time. So here are tw
 | 2 | 150 | 400, and it was 10 | two cases in about ten proofs. It was two |
 | 3 | 200 | 400, and it was 1,100 | I had counted what the other files need, and not that the sketch's 970 lines had to be written again for the places of the rules |
 | 4 | 300 | 700, and it was 840, and 330 for the programs | half of it is calls, with several ways to return |
-| 5 | 1,000 | 2,500, and now 3,700 | calls again: what is lent, seen from both sides |
+| 5 | 1,000 | 2,500, then 3,700, and now 4,850 | calls again: what is lent, seen from both sides |
 | 6 | 1,200 | 3,000 | words become bytes, and a cell gets a size |
 
 **Parts 5 and 6 are what I am least sure of.** If 5 passes 3,000 lines, something is wrong, and I stop and say so. The likely reason would be that a call in the outline is one thing and in the code five, and then a call should become one construct in the code too.

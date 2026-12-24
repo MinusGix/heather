@@ -76,7 +76,7 @@ inductive Color { Red, Green }    generate decidable_eq(Color);
 fn same(a, b: Color) → Bool { if a = b { true } else { false } }
 ```
 
-Today: "this proposition has no `Decide` instance". The function is generated, and nothing makes `=` use it.
+Done on 2026-12-24: `generate decidable_eq` makes an instance, for fields of any type that has one, and `by decide` uses it too.
 
 **6. Join lists and strings with `++`.** Medium. The operators of the elaborator, `lib/std/num/operators.hthr`, `lib/std/data/list`, `lib/std/text`. [append-and-other-operators-k1](../../issues/append-and-other-operators-k1.md)
 

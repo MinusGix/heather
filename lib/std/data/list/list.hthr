@@ -1624,13 +1624,7 @@ struct ListIndex(n: Nat) {
     valid: index < n
 }
 
-struct ListVector<A>(n: Nat) {
-    read: ListIndex(n) → A
-}
-
 fn at_fin<A>(xs: List<A>, i: ListIndex(len(xs))) → A { list_at(xs, i.index, i.valid) }
-
-fn to_vector<A>(xs: List<A>) → ListVector<A>(len(xs)) { ListVector::mk(at_fin(xs)) }
 
 theorem at_squashed_append_left<A>(xs, ys: List<A>, i: Nat, p: IndexBound(i, len(append(xs, ys))), q: IndexBound(i, len(xs))): at_squashed(append(xs, ys), i, p) == at_squashed(xs, i, q) { at_of_nth_eq(append(xs, ys), xs, i, i, p.below, q.below, nth_append_lt(xs, ys, i, q.below)) }
 

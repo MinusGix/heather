@@ -107,7 +107,24 @@ instance<K: Order + Max> JoinSemilattice<K> {
     join_le := λ x y z h g => K.max_le(h, g),
 }
 
+// What is said about sets alone says `⊆`. For what holds in every order, that is `<=`.
 namespace FinSet<A: Compare> {
+    inst fn setoid → Setoid<FinSet<A>> { Setoid::eq }
+
+    instance Discrete<FinSet<A>> { eq_of_same := λ s t h => h }
+
+    instance PartialOrder<FinSet<A>> {
+        le := FinSet::le,
+        le_refl := FinSet::le_refl,
+        le_trans := λ s t u h g => FinSet::le_trans(h, g),
+        le_of_same := λ s t h => {
+            have same: s = t := h;
+            rw(same);
+            FinSet::le_refl(t)
+        },
+        le_antisymm := λ s t h g => FinSet::le_antisymm(h, g),
+    }
+
     instance JoinSemilattice<FinSet<A>> {
         join := union,
         le_join_left := le_union_left,
@@ -123,7 +140,7 @@ namespace FinSet<A: Compare> {
     }
 
     instance OrderBottom<FinSet<A>> {
-        bottom := empty,
+        bottom := [],
         bottom_le := empty_le,
     }
 }

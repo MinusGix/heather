@@ -7,6 +7,8 @@ inst fn Nat::le_decide(implicit m: Nat, implicit n: Nat) → Decide<m <= n> { De
 
 inst fn Nat::eq_decide(implicit m: Nat, implicit n: Nat) → Decide::<m == n> { Decide::mk(eq_dec(m, n), same(m, n), ⟨same_reflects(m, n).yes, same_reflects(m, n).no⟩) }
 
+inst fn Nat::dec_eq() → DecEq<Nat> { DecEq::mk(eq_dec, same, λ m n => ⟨same_reflects(m, n).yes, same_reflects(m, n).no⟩) }
+
 namespace Condition {
     // A `Bool` condition says that the bit is true.
     fn bit(b: Bool) → Decide::<b == true> { Decide::mk(Bool::eq_dec(b, true), b, ⟨λ e => e, λ e h => impossible_tf(J(|x: Bool, q: b == x| x == false, e, h))⟩) }
