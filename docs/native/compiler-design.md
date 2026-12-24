@@ -716,13 +716,13 @@ Time against `gcc -O2`, version 13, without vectors, on one Xeon of a cloud mach
 | --- | --- | --- | --- | --- |
 | `sum`, `memchr`, `memcmp` | 10 and 11, 14 and 14, 20 and 26 | 1 | 2.3 to 3 | |
 | `table_sum` | 22 and 23 | about 1 | | |
-| `memcpy` | 10 and 9 | 1.25 | 1.5 | a jump: gcc has the test at the end of a round |
-| `lower_bound` | 20 and 19 | 1.5 | 5.5 | the same, and two moves |
+| `memcpy` | 10 and 9 | 1.25, before the test was at the end of a round | 1.5 | |
+| `lower_bound` | 20 and 19 | 1 | 5.5 | |
 | `sort` | 25 and 21 | 2.5 | *refused* | gcc walks with a pointer, and this processor forwards a store faster to an address without an index |
 | `scaled` | 25 and 21 | 0.12 | | gcc divides in every round. With `-O3` it splits the loop as we do |
 | `four_products` | 16 and 10 | 0.75 | | gcc keeps the loop at `-O2` |
 
-What is left is in the machine stage: the order of blocks ([question 303](#19-open-questions)), which address to use, and which register a value goes to. CRC-32 is as fast as gcc's, since each byte waits for the load before it.
+What is left is in the machine stage: which address to use, and which register a value goes to. CRC-32 is as fast as gcc's, since each byte waits for the load before it.
 
 [The race](../../bench/results/README.md) has more programs, with the machine code of each, and `scripts/race` measures them again. In the middle our code took 4 times as long as that of `gcc -O2` before the optimizer. Now it
 is less than 2, and half of the programs that compile are as fast.

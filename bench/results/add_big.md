@@ -1,7 +1,7 @@
 # add_big: a carry from one word to the next
 
-2026-12-24 05:50 UTC, commit 9588fd5bc  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-24 07:54 UTC, commit 84e85d848  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 The buffer and the carry come from one loop now, but C can't take the three words that come back. The second form has a store right after a loop.
@@ -10,9 +10,9 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|
-| 1,024 | 3.96 (4.01) | 4.01 (4.01) | 3.52 (3.52) |
-| 65,536 | 3.91 (3.92) | 3.87 (3.92) | 3.43 (3.43) |
-| 1,048,576 | 4.17 (4.39) | 4.10 (4.17) | 3.58 (3.60) |
+| 1,024 | 4.01 (4.01) | 4.00 (4.01) | 3.52 (3.52) |
+| 65,536 | 3.92 (3.92) | 3.92 (3.96) | 3.33 (3.43) |
+| 1,048,576 | 4.81 (5.30) | 5.00 (5.48) | 3.82 (3.89) |
 | instructions | 12.02 | 12.02 | 5.05 |
 | bytes of code | 67 | 67 | 91 |
 

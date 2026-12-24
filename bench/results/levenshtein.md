@@ -1,7 +1,7 @@
 # levenshtein: choosing the least of three, and a row that is read and written
 
-2026-12-24 05:50 UTC, commit 9588fd5bc  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-24 07:54 UTC, commit 84e85d848  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 The row has one word more than the string, and a test against `Succ(len(ys))` can't be read. After that comes a store right after a loop.
@@ -10,8 +10,8 @@ Cycles for one entry: the best round, and the worst in brackets.
 
 | size | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|
-| 128 | 6.43 (6.44) | 6.43 (6.43) | 3.13 (3.16) |
-| 1,024 | 6.86 (6.90) | 6.84 (6.85) | 3.32 (3.34) |
+| 128 | 6.34 (6.44) | 6.43 (6.43) | 3.15 (3.18) |
+| 1,024 | 6.70 (6.90) | 6.90 (6.94) | 3.37 (3.38) |
 | instructions | 15.49 | 15.39 | 15.94 |
 | bytes of code | 175 | 431 | 438 |
 
@@ -28,6 +28,7 @@ The compiler refuses `levenshtein`:
 // for one more word than `ys` has bytes.
 import std::word;
 import std::data::list::buffer;
+import std::text::edit_row;
 
 fn smaller(a, b: u32) → u32 { if a < b { a } else { b } }
 
@@ -58,6 +59,9 @@ fn levenshtein(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small
     }
     if k.toNat() < Succ(len(ys)) { r[k] } else { 0 }
 }
+
+// It is the library's `EditRow::distance`. `EditRow::distance_is` proves that this is the least number of edits.
+theorem levenshtein_is(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small: len(row) < pow(2, 64)): levenshtein(row, xs, ys, room, small) = EditRow::distance(row, xs, ys, room, small) { Refl() }
 ```
 
 ## C

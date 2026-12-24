@@ -1,19 +1,19 @@
 # count_bits: an instruction that not every processor has
 
-2026-12-24 05:50 UTC, commit 9588fd5bc  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-24 07:54 UTC, commit 84e85d848  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-Each word is counted with masks and a multiplication. gcc calls a function that does the same, since not every processor has `popcnt`. With that instruction it would take 1.2 cycles for a word.
+Each word is counted with masks and a multiplication. gcc calls a function that does the same, since not every processor has `popcnt`. With that instruction it would take 1.2 cycles for a word. **This was written for older machine code.**
 
 Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 2,048 | 3.89 (4.11) | 4.59 (4.59) | 0.30 (0.30) | 2.22 (2.23) |
-| 65,536 | 4.06 (4.07) | 4.53 (4.53) | 0.28 (0.28) | 2.19 (2.19) |
-| 2,097,152 | 6.36 (8.04) | 5.44 (6.39) | 1.01 (1.02) | 3.10 (3.19) |
-| instructions | 26.02 | 28.05 | 1.34 | 8.83 |
+| 2,048 | 4.06 (4.08) | 4.52 (4.59) | 0.30 (0.30) | 2.22 (2.23) |
+| 65,536 | 3.90 (4.04) | 4.52 (4.53) | 0.28 (0.28) | 2.16 (2.19) |
+| 2,097,152 | 11.96 (14.39) | 12.74 (13.63) | 0.97 (1.09) | 3.64 (4.00) |
+| instructions | 25.02 | 28.05 | 1.34 | 8.83 |
 | bytes of code | 142 | 74 | 193 | 386 |
 
 ## Heather, `count_bits` is measured
@@ -77,11 +77,11 @@ In front of each instruction is how often it runs for one word. A dot stands for
 
 ```
 Heather                                    gcc -O2
-       ·  mov rax,0x0                             ·  push r12
-       ·  mov rcx,0x0                             ·  push rbp
-L1:                                               ·  push rbx
-    1.00  cmp rax,rsi                             ·  test rsi,rsi
-    1.00  jae L2                                  ·  je L2
+       ·  mov eax,0x0                             ·  push r12
+       ·  mov ecx,0x0                             ·  push rbp
+       ·  cmp rax,rsi                             ·  push rbx
+       ·  jae L2                                  ·  test rsi,rsi
+L1:                                               ·  je L2
     1.00  mov rdx,QWORD PTR [rdi+rax*8]           ·  mov rbx,rdi
     1.00  add rax,0x1                             ·  lea r12,[rdi+rsi*8]
     1.00  mov r8,rdx                              ·  xor ebp,ebp
@@ -105,11 +105,12 @@ L1:                                               ·  push rbx
     1.00  imul rdx,r8                                pop rbx
     1.00  shr rdx,0x38                               mov rax,rbp
     1.00  add rcx,rdx                                pop rbp
-    1.00  jmp L1                                     pop r12
-L2:                                                  ret
-       ·  mov rax,rcx                                nop WORD PTR [rax+rax*1+0x0]
-       ·  ret                                 21.00  in __popcountdi2
+    1.00  cmp rax,rsi                                pop r12
+    1.00  jb L1                                      ret
+L2:                                                  nop WORD PTR [rax+rax*1+0x0]
+       ·  mov rax,rcx                         21.00  in __popcountdi2
+       ·  ret
           xchg ax,ax
 ```
 
-`code` in bench/programs.toml is `6c900e3459462856` for this machine code.
+`code` in bench/programs.toml is `c29f94d051a9d8a6` for this machine code.

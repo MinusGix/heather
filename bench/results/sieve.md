@@ -1,7 +1,7 @@
 # sieve: stores with a stride, in a loop inside a loop
 
-2026-12-24 05:50 UTC, commit 9588fd5bc  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-24 07:54 UTC, commit 84e85d848  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 A store right after the inner loop can't be read.
@@ -10,9 +10,9 @@ Cycles for one byte: the best round, and the worst in brackets.
 
 | size | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|
-| 16,384 | 1.78 (1.78) | 1.73 (1.77) | 1.79 (1.84) |
-| 524,288 | 3.46 (3.47) | 3.41 (3.47) | 3.47 (3.47) |
-| 16,777,216 | 12.02 (15.84) | 11.99 (12.65) | 12.14 (12.78) |
+| 16,384 | 1.78 (1.78) | 1.77 (1.77) | 1.84 (1.84) |
+| 524,288 | 3.47 (3.48) | 3.47 (3.50) | 3.47 (3.48) |
+| 16,777,216 | 13.19 (14.88) | 15.16 (16.04) | 13.26 (15.21) |
 | instructions | 5.90 | 5.93 | 8.93 |
 | bytes of code | 78 | 152 | 159 |
 

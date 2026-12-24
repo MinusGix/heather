@@ -1,20 +1,20 @@
 # fnv1a: a chain in which each round waits for the last
 
-2026-12-24 05:50 UTC, commit 9588fd5bc  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-24 07:54 UTC, commit 84e85d848  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-Each byte waits for the multiplication before it, so there is nothing to win but the loop. The number to multiply with is written again in each round, which costs an instruction and no time.
+Each byte waits for the multiplication before it, so there is nothing to win but the loop. The number to multiply with is written again in each round, which costs an instruction and no time. **This was written for older machine code.**
 
 Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 3.92 (3.92) | 3.92 (3.92) | 3.92 (3.92) | 3.92 (3.92) |
-| 524,288 | 3.91 (3.92) | 3.91 (3.92) | 3.91 (3.92) | 3.92 (3.92) |
-| 16,777,216 | 4.13 (4.18) | 4.11 (4.16) | 4.10 (4.15) | 4.11 (4.16) |
-| instructions | 9.02 | 6.03 | 6.03 | 3.80 |
-| bytes of code | 63 | 52 | 51 | 167 |
+| 16,384 | 3.92 (3.92) | 3.86 (3.92) | 3.91 (3.92) | 3.92 (3.92) |
+| 524,288 | 3.81 (3.92) | 3.87 (3.93) | 3.92 (3.92) | 3.86 (3.94) |
+| 16,777,216 | 4.13 (4.14) | 4.14 (4.23) | 4.11 (4.12) | 4.10 (4.15) |
+| instructions | 7.02 | 6.03 | 6.03 | 3.80 |
+| bytes of code | 62 | 52 | 51 | 167 |
 
 ## Heather
 
@@ -56,23 +56,23 @@ In front of each instruction is how often it runs for one byte. A dot stands for
 
 ```
 Heather                                     gcc -O2
-       ·  mov rax,0x0                              ·  movabs rax,0xcbf29ce484222325
+       ·  mov eax,0x0                              ·  movabs rax,0xcbf29ce484222325
        ·  movabs rcx,0xcbf29ce484222325            ·  test rsi,rsi
-L1:                                                ·  je L2
-    1.00  cmp rax,rsi                              ·  movabs rcx,0x100000001b3
-    1.00  jae L2                                   ·  add rsi,rdi
+       ·  cmp rax,rsi                              ·  je L2
+       ·  jae L2                                   ·  movabs rcx,0x100000001b3
+L1:                                                ·  add rsi,rdi
     1.00  movzx edx,BYTE PTR [rdi+rax*1]           ·  nop DWORD PTR [rax+0x0]
     1.00  add rax,0x1                       L1:
-    1.00  movzx edx,dl                          1.00  movzx edx,BYTE PTR [rdi]
-    1.00  xor rcx,rdx                           1.00  add rdi,0x1
-    1.00  movabs rdx,0x100000001b3              1.00  xor rax,rdx
-    1.00  imul rcx,rdx                          1.00  imul rax,rcx
-    1.00  jmp L1                                1.00  cmp rsi,rdi
+    1.00  xor rcx,rdx                           1.00  movzx edx,BYTE PTR [rdi]
+    1.00  movabs rdx,0x100000001b3              1.00  add rdi,0x1
+    1.00  imul rcx,rdx                          1.00  xor rax,rdx
+    1.00  cmp rax,rsi                           1.00  imul rax,rcx
+    1.00  jb L1                                 1.00  cmp rsi,rdi
 L2:                                             1.00  jne L1
        ·  mov rax,rcx                       L2:
        ·  ret                                      ·  ret
-          nop                                         cs nop WORD PTR [rax+rax*1+0x0]
+          xchg ax,ax                                  cs nop WORD PTR [rax+rax*1+0x0]
                                                       xchg ax,ax
 ```
 
-`code` in bench/programs.toml is `768385c41528d8ab` for this machine code.
+`code` in bench/programs.toml is `02ab76a5707ae2e5` for this machine code.
