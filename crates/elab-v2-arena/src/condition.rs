@@ -542,6 +542,13 @@ impl Elab<'_, '_> {
         let name = name.map(|n| n.kind);
         let arm = |i| move |el: &mut Self, _: bool, goal: E| el.check(i, goal, d);
         if let Some(goal) = expected {
+            // A goal about a function with the same test computes in each arm.
+            let shown = self.a.zonk(goal)?;
+            let shown = self.written_out(shown, c.bit, d)?;
+            if self.chose(shown, c.bit, &mut |_, arms, _| Ok(arms[0]), d)? != shown {
+                let x = self.chosen_in(&c, shown, name, &mut |el, b, goal| arm(if b { yes } else { no })(el, b, goal), d)?;
+                return Ok((x, goal))
+            }
             let x = self.choose(&c, goal, [yes, no], name, &mut |el, b, goal| arm(if b { yes } else { no })(el, b, goal), d)?;
             return Ok((x, goal));
         }
@@ -602,11 +609,16 @@ impl Elab<'_, '_> {
         self.a.tick(d)?;
         let goal = self.a.zonk(goal)?;
         let Some(c) = (if splits == 0 { None } else { self.choice_in(goal)? }) else { return self.by_call("omega", &[], goal, d) };
+        self.chosen_in(&c, goal, None, &mut |el, _, goal| el.decrease_in(goal, splits - 1, d + 1), d)
+    }
+
+    /// Prove a goal that chooses by `c`. Each arm gets the goal with its choice.
+    fn chosen_in(&mut self, c: &Condition, goal: E, name: Option<SymId>, body: &mut dyn FnMut(&mut Self, bool, E) -> Result<E>, d: usize) -> Result<E> {
         let outer = self.ctx.len();
         let mut arms = [E::NAT; 2];
         for (x, yes) in arms.iter_mut().zip([true, false]) {
-            let says = self.says(&c, yes)?;
-            let proof = self.arm(&c, yes, None, goal, &mut |el, yes, goal| {
+            let says = self.says(c, yes)?;
+            let proof = self.arm(c, yes, name, goal, &mut |el, yes, goal| {
                 let by = (el.ctx.len() - outer) as u32;
                 let bit = el.a.shift(c.bit, by)?;
                 let e = el.a.put(Var(by - 1))?;
@@ -616,7 +628,7 @@ impl Elab<'_, '_> {
                     if rest { x = el.a.put(App(x, e))? }
                     el.a.beta(x)
                 }, d)?;
-                el.decrease_in(goal, splits - 1, d + 1)
+                body(el, yes, goal)
             })?;
             *x = self.a.put(Lam(says, proof))?;
         }
@@ -679,8 +691,8 @@ impl Elab<'_, '_> {
         let node = self.a.get(x);
         match node {
             Lam(..) | Pi(..) | Sigma(..) => return Ok(x),
-            App(f, refl) if let App(f, b) = self.a.get(f) && matches!(self.a.get(refl), Refl(..)) && self.a.alike(b, bit)? => return with(self, f, true),
-            App(f, b) if self.a.alike(b, bit)? => return with(self, f, false),
+            App(f, refl) if let App(f, b) = self.a.get(f) && matches!(self.a.get(refl), Refl(..)) && self.takes_apart(f) && self.a.alike(b, bit)? => return with(self, f, true),
+            App(f, b) if self.takes_apart(f) && self.a.alike(b, bit)? => return with(self, f, false),
             _ => {}
         }
         let node = node.map(|child, _| self.replaced(child, bit, with, d + 1))?;
@@ -689,6 +701,12 @@ impl Elab<'_, '_> {
             Snd(p) if let Pair(_, _, b) = self.a.get(p) => b,
             node => self.a.put(node)?,
         })
+    }
+
+    /// Whether the next argument is what this eliminator takes apart.
+    fn takes_apart(&self, f: E) -> bool {
+        let (head, args) = self.a.head_args(f);
+        matches!(head, Rec(id, _) if Arena::major(self.module, id) == Some(args.len()))
     }
 
     /// Numbers that a loop with this test could count down, the likely ones first.

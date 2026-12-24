@@ -56,8 +56,8 @@ theorem shiftHigh(c, i: Nat): c <= i → k0_shift_index(c, i) == Succ(i) {
 
 theorem k0_lift_index(c, i: Nat): k0_lift(K0Var(i), 1, c) == K0Var(k0_shift_index(c, i)) {
     match lt_or_ge(i, c) {
-        Inl(h) => chain(k0_lift_var_lt(1, c, 0, i, h), flip(cong_fn<Nat, K0Expr>(|x: Nat| K0Var(x), shiftLow(c, i, h)))),
-        Inr(h) => chain(k0_lift_var_ge(1, c, 0, i, h), flip(cong_fn<Nat, K0Expr>(|x: Nat| K0Var(x), shiftHigh(c, i, h)))),
+        Inl(h) => flip(cong_fn<Nat, K0Expr>(|x: Nat| K0Var(x), shiftLow(c, i, h))),
+        Inr(h) => flip(cong_fn<Nat, K0Expr>(|x: Nat| K0Var(x), shiftHigh(c, i, h))),
     }
 }
 

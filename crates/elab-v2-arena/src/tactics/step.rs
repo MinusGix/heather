@@ -142,7 +142,7 @@ impl crate::Module {
 
 impl crate::Arena {
     /// `x` with the first variable in the place of each `part`.
-    fn abstracted(&mut self, x: Local, part: Local) -> Result<Local> { self.replaced(x, part, 0, &mut HashMap::default()) }
+    pub(in super::super) fn abstracted(&mut self, x: Local, part: Local) -> Result<Local> { self.replaced(x, part, 0, &mut HashMap::default()) }
 
     fn replaced(&mut self, x: Local, part: Local, depth: u32, memo: &mut HashMap<(Local, u32), Local>) -> Result<Local> {
         if let Some(&y) = memo.get(&(x, depth)) { return Ok(y) }
@@ -160,7 +160,7 @@ impl crate::Arena {
         Ok(y)
     }
 
-    fn has_part(&mut self, part: Local, x: Local) -> Result<bool> {
+    pub(in super::super) fn has_part(&mut self, part: Local, x: Local) -> Result<bool> {
         let found = self.abstracted(x, part)?;
         self.depends_on(found, 0, 0)
     }
