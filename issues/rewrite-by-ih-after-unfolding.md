@@ -1,10 +1,10 @@
 ---
 title: rewrite by an induction hypothesis inside an unfolded recursive goal
-status: open
+status: closed
 labels: [frontend,tactics,recursion]
 area: tactics
 created: 2026-10-24
-updated: 2026-10-24
+updated: 2026-12-24
 ---
 
 A proof by structural induction that rewrites with its own hypothesis fails
@@ -38,3 +38,4 @@ the raw recursor, and the search keys on a global head.
 ## Log
 
 - 2026-10-24: Filed from the mutual inductive families round.
+- 2026-12-24: Closed: merged into [[rewrite-every-instance]]. Same tactic, point 2: the induction hypothesis fits only after one step of computing.

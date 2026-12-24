@@ -37,21 +37,81 @@ type Restated = Option<(Local, Local, Local)>;
 #[derive(Clone, Copy)]
 enum Law { Known(u32), Given(usize) }
 
+/// The theorems about a function, and about a relation.
+#[derive(Default)]
+pub(in super::super) struct Congruences { values: HashMap<u32, Vec<u32>>, statements: HashMap<u32, Vec<u32>> }
+
+/// Where a rule such as `add_congr` gets each of its arguments from: an
+/// argument of the old or of the new term, why the two are the same, or an
+/// instance of a class.
+#[derive(Clone, Copy, PartialEq)]
+enum Slot { Old(usize), New(usize), Same(usize), Instance }
+
+/// A rule for one type, with its instances. The next use differs only by the
+/// values, so a long sum needs little for each part.
+struct Ready { id: u32, theorem: Local, at: usize, slots: Vec<Slot>, types: Vec<(usize, Local)>, instances: Vec<Local> }
+
+/// Read `f(x) ≈ f(y)` because of `x ≈ y`, if there is nothing else to it.
+/// Tells too which arguments are types.
+fn slots(ty: &heather_k1::Expr) -> Option<(Vec<Slot>, Vec<usize>)> {
+    use heather_k1::Node as N;
+    let (mut end, mut taken) = (ty.clone(), vec![]);
+    while let N::Pi(dom, rest) = &*end.clone() { taken.push(dom.clone()); end = rest.clone(); }
+    let (_, sides) = end.spine();
+    let [.., x, y] = &sides[..] else { return None };
+    let ((_, old), (_, new)) = (x.spine(), y.spine());
+    if old.len() != new.len() { return None }
+    let (mut slots, mut types) = (vec![], vec![]);
+    for (i, dom) in taken.iter().enumerate() {
+        let own = (taken.len() - 1 - i) as u32;
+        let place = |args: &[heather_k1::Expr]| args.iter().position(|a| matches!(**a, N::Var(v) if v == own));
+        slots.push(match (place(&old), place(&new)) {
+            (Some(j), Some(k)) if j != k => return None,
+            (Some(j), _) => { if matches!(**dom, N::Sort(_)) { types.push(j); } Slot::Old(j) }
+            (None, Some(j)) => Slot::New(j),
+            (None, None) => {
+                let (_, args) = dom.spine();
+                let slot = |x: &heather_k1::Expr| if let N::Var(v) = **x { i.checked_sub(1 + v as usize).map(|at| slots[at]) } else { None };
+                match &args[..] {
+                    [.., x, y] if let (Some(Slot::Old(j)), Some(Slot::New(k))) = (slot(x), slot(y)) && j == k => Slot::Same(j),
+                    // An instance comes before all values.
+                    _ if slots.iter().all(|s| matches!(s, Slot::Old(j) if types.contains(j)) || *s == Slot::Instance) => Slot::Instance,
+                    _ => return None,
+                }
+            }
+        });
+    }
+    // Every new value has a reason.
+    slots.iter().all(|s| !matches!(s, Slot::New(j) if !slots.contains(&Slot::Same(*j)))).then_some((slots, types))
+}
+
 struct Walk {
-    laws: Vec<Law>,
+    /// The hypotheses that could be laws, the nearest first.
+    given_laws: Vec<usize>,
+    laws: std::sync::Arc<Congruences>,
     setoid: (Local, Local),
     rule: Rule,
     /// How long the context of the goal is. The parts can be under binders.
     base: usize,
     /// The proof of the statement, if it is a hypothesis.
     given: Option<Local>,
+    /// Which terms contain the old value, for those that were there before.
+    parts: HashMap<(Local, usize), bool>,
+    old_terms: usize,
+    /// The rules used so far that `direct` can apply.
+    ready: Vec<Ready>,
     /// The first part that nothing could change.
     stuck: Option<String>,
+    /// Why there is no proof for a new value, as in `y⁻¹`.
+    unproved: Option<String>,
 }
 
 /// Whether `rw` can use a theorem of this type: it says `f(x) ≈ f(y)` because
 /// of `x ≈ y`, or it takes a statement and proves the same one about other values.
-pub(super) fn respects(ty: &heather_k1::Expr) -> bool {
+pub(super) fn respects(ty: &heather_k1::Expr) -> bool { law_about(ty).is_some() }
+
+/// The function or relation that a rule is about, and whether it is a relation.
+fn law_about(ty: &heather_k1::Expr) -> Option<(u32, bool)> {
     use heather_k1::Node as N;
     let (mut end, mut taken) = (ty.clone(), vec![]);
     while let N::Pi(dom, rest) = &*end {
@@ -61,10 +121,23 @@ pub(super) fn respects(ty: &heather_k1::Expr) -> bool {
         end = rest.clone();
     }
     let head = |x: &heather_k1::Expr| if let N::Const(i, _) = &**x.spine().0 { Some(*i) } else { None };
-    let Some(relation) = head(&end) else { return false };
+    let relation = head(&end)?;
     let same = taken.iter().filter(|&t| head(t) == Some(relation)).count();
-    if let [.., x, y] = &end.spine().1[..] && x != y && head(x).is_some() && head(x) == head(y) { return same > 0 }
-    same == 1
+    if let [.., x, y] = &end.spine().1[..] && x != y && let Some(f) = head(x) && head(y) == Some(f) { return (same > 0).then_some((f, false)) }
+    (same == 1).then_some((relation, true))
+}
+
+impl crate::Module {
+    fn congruences(&self) -> Result<std::sync::Arc<Congruences>> {
+        if let Some(known) = self.registrations.congruences.get() { return Ok(known.clone()) }
+        let mut found = Congruences::default();
+        for id in self.laws("rw") {
+            let ty = self.db.borrow().export(self.db.borrow().decl_type(id)?)?;
+            let (about, statement) = law_about(&ty).ok_or_else(|| err("a rule of `rw` says nothing about `≈`"))?;
+            (if statement { &mut found.statements } else { &mut found.values }).entry(about).or_default().push(id);
+        }
+        Ok(self.registrations.congruences.get_or_init(|| found.into()).clone())
+    }
 }
 
 impl crate::Arena {
@@ -184,6 +257,15 @@ impl Elab<'_, '_> {
             if under { text += "\nOne is there about the variable of a binder, as in `∑ i < n, f(i)`, and `rw` can't change that. Use the theorem about what binds it, as in `apply K.sum_congr;`"; }
             return Err(err(text).at(first.span))
         }
+        let mut old = None;
+        if let Some(ty) = rule.equation && let Some(part) = self.about_old(ty, rule.from, goal)? {
+            // A proof in it is about the old value. Along `≈` a new one can do.
+            let Some(found) = self.equation_as_same(ty, &rule)? else {
+                let [from, to] = [rule.from, rule.to].map(|t| self.format_local(t, self.ctx.len()));
+                return Err(err(format!("rw can't change `{from}` to `{to}` here: `{part}` in the goal is about `{from}`, and would have to change too")).at(first.span))
+            };
+            (rule, old) = (found, Some(part));
+        }
         if let Some(ty) = rule.equation {
             let body = self.a.abstracted(goal, rule.from)?;
             let next = self.a.sub(body, rule.to)?;
@@ -202,7 +284,8 @@ impl Elab<'_, '_> {
             return Ok((next, hole, self.a.put(S::J(motive, hole, path))?))
         }
         let setoid = self.setoid_of(rule.relation)?;
-        let mut walk = Walk { laws: self.congruences()?, setoid, rule, base: self.ctx.len(), given, stuck: None };
+        let mut walk = Walk { given_laws: self.given_congruences()?, laws: self.module.congruences()?, setoid, rule, base: self.ctx.len(), given, stuck: None, unproved: None,
+            parts: HashMap::default(), old_terms: self.a.term_count(), ready: vec![] };
         loop {
             if let Some(found) = self.statement(&mut walk, goal, d)? { return Ok(found) }
             let inside = self.a.unfold(self.module, goal)?;
@@ -210,8 +293,82 @@ impl Elab<'_, '_> {
             goal = inside;
         }
         let [start, from, to] = [start, walk.rule.from, walk.rule.to].map(|t| self.format_local(t, self.ctx.len()));
+        if let Some(why) = walk.unproved { return Err(err(format!("rw can't change `{from}` to `{to}`: {why}")).at(first.span)) }
         let stuck = walk.stuck.unwrap_or(start);
+        if let Some(part) = old {
+            return Err(err(format!("rw can't change `{from}` to `{to}` here: `{part}` in the goal is about `{from}`. With a new proof the value is only `≈` the old one, and no theorem says that `{stuck}` respects that")).at(first.span))
+        }
         Err(err(format!("rw can't change `{from}` to `{to}` in `{stuck}`: no theorem says that this respects `≈`. One that does can be added with `register rw name;`")).at(first.span))
+    }
+
+    /// `x ≈ y` from `x = y`, if the type has a `≈`.
+    fn equation_as_same(&mut self, ty: Local, rule: &Rule) -> Result<Option<Rule>> {
+        if self.module.library(CLASSES, "Setoid::same_of_eq").is_none() { return Ok(None) }
+        let mark = self.a.mark();
+        let (f, law) = self.law_at((CLASSES, "Setoid::same_of_eq"), ty)?;
+        let S::Pi(class, _) = self.a.get(law) else { return Err(err("rw: the laws of `≈`")) };
+        let own = match self.algebra_instance(class) {
+            Ok(own) => own,
+            Err(e) if e.is_resource_error() => return Err(e),
+            Err(_) => { self.a.rollback(mark); return Ok(None) }
+        };
+        let class = self.a.zonk(class)?;
+        let relation = self.class_field((own, class), "same")?.0;
+        let proof = self.a.apply(f, &[own, rule.from, rule.to, rule.proof])?;
+        Ok(Some(Rule { relation, from: rule.from, to: rule.to, proof, equation: None }))
+    }
+
+    /// Something in the goal whose type mentions the old value, and that stays
+    /// the same when the value changes, such as the proof in `x⁻¹`.
+    fn about_old(&mut self, ty: Local, from: Local, goal: Local) -> Result<Option<String>> {
+        let ctx = self.ctx.len();
+        let mut seen = heather_k1::hash::HashSet::default();
+        let found = self.stays_old(ty, from, goal, &mut seen);
+        self.ctx.truncate(ctx);
+        found
+    }
+
+    fn stays_old(&mut self, ty: Local, from: Local, x: Local, seen: &mut heather_k1::hash::HashSet<(Local, usize)>) -> Result<Option<String>> {
+        self.a.tick(self.ctx.len())?;
+        if !seen.insert((x, self.ctx.len())) || !self.a.has_part(from, x)? { return Ok(None) }
+        let node = self.a.get(x);
+        if let S::Lam(dom, body) | S::Pi(dom, body) | S::Sigma(dom, body) = node {
+            if let Some(found) = self.stays_old(ty, from, dom, seen)? { return Ok(Some(found)) }
+            self.ctx.push((None, dom));
+            let [ty, from] = [ty, from].map(|t| self.a.shift(t, 1));
+            let found = self.stays_old(ty?, from?, body, seen);
+            self.ctx.pop();
+            return found
+        }
+        let S::App(..) = node else {
+            let mut parts = vec![];
+            node.map(|y, binds| { if binds == 0 { parts.push(y); } Ok(y) })?;
+            for y in parts { if let Some(found) = self.stays_old(ty, from, y, seen)? { return Ok(Some(found)) } }
+            return Ok(None)
+        };
+        let (_, args) = self.a.head_args(x);
+        for &y in args.iter() { if let Some(found) = self.stays_old(ty, from, y, seen)? { return Ok(Some(found)) } }
+        let mut f = x;
+        while let S::App(g, _) = self.a.get(f) { f = g; }
+        let Ok(mut own) = self.neutral_type(f, 0) else { return Ok(None) };
+        for &y in args.iter() {
+            own = self.a.whnf(self.module, own, 0)?;
+            let S::Pi(dom, rest) = self.a.get(own) else { return Ok(None) };
+            if self.a.has_part(from, dom)? {
+                let (wanted, new) = (self.a.abstracted(dom, from)?, self.a.abstracted(y, from)?);
+                self.ctx.push((None, ty));
+                let stays = match self.neutral_type(new, 0) {
+                    Ok(t) => !self.same(t, wanted)?,
+                    Err(e) if e.is_resource_error() => { self.ctx.pop(); return Err(e) }
+                    // The kernel will say.
+                    Err(_) => false,
+                };
+                self.ctx.pop();
+                if stays { return Ok(Some(self.format_local(y, self.ctx.len()))) }
+            }
+            own = self.a.sub(rest, y)?;
+        }
+        Ok(None)
     }
 
     /// The goal with one side written out until the rule fits, as in
@@ -378,21 +535,26 @@ impl Elab<'_, '_> {
         Err(err(format!("rw works along `=` and `≈`, and `{text}` is neither")))
     }
 
-    /// Those in scope come first.
-    fn congruences(&mut self) -> Result<Vec<Law>> {
+    fn given_congruences(&mut self) -> Result<Vec<usize>> {
         let mut laws = vec![];
         for at in (0..self.ctx.len()).rev() {
             let ty = self.ctx[at].1;
             let ty = self.a.zonk(ty)?;
-            if matches!(self.a.get(ty), S::Pi(..)) { laws.push(Law::Given(at)); }
+            if matches!(self.a.get(ty), S::Pi(..)) { laws.push(at); }
         }
-        laws.extend(self.module.laws("rw").into_iter().map(Law::Known));
         Ok(laws)
     }
 
     fn turn(&mut self, setoid: (Local, Local), x: Local, y: Local, proof: Local) -> Result<Local> {
         let law = self.class_field(setoid, "symm")?.0;
         self.a.apply(law, &[x, y, proof])
+    }
+
+    /// What could change a term. Hypotheses come first.
+    fn laws_about(&self, walk: &Walk, x: Local, statement: bool) -> Vec<Law> {
+        let known = if statement { &walk.laws.statements } else { &walk.laws.values };
+        let known = if let S::Global(id, _) = self.a.head_of(self.a.solved(x)) { known.get(&id) } else { None };
+        walk.given_laws.iter().map(|&at| Law::Given(at)).chain(known.into_iter().flatten().map(|&id| Law::Known(id))).collect()
     }
 
     /// The new statement, with a proof of the old one from it, or the other way
@@ -419,11 +581,13 @@ impl Elab<'_, '_> {
             let all = self.a.apply(trans, &[x, x2, y, hx, right])?;
             return Ok(Some((next, hole, all)))
         }
-        for law in walk.laws.clone() {
+        for law in self.laws_about(walk, goal, true) {
+            let ready = walk.ready.len();
             let found = self.tried(|el| {
                 let (next, proof, hole) = el.by_law(walk, law, goal, true, d)?;
                 Ok((next, hole.ok_or("rw law")?, proof))
             })?;
+            if found.is_err() { walk.ready.truncate(ready); }
             match found { Ok(found) => return Ok(Some(found)), Err(e) if e.is_resource_error() => return Err(e), Err(_) => {} }
         }
         if walk.stuck.is_none() { walk.stuck = Some(self.format_local(goal, self.ctx.len())); }
@@ -440,17 +604,99 @@ impl Elab<'_, '_> {
             let by = (self.ctx.len() - walk.base) as u32;
             return Ok(Some((self.a.shift(walk.rule.to, by)?, self.a.shift(walk.rule.proof, by)?)))
         }
-        if !self.a.has_part(from, x)? {
+        if !self.has_old(walk, x, 0)? {
             let refl = self.class_field(walk.setoid, "refl")?.0;
             let refl = self.a.shift(refl, (self.ctx.len() - walk.base) as u32)?;
             return Ok(Some((x, self.a.put(S::App(refl, x))?)))
         }
-        for law in walk.laws.clone() {
-            let found = self.tried(|el| el.by_law(walk, law, x, false, d).map(|(new, proof, _)| (new, proof)))?;
+        for law in self.laws_about(walk, x, false) {
+            let ready = walk.ready.len();
+            let found = self.tried(|el| {
+                if let Law::Known(id) = law && let Some(found) = el.direct(walk, id, x, d)? { return Ok(found) }
+                el.by_law(walk, law, x, false, d).map(|(new, proof, _)| (new, proof))
+            })?;
+            if found.is_err() { walk.ready.truncate(ready); }
             match found { Ok(found) => return Ok(Some(found)), Err(e) if e.is_resource_error() => return Err(e), Err(_) => {} }
         }
         if walk.stuck.is_none() { walk.stuck = Some(self.format_local(x, self.ctx.len())); }
         Ok(None)
+    }
+
+    /// Whether the old value is in a term, which is `depth` binders further in.
+    fn has_old(&mut self, walk: &mut Walk, x: Local, depth: usize) -> Result<bool> {
+        self.a.tick(depth)?;
+        let by = self.ctx.len() - walk.base + depth;
+        // A newer term can be undone, and its place given to another.
+        let lasts = x.index() < walk.old_terms;
+        if lasts && let Some(&found) = walk.parts.get(&(x, by)) { return Ok(found) }
+        let from = self.a.shift(walk.rule.from, by as u32)?;
+        let mut found = self.a.alike(x, from)?;
+        if !found {
+            let mut parts = vec![];
+            self.a.get(x).map(|y, binds| { parts.push((y, binds as usize)); Ok(y) })?;
+            for (y, binds) in parts { if self.has_old(walk, y, depth + binds)? { found = true; break } }
+        }
+        if lasts { walk.parts.insert((x, by), found); }
+        Ok(found)
+    }
+
+    /// Use a theorem that only takes the values and why they are the same.
+    fn direct(&mut self, walk: &mut Walk, id: u32, x: Local, d: usize) -> Result<Changed> {
+        let (head, args) = self.a.head_args(x);
+        let mut at = None;
+        for (i, r) in walk.ready.iter().enumerate() {
+            if r.id == id && r.at == self.ctx.len() && r.types.iter().all(|&(j, own)| args[j] == own) { at = Some(i); break }
+        }
+        let i = match at {
+            Some(i) => i,
+            None => { let Some(r) = self.ready(id, x)? else { return Ok(None) }; walk.ready.push(r); walk.ready.len() - 1 }
+        };
+        let (theorem, slots, mut instances) = (walk.ready[i].theorem, walk.ready[i].slots.clone(), walk.ready[i].instances.clone().into_iter());
+        let mut changed = HashMap::default();
+        for slot in &slots {
+            let Slot::Same(j) = *slot else { continue };
+            let Some(found) = self.value(walk, args[j], d + 1)? else { return Err(err("rw: a part of this")) };
+            changed.insert(j, found);
+        }
+        let mut taken = vec![];
+        for slot in slots {
+            taken.push(match slot {
+                Slot::Old(j) => args[j],
+                Slot::New(j) => changed[&j].0,
+                Slot::Same(j) => changed[&j].1,
+                Slot::Instance => instances.next().ok_or_else(|| err("a rule of `rw` lost an instance"))?,
+            });
+        }
+        let new: Vec<Local> = args.iter().enumerate().map(|(j, &x)| changed.get(&j).map_or(x, |c| c.0)).collect();
+        let head = self.a.put(head)?;
+        Ok(Some((self.a.apply(head, &new)?, self.a.apply(theorem, &taken)?)))
+    }
+
+    /// Find the instances of such a theorem for this function.
+    fn ready(&mut self, id: u32, x: Local) -> Result<Option<Ready>> {
+        let shape = self.module.db.borrow().export(self.module.db.borrow().decl_type(id)?)?;
+        let Some((slots, types)) = slots(&shape) else { return Ok(None) };
+        let args = self.a.head_args(x).1;
+        let (theorem, mut ty) = self.global(id, None)?;
+        let mut instances = vec![];
+        for slot in &slots {
+            ty = self.a.beta(ty)?;
+            let S::Pi(dom, rest) = self.a.get(ty) else { return Ok(None) };
+            let own = match *slot {
+                Slot::Old(j) | Slot::New(j) | Slot::Same(j) => match args.get(j) { Some(&x) => x, None => return Ok(None) },
+                Slot::Instance => {
+                    let found = self.algebra_instance(dom)?;
+                    let found = self.a.zonk(found)?;
+                    instances.push(found);
+                    found
+                }
+            };
+            ty = self.a.sub(rest, own)?;
+        }
+        // The function can be about this type in another way.
+        let Some((_, left, _)) = self.sides(ty)? else { return Ok(None) };
+        if left != x && !self.same(left, x)? { return Ok(None) }
+        Ok(Some(Ready { id, theorem, at: self.ctx.len(), slots, types: types.into_iter().map(|j| (j, args[j])).collect(), instances }))
     }
 
     /// Use a registered theorem at this term. What it says of the parts is
@@ -486,7 +732,7 @@ impl Elab<'_, '_> {
         };
         ensure(self.same_relation(old, x), "rw law")?;
         self.equate(old, x)?;
-        let mut before = None;
+        let (mut before, mut later) = (None, vec![]);
         for (hole, dom) in holes {
             let now = self.a.whnf(self.module, hole, d)?;
             if !self.a.open_head(now) { continue }
@@ -499,10 +745,14 @@ impl Elab<'_, '_> {
             }
             if statement && before.is_none() && self.same_relation(dom, x) { before = Some((hole, dom)); continue }
             if self.is_sort(dom)? || !self.says_something(dom)? { continue }
-            let proof = self.changed_part(walk, dom, statement && forward.is_none(), d + 1)?.ok_or("rw: a part of this")?;
-            self.equate(hole, proof)?;
+            match self.changed_part(walk, dom, statement && forward.is_none(), d + 1)? {
+                Some(proof) => self.equate(hole, proof)?,
+                None if new.is_some() => later.push((hole, dom)),
+                None => return Err(err("rw: a part of this")),
+            }
         }
         if let Some(new) = new {
+            for (hole, dom) in later { self.new_proof(walk, new, hole, dom, d)?; }
             return Ok((self.a.zonk(new)?, self.a.zonk(f)?, None))
         }
         if let Some(p) = forward {
@@ -516,13 +766,46 @@ impl Elab<'_, '_> {
         Ok((dom, f, Some(hole)))
     }
 
+    /// The proof that belongs to a new value, as in `y⁻¹`. It is the one that
+    /// writing the value would find.
+    fn new_proof(&mut self, walk: &mut Walk, value: Local, hole: Local, claim: Local, d: usize) -> Result<()> {
+        let claim = self.a.zonk(claim)?;
+        let claim = self.a.beta(claim)?;
+        // Something in it wasn't changed, and that is said elsewhere.
+        if self.a.unsolved(claim)? > 0 { return Err(err("rw: a part of this")) }
+        let value = self.a.zonk(value)?;
+        let (head, args) = self.a.head_args(value);
+        let at = args.iter().position(|&x| x == hole);
+        let tactic = at.and_then(|at| self.argument_tactic(head, at)).map(str::to_owned);
+        let found = if let Some(tactic) = tactic { self.by_call(&tactic, &[], claim, d + 1) } else {
+            let known = (0..self.ctx.len()).rev().find_map(|at| {
+                let i = (self.ctx.len() - 1 - at) as u32;
+                let own = self.a.shift(self.ctx[at].1, i + 1).ok()?;
+                self.a.equal_within(self.module, own, claim).then_some(i)
+            });
+            match known {
+                Some(i) => self.a.put(S::Var(i)),
+                None => Err(err(format!("nothing here proves `{}`", self.format_local(claim, self.ctx.len())))),
+            }
+        };
+        match found {
+            Ok(proof) => self.equate(hole, proof),
+            Err(e) => {
+                if !e.is_resource_error() && walk.unproved.is_none() { walk.unproved = Some(e.message.clone()); }
+                Err(e)
+            }
+        }
+    }
+
     /// Prove `x ≈ ?new` for a known `x`, or `?new ≈ x` for a statement. Also
     /// for all arguments of a function.
     fn changed_part(&mut self, walk: &mut Walk, ty: Local, back: bool, d: usize) -> Result<Option<Local>> {
         let ty = self.a.beta(ty)?;
         if let S::Pi(dom, rest) = self.a.get(ty) {
             self.ctx.push((None, dom));
+            let ready = walk.ready.len();
             let found = self.changed_part(walk, rest, back, d + 1);
+            walk.ready.truncate(ready);
             self.ctx.pop();
             let Some(p) = found? else { return Ok(None) };
             return self.a.put(S::Lam(dom, p)).map(Some)

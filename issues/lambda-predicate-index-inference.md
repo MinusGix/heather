@@ -1,10 +1,10 @@
 ---
 title: Infer an anonymous predicate index from a subtype representation argument
-status: open
+status: closed
 labels: [elaboration,inference,subtypes]
 area: language
 created: 2026-09-05
-updated: 2026-09-05
+updated: 2026-12-24
 ---
 
 The packaged subtype showcase checks with the named predicate
@@ -24,3 +24,8 @@ indices. The named predicate is the current checked workaround.
 
 Related: [[relational-index-inference-from-goals]],
 [[subtype-transfer-and-evidence]].
+
+## Log
+
+- 2026-12-24: Closed: done. A predicate given as a function is found from the expected type. Program checked 2026-12-24: a value built at a type indexed by `|n| 0 < n`, with the predicate left out at the constructor
+- 2026-12-24: Closed: done. A predicate given as a function is found from an argument. Program checked 2026-12-24: `fn lift({P: Nat → Sort}, x: Sub(P))` called as `lift(x)` with `x: Sub(|n| 0 < n)`

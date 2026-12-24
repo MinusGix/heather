@@ -1,89 +1,45 @@
 ---
-title: Make interval enclosures cheap enough to round binary64 exp and log by evaluation
+title: log of a float can't be proved by evaluation
 status: open
-labels: [mathematics,float,performance]
+labels: [mathematics, float, performance, lost-in-cutover]
 area: mathematics
 milestone: [float-transcendental]
 created: 2026-10-31
-updated: 2026-10-31
+updated: 2026-12-24
 ---
 
-A correctly rounded value is proved by `refl` on Ziv's search
-(lib/std/num/float/round_real.hthr), so its whole cost is kernel evaluation
-under the fixed 2^20-step budget. binary32 exp and log at moderate arguments
-fit (`exp(1)` about half the budget, `log 3` most of it); `exp(-3)` at
-binary32 and `exp(1)` at binary64 run out (`OutOfFuel`).
+A proof that a float is the correctly rounded `log 3` is one `Refl()`: the kernel runs the
+search that encloses the value until one float is left
+(`lib/std/float/elementary/transcendental.hthr`). So the enclosure has to fit in the kernel's
+budget of steps. Tried today:
 
-Where the steps go (probes of 2026-10-31, counted with `--timings`):
+| value | binary32 | binary64 |
+|---|---|---|
+| `exp(2)`, `exp(-3)`, `exp(20)` | fits | fits |
+| `log 2` | fits | not tried |
+| `log 3` | out of steps | out of steps |
 
-- every interval operation ends in `Dyadic::down`/`up`, and `down` on an
-  80-bit mantissa is a few thousand steps: `Nat::width` halves bit by bit and
-  `Nat::shr` halves `k` times. A series step is four or five such operations,
-  so twenty-odd thousand steps;
-- `Interval::of_rat` of each ratio is a reciprocal by long division at `p`
-  bits, plus the ratio's own denominator: a float argument's value is an
-  unreduced `m / 2^k`, so `exp`'s ratio `a/(k+1)` divides by `2^k (k+1)`;
-- alternating series (exp at a negative argument) take the four-corner
-  product path every step, and their cancellation costs a second try.
+`log 3` stops even at binary16, with "the kernel ran out of steps before it could decide this
+declaration". `log 2` is easy, because it needs no series besides the constant. The previous
+library proved `log 3` at binary32 with less than half of its budget. So today no logarithm that
+needs the series can be proved by evaluation. Wanted: `log` fits at binary32 and binary64.
 
-Directions, cheapest first:
+## What is known from the previous kernel
 
-- a cheaper `down`. The width from comparisons against powers of two was
-  tried and costs more fuel than halving (2026-10-31 log: a comparison is
-  charged at its length). The shift as one division by `2^k` would be a
-  long division too;
-- a ratio enclosure the series can be given (`a` as a point times
-  `recip(k+1)`), so a dyadic argument never divides by its own denominator;
-- `exp(-a)` as `1/exp(a)` once that law is proved
-  ([[elementary-functions-at-reals]]);
-- split the proof where it helps: the enclosure equal to a literal interval
-  by one `refl`, the rounding of that interval by another, joined by
-  `round_box_correct`.
+- Rounding the ends of an interval was the largest part: about six roundings for each term of
+  the series, each with the width of the mantissa and a shift.
+- For `log`, the series runs in `(A - B)²/(A + B)²`. The divisor has about 110 bits at
+  binary64, and every step of the division compares numbers of that length. An enclosure of
+  the ratio as a point times the inverse of a short number would avoid it.
+- For `exp`, `a / (k + 1)` divides by the argument's own denominator. For a dyadic `a`,
+  multiply by an enclosure of `1/(k + 1)` instead.
+- `exp(-a)` as `1/exp(a)` avoids the alternating series, and reducing the argument
+  ([[interval-log-and-reduction]]) shortens every series.
+- Finding the width by comparing with powers of two was tried and dropped. It costs more than
+  halving, because a comparison is charged for its length.
+- Splitting the proof can help: the enclosure equals a literal interval by one `Refl()`, and
+  the rounding of that interval is another.
 
-Perf rule: measure with `scripts/perf ab` and the counters, not seconds.
+Measure with `scripts/perf why`, not in seconds.
 
-## Log
-
-- 2026-10-31: Reciprocals by a checked guess (branch `claude/project-thread-50r7ej`).
-
-  - **The kernel's fuel is not the `steps` column.** `ContextProgram::cancel_matching_prefix`
-    charges each comparison or subtraction of two numerals its length
-    (`eval.rs`, `self.fuel -= cancelled.inspected`), and `--timings` counts only
-    evaluator steps. Measured with a local build that adds the inspections to
-    `steps` and raises the fuel, the old `exp(1)` at binary64 used 1.65M and
-    `exp(-3)` at binary32 1.13M.
-  - **`ldiv` was most of it.** About 160 evaluator steps per numerator bit, and a
-    reciprocal at `K = p + width(m)` divides all `K` bits. `Nat::pow2_div(K, d)`
-    instead guesses `⌊2^K/d⌋` by doubling a remainder from `2^(width(d)-1)`,
-    one quotient bit per step, and keeps the guess when `g·d <= 2^K < (g+1)·d`
-    (`Nat::div_checked`), falling back to `ldiv` otherwise. The proofs see only
-    `ldiv`'s two parts, so nothing about the loop is proved.
-    `lib/_tests/std/num/nat_pow2_div_tests.hthr` checks it equals `ldiv`, that the guess is
-    the quotient at every case but one, and the fallback.
-  - **One quotient per point.** `Interval::of_rat` took `recip` of a point,
-    which tests both signs and divides once per bound. `Interval::recip_point`
-    divides once (`recip_point_has` is `recip_bounds`).
-  - **Tried and dropped: the width by comparisons.** Ten comparisons against a
-    literal table of `2^(2^j)` beat `width`'s halving in evaluator steps but
-    lose in fuel, because each comparison is charged at the mantissa's length.
-
-  Fuel, before → after (2^20 = 1,048,576):
-
-  | value | before | after |
-  |---|---|---|
-  | exp(1), binary32 | 658K | 329K |
-  | log 3, binary32 | 936K | 464K |
-  | exp(-3), binary32 | 1,134K | 624K |
-  | exp(10), binary32 | 1,820K | 860K |
-  | exp(1), binary64 | 1,652K | 747K |
-  | exp(0.5), binary64 | 1,395K | 644K |
-  | log 3, binary64 | 2,807K | 1,204K |
-  | exp(-3), binary64 | 2,660K | 1,328K |
-
-  `exp_neg_three_32` and `exp_one_64` are now `refl` tests in
-  transcendental_tests.hthr. Still over: binary64 log, because the atanh
-  ratio's divisor is `(A + B)^2`, about 110 bits, and every guess step compares
-  at that length, and binary64 exp at negative arguments. What is left in the
-  order it would pay: rounding's width and shift (six per series term); the
-  ratio's divisor length (an atanh ratio as a point times `recip(…)` of a short
-  number, or `a` times `recip(k + 1)` for exp); `exp(-a)` as `1/exp(a)`.
+The text before the move to K1: `git show legacy-final-2026-12:issues/interval-evaluation-budget.md`.

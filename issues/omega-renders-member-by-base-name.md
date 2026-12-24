@@ -1,10 +1,10 @@
 ---
 title: omega renders a member function by its base name, which is unbound at the goal
-status: open
+status: closed
 labels: [proofs,omega,elaboration,bug]
 area: tactics
 created: 2026-09-05
-updated: 2026-09-05
+updated: 2026-12-24
 ---
 
 
@@ -29,3 +29,4 @@ qualified (`List::len`) and skip or abstract unspellable context entries.
 
 - 2026-09-05: Half fixed (2026-09-05, mutual-recursion round): Elaborator::spell_term_source spells a global qualified wherever its base name does not resolve back to it, and omega_cert's reconstruction uses it; a context entry reflect_assumption cannot spell is skipped rather than aborting the goal. Test: omega_cases reconstructs_over_a_member_atom_spelled_qualified. The 'â' rendering could not be reproduced once obligations are lifted; stays open until a repro or a decision closes it.
 - 2026-11-05: gardener: cites a file it shares with [[fn-recursion-means-the-function]] (`docs/language/recursion/termination-measures-design.md`).
+- 2026-12-24: Closed: done. omega no longer prints names and reads them back, so none can be unbound. crates/k1-omega/src/replay.rs builds terms; I ran a goal over len(xs) and one over an opaque f(k), both check

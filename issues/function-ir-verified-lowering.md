@@ -1,11 +1,11 @@
 ---
 title: Lower FunctionIR's pure regions by a Heather function proved correct once
-status: open
+status: closed
 labels: [native,x86,ir,proofs]
 area: heather-in-heather
 milestone: [hih-passes]
 created: 2026-10-21
-updated: 2026-11-09
+updated: 2026-12-24
 ---
 
 Round S4 of `docs/native/native-program-logic-design.md` (§3.2, §9): lower
@@ -400,3 +400,4 @@ costs a refusal, never a wrong program.
 - 2026-11-05: gardener: cites a file it shares with [[function-ir-multi-word-calls]] (`lib/native/function_ir/function_ir.hthr`); [[function-ir-x86-shift-legalization]] (`lib/native/function_ir/function_ir_lower.hthr`).
 - 2026-11-09: 2026-11-09: passes composing by simulation-diagram composition, and the four machine closure kits made one, are filed as [[transition-systems-and-simulations]] (docs/surveys/native-mathematics-survey.md §3).
 - 2026-11-09: `lower_nodes` is also a star diagram from leaves to x86 code, composed after the pass (`compile_star`, `List::compiled_runs` in function_ir_lower_diagrams.hthr): [[s4-lowering-as-diagram]].
+- 2026-12-24: Closed: done. One theorem says that the compiler's code gives the function's answer, with the register plan outside the proof. lib/native/machine/compiled.hthr, compiled_right; lib/native/machine/assign.hthr, Plan

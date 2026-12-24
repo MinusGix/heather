@@ -1,11 +1,11 @@
 ---
 title: grind: a constructor reduct's fields are not the terms the goal writes
-status: open
+status: closed
 labels: [tactics]
 area: tactics
 milestone: [tac-general]
 created: 2026-11-05
-updated: 2026-11-08
+updated: 2026-12-24
 ---
 
 grind reads a fact's side by its head normal form once the graph as
@@ -42,3 +42,4 @@ Probe: `reduct_field_spelled` (was `reduct_field_unread`) in `lib/_tests/std/tac
   when the sides stay apart grind reads the next spelling of each stuck
   term under them (docs/tactics/grind-design.md §15.1), and the spelling meets the
   reduct's field. `Io::pass_tau`'s arms were not retried.
+- 2026-12-24: Closed: merged into [[grind-port]]. About how the old engine compared values it had computed; kept as a case.

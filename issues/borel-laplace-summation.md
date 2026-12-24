@@ -4,7 +4,7 @@ status: open
 labels: [mathematics,analysis]
 area: mathematics
 created: 2026-10-27
-updated: 2026-10-27
+updated: 2026-12-24
 ---
 
 `docs/library/analysis-foundations-design.md` §3.8: Borel–Laplace summation of
@@ -33,5 +33,7 @@ Multisummation, resurgence and the Stokes phenomenon belong to
 - **[[summation-methods]]**: the interface.
 - **[[certified-expansions]]**: the asymptotic reading.
 - **[[power-series-evaluation]]**: convergent evaluation for the Borel transform.
-- **[[real-functions-and-derivatives]]**: integration, if it lands there.
-  Otherwise this issue needs the Bishop integral of design note §12.
+- The integral of a uniformly continuous function exists
+  (`lib/std/analysis/calculus/integral.hthr`); an improper integral over a ray doesn't.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/borel-laplace-summation.md`.

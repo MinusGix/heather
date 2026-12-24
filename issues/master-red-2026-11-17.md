@@ -1,10 +1,10 @@
 ---
 title: Master red 2026-11-17 (native_linked.rs)
-status: open
+status: closed
 labels: [testing, sentinel]
 area: infrastructure
 created: 2026-11-17
-updated: 2026-11-17
+updated: 2026-12-24
 ---
 
 Nightly sentinel at be464226 (`Merge pull request #746 from MinusGix/claude/project-thread-eg2kpd`),
@@ -89,3 +89,4 @@ which merge raised the cold cost.
 ## Log
 
 - 2026-11-17: The gate has the 900 s rail since the new-words round; the cost itself is [[optimizer-search-compile-cost]].
+- 2026-12-24: Closed: this can't come up any more. The same comparison of committed assembly failed; it is deleted. docs/native/compiler-design.md §12: bytes are proved values, not files compared by a test; the nightly job is in issues/sentinel-seed-follows-master.md

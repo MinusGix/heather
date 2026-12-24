@@ -1,11 +1,11 @@
 ---
 title: Retire KeyIn and Footprint, and narrow PathSame, now that places are steps
-status: open
+status: closed
 labels: [ownership,library]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-11-25
-updated: 2026-11-25
+updated: 2026-12-24
 ---
 
 With places as steps (lib/lang/ownership/steps.hthr), three things the path libraries built to work around incomparable paths have a successor:
@@ -19,3 +19,7 @@ Do this once package 3's checker reads places as steps, so the ports land agains
 ## What it assumes from elsewhere
 
 - **[[ownership-steps]]** built steps and the decider.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. It planned a clean-up around steps, which the new design drops; the path files that are left stand alone. docs/language/ownership-k1-design.md §8: steps and atom become a statement about spans

@@ -1009,6 +1009,20 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                 let op = if self.kind() == Nat { self.symbol() } else { self.operator_name()? };
                 self.ast.syntax.push(Surface::Alias(name, op));
             }
+            // `inv as ⁻¹(x: A, h: x < 0 ∨ 0 < x := by positivity): A`
+            if sep == Colon && self.kind() == LParen {
+                let at = self.start();
+                let params = self.params(true)?;
+                self.need(Colon, ": and the type that this gives")?;
+                let ty = self.type_expr()?;
+                let body = self.push(at, Expr::Lambda(params, ty));
+                let head = self.head(name.span, "Pi");
+                let value = self.call(at, head, &[body]);
+                self.ast.syntax.push(Surface::Signature(name));
+                fields.push(self.node(start, Field { name, value }));
+                self.separator();
+                continue
+            }
             self.need(sep, match sep { Colon => ":", Define => ":=", _ => "=>" })?;
             if sep == Colon { self.leading = Some(self.pos); }
             let value = if sep == Colon { self.type_expr()? } else { self.expr()? };

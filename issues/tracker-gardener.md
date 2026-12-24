@@ -1,10 +1,10 @@
 ---
 title: A tracker gardener: tie issues together, and propose placements in batches
-status: open
+status: closed
 labels: [tooling,meta,tracker]
 area: infrastructure
 created: 2026-11-02
-updated: 2026-11-05
+updated: 2026-12-24
 ---
 
 `docs/agent-policy.md` §7 owns what the gardener may do on its own and what
@@ -57,3 +57,4 @@ checks are no longer by hand.
 ## Log
 
 - 2026-11-05: `scripts/issue garden [--apply] [--max-sharers N]` in: the README's two checks (the last-log check now matches its six landing words case-insensitively: 80 on 2026-11-05, where `check`'s old upper-case match found 0), unlinked issues, candidate links by shared cited file (182 pairs at ≤3 citers, applied as one `gardener:` log line on each of 192 issues), single-fit `area:` from the roadmap's lane footprints (0 today: every open issue has an area). `milestone: [none]` accepted by `check`/`tag`, counted apart by `areas`. Not yet: duplicate flagging and clustering (a thread over `index`, as planned), stale area notes (waits on [[area-notes-and-roadmap-map]]), the digest and nightly scheduling. The close-or-keep batches for those go to Minus next.
+- 2026-12-24: Closed: done. The part that needs no judgment exists. A scheduled pass was dropped on 2026-12-23. Not built and not wanted now: marking likely duplicates. scripts/issue garden, with --apply and --max-sharers; milestone: [none] in scripts/issue areas

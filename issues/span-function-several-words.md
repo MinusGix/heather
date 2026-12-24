@@ -1,11 +1,11 @@
 ---
 title: A function over a span answering several words: what is left
-status: open
+status: closed
 labels: [native,runtime-fn,layout]
 area: heather-in-heather
 milestone: [nh-heap]
 created: 2026-11-24
-updated: 2026-11-24
+updated: 2026-12-24
 ---
 
 A function over a span (`FTm`), a `Bytes(n)` or a laid record answered one 64-bit word beside the span it leaves, so the arena's `alloc` answered `Full` as the word `2^64 - 1`. Minus (2026-11-24): span functions answer several words, as plain functions do.
@@ -20,3 +20,7 @@ What is left, each refused by name:
 - **`compile-x86` of a writer of several words**: refused in `runtime_shape`; its certificate would state `Prog::ComputesBoth` over the written span, and `crates/linked` would export it as a structure.
 - **A narrow field or a bit slot in such a result** (`Ty::WordsOut` asks 64-bit words; the plain boundary widens them).
 - **Niches** (docs/native/layout-design.md §12): an enum laid in its payload's word where the payload's type rules a value out. Designed and measured for the arena's calls, where it does not matter; to build where enums are stored in bulk.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[owned-packed-records-followups]]. A function returns several words and a choice now; a caller and stored choices are left

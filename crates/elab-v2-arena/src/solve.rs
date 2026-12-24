@@ -681,6 +681,8 @@ impl Arena {
         };
         self.put(n)
     }
+    /// Terms with a lower index than this are there already.
+    pub(super) fn term_count(&self) -> usize { self.nodes.len() }
     /// The ID of a term. Equal terms have equal IDs, from the first one on, so
     /// what is found doesn't depend on how many there are.
     pub fn put(&mut self, node: Node) -> Result<ExprId> {

@@ -178,7 +178,7 @@ fn other_forms_read_back() {
     shows("element_by_name", "(x: List<Nat>, n: Nat, h: n < len(x)): at(x, n, h) == 7");
     shows("guarded", "(x: List<u8>, y: u64, z: u64, v: u8, h: z.toNat() <= len(x)): \
         (if y < z && x[y] != v { 1 } else if z <= y || x[y] == v { 2 } else { 3 }) == 1");
-    shows("powers", "(A: Sort(u0), inst x: OrderedRing<A>, y: A, n: Nat, z: y ^ 2 ≈ y, v: |y ^ n + -1| <= 2 ^ n): -(y ^ 2) ≈ (-y) ^ (n + 2)");
+    shows("powers", "(A: Sort(u0), inst x: OrderedRing<A>, y: A, n: Nat, z: y ^ 2 ≈ y, v: |y ^ n - 1| <= 2 ^ n): -(y ^ 2) ≈ (-y) ^ (n + 2)");
     shows("sums", "(A: Sort(u0), inst x: OrderedRing<A>, y: A, n: Nat): (∑ m < n, 3 * y ^ m) + 1 ≈ (∏ _ < Succ(n), y)");
     shows("typed", "(A: Sort(u0), inst x: OrderedRing<A>, n: Nat, h: (0: A) < 2): (1: A) <= 2 ^ n");
     shows("negated", "(A: Type, n: Nat, x: ¬¬A, y: ¬(n == 1 -> A)): ¬A");

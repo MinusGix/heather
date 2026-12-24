@@ -1,10 +1,10 @@
 ---
 title: calc ≈ and rel_cong cost far more kernel steps than the terms they stand for
-status: open
+status: closed
 labels: [setoids,relations,elaborator,performance]
 area: tactics
 created: 2026-10-13
-updated: 2026-10-26
+updated: 2026-12-24
 ---
 
 Measured cold (`heather check --timings`: `eval_steps`, `decls_gated`) while
@@ -52,3 +52,4 @@ ordinary `rel_cong`/`calc` use with nothing to search.
 ## Log
 
 - 2026-11-05: gardener: cites a file it shares with [[x86-64-machine-model]] (`lib/std/arch/x86_64/x86_64.hthr`).
+- 2026-12-24: Closed: this can't come up any more. It measured rel_cong and the generated aliases of the old calc; rw applies the registered theorem directly. docs/language/working-on-goals-design.md, section 3 (Along ≈); docs/tactics/calc-design.md

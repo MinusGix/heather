@@ -4,13 +4,13 @@ status: open
 labels: [stdlib,mathematics,reals,locale-theory,analysis]
 area: mathematics
 created: 2026-11-10
-updated: 2026-11-10
+updated: 2026-12-24
 ---
 
-`RealLine::compact` (lib/std/locale/real_locale.hthr) is Heine–Borel stated on
+`RealLine::compact` (lib/std/topology/locale/real_locale.hthr) is Heine–Borel stated on
 covers of a basic open. State it where it is used: `[a, b]` as a closed
 sublocale of the line (a nucleus on the same carrier,
-lib/std/locale/nucleus.hthr), and compactness as a statement about its frame
+lib/std/topology/locale/nucleus.hthr), and compactness as a statement about its frame
 (a family whose join is the top has a finite subfamily whose join is).
 
 ## Scope
@@ -25,3 +25,5 @@ lib/std/locale/nucleus.hthr), and compactness as a statement about its frame
   from [[interval-cover-decision]].
 
 Design: docs/library/localic-reals-design.md §7.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/closed-interval-compact-sublocale.md`.

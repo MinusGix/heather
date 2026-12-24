@@ -1,10 +1,10 @@
 ---
 title: "Lint local bindings whose names are never used"
-status: open
+status: closed
 labels: [tooling,lint,frontend,blocks,ergonomics]
 area: language
 created: 2026-08-22
-updated: 2026-08-22
+updated: 2026-12-24
 ---
 
 A successfully elaborated local binding whose name contributes to no later
@@ -47,3 +47,4 @@ a stronger interface, and an apparently unused global can be public API.
 - 2026-08-22: Filed from the post-stdlib-warning review. Scope deliberately
   excludes unused parameters and globals; local dead structure is the
   high-confidence customer.
+- 2026-12-24: Closed: merged into [[lint-roadmap]]. The first row of its table.

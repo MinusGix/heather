@@ -1,10 +1,10 @@
 ---
 title: omega's certificate spells a refined list as bare Nil and cannot re-elaborate it
-status: open
+status: closed
 labels: [omega,proofs,bug]
 area: tactics
 created: 2026-10-31
-updated: 2026-10-31
+updated: 2026-12-24
 ---
 
 `omega` fails in a `Nil` arm whose goal mentions the scrutinee's length,
@@ -40,3 +40,4 @@ The repro checks, and a probe in `lib/_tests` pins it.
 ## Log
 
 - 2026-10-31: 2026-10-31: One instance of the class [[certificates-as-terms]] removes.
+- 2026-12-24: Closed: done. The example passes: omega builds the proof as a term and doesn't print Nil. crates/k1-omega/src/replay.rs builds terms; I ran: theorem t(xs: List<Nat>, w: Nat): w <= w + len(xs) { match xs { Nil => by omega, Cons(_, _) => by omega } } and it checks

@@ -1,10 +1,10 @@
 ---
 title: Default operator symbols per class, overridable at the binder
-status: open
+status: closed
 labels: [design,traits,ergonomics]
 area: language
 created: 2026-08-09
-updated: 2026-11-08
+updated: 2026-12-24
 ---
 
 Filed ahead of need, from the operators round's close (2026-08-09). Once the
@@ -77,3 +77,4 @@ one.
 - 2026-11-02: From [[strict-order-presentation]] (closed 2026-11-02, docs/library/strict-order-presentation-design.md §2.3): both order relations are class indices, so no derived-notation expression is needed. The one requirement left here is that `(≈, <, ≤)` is advertised and overridden as one package. Today every order binder spells all three, so no collision can arise yet.
 - 2026-11-05: gardener: cites a file it shares with [[class-inherited-field-implementations]] (`docs/library/strict-order-presentation-design.md`); [[class-parent-names-resolve-in-client-scope]] (`docs/library/strict-order-presentation-design.md`).
 - 2026-11-08: Stdlib awkwardness survey (docs/surveys/stdlib-math-awkwardness-survey.md §6): a binder's symbols also capture other carriers' operands (rung 1 fires before types), so two-carrier sections write `Rat::Le(0, a)`; filed as [[section-symbols-capture-other-carriers]].
+- 2026-12-24: Closed: done. A class gives its fields symbols, as in `add as +`, and every bound on the class has them. lib/std/algebra/ring/classes.hthr, class Add; docs/language/class-notation-design.md. Symbols that no class can take yet, such as `⊓`, are in [[append-and-other-operators-k1]]

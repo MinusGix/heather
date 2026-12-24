@@ -1,5 +1,8 @@
 # The untrusted evaluator
 
+> **History.** This describes the toolchain before 19 December 2026 (tag `legacy-final-2026-12`).
+> `crates/run` is gone, and nothing has taken its place.
+
 `crates/run` (`heather-run`) runs closed core terms with their types erased.
 It exists because some of what the tools evaluate is never trusted, and the
 kernel's evaluator is the wrong machine for that work.

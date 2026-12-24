@@ -1,10 +1,10 @@
 ---
 title: A match code at a recursive motive is refused when a written arm builds a constructor value
-status: open
+status: closed
 labels: [metaprogramming,elaboration,inductives,defect]
 area: language
 created: 2026-10-03
-updated: 2026-10-03
+updated: 2026-12-24
 ---
 
 Found 2026-10-03 by [[recursive-spine-codes]]'s round, and present on master
@@ -41,3 +41,7 @@ under a branch telescope's universe binder. Not diagnosed further.
 
 - **[[recursive-spine-codes]]** found it. Assumed here: nothing; the
   reproduction above is independent of that round's change.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[programs-that-build-code]]. A bug of the old `match code`

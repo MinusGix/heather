@@ -1,40 +1,35 @@
 ---
-title: Keep README, visuals, and user-facing docs fresh as milestones land
+title: "What a visitor sees first: README, page, showcase"
 status: open
 labels: [docs,presentation]
 area: infrastructure
 milestone: [none]
 created: 2026-12-08
-updated: 2026-12-08
+updated: 2026-12-24
 ---
 
-Tracks follow-ups and milestone-triggered refreshes for Heather's public-facing presentation (`README.md`, `PRINCIPLES.md`, `docs/how-heather-earns-trust.md`, logo/visuals, and web landing page).
+A person who hears of Heather opens the README, then perhaps a web page. Both should show in a minute what is special: you
+write an ordinary function, prove it right, and get machine code with a theorem.
 
-## Immediate next items
+Today the README leads to a first program and the [first chapter](../book/src/getting-started.md), and a
+test runs them. It has no example of its own, and there is no web page.
 
-- [x] **Logo & visual header:** Selected R5-2 banner (`docs/images/heather-logo-{light,dark}.png`) and 3-bell blossom cluster icon (`docs/images/heather-icon.png`), wired into `README.md` with `<picture>`. Follow-up: [[procedural-svg-logo]] for crisp procedural SVG & interactive site curve.
-- [ ] **Landing page (`formaliz.ing`):** Build and iterate on a Heather sub-page in `~/Kairos/Code/blog` with classical/botanical typography, visual identity, and agent-discovery entrypoints (`llms.txt` / skills).
-- [ ] **CLI ergonomics redesign (`compile-owned --run --arg` etc.):** Redesign the CLI so running, building, and testing verified programs feels clean and idiomatic rather than passing raw `--arg` flags; refresh `README.md`'s "Trying it" commands once landed.
-- [ ] **Shipped examples modernization sweep:** Refresh older examples (`examples/owned-native/`, `examples/binary-search/`, `examples/sort/`) to use current language ergonomics (inferred `decreases`, `xs[i]` proven indexing, `.fits(64)`, clean multi-line formatting rather than golfed one-liners), and upgrade `erased.hthr`'s `swap_at` once [[infer-through-squash-hypothesis]] lands.
-- [ ] **Signature verified algorithm showcase:** Build and feature a clean `owned fn` sorting algorithm (or other notoriously bug-prone algorithm, plus `owned fn` binary search) where Heather makes proving full correctness remarkably short and readable.
-- [ ] **Visual C-to-Heather lifting comparison diagram:** Add a clean custom SVG comparison diagram (with a full, exact text caption for AI agents reading raw Markdown) showing GCC `-O2` C → lifted x86-64 bytes → Heather `memchr8` equivalence, alongside a mismatch refusal case.
-- [ ] **Ergonomics that showed up during README polish:**
-  - Retire `s.len_u64()` visual noise by letting `owned fn` reflection lower `i < s.len()` / `i.toNat() < s.len()` directly against the buffer's 64-bit length register while keeping `List::len() → Nat`.
-  - Make `bv_omega` split `And` goals into `And(bv_omega, bv_omega)` instead of `And(omega, omega)` so `midpoint_in_range` closes with plain `{ bv_omega }`.
-- [ ] **Real `audit-obj` output snippet:** Once a small self-contained C fixture is wired into an example directory, optionally include a verbatim `heather audit-obj` output table in `README.md`.
-- [ ] **Rule-based optimizer example on `compile-owned`:** Replace the legacy `runtime fn` / `compile-x86` `own_rule.hthr` snippet in `README.md` once user-registered `rule theorem`s and `--explain-optimizer` land on `compile-owned` (`bytes_level`).
+## To do
 
-## Milestone-triggered README & trust-doc updates
+- [ ] **One example in the README itself**, about ten lines with a proof that surprises, and the check's output. Keep it under the
+  same test as the first chapter.
+- [ ] **A strong showcase algorithm.** One that people get wrong, such as binary search or an in-place sort, whose
+  full proof is short and readable. A sort in place needs part E of the compiler.
+- [ ] **A picture of C, bytes and theorem**: `gcc -O2` code for `memchr`, its bytes, and the theorem that they equal a Heather function, with a
+  second one that is refused. With full text for readers who can't see it. It waits for proofs about foreign object files.
+- [ ] **A page at `formaliz.ing`** in the style of the logo, with `llms.txt` for agents. The page's source lives outside this
+  repository. Interactive worlds are [[web-tutorial-worlds]], the drawn logo is [[procedural-svg-logo]].
 
-Update `README.md` and `docs/how-heather-earns-trust.md` (alongside `docs/research-tree-map.md`) whenever these land:
+Look at the README and at `docs/how-heather-earns-trust.md` again when one of these lands:
+- `heather build` stops using C ([[no-c-in-the-build]]) or the first static program has its theorem (part G);
+- proofs go to and from Lean, or another kernel checks them;
+- the skills for agents ([[agent-skills-pack]]).
 
-- [ ] **Full Lean 4 export / import:** Promote bidirectional Lean 4 export/import from "planned / active milestone" to live capabilities with concrete CLI examples.
-- [ ] **`bytes_level` verified under `K0` / `K1`:** Update the trust boundary once `owned fn` / `bytes_level` / drop-in `.o` proofs check through `K0`/`K1` + `k0_lean` instead of `Ψ` alone.
-- [ ] **`K0.5` functional soundness + `.k0` text parser:** Update `docs/how-heather-earns-trust.md` §2 and §4 when `k0_5_elf_sound` lands and `.k0b` leaves `K0.5`'s TCB.
-- [ ] **`Soundness.lean` ↔ `Consistency.lean` `--max-level 3` bridge:** Retire Gap 3 in `docs/how-heather-earns-trust.md` once closed.
-- [ ] **Growable arena `Vec` / new verified data structures** (Eytzinger, compressed e-graph, self-hosted compiler passes): Refresh the "Real systems code" showcase links as flagship artifacts land.
-- [ ] **Agent skills pack** ([[agent-skills-pack]]): Add a short "Agent skills" section to `README.md` once bundled skills ship.
+Commands: [[cli-frontend-redesign]]. Old examples: [[k1-legacy-examples-and-web]].
 
-## Log
-
-- 2026-12-08: Filed alongside the `README.md` rewrite, `PRINCIPLES.md`, and `docs/how-heather-earns-trust.md`.
+The text before the move to K1: `git show legacy-final-2026-12:issues/readme-and-presentation-upkeep.md`.

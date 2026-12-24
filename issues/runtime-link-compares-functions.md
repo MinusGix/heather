@@ -1,11 +1,11 @@
 ---
 title: A link between two runtime fns of one type compared the functions themselves
-status: open
+status: closed
 labels: [native,runtime-fn,performance,kernel]
 area: heather-in-heather
 milestone: [nh-library,crypto-hash]
 created: 2026-11-12
-updated: 2026-11-12
+updated: 2026-12-24
 ---
 
 Found writing SHA-256's compression function over spans ([[sha2-compress-native]], `lib/native/crypto/sha256_block.hthr`). The round is three `runtime fn`s, and two of them, `sha256_step` and `sha256_turn`, have one Heather type (`List<BitVec(8)> → BitVec(64) → BitVec(64) → Mutated<…>`). The generator refused the caller: its link check (`Compile::part`'s `linked`, `CompileSpan::spanned`'s `written`) ran out of the conversion budget. A parameter of padding on either function, so that the two types differ, made everything pass.
@@ -49,3 +49,4 @@ Two `runtime fn`s of one type link at a cost that does not depend on how long th
 ## Log
 
 - 2026-11-12: A fourth pairing, found compiling functions of a laid record with two readers where one calls the other. The root read `[u64r, u32r]` and `u64r`'s own table was the same list, so the root's reading-callee signatures and the callee's were one list at two worlds: `Ty::uncurry(world.at(callees, b).tys, …)` against `Ty::uncurry(c.world.tys, …)`, two applications of `World::tys`, compared world by world with callee tables at different files. `Compile::uncurried` and `CompileSpan::source` now read `tys` by a nested pattern (`World(tys, _, _, _)`), as they already read the instance. See also [[conversion-proof-compared-at-computed-type]]: the same link statement, where the instance's verdict argument was the cost.
+- 2026-12-24: Closed: this can't come up any more. How the old generator compared linked functions; calls are now by the callee's theorem. lib/native/examples/calls.hthr, docs/native/compiler-design.md §7

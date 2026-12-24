@@ -1,11 +1,11 @@
 ---
 title: The bytes level's recursion lowered: the contract's room by call depth, not by fuel
-status: open
+status: closed
 labels: [native,x86,ownership]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-11-25
-updated: 2026-11-26
+updated: 2026-12-24
 ---
 
 The bytes level's lowering ([[bytes-level-lowering-routines]]) refuses a routine that calls itself or a routine above it (`File::emit_call`'s `callee + 1 <= bound` with `bound = k`). The meaning ties routines by fuel, so recursion has a meaning; the contract `Site::Entering` fixes the room below a routine's return address (`rooms(f) <= i`) for every fuel, and a recursive routine needs room growing with the depth of calls. Stage 3 needs it back: the native gates include a recursion test (`crates/cli/tests/native_recursion.rs`).
@@ -39,3 +39,4 @@ The bytes level's lowering ([[bytes-level-lowering-routines]]) refuses a routine
   - Owed lemma: for a program whose calls do not cycle, `depth_rooms` stops changing past the call graph's height, and that stable value is the one number a caller must provide. Probe by evaluation: `lend_rooms_settle`.
   - The recursion gate's programs through the new layer.
 - 2026-11-26: §17.9 of the design note designs the out-of-room stop (a resource stop as one alternative of the tracking clause; guards at calls within a strongly connected component; a table constant in depth). Built under [[bytes-level-out-of-room]]. The lemma owed above (that `depth_rooms` settles for an acyclic program) is not needed under it: the guarded table is constant by definition.
+- 2026-12-24: Closed: merged into [[bytes-level-out-of-room]]. The same need: room by the depth of the calls

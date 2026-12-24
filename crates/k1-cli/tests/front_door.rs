@@ -118,7 +118,9 @@ fn working_examples_check() {
     let checkout = Checkout::new("examples");
     let mut files = vec!["book/src/examples/language_tour.hthr".to_owned(), "web/worlds/propositions.hthr".into(),
         "examples/compiler-sketch/sketch.hthr".into(), "examples/compiler-sketch/world.hthr".into(),
-        "examples/compiler-sketch/in_place.hthr".into()];
+        "examples/compiler-sketch/in_place.hthr".into(), "examples/compiler-sketch/memory.hthr".into(),
+        "examples/compiler-sketch/memory_asking.hthr".into(), "examples/compiler-sketch/memory_effects.hthr".into(),
+        "examples/compiler-sketch/references.hthr".into()];
     for folder in ["examples/first-steps", "examples/world"] {
         for entry in fs::read_dir(checkout.0.join(folder)).unwrap() {
             let name = entry.unwrap().file_name().into_string().unwrap();
@@ -153,15 +155,59 @@ fn printed_code_is_checked_code() {
     }
 }
 
-#[test]
-fn local_links_resolve() {
-    for doc in DOCS.into_iter().chain(["book/src/README.md"]) {
-        let text = read(doc);
-        let base = Path::new(REPO).join(doc);
-        for link in text.split("](").skip(1).map(|rest| rest.split(')').next().unwrap()) {
+/// The links from one Markdown document to another file, without code, web
+/// addresses and links inside the document. A path is without its `#heading`.
+fn links(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut fenced = false;
+    for line in text.lines() {
+        if line.trim_start().starts_with("```") { fenced = !fenced; continue }
+        if fenced { continue }
+        let prose = line.split('`').step_by(2).collect::<Vec<_>>().join("``");
+        let inline = prose.split("](").skip(1).map(|rest| rest.split([')', ' ']).next().unwrap());
+        let defined = prose.strip_prefix('[').and_then(|line| line.split_once("]: ")).map(|(_, rest)| rest.trim());
+        for link in inline.chain(defined) {
             let path = link.split('#').next().unwrap();
-            if path.is_empty() || path.contains("://") { continue }
-            assert!(base.parent().unwrap().join(path).exists(), "{doc} links to {link}");
+            if !path.is_empty() && !path.contains(':') { found.push(path.to_owned()) }
         }
     }
+    found
+}
+
+fn markdown_files(dir: &str, wanted: fn(&str) -> bool, found: &mut Vec<String>) {
+    for entry in fs::read_dir(Path::new(REPO).join(dir)).unwrap() {
+        let entry = entry.unwrap();
+        let path = format!("{dir}/{}", entry.file_name().to_str().unwrap());
+        if entry.file_type().unwrap().is_dir() { markdown_files(&path, wanted, found) }
+        else if path.ends_with(".md") && wanted(&path) { found.push(path) }
+    }
+}
+
+/// The front door, the book, the READMEs of crates and library, and what
+/// docs/README.md says to read first. Other documents may be of another time,
+/// and keep their dead links.
+#[test]
+fn the_links_of_current_documents_lead_somewhere() {
+    let mut documents: Vec<String> = DOCS.into_iter().chain(["AGENTS.md", "CLAUDE.md", "docs/README.md"]).map(str::to_owned).collect();
+    markdown_files("book/src", |_| true, &mut documents);
+    markdown_files("crates", |path| path.ends_with("/README.md"), &mut documents);
+    markdown_files("lib", |_| true, &mut documents);
+    let index = read("docs/README.md");
+    let first = index.split("\n## ").find(|section| section.starts_with("Read first")).unwrap();
+    let listed = links(first);
+    assert!(listed.len() > 20, "docs/README.md links to {} documents under Read first", listed.len());
+    documents.extend(listed.into_iter().map(|path| format!("docs/{path}")));
+
+    let dead: Vec<String> = documents.iter().filter(|doc| Path::new(REPO).join(doc).exists()).flat_map(|doc| {
+        let folder = Path::new(REPO).join(doc).parent().unwrap().to_owned();
+        links(&read(doc)).into_iter().filter(move |path| !folder.join(path).exists()).map(move |path| format!("{doc} links to {path}"))
+    }).collect();
+    assert!(dead.is_empty(), "these files don't exist:\n{}", dead.join("\n"));
+}
+
+#[test]
+fn links_are_found_in_prose_and_not_in_code() {
+    let text = "See [a](a.md#part), [`b`](../b/README.md \"B\") and [web](https://example.org) or [here](#x).\n\
+                Not `[c](c.md)`.\n```text\n[d](d.md)\n```\n[e]: e.md\n";
+    assert_eq!(links(text), ["a.md", "../b/README.md", "e.md"]);
 }

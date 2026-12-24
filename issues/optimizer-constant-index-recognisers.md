@@ -1,10 +1,10 @@
 ---
 title: The join and bound recognisers do not read a constant index, so sums that index are kept from folding
-status: open
+status: closed
 labels: [native,optimizer]
 area: heather-in-heather
 created: 2026-11-17
-updated: 2026-11-17
+updated: 2026-12-24
 ---
 
 The optimizer's hand-written recognisers know an index as a base word and a constant (`Ordered.sums` in `lib/native/function_ir/function_ir_learn.hthr`): the joins of byte loads into one four-byte load (`Seen::joining`, `Join::beside`, rules 24 and 29 to 33), and the comparison of a wide access's last byte that the lowering reads (`Seen::ends_at`, `Seen::bound_written`).
@@ -17,3 +17,7 @@ That guard is a recogniser's reading leaking into the rules. It goes when either
 - the joins and bounds are rules themselves, matched over the facts, so they read the sum the replayer still has after it is written as a constant (`Walked::earlier`).
 
 Until then an index like `(i + 4) + 1` over constants is computed at run time where one immediate would do.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[bytes-level-passes]]. Its case is a warning in the optimizer issue

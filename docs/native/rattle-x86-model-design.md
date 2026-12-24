@@ -114,7 +114,7 @@ A scratch build with a higher fuel limit separated them:
    takes about 3 seconds.
 3. **Fuel counts shared work again each time.** The fast kernel remembers a
    result within one reduction, but charges its full original cost on every reuse
-   ([reduce.rs](../../crates/k1-arena/src/reduce.rs)). `mod(63, 256)` exhausts a
+   (`reduce.rs`, which [value.rs](../../crates/k1-arena/src/value.rs) has replaced). `mod(63, 256)` exhausts a
    limit of 10^18 while adding no visible time to the run. Reuse is
    also incomplete: a 24-step doubling whose answer is 0 takes about 14 seconds.
 
@@ -257,7 +257,7 @@ use of that. The proofs do, so they need rewriting and not just translating.
    untrusted but fine for testing.
 4. **Test against hardware as well.** Rattle's chip tests are unpublished, but
    Sequent's 5,143 hardware observations are public, and
-   [`scripts/hol-import`](../../scripts/hol-import/README.md) replayed them
+   `scripts/hol-import` (in the tag `legacy-final-2026-12`) replayed them
    on the old stack. Bring that replay to K1 and point it at the ported model. The
    generated Sequent model is a second, independently written opinion on the
    instructions both cover.

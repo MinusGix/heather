@@ -1,10 +1,10 @@
 ---
 title: Master red 2026-11-14 (library.rs, when_tests)
-status: open
+status: closed
 labels: [testing, sentinel]
 area: infrastructure
 created: 2026-11-14
-updated: 2026-11-14
+updated: 2026-12-24
 ---
 
 Nightly sentinel at a274632ca022 (`Merge pull request #615 from MinusGix/claude/project-thread-ks488q`),
@@ -99,3 +99,7 @@ cause. I have not read a cause in the logs beyond the first error's text.
 Master has moved since the run (nine more merges, through a7075dc9 / #628),
 and `lib/_tests/std/core/when_tests.hthr` changed in that range; this run
 says nothing about whether the newer head is still red.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. The failing test and its module when_tests are deleted. scripts/test checks the whole library today; what the report shows about the nightly job is in issues/sentinel-seed-follows-master.md
