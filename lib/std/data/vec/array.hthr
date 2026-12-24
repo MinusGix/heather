@@ -77,7 +77,10 @@ namespace Array<A, n: ℕ> {
     // `x` behind the others.
     fn push(v: [A; n], x: A) → [A; n + 1] { of(append(v.value, [x]), trans(len(append(v.value, [x])), len(v.value) + 1, n + 1, len_append(v.value, [x]), cong(λ k => k + 1, len(v.value), n, v.len_value))) }
 
-    fn rev(v: [A; n]) → [A; n] { of(std::data::list::list::rev(v.value), trans(len(std::data::list::list::rev(v.value)), len(v.value), n, rev_len(v.value), v.len_value)) }
+    theorem rev_size(v: [A; n]): len(rev(v.value)) = n { trans(len(rev(v.value)), len(v.value), n, rev_len(v.value), v.len_value) }
+
+    // The list is the one in `rev_size`. Here, `rev` would be this function itself.
+    fn rev(v: [A; n]) → [A; n] { of(_, rev_size(v)) }
 
     theorem rev_push(v: [A; n], x: A): v.push(x).rev() = cons(x, v.rev()).cast() { value_inj(v.push(x).rev(), cons(x, v.rev()).cast(), rev_append(v.value, [x])) }
 
