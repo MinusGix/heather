@@ -84,3 +84,14 @@ Check: F has an issue for omega with division; k1-math-notation gets the two def
 Order of losses: static-linux-programs (new), elf64-structured-image, x86-calls-stack-frames, x86-idiv-signed-division (operators on SInt), linux-syscall-trace-model, sha2-compress-native, sha2-specification (test vectors), compiled-data-structures (new), regex-dfa-compiler, heather-lexer-evaluated/self-lexer-linked, foreign-binary-contracts, native-proven-formatting-api, machine-code-speed-tools (new), isa-checked-peephole-rules, x86-narrow-and-rotate-forms, lexical-grammar-as-data, native-constant-time, arm64-hol-observation-replay.
 Questions: calls before the rest of D and the optimizer (yes); Linux model to lib/x86 after the first object file; ARM: look for a better source first, do nothing until scheduled; cache uses proved SHA-256 only when fast; no simulator, measure against GCC and Clang.
 Least sure: x86-64-machine-model, isa-model-platform-assumption, x86-flags-vendor-defined, linked-owned-leaf-shim (done); compile-x86-address-space-margin (obsolete).
+
+## J final (72 of 72, 4 new)
+Losses: search-trees-and-maps-laws, heaps-sequences-and-range-trees-laws, positivity-evidence, std-prelude-facade, bitvec-rotates-and-wide-ops, view-class-and-syntax, well-founded-order-combinators, showcases-check-again, sequence-parser-source, finite-maps-and-multisets, undo-and-explanation-laws, stdlib-doc-comment-audit, held-endpoint-decider.
+Questions: laws of thin collections (yes, maps and heaps first); one class for finite maps; one for decidable equality; frames on the ordinary order classes; samples for top-of-file comments.
+To do: fix compiled-data-structures (sort_native compiles and checks; the missing part is that it sorts: sort-sorted-out-correct). uncurried sweep was wrongly "done".
+
+## I final (125 rows with mine, 7 new)
+Losses: check-reports-every-error, lsp-from-the-meta-layer/vscode-lsp-client, heather-eval, axioms-behind-a-theorem, declaration-slice-replay, early-cutoff-registry-and-order-granularity, check-one-declaration/check-a-snippet, module-interface-schema-hardening, sentinel-seed-follows-master/testing-architecture, failing-blocks-in-language, limits-flag, json-diagnostics, wasm-build/web-tutorial-worlds, k1-legacy-examples-and-web/k1-book-revision, releases-to-download, small ones.
+Questions: scripts/test --changed (yes); old examples: delete, keep a list; furnace; `failing "…" { }` blocks (yes); C++ for the solver ok for now.
+Least sure: shard-long-unit-test-binaries, parallel-kernel-gate, elaboration-cost-overview-2026-11-18 (done); native-process-fixed-cost, native-sort-gate-rail (obsolete).
+To do: linked-assembly-bootstrap text into self-hosted-compiler; docs link in projects-and-packaging-design §4; scripts/export-recheck → export-ndjson-third-party-kernels.
