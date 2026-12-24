@@ -58,3 +58,4 @@ Binary search over a sorted `List<u32>` is written with one comparison in its te
   ```
 
   "counterexample to i < len(new)". With `new: Buffer(ℕ, room)` it checks.
+- 2026-12-24: `while … invariant …` was parsed, and nothing read it. It is an error now, which points to `Loop::repeat_rule`.

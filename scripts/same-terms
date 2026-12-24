@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Do two spellings of a file say the same?
+
+    heather wire --root lib lib/std/core.hthr -o old.k1      before the change
+    heather wire --root lib lib/std/core.hthr -o new.k1      after it
+    scripts/same-terms old.k1 new.k1
+
+Compares the declarations one by one, in order, after reducing every λ that is
+applied. Prints how many differ, and exits with 1 if a statement or a definition
+does. A proof that differs is only reported, since `rw` in place of `J` gives
+another proof of the same statement. The format is in crates/k1/src/wire.rs.
+"""
+import sys, threading
+
+VAR, CONST, LAM, APP = 0, 1, 4, 5
+# What a node has after its tag: e a node, v and c a number, l a level, L levels.
+FIELDS = ["v", "cL", "l", "ee", "ee", "ee", "ee", "eee", "e", "e", "l", "l", "l", "ee", "eee", "ee", "eee", "eee", "ee",
+          "l", "ee", "e", "ee", "eee", "e", "", "", "e", "n", "eeee", "N"]
+# How many variables each of the node's children binds, where it binds any.
+BINDS = {3: (0, 1), 4: (0, 1), 6: (0, 1)}
+
+
+class Node(tuple):
+    """(tag, fields), equal and hashed by identity: `Terms` makes each node once."""
+    __eq__, __hash__ = object.__eq__, object.__hash__
+
+
+class Terms:
+    def __init__(self):
+        self.made, self.free, self.shifted, self.put, self.short = {}, {}, {}, {}, {}
+
+    def node(self, tag, *fields):
+        key = (tag, *(id(f) if isinstance(f, Node) else ("#", f) for f in fields))
+        if key not in self.made:
+            n = self.made[key] = Node((tag, fields))
+            free = fields[0] + 1 if tag == VAR else 0
+            for f, b in self.children(n):
+                free = max(free, self.free[f] - b)
+            self.free[n] = free
+        return self.made[key]
+
+    def children(self, n):
+        tag, fields = n
+        binds = BINDS.get(tag, ())
+        return [(f, binds[i] if i < len(binds) else 0) for i, f in enumerate(fields) if isinstance(f, Node)]
+
+    def rebuild(self, n, each):
+        tag, fields = n
+        binds = BINDS.get(tag, ())
+        return self.node(tag, *(each(f, binds[i] if i < len(binds) else 0) if isinstance(f, Node) else f
+                                for i, f in enumerate(fields)))
+
+    def shift(self, n, by, under=0):
+        if by == 0 or self.free[n] <= under:
+            return n
+        key = (n, by, under)
+        if key not in self.shifted:
+            self.shifted[key] = self.node(VAR, n[1][0] + by) if n[0] == VAR else \
+                self.rebuild(n, lambda f, b: self.shift(f, by, under + b))
+        return self.shifted[key]
+
+    def instantiate(self, n, x, at=0):
+        """`n` with `x` for the variable `at`."""
+        if self.free[n] <= at:
+            return n
+        key = (n, x, at)
+        if key not in self.put:
+            if n[0] == VAR:
+                r = self.shift(x, at) if n[1][0] == at else self.node(VAR, n[1][0] - 1)
+            else:
+                r = self.rebuild(n, lambda f, b: self.instantiate(f, x, at + b))
+            self.put[key] = r
+        return self.put[key]
+
+    def reduce(self, n):
+        if n not in self.short:
+            r = self.rebuild(n, lambda f, _: self.reduce(f))
+            if r[0] == APP and r[1][0][0] == LAM:
+                r = self.reduce(self.instantiate(r[1][0][1][1], r[1][1]))
+            self.short[n] = r
+        return self.short[n]
+
+
+def read(path, terms):
+    data = open(path, "rb").read()
+    if data[:4] != b"K1\0\x02":
+        sys.exit(f"{path} is not a file from `heather wire`")
+    at, nodes = 4, []
+
+    def num(size):
+        nonlocal at
+        at += size
+        return int.from_bytes(data[at - size:at], "little")
+
+    def many(f):
+        return tuple(f() for _ in range(num(4)))
+
+    def level():
+        return num(8), many(lambda: (num(2), num(8)))
+
+    def expr():
+        return nodes[num(4)]
+
+    kinds = {"e": expr, "v": lambda: num(4), "c": lambda: num(4), "n": lambda: num(8),
+             "l": level, "L": lambda: many(level), "N": lambda: many(lambda: num(8))}
+
+    def field():
+        return ("plain", expr()) if num(1) == 0 else ("rec", num(2), many(expr), many(expr))
+
+    def declaration():
+        """Its statement and its value, which is None for a type."""
+        tag = num(1)
+        if tag == 0:
+            return ("axiom", num(2), expr()), None, False
+        if tag == 1:
+            params, ty, body = num(2), expr(), expr()
+            return ("def", params, ty), body, num(1) == 1
+        if tag == 2:
+            return ("inductive", num(2), num(1), many(expr),
+                    many(lambda: (many(expr), level(), many(lambda: (many(field), many(expr)))))), None, False
+        return ("coinductive", num(2), many(expr), many(expr), level(), many(field)), None, False
+
+    for _ in range(num(4)):
+        tag = num(1)
+        nodes.append(terms.node(tag, *(kinds[c]() for c in FIELDS[tag])))
+    out = many(declaration)
+    if at != len(data):
+        sys.exit(f"{path}: {len(data) - at} bytes are left over")
+    return out
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    sys.setrecursionlimit(1_000_000)
+    terms = Terms()
+    old, new = (read(p, terms) for p in sys.argv[1:])
+
+    def same(x, y):
+        if isinstance(x, Node) and isinstance(y, Node):
+            return terms.reduce(x) is terms.reduce(y)
+        if isinstance(x, tuple) and isinstance(y, tuple):
+            return len(x) == len(y) and all(map(same, x, y))
+        return x == y
+
+    if len(old) != len(new):
+        print(f"{len(old)} declarations before, {len(new)} after")
+        return 1
+    # A definition is unfolded in other declarations, so its value is part of what it says.
+    says, proofs = [], []
+    for i, (a, b) in enumerate(zip(old, new)):
+        if not same(a[0], b[0]) or a[2] != b[2] or a[2] and not same(a[1], b[1]):
+            says.append(i)
+        elif not same(a[1], b[1]):
+            proofs.append(i)
+    print(f"{len(old)} declarations: {len(says)} say something else, {len(proofs)} have another proof"
+          + (f". The first is number {(says or proofs)[0]}" if says or proofs else ""))
+    return 1 if says else 0
+
+
+if __name__ == "__main__":
+    threading.stack_size(512 << 20)
+    code = []
+    t = threading.Thread(target=lambda: code.append(main()))
+    t.start()
+    t.join()
+    sys.exit(code[0] if code else 2)

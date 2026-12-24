@@ -53,6 +53,7 @@ Proofs, library and tests:
 - [Program and proof style](library/program-and-proof-style.md): how definitions, data and proofs about programs should read.
 - [How much work a program does](library/cost-design.md): how a theorem speaks of comparisons, copies and rounds, and the mathematics for it in `lib/std/cost`.
 - [What the surface is getting](library/surface-plan.md): the notation, tactics and names being brought back or improved, and where each stands.
+- [The spelling pass](library/spelling-pass.md): the plan for writing all of `lib/` in the agreed spelling at once, and how to show that nothing else changed.
 - [Testing generated terms](testing-generated-terms.md): the axes a test of generated terms varies.
 - [Tests versus theorems](test-value-audit.md): when a claim is a Rust test and when a theorem.
 - [Projects and packaging](infrastructure/projects-and-packaging-design.md): a project of your own, how the library is found, and what an installed copy is.
