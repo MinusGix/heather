@@ -24,6 +24,26 @@ namespace Native {
             args: List<Nat>
         }
 
+        // What a value costs. `time` is when it is there, if operations that don't need each other run
+        // side by side, so of several arguments the latest counts. `work` adds up all operations, and
+        // decides only between ways that take the same time: it counts a part that is used twice as
+        // two, so in a long row it says little.
+        struct Cost {
+            time: Nat,
+            work: Nat
+        }
+
+        namespace Cost {
+            fn none → Cost() { Cost::mk(0, 0) }
+
+            // An operation at this price, on arguments that cost `c`.
+            fn after(price: Nat, c: Cost) → Cost { Cost::mk(price + c.time, price + c.work) }
+
+            fn both(a, b: Cost) → Cost { Cost::mk(max(a.time, b.time), a.work + b.work) }
+
+            fn at_most(a, b: Cost) → Bool { Bool::or(leb(Succ(a.time), b.time), Bool::and(leb(a.time, b.time), leb(a.work, b.work))) }
+        }
+
         struct Class(p: Property) {
             ty: Ty,
             // What is known about the value.
@@ -36,7 +56,7 @@ namespace Native {
             // The cheapest of those that code may write here, and what it costs with all that it
             // needs.
             cheap: Option<Node>,
-            cost: Nat,
+            cost: Cost,
             // Classes that are computed from this one.
             users: List<Nat>,
             // The class that speaks for this one, if it isn't this one.

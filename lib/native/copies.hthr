@@ -1,0 +1,51 @@
+// The code of the library's `copy_over`: a call of the routine that is one `rep movsb`.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+import std::data::list::list;
+import std::word;
+import std::data::list::copied;
+import self::table;
+import self::value;
+import self::scope;
+import self::op;
+import self::code;
+import self::given;
+import self::program;
+import self::native;
+
+namespace Native {
+    // The number of this routine. Those of other functions are the digests of their names, which
+    // are far larger, and the ones below 16 are for routines without code in this language.
+    fn copy_routine → Routine { Routine::mk(16, [Ty::buffer(Width::w8), Ty::buffer(Width::w8)], [[Ty::buffer(Width::w8)]]) }
+
+    // A program has no code of its own for `copy`.
+    fn Copies(p: Program()) → Sort {
+        match p(Given::routine(Given::copy)) {
+            None => Unit,
+            Some(_) => Empty
+        }
+    }
+
+    theorem copies(p: Program(), h: Copies(p), to, from: List<u8>): Returns(p)(Given::routine(Given::copy), (to, (from, ())), Inl((copied(to, from), ()))) {
+        have by_code: (c: Option<Code(Given::ways(Given::copy), Table::of_list(Given::params(Given::copy)))>) → (match c {
+            None => Unit,
+            Some(_) => Empty
+        }) → RunsOnce(RunsTo(p, 0), Given::routine(Given::copy), c, (to, (from, ())), Inl((copied(to, from), ()))) := |c| match c {
+            None => |_| Refl(),
+            Some(_) => |no| false_elim(no)
+        };
+        ⟨1, by_code(_, h)⟩
+    }
+
+    fn copy_code → Code(copy_routine.ways, Table::of_list(copy_routine.params)) { Code::call(copy_routine.ways, Table::of_list(copy_routine.params), Given::routine(Given::copy), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), ())), (In::here(_, _), ())) }
+
+    fn copy_native → Native(copy_over) {
+        let bytes = |xs: List<u8>| (xs, ());
+        let one = [Ty::buffer(Width::w8)];
+        NativeCode::mk(Routine::mk(16, [Ty::buffer(Width::w8), Ty::buffer(Width::w8)], [[Ty::buffer(Width::w8)]]), Passing::takes(List<u8>, one, bytes, _, _, _, |_| Passing::takes(List<u8>, one, bytes, _, _, _, |_| Passing::gives(List<u8>, [one], |r| Inl((r, ()))))), copy_code, |p| Copies(p),
+            |p, found, h| |to, _, from, _| returns_right(p, copy_routine, copy_code, found, (to, (from, ())), Inl((copied(to, from), ())), ⟨Inl((copied(to, from), ())), (copies(p, h, to, from), Refl())⟩))
+    }
+
+    register native copy_native;
+}

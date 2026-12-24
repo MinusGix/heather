@@ -11,6 +11,7 @@ import native::value;
 import native::scope;
 import native::op;
 import native::code;
+import self::same;
 import self::terms;
 
 namespace Native {
@@ -171,6 +172,73 @@ namespace Native {
             right: (v: Vals(vars)) → ConstantsAre(vars, k, v) → AllTrue(n)(worth(when, v)) → Replaces(old, new, v)
         }
 
+        // What a rule does to an expression, apart from what the compiler computes from constants.
+        // Nothing depends on this, except how fast the optimizer is.
+        inductive Effect {
+            // Fewer operations.
+            shorter,
+            // The same operations in another order, for a rule about a constant. Without one it would
+            // also be `x <= z - y` and `y <= z - x`, which go back and forth.
+            reordered,
+            // Others.
+            reshaped
+        }
+
+        // The operations of expressions that code has to do: how many, and the sum of their
+        // numbers, which tells the same ones from others.
+        struct ToDo {
+            count: Nat,
+            sum: Nat,
+            nothing: Bool
+        }
+
+        fn is_marked(vars: List<Ty>, t: Ty, x: In<Ty>(vars, t)) → List<Bool> → Bool {
+            match x {
+                here(_, _) => |known| match known {
+                    Nil => false,
+                    Cons(k, _) => k
+                },
+                there(_, _, _, _) with (ih) => |known| match known {
+                    Nil => false,
+                    Cons(_, known) => ih(known)
+                }
+            }
+        }
+
+        fn to_do(known: List<Bool>, vars, ts: List<Ty>, c: Terms(vars, ts)) → ToDo {
+            match c {
+                none => ToDo::mk(0, 0, true),
+                var (t, _, x, _) with (rest) => match is_marked(vars, t, x)(known) {
+                    true => rest,
+                    false => ToDo::mk(rest.count, rest.sum, false)
+                },
+                op(o, _, _, _) with (inside, rest) => match inside.nothing {
+                    true => rest,
+                    false => ToDo::mk(inside.count + rest.count + 1, inside.sum + rest.sum + op_number(o), false)
+                }
+            }
+        }
+
+        fn some_marked(known: List<Bool>) → Bool {
+            match known {
+                Nil => false,
+                Cons(k, _) with (ih) => Bool::or(k, ih)
+            }
+        }
+
+        fn effect_of(known: List<Bool>, old, new: ToDo) → Effect {
+            match same(old.count, new.count) {
+                true => match Bool::and(some_marked(known), same(old.sum, new.sum)) {
+                    true => Effect::reordered,
+                    false => Effect::reshaped
+                },
+                false => match leb(new.count, old.count) {
+                    true => Effect::shorter,
+                    false => Effect::reshaped
+                }
+            }
+        }
+
         // A rule that needs no more than its tests and the values of the constants. `known` marks
         // the variables that have to be constants. The compiler can compute the new side from them,
         // and find that there is none. `name` is the declaration that it comes from, for reports.
@@ -180,13 +248,14 @@ namespace Native {
             vars: List<Ty>,
             top: Op,
             args: Terms(vars, takes(top)),
+            effect: Effect,
             n: Nat,
             when: Terms(vars, tests(n)),
             new: (k: Constants(vars)) → Option<Same(vars, gives(top), Terms::op(top, Nil, args, Terms::none), n, when, k)>
         }
 
         // One whose new side is always the same.
-        fn Equation::plain(known: List<Bool>, vars: List<Ty>, top: Op, args: Terms(vars, takes(top)), n: Nat, when: Terms(vars, tests(n)), new: Terms(vars, [gives(top)]), right: (v: Vals(vars)) → AllTrue(n)(worth(when, v)) → Replaces(Terms::op(top, Nil, args, Terms::none), new, v)) → Equation { Equation::mk(Nil, known, vars, top, args, n, when, |_| Some(Same::mk(new, |v, _, h| right(v, h)))) }
+        fn Equation::plain(known: List<Bool>, vars: List<Ty>, top: Op, args: Terms(vars, takes(top)), n: Nat, when: Terms(vars, tests(n)), new: Terms(vars, [gives(top)]), right: (v: Vals(vars)) → AllTrue(n)(worth(when, v)) → Replaces(Terms::op(top, Nil, args, Terms::none), new, v)) → Equation { Equation::mk(Nil, known, vars, top, args, effect_of(known, to_do(known, vars, _, Terms::op(top, Nil, args, Terms::none)), to_do(known, vars, _, new)), n, when, |_| Some(Same::mk(new, |v, _, h| right(v, h)))) }
 
         // What a `rule theorem` says, as expressions: under the tests `when`, the operation `top` on
         // `args` can be replaced by `new`.

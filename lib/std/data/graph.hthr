@@ -1,3 +1,0 @@
-// Minimum spanning trees. Shortest paths are in `std::graph::shortest`.
-export import self::graph::kruskal;
-export import self::graph::kruskal_paths;

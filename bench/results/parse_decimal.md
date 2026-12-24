@@ -1,6 +1,6 @@
 # parse_decimal: short inputs, and an answer with two shapes
 
-2026-12-24 11:13 UTC, commit 50e2567f4  
+2026-12-24 13:05 UTC, commit 7bd18ad01  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,11 +10,11 @@ Cycles for one number: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 600 | 27.89 (28.46) | 31.37 (32.02) | 31.88 (32.74) | 22.59 (23.85) |
-| 20,000 | 64.26 (65.37) | 56.98 (57.73) | 57.32 (57.60) | 49.85 (51.99) |
-| 600,000 | 70.14 (71.53) | 64.65 (70.69) | 63.18 (65.00) | 58.67 (59.41) |
-| instructions | 169.59 | 176.17 | 176.17 | 141.14 |
-| bytes of code | 181 | 113 | 113 | 78 |
+| 600 | 31.58 (32.18) | 30.40 (33.14) | 32.58 (33.14) | 23.66 (23.79) |
+| 20,000 | 68.14 (68.46) | 57.16 (58.02) | 56.69 (57.25) | 51.92 (51.98) |
+| 600,000 | 71.56 (72.61) | 61.05 (61.50) | 59.97 (63.98) | 55.03 (57.15) |
+| instructions | 170.59 | 176.17 | 176.17 | 141.14 |
+| bytes of code | 182 | 113 | 113 | 78 |
 
 ## Heather
 
@@ -107,12 +107,12 @@ L7:                                              0.98  mov eax,0x1
     1.00  setbe al                                     nop DWORD PTR [rax+rax*1+0x0]
     1.00  ret
 a call starts here:
+    1.00  cld
     1.00  call L7
     1.00  cmp eax,0x0
     1.00  jne L1
           ud2
           cs nop WORD PTR [rax+rax*1+0x0]
-          nop
 ```
 
-`instructions` in bench/programs.toml is 169.59 for this machine code.
+`instructions` in bench/programs.toml is 170.59 for this machine code.

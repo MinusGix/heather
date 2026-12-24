@@ -34,6 +34,13 @@ namespace List<A, B: AddCommMonoid> {
         }
     }
 
+    theorem sum_map<C>(xs: List<C>, g: C → A, f: A → B): map(xs, g).sum(f) ≈ xs.sum(λ x => f(g(x))) {
+        match xs {
+            Nil => B.refl(0),
+            Cons(x, _) with (ih) => B.add_congr(B.refl(f(g(x))), ih)
+        }
+    }
+
     theorem sum_congr(xs: List<A>, { f, g: A → B }): (∀ x: A, Mem(x, xs) → f(x) ≈ g(x)) → xs.sum(f) ≈ xs.sum(g) {
         match xs {
             Nil => λ h => B.refl(0),
@@ -117,6 +124,36 @@ namespace FinSet<A: Compare, B: AddCommMonoid> {
     }
 
     theorem sum_add(s: FinSet<A>, f, g: A → B): s.sum(λ a => f(a) + g(a)) ≈ s.sum(f) + s.sum(g) { List::sum_add(s.elems, f, g) }
+}
+
+// The list in place of a set may have more, and some of it twice.
+theorem FinSet::sum_le_list<A: Compare>(xs: List<A>, f: A → ℕ): ∀ s: FinSet<A>, (∀ a: A, s.has(a) = true → Mem(a, xs)) → s.sum(f) <= xs.sum(f) {
+    match xs {
+        Nil => λ s none => {
+            have gone: s = FinSet::empty := FinSet::ext(λ a => by ground(none(a), Mem, FinSet::has_empty(a)));
+            rw(gone);
+            by omega
+        },
+        Cons(x, t) with (ih) => λ s all => if here: s.has(x) = true {
+            let rest: FinSet<A> := s - FinSet::single(x);
+            have parts: s = FinSet::single(x) | rest := FinSet::ext(λ a => by ground(FinSet::has_union(FinSet::single(x), rest, a), FinSet::has_diff(s, FinSet::single(x), a), FinSet::has_single(x, a), A.eq_bit(a, x), here));
+            have new: rest.has(x) = false := by ground(FinSet::has_diff(s, FinSet::single(x), x), FinSet::has_single(x, x), A.eq_bit(x, x));
+            have total: s.sum(f) = f(x) + rest.sum(f) := trans(_, _, _, cong(λ s => s.sum(f), _, _, parts), FinSet::sum_insert(new, f));
+            have less: rest.sum(f) <= t.sum(f) := ih(rest, λ a m => match all(a, by ground(FinSet::has_diff(s, FinSet::single(x), a), m)) {
+                Inl(same) => by ground(same, new, m),
+                Inr(m) => m,
+            });
+            have whole: ([x, ..t]).sum(f) = f(x) + t.sum(f) := Refl();
+            by omega
+        } else {
+            have less := ih(s, λ a m => match all(a, m) {
+                Inl(same) => by ground(same, here, m),
+                Inr(m) => m,
+            });
+            have whole: ([x, ..t]).sum(f) = f(x) + t.sum(f) := Refl();
+            by omega
+        },
+    }
 }
 
 theorem FinSet::sum_swap<A: Compare, C: Compare, B: AddCommMonoid>(s: FinSet<A>, t: FinSet<C>, f: A → C → B): s.sum(λ a => t.sum(f(a))) ≈ t.sum(λ c => s.sum(λ a => f(a, c))) {

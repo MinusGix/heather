@@ -27,7 +27,7 @@ others keeps this up to date, merges tested branches into `master` and pushes it
 | **Records** | `issues/`, `work/`, `docs/roadmap.md` | issue cleanup | Others touch only the issues of their own work |
 | **Scripts** | `scripts/`, `.github/` | scripts | |
 
-A small change in another area is fine if you say so in the commit. For a large one, ask its thread.
+A small change in another area is fine if you say so in the commit. For a large one, ask its thread. Nobody has to ask Minus for either ("we should avoid *overly* constraining our subthreads", 2026-12-24). The kernel and the rules of the language are the exception.
 
 ## Where threads meet
 

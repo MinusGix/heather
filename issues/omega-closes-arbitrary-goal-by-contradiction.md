@@ -60,3 +60,14 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/omega-clos
 ## Log
 
 - 2026-12-24: Two more rows for `Int`, both "unsupported goal or hypothesis": `(OfNat(n): Int) < OfNat(Succ(n))` and `(NegSucc(n): Int) < OfNat(0)`. Three bugs that look like missing rows have issues: a goal in an arm with braces ([[arm-in-a-block-loses-its-order]]), a `λ` or a pair around a `%` ([[omega-opens-no-redex-with-a-remainder]]), and an argument for an open proposition ([[tactic-under-an-unknown-proposition]]).
+- 2026-12-24: Words, from the running time of loops in compiled code (`lib/std/cost/native`). There a test is a `Bool`:
+
+  | Goal | `omega` | `ground` |
+  |---|---|---|
+  | `a.unsigned_lt_bit(b) = true ⊢ a.toNat() < b.toNat()` | "counterexample", which is false | yes |
+  | `(lo < hi && hi <= n) = true ⊢ lo.toNat() < n.toNat()` | the same | yes |
+  | `i < n ⊢ (n - (i + 1)).toNat() < (n - i).toNat()` | yes | no |
+  | `i.unsigned_lt_bit(n) = true ⊢ (n - (i + 1)).toNat() < (n - i).toNat()` | "counterexample" | no |
+  | `⊢ (BitVec::ofNat(n): u64).toNat() <= n` | "counterexample", though it proves `… < 2^64` | yes |
+
+  The fourth row is what every loop with a counter needs: `omega` knows subtraction, `ground` knows the test, and neither knows both. `is_below` in `lib/std/cost/native/function.hthr` is the step between them.

@@ -105,4 +105,4 @@ If the name gets the new meaning everywhere one day, nothing that is accepted no
 
 ## Log
 
-- 2026-12-24: Another one of these: `only_these` in `examples/compiler-sketch/references/programs.hthr`, a function that changes one kind of node in a program and leaves the others. The arm `_ => c` gave back the whole program at every node. It is written with one arm for each constructor now.
+- 2026-12-24: Another one of these: `only_these` in `lib/native/owning/examples/programs.hthr`, a function that changes one kind of node in a program and leaves the others. The arm `_ => c` gave back the whole program at every node. It is written with one arm for each constructor now.
