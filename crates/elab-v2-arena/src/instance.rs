@@ -193,14 +193,15 @@ impl Arena {
     }
 
     fn weight(&mut self, t: E) -> Result<Size> {
-        self.size_by(t, |a, e| Ok((1, if let App(f, x) | Pi(f, x) | Lam(f, x) = a.get(e) { vec![f, x] } else { vec![] })))
+        self.size_by(t, |a, e| Ok((1, a.get(e).children().collect())))
     }
 
     // An alias is as large as what it stands for, wherever it occurs.
     fn unfolded_weight(&mut self, module: &Module, t: E) -> Result<Size> {
         self.size_by(t, |a, e| {
             let e = a.whnf(module, e, 0)?;
-            if let Pi(x, y) | Lam(x, y) = a.get(e) { return Ok((1, vec![x, y])) }
+            // Only types: `1000000 * n + 1` opens to one `Succ` after another.
+            if let Pi(x, y) | Lam(x, y) | Sigma(x, y) = a.get(e) { return Ok((1, vec![x, y])) }
             let (_, args) = a.head_args(e);
             Ok((1 + args.len(), args))
         })
