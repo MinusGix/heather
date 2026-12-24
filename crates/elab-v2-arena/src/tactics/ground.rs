@@ -51,6 +51,9 @@ struct Fact { prop: Local, proof: Local }
 #[derive(Clone, Copy)]
 struct Equation { ty: Local, left: Local, right: Local, proof: Local }
 
+/// Replace `from` by `to`, and perhaps a proof that the two are equal, with their type.
+struct Swap { from: Local, to: Local, path: Option<(Local, Local)> }
+
 #[derive(Clone)]
 struct State {
     facts: Vec<Fact>,
@@ -140,6 +143,14 @@ struct Ground<'e, 'a, 'b> {
     masks: Table<u128>,
     rooted: Table<bool>,
     values: Table<Local>,
+    /// For a call up to a proof in bars, the first one that it was seen with.
+    first: HashMap<Local, Local>,
+    /// The calls whose first proof only exists in a branch, in order.
+    passing: Vec<Local>,
+    carrying: Table<bool>,
+    /// Whether a replacement without an equation came to a proof in bars.
+    left: bool,
+    inner_places: Table<Local>,
     small: HashMap<u32, bool>,
     folds: HashMap<u32, Option<evaluate::Fold>>,
     sizes: Table<u64>,
@@ -377,7 +388,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         Ok(Self {
             el, d, inside: 0, context: vec![], variables: vec![], holes: vec![], places: Table::default(), fixed: HashMap::default(), atoms: Table::default(), focus: vec![], listed, names: known.iter().map(|(id, k)| (*k, *id)).collect(), known, theorems: Default::default(), walks: Walks::default(), rules: vec![], offers: vec![], loose: false, loose_levels: vec![], unequal: vec![], kept: HashSet::default(), trying: vec![], unused: vec![], copies: Table::default(),
             universes: HashMap::default(), lists: HashMap::default(), known_lists: HashMap::default(), bodies: HashMap::default(), starts: HashMap::default(), masks: Table::default(), rooted: Table::default(),
-            values: Table::default(), small: HashMap::default(), folds: HashMap::default(), sizes: Table::default(),
+            values: Table::default(), first: HashMap::default(), passing: vec![], carrying: Table::default(), left: false, inner_places: Table::default(), small: HashMap::default(), folds: HashMap::default(), sizes: Table::default(),
             open: Table::default(), claims: Table::default(), lawful: HashMap::default(),
             blocked: Table::default(), blocker: None, opening: false, less: vec![], hopeless: HashSet::default(), gaps: HashSet::default(), gap: false, doubts: vec![], models: VecDeque::new(), given: HashSet::default(), plain: HashSet::default(), near: None, lemmas: vec![], sums: HashMap::default(), scope: vec![], assumed: HashMap::default(), cases: Table::default(), truth, boolean, number_test: None, splits: 0, path: vec![], steps: 0, stuck: None,
         })
@@ -641,10 +652,15 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         Ok(x)
     }
 
-    fn place(&mut self, ty: Local) -> Result<Local> {
-        if let Some(&x) = self.places.get(&ty) { return Ok(x) }
+    fn place(&mut self, ty: Local) -> Result<Local> { Self::kept(self, ty, |g| &mut g.places) }
+
+    /// Another one, for a motive inside of a motive.
+    fn inner_place(&mut self, ty: Local) -> Result<Local> { Self::kept(self, ty, |g| &mut g.inner_places) }
+
+    fn kept(&mut self, ty: Local, table: impl Fn(&mut Self) -> &mut Table<Local>) -> Result<Local> {
+        if let Some(&x) = table(self).get(&ty) { return Ok(x) }
         let x = self.variable(ty)?;
-        self.places.insert(ty, x);
+        table(self).insert(ty, x);
         Ok(x)
     }
 
@@ -725,21 +741,62 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
 
     /// `x` with `to` wherever `from` was.
     fn swapped(&mut self, x: Local, from: Local, to: Local) -> Result<Local> {
-        self.swap_at(x, from, to, &mut HashMap::default())
+        self.swap_at(x, &Swap { from, to, path: None }, &mut HashMap::default())
     }
 
-    fn swap_at(&mut self, x: Local, from: Local, to: Local, memo: &mut HashMap<Local, Local>) -> Result<Local> {
-        if x == from { return Ok(to) }
-        if !self.may_have(x, from)? { return Ok(x) }
+    /// The same for the two sides of an equation. Proofs in bars go along it.
+    fn swapped_along(&mut self, x: Local, from: Local, to: Local, ty: Local, proof: Local) -> Result<Local> {
+        self.swap_at(x, &Swap { from, to, path: Some((ty, proof)) }, &mut HashMap::default())
+    }
+
+    fn swap_at(&mut self, x: Local, s: &Swap, memo: &mut HashMap<Local, Local>) -> Result<Local> {
+        if x == s.from { return Ok(s.to) }
+        if !self.may_have(x, s.from)? { return Ok(x) }
         if let Some(&y) = memo.get(&x) { return Ok(y) }
         self.el.a.tick(0)?;
         let old = self.el.a.get(x);
-        let y = if self.is_fixed(x, from)? { x } else {
-            let node = old.map(|y, _| self.swap_at(y, from, to, memo))?;
+        let y = if self.is_fixed(x, s.from)? { x } else if let N::App(f, p) = old && self.carries(x)? {
+            let g = self.swap_at(f, s, memo)?;
+            let q = self.carried(f, p, s)?;
+            if (g, q) == (f, p) { x } else { self.el.a.put(N::App(g, q))? }
+        } else {
+            let node = old.map(|y, _| self.swap_at(y, s, memo))?;
             if node == old { x } else { self.el.a.put(node)? }
         };
         memo.insert(x, y);
         Ok(y)
+    }
+
+    /// Whether `x` is a call up to a proof in bars. Any other proof does as
+    /// well, so what stands there says nothing.
+    fn carries(&mut self, x: Local) -> Result<bool> {
+        if let Some(&b) = self.carrying.get(&x) { return Ok(b) }
+        let N::App(f, _) = self.el.a.get(x) else { return Ok(false) };
+        let b = self.el.a.is_closed(x) && self.el.a.call_takes_bars(self.el.module, f);
+        self.carrying.insert(x, b);
+        Ok(b)
+    }
+
+    /// The parts of a term but for its proofs in bars.
+    fn telling(&mut self, x: Local) -> Result<impl Iterator<Item = Local> + use<>> {
+        let node = self.el.a.get(x);
+        let n = if self.carries(x)? { 1 } else { usize::MAX };
+        Ok(node.children().take(n))
+    }
+
+    /// The proof `p` in `f(p)`, for `f` after the replacement.
+    fn carried(&mut self, f: Local, p: Local, s: &Swap) -> Result<Local> {
+        // Without an equation, both sides compute to the same.
+        let Some((ty, path)) = s.path else { self.left = true; return Ok(p) };
+        let Some(N::Pi(claim, _)) = self.type_of(f)?.map(|ty| self.el.a.get(ty)) else { return Err(err("ground: a proof of unknown type")) };
+        if !self.occurs(claim, s.from)? { return Ok(p) }
+        let z = self.inner_place(ty)?;
+        let same = self.equal(ty, s.from, z)?;
+        let w = self.inner_place(same)?;
+        let claim = self.swapped_along(claim, s.from, z, ty, w)?;
+        let inner = self.lambda(same, w, claim)?;
+        let motive = self.lambda(ty, z, inner)?;
+        self.el.a.put(N::J(motive, p, path))
     }
 
     /// Whether `x` is a use of a theorem. One argument can be the proof of a
@@ -784,15 +841,21 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
     /// in another argument, as the types in a projection from that variable.
     fn is_typed_by(&mut self, x: Local, part: Local) -> Result<bool> {
         if self.rooted.get(&x) == Some(&false) { return Ok(false) }
-        let args = self.el.a.head_args(x).1;
+        let mut args = vec![];
+        let mut call = x;
+        while let N::App(f, a) = self.el.a.get(call) {
+            if !self.carries(call)? { args.push(a); }
+            call = f;
+        }
         if !self.rooted.contains_key(&x) {
-            let rooted = args.iter().any(|&a| self.source(a).is_some());
+            let mut rooted = false;
+            for &a in &args { rooted = rooted || self.source(a)?.is_some(); }
             self.rooted.insert(x, rooted);
             if !rooted { return Ok(false) }
         }
         if !self.may_have(x, part)? { return Ok(false) }
         for &a in &args {
-            let Some(v) = self.root(a) else { continue };
+            let Some(v) = self.root(a)? else { continue };
             if a == part || v == part || !self.is_in_type(a, part)? { continue }
             for &b in &args { if b != a && self.occurs(b, part)? { return Ok(true) } }
         }
@@ -802,12 +865,21 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
     /// The variable or use of a theorem that `x` is, or is a field of. The
     /// variables of a rule don't count: their types get the same replacements
     /// in the end.
-    fn root(&self, x: Local) -> Option<Local> {
-        self.source(x).filter(|x| !matches!(self.el.a.get(*x), N::Meta(_)) || self.context.contains(x) || self.scope.contains(x))
+    fn root(&mut self, x: Local) -> Result<Option<Local>> {
+        let found = self.source(x)?;
+        Ok(found.filter(|x| !matches!(self.el.a.get(*x), N::Meta(_)) || self.context.contains(x) || self.scope.contains(x)))
     }
 
     /// The same, with the variables of rules.
-    fn source(&self, mut x: Local) -> Option<Local> {
+    fn source(&mut self, x: Local) -> Result<Option<Local>> {
+        if let Some(v) = self.variable_in(x) { return Ok(Some(v)) }
+        // A proof in bars is about the other arguments too, whatever it is made of.
+        if !self.el.a.in_bars(self.el.module, x) { return Ok(None) }
+        let ty = self.type_of(x)?;
+        Ok(ty.filter(|&ty| matches!(self.el.a.get(ty), N::Squash(_))).map(|_| x))
+    }
+
+    fn variable_in(&self, mut x: Local) -> Option<Local> {
         loop {
             x = match self.el.a.get(x) {
                 N::Meta(_) => return Some(x),
@@ -830,7 +902,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         if !matches!(self.el.a.get(x), N::App(..)) { return Ok(false) }
         if self.is_opaque(x) { return Ok(true) }
         for a in self.el.a.head_args(x).1 {
-            let Some(v) = self.root(a) else { continue };
+            let Some(v) = self.root(a)? else { continue };
             let N::Meta(m) = self.el.a.get(v) else { return Ok(true) };
             let ty = self.el.a.meta_type(m);
             if self.is_open(ty)? { return Ok(true) }
@@ -867,7 +939,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
             if x == part { return Ok(true) }
             if !self.may_have(x, part)? || !seen.insert(x) || self.is_fixed(x, part)? { continue }
             self.el.a.tick(0)?;
-            todo.extend(self.el.a.get(x).children());
+            todo.extend(self.telling(x)?);
         }
         Ok(false)
     }
@@ -880,7 +952,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         self.el.a.tick(0)?;
         let mut found = false;
         if !self.is_fixed(x, part)? {
-            for y in self.el.a.get(x).children() { found = found || self.mentions_too(y, part, memo)?; }
+            for y in self.telling(x)? { found = found || self.mentions_too(y, part, memo)?; }
         }
         memo.insert((x, part), found);
         Ok(found)
@@ -934,10 +1006,42 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
 
     /// `|y, _| p[y]`, where `p` has `from` in the places of `y`.
     fn motive(&mut self, ty: Local, from: Local, start: Local, p: Local) -> Result<Local> {
+        if let Some(motive) = self.plain_motive(ty, from, start, p)? { return Ok(motive) }
+        self.motive_of(ty, start, |g, y, path| if from == start { g.swapped_along(p, from, y, ty, path) } else { g.swapped(p, from, y) })
+    }
+
+    /// The same for the left side of an equation in the places of `y`, to go back from the right one.
+    fn motive_back(&mut self, e: &Equation, p: Local) -> Result<Local> {
+        if let Some(motive) = self.plain_motive(e.ty, e.left, e.right, p)? { return Ok(motive) }
+        self.motive_of(e.ty, e.right, |g, y, path| {
+            // From the left side to `y`.
+            let z = g.inner_place(e.ty)?;
+            let (step, claim) = (g.equal(e.ty, e.right, z)?, g.equal(e.ty, e.left, z)?);
+            let inner = g.el.a.put(N::Lam(step, claim))?;
+            let motive = g.lambda(e.ty, z, inner)?;
+            let whole = g.el.a.put(N::J(motive, e.proof, path))?;
+            g.swapped_along(p, e.left, y, e.ty, whole)
+        })
+    }
+
+    /// The motive if no proof in bars has to go along the equation, as is usual.
+    fn plain_motive(&mut self, ty: Local, from: Local, start: Local, p: Local) -> Result<Option<Local>> {
         let y = self.place(ty)?;
+        self.left = false;
         let body = self.swapped(p, from, y)?;
-        let path = self.equal(ty, start, y)?;
-        let inner = self.el.a.put(N::Lam(path, body))?;
+        if self.left { return Ok(None) }
+        let same = self.equal(ty, start, y)?;
+        let inner = self.el.a.put(N::Lam(same, body))?;
+        self.lambda(ty, y, inner).map(Some)
+    }
+
+    /// `|y, path| body`, for `path: start == y`.
+    fn motive_of(&mut self, ty: Local, start: Local, body: impl FnOnce(&mut Self, Local, Local) -> Result<Local>) -> Result<Local> {
+        let y = self.place(ty)?;
+        let same = self.equal(ty, start, y)?;
+        let path = self.place(same)?;
+        let body = body(self, y, path)?;
+        let inner = self.lambda(same, path, body)?;
         self.lambda(ty, y, inner)
     }
 
@@ -971,9 +1075,9 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
             s.goal = goal;
             if let Some(e) = self.redex(&s, goal)? {
                 let back = self.turned(e.ty, e.left, e.proof)?;
-                let motive = self.motive(e.ty, e.left, e.right, goal)?;
+                let motive = self.motive_back(&e, goal)?;
                 moves.push((motive, back));
-                s.goal = self.swapped(goal, e.left, e.right)?;
+                s.goal = self.swapped_along(goal, e.left, e.right, e.ty, e.proof)?;
                 continue;
             }
             if let Some((call, body)) = self.unlocked(&s, goal, &opened)? {
@@ -1071,10 +1175,12 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
             N::Pi(p, q) => {
                 let x = self.assume((goal, 0, 0, p), None)?;
                 self.scope.push(x);
+                let passing = self.passing.len();
                 if self.claims(p)? { s.queue.push_back(Fact { prop: p, proof: x }) }
                 s.goal = self.el.a.sub(q, x)?;
                 let proof = self.solve(s)?;
                 self.scope.pop();
+                self.leave_branch(passing);
                 let Some(proof) = proof else { return Ok(None) };
                 return self.lambda(p, x, proof).map(Some);
             }
@@ -1278,7 +1384,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
                 if self.claims(t)? { branch.queue.push_back(Fact { prop: t, proof: x }) }
             }
             if !self.claims(ty)? { branch.queue.push_back(Fact { prop: same, proof: e }) }
-            let before = self.scope.len();
+            let (before, passing) = (self.scope.len(), self.passing.len());
             self.scope.extend(binders.iter().map(|b| b.0));
             self.given.extend(binders.iter().map(|b| b.0));
             let proof = match self.recall(goal)? {
@@ -1291,6 +1397,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
                 }
             };
             self.scope.truncate(before);
+            self.leave_branch(passing);
             let Some(proof) = proof else { return Ok(None) };
             let used = self.uses(proof, &binders)?;
             // This branch didn't need its case, so it proves the goal outright.

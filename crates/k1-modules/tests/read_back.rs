@@ -183,9 +183,9 @@ fn other_forms_read_back() {
     shows("of_numbers", "(n: Nat, m: Nat): n / 3 + n % m == 2");
     shows("element", "(x: List<u8>, n: Nat, h: n < len(x), h1: x[n] == 7): x[n] + x[n] == x[n]");
     shows("element_of_word", "(x: List<List<Nat>>, y: u64, h: y.toNat() < len(x), n: Nat, h1: n < len(x[y])): x[y] == Nil");
-    // A proof with a name is part of what was said.
+    // Any proof does, so it isn't shown.
     shows("element_by_name", "(x: List<Nat>, n: Nat, h: n < len(x)): x[n] == 7");
-    shows("element_twice", "(x: List<Nat>, n: Nat, h: n < len(x), h1: n < len(x)): x[n] == at(x, n, h1)");
+    shows("element_twice", "(x: List<Nat>, n: Nat, h: n < len(x), h1: n < len(x)): x[n] == x[n]");
     shows("guarded", "(x: List<u8>, y: u64, z: u64, v: u8, h: z.toNat() <= len(x)): \
         (if y < z && x[y] != v { 1 } else if z <= y || x[y] == v { 2 } else { 3 }) == 1");
     shows("powers", "(A: Sort(u0), inst x: OrderedRing<A>, y: A, n: Nat, z: y ^ 2 ≈ y, v: |y ^ n - 1| <= 2 ^ n): -(y ^ 2) ≈ (-y) ^ (n + 2)");

@@ -1,6 +1,6 @@
 ---
 title: The elaborator refuses f(k, p) for f(k, q), though all proofs of ∥P∥ are the same
-status: open
+status: closed
 labels: [elaborator,ergonomics,proofs]
 area: language
 milestone: [math-finite]
@@ -52,3 +52,39 @@ declaration). I didn't find the reason. Perhaps an open hole on one side was ski
 ## Done when
 
 The second theorem checks, `ring` treats both as one number, and trial 6 checks without `K.same_of_eq(Refl())`.
+
+## Done for proofs in bars (2026-12-24)
+
+All of the above checks, and trial 6 has none of its detours left. How it works (`crates/elab-v2-arena/src/bars.rs`):
+
+- **The comparison.** An argument counts as a proof in bars if the type of the function says so, or if the term itself
+  shows it. Two of them are equal without a look inside. The rule holds for every type with at most one value, as in
+  the kernel: `∥P∥`, `¬P`, `Unit` and functions into them.
+- **Holes.** If one of the two has a hole or an open universe, they are compared as before, to fill it. A mismatch then
+  says nothing. This was the reason for the refusal by the kernel in the draft above.
+- **Tactics.** Before a tactic runs, each `f(k, …)` in the goal and the context gets the proof that `f(k, …)` was seen
+  with first. So `omega`, `ring`, `rw`, `simp` and `positivity` see one term. `ground` does the same for its normal
+  forms, and its rules fit whatever the proof is.
+
+Tests: `crates/k1-cli/tests/bars.hthr`. The whole library checks in the time that it took before.
+
+## Lists (2026-12-24)
+
+`at(xs, i, h)` and `put_at` take `∥i < len(xs)∥`, and so do the operations of the classes `Operator::Index` and
+`Operator::Store`. So this holds for each container with `xs[i]`: lists, arrays, buffers, vectors and slots. A proof
+without bars can still be given everywhere ([[infer-through-squash-hypothesis]]), so callers stay as they are.
+
+**What it cost the library:** 20 of its files changed (70 lines in, 86 out, with a README). A cold check of everything takes as long as it did (99.4 s against
+99.2 s and 100.3 s). The changes, by kind:
+
+- Some 35 functions and theorems take their proof in bars, most of them in `lib/std/data/list/words.hthr` and `list.hthr`. A
+  theorem about `at(xs, i, h)` with a bare `h` works, but `_` doesn't find `h` in it: in the term that it is compared
+  with, any proof can stand.
+- `Native::Form::at` and `put_at` do so too, which are how the compiler reads `xs[i]`.
+- `at_irrel`, `IndexBound` with its six theorems, and `list_at` and `at_below`, two more names for `at`, are gone.
+
+`examples/loops-sketch/plain_search.hthr` has no `at_any`, and `Found::below` is one line. Goals show `xs[i]`, and `_` for
+a proof in bars that has no name.
+
+What still has bare proofs: the body of a loop, as in `Loop::count(m, λ i s h => …)`. A theorem that compares two loops
+needs `le_unique` for its `h: i < m`: [[loop-body-takes-its-proof-in-bars]].

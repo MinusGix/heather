@@ -13,11 +13,11 @@ struct Buffer(A: Sort, n: Nat) {
 }
 
 namespace Buffer {
-    theorem within<A>(n: Nat, b: Buffer(A, n), i: Nat, h: i < n): i < len(b.items) { lt_of_lt_of_le(_, _, _, h, b.room) }
+    theorem within<A>(n: Nat, b: Buffer(A, n), i: Nat, h: ∥i < n∥): ∥i < len(b.items)∥ { squash_map(h, λ h => lt_of_lt_of_le(_, _, _, h, b.room)) }
 
-    theorem keeps_room<A>(n: Nat, xs: List<A>, i: Nat, v: A, h: i < len(xs), room: n <= len(xs)): n <= len(put_at(xs, i, v, h)) { by omega }
+    theorem keeps_room<A>(n: Nat, xs: List<A>, i: Nat, v: A, h: ∥i < len(xs)∥, room: n <= len(xs)): n <= len(put_at(xs, i, v, h)) { by omega }
 
-    theorem kept<A>(n: Nat, b: Buffer(A, n), i: Nat, v: A, h: i < n): n <= len(put_at(b.items, i, v, within(n, b, i, h))) { keeps_room(n, b.items, i, v, within(n, b, i, h), b.room) }
+    theorem kept<A>(n: Nat, b: Buffer(A, n), i: Nat, v: A, h: ∥i < n∥): n <= len(put_at(b.items, i, v, within(n, b, i, h))) { keeps_room(n, b.items, i, v, within(n, b, i, h), b.room) }
 
     fn filled<A>(n: Nat, v: A) → Buffer(A, n) {
         Buffer::mk(replicate(n, v), {
@@ -26,9 +26,9 @@ namespace Buffer {
         })
     }
 
-    fn get<A>(n: Nat, b: Buffer(A, n), i: Nat, h: i < n) → A { at(b.items, i, within(n, b, i, h)) }
+    fn get<A>(n: Nat, b: Buffer(A, n), i: Nat, h: ∥i < n∥) → A { at(b.items, i, within(n, b, i, h)) }
 
-    fn set<A>(n: Nat, b: Buffer(A, n), i: Nat, v: A, h: i < n) → Buffer(A, n) { Buffer::mk(put_at(b.items, i, v, within(n, b, i, h)), kept(n, b, i, v, h)) }
+    fn set<A>(n: Nat, b: Buffer(A, n), i: Nat, v: A, h: ∥i < n∥) → Buffer(A, n) { Buffer::mk(put_at(b.items, i, v, within(n, b, i, h)), kept(n, b, i, v, h)) }
 
     inst fn index<A: Sort, I: Sort>(implicit n: Nat, inst p: Operator::Position<I>) → Operator::Index<Buffer(A, n), I, A> { Operator::Index::mk(λ b i => p.position(i) < n, λ b i h => get(n, b, p.position(i), h)) }
 
