@@ -463,31 +463,6 @@ fn goals_follow_an_edit_above_them() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// The error of a proof can be in the function that it is about, and it stays there when
-/// the text between them changes.
-#[test]
-fn an_error_can_be_in_an_earlier_declaration() {
-    // The first one to need the library's modules checks them.
-    heather_k1::nesting::deep(|| {
-        let dir = temp_dir("earlier");
-        let (cache, path) = (repo_root().join("target/k1-cache"), dir.join("main.hthr"));
-        let roots = Roots::new(&dir, &Ok(repo_root().join("lib"))).unwrap();
-        let (overlays, skip, control) = (BTreeMap::new(), BTreeSet::new(), CheckControl::default());
-        let mut session = EditorSession::default();
-        for between in ["\n", "\n\n\n", "\nfn one -> Nat { 1 }\n", "\n"] {
-            for result in ["Nat", "  Nat"] {
-                let text = format!("import native::native;\nimport native::forms;\nfn same(n: Nat) -> {result} {{ n }}{between}fn code -> Native(same) {{ by read }}\n");
-                let found = session.check(&cache, &path, &text, &roots, &overlays, &skip, &control, &mut |_| {}).diagnostics;
-                let [d] = &found[..] else { panic!("{found:?}") };
-                assert!(d.message.contains("no register or buffer holds it"), "{d:?}");
-                let start = text.find("Nat {").unwrap() as u32;
-                assert_eq!((d.span.start, d.span.end), (start, start + 3), "{text}");
-            }
-        }
-        let _ = fs::remove_dir_all(&dir);
-    });
-}
-
 /// Another version of the checker deletes the folder in the cache only if it
 /// gets the exclusive lock (`src/folder.rs`).
 #[cfg(unix)]
@@ -512,3 +487,56 @@ fn an_open_file_keeps_its_folder_in_the_cache() {
     lock().try_lock().unwrap();
     fs::remove_dir_all(dir).unwrap();
 }
+
+/// The reader of machine code finds its errors in functions above. They stay in
+/// their place when the text changes there, or in front.
+#[test]
+fn an_error_can_be_in_another_declaration() { heather_k1::nesting::deep(errors_elsewhere) }
+
+fn errors_elsewhere() {
+    let dir = temp_dir("elsewhere");
+    let (cache, path) = (dir.join("cache"), dir.join("main.hthr"));
+    let text = "\
+import native::native;
+import native::forms;
+
+fn first(x: BitVec(64)) → BitVec(64) { x }
+
+fn counts(n: Nat) → Nat { n }
+
+fn code → Native(counts) { by read }
+
+theorem last: 1 == 1 { Refl() }
+";
+    let roots = Roots::new(&dir, &Ok(repo_root().join("lib"))).unwrap();
+    let (overlays, skip) = (BTreeMap::new(), BTreeSet::new());
+    let mut session = EditorSession::default();
+    let edits = [("", ""), ("theorem last", "// Nothing.\ntheorem last"), ("counts(n: Nat) → Nat {", "counts(n:   Nat)   → Nat {"), ("fn first", "\n\nfn first"), ("BitVec(64) { x }", "BitVec(64) { x + 0 }")];
+    for (from, to) in edits {
+        let text = text.replacen(from, to, 1);
+        let found = session.check(&cache, &path, &text, &roots, &overlays, &skip, &CheckControl::default(), &mut |_| {}).diagnostics;
+        let [error] = &found[..] else { panic!("{found:?}") };
+        assert!(error.message.contains("`read` can't make code for `Nat`"), "{}", error.message);
+        assert!(text[error.span.start as usize..].starts_with("Nat {"), "{to:?}: {:?}", &text[error.span.start as usize..]);
+        assert_eq!(found, check_document(&cache, &path, &text, &roots, &overlays, &skip, &mut |_| {}).diagnostics);
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// The same if the spaces there changed before the error was there.
+#[test]
+fn an_error_can_come_after_an_edit_elsewhere() { heather_k1::nesting::deep(|| {
+    let dir = temp_dir("later");
+    let (cache, path) = (repo_root().join("target/k1-cache"), dir.join("main.hthr"));
+    let roots = Roots::new(&dir, &Ok(repo_root().join("lib"))).unwrap();
+    let (overlays, skip, control) = (BTreeMap::new(), BTreeSet::new(), CheckControl::default());
+    let mut session = EditorSession::default();
+    let (fine, wrong) = ("fn code → Nat { 1 }", "fn code → Native(counts) { by read }");
+    for (space, code) in [("", fine), ("  ", fine), ("  ", wrong), ("", wrong)] {
+        let text = format!("import native::native;\nimport native::forms;\nfn counts(n: Nat) → {space}Nat {{ n }}\n{code}\n");
+        let found = session.check(&cache, &path, &text, &roots, &overlays, &skip, &control, &mut |_| {}).diagnostics;
+        assert_eq!(found.len(), (code == wrong) as usize, "{found:?}");
+        for d in found { assert!(text[d.span.start as usize..].starts_with("Nat {"), "{:?}", &text[d.span.start as usize..]); }
+    }
+    let _ = fs::remove_dir_all(&dir);
+}) }

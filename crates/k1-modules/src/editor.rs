@@ -187,9 +187,11 @@ struct CachedRoot {
     failed: bool,
     slot_delta: usize,
     loaded_changed: bool,
-    /// Each with the root that it is in, and relative to that one. A refusal by `read`
-    /// is in the function that a proof is about.
+    /// Each with the root that it is in, which its place is relative to. The
+    /// reader of machine code finds errors in functions above.
     diagnostics: Vec<(usize, Diagnostic)>,
+    /// Whether another root has a diagnostic in this one.
+    pointed_at: bool,
 }
 
 /// How far a check came. After an interrupted one, `roots` are only the first.
@@ -556,7 +558,7 @@ impl<'a> Resume<'a> {
         let first = first_change(&old.roots, new);
         let from = old.checkpoints.iter().rfind(|cp| cp.root <= if old.start.needs.grind { 0 } else { first })?;
         let proof_only = old.start.proofs_are_private() && old.roots.len() == new.len() && first < new.len()
-            && (first + 1..new.len()).all(|i| unchanged(i, &old.roots, new))
+            && old.roots[first + 1..].iter().zip(&new[first + 1..]).all(|(old, new)| unchanged(old, new))
             && {
                 let (was, now) = (&old.roots[first], &new[first]);
                 was.is_theorem && now.is_theorem && was.sig_hash == now.sig_hash && was.stmt_hash.is_some()
@@ -687,16 +689,17 @@ impl<'w> Walk<'w> {
                 saved = Instant::now();
             }
             let began = Instant::now();
-            let infos = self.infos;
-            let info = &infos[i];
+            let info = &self.infos[i];
             on_decl(DeclNotice { hash: info.token_hash, name: &info.name, span: info.span });
             let Some(root) = self.judge(i, start, limit)? else {
                 thin(&mut state.checkpoints);
                 return Ok(Outcome { state, diagnostics, checked: 0, stopped: true })
             };
             spent += began.elapsed();
-            diagnostics.extend(placed(&root.diagnostics, infos));
+            diagnostics.extend(self.placed(&root.diagnostics));
+            let others: Vec<_> = root.diagnostics.iter().map(|d| d.0).filter(|&j| j < i).collect();
             state.roots.push(root);
+            for j in others { state.roots[j].pointed_at = true; }
             // Nothing after an edited proof can depend on it, as long as the
             // theorem says the same.
             if let Some(plan) = plan && plan.proof_only && i == plan.first
@@ -714,12 +717,18 @@ impl<'w> Walk<'w> {
         Ok(Outcome { state, diagnostics, checked, stopped: self.stop.asked() })
     }
 
+    fn placed(&self, diagnostics: &[(usize, Diagnostic)]) -> impl Iterator<Item = Diagnostic> {
+        diagnostics.iter().map(|(root, d)| {
+            let by = self.infos[*root].span.start;
+            Diagnostic { span: s::Span { start: d.span.start + by, end: d.span.end + by }, ..d.clone() }
+        })
+    }
+
     /// Take over what an earlier check found for these roots.
     fn keep(&self, roots: &mut Vec<CachedRoot>, diagnostics: &mut Vec<Diagnostic>, old: &FileState, which: std::ops::Range<usize>) {
         for i in which {
-            diagnostics.extend(placed(&old.roots[i].diagnostics, self.infos));
-            // It can have other spaces than when it was checked.
-            roots.push(CachedRoot { raw_hash: self.infos[i].raw_hash, ..old.roots[i].clone() });
+            diagnostics.extend(self.placed(&old.roots[i].diagnostics));
+            roots.push(old.roots[i].clone());
         }
     }
 
@@ -760,10 +769,12 @@ impl<'w> Walk<'w> {
             failed: !found.is_empty(),
             loaded_changed: self.load.slots() != loaded.as_slice(),
             diagnostics: found.into_iter().map(|d| {
-                let at = infos[..=i].iter().rposition(|info| info.span.start <= d.span.start).unwrap_or(i);
-                let from = infos[at].span.start;
-                (at, Diagnostic { span: s::Span { start: d.span.start.saturating_sub(from), end: d.span.end.saturating_sub(from) }, ..d })
+                let inside = |j: &usize| { let at = self.infos[*j].span; at.start <= d.span.start && d.span.end <= at.end };
+                let root = Some(i).filter(inside).or_else(|| (0..i).find(inside)).unwrap_or(i);
+                let by = self.infos[root].span.start;
+                (root, Diagnostic { span: s::Span { start: d.span.start.saturating_sub(by), end: d.span.end.saturating_sub(by) }, ..d })
             }).collect(),
+            pointed_at: false,
         }))
     }
 
@@ -816,19 +827,12 @@ fn statement(m: &Module, batch: &[Checked]) -> (Option<(u16, Expr)>, Option<Hash
     (Some((term.univ_params, exported)), hash)
 }
 
-fn unchanged(i: usize, old: &[CachedRoot], new: &[RootInfo]) -> bool {
+fn unchanged(old: &CachedRoot, new: &RootInfo) -> bool {
     // An error can be at a place that depends on spaces.
-    old[i].token_hash == new[i].token_hash && old[i].diagnostics.iter().all(|&(at, _)| old[at].raw_hash == new[at].raw_hash)
+    old.token_hash == new.token_hash && (old.diagnostics.is_empty() && !old.pointed_at || old.raw_hash == new.raw_hash)
 }
 
-fn first_change(old: &[CachedRoot], new: &[RootInfo]) -> usize { (0..old.len().min(new.len())).take_while(|&i| unchanged(i, old, new)).count() }
-
-fn placed(diagnostics: &[(usize, Diagnostic)], infos: &[RootInfo]) -> impl Iterator<Item = Diagnostic> {
-    diagnostics.iter().map(|(at, d)| {
-        let by = infos[*at].span.start;
-        Diagnostic { span: s::Span { start: d.span.start + by, end: d.span.end + by }, ..d.clone() }
-    })
-}
+fn first_change(old: &[CachedRoot], new: &[RootInfo]) -> usize { old.iter().zip(new).take_while(|(old, new)| unchanged(old, new)).count() }
 
 impl RootInfo {
     fn of(text: &str, ast: &s::Ast<'_>, root: s::DeclId) -> Self {
