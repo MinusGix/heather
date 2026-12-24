@@ -4,8 +4,8 @@ use super::*;
 use std::borrow::Cow;
 
 /// One class of a bound, with the arguments after the first. `at` is where it is
-/// written, and its name there.
-struct Bound { class: u32, at: Option<(Index, Index)>, args: Vec<s::Node<s::Arg>> }
+/// written, and its name there. If it isn't written, `of` is a class that needs it.
+struct Bound { class: u32, at: Option<(Index, Index)>, args: Vec<s::Node<s::Arg>>, of: Option<u32> }
 
 fn header(item: &Item) -> Option<&s::Header> {
     match item {
@@ -143,7 +143,7 @@ impl Module {
                 // What it is about, in the words of the bound that needs it.
                 let given = |i: Option<usize>| i.and_then(|i| of.args.get(i.checked_sub(1)?)).filter(|a| a.kind.name.is_none()).cloned();
                 let args = args.iter().skip(1).map(|i| given(*i)).collect::<Option<_>>().unwrap_or_default();
-                Bound { class: *class, at: None, args }
+                Bound { class: *class, at: None, args, of: Some(of.class) }
             });
             drop(needs);
             match need {
@@ -154,35 +154,74 @@ impl Module {
         out
     }
 
-    /// Expand the bounds of a declaration. The syntax is copied only if it is
-    /// borrowed.
-    pub(super) fn expand_bounds(&self, ast: &mut Cow<'_, s::Ast<'_>>, root: s::DeclId) -> Expansion {
-        let mut done = Expansion { exprs: ast.exprs.len(), symbols: ast.symbols.len(), params: vec![] };
-        let members = if let Item::Mutual(ids) = &ast[root].kind.item { ids.clone() } else { vec![root] };
-        for id in members { self.expand_header(ast, id, &mut done); }
-        done
+    /// The operators that a class and those it extends give a meaning to.
+    fn gives_operators(&self, class: u32) -> Vec<&str> {
+        let (mut todo, mut out) = (vec![class], vec![]);
+        while let Some(f) = todo.pop().and_then(|id| self.families.get(&id)) {
+            out.extend(f.operators.iter().map(|o| &*o.0));
+            todo.extend(&f.parents);
+        }
+        out
     }
 
-    fn expand_header(&self, ast: &mut Cow<'_, s::Ast<'_>>, root: s::DeclId, done: &mut Expansion) {
-        let Some(h) = header(&ast[root].kind.item) else { return };
+    /// Each operator has one meaning on `K`. Two bounds that both bring a `<=`
+    /// would give it two, and the laws of one say nothing about the other.
+    fn one_meaning_each(&self, ast: &s::Ast<'_>, name: s::Name, bounds: &[Bound]) -> Result<()> {
+        for (i, b) in bounds.iter().enumerate() {
+            let own = self.gives_operators(b.class);
+            for a in &bounds[..i] {
+                let Some(op) = self.gives_operators(a.class).into_iter().find(|op| own.contains(op)) else { continue };
+                let [of_a, of_b] = [a, b].map(|b| {
+                    let class = self.declared_name(b.class).unwrap_or("a class");
+                    b.of.and_then(|of| self.declared_name(of)).map_or_else(|| format!("`{class}`"), |of| format!("`{class}`, which `{of}` needs"))
+                });
+                let (k, op) = (ast[name.kind], declared::spelled(op));
+                let larger = [(a, b), (b, a)].into_iter().find(|(x, y)| y.at.is_some() && self.gives(x.class, y.class));
+                let hint = larger.map_or_else(|| "A class that extends both has one".to_owned(), |(_, y)|
+                    format!("Leave out `{}`, since the other one has all of it", self.declared_name(y.class).unwrap_or("it")));
+                let at = b.at.or(a.at).map_or(name.span, |(i, _)| ast[i].span);
+                return Err(tactics::err(format!("`{op}` would have two meanings on `{k}`, one from {of_a}, and one from {of_b}. {hint}")).at(at))
+            }
+        }
+        Ok(())
+    }
+
+    /// Expand the bounds of a declaration. The syntax is copied only if it is
+    /// borrowed.
+    pub(super) fn expand_bounds(&self, ast: &mut Cow<'_, s::Ast<'_>>, root: s::DeclId) -> Result<Expansion> {
+        let mut done = Expansion { exprs: ast.exprs.len(), symbols: ast.symbols.len(), params: vec![] };
+        let members = if let Item::Mutual(ids) = &ast[root].kind.item { ids.clone() } else { vec![root] };
+        for id in members {
+            if let Err(e) = self.expand_header(ast, id, &mut done) {
+                done.undo(ast);
+                return Err(e)
+            }
+        }
+        Ok(done)
+    }
+
+    fn expand_header(&self, ast: &mut Cow<'_, s::Ast<'_>>, root: s::DeclId, done: &mut Expansion) -> Result<()> {
+        let Some(h) = header(&ast[root].kind.item) else { return Ok(()) };
         let n = h.params.partition_point(|p| p.kind.generic);
         let resolved: Vec<_> = h.params[..n].iter().enumerate().filter_map(|(i, p)| {
             if p.kind.mode != Mode::Annotated { return None }
-            Some((i, p.kind.name, self.bounds(ast, p.kind.ty)?))
+            let (bounds, small) = self.bounds(ast, p.kind.ty)?;
+            let bounds = bounds.into_iter().map(|(class, i)| match &ast[i].kind {
+                X::Generic(f, args, _) | X::Call(f, args) => Bound { class, at: Some((i, *f)), args: args.clone(), of: None },
+                _ => Bound { class, at: Some((i, i)), args: vec![], of: None },
+            }).collect();
+            Some((i, p.kind.name, self.with_needs(bounds), small))
         }).collect();
-        if resolved.is_empty() { return }
+        if resolved.is_empty() { return Ok(()) }
+        for (_, name, bounds, _) in &resolved { self.one_meaning_each(ast, *name, bounds)?; }
         let mut params = h.params.clone();
         let ast = ast.to_mut();
         let mut dictionaries = Vec::new();
-        for (i, name, (bounds, small)) in resolved {
+        for (i, name, bounds, small) in resolved {
             params[i].kind.mode = Mode::Implicit;
             params[i].kind.ty = push(ast, name.span, if small { X::Sort(None) } else { X::InferredSort });
             let value = push(ast, name.span, X::Path(vec![name]));
-            let bounds = bounds.into_iter().map(|(class, i)| match &ast[i].kind {
-                X::Generic(f, args, _) | X::Call(f, args) => Bound { class, at: Some((i, *f)), args: args.clone() },
-                _ => Bound { class, at: Some((i, i)), args: vec![] },
-            }).collect();
-            for Bound { class, at, mut args } in self.with_needs(bounds) {
+            for Bound { class, at, mut args, .. } in bounds {
                 let span = at.map_or(name.span, |(i, _)| ast[i].span);
                 let head = match at { Some((_, f)) => f, None => push(ast, span, X::Known(class)) };
                 args.insert(0, s::Node { span: name.span, kind: s::Arg { name: None, value } });
@@ -197,6 +236,7 @@ impl Module {
         params.splice(n..n, dictionaries);
         let written = std::mem::replace(params_mut(ast, root), params);
         done.params.push((root, written));
+        Ok(())
     }
 }
 

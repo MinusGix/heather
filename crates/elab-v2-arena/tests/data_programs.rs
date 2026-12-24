@@ -562,6 +562,16 @@ fn bounds_share_what_they_need_in_any_order() {
             theorem lowest<K: {bounds}>(x: K, h: x <= K.low): x ≈ K.low {{ K.anti(h, K.low_le(x)) }}
             theorem above<K: {bounds}>(x: K, h: K.join(K.low, x) <= K.low): K.low ≈ K.join(K.low, x) {{ K.anti(K.left(K.low, x), h) }}"));
     }
+    // Two that have nothing to do with each other can't share one.
+    let other = "class Other<A> { less as <=: A -> A -> Sort }\n";
+    for (bounds, why) in [
+        ("Low + Other", "`<=` would have two meanings on `K`, one from `Other`, and one from `Pre`, which `Low` needs. A class that extends both has one"),
+        ("Other + Pre", "one from `Other`, and one from `Pre`. A class"),
+        ("Full + Part", "Leave out `Part`, since the other one has all of it"),
+        ("Part + Full", "Leave out `Part`, since the other one has all of it"),
+    ] { refuse(&format!("{orders}{other}theorem two<K: {bounds}>(x: K): x == x {{ Refl() }}"), why); }
+    // Each type has its own, and a dictionary with a name is no bound.
+    accept(&format!("{orders}{other}theorem own<K: Pre, J: Other>(x: K, y: J, h: x <= x, g: y <= y): x <= x {{ h }}"));
 }
 
 /// A class can need another one of its type. A class that extends both gives it
