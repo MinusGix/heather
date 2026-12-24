@@ -19,7 +19,7 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 - `sum`, `memchr`, `memcmp`, `memcpy`, binary search, `sort`, division at every width and `twice` were each called 200,000 times from C, with the same answers and with all registers that C wants back unchanged. `fibonacci`, `side` and `add_up` ran for all small arguments.
 - All 24 programs of [the race](../bench/results/README.md) compile, with the reader and the optimizer as they are on master.
 - The pieces of a routine may stand in any order (`order_right`), so a loop has one jump in each round. A word that is clear above isn't cleared again. `x / 10` on `u64` can be a product: `both_halves` and `tenth` gave the same as C for 2 million inputs.
-- On 491ec3d0c, which has `claude/next` 97e6ad21a in it: `scripts/test` gives 1182 passed, 0 failed, 17 ignored.
+- On 1ef46d40c, which has `claude/next` 622ac901a and `master` 126d0092e in it: `scripts/test` gives 1186 passed, 0 failed, 17 ignored.
 - `always_fits`: the look ahead at buffers and the translation never disagree, for programs with any loops and calls. `has_code` lists what can keep a routine from having code.
 
 ## Remaining
