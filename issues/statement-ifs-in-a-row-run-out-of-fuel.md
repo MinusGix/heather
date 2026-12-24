@@ -19,7 +19,7 @@ fn f(x: Nat) → Nat {
 }
 ```
 
-Eight of them check in no time. Twelve give
+Up to eight of them check in no time, ten take a little longer, and eleven give
 
     elaboration exceeded its limit (fuel). Split the declaration into smaller steps
 

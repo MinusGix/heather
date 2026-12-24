@@ -51,3 +51,7 @@ What to do about it: a goal about `Le(Succ(m), Succ(n))` is proved for all indic
 `toL`, `down` and the empty-list proof check as written, and a relation of a small language with three indices is proved deterministic in `examples/`.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/indexed-families.md`.
+
+## From merged issues
+
+- [[iwf-inversion-recursive-index]]: A test: the tail of a proof about all members of a list, by `match` at the index `Cons(x, xs)`. The old checker could not do this either for indices that are lists or trees, only for numbers and plain enumerations.

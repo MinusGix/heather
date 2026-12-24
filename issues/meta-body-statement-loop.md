@@ -1,10 +1,10 @@
 ---
 title: The meta-fn body has its own statement loop, and annotated `let` stops at its edge
-status: open
+status: closed
 labels: [metaprogramming,elaboration,frontend]
 area: language
 created: 2026-08-02
-updated: 2026-08-12
+updated: 2026-12-24
 ---
 
 Found by the coordinator sweep after the let/blocks round
@@ -60,3 +60,4 @@ rediscovered the next time someone widens \`Stmt\`.
 
 - 2026-08-12: Correction from the route-1 spike (2026-08-12, docs/archive/certgen-emission-route1-spike.md sec. 5): in-language-certificate-emission had cited this issue as route 1's surface prerequisite ('ordinary match/recursion in a meta body -- meta-body-statement-loop territory'). Wrong on both halves: ordinary match in a meta body already exists (the analyzer round landed it; verified over a Wf-lowered Ir at layer m), and the missing RECURSION's home is the Psi-resident-meta-definitions deferral (docs/metaprogramming/in-language-map-design.md sec. 8), not this issue -- this issue is about annotated let and destructuring, and route 1 needs neither. Nobody should schedule this as a certificate-emission prerequisite; it stands on its own visible-restriction merits.
 - 2026-11-05: gardener: cites a file it shares with [[frontend-roadmap]] (`docs/metaprogramming/in-language-map-design.md`); [[in-language-certificate-emission]] (`docs/archive/certgen-emission-route1-spike.md`).
+- 2026-12-24: Closed: merged into [[programs-that-build-code]]. About the old `meta fn`; the lesson is kept there

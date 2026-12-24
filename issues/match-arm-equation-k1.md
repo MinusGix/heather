@@ -71,3 +71,11 @@ The `else` of an `if let` could get evidence too, that the pattern can't match: 
 ## Done when
 
 The five programs check, and `find_round` in the sketch no longer takes its two decisions as arguments.
+
+## From merged issues
+
+- [[decidable-if-through-defined-branch]]: In the old library `min_le_l`, `min_le_r` and `max_le` worked with `if h: …`, and `le_max_l`, `le_max_r` and `le_min` did not. Try all six.
+- [[if-let-negative-evidence]]: For the `else` branch of `if let Some(x) = o`: the evidence is `¬ ∃ x, o = Some(x)`, the names of the pattern do not go into it, and nested patterns compose. For a type with indices the equation may not make sense; decide that case.
+- [[match-eq-false-arm-kernel-rejects]]: A test from the old checker: with `cnt(Cons(a, t), p)` branching on `p(a)`, the goal `cnt(Cons(a, t), p) = cnt(Cons(a, t), q)` under `match e: p(a)` was accepted in the `true` arm and refused in the `false` arm. The goal mentions `p(a)` only after unfolding, on both sides.
+- [[match-motive-after-arm-reduction]]: Tests from the float library for the inner match of an outer arm: `Format::project_correct`, `round_odd_fin_spec`, `half_rt`, `neg_rt`. If a predicate is defined by the same `match` as the function that it is about, both copies have to be replaced.
+- [[recursion-case-split-dependent-ih]]: A split whose hypothesis does not fit afterwards has to be refused by the elaborator, with a place, not by the kernel.

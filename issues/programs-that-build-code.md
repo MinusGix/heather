@@ -37,3 +37,7 @@ Until this is decided, `meta fn` should be refused by name.
 ## Done when
 
 Minus has decided whether programs can build programs in Heather, and in which form. If yes, `decidable_eq` is written that way as the test.
+
+## From merged issues
+
+- [[match-code-recursive-motive-level-mismatch]]: A test for any form that takes code apart: a function from code to a type with recursion, whose arms build values of that type. The old one failed there.

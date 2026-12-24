@@ -46,3 +46,7 @@ missing proof is [[guarded-to-option-adapter]].
 ## Done when
 
 `next` above checks as written, in both spellings, and `by read` compiles a function that uses `?`.
+
+## From merged issues
+
+- [[result-propagation-dependent-motives]]: If a `match` has a written result type and its branches use `?`, that type is about the value of the branches, not about the `Option` around it. The old parser refused the case and proposed a helper function.

@@ -22,7 +22,7 @@ What is missing, each with its own issue:
 - Rules for loops and calls that take an invariant or a contract and leave the rest alone: [[loop-invariant-rules]] and the work on verified programs.
 - A step for each branch of a function, without repeating its text: [[definition-branch-equations]].
 - Invariants whose untouched fields are copied: [[record-update-indexed-records]].
-- `interface` is used by almost nothing in `lib`. Which functions should have it? A candidate is one whose clients prove things at unknown arguments, such as the machine's step or the layout of a record.
+- No function of `lib` is declared with `interface` yet. Which functions should have it? A candidate is one whose clients prove things at unknown arguments, such as the machine's step or the layout of a record.
 
 ## Done when
 
