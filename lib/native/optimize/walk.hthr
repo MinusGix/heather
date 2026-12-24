@@ -30,6 +30,7 @@ import self::emit;
 import self::exits;
 import self::incoming;
 import self::plan;
+import self::testing;
 
 namespace Native {
     namespace Optimize {
@@ -95,8 +96,6 @@ namespace Native {
                     Some(c) => leb(c, price)
                 }
             }
-
-            fn known_bit(p: Property, G: Graph(p), n: Nat) → Option<Bool> { p.only(Ty::bit, known_of(p, Ty::bit, Table::get(G.classes, root(p, G, n)))) }
         }
 
         // ## Operations
@@ -137,65 +136,16 @@ namespace Native {
             }
         }
 
-        // How many facts deep something is told backwards.
-        fn deep → Nat { 3 }
-
         // ## Tests
-        // If the graph knows how the test comes out, only that side is left.
-        // On the class `n`: `yes` if it is true, and `no` if it is false. Each side has learnt that.
-        fn on_class(p: Property, t: Tools(p), w: Worker(p), os: Ways(), n: Nat, yes, no: (ts: Scope()) → Graph(p) → Code(os, ts)) → (ts: Scope()) → Graph(p) → Code(os, ts) {
-            |ts, G| match Graph::known_bit(p, G, n) {
-                Some(b) => match b {
-                    true => yes(ts, G),
-                    false => no(ts, G)
-                },
-                None => need(p, os)(ts, G, n, |ts, G, m| branch_at(os, ts, m, yes(ts, Graph::tell(p, t, w.again, deep())(n, Ty::bit, p.exactly(Ty::bit, true))(G)), no(ts, Graph::tell(p, t, w.again, deep())(n, Ty::bit, p.exactly(Ty::bit, false))(G))))
-            }
-        }
+        fn walk_branch(p: Property, t: Tools(p), w: Worker(p), outs: Ways(), c: Nat, twice: Pair<Bool, Bool>, yes, no: Walk(p, outs)) → Walk(p, outs) { |to, os, L| on_test(p, t, w, os, parts_deep)(twice, number_in(to, c), yes(to, os, L), no(to, os, L)) }
 
-        // The side that the value says ends as it should, with what is known by then.
-        fn SideEnds(p: Property, D: Does(), os: Ways(), g: Table<Value>, Q: Left(os) → Sort, k: Bool, yes, no: (ts: Scope()) → Graph(p) → Code(os, ts)) → Sort { (ts: Scope()) → (e: Env(ts)) → (G: Graph(p)) → (h: Table<Value>) → Grows(g, h) → Holds(p, h, e.vals, G) → Taken(k, Ends(D, os, ts, yes(ts, G))(e, Q), Ends(D, os, ts, no(ts, G))(e, Q)) }
-
-        theorem on_class_ends(p: Property, D: Does(), t: Tools(p), w: Worker(p), works: (vals: Table<Value>) → Works(p, vals, w), os: Ways(), n: Nat, yes, no: (ts: Scope()) → Graph(p) → Code(os, ts), g: Table<Value>, Q: Left(os) → Sort, v: Bool, y: Table::get(g, n) == Some(Value::mk(Ty::bit, v)), side: (k: Bool) → v == k → SideEnds(p, D, os, g, Q, k, yes, no), ts: Scope(), e: Env(ts), G: Graph(p), h: Holds(p, g, e.vals, G)): Ends(D, os, ts, on_class(p, t, w, os, n, yes, no)(ts, G))(e, Q) {
-            let known = p.only_right(Ty::bit, _, v, known_of_is(p, g, e.vals, G, h, Ty::bit, _, _, root_is(p, g, e.vals, G, h, n, _, y), _)(Refl()));
-            let go: (o: Option<Bool>) → Agrees(o, v) → Ends(D, os, ts, match o {
-                Some(b) => match b {
-                    true => yes(ts, G),
-                    false => no(ts, G)
-                },
-                None => need(p, os)(ts, G, n, |ts, G, m| branch_at(os, ts, m, yes(ts, Graph::tell(p, t, w.again, deep())(n, Ty::bit, p.exactly(Ty::bit, true))(G)), no(ts, Graph::tell(p, t, w.again, deep())(n, Ty::bit, p.exactly(Ty::bit, false))(G))))
-            })(e, Q) = |o| match o {
-                Some(b) => match b {
-                    true => |q| side(true, q, ts, e, G, g, grows_self(g), h),
-                    false => |q| side(false, q, ts, e, G, g, grows_self(g), h)
-                },
-                None => |_| need_finds(p, D, os, g, Q)(ts, e, G, n, _, _, (), h, y, |ts2, e2, G2, m, _, h2, z| {
-                    let told: (k: Bool) → v == k → Later(p, g, e2.vals, Graph::tell(p, t, w.again, deep())(n, Ty::bit, p.exactly(Ty::bit, k))(G2)) = |k, q| tell_tells(p, t, e2.vals, w.again, works(e2.vals).again, deep())(n, Ty::bit, p.exactly(Ty::bit, k), k, p.exactly_right(Ty::bit, k), g, G2, h2, chain(y, mapped(|b: Bool| Some(Value::mk(Ty::bit, b)), q)));
-                    let on: (k: Bool) → v == k → Ends(D, os, ts2, branch_at(os, ts2, m, yes(ts2, Graph::tell(p, t, w.again, deep())(n, Ty::bit, p.exactly(Ty::bit, true))(G2)), no(ts2, Graph::tell(p, t, w.again, deep())(n, Ty::bit, p.exactly(Ty::bit, false))(G2))))(e2, Q) = |k| match k {
-                        true => |q| {
-                            let l = told(true, q);
-                            branch_ends(D, os, ts2, m, _, _, e2, Q, true, chain(z, mapped(|b: Bool| Some(Value::mk(Ty::bit, b)), q)), side(true, q, ts2, e2, _, l.now, l.more, l.holds))
-                        },
-                        false => |q| {
-                            let l = told(false, q);
-                            branch_ends(D, os, ts2, m, _, _, e2, Q, false, chain(z, mapped(|b: Bool| Some(Value::mk(Ty::bit, b)), q)), side(false, q, ts2, e2, _, l.now, l.more, l.holds))
-                        }
-                    };
-                    on(v, Refl())
-                })
-            };
-            go(_, known)
-        }
-
-        fn walk_branch(p: Property, t: Tools(p), w: Worker(p), outs: Ways(), c: Nat, yes, no: Walk(p, outs)) → Walk(p, outs) { |to, os, L| on_class(p, t, w, os, number_in(to, c), yes(to, os, L), no(to, os, L)) }
-
-        theorem walk_branch_ends(p: Property, D: Does(), t: Tools(p), w: Worker(p), works: (vals: Table<Value>) → Works(p, vals, w), outs: Ways(), us: Scope(), c: Place(us, Ty::bit), yes, no: Walk(p, outs), oldyes, oldno: Env(us) → Left(outs) → Sort, a: WalkEnds(p, D, outs, us, oldyes, yes), b: WalkEnds(p, D, outs, us, oldno, no)): WalkEnds(p, D, outs, us, |d, x| Taken(look(d, c), oldyes(d, x), oldno(d, x)), walk_branch(p, t, w, outs, c.n, yes, no)) {
+        theorem walk_branch_ends(p: Property, D: Does(), t: Tools(p), w: Worker(p), works: (vals: Table<Value>) → Works(p, vals, w), outs: Ways(), us: Scope(), c: Place(us, Ty::bit), twice: Pair<Bool, Bool>, yes, no: Walk(p, outs), oldyes, oldno: Env(us) → Left(outs) → Sort, a: WalkEnds(p, D, outs, us, oldyes, yes), b: WalkEnds(p, D, outs, us, oldno, no)): WalkEnds(p, D, outs, us, |d, x| Taken(look(d, c), oldyes(d, x), oldno(d, x)), walk_branch(p, t, w, outs, c.n, twice, yes, no)) {
             |to, os, L, ts, e, G, g, d, x, Q, h, named, old, exits| {
                 let side: (k: Bool) → look(d, c) == k → SideEnds(p, D, os, g, Q, k, yes(to, os, L), no(to, os, L)) = |k| match k {
                     true => |q, ts2, e2, G2, g2, more, h2| a(to, os, L, ts2, e2, G2, g2, d, x, Q, h2, named_now(to, g, g2, d.vals, named, more), carry(|k: Bool| Taken(k, oldyes(d, x), oldno(d, x)), look(d, c), true, q, old), exits_later(p, D, os, g, g2, more, Q, outs)(L, x, exits)),
                     false => |q, ts2, e2, G2, g2, more, h2| b(to, os, L, ts2, e2, G2, g2, d, x, Q, h2, named_now(to, g, g2, d.vals, named, more), carry(|k: Bool| Taken(k, oldyes(d, x), oldno(d, x)), look(d, c), false, q, old), exits_later(p, D, os, g, g2, more, Q, outs)(L, x, exits))
                 };
-                on_class_ends(p, D, t, w, works, os, number_in(to, c.n), _, _, g, Q, look(d, c), named.each(c.n, _, look_held(d, c)), side, ts, e, G, h)
+                on_test_ends(p, D, t, w, works, os, Q, parts_deep)(twice)(number_in(to, c.n), _, _, g, look(d, c), named.each(c.n, _, look_held(d, c)), side, ts, e, G, h)
             }
         }
 
@@ -337,13 +287,6 @@ namespace Native {
         }
 
         namespace Graph {
-            fn has_type(p: Property, u: Ty, c: Option<Class(p)>) → Bool {
-                match c {
-                    None => false,
-                    Some(c) => is_found(same_ty(c.ty, u))
-                }
-            }
-
             // Without the tests. The processor makes them where they are used.
             fn words_in(p: Property, G: Graph(p), ns: List<Nat>) → List<Nat> {
                 match ns {
@@ -372,44 +315,6 @@ namespace Native {
         }
 
         // ## Splitting on a test
-        // `then` twice, for a class that is true and for one that is false, if it is a test.
-        fn split_class(p: Property, t: Tools(p), w: Worker(p), os: Ways(), n: Nat, then: (ts: Scope()) → Graph(p) → Code(os, ts)) → (ts: Scope()) → Graph(p) → Code(os, ts) {
-            |ts, G| match Graph::has_type(p, Ty::bit, Table::get(G.classes, n)) {
-                true => on_class(p, t, w, os, n, then, then)(ts, G),
-                false => then(ts, G)
-            }
-        }
-
-        theorem as_bit(g: Table<Value>, n: Nat, u: Ty, v: Val(u), here: Table::get(g, n) == Some(Value::mk(u, v)), q: u == Ty::bit): Exists<Bool>(|k| Table::get(g, n) == Some(Value::mk(Ty::bit, k))) { J(|t: Ty, _: u == t| Exists<Val(t)>(|k| Table::get(g, n) == Some(Value::mk(t, k))), ⟨v, here⟩, q) }
-
-        theorem split_class_ends(p: Property, D: Does(), t: Tools(p), w: Worker(p), works: (vals: Table<Value>) → Works(p, vals, w), os: Ways(), n: Nat, then: (ts: Scope()) → Graph(p) → Code(os, ts), g: Table<Value>, Q: Left(os) → Sort, all: (ts: Scope()) → (e: Env(ts)) → (G: Graph(p)) → (h: Table<Value>) → Grows(g, h) → Holds(p, h, e.vals, G) → Ends(D, os, ts, then(ts, G))(e, Q), ts: Scope(), e: Env(ts), G: Graph(p), h: Holds(p, g, e.vals, G)): Ends(D, os, ts, split_class(p, t, w, os, n, then)(ts, G))(e, Q) {
-            let same_side: (k: Bool) → SideEnds(p, D, os, g, Q, k, then, then) = |k| match k {
-                true => all,
-                false => all
-            };
-            let go: (c: Option<Class(p)>) → Table::get(G.classes, n) == c → Ends(D, os, ts, match Graph::has_type(p, Ty::bit, c) {
-                true => on_class(p, t, w, os, n, then, then)(ts, G),
-                false => then(ts, G)
-            })(e, Q) = |c| match c {
-                None => |_| all(ts, e, G, g, grows_self(g), h),
-                Some(c) => |q| {
-                    let on: (o: Option<c.ty == Ty::bit>) → Ends(D, os, ts, match is_found(o) {
-                        true => on_class(p, t, w, os, n, then, then)(ts, G),
-                        false => then(ts, G)
-                    })(e, Q) = |o| match o {
-                        None => all(ts, e, G, g, grows_self(g), h),
-                        Some(r) => {
-                            let i = h.each(n, c, q);
-                            let k = as_bit(g, n, c.ty, i.v, i.here, r);
-                            on_class_ends(p, D, t, w, works, os, n, then, then, g, Q, k.witness, k.proof, |k, _| same_side(k), ts, e, G, h)
-                        }
-                    };
-                    on(_)
-                }
-            };
-            go(_, Refl())
-        }
-
         // `ks` are places as an operation of `xs` has them: from before, or one of these.
         fn split_on(p: Property, t: Tools(p), w: Worker(p), outs: Ways(), us: Scope(), xs: List<Early>, ks: List<Nat>, then: Walk(p, outs)) → Walk(p, outs) {
             match ks {
@@ -704,7 +609,7 @@ namespace Native {
             match c {
                 jump(outs, us, vs, l, xs) => |_| walk_jump(p, outs, us, vs, l, xs),
                 set(outs, us, o, xs, _) with (rest) => |n| walk_set(p, t, w, outs, us, o, xs, rest(Plan::first(n))),
-                branch(outs, us, c, _, _) with (yes, no) => |n| compute_first(p, outs, |to, G| Bool::not(is_found(Graph::known_bit(p, G, number_in(to, c.n)))), Plan::needs(n), walk_branch(p, t, w, outs, c.n, yes(Plan::first(n)), no(Plan::second(n)))),
+                branch(outs, us, c, _, _) with (yes, no) => |n| compute_first(p, outs, |to, G| Bool::not(is_found(Graph::known_bit(p, G, number_in(to, c.n)))), Plan::needs(n), walk_branch(p, t, w, outs, c.n, Plan::twice(n), yes(Plan::first(n)), no(Plan::second(n)))),
                 block(outs, us, vs, _, _) with (first, then) => |n| compute_first(p, outs, |_, _| true, Plan::needs(n), walk_block(p, outs, vs, Plan::is_inline(n), first(Plan::first(n)), then(Plan::second(n)))),
                 repeat(outs, us, vs, start, _) with (body) => |n| compute_first(p, outs, |_, _| true, Plan::needs(n), split_on(p, t, w, outs, us, Plan::early(n), Plan::splits(n), compute_early(p, t, w, outs, us, Plan::early(n), walk_loop(p, w, outs, us, vs, start, Plan::carried(n, vs), Plan::peel(n), Plan::turns(n), body(Plan::first(n)))))),
                 call(outs, us, f, xs, ls) => |_| walk_call(p, outs, us, f, xs, ls)
@@ -715,7 +620,7 @@ namespace Native {
             match c {
                 jump(outs, us, vs, l, xs) => |_| walk_jump_ends(p, D, outs, us, vs, l, xs),
                 set(outs, us, o, xs, rest) with (ih) => |n| walk_set_ends(p, D, t, w, works, outs, us, o, xs, walk(p, t, w, outs, _, rest)(Plan::first(n)), Goes(D, outs, _, rest), ih(Plan::first(n))),
-                branch(outs, us, c, yes, no) with (a, b) => |n| compute_first_ends(p, D, outs, us, _, _, _, _, walk_branch_ends(p, D, t, w, works, outs, us, c, walk(p, t, w, outs, us, yes)(Plan::first(n)), walk(p, t, w, outs, us, no)(Plan::second(n)), Goes(D, outs, us, yes), Goes(D, outs, us, no), a(Plan::first(n)), b(Plan::second(n)))),
+                branch(outs, us, c, yes, no) with (a, b) => |n| compute_first_ends(p, D, outs, us, _, _, _, _, walk_branch_ends(p, D, t, w, works, outs, us, c, Plan::twice(n), walk(p, t, w, outs, us, yes)(Plan::first(n)), walk(p, t, w, outs, us, no)(Plan::second(n)), Goes(D, outs, us, yes), Goes(D, outs, us, no), a(Plan::first(n)), b(Plan::second(n)))),
                 block(outs, us, vs, first, then) with (a, b) => |n| compute_first_ends(p, D, outs, us, _, _, _, _, walk_block_ends(p, D, outs, us, vs, Plan::is_inline(n), walk(p, t, w, _, us, first)(Plan::first(n)), walk(p, t, w, outs, _, then)(Plan::second(n)), Goes(D, _, us, first), Goes(D, outs, _, then), a(Plan::first(n)), b(Plan::second(n)))),
                 repeat(outs, us, vs, start, body) with (a) => |n| compute_first_ends(p, D, outs, us, _, _, _, _, split_on_ends(p, D, t, w, works, outs, us, _, _, _, _, compute_early_ends(p, D, t, w, works, outs, us, _, _, _, walk_loop_ends(p, D, w, works, outs, us, vs, start, Plan::carried(n, vs), Plan::peel(n), Plan::turns(n), walk(p, t, w, _, _, body)(Plan::first(n)), Goes(D, _, _, body), a(Plan::first(n)))))),
                 call(outs, us, f, xs, ls) => |_| walk_call_ends(p, D, outs, us, f, xs, ls)

@@ -175,6 +175,54 @@ namespace Native {
             }
         }
 
+        // ## What a place holds
+        // Its value if it is a constant, and how many tests it takes to know it if it is a test: a
+        // branch on `a && b` can be one on `a` and one on `b`.
+        struct Made {
+            value: Option<Nat>,
+            ands: Nat,
+            ors: Nat
+        }
+
+        fn unknown_made → Made { Made::mk(None, 1, 1) }
+
+        fn made_by(o: Op, xs: List<Made>) → Made {
+            match o {
+                word(_, v) => Made::mk(Some(BitVec::toNat(v)), 1, 1),
+                logic(k) => match xs {
+                    Cons(a, Cons(b, Nil)) => match k {
+                        and => Made::mk(None, a.ands + b.ands, 1),
+                        or => Made::mk(None, 1, a.ors + b.ors),
+                        xor => unknown_made
+                    },
+                    _ => unknown_made
+                },
+                invert => match xs {
+                    Cons(a, Nil) => Made::mk(None, a.ors, a.ands),
+                    _ => unknown_made
+                },
+                _ => unknown_made
+            }
+        }
+
+        fn made_at(known: Table<Made>, n: Nat) → Made {
+            match Table::get(known, n) {
+                None => unknown_made,
+                Some(x) => x
+            }
+        }
+
+        fn push_made(known: Table<Made>, o: Op, xs: List<Nat>) → Table<Made> { Table::push(known, made_by(o, map(xs, made_at(known)))) }
+
+        fn all_made(xs: List<Made>) → Table<Made> → Table<Made> {
+            match xs {
+                Nil => |known| known,
+                Cons(x, _) with (ih) => |known| ih(Table::push(known, x))
+            }
+        }
+
+        fn unknown_as(vs: List<Ty>) → List<Made> { map(vs, |_| unknown_made) }
+
         // ## Notes about a part of a program
         struct Notes {
             // The places from outside that it uses.
@@ -189,7 +237,16 @@ namespace Native {
 
         fn noted_set(k: Nat, xs: List<Nat>, rest: Notes) → Notes { Notes::mk(Places::merge(Places::all_of(xs))(Places::below(k, rest.live)), rest.jumps, rest.size + 1, rest.tests, Plan::step(rest.plan)) }
 
-        fn noted_branch(c: Nat, yes, no: Notes) → Notes { Notes::mk(Places::merge([c])(Places::merge(yes.live)(no.live)), added(yes.jumps)(no.jumps), yes.size + no.size + 1, true, Plan::sides(Places::shared(yes.live)(no.live), yes.plan, no.plan)) }
+        // For a test `a && b`, the side for `false` is written twice if it is small: a jump, or little
+        // more. For `a || b` it is the other side.
+        fn may_repeat(parts: Nat, side: Notes) → Bool { Bool::and(leb(2, parts), Bool::and(leb(side.size, 2), Bool::not(side.tests))) }
+
+        fn noted_branch(c: Nat, test: Made, yes, no: Notes) → Notes {
+            let twice = (may_repeat(test.ors, yes), may_repeat(test.ands, no));
+            let yes_jumps = times(one_of(twice.fst, test.ors, 1), yes.jumps);
+            let no_jumps = times(one_of(twice.snd, test.ands, 1), no.jumps);
+            Notes::mk(Places::merge([c])(Places::merge(yes.live)(no.live)), added(yes_jumps)(no_jumps), yes.size + no.size + 1, true, Plan::sides(Places::shared(yes.live)(no.live), twice, yes.plan, no.plan))
+        }
 
         // A label goes away if there is one jump, or if the code behind it is this small for
         // each other jump. When a jump brings a constant, a test behind the label often goes
@@ -210,31 +267,9 @@ namespace Native {
         }
 
         // ## A known number of rounds
-        // The value of a constant.
-        fn constant_of(o: Op) → Option<Nat> {
-            match o {
-                word(_, v) => Some(BitVec::toNat(v)),
-                _ => None
-            }
-        }
-
-        fn known_place(known: Table<Option<Nat>>, n: Nat) → Option<Nat> {
-            match Table::get(known, n) {
-                None => None,
-                Some(x) => x
-            }
-        }
-
-        fn all_known_as(xs: List<Option<Nat>>) → Table<Option<Nat>> → Table<Option<Nat>> {
+        fn steps_between(xs: List<Made>) → Option<Nat> {
             match xs {
-                Nil => |known| known,
-                Cons(x, _) with (ih) => |known| ih(Table::push(known, x))
-            }
-        }
-
-        fn steps_between(xs: List<Option<Nat>>) → Option<Nat> {
-            match xs {
-                Cons(Some(a), Cons(Some(b), Nil)) => Some(sub(b, a)),
+                Cons(mk(Some(a), _, _), Cons(mk(Some(b), _, _), Nil)) => Some(sub(b, a)),
                 _ => None
             }
         }
@@ -250,10 +285,10 @@ namespace Native {
         }
 
         // How far it is to the end, in the first test `i < n` of a round for which both are known.
-        fn rounds_left(outs: Ways(), us: Scope(), c: Code(outs, us)) → Table<Option<Nat>> → Option<Nat> {
+        fn rounds_left(outs: Ways(), us: Scope(), c: Code(outs, us)) → Table<Made> → Option<Nat> {
             match c {
-                set(_, us, o, xs, _) with (rest) => |known| match one_of(below_test(o), steps_between(map(numbers(us, takes(o))(xs), known_place(known))), None) {
-                    None => rest(Table::push(known, constant_of(o))),
+                set(_, us, o, xs, _) with (rest) => |known| match one_of(below_test(o), steps_between(map(numbers(us, takes(o))(xs), made_at(known))), None) {
+                    None => rest(push_made(known, o, numbers(us, takes(o))(xs))),
                     Some(n) => Some(n)
                 },
                 block(_, _, _, _, _) with (first, _) => first,
@@ -285,22 +320,22 @@ namespace Native {
             }
         }
 
-        // `known` has the constants among the places.
-        fn noted(outs: Ways(), us: Scope(), c: Code(outs, us)) → Table<Option<Nat>> → Notes {
+        // `known` says what the places hold.
+        fn noted(outs: Ways(), us: Scope(), c: Code(outs, us)) → Table<Made> → Notes {
             match c {
                 jump(outs, us, vs, l, xs) => |_| Notes::mk(Places::all_of(numbers(us, vs)(xs)), one_jump(outs, vs, l), 0, false, Plan::simple),
-                set(_, us, o, xs, _) with (rest) => |known| noted_set(us.size, numbers(us, takes(o))(xs), rest(Table::push(known, constant_of(o)))),
-                branch(_, _, c, _, _) with (yes, no) => |known| noted_branch(c.n, yes(known), no(known)),
-                block(_, us, vs, _, _) with (first, then) => |known| noted_block(us.size, first(known), then(changing(vs)(known))),
+                set(_, us, o, xs, _) with (rest) => |known| noted_set(us.size, numbers(us, takes(o))(xs), rest(push_made(known, o, numbers(us, takes(o))(xs)))),
+                branch(_, _, c, _, _) with (yes, no) => |known| noted_branch(c.n, made_at(known, c.n), yes(known), no(known)),
+                block(_, us, vs, _, _) with (first, then) => |known| noted_block(us.size, first(known), then(all_made(unknown_as(vs))(known))),
                 repeat(outs, us, vs, start, c) with (body) => |known| {
                     let starts = numbers(us, vs)(start);
-                    noted_loop(us.size, vs, starts, same_each_round(_, us, vs, c), rounds_left(_, _, c)(all_known_as(map(starts, known_place(known)))(known)), body(changing(vs)(known)))
+                    noted_loop(us.size, vs, starts, same_each_round(_, us, vs, c), rounds_left(_, _, c)(all_made(map(starts, made_at(known)))(known)), body(all_made(unknown_as(vs))(known)))
                 },
                 call(outs, us, f, xs, ls) => |_| Notes::mk(Places::all_of(numbers(us, f.params)(xs)), call_jumps(outs, f.ways)(ls), 1, false, Plan::simple)
             }
         }
 
         // The plan for a program with these parameters.
-        fn planned(outs: Ways(), vs: List<Ty>, c: Code(outs, Table::of_list(vs))) → Plan { (noted(outs, _, c)(changing(vs)(Table::empty()))).plan }
+        fn planned(outs: Ways(), vs: List<Ty>, c: Code(outs, Table::of_list(vs))) → Plan { (noted(outs, _, c)(all_made(unknown_as(vs))(Table::empty()))).plan }
     }
 }

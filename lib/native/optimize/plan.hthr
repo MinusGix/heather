@@ -26,8 +26,9 @@ namespace Native {
             simple,
             // An operation.
             step(rest: Plan),
-            // Before the test, the values `needs` are computed: those that both sides use.
-            sides(needs: List<Nat>, yes, no: Plan),
+            // Before the test, the values `needs` are computed: those that both sides use. `twice`
+            // says of each side whether it may be written more than once.
+            sides(needs: List<Nat>, twice: Pair<Bool, Bool>, yes, no: Plan),
             // The second part stands where the first jumps to it.
             inline(first, then: Plan),
             // The second part is a label. Before that, `needs` are computed.
@@ -80,7 +81,7 @@ namespace Native {
             fn first(p: Plan) → Plan {
                 match p {
                     step(a) => a,
-                    sides(_, a, _) => a,
+                    sides(_, _, a, _) => a,
                     inline(a, _) => a,
                     label(_, a, _) => a,
                     loop(_, _, _, _, _, _, _, a) => a,
@@ -90,7 +91,7 @@ namespace Native {
 
             fn second(p: Plan) → Plan {
                 match p {
-                    sides(_, _, b) => b,
+                    sides(_, _, _, b) => b,
                     inline(_, b) => b,
                     label(_, _, b) => b,
                     _ => Plan::simple
@@ -99,10 +100,17 @@ namespace Native {
 
             fn needs(p: Plan) → List<Nat> {
                 match p {
-                    sides(ns, _, _) => ns,
+                    sides(ns, _, _, _) => ns,
                     label(ns, _, _) => ns,
                     loop(_, ns, _, _, _, _, _, _) => ns,
                     _ => Nil
+                }
+            }
+
+            fn twice(p: Plan) → Pair<Bool, Bool> {
+                match p {
+                    sides(_, two, _, _) => two,
+                    _ => (false, false)
                 }
             }
 

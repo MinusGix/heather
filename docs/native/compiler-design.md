@@ -638,6 +638,11 @@ sketch, with its list, ran out of steps at 80 operations. Three things keep it s
 
 For small functions, the optimizer pays for itself: `sum` with it compiles in fewer steps than `sum` without it, because the stages after it have less to do.
 
+### Tests
+
+A branch on `a && b` becomes one on `a` and then one on `b`, and the same for `a || b` and `!a`. The side that both lead to is then there twice, so this happens where it is small, which it is in the usual case: a jump out of a loop.
+What tests are made of is in the graph, as with every value. [testing.hthr](../../lib/native/optimize/testing.hthr) has this, and the split of a loop, which is the same step.
+
 ### Labels
 
 In the intermediate language `a && b` is a block that gives back a bit, and a branch on it. The walk copies a small part behind a label to each jump that leads there. Where the jump
@@ -652,10 +657,10 @@ Operations without the constants, which are mostly part of an instruction. The f
 | | before | after | bytes before | after |
 | --- | --- | --- | --- | --- |
 | `sum` | 2 + 8 | 1 + 4 | 92 | 42 |
-| `memchr` | 1 + 8 | 0 + 5 | 124 | 58 |
+| `memchr` | 1 + 8 | 0 + 4 | 124 | 58 |
 | `memcmp` | 5 + 8 | 0 + 7 | 158 | 83 |
 | `memcpy` | 0 + 4 | 0 + 4 | 47 | 39 |
-| `lower_bound` | 0 + 36 | 0 + 9 | 454 | 100 |
+| `lower_bound` | 0 + 36 | 0 + 8 | 454 | 77 |
 | `sort` | 0 + 56 | 0 + 12 | *refused* | 106 |
 | `crc32` | 2 + 9 | 1 + 10 | *refused* | *refused: no tables of constants yet* |
 | `fill_sum`, with `a * b + 7` in its loop | 0 + 14 | 2 + 5 | | |
@@ -667,6 +672,22 @@ Operations without the constants, which are mostly part of an instruction. The f
 What a loop does once when it ends counts as inside where it stands there. That is why `crc32` seems to get worse: its last operation has moved to the exit.
 
 `sort` had no code because the reader writes a loop once for each of its results, and the copies used an old buffer. The copies compute the same values, so they are the same classes, and all but one go away.
+
+### Next to gcc
+
+Time against `gcc -O2`, version 13, without vectors, on one Xeon of a cloud machine: the best of 300 runs, six times. What counts is the shape. The last digits differ from day to day.
+
+| | instructions, ours and gcc's | time, if gcc takes 1 | before the optimizer | what is left |
+| --- | --- | --- | --- | --- |
+| `sum`, `memchr`, `memcmp` | 10 and 11, 14 and 14, 20 and 26 | 1 | 2.3 to 3 | |
+| `table_sum` | 22 and 23 | about 1 | | |
+| `memcpy` | 10 and 9 | 1.25 | 1.5 | a jump: gcc has the test at the end of a round |
+| `lower_bound` | 20 and 19 | 1.5 | 5.5 | the same, and two moves |
+| `sort` | 25 and 21 | 2.5 | *refused* | gcc walks with a pointer, and this processor forwards a store faster to an address without an index |
+| `scaled` | 25 and 21 | 0.12 | | gcc divides in every round. With `-O3` it splits the loop as we do |
+| `four_products` | 16 and 10 | 0.75 | | gcc keeps the loop at `-O2` |
+
+What is left is in the machine stage: the order of blocks (question 33), which address to use, and which register a value goes to. CRC-32 can't be measured until that stage has tables of constants.
 
 ### Loops
 
