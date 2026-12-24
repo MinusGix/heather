@@ -1,6 +1,6 @@
 # Counting in a function that calls itself
 
-Status: on paper, with every way written out by hand in [examples/loops-sketch/counting](../../examples/loops-sketch/counting/written.hthr). All of it checks. Nothing in the library has changed. [Question 204](../questions.md) asks for a decision.
+Status: **decided on 2026-12-24: nothing of this is built now.** Minus: "We'd ideally have full elaborator in Heather […] So I think that'd be neater as a general method than just time_fun / count like method. Unsure still but that's neater." So it waits for [a text as a value](#what-connects-a-program-with-its-function). Until then `merge_sort.hthr` keeps its two functions, copied by hand. Every way here is written out in [examples/loops-sketch/counting](../../examples/loops-sketch/counting/written.hthr), and checks.
 
 ## In short
 
@@ -261,6 +261,14 @@ Minus, a little later: is it a fundamental issue, that compiling and complexity 
 - That this value is the text in the file. It's a comparison of two texts, so nothing is left to understand in it.
 - Heather can't say in itself what *every* text of Heather means, or it would prove itself consistent (Gödel). For a large part of it, it can.
 
+**What can be proved of an elaborator in Heather, down to its machine code.** Its input is a text, and its output is what the kernel gets: a list of declarations.
+- *The machine code does what the Heather function says.* `heather build` proves this for each program, so also for that one.
+- *A text gives these declarations* is then a theorem about a function: `elaborate(text) = declarations`.
+- *The one in Rust gives the same.* Nobody can prove that, since Rust has no meaning in Heather. But both write the same bytes for the kernel or they don't, for every file of the library, and that is a test. When it holds, the one in Rust isn't needed any more.
+- *The gap that stays* is what the first machine code was made with. If the new elaborator reads its own text and gives its own declarations again, and the small kernel checks them, little is left of it.
+
+It needs programs that change large tables in place, with memory that grows, so it comes after `Vec` and the hash table.
+
 **Nobody should have to read `merge::program`,** no more than machine code. One reads `merge`, and the statement.
 
 ## 6. Side by side
@@ -293,7 +301,7 @@ Minus, a little later: is it a fundamental issue, that compiling and complexity 
 
 ## Questions
 
-**204.** Should Heather write the function that counts? *Recommended by the costs session: yes, the third way. The coordinator would rather have the general form of §5¾, tried by hand first.* In discussion with Minus.
+**204.** Should Heather write the function that counts? *Recommended by the costs session: yes, the third way. The coordinator would rather have the general form of §5¾.* **Answered: not now, see the status.**
 
 And how should the line read? The words are open. Three that would work:
 
