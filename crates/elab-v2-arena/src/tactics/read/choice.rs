@@ -61,6 +61,8 @@ impl Reader<'_, '_, '_> {
             }
             of.push(mine);
         }
+        // A constructor without the thing would have to have one all the same.
+        if slots.iter().any(|t| matches!(t, Ty::Thing(_))) { return Ok(None) }
         Ok(Some(Kept { ty, ctors, slots, tagged, of }))
     }
 
@@ -111,9 +113,14 @@ impl Reader<'_, '_, '_> {
                 let elem = self.t.val(Ty::Word(w))?;
                 self.t.list_of(elem, &[])
             }
+            Ty::Thing(_) => unreachable!("no choice is kept with one"),
             Ty::Lanes(n, w) => {
                 let (word, n, zero) = (self.t.val(Ty::Word(w))?, self.t.number(n as usize)?, self.word_of(w, 0)?);
                 self.t.call("Lanes::all", &[word, n, zero])
+            }
+            Ty::Answers(n) => {
+                let (bit, n, no) = (self.t.val(Ty::Bit)?, self.t.number(n as usize)?, self.bit(false)?);
+                self.t.call("Lanes::all", &[bit, n, no])
             }
         }
     }

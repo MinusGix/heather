@@ -133,7 +133,7 @@ namespace Native {
         // Before and after, outside loops and inside. What a loop does once when it ends counts
         // as inside, where the optimizer has put it there. The numbers before count what the
         // source proves too, such as `i < len(xs)`. Nothing of that is left afterwards.
-        theorem sum_less: (before(work, sum_native), after(work, sum_native)) == ((1, 6), (1, 4)) { Refl() }
+        theorem sum_less: (before(work, sum_native), after(work, sum_native)) == ((1, 4), (1, 4)) { Refl() }
 
         theorem memchr_less: (before(work, memchr_native), after(work, memchr_native)) == ((1, 5), (0, 4)) { Refl() }
 
@@ -176,7 +176,7 @@ namespace Native {
         // A store stands between the load and the arm, so the load stays.
         theorem load_before_stays: (fewest_before(loads, load_before_native), fewest_after(loads, load_before_native)) == (1, 1) { Refl() }
 
-        theorem crc32_less: (before(work, crc_native), after(work, crc_native)) == ((2, 11), (1, 10)) { Refl() }
+        theorem crc32_less: (before(work, crc_native), after(work, crc_native)) == ((2, 9), (1, 10)) { Refl() }
 
         // The place of its table is computed once, and not in each round.
         theorem crc32_finds_its_table_once: (before(tables, crc_native), after(tables, crc_native)) == ((0, 1), (1, 0)) { Refl() }
@@ -195,7 +195,7 @@ namespace Native {
         theorem scaled_divides_once: (before(divisions, scaled_native), after(divisions, scaled_native)) == ((0, 1), (1, 0)) { Refl() }
 
         // No loop: 8 loads, 4 products and 3 sums.
-        theorem four_products_less: (before(work, four_products_native), after(work, four_products_native)) == ((0, 8), (15, 0)) { Refl() }
+        theorem four_products_less: (before(work, four_products_native), after(work, four_products_native)) == ((0, 6), (15, 0)) { Refl() }
 
         // Two loads, two bytes made wide, a shift, and three additions, one of them for `i + 1`.
         theorem get_less: (before(work, get_native), after(work, get_native)) == ((9, 0), (8, 0)) { Refl() }

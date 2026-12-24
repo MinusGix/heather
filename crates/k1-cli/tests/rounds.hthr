@@ -11,7 +11,7 @@ class Round<S>(n, m: Nat, one: (i: Nat) → S → i < m → S, s: S) {
 
 // A value at each place, and how `n` of them are made at once.
 class Block<A>(n, m: Nat, value: (i: Nat) → i < m → A) {
-    block: (i: Nat) → i + n <= m → Lanes(n, A),
+    block: (i: Nat) → i + n <= m → Lanes<A, n>,
     gives: Gives(n, m, value, block)
 }
 
@@ -36,9 +36,49 @@ inst fn block_both<A, B, C>({ n, m: Nat }, { f: A → B → C }, { x: (i: Nat) �
 
 inst fn round_add<A>({ n, m: Nat }, { op: A → A → A }, inst laws: CommMonoid<A>(op), { value: (i: Nat) → i < m → A }, inst v: Block(n, m, value), { s: A }) → Round(n, m, λ i total h => op(total, value(i, h)), s) { Round::mk(Widened::add(v.gives, s)) }
 
-inst fn round_write<A>({ n, m: Nat }, { value: (i: Nat) → i < m → A }, inst v: Block(n, m, value), { out: Buffer(A, m) }) → Round(n, m, λ i out h => Buffer::set(m, out, i, value(i, h), h), out) { Round::mk(Widened::write(v.gives, out)) }
-
 inst fn round_both<S, S'>({ n, m: Nat }, { one: (i: Nat) → S → i < m → S }, { one': (i: Nat) → S' → i < m → S' }, { s: S }, { s': S' }, inst p: Round(n, m, one, s), inst q: Round(n, m, one', s')) → @Round(Sigma(λ(_: S) => S'), n, m, λ i s h => (one(i, s.fst, h), one'(i, s.snd, h)), (s, s')) { Round::mk(Widened::both(p.body, q.body)) }
+
+// `out[i] := value`, where `value` may look at `out[i]`.
+theorem one_by_one_same<S>(n: Nat, one, other: (j: Nat) → j < n → S → S, all: ∀ j: Nat, ∀ less: j < n, ∀ s: S, one(j, less, s) = other(j, less, s), s: S): one_by_one(n, one, s) = one_by_one(n, other, s) {
+    match n generalizing (one, other, all) {
+        Zero => Refl(),
+        Succ(n) with (before) => chain(all(n, below_next(n), _), cong_fn(other(n, below_next(n)), before(λ j less => one(j, earlier(less)), λ j less => other(j, earlier(less)), λ j less => all(j, earlier(less)))))
+    }
+}
+
+fn Widened::alike<S>({ n, m: Nat }, { one, other: (i: Nat) → S → i < m → S }, { s: S }, body: Widened(n, m, one, s), all: ∀ i: Nat, ∀ s: S, ∀ h: i < m, one(i, s, h) = other(i, s, h)) → Widened(n, m, other, s) {
+    Widened::mk(body.State, body.round, body.finish, λ i there t => chain(body.right(i, there, t), one_by_one_same(n, _, _, λ j less s => all(i + j, s, _), _)), body.start, body.begins)
+}
+
+// A value for place `i` that may look at what `out` has there, and at no other place of `out`.
+class There<A, B>(n, m: Nat, value: (i: Nat) → Buffer(A, m) → i < m → B) {
+    now: (i: Nat) → i < m → A → B,
+    same: ∀ i: Nat, ∀ out: Buffer(A, m), ∀ h: i < m, now(i, h, Buffer::get(m, out, i, h)) = value(i, out, h),
+    block: (i: Nat) → i + n <= m → Lanes<A, n> → Lanes<B, n>,
+    gives: ∀ out: Buffer(A, m), Gives(n, m, λ i h => now(i, h, Buffer::get(m, out, i, h)), λ i there => block(i, there, Lanes::present(n, out, i, there)))
+}
+
+// What is there now.
+inst fn there_now<A>({ n, m: Nat }) → @There(A, A, n, m, λ i out h => Buffer::get(m, out, i, h)) {
+    There::mk(λ _ _ x => x, λ _ _ _ => Refl(), λ _ _ now => now, λ out => Gives::load(n, m, out.items, many = λ i there => le_trans(_, _, _, there, out.room)))
+}
+
+// Something that doesn't look.
+inst fn there_other<A, B>({ n, m: Nat }, { value: (i: Nat) → i < m → B }, inst v: Block(n, m, value)) → @There(A, B, n, m, λ i _ h => value(i, h)) {
+    There::mk(λ i h _ => value(i, h), λ _ _ _ => Refl(), λ i there _ => v.block(i, there), λ _ => v.gives)
+}
+
+inst fn there_each<A, B, C>({ n, m: Nat }, { f: B → C }, { x: (i: Nat) → Buffer(A, m) → i < m → B }, inst v: There(n, m, x)) → @There(A, C, n, m, λ i out h => f(x(i, out, h))) {
+    There::mk(λ i h now => f(v.now(i, h, now)), λ i out h => cong_fn(f, v.same(i, out, h)), λ i there now => Lanes::each(f, v.block(i, there, now)), λ out => Gives::each(f, v.gives(out)))
+}
+
+inst fn there_both<A, B, C, D>({ n, m: Nat }, { f: B → C → D }, { x: (i: Nat) → Buffer(A, m) → i < m → B }, { y: (i: Nat) → Buffer(A, m) → i < m → C }, inst v: There(n, m, x), inst w: There(n, m, y)) → @There(A, D, n, m, λ i out h => f(x(i, out, h), y(i, out, h))) {
+    There::mk(λ i h now => f(v.now(i, h, now), w.now(i, h, now)), λ i out h => cong_args(f, v.same(i, out, h), w.same(i, out, h)), λ i there now => Lanes::both(f, v.block(i, there, now), w.block(i, there, now)), λ out => Gives::both(f, v.gives(out), w.gives(out)))
+}
+
+inst fn round_change<A>({ n, m: Nat }, { value: (i: Nat) → Buffer(A, m) → i < m → A }, inst v: There(n, m, value), { out: Buffer(A, m) }) → Round(n, m, λ i out h => Buffer::set(m, out, i, value(i, out, h), h), out) {
+    Round::mk(Widened::alike(Widened::change(v.now, block = v.block, v.gives, out), λ i out h => cong_fn(λ x => Buffer::set(m, out, i, x, h), v.same(i, out, h))))
+}
 
 theorem count_rounds<S>(n, m: Nat, some: 0 < n, fits: m < pow(2, 64), { one: (i: Nat) → S → i < m → S }, { s: S }, inst r: Round(n, m, one, s)): Loop::run(Loop::count(m, one), (0, s)) = r.body.run(some, fits) { Loop::count_widened(some, fits, r.body) }
 
@@ -130,3 +170,49 @@ fn dot(m: Nat, xs, ys: List<u32>, p: m <= len(xs), q: m <= len(ys)) → u32 {
 }
 
 theorem dot_found(m: Nat, xs, ys: List<u32>, p: m <= len(xs), q: m <= len(ys), fits: m < pow(2, 64)): ∃ fast: u32, dot(m, xs, ys, p, q) = fast { ⟨_, count_rounds(8, m, by omega, fits)⟩ }
+
+// ## Loops that look at what they write over
+fn masked(m: Nat, key: u32, out: Buffer(u32, m)) → Buffer(u32, m) {
+    let mut out = out;
+    for i in m {
+        out[i] := out[i] ⊕ key;
+    }
+    out
+}
+
+theorem masked_found(m: Nat, key: u32, out: Buffer(u32, m), fits: m < pow(2, 64)): ∃ fast: Buffer(u32, m), masked(m, key, out) = fast { ⟨_, count_rounds(4, m, by omega, fits)⟩ }
+
+fn mixed_in(m: Nat, k: u32, xs: List<u32>, p: m <= len(xs), out: Buffer(u32, m)) → Buffer(u32, m) {
+    let mut out = out;
+    for i in m {
+        out[i] := out[i] + k * xs[i];
+    }
+    out
+}
+
+theorem mixed_in_found(m: Nat, k: u32, xs: List<u32>, p: m <= len(xs), out: Buffer(u32, m), fits: m < pow(2, 64)): ∃ fast: Buffer(u32, m), mixed_in(m, k, xs, p, out) = fast { ⟨_, count_rounds(4, m, by omega, fits)⟩ }
+
+fn wiped(m: Nat, out: Buffer(u32, m)) → Buffer(u32, m) {
+    let mut out = out;
+    for i in m {
+        out[i] := 0;
+    }
+    out
+}
+
+theorem wiped_found(m: Nat, out: Buffer(u32, m), fits: m < pow(2, 64)): ∃ fast: Buffer(u32, m), wiped(m, out) = fast { ⟨_, count_rounds(4, m, by omega, fits)⟩ }
+
+// What is there and a total in one loop.
+fn masked_sum(m: Nat, key: u32, out: Buffer(u32, m), xs: List<u32>, p: m <= len(xs)) → Pair<Buffer(u32, m), u32> {
+    let mut out = out;
+    let mut sum = 0;
+    for i in m {
+        out[i] := out[i] ⊕ xs[i] ⊕ key;
+        sum := sum + xs[i];
+    }
+    (out, sum)
+}
+
+theorem masked_sum_found(m: Nat, key: u32, out: Buffer(u32, m), xs: List<u32>, p: m <= len(xs), fits: m < pow(2, 64)): ∃ fast: Sigma(λ(_: Buffer(u32, m)) => u32), Loop::run(masked_sum::loop(m, key, out, xs, p), (0, (out, 0))) = fast { ⟨_, count_rounds(4, m, by omega, fits)⟩ }
+
+// It looks at another place. In a round of four, that would be a place that it has just written.

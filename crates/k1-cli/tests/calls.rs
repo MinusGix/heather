@@ -63,12 +63,16 @@ fn the_parts_of_a_loop_are_instances() {
     assert!(ok, "{text}");
     let parts = all.split("// ## ").next().unwrap();
     let loops = "fn mixed(h, x: u64) → u64 { (h ⊕ x) * 31 }\nfn hash(xs: List<u64>) → u64 { let mut h = 0; for x in xs { h := mixed(h, x); } h }\n\
-        fn sums(xs: List<u64>) → u64 { let mut total = 0; let mut sums = 0; for x in xs { total := total + x; sums := sums + total; } sums }\n";
+        fn sums(xs: List<u64>) → u64 { let mut total = 0; let mut sums = 0; for x in xs { total := total + x; sums := sums + total; } sums }\n\
+        fn turned(m: Nat, out: Buffer(u64, m)) → Buffer(u64, m) { let mut out = out; for i in m { out[i] := out[m - 1 - i]; } out }\n";
     let found = |what: &str, ty: &str| format!("theorem t(xs: List<u64>, fits: len(xs) < pow(2, 64)): ∃ fast: {ty}, {what} = fast {{ ⟨_, each_rounds(4, by omega, xs, fits)⟩ }}");
     wrong_refusals("rounds-refused", &format!("{parts}{loops}"), &[
-        (&found("hash(xs)", "u64"), "error: there is no instance of `Round<u64>(4, len(xs), |n, x, h| mixed(x, at(xs, n, h)), 0)`\n"),
+        (&found("hash(xs)", "u64"), "error: there is no instance of `Round<u64>(4, len(xs), |n, x, h| mixed(x, xs[n]), 0)`\n"),
         // The second total adds up the first.
-        (&found("Loop::run(sums::loop, (xs, (0, 0)))", "Sigma(λ(_: u64) => u64)"), "(x.fst + at(xs, n, h), x.snd + (x.fst + at(xs, n, h))), (0, 0))`\n"),
+        (&found("Loop::run(sums::loop, (xs, (0, 0)))", "Sigma(λ(_: u64) => u64)"), "(x.fst + xs[n], x.snd + (x.fst + xs[n])), (0, 0))`\n"),
+        // It looks at a place that the same round may have written.
+        ("theorem t(m: Nat, out: Buffer(u64, m), fits: m < pow(2, 64)): ∃ fast: Buffer(u64, m), turned(m, out) = fast { ⟨_, count_rounds(4, m, by omega, fits)⟩ }",
+            "Buffer::set(m, x, n, x[m - 1 - n], h), out)`\n"),
     ]);
 }
 

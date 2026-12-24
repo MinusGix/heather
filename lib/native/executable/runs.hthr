@@ -63,6 +63,7 @@ import native::object::linked;
 import native::object::write;
 import self::begins;
 import self::called;
+import native::answer;
 import self::format;
 import self::started;
 
@@ -186,26 +187,11 @@ namespace Elf {
     }
 
     // The function's name in the file.
-    fn name_of(all: Native::Contents, e: Native::Export) → Named { e.function(len(Native::code_of(all))) }
+    fn name_of(all: Native::Contents, e: Native::Export) → Named { e.function(all, len(Native::code_of(all))) }
 
     // The program that calls it.
     fn program_for(all: Native::Contents, e: Native::Export, facts: Native::Facts, vs: Native::Vals(e.f.params)) → Option<List<u8>> { call_file(Native::file_code(all, [e]), (name_of(all, e)).start, facts.layout(all.tables), e.f, vs) }
 
     // **The program that `heather run` starts.** The object file is only there for its theorem.
-    theorem file_runs({ all: Native::Contents }, { e: Native::Export }, { file: List<u8> }, made: Native::FileMade(all, [e], file), { A: Sort }, { f: A }, n: Native::NativeCode(A, f), { facts: Native::Facts }, { tested: List<Bool> }, { stack: Option<Nat> }, shared: Exported(file, all.tables, e.name, n, facts, tested, stack)): Runs(Native::file_code(all, [e]), all.tables, (name_of(all, e)).start, facts, A, f, n, tested, stack) { runs(made.written, tables_first(all.tables, _, _, _, _), n, shared, name_of(all, e), Inl(Refl()), Refl()) }
-
-    fn is_program(o: Option<List<u8>>, file: List<u8>) → Bool {
-        match o {
-            None => false,
-            Some(made) => Native::same_line(made)(file)
-        }
-    }
-
-    // These are the bytes of the program, if the kernel computes a yes.
-    theorem program_is(o: Option<List<u8>>, file: List<u8>, h: is_program(o, file) = true): o = Some(file) {
-        match o generalizing (h) {
-            None => impossible_ft(h),
-            Some(made) => map_eq(λ(xs: List<u8>) => Some(xs), _, _, Native::same_line_right(made)(file, h))
-        }
-    }
+    theorem file_runs({ all: Native::Contents }, { e: Native::Export }, { file: List<u8> }, made: Native::FileMade(all, [e], file), { A: Sort }, { f: A }, n: Native::NativeCode(A, f), { facts: Native::Facts }, { tested: List<Bool> }, { stack: Option<Nat> }, shared: Exported(file, all.tables, e.name, n, facts, tested, stack)): Runs(Native::file_code(all, [e]), all.tables, (name_of(all, e)).start, facts, A, f, n, tested, stack) { runs(made.written, tables_first(all.tables, _, _, _), n, shared, name_of(all, e), Inl(Refl()), Refl()) }
 }

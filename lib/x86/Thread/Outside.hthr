@@ -34,7 +34,7 @@ namespace Out {
 
     fn errors(answers: List<Linux::Reply>) → Out { Out { number: bv(2, 64), thing: Thing { answers: answers, asked: Nil } } }
 
-    fn send(self: &mut Out, t: List<Byte>) → Answer<Nat> {
+    fn send(self: &mut Out, t: List<Byte>) → Answer<Bits(64)> {
         let answer := self.thing.ask(Linux::Request::write(self.number, t));
         Answer::of(answer.word)
     }
@@ -49,7 +49,7 @@ namespace Out {
                         let left := λ(out: Out) => List::length(out.thing.answers);
                         let from := Out { number: number, thing: Thing { answers: Cons(answer, rest), asked: asked } };
                         let after := (send(from, t)).snd;
-                        have any: (a: Answer<Nat>) → Answer::Less(left, from, (a, after)) := λ a => match a {
+                        have any: (a: Answer<Bits(64)>) → Answer::Less(left, from, (a, after)) := λ a => match a {
                             Answer::interrupted => le_refl(Succ(List::length(rest))),
                             _ => ()
                         };
@@ -80,9 +80,9 @@ namespace In {
     fn room → Nat { 4096 }
 
     // What it gives for an answer of Linux: a number, and what is in the buffer now.
-    fn given(got: Answer<Nat>, a: Linux::Reply) → Answer<List<Byte>> {
+    fn given(got: Answer<Bits(64)>, a: Linux::Reply) → Answer<List<Byte>> {
         match got {
-            Answer::did(n) => if n <= room { Answer::did(a.text(n)) } else { Answer::failed(Error::impossible) },
+            Answer::did(n) => if n.toNat() <= room { Answer::did(a.text(n.toNat())) } else { Answer::failed(Error::impossible) },
             Answer::interrupted => Answer::interrupted,
             Answer::failed(why) => Answer::failed(why)
         }

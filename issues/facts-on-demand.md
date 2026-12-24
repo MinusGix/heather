@@ -37,6 +37,16 @@ says, analyses such as ranges, theorems that are marked for it, then `omega` and
 - *(Works in the new one: `Graph::tell` passes facts backwards.)*
 - *(Not in the optimizer yet.)* Two facts give a third: `a <= b` and `b <= c` give `a <= c`.
 
+## What the reader hands to the optimizer
+
+Decided on 24 December 2026 (question 301): a hypothesis counts by itself. `fn low(x: u64, h: x < 256) → u64 { x & 255 }` is just `x`. This is the reader's part. The optimizer needs nothing new, since it has `Op::known`: an operation on a bit, whose condition is that the bit is `true`, and which is no code.
+
+- **For each hypothesis `h: P` in scope where `P` can be decided on words, bits and lengths,** the reader writes the code of the test `P` and then `known` on its bit, with the proof from `h`. That is what `if Native::proved(h) { … }` gives today through `Form::proved` in [forms.hthr](../lib/native/forms.hthr), without the `if`.
+- **Where:** at the start of the function for its parameters, at the start of a round for what a loop's invariant says, and after a `let` or a call for what that proves. As early as its variables are there, since the optimizer knows a fact from there on and not before.
+- **Which:** `<`, `<=`, `==` and `≠` on words, the same on `x.toNat()` and `len(xs)` where both sides are below 2⁶⁴, bits, and `∧` of such. A `Nat` in it that no word holds, such as `n` in `Buffer(u32, n)`, can't be computed: leave the hypothesis out. The same for quantifiers.
+- **It costs nothing in the end:** a test that only `known` uses goes away in the last step (`thinned(false, …)`). It costs steps of the kernel, so a hypothesis that mentions no value of the code should be left out.
+- **To try it:** `low` above has no `&` left. In `lib/native/examples/proved.hthr` each `if proved(h)` can go, and its counts in `optimized.hthr` stay. `heather build --report=low` shows the step, and without the hypothesis the missing fact.
+
 ## Done when
 
 A range analysis and a user's own theorem both remove a test in an example, and a third example is reported with the missing fact, which, once proved in the source,

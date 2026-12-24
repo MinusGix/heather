@@ -70,6 +70,14 @@ class AddCommMonoid<A: Setoid> extends Zero<A>, Add<A> {
 register rw AddCommMonoid::add_congr;
 
 namespace AddCommMonoid<K: AddCommMonoid> {
+    // `f(0) + … + f(n - 1)`.
+    fn sum as ∑(n: Nat, f: Nat → K) → K {
+        match n {
+            0 => 0,
+            m + 1 => sum(m, f) + f(m)
+        }
+    }
+
     theorem add_zero(x: K): x + 0 ≈ x { K.trans(K.add_comm(x, 0), K.zero_add(x)) }
 
     // `by abel` proves every equation of this kind.
@@ -110,7 +118,7 @@ class CommSemiring<A: Semiring> {
 }
 
 namespace Semiring<K: Semiring> {
-    // The power `x * … * x`, and `f(0) + … + f(n - 1)`.
+    // The power `x * … * x`, and the product `f(0) * … * f(n - 1)`.
     fn pow as ^(x: K, n: Nat) → K {
         match n {
             0 => 1,
@@ -122,13 +130,6 @@ namespace Semiring<K: Semiring> {
         match n {
             0 => 1,
             m + 1 => prod(m, f) * f(m)
-        }
-    }
-
-    fn sum as ∑(n: Nat, f: Nat → K) → K {
-        match n {
-            0 => 0,
-            m + 1 => sum(m, f) + f(m)
         }
     }
 

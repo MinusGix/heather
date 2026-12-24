@@ -1,6 +1,8 @@
 # A program with memory of its own
 
-Status: **proposed, 2026-12-24.** One program is built this way and proved, from its source to the 5090 bytes that Linux starts. [What is built](#what-is-built) says which parts of it are on this branch. This page is about steps 4 and 7 of the [memory design](memory-design.md#15-the-order-of-work).
+Status: **proposed, 2026-12-24.** One program is built this way and proved, from its source to the 5090 bytes that Linux starts. [What is built](#what-is-built) says where. This page is about steps 4 and 7 of the [memory design](memory-design.md#15-the-order-of-work).
+
+> **This is the first step, and not how programs will get their memory.** By default the heap will ask Linux whenever it needs more, as `malloc` does ([question 113](memory-design.md#16-questions-for-minus)). A fixed room was the smallest thing with which a program that pushes could be proved down to its bytes. It stays as a choice, for a program that must know its limit.
 
 ## In short
 
@@ -149,9 +151,9 @@ Why 256 MiB? What the program doesn't touch costs nothing, so it can be generous
 
 | | |
 | --- | --- |
-| A list on the heap, in place: `push`, reading, growing, giving back, for a heap of any size | [`vec/at.hthr`](../../lib/std/memory/vec/at.hthr) and [`vec/right.hthr`](../../lib/std/memory/vec/right.hthr), and [`heap/in_place.hthr`](../../lib/std/memory/heap/in_place.hthr) for single words of a block. On this branch |
-| A part of the file that is only zeros. A `main` that gets a row of words of any width | tried on top of `claude/object-files`, which has whole programs. It changes `machine/room`, `machine/main`, `whole` and `executable/format`, and the small `cat` has its buffer there too. It comes when that branch is in |
-| The program above, `main_on` by hand, and `made` | the same |
+| A list on the heap, in place: `push`, reading, growing, giving back, for a heap of any size | [`vec/at.hthr`](../../lib/std/memory/vec/at.hthr) and [`vec/right.hthr`](../../lib/std/memory/vec/right.hthr), and [`heap/in_place.hthr`](../../lib/std/memory/heap/in_place.hthr) for single words of a block |
+| A part of the file that is only zeros. A `main` that gets a row of words of any width | on the branch `claude/zen-clarke-p0l6x3`, which builds on `claude/object-files`. It changes `machine/room`, `machine/main`, `whole` and `executable/format` in `lib/native`, and the small `cat` has its buffer there too |
+| The program above, `main_on` by hand, and the theorem that the code does what `main` says | the same branch, in `lib/native/examples/primes`. Only `made` isn't there, since its proof is too long for the limit |
 
 **Three things are missing for programs that you write:**
 

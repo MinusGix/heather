@@ -187,7 +187,7 @@ impl Reader<'_, '_, '_> {
     /// about them, `proof` gives a proof, which can be one more entry of the context.
     /// Nothing if the type isn't a struct.
     fn built(&mut self, ty: Local, field: Option<&str>, parts: &mut dyn Iterator<Item = Fun>, proof: &mut Prove<'_, Self>) -> Result<Option<Fun>> {
-        if self.machine(ty)?.is_some() { return Ok(parts.next()) }
+        if self.machine(ty)?.is_some() || self.is_thing(ty)? { return Ok(parts.next()) }
         if self.parts_types(ty)?.is_empty() { let x = proof(self, ty, field)?; return self.t.name(x).map(Some) }
         if self.kept(ty)?.is_some() { return Ok(None) }
         let ty = self.t.whnf(ty)?;

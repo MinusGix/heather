@@ -264,6 +264,12 @@ This answers question 190: running time is about the compiled program, and **a t
 | Good for | "did somebody make this quadratic?" | "is this faster?", and what the optimizer goes by. The default |
 | Exists | yes: `operations` in [time.hthr](../../lib/std/cost/native/time.hthr) | no. The [model of the old compiler](../native/performance-models-design.md) comes back |
 
+**Decided** (Minus, 2026-12-24, questions 194 to 199). Two separate things: "Yeah two separate things. The third kind it lists is also interesting", which is a theorem about every method, such as `search_needs` in [methods.hthr](../../lib/std/cost/methods.hthr).
+
+- *Growth (195)* stays open: "Unsure. Hah. If our algorithms abstract over number kind (which I've considered) then they at least get `Nat` as the idealized consideration." So a program over any kind of number has two theorems: on `u64` a number, and on ℕ how it grows, where nothing is ever full. Until then a theorem says the number.
+- *An addition in ℕ (196):* "Depends on cost model, your choice on the standard complexity model and in compiled code it be its own thing." The standard model for a method counts it as 1, as textbooks do for numbers that fit in a word, and says so. In compiled code it is a loop with its own theorem.
+- *The rest* as recommended.
+
 **Anybody can define another one.** `Prices` says what each operation costs. This one counts how often two bytes are compared, and the bound for insertion sort is inferred as before:
 
 ```heather

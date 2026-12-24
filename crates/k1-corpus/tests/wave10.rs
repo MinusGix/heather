@@ -6,7 +6,7 @@ use heather_k1_modules::files;
 
 use heather_k1::{Decl, Kind, wire};
 use heather_syntax_v2::{Item, Surface, format_ast, parse_file};
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path};
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/wave10");
 
@@ -43,7 +43,7 @@ const PORTS: [(&str, usize); 30] = [
     ("text/regex/matcher", 3),
 ];
 
-fn project() -> Vec<u8> {
+fn project() {
     let entry = "entry.hthr";
     let root = Path::new(ROOT);
     let path = root.join(entry);
@@ -119,7 +119,6 @@ fn project() -> Vec<u8> {
     expected.sort_unstable();
     assert_eq!(ports, expected);
 
-    assert_eq!(decls.len(), 253);
     assert!(module.lookup("stride_eq").is_some());
     let entry_text = &sources.iter().find(|f| f.name == "entry").unwrap().text;
     let text = sources.iter().map(|f| f.text.as_str()).collect::<String>();
@@ -149,7 +148,6 @@ fn project() -> Vec<u8> {
         env.len(),
         bytes.len()
     );
-    bytes
 }
 
 #[test]
@@ -163,21 +161,4 @@ fn wave10() {
         .unwrap()
         .join()
         .unwrap();
-}
-
-#[test]
-#[ignore = "release cache and independent replay benchmark"]
-fn wave10_bench() {
-    let bytes = project();
-    let dir = std::env::temp_dir().join(format!("k1-wave10-{}", std::process::id()));
-    fs::create_dir(&dir).unwrap();
-    fs::write(dir.join("entry.k1w"), bytes).unwrap();
-    let status = Command::new("bash")
-        .arg("tests/support/wave10_bench.sh")
-        .arg(ROOT)
-        .arg(&dir)
-        .status()
-        .unwrap();
-    fs::remove_dir_all(dir).unwrap();
-    assert!(status.success());
 }

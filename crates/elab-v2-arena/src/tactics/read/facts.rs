@@ -22,6 +22,10 @@ pub(super) struct Facts {
     said: Rc<Vec<usize>>,
     /// Where `a && b` is, and where `a` and `b` are. If it is `true`, both are.
     both: Rc<HashMap<usize, [usize; 2]>>,
+    /// Where each test is. A loop over `i in 4` and `h: i < 4` can write the same one in two ways,
+    /// so a later one is known by the place of the first.
+    tests: Rc<HashMap<(Key, Vec<usize>), usize>>,
+    same: Rc<HashMap<usize, usize>>,
 }
 
 /// Whether a hypothesis is read, and what the code has to compute before it can be.
@@ -31,12 +35,14 @@ pub(super) enum Asking { No, Yes, Waits(Key) }
 impl Facts {
     /// The bit at this place is `true` from here on, and what follows from it is, too.
     pub(super) fn is_true(&mut self, at: usize) {
-        let mut todo = vec![at];
+        let mut todo = vec![self.first(at)];
         while let Some(at) = todo.pop() {
             if !self.said.contains(&at) { Rc::make_mut(&mut self.said).push(at); }
             todo.extend(self.both.get(&at).into_iter().flatten());
         }
     }
+
+    fn first(&self, at: usize) -> usize { *self.same.get(&at).unwrap_or(&at) }
 }
 
 impl Reader<'_, '_, '_> {
@@ -140,17 +146,25 @@ impl Reader<'_, '_, '_> {
             for (test, is, _) in self.facts.clone() {
                 if is { let x = self.t.at(test)?; if let Some(held) = self.look(x)? { facts.is_true(held.at[0].0); } }
             }
-            if facts.said.contains(&xs[0].0.0) { return Err(err("this is said already")) }
+            if facts.said.contains(&facts.first(xs[0].0.0)) { return Err(err("this is said already")) }
             line.scope.facts.is_true(xs[0].0.0);
         }
         Ok(())
     }
 
-    /// Remember of what `a && b` is made, which is now at the end of the scope.
-    pub(super) fn is_both(&mut self, op: Local, xs: &[Place], scope: &mut Scope) {
+    /// Remember the test that is now at the end of the scope.
+    pub(super) fn is_test(&mut self, op: Local, xs: &[Place], scope: &mut Scope) -> Result<()> {
+        let (facts, at) = (&mut scope.facts, scope.size - 1);
+        let xs: Vec<_> = xs.iter().map(|x| facts.first(x.0.0)).collect();
         if self.is_op(op, "Op::logic") && let (_, args) = self.t.el.a.head_args(op) && self.is_op(args[0], "Logic::and") {
-            Rc::make_mut(&mut scope.facts.both).insert(scope.size - 1, [xs[0].0.0, xs[1].0.0]);
+            Rc::make_mut(&mut facts.both).insert(at, [xs[0], xs[1]]);
         }
+        let test = (self.key(op)?, xs);
+        match facts.tests.get(&test) {
+            Some(&first) => { Rc::make_mut(&mut facts.same).insert(at, first); }
+            None => { Rc::make_mut(&mut facts.tests).insert(test, at); }
+        }
+        Ok(())
     }
 
     fn is_op(&self, op: Local, name: &'static str) -> bool {

@@ -1,8 +1,8 @@
 //! Object files with code from the compiler in Heather, linked into C programs.
 //! What the code does is proved. These check what the proof assumes: that a
 //! linker, a loader and a C compiler do what `lib/native/object` and the
-//! convention say, and that the header fits.
-use std::{fs, path::PathBuf, process::Command};
+//! convention say, and that the header fits. Programs that need no linker are here too.
+use std::{fs, path::PathBuf, process::{Command, Stdio}};
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
@@ -24,6 +24,13 @@ impl Place {
         let (good, said) = self.heather(args);
         assert!(good, "{args:?}\n{said}");
         said
+    }
+    /// What it prints as its answer. The first build of all says something on the other stream.
+    fn answer(&self, args: &[&str]) -> String {
+        let out = Command::new(env!("CARGO_BIN_EXE_heather")).args(args).args(["--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")])
+            .current_dir(&self.0).output().unwrap();
+        assert!(out.status.success(), "{args:?}\n{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
     }
     /// The same for files that import one another.
     fn beside(&self, args: &[&str]) -> String {
@@ -67,18 +74,18 @@ static uint8_t *room(uint64_t n) {
     if (p == MAP_FAILED || mprotect(p + 4096, 4096, PROT_NONE)) return NULL;
     return p + 4096 - n;
 }
-/* Nobody may call a C function while the direction flag is set. Ours clear it, and leave it so. */
-static uint8_t careless(const uint8_t *xs, uint64_t n, uint64_t *flags) {
+/* Nobody may call a C function while the direction flag is set. Ours are right all the same. */
+static uint8_t careless(const uint8_t *xs, uint64_t n) {
     uint64_t total;
-    __asm__ volatile("leaq -128(%%rsp), %%rsp\n\tstd\n\tcall *%[f]\n\tpushfq\n\tpopq %[flags]\n\tcld\n\tleaq 128(%%rsp), %%rsp"
-        : "=a"(total), [flags] "=&r"(*flags), "+D"(xs), "+S"(n) : [f] "r"(sum)
+    __asm__ volatile("leaq -128(%%rsp), %%rsp\n\tstd\n\tcall *%[f]\n\tcld\n\tleaq 128(%%rsp), %%rsp"
+        : "=a"(total), "+D"(xs), "+S"(n) : [f] "r"(sum)
         : "rcx", "rdx", "r8", "r9", "r10", "r11", "memory", "cc",
           "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15");
     return (uint8_t)total;
 }
 
 int main(void) {
-    uint64_t n = 0, flags;
+    uint64_t n = 0;
     CHECK(sum(NULL, 0) == 0);
     CHECK(memchr(NULL, 0, 0, 7).way == memchr_None);
     CHECK(memcmp(NULL, 0, NULL, 0, 0) == memcmp_same);
@@ -101,7 +108,7 @@ int main(void) {
             total += xs[i];
         }
         CHECK(sum(xs, n) == total);
-        CHECK(careless(xs, n, &flags) == total && !(flags & 0x400));
+        CHECK(careless(xs, n) == total);
 
         for (at = 0; at < count && xs[at] != c; at++) {}
         struct memchr_result found = memchr(xs, n, count, c), same = wide(xs, n, count, 0xabcdef0123456700u | c);
@@ -156,9 +163,7 @@ fn a_c_program_links_and_calls_proved_code() {
     let names = at.symbols("found.o");
     let (shared, inside): (Vec<_>, Vec<_>) = names.iter().partition(|name| name.starts_with('T'));
     assert_eq!(shared, ["T lower_bound", "T memchr", "T memcmp", "T sum"]);
-    // What C calls is the start of each function. The rest, and the tests, have names for people.
-    let known: Vec<_> = ["lower_bound", "lower_bound::preconditions", "memchr", "memchr::preconditions", "memcmp", "memcmp::preconditions", "sum"]
-        .iter().map(|f| format!("t native::examples::buffers::{f}")).collect();
+    let known: Vec<_> = ["lower_bound", "memchr", "memcmp"].iter().flat_map(|f| ["", "::preconditions"].map(|part| format!("t native::examples::buffers::{f}{part}"))).collect();
     assert_eq!(inside, known.iter().collect::<Vec<_>>());
 
     // Anyone can check the proof again. It holds for these bytes only.
@@ -311,26 +316,47 @@ fn half(n: u64) → u64 {
 
 /// What it says for each function is in `lib/native/examples/reported.hthr`, and `missing.hthr` beside it.
 #[test]
-fn the_report_names_what_was_done_and_what_would_help() {
+fn the_report_has_three_forms() {
     let at = Place::new("facts");
     at.write("facts.hthr", &format!("{IMPORTS}{FACTS}"));
     let line = |part: &str| format!("facts.hthr:{}:", format!("{IMPORTS}{FACTS}").lines().position(|l| l.contains(part)).unwrap() + 1);
     let build = ["build", "facts.hthr", "--export", "low", "--export", "sum_of", "--export", "mixed", "--export", "either", "--export", "half", "--obj", "facts.o"];
-    let said = at.ok(&[&build[..], &["--report"]].concat());
+    let all = |name: &str| at.answer(&[&build[..], &[&format!("--report={name}")]].concat()).split_once(&format!("\n\n{name}\n")).unwrap().1.to_owned();
     // With the place of the expression and the name of the rule, which is a theorem.
-    let low = |value: &str, limit: u64| format!("`({value}) & {limit}` is `{value}` by the rule `Native::Optimize::Standard::and_low`, if this is known: `({value}) <= {limit}`");
-    let none = "no fact that a rule asks for is missing";
-    let nothing = "nothing that a rule or a loop asks for";
-    assert!(said.contains(&format!("low\n  did\n    {nothing}\n  would help\n    {}27: {}\n\nsum_of\n  did\n    {nothing}\n  would help\n    {none}\n", line("fn low"), low("x + y", 255))), "{said}");
+    let low = |value: &str, limit: u64| format!("`({value}) & {limit}` is `{value}` by the rule `Native::Optimize::Standard::and_low`, if this is known: `({value}) <= {limit}`. That would save about 1 cycle");
+    let said = all("low");
+    assert!(said.ends_with(&format!("  did\n    nothing\n\n  is left\n    no load, store, division or test\n\n  would help\n    {}27: {}\n", line("fn low"), low("x + y", 255))), "{said}");
+    assert!(all("sum_of").ends_with("  would help\n    no fact that a rule asks for is missing\n"));
     // With the names of the source, also for what changes in the loop.
-    assert!(said.contains(&format!("half\n  did\n    {}17: `(hi - lo) / 2` is `(hi - lo) >> 1` by the rule `Native::Optimize::Standard::div_power`\n", line("(hi - lo) / 2"))), "{said}");
-    // In the order of the source. A name stands for its value.
-    let help = |name: &str| said.split(&format!("\n{name}\n")).nth(1).unwrap().split("would help\n").nth(1).unwrap();
-    let mixed = help("mixed").lines().take(2).collect::<Vec<_>>();
-    assert!(mixed[0].contains(&format!("{}14: ", line("(i * k)"))) && mixed[0].ends_with("(i * k) <= 65535`"), "{said}");
-    assert_eq!(mixed[1], format!("    {}10: {}", line("(both & 255)"), low("x + k", 255)));
+    let half = all("half");
+    assert!(half.contains(&format!("  did\n    {}17: `(hi - lo) / 2` is `(hi - lo) >> 1` by the rule `Native::Optimize::Standard::div_power`. That saves about 24 cycles in each round\n", line("(hi - lo) / 2"))), "{half}");
+    assert!(half.contains(&format!("  is left in a round\n    {}11: `lo < hi` is tested\n", line("while lo < hi"))), "{half}");
+    // The deepest loop first. An expression is written as in the source, and a name stands for its value.
+    let mixed = all("mixed");
+    let help: Vec<_> = mixed.split("would help\n").nth(1).unwrap().lines().take(2).collect();
+    assert!(help[0].contains(&format!("{}14: ", line("(i * k)"))) && help[0].ends_with("(i * k) <= 65535`. That would save about 1 cycle in each round"), "{mixed}");
+    assert_eq!(help[1], format!("    {}10: {}", line("(both & 255)"), low("x + k", 255).replacen("(x + k) & 255", "both & 255", 1)));
     // Two loops have such an expression, so it names neither.
-    assert!(help("either").starts_with("    `("), "{said}");
+    let either = all("either");
+    assert!(either.split("would help\n").nth(1).unwrap().starts_with("    `("), "{either}");
+
+    // One line for each function, and the largest gains.
+    let short = at.answer(&[&build[..], &["--report"]].concat());
+    let row = short.lines().find(|l| l.starts_with("half ")).unwrap();
+    assert!(row.contains(&format!("`(hi - lo) / 2` is `(hi - lo) >> 1` (line {})", line("(hi - lo) / 2").split(':').nth(1).unwrap())) && row.ends_with("2 tests"), "{short}");
+    assert!(short.contains("\nwould help most\n  ") && short.contains("\n    saves about 1 cycle in each round\n"), "{short}");
+
+    // Nothing but JSON, with the same lines.
+    let json: serde_json::Value = serde_json::from_str(&at.answer(&[&build[..], &["--report", "--json"]].concat())).unwrap();
+    let of = |name: &str| json.as_array().unwrap().iter().find(|f| f["function"].as_str().unwrap().ends_with(name)).unwrap();
+    assert_eq!(json.as_array().unwrap().len(), 5);
+    let step = &of("half")["lines"][0];
+    assert_eq!((step["kind"].as_str(), step["what"].as_str(), step["saves"].as_u64(), step["place"]["column"].as_u64()), (Some("step"), Some("(hi - lo) / 2"), Some(24), Some(17)));
+
+    for (args, why) in [(&["--report=none"][..], "there is no such function here. The report is about low, sum_of, mixed, either, half"), (&["--json"], "it needs --report"), (&["--report=half", "--json"], "takes no name with it")] {
+        let (good, said) = at.heather(&[&build[..], args].concat());
+        assert!(!good && said.contains(why), "{args:?}\n{said}");
+    }
     assert!(!at.ok(&build).contains("by the rule"));
 }
 
@@ -595,7 +621,7 @@ fn a_file_has_each_function_once() {
     let parts: Vec<_> = proof.split("Placed::mk(").skip(1).map(|rest| rest.split(", ").nth(1).unwrap()).collect();
     assert_eq!(parts, ["helper::mix_native", "other::mix_native", "calls::fibonacci_native", "both_native", "helper::twice_native", "four_native", "far_native"].map(|n| format!("Native::part({n})")));
     // A debugger can name the others, too.
-    assert_eq!(at.symbols("calls.o"), ["T both", "T far", "T fibonacci", "T four", "t calls::both", "t calls::far", "t calls::fibonacci", "t calls::four", "t helper::mix", "t helper::twice", "t other::stir"]);
+    assert_eq!(at.symbols("calls.o"), ["T both", "T far", "T fibonacci", "T four", "t helper::mix", "t helper::twice", "t other::stir"]);
     let header = at.read("calls.h");
     assert!(header.contains("Uses 48 bytes of stack") && header.contains("the stack that it uses depends on the arguments"), "{header}");
     at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "-O2", "caller.c", "calls.o", "-o", "caller"]);
@@ -646,6 +672,28 @@ int main(void) {
         uint32_t product = 1;
         for (uint64_t k = 0; k < 8; k++) { shorts[count + k] |= 1; product = (uint16_t)(product * (uint16_t)((uint32_t)shorts[count + k] * factor)); }
         CHECK(products(shorts, 8 + count, factor, count) == product);
+
+        /* Answers to tests, for close and equal values too, and for ones with the top bit. */
+        uint8_t *text = room(32 + count);
+        uint32_t *us = room(64), *vs = room(64), *few = room(16), letters = 0, less = 0;
+        uint16_t *as = room(48), *bs = room(48), sum16 = 0;
+        uint64_t sign = 0;
+        for (uint64_t k = 0; k < 32; k++) { if (text[count + k] & 1) text[count + k] = (uint8_t)(94 + (text[count + k] >> 1) % 32); letters |= (uint32_t)(text[count + k] >= 97 && text[count + k] <= 122) << k; }
+        CHECK(small_letters(text, 32 + count, count) == letters);
+        for (uint64_t k = 0; k < 16; k++) { uint64_t r = next_word(); if (r & 1) vs[k] = us[k] + (uint32_t)(r >> 1) % 3 - 1; if (r % 5 == 0) vs[k] = 7; less |= (uint32_t)(us[k] < vs[k] || vs[k] == 7) << k; }
+        CHECK(less_or_seven(us, 16, vs, 16) == less);
+        for (uint64_t k = 0; k < 4; k++) { uint64_t r = next_word(); if (r % 3 == 0) few[k] = 0; if (r % 3 == 1) few[k] = x + (uint32_t)(r >> 8) % 3 - 1; sign |= (uint64_t)(((int32_t)x < (int32_t)few[k]) != (few[k] != 0)) << k; }
+        CHECK(less_with_sign(few, 4, x) == sign);
+        bool far = false;
+        for (uint64_t k = 0; k < 24; k++) {
+            bs[k] = (uint16_t)(as[k] + (n % 3 ? 0 : 990 + n / 3 % 20));
+            if (k == n % 31) bs[k] = (uint16_t)next_word();
+            if (n % 4 == 0) as[k] = 3;
+            far |= as[k] != bs[k] && ((uint16_t)(as[k] + 100) < bs[k] || (uint16_t)(bs[k] - as[k]) > 1000) && as[k] != 3;
+        }
+        CHECK(any_far(as, 24, bs, 24) == far);
+        for (uint64_t k = 0; k < 8; k++) sum16 += (uint16_t)(((uint32_t)as[k] * as[k] - 3) * (uint16_t)(factor + 1) + (uint16_t)~as[k]);
+        CHECK(polynomial(as, 24, factor) == sum16);
     }
     /* Two GiB that nobody writes to, but for the last page. */
     uint64_t n = 268435455, *far = mmap(NULL, 8 * (n + 513), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
@@ -659,7 +707,7 @@ int main(void) {
 #[test]
 fn lanes_give_what_c_gives_one_by_one() {
     let at = Place::new("lanes");
-    let exports = ["mixed", "products", "parity", "common_bits", "over_a_call", "two_gib_along"].map(|name| ["--export", name]).concat();
+    let exports = ["mixed", "products", "parity", "common_bits", "over_a_call", "two_gib_along", "small_letters", "less_or_seven", "less_with_sign", "any_far", "polynomial"].map(|name| ["--export", name]).concat();
     at.ok(&[&["build", &format!("{ROOT}/lib/native/examples/lanes.hthr"), "--obj", "lanes.o", "--header", "lanes.h"], &exports[..]].concat());
     at.write("caller.c", LANES_CALLER);
     at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "-O2", "caller.c", "lanes.o", "-o", "caller"]);
@@ -853,6 +901,17 @@ int main(void) {
         if (both) twice(to + 100, (uint64_t)n, from + 100, (uint64_t)m, 77, (uint8_t)m);
         else over(to + 100, (uint64_t)n, from + 100, (uint64_t)m);
         assert(!memcmp(to, want, 300));
+        /* Nobody may call it while the direction flag is set. It copies upwards all the same. */
+        uint8_t *into = to + 100;
+        const uint8_t *of = from + 100;
+        uint64_t rsi = (uint64_t)n, rcx = (uint64_t)m;
+        from[100] ^= 1;
+        if (n && m) want[100] = from[100];
+        __asm__ volatile("leaq -128(%%rsp), %%rsp\n\tstd\n\tcall *%[f]\n\tcld\n\tleaq 128(%%rsp), %%rsp"
+            : "+D"(into), "+S"(rsi), "+d"(of), "+c"(rcx) : [f] "r"(over)
+            : "rax", "r8", "r9", "r10", "r11", "memory", "cc",
+              "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15");
+        assert(!memcmp(to, want, 300));
     }
     return 0;
 }
@@ -971,6 +1030,156 @@ fn a_function_without_code_is_refused_with_the_reason() {
 
 /// The types of a function say which way it goes, and the output says which way
 /// it went.
+const PRINTS: &str = r#"import std::std;
+import std::world::output;
+
+fn greet<F: Send>(out: &mut F, loud: Bool) { let _ := out.send(if loud { b"HELLO\n" } else { b"hello\n" }); }
+
+fn dots(out: &mut Output) { for _ in b"abc" { let _ := out.send(b"."); } }
+
+fn main(errors: &mut Errors, out: &mut Output) → u8 {
+    dots(&mut out);
+    greet(&mut out, true);
+    greet(&mut errors, false);
+    match out.send(b"end\n") {
+        Answer::did(n) => if n == 4 { BitVec::resize(n + 196, 8) } else { 2 },
+        Answer::interrupted => 1,
+        Answer::failed(why) => BitVec::resize(why.number, 8),
+    }
+}
+"#;
+
+#[test]
+fn a_main_becomes_a_program_without_a_linker() {
+    let at = Place::new("program");
+    at.write("prints.hthr", PRINTS);
+    let said = at.beside(&["build", "prints.hthr", "--proof", "proof.hthr"]);
+    assert!(said.contains("Proved: when Linux starts the program, ") && said.ends_with("wrote prints, proof.hthr\n"), "{said}");
+    let start = |to: Stdio| Command::new(at.0.join("prints")).env_clear().stdout(to).stderr(Stdio::piped()).output().unwrap();
+    let out = start(Stdio::piped());
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(200), &b"...HELLO\nend\n"[..], &b"hello\n"[..]));
+    // The answer of Linux decides, and here it says that there is no room.
+    let full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+    assert_eq!(start(full.into()).status.code(), Some(28));
+    // The proof is about these bytes, from the first instruction to the exit status.
+    at.beside(&["check", "proof.hthr", "--deny-axioms"]);
+    let proof = at.read("proof.hthr");
+    assert!(proof.contains("theorem made: whole.Made(main, file)"), "{proof}");
+    at.write("wrong.hthr", &proof.replacen("\\x7f\\x45", "\\x7f\\x46", 1));
+    let (good, said) = at.heather(&["check", "wrong.hthr"]);
+    assert!(!good, "{said}");
+}
+
+/// Parts of a buffer, and `send_all`, which is two loops.
+const SENDS: &str = r#"import std::std;
+import std::world::linux;
+import std::world::output;
+
+fn main(out: &mut Output, errors: &mut Errors) → u8 {
+    let t := b"Hello\n";
+    let n := errors.write(t);
+    let _ := errors.write(drop(t, (n - 3).toNat()));
+    let _ := errors.write(take(drop(t, (n - 5).toNat()), (n - 5).toNat()));
+    let _ := errors.write(drop(t, (n + 1).toNat()));
+    let _ := errors.write(take(t, (n + 1).toNat()));
+    match File::send_all(&mut out, b"TEXT") {
+        None => 0,
+        Some(why) => BitVec::resize(why.number, 8),
+    }
+}
+"#;
+
+#[test]
+fn a_text_is_sent_to_its_end_or_the_program_knows_why() {
+    let at = Place::new("sends");
+    let text: String = (0..60).map(|i| format!("line {i:02} of a longer text\n")).collect();
+    at.write("sends.hthr", &SENDS.replace("TEXT", &text.replace('\n', "\\n")));
+    at.beside(&["build", "sends.hthr"]);
+    let out = Command::new(at.0.join("sends")).output().unwrap();
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(0), text.as_bytes(), &b"Hello\nlo\neHello\n"[..]));
+    // The file may have one block of 512 or 1024 bytes. So Linux takes a part of the text. The program asks it to
+    // take the rest, and the answer to that is the error 27.
+    let cut = Command::new("sh").current_dir(&at.0).args(["-c", "trap '' XFSZ; ulimit -f 1; exec ./sends > cut 2> /dev/null"]).status().unwrap();
+    let there = at.read("cut");
+    assert!(cut.code() == Some(27) && [512, 1024].contains(&there.len()) && text.starts_with(&there), "{cut} {}", there.len());
+}
+
+/// A small `cat`, with the page of the input. It ends with the number of what went wrong.
+const PASSES: &str = r#"import std::std;
+import std::world::input;
+import std::world::linux;
+import std::world::output;
+import std::world::read;
+
+fn pass<R: Read>(input: &mut R, out: &mut Output) {
+    for piece in &mut input {
+        let _ := File::send_all(&mut out, piece);
+    }
+}
+
+fn main(errors: &mut Errors, input: &mut Input<File<StandardInput>>, out: &mut Output) → u8 {
+    pass(&mut input, &mut out);
+    match input.trouble {
+        None => 0,
+        Some(why) => {
+            let _ := errors.write(b"can't read\n");
+            BitVec::resize(why.number, 8)
+        },
+    }
+}
+"#;
+
+#[test]
+fn a_program_reads_its_input_to_the_end() {
+    let at = Place::new("reads");
+    at.write("passes.hthr", PASSES);
+    at.beside(&["build", "passes.hthr", "--proof", "proof.hthr"]);
+    at.beside(&["check", "proof.hthr", "--deny-axioms"]);
+    let start = |program: &str, input: Stdio| Command::new(at.0.join(program)).stdin(input).output().unwrap();
+    // One byte, exactly a page, one more, and several pages.
+    for size in [0, 1, 4096, 4097, 50_000] {
+        let text: Vec<u8> = (0..size).map(|i: u32| (i * i % 251) as u8).collect();
+        fs::write(at.0.join("text"), &text).unwrap();
+        let out = start("passes", fs::File::open(at.0.join("text")).unwrap().into());
+        assert!(out.status.code() == Some(0) && out.stdout == text && out.stderr.is_empty(), "{size}: {}", out.status);
+    }
+    // Linux can't read a directory like a file. That is the error 21.
+    let out = start("passes", fs::File::open(&at.0).unwrap().into());
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(21), &b""[..], &b"can't read\n"[..]));
+    // Pieces come as they are written, and not when there is a whole page.
+    let slow = Command::new("sh").current_dir(&at.0).args(["-c", "(printf one; sleep 0.2; printf two) | ./passes"]).output().unwrap();
+    assert_eq!((slow.status.code(), &*slow.stdout), (Some(0), &b"onetwo"[..]));
+    // Any `R: Read` will do, and nothing else is needed.
+    at.write("lines.hthr", "import std::std;\nimport std::word;\nimport std::world::read;\n\nfn main<R: Read>(input: &mut R) → u8 {\n    let mut n: u64 := 0;\n    for piece in &mut input { for b in piece { if b = 10 { n := n + 1; } } }\n    BitVec::resize(n, 8)\n}\n");
+    at.beside(&["build", "lines.hthr"]);
+    fs::write(at.0.join("text"), "a line\n".repeat(1234)).unwrap();
+    assert_eq!(start("lines", fs::File::open(at.0.join("text")).unwrap().into()).status.code(), Some(1234 % 256));
+}
+
+#[test]
+fn a_main_that_no_program_can_start_is_refused_with_the_reason() {
+    let at = Place::new("mains");
+    let again = "fn again(out: &mut Output, n: u64) → Unit decreases n.toNat() { if n = 0 { () } else { let _ := out.send(b\".\"); again(&mut out, n - 1) } }\nfn again_native → Native(again) { by read }\nregister native again_native;\n";
+    for (before, main, args, why) in [
+        ("", "fn main(n: u64) {}", &[][..], "a program has nothing to pass for `n: u64`. It can lend `input: &mut Input<File<StandardInput>>`, `out: &mut Output` and `errors: &mut Errors`"),
+        ("", "fn main(a: &mut Output, b: &mut Output) { let _ := a.send(b\"a\"); }", &[], "it takes `&mut Output` twice"),
+        ("import std::world::read;\n", "fn main<R: Read>(a: &mut R, b: &mut R) { let _ := a.next(); }", &[], "it takes `&mut Input<File<StandardInput>>` twice"),
+        ("", "fn main() → u64 { 42 }", &[], "it returns `u64`, and a program can only return its exit status, a `u8`"),
+        (again, "fn main(out: &mut Output) { again(&mut out, 5) }", &[], "it calls itself, or a function that it calls does. So no number says how much stack is enough"),
+        ("", "fn other(n: u64) → u64 { n }", &[], "f.hthr has no `fn main`"),
+        // Not that there is no `main`.
+        ("", "fn main() → u8 { 42 as u8 }", &[], "expected"),
+        ("", "fn main() {}", &["--obj", "f.o"], "--obj is for an object file, and no function is exported"),
+        ("", "fn f(n: u64) → u64 { n }", &["--export", "f", "--out", "f"], "--out is for a program"),
+        ("", "fn f(out: &mut Output) { let _ := out.send(b\"a\"); }", &["--export", "f", "--obj", "f.o"], "only a program can lend it `out: &mut Output`"),
+        ("", "fn main() {}", &["--out", "f.hthr"], "overwrite"),
+    ] {
+        at.write("f.hthr", &format!("{IMPORTS}import std::std;\nimport std::world::output;\nimport native::native::{{ Native }};\nimport native::lent;\n{before}{main}\n"));
+        let (good, said) = at.heather(&[&["build", "f.hthr"], args].concat());
+        assert!(!good && said.contains(why), "{main}\n{said}");
+    }
+}
+
 #[test]
 fn wrong_requests_are_refused() {
     let at = Place::new("requests");

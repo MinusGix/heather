@@ -7,6 +7,7 @@ Stdlib only. See issues/README.md for the file convention.
 import argparse
 import datetime
 import re
+import signal
 import sys
 from pathlib import Path
 
@@ -22,6 +23,8 @@ STATUSES = ["open", "blocked", "closed"]
 # issue serves no milestone, as opposed to nobody having placed it yet
 # (issues/tracker-gardener.md). It stands alone in the list.
 UNPLACED = "none"
+
+WIKI = re.compile(r"\[\[([^\]]+)\]\]")
 
 # The areas and milestones an issue's `area:`/`milestone:` may name, and their
 # importance order, live in two tables of the roadmap (docs/roadmap.md owns
@@ -109,6 +112,41 @@ def load_roadmap():
                        parent=r[4] if len(r) > 4 else "")
                   for r in roadmap_table("milestones") if len(r) >= 4]
     return areas, milestones
+
+
+def unknown_names(area, milestones_of_issue):
+    """What is wrong with an issue's area and milestones, and the names that exist."""
+    areas, milestones = load_roadmap()
+    names = [a["area"] for a in areas]
+    area_of = {m["milestone"]: m["area"] for m in milestones}
+    problems = []
+    if area and area not in names:
+        what = f"'{area}' is a milestone of the area {area_of[area]}, and not an area" if area in area_of else f"unknown area '{area}'"
+        problems.append(f"{what}. The areas are {', '.join(names)}")
+    if UNPLACED in milestones_of_issue and len(milestones_of_issue) > 1:
+        problems.append(f"milestone '{UNPLACED}' (intentionally unplaced) must stand alone")
+    for x in milestones_of_issue:
+        if x not in area_of and x != UNPLACED:
+            near = [m for m, a in area_of.items() if a == area] or list(area_of)
+            of = f"The milestones of {area}" if area in area_of.values() else "The milestones"
+            problems.append(f"unknown milestone '{x}'. {of} are {', '.join(near)}, and [{UNPLACED}] is for an issue without one")
+    return problems
+
+
+def problems_of(m, slugs):
+    found = [f"blocked-by '{b}' does not exist" for b in m["blocked-by"] if b not in slugs]
+    found += [f"[[{link}]] does not resolve" for link in WIKI.findall(m["body"]) if link not in slugs]
+    if m["status"] not in STATUSES:
+        found.append(f"unknown status '{m['status']}'")
+    return [f"{m['slug']}: {p}" for p in found + unknown_names(m["area"], m["milestone"])]
+
+
+def report_problems(path: Path):
+    """`check`, for the issue that a command has just written. The change stays."""
+    slugs = {p.stem for p in ISSUES.glob("*.md")}
+    problems = problems_of(parse_issue(path), slugs)
+    if problems:
+        sys.exit("\n".join(f"error: {p}" for p in problems))
 
 
 def set_field(path: Path, key: str, value: str):
@@ -274,6 +312,8 @@ def cmd_new(args):
     path = ISSUES / f"{args.slug}.md"
     if path.exists():
         sys.exit(f"error: {path.name} already exists")
+    if wrong := unknown_names(args.area, parse_list(args.milestone or "")):
+        sys.exit("\n".join(f"error: {p}" for p in wrong))
     date = today()
     front = [f"title: {args.title}", "status: open"]
     if args.thread:
@@ -289,6 +329,7 @@ def cmd_new(args):
     body = text.strip("\n") + "\n" if text and text.strip() else "\n"
     path.write_text("---\n" + "\n".join(front) + "\n---\n\n" + body)
     print(f"created issues/{path.name}")
+    report_problems(path)
 
 
 def _set_status(slug: str, status: str):
@@ -297,6 +338,7 @@ def _set_status(slug: str, status: str):
     set_field(path, "updated", today())
     print(f"{path.stem}: status -> {status}")
     print_backlinks(path.stem, "Assumes something about this — re-read before moving on:")
+    report_problems(path)
 
 
 def cmd_close(args):
@@ -333,6 +375,7 @@ def cmd_log(args):
     set_field(path, "updated", today())
     print(f"{path.stem}: logged")
     print_backlinks(path.stem, "Assumes something about this — re-read before moving on:")
+    report_problems(path)
 
 
 def cmd_tag(args):
@@ -341,15 +384,9 @@ def cmd_tag(args):
     reorder every "last updated" view after a retagging sweep."""
     if args.area is None and args.milestone is None:
         sys.exit("error: give --area and/or --milestone")
-    areas, milestones = load_roadmap()
-    if args.area is not None and args.area not in {a["area"] for a in areas}:
-        sys.exit(f"error: unknown area '{args.area}' (see docs/roadmap.md)")
     ms = parse_list(args.milestone or "")
-    if UNPLACED in ms and len(ms) > 1:
-        sys.exit(f"error: milestone '{UNPLACED}' (intentionally unplaced) stands alone")
-    unknown = [x for x in ms if x not in {m["milestone"] for m in milestones} | {UNPLACED}]
-    if unknown:
-        sys.exit(f"error: unknown milestone(s) {', '.join(unknown)} (see docs/roadmap.md)")
+    if wrong := unknown_names(args.area, ms):
+        sys.exit("\n".join(f"error: {p}" for p in wrong))
     for slug in args.slugs:
         path = find(slug)
         if args.area is not None:
@@ -603,24 +640,9 @@ def cmd_check(_args):
     slugs = {m["slug"] for m in issues}
     areas, milestones = load_roadmap()
     area_names = {a["area"] for a in areas}
-    milestone_names = {mi["milestone"] for mi in milestones}
     _, problems = load_queue(issues, milestones)
     for m in issues:
-        for b in m["blocked-by"]:
-            if b not in slugs:
-                problems.append(f"{m['slug']}: blocked-by '{b}' does not exist")
-        for link in re.findall(r"\[\[([^\]]+)\]\]", m["body"]):
-            if link not in slugs:
-                problems.append(f"{m['slug']}: [[{link}]] does not resolve")
-        if m["status"] not in STATUSES:
-            problems.append(f"{m['slug']}: unknown status '{m['status']}'")
-        if m["area"] and m["area"] not in area_names:
-            problems.append(f"{m['slug']}: unknown area '{m['area']}' (docs/roadmap.md)")
-        if UNPLACED in m["milestone"] and len(m["milestone"]) > 1:
-            problems.append(f"{m['slug']}: milestone '{UNPLACED}' (intentionally unplaced) must stand alone")
-        for x in m["milestone"]:
-            if x not in milestone_names and x != UNPLACED:
-                problems.append(f"{m['slug']}: unknown milestone '{x}' (docs/roadmap.md)")
+        problems += problems_of(m, slugs)
     by_ms = {mi["milestone"]: mi for mi in milestones}
     for mi in milestones:
         if mi["area"] not in area_names:
@@ -629,26 +651,16 @@ def cmd_check(_args):
         if mi["parent"] and (parent is None or parent["area"] != mi["area"] or parent["parent"]):
             problems.append(f"roadmap: submilestone '{mi['milestone']}' needs a top-level parent in its own area, not '{mi['parent']}'")
 
-    # Warnings, not errors: judgement calls the README's ownership rules ask
-    # for, which were both live in the tracker on 2026-07-27.
-    warnings = []
-    for m in landed_but_open(issues):
-        warnings.append(f"{m['slug']}: open, but its last log entry says it landed (README rule 3)")
-    for m in unlinked(issues):
-        warnings.append(f"{m['slug']}: open and nothing links to it — unfindable (README rule 1)")
-
-    untagged = [m for m in issues if m["status"] != "closed" and not m["area"]]
-    if untagged:
-        warnings.append(f"{len(untagged)} open issue(s) have no area: scripts/issue list --area none --status open")
-
-    for p in problems:
-        print(p)
-    for w in warnings:
-        print(f"warning: {w}")
+    # Judgement calls, and no errors. Only their number is here, because an
+    # error among a hundred of them was overlooked.
+    if n := len(landed_but_open(issues)) + len(unlinked(issues)):
+        print(f"{n} open issues have landed, or nothing links to them: scripts/issue garden")
+    if n := sum(m["status"] != "closed" and not m["area"] for m in issues):
+        print(f"{n} open issues have no area: scripts/issue list --area none --status open")
     if problems:
+        print("\n".join(f"error: {p}" for p in problems))
         sys.exit(1)
-    print(f"ok: {len(issues)} issues, no dangling links"
-          + (f" ({len(warnings)} warning(s))" if warnings else ""))
+    print(f"ok: {len(issues)} issues, and every link, area and milestone exists")
 
 
 # ---------------------------------------------------------------- garden
@@ -658,7 +670,6 @@ def cmd_check(_args):
 # (links, a single-fit area), and every proposal
 # (closing, milestones, `wanted`) is left to a person or a thread.
 
-WIKI = re.compile(r"\[\[([^\]]+)\]\]")
 LOG_ENTRY = re.compile(r"^- \d{4}-\d\d-\d\d: .*", re.M)
 LANDED_WORDS = re.compile(r"\b(landed|done|closed|merged|complete|implemented)\b", re.I)
 # A repository path an issue cites, in its body or `code:`; stops at `:line`.
@@ -988,7 +999,7 @@ def main():
     sp = sub.add_parser("threads", help="per-thread status counts")
     sp.set_defaults(fn=cmd_threads)
 
-    sp = sub.add_parser("check", help="lint: dangling links/blocked-by")
+    sp = sub.add_parser("check", help="links, areas and milestones that don't exist")
     sp.set_defaults(fn=cmd_check)
 
     sp = sub.add_parser("garden", help="tracker gardener checks: landed-but-open, unlinked, candidate links, single-fit areas")
@@ -1009,6 +1020,8 @@ def main():
     sp.set_defaults(fn=cmd_export)
 
     args = p.parse_args()
+    if args.fn is not cmd_serve:  # `scripts/issue areas | head` ends here quietly
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
     args.fn(args)
 
 
