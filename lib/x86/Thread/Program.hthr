@@ -96,7 +96,7 @@ record Program(own: Rights, base: Linear, lines: Code) {
 
 namespace Program {
     // What to show to get from the place `k` bytes in to `Q`, stopping at each place in `stops`.
-    fn Leads(own: Rights, base: Linear, lines: Code, stops: List<Nat>, Q: Views, k: Nat, v: View) → Sort { (us: Nat → Undefined) → Path::Asks(own, lines, stops, base, Q, List::length(lines), us, k, Code::from(lines, k), State::of(v)) }
+    fn Leads(own: Rights, base: Linear, lines: Code, stops: List<Nat>, Q: Views, k: Nat, v: View) → Sort { (us: Nat → Undefined) → Path::Asks(own, lines, stops, base, Q, List::length(lines), us, Nil, k, Code::from(lines, k), State::of(v)) }
 
     theorem run({ own: Rights }, { base: Linear }, { lines: Code }, p: Program(own, base, lines), stops: List<Nat>, Q: Views, k: Nat, v: View, here: v.rip == base + bv(k, 64), h: Leads(own, base, lines, stops, Q, k, v)): Eventually(own, Q, v) {
         let whole: Code::Set(own, base, 0, lines) = Code::Set::mk(p.right, eq_subst_r(|a: Linear| Code::Placed(own, a, lines), flip(Linear::plus_zero(base)), p.placed));
