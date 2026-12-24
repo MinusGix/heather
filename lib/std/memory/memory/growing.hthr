@@ -36,7 +36,7 @@ fn first_word(ws: List<u64>, long: len(ws) = (1: u64).toNat()) → u64 { at(ws, 
 
 fn set_first(ws: List<u64>, x: u64, long: len(ws) = (1: u64).toNat()) → Pair<Unit, List<u64>> { ((), put_at(ws, 0, x, by omega)) }
 
-theorem set_first_long(ws: List<u64>, x: u64, long: len(ws) = (1: u64).toNat()): len((set_first(ws, x, long)).snd) = (1: u64).toNat() { trans(_, _, _, length_replace(_, _, _), long) }
+theorem set_first_long(ws: List<u64>, x: u64, long: len(ws) = (1: u64).toNat()): len((set_first(ws, x, long)).snd) = (1: u64).toNat() { length_replace(_, _, _).trans(long) }
 
 theorem last_word({ i, long: u64 }, low: i < long): i.toNat() + (1: u64).toNat() <= long.toNat() { by omega }
 

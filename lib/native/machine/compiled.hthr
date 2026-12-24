@@ -301,7 +301,7 @@ namespace Native {
             let room := room_in(o, parts, depth)(f);
             CanCall::mk(λ fr => {
                 have all: Here(o.conv(f), entrance_summary(e), o.slots(f), room) := entrance_serves(own, D, o, room, base, at_, _, after_bytes(base, o.start(f)), e, t.fine, t.fits, t.told, t.there, entrance_goes(base, o.start(g), o.start(f)), low(fr.sound), vs, y, r, by_, serves);
-                have mine: Here(o.conv(g), o.sums(g), o.slots(g), room_in(o, parts, depth)(g)) := J(λ(v: Convention) _ => Here(v, o.sums(g), o.slots(g), room_in(o, parts, depth)(g)), J(λ(s: Summary) _ => Here(o.conv(f), s, o.slots(g), room_in(o, parts, depth)(g)), J(λ(n: Nat) _ => Here(o.conv(f), entrance_summary(e), n, room_in(o, parts, depth)(g)), J(λ(k: Nat) _ => Here(o.conv(f), entrance_summary(e), o.slots(f), k), all, flip(same_room(o, parts, depth, g, f, callees_behind(parts, g, none, e, is_, found.witness, found.proof)))), flip(t.slots)), flip(t.sums)), flip(t.conv));
+                have mine: Here(o.conv(g), o.sums(g), o.slots(g), room_in(o, parts, depth)(g)) := J(λ(v: Convention) _ => Here(v, o.sums(g), o.slots(g), room_in(o, parts, depth)(g)), J(λ(s: Summary) _ => Here(o.conv(f), s, o.slots(g), room_in(o, parts, depth)(g)), J(λ(n: Nat) _ => Here(o.conv(f), entrance_summary(e), n, room_in(o, parts, depth)(g)), J(λ(k: Nat) _ => Here(o.conv(f), entrance_summary(e), o.slots(f), k), all, same_room(o, parts, depth, g, f, callees_behind(parts, g, none, e, is_, found.witness, found.proof)).symm), t.slots.symm), t.sums.symm), t.conv.symm);
                 mine(fr)
             }, λ sound => sound.low(at_, Inr((_, t.there.snd.fst.fst))), eq_subst_l(λ(v: Convention) => of_regs(v) = true, t.conv, t.fits.regs))
         }, g)(vs, r, opens)(none, there)
@@ -457,19 +457,19 @@ namespace Native {
     theorem usual_inside(e: Entrance): usual_convention(Entrance::inside(e)) = plain_convention(Entrance::inside(e)) {
         let f := Entrance::inside(e);
         have none: given_of(f) = None := not_given(f, inside_no_call(e.name, e.rest, e.ways, _));
-        chain(map_eq(λ(o: Option<Given>) => match o {
+        map_eq(λ(o: Option<Given>) => match o {
             Some(c) => Given::convention(c),
             None => match entrance_of(f) {
                 Some(e) => plain_convention(Entrance::inside(e)),
                 None => plain_convention(f)
             }
-        }, _, _, none), map_eq(λ(o: Option<Entrance>) => match o {
+        }, _, _, none).trans(map_eq(λ(o: Option<Entrance>) => match o {
             Some(e) => plain_convention(Entrance::inside(e)),
             None => plain_convention(f)
         }, _, _, inside_no_entrance(e.name, e.rest, e.ways)))
     }
 
-    theorem usual_known: KnowsGiven(usual_convention) { KnowsGiven::mk(usual_given, λ f none e is_ => chain(stranger_entrance(f, none, e, is_, _, _, _), flip(usual_inside(e)))) }
+    theorem usual_known: KnowsGiven(usual_convention) { KnowsGiven::mk(usual_given, λ f none e is_ => Eq::trans(stranger_entrance(f, none, e, is_, _, _, _), usual_inside(e))) }
 
     theorem sizes_right(to: Routine → Nat, ms: List<Built>): (at_: Nat) → code_size(lines_from(to, ms)(at_)) = sizes_of(ms) {
         match ms {
@@ -508,9 +508,9 @@ namespace Native {
         let more := held_parts(own, bytes_of_lines(lines), tail)(_, two.snd);
         let small := both_true(_, _, both.snd);
         have there: Lines(own, after_bytes(base, at_), lines) := code_there(own, target, has_target_of(target, own.features, h.offers), _, _, encoded_program(o.start, ms)(at_), Bytes::program_good(target, conv, plans, parts, sums, all, both.fst, small.fst), more.fst);
-        have size: at_ + sizes_of(ms) = at_ + code_size(lines) := map_eq(λ(n: Nat) => at_ + n, _, _, flip(sizes_right(o.start, ms)(at_)));
-        have behind: Rights::Holds(own, after_bytes(base, at_ + code_size(lines)), tail) := eq_subst_l(λ(a: Linear) => Rights::Holds(own, a, tail), chain(map_eq(λ(n: Nat) => after_bytes(base, at_ + n), _, _, flip(size_bytes(lines))), flip(after_two(base, at_, _))), more.snd);
-        have low: Low(after_bytes(base, at_ + code_size(lines))) := low_before(own, sound, _, tail, behind, low_at(_, _, chain(map_eq(λ(n: Nat) => after_bytes(after_bytes(base, at_ + n), List::length(tail)), _, _, flip(size_bytes(lines))), chain(after_two(base, _, _), map_eq(after_bytes(base), _, _, flip(chain(length_append(first, _), chain(map_eq(λ(n: Nat) => at_ + n, _, _, length_append(bytes_of_lines(lines), _)), add_assoc_r(at_, _, _))))))), h.low));
+        have size: at_ + sizes_of(ms) = at_ + code_size(lines) := map_eq(λ(n: Nat) => at_ + n, _, _, sizes_right(o.start, ms)(at_));
+        have behind: Rights::Holds(own, after_bytes(base, at_ + code_size(lines)), tail) := eq_subst_l(λ(a: Linear) => Rights::Holds(own, a, tail), Eq::trans(map_eq(λ(n: Nat) => after_bytes(base, at_ + n), _, _, size_bytes(lines)), after_two(base, at_, _).symm), more.snd);
+        have low: Low(after_bytes(base, at_ + code_size(lines))) := low_before(own, sound, _, tail, behind, low_at(_, _, Eq::trans(map_eq(λ(n: Nat) => after_bytes(after_bytes(base, at_ + n), List::length(tail)), _, _, size_bytes(lines).symm), Eq::trans(after_two(base, _, _), map_eq(after_bytes(base), _, _, length_append(first, _).trans(map_eq(λ(n: Nat) => at_ + n, _, _, length_append(bytes_of_lines(lines), _)).trans(add_assoc_r(at_, _, _)))))), h.low));
         have there_: Rights::Holds(own, after_bytes(base, end), tail) := eq_subst_l(λ(n: Nat) => Rights::Holds(own, after_bytes(base, n), tail), size, behind);
         let last := held_parts(own, given_bytes(cs), bytes_of_lines(jumps))(_, there_);
         have jumps_there: Lines(own, after_bytes(base, end + List::length(given_bytes(cs))), jumps) := code_there(own, Target::usual, h.offers, _, _, encoded_entrances(o.start, es)(_), Bytes::entrances_there(conv, plans, parts, sums, all, small.fst), eq_subst_r(λ(a: Linear) => Rights::Holds(own, a, bytes_of_lines(jumps)), after_two(base, end, _), last.snd));
@@ -518,11 +518,11 @@ namespace Native {
             let i := part_number(parts)(f);
             have nth_: nth(ms, i) = Some(build(conv, sums, all, plans, Part::mk(f, c))) := nth_map_some(parts, build(conv, sums, all, plans), i, Part::mk(f, c), part_right(parts, f, c, found));
             let fine := all_built_right(_, both.fst)(_, _, nth_);
-            RoutineThere::mk(fine, always_fits(conv, all, parts, f, c, found, (both_true(_, _, (both_true(_, _, (both_true(_, _, fine)).fst)).snd)).fst), chain(by_part_found(parts, f, λ _ => (built_at(parts, ms, f)).done.slots, _, c, found), map_eq(λ(o: Option<Built>) => (if_there(o, not_built)).done.slots, _, _, nth_)), eq_subst_l(λ(n: Nat) => RoutineAt(own, base, o.start, n, build(conv, sums, all, plans, Part::mk(f, c))), by_part_found(parts, f, start_from(ms)(at_), start_outside(parts, end, f), c, found), routine_at(own, sound, base, _, _)(at_, there, low, i, _, nth_)))
+            RoutineThere::mk(fine, always_fits(conv, all, parts, f, c, found, (both_true(_, _, (both_true(_, _, (both_true(_, _, fine)).fst)).snd)).fst), by_part_found(parts, f, λ _ => (built_at(parts, ms, f)).done.slots, _, c, found).trans(map_eq(λ(o: Option<Built>) => (if_there(o, not_built)).done.slots, _, _, nth_)), eq_subst_l(λ(n: Nat) => RoutineAt(own, base, o.start, n, build(conv, sums, all, plans, Part::mk(f, c))), by_part_found(parts, f, start_from(ms)(at_), start_outside(parts, end, f), c, found), routine_at(own, sound, base, _, _)(at_, there, low, i, _, nth_)))
         }, λ f c found g in_ none => {
             let q := Given::routine(g);
             have in_all_: Member(g, cs) := call_kept(all_calls(parts), g, named_in(g, _, all_called(parts, q)(part_number(parts)(f), Part::mk(f, c), part_right(parts, f, c, found), in_)), Given::all, in_all(g));
-            GivenThere::mk(h.offers, knows.given(g), chain(by_part_other(parts, q, λ i => if_there(nth(summaries(conv, parts), i), nothing_known), of_stranger(q), none), stranger_given(g)), chain(by_part_other(parts, q, λ _ => (built_at(parts, ms, q)).done.slots, slots_outside(parts, ms, q), none), stranger_call(g, _, _, _)), λ asks => any_member(g, cs, in_all_, asks), eq_subst_l(λ(n: Nat) => Rights::Holds(own, after_bytes(base, n), Given::bytes(g)), chain(by_part_other(parts, q, start_from(ms)(at_), start_outside(parts, end, q), none), stranger_call(g, _, _, _)), given_there(own, base, g, cs, in_all_)(_, last.fst)))
+            GivenThere::mk(h.offers, knows.given(g), by_part_other(parts, q, λ i => if_there(nth(summaries(conv, parts), i), nothing_known), of_stranger(q), none).trans(stranger_given(g)), by_part_other(parts, q, λ _ => (built_at(parts, ms, q)).done.slots, slots_outside(parts, ms, q), none).trans(stranger_call(g, _, _, _)), λ asks => any_member(g, cs, in_all_, asks), eq_subst_l(λ(n: Nat) => Rights::Holds(own, after_bytes(base, n), Given::bytes(g)), by_part_other(parts, q, start_from(ms)(at_), start_outside(parts, end, q), none).trans(stranger_call(g, _, _, _)), given_there(own, base, g, cs, in_all_)(_, last.fst)))
         }, λ f c found g in_ none not_call e is_ => {
             let i := Entrance::inside(e);
             have called: Member(g, all_calls(parts)) := all_called(parts, g)(part_number(parts)(f), Part::mk(f, c), part_right(parts, f, c, found), in_);
@@ -531,8 +531,8 @@ namespace Native {
             let t2 := both_true(_, _, t1.snd);
             let t3 := both_true(_, _, t2.snd);
             let there := has_part(parts, i, t2.fst);
-            have start_: o.start(g) = entrance_start(es)(end + List::length(given_bytes(cs)), e) := chain(by_part_other(parts, g, start_from(ms)(at_), start_outside(parts, end, g), none), stranger_entrance(g, not_call, e, is_, _, _, _));
-            EntranceThere::mk(there, t1.fst, enters_right(_, t3.fst), told_right(e, _, t3.snd), knows.entrance(g, not_call, e, is_), chain(by_part_other(parts, g, λ i => if_there(nth(summaries(conv, parts), i), nothing_known), of_stranger(g), none), stranger_entrance(g, not_call, e, is_, _, _, _)), chain(chain(by_part_other(parts, g, λ _ => (built_at(parts, ms, g)).done.slots, slots_outside(parts, ms, g), none), stranger_entrance(g, not_call, e, is_, _, _, _)), chain(by_part_found(parts, i, λ _ => (built_at(parts, ms, i)).done.slots, _, there.witness, there.proof), flip(by_part_found(parts, i, λ _ => (built_at(parts, ms, i)).done.slots, _, there.witness, there.proof)))), eq_subst_l(λ(n: Nat) => Lines(own, after_bytes(base, n), entrance_lines(jump_from(n, o.start(i)))), start_, entrance_found(own, base, o.start, es, e, among)(_, jumps_there)))
+            have start_: o.start(g) = entrance_start(es)(end + List::length(given_bytes(cs)), e) := by_part_other(parts, g, start_from(ms)(at_), start_outside(parts, end, g), none).trans(stranger_entrance(g, not_call, e, is_, _, _, _));
+            EntranceThere::mk(there, t1.fst, enters_right(_, t3.fst), told_right(e, _, t3.snd), knows.entrance(g, not_call, e, is_), by_part_other(parts, g, λ i => if_there(nth(summaries(conv, parts), i), nothing_known), of_stranger(g), none).trans(stranger_entrance(g, not_call, e, is_, _, _, _)), Eq::trans(by_part_other(parts, g, λ _ => (built_at(parts, ms, g)).done.slots, slots_outside(parts, ms, g), none).trans(stranger_entrance(g, not_call, e, is_, _, _, _)), Eq::trans(by_part_found(parts, i, λ _ => (built_at(parts, ms, i)).done.slots, _, there.witness, there.proof), by_part_found(parts, i, λ _ => (built_at(parts, ms, i)).done.slots, _, there.witness, there.proof))), eq_subst_l(λ(n: Nat) => Lines(own, after_bytes(base, n), entrance_lines(jump_from(n, o.start(i)))), start_, entrance_found(own, base, o.start, es, e, among)(_, jumps_there)))
         })
     }
 

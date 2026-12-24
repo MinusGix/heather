@@ -151,8 +151,8 @@ namespace Native {
             Cons(x, _) with (ih) => {
                 let two := both_true(_, _, h);
                 λ a in_ => match bool_dec(same(x, a)) {
-                    Inl(yes) => chain(flip(same_sound(_, _, yes)), same_sound(_, _, two.fst)),
-                    Inr(no) => ih(two.snd)(a, chain(flip(way_false(_, _, _, no)), in_))
+                    Inl(yes) => Eq::trans(same_sound(_, _, yes), same_sound(_, _, two.fst)),
+                    Inr(no) => ih(two.snd)(a, way_false(_, _, _, no).symm.trans(in_))
                 }
             }
         }
@@ -211,7 +211,7 @@ namespace Native {
         let b := both_true(_, _, a.snd);
         Told_right::mk(λ i on => first_only(told.wrote, a.fst)(i, on), λ i on => match bool_dec(Entrance::changes(e)) {
             Inl(yes) => yes,
-            Inr(no) => false_elim(some_there(told.wrote, i, on, chain(flip(map_eq(λ(b: Bool) => either(b, nothing_in(told.wrote)), _, _, no)), b.fst)))
+            Inr(no) => false_elim(some_there(told.wrote, i, on, map_eq(λ(b: Bool) => either(b, nothing_in(told.wrote)), _, _, no).symm.trans(b.fst)))
         }, λ l homes on is_ a' in_ => first_only((nth_maybe(homes)(0)).near, ways_right(e.ways)(told.back, b.snd, l, homes, on, is_))(a', in_))
     }
 
@@ -282,10 +282,10 @@ namespace Native {
 
     theorem entrance_sized(by_: Bits(64)): code_size(entrance_lines(by_)) = entrance_size { Refl() }
 
-    theorem entrance_parts(la: Linear, by_: Bits(64)): past_lines(la, entrance_lines(by_)) = after_bytes(after_bytes(la, 14), 5) { chain(past_size(la, entrance_lines(by_)), flip(after_two(la, 14, 5))) }
+    theorem entrance_parts(la: Linear, by_: Bits(64)): past_lines(la, entrance_lines(by_)) = after_bytes(after_bytes(la, 14), 5) { past_size(la, entrance_lines(by_)).trans(after_two(la, 14, 5).symm) }
 
     // Where it is, it jumps to the routine.
-    theorem entrance_goes(base: Linear, at_, to: Nat): BitVec::add(past_lines(after_bytes(base, at_), entrance_lines(jump_from(at_, to))), jump_from(at_, to)) = after_bytes(base, to) { chain(map_eq(λ(a: Linear) => BitVec::add(a, jump_from(at_, to)), _, _, chain(entrance_parts(_, _), map_eq(λ(a: Linear) => after_bytes(a, 5), _, _, after_two(base, at_, 14)))), jump_there(base, at_ + 14, 5, to)) }
+    theorem entrance_goes(base: Linear, at_, to: Nat): BitVec::add(past_lines(after_bytes(base, at_), entrance_lines(jump_from(at_, to))), jump_from(at_, to)) = after_bytes(base, to) { map_eq(λ(a: Linear) => BitVec::add(a, jump_from(at_, to)), _, _, entrance_parts(_, _).trans(map_eq(λ(a: Linear) => after_bytes(a, 5), _, _, after_two(base, at_, 14)))).trans(jump_there(base, at_ + 14, 5, to)) }
 
     // The code of one of them is where the layout says.
     theorem entrance_found(own: Rights, base: Linear, to: Routine → Nat, es: List<Entrance>, e: Entrance, in_: has_entrance(e, es) = true): (at_: Nat) → Lines(own, after_bytes(base, at_), entrances_code(to, es)(at_)) → Lines(own, after_bytes(base, entrance_start(es)(at_, e)), entrance_lines(jump_from(entrance_start(es)(at_, e), to(Entrance::inside(e))))) {
@@ -296,7 +296,7 @@ namespace Native {
                 let two := lines_append(own, _, mine, entrances_code(to, es)(at_ + entrance_size), h);
                 match bool_dec(same_entrance(x, e)) {
                     Inl(yes) => eq_subst_l(λ(b: Bool) => Lines(own, after_bytes(base, way(b, at_, entrance_start(es)(at_ + entrance_size, e))), entrance_lines(jump_from(way(b, at_, entrance_start(es)(at_ + entrance_size, e)), to(Entrance::inside(e))))), yes, eq_subst_r(λ(e: Entrance) => Lines(own, after_bytes(base, at_), entrance_lines(jump_from(at_, to(Entrance::inside(e))))), same_entrance_is(x, e, yes), two.fst)),
-                    Inr(no) => eq_subst_l(λ(b: Bool) => Lines(own, after_bytes(base, way(b, at_, entrance_start(es)(at_ + entrance_size, e))), entrance_lines(jump_from(way(b, at_, entrance_start(es)(at_ + entrance_size, e)), to(Entrance::inside(e))))), no, ih(chain(flip(map_eq(λ(b: Bool) => either(b, has_entrance(e, es)), _, _, no)), in_))(at_ + entrance_size, eq_subst_r(λ(a: Linear) => Lines(own, a, entrances_code(to, es)(at_ + entrance_size)), after_two(base, at_, entrance_size), two.snd)))
+                    Inr(no) => eq_subst_l(λ(b: Bool) => Lines(own, after_bytes(base, way(b, at_, entrance_start(es)(at_ + entrance_size, e))), entrance_lines(jump_from(way(b, at_, entrance_start(es)(at_ + entrance_size, e)), to(Entrance::inside(e))))), no, ih(map_eq(λ(b: Bool) => either(b, has_entrance(e, es)), _, _, no).symm.trans(in_))(at_ + entrance_size, eq_subst_r(λ(a: Linear) => Lines(own, a, entrances_code(to, es)(at_ + entrance_size)), after_two(base, at_, entrance_size), two.snd)))
                 }
             }
         }
@@ -392,7 +392,7 @@ namespace Native {
 
     theorem not_above(b, a: Nat, h: leb(Succ(b), a) = false): a <= b {
         match lt_or_ge(b, a) {
-            Inl(lower) => impossible_tf(chain(flip(leb_true(_, _, lower)), h)),
+            Inl(lower) => impossible_tf(Eq::trans(leb_true(_, _, lower), h)),
             Inr(upper) => upper
         }
     }

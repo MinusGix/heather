@@ -130,7 +130,7 @@ namespace Native {
         }
     }
 
-    theorem kept_long({ ws: List<u64> }, { n, count: u64 }, long: len(ws) = (512 * count).toNat(), is: n = 512 * count): len(ws) = n.toNat() { trans(_, _, _, long, cong(λ(n: u64) => n.toNat(), _, _, sym(_, _, is))) }
+    theorem kept_long({ ws: List<u64> }, { n, count: u64 }, long: len(ws) = (512 * count).toNat(), is: n = 512 * count): len(ws) = n.toNat() { long.trans(cong(λ(n: u64) => n.toNat(), _, _, is.symm)) }
 
     fn space_word_routine → Routine { Routine::mk(2000, space_word_types::native.routine.params, space_word_types::native.routine.ways) }
 
@@ -156,7 +156,7 @@ namespace Native {
             let part_long := Space::part_len(s, at_, n, there);
             let long := one_word(part_long, is);
             let now := (set_first(ws, x, long)).snd;
-            have keeps: len(now) = n.toNat() := trans(_, _, _, length_replace(_, _, _), part_long);
+            have keeps: len(now) = n.toNat() := length_replace(_, _, _).trans(part_long);
             one_call(p, space_set_routine, space_set_code, found, through(set_first::native, [w]), needs.fst, Refl(), (s, (at_, (n, (x, ())))), _, (s, (at_, (n, (x, ())))), Inl((Space::holding(s, at_, now), ())), (ws, (x, ())), Inl((now, ())), λ D h => ⟨_, ThroughAs::mk(there, h, (keeps, ()), Refl())⟩, λ D h => ⟨_, (h, Refl())⟩, set_first::native.right(p, needs.snd.found, needs.snd.needs)(ws, (in_part(there), ()), x, ((), ()), long))
         })
     }
@@ -271,7 +271,7 @@ theorem comes_behind(h: Growing, count: u64, few: count <= most_pages, low: 512 
 }
 
 // Both proofs in it say how long it is, and there is one proof of each.
-theorem same_growing(s, t: Space, same: s = t, long: u64, k: long.toNat() = len(s.words), m: long.toNat() <= Space::most, k': long.toNat() = len(t.words), m': long.toNat() <= Space::most): Growing::mk(s, long, k, m) = Growing::mk(t, long, k', m') { J(λ(t: Space) _ => ∀ k': long.toNat() = len(t.words), Growing::mk(s, long, k, m) = Growing::mk(t, long, k', m'), λ k' => trans(_, _, _, cong(λ(k: long.toNat() = len(s.words)) => Growing::mk(s, long, k, m), _, _, Nat::eq_unique(k, k')), cong(λ(m: long.toNat() <= Space::most) => Growing::mk(s, long, k', m), _, _, le_unique(_, _, m, m'))), same)(k') }
+theorem same_growing(s, t: Space, same: s = t, long: u64, k: long.toNat() = len(s.words), m: long.toNat() <= Space::most, k': long.toNat() = len(t.words), m': long.toNat() <= Space::most): Growing::mk(s, long, k, m) = Growing::mk(t, long, k', m') { J(λ(t: Space) _ => ∀ k': long.toNat() = len(t.words), Growing::mk(s, long, k, m) = Growing::mk(t, long, k', m'), λ k' => cong(λ(k: long.toNat() = len(s.words)) => Growing::mk(s, long, k, m), _, _, Nat::eq_unique(k, k')).trans(cong(λ(m: long.toNat() <= Space::most) => Growing::mk(s, long, k', m), _, _, le_unique(_, _, m, m'))), same)(k') }
 
 struct Longer(h: Growing, count: u64, space: Space) {
     known: (h.long + 512 * count).toNat() = len(space.words),
@@ -291,7 +291,7 @@ theorem asked_words(h: Growing, count: u64, few: count <= most_pages, low: 512 *
         true => append(h.space.words, new),
         false => h.space.words
     }, _, _, equal);
-    longer_now(h, count, few, low, _, new, is, trans(_, _, _, words_of_len(a.bytes, _), (next_words(count, few)).left))
+    longer_now(h, count, few, low, _, new, is, words_of_len(a.bytes, _).trans((next_words(count, few)).left))
 }
 
 theorem not_same_word(a, b: u64, no: ¬(a = b)): BitVec::eq_bit(a, b) = false {
@@ -310,7 +310,7 @@ theorem not_longer(h: Growing, count: u64, few: count <= most_pages, low: 512 * 
         true => append(h.space.words, new),
         false => h.space.words
     }, _, _, not_same_word(a.word, start, no));
-    trans(_, _, _, h.known, cong(λ(ws: List<u64>) => len(ws), _, _, sym(_, _, is)))
+    h.known.trans(cong(λ(ws: List<u64>) => len(ws), _, _, is.symm))
 }
 
 fn growing_grow(h: &mut Growing, count: u64, few: count <= most_pages, low: 512 * count <= most_words - h.long) → Bool {
@@ -349,12 +349,12 @@ theorem same_request(s: Space, at, pages: u64, few: pages <= most_pages, next: N
     have equal: BitVec::eq_bit(a.word, Space::address(at)) = true := eq_subst_l(λ(x: u64) => BitVec::eq_bit(x, Space::address(at)) = true, said, same_self((Space::address(at)).toNat()));
     let linux := (Thing::ask(s.linux, Space::request(at, pages))).snd;
     let long := div((4096 * pages).toNat(), 8);
-    have after: Space { words: append(s.words, words_of(a.bytes, (512 * pages).toNat())), linux: linux } = (space_ask(s, Space::address(at), 4096 * pages, next)).snd := trans(_, _, _, cong(λ(n: Nat) => Space { words: append(s.words, words_of(a.bytes, n)), linux: linux }, _, _, sym(_, _, (next_words(pages, few)).left)), cong(λ(b: Bool) => Space {
+    have after: Space { words: append(s.words, words_of(a.bytes, (512 * pages).toNat())), linux: linux } = (space_ask(s, Space::address(at), 4096 * pages, next)).snd := cong(λ(n: Nat) => Space { words: append(s.words, words_of(a.bytes, n)), linux: linux }, _, _, (next_words(pages, few)).left.symm).trans(cong(λ(b: Bool) => Space {
         words: match b {
             true => append(s.words, words_of(a.bytes, long)),
             false => s.words
         }, linux: linux
-    }, _, _, sym(_, _, equal)));
+    }, _, _, equal.symm));
     rw(Space::grow);
     if said: ((Thing::ask(s.linux, Space::request(at, pages))).fst).word = Space::address(at) { cong(λ(t: Space) => (true, t), _, _, after) } else { false_elim(said(yes)) }
 }
@@ -369,7 +369,7 @@ theorem same_no(s: Space, at, pages: u64, few: pages <= most_pages, next: Native
             true => append(s.words, words_of(a.bytes, long)),
             false => s.words
         }, linux: linux
-    }, _, _, sym(_, _, not_same_word(a.word, Space::address(at), said)));
+    }, _, _, not_same_word(a.word, Space::address(at), said).symm);
     rw(Space::grow);
     if said: ((Thing::ask(s.linux, Space::request(at, pages))).fst).word = Space::address(at) { false_elim(no(said)) } else { cong(λ(t: Space) => (false, t), _, _, after) }
 }

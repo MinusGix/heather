@@ -215,12 +215,12 @@ namespace Native {
     // So a call of it does what `Given::does` says.
     theorem given_returns(c: Given, p: Program(), left: Leaves(p, c), v: Vals(Given::params(c)), x: Left(Given::ways(c)), does: Given::does(c)(v) == Some(x)): Returns(p)(Given::routine(c), v, x) {
         let f = Given::routine(c);
-        ⟨1, along(|body| RunsOnce(RunsTo(p, 0), f, body, v, x), flip(left), Inl(along(|d| Gives(f, d, v, x), flip(given_self(c)), does)))⟩
+        ⟨1, along(|body| RunsOnce(RunsTo(p, 0), f, body, v, x), Eq::symm(left), Inl(along(|d| Gives(f, d, v, x), given_self(c).symm, does)))⟩
     }
 
     // ## Through an entrance
     // What `g` returns, its entrance `f` returns as `Opens` says.
-    theorem opened_returns(p: Program(), f: Routine, left: p(f) == None, no_call: given(f) == None, v: Vals(f.params), x: Left(f.ways), g: Routine, w: Vals(g.params), r: Left(g.ways), opens_: (D: Does()) → D(g, w, r) → Opens(D, f, v, x), runs: Returns(p)(g, w, r)): Returns(p)(f, v, x) { ⟨Succ(runs.witness), along(|body| RunsOnce(RunsTo(p, runs.witness), f, body, v, x), flip(left), Inr((no_call, opens_(RunsTo(p, runs.witness), runs.proof))))⟩ }
+    theorem opened_returns(p: Program(), f: Routine, left: p(f) == None, no_call: given(f) == None, v: Vals(f.params), x: Left(f.ways), g: Routine, w: Vals(g.params), r: Left(g.ways), opens_: (D: Does()) → D(g, w, r) → Opens(D, f, v, x), runs: Returns(p)(g, w, r)): Returns(p)(f, v, x) { ⟨Succ(runs.witness), along(|body| RunsOnce(RunsTo(p, runs.witness), f, body, v, x), left.symm, Inr((no_call, opens_(RunsTo(p, runs.witness), runs.proof))))⟩ }
 
     theorem smaller_below(m: Nat, h: m < 0): Empty { by omega }
 

@@ -172,13 +172,13 @@ namespace Native {
     }
 
     theorem stranger_entrance<A>(f: Routine, none: native::given::Native::given(f) = None, e: Entrance, is_: entrance_of(f) = Some(e), call: Given → A, entrance: Entrance → A, other: A): stranger(f, call, entrance, other) = entrance(e) {
-        chain(map_eq(λ(o: Option<Given>) => match o {
+        map_eq(λ(o: Option<Given>) => match o {
             Some(c) => call(c),
             None => match entrance_of(f) {
                 Some(e) => entrance(e),
                 None => other
             }
-        }, _, _, not_given(f, none)), map_eq(λ(o: Option<Entrance>) => match o {
+        }, _, _, not_given(f, none)).trans(map_eq(λ(o: Option<Entrance>) => match o {
             Some(e) => entrance(e),
             None => other
         }, _, _, is_))
@@ -476,7 +476,7 @@ namespace Native {
                 let two := both_true(_, _, h);
                 match bool_dec(same_entrance(x, e)) {
                     Inl(yes) => eq_subst_r(λ(e: Entrance) => entrance_ok(o, parts, e) = true, same_entrance_is(x, e, yes), two.fst),
-                    Inr(no) => ih(two.snd, chain(flip(map_eq(λ(b: Bool) => native::machine::know::Native::either(b, has_entrance(e, es)), _, _, no)), in_))
+                    Inr(no) => ih(two.snd, map_eq(λ(b: Bool) => native::machine::know::Native::either(b, has_entrance(e, es)), _, _, no).symm.trans(in_))
                 }
             }
         }

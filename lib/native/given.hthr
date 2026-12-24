@@ -277,7 +277,7 @@ namespace Native {
     theorem gives_one_way(f: Routine, d: Option<Vals(f.params) → Option<Left(f.ways)>>, v: Vals(f.params), x, y: Left(f.ways)): Gives(f, d, v, x) → Gives(f, d, v, y) → x == y {
         match d {
             None => |h, _| false_elim(h),
-            Some(_) => |h, g| Option::some_inj(_, _, chain(flip(h), g))
+            Some(_) => |h, g| Option::some_inj(_, _, Eq::trans(h, g))
         }
     }
 
@@ -309,11 +309,11 @@ namespace Native {
 
     theorem named_right(n: Nat, c: Given, h: Given::named(n) == Some(c)): Given::name(c) == n {
         match n generalizing (h) {
-            1 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), flip(h)),
-            2 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), flip(h)),
-            3 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), flip(h)),
-            4 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), flip(h)),
-            5 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), flip(h)),
+            1 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), h),
+            2 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), h),
+            3 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), h),
+            4 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), h),
+            5 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), h),
             _ => Option::none_ne_some(c, h)(_)
         }
     }

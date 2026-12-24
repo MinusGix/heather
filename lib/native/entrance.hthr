@@ -367,7 +367,7 @@ namespace Native {
             None => |_, _, _, no, _| false_elim(no),
             Some(p) => match q {
                 None => |_, _, _, no, _| false_elim(no),
-                Some(q) => J(|b: List<Ty>, p: Entrance::params(e) == b| (v: Vals(b)) → (x, y: Left(u)) → moved_through(D, e, b, u, Some(p), Some(q))(v)(x) → moved_through(D, e, b, u, Some(p), Some(q))(v)(y) → x == y, J(|u: Ways(), q: ways_out(e.ways) == u| (v: Vals(Entrance::params(e))) → (x, y: Left(u)) → moved_through(D, e, Entrance::params(e), u, Some(Refl()), Some(q))(v)(x) → moved_through(D, e, Entrance::params(e), u, Some(Refl()), Some(q))(v)(y) → x == y, |v, x, y, h, g| chain(flip(h.proof.is_), chain(cong(outcome_out(v.fst, v.snd.fst, e.ways), h.witness, g.witness, one(Entrance::inside(e), _, h.witness, g.witness, h.proof.runs, g.proof.runs)), g.proof.is_)), q), p)
+                Some(q) => J(|b: List<Ty>, p: Entrance::params(e) == b| (v: Vals(b)) → (x, y: Left(u)) → moved_through(D, e, b, u, Some(p), Some(q))(v)(x) → moved_through(D, e, b, u, Some(p), Some(q))(v)(y) → x == y, J(|u: Ways(), q: ways_out(e.ways) == u| (v: Vals(Entrance::params(e))) → (x, y: Left(u)) → moved_through(D, e, Entrance::params(e), u, Some(Refl()), Some(q))(v)(x) → moved_through(D, e, Entrance::params(e), u, Some(Refl()), Some(q))(v)(y) → x == y, |v, x, y, h, g| Eq::trans(h.proof.is_, cong(outcome_out(v.fst, v.snd.fst, e.ways), h.witness, g.witness, one(Entrance::inside(e), _, h.witness, g.witness, h.proof.runs, g.proof.runs)).trans(g.proof.is_)), q), p)
             }
         };
         have by_name: (o: Option<Entrance>) → opens_as(D, o, f)(v)(x) → opens_as(D, o, f)(v)(y) → x == y := |o| match o {

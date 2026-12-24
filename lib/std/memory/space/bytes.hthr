@@ -21,7 +21,7 @@ theorem little_bit(k: Nat, bytes: List<u8>, q, b: Nat, low: q < k, small: b < 8,
     match k generalizing (bytes, q, low) {
         Zero => by omega,
         Succ(k) with (later) => match bytes {
-            Nil => chain(BitVec::bit_at_ofNat_zero(64, _), flip(BitVec::bit_at_ofNat_zero(8, b))),
+            Nil => BitVec::bit_at_ofNat_zero(64, _).trans(BitVec::bit_at_ofNat_zero(8, b).symm),
             Cons(first, rest) => {
                 have both := BitVec::bit_at_bor(64, BitVec::resize(first, 64), little(rest, k) << 8, 8 * q + b);
                 match q generalizing (low) {
@@ -43,10 +43,10 @@ theorem little_bit(k: Nat, bytes: List<u8>, q, b: Nat, low: q < k, small: b < 8,
 
 theorem byte_after(bytes: List<u8>, m, i: Nat): laid_at(drop(bytes, m), i) = laid_at(bytes, m + i) {
     match m generalizing (bytes) {
-        Zero => chain(map_eq(λ(bs: List<u8>) => laid_at(bs, i), _, _, drop_zero(bytes)), map_eq(laid_at(bytes), _, _, (by omega: i = 0 + i))),
+        Zero => map_eq(λ(bs: List<u8>) => laid_at(bs, i), _, _, drop_zero(bytes)).trans(map_eq(laid_at(bytes), _, _, (by omega: i = 0 + i))),
         Succ(m) with (later) => match bytes {
             Nil => Refl(),
-            Cons(first, rest) => chain(later(rest), map_eq(laid_at(Cons(first, rest)), _, _, (by omega: Succ(m + i) = Succ(m) + i)))
+            Cons(first, rest) => later(rest).trans(map_eq(laid_at(Cons(first, rest)), _, _, (by omega: Succ(m + i) = Succ(m) + i)))
         }
     }
 }
@@ -55,10 +55,10 @@ theorem nth_words_of(n: Nat, bytes: List<u8>, j: Nat, low: j < n): nth(words_of(
     match n generalizing (bytes, j, low) {
         Zero => false_elim((by omega: Empty)),
         Succ(n) with (later) => match j generalizing (low) {
-            Zero => map_eq(λ(bs: List<u8>) => Some(little(bs, 8)), _, _, flip(drop_zero(bytes))),
+            Zero => map_eq(λ(bs: List<u8>) => Some(little(bs, 8)), _, _, drop_zero(bytes)),
             Succ(j) => {
-                have moved: drop(drop(bytes, 8), 8 * j) = drop(bytes, 8 * Succ(j)) := chain(drop_drop(bytes, 8, 8 * j), map_eq(drop(bytes), _, _, (by omega: 8 + 8 * j = 8 * Succ(j))));
-                chain(later(drop(bytes, 8), j, by omega), map_eq(λ(bs: List<u8>) => Some(little(bs, 8)), _, _, moved))
+                have moved: drop(drop(bytes, 8), 8 * j) = drop(bytes, 8 * Succ(j)) := drop_drop(bytes, 8, 8 * j).trans(map_eq(drop(bytes), _, _, (by omega: 8 + 8 * j = 8 * Succ(j))));
+                later(drop(bytes, 8), j, by omega).trans(map_eq(λ(bs: List<u8>) => Some(little(bs, 8)), _, _, moved))
             }
         }
     }

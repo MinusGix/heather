@@ -30,7 +30,7 @@ namespace Native {
     }
 
     theorem both_first(i, j: Nat, other: same(i, j) = false, is_i: same(i, first_own) = true, is_j: same(j, first_own) = true): Empty {
-        have e: i = j := chain(same_sound(_, _, is_i), flip(same_sound(_, _, is_j)));
-        impossible_tf(chain(flip(chain(map_eq(λ(i: Nat) => same(i, j), _, _, e), same_self(j))), other))
+        have e: i = j := Eq::trans(same_sound(_, _, is_i), same_sound(_, _, is_j));
+        impossible_tf(Eq::trans(map_eq(λ(i: Nat) => same(i, j), _, _, e).trans(same_self(j)), other))
     }
 }

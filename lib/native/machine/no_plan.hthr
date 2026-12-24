@@ -268,7 +268,7 @@ namespace Native {
             let g := Entrance::inside(e);
             let v := plain_convention(g);
             have results: way(many_ways(ways_out(e.ways)), 1, 0) + most_words(ways_out(e.ways)) <= len(way(many_ways(ways_out(e.ways)), Cons(0, v.results), v.results)) := enough_with_way(_, _, _, le_trans(_, _, _, most_out(e.ways), enough_results(args_count(g), e.ways)));
-            chain(way_true(_, _, _, leb_true(_, _, enough_places(args_count(g), e.ways))), leb_true(_, _, results))
+            way_true(_, _, _, leb_true(_, _, enough_places(args_count(g), e.ways))).trans(leb_true(_, _, results))
         }, f)
     }
 
@@ -468,13 +468,13 @@ namespace Native {
         let done := λ(v: Convention) => finish_with(usual_convention, plans(x, picked(v)), v, f.params, f.ways, picked(v));
         let Right := λ(v: Convention) => (picked(v)).ok = true → leb(Succ(8 * all_slots((done(v)).slots, v)), pow(2, 31)) = true → and_then((done(v)).ok, and_then(of_regs(v), leb(Succ(8 * all_slots((done(v)).slots, v)), pow(2, 31)))) = true;
         have plain: Right(plain_convention(f)) := λ chosen small => both_hold(_, _, needs_no_plan(plans(x, picked(plain_convention(f))), f.params, f.ways, _, chosen), both_hold(_, _, usual_regs(args_count(f), f.ways), small));
-        have is_: usual_convention(f) = plain_convention(f) := chain(map_eq(λ(o: Option<Given>) => match o {
+        have is_: usual_convention(f) = plain_convention(f) := map_eq(λ(o: Option<Given>) => match o {
             Some(c) => Given::convention(c),
             None => match entrance_of(f) {
                 Some(e) => plain_convention(Entrance::inside(e)),
                 None => plain_convention(f)
             }
-        }, _, _, ours), map_eq(λ(o: Option<Entrance>) => match o {
+        }, _, _, ours).trans(map_eq(λ(o: Option<Entrance>) => match o {
             Some(e) => plain_convention(Entrance::inside(e)),
             None => plain_convention(f)
         }, _, _, no_entrance));

@@ -192,7 +192,7 @@ namespace Native {
 
     theorem door_right(es: List<Entrance>, f: Routine, fs: List<Routine>, in_: Member(f, fs), e: Entrance, is_: entrance_of(f) = Some(e)): doors_there(es, fs) = true → has_entrance(e, es) = true {
         match in_ {
-            Member::head(_) => λ h => chain(flip(map_eq(door_there(es), _, _, is_)), (both_true(_, _, h)).fst),
+            Member::head(_) => λ h => map_eq(door_there(es), _, _, is_).symm.trans((both_true(_, _, h)).fst),
             Member::tail(_, _, _) with (ih) => λ h => ih((both_true(_, _, h)).snd)
         }
     }
@@ -337,7 +337,7 @@ namespace Native {
                 let two := both_true(_, _, h);
                 match bool_dec(same_entrance(x, e)) {
                     Inl(yes) => eq_subst_r(λ(e: Entrance) => is_guard(find(all, Entrance::inside(e))) = false, same_entrance_is(x, e, yes), not_so(_, two.fst)),
-                    Inr(no) => ih(two.snd, chain(flip(map_eq(λ(b: Bool) => native::machine::know::Native::either(b, has_entrance(e, es)), _, _, no)), in_))
+                    Inr(no) => ih(two.snd, map_eq(λ(b: Bool) => native::machine::know::Native::either(b, has_entrance(e, es)), _, _, no).symm.trans(in_))
                 }
             }
         }
@@ -356,13 +356,13 @@ namespace Native {
     // What takes a buffer of words is neither a call of Linux nor an entrance.
     theorem stranger_inside<A>(e: Entrance, call: Given → A, entrance: Entrance → A, other: A): stranger(Entrance::inside(e), call, entrance, other) = other {
         let f := Entrance::inside(e);
-        chain(map_eq(λ(o: Option<Given>) => match o {
+        map_eq(λ(o: Option<Given>) => match o {
             Some(c) => call(c),
             None => match entrance_of(f) {
                 Some(e) => entrance(e),
                 None => other
             }
-        }, _, _, not_given(f, inside_no_call(e.name, e.rest, e.ways, _))), map_eq(λ(o: Option<Entrance>) => match o {
+        }, _, _, not_given(f, inside_no_call(e.name, e.rest, e.ways, _))).trans(map_eq(λ(o: Option<Entrance>) => match o {
             Some(e) => entrance(e),
             None => other
         }, _, _, inside_no_entrance(e.name, e.rest, e.ways)))
@@ -370,7 +370,7 @@ namespace Native {
 
     theorem slots_behind(all: Contents, x: Option<Placed>, e: Entrance): (facts_of(x)).slots = slots_of(all, x, Entrance::inside(e)) {
         match x {
-            None => flip(stranger_inside(e, _, _, _)),
+            None => stranger_inside(e, _, _, _),
             Some(_) => Refl()
         }
     }
@@ -378,7 +378,7 @@ namespace Native {
     // The optimizer leaves a routine where it is.
     theorem still_part(t: Optimize::Tools(Optimize::facts()), parts: List<Part>, f: Routine, h: is_part(parts, f) = true): IsPart(map(parts, Optimize::improved_part(t)), f) {
         let there := has_part(parts, f, h);
-        ⟨_, chain(Optimize::program_improved(t, f, parts), map_eq(Optimize::then_some(Optimize::improved_code(t, f)), _, _, there.proof))⟩
+        ⟨_, Optimize::program_improved(t, f, parts).trans(map_eq(Optimize::then_some(Optimize::improved_code(t, f)), _, _, there.proof))⟩
     }
 
     struct FileFits(asks: Bool, all: Contents) {
@@ -477,7 +477,7 @@ namespace Native {
             let right := calls_right(asks, cs, all.entrances, _, fine_calls, g, in_);
             let front := front_there(own, base, all, there);
             have not_ours: find(all, q) = None := not_found(all, q, before_none(t, routines(all), q, none));
-            GivenThere::mk(front.fst.offers, chain(map_eq(λ(x: Option<Placed>) => conv_of(x, q), _, _, not_ours), usual_given(g)), chain(map_eq(λ(x: Option<Placed>) => sum_of(x, q), _, _, not_ours), stranger_given(g)), chain(map_eq(λ(x: Option<Placed>) => slots_of(all, x, q), _, _, not_ours), stranger_call(g, _, _, _)), right.may, eq_subst_l(λ(n: Nat) => Rights::Holds(own, after_bytes(base, n), Given::bytes(g)), chain(map_eq(λ(x: Option<Placed>) => start_of(all, x, q), _, _, not_ours), stranger_call(g, _, _, _)), given_there(own, base, g, cs, right.there)(_, front.fst.there)))
+            GivenThere::mk(front.fst.offers, map_eq(λ(x: Option<Placed>) => conv_of(x, q), _, _, not_ours).trans(usual_given(g)), map_eq(λ(x: Option<Placed>) => sum_of(x, q), _, _, not_ours).trans(stranger_given(g)), map_eq(λ(x: Option<Placed>) => slots_of(all, x, q), _, _, not_ours).trans(stranger_call(g, _, _, _)), right.may, eq_subst_l(λ(n: Nat) => Rights::Holds(own, after_bytes(base, n), Given::bytes(g)), map_eq(λ(x: Option<Placed>) => start_of(all, x, q), _, _, not_ours).trans(stranger_call(g, _, _, _)), given_there(own, base, g, cs, right.there)(_, front.fst.there)))
         }, λ f c found g in_ none not_call e is_ => {
             let i := Entrance::inside(e);
             let o := layout_in(asks, all);
@@ -488,11 +488,11 @@ namespace Native {
             let t2 := both_true(_, _, t1.snd);
             let t3 := both_true(_, _, t2.snd);
             have not_ours: find(all, g) = None := not_found(all, g, before_none(t, routines(all), g, none));
-            have conv: o.conv(g) = o.conv(i) := chain(map_eq(λ(x: Option<Placed>) => conv_of(x, g), _, _, not_ours), chain(stranger_entrance(g, not_call, e, is_, _, _, _), flip(conv_behind(_, e, no_guard(all, _, rest.fst, e, among)))));
-            have start_: o.start(g) = entrance_start(all.entrances)(doors(all), e) := chain(map_eq(λ(x: Option<Placed>) => start_of(all, x, g), _, _, not_ours), stranger_entrance(g, not_call, e, is_, _, _, _));
+            have conv: o.conv(g) = o.conv(i) := Eq::trans(map_eq(λ(x: Option<Placed>) => conv_of(x, g), _, _, not_ours), Eq::trans(stranger_entrance(g, not_call, e, is_, _, _, _), conv_behind(_, e, no_guard(all, _, rest.fst, e, among))));
+            have start_: o.start(g) = entrance_start(all.entrances)(doors(all), e) := map_eq(λ(x: Option<Placed>) => start_of(all, x, g), _, _, not_ours).trans(stranger_entrance(g, not_call, e, is_, _, _, _));
             let there_ := (front_there(own, base, all, there)).snd;
             have lines: Lines(own, after_bytes(base, doors(all)), jumps(all)) := code_there(own, Target::usual, there_.offers, _, _, encoded_entrances(_, all.entrances)(_), tests.fst, there_.there);
-            EntranceThere::mk(still_part(t, routines(all), i, t2.fst), t1.fst, enters_right(_, t3.fst), told_right(e, _, t3.snd), conv, chain(map_eq(λ(x: Option<Placed>) => sum_of(x, g), _, _, not_ours), stranger_entrance(g, not_call, e, is_, _, _, _)), chain(map_eq(λ(x: Option<Placed>) => slots_of(all, x, g), _, _, not_ours), chain(stranger_entrance(g, not_call, e, is_, _, _, _), slots_behind(all, _, e))), eq_subst_l(λ(n: Nat) => Lines(own, after_bytes(base, n), entrance_lines(jump_from(n, o.start(i)))), start_, entrance_found(own, base, o.start, all.entrances, e, among)(_, lines)))
+            EntranceThere::mk(still_part(t, routines(all), i, t2.fst), t1.fst, enters_right(_, t3.fst), told_right(e, _, t3.snd), conv, map_eq(λ(x: Option<Placed>) => sum_of(x, g), _, _, not_ours).trans(stranger_entrance(g, not_call, e, is_, _, _, _)), map_eq(λ(x: Option<Placed>) => slots_of(all, x, g), _, _, not_ours).trans(stranger_entrance(g, not_call, e, is_, _, _, _).trans(slots_behind(all, _, e))), eq_subst_l(λ(n: Nat) => Lines(own, after_bytes(base, n), entrance_lines(jump_from(n, o.start(i)))), start_, entrance_found(own, base, o.start, all.entrances, e, among)(_, lines)))
         })
     }
 
