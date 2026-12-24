@@ -46,6 +46,7 @@ namespace Places {
         match does generalizing (far) {
             store_word(r, _, _, q, _, at_, _, _) => put_apart(_, q, _, p, far(r, q, Refl(), at_)),
             store_ref(r, _, q, _, _, at_, _, _) => put_apart(_, q, _, p, far(r, q, Refl(), at_)),
+            store_none(r, _, q, _, at_, _, _) => put_apart(_, q, _, p, far(r, q, Refl(), at_)),
             _ => |_, _| Refl()
         }
     }

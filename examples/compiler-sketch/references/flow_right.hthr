@@ -175,6 +175,7 @@ namespace Places {
                 same(_, r, _) => (new, there_(_, h, 0, r, Refl())),
                 step(_, r, _, _) => (new, there_(_, h, 0, r, Refl())),
                 full(_, r) => (new, there_(_, h, 0, r, Refl())),
+                filled(_, r) => (new, there_(_, h, 0, r, Refl())),
                 load_word(_, r) => (new, there_(_, h, 0, r, Refl())),
                 load_ref(_, r, _) => (new, there_(_, h, 0, r, Refl())),
                 store_word(r, _) => there_(_, h, 0, r, Refl()),
@@ -198,6 +199,7 @@ namespace Places {
             let new_: (v: Rows()) → Good(k, v) → v.size == t.size → (uses: Use) → (use_, mine: Bool) → (a: Kind) → (xs: List<Near>) → (from: List<Source>) → Bigger(t, enter(k, v, uses, use_, mine, a, xs, from)) = |v, G, e, uses, use_, mine, a, xs, from| Bigger::mk(more_by_one(_, _, _, e, (entered_right(k, v, uses, use_, mine, a, xs, from, G)).size));
             match o generalizing (fits) {
                 word(_, _, _) => |_, _| new_(_, G, Refl(), _, _, _, _, _, _),
+                filled(_, _) => |_, _| new_(_, G, Refl(), _, _, _, _, _, _),
                 lend(_, _, _) => |_, _| new_(_, G, Refl(), _, _, _, _, _, _),
                 same(_, _, _) => |_, _| new_(_, G, Refl(), _, _, _, _, _, _),
                 step(_, _, _, _) => |_, _| new_(_, G, Refl(), _, _, _, _, _, _),
@@ -248,6 +250,7 @@ namespace Places {
                 same(d, _, _) => |G, S, more| fine_with(F, _, G, S, d, (more(_, Refl())).size),
                 step(d, _, _, _) => |G, S, more| fine_with(F, _, G, S, d, (more(_, Refl())).size),
                 full(d, _) => |G, S, more| fine_with(F, _, G, S, d, (more(_, Refl())).size),
+                filled(d, _) => |G, S, more| fine_with(F, _, G, S, d, (more(_, Refl())).size),
                 load_word(d, _) => |G, S, more| fine_with(F, _, G, S, d, (more(_, Refl())).size),
                 load_ref(d, _, _) => |G, S, more| fine_with(F, _, G, S, d, (more(_, Refl())).size),
                 store_word(_, _) => |G, S, _| fine_same(F, _, G, S),

@@ -365,9 +365,6 @@ namespace Places {
             }
         }
 
-        // What is read out of an `&` is one as well.
-        fn loaded_kind(t: Rows(), r: Row, js: List<Nat>) → Kind { on_side(only_reads(kind_in(r)), Kind::reads, kind_all(t, js)) }
-
         fn all_homes(p: Nat → Bool, js: List<Nat>) → Bool { all_of(js, p) }
 
         // What goes along has no turn, and takes none.
@@ -387,10 +384,11 @@ namespace Places {
                 same(_, r, reads) => made_below(k, t, row_at(t, up(k, r)), on_side(reads, Kind::reads, Kind::writes), Nil),
                 step(_, r, _, far) => made_below(k, t, row_at(t, up(k, r)), kind_in(row_at(t, up(k, r))), far),
                 full(_, r) => enter(k, use_one(k, t, up(k, r), Use::read), Use::none, true, true, Kind::none, Nil, Nil),
+                filled(_, _) => enter(k, t, Use::none, true, true, Kind::none, Nil, Nil),
                 load_word(_, r) => enter(k, use_one(k, t, up(k, r), Use::read), Use::none, true, true, Kind::none, Nil, Nil),
                 load_ref(_, r, far) => {
                     let js = homes(k, near_of(row_at(t, up(k, r))));
-                    let a = loaded_kind(t, row_at(t, up(k, r)), js);
+                    let a = kind_all(t, js);
                     let t = use_one(k, t, up(k, r), Use::read);
                     enter(k, t, use_of(a), all_homes(|j| usable(row_at(t, j)), js), all_homes(|j| Bool::and(is_mine(row_at(t, j)), not_twice(row_at(t, j), j)), js), a, except(k, numbers(k, far), merge_all(|j| stored(k, j, near_of(row_at(t, j))), js)), joined(|j| from_of(row_at(t, j)), js))
                 },

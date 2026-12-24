@@ -200,6 +200,7 @@ namespace Places {
             match o {
                 word(d, _, _) => with_less(new(d), f, _, _, _, _, _, _, |_| Refl(), |_| Refl()),
                 full(d, _) => with_less(new(d), f, _, _, _, _, _, _, |_| Refl(), |_| Refl()),
+                filled(d, _) => with_less(new(d), f, _, _, _, _, _, _, |_| Refl(), |_| Refl()),
                 load_word(d, _) => with_less(new(d), f, _, _, _, _, _, _, |_| Refl(), |_| Refl()),
                 same(d, _, _) => with_less(new(d), f, _, _, _, _, _, _, |_| Refl(), |_| Refl()),
                 step(d, r, _, far) => far_less(new(d), once, _, _, with_less(new(d), f, _, _, _, _, _, _, |_| Refl(), |_| Refl()), far),

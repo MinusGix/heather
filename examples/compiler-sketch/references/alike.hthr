@@ -75,10 +75,13 @@ namespace Places {
             same(d, r, reads, p, s, at_) => Also::mk(_, Does::same(d, r, reads, p, t, chain(flip(a.regs_(r)), at_)), alike_set(a, d, _)),
             step(d, r, i, n, last, p, s, at_, node, index, fits, far, far_) => Also::mk(_, Does::step(d, r, i, n, last, p, t, chain(flip(a.regs_(r)), at_), chain(flip(a.tree_(p)), node), chain(flip(a.regs_(i)), index), fits, far, alike_far(alike_set(a, d, _), far, _, far_)), alike_set(a, d, _)),
             full(d, r, b, p, s, at_, is_) => Also::mk(_, Does::full(d, r, b, p, t, chain(flip(a.regs_(r)), at_), along(|c: Cell| Fullness(c)(b), a.tree_(p), is_)), alike_set(a, d, _)),
+            filled(d, r, b, s, is_) => Also::mk(_, Does::filled(d, r, b, t, along(|c: Cell| Filled(c)(b), a.regs_(r), is_)), alike_set(a, d, _)),
             load_word(d, r, n, p, s, at_, is_) => Also::mk(_, Does::load_word(d, r, n, p, t, chain(flip(a.regs_(r)), at_), chain(flip(a.tree_(p)), is_)), alike_set(a, d, _)),
             load_ref(d, r, p, q, s, at_, is_, far, far_) => Also::mk(_, Does::load_ref(d, r, p, q, t, chain(flip(a.regs_(r)), at_), chain(flip(a.tree_(p)), is_), far, alike_far(alike_set(a, d, _), far, _, far_)), alike_set(a, d, _)),
+            load_none(d, r, p, s, at_, is_, far) => Also::mk(_, Does::load_none(d, r, p, t, chain(flip(a.regs_(r)), at_), chain(flip(a.tree_(p)), is_), far), alike_set(a, d, _)),
             store_word(r, x, n, p, s, at_, is_, over) => Also::mk(_, Does::store_word(r, x, n, p, t, chain(flip(a.regs_(r)), at_), chain(flip(a.regs_(x)), is_), along(Plain, a.tree_(p), over)), alike_put(a, p, _)),
-            store_ref(r, x, p, q, s, at_, is_, over) => Also::mk(_, Does::store_ref(r, x, p, q, t, chain(flip(a.regs_(r)), at_), chain(flip(a.regs_(x)), is_), along(Plain, a.tree_(p), over)), alike_put(a, p, _))
+            store_ref(r, x, p, q, s, at_, is_, over) => Also::mk(_, Does::store_ref(r, x, p, q, t, chain(flip(a.regs_(r)), at_), chain(flip(a.regs_(x)), is_), along(Plain, a.tree_(p), over)), alike_put(a, p, _)),
+            store_none(r, x, p, s, at_, is_, over) => Also::mk(_, Does::store_none(r, x, p, t, chain(flip(a.regs_(r)), at_), chain(flip(a.regs_(x)), is_), along(Plain, a.tree_(p), over)), alike_put(a, p, _))
         }
     }
 
@@ -289,5 +292,21 @@ namespace Places {
                 Also::mk(leave(c, t, V.end), (sent_alike(a, c, r.empty, sent), ⟨V.end, (V.does, Refl())⟩), along(|u: State| Alike(u, leave(c, t, V.end)), flip(is_), leave_alike(a, V.alike, c)))
             }, number)
         }
+    }
+
+    // # The arm for `None`
+    // `match x { Some(_) => …, None => c }`. In the arm `c` one may write `None` to `x` again: that
+    // changes nothing. So the check may start the arm with a new name for `x`, which no place is known of.
+    theorem empty_is(c: Cell, b: Nat): Filled(c)(b) → same(b, 0) == true → c == Cell::num(0) {
+        match c {
+            none => |h, _| false_elim(h),
+            num(_) => |h, _| mapped(|n: Nat| Cell::num(n), h.fst),
+            ref(_) => |h, e| impossible_ft(chain(mapped(|b: Nat| same(b, 0), flip(h)), e)),
+            node(_) => |h, _| false_elim(h)
+        }
+    }
+
+    theorem none_again(s: State, x, b: Nat, tested: Filled(s.regs(x))(b), none: same(b, 0) == true): Alike(s, State::mk(set(s.regs, x, Cell::num(0)), s.tree)) {
+        Alike::mk(|r| by_reg(r, x, |y| s.regs(r) == on_side(y, Cell::num(0), s.regs(r)), |e| chain(mapped(s.regs, e), empty_is(s.regs(x), b, tested, none)), |_| Refl()), |_| Refl())
     }
 }

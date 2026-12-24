@@ -167,6 +167,7 @@ namespace Places {
         theorem within_op({ P: Source → Sort }, { t: Rows() }, W: Within(P, t), k: Nat, o: Op, own: Owner_in(P, o)): Within(P, after_op(k, t, o)) {
             match o generalizing (own) {
                 word(_, _, _) => within_enter(W, k, _, _, _, _, _, _, from_none(P)),
+                filled(_, _) => within_enter(W, k, _, _, _, _, _, _, from_none(P)),
                 lend(_, j, _) => within_enter(W, k, _, _, _, _, _, _, |z, h| match told_bool(same_source(z, Source::own(j))) {
                     Inl(yes) => along(P, flip(same_source_is(z, Source::own(j))(yes)), own),
                     Inr(no) => impossible_tf(chain(flip(mapped(|b: Bool| Bool::and(Bool::not(b), true), no)), h))
@@ -1204,8 +1205,8 @@ namespace Places {
 
         theorem fair_op(k: Nat, ways: Nat → Way, p: Known, o: Op): All_fair(no_op(k, ways, p, o)) {
             fair_first(_, _, fair_each(is_ended(k, p), fair_ended(k, p), needs(o)), match o {
-                lend(_, j, way) => fair_first(_, _, fair_or(_, Why::closed(j), ()), fair_lend(j, way, ways(j))),
-                same(_, r, _) => fair_or(_, Why::constant(Name::reg(r)), ()),
+                lend(_, j, way) => fair_first(_, _, fair_or(_, Why::closed(j), ()), fair_first(_, _, fair_lend(j, way, ways(j)), fair_or(_, Why::holds_mut(Name::root(j)), ()))),
+                same(_, r, _) => fair_first(_, _, fair_or(_, Why::constant(Name::reg(r)), ()), fair_or(_, Why::holds_mut(Name::reg(r)), ())),
                 store_word(r, _) => fair_or(_, Why::constant(Name::reg(r)), ()),
                 store_ref(r, x) => fair_first(_, _, fair_or(_, Why::constant(Name::reg(r)), ()), fair_first(_, _, fair_or(_, Why::ended(x), ()), fair_or(_, Why::stale(r), ()))),
                 _ => ()
@@ -1369,6 +1370,7 @@ namespace Places {
                 same(_, _, _) => (),
                 step(_, _, _, _) => (),
                 full(_, _) => (),
+                filled(_, _) => (),
                 load_word(_, _) => (),
                 load_ref(_, _, _) => (),
                 store_word(_, _) => (),

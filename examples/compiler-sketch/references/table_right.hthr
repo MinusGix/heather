@@ -1610,7 +1610,7 @@ namespace Places {
             let f = facts(k, t);
             let js = homes(k, near_of(row_at(t, up(k, r))));
             let v = use_one(k, t, up(k, r), Use::read);
-            let a_ = loaded_kind(t, row_at(t, up(k, r)), js);
+            let a_ = kind_all(t, js);
             let U = used_right(k, t, up(k, r), Use::read, G, h);
             let u = every(k, |j| Bool::or(not_in(f, r, j), f.use_(Name::root(j))));
             let row = |y: Name| meet_all(k, |j| on_side(not_in(f, r, j), Know::apart, f.know(Name::root(j), y)));
@@ -2420,6 +2420,7 @@ namespace Places {
                 same(d, r, _) => Pair<t.size == up(k, d), Here(row_at(t, up(k, r)))>,
                 step(d, r, _, _) => Pair<t.size == up(k, d), Here(row_at(t, up(k, r)))>,
                 full(d, r) => Pair<t.size == up(k, d), Here(row_at(t, up(k, r)))>,
+                filled(d, r) => Pair<t.size == up(k, d), Here(row_at(t, up(k, r)))>,
                 load_word(d, r) => Pair<t.size == up(k, d), Here(row_at(t, up(k, r)))>,
                 load_ref(d, r, _) => Pair<t.size == up(k, d), Here(row_at(t, up(k, r)))>,
                 store_word(r, _) => Here(row_at(t, up(k, r))),
@@ -2431,6 +2432,7 @@ namespace Places {
         theorem short_right(k: Nat, t: Rows(), o: Op, G: Good(k, t), fits: Fits(k, t, o)): Pair<Good(k, after_op(k, t, o)), Weaker(facts(k, after_op(k, t, o)), after(k, facts(k, t), o))> {
             match o generalizing (fits) {
                 word(d, _, _) => ((entered_right(k, t, Use::none, true, true, Kind::none, Nil, Nil, G)).good, word_right_(k, t, facts(k, t), d, G, fits, weaker_self(facts(k, t)))),
+                filled(d, _) => ((entered_right(k, t, Use::none, true, true, Kind::none, Nil, Nil, G)).good, word_right_(k, t, facts(k, t), d, G, fits.fst, weaker_self(facts(k, t)))),
                 lend(d, j, way) => ((entered_right(k, t, lend_use(way), true, takes_turn(way), kind_of(way), cells(k, j, near_of(row_at(t, j))), [Source::own(j)], G)).good, lend_right_(k, t, d, j, way, G, fits.fst, fits.snd)),
                 same(d, r, _) => ((entered_right(k, t, _, _, _, _, _, _, G)).good, below_right_(k, t, d, r, _, Nil, G, fits.fst, fits.snd)),
                 step(d, r, _, far) => ((entered_right(k, t, _, _, _, _, _, _, G)).good, below_right_(k, t, d, r, _, far, G, fits.fst, fits.snd)),
@@ -3246,6 +3248,7 @@ namespace Places {
             let new_: (t: Rows()) → Good(k, t) → (uses: Use) → (use_, mine: Bool) → (of_: Kind) → (xs: List<Near>) → (from: List<Source>) → Steady(k, t, enter(k, t, uses, use_, mine, of_, xs, from)) = |t, G, uses, use_, mine, of_, xs, from| steady_enter(steady_self(k, t), entered_right(k, t, uses, use_, mine, of_, xs, from, G));
             match o generalizing (fits) {
                 word(_, _, _) => new_(_, G, _, _, _, _, _, _),
+                filled(_, _) => new_(_, G, _, _, _, _, _, _),
                 lend(_, _, _) => new_(_, G, _, _, _, _, _, _),
                 same(_, _, _) => new_(_, G, _, _, _, _, _, _),
                 step(_, _, _, _) => new_(_, G, _, _, _, _, _, _),

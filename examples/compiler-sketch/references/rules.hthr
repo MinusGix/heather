@@ -209,6 +209,9 @@ namespace Places {
         step(d, r, i: Nat, far: List<Name>),
         // d := 1 if a node lies at `*r`, and 0 if the number 0 does.
         full(d, r: Nat),
+        // d := 1 if `r` holds a place, and 0 if it holds the number 0. This is the test for
+        // `Option<&mut A>`, which is one word: `None` is 0.
+        filled(d, r: Nat),
         load_word(d, r: Nat),
         load_ref(d, r: Nat, far: List<Name>),
         store_word(r, x: Nat),
@@ -218,6 +221,14 @@ namespace Places {
     fn Fullness(c: Cell) → Nat → Sort {
         match c {
             node(_) => |b| b == 1,
+            num(n) => |b| Pair<n == 0, b == 0>,
+            _ => |_| Empty
+        }
+    }
+
+    fn Filled(c: Cell) → Nat → Sort {
+        match c {
+            ref(_) => |b| b == 1,
             num(n) => |b| Pair<n == 0, b == 0>,
             _ => |_| Empty
         }
@@ -258,10 +269,14 @@ namespace Places {
         same(d, r: Nat, reads: Bool, p: Path(), s: State, at_: s.regs(r) == Cell::ref(p)): Does(Op::same(d, r, reads), s, State::mk(set(s.regs, d, Cell::ref(p)), s.tree)),
         step(d, r, i, n, last: Nat, p: Path(), s: State, at_: s.regs(r) == Cell::ref(p), node: s.tree(p) == Cell::node(last), index: s.regs(i) == Cell::num(n), fits: n <= last, far: List<Name>, far_: Far(State::mk(set(s.regs, d, Cell::ref(Cons(n, p))), s.tree), far, Cons(n, p))): Does(Op::step(d, r, i, far), s, State::mk(set(s.regs, d, Cell::ref(Cons(n, p))), s.tree)),
         full(d, r, b: Nat, p: Path(), s: State, at_: s.regs(r) == Cell::ref(p), is_: Fullness(s.tree(p))(b)): Does(Op::full(d, r), s, State::mk(set(s.regs, d, Cell::num(b)), s.tree)),
+        filled(d, r, b: Nat, s: State, is_: Filled(s.regs(r))(b)): Does(Op::filled(d, r), s, State::mk(set(s.regs, d, Cell::num(b)), s.tree)),
         load_word(d, r, n: Nat, p: Path(), s: State, at_: s.regs(r) == Cell::ref(p), is_: s.tree(p) == Cell::num(n)): Does(Op::load_word(d, r), s, State::mk(set(s.regs, d, Cell::num(n)), s.tree)),
         load_ref(d, r: Nat, p, q: Path(), s: State, at_: s.regs(r) == Cell::ref(p), is_: s.tree(p) == Cell::ref(q), far: List<Name>, far_: Far(State::mk(set(s.regs, d, Cell::ref(q)), s.tree), far, q)): Does(Op::load_ref(d, r, far), s, State::mk(set(s.regs, d, Cell::ref(q)), s.tree)),
+        // The same with a `None`.
+        load_none(d, r: Nat, p: Path(), s: State, at_: s.regs(r) == Cell::ref(p), is_: s.tree(p) == Cell::num(0), far: List<Name>): Does(Op::load_ref(d, r, far), s, State::mk(set(s.regs, d, Cell::num(0)), s.tree)),
         store_word(r, x, n: Nat, p: Path(), s: State, at_: s.regs(r) == Cell::ref(p), is_: s.regs(x) == Cell::num(n), over: Plain(s.tree(p))): Does(Op::store_word(r, x), s, State::mk(s.regs, put(s.tree, p, Cell::num(n)))),
-        store_ref(r, x: Nat, p, q: Path(), s: State, at_: s.regs(r) == Cell::ref(p), is_: s.regs(x) == Cell::ref(q), over: Plain(s.tree(p))): Does(Op::store_ref(r, x), s, State::mk(s.regs, put(s.tree, p, Cell::ref(q))))
+        store_ref(r, x: Nat, p, q: Path(), s: State, at_: s.regs(r) == Cell::ref(p), is_: s.regs(x) == Cell::ref(q), over: Plain(s.tree(p))): Does(Op::store_ref(r, x), s, State::mk(s.regs, put(s.tree, p, Cell::ref(q)))),
+        store_none(r, x: Nat, p: Path(), s: State, at_: s.regs(r) == Cell::ref(p), is_: s.regs(x) == Cell::num(0), over: Plain(s.tree(p))): Does(Op::store_ref(r, x), s, State::mk(s.regs, put(s.tree, p, Cell::num(0))))
     }
 
     fn WordFull(w: Word) → Nat → Sort {
@@ -278,6 +293,7 @@ namespace Places {
         same(d, r: Nat, reads: Bool, a: Adr, m: Machine, at_: m.regs(r) == Word::adr(a)): Acts(Op::same(d, r, reads), m, Machine::mk(set(m.regs, d, Word::adr(a)), m.roots, m.mem)),
         step(d, r, i, n: Nat, a, b: Adr, m: Machine, at_: m.regs(r) == Word::adr(a), node: m.mem.at(a) == Word::adr(b), index: m.regs(i) == Word::num(n), far: List<Name>): Acts(Op::step(d, r, i, far), m, Machine::mk(set(m.regs, d, Word::adr(Adr::mk(b.block, n))), m.roots, m.mem)),
         full(d, r, b: Nat, a: Adr, m: Machine, at_: m.regs(r) == Word::adr(a), is_: WordFull(m.mem.at(a))(b)): Acts(Op::full(d, r), m, Machine::mk(set(m.regs, d, Word::num(b)), m.roots, m.mem)),
+        filled(d, r, b: Nat, m: Machine, is_: WordFull(m.regs(r))(b)): Acts(Op::filled(d, r), m, Machine::mk(set(m.regs, d, Word::num(b)), m.roots, m.mem)),
         load_word(d, r: Nat, a: Adr, m: Machine, at_: m.regs(r) == Word::adr(a)): Acts(Op::load_word(d, r), m, Machine::mk(set(m.regs, d, m.mem.at(a)), m.roots, m.mem)),
         load_ref(d, r: Nat, a: Adr, m: Machine, at_: m.regs(r) == Word::adr(a), far: List<Name>): Acts(Op::load_ref(d, r, far), m, Machine::mk(set(m.regs, d, m.mem.at(a)), m.roots, m.mem)),
         store_word(r, x: Nat, a: Adr, m: Machine, at_: m.regs(r) == Word::adr(a)): Acts(Op::store_word(r, x), m, Machine::mk(m.regs, m.roots, write(m.mem, a, m.regs(x)))),
@@ -550,6 +566,7 @@ namespace Places {
             same(_, r, _) => [r],
             step(_, r, _, _) => [r],
             full(_, r) => [r],
+            filled(_, r) => [r],
             load_word(_, r) => [r],
             load_ref(_, r, _) => [r],
             store_word(r, _) => [r],
@@ -564,6 +581,7 @@ namespace Places {
             same(d, r, _) => below_facts(f, d, r),
             step(d, r, _, far) => far_facts(below_facts(f, d, r), d, far),
             full(d, _) => word_facts(f, d),
+            filled(d, _) => word_facts(f, d),
             load_word(d, _) => word_facts(f, d),
             load_ref(d, r, far) => far_facts(load_facts(k, f, d, r), d, far),
             store_word(_, _) => f,
@@ -1108,6 +1126,8 @@ namespace Places {
             same(d, r, _) => taken(new_name(T, d, true, free_from(T, Name::reg(r))), d),
             step(d, r, _, far) => taken(new_name(T, d, true, |y| Bool::or(shown(far, y), free_from(T, Name::reg(r), y))), d),
             full(d, r) => new_name(read(r), d, true, |_| true),
+            // It asks nothing of what lies at the place.
+            filled(d, _) => new_name(T, d, true, |_| true),
             load_word(d, r) => new_name(read(r), d, true, |_| true),
             load_ref(d, r, far) => {
                 let T = read(r);

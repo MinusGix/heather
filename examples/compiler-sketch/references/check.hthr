@@ -55,6 +55,8 @@ namespace Places {
             ended(r: Nat),
             // This one is only for reading, and the program writes with it, or takes an `&mut` from it.
             constant(x: Name),
+            // An `&` to something that holds an `&mut`.
+            holds_mut(x: Name),
             // This owner is only here because something points into it.
             closed(j: Nat),
             // Nothing says that these two are apart, and the call lends both, or returns both.
@@ -111,6 +113,7 @@ namespace Places {
                 same(_, r, reads) => Op::same(new, n(r), reads),
                 step(_, r, i, far) => Op::step(new, n(r), i, each(name_there(n), far)),
                 full(_, r) => Op::full(new, n(r)),
+                filled(_, r) => Op::filled(new, n(r)),
                 load_word(_, r) => Op::load_word(new, n(r)),
                 load_ref(_, r, far) => Op::load_ref(new, n(r), each(name_there(n), far)),
                 store_word(r, i) => Op::store_word(n(r), i),
@@ -126,6 +129,7 @@ namespace Places {
                 same(d, _, _) => Some(d),
                 step(d, _, _, _) => Some(d),
                 full(d, _) => Some(d),
+                filled(d, _) => Some(d),
                 load_word(d, _) => Some(d),
                 load_ref(d, _, _) => Some(d),
                 store_word(_, _) => None,
@@ -170,10 +174,31 @@ namespace Places {
             }
         }
 
+        // What is stored in the owners that `r` may lie in.
+        fn stored_kind(k: Nat, p: Known, r: Nat) → Kind { kind_all(p.rows, homes(k, near_of(reg_row(k, p, r)))) }
+
+        fn is_writes(a: Kind) → Bool {
+            match a {
+                writes => true,
+                _ => false
+            }
+        }
+
+        // There is no `&` to something that holds an `&mut`. What lies behind that one could still change,
+        // through a copy that was taken out before.
+        fn no_look(reads: Bool, a: Kind, x: Name) → Option<Why> { or_why(Bool::not(Bool::and(reads, is_writes(a))), Why::holds_mut(x)) }
+
+        fn is_look(way: Way) → Bool {
+            match way {
+                read => true,
+                _ => false
+            }
+        }
+
         fn not_now(k: Nat, ways: Nat → Way, p: Known, o: Op) → Option<Why> {
             match o {
-                lend(_, j, way) => first_of(or_why(leb(Succ(j), k), Why::closed(j)), no_lend(j, way, ways(j))),
-                same(_, r, reads) => or_why(Bool::or(reads, Bool::not(only_reads(kind_now(k, p, r)))), Why::constant(Name::reg(r))),
+                lend(_, j, way) => first_of(or_why(leb(Succ(j), k), Why::closed(j)), first_of(no_lend(j, way, ways(j)), no_look(is_look(way), kind_in(row_at(p.rows, j)), Name::root(j)))),
+                same(_, r, reads) => first_of(or_why(Bool::or(reads, Bool::not(only_reads(kind_now(k, p, r)))), Why::constant(Name::reg(r))), no_look(reads, stored_kind(k, p, r), Name::reg(r))),
                 store_word(r, _) => or_why(may_write(k, ways, p, r), Why::constant(Name::reg(r))),
                 // `*r = x` uses `r` first. That may end `x`.
                 store_ref(r, x) => first_of(or_why(may_write(k, ways, p, r), Why::constant(Name::reg(r))), first_of(or_why(there(row_at(use_one(k, p.rows, up(k, now(p)(r)), Use::write), up(k, now(p)(x)))), Why::ended(x)), or_why(Bool::not(is_nil(homes(k, near_of(reg_row(k, p, r))))), Why::stale(r)))),
