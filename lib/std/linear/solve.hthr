@@ -82,7 +82,7 @@ namespace Vector<K>({ n: ℕ }) {
 
     theorem on_top_first({ first: K }, { x: Vector<K, n> }): (Vector::on_top(first, x))[0] = first { Vector::build_at }
 
-    theorem on_top_next({ first: K }, { x: Vector<K, n> }, { k: ℕ }, { low: Succ(k) < Succ(n) }): (Vector::on_top(first, x))[Succ(k)] = x[k] { chain(Vector::build_at, Refl()) }
+    theorem on_top_next({ first: K }, { x: Vector<K, n> }, { k: ℕ }, { low: Succ(k) < Succ(n) }): (Vector::on_top(first, x))[Succ(k)] = x[k] { Vector::build_at.trans(Refl()) }
 }
 
 theorem Matrix::mul_on_top<K: Semiring>({ m, n: ℕ }, A: Matrix<K, m, Succ(n)>, first: K, x: Vector<K, n>, i: ℕ, row: i < m):

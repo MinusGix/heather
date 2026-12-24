@@ -69,16 +69,16 @@ namespace Array<A, n: ℕ> {
     theorem value_inj(v, w: [A; n]): v.value = w.value → v = w { project_inj(has_length<A>(n), v, w) }
 
     // The same items with the length written in another way.
-    fn cast({ m: ℕ }, v: [A; n], same: n = m := by omega) → [A; m] { of(v.value, trans(len(v.value), n, m, v.len_value, same)) }
+    fn cast({ m: ℕ }, v: [A; n], same: n = m := by omega) → [A; m] { of(v.value, v.len_value.trans(same)) }
 
     // `x` in front of the others. The length is `Succ(n)` and not `n + 1`, so that a function can make an array by
     // recursion on its length.
     fn cons(x: A, v: [A; n]) → [A; Succ(n)] { of(Cons(x, v.value), next_eq(v.len_value)) }
 
     // `x` behind the others.
-    fn push(v: [A; n], x: A) → [A; n + 1] { of(append(v.value, [x]), trans(len(append(v.value, [x])), len(v.value) + 1, n + 1, len_append(v.value, [x]), cong(λ k => k + 1, len(v.value), n, v.len_value))) }
+    fn push(v: [A; n], x: A) → [A; n + 1] { of(append(v.value, [x]), len_append(v.value, [x]).trans(cong(λ k => k + 1, len(v.value), n, v.len_value))) }
 
-    theorem rev_size(v: [A; n]): len(rev(v.value)) = n { trans(len(rev(v.value)), len(v.value), n, rev_len(v.value), v.len_value) }
+    theorem rev_size(v: [A; n]): len(rev(v.value)) = n { rev_len(v.value).trans(v.len_value) }
 
     // The list is the one in `rev_size`. Here, `rev` would be this function itself.
     fn rev(v: [A; n]) → [A; n] { of(_, rev_size(v)) }
@@ -94,7 +94,7 @@ namespace Array<A, n: ℕ> {
 fn item_at<A>(xs: List<A>, i: ℕ, h: i < len(xs)) → A { at(xs, i, h) }
 
 namespace Array<A, n: ℕ> {
-    theorem inside(v: [A; n], { i: ℕ }, h: i < n): i < len(v.value) { lt_cast(i, i, n, len(v.value), Refl(), sym(len(v.value), n, v.len_value), h) }
+    theorem inside(v: [A; n], { i: ℕ }, h: i < n): i < len(v.value) { lt_cast(i, i, n, len(v.value), Refl(), v.len_value, h) }
 
     fn at(v: [A; n], i: ℕ, h: i < n := by omega) → A { item_at(v.value, i, v.inside(h)) }
 
@@ -102,10 +102,10 @@ namespace Array<A, n: ℕ> {
     fn get_or(v: [A; n], i: ℕ, other: A) → A { or_pad(nth(v.value, i), other) }
 
     // `x` in place of the item at `i`. `heather build` makes one store of it, and one load of `at`.
-    fn set(v: [A; n], i: ℕ, x: A, h: i < n := by omega) → [A; n] { of(put_at(v.value, i, x, v.inside(h)), trans(len(put_at(v.value, i, x, v.inside(h))), len(v.value), n, len_put_at(v.value, i, x, v.inside(h)), v.len_value)) }
+    fn set(v: [A; n], i: ℕ, x: A, h: i < n := by omega) → [A; n] { of(put_at(v.value, i, x, v.inside(h)), len_put_at(v.value, i, x, v.inside(h)).trans(v.len_value)) }
 
     // The same without a proof that `i` is inside. Behind the end, nothing changes.
-    fn put(v: [A; n], i: ℕ, x: A) → [A; n] { of(update(v.value, i, λ _ => x), trans(len(update(v.value, i, λ _ => x)), len(v.value), n, len_update(v.value, i, λ _ => x), v.len_value)) }
+    fn put(v: [A; n], i: ℕ, x: A) → [A; n] { of(update(v.value, i, λ _ => x), len_update(v.value, i, λ _ => x).trans(v.len_value)) }
 }
 
 // `v[i]` and `v[i] := x`, for a number or a word `i`.
@@ -132,11 +132,11 @@ namespace Array<A, n: ℕ> {
     theorem at_irrel(v: [A; n], i: ℕ, h, g: i < n): v.at(i, h) = v.at(i, g) { at_of_nth_eq(v.value, v.value, i, i, v.inside(h), v.inside(g), Refl()) }
 
     theorem ext(v, w: [A; n], same: ∀ i: ℕ, ∀ h: i < n, v[i] = w[i]): v = w {
-        value_inj(v, w, ext_nth(v.value, w.value, trans(len(v.value), n, len(w.value), v.len_value, sym(len(w.value), n, w.len_value)), λ i h => {
+        value_inj(v, w, ext_nth(v.value, w.value, Eq::trans(v.len_value, w.len_value), λ i h => {
             let b := lt_cast(i, i, len(v.value), n, Refl(), v.len_value, h);
             let x := v.at(i, b);
             let y := w.at(i, b);
-            trans(nth(v.value, i), Some(x), nth(w.value, i), v.nth_value(i, b), trans(Some(x), Some(y), nth(w.value, i), cong(λ(a: A) => Some(a), x, y, same(i, b)), sym(nth(w.value, i), Some(y), w.nth_value(i, b))))
+            Eq::trans(v.nth_value(i, b), Eq::trans(cong(λ(a: A) => Some(a), x, y, same(i, b)), w.nth_value(i, b)))
         }))
     }
 
@@ -149,7 +149,7 @@ namespace Array<A, n: ℕ> {
 
     theorem at_push_last(v: [A; n], x: A): v.push(x)[n] = x {
         have size: len(v.value) = n := v.len_value;
-        at_of_nth(v.push(x).value, n, v.push(x).inside(by omega), x, trans(nth(append(v.value, [x]), n), nth(append(v.value, [x]), len(v.value) + 0), Some(x), cong(nth(append(v.value, [x])), n, len(v.value) + 0, by omega), nth_append_r(v.value, [x], 0)))
+        at_of_nth(v.push(x).value, n, v.push(x).inside(by omega), x, cong(nth(append(v.value, [x])), n, len(v.value) + 0, by omega).trans(nth_append_r(v.value, [x], 0)))
     }
 
     theorem at_push_before(v: [A; n], x: A, i: ℕ, h: i < n): v.push(x)[i] = v[i] { at_of_nth_eq(append(v.value, [x]), v.value, i, i, v.push(x).inside(by omega), v.inside(h), nth_append_lt(v.value, [x], i, v.inside(h))) }
@@ -157,7 +157,7 @@ namespace Array<A, n: ℕ> {
     theorem set_is_put(v: [A; n], i: ℕ, x: A, h: i < n): v.set(i, x, h) = v.put(i, x) { value_inj(v.set(i, x, h), v.put(i, x), Refl()) }
 
     // Writing twice
-    theorem put_past(v: [A; n], i: ℕ, x: A, h: n <= i): v.put(i, x) = v { value_inj(v.put(i, x), v, update_past(v.value, i, λ _ => x, le_cast(n, len(v.value), i, i, sym(len(v.value), n, v.len_value), Refl(), h))) }
+    theorem put_past(v: [A; n], i: ℕ, x: A, h: n <= i): v.put(i, x) = v { value_inj(v.put(i, x), v, update_past(v.value, i, λ _ => x, le_cast(n, len(v.value), i, i, v.len_value, Refl(), h))) }
 
     theorem put_get_or(v: [A; n], i: ℕ, other: A): v.put(i, v.get_or(i, other)) = v { value_inj(v.put(i, v.get_or(i, other)), v, update_same(v.value, other, i)) }
 
@@ -168,9 +168,9 @@ namespace Array<A, n: ℕ> {
     // `get_or`
     theorem get_or_at(v: [A; n], i: ℕ, other: A, h: i < n): v.get_or(i, other) = v[i] { cong(λ o => or_pad(o, other), nth(v.value, i), Some(v[i]), v.nth_value(i, h)) }
 
-    theorem get_or_past(v: [A; n], i: ℕ, other: A, h: n <= i): v.get_or(i, other) = other { cong(λ o => or_pad(o, other), nth(v.value, i), None<A>, nth_past_end(v.value, i, le_cast(n, len(v.value), i, i, sym(len(v.value), n, v.len_value), Refl(), h))) }
+    theorem get_or_past(v: [A; n], i: ℕ, other: A, h: n <= i): v.get_or(i, other) = other { cong(λ o => or_pad(o, other), nth(v.value, i), None<A>, nth_past_end(v.value, i, le_cast(n, len(v.value), i, i, v.len_value, Refl(), h))) }
 
-    theorem get_or_put_same(v: [A; n], i: ℕ, x, other: A, h: i < n): v.put(i, x).get_or(i, other) = x { trans(v.put(i, x).get_or(i, other), v.put(i, x)[i], x, v.put(i, x).get_or_at(i, other, h), v.at_put_same(i, i, x, h, Refl())) }
+    theorem get_or_put_same(v: [A; n], i: ℕ, x, other: A, h: i < n): v.put(i, x).get_or(i, other) = x { v.put(i, x).get_or_at(i, other, h).trans(v.at_put_same(i, i, x, h, Refl())) }
 
     theorem get_or_put_other(v: [A; n], i, j: ℕ, x, other: A, ne: j = i → Empty): v.put(i, x).get_or(j, other) = v.get_or(j, other) { cong(λ o => or_pad(o, other), nth(update(v.value, i, λ _ => x), j), nth(v.value, j), nth_update_other(v.value, i, λ _ => x, j, ne)) }
 }
@@ -188,7 +188,7 @@ namespace Array<A> {
     theorem padded_succ(xs: List<A>, n: ℕ, pad: A): padded(xs, Succ(n), pad) = cons(or_pad(nth(xs, 0), pad), padded(drop(xs, 1), n, pad)) {
         match xs {
             Nil => Refl(),
-            Cons(x, t) => cong(λ u => cons(x, padded(u, n, pad)), t, drop(t, 0), sym(drop(t, 0), t, drop_zero(t))),
+            Cons(x, t) => cong(λ u => cons(x, padded(u, n, pad)), t, drop(t, 0), drop_zero(t)),
         }
     }
 
@@ -220,7 +220,7 @@ namespace Array<A> {
                 Cons(x, t) => λ e => false_elim(succ_ne_zero(len(t), e)),
             },
             Succ(j) with (ih) => match xs {
-                Nil => λ e => false_elim(succ_ne_zero(j, sym(0, Succ(j), e))),
+                Nil => λ e => false_elim(succ_ne_zero(j, e)),
                 Cons(x, t) => λ e => cong(λ u => Cons(x, u), padded(t, j, pad).value, t, ih(t, list_succ_inj(len(t), j, e))),
             },
         }
@@ -230,7 +230,7 @@ namespace Array<A> {
 namespace Array<A, n: ℕ> {
     theorem padded_value(v: [A; n], pad: A): padded(v.value, n, pad) = v { value_inj(padded(v.value, n, pad), v, value_padded(n, pad, v.value, v.len_value)) }
 
-    theorem padded_value_append(v: [A; n], pad: A, rest: List<A>): padded(append(v.value, rest), n, pad) = v { trans(padded(append(v.value, rest), n, pad), padded(v.value, n, pad), v, padded_append(n, pad, v.value, rest, le_cast(len(v.value), n, len(v.value), len(v.value), v.len_value, Refl(), le_refl(len(v.value)))), v.padded_value(pad)) }
+    theorem padded_value_append(v: [A; n], pad: A, rest: List<A>): padded(append(v.value, rest), n, pad) = v { padded_append(n, pad, v.value, rest, le_cast(len(v.value), n, len(v.value), len(v.value), v.len_value, Refl(), le_refl(len(v.value)))).trans(v.padded_value(pad)) }
 }
 
 theorem Array::get_or_padded<A>(xs: List<A>, pad: A, n, i: ℕ): i < n → Array::padded(xs, n, pad).get_or(i, pad) = or_pad(nth(xs, i), pad) {
@@ -238,7 +238,7 @@ theorem Array::get_or_padded<A>(xs: List<A>, pad: A, n, i: ℕ): i < n → Array
         Zero => λ h => false_elim(list_bad_zero(i, h)),
         Succ(m) with (ih) => match i {
             Zero => λ h => Refl(),
-            Succ(j) => λ h => trans(Array::padded(List::tail(xs), m, pad).get_or(j, pad), or_pad(nth(List::tail(xs), j), pad), or_pad(nth(xs, Succ(j)), pad), ih(List::tail(xs), j, list_le_pred(Succ(j), m, h)), cong(λ o => or_pad(o, pad), nth(List::tail(xs), j), nth(xs, Succ(j)), List::nth_tail(xs, j))),
+            Succ(j) => λ h => ih(List::tail(xs), j, list_le_pred(Succ(j), m, h)).trans(cong(λ o => or_pad(o, pad), nth(List::tail(xs), j), nth(xs, Succ(j)), List::nth_tail(xs, j))),
         },
     }
 }

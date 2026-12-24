@@ -86,7 +86,7 @@ namespace AddCommMonoid<K: AddCommMonoid> {
         match n {
             0 => false_elim(by omega),
             m + 1 with (ih) => if last: p = m {
-                K.trans(K.add_congr(K.sum_zero(m, λ k low => others(k, _, by omega)), K.same_of_eq(same_term(f, flip(last)))), K.zero_add)
+                K.trans(K.add_congr(K.sum_zero(m, λ k low => others(k, _, by omega)), K.same_of_eq(same_term(f, last.symm))), K.zero_add)
             } else {
                 have low: p < m := by omega;
                 calc {
@@ -105,7 +105,7 @@ namespace AddCommMonoid<K: AddCommMonoid> {
             m + 1 with (ih) => if last: Succ(p) = m {
                 have low: p < m := by omega;
                 have one := K.sum_single(p, low, λ k low other => others(k, wider(low), other, by omega));
-                K.add_congr(K.trans(one, K.same_of_eq(same_term(f, Refl()))), K.same_of_eq(same_term(f, flip(last))))
+                K.add_congr(K.trans(one, K.same_of_eq(same_term(f, Refl()))), K.same_of_eq(same_term(f, last.symm)))
             } else {
                 have low: Succ(p) < m := by omega;
                 calc {

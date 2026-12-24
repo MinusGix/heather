@@ -31,7 +31,7 @@ theorem Matrix::without_row_at<K>({ m, n: ℕ }, { A: Matrix<K, Succ(m), n> }, {
         have there := skip_below(p, row);
         A[skip(p, i), j]
     } {
-        chain(Matrix::build_at, Refl())
+        Matrix::build_at.trans(Refl())
     }
 
 theorem Matrix::without_row_apply<K: Semiring>({ m, n: ℕ }, A: Matrix<K, Succ(m), n>, p: ℕ, x: Vector<K, n>, i: ℕ, row: i < m, there: skip(p, i) < Succ(m)): (A.without_row(p) * x)[i] ≈ (A * x)[skip(p, i)] {

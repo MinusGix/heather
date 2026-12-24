@@ -43,10 +43,10 @@ namespace Vector<K>({ n: ℕ }) {
     // Each entry is computed once.
     fn build(f: (i: ℕ) → i < n → K) → Vector<K, n> { Vector { items: Array::build(f) } }
 
-    theorem build_at({ f: (i: ℕ) → i < n → K }, { i: ℕ }, { inside: i < n }): (Vector::build(f))[i] = f(i, inside) { chain(Array::at_irrel(_, _, _, inside), Array::build_at) }
+    theorem build_at({ f: (i: ℕ) → i < n → K }, { i: ℕ }, { inside: i < n }): (Vector::build(f))[i] = f(i, inside) { Array::at_irrel(_, _, _, inside).trans(Array::build_at) }
 
     theorem ext({ x, y: Vector<K, n> }, same: ∀ i: ℕ, ∀ inside: i < n, x[i] = y[i]): x = y {
-        have items: x.items = y.items := x.items.ext(y.items, λ i inside => chain(Array::at_irrel(_, _, _, _), chain(same(i, inside), Array::at_irrel(_, _, _, _))));
+        have items: x.items = y.items := x.items.ext(y.items, λ i inside => Array::at_irrel(_, _, _, _).trans(same(i, inside).trans(Array::at_irrel(_, _, _, _))));
         cong_fn(λ all => Vector::mk<K, n>(all), items)
     }
 }

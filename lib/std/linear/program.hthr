@@ -17,7 +17,7 @@ import std::word;
 theorem Matrix::same_place({ n, i, j, k, l: ℕ }, column: j < n, column': l < n, same: i * n + j = k * n + l): i = k ∧ j = l {
     have left := div_mod_unique(i * n + j, n, i, j, Refl(), column);
     have right := div_mod_unique(i * n + j, n, k, l, same, column');
-    ⟨chain(flip(left.left), right.left), chain(flip(left.right), right.right)⟩
+    ⟨Eq::trans(left.left, right.left), Eq::trans(left.right, right.right)⟩
 }
 
 namespace Matrix<K>({ m, n: ℕ }) {

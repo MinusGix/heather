@@ -40,19 +40,19 @@ theorem len_ways(n: ℕ, road: ℕ → ℕ → Bool, k, i: ℕ, from: i < n): �
     match k {
         0 => λ j to => {
             have here: (len(ways(n, road, 0, i, j)) = if i = j { 1 } else { 0 }) := if same: i = j { Refl() } else { Refl() };
-            chain(here, flip(Matrix::scalar_at))
+            here.trans(Matrix::scalar_at.symm)
         },
         k + 1 with (before) => λ j to => {
             let last: ℕ → List<List<ℕ>> := λ l => if road(l, j) { map(ways(n, road, k, i, l), λ way => way ++ [j]) } else { [] };
             have each: (∀ l: ℕ, ∀ inside: l < n, len(last(l)) = (R ^ k)[i, l] * R[l, j]) := λ l inside => {
                 have entry: (R[l, j] = if road(l, j) { 1 } else { 0 }) := Matrix::roads_at;
                 rw(entry);
-                if there: road(l, j) { chain(len_map, chain(before(l, inside), by ring)) } else { by ring }
+                if there: road(l, j) { Eq::trans(len_map, Eq::trans(before(l, inside), by ring)) } else { by ring }
             };
             calc {
                 len(gather(n, last)) = ∑ l < n, len(last(l)) := len_gather(n, last),
                 = ∑ l < n, (R ^ k)[i, l] * R[l, j] := AddCommMonoid::sum_congr<ℕ>(n, each),
-                = (R ^ Succ(k))[i, j] := flip(Matrix::mul_at),
+                = (R ^ Succ(k))[i, j] := Matrix::mul_at.symm,
             }
         },
     }

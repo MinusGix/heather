@@ -131,7 +131,7 @@ namespace Mod {
             mul,
             same: λ x y => x = y,
             refl: λ x => Refl(),
-            symm: λ x y h => sym(x, y, h),
+            symm: λ x y h => h.symm,
             trans: λ x y z h g => trans(x, y, z, h, g),
             of_nat,
             of_nat_zero: Refl(),
@@ -184,7 +184,7 @@ namespace Mod {
         rw(value_mod(x)) in low;
         have same: OfNat(toNat(x.value)) = x.value := ofNat_toNat(x.value, low);
         have whole: (of(OfNat(toNat(x.value))): Mod(n)) = of(x.value) := by rw(same);
-        trans(_, _, _, whole, of_value(x))
+        whole.trans(of_value(x))
     }
 
     theorem remainder_lt({ n: ℕ }, pos: 0 < n, x: Mod(n)): remainder(x) < n {
@@ -244,7 +244,7 @@ theorem Mod::one_pow(n, k: ℕ): (1: Mod(n)) ^ k = 1 {
 theorem pow_twice({ n: ℕ }, x: Mod(n), j, k: ℕ): (x ^ j) ^ k = x ^ (j * k) {
     have swap: j * k = k * j := by ring;
     rw(swap);
-    sym(_, _, Semiring::pow_mul(x, k, j))
+    Semiring::pow_mul(x, k, j)
 }
 
 // If `x ^ d = 1`, only the remainder of the exponent by `d` counts.

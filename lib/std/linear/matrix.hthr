@@ -74,15 +74,15 @@ namespace Matrix<K>({ m, n: ℕ }) {
         have at_place: (Matrix::build(f)).items.at(i * n + j, inside) = f((i * n + j) / n, (i * n + j) % n, row_of(inside), column_of(inside)) := Array::build_at;
         have same_row := same_term(λ k low => f(k, (i * n + j) % n, low, column_of(inside)), parts.left, low := row_of(inside), low' := row);
         have same_column := same_term(λ k low => f(i, k, row, low), parts.right, low := column_of(inside), low' := column);
-        chain(flip((Matrix::build(f)).item_is_entry(i, j, row, column)), chain(at_place, chain(same_row, same_column)))
+        (Matrix::build(f)).item_is_entry(i, j, row, column).symm.trans(at_place.trans(same_row.trans(same_column)))
     }
 
     theorem ext({ A, B: Matrix<K, m, n> }, same: ∀ i, j: ℕ, ∀ row: i < m, ∀ column: j < n, A[i, j] = B[i, j]): A = B {
         have items: A.items = B.items := A.items.ext(B.items, λ p inside => {
             have row: p / n < m := row_of(inside);
             have column: p % n < n := column_of(inside);
-            have at_p: (∀ M: Matrix<K, m, n>, M[p / n, p % n] = M.items.at(p, inside)) := λ M => chain(flip(M.item_is_entry(_, _, _, _)), same_term(M.items.at, div_mul_add_mod(p, n), low := place(row, column)));
-            chain(flip(at_p(A)), chain(same(p / n, p % n, row, column), at_p(B)))
+            have at_p: (∀ M: Matrix<K, m, n>, M[p / n, p % n] = M.items.at(p, inside)) := λ M => M.item_is_entry(_, _, _, _).symm.trans(same_term(M.items.at, div_mul_add_mod(p, n), low := place(row, column)));
+            at_p(A).symm.trans(same(p / n, p % n, row, column).trans(at_p(B)))
         });
         cong_fn(λ all => Matrix::mk<K, m, n>(all), items)
     }
@@ -215,7 +215,7 @@ fn Matrix::mul as *<K: Semiring>({ m, n, p: ℕ }, A: Matrix<K, m, n>, B: Matrix
 
 // Each proof looks at one entry, `λ i j row column =>`, and there it is a theorem about sums.
 namespace Matrix<K: Semiring>({ m, n, p: ℕ }) {
-    theorem mul_at({ A: Matrix<K, m, n> }, { B: Matrix<K, n, p> }, { i, j: ℕ }, { row: i < m }, { column: j < p }): (A * B)[i, j] = ∑ k < n, A[i, k] * B[k, j] { chain(Matrix::build_at, Refl()) }
+    theorem mul_at({ A: Matrix<K, m, n> }, { B: Matrix<K, n, p> }, { i, j: ℕ }, { row: i < m }, { column: j < p }): (A * B)[i, j] = ∑ k < n, A[i, k] * B[k, j] { Matrix::build_at.trans(Refl()) }
 
     theorem mul_congr({ A, A': Matrix<K, m, n> }, { B, B': Matrix<K, n, p> }, h: A ≈ A', g: B ≈ B'): A * B ≈ A' * B' {
         λ i j row column => {
@@ -261,7 +261,7 @@ namespace Matrix<K: Semiring>({ m, n, p: ℕ }) {
             ≈ ∑ k < n, ∑ l < p, A[i, k] * B[k, l] * C[l, j] := K.sum_swap,
             ≈ ∑ k < n, ∑ l < p, A[i, k] * (B[k, l] * C[l, j]) := K.sum_congr(n, λ k x => K.sum_congr(p, λ l y => K.mul_assoc)),
             ≈ ∑ k < n, A[i, k] * (B * C)[k, j] := K.sum_congr(n, λ k x => by rw(Matrix::mul_at, K.mul_sum)),
-            ≈ (A * (B * C))[i, j] := K.same_of_eq(flip(Matrix::mul_at)),
+            ≈ (A * (B * C))[i, j] := K.same_of_eq(Matrix::mul_at.symm),
         }
     }
 }
@@ -303,7 +303,7 @@ namespace Matrix<K: Semiring>({ n: ℕ }, { c: K }) {
 theorem Matrix::transpose_identity<K: Semiring, n: ℕ>: (Matrix::identity<K, n>)ᵀ ≈ Matrix::identity<K, n> {
     λ i j row column => {
         rw(Matrix::transpose_at, Matrix::identity);
-        if same: i = j { by rw(Matrix::scalar_at, Matrix::scalar_at, Condition::taken(same), Condition::taken(flip(same))) } else { by rw(Matrix::scalar_other(same), Matrix::scalar_other(λ turned => same(flip(turned)))) }
+        if same: i = j { by rw(Matrix::scalar_at, Matrix::scalar_at, Condition::taken(same), Condition::taken(same.symm)) } else { by rw(Matrix::scalar_other(same), Matrix::scalar_other(λ turned => same(turned.symm))) }
     }
 }
 
@@ -313,7 +313,7 @@ namespace Matrix<K: Semiring>({ m, n: ℕ }) {
         let C: Matrix<K, m, m> := Matrix::scalar(c);
         calc {
             (C * A)[i, j] ≈ ∑ k < m, C[i, k] * A[k, j] := K.same_of_eq(Matrix::mul_at),
-            ≈ C[i, i] * A[i, j] := K.sum_single(i, row, λ k low other => by rw(Matrix::scalar_other(λ same => other(flip(same))), K.zero_mul)),
+            ≈ C[i, i] * A[i, j] := K.sum_single(i, row, λ k low other => by rw(Matrix::scalar_other(λ same => other(same.symm)), K.zero_mul)),
             ≈ c * A[i, j] := by rw(Matrix::scalar_same),
         }
     }

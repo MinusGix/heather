@@ -8,7 +8,7 @@ import std::core;
 fn Matrix::apply as *<K: Semiring>({ m, n: ℕ }, A: Matrix<K, m, n>, x: Vector<K, n>) → Vector<K, m> { Vector::build(λ i row => ∑ k < n, A[i, k] * x[k]) }
 
 namespace Matrix<K: Semiring>({ m, n: ℕ }) {
-    theorem apply_at({ A: Matrix<K, m, n> }, { x: Vector<K, n> }, { i: ℕ }, { row: i < m }): (A * x)[i] = ∑ k < n, A[i, k] * x[k] { chain(Vector::build_at, Refl()) }
+    theorem apply_at({ A: Matrix<K, m, n> }, { x: Vector<K, n> }, { i: ℕ }, { row: i < m }): (A * x)[i] = ∑ k < n, A[i, k] * x[k] { Vector::build_at.trans(Refl()) }
 
     theorem apply_congr({ A, A': Matrix<K, m, n> }, { x, x': Vector<K, n> }, h: A ≈ A', g: x ≈ x'): A * x ≈ A' * x' {
         λ i row => {
