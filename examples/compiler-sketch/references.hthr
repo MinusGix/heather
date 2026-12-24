@@ -1533,6 +1533,17 @@ namespace Places {
         stored: (q: Path()) → In(count(c), q) → Covered(count(c), spots(s, c), s.tree(outer(spots(s, c))(q)))
     }
 
+    // What the meaning of a call asks for: that what is lent are places. The rest of `Fit` is
+    // what the check finds out.
+    fn Lends(c: Call, s: State) → Sort { (j, a: Nat) → arg(c.lent, j) == Some(a) → Exists<Path()>(|p| s.regs(a) == Cell::ref(p)) }
+
+    fn Sent(empty: Bool, c: Call, s: State) → Sort {
+        match empty {
+            true => Fit(c, s),
+            false => Lends(c, s)
+        }
+    }
+
     // The two tests at a call that aren't about the routine.
     struct Lendable(f: Facts, c: Call) {
         use_: (j, a: Nat) → arg(c.lent, j) == Some(a) → f.use_(Name::reg(a)) == true,
@@ -2717,7 +2728,10 @@ namespace Places {
         width: Nat,
         steady: List<Bool>,
         start: Table,
-        finish: Table
+        finish: Table,
+        // It is only for an empty cell, which holds no places. That is part of what a call of it
+        // means. Only `fresh` says this.
+        empty: Bool
     }
 
     inductive Why {
@@ -2729,6 +2743,8 @@ namespace Places {
         asks(c: Call),
         // The call may restructure what this routine promised to leave.
         unsteady(c: Call),
+        // A place that goes along may lie in something that isn't lent.
+        escapes(c: Call),
         // The routine doesn't keep what `finish` says.
         promise
     }
@@ -2770,7 +2786,37 @@ namespace Places {
         }
     }
 
-    fn check_call(k: Nat, f: Facts, firm: Nat → Bool, g: Signature, c: Call) → Option<Why> { first_of(first_stale(f, c.lent), first_of(first_overlap(f, c.lent), on_side(Bool::and(same(count(c), g.count), le_table(g.start, make(count(c), g.width, lifted(k, f, c)))), on_side(keeps_firm(k, f, c, at_or(g.steady, false), firm), None, Some(Why::unsteady(c))), Some(Why::asks(c))))) }
+    // ## What goes along with a call
+    fn is_nothing(k: Know) → Bool {
+        match k {
+            nothing => true,
+            _ => false
+        }
+    }
+
+    // `*a` is all of the owner `i`: it isn't below that owner's own cell, and in no other owner.
+    fn is_all_of(k: Nat, f: Facts, a, i: Nat) → Bool { Bool::and(Bool::not(is_nothing(f.know(Name::reg(a), Name::root(i)))), every(k, |j| Bool::or(same(j, i), not_in(f, a, j)))) }
+
+    fn all_lent(k: Nat, f: Facts, xs: List<Nat>, i: Nat) → Bool {
+        match xs {
+            Nil => false,
+            Cons(a, _) with (ih) => Bool::or(is_all_of(k, f, a, i), ih)
+        }
+    }
+
+    // The places that `x` holds are good, and lie in owners that are lent whole.
+    fn stays_inside(k: Nat, f: Facts, xs: List<Nat>, x: Name) → Bool { Bool::and(f.use_(x), every(k, |i| Bool::or(is_apart(f.know(x, Name::root(i))), all_lent(k, f, xs, i)))) }
+
+    fn all_of(xs: List<Nat>, p: Nat → Bool) → Bool {
+        match xs {
+            Nil => true,
+            Cons(x, _) with (ih) => Bool::and(p(x), ih)
+        }
+    }
+
+    fn goes_along(k: Nat, f: Facts, c: Call) → Bool { Bool::and(all_of(c.passed, |r| stays_inside(k, f, c.lent, Name::reg(r))), all_of(c.lent, |a| every(k, |j| Bool::or(not_in(f, a, j), stays_inside(k, f, c.lent, Name::root(j)))))) }
+
+    fn check_call(k: Nat, f: Facts, firm: Nat → Bool, g: Signature, c: Call) → Option<Why> { first_of(first_stale(f, c.lent), first_of(first_overlap(f, c.lent), on_side(Bool::and(same(count(c), g.count), le_table(g.start, make(count(c), g.width, lifted(k, f, c)))), on_side(keeps_firm(k, f, c, at_or(g.steady, false), firm), on_side(Bool::or(g.empty, goes_along(k, f, c)), None, Some(Why::escapes(c))), Some(Why::unsteady(c))), Some(Why::asks(c))))) }
 
     fn unless(w: Option<Why>, r: Found) → Found {
         match w {
@@ -3327,7 +3373,7 @@ namespace Places {
     fn Meaning(G: Nat → Routine, d: Nat) → Language(State) {
         match d {
             Zero => Language::mk(Does, |_, _, _| Empty, |s, r, n| s.regs(r) == Cell::num(n)),
-            Succ(_) with (deeper) => Language::mk(Does, |c, s, t| Pair<Fit(c, s), Exists<State>(|u| Pair<Routine_does(G, deeper)((G(c.routine)).body)(enter(c, s))(u), t == leave(c, s, u)>)>, |s, r, n| s.regs(r) == Cell::num(n))
+            Succ(_) with (deeper) => Language::mk(Does, |c, s, t| Pair<Sent((G(c.routine)).sig.empty, c, s), Exists<State>(|u| Pair<Routine_does(G, deeper)((G(c.routine)).body)(enter(c, s))(u), t == leave(c, s, u)>)>, |s, r, n| s.regs(r) == Cell::num(n))
         }
     }
 
@@ -3369,10 +3415,10 @@ namespace Places {
 
     fn no_places(k: Nat) → Table { make(k, 0, plain_facts()) }
 
-    fn fresh_sig() → Signature { Signature::mk(1, 0, Nil, make(1, 0, Facts::mk(|_| false, |_, _| Know::nothing)), no_places(1)) }
+    fn fresh_sig() → Signature { Signature::mk(1, 0, Nil, make(1, 0, Facts::mk(|_| false, |_, _| Know::nothing)), no_places(1), true) }
 
     // `swap` wants trees with no places in them.
-    fn swap_sig() → Signature { Signature::mk(2, 0, Nil, no_places(2), no_places(2)) }
+    fn swap_sig() → Signature { Signature::mk(2, 0, Nil, no_places(2), no_places(2), false) }
 
     fn Passes(G: Nat → Routine, r: Routine) → Sort {
         match r.body {
@@ -3466,12 +3512,133 @@ namespace Places {
 
     theorem same_eq(a, b: Nat, h: same(a, b) == true): a == b { by_told(a, b, _, told(a, b), |x| x == true → a == b, |e, _| e, |_, h| impossible_ft(h), h) }
 
+    theorem all_at(xs: List<Nat>, p: Nat → Bool): all_of(xs, p) == true → (j, a: Nat) → arg(xs, j) == Some(a) → p(a) == true {
+        match xs {
+            Nil => |_, _, a, h| Option::none_ne_some(a, h, _),
+            Cons(x, xs) with (ih) => |all, j, a| {
+                let both = and_parts_(_, _, all);
+                match j {
+                    Zero => |h| along(|x: Nat| p(x) == true, Option::some_inj(_, _, h), both.fst),
+                    Succ(j) => |h| ih(both.snd, j, a, h)
+                }
+            }
+        }
+    }
+
+    theorem lent_whole(k: Nat, f: Facts, i: Nat, xs: List<Nat>): all_lent(k, f, xs, i) == true → Exists<Nat>(|j| Exists<Nat>(|a| Pair<arg(xs, j) == Some(a), is_all_of(k, f, a, i) == true>)) {
+        match xs {
+            Nil => |h| impossible_ft(h),
+            Cons(x, xs) with (ih) => |h| match either(_, _, h) {
+                Inl(h) => ⟨0, ⟨x, (Refl(), h)⟩⟩,
+                Inr(h) => {
+                    let ⟨j, a, is_, whole⟩ = ih(h);
+                    ⟨Succ(j), ⟨a, (is_, whole)⟩⟩
+                }
+            }
+        }
+    }
+
+    theorem not_below(k: Know, p, q: Path()): Bool::not(is_nothing(k)) == true → Fact(k, p, q) → Below(p, q) → Empty {
+        match k {
+            nothing => |h| impossible_ft(h),
+            beside => |_, h| h,
+            apart => |_, h| apart_beside(p, q, h)
+        }
+    }
+
+    // At the owner's own cell, or below it.
+    theorem at_or_below(p: Path(), i: Nat, rest: Path()): append(rest, [i]) == p → (Below(p, [i]) → Empty) → p == [i] {
+        match rest {
+            Nil => |e, _| flip(e),
+            Cons(n, rest) => |e, no| false_elim(no(⟨n, ⟨rest, e⟩⟩))
+        }
+    }
+
+    theorem surely_apart_(k: Know, p, q: Path()): is_apart(k) == true → Fact(k, p, q) → Under(p, q) → Empty { |h, g, u| (along(|k: Know| Fact(k, p, q), is_apart_(k, h), g)).left(u) }
+
+    theorem whole_is({ k: Nat }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path() → Adr }, w: World(k, f, s, m, at_), a, i: Nat, p: Path(), at_a: s.regs(a) == Cell::ref(p), there: There(s.tree, p), h: is_all_of(k, f, a, i) == true): p == [i] {
+        let ⟨near, others⟩ = and_parts_(_, _, h);
+        let ⟨j, low, under⟩ = under_root(w.lies, p, there);
+        match either(_, _, every_one(k, |j| Bool::or(same(j, i), not_in(f, a, j)), others, j, low)) {
+            Inl(e) => at_or_below(p, i, under.witness, along(|j: Nat| append(under.witness, [j]) == p, same_eq(j, i, e), under.proof), not_below(_, p, [i], near, w.known(Name::reg(a), Name::root(i), p, [i], at_a, Refl()))),
+            Inr(e) => false_elim(surely_apart_(_, p, [j], e, w.known(Name::reg(a), Name::root(j), p, [j], at_a, Refl()), under))
+        }
+    }
+
+    theorem inner_there(n: Nat, ps: Nat → Path(), p: Path(), j: Nat, low: j < n, u: Under(p, ps(j))): Exists<Path()>(|c| inner(n, ps, p) == Some(c)) {
+        let go: (o: Option<Path()>) → Inner(n, ps, p, o) → Exists<Path()>(|c| o == Some(c)) = |o, h| match h {
+            lent(c, _, _) => ⟨c, Refl()⟩,
+            elsewhere(no) => false_elim(no(j, low, u))
+        };
+        go(_, inner_right(n, ps, p))
+    }
+
+    // A good place that `stays_inside` lies in something that is lent.
+    theorem inside_right({ k: Nat }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path() → Adr }, w: World(k, f, s, m, at_), c: Call, use_: All_use(f, c.lent), lends: Lends(c, s), x: Name, p: Path(), holds: Holds(s, x, p), there: There(s.tree, p), h: every(k, |i| Bool::or(is_apart(f.know(x, Name::root(i))), all_lent(k, f, c.lent, i))) == true): Covered(count(c), spots(s, c), Cell::ref(p)) {
+        let ⟨i, low, under⟩ = under_root(w.lies, p, there);
+        match either(_, _, every_one(k, |i| Bool::or(is_apart(f.know(x, Name::root(i))), all_lent(k, f, c.lent, i)), h, i, low)) {
+            Inl(e) => false_elim(surely_apart_(_, p, [i], e, w.known(x, Name::root(i), p, [i], holds, Refl()), under)),
+            Inr(e) => {
+                let ⟨j, a, is_, whole⟩ = lent_whole(k, f, i, c.lent, e);
+                let ⟨q, at_a⟩ = lends(j, a, is_);
+                let all_ = whole_is(w, a, i, q, at_a, (w.live(a, q, use_at(f, c.lent, use_, j, a, is_), at_a)).fst, whole);
+                let spot: spots(s, c)(j) == [i] = chain(chain(mapped(lent_place(s.regs), is_), mapped(place_of, at_a)), all_);
+                inner_there(count(c), spots(s, c), p, j, arg_low(c.lent, j, a, is_), along(Under(p), flip(spot), under))
+            }
+        }
+    }
+
+    // The test at a call does what it is for.
+    theorem along_right({ k: Nat }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path() → Adr }, w: World(k, f, s, m, at_), c: Call, use_: All_use(f, c.lent), lends: Lends(c, s), h: goes_along(k, f, c) == true): Fit(c, s) {
+        let ⟨regs, trees⟩ = and_parts_(_, _, h);
+        let ps = spots(s, c);
+        Fit::mk(lends, |r, a, is_| {
+            let ⟨good, inside_⟩ = and_parts_(_, _, all_at(c.passed, |r| stays_inside(k, f, c.lent, Name::reg(r)), regs, r, a, is_));
+            let go: (v: Cell) → s.regs(a) == v → Covered(count(c), ps, v) = |v| match v {
+                ref(p) => |e| inside_right(w, c, use_, lends, Name::reg(a), p, e, (w.live(a, p, good, e)).fst, inside_),
+                none => |_| (),
+                num(_) => |_| (),
+                node(_) => |_| ()
+            };
+            go(s.regs(a), Refl())
+        }, |z, in_| {
+            let ⟨a, is_⟩ = arg_there(c.lent, in_.j, in_.low);
+            let ⟨q, at_a⟩ = lends(in_.j, a, is_);
+            let spot: ps(in_.j) == q = chain(mapped(lent_place(s.regs), is_), mapped(place_of, at_a));
+            let ⟨j, low, under⟩ = under_root(w.lies, q, (w.live(a, q, use_at(f, c.lent, use_, in_.j, a, is_), at_a)).fst);
+            let below_: Under(outer(ps)(z), [j]) = under_trans(_, q, _, along(Under(outer(ps)(z)), spot, outer_under(ps, in_)), under);
+            let test = every_one(k, |j| Bool::or(not_in(f, a, j), stays_inside(k, f, c.lent, Name::root(j))), all_at(c.lent, |a| every(k, |j| Bool::or(not_in(f, a, j), stays_inside(k, f, c.lent, Name::root(j)))), trees, in_.j, a, is_), j, low);
+            let go: (v: Cell) → s.tree(outer(ps)(z)) == v → Covered(count(c), ps, v) = |v| match v {
+                ref(p) => |e| match either(_, _, test) {
+                    Inl(no) => false_elim(surely_apart_(_, q, [j], no, w.known(Name::reg(a), Name::root(j), q, [j], at_a, Refl()), under)),
+                    Inr(yes) => {
+                        let ⟨good, inside_⟩ = and_parts_(_, _, yes);
+                        inside_right(w, c, use_, lends, Name::root(j), p, ⟨outer(ps)(z), (below_, e)⟩, (w.stored(j, _, p, good, below_, e)).fst, inside_)
+                    }
+                },
+                none => |_| (),
+                num(_) => |_| (),
+                node(_) => |_| ()
+            };
+            go(s.tree(outer(ps)(z)), Refl())
+        })
+    }
+
+    theorem sent_right({ k: Nat }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path() → Adr }, w: World(k, f, s, m, at_), c: Call, use_: All_use(f, c.lent), empty: Bool): Sent(empty, c, s) → Bool::or(empty, goes_along(k, f, c)) == true → Fit(c, s) {
+        match empty {
+            true => |fit, _| fit,
+            false => |lends, h| along_right(w, c, use_, lends, h)
+        }
+    }
+
     // The world of a routine, with the number of its owners read from its signature.
-    theorem call_right({ k: Nat }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path() → Adr }, width: Nat, firm: Nat → Bool, w: World(k, f, s, m, at_), c: Call, g: Signature, ok: check_call(k, f, firm, g, c) == None, fit: Fit(c, s), D: State → State → Sort, A: Machine → Machine → Sort, good: Good(g, D, A), u: State, run: D(enter(c, s))(u)): Went(k, firm, read(k, make(k, width, returned(f, c, read(count(c), g.finish), firm_of(g)))), s, m, at_, leave(c, s, u), |x| Exists<Machine>(|v| Pair<A(enter_machine(c, m))(v), x == leave_machine(c, m, v)>)) {
+    theorem call_right({ k: Nat }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path() → Adr }, width: Nat, firm: Nat → Bool, w: World(k, f, s, m, at_), c: Call, g: Signature, ok: check_call(k, f, firm, g, c) == None, sent: Sent(g.empty, c, s), D: State → State → Sort, A: Machine → Machine → Sort, good: Good(g, D, A), u: State, run: D(enter(c, s))(u)): Went(k, firm, read(k, make(k, width, returned(f, c, read(count(c), g.finish), firm_of(g)))), s, m, at_, leave(c, s, u), |x| Exists<Machine>(|v| Pair<A(enter_machine(c, m))(v), x == leave_machine(c, m, v)>)) {
         let ⟨use_, ok⟩ = none_first(_, _, ok);
         let ⟨apart_, ok⟩ = none_first(_, _, ok);
         let ⟨asks, ok⟩ = none_side(_, _, _, ok);
-        let ⟨firm_, _⟩ = none_side(_, _, _, ok);
+        let ⟨firm_, ok⟩ = none_side(_, _, _, ok);
+        let ⟨along_, _⟩ = none_side(_, _, _, ok);
+        let fit = sent_right(w, c, not_stale(f, c.lent, use_), g.empty, sent, along_);
         let ⟨many, start⟩ = and_parts_(_, _, asks);
         let many = same_eq(_, _, many);
         let lend = Lendable::mk(use_at(f, c.lent, not_stale(f, c.lent, use_)), all_apart(f, c.lent, apart_));
@@ -3900,8 +4067,8 @@ namespace Places {
         match d {
             Zero => |k, width, firm, c| code_right(G, 0, k, width, firm, |c, t| unless_right(_, _, |_| step_right(t, _, |_, _| Empty, |_, _| Empty, |_, _, _, _, _, no| false_elim(no))), |o, t| ops_right(G, 0, k, width, firm, o, t, Meaning(G, 0), Machinery(G, 0), |_, _, h| h, |_, _, h| h), Same_numbers::mk(|_, _, _, _, _, w, r, n, h| w.words(r, n, h)), c),
             Succ(d) with (ih) => |k, width, firm, c| code_right(G, Succ(d), k, width, firm, |c, t| unless_right(_, _, |ok| step_right(t, _, |s, u| (Meaning(G, Succ(d))).call(c)(s)(u), |m, x| (Machinery(G, Succ(d))).call(c)(m)(x), |s, m, at_, w, u, run| {
-                let ⟨fit, v, run, is_⟩ = run;
-                along(|u: State| Went(k, firm, read(k, make(k, width, returned(read(k, t), c, read(count(c), (G(c.routine)).sig.finish), firm_of((G(c.routine)).sig)))), s, m, at_, u, (Machinery(G, Succ(d))).call(c)(m)), flip(is_), call_right(width, firm, w, c, (G(c.routine)).sig, ok, fit, _, _, body_right(G, d, (G(c.routine)).sig, (G(c.routine)).body, pass(c.routine), |c, g, t| ih(g.count, g.width, firm_of(g), c, t)), v, run))
+                let ⟨sent, v, run, is_⟩ = run;
+                along(|u: State| Went(k, firm, read(k, make(k, width, returned(read(k, t), c, read(count(c), (G(c.routine)).sig.finish), firm_of((G(c.routine)).sig)))), s, m, at_, u, (Machinery(G, Succ(d))).call(c)(m)), flip(is_), call_right(width, firm, w, c, (G(c.routine)).sig, ok, sent, _, _, body_right(G, d, (G(c.routine)).sig, (G(c.routine)).body, pass(c.routine), |c, g, t| ih(g.count, g.width, firm_of(g), c, t)), v, run))
             })), |o, t| ops_right(G, Succ(d), k, width, firm, o, t, Meaning(G, Succ(d)), Machinery(G, Succ(d)), |_, _, h| h, |_, _, h| h), Same_numbers::mk(|_, _, _, _, _, w, r, n, h| w.words(r, n, h)), c)
         }
     }
@@ -3979,7 +4146,7 @@ namespace Places {
     }
 
     // `finish` needn't be written: it is what the check finds.
-    fn routine(rs: List<Routine>, count, width: Nat, steady: List<Bool>, start: Facts, c: Code) → Routine { Routine::mk(Signature::mk(count, width, steady, make(count, width, start), found_table(flow(sigs(table_of(rs)), count, width, at_or(steady, false), c)(make(count, width, start)))), Body::code(c)) }
+    fn routine(rs: List<Routine>, count, width: Nat, steady: List<Bool>, start: Facts, c: Code) → Routine { Routine::mk(Signature::mk(count, width, steady, make(count, width, start), found_table(flow(sigs(table_of(rs)), count, width, at_or(steady, false), c)(make(count, width, start))), false), Body::code(c)) }
 
     inductive Answer {
         fine,
@@ -4071,7 +4238,7 @@ namespace Places {
     theorem either_array(): tries(2, 9, [lend(1, 0), lend(2, 1), Code::branch(0, step(3, 1, 7), step(3, 2, 8)), let_(4, 5), store(3, 4)]) == Answer::fine { Refl() }
 
     // let r = longest(a, b, c); let n = *a; *r = 5;    (Rust refuses to read `*a` here.)
-    theorem reads_behind_longest(): tries(2, 9, [lend(1, 0), lend(2, 1), call(3, [1, 2], [0], [(3, 1)]), full(4, 1), full(5, 3)]) == Answer::fine { Refl() }
+    theorem reads_behind_longest(): tries(2, 9, [let_(0, 1), lend(1, 0), lend(2, 1), call(3, [1, 2], [0], [(3, 1)]), full(4, 1), full(5, 3)]) == Answer::fine { Refl() }
 
     // Not a tree: the two nodes of a list point to each other, and one goes round.
     // a.other = &mut b;  b.other = &mut a;  let c = &mut a.other.other;  c.rest …
@@ -4089,9 +4256,9 @@ namespace Places {
     theorem stale_after_swap(): tries(2, 9, [let_(7, 0), lend(1, 0), lend(2, 1), step(3, 1, 7), swap_(1, 2), store(3, 7)]) == Answer::no(Why::stale(3)) { Refl() }
 
     // The place that `longest` returned lies in `a` or in `b`.
-    theorem stale_after_longest(): tries(3, 9, [lend(1, 0), lend(2, 1), call(3, [1, 2], [0], [(3, 1)]), step(3, 3, 7), lend(4, 2), swap_(1, 4), store(3, 7)]) == Answer::no(Why::stale(3)) { Refl() }
+    theorem stale_after_longest(): tries(3, 9, [let_(0, 1), lend(1, 0), lend(2, 1), call(3, [1, 2], [0], [(3, 1)]), step(3, 3, 7), lend(4, 2), swap_(1, 4), store(3, 7)]) == Answer::no(Why::stale(3)) { Refl() }
 
-    theorem stale_after_the_other(): tries(3, 9, [lend(1, 0), lend(2, 1), call(3, [1, 2], [0], [(3, 1)]), step(3, 3, 7), lend(4, 2), swap_(2, 4), store(3, 7)]) == Answer::no(Why::stale(3)) { Refl() }
+    theorem stale_after_the_other(): tries(3, 9, [let_(0, 1), lend(1, 0), lend(2, 1), call(3, [1, 2], [0], [(3, 1)]), step(3, 3, 7), lend(4, 2), swap_(2, 4), store(3, 7)]) == Answer::no(Why::stale(3)) { Refl() }
 
     // for x in xs.iter_mut() { swap(xs, ys); }
     // The place is stored in `it`, and the call to `next` counts on it.
@@ -4112,7 +4279,46 @@ namespace Places {
     // swap(xs, &mut xs.rest); A list and its own tail.
     theorem not_into_itself(): tries(1, 9, [lend(1, 0), lend(2, 0), let_(8, 1), step(2, 2, 8), swap_(1, 2)]) == Answer::no(Why::overlap(1, 2)) { Refl() }
 
-    // `next` promises to leave the nodes where they are.
+    // # Free places in five tables at one time
+    // fn spot(t: &mut List) → &mut{t} u64
+    // It goes to the end, puts an empty node there, and returns its place. So it may move what is
+    // in `t`, and doesn't promise otherwise.
+    fn spot() → Routine { routine(library0(), 1, 6, Nil, plain_facts(), append_code()) }
+
+    fn with_spot() → List<Routine> { append(library(), [spot()]) }
+
+    fn spot_in(d, field: Nat) → Code { call(5, [field], Nil, [(d, 5)]) }
+
+    // The five fields of `shop`, in registers 1 to 5. That fields differ has to be said here. The
+    // real check compares their numbers.
+    fn fields() → List<Code> { [lend(0, 0), let_(11, 0), step(1, 0, 11), let_(11, 1), step(2, 0, 11), let_(11, 2), step(3, 0, 11), let_(11, 3), step(4, 0, 11), let_(11, 4), step(5, 0, 11), known(1, 2), known(1, 3), known(1, 4), known(1, 5), known(2, 3), known(2, 4), known(2, 5), known(3, 4), known(3, 5), known(4, 5)] }
+
+    fn five_spots() → List<Code> { [spot_in(6, 1), spot_in(7, 2), spot_in(8, 3), spot_in(9, 4), spot_in(10, 5)] }
+
+    fn five_fills() → List<Code> { [let_(12, 7), store(6, 12), store(7, 12), store(8, 12), store(9, 12), store(10, 12)] }
+
+    fn tries_shop(c: List<Code>) → Answer { check(with_spot(), 1, 13, plain_facts(), one_after(append(fields(), c))) }
+
+    // The tables can still be read in between.
+    theorem five_at_once(): tries_shop(append(five_spots(), append([full(12, 1), full(12, 4)], five_fills()))) == Answer::fine { Refl() }
+
+    // Another place in the first table, before the first one is filled.
+    theorem not_two_in_one(): tries_shop(append(five_spots(), append([spot_in(12, 1)], five_fills()))) == Answer::no(Why::stale(6)) { Refl() }
+
+    // Something that may move all of `shop`.
+    theorem not_the_whole(): tries_shop(append(five_spots(), append([spot_in(12, 0)], five_fills()))) == Answer::no(Why::stale(6)) { Refl() }
+
+    // let a = it.next(); let b = it.next(); swap(a, b);
+    // The check doesn't see that `a` and `b` are apart. For that, `next` has to say more than which
+    // owner its result lies in: the design's §6, "What `next` has to say".
+    fn take_two() → List<Code> { append(iter_start(), [next_call(2, 3), next_call(4, 5)]) }
+
+    theorem next_says_too_little(): tries(2, 9, append(take_two(), [swap_(3, 5)])) == Answer::no(Why::overlap(3, 5)) { Refl() }
+
+    // `it` holds a place in `xs`, and only `it` is lent. The routine couldn't say what that place is.
+    theorem list_not_lent(): tries(2, 9, append(iter_start(), [call(2, [0], Nil, Nil)])) == Answer::no(Why::escapes(Call::mk(2, [0], Nil, Nil))) { Refl() }
+
+    // `append` promises to leave the nodes where they are, and puts one in.
     theorem breaks_its_word(): answer(flow(sigs(table_of(library())), 1, 6, |_| true, append_code())(make(1, 6, plain_facts()))) == Answer::no(Why::unsteady(Call::mk(0, [1], Nil, Nil))) { Refl() }
 
     // ## The whole library passes
