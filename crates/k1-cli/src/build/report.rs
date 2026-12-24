@@ -3,6 +3,7 @@
 //! `lib/native/optimize/report.hthr` gives a line for each thing, with a tab between its fields.
 //! This adds the place in the source, and prints one line for each function, all about one of
 //! them, or JSON.
+use super::native::STEPS;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What the innermost loop does in a round, the dearest way, and what that costs by the prices of the
@@ -29,7 +30,8 @@ struct Line {
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Place { pub file: String, pub line: usize, pub column: usize }
 
-pub(super) struct Report { pub name: String, pub path: String, before: Round, after: Round, rules: Vec<String>, lines: Vec<Line> }
+/// `steps` is what the kernel needed to compile it.
+pub(super) struct Report { pub name: String, pub path: String, steps: u64, before: Round, after: Round, rules: Vec<String>, lines: Vec<Line> }
 
 /// What the source says of a value: where it is and how it is written there, if that is clear, and the names
 /// of the variables in it.
@@ -39,7 +41,7 @@ pub(super) struct Found { pub at: Option<(Place, String)>, pub names: Vec<(Strin
 const SHOWN: usize = 60;
 
 impl Report {
-    pub(super) fn read(path: &str, text: &str, find: impl Fn(&str, usize) -> Option<Found>) -> Option<Self> {
+    pub(super) fn read(path: &str, steps: u64, text: &str, find: impl Fn(&str, usize) -> Option<Found>) -> Option<Self> {
         // The steps are about the code as it was, and the rest about what the optimizer made of it. In
         // each of the two, a name that one line finds for a value is good for all. The places of
         // parameters are the same in both.
@@ -75,7 +77,7 @@ impl Report {
             let line = Line { kind: kind.into(), loops: number(1)?, saves: number(2)?, data: data == "data", what, says: renamed(says, names), rule: rule.into(), needs: renamed(needs, names), place: found.and_then(|f| Some(f.at?.0)) };
             if said.insert((line.kind.clone(), line.what.clone(), line.says.clone(), line.needs.clone(), line.place.clone())) { lines.push(line) }
         }
-        Some(Self { name: short_name(path).into(), path: path.into(), before, after, rules, lines })
+        Some(Self { name: short_name(path).into(), path: path.into(), steps, before, after, rules, lines })
     }
 
     fn of(&self, kinds: &[&str]) -> impl Iterator<Item = &Line> { self.lines.iter().filter(move |l| kinds.contains(&l.kind.as_str())) }
@@ -157,6 +159,8 @@ pub(super) fn short(reports: &[Report]) -> String {
         let line: String = r.iter().zip(&wide).map(|(cell, w)| format!("{cell}{}", " ".repeat(w - cell.chars().count() + 3))).collect();
         format!("{}\n", line.trim_end())
     }).collect();
+    // One more rule, or one more line in the source, can be too much for these.
+    for r in reports.iter().filter(|r| r.steps > STEPS / 4 * 3) { out += &format!("\nthe proof for {} takes {} of the {} million steps that it may take\n", name(r), r.steps / 1_000_000, STEPS / 1_000_000) }
     // The best of each function. Its lines are sorted.
     let mut help: Vec<_> = reports.iter().filter_map(|r| Some((r, r.of(&["fact", "test"]).find(|l| !l.data && l.saves > 0)?))).collect();
     help.sort_by_key(|(_, l)| std::cmp::Reverse((l.loops, l.saves)));
@@ -174,7 +178,7 @@ pub(super) fn json(reports: &[Report]) -> String {
     let round = |r: &Round| format!(r#"{{"loops_deep":{},"cost":{},"operations":{},"loads":{},"stores":{},"tests":{}}}"#, r.loops, r.cost, r.operations, r.loads, r.stores, r.tests);
     let all: Vec<_> = reports.iter().map(|r| {
         let lines: Vec<_> = r.lines.iter().map(Line::json).collect();
-        format!(r#"{{"function":{},"before":{},"after":{},"rules":[{}],"lines":[{}]}}"#, quoted(&r.path), round(&r.before), round(&r.after), r.rules.iter().map(|r| quoted(r)).collect::<Vec<_>>().join(","), lines.join(","))
+        format!(r#"{{"function":{},"steps":{},"before":{},"after":{},"rules":[{}],"lines":[{}]}}"#, quoted(&r.path), r.steps, round(&r.before), round(&r.after), r.rules.iter().map(|r| quoted(r)).collect::<Vec<_>>().join(","), lines.join(","))
     }).collect();
     format!("[{}]\n", all.join(",\n"))
 }
