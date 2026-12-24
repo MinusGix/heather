@@ -29,14 +29,14 @@ reviewed: 2026-12-24
 - A called function needs `register native` in Heather first, as the reader says.
 - `heather run` takes 1.5 seconds and a build of five functions 4. Most of it is opening all modules and loading the model of x86: [[proof-loads-what-it-mentions]]. The first one of a user takes about a minute.
 - When `heather run` calls a function, the theorem ends at the system call that writes the answer. A `main` has the whole way, but no files yet: [[executables-without-a-linker]].
-- `heather build` compiles a program in one step, so a long one may take more steps than a proof may. An object file is made routine by routine (`object/placed`).
+- The proof about a program is made of one for each routine (`object/placed`). So only a single long routine can take more steps than a proof may.
 - Heather can't call C yet: [[c-functions-are-axioms]].
 
 ## Decision
 Numbers in ℕ kept in words [wait](../docs/native/numbers-in-words.md) until a real program asks for them. Questions 25, 26 and 29 to 31 at the end of [section 12 of the design](../docs/native/compiler-design.md#questions-about-object-files), and 27 and 28 in [representations](../docs/native/representations-design.md#questions-for-minus), each with a recommendation. The answers to 20 to 24 are there too.
 
 ## Resume
-First: the program with `out.write(a)?` over its arguments, when `write` returns a `Result`. [What a compiled program needs](../docs/language/outside-world-design.md#what-a-compiled-program-needs) says who does what. When `claude/ownership-design` is merged, `machine/main.hthr` has conflicts: [how to resolve them](../docs/native/program-memory.md#beside-the-arguments).
+`echo` with `out.print(a)?` compiles. When `write` itself returns a `Result`, it takes that name: [who does what](../docs/language/outside-world-design.md#what-a-compiled-program-needs).
 `examples/world/cat.hthr` as a program of its own: [[executables-without-a-linker]] lists what is missing, in order. The first is `Buffered`.
 After that, tables of constants in a section that nobody may run: describe it in `Elf::read` first, then add it to `Linked`.
 

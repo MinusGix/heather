@@ -1303,6 +1303,36 @@ fn a_program_says_what_went_wrong() {
     }
 }
 
+/// `?` in a loop leaves it, and the program, with the error.
+#[test]
+fn a_program_leaves_a_loop_with_its_error() {
+    let at = Place::new("echo");
+    at.write("echo.hthr", r#"import std::std;
+import std::world::error;
+import std::world::linux;
+import std::world::output;
+import std::world::text;
+
+fn Output::print(self: &mut Output, t: Text) → Result<Unit, Error> { ok_unless(File::send_all(&mut self, t)) }
+
+fn main(args: List<Text>, out: &mut Output) → Result<Unit, Error> {
+    for a in args {
+        out.print(a)?;
+        out.print(b"\n")?;
+    }
+    Ok(())
+}
+"#);
+    at.beside(&["build", "echo.hthr", "--proof", "proof.hthr"]);
+    at.beside(&["check", "proof.hthr", "--deny-axioms"]);
+    let echo = |out: Stdio| Command::new(at.0.join("echo")).args(["a", "", "b c"]).stdout(out).output().unwrap();
+    let out = echo(Stdio::piped());
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(0), &b"a\n\nb c\n"[..], &b""[..]));
+    // One line, and not one for each argument: after the first trouble nothing more is written.
+    let out = echo(fs::OpenOptions::new().write(true).open("/dev/full").unwrap().into());
+    assert_eq!((out.status.code(), &*out.stderr), (Some(1), &b"no space left\n"[..]));
+}
+
 /// A name that no `import` takes.
 #[test]
 fn a_file_can_be_called_like_a_word_of_the_language() {

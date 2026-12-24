@@ -1090,17 +1090,17 @@ fn main(args: List<Text>, out: &mut Output) → Result<Unit, Error> {
 }
 ```
 
-**A `write` with a `Result` compiles today.** This was tried with a function under another name, and a `match` for each `?`. It printed its arguments, and with `/dev/full` as its output it ended with status 1:
+**This compiles today,** with the name `print` in place of `write`, since `Output::write` is taken by the single call. It prints its arguments. With `/dev/full` as its output it writes `no space left` once and ends with status 1. It is a test in `crates/k1-cli/tests/objects.rs`:
 
 ```heather
-fn Output::write(self: &mut Output, t: Text) → Result<Unit, Error> { ok_unless(File::send_all(&mut self, t)) }
+fn Output::print(self: &mut Output, t: Text) → Result<Unit, Error> { ok_unless(File::send_all(&mut self, t)) }
 ```
 
-No code in the compiler has to change for that. `File::send_all` for `Output` and `Errors` is one routine each, however often a program writes. What is left:
+`File::send_all` for `Output` and `Errors` is one routine each, however often a program writes. What is left:
 
 | What | Who |
 | --- | --- |
 | **The name.** `Output::write` and `Errors::write` are the single call today. I agree to `write_once` for them. They are used in `lib/std/world/output.hthr`, in `lib/native/lent.hthr` (`write::native` and `write_errors::native`), `lib/native/examples/primes/on_heap.hthr`, and three tests in `crates/k1-cli/tests/objects.rs` | the thread that makes `write` return a `Result`, in the same change |
 | **No second word for it.** `out.print(a)` would do the same as `out.write(a)`. *Recommended:* only `write`, and `print` if it takes anything that can be shown, as `out.print(n)` for a number | Minus |
-| **`?` and `return` inside a loop.** Outside of one they compile (tried with `out.print(a)?`, on a trial merge with this branch). In a loop even `if n = 3 { return 1; }` is refused: "there is no code that decides which constructor this is (in `Pass::of`…)". [What the library needs](../../issues/question-mark-leaves-early.md) for it is written down: `Pass::of` with its next state written out, and two theorems about loops over a list. The reader itself stays as it is | whoever has the loops in `std::core::loop` |
+| **`?` and `return`** | done, also in a loop. The program above compiles with `out.print(a)?`, 2583 bytes with its proof checked. One case is left: [a loop that doesn't use the output](../../issues/reader-leaves-a-loop-beside-an-output.md) can't be left with `return` |
 | **`main` with a `Result`** | done, for `Result<Unit, Error>` and `Result<u8, Error>`. An `Err` is a line on the errors, `why.text`, and the status 1. The name of the program isn't in front of it yet (question 158) |
