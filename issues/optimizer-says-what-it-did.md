@@ -16,14 +16,19 @@ It matters more with [rules on whole functions](matrices-with-a-known-shape.md):
 
 ## What there is today
 
-`heather build --missing-facts` says which facts would have made the code better, with the place and the rule ([compiler-design](../docs/native/compiler-design.md#finding-facts)):
+`heather build --report` prints the steps, and the missing facts after them ([compiler-design](../docs/native/compiler-design.md#what-the-optimizer-says)). It took the place of `--missing-facts`.
 
 ```text
-low_byte:
-  bytes.hthr:3:32: `(x + y) & 255` is `x + y` by the rule `Native::Optimize::Standard::and_low`, if this is known: `(x + y) <= 255`
+lower_bound
+  did
+    lower_bound.hthr:9:22: `(hi - lo) / 2` is `(hi - lo) >> 1` by the rule `Native::Optimize::Standard::div_power`
+  would help
+    no fact that a rule asks for is missing
 ```
 
-It doesn't say which rules were used, nor which of the missing facts matters most.
+- **Built:** point 1 of the order below, and of point 2 the switch. For the open question there, the graph remembers: it has a list of the uses, beside the classes.
+- **Not built:** the largest gain first, marks that did nothing, rules on whole functions, and the collection over all programs.
+- **It can say too little.** It starts each label and each round with nothing known, and the optimizer knows more there.
 
 ## What the old compiler had
 

@@ -298,26 +298,40 @@ fn either(n, k: u64) → u64 {
     }
     s
 }
+fn half(n: u64) → u64 {
+    let mut lo: u64 = 0;
+    let mut hi: u64 = n;
+    while lo < hi {
+        let m = (hi - lo) / 2;
+        if m < 7 { lo := lo + m + 1; } else { hi := m; }
+    }
+    lo
+}
 ";
 
-/// What it says for each function is in `lib/native/examples/missing.hthr`.
+/// What it says for each function is in `lib/native/examples/reported.hthr`, and `missing.hthr` beside it.
 #[test]
-fn the_facts_that_would_have_helped_are_named() {
+fn the_report_names_what_was_done_and_what_would_help() {
     let at = Place::new("facts");
     at.write("facts.hthr", &format!("{IMPORTS}{FACTS}"));
     let line = |part: &str| format!("facts.hthr:{}:", format!("{IMPORTS}{FACTS}").lines().position(|l| l.contains(part)).unwrap() + 1);
-    let build = ["build", "facts.hthr", "--export", "low", "--export", "sum_of", "--export", "mixed", "--export", "either", "--obj", "facts.o"];
-    let said = at.ok(&[&build[..], &["--missing-facts"]].concat());
+    let build = ["build", "facts.hthr", "--export", "low", "--export", "sum_of", "--export", "mixed", "--export", "either", "--export", "half", "--obj", "facts.o"];
+    let said = at.ok(&[&build[..], &["--report"]].concat());
     // With the place of the expression and the name of the rule, which is a theorem.
     let low = |value: &str, limit: u64| format!("`({value}) & {limit}` is `{value}` by the rule `Native::Optimize::Standard::and_low`, if this is known: `({value}) <= {limit}`");
-    assert!(said.contains(&format!("low:\n  {}27: {}\nsum_of: no fact is missing", line("fn low"), low("x + y", 255))), "{said}");
-    // In the order of the source. A name stands for its value, and `v4` for `i`.
-    let mixed = said.split("mixed:\n").nth(1).unwrap().lines().take(2).collect::<Vec<_>>();
-    assert!(mixed[0].contains(&format!("{}14: ", line("(i * k)"))) && mixed[0].ends_with("* k) <= 65535`"), "{said}");
-    assert_eq!(mixed[1], format!("  {}10: {}", line("(both & 255)"), low("x + k", 255)));
+    let none = "no fact that a rule asks for is missing";
+    let nothing = "nothing that a rule or a loop asks for";
+    assert!(said.contains(&format!("low\n  did\n    {nothing}\n  would help\n    {}27: {}\n\nsum_of\n  did\n    {nothing}\n  would help\n    {none}\n", line("fn low"), low("x + y", 255))), "{said}");
+    // With the names of the source, also for what changes in the loop.
+    assert!(said.contains(&format!("half\n  did\n    {}17: `(hi - lo) / 2` is `(hi - lo) >> 1` by the rule `Native::Optimize::Standard::div_power`\n", line("(hi - lo) / 2"))), "{said}");
+    // In the order of the source. A name stands for its value.
+    let help = |name: &str| said.split(&format!("\n{name}\n")).nth(1).unwrap().split("would help\n").nth(1).unwrap();
+    let mixed = help("mixed").lines().take(2).collect::<Vec<_>>();
+    assert!(mixed[0].contains(&format!("{}14: ", line("(i * k)"))) && mixed[0].ends_with("(i * k) <= 65535`"), "{said}");
+    assert_eq!(mixed[1], format!("    {}10: {}", line("(both & 255)"), low("x + k", 255)));
     // Two loops have such an expression, so it names neither.
-    assert!(said.split("either:\n").nth(1).unwrap().starts_with("  `("), "{said}");
-    assert!(!at.ok(&build).contains("is known"));
+    assert!(help("either").starts_with("    `("), "{said}");
+    assert!(!at.ok(&build).contains("by the rule"));
 }
 
 #[test]
