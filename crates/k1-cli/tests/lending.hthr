@@ -175,7 +175,7 @@ theorem honest_twice<T: Write, S: Honest<T>>(s: S): { let was := S.worth(s); let
 }
 
 // Only the shop tells what is sold here, so it is asked before the instances of `Write`.
-class Sells<S, out T> { sell: &mut S → T }
+class Sells<S, T> { sell: &mut S → T }
 inst fn shouting → Write<Bool> { Write::mk(λ w _ => ! w) }
 inst fn sells_numbers → Sells<Nat, Nat> { Sells::mk(λ s => (5, s + 1)) }
 inst fn sells_answers → Sells<Bool, Bool> { Sells::mk(λ s => (true, s)) }

@@ -376,7 +376,7 @@ instance<F: Gives> Fetches<File<F>> {
 
 // # Opening
 // Nothing is assumed about what a name gives. Whoever wants to know opens it and looks.
-class Open<D, out F> {
+class Open<D, F> {
     open: &mut D → Text → Answer<F>,
     signals: D → Nat,
     less: ∀ disk: D, ∀ name: Text, Answer::Less(signals, disk, open(disk, name)),
@@ -403,7 +403,7 @@ fn Folder::open<F, D: Open<F>>(self: &mut Folder<D>, name: Text) → Result<File
 instance<F, D: Open<F>> Files<Folder<D>, File<F>> { open := Folder::open }
 
 // # Replacing a file
-class Rename<D, out F> {
+class Rename<D, F> {
     // A new file in the same folder, under a name that nobody has.
     create: &mut D → Text → Answer<F>,
     // Waits until the text is on the disk.

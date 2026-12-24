@@ -13,7 +13,7 @@ import std::text::decimal;
 import std::tactic::ground;
 
 // `R` is an opened file.
-class Files<D, out R> {
+class Files<D, R> {
     open: &mut D → Text → Result<R, Error>,
 }
 

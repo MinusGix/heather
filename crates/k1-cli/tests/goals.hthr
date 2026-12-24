@@ -34,11 +34,11 @@ theorem mean_value<K: OrderedField + Archimedean>({ d: K → Sort }, { f, p: K �
         by_halves(λ x y => Bound(f(y) - f(x), (m + e) * (y - x)), ht, cv, ?short, λ x y _ _ _ left right => by linarith(left, right), da, db, ab);
         ?short := λ x y dx dy xy short => {
             have hw: Bound(y - x, y - x) := by linarith;
-            by linarith(error(x, y, y - x, dx, dy, hw, short), Bound::mul(bp.right(x, dx), hw))
+            by linarith(error(x, y, y - x, ⟨dx, dy, hw⟩, short), Bound::mul(bp.right(x, dx), hw))
         };
     };
     Bound::of_close(λ e he => {
-        let ⟨v, pv, hv⟩ := K.small_factor(K.sub_nonneg(ab), he);
+        let ⟨v, pv, hv⟩ := K.small_factor(b - a, e);
         by linarith(near(v, pv))
     })
 }
@@ -90,7 +90,7 @@ theorem join_by_parameter<K: OrderedField>({ f, g: K → K }, { e, a, b, z: K },
     λ u v c au uv vb near => {
         apply Bound::of_either(v, z);
         ?up := λ vz => left(u, v, c, au, uv, vz, near);
-        ?down: z <= v → Bound(c * (v - u) - (g(v) - g(u)), (e + e) * (v - u)) := λ zv => {
+        ?down: z <= v → Bound(c * (v - u) - (g(v) - g(u)), 2 * e * (v - u)) := λ zv => {
             apply Bound::of_either(u, z, down := λ zu => right(u, v, c, zu, uv, vb, near));
             λ uz => {
                 let first := left(u, z, c, au, uz, K.le_refl(z), λ w uw wz => near(w, uw, K.le_trans(wz, zv)));

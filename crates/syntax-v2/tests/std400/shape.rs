@@ -114,9 +114,9 @@ variants!(Expr, Path(p), Nat(n), Str(s), Hole(n), InferredSort, Sort(e), Group(e
     Match(x, ns, m, arms), Corec {target, init, fields}, Block(ss, e), By(e));
 variants!(Stmt, Bind {binding, name, ty, value}, Assign(l, r), Return(e), While(c, b),
     For {iter, capture, body}, Eval(e));
-variants!(Pattern, Wild, Nat(n), Path(p, args), Tuple(ps));
+variants!(Pattern, Wild, Nat(n), Path(p, args), Tuple(ps), Field(n, p), Rest);
 variants!(Surface, GeneratorCall(d), Cases(s, p), LoopInvariant(s, e), CompoundAssign(s, n),
-    OpenRange(e, b), ListPattern(p, t), BracedPattern(p), NamedPattern(p, n), RestPattern(p),
+    OpenRange(e, b), ListPattern(p, t), BracedPattern(p),
     Suffices(s, n, e), Injection(e, b), RecordPattern(s, ps, b),
     RestUpdate(e), HaveParts(e), WithinUntyped(e, n), QuestionHole(e), Method(n, ps, e), MetaTarget(d, e),
     CodeBlock(e), CodeMatch(e), CodeBind(s), ArgumentMode(e), View(e), AllGoals(e),

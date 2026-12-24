@@ -1,6 +1,6 @@
 ---
 title: Instances for function types are never used
-status: open
+status: closed
 labels: [elaboration,classes,bug]
 area: language
 created: 2026-12-24
@@ -28,3 +28,17 @@ Also there: the search is at most 24 deep, so a list with more unknowns than tha
 
 - `top` checks, and so does an arrow inside of an `∧`.
 - A search that stops at its depth says so.
+
+## Resolution
+
+The reading was right. `weight` and `unfolded_weight` now count both sides of `P → Q`, so an instance for a function type can need instances for its parts. The library was affected too: `Decide::imp_dec` is an instance for `P → Q`,
+and `if d: a = b → b = a` was still refused with "no `Decide` instance". It is accepted now.
+
+A search that stops at its depth says "the search stops after 24 instances that need one another", instead of claiming that there is no instance. The limit itself is as it was, so a list with more unknowns than that still can't be read.
+
+Checking `lib/std` costs the same: `scripts/perf diff` shows 6 of 17414 declarations with a few steps more, and 7 of 19333 in the x86 model.
+
+A search for a type that isn't known, such as `Decide<?>`, uses up all its steps. It did before as well, because of the instances for `∧` and `∨`. Commit 87f305383 (on `claude/blissful-goodall-qb1x8u`) ends that, and was tried together
+with this change. The tests are `instances_for_function_types` in `crates/elab-v2-arena/tests/check.rs` and a line in `a_measure_says_why_it_was_refused` in `crates/k1-cli/tests/diagnostics.rs`.
+
+Not done: an instance for `∀ x: A, P(x)` with a parameter `inst q: (x: A) → Known(P(x))` can be declared, and is never found. The search doesn't go under a binder ([the design](../docs/metaprogramming/tactics-in-heather-design.md), stage 4).

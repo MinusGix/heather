@@ -1,6 +1,6 @@
 ---
 title: f * g, -f and f ∘ g for functions
-status: open
+status: closed
 labels: [k1,elaborator,notation]
 area: language
 milestone: [none]
@@ -29,8 +29,12 @@ The design is part 2 of `docs/language/calls-and-bundles-design.md`.
 - Goals print `f * g`.
 - `·` for an argument, as in `-f(·)` or `twice(· + 2, 1)`, doesn't come back.
 
-It is being built with the method calls. Tracked in `docs/library/surface-plan.md`.
+Tracked in `docs/library/surface-plan.md`.
 
 ## Done when
 
 The function above checks, `f ∘ g` too, and the derivatives in `lib/std/analysis/calculus` are stated this way.
+
+## Log
+
+- 2026-12-24: Built as decided, with `f ^ n`, `f / 2` and a value on either side. The rules in `lib/std/analysis/calculus` are stated this way.

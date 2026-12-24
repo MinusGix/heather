@@ -48,10 +48,12 @@ pub struct Declared {
 impl Declared {
     fn of(ast: &s::Ast<'_>) -> Self {
         let mut found = Self::default();
-        for decl in &ast.decls {
+        for (i, decl) in ast.decls.iter().enumerate() {
             match &decl.kind.item {
                 Item::Import(_) | Item::Namespace(..) | Item::Mutual(_) | Item::Register(..)
                 | Item::LinkedDesignation(..) => continue,
+                // `generate ext(P);` has the syntax of an axiom. The kernel checks what it makes.
+                Item::Axiom(..) if !matches!(derive_wire::request(ast, s::DeclId(i as u32)), Ok(None)) => {}
                 Item::Axiom(h, _) => found.axioms.push(ast[h.name.kind].to_owned()),
                 _ => {}
             }
@@ -279,6 +281,7 @@ impl<'a> Unit<'a> {
         if let Some(e) = ast.errors.first() {
             return Err(refuse(e.span, e.describe(source)))
         }
+        if let Some((span, message)) = ast.unread() { return Err(refuse(span, message)) }
         let mut import_spans = Vec::new();
         let mut imports = Vec::new();
         let mut filters = Vec::new();
@@ -477,15 +480,6 @@ fn infers_universe(ast: &s::Ast<'_>, id: s::DeclId) -> bool {
     matches!(&ast[id].kind.item, Item::Theorem(h, ..) if h.params.iter().any(|p| matches!(ast[p.kind.ty].kind, s::Expr::InferredSort)))
 }
 
-/// Whether this is a name, perhaps with arguments, or a sum of them.
-fn is_named(ast: &s::Ast<'_>, id: s::ExprId) -> bool {
-    match ast[id].kind {
-        s::Expr::Group(x) | s::Expr::Binary(s::Binary::Add, x, _) => is_named(ast, x),
-        s::Expr::Path(_) | s::Expr::Call(..) | s::Expr::Generic(..) => true,
-        _ => false,
-    }
-}
-
 /// Leave the body out of a declaration. The type that it was found to have is
 /// needed if the body can narrow its universes.
 fn state(ast: &mut s::Ast<'_>, id: s::DeclId, known: Option<(u16, &Expr)>) {
@@ -499,10 +493,10 @@ fn state(ast: &mut s::Ast<'_>, id: s::DeclId, known: Option<(u16, &Expr)>) {
         for (i, p) in h.params.iter().enumerate() {
             let Node::Pi(domain, rest) = &**ty else { return };
             ty = rest;
-            // `F: Order` is a type too, with a dictionary after the types.
-            if matches!(ast[p.kind.ty].kind, s::Expr::InferredSort)
-                || p.kind.generic && is_named(ast, p.kind.ty) && matches!(&**domain, Node::Sort(_))
-            {
+            // `M` in `<M: Monoid>` is a type too, and its universe can't be
+            // written beside the class. In `<n: Nat>` the domain is no sort.
+            if p.kind.generic && p.kind.mode == s::Mode::Annotated && matches!(&**domain, Node::Sort(_)) { return }
+            if matches!(ast[p.kind.ty].kind, s::Expr::InferredSort) {
                 if matches!(&**domain, Node::Sort(l) if *l == k::LevelExpr::zero()) {
                     small.push(i);
                 } else {
@@ -516,12 +510,9 @@ fn state(ast: &mut s::Ast<'_>, id: s::DeclId, known: Option<(u16, &Expr)>) {
         for i in small {
             let (Item::Theorem(h, ..) | Item::Fn(h, ..)) = &mut ast.decls[id.0 as usize].kind.item else { unreachable!() };
             let ty = &mut h.params[i].kind.ty;
-            let old = ast.exprs[ty.0 as usize].clone();
-            let bounds = std::mem::replace(ty, s::ExprId(ast.exprs.len() as u32));
-            let sort = s::Node { span: old.span, kind: s::Expr::Sort(None) };
-            if matches!(old.kind, s::Expr::InferredSort) { ast.exprs.push(sort); continue }
-            let first = s::ExprId(ty.0 + 1);
-            ast.exprs.extend([s::Node { span: old.span, kind: s::Expr::Binary(s::Binary::Add, first, bounds) }, sort]);
+            let span = ast.exprs[ty.0 as usize].span;
+            *ty = s::ExprId(ast.exprs.len() as u32);
+            ast.exprs.push(s::Node { span, kind: s::Expr::Sort(None) });
         }
     }
     let item = &mut ast.decls[id.0 as usize].kind.item;
@@ -922,7 +913,7 @@ fn canonical_hash(slots: &[Symbol],
 
 /// Part of every key in the cache. It changes when the elaborator may
 /// produce something else for the same text.
-const KEY: &[u8] = b"K1DB/modules13/world-7";
+const KEY: &[u8] = b"K1DB/modules18/world-8";
 
 /// The folders of a cache.
 const SEGMENTS: &str = "segments";

@@ -24,7 +24,7 @@ Design: [class-notation-design.md](../docs/language/class-notation-design.md).
 - [ ] `ring` with exponents that are sums of unknowns, `x ^ 5000`, `(x ^ m) ^ n` and `(x * y) ^ n`.
 - [ ] `by ring` proves `2 * x = x + x` in `Int`. With `≈` it does. With `=` it says "normal forms
   differ", though `x * x + x = x * (x + 1)` works (tried 2026-12-24).
-- [ ] Use it in `lib/std/algebra` and `lib/std/analysis`, together with division, `rw` and method calls. Then `e / 2` replaces `half(e)`.
+- [x] Use it in `lib/std/algebra` and `lib/std/analysis`, together with division, `rw` and method calls. `half` is gone.
 
 `1.5` and other ways to write a number are [[decimals-suffixes-and-word-patterns]].
 

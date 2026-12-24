@@ -85,3 +85,4 @@ The five programs check, and `find_round` in the sketch no longer takes its two 
 - 2026-12-24: Of the five programs, the third and the fifth check now, each with one more word (tried on `claude/outside-world`). `rw(half);` or `rw(mx);` at the start of the proof shows the tested value, and the
   arms then see the goal with it replaced. `match n generalizing (ih)` moves the hypothesis along, and `by ground(ih, walk)` closes the arm. Left: `match h: e` and `if let h: p = e`, which still say "unknown name `h`" and don't
   parse, and that one has to write `rw(mx)` at all. Files that would be shorter with it: `lib/std/world/linux.hthr` and `examples/world/copy.hthr` write `generalizing` in 23 places.
+- 2026-12-24: `match h: c as M { … }` was accepted, and `h` was dropped. It is an error now ([[unread-syntax-to-restore]]). Without `as M`, the message is still that `h` is unknown.
