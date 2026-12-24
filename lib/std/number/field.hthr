@@ -1,9 +1,10 @@
 // The numbers mod a prime are a field.
 export import self::units;
 
-// A field where an element is `0` or it isn't: everything but `0` has an inverse.
+// Everything but `0` has an inverse. `x⁻¹` and `x / y` look for `¬(x ≈ 0)` in scope, and
+// `ring` knows what they are.
 class Field<A> extends CommRing<A> {
-    inv: ∀ x: A, ¬(x ≈ 0) → A,
+    inv as ⁻¹(x: A, h: ¬(x ≈ 0) := by positivity): A,
     mul_inv: ∀ x: A, ∀ h: ¬(x ≈ 0), x * inv(x, h) ≈ 1,
     one_ne_zero: ¬((1: A) ≈ 0),
 }
@@ -17,7 +18,8 @@ theorem Prime::one_ne_zero({ p: ℕ }, h: Prime(p)): ¬((1: Mod(p)) = 0) {
     }
 }
 
-// `let F := Mod::field(h);` gives it for a prime `p`.
+// The instance for a prime. For a given one, `inst fn seven → Field<Mod(7)> { … }` makes
+// `x / y` work in `Mod(7)`.
 fn Mod::field({ p: ℕ }, h: Prime(p)) → Field<Mod(p)> {
     let R: CommRing<Mod(p)> := Mod::comm_ring;
     Field {
@@ -52,3 +54,5 @@ fn Mod::field({ p: ℕ }, h: Prime(p)) → Field<Mod(p)> {
         one_ne_zero: h.one_ne_zero,
     }
 }
+
+theorem Field::div_mul<K: Field>(x, y: K, h: ¬(y ≈ 0)): x / y * y ≈ x { by ring }
