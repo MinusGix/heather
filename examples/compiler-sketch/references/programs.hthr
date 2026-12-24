@@ -526,8 +526,16 @@ namespace Places {
 
         theorem no_look_at_owner(): passes(2, [lend(1, 0), lend(2, 1), store_ref(1, 2), look(3, 0)]) == Answer::no(Why::holds_mut(Name::root(0))) { Refl() }
 
+        // fn peek<T>(x: &mut T) → &T { &*x }    peek(&mut slot)
+        // For `T = &mut u64` it would give out just such an `&`. The routine doesn't know of the `&mut`.
+        fn peek() → Program { routine(library0(), 2, Nil, [Way::write, Way::along], holding(Kind::none, iter_starts()), one_after([lend(1, 0), share(2, 1)])) }
+
+        theorem no_look_by_call(): check(append(library(), [peek()]), 2, plain(2, 1), one_after(append(iter_start(), [call(6, [0, 1], Nil, [(4, 2)])]))) == Answer::no(Why::asks(Call::mk(6, [0, 1], Nil, [(4, 2)]))) { Refl() }
+
         // let r = if c { &mut a } else { &mut b }; let z = *r; *z = 5;    One of them holds an `&`.
-        theorem reader_out_of_two(): passes(3, [lend(1, 1), look(2, 2), store_ref(1, 2), Code::branch(0, lend(3, 0), lend(3, 1)), load_ref(4, 3), let_(5, 5), store(4, 5)]) == Answer::no(Why::constant(Name::reg(4))) { Refl() }
+        fn out_of_two(i: Nat) → Answer { passes(3, [lend(1, i), look(2, 2), store_ref(1, 2), Code::branch(0, lend(3, 0), lend(3, 1)), load_ref(4, 3), let_(5, 5), store(4, 5)]) }
+
+        theorem reader_out_of_two(): (out_of_two(0), out_of_two(1)) == (Answer::no(Why::constant(Name::reg(4))), Answer::no(Why::constant(Name::reg(4)))) { Refl() }
 
         // fn thaw(x: &List) → &mut List { x }
         // The signature may not claim more than the code has.
@@ -693,7 +701,9 @@ namespace Places {
         theorem not_the_whole(): tries_shop(append(five_spots(), append([spot_in(12, 0)], five_fills()))) == Answer::no(Why::ended(6)) { Refl() }
 
         // `it` holds a place in `xs`, and only `it` is lent. The routine couldn't say what that place is.
-        theorem list_not_lent(): passes(2, append(iter_start(), [let_(9, 5), call(2, [0], [9], Nil)])) == Answer::no(Why::escapes(Call::mk(2, [0], [9], Nil))) { Refl() }
+        fn one_iter() → Program { routine(library0(), 1, Nil, Nil, begins(1, [(0, Nil)], Nil), Code::skip) }
+
+        theorem list_not_lent(): check(append(library(), [one_iter()]), 2, plain(2, 1), one_after(append(iter_start(), [call(6, [0], Nil, Nil)]))) == Answer::no(Why::escapes(Call::mk(6, [0], Nil, Nil))) { Refl() }
 
         // `append` promises to leave the nodes where they are, and puts one in.
         theorem breaks_its_word(): answer(finds(library(), Signature::mk(1, [true], Nil, plain(1, 1), plain(1, 1), false), append_code())) == Answer::no(Why::unsteady(Call::mk(0, [1], Nil, Nil))) { Refl() }

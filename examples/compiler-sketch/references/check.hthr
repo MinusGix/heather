@@ -282,8 +282,9 @@ namespace Places {
             }
         }
 
-        // An `&` may not turn into an `&mut` because a routine says so.
-        fn keeps_kind(was, says: Kind) → Bool { le_bit(only_reads(was), only_reads(says)) }
+        // A routine has to know of an `&` or `&mut` that is stored in what it is lent. Otherwise an `&` could
+        // turn into an `&mut`, or it could give out an `&` to something that holds an `&mut`.
+        fn keeps_kind(was, says: Kind) → Bool { Bool::and(le_bit(only_reads(was), only_reads(says)), le_bit(is_writes(was), is_writes(says))) }
 
         // What is stored around the place in `a` may be used, as references of the kind `says`.
         fn may_around(k: Nat, p: Known, says: Kind, a: Nat) → Bool { all_of(homes(k, near_of(reg_row(k, p, a))), |i| Bool::and(is_mine(row_at(p.rows, i)), Bool::and(not_twice(row_at(p.rows, i), i), keeps_kind(kind_in(row_at(p.rows, i)), says)))) }

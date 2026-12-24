@@ -16,7 +16,9 @@
 //
 // What is proved, without axioms:
 // - `check_right`: what passes the check is right (`references_right`).
-// - `one_at_a_time`: two references are apart, or using one of them ends the other.
+// - `one_at_a_time`: two references are apart, or both only read, or using one of them ends the other.
+// - `reads`: `&T` means the value. What lies there doesn't change as long as the `&` may be used, and a
+//   routine that is lent `&x` does the same with a copy of `x`.
 // - `settles`: the check always ends with an answer, and never gives up on a loop.
 //
 // On the way there:
@@ -27,12 +29,15 @@
 // - `named_right`, `flow_right`: the same in the names of a program, for any code.
 // - `own_right`, `opened_right`: a routine may have variables of its own. The first is about the values
 //   and the machine, the second about the table.
+// - `alike`: two states with the same cells go on in the same way.
 // - `compare`: the rules and the table side by side on examples, to see that nothing is refused
 //   without a reason.
 //
-// Left out: shared references, types with several shapes, ranges of an array, generics with traits,
-// threads, freeing memory and running out of it. A routine gives back the block of its own variables,
-// and not the blocks that hang under them.
+// A type with several shapes is a number that says which one it is, and the places that it holds.
+// `Option<&mut A>` is one word, and `None` is 0. An `&` to something that holds an `&mut` is refused.
+//
+// Left out: ranges of an array, generics with traits, threads, freeing memory and running out of it.
+// A routine gives back the block of its own variables, and not the blocks that hang under them.
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
