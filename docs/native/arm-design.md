@@ -111,7 +111,7 @@ What was done with it on 2026-12-24, all in QEMU 8.2.2:
 | 1,000,000 random cases: only what the instruction names has changed | true for all 998,877 that QEMU can answer |
 | Errors that were put into the answers of 3,000 cases | all found |
 
-This tests the tester, and QEMU only a little: that a sum is the right one is known for the 54. No ARM processor has run it, though the script is made for that too (question 272).
+This shows that the tester works, not that QEMU calculates correctly: only the 54 cases check the results themselves. No ARM processor has run it yet. The script is made for that too, but this part is untested (question 272).
 
 It already found two things that a model has to decide:
 
