@@ -164,6 +164,16 @@ theorem same<W>(inst to: Write<W>, w: W): twice(w, 5) == by_name(w, 5) { Refl() 
 
 fn one_over<R: Read, W: Write>(r: &mut R, w: &mut W) { match r.read(1) { None => {}, Some(n) => { w.write(n); } } }
 
+// A class that needs another one about the same two types. The bound says so once.
+class Shop<S, T> { sell: &mut S → Option<T> }
+class Honest<S: Shop<T>, T: Write> { worth: S → Nat, sold: ∀ s: S, worth((S.sell(s)).snd) = worth(s) }
+
+fn sell_twice<T, S: Shop<T>>(s: &mut S) → Option<T> { let _ := s.sell(); s.sell() }
+theorem honest_twice<T: Write, S: Honest<T>>(s: S): { let was := S.worth(s); let _ := sell_twice(&mut s); S.worth(s) = was } {
+    rw(sell_twice, S.sold(_));
+    S.sold(_)
+}
+
 // # Theorems
 // Their parameters can change, and the claim is about the values at the end.
 theorem lends_parameter(app: App): let was = app.log; bump(&mut app.log); app.log == was + 1 { Refl() }

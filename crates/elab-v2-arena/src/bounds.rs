@@ -3,6 +3,10 @@
 use super::*;
 use std::borrow::Cow;
 
+/// One class of a bound, with the arguments after the first. `at` is where it is
+/// written, and its name there.
+struct Bound { class: u32, at: Option<(Index, Index)>, args: Vec<s::Node<s::Arg>> }
+
 fn header(item: &Item) -> Option<&s::Header> {
     match item {
         Item::Fn(h, ..) | Item::Theorem(h, ..) | Item::Axiom(h, ..)
@@ -65,19 +69,38 @@ impl Module {
     }
 
     /// The classes that this one needs, as in `class Order<A: Setoid>`. The list
-    /// already has what those need in turn.
-    fn needs(&self, class: u32) -> Vec<u32> {
+    /// already has what those need in turn. In `class Safe<D: Drafts<F>, F>` the
+    /// need has an argument, which is the second parameter of `Safe`.
+    fn needs(&self, class: u32) -> Vec<(u32, Vec<Option<usize>>)> {
         let count = self.modes.get(&class).map_or(0, |ps| ps.iter().filter(|p| p.mode == Mode::Inst).count());
         if count == 0 { return vec![] }
         let db = self.db.borrow();
         let mut out = vec![];
+        // Which one each parameter is among those that are written.
+        let mut written = vec![];
+        let mut count = 0;
         let mut ty = db.decl_type(class).ok();
         while let Some(node) = ty.and_then(|t| db.view(t)).filter(|n| n.tag == k1_arena::Tag::Pi) {
             let mut parts = node.children();
             let (mut head, rest) = (parts.next(), parts.next());
-            // A need is a class of the first parameter.
-            while let Some(node) = head.and_then(|t| db.view(t)) && node.tag == k1_arena::Tag::App { head = node.children().next(); }
-            if let Some(id) = head.and_then(|t| db.view(t)).filter(|n| n.tag == k1_arena::Tag::Const).map(|n| n.operands[0]) && self.families.get(&id).is_some_and(|f| f.class) { out.push(id); }
+            let mut args = vec![];
+            while let Some(node) = head.and_then(|t| db.view(t)) && node.tag == k1_arena::Tag::App {
+                let mut parts = node.children();
+                head = parts.next();
+                let place = parts.next().and_then(|t| db.view(t)).filter(|n| n.tag == k1_arena::Tag::Var).map(|n| n.operands[0] as usize);
+                args.push(place.and_then(|i| written.len().checked_sub(i + 1)).and_then(|i| written[i]));
+            }
+            let id = head.and_then(|t| db.view(t)).filter(|n| n.tag == k1_arena::Tag::Const).map(|n| n.operands[0]).filter(|id| self.families.get(id).is_some_and(|f| f.class));
+            written.push(if id.is_none() { count += 1; Some(count - 1) } else { None });
+            if let Some(id) = id {
+                // The dictionaries in it are found.
+                let modes = self.modes.get(&id);
+                let args = args.into_iter().rev().enumerate().filter(|(i, _)| modes.and_then(|ps| ps.get(*i)).is_none_or(|p| p.mode != Mode::Inst));
+                let args: Vec<_> = args.map(|a| a.1).collect();
+                // `F: Attempts` in `class Safe<D: Drafts<F>, F: Attempts>` is about
+                // another type, whose own bound has to say it.
+                if !matches!(args.first(), Some(Some(1..))) { out.push((id, args)); }
+            }
             ty = rest;
         }
         out
@@ -95,20 +118,25 @@ impl Module {
 
     /// The bounds in an order where each one comes after what it needs. A need
     /// that no bound gives is a bound too, so `K: Order` has an `≈`.
-    fn with_needs(&self, mut bounds: Vec<(u32, Option<Index>)>) -> Vec<(u32, Option<Index>)> {
-        let mut out: Vec<(u32, Option<Index>)> = vec![];
+    fn with_needs(&self, mut bounds: Vec<Bound>) -> Vec<Bound> {
+        let mut out: Vec<Bound> = vec![];
         while !bounds.is_empty() {
-            let missing = |id: u32| self.needs(id).into_iter().find(|&n| !out.iter().any(|b| self.gives(b.0, n)));
-            if let Some(i) = bounds.iter().position(|b| missing(b.0).is_none()) {
+            let missing = |b: &Bound| self.needs(b.class).into_iter().find(|(n, _)| !out.iter().any(|b| self.gives(b.class, *n)));
+            if let Some(i) = bounds.iter().position(|b| missing(b).is_none()) {
                 let next = bounds.remove(i);
                 out.push(next);
                 continue
             }
             // Something else may still give it. If not, or if they need each
             // other, it comes from nowhere else.
-            let need = bounds.iter().filter_map(|b| missing(b.0)).find(|&n| !bounds.iter().any(|b| self.gives(b.0, n)));
+            let need = bounds.iter().filter_map(|b| missing(b).map(|n| (b, n))).find(|(_, n)| !bounds.iter().any(|b| self.gives(b.class, n.0)));
             match need {
-                Some(n) => bounds.insert(0, (n, None)),
+                Some((of, (class, args))) => {
+                    // What it is about, in the words of the bound that needs it.
+                    let given = |i: Option<usize>| i.and_then(|i| of.args.get(i.checked_sub(1)?)).filter(|a| a.kind.name.is_none()).cloned();
+                    let args = args.into_iter().skip(1).map(given).collect::<Option<_>>().unwrap_or_default();
+                    bounds.insert(0, Bound { class, at: None, args });
+                }
                 None => out.push(bounds.remove(0)),
             }
         }
@@ -139,14 +167,13 @@ impl Module {
             params[i].kind.mode = Mode::Implicit;
             params[i].kind.ty = push(ast, name.span, X::InferredSort);
             let value = push(ast, name.span, X::Path(vec![name]));
-            for (class, bound) in self.with_needs(bounds.into_iter().map(|(id, i)| (id, Some(i))).collect()) {
-                let span = bound.map_or(name.span, |i| ast[i].span);
-                let (head, mut args) = if let Some(i) = bound {
-                    match &ast[i].kind {
-                        X::Generic(f, args, _) | X::Call(f, args) => (*f, args.clone()),
-                        _ => (i, Vec::new()),
-                    }
-                } else { (push(ast, span, X::Known(class)), Vec::new()) };
+            let bounds = bounds.into_iter().map(|(class, i)| match &ast[i].kind {
+                X::Generic(f, args, _) | X::Call(f, args) => Bound { class, at: Some((i, *f)), args: args.clone() },
+                _ => Bound { class, at: Some((i, i)), args: vec![] },
+            }).collect();
+            for Bound { class, at, mut args } in self.with_needs(bounds) {
+                let span = at.map_or(name.span, |(i, _)| ast[i].span);
+                let head = match at { Some((_, f)) => f, None => push(ast, span, X::Known(class)) };
                 args.insert(0, s::Node { span: name.span, kind: s::Arg { name: None, value } });
                 let ty = push(ast, span, X::Generic(head, args, false));
                 let kind = SymId(ast.symbols.len() as u32);
