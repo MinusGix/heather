@@ -1,6 +1,6 @@
 # Proofs that follow the program
 
-A design, 2026-12-24, for [this issue](../../issues/proofs-that-follow-the-program.md). Questions [421 to 427](#10-questions) are for Minus.
+A design, 2026-12-24, for [this issue](../../issues/proofs-that-follow-the-program.md). **Agreed the same day, and being built.** [Section 10](#10-questions) has the answers.
 
 Minus, about the proof of [`cat`](../../examples/world/cat.hthr): "Ideally we'd in some sense be unwrapping logically in a way that you could just naturally read." And about a block with its own words for loops:
 "we could make `follow` a tactic for transforming the goal from the unfolded `cat` definition with then other tactics or theorems for 'transfer property across loop' or 'accumulate properties across loop' etc. To avoid making a secondary DSL".
@@ -481,6 +481,13 @@ So I'd build `keeps` in programs as [its issue](../../issues/loop-invariant-in-s
 
 ## 10. Questions
 
+Minus answered on 2026-12-24, "build it":
+
+- **421:** "Dunno. I like the current version. There may be a better notion, unsure." So `follow f;` is built as recommended, and nothing else should rest on its exact form. Whoever has used it in ten proofs writes down here what was in the way.
+- **422:** "Aim for one name yeah, there may be nuances that need distinct names but usually you should be abstracted over caring about that."
+- **423, 424:** yes.
+- **425, 426, 427:** as recommended.
+
 **421. Is `follow f;` right as a step that opens `f` up to its first loop, and does nothing else?** It doesn't go into the loop, and doesn't open the functions that `f` calls.
 *Recommended: yes.* The alternative is that `follow` also uses the loop's theorem, as in `follow cat keeping (λ files now => …)`. That is one line less, and one can't see where the loop's goals come from.
 
@@ -490,7 +497,7 @@ So I'd build `keeps` in programs as [its issue](../../issues/loop-invariant-in-s
 apply Loop::keeps(λ now => …);            // or Loop::while_keeps, Loop::each_keeps, Loop::count_keeps
 ```
 
-*Recommended: yes.* The loop in the goal says which it is. Until `apply` can do that, the three have their own names, as in the sketch.
+*Recommended: yes.* The loop in the goal says which it is. Until `apply` can do that, the three have their own names, as in the sketch. A distinct name stays only where the proof has to say something else, and then the name says what.
 
 **423. Does the state of a loop become a tuple with names?** `now.out` in place of `now.snd.fst`, with the names of the source. *Recommended: yes*, with the pair of today underneath, so that the old rules and their dozens of uses stay as they are. If two variables have the same name, the later one gets it, as in the source.
 
