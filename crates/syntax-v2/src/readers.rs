@@ -47,7 +47,10 @@ impl Ast<'_> {
         // A declaration that wasn't parsed can leave notes without a node.
         if !self.errors.is_empty() { return None }
         let places = Places::of(self);
-        self.syntax.iter().filter_map(|note| self.refusal(note, &places)).min_by_key(|r| r.0.start)
+        // `export import` has the same mark.
+        let public = self.decls.iter().filter(|d| d.kind.public && !matches!(d.kind.item, Item::Import(_)))
+            .map(|d| (d.span, "`pub` is not supported. Leave it out: every name is public, unless it has `priv`".into()));
+        self.syntax.iter().filter_map(|note| self.refusal(note, &places)).chain(public).min_by_key(|r| r.0.start)
     }
 
     // A new variant needs a line here: who reads it, or what to write instead.
