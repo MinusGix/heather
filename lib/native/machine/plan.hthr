@@ -210,6 +210,18 @@ namespace Native {
         }
     }
 
+    fn any_may_change → List<Nat> { [0, 1, 2, 3, 4, 5, 6, 7, 8] }
+
+    fn holds_needed(hs: Know(), needs: Needs(), p: Nat) → Bool {
+        match hs {
+            Nil => false,
+            Cons(h, _) with (rest) => either(rest, match h.snd {
+                imm(_) => false,
+                at_(k) => and_then(same(h.fst, p), within(k, needs))
+            })
+        }
+    }
+
     // A slot that is free. The first `up` are for the arguments of calls.
     fn slot_for(up: Nat, hs: Know(), needs: Needs(), taken: List<Nat>) → Nat { free_slot(hs, needs, taken)(Succ(len(hs) + len(taken)))(15 + up) }
 
@@ -239,7 +251,9 @@ namespace Native {
             None => None,
             Some(p) => way(good(p), Some(p), None)
         };
-        match or_else(hinted, find_first(registers(), good)) {
+        // One that is empty is better than a second place of a word that is needed again.
+        let empty := λ(p: Nat) => and_then(good(p), Bool::not(holds_needed(hs, needs, p)));
+        match or_else(hinted, or_else(find_first(any_may_change(), empty), find_first(registers(), good))) {
             Some(p) => Moved::mk(Nil, hs, p),
             None => match last_used(hs, needs, taken) {
                 None => Moved::mk(Nil, hs, 0),
