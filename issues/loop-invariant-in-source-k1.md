@@ -72,3 +72,5 @@ Binary search over a sorted `List<u32>` is written with one comparison in its te
       i
   }
   ```
+- 2026-12-24: [Question 429](../docs/tactics/proofs-that-follow-the-program-design.md#10-questions) asks for the small form, a claim without a name that `omega` proves. [plain_search.hthr](../examples/loops-sketch/plain_search.hthr) is the first program for it.
+  What is known at the end of a loop with `&&` helps now, since `omega` reads `¬(P ∧ Q)`.

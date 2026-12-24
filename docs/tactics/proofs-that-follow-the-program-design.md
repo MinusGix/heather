@@ -490,7 +490,7 @@ So I'd build `keeps` in programs as [its issue](../../issues/loop-invariant-in-s
 ## 9. What I'd do next
 
 1. The theorems are in the library. `checksum` gets the proof in its new order, and `lower_bound` the proof that it finds the right place, which it doesn't have yet.
-2. `apply` that takes the claim from the goal, and `if on: _`.
+2. `apply` that takes the claim from the goal, and `if on: _`. Done, see the table in section 6.
 3. Then the long proof about Kruskal on lists of words. It has more loops than these four programs together, and is the first large test. Its walk to the root is done with `root_is`.
 
 ## 10. Questions
@@ -529,3 +529,15 @@ if less: _ { … } else { … }
 *Recommended: yes, as a rule of style:* the program says what it needs to run, the theorem what it does. Then a program has as many theorems as one likes.
 
 **427. Do we want `ghost` values,** variables that a program carries only for its proof, such as the list of files read so far in way C? *Recommended: not now.* The proofs beside the program get by without them (`through` is that list). The one place where I missed them is the end of the walk in union-find.
+
+**429. May a loop say what it keeps, without a name?** The plain binary search has `hi <= len(xs)` in its test only because `omega` has no other way to know it:
+
+```heather
+while lo < hi && hi <= len(xs) { … }          // today: a second comparison in each round
+while lo < hi keeps hi <= len(xs) { … }       // the same fact, proved and not tested
+```
+
+`omega` proves it where the loop starts and at the end of each round, or the error stands there. In the body, and after the loop, it is known like a test, and it has no name, as a test has none. `Loop::keeps` gives it to `?round` and `?end` too. Nothing of it is there at run time.
+It is a small part of way C. A claim with a name (`keeps so_far: …`) and a proof written by hand can come later in the same place, and `Between` stays beside the program (426).
+*Recommended: yes.* It is the last thing in the program that is there for a tool and not for the reader, and it helps every loop that reads `xs[i]` with an `i` that isn't its own counter. The state of the loop gets a proof in it, so `Loop::Kind`, the state with names and the reader of the compiler each have to leave it out. That is the work.
+
