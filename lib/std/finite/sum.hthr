@@ -5,6 +5,7 @@
 // Another operation is another value of the class `AddCommMonoid`. `s.prod(f)`
 // multiplies, with `*` in the place of `+`.
 export import self::map;
+import std::core::loop;
 import std::tactic::ground;
 
 fn List::sum<A, B: AddCommMonoid>(xs: List<A>, f: A → B) → B {
@@ -15,11 +16,11 @@ fn List::sum<A, B: AddCommMonoid>(xs: List<A>, f: A → B) → B {
 }
 
 namespace List<A, B: AddCommMonoid> {
-    theorem sum_append(xs, ys: List<A>, f: A → B): append(xs, ys).sum(f) ≈ xs.sum(f) + ys.sum(f) {
+    theorem sum_append(xs, ys: List<A>, f: A → B): (xs ++ ys).sum(f) ≈ xs.sum(f) + ys.sum(f) {
         match xs {
             Nil => B.symm(B.zero_add(_)),
             Cons(x, t) with (ih) => calc {
-                f(x) + append(t, ys).sum(f) ≈ f(x) + (t.sum(f) + ys.sum(f)) := B.add_congr(B.refl(_), ih),
+                f(x) + (t ++ ys).sum(f) ≈ f(x) + (t.sum(f) + ys.sum(f)) := B.add_congr(B.refl(_), ih),
                 ≈ (f(x) + t.sum(f)) + ys.sum(f) := B.symm(B.add_assoc(_, _, _)),
             }
         }
@@ -75,14 +76,14 @@ theorem List::sum_swap<A, C, B: AddCommMonoid>(xs: List<A>, ys: List<C>, f: A �
 namespace Multiset<A: Compare, B: AddCommMonoid> {
     fn sum(m: Multiset<A>, f: A → B) → B { m.elems.sum(f) }
 
-    theorem sum_of_list(xs: List<A>, f: A → B): (Multiset::of(xs)).sum(f) ≈ xs.sum(f) { B.symm(List::sum_perm(List::perm_sort(xs), f)) }
+    theorem sum_of_list(xs: List<A>, f: A → B): Multiset::of(xs).sum(f) ≈ xs.sum(f) { B.symm(List::sum_perm(List::perm_sort(xs), f)) }
 
     theorem sum_of_empty(f: A → B): (Multiset::empty<A>).sum(f) ≈ 0 { B.refl(0) }
 
-    theorem sum_of_single(x: A, f: A → B): (Multiset::single(x)).sum(f) ≈ f(x) { B.add_zero(f(x)) }
+    theorem sum_of_single(x: A, f: A → B): Multiset::single(x).sum(f) ≈ f(x) { B.add_zero(f(x)) }
 
     theorem sum_of_add(m, n: Multiset<A>, f: A → B): (m + n).sum(f) ≈ m.sum(f) + n.sum(f) {
-        B.trans(sum_of_list(append(m.elems, n.elems), f), List::sum_append(m.elems, n.elems, f))
+        B.trans(sum_of_list(m.elems ++ n.elems, f), List::sum_append(m.elems, n.elems, f))
     }
 }
 
@@ -91,7 +92,7 @@ namespace FinSet<A: Compare, B: AddCommMonoid> {
 
     theorem sum_of_empty(f: A → B): (FinSet::empty<A>).sum(f) ≈ 0 { B.refl(0) }
 
-    theorem sum_of_single(x: A, f: A → B): (FinSet::single(x)).sum(f) ≈ f(x) { B.add_zero(f(x)) }
+    theorem sum_of_single(x: A, f: A → B): FinSet::single(x).sum(f) ≈ f(x) { B.add_zero(f(x)) }
 
     // An element that both have counts twice on both sides.
     theorem sum_union_inter(s, t: FinSet<A>, f: A → B): (s | t).sum(f) + (s & t).sum(f) ≈ s.sum(f) + t.sum(f) {
@@ -116,11 +117,11 @@ namespace FinSet<A: Compare, B: AddCommMonoid> {
     }
 
     theorem sum_congr(s: FinSet<A>, { f, g: A → B }, h: ∀ a: A, s.has(a) = true → f(a) ≈ g(a)): s.sum(f) ≈ s.sum(g) {
-        List::sum_congr(s.elems, λ a m => h(a, (List::has_iff_mem(_, a)).mpr(m)))
+        List::sum_congr(s.elems, λ a m => h(a, List::has_iff_mem(_, a).mpr(m)))
     }
 
     theorem sum_zero(s: FinSet<A>, { f: A → B }, h: ∀ a: A, s.has(a) = true → f(a) ≈ 0): s.sum(f) ≈ 0 {
-        List::sum_zero(s.elems, λ a m => h(a, (List::has_iff_mem(_, a)).mpr(m)))
+        List::sum_zero(s.elems, λ a m => h(a, List::has_iff_mem(_, a).mpr(m)))
     }
 
     theorem sum_add(s: FinSet<A>, f, g: A → B): s.sum(λ a => f(a) + g(a)) ≈ s.sum(f) + s.sum(g) { List::sum_add(s.elems, f, g) }
@@ -138,19 +139,19 @@ theorem FinSet::sum_le_list<A: Compare>(xs: List<A>, f: A → ℕ): ∀ s: FinSe
             let rest: FinSet<A> := s - FinSet::single(x);
             have parts: s = FinSet::single(x) | rest := FinSet::ext(λ a => by ground(FinSet::has_union(FinSet::single(x), rest, a), FinSet::has_diff(s, FinSet::single(x), a), FinSet::has_single(x, a), A.eq_bit(a, x), here));
             have new: rest.has(x) = false := by ground(FinSet::has_diff(s, FinSet::single(x), x), FinSet::has_single(x, x), A.eq_bit(x, x));
-            have total: s.sum(f) = f(x) + rest.sum(f) := trans(_, _, _, cong(λ s => s.sum(f), _, _, parts), FinSet::sum_insert(new, f));
+            have total: s.sum(f) = f(x) + rest.sum(f) := chain(cong(λ s => s.sum(f), _, _, parts), FinSet::sum_insert(new, f));
             have less: rest.sum(f) <= t.sum(f) := ih(rest, λ a m => match all(a, by ground(FinSet::has_diff(s, FinSet::single(x), a), m)) {
                 Inl(same) => by ground(same, new, m),
                 Inr(m) => m,
             });
-            have whole: ([x, ..t]).sum(f) = f(x) + t.sum(f) := Refl();
+            have whole: [x, ..t].sum(f) = f(x) + t.sum(f) := Refl();
             by omega
         } else {
             have less := ih(s, λ a m => match all(a, m) {
                 Inl(same) => by ground(same, here, m),
                 Inr(m) => m,
             });
-            have whole: ([x, ..t]).sum(f) = f(x) + t.sum(f) := Refl();
+            have whole: [x, ..t].sum(f) = f(x) + t.sum(f) := Refl();
             by omega
         },
     }
@@ -220,7 +221,7 @@ namespace List<A> {
             },
             Cons(_, t) with (ih) => {
                 have step: (∀ k: ℕ, n + k * n = Succ(k) * n) := λ k => by ring;
-                have both: n + t.sum(λ _ => n) = Succ(len(t)) * n := trans(_, _, _, by rw(ih), step(len(t)));
+                have both: n + t.sum(λ _ => n) = Succ(len(t)) * n := chain(by rw(ih), step(len(t)));
                 both
             }
         }

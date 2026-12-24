@@ -769,24 +769,40 @@ the person proving something ask the same question, so there should be one answe
 
 The optimizer has the first three. A condition of a rule is asked in this way: it holds if the graph has it as a true test, or if it follows from the ranges of what is in it. As a tactic for source proofs this isn't built.
 
-When an optimization doesn't happen for lack of a fact, the compiler says which. `heather build --missing-facts` prints:
+### What the optimizer says
+
+`heather build --report` prints for each function what was done to it, and which facts would have helped. This is from `lower_bound` and `base64` of [the race](../../bench/README.md), shortened:
 
 ```text
-low_byte:
-  bytes.hthr:3:32: `(x + y) & 255` is `x + y` by the rule `Native::Optimize::Standard::and_low`, if this is known: `(x + y) <= 255`
-scaled:
-  bytes.hthr:8:38: `a / b` is computed in every round, and could be before the loop, if this is known: `b != 0`
+lower_bound
+  did
+    lower_bound.hthr:9:22: `(hi - lo) / 2` is `(hi - lo) >> 1` by the rule `Native::Optimize::Standard::div_power`
+  would help
+    no fact that a rule asks for is missing
+
+base64
+  did
+    `v4 * 3` goes from one round to the next, with a sum in each
+  would help
+    base64.hthr:17:36: `xs[v8] & 3` is `xs[v8]` by the rule `Native::Optimize::Standard::and_low`, if this is known: `xs[v8] <= 3`
 ```
 
-[`missing.hthr`](../../lib/native/optimize/missing.hthr) goes through the finished code once more with the same graph. At each value it asks which rules fit but for a condition that is neither known nor known to be false, and at each
-loop which operations stay in it since they may not be allowed before it. It is a function on code like the rest, so [an example](../../lib/native/examples/missing.hthr) can state what it says. Normal builds don't pay for it.
+Both parts are functions on code like the rest, so examples can state what they say ([steps](../../lib/native/examples/reported.hthr), [facts](../../lib/native/examples/missing.hthr)). Normal builds don't pay for them.
+
+- **The steps** ([report.hthr](../../lib/native/optimize/report.hthr)). The graph writes down each use of a rule: its name, the operation before, and the form that it got. That is a list beside the classes, and nothing that is proved is about it. The report goes the
+  way of the optimizer once more and reads the list. It names a use only if the value is needed and its cheapest form is the one from that rule, since most rules only offer another way. What becomes of a loop is read from the plan.
+- **The facts** ([missing.hthr](../../lib/native/optimize/missing.hthr)). This goes through the finished code with the same graph. At each value it asks which rules fit but for a condition that is neither known nor known to be false, and at each loop which
+  operations stay in it since they may not be allowed before it.
 
 **A rule has the name of its theorem.** `by rules` writes it into the rules, so nobody states it, and code can ask for it too. The name isn't a part of any proof.
 
 **The place is found from the words.** The code has no positions, and giving it some would mean that every pass has to keep them. But the words of the report are an expression again. So `heather build` looks for one like it in the
 function's source, where a name counts as the value that it stands for, and a changed variable or a value of a loop fits any of the report's `v5`. If two different expressions fit as well, it names no place, since a wrong one is worse than none.
 
-What it doesn't have yet: the names of a loop's values (they are `v5`), and which rules were used. Minus wants the whole report back that the old compiler had begun: [the steps, and which proof would help most](../../issues/optimizer-says-what-it-did.md).
+The same comparison says what the report's `v5` is there, so a line with a place has the names of the source.
+
+What it doesn't have yet ([the issue](../../issues/optimizer-says-what-it-did.md)): the largest gain first, marks that did nothing, what the facts alone decided (a test that always gives `true` is named, a value that is always 3 isn't), and what is known
+at a label because of the jumps to it. The report starts each label and each round with nothing known, so it can miss a step that the optimizer took. Then it says too little, and never something that didn't happen for the graph.
 
 **What the source proves counts too.** The operation `known(b)` takes a bit. Its condition is that the bit is `true`, and on the machine it is nothing. In a program, `proved(h)` writes it:
 
@@ -2393,7 +2409,7 @@ fixed what the parts say to each other, so several can be made strong at the sam
 | --- | --- | --- |
 | A | **Machine views** (§11): one thread, regions, integer instructions, and how code composes. **Built** | hand-written `memchr` and `memcpy` are short proofs against the full model |
 | B | **The language and its reader** (§6, §7): numbers as places, all word sizes, buffers with writes, nested loops, calls, recursion | the library's own list, string and number functions are read, without a proof by hand |
-| C | **The optimizer** (§9): e-graph, rules, facts, loops, the report of missing facts | on the test programs it finds everything that `gcc -O2` does without vectors, and a rule in a user's file works |
+| C | **The optimizer** (§9): e-graph, rules, facts, loops, the report of what it did and which facts are missing | on the test programs it finds everything that `gcc -O2` does without vectors, and a rule in a user's file works |
 | D | **The way down** (§10, §12): registers, frames, instruction choice, layout, object files, and the processor model back. **Built** for programs with calls and recursion, without counting bits and tables. Open: those, a plan that always passes, the model, object files | every program from B compiles, with no failure branch, and choices follow the model |
 | E | **Ownership** (§13), with the shared facts about memory | an in-place sort, a hash table and a growable buffer, with callers checked |
 | F | **Numbers** (§5): the class, ranges, large numbers | one generic routine at `u8`, `u64` and `Nat`, each as good as if written for it |

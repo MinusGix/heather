@@ -330,8 +330,8 @@ fn rejected_proofs_say_which_expression_and_why() {
         // The kernel rejects the whole theorem. The report names the arm.
         ("theorem t(n: Nat): n == n {\n    match n {\n        Zero => Refl(),\n        Succ(k) => t(k),\n    }\n}",
             "main.hthr:4:20: error: type mismatch\n        Succ(k) => t(k),\n                   ^^^^\nexpected: Succ(k) == Succ(k)\n   found: k == k\n"),
-        ("theorem t(n: Nat, h: n == 2): 2 == n = h;",
-            "main.hthr:1:40: error: type mismatch\ntheorem t(n: Nat, h: n == 2): 2 == n = h;\n                                       ^\nexpected: 2 == n\n   found: n == 2\n"),
+        ("theorem t(n: Nat, h: n == 2): 3 == n = h;",
+            "main.hthr:1:40: error: type mismatch\ntheorem t(n: Nat, h: n == 2): 3 == n = h;\n                                       ^\nexpected: 3 == n\n   found: n == 2\n"),
         ("theorem t: 1 == 1 { refl }",
             "main.hthr:1:21: error: unknown name `refl`. Write `Refl()` for a proof by computation\ntheorem t: 1 == 1 { refl }\n                    ^^^^\n"),
     ] {

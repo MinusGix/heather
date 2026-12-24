@@ -1,6 +1,6 @@
 ---
 title: An arm that names the matched value gets the outermost one in a match with `with (ih)`
-status: open
+status: closed
 labels: [language,diagnostics]
 area: language
 created: 2026-12-24
@@ -91,6 +91,17 @@ For `[7, 7]` the first counts `[2, 2]`, and the second `[2, 1]`.
 - `let all = xs;` before the match must stay allowed, so the test is about the name and not about the value.
 - A refusal test for the message, and one each for the two ways out, `generalizing`, a theorem, and an arm that binds the name again.
 - `free`, `mono_carrier` and `mono_dictionary` need the `let` first. The table above is from a search by text. The check itself will find what that missed.
+
+## Done
+
+2026-12-24: it is an error now, in `no_outer_value` in `crates/elab-v2-arena/src/nominal.rs`, with both ways out in the message. The tests are in
+`crates/k1-cli/tests/matches.hthr` and `matches.rs`. In `lib/`, the check found `mono_carrier`, `mono_dictionary`, `free` and `dataMembers`, and nothing else.
+
+The error stands only where the name would mean the outer value. With `generalizing` it means the value at this point, and also if something in scope mentions
+the value, such as `h: P(t)`: each arm then knows `h` for its case, and `ih` asks for it. Both are still accepted. A `with (_)` that uses no result is too.
+A name in a proof inside a function counts like any other. No function in `lib/` has one.
+
+If the name gets the new meaning everywhere one day, nothing that is accepted now will change.
 
 ## Log
 

@@ -351,6 +351,10 @@ impl Elab<'_, '_> {
                         return Err(self.itself(key, found).at(f.span));
                     }
                     let Some(id) = found else {
+                        if let Some((x, t)) = self.linked_by_dot((v, written), field, call.then_some(args), whole, d)? {
+                            ensure(!decorated, "expected global")?;
+                            return Ok((x, t))
+                        }
                         let error = match (owner, &key) {
                             (Some(owner), Some(key)) => self.module.ambiguity(key)
                                 .unwrap_or_else(|| tactics::err(format!("unknown field or method `{field}` on `{owner}`"))),
@@ -587,7 +591,12 @@ impl Elab<'_, '_> {
         if args.len() >= whole { return Ok(0) }
         let mut types = 0;
         while let Pi(a, b) = self.a.get(t) && matches!(self.a.get(a), Sort(_)) { (t, types) = (b, types + 1) }
-        if args.len() + types != whole { return Ok(0) }
+        // One with a default can be left out too.
+        let optional = self.module.defaults.get(&id).map_or(0, |ps| ps.iter().filter(|p| p.value.is_some() || p.tactic.is_some()).count());
+        if types == 0 || !(whole - optional.min(whole)..=whole).contains(&(args.len() + types)) { return Ok(0) }
+        let named = |a: &s::Node<s::Arg>| a.kind.name.is_some_and(|n| f.params[..types].iter().any(|p| p == self.ast[n.kind]));
+        if args.iter().any(named) { return Ok(0) }
+        if first.kind.name.is_some() { return Ok(types) }
         let is_type = self.undoing(|_| true, |el| {
             let (_, ty) = el.infer(first.kind.value, d)?;
             let ty = el.a.whnf(el.module, ty, d)?;
@@ -789,13 +798,14 @@ impl Elab<'_, '_> {
                 supplied.push((pos, arg.kind.value));
             }
         }
+        let left_out = if types.is_empty() && receiver.is_none() { self.left_out((id, t), args, d)? } else { 0 };
         let mut prefix = vec![];
         let mut left = Telescope::new(t);
         let all = args;
         let mut args = args.iter().filter(|a| a.kind.name.is_none()).peekable();
         let mut written = 0;
         for i in 0.. {
-            let mode = modes.get(i).map_or(Mode::Explicit, |p| p.mode);
+            let mode = if i < left_out { Mode::Implicit } else { modes.get(i).map_or(Mode::Explicit, |p| p.mode) };
             let here = receiver.is_some_and(|r| r.1 == written) && !matches!(mode, Mode::Implicit | Mode::Inst);
             let value = defaults.and_then(|ps| ps.get(i)).and_then(|p| p.value);
             let tactic = defaults.and_then(|ps| ps.get(i)).and_then(|p| p.tactic.as_deref());

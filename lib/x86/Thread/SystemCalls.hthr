@@ -258,6 +258,30 @@ namespace Linux {
     }
 
     theorem Closing::is({ own: Rights }, { v: View }, { file: Bits(64) }, h: Closing(own, v, file)): request(v) = Request::close(file) { chain(map_eq(λ(x: Bits(64)) => asked(x, Fills::word(v.gpr), v.mem), _, _, h.number), map_eq(Request::close, _, _, h.file)) }
+
+    // # The time
+    fn Service::time → Service { Service(number = 228, looks = Nil, fills = Fills::some(Gpr::rsi, 16), returns = true) }
+
+    // A thread at a SYSCALL that asks a clock, with room for 16 bytes that it may write.
+    record Timing(own: Rights, v: View, clock: Bits(64)) {
+        here: SysCall::Here(own, v),
+        number: v.gpr.rax = bv(228, 64),
+        clock: v.gpr.rdi = clock,
+        mine: Rights::Writes(own, Range(start = v.gpr.rsi, size = 16)),
+    }
+
+    fn Timing::asks({ own: Rights }, { v: View }, { clock: Bits(64) }, h: Timing(own, v, clock)) → Asks(own, v) {
+        have listed: service(v.gpr.rax) = Some(Service::time) := eq_subst_l(λ(x: Bits(64)) => service(x) = Some(Service::time), h.number, Refl());
+        Asks(here = h.here, known = Known(call = Service::time, listed = listed, room = λ la covers => h.mine(la, le_of_leb(_, _, covers))), texts = ())
+    }
+
+    theorem Timing::is({ own: Rights }, { v: View }, { clock: Bits(64) }, h: Timing(own, v, clock)): request(v) = Request::time(clock) { chain(map_eq(λ(x: Bits(64)) => asked(x, Fills::word(v.gpr), v.mem), _, _, h.number), map_eq(Request::time, _, _, h.clock)) }
+
+    // The time is in the buffer then.
+    theorem Timing::told({ own: Rights }, { v: View }, { clock: Bits(64) }, h: Timing(own, v, clock), a: Reply, u: Spoilt): Text(own, (behind(v, Service::time, a, u)).mem, v.gpr.rsi, a.text(16)) {
+        have fits: 16 < pow(2, 64) := by omega;
+        has_read(v.mem, v.gpr.rsi, 16, 16, a, le_refl(_), fits, h.mine)
+    }
 }
 
 namespace Proceeds {
@@ -280,4 +304,6 @@ namespace Proceeds {
     theorem opens({ own: Rights }, { Q: World → Views }, { Stopped: World → Sort }, { o: World }, { v: View }, { name: List<Byte> }, h: Linux::Opening(own, v, name), waits: (o.thing(About::disk)).answers = Nil → Stopped(World::ask(o, About::disk, Linux::Request::open(Linux::seen(name)))), next: (a: Linux::Reply, rest: List<Linux::Reply>) → (o.thing(About::disk)).answers = Cons(a, rest) → o.numbers.Free(Linux::Request::open(Linux::seen(name)), a) → (u: Spoilt) → Proceeds(own, Q, Stopped, World::ask(o, About::disk, Linux::Request::open(Linux::seen(name))), Linux::behind(v, Linux::Service::open, a, u))): Proceeds(own, Q, Stopped, o, v) { call(Linux::Opening::asks(h), Linux::Request::open(Linux::seen(name)), Linux::Opening::is(h), Refl(), waits, λ _ => next) }
 
     theorem closes({ own: Rights }, { Q: World → Views }, { Stopped: World → Sort }, { o: World }, { v: View }, { file: Bits(64) }, h: Linux::Closing(own, v, file), { i: About }, about: o.numbers.about(Linux::Request::close(file)) = i, waits: (o.thing(i)).answers = Nil → Stopped(World::ask(o, i, Linux::Request::close(file))), next: (a: Linux::Reply, rest: List<Linux::Reply>) → (o.thing(i)).answers = Cons(a, rest) → (u: Spoilt) → Proceeds(own, Q, Stopped, World::ask(o, i, Linux::Request::close(file)), Linux::behind(v, Linux::Service::close, a, u))): Proceeds(own, Q, Stopped, o, v) { call(Linux::Closing::asks(h), Linux::Request::close(file), Linux::Closing::is(h), about, waits, λ _ a rest is _ => next(a, rest, is)) }
+
+    theorem tells({ own: Rights }, { Q: World → Views }, { Stopped: World → Sort }, { o: World }, { v: View }, { clock: Bits(64) }, h: Linux::Timing(own, v, clock), waits: (o.thing(About::clock)).answers = Nil → Stopped(World::ask(o, About::clock, Linux::Request::time(clock))), next: (a: Linux::Reply, rest: List<Linux::Reply>) → (o.thing(About::clock)).answers = Cons(a, rest) → (u: Spoilt) → Proceeds(own, Q, Stopped, World::ask(o, About::clock, Linux::Request::time(clock)), Linux::behind(v, Linux::Service::time, a, u))): Proceeds(own, Q, Stopped, o, v) { call(Linux::Timing::asks(h), Linux::Request::time(clock), Linux::Timing::is(h), Refl(), waits, λ _ a rest is _ => next(a, rest, is)) }
 }

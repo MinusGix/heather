@@ -38,6 +38,8 @@ dictionary. So this fails too:
     import std::tactic::ground;
     theorem u<A: Order>(x, y: A, b: Bool, h: b = false ∧ y < x): y < x { by ground() }
 
+So with `h: x < y` and `no: ¬(x < y)` it doesn't see the contradiction, for any `<A: Order>`. `Graph::has_one_way` in `lib/std/graph/kruskal.hthr` would be one line, `by ground(…, V.le_bit(a, b), …)`.
+
 And an `∃` in scope that has nothing to do with the goal gets in the way, because its witness is such a value too:
 
     theorem v<A>(x: A, s, t: List<A>, h: ∃ a: A, Mem(a, s), le: ∀ a: A, Mem(a, s) → Mem(a, t), b: A, m: Mem(b, [x, ..s])):

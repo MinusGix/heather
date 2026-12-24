@@ -26,6 +26,8 @@ Each needs a decision: give it a meaning, or remove it from the parser, the form
 
 `spec fn` is accepted, and only `heather build --export` reads it ([[spec-fn-in-compiled-code]]).
 
+Near to this: [[apply-before-parenthesis]].
+
 ## Done when
 
 Every row is decided, and the parser reads no form that K1 always refuses.
