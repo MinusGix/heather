@@ -18,6 +18,7 @@ import x86::Insn::ReadWrite;
 import x86::Machine::Memory;
 import x86::Machine::Prog;
 import x86::Machine::Request;
+import x86::Machine::Request::{ Req };
 import x86::Sem::Access;
 import x86::Sem::Physical;
 import x86::Sem::Progress;
@@ -57,6 +58,8 @@ import x86::Thread::Tree;
 import x86::Thread::Update;
 import x86::Thread::View;
 import x86::Thread::View::{ View };
+
+theorem only_unit(u: Unit): u == () { Refl() }
 
 theorem at_most_word(c, d: Nat, h: c < pow(2, 64)): c - d < pow(2, 64) { at_most_below(c - d, c, _, sub_le(c, d), h) }
 
@@ -273,5 +276,318 @@ namespace Strings {
         have now: count(q) - t == c - (d + t) = chain(map_eq(|x: Nat| x - t, _, _, chain(count_is(op, sz, v, v with { rip = end }, d, v.mem, Regs::asUser(q), counts, Refl(), h.regs), map_eq(|x: Nat| x - d, _, _, all))), less_twice(c, d, t, eq_subst_r(|x: Nat| Le(d + t, x), all, fits)));
         have x: Bits::ofNat(64, count(q) - t) == left(times(op), v.gpr.rcx, d + t) = chain(map_eq(|x: Nat| Bits::ofNat(64, x), _, _, now), map_eq(|t': Times| left(t', v.gpr.rcx, d + t), _, _, flip(counts)));
         eq_subst_r(|x: Bits(64)| Working(cx, uncounted(op, sz, v, end, d + t, x), Regs::asUser(onward(op, sz, q, t))), x, Follows::working_gpr(cx := cx, v := uncounted(op, sz, v, end, d + t, left(times(op), v.gpr.rcx, d)), p := Regs::asUser(advanced(op, sz, q, t)), advanced_now(covered, t, h), Gpr::rcx, Bits::ofNat(64, count(q) - t), Refl()))
+    }
+}
+
+namespace Strings {
+    // ## The model's choices before a batch
+    theorem shows_storing<β>({ cx: Running }, { see: Seen }, { r: Regs }, { done: β → Sort }, op: StringOp, covered: Covered(op), sz: Size, d: Choice, f: Bool → Sem(β), each: (b: Bool) → Sees(cx, see, r, done, f(b))): Sees(cx, see, r, done, Sem::bind(StringInstr::showsIfStoring(wide(op, sz), d), f)) {
+        match op generalizing (covered) {
+            movs(_, _) => |b| each(b),
+            stos(_) => |b| each(b),
+            lods(_, _) => false_elim(covered),
+            cmps(_, _) => false_elim(covered),
+            scas(_) => false_elim(covered)
+        }
+    }
+
+    theorem one_block<β>({ cx: Running }, { see: Seen }, { r: Regs }, { done: β → Sort }, op: StringOp, covered: Covered(op), sz: Size, f: Nat → Sem(β), next: Sees(cx, see, r, done, f(1))): Sees(cx, see, r, done, Sem::bind(StringInstr::blockSize(wide(op, sz)), f)) {
+        match op generalizing (covered) {
+            movs(_, _) => next,
+            stos(_) => next,
+            lods(_, _) => false_elim(covered),
+            cmps(_, _) => false_elim(covered),
+            scas(_) => false_elim(covered)
+        }
+    }
+
+    theorem chosen_order<β>({ cx: Running }, { see: Seen }, { r: Regs }, { done: β → Sort }, f: MoveOrder → Sem(β), each: (o: MoveOrder) → Sees(cx, see, r, done, f(o))): Sees(cx, see, r, done, Sem::bind(StringInstr::chooseOrder, f)) {
+        |b| match b {
+            true => |c| match c {
+                true => each(MoveOrder::free),
+                false => each(MoveOrder::loadsFree)
+            },
+            false => each(MoveOrder::inOrder)
+        }
+    }
+
+    theorem chosen_plan({ cx: Running }, { see: Seen }, op: StringOp, covered: Covered(op), sz: Size, q: Regs, count: Nat, some: 0 < count): Sees(cx, see, Regs::asUser(q), |plan| Le(Succ(plan.ahead), count), StringInstr::choosePlan(wide(op, sz), count)) {
+        let r = Regs::asUser(q);
+        let last = |order: MoveOrder, redo: Bool, block: Nat| {
+            let most = if bne(order, MoveOrder::inOrder) || redo { count } else { min(count, block) };
+            Sem::bind(Sem::anyUpTo(most - 1), |ahead| Sem::pure(StringBatch(ahead = ahead, order = order, redo = redo)))
+        };
+        chosen_order(cx := cx, see := see, |order| Sem::bind(StringInstr::showsIfStoring(wide(op, sz), Choice::repeatedStores), |redo| Sem::bind(StringInstr::blockSize(wide(op, sz)), |block| last(order, redo, block))), |order| shows_storing(cx := cx, see := see, op, covered, sz, Choice::repeatedStores, |redo| Sem::bind(StringInstr::blockSize(wide(op, sz)), |block| last(order, redo, block)), |redo| one_block(cx := cx, see := see, op, covered, sz, |block| last(order, redo, block), {
+            let size = |b: Bool| if b { count } else { min(count, 1) };
+            have most: (b: Bool) → Pair<Lt(0, size(b)), Le(size(b), count)> = |b| match b {
+                true => (some, le_refl(count)),
+                false => (eq_subst_r(|x: Nat| Lt(0, x), flip(min_eq_r(count, 1, some)), le_refl(1)), min_le_l(count, 1))
+            };
+            let m = most(bne(order, MoveOrder::inOrder) || redo);
+            Sees::any(cx := cx, see := see, _, |ahead| Sem::pure(StringBatch(ahead = ahead, order = order, redo = redo)), |ahead, le| (le_trans(Succ(ahead), _, count, index_in(ahead, _, m.fst, le), m.snd), Refl()))
+        })))
+    }
+}
+
+namespace Strings {
+    // ## Checks of the operands
+    // Where the elements that are left are.
+    record Places(cx: Running, op: StringOp, sz: Size, q: Regs, count: Nat) {
+        up: q.flags.df == false,
+        to: (k: Nat) → Lt(k, count) → Allows(cx.own, AccessKind::write, at(q, sz, Gpr::rdi, k), Size::bytes(sz)),
+        from: match op {
+            movs(seg, _) => Pair<Act::flat(seg) == true, (k: Nat) → Lt(k, count) → Allows(cx.own, AccessKind::read, at(q, sz, Gpr::rsi, k), Size::bytes(sz))>,
+            _ => Unit
+        }
+    }
+
+    theorem places({ cx: Running }, { see: Seen }, { want: Bytewise }, op: StringOp, sz: Size, q: Regs, word: Nat → Bits(Size::bits(sz)), count: Nat, given: Given(cx, see, q, op, sz, count), row: Row(cx, see, want, q, sz, word, count)): Places(cx, op, sz, q, count) {
+        Places(up = row.up, to = row.to, from = match op generalizing (given) {
+            movs(seg, _) => (given.fst, |k, l| (given.snd(k, l)).from),
+            _ => ()
+        })
+    }
+
+    theorem to_read(own: Rights, la: Linear, n: Nat, h: Allows(own, AccessKind::write, la, n)): Allows(own, AccessKind::read, la, n) { Allows(fits = h.fits, each = |j, l| Inr(h.each(j, l))) }
+
+    theorem writable_or_not({ cx: Running }, { see: Seen }, op: StringOp, sz: Size, q: Regs, count: Nat, some: 0 < count, h: Places(cx, op, sz, q, count)): Sees(cx, see, Regs::asUser(q), |_| Unit, StringInstr::writable(wide(op, sz))) {
+        let find = StringInstr::target(wide(op, sz), AccessKind::write, 0);
+        Sees::then(cx := cx, see := see, |x| Sem::pure(Option::isSome(Sum::getRight_opt(x))), Sem::attempt(find), Sees::attempted(find, Sees::target(cx := cx, see := see, op, sz, AccessKind::write, q, h.up, 0, h.to(0, some))), |_, _| ((), Refl()))
+    }
+
+    theorem probe_next({ cx: Running }, { see: Seen }, op: StringOp, covered: Covered(op), sz: Size, q: Regs, count: Nat, some: 0 < count, h: Places(cx, op, sz, q, count)): Sees(cx, see, Regs::asUser(q), |_| Unit, StringInstr::probeNext(wide(op, sz))) {
+        let s = wide(op, sz);
+        let r = Regs::asUser(q);
+        let find = StringInstr::target(s, AccessKind::read, 0);
+        let judge = |before: Bool, x: Sum<Exception, Loc>| match x {
+            inr(_) => Sem::pure(()),
+            inl(e) => Sem::bind(StringInstr::writable(s), |after| Sem::raiseIf(before || after, e))
+        };
+        have raises: (e: Exception) → PageFault(cx.own, e) → (b: Bool) → Sees(cx, see, r, |_| Unit, Sem::raiseIf(b, e)) = |e, h, b| match b {
+            true => h,
+            false => ((), Refl())
+        };
+        shows_storing(cx := cx, see := see, op, covered, sz, Choice::repProbesTarget, |b| Sem::when(b, Sem::bind(StringInstr::writable(s), |before| Sem::bind(Sem::attempt(find), judge(before)))), |b| match b {
+            true => Sees::then(cx := cx, see := see, |before| Sem::bind(Sem::attempt(find), judge(before)), StringInstr::writable(s), writable_or_not(op, sz, q, count, some, h), |before, _| Sees::then(cx := cx, see := see, judge(before), Sem::attempt(find), Sees::attempted(find, Sees::target(cx := cx, see := see, op, sz, AccessKind::read, q, h.up, 0, to_read(cx.own, _, _, h.to(0, some)))), |x, k| match x generalizing (k) {
+                inr(_) => ((), Refl()),
+                inl(e) => Sees::then(cx := cx, see := see, |after| Sem::raiseIf(before || after, e), StringInstr::writable(s), writable_or_not(op, sz, q, count, some, h), |after, _| raises(e, k, before || after))
+            })),
+            false => ((), Refl())
+        })
+    }
+
+    // The last element of the batch is looked for again.
+    theorem recheck({ cx: Running }, { see: Seen }, op: StringOp, covered: Covered(op), sz: Size, q: Regs, count: Nat, h: Places(cx, op, sz, q, count), k: Nat, l: Lt(k, count)): Sees(cx, see, Regs::asUser(q), |_| Unit, StringInstr::recheck(wide(op, sz), k)) {
+        match op generalizing (covered, h) {
+            movs(seg, t) => {
+                let op = StringOp::movs(seg, t);
+                let from = StringInstr::source(wide(op, sz), seg, k);
+                let to = StringInstr::target(wide(op, sz), AccessKind::write, k);
+                Sees::then(cx := cx, see := see, |_| Sem::pure(()), Sem::par(from, to), Sees::par(cx := cx, see := see, left := |l| l == load(q, sz, cx, k), right := |l| l == store(q, sz, cx, k), _, from, to, Sees::located(cx := cx, see := see, from, load(q, sz, cx, k), x86::Thread::Insn::Elements::Prog::looks_source(cx := cx, see := see, op, sz, seg, h.from.fst, q, h.up, k, h.from.snd(k, l))), Sees::target(cx := cx, see := see, op, sz, AccessKind::write, q, h.up, k, h.to(k, l))), |_, _| ((), Refl()))
+            },
+            stos(t) => {
+                let op = StringOp::stos(t);
+                Sees::then(cx := cx, see := see, |_| Sem::pure(()), StringInstr::target(wide(op, sz), AccessKind::write, k), Sees::target(cx := cx, see := see, op, sz, AccessKind::write, q, h.up, k, h.to(k, l)), |_, _| ((), Refl()))
+            },
+            lods(_, _) => false_elim(covered),
+            cmps(_, _) => false_elim(covered),
+            scas(_) => false_elim(covered)
+        }
+    }
+}
+
+namespace Strings {
+    // ## Between batches
+    // The working registers are saved, but the instruction pointer stays at the instruction.
+    fn saved(q, s: Regs) → Regs { q with { rip = s.rip, interruptShadow = InterruptShadow::none, systemFlags = q.systemFlags with { rf = s.systemFlags.rf } } }
+
+    theorem commit_tree(cpu: CpuModel, r, start: Regs): Progress::commitProgress(Env(cpu = cpu, start = Regs::asUser(start)), r) == Prog::ask(Req::persist(saved(r)), |_| Prog::ret(((), r))) { Refl() }
+
+    theorem commit_is(env: Env, user: InUser(env.start), r: Regs): Progress::commitProgress(env, r) == Prog::ask(Req::persist(saved(r)), |_| Prog::ret(((), r))) {
+        match env generalizing (user) {
+            Env::mk(cpu, start) => eq_subst_r(|start: Regs| Progress::commitProgress(Env(cpu = cpu, start = start), r) == Prog::ask(Req::persist(saved(r)), |_| Prog::ret(((), r))), flip(user.switches), commit_tree(cpu, r, start))
+        }
+    }
+
+    // The same registers, with another instruction pointer and resume flag.
+    theorem turned({ cx: Running }, { op: StringOp }, { sz: Size }, { v: View }, { end: Linear }, { d: Nat }, { q: Regs }, m: Bytewise, h: Now(cx, op, sz, v, end, d, q), rip: Linear, there: rip == v.rip, rf: Bool): Working(cx, partway(op, sz, v, d, m), Regs::asUser(q) with { rip = rip, interruptShadow = InterruptShadow::none, systemFlags = (Regs::asUser(q)).systemFlags with { rf = rf } }) {
+        let p = Regs::asUser(q) with { rip = rip, interruptShadow = InterruptShadow::none, systemFlags = (Regs::asUser(q)).systemFlags with { rf = rf } };
+        Follows::working_at(partway(op, sz, v, d, m), p, h.switches, Follows::registers_at(partway(op, sz, v, d, m), p, Follows::user_at(p, Refl(), h.regs.user.host), h.regs.gpr, h.regs.flags, there, h.regs.vec, h.regs.kept))
+    }
+
+    theorem committed<β>({ cx: Running }, { op: StringOp }, { sz: Size }, { v: View }, { first: Nat }, { end: Linear }, { d: Nat }, { q, s: Regs }, { m: Bytewise }, { done: β → Regs → Regs → Bytewise → Sort }, run: Runs(cx, op, sz, v, first), now: Now(cx, op, sz, v, end, d, q), way: Progress(cx, op, sz, v, first, d, s, m), f: Unit → Sem(β), next: (s': Regs) → Progress(cx, op, sz, v, first, d, s', m) → Reaches(cx, done, f(()), Regs::asUser(q), s', m)): Reaches(cx, done, Sem::bind(Progress::commitProgress, f), Regs::asUser(q), s, m) {
+        let r = Regs::asUser(q);
+        let s' = saved(r, s);
+        have kept: Working(cx, partway(op, sz, v, d, m), s') = turned(m, now, s.rip, way.kept.regs.rip, s.systemFlags.rf);
+        have low: Le(first, d) = le_trans(first, way.at, d, way.least, way.most);
+        eq_subst_r(|t: Prog<Pair<Unit, Regs>>| Prog::Runs(cx.own, Frames::place(cx.frames), |p, s, m| done(p.fst, p.snd, s, m), |e, s, m| Refused(cx.own, cx.again, cx.env.start, e, s, m), Prog::bind(t, |x| f(x.fst, cx.env, x.snd)), s, m), flip(commit_is(cx.env, run.began.user, r)), (chain(kept.switches, flip(way.kept.switches)), next(s', Progress(at = d, least = low, most = le_refl(d), kept = kept, half = way.half))))
+    }
+}
+
+namespace Strings {
+    // ## A stop before the end
+    fn flagged(q: Regs, rf: Bool) → Regs { q with { systemFlags = q.systemFlags with { rf = rf } } }
+
+    fn back(q: Regs, rip: Linear, rf: Bool) → Regs { Regs::asUser(q) with { rip = rip, interruptShadow = InterruptShadow::none, systemFlags = (Regs::asUser(q)).systemFlags with { rf = rf } } }
+
+    theorem restart_tree(cpu: CpuModel, q, start: Regs, rf: Bool): Progress::restart(Env(cpu = cpu, start = Regs::asUser(start)), Regs::asUser(flagged(q, rf))) == Prog::ret(((), back(q, start.rip, rf))) { Refl() }
+
+    theorem restart_is(env: Env, user: InUser(env.start), q: Regs, rf: Bool): Progress::restart(env, Regs::asUser(flagged(q, rf))) == Prog::ret(((), back(q, env.start.rip, rf))) {
+        match env generalizing (user) {
+            Env::mk(cpu, start) => {
+                let G = |start: Regs| Progress::restart(Env(cpu = cpu, start = start), Regs::asUser(flagged(q, rf))) == Prog::ret(((), back(q, start.rip, rf)));
+                eq_subst_r(G, flip(user.switches), restart_tree(cpu, q, start, rf))
+            }
+        }
+    }
+
+    theorem flags_kept(op: StringOp, covered: Covered(op), sz: Size, env: Env, q: Regs, before: Flags): StringInstr::mayShowOldFlags(wide(op, sz), before)(env, Regs::asUser(q)) == Prog::ret(((), Regs::asUser(q))) {
+        match op generalizing (covered) {
+            movs(_, _) => Refl(),
+            stos(_) => Refl(),
+            lods(_, _) => false_elim(covered),
+            cmps(_, _) => false_elim(covered),
+            scas(_) => false_elim(covered)
+        }
+    }
+
+    fn sameCount(q, start: Regs) → Bool { beq(Bits::zext(64, Table::get(q.gpr, Gpr::rcx)), Bits::zext(64, Table::get(start.gpr, Gpr::rcx))) }
+
+    theorem resume_flag(env: Env, q: Regs, rf, b: Bool): Sem::when(b, Progress::setResumeFlag)(env, Regs::asUser(flagged(q, rf))) == Prog::ret(((), Regs::asUser(flagged(q, b || rf)))) {
+        match b {
+            true => Refl(),
+            false => Refl()
+        }
+    }
+
+    // The instruction pointer goes back to the instruction. RF is set if nothing was counted.
+    theorem suspended({ cx: Running }, { q, s: Regs }, { m: Bytewise }, { done: Unit → Regs → Regs → Bytewise → Sort }, op: StringOp, covered: Covered(op), sz: Size, user: InUser(cx.env.start), before: Flags, next: (rf: Bool) → (sameCount(q, cx.env.start) == true → rf == true) → done((), back(q, cx.env.start.rip, rf), s, m)): Reaches(cx, done, StringInstr::suspend(wide(op, sz), before), Regs::asUser(q), s, m) {
+        let same = sameCount(q, cx.env.start);
+        let x = same || q.systemFlags.rf;
+        let last = |keeps: Bool| Sem::bind(Sem::when(cx.env.start.systemFlags.rf || (! keeps), Progress::setResumeFlag), |_| Progress::restart);
+        have ends: (keeps: Bool) → Reaches(cx, done, last(keeps), Regs::asUser(flagged(q, x)), s, m) = |keeps| {
+            let y = (cx.env.start.systemFlags.rf || (! keeps)) || x;
+            Reaches::known(cx := cx, done := done, q := flagged(q, x), q' := flagged(q, y), |_| Progress::restart, Sem::when(cx.env.start.systemFlags.rf || (! keeps), Progress::setResumeFlag), (), resume_flag(cx.env, q, x, cx.env.start.systemFlags.rf || (! keeps)), eq_subst_r(|t: Prog<Pair<Unit, Regs>>| Prog::Runs(cx.own, Frames::place(cx.frames), |p, s, m| done(p.fst, p.snd, s, m), |e, s, m| Refused(cx.own, cx.again, cx.env.start, e, s, m), t, s, m), flip(restart_is(cx.env, user, q, y)), next(y, |e| chain(map_eq(|b: Bool| (cx.env.start.systemFlags.rf || (! keeps)) || (b || q.systemFlags.rf), _, _, e), or_true(cx.env.start.systemFlags.rf || (! keeps))))))
+        };
+        Reaches::known(cx := cx, done := done, q := q, q' := q, |_| Sem::bind(StringInstr::stalled(wide(op, sz)), |b| Sem::bind(Sem::when(b, Progress::setResumeFlag), |_| Progress::suspendInstruction)), StringInstr::mayShowOldFlags(wide(op, sz), before), (), flags_kept(op, covered, sz, cx.env, q, before), Reaches::known(cx := cx, done := done, q := q, q' := flagged(q, x), |_| Progress::suspendInstruction, Sem::when(same, Progress::setResumeFlag), (), resume_flag(cx.env, q, q.systemFlags.rf, same), |keeps| ends(keeps)))
+    }
+}
+
+namespace Reaches {
+    theorem then<α, β>({ cx: Running }, { done: β → Regs → Regs → Bytewise → Sort }, f: α → Sem(β), code: Sem(α), { r, s: Regs }, { m: Bytewise }, first: Reaches(cx, |a, r, s, m| Reaches(cx, done, f(a), r, s, m), code, r, s, m)): Reaches(cx, done, Sem::bind(code, f), r, s, m) { Prog::runs_bind(|x| f(x.fst, cx.env, x.snd), code(cx.env, r), s, m, first) }
+
+    // Code that only looks, at the end.
+    theorem looks<α>({ cx: Running }, { mid: α → Sort }, { done: α → Regs → Regs → Bytewise → Sort }, code: Sem(α), { r, s: Regs }, { m: Bytewise }, clean: Clean(cx, s, m), first: Sees(cx, Seen::all(m), r, mid, code), next: (a: α) → mid(a) → done(a, r, s, m)): Reaches(cx, done, code, r, s, m) { Prog::quiet_runs(own := cx.own, place := Frames::place(cx.frames), m := m, fault := PageFault(cx.own), done := |p| Pair<mid(p.fst), p.snd == r>, s, |p, h| eq_subst_r(|r: Regs| done(p.fst, r, s, m), flip(h.snd), next(p.fst, h.fst)), |_, h| refused(clean, h), code(cx.env, r), first) }
+
+    theorem storing<β>({ cx: Running }, { done: β → Regs → Regs → Bytewise → Sort }, op: StringOp, covered: Strings::Covered(op), sz: Size, d: Choice, f: Bool → Sem(β), { r, s: Regs }, { m: Bytewise }, each: (b: Bool) → Reaches(cx, done, f(b), r, s, m)): Reaches(cx, done, Sem::bind(StringInstr::showsIfStoring(Strings::wide(op, sz), d), f), r, s, m) {
+        match op generalizing (covered) {
+            movs(_, _) => |b| each(b),
+            stos(_) => |b| each(b),
+            lods(_, _) => false_elim(covered),
+            cmps(_, _) => false_elim(covered),
+            scas(_) => false_elim(covered)
+        }
+    }
+}
+
+namespace Strings {
+    // More elements are done, and the saved registers are still the same.
+    theorem moved_on({ cx: Running }, { op: StringOp }, { sz: Size }, { v: View }, { first, d: Nat }, { s: Regs }, { m: Bytewise }, d': Nat, more: Le(d, d'), h: Progress(cx, op, sz, v, first, d, s, m), half: Halfway(op, sz, v, d', m)): Progress(cx, op, sz, v, first, d', s, m) { Progress(at = h.at, least = h.least, most = le_trans(h.at, d, d', h.most, more), kept = h.kept, half = half) }
+
+    // The checks after a batch that isn't the last, which may save the registers.
+    theorem probed_last({ cx: Running }, { op: StringOp }, { sz: Size }, { v: View }, { first: Nat }, { end: Linear }, { d: Nat }, { q, s: Regs }, { m: Bytewise }, { done: Unit → Regs → Regs → Bytewise → Sort }, run: Runs(cx, op, sz, v, first), fits: Le(d, total(op, v)), now: Now(cx, op, sz, v, end, d, q), way: Progress(cx, op, sz, v, first, d, s, m), last: Prog<Unit>, looks: Prog::Looks(cx.own, Frames::place(cx.frames), Seen::all(m), PageFault(cx.own), |_| Unit, last), next: (s': Regs) → Progress(cx, op, sz, v, first, d, s', m) → done((), Regs::asUser(q), s', m)): Reaches(cx, done, StringInstr::probeLast(wide(op, sz), last), Regs::asUser(q), s, m) {
+        Reaches::storing(cx := cx, done := done, op, covered_by(cx.own, op, sz, v, run.ready), sz, Choice::repProbesTarget, |b| Sem::when(b, Sem::bind(Progress::commitProgress, |_| Sem::lift(last))), |b| match b {
+            true => committed(run, now, way, |_| Sem::lift(last), |s', way'| Reaches::looks(cx := cx, mid := |_| Unit, done := done, Sem::lift(last), clean(run.resumes, fits, way'), Sees::lift(last, looks), |u, _| eq_subst_r(|u: Unit| done(u, Regs::asUser(q), s', m), flip(only_unit(u)), next(s', way')))),
+            false => next(s, way)
+        })
+    }
+}
+
+theorem some_left'(d, c, r: Nat, whole: d + r == c, h: d < c): 0 < r { by omega }
+
+theorem some_left(d, c: Nat, h: d < c): 0 < c - d { some_left'(d, c, _, le_add(d, c, le_of_lt(d, c, h)), h) }
+
+theorem last_of(t, n: Nat, some: 0 < n, h: t <= n): t - 1 < n {
+    match t generalizing (h) {
+        Zero => some,
+        Succ(t) => h
+    }
+}
+
+theorem or_none(b: Bool): (b || false) == b {
+    match b {
+        true => Refl(),
+        false => Refl()
+    }
+}
+
+theorem not_still(d, t: Nat, h: d + t == d, g: 0 < t): Empty { by omega }
+
+theorem rest_alone(d, t, r, c: Nat, h: d + t == c, g: d + r == c): t == r { by omega }
+
+theorem le_add_r(d, t: Nat): d <= d + t { by omega }
+
+namespace Strings {
+    theorem compares_not(op: StringOp, covered: Covered(op), sz: Size): StringInstr::compares(wide(op, sz)) == false {
+        match op generalizing (covered) {
+            movs(_, _) => Refl(),
+            stos(_) => Refl(),
+            lods(_, _) => false_elim(covered),
+            cmps(_, _) => false_elim(covered),
+            scas(_) => false_elim(covered)
+        }
+    }
+
+    // ## One batch
+    // It ends the instruction, or `next` runs with `d'` elements done.
+    theorem one_batch({ cx: Running }, { op: StringOp }, { sz: Size }, { v: View }, { first: Nat }, { end: Linear }, { d: Nat }, { q, s: Regs }, { m: Bytewise }, { done: Unit → Regs → Regs → Bytewise → Sort }, run: Runs(cx, op, sz, v, first), counts: times(op) == Times::counted, some: Lt(d, total(op, v)), now: Now(cx, op, sz, v, end, d, q), way: Progress(cx, op, sz, v, first, d, s, m), next: Flags → Sem(Unit), over: (q, s: Regs, m: Bytewise) → Now(cx, op, sz, v, end, total(op, v), q) → Halfway(op, sz, v, total(op, v), m) → done((), Regs::asUser(q), s, m), goes: (d': Nat, q', s': Regs, m': Bytewise, before: Flags) → Le(d, d') → Lt(d', total(op, v)) → (d' == d → cx.env.start.systemFlags.rf == false) → Now(cx, op, sz, v, end, d', q') → Progress(cx, op, sz, v, first, d', s', m') → Reaches(cx, done, next(before), Regs::asUser(q'), s', m')): Reaches(cx, done, StringInstr::runBatch(wide(op, sz), next), Regs::asUser(q), s, m) {
+        let c = total(op, v);
+        let n = count(q);
+        let w = wide(op, sz);
+        let r = Regs::asUser(q);
+        have covered: Covered(op) = covered_by(cx.own, op, sz, v, run.ready);
+        have fits: Le(d, c) = le_of_lt(d, c, some);
+        have low: Le(first, d) = le_trans(first, way.at, d, way.least, way.most);
+        have whole: d + (c - d) == c = le_add(d, c, fits);
+        have left: n == c - d = count_is(op, sz, v, v with { rip = end }, d, v.mem, r, counts, Refl(), now.regs);
+        have some': Lt(0, c - d) = some_left(d, c, some);
+        let reach = reached(run.ready.up, now);
+        let see = sources(op, sz, v, m);
+        have place: Places(cx, op, sz, q, c - d) = places(cx := cx, see := see, want := want(op, sz, v), op, sz, q, word(op, sz, q, m), c - d, given(cx, op, sz, v, d, m, q, run.ready, reach, c - d, whole, |twice| since(run, low, fits, now, twice)), row(cx, op, sz, v, d, m, q, run.ready, way.half.torn, reach, c - d, whole));
+        let before = r.flags;
+        let tail = |t: Nat, last: Prog<Unit>, over: Bool| Sem::bind(Sem::when(over, Access::fence(Fence::buffered(BufferedFence::endString))), |_| Sem::when(! over, Sem::bind(StringInstr::probeLast(w, last), |_| next(before))));
+        let judge = |t: Nat, last: Prog<Unit>, r: Regs| tail(t, last, beq(t, n) || (StringInstr::compares(w) && (! StringInstr::continues(w, r.flags))));
+        let count = |t: Nat, last: Prog<Unit>| Sem::bind(ReadWrite::writeGpr(Size::b64, Gpr::rcx, Bits::ofNat(64, n - t)), |_| Sem::bind(Sem::regs, |r| judge(t, last, r)));
+        let rest = |t: Nat, last: Prog<Unit>| Sem::bind(StringInstr::advance(w, t), |_| count(t, last));
+        let after = |t: Nat| Sem::bind(Sem::detach(StringInstr::recheck(w, t - 1)), |last| rest(t, last));
+        have quiet: StringInstr::compares(w) == false = compares_not(op, covered, sz);
+        have ends: (t: Nat, m': Bytewise) → Le(d + t, c) → Or::<Lt(0, t), cx.env.start.systemFlags.rf == false> → Progress(cx, op, sz, v, first, d, s, m') → Halfway(op, sz, v, d + t, m') → Reaches(cx, done, after(t), r, s, m') = |t, m', fits', moved, way', half| {
+            let look = StringInstr::recheck(w, t - 1)(cx.env, r);
+            let last = Prog::bind(look, |x| Prog::ret(x.fst));
+            let q' = onward(op, sz, q, t);
+            have now': Now(cx, op, sz, v, end, d + t, q') = onward_now(covered, counts, t, fits', now);
+            have found: Prog::Looks(cx.own, Frames::place(cx.frames), Seen::all(m'), PageFault(cx.own), |_| Unit, last) = Prog::looks_then(|x| Prog::ret(x.fst), look, recheck(cx := cx, see := Seen::all(m'), op, covered, sz, q, c - d, place, t - 1, last_of(t, c - d, some', in_rest(d, t, c - d, c, whole, fits'))), |_, k| k.fst);
+            have by_over: (b: Bool) → beq(t, n) == b → Reaches(cx, done, tail(t, last, b), Regs::asUser(q'), s, m') = |b| match b {
+                true => |e| {
+                    have all: d + t == c = chain(map_eq(|x: Nat| d + x, _, _, chain(same_nat(t, n, e), left)), whole);
+                    over(q', s, m', eq_subst_r(|x: Nat| Now(cx, op, sz, v, end, x, q'), all, now'), eq_subst_r(|x: Nat| Halfway(op, sz, v, x, m'), all, half))
+                },
+                false => |e| {
+                    have less: Lt(d + t, c) = lt_of_le_of_ne(d + t, c, fits', |all| other_nat(e, chain(rest_alone(d, t, c - d, c, all, whole), flip(left))));
+                    have still: d + t == d → cx.env.start.systemFlags.rf == false = |same| match moved {
+                        Inl(l) => false_elim(not_still(d, t, same, l)),
+                        Inr(e) => e
+                    };
+                    Reaches::then(cx := cx, |_| next(before), StringInstr::probeLast(w, last), probed_last(run, fits', now', moved_on(d + t, le_add_r(d, t), way', half), last, found, |s', way''| goes(d + t, q', s', m', before, le_add_r(d, t), less, still, now', way'')))
+                }
+            };
+            have judged: Reaches(cx, done, judge(t, last, Regs::asUser(q')), Regs::asUser(q'), s, m') = eq_subst_r(|b: Bool| Reaches(cx, done, tail(t, last, beq(t, n) || (b && (! StringInstr::continues(w, (Regs::asUser(q')).flags)))), Regs::asUser(q'), s, m'), flip(quiet), by_over(beq(t, n) || false, flip(or_none(beq(t, n)))));
+            Reaches::known(cx := cx, done := done, q := q, q' := q, |last| rest(t, last), Sem::detach(StringInstr::recheck(w, t - 1)), last, Refl(), Reaches::known(cx := cx, done := done, q := q, q' := advanced(op, sz, q, t), |_| count(t, last), StringInstr::advance(w, t), (), advance_is(op, covered, sz, cx.env, q, reach.up, t), Reaches::known(cx := cx, done := done, q := advanced(op, sz, q, t), q' := q', |_: Unit| Sem::bind(Sem::regs, |r: Regs| judge(t, last, r)), ReadWrite::writeGpr(Size::b64, Gpr::rcx, Bits::ofNat(64, n - t)), (), write_is(cx.env, advanced(op, sz, q, t), Gpr::rcx, Bits::ofNat(64, n - t)), judged)))
+        };
+        have safe: Clean(cx, s, m) = clean(run.resumes, fits, way);
+        Reaches::look(cx := cx, mid := |_| Unit, |_| Sem::bind(StringInstr::choosePlan(w, n), |plan| Sem::bind(StringInstr::elements(w, plan), after)), StringInstr::probeNext(w), safe, probe_next(op, covered, sz, q, c - d, some', place), |_, _| Reaches::look(cx := cx, mid := |plan| Le(Succ(plan.ahead), n), |plan| Sem::bind(StringInstr::elements(w, plan), after), StringInstr::choosePlan(w, n), safe, chosen_plan(op, covered, sz, q, n, eq_subst_r(|x: Nat| Lt(0, x), flip(left), some')), |plan, within| batch(run, fits, now, way, plan, eq_subst_r(|x: Nat| Le(Succ(plan.ahead), x), left, within), after, |t, m', fits', moved, way', half| ends(t, m', fits', match moved {
+            Inl(l) => Inl(l),
+            Inr(e) => Inr(e.snd)
+        }, way', half))))
     }
 }
