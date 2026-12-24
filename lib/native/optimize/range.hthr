@@ -204,7 +204,7 @@ namespace Native {
             (by omega, by omega)
         }
 
-        theorem count_within(n, c: Nat, x: BitVec(n), e: x.toNat() == c, h: c <= n): Within(Range::mk(0, n), x.toNat()) { (nonneg(_), carry(|m: Nat| m <= n, _, _, flip(e), h)) }
+        theorem count_within(n, c: Nat, x: BitVec(n), e: x.toNat() == c, h: c <= n): Within(Range::mk(0, n), x.toNat()) { (nonneg(_), carry(|m: Nat| m <= n, _, _, e, h)) }
 
         theorem unary_within(k: Unary, n: Nat, a: Range, x: BitVec(n), i: Within(a, x.toNat())): Within(Range::unary(k, n, a), BitVec::toNat(unary_of(k, x))) {
             match k {
@@ -266,7 +266,7 @@ namespace Native {
 
         theorem right_within(n: Nat, a, b: Range, x: BitVec(n), y: Nat, i: Within(a, x.toNat()), j: Within(b, y)): Within(Range::right(n, a, b), BitVec::toNat(BitVec::shift_right(x, y))) {
             let P = |r: Range| Within(r, BitVec::toNat(BitVec::shift_right(x, y)));
-            either_way(P, _, _, _, |_| carry(|m: Nat| Within(Range::mk(div(a.lo, pow(2, b.hi)), div(a.hi, pow(2, b.lo))), m), _, _, flip(BitVec::toNat_shift_right(n, x, y)), (div_le_div(_, _, _, _, i.fst, powers(_, _, j.snd), pow_two_pos(_)), div_le_div(_, _, _, _, i.snd, powers(_, _, j.fst), pow_two_pos(_)))), |_| (nonneg(_), le_trans(_, _, _, (Word::shift_right_known(n, x, y)).left, i.snd)))
+            either_way(P, _, _, _, |_| carry(|m: Nat| Within(Range::mk(div(a.lo, pow(2, b.hi)), div(a.hi, pow(2, b.lo))), m), _, _, BitVec::toNat_shift_right(n, x, y), (div_le_div(_, _, _, _, i.fst, powers(_, _, j.snd), pow_two_pos(_)), div_le_div(_, _, _, _, i.snd, powers(_, _, j.fst), pow_two_pos(_)))), |_| (nonneg(_), le_trans(_, _, _, (Word::shift_right_known(n, x, y)).left, i.snd)))
         }
 
         theorem shift_within(k: Shift, n: Nat, a, b: Range, x, y: BitVec(n), i: Within(a, x.toNat()), j: Within(b, y.toNat())): Within(Range::shift(k, n, a, b), BitVec::toNat(shift_of(k, x, y))) {
@@ -278,11 +278,11 @@ namespace Native {
         }
 
         theorem not_zero(n: Nat, y: BitVec(n), h: BitVec::eq_bit(y, BitVec::zero()) == false): 0 < y.toNat() {
-            let go: (y.toNat() == 0 → Empty) = |e| BitVec::ne_of_eq_bit(n, y, BitVec::zero(), h)(BitVec::toNat_inj(_, _, chain(e, flip(BitVec::toNat_zero(n)))));
+            let go: (y.toNat() == 0 → Empty) = |e| BitVec::ne_of_eq_bit(n, y, BitVec::zero(), h)(BitVec::toNat_inj(_, _, e.trans(BitVec::toNat_zero(n).symm)));
             by omega
         }
 
-        theorem quotient_within(n: Nat, a, b: Range, x, y: BitVec(n), i: Within(a, x.toNat()), j: Within(b, y.toNat()), p: 0 < y.toNat()): Within(Range::divide(Divide::quotient, n, a, b), BitVec::toNat(BitVec::udiv(x, y))) { carry(|m: Nat| Within(Range::mk(div(a.lo, b.hi), div(a.hi, max(b.lo, 1))), m), _, _, flip(BitVec::toNat_udiv(x, y, p)), (div_le_div(_, _, _, _, i.fst, j.snd, p), div_le_div(_, _, _, _, i.snd, max_le(_, _, _, j.fst, p), le_max_r(b.lo, 1)))) }
+        theorem quotient_within(n: Nat, a, b: Range, x, y: BitVec(n), i: Within(a, x.toNat()), j: Within(b, y.toNat()), p: 0 < y.toNat()): Within(Range::divide(Divide::quotient, n, a, b), BitVec::toNat(BitVec::udiv(x, y))) { carry(|m: Nat| Within(Range::mk(div(a.lo, b.hi), div(a.hi, max(b.lo, 1))), m), _, _, BitVec::toNat_udiv(x, y, p).symm, (div_le_div(_, _, _, _, i.fst, j.snd, p), div_le_div(_, _, _, _, i.snd, max_le(_, _, _, j.fst, p), le_max_r(b.lo, 1)))) }
 
         theorem remainder_within(n: Nat, a, b: Range, x, y: BitVec(n), i: Within(a, x.toNat()), j: Within(b, y.toNat()), p: 0 < y.toNat()): Within(Range::divide(Divide::remainder, n, a, b), BitVec::toNat(BitVec::urem(x, y))) {
             let e = BitVec::toNat_urem(x, y);
@@ -290,7 +290,7 @@ namespace Native {
             let l = j.snd;
             either_way(|r: Range| Within(r, BitVec::toNat(BitVec::urem(x, y))), _, _, _, |t| {
                 let less = mod_of_lt(x.toNat(), y.toNat(), le_trans(_, _, _, nat_lift_le(_, _, i.snd), le_trans(_, _, _, yes_le(_, _, t), j.fst)));
-                carry(|m: Nat| Within(a, m), _, _, flip(chain(e, less)), i)
+                carry(|m: Nat| Within(a, m), _, _, e.trans(less), i)
             }, |_| {
                 let low = mod_lt(x.toNat(), y.toNat(), p);
                 let up = mod_le(x.toNat(), y.toNat());

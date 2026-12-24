@@ -98,13 +98,13 @@ namespace Elf {
     // ## Instructions one after another
     theorem ins_run({ own: Rights }, f: Native::Frame(own), is_: List<Native::Ins>): (la: Linear) → (s: Native::Mach) → (v: View) → Native::Runs_(own, f, is_, s) → Native::Holds(own, f, s, v) → v.rip = la → Native::Lines(own, la, ins_lines(is_)) → Native::Gets(own, Native::frame_shown(f), v, Native::after_bytes(la, Native::code_size(ins_lines(is_))), Native::after_all(is_)(s)) {
         match is_ {
-            Nil => λ la s v _ h at_ _ => Eventually::now(v, (h, chain(at_, flip(Native::after_none(la))))),
+            Nil => λ la s v _ h at_ _ => Eventually::now(v, (h, Eq::trans(at_, Native::after_none(la)))),
             Cons(i, is_) with (ih) => λ la s v runs h at_ there => {
                 let one := Native::lines_of(Native::ins_code(i));
                 let ok := Native::both_true(_, _, runs.ok);
                 let two := Native::lines_append(own, la, one, ins_lines(is_), there);
-                have end: Native::after_bytes(Native::after_bytes(la, Native::code_size(one)), Native::code_size(ins_lines(is_))) = Native::after_bytes(la, Native::code_size(ins_lines(Cons(i, is_)))) := chain(Native::after_two(la, _, _), map_eq(Native::after_bytes(la), _, _, flip(Native::size_append(one, ins_lines(is_)))));
-                Eventually::then(Native::ins_runs(f, i, la, s, v, (ok.fst, runs.mem.fst), h, at_, two.fst), λ w g => Native::gets_same(own, Native::frame_shown(f), _, w, _, _, end, ih(_, _, w, Native::Runs_::mk(ok.snd, runs.mem.snd), g.fst, chain(g.snd, Native::past_size(la, one)), two.snd)))
+                have end: Native::after_bytes(Native::after_bytes(la, Native::code_size(one)), Native::code_size(ins_lines(is_))) = Native::after_bytes(la, Native::code_size(ins_lines(Cons(i, is_)))) := Eq::trans(Native::after_two(la, _, _), map_eq(Native::after_bytes(la), _, _, Native::size_append(one, ins_lines(is_))));
+                Eventually::then(Native::ins_runs(f, i, la, s, v, (ok.fst, runs.mem.fst), h, at_, two.fst), λ w g => Native::gets_same(own, Native::frame_shown(f), _, w, _, _, end, ih(_, _, w, Native::Runs_::mk(ok.snd, runs.mem.snd), g.fst, g.snd.trans(Native::past_size(la, one)), two.snd)))
             }
         }
     }
@@ -113,7 +113,7 @@ namespace Elf {
     theorem no_index(a, x: Bits(64)): (a + 0) + x = a + x { map_eq(λ(a: Bits(64)) => a + x, _, _, Linear::plus_zero(a)) }
 
     // Where the store `k` bytes on goes.
-    theorem kept_at(s: Native::Mach, home: Linear, base: s.at(9) = home, k: Nat, small: k < 2147483648): Native::ref_address(s, Native::Ref::mk(9, None, BitVec::ofNat(k))) = BitVec::add(home, BitVec::ofNat(k)) { chain(no_index(s.at(9), _), cong_args(λ(a: Linear)(d: Bits(64)) => BitVec::add(a, d), base, Native::small_far(k, small))) }
+    theorem kept_at(s: Native::Mach, home: Linear, base: s.at(9) = home, k: Nat, small: k < 2147483648): Native::ref_address(s, Native::Ref::mk(9, None, BitVec::ofNat(k))) = BitVec::add(home, BitVec::ofNat(k)) { no_index(s.at(9), _).trans(cong_args(λ(a: Linear)(d: Bits(64)) => BitVec::add(a, d), base, Native::small_far(k, small))) }
 
     theorem later_fits(k, n, m: Nat, h: k + 8 * Succ(n) <= m): 8 + k + 8 * n <= m { by omega }
 
@@ -124,7 +124,7 @@ namespace Elf {
     theorem words_kept(home: Linear, ps: List<Nat>): (k: Nat) → k + 8 * len(ps) <= 2147483648 → (s: Native::Mach) → s.at(9) = home → Native::after_all(keep_words(ps)(k))(s) = Native::Mach::mk(s.at, Native::Memory::mk(Bytewise::store(s.mem.bytes, home, k, map(ps, s.at)), s.mem.world)) {
         match ps {
             Nil => λ _ _ _ _ => Refl(),
-            Cons(p, ps) with (ih) => λ k low s base => chain(map_eq(λ(a: Linear) => Native::after_all(keep_words(ps)(8 + k))(Native::Mach::mk(s.at, Native::Memory::write(s.mem, 8, a, s.at(p)))), _, _, chain(kept_at(s, home, base, k, starts_below(k, _, _, low)), flip(Bytewise::spot_is(home, k)))), ih(8 + k, later_fits(k, _, _, low), Native::Mach::mk(s.at, Native::Memory::write(s.mem, 8, Bytewise::spot(home, k), s.at(p))), base))
+            Cons(p, ps) with (ih) => λ k low s base => map_eq(λ(a: Linear) => Native::after_all(keep_words(ps)(8 + k))(Native::Mach::mk(s.at, Native::Memory::write(s.mem, 8, a, s.at(p)))), _, _, kept_at(s, home, base, k, starts_below(k, _, _, low)).trans(Bytewise::spot_is(home, k).symm)).trans(ih(8 + k, later_fits(k, _, _, low), Native::Mach::mk(s.at, Native::Memory::write(s.mem, 8, Bytewise::spot(home, k), s.at(p))), base))
         }
     }
 }

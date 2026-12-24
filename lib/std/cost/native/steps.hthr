@@ -55,7 +55,7 @@ namespace Native {
             None => λ no => Option::none_ne_some(t, no, _),
             Some(x) => match b {
                 None => λ no => Option::none_ne_some(t, no, _),
-                Some(y) => λ is => ⟨x, ⟨y, ⟨Refl(), ⟨Refl(), flip(Option::some_inj(_, _, is))⟩⟩⟩⟩,
+                Some(y) => λ is => ⟨x, ⟨y, ⟨Refl(), ⟨Refl(), Option::some_inj(_, _, is)⟩⟩⟩⟩,
             },
         }
     }
@@ -278,8 +278,8 @@ namespace Native {
 
     theorem less_holds({ ts: Scope() }, { args: ℕ → ℕ }, { w: Width }, e: Env(ts), x, y: Place(ts, Ty::word(w)), h: (look(e, x)).toNat() < (look(e, y)).toNat()): Fact(seen(args, e), (x.n, y.n)) {
         ⟨⟨place_below(x), place_below(y)⟩, λ a b p q => {
-            let one := Option::some_inj(_, _, chain(flip(held_look(e, x)), p));
-            let two := Option::some_inj(_, _, chain(flip(held_look(e, y)), q));
+            let one := Option::some_inj(_, _, held_look(e, x).symm.trans(p));
+            let two := Option::some_inj(_, _, held_look(e, y).symm.trans(q));
             rw(-one, -two);
             ⟨h, BitVec::toNat_lt_pow(look(e, y))⟩
         }⟩
@@ -319,7 +319,7 @@ namespace Native {
                     let ⟨x, ⟨is, ⟨is_n, more⟩⟩⟩ := first_top_is(_, n, xs, t, above);
                     let fact := all(x, is);
                     let ⟨b, there⟩ := held_there(e, x.snd, fact.left.right);
-                    let less := fact.right(a, b, chain(mapped(held(e), is_n), at), there);
+                    let less := fact.right(a, b, mapped(held(e), is_n).trans(at), there);
                     le_trans(_, _, _, le_of_lt(_, _, less.left), ih(x.snd, b, t, there, more))
                 },
             },
@@ -334,7 +334,7 @@ namespace Native {
                 let ⟨x, ⟨is, ⟨is_n, more⟩⟩⟩ := first_top_is(_, n, xs, t, is);
                 let fact := all(x, is);
                 let ⟨b, there⟩ := held_there(e, x.snd, fact.left.right);
-                let less := fact.right(a, b, chain(mapped(held(e), is_n), at), there);
+                let less := fact.right(a, b, mapped(held(e), is_n).trans(at), there);
                 ⟨lt_of_lt_of_le(_, _, _, less.left, highest_right(e, h, xs, all, _, x.snd, b, t, there, more)), lt_of_le_lt(_, _, _, less.left, less.right)⟩
             },
         }
@@ -380,7 +380,7 @@ namespace Native {
                         rw(same_place);
                         place_below(x)
                     }, is: λ p at => {
-                        let old := Option::some_inj(_, _, chain(flip(chain(mapped(held(e), same_place), held_look(e, x))), at));
+                        let old := Option::some_inj(_, _, mapped(held(e), same_place).trans(held_look(e, x)).symm.trans(at));
                         rw(-old);
                         ⟨next_number(look(e, x), look(e, y), b.known(1, is_one_is(_, one)), fits), less⟩
                     }
@@ -414,7 +414,7 @@ namespace Native {
                 None => λ no => Option::none_ne_some(u, no, _),
                 Some(d) => match d {
                     0 => λ no => Option::none_ne_some(u, no, _),
-                    e + 1 => λ is => ⟨t, ⟨e, ⟨Refl(), ⟨Refl(), flip(Option::some_inj(_, _, is))⟩⟩⟩⟩,
+                    e + 1 => λ is => ⟨t, ⟨e, ⟨Refl(), ⟨Refl(), Option::some_inj(_, _, is)⟩⟩⟩⟩,
                 },
             },
         }

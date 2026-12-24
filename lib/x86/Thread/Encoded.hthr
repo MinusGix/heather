@@ -45,7 +45,7 @@ namespace AsmLine {
     theorem version_grows(x: Nat, a, b, c, d: Bool, first: a == true → c == true, more: b == true → d == true): Le(version(0, a, b), version(x, c, d)) {
         match a generalizing (first) {
             true => match b generalizing (more) {
-                true => eq_subst_r(|c: Bool| Le(2, version(x, c, d)), flip(first(Refl())), eq_subst_r(|d: Bool| Le(2, version(x, true, d)), flip(more(Refl())), le_max_r(x, 2))),
+                true => eq_subst_r(|c: Bool| Le(2, version(x, c, d)), first(Refl()), eq_subst_r(|d: Bool| Le(2, version(x, true, d)), more(Refl()).symm, le_max_r(x, 2))),
                 false => le_of_leb(0, version(x, c, d), Refl())
             },
             false => le_of_leb(0, version(x, c, d), Refl())

@@ -67,7 +67,7 @@ impl Ast<'_> {
             // The tree already means the same. Only the formatter needs these.
             Character(_) | BorrowMut(_) | ImplicitUnit(_) | Record(_) | Definition(_) | Induction(_) | PrefixCapture(_)
             | QuestionHole(_) | Goal(..) | Fills(..) | HaveParts(_) | BindingMatch(_) | Action(..) | RunFirst(..) | Calculation(_) | Signature(_)
-            | BracedPattern(_) => return None,
+            | BracedPattern(_) | NamedTuple(..) => return None,
 
             Modifier(_, word) => match self[word.kind] {
                 "priv" | "interface" => return None,
@@ -105,7 +105,6 @@ impl Ast<'_> {
             Method(name, ..) => (name.span, format!("a field can't be written as a `fn`. Write `{0}(x: A): B` in a class or structure, and `{0} := λ x => …` in an instance", self[name.kind])),
             SpecField(name) => (name.span, format!("`spec` is not supported. Write `{}` without it", self[name.kind])),
             Move(name) => (name.span, format!("`move` is not supported: {OWNERSHIP}. Leave it out")),
-            NamedResult(id, _) => (self[id].span, "a function gives back one value. Write its type as `A × B`, or declare a structure with these fields".into()),
 
             Require(id, _) => (self[id].span, "`require` is not supported. Take the proof as a parameter".into()),
             Invert(id, _) => (self[id].span, "`invert` is not supported. Write `match x { … }`".into()),

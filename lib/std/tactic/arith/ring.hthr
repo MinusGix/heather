@@ -643,11 +643,11 @@ namespace NatExpr {
             mul: imul,
             same: λ x y => x = y,
             refl: λ x => Refl(),
-            symm: λ x y h => sym(x, y, h),
+            symm: λ x y h => h.symm,
             trans: λ x y z h g => trans(x, y, z, h, g),
             of_nat: OfNat,
             of_nat_zero: Refl(),
-            of_nat_succ: λ n => sym(_, _, iadd_comm(OfNat(n), OfNat(1))),
+            of_nat_succ: λ n => iadd_comm(OfNat(n), OfNat(1)),
             add_congr: λ x x2 y y2 h g => by rw(h, g),
             add_assoc: iadd_assoc,
             add_comm: iadd_comm,
@@ -712,7 +712,7 @@ namespace NatExpr {
 
     // `by ring` on ℕ. The two lists stand for the same atoms.
     theorem same_of_int(xs: List<Nat>, a, b: NatExpr, h: int_value(a, xs) = int_value(b, xs)): value(a, xs) = value(b, xs) {
-        ofnat_inj(_, _, trans(_, _, _, sym(_, _, value_to_int(a, xs)), trans(_, _, _, h, value_to_int(b, xs))))
+        ofnat_inj(_, _, Eq::trans(value_to_int(a, xs), h.trans(value_to_int(b, xs))))
     }
 
     theorem int_of_same(xs: List<Nat>, a, b: NatExpr, h: value(a, xs) = value(b, xs)): int_value(a, xs) = int_value(b, xs) {
@@ -745,11 +745,11 @@ namespace NatExpr {
         Reads::mk(NAdd(NConst(1), a.expr), parts)
     }
 
-    inst fn reads_pow_mul({ xs: List<Nat> }, { x, m, n: Nat }, inst a: Reads(xs, (x ^ m) ^ n)) → Reads(xs, x ^ (m * n)) { Reads::mk(a.expr, trans(_, _, _, a.means, sym(_, _, pow_mul(x, m, n)))) }
+    inst fn reads_pow_mul({ xs: List<Nat> }, { x, m, n: Nat }, inst a: Reads(xs, (x ^ m) ^ n)) → Reads(xs, x ^ (m * n)) { Reads::mk(a.expr, a.means.trans(pow_mul(x, m, n).symm)) }
 
     inst fn reads_pow_add({ xs: List<Nat> }, { x, m, n: Nat }, inst a: Reads(xs, x ^ m), inst b: Reads(xs, x ^ n)) → Reads(xs, x ^ (m + n)) {
         have parts: value(a.expr, xs) * value(b.expr, xs) = x ^ m * x ^ n := by rw(a.means, b.means);
-        Reads::mk(NMul(a.expr, b.expr), trans(_, _, _, parts, sym(_, _, pow_add(x, m, n))))
+        Reads::mk(NMul(a.expr, b.expr), parts.trans(pow_add(x, m, n).symm))
     }
 
     inst fn reads_pow_succ({ xs: List<Nat> }, { x, n: Nat }, inst a: Reads(xs, x ^ n), inst b: Reads(xs, x)) → Reads(xs, x ^ Succ(n)) {
@@ -764,7 +764,7 @@ namespace NatExpr {
     // From the numbers to what was read, and back.
     theorem read_same(xs: List<Nat>, x, y: Nat, a: Reads(xs, x), b: Reads(xs, y), d, e: NatExpr, ha: a.expr = d, hb: b.expr = e, h: x = y): value(d, xs) = value(e, xs) {
         rw(-ha, -hb);
-        trans(_, _, _, a.means, trans(_, _, _, h, sym(_, _, b.means)))
+        a.means.trans(h.trans(b.means.symm))
     }
 
     theorem same_of_reads(xs: List<Nat>, x, y: Nat, a: Reads(xs, x), b: Reads(xs, y), d, e: NatExpr, ha: a.expr = d, hb: b.expr = e, h: value(d, xs) = value(e, xs)): x = y {
@@ -772,6 +772,6 @@ namespace NatExpr {
             rw(ha, hb);
             h
         };
-        trans(_, _, _, sym(_, _, a.means), trans(_, _, _, back, b.means))
+        Eq::trans(a.means, back.trans(b.means))
     }
 }

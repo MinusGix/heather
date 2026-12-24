@@ -26,15 +26,15 @@ import self::write;
 namespace Loop<S, R>({ m: S → Nat }, { P: S → Sort }, { test: (s: S) → Decide<P(s)> }, { after: (s: S) → P(s) → S }, { less: (s: S) → (h: P(s)) → m(after(s, h)) < m(s) }, { result: S → R }, l: Loop<S, R>, known: l = Loop::repeat(m, P, test, after, less, result)) {
     // One round, whatever proves that there is one.
     theorem next_is(s, t: S, holds: P(s), same: ∀ h: P(s), after(s, h) = t): Loop::run(l, s) = Loop::run(l, t) {
-        chain(Loop::repeat_unfold(_, _, _, _, _, _, l, known, s), flip(Condition::choose_is(_, _, _, _, λ h => cong_fn(Loop::run(l), flip(same(h))), λ no => false_elim(no(holds)))))
+        Eq::trans(Loop::repeat_unfold(_, _, _, _, _, _, l, known, s), Eq::symm(Condition::choose_is(_, _, _, _, λ h => cong_fn(Loop::run(l), same(h)), λ no => false_elim(no(holds)))))
     }
 
-    theorem ends(s: S, no: ¬P(s)): Loop::run(l, s) = result(s) { chain(Loop::repeat_unfold(_, _, _, _, _, _, l, known, s), Condition::choose_no(_, _, _, no)) }
+    theorem ends(s: S, no: ¬P(s)): Loop::run(l, s) = result(s) { Loop::repeat_unfold(_, _, _, _, _, _, l, known, s).trans(Condition::choose_no(_, _, _, no)) }
 }
 
 // If no round of `k` changes what `f` says, `k` doesn't change it.
 theorem Loop::keeps_value<T, B>({ m: T → Nat }, { P: T → Sort }, { test: (t: T) → Decide<P(t)> }, { after: (t: T) → P(t) → T }, { less: (t: T) → (h: P(t)) → m(after(t, h)) < m(t) }, k: Loop<T, T>, known: k = Loop::repeat(m, P, test, after, less, λ t => t), f: T → B, round: ∀ t: T, ∀ h: P(t), f(t) = f(after(t, h)), t: T): f(t) = f(Loop::run(k, t)) {
-    Loop::repeat_rule(k, known, λ now => f(t) = f(now), λ now => f(t) = f(now), λ now h so_far => chain(so_far, round(now, h)), λ _ _ so_far => so_far, t, Refl())
+    Loop::repeat_rule(k, known, λ now => f(t) = f(now), λ now => f(t) = f(now), λ now h so_far => so_far.trans(round(now, h)), λ _ _ so_far => so_far, t, Refl())
 }
 
 // # `n` rounds at once
@@ -68,18 +68,18 @@ fn Rounds<S, T>(n, m: Nat, one: (i: Nat) → S → i < m → S, round: (i: Nat) 
 theorem one_by_one_on<S, B>({ n, m: Nat }, one: (i: Nat) → S → i < m → S, f: Nat → S → B, each: ∀ i: Nat, ∀ s: S, ∀ h: i < m, f(i, s) = f(Succ(i), one(i, s, h)), i: Nat, there: i + n <= m, s: S): f(i, s) = f(i + n, one_by_one(n, λ j less s => one(i + j, s, Lanes::in_block(there, less)), s)) {
     one_by_one_rule(n, _, λ j now => f(i, s) = f(i + j, now), λ j less now so_far => {
         have next: Succ(i + j) = i + Succ(j) := by omega;
-        chain(so_far, chain(each(i + j, now, Lanes::in_block(there, less)), cong_fn(λ k => f(k, one(i + j, now, Lanes::in_block(there, less))), next)))
+        so_far.trans(each(i + j, now, Lanes::in_block(there, less)).trans(cong_fn(λ k => f(k, one(i + j, now, Lanes::in_block(there, less))), next)))
     }, s, cong_fn(λ k => f(k, s), by omega))
 }
 
 // # What a round can do
 // The variables of a loop are a pair of the kernel, `Sigma`.
-theorem one_by_one_both<S, S'>(n: Nat, one: (j: Nat) → j < n → S → S, one': (j: Nat) → j < n → S' → S', s: Sigma(λ(_: S) => S')): @one_by_one(Sigma(λ(_: S) => S'), n, λ j less s => (one(j, less, s.fst), one'(j, less, s.snd)), s) = (one_by_one(n, one, s.fst), one_by_one(n, one', s.snd)) {
+theorem one_by_one_both<S, S'>(n: Nat, one: (j: Nat) → j < n → S → S, one': (j: Nat) → j < n → S' → S', s: S × S'): @one_by_one(S × S', n, λ j less s => (one(j, less, s.fst), one'(j, less, s.snd)), s) = (one_by_one(n, one, s.fst), one_by_one(n, one', s.snd)) {
     match n generalizing (one, one') {
         Zero => Refl(),
         Succ(n) with (before) => {
             let so_far := before(λ j less => one(j, earlier(less)), λ j less => one'(j, earlier(less)));
-            cong_fn(λ(s: Sigma(λ(_: S) => S')) => ((one(n, below_next(n), s.fst), one'(n, below_next(n), s.snd)): Sigma(λ(_: S) => S')), so_far)
+            cong_fn(λ(s: S × S') => ((one(n, below_next(n), s.fst), one'(n, below_next(n), s.snd)): S × S'), so_far)
         }
     }
 }
@@ -92,18 +92,18 @@ theorem one_by_one_add<A>({ op: A → A → A }, laws: CommMonoid<A>(op), { n: N
     have singly: ∀ h: n <= n, one_by_one(n, λ j less total => op(total, value(j, less)), s) = op(s, Below::below(laws, value, n, h)) := one_by_one_rule(n, λ j less total => op(total, value(j, less)), λ j now => ∀ h: j <= n, now = op(s, Below::below(laws, value, j, h)),
         λ j less now so_far h => {
             have before: j <= n := by omega;
-            chain(cong_fn(λ t => op(t, value(j, less)), so_far(before)), chain(monoid.assoc(_, _, _), cong_fn(op(s), flip(Below::next(laws, value, j, less)))))
-        }, s, λ h => flip(monoid.unit_r(s)));
-    have at_once: Below::below(laws, value, 0 + len(b.items), there) = op(monoid.unit, CommMonoid::total(laws, b.items)) := Below::more(laws, value, 0, b.items, nat_nonneg(n), there, λ j h less => chain(gives(j, by omega), cong_fn(λ v => Some(v), Below::same_value(laws, value, by omega, _, _))));
-    chain(singly(le_refl(n)), cong_fn(op(s), chain(Below::same(laws, value, by omega, _, there), chain(at_once, monoid.unit_l(_)))))
+            cong_fn(λ t => op(t, value(j, less)), so_far(before)).trans(monoid.assoc(_, _, _).trans(cong_fn(op(s), Below::next(laws, value, j, less).symm)))
+        }, s, λ h => monoid.unit_r(s));
+    have at_once: Below::below(laws, value, 0 + len(b.items), there) = op(monoid.unit, CommMonoid::total(laws, b.items)) := Below::more(laws, value, 0, b.items, nat_nonneg(n), there, λ j h less => gives(j, by omega).trans(cong_fn(λ v => Some(v), Below::same_value(laws, value, by omega, _, _))));
+    singly(le_refl(n)).trans(cong_fn(op(s), Eq::trans(Below::same(laws, value, by omega, _, there), at_once.trans(monoid.unit_l(_)))))
 }
 
 namespace Rounds({ n, m: Nat }) {
     // Two things in one loop that don't look at each other.
     theorem both<S, S', T, T'>({ one: (i: Nat) → S → i < m → S }, { round: (i: Nat) → i + n <= m → T → T }, { finish: T → S }, { one': (i: Nat) → S' → i < m → S' }, { round': (i: Nat) → i + n <= m → T' → T' }, { finish': T' → S' }, p: Rounds(n, m, one, round, finish), q: Rounds(n, m, one', round', finish')):
-        @Rounds(Sigma(λ(_: S) => S'), Sigma(λ(_: T) => T'), n, m, λ i s h => (one(i, s.fst, h), one'(i, s.snd, h)), λ i there t => (round(i, there, t.fst), round'(i, there, t.snd)), λ t => (finish(t.fst), finish'(t.snd)))
+        @Rounds(S × S', T × T', n, m, λ i s h => (one(i, s.fst, h), one'(i, s.snd, h)), λ i there t => (round(i, there, t.fst), round'(i, there, t.snd)), λ t => (finish(t.fst), finish'(t.snd)))
     {
-        λ i there t => chain(binary(λ a b => ((a, b): Sigma(λ(_: S) => S')), _, _, _, _, p(i, there, t.fst), q(i, there, t.snd)), flip(one_by_one_both(n, λ j less s => one(i + j, s, Lanes::in_block(there, less)), λ j less s => one'(i + j, s, Lanes::in_block(there, less)), (finish(t.fst), finish'(t.snd)))))
+        λ i there t => binary(λ a b => ((a, b): S × S'), _, _, _, _, p(i, there, t.fst), q(i, there, t.snd)).trans(one_by_one_both(n, λ j less s => one(i + j, s, Lanes::in_block(there, less)), λ j less s => one'(i + j, s, Lanes::in_block(there, less)), (finish(t.fst), finish'(t.snd))).symm)
     }
 
     // `total := op(total, value(i))`, with `t` totals side by side. `gather` makes them out of `n` values.
@@ -114,8 +114,8 @@ namespace Rounds({ n, m: Nat }) {
             let sum := CommMonoid::total(laws);
             let b := block(i, there);
             let c := gather(b);
-            have more: sum(pairwise(op, totals.items, c.items)) = op(sum(totals.items), sum(b.items)) := chain(CommMonoid::of_pairwise(laws, _, _, chain(totals.full, flip(c.full))), cong_fn(op(sum(totals.items)), keeps(b)));
-            chain(cong_fn(op(start), more), chain(flip(laws.laws.monoid.assoc(_, _, _)), flip(one_by_one_add(laws, λ j less => value(i + j, Lanes::in_block(there, less)), b, λ j less => gives(i, j, there, _, less), op(start, sum(totals.items))))))
+            have more: sum(pairwise(op, totals.items, c.items)) = op(sum(totals.items), sum(b.items)) := CommMonoid::of_pairwise(laws, _, _, totals.full.trans(c.full.symm)).trans(cong_fn(op(sum(totals.items)), keeps(b)));
+            cong_fn(op(start), more).trans(Eq::trans(laws.laws.monoid.assoc(_, _, _), one_by_one_add(laws, λ j less => value(i + j, Lanes::in_block(there, less)), b, λ j less => gives(i, j, there, _, less), op(start, sum(totals.items))).symm))
         }
     }
 
@@ -146,7 +146,7 @@ namespace Lanes {
     }
 
     // Goes on by `n` places as long as `go` says yes for all of them.
-    fn rounds_while<T>(n, m: Nat, some: 0 < n, fits: m < pow(2, 64), go: (i: u64) → There(m, i) = true → Bool, round: (i: Nat) → i + n <= m → T → T, from: u64, start: T) → Sigma(λ(_: u64) => T) {
+    fn rounds_while<T>(n, m: Nat, some: 0 < n, fits: m < pow(2, 64), go: (i: u64) → There(m, i) = true → Bool, round: (i: Nat) → i + n <= m → T → T, from: u64, start: T) → u64 × T {
         let mut i = from;
         let mut wide = start;
         while i.toNat() + n <= m && ! any(stops(n, m, fits, go, i, by omega)) decreases m - i.toNat() {
@@ -158,7 +158,7 @@ namespace Lanes {
 
     theorem none_stops({ n, m: Nat }, { fits: m < pow(2, 64) }, { go: (i: u64) → There(m, i) = true → Bool }, i: u64, there: i.toNat() + n <= m, none: any(stops(n, m, fits, go, i, there)) = false, j: Nat, less: j < n, h: There(m, i + BitVec::ofNat(j)) = true): go(i + BitVec::ofNat(j), h) = true {
         have one: (! go(i + BitVec::ofNat(j), There::yes(by omega))) = false := any_bit_refute(_, _, none, _, nth_mem(_, j, _, nth_list_of(n, _, j, less)));
-        chain(cong_fn(go(i + BitVec::ofNat(j)), Bool::yes_unique(h, _)), data_flip_no(_, one))
+        cong_fn(go(i + BitVec::ofNat(j)), Bool::yes_unique(h, _)).trans(data_flip_no(_, one))
     }
 }
 
@@ -169,15 +169,15 @@ namespace Loop {
     }
 
     // The blocks, and then the other places. `from(i, s)` is what the plain loop gives if it starts there.
-    theorem blocks_same<S, T>(n, m: Nat, some: 0 < n, fits: m < pow(2, 64), { one: (i: Nat) → S → i < m → S }, { round: (i: Nat) → i + n <= m → T → T }, { finish: T → S }, right: Rounds(n, m, one, round, finish), t: Sigma(λ(_: T) => u64)):
-        Loop::run(Loop::count(m, one), (t.snd.toNat(), finish(t.fst))) = Loop::run(Loop::count(m, one), ((Loop::run(Lanes::rounds::loop(n, m, some, fits, round), t)).snd.toNat(), finish((Loop::run(Lanes::rounds::loop(n, m, some, fits, round), t)).fst)))
+    theorem blocks_same<S, T>(n, m: Nat, some: 0 < n, fits: m < pow(2, 64), { one: (i: Nat) → S → i < m → S }, { round: (i: Nat) → i + n <= m → T → T }, { finish: T → S }, right: Rounds(n, m, one, round, finish), t: (wide: T, i: u64)):
+        Loop::run(Loop::count(m, one), (t.i.toNat(), finish(t.wide))) = Loop::run(Loop::count(m, one), ((Loop::run(Lanes::rounds::loop(n, m, some, fits, round), t)).i.toNat(), finish((Loop::run(Lanes::rounds::loop(n, m, some, fits, round), t)).wide)))
     {
         let from := λ(i: Nat)(s: S) => Loop::run(Loop::count(m, one), (i, s));
         Loop::keeps_value(Lanes::rounds::loop(n, m, some, fits, round), Refl(), λ t => from(t.snd.toNat(), finish(t.fst)), λ t more => {
             let i := t.snd.toNat();
             have next: i + n = (t.snd + BitVec::ofNat(n)).toNat() := by omega;
             have on: ∀ there: i + n <= m, from(i, finish(t.fst)) = from((t.snd + BitVec::ofNat(n)).toNat(), finish(round(i, there, t.fst))) :=
-                λ there => chain(one_by_one_on(one, from, λ i s h => count_on(i, s, h), i, there, finish(t.fst)), binary(from, _, _, _, _, next, flip(right(i, there, t.fst))));
+                λ there => Eq::trans(one_by_one_on(one, from, λ i s h => count_on(i, s, h), i, there, finish(t.fst)), binary(from, _, _, _, _, next, right(i, there, t.fst)));
             on(_)
         }, t)
     }
@@ -186,15 +186,15 @@ namespace Loop {
         let from := λ(i: Nat)(s: S) => Loop::run(Loop::count(m, one), (i, s));
         Loop::repeat_rule(Lanes::rounds::loop2(m, fits, one), Refl(), λ p => from(i.toNat(), s) = from(p.fst.toNat(), p.snd), λ p => from(i.toNat(), s) = p.snd, λ p h so_far => {
             have next: Succ(p.fst.toNat()) = (p.fst + 1).toNat() := by omega;
-            have on: ∀ h: p.fst.toNat() < m, from(i.toNat(), s) = from((p.fst + 1).toNat(), one(p.fst.toNat(), p.snd, h)) := λ h => chain(so_far, chain(count_on(p.fst.toNat(), p.snd, h), cong_fn(λ i => from(i, one(p.fst.toNat(), p.snd, h)), next)));
+            have on: ∀ h: p.fst.toNat() < m, from(i.toNat(), s) = from((p.fst + 1).toNat(), one(p.fst.toNat(), p.snd, h)) := λ h => so_far.trans(count_on(p.fst.toNat(), p.snd, h).trans(cong_fn(λ i => from(i, one(p.fst.toNat(), p.snd, h)), next)));
             on(_)
-        }, λ p stop so_far => chain(so_far, Loop::count_done(m, one, p.fst.toNat(), p.snd, stop)), (i, s), Refl())
+        }, λ p stop so_far => so_far.trans(Loop::count_done(m, one, p.fst.toNat(), p.snd, stop)), (i, s), Refl())
     }
 
     theorem count_in_rounds<S, T>(n, m: Nat, some: 0 < n, fits: m < pow(2, 64), { one: (i: Nat) → S → i < m → S }, { round: (i: Nat) → i + n <= m → T → T }, { finish: T → S }, right: Rounds(n, m, one, round, finish), start: T):
         Loop::run(Loop::count(m, one), (0, finish(start))) = Lanes::rounds(n, m, some, fits, round, finish, one, start)
     {
-        chain(blocks_same(n, m, some, fits, right, (start, 0)), rest_same(m, fits, _, _))
+        blocks_same(n, m, some, fits, right, (start, 0)).trans(rest_same(m, fits, _, _))
     }
 }
 
@@ -213,16 +213,16 @@ namespace Loop {
         Loop::keeps_value(Lanes::rounds_while::loop(n, m, some, fits, go, round), Refl(), λ p => from(p.fst, finish(p.snd)), λ p more => {
             let i := p.fst;
             have there: i.toNat() + n <= m := Condition::yes(Nat::le_decide(), Condition::also_left(_, _, more));
-            have none: Lanes::any(Lanes::stops(n, m, fits, go, i, there)) = false := data_flip_yes(_, Condition::also_right(_, _, more));
+            have none: Lanes::any(Lanes::stops(n, m, fits, go, i, there)) = false := cong_fn(λ h => Lanes::any(Lanes::stops(n, m, fits, go, i, h)), le_unique(_, _, there, _)).trans(data_flip_yes(_, Condition::also_right(_, _, more)));
             have block: from(i, finish(p.snd)) = from(i + BitVec::ofNat(n), one_by_one(n, λ j less v => one(i.toNat() + j, v, Lanes::in_block(there, less)), finish(p.snd))) := one_by_one_rule(n, _, λ j v => from(i, finish(p.snd)) = from(i + BitVec::ofNat(j), v), λ j less v so_far => {
                 let k := i + BitVec::ofNat(j);
                 have place: k.toNat() = i.toNat() + j := by omega;
                 have inside: k.toNat() < m := by omega;
                 have up: k + 1 = i + BitVec::ofNat(Succ(j)) := by omega;
                 have on: There(m, k) = true := There::yes(inside);
-                chain(so_far, Loop::next_is(l, known, state(k, v), _, goes(k, v, on, Lanes::none_stops(i, there, none, j, less, on)), λ h => chain(next(k, v, h, inside), binary(state, _, _, _, _, up, same_body(one, place, v, inside, Lanes::in_block(there, less))))))
+                so_far.trans(Loop::next_is(l, known, state(k, v), _, goes(k, v, on, Lanes::none_stops(i, there, none, j, less, on)), λ h => next(k, v, h, inside).trans(binary(state, _, _, _, _, up, same_body(one, place, v, inside, Lanes::in_block(there, less))))))
             }, finish(p.snd), cong_fn(λ i => from(i, finish(p.snd)), by omega));
-            have on: ∀ there: i.toNat() + n <= m, from(i, finish(p.snd)) = from(i + BitVec::ofNat(n), finish(round(i.toNat(), there, p.snd))) := λ h => chain(block, cong_fn(from(i + BitVec::ofNat(n)), chain(flip(right(i.toNat(), there, p.snd)), cong_fn(λ h => finish(round(i.toNat(), h, p.snd)), le_unique(_, _, there, h)))));
+            have on: ∀ there: i.toNat() + n <= m, from(i, finish(p.snd)) = from(i + BitVec::ofNat(n), finish(round(i.toNat(), there, p.snd))) := λ h => block.trans(cong_fn(from(i + BitVec::ofNat(n)), Eq::trans(right(i.toNat(), there, p.snd), cong_fn(λ h => finish(round(i.toNat(), h, p.snd)), le_unique(_, _, there, h)))));
             on(_)
         }, (i, t))
     }
@@ -244,7 +244,7 @@ namespace Widened({ n, m: Nat }) {
     // `total := op(total, value(i))`, with `t` totals side by side.
     fn gathered<A>({ t: Nat }, { op: A → A → A }, laws: CommMonoid<A>(op), gather: Lanes<A, n> → Lanes<A, t>, keeps: ∀ x: Lanes<A, n>, CommMonoid::total(laws, (gather(x)).items) = CommMonoid::total(laws, x.items), { value: (i: Nat) → i < m → A }, { block: (i: Nat) → i + n <= m → Lanes<A, n> }, gives: Gives(n, m, value, block), s: A) → Widened(n, m, λ i total h => op(total, value(i, h)), s) {
         let monoid := laws.laws.monoid;
-        Widened::mk(Lanes<A, t>, λ i there totals => Lanes::both(op, totals, gather(block(i, there))), λ totals => op(s, Lanes::together(op, monoid.unit, totals)), Rounds::gathered(laws, gather, keeps, gives, s), Lanes::all(t, monoid.unit), chain(cong_fn(op(s), CommMonoid::of_units(laws, t)), monoid.unit_r(s)))
+        Widened::mk(Lanes<A, t>, λ i there totals => Lanes::both(op, totals, gather(block(i, there))), λ totals => op(s, Lanes::together(op, monoid.unit, totals)), Rounds::gathered(laws, gather, keeps, gives, s), Lanes::all(t, monoid.unit), cong_fn(op(s), CommMonoid::of_units(laws, t)).trans(monoid.unit_r(s)))
     }
 
     fn add<A>({ op: A → A → A }, inst laws: CommMonoid<A>(op), { value: (i: Nat) → i < m → A }, { block: (i: Nat) → i + n <= m → Lanes<A, n> }, gives: Gives(n, m, value, block), s: A) → Widened(n, m, λ i total h => op(total, value(i, h)), s) { gathered(laws, λ x => x, λ _ => Refl(), gives, s) }
@@ -264,8 +264,8 @@ namespace Widened({ n, m: Nat }) {
         change(λ i h _ => value(i, h), block = λ i there _ => block(i, there), λ _ => gives, out)
     }
 
-    fn both<S, S'>({ one: (i: Nat) → S → i < m → S }, { one': (i: Nat) → S' → i < m → S' }, { s: S }, { s': S' }, p: Widened(n, m, one, s), q: Widened(n, m, one', s')) → @Widened(Sigma(λ(_: S) => S'), n, m, λ i s h => (one(i, s.fst, h), one'(i, s.snd, h)), (s, s')) {
-        Widened::mk(Sigma(λ(_: p.State) => q.State), λ i there t => (p.round(i, there, t.fst), q.round(i, there, t.snd)), λ t => (p.finish(t.fst), q.finish(t.snd)), Rounds::both(p.right, q.right), (p.start, q.start), binary(λ a b => ((a, b): Sigma(λ(_: S) => S')), _, _, _, _, p.begins, q.begins))
+    fn both<S, S'>({ one: (i: Nat) → S → i < m → S }, { one': (i: Nat) → S' → i < m → S' }, { s: S }, { s': S' }, p: Widened(n, m, one, s), q: Widened(n, m, one', s')) → @Widened(S × S', n, m, λ i s h => (one(i, s.fst, h), one'(i, s.snd, h)), (s, s')) {
+        Widened::mk(p.State × q.State, λ i there t => (p.round(i, there, t.fst), q.round(i, there, t.snd)), λ t => (p.finish(t.fst), q.finish(t.snd)), Rounds::both(p.right, q.right), (p.start, q.start), binary(λ a b => ((a, b): S × S'), _, _, _, _, p.begins, q.begins))
     }
 }
 
@@ -273,11 +273,11 @@ fn Widened::run<S>({ n, m: Nat }, { one: (i: Nat) → S → i < m → S }, { s: 
 
 namespace Loop {
     theorem count_widened<S>({ n, m: Nat }, some: 0 < n, fits: m < pow(2, 64), { one: (i: Nat) → S → i < m → S }, { s: S }, body: Widened(n, m, one, s)): Loop::run(Loop::count(m, one), (0, s)) = body.run(some, fits) {
-        chain(cong_fn(λ s => Loop::run(Loop::count(m, one), (0, s)), flip(body.begins)), count_in_rounds(n, m, some, fits, body.right, body.start))
+        cong_fn(λ s => Loop::run(Loop::count(m, one), (0, s)), body.begins.symm).trans(count_in_rounds(n, m, some, fits, body.right, body.start))
     }
 
     theorem each_widened<A, S>({ n: Nat }, some: 0 < n, { step: A → S → S }, xs: List<A>, fits: len(xs) < pow(2, 64), { s: S }, body: Widened(n, len(xs), λ i s h => step(at(xs, i, h), s), s)): Loop::run(Loop::each(step), (xs, s)) = body.run(some, fits) {
-        chain(Loop::each_is_count(step, xs, s), count_widened(some, fits, body))
+        Loop::each_is_count(step, xs, s).trans(count_widened(some, fits, body))
     }
 
     // A loop that stops at a test may start after the blocks in which it doesn't stop. The rest is the loop itself.
@@ -286,6 +286,6 @@ namespace Loop {
         state: u64 → V → S, go: (i: u64) → There(m, i) = true → Bool, { one: (i: Nat) → V → i < m → V }, { v: V }, body: Widened(n, m, one, v), i: u64, goes: ∀ i: u64, ∀ v: V, ∀ h: There(m, i) = true, go(i, h) = true → P(state(i, v)), next: ∀ i: u64, ∀ v: V, ∀ h: P(state(i, v)), ∀ there: i.toNat() < m, after(state(i, v), h) = state(i + 1, one(i.toNat(), v, there))):
         Loop::run(l, state(i, v)) = Loop::run(l, state((Lanes::rounds_while(n, m, some, fits, go, body.round, i, body.start)).fst, body.finish((Lanes::rounds_while(n, m, some, fits, go, body.round, i, body.start)).snd)))
     {
-        chain(cong_fn(λ v => Loop::run(l, state(i, v)), flip(body.begins)), while_in_rounds(n, m, some, fits, l, known, state, go, goes, next, body.right, i, body.start))
+        cong_fn(λ v => Loop::run(l, state(i, v)), body.begins.symm).trans(while_in_rounds(n, m, some, fits, l, known, state, go, goes, next, body.right, i, body.start))
     }
 }

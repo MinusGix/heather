@@ -1,18 +1,18 @@
 # quicksort: recursion, and a partition
 
-2026-12-24 16:43 UTC, commit 5bda407bb  
+2026-12-24 18:23 UTC, commit c1fe25bd7  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-One loop for the buffer and the place. Two of its three tests, `lo <= i` and `i <= j`, are always true and only there for the proof. **This was written for older machine code, with 160.26 instructions.**
+One loop for the buffer and the place. Two of its three tests, `lo <= i` and `i <= j`, are always true and only there for the proof. [Without them](../what-if/never_false/quicksort.s) it takes 161 to 166 cycles, so they are half of the distance to gcc. [The rest](../../docs/native/processor-model-design.md#a-second-example-why-quicksort-is-slower-than-gccs) is waiting for wrong guesses, as in gcc's. **This was written for older machine code, with 160.26 instructions.**
 
 Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 176.74 (212.90) | 150.23 (199.63) | 149.67 (150.84) | 131.67 (152.02) |
-| 131,072 | 256.47 (308.85) | 222.88 (223.81) | 220.25 (227.32) | 201.42 (238.65) |
-| 1,048,576 | 303.41 (364.57) | 264.47 (276.43) | 258.53 (263.92) | 239.49 (285.75) |
+| 4,096 | 180.15 (182.55) | 145.12 (145.98) | 152.45 (153.26) | 142.04 (144.18) |
+| 131,072 | 260.51 (261.71) | 211.89 (213.03) | 222.64 (225.72) | 211.44 (212.90) |
+| 1,048,576 | 308.32 (309.83) | 246.01 (251.54) | 261.19 (263.39) | 251.92 (254.00) |
 | instructions | 154.26 | 89.41 | 90.86 | 94.60 |
 | bytes of code | 626 | 10 | 134 | 5 |
 

@@ -97,7 +97,7 @@ namespace Native {
     theorem size_bytes(ls: List<AsmLine>): List::length(bytes_of_lines(ls)) = code_size(ls) {
         match ls {
             Nil => Refl(),
-            Cons(l, _) with (ih) => chain(length_append(l.bytes, _), map_eq(λ(n: Nat) => AsmLine::size(l) + n, _, _, ih))
+            Cons(l, _) with (ih) => length_append(l.bytes, _).trans(map_eq(λ(n: Nat) => AsmLine::size(l) + n, _, _, ih))
         }
     }
 
@@ -124,7 +124,7 @@ namespace Native {
                 let size := routine_sized(Site::mk(at_, to), m0.done, m0.f.ways);
                 let two := lines_append(own, _, first, later, h);
                 have there: Lines(own, after_bytes(base, at_ + built_size(m0)), later) := lines_after(own, base, at_, built_size(m0), first, later, size, two.snd);
-                have end: Low(after_bytes(base, (at_ + built_size(m0)) + code_size(later))) := low_at(_, _, map_eq(after_bytes(base), _, _, flip(chain(map_eq(λ(n: Nat) => at_ + n, _, _, both_sums(first, later, _, _, size, Refl())), add_assoc_r(at_, _, _)))), low);
+                have end: Low(after_bytes(base, (at_ + built_size(m0)) + code_size(later))) := low_at(_, _, map_eq(after_bytes(base), _, _, map_eq(λ(n: Nat) => at_ + n, _, _, both_sums(first, later, _, _, size, Refl())).trans(add_assoc_r(at_, _, _)).symm), low);
                 match i generalizing (is_) {
                     Zero => eq_subst_r(λ(m: Built) => RoutineAt(own, base, to, at_, m), some_same(_, _, is_), RoutineAt::mk(two.fst, low_start(own, sound, _, later, there, low_at(_, _, after_two(base, _, _), end)))),
                     Succ(i) => ih(at_ + built_size(m0), there, end, i, m, is_)
@@ -133,7 +133,7 @@ namespace Native {
         }
     }
 
-    theorem start_low(own: Rights, sound: Rights::Sound(own), base: Linear, to: Routine → Nat, at_: Nat, m: Built, h: RoutineAt(own, base, to, at_, m)): Low(after_bytes(base, at_)) { low_start(own, sound, _, _, h.there, low_at(_, _, chain(map_eq(after_bytes(after_bytes(base, at_)), _, _, routine_sized(Site::mk(at_, to), m.done, m.f.ways)), after_two(base, at_, built_size(m))), h.end)) }
+    theorem start_low(own: Rights, sound: Rights::Sound(own), base: Linear, to: Routine → Nat, at_: Nat, m: Built, h: RoutineAt(own, base, to, at_, m)): Low(after_bytes(base, at_)) { low_start(own, sound, _, _, h.there, low_at(_, _, map_eq(after_bytes(after_bytes(base, at_)), _, _, routine_sized(Site::mk(at_, to), m.done, m.f.ways)).trans(after_two(base, at_, built_size(m))), h.end)) }
 
     // ## One routine
     // The routine `x` was compiled for the layout `o`: its tests passed, and it is in memory
@@ -171,10 +171,10 @@ namespace Native {
                 let there := reached(g, d.snd, vs, r, d.fst);
                 Callable::mk(there.serves, le_trans(_, _, _, fits(g, d.snd, vs, r, d.fst), enough), there.low(fr.sound), there.regs)
             };
-            have slots': fr.slots = all_slots(m.done.slots, conv(f)) := chain(slots, map_eq(λ(n: Nat) => all_slots(n, conv(f)), _, _, it.slots));
+            have slots': fr.slots = all_slots(m.done.slots, conv(f)) := slots.trans(map_eq(λ(n: Nat) => all_slots(n, conv(f)), _, _, it.slots));
             have arr': Arrived(own, fr, m.done.slots, changing((sums(f)).wrote), A, after_bytes(base, o.start(f)), to, regs, x) := eq_subst_r(λ(n: Nat) => Arrived(own, fr, n, changing((sums(f)).wrote), A, after_bytes(base, o.start(f)), to, regs, x), it.slots, arr);
             have given': GivenInside(A, m.done.slots, conv(f), f.params, vs, entered(fr, regs, Memory::mk(x.mem, o_))) := eq_subst_r(λ(n: Nat) => GivenInside(A, n, conv(f), f.params, vs, entered(fr, regs, Memory::mk(x.mem, o_))), it.slots, given);
-            have entry: Entry(own, fr, m.done.slots, changing((sums(f)).wrote), A, after_bytes(base, o.start(f)), to, routine_lines(Site::mk(o.start(f), o.start), m.done, f.ways), regs, x) := Entry::mk(arr'.at_, mine.there, low_at(_, _, chain(map_eq(after_bytes(after_bytes(base, o.start(f))), _, _, routine_sized(_, m.done, f.ways)), after_two(base, o.start(f), built_size(m))), mine.end), arr'.sp, arr'.row, arr'.regs, arr'.kept, arr'.to_low, arr'.back, arr'.stocked, arr'.up);
+            have entry: Entry(own, fr, m.done.slots, changing((sums(f)).wrote), A, after_bytes(base, o.start(f)), to, routine_lines(Site::mk(o.start(f), o.start), m.done, f.ways), regs, x) := Entry::mk(arr'.at_, mine.there, low_at(_, _, map_eq(after_bytes(after_bytes(base, o.start(f))), _, _, routine_sized(_, m.done, f.ways)).trans(after_two(base, o.start(f), built_size(m))), mine.end), arr'.sp, arr'.row, arr'.regs, arr'.kept, arr'.to_low, arr'.back, arr'.stocked, arr'.up);
             Arrives::weaken(_, x, routine_right(fr, A, D', conv, sums, (sums(f)).back, all, home.same_, Site::mk(o.start(f), o.start), conv(f), f.params, f.ways, c, plans(me, pick_code(conv, sums, all, me)), vs, r, after_bytes(base, o.start(f)), to, calls_run(fr, A, few_of(f.params), D', o, below, base, home, o.start(f), ready, may_), regs, x, o_, slots', ok.fst, it.fits, entry, given', goes_among(D, calls_in(c), _, _, c)(λ _ in_ => in_, _, r, goes)), λ t w g => match g {
                 ⟨l, came⟩ => ⟨l, eq_subst_l(λ(n: Nat) => Came(own, fr, n, changing((sums(f)).wrote), A, few_of(f.params), conv(f), f.ways, (sums(f)).back, r, entered(fr, regs, Memory::mk(x.mem, o_)), to, w, l, t), it.slots, came)⟩
             })
@@ -261,6 +261,21 @@ namespace Native {
     // `r`. It needs `below` words of stack below the routine's own slots.
     fn Answers(c: Compiled, below: Nat, f: Routine, vs: Vals(f.params), r: Left(f.ways)) → Sort(1) { (own: Rights) → (base: Linear) → Rights::Sound(own) → Loaded(own, base, c.bytes) → Serves(own, c.layout, below, base, after_bytes(base, c.layout.start(f)), f, vs, r) }
 
+    // The constants of a program are its first bytes, and then there is a gap.
+    struct TablesFirst(c: Compiled) {
+        after: List<Byte>,
+        is_: c.bytes = append(in_front(c.layout.constants), after)
+    }
+
+    // **`c` is code for this program.** What a routine returns, its bytes return, if it can't come back to
+    // itself. All that comes later needs no more than this, so it doesn't matter who put `c` together:
+    // the compiler in one go (`native_compiles`), or someone from routines that each have a proof of
+    // their own (`pieces_compile`).
+    struct Compiles(c: Compiled, parts: List<Part>) {
+        tables: TablesFirst(c),
+        answers: (f: Routine) → IsPart(parts, f) → no_recursion(c, parts, f) = true → (vs: Vals(f.params)) → (r: Left(f.ways)) → Returns(program_of(parts))(f, vs, r) → Answers(c, room(c, levels(parts))(f), f, vs, r)
+    }
+
     theorem encoded_program(to: Routine → Nat, ms: List<Built>): (at_: Nat) → From_encoder(lines_from(to, ms)(at_)) {
         match ms {
             Nil => λ _ => (),
@@ -271,7 +286,7 @@ namespace Native {
     // ## The code of the system calls is there
     theorem low_before(own: Rights, sound: Rights::Sound(own), la: Linear, xs: List<Byte>, h: Rights::Holds(own, la, xs), end: Low(after_bytes(la, List::length(xs)))): Low(la) {
         match xs generalizing (h, end) {
-            Nil => low_at(_, _, flip(after_none(la)), end),
+            Nil => low_at(_, _, after_none(la).symm, end),
             Cons(b, _) => sound.low(la, Inr((b, h.fst)))
         }
     }
@@ -323,7 +338,7 @@ namespace Native {
                 let Here := λ(b: Bool) => Rights::Holds(own, after_bytes(base, way(b, at_, start)), Given::bytes(c));
                 match bool_dec(same(Given::name(c), Given::name(d))) {
                     Inl(yes) => eq_subst_l(Here, yes, eq_subst_l(λ(e: Given) => Rights::Holds(own, after_bytes(base, at_), Given::bytes(e)), same_given(c, d, yes), two.fst)),
-                    Inr(no) => eq_subst_l(Here, no, ih(_, eq_subst_l(λ(a: Linear) => Rights::Holds(own, a, given_bytes(cs)), flip(after_two(base, at_, List::length(Given::bytes(d)))), two.snd)))
+                    Inr(no) => eq_subst_l(Here, no, ih(_, eq_subst_l(λ(a: Linear) => Rights::Holds(own, a, given_bytes(cs)), after_two(base, at_, List::length(Given::bytes(d))), two.snd)))
                 }
             }
         }
@@ -353,18 +368,18 @@ namespace Native {
         let two := held_parts(own, first, append(bytes_of_lines(lines), given_bytes(cs)))(base, h.there);
         let more := held_parts(own, bytes_of_lines(lines), given_bytes(cs))(_, two.snd);
         have there: Lines(own, after_bytes(base, at_), lines) := code_there(own, target, has_target_of(target, own.features, h.offers), _, _, encoded_program(o.start, ms)(at_), Bytes::program_good(target, conv, plans, parts, sums, all, both.fst, both.snd), more.fst);
-        have size: at_ + sizes_of(ms) = at_ + code_size(lines) := map_eq(λ(n: Nat) => at_ + n, _, _, flip(sizes_right(o.start, ms)(at_)));
-        have calls: Rights::Holds(own, after_bytes(base, at_ + code_size(lines)), given_bytes(cs)) := eq_subst_l(λ(a: Linear) => Rights::Holds(own, a, given_bytes(cs)), chain(map_eq(λ(n: Nat) => after_bytes(base, at_ + n), _, _, flip(size_bytes(lines))), flip(after_two(base, at_, _))), more.snd);
-        have low: Low(after_bytes(base, at_ + code_size(lines))) := low_before(own, sound, _, given_bytes(cs), calls, low_at(_, _, chain(map_eq(λ(n: Nat) => after_bytes(after_bytes(base, at_ + n), List::length(given_bytes(cs))), _, _, flip(size_bytes(lines))), chain(after_two(base, _, _), map_eq(after_bytes(base), _, _, flip(chain(length_append(first, _), chain(map_eq(λ(n: Nat) => at_ + n, _, _, length_append(bytes_of_lines(lines), _)), add_assoc_r(at_, _, _))))))), h.low));
+        have size: at_ + sizes_of(ms) = at_ + code_size(lines) := map_eq(λ(n: Nat) => at_ + n, _, _, sizes_right(o.start, ms)(at_));
+        have calls: Rights::Holds(own, after_bytes(base, at_ + code_size(lines)), given_bytes(cs)) := eq_subst_l(λ(a: Linear) => Rights::Holds(own, a, given_bytes(cs)), Eq::trans(map_eq(λ(n: Nat) => after_bytes(base, at_ + n), _, _, size_bytes(lines)), after_two(base, at_, _).symm), more.snd);
+        have low: Low(after_bytes(base, at_ + code_size(lines))) := low_before(own, sound, _, given_bytes(cs), calls, low_at(_, _, Eq::trans(map_eq(λ(n: Nat) => after_bytes(after_bytes(base, at_ + n), List::length(given_bytes(cs))), _, _, size_bytes(lines).symm), Eq::trans(after_two(base, _, _), map_eq(after_bytes(base), _, _, length_append(first, _).trans(map_eq(λ(n: Nat) => at_ + n, _, _, length_append(bytes_of_lines(lines), _)).trans(add_assoc_r(at_, _, _)))))), h.low));
         InMemory::mk(λ f c found => {
             let i := part_number(parts)(f);
             have nth_: nth(ms, i) = Some(build(conv, sums, all, plans, Part::mk(f, c))) := nth_map_some(parts, build(conv, sums, all, plans), i, Part::mk(f, c), part_right(parts, f, c, found));
             let fine := all_built_right(_, both.fst)(_, _, nth_);
-            RoutineThere::mk(fine, always_fits(conv, all, parts, f, c, found, (both_true(_, _, (both_true(_, _, (both_true(_, _, fine)).fst)).snd)).fst), chain(by_part_found(parts, f, λ _ => (built_at(parts, ms, f)).done.slots, 0, c, found), map_eq(λ(o: Option<Built>) => (if_there(o, not_built)).done.slots, _, _, nth_)), eq_subst_l(λ(n: Nat) => RoutineAt(own, base, o.start, n, build(conv, sums, all, plans, Part::mk(f, c))), by_part_found(parts, f, start_from(ms)(at_), given_start(cs)(at_ + sizes_of(ms), f.name), c, found), routine_at(own, sound, base, _, _)(at_, there, low, i, _, nth_)))
+            RoutineThere::mk(fine, always_fits(conv, all, parts, f, c, found, (both_true(_, _, (both_true(_, _, (both_true(_, _, fine)).fst)).snd)).fst), by_part_found(parts, f, λ _ => (built_at(parts, ms, f)).done.slots, 0, c, found).trans(map_eq(λ(o: Option<Built>) => (if_there(o, not_built)).done.slots, _, _, nth_)), eq_subst_l(λ(n: Nat) => RoutineAt(own, base, o.start, n, build(conv, sums, all, plans, Part::mk(f, c))), by_part_found(parts, f, start_from(ms)(at_), given_start(cs)(at_ + sizes_of(ms), f.name), c, found), routine_at(own, sound, base, _, _)(at_, there, low, i, _, nth_)))
         }, λ f c found g in_ none => {
             let q := Given::routine(g);
             have in_all_: Member(g, cs) := call_kept(all_calls(parts), g, named_in(g, _, all_called(parts, q)(part_number(parts)(f), Part::mk(f, c), part_right(parts, f, c, found), in_)), Given::all, in_all(g));
-            GivenThere::mk(h.offers, knows(g), chain(by_part_other(parts, q, λ i => if_there(nth(summaries(conv, parts), i), nothing_known), of_stranger(q), none), stranger_given(g)), by_part_other(parts, q, λ _ => (built_at(parts, ms, q)).done.slots, 0, none), λ asks => any_member(g, cs, in_all_, asks), eq_subst_l(λ(n: Nat) => Rights::Holds(own, after_bytes(base, n), Given::bytes(g)), by_part_other(parts, q, start_from(ms)(at_), given_start(cs)(at_ + sizes_of(ms), q.name), none), given_there(own, base, g, cs, in_all_)(_, eq_subst_l(λ(n: Nat) => Rights::Holds(own, after_bytes(base, n), given_bytes(cs)), size, calls))))
+            GivenThere::mk(h.offers, knows(g), by_part_other(parts, q, λ i => if_there(nth(summaries(conv, parts), i), nothing_known), of_stranger(q), none).trans(stranger_given(g)), by_part_other(parts, q, λ _ => (built_at(parts, ms, q)).done.slots, 0, none), λ asks => any_member(g, cs, in_all_, asks), eq_subst_l(λ(n: Nat) => Rights::Holds(own, after_bytes(base, n), Given::bytes(g)), by_part_other(parts, q, start_from(ms)(at_), given_start(cs)(at_ + sizes_of(ms), q.name), none), given_there(own, base, g, cs, in_all_)(_, eq_subst_l(λ(n: Nat) => Rights::Holds(own, after_bytes(base, n), given_bytes(cs)), size, calls))))
         })
     }
 

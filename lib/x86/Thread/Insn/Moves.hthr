@@ -102,7 +102,7 @@ namespace Follows {
                     let write = Act::writeGpr(sz, dst, old);
                     have same: (Act::readRegMem(src)(v')).view == v' = reg_mem_view(src, v');
                     have h: From(cx, false, false, v, code, |_| once) = then(cx := cx, a := false, b := false, c := false, ReadWrite::readGpr(sz, dst), |old| ReadWrite::writeGpr(sz, dst, old), Act::readGpr(sz, dst), |old, _| Act::writeGpr(sz, dst, old), read_gpr(cx := cx, b := false, sz, dst), |old| write_gpr(cx := cx, b := false, sz, dst, old))(v);
-                    covered_from(cx := cx, a := false, b := false, v, code, |_| once, |_| long, |_| covers(once(v), long(v), map_eq(|w: View| (write(w)).value, _, _, flip(same)), map_eq(|w: View| (write(w)).view, _, _, flip(same)), |met| {
+                    covered_from(cx := cx, a := false, b := false, v, code, |_| once, |_| long, |_| covers(once(v), long(v), map_eq(|w: View| (write(w)).value, _, _, same), map_eq(|w: View| (write(w)).view, _, _, same), |met| {
                         let s = each_append((Act::readGpr(sz, dst)(v)).needs, _, met);
                         let t = each_append((Act::readRegMem(src)(v')).needs, _, s.snd);
                         each_join((Act::readGpr(sz, dst)(v)).needs, (write(v')).needs, s.fst, eq_subst_r(|w: View| Meets(cx.own, (write(w)).needs), same, t.snd))

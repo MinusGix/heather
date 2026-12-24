@@ -53,7 +53,7 @@ theorem clear_zero<A>(x: SlotEntry<A>, n: Nat): occupancy(clear_entry(x)) + n ==
 theorem count_occ_clear<A>(xs: List<SlotEntry<A>>): count_occ(map(xs, clear_entry<A>)) == 0 {
     match xs {
         Nil => Refl(),
-        Cons(x, t) with (ih) => trans(count_occ(map(Cons(x, t), clear_entry<A>)), count_occ(map(t, clear_entry<A>)), 0, clear_zero(x, count_occ(map(t, clear_entry<A>))), ih),
+        Cons(x, t) with (ih) => clear_zero(x, count_occ(map(t, clear_entry<A>))).trans(ih),
     }
 }
 
@@ -118,7 +118,7 @@ fn slot_at<A>(s: SlotMap<A>, k: SlotKey, h: slot_Has(s, k)) → A { h.witness }
 
 theorem slot_nth_of_at_val<A>(s: SlotMap<A>, k: SlotKey, h: slot_Has(s, k)): nth(s.entries, k.idx) == Some(Occupied(k.generation, slot_at(s, k, h))) { h.proof }
 
-theorem slot_at_val_of_nth<A>(s: SlotMap<A>, k: SlotKey, h: slot_Has(s, k), v: A, e: nth(s.entries, k.idx) == Some(Occupied(k.generation, v))): slot_at(s, k, h) == v { slot_occ_inj_val(k.generation, k.generation, h.witness, v, lookup_some_injective(Occupied(k.generation, h.witness), Occupied(k.generation, v), trans(Some(Occupied(k.generation, h.witness)), nth(s.entries, k.idx), Some(Occupied(k.generation, v)), sym(nth(s.entries, k.idx), Some(Occupied(k.generation, h.witness)), h.proof), e))) }
+theorem slot_at_val_of_nth<A>(s: SlotMap<A>, k: SlotKey, h: slot_Has(s, k), v: A, e: nth(s.entries, k.idx) == Some(Occupied(k.generation, v))): slot_at(s, k, h) == v { slot_occ_inj_val(k.generation, k.generation, h.witness, v, lookup_some_injective(Occupied(k.generation, h.witness), Occupied(k.generation, v), Eq::trans(h.proof, e))) }
 
 fn vacant_key<A>(xs: List<SlotEntry<A>>) → SlotKey {
     match xs {
@@ -182,7 +182,7 @@ theorem slot_not_has_empty<A>(k: SlotKey, h: slot_Has(slot_empty<A>(), k)): Empt
 
 theorem slot_len_clear<A>(s: SlotMap<A>): slot_len(slot_clear(s)) == 0 { count_occ_clear(s.entries) }
 
-theorem slot_stale_not_has<A>(s: SlotMap<A>, k: SlotKey, p: slot_Stale(s, k), h: slot_Has(s, k)): Empty { generation_clash(k.generation, slot_gen(p.witness), p.proof.snd, cong(slot_gen<A>, Occupied(k.generation, h.witness), p.witness, lookup_some_injective(Occupied(k.generation, h.witness), p.witness, trans(Some(Occupied(k.generation, h.witness)), nth(s.entries, k.idx), Some(p.witness), sym(nth(s.entries, k.idx), Some(Occupied(k.generation, h.witness)), h.proof), p.proof.fst)))) }
+theorem slot_stale_not_has<A>(s: SlotMap<A>, k: SlotKey, p: slot_Stale(s, k), h: slot_Has(s, k)): Empty { generation_clash(k.generation, slot_gen(p.witness), p.proof.snd, cong(slot_gen<A>, Occupied(k.generation, h.witness), p.witness, lookup_some_injective(Occupied(k.generation, h.witness), p.witness, Eq::trans(h.proof, p.proof.fst)))) }
 
 // Arithmetic shared by the free-list and linear allocation strategies.
 theorem count_add_one(a, b: Nat, h: a + 0 == b + 1): a == b + 1 { by omega }
@@ -199,9 +199,9 @@ theorem slot_nth_map<A, B>(xs: List<A>, f: A → B, i: Nat): nth(map(xs, f), i) 
 
 fn SlotMapValid<A>(xs: List<SlotEntry<A>>, free: List<Nat>, count: Nat) → Sort { Pair<NoDup(free), Pair<Pi(|i: Nat| Mem(i, free) → ∃ g: Nat, nth(xs, i) == Some(Vacant<A>(g))), count == count_occ(xs)>> }
 
-theorem slot_chain<A>(implicit a: A, implicit b: A, implicit c: A, h: a == b, p: b == c): a == c { trans(a, b, c, h, p) }
+theorem slot_chain<A>(implicit a: A, implicit b: A, implicit c: A, h: a == b, p: b == c): a == c { h.trans(p) }
 
-theorem back<A>(implicit a: A, implicit b: A, h: a == b): b == a { sym(a, b, h) }
+theorem back<A>(implicit a: A, implicit b: A, h: a == b): b == a { h }
 
 theorem no_vacant<A>(g, j: Nat, v: A, p: Vacant<A>(g) == Occupied(j, v)): Empty { no_index(0, J(|n: Nat, h: 1 == n| 1 <= n, same_limit(1), cong_fn(occupancy<A>, back(p)))) }
 

@@ -146,7 +146,7 @@ namespace Gcm {
                 Nil => Refl(),
                 Cons(_, _) => Refl()
             },
-            k + 1 with (ih) => chain(cong_fn(append(xor(take(x, 16), bytes(ciph(cb)))), ih(inc32(cb), drop(x, 16))), flip(xor_append(x, bytes(ciph(cb)), stream(ciph, inc32(cb), k))))
+            k + 1 with (ih) => cong_fn(append(xor(take(x, 16), bytes(ciph(cb)))), ih(inc32(cb), drop(x, 16))).trans(xor_append(x, bytes(ciph(cb)), stream(ciph, inc32(cb), k)).symm)
         }
     }
 
@@ -154,13 +154,13 @@ namespace Gcm {
     theorem gctr_is(ciph: BitVec(128) → BitVec(128), icb: BitVec(128), x: List<u8>): gctr(ciph, icb, x) == xor(x, stream(ciph, icb, (len(x) + 15) / 16)) {
         have rounds: append(gctr(ciph, icb, x), []) == append([], rest_of(ciph, icb, blocks(x))) :=
             Loop::each_same(gctr::loop(ciph), Refl(), λ xs s => append(s.fst, rest_of(ciph, s.snd, xs)), λ x xs s => append_assoc(s.fst, _, _), blocks(x), ([], icb));
-        chain(flip(append_nil(_)), chain(rounds, rest_is(ciph, icb, _, x)))
+        append_nil(_).symm.trans(rounds.trans(rest_is(ciph, icb, _, x)))
     }
 
     theorem len_stream(ciph: BitVec(128) → BitVec(128), cb: BitVec(128), n: Nat): len(stream(ciph, cb, n)) == mul(16, n) {
         match n generalizing (cb) {
             0 => Refl(),
-            k + 1 with (ih) => chain(len_append(bytes(ciph(cb)), _), chain(cong_fn(λ m => 16 + m, ih(inc32(cb))), by omega))
+            k + 1 with (ih) => Eq::trans(len_append(bytes(ciph(cb)), _), Eq::trans(cong_fn(λ m => 16 + m, ih(inc32(cb))), by omega))
         }
     }
 
@@ -191,13 +191,13 @@ namespace Gcm {
         by omega
     }
 
-    theorem len_gctr(ciph: BitVec(128) → BitVec(128), icb: BitVec(128), x: List<u8>): len(gctr(ciph, icb, x)) == len(x) { chain(cong_fn(len, gctr_is(ciph, icb, x)), len_xor(x, _, stream_covers(ciph, icb, len(x)))) }
+    theorem len_gctr(ciph: BitVec(128) → BitVec(128), icb: BitVec(128), x: List<u8>): len(gctr(ciph, icb, x)) == len(x) { cong_fn(len, gctr_is(ciph, icb, x)).trans(len_xor(x, _, stream_covers(ciph, icb, len(x)))) }
 
     // Counter mode undoes itself, with any function in the place of the cipher.
     theorem gctr_gctr(ciph: BitVec(128) → BitVec(128), icb: BitVec(128), x: List<u8>): gctr(ciph, icb, gctr(ciph, icb, x)) == x {
         let mask := λ(n: Nat) => stream(ciph, icb, (n + 15) / 16);
-        have again: gctr(ciph, icb, gctr(ciph, icb, x)) == xor(gctr(ciph, icb, x), mask(len(x))) := chain(gctr_is(ciph, icb, _), cong_fn(λ n => xor(gctr(ciph, icb, x), mask(n)), len_gctr(ciph, icb, x)));
-        chain(again, chain(cong_fn(λ y => xor(y, mask(len(x))), gctr_is(ciph, icb, x)), xor_twice(x, _, stream_covers(ciph, icb, len(x)))))
+        have again: gctr(ciph, icb, gctr(ciph, icb, x)) == xor(gctr(ciph, icb, x), mask(len(x))) := gctr_is(ciph, icb, _).trans(cong_fn(λ n => xor(gctr(ciph, icb, x), mask(n)), len_gctr(ciph, icb, x)));
+        again.trans(cong_fn(λ y => xor(y, mask(len(x))), gctr_is(ciph, icb, x)).trans(xor_twice(x, _, stream_covers(ciph, icb, len(x)))))
     }
 
     theorem decrypt_fits(ciph: BitVec(128) → BitVec(128), t: Nat, iv, c, a, tag': List<u8>, fits: supported(len(iv), len(c), len(a)) == true):
@@ -215,22 +215,22 @@ namespace Gcm {
         decrypt(ciph, t, iv, encrypt(ciph, t, iv, p, a).fst, a, encrypt(ciph, t, iv, p, a).snd) == Some(p)
     {
         let icb := inc32(first_counter(ciph, iv));
-        have fits: supported(len(iv), len(gctr(ciph, icb, p)), len(a)) == true := chain(cong_fn(λ n => supported(len(iv), n, len(a)), len_gctr(ciph, icb, p)), lengths);
+        have fits: supported(len(iv), len(gctr(ciph, icb, p)), len(a)) == true := cong_fn(λ n => supported(len(iv), n, len(a)), len_gctr(ciph, icb, p)).trans(lengths);
         have same: tag(ciph, t, iv, gctr(ciph, icb, p), a) = tag(ciph, t, iv, gctr(ciph, icb, p), a) := Refl();
-        chain(decrypt_fits(ciph, t, iv, _, a, _, fits), chain(Condition::taken(same), cong_fn(λ p => Some(p), gctr_gctr(ciph, icb, p))))
+        decrypt_fits(ciph, t, iv, _, a, _, fits).trans(Condition::taken(same).trans(cong_fn(λ p => Some(p), gctr_gctr(ciph, icb, p))))
     }
 
     // And only what `encrypt` makes is accepted.
     theorem encrypt_decrypt(ciph: BitVec(128) → BitVec(128), t: Nat, iv, c, a, tag': List<u8>, p: List<u8>, accepted: decrypt(ciph, t, iv, c, a, tag') == Some(p)): encrypt(ciph, t, iv, p, a) == (c, tag') {
         let icb := inc32(first_counter(ciph, iv));
         if fits: supported(len(iv), len(c), len(a)) == true {
-            have tested: (if tag' == tag(ciph, t, iv, c, a) { Some(gctr(ciph, icb, c)) } else { None }) == Some(p) := chain(flip(decrypt_fits(ciph, t, iv, c, a, tag', fits)), accepted);
+            have tested: (if tag' == tag(ciph, t, iv, c, a) { Some(gctr(ciph, icb, c)) } else { None }) == Some(p) := Eq::trans(decrypt_fits(ciph, t, iv, c, a, tag', fits), accepted);
             if same: tag' = tag(ciph, t, iv, c, a) {
-                have is: gctr(ciph, icb, c) == p := Option::some_inj(_, _, chain(flip(Condition::taken(same)), tested));
-                have back: gctr(ciph, icb, p) == c := chain(cong_fn(gctr(ciph, icb), flip(is)), gctr_gctr(ciph, icb, c));
-                chain(cong_fn(λ c => (c, tag(ciph, t, iv, c, a)), back), cong_fn(λ t => (c, t), flip(same)))
-            } else { Option::none_ne_some(p, chain(flip(Condition::skipped(same)), tested), _) }
-        } else { Option::none_ne_some(p, chain(flip(decrypt_too_long(ciph, t, iv, c, a, tag', Condition::is_false(_, fits))), accepted), _) }
+                have is: gctr(ciph, icb, c) == p := Option::some_inj(_, _, Condition::taken(same).symm.trans(tested));
+                have back: gctr(ciph, icb, p) == c := Eq::trans(cong_fn(gctr(ciph, icb), is), gctr_gctr(ciph, icb, c));
+                cong_fn(λ c => (c, tag(ciph, t, iv, c, a)), back).trans(cong_fn(λ t => (c, t), same.symm))
+            } else { Option::none_ne_some(p, Condition::skipped(same).symm.trans(tested), _) }
+        } else { Option::none_ne_some(p, Eq::trans(decrypt_too_long(ciph, t, iv, c, a, tag', Condition::is_false(_, fits)), accepted), _) }
     }
 
     // # With AES
@@ -255,17 +255,17 @@ namespace Gcm {
             0 => Refl(),
             k + 1 with (ih) => eq_congr(cong_fn(λ y => append(bytes(y)), same(cb)), ih(inc32(cb)))
         };
-        chain(gctr_is(f, icb, x), chain(cong_fn(xor(x), streams(_, icb)), flip(gctr_is(g, icb, x))))
+        gctr_is(f, icb, x).trans(cong_fn(xor(x), streams(_, icb)).trans(gctr_is(g, icb, x).symm))
     }
 
     theorem encrypt_same(f, g: BitVec(128) → BitVec(128), same: ∀ x: BitVec(128), f(x) == g(x), t: Nat, iv, p, a: List<u8>): encrypt(f, t, iv, p, a) == encrypt(g, t, iv, p, a) {
         have starts: first_counter(f, iv) == first_counter(g, iv) := cong_fn(λ h => if len(iv) == 12 { block(append(iv, [0, 0, 0, 1])) } else { ghash(h, append(padded(iv), append(replicate(8, 0), length(iv)))) }, same(0));
-        have texts: gctr(f, inc32(first_counter(f, iv)), p) == gctr(g, inc32(first_counter(g, iv)), p) := chain(cong_fn(λ j => gctr(f, inc32(j), p), starts), gctr_same(f, g, same, _, p));
+        have texts: gctr(f, inc32(first_counter(f, iv)), p) == gctr(g, inc32(first_counter(g, iv)), p) := cong_fn(λ j => gctr(f, inc32(j), p), starts).trans(gctr_same(f, g, same, _, p));
         have tags: ∀ c: List<u8>, tag(f, t, iv, c, a) == tag(g, t, iv, c, a) := λ c => {
             let sum := λ(h: BitVec(128)) => bytes(ghash(h, append(padded(a), append(padded(c), append(length(a), length(c))))));
-            cong_fn(λ x => take(x, t), chain(eq_congr(cong_fn(gctr(f), starts), cong_fn(sum, same(0))), gctr_same(f, g, same, _, _)))
+            cong_fn(λ x => take(x, t), eq_congr(cong_fn(gctr(f), starts), cong_fn(sum, same(0))).trans(gctr_same(f, g, same, _, _)))
         };
-        chain(cong_fn(λ c => (c, tag(f, t, iv, c, a)), texts), cong_fn(λ t => (gctr(g, inc32(first_counter(g, iv)), p), t), tags(_)))
+        cong_fn(λ c => (c, tag(f, t, iv, c, a)), texts).trans(cong_fn(λ t => (gctr(g, inc32(first_counter(g, iv)), p), t), tags(_)))
     }
 
     // # Examples
@@ -273,7 +273,7 @@ namespace Gcm {
     fn hex(n, value: Nat) → List<u8> { Sha2::be_bytes(value, n) }
 
     theorem by_table({ nk: Nat }, { key: Buffer(u8, mul(4, nk)) }, { t: Nat }, { iv, p, a: List<u8> }, { out: Pair<List<u8>, List<u8>> }, computed: encrypt(aes_block(Aes::table_encrypt(nk, key)), t, iv, p, a) == out): aes_encrypt(nk, key, t, iv, p, a) == out {
-        chain(encrypt_same(_, _, λ x => cong_fn(λ s => block(Aes::State::bytes(s)), flip(Aes::table_encrypt_is(nk, key, _))), t, iv, p, a), computed)
+        encrypt_same(_, _, λ x => cong_fn(λ s => block(Aes::State::bytes(s)), Aes::table_encrypt_is(nk, key, _).symm), t, iv, p, a).trans(computed)
     }
 
     theorem example_1: aes_encrypt(4, Aes::hex(16, 0), 16, hex(12, 0), [], []) == ([], hex(16, 0x58e2fccefa7e3061367f1d57a4e7455a)) { by_table(Refl()) }

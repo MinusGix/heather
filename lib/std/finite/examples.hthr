@@ -15,12 +15,12 @@ theorem small_map: FinMap::of([(1, true), (2, false)]).insert(2, true).get(2) = 
 // A sort gives a list in order with the same multiset.
 fn Sorts<A: Compare>(f: List<A> → List<A>) → Sort { ∀ xs: List<A>, Sorted(f(xs)) ∧ Multiset::of(f(xs)) = Multiset::of(xs) }
 
-theorem insertion_sort_sorts<A: Compare>: Sorts(List::sort<A>) { λ xs => ⟨List::sorted_sort(xs), flip(Multiset::of_perm(List::perm_sort(xs)))⟩ }
+theorem insertion_sort_sorts<A: Compare>: Sorts(List::sort<A>) { λ xs => ⟨List::sorted_sort(xs), Multiset::of_perm(List::perm_sort(xs))⟩ }
 
 // So there is only one, whatever the program.
 theorem sort_is_unique<A: Compare>({ f: List<A> → List<A> }, h: Sorts(f), xs: List<A>): f(xs) = xs.sort() {
     let ⟨sorted, same⟩ := h(xs);
-    flip(List::sort_unique(Multiset::of_eq_iff_perm(xs, f(xs)).mp(flip(same)), sorted))
+    List::sort_unique(Multiset::of_eq_iff_perm(xs, f(xs)).mp(same), sorted)
 }
 
 // A heap: each element is at most the ones below it.
@@ -204,7 +204,7 @@ namespace Tree<K: Compare, V> {
                 let both := l.map().merge(r.map());
                 if same: a = k {
                     rw(-same);
-                    flip(FinMap::insert_insert(both, a, v, w))
+                    FinMap::insert_insert(both, a, v, w)
                 } else {
                     if le: a <= k {
                         calc {
@@ -242,7 +242,7 @@ namespace Tree<K: Compare, V> {
                                 same(K.eq_of_le(le, up))
                             };
                             rw(map_insert(l, a, w, in_left), FinMap::get_insert(l.map(), a, w, b));
-                            chain(Condition::skipped(other), below(b, up))
+                            Condition::skipped(other).trans(below(b, up))
                         }, above, left(in_left), in_right⟩
                     } else {
                         ⟨below, λ b down => {
@@ -251,7 +251,7 @@ namespace Tree<K: Compare, V> {
                                 le(down)
                             };
                             rw(map_insert(r, a, w, in_right), FinMap::get_insert(r.map(), a, w, b));
-                            chain(Condition::skipped(other), above(b, down))
+                            Condition::skipped(other).trans(above(b, down))
                         }, in_left, right(in_right)⟩
                     }
                 }

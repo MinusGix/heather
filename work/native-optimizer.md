@@ -15,7 +15,9 @@ On the test programs, compiled code does everything that `gcc -O2` does without 
 - Checked in full on 5d9edc4bb, with master db6b9db4a: 1186 tests passed and none failed, and all of `lib/` from an empty cache with `--deny-axioms`.
 - One spelling for sums (4dc75db8f to 7ed45848e), merged with `claude/next` 553a992c1 and later: all of `lib/native` checks with `--deny-axioms`, 27,614 declarations. The race's 24 programs give C's answers. `objects`, `native_read`, `division`, `calls`, `words`, `race` and `optimizer_grows_in_line` pass, 31 tests. No full suite of its own.
 - Divisions of `u64` by constants, the cost as a time, and the report, merged with `claude/next` 8eb67b815: all of `lib/native` checks with `--deny-axioms`, 30,783 declarations. 39 tests of k1-cli and k1-bench pass, and one fails that fails on `claude/next` too ([[second-row-sketch-far-is-32-bits]]). No full suite of its own.
+- [What each rule promises and brings](../bench/results/gains.md), measured with the rule off and on.
 - The report in three forms, merged with `claude/next` d3c3597ee and later: all of `lib/native` checks with `--deny-axioms`, 33,086 declarations. 59 tests of k1-cli and k1-bench pass, and clippy. The race's instruction counts didn't change. `library` fails for `std` there, about `std::memory::heap::in_place`, which this branch doesn't touch. No full suite of its own.
+- Tests between places that step together, the page of gains, and names of the source in the report, merged with `claude/next` 75088506d: `scripts/try-merge` finds nothing new that fails, which includes all of `lib/`, clippy and the issues. The race and the gains are from this tree. No full suite of its own.
 
 ## Remaining
 - A fact that is proved in the source counts where the program says `proved(h)`. The reader could add `known` for each hypothesis by itself (question 301).
@@ -32,10 +34,10 @@ On the test programs, compiled code does everything that `gcc -O2` does without 
 - Tests on one value inside each other are the most expensive thing to optimize. `utf8_valid` needs half of the steps that a build may use.
 
 ## Decision
-Questions 300 to 305 at the end of [the design](../docs/native/compiler-design.md#19-open-questions), each with a recommendation.
+Questions 300 to 306 at the end of [the design](../docs/native/compiler-design.md#19-open-questions), each with a recommendation.
 
 ## Resume
-A page that puts the gain that the report promises beside the cycles that are saved with the rule off and on ([[optimizer-says-what-it-did]]). What the report found: `lo <= i` and `i <= j` in `partition` always hold, and the guesses for loops don't find it. Then a short design for rules on whole functions ([[matrices-with-a-known-shape]]), with a sorted list and `contains` as the first example. Then the page about a processor model ([[optimizer-infers-from-a-processor-model]]). The numbers for that page: with 6 operations at once, 5 cycles for a load and 14 to 17 for a wrong guess, following only what waits for what gives 9 cycles for a round of `merge` with a choice and 1.5 to 13 with a jump, and 25 for a search in 4,096 words with a choice and 18 to 186 with a jump. So the choice risks 7 cycles in both, and the jump 4 in the merge and 160 in the search. Whoever takes the smaller risk decides both rightly without knowing the data. The reason for the difference: a search is short, and the next one doesn't wait for it. In tables larger than the first cache these times are only half of what is measured for the choice.
+[Rules on whole functions](../docs/native/compiler-design.md#rules-on-whole-functions) are designed, and the first step is the reader's. Meanwhile: the places in a heap ([[optimizer-places-in-a-heap]]), and overwritten stores past labels and loops. The processor model has another owner, and what a small trial of it gave is in [[optimizer-infers-from-a-processor-model]].
 
 ## Handoff
 - `lib/native/optimize/`: `graph` to `grow` are the e-graph, `walk` the one pass with its theorem, `planner`, `steps` and `guesses` what it tries, `holding` what is known in every round of a loop, `thin` what leaves things out, with `looks` for buffers that are needed in part, `late` what moves values into the arm that uses them, with `alone` and `waiting`, `choose` what makes a choice of an `if`, `standard` and its neighbours the rules, `missing` the report.

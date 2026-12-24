@@ -125,6 +125,8 @@ functions that heather.toml lists to target/<name>.o, with a C header:
   --report=<fn>      All about one function: each step, what is left in its loops,
                      and each fact that would help, such as `x <= 255`
   --report --json    All about each function, for a script, and nothing else
+  --without <rule>   Compile without this rule of the optimizer, to see what it
+                     brings. The report has the names
   --root <dir>       Import root (default: as for `heather check`)
   --cache <dir>      Keep checked modules here (default: as for `heather check`)
   --timings          Print where the time went

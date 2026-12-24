@@ -153,12 +153,12 @@ Why 256 MiB? What the program doesn't touch costs nothing, so it can be generous
 | --- | --- |
 | A list on the heap, in place: `push`, reading, growing, giving back, for a heap of any size | [`vec/at.hthr`](../../lib/std/memory/vec/at.hthr) and [`vec/right.hthr`](../../lib/std/memory/vec/right.hthr), and [`heap/in_place.hthr`](../../lib/std/memory/heap/in_place.hthr) for single words of a block |
 | A part of the file that is only zeros. A `main` that gets a row of words of any width | on the branch `claude/zen-clarke-p0l6x3`, which builds on `claude/object-files`. It changes `machine/room`, `machine/main`, `whole` and `executable/format` in `lib/native`, and the small `cat` has its buffer there too |
-| The program above, `main_on` by hand, and the theorem that the code does what `main` says | the same branch, in `lib/native/examples/primes`. Only `made` isn't there, since its proof is too long for the limit |
+| The program above, `main_on` by hand, and the theorem that the code does what `main` says | the same branch, in `lib/native/examples/primes`. Only `made` isn't there. Its proof has to be in pieces, and `heather build` can't be told of `main_on` yet |
 
-**Three things are missing for programs that you write:**
+**What is missing for programs that you write:**
 
 1. **Somebody has to write `main_on`.** Until the ownership check and the reader do it, `main_on` and `main_on_right` stand in files of their own, and `heather build` has to be told of them, which it can't be yet. For the primes that is 80 lines, and 165 for the proof.
-2. **The proof about the whole program is too long.** It takes 218 million steps, and one proof may take 100 million. For the trial I raised the limit. Then it takes 10 s. The compiler works on each routine by itself, so the proof can be [cut into pieces](../../issues/proof-about-a-program-in-pieces.md).
-3. **Blocks of more than a page.** `Room` has them, and the list uses `Pages` only. They cost two to three times as many steps, so 2 comes first.
+2. **Done: the proof about the whole program was too long.** It took 218 million steps, and one proof may take 100 million. Now each routine has [a proof of its own](compiler-design.md#10-registers-stack-and-instructions), and one that puts them together. A trial with `main_on` for `main` made this program with the limits as they are.
+3. **Blocks of more than a page.** `Room` has them, and the list uses `Pages` only. They cost two to three times as many steps, and `Pages::take` alone takes 65 million, so it may have to be split.
 
 What the program costs: 4911 bytes. A bit more than half is the heap (2565), and `push` takes 550. Each digit is a system call of its own, since the text isn't collected in memory yet.

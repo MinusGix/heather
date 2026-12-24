@@ -11,11 +11,11 @@ theorem forest_direction_sound<A>(forward: Bool, e: ProofEdge, den: Nat → A, a
     match forward {
         true => |h: both(same(e.u, a), same(e.v, b)) == true| {
             let p := cc_both(same(e.u, a), same(e.v, b), h);
-            trans(den(e.u), den(a), den(e.v), cong(den, e.u, a, same_sound(e.u, a, p.fst)), trans(den(a), den(b), den(e.v), eq, sym(den(e.v), den(b), cong(den, e.v, b, same_sound(e.v, b, p.snd)))))
+            Eq::trans(cong(den, e.u, a, same_sound(e.u, a, p.fst)), Eq::trans(eq, cong(den, e.v, b, same_sound(e.v, b, p.snd))))
         },
         false => |h: both(same(e.dir, 1), both(same(e.u, b), same(e.v, a))) == true| {
             let p := cc_both(same(e.u, b), same(e.v, a), cc_both(same(e.dir, 1), both(same(e.u, b), same(e.v, a)), h).snd);
-            trans(den(e.u), den(b), den(e.v), cong(den, e.u, b, same_sound(e.u, b, p.fst)), trans(den(b), den(a), den(e.v), sym(den(a), den(b), eq), sym(den(e.v), den(a), cong(den, e.v, a, same_sound(e.v, a, p.snd)))))
+            Eq::trans(cong(den, e.u, b, same_sound(e.u, b, p.fst)), Eq::trans(eq.symm, cong(den, e.v, a, same_sound(e.v, a, p.snd))))
         },
     }
 }

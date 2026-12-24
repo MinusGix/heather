@@ -21,7 +21,7 @@ export import self::data::store::graph;
 fn decide_by(x, y: Nat, b: Bool) → (same(x, y) == b) → Decision(x, y) {
     match b {
         true => |h: same(x, y) == true| Inl(same_sound(x, y, h)),
-        false => |h: same(x, y) == false| Inr(|p: x == y| impossible(trans(false, same(x, y), true, sym(same(x, y), false, h), J(|z: Nat, e: x == z| same(x, z) == true, same_self(x), p)))),
+        false => |h: same(x, y) == false| Inr(|p: x == y| impossible(Eq::trans(h, J(|z: Nat, e: x == z| same(x, z) == true, same_self(x), p)))),
     }
 }
 

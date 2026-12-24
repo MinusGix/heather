@@ -22,7 +22,7 @@ fn eg_minimum<Op, R>(xs: List<EWinner<Op, R>>, pick: Option<EWinner<Op, R>>) →
 
 theorem eg_lower_cons<Op, R>(x: EWinner<Op, R>, xs: List<EWinner<Op, R>>, k: Nat, head: k <= x.after.cost, tail: (z: EWinner<Op, R>) → Mem(z, xs) → k <= z.after.cost, z: EWinner<Op, R>, m: Mem(z, Cons(x, xs))): k <= z.after.cost {
     match m {
-        Inl(e) => le_cast(k, k, x.after.cost, z.after.cost, Refl(), cong(|w: EWinner<Op, R>| w.after.cost, x, z, data_sym(z, x, e)), head),
+        Inl(e) => le_cast(k, k, x.after.cost, z.after.cost, Refl(), cong(|w: EWinner<Op, R>| w.after.cost, x, z, e), head),
         Inr(p) => tail(z, p),
     }
 }

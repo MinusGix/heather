@@ -46,20 +46,20 @@ fn Site::Moves<M>(site: Site<M>, w: ByteWrites<M>, from, to: Nat, pre, post: Mac
 // representation to the modular arithmetic used by the push operation.
 theorem stack_advance_add({ width: Nat }, pc: BitVec(width), n: Nat): BitVec::iterate_increment(pc, n) == BitVec::add(pc, BitVec::ofNat(n)) {
     match n {
-        Zero => sym(BitVec::add(pc, BitVec::ofNat(0)), pc, BitVec::add_zero(pc)),
+        Zero => BitVec::add_zero(pc),
         Succ(k) with (ih) => {
             let one = BitVec::ofNat(1, n := width);
             let delta = BitVec::ofNat(k, n := width);
             let p = map_eq(|x: BitVec(width)| BitVec::add(x, one), BitVec::iterate_increment(pc, k), BitVec::add(pc, delta), ih);
-            let q = trans(BitVec::ofNat(Succ(k), n := width), BitVec::ofNat(k + 1), BitVec::add(delta, one), map_eq(|i: Nat| BitVec::ofNat(i, n := width), Succ(k), k + 1, word_succ_eq(k)), BitVec::ofNat_add(width, k, 1));
-            trans(BitVec::iterate_increment(pc, Succ(k)), BitVec::add(BitVec::add(pc, delta), one), BitVec::add(pc, BitVec::ofNat(Succ(k))), p, trans(BitVec::add(BitVec::add(pc, delta), one), BitVec::add(pc, BitVec::add(delta, one)), BitVec::add(pc, BitVec::ofNat(Succ(k))), BitVec::add_assoc(pc, delta, one), map_eq(|x: BitVec(width)| BitVec::add(pc, x), BitVec::add(delta, one), BitVec::ofNat(Succ(k)), sym(BitVec::ofNat(Succ(k)), BitVec::add(delta, one), q))))
+            let q = map_eq(|i: Nat| BitVec::ofNat(i, n := width), Succ(k), k + 1, word_succ_eq(k)).trans(BitVec::ofNat_add(width, k, 1));
+            p.trans(BitVec::add_assoc(pc, delta, one).trans(map_eq(|x: BitVec(width)| BitVec::add(pc, x), BitVec::add(delta, one), BitVec::ofNat(Succ(k)), q)))
         },
     }
 }
 
 theorem stack_cancel_offset({ width: Nat }, x: BitVec(width), n: Nat): BitVec::iterate_increment(BitVec::sub(x, BitVec::ofNat(n)), n) == x {
     let y = BitVec::sub(x, BitVec::ofNat(n));
-    trans(BitVec::iterate_increment(y, n), BitVec::add(y, BitVec::ofNat(n)), x, stack_advance_add(y, n), BitVec::sub_add_cancel(x, BitVec::ofNat(n)))
+    stack_advance_add(y, n).trans(BitVec::sub_add_cancel(x, BitVec::ofNat(n)))
 }
 
 theorem stack_pop_push(g: Gprs): advance_rip(push_address(g), 8) == g.rsp { stack_cancel_offset(g.rsp, 8) }

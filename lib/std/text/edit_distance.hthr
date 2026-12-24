@@ -78,7 +78,7 @@ namespace Edits<A> {
         match n generalizing (xs) {
             Zero => {
                 have same: xs = ys := way;
-                sym(_, _, same)
+                same.symm
             },
             Succ(k) with (ih) => {
                 let ⟨mid, edit, rest⟩ := way;

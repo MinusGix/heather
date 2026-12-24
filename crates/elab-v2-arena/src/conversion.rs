@@ -76,7 +76,7 @@ impl Arena {
         Ok(y)
     }
 
-    fn plain_step(&mut self, module: &Module, x: E, d: usize) -> Result<Option<E>> {
+    pub(super) fn plain_step(&mut self, module: &Module, x: E, d: usize) -> Result<Option<E>> {
         if let Fst(p) | Snd(p) = self.get(x) {
             let Pair(_, a, b) = self.get(p) else { return Ok(None) };
             return Ok(Some(if matches!(self.get(x), Fst(_)) { a } else { b }))

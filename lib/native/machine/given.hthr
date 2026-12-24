@@ -122,7 +122,7 @@ namespace Native {
     }
 
     // Two with the same name are the same.
-    theorem same_given(c, d: Given, h: same(Given::name(c), Given::name(d)) = true): c = d { Option::some_inj(_, _, chain(flip(Given::named_self(c)), chain(map_eq(Given::named, _, _, same_sound(_, _, h)), Given::named_self(d)))) }
+    theorem same_given(c, d: Given, h: same(Given::name(c), Given::name(d)) = true): c = d { Option::some_inj(_, _, Eq::trans(Given::named_self(c), map_eq(Given::named, _, _, same_sound(_, _, h)).trans(Given::named_self(d)))) }
 
     theorem given_of_self(c: Given): given_of(Given::routine(c)) = Some(c) { Given::each(λ c => given_of(Given::routine(c)) = Some(c), Refl(), Refl(), Refl(), Refl(), c) }
 }

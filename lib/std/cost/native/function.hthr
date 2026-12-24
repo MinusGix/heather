@@ -150,7 +150,7 @@ namespace Native {
     theorem arguments_fit(V: View, us: List<Ty>): ∀ v: Vals(us), ∀ n: ℕ, (∀ m: ℕ, V.args(m + n) = numbers(us)(v)(m)) → Fit(V, us)(arguments(us)(n), v) {
         match us {
             Nil => λ _ _ _ => (),
-            Cons(_, _) with (ih) => λ v n h => ⟨only_most_holds(_, _, λ t is => at_most_itself(chain(mapped(λ(t: Top) => t.worth(V.args), flip(Option::some_inj(_, _, is))), h(0)))), ih(v.snd, Succ(n), λ m => chain(mapped(V.args, (by omega: m + Succ(n) = Succ(m) + n)), h(Succ(m))))⟩,
+            Cons(_, _) with (ih) => λ v n h => ⟨only_most_holds(_, _, λ t is => at_most_itself(mapped(λ(t: Top) => t.worth(V.args), Option::some_inj(_, _, is).symm).trans(h(0)))), ih(v.snd, Succ(n), λ m => mapped(V.args, (by omega: m + Succ(n) = Succ(m) + n)).trans(h(Succ(m))))⟩,
         }
     }
 

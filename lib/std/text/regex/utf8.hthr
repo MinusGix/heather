@@ -24,7 +24,7 @@ fn Regex::spell(f: Nat → List<Nat>, cs: List<Nat>) → List<Nat> {
 theorem Regex::spell_append(f: Nat → List<Nat>, xs, ys: List<Nat>): Regex::spell(f, append(xs, ys)) == append(Regex::spell(f, xs), Regex::spell(f, ys)) {
     match xs {
         Nil => Refl(),
-        Cons(c, t) with (ih) => trans(Regex::spell(f, append(Cons(c, t), ys)), append(f(c), append(Regex::spell(f, t), Regex::spell(f, ys))), append(Regex::spell(f, Cons(c, t)), Regex::spell(f, ys)), cong_fn(append<Nat>(f(c)), ih), sym(append(Regex::spell(f, Cons(c, t)), Regex::spell(f, ys)), append(f(c), append(Regex::spell(f, t), Regex::spell(f, ys))), append_assoc(f(c), Regex::spell(f, t), Regex::spell(f, ys)))),
+        Cons(c, t) with (ih) => cong_fn(append<Nat>(f(c)), ih).trans(append_assoc(f(c), Regex::spell(f, t), Regex::spell(f, ys)).symm),
     }
 }
 
@@ -70,8 +70,8 @@ theorem Regex::literal_denotes(bs, w: List<Nat>): Iff::<Regex::Denotes(Regex::li
             let a = s.left;
             let c = Regex::singleton(b, a.c, a.inside);
             let v = ih(s.v).mp(s.right);
-            let u = trans(s.u, [a.c], [b], a.single, cong_fn(|j: Nat| [j], c));
-            trans(w, append(s.u, s.v), Cons(b, t), s.joined, binary(append<Nat>, s.u, [b], s.v, t, u, v))
+            let u = a.single.trans(cong_fn(|j: Nat| [j], c));
+            s.joined.trans(binary(append<Nat>, s.u, [b], s.v, t, u, v))
         }, λ e => Regex::Split::mk([b], t, e, Regex::Letter::mk(b, Refl(), Bool::and_true_iff(leb(b, b), leb(b, b)).mpr(⟨leb_refl(b), leb_refl(b)⟩)), ih(t).mpr(Refl()))⟩,
     }
 }
@@ -115,8 +115,8 @@ theorem Regex::advance_step(lo, k: Nat): Succ(lo + k) == lo + Succ(k) { by omega
 
 theorem Regex::advance_add(lo, k: Nat): Regex::advance(lo, k) == lo + k {
     match k {
-        Zero => sym(lo + 0, lo, plus_zero_right(lo)),
-        Succ(n) with (ih) => trans(Succ(Regex::advance(lo, n)), Succ(lo + n), lo + Succ(n), cong_fn(|x: Nat| Succ(x), ih), Regex::advance_step(lo, n)),
+        Zero => plus_zero_right(lo),
+        Succ(n) with (ih) => cong_fn(|x: Nat| Succ(x), ih).trans(Regex::advance_step(lo, n)),
     }
 }
 
@@ -159,7 +159,7 @@ fn Regex::compile_range(f: Nat → List<Nat>, lo, hi: Nat) → Regex { Regex::co
 
 theorem Regex::compile_dec(f: Nat → List<Nat>, lo, hi: Nat, w: List<Nat>, dec: Or::<lo <= hi, lo <= hi → Empty>): Iff<Regex::Denotes(Regex::compile_with(f, lo, hi, dec), w), Regex::In(f, lo, hi, w)> {
     match dec {
-        Inl(p) => J(|n: Nat, e: Regex::advance(lo, sub(hi, lo)) == n| Iff<Regex::Denotes(Regex::span(f, lo, sub(hi, lo)), w), Regex::In(f, lo, n, w)>, Regex::span_denotes(f, lo, sub(hi, lo), w), trans(Regex::advance(lo, sub(hi, lo)), lo + sub(hi, lo), hi, Regex::advance_add(lo, sub(hi, lo)), le_add(lo, hi, p))),
+        Inl(p) => J(|n: Nat, e: Regex::advance(lo, sub(hi, lo)) == n| Iff<Regex::Denotes(Regex::span(f, lo, sub(hi, lo)), w), Regex::In(f, lo, n, w)>, Regex::span_denotes(f, lo, sub(hi, lo), w), Regex::advance_add(lo, sub(hi, lo)).trans(le_add(lo, hi, p))),
         Inr(p) => ⟨λ d => false_elim(d), λ h => p(le_trans(lo, h.c, hi, Regex::lower(f, lo, hi, w, h), h.upper))⟩,
     }
 }
@@ -170,7 +170,7 @@ theorem Regex::range_sound(f: Nat → List<Nat>, lo, hi: Nat, w: List<Nat>, h: R
     let p = Bool::and_true_iff(leb(lo, h.c), is_scalar(h.c)).mp(h.point.left);
     let u = leb_true(h.c, hi, h.upper);
     let b = Bool::and_true_iff(leb(lo, h.c), leb(h.c, hi)).mpr(⟨p.left, u⟩);
-    Regex::Spelling::mk([h.c], ⟨Bool::is_true_of_eq(is_scalar(h.c), p.right), Triv⟩, trans(w, f(h.c), append(f(h.c), Nil), h.point.right, sym(append(f(h.c), Nil), f(h.c), append_nil(f(h.c)))), Regex::Letter::mk(h.c, Refl(), b))
+    Regex::Spelling::mk([h.c], ⟨Bool::is_true_of_eq(is_scalar(h.c), p.right), Triv⟩, h.point.right.trans(append_nil(f(h.c)).symm), Regex::Letter::mk(h.c, Refl(), b))
 }
 
 theorem Regex::range_complete(f: Nat → List<Nat>, lo, hi: Nat, w: List<Nat>, s: Regex::Spelling(f, Regex::Letter(lo, hi), w)): Regex::In(f, lo, hi, w) {
@@ -178,27 +178,27 @@ theorem Regex::range_complete(f: Nat → List<Nat>, lo, hi: Nat, w: List<Nat>, s
     let p = Bool::and_true_iff(leb(lo, h.c), leb(h.c, hi)).mp(h.inside);
     let v = Regex::move(Regex::AllScalar, s.codes, [h.c], h.single, s.valid);
     let b = Bool::and_true_iff(leb(lo, h.c), is_scalar(h.c)).mpr(⟨p.left, eq_true_of_is_true(is_scalar(h.c), v.left)⟩);
-    let e = trans(w, Regex::spell(f, s.codes), append(f(h.c), Nil), s.bytes, cong_fn(Regex::spell(f), h.single));
-    Regex::In::mk(h.c, le_of_leb(h.c, hi, p.right), ⟨b, trans(w, append(f(h.c), Nil), f(h.c), e, append_nil(f(h.c)))⟩)
+    let e = s.bytes.trans(cong_fn(Regex::spell(f), h.single));
+    Regex::In::mk(h.c, le_of_leb(h.c, hi, p.right), ⟨b, e.trans(append_nil(f(h.c)))⟩)
 }
 
 // The spelling of a concatenation is the concatenation of the spellings.
 fn Regex::Translates(f: Nat → List<Nat>, P, R: List<Nat> → Sort) → Sort { (w: List<Nat>) → Iff<R(w), Regex::Spelling(f, P, w)> }
 
-theorem Regex::join_bytes(f: Nat → List<Nat>, u, v, a, b: List<Nat>, ha: u == Regex::spell(f, a), hb: v == Regex::spell(f, b)): append(u, v) == Regex::spell(f, append(a, b)) { trans(append(u, v), append(Regex::spell(f, a), Regex::spell(f, b)), Regex::spell(f, append(a, b)), binary(append<Nat>, u, Regex::spell(f, a), v, Regex::spell(f, b), ha, hb), sym(Regex::spell(f, append(a, b)), append(Regex::spell(f, a), Regex::spell(f, b)), Regex::spell_append(f, a, b))) }
+theorem Regex::join_bytes(f: Nat → List<Nat>, u, v, a, b: List<Nat>, ha: u == Regex::spell(f, a), hb: v == Regex::spell(f, b)): append(u, v) == Regex::spell(f, append(a, b)) { binary(append<Nat>, u, Regex::spell(f, a), v, Regex::spell(f, b), ha, hb).trans(Regex::spell_append(f, a, b).symm) }
 
 theorem Regex::translate_seq(f: Nat → List<Nat>, P, Q, R, S: List<Nat> → Sort, x: Regex::Translates(f, P, R), y: Regex::Translates(f, Q, S), w: List<Nat>): Iff<Regex::Split(R, S, w), Regex::Spelling(f, Regex::Split(P, Q), w)> {
     ⟨λ d => {
         let a = x(d.u).mp(d.left);
         let b = y(d.v).mp(d.right);
         let e = Regex::join_bytes(f, d.u, d.v, a.codes, b.codes, a.bytes, b.bytes);
-        Regex::Spelling::mk(append(a.codes, b.codes), Regex::all_append(a.codes, b.codes, a.valid, b.valid), trans(w, append(d.u, d.v), Regex::spell(f, append(a.codes, b.codes)), d.joined, e), Regex::Split::mk(a.codes, b.codes, Refl(), a.accepts, b.accepts))
+        Regex::Spelling::mk(append(a.codes, b.codes), Regex::all_append(a.codes, b.codes, a.valid, b.valid), d.joined.trans(e), Regex::Split::mk(a.codes, b.codes, Refl(), a.accepts, b.accepts))
     }, λ h => {
         let s = h.accepts;
         let ok = Regex::move(Regex::AllScalar, h.codes, append(s.u, s.v), s.joined, h.valid);
         let p = Regex::all_split(s.u, s.v, ok);
-        let e = trans(w, Regex::spell(f, h.codes), Regex::spell(f, append(s.u, s.v)), h.bytes, cong_fn(Regex::spell(f), s.joined));
-        Regex::Split::mk(Regex::spell(f, s.u), Regex::spell(f, s.v), trans(w, Regex::spell(f, append(s.u, s.v)), append(Regex::spell(f, s.u), Regex::spell(f, s.v)), e, Regex::spell_append(f, s.u, s.v)), x(Regex::spell(f, s.u)).mpr(Regex::Spelling::mk(s.u, p.left, Refl(), s.left)), y(Regex::spell(f, s.v)).mpr(Regex::Spelling::mk(s.v, p.right, Refl(), s.right)))
+        let e = h.bytes.trans(cong_fn(Regex::spell(f), s.joined));
+        Regex::Split::mk(Regex::spell(f, s.u), Regex::spell(f, s.v), e.trans(Regex::spell_append(f, s.u, s.v)), x(Regex::spell(f, s.u)).mpr(Regex::Spelling::mk(s.u, p.left, Refl(), s.left)), y(Regex::spell(f, s.v)).mpr(Regex::Spelling::mk(s.v, p.right, Refl(), s.right)))
     }⟩
 }
 
@@ -239,7 +239,7 @@ theorem Regex::star_complete(f: Nat → List<Nat>, P, R: List<Nat> → Sort, x: 
             let parts = Regex::all_split(u, List::flatten(t), ok);
             let a = x(Regex::spell(f, u)).mpr(Regex::Spelling::mk(u, parts.left, Refl(), p.left));
             let b = ih(p.right, parts.right);
-            Regex::Starred::mk(Cons(Regex::spell(f, u), b.pieces), trans(Regex::spell(f, List::flatten(Cons(u, t))), append(Regex::spell(f, u), Regex::spell(f, List::flatten(t))), append(Regex::spell(f, u), List::flatten(b.pieces)), Regex::spell_append(f, u, List::flatten(t)), cong_fn(append<Nat>(Regex::spell(f, u)), b.joined)), ⟨a, b.each⟩)
+            Regex::Starred::mk(Cons(Regex::spell(f, u), b.pieces), Regex::spell_append(f, u, List::flatten(t)).trans(cong_fn(append<Nat>(Regex::spell(f, u)), b.joined)), ⟨a, b.each⟩)
         },
     }
 }
@@ -247,13 +247,13 @@ theorem Regex::star_complete(f: Nat → List<Nat>, P, R: List<Nat> → Sort, x: 
 theorem Regex::translate_star(f: Nat → List<Nat>, P, R: List<Nat> → Sort, x: Regex::Translates(f, P, R), w: List<Nat>): Iff<Regex::Starred(R, w), Regex::Spelling(f, Regex::Starred(P), w)> {
     ⟨λ d => {
         let a = Regex::star_sound(f, P, R, x, d.pieces, d.each);
-        Regex::Spelling::mk(a.codes, a.valid, trans(w, List::flatten(d.pieces), Regex::spell(f, a.codes), d.joined, a.bytes), a.accepts)
+        Regex::Spelling::mk(a.codes, a.valid, d.joined.trans(a.bytes), a.accepts)
     }, λ h => {
         let s = h.accepts;
         let ok = Regex::move(Regex::AllScalar, h.codes, List::flatten(s.pieces), s.joined, h.valid);
         let b = Regex::star_complete(f, P, R, x, s.pieces, s.each, ok);
-        let e = trans(w, Regex::spell(f, h.codes), Regex::spell(f, List::flatten(s.pieces)), h.bytes, cong_fn(Regex::spell(f), s.joined));
-        Regex::Starred::mk(b.pieces, trans(w, Regex::spell(f, List::flatten(s.pieces)), List::flatten(b.pieces), e, b.joined), b.each)
+        let e = h.bytes.trans(cong_fn(Regex::spell(f), s.joined));
+        Regex::Starred::mk(b.pieces, e.trans(b.joined), b.each)
     }⟩
 }
 
@@ -271,7 +271,7 @@ fn Regex::compile(g: Nat → Nat → Regex, r: Regex) → Regex {
 theorem Regex::compile_denotes(f: Nat → List<Nat>, g: Nat → Nat → Regex, ok: (lo, hi: Nat) → (w: List<Nat>) → Iff<Regex::Denotes(g(lo, hi), w), Regex::In(f, lo, hi, w)>, r: Regex, w: List<Nat>): Iff<Regex::Denotes(Regex::compile(g, r), w), Regex::Spelling(f, Regex::Denotes(r), w)> {
     match r generalizing (w) {
         NoMatch => ⟨λ h => false_elim(h), λ s => s.accepts⟩,
-        Eps => ⟨λ h => Regex::Spelling::mk(Nil, Triv, h, Refl()), λ s => trans(w, Regex::spell(f, s.codes), Nil, s.bytes, cong_fn(Regex::spell(f), s.accepts))⟩,
+        Eps => ⟨λ h => Regex::Spelling::mk(Nil, Triv, h, Refl()), λ s => s.bytes.trans(cong_fn(Regex::spell(f), s.accepts))⟩,
         Range(lo, hi) => iff_trans(ok(lo, hi, w), ⟨Regex::range_sound(f, lo, hi, w), Regex::range_complete(f, lo, hi, w)⟩),
         Seq(a, b) with (x, y) => Regex::translate_seq(f, Regex::Denotes(a), Regex::Denotes(b), Regex::Denotes(Regex::compile(g, a)), Regex::Denotes(Regex::compile(g, b)), x, y, w),
         Alt(a, b) with (x, y) => Regex::translate_alt(f, Regex::Denotes(a), Regex::Denotes(b), Regex::Denotes(Regex::compile(g, a)), Regex::Denotes(Regex::compile(g, b)), x, y, w),
@@ -300,7 +300,7 @@ theorem Regex::bytes_1(c: Nat, h: c < 128): Regex::utf8_bytes(c) = [c] {
     have number: x.toNat() = c := BitVec::toNat_ofNat(32, c, by omega);
     have byte: (x.resize(8)).toNat() = c := by omega;
     have written: Utf8::write(x) = [x.resize(8)] := Utf8::write_ascii(x, by omega);
-    trans(_, _, _, cong(Regex::byte_values, _, _, written), cong(λ n => [n], _, _, byte))
+    cong(Regex::byte_values, _, _, written).trans(cong(λ n => [n], _, _, byte))
 }
 
 theorem Regex::ascii_bound(c, hi: Nat, h: c <= hi, p: hi < 128): c < 128 { by omega }

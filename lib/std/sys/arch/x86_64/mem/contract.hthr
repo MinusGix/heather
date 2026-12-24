@@ -319,10 +319,10 @@ theorem Heap::placed_here(heap: Heap, loc: Loc, piece: Piece, old: List<BitVec(8
 
 theorem Heap::placed_window(heap: Heap, loc: Loc, piece: Piece, old: List<BitVec(8)>, found: nth(heap.blocks, loc.block) == Some(old), fits: loc.offset <= len(old)): Heap::piece(Heap::placed(heap, loc, piece), loc, len(piece.bytes)).bytes == piece.bytes {
     let h := Heap::placed_here(heap, loc, piece, old, found);
-    chain(cong<Option<List<BitVec(8)>>, List<BitVec(8)>>(|r: Option<List<BitVec(8)>>| window(match r {
+    cong<Option<List<BitVec(8)>>, List<BitVec(8)>>(|r: Option<List<BitVec(8)>>| window(match r {
         None => Nil,
         Some(bytes) => bytes
-    }, loc.offset, loc.offset + len(piece.bytes)), nth(Heap::placed(heap, loc, piece).blocks, loc.block), Some(put_window(old, loc.offset, piece.bytes)), h), window_put_window(old, loc.offset, piece.bytes, fits))
+    }, loc.offset, loc.offset + len(piece.bytes)), nth(Heap::placed(heap, loc, piece).blocks, loc.block), Some(put_window(old, loc.offset, piece.bytes)), h).trans(window_put_window(old, loc.offset, piece.bytes, fits))
 }
 
 // The shadow records each pointer's target as a location, independently
@@ -380,15 +380,15 @@ theorem Spans::within_self(spans: Spans): Spans::Within(spans, spans) {
 
 theorem Spans::none_within(outer: Spans): Spans::Within(Spans::none(), outer) { λ b k written inside n fits => impossible_ft(written) }
 
-theorem Spans::within_none(spans: Spans, none: (b: Nat) → spans.written(b) == false): Spans::Within(spans, Spans::none()) { λ b k written inside n fits => impossible_ft(chain(flip(none(b)), written)) }
+theorem Spans::within_none(spans: Spans, none: (b: Nat) → spans.written(b) == false): Spans::Within(spans, Spans::none()) { λ b k written inside n fits => impossible_ft(Eq::trans(none(b), written)) }
 
 // Agreement is only needed inside the loan. In particular it includes the
 // reserved bump word and zero tail even when they are outside the heap.
 fn Spans::agree<M>(data: ByteReadAccess<M>, spans: Spans, before, after: M) → Sort { (b, j: Nat) → j < spans.size(b) → data.read(after, Spans::byte(spans, b, j)) == data.read(before, Spans::byte(spans, b, j)) }
 
-theorem ArenaBump::kept<M>(data: ByteReadAccess<M>, spans: Spans, a: Arena, n: Nat, before, after: M, same: Spans::agree(data, spans, before, after), size: 8 <= spans.size(a.word), held: ArenaBump(data, spans, a, n, before)): ArenaBump(data, spans, a, n, after) { λ t short => chain(same(a.word, t, lt_of_lt_of_le(t, 8, spans.size(a.word), short, size)), held(t, short)) }
+theorem ArenaBump::kept<M>(data: ByteReadAccess<M>, spans: Spans, a: Arena, n: Nat, before, after: M, same: Spans::agree(data, spans, before, after), size: 8 <= spans.size(a.word), held: ArenaBump(data, spans, a, n, before)): ArenaBump(data, spans, a, n, after) { λ t short => same(a.word, t, lt_of_lt_of_le(t, 8, spans.size(a.word), short, size)).trans(held(t, short)) }
 
-theorem ArenaAt::kept<M>(data: ByteReadAccess<M>, spans: Spans, a: Arena, n: Nat, before, after: M, same: Spans::agree(data, spans, before, after), size: 8 <= spans.size(a.word), at: ArenaAt<M>(data, spans, a, n, before)): ArenaAt<M>(data, spans, a, n, after) { ArenaAt::mk(at.from, at.below, ArenaBump::kept(data, spans, a, n, before, after, same, size, at.bump), λ b lo hi k inside => chain(same(b, k, inside), at.zero(b, lo, hi, k, inside))) }
+theorem ArenaAt::kept<M>(data: ByteReadAccess<M>, spans: Spans, a: Arena, n: Nat, before, after: M, same: Spans::agree(data, spans, before, after), size: 8 <= spans.size(a.word), at: ArenaAt<M>(data, spans, a, n, before)): ArenaAt<M>(data, spans, a, n, after) { ArenaAt::mk(at.from, at.below, ArenaBump::kept(data, spans, a, n, before, after, same, size, at.bump), λ b lo hi k inside => same(b, k, inside).trans(at.zero(b, lo, hi, k, inside))) }
 
 theorem ArenaIn::kept<M>(data: ByteReadAccess<M>, spans: Spans, ar: Option<Arena>, h: Heap, before, after: M, same: Spans::agree(data, spans, before, after)): ArenaIn<M>(data, spans, ar, h, before) → ArenaIn<M>(data, spans, ar, h, after) {
     match ar {

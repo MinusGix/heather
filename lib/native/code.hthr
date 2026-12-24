@@ -117,7 +117,7 @@ namespace Native {
     }
 
     // ## Code leaves in one way only
-    theorem along<A>(P: A → Sort, { a, b: A }, p: a == b, h: P(a)): P(b) { eq_subst_l(P, flip(p), h) }
+    theorem along<A>(P: A → Sort, { a, b: A }, p: a == b, h: P(a)): P(b) { eq_subst_l(P, p, h) }
 
     // The first round, and what follows it.
     theorem first_round<S, R>(round: S → Or<S, R> → Sort, s: S, r: R, h: Rounds<S, R>(round, s, r)): Or::<round(s, Inr(r)), Exists<S>(|t| Pair<round(s, Inl(t)), Rounds<S, R>(round, t, r)>)> {
@@ -131,11 +131,11 @@ namespace Native {
         match h {
             last(s, r, h) => |q, g| match first_round(round, s, q, g) {
                 Inl(g) => Or::inr_inj<S, R>(r, q, one(s, Inr(r), Inr(q), h, g)),
-                Inr(g) => false_elim(Or::inl_ne_inr<S, R>(g.witness, r)(flip(one(s, Inr(r), Inl(g.witness), h, g.proof.fst))))
+                Inr(g) => false_elim(Or::inl_ne_inr<S, R>(g.witness, r)(one(s, Inr(r), Inl(g.witness), h, g.proof.fst)))
             },
             next(s, t, r, h, rest) with (ih) => |q, g| match first_round(round, s, q, g) {
                 Inl(g) => false_elim(Or::inl_ne_inr<S, R>(t, q)(one(s, Inl(t), Inr(q), h, g))),
-                Inr(g) => ih(q, along(|v| Rounds<S, R>(round, v, q), flip(Or::inl_inj<S, R>(t, g.witness, one(s, Inl(t), Inl(g.witness), h, g.proof.fst))), g.proof.snd))
+                Inr(g) => ih(q, along(|v| Rounds<S, R>(round, v, q), Or::inl_inj<S, R>(t, g.witness, one(s, Inl(t), Inl(g.witness), h, g.proof.fst)).symm, g.proof.snd))
             }
         }
     }
@@ -143,7 +143,7 @@ namespace Native {
     theorem after_agree<V, R>(then: V → R → Sort, one: (v: V) → (r, q: R) → then(v, r) → then(v, q) → r == q, x: Or<V, R>, r, q: R): After(x, |v| then(v, r), r) → After(x, |v| then(v, q), q) → r == q {
         match x {
             Inl(v) => one(v, r, q),
-            Inr(y) => |h, g| chain(flip(h), g)
+            Inr(y) => |h, g| Eq::trans(h, g)
         }
     }
 
@@ -159,7 +159,7 @@ namespace Native {
 
     theorem one_way(D: Does(), one: OneWay(D), outs: Ways(), ts: Scope(), c: Code(outs, ts)): (e: Env(ts)) → (r, q: Left(outs)) → Goes(D, outs, ts, c)(e, r) → Goes(D, outs, ts, c)(e, q) → r == q {
         match c {
-            jump(outs, ts, us, l, xs) => |e, r, q, h, g| chain(flip(h), g),
+            jump(outs, ts, us, l, xs) => |e, r, q, h, g| Eq::trans(h, g),
             set(outs, ts, o, xs, _) with (rest) => |e, r, q, h, g| rest(push(e, compute(o)(read(takes(o), e)(xs))), r, q, h.snd, g.snd),
             branch(outs, ts, c, a, b) with (yes, no) => |e, r, q| taken_agree(look(e, c), r, q, |r| Goes(D, outs, ts, a)(e, r), |r| Goes(D, outs, ts, b)(e, r), yes(e, r, q), no(e, r, q)),
             block(outs, ts, us, a, b) with (first, then) => |e, r, q, h, g| {
@@ -167,7 +167,7 @@ namespace Native {
                 after_agree(|v, r| Goes(D, outs, Table::push_all(us)(ts), b)(push_vals(us)(ts, e, v), r), |v| then(push_vals(us)(ts, e, v)), g.witness, r, q)(along(|x| After(x, |v| Goes(D, outs, Table::push_all(us)(ts), b)(push_vals(us)(ts, e, v), r), r), here, h.proof.snd), g.proof.snd)
             },
             repeat(outs, ts, us, begin_, b) with (body) => |e, r, q, h, g| rounds_agree<Vals(us), Left(outs)>(|s, x| Goes(D, Cons(us, outs), Table::push_all(us)(ts), b)(push_vals(us)(ts, e, s), x), |s| body(push_vals(us)(ts, e, s)), read(us, e)(begin_), r, h, q, g),
-            call(outs, ts, f, xs, ls) => |e, r, q, h, g| chain(flip(h.proof.snd), chain(mapped(route(outs, f.ways)(ls), one(f, _, h.witness, g.witness, h.proof.fst, g.proof.fst)), g.proof.snd))
+            call(outs, ts, f, xs, ls) => |e, r, q, h, g| Eq::trans(h.proof.snd, mapped(route(outs, f.ways)(ls), one(f, _, h.witness, g.witness, h.proof.fst, g.proof.fst)).trans(g.proof.snd))
         }
     }
 }
