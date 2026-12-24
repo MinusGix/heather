@@ -24,6 +24,7 @@ const SIGNS: &[(&str, &[&str])] = &[
     ("∏", &["prod"]),
     ("∘", &["comp", "circ"]),
     ("⁻¹", &["inv", "-1"]),
+    ("ᵀ", &["transpose", "^T"]),
     ("∙", &["op", "bullet"]),
     ("⊔", &["join", "lub"]),
     ("⊓", &["meet", "glb"]),

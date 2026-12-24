@@ -520,6 +520,8 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             && &self.source[self.ast[TokId(self.pos.0+1)].span] == "¹"
     }
 
+    fn transposed(&self) -> bool { self.kind() == Invalid && &self.source[self.ast[self.pos].span] == "ᵀ" }
+
     fn operator_name(&mut self) -> Parsed<Name> {
         if self.inverse() {
             let start = self.bump().span.start;
@@ -537,7 +539,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
         let k = self.kind();
         if !matches!(k, Plus | Minus | Star | Slash | Percent | Then | Compose | Approx | Divides | Concat | Lt | Le |
             Gt | Ge | Bang | Pipe | Eq | Ne | And | Or | Conj | Disj)
-            && !matches!(&self.source[self.ast[self.pos].span], "∙" | "⊓" | "⊔" | "⊕" | "^" | "&" | "~" | "∑" | "∏")
+            && !matches!(&self.source[self.ast[self.pos].span], "∙" | "⊓" | "⊔" | "⊕" | "^" | "&" | "~" | "∑" | "∏" | "ᵀ")
         { return self.error("operator"); }
         let first = self.bump().span;
         if matches!(k, Lt | Gt) && self.start() == first.end { self.eat(k); }
@@ -1622,7 +1624,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     } else if let [param] = params.as_slice()
                         && (infix(self.kind()).is_some() && self.kind() != Arrow
                             || self.kind() == LParen && !self.typed_binder_group()
-                            || self.kind() == Invalid && (self.inverse() || self.symbol_infix(0).is_some())
+                            || self.kind() == Invalid && (self.inverse() || self.transposed() || self.symbol_infix(0).is_some())
                             || matches!(self.kind(), Pipe | Then | Compose | Concat | Approx | LBracket | Scope
                                 | Assign | Dot | RParen | Comma | RBracket | RAngle | Semi | Question | RBrace))
                     {
@@ -1957,7 +1959,14 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                             || self.binder_start(1)) => {}
                     LBracket => {
                         let span = self.bump().span;
-                        let index = self.nested(|p| p.pratt(Context::Index))?;
+                        let mut index = self.nested(|p| p.pratt(Context::Index))?;
+                        // `A[i, j]` is `A[(i, j)]`.
+                        if self.kind() == Comma {
+                            let at = self.ast[index].span.start;
+                            let mut parts = vec![index];
+                            while self.eat(Comma) { parts.push(self.nested(|p| p.pratt(Context::Index))?); }
+                            index = self.push(at, Expr::Tuple(parts));
+                        }
                         self.need(RBracket, "] after index")?;
                         let f = self.head(span, "Index");
                         lhs = self.call(start, f, &[lhs, index]);
@@ -1995,7 +2004,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                         lhs = self.push(start, Expr::Project(lhs, field));
                         continue;
                     }
-                    Invalid if self.inverse() => {
+                    Invalid if self.inverse() || self.transposed() => {
                         let op = self.operator_name()?;
                         let f = self.push_node(Node { span: op.span, kind: Expr::Path(vec![op]) });
                         lhs = self.call(start, f, &[lhs]);

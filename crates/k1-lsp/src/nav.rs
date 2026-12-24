@@ -676,7 +676,7 @@ pub fn resolve_target(view: View<'_>, pos: u32) -> Option<Target> {
 
 fn dot_member_at(source: &str, pos: u32) -> Option<String> {
     let idx = (pos as usize).min(source.len());
-    let is_ident = |c: char| c.is_alphanumeric() || c == '_' || c == '\'';
+    let is_ident = crate::complete::is_ident_char;
     let mut start = idx;
     while start > 0 {
         let prev = source[..start].chars().next_back()?;

@@ -22,7 +22,9 @@ const BARS: &str = "|x|";
 pub(super) const JOINED: &str = "++";
 /// What the parser calls `xs ++ ys`.
 pub(super) const CONCAT: &str = "Concat";
-const SYMBOLS: [&str; 5] = [POWER, "∑", "∏", WITHIN, JOINED];
+/// `Aᵀ`. The parser makes it a call, as for `xs ++ ys`.
+pub(super) const TRANSPOSED: &str = "ᵀ";
+const SYMBOLS: [&str; 7] = [POWER, "∑", "∏", WITHIN, JOINED, TRANSPOSED, two_types::TIMES];
 
 /// Something written with one of the symbols that isn't an operator elsewhere.
 #[derive(Clone, Copy)]
@@ -38,9 +40,11 @@ impl Module {
         let given = h.params.iter().filter(|p| !p.kind.generic && p.kind.mode == Mode::Explicit).count();
         let refuse = |e: String| Err(tactics::err(e).at(op.span));
         let Some(symbol) = SYMBOLS.into_iter().find(|s| *s == ast[op.kind]) else {
-            return refuse(format!("a function can't be written as `{}`. A class can declare operators such as `+`, and a function `^`, `∑`, `∏`, `++` or `|_| <=`", ast[op.kind]))
+            return refuse(format!("a function can't be written as `{}`. A class can declare operators such as `+`, and a function `^`, `∑`, `∏`, `++`, `ᵀ`, `|_| <=`, or `*` for two types", ast[op.kind]))
         };
-        if given != 2 { return refuse(format!("`{symbol}` takes two values, and this function takes {given}")) }
+        let (takes, values) = if symbol == TRANSPOSED { (1, "one value") } else { (2, "two values") };
+        if given != takes { return refuse(format!("`{symbol}` takes {values}, and this function takes {given}")) }
+        if symbol == two_types::TIMES && let Some(why) = self.refuses_times(id) { return refuse(why) }
         self.notations.push((symbol, id));
         let name = self.global_name(id);
         self.delta.designations.push(registry::DesignationRow { op: format!("{}{symbol}", declared::DECLARED), class_sym: name.clone(), method_sym: name });
@@ -59,13 +63,15 @@ impl Module {
         if let Some(symbol) = SYMBOLS.into_iter().find(|s| *s == symbol) { self.notations.push((symbol, id)); }
     }
 
-    /// The function that `xs ++ ys` calls.
-    pub(super) fn joined(&self) -> Result<u32> {
-        let mut ids = self.notations.iter().filter(|n| n.0 == JOINED && self.knows(n.1)).map(|n| n.1);
+    /// The function that `xs ++ ys` or `Aᵀ` calls, if `name` is one of these.
+    pub(super) fn called_by(&self, name: &str) -> Result<Option<u32>> {
+        let symbol = match name { CONCAT => JOINED, TRANSPOSED => TRANSPOSED, _ => return Ok(None) };
+        let mut ids = self.notations.iter().filter(|n| n.0 == symbol && self.knows(n.1)).map(|n| n.1);
         match (ids.next(), ids.next()) {
-            (Some(id), None) => Ok(id),
-            (None, _) => Err(tactics::err("`++` has no meaning here. `import std::data::list::list;` has the one on lists")),
-            (Some(a), Some(b)) => Err(tactics::err(format!("`++` has two meanings here, `{}` and `{}`", self.global_name(a), self.global_name(b)))),
+            (Some(id), None) => Ok(Some(id)),
+            (None, _) if symbol == JOINED => Err(tactics::err("`++` has no meaning here. `import std::data::list::list;` has the one on lists")),
+            (None, _) => Err(tactics::err(format!("`{symbol}` has no meaning here: nothing that is imported declares it, as `fn name as {symbol}(…)` would"))),
+            (Some(a), Some(b)) => Err(tactics::err(format!("`{symbol}` has two meanings here, `{}` and `{}`", self.global_name(a), self.global_name(b)))),
         }
     }
 

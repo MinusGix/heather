@@ -179,6 +179,13 @@ impl Elab<'_, '_> {
             return Ok((self.check(a, t, d)?, self.check(b, t, d)?, t))
         }
         let (first, second) = if numbers[0] { (b, a) } else { (a, b) };
+        let (x, t) = self.first_operand(first, expected, d)?;
+        let y = self.other_operand(first, t, second, None, d)?;
+        Ok(if numbers[0] { (y, x, t) } else { (x, y, t) })
+    }
+
+    /// The operand that says what the type is.
+    pub(super) fn first_operand(&mut self, first: Index, expected: Option<E>, d: usize) -> Result<(E, E)> {
         // Some terms only elaborate for a type that is known. Nested operators
         // would try all of this again.
         let nested = matches!(self.ast[super::strip_groups(self.ast, first)].kind, X::Binary(..));
@@ -192,16 +199,21 @@ impl Elab<'_, '_> {
             }
         };
         let t = self.a.zonk(t)?;
-        let t = if self.is_nat(t, d)? { E::NAT } else { t };
-        // The other operand can tell the type of a number.
-        let y = if t == E::NAT && self.guess_of(first).is_some() && !self.only_numbers(second) && self.guess_of(second).is_none()
-            && let Ok((y, other)) = self.tried(|el| el.infer(second, d))?
+        Ok((x, if self.is_nat(t, d)? { E::NAT } else { t }))
+    }
+
+    /// The operand that has the type `t` of `first`. It can be there already.
+    pub(super) fn other_operand(&mut self, first: Index, t: E, second: Index, known: Option<(E, E)>, d: usize) -> Result<E> {
+        // It can tell the type of a number.
+        if t == E::NAT && self.guess_of(first).is_some() && !self.only_numbers(second) && self.guess_of(second).is_none()
+            && let Some((y, other)) = match known { None => self.tried(|el| el.infer(second, d))?.ok(), known => known }
         {
             self.reconsider(first, other, d)?;
             self.a.attempt(self.module, other, t, true).map_err(|e| e.at(self.ast[second].span))?;
-            y
-        } else { self.check(second, t, d)? };
-        Ok(if numbers[0] { (y, x, t) } else { (x, y, t) })
+            return Ok(y)
+        }
+        if let Some((y, other)) = known && self.tried(|el| el.a.attempt(el.module, other, t, true))?.is_ok() { return Ok(y) }
+        self.check(second, t, d)
     }
 
     /// `+ - * / %` and the comparisons.
@@ -219,7 +231,9 @@ impl Elab<'_, '_> {
                 .at(self.ast[a].span))
         }
         if let Some(found) = self.pointwise(symbol, [a, b], expected, d)? { return Ok(found) }
-        let (x, y, carrier) = self.operands(a, b, expected.filter(|_| !relation), d)?;
+        let (x, y, carrier) = if symbol != two_types::TIMES { self.operands(a, b, expected.filter(|_| !relation), d)? } else {
+            match self.factors(a, b, expected, d)? { Ok(found) => return Ok(found), Err(operands) => operands }
+        };
         self.operate(symbol, carrier, if swap { [y, x] } else { [x, y] }, b, d)
     }
 
@@ -482,7 +496,9 @@ impl Elab<'_, '_> {
     }
 
     fn in_range(&mut self, bound: E, i: Index, d: usize) -> Result<E> {
-        let bound = self.a.zonk(bound)?;
+        let mut bound = self.a.zonk(bound)?;
+        // Of `(i, j).fst < m`, only `i < m` is worth telling.
+        if matches!(self.ast[i].kind, X::Tuple(_)) { bound = self.a.plain(self.module, bound, d)?; }
         self.by_call("omega", &[], bound, d).map_err(|mut e| {
             if e.message.starts_with("omega: ") { e.message = format!("nothing here shows that this position is in range: {}", &e.message[7..]) }
             e.at(self.ast[i].span)

@@ -284,7 +284,7 @@
           "name": "keyword.operator.comparison.heather"
         },
         {
-          "match": "\\+\\+|<<|>>|[-+*/%&^~]|⊕|∙|⊔|⊓|∘|×|∪|∩|∣|↑|⁻¹|\\?|\\|",
+          "match": "\\+\\+|<<|>>|[-+*/%&^~]|⊕|∙|⊔|⊓|∘|×|∪|∩|∣|↑|⁻¹|ᵀ|\\?|\\|",
           "name": "keyword.operator.heather"
         }
       ]

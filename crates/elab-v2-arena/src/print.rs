@@ -634,6 +634,10 @@ impl<'a> Printer<'a> {
         // Everything but the two values has to follow from them.
         let signature = self.signature(id)?;
         if args.len() != signature.domains.len() { return None }
+        if symbol == notation::TRANSPOSED {
+            let x = self.term(*args.last()?, ATOM, false);
+            return Some((ATOM, format!("{x}ᵀ")))
+        }
         let &[.., x, y] = args else { return None };
         Some(match symbol {
             "^" => {
@@ -642,9 +646,16 @@ impl<'a> Printer<'a> {
                 (own, format!("{x} ^ {y}"))
             }
             notation::JOINED => {
-                let (own, l, r) = powers("++");
+                let (own, l, r) = powers(symbol);
                 let (x, y) = (self.term(x, l, known), self.term(y, r, known));
-                (own, format!("{x} ++ {y}"))
+                (own, format!("{x} {symbol} {y}"))
+            }
+            two_types::TIMES => {
+                let (own, l, r) = powers(symbol);
+                // The matrix in `2 * A` tells what type the 2 has.
+                let [p, q] = [x, y].map(|x| self.is_number(x));
+                let (x, y) = (self.term(x, l, p), self.term(y, r, q));
+                (own, format!("{x} {symbol} {y}"))
             }
             notation::WITHIN => {
                 let (x, y) = (self.term(x, 0, false), self.term(y, COMPARE + 1, true));
@@ -997,7 +1008,14 @@ impl<'a> Printer<'a> {
         let [xs, i, proof] = given[..] else { return None };
         if self.full || matches!(self.a.head_of(proof), Var(_)) { return None }
         let i = self.position(i).unwrap_or(i);
-        let (xs, i) = (self.term(xs, ATOM, false), self.term(i, 0, false));
+        let xs = self.term(xs, ATOM, false);
+        // `A[i, j]` is `A[(i, j)]`.
+        let i = match self.a.head_args(i) {
+            (Global(id, _), given) if let [.., i, j] = given[..] && given.len() == 4
+                && self.m.built_by(id).is_some_and(|of| Some(of) == self.m.library(PAIR, "Pair")) =>
+                format!("{}, {}", self.term(i, 0, false), self.term(j, 0, false)),
+            _ => self.term(i, 0, false),
+        };
         Some((ATOM, format!("{xs}[{i}]")))
     }
 

@@ -366,8 +366,9 @@ fn starts_with_ci(word: &str, prefix: &str) -> bool {
     word.to_ascii_lowercase().starts_with(&prefix.to_ascii_lowercase())
 }
 
-fn is_ident_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_' || c == '\''
+/// `ᵀ` is an operator, as in `Aᵀ`.
+pub(crate) fn is_ident_char(c: char) -> bool {
+    c != 'ᵀ' && c.is_alphanumeric() || c == '_' || c == '\''
 }
 
 fn trailing_ident(before: &str) -> &str {

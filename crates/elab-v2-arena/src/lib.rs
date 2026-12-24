@@ -39,6 +39,7 @@ mod declared;
 mod guess;
 mod operators;
 mod notation;
+mod two_types;
 mod registrations;
 mod hydration;
 mod info;

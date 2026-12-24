@@ -303,6 +303,19 @@ theorem gauss<K: CommRing>(n: Nat): 2 * (∑ i <= n, K.of_nat(i)) ≈ K.of_nat(n
 **How far the body reaches.** It takes `+` and `*` and stops at `≈`, `=`, `<=` and `,`. So
 `∑ i < n, f(i) ≈ F(n)` needs no parentheses, and `(∑ i < n, f(i)) + x` does.
 
+**Two types.** A class gives `*` a meaning for two values of one type. A function can have it for the types that its values name:
+
+```text
+fn Matrix::mul as *<K: Semiring>({ m, n, p: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>) → Matrix<m, p, K> { … }
+fn Matrix::scale as *<K: Semiring>({ m, n: ℕ }, c: K, A: Matrix<m, n, K>) → Matrix<m, n, K> { … }
+fn Matrix::transpose as ᵀ<K>({ m, n: ℕ }, A: Matrix<m, n, K>) → Matrix<n, m, K> { … }
+```
+
+Then `(A * B)ᵀ ≈ Bᵀ * Aᵀ` and `2 * A` can be written, and goals show them. Such a function comes before the class, so `A * B` is `Matrix::mul(A, B)` for square matrices too,
+and a theorem about all sizes fits. At least one of the two parameters has to name a type, or the function would be about everything. Where two functions fit, the one that names more
+types is meant (`Matrix::mul` before `Matrix::scale`), and otherwise it is an error. Only `*` has this so far. `A[i, j]` is `A[(i, j)]`, an instance of `Operator::Index` for `Pair<ℕ, ℕ>`.
+The code is in `crates/elab-v2-arena/src/two_types.rs`, and the tests are in `crates/k1-cli/tests/matrices.hthr`.
+
 **The body knows the range.** A proof that is looked for in `f(i)` can use `i < n`, as for `x[i]`. It is only used to check. The function
 stays one of all numbers, so every theorem about sums fits. If the proof ends up in the term, as with `xs[i]` for a list, this is refused, and the
 message says to write `if i < len(xs) { … } else { 0 }`.

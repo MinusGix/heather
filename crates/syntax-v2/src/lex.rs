@@ -107,7 +107,8 @@ pub fn lex(source: &str) -> Vec<Token> {
                 valid
             } => Str,
             'b' if take(&mut chars, '"') => string(&mut chars),
-            c if c.is_alphabetic() || c == '_' => {
+            // `Aᵀ` is the transpose of `A`, and not a name.
+            c if c != 'ᵀ' && c.is_alphabetic() || c == '_' => {
                 let rest = chars.as_str();
                 let mut i = 0;
                 while let Some(&byte) = rest.as_bytes().get(i) {
@@ -117,7 +118,7 @@ pub fn lex(source: &str) -> Vec<Token> {
                         break;
                     } else {
                         let ch = rest[i..].chars().next().unwrap();
-                        if !ch.is_alphanumeric() { break; }
+                        if ch == 'ᵀ' || !ch.is_alphanumeric() { break; }
                         i += ch.len_utf8();
                     }
                 }

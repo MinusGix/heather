@@ -436,7 +436,7 @@ impl Elab<'_, '_> {
                 } else if lexical.is_none() && self.is_own(p) {
                     return Err(self.itself(&name, self.module.lookup(&name)).at(head_span));
                 } else if let Some(mut id) = match self.module.call_head(&name, types.len(), args.len()).or_else(|| self.owned_constructor(p)) {
-                    None if name == notation::CONCAT => Some(self.module.joined().map_err(|e| e.at(head_span))?),
+                    None => self.module.called_by(&name).map_err(|e| e.at(head_span))?,
                     id => id,
                 } {
                     let literal = named && self.ast.tokens.get(self.ast.tokens.partition_point(|t| t.span.start < end))
