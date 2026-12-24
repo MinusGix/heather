@@ -236,6 +236,12 @@ namespace Native {
 
         theorem weekday_multiplies: (after(divisions, weekday_native), after(divisions, thousands_native)) == ((0, 0), (0, 0)) { Refl() }
 
+        // With 64 bits as well: the upper half of a product, and a shift. 7 needs two sums more, and
+        // the remainder a product and a difference.
+        theorem tenth_less: [after(work, tenth_native), after(work, weeks_native), after(work, fortnights_native), after(work, below_second_native)] == [(2, 0), (5, 0), (3, 0), (5, 0)] { Refl() }
+
+        theorem wide_divisions: [before(divisions, tenth_native), after(divisions, tenth_native), after(divisions, weeks_native), after(divisions, fortnights_native), after(divisions, below_second_native)] == [(1, 0), (0, 0), (0, 0), (0, 0), (0, 0)] { Refl() }
+
         theorem swapped_loads: (before(loads, swapped_native), after(loads, swapped_native)) == ((4, 0), (2, 0)) { Refl() }
 
         // `x & 255` is `x`, since the source proves that `x < 256`.
