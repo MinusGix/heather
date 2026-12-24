@@ -60,7 +60,17 @@ register positivity sqrt::nonneg;
 
 // `s` and `t` are the roots of `x` and `y`, and `c` is `1 / r`. Then `t - s` is
 // `(y - x) / (t + s)`, so it is at most `c * h`.
-theorem root_change<K: OrderedField>({ x, y, h, r, c, s, t: K }, hr: 0 < r, hc: r * c ≈ 1, rs: r <= s, rt: r <= t, hs: s * s ≈ x, ht: t * t ≈ y, hxy: |y - x| <= h): |t - s| <= h * c {
+theorem root_change<K: OrderedField>(
+    { x, y, h, r, c, s, t: K },
+    hr: 0 < r,
+    hc: r * c ≈ 1,
+    rs: r <= s,
+    rt: r <= t,
+    hs: s * s ≈ x,
+    ht: t * t ≈ y,
+    hxy: |y - x| <= h,
+): |t - s| <= h * c
+{
     have sum: 0 < t + s := by linarith;
     have ⟨i, hi⟩ := (⟨1 / (t + s), by ring⟩: ∃ i: K, (t + s) * i ≈ 1);
     hxy.mul(inverse_bound(hr, (by linarith: r <= t + s), hc, hi)).weaken(by ring(hs, ht, hi), K.le_refl(_))

@@ -7,7 +7,15 @@ fn UnifConverges<K: OrderedField>(d: K → Sort, fs: ℕ → K → K, f: K → K
     ∀ e: K, 0 < e → Eventually(λ n => ∀ x: K, d(x) → |fs(n, x) - f(x)| <= e)
 }
 
-theorem UnifConverges::at<K: OrderedField>({ d: K → Sort }, { fs: ℕ → K → K }, { f: K → K }, h: UnifConverges(d, fs, f), { x: K }, dx: d(x)): SeqConverges(λ n => fs(n, x), f(x)) {
+theorem UnifConverges::at<K: OrderedField>(
+    { d: K → Sort },
+    { fs: ℕ → K → K },
+    { f: K → K },
+    h: UnifConverges(d, fs, f),
+    { x: K },
+    dx: d(x),
+): SeqConverges(λ n => fs(n, x), f(x))
+{
     λ e he => h(e, he).map(λ n near => near(x, dx))
 }
 

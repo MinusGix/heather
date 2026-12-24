@@ -68,13 +68,6 @@ fn CReal::laws → FieldLaws<CReal> {
     }
 }
 
-theorem CReal::of_nat_same(n: ℕ): RealSame(FieldLaws::of_nat<CReal, CReal::laws>(n), CReal::of_nat(n)) {
-    match n {
-        0 => csame_refl(czero()),
-        Succ(m) with (ih) => csame_trans(_, _, _, cadd_respects(_, _, _, _, ih, csame_refl(cone())), csame_sym(_, _, CReal::of_nat_succ(m))),
-    }
-}
-
 // The field that `+`, `*` and `<` on real numbers belong to, and what it has to do
 // with the operations that compute. The proof stays closed, so that no kernel ever
 // compares two sums by their approximations. What follows from the laws of an
@@ -90,6 +83,10 @@ struct CReal::Operations {
 }
 
 theorem CReal::operations: CReal::Operations {
+    have numbers: ∀ n: ℕ, RealSame(FieldLaws::of_nat<CReal, CReal::laws>(n), CReal::of_nat(n)) := λ n => match n {
+        0 => csame_refl(czero()),
+        Succ(m) with (ih) => csame_trans(_, _, _, cadd_respects(_, _, _, _, ih, csame_refl(cone())), csame_sym(_, _, CReal::of_nat_succ(m))),
+    };
     CReal::Operations {
         field: FieldLaws::field<CReal, CReal::laws>,
         same_iff: λ x y => ⟨λ h => h, λ h => h⟩,
@@ -97,7 +94,7 @@ theorem CReal::operations: CReal::Operations {
         add_eq: λ x y => csame_refl(cadd(x, y)),
         neg_eq: λ x => csame_refl(real_neg(x)),
         mul_eq: λ x y => csame_refl(cmul(x, y)),
-        of_nat_eq: CReal::of_nat_same,
+        of_nat_eq: numbers,
     }
 }
 

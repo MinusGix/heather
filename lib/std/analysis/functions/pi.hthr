@@ -3,7 +3,15 @@ export import std::analysis::functions::sin_cos;
 import std::analysis::closed_interval;
 
 // If `f` starts at `0` or above and its derivative is nowhere negative on the right, `f` stays there.
-theorem HasDeriv::nonneg_right<K: OrderedField + Archimedean>({ f, p: K → K }, hf: HasDeriv(f, p), start: 0 <= f(0), hp: ∀ x: K, 0 <= x → 0 <= p(x), { x: K }, hx: 0 <= x): 0 <= f(x) {
+theorem HasDeriv::nonneg_right<K: OrderedField + Archimedean>(
+    { f, p: K → K },
+    hf: HasDeriv(f, p),
+    start: 0 <= f(0),
+    hp: ∀ x: K, 0 <= x → 0 <= p(x),
+    { x: K },
+    hx: 0 <= x,
+): 0 <= f(x)
+{
     K.le_trans(start, hf.mono(hx, λ t ht => hp(t, ht.left)))
 }
 

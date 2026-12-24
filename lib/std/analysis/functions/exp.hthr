@@ -4,16 +4,16 @@
 export import std::analysis::functions::derivative;
 import std::analysis::functions::series;
 
-fn exp<K: OrderedField + Archimedean + CauchyComplete>(x: K) → K { exp_sum(λ _ => 1, SmallCoef::ones, x) }
+fn exp<K: OrderedField + Archimedean + CauchyComplete>(x: K) → K { exp_sum(exp_coef, exp_coef::small, x) }
 
 namespace exp<K: OrderedField + Archimedean + CauchyComplete> {
     theorem deriv: HasDeriv<K>(exp, exp) {
-        exp_sum::has_deriv(SmallCoef::ones).congr(λ x => K.refl(_), λ x => exp_sum::congr(_, _, λ n => K.refl(_), K.refl(_)))
+        exp_sum::has_deriv(exp_coef::small).congr(λ x => K.refl(_), λ x => exp_sum::congr(_, _, λ n => K.refl(_), K.refl(_)))
     }
 
     theorem congr({ x, y: K }, h: x ≈ y): exp(x) ≈ exp(y) { deriv.respects(h) }
 
-    theorem zero: exp<K>(0) ≈ 1 { exp_sum::at_zero(SmallCoef::ones) }
+    theorem zero: exp<K>(0) ≈ 1 { exp_sum::at_zero(exp_coef::small) }
 
     // `exp(t) * exp(x + y - t)` doesn't change with `t`.
     theorem add(x, y: K): exp(x + y) ≈ exp(x) * exp(y) {
@@ -117,6 +117,13 @@ theorem exp::le_pow<K: OrderedField + Archimedean + CauchyComplete>({ x: K }, { 
     by linarith(power, exp::mul_nat(m, K.one), exp::le(h), exp::congr((by ring: K.of_nat(m) * 1 ≈ K.of_nat(m))))
 }
 
-theorem exp::steady<K: OrderedField + Archimedean + CauchyComplete>({ x, y, e: K }, { m: ℕ }, hx: x <= K.of_nat(m), hy: y <= K.of_nat(m), h: |x - y| <= e): |exp(x) - exp(y)| <= 4 ^ m * e {
+theorem exp::steady<K: OrderedField + Archimedean + CauchyComplete>(
+    { x, y, e: K },
+    { m: ℕ },
+    hx: x <= K.of_nat(m),
+    hy: y <= K.of_nat(m),
+    h: |x - y| <= e,
+): |exp(x) - exp(y)| <= 4 ^ m * e
+{
     exp::deriv.steady(a = x - e, b = K.of_nat(m), K.pow_nonneg(by linarith(K.zero_lt_one), m), λ t ht => by linarith(le_pow(ht.right), exp::nonneg(t)), by linarith, by linarith, h)
 }

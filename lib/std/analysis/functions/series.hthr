@@ -44,7 +44,9 @@ theorem exp_term::deriv<K: OrderedField>({ r: K }, hr: 0 <= r, n: ℕ): Deriv(In
 // All coefficients are between `-1` and `1`.
 fn SmallCoef<K: OrderedField>(c: ℕ → K) → Sort { ∀ n: ℕ, |c(n)| <= 1 }
 
-theorem SmallCoef::ones<K: OrderedField>: SmallCoef<K>(λ _ => 1) { λ n => by linarith(K.zero_lt_one) }
+fn exp_coef<K: OrderedField>(n: ℕ) → K { 1 }
+
+theorem exp_coef::small<K: OrderedField>: SmallCoef<K>(exp_coef) { λ n => (by linarith(K.zero_lt_one): |K.one| <= 1) }
 
 // The first `n` terms.
 fn partial_sum<K: OrderedField>(c: ℕ → K, n: ℕ, x: K) → K { ∑ i < n, c(i) * exp_term(i, x) }
@@ -82,7 +84,7 @@ namespace partial_sum<K: OrderedField>({ c, d: ℕ → K }) {
         }
     }
 
-    theorem bound(hc: SmallCoef(c), { x, y: K }, h: |x| <= y, n: ℕ): |partial_sum(c, n, x)| <= partial_sum(λ _ => 1, n, y) {
+    theorem bound(hc: SmallCoef(c), { x, y: K }, h: |x| <= y, n: ℕ): |partial_sum(c, n, x)| <= partial_sum(exp_coef, n, y) {
         match n {
             0 => by linarith,
             Succ(m) with (ih) => ih.add(hc(m).mul(exp_term::bound(h, m))),
@@ -164,10 +166,10 @@ namespace exp_sum<K: OrderedField + Archimedean + CauchyComplete>({ c: ℕ → K
         by linarith(close(x = 0, r = 0, n = 1, hc, by linarith, by linarith(K.of_nat_nonneg(2))), none, partial_sum::first(c = c, 0))
     }
 
-    theorem bound({ x, r: K }, h: |x| <= r): |exp_sum(c, hc, x)| <= exp_sum(λ _ => 1, SmallCoef::ones, r) {
-        let ones := limit(SmallCoef::ones<K>, r);
-        have low: -exp_sum(c, hc, x) <= exp_sum(λ _ => 1, SmallCoef::ones, r) := SeqConverges::le(limit(hc, x).neg, ones, λ n => by linarith(partial_sum::bound(hc, h, n)));
-        have high: exp_sum(c, hc, x) <= exp_sum(λ _ => 1, SmallCoef::ones, r) := limit(hc, x).le(ones, λ n => partial_sum::bound(hc, h, n).right);
+    theorem bound({ x, r: K }, h: |x| <= r): |exp_sum(c, hc, x)| <= exp_sum(exp_coef, exp_coef::small, r) {
+        let ones := limit(exp_coef::small<K>, r);
+        have low: -exp_sum(c, hc, x) <= exp_sum(exp_coef, exp_coef::small, r) := SeqConverges::le(limit(hc, x).neg, ones, λ n => by linarith(partial_sum::bound(hc, h, n)));
+        have high: exp_sum(c, hc, x) <= exp_sum(exp_coef, exp_coef::small, r) := limit(hc, x).le(ones, λ n => partial_sum::bound(hc, h, n).right);
         by linarith(low, high)
     }
 

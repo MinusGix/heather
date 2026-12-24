@@ -116,7 +116,17 @@ namespace HasDeriv<K: OrderedField + Archimedean>({ f, g, p, q: K → K }) {
 
     // Where the derivative is at most `c`, the function changes at most `c` times as fast
     // as its argument.
-    theorem steady(hf: HasDeriv(f, p), { a, b, c, e: K }, hc: 0 <= c, hp: ∀ t: K, Interval(a, b, t) → |p(t)| <= c, { x, y: K }, hx: Interval(a, b, x), hy: Interval(a, b, y), h: |x - y| <= e): |f(x) - f(y)| <= c * e {
+    theorem steady(
+        hf: HasDeriv(f, p),
+        { a, b, c, e: K },
+        hc: 0 <= c,
+        hp: ∀ t: K, Interval(a, b, t) → |p(t)| <= c,
+        { x, y: K },
+        hx: Interval(a, b, x),
+        hy: Interval(a, b, y),
+        h: |x - y| <= e,
+    ): |f(x) - f(y)| <= c * e
+    {
         have rises: ∀ s, t: K, Interval(a, b, s) → Interval(a, b, t) → s <= t → |f(t) - f(s)| <= c * (t - s) := λ s t hs ht st => {
             have up: c * s - f(s) <= c * t - f(t) := id.scale(c).sub(hf).mono(st, λ u hu => by linarith(hp(u, ⟨by linarith, by linarith⟩)));
             have down: c * s + f(s) <= c * t + f(t) := id.scale(c).add(hf).mono(st, λ u hu => by linarith(hp(u, ⟨by linarith, by linarith⟩)));
@@ -163,7 +173,15 @@ fn DerivOn<K: OrderedField>(d: K → Sort, f, p: ∀ x: K, d(x) → K) → Sort 
 }
 
 // A function on the whole line that agrees with `f` on `d` has the same derivative there.
-theorem DerivOn::total<K: OrderedField>({ d: K → Sort }, { f, p: ∀ x: K, d(x) → K }, { g, q: K → K }, hf: DerivOn(d, f, p), hg: ∀ x: K, ∀ hx: d(x), g(x) ≈ f(x, hx), hq: ∀ x: K, ∀ hx: d(x), q(x) ≈ p(x, hx)): Deriv(d, g, q) {
+theorem DerivOn::total<K: OrderedField>(
+    { d: K → Sort },
+    { f, p: ∀ x: K, d(x) → K },
+    { g, q: K → K },
+    hf: DerivOn(d, f, p),
+    hg: ∀ x: K, ∀ hx: d(x), g(x) ≈ f(x, hx),
+    hq: ∀ x: K, ∀ hx: d(x), q(x) ≈ p(x, hx),
+): Deriv(d, g, q)
+{
     λ e he => {
         let ⟨t, ht, near⟩ := hf(e, he);
         ⟨t, ht, λ x y h s small => near(x, y, h, s, small).weaken(by ring(hg(x, s.dx), hg(y, s.dy), hq(x, s.dx)), K.le_refl(_))⟩
