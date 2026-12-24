@@ -115,6 +115,7 @@ theorem Right::alike({ count: u64 }, { s: Pages(count) }, { first: Nat }, { live
         },
         past: r.past,
         starts: r.starts,
+        above: r.above,
         lie: r.lie.alike_blocks(same)
     }
 }

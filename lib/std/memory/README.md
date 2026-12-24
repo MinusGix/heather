@@ -87,9 +87,12 @@ With a mover for as many pages as the heap has, only the number of free pages co
 | `pages_less` | a program that never holds more doesn't need more pages. [One run says less](../../../docs/native/ran-out.md#a-box-that-nobody-uses) |
 
 [pages.hthr](heap/pages.hthr) and [room.hthr](heap/room.hthr) are the program, and say what it costs. [contract.hthr](heap/contract.hthr) has the promises, [state.hthr](heap/state.hthr) and [limit.hthr](heap/limit.hthr) keep them, and [examples.hthr](heap/examples.hthr) runs it.
+
 The next section has a program on it. Another one is `six_runs` in [memory.hthr](../../../examples/compiler-sketch/memory.hthr).
 
-**What it can't do yet:** [find a page quickly](../../../issues/heap-looks-at-every-page.md) when there are very many, and ask Linux for more memory.
+To find a page, it looks at 2 words of the table for up to 16 MiB, and at 65 for 1 GiB ([how long that takes](../../../issues/heap-looks-at-every-page.md)).
+
+**What it can't do yet:** ask Linux for more memory.
 
 ## A server in 1 MiB
 
