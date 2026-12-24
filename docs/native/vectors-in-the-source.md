@@ -221,30 +221,37 @@ The compiler has to find what is written there by hand. It needs no new kind of 
 
 ### A register is two places
 
-A state of the compiler maps a number to a word of 64 bits: 0 to 14 are the registers, and from 15 on come the slots of the stack. **A register of 128 bits becomes two places next to each other, above all slots**, with the low half first:
+A state of the compiler maps a number to a word of 64 bits: 0 to 14 are the registers, and from 15 on come the slots of the stack. **A register of 128 bits becomes two places next to each other, with numbers that no slot has**, and with the low half first:
 
 ```heather
-fn place(n: Nat, x: Xmm) → Nat { 15 + n + mul(2, Xmm::number(x)) }
+fn place(x: Xmm) → Nat { pow(2, 32) + mul(2, Xmm::number(x)) }
 ```
 
 So the state gets no second part, and a fact such as "place `p` has word `w`" is stated as it is today. That is the reason for this choice. `Mach::mk` occurs 56 times in 17 files, and none of them changes.
-What ties the state to the processor is `Holds`. It gets one more field, for the 32 new places. It is built in 9 places, in five files.
+No slot has such a number, because `Frame.small` keeps a routine's part of the stack below 2^31 bytes.
+
+What ties the state to the processor is `Holds`. It gets one more field, for the 32 new places. It is built in 9 places, in five files. The same field goes into `Called`, `Home`, `Entry` and `Arrived`, which say what holds when a routine starts and when it returns.
 
 An instruction that writes two places isn't new either: `Ins::pair` writes registers 0 and 2.
 
-*The other way* is to number the row from 15 and to move the slots up. Then the number of a register wouldn't depend on the frame. But about 230 lines say 15 today, and a second part of the state would be in every theorem about a step.
+*Three other ways,* and why not:
+
+- **The row right above the slots,** at `15 + n`. That was my first version. But `n` is different in the callee, so a register would change its number at every call. `entered` and `resumed` describe the state after a jump by "the registers are as before", and that would no longer be true of the numbers.
+- **The row from 15, and the slots above it.** About 230 lines say 15 today.
+- **A second part of the state.** It would be in every theorem about a step.
 
 **The trial** is [`second_row.hthr`](../../examples/compiler-sketch/second_row.hthr), about the compiler's own `Holds`, `Frame` and `Does`:
 
 | Theorem | Says |
 | --- | --- |
+| `slot_below` | no slot has a number of the row |
 | `row_elsewhere`, `holds_above` | a new word in a register or a slot leaves the row alone, and the other way round |
 | `two_does` | *every* instruction with two registers does its function on two pairs of places. `lanes_does` is the case "this on each lane", for all of them and every width |
 | `load_does` | reading 16 bytes gives two places |
 | `save_does`, `back_does` | a register goes to two neighbouring slots in one instruction, and back |
 | `both_shows` | if each register of a value is right, so is the value, for any number of lanes and registers |
 
-It is 220 lines, with [90 more](../../lib/x86/Thread/TwoWords.hthr) in `lib/x86`: that 16 bytes in memory are two words, to read and to write.
+It is 250 lines, with [90 more](../../lib/x86/Thread/TwoWords.hthr) in `lib/x86`: that 16 bytes in memory are two words, to read and to write.
 
 ### Types and operations
 
@@ -281,30 +288,31 @@ inductive Ty {
 
 - **A second list of free registers,** for pairs of places. `some_register` and `last_used` get it as an argument. A single word never goes to half a register, so the two lists don't mix.
 - **If all 16 are in use,** the pair that is needed last goes to two neighbouring slots. `slot_for` looks for two then. 16 registers are eight values of 32 bytes, and in the trial `sum` uses three registers.
-- **The number of slots** isn't known while the plan is made. Today the plan is made with 2^24 slots, and `lower` moves what is above them down. The row is above them, so `lower` moves it too.
+- **The number of slots** isn't known while the plan is made. Today the plan is made with 2^24 slots, and `lower` moves what is above them down. It has to leave the row alone.
 - **Nobody has to prove any of this.** A plan is a guess, and `assign` tests it with `know`. A pair is two facts of the kind that `know` has.
 
 ### Calls
 
 System V keeps no vector register. So after a call nothing is known of the row, and a value that is needed later goes to its slots before.
 
-*Here is a trap.* `stays_put(v, p)` says which places a call leaves alone, and it is true today for every `p` above the arguments. The row would be among them, and the compiler would trust registers that the callee has overwritten. **It needs an upper end, `p < 15 + n`.** With it `survivors` drops the row by itself.
+*Here is a trap.* `stays_put(v, p)` says which places a call leaves alone, and it is true today for every `p` above the arguments. The row would be among them, and the compiler would trust registers that the callee has overwritten. **It needs an upper end, `p < pow(2, 32)`.** With it `survivors` drops the row by itself. `entered` and `resumed` take the row from the registers, as they do for 0 to 14.
 
 Lanes can't be the argument of a routine at first, nor its result. Loops don't need that, and System V has rules of its own for it.
 
 ### Which files change
 
-The lines are guesses. `Ty::thing`, a type that takes no register, needed 476 new lines in 30 files.
+The first step is measured, and the other lines are guesses. `Ty::thing`, a type that takes no register, needed 476 new lines in 30 files.
 
 | Files in `lib/native` | Today | What changes | New lines |
 | --- | ---: | --- | ---: |
 | `value`, `op` | 471 | one type, six operations and what they mean, as in the trial | 180 |
-| `frame`, `called`, `called_back`, `guarded` | 1,400 | the new field of `Holds` | 120 |
+| `frame`, `called`, `called_back`, `guarded`, `finished`, `handed`, `alone`, `compiled` | 2,500 | the new field, and the state after a jump | 118, measured |
+| `executable/answer` | 320 | `seen`, the state that Linux starts a program in, says what the vector registers have | 30 |
 | `ins`, `words`, `know`, `assign` | 1,993 | instructions on pairs: two registers, a constant (`pshufd`, shifts), read, write, to a word and back. The proofs are the trial's | 550 |
 | `plan`, `slots` | 1,927 | the second list, pairs of slots, and what one instruction of words becomes | 350 |
 | `select` | 1,068 | which instructions an operation gets | 200 |
 | `shows`, `facts`, `landed` | 2,042 | that they do what the operation means, with `InLanes` for each register | 450 |
-| `convention`, `calling`, `x86`, `encoded`, `target` | 984 | the end of `stays_put`, the bytes, and what the processor must have | 100 |
+| `convention`, `calling`, `x86`, `encoded`, `target` | 984 | the bytes, and what the processor must have | 100 |
 | ten others that name every type or operation | | a line or two each | 40 |
 | `optimize/`: `derive`, `same`, `missing`, `join`, `grow` | | the same | 60 |
 | a new file for "each lane on its own" | | | 250 |
@@ -318,6 +326,13 @@ The lines are guesses. `Ty::thing`, a type that takes no register, needed 476 ne
 5. "Each lane on its own", so that nothing is refused.
 
 The first step touches files that are being changed for things from outside. So it starts when that is in.
+
+**The first step is tried,** in a copy of the compiler with `Ty::thing` that isn't in the branch. 123 lines are new and 52 are changed or gone, in ten files: the eight in the table, `ins` for the end of `stays_put`, and `slots`. Then all 143 files of `lib/native` check. The copy didn't have `executable/answer` yet. What I learned from it:
+
+- **`entered` and `resumed` get one more case, and their arguments stay.** So the theorems that mention them stay as well. But "a slot of the frame is what lies there" now needs that there is such a slot. That is known wherever it is used.
+- **Whoever calls a routine says what is in the vector registers,** as for 0 to 14 (`Arrived`). It may be anything, so this asks nothing of a caller.
+- **`Resized` and `Back` need a line too:** that taking slots, giving them back and returning leave the vector registers alone. It is `Refl()` for each instruction.
+- **`omega` never comes back on `pow(2, 32) + x`** when the x86 model is imported. This is [an issue](../../issues/omega-large-power-with-x86-imported.md). The facts are stated for any number `w` instead.
 
 ## Recommendation
 
