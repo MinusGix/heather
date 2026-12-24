@@ -245,3 +245,15 @@ theorem known_not_not(P, U: Sort, h: ¬¬P → U, p: P): U { by ground(h, p) }
 theorem known_not_less(m, n: ℕ, U: Sort, h: m = m ∧ ¬(m < n) → U, l: n <= m): U { by ground(h, l) }
 
 theorem known_not_both_numbers(m, n: ℕ, U: Sort, h: ¬(m = 3 ∧ n = 4) → U, l: n < 4): U { by ground(h, l) }
+
+// The given facts come first. If they contradict each other, it doesn't matter how much there is to compute around them.
+fn up(n: ℕ) → ℕ {
+    match n {
+        0 => 0,
+        k + 1 => up(k) + 1,
+    }
+}
+
+theorem given_numbers_first(x: ℕ, around: up(1000000) = x, h: 0 < 0): x = 7 { by ground(h) }
+
+theorem given_values_first(x: ℕ, around: up(1000000) = x, b: Bool, h: b = true, k: b = false): x = 7 { by ground(h, k) }

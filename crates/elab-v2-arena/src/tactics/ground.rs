@@ -461,17 +461,20 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
 
     fn run(&mut self, goal: Local, facts: &[(Local, Local, bool)]) -> Result<Local> {
         if facts.is_empty() && let Some(proof) = self.run_alone(goal)? { return Ok(proof) }
-        let mut queue = self.enter_context()?;
+        let (types, mut given) = (self.enter_variables()?, VecDeque::new());
         for &(proof, prop, back) in facts {
             let f = self.enter_fact(prop, proof)?;
             let atoms = self.stuck_parts(f.prop)?;
             self.focus.extend_from_slice(&atoms);
             self.given.insert(f.proof);
-            if !self.general(f, back)? { queue.push_back(f); self.offer(f)?; }
+            if !self.general(f, back)? { given.push_back(f); self.offer(f)?; }
         }
         self.keep_rules()?;
         let goal = self.enter(goal)?;
         let vars = self.context.clone();
+        if let Some(proof) = self.given_alone(given.clone(), goal)? { return self.abstracted(proof, &vars) }
+        let mut queue = self.facts_around(types)?;
+        queue.extend(given);
         if let Some(proof) = self.unopened(queue.iter().copied().collect(), goal)? { return self.abstracted(proof, &vars) }
         let atoms = self.stuck_parts(goal)?;
         self.focus.extend_from_slice(&atoms);
@@ -493,6 +496,26 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         self.abstracted(proof, &vars)
     }
 
+    /// A proof from the given facts alone, without cases. What is around can be large
+    /// and have nothing to do with a contradiction in them.
+    fn given_alone(&mut self, queue: VecDeque<Fact>, goal: Local) -> Result<Option<Local>> {
+        if queue.is_empty() || self.context.is_empty() { return Ok(None) }
+        let mut s = State { facts: vec![], equations: vec![], index: HashMap::default(), queue, goal, depth: 0 };
+        let rules = self.rules.clone();
+        let bad = self.saturate(&mut s)?;
+        self.rules = rules;
+        let bad = match bad {
+            None if s.facts.iter().any(|f| self.is_number_claim(f.prop)) => {
+                s.goal = self.el.a.put(N::Empty(0))?;
+                let bad = self.arithmetic(&s)?;
+                self.doubts.clear();
+                bad
+            }
+            bad => bad,
+        };
+        bad.map(|bad| self.absurd(goal, bad)).transpose()
+    }
+
     fn search(&mut self, how: &str, state: State) -> Result<Option<Local>> {
         let (span, steps) = (trace::span("search", None, String::new), self.el.a.levels.steps());
         let found = self.solve(state);
@@ -510,14 +533,29 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         Ok(false)
     }
 
-    /// Make our variables for those of the context, whose claims are facts.
     fn enter_context(&mut self) -> Result<VecDeque<Fact>> {
-        let mut queue = VecDeque::new();
-        let unnamed = self.el.unnamed_equations();
+        let types = self.enter_variables()?;
+        self.facts_around(types)
+    }
+
+    /// Make our variables for those of the context. Gives their types.
+    fn enter_variables(&mut self) -> Result<Vec<Local>> {
+        let mut types = vec![];
         for i in 0..self.el.ctx.len() {
             let ty = self.enter(self.el.ctx[i].1)?;
             let x = self.variable(ty)?;
             self.context.push(x);
+            types.push(ty);
+        }
+        Ok(types)
+    }
+
+    /// The claims in the context. To find them, every type is opened.
+    fn facts_around(&mut self, types: Vec<Local>) -> Result<VecDeque<Fact>> {
+        let mut queue = VecDeque::new();
+        let unnamed = self.el.unnamed_equations();
+        for (i, ty) in types.into_iter().enumerate() {
+            let x = self.context[i];
             if unnamed.contains(&i) { continue }
             if self.claims(ty)? { queue.push_back(Fact { prop: ty, proof: x }) } else { self.known_fields(ty, x, 0, &mut queue)? }
         }
