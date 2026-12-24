@@ -227,3 +227,44 @@ theorem List::any_iff<A>(xs: List<A>, p: A → Bool): xs.any(p) = true ↔ (∃ 
         }⟩
     }
 }
+
+// Lists of any type in which nothing occurs twice, turned around and taken apart.
+theorem List::mem_rev_iff<A>(xs: List<A>, a: A): Mem(a, rev(xs)) ↔ Mem(a, xs) {
+    ⟨mem_rev(xs, a), λ m => mem_rev(rev(xs), a, {
+        rw(rev_involutive(xs));
+        m
+    })⟩
+}
+
+theorem List::nodup_rev<A>(xs: List<A>): NoDup(xs) → NoDup(rev(xs)) {
+    match xs {
+        Nil => λ h => h,
+        Cons(x, t) with (ih) => λ h => nodup_append(rev(t), [x], λ a m same => match same {
+            Inl(e) => h.fst({
+                rw(-e);
+                mem_rev(t, a, m)
+            }),
+            Inr(none) => none,
+        }, ih(h.snd), ⟨λ none => none, Triv⟩)
+    }
+}
+
+theorem List::nodup_later<A>(xs, ys: List<A>): NoDup(append(xs, ys)) → NoDup(ys) {
+    match xs {
+        Nil => λ h => h,
+        Cons(_, _) with (ih) => λ h => ih(h.snd)
+    }
+}
+
+theorem List::nodup_apart<A>(xs, ys: List<A>, x: A): NoDup(append(xs, ys)) → Mem(x, xs) → ¬Mem(x, ys) {
+    match xs {
+        Nil => λ _ none => match none {},
+        Cons(z, t) with (ih) => λ h m there => match m {
+            Inl(e) => h.fst({
+                rw(-e);
+                mem_append_r(x, t, ys, there)
+            }),
+            Inr(m) => ih(h.snd, m, there),
+        }
+    }
+}

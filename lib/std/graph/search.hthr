@@ -14,26 +14,6 @@ export import self::reach;
 import std::core::condition;
 import std::tactic::ground;
 
-theorem List::mem_rev_iff<A>(xs: List<A>, a: A): Mem(a, rev(xs)) ↔ Mem(a, xs) {
-    ⟨mem_rev(xs, a), λ m => mem_rev(rev(xs), a, {
-        rw(rev_involutive(xs));
-        m
-    })⟩
-}
-
-theorem List::nodup_rev<A>(xs: List<A>): NoDup(xs) → NoDup(rev(xs)) {
-    match xs {
-        Nil => λ h => h,
-        Cons(x, t) with (ih) => λ h => nodup_append(rev(t), [x], λ a m same => match same {
-            Inl(e) => h.fst({
-                rw(-e);
-                mem_rev(t, a, m)
-            }),
-            Inr(none) => none,
-        }, ih(h.snd), ⟨λ none => none, Triv⟩)
-    }
-}
-
 // What a search finds that begins at each node of `todo` and leaves out what it has
 // `seen`, the last finished node first. It goes at most `n` nodes deep.
 fn Graph::explore<V: Compare>(g: Graph<V>, n: ℕ, seen, todo: List<V>) → List<V> {
