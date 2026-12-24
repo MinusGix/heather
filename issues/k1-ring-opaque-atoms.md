@@ -1,23 +1,24 @@
 ---
-title: Let ring treat function applications as unknowns
+title: "ring on Nat: function calls as unknowns, and equations"
 status: open
-labels: [k1,tactics]
+labels: [k1, tactics, lost-in-cutover]
 area: tactics
-milestone: [none]
+milestone: [tac-arith]
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-24
 ---
 
-On K1, `by ring` refuses a goal that mentions a function application:
+`ring` on `Nat` refuses a goal that mentions a function:
 
-```text
-fn tri(n: Nat) -> Nat { match n { Zero => 0, Succ(k) => tri(k) + Succ(k) } }
-theorem t(k: Nat): 2 * (tri(k) + 1) == 2 * tri(k) + 2 = by ring;
-error: ring expected a Nat polynomial
+```heather
+theorem t(f: Nat → Nat, k: Nat): 2 * (f(k) + 1) = 2 * f(k) + 2 { by ring }
 ```
 
-`omega` has the same limit on products such as `k * (k + 1)`. The workaround
-is a lemma over a plain variable, which is then applied. See `next` in
-`examples/first-steps/sums.hthr`. Abstracting maximal non-arithmetic terms to
-fresh variables before reflection would remove it. When this lands, simplify
-that example and the note in `docs/proof-guide.md`.
+    error: ring expected a Nat polynomial
+
+The same goal passes on `Int`, on words, and in any `CommRing`, and here `by omega` proves it. With a product such as
+`f(k) * (k + 1)` neither does. `ring(h)`, which uses an equation, fails on `Nat` too: "`ring` can use equations for a type
+with a `CommRing` instance, and there is none here". The old `ring` did both.
+
+What isn't `+`, `*`, `^` or a number should be an unknown, the same term twice being the same unknown. Then
+`next` in `examples/first-steps/sums.hthr` needs no extra lemma, and the note in the proof guide can go.

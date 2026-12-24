@@ -1,38 +1,53 @@
 ---
-title: Allow omega and bv_omega to close arbitrary goals by contradiction
+title: "omega: read every statement about numbers"
 status: open
-labels: [tactics,omega,ergonomics,proofs]
+labels: [tactics, omega, ergonomics, proofs, lost-in-cutover]
 area: tactics
 created: 2026-12-08
-updated: 2026-12-08
+updated: 2026-12-24
+milestone: [tac-arith]
 ---
 
-When local arithmetic hypotheses are contradictory, `linarith` already treats any non-arithmetic goal as `Goal::Absurd` (`crates/elab/src/linarith.rs:505`) and closes it by refuting the hypotheses and applying `false_elim`.
+`omega` reads single linear facts and proves single linear goals about `Nat`. The old one also took
+statements joined by `∧ ∨ ↔ →`, tests that return a `Bool`, whole numbers, and any goal at all when the
+facts contradict each other. The old library wrote `false_elim(omega(…))` 155 times to get around the last one.
 
-`omega` (`crates/elab/src/omega_cert.rs:5588`) and `bv_omega` (`crates/elab/src/bv_omega.rs`) instead refuse any goal that is not `False`, `True`, a propositional connective over arithmetic, or an affine `Int`/`Nat` relation:
+Tried on 2026-12-24, each as a theorem proved `by omega`:
 
-```text
-Omega currently expects `False` or an affine `Int`/`Nat` relation goal, got `…`
-```
+| Goal | Today |
+|---|---|
+| `a < b, b < a ⊢ xs = Nil` | "unsupported goal or hypothesis (expected linear Nat arithmetic)" |
+| `⊢ a < b ∨ b <= a` | the same message |
+| `⊢ a < b ↔ a + 1 <= b`, and a goal with `∧` | the same message |
+| `a < 3 → b < 5, a < 2 ⊢ b < 6` | "counterexample", which is false: the first fact was left out |
+| `∃ k, a = k + 3 ⊢ 2 < a` | the same |
+| `(leb(a, 8) && leb(b, 8)) = true ⊢ b <= 8` | the same |
+| `(if b { 1 } else { 2 }) < 3` | the same |
+| `a, b: Int, a <= b ⊢ a <= b + 1` | "Int order: Unsupported" (`linarith` proves it) |
+| `a, b: Int ⊢ a - b + b = a` | "unsupported" (`ring` proves it) |
+| `omega(h, g)` | "omega takes no arguments" |
 
-As a result, proofs across `lib/` wrap `omega` and `bv_omega` in `false_elim(…)` **163 times across 51 files** (`155` `false_elim(omega…)` in 49 files, `8` `false_elim(bv_omega…)` in 2 files, versus `0` `false_elim(linarith…)`), for example:
+These work: a hypothesis with `∨` or `¬`, six facts joined by `∧`, `≠`, `max`, `min`, `len(xs)` in each
+arm of a match, `f(k)` and `k * (k + 1)` as unknowns, and opening a definition such as `(b + 4 - a) % 4`.
 
-```heather
-Zero => λ from b below => false_elim(omega(below)),       // lib/native/function_ir/function_ir_lend.hthr:62
-Inr(lt) => false_elim(bv_omega),                          // lib/_tests/lang/ownership/owned_union_find_tests.hthr
-```
+`by ground()` proves many of the goals in the table (contradictions, `↔`, `∧`, `→`, tests with `leb`, also
+`all_fit([a, b, c]) = true` when given `all_fit`), but not `a < b ∨ b <= a`.
 
-Worse, because authors learn the reflex `false_elim(omega(…))`, it also leaks onto goals that are already `False` or arithmetic relations (e.g. `lib/std/num/float/eft.hthr:147,155`, `lib/std/num/float/round.hthr:169`, `lib/native/native_compile_bytes.hthr:88,90`), where `omega` already works directly.
+## Wanted
 
-## Proposal
+- Every row above passes.
+- `omega(h, g)` adds facts, like `linarith(h, g)`. The old library used it on 5,921 lines. A trial of 473 chains of `Nat` and `Int` steps in the
+  library had 155 that `omega` proves; most of the others lacked a fact from a lemma
+  (`docs/language/working-on-goals-design.md`, section 4).
+- A hypothesis that `omega` can't read is named in the message, and the message doesn't say "counterexample" then.
+- A guard `match n { Zero => true, Succ(_) => leb(4, n) }` gives both cases, and a function over a list
+  literal is followed to its last element.
 
-1. In `crates/elab/src/omega_cert.rs::reconstruct`, when `expected` is neither `False` nor a recognized arithmetic/propositional/guard goal, attempt to refute the local hypotheses (as for a `False` goal) and, if refutation succeeds, wrap the resulting certificate in `false_elim(…)`.
-2. If the hypotheses are *not* contradictory, keep the clear refusal message explaining that `omega` expects `False` or an affine `Int`/`Nat` relation goal (and that the hypotheses are satisfiable / did not yield a contradiction).
-3. Apply the same fallback to `bv_omega` when `expected` is a non-bitvec/non-arithmetic goal.
-4. Once `omega` and `bv_omega` close arbitrary goals by contradiction, extend `Lint::RedundantFalseElim` to cover `false_elim(omega…)` and `false_elim(bv_omega…)` (with an exact `LintFix` stripping `false_elim(…)`).
+Division and large numbers are in [[omega-div-mod-goal-cost]].
 
-## Acceptance
+The text before the move to K1: `git show legacy-final-2026-12:issues/omega-closes-arbitrary-goal-by-contradiction.md`.
 
-- `omega`, `omega(h1, …)`, and `bv_omega` close arbitrary goals (including data types, equalities on non-numeric types, and user predicates) when local hypotheses are arithmetically contradictory.
-- When hypotheses are consistent and the goal is non-arithmetic, the error message remains clear (does not silently accept or emit a confusing certificate error).
-- `false_elim(omega…)` and `false_elim(bv_omega…)` across `lib/` can be mechanically simplified to `omega…` / `bv_omega…`.
+## From merged issues
+
+- [[omega-guard-opens-recursion-and-case-arms]]: A test inside the arm of a match that is already decided, such as `match Some(p) { None => false, Some(p) => … && leb(len(args), 6) }`, has to be read too: the old proofs about call layouts needed `len(args) <= 6` from it.
+- [[omega-guard-reads-nat-match]]: The float format needed `F.half() <= mag` from `(match bexp { Zero => true, Succ(_) => leb(F.half(), mag) }) = true` and `0 < bexp`.

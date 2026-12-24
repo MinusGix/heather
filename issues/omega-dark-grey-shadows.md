@@ -1,56 +1,46 @@
 ---
-title: Extend Omega with certified dark and grey shadows
+title: "omega: complete for whole numbers"
 status: open
-labels: [proofs,elaboration,arithmetic,solver]
+labels: [proofs, elaboration, arithmetic, solver, lost-in-cutover]
 area: tactics
 milestone: [tac-arith]
 created: 2026-08-27
-updated: 2026-10-28
+updated: 2026-12-24
 ---
 
-Increase Omega's integer completeness beyond the real shadow by implementing
-the dark and grey shadow steps of the Omega test. Treat this as a deliberate
-solver and certificate extension: a real-shadow survivor remains a structured
-stuck result until an additional shadow derives a contradiction.
+`omega` gives up on some true claims, because its search is over fractions with a few rounding steps:
 
-The Rust search core should continue recording an append-only derivation DAG.
-New shadow nodes need independently replayable Heather lemmas, checked integer
-rounding, deterministic search ordering, and reachable-node extraction. Use
-the pinned Lean Omega checkout for algorithmic comparison while documenting
-where Heather's shared certificate architecture differs.
+```heather
+theorem t(x, y: Nat, h: 3 * x = 5 * y + 1, a: 2 < x, b: x < 7): Empty { by omega }
+```
 
-This is now an optional Omega fast-path extension rather than the assumed next
-route to complete LIA. [[cutsat-linear-integer-arithmetic]] owns completeness
-and integration with future arithmetic consumers. Dark/grey shadows remain
-worth implementing if telemetry shows that they close common residuals more
-cheaply than invoking CutSat.
+    error: omega: unproved: Empty
 
-## Acceptance
+There is no such `x`. The old checker had a complete procedure for this, CutSat, written and proved in
+Heather. It is in the library today, `lib/std/tactic/arith/cutsat`, and no tactic uses it.
 
-- Cover systems whose real relaxation is feasible but whose integer problem is
-  contradictory, including non-unit coefficient examples.
-- Reconstruct every new derivation through ordinary Heather proof terms and
-  the kernel gate.
-- Preserve structured refusal when all implemented shadows survive.
-- Pin search/frontier growth on examples that would otherwise branch badly.
-- Compare the shadow implementation against a CutSat fallback on the generated
-  integrality-gap corpus, not only on hand-picked successes.
+## Ways to close the gap
 
-## What it assumes from elsewhere
+1. **Connect the proved CutSat.** It also handles `d ∣ e`, words, and compares a claim about whole numbers with the
+   same claim about words that wrap (`diag`). In the old checker `bv_omega` went through it.
+2. **Finish the search in Rust** (`crates/k1-omega/src/cutsat.rs`), with the kernel checking the result as now.
+3. **Dark and grey shadows** of the Omega test: cheaper, and enough for most small systems.
 
-- **[[omega-linear-arithmetic]]** owns the core constraint representation,
-  derivation DAG, and real-shadow implementation.
-- **[[omega-performance-telemetry]]** owns reusable growth measurements.
-- **[[cutsat-linear-integer-arithmetic]]** owns the complete LIA fallback and
-  the comparison baseline.
+One of them is enough. The first needs a way for a tactic written in Heather to see the goal
+([[host-elaboration-interface]]).
 
-## Log
+## How often it matters
 
-- 2026-08-27: Complete boxed enumeration exposed 91 real-shadow misses among
-  20,000 deterministic generated systems (0.455%). The first miss minimizes to
-  three inequalities forcing the non-integral real point `(-5/2, 1)`; Pugh's
-  nightmare also survives. This demonstrates a real completeness gap, but the
-  observed rate does not justify making full grey-shadow enumeration the
-  shared arithmetic architecture. Keep this issue open as a measured Omega
-  specialization while pursuing model-based CutSat for completeness.
-- 2026-10-28: Tracker tidy: dropped `blocked-by: [omega-linear-arithmetic]`. That issue is closed (the affine solver and its certificates landed), so nothing blocks this one; its scope here is unchanged.
+The old search without CutSat missed 91 of 20,000 generated systems with four inequalities (0.5 %). The first miss
+came down to three inequalities whose only solution is `x = -5/2, y = 1`. Pugh's classic example passes today.
+
+## Done when
+
+The example passes, and generated systems are never answered with "unproved" within the limits
+([[omega-property-testing]]).
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/omega-dark-grey-shadows.md`.
+
+## From merged issues
+
+- [[omega-bv-omega-cutsat-subsumption]]: The plan was a small fast `omega` in Rust for the modules that CutSat itself imports, and the proved CutSat for everything above. In December 2026 all 73 files that used `bv_omega` passed through it. Limits that it met: products of coefficients near `2^64`, and proofs with many steps needed a balanced tree of facts to check in time.

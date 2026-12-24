@@ -1,28 +1,35 @@
 ---
-title: Decide closed facts about Float(F) values in norm_num
+title: "norm_num: decide any claim about closed numbers"
 status: open
-labels: [tactics,arith,float]
+labels: [tactics, arith, float, lost-in-cutover]
 area: tactics
 milestone: [tac-arith]
 created: 2026-10-27
-updated: 2026-10-27
+updated: 2026-12-24
 ---
 
-`norm_num` ([[numeral-normalisation]], docs/tactics/numeral-normalisation-design.md)
-decides `≈`, `<` and `<=` at `Finite(F)`, through `Finite::val`. The float
-literals denote `Float(F)` values (`b64(0.1)`), and `Float(F)` has only
-structural `=` and the named IEEE comparisons, so a client stating a fact
-about two literals, or about `x.add(y)`, reaches neither.
+A claim without variables should be decided by one tactic, whatever its numbers are. The old `norm_num` did that for
+`Nat`, `Int`, `Rat` and finite floats, and `intervals` proved bounds such as `exp(1) < 2.72` from boxes.
+Both names are gone, and people have to know which of the others happens to work:
 
-Wanted: `norm_num` reads `Float(F)` goals too.
+| Claim | Today |
+|---|---|
+| `18446744073709551616 + 1 = 18446744073709551617` | `Refl()` works, `omega` prints a false counterexample |
+| `3 * 5 = 15` | `ring` and `omega` work, `Refl()` is refused ([[nat-times-sealed-in-refl]]) |
+| `123456789 * 987654321 = 121932631112635269` | `ring`: "exhausted its rewrite or kernel budget"; `omega`: false counterexample |
+| `7 < 100` | `omega` works, `decide` says "false or unsupported goal" |
+| `1234567 < 7654321` | `omega`: "exhausted fuel" |
+| `0 < 1` in an ordered ring | `linarith` works |
 
-- `=` at `Float(F)` by a `Bool` equality on the three parts (sign,
-  magnitude, biased exponent) and on the specials, proved sound once, so a
-  closed float equation is a verdict, never a `refl` over the record;
-- the quiet comparisons and `totalOrder` on `Float(F)`, as verdicts;
-- `Finite` facts about a `Float` known to be finite (`x.finite() = Some(f)`),
-  read through `Float::finite`.
+## Wanted
 
-## What it assumes from elsewhere
-- **[[numeral-normalisation]]**: the verdict route and the tactic's
-  carrier dispatch, which this extends by one carrier.
+One name, `norm_num`, that proves each of these, and `=`, `≠`, `<`, `<=`, `≈` between closed numbers of `Nat`, `Int`, `Rat`, words
+and floats. If the claim is false it says so and shows both values.
+
+For floats: `=` compares the parts (sign, exponent, magnitude) and doesn't unfold the record, and the comparisons of IEEE 754 and facts
+about a float that is known to be finite are decided too.
+
+The proved engine is `lib/std/tactic/arith/norm_num`, and nothing uses it. Bounds of real functions are
+[[interval-evaluation-budget]].
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/norm-num-float-values.md`.

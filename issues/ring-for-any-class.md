@@ -1,25 +1,44 @@
 ---
-title: ring and linarith for any class with the laws
+title: "linarith and nlinarith: multiply facts, and prove anything from a contradiction"
 status: open
-labels: [k1,tactics]
+labels: [k1, tactics, lost-in-cutover]
 area: tactics
-milestone: [none]
+milestone: [tac-arith]
 created: 2026-12-22
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
-`by ring` works for `Nat`, `Int` and carriers of the `Algebra` classes, with
-`=`. `lib/std/analysis` works over `≈` and an ordered field given as a class,
-and there a step such as `(a * b) * x ≈ b` is a page of `join`, `respect` and
-`swap`.
+`linarith` adds facts up. It doesn't multiply them, and nothing else does. The old checker had `nlinarith`, which
+multiplied pairs of facts and added squares, and `linarith` cleared positive denominators.
 
-- [x] `ring` proves `a ≈ b` for a class with the ring laws up to `≈`, and
-  `ring(h, g)` uses equations. It needs a `CommRing`.
-- [x] `linarith` proves `<`, `<=` and `≈` for any `OrderedRing`, from what is in scope
-  and from `linarith(h, g)`.
-- [x] `linarith` finds a chain in a plain `Order`, which has no `+` to add facts with.
-- [ ] `linarith` multiplies pairs of facts, so that `by linarith` alone proves
-  `x * y <= a * b` from bounds.
+| Goal | Today |
+|---|---|
+| `0 <= x, 0 <= y ⊢ 0 <= x * y` | "linarith failed". `linarith(K.mul_nonneg(h, g))` works |
+| `x * y + x * y <= x * x + y * y` | fails. `linarith(K.square_nonneg(x - y))` works |
+| `0 < d, x * d <= d ⊢ x <= 1` | fails |
+| `0 <= x, x <= a, 0 <= y, y <= b ⊢ x * y <= a * b` | fails |
+| any goal `P` that isn't about order, from `a < b, b < a` | "linarith endpoint mismatch, expected P" |
 
-Depends on [[operators-for-any-class]] for how a class names its operations.
-Tracked in `docs/library/surface-plan.md`.
+`ring` and `linarith` themselves work for any class with the laws (`CommRing`, `OrderedRing`, a plain `Order`).
+
+## Wanted
+
+- `by nlinarith` proves the first four rows, and takes hints like `linarith`. It multiplies each pair of facts,
+  and tries the squares of the differences that occur in the goal.
+- `linarith` proves anything from facts that contradict each other.
+- `0 < x`, `0 <= x * y + z^2` and the like, which follow from the signs of the parts, belong to `positivity`
+  ([[positivity-evidence]], `docs/language/division-design.md`).
+
+More rows aren't a problem: `linarith` finds its factors by exact simplex (`crates/k1-tactics/src/farkas.rs`).
+
+## Later, when a goal needs it
+
+- **Squares nobody would guess.** `x^4 - 2x²y + y² + x²` is `(x² - y)² + x²`. A command outside the checker could
+  find such squares numerically, round them, test them exactly and print `nlinarith(…)` to paste. The solver
+  must never run as part of a check, so that every machine gets the same answer.
+
+Old text: `git show legacy-final-2026-12:docs/tactics/nonlinear-arithmetic-design.md`.
+
+## From merged issues
+
+- [[sos-certificate-oracle]]: Such a search is called `psatz` in Coq and `sos` in HOL Light and Isabelle. The first goal that `nlinarith` refuses with a short list of hints is the time to build it. A pure Rust solver such as Clarabel would do.
