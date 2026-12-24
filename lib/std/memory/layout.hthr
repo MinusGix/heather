@@ -159,11 +159,9 @@ namespace List<A> {
             0 => λ _ _ => Refl(),
             m + 1 with (ih) => λ i t => match t {
                 Nil => cong(Cons(None), _, _, ih(Succ(i), Nil)),
-                Cons(x, u) => if first: home(f(x)) <= i {
-                    rw(lay_first(λ x => home(f(x)), x, u, m, first));
+                Cons(x, u) => if home(f(x)) <= i {
                     cong(Cons(Some(f(x))), _, _, ih(Succ(i), u))
                 } else {
-                    rw(lay_gap(λ x => home(f(x)), x, u, m, first));
                     cong(Cons(None), _, _, ih(Succ(i), Cons(x, u)))
                 }
             }

@@ -494,6 +494,7 @@ impl Elab<'_, '_> {
         let says = self.says(c, yes)?;
         let level = self.ctx.len();
         self.ctx.push((None, says));
+        self.arms.push((level, false));
         let c = self.lifted(c, 1)?;
         let e = (self.a.put(Var(0))?, self.a.shift(says, 1)?);
         let mut facts = vec![];
@@ -513,6 +514,7 @@ impl Elab<'_, '_> {
         let lift = 1 + facts.len() as u32;
         let goal = self.a.shift(goal, lift)?;
         let x = self.assuming(&facts, name, |el| body(el, yes, goal))?;
+        self.arms.pop();
         self.ctx.truncate(level);
         Ok(x)
     }
@@ -688,7 +690,7 @@ impl Elab<'_, '_> {
 
     /// Put another term for each eliminator applied to this bit. The flag
     /// says whether it is also applied to `Refl()`, for arms with facts.
-    fn replaced(&mut self, x: E, bit: E, with: &mut dyn FnMut(&mut Self, E, bool) -> Result<E>, d: usize) -> Result<E> {
+    pub(super) fn replaced(&mut self, x: E, bit: E, with: &mut dyn FnMut(&mut Self, E, bool) -> Result<E>, d: usize) -> Result<E> {
         self.a.tick(d)?;
         let node = self.a.get(x);
         match node {

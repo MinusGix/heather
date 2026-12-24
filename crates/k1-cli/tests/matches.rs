@@ -23,6 +23,12 @@ const REFUSED: &[(&str, &[&str])] = &[
     ("theorem t(a, b: ℕ): most(a, b) <= a { if h: a <= b { by omega } else { by omega } }", &["omega: counterexample to b <= a"]),
     ("theorem t(c: Bool, P: Sort, no: c = false → P): P { match h: c { true => no(h), false => no(h) } }", &["type mismatch\n", "\nexpected: true == false\n   found: true == true"]),
     ("theorem t(n: ℕ, P: Sort, no: zero(n) = false → P): P { match h: zero(n) { true => no(h), false => no(h) } }", &["type mismatch\n", "\nexpected: true == false\n   found: zero(n) == true"]),
+    // A fact that comes later takes the steps of the arm, and is still wrong.
+    ("theorem t(a, b, c: ℕ, h: c < most(a, b)): a <= b ∨ c < b { if first: a <= b { Inl(first) } else { Inr(h) } }", &["type mismatch\n", "\n   found: ?6 ∨ c < most(a, b)"]),
+    ("theorem t(a, b: ℕ): a <= b ∨ most(a, b) = b { if first: a <= b { Inl(first) } else { Inr(Refl()) } }", &["`Refl()`"]),
+    // The rest of a call has its name, also if it passes on something else.
+    ("fn up(n, a, b: ℕ) → ℕ { match n generalizing (b) { 0 => 0, _ + 1 with (more) => if a <= b { 1 } else { more(b + 1) } } }\n\
+      theorem t(n, a, b: ℕ): up(Succ(Succ(n)), a, b) = 1 { if a <= b { Refl() } else { ?g } }", &["\ngoal: up(Succ(n), a, b + 1) == 1\n"]),
     // Where the name of an equation makes no sense.
     ("fn f(a, b: ℕ) → ℕ { match h: (a, b) { (0, _) => 1, (_, _) => 2 } }", &["`match h: …` takes one value. Match on the others inside the arms\n"]),
     ("fn f(n: ℕ) → ℕ { match n: |k: ℕ| ℕ { _ => 0 } }", &["Write `as` before a type for its result"]),

@@ -1477,7 +1477,7 @@ fn escaped(codes: &[u32], quote: char, bytes: bool, most: usize) -> String {
 
 impl Arena {
     /// Apply every function that is written out where it is called.
-    fn beta_inside(&mut self, x: E, memo: &mut HashMap<E, E>, d: usize) -> Result<E> {
+    pub(super) fn beta_inside(&mut self, x: E, memo: &mut HashMap<E, E>, d: usize) -> Result<E> {
         if let Some(&y) = memo.get(&x) { return Ok(y) }
         self.tick(d)?;
         let old = self.get(x);

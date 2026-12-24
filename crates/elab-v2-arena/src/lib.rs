@@ -55,6 +55,7 @@ use heather_k1::hash::HashMap;
 use names::Names;
 mod nominal;
 mod values;
+mod arms;
 pub use nominal::parents;
 mod side;
 mod solve;
@@ -1030,6 +1031,9 @@ struct Elab<'a, 'b> {
     moved: Vec<(usize, usize)>,
     // The names of the equations in `match h: x { … }` around this place.
     equations: Vec<SymId>,
+    // Where the context has the equations of the arms around this place, and
+    // which come from a `match` that doesn't name them.
+    arms: Vec<(usize, bool)>,
     // The names declared with `mut`.
     vars: Vec<SymId>,
     // The operators that the class being declared gives a meaning to, with the
@@ -1086,6 +1090,7 @@ impl<'a, 'b> Elab<'a, 'b> {
             ends: vec![],
             moved: vec![],
             equations: vec![],
+            arms: vec![],
             vars: vec![],
             guessed: vec![],
             leaves: false,
@@ -1352,7 +1357,7 @@ impl<'a> Elab<'a, '_> {
         // `f` can take entries off these, as well as add some.
         let kept = (self.pending.clone(), self.inferred.clone(), self.late.clone(), self.unfilled.clone(), self.guesses.clone());
         let sizes = [self.ctx.len(), self.lets.len(), self.locals.len(), self.children.len(), self.loops.len(), self.choices.len(),
-            self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len(), self.splits.len(), self.notes.len(), self.equations.len()];
+            self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len(), self.splits.len(), self.notes.len(), self.equations.len(), self.arms.len()];
         let (span, steps) = (trace::span("attempt", None, String::new), self.a.levels.steps());
         let result = f(self);
         let undone = undo(&result);
@@ -1379,6 +1384,7 @@ impl<'a> Elab<'a, '_> {
             self.splits.truncate(sizes[13]);
             self.notes.truncate(sizes[14]);
             self.equations.truncate(sizes[15]);
+            self.arms.truncate(sizes[16]);
             self.a.rollback(mark);
         }
         Ok(result)
@@ -1593,6 +1599,13 @@ impl<'a> Elab<'a, '_> {
                     let x = self.a.shorter(x, y)?;
                     return self.a.put(Refl(a, x));
                 }
+                if !open && !self.arms.is_empty() && self.tried(|el| el.equate(x, y))?.is_err() {
+                    let (next, steps) = self.arm_steps(t, d)?;
+                    if !steps.is_empty() && let Id(a, x, y) = self.a.get(next) && self.tried(|el| el.equate(x, y))?.is_ok() {
+                        let same = self.a.put(Refl(a, x))?;
+                        return self.step_back(same, &steps)
+                    }
+                }
                 let compared = if open { self.match_sides(scope, x, y) } else if self.module.explaining { self.equate(x, y) } else { Ok(()) };
                 if compared.is_err_and(|e| e.message == "type mismatch") {
                     return Err(self.unequal(t, x, y, d));
@@ -1734,7 +1747,7 @@ impl<'a> Elab<'a, '_> {
         // by K1. Avoid normalizing both equality endpoints twice. Nested
         // checks and comparisons that could solve implicits still run here.
         if body && !self.module.explaining && matches!(self.a.get(t), Id(..)) && matches!(self.a.get(u), Id(..))
-            && self.a.finish().is_ok()
+            && self.arms.is_empty() && self.a.finish().is_ok()
         {
             return Ok(x);
         }
@@ -1755,6 +1768,7 @@ impl<'a> Elab<'a, '_> {
         if comparison.as_ref().is_err_and(|e| e.message == "type mismatch") && self.resolve_known()? {
             comparison = self.equate(u, t);
         }
+        if comparison.as_ref().is_err_and(|e| e.message == "type mismatch") && let Some(x) = self.fitted(x, u, t, d)? { return Ok(x) }
         if !matches!(self.ast[i].kind, X::Path(_)) && let Refl(carrier, _) = self.a.get(x)
             && let Id(expected, _, _) = self.a.get(t)
             && comparison.as_ref().is_err_and(|e| e.message == "type mismatch")
