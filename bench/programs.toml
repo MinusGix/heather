@@ -1,0 +1,124 @@
+# The programs of `scripts/race`, in the order of the table.
+#
+# asks:  the question that this program asks a compiler
+# item:  what one item is, in "cycles for an item"
+# forms: the Heather functions, the one that we would like to write first. The
+#        first that compiles is measured, and what the compiler said about the
+#        others is listed
+# why:   what makes the difference, written for the machine code with this `code`.
+#        If the code has changed since, the page says so
+
+[sum]
+asks = "One loop and one running total"
+item = "word"
+forms = ["sum"]
+
+[dot]
+asks = "Two lists in step, and a multiplication"
+item = "word"
+forms = ["dot"]
+
+[prefix_sums]
+asks = "A total that is also stored in each round"
+item = "word"
+forms = ["prefix_sums"]
+
+[copy_bytes]
+asks = "Is a loop recognised as a copy?"
+item = "byte"
+forms = ["copy_bytes"]
+
+[reverse]
+asks = "Two places that move towards each other"
+item = "word"
+forms = ["reverse"]
+
+[find_byte]
+asks = "A loop with two ways out"
+item = "byte"
+forms = ["find_byte"]
+
+[count_bits]
+asks = "An instruction that not every processor has"
+item = "word"
+forms = ["count_bits", "count_bits_by_hand"]
+
+[fnv1a]
+asks = "A chain in which each round waits for the last"
+item = "byte"
+forms = ["fnv1a"]
+
+[crc32]
+asks = "A table of constants, and a load that waits for another"
+item = "byte"
+forms = ["crc32", "crc32_lent"]
+
+[sha256_block]
+asks = "Eight values that change places, rotations, and too few registers"
+item = "byte"
+forms = ["sha256_block"]
+
+[lower_bound]
+asks = "Branches that nobody can predict"
+item = "search"
+forms = ["lower_bound"]
+
+[hash_probe]
+asks = "Multiply, mask, and load from memory that isn't in the cache"
+item = "lookup"
+forms = ["hash_probe"]
+
+[parse_decimal]
+asks = "Short inputs, and an answer with two shapes"
+item = "number"
+forms = ["parse_decimal"]
+
+[utf8_valid]
+asks = "Many tests in a row"
+item = "byte"
+forms = ["utf8_valid"]
+
+[base64]
+asks = "Bytes cut into pieces, and four stores in a round"
+item = "byte"
+forms = ["base64", "base64_lent"]
+
+[bubble_pass]
+asks = "A swap that happens half of the time"
+item = "word"
+forms = ["bubble_pass", "bubble_pass_always"]
+
+[insertion_sort]
+asks = "A short loop inside a loop, on one buffer"
+item = "word"
+forms = ["insertion_sort"]
+
+[quicksort]
+asks = "Recursion, and a partition"
+item = "word"
+forms = ["quicksort"]
+
+[merge]
+asks = "Three buffers, and two places that move by turns"
+item = "word"
+forms = ["merge"]
+
+[sieve]
+asks = "Stores with a stride, in a loop inside a loop"
+item = "byte"
+forms = ["sieve"]
+
+[matmul]
+asks = "Three loops, and places that are computed from two counters"
+item = "product"
+forms = ["matmul_32", "row_by_column"]
+
+[levenshtein]
+asks = "Choosing the least of three, and a row that is read and written"
+item = "entry"
+forms = ["levenshtein"]
+
+[add_big]
+asks = "A carry from one word to the next"
+item = "word"
+forms = ["add_big", "add_big_to"]
