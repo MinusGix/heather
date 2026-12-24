@@ -102,6 +102,13 @@ impl Elab<'_, '_> {
             }
             _ => {}
         }
+        // What fails is then about one half.
+        if name == "omega" && args.is_empty() && let Some((make, [left, right])) = self.both_parts(goal, d)? {
+            let first = self.run_tactic(name, args, left, d + 1)?;
+            let second = self.run_tactic(name, args, right, d + 1)?;
+            let make = self.a.put(make)?;
+            return self.a.apply(make, &[left, right, first, second])
+        }
         self.synchronized()?;
         self.resolve()?;
         let failed = match self.tactic(name, goal, args, d) {
@@ -117,6 +124,15 @@ impl Elab<'_, '_> {
             let proof = el.tactic(name, goal, args, d)?;
             el.a.proof(el.module, &proof, &mut Default::default(), d)
         })
+    }
+
+    /// The two halves of a goal that is an `∧`, perhaps by a name for it.
+    fn both_parts(&mut self, goal: Local, d: usize) -> Result<Option<(super::solve::Node, [Local; 2])>> {
+        let orders = self.orders();
+        let and = self.module.library("std::core::logic", "And");
+        let goal = self.a.beta(goal)?;
+        let goal = self.a.expose(self.module, goal, &|id| orders.contains(&id) || and == Some(id), d)?;
+        Ok(self.both(goal))
     }
 
     /// The claims in the context, and those of [Self::claims_in_scope].

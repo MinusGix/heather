@@ -123,3 +123,42 @@ fn Colour::mix(a, b: Colour) → Colour { match a { Red => b, Green => Green } }
 fn Colour::power as ^(a: Colour, n: Nat) → Colour { match n { 0 => Red, _ + 1 with (ih) => Colour::mix(a, ih) } }
 
 theorem green_stays: Colour::Green ^ 5 = Green { Refl() }
+
+// The body of a sum knows the range. A row has a value everywhere, so the proof that `i` is inside isn't a part of the term.
+struct Row<n: ℕ, K> { entry: ℕ → K }
+
+instance<n: ℕ, K> Operator::Index<Row<n, K>, ℕ, K> {
+    within := λ x i => i < n,
+    get := λ x i h => x.entry(i)
+}
+
+struct Table<m: ℕ, n: ℕ, K> { entry: ℕ → ℕ → K }
+
+instance<m: ℕ, n: ℕ, K> Operator::Index<Table<m, n, K>, Pair<ℕ, ℕ>, K> {
+    within := λ A p => p.fst < m ∧ p.snd < n,
+    get := λ A p h => A.entry(p.fst, p.snd)
+}
+
+section<K: CommRing>({ m, n: ℕ }) {
+    fn dot(x, y: Row<n, K>) → K { ∑ i < n, x[i] * y[i] }
+
+    theorem dot_is(x, y: Row<n, K>): dot(x, y) = ∑ i < n, x.entry(i) * y.entry(i) { Refl() }
+
+    theorem dot_comm(x, y: Row<n, K>): dot(x, y) ≈ dot(y, x) { K.sum_congr(n, λ i _ => by ring) }
+
+    fn up_to(x: Row<n + 1, K>) → K { ∏ i <= n, x[i] }
+
+    fn pairs(x: Row<n, K>) → K { ∑ i < n, ∑ j < i, x[i] * x[j] }
+
+    fn total(A: Table<m, n, K>) → K { ∑ i < m, ∑ j < n, A[(i, j)] }
+
+    theorem total_is(A: Table<m, n, K>): total(A) = ∑ i < m, ∑ j < n, A.entry(i, j) { Refl() }
+}
+
+// An element of a list takes the proof, so the term has to say what there is outside.
+fn list_total<K: Semiring>(xs: List<K>) → K { ∑ i < len(xs), if i < len(xs) { xs[i] } else { 0 } }
+
+theorem list_total_one<K: CommRing>(x: K): list_total([x]) ≈ x {
+    rw(list_total);
+    K.zero_add(x)
+}

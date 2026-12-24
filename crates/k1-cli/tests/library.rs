@@ -141,7 +141,9 @@ fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEP
 /// The heap in `std/memory`
 /// has 136: it computes with words, and more steps help few of them. One more
 /// case in the small kernel would leave 92 of those
-/// (issues/small-kernel-opens-numbers-under-succ.md).
+/// (issues/small-kernel-opens-numbers-under-succ.md). Two of them, `same::second_part` and
+/// `examples::three`, are here since `*` on `ℕ` computes
+/// (issues/small-kernel-compares-equal-spellings-by-unfolding.md).
 #[test]
 fn the_rest_of_std_in_the_small_kernel() {
     let done: Vec<_> = MATHEMATICS.into_iter().chain(["std/category", "std/cost"]).collect();

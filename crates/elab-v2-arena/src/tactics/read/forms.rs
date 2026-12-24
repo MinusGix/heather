@@ -490,6 +490,11 @@ impl Reader<'_, '_, '_> {
 
     /// Find or make a word that holds the number `m`.
     pub(super) fn number(&mut self, m: &Src, want: Option<Width>, line: &mut Line) -> Result<Number> {
+        // Reading further would open the product, down to the bits of a word.
+        let x = self.t.term(m)?;
+        if self.product_in(x) == Some(x) && !self.is_known(x)? {
+            return self.refuse(x, "a product of two numbers that are only known when the program runs can be larger than every word. Multiply words, and use `toNat` for what is said about them")
+        }
         let view = self.view(Exp { head: m.clone(), args: vec![] }, line)?;
         let have = match view {
             View::ToNat(n, x) => {
@@ -527,9 +532,6 @@ impl Reader<'_, '_, '_> {
             }
             _ => {
                 let x = self.t.term(m)?;
-                if self.product_in(x) == Some(x) {
-                    return self.refuse(x, "a product of two numbers that are only known when the program runs can be larger than every word. Multiply words, and use `toNat` for what is said about them")
-                }
                 return self.refuse(x, "no word holds this number, and there is no form for it. Compute with words, and use `toNat` for what is said about them")
             }
         };

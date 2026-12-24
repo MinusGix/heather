@@ -1,6 +1,6 @@
 ---
 title: omega should prove P ∧ Q
-status: open
+status: closed
 labels: [omega,tactics,lost-in-cutover]
 area: tactics
 milestone: [math-finite]
@@ -24,6 +24,7 @@ its position, such as a matrix, has such a bound. `instance Operator::Index<Matr
 
 The toolchain before K1 could do it, and `∨`, `→` and `↔` too: [[omega-goal-connectives]].
 
-## Done when
+## Done
 
-`omega` proves `P ∧ Q` if it proves both, and says which half failed.
+2026-12-24: `omega` proves both halves, also where a name stands for the `∧`, and the message is about the half that failed. The tests are in
+`crates/k1-cli/tests/goals.hthr`. A hypothesis that is an `∧` by a name, `fn Inside(i, m: ℕ) → Sort { i < m ∧ 0 < m }`, is still not read.
