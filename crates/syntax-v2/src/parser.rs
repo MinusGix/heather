@@ -2125,8 +2125,10 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                         || matches!(self.ast[lhs].kind, Expr::Call(..))
                         || matches!(self.ast[lhs].kind, Expr::Group(_))) => Eq,
                     Assign if !angle_depths.is_empty() => Eq,
-                    Assign if delimiters > 0 && context == Context::Statement => Assign,
-                    Assign if delimiters > 0 && context != Context::Value => Eq,
+                    // The name in `f(x = v)` was read before this, and `f(x + 1 = v)` has none.
+                    Assign if delimiters > 0 && (context != Context::Value || matches!(stack.last(), Some(Frame::Infix(..) | Frame::Call(..)))) => Eq,
+                    // The value of a `have` comes after a `:=`, and that was seen at the first `=`.
+                    Assign if equation && context == Context::Binding => Eq,
                     Assign if !equation && self.equality(context) => {
                         // A second top-level '=' introduces the legacy proof.
                         if context == Context::Statement { context = Context::Type; }

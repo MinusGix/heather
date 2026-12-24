@@ -2,6 +2,13 @@
 //! the entire uniform prefix, including ordinary value parameters.
 use super::*;
 
+/// What to say about `f(name = value)` where nothing has that name. It is easy
+/// to write that for a statement.
+#[cold]
+fn no_parameter(name: &str) -> Box<Error> {
+    tactics::err(format!("no parameter here is named `{name}`. An equation as an argument has its own parentheses, as in `f((a = b))`"))
+}
+
 impl Module {
     /// The `bind` that an enclosing namespace declares.
     fn bind_here(&self) -> Option<u32> {
@@ -617,7 +624,7 @@ impl Elab<'_, '_> {
         for arg in args {
             let i = if let Some(name) = arg.kind.name {
                 let i = header.params.iter().position(|p| p.kind.name.kind == name.kind)
-                    .ok_or("unexpected named argument")?;
+                    .ok_or_else(|| no_parameter(self.ast[name.kind]))?;
                 named_explicit |= matches!(header.params[i].kind.mode, Mode::Explicit | Mode::Mut);
                 i
             } else {
@@ -792,7 +799,7 @@ impl Elab<'_, '_> {
                         .or_else(|| modes.iter().position(|p| p.matches(name)))
                         .or_else(|| owner.and_then(|f| f.argument(id, name)))
                 }
-                .ok_or("unknown named argument")?;
+                .ok_or_else(|| no_parameter(name))?;
                 ensure(pos >= types.len() && !supplied.iter().any(|&(i, _)| i == pos), "duplicate argument")?;
                 named_explicit |= modes.get(pos).is_none_or(|p| p.mode == Mode::Explicit);
                 supplied.push((pos, arg.kind.value));
@@ -945,7 +952,8 @@ impl Elab<'_, '_> {
         if args.is_empty() || hidden.is_empty() && named.is_empty() && found == 0 { return self.positional(f, t, args, types, d) }
         ensure(types.is_empty(), "unexpected type arguments")?;
         for a in &named {
-            if !called.iter().any(|c| c.name == self.ast[a.kind.name.unwrap().kind]) { return Err("unknown named argument".into()) }
+            let name = self.ast[a.kind.name.unwrap().kind];
+            if !called.iter().any(|c| c.name == name) { return Err(no_parameter(name)) }
         }
         let mut args = args.iter().filter(|a| a.kind.name.is_none());
         for i in 0.. {
@@ -985,7 +993,7 @@ impl Elab<'_, '_> {
     ) -> Result<(E, E)> {
         let mut left = Telescope::new(t);
         for arg in types.iter().chain(args) {
-            ensure(arg.kind.name.is_none(), "unexpected named argument")?;
+            if let Some(name) = arg.kind.name { return Err(no_parameter(self.ast[name.kind])) }
             let (a, b) = self.a.next_argument(self.module, &mut left, d)?;
             let v = self.argument(arg.kind.value, (a, left.after(b)), d)?;
             x = self.a.put(App(x, v))?;

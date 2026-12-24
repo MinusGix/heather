@@ -184,7 +184,9 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   `fn has as ∈(s: FinSet<A>, a: A) → Bool`. So `a ∈ s` is `s.has(a)`: a test in a program, and in a statement that it is true. `rw`, `ground` and theorems see the call. `∩` and `∖`
   bind tighter than `∪`. For a list, `x ∈ xs` is `Mem(x, xs)` from `std::data::list::annotate`. In an editor that uses `heather lsp`, type `\in`, `\cup`, `\cap`, `\setminus` or `\subseteq`.
 - `∑ x ∈ s, f(x)` is `s.sum(λ x => f(x))`, for every type that has a `sum`, and `∏ x ∈ s, f(x)` is `s.prod(…)`.
-- `[1, 2]` is a list, and a set where a set is expected: in `let s: Set<ℕ> := [1, 2];`, as an argument, and beside another set, as in `s ∪ [1, 2]`. An
+- `f(a = b)` gives the parameter `a` the value `b`. For the statement that they are equal, write `f((a = b))`. After more than a name it can only be an equation, as in `f(a + 1 = b)`.
+- `[1, 2]` is a list, and a set where a set is expected: in `let s: Set<ℕ> := [1, 2];`, as an argument, in `Some([1, 2])`, in an arm of a `match`,
+  and beside another set, as in `s ∪ [1, 2]` and `[1] + m`. An
   instance of `Operator::FromList<Set<A>, A>` says how the type is made from a list. Goals show the function that made it. Where nothing says which is meant, as in
   `[1, 2] ⊆ [1]`, write `([1, 2]: Set<ℕ>)`.
 - `d ∣ n` says that `d` divides `n`, on `ℕ`, `Int` and any type with an instance of `Divisibility`. The sign is

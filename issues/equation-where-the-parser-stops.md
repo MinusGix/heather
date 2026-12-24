@@ -1,6 +1,6 @@
 ---
 title: An equation needs parentheses in the type of a have and as an argument
-status: open
+status: closed
 labels: [syntax,parser,ergonomics]
 area: language
 created: 2026-12-24
@@ -40,3 +40,7 @@ The same types are fine as the statement of a theorem. All of them check with pa
 ## Done when
 
 `a`, `b`, `d` and `f` check, and `g` says what to write.
+
+## Log
+
+- 2026-12-24: Done. In the type of a `have` or `let`, every `=` before the `:=` belongs to the equation. In a call only `f(name = v)` names a parameter, so `holds(x + 0 = b, e)` and `holds(p.fst = b, e)` are equations. `holds(x = b, e)` says that no parameter is named `x`, and that an equation has its own parentheses. Tests: `crates/k1-cli/tests/claims.hthr` and `claims.rs`.

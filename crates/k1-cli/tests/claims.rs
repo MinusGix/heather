@@ -23,6 +23,9 @@ const REFUSED: &[(&str, &[&str])] = &[
     ("theorem t(p: ℕ → Bool): ∃ n: ℕ, !p(n) { ?goal }", &["a proposition is expected here, and `!` is for tests. Write `¬`\n"]),
     ("fn f(a, b: Bool) → Bool { a ∧ b }", &["a test is expected here, and `∧` is for propositions. Write `&&`\n"]),
     ("fn f(a, b: Bool) → Bool { (a ∨ b) }", &["a test is expected here, and `∨` is for propositions. Write `||`\n"]),
+    // `f(a = b)` gives the parameter `a` a value. An equation has its own parentheses.
+    ("fn holds(P: Sort) → Sort { P }\nfn f(a, b: ℕ) → Sort { holds(a = b) }",
+        &["no parameter here is named `a`. An equation as an argument has its own parentheses, as in `f((a = b))`\n"]),
     // Other values are still no propositions.
     ("theorem t(n: ℕ): n + 1 { ?goal }", &["expected type\n"]),
     ("theorem t(n: ℕ): 1 = 1 ∧ n { ?goal }", &["`∧` joins propositions, and this is a `Nat`\n"]),
