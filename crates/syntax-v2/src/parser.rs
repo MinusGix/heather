@@ -2103,6 +2103,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     }
                     Question => {
                         self.bump();
+                        self.ast.exits = true;
                         lhs = self.push(start, Expr::Try(lhs));
                         continue;
                     }
@@ -2475,8 +2476,19 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         } else { None };
         self.need(FatArrow, "=>")?;
         // An arm is a single expression, so '=' here cannot start an assignment.
-        let body = self.scoped(Self::type_expr)?;
+        let body = if self.kind() == Return { self.returned()? } else { self.scoped(Self::type_expr)? };
         Ok(self.node(start, Arm { pat, ih, body }))
+    }
+
+    /// `return e` as an arm is `{ return e; }`.
+    fn returned(&mut self) -> Parsed<ExprId> {
+        let start = self.start();
+        self.bump();
+        let value = if matches!(self.kind(), Comma | RBrace) { None } else { Some(self.scoped(Self::type_expr)?) };
+        self.ast.exits = true;
+        self.ast.stmts.push(self.node(start, Stmt::Return(value)));
+        let stmt = StmtId(self.ast.stmts.len() as u32 - 1);
+        Ok(self.push(start, Expr::Block(vec![stmt], None)))
     }
 
     fn pattern_field(&mut self) -> Parsed<PatId> {
@@ -2860,6 +2872,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     self.bump();
                     let value = if matches!(self.kind(), Semi | RBrace) { None } else { Some(self.expr()?) };
                     if self.kind() != RBrace { self.need(Semi, ";")?; }
+                    self.ast.exits = true;
                     Stmt::Return(value)
                 }
                 While => {

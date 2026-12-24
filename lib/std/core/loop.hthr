@@ -296,6 +296,201 @@ theorem Loop::each_same<A, S, B>({ body: A → S → S }, l: Loop<Pair<List<A>, 
     }, list, s, Refl())
 }
 
+// # Loops that can be left early
+//
+// `return` or `e?` in the body leaves the function, and `break` leaves the loop. A round then ends in
+// one of two ways: the loop goes on with the next state, or it is over and this is its result.
+inductive Leaving<S, R> {
+    Stay(state: S),
+    Leave(result: R)
+}
+
+// Go on from the state, unless it is over.
+fn Leaving::then<S, R>(way: Leaving<S, R>, go: S → R) → R {
+    match way {
+        Stay(s) => go(s),
+        Leave(r) => r
+    }
+}
+
+// What holds of the state if it goes on, and of the result if it is over.
+fn Leaving::Keeps<S, R>(way: Leaving<S, R>, I: S → Sort, Q: R → Sort) → Sort {
+    match way {
+        Stay(s) => I(s),
+        Leave(r) => Q(r)
+    }
+}
+
+fn Leaving::map<S, T, R>(way: Leaving<S, R>, f: S → T) → Leaving<T, R> {
+    match way {
+        Stay(s) => Stay(f(s)),
+        Leave(r) => Leave(r)
+    }
+}
+
+theorem Leaving::then_map<S, T, R>(way: Leaving<S, R>, f: S → T, go: T → R): Leaving::then(Leaving::map(way, f), go) = Leaving::then(way, λ s => go(f(s))) {
+    match way {
+        Stay(_) => Refl(),
+        Leave(_) => Refl()
+    }
+}
+
+theorem Leaving::keeps_map<S, T, R>(way: Leaving<S, R>, f: S → T, I: T → Sort, Q: R → Sort, h: Leaving::Keeps(way, λ s => I(f(s)), Q)): Leaving::Keeps(Leaving::map(way, f), I, Q) {
+    match way {
+        Stay(_) => h,
+        Leave(_) => h
+    }
+}
+
+// What `go` makes of a state for which `I` holds satisfies `Q`, and so does the whole.
+theorem Leaving::then_rule<S, R>(way: Leaving<S, R>, go: S → R, I: S → Sort, Q: R → Sort, h: Leaving::Keeps(way, I, Q), goes: ∀ s: S, I(s) → Q(go(s))): Q(Leaving::then(way, go)) {
+    match way {
+        Stay(s) => goes(s, h),
+        Leave(_) => h
+    }
+}
+
+theorem Leaving::keeps_more<S, R>(way: Leaving<S, R>, I, J: S → Sort, Q: R → Sort, h: Leaving::Keeps(way, I, Q), more: ∀ s: S, I(s) → J(s)): Leaving::Keeps(way, J, Q) {
+    match way {
+        Stay(s) => more(s, h),
+        Leave(_) => h
+    }
+}
+
+fn Pass::of<S, R>(m: S → Nat, s: S, way: Leaving<Lower<S>(m, s), R>) → Pass<S, R>(m, s) {
+    match way {
+        Stay(next) => Again(next),
+        Leave(r) => Done(r)
+    }
+}
+
+theorem Pass::of_fold<S, R>(m: S → Nat, s: S, way: Leaving<Lower<S>(m, s), R>, run: S → R): Pass::fold(m, s, Pass::of(m, s, way), λ t p => run(t)) = Leaving::then(way, λ t => run(t.next)) {
+    match way {
+        Stay(_) => Refl(),
+        Leave(_) => Refl()
+    }
+}
+
+theorem Pass::of_keeps<S, R>(m: S → Nat, s: S, way: Leaving<Lower<S>(m, s), R>, I: S → Sort, Q: R → Sort, h: Leaving::Keeps(way, λ t => I(t.next), Q)): Pass::Keeps(m, s, Pass::of(m, s, way), I, Q) {
+    match way {
+        Stay(_) => h,
+        Leave(_) => h
+    }
+}
+
+fn Pass::until_bit<S, R, P>(m: S → Nat, s: S, d: Decide<P>, body: P → Leaving<Lower<S>(m, s), R>, result: R, bit: Bool) → d.bit == bit → Pass<S, R>(m, s) {
+    match bit {
+        false => λ e => Done(result),
+        true => λ e => Pass::of(m, s, body(Condition::yes(d, e)))
+    }
+}
+
+theorem Pass::until_bit_fold<S, R, P>(m: S → Nat, s: S, d: Decide<P>, body: P → Leaving<Lower<S>(m, s), R>, result: R, run: S → R, bit: Bool): ∀ e: d.bit = bit, Pass::fold(m, s, Pass::until_bit(m, s, d, body, result, bit, e), λ t p => run(t)) = Condition::choose_bit(d, λ h => Leaving::then(body(h), λ t => run(t.next)), result, bit, e) {
+    match bit {
+        false => λ e => Refl(),
+        true => λ e => Pass::of_fold(m, s, body(Condition::yes(d, e)), run)
+    }
+}
+
+theorem Pass::until_bit_keeps<S, R, P>(m: S → Nat, s: S, d: Decide<P>, body: P → Leaving<Lower<S>(m, s), R>, result: R, I: S → Sort, Q: R → Sort, yes: ∀ h: P, Leaving::Keeps(body(h), λ t => I(t.next), Q), no: ¬P → Q(result), bit: Bool): ∀ e: d.bit = bit, Pass::Keeps(m, s, Pass::until_bit(m, s, d, body, result, bit, e), I, Q) {
+    match bit {
+        false => λ e => no(Condition::no(d, e)),
+        true => λ e => Pass::of_keeps(m, s, body(Condition::yes(d, e)), I, Q, yes(Condition::yes(d, e)))
+    }
+}
+
+// The `while` that can be left. `result` is what it gives when the test fails.
+fn Loop::repeat_until<S, R>(m: S → Nat, P: S → Sort, test: (s: S) → Decide<P(s)>, body: (s: S) → P(s) → Leaving<Lower<S>(m, s), R>, result: S → R) → Loop<S, R> { Loop::mk(m, λ s => Pass::until_bit(m, s, test(s), body(s), result(s), test(s).bit, Refl())) }
+
+theorem Loop::repeat_until_unfold<S, R>(m: S → Nat, P: S → Sort, test: (s: S) → Decide<P(s)>, body: (s: S) → P(s) → Leaving<Lower<S>(m, s), R>, result: S → R, l: Loop<S, R>, known: l = Loop::repeat_until(m, P, test, body, result), s: S): Loop::run(l, s) = Condition::choose(test(s), λ h => Leaving::then(body(s, h), λ t => Loop::run(l, t.next)), result(s)) {
+    eq_subst_l(λ l => Loop::run(l, s) = Condition::choose(test(s), λ h => Leaving::then(body(s, h), λ t => Loop::run(l, t.next)), result(s)), known,
+        chain(Loop::run_unfold(Loop::repeat_until(m, P, test, body, result), s), Pass::until_bit_fold(m, s, test(s), body(s), result(s), Loop::run(Loop::repeat_until(m, P, test, body, result)), test(s).bit, Refl())))
+}
+
+// The same where the rest of the round doesn't use the proof of the test.
+theorem Loop::repeat_until_next<S, R>(m: S → Nat, P: S → Sort, test: (s: S) → Decide<P(s)>, body: (s: S) → P(s) → Leaving<Lower<S>(m, s), R>, result: S → R, l: Loop<S, R>, known: l = Loop::repeat_until(m, P, test, body, result), s: S, next: R, same: ∀ h: P(s), Leaving::then(body(s, h), λ t => Loop::run(l, t.next)) = next): Loop::run(l, s) = Bool::select(test(s).bit, next, result(s)) {
+    chain(Loop::repeat_until_unfold(m, P, test, body, result, l, known, s), Condition::choose_plain(test(s), λ h => Leaving::then(body(s, h), λ t => Loop::run(l, t.next)), result(s), next, same))
+}
+
+// `I` holds before each round. What a round leaves with has to satisfy `Q`, and so has the result
+// where the test fails.
+theorem Loop::repeat_until_rule<S, R>({ m: S → Nat }, { P: S → Sort }, { test: (s: S) → Decide<P(s)> }, { body: (s: S) → P(s) → Leaving<Lower<S>(m, s), R> }, { result: S → R }, l: Loop<S, R>, same: l = Loop::repeat_until(m, P, test, body, result), I: S → Sort, Q: R → Sort, keeps: ∀ s: S, ∀ h: P(s), I(s) → Leaving::Keeps(body(s, h), λ t => I(t.next), Q), done: ∀ s: S, ¬P(s) → I(s) → Q(result(s)), s: S, start: I(s)): Q(Loop::run(l, s)) {
+    eq_subst_l(λ l => Q(Loop::run(l, s)), same, Loop::rule(Loop::repeat_until(m, P, test, body, result), I, Q, λ t i => Pass::until_bit_keeps(m, t, test(t), body(t), result(t), I, Q, λ h => keeps(t, h, i), λ n => done(t, n, i), test(t).bit, Refl()), s, start))
+}
+
+fn Loop::next_count<S>(n: Nat, i: Nat, s: S, h: i < n, t: S) → Lower<Pair<Nat, S>>(λ s => sub(n, s.fst), (i, s)) { Lower::mk((i + 1, t), Squash::mk(count_less(i, n, h))) }
+
+// The `for i in n` that can be left.
+fn Loop::count_until<S, R>(n: Nat, body: (i: Nat) → S → i < n → Leaving<S, R>, result: S → R) → Loop<Pair<Nat, S>, R> {
+    Loop::repeat_until<Pair<Nat, S>, R>(λ s => sub(n, s.fst), λ s => s.fst < n, λ s => Nat::le_decide(), λ s h => Leaving::map(body(s.fst, s.snd, h), Loop::next_count(n, s.fst, s.snd, h)), λ s => result(s.snd))
+}
+
+theorem Loop::count_until_unfold<S, R>(n: Nat, body: (i: Nat) → S → i < n → Leaving<S, R>, result: S → R, l: Loop<Pair<Nat, S>, R>, known: l = Loop::count_until(n, body, result), i: Nat, s: S): Loop::run(l, (i, s)) = Condition::choose(Nat::le_decide(m = Succ(i), n = n), λ h => Leaving::then(body(i, s, h), λ t => Loop::run(l, (i + 1, t))), result(s)) {
+    chain(Loop::repeat_until_unfold<Pair<Nat, S>, R>(λ s => sub(n, s.fst), λ s => s.fst < n, λ s => Nat::le_decide(), λ s h => Leaving::map(body(s.fst, s.snd, h), Loop::next_count(n, s.fst, s.snd, h)), λ s => result(s.snd), l, known, (i, s)),
+        Condition::choose_same(Nat::le_decide(m = Succ(i), n = n), λ h => Leaving::then(Leaving::map(body(i, s, h), Loop::next_count(n, i, s, h)), λ t => Loop::run(l, t.next)), λ h => Leaving::then(body(i, s, h), λ t => Loop::run(l, (i + 1, t))), result(s), result(s),
+            λ h => Leaving::then_map(body(i, s, h), Loop::next_count(n, i, s, h), λ t => Loop::run(l, t.next)), λ _ => Refl()))
+}
+
+theorem Loop::count_until_next<S, R>(n: Nat, body: (i: Nat) → S → i < n → Leaving<S, R>, result: S → R, l: Loop<Pair<Nat, S>, R>, known: l = Loop::count_until(n, body, result), i: Nat, s: S, next: R, same: ∀ h: i < n, Leaving::then(body(i, s, h), λ t => Loop::run(l, (i + 1, t))) = next): Loop::run(l, (i, s)) = Bool::select((Nat::le_decide(m = Succ(i), n = n)).bit, next, result(s)) {
+    chain(Loop::count_until_unfold(n, body, result, l, known, i, s), Condition::choose_plain(Nat::le_decide(m = Succ(i), n = n), λ h => Leaving::then(body(i, s, h), λ t => Loop::run(l, (i + 1, t))), result(s), next, same))
+}
+
+// `I(i, s)` holds before round `i`.
+theorem Loop::count_until_rule<S, R>({ n: Nat }, { body: (i: Nat) → S → i < n → Leaving<S, R> }, { result: S → R }, l: Loop<Pair<Nat, S>, R>, same: l = Loop::count_until(n, body, result), I: Nat → S → Sort, Q: R → Sort, keeps: ∀ i: Nat, ∀ s: S, ∀ h: i < n, I(i, s) → Leaving::Keeps(body(i, s, h), I(Succ(i)), Q), done: ∀ s: S, I(n, s) → Q(result(s)), s: S, start: I(0, s)): Q(Loop::run(l, (0, s))) {
+    @Loop::repeat_until_rule(Pair<Nat, S>, R, λ s => sub(n, s.fst), λ s => s.fst < n, λ s => Nat::le_decide(), λ s h => Leaving::map(body(s.fst, s.snd, h), Loop::next_count(n, s.fst, s.snd, h)), λ s => result(s.snd), l, same,
+        λ p => And<p.fst <= n, I(p.fst, p.snd)>, Q,
+        λ p h i => Leaving::keeps_map(body(p.fst, p.snd, h), Loop::next_count(n, p.fst, p.snd, h), λ t => And<t.next.fst <= n, I(t.next.fst, t.next.snd)>, Q,
+            Leaving::keeps_more(body(p.fst, p.snd, h), I(Succ(p.fst)), λ t => And<p.fst + 1 <= n, I(p.fst + 1, t)>, Q, keeps(p.fst, p.snd, h, i.right),
+                λ t i => ⟨next_at_most(p.fst, n, h), eq_subst_l(λ k => I(k, t), next_number(p.fst), i)⟩)),
+        λ p stop i => done(p.snd, eq_subst_l(λ k => I(k, p.snd), flip(count_end(p.fst, n, i.left, stop)), i.right)), (0, s), ⟨nat_nonneg(n), start⟩)
+}
+
+fn Pass::each_until<A, S, R>(body: A → S → Leaving<S, R>, result: S → R, rest: List<A>, s: S) → Pass<Pair<List<A>, S>, R>(λ p => len(p.fst), (rest, s)) {
+    match rest {
+        Nil => Done(result(s)),
+        Cons(a, more) => match body(a, s) {
+            Stay(t) => Again(Lower::mk((more, t), Squash::mk(below_next(len(more))))),
+            Leave(r) => Done(r)
+        }
+    }
+}
+
+fn Pass::each_until_state<A, S, R>(body: A → S → Leaving<S, R>, result: S → R, p: Pair<List<A>, S>) → Pass<Pair<List<A>, S>, R>(λ p => len(p.fst), p) {
+    match p {
+        (rest, s) => Pass::each_until(body, result, rest, s)
+    }
+}
+
+// The `for a in list` that can be left.
+fn Loop::each_until<A, S, R>(body: A → S → Leaving<S, R>, result: S → R) → Loop<Pair<List<A>, S>, R> { Loop::mk(λ p => len(p.fst), λ p => Pass::each_until_state(body, result, p)) }
+
+theorem Loop::each_until_step<A, S, R>(body: A → S → Leaving<S, R>, result: S → R, run: Pair<List<A>, S> → R, a: A, rest: List<A>, s: S): Pass::fold(λ p => len(p.fst), (Cons(a, rest), s), Pass::each_until(body, result, Cons(a, rest), s), λ t p => run(t)) = Leaving::then(body(a, s), λ t => run((rest, t))) {
+    match body(a, s) {
+        Stay(_) => Refl(),
+        Leave(_) => Refl()
+    }
+}
+
+theorem Loop::each_until_unfold<A, S, R>(body: A → S → Leaving<S, R>, result: S → R, l: Loop<Pair<List<A>, S>, R>, known: l = Loop::each_until(body, result), a: A, rest: List<A>, s: S): Loop::run(l, (Cons(a, rest), s)) = Leaving::then(body(a, s), λ t => Loop::run(l, (rest, t))) {
+    eq_subst_l(λ l => Loop::run(l, (Cons(a, rest), s)) = Leaving::then(body(a, s), λ t => Loop::run(l, (rest, t))), known,
+        chain(Loop::run_unfold(Loop::each_until(body, result), (Cons(a, rest), s)), Loop::each_until_step(body, result, Loop::run(Loop::each_until(body, result)), a, rest, s)))
+}
+
+theorem Loop::each_until_done<A, S, R>(body: A → S → Leaving<S, R>, result: S → R, l: Loop<Pair<List<A>, S>, R>, known: l = Loop::each_until(body, result), s: S): Loop::run(l, (Nil, s)) = result(s) { eq_subst_l(λ l => Loop::run(l, (Nil, s)) = result(s), known, Loop::run_unfold(Loop::each_until(body, result), (Nil, s))) }
+
+// `I` holds with `rest` to go, before each round. What a round leaves with has to satisfy `Q`, and so
+// has the result at the end of the list.
+theorem Loop::each_until_rule<A, S, R>({ body: A → S → Leaving<S, R> }, { result: S → R }, l: Loop<Pair<List<A>, S>, R>, same: l = Loop::each_until(body, result), I: List<A> → S → Sort, Q: R → Sort, keeps: ∀ a: A, ∀ rest: List<A>, ∀ s: S, I(Cons(a, rest), s) → Leaving::Keeps(body(a, s), I(rest), Q), done: ∀ s: S, I(Nil, s) → Q(result(s)), list: List<A>, s: S, start: I(list, s)): Q(Loop::run(l, (list, s))) {
+    match list generalizing (s, start) {
+        Nil => eq_subst_l(Q, Loop::each_until_done(body, result, l, same, s), done(s, start)),
+        Cons(a, rest) with (ih) => {
+            have next: Leaving::Keeps(body(a, s), I(rest), Q) := keeps(a, rest, s, start);
+            have goes: ∀ t: S, I(rest, t) → Q(Loop::run(l, (rest, t))) := λ t i => ih(t, i);
+            eq_subst_l(Q, Loop::each_until_unfold(body, result, l, same, a, rest, s), Leaving::then_rule(body(a, s), λ t => Loop::run(l, (rest, t)), I(rest), Q, next, goes))
+        }
+    }
+}
+
 fn FixpointExt<A, B>(m: A → Nat, F: (a: A) → ((b: A) → m(b) < m(a) → B) → B) → Sort { (a: A) → (h1, h2: (b: A) → m(b) < m(a) → B) → ((b: A) → (p: m(b) < m(a)) → h1(b, p) == h2(b, p)) → F(a, h1) == F(a, h2) }
 
 theorem join_eq<A>(x, y, z: A, xy: x == y, yz: y == z): x == z { by rw(xy, yz) }

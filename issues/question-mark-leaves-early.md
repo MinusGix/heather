@@ -43,6 +43,17 @@ The old rules are in `docs/language/result-propagation-design.md`, and the old l
 `?` inside a loop needs the early exit of [[pure-imperative-statements]]. `f?(x)` for a
 missing proof is [[guarded-to-option-adapter]].
 
+## Who does what (2026-12-24)
+
+`e?`, `return`, `break` and `continue` are built, in loops in loops too, on `claude/early-return`
+(`crates/elab-v2-arena/src/leave.rs`, `Loop::*_until` in `lib/std/core/loop.hthr` and `range.hthr`).
+Two sessions had the way out of a loop on their list at the same time: `claude/blissful-goodall-qb1x8u`
+announced it at 15:29 UTC, when this branch was nearly done. **Please don't build it again.** Read
+`crates/k1-cli/tests/leave.hthr` for what works, and take from the branch what you need.
+
+Still to do here: `bind` for `Option` and `Result`, the message for `<-`, `by read` of such a
+function, the documents, and the full check.
+
 ## From the audit of 2026-12-24
 
 - Eight files of the old library used `e?`.
