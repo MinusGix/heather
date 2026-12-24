@@ -118,7 +118,8 @@ fn working_examples_check() {
     let checkout = Checkout::new("examples");
     let mut files = vec!["book/src/examples/language_tour.hthr".to_owned(), "web/worlds/propositions.hthr".into(),
         "examples/compiler-sketch/sketch.hthr".into(), "examples/compiler-sketch/world.hthr".into(),
-        "examples/compiler-sketch/in_place.hthr".into()];
+        "examples/compiler-sketch/in_place.hthr".into(), "examples/compiler-sketch/memory.hthr".into(),
+        "examples/compiler-sketch/memory_asking.hthr".into(), "examples/compiler-sketch/memory_effects.hthr".into()];
     for entry in fs::read_dir(checkout.0.join("examples/first-steps")).unwrap() {
         let name = entry.unwrap().file_name().into_string().unwrap();
         if name.ends_with(".hthr") { files.push(format!("examples/first-steps/{name}")); }
