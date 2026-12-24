@@ -3,6 +3,7 @@
 import std::core::result::{ Result };
 import std::data::list::list;
 import std::num;
+import std::world::error;
 import x86::Base::Bits;
 import x86::Init::Basic;
 import x86::Std::BitVec;
