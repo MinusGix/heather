@@ -2,7 +2,6 @@
 import self::text;
 export import self::answer;
 import std::text::show;
-import std::text::decimal;
 
 namespace Error {
     fn told(number: Nat) → Text {

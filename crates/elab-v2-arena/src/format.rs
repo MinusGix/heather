@@ -16,6 +16,13 @@ impl Module {
     pub fn format_names() -> impl Iterator<Item = &'static str> { ["Show", "Text", "append"].into_iter() }
 
     pub(super) fn show_class(&self) -> Option<u32> { self.library(HOME, "Show") }
+
+    /// Whether an instance that gives a call of this says it with a name, as in
+    /// `Error::text(why)`. Another one has the text itself in it, or a `match`. A
+    /// goal would be hard to read with that in the place of the value.
+    pub(super) fn names_a_text(&self, id: u32) -> bool {
+        self.library(LIST, "append") != Some(id) && self.built_by(id).is_none()
+    }
 }
 
 impl Elab<'_, '_> {
@@ -85,7 +92,10 @@ impl Elab<'_, '_> {
         let open = self.opened(f, d)?;
         let open = self.a.apply(open, &[x])?;
         let open = self.a.beta(open)?;
-        // An instance can have a `match` of its own, and that would be hard to read.
-        Ok(if matches!(self.a.head_of(open), Global(..) | Var(_)) { open } else { whole })
+        Ok(match self.a.head_of(open) {
+            Var(_) => open,
+            Global(id, _) if self.module.names_a_text(id) => open,
+            _ => whole,
+        })
     }
 }

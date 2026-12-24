@@ -1434,7 +1434,7 @@ impl<'a> Printer<'a> {
                     let Ok(term) = self.a.put(App(f, x)) else { continue };
                     term
                 } else { term };
-                if operands <= 1 && matches!(self.a.head_of(term), Global(..)) { found.push(Meaning { symbol: "show", params, operands: 1, term }); }
+                if operands <= 1 && let Global(id, _) = self.a.head_of(term) && self.m.names_a_text(id) { found.push(Meaning { symbol: "show", params, operands: 1, term }); }
             }
         }
         // `decimal(w.toNat())` is a word, and not the number that it stands for.

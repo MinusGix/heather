@@ -9,7 +9,9 @@ import std::text::decimal;
 import std::num;
 import std::tactic::ground;
 
-class Show<A> { shown: A → Text }
+class Show<A> {
+    shown: A → Text
+}
 
 instance Show<Text> { shown := λ t => t }
 
