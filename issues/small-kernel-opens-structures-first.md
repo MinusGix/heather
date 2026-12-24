@@ -69,3 +69,6 @@ The three columns are about the same, and the limit in `library.rs` is down agai
   ```
 
   `b <= a` and `a < 0xffffffff` give `b < 0xffffffff` without trouble, so it is the remainder by `2^32` in the sum of words that is likely counted in unary. A loop that reads and writes `r[j + 1]` with `j: u64` has the same trouble.
+- 2026-12-24: The balanced tree with summaries and the interval tree have 5 more, and 2 in `wbtree.hthr` are gone, so the limit is 525. With 100 million steps 4 of the 5 finish. The other is `clear_of_iff` in
+  [regalloc.hthr](../lib/std/sys/regalloc.hthr), an induction whose cases are lemmas about `SummaryMap`, a structure with proofs and three instances. A proof by `ground` over the opened definitions of a tree (`Tree::shrunk_remove`) didn't
+  finish either, until its cases were lemmas about sizes that `omega` proves.
