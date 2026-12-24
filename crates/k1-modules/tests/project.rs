@@ -1057,6 +1057,25 @@ fn proof_constrains_inferred_universe() {
     assert_eq!(b.modules["a"].declarations()[1].univ_params, 0);
 }
 
+/// The theorems of a namespace share the syntax of `A`, and the proof of one of
+/// them can make its own `A` small. The others keep theirs when a module starts over
+/// with all imports, as it does to report an error.
+#[test]
+fn theorems_of_a_namespace_have_universes_of_their_own() {
+    let cache = Cache::new();
+    let part = "axiom small(T: Sort, x: T): x == x;
+        namespace N<A> {
+            theorem open(x: A): x == x = Refl(x);
+            theorem narrowed(x: A): x == x = small(A, x);
+            theorem last(x: A): x == x = Refl(x);
+        }";
+    let project = build(&cache.0, &[("a", part), ("b", "import a; theorem used: 1 == 1 = N::open(1);")]).unwrap();
+    let params = |name: &str| project.modules["a"].declarations().iter().find(|d| d.name == name).unwrap().univ_params;
+    assert_eq!(["N::open", "N::narrowed", "N::last"].map(params), [1, 0, 1]);
+    let error = format!("{:?}", build(&cache.0, &[("a", part), ("b", "import a; theorem wrong: 1 == 2 = N::open(1);")]).err().unwrap());
+    assert!(error.contains("type mismatch"), "{error}");
+}
+
 #[test]
 fn qualified_instance_reference_invalidates_consumer() {
     let cache = Cache::new();
