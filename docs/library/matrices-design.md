@@ -75,13 +75,13 @@ A new trial is to do `mul_assoc`, `beside_assoc`, `solve` and the determinant wi
   `Matrix::of` has to get one back. `i < m` can be decided, and for such propositions `Squash::recover` does it. Whether that computes well enough is one of the things to find out,
 - a cast for `m + n` where `n + m` is expected.
 
-If the proofs don't get longer and checking doesn't get slower, the library changes. If they do, the trial says at which step, and that becomes an issue. See question 404 in [questions.md](../questions.md).
+**This trial isn't needed any more:** the next section settles it. In one block there is nothing outside, and `A[i, j]` asks for the proofs.
 
 ### One type, kept as it is in memory
 
 Minus, 2026-12-24: "having separate `Rows` for matrix in memory is imo wonky. Ideally we'd either have our computational representation the standard version; or we make so `Matrix` compiles sanely in the first place."
 
-**Proposed: the first one.** It is not built or checked yet.
+**Decided: the first one** (Minus, 2026-12-24: "let's standardize on that"). It is not built or checked yet. `Rows` goes, and so does the matrix that is a function of all numbers.
 
 ```heather
 struct Matrix<K, m, n> { items: Array<K, m * n> }

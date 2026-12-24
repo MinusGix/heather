@@ -773,7 +773,7 @@ loop which operations stay in it since they may not be allowed before it. It is 
 **The place is found from the words.** The code has no positions, and giving it some would mean that every pass has to keep them. But the words of the report are an expression again. So `heather build` looks for one like it in the
 function's source, where a name counts as the value that it stands for, and a changed variable or a value of a loop fits any of the report's `v5`. If two different expressions fit as well, it names no place, since a wrong one is worse than none.
 
-What it doesn't have yet: the names of a loop's values (they are `v5`), and which rules were used.
+What it doesn't have yet: the names of a loop's values (they are `v5`), and which rules were used. Minus wants the whole report back that the old compiler had begun: [the steps, and which proof would help most](../../issues/optimizer-says-what-it-did.md).
 
 **What the source proves counts too.** The operation `known(b)` takes a bit. Its condition is that the bit is `true`, and on the machine it is nothing. In a program, `proved(h)` writes it:
 

@@ -1,6 +1,6 @@
 # How much work a program does
 
-Status: counting questions and rounds is built, in [lib/std/cost](../../lib/std/cost/README.md). The running time of compiled code is [proposed](#is-that-the-real-complexity), and is to become the main way.
+Status: counting questions and rounds is built, in [lib/std/cost](../../lib/std/cost/README.md). The running time of compiled code has a [trial](#what-the-trial-says) and becomes the main way, for [several cost models](#several-cost-models).
 
 ## In short
 
@@ -133,7 +133,7 @@ Three different things are called complexity:
 | **Operations done** | what the compiled program does: each operation, test and jump, with a price | what a textbook means by "it runs in `O(log n)`", with the constant |
 | **Nanoseconds** | what a processor takes, with its caches and its guesses | measured, in the [race](../../bench/README.md). A theorem can only be about a model of a processor |
 
-So far the library has the first. **The second should be what "running time" means in Heather** (proposed, question 190).
+So far the library has the first. **The second is what "running time" means in Heather** (question 190), for a model that the theorem names: see [several cost models](#several-cost-models).
 
 ### The same search, as one writes it
 
@@ -178,7 +178,7 @@ For a million elements that is at most 183 operations. With a price list in plac
 
 ### What the trial says
 
-*24 December 2026, in [lib/std/cost/native](../../lib/std/cost/native/examples.hthr). Question 190 is still open.*
+*24 December 2026, in [lib/std/cost/native](../../lib/std/cost/native/examples.hthr). Question 190 was answered the same day.*
 
 **It works.** This is all of it, about the `lower_bound` that the compiler reads, with nothing lent and nothing rewritten:
 
@@ -233,6 +233,70 @@ I wrote the sieve last, with everything else finished, to see what a new program
 need a recurrence, which can be made from the code as in §4, and there with a proof.
 
 **What becomes of `lib/std/cost`?** Rounds, sums, recurrences and growth are needed either way. `Operation` stays for claims of the first kind, and for programs that are handed something anyway, such as a sort with the caller's own comparison. No other code is rewritten to have one. A plain `sort(xs)` is then simply a plain sort.
+
+## Several cost models
+
+Minus, 2026-12-24, about the trial above:
+
+> different things have different cost models. We have a privileged default cost model to consider (ideally closer to hardware), and then another cost model that is more abstract and perhaps considers all memory equivalent, or considers some operations as more expensive [...] And then you can define arcane systems if you only care about particular things
+
+> It'd be neat for it to autoinfer what it can, but then we can refine the proof to be more accurate [...] As well as ensuring its *correct* so that it won't give us something that sounds "fine" but is actually ignoring some complex bit of behavior.
+
+This answers question 190: running time is about the compiled program, and **a theorem always names the model that it is about**. The rest of this section is a proposal, and nothing of it is built except `Prices`.
+
+**The names.** What belongs to a function stands below its name:
+
+```heather
+fn lower_bound::native → Native(lower_bound) { by read }          // today: lower_bound_native
+
+theorem lower_bound::time: lower_bound::native.time_le(operations, λ xs c n _ => 9 * (n.toNat().log2() + 1) + 3)
+```
+
+**Two models come with Heather.** They are about different programs, too:
+
+| | **Abstract** | **A processor** |
+| --- | --- | --- |
+| Looks at | the code as it was read, before the optimizer | the instructions, after everything |
+| Counts | operations. All memory is equally far away | cycles, on one described processor |
+| Changes with | the source | the compiler, the target, the processor |
+| Good for | "binary search takes `log₂ n` steps", comparing two methods | "is this faster?", and what the optimizer goes by. The default |
+| Exists | yes: `operations` in [time.hthr](../../lib/std/cost/native/time.hthr) | no. The [model of the old compiler](../native/performance-models-design.md) comes back |
+
+**Anybody can define another one.** With a price for `< u32` alone it counts comparisons, with a price for loads alone it counts how often memory is read. Today such a model is a list of prices. That isn't enough for a processor, where the price
+depends on what came before: the second load from the same 64 bytes is cheap. So a model has a state, and a list of prices is the case without one:
+
+```heather
+struct CostModel<S> {
+    start: S → Prop,                          // what the caches may hold at first
+    step: S → (o: Op) → Vals(takes(o)) → Pair<S, ℕ>
+}
+```
+
+A run has the values of every operation in it, so its time can be computed for such a model as well.
+
+**Inferred first, made better by hand.** Take a loop that adds up `n` words of 4 bytes, where a load costs 4 cycles if it is near and 200 if not:
+
+| | The theorem | Who proves it |
+| --- | --- | --- |
+| 1 | at most `200 * n` for the loads: each may be far away | nobody, it is computed |
+| 2 | at most `4 * n + 196 * (n / 16 + 2)`: the words lie in a row, and 16 of them are in 64 bytes | a person, or later a rule for loops that walk along a list |
+
+The statement has the same form both times. So a better proof takes the place of the inferred one, and whoever uses the theorem changes nothing.
+
+**What keeps it honest:**
+
+1. **Nothing costs 0 by accident.** If a model has no price for an operation, or a function that is called has no bound, there is no theorem. The message says which one is missing.
+2. **An inferred number is a theorem,** and says "at most". A guess, such as what the optimizer goes by, says "about".
+3. **Each model says what it leaves out,** beside its definition: `operations` knows no caches, no page that has to be fetched, and nothing that runs at the same time.
+4. **The model of a processor is measured** against the processor, with the programs of the race. A theorem about the model isn't one about the chip, and how far they are apart is written down.
+
+**To be decided for the abstract model,** each with an example and what the usual textbook does:
+
+- *Growth.* A `u64` is below 2⁶⁴, so for it everything is `O(1)`. Our theorems say the number, and so they mean something. To speak of `O(log n)`, the size of a word has to be able to grow.
+- *Numbers of any size.* An addition of numbers with 1,000 digits isn't one step.
+- *New memory.* Asking the heap for `n` words is one step, or `n`.
+- *Division.* It is as dear as an addition here, and 10 to 40 times as dear on a processor.
+- *Calls,* and work that is done at the same time.
 
 ## 1. The problem
 
@@ -536,12 +600,9 @@ All of it is in `lib/std/cost` and doesn't depend on §2. It holds in any ordere
 
 ## Questions for Minus
 
-**190. Is "running time" the number of operations of the compiled program?** [The section above](#is-that-the-real-complexity) has the example.
+**190.** Running time is about the compiled program, for a model that the theorem names (answered, 2026-12-24). What is lent and counted stays for claims about a method. [Several cost models](#several-cost-models) has what is still to be decided.
 
-- (a) Yes. What is handed in and counted stays for claims about a method, and no other code is written that way. *Recommended.*
-- (b) Lending as the main way, and compiled code later.
-
-191 is gone with (a): a plain `sort(xs)` needs nothing handed in.
+191 is gone with it: a plain `sort(xs)` needs nothing handed in.
 
 **192. Should Heather make the rule of a function that calls itself?** "Probably" (Minus, 2026-12-24). The previous toolchain had it as `f::induct` and `induct f(x)`, with [a design](../tactics/functional-induction-design.md). For `merge` it says: "to show something of every call, show it of each way through the body, and assume it of the calls inside". By hand it is about 50 lines of `merge_sort.hthr`, an eighth.
 
