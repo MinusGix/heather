@@ -154,7 +154,10 @@ impl Reader<'_, '_, '_> {
             }
             if let N::Triv(_) = self.t.el.a.get(arg.x) { return Ok(self.t.bind(lam, body, arg.x)) }
         }
-        let x = self.bound(lam, ty, arg, Later { value: None, body }, line)?;
+        // An arm is given the results for the smaller parts, also if it doesn't use them.
+        let result = matches!(self.t.el.a.head_args(arg.x).0, N::Rec(..) | N::ElimNat(..));
+        let x = if result && !self.t.el.a.depends_on(body, 0, self.t.d)? { self.t.term(arg)? }
+            else { self.bound(lam, ty, arg, Later { value: None, body }, line)? };
         Ok(self.t.bind(lam, body, x))
     }
 

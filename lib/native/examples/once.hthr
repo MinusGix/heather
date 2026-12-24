@@ -143,6 +143,27 @@ fn mark_end(xs: List<u8>, n: u64, room: n.toNat() < len(xs)) → List<u8> {
 
 fn mark_end_native → Native(mark_end) { by read }
 
+// An arm that has no use for the result for `rest`. That is another arm here,
+// and isn't in the code.
+inductive Order {
+    last,
+    then(rest: Order)
+}
+
+fn in_order(s: Order) → u64 → u64 → Bool {
+    match s {
+        last => |x, y| x < y,
+        then(rest) => |x, y| match rest {
+            last => if x < y { x == 3 } else { y == 7 },
+            then(_) => y < x
+        }
+    }
+}
+
+fn third(x, y: u64) → Bool { in_order(then(then(last)))(x, y) }
+
+fn third_native → Native(third) { by read }
+
 // ## Once each
 theorem sum_once: Native::counts(sum_native) = Native::Counts::mk(1, 0, 1, 0) { Refl() }
 
@@ -165,3 +186,5 @@ theorem trade_first_once: Native::counts(trade_first_native()) = Native::Counts:
 theorem fill_twice_once: Native::counts(fill_twice_native()) = Native::Counts::mk(2, 0, 3, 2) { Refl() }
 
 theorem mark_end_once: Native::counts(mark_end_native()) = Native::Counts::mk(1, 0, 2, 2) { Refl() }
+
+theorem third_once: Native::counts(third_native()) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
