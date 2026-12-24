@@ -2,6 +2,7 @@
 title: "`check` can hang when theorems of a namespace share an inferred type"
 status: open
 labels: [cli,modules]
+area: infrastructure
 created: 2026-12-24
 updated: 2026-12-24
 ---
@@ -19,6 +20,15 @@ namespace Tree<K: Compare, V> {
 
 In a stack trace, one worker has finished its walk and waits in `together::run`. The other waits in `Walker::statement` for a theorem that the
 first one claimed and never published.
+
+It happened again in `lib/std/finite/sum.hthr` (2 of 5, and 3 of 8 checks) and `map.hthr`, with `namespace List<A>` and `namespace FinMap<K: Compare, V>`.
+
+**Another sign of the same thing** is an error about an import. `lib/std/finite/entries.hthr` had a theorem of its own with `V: Type`, `FinMap::tabulate` used it, and `namespace FinMap`
+leaves `V` open. Then a file that imports the map, and has any error of its own, says
+
+    error: cannot build module: ("import changed during replay", Symbol { module: "std::finite::map", name: "FinMap::empty" })
+
+and not what the error is. With `V` open in both, the real message came back.
 
 ## Cause
 
@@ -40,4 +50,4 @@ A file of 300 short theorems, by turns with `V: Type` and `V: Sort(u)`, didn't h
 
 ## Done when
 
-`namespace Tree` in `lib/std/finite/examples.hthr` says `V` again, and a test of `together` has two theorems that share such a parameter.
+`namespace Tree` in `lib/std/finite/examples.hthr` and the namespaces in `map.hthr` and `sum.hthr` say `V` and `A` again, and a test of `together` has two theorems that share such a parameter.

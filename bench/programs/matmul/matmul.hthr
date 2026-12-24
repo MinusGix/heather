@@ -1,0 +1,27 @@
+// The product of two matrices of words, row by row.
+import std::word;
+import std::data::list::buffer;
+
+// Matrices of 32 rows and 32 columns.
+fn matmul_32(to, a, b: List<u32>, room: 1024 <= len(to), p: 1024 <= len(a), q: 1024 <= len(b)) → List<u32> {
+    let mut out = Buffer::mk(to, room);
+    for i in (32: u64) {
+        for j in (32: u64) {
+            let mut total = 0;
+            for k in (32: u64) {
+                total := total + a[i * 32 + k] * b[k * 32 + j];
+            }
+            out[i * 32 + j] := total;
+        }
+    }
+    out.items
+}
+
+// One entry of the product.
+fn row_by_column(a, b: List<u32>, i, j: u64, p: 1024 <= len(a), q: 1024 <= len(b), low: i < 32, left: j < 32) → u32 {
+    let mut total = 0;
+    for k in (32: u64) {
+        total := total + a[i * 32 + k] * b[k * 32 + j];
+    }
+    total
+}

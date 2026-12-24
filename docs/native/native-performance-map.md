@@ -435,7 +435,7 @@ Keep two scoreboards.
   the whole compiler can hide the same work.
 
 Track the speed of generated machine code separately with
-[`scripts/bench-native`](native-benchmarking.md). Faster checking gives
+[`scripts/race`](../../bench/README.md). Faster checking gives
 no evidence about the performance of the resulting program.
 
 ## Dependencies

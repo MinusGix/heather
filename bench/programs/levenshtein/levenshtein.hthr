@@ -1,0 +1,34 @@
+// The edit distance of two strings, with one row of the table. `row` has room
+// for one more word than `ys` has bytes.
+import std::word;
+import std::data::list::buffer;
+
+fn smaller(a, b: u32) → u32 { if a < b { a } else { b } }
+
+fn levenshtein(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small: len(row) < pow(2, 64)) → u32 {
+    let mut r: Buffer(u32, Succ(len(ys))) = Buffer::mk(row, room);
+    let mut k: u64 = 0;
+    while k.toNat() < len(ys) {
+        r[k] := k.resize(32);
+        k := k + 1;
+    }
+    if k.toNat() < Succ(len(ys)) {
+        r[k] := k.resize(32);
+    }
+    let mut i: u32 = 0;
+    for x in xs {
+        let mut corner = i;
+        i := i + 1;
+        let mut left = i;
+        r[0] := i;
+        let mut j: u64 = 0;
+        while j.toNat() < len(ys) {
+            let above = r[j + 1];
+            left := smaller(smaller(above, left) + 1, corner + if x == ys[j] { 0 } else { 1 });
+            r[j + 1] := left;
+            corner := above;
+            j := j + 1;
+        }
+    }
+    if k.toNat() < Succ(len(ys)) { r[k] } else { 0 }
+}
