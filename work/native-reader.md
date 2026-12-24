@@ -18,7 +18,7 @@ Every function on words, buffers, and structs and choices of them is read, with 
 ## Remaining
 - Tests with a product of two words, `i * width + j < n`: [[native-reader-product-of-two-words]]. That needs the upper half of a multiplication as an operation.
 - `heather build` stops at about 100 operations, because the kernel runs the compiler for its proof, and that takes a million steps for each.
-- An `if` with a `let` or two changes in it doubles the kernel's work: [[block-values-under-binders]].
+- An `if` with a `let` or two changes in it doubles the small kernel's work, and the fast one's no more: [[block-values-under-binders]].
 - [[native-reader-dependent-arms]] waits for a program that needs it.
 
 ## Decision

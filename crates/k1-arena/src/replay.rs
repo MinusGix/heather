@@ -23,6 +23,16 @@ pub fn replay_with_interning(bytes: &[u8], limits: Limits, intern: bool) -> Resu
     Ok((db.prefix.len(), axioms))
 }
 
+/// Check a file for a test, and work out every remembered type again wherever
+/// the term comes up in another context. Panics if one is different there.
+/// Returns how many it compared.
+pub fn replay_doubting(bytes: &[u8], limits: Limits) -> Result<u64> {
+    let mut db = Arena::new(true);
+    db.doubts = Some(0);
+    check_wire(bytes, limits, &mut db, false)?;
+    Ok(db.doubts.unwrap_or(0))
+}
+
 impl Arena {
     /// Replay into a fresh arena, retaining the checked prefix for queries.
     pub fn from_wire(bytes: &[u8], limits: Limits, intern: bool) -> Result<Self> {
