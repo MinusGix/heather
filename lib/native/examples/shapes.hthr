@@ -8,7 +8,7 @@ import native::forms;
 // ## Matches
 fn choose(b: Bool, x, y: u32) → u32 { if b { x + y } else { x - y } }
 
-fn choose_native → Native(choose) { by read }
+fn choose::native → Native(choose) { by read }
 
 // What comes after a match is there once.
 fn larger(x, y: u64) → u64 {
@@ -16,11 +16,11 @@ fn larger(x, y: u64) → u64 {
     m + m * m
 }
 
-fn larger_native → Native(larger) { by read }
+fn larger::native → Native(larger) { by read }
 
 fn both(x, y: u64) → Pair<u64, Bool> { (x + y, x == y) }
 
-fn both_native → Native(both) { by read }
+fn both::native → Native(both) { by read }
 
 fn swap(p: Pair<Pair<u64, Bool>, u8>) → Pair<u8, Pair<Bool, u64>> {
     match p {
@@ -28,7 +28,7 @@ fn swap(p: Pair<Pair<u64, Bool>, u8>) → Pair<u8, Pair<Bool, u64>> {
     }
 }
 
-fn swap_native → Native(swap) { by read }
+fn swap::native → Native(swap) { by read }
 
 fn less_one(x: u64) → Option<u64> { if x == 0 { None } else { Some(x - 1) } }
 
@@ -39,7 +39,7 @@ fn after_less(x: u64) → u64 {
     }
 }
 
-fn after_less_native → Native(after_less) { by read }
+fn after_less::native → Native(after_less) { by read }
 
 // ## Three constructors, whose fields depend on a parameter
 inductive Move(n: u64) {
@@ -50,7 +50,7 @@ inductive Move(n: u64) {
 
 fn plan(n, k: u64, v: u8) → Move(n) { if h: k < n { if v == 0 { Move::ahead(k, h) } else { Move::write(k, h, v) } } else { Move::stop } }
 
-fn plan_native → Native(plan) { by read }
+fn plan::native → Native(plan) { by read }
 
 fn carry_out(n: u64, m: Move(n), xs: List<u8>, room: n.toNat() <= len(xs)) → List<u8> {
     let mut to = xs;
@@ -69,7 +69,7 @@ fn carry_out(n: u64, m: Move(n), xs: List<u8>, room: n.toNat() <= len(xs)) → L
 // The choice is made and used without being stored.
 fn planned(n, k: u64, v: u8, xs: List<u8>, room: n.toNat() <= len(xs)) → List<u8> { carry_out(n, plan(n, k, v), xs, room) }
 
-fn planned_native → Native(planned) { by read }
+fn planned::native → Native(planned) { by read }
 
 // ## Facts, and arms that nothing reaches
 fn tested_twice(xs: List<u8>, i, n: u64, room: n.toNat() <= len(xs)) → u8 {
@@ -81,14 +81,14 @@ fn tested_twice(xs: List<u8>, i, n: u64, room: n.toNat() <= len(xs)) → u8 {
     } else { 0 }
 }
 
-fn tested_twice_native → Native(tested_twice) { by read }
+fn tested_twice::native → Native(tested_twice) { by read }
 
 // ## Functions as arguments
 fn twice_over({ A: Sort }, f: A → A, x: A) → A { f(f(x)) }
 
 fn add_four_times(x, y: u32) → u32 { twice_over(|a: u32| twice_over(|b: u32| b + y, a), x) }
 
-fn add_four_times_native → Native(add_four_times) { by read }
+fn add_four_times::native → Native(add_four_times) { by read }
 
 // ## Loops
 fn total(n: u64) → u64 {
@@ -106,7 +106,7 @@ fn totals(n, m: u64) → u64 {
     a ⊕ b
 }
 
-fn totals_native → Native(totals) { by read }
+fn totals::native → Native(totals) { by read }
 
 // Leave two loops at once: two equal bytes at different places. `while` can't
 // do that, so these are written as the loops that it stands for.
@@ -132,7 +132,7 @@ fn repeated_from(xs: List<u8>, n: u64, room: n.toNat() <= len(xs), i: u64) → P
 
 fn repeated(xs: List<u8>, n: u64, room: n.toNat() <= len(xs)) → Option<Pairs> { Loop::run(Loop::mk(left(n), |i| repeated_from(xs, n, room, i)), 0) }
 
-fn repeated_native → Native(repeated) { by read }
+fn repeated::native → Native(repeated) { by read }
 
 // ## A form of one's own
 // Written with numbers, which no word holds. The theorem says how to read it.
@@ -145,10 +145,10 @@ fn pick(b: Bool, x, y: u16) → u16 {
 
 fn greatest(x, y: u16) → u16 { pick(leb(y.toNat(), x.toNat()), x, y) }
 
-theorem greatest_is(x, y: u16): greatest(x, y) == Native::Form::by_test(leb(y.toNat(), x.toNat()), |_| x, |_| y) { Native::Form::by_test_is(_, _, _, _, |h| chain(Native::mapped(|b| pick(b, x, y), h), BitVec::ofNat_toNat(x)), |h| chain(Native::mapped(|b| pick(b, x, y), h), BitVec::ofNat_toNat(y))) }
+theorem greatest_is(x, y: u16): greatest(x, y) == Native::Form::by_test(leb(y.toNat(), x.toNat()), |_| x, |_| y) { Native::Form::by_test_is(_, _, _, _, |h| Native::mapped(|b| pick(b, x, y), h).trans(BitVec::ofNat_toNat(x)), |h| Native::mapped(|b| pick(b, x, y), h).trans(BitVec::ofNat_toNat(y))) }
 
 register native greatest_is;
 
 fn greatest_of_three(x, y, z: u16) → u16 { greatest(greatest(x, y), z) }
 
-fn greatest_of_three_native → Native(greatest_of_three) { by read }
+fn greatest_of_three::native → Native(greatest_of_three) { by read }

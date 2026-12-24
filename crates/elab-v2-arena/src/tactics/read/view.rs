@@ -460,6 +460,7 @@ impl Reader<'_, '_, '_> {
                     return Ok(Some(match rule.does {
                         forms::Does::Op { .. } => View::Op(rule, found),
                         forms::Does::Holds { .. } => View::Word(rule, found),
+                        forms::Does::Same { both: true, .. } => View::Held(self.first_of_both(rule, found, key, line)?),
                         forms::Does::Same { .. } => View::Run(key, Run::Same(rule, found)),
                     }))
                 }
@@ -472,8 +473,14 @@ impl Reader<'_, '_, '_> {
             let args = [0, at - 1, at].iter().map(|k| self.t.term(&e.args[have - 1 - k])).collect::<Result<Vec<_>>>()?;
             let lanes = self.t.call("Lanes", &args[..2])?;
             if self.machine(lanes)?.is_none() { continue }
+            if name != "Lanes::together" && have == at + if name == "Lanes::both" { 3 } else { 2 } {
+                let key = self.spelled(e)?;
+                if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
+                let all = e.args.iter().rev().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
+                if let Some((rule, found)) = self.apart(have - at - 1, &all)? { return Ok(Some(View::Run(key, Run::Same(rule, found)))) }
+            }
             let from = if name == "Lanes::together" { ". The value that `together` starts with has to be one that changes nothing, such as 0 for `+`" } else { "" };
-            return self.refuse(args[2], &format!("no instruction does this with all lanes at once. There are some for `+`, `-`, `&`, `|` and `⊕`, and for `*` on words of 16 bits{from}"))
+            return self.refuse(args[2], &format!("no instruction does this with all lanes at once. There are some for `+`, `-`, `&`, `|` and `⊕`, for `==`, `<` and `<=` on words of up to 32 bits, and for `*` on words of 16 bits{from}"))
         }
         // A loop that no theorem puts in another form.
         if id == self.t.id("Loop::run") && have == 4 {
@@ -535,7 +542,15 @@ impl Reader<'_, '_, '_> {
             return Ok(Some(View::Never(h, self.t.whole(e)?)))
         }
         if self.unfolding(id)?.is_some() {
-            let x = self.t.global_id(id)?;
+            // A rule about a pair may have given it already.
+            let key = self.spelled(e)?;
+            if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
+            let mut x = self.t.global_id(id)?;
+            // Functions that call each other are one function, and nobody wrote that one.
+            if self.t.el.module.display_name(id).is_some_and(|name| name.ends_with("#all")) {
+                if let Some(member) = self.spot.as_ref().and_then(|at| at.of.as_ref()) { x = self.t.global_id(member.id)?; }
+                return self.refuse(x, "it and the functions next to it call each other, and there is no machine code for that yet. One function that calls itself can be read")
+            }
             return self.refuse(x, "this function calls itself. Read it on its own, and `register native` the result")
         }
         let Some(body) = self.definition(id, ls)? else {
@@ -544,6 +559,21 @@ impl Reader<'_, '_, '_> {
         };
         e.head = Src { x: body, env: None, level: 0, of: Some(Rc::new(terms::Used { id, by: self.spot.clone() })) };
         Ok(None)
+    }
+
+    /// A rule about a pair, found by the first part: run it for both, and give the first.
+    fn first_of_both(&mut self, rule: Rc<Rule>, found: forms::Found, key: Key, line: &mut Line) -> Result<Held> {
+        let forms::Does::Same { ty, e, .. } = rule.does else { unreachable!() };
+        let env = self.filled(&found);
+        let (ty, e) = (self.t.term(&Src { x: ty, ..env.clone() })?, self.t.term(&Src { x: e, ..env })?);
+        let all = self.key(e)?;
+        let held = self.value_of(View::Run(all, Run::Same(rule, found)), ty, line)?;
+        let Some([a, b, x, y]) = self.t.pair(e) else { return Err(err("`read`: this rule isn't about a pair")) };
+        let (first, second) = held.at.split_at(self.parts_types(a)?.len());
+        self.hold(y, b, second)?;
+        let first = self.hold(x, a, first)?;
+        self.note(key, first.clone());
+        Ok(first)
     }
 
     /// A named value of the type `family`, if it is a constructor with its fields.

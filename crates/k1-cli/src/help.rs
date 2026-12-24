@@ -70,11 +70,15 @@ the --root directory. Press Ctrl-C to stop.",
     },
     Page {
         name: "run",
-        summary: "Call a function and print the answer",
-        text: "heather run [options] <module::function> [<argument>...]
+        summary: "Start a program, or call a function",
+        text: "heather run [options] [<file.hthr>]
+       heather run [options] <module::function> [<argument>...]
        heather run [options] <file.hthr>::<function> [<argument>...]
 
-Compiles the function and calls it. An argument is a number, true or false, or
+Compiles `fn main` of a file and starts it. Without a file that is
+src/main.hthr of the project. The exit status is the program's.
+
+With a function, compiles it, calls it and prints the answer. An argument is a number, true or false, or
 a list of numbers such as 10,20,12.
 
 A function on machine words, Bool and lists of words, such as u64 and List<u8>,
@@ -88,24 +92,41 @@ message says why.
     },
     Page {
         name: "build",
-        summary: "Compile functions to an object file for C",
+        summary: "Write a program, or an object file for C",
         text: "heather build [options]
+       heather build <file.hthr> [--out <program>] [options]
        heather build <file.hthr> --export <fn>... --obj <out.o> [options]
 
-In a project, compiles the functions that heather.toml lists to
-target/<name>.o, with a C header beside it:
+`fn main` becomes a program for Linux on x86-64, without a linker. It is lent
+its output, and can return its exit status:
+
+  import std::std;
+  import std::world::output;
+
+  fn main(out: &mut Output) → u8 {
+      let _ := out.send(b\"Hello!\\n\");
+      0
+  }
+
+In a project, compiles `main` of src/main.hthr to target/<name>, and the
+functions that heather.toml lists to target/<name>.o, with a C header:
 
   [build]
   exports = [\"main::sum\"]
 
-  --export <fn>      Function to export. Repeat for several
+  --out <file>       Program to write (default: the name of the file)
+  --export <fn>      Function to export to C. Repeat for several
   --obj <file>       Object file to write, for Linux on x86-64
   --header <file>    Also write a C header
-  --proof <file>     Also write the proof about the object file, as a module
-                     that `heather check` can check again
-  --report           Also say what the optimizer did, and which facts would have
-                     made the code better, such as `x <= 255`. After an `if` that
-                     tests one, it is known
+  --proof <file>     Also write the proof about the program or the object file,
+                     as a module that `heather check` can check again
+  --report           Also say how well the optimizer did: a line for each function,
+                     and which facts would have helped most
+  --report=<fn>      All about one function: each step, what is left in its loops,
+                     and each fact that would help, such as `x <= 255`
+  --report --json    All about each function, for a script, and nothing else
+  --without <rule>   Compile without this rule of the optimizer, to see what it
+                     brings. The report has the names
   --root <dir>       Import root (default: as for `heather check`)
   --cache <dir>      Keep checked modules here (default: as for `heather check`)
 

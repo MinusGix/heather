@@ -1,14 +1,5 @@
 // What a routine can reach, as the tree of the rules: at each place the same cell. A write in one is a
 // write in the other.
-import std::core;
-import std::core::bool::{ impossible_ft, impossible_tf };
-import std::num::nat;
-import std::num::nat::{ same };
-import std::data::bitvec::core;
-import std::data::list::list;
-import native::owning::rules;
-import native::owning::things;
-import self::rules_right;
 import self::things_right;
 
 namespace Native {
@@ -112,7 +103,7 @@ namespace Native {
                 Nil => |some| false_elim(some(Refl())),
                 Cons(i, rest) with (ih) => |_| match rest generalizing (ih) {
                     Nil => h(i),
-                    Cons(_, _) => Places::mapped(|o: Option<Thing>| Option::and_then(o, |t| go(t, i)), ih(|e| Places::along(Goes_on, e, ())))
+                    Cons(_, _) => Places::mapped(|o: Option<Thing>| Option::bind(o, |t| go(t, i)), ih(|e| Places::along(Goes_on, e, ())))
                 }
             }
         }
@@ -123,7 +114,7 @@ namespace Native {
             match c {
                 Nil => |_, _, _, _, rest, d, e, some| false_elim(some((append_nil_parts(rest, d, e)).fst)),
                 Cons(i, c) with (ih) => |v, o, x, h, rest, d, e, some| {
-                    let on: (m: Option<Thing>) → find(c)(o) == m → Option::and_then(m, |t| go(t, i)) == Some(x) → cell_if(find(d)(changed(o, i, v, m, put(c)))) == cell_if(find(d)(o)) = |m| match m {
+                    let on: (m: Option<Thing>) → find(c)(o) == m → Option::bind(m, |t| go(t, i)) == Some(x) → cell_if(find(d)(changed(o, i, v, m, put(c)))) == cell_if(find(d)(o)) = |m| match m {
                         None => |_, h| Option::none_ne_some(x, h, _),
                         Some(t) => |at_, _| match rest generalizing (e, some) {
                             Nil => false_elim(some(Refl())),
@@ -160,7 +151,7 @@ namespace Native {
                         },
                         different(no) => match Places::strip_right(c, d) {
                             within(rest, is_) => {
-                                let some = |n: rest == Nil| no(flip(chain(flip(Places::mapped(|r: Places::Path()| append(r, c), n)), is_)));
+                                let some = |n: rest == Nil| no(Places::mapped(|r: Places::Path()| append(r, c), n).symm.trans(is_));
                                 rw(-is_);
                                 rw(find_further(rest, c, _, _, read_same(c)(v, o, x, at_)));
                                 rw(find_further(rest, c, _, _, at_));
@@ -169,7 +160,7 @@ namespace Native {
                                 Refl()
                             },
                             outside(out) => match Places::strip_right(d, c) {
-                                within(rest, is_) => above_same(c)(v, o, x, at_, rest, d, is_, |n| no(chain(flip(Places::mapped(|r: Places::Path()| append(r, d), n)), is_))),
+                                within(rest, is_) => above_same(c)(v, o, x, at_, rest, d, is_, |n| no(Places::mapped(|r: Places::Path()| append(r, d), n).symm.trans(is_))),
                                 outside(out2) => Places::mapped(cell_if, read_apart(c, d)(v, o, Places::Apart::mk(out2, out)))
                             }
                         }

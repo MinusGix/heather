@@ -17,7 +17,7 @@ fn curry_hom(A: HSetoid) → HomAdj(SetoidCat(), SetoidCat(), times_setoid(A), h
 
 theorem curry_adjunction(A: HSetoid): Adjunction(SetoidCat(), SetoidCat(), times_setoid(A), hom_from(SetoidCat(), A)) { hom_to_adj(SetoidCat(), SetoidCat(), times_setoid(A), hom_from(SetoidCat(), A), curry_hom(A)) }
 
-fn order_category<A>(r: A → A → Sort, p: Preorder<A>(r)) → Category.[0] { preorder_cat(A, r, p.rel_refl, p.rel_trans) }
+fn order_category<A>(r: A → A → Sort, p: Relation::Preorder<A>(r)) → Category.[0] { preorder_cat(A, r, p.rel_refl, p.rel_trans) }
 
 fn nat_category() → Category.[0] { order_category(Le, nat_linear_order().partial.pre) }
 
@@ -27,7 +27,7 @@ fn nat_setoid() → HSetoid { HSetoid::mk(Nat, λ x y => x == y, λ x => Refl(),
 
 theorem nat_sum_resp(x, y, z, t: Nat, h: x == y, k: z == t): add(x, z) == add(y, t) { J(|u: Nat, p: x == u| add(x, z) == add(u, t), J(|v: Nat, q: z == v| add(x, z) == add(x, v), Refl(), k), h) }
 
-theorem nat_sum_right(x: Nat): add(x, 0) == x { trans(add(x, 0), add(0, x), x, add_comm(x, 0), add_left_zero(x)) }
+theorem nat_sum_right(x: Nat): add(x, 0) == x { add_comm(x, 0).trans(add_left_zero(x)) }
 
 fn nat_delooping() → Category.[0] { monoid_cat(nat_setoid(), 0, add, nat_sum_resp, add_left_zero, nat_sum_right, add_assoc) }
 

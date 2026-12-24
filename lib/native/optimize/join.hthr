@@ -61,6 +61,11 @@ namespace Native {
                 size(_) => true,
                 prefix(_) => true,
                 suffix(_) => true,
+                lanes(_, o) => match o {
+                    load_lanes(_) => true,
+                    store_lanes(_) => true,
+                    _ => false
+                },
                 _ => false
             }
         }
@@ -196,7 +201,7 @@ namespace Native {
         theorem fresh_holds(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), t: Ty, known: p.About(t), m: Nat, v: Val(t), is: p.Is(t, known, v), at_: Table::get(vals, m) == Some(Value::mk(t, v))): Holds(p, Table::push(g, Value::mk(t, v)), vals, Graph::fresh(p, G, t, known, m)) { push_holds(p, g, vals, G, h, _, Value::mk(t, v), ClassIs::mk(v, get_next(g, Value::mk(t, v)), is, (), (), (), at_, ())) }
 
         // The number of the class that comes next.
-        theorem next_is(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), w: Value): Table::get(Table::push(g, w), G.classes.size) == Some(w) { chain(mapped(Table::get(Table::push(g, w)), h.size), get_next(g, w)) }
+        theorem next_is(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), w: Value): Table::get(Table::push(g, w), G.classes.size) == Some(w) { mapped(Table::get(Table::push(g, w)), h.size).trans(get_next(g, w)) }
 
         // ## Joining two classes
         fn is_buffer(t: Ty) → Bool {
@@ -301,14 +306,14 @@ namespace Native {
             }
         }
 
-        theorem same_value(p: Property, g, vals: Table<Value>, a, b: Nat, c, d: Class(p), i: ClassIs(p, g, vals, a, c), j: ClassIs(p, g, vals, b, d), w: Value, x: Table::get(g, a) == Some(w), y: Table::get(g, b) == Some(w)): Value::mk(d.ty, j.v) == Value::mk(c.ty, i.v) { Option::some_inj(_, _, chain(flip(j.here), chain(y, chain(flip(x), i.here)))) }
+        theorem same_value(p: Property, g, vals: Table<Value>, a, b: Nat, c, d: Class(p), i: ClassIs(p, g, vals, a, c), j: ClassIs(p, g, vals, b, d), w: Value, x: Table::get(g, a) == Some(w), y: Table::get(g, b) == Some(w)): Value::mk(d.ty, j.v) == Value::mk(c.ty, i.v) { Option::some_inj(_, _, Eq::symm(j.here).trans(y.trans(Eq::trans(x, i.here)))) }
 
         theorem joined_holds(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), a, b: Nat, w: Value, x: Table::get(g, a) == Some(w), y: Table::get(g, b) == Some(w), o: Option<Class(p)>): Table::get(G.classes, b) == o → Holds(p, g, vals, Graph::joined(p, G, a, b, o)) {
             match o {
                 None => |_| h,
                 Some(d) => |r| {
                     let j = h.each(b, d, r);
-                    one_of_is(Holds(p, g, vals), is_buffer(d.ty), G, _, h, edit_holds(p, g, vals, Graph::edit(p, G, b, Graph::with_head(p, a)), edit_holds(p, g, vals, G, h, b, Graph::with_head(p, a), |c, i| ClassIs::mk(i.v, i.here, i.known, i.forms, i.cheap, chain(x, chain(flip(y), i.here)), i.held, i.ready)), a, |c| Graph::merged(p, c, d, same_ty(d.ty, c.ty)), |c, i| merged_is(p, g, vals, a, b, c, d, i, j, same_value(p, g, vals, a, b, c, d, i, j, w, x, y), same_ty(d.ty, c.ty))))
+                    one_of_is(Holds(p, g, vals), is_buffer(d.ty), G, _, h, edit_holds(p, g, vals, Graph::edit(p, G, b, Graph::with_head(p, a)), edit_holds(p, g, vals, G, h, b, Graph::with_head(p, a), |c, i| ClassIs::mk(i.v, i.here, i.known, i.forms, i.cheap, x.trans(Eq::trans(y, i.here)), i.held, i.ready)), a, |c| Graph::merged(p, c, d, same_ty(d.ty, c.ty)), |c, i| merged_is(p, g, vals, a, b, c, d, i, j, same_value(p, g, vals, a, b, c, d, i, j, w, x, y), same_ty(d.ty, c.ty))))
                 }
             }
         }
@@ -353,7 +358,7 @@ namespace Native {
         theorem written_is(g: Table<Value>, t: Ty, o: Option<Val(t)>, v: Val(t)): Agrees(o, v) → MaybeIs(g, written(t, o), Value::mk(t, v)) {
             match o {
                 None => |_| (),
-                Some(w) => |q| carry(|v: Val(t)| MaybeIs(g, literal(t)(w), Value::mk(t, v)), w, v, flip(q), literal_is(g, t)(w))
+                Some(w) => |q| carry(|v: Val(t)| MaybeIs(g, literal(t)(w), Value::mk(t, v)), w, v, q, literal_is(g, t)(w))
             }
         }
 
@@ -373,7 +378,7 @@ namespace Native {
 
         theorem write_holds(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n: Nat, f: Node, w: Value, x: Table::get(g, n) == Some(w), i: NodeIs(g, f, w)): Holds(p, g, vals, Graph::write(p, G, n, f)) {
             aside_holds(p, g, vals, _, edit_holds(p, g, vals, G, h, n, Graph::with_literal(p, f), |c, j| {
-                let i = carry(NodeIs(g, f), w, _, Option::some_inj(_, _, chain(flip(x), j.here)), i);
+                let i = carry(NodeIs(g, f), w, _, Option::some_inj(_, _, Eq::trans(x, j.here)), i);
                 ClassIs::mk(j.v, j.here, j.known, (i, j.forms), i, j.head, j.held, j.ready)
             }), _, _)
         }
@@ -383,7 +388,7 @@ namespace Native {
                 None => |_| (),
                 Some(c) => |r| {
                     let i = h.each(n, c, r);
-                    carry(MaybeIs(g, written(c.ty, p.only(c.ty, c.known))), _, w, Option::some_inj(_, _, chain(flip(i.here), x)), written_is(g, c.ty, p.only(c.ty, c.known), i.v)(p.only_right(c.ty, c.known, i.v, i.known)))
+                    carry(MaybeIs(g, written(c.ty, p.only(c.ty, c.known))), _, w, Option::some_inj(_, _, Eq::trans(i.here, x)), written_is(g, c.ty, p.only(c.ty, c.known), i.v)(p.only_right(c.ty, c.known, i.v, i.known)))
                 }
             }
         }

@@ -23,26 +23,27 @@ import std::tactic::ground;
 // # Writing
 // It answers in this order, and then it takes everything.
 struct Takers {
-    answers: List<Answer<Nat>>,
+    answers: List<Answer<u64>>,
     sent: Text,
     // What each call was given, in order.
     calls: List<Text>,
 }
 
-fn Takers::new(answers: List<Answer<Nat>>) → Takers { Takers { answers: answers, sent: b"", calls: [] } }
+fn Takers::new(answers: List<Answer<u64>>) → Takers { Takers { answers: answers, sent: b"", calls: [] } }
 
-fn Takers::send(self: &mut Takers, t: Text) → Answer<Nat> {
+fn Takers::send(self: &mut Takers, t: Text) → Answer<u64> {
     self.calls := self.calls ++ [t];
     match self.answers {
         Nil => {
-            self.sent := self.sent ++ t;
-            Answer::did(len(t))
+            let n: u64 := BitVec::ofNat(len(t));
+            self.sent := self.sent ++ take(t, n.toNat());
+            Answer::did(n)
         },
         Cons(answer, rest) => {
             self.answers := rest;
             match answer {
                 Answer::did(n) => {
-                    self.sent := self.sent ++ take(t, n);
+                    self.sent := self.sent ++ take(t, n.toNat());
                 },
                 _ => {},
             }
@@ -62,7 +63,7 @@ instance Takes<Takers> {
     took := λ _ _ => by ground(Takers::send, Took, take_len)
 }
 
-fn greeted(answers: List<Answer<Nat>>) → Pair<Option<Error>, Takers> {
+fn greeted(answers: List<Answer<u64>>) → Pair<Option<Error>, Takers> {
     let mut out := writer(File { raw: Takers::new(answers) });
     greet(&mut out, b"Ada");
     match out.close.finish {
@@ -177,10 +178,11 @@ struct Keyboard {
 namespace Keyboard {
     fn new(typed: List<Answer<Text>>) → Keyboard { Keyboard { typed: typed, shown: b"", calls: [] } }
 
-    fn send(self: &mut Keyboard, t: Text) → Answer<Nat> {
+    fn send(self: &mut Keyboard, t: Text) → Answer<u64> {
         self.calls := self.calls ++ [Call::wrote(t)];
-        self.shown := self.shown ++ t;
-        Answer::did(len(t))
+        let n: u64 := BitVec::ofNat(len(t));
+        self.shown := self.shown ++ take(t, n.toNat());
+        Answer::did(n)
     }
 
     fn receive(self: &mut Keyboard) → Answer<Text> {
@@ -253,8 +255,7 @@ instance Talk<Keyboard> {
 theorem in_turn: {
     let mut terminal := Console::new(File { raw: Keyboard::new([Answer::interrupted, Answer::did(b"A"), Answer::did(b"da\nmore")]) });
     let name := ask(&mut terminal, b"Who is there? ");
-    terminal.write(b"Hello, ");
-    terminal.write(name.unwrap_or(b"nobody\n"));
+    terminal.write(f"Hello, {name.unwrap_or(b"nobody\n")}");
     let file := match terminal.finish {
         complete(file, _) => file,
         failed(file, _, _) => file,
@@ -266,7 +267,7 @@ theorem in_turn: {
 // What is written to a draft gets these answers.
 struct Drawer {
     disk: Disk,
-    answers: List<Answer<Nat>>,
+    answers: List<Answer<u64>>,
 }
 
 fn Drawer::rename(self: &mut Drawer, file: Takers, name: Text) → Answer<Unit> {

@@ -141,7 +141,7 @@ namespace Native {
             by omega
         }
 
-        theorem resized_right(n, m: Nat, a: Range, x: BitVec(n), i: Within(a, x.toNat())): Within(resized(m, a), BitVec::toNat(BitVec::resize(x, m))) { either_way(|r: Range| Within(r, BitVec::toNat(BitVec::resize(x, m))), _, _, _, |t| carry(|k: Nat| Within(a, k), _, _, flip(same_number(n, m, x, le_trans(_, _, _, i.snd, yes_le(_, _, t)))), i), |_| all_right(m, _)) }
+        theorem resized_right(n, m: Nat, a: Range, x: BitVec(n), i: Within(a, x.toNat())): Within(resized(m, a), BitVec::toNat(BitVec::resize(x, m))) { either_way(|r: Range| Within(r, BitVec::toNat(BitVec::resize(x, m))), _, _, _, |t| carry(|k: Nat| Within(a, k), _, _, same_number(n, m, x, le_trans(_, _, _, i.snd, yes_le(_, _, t))), i), |_| all_right(m, _)) }
 
         theorem bit_word(n: Nat, b: Bool): BitVec::toNat(word_of(b, n := n)) <= 1 {
             let known = Word::literal_known(n, of_bit(b));
@@ -168,7 +168,7 @@ namespace Native {
                 None => |_| (least, by omega),
                 Some(m) => |i| (least, i)
             };
-            carry(|k: Nat| Within(sized(l), k), _, _, flip(BitVec::toNat_ofNat(64, n, small)), go(l.most)(most))
+            carry(|k: Nat| Within(sized(l), k), _, _, BitVec::toNat_ofNat(64, n, small), go(l.most)(most))
         }
 
         // A part of a buffer: its first words, and what comes after them.
@@ -181,7 +181,7 @@ namespace Native {
             })
         }
 
-        theorem first_length_right<A>(xs: List<A>, i: Range, n: Nat, h: Within(i, n), fits: n <= len(xs)): Pair<i.lo <= len(take(xs, n)), len(take(xs, n)) <= i.hi> { carry(|k: Nat| Pair<i.lo <= k, k <= i.hi>, _, _, flip(len_take(xs, n, fits)), h) }
+        theorem first_length_right<A>(xs: List<A>, i: Range, n: Nat, h: Within(i, n), fits: n <= len(xs)): Pair<i.lo <= len(take(xs, n)), len(take(xs, n)) <= i.hi> { carry(|k: Nat| Pair<i.lo <= k, k <= i.hi>, _, _, len_take(xs, n, fits), h) }
 
         theorem rest_least(n, least, k, hi: Nat, h: least <= n, g: k <= hi): sub(least, hi) <= sub(n, k) { by omega }
 
@@ -190,7 +190,7 @@ namespace Native {
         theorem rest_length_right<A>(xs: List<A>, l: Length, i: Range, n: Nat, least: l.least <= len(xs), most: at_most_some(len(xs), l.most), h: Within(i, n)): Pair<(rest_length(l, i)).least <= len(drop(xs, n)), at_most_some(len(drop(xs, n)), (rest_length(l, i)).most)> {
             let lo = h.fst;
             let hi = h.snd;
-            let is_: len(drop(xs, n)) == sub(len(xs), n) = chain(len_drop(xs, n), index_sub_is(len(xs), n));
+            let is_: len(drop(xs, n)) == sub(len(xs), n) = len_drop(xs, n).trans(index_sub_is(len(xs), n));
             let go: (m: Option<Nat>) → at_most_some(len(xs), m) → at_most_some(sub(len(xs), n), match m {
                 None => None,
                 Some(m) => Some(sub(m, i.lo))
@@ -198,10 +198,18 @@ namespace Native {
                 None => |_| (),
                 Some(m) => |most| rest_most(_, _, _, _, most, lo)
             };
-            carry(|k: Nat| Pair<(rest_length(l, i)).least <= k, at_most_some(k, (rest_length(l, i)).most)>, _, _, flip(is_), (rest_least(_, _, _, _, least, hi), go(l.most)(most)))
+            carry(|k: Nat| Pair<(rest_length(l, i)).least <= k, at_most_some(k, (rest_length(l, i)).most)>, _, _, is_, (rest_least(_, _, _, _, least, hi), go(l.most)(most)))
         }
 
         // What is known without knowing all arguments.
+        // A buffer has as many words after a store as before.
+        fn lanes_derived(n: Nat, o: LaneOp) → Each(facts(), lanes_take(n, o)) → Fact(lanes_give(n, o)) {
+            match o {
+                store_lanes(_) => |a| a.fst,
+                _ => |_| no_fact(lanes_give(n, o))
+            }
+        }
+
         fn derived(o: Op) → Each(facts(), takes(o)) → Fact(gives(o)) {
             match o {
                 word(w, _) => |_| Range::all(bits(w)),
@@ -228,7 +236,14 @@ namespace Native {
                 suffix(_) => |a| rest_length(a.fst, a.snd.fst),
                 known => |_| Some(true),
                 random => |a| a.fst,
-                lanes(n, o) => |_| no_fact(lanes_give(n, o))
+                lanes(n, o) => lanes_derived(n, o)
+            }
+        }
+
+        theorem lanes_derived_right(n: Nat, o: LaneOp): (k: Each(facts(), lanes_take(n, o))) → (v: Vals(lanes_take(n, o))) → EachIs(facts(), lanes_take(n, o), k, v) → Lanes_fine(n, o)(v) → FactIs(lanes_give(n, o))(lanes_derived(n, o)(k), lanes_compute(n, o)(v)) {
+            match o {
+                store_lanes(_) => |a, v, i, there| carry(|n: Nat| Pair<a.fst.least <= n, at_most_some(n, a.fst.most)>, _, _, lanes_stored(v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst, there).symm, i.fst),
+                _ => |_, _, _, _| no_fact_right(lanes_give(n, o))(_)
             }
         }
 
@@ -251,14 +266,14 @@ namespace Native {
                 word_of_bit(w) => |_, v, _, _| (nonneg(_), bit_word(bits(w), v.fst)),
                 bit_of_word(_) => |_, _, _, _| (),
                 load(w) => |_, _, _, _| all_right(bits(w), _),
-                store(_) => |a, v, i, _| carry(|n: Nat| Pair<a.fst.least <= n, at_most_some(n, a.fst.most)>, _, _, flip(length_replace(v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst)), i.fst),
+                store(_) => |a, v, i, _| carry(|n: Nat| Pair<a.fst.least <= n, at_most_some(n, a.fst.most)>, _, _, length_replace(v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst).symm, i.fst),
                 size(_) => |a, v, i, f| sized_right(a.fst, _, i.fst.fst, i.fst.snd, f),
                 owning(o) => |_, _, _, _| no_fact_right(Owning::gives(o))(_),
                 prefix(_) => |a, v, i, f| first_length_right(v.fst, a.snd.fst, _, i.snd.fst, f),
                 suffix(_) => |a, v, i, _| rest_length_right(v.fst, a.fst, a.snd.fst, _, i.fst.fst, i.fst.snd, i.snd.fst),
                 known => |_, _, _, _| Refl(),
                 random => |_, _, i, _| i.fst,
-                lanes(n, o) => |_, _, _, _| no_fact_right(lanes_give(n, o))(_)
+                lanes(n, o) => lanes_derived_right(n, o)
             }
         }
 
@@ -285,8 +300,8 @@ namespace Native {
 
         theorem left_over_right(ok: Bool → Bool, b: Bool): ok(b) == true → Agrees(left_over(ok), b) {
             match b {
-                true => |h| carry(|t: Bool| Agrees(one_of(t, one_of(ok(false), None, Some(true)), Some(false)), true), true, _, flip(h), one_of_is(|o: Option<Bool>| Agrees(o, true), ok(false), None, Some(true), (), Refl())),
-                false => |h| carry(|t: Bool| Agrees(one_of(ok(true), one_of(t, None, Some(true)), Some(false)), false), true, _, flip(h), one_of_is(|o: Option<Bool>| Agrees(o, false), ok(true), None, Some(false), (), Refl()))
+                true => |h| carry(|t: Bool| Agrees(one_of(t, one_of(ok(false), None, Some(true)), Some(false)), true), true, _, h, one_of_is(|o: Option<Bool>| Agrees(o, true), ok(false), None, Some(true), (), Refl())),
+                false => |h| carry(|t: Bool| Agrees(one_of(ok(true), one_of(t, None, Some(true)), Some(false)), false), true, _, h, one_of_is(|o: Option<Bool>| Agrees(o, false), ok(true), None, Some(false), (), Refl()))
             }
         }
 
@@ -296,7 +311,7 @@ namespace Native {
         theorem some_bit_right(b, r: Option<Bool>, f: Bool → Bool, x: Bool): Agrees(b, x) → Agrees(r, f(x)) → some_bit(b, r, f) == true {
             match x {
                 true => |i, j| cong_args(|s: Bool, t: Bool| Bool::or(Bool::and(s, t), Bool::and(may_be(b, false), may_be(r, f(false)))), may_be_right(b, true)(i), may_be_right(r, f(true))(j)),
-                false => |i, j| chain(cong_args(|s: Bool, t: Bool| Bool::or(Bool::and(may_be(b, true), may_be(r, f(true))), Bool::and(s, t)), may_be_right(b, false)(i), may_be_right(r, f(false))(j)), Bool::or_comm(_, true))
+                false => |i, j| cong_args(|s: Bool, t: Bool| Bool::or(Bool::and(may_be(b, true), may_be(r, f(true))), Bool::and(s, t)), may_be_right(b, false)(i), may_be_right(r, f(false))(j)).trans(Bool::or_comm(_, true))
             }
         }
 
@@ -344,11 +359,11 @@ namespace Native {
                 equal => |r| match r {
                     true => |t| {
                         let e: x.toNat() == y.toNat() = same_sound(_, _, t);
-                        (carry(|m: Nat| Within(b, m), _, _, flip(e), j), carry(|m: Nat| Within(a, m), _, _, e, i))
+                        (carry(|m: Nat| Within(b, m), _, _, e, j), carry(|m: Nat| Within(a, m), _, _, e, i))
                     },
                     false => |t| {
                         let n = ne_of_same(x.toNat(), y.toNat(), t);
-                        (trimmed_right(a, b, _, _, i, j, n), trimmed_right(b, a, _, _, j, i, |e| n(flip(e))))
+                        (trimmed_right(a, b, _, _, i, j, n), trimmed_right(b, a, _, _, j, i, |e| n(e)))
                     }
                 },
                 below => |r| match r {
@@ -408,7 +423,7 @@ namespace Native {
 
         theorem told_buffer_right(l: Length, r: Range, n: Nat, m: at_most_some(n, l.most), j: Within(r, BitVec::toNat(BitVec::ofNat(n, n := 64)))): Pair<r.lo <= n, at_most_some(n, l.most)> {
             let small = mod_le(n, pow(2, 64));
-            (le_trans(_, _, _, j.fst, carry(|k: Nat| k <= n, _, _, flip(BitVec::toNat_ofNat_mod(64, n)), small)), m)
+            (le_trans(_, _, _, j.fst, carry(|k: Nat| k <= n, _, _, BitVec::toNat_ofNat_mod(64, n), small)), m)
         }
 
         // What the arguments are like, where the result is known.
@@ -461,6 +476,7 @@ namespace Native {
         fn lanes_may(n: Nat, o: LaneOp) → Each(facts(), lanes_take(n, o)) → Bool {
             match o {
                 load_lanes(_) => |a| leb(a.snd.fst.hi + n, a.fst.least),
+                store_lanes(_) => |a| leb(a.snd.fst.hi + n, a.fst.least),
                 _ => |_| true
             }
         }
@@ -489,7 +505,7 @@ namespace Native {
             }
         }
 
-        theorem in_word_right(w: Width, y: BitVec(bits(w)), b: Range, j: Within(b, y.toNat()), t: leb(Succ(b.hi), bits(w)) == true): in_word(y) { leb_true(_, _, le_trans(_, _, _, nat_lift_le(_, _, j.snd), carry(|m: Nat| Succ(b.hi) <= m, _, _, flip(width_word(w)), yes_le(_, _, t)))) }
+        theorem in_word_right(w: Width, y: BitVec(bits(w)), b: Range, j: Within(b, y.toNat()), t: leb(Succ(b.hi), bits(w)) == true): in_word(y) { leb_true(_, _, le_trans(_, _, _, nat_lift_le(_, _, j.snd), carry(|m: Nat| Succ(b.hi) <= m, _, _, width_word(w), yes_le(_, _, t)))) }
 
         theorem nonzero(n: Nat, y: BitVec(n), b: Range, j: Within(b, y.toNat()), t: leb(1, b.lo) == true): BitVec::eq_bit(y, BitVec::zero()) == false {
             let h = yes_le(_, _, t);
@@ -506,7 +522,7 @@ namespace Native {
             let f = flipped(n, BitVec::zero(n := n));
             let z = BitVec::toNat_zero(n);
             let e: BitVec::eq_bit(y, BitVec::complement(BitVec::zero())) == false = reflected_false(_, same_reflects(y.toNat(), BitVec::toNat(BitVec::complement(BitVec::zero(n := n)))), by omega);
-            chain(mapped(Bool::and(BitVec::eq_bit(x, lowest())), e), Bool::and_comm(_, false))
+            mapped(Bool::and(BitVec::eq_bit(x, lowest())), e).trans(Bool::and_comm(_, false))
         }
 
         theorem may_divide_right(k: Divide, n: Nat, b: Range, x, y: BitVec(n), j: Within(b, y.toNat())): may_divide(k, n, b) == true → divides(k, x, y) {
@@ -531,6 +547,7 @@ namespace Native {
         theorem lanes_may_right(n: Nat, o: LaneOp): (k: Each(facts(), lanes_take(n, o))) → (v: Vals(lanes_take(n, o))) → EachIs(facts(), lanes_take(n, o), k, v) → lanes_may(n, o)(k) == true → Lanes_fine(n, o)(v) {
             match o {
                 load_lanes(_) => |a, _, i, t| le_trans(_, _, _, up_by(_, _, n, i.snd.fst.snd), le_trans(_, _, _, yes_le(_, _, t), i.fst.fst)),
+                store_lanes(_) => |a, _, i, t| le_trans(_, _, _, up_by(_, _, n, i.snd.fst.snd), le_trans(_, _, _, yes_le(_, _, t), i.fst.fst)),
                 _ => |_, _, _, _| ()
             }
         }

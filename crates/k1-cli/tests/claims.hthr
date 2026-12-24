@@ -50,3 +50,38 @@ theorem variable(b: Bool, h: b): b = true { h }
 
 // A proposition can still be tested, and `&&` still joins tests.
 fn tested(p: ℕ → Bool, n: ℕ) → Bool { p(n) && ! p(n + 1) || p(0) }
+
+// `=` after `→`, `∧` and other signs in parentheses is an equation, in the body
+// of a function as in a statement.
+fn implied(p: ℕ → Bool, a, b: ℕ) → Sort { p(a) ∧ (a = b → a = b) }
+
+fn joined(p: ℕ → Bool, a, b: ℕ) → Sort { (p(a) ∧ a = b) ∨ (p(b) ↔ b = a) }
+
+fn under_all(a, b: ℕ) → Sort { ∀ n: ℕ, (n = a → n + 1 = b) }
+
+theorem implied_is(p: ℕ → Bool, a, b: ℕ, h: p(a)): implied(p, a, b) { ⟨h, λ same => same⟩ }
+
+// `f(a = b)` would give the parameter `a` a value. After more than a name, `=` can only be an equation.
+fn equation(a, b: ℕ) → Sort { holds((a = b)) }
+
+fn equations(a, b: ℕ, p: Pair<ℕ, ℕ>) → Sort { holds(a + 1 = b) ∧ holds(p.fst = b) ∧ holds(2 = b) }
+
+theorem of_have(a, b: ℕ, e: a = b): b = a ∧ a = b {
+    have turn: a = b → b = a := λ same => same.symm;
+    have both: b = a ∧ a = b := ⟨turn(e), e⟩;
+    both
+}
+
+// An `if` or a `match` can be a side of the equation too.
+theorem sides(i: ℕ): i = i {
+    have h: i + 0 = if i = 5 { i } else { i } := if c: i = 5 { by omega } else { by omega };
+    have k: i + 0 = (if i = 5 { i } else { i }) := h;
+    have m: i = match i {
+        0 => 0,
+        k + 1 => Succ(k)
+    } := match i {
+        0 => Refl(),
+        _ + 1 => Refl()
+    };
+    Refl()
+}

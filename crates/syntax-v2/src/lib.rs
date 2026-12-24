@@ -10,6 +10,7 @@ pub mod rules;
 mod section;
 mod readers;
 mod recursion;
+mod together;
 pub use fmt::{format_ast, format_source, format_width};
 pub use lex::{Token, Kind, lex};
 pub use parser::{parse_decl, parse_file, parse_imports};
@@ -76,6 +77,10 @@ pub struct Ast<'s> {
     pub equations: Vec<(ExprId, Name)>,
     /// The `match`es that were written as `let (a, b) := v;`, in order.
     pub parts: Vec<ExprId>,
+    /// The names in `(out: a, errors: b)`, by the tuple, in order.
+    pub labels: Vec<(ExprId, Vec<Name>)>,
+    /// Whether `return` or `e?` is anywhere.
+    pub exits: bool,
     /// Sparse syntax annotations for forms without a dedicated core variant.
     pub syntax: Vec<Surface>,
     pub stmts: Vec<Node<Stmt>>,
@@ -103,6 +108,10 @@ impl Ast<'_> {
     }
 
     /// Whether this `match` was written as `let (a, b) := v;`.
+    pub fn labels_of(&self, id: ExprId) -> Option<&[Name]> {
+        self.labels.binary_search_by_key(&id.0, |x| x.0.0).ok().map(|i| &self.labels[i].1[..])
+    }
+
     pub fn takes_apart(&self, id: ExprId) -> bool { self.parts.binary_search_by_key(&id.0, |x| x.0).is_ok() }
 
     /// Whether another declaration beside this constructor's type has the same
@@ -183,7 +192,7 @@ pub enum Surface {
     Depth(DeclId, ExprId),
     Unfolding(DeclId, Path),
     InferredDef(DeclId),
-    NamedResult(ExprId, Vec<Node<Param>>),
+    NamedTuple(ExprId, Vec<Node<Param>>),
     Varies(DeclId, Name),
     /// True for a braced splice.
     Splice(ExprId, bool),
@@ -216,6 +225,8 @@ pub enum Surface {
     Calculation(ExprId),
     Within(ExprId),
     Qualifier(Name, Path),
+    /// The type of the arguments of these functions, which call each other.
+    Arguments(DeclId, Vec<DeclId>),
     Alias(Name, Name),
     Output(Name),
     SpecField(Name),
@@ -352,10 +363,15 @@ pub enum Expr {
     Path(Path),
     Nat(SymId),
     Str(SymId),
+    /// `f"…{x}…{y}…"`: the text before each value, and the text at the end. A piece has
+    /// its quote or braces, `}…{`.
+    Format(Vec<(SymId, ExprId)>, SymId),
     Hole(Option<Name>),
     InferredSort,
     /// The type of `i` in `i < n` or `i ∈ s`, for `∀ i < n, …`.
     Ranged(ExprId),
+    /// What `∃ i < n, P` says of `i`, as a function from `i < n` to `P`.
+    Within(ExprId),
     /// A declaration by its number. Only the elaborator writes this.
     Known(u32),
     Sort(Option<ExprId>),

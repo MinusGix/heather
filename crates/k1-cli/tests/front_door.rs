@@ -30,7 +30,7 @@ struct Checkout(PathBuf);
 impl Checkout {
     fn new(name: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("heather-front-door-{}-{name}", std::process::id())).join("heather");
-        for path in ["lib/std", "lib/native", "lib/x86", "examples/first-steps", "examples/compiler-sketch", "examples/tactics-sketch", "examples/world", "book/src/examples", "web/worlds"] {
+        for path in ["lib/std", "lib/native", "lib/x86", "examples/first-steps", "examples/compiler-sketch", "examples/tactics-sketch", "examples/loops-sketch", "examples/world", "examples/mathematics", "book/src/examples", "web/worlds"] {
             copy(&Path::new(REPO).join(path), &dir.join(path));
         }
         fs::create_dir_all(dir.join("target/release")).unwrap();
@@ -123,7 +123,7 @@ fn documented_commands_work() {
 fn working_examples_check() {
     let checkout = Checkout::new("examples");
     let mut files = vec!["book/src/examples/language_tour.hthr".to_owned(), "web/worlds/propositions.hthr".into()];
-    for folder in ["examples/first-steps", "examples/world"] {
+    for folder in ["examples/first-steps", "examples/world", "examples/mathematics"] {
         for entry in fs::read_dir(checkout.0.join(folder)).unwrap() {
             let name = entry.unwrap().file_name().into_string().unwrap();
             if name.ends_with(".hthr") { files.push(format!("{folder}/{name}")); }
@@ -139,7 +139,7 @@ fn working_examples_check() {
         assert!(ok || output.starts_with(&format!("{file}:")), "{output}");
     }
     // These import each other, so imports start in their own folder. Every file is checked, also in folders below.
-    for folder in ["examples/tactics-sketch", "examples/compiler-sketch"] {
+    for folder in ["examples/tactics-sketch", "examples/loops-sketch", "examples/compiler-sketch"] {
         let (ok, output) = checkout.run(&format!("target/release/heather check --cache target/k1-cache --deny-axioms {folder}"));
         assert!(ok, "{output}");
     }

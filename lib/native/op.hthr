@@ -8,9 +8,12 @@ import std::data::bitvec::div;
 import std::data::bitvec::count;
 import std::data::bitvec::resize;
 import std::data::bitvec::rotate;
+import std::data::lanes::bits::{ Lanes::bits };
+import std::data::lanes::core::{ Lanes::any, Lanes::each };
 import std::data::lanes::core::{ Lanes, Lanes::all, Lanes::both, Lanes::load, Lanes::nth_load, Lanes::of, Lanes::of_is, Lanes::together };
 import std::data::list::list;
 import std::data::list::words;
+import std::data::list::written::{ len_stored, nth_from, stored };
 import self::value;
 import self::owning::op;
 
@@ -67,7 +70,29 @@ namespace Native {
         // Neighbours in a buffer.
         load_lanes(w: Width),
         // All of them, as one word.
-        fold_lanes(k: Arith, w: Width)
+        fold_lanes(k: Arith, w: Width),
+        // One question to each lane.
+        compare_lanes(k: Compare, w: Width),
+        // On the answers. The first two go lane by lane.
+        logic_lanes(k: Logic),
+        invert_lanes,
+        // Does one lane pass?
+        any_lane,
+        // The answers as the bits of one word, the first lane lowest.
+        lane_bits(w: Width),
+        // They go to neighbours in a buffer.
+        store_lanes(w: Width),
+        // A lane of each side becomes one that is twice as wide, the first one low.
+        pair_lanes(w: Width)
+    }
+
+    // Twice as wide. There is nothing above 64 bits, and `pair_lanes` isn't chosen there.
+    fn wider(w: Width) → Width {
+        match w {
+            w8 => Width::w16,
+            w16 => Width::w32,
+            _ => Width::w64
+        }
     }
 
     inductive Op {
@@ -119,7 +144,14 @@ namespace Native {
             each_lane(_, w) => [Ty::lanes(n, LaneTy::word(w)), Ty::lanes(n, LaneTy::word(w))],
             every_lane(w) => [Ty::word(w)],
             load_lanes(w) => [Ty::buffer(w), Ty::word(Width::w64)],
-            fold_lanes(_, w) => [Ty::lanes(n, LaneTy::word(w))]
+            fold_lanes(_, w) => [Ty::lanes(n, LaneTy::word(w))],
+            compare_lanes(_, w) => [Ty::lanes(n, LaneTy::word(w)), Ty::lanes(n, LaneTy::word(w))],
+            logic_lanes(_) => [Ty::lanes(n, LaneTy::bit), Ty::lanes(n, LaneTy::bit)],
+            invert_lanes => [Ty::lanes(n, LaneTy::bit)],
+            any_lane => [Ty::lanes(n, LaneTy::bit)],
+            lane_bits(_) => [Ty::lanes(n, LaneTy::bit)],
+            store_lanes(w) => [Ty::buffer(w), Ty::word(Width::w64), Ty::lanes(n, LaneTy::word(w))],
+            pair_lanes(w) => [Ty::lanes(n, LaneTy::word(w)), Ty::lanes(n, LaneTy::word(w))]
         }
     }
 
@@ -128,7 +160,14 @@ namespace Native {
             each_lane(_, w) => Ty::lanes(n, LaneTy::word(w)),
             every_lane(w) => Ty::lanes(n, LaneTy::word(w)),
             load_lanes(w) => Ty::lanes(n, LaneTy::word(w)),
-            fold_lanes(_, w) => Ty::word(w)
+            fold_lanes(_, w) => Ty::word(w),
+            compare_lanes(_, _) => Ty::lanes(n, LaneTy::bit),
+            logic_lanes(_) => Ty::lanes(n, LaneTy::bit),
+            invert_lanes => Ty::lanes(n, LaneTy::bit),
+            any_lane => Ty::bit,
+            lane_bits(w) => Ty::word(w),
+            store_lanes(w) => Ty::buffer(w),
+            pair_lanes(w) => Ty::lanes(n, LaneTy::word(wider(w)))
         }
     }
 
@@ -276,12 +315,22 @@ namespace Native {
     // The words from `i` on, and zero past the end. A load is only allowed before it.
     fn neighbours({ w: Nat }, n: Nat, xs: List<BitVec(w)>, i: Nat) → Lanes<BitVec(w), n> { Lanes::of(n, |j, _| word_at(xs, i + j)) }
 
+    // Two words as one, the first one low.
+    fn pair_of({ n: Nat }, m: Nat, low, high: BitVec(n)) → BitVec(m) { BitVec::ofNat(mul(BitVec::toNat(high), pow(2, n)) + BitVec::toNat(low)) }
+
     fn lanes_compute(n: Nat, o: LaneOp) → Vals(lanes_take(n, o)) → Val(lanes_give(n, o)) {
         match o {
             each_lane(k, _) => |v| Lanes::both(arith_of(k), v.fst, v.snd.fst),
             every_lane(_) => |v| Lanes::all(n, v.fst),
             load_lanes(_) => |v| neighbours(n, v.fst, BitVec::toNat(v.snd.fst)),
-            fold_lanes(k, _) => |v| Lanes::together(arith_of(k), unit_of(k), v.fst)
+            fold_lanes(k, _) => |v| Lanes::together(arith_of(k), unit_of(k), v.fst),
+            compare_lanes(k, _) => |v| Lanes::both(compare_of(k), v.fst, v.snd.fst),
+            logic_lanes(k) => |v| Lanes::both(logic_of(k), v.fst, v.snd.fst),
+            invert_lanes => |v| Lanes::each(Bool::not, v.fst),
+            any_lane => |v| Lanes::any(v.fst),
+            lane_bits(_) => |v| Lanes::bits(v.fst),
+            store_lanes(_) => |v| stored(v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst.items),
+            pair_lanes(w) => |v| Lanes::both(pair_of(bits(wider(w))), v.fst, v.snd.fst)
         }
     }
 
@@ -336,6 +385,7 @@ namespace Native {
     fn Lanes_fine(n: Nat, o: LaneOp) → Vals(lanes_take(n, o)) → Sort {
         match o {
             load_lanes(_) => |v| BitVec::toNat(v.snd.fst) + n <= len(v.fst),
+            store_lanes(_) => |v| BitVec::toNat(v.snd.fst) + n <= len(v.fst),
             _ => |_| Unit
         }
     }
@@ -360,11 +410,13 @@ namespace Native {
 
     theorem word_at_right({ n: Nat }, xs: List<BitVec(n)>, i: Nat, h: i < len(xs)): word_at(xs, i) == at(xs, i, h) { cong(or_zero::<n>, nth(xs, i), Some(at(xs, i, h)), read_index(xs, i, h).found) }
 
+    theorem lanes_stored({ w, n: Nat }, xs: List<BitVec(w)>, i: Nat, x: Lanes<BitVec(w), n>, there: i + n <= len(xs)): len(stored(xs, i, x.items)) == len(xs) { len_stored(xs, i, x.items, carry(|m: Nat| i + m <= len(xs), n, _, x.full, there)) }
+
     // This is what the library loads.
     theorem neighbours_are({ w: Nat }, n: Nat, xs: List<BitVec(w)>, i: Nat, there: i + n <= len(xs)): neighbours(n, xs, i) == Lanes::load(xs, i, n, there) {
         Lanes::of_is(_, _, |j, less| {
             have inside: i + j < len(xs) := by omega;
-            chain(Lanes::nth_load(xs, i, n, there, j, less), chain((read_index(xs, i + j, inside)).found, cong(|x: BitVec(w)| Some(x), _, _, flip(word_at_right(xs, i + j, inside)))))
+            Eq::trans(Lanes::nth_load(xs, i, n, there, j, less), Eq::trans((read_index(xs, i + j, inside)).found, cong(|x: BitVec(w)| Some(x), _, _, word_at_right(xs, i + j, inside))))
         })
     }
 }

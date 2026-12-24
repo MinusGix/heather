@@ -20,16 +20,16 @@ namespace Answer {
     // CMP with -4095, and then JAE, tells an error.
     theorem error_flags(x: Bits(64)): Bool::and(leb(1, Bits::toNat(BitVec::neg(x))), leb(Bits::toNat(BitVec::neg(x)), 4095)) = (! Bits::msb(((BitVec::complement(x)) & BitVec::neg(bv(4095, 64))) | (((BitVec::complement(x)) | BitVec::neg(bv(4095, 64))) & (x - BitVec::neg(bv(4095, 64)))))) { by bv_decide }
 
-    theorem no_signal(k: Nat, real: ¬(k = 4)): (if k = 4 { Answer::interrupted } else { Answer::failed(Error::mk(k)) }) = Answer::failed<Nat>(Error::mk(k)) {
+    theorem no_signal(k: Bits(64), real: ¬(k = 4)): (if k = 4 { Answer::interrupted } else { Answer::failed(Error::mk(k)) }) = Answer::failed<Bits(64)>(Error::mk(k)) {
         if four: k = 4 { false_elim(real(four)) } else { Refl() }
     }
 
-    theorem of_error(x: Bits(64), real: ¬(x = BitVec::neg(bv(4, 64))), h: Bool::and(leb(1, Bits::toNat(BitVec::neg(x))), leb(Bits::toNat(BitVec::neg(x)), 4095)) = true): of(x) = Answer::failed(Error::mk(Bits::toNat(BitVec::neg(x)))) {
+    theorem of_error(x: Bits(64), real: ¬(x = BitVec::neg(bv(4, 64))), h: Bool::and(leb(1, Bits::toNat(BitVec::neg(x))), leb(Bits::toNat(BitVec::neg(x)), 4095)) = true): of(x) = Answer::failed(Error::mk(BitVec::neg(x))) {
         rw(of, h);
-        no_signal(Bits::toNat(BitVec::neg(x)), λ four => real(SendAll::is_four(x, four)))
+        no_signal(BitVec::neg(x), λ four => real(SendAll::is_four(x, four)))
     }
 
-    theorem of_number(x: Bits(64), h: Bool::and(leb(1, Bits::toNat(BitVec::neg(x))), leb(Bits::toNat(BitVec::neg(x)), 4095)) = false): of(x) = Answer::did(Bits::toNat(x)) {
+    theorem of_number(x: Bits(64), h: Bool::and(leb(1, Bits::toNat(BitVec::neg(x))), leb(Bits::toNat(BitVec::neg(x)), 4095)) = false): of(x) = Answer::did(x) {
         rw(of, h);
         Refl()
     }
@@ -50,7 +50,7 @@ namespace Sink {
         match Answer::of(x) {
             Answer::interrupted => false,
             Answer::failed(_) => true,
-            Answer::did(n) => if 0 < n { if n <= len(t) { false } else { true } } else { true }
+            Answer::did(n) => if 0 < n { if n.toNat() <= len(t) { false } else { true } } else { true }
         }
     }
 
@@ -96,14 +96,14 @@ namespace Sink {
             Nil => false_elim(some(Refl())),
             Cons(b, t) => {
                 let t := Cons(b, t);
-                have none: (answer: Answer<Nat>) → ((match answer {
+                have none: (answer: Answer<Bits(64)>) → ((match answer {
                     Answer::interrupted => false,
                     Answer::failed(_) => true,
-                    Answer::did(n) => if 0 < n { if n <= len(t) { false } else { true } } else { true }
+                    Answer::did(n) => if 0 < n { if n.toNat() <= len(t) { false } else { true } } else { true }
                 }) = true) → (SendAll::rest(answer, t) = Nil) := λ answer ends => match answer generalizing (ends) {
                     Answer::interrupted => impossible_ft(ends),
                     Answer::failed(_) => Refl(),
-                    Answer::did(n) => if c: 0 < n { if d: n <= len(t) { impossible_ft(ends) } else { Refl() } } else { Refl() }
+                    Answer::did(n) => if c: 0 < n { if d: n.toNat() <= len(t) { impossible_ft(ends) } else { Refl() } } else { Refl() }
                 };
                 match ends: breaks(a.word, t) {
                     false => {
@@ -112,7 +112,7 @@ namespace Sink {
                     },
                     true => {
                         have none: SendAll::left(a.word, t) = Nil := none(Answer::of(a.word), ends);
-                        map_eq(λ(l: List<Linux::Request>) => Cons(Linux::Request::write(number, t), l), _, _, chain(map_eq(SendAll::calls(number, rest), _, _, none), SendAll::no_calls(number, rest)))
+                        map_eq(λ(l: List<Linux::Request>) => Cons(Linux::Request::write(number, t), l), _, _, map_eq(SendAll::calls(number, rest), _, _, none).trans(SendAll::no_calls(number, rest)))
                     }
                 }
             }
@@ -167,14 +167,14 @@ namespace Sink {
 
     // It took some, and maybe all.
     theorem did_some(x: Bits(64), t: List<Byte>, some: 0 < Bits::toNat(x), whole: Bits::toNat(x) <= len(t), small: len(t) < 140737488355328): breaks(x, t) = false ∧ SendAll::left(x, t) = drop(t, Bits::toNat(x)) {
-        have did: Answer::of(x) = Answer::did(Bits::toNat(x)) := SendAll::not_an_error(x, Succ(len(t)), by omega, by omega);
+        have did: Answer::of(x) = Answer::did(x) := SendAll::not_an_error(x, Succ(len(t)), by omega, by omega);
         have breaks: breaks(x, t) = false := {
             rw(breaks, did);
-            if a: 0 < Bits::toNat(x) { if b: Bits::toNat(x) <= len(t) { Refl() } else { false_elim(b(whole)) } } else { false_elim(a(some)) }
+            by ground(some, whole)
         };
         have left: SendAll::left(x, t) = drop(t, Bits::toNat(x)) := {
             rw(SendAll::left, did);
-            SendAll::fits(Bits::toNat(x), t, some, whole)
+            SendAll::fits(x, t, some, whole)
         };
         ⟨breaks, left⟩
     }
@@ -185,28 +185,27 @@ namespace Sink {
             Inl(zero) => Inl(zero),
             Inr(large) => Inr(by omega)
         });
-        let k := Bits::toNat(BitVec::neg(x));
-        let n := Bits::toNat(x);
-        let ends := λ(answer: Answer<Nat>) => match answer {
+        let k := BitVec::neg(x);
+        let ends := λ(answer: Answer<Bits(64)>) => match answer {
             Answer::interrupted => false,
             Answer::failed(_) => true,
-            Answer::did(n) => if 0 < n { if n <= len(t) { false } else { true } } else { true }
+            Answer::did(n) => if 0 < n { if n.toNat() <= len(t) { false } else { true } } else { true }
         };
-        have number: ends(Answer::did(n)) = true := if a: 0 < n {
-            if b: n <= len(t) {
+        have number: ends(Answer::did(x)) = true := if a: 0 < x {
+            if b: x.toNat() <= len(t) {
                 false_elim(match h {
                     Inl(zero) => by omega,
                     Inr(large) => by omega
                 })
             } else { Refl() }
         } else { Refl() };
-        have each: (error: Bool) → ends(if error { if k = 4 { Answer::interrupted } else { Answer::failed(Error { number: k }) } } else { Answer::did(n) }) = true := λ error => match error {
+        have each: (error: Bool) → ends(if error { if k = 4 { Answer::interrupted } else { Answer::failed(Error { number: k }) } } else { Answer::did(x) }) = true := λ error => match error {
             true => if four: k = 4 { false_elim(real(SendAll::is_four(x, four))) } else { Refl() },
             false => number
         };
         have breaks: breaks(x, t) = true := {
             rw(breaks, Answer::of);
-            each(Bool::and(leb(1, k), leb(k, 4095)))
+            each(_)
         };
         ⟨breaks, left⟩
     }
@@ -257,7 +256,7 @@ namespace Reads {
             Nil => false_elim(by omega),
             Cons(_, _) => Refl()
         };
-        chain(map_eq(λ(answer: Answer<List<Byte>>) => Reads::once(number, answer, of(number, left)), _, _, h), once)
+        map_eq(λ(answer: Answer<List<Byte>>) => Reads::once(number, answer, of(number, left)), _, _, h).trans(once)
     }
 }
 
@@ -298,28 +297,28 @@ namespace In {
 
     theorem answer_did(a: Linux::Reply, few: Bits::toNat(a.word) <= 4096): answer(a) = Answer::did(a.text(Bits::toNat(a.word))) {
         let n := Bits::toNat(a.word);
-        have did: Answer::of(a.word) = Answer::did(n) := SendAll::not_an_error(a.word, 4097, by omega, by ground);
-        have fits: given(Answer::did(n), a) = Answer::did(a.text(n)) := if small: n <= room { Refl() } else { false_elim(small(few)) };
+        have did: Answer::of(a.word) = Answer::did(a.word) := SendAll::not_an_error(a.word, 4097, by omega, by ground);
+        have fits: given(Answer::did(a.word), a) = Answer::did(a.text(n)) := if small: n <= room { Refl() } else { false_elim(small(few)) };
         rw(answer, did);
         fits
     }
 
-    theorem answer_end(a: Linux::Reply, none: Bits::toNat(a.word) = 0): answer(a) = Answer::did(Nil) { chain(answer_did(a, by omega), map_eq(λ(n: Nat) => Answer::did(a.text(n)), _, _, none)) }
+    theorem answer_end(a: Linux::Reply, none: Bits::toNat(a.word) = 0): answer(a) = Answer::did(Nil) { answer_did(a, by omega).trans(map_eq(λ(n: Nat) => Answer::did(a.text(n)), _, _, none)) }
 
-    theorem answer_error(a: Linux::Reply, real: ¬(a.word = BitVec::neg(bv(4, 64))), some: 0 < Bits::toNat(BitVec::neg(a.word)), few: Bits::toNat(BitVec::neg(a.word)) < 4096): answer(a) = Answer::failed(Error::mk(Bits::toNat(BitVec::neg(a.word)))) {
+    theorem answer_error(a: Linux::Reply, real: ¬(a.word = BitVec::neg(bv(4, 64))), some: 0 < Bits::toNat(BitVec::neg(a.word)), few: Bits::toNat(BitVec::neg(a.word)) < 4096): answer(a) = Answer::failed(Error::mk(BitVec::neg(a.word))) {
         have error := Answer::of_error(a.word, real, both_true(leb_true(_, _, some), leb_true(_, _, by omega)));
         rw(answer, error);
         Refl()
     }
 
-    theorem text_length(a: Linux::Reply, n: Nat): len(a.text(n)) = n { chain(SendAll::len_is(a.text(n)), Linux::firsts_length(a.bytes, n)) }
+    theorem text_length(a: Linux::Reply, n: Nat): len(a.text(n)) = n { SendAll::len_is(a.text(n)).trans(Linux::firsts_length(a.bytes, n)) }
 
     // Linux says that it read more than there was room for.
     theorem answer_impossible(a: Linux::Reply, large: 4096 < Bits::toNat(a.word), far: 4096 <= Bits::toNat(BitVec::neg(a.word))): answer(a) = Answer::failed(Error::impossible) {
         let n := Bits::toNat(a.word);
         have no: leb(Bits::toNat(BitVec::neg(a.word)), 4095) = false := leb_false(_, _, by omega);
-        have did := Answer::of_number(a.word, chain(map_eq(λ(b: Bool) => Bool::and(leb(1, Bits::toNat(BitVec::neg(a.word))), b), _, _, no), and_false(_)));
-        have fits: given(Answer::did(n), a) = Answer::failed(Error::impossible) := if small: n <= room { false_elim(by omega) } else { Refl() };
+        have did := Answer::of_number(a.word, map_eq(λ(b: Bool) => Bool::and(leb(1, Bits::toNat(BitVec::neg(a.word))), b), _, _, no).trans(and_false(_)));
+        have fits: given(Answer::did(a.word), a) = Answer::failed(Error::impossible) := if small: n <= room { false_elim(by omega) } else { Refl() };
         rw(answer, did);
         fits
     }
@@ -336,7 +335,7 @@ struct Opens {
 namespace Opens {
     fn open(name: List<Byte>) → Linux::Request { Linux::Request::open(Linux::seen(name)) }
 
-    fn once(name: List<Byte>, a: Linux::Reply, answer: Answer<Nat>, left: List<Linux::Reply>, later: Opens) → Opens {
+    fn once(name: List<Byte>, a: Linux::Reply, answer: Answer<Bits(64)>, left: List<Linux::Reply>, later: Opens) → Opens {
         match answer {
             Answer::did(_) => Opens { asks: [open(name)], got: Ok(a.word), left: left },
             Answer::interrupted => Opens { asks: Cons(open(name), later.asks), got: later.got, left: later.left },
@@ -352,9 +351,9 @@ namespace Opens {
     }
 
     // # One answer at a time
-    theorem of_signal(name: List<Byte>, a: Linux::Reply, left: List<Linux::Reply>, h: Answer::of(a.word) = Answer::interrupted): of(name, Cons(a, left)) = Opens::mk(Cons(open(name), (of(name, left)).asks), (of(name, left)).got, (of(name, left)).left) { map_eq(λ(answer: Answer<Nat>) => once(name, a, answer, left, of(name, left)), _, _, h) }
+    theorem of_signal(name: List<Byte>, a: Linux::Reply, left: List<Linux::Reply>, h: Answer::of(a.word) = Answer::interrupted): of(name, Cons(a, left)) = Opens::mk(Cons(open(name), (of(name, left)).asks), (of(name, left)).got, (of(name, left)).left) { map_eq(λ(answer: Answer<Bits(64)>) => once(name, a, answer, left, of(name, left)), _, _, h) }
 
-    theorem of_did(name: List<Byte>, a: Linux::Reply, left: List<Linux::Reply>, n: Nat, h: Answer::of(a.word) = Answer::did(n)): of(name, Cons(a, left)) = Opens::mk([open(name)], Ok(a.word), left) { map_eq(λ(answer: Answer<Nat>) => once(name, a, answer, left, of(name, left)), _, _, h) }
+    theorem of_did(name: List<Byte>, a: Linux::Reply, left: List<Linux::Reply>, n: Bits(64), h: Answer::of(a.word) = Answer::did(n)): of(name, Cons(a, left)) = Opens::mk([open(name)], Ok(a.word), left) { map_eq(λ(answer: Answer<Bits(64)>) => once(name, a, answer, left, of(name, left)), _, _, h) }
 
-    theorem of_failed(name: List<Byte>, a: Linux::Reply, left: List<Linux::Reply>, why: Error, h: Answer::of(a.word) = Answer::failed(why)): of(name, Cons(a, left)) = Opens::mk([open(name)], Err(why), left) { map_eq(λ(answer: Answer<Nat>) => once(name, a, answer, left, of(name, left)), _, _, h) }
+    theorem of_failed(name: List<Byte>, a: Linux::Reply, left: List<Linux::Reply>, why: Error, h: Answer::of(a.word) = Answer::failed(why)): of(name, Cons(a, left)) = Opens::mk([open(name)], Err(why), left) { map_eq(λ(answer: Answer<Bits(64)>) => once(name, a, answer, left, of(name, left)), _, _, h) }
 }

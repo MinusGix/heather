@@ -70,7 +70,7 @@ namespace Code<V: Compare, R: Compare> {
                 have both: (r ∈ after ∧ r ∉ code.writes(a)) := by ground(m, read, FinSet::has_union(code.reads(a), after ∖ code.writes(a), r), FinSet::has_diff(after, code.writes(a), r));
                 let ⟨b, next, m⟩ := List::has_joined(_, x, r, both.left);
                 let ⟨via, needs⟩ := ih(b, r, m);
-                ⟨[b, ..via], chain(flip(code.graph.has_next(a, b)), List::has_iff_mem(_, b).mpr(next)), both.right, needs⟩
+                ⟨[b, ..via], Eq::trans(code.graph.has_next(a, b), List::has_iff_mem(_, b).mpr(next)), both.right, needs⟩
             },
             _,
             a,

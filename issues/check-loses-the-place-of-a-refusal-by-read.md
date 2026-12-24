@@ -1,6 +1,6 @@
 ---
 title: "heather check points at the declaration, not at the expression that read refuses"
-status: open
+status: closed
 labels: [diagnostics,native]
 area: infrastructure
 milestone: [none]
@@ -13,7 +13,7 @@ is right, but it stands at the declaration that says `by read`:
 
 ```text
 f0_0.hthr:6:1: error: `read` can't make code for `Nat`: the function gives something of this type back, and no register or buffer holds it. …
-fn f_native → Native(f) { by read }
+fn f::native → Native(f) { by read }
 ^
 ```
 
@@ -33,3 +33,8 @@ past `blame`, the editor has shown the wrong place all along.
 ## Done when
 
 The test passes, and the editor shows the same place as `heather check`.
+
+## Log
+
+- 2026-12-24: Done since a9091043a, "An error in another declaration keeps its place". The search for every error put the place of the declaration over the one that `read` had found. The test passes, and the editor
+  takes its errors from the same search.

@@ -8,7 +8,7 @@ struct ByteReadAccess<M> {
     read: M → BitVec(64) → Option<BitVec(8)>,
 }
 
-fn read_half<M>(access: ByteReadAccess<M>, memory: M, address: BitVec(64)) → Option<BitVec(16)> { Option::and_then(access.read(memory, address), |lo: BitVec(8)| Option::map(access.read(memory, advance_rip(address, 1)), |hi: BitVec(8)| BitVec::concat(lo, hi))) }
+fn read_half<M>(access: ByteReadAccess<M>, memory: M, address: BitVec(64)) → Option<BitVec(16)> { Option::bind(access.read(memory, address), |lo: BitVec(8)| Option::map(access.read(memory, advance_rip(address, 1)), |hi: BitVec(8)| BitVec::concat(lo, hi))) }
 
 fn load_le32(a, b, c, d: BitVec(8)) → BitVec(32) { BitVec::concat(BitVec::concat(a, b), BitVec::concat(c, d)) }
 
@@ -235,7 +235,7 @@ theorem indexed_byte_load_length(load: IndexedByteLoad): len(indexed_byte_load_b
 
 theorem indexed_word_load_length(load: IndexedWordLoad): len(indexed_word_load_bytes(load)) == 4 { Refl() }
 
-theorem load_same<A, S>(read: Option<A>, run: A → S, left, right: A, first, second: S, l: read == Some(left), r: read == Some(right), a: first == run(left), b: second == run(right)): first == second { chain(a, chain(cong_fn(run, Option::some_inj(left, right, chain(flip(l), r))), flip(b))) }
+theorem load_same<A, S>(read: Option<A>, run: A → S, left, right: A, first, second: S, l: read == Some(left), r: read == Some(right), a: first == run(left), b: second == run(right)): first == second { Eq::trans(a, Eq::trans(cong_fn(run, Option::some_inj(left, right, Eq::trans(l, r))), b)) }
 
 fn byte_load_after<M>(load: ByteLoad, value: BitVec(8), before: MachineState<M>) → MachineState<M> { before with { gprs = write_gpr(load.destination, BitVec::zero_extend(56, value), before.gprs), rip = advance_rip(before.rip, len(byte_load_bytes(load))) } }
 

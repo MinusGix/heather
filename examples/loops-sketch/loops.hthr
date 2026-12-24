@@ -1,0 +1,79 @@
+// What the programs beside this file need besides `Loop::keeps` and `Loop::reads` of std::loop: an `if` in a program,
+// and what a loop keeps as a value that functions build.
+// docs/tactics/proofs-that-follow-the-program-design.md compares the ways to write such proofs.
+import std::world;
+import std::core::loop;
+import std::data::list::pointwise;
+import std::world::number;
+import std::tactic::ground;
+
+// # One `if`
+// What holds in each branch holds for the `if`. `same` finds its parts: give `Refl()`.
+theorem Bool::either<A>({ bit: Bool }, { yes, no: A }, x: A, same: x = if bit { yes } else { no }, Q: A → Sort, taken: bit = true → Q(yes), skipped: bit = false → Q(no)): Q(x) {
+    rw(same);
+    match e: bit {
+        true => taken(e),
+        false => skipped(e),
+    }
+}
+
+// The same for an `if` whose branches use the proof of its test.
+theorem Bool::either_with<A>({ bit: Bool }, { yes: bit = true → A }, { no: bit = false → A }, x: A, same: x = if e: bit { yes(e) } else { no(e) }, Q: A → Sort, taken: ∀ e: bit = true, Q(yes(e)), skipped: ∀ e: bit = false, Q(no(e))): Q(x) {
+    rw(same);
+    match e: bit {
+        true => taken(e),
+        false => skipped(e),
+    }
+}
+
+// # What a loop keeps, as a value
+// What a loop keeps, as a value: what is true after `read` was read, and why it stays true.
+struct Kept<A, B, D, S>(body: A → S → S, world: S → D, step: D → A → Pair<B, D>, s: S) {
+    says: List<B> → S → Sort,
+    start: says([], s),
+    round: ∀ read: List<B>, ∀ x: A, ∀ now: S, says(read, now) → says(read ++ [(step(world(now), x)).fst], body(x, now)),
+}
+
+namespace Kept {
+    // Both.
+    fn and<A, B, D, S>({ body: A → S → S }, { world: S → D }, { step: D → A → Pair<B, D> }, { s: S }, one, other: Kept(body, world, step, s)) → Kept(body, world, step, s) {
+        Kept {
+            says: λ read now => one.says(read, now) ∧ other.says(read, now),
+            start: ⟨one.start, other.start⟩,
+            round: λ read x now h => ⟨one.round(read, x, now, h.left), other.round(read, x, now, h.right)⟩,
+        }
+    }
+
+    // What is seen at `seen` grows by `adds` of what each round reads.
+    fn adds<A, B, D, S>({ body: A → S → S }, { world: S → D }, { step: D → A → Pair<B, D> }, { s: S }, seen: S → Text, adds: B → Text, each: ∀ x: A, ∀ now: S, seen(body(x, now)) = seen(now) ++ adds((step(world(now), x)).fst)) → Kept(body, world, step, s) {
+        Kept {
+            says: λ read now => seen(now) = seen(s) ++ (map(read, adds)).flatten,
+            start: flip(append_nil(seen(s))),
+            round: λ read x now so_far => {
+                rw(map_append, List::flatten_append, -append_assoc(seen(s), _, _), -so_far);
+                by ground(each(x, now), List::flatten, append_nil)
+            },
+        }
+    }
+
+    // Whether `test` was true each time.
+    fn all<A, B, D, S>({ body: A → S → S }, { world: S → D }, { step: D → A → Pair<B, D> }, { s: S }, fine: S → Bool, test: B → Bool, yet: fine(s) = true, each: ∀ x: A, ∀ now: S, fine(body(x, now)) = (fine(now) && test((step(world(now), x)).fst))) → Kept(body, world, step, s) {
+        Kept {
+            says: λ read now => fine(now) = all_bit(read, test),
+            start: yet,
+            round: λ read x now so_far => {
+                rw(all_bit_append, -so_far);
+                by ground(each(x, now), all_bit)
+            },
+        }
+    }
+}
+
+theorem Loop::each_keeping<A, B, D, S>({ body: A → S → S }, l: Loop<Pair<List<A>, S>, S>, same: l = Loop::each(body), world: S → D, step: D → A → Pair<B, D>, xs: List<A>, s: S, moves: ∀ x: A, ∀ now: S, world(body(x, now)) = (step(world(now), x)).snd, kept: Kept(body, world, step, s)): {
+    let (read, after) := xs.through(world(s), step);
+    let end := Loop::run(l, (xs, s));
+    world(end) = after ∧ kept.says(read, end)
+} {
+    let whole := xs.through(world(s), step);
+    Loop::reads(l, same, world, step, kept.says, xs, s, Q = λ end => world(end) = whole.snd ∧ kept.says(whole.fst, end), start = kept.start, round = λ read x now h => ⟨moves(x, now), kept.round(read, x, now, h)⟩, end = λ end last says => ⟨last, says⟩)
+}

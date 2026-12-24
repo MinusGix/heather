@@ -27,7 +27,7 @@ namespace Tty {
 
     fn input(tty: Tty) → In { In { number: tty.number, thing: tty.thing } }
 
-    fn send(self: &mut Tty, t: List<Byte>) → Answer<Nat> {
+    fn send(self: &mut Tty, t: List<Byte>) → Answer<Bits(64)> {
         let mut out := output(self);
         let answer := out.send(t);
         self.thing := out.thing;
@@ -91,10 +91,11 @@ namespace Tty {
         }
     }
 
-    theorem fits(answer: Answer<Nat>, a: Linux::Reply): Fits(In::given(answer, a)) {
+    theorem fits(answer: Answer<Bits(64)>, a: Linux::Reply): Fits(In::given(answer, a)) {
         match answer {
             Answer::did(n) => {
-                have length: len(a.text(n)) = n := chain(SendAll::len_is(a.text(n)), Linux::firsts_length(a.bytes, n));
+                let n := n.toNat();
+                have length: len(a.text(n)) = n := SendAll::len_is(a.text(n)).trans(Linux::firsts_length(a.bytes, n));
                 rw(In::given);
                 if few: n <= In::room { le_trans(_, _, _, le_of_same(length), few) } else { () }
             },

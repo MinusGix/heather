@@ -1,10 +1,10 @@
 ---
 title: An operator's instance is still open when an equation is compared, so the check unfolds everything
-status: open
+status: closed
 labels: [elaborator,classes,performance]
 area: language
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-24
 ---
 
 `View::called_returns(v, back, to): View::returnTo(View::called(v, back, to)) == back`
@@ -26,3 +26,7 @@ It checks if the sum has a name first:
     View::called_returns(v, back, to)
 
 `lib/x86/Thread/Programs/Call.hthr` does that. Solving open instances before unfolding would fix it.
+
+## Log
+
+- 2026-12-24: The same with a loop: Loop::each_in_lanes(8, some, xs, 0, fits) for a sum of u64 ran out of steps, and one for u32 took 6.2 million. Only the left side says what op is, and the right side has laws.unit, which is known once the instance of op is found. Now each side is compared alone first if an instance is still open, and what it tells is used for the other side. Both take 15 thousand steps. The example with called_returns checks too.

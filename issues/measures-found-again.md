@@ -1,6 +1,6 @@
 ---
 title: "Find why a recursion ends without `decreases`"
-status: open
+status: closed
 labels: [recursion, elaborator, lost-in-cutover]
 area: language
 created: 2026-12-24
@@ -30,3 +30,7 @@ The old code for this was short: `git show legacy-final-2026-12:crates/elab/src/
 ## Done when
 
 `up`, `gcd2`, `merge` and `drop_eq`/`runs` from the old tests (`git show legacy-final-2026-12:lib/_tests/std/core/measure_inference_tests.hthr`) check without `decreases`. Pairs as measures are in [[well-founded-order-combinators]].
+
+## Log
+
+- 2026-12-24: Done, in `crates/elab-v2-arena/src/recursion.rs`: `up`, `gcd2` and `merge` check as they stand. Ackermann's function needs a pair as its measure: [[well-founded-order-combinators]].

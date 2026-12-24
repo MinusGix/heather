@@ -1,6 +1,6 @@
 ---
 title: "`ground` doesn't use `A ∧ ¬B → C` when it knows `A` and `¬B`, nor `A ∨ B → C` when `B` is plainly true"
-status: open
+status: closed
 labels: [tactics]
 area: tactics
 created: 2026-12-24
@@ -43,3 +43,9 @@ and `ground` could do both cases of `UfImage::right_join` with it. They are writ
 ## Done when
 
 `in_either` and `in_same` are one `by ground` each, and `one` and `two` are proved.
+
+A premise about a value of `Unit` is [[ground-one-value-of-unit]].
+
+## Log
+
+- 2026-12-24: Done. A condition is opened up like a fact before `ground` looks for it, so `¬q` in it is the same as the fact `¬q`. And `ground` makes `¬(p ∧ q)`, `¬(p ∨ q)` and `¬¬p` from what is known about the parts (`refuted` in `crates/elab-v2-arena/src/tactics/ground.rs`). `one`, `two`, `in_either` and `in_same` are one `by ground` each. The laws of difference on `claude/finite` weren't tried again. `Sound::carries` in lib/x86 takes 0.3 million steps and took 8.3.

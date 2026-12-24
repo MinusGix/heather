@@ -66,12 +66,14 @@ namespace Native {
         }
 
         // That a rule was used: in place of `old`, or beside it, there is class `n`. `way` is the
-        // cheapest form that it had then. This is for reports. Nothing depends on it.
+        // cheapest form that it had then, and `brings` are the operations of the rule's new side, for
+        // this use. This is for reports. Nothing depends on it.
         struct Use {
             rule: List<u8>,
             old: Node,
             n: Nat,
-            way: Option<Node>
+            way: Option<Node>,
+            brings: List<Op>
         }
 
         struct Graph(p: Property) {
@@ -176,7 +178,7 @@ namespace Native {
 
         theorem grows_after(g, h, k: Table<Value>, a: Grows(g, h), b: Grows(h, k)): Grows(g, k) { |n, w, p| b(n, w, a(n, w, p)) }
 
-        theorem grows_push(g: Table<Value>, w: Value): Grows(g, Table::push(g, w)) { |n, u, p| chain(Table::get_older(g, w, n, Table::get_below(g, n, u, p)), p) }
+        theorem grows_push(g: Table<Value>, w: Value): Grows(g, Table::push(g, w)) { |n, u, p| Table::get_older(g, w, n, Table::get_below(g, n, u, p)).trans(p) }
 
         theorem at_grows(g, h: Table<Value>, m: Grows(g, h), n: Option<Nat>, w: Value): At(g, n, w) → At(h, n, w) {
             match n {
@@ -245,12 +247,12 @@ namespace Native {
             fn push(p: Property, G: Graph(p), c: Class(p)) → Graph(p) { Graph::mk(Table::push(G.classes, c), G.shelf, G.used) }
 
             // Writes down that this rule was used on `old`, and gave class `n`.
-            fn use_noted(p: Property, rule: List<u8>, old: Node, n: Nat, G: Graph(p)) → Graph(p) {
+            fn use_noted(p: Property, rule: List<u8>, old: Node, n: Nat, brings: List<Op>, G: Graph(p)) → Graph(p) {
                 let way = match Table::get(G.classes, n) {
                     None => None,
                     Some(c) => c.cheap
                 };
-                Graph::mk(G.classes, G.shelf, Cons(Use::mk(rule, old, n, way), G.used))
+                Graph::mk(G.classes, G.shelf, Cons(Use::mk(rule, old, n, way, brings), G.used))
             }
         }
 
@@ -263,10 +265,10 @@ namespace Native {
                     let low = Table::get_below(G.classes, n, c, q);
                     Holds::mk(h.size, |m, d, r| match eq_dec(n, m) {
                         Inl(e) => {
-                            let is: d == f(c) = Option::some_inj(d, f(c), chain(flip(r), chain(mapped(Table::get(Table::put(G.classes, n, f(c))), flip(e)), Table::get_put(G.classes, n, f(c), low))));
-                            carry(|m: Nat| ClassIs(p, g, vals, m, d), n, m, e, carry(ClassIs(p, g, vals, n), f(c), d, flip(is), good(c, h.each(n, c, q))))
+                            let is: d == f(c) = Option::some_inj(d, f(c), Eq::trans(r, mapped(Table::get(Table::put(G.classes, n, f(c))), e.symm).trans(Table::get_put(G.classes, n, f(c), low))));
+                            carry(|m: Nat| ClassIs(p, g, vals, m, d), n, m, e, carry(ClassIs(p, g, vals, n), f(c), d, is, good(c, h.each(n, c, q))))
                         },
-                        Inr(no) => h.each(m, d, chain(flip(Table::get_put_other(G.classes, n, f(c), m, low, no)), r))
+                        Inr(no) => h.each(m, d, Table::get_put_other(G.classes, n, f(c), m, low, no).symm.trans(r))
                     })
                 }
             }
@@ -277,10 +279,10 @@ namespace Native {
 
         theorem push_holds(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), c: Class(p), w: Value, new: ClassIs(p, Table::push(g, w), vals, g.size, c)): Holds(p, Table::push(g, w), vals, Graph::push(p, G, c)) {
             Holds::mk(mapped(|n: Nat| n + 1, h.size), |n, d, q| match split(n, G.classes.size, Table::get_below(Table::push(G.classes, c), n, d, q)) {
-                before(low) => class_grows(p, g, _, vals, vals, grows_push(g, w), grows_self(vals), n, d, h.each(n, d, chain(flip(Table::get_older(G.classes, c, n, low)), q))),
+                before(low) => class_grows(p, g, _, vals, vals, grows_push(g, w), grows_self(vals), n, d, h.each(n, d, Table::get_older(G.classes, c, n, low).symm.trans(q))),
                 last(e) => {
-                    let is: c == d = Option::some_inj(c, d, chain(flip(Table::get_newest(G.classes, c)), chain(mapped(Table::get(Table::push(G.classes, c)), flip(e)), q)));
-                    carry(|n: Nat| ClassIs(p, Table::push(g, w), vals, n, d), g.size, n, flip(chain(e, h.size)), carry(ClassIs(p, Table::push(g, w), vals, g.size), c, d, is, new))
+                    let is: c == d = Option::some_inj(c, d, Eq::trans(Table::get_newest(G.classes, c), mapped(Table::get(Table::push(G.classes, c)), e.symm).trans(q)));
+                    carry(|n: Nat| ClassIs(p, Table::push(g, w), vals, n, d), g.size, n, e.trans(h.size), carry(ClassIs(p, Table::push(g, w), vals, g.size), c, d, is, new))
                 }
             })
         }

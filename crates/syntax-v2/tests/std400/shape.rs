@@ -109,10 +109,10 @@ macro_rules! variants {
 
 variants!(Item, Import(p), Register(n, p), LinkedDesignation(n, p), Fn(h, t, b), Theorem(h, t, b), Axiom(h, t), Inductive(h, t, c),
     Struct(h, t, f), Coinductive(h, t, f), Namespace(n, d), Mutual(d));
-variants!(Expr, Path(p), Nat(n), Str(s), Hole(n), InferredSort, Ranged(e), Sort(e), Group(e),
+variants!(Expr, Path(p), Nat(n), Str(s), Hole(n), InferredSort, Ranged(e), Within(e), Sort(e), Group(e),
     Tuple(es), Lambda(ps, b), Unary(op, x), Binary(op, l, r), Generic(f, args, scoped),
     Call(f, args), Universes(f, us), Project(x, n), Try(x), If {cond, capture, yes, no},
-    Match(x, ns, m, arms), Corec {target, init, fields}, Block(ss, e), By(e));
+    Format(parts, end), Match(x, ns, m, arms), Corec {target, init, fields}, Block(ss, e), By(e));
 variants!(Stmt, Bind {binding, name, ty, value}, Assign(l, r), Return(e), While(c, b),
     For {iter, capture, body}, Eval(e));
 variants!(Pattern, Wild, Nat(n), Path(p, args), Tuple(ps), Field(n, p), Rest);
@@ -122,7 +122,7 @@ variants!(Surface, GeneratorCall(d), Cases(s, p), LoopInvariant(s, e), CompoundA
     RestUpdate(e), HaveParts(e), WithinUntyped(e, n), QuestionHole(e), Method(n, ps, e), MetaTarget(d, e),
     CodeBlock(e), CodeMatch(e), CodeBind(s), ArgumentMode(e), View(e), AllGoals(e),
     Move(n), Receiver(n), GeneratorPrefix(d, e), ImportAlias(d, n), Extends(d, ps),
-    Depth(d, e), Unfolding(d, p), InferredDef(d), NamedResult(e, ps), Character(e), DotHole(e), BorrowMut(e), ImplicitUnit(d), Record(d),
+    Depth(d, e), Unfolding(d, p), InferredDef(d), NamedTuple(e, ps), Character(e), DotHole(e), BorrowMut(e), ImplicitUnit(d), Record(d),
     Induction(e), PrefixCapture(e), DataRepr(d), WithinFor(e, n, t), Require(s, n),
     Invert(s, ns), Decreasing(e, n), Goal(e, n), Fills(e, fs), Codata(d),
     Generate(d), Varies(d, n), Splice(e, b), Index(e), Range(e, n, c), Over(e, n), Each(e, b), NotIn(e), LoopMeasure(s, e),

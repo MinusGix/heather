@@ -150,15 +150,15 @@ fn lower_bound(xs: List<u32>, n: u64, c: u32, fits: n.toNat() <= len(xs)) → u6
     lo
 }
 
-fn lower_bound_native → Native(lower_bound) { by read }
+fn lower_bound::native → Native(lower_bound) { by read }
 ```
 
-`lower_bound_native` is built today. It holds the program in the compiler's language, which is *data*, and the proof that it computes `lower_bound`. Here is why the trap of §1 is gone: a search that asks twice is the same function, but its code is different data, and may have another time.
+`lower_bound::native` is built today. It holds the program in the compiler's language, which is *data*, and the proof that it computes `lower_bound`. Here is why the trap of §1 is gone: a search that asks twice is the same function, but its code is different data, and may have another time.
 
 **1. What the compiler works out.** One round has at most 9 operations: two `<` or `<=`, the `&&`, `hi - lo`, `/ 2`, `lo +`, the load `xs[m]`, `< c` and `m + 1`. After the optimizer it is 7. Both numbers are [checked today](../../lib/native/examples/optimized.hthr#L135), by computing:
 
 ```heather
-theorem lower_bound_less: (before(work, lower_bound_native), after(work, lower_bound_native)) == ((0, 9), (0, 7)) { Refl() }
+theorem lower_bound_less: (before(work, lower_bound::native), after(work, lower_bound::native)) == ((0, 9), (0, 7)) { Refl() }
 //                                                                    outside of loops ^  ^ inside
 ```
 
@@ -171,7 +171,7 @@ theorem lower_bound_rounds(…): Loop::round_count(lower_bound::loop, …) <= n.
 **3. Both together:**
 
 ```heather
-theorem lower_bound_time(…): lower_bound_native.time(xs, n, c) <= 9 * (n.log2() + 1) + 3      // the last test has 3
+theorem lower_bound_time(…): lower_bound::native.time(xs, n, c) <= 9 * (n.log2() + 1) + 3      // the last test has 3
 ```
 
 For a million elements that is at most 183 operations. With a price list in place of "1 for each", it is another number of the same kind. A list that says 1 for a load and 0 for everything else counts how often memory is read, and one that only has a price for `< u32` counts comparisons. So this also gives the first kind of number, for a program that nobody had to rewrite.
@@ -183,8 +183,8 @@ For a million elements that is at most 183 operations. With a price list in plac
 **It works.** This is all of it, about the `lower_bound` that the compiler reads, with nothing lent and nothing rewritten:
 
 ```heather
-theorem lower_bound_time: lower_bound_native.time_le(operations, λ xs c n _ => 9 * (n.toNat().log2() + 1) + 3) {
-    lower_bound_native.time_by(λ xs _ c _ n _ _ => Account {
+theorem lower_bound_time: lower_bound::native.time_le(operations, λ xs c n _ => 9 * (n.toNat().log2() + 1) + 3) {
+    lower_bound::native.time_by(λ xs _ c _ n _ _ => Account {
         says: rounds(n.toNat().log2() + 1, λ lo hi => width((hi - lo).toNat()), done),       // how many rounds are left at lo and hi
         holds: λ _ _ => ⟨width_at_first(n), λ lo hi => ⟨λ on => {                             // at the start, and after each round
             let half := halves(lo, hi, n, on);
@@ -200,7 +200,7 @@ theorem lower_bound_time: lower_bound_native.time_le(operations, λ xs c n _ => 
 A loop that counts up needs none of this. The compiler's code shows what counts and up to what, so the whole proof is one line:
 
 ```heather
-theorem sort_time: sort_native.time_le(operations, λ xs n _ => (13 * n.toNat() + 8) * n.toNat() + 1) { sort_native.time_counted(Refl()) }
+theorem sort_time: sort::native.time_le(operations, λ xs n _ => (13 * n.toNat() + 8) * n.toNat() + 1) { sort::native.time_counted(Refl()) }
 ```
 
 | Program | At most | The proof |
@@ -262,7 +262,13 @@ This answers question 190: running time is about the compiled program, and **a t
 | Counts | operations. All memory is equally far away | cycles, on one described processor |
 | Changes with | the source, and the compiler's reader | the compiler, the target, the processor |
 | Good for | "did somebody make this quadratic?" | "is this faster?", and what the optimizer goes by. The default |
-| Exists | yes: `operations` in [time.hthr](../../lib/std/cost/native/time.hthr) | no. The [model of the old compiler](../native/performance-models-design.md) comes back |
+| Exists | yes: `operations` in [time.hthr](../../lib/std/cost/native/time.hthr) | only for one loop, as [`Processor`](../../lib/std/cost/processor.hthr). It isn't a `CostModel` yet: [what is missing](../native/processor-model-design.md#what-a-theorem-can-say) |
+
+**Decided** (Minus, 2026-12-24, questions 194 to 199). Two separate things: "Yeah two separate things. The third kind it lists is also interesting", which is a theorem about every method, such as `search_needs` in [methods.hthr](../../lib/std/cost/methods.hthr).
+
+- *Growth (195)* stays open: "Unsure. Hah. If our algorithms abstract over number kind (which I've considered) then they at least get `Nat` as the idealized consideration." So a program over any kind of number has two theorems: on `u64` a number, and on ℕ how it grows, where nothing is ever full. [Binary search is the first](#one-program-for-every-kind-of-number). For the others a theorem says the number.
+- *An addition in ℕ (196):* "Depends on cost model, your choice on the standard complexity model and in compiled code it be its own thing." The standard model for a method counts it as 1, as textbooks do for numbers that fit in a word, and says so. In compiled code it is a loop with its own theorem.
+- *The rest* as recommended.
 
 **Anybody can define another one.** `Prices` says what each operation costs. This one counts how often two bytes are compared, and the bound for insertion sort is inferred as before:
 
@@ -271,10 +277,10 @@ fn byte_comparisons → Prices {
     Prices { op: λ o => match o { compare(_, w) => match w { w8 => 1, _ => 0 }, _ => 0 }, test: 0, call: 0 }
 }
 
-theorem sort_comparisons: sort_native.time_le(byte_comparisons, λ xs n _ => (1 * n.toNat() + 1) * n.toNat()) { sort_native.time_counted(Refl()) }
+theorem sort_comparisons: sort::native.time_le(byte_comparisons, λ xs n _ => (1 * n.toNat() + 1) * n.toNat()) { sort::native.time_counted(Refl()) }
 ```
 
-**The names.** What belongs to a function stands below its name: `fn add_up::native → Native(add_up) { by read }`, and then `add_up::native.time_le(…)`. This works today, and the new files use it. The old programs still have `lower_bound_native`.
+**The names.** What belongs to a function stands below its name: `fn add_up::native → Native(add_up) { by read }`, and then `add_up::native.time_le(…)`. This works today, and the new files use it. The old programs still have `lower_bound::native`.
 
 ### A machine that remembers
 
@@ -408,6 +414,87 @@ Nothing waits for this until programs with a heap are compiled. The heap's own s
 - *(b)* Nothing for the call. Then a function that only calls itself, a million times, takes no time.
 
 After the optimizer there may be no call left, and the time is another one. Work that is done at the same time needs two numbers, all of it and the longest chain. That comes with threads, and isn't decided here.
+
+### One program for every kind of number
+
+[`lower_bound`](../../lib/std/cost/lower_bound.hthr) is binary search, written once for any kind of number `N`. It finds the first place in a sorted list whose element doesn't go before `key`:
+
+```heather
+fn lower_bound<N: Natural, A, F: Operation<Pair<A, A>, Bool>>(before: &mut F, xs: List<A>, n: N, key: A, fits: n.toNat() <= len(xs)) → N {
+    let mut lo: N = 0;
+    let mut hi = n;
+    while lo < hi && hi <= n {
+        let m = lo + (hi - lo) / 2;
+        if before.call((xs[m], key)) { lo := m + 1; } else { hi := m; }
+    }
+    lo
+}
+```
+
+All three things come out of it:
+
+| Lend it | With `N` | What one gets |
+| --- | --- | --- |
+| the comparison of two words | `u64` | [the same object file](../../crates/k1-cli/tests/objects.rs) as from the search written for `u64`, byte for byte, and [the same bound](../../lib/std/cost/native/lower_bound.hthr) on its time, `9 * (log₂ n + 1) + 3` |
+| a comparison that counts | ℕ | at most `log₂ n + 1` questions for each `n`, so it is `O(log n)`, and here that says something. The same theorem at `u64` says "at most 64" |
+| anything that compares | any `N` | one proof that it finds the place |
+
+**What a kind of number is.** `Natural<N>` ([natural.hthr](../../lib/std/num/natural.hthr)) has the operations, `toNat` and one more number, `limit`: 2⁶⁴ for `u64`, and 0 for ℕ. A word is the remainder by its limit, and `n % 0` is `n`. So one law is true of both:
+`(x + y).toNat() = (x.toNat() + y.toNat()) % N.limit`. `omega` knows this, and works with an `N` as with a word. `Fits<N>(n)` says that `N` has the number `n`.
+
+**What it costs:**
+
+- *The program* has a longer first line, and `0` has to say that it is an `N`.
+- *The proof* has one theorem more, `middle`: what is true of `lo + (hi - lo) / 2` as a number in ℕ. All that follows is about ℕ, and doesn't know that there are words. Without `middle` it works too, but `omega` then takes three times as long as with words, since each fact has the case "or there is a limit".
+- *The caller* on words needs an operation that remembers nothing, four lines. A function can't be lent to compiled code yet.
+- *Compiling* takes no longer: 4.4 seconds and 3.7.
+
+**Where it wouldn't help.** `checksum` adds up words and *wants* them to wrap. A hash or a random number is about 64 bits, and means nothing in ℕ. Such a program has one kind of number.
+
+What a kind of number must have showed on the way: the numbers up to 255. In a word of one bit, 2 is 0, and then the middle of 0 and 1 is outside of the list.
+
+**Minus read it on 2026-12-24,** and it isn't the way to write algorithms: "`F: Operation<A...>`.... blink blink, what is this? (I'm concerned about how we're writing algorithms because we want to ensure things are elegant in code and able to be reasoned about rather than an arcane embedding)". And: "Why is le and less two functions, why aren't they typeclasses, is less just le but decidable why not decidable typeclass".
+
+It should read like this, and [does so already](../../examples/loops-sketch/plain_search.hthr):
+
+```heather
+fn lower_bound<A: Compare>(xs: List<A>, key: A) → ℕ {
+    let mut lo := 0;
+    let mut hi := len(xs);
+    while lo < hi {                               // today also `&& hi <= len(xs)`, see below
+        let m := (lo + hi) / 2;
+        if xs[m] < key { lo := m + 1; } else { hi := m; }
+    }
+    lo
+}
+```
+
+What is in the way, one thing for each oddity of the file:
+
+| In the file | Why it is there | What would take it away |
+| --- | --- | --- |
+| `F: Operation<…>`, `before.call(…)` | so that questions can be counted. A program should not know that somebody counts | `Loop::round_count` counts the rounds from outside, and each round asks once. For recursive programs such as a sort: a second version that counts, made by Heather and tied to the first by a theorem |
+| `le` and `less` as arguments, `Comparison` | the order isn't that of the type, and `less` has to run while `le` is for proofs | the class `Compare`: an order in which one can find out. Another order, such as people by age, is a key: `λ p => p.age` |
+| `N: Natural` and `n` beside `xs` | so that the machine counts with words, and ℕ gives the growth | nothing has to: it is one way to say it. `n` beside `xs` can go, with `xs.len()` as an `N` where it fits |
+| `hi <= n` in the test | `omega` has no other way to know it | a loop that says what it keeps |
+| `nth(xs, i) = Some(x)` in place of `xs[i]` | `xs[i]` has the proof of `i < len(xs)` inside, and two such proofs count as different | [[any-two-proofs-in-bars]] |
+| `now.snd.fst`, `either_branch` | the state of a loop has no names, and a goal shows the `if` of the program with other proofs in it | tuples with names, and how goals are shown |
+
+**What stays, after a second look** (Minus, the same day):
+
+- **`Natural` is good:** "being generic over numbers is fine! […] effectively a possibly bounded natural type is neat. Whether to use it literally everywhere is a more complex question". So an algorithm that is used on words *and* where its growth matters takes an `N: Natural`, as this search does. Others say `ℕ` or `u64`.
+- **ℕ that the compiler keeps in a word** is the other way, "but that is also troublesome". The trouble is in the numbers in between: `lo` and `hi` are at most `len(xs)`, but `lo + hi` need not fit in a word. If it is built, a program never becomes slower in silence: it is refused, with the sum that may not fit.
+  Minus, later that day: "Feels a bit magic but also is neat and something that is valuable. Though we ideally avoid overrelying on it". So it is planned small: for the variables inside a
+  function, and only counts and places; signatures and fields say their type; the report shows what was done and why; and the library doesn't rely on it.
+- **`Operation` is a good class with an odd name,** and it doesn't belong into a search. It is what Rust calls `FnMut`: something that one can call, and that may remember something. `Callable<X, Y>` says that.
+
+**203. Which programs should be written like this?** *Answered on 2026-12-24: where it helps, and not everywhere. See above. What follows is the question as it was.*
+
+- *(a)* Those that count places or rounds: searches, heaps, union-find, hash tables and vectors. *Recommended.* Binary search exists twice today, on ℕ for the proof and on words for the code, and nothing says that the two do the same.
+- *(b)* Everything that works on numbers. Then arithmetic on words has a parameter that is always `u64`.
+- *(c)* None but this one. ℕ for theorems, words for code.
+
+With (a), the next step is small: [binary_search.hthr](../../lib/std/cost/binary_search.hthr) and [the search in the compiler's examples](../../lib/native/examples/buffers.hthr) go, and this one takes their place.
 
 ## 1. The problem
 
@@ -707,13 +794,15 @@ All of it is in `lib/std/cost` and doesn't depend on §2. It holds in any ordere
 - **Long sequences in a union-find.** Each `find` climbs at most `log₂ n` steps. Because `find` shortens the way for later ones, many of them need far fewer together. That proof is long and isn't here.
 - **Compiled programs.** [What isn't there yet](#how-it-is-made): loops that count down or in other steps, machine code, and a model of a processor.
 - **The rules of functions that call themselves** are written by hand (question 192).
-- **More of the small kernel.** 32 of the proofs take it more than 20 million steps, mostly because of [one known cost](../../issues/small-kernel-repeats-shared-terms.md). Those rest on the fast kernel alone.
+- **More of the small kernel.** 39 of the proofs take it more than 20 million steps, mostly because of [one known cost](../../issues/small-kernel-repeats-shared-terms.md). Those rest on the fast kernel alone.
 
 ## Questions for Minus
 
 **190.** Running time is about the compiled program, for a model that the theorem names (answered, 2026-12-24).
 
-**194 to 199** are new: whether a guard and the complexity of a method are [two things](#a-guard-and-the-complexity-of-a-method), and [five decisions](#decisions-for-the-abstract-model) about what the abstract model counts.
+**194 to 199** are answered: a guard and the complexity of a method are [two things](#a-guard-and-the-complexity-of-a-method), and there are [five decisions](#decisions-for-the-abstract-model) about what the abstract model counts.
+
+**203** is new: [which programs are written for every kind of number](#one-program-for-every-kind-of-number).
 
 191 is gone with it: a plain `sort(xs)` needs nothing handed in.
 

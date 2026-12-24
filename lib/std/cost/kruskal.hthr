@@ -74,14 +74,14 @@ namespace Link {
                 if old: uf_connected(s, e.a, e.b) = true {
                     let ⟨kept, few⟩ := rest(s, f, made, same);
                     have there: f.label(e.a) = f.label(e.b) := same(e.a, e.b, in_a, in_b).mp(known.mp(old));
-                    ⟨chain(kept, flip(Condition::taken(there))), {
+                    ⟨Eq::trans(kept, Condition::taken(there)), {
                         rw(one_more);
                         by omega
                     }⟩
                 } else {
                     let ⟨kept, few⟩ := rest(_, _, UnionFind::Made::Union(n, s, made, e.a, e.b), UnionFind::follows_union(made, same, e, in_a, in_b));
                     have new: ¬(f.label(e.a) = f.label(e.b)) := λ h => old(known.mpr(same(e.a, e.b, in_a, in_b).mpr(h)));
-                    ⟨chain(kept, flip(Condition::skipped(new))), {
+                    ⟨Eq::trans(kept, Condition::skipped(new)), {
                         rw(one_more);
                         by omega
                     }⟩
@@ -115,11 +115,11 @@ theorem Weighted::choose_cost({ n: ℕ }, g: Weighted<ℕ>, nodes: g.graph.nodes
     };
     let ⟨kept, few⟩ := Link::take_joining_is(sorted, within, uf_new(n), Nil, UnionFind::Made::New(n), UnionFind::follows_new(n));
     have size: len(edges) = g.graph.edges.size() := len_map(g.graph.edges.elems, g.link);
-    have as_many: len(sorted) = g.graph.edges.size() := chain(flip(perm_len(_, _, perm_merge_sort(before, edges))), size);
+    have as_many: len(sorted) = g.graph.edges.size() := perm_len(_, _, perm_merge_sort(before, edges)).symm.trans(size);
     have questions := merge_sort_comparisons(Link::cheaper(), edges);
     rw(size) in questions;
     rw(as_many) in few;
-    ⟨chain(kept, cong(λ es => es.take_new(Nil), _, _, links)), questions, few⟩
+    ⟨kept.trans(cong(λ es => es.take_new(Nil), _, _, links)), questions, few⟩
 }
 
 // Four towns with a road between each two, which costs the sum of their numbers. Each road is there in both directions, so

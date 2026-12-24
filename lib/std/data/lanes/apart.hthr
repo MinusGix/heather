@@ -1,0 +1,73 @@
+// A function on lanes, one operation at a time: `λ a b => a < b && a != 0` compares twice and then takes
+// `&&`. Each step can be done with all lanes at once, where the whole function couldn't be.
+import std::core;
+import std::num::nat;
+import std::data::list::list;
+import self::core;
+
+namespace Lanes {
+    namespace apart({ n: Nat }) {
+        // What holds of lanes that are given one by one holds of any.
+        theorem by_lanes<A>(P: Lanes<A, n> → Type, one_by_one: ∀ value: (j: Nat) → j < n → A, P(of(n, value))): ∀ x: Lanes<A, n>, P(x) { λ x => eq_subst_r(P, of_lanes(x), one_by_one(_)) }
+
+        // The function takes one lane, and its last operation one value or two.
+        theorem one_of_one<A, B, C>(f: B → C, g: A → B, x: Lanes<A, n>): each(λ a => f(g(a)), x) = each(f, each(g, x)) {
+            by_lanes(λ x => each(λ a => f(g(a)), x) = each(f, each(g, x)), λ x => of_each(λ a => f(g(a)), x).symm.trans(of_each(f, λ j h => g(x(j, h))).trans(cong_fn(each(f), of_each(g, x)))))(x)
+        }
+
+        theorem two_of_one<A, B, C, D>(f: B → C → D, g: A → B, h: A → C, x: Lanes<A, n>): each(λ a => f(g(a), h(a)), x) = both(f, each(g, x), each(h, x)) {
+            by_lanes(λ x => each(λ a => f(g(a), h(a)), x) = both(f, each(g, x), each(h, x)), λ x => of_each(λ a => f(g(a), h(a)), x).symm.trans(of_both(f, λ j h => g(x(j, h)), λ j less => h(x(j, less))).trans(cong_args(both(f), of_each(g, x), of_each(h, x)))))(x)
+        }
+
+        theorem one_of_two<A, B, C, D>(f: C → D, g: A → B → C, x: Lanes<A, n>, y: Lanes<B, n>): both(λ a b => f(g(a, b)), x, y) = each(f, both(g, x, y)) {
+            by_lanes(λ x => both(λ a b => f(g(a, b)), x, y) = each(f, both(g, x, y)), λ x => by_lanes(λ y => both(λ a b => f(g(a, b)), of(n, x), y) = each(f, both(g, of(n, x), y)), λ y =>
+                Eq::trans(of_both(λ a b => f(g(a, b)), x, y), of_each(f, λ j h => g(x(j, h), y(j, h))).trans(cong_fn(each(f), of_both(g, x, y)))))(y))(x)
+        }
+
+        theorem two_of_two<A, B, C, D, E>(f: C → D → E, g: A → B → C, h: A → B → D, x: Lanes<A, n>, y: Lanes<B, n>): both(λ a b => f(g(a, b), h(a, b)), x, y) = both(f, both(g, x, y), both(h, x, y)) {
+            by_lanes(λ x => both(λ a b => f(g(a, b), h(a, b)), x, y) = both(f, both(g, x, y), both(h, x, y)), λ x => by_lanes(λ y => both(λ a b => f(g(a, b), h(a, b)), of(n, x), y) = both(f, both(g, of(n, x), y), both(h, of(n, x), y)), λ y =>
+                Eq::trans(of_both(λ a b => f(g(a, b), h(a, b)), x, y), of_both(f, λ j h => g(x(j, h), y(j, h)), λ j less => h(x(j, less), y(j, less))).trans(cong_args(both(f), of_both(g, x, y), of_both(h, x, y)))))(y))(x)
+        }
+
+        // Two functions that give the same.
+        theorem of_same<A>(value, other: (j: Nat) → j < n → A, all: ∀ j: Nat, ∀ h: j < n, value(j, h) = other(j, h)): of(n, value) = of(n, other) { of_is(value, of(n, other), λ j h => nth_list_of(n, other, j, h).trans(cong_fn(λ y => Some(y), all(j, h).symm))) }
+
+        theorem alike_one<A, B>(f, g: A → B, all: ∀ a: A, f(a) = g(a), x: Lanes<A, n>): each(f, x) = each(g, x) {
+            by_lanes(λ x => each(f, x) = each(g, x), λ x => of_each(f, x).symm.trans(of_same(_, _, λ j h => all(x(j, h))).trans(of_each(g, x))))(x)
+        }
+
+        theorem alike_two<A, B, C>(f, g: A → B → C, all: ∀ a: A, ∀ b: B, f(a, b) = g(a, b), x: Lanes<A, n>, y: Lanes<B, n>): both(f, x, y) = both(g, x, y) {
+            by_lanes(λ x => both(f, x, y) = both(g, x, y), λ x => by_lanes(λ y => both(f, of(n, x), y) = both(g, of(n, x), y), λ y => Eq::trans(of_both(f, x, y), of_same(_, _, λ j h => all(x(j, h), y(j, h))).trans(of_both(g, x, y))))(y))(x)
+        }
+
+        // It is one operation under another name, as `λ a b => a < b` is.
+        theorem named_one<A, B>(f: A → B, x: Lanes<A, n>): each(f, x) = each(f, x) { Refl() }
+
+        theorem named_two<A, B, C>(f: A → B → C, x: Lanes<A, n>, y: Lanes<B, n>): both(f, x, y) = both(f, x, y) { Refl() }
+
+        // It gives back what it takes, or the same for all lanes.
+        theorem same_one<A>(x: Lanes<A, n>): each(λ a => a, x) = x { by_lanes(λ x => each(λ a => a, x) = x, λ x => of_each(λ a => a, x).symm)(x) }
+
+        theorem first_of_two<A, B>(x: Lanes<A, n>, y: Lanes<B, n>): both(λ a _ => a, x, y) = x {
+            by_lanes(λ x => both(λ a _ => a, x, y) = x, λ x => by_lanes(λ y => both(λ a _ => a, of(n, x), y) = of(n, x), λ y => of_both(λ a _ => a, x, y).symm)(y))(x)
+        }
+
+        theorem second_of_two<A, B>(x: Lanes<A, n>, y: Lanes<B, n>): both(λ _ b => b, x, y) = y {
+            by_lanes(λ x => both(λ _ b => b, x, y) = y, λ x => by_lanes(λ y => both(λ _ b => b, of(n, x), y) = y, λ y => of_both(λ _ b => b, x, y).symm)(y))(x)
+        }
+
+        theorem known_of_one<A, B>(c: B, x: Lanes<A, n>): each(λ _ => c, x) = all(n, c) { by_lanes(λ x => each(λ _ => c, x) = all(n, c), λ x => of_each(λ _ => c, x).symm.trans(of_all(c)))(x) }
+
+        theorem known_of_two<A, B, C>(c: C, x: Lanes<A, n>, y: Lanes<B, n>): both(λ _ _ => c, x, y) = all(n, c) {
+            by_lanes(λ x => both(λ _ _ => c, x, y) = all(n, c), λ x => by_lanes(λ y => both(λ _ _ => c, of(n, x), y) = all(n, c), λ y => of_both(λ _ _ => c, x, y).symm.trans(of_all(c)))(y))(x)
+        }
+
+        // The other way round.
+        theorem swapped<A, B, C>(f: A → B → C, x: Lanes<A, n>, y: Lanes<B, n>): both(λ a b => f(b, a), y, x) = both(f, x, y) { two_of_two(f, λ _ b => b, λ a _ => a, y, x).trans(cong_args(both(f), second_of_two(y, x), first_of_two(y, x))) }
+
+        // One side is the same in every lane.
+        theorem with_known<A, B, C>(f: A → B → C, x: Lanes<A, n>, c: B): each(λ a => f(a, c), x) = both(f, x, all(n, c)) { two_of_one(f, λ a => a, λ _ => c, x).trans(cong_args(both(f), same_one(x), known_of_one(c, x))) }
+
+        theorem known_with<A, B, C>(f: A → B → C, c: A, x: Lanes<B, n>): each(λ b => f(c, b), x) = both(f, all(n, c), x) { two_of_one(f, λ _ => c, λ b => b, x).trans(cong_args(both(f), known_of_one(c, x), same_one(x))) }
+    }
+}

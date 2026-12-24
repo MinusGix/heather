@@ -12,7 +12,7 @@ fn matrices_are_written_as_in_a_book() {
 
 /// The matrices of the library, from a file that imports them.
 const IMPORTED: &str = "import std::linear;
-theorem steps<K: Semiring>({ m, n, p, q, r: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>, C: Matrix<p, q, K>, D: Matrix<q, r, K>):
+theorem steps<K: Semiring>({ m, n, p, q, r: ℕ }, A: Matrix<K, m, n>, B: Matrix<K, n, p>, C: Matrix<K, p, q>, D: Matrix<K, q, r>):
     A * B * C * D ≈ A * (B * (C * D))
 {
     calc {
@@ -20,9 +20,9 @@ theorem steps<K: Semiring>({ m, n, p, q, r: ℕ }, A: Matrix<m, n, K>, B: Matrix
         ≈ A * (B * (C * D)) := Matrix::mul_assoc(_, _, _),
     }
 }
-theorem inside<K: Semiring>({ m, n: ℕ }, A: Matrix<m, n, K>, B, C: Matrix<n, n, K>, h: B ≈ C): A * B ≈ A * C { by rw(h) }
+theorem inside<K: Semiring>({ m, n: ℕ }, A: Matrix<K, m, n>, B, C: Matrix<K, n, n>, h: B ≈ C): A * B ≈ A * C { by rw(h) }
 // One step is the other way round.
-theorem both_ways<K: Semiring>({ m, n: ℕ }, A, B, C, D: Matrix<m, n, K>, h: A ≈ B, g: C ≈ B, e: C = D): A ≈ D {
+theorem both_ways<K: Semiring>({ m, n: ℕ }, A, B, C, D: Matrix<K, m, n>, h: A ≈ B, g: C ≈ B, e: C = D): A ≈ D {
     calc { A ≈ B := h, C ≈ B := g, C = D := e }
 }
 ";
@@ -31,6 +31,29 @@ theorem both_ways<K: Semiring>({ m, n: ℕ }, A, B, C, D: Matrix<m, n, K>, h: A 
 fn the_library_has_them() {
     let (ok, text) = check("imported-matrices", &[IMPORTED.to_owned()]).remove(0);
     assert!(ok, "{text}");
+}
+
+/// A literal could be a vector or a matrix here, and nothing says which semiring it is about. The search
+/// for that stops where it finds two, so the message is about terms that are still there.
+#[test]
+fn an_instance_with_a_mistake_has_one_message() {
+    let imports = "import std::linear;
+import std::number::field;
+instance<K: Semiring, n: ℕ> Operator::FromList<Vector<K, n>, K> { from_list := λ xs => Matrix { entry: λ i _ => or_pad(nth(xs, i), 0) } }
+";
+    let wrong = "instance<K: Semiring, m, n: ℕ> Operator::FromList<Matrix<K, m, n>, List<K>> { from_list := Matrix::from_rows }\n";
+    let rest = |rows: &str| format!("fn orders → Matrix<Rat, 2, 2> {{ {rows} }}\ntheorem coffee_and_cake: solve(orders, [17, 19]).is([3, 4]) {{ Refl() }}\n");
+    let sources = [
+        format!("{imports}{}", rest("Matrix::of([[3, 2], [1, 4]])")),
+        format!("{imports}{wrong}{}", rest("Matrix::of([[3, 2], [1, 4]])")),
+        format!("{imports}{wrong}{}", rest("[[3, 2], [1, 4]]")),
+        format!("{imports}{}", rest("[[3, 2], [1, 4]]")),
+    ];
+    let found = check("literal-instances", &sources);
+    assert!(found[0].0, "{}", found[0].1);
+    for ((ok, text), at) in found[1..].iter().zip([":4:61: error: type mismatch\n", ":4:61: error: type mismatch\n", ":4:33: error: type mismatch\n"]) {
+        assert!(!ok && text.contains(at) && text.matches("error: ").count() == 1 && !text.contains("panicked"), "{text}");
+    }
 }
 
 /// Each source, after the program above, and what its message has to say.
@@ -44,6 +67,11 @@ const REFUSED: &[(&str, &str)] = &[
         ":9: error: type mismatch\n"),
     ("fn t({ m, n: ℕ }, A: Matrix<m, n, Int>, i: ℕ, h: i < m) → Int { A[i, 2] }",
         "nothing here shows that this position is in range: counterexample to 2 < n [n = 0"),
+    ("fn t({ m, n: ℕ }, A: Matrix<m, n, Int>, i: ℕ, h: i < n) → Int { A[i, i] }",
+        "nothing here shows that this position is in range: counterexample to i < m [m = 0"),
+    // A goal has the short form for the proofs that it finds, and shows others.
+    ("theorem t({ m, n: ℕ }, T: Grid(m, n), i, j: ℕ, row: i < m, column: j < n, again: j < n): T[i, j] = T.at((i, j), ⟨row, again⟩) { ?goal }",
+        "goal: T[i, j] == Grid::at(T, (i, j), And::mk(row, again))\n"),
     ("theorem t<K: Semiring>({ m, n, p, q: ℕ }, A: Matrix<m, n, K>, B, C, D: Matrix<n, p, K>, h: B ≈ C): A * B ≈ A * D { rw(h) }",
         "after `rw` this is left to prove. Write `rw(…);` and then its proof\n"),
     // Which functions can be written like this.

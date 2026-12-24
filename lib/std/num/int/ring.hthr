@@ -1,7 +1,9 @@
 // The integers are an ordered ring.
 export import std::num::int;
 export import std::algebra::ordered_ring;
+import std::algebra::short;
 export import std::num::operators;
+import std::core::relation::props;
 
 theorem Int::lt_split({ x, y: Int }, h: iLt(x, y), z: Int): iLt(x, z) ∨ iLt(z, y) {
     match ilt_trichotomy(x, z) {
@@ -24,11 +26,11 @@ inst fn Int::ordered_ring → OrderedRing<Int> {
         lt: iLt,
         le: iLe,
         refl: λ x => Refl(),
-        symm: λ x y h => sym(x, y, h),
+        symm: λ x y h => h.symm,
         trans: λ x y z h g => trans(x, y, z, h, g),
         of_nat: OfNat,
         of_nat_zero: Refl(),
-        of_nat_succ: λ n => sym(_, _, iadd_comm(OfNat(n), OfNat(1))),
+        of_nat_succ: λ n => iadd_comm(OfNat(n), OfNat(1)),
         add_congr: λ x x2 y y2 h g => by rw(h, g),
         add_assoc: iadd_assoc,
         add_comm: iadd_comm,
@@ -49,13 +51,18 @@ inst fn Int::ordered_ring → OrderedRing<Int> {
         lt_split: λ x y h z => Int::lt_split(h, z),
         le_of_not_lt: λ x y h => ile_of_not_lt(y, x, h),
         not_lt_of_le: λ x y h => not_lt_of_ge(x, y, h),
+        le_refl: ile_refl,
+        le_trans: λ x y z h g => ile_trans(x, y, z, h, g),
+        le_of_same: λ x y h => le_respects(x, x, x, y, Refl(), h, ile_refl(x)),
         le_antisymm: λ x y h g => ile_antisym(x, y, h, g),
         zero_lt_one: lt_isucc_self(OfNat(0)),
         add_lt: λ x y h z => le_respects(iadd(isucc(x), z), isucc(iadd(x, z)), iadd(y, z), iadd(y, z), isucc_add(x, z), Refl(), iadd_le_mono_r(isucc(x), y, z, h)),
         mul_pos: λ x y hx hy => imul_pos(x, y, hx, hy),
-        pos_of_mul_pos: λ x y hx h => ilt_of_mul_lt_mul_l(OfNat(0), y, x, hx, lt_respects(OfNat(0), imul(x, OfNat(0)), imul(x, y), imul(x, y), sym(_, _, imul_zero(x)), Refl(), h)),
+        pos_of_mul_pos: λ x y hx h => ilt_of_mul_lt_mul_l(OfNat(0), y, x, hx, lt_respects(OfNat(0), imul(x, OfNat(0)), imul(x, y), imul(x, y), imul_zero(x).symm, Refl(), h)),
     }
 }
+
+inst fn Int::same_decidable → DecidableRel<Int>(λ x y => x = y) { DecidableRel::mk(λ x y => (Int::eq_decide: Decide<x = y>).dec) }
 
 // `a % b` is never negative, and `b * (a / b) + a % b = a`.
 instance Operator::Div<Int> {
@@ -65,3 +72,5 @@ instance Operator::Div<Int> {
 instance Operator::Rem<Int> {
     rem := imod
 }
+
+inst fn Int::short → Short<Int> { Short { short: λ x => ⟨x, Refl()⟩ } }

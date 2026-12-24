@@ -78,7 +78,7 @@ namespace Native {
             tests: List<Nat>
         }
 
-        // Worth computing before a loop: a word that takes an instruction, or the place of a table. A constant or a test is
+        // Worth computing before a loop: a word that takes an instruction, lanes, or the place of a table. A constant or a test is
         // found too, since others need it, but isn't kept in a register for that.
         fn moves_out(o: Op) → Bool {
             match o {
@@ -98,6 +98,12 @@ namespace Native {
                 bit_of_word(_) => true,
                 word_of_bit(_) => true,
                 select(_) => true,
+                lanes(_, o) => match o {
+                    // The buffer may change.
+                    load_lanes(_) => false,
+                    store_lanes(_) => false,
+                    _ => true
+                },
                 _ => false
             }
         }
@@ -185,6 +191,17 @@ namespace Native {
             }
         }
 
+        fn those_before(xs: List<Option<Holding>>) → List<Nat> {
+            match xs {
+                Nil => Nil,
+                Cons(x, _) with (ih) => match is_before(x) {
+                    None => ih,
+                    Some(n) => Cons(n, ih)
+                }
+            }
+        }
+
+        // In `a && b`, `a` may be the same in every round. That is a test of its own.
         fn asks_before(o: Op, xs: List<Option<Holding>>, s: Same) → Same {
             match o {
                 compare(k, w) => match k {
@@ -198,6 +215,7 @@ namespace Native {
                         }
                     }
                 },
+                logic(_) => s with { tests = append(those_before(xs), s.tests) },
                 _ => s
             }
         }

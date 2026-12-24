@@ -27,7 +27,7 @@ pub use heather_elab_v2_arena::registry;
 mod registry_cache;
 use heather_elab_v2_arena::sha;
 mod reference;
-pub use reference::{Report, reference};
+pub use reference::{Report, reference, reference_where};
 mod receipt;
 mod schedule;
 mod storage;
@@ -59,6 +59,7 @@ impl Declared {
             match &decl.kind.item {
                 Item::Import(_) | Item::Namespace(..) | Item::Mutual(_) | Item::Register(..)
                 | Item::LinkedDesignation(..) => continue,
+                Item::Inductive(..) if ast.arguments_of(s::DeclId(i as u32)).is_some() => continue,
                 // `generate ext(P);` has the syntax of an axiom. The kernel checks what it makes.
                 Item::Axiom(..) if !matches!(derive_wire::request(ast, s::DeclId(i as u32)), Ok(None)) => {}
                 Item::Axiom(h, _) => found.axioms.push(ast[h.name.kind].to_owned()),
@@ -203,6 +204,8 @@ enum Shape {
     /// function with a measure, and the form is also that of the function.
     Terms(Form, bool),
     Block(BlockForm),
+    /// Functions or theorems that call each other, with a form for each row.
+    Together(Vec<Form>),
 }
 
 const LATE_IMPORT: &str = "imports must come before the first declaration";
@@ -265,6 +268,7 @@ fn scoped_ast(source: &str) -> s::Ast<'_> {
     let mut ast = s::parse_file(source);
     ast.splice_sections();
     ast.add_rules();
+    ast.join_recursions(source);
     for root in std::mem::take(&mut ast.roots) { visit(&mut ast, root, &mut Vec::new()) }
     ast
 }
@@ -304,6 +308,35 @@ impl<'a> Unit<'a> {
         let defaults: HashMap<_, _> = ast.defaults.iter().copied().collect();
         let end = ast.tokens.partition_point(|t| t.kind != s::Kind::Eof);
         let tokens = digest(&token_bytes(source, &ast.tokens[..end]));
+        // What callers see of a header besides the type, as in the name and the
+        // default of a parameter.
+        let headed = |tag: u8, public: bool, instance: bool, hidden: bool, h: &s::Header, lends: Option<&Lends>| {
+            let mut facts = vec![tag, public as u8, instance as u8, hidden as u8];
+            // Defaults refer to universes by name, callers supply them by position.
+            facts.extend((h.universes.len() as u64).to_le_bytes());
+            for u in &h.universes { field(&mut facts, ast[u.kind].as_bytes()); }
+            for p in &h.params {
+                facts.push(p.kind.mode as u8);
+                field(&mut facts, ast[p.kind.name.kind].as_bytes());
+                // Callers insert omitted arguments. Hash token boundaries and spelling,
+                // independent of trivia, source offsets and parser-local expression IDs.
+                if let Some(&value) = defaults.get(&p.kind.ty) {
+                    facts.push(1);
+                    let span = ast[value].span;
+                    let start = ast.tokens.partition_point(|t| t.span.start < span.start);
+                    let end = ast.tokens.partition_point(|t| t.span.start < span.end);
+                    field(&mut facts, &token_bytes(source, &ast.tokens[start..end]));
+                } else { facts.push(0); }
+            }
+            if let Some(lends) = lends { field(&mut facts, &lends.facts()); }
+            digest(&facts)
+        };
+        let given = |h: &s::Header| -> Vec<s::ExprId> { h.params.iter().filter_map(|p| defaults.get(&p.kind.ty).copied()).collect() };
+        let form_of = |h: &s::Header, lends, instance, private| {
+            let plain = h.params.iter().all(|p| p.kind.mode == s::Mode::Explicit) && given(h).is_empty();
+            let params = if plain { vec![] } else { h.params.iter().map(|p| (p.kind.mode, ast[p.kind.name.kind].to_owned())).collect() };
+            Form { params, generic: h.params.partition_point(|p| p.kind.generic), lends, instance, private, equation: None, notation: Module::notation_of(&ast, h) }
+        };
         for &id in &ast.roots {
             let (scope, id) = leaf(&ast, id);
             let decl = &ast[id];
@@ -340,7 +373,7 @@ impl<'a> Unit<'a> {
                     }
                     let tag = if req.kind == "ext" { 2 } else { 1 };
                     rows.push((req.name(), tag, digest(req.kind.as_bytes())));
-                    forms.insert(widths.len(), Shape::Terms(Form { instance: req.kind == "decidable_eq", ..Form::default() }, false));
+                    forms.insert(widths.len(), Shape::Terms(Form { instance: req.kind != "ext", ..Form::default() }, false));
                     widths.push(1);
                     derives.push(req);
                     continue
@@ -349,6 +382,44 @@ impl<'a> Unit<'a> {
                 Item::Fn(h, ..) if hidden || modifier == Some("interface") => (h, MODULE_OPAQUE),
                 Item::Fn(h, ..) => (h, 1),
                 Item::Theorem(h, ..) => (h, 2),
+                Item::Mutual(ids) if ast.is_recursion(id) => {
+                    let mut members = vec![];
+                    for &id in ids {
+                        let (decl, modifier) = (&ast[id], Module::modifier(&ast, id));
+                        let hidden = modifier == Some("priv");
+                        let (h, tag, lends) = match &decl.kind.item {
+                            Item::Fn(h, result, _) => (h, if hidden || modifier == Some("interface") { MODULE_OPAQUE } else { 1 }, Lends::of(&ast, &h.params, *result)),
+                            Item::Theorem(h, ..) => (h, 2, None),
+                            _ => return Err(refuse(decl.span, "unsupported declaration")),
+                        };
+                        let facts = headed(tag, decl.kind.public, false, hidden, h, lends.as_ref());
+                        let tactics: Vec<_> = given(h).into_iter().filter_map(|x| Some(default_tactic(&ast, x)?.to_owned())).collect();
+                        if !tactics.is_empty() { runs.push((ast[h.name.kind], tactics)); }
+                        let own: String = Module::qualifier(&ast, id).iter().map(|n| format!("{}::", ast[n.kind])).collect();
+                        members.push((format!("{scope}{own}{}", ast[h.name.kind]), tag, facts, form_of(h, lends, false, hidden)));
+                    }
+                    let (theorem, count) = (members[0].1 == 2, members.len() as u32);
+                    // What they share is hidden if all of them are.
+                    let tag = members.iter().map(|m| m.1).min().unwrap_or(1);
+                    let shared = Form { private: members.iter().all(|m| m.3.private), ..Form::default() };
+                    let facts = digest(&members.iter().flat_map(|m| m.2).collect::<Vec<_>>());
+                    let all = format!("{}#all", members[0].0);
+                    let ends = [("#step", tag, None), ("", tag, Some(2)), ("#agrees", 2, None), ("_eq", 2, None)];
+                    let mut made: Vec<(Row, Form)> = ends[usize::from(theorem)..if theorem { 2 } else { 4 }].iter()
+                        .map(|&(end, tag, equation)| ((format!("{all}{end}"), tag, facts), Form { equation: equation.filter(|_| !theorem), ..shared.clone() })).collect();
+                    made.extend(members.iter().map(|(name, tag, facts, form)| ((name.clone(), *tag, *facts), Form { equation: (!theorem).then_some(count), ..form.clone() })));
+                    if !theorem {
+                        made.extend(members.iter().map(|(name, _, facts, form)| ((format!("{name}_eq"), 2, *facts), Form { lends: None, notation: None, ..form.clone() })));
+                    }
+                    let opaque = |name: &str| members.iter().any(|m| m.1 == MODULE_OPAQUE && name.strip_prefix(&*m.0).is_some_and(|end| end.is_empty() || end == "_eq"))
+                        || tag == MODULE_OPAQUE && name.starts_with(&all);
+                    private.extend(made.iter().map(|m| &m.0.0).filter(|name| opaque(name)).cloned());
+                    let (new, all): (Vec<_>, Vec<_>) = made.into_iter().unzip();
+                    forms.insert(widths.len(), Shape::Together(all));
+                    widths.push(new.len());
+                    rows.extend(new);
+                    continue
+                }
                 Item::Inductive(..) | Item::Struct(..) | Item::Coinductive(..) | Item::Mutual(_) => {
                     // The entire nominal declaration is public, including constructor
                     // argument modes, names, defaults and ordered universe binders.
@@ -364,7 +435,22 @@ impl<'a> Unit<'a> {
                         }
                     }
                     let path = Module::qualifier(&ast, id);
-                    let facts = if let Some(first) = path.first() {
+                    let facts = if let Some(members) = ast.arguments_of(id) {
+                        // Only the parameters say what is in it.
+                        let headers = members.iter().filter_map(|&id| match &ast[id].kind.item { Item::Fn(h, ..) | Item::Theorem(h, ..) => Some(h), _ => None });
+                        let mut facts = vec![];
+                        for h in headers {
+                            facts.extend((h.params.len() as u64).to_le_bytes());
+                            for p in &h.params {
+                                let span = ast[p.kind.ty].span;
+                                let [start, end] = [span.start, span.end].map(|at| ast.tokens.partition_point(|t| t.span.start < at));
+                                facts.push(p.kind.mode as u8);
+                                field(&mut facts, ast[p.kind.name.kind].as_bytes());
+                                field(&mut facts, &token_bytes(source, &ast.tokens[start..end]));
+                            }
+                        }
+                        digest(&facts)
+                    } else if let Some(first) = path.first() {
                         // The scope is already part of each slot name. Exclude
                         // just the prefix and its separators from nominal facts.
                         let i = tokens.partition_point(|t| t.span.start < first.span.start);
@@ -385,38 +471,16 @@ impl<'a> Unit<'a> {
                 }
                 _ => return Err(refuse(decl.span, "unsupported declaration")),
             };
-            let mut facts = vec![tag, decl.kind.public as u8, decl.kind.instance as u8, hidden as u8];
-            // Defaults refer to universes by name, callers supply them by position.
-            facts.extend((h.universes.len() as u64).to_le_bytes());
-            for u in &h.universes {
-                field(&mut facts, ast[u.kind].as_bytes());
-            }
-            for p in &h.params {
-                facts.push(p.kind.mode as u8);
-                field(&mut facts, ast[p.kind.name.kind].as_bytes());
-                // Callers insert omitted arguments. Hash token boundaries and spelling,
-                // independent of trivia, source offsets and parser-local expression IDs.
-                if let Some(&value) = defaults.get(&p.kind.ty) {
-                    facts.push(1);
-                    let span = ast[value].span;
-                    let start = ast.tokens.partition_point(|t| t.span.start < span.start);
-                    let end = ast.tokens.partition_point(|t| t.span.start < span.end);
-                    field(&mut facts, &token_bytes(source, &ast.tokens[start..end]));
-                } else {
-                    facts.push(0);
-                }
-            }
             let lends = match &decl.kind.item {
                 Item::Fn(h, result, _) if !decl.kind.instance => Lends::of(&ast, &h.params, *result),
                 _ => None,
             };
-            if let Some(lends) = &lends { field(&mut facts, &lends.facts()); }
             let name = if decl.kind.instance && ast[h.name.kind] == "instance"
                 && ast.syntax.iter().any(|s| matches!(s, s::Surface::Instance(root) if *root == id)) {
                 format!("$instance{}", rows.len())
             } else { format!("{scope}{}", ast[h.name.kind]) };
             if hidden { private.insert(name.clone()); }
-            let facts = digest(&facts);
+            let facts = headed(tag, decl.kind.public, decl.kind.instance, hidden, h, lends.as_ref());
             // The loops in a function are declarations of their own.
             let before = rows.len();
             if let Item::Fn(_, _, body) = &decl.kind.item && !decl.kind.instance {
@@ -428,12 +492,9 @@ impl<'a> Unit<'a> {
             }
             let loops = rows.len() - before;
             let measured = ast.has_equation(id);
-            let given = || h.params.iter().filter_map(|p| defaults.get(&p.kind.ty));
-            let tactics: Vec<_> = given().filter_map(|&x| Some(default_tactic(&ast, x)?.to_owned())).collect();
+            let tactics: Vec<_> = given(h).into_iter().filter_map(|x| Some(default_tactic(&ast, x)?.to_owned())).collect();
             if !tactics.is_empty() { runs.push((ast[h.name.kind], tactics)); }
-            let plain = h.params.iter().all(|p| p.kind.mode == s::Mode::Explicit) && given().next().is_none();
-            let params = if plain { vec![] } else { h.params.iter().map(|p| (p.kind.mode, ast[p.kind.name.kind].to_owned())).collect() };
-            forms.insert(widths.len(), Shape::Terms(Form { params, generic: h.params.partition_point(|p| p.kind.generic), lends, instance: decl.kind.instance, private: hidden, notation: Module::notation_of(&ast, h) }, measured));
+            forms.insert(widths.len(), Shape::Terms(form_of(h, lends, decl.kind.instance, hidden), measured));
             if measured {
                 if tag == MODULE_OPAQUE {
                     private.insert(format!("{name}#step"));

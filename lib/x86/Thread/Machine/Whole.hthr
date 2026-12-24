@@ -94,13 +94,13 @@ namespace Around {
                 have step: Processor::Step(isa, cfg.profile, cfg.cpu(j), Config::isRam(cfg), Table::get(s.processors, j), e, c) = eq_subst_l(|i: Fin(n)| Processor::Step(isa, cfg.profile, cfg.cpu(i), Config::isRam(cfg), Table::get(s.processors, i), e, c), is, step);
                 have served: Machine::Serve<_>(_, cfg, Memory::x86Memory(cfg.profile), s, j, e, s') = eq_subst_l(|i: Fin(n)| Machine::Serve<_>(_, cfg, Memory::x86Memory(cfg.profile), s, i, e, s'), is, served);
                 have now: Table::get(Table::set(s.processors, i, c), j) == c = eq_subst_r(|i: Fin(n)| Table::get(Table::set(s.processors, i, c), j) == c, is, mine_key(s.processors, j, c));
-                Around::mine(e, c, same_image(|i: Fin(n)| Label::processor(i, e), flip(is)), step, now, tells(b.placed, b.holding, served))
+                Around::mine(e, c, same_image(|i: Fin(n)| Label::processor(i, e), is), step, now, tells(b.placed, b.holding, served))
             },
             Inr(other) => {
                 have holding: Holding(_, own, f, t, j, s'.mem, mem) = others(i, e, s', b, turned_fin(i, j, other), harmless, served);
                 Around::outside(Untroubled::moved(b, Table::get(Table::set(s.processors, i, c), j), s'.mem, others_key(s.processors, i, c, j, other), holding), |x, is| {
                     have who: i == j = same_image(|l: Label(n)| who(l, j), is);
-                    impossible_tf(chain(flip(self_fin(j)), eq_subst_r(|i: Fin(n)| beq(j, i) == false, who, other)))
+                    impossible_tf(Eq::trans(self_fin(j), eq_subst_r(|i: Fin(n)| beq(j, i) == false, who, other)))
                 })
             }
         }

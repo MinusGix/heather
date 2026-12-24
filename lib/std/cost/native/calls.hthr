@@ -3,8 +3,8 @@
 // `twice` calls `mix` two times. What `mix` takes is a theorem of its own, and the one about
 // `twice` uses it:
 //
-//     mix_native.call_time_le(operations, λ a b => 3)
-//     twice_native.call_time_le(operations, λ a b => 9)       3 and 1 for each call, and a `-`
+//     mix::native.call_time_le(operations, λ a b => 3)
+//     twice::native.call_time_le(operations, λ a b => 9)       3 and 1 for each call, and a `-`
 //
 // `call_time_le` is about each program that has `twice` and what `twice` calls (`Linked`), and
 // about its runs in which calls go at most `depth` deep (`RunsTo`), for all depths. A call costs
@@ -57,7 +57,7 @@ namespace Native {
     theorem once_at_most(p: Prices, D: Does(), clock: Clock(D), others: Others(), f: Routine, { body: Option<Body(f)> }, { c: Body(f) }, found: body = Some(c), v: Vals(f.params), x: Left(f.ways), most: ℕ, fits: ∀ h: Goes(D, f.ways, _, c)(start(f.params, v), x), time(p, D, clock, f.ways, _, c)(_, x, h) <= most):
         ∀ h: RunsOnce(D, f, body, v, x), once_time(p, D, clock, others, f, body, v, x)(h) <= p.call + most
     {
-        along(λ body => ∀ h: RunsOnce(D, f, body, v, x), once_time(p, D, clock, others, f, body, v, x)(h) <= p.call + most, flip(found), λ h => add_le_mono(_, _, _, _, le_refl(p.call), fits(h)))
+        along(λ body => ∀ h: RunsOnce(D, f, body, v, x), once_time(p, D, clock, others, f, body, v, x)(h) <= p.call + most, found.symm, λ h => add_le_mono(_, _, _, _, le_refl(p.call), fits(h)))
     }
 
     // ## What one claims

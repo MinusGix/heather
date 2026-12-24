@@ -99,7 +99,7 @@ namespace Multiset<A: Compare> {
 
     fn size(m: Multiset<A>) → Nat { len(m.elems) }
 
-    theorem size_of(xs: List<A>): of(xs).size() = len(xs) { sym(len(xs), len(xs.sort()), perm_len(xs, xs.sort(), List::perm_sort(xs))) }
+    theorem size_of(xs: List<A>): of(xs).size() = len(xs) { perm_len(xs, xs.sort(), List::perm_sort(xs)).symm }
 
     theorem size_add(m, n: Multiset<A>): (m + n).size() = m.size() + n.size() {
         rw(size_of(m.elems ++ n.elems));
@@ -133,14 +133,17 @@ namespace Multiset<A: Compare> {
         ext(λ a => by ground(count_add(m + n, k, a), count_add(m, n, a), count_add(m, n + k, a), count_add(n, k, a)))
     }
 
-    theorem add_left_comm(m, n, k: Multiset<A>): m + (n + k) = n + (m + k) { chain(flip(add_assoc(m, n, k)), chain(by rw(add_comm(m, n)), add_assoc(n, m, k))) }
-
     theorem empty_add(m: Multiset<A>): empty + m = m { ext(λ a => count_add(empty, m, a)) }
+
+    theorem add_empty(m: Multiset<A>): m + empty = m {
+        rw(add_comm(m, empty));
+        empty_add(m)
+    }
 
     instance Setoid<Multiset<A>> {
         same := λ m n => m = n,
         refl := λ m => Refl(),
-        symm := λ m n h => sym(m, n, h),
+        symm := λ m n h => h.symm,
         trans := λ m n k h g => trans(m, n, k, h, g),
     }
 
@@ -163,6 +166,20 @@ namespace Multiset<A: Compare> {
     theorem add_sub({ m, n: Multiset<A> }, h: m <= n): m + (n - m) = n { ext(λ a => by ground(count_add(m, n - m, a), count_sub(n, m, a), h(a))) }
 
     theorem le_antisymm({ m, n: Multiset<A> }, h: m <= n, g: n <= m): m = n { ext(λ a => le_antisym(m.count(a), n.count(a), h(a), g(a))) }
+
+    instance Discrete<Multiset<A>> { eq_of_same := λ m n h => h }
+
+    instance PartialOrder<Multiset<A>> {
+        le := le,
+        le_refl := λ m a => le_refl(m.count(a)),
+        le_trans := λ m n k h g a => le_trans(m.count(a), n.count(a), k.count(a), h(a), g(a)),
+        le_of_same := λ m n h a => {
+            have same: m = n := h;
+            rw(same);
+            le_refl(n.count(a))
+        },
+        le_antisymm := λ m n h g => le_antisymm(h, g),
+    }
 
     theorem of_append(xs, ys: List<A>): of(xs ++ ys) = of(xs) + of(ys) {
         ext(λ a => {

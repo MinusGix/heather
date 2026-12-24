@@ -1,0 +1,102 @@
+// What SSE2 does with lanes in another way than a program says it, for one word.
+//
+// `lanes_forms` has the same for all lanes. These are apart, since who imports it needn't see what
+// `bv_decide` brings along.
+import std::core;
+import std::data::bitvec::core;
+import std::data::bitvec::resize;
+import std::num::operators;
+import std::tactic::bv_decide;
+import self::value;
+import self::op;
+
+namespace Native {
+    namespace Form {
+        fn top_bit(w: Width) → BitVec(bits(w)) { BitVec::ofNat(pow(2, bits(w) - 1)) }
+
+        // SSE2 compares only with a sign. With the top bit of both sides turned over, that is the order without one.
+        theorem turned_over(w: Width, x, y: BitVec(bits(w))): BitVec::unsigned_lt_bit(x, y) == BitVec::signed_lt_bit(BitVec::bxor(x, top_bit(w)), BitVec::bxor(y, top_bit(w))) {
+            match w generalizing (x, y) {
+                w8 => by bv_decide,
+                w16 => by bv_decide,
+                w32 => by bv_decide,
+                w64 => by bv_decide
+            }
+        }
+
+        theorem at_most(w: Width, x, y: BitVec(bits(w))): BitVec::unsigned_le_bit(x, y) == Bool::not(BitVec::unsigned_lt_bit(y, x)) {
+            match w generalizing (x, y) {
+                w8 => by bv_decide,
+                w16 => by bv_decide,
+                w32 => by bv_decide,
+                w64 => by bv_decide
+            }
+        }
+
+        theorem complement_is(w: Width, x: BitVec(bits(w))): BitVec::complement(x) == BitVec::bxor(x, BitVec::all_ones()) {
+            match w generalizing (x) {
+                w8 => by bv_decide,
+                w16 => by bv_decide,
+                w32 => by bv_decide,
+                w64 => by bv_decide
+            }
+        }
+
+        theorem neg_is(w: Width, x: BitVec(bits(w))): BitVec::neg(x) == BitVec::sub(BitVec::ofNat(0), x) {
+            match w generalizing (x) {
+                w8 => by bv_decide,
+                w16 => by bv_decide,
+                w32 => by bv_decide,
+                w64 => by bv_decide
+            }
+        }
+
+        // ## Longer words
+        // `x.resize(m)` and `x.sresize(m)`, with the word last, so that they are functions on a lane.
+        fn resized({ n: Nat }, m: Nat, x: BitVec(n)) → BitVec(m) { BitVec::resize(x, m) }
+
+        fn signed_resized({ n: Nat }, m: Nat, x: BitVec(n)) → BitVec(m) { BitVec::sresize(x, m) }
+
+        // With a zero on top.
+        theorem resized_is(v: Width, m: Nat, x: BitVec(bits(v))): resized(m, x) == pair_of(m, x, BitVec::ofNat(0)) {
+            match v generalizing (x) {
+                _ => Refl()
+            }
+        }
+
+        theorem at_most_twice(v: Width): bits(v) <= bits(wider(v)) {
+            match v {
+                _ => le_of_leb(_, _, Refl())
+            }
+        }
+
+        // In two steps.
+        theorem resized_by(n, m, k: Nat, fits: n <= m, x: BitVec(n)): resized(k, x) == resized(k, resized(m, x)) { BitVec::resize_widened(n, m, fits, x, k) }
+
+        // The sign goes to the bits above it when it is turned over and taken off again.
+        fn sign_at(v: Width, m: Nat) → BitVec(m) { BitVec::ofNat(pow(2, bits(v) - 1)) }
+
+        theorem signed_is(v, w: Width, h: leb(Succ(bits(v)), bits(w)) == true, x: BitVec(bits(v))): signed_resized(bits(w), x) == BitVec::sub(BitVec::bxor(resized(bits(w), x), sign_at(v, bits(w))), sign_at(v, bits(w))) {
+            match v generalizing (h, x) {
+                w8 => match w generalizing (h) {
+                    w8 => impossible_ft(h),
+                    w16 => by bv_decide,
+                    w32 => by bv_decide,
+                    w64 => by bv_decide
+                },
+                w16 => match w generalizing (h) {
+                    w32 => by bv_decide,
+                    w64 => by bv_decide,
+                    _ => impossible_ft(h)
+                },
+                w32 => match w generalizing (h) {
+                    w64 => by bv_decide,
+                    _ => impossible_ft(h)
+                },
+                w64 => match w generalizing (h) {
+                    _ => impossible_ft(h)
+                }
+            }
+        }
+    }
+}

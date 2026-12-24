@@ -1,0 +1,65 @@
+# What takes too long for each push. All of it is about the kernels, which
+# nothing else checks. scripts/master-status shows a line when one of these
+# failed on master, so whoever runs the tests sees it.
+#
+# It runs every night on master (Minus, 2026-12-24), and by hand: Actions,
+# "Nightly checks", "Run workflow".
+name: Nightly checks
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 8 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  # The checker in Lean, which has a proof (lean/k1/README.md). It doesn't finish
+  # every declaration (issues/k1-lean-checker-too-slow.md), but may refuse none.
+  lean:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/toolchain
+      - name: Build the checker
+        working-directory: lean/k1
+        run: |
+          curl -sSfL https://github.com/leanprover/elan/releases/download/v4.1.2/elan-x86_64-unknown-linux-gnu.tar.gz | tar xz -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/elan-init" -y --no-modify-path --default-toolchain none
+          "$HOME/.elan/bin/lake" build check
+      - name: All of std in one file
+        run: |
+          (cd lib && find std -name '*.hthr' | LC_ALL=C sort | sed 's|\.hthr$||; s|/|::|g; s|.*|import &;|') > all.hthr
+          cargo build --release -p heather-k1-cli
+          MEMORY_GIB=12 CPU_SECONDS=7200 scripts/capped target/release/heather check --root lib --wire-out all.k1 all.hthr
+      # A process can take 4.5 GB, so two at once.
+      - name: Check it
+        run: |
+          seq 0 2 | xargs -P 2 -I PART sh -c 'lean/k1/.lake/build/bin/check all.k1 100000 PART 3 > PART.log 2>&1 || true'
+          grep -hE ' refused: |needs more steps' ./[0-2].log || true
+          tail -qn 1 ./[0-2].log
+          test "$(grep -hE '^[0-9]+ declarations, .*: 0 refused, ' ./[0-2].log | wc -l)" = 3
+
+  # Mistakes in the small kernel, each of which a test has to notice.
+  mutants:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/toolchain
+      - run: scripts/kernel-mutants --kind chosen
+
+  # The small kernel against the last version that compared no spellings, on
+  # damaged declarations. Each run has other ones.
+  damage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      BASE: 854582137cc17a99744c893b4e510022d1e7a46e
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/toolchain
+      - run: git fetch --quiet --depth 1 origin "$BASE"
+      - run: scripts/kernel-damage --base "$BASE" --count 100000 --from "$((GITHUB_RUN_NUMBER * 100000))"

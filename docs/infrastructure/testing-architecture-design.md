@@ -28,7 +28,7 @@ ends there and says `== stopped at: … ==`. Otherwise it ends with
 
 Clippy stops nothing. What it says stands above that last line, with
 `== lints: passed ==` or `== lints: FAILED ==`, and a lint makes the run fail even if every
-test passes. `scripts/test --lints` runs clippy alone, in a few seconds after an edit.
+test passes. `scripts/test --lints` runs clippy and `scripts/issue check` alone, in a few seconds after an edit.
 GitHub runs the same with the newest stable Rust, whose clippy often knows more. If yours is
 older, a line says so and gives the command that uses GitHub's.
 
@@ -91,8 +91,46 @@ is shown until the next full run of `master`.
 
 ## 4. GitHub
 
-`.github/workflows/web.yml` runs `scripts/test`
+`.github/workflows/web.yml` does what `scripts/test` does
 after a push to `master` or `claude/next`, unless it changed only `issues/` or `work/`.
+Several machines share the work:
+
+| Job | What it does |
+| --- | --- |
+| `library` | `scripts/test --library`: the scripts' own tests, and all of `lib/` from nothing. The others take over the checked modules |
+| `lints` | `scripts/test --lints` |
+| `small-kernel`, `programs`, `race`, `cli`, `rest` | `scripts/test --part PART`. `PARTS` in `scripts/run-test-binaries` says which file is where, and one that isn't named there is in `rest` |
+| `result` | Prints the counts of all parts together and what failed |
+
 `claude/next` is where finished branches are tested together before they go to `master`. A run that has started
 ends, and of the pushes that come meanwhile the newest is next. It uses the newest stable
-Rust, so a new lint can turn it red without a change here. It doesn't write the record of §3.
+Rust, so a new lint can turn it red without a change here. It doesn't write the record of §3,
+but `scripts/master-status` asks GitHub how the last run on `master` ended, and shows that too.
+
+`.github/workflows/nightly.yml` has what takes too long for each push: the checker in Lean over all
+of `std`, mistakes in the small kernel that a test has to notice (`scripts/kernel-mutants --kind chosen`),
+and damaged declarations, other ones in each run (`scripts/kernel-damage`). It starts by hand, and at the
+top of the file is what it needs to start each night. If a part fails on `master`, `scripts/master-status`
+names it, and so does the end of every `scripts/test`.
+
+## 5. Before a branch is merged
+
+Two branches can each pass and only fail together: one has a new case of a type, the other
+a `match` over that type, and git sees no conflict. `scripts/try-merge` merges what you have
+committed into the newest `claude/next`, in the checkout of §2, and says what fails there:
+
+| Command | What it tries |
+| --- | --- |
+| `scripts/try-merge` | Your commit, merged into `claude/next` |
+| `scripts/try-merge claude/a claude/b` | These branches of GitHub, one after the other |
+| `scripts/try-merge claude/a -- -p heather-k1-cli --test cli` | The same, with these tests |
+| `scripts/try-merge --onto master` | Merged into `master` |
+
+It runs `scripts/test --checks`, and then the tests that read all of `lib/` or the examples and
+every test file that one of the two sides has changed since they parted. What fails runs again
+without the branch, so it can say `It passes on claude/next alone`. It ends with
+`== merge: nothing new fails ==` or with the number of new failures.
+
+It leaves out `library.rs`, the small kernel's lists, which take several minutes. Those, and
+everything else, are for the full run on your branch. The first run builds in the new
+checkout, which takes some minutes and up to 20 GB. A later one builds and checks what differs.

@@ -119,6 +119,11 @@ impl Elab<'_, '_> {
         let ls = self.a.levels.fresh_args(self.module.arity(id))?;
         let head = self.a.put(Global(id, ls))?;
         let goal = self.a.apply(head, args)?;
+        // A type can have an instance in it that is still to be found, such as
+        // the order of a `FinSet<A>`. In an arm of a `match` no comparison can
+        // tell it, since the arm has a constructor for the variable.
+        // One can need another, so go on as long as some are found.
+        while !self.pending.is_empty() && self.a.unsolved(goal)? != 0 && self.resolve_known()? {}
         let mark = self.a.mark();
         match self.instance_from(goal) {
             Ok((found, by)) => Ok(Some((found, self.a.zonk(goal)?, by))),
@@ -187,10 +192,17 @@ impl Elab<'_, '_> {
             let t = expected.unwrap_or(E::NAT);
             return Ok((self.check(a, t, d)?, self.check(b, t, d)?, t))
         }
-        let (first, second) = if numbers[0] { (b, a) } else { (a, b) };
+        let turned = self.second_tells(a, b);
+        let (first, second) = if turned { (b, a) } else { (a, b) };
         let (x, t) = self.first_operand(first, expected, d)?;
         let y = self.other_operand(first, t, second, None, d)?;
-        Ok(if numbers[0] { (y, x, t) } else { (x, y, t) })
+        Ok(if turned { (y, x, t) } else { (x, y, t) })
+    }
+
+    /// Whether `b` says what the type is, because `a` is a literal: `2 + x`,
+    /// and `[1] + m` for a multiset `m`.
+    pub(super) fn second_tells(&self, a: Index, b: Index) -> bool {
+        !self.only_numbers(b) && (self.only_numbers(a) || self.only_listed(a) && !self.only_listed(b))
     }
 
     /// The operand that says what the type is.
@@ -231,7 +243,7 @@ impl Elab<'_, '_> {
         let relation = relates(symbol);
         let (low, high) = if swap { (b, a) } else { (a, b) };
         if symbol == "<=" && let Some(x) = self.bars(low) { return self.within(x, high, d) }
-        if self.module.operations().is_none() && !self.has_algebra() && !self.has_declared() && matches!(symbol, "*" | "<" | "<=") {
+        if self.module.operations().is_none() && !self.has_declared() && matches!(symbol, "*" | "<" | "<=") {
             return Err(omega::MISSING_ARITHMETIC.into())
         }
         if relation && self.only_numbers(a) && self.only_numbers(b) && let Some(ty) = self.numbers_of(symbol)? {
@@ -276,7 +288,6 @@ impl Elab<'_, '_> {
                 let i = ["+", "*", "<=", "<"].iter().position(|s| *s == symbol).unwrap();
                 match self.module.operations() {
                     Some(ops) => Some(ops[i]),
-                    None if self.has_algebra() => None,
                     // Structural addition, recursive in the right argument.
                     None if symbol == "+" => {
                         let motive = self.a.put(Lam(E::NAT, E::NAT))?;
@@ -310,10 +321,6 @@ impl Elab<'_, '_> {
             }))
         };
         if let Some(x) = self.operator_at(class, method, carrier, &given, d)? { return Ok(x) }
-        let field = if matches!(method, "add" | "mul" | "le" | "lt" | "sub") { Some(method) } else { None };
-        if self.has_algebra() && let Some(field) = field && let Some((f, _)) = self.algebra_op(carrier, field)? {
-            return self.a.apply(f, &given)
-        }
         Err(self.no_operator(symbol, class, carrier))
     }
 
@@ -372,7 +379,8 @@ impl Elab<'_, '_> {
     }
 
     /// The size of a value of a recursive type: how many constructors with parts
-    /// of the same type it is made of. For a list that is its length.
+    /// of the same type it is made of. For a list that is its length. Types that
+    /// are defined together count as one.
     fn size(&mut self, i: Index, d: usize) -> Result<E> {
         const WHY: &str = "expected a recursive type";
         let (x, ty) = self.infer(i, d)?;
@@ -380,15 +388,20 @@ impl Elab<'_, '_> {
         let (Global(id, ls), params) = self.a.head_args(ty) else { return Err(WHY.into()) };
         let family = self.module.families.get(&id).ok_or(WHY)?;
         // A field that is a function has no end of parts.
-        ensure(family.recursive() && family.members == 1 && family.indices == 0 && !family.co
-            && family.ctors.iter().all(|c| c.children.iter().all(|c| c.2 == 0)), WHY)?;
+        ensure(family.recursive() && !family.co, WHY)?;
+        let members: Vec<_> = family.block().map(|id| (id, &self.module.families[&id])).collect();
+        ensure(members.iter().all(|(_, f)| f.indices == 0 && f.ctors.iter().all(|c| c.children.iter().all(|c| c.2 == 0))), WHY)?;
         let zero = self.a.levels.put(k::LevelExpr::zero())?;
         let rec = self.a.levels.rec(family.rec, ls, zero)?;
         let rec = self.a.put(rec)?;
         let mut size = self.a.apply(rec, &params)?;
-        let motive = self.a.put(Lam(ty, E::NAT))?;
-        size = self.a.put(App(size, motive))?;
-        for (k, shape) in family.ctors.iter().enumerate() {
+        for &(id, _) in &members {
+            let ty = self.a.put(Global(id, ls))?;
+            let ty = self.a.apply(ty, &params)?;
+            let motive = self.a.put(Lam(ty, E::NAT))?;
+            size = self.a.put(App(size, motive))?;
+        }
+        for (family, k, shape) in members.iter().flat_map(|&(_, f)| f.ctors.iter().enumerate().map(move |(k, c)| (f, k, c))) {
             let start = self.ctx.len();
             let fields = self.a.fields(self.module, family.first_ctor() + k as u32, ls, &params)?;
             self.push_fields(fields, shape.fields)?;
@@ -420,10 +433,6 @@ impl Elab<'_, '_> {
         if let Some(mut m) = self.meaning_of(declared::NEGATE, t, d)? {
             m.apply(self, &[x])?;
             return Ok((m.f, t))
-        }
-        if self.has_algebra() {
-            let (f, _) = self.algebra_op(t, "neg")?.ok_or("missing negation instance")?;
-            return Ok((self.a.put(App(f, x))?, t))
         }
         Err(self.no_operator("-", "Neg", t))
     }
@@ -469,11 +478,6 @@ impl Elab<'_, '_> {
         if let Some(m) = found {
             self.a.attempt(self.module, m.ty, t, true)?;
             return Ok(Some(m.f))
-        }
-        if self.has_algebra() && matches!(text, "0" | "1") && self.a.is_ground(t)
-            && let Some((v, ty)) = self.algebra_op(t, if text == "0" { "zero" } else { "one" })? {
-            self.a.attempt(self.module, ty, t, true)?;
-            return Ok(Some(v))
         }
         // A type variable is no number type unless a class says so.
         if matches!(self.a.get(head), Var(_)) && self.has_declared() {
@@ -554,9 +558,15 @@ impl Elab<'_, '_> {
     /// A proof that there is such a place. It becomes a part of the value, and
     /// goals show it, so a hypothesis that says this comes before `omega`. It
     /// is the one that `xs.at(i)` finds for an argument that is left out: the
-    /// oldest, so that one that is added later changes nothing.
+    /// oldest, so that one that is added later changes nothing. A place in a
+    /// matrix is two numbers, and each half of `i < m ∧ j < n` has its own proof.
     fn inside(&mut self, bound: E, i: Index, d: usize) -> Result<E> {
-        let bound = self.a.zonk(bound)?;
+        let mut bound = self.a.zonk(bound)?;
+        if matches!(self.ast[i].kind, X::Tuple(_)) { bound = self.a.plain(self.module, bound, d)?; }
+        if let Some((_, [p, q])) = self.both_parts(bound, d)? {
+            let (left, right) = (self.inside(p, i, d)?, self.inside(q, i, d)?);
+            return Ok(self.known_call("std::core::logic", "And::mk", &[(left, p), (right, q)])?.0)
+        }
         if self.a.unsolved(bound)? == 0 {
             for depth in 1..=self.ctx.len() {
                 if self.renamed(depth) { continue }

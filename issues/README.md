@@ -30,11 +30,12 @@ Link related issues as [[other-slug]].
 ```
 
 - **Areas and milestones** are owned by `docs/roadmap.md`, which also gives
-  each area its priority; `scripts/issue check` refuses a name it does not
-  list. An area is where the issue's work lands (labels stay free-form
-  topics); a milestone is a result the issue helps reach, possibly in another
-  area (`inductive-compiler` is `language` work serving `it-library`). Give a
-  new issue its area when filing it.
+  each area its priority. `new` and `tag` refuse a name it does not list and
+  say which exist; `check` finds one that was written by hand, and
+  `scripts/test --lints` runs it. An area is where the issue's work lands
+  (labels stay free-form topics); a milestone is a result the issue helps
+  reach, possibly in another area (`inductive-compiler` is `language` work
+  serving `it-library`). Give a new issue its area when filing it.
 - **`milestone: [none]`** records a decision that an issue serves no
   milestone. It stands alone in the list; `areas` counts such issues apart
   from the *unplaced* ones, which nobody has placed yet.
@@ -75,8 +76,8 @@ stayed open for exactly this reason.
 
 The two checks these rules ask for are `scripts/issue garden`: open issues
 whose last log entry says landed, done, closed or merged (close them, filing
-residue first), and open issues nothing links to. `check` repeats both as
-warnings.
+residue first), and open issues nothing links to. `check` only counts
+them.
 
 ## CLI
 
@@ -93,7 +94,7 @@ scripts/issue log <slug> < entry.md                        # dated entry under #
 scripts/issue log <slug> --body-file entry.md              # same, named file
 scripts/issue log <slug> "note"                            # short entries only
 scripts/issue threads                                      # per-thread status counts
-scripts/issue check                                        # lint links/blocked-by
+scripts/issue check                                        # links, areas and milestones that don't exist
 scripts/issue garden [--apply] [--max-sharers N]           # gardener checks; --apply links
 scripts/issue index [-o PATH]                              # markdown index by status, to stdout
 scripts/issue serve [--port 8765] [--open]                 # read-only web viewer

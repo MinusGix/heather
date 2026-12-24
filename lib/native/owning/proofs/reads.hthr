@@ -46,7 +46,7 @@ namespace Places {
         }
     }
 
-    theorem same_past({ s, s2, s3: State }, { p: Path() }, h: Same_to(s, s2, p), g: Same_to(s2, s3, p), again: (e: Path()) → Seen_from(s, p, e) → Seen_from(s2, p, e)): Same_to(s, s3, p) { |e, seen, c, under| chain(g(e, again(e, seen), c, under), h(e, seen, c, under)) }
+    theorem same_past({ s, s2, s3: State }, { p: Path() }, h: Same_to(s, s2, p), g: Same_to(s2, s3, p), again: (e: Path()) → Seen_from(s, p, e) → Seen_from(s2, p, e)): Same_to(s, s3, p) { |e, seen, c, under| g(e, again(e, seen), c, under).trans(h(e, seen, c, under)) }
 
     theorem not_both_under({ p, q: Path() }, c: Path(), a: Apart(p, q), one: Under(c, p), two: Under(c, q)): Empty {
         match comparable(c, p, q, one, two) {
@@ -94,8 +94,8 @@ namespace Places {
 
     // So an owner that is lent with `&` has the same value after the call.
     theorem lent_unchanged({ k: Nat }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path() → Adr }, { c: Call }, { g: Facts }, { steady, fixed: Nat → Bool }, { u: State }, { mu: Machine }, { to: Path() → Adr }, d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to), i, b: Nat, p: Path(), reads: fixed(i) == true, lent: arg(c.lent, i) == Some(b), at_b: Points(s.regs(b), p)): Untouched(s, Places::leave(c, s, u), p) {
-        call_leaves(d, p, |j, a, q, loose, is_, at_a| match d.ok.apart(i, j, b, a, |e| impossible_tf(chain(flip(reads), chain(mapped(fixed, e), loose))), lent, is_) {
-            Inl(both) => impossible_tf(chain(flip(both.snd), loose)),
+        call_leaves(d, p, |j, a, q, loose, is_, at_a| match d.ok.apart(i, j, b, a, |e| impossible_tf(Eq::trans(reads, mapped(fixed, e).trans(loose))), lent, is_) {
+            Inl(both) => impossible_tf(Eq::trans(both.snd, loose)),
             Inr(e) => along(|k: Know| Fact(k, p, q), e, d.w.known(Name::reg(b), Name::reg(a), p, q, at_b, at_a))
         })
     }
@@ -103,8 +103,8 @@ namespace Places {
     // Using `z` for writing would have ended the reader `y`, unless they are apart.
     theorem far_from_reader({ k: Nat }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path() → Adr }, w: World(k, s0, f, s, m, at_), kind: Name → Kind, y, z: Name, reads: only_reads(kind(y)) == true, writes: only_reads(kind(z)) == false, p, q: Path(), h: Holds(s, y, p), g: Holds(s, z, q), free: Bool, stay: Bool::or(clear(f, y, z), Bool::and(Bool::not(only_reads(kind(y))), free)) == true): Apart(p, q) {
         match either(_, _, stay) {
-            Inl(yes) => clear_right(w, y, z, p, q, not_true(_, |e| false_elim(impossible_tf(chain(flip(reads), chain(mapped(|x: Name| only_reads(kind(x)), name_eq(y, z, e)), writes))))), h, g, yes),
-            Inr(no) => impossible_ft(chain(flip(mapped(Bool::not, reads)), (and_parts_(_, _, no)).fst))
+            Inl(yes) => clear_right(w, y, z, p, q, not_true(_, |e| false_elim(impossible_tf(Eq::trans(reads, mapped(|x: Name| only_reads(kind(x)), name_eq(y, z, e)).trans(writes))))), h, g, yes),
+            Inr(no) => impossible_ft(mapped(Bool::not, reads).symm.trans((and_parts_(_, _, no)).fst))
         }
     }
 
@@ -141,8 +141,8 @@ namespace Places {
                 Inl(yes) => not_both_under(c, fact_apart(_, p, [i], yes, w.known(Name::reg(y), Name::root(i), p, [i], at_y, Refl())), one, two),
                 Inr(no) => {
                     let i_ = F.good.owners(i, low);
-                    let is_ = chain(read_pair(k, t.rows, Name::reg(now(t)(y)), Name::root(i), up(k, now(t)(y)), i, Refl(), low_(i, low), y_, i_), flip(pair_back(F.good, i, up(k, now(t)(y)), i_, y_)));
-                    impossible_tf(chain(flip(still), L.blinded.over(up(k, now(t)(y)), ⟨i, (h, chain(mapped(is_apart, flip(is_)), no))⟩, reads)))
+                    let is_ = read_pair(k, t.rows, Name::reg(now(t)(y)), Name::root(i), up(k, now(t)(y)), i, Refl(), low_(i, low), y_, i_).trans(pair_back(F.good, i, up(k, now(t)(y)), i_, y_).symm);
+                    impossible_tf(Eq::trans(still, L.blinded.over(up(k, now(t)(y)), ⟨i, (h, Eq::trans(mapped(is_apart, is_), no))⟩, reads)))
                 }
             };
             let go: Pair<Apart(e, z), Out(e)> = match seen {
@@ -155,15 +155,15 @@ namespace Places {
                     (match told_bool(is_apart(f.know(Name::root(i), Name::reg(r)))) {
                         Inl(yes) => fact_apart(_, q, z, yes, w.known(Name::root(i), Name::reg(r), q, z, held, at_r)),
                         Inr(no) => {
-                            let is_ = chain(read_pair(k, t.rows, Name::root(i), Name::reg(now(t)(r)), i, up(k, now(t)(r)), low_(i, low), Refl(), i_, there_), flip(pair_back(F.good, up(k, now(t)(r)), i, there_, i_)));
-                            false_elim(out(L.holds(up(k, now(t)(r)), i, low, listed_as(|r| up(k, now(t)(r)), rs, r)(in_), chain(mapped(is_apart, flip(is_)), no))))
+                            let is_ = read_pair(k, t.rows, Name::root(i), Name::reg(now(t)(r)), i, up(k, now(t)(r)), low_(i, low), Refl(), i_, there_).trans(pair_back(F.good, up(k, now(t)(r)), i, there_, i_).symm);
+                            false_elim(out(L.holds(up(k, now(t)(r)), i, low, listed_as(|r| up(k, now(t)(r)), rs, r)(in_), Eq::trans(mapped(is_apart, is_), no))))
                         }
                     }, |j, c2, less, one, two, h| match told_bool(is_apart(f.know(Name::root(i), Name::root(j)))) {
                         Inl(yes) => not_both_under(c2, fact_apart(_, q, [j], yes, w.known(Name::root(i), Name::root(j), q, [j], held, Refl())), one, two),
                         Inr(no) => {
                             let j_ = F.good.owners(j, less);
-                            let is_ = chain(read_pair(k, t.rows, Name::root(i), Name::root(j), i, j, low_(i, low), low_(j, less), i_, j_), flip(pair_back(F.good, j, i, j_, i_)));
-                            out(L.closed(j, i, low, h, chain(mapped(is_apart, flip(is_)), no)))
+                            let is_ = read_pair(k, t.rows, Name::root(i), Name::root(j), i, j, low_(i, low), low_(j, less), i_, j_).trans(pair_back(F.good, j, i, j_, i_).symm);
+                            out(L.closed(j, i, low, h, Eq::trans(mapped(is_apart, is_), no)))
                         }
                     })
                 }
@@ -173,7 +173,7 @@ namespace Places {
 
         theorem reader_stays({ k: Nat }, { s0: Start }, { t: Known }, { s: State }, { m: Machine }, { at_: Path() → Adr }, w: World(k, s0, what(k, t), s, m, at_), y, z: Nat, reads: only_reads(kind_now(k, t, y)) == true, writes: only_reads(kind_now(k, t, z)) == false, p, q: Path(), h: Points(s.regs(y), p), g: Points(s.regs(z), q), stay: Stays_on(k, t, y, z)): Apart(p, q) {
             match Places::either(_, _, stay) {
-                Inl(e) => impossible_tf(chain(flip(reads), chain(mapped(|x: Name| only_reads(kinds(k, t.rows)(x)), name_eq(Name::reg(now(t)(y)), Name::reg(now(t)(z)), e)), writes))),
+                Inl(e) => impossible_tf(Eq::trans(reads, mapped(|x: Name| only_reads(kinds(k, t.rows)(x)), name_eq(Name::reg(now(t)(y)), Name::reg(now(t)(z)), e)).trans(writes))),
                 Inr(stay) => far_from_reader(w, kinds_now(k, t), Name::reg(y), Name::reg(z), reads, writes, p, q, h, g, _, stay)
             }
         }
@@ -229,7 +229,7 @@ namespace Places {
             match xs {
                 Nil => |_, _, a, h, _| Option::none_ne_some(a, h, _),
                 Cons(x, xs) with (ih) => |on, j, a| match j {
-                    Zero => |e, yes| along(|ys: List<Nat>| Listed(ys, a), flip(side_true(_, _, _, yes)), Inl(Option::some_inj(_, _, e))),
+                    Zero => |e, yes| along(|ys: List<Nat>| Listed(ys, a), side_true(_, _, _, yes).symm, Inl(Option::some_inj(_, _, e))),
                     Succ(j) => |e, yes| on_either(on(0), |ys: List<Nat>| Listed(ys, a), Inr(ih(|j| on(Succ(j)), j, a, e, yes)), ih(|j| on(Succ(j)), j, a, e, yes))
                 }
             }
@@ -258,7 +258,7 @@ namespace Places {
         theorem step_far({ k: Nat }, { s0: Start }, { t: Known }, { s: State }, { m: Machine }, { at_: Path() → Adr }, F: Fine(k, t), w: World(k, s0, what(k, t), s, m, at_), G: Nat → Signature, c: Code, y: Nat, reads: only_reads(kind_now(k, t, y)) == true, still: Stays_there(G, k, t, y, c), r: Nat, u: Use, used_: Uses(G, kinds_now(k, t), c, r, u), hit: hits(u, kind_now(k, t, y)) == true, writes: only_reads(kind_now(k, ahead(k, t, step_writes(G, c)), r)) == false, in_: Listed(step_writes(G, c), r), ready: usable(reg_row(k, ahead(k, t, step_writes(G, c)), r)) == true, p, z: Path(), at_y: Points(s.regs(y), p), at_r: Points(s.regs(r), z), e: Path(), seen: Seen_from(s, p, e)): Apart(e, z) {
             let rs = step_writes(G, c);
             let A = ahead_right(F, rs);
-            let writes = chain(flip(mapped(only_reads, kind_ahead(F, rs, r))), writes);
+            let writes = mapped(only_reads, kind_ahead(F, rs, r)).symm.trans(writes);
             behind_far(F, w, rs, y, r, reads, still.looks, in_, (A.looks.blinded.rows(up(k, now(t)(r)))).dim.here_(used_here(_)(ready)), p, z, at_y, at_r, reader_stays(w, y, r, reads, writes, p, z, at_y, at_r, still.there_.stays_(r, u, used_, hit)), e, seen)
         }
 
@@ -278,7 +278,7 @@ namespace Places {
                     };
                     let u = ahead(k, t, written(o));
                     let ok = none_first(_, _, (not_refused(_, _, v, xs, checks)).fst);
-                    |e, seen| op_leaves(does, e, |r, z, h, at_r| step_far(F, w, G, Code::op(o), y, reads, still, r, Use::write, written_used(_, o, r)(h), Refl(), writer(k, ways, u, o, ok.snd, r, h), written_listed(o, r)(h), written_ready(k, u, o, r, ok.fst)(h), p, z, at_y, along(|v: Cell| Points(v, z), flip(at_r), Refl()), e, seen))
+                    |e, seen| op_leaves(does, e, |r, z, h, at_r| step_far(F, w, G, Code::op(o), y, reads, still, r, Use::write, written_used(_, o, r)(h), Refl(), writer(k, ways, u, o, ok.snd, r, h), written_listed(o, r)(h), written_ready(k, u, o, r, ok.fst)(h), p, z, at_y, along(|v: Cell| Points(v, z), at_r.symm, Refl()), e, seen))
                 },
                 call(c) => match d generalizing (run) {
                     Zero => false_elim(run.snd),
@@ -291,9 +291,9 @@ namespace Places {
                         let ok = (not_refused(_, _, v, xs, checks)).fst;
                         let R = call_done(A.goes.fine, firm, ways, world_weaker(A.less, w), c, g, O.starts_(c.routine), O.ends(c.routine), ok, sent, _, _, references_right(P, pass, d, c.routine), end, does);
                         let T = call_tests(k, firm, ways, u, g, c, ok);
-                        along(|s2: State| Same_to(s, s2, p), flip(is_), |e, seen| call_leaves(R.done, e, |j, a, z, loose, lent, at_a| {
+                        along(|s2: State| Same_to(s, s2, p), is_, |e, seen| call_leaves(R.done, e, |j, a, z, loose, lent, at_a| {
                             let writes = constant_at(k, u, c.lent)(fixed_in(g), T.constant, j, a, lent, loose);
-                            step_far(F, w, G, Code::call(c), y, reads, still, a, _, Inr(⟨j, (lent, Refl())⟩), sent_hits(way_in(g)(j), kind_now(k, t, a), kind_now(k, t, y), loose, chain(flip(mapped(only_reads, kind_ahead(F, loose_lent(g, c), a))), writes), reads), writes, lent_loose(c.lent)(|j| Bool::not(fixed_in(g)(j)), j, a, lent, mapped(Bool::not, loose)), T.lent(j, a, lent), p, z, at_y, at_a, e, seen)
+                            step_far(F, w, G, Code::call(c), y, reads, still, a, _, Inr(⟨j, (lent, Refl())⟩), sent_hits(way_in(g)(j), kind_now(k, t, a), kind_now(k, t, y), loose, Eq::trans(mapped(only_reads, kind_ahead(F, loose_lent(g, c), a)), writes), reads), writes, lent_loose(c.lent)(|j| Bool::not(fixed_in(g)(j)), j, a, lent, mapped(Bool::not, loose)), T.lent(j, a, lent), p, z, at_y, at_a, e, seen)
                         }))
                     }
                 },
@@ -324,22 +324,22 @@ namespace Places {
 
     theorem same_shape({ same_cell: Cell → Cell → Sort }, { s, t: State }, v, w: Cell): Same_lent(same_cell, s, t, v, w) → Same_shape(v, w) {
         match v {
-            ref(p) => |h| along(Same_shape(Cell::ref(p)), flip(h.proof.fst), (Refl(), |_| Refl())),
-            part(p, a, n) => |h| along(Same_shape(Cell::part(p, a, n)), flip(h.proof.fst), (Refl(), |_| Refl())),
-            _ => |h| along(Same_shape(v), flip(h), (Refl(), |_| Refl()))
+            ref(p) => |h| along(Same_shape(Cell::ref(p)), h.proof.fst.symm, (Refl(), |_| Refl())),
+            part(p, a, n) => |h| along(Same_shape(Cell::part(p, a, n)), h.proof.fst.symm, (Refl(), |_| Refl())),
+            _ => |h| along(Same_shape(v), h, (Refl(), |_| Refl()))
         }
     }
 
     theorem lent_value_ref({ same_cell: Cell → Cell → Sort }, { s, t: State }, v, w: Cell): Same_lent(same_cell, s, t, v, w) → is_ref(v) == true → Same_value(same_cell, s, t, place_of(v), place_of(w)) {
         match v {
-            ref(p) => |h, _| along(|w: Cell| Same_value(same_cell, s, t, p, place_of(w)), flip(h.proof.fst), h.proof.snd),
+            ref(p) => |h, _| along(|w: Cell| Same_value(same_cell, s, t, p, place_of(w)), h.proof.fst.symm, h.proof.snd),
             _ => |_, h| impossible_ft(h)
         }
     }
 
     theorem lent_value_cell({ same_cell: Cell → Cell → Sort }, { s, t: State }, i: Nat, v, w: Cell): Same_lent(same_cell, s, t, v, w) → has_cell(v, i) == true → Same_value(same_cell, s, t, Cons(i, place_of(v)), Cons(i, place_of(w))) {
         match v {
-            part(p, _, _) => |h, yes| along(|w: Cell| Same_value(same_cell, s, t, Cons(i, p), Cons(i, place_of(w))), flip(h.proof.fst), h.proof.snd(i, yes)),
+            part(p, _, _) => |h, yes| along(|w: Cell| Same_value(same_cell, s, t, Cons(i, p), Cons(i, place_of(w))), h.proof.fst.symm, h.proof.snd(i, yes)),
             _ => |_, h| impossible_ft(h)
         }
     }
@@ -369,10 +369,10 @@ namespace Places {
     // with the same trees.
     theorem lent_or_copied(c, e: Call, s, t: State, many: count(c) == count(e), copy: (j: Nat) → Same_lent(Seen_same(c, e, s, t), s, t, spots(s, c)(j), spots(t, e)(j))): (z: Path()) → (Places::enter(c, s)).tree(z) == (Places::enter(e, t)).tree(z) {
         |z| {
-            let same_: Bool::and(rooted(count(c), z), was_lent(spots(s, c))(z)) == Bool::and(rooted(count(e), z), was_lent(spots(t, e))(z)) = chain(mapped(|n: Nat| Bool::and(rooted(n, z), was_lent(spots(s, c))(z)), many), mapped(Bool::and(rooted(count(e), z)), was_lent_shape(|j| same_shape(_, _, copy(j)), z)));
+            let same_: Bool::and(rooted(count(c), z), was_lent(spots(s, c))(z)) == Bool::and(rooted(count(e), z), was_lent(spots(t, e))(z)) = mapped(|n: Nat| Bool::and(rooted(n, z), was_lent(spots(s, c))(z)), many).trans(mapped(Bool::and(rooted(count(e), z)), was_lent_shape(|j| same_shape(_, _, copy(j)), z)));
             match told_bool(Bool::and(rooted(count(c), z), was_lent(spots(s, c))(z))) {
-                Inr(no) => chain(side_false(_, _, Cell::none, no), flip(side_false(_, _, Cell::none, chain(flip(same_), no)))),
-                Inl(yes) => chain(side_true(_, _, _, yes), chain((values_at(copy, z, (and_parts_(_, _, yes)).snd)).cells(Nil), flip(side_true(_, _, _, chain(flip(same_), yes)))))
+                Inr(no) => Eq::trans(side_false(_, _, Cell::none, no), side_false(_, _, Cell::none, same_.symm.trans(no))),
+                Inl(yes) => Eq::trans(side_true(_, _, _, yes), Eq::trans((values_at(copy, z, (and_parts_(_, _, yes)).snd)).cells(Nil), side_true(_, _, _, same_.symm.trans(yes))))
             }
         }
     }
@@ -392,7 +392,7 @@ namespace Places {
         match rest {
             Nil => mapped(is_ref, e),
             Cons(i, rest) with (ih) => match rest generalizing (ih) {
-                Nil => chain(mapped(|b: Bool| Bool::or(b, has_cell(ps(j), i)), ih), mapped(|v: Cell| Bool::or(was_lent(qs)([j]), has_cell(v, i)), e)),
+                Nil => mapped(|b: Bool| Bool::or(b, has_cell(ps(j), i)), ih).trans(mapped(|v: Cell| Bool::or(was_lent(qs)([j]), has_cell(v, i)), e)),
                 Cons(_, rest) => match rest generalizing (ih) {
                     Nil => ih,
                     Cons(_, _) => ih
@@ -442,14 +442,14 @@ namespace Places {
                             Some(rest) => on_side(was_lent(qs)(append(rest, [j])), Some(append(rest, [j])), inner(j, qs, r))
                         }) = |o| match o {
                             None => rest_,
-                            Some(rest) => chain(mapped(|b: Bool| on_side(b, Some(append(rest, [j])), inner(j, ps, r)), lent_by_one(j, ps, qs, e, rest)), mapped(|o: Option<Path()>| on_side(was_lent(qs)(append(rest, [j])), Some(append(rest, [j])), o), rest_))
+                            Some(rest) => mapped(|b: Bool| on_side(b, Some(append(rest, [j])), inner(j, ps, r)), lent_by_one(j, ps, qs, e, rest)).trans(mapped(|o: Option<Path()>| on_side(was_lent(qs)(append(rest, [j])), Some(append(rest, [j])), o), rest_))
                         };
                         along(|v: Cell| inner(Succ(j), ps, r) == (match strip(place_of(v), r) {
                             None => inner(j, qs, r),
                             Some(rest) => on_side(was_lent(qs)(append(rest, [j])), Some(append(rest, [j])), inner(j, qs, r))
                         }), e, go(strip(place_of(ps(j)), r)))
                     },
-                    Inr(no) => chain(inner_past(j, ps, r, no.fst), chain(rest_, flip(inner_past(j, qs, r, no.snd))))
+                    Inr(no) => inner_past(j, ps, r, no.fst).trans(rest_.trans(inner_past(j, qs, r, no.snd).symm))
                 }
             }
         }
@@ -463,9 +463,9 @@ namespace Places {
             Succ(j) with (ih) => |h| {
                 let test: is_part(ps(j), q, a, m) == is_part(qs(j), q, a, m) = match h(j, lt_self(j)) {
                     Inl(e) => mapped(|v: Cell| is_part(v, q, a, m), e),
-                    Inr(no) => chain(not_part(_, q, a, m, no.fst), flip(not_part(_, q, a, m, no.snd)))
+                    Inr(no) => not_part(_, q, a, m, no.fst).trans(not_part(_, q, a, m, no.snd).symm)
                 };
-                chain(mapped(|b: Bool| on_side(b, Cell::part([j], a, m), inner_part(j, ps, q, a, m)), test), mapped(|v: Cell| on_side(is_part(qs(j), q, a, m), Cell::part([j], a, m), v), ih(|i, low| h(i, lt_step(i, j, low)))))
+                mapped(|b: Bool| on_side(b, Cell::part([j], a, m), inner_part(j, ps, q, a, m)), test).trans(mapped(|v: Cell| on_side(is_part(qs(j), q, a, m), Cell::part([j], a, m), v), ih(|i, low| h(i, lt_step(i, j, low)))))
             }
         }
     }
@@ -485,7 +485,7 @@ namespace Places {
                 Zero => |_| Refl(),
                 Succ(m) => |h| {
                     let out = beside_part(_, q, h(Cons(a + 0, q), ⟨0, (zero_less(m), Refl())⟩));
-                    chain(mapped(|v: Cell| or_else(v, node_part(inner(n, ps, q), a, Succ(m))), same_parts(n, ps, qs, q, a, Succ(m))(out)), mapped(|o: Option<Path()>| or_else(inner_part(n, qs, q, a, Succ(m)), node_part(o, a, Succ(m))), same_inner(n, ps, qs, q)(out)))
+                    mapped(|v: Cell| or_else(v, node_part(inner(n, ps, q), a, Succ(m))), same_parts(n, ps, qs, q, a, Succ(m))(out)).trans(mapped(|o: Option<Path()>| or_else(inner_part(n, qs, q, a, Succ(m)), node_part(o, a, Succ(m))), same_inner(n, ps, qs, q)(out)))
                 }
             },
             _ => |_| Refl()
@@ -502,7 +502,7 @@ namespace Places {
 
     // `f(&x)` does the same as `f(&y)`, where `y` is a copy of `x`: the same cells, also the references.
     // Those have to lead out of `x` and `y`. The things that they lead to go along in both calls.
-    theorem as_with_a_copy(G: Nat → Routine, d: Nat, f: Routine, c, e: Call, s, t: State, many: count(c) == count(e), copy: (j: Nat) → Same_lent(Copy_cell(count(c), spots(s, c), spots(t, e)), s, t, spots(s, c)(j), spots(t, e)(j)), passed: (r: Nat) → (Places::enter(c, s)).regs(r) == (Places::enter(e, t)).regs(r), u: State, run: Routine_does(Meaning(G, d), f)(Places::enter(c, s))(u)): Also(Routine_does(Meaning(G, d), f)(Places::enter(e, t)), u) { as_with_copies(G, d, f, c, e, s, t, many, |j| finer_lent(|v, w, h| chain(copy_seen(count(c), spots(s, c), spots(t, e), v)(h.snd), chain(mapped(|n: Nat| into(n, spots(t, e), v), many), mapped(into(count(e), spots(t, e)), h.fst))), _, _, copy(j)), passed, u, run) }
+    theorem as_with_a_copy(G: Nat → Routine, d: Nat, f: Routine, c, e: Call, s, t: State, many: count(c) == count(e), copy: (j: Nat) → Same_lent(Copy_cell(count(c), spots(s, c), spots(t, e)), s, t, spots(s, c)(j), spots(t, e)(j)), passed: (r: Nat) → (Places::enter(c, s)).regs(r) == (Places::enter(e, t)).regs(r), u: State, run: Routine_does(Meaning(G, d), f)(Places::enter(c, s))(u)): Also(Routine_does(Meaning(G, d), f)(Places::enter(e, t)), u) { as_with_copies(G, d, f, c, e, s, t, many, |j| finer_lent(|v, w, h| copy_seen(count(c), spots(s, c), spots(t, e), v)(h.snd).trans(mapped(|n: Nat| into(n, spots(t, e), v), many).trans(mapped(into(count(e), spots(t, e)), h.fst))), _, _, copy(j)), passed, u, run) }
 
     // One case, to see that this asks for nothing impossible. `x` holds an `&` to the owner 2, `y` is a copy
     // of `x`, and the owner 2 goes along: f(&x) and f(&y).
@@ -550,7 +550,7 @@ namespace Places {
     }
 
     theorem copy_of_one_with_an_and(j: Nat): Same_lent(Copy_cell(2, spots(three_names(), lends_two(0)), spots(three_names(), lends_two(1))), three_names(), three_names(), spots(three_names(), lends_two(0))(j), spots(three_names(), lends_two(1))(j)) {
-        let empty_: (x, y, i: Nat) → (rest: Path()) → Copy_cell(2, spots(three_names(), lends_two(0)), spots(three_names(), lends_two(1)))(an_and()(append(Cons(i, rest), [x])))(an_and()(append(Cons(i, rest), [y]))) = |x, y, i, rest| (chain(deep_none(x, i, rest), flip(deep_none(y, i, rest))), |r, h| false_elim(along(|v: Cell| Points(v, r), deep_none(x, i, rest), h)));
+        let empty_: (x, y, i: Nat) → (rest: Path()) → Copy_cell(2, spots(three_names(), lends_two(0)), spots(three_names(), lends_two(1)))(an_and()(append(Cons(i, rest), [x])))(an_and()(append(Cons(i, rest), [y]))) = |x, y, i, rest| (deep_none(x, i, rest).trans(deep_none(y, i, rest).symm), |r, h| false_elim(along(|v: Cell| Points(v, r), deep_none(x, i, rest), h)));
         match j {
             Zero => ⟨[1], (Refl(), Same_value::mk(|rest| match rest {
                 Nil => (Refl(), |r, h| along(Beside(2, spots(three_names(), lends_two(0)), spots(three_names(), lends_two(1))), h, and_beside())),

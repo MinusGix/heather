@@ -83,14 +83,14 @@ namespace Rights {
 
 namespace Holding {
     // Only the values of the thread's memory matter.
-    theorem same_mem({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem, mem': Bytewise }, same: (la: Linear) → mem(la) == mem'(la), h: Holding(_, own, f, t, j, m, mem)): Holding(_, own, f, t, j, m, mem') { Holding(entries = h.entries, data = |la, may| chain(h.data(la, may), same(la)), code = h.code, others = h.others, pending = h.pending, copies = h.copies) }
+    theorem same_mem({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem, mem': Bytewise }, same: (la: Linear) → mem(la) == mem'(la), h: Holding(_, own, f, t, j, m, mem)): Holding(_, own, f, t, j, m, mem') { Holding(entries = h.entries, data = |la, may| h.data(la, may).trans(same(la)), code = h.code, others = h.others, pending = h.pending, copies = h.copies) }
 
     theorem still({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m, m': Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), same: m' == m): Holding(_, own, f, t, j, m', mem) { eq_subst_l(|m: Memory<Fin(n)>| Holding(_, own, f, t, j, m, mem), same, h) }
 }
 
 namespace EarlyRight {
     // Only the values of the thread's memory matter.
-    theorem same_mem({ own: Rights }, { f: Frames }, { mem, mem': Bytewise }, { x: ReadAhead }, same: (la: Linear) → mem(la) == mem'(la), h: EarlyRight(own, f, mem, x)): EarlyRight(own, f, mem', x) { EarlyRight(marks = h.marks, data = |y, a, b, la, held, data, at, may, here| chain(h.data(y, a, b, la, held, data, at, may, here), same(la)), code = h.code) }
+    theorem same_mem({ own: Rights }, { f: Frames }, { mem, mem': Bytewise }, { x: ReadAhead }, same: (la: Linear) → mem(la) == mem'(la), h: EarlyRight(own, f, mem, x)): EarlyRight(own, f, mem', x) { EarlyRight(marks = h.marks, data = |y, a, b, la, held, data, at, may, here| h.data(y, a, b, la, held, data, at, may, here).trans(same(la)), code = h.code) }
 
     theorem bound({ own: Rights }, { f: Frames }, { mem, mem': Bytewise }, o: Option<ReadAhead>, g: ReadAhead → Option<ReadAhead>, h: All(own, f, mem, o), each: (x: ReadAhead) → EarlyRight(own, f, mem, x) → All(own, f, mem', g(x))): All(own, f, mem', Option::bind(o, g)) {
         match o generalizing (h) {

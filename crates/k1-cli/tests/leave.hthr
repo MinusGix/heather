@@ -1,0 +1,427 @@
+// `e?`, `return`, and `break` and `continue` where they leave a loop early.
+import std::core;
+import std::core::result;
+import std::core::source;
+import std::num;
+import std::data;
+import std::word;
+import std::world;
+import std::tactic::ground;
+
+// # Functions
+
+fn next(o: Option<Nat>) → Option<Nat> {
+    let x := o?;
+    Some(x + 1)
+}
+
+theorem next_some: next(Some(3)) = Some(4) { Refl() }
+
+theorem next_none: next(None) = None { Refl() }
+
+fn both(a, b: Option<Nat>) → Option<Nat> { Some(a? + b?) }
+
+theorem both_ab: both(Some(1), Some(2)) = Some(3) ∧ both(Some(1), None) = None { ⟨Refl(), Refl()⟩ }
+
+fn chained(r: Result<Nat, Bool>, f: Nat → Result<Nat, Bool>) → Result<Nat, Bool> { f(f(r?)?) }
+
+theorem chained_err(f: Nat → Result<Nat, Bool>): chained(Err(true), f) = Err(true) { Refl() }
+
+fn guard(n: Nat) → Nat {
+    if n = 0 {
+        return 7;
+    }
+    let m := n * 2;
+    if m < 10 {
+        return m;
+    } else if m = 12 {
+        return 1;
+    }
+    m + 1
+}
+
+theorem guard_values: guard(0) = 7 ∧ guard(3) = 6 ∧ guard(6) = 1 ∧ guard(7) = 15 { ⟨Refl(), Refl(), Refl(), Refl()⟩ }
+
+fn picks(o: Option<Nat>, r: Result<Nat, Text>) → Result<Nat, Text> {
+    let a := match o {
+        Some(v) => v,
+        None =>
+        return Err(b"none")
+    };
+    let b: Nat := if a < 3 { a } else if a < 5 { r? } else {
+        return Ok(0);
+    };
+    Ok(a + b)
+}
+
+theorem picks_values: picks(None, Ok(1)) = Err(b"none") ∧ picks(Some(2), Ok(1)) = Ok(4) ∧ picks(Some(4), Ok(1)) = Ok(5) ∧ picks(Some(4), Err(b"e")) = Err(b"e") ∧ picks(Some(9), Ok(1)) = Ok(0) { ⟨Refl(), Refl(), Refl(), Refl(), Refl()⟩ }
+
+fn count_up(x: &mut Nat, o: Option<Nat>) → Option<Nat> {
+    x := x + 1;
+    let v := o?;
+    x := x + v;
+    Some(v)
+}
+
+theorem count_none(x: Nat): count_up(x, None) = (None, x + 1) { Refl() }
+
+theorem count_some(x, v: Nat): count_up(x, Some(v)) = (Some(v), x + 1 + v) { Refl() }
+
+fn twice(x: &mut Nat, o, p: Option<Nat>) → Option<Nat> {
+    let a := count_up(&mut x, o)?;
+    let b := count_up(&mut x, p)?;
+    Some(a + b)
+}
+
+theorem twice_left: twice(0, Some(3), None) = (None, 5) { Refl() }
+
+theorem twice_all: twice(0, Some(3), Some(4)) = (Some(7), 9) { Refl() }
+
+fn stop(x: &mut Nat, b: Bool) {
+    if b {
+        return;
+    }
+    x := x + 1;
+}
+
+theorem stop_yes(x: Nat): stop(x, true) = x { Refl() }
+
+theorem stop_no(x: Nat): stop(x, false) = x + 1 { Refl() }
+
+// # Loops
+
+fn find(xs: List<u8>, c: u8) → Option<Nat> {
+    let mut i := 0;
+    for x in xs {
+        if x == c {
+            return Some(i);
+        }
+        i := i + 1;
+    }
+    None
+}
+
+theorem find_yes: find([5, 6, 7], 6) = Some(1) { Refl() }
+
+theorem find_no: find([5, 6, 7], 8) = None { Refl() }
+
+fn sum_all(xs: List<Option<Nat>>) → Option<Nat> {
+    let mut sum := 0;
+    for x in xs {
+        sum := sum + x?;
+    }
+    Some(sum)
+}
+
+theorem sum_all_yes: sum_all([Some(1), Some(2)]) = Some(3) { Refl() }
+
+theorem sum_all_no: sum_all([Some(1), None]) = None { Refl() }
+
+fn first_square(n: Nat) → Nat {
+    for i in 100 {
+        if n < i * i {
+            return i;
+        }
+    }
+    0
+}
+
+theorem first_square_is: first_square(10) = 4 { by decide }
+
+fn words(n: u64, stop: u64) → u64 {
+    let mut sum: u64 := 0;
+    for i in n {
+        if i == stop {
+            break;
+        }
+        if i == 1 {
+            continue;
+        }
+        sum := sum + i;
+    }
+    sum
+}
+
+theorem words_is: words(10, 5) = 9 { Refl() }
+
+fn write_all(out: &mut List<Nat>, xs: List<Option<Nat>>) → Option<Nat> {
+    let mut n := 0;
+    for x in xs {
+        out := Cons(x?, out);
+        n := n + 1;
+    }
+    Some(n)
+}
+
+theorem write_left: write_all([], [Some(1), Some(2), None, Some(3)]) = (None, [2, 1]) { Refl() }
+
+theorem write_done: write_all([], [Some(1), Some(2)]) = (Some(2), [2, 1]) { Refl() }
+
+fn search(xs: List<Nat>, n: Nat) → Nat {
+    let mut lo := 0;
+    let mut hi := len(xs);
+    while lo < hi {
+        if lo * lo = n {
+            return lo;
+        }
+        lo := lo + 1;
+    }
+    hi
+}
+
+theorem search_is: search([0, 0, 0, 0, 0], 9) = 3 ∧ search([0, 0], 9) = 2 { ⟨by decide, by decide⟩ }
+
+fn nested(rows: List<List<Nat>>, n: Nat) → Option<Nat> {
+    let mut seen := 0;
+    for row in rows {
+        for x in row {
+            if x = n {
+                return Some(seen);
+            }
+            if x = 100 {
+                break;
+            }
+            seen := seen + 1;
+        }
+    }
+    None
+}
+
+theorem nested_is: nested([[1, 2], [100, 7], [3]], 3) = Some(2) ∧ nested([[1], [2]], 5) = None { ⟨Refl(), Refl()⟩ }
+
+// # A theorem about a loop that can leave
+
+fn find_nat(xs: List<Nat>, c: Nat) → Option<Nat> {
+    let mut i := 0;
+    for x in xs {
+        if x = c {
+            return Some(i);
+        }
+        i := i + 1;
+    }
+    None
+}
+
+// If `find` gives a place, `c` is there.
+fn nth_of(xs: List<Nat>, k: Nat) → Option<Nat> {
+    match xs {
+        Nil => None,
+        Cons(x, rest) => match k {
+            Zero => Some(x),
+            Succ(k) => nth_of(rest, k)
+        }
+    }
+}
+
+theorem find_nat::from(c: Nat, xs: List<Nat>, i, k: Nat, h: Loop::run(find_nat::loop(c), (xs, i)) = Leave(Some(k))): ∃ j: Nat, k = i + j ∧ nth_of(xs, j) = Some(c) {
+    match xs generalizing (i, h) {
+        Nil => {
+            have stays: Stay(i) = Leave(Some(k)) := h;
+            by ground
+        },
+        Cons(x, rest) with (ih) => {
+            rw(find_nat::loop_eq) in h;
+            if e: x = c { ⟨0, by ground, by ground⟩ } else {
+                let ⟨j, far, at⟩ := ih(i + 1, h);
+                ⟨Succ(j), by omega, at⟩
+            }
+        }
+    }
+}
+
+theorem find_nat::finds(c: Nat, xs: List<Nat>, k: Nat, h: find_nat(xs, c) = Some(k)): nth_of(xs, k) = Some(c) {
+    rw(find_nat) in h;
+    match e: Loop::run(find_nat::loop(c), (xs, 0)) {
+        Stay(_) => by ground,
+        Leave(r) => {
+            let ⟨j, far, at⟩ := find_nat::from(c, xs, 0, k, by ground);
+            have same: k = j := by omega;
+            rw(same);
+            at
+        }
+    }
+}
+
+// # What is changed before the `?` stays changed
+
+fn drain(from: &mut List<Option<Nat>>, sum: &mut Nat) → Option<Nat> {
+    let mut rounds := 0;
+    for i in 3 {
+        match from {
+            Nil => {
+                break;
+            },
+            Cons(x, rest) => {
+                from := rest;
+                sum := sum + x?;
+            }
+        }
+        rounds := rounds + 1;
+    }
+    Some(rounds)
+}
+
+theorem drain_left: drain([Some(4), None, Some(5)], 0) = (None, ([Some(5)], 4)) { Refl() }
+
+theorem drain_done: drain([Some(4), Some(5)], 0) = (Some(2), ([], 9)) { Refl() }
+
+// # More places
+
+fn swallowed(o: Option<Nat>) → Option<Nat> {
+    let _ := o?;
+    Some(0)
+}
+
+theorem swallowed_none: swallowed(None) = None { Refl() }
+
+fn unit(o: Option<Unit>) → Option<Nat> {
+    o?;
+    Some(1)
+}
+
+theorem unit_is: unit(None) = None ∧ unit(Some(())) = Some(1) { ⟨Refl(), Refl()⟩ }
+
+fn deep(o: Option<Option<Nat>>) → Option<Nat> { Some(o? ? + 1) }
+
+theorem deep_is: deep(Some(Some(1))) = Some(2) ∧ deep(Some(None)) = None ∧ deep(None) = None { ⟨Refl(), Refl(), Refl()⟩ }
+
+fn either(n: Nat) → Nat {
+    return if n = 0 { 1 } else { 2 }
+}
+
+fn each_branch(n: Nat) → Nat {
+    if n = 0 {
+        return 1;
+    } else {
+        return 2;
+    }
+}
+
+theorem either_is: either(0) = each_branch(0) ∧ either(5) = each_branch(5) { ⟨Refl(), Refl()⟩ }
+
+fn told(r: Result<Nat, Nat>, seen: &mut Nat) → Nat {
+    if let Err(why) := r {
+        seen := why;
+        return 0;
+    }
+    1
+}
+
+theorem told_is: told(Err(7), 0) = (0, 7) ∧ told(Ok(3), 0) = (1, 0) { ⟨Refl(), Refl()⟩ }
+
+// # A state with several variables
+
+fn odd_sum(n: Nat) → Nat {
+    let mut i := 0;
+    let mut s := 0;
+    while i < n {
+        i := i + 1;
+        if i = 2 {
+            continue;
+        }
+        s := s + i;
+    }
+    s
+}
+
+theorem odd_sum_is: odd_sum(4) = 8 { by decide }
+
+fn three(n: Nat, stop: Nat) → Nat × Nat {
+    let mut i := 0;
+    let mut s := 0;
+    let mut t := 0;
+    while i < n {
+        if s > stop {
+            return (s, t);
+        }
+        if t = 100 {
+            break;
+        }
+        i := i + 1;
+        t := s;
+        s := s + i;
+    }
+    (t, i)
+}
+
+theorem three_is: three(10, 7) = (10, 6) ∧ three(3, 7) = (3, 3) { ⟨by decide, by decide⟩ }
+
+// # The other spelling, with `bind`
+
+fn bound(o: Option<Nat>) → Option<Nat> {
+    let x <- o;
+    Some(x + 1)
+}
+
+theorem bound_is: bound(Some(2)) = Some(3) ∧ bound(None) = None { ⟨Refl(), Refl()⟩ }
+
+fn bound_twice(o: Result<Nat, Bool>, f: Nat → Result<Nat, Bool>) → Result<Nat, Bool> {
+    let x <- o;
+    let y <- f(x);
+    Ok(x + y)
+}
+
+// # A program that changes a disk and an output
+
+struct Disk {
+    files: List<Nat>,
+    opened: Nat
+}
+
+fn Disk::open(d: &mut Disk, name: Nat) → Result<Nat, Nat> {
+    d.opened := d.opened + 1;
+    if name = 0 {
+        return Err(404);
+    }
+    Ok(name + 10)
+}
+
+fn Disk::close(d: &mut Disk, file: Nat) {
+    d.opened := d.opened - 1;
+}
+
+fn copy(file: &mut Nat, out: &mut List<Nat>) → Result<Nat, Nat> {
+    out := Cons(file, out);
+    file := 0;
+    if len(out) > 2 {
+        return Err(500);
+    }
+    Ok(1)
+}
+
+fn one(disk: &mut Disk, name: Nat, out: &mut List<Nat>) → Result<Nat, Nat> {
+    let mut file := disk.open(name)?;
+    let copied := copy(&mut file, &mut out);
+    disk.close(file);
+    copied
+}
+
+fn cat(disk: &mut Disk, names: List<Nat>, out: &mut List<Nat>) → Result<Nat, Nat> {
+    let mut n := 0;
+    for name in names {
+        n := n + one(&mut disk, name, &mut out)?;
+    }
+    Ok(n)
+}
+
+theorem cat_all(files: List<Nat>): cat(⟨files, 0⟩, [1, 2], []) = (Ok(2), (⟨files, 0⟩, [12, 11])) { Refl() }
+
+theorem cat_missing(files: List<Nat>): cat(⟨files, 0⟩, [1, 0, 2], []) = (Err(404), (⟨files, 1⟩, [11])) { Refl() }
+
+theorem cat_full(files: List<Nat>): cat(⟨files, 0⟩, [1, 2, 3, 4], []) = (Err(500), (⟨files, 0⟩, [13, 12, 11])) { Refl() }
+
+fn quiet(disk: &mut Disk, names: List<Nat>, out: &mut List<Nat>) → Bool {
+    let mut fine := true;
+    for name in names {
+        if let Err(why) := one(&mut disk, name, &mut out) {
+            if why = 500 {
+                return false;
+            }
+            out := Cons(why, out);
+            fine := false;
+        }
+    }
+    fine
+}
+
+theorem quiet_is(files: List<Nat>): quiet(⟨files, 0⟩, [1, 0], []) = (false, (⟨files, 1⟩, [404, 11])) { Refl() }

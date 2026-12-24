@@ -82,8 +82,8 @@ namespace Native {
                         Cons(a, ns) => match ns generalizing (i) {
                             Nil => |_| (),
                             Cons(b, ns) => |q| {
-                                let e: i.vs.fst == i.vs.snd.fst = BitVec::eq_of_eq_bit(bits(u), i.vs.fst, i.vs.snd.fst, Value::inj(Ty::bit, _, true, chain(flip(i.is), q)));
-                                ⟨_, (i.args.fst, chain(i.args.snd.fst, mapped(|x: BitVec(bits(u))| Some(Value::mk(Ty::word(u), x)), flip(e))))⟩
+                                let e: i.vs.fst == i.vs.snd.fst = BitVec::eq_of_eq_bit(bits(u), i.vs.fst, i.vs.snd.fst, Value::inj(Ty::bit, _, true, Eq::trans(i.is, q)));
+                                ⟨_, (i.args.fst, Eq::trans(i.args.snd.fst, mapped(|x: BitVec(bits(u))| Some(Value::mk(Ty::word(u), x)), e)))⟩
                             }
                         }
                     },
@@ -104,6 +104,11 @@ namespace Native {
                 prefix(_) => true,
                 suffix(_) => true,
                 known => true,
+                lanes(_, o) => match o {
+                    load_lanes(_) => true,
+                    store_lanes(_) => true,
+                    _ => false
+                },
                 _ => false
             }
         }
@@ -141,6 +146,33 @@ namespace Native {
                 }
             }
 
+            // How many of these aren't constants.
+            fn open_args(p: Property, G: Graph(p), ns: List<Nat>) → Nat {
+                match ns {
+                    Nil => 0,
+                    Cons(n, _) with (ih) => one_of(is_constant_class(p, Table::get(G.classes, root(p, G, n))), ih, ih + 1)
+                }
+            }
+
+            // Without another argument that could learn something, a long row of tests of one value would be
+            // gone through at each of them.
+            fn tell_first(p: Property, t: Tools(p), again: Nat → Graph(p) → Graph(p), tell: Teller(p), u: Nat, f: Option<Node>, G: Graph(p)) → Graph(p) {
+                match f {
+                    None => G,
+                    Some(f) => one_of(Bool::and(leb(2, open_args(p, G, f.args)), is_found(known_bit(p, G, u))), tell_args(p, t, again, tell, u, f)(G), G)
+                }
+            }
+
+            // Class `u` was made from a class of which more is known now. If it is a test with a known answer,
+            // that may say more about its other argument: with `i <= j`, what bounds `j` bounds `i`. The test
+            // has joined the class of its answer, but it knows what it was made for.
+            fn tell_user(p: Property, t: Tools(p), again: Nat → Graph(p) → Graph(p), tell: Teller(p), u: Nat) → Graph(p) → Graph(p) {
+                |G| match Table::get(G.classes, u) {
+                    None => G,
+                    Some(c) => tell_first(p, t, again, tell, u, c.first, G)
+                }
+            }
+
             // What isn't news is told no further. Otherwise the work would be the number of forms
             // of a class to the power of `depth`. It is told to the forms that the class has now.
             // If it turns out to be a constant, it joins the class of that, where every form was
@@ -150,7 +182,7 @@ namespace Native {
                     Zero => |n, t, k, G| learn(p, again, n, t, k, G),
                     Succ(_) with (less) => |n, u, k, G| match Table::get(G.classes, root(p, G, n)) {
                         None => G,
-                        Some(c) => one_of(is_news(p, u, k, c), for_each(p, tell_args(p, t, again, less, n), c.forms)(learn(p, again, root(p, G, n), u, k, G)), G)
+                        Some(c) => one_of(is_news(p, u, k, c), for_each(p, tell_user(p, t, again, less), c.users)(for_each(p, tell_args(p, t, again, less, n), c.forms)(learn(p, again, root(p, G, n), u, k, G))), G)
                     }
                 }
             }
@@ -176,11 +208,31 @@ namespace Native {
         theorem tell_args_keeps(p: Property, t: Tools(p), vals: Table<Value>, again: Nat → Graph(p) → Graph(p), a: (n: Nat) → Keeps(p, vals, again(n)), tell: Teller(p), tells: Tells(p, vals, tell)): Follows(p, vals, Graph::tell_args(p, t, again, tell)) {
             |n, f, w, g, G, h, x, i| {
                 let k = Graph::known_of(p, gives(f.op), Table::get(G.classes, Graph::root(p, G, n)));
-                let y: Table::get(g, Graph::root(p, G, n)) == Some(Value::mk(gives(f.op), compute(f.op)(i.vs))) = chain(root_is(p, g, vals, G, h, n, w, x), mapped(Some::<Value>, i.is));
+                let y: Table::get(g, Graph::root(p, G, n)) == Some(Value::mk(gives(f.op), compute(f.op)(i.vs))) = root_is(p, g, vals, G, h, n, w, x).trans(mapped(Some::<Value>, i.is));
                 let known: p.Is(gives(f.op), k, compute(f.op)(i.vs)) = known_of_is(p, g, vals, G, h, gives(f.op), _, _, y, _)(Refl());
                 let l = tell_each_keeps(p, vals, tell, tells, takes(f.op))(_, f.args, i.vs, t.derive.tells_right(f.op, _, k, i.vs, knows_is(p, g, vals, G, h, takes(f.op))(_, i.vs, roots_are(p, g, vals, G, h, takes(f.op))(f.args, i.vs, i.args)), known), g, G, h, i.args);
-                let m = one_of_true(Later(p, l.now, vals), Graph::known_true(p, gives(f.op))(k), _, _, |q| unite_pair_keeps(p, vals, again, a, l.now, _, l.holds, _)(says_equal_right(l.now, f.op, f.args, w, node_grows(g, l.now, l.more, f, w, i))(chain(i.is, known_true_right(p, gives(f.op))(k, _, known, q)))), later_self(p, l.now, vals, _, l.holds));
+                let m = one_of_true(Later(p, l.now, vals), Graph::known_true(p, gives(f.op))(k), _, _, |q| unite_pair_keeps(p, vals, again, a, l.now, _, l.holds, _)(says_equal_right(l.now, f.op, f.args, w, node_grows(g, l.now, l.more, f, w, i))(i.is.trans(known_true_right(p, gives(f.op))(k, _, known, q)))), later_self(p, l.now, vals, _, l.holds));
                 Later::mk(m.now, grows_after(g, _, _, l.more, m.more), m.holds)
+            }
+        }
+
+        theorem tell_user_keeps(p: Property, t: Tools(p), vals: Table<Value>, again: Nat → Graph(p) → Graph(p), a: (n: Nat) → Keeps(p, vals, again(n)), tell: Teller(p), tells: Tells(p, vals, tell), u: Nat): Keeps(p, vals, Graph::tell_user(p, t, again, tell, u)) {
+            |g, G, h| {
+                let go: (o: Option<Class(p)>) → Table::get(G.classes, u) == o → Later(p, g, vals, match o {
+                    None => G,
+                    Some(c) => Graph::tell_first(p, t, again, tell, u, c.first, G)
+                }) = |o| match o {
+                    None => |_| later_self(p, g, vals, G, h),
+                    Some(c) => |r| {
+                        let j = h.each(u, c, r);
+                        let on: (f: Option<Node>) → Ready(g, u, f, c.held, Value::mk(c.ty, j.v)) → Later(p, g, vals, Graph::tell_first(p, t, again, tell, u, f, G)) = |f| match f {
+                            None => |_| later_self(p, g, vals, G, h),
+                            Some(f) => |e| one_of_is(Later(p, g, vals), Bool::and(leb(2, Graph::open_args(p, G, f.args)), is_found(Graph::known_bit(p, G, u))), _, G, tell_args_keeps(p, t, vals, again, a, tell, tells)(u, f, _, g, G, h, j.here, e.is), later_self(p, g, vals, G, h))
+                        };
+                        on(_, j.ready)
+                    }
+                };
+                go(_, Refl())
             }
         }
 
@@ -193,14 +245,15 @@ namespace Native {
                     let H = Graph::learn(p, again, Graph::root(p, G, n), u, k, G);
                     let go: (c: Option<Class(p)>) → Table::get(G.classes, Graph::root(p, G, n)) == c → Later(p, g, vals, match c {
                         None => G,
-                        Some(c) => one_of(Graph::is_news(p, u, k, c), Graph::for_each(p, Graph::tell_args(p, t, again, Graph::tell(p, t, again, d), n), c.forms)(H), G)
+                        Some(c) => one_of(Graph::is_news(p, u, k, c), Graph::for_each(p, Graph::tell_user(p, t, again, Graph::tell(p, t, again, d)), c.users)(Graph::for_each(p, Graph::tell_args(p, t, again, Graph::tell(p, t, again, d), n), c.forms)(H)), G)
                     }) = |c| match c {
                         None => |_| later_self(p, g, vals, G, h),
                         Some(c) => |r| {
                             let j = h.each(_, c, r);
-                            let fs = carry(NodesAre(g, c.forms), _, _, Option::some_inj(_, _, chain(flip(j.here), x2)), j.forms);
+                            let fs = carry(NodesAre(g, c.forms), _, _, Option::some_inj(_, _, Eq::symm(j.here).trans(x2)), j.forms);
                             let m = looks_keep(p, vals, Graph::tell_args(p, t, again, Graph::tell(p, t, again, d)), tell_args_keeps(p, t, vals, again, a, Graph::tell(p, t, again, d), ih), n, Value::mk(u, v), c.forms)(l.now, H, l.holds, l.more(n, _, x), nodes_grow(g, l.now, l.more, c.forms, _)(fs));
-                            one_of_is(Later(p, g, vals), Graph::is_news(p, u, k, c), _, G, Later::mk(m.now, grows_after(g, _, _, l.more, m.more), m.holds), later_self(p, g, vals, G, h))
+                            let o = for_each_keeps(p, vals, Graph::tell_user(p, t, again, Graph::tell(p, t, again, d)), tell_user_keeps(p, t, vals, again, a, Graph::tell(p, t, again, d), ih), c.users)(m.now, _, m.holds);
+                            one_of_is(Later(p, g, vals), Graph::is_news(p, u, k, c), _, G, Later::mk(o.now, grows_after(g, _, _, l.more, grows_after(l.now, _, _, m.more, o.more)), o.holds), later_self(p, g, vals, G, h))
                         }
                     };
                     go(_, Refl())

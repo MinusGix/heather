@@ -90,15 +90,15 @@ theorem Nat::binomial_choose(a, b, n: Nat): Semiring::binomial<Nat>(a, Succ(n), 
         0 => {
             let f := λ(i: Nat) => mul(nat_choose(0, i), nat_choose(b, sub(n, i)));
             let c := nat_choose(b, n);
-            have none: Semiring::sum<Nat>(n, λ i => f(Succ(i))) = 0 := Semiring::sum_zero<Nat>(n, λ i _ => Refl());
+            have none: AddCommMonoid::sum<Nat>(n, λ i => f(Succ(i))) = 0 := AddCommMonoid::sum_zero<Nat>(n, λ i _ => Refl());
             calc {
-                Semiring::sum<Nat>(Succ(n), f) = mul(1, c) + Semiring::sum<Nat>(n, λ i => f(Succ(i))) := Semiring::sum_first<Nat>(n, f),
+                AddCommMonoid::sum<Nat>(Succ(n), f) = mul(1, c) + AddCommMonoid::sum<Nat>(n, λ i => f(Succ(i))) := AddCommMonoid::sum_first<Nat>(n, f),
                 = mul(1, c) + 0 := by rw(none),
                 = c := by omega,
             }
         },
         k + 1 with (ih) => match n {
-            0 => trans(mul(1, nat_choose(b, 0)), nat_choose(b, 0), 1, mul_left_one(nat_choose(b, 0)), choose_zero_r(b)),
+            0 => mul_left_one(nat_choose(b, 0)).trans(choose_zero_r(b)),
             j + 1 => {
                 let f := λ(i: Nat) => nat_choose(b, sub(Succ(j), i));
                 calc {

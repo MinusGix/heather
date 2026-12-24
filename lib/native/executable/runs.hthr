@@ -63,6 +63,7 @@ import native::object::linked;
 import native::object::write;
 import self::begins;
 import self::called;
+import native::answer;
 import self::format;
 import self::started;
 
@@ -165,7 +166,7 @@ namespace Elf {
     // Wherever the code is, the function does there what the object file says.
     theorem called_there({ code, tables, file, name: List<u8> }, { inside, fs: List<Named> }, written: object(code, inside, fs) = Some(file), { A: Sort }, { f: A }, n: Native::NativeCode(A, f), { facts: Native::Facts }, { tested: List<Bool> }, { stack: Option<Nat> }, shared: Exported(file, tables, name, n, facts, tested, stack), e: Named, in_: Mem(e, fs), named: e.name = name, i: Somewhere(code)): Called(i.own, tables, i.base, Native::after_bytes(i.base, e.start), facts, A, f, n, tested, stack) {
         let l := linked_there(written, i.base, i.there);
-        same_claim(λ(a: Linear) => Called(i.own, tables, i.base, a, facts, A, f, n, tested, stack), chain(map_eq(address_in(i.base, symbols_of(fs)), _, _, flip(named)), l.symbols(symbol_of(e), mem_map(e, fs, symbol_of, in_))), shared(i.own, _, l))
+        same_claim(λ(a: Linear) => Called(i.own, tables, i.base, a, facts, A, f, n, tested, stack), Eq::trans(map_eq(address_in(i.base, symbols_of(fs)), _, _, named), l.symbols(symbol_of(e), mem_map(e, fs, symbol_of, in_))), shared(i.own, _, l))
     }
 
     // **A program that calls a function of an object file does what the function does.** `e` is the
@@ -181,31 +182,16 @@ namespace Elf {
 
     // ## A file with one function
     theorem tables_first(tables, padding, others, codes, stubs: List<u8>): Native::Part_of(tables, append(append(append(append(tables, padding), others), codes), stubs), 0) {
-        have all: append(append(append(append(tables, padding), others), codes), stubs) = append(tables, append(padding, append(others, append(codes, stubs)))) := chain(append_assoc(append(append(tables, padding), others), codes, stubs), chain(append_assoc(append(tables, padding), others, append(codes, stubs)), append_assoc(tables, padding, append(others, append(codes, stubs)))));
+        have all: append(append(append(append(tables, padding), others), codes), stubs) = append(tables, append(padding, append(others, append(codes, stubs)))) := append_assoc(append(append(tables, padding), others), codes, stubs).trans(append_assoc(append(tables, padding), others, append(codes, stubs)).trans(append_assoc(tables, padding, append(others, append(codes, stubs)))));
         eq_subst_l(λ(bytes: List<u8>) => Native::Part_of(tables, bytes, 0), all, part_between(Nil, tables, append(padding, append(others, append(codes, stubs)))))
     }
 
     // The function's name in the file.
-    fn name_of(all: Native::Contents, e: Native::Export) → Named { e.function(len(Native::code_of(all))) }
+    fn name_of(all: Native::Contents, e: Native::Export) → Named { e.function(all, len(Native::code_of(all))) }
 
     // The program that calls it.
     fn program_for(all: Native::Contents, e: Native::Export, facts: Native::Facts, vs: Native::Vals(e.f.params)) → Option<List<u8>> { call_file(Native::file_code(all, [e]), (name_of(all, e)).start, facts.layout(all.tables), e.f, vs) }
 
     // **The program that `heather run` starts.** The object file is only there for its theorem.
-    theorem file_runs({ all: Native::Contents }, { e: Native::Export }, { file: List<u8> }, made: Native::FileMade(all, [e], file), { A: Sort }, { f: A }, n: Native::NativeCode(A, f), { facts: Native::Facts }, { tested: List<Bool> }, { stack: Option<Nat> }, shared: Exported(file, all.tables, e.name, n, facts, tested, stack)): Runs(Native::file_code(all, [e]), all.tables, (name_of(all, e)).start, facts, A, f, n, tested, stack) { runs(made.written, tables_first(all.tables, _, _, _, _), n, shared, name_of(all, e), Inl(Refl()), Refl()) }
-
-    fn is_program(o: Option<List<u8>>, file: List<u8>) → Bool {
-        match o {
-            None => false,
-            Some(made) => Native::same_line(made)(file)
-        }
-    }
-
-    // These are the bytes of the program, if the kernel computes a yes.
-    theorem program_is(o: Option<List<u8>>, file: List<u8>, h: is_program(o, file) = true): o = Some(file) {
-        match o generalizing (h) {
-            None => impossible_ft(h),
-            Some(made) => map_eq(λ(xs: List<u8>) => Some(xs), _, _, Native::same_line_right(made)(file, h))
-        }
-    }
+    theorem file_runs({ all: Native::Contents }, { e: Native::Export }, { file: List<u8> }, made: Native::FileMade(all, [e], file), { A: Sort }, { f: A }, n: Native::NativeCode(A, f), { facts: Native::Facts }, { tested: List<Bool> }, { stack: Option<Nat> }, shared: Exported(file, all.tables, e.name, n, facts, tested, stack)): Runs(Native::file_code(all, [e]), all.tables, (name_of(all, e)).start, facts, A, f, n, tested, stack) { runs(made.written, tables_first(all.tables, _, _, _), n, shared, name_of(all, e), Inl(Refl()), Refl()) }
 }

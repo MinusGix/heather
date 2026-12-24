@@ -2457,9 +2457,9 @@ theorem fill_undefined_self<M>(state: MachineState<M>): fill_undefined(state, st
 }
 
 theorem execute_safe_outcome<M>(fault: Bool, normal: MachineState<M>, safe: fault == false): ExecuteOutcome(fault, normal, Returned(normal)) {
-    let e := sym(fill_undefined(normal, normal.flags), normal, fill_undefined_self(normal));
+    let e := fill_undefined_self(normal).symm;
     let r := cong_fn(|x: MachineState<M>| Returned<MachineState<M>, Exception>(x), e);
-    J(|x: Bool, q: false == x| ExecuteOutcome(x, normal, Returned(normal)), ⟨normal.flags, r⟩, sym(fault, false, safe))
+    J(|x: Bool, q: false == x| ExecuteOutcome(x, normal, Returned(normal)), ⟨normal.flags, r⟩, safe.symm)
 }
 
 fn is_rex(byte: BitVec(8)) → Bool {
@@ -2538,7 +2538,7 @@ theorem rebuild_imm16_identity(value: BitVec(16)): rebuild_imm16(value) == value
 
 theorem rebuild_imm_step(n: Nat, value: BitVec(8 + n), high: BitVec(n), ok: high == BitVec::drop_low(8, n, value)): BitVec::concat(BitVec::take_low(8, n, value), high) == value {
     let lo := BitVec::take_low(8, n, value);
-    trans(BitVec::concat(lo, high), BitVec::concat(lo, BitVec::drop_low(8, n, value)), value, cong_fn(|x: BitVec(n)| BitVec::concat(lo, x), ok), BitVec::concat_take_drop(8, n, value))
+    cong_fn(|x: BitVec(n)| BitVec::concat(lo, x), ok).trans(BitVec::concat_take_drop(8, n, value))
 }
 
 fn rebuild_imm24(value: BitVec(24)) → BitVec(24) { BitVec::concat(BitVec::take_low(8, 16, value), rebuild_imm16(BitVec::drop_low(8, 16, value))) }

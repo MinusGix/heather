@@ -8,7 +8,7 @@ created: 2026-12-24
 updated: 2026-12-24
 ---
 
-For machine code. The compiled `cat` ([examples/pass](../lib/native/examples/pass.hthr)) has 112 bytes and 30 more to start it. [By hand](../lib/x86/Thread/Programs/Pass.hthr) it has 65 with the start. This is its loop, as `objdump` shows it:
+For machine code. A `cat` in the compiler's language (`pass_part` in `lib/native/examples/pass.hthr` until f4535fef1) has 112 bytes and 30 more to start it. The example is an ordinary loop with `send_all` now, which has more of the same moves. [By hand](../lib/x86/Thread/Programs/Pass.hthr) it has 65 with the start. This is its loop, as `objdump` shows it:
 
 ```
 100: mov  rdx,rsi          the length, for `read`
@@ -45,4 +45,4 @@ None of this matters for the speed, next to a system call. It matters because th
 5. `mov edi,0` and `mov eax,0` in the code of `read` have 5 bytes, and `xor` has 2. They are written by hand in `machine/given`, for all numbers alike.
 
 ## Done when
-The loop has no move that brings a word back to where it was, and jumps that fit are short.
+The loop has no move that brings a word back to where it was, and jumps that fit [are short](native-short-jumps.md).

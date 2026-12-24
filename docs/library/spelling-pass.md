@@ -50,7 +50,7 @@ itself now, so `match n generalizing (h) { … }` is `match n { … }`. The word
 doesn't mention the value, for a hypothesis named with `with (ih)`. `lib/` has it in 1,964 places. Taking it
 out of a copy everywhere, and putting it back where a file no longer checked, showed that nearly all of them can go.
 
-**Three more spellings** came in since: `Pair<A, B>` is `A × B` (decided on 2026-12-24, once [the sign is built](../../issues/product-type-sign.md)), `Divides(d, a)` is `d ∣ a`, and `mul(a, b)` on `ℕ` is `a * b`, the same term since `*`
+**Three more spellings** came in since: `Pair<A, B>` is `A × B` (decided on 2026-12-24, and [the sign is built](../../issues/product-type-sign.md)), `Divides(d, a)` is `d ∣ a`, and `mul(a, b)` on `ℕ` is `a * b`, the same term since `*`
 computes. `d ∣ a` is done in `lib/`. `mul(a, b)` is left for the pass, which has to add parentheses: `mul(a + b, c)` is `(a + b) * c`.
 
 8 and 9 are to be added to the script. `Or<A, B>` with data in it stays as it is, since
@@ -68,6 +68,59 @@ which stay `==`. Two things came up:
   fields, in `fn … → Sort` and in the function that `J` takes it doesn't know which of the
   two is meant. There, change it and let the check decide: a statement where a `Bool`
   belongs is an error, and the other way round too.
+
+### One name for turning and joining equations
+
+Decided by Minus on 2026-12-24: `h.symm` and `h.trans(g)`, and no other names. Today there are eleven, with 13,689 uses in 617 files:
+
+| Today | Uses | Declared in |
+|---|---|---|
+| `flip(h)`, `chain(h, g)` | 3,565 and 5,693 | `std/core/loop.hthr`, and `chain` again in `std/crypto/sha2.hthr` |
+| `sym(a, b, h)`, `trans(a, b, c, h, g)` | 1,310 and 2,201 | `std/num/sub_repr.hthr` |
+| `path_sym`, `path_trans` | 155 and 320 | `std/sys/machine/path.hthr`, and with the points written in `std/category/groupoid.hthr` |
+| `int_flip`, `int_chain` | 165 and 242 | `std/num/int.hthr` |
+| `rel_symm`, `rel_comp_eq`, `data_sym` | 23, 4 and 11 | `std/core/relation/core.hthr`, `std/data/store/support.hthr` |
+
+**A pass of its own** (Minus, 2026-12-24), since `h.symm` and `h.trans(g)` are built now. The tool is `scripts/equations`:
+
+- `flip(h)` becomes the first of these that checks: `h` alone, since a proof of `a = b` is enough where `b = a` is expected, then `h.symm`, then `Eq::symm(h)`.
+- `chain(h, g)` becomes `h.trans(g)`, else `Eq::trans(h, g)`. A `by …`, a `λ` or a `match` never goes before the dot.
+- `Eq::symm` and `Eq::trans` are in `std::core::logic`. They are for a proof that only its goal tells apart, such as `f(_)`.
+
+```heather
+theorem times_one(n: Nat): mul(n, 1) == n = trans(mul(n, 1), mul(1, n), n, mul_comm(n, 1), mul_left_one(n));   // before
+theorem times_one(n: Nat): mul(n, 1) == n = mul_comm(n, 1).trans(mul_left_one(n));                             // after
+```
+
+**The pass is `43b8398ed9`** (2026-12-24), one commit with what the commands below write, and nothing else: 14,036 calls in 665 files. **On a branch** that doesn't have it yet:
+
+```bash
+git merge 43b8398ed9^                               # all that came before it. Solve conflicts as always
+cargo build --release -p heather-k1-cli
+scripts/equations --jobs 2 lib/std lib/native lib/x86        # or only the folders with changes
+target/release/heather fmt --write lib/std lib/native lib/x86
+git commit -am "h.symm and h.trans(g) in this branch"
+git merge -X ours 43b8398ed9                        # your side has this already
+git merge origin/claude/next
+scripts/equations --jobs 2 lib/std lib/native lib/x86        # for calls that came from other branches
+```
+
+On `claude/costs`, with 12 files of its own in `lib/`, the first run took 7 minutes for the folders of those files, beside other work. The merge had no conflict, and what then differed from the pass was those 12 files. The last run ends at once if there is nothing to do.
+
+Without the first step, git sees a conflict in each line that `claude/next` has changed since your last merge. `-X ours` is right only for this one commit. If it brings a call to a proof that your branch has rewritten, the check of `lib/` says so.
+
+If a proof doesn't check after that merge, take the file as it was on your branch, with the old names, and run the script on it again: `git checkout YOUR_OLD_COMMIT -- FILE`. The short form that fits depends on what is around it. This happened once in 28 files, in `outline_right.hthr`. If the small kernel's test names a new proof, see `crates/k1-cli/tests/unfinished/README.md`: `h.trans(g)` can take more steps than `chain(h, g)`.
+
+The library has to check before. A second run changes nothing, and a file that is half converted comes out as if it had been done at once. It writes the files only at the end, so a run that is cut off can simply start again.
+All of `lib/` took 46 minutes with `--jobs 3` and about 6 GB of memory. A folder takes much less, so name the ones that your branch changed. It ends with a
+check of everything together, and names what is still wrong.
+
+It leaves out the files that declare the old names, because there a call can mean the file's own: `std/num/int.hthr`, `std/sys/machine/path.hthr`, `std/category/groupoid.hthr`, `std/core/loop.hthr` and some others still have 446 calls. They go with the declarations.
+
+The old names stay declared until every branch is through. Then they go, with their uses without a call, such as `sym<A>` as an argument, those in `examples/`, `bench/` and the tests, and the private copies: `slot_chain`,
+`back` and `backwards`.
+
+A name that a namespace declares for itself stays, such as `Eutt::trans`. `same_sym` and `same_trans` are about the `≈` of fractions, and go with [[rat-by-its-instance]].
 
 ### Not in the pass
 

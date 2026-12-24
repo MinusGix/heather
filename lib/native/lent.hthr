@@ -1,0 +1,99 @@
+// The code of `out.send(text)`, for the output of a program and for its errors, and that of
+// `input.receive()`.
+//
+// `read` makes code for a function out of its definition. This one is written by hand, since its
+// definition says what Linux answers, and only Linux can work that out: the code is a call of
+// the routine `write` or `read` (`given`). Everything that prints or reads calls it.
+import std::core;
+import std::core::loop;
+import std::data::bitvec::core;
+import std::data::list::copied;
+import std::data::list::list;
+import std::num::nat;
+import std::word;
+import std::world::input;
+import std::world::output;
+import std::world::text;
+import std::world::thing;
+import self::table;
+import self::value;
+import self::outside;
+import self::scope;
+import self::op;
+import self::code;
+import self::given;
+import self::program;
+import self::read;
+import self::native;
+import self::copies;
+
+namespace Native {
+    // The call of Linux that writes to one of the two.
+    fn writing(k: Sink) → Given { Given::asks(LinuxCall::write(k)) }
+
+    // What it asks for, and what is there afterwards.
+    fn sent(k: Sink, before: Thing, t: List<BitVec(8)>) → Left(Given::ways(writing(k))) { Given::does(writing(k))((before, (t, ()))) }
+
+    // Their numbers come after that of `copy_routine` (`copies`).
+    fn sends(k: Sink) → Routine { Routine::mk(16 + Sink::file(k), Given::params(writing(k)), Given::ways(writing(k))) }
+
+    fn sends_code(k: Sink) → Code((sends(k)).ways, Table::of_list((sends(k)).params)) {
+        match k {
+            output => Code::call(_, _, Given::routine(writing(Sink::output)), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), ())), (In::here(Nil, _), ())),
+            errors => Code::call(_, _, Given::routine(writing(Sink::errors)), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), ())), (In::here(Nil, _), ()))
+        }
+    }
+
+    // Its arguments are the routine's own.
+    theorem sends_right(k: Sink, p: Program(), found: p(sends(k)) == Some(sends_code(k)), left: Leaves(p, writing(k)), before: Thing, t: List<BitVec(8)>): Returns(p)(sends(k), (before, (t, ())), sent(k, before, t)) {
+        match k generalizing (found, left) {
+            output => returns_right(p, sends(Sink::output), sends_code(Sink::output), found, (before, (t, ())), sent(Sink::output, before, t), ⟨sent(Sink::output, before, t), (given_returns(writing(Sink::output), p, left, (before, (t, ()))), Refl())⟩),
+            errors => returns_right(p, sends(Sink::errors), sends_code(Sink::errors), found, (before, (t, ())), sent(Sink::errors, before, t), ⟨sent(Sink::errors, before, t), (given_returns(writing(Sink::errors), p, left, (before, (t, ()))), Refl())⟩)
+        }
+    }
+
+    // ## For `read`
+    // It passes the thing and the text. It gets back the answer and the thing.
+    fn passed_on({ F: Sort }, k: Sink, thing: F → Thing) → Passing(F → List<BitVec(8)> → Pair<u64, F>, (sends(k)).params, (sends(k)).ways) {
+        Passing::takes(F, [Ty::thing(Sink::lent(k))], |out| (thing(out), ()), _, _, _, |_| Passing::takes(List<BitVec(8)>, [Ty::buffer(Width::w8)], |t| (t, ()), _, _, _, |_| Passing::gives(Pair<u64, F>, _, |r| Inl((r.fst, (thing(r.snd), ()))))))
+    }
+
+    fn write::native → Native(Output::write) { NativeCode::mk(sends(Sink::output), passed_on(Sink::output, |out| out.thing), sends_code(Sink::output), |p| Leaves(p, writing(Sink::output)), |p, found, left, out, _, t, _| sends_right(Sink::output, p, found, left, out.thing, t)) }
+
+    fn write_errors::native → Native(Errors::write) { NativeCode::mk(sends(Sink::errors), passed_on(Sink::errors, |out| out.thing), sends_code(Sink::errors), |p| Leaves(p, writing(Sink::errors)), |p, found, left, out, _, t, _| sends_right(Sink::errors, p, found, left, out.thing, t)) }
+
+    // ## Reading
+    // The page goes in, and comes back with what is in it then.
+    fn fills → Routine { Routine::mk(19, Given::params(Given::asks(LinuxCall::receive)), Given::ways(Given::asks(LinuxCall::receive))) }
+
+    fn fills_code → Code(fills.ways, Table::of_list(fills.params)) { Code::call(_, _, Given::routine(Given::asks(LinuxCall::receive)), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), ())), (In::here(Nil, _), ())) }
+
+    fn passes_input → Passing(StandardInput → Pair<u64, StandardInput>, fills.params, fills.ways) { Passing::takes(StandardInput, [Ty::thing(Lent::input), Ty::buffer(Width::w8)], |input| (input.thing, (input.page, ())), _, _, _, |_| Passing::gives(Pair<u64, StandardInput>, _, |r| Inl((r.fst, (r.snd.thing, (r.snd.page, ())))))) }
+
+    fn fill::native → Native(StandardInput::fill) {
+        let k := Given::asks(LinuxCall::receive);
+        NativeCode::mk(fills, passes_input, fills_code, |p| Leaves(p, k), |p, found, left, input, _| {
+            let v := (input.thing, (input.page, ()));
+            returns_right(p, fills, fills_code, found, v, Given::does(k)(v), ⟨Given::does(k)(v), (given_returns(k, p, left, v), Refl())⟩)
+        })
+    }
+
+    // ## At the start of a program
+    // The input before it has a page. Linux gives a program memory with unknown bytes in it, and what
+    // `main` does may not depend on them. So the page is filled with zeros first.
+    struct Unread {
+        thing: Thing,
+    }
+
+    fn zero_page → List<u8> { replicate(4096, 0) }
+
+    theorem zeros_over(page: List<u8>, long: len(page) = 4096): copy_over(page, zero_page) = zero_page { copied_whole(page, zero_page, long.trans(len_replicate(4096, _).symm)) }
+
+    theorem page_small(page: List<u8>, long: len(page) = 4096): len(page) < pow(2, 64) { by omega }
+
+    register native write::native;
+
+    register native write_errors::native;
+
+    register native fill::native;
+}

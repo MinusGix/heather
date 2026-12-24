@@ -72,6 +72,8 @@ takes `A.scale_rows(B)`. The rule is a theorem, so nothing new has to be trusted
 - **A condition is any proposition,** and its proof is found when compiling.
 - **`A * B = …` with `=`.** A program can't replace a matrix by one that is only `≈` to it. As functions, two matrices with the same entries can't be proved equal, so this needs [one type kept as it is in memory](../docs/library/matrices-design.md#one-type-kept-as-it-is-in-memory).
 
+**[The design](../docs/native/compiler-design.md#rules-on-whole-functions)** says who does what, with a sorted list and `contains` as the first example. A trial of the reader's part worked.
+
 What can go wrong:
 
 - **A rule doesn't fire, and nobody notices.** The proof was one function further out. So the compiler has to say which rules it used, and which it would have used with one more proof ([[optimizer-says-what-it-did]]). There is no

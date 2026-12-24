@@ -35,7 +35,7 @@ namespace Ticks {
         Moment { seconds: word(0), nanoseconds: word(8) }
     }
 
-    fn told(got: Answer<Nat>, a: Linux::Reply) → Answer<Moment> {
+    fn told(got: Answer<Bits(64)>, a: Linux::Reply) → Answer<Moment> {
         match got {
             Answer::did(_) => Answer::did(moment(a)),
             Answer::interrupted => Answer::interrupted,
@@ -59,12 +59,12 @@ namespace World {
 // A thread that finds the text `t` finds `n` bytes of it in a span.
 theorem Linux::Text::spans({ own: Rights }, { mem: Bytewise }, start: Linear, t: List<Byte>, n: Nat, h: Linux::Text(own, mem, start, t), fits: n <= List::length(t)): List::map(mem, Linear::span(start, n)) = take(t, n) {
     match n generalizing (start, t, h, fits) {
-        Zero => flip(take_zero(t)),
+        Zero => take_zero(t),
         Succ(n) with (rest) => match t generalizing (h, fits) {
             Nil => false_elim(by omega),
             Cons(b, t) => {
                 have later: List::map(mem, Linear::span(start + bv(1, 64), n)) = take(t, n) := rest(start + bv(1, 64), t, h.snd, by omega);
-                chain(map_eq(λ(x: Byte) => Cons(x, List::map(mem, Linear::span(start + bv(1, 64), n))), _, _, h.fst.snd), map_eq(Cons(b), _, _, later))
+                map_eq(λ(x: Byte) => Cons(x, List::map(mem, Linear::span(start + bv(1, 64), n))), _, _, h.fst.snd).trans(map_eq(Cons(b), _, _, later))
             }
         }
     }

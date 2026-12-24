@@ -48,41 +48,11 @@ import self::counted;
 import self::lanes::chosen::{ Native::Spread::lanes_right };
 
 namespace Native {
-    theorem buffer_known(next: Nat, now: Versions(), d: Desc, is_: is_buffer(d) = true, old: NotOld(next, now, d)): (buf_of(d)).area < next {
-        match d generalizing (is_, old) {
-            buffer(_) => old.snd,
-            _ => impossible_ft(is_)
-        }
-    }
-
     // ## Products
-    theorem product_ok(ok: Bool, w: Width, x, y: Arg, n: Nat, p: Option<Steps>): (multiply_by(ok, w, x, y, n, p)).ok = ok {
-        match p {
-            None => Refl(),
-            Some(p) => match p.second {
-                None => Refl(),
-                Some(_) => Refl()
-            }
-        }
-    }
-
-    theorem product_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n: Nat, now: Versions(), ok: Bool, w: Width, x, y: Arg, s: Mach, p: Option<Steps>, is_: steps_of(y) = p): ChosenRight(own, f, may, A, who, next, n, now, multiply_by(ok, w, x, y, n, p), Ty::word(w), BitVec::mul(low_part(w, arg_value(s, x)), low_part(w, arg_value(s, y))), s) {
-        let a := arg_value(s, x);
-        have by_: ((p: Steps) → steps_of(y) = Some(p) → low_part(w, BitVec::mul(a, steps_number(p))) = BitVec::mul(low_part(w, a), low_part(w, arg_value(s, y)))) := λ p is_ => chain(map_eq(λ(k: Bits(64)) => low_part(w, BitVec::mul(a, k)), _, _, steps_right(y, s, p, is_)), product_part(w, a, arg_value(s, y)));
-        match p generalizing (is_) {
+    theorem product_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n: Nat, now: Versions(), ok: Bool, w: Width, x, y: Arg, s: Mach, by_: Option<Scale>, is_: multiple_of(y) = by_): ChosenRight(own, f, may, A, who, next, n, now, multiply_by(ok, w, x, y, n, by_), Ty::word(w), BitVec::mul(low_part(w, arg_value(s, x)), low_part(w, arg_value(s, y))), s) {
+        match by_ generalizing (is_) {
             None => new_word(A, who, next, n, now, _, _, w, _, s, (), times_right(w, _, _)),
-            Some(p) => match p generalizing (is_) {
-                mk(first, second) => match second generalizing (is_) {
-                    None => new_word(A, who, next, n, now, _, _, w, _, s, (), chain(map_eq(low_part(w), _, _, multiple_right(a, first)), by_(Steps::mk(first, None), is_))),
-                    Some(t) => {
-                        let r := with_multiple(x, first);
-                        let s1 := run_all([WordIns::def(n, WordOp::address(r))])(s);
-                        have there: s1.at(n) = BitVec::mul(a, multiple(first)) := chain(put_same(s.at, n, _), multiple_right(a, first));
-                        have whole: op_value(WordOp::address(with_multiple(Arg::at_(n), t)), s1) = BitVec::mul(a, steps_number(Steps::mk(first, Some(t)))) := chain(multiple_right(s1.at(n), t), chain(map_eq(λ(b: Bits(64)) => BitVec::mul(b, multiple(t)), _, _, there), BitVec::mul_assoc(a, multiple(first), multiple(t))));
-                        there_first_right(A, who, next, n, now, r, _, _, _, s, new_word(A, who, next, n + 1, now, _, _, w, _, s1, (), chain(map_eq(low_part(w), _, _, whole), by_(Steps::mk(first, Some(t)), is_))))
-                    }
-                }
-            }
+            Some(by_) => new_word(A, who, next, n, now, _, _, w, _, s, (), map_eq(low_part(w), _, _, multiple_right(arg_value(s, x), by_).trans(map_eq(λ(k: Bits(64)) => BitVec::mul(arg_value(s, x), k), _, _, scale_right(y, s, by_, is_)))).trans(product_part(w, _, _)))
         }
     }
 
@@ -97,10 +67,10 @@ namespace Native {
             data(_, _) => impossible_ft(ok),
             arith(k, w) => match k generalizing (ok) {
                 times => {
-                    let b := both_true(_, _, chain(flip(product_ok(_, w, _, _, n, _)), ok));
+                    let b := both_true(_, _, ok);
                     let p := word_right(A, who, next, n, w, _, _, s, h.fst, b.fst);
                     let q := word_right(A, who, next, n, w, _, _, s, h.snd.fst, b.snd);
-                    eq_subst_r(λ(v: BitVec(bits(w))) => ChosenRight(own, f, may, A, who, next, n, now, multiply_by(and_then(is_word(at_(0)), is_word(at_(1))), w, word_arg(at_(0)), word_arg(at_(1)), n, steps_of(word_arg(at_(1)))), Ty::word(w), v, s), cong_args(λ(x: BitVec(bits(w)))(y: BitVec(bits(w))) => BitVec::mul(x, y), p, q), product_right(A, who, next, n, now, _, w, _, _, s, _, Refl()))
+                    eq_subst_r(λ(v: BitVec(bits(w))) => ChosenRight(own, f, may, A, who, next, n, now, multiply_by(and_then(is_word(at_(0)), is_word(at_(1))), w, word_arg(at_(0)), word_arg(at_(1)), n, multiple_of(word_arg(at_(1)))), Ty::word(w), v, s), cong_args(λ(x: BitVec(bits(w)))(y: BitVec(bits(w))) => BitVec::mul(x, y), p, q), product_right(A, who, next, n, now, _, w, _, _, s, _, Refl()))
                 },
                 plus => plain_right(A, who, next, n, now, Arith::plus, Refl(), w, v, at_, s, h, ok),
                 minus => plain_right(A, who, next, n, now, Arith::minus, Refl(), w, v, at_, s, h, ok),
@@ -109,29 +79,29 @@ namespace Native {
                 differ => plain_right(A, who, next, n, now, Arith::differ, Refl(), w, v, at_, s, h, ok)
             },
             unary(k, w) => match k generalizing (ok) {
-                flip_bits => new_word(A, who, next, n, now, _, _, w, _, s, (), chain(flip_right(w, _), map_eq(λ(x: BitVec(bits(w))) => BitVec::complement(x), _, _, word_right(A, who, next, n, w, _, _, s, h.fst, ok)))),
-                negate => new_word(A, who, next, n, now, _, _, w, _, s, (), chain(negate_right(w, _), map_eq(λ(x: BitVec(bits(w))) => BitVec::neg(x), _, _, word_right(A, who, next, n, w, _, _, s, h.fst, ok)))),
-                count_ones => bits_counted(A, who, next, n, now, _, Unary::count_ones, w, word_arg(at_(0)), v.fst, _, s, word_stays(A, who, next, n, w, _, _, s, h.fst, chain(flip(count_bits_ok(_, Unary::count_ones, w, _, n)), ok)), Refl(), λ m => ones_counted(m, w, v.fst)),
-                leading_zeros => bits_counted(A, who, next, n, now, _, Unary::leading_zeros, w, word_arg(at_(0)), v.fst, _, s, word_stays(A, who, next, n, w, _, _, s, h.fst, chain(flip(count_bits_ok(_, Unary::leading_zeros, w, _, n)), ok)), Refl(), λ m => high_counted(m, w, v.fst)),
-                trailing_zeros => bits_counted(A, who, next, n, now, _, Unary::trailing_zeros, w, word_arg(at_(0)), v.fst, _, s, word_stays(A, who, next, n, w, _, _, s, h.fst, chain(flip(count_bits_ok(_, Unary::trailing_zeros, w, _, n)), ok)), Refl(), λ m => low_counted(m, w, v.fst))
+                flip_bits => new_word(A, who, next, n, now, _, _, w, _, s, (), flip_right(w, _).trans(map_eq(λ(x: BitVec(bits(w))) => BitVec::complement(x), _, _, word_right(A, who, next, n, w, _, _, s, h.fst, ok)))),
+                negate => new_word(A, who, next, n, now, _, _, w, _, s, (), negate_right(w, _).trans(map_eq(λ(x: BitVec(bits(w))) => BitVec::neg(x), _, _, word_right(A, who, next, n, w, _, _, s, h.fst, ok)))),
+                count_ones => bits_counted(A, who, next, n, now, _, Unary::count_ones, w, word_arg(at_(0)), v.fst, _, s, word_stays(A, who, next, n, w, _, _, s, h.fst, Eq::trans(count_bits_ok(_, Unary::count_ones, w, _, n), ok)), Refl(), λ m => ones_counted(m, w, v.fst)),
+                leading_zeros => bits_counted(A, who, next, n, now, _, Unary::leading_zeros, w, word_arg(at_(0)), v.fst, _, s, word_stays(A, who, next, n, w, _, _, s, h.fst, Eq::trans(count_bits_ok(_, Unary::leading_zeros, w, _, n), ok)), Refl(), λ m => high_counted(m, w, v.fst)),
+                trailing_zeros => bits_counted(A, who, next, n, now, _, Unary::trailing_zeros, w, word_arg(at_(0)), v.fst, _, s, word_stays(A, who, next, n, w, _, _, s, h.fst, Eq::trans(count_bits_ok(_, Unary::trailing_zeros, w, _, n), ok)), Refl(), λ m => low_counted(m, w, v.fst))
             },
             compare(k, w) => {
                 let b := both_true(_, _, ok);
-                no_code(A, who, next, n, now, _, _, Ty::bit, _, s, λ at' g => chain(compare_right(k, w, _, _), cong_args(λ(x: BitVec(bits(w)))(y: BitVec(bits(w))) => compare_of(k, x, y), word_stays(A, who, next, n, w, _, _, s, h.fst, b.fst)(at', g), word_stays(A, who, next, n, w, _, _, s, h.snd.fst, b.snd)(at', g))), ())
+                no_code(A, who, next, n, now, _, _, Ty::bit, _, s, λ at' g => compare_ask_right(k, w, word_arg(at_(0)), word_arg(at_(1)), _).trans(cong_args(λ(x: BitVec(bits(w)))(y: BitVec(bits(w))) => compare_of(k, x, y), word_stays(A, who, next, n, w, _, _, s, h.fst, b.fst)(at', g), word_stays(A, who, next, n, w, _, _, s, h.snd.fst, b.snd)(at', g))), ())
             },
             shift(k, w) => {
                 let b := both_true(_, _, ok);
                 shifted_right(A, who, next, n, now, _, k, w, word_arg(at_(0)), word_arg(at_(1)), _, _, s, word_right(A, who, next, n, w, _, _, s, h.fst, b.fst), word_right(A, who, next, n, w, _, _, s, h.snd.fst, b.snd), fine)
             },
             divide(k, w) => {
-                let b := both_true(is_word(at_(0)), is_word(at_(1)), chain(flip(divide_words_ok(_, k, w, _, _, n)), ok));
+                let b := both_true(is_word(at_(0)), is_word(at_(1)), Eq::trans(divide_words_ok(_, k, w, _, _, n), ok));
                 division_right(A, who, next, n, now, _, k, w, _, _, _, _, s, word_right(A, who, next, n, w, _, _, s, h.fst, b.fst), λ at' below => word_stays(A, who, next, n, w, _, _, s, h.snd.fst, b.snd)(at', below), fine)
             },
             high_product => {
                 let b := both_true(_, _, ok);
                 let p := word_right(A, who, next, n, Width::w64, _, _, s, h.fst, b.fst);
                 let q := word_right(A, who, next, n, Width::w64, _, _, s, h.snd.fst, b.snd);
-                pair_chosen(A, who, next, n, now, _, Paired::product, true, Width::w64, _, _, _, s, (), chain(product_value(_, _), cong_args(λ(x: Bits(64))(y: Bits(64)) => high_half(x, y), p, q)))
+                pair_chosen(A, who, next, n, now, _, Paired::product, true, Width::w64, _, _, _, s, (), product_value(_, _).trans(cong_args(λ(x: Bits(64))(y: Bits(64)) => high_half(x, y), p, q)))
             },
             logic(k) => {
                 let b := both_true(_, _, ok);
@@ -150,7 +120,7 @@ namespace Native {
                 let r := settle_right(A, who, next, n, at_(0), v.fst, s, h.fst, ok);
                 ChosenRight::mk(r.ran, λ at' below => {
                     let is_ := r.is_(at', below);
-                    (chain(map_eq(low_part(w), _, _, is_), bit_low(w, v.fst)), eq_subst_l(λ(x: Bits(64)) => Clear_from(Width::w8, x), is_, clear_bit(v.fst)))
+                    (map_eq(low_part(w), _, _, is_).trans(bit_low(w, v.fst)), eq_subst_l(λ(x: Bits(64)) => Clear_from(Width::w8, x), is_, clear_bit(v.fst)))
                 }, ())
             },
             bit_of_word(w) => {
@@ -180,7 +150,7 @@ namespace Native {
                 let b := both_true(_, _, ok);
                 suffix_right(A, who, next, n, now, _, w, v.fst, v.snd.fst, at_(0), at_(1), s, h.fst, h.snd.fst, olds(0), fine, b.fst, b.snd)
             },
-            lanes(m, o) => Spread::lanes_right(A, who, next, n, now, m, o, v, at_, s, h, fine, ok)
+            lanes(m, o) => Spread::lanes_right(A, who, next, n, now, stores, m, o, v, at_, s, h, olds, fine, ok)
         }
     }
 }

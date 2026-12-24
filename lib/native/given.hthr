@@ -46,28 +46,6 @@ namespace Native {
         }
     }
 
-    // What is in a buffer of `n` bytes that Linux filled. It says all of them, also those that it
-    // left as they were. So the program sees the buffer as an answer, whatever was in it.
-    fn buffer_filled(bytes: List<BitVec(8)>, n: Nat) → List<BitVec(8)> {
-        match n generalizing (bytes) {
-            Zero => Nil,
-            Succ(_) with (rest) => match bytes {
-                Nil => Cons(BitVec::ofNat(0), rest(Nil)),
-                Cons(b, bytes) => Cons(b, rest(bytes))
-            }
-        }
-    }
-
-    theorem buffer_filled_length(bytes: List<BitVec(8)>, n: Nat): len(buffer_filled(bytes, n)) == n {
-        match n generalizing (bytes) {
-            Zero => Refl(),
-            Succ(_) with (rest) => match bytes {
-                Nil => mapped(|k: Nat| Succ(k), rest(Nil)),
-                Cons(_, bytes) => mapped(|k: Nat| Succ(k), rest(bytes))
-            }
-        }
-    }
-
     // The system calls.
     inductive LinuxCall {
         // `out.send(text)`
@@ -115,7 +93,7 @@ namespace Native {
                 },
                 receive => |v| {
                     let got = Thing::ask(v.fst, request(LinuxCall::receive)(v));
-                    Inl((got.fst.word, (got.snd, (buffer_filled(got.fst.bytes, len(v.snd.fst)), ()))))
+                    Inl((got.fst.word, (got.snd, (Linux::in_buffer(got.fst.bytes, len(v.snd.fst)), ()))))
                 }
             }
         }
@@ -252,7 +230,7 @@ namespace Native {
     theorem gives_one_way(f: Routine, d: Option<Vals(f.params) → Left(f.ways)>, v: Vals(f.params), x, y: Left(f.ways)): Gives(f, d, v, x) → Gives(f, d, v, y) → x == y {
         match d {
             None => |h, _| false_elim(h),
-            Some(_) => |h, g| chain(flip(h), g)
+            Some(_) => |h, g| Eq::trans(h, g)
         }
     }
 
@@ -284,10 +262,10 @@ namespace Native {
 
     theorem named_right(n: Nat, c: Given, h: Given::named(n) == Some(c)): Given::name(c) == n {
         match n generalizing (h) {
-            1 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), flip(h)),
-            2 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), flip(h)),
-            3 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), flip(h)),
-            4 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), flip(h)),
+            1 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), h),
+            2 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), h),
+            3 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), h),
+            4 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), h),
             _ => Option::none_ne_some(c, h)(_)
         }
     }
@@ -297,7 +275,7 @@ namespace Native {
             Routine::mk(name, b, w) => {
                 have by_name: ((o: Option<Given>) → Given::named(name) == o → given_as(o, Routine::mk(name, b, w)) == Some(d) → Exists<Given>(|c| Meant::mk(Given::routine(c), Given::does(c)) == Meant::mk(Routine::mk(name, b, w), d))) = |o| match o {
                     None => |_, h| Option::none_ne_some(d, h)(_),
-                    Some(c) => |p, h| ⟨c, chain(moved_meant(Given::name(c), _, b, _, w, _, _, Given::does(c), d, h), mapped(|n: Nat| Meant::mk(Routine::mk(n, b, w), d), named_right(name, c, p)))⟩
+                    Some(c) => |p, h| ⟨c, moved_meant(Given::name(c), _, b, _, w, _, _, Given::does(c), d, h).trans(mapped(|n: Nat| Meant::mk(Routine::mk(n, b, w), d), named_right(name, c, p)))⟩
                 };
                 by_name(_, Refl(), h)
             }

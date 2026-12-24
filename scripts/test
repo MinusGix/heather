@@ -2,12 +2,15 @@
 # scripts/test [cargo test arguments...]
 # scripts/test --isolate PACKAGE TARGET TEST
 # scripts/test --checks
-# scripts/test --lints
+# scripts/test --library | --lints | --part PART
 # Without arguments it checks the libraries, runs clippy and every test,
 # several test binaries at once (scripts/run-test-binaries, which
 # HEATHER_TEST_JOBS bounds). Focused runs go through cargo alone. --checks
 # does what comes before the tests: the scripts, the build, the libraries and
-# clippy. --lints runs clippy alone.
+# clippy.
+# GitHub shares the same among several machines. --library is --checks without
+# clippy, --lints runs clippy and scripts/issue check, and --part runs a part of
+# the tests (PARTS in scripts/run-test-binaries).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -29,6 +32,11 @@ case "${1:-}" in
     set -- -p "$2" --test "$3" "$4" -- --exact
     ;;
   --checks) scope=checks ;;
+  --library) scope=library ;;
+  --part)
+    if [[ $# != 2 ]]; then echo "usage: scripts/test --part PART" >&2; exit 2; fi
+    scope="part $2"
+    ;;
   --lints) scope=lints ;;
   ?*) scope=focused ;;
 esac
@@ -51,7 +59,8 @@ trap report_checkout EXIT
 older() { [[ $1 != "$2" && $(printf '%s\n' "$1" "$2" | sort -V | head -1) == "$1" ]]; }
 
 # This is the only place that says how clippy runs, and GitHub's check comes
-# here too. It has the newest stable Rust, whose clippy often knows more.
+# here too. An issue with an area that doesn't exist is reported here as well,
+# since it must not stop the tests. It has the newest stable Rust, whose clippy often knows more.
 lint() {
   local status=0 here newest deny=()
   here=$(rustc --version | cut -d' ' -f2)
@@ -59,6 +68,7 @@ lint() {
   # crate with a lint aren't looked at. Cargo before 1.97 ignores the setting.
   if older "$here" 1.97.0; then deny=(-- -D warnings); fi
   CARGO_BUILD_WARNINGS=deny cargo clippy --keep-going --workspace --exclude heather-core-kernel --no-deps --all-targets "${deny[@]}" || status=1
+  scripts/issue check || status=1
   if (( status == 0 )); then echo '== lints: passed =='; else echo '== lints: FAILED =='; fi
   # It exits with 100 if there is an update.
   newest=$(timeout 10 rustup check 2>/dev/null | sed -nE 's/^stable-.*[^0-9.]([0-9]+\.[0-9]+\.[0-9]+) .*/\1/p' || true)
@@ -78,11 +88,12 @@ if [[ $scope == lints ]]; then
   lint || lints=$?
   exit "$lints"
 fi
-if [[ $scope == full || $scope == checks ]]; then
+if [[ $scope == full || $scope == checks || $scope == library ]]; then
   step='tests of the scripts'
   python3 scripts/test-sentinel.py
   python3 scripts/test-run-test-binaries.py
   python3 scripts/test-arm64-cases.py
+  python3 scripts/issue-queue.test.py
   step='release build'
   cargo build --release -p heather-k1-cli --bin heather
   step='format of lib/'
@@ -111,9 +122,11 @@ if [[ $scope == full || $scope == checks ]]; then
   fi
   # What clippy says must not hide what the tests say, so it is reported and
   # fails the run at the end.
-  step=lints
-  lint_log=$(mktemp)
-  CARGO_TERM_QUIET=true lint > "$lint_log" 2>&1 || lints=$?
+  if [[ $scope != library ]]; then
+    step=lints
+    lint_log=$(mktemp)
+    CARGO_TERM_QUIET=true lint > "$lint_log" 2>&1 || lints=$?
+  fi
   step='library check'
   library_status=0
   wait "$library" || library_status=$?
@@ -131,11 +144,17 @@ if [[ $scope == full || $scope == checks ]]; then
     exit 1
   fi
   step=
+  if [[ $scope == library ]]; then exit; fi
   if [[ $scope == checks ]]; then
     cat "$lint_log"
     if (( lints != 0 )); then step=lints; fi
     exit "$lints"
   fi
+fi
+if [[ $scope == part* ]]; then
+  step='build of the tests'
+  scripts/run-test-binaries "$@" --build
+  step=
 fi
 
 # Allow room for mold's 8 GiB virtual reservation during nested release builds.
@@ -144,8 +163,8 @@ ulimit -t 1800
 output=$(mktemp)
 set +e
 # tee passes each line on at once. An awk here would hold them back.
-if (( $# == 0 )); then
-  scripts/run-test-binaries
+if [[ $scope == full || $scope == part* ]]; then
+  scripts/run-test-binaries "$@"
 else
   cargo test "$@"
 fi 2>&1 | tee "$output"

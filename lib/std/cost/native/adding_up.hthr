@@ -98,9 +98,16 @@ namespace Native {
     fn lane_accesses(n: ℕ, o: LaneOp) → ℕ {
         match o {
             load_lanes(w) => n * bytes(w) / 64 + 2,
+            store_lanes(w) => n * bytes(w) / 64 + 2,
             each_lane(_, _) => 0,
             every_lane(_) => 0,
             fold_lanes(_, _) => 0,
+            compare_lanes(_, _) => 0,
+            logic_lanes(_) => 0,
+            invert_lanes => 0,
+            any_lane => 0,
+            lane_bits(_) => 0,
+            pair_lanes(_) => 0,
         }
     }
 

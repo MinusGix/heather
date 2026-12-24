@@ -7,27 +7,9 @@ goes on with the recommendation, since it can be undone later. Look there only f
 
 ## Holds up work
 
-### 103. May the small kernel see that two terms are written the same?
-
-The small kernel is the short one that one has to trust. To check a proof, it often compares a term with itself, written the same on both sides. Today it mostly evaluates both sides, and for half of the proofs that it doesn't finish, that is where the steps go:
-
-```heather
-theorem t(p: Page, h: 512 <= p.room): 512 <= p.room { h }      // this shape: the same text twice, and both sides are opened down to the numbers
-```
-
-- **What changes:** before it opens two terms, it looks whether they are written the same. It does that already for the arguments of a call, up to 32 parts. Now it would do it for whole terms, up to 4,096 parts. The file gets 6 lines shorter, 2,138 in place of 2,144.
-- **What it brings:** of the proofs of `std`, 611 are left unfinished and not 1,158. Checking `std` with it takes less than half of the time.
-- **What one has to trust:** "a term is equal to itself, and the kernel sees that from the text." If this one function is wrong, the kernel can accept something false. This isn't the shortcut of 101, which guesses that two calls are equal if their arguments are.
-- **What was tried against it:** 600,000 damaged proofs, where the kernel with the change never contradicted the one without it. And 21 mistakes put into the function on purpose, all noticed by the new tests. Only 3 of them were noticed by the tests from before.
-
-- (a) Yes, merge it. *Recommended.*
-- (b) No. The Lean checker covers these proofs some day.
-
-Waits: nothing breaks without it. 547 proofs of `std` rest on the fast kernel alone until then. The branch is `claude/small-kernel-same`.
-
 ### Answered on 24 December
 
-155: errors are a `Result` everywhere, also from `write` and `print`, and nothing panics. 156: [format strings](../issues/format-strings.md), `f"cat: {name}: {why}\n"`, with any expression in the braces. 415: what follows `i < n` always knows it, after `∀`, `∃`, `∑` and `∏` ([the `∃`](../issues/bounded-forall.md), [the sum](../issues/sum-body-knows-its-range.md)). 416: a pair has the type [`A × B`](../issues/product-type-sign.md), and `Pair<A, B>` goes away. 99 is a yes, and more: a session may change what its work needs outside its area. 190 (running time) and 404 (one type for a matrix) are answered: see [several cost models](library/cost-design.md#several-cost-models) and
+428: a function says in its signature what it tests, [`<A: Order + Decidable(<)>`](../examples/compiler-sketch/asks_for_a_test.hthr), with one notion for every relation. The nightly check of the kernels runs every night. 203: programs are [written for every kind of number](library/cost-design.md#one-program-for-every-kind-of-number) where it helps, and not everywhere. 158 and 159, [errors in programs](language/outside-world-design.md): `cat: no space left` and status 1 if `main` returns an error, and half a line before an error isn't given to the loop. 194 to 199, [what a program costs](library/cost-design.md#several-cost-models): the guard and the complexity of a method are two things, and the rest goes on as recommended. 104: the fast kernel may remember what a call computes by the variables that it mentions. It has no word for ownership, so nothing changes there. 421 to 427: [proofs that follow the program](tactics/proofs-that-follow-the-program-design.md#10-questions) are built as designed. 103: the small kernel may see that two whole terms are written the same, "though make sure to test it well". 157: forgetting to close a file is [an error](../issues/defer-and-results-that-nobody-looks-at.md), and `defer` goes on as recommended. 155: errors are a `Result` everywhere, also from `write` and `print`, and nothing panics. 156: [format strings](../issues/format-strings.md), `f"cat: {name}: {why}\n"`, with any expression in the braces. 415: what follows `i < n` always knows it, after `∀`, `∃`, `∑` and `∏` ([the `∃`](../issues/bounded-forall.md), [the sum](../issues/sum-body-knows-its-range.md)). 416: a pair has the type [`A × B`](../issues/product-type-sign.md), and `Pair<A, B>` goes away. 99 is a yes, and more: a session may change what its work needs outside its area. 190 (running time) and 404 (one type for a matrix) are answered: see [several cost models](library/cost-design.md#several-cost-models) and
 [one type for a matrix](library/matrices-design.md#one-type-kept-as-it-is-in-memory). With them goes 234: a vector is a type of its own.
 
 ### Needs some thought, and holds up little
@@ -104,6 +86,14 @@ A *fast kernel* checks everything that you write. A *small kernel* is written to
 | **290** | The compiler will do a loop over bytes 32 at a time where it can prove that this is the same. Where it can't, as in a hash, the output has a line: `hash: one word at a time: there is no instance of CommMonoid<u64>(mixed)`. Is that enough, or should one be able to say in the source that a loop must be fast? | The line is enough. Whoever needs it writes `Lanes::fold_list(32, …)`, which always goes 32 at a time. So the language gets no new word | |
 | **302** | A `rule theorem` is a theorem that the optimizer may use: `x - (x & y) == x & (x ⊕ y)`. If a file has such rules, does everybody who imports it get them? Then an import can change which code is made, and never what it returns | Yes. The other way is a list in `heather.toml`, which people would forget | |
 
+**A model of the processor** says about how long code takes, so that the compiler can choose. It says why a binary search should do without a jump (52 cycles in place of 214), and a merge of two lists shouldn't (11 in place of 3). [The page](native/processor-model-design.md) has both examples from start to end.
+
+| | Question | Recommended | Waits |
+| --- | --- | --- | --- |
+| **306** | Which processor does the compiler choose for? They differ: a choice without a jump takes one cycle on some, and two on others | Intel's Golden Cove, since it is the one that we can measure. Always the same, wherever one compiles, and a project can name another. Never the machine that compiles, or the same source would give other code on another computer | The optimizer's first use of the model |
+| **307** | How does the compiler know how often a jump is guessed wrong? It doesn't see the data | From the loop: 50 of 100 if each round halves what is left, and 10 otherwise. `Native::unguessable` stays for whoever knows better. Counting it in a real run only comes later, if these aren't enough | The same |
+| **308** | How sure must the model be, before the compiler does something unusual? It is off by 18% on average | A fifth faster in the model. The report says about how many cycles both ways take, and what would change the decision: "faster without a jump if more than 40 of 100 guesses are wrong" | The same |
+
 ### How much work a program does
 
 A theorem can say how long a compiled program takes at most, such as `(13 * n + 8) * n + 1` operations for insertion sort. For loops that count up, Heather finds the number by itself. The number belongs to the compiled code, so it changes with the compiler.
@@ -111,12 +101,6 @@ A theorem can say how long a compiled program takes at most, such as `(13 * n + 
 
 | | Question | Recommended | Waits |
 | --- | --- | --- | --- |
-| **194** | You wondered whether two things should be separate: a guard against a program that got slow, and how much work a method needs in principle. Are they? | Yes. The guard is about compiled code, and mostly inferred. The method is counted by lending it what is counted, such as the comparison, and no compiler is in that. Both are built. New is [a third kind](../lib/std/cost/methods.hthr), about every method: nobody finds a place in a sorted list with fewer questions than binary search | |
-| **195** | On numbers of 64 bits every program that ends is O(1), and [Heather proves it](../lib/std/cost/native/examples.hthr) for insertion sort. What does one claim then? | The number itself, never only how it grows | |
-| **196** | What does an addition in ℕ cost, where numbers can have a million digits? | No price. When ℕ is compiled, `+` is a loop over words and has its own theorem | |
-| **197** | What do `n` words of new memory cost: 1, or `n`? | `1 + n`, since somebody clears them | Nothing, until programs that ask for memory are compiled |
-| **198** | Is a division as dear as an addition? | Yes, in the abstract model. Who cares about divisions counts them with prices of their own, which is one line. The model of the processor has the real price | |
-| **199** | What does a call cost? | 1, and the time of what is called | |
 
 ### Libraries for C, and running programs
 
@@ -155,7 +139,6 @@ A program gets the things outside of it as arguments, and changes them through `
 | **152** | Does `main` get its things by the names of its parameters? `fn main(args: List<Text>, input: &mut R, out: &mut W, errors: &mut E) → u8`. The names would be `args`, `input`, `out`, `errors`, `disk`, `clock` and `terminal`, in any order, and the answer is the exit status | Yes. A type can't say which it is, since `out` and `errors` are both `Write`. A name that isn't one of these is an error | Step 7 of [the outside world](language/outside-world-design.md#12-what-to-build) |
 | **153** | Who closes a file: the file itself, or the disk that it came from? `disk.close(file)` gives it back to the disk. With `file.close()`, whose answer is `Unit`, nothing in the program's meaning says that it was closed: a theorem couldn't ask for it, and a compiler could leave it out | The disk, as `remove` and `rename` do already. It is built so | |
 | **154** | What is the `terminal` that a `main` gets? A program that asks "How old are you?" writes the question and reads the answer. That can be the input and the output, taken as one thing, or `/dev/tty`, the window that the program runs in. With the first, `echo 41 \| ask > note` works, and the question lands in `note`. With the second, `ask` still asks the person | The input and the output. Tests and scripts can then use such a program. `/dev/tty` can come later for passwords, as a file that one opens | The machine side of `terminal`, not the library |
-| **157** | What happens to a file that nobody closes? Today nothing notices. [Two rules](../issues/defer-and-results-that-nobody-looks-at.md): what has to be given back can't be dropped, which is an error that names the way out. And `defer disk.close(file);` runs at every way out, also when `?` leaves early | Both. In Rust the file closes by itself, but then the call isn't in the source, and what goes wrong in it is lost. For plain memory "by itself" stays right, since nobody outside can see it | |
 
 ### Memory
 
@@ -173,6 +156,7 @@ A program can run out of memory, and Heather says so in its theorems. [The desig
 | | Question | Recommended | Waits |
 | --- | --- | --- | --- |
 | **235** | A matrix with `m + n` rows where `n + m` are expected: may one write `↑A`? `omega` proves that the sizes are equal, and nothing about the entries changes | Yes. It is the same rule as for `↑n`: the step is always written, and its target is found | |
+| **236** | A basis of a space is a list of vectors, `Basis<ℚ, Quadratic>([1, x, x²])`, and the dimension is a relation: "there is a basis with `n` vectors", with the theorem that there is at most one such `n`. Is that how you want to read it? The [trial](library/matrices/4-spaces.hthr) has it, with the polynomials of degree below 3 | Yes. A function `ℕ → V` would be easier for some proofs, but one would have to say each time how many of its values count | |
 | **181** | What is `Divides(d, n)`: `n % d = 0`, or `∃ k, n = d * k`? | The first, as now. It can be evaluated, and `Divides::factor(h)` gives the `k` | |
 | **182** | May one write `a ≡ b (mod n)` for `a % n = b % n`? (`d ∣ n` is agreed) | Yes | |
 | **183** | Numbers mod a prime are a field without an order, where `x⁻¹` needs `¬(x ≈ 0)`. Real numbers can't have that one, since nothing decides whether a real number is zero. Is `Field` the name for the first kind, next to `OrderedField`? | Yes, and `lib/std/algebra/field.hthr` is the place for both | |
@@ -246,6 +230,9 @@ Files that show the style of new library code. The others will be written like t
   [grep.hthr](../examples/world/grep.hthr), a program down to Linux
 - [multiset.hthr](../lib/std/finite/multiset.hthr): finite things
 - [matrix.hthr](../lib/std/linear/matrix.hthr): matrices, and [its README](../lib/std/linear/README.md). Questions 234 and 235 are about how they are written
+- [solve.hthr](../lib/std/linear/solve.hthr): `solve(A, b)` finds an `x` with `A * x ≈ b`, or the reason that there is none
+- [4-spaces.hthr](library/matrices/4-spaces.hthr): spaces, bases, the dimension, and that a linear map is a matrix. Question 236 is about it
+- [5-determinant.hthr](library/matrices/5-determinant.hthr): the determinant, `det(A * B) ≈ det(A) * det(B)`, and that `A` has an inverse exactly if `det(A)` isn't 0
 - [shortest.hthr](../lib/std/graph/shortest.hthr): Dijkstra's algorithm on any graph
 - [Hello.hthr](../lib/x86/Thread/Programs/Hello.hthr): a whole program for Linux, from `out.send(b"Hello!\n")` to its bytes
 

@@ -21,7 +21,7 @@ namespace Places {
     // The cells of what a step takes: one, or those of a slice.
     theorem cut_cells({ regs: Nat → Cell }, long: Option<Nat>, q: Path(), x, m: Nat, p: Path()): Long(regs, long, m) → Points(cut_at(long, q, x, m), p) → Exists<Nat>(|i| Pair<i < m, Cons(x + i, q) == p>) {
         match long {
-            None => |one, h| ⟨0, (along(|m: Nat| 0 < m, flip(one), first_low(0)), chain(mapped(|i: Nat| Cons(i, q), std::num::nat::plus_zero_right(x)), h))⟩,
+            None => |one, h| ⟨0, (along(|m: Nat| 0 < m, one, first_low(0)), mapped(|i: Nat| Cons(i, q), std::num::nat::plus_zero_right(x)).trans(h))⟩,
             Some(_) => |_, h| h
         }
     }
@@ -29,9 +29,9 @@ namespace Places {
     theorem cells_apart(q: Path(), i, j: Nat, no: i == j → Empty): Apart(Cons(i, q), Cons(j, q)) {
         let go: (i, j: Nat) → (i == j → Empty) → Under(Cons(i, q), Cons(j, q)) → Empty = |i, j, no, h| match under_cases(i, q, Cons(j, q), h) {
             Inl(e) => no(same_head(e)),
-            Inr(u) => append_some(u.witness, [j], |e| cons_ne_nil(j, Nil, e), append_same(append(u.witness, [j]), Nil, q, chain(append_assoc(u.witness, [j], q), u.proof)))
+            Inr(u) => append_some(u.witness, [j], |e| cons_ne_nil(j, Nil, e), append_same(append(u.witness, [j]), Nil, q, append_assoc(u.witness, [j], q).trans(u.proof)))
         };
-        Apart::mk(go(i, j, no), go(j, i, |e| no(flip(e))))
+        Apart::mk(go(i, j, no), go(j, i, |e| no(e)))
     }
 
     theorem no_common(x, m, y, l, i, j: Nat, h: Before(x, m, y, l), a: i < m, b: j < l, e: y + j == x + i): Empty {

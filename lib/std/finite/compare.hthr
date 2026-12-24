@@ -97,7 +97,7 @@ fn Decide::along<P, Q>(same: P ↔ Q, test: Decide<P>) → Decide<Q> {
 }
 
 theorem Decide::says<P>(inst test: Decide<P>): (if P { true } else { false }) = true ↔ P {
-    ⟨λ h => if p: P { p } else { impossible_ft(chain(flip(Condition::skipped(p)), h)) }, λ p => Condition::taken(p)⟩
+    ⟨λ h => if p: P { p } else { impossible_ft(Condition::skipped(p).symm.trans(h)) }, λ p => Condition::taken(p)⟩
 }
 
 theorem Order::not_le_of_lt<A: Order>({ x, y: A }, h: x < y): ¬(y <= x) { λ back => A.not_lt_of_le(back, h) }
@@ -146,6 +146,12 @@ instance Order<Nat> {
     },
     le_of_not_lt := λ m n h => by omega,
     not_lt_of_le := λ m n h => by omega,
+    le_refl := λ m => by omega,
+    le_trans := λ m n k h g => by omega,
+    le_of_same := λ m n h => {
+        have same: m = n := h;
+        by omega
+    },
     le_antisymm := le_antisym,
 }
 

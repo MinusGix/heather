@@ -12,13 +12,34 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
 
 - `Refl()` proves an equality whose sides compute to the same value, such as
   `3 * 5 = 15`, also for large numbers. `mul(a, b)` is the same as `a * b`.
-  `a * b = b * a` doesn't compute. Use `by ring`.
+  `a * b = b * a` doesn't compute. Use `by ring`. `by compute` proves the same as `Refl()`, and
+  can be the default of a parameter: `h: n % 2 = 0 := by compute`.
 - `by omega` proves linear Nat arithmetic from the hypotheses in scope, and `P ∧ Q` if it proves both.
 - `by ring` proves polynomial identities on `Nat` and in any `CommRing`, with numbers of any
   size and powers such as `(a + b) ^ 3`. `f(n)` can be an unknown, and `by ring(h, g)` uses
   the equations `h` and `g`: from `h: a * x ≈ 1` it proves `b * a * x ≈ b`, and
   `sums.hthr` uses the claim for `k`. If it fails, it says by how much
   the sides differ. The rings and ordered fields in `std::algebra::field` are such classes.
+  An instance of `RingExpr::Reads` (`NatExpr::Reads` for ℕ) teaches it an operation of your own,
+  as in `crates/k1-cli/tests/ring.hthr`. `linarith` and `positivity` read terms the same way.
+- `by abel` proves that two sums are the same up to order and brackets, for types that only
+  have a commutative `+`, such as multisets and matrices (an `AddCommMonoid`).
+- `by name` works for any theorem or hypothesis: `by Law::comm`, `by swap(h)`, `by swap::<Nat>`. It means
+  what `name` means without `by`: what is left out is found in the goal, in scope or by the default of the
+  parameter. So a tactic can be a theorem that needs the answer of a function.
+  [`by_name.hthr`](../crates/k1-cli/tests/by_name.hthr) has a small one for `++` and one for rings:
+
+  ```heather
+  theorem lists<A>({ xs: List<List<A>> }, { x, y: List<A> }, inst a: Reads<A>(xs, x), inst b: Reads<A>(xs, y),
+      h: OrSay(pieces(a.e) = pieces(b.e), differ(xs, pieces(a.e), pieces(b.e))) := by compute): x = y
+  ```
+
+  `Reads` is a class of that file, with data `e` and a proof that `e` means `x`. One instance says how `x ++ y`
+  is read, and `reads_piece` makes the unknowns: whatever no instance reads goes into the list `xs`.
+  A theorem about `x ≈ y` in any ring also proves `a = b` in `Int`: the ring is found from the type of `a`.
+- `OrSay(P, why)` in `std::tactic::say` is `P`. If a call lacks a proof of it, the message is `why`, worked out for
+  that call. With `h: OrSay(n % 2 = 0, (n, " has to be even")) := by compute`, `half(7)` says
+  "`half` refuses this: 7 has to be even".
 - `by linarith` proves `<`, `<=`, `≈` or a contradiction in any `OrderedRing`, such as
   the fields above, when it follows by adding up what is known. It takes whole
   multiples, and it uses every hypothesis and `have` in scope, also through `∧`,
@@ -33,6 +54,7 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
 - `2 * x`, `x ^ 2`, `∑ i < n, f(i)`, `∏ i <= n, f(i)` and `|x| <= e` work in every class that has them.
   In the body of `∑ i < n`, `i < n` is known, so `x[i]` finds its proof if `x` has a value everywhere, as a
   matrix does. For a list, say what there is outside: `∑ i < len(xs), if i < len(xs) { xs[i] } else { 0 }`.
+  A sum that is declared with terms `(i: ℕ) → i < n → K` gives each of them the proof, and `∑ i < len(xs), xs[i]` works. `Semiring::sum` isn't declared that way yet.
   `A * B` for two types, `Aᵀ` and `A[i, j]` are there for a library that declares them, as
   `fn Matrix::mul as *<…>(…)` (`crates/k1-cli/tests/matrices.hthr`).
   A numeral takes its type from the other operand or from what is expected, and an exponent is always
@@ -61,6 +83,14 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
 - `let (a, b) := f(x);` in a proof names the parts of a pair or another record: `a` is `f(x).fst`, so what is
   proved about one is proved about the other. If the goal should say `(a, b)` where it says `f(x)`, take
   `match f(x) { (a, b) => … }`.
+- The parts of a tuple can have names: `(out: a, errors: b)` has the type `(out: Text, errors: Text)`, and `t.out` takes
+  a part. `let (out: o, errors: e) := t`, `let (errors: e, ..) := t` and `let (o, e) := t` take it apart. A result type is
+  written the same way: `fn split(xs: List<A>) → (left: List<A>, right: List<A>)`. Underneath it is the pair `(a, b)`, so a
+  tuple without names can stand for it, `t.fst` works, and nothing is declared. Two types with the same parts under
+  different names don't fit. In a theorem about something that changes,
+  `let was := (out: out.text, errors: errors.text);` keeps what was there before
+  ([named.hthr](../crates/k1-cli/tests/named.hthr)). One gap: `(x: A, y: B) → C` is a function with two arguments, so one
+  that takes such a tuple is `((x: A, y: B)) → C`.
 - `namespace Bound<K: OrderedRing>({ d: K → Sort }) { … }` puts these parameters in
   front of every `fn` and `theorem` inside. `section<…>(…) { … }` does it without a name.
 - A theorem's name can stand where a `∀` is expected, also when calls leave out some
@@ -171,22 +201,27 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   filled in the same way, as in `VCons(_, 7, rest)`.
 - `record Regs extends User as user { … }` keeps a `user` field. `r.rip`,
   `r with { rip = v }` and `Regs { rip: v, … }` reach through it. An instance of a
-  class gives the fields of its parents the same way.
+  class gives the fields of its parents the same way. If a parent has an instance already,
+  leave all of its fields out: `Field { inv: …, mul_inv: …, one_ne_zero: … }` finds the ring.
 - With `<K: OrderedField>`, `K.le_of_close(h)` is the theorem `OrderedField::le_of_close`,
   written like the laws of the class.
 - With `hf: Deriv(d, f, p)`, `hf.add(hg)` is `Deriv::add(hf, hg)`, also when `Deriv` only stands
   for a `∀` or an `∧`. The value before the dot fills the first parameter that is about `Deriv`.
   Leave `()` out when there is nothing in it: `hf.neg`.
-- `∀ i < n, P(i)` is `∀ i: ℕ, i < n → P(i)`, and `∃ i < n, P(i)` is `∃ i: ℕ, i < n ∧ P(i)`: the same terms, so a proof is `λ i inside => …` or `⟨i, inside, h⟩`. `<=` and
-  `∈` work too, as in `∀ x ∈ xs, P(x)`. The variable has the type of its bound, or of what is in the set. After `∀`, `P(i)` knows that `i` is inside, so `∀ i < len(xs), xs[i] = 0` finds
-  the proof for `xs[i]`. After `∃` it doesn't, since the second half of an `∧` can't use the first. Goals show both.
+- `∀ i < n, P(i)` is `∀ i: ℕ, i < n → P(i)`, and `∃ i < n, P(i)` is `∃ i: ℕ, i < n ∧ P(i)`, or `∃ i: ℕ, ∃ inside: i < n, P(i)` if `P(i)` uses the proof: the same terms, so a proof is `λ i inside => …` or `⟨i, inside, h⟩`. `<=` and
+  `∈` work too, as in `∀ x ∈ xs, P(x)`. The variable has the type of its bound, or of what is in the set. `P(i)` knows that `i` is inside, so `∀ i < len(xs), xs[i] = 0` and
+  `∃ i < len(xs), xs[i] = 0` find the proof for `xs[i]`. Where the proof is an argument, `_` finds it: `∀ i < n, f(i, _) = g(i, _)`. Goals show all of this as it is written.
 - Where a proposition is expected, a test says that it is true: `h: g.edge(a, b)` is `h: g.edge(a, b) = true`, the same term, so `rw(h)` and `ground` work as before. Goals show it
   without `= true` too. The signs there are `∧`, `∨` and `¬`. `&&`, `||` and `!` are for tests, and refused in a statement.
+- `A × B` is the type of the pair `(a, b)`, and `A × B × C` is `A × (B × C)`, as `(a, b, c)` is `(a, (b, c))`. It binds more tightly than `→` and `=`. `Pair<A, B>` is the same type, and
+  goals show `A × B`.
 - `a ∈ s`, `a ∉ s`, `s ∪ t`, `s ∩ t`, `s ∖ t` and `s ⊆ t` are calls of the functions that the type of `s` declares for them, such as
   `fn has as ∈(s: FinSet<A>, a: A) → Bool`. So `a ∈ s` is `s.has(a)`: a test in a program, and in a statement that it is true. `rw`, `ground` and theorems see the call. `∩` and `∖`
   bind tighter than `∪`. For a list, `x ∈ xs` is `Mem(x, xs)` from `std::data::list::annotate`. In an editor that uses `heather lsp`, type `\in`, `\cup`, `\cap`, `\setminus` or `\subseteq`.
 - `∑ x ∈ s, f(x)` is `s.sum(λ x => f(x))`, for every type that has a `sum`, and `∏ x ∈ s, f(x)` is `s.prod(…)`.
-- `[1, 2]` is a list, and a set where a set is expected: in `let s: Set<ℕ> := [1, 2];`, as an argument, and beside another set, as in `s ∪ [1, 2]`. An
+- `f(a = b)` gives the parameter `a` the value `b`. For the statement that they are equal, write `f((a = b))`. After more than a name it can only be an equation, as in `f(a + 1 = b)`.
+- `[1, 2]` is a list, and a set where a set is expected: in `let s: Set<ℕ> := [1, 2];`, as an argument, in `Some([1, 2])`, in an arm of a `match`,
+  and beside another set, as in `s ∪ [1, 2]` and `[1] + m`. An
   instance of `Operator::FromList<Set<A>, A>` says how the type is made from a list. Goals show the function that made it. Where nothing says which is meant, as in
   `[1, 2] ⊆ [1]`, write `([1, 2]: Set<ℕ>)`.
 - `d ∣ n` says that `d` divides `n`, on `ℕ`, `Int` and any type with an instance of `Divisibility`. The sign is
@@ -219,6 +254,13 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   bit, and `by rw(…)` can run out of steps.
 - `"Hi"` is a `String` and `'é'` a `Char`, with `import std::text::string;`. `b"Hi\n"` is a list of
   bytes, `List<BitVec(8)>`, and `b'H'` one byte, with `import std::data::bitvec::core;`.
+- `f"cat: {name}: {why}\n"` is a text with values in it, with `import std::text::show;` (`std::world` has it too).
+  In braces stands any expression on one line, and `{{` is a brace. It means its parts joined,
+  `b"cat: " ++ name ++ b": " ++ why.text ++ b"\n"`, so `Refl()` and `by ground` see through it, and goals print it
+  like this again. Two of them one after the other are one text `by ground(append_assoc)`.
+  `{n.hex(8)}` is a number with a width: such things are ordinary functions. What a value looks like says
+  `instance Show<Color> { shown := λ c => … }`, or `generate show(Color);`, which writes it as in a program:
+  `Circle(3)`, `Point { x: 1, y: 2 }` ([examples](../crates/k1-cli/tests/format.hthr)).
 - `generate decidable_eq(Color);` after a type of your own makes `a == b`, `if a = b` and `by decide` work for its
   values ([examples](../crates/k1-cli/tests/equality.hthr)). A field can have any type that is compared like this. If the type has parameters, a function that compares its values asks for `<A: DecEq>`.
 - `designation & := Class::method;` lets an operator work on your own types. It
@@ -241,7 +283,7 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
 ```
 
 - A function with `x: &mut A` is an ordinary function that takes an `A`. It returns its answer, and then the new value of each
-  lent parameter: `next : Nat → Pair<Nat, Nat>`. With two of them it is `Pair<B, Pair<A1, A2>>`. If the result is `Unit` or left out, only the new
+  lent parameter: `next : Nat → Nat × Nat`. With two of them it is `B × A1 × A2`. If the result is `Unit` or left out, only the new
   values come back: `bump : Nat → Nat`. `Pair` needs `import std::core;`.
 - `f(&mut x)` puts the new value into `x`, and stands for the answer. One can lend a `let mut`, a `&mut` or `mut` parameter, a field of one, or
   a field of a field. Several places in one call must not overlap.
@@ -261,6 +303,30 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
 
 [lending.hthr](../crates/k1-cli/tests/lending.hthr) has each of these with what it computes.
 
+### Leaving early
+
+`import std::core;` is enough for all of these. [leave.hthr](../crates/k1-cli/tests/leave.hthr) has each with what it computes.
+
+- `e?` takes the value out of an `Option` or a `Result`, or leaves the function with the `None` or the `Err`:
+
+  ```heather
+  fn one(disk: &mut Disk, name: ℕ, out: &mut List<ℕ>) → Result<ℕ, ℕ> {
+      let mut file := disk.open(name)?;
+      let copied := copy(&mut file, &mut out);
+      disk.close(file);
+      copied
+  }
+  ```
+
+  The success is written out, `Ok(x)`. A missing value becomes an error with `o.ok_or(e)?`, and an error another one with `r.map_err(f)?`.
+- `return e;` leaves the function, also as an arm: `None => return Err(e),`. In a loop, `break;` ends it and `continue;` goes on with the next round.
+- What was changed through `&mut` stays changed.
+- `e?` has to run whenever its statement does. In the right side of `&&`, in one branch of a value or in a `λ`, name the value first.
+- `if let Err(why) := f(x) { … }` looks at an error without leaving.
+- `let x <- o; …` is `Option::bind(o, λ x => …)`, and the same for `Result` and each type with a `bind`. It is for a block that is one expression:
+  no `&mut` and no loop can stand after it. For `Option` and `Result`, write `?`.
+- **In proofs,** a function without a loop is the `match` that one would write by hand, so `Refl()`, `rw(f)` and `match` see through it.
+
 ### Recursion with a measure, and loops
 
 [recursion.hthr](../examples/first-steps/recursion.hthr) and
@@ -268,9 +334,37 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
 
 - `fn f(…) → T decreases m { … }` may call itself wherever `m` goes down. `omega` finds
   that from the hypotheses in scope, and each arm of an `if`, `&&`, `||`, `!` or `match`
-  knows how its test came out. Without `decreases`, a function can call itself only in the
-  arms of a `match` on a parameter, if that is the whole body. Its name never means another
-  function: `BitVec::mul` calls the one for numbers as `std::num::nat::mul`.
+  knows how its test came out. `decreases m` is needed only if no simple number goes down.
+  These are tried: a part of a parameter, a parameter that is a number, the length of a
+  list, the size of a value, the distance of two numbers, their sum, and two numbers compared
+  from left to right. The message for a recursion that isn't accepted names what was tried.
+  A theorem can call itself in the same way.
+- `decreases (a, b)` compares from left to right: `a` gets smaller, or it stays the same and
+  `b` does. More than two parts work too. This needs `import std::core;`, and so does the next one.
+- `decreases x` takes a value of any type with an instance of `Descent`
+  (`lib/std/core/relation/descent.hthr`), which has an order and the proof that nothing gets
+  smaller forever. `WellFounded::via(ends, f)` is that proof for "`f(x)` gets smaller", and
+  `Or<A, B>` goes from every `Inr` to any `Inl`. For a work list, where one entry leaves any number
+  of smaller ones, write `decreases Work::mk(todo)` with `import std::data::list::work;`.
+  Where `omega` can't show that a call goes down, put the proof before it with
+  `have h := Work::next(…);`. [descent.hthr](../crates/k1-cli/tests/descent.hthr) has one of each.
+- The name of a function never means another one in its own body: `BitVec::mul` calls the one
+  for numbers as `std::num::nat::mul`.
+- Functions that call each other stand next to each other, and so do theorems that use each
+  other. No word says so. Each function has its own equation. If the functions are on types of
+  one `mutual` block, a `match` has the arms of its own type:
+
+  ```heather
+  fn even(n: Nat) → Bool { match n { Zero => true, Succ(k) => odd(k) } }
+  fn odd(n: Nat) → Bool { match n { Zero => false, Succ(k) => even(k) } }
+  theorem next(n: Nat): even(Succ(n)) = odd(n) { Refl() }
+  ```
+
+  `Refl()` proves `next` because every call is on a part of the parameter, or on a part of a
+  part. Functions that go by a number, or that write `decreases`, compute only for known
+  values such as `even(4)`. For the others, `even_eq(Succ(n))` is the step.
+  [together_parts.hthr](../crates/k1-cli/tests/together_parts.hthr) has an example of each
+  form, and [together.hthr](../crates/k1-cli/tests/together.hthr) a small parser.
 - `f_eq(args)` proves that a call equals the body. After it, `Condition::taken(h)` and
   `Condition::skipped(h)` pick the side of an `if` whose test holds or fails:
   `chain(f_eq(i, s), Condition::taken(h))`. `Refl()` can take a step only while the measure
@@ -280,22 +374,41 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
   loop uses parameters of `f` or other locals from outside, it takes them as arguments:
   `f::loop(n)`. So does its equation, before the variables.
 - The state of a loop is a tuple of the variables that its body assigns, in the order of
-  their declarations. One variable is the state by itself. A `for` puts the round's
-  number, or the rest of the list, in front: `(i, state)`.
+  their declarations, and the parts have their names: `now.total`, and in a type `(i: u64, total: ℕ)`. Of two variables with
+  the same name the later one has it. One variable is the state by itself. A `for` puts the round's number, or the rest of
+  the list, in front: `(i, state)`. An `if` or a `match` that assigns several variables gives the same tuple.
 - `f::loop_eq(i, total)` says what one round does, for any values of the variables:
   `Loop::run(f::loop, (i, total))` is a choice between the next round and the result.
   Use it as you use `f_eq`, usually in an induction.
-- An invariant often needs no induction. The rules take the loop and `Refl()`, then what holds
-  before each round, with proofs that a round keeps it and that it holds at the start:
+- A proof about a loop often needs no induction. `Loop::keeps` ([loop.hthr](../lib/std/loop.hthr)) takes the loop,
+  a claim that every round keeps, the state before the first round, and what one wants of the result.
+  `import std::word;` brings it, or `import std::loop;`:
 
-  | Loop | Rule | The invariant is about |
+  ```heather
+  Loop::keeps(below::loop(n), λ i s => s + i == up_to(i), (0, 0), Q = λ s => s + n == up_to(n),
+      round = λ i s h same => by omega)
+  ```
+
+  | Loop | The claim is about | `round` gets, before the claim |
   |---|---|---|
-  | `while` | `Loop::repeat_rule` | the state. It also takes what to conclude, and why it follows once the test fails |
-  | `for i in n` | `Loop::count_rule` | the number of the round and the state. It holds for `n` at the end |
-  | `for i in w`, with a word `w` | `Loop::count_by_rule` | the same: a number, which the word holds |
-  | `for x in xs` | `Loop::each_rule` | the rest of the list and the state. It holds for `Nil` at the end |
-  | `for x in xs` | `Loop::each_same` | nothing: it takes a value of the rest and the state that no round changes, and says that it is the same at the end |
+  | `for x in xs` | `λ done now`: the elements that are done, and the variables | `done x now` |
+  | `for i in n` | `λ i now`: the number of the round, and the variables | `i now h`, with `h: i < n` |
+  | `for i in w`, with a word `w` | `λ i now`: the same, with a number `i` | `i now h`, with a word `i` |
+  | `while` | `λ now`: the variables | `now h`, where `h` is the test |
 
+  `start` says that the claim holds before the first round, and `end` that it gives `Q` at the end. For a `while`, `end`
+  gets the state, that the test fails, and the claim. `by ground` tries both if you leave them out. After
+  `apply Loop::keeps(…);` each of the three that is missing is a goal. If a goal shows as `Pair<…>.Round(…)`, write its
+  `λ` and look again ([why](../issues/goal-is-a-field-of-a-known-instance.md)).
+- `Loop::reads` is for a list whose elements stand for something that changes on the way, as the names of files do. Its
+  claim is about what was read. `Loop::each_same` says that a value that no round changes is the same at the end, and
+  `Loop::each_rule` is about the rest of the list in place of the elements that are done.
+- For two loops that write a matrix, row after row, `Rows::fill_rule` in `std::linear::rows` takes the matrix, where an entry
+  belongs, and that each value is the entry.
+- A loop with `return` or `e?` in it gives `Stay(state)` or `Leave(result)`, and the function matches on that. With `break` alone it gives the state.
+  In `f::loop_eq` the round stands in `Leaving::then(round, λ next => …)`, which computes once the round is known, so
+  `if h: x = c { … } else { … }` or a `match` takes the step. The rules have `until` in their names, `Loop::repeat_until_rule`,
+  `Loop::count_until_rule`, `Loop::count_by_until_rule` and `Loop::each_until_rule`. They take one more thing, `Q`: what is true of the result, however the loop ends.
 - In a loop without `decreases`, the elaborator takes the distance from the test: `i < n`, `i <= n`,
   `i != n`, or one of the parts of an `&&` or `||`. If it doesn't go down, write
   `while test decreases m { … }`. `m` can be a word, and so can the `m` of a function.

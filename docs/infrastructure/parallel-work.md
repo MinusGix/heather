@@ -40,19 +40,18 @@ A small change in another area is fine if you say so in the commit. For a large 
 
 ## Order
 
-`master` moves to a commit of `claude/next` when GitHub's full run on it is green. In `claude/next` since the last one, 24 December 14:30 UTC: ownership in `lib/native/owning` with a check that reads the compiler's own code, the running time of compiled code,
-fast 64-bit division by a constant, `heather build --report`, routines with any number of results, Kruskal's algorithm, RSA with keys, the finished notation (signs for sets, `∀ i < n`, `h.symm`, `h.trans(g)`), and files, a terminal and a clock.
+`master` moves to a commit of `claude/next` when the full suite on it is green. Whoever merges checks all of `lib/` on the merged state first, since two branches often fail only together. `claude/next` on 24 December 17:10 UTC has, among others: ownership with its proof for whole programs but for `swap`, the notation (signs for sets, `∀ i < n`, `h.symm`, `A × B`), format strings, `==` for one's own types, one hierarchy of orders, `[A; n]`, vector registers from source with comparisons, `Loop::keeps`, `solve` and the inverse of a matrix, the report of the optimizer, and `fn main` as a program without C that reads, prints and has a fixed room.
 
 Next in line, each when its session says that it is ready:
 
-1. `claude/more-instructions`: a program from source with vector registers. It also takes away a sketch that doesn't check in `claude/next`, so `master` waits for it.
-2. `claude/costs`: loops without a proof, calls, recursion, and a machine with a cache.
-3. `claude/object-files`: `fn main` as a program without C.
-4. `claude/memory-model`: the heap asks Linux to move pages.
-5. `claude/array`: `[A; n]` is `Array<A, n>`. Then `claude/blissful-goodall-qb1x8u` (`==` and `by decide` for one's own types, recursion wherever it ends), and `claude/matrices` with `solve`, the inverse and the determinant. After that one type for a matrix, and one kind of sum.
-6. The names `f::native`, by a script, after object files.
-7. The change of the small kernel that finishes half of what is left, after its review and with Minus's yes.
-8. The spelling pass over `lib/`. No other branch may have open changes there.
+1. The pass for `h.symm` and `h.trans(g)` over the library (`scripts/equations`, style thread). Each session runs it on its own branch before it merges the commit, as with `scripts/native-names`.
+2. `claude/early-return`: `e?`, `return`, `break` and `continue`. Then tuples with names, and `write` that returns a `Result` (files session).
+3. `claude/fast-kernel-types` (questions 100 and 104), when the kernels session has reviewed it.
+4. The heap that asks Linux when it needs more, as what `push` uses by default (memory session). Then the class `Memory` with the fixed room and the arena beside it.
+5. `claude/reader`, after it has merged `claude/next`.
+6. One `Matrix` and one `Vector` on `Array`, written as `[[3, 2], [1, 4]]` (numbers session), with ℤ, ℚ and ℝ as signs (notation).
+7. One binary search for any kind of number, with `Fits` (costs session).
+8. The rest of the spelling pass over `lib/`: `A × B`, `d ∣ a`, no `= true`, `∃` and `∧`. By a script that can run twice, so that each branch runs it too.
 
 ## What starts next
 
@@ -69,4 +68,8 @@ A library thread first finishes one file for Minus to read. The others are writt
 ## A branch is ready
 
 when current `master` is merged into it, the full `scripts/test` has run on that commit, and the message of the commit says so with the counts. If something fails, say
-whether master has it too, and how you know.
+whether master has it too, and how you know. Then run `scripts/try-merge`: it merges your commit into today's `claude/next` in a checkout of its own, checks `lib/`
+and runs the tests that branches break for each other. Say in your message which commit of `claude/next` that was.
+
+**Only the race session commits `bench/results`.** `scripts/race` writes more than thirty pages, and two branches that both have them conflict in each. Whoever wants to
+see what a change brings runs the race and says the numbers in the message of the commit, or in the issue. The pages are written again from `claude/next`.

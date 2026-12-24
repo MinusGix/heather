@@ -1,23 +1,6 @@
 // When the registers and the tree of the small language show the values of the compiler's code. What the
 // outline knows of a value says how its register shows it.
-import std::core;
-import std::core::bool::{ impossible_ft, impossible_tf };
-import std::num::nat;
-import std::num::nat::{ same };
-import std::data::bitvec::core;
-import std::data::list::list;
-import native::table;
-import native::value;
-import native::scope;
-import native::op;
-import native::read;
-import native::owning::rules;
-import native::owning::things;
-import native::owning::op;
 import native::owning::outline;
-import self::rules_right;
-import self::things_right;
-import self::seen_as_tree;
 import self::lent_as_tree;
 
 namespace Native {
@@ -53,7 +36,8 @@ namespace Native {
             struct Place_at(g: Values(), n: Nat, p: Place()) {
                 value: Value,
                 there: g(n) == Some(value),
-                is_: place_in(value) == p
+                is_: place_in(value) == p,
+                ref_: Exists<Bool>(|r| value.ty == ref_ty(r))
             }
 
             fn Places_at(g: Values(), ns: List<Nat>) → List<Place()> → Sort {
@@ -97,7 +81,7 @@ namespace Native {
                     own(j) => Pair<Kept(v.ty)(v.val)(c), place_in(v) == Some([j])>,
                     named(j, x) => Exists<Place()>(|p| Pair<Place_at(g, x, p), place_in(v) == Option::map(p, |_| [j])>),
                     seen(refs, ways, o) => Exists<List<Place()>>(|ps| Exists<Thing>(|was| Pair<Places_at(g, refs)(ps), Pair<Owners_at(g, o, was), Pair<v == Value::mk(Ty::owning(Kind::owners), lent(loans_of(ps)(ways), was)), Lendable(loans_of(ps)(ways), was)>>>)),
-                    back(refs) => Exists<List<Place()>>(|ps| Pair<Places_at(g, refs)(ps), Goes(outward(loans_of(ps)(Nil)), place_in(v)) → c == as_cell(Option::and_then(place_in(v), outward(loans_of(ps)(Nil))))>),
+                    back(refs) => Exists<List<Place()>>(|ps| Pair<Places_at(g, refs)(ps), Goes(outward(loans_of(ps)(Nil)), place_in(v)) → c == as_cell(Option::bind(place_in(v), outward(loans_of(ps)(Nil))))>),
                     other => Unit
                 }
             }
@@ -120,7 +104,7 @@ namespace Native {
             }
 
             // # More values
-            theorem more_place({ g, h: Values() }, m: More(g, h), n: Nat, p: Place(), a: Place_at(g, n, p)): Place_at(h, n, p) { Place_at::mk(a.value, m(n, a.value, a.there), a.is_) }
+            theorem more_place({ g, h: Values() }, m: More(g, h), n: Nat, p: Place(), a: Place_at(g, n, p)): Place_at(h, n, p) { Place_at::mk(a.value, m(n, a.value, a.there), a.is_, a.ref_) }
 
             theorem more_places({ g, h: Values() }, m: More(g, h), ns: List<Nat>): (ps: List<Place()>) → Places_at(g, ns)(ps) → Places_at(h, ns)(ps) {
                 match ns {
@@ -154,15 +138,15 @@ namespace Native {
             }
 
             // One value is there, whatever else is.
-            theorem one_value(g: Values(), n: Nat, { v, w: Value }, a: g(n) == Some(v), b: g(n) == Some(w)): v == w { Option::some_inj(_, _, chain(flip(a), b)) }
+            theorem one_value(g: Values(), n: Nat, { v, w: Value }, a: g(n) == Some(v), b: g(n) == Some(w)): v == w { Option::some_inj(_, _, Eq::trans(a, b)) }
 
-            theorem same_value_place(v, w: Value, p, q: Place(), e: v == w, a: place_in(v) == p, b: place_in(w) == q): p == q { chain(flip(a), chain(Places::mapped(place_in, e), b)) }
+            theorem same_value_place(v, w: Value, p, q: Place(), e: v == w, a: place_in(v) == p, b: place_in(w) == q): p == q { Eq::trans(a, Places::mapped(place_in, e).trans(b)) }
 
             theorem same_place(g: Values(), n: Nat, p, q: Place(), a: Place_at(g, n, p), b: Place_at(g, n, q)): p == q { same_value_place(a.value, b.value, p, q, one_value(g, n, a.there, b.there), a.is_, b.is_) }
 
             theorem same_places({ g: Values() }, ns: List<Nat>): (ps, qs: List<Place()>) → Places_at(g, ns)(ps) → Places_at(g, ns)(qs) → ps == qs {
                 match ns {
-                    Nil => |_, _, a, b| chain(a, flip(b)),
+                    Nil => |_, _, a, b| Eq::trans(a, b),
                     Cons(_, _) with (ih) => |ps, qs| match ps {
                         Nil => |a, _| false_elim(a),
                         Cons(p, ps) => match qs {
@@ -183,7 +167,7 @@ namespace Native {
             theorem below_size({ a: At }, { size: Nat }, { g: Values() }, { s: Places::State }, h: Shown(a, size, g, s), n: Nat, v: Value, is_: g(n) == Some(v)): n < size {
                 match below_or_ge(n, size) {
                     Inl(low) => low,
-                    Inr(high) => Option::none_ne_some(v, chain(flip(h.no_more(n, high)), is_), _)
+                    Inr(high) => Option::none_ne_some(v, Eq::trans(h.no_more(n, high), is_), _)
                 }
             }
 
@@ -192,11 +176,11 @@ namespace Native {
             theorem next_below({ g, h: Values() }, { size: Nat }, { v: Value }, x: Next(g, h, size, v), n: Nat, w: Value, is_: h(n) == Some(w)): n < size + 1 {
                 match below_or_ge(n, size + 1) {
                     Inl(low) => low,
-                    Inr(high) => Option::none_ne_some(w, chain(flip(x.no_more(n, high)), is_), _)
+                    Inr(high) => Option::none_ne_some(w, Eq::trans(x.no_more(n, high), is_), _)
                 }
             }
 
-            theorem next_more({ a: At }, { size: Nat }, { g: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), { h: Values() }, { v: Value }, x: Next(g, h, size, v)): More(g, h) { |n, w, is_| chain(x.older(n, below_size(sh, n, w, is_)), is_) }
+            theorem next_more({ a: At }, { size: Nat }, { g: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), { h: Values() }, { v: Value }, x: Next(g, h, size, v)): More(g, h) { |n, w, is_| x.older(n, below_size(sh, n, w, is_)).trans(is_) }
 
             theorem is_older(a: At, now: Now, i: Is, n: Nat, low: n < a.is_.size): is_at(At::mk(now, Table::push(a.is_, i)), n) == is_at(a, n) {
                 Places::mapped(|o: Option<Is>| match o {
@@ -217,7 +201,7 @@ namespace Native {
                 let more = next_more(sh, x);
                 Shown::mk(Places::mapped(|n: Nat| n + 1, sh.as_many), x.no_more, |n, w, is_| match below_or_ge(n, size) {
                     Inl(low) => {
-                        have old := sh.values(n, w, chain(flip(x.older(n, low)), is_));
+                        have old := sh.values(n, w, Eq::trans(x.older(n, low), is_));
                         rw(is_older(a, now, i, n, eq_subst_l(|m: Nat| n < m, sh.as_many, low)));
                         rw(kept(n, low));
                         more_right(more, _, w, _, old)
@@ -229,7 +213,7 @@ namespace Native {
                         };
                         rw(here) in is_;
                         rw(here);
-                        rw(flip(one_value(h, size, x.newest, is_)));
+                        rw(one_value(h, size, x.newest, is_).symm);
                         rw(-sh.as_many);
                         rw(is_newest(a, now, i));
                         rw(sh.as_many);

@@ -108,9 +108,9 @@ namespace Batched {
         let a = h.first.fst;
         let rest = h.first.snd.fst;
         let r = kept(1, rest, h.first.snd.snd.snd.snd);
-        have long: Succ(List::length(rest)) == Succ(ahead) = chain(map_eq(|os: List<Option<α>>| List::length(os), _, _, flip(h.first.snd.snd.fst)), h.long);
+        have long: Succ(List::length(rest)) == Succ(ahead) = map_eq(|os: List<Option<α>>| List::length(os), _, _, h.first.snd.snd.fst.symm).trans(h.long);
         have done: Batched(D, ahead, Cons(a, List::filterMap(|x| x, List::takeWhile(Option::isSome, rest)))) = Batched(each = (h.first.snd.snd.snd.fst, r.fst), some = zero_below(_), most = eq_subst_r(|n: Nat| Le(Succ(List::length(List::filterMap(|x| x, List::takeWhile(Option::isSome, rest)))), n), long, nat_lift_le(_, _, r.snd)));
-        eq_subst_r(|os: List<Option<α>>| Batched(D, ahead, List::filterMap(|x| x, List::takeWhile(Option::isSome, os))), flip(h.first.snd.snd.fst), done)
+        eq_subst_r(|os: List<Option<α>>| Batched(D, ahead, List::filterMap(|x| x, List::takeWhile(Option::isSome, os))), h.first.snd.snd.fst.symm, done)
     }
 }
 
@@ -189,7 +189,7 @@ namespace Prog {
         let more = later_trees(own := own, place := place, see := see, fault := fault, D := D, element, env, r, Succ(plan.ahead), 1, plan.ahead, nat_comm_one(plan.ahead), each);
         have trees: Trees(own, place, see, fault, E, 0, Cons(first, later)) = (one, Indexed::later(|_, _, h| h, 0, later, more.fst));
         have tries: (os: List<Option<α>>) → Indexed(E, 0, os) → List::length(os) == List::length(Cons(first, later)) → Batched::Tries(D, plan.ahead, os) = |os, h, long| {
-            have long': List::length(os) == Succ(plan.ahead) = chain(long, map_eq(|n: Nat| Succ(n), _, _, more.snd));
+            have long': List::length(os) == Succ(plan.ahead) = long.trans(map_eq(|n: Nat| Succ(n), _, _, more.snd));
             match os generalizing (h, long, long') {
                 Nil => false_elim(no_zero(_, long')),
                 Cons(o, rest) => Batched::Tries(first = (h.fst.fst, (rest, (map_eq(|o: Option<α>| Cons(o, rest), _, _, h.fst.snd.fst), (h.fst.snd.snd, Indexed::later(|_, _, h| h, 0, rest, h.snd))))), long = long')
@@ -202,7 +202,7 @@ namespace Prog {
         let rest = |x: Pair<List<Prog<α>>, Regs>| Sem::bind(if beq(plan.order, MoveOrder::inOrder) { Sem::mapM(Sem::lift, Cons(first, List::map(toOption, x.fst))) } else { Sem::lift(interleaveAll(Cons(first, List::map(toOption, x.fst)))) }, |results| Sem::pure(List::filterMap(|x| x, List::takeWhile(Option::isSome, results))))(env, x.snd);
         let ks = List::range'(1, plan.ahead);
         have ran: Looks(own, place, see, fault, |p| Pair<Batched(D, plan.ahead, p.fst), p.snd == r>, bind(Prog::ret((List::map(detached(element, env, r), ks), r)), rest)) = run(beq(plan.order, MoveOrder::inOrder));
-        have all: Looks(own, place, see, fault, |p| Pair<Batched(D, plan.ahead, p.fst), p.snd == r>, bind(Sem::mapM(|k| Sem::detach(element(k)), ks)(env, r), rest)) = eq_subst_r(|t: Prog<Pair<List<Prog<α>>, Regs>>| Looks(own, place, see, fault, |p| Pair<Batched(D, plan.ahead, p.fst), p.snd == r>, bind(t, rest)), flip(detaches(element, env, r, ks)), ran);
+        have all: Looks(own, place, see, fault, |p| Pair<Batched(D, plan.ahead, p.fst), p.snd == r>, bind(Sem::mapM(|k| Sem::detach(element(k)), ks)(env, r), rest)) = eq_subst_r(|t: Prog<Pair<List<Prog<α>>, Regs>>| Looks(own, place, see, fault, |p| Pair<Batched(D, plan.ahead, p.fst), p.snd == r>, bind(t, rest)), detaches(element, env, r, ks), ran);
         all
     }
 }

@@ -55,6 +55,7 @@ theorem total_calls<F: Operation<Pair<ℕ, ℕ>, ℕ>>(add: F, xs: List<ℕ>): {
 | --- | --- |
 | [merge_sort](merge_sort.hthr) | the result is sorted, has the same elements, equal ones keep their order, and it takes at most `n * ⌈log₂ n⌉` comparisons |
 | [binary_search](binary_search.hthr) | what is in the list is found, with at most `log₂ n + 1` comparisons |
+| [lower_bound](lower_bound.hthr) | the same for every kind of number: on ℕ it is counted, and [on words](native/lower_bound.hthr) it is compiled, as well as if it were written for them |
 | [growing_vector](growing_vector.hthr) | `n` pushes copy fewer than `2 * n` elements |
 | [binary_counter](binary_counter.hthr) | counting to `n` flips fewer than `2 * n` bits |
 | [euclid](euclid.hthr) | at most as many rounds as both numbers have binary digits together |
@@ -69,7 +70,7 @@ How many operations the compiled code does. Nothing is lent, and any function wi
 **A loop that counts up needs no proof.** One writes the bound, and Heather computes it and compares:
 
 ```heather
-theorem sort_time: sort_native.time_le(operations, λ xs n _ => (13 * n.toNat() + 8) * n.toNat() + 1) { sort_native.time_counted(Refl()) }
+theorem sort_time: sort::native.time_le(operations, λ xs n _ => (13 * n.toNat() + 8) * n.toNat() + 1) { sort::native.time_counted(Refl()) }
 ```
 
 It finds loops that go up in steps of 1, to anything known at the start, such as `n`, `len(xs)`, `n / 2`, `n * m` and `100`, or to the counter of the loop around it.
@@ -83,16 +84,17 @@ theorem which: Option::unwrap_or(up_to_half::native.counted(operations, up_to_ha
 `left: 0` means that some loop isn't of this kind. Then one says how many rounds are left at the start of each, as in `lower_bound_time`:
 
 ```heather
-theorem lower_bound_time: lower_bound_native.time_le(operations, λ xs c n _ => 9 * (n.toNat().log2() + 1) + 3)
+theorem lower_bound_time: lower_bound::native.time_le(operations, λ xs c n _ => 9 * (n.toNat().log2() + 1) + 3)
 ```
 
-**The optimizer's code:** `time_le` is about the code as it is read. `code_time_le` takes any code, such as `sort_native.better()`, which is the code after the optimizer.
+**The optimizer's code:** `time_le` is about the code as it is read. `code_time_le` takes any code, such as `sort::native.better()`, which is the code after the optimizer.
 
 **Another model:** `operations` is a value of `Prices`, and one can write others. `sort_comparisons` counts how often two bytes are compared. If the price depends on what came before, as with a cache, it is a `CostModel`, and the theorem says `cost_le`.
 
 | File | |
 | --- | --- |
 | [native/examples](native/examples.hthr) | `memcpy`, `memchr`, binary search and insertion sort. Start here |
+| [native/lower_bound](native/lower_bound.hthr) | the search that is written for every kind of number, at `u64` |
 | [native/optimized](native/optimized.hthr) | insertion sort after the optimizer |
 | [native/sieve](native/sieve.hthr) | a program from the race, with its text, its code and its time in one file. Its rounds get shorter, and they are added up |
 | [native/calling](native/calling.hthr) | functions that call others, and themselves |
@@ -111,6 +113,7 @@ And what it is made of:
 | [native/counting](native/counting.hthr) | finds the loops that count up, with [facts](native/facts.hthr), [notes](native/notes.hthr), [steps](native/steps.hthr) and [labels](native/labels.hthr) |
 | [native/calls](native/calls.hthr) | the time of a call |
 | [native/model](native/model.hthr) | models with a state |
+| [processor](processor.hthr) | about how many cycles a loop takes on a processor that does several instructions at once. [Choices](processor/choices.hthr) uses it: is a jump faster here, or a choice without one? |
 
 ## The tools
 

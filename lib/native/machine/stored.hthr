@@ -48,7 +48,7 @@ namespace Native {
                 Nil => impossible_ft(h),
                 Cons(y, ys) => {
                     let b := both_true(_, _, h);
-                    chain(map_eq(λ(c: Bool) => and_then(c, starts_with(xs)(append(ys, zs))), _, _, b.fst), ih(ys, b.snd))
+                    map_eq(λ(c: Bool) => and_then(c, starts_with(xs)(append(ys, zs))), _, _, b.fst).trans(ih(ys, b.snd))
                 }
             }
         }
@@ -67,7 +67,7 @@ namespace Native {
             Cons(y, ys) with (ih) => λ k h => match k generalizing (h) {
                 Zero => match bool_dec(starts_with(xs)(Cons(y, ys))) {
                     Inl(yes) => map_eq(λ(b: Bool) => there(way(b, Some(0), one_on(search(xs, append(ys, zs))(15)))), _, _, starts_more(xs, zs)(Cons(y, ys), yes)),
-                    Inr(no) => either_there(_, _, ih(15, one_on_was(_, chain(flip(map_eq(λ(b: Bool) => there(way(b, Some(0), one_on(search(xs, ys)(15)))), _, _, no)), h))))
+                    Inr(no) => either_there(_, _, ih(15, one_on_was(_, map_eq(λ(b: Bool) => there(way(b, Some(0), one_on(search(xs, ys)(15)))), _, _, no).symm.trans(h))))
                 },
                 Succ(k) => one_on_there(_, ih(k, one_on_was(_, h)))
             }
@@ -85,7 +85,7 @@ namespace Native {
     theorem starts_self(xs, zs: List<BitVec(8)>): starts_with(xs)(append(xs, zs)) = true {
         match xs {
             Nil => Refl(),
-            Cons(x, xs) with (ih) => chain(map_eq(λ(b: Bool) => and_then(b, starts_with(xs)(append(xs, zs))), _, _, same_self(BitVec::toNat(x))), ih)
+            Cons(x, xs) with (ih) => map_eq(λ(b: Bool) => and_then(b, starts_with(xs)(append(xs, zs))), _, _, same_self(BitVec::toNat(x))).trans(ih)
         }
     }
 
@@ -134,17 +134,17 @@ namespace Native {
         have by_place: (o: Option<Nat>) → find_bytes(xs, all) = o → Added(all, xs) := λ o => match o {
             Some(k) => λ is_ => {
                 have same_: with_table(all, xs) = all := map_eq(λ(o: Option<Nat>) => or_added(o, all, xs), _, _, is_);
-                Added::mk(Keeps::mk(λ ys h => eq_subst_l(λ(b: List<BitVec(8)>) => there(find_bytes(ys, b)) = true, same_, h), chain(map_eq(λ(b: List<BitVec(8)>) => left_over(b)(0), _, _, same_), whole)), chain(map_eq(λ(b: List<BitVec(8)>) => there(find_bytes(xs, b)), _, _, same_), map_eq(there, _, _, is_)))
+                Added::mk(Keeps::mk(λ ys h => eq_subst_l(λ(b: List<BitVec(8)>) => there(find_bytes(ys, b)) = true, same_, h), map_eq(λ(b: List<BitVec(8)>) => left_over(b)(0), _, _, same_).trans(whole)), map_eq(λ(b: List<BitVec(8)>) => there(find_bytes(xs, b)), _, _, same_).trans(map_eq(there, _, _, is_)))
             },
             None => λ is_ => {
                 let more := append(xs, zeros(left_over(xs)(0)));
                 have same_: with_table(all, xs) = append(all, more) := map_eq(λ(o: Option<Nat>) => or_added(o, all, xs), _, _, is_);
-                have even: left_over(append(all, more))(0) = 0 := chain(left_append(all, more)(0), chain(map_eq(left_over(more), _, _, whole), chain(left_append(xs, zeros(left_over(xs)(0)))(0), left_zeros(left_over(xs)(0)))));
+                have even: left_over(append(all, more))(0) = 0 := left_append(all, more)(0).trans(map_eq(left_over(more), _, _, whole).trans(left_append(xs, zeros(left_over(xs)(0)))(0).trans(left_zeros(left_over(xs)(0)))));
                 have here: there(find_bytes(xs, append(all, more))) = true := match xs {
                     Nil => Refl(),
                     Cons(x, xs) => search_past(x, xs, zeros(left_over(Cons(x, xs))(0)), all)(0, whole)
                 };
-                Added::mk(Keeps::mk(λ ys h => eq_subst_l(λ(b: List<BitVec(8)>) => there(find_bytes(ys, b)) = true, same_, found_more(ys, all, more, h)), chain(map_eq(λ(b: List<BitVec(8)>) => left_over(b)(0), _, _, same_), even)), chain(map_eq(λ(b: List<BitVec(8)>) => there(find_bytes(xs, b)), _, _, same_), here))
+                Added::mk(Keeps::mk(λ ys h => eq_subst_l(λ(b: List<BitVec(8)>) => there(find_bytes(ys, b)) = true, same_, found_more(ys, all, more, h)), map_eq(λ(b: List<BitVec(8)>) => left_over(b)(0), _, _, same_).trans(even)), map_eq(λ(b: List<BitVec(8)>) => there(find_bytes(xs, b)), _, _, same_).trans(here))
             }
         };
         by_place(_, Refl())

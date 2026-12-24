@@ -63,8 +63,8 @@ namespace Native {
             data(w, xs) => {
                 let same_c := Option::some_inj(_, _, is_);
                 let p := constant_at(home_of(A), k);
-                have lies: Lies(w, s.mem.bytes, A.at_(who(0)), p, xs) := eq_subst_l(λ(i: Nat) => Lies(w, s.mem.bytes, A.at_(i), p, xs), zero_, constant_lies(A, w, xs, s.mem.bytes, k, h, find_right(table_bytes(w, xs), A.constants, k, chain(map_eq(λ(c: Constant) => find_bytes(c.bytes, A.constants), _, _, same_c), at_))));
-                λ at' below => BufShows::mk(map_eq(λ(c: Constant) => BitVec::ofNat(c.size), _, _, flip(same_c)), eq_subst_l(λ(p: Bits(64)) => Lies(w, s.mem.bytes, A.at_(who(0)), p, xs), chain(below(n, by omega), put_same(s.at, n, p)), lies))
+                have lies: Lies(w, s.mem.bytes, A.at_(who(0)), p, xs) := eq_subst_l(λ(i: Nat) => Lies(w, s.mem.bytes, A.at_(i), p, xs), zero_, constant_lies(A, w, xs, s.mem.bytes, k, h, find_right(table_bytes(w, xs), A.constants, k, map_eq(λ(c: Constant) => find_bytes(c.bytes, A.constants), _, _, same_c).trans(at_))));
+                λ at' below => BufShows::mk(map_eq(λ(c: Constant) => BitVec::ofNat(c.size), _, _, same_c), eq_subst_l(λ(p: Bits(64)) => Lies(w, s.mem.bytes, A.at_(who(0)), p, xs), below(n, by omega).trans(put_same(s.at, n, p)), lies))
             },
             _ => Option::none_ne_some(c, is_, _)
         }
@@ -103,6 +103,7 @@ namespace Native {
     theorem no_store(o: Op, c: Constant, h: constant_of(o) = Some(c)): is_store(o) = false {
         match o generalizing (h) {
             store(_) => Option::none_ne_some(c, h, _),
+            lanes(_, _) => Option::none_ne_some(c, h, _),
             _ => Refl()
         }
     }
@@ -110,6 +111,7 @@ namespace Native {
     theorem store_plain(o: Op, yes: is_store(o) = true): constant_of(o) = None {
         match o generalizing (yes) {
             store(_) => Refl(),
+            lanes(_, _) => Refl(),
             _ => impossible_ft(yes)
         }
     }
@@ -123,9 +125,18 @@ namespace Native {
         (b.fst, (both_true(_, _, b.snd)).fst)
     }
 
+    theorem lanes_parts(can: Nat → Bool, touch: Nat → List<Nat>, m: Nat, w: Width, at_: Nat → Desc, now: Versions(), n: Nat, ok: (choose_lanes(can, touch, m, LaneOp::store_lanes(w), at_, now, n)).ok = true): Pair<is_buffer(at_(0)) = true, can((buf_of(at_(0))).area) = true> {
+        let to := both_true(_, _, (both_true(_, _, ok)).fst);
+        (to.fst, (both_true(_, _, to.snd)).fst)
+    }
+
     theorem store_can(ahead: Bool, can: Nat → Bool, touch: Nat → List<Nat>, o: Op, at_: Nat → Desc, now: Versions(), n: Nat, ok: (choose_op(ahead, can, touch, o, at_, now, n)).ok = true): way(is_store(o), can((buf_of(at_(0))).area), true) = true {
         match o generalizing (ok) {
             store(w) => (store_parts(ahead, can, touch, w, at_, now, n, ok)).snd,
+            lanes(m, o) => match o generalizing (ok) {
+                store_lanes(w) => (lanes_parts(can, touch, m, w, at_, now, n, ok)).snd,
+                _ => Refl()
+            },
             _ => Refl()
         }
     }
@@ -141,6 +152,17 @@ namespace Native {
                     let ok := and_then(and_then(is_buffer(at_(0)), and_then(c, arg_below(b.ptr, n))), and_then(is_word(at_(1)), is_word(at_(2))));
                     way(ahead, there_first(r, n, store_to(ok, w, at_word(n), word_arg(at_(2)), d, n + 1, touch(b.area))), store_to(ok, w, r, word_arg(at_(2)), d, n, touch(b.area)))
                 }, _, _, h)
+            },
+            lanes(m, o) => match o generalizing (h) {
+                store_lanes(w) => {
+                    let count := registers_for(m, w);
+                    let b := buf_of(at_(0));
+                    let x := registers_of(at_(2));
+                    let r := lanes_place(w, b.ptr, word_arg(at_(1)), count);
+                    let rest := and_then(and_then(Spread::whole(m, w), Spread::reaches(r, count)), and_then(is_word(at_(1)), and_then(is_lanes(at_(2)), Spread::low_registers(x, count, n))));
+                    map_eq(λ(c: Bool) => Chosen::mk(and_then(and_then(is_buffer(at_(0)), and_then(c, arg_below(b.ptr, n))), rest), Spread::store_code(r, x, count), buffer_after(b, now, touch), n, touch(b.area)), _, _, h)
+                },
+                _ => Refl()
             },
             _ => Refl()
         }
@@ -159,7 +181,7 @@ namespace Native {
         let fits := both_true(_, _, ok.fits);
         let choice := λ(can: Nat → Bool) => choose_op(ahead, can, contacts(names), o, at_, now, n);
         let P := λ(x: Chosen) => Good(with_op(c, x, A.constants, n, ds, now, then)) → Leaves(word_machine(f, K), A, few, who, next, (with_op(c, x, A.constants, n, ds, now, then)).code, (with_op(c, x, A.constants, n, ds, now, then)).wrote, outs, r, ways, s);
-        have e: choice(may_through(few, not_table, names)) = choice(may_through(few, may, names)) := same_choice(ahead, may_through(few, not_table, names), may_through(few, may, names), contacts(names), o, at_, now, n, chain(no_table_there(ahead, few, names, o, at_, now, n, A.constants, ds, then, c, is_, ok.ok), flip(fits.fst)));
+        have e: choice(may_through(few, not_table, names)) = choice(may_through(few, may, names)) := same_choice(ahead, may_through(few, not_table, names), may_through(few, may, names), contacts(names), o, at_, now, n, no_table_there(ahead, few, names, o, at_, now, n, A.constants, ds, then, c, is_, ok.ok).trans(fits.fst.symm));
         eq_subst_l(P, e, λ ok => op_right(A, K, home, few, who, next, names, means, some, first, n, o, ahead, xs, s, outs, r, ways, reach, h, fine, then, rest, c, is_, ok))(Good::mk(ok.ok, fits.snd))
     }
 

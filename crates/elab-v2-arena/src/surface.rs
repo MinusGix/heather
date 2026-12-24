@@ -17,20 +17,8 @@ impl Module {
         if self.scope.is_empty() { Cow::Borrowed(name) } else { Cow::Owned(format!("{}{name}", self.scope)) }
     }
 
-    // Native equality dictionaries take just a carrier. Keep the existing
-    // relation-indexed classes for calls with explicit operations and relation.
-    pub(super) fn call_head(&self, name: &str, types: usize, args: usize) -> Option<u32> {
-        let ordinary = self.lookup(name);
-        if types == 1 && args == 0
-            && matches!(name, "AddSemigroup" | "AddMonoid" | "AddCommMonoid" | "AddGroup"
-                | "AddCommGroup" | "Semiring" | "CommSemiring" | "Ring" | "CommRing"
-                | "OrderedAddCommGroup" | "OrderedCommRing")
-            && ordinary.is_none_or(|id| self.families.get(&id).is_some_and(|f| f.params.len() > 1))
-            && let Some(id) = self.lookup(&format!("Algebra::{name}"))
-        {
-            return Some(id);
-        }
-        ordinary.or_else(|| {
+    pub(super) fn call_head(&self, name: &str) -> Option<u32> {
+        self.lookup(name).or_else(|| {
             // Compatibility is one-way. In particular, never capture the
             // primitive proposition False in a lowercase Bool environment.
             let ctor = match name { "true" => "True", "false" => "False", _ => return None };
@@ -41,11 +29,14 @@ impl Module {
 }
 
 impl Elab<'_, '_> {
-    /// Whether a path is the name of the declaration that is being made.
+    /// Whether a path is the name of the declaration that is being made, or of
+    /// one that is made together with it.
     pub(super) fn is_own(&self, path: &[s::Name]) -> bool {
-        let Some((own, _)) = self.naming.filter(|&(own, _)| path.last().is_some_and(|n| n.kind == own)) else { return false };
-        let name = path.iter().map(|n| self.ast[n.kind]).collect::<Vec<_>>().join("::");
-        self.module.will_mean(&name, &self.module.qualified(self.ast[own]))
+        let Some(last) = path.last() else { return false };
+        if let Some(group) = self.measured.and_then(|m| m.group) {
+            return group.members.iter().any(|m| m.header.name.kind == last.kind && self.module.will_mean(&self.spelled(path), &m.name))
+        }
+        self.naming.is_some_and(|(own, _)| last.kind == own && self.module.will_mean(&self.spelled(path), &self.module.qualified(self.ast[own])))
     }
 
     /// The declaration's own name stands where no recursion is recognized. It
@@ -99,6 +90,17 @@ impl Elab<'_, '_> {
     fn own_bind(&mut self, action: Index, d: usize) -> Result<Option<String>> {
         // Only a name comes out.
         self.peeked(|el| el.action_bind(action, d))
+    }
+
+    /// Why `let x <- e` can't be read.
+    #[cold]
+    fn no_bind(&mut self, action: Index, d: usize) -> Result<Box<Error>> {
+        let (_, ty) = self.infer(action, d)?;
+        let ty = self.a.zonk(ty)?;
+        let shown = self.format_local(ty, self.ctx.len());
+        let name = if let Global(id, _) = self.a.head_of(ty) { self.module.display_name(id) } else if self.a.get(ty) == Nat { Some("Nat".into()) } else { None };
+        let wants = name.map_or("a function `bind` for its type".into(), |name| format!("`{name}::bind`"));
+        Ok(tactics::err(format!("`<-` needs {wants}, and there is none. This is a `{shown}`. `let x := …;` names a value as it is")).at(self.ast[action].span))
     }
 
     /// Whether a `bind` can take an action whose type has this name.
@@ -284,6 +286,10 @@ impl Elab<'_, '_> {
             X::Project(obj, f) => {
                 let field = self.ast[f.kind];
                 let (mut v, written) = self.before_dot(*obj, d)?;
+                if let Some((x, ty)) = self.named_part(v, written, field, d)? {
+                    ensure(!decorated, "expected global")?;
+                    return self.positional(x, ty, args, types, d);
+                }
                 let found = self.named_method(written, field, d)?;
                 let mut ty = if found.is_some() { written } else { self.a.whnf(self.module, written, d)? };
                 let mut bound = false;
@@ -337,12 +343,17 @@ impl Elab<'_, '_> {
                         Squash(_) => Some("Squash"),
                         _ => None,
                     };
+                    if !field.starts_with(|c: char| c.is_ascii_digit()) && let Some(names) = self.a.part_names(self.module, written)?.map(|n| n.0)
+                        && !self.module.method(receiver_type, &format!("Pair::{field}")).is_some_and(|_| owner == Some("Pair")) {
+                        let own: Vec<_> = names.iter().filter(|n| *n != "_").map(|n| format!("`{n}`")).collect();
+                        return Err(tactics::err(format!("this tuple has no part `{field}`. It has {}", own.join(", "))).at(f.span))
+                    }
                     let key = owner.map(|owner| format!("{owner}::{field}"));
                     let found = key.as_ref().and_then(|key| self.module.method(receiver_type, key));
                     // A method that stands beside its type goes before one from elsewhere.
                     let beside = |id| receiver_type.is_some_and(|owner| self.module.origin(owner) == self.module.origin(id));
-                    if let Some(key) = &key && self.naming.is_some_and(|(own, _)| self.module.qualified(self.ast[own]) == *key) && !found.is_some_and(beside) {
-                        return match self.dot_itself(whole, h, *obj, head, args, types, explicit, d)? {
+                    if let Some(key) = &key && let Some(which) = self.being_defined(key) && !found.is_some_and(beside) {
+                        return match self.dot_itself((whole, h, *obj), which, head, args, types, explicit, d)? {
                             Some(pair) => Ok(pair),
                             None => Err(self.itself(key, found).at(f.span)),
                         }
@@ -354,7 +365,13 @@ impl Elab<'_, '_> {
                         }
                         let error = match (owner, &key) {
                             (Some(owner), Some(key)) => self.module.ambiguity(key)
-                                .unwrap_or_else(|| tactics::err(format!("unknown field or method `{field}` on `{owner}`"))),
+                                .unwrap_or_else(|| {
+                                    let mut e = tactics::err(format!("unknown field or method `{field}` on `{owner}`"));
+                                    if self.comes_later(key) {
+                                        e.message.push_str(&format!(". It is declared further down. If `{key}` stands next to this one and they call each other, write this call as `{key}(…)`"));
+                                    }
+                                    e
+                                }),
                             _ => self.no_method((v, written), field).at(f.span),
                         };
                         // What a type has itself goes before what its classes have.
@@ -401,10 +418,16 @@ impl Elab<'_, '_> {
                         },
                     }
                 } else { None };
+                if lexical.is_none() && let Some(which) = self.called(p) {
+                    ensure(call, "recursive reference must be directly called")
+                        .map_err(|_| tactics::err(format!("recursive reference to `{}` must be directly called", self.spelled(p))).at(head_span))?;
+                    ensure(levels.is_none(), "recursive calls inherit universes")?;
+                    return self.measured_call(which, args, types, explicit, Span { start: self.ast[h].span.start, end: args.last().map_or(end, |a| a.span.end + 1) }, d);
+                }
                 // `T::f` inside of `fn T::f` is `f` itself.
                 let itself = p.len() > 1 && lexical.is_none() && self.is_own(p);
                 let sym = if itself { p[p.len() - 1].kind } else { lexical.unwrap_or(p[0].kind) };
-                let simple = p.len() == 1 || lexical.is_some() || itself && self.is_callback_name(sym);
+                let simple = p.len() == 1 || lexical.is_some();
                 let name = if simple {
                     Cow::Borrowed(self.ast[sym])
                 } else if let Some(own) = own {
@@ -421,12 +444,6 @@ impl Elab<'_, '_> {
                 {
                     let lift = (self.ctx.len() - depth) as u32;
                     (self.a.shift(v, lift)?, self.a.shift(ty, lift)?)
-                } else if let Some((i, ty)) = local && self.is_callback(sym, self.ctx.len() - 1 - i) {
-                    ensure(call, "recursive reference must be directly called")
-                        .map_err(|_| tactics::err(format!("recursive reference to `{name}` must be directly called")).at(head_span))?;
-                    ensure(levels.is_none(), "recursive calls inherit universes")?;
-                    let pair = (self.a.put(Var(i as u32))?, self.a.shift(ty, i as u32 + 1)?);
-                    return self.measured_call(pair, args, types, explicit, Span { start: self.ast[h].span.start, end: args.last().map_or(end, |a| a.span.end + 1) }, d);
                 } else if let Some((i, ty)) = local {
                     (self.a.put(Var(i as u32))?, self.a.shift(ty, i as u32 + 1)?)
                 } else if (p.len() == 1 || itself)
@@ -438,7 +455,7 @@ impl Elab<'_, '_> {
                     return self.recursive_call(h, header, args, types, d);
                 } else if lexical.is_none() && self.is_own(p) {
                     return Err(self.itself(&name, self.module.lookup(&name)).at(head_span));
-                } else if let Some(mut id) = match self.module.call_head(&name, types.len(), args.len()).or_else(|| self.owned_constructor(p)) {
+                } else if let Some(mut id) = match self.module.call_head(&name).or_else(|| self.owned_constructor(p)) {
                     None => self.module.called_by(&name).map_err(|e| e.at(head_span))?,
                     id => id,
                 } {
@@ -486,9 +503,15 @@ impl Elab<'_, '_> {
                         && let Some(method) = family.projections.iter().find(|s| matches!(s.as_str(), "seq" | "bind"))
                         && let [value, cont] = args && !named && types.is_empty() && !decorated
                     {
-                        return self.linked_call(class, method, [value.kind.value, cont.kind.value], d);
+                        let action = self.ast[value.kind.value].span;
+                        let result = self.linked_call(class, method, [value.kind.value, cont.kind.value], d);
+                        return match result {
+                            Err(e) if e.message == "type mismatch" && e.span == action => Err(self.no_bind(value.kind.value, d)?),
+                            result => result,
+                        }
                     }
-                    return Err(Box::<Error>::from("missing bind or Bind::seq").at(head_span));
+                    let action = args.first().map_or(h, |a| a.kind.value);
+                    return Err(self.no_bind(action, d)?);
                 } else if call && p.len() == 1 && (tactics::is_tactic(&name) || self.module.producers.contains_key(name.as_ref())) {
                     return Err(Box::new(Error {
                         message: format!("tactic `{name}` requires an expected type (e.g. `let h: P = {name}();`)"),
@@ -618,7 +641,7 @@ impl Elab<'_, '_> {
         for arg in args {
             let i = if let Some(name) = arg.kind.name {
                 let i = header.params.iter().position(|p| p.kind.name.kind == name.kind)
-                    .ok_or("unexpected named argument")?;
+                    .ok_or_else(|| no_parameter(self.ast[name.kind]))?;
                 named_explicit |= matches!(header.params[i].kind.mode, Mode::Explicit | Mode::Mut);
                 i
             } else {
@@ -637,22 +660,22 @@ impl Elab<'_, '_> {
     /// `x.f(y)` in the definition of `f`: what is before the dot fills the first
     /// parameter that has its type.
     #[allow(clippy::too_many_arguments)]
-    fn dot_itself(&mut self, whole: Index, h: Index, before: Index, head: solve::Node, args: &[s::Node<s::Arg>],
+    fn dot_itself(&mut self, (whole, h, before): (Index, Index, Index), which: usize, head: solve::Node, args: &[s::Node<s::Arg>],
         types: &[s::Node<s::Arg>], explicit: bool, d: usize) -> Result<Option<(E, E)>>
     {
-        let own = self.naming.ok_or("expected a declaration")?.0;
-        let Some(header) = self.measured.map(|m| m.header).or(self.function.map(|f| f.0)) else { return Ok(None) };
+        let Some(header) = self.measured.map(|m| m.header_of(which)).or(self.function.map(|f| f.0)) else { return Ok(None) };
+        let domains = match self.measured.and_then(|m| m.group) {
+            Some(group) => group.members[which].domains(),
+            None => self.ctx[..header.params.len()].iter().map(|c| c.1).collect(),
+        };
         let given = (0..header.params.len()).filter(|&i| matches!(header.params[i].kind.mode, Mode::Explicit | Mode::Mut) && !header.params[i].kind.generic);
-        let slot = given.into_iter().position(|i| match (self.a.head_of(self.ctx[i].1), head) {
+        let slot = given.into_iter().position(|i| match (self.a.head_of(domains[i]), head) {
             (Global(a, _), Global(b, _)) => a == b,
             (a, b) => a == b,
         }).unwrap_or(0).min(args.len());
         let mut args = args.to_vec();
         args.insert(slot, s::Node { span: self.ast[before].span, kind: s::Arg { name: None, value: before } });
-        if let Some((i, ty)) = self.local(own) && self.is_callback(own, self.ctx.len() - 1 - i) {
-            let pair = (self.a.put(Var(i as u32))?, self.a.shift(ty, i as u32 + 1)?);
-            return self.measured_call(pair, &args, types, explicit, self.ast[whole].span, d).map(Some)
-        }
+        if self.measured.is_some() { return self.measured_call(which, &args, types, explicit, self.ast[whole].span, d).map(Some) }
         if self.children.is_empty() { return Ok(None) }
         self.recursive_call(h, header, &args, types, d).map(Some)
     }
@@ -1016,7 +1039,7 @@ impl Elab<'_, '_> {
     ) -> Result<(E, E)> {
         let mut left = Telescope::new(t);
         for arg in types.iter().chain(args) {
-            ensure(arg.kind.name.is_none(), "unexpected named argument")?;
+            if let Some(name) = arg.kind.name { return Err(no_parameter(self.ast[name.kind])) }
             let (a, b) = self.a.next_argument(self.module, &mut left, d)?;
             let v = self.argument(arg.kind.value, (a, left.after(b)), d)?;
             x = self.a.put(App(x, v))?;
@@ -1026,6 +1049,9 @@ impl Elab<'_, '_> {
     }
 }
 
+/// What to say about `f(name = value)` where nothing has that name. It is easy
+/// to write that for a statement.
+#[cold]
 fn no_parameter(name: &str) -> Box<Error> {
     tactics::err(format!("there is no parameter `{name}` here. If this argument is an equation, write it in parentheses: `({name} = …)`"))
 }

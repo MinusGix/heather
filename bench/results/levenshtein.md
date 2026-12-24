@@ -1,7 +1,7 @@
 # levenshtein: choosing the least of three, and a row that is read and written
 
-2026-12-24 14:16 UTC, commit 53cc62933  
-Intel(R) Xeon(R) Processor @ 2.80GHz, family 6 model 85, 4 processors  
+2026-12-24 18:23 UTC, commit c1fe25bd7  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 Faster than gcc -O2, with one loop and no saves in it. Both find the least of three without a jump. gcc does it with `cmovbe`, which takes a cycle longer than our `cmovb`, and each entry waits for the one before.
@@ -10,10 +10,10 @@ Cycles for one entry: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 128 | 4.86 (4.86) | 6.56 (6.57) | 6.56 (6.56) | 2.90 (2.90) |
-| 1,024 | 5.15 (5.17) | 6.98 (7.00) | 6.98 (7.00) | 3.53 (3.54) |
+| 128 | 4.58 (4.65) | 6.48 (6.58) | 6.59 (6.59) | 3.52 (3.55) |
+| 1,024 | 4.81 (5.05) | 7.05 (7.07) | 7.03 (7.06) | 3.94 (4.01) |
 | instructions | 18.58 | 15.49 | 15.39 | 15.94 |
-| bytes of code | 639 | 175 | 431 | 438 |
+| bytes of code | 649 | 175 | 431 | 438 |
 
 ## Heather
 
@@ -90,9 +90,9 @@ In front of each instruction is how often it runs for one entry. A dot stands fo
 ```
 Heather                                      gcc -O2
 L1:                                                 ·  push r12
-       ·  sub rsp,0x30                              ·  mov r11,rsi
+       ·  sub rsp,0x38                              ·  mov r11,rsi
        ·  mov eax,0x0                               ·  xor eax,eax
-       ·  mov QWORD PTR [rsp],rbx                   ·  push rbp
+       ·  mov QWORD PTR [rsp],r8                    ·  push rbp
        ·  mov QWORD PTR [rsp+0x8],rbp               ·  mov rbp,rcx
        ·  mov QWORD PTR [rsp+0x10],r12              ·  push rbx
        ·  mov QWORD PTR [rsp+0x18],r13              ·  mov rbx,rdx
@@ -115,48 +115,50 @@ L4:                                                 ·  nop DWORD PTR [rax]
           mov rsi,rdi                        L2:
 L5:                                              0.03  movzx r10d,BYTE PTR [r11+r12*1]
        ·  mov edi,0x0                            0.03  xor edx,edx
-       ·  mov r10d,0x0                           0.03  nop WORD PTR [rax+rax*1+0x0]
-       ·  cmp rdi,rcx                        L3:
-       ·  jae L9                                 1.00  add rdx,0x1
-L6:                                              1.00  mov r9d,esi
-    0.03  movzx r11d,BYTE PTR [rdx+rdi*1]        1.00  xor ecx,ecx
-    0.03  mov rbx,r10                            1.00  mov esi,DWORD PTR [rdi+rdx*4]
-    0.03  add ebx,0x1                            1.00  cmp BYTE PTR [rbp+rdx*1-0x1],r10b
-    0.03  mov DWORD PTR [rsi],ebx                1.00  setne cl
-    0.03  mov ebp,0x0                            1.00  add ecx,r9d
-    0.03  mov r12,rbx                            1.00  cmp esi,eax
-    0.03  cmp rbp,r9                             1.00  cmovbe eax,esi
-    0.03  jae L8                                 1.00  add eax,0x1
-L7:                                              1.00  cmp ecx,eax
-    1.00  lea r13,[rbp+0x1]                      1.00  cmovbe eax,ecx
-    1.00  mov r14d,DWORD PTR [rsi+r13*4]         1.00  mov DWORD PTR [rdi+rdx*4],eax
-    1.00  movzx ebp,BYTE PTR [r8+rbp*1]          1.00  cmp rdx,r8
-    1.00  cmp r14d,ebx                           1.00  jne L3
-    1.00  cmovb rbx,r14                          0.03  add r12,0x1
-    1.00  add ebx,0x1                            0.03  cmp rbx,r12
-    1.00  mov r15d,0x0                           0.03  je L7
-    1.00  cmp r11b,bpl                           0.03  lea eax,[r12+0x1]
-    1.00  setne r15b                             0.03  mov esi,r12d
-    1.00  add r10d,r15d                          0.03  mov DWORD PTR [rdi],eax
-    1.00  cmp ebx,r10d                           0.03  jmp L2
-    1.00  cmovb r10,rbx                      L4:
-    1.00  mov DWORD PTR [rsi+r13*4],r10d               xor eax,eax
-    1.00  mov rbp,r13                                  jmp L6
-    1.00  mov rbx,r10                                  nop DWORD PTR [rax]
-    1.00  mov r10,r14                        L5:
-    1.00  cmp rbp,r9                                   lea edx,[rax+0x1]
-    1.00  jb L7                                        mov DWORD PTR [rdi],edx
-L8:                                          L6:
-    0.03  add rdi,0x1                                  add rax,0x1
-    0.03  mov r10,r12                                  cmp rbx,rax
-    0.03  cmp rdi,rcx                                  jne L5
-    0.03  jb L6                              L7:
-L9:                                                 ·  pop rbx
-       ·  cmp rax,r9                                ·  mov eax,DWORD PTR [rdi+r8*4]
-       ·  ja L10                                    ·  pop rbp
-       ·  mov eax,DWORD PTR [rsi+rax*4]             ·  pop r12
-       ·  mov rbx,QWORD PTR [rsp]                   ·  ret
-       ·  mov rbp,QWORD PTR [rsp+0x8]                  nop
+       ·  mov r8d,0x0                            0.03  nop WORD PTR [rax+rax*1+0x0]
+       ·  mov QWORD PTR [rsp+0x30],rbx       L3:
+       ·  mov r10,QWORD PTR [rsp]                1.00  add rdx,0x1
+       ·  cmp rdi,rcx                            1.00  mov r9d,esi
+       ·  jae L9                                 1.00  xor ecx,ecx
+L6:                                              1.00  mov esi,DWORD PTR [rdi+rdx*4]
+    0.03  movzx r11d,BYTE PTR [rdx+rdi*1]        1.00  cmp BYTE PTR [rbp+rdx*1-0x1],r10b
+    0.03  mov rbx,r8                             1.00  setne cl
+    0.03  add ebx,0x1                            1.00  add ecx,r9d
+    0.03  mov DWORD PTR [rsi],ebx                1.00  cmp esi,eax
+    0.03  mov ebp,0x0                            1.00  cmovbe eax,esi
+    0.03  mov r12,rbx                            1.00  add eax,0x1
+    0.03  cmp rbp,r9                             1.00  cmp ecx,eax
+    0.03  jae L8                                 1.00  cmovbe eax,ecx
+L7:                                              1.00  mov DWORD PTR [rdi+rdx*4],eax
+    1.00  lea r13,[rbp+0x1]                      1.00  cmp rdx,r8
+    1.00  mov r14d,DWORD PTR [rsi+r13*4]         1.00  jne L3
+    1.00  movzx ebp,BYTE PTR [r10+rbp*1]         0.03  add r12,0x1
+    1.00  cmp r14d,ebx                           0.03  cmp rbx,r12
+    1.00  cmovb rbx,r14                          0.03  je L7
+    1.00  add ebx,0x1                            0.03  lea eax,[r12+0x1]
+    1.00  mov r15d,0x0                           0.03  mov esi,r12d
+    1.00  cmp r11b,bpl                           0.03  mov DWORD PTR [rdi],eax
+    1.00  setne r15b                             0.03  jmp L2
+    1.00  add r8d,r15d                       L4:
+    1.00  cmp ebx,r8d                                  xor eax,eax
+    1.00  cmovb r8,rbx                                 jmp L6
+    1.00  mov DWORD PTR [rsi+r13*4],r8d                nop DWORD PTR [rax]
+    1.00  mov rbp,r13                        L5:
+    1.00  mov rbx,r8                                   lea edx,[rax+0x1]
+    1.00  mov r8,r14                                   mov DWORD PTR [rdi],edx
+    1.00  cmp rbp,r9                         L6:
+    1.00  jb L7                                        add rax,0x1
+L8:                                                    cmp rbx,rax
+    0.03  add rdi,0x1                                  jne L5
+    0.03  mov r8,r12                         L7:
+    0.03  cmp rdi,rcx                               ·  pop rbx
+    0.03  jb L6                                     ·  mov eax,DWORD PTR [rdi+r8*4]
+L9:                                                 ·  pop rbp
+       ·  cmp rax,r9                                ·  pop r12
+       ·  ja L10                                    ·  ret
+       ·  mov eax,DWORD PTR [rsi+rax*4]                nop
+       ·  mov rbx,QWORD PTR [rsp+0x30]
+       ·  mov rbp,QWORD PTR [rsp+0x8]
        ·  mov r12,QWORD PTR [rsp+0x10]
        ·  mov r13,QWORD PTR [rsp+0x18]
        ·  mov r14,QWORD PTR [rsp+0x20]
@@ -164,14 +166,14 @@ L9:                                                 ·  pop rbx
        ·  jmp L11
 L10:
           mov eax,0x0
-          mov rbx,QWORD PTR [rsp]
+          mov rbx,QWORD PTR [rsp+0x30]
           mov rbp,QWORD PTR [rsp+0x8]
           mov r12,QWORD PTR [rsp+0x10]
           mov r13,QWORD PTR [rsp+0x18]
           mov r14,QWORD PTR [rsp+0x20]
           mov r15,QWORD PTR [rsp+0x28]
 L11:
-       ·  add rsp,0x30
+       ·  add rsp,0x38
        ·  ret
 L12:
        ·  mov eax,0x0
@@ -262,7 +264,6 @@ L22:
        ·  add rsp,0x10
        ·  ret
 a call starts here:
-       ·  cld
        ·  call L13
        ·  cmp eax,0x0
        ·  jne L23
@@ -272,7 +273,7 @@ L23:
        ·  cmp eax,0x0
        ·  jne L1
           ud2
-          nop
+          nop DWORD PTR [rax+0x0]
 ```
 
 `instructions` in bench/programs.toml is 18.58 for this machine code.

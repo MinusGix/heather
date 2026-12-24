@@ -1,0 +1,96 @@
+// A matrix in memory: one list, row after row. A program works on `Rows`, and `R.matrix()` is the matrix that it means. So
+// one says what a program does with the matrices of matrix.hthr, as in bench/programs/matmul:
+//
+//     matmul_32(to, a, b).matrix() ≈ a.matrix() * b.matrix()
+export import self::matrix;
+import std::core;
+import std::core::loop;
+import std::core::range;
+import std::word;
+import std::data::bitvec::loop_rule;
+import std::data::list::list;
+import std::data::list::words;
+import std::data::list::buffer;
+import std::data::list::written;
+
+// The list may be longer than the matrix, and then the rest doesn't count.
+struct Rows<K, m: ℕ, n: ℕ> {
+    items: List<K>,
+    full: m * n <= len(items),
+}
+
+// What a program has written.
+fn Rows::of<K, m: ℕ, n: ℕ>({ size: ℕ }, out: Buffer<K, size>, room: m * n <= size) → Rows<K, m, n> { Rows { items: out.items, full: le_trans(_, _, _, room, out.room) } }
+
+fn Rows::matrix<K: Semiring, m: ℕ, n: ℕ>(R: Rows<K, m, n>) → Matrix<K, m, n> { Matrix { entry: λ i j => or_pad(nth(R.items, i * n + j), 0) } }
+
+// `p` is how the program finds the place.
+theorem Rows::item_is_entry<K: Semiring, m: ℕ, n: ℕ>(R: Rows<K, m, n>, p, i, j: ℕ, { inside: p < len(R.items) }, place: p = i * n + j): at(R.items, p, inside) = R.matrix().entry(i, j) {
+    rw(Rows::matrix, place.symm, read_index(R.items, p, inside).found);
+    Refl()
+}
+
+// # Places
+
+theorem Rows::next_row(i, n: ℕ): Succ(i) * n = i * n + n { by ring }
+
+theorem Rows::place_inside({ m, n, i, j: ℕ }, row: i < m, column: j < n): i * n + j < m * n {
+    have below: Succ(i) * n <= m * n := mul_le_mono_r(n, Succ(i), m, by omega);
+    have next := Rows::next_row(i, n);
+    by omega
+}
+
+// No two entries have the same place.
+theorem Rows::same_place({ n, i, j, k, l: ℕ }, column: j < n, column': l < n, same: i * n + j = k * n + l): i = k ∧ j = l {
+    if above: i < k {
+        have low: i * n + j < k * n := Rows::place_inside(above, column);
+        false_elim(by omega)
+    } else {
+        if below: k < i {
+            have low: k * n + l < i * n := Rows::place_inside(below, column');
+            false_elim(by omega)
+        } else {
+            have rows: i = k := by omega;
+            rw(rows) in same;
+            ⟨rows, by omega⟩
+        }
+    }
+}
+
+// # Filling a matrix
+
+// Two loops that write a matrix row after row, with words that count:
+//
+//     for i in m { for j in n { out[place(i, j)] := value(i, j); } }
+//
+// If `place(i, j)` is where the entry `(i, j)` belongs, and `value(i, j)` is that entry of `want`, then `want` is what they write. For
+// the loops of `f`, give `f::loop(…)` and `Refl()`.
+theorem Rows::fill_rule<K: Semiring>({ w, size, M, N: ℕ }, { m, n: BitVec(w) }, { place: BitVec(w) → BitVec(w) → ℕ }, { value: (i, j: BitVec(w)) → i < m → j < n → K }, { there: ∀ i, j: BitVec(w), i < m → j < n → place(i, j) < size },
+    l: Loop<Pair<BitVec(w), Buffer<K, size>>, Buffer<K, size>>,
+    same: l = Loop::count_by(BitVec::op_count(n := w), m, λ i out low => Loop::run(Loop::count_by(BitVec::op_count(n := w), n, λ j out left => Buffer::set(size, out, place(i, j), value(i, j, low, left), there(i, j, low, left))), (0, out))),
+    want: Matrix<K, M, N>, places: ∀ i, j: BitVec(w), i < m → j < n → place(i, j) = i.toNat() * N + j.toNat(),
+    values: ∀ i, j: BitVec(w), ∀ low: i < m, ∀ left: j < n, value(i, j, low, left) ≈ want.entry(i.toNat(), j.toNat()), out: Buffer<K, size>,
+    rows: m.toNat() = M := by omega, columns: n.toNat() = N := by omega, room: M * N <= size := by omega):
+    Rows::of(Loop::run(l, (0, out)), room).matrix() ≈ want
+{
+    // Everything before the place `p` is written.
+    let Done: ℕ → Buffer<K, size> → Sort := λ p out => ∀ k, l: ℕ, l < N → k * N + l < p → or_pad(nth(out.items, k * N + l), 0) ≈ want.entry(k, l);
+    let store := λ(i: BitVec(w), low: i < m, j: BitVec(w), out: Buffer<K, size>, left: j < n) => Buffer::set(size, out, place(i, j), value(i, j, low, left), there(i, j, low, left));
+    have all := Loop::word_rule(l, same, λ i => Done(i * N), ?row, out, λ k l _ before => false_elim(by omega));
+    ?row := λ i out low before => {
+        have row := Loop::word_rule(Loop::count_by(BitVec::op_count(n := w), n, store(i, low)), Refl(), λ j => Done(i.toNat() * N + j), ?entry, out, λ k l inside less => before(k, l, inside, by omega));
+        ?entry := λ j out left before k l inside less => if here: k * N + l = place(i, j) {
+            have same := Rows::same_place(inside, by omega, here.trans(places(i, j, low, left)));
+            rw(here, Buffer::set_here(out, place(i, j), value(i, j, low, left), there(i, j, low, left)), same.left, same.right);
+            values(i, j, low, left)
+        } else {
+            rw(Buffer::set_there(out, place(i, j), value(i, j, low, left), there(i, j, low, left), k * N + l, here));
+            have at_ij := places(i, j, low, left);
+            before(k, l, inside, by omega)
+        };
+        have next := Rows::next_row(i.toNat(), N);
+        λ k l inside less => row(k, l, inside, by omega)
+    };
+    rw(rows) in all;
+    λ k l row column => all(k, l, column, Rows::place_inside(row, column))
+}

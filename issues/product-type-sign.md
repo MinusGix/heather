@@ -24,6 +24,16 @@ What goes with it:
   their types decide which is meant.
 - `Σ x: A, B(x)` stays, for a type that depends on the value.
 
+## What is there (2026-12-24)
+
+- `A × B` is `Pair<A, B>`, the same type, and goals and messages show the sign. It binds as tightly as `*`, and to the right. `&mut A × B` lends the pair.
+- `(a, b, c)` is `(a, (b, c))`, with and without a type that is expected. It was "unsupported expression" before. Patterns could do it already.
+- `a × 4` for numbers is refused, and the message points at `*`.
+- `crates/k1-cli/tests/pair_type.hthr` has all of this.
+
+`heather fmt` leaves the spaces around `×` as they are, as for `∪` and the other signs. The sign has only this meaning: `as ×` for the products of groups or categories isn't built.
+What is left is `lib/`, with the spelling pass.
+
 ## Done when
 
 `A × B` checks and is what goals show, and nothing in `lib/` says `Pair<` any more.

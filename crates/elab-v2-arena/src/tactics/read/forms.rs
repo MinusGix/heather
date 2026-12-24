@@ -10,8 +10,9 @@ pub(super) enum Does {
     Op { op: Local, xs: Vec<usize>, e: Local },
     /// `toNat(x) == e`
     Holds { x: Local },
-    /// `e == f`
-    Same { ty: Local, e: Local, f: Local },
+    /// `e == f`. With `both`, `e` is a pair. The rule is found by its first part, and
+    /// the second is known from then on.
+    Same { ty: Local, e: Local, f: Local, both: bool },
 }
 
 struct Binder { ty: Local, kind: Kind }
@@ -62,13 +63,7 @@ impl Reader<'_, '_, '_> {
         for table in ["native", "spec"] { self.t.el.module.reads.borrow_mut().record_table(table); }
         let ids = self.t.el.module.registrations.native.clone();
         for id in ids {
-            let ls = vec![0; self.t.el.module.arity(id).into()];
-            let ls = self.t.el.a.levels.list(ls)?;
-            let ty = self.t.el.module.db.borrow().decl_type(id).map_err(|_| "invalid rule")?;
-            let ty = self.t.el.a.import(self.t.el.module, ty, ls, 0)?;
-            let mut ty = self.t.copy(ty)?;
-            let mut domains = vec![];
-            while let N::Pi(a, b) = self.t.el.a.get(ty) { domains.push(a); ty = b; }
+            let (domains, ty) = self.statement(id)?;
             let opened = if matches!(self.t.el.a.get(ty), N::Id(..)) || !domains.is_empty() { ty } else { self.t.whnf(ty)? };
             let (head, args) = self.t.el.a.head_args(opened);
             let native = self.t.id("NativeCode");
@@ -85,6 +80,33 @@ impl Reader<'_, '_, '_> {
         // One operation is better than an equation that says how to do without.
         for rules in self.rules.values_mut() { rules.sort_by_key(|r| (matches!(r.does, Does::Same { .. }), r.id)); }
         Ok(())
+    }
+
+    /// What a theorem takes, and what it says about that.
+    fn statement(&mut self, id: u32) -> Result<(Vec<Local>, Local)> {
+        let ls = vec![0; self.t.el.module.arity(id).into()];
+        let ls = self.t.el.a.levels.list(ls)?;
+        let ty = self.t.el.module.db.borrow().decl_type(id).map_err(|_| "invalid rule")?;
+        let ty = self.t.el.a.import(self.t.el.module, ty, ls, 0)?;
+        let mut ty = self.t.copy(ty)?;
+        let mut domains = vec![];
+        while let N::Pi(a, b) = self.t.el.a.get(ty) { domains.push(a); ty = b; }
+        Ok((domains, ty))
+    }
+
+    /// A pattern alone, with as many parameters.
+    pub(super) fn pattern(id: u32, count: usize, x: Local) -> Rule {
+        let binders = (0..count).map(|_| Binder { ty: Local::NAT, kind: Kind::Plain }).collect();
+        Rule { id, head: id, binders, args: vec![x], does: Does::Same { ty: Local::NAT, e: x, f: x, both: false } }
+    }
+
+    /// An equation that isn't registered, since the reader says itself where it applies.
+    pub(super) fn named_rule(&mut self, name: &'static str) -> Result<Rc<Rule>> {
+        let id = self.t.id(name);
+        let (domains, ty) = self.statement(id)?;
+        let (head, args) = self.t.el.a.head_args(ty);
+        let Some((_, rule)) = self.rule(id, domains, head, &args)? else { return Err(err(format!("`read`: `{name}` isn't an equation"))) };
+        Ok(Rc::new(rule))
     }
 
     fn rule(&mut self, id: u32, domains: Vec<Local>, head: N, args: &[Local]) -> Result<Option<(u32, Rule)>> {
@@ -106,7 +128,10 @@ impl Reader<'_, '_, '_> {
             }
             N::Id(ty, a, b) => match word_of(&self.t, a) {
                 Some(x) => (Does::Holds { x }, b),
-                None => (Does::Same { ty, e: a, f: b }, a),
+                None => match self.t.pair(a) {
+                    Some([_, _, first, _]) => (Does::Same { ty, e: a, f: b, both: true }, first),
+                    None => (Does::Same { ty, e: a, f: b, both: false }, a),
+                },
             },
             _ => return Ok(None),
         };
@@ -144,7 +169,9 @@ impl Reader<'_, '_, '_> {
         if args.len() < rule.args.len() { return Ok(None) }
         let mut found = vec![None; rule.binders.len()];
         let mut later = vec![];
-        for (&pattern, arg) in rule.args.iter().zip(args) {
+        // Types come first and values last. The types in a value are the ones that its
+        // neighbours in the source are written with, as in `coming(from)` and `ended(from)`.
+        for (&pattern, arg) in rule.args.iter().zip(args).rev() {
             if !self.fit(pattern, arg, &mut found, &mut later)? { return Ok(None) }
         }
         for (pattern, arg) in later {
@@ -210,7 +237,9 @@ impl Reader<'_, '_, '_> {
             _ => {
                 let (N::Global(g, _), patterns) = self.t.el.a.head_args(pattern) else { later.push((pattern, arg.clone())); return Ok(true) };
                 if g == self.t.id("Sum::total") { return self.fit(patterns[0], arg, found, later) }
-                if g == self.t.id("bits") && let N::Var(i) = self.t.el.a.get(patterns[0]) {
+                if g == self.t.id("bits") {
+                    // `bits(wider(w))`: the lanes say what `w` is, and then this is a number.
+                    let N::Var(i) = self.t.el.a.get(patterns[0]) else { later.push((pattern, arg.clone())); return Ok(true) };
                     let i = count - 1 - i as usize;
                     if found[i].is_some() { later.push((pattern, arg.clone())); return Ok(true) }
                     let n = self.t.term(arg)?;
@@ -223,7 +252,7 @@ impl Reader<'_, '_, '_> {
                 // Open one name at a time, since the pattern may stop at any.
                 for _ in 0..16 {
                     if let (N::Global(h, _), args) = self.t.el.a.head_args(x) && h == g && args.len() == patterns.len() {
-                        for (p, a) in patterns.into_iter().zip(args) {
+                        for (p, a) in patterns.into_iter().zip(args).rev() {
                             if !self.fit(p, &self.t.src(a), found, later)? { return Ok(false) }
                         }
                         return Ok(true)
@@ -392,7 +421,11 @@ impl Reader<'_, '_, '_> {
         if id == self.t.id("Ty::bit") { return Ok(Ty::Bit) }
         if id == self.t.id("Ty::lanes") {
             let lane = self.t.whnf(args[1])?;
-            let (_, of) = self.t.el.a.head_args(lane);
+            let (head, of) = self.t.el.a.head_args(lane);
+            if matches!(head, N::Global(id, _) if id == self.t.id("LaneTy::bit")) {
+                let Some(n) = self.literal(args[0])? else { return Err(err("`read`: a rule's lanes aren't fixed")) };
+                return Ok(Ty::Answers(n))
+            }
             let w = match of[..] { [w] => { let w = self.t.call("bits", &[w])?; self.width(w)? } _ => None };
             let (Some(n), Some(w)) = (self.literal(args[0])?, w) else { return Err(err("`read`: a rule's lanes aren't fixed")) };
             return Ok(Ty::Lanes(n, w))
@@ -434,7 +467,7 @@ impl Reader<'_, '_, '_> {
         self.t.ctx.push(small);
         let small = self.t.var(0)?;
         let terms = reasons.iter().map(|why| self.reason(why, &line.scope, small)).collect::<Result<Vec<_>>>()?;
-        let Does::Same { ty, e, f } = rule.does else { unreachable!() };
+        let Does::Same { ty, e, f, .. } = rule.does else { unreachable!() };
         if rule.sums() {
             // The rule's own test takes a step for each number here. Only the kernel
             // knows a faster way.

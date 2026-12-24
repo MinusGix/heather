@@ -85,6 +85,24 @@ A theorem that says of a program that it goes on has to name it.
 Then `PageCalls` has an instance whose laws hold by definition, and the two routines go to the others that are written by
 hand (`lib/native/given.hthr`). Each gets a pointer and a length, and does nothing if the row doesn't have the page.
 
+## Who does what (2026-12-24)
+
+Nobody has begun with the machine's side. "Files, terminal and clock" now makes files for compiled programs
+([[executables-without-a-linker]], point 2), since Minus opened `lib/native` for it. **So the memory session can take both
+sides,** and needs them first: the heap that asks Linux when it needs more (question 113) uses `fresh_pages` or a call like it.
+If it would rather leave `lib/x86/Thread` to "files, terminal and clock", a line here is enough. That would come after files.
+
+What is there for the machine's side, and what I'd do:
+
+- *Memory that comes later is the same problem as a hole.* `BetweenCalls` in [Stretch.hthr](../lib/x86/Thread/Stretch.hthr) has
+  rights that change with each call: `gone: Nat → Option<Range>` is what the thread may not touch at that time. Memory that Linux hasn't
+  given yet is gone from the start, and comes back with an `mmap` that worked. A hole and the end of the heap are two ranges, so
+  `gone` should be a set of addresses, or a list of ranges.
+- *Between two calls nothing changes for the proofs.* `BetweenCalls::stretch` gives `Undisturbed` for one stretch, and everything about
+  routines is proved from that. `Conversation`, `WholeRun` and `Start` still ask for `Undisturbed` for the whole run.
+- *Linux says more than yes or no.* After an error, what the call named is gone until `mprotect` or `mmap` works for it. So a line of
+  `services` needs a column for this, and it is allowed only with the flags in the table above.
+
 ## Tried in C
 
 [shelves.c](../examples/compiler-sketch/shelves.c) does the same on Linux 6.18, with a heap of 256 pages:

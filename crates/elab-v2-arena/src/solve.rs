@@ -370,7 +370,7 @@ pub(super) struct Arena {
     pub(super) has_lets: bool,
     /// The function that is being defined by a measure, and how many arguments
     /// it takes besides the proof that the measure goes down.
-    pub(super) itself: Option<(String, usize)>,
+    pub(super) itself: Option<super::print::Itself>,
     /// If a hole sees a variable and also gets it as an argument, take the argument.
     presuming: bool,
     /// Comparing the sides of a proof by evaluation. Its calls are there to be
@@ -1560,7 +1560,7 @@ impl Arena {
         self.attempt(&Module::default(), a, b, false)
     }
     pub fn attempt(&mut self, module: &Module, a: ExprId, b: ExprId, defer: bool) -> Result<()> {
-        if module.certain || self.eager || self.trying || self.slots.len() == self.trail.len() { return self.attempt_once(module, a, b, defer) }
+        if module.certain.get() || self.eager || self.trying || self.slots.len() == self.trail.len() { return self.attempt_once(module, a, b, defer) }
         if self.unsolved(a)? + self.unsolved(b)? == 0 { return self.attempt_once(module, a, b, defer) }
         // `f(?x)` and `f(a)` can unfold to terms that no longer show `?x`, so
         // first try taking the arguments of such calls as equal. If that
@@ -1613,7 +1613,7 @@ impl Arena {
         equal
     }
 
-    fn within(&mut self, f: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
+    pub(super) fn within(&mut self, f: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
         let rest = self.levels.fuel.saturating_sub(super::calls::TRIAL);
         self.levels.fuel -= rest;
         self.next_ask = self.next_ask.saturating_sub(rest);
@@ -1753,7 +1753,7 @@ impl Arena {
             self.retired.push(j);
             self.scope = eq.scope.clone();
             let (a, b) = (eq.lhs, eq.rhs);
-            self.eager = !module.certain;
+            self.eager = !module.certain.get();
             let guess = self.attempt_once(module, a, b, true);
             self.eager = false;
             if guess.is_err() { self.attempt_once(module, a, b, true)?; }
@@ -1788,7 +1788,7 @@ impl Arena {
     pub(super) fn compare(&mut self, module: &Module, mut a: ExprId, mut b: ExprId, d: usize, defer: bool) -> Result<()> {
         // Matching the sides of a proof is to fill its holes. The kernel compares
         // the parts without any, and if they differ, `retry_certain` does too.
-        if self.proving && !self.trying && !module.certain && !module.explaining {
+        if self.proving && !self.trying && !module.certain.get() && !module.explaining {
             (a, b) = (self.zonk(a)?, self.zonk(b)?);
             if !self.about[a.index()].holes && !self.about[b.index()].holes {
                 module.presumed.set(true);
@@ -1828,6 +1828,11 @@ impl Arena {
         self.scope.pop();
         result
     }
+    /// The comparisons that still wait for a hole, each with its scope.
+    pub(super) fn still_open(&self) -> Vec<(Vec<ExprId>, [ExprId; 2])> {
+        self.waiting.iter().filter(|eq| eq.active).map(|eq| (eq.scope.clone(), [eq.lhs, eq.rhs])).collect()
+    }
+
     /// Compare these once one of their holes is filled, or once one of the
     /// `blockers` is, if there are any.
     fn wait(&mut self, a: ExprId, b: ExprId, blockers: [Option<MetaId>; 2]) -> Result<()> {
@@ -1862,6 +1867,15 @@ impl Arena {
             }
         }
         Ok(())
+    }
+    /// Whether a term in head normal form waits for a variable, and so doesn't
+    /// show which value it is.
+    fn stuck(&self, module: &Module, x: ExprId) -> bool {
+        match self.head_of(x) {
+            Var(_) | Fst(_) | Snd(_) | Rec(..) | J(..) | ElimNat(..) => true,
+            Global(id, _) => module.built_by(id).is_none() && module.observations.contains_key(&id),
+            _ => false,
+        }
     }
     // Two successors leave their predecessors to compare. Those come back to
     // the loop above, since a number can have thousands of them.
@@ -1914,7 +1928,8 @@ impl Arena {
             }
         }
         if self.eager && !self.trying && self.agree_by_arguments(module, a, b, d, defer)? { return Ok(None) }
-        let (a, b) = if early { (a, b) } else {
+        // The hole here can be one that was filled by another hole.
+        let (a, b) = if early { (self.zonk(a)?, self.zonk(b)?) } else {
             let Some((a, b)) = self.unlike(module, a, b, d)? else { return Ok(None) };
             (self.whnf(module, a, d)?, self.whnf(module, b, d)?)
         };
@@ -2010,6 +2025,10 @@ impl Arena {
                 Ok(None)
             }
             (Zero, Lit(0)) | (Lit(0), Zero) => Ok(None),
+            // `()` is the only value of `Unit`. Whether that is the type of the
+            // other side isn't known here, so the kernel has the last word.
+            (Triv(_), _) if !module.certain.get() && self.stuck(module, b) => { module.presumed.set(true); Ok(None) }
+            (_, Triv(_)) if !module.certain.get() && self.stuck(module, a) => { module.presumed.set(true); Ok(None) }
             _ => Err("type mismatch".into()),
         }
     }

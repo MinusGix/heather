@@ -110,7 +110,7 @@ namespace List<A> {
                     rw(lay_first(home, y, u, m, first)) in fits;
                     if home(y) <= i {
                         cong(Cons(Some(y)), _, _, ih(Succ(i), u, (cons_inj(_, _, _, _, fits)).snd))
-                    } else { cong(Cons(None), _, _, sym(_, _, lay_first(home, y, u, m, first))) }
+                    } else { cong(Cons(None), _, _, lay_first(home, y, u, m, first)) }
                 } else {
                     have back: ¬(home(y) <= i) := by omega;
                     rw(lay_gap(home, y, u, Succ(m), back), lay_gap(home, y, u, m, first));
@@ -192,11 +192,11 @@ namespace List<A> {
                 Nil => λ e => by ground(),
                 Cons(None, u) => λ e => {
                     have ⟨rest, free⟩ := lay_free(f, home, i, m, _, contents(u), e);
-                    trans(_, _, _, cong(Cons(None), _, _, ih(Succ(i), u, rest)), sym(_, _, free))
+                    Eq::trans(cong(Cons(None), _, _, ih(Succ(i), u, rest)), free)
                 },
                 Cons(Some(x), u) => λ e => if first: home(f(x)) <= i {
                     rw(lay_first(home, f(x), map(contents(u), f), m, first)) in e;
-                    trans(_, _, _, cong(Cons(Some(x)), _, _, ih(Succ(i), u, (cons_inj(_, _, _, _, e)).snd)), sym(_, _, lay_first(λ x => home(f(x)), x, contents(u), m, first)))
+                    cong(Cons(Some(x)), _, _, ih(Succ(i), u, (cons_inj(_, _, _, _, e)).snd)).trans(lay_first(λ x => home(f(x)), x, contents(u), m, first).symm)
                 } else {
                     rw(lay_gap(home, f(x), map(contents(u), f), m, first)) in e;
                     by ground()
@@ -221,17 +221,17 @@ namespace List<P: Compare, V> {
     }
 
     theorem without_same(p: P, e: Pair<P, V>, t: List<Pair<P, V>>, h: p = e.fst): [e, ..t].without(p) = t {
-        trans(_, _, _, Condition::taken(P.le_of_same(P.same_of_eq(h))), Condition::taken(h))
+        Condition::taken(P.le_of_same(P.same_of_eq(h))).trans(Condition::taken(h))
     }
 
-    theorem without_before(p: P, e: Pair<P, V>, t: List<Pair<P, V>>, new: ¬(p = e.fst), h: p <= e.fst): [e, ..t].without(p) = [e, ..t] { trans(_, _, _, Condition::taken(h), Condition::skipped(new)) }
+    theorem without_before(p: P, e: Pair<P, V>, t: List<Pair<P, V>>, new: ¬(p = e.fst), h: p <= e.fst): [e, ..t].without(p) = [e, ..t] { Condition::taken(h).trans(Condition::skipped(new)) }
 
     theorem without_after(p: P, e: Pair<P, V>, t: List<Pair<P, V>>, h: ¬(p <= e.fst)): [e, ..t].without(p) = [e, ..t.without(p)] { Condition::skipped(h) }
 
     theorem lookup_below(p: P, es: List<Pair<P, V>>): (∀ q: P, Mem(q, es.keys()) → p < q) → es.lookup(p) = None {
         match es {
             Nil => λ _ => Refl(),
-            Cons(e, t) with (ih) => λ below => trans(_, _, _, Condition::skipped(P.ne_of_lt(below(e.fst, Inl(Refl())))), ih(λ q h => below(q, Inr(h))))
+            Cons(e, t) with (ih) => λ below => Condition::skipped(P.ne_of_lt(below(e.fst, Inl(Refl())))).trans(ih(λ q h => below(q, Inr(h))))
         }
     }
 
@@ -290,7 +290,7 @@ namespace List<P: Compare, V> {
                     if here: a = e.fst {
                         rw(here);
                         lookup_below(e.fst, t, h.fst)
-                    } else { sym(_, _, Condition::skipped(here)) }
+                    } else { Condition::skipped(here).symm }
                 } else {
                     if here: a = p {
                         rw(here);
@@ -306,10 +306,10 @@ namespace List<P: Compare, V> {
 section<P: Compare, V>(p: P, v: V, e: Pair<P, V>, t: List<Pair<P, V>>) {
     theorem List::put_same(h: p = e.fst): [e, ..t].put(p, v) = [(p, v), ..t] { Condition::taken(h) }
 
-    theorem List::put_before(new: ¬(p = e.fst), h: p <= e.fst): [e, ..t].put(p, v) = [(p, v), e, ..t] { trans(_, _, _, Condition::skipped(new), Condition::taken(h)) }
+    theorem List::put_before(new: ¬(p = e.fst), h: p <= e.fst): [e, ..t].put(p, v) = [(p, v), e, ..t] { Condition::skipped(new).trans(Condition::taken(h)) }
 
     theorem List::put_after(h: ¬(p <= e.fst)): [e, ..t].put(p, v) = [e, ..t.put(p, v)] {
-        trans(_, _, _, Condition::skipped(apart(h)), Condition::skipped(h))
+        Condition::skipped(apart(h)).trans(Condition::skipped(h))
     }
 }
 
@@ -413,7 +413,7 @@ namespace List<P: Compare + Home, V> {
                         by omega
                     };
                     match es {
-                        Nil => trans(_, _, _, seek_past_gap(p, _, further), next(Nil)),
+                        Nil => seek_past_gap(p, _, further).trans(next(Nil)),
                         Cons(e, t) => if first: P.home(e.fst) <= i {
                             rw(lay_first(Entry::home, e, t, m, first), seek_past(p, e, _, home_before(by omega)));
                             next(t)
@@ -490,7 +490,7 @@ section<P: Compare + Home, V>(p: P, i: Nat, f: Nat → List<Option<Pair<P, V>>> 
 
     theorem List::pass_slot(slot: Option<Pair<P, V>>, h: [slot, ..t].seek(p, i) = Succ(t.seek(p, Succ(i)))): [slot, ..t].change_at(p, i, f) = [slot, ..t.change_at(p, Succ(i), f)] {
         have place: Succ(t.seek(p, Succ(i))) + i = t.seek(p, Succ(i)) + Succ(i) := by omega;
-        trans(_, _, _, cong(λ(k: Nat) => [slot, ..t].change_from(k, f(k + i)), _, _, h), cong(λ(j: Nat) => [slot, ..t.change_from(t.seek(p, Succ(i)), f(j))], _, _, place))
+        cong(λ(k: Nat) => [slot, ..t].change_from(k, f(k + i)), _, _, h).trans(cong(λ(j: Nat) => [slot, ..t.change_from(t.seek(p, Succ(i)), f(j))], _, _, place))
     }
 
     theorem List::pass_gap(h: ¬(P.home(p) <= i)): [None, ..t].change_at(p, i, f) = [None, ..t.change_at(p, Succ(i), f)] { List::pass_slot(p, i, f, t, None, List::seek_pass_gap(p, i, t, h)) }
@@ -524,7 +524,7 @@ namespace List<P: Compare + Home, V> {
                     stop_at_gap(p, i, _, _, here)
                 } else {
                     rw(lay_gap(Entry::home, (p, v), Nil, m, here));
-                    trans(_, _, _, pass_gap(p, i, _, _, here), cong(Cons(None), _, _, ih(Succ(i), Nil)))
+                    pass_gap(p, i, _, _, here).trans(cong(Cons(None), _, _, ih(Succ(i), Nil)))
                 },
                 Cons(e, t) => if first: P.home(e.fst) <= i {
                     rw(lay_first(Entry::home, e, t, m, first));
@@ -547,12 +547,12 @@ namespace List<P: Compare + Home, V> {
                     if here: P.home(p) <= i {
                         have before: ¬(e.fst <= p) := home_before(by omega);
                         have stop: p <= e.fst := P.le_of_lt(P.lt_of_not_le(before));
-                        have new: ¬(p = e.fst) := λ same => before(P.le_of_same(P.same_of_eq(sym(_, _, same))));
+                        have new: ¬(p = e.fst) := λ same => before(P.le_of_same(P.same_of_eq(same.symm)));
                         rw(stop_at_gap(p, i, _, _, here), put_before(p, v, e, t, new, stop), lay_first(Entry::home, (p, v), [e, ..t], m, here));
                         Refl()
                     } else {
                         rw(pass_gap(p, i, _, _, here));
-                        trans(_, _, _, cong(Cons(None), _, _, ih(Succ(i), Cons(e, t))), sym(_, _, put_leaves_gap(p, v, e, t, m, here, first)))
+                        cong(Cons(None), _, _, ih(Succ(i), Cons(e, t))).trans(put_leaves_gap(p, v, e, t, m, here, first).symm)
                     }
                 }
             }
@@ -567,24 +567,24 @@ namespace List<P: Compare + Home, V> {
                 Refl()
             },
             m + 1 with (ih) => λ i es => match es {
-                Nil => λ _ _ => if here: P.home(p) <= i { read_stop_gap(p, i, _, here) } else { trans(_, _, _, read_pass_gap(p, i, _, here), ih(Succ(i), Nil, contents_none(Entry::home, m, Succ(i)), Triv)) },
+                Nil => λ _ _ => if here: P.home(p) <= i { read_stop_gap(p, i, _, here) } else { read_pass_gap(p, i, _, here).trans(ih(Succ(i), Nil, contents_none(Entry::home, m, Succ(i)), Triv)) },
                 Cons(e, t) => λ fits increasing => if first: P.home(e.fst) <= i {
                     rw(lay_first(Entry::home, e, t, m, first)) in fits;
                     rw(lay_first(Entry::home, e, t, m, first));
                     if stop: p <= e.fst {
                         rw(read_stop(p, i, _, e, stop));
-                        if same: p = e.fst { Refl() } else { sym(_, _, lookup_after(same, stop, increasing)) }
+                        if same: p = e.fst { Refl() } else { lookup_after(same, stop, increasing) }
                     } else {
                         rw(read_pass(p, i, _, e, stop), ih(Succ(i), t, (cons_inj(_, _, _, _, fits)).snd, increasing.snd));
-                        sym(_, _, Condition::skipped(apart(stop)))
+                        Condition::skipped(apart(stop))
                     }
                 } else {
                     rw(lay_gap(Entry::home, e, t, m, first)) in fits;
                     rw(lay_gap(Entry::home, e, t, m, first));
                     if here: P.home(p) <= i {
                         have before: ¬(e.fst <= p) := home_before(by omega);
-                        trans(_, _, _, read_stop_gap(p, i, _, here), sym(_, _, lookup_before(P.lt_of_not_le(before), increasing)))
-                    } else { trans(_, _, _, read_pass_gap(p, i, _, here), ih(Succ(i), Cons(e, t), fits, increasing)) }
+                        read_stop_gap(p, i, _, here).trans(lookup_before(P.lt_of_not_le(before), increasing).symm)
+                    } else { read_pass_gap(p, i, _, here).trans(ih(Succ(i), Cons(e, t), fits, increasing)) }
                 }
             }
         }
@@ -617,7 +617,7 @@ namespace List<P: Compare + Home, V> {
         match n {
             0 => λ i es _ _ => Refl(),
             m + 1 with (ih) => λ i es => match es {
-                Nil => λ _ _ => if here: P.home(p) <= i { stop_at_gap(p, i, _, _, here) } else { trans(_, _, _, pass_gap(p, i, _, _, here), cong(Cons(None), _, _, ih(Succ(i), Nil, contents_none(Entry::home, m, Succ(i)), Triv))) },
+                Nil => λ _ _ => if here: P.home(p) <= i { stop_at_gap(p, i, _, _, here) } else { pass_gap(p, i, _, _, here).trans(cong(Cons(None), _, _, ih(Succ(i), Nil, contents_none(Entry::home, m, Succ(i)), Triv))) },
                 Cons(e, t) => λ fits increasing => if first: P.home(e.fst) <= i {
                     rw(lay_first(Entry::home, e, t, m, first)) in fits;
                     have rest: contents(lay(t, Entry::home, Succ(i), m)) = t := (cons_inj(_, _, _, _, fits)).snd;
@@ -640,12 +640,12 @@ namespace List<P: Compare + Home, V> {
                     if here: P.home(p) <= i {
                         have before: ¬(e.fst <= p) := home_before(by omega);
                         have stop: p <= e.fst := P.le_of_lt(P.lt_of_not_le(before));
-                        have new: ¬(p = e.fst) := λ same => before(P.le_of_same(P.same_of_eq(sym(_, _, same))));
+                        have new: ¬(p = e.fst) := λ same => before(P.le_of_same(P.same_of_eq(same.symm)));
                         rw(stop_at_gap(p, i, _, _, here), without_before(p, e, t, new, stop));
-                        sym(_, _, lay_gap(Entry::home, e, t, m, first))
+                        lay_gap(Entry::home, e, t, m, first)
                     } else {
                         rw(pass_gap(p, i, _, _, here));
-                        trans(_, _, _, cong(Cons(None), _, _, ih(Succ(i), Cons(e, t), fits, increasing)), sym(_, _, without_leaves_gap(p, e, t, m, first, increasing)))
+                        cong(Cons(None), _, _, ih(Succ(i), Cons(e, t), fits, increasing)).trans(without_leaves_gap(p, e, t, m, first, increasing).symm)
                     }
                 }
             }

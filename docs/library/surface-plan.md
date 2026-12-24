@@ -51,13 +51,13 @@ theorem Deriv::sub<K: OrderedField>(hf: Deriv(d, f, p), hg: Deriv(d, g, q)): Der
 | Calls | A function that is called has its `()`: `it.next()`, `xs.partition()`, `xs.len()`. A field has none: `p.fst`. A proof has none either: `h.symm`, `hf.neg` ("Proofs are effectively non-data/non-computed", Minus, 2026-12-24). Nothing checks it yet ([[parentheses-of-a-call]]). With nothing before the dot it is the same: `Vec::new()`. |
 | Before the dot | What a function is mostly about: `xs.map(f)`, `n.range()`, `x.dot(y)`. `gcd(a, b)` and `a.gcd(b)` are both fine. `max(a, b, c)` stays flat if it takes any number of them. What makes a value is named after its type: `Matrix::of(rows)`. |
 | Turning and joining equations | `h.symm` and `h.trans(g)`, one name each. Where `b = a` is expected and both sides are known, a proof of `a = b` is enough: the elaborator writes the `h.symm` (Minus, 2026-12-24, [[equality-orientation-ergonomics]]). |
-| Pairs | `(a, b)` has the type `A × B`. `Pair<A, B>` goes away, in goals too (Minus, 2026-12-24, [[product-type-sign]]). |
+| Pairs | `(a, b)` has the type `A × B`. `Pair<A, B>` goes away, in goals too (Minus, 2026-12-24, [[product-type-sign]]). Where the order says too little, the parts have names: `(left: List<A>, right: List<A>)` ([[tuples-with-names]]). |
 | After a bound | What follows `i < n` knows that `i < n`, after `∀`, `∃`, `∑` and `∏` alike. So `xs[i]` is allowed there (Minus, 2026-12-24, [[bounded-forall]], [[sum-body-knows-its-range]]). |
 | "For all `i` below `m`" | `∀ i < m, …` ([[bounded-forall]]). |
 | A test in a statement | `g.edge(a, b)` where a proposition is expected means that it is true ([[bool-as-proposition]]). |
 | Parameters of a type | What it holds comes before the sizes, all in `<…>`: `Matrix<K, m, n>`, `Buffer<A, n>`, `Lanes<u32, 4>`, `Array<A, n>`. Round brackets are for a type that only has a number, `BitVec(8)`, and for one that says something, `Distance(g, s, a, d)`. |
 | Lists with a length | A `Vec<A>` grows. An `Array<A, n>` has exactly `n` items, and `[A; n]` is its short form, as in Rust. A `Matrix<K, m, n>` is one block, `items: Array<K, m * n>`, for proofs and for programs (2026-12-24). A `Vector<K, n>` belongs to linear algebra, with `x + y` and `x.dot(y)` (Minus, 2026-12-24). |
-| What belongs to a function | It stands below its name: `lower_bound::native` for its code, `lower_bound::time` for the theorem about its time, as `lower_bound::loop` already does (Minus, 2026-12-24). Today it is `lower_bound_native`, about 550 times. [scripts/native-names](../../scripts/native-names) changes them all, once `claude/object-files` is merged. |
+| What belongs to a function | It stands below its name: `lower_bound::native` for its code, `lower_bound::time` for the theorem about its time, as `lower_bound::loop` already does (Minus, 2026-12-24). Done everywhere on 2026-12-24, with [scripts/native-names](../../scripts/native-names). |
 | An entry | `A[i, j]`, and `x[i]` in a vector. |
 | Code in documents | Follows the same rules as the library, also in sketches: `a * b` and `1`, not `M.mul(a, b)` and `M.one`. |
 
@@ -77,7 +77,7 @@ started) or **discuss**.
 | `P ∧ Q`, `P ∨ Q` and `P ↔ Q` as propositions | done | [[proposition-operators]] |
 | `P ↔ Q` and `Iff<P, Q>` are one type, with `.mp` and `.mpr` | done | [[proposition-operators]] |
 | The library's own classes declare their operators, and no class names are built into the elaborator | with the pilot | [[operators-for-any-class]] |
-| `[a] ++ xs` | open | [[list-literal-left-of-append]] |
+| `[a] ++ xs`, and `[a] + m` for a multiset `m` | done | [[list-literal-left-of-append]] |
 | `⟨a, b⟩` for a witness or a conjunction, as a value and as a pattern | done | [[k1-anonymous-constructor-literals]] |
 | `x ^ n`, `∑ i < n, f(i)`, `2` and `\|x\| <= e` for any class, declared as in `fn pow as ^(…)` | done, see [the design](../language/class-notation-design.md). Used all through `std/algebra` and `std/analysis` | [[k1-math-notation]] |
 | `⊕` for exclusive or, and `^` only for powers | done | [[bitvec-xor-complement-symbols]] |
@@ -90,8 +90,8 @@ started) or **discuss**.
 | `d ∣ n` for "divides", on any type with an instance of `Divisibility`. `a ≡ b (mod n)` is open | done | [[divides-and-congruence-notation]] |
 | `λ => e` for a function of `Unit` | done | |
 | `A * B` for two types, `Aᵀ` and `A[i, j]`, as a library declares them | done, see [the design](../language/class-notation-design.md). The matrices themselves are [planned](matrices-design.md) | [[matrix-symbols]] |
-| The body of `∑ i < n` knows that `i < n` | done. Whether `∑ i < len(xs), xs[i]` should write its own `else 0` is a question for Minus | [[sum-body-knows-its-range]] |
-| `(a, b)` for `Pair<A, B>` | open | [[k1-anonymous-constructor-literals]] |
+| The body of `∑ i < n` knows that `i < n` | done. Where `∑` is declared with terms `(i: ℕ) → i < n → K`, they get the proof, so `∑ i < len(xs), xs[i]` works. `Semiring::sum` isn't declared that way yet | [[sum-body-knows-its-range]] |
+| `A × B` for the type of a pair, and `(a, b, c)` for `(a, (b, c))` | done, and what goals show. `lib/` still writes `Pair<A, B>` | [[product-type-sign]] |
 | `∃ x, P(x)` without writing the type | open | [[proposition-operators]] |
 
 ### Proofs
@@ -176,7 +176,8 @@ is the whole list, in three parts.
 
 - Before: [matrix.hthr](../../lib/std/linear/matrix.hthr), as Minus read it.
 - After: [5-after.hthr](matrices/5-after.hthr), the whole file as it would look by these rules. What is open is in
-  [one type for a matrix](matrices-design.md#one-type-kept-as-it-is-in-memory). It is a trial, from before that type was decided. Nothing in `lib/std/linear` has changed. It **can't be checked yet**, since three things in it aren't built: `∀ i < m`, a test as a statement, and `h.symm`.
+  [one type for a matrix](matrices-design.md#one-type-kept-as-it-is-in-memory). It is a trial, from before that type was decided. It **can't be checked yet**, since three things in it aren't built: `∀ i < m`, a test as a statement, and `h.symm`. `lib/std/linear` has the order of the parameters, `x.dot(y)`,
+  `A.rows()` and the comments now, and no `K.add_assoc(_, _, _)`. The names of the list functions are left ([[names-into-namespaces]]).
 
 Three pieces of it:
 
@@ -306,8 +307,8 @@ Three that were meant to be good, [rsa](../../lib/std/number/rsa.hthr), [clock](
 | `Mod::of_nat(a)` everywhere | `↑a`, see 411 below | open, [[casting-standard]] |
 | What does the theorem of RSA mean, is there a function? | `PublicKey`, `SecretKey`, `encrypt`, `decrypt` and `decrypt_encrypt` | done |
 | A theorem whose statement runs a program is nice | `let time := clock.now(); was <= time` in [clock.hthr](../../lib/std/world/clock.hthr#L59). It works today, with a block after the colon | done |
-| What is `Operator::Order`? Is there a proper hierarchy? | The class behind `<` and `<=`, without laws. There is no hierarchy, see 414 below | discuss, [[one-order-hierarchy]] |
-| `Monotone(f)` should have a name | In [operators.hthr](../../lib/std/num/operators.hthr#L103), and used in `std/graph`. `Injective(f)` exists, and is written out in full at 7 places in 5 files | done for `Monotone` |
+| What is `Operator::Order`? Is there a proper hierarchy? | The class behind `<` and `<=`, without laws. There was no hierarchy, see 414 below | building, [[one-order-hierarchy]] |
+| `Monotone(f)` should have a name | In [order.hthr](../../lib/std/algebra/order.hthr#L28), and used in `std/graph`. `Injective(f)` exists, and is written out in full at 7 places in 5 files | done for `Monotone` |
 | `have absurd: Empty`, and then a `match` without arms | `False` is a name for it. `false_elim(by omega)` is one step, and later `by omega` alone | `solve.hthr` done, [[omega-closes-any-goal]] |
 | An `if` with one branch closed and one open | All open, or none. 158 places in 101 files | next, [[formatter-keeps-line-breaks]] |
 | `seg_` in front of every name | `SegTree::len` and `t.len()`. `scripts/prefixes` finds 115 such files with 2,301 names | open, [[names-into-namespaces]] |
@@ -327,28 +328,30 @@ Decided (Minus, 2026-12-24):
 - What makes a value and what works on it are written differently: `SegTree::of(op, xs)`, and then `l.join(r)`, not `join(l, r)`.
 - A lemma stands in the file of what it is about. The three about primes behind RSA are in `euler.hthr` now.
 
-To talk about:
+- **414.** One hierarchy of orders, by type: `Preorder`, `PartialOrder`, and today's `Order` as `LinearOrder` later, with joins and meets on top ([[one-order-hierarchy]]).
 
-- **414. One hierarchy of orders.** There are two today, and neither has what a set with `⊆` needs. *Recommended:* `Preorder`, `PartialOrder` and `LinearOrder` by type, with `<=`, and lattices on top of them ([[one-order-hierarchy]]).
+Other things that exist twice are listed in [[classes-made-twice]].
 
 ## Minus's reading of cat.hthr, 2026-12-24
 
 "Overall this is good, to be clear, it shows the breadth of what we can do but there's also a lot of elegance we can improve upon."
-[As it is](../../examples/world/cat.hthr), and [as it could look](cat-after.hthr), which can't be checked yet.
+[As it is now](../../examples/world/cat.hthr), and [as it could look](cat-after.hthr) once the rest of this table is built.
 
 | Remark | What to do | State |
 |---|---|---|
-| How are errors done, as in Rust? | `Result` and `?`, also for `write` and `print`. "We don't want panics. Result. Println should give result too." | decided, [[question-mark-leaves-early]], [[defer-and-results-that-nobody-looks-at]] |
+| How are errors done, as in Rust? | `Result` and `?`, also for `write` and `print`. "We don't want panics. Result. Println should give result too." | `?` works, and `return`, `break` and `continue` ([proof guide](../proof-guide.md#leaving-early)). `write` and `print`: [the design](../language/outside-world-design.md#16-a-write-says-whether-it-worked), [[question-mark-leaves-early]], [[defer-and-results-that-nobody-looks-at]] |
 | `complain` asks for format strings | `f"cat: {name}: {why}\n"`, in the program and in the theorem | approved, [[format-strings]] |
-| `show` and `one` are questionable names | One function, `print_file`, that returns a `Result`. Then `cat` is a loop with one `if let` | with `?` |
-| `map(files, shown)` | `files.map(shown)` | with the list pass, [[names-into-namespaces]] |
-| `joined` by receiver? | It joins a list of texts. With `map` in front of it, it is `files.flat_map(shown)`. The library has five such functions under four names (`joined` twice, `concat` twice, `list_concat_monoid`): one is enough, `xss.flatten()` | with the list pass |
-| `drained(Input::new(file))` | `drained` is what is left of a file after reading all of it, and `contents` what came out. A theorem about the good case needs neither: `disk.read_all(names) = Ok(texts)`. One about trouble gets one value, `Reading { name, text, trouble }`, since a file that breaks off has both | today |
-| What `cat_does` says is opaque | One theorem for each case that somebody asks about: `cat_joins` (all is well), and `cat_tells`, which goes through the answers `Ok(true)`, `Ok(false)` and `Err` and says what each means. The general one gives both | with the new `cat` |
-| `let was := (out: out.text, errors: errors.text)` is "beautiful" | Tuples whose parts have names | [[tuples-with-names]] |
-| What if one forgets to close a file? | It is an error, and `defer disk.close(file);` runs at every way out: question 157 | [[defer-and-results-that-nobody-looks-at]] |
-| Statements with `∧` on one long line | Each part on its own line, with the `∧` in front. A formatter rule: if a statement with `∧` breaks, it breaks at every `∧` of the outermost level | [[formatter-keeps-line-breaks]] |
-| `fn main` and `start` on one line | A signature breaks by what the parameters are, and then the body has lines of its own, too | [[formatter-keeps-line-breaks]] |
+| `show` and `one` are questionable names | One function, `print_file`, that returns a `Result`. Then `cat` is a loop with one `match` | done |
+| `map(files, shown)` | `files.flat_map(λ file => file.text)`. For `map` alone, `files.map(shown)` comes with the list pass, [[names-into-namespaces]] | done |
+| `joined` by receiver? | `xss.flatten` and `xs.flat_map(f)` in `std::data::list::flatten`. The other `joined`, `Regex::concat` and `list_concat_monoid` are gone | done, but for the `concat` in the tactic `omega`, and `lib/native` |
+| `drained(Input::new(file))` | `drained` is what is left of a file after reading all of it, and `contents` what came out. A theorem about the good case needs neither: `disk.read_all(names) = Ok(texts)`. One about trouble gets one value, `Reading { name, text, trouble }`, since a file that breaks off has both | one value, `Found`, is done. `read_all` and the name `Reading` come with the new `cat` |
+| What `cat_does` says is opaque | One theorem for each case that somebody asks about: `cat_joins` (all is well, "much more elegant"), and `cat_tells`, a `match` on the answer that says what each one means. What all cases share stands above the `match`. "Kinda verbose in the prop statement but also quite elegant for pinning down what each case *means*." | with the new `cat` |
+| "Having to explicitly reproduce errors is kinda eh", and "can we define cat_joins in terms of cat_tells then?" | One full theorem, `cat_tells`, and small ones that follow from it and say only what somebody asks about. No syntax for it | [[theorems-say-what-changes]] |
+| `let was := (out: out.text, errors: errors.text)` is "beautiful" | Tuples whose parts have names | done, [[tuples-with-names]] |
+| What if one forgets to close a file? | It is an error (agreed), and `defer disk.close(file);` runs at every way out | [[defer-and-results-that-nobody-looks-at]] |
+| Statements with `∧` on one long line | Each part on its own line, with the `∧` in front. A formatter rule: if a statement with `∧` breaks, it breaks at every `∧` of the outermost level | in the [style guide](../style-guide.md), and for the formatter [[formatter-keeps-line-breaks]] |
+| `fn main` and `start` on one line | A signature breaks by what the parameters are, and then the body has lines of its own, too | in the [style guide](../style-guide.md), and for the formatter [[formatter-keeps-line-breaks]] |
+| `disk.found(names)` | A function beside a class follows a dot, as its fields do | [[function-beside-a-class-after-a-dot]] |
 | Proofs should be more programmatic, to be read naturally | They go along the program, loop by loop, in the names of the source. `follow` is a tactic that opens the program in the goal, and ordinary theorems carry facts through its loops: no second language | a design with several ways, [[proofs-that-follow-the-program]] |
 
 `fn start` goes away when `main` gets its things by the names of its parameters (question 152).

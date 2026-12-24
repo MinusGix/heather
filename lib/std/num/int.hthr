@@ -1,4 +1,5 @@
 import self::nat;
+import std::core::bool;
 import std::core::condition;
 import std::core::equality;
 import std::core::relation::laws;
@@ -291,7 +292,7 @@ theorem isucc_ipred(a: Int): isucc(ipred(a)) == a {
 
 theorem neg_isucc(a: Int): int_neg(isucc(a)) == ipred(int_neg(a)) {
     match a {
-        OfNat(n) => sym(ipred(negOfNat(n)), NegSucc(n), ipred_negOfNat(n)),
+        OfNat(n) => ipred_negOfNat(n),
         NegSucc(k) => neg_negOfNat(k),
     }
 }
@@ -481,7 +482,7 @@ theorem zero_add(a: Int): iadd(OfNat(0), a) == a {
 
 theorem isub_zero(a: Int): isub(a, OfNat(0)) == a = add_zero(a);
 
-theorem neg_add_self(a: Int): iadd(int_neg(a), a) == OfNat(0) = trans(iadd(int_neg(a), a), iadd(a, int_neg(a)), OfNat(0), iadd_comm(int_neg(a), a), add_neg(a));
+theorem neg_add_self(a: Int): iadd(int_neg(a), a) == OfNat(0) = iadd_comm(int_neg(a), a).trans(add_neg(a));
 
 theorem sq_nonneg(a: Int): iLe(OfNat(0), imul(a, a)) {
     match a {
@@ -508,7 +509,7 @@ theorem isame_reflects(a, b: Int): NatReflects::<a == b>(isame(a, b)) {
     match a {
         OfNat(m) => match b {
             OfNat(n) => transport_bit(same(m, n), same_reflects(m, n), cong_ofnat(m, n), ofnat_inj(m, n)),
-            NegSucc(k) => negative(|h: OfNat(m) == NegSucc(k)| clash(sym(true, false, map_eq(sign_tag, OfNat(m), NegSucc(k), h)))),
+            NegSucc(k) => negative(|h: OfNat(m) == NegSucc(k)| clash(map_eq(sign_tag, OfNat(m), NegSucc(k), h))),
         },
         NegSucc(m) => match b {
             OfNat(n) => negative(|h: NegSucc(m) == OfNat(n)| clash(map_eq(sign_tag, NegSucc(m), OfNat(n), h))),
@@ -521,7 +522,7 @@ theorem isame_sound(a, b: Int, h: isame(a, b) == true): a == b = isame_reflects(
 
 theorem ine_of_same(a, b: Int, h: isame(a, b) == false): a == b → Empty = isame_reflects(a, b).no(h);
 
-theorem times_one(n: Nat): mul(n, 1) == n = trans(mul(n, 1), mul(1, n), n, mul_comm(n, 1), mul_left_one(n));
+theorem times_one(n: Nat): mul(n, 1) == n = mul_comm(n, 1).trans(mul_left_one(n));
 
 theorem mul_one(a: Int): imul(a, OfNat(1)) == a {
     match a {
@@ -650,13 +651,13 @@ theorem ilt_trichotomy(a, b: Int): Or::<iLt(a, b), Or::<a == b, iLt(b, a)>> {
 
 theorem isame_refl(a: Int): iSame(a, a) = Refl();
 
-theorem isame_sym(a, b: Int, h: iSame(a, b)): iSame(b, a) = sym(a, b, h);
+theorem isame_sym(a, b: Int, h: iSame(a, b)): iSame(b, a) = h.symm;
 
-theorem isame_trans(a, b, c: Int, h: iSame(a, b), q: iSame(b, c)): iSame(a, c) = trans(a, b, c, h, q);
+theorem isame_trans(a, b, c: Int, h: iSame(a, b), q: iSame(b, c)): iSame(a, c) = h.trans(q);
 
 theorem neg_respects(a, b: Int, h: iSame(a, b)): iSame(int_neg(a), int_neg(b)) = icong(int_neg, a, b, h);
 
-theorem binary_cong(op: Int → Int → Int, a, x, b, y: Int, p: a == x, q: b == y): op(a, b) == op(x, y) = trans(op(a, b), op(x, b), op(x, y), icong(|v: Int| op(v, b), a, x, p), icong(op(x), b, y, q));
+theorem binary_cong(op: Int → Int → Int, a, x, b, y: Int, p: a == x, q: b == y): op(a, b) == op(x, y) = icong(|v: Int| op(v, b), a, x, p).trans(icong(op(x), b, y, q));
 
 theorem add_respects(a, x, b, y: Int, p: iSame(a, x), q: iSame(b, y)): iSame(iadd(a, b), iadd(x, y)) = binary_cong(iadd, a, x, b, y, p, q);
 
@@ -680,9 +681,9 @@ theorem zero_mul(a: Int): imul(OfNat(0), a) == OfNat(0) {
     }
 }
 
-theorem imul_zero(a: Int): imul(a, OfNat(0)) == OfNat(0) = trans(imul(a, OfNat(0)), imul(OfNat(0), a), OfNat(0), imul_comm(a, OfNat(0)), zero_mul(a));
+theorem imul_zero(a: Int): imul(a, OfNat(0)) == OfNat(0) = imul_comm(a, OfNat(0)).trans(zero_mul(a));
 
-theorem one_mul(a: Int): imul(OfNat(1), a) == a = trans(imul(OfNat(1), a), imul(a, OfNat(1)), a, imul_comm(OfNat(1), a), mul_one(a));
+theorem one_mul(a: Int): imul(OfNat(1), a) == a = imul_comm(OfNat(1), a).trans(mul_one(a));
 
 theorem mul_neg_one(a: Int): imul(a, NegSucc(0)) == int_neg(a) {
     match a {
@@ -693,7 +694,7 @@ theorem mul_neg_one(a: Int): imul(a, NegSucc(0)) == int_neg(a) {
 
 theorem pos_sub_neg(a: Int): a == isub(OfNat(pos_part(a)), OfNat(neg_part(a))) {
     match a {
-        OfNat(n) => sym(isub(OfNat(n), OfNat(0)), OfNat(n), isub_zero(OfNat(n))),
+        OfNat(n) => isub_zero(OfNat(n)),
         NegSucc(k) => Refl(),
     }
 }
@@ -739,9 +740,9 @@ theorem neg_ofNat_lt_zero(n: Nat): 0 < n → iLt(int_neg(OfNat(n)), OfNat(0)) {
     }
 }
 
-theorem add_zero_mul(b, m: Int): iadd(b, imul(OfNat(0), m)) == b = trans(iadd(b, imul(OfNat(0), m)), iadd(b, OfNat(0)), b, icong(iadd(b), imul(OfNat(0), m), OfNat(0), zero_mul(m)), add_zero(b));
+theorem add_zero_mul(b, m: Int): iadd(b, imul(OfNat(0), m)) == b = icong(iadd(b), imul(OfNat(0), m), OfNat(0), zero_mul(m)).trans(add_zero(b));
 
-theorem imodeq_refl(m: Nat, a: Int): iModEq(m, a, a) = Congruent::mk(OfNat(0), sym(iadd(a, imul(OfNat(0), OfNat(m))), a, add_zero_mul(a, OfNat(m))));
+theorem imodeq_refl(m: Nat, a: Int): iModEq(m, a, a) = Congruent::mk(OfNat(0), add_zero_mul(a, OfNat(m)));
 
 // Extremum laws by the reflected comparison.
 theorem ile_max_l(a, b: Int): iLe(a, imax(a, b)) = selected(ileb(a, b), ileb_reflects(a, b), b, a, |v: Int| iLe(a, v), |h: iLe(a, b)| h, |h: iLe(a, b) → Empty| ile_refl(a));
@@ -781,15 +782,15 @@ theorem ipred_subNatNat(m, n: Nat): ipred(subNatNat(m, n)) == subNatNat(m, Succ(
     match m generalizing (n) {
         Zero => ipred_negOfNat(n),
         Succ(k) with (ih) => match n {
-            Zero => sym(subNatNat(k, 0), OfNat(k), subNatNat_zero(k)),
+            Zero => subNatNat_zero(k),
             Succ(j) => ih(j),
         },
     }
 }
 
-theorem int_chain(implicit a: Int, implicit b: Int, implicit c: Int, h: a == b, q: b == c): a == c = trans(a, b, c, h, q);
+theorem int_chain(implicit a: Int, implicit b: Int, implicit c: Int, h: a == b, q: b == c): a == c = h.trans(q);
 
-theorem int_flip(implicit a: Int, implicit b: Int, h: a == b): b == a = sym(a, b, h);
+theorem int_flip(implicit a: Int, implicit b: Int, h: a == b): b == a = h;
 
 theorem under(op: Int → Int, implicit a: Int, implicit b: Int, h: a == b): op(a) == op(b) = icong(op, a, b, h);
 
@@ -805,8 +806,8 @@ theorem add_isucc(a, b: Int): iadd(a, isucc(b)) == isucc(iadd(a, b)) {
         NegSucc(m) => match b {
             OfNat(n) => int_flip(isucc_subNatNat(n, m)),
             NegSucc(n) => match n {
-                Zero => int_chain(add_zero(NegSucc(m)), cong_negsucc(m, m + 0, sym(m + 0, m, plus_zero(m)))),
-                Succ(k) => cong_negsucc(Succ(m + k), m + Succ(k), sym(m + Succ(k), Succ(m + k), plus_succ(m, k))),
+                Zero => int_chain(add_zero(NegSucc(m)), cong_negsucc(m, m + 0, plus_zero(m))),
+                Succ(k) => cong_negsucc(Succ(m + k), m + Succ(k), plus_succ(m, k)),
             },
         },
     }
@@ -912,7 +913,7 @@ theorem mul_right_comm(a, b, c: Int): imul(imul(a, b), c) == imul(imul(a, c), b)
 
 theorem imul_shuffle(a, b, c, d: Int): imul(imul(a, b), imul(c, d)) == imul(imul(a, c), imul(b, d)) = int_chain(int_flip(imul_assoc(imul(a, b), c, d)), int_chain(under(|v: Int| imul(v, d), mul_right_comm(a, b, c)), imul_assoc(imul(a, c), b, d)));
 
-theorem cancel_magnitudes(x, y: Int, k: Nat, h: imul(x, OfNat(Succ(k))) == imul(y, OfNat(Succ(k)))): natAbs(x) == natAbs(y) = cancel_positive(natAbs(x), natAbs(y), Succ(k), nat_lift_le(0, k, nonneg(k)), trans(mul(natAbs(x), Succ(k)), natAbs(imul(x, OfNat(Succ(k)))), mul(natAbs(y), Succ(k)), sym(natAbs(imul(x, OfNat(Succ(k)))), mul(natAbs(x), Succ(k)), natAbs_mul(x, OfNat(Succ(k)))), trans(natAbs(imul(x, OfNat(Succ(k)))), natAbs(imul(y, OfNat(Succ(k)))), mul(natAbs(y), Succ(k)), map_eq(natAbs, imul(x, OfNat(Succ(k))), imul(y, OfNat(Succ(k))), h), natAbs_mul(y, OfNat(Succ(k))))));
+theorem cancel_magnitudes(x, y: Int, k: Nat, h: imul(x, OfNat(Succ(k))) == imul(y, OfNat(Succ(k)))): natAbs(x) == natAbs(y) = cancel_positive(natAbs(x), natAbs(y), Succ(k), nat_lift_le(0, k, nonneg(k)), Eq::trans(natAbs_mul(x, OfNat(Succ(k))), map_eq(natAbs, imul(x, OfNat(Succ(k))), imul(y, OfNat(Succ(k))), h).trans(natAbs_mul(y, OfNat(Succ(k))))));
 
 theorem cancel_den(x, y: Int, k: Nat): imul(x, OfNat(Succ(k))) == imul(y, OfNat(Succ(k))) → x == y {
     match x {
@@ -1200,3 +1201,14 @@ inst fn int_lt_lt() → RelTransitive<Int>(iLt) { RelTransitive::mk(ilt_trans) }
 inst fn int_le_lt() → Trans<Int>(iLe, iLt, iLt) { Trans::mk(lt_of_le_of_lt) }
 
 inst fn int_lt_le() → Trans<Int>(iLt, iLe, iLt) { Trans::mk(ilt_of_lt_of_le) }
+
+// `if x = y { … }`, `if x <= y { … }` and `if x < y { … }`.
+inst fn Int::eq_decide({ x, y: Int }) → Decide<x = y> {
+    let test := isame_reflects(x, y);
+    Decide::mk(nat_decide_bit(isame(x, y), test), isame(x, y), ⟨test.yes, test.no⟩)
+}
+
+inst fn Int::le_decide({ x, y: Int }) → Decide<iLe(x, y)> {
+    let test := ileb_reflects(x, y);
+    Decide::mk(ile_dec(x, y), ileb(x, y), ⟨test.yes, test.no⟩)
+}

@@ -1,12 +1,12 @@
 // Bounds for the time of a function's code, for all its arguments.
 //
-//     theorem lower_bound_time: lower_bound_native.time_le(operations, λ xs c n _ => 9 * (n.toNat().log2() + 1) + 3)
+//     theorem lower_bound_time: lower_bound::native.time_le(operations, λ xs c n _ => 9 * (n.toNat().log2() + 1) + 3)
 //
 // says: whatever `xs`, `c` and `n` are, every run of the code of `lower_bound` takes at most
 // this many operations. The bound is a function of the same arguments as `lower_bound`. The
 // last one is the proof that `n` isn't larger than the list.
 //
-// If all loops count up, the proof is `lower_bound_native.time_counted(Refl())`, or whatever the
+// If all loops count up, the proof is `lower_bound::native.time_counted(Refl())`, or whatever the
 // function is (counting.hthr). This isn't so for `lower_bound`. Then one gives an `Account` for
 // these arguments, with what is left of each loop. [examples.hthr](examples.hthr) has both.
 //
@@ -150,7 +150,7 @@ namespace Native {
     theorem arguments_fit(V: View, us: List<Ty>): ∀ v: Vals(us), ∀ n: ℕ, (∀ m: ℕ, V.args(m + n) = numbers(us)(v)(m)) → Fit(V, us)(arguments(us)(n), v) {
         match us {
             Nil => λ _ _ _ => (),
-            Cons(_, _) with (ih) => λ v n h => ⟨only_most_holds(_, _, λ t is => at_most_itself(chain(mapped(λ(t: Top) => t.worth(V.args), flip(Option::some_inj(_, _, is))), h(0)))), ih(v.snd, Succ(n), λ m => chain(mapped(V.args, (by omega: m + Succ(n) = Succ(m) + n)), h(Succ(m))))⟩,
+            Cons(_, _) with (ih) => λ v n h => ⟨only_most_holds(_, _, λ t is => at_most_itself(mapped(λ(t: Top) => t.worth(V.args), Option::some_inj(_, _, is).symm).trans(h(0)))), ih(v.snd, Succ(n), λ m => mapped(V.args, (by omega: m + Succ(n) = Succ(m) + n)).trans(h(Succ(m))))⟩,
         }
     }
 

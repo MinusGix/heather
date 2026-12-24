@@ -1,7 +1,7 @@
 //! Start a program that calls one function and writes what it got. The compiler in the library makes the
 //! file, and `Elf::Runs` in lib/native/executable/runs.hthr says what it does.
 use super::super::build::Scratch;
-use std::{fs, io::Write, os::unix::{fs::OpenOptionsExt, process::ExitStatusExt}, process::{Command, Stdio}};
+use std::{fs, io::{self, Write}, os::unix::{fs::OpenOptionsExt, process::ExitStatusExt}, process::{Command, Stdio}};
 
 /// Where the program has its data and its code in memory: at these addresses plus the place in the
 /// file (lib/native/executable/program.hthr).
@@ -17,8 +17,8 @@ const ILLEGAL: i32 = 4;
 /// The file, with the data as it was after the call.
 pub struct Answer(Vec<u8>);
 
-/// There is no answer if a precondition didn't hold, since that ends the program with an illegal instruction.
-pub fn start(program: &[u8]) -> Result<Option<Answer>, String> {
+/// Write a program to a file, and start it with `with`.
+fn started<T>(program: &[u8], with: impl FnOnce(&mut Command) -> io::Result<T>) -> Result<T, String> {
     if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         return Err("the code is for Linux on x86-64, and this is another system".into())
     }
@@ -28,7 +28,22 @@ pub fn start(program: &[u8]) -> Result<Option<Answer>, String> {
     let mut file = fs::OpenOptions::new().write(true).create_new(true).mode(0o700).open(&path).map_err(failed)?;
     file.write_all(program).map_err(failed)?;
     drop(file);
-    let out = Command::new(&path).stdin(Stdio::null()).output().map_err(failed)?;
+    with(&mut Command::new(&path)).map_err(failed)
+}
+
+/// Start a whole program, which has this terminal. It decides how `heather` ends.
+pub fn program(program: &[u8]) -> Result<(), String> {
+    let status = started(program, Command::status)?;
+    match status.code() {
+        Some(0) => Ok(()),
+        Some(code) => std::process::exit(code),
+        None => Err(format!("the program was stopped: {status}")),
+    }
+}
+
+/// There is no answer if a precondition didn't hold, since that ends the program with an illegal instruction.
+pub fn start(program: &[u8]) -> Result<Option<Answer>, String> {
+    let out = started(program, |command| command.stdin(Stdio::null()).output())?;
     if out.status.signal() == Some(ILLEGAL) { return Ok(None) }
     let mut after = program.to_vec();
     match after.get_mut(HEADERS..HEADERS + out.stdout.len()) {

@@ -58,11 +58,12 @@ impl<'a> From<&'a [Surface]> for Annotations<'a> {
                 LoopInvariant(id, _) | CompoundAssign(id, _) |
                 Require(id, _) | Invert(id, _) => { a.statements.insert(id, entry); }
                 Character(_) => {} // Literal symbols include their quotes.
+                Arguments(..) => {} // Only made after the text is read.
                 DotHole(id) | BorrowMut(id) | PrefixCapture(id) | WithinFor(id, _, _) |
                 Goal(id, _) | Decreasing(id, _) | Induction(id) | CodeBlock(id) |
                 CodeMatch(id) | Injection(id, _) | RestUpdate(id) | HaveParts(id) | WithinUntyped(id, _) |
                 QuestionHole(id) | OpenRange(id, _) | ArgumentMode(id) | AllGoals(id) |
-                View(id) | NamedResult(id, _) | Index(id) | Splice(id, _) | Range(id, _, _) | Over(id, _) | Each(id, _) | NotIn(id) => {
+                View(id) | NamedTuple(id, _) | Index(id) | Splice(id, _) | Range(id, _, _) | Over(id, _) | Each(id, _) | NotIn(id) => {
                     a.extra.insert(id, entry);
                 }
                 Varies(id, n) => { a.varies.insert(id, n); }
@@ -422,7 +423,11 @@ impl<'a> Printer<'a> {
             let braced = self.notes.braced.contains(&id);
             if braced && matches!(self.ast[id].kind, Path(..)) { self.text(" "); }
             self.text(if braced { "{ " } else { "(" });
-            self.list(xs, ", ", |p, &x| p.pattern(x));
+            let tuple = !braced && matches!(self.ast[id].kind, Tuple(_));
+            self.list(xs, ", ", |p, &x| match p.ast[x].kind {
+                Field(n, inner) if tuple => { p.name(n); p.text(": "); p.pattern(inner); }
+                _ => p.pattern(x),
+            });
             self.text(if braced { " }" } else { ")" });
         }
     }
@@ -615,12 +620,16 @@ impl<'a> Printer<'a> {
                 _ if let Some(Surface::Goal(_, name)) = self.notes.extra.get(&id) => { self.text("?"); self.name(*name); }
                 Path(path) => self.path(path),
                 Nat(s) | Str(s) => self.text(self.ast[*s]),
+                Format(values, end) => {
+                    for &(text, value) in values { todo.extend([S(self.ast[text]), E(value)]); }
+                    todo.push(S(self.ast[*end]));
+                }
                 Hole(None) if matches!(self.notes.extra.get(&id), Some(Surface::DotHole(_))) => self.text("·"),
                 Hole(None) if matches!(self.notes.extra.get(&id), Some(Surface::QuestionHole(_))) => self.text("?"),
                 Hole(None) => self.text("_"),
                 Hole(Some(n)) => { self.text("?"); self.name(*n); }
                 InferredSort => self.text("Sort(_)"),
-                Ranged(_) => self.text("_"),
+                Ranged(_) | Within(_) => self.text("_"),
                 Known(_) => self.text("_"),
                 Sort(None) => self.text("Sort"),
                 Sort(Some(x)) => todo.extend([S("Sort("), E(*x), S(")")]),
@@ -628,7 +637,7 @@ impl<'a> Printer<'a> {
                     todo.extend([E(*x), S(" decreasing "), S(self.ast[name.kind])]);
                 }
                 Group(x) => todo.extend([S("("), E(*x), S(")")]),
-                Tuple(_) if let Some(Surface::NamedResult(_, params)) = self.notes.extra.get(&id) => {
+                Tuple(_) if let Some(Surface::NamedTuple(_, params)) = self.notes.extra.get(&id) => {
                     self.params(params, false);
                 }
                 Tuple(xs) | Universes(_, xs) => {
@@ -699,15 +708,13 @@ impl<'a> Printer<'a> {
                         Surface::Index(_) => todo.extend([first, S("["), E(args[1].kind.value), S("]")]),
                         Surface::Each(_, all) => {
                             let Lambda(_, inner) = &self.ast[args[0].kind.value].kind else { unreachable!() };
-                            let (test, body) = match &self.ast[*inner].kind {
-                                Binary(_, test, body) => (*test, *body),
-                                Call(_, family) => {
-                                    let Lambda(params, body) = &self.ast[family[0].kind.value].kind else { unreachable!() };
-                                    (params[0].kind.ty, *body)
-                                }
+                            let family = match &self.ast[*inner].kind {
+                                Within(family) => *family,
+                                Call(_, family) => family[0].kind.value,
                                 _ => unreachable!(),
                             };
-                            todo.extend([S(if *all { "∀ " } else { "∃ " }), E(test), S(", "), E(body)]);
+                            let Lambda(params, body) = &self.ast[family].kind else { unreachable!() };
+                            todo.extend([S(if *all { "∀ " } else { "∃ " }), E(params[0].kind.ty), S(", "), E(*body)]);
                         }
                         Surface::Over(_, op) => {
                             let Project(from, _) = &self.ast[*f].kind else { unreachable!() };
@@ -741,7 +748,7 @@ impl<'a> Printer<'a> {
                 }
                 Call(f, args) if let Path(path) = &self.ast[*f].kind
                     && let [op] = path.as_slice()
-                    && matches!(self.ast[op.kind], "|-" | "~" | "↑" | ".." | "∙" | "⊓" | "⊔" | "⁻¹" | "ᵀ" | "<-" | "<<" | ">>" | "|" | "&" | "⊕" | "^" | "∈" | "∪" | "∩" | "∖" | "⊆") =>
+                    && matches!(self.ast[op.kind], "|-" | "~" | "↑" | ".." | "∙" | "⊓" | "⊔" | "⁻¹" | "ᵀ" | "<-" | "<<" | ">>" | "|" | "&" | "⊕" | "^" | "×" | "∈" | "∪" | "∩" | "∖" | "⊆") =>
                 {
                     let op = self.ast[op.kind];
                     let x = E(args[0].kind.value);
@@ -825,6 +832,11 @@ impl<'a> Printer<'a> {
                 }
                 Block(..) if let Some((value, ty)) = self.ascription(id) => {
                     todo.extend([S("("), E(value), S(": "), E(ty), S(")")]);
+                }
+                Block(stmts, None) if let [s] = stmts[..] && self.ast[s].span == self.ast[id].span => {
+                    let Stmt::Return(x) = self.ast[s].kind else { unreachable!() };
+                    self.text("return");
+                    if let Some(x) = x { self.text(" "); todo.push(E(x)); }
                 }
                 Block(..) => self.braces(|p| p.block(id)),
             }
@@ -967,6 +979,12 @@ pub fn format_width(source: &str, width: Option<usize>, pack: bool) -> Result<St
             flat.push((start, end));
         }
         crate::wrap::Wrap::new(&ast, tokens, &mut layout, &mut at, flat, width, pack).run();
+    }
+    // A value in `f"…{x}…"` stays on its line.
+    let mut values = 0;
+    for (token, style) in tokens.iter().zip(&mut layout) {
+        if values > 0 { style.lines = 0; }
+        match token.kind { Kind::FormatStart => values += 1, Kind::FormatEnd => values -= 1, _ => {} }
     }
     let mut out = String::with_capacity(source.len());
     for (i, (&token, style)) in tokens.iter().zip(layout).enumerate() {
@@ -1228,13 +1246,16 @@ fn space_between(source: &str, a: Token, b: Token) -> bool {
     let separated = a.span.end != b.span.start;
     match (a.kind, b.kind) {
         // Adjacency disambiguates generics, shifts, ranges and bind arrows.
+        // `{{` is a brace in the text.
+        (FormatStart | FormatMiddle, LBrace) => true,
+        (FormatStart | FormatMiddle, _) | (_, FormatMiddle | FormatEnd) => false,
         (Then | Compose, _) | (_, Then | Compose) => true,
         (_, Lt) | (Lt, Minus) | (Gt, Gt) | (Dot, Dot) | (Pipe, Minus) => separated,
         (Question, Ident) => false,
         (_, Question) => !matches!(a.kind, Ident | RParen | RBracket | Gt | LParen | LBracket | LAngle),
         (_, Comma | Semi | Colon | RParen | RBracket | RAngle | Scope)
         | (LParen | LBracket | LAngle | Scope | At | Not, _) | (LBrace, RBrace) => false,
-        (Ident, LParen) if matches!(&source[a.span], "with" | "generalizing" | "as") => true,
+        (Ident, LParen) if matches!(&source[a.span], "with" | "generalizing" | "as" | "decreases" | "decreasing") => true,
         (Ident | RParen | RBracket | Gt | Sort, LParen) => false,
         (Comma | Semi | Colon | Assign | Define | Arrow | FatArrow | LBrace, _) => true,
         (_, Arrow | FatArrow | RBrace) | (Gt, LBrace) => true,

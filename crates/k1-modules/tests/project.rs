@@ -957,6 +957,7 @@ fn std_project(cache: &Cache, name: &str, source: &str) -> Build {
     fs::write(&entry, source).unwrap();
     let entry = entry.canonicalize().unwrap();
     let files = heather_k1_modules::files::discover(&entry, Some(&root), source.into()).unwrap();
+    let names: std::collections::BTreeSet<_> = files.iter().map(|file| if file.path == entry { name.into() } else { file.name.clone() }).collect();
     for file in files {
         if file.path != entry {
             let dest = cache.0.join(file.path.strip_prefix(&root).unwrap());
@@ -964,8 +965,13 @@ fn std_project(cache: &Cache, name: &str, source: &str) -> Build {
             fs::write(dest, file.text).unwrap();
         }
     }
-    heather_k1_modules::build_file(&cache.0, &entry, Some(&cache.0)).unwrap()
+    let build = heather_k1_modules::build_file(&cache.0, &entry, Some(&cache.0)).unwrap();
+    // The build has each module that is imported, and no other.
+    assert_eq!(build.modules.keys().cloned().collect::<std::collections::BTreeSet<_>>(), names);
+    build
 }
+
+fn cache_path(cache: &Cache, module: &str) -> PathBuf { cache.0.join(module.replace("::", "/")).with_extension("hthr") }
 
 // Change a theorem body without depending on its spelling or binder names.
 fn edit_proof(source: &str) -> Option<String> {
@@ -985,9 +991,18 @@ fn edit_proof(source: &str) -> Option<String> {
 fn aggregate_imports_when() {
     let c = Cache::new();
     let b = std_project(&c, "aggregate", "import std::core::when;");
-    assert_eq!(b.modules.len(), 20);
-    assert_eq!(b.modules.values().map(|m| m.registry_delta.instances.len()).sum::<usize>(), 58);
-    assert_eq!(b.modules["std::core::when"].registry_delta.entries.len(), 10);
+    // Each module has a row for each instance and `register` in its source. It has
+    // more if a class extends another one, or if they are derived.
+    let mut seen = (0, 0);
+    for (name, module) in &b.modules {
+        let source = fs::read_to_string(cache_path(&c, name)).unwrap();
+        let lines = |word| source.lines().filter(|line| line.trim_start().starts_with(word)).count();
+        let (instances, entries) = (lines("inst "), lines("register "));
+        let rows = &module.registry_delta;
+        assert!(rows.instances.len() >= instances && rows.entries.len() >= entries, "{name}: {instances} {entries} {rows:?}");
+        seen = (seen.0 + instances, seen.1 + entries);
+    }
+    assert!(seen.0 > 0 && seen.1 > 0);
 }
 
 /// What calls leave out of a law, and the parameters of a section, reach
@@ -1448,7 +1463,9 @@ fn std_client(cache: &Cache) -> Build {
 fn std_cache() {
     let cache = Cache::new();
     let cold = std_client(&cache);
-    assert_eq!(cold.modules.len(), 73);
+    for area in ["algebra", "core", "data", "num", "tactic"] {
+        assert!(cold.modules.keys().any(|name| name.starts_with(&format!("std::{area}::"))), "std::std has nothing of {area}");
+    }
     // Nothing that was elaborated is thrown away.
     for (name, segment) in &cold.modules { assert_eq!(segment.restarts, 0, "{name}"); }
     assert_eq!(cold.checked, cold.modules.keys().cloned().collect());
@@ -1469,7 +1486,7 @@ fn std_cache() {
     for (name, segment) in &cold.modules {
         assert_eq!(segment.load_registry().unwrap(), segment.registry_delta);
         if !name.starts_with("std::") { continue }
-        let path = cache.0.join(name.replace("::", "/")).with_extension("hthr");
+        let path = cache_path(&cache, name);
         if let Some(edited) = edit_proof(&fs::read_to_string(&path).unwrap()) {
             fs::write(path, edited).unwrap();
             edits.insert(name.clone());

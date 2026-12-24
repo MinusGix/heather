@@ -69,6 +69,8 @@ fn even(n: Nat) → Bool { match n { Zero => true, Succ(k) => odd(k) } }    // a
 
 Today: "unknown name `sum`", "unknown name `odd`". If the library has a function of that name, the call silently means that one.
 
+Done on 2026-12-24: a function calls itself wherever the recursion ends, neighbours call each other, and theorems do both. The name never means another function.
+
 **5. Compare values of your own type.** Medium. `crates/k1-derive`, `crates/elab-v2-arena/src/derive_wire.rs`. [decidable-equality-for-own-types](../../issues/decidable-equality-for-own-types.md)
 
 ```heather
@@ -861,7 +863,7 @@ about the language and the tactics.
 | [monoid-normalisation](../../issues/monoid-normalisation.md) | rewrite | ground does it when told the laws; a tactic that finds them by itself is still wanted. |  |
 | [multimodal-modalities](../../issues/multimodal-modalities.md) | rewrite | K1 has no code layers; the question left is guarded recursion |  |
 | [must-refinement-terminology](../../issues/must-refinement-terminology.md) | merge into [relation-combinator-shape](../../issues/relation-combinator-shape.md) | The name question is one paragraph of the joint issue on the relation library |  |
-| [mut-self-arms-calling-two-functions](../../issues/mut-self-arms-calling-two-functions.md) | close: done | Arms that call two different functions with &mut check, are read and compile | lib/native/examples/lending.hthr; tried with `inc(&mut x)` and `dbl(&mut x)` in two arms, (compile_native f_native).ok = true |
+| [mut-self-arms-calling-two-functions](../../issues/mut-self-arms-calling-two-functions.md) | close: done | Arms that call two different functions with &mut check, are read and compile | lib/native/examples/lending.hthr; tried with `inc(&mut x)` and `dbl(&mut x)` in two arms, (compile_native f::native).ok = true |
 | [mutual-member-as-index-type](../../issues/mutual-member-as-index-type.md) | close: done | A member of a mutual group can index the other member | Program checked 2026-12-24: `mutual { inductive T {…} inductive F: T → Sort {…} }` with a constructor that has a `T` value in its result |
 | [mutual-recursion-measure-synthesis](../../issues/mutual-recursion-measure-synthesis.md) | rewrite **L** | Mutual functions are gone, and a match on a mutual type demands the arms of the whole group |  |
 | [name-resolution-reads-entries-four-times](../../issues/name-resolution-reads-entries-four-times.md) | merge into [many-imports-rescope-names](../../issues/many-imports-rescope-names.md) | About the old lookup; the cost of names today is measured there |  |
@@ -1066,7 +1068,7 @@ about the language and the tactics.
 | [recursion-case-split-dependent-ih](../../issues/recursion-case-split-dependent-ih.md) | merge into [match-arm-equation-k1](../../issues/match-arm-equation-k1.md) | Its program is the fifth there |  |
 | [recursion-meaning-check](../../issues/recursion-meaning-check.md) | rewrite **L** | Structural recursion has no checked equation any more, and a wrong meaning passes today |  |
 | [reducer-step-frame-size](../../issues/reducer-step-frame-size.md) | close: can't come up | There is no step-by-step reducer; the evaluator keeps its stack on the heap | docs/kernel/k1-fast-kernel-design.md §6 |
-| [reflect-tail-call-of-computation](../../issues/reflect-tail-call-of-computation.md) | close: done | A function that ends in the call of another lending function is read and compiles | lib/native/examples/lending.hthr; tried `set(&mut xs, 0, …)` as the last step, (compile_native f_native).ok = true |
+| [reflect-tail-call-of-computation](../../issues/reflect-tail-call-of-computation.md) | close: done | A function that ends in the call of another lending function is read and compiles | lib/native/examples/lending.hthr; tried `set(&mut xs, 0, …)` as the last step, (compile_native f::native).ok = true |
 | [reflect-world-in-carrier-record](../../issues/reflect-world-in-carrier-record.md) | merge into [effects-uniqueness-surface](../../issues/effects-uniqueness-surface.md) | A file inside a record is step 3 of the target |  |
 | [refusal-tests-pin-their-reason](../../issues/refusal-tests-pin-their-reason.md) | rewrite | 171 checks in today's Rust tests still only say is_err |  |
 | [regex-dfa-compiler](../../issues/regex-dfa-compiler.md) | rewrite **L** | The one-line declaration and the compiled matchers are gone |  |
@@ -1151,7 +1153,7 @@ about the language and the tactics.
 | [runtime-repr-narrow-words](../../issues/runtime-repr-narrow-words.md) | close: done | Functions take and return narrow words; signed words have their own issue x86-idiv-signed-division | lib/native/examples/operations.hthr, add_8, sub_16, mul_32 |
 | [runtime-shift-conversion-unfolding](../../issues/runtime-shift-conversion-unfolding.md) | close: done | A shift by 64 beside another shift is read | lib/native/read.hthr; tried `(a << 64) \| (b >> 1)` with `by read` |
 | [runtime-signed-extend-divide](../../issues/runtime-signed-extend-divide.md) | merge into [x86-idiv-signed-division](../../issues/x86-idiv-signed-division.md) | Signed words have one issue |  |
-| [runtime-span-branch-returning-read-budget](../../issues/runtime-span-branch-returning-read-budget.md) | close: done | A branch with a store in one arm and a read as the other's result compiles | lib/native/examples/buffers.hthr; tried `if i < 4 { xs[i] := 1; 0 } else { xs[i] }`, (compile_native f_native).ok = true |
+| [runtime-span-branch-returning-read-budget](../../issues/runtime-span-branch-returning-read-budget.md) | close: done | A branch with a store in one arm and a read as the other's result compiles | lib/native/examples/buffers.hthr; tried `if i < 4 { xs[i] := 1; 0 } else { xs[i] }`, (compile_native f::native).ok = true |
 | [runtime-span-of-codec](../../issues/runtime-span-of-codec.md) | merge into [layout-first-order-description](../../issues/layout-first-order-description.md) | Records with parameters are in the target, with Minus's decision |  |
 | [runtime-tests-cold-build-past-rail](../../issues/runtime-tests-cold-build-past-rail.md) | close: can't come up | The module and the limit per child process are gone | crates/k1-modules/src/schedule.rs: the library is checked by threads of one process, under the one limit in scripts/test; the runtime it tested is replaced by docs/native/compiler-design.md §15 and docs/language/outside-world-design.md |
 | [rust-translation-design](../../issues/rust-translation-design.md) | rewrite | The need is the same; &mut in Heather changes the likely answer |  |

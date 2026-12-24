@@ -1,0 +1,95 @@
+// The program of `primes.hthr`, as the file that Linux starts.
+//
+// `primes_does` says that its code does what `main` says. `outcome` has the bytes of the file, after a 1.
+// That the compiler makes these bytes takes 218 million steps in one proof, and one may take 100 million.
+// In pieces, as `heather build` does it (`pieces_compile`), each stays below that. But the command can't be
+// told yet that `main_on` is the code for `main`, so the theorem about the file isn't here. To have the file:
+//
+//   cargo build --release -p heather-k1-bench --example print
+//   target/release/examples/print lib target/k1-cache lib/native/examples/primes/file.hthr Native::outcome primes
+//   tail -c +3 primes > run && chmod +x run && ./run
+import std::std;
+import std::world::output;
+import std::world::thing;
+import x86::Thread::Proceeds;
+import native::native::{ Native };
+import native::native;
+import native::value;
+import native::outside;
+import native::compile;
+import native::program;
+import native::native::{ Native::LinkedCode, Native::link, Native::runs };
+import native::lent;
+import native::whole;
+import native::machine::target;
+import native::machine::parts;
+import native::machine::room::{ Native::Room };
+import native::machine::room;
+import native::machine::main;
+import native::optimize::program;
+import native::optimize::standard;
+import native::heap;
+import native::examples::primes;
+import self::on_heap;
+import self::right;
+
+namespace Native {
+    fn heap_words → Room { Room::mk(Width::w64, 8192) }
+
+    fn primes_parts → List<Part> { [part(write::native), part(write_errors::native), part(heap_mark::native), part(heap_take::native), part(heap_give::native), part(new_heap::native), part(new16::native), part(heap_push::native), part(divided_on::native), part(digit::native), part(number::native), part(print_primes::native), part(main_on::native)] }
+
+    fn primes_program → Standalone { Standalone::in_one(Target::usual, usual_rules, primes_parts, main_on::native.routine.name, heap_words, [Lent::output, Lent::errors], true) }
+
+    fn program → Program() { program_of(primes_program.parts) }
+
+    theorem has_write: LinkedCode(_, _, write::native, program) { link(write::native, program, Refl(), Refl()) }
+
+    theorem has_errors: LinkedCode(_, _, write_errors::native, program) { link(write_errors::native, program, Refl(), Refl()) }
+
+    theorem has_mark: LinkedCode(_, _, heap_mark::native, program) { link(heap_mark::native, program, Refl(), ()) }
+
+    theorem has_take: LinkedCode(_, _, heap_take::native, program) { link(heap_take::native, program, Refl(), (has_mark, ())) }
+
+    theorem has_give: LinkedCode(_, _, heap_give::native, program) { link(heap_give::native, program, Refl(), (has_mark, ())) }
+
+    theorem has_new: LinkedCode(_, _, new_heap::native, program) { link(new_heap::native, program, Refl(), ()) }
+
+    theorem has_new16: LinkedCode(_, _, new16::native, program) { link(new16::native, program, Refl(), (has_new, ())) }
+
+    theorem has_push: LinkedCode(_, _, heap_push::native, program) { link(heap_push::native, program, Refl(), (has_take, (has_give, ()))) }
+
+    theorem has_divided: LinkedCode(_, _, divided_on::native, program) { link(divided_on::native, program, Refl(), ()) }
+
+    theorem has_digit: LinkedCode(_, _, digit::native, program) { link(digit::native, program, Refl(), (has_write, ())) }
+
+    theorem has_number: LinkedCode(_, _, number::native, program) { link(number::native, program, Refl(), (has_digit, (has_write, ()))) }
+
+    theorem has_print: LinkedCode(_, _, print_primes::native, program) { link(print_primes::native, program, Refl(), (has_divided, (has_push, (has_number, ())))) }
+
+    theorem has_main: LinkedCode(_, _, main_on::native, program) { link(main_on::native, program, Refl(), (has_new16, (has_print, (has_errors, ())))) }
+
+    // How the routine returns for the function's result `r`.
+    fn Comes(xs: List<u64>, o: World, r: Pair<u8, Pair<Output, Errors>>) → Sort { Returns(program)(primes_program.routine, (xs, (o.thing(About::output), (o.thing(About::errors), ()))), Inl((r.fst, (r.snd.fst.thing, (r.snd.snd.thing, ()))))) }
+
+    theorem main_on_comes(xs: List<u64>, long: len(xs) = 8192, o: World): Comes(xs, o, main_on(xs, long, Output::mk(o.thing(About::output)), Errors::mk(o.thing(About::errors)))) {
+        have small: len(xs) < pow(2, 64) := {
+            rw(long);
+            le_of_leb(8193, pow(2, 64), Refl())
+        };
+        runs(main_on::native, program, has_main)(xs, (small, ()), long, Output::mk(o.thing(About::output)), ((), ()), Errors::mk(o.thing(About::errors)), ((), ()))
+    }
+
+    // For any function `f` on the output. So nobody tries to run `main` here.
+    fn ending(f: Output → Output, o: World) → Vals(back_types(true, [Lent::output, Lent::errors])) { (0, ((f(Output::mk(o.thing(About::output)))).thing, (o.thing(About::errors), ()))) }
+
+    theorem does_what(f: Output → Output, right: ∀ xs: List<u64>, ∀ long: len(xs) = 8192, ∀ out: Output, ∀ errors: Errors, main_on(xs, long, out, errors) = (0, (f(out), errors))): primes_program.Does(ending(f)) { Standalone::Does::mk(⟨_, Refl()⟩, λ o xs long => eq_subst_r(Comes(xs, o), right(xs, long, _, _), main_on_comes(xs, long, o))) }
+
+    // What `main` in `primes.hthr` says: the status is 0, the output is as it leaves it, and
+    // nothing is written to the errors.
+    fn primes_main → primes_program.Main { ending(main) }
+
+    // The compiled `main_on` gives what `main` says, whatever is in the memory.
+    theorem primes_does: primes_program.Does(primes_main) { does_what(main, main_on_right) }
+
+    fn outcome → Nat { primes_program.outcome }
+}

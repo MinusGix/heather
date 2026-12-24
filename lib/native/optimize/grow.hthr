@@ -145,7 +145,7 @@ namespace Native {
             match o {
                 None => |_| later_self(p, g, vals, _, write_holds(p, g, vals, G, h, n, f, w, x, i)),
                 Some(m) => |q| match find_is(p, g, vals, G, h, f.op, f.args, m, q) {
-                    ⟨u, (y, j)⟩ => unite_keeps(p, vals, again, k, g, G, h, m, n, w, chain(y, mapped(Some::<Value>, node_once(g, f, u, w, j, i))), x)
+                    ⟨u, (y, j)⟩ => unite_keeps(p, vals, again, k, g, G, h, m, n, w, y.trans(mapped(Some::<Value>, node_once(g, f, u, w, j, i))), x)
                 }
             }
         }
@@ -227,7 +227,7 @@ namespace Native {
                         None => later_self(p, g, vals, G, h),
                         Some(q) => {
                             let b = p.both(c.ty, c.known, carry(p.About, t, c.ty, q, k));
-                            let is: p.Is(c.ty, b, i.v) = p.both_right(c.ty, c.known, _, i.v, i.known, known_moved(p, t, k, v, s, c.ty, q)(i.v, Option::some_inj(_, _, chain(flip(x), i.here))));
+                            let is: p.Is(c.ty, b, i.v) = p.both_right(c.ty, c.known, _, i.v, i.known, known_moved(p, t, k, v, s, c.ty, q)(i.v, Option::some_inj(_, _, Eq::trans(x, i.here))));
                             let H = Graph::edited(p, G, n, Some(c), |_| Graph::with_known(p, c, b));
                             let hh: Holds(p, g, vals, H) = edited_holds(p, g, vals, G, h, n, |_| Graph::with_known(p, c, b), |_, _| ClassIs::mk(i.v, i.here, is, i.forms, i.cheap, i.head, held_known_is(vals, c.ty, c.first, c.held, _, i.held), held_known_ready(g, n, c.ty, c.first, c.held, _, i.ready)), Some(c))(r);
                             one_of_is(Later(p, g, vals), p.more(c.ty, b, c.known), _, G, later_after(p, g, vals, _, _, settle_keeps(p, vals, again, a, g, H, hh, n, _, x), |g, h| for_each_keeps(p, vals, again, a, _)(g, _, h)), later_self(p, g, vals, G, h))
@@ -372,8 +372,8 @@ namespace Native {
                     let go: AllTrue(r.n)(worth(r.when, i.v)) → (o: Option<Instead(p, r.vars, gives(r.top), Terms::op(r.top, Nil, r.args, Terms::none), r.n, r.when, b.known)>) → AllOf(Gives(g, Value::mk(gives(r.top), compute(r.top)(vs))), Graph::instead(p, by, r, b, o)) = |yes, o| match o {
                         None => (),
                         Some(o) => {
-                            let z = o.right(i.v, i.known, yes)(((y.snd.snd, carry(Fine(r.top), _, _, flip(y.snd.fst), fine)), ()));
-                            (Gives::mk(i.v, i.held, z.fst, mapped(Value::mk(gives(r.top)), chain(mapped(compute(r.top), flip(y.snd.fst)), mapped(|v: Vals([gives(r.top)])| v.fst, flip(z.snd))))), ())
+                            let z = o.right(i.v, i.known, yes)(((y.snd.snd, carry(Fine(r.top), _, _, y.snd.fst, fine)), ()));
+                            (Gives::mk(i.v, i.held, z.fst, mapped(Value::mk(gives(r.top)), Eq::trans(mapped(compute(r.top), y.snd.fst), mapped(|v: Vals([gives(r.top)])| v.fst, z.snd.symm)))), ())
                         }
                     };
                     one_of_true(AllOf(Gives(g, Value::mk(gives(r.top), compute(r.top)(vs)))), _, _, Nil, |q| go(all_known_right(p, g, r.n)(_, _, ask_is(p, d, g, vals, G, h, r.vars, tests(r.n), r.when, b.ns, i.v, i.held), q), _), ())
@@ -384,7 +384,7 @@ namespace Native {
         theorem suggestions_are(p: Property, d: Derivation(p), g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), by: List<u8>, r: Rule(p), f: Node, w: Value, i: NodeIs(g, f, w)): AllOf(Gives(g, w), Graph::suggestions(p, d, G, by, r, f)) {
             let go: (q: Option<r.top == f.op>) → AllOf(Gives(g, w), as_op(r.top, f, q, |ns| Graph::matches(p, G, r.vars, takes(r.top), r.args)(ns, nothing_found(r.vars), |s| Graph::suggested(p, d, G, by, r, Graph::bound(p, G, r.vars)(s))))) = |q| match q {
                 None => (),
-                Some(e) => both_orders_are(g, Gives(g, w), r.top, w, _, |ns, i| matches_are(p, g, vals, G, h, Gives(g, w), r.vars, takes(r.top), r.args)(ns, i.vs, i.args, nothing_found(r.vars), _, |s, m| carry(|w: Value| AllOf(Gives(g, w), Graph::suggested(p, d, G, by, r, Graph::bound(p, G, r.vars)(s))), _, w, flip(i.is), suggested_are(p, d, g, vals, G, h, by, r, i.vs, i.fine, _, s, m, _)(bound_is(p, g, vals, G, h, r.vars)(s)))), f.args, carry(|o: Op| NodeIs(g, Node::mk(o, f.args), w), f.op, r.top, flip(e), i))
+                Some(e) => both_orders_are(g, Gives(g, w), r.top, w, _, |ns, i| matches_are(p, g, vals, G, h, Gives(g, w), r.vars, takes(r.top), r.args)(ns, i.vs, i.args, nothing_found(r.vars), _, |s, m| carry(|w: Value| AllOf(Gives(g, w), Graph::suggested(p, d, G, by, r, Graph::bound(p, G, r.vars)(s))), _, w, i.is, suggested_are(p, d, g, vals, G, h, by, r, i.vs, i.fine, _, s, m, _)(bound_is(p, g, vals, G, h, r.vars)(s)))), f.args, carry(|o: Op| NodeIs(g, Node::mk(o, f.args), w), f.op, r.top, e, i))
             };
             go(same_op(r.top, f.op))
         }
@@ -457,11 +457,35 @@ namespace Native {
                 }
             }
 
+            fn is_constant_class(p: Property, c: Option<Class(p)>) → Bool {
+                match c {
+                    None => false,
+                    Some(c) => is_found(p.only(c.ty, c.known))
+                }
+            }
+
+            // The operations of an expression, and whether it is a constant. What is computed from constants
+            // alone is one, and costs nothing.
+            fn operations_in(p: Property, G: Graph(p), vars, ts: List<Ty>, c: Terms(vars, ts)) → List<Nat> → Pair<List<Op>, Bool> {
+                match c {
+                    none => |_| (Nil, true),
+                    var (t, _, x, _) with (rest) => |ns| {
+                        let r = rest(ns);
+                        (r.fst, Bool::and(is_constant_class(p, Table::get(G.classes, root(p, G, var_class(vars, t, x)(ns)))), r.snd))
+                    },
+                    op(o, _, _, _) with (inside, rest) => |ns| {
+                        let a = inside(ns);
+                        let r = rest(ns);
+                        one_of(a.snd, r, (Cons(o, append(a.fst, r.fst)), false))
+                    }
+                }
+            }
+
             // Class `n`, which `f` computes, can also be computed like this.
             fn accept(p: Property, again: Nat → Graph(p) → Graph(p), make: Maker(p), n: Nat, f: Node, s: Suggestion) → Graph(p) → Graph(p) {
                 |G| {
                     let m = place(p, make, s.vars, [s.t], s.new)(s.ns, G);
-                    unite(p, again, n, head_or(n, m.ns), use_noted(p, s.by, f, head_or(n, m.ns), m.graph))
+                    unite(p, again, n, head_or(n, m.ns), use_noted(p, s.by, f, head_or(n, m.ns), (operations_in(p, G, s.vars, [s.t], s.new)(s.ns)).fst, m.graph))
                 }
             }
         }
@@ -484,7 +508,7 @@ namespace Native {
 
         theorem accept_keeps(p: Property, vals: Table<Value>, again: Nat → Graph(p) → Graph(p), k: (n: Nat) → Keeps(p, vals, again(n)), make: Maker(p), makes: Makes(p, vals, make), g: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n: Nat, f: Node, w: Value, x: Table::get(g, n) == Some(w), s: Suggestion, i: Gives(g, w, s)): Later(p, g, vals, Graph::accept(p, again, make, n, f, s)(G)) {
             let m = place_is(p, vals, make, makes, s.vars, [s.t], s.new)(s.ns, i.v, g, G, h, i.held, i.allowed);
-            let l = unite_keeps(p, vals, again, k, m.later.now, _, aside_holds(p, _, vals, _, m.later.holds, _, _), n, _, w, m.later.more(n, w, x), chain(head_or_is(_, s.t, n, worth(s.new, i.v), _)(m.here), mapped(Some::<Value>, flip(i.is))));
+            let l = unite_keeps(p, vals, again, k, m.later.now, _, aside_holds(p, _, vals, _, m.later.holds, _, _), n, _, w, m.later.more(n, w, x), Eq::trans(head_or_is(_, s.t, n, worth(s.new, i.v), _)(m.here), mapped(Some::<Value>, i.is)));
             Later::mk(l.now, grows_after(g, _, _, m.later.more, l.more), l.holds)
         }
 
@@ -548,7 +572,7 @@ namespace Native {
                 let w = Value::mk(gives(o), compute(o)(vs));
                 let go: (m: Option<Nat>) → Graph::find(p, G, o, ns) == m → MadeIs(p, g, vals, w, Graph::make_at(p, t, again, then, o, ns, m, G)) = |m| match m {
                     Some(m) => |q| match find_is(p, g, vals, G, h, o, ns, m, q) {
-                        ⟨u, (y, j)⟩ => MadeIs::mk(Later::mk(g, grows_self(g), h), chain(y, mapped(Some::<Value>, node_gives(g, o, ns, u, j, vs, a))))
+                        ⟨u, (y, j)⟩ => MadeIs::mk(Later::mk(g, grows_self(g), h), y.trans(mapped(Some::<Value>, node_gives(g, o, ns, u, j, vs, a))))
                     },
                     None => |_| {
                         let g1 = Table::push(g, w);
@@ -643,7 +667,7 @@ namespace Native {
                     Some(s) => {
                         let m = place(p, make, s.vars, [s.t], s.new)(s.ns, G);
                         let n = head_or(0, m.ns);
-                        one_of(is_cheaper(less, cost(p, m.graph, root(p, m.graph, n)), way_cost(way(p, m.graph, t.price, Node::mk(o, ns)))), Made::mk(learn_result(p, t, again, o, ns, n, use_noted(p, s.by, Node::mk(o, ns), n, m.graph)), n), other(o, ns, m.graph))
+                        one_of(is_cheaper(less, cost(p, m.graph, root(p, m.graph, n)), way_cost(way(p, m.graph, t.price, Node::mk(o, ns)))), Made::mk(learn_result(p, t, again, o, ns, n, use_noted(p, s.by, Node::mk(o, ns), n, (operations_in(p, G, s.vars, [s.t], s.new)(s.ns)).fst, m.graph)), n), other(o, ns, m.graph))
                     }
                 }
             }
@@ -693,7 +717,7 @@ namespace Native {
                         let now = all_grows(g, _, m.later.more, takes(o))(ns, vs, args);
                         let r = l(o, ns, vs, m.later.now, _, m.later.holds, now, fine);
                         let n: Nat = Graph::head_or(0, (Graph::place(p, make, s.vars, [s.t], s.new)(s.ns, G)).ns);
-                        let x: Table::get(m.later.now, n) == Some(w) = chain(head_or_is(_, s.t, 0, worth(s.new, i.v), _)(m.here), mapped(Some::<Value>, flip(i.is)));
+                        let x: Table::get(m.later.now, n) == Some(w) = Eq::trans(head_or_is(_, s.t, 0, worth(s.new, i.v), _)(m.here), mapped(Some::<Value>, i.is));
                         let c = learn_result_keeps(p, t, vals, again, a, m.later.now, _, aside_holds(p, _, vals, _, m.later.holds, _, _), o, ns, vs, now, fine, n, x);
                         one_of_is(MadeIs(p, g, vals, w), _, _, _, MadeIs::mk(Later::mk(c.now, grows_after(g, _, _, m.later.more, c.more), c.holds), c.more(_, _, x)), MadeIs::mk(Later::mk(r.later.now, grows_after(g, _, _, m.later.more, r.later.more), r.later.holds), r.here))
                     }
@@ -774,7 +798,7 @@ namespace Native {
             match m {
                 None => |_| (),
                 Some(m) => |q| match find_is(p, g, vals, G, h, f.op, f.args, m, q) {
-                    ⟨u, (y, j)⟩ => chain(y, mapped(Some::<Value>, node_once(g, f, u, w, j, i)))
+                    ⟨u, (y, j)⟩ => y.trans(mapped(Some::<Value>, node_once(g, f, u, w, j, i)))
                 }
             }
         }
@@ -783,7 +807,7 @@ namespace Native {
             match m {
                 Some(m) => |y| unite_keeps(p, vals, again, k, g, G, h, m, n, w, y, x),
                 None => |_| later_self(p, g, vals, _, aside_holds(p, g, vals, _, edit_holds(p, g, vals, G, h, n, Graph::with_form(p, f, _), |c, j| {
-                    let i = carry(NodeIs(g, f), w, _, Option::some_inj(_, _, chain(flip(x), j.here)), i);
+                    let i = carry(NodeIs(g, f), w, _, Option::some_inj(_, _, Eq::trans(x, j.here)), i);
                     ClassIs::mk(j.v, j.here, j.known, (i, j.forms), cheaper_is(g, _, _, _, j.cheap, way_is(p, g, G, t.price, f, _, i)), j.head, j.held, j.ready)
                 }), _, _))
             }
@@ -793,7 +817,7 @@ namespace Native {
             let l = same_as_keeps(p, t, vals, again, k, g, G, h, n, e, w, x, i, m)(y);
             let j = node_grows(g, l.now, l.more, e, w, i);
             let y = l.more(n, w, x);
-            let m = learn_keeps(p, vals, again, k, l.now, _, l.holds, n, gives(e.op), _, compute(e.op)(j.vs), chain(y, mapped(Some::<Value>, j.is)), t.derive.result_right(e.op, _, j.vs, knows_is(p, l.now, vals, _, l.holds, takes(e.op))(e.args, j.vs, j.args), j.fine));
+            let m = learn_keeps(p, vals, again, k, l.now, _, l.holds, n, gives(e.op), _, compute(e.op)(j.vs), y.trans(mapped(Some::<Value>, j.is)), t.derive.result_right(e.op, _, j.vs, knows_is(p, l.now, vals, _, l.holds, takes(e.op))(e.args, j.vs, j.args), j.fine));
             let r = after(n, e, w, m.now, _, m.holds, m.more(n, w, y), node_grows(l.now, m.now, m.more, e, w, j));
             Later::mk(r.now, grows_after(g, _, _, l.more, grows_after(l.now, _, _, m.more, r.more)), r.holds)
         }

@@ -36,17 +36,17 @@ fn lines(t: Text) → List<Text> {
 
 theorem lines_of_a_poem: lines(b"roses\n\nviolets") = [b"roses\n", b"\n", b"violets"] { Refl() }
 
-theorem joined_onto(c: u8, ls: List<Text>): joined(onto(c, ls)) = Cons(c, joined(ls)) {
+theorem flatten_onto(c: u8, ls: List<Text>): (onto(c, ls)).flatten = Cons(c, ls.flatten) {
     match ls {
         Nil => Refl(),
         Cons(_, _) => Refl(),
     }
 }
 
-theorem joined_lines(t: Text): joined(lines(t)) = t {
+theorem flatten_lines(t: Text): (lines(t)).flatten = t {
     match t {
         Nil => Refl(),
-        Cons(c, rest) => by ground(lines, joined_lines(rest), joined_onto(_, _), joined),
+        Cons(c, rest) => by ground(lines, flatten_lines(rest), flatten_onto(_, _), List::flatten),
     }
 }
 
@@ -106,9 +106,9 @@ theorem lines_not_empty(t: Text): 0 < first_len(lines(t)) {
 // So the text gets shorter with each line.
 theorem first_shorter(all, line, rest: Text, h: lines(all) = Cons(line, lines(rest))): len(rest) < len(all) {
     have parts: all = line ++ rest := calc {
-        all = joined(lines(all)) := flip(joined_lines(all)),
-        = line ++ joined(lines(rest)) := by rw(h),
-        = line ++ rest := by rw(joined_lines(rest)),
+        all = (lines(all)).flatten := flatten_lines(all),
+        = line ++ (lines(rest)).flatten := by rw(h),
+        = line ++ rest := by rw(flatten_lines(rest)),
     };
     have some: 0 < len(line) := {
         have some: 0 < first_len(lines(all)) := lines_not_empty(all);
@@ -243,7 +243,7 @@ theorem Lines::come<R: Read>(from: Lines<R>): coming(from) = lines(from.text) {
         have h := Lines::next_first(from);
         rw(coming_next(from));
         match Lines::next(from) {
-            (None, _) => flip(h),
+            (None, _) => h,
             (Some(line), after) => {
                 rw(later, h);
                 Refl()
@@ -301,7 +301,7 @@ namespace Lines {
             rw(drained_next(from));
             match Lines::next(from) {
                 (None, _) => leads,
-                (Some(_), _) => chain(later, leads),
+                (Some(_), _) => Eq::trans(later, leads),
             }
         }, from)
     }

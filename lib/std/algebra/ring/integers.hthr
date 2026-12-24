@@ -77,6 +77,10 @@ namespace Semiring<K: Semiring> {
 
     theorem pow_succ(x: K, n: Nat): x ^ Succ(n) ≈ x ^ n * x { K.refl(_) }
 
+    theorem pow_one(x: K): x ^ 1 ≈ x { K.one_mul(x) }
+
+    theorem pow_two(x: K): x ^ 2 ≈ x * x { K.mul_congr(K.one_mul(x), K.refl(x)) }
+
     theorem pow_comm(x: K, n: Nat): x ^ n * x ≈ x * x ^ n {
         match n {
             0 => K.trans(K.one_mul(x), K.symm(K.mul_one(x))),

@@ -181,7 +181,7 @@ namespace Dijkstra<V: Compare> {
         λ way => {
             let ⟨via, p⟩ := way;
             let ⟨x, r, has, _⟩ := crosses_from(h, new, ⟨via, p, Refl()⟩);
-            Option::none_ne_some(r, chain(flip(PriorityQueue::first_none(none, x)), has), _)
+            Option::none_ne_some(r, Eq::trans(PriorityQueue::first_none(none, x), has), _)
         }
     }
 
@@ -210,11 +210,11 @@ namespace Dijkstra<V: Compare> {
         have before: (∀ a: V, ¬(a = v) → known.get(a) = now.known.get(a)) := λ a other => SummaryMap::get_insert_other(now.known, d, other);
         have fresh: (∀ a: V, known.get(a) = None → ¬(a = v)) := λ a none same => {
             rw(same, SummaryMap::get_insert_here(now.known, v, d)) in none;
-            Option::none_ne_some(d, flip(none), _)
+            Option::none_ne_some(d, none, _)
         };
         have stays: (∀ a: V, ∀ c: ℕ, ¬(a = v) → PriorityQueue::Within(now.queue, a, c) → PriorityQueue::Within(step(g, now, v, d).queue, a, c)) := λ a c other w => {
             let ⟨r, has, small⟩ := w;
-            relax_within(g, known, v, d, next, ⟨r, chain(SummaryMap::get_remove_other(now.queue.priorities, other), has), small⟩)
+            relax_within(g, known, v, d, next, ⟨r, SummaryMap::get_remove_other(now.queue.priorities, other).trans(has), small⟩)
         };
         Right {
             known: λ a c found => if same: a = v {
@@ -222,7 +222,7 @@ namespace Dijkstra<V: Compare> {
                 rw(same, -Option::some_inj(d, c, found));
                 here
             } else {
-                h.known(a, c, chain(flip(before(a, same)), found))
+                h.known(a, c, Eq::trans(before(a, same), found))
             },
             waits: λ a c found => match get_relax(g, known, v, d, next, now.queue.remove(v), a, c, found) {
                 Inl(old) => {
@@ -230,23 +230,23 @@ namespace Dijkstra<V: Compare> {
                         rw(same, SummaryMap::get_remove_here(now.queue.priorities, v)) in old;
                         Option::none_ne_some(c, old, _)
                     };
-                    let ⟨new, way⟩ := h.waits(a, c, chain(flip(SummaryMap::get_remove_other(now.queue.priorities, other)), old));
-                    ⟨chain(before(a, other), new), way⟩
+                    let ⟨new, way⟩ := h.waits(a, c, SummaryMap::get_remove_other(now.queue.priorities, other).symm.trans(old));
+                    ⟨before(a, other).trans(new), way⟩
                 },
                 Inr(new) => ⟨new.left, {
                     rw(new.right.right);
-                    Costs::trans(here.left, Costs::edge(g, chain(flip(Graph::has_next(g.graph, v, a)), List::has_iff_mem(next, a).mpr(new.right.left))))
+                    Costs::trans(here.left, Costs::edge(g, Graph::has_next(g.graph, v, a).symm.trans(List::has_iff_mem(next, a).mpr(new.right.left))))
                 }⟩,
             },
             edges: λ a b c found edge none => if same: a = v {
                 rw(same, SummaryMap::get_insert_here(now.known, v, d)) in found;
                 rw(same, -Option::some_inj(d, c, found));
                 rw(same) in edge;
-                relax_new(g, known, v, d, next, now.queue.remove(v), b, none, List::has_iff_mem(next, b).mp(chain(Graph::has_next(g.graph, v, b), edge)))
+                relax_new(g, known, v, d, next, now.queue.remove(v), b, none, List::has_iff_mem(next, b).mp(Graph::has_next(g.graph, v, b).trans(edge)))
             } else {
-                stays(b, _, fresh(b, none), h.edges(a, b, c, chain(flip(before(a, same)), found), edge, chain(flip(before(b, fresh(b, none))), none)))
+                stays(b, _, fresh(b, none), h.edges(a, b, c, Eq::trans(before(a, same), found), edge, Eq::trans(before(b, fresh(b, none)), none)))
             },
-            begins: λ none => stays(s, 0, fresh(s, none), h.begins(chain(flip(before(s, fresh(s, none))), none))),
+            begins: λ none => stays(s, 0, fresh(s, none), h.begins(Eq::trans(before(s, fresh(s, none)), none))),
         }
     }
 }
@@ -266,7 +266,7 @@ namespace Dijkstra<V: Compare> {
     fn found(now: Dijkstra<V>) → FinSet<V> { now.known.to_map().keys() }
 
     theorem has_found(now: Dijkstra<V>, a: V): now.found().has(a) = now.known.get(a).is_some() {
-        chain(FinMap::has_keys(now.known.to_map(), a), by rw(SummaryMap::get_to_map(now.known, a)))
+        Eq::trans(FinMap::has_keys(now.known.to_map(), a), by rw(SummaryMap::get_to_map(now.known, a)))
     }
 
     theorem size_step(g: Weighted<V>, now: Dijkstra<V>, v: V, d: ℕ, new: now.known.get(v) = None): step(g, now, v, d).found().size() = 1 + now.found().size() {

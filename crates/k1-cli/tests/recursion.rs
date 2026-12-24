@@ -8,6 +8,13 @@ fn a_function_calls_itself_wherever_that_ends() {
     assert!(ok, "{text}");
 }
 
+/// Ackermann's function, and others that need an order of the library.
+#[test]
+fn something_else_than_a_number_gets_smaller() {
+    let (ok, text) = check("descent", &[include_str!("descent.hthr").to_owned()]).remove(0);
+    assert!(ok, "{text}");
+}
+
 const LIBRARY: &str = "import std::core; import std::num; import std::data;\n";
 const NOT_SHOWN: &str = "is the function that is being declared here, and nothing shows that the recursion ends.";
 
@@ -44,6 +51,42 @@ fn recursion_that_may_not_end_is_refused() {
     ]);
 }
 
+#[test]
+fn an_order_has_to_go_down() {
+    wrong_refusals("descent-refused", LIBRARY, &[
+        ("fn f(m, n: ℕ) → ℕ decreases (m, n) { if 0 < n { f(m + 1, n - 1) } else { 0 } }",
+            "decreases proof failed for `f`: omega: counterexample to m + 1 < m [m = 0, n = 1]. The first part of a pair has to get smaller, \
+                or stay the same while the second one gets smaller\n"),
+        ("fn f(m, n: ℕ) → ℕ decreases (m, n) { if 0 < n { f(m, n) } else { 0 } }",
+            "decreases proof failed for `f`: omega: counterexample to n < n [n = 1]\n"),
+        ("fn f(b: Bool) → ℕ decreases b { if b { f(false) } else { 0 } }",
+            "this can't be what gets smaller: nothing says which values of `Bool` are smaller. An instance of `Descent` from"),
+        ("fn f(n: ℕ, b: Bool) → ℕ decreases (n, b) { if b { f(n, false) } else { 0 } }",
+            "this can't be what gets smaller: nothing says which values of `Nat × Bool` are smaller."),
+        ("fn f(n: ℕ) → ℕ decreases ℕ { if 0 < n { f(n - 1) } else { 0 } }",
+            ":2:26: error: this can't be what gets smaller: `Nat` is a type, and a value has to get smaller. Write the one that does at each call, as in `decreases n`\n"),
+        ("fn f(n, m: ℕ) → ℕ decreases (n, ℕ) { if 0 < n { f(n - 1, m) } else { 0 } }",
+            ":2:33: error: this can't be what gets smaller: `Nat` is a type"),
+        ("fn f(n: ℕ) → ℕ decreases missing { if 0 < n { f(n - 1) } else { 0 } }",
+            "this can't be what gets smaller: unknown name `missing`\n"),
+        ("import std::data::list::work;\nfn f(todo: List<ℕ>) → ℕ decreases Work::mk(todo) { match todo { Nil => 0, Cons(n, rest) => f(rest) } }",
+            "a proof of `Work::less(Work::mk(rest), Work::mk(Cons(n, rest)))` has to be in scope, as from `have`\n"),
+        ("fn f(m, n: ℕ) → ℕ decreases (m, n) { if 0 < n { g(m, n - 1) } else { 0 } }\nfn g(m, n: ℕ) → ℕ decreases n { if 0 < n { f(m, n - 1) } else { 0 } }",
+            "`f` and `g` call each other, so what gets smaller has to be of one type for all of them\n"),
+        ("fn f(n, m: ℕ) → ℕ { if n < m { f(n + 1, m + 1) } else { 0 } }",
+            "`n + m`, `(n, m)` and `(m, n)`. If another number does, write it after the type, as in `decreases n + m`\n"),
+        ("fn Nat::ack(m, n: ℕ) → ℕ { match m { Zero => n + 1, Succ(k) => match n { Zero => k.ack(1), Succ(j) => k.ack(m.ack(j)) } } }",
+            "A pair gets smaller at each call, compared from left to right. Write it after the type: `decreases (m, n)`\n"),
+    ]);
+    // Without the library's order there is only `<`.
+    wrong_refusals("descent-not-there", "", &[
+        ("fn f(m, n: Nat) → Nat decreases (m, n) { f(m, n) }",
+            "this can't be what gets smaller: a pair of numbers is compared from left to right with an order of the library. Add `import std::core;`\n"),
+        ("inductive Two { A, B }\nfn f(x: Two) → Nat decreases x { f(x) }",
+            "this can't be what gets smaller: its type is `Two`, and only numbers have an order here. The library has orders for other types. Add `import std::core;`\n"),
+    ]);
+}
+
 /// A message leaves out the proof that comes with each call.
 #[test]
 fn a_call_is_shown_as_it_is_written() {
@@ -74,4 +117,91 @@ fn a_measure_that_was_found_is_there_for_others() {
         let (ok, text) = check_files("recursion-others", &sources);
         assert!(ok, "{text}");
     }
+}
+
+#[test]
+fn neighbours_call_each_other() {
+    let (ok, text) = check("together", &[include_str!("together.hthr").to_owned()]).remove(0);
+    assert!(ok, "{text}");
+}
+
+/// They compute on `Succ(k)` as one function does, if each call is on a part.
+#[test]
+fn neighbours_compute_on_parts() {
+    let (ok, text) = check("together-parts", &[include_str!("together_parts.hthr").to_owned()]).remove(0);
+    assert!(ok, "{text}");
+}
+
+/// What is made for a group isn't counted.
+#[test]
+fn a_group_counts_as_what_is_written() {
+    let group = "fn f(n: ℕ) → ℕ { match n { Zero => 0, Succ(k) => g(k) } } fn g(n: ℕ) → ℕ { match n { Zero => 0, Succ(k) => f(k) } }";
+    let counts: Vec<usize> = check("together-count", &[LIBRARY.to_owned(), format!("{LIBRARY}{group}")]).into_iter().map(|(ok, text)| {
+        assert!(ok, "{text}");
+        text.split_once("checked ").unwrap().1.split_once(' ').unwrap().0.parse().unwrap()
+    }).collect();
+    assert_eq!(counts[1], counts[0] + 2);
+}
+
+const ROSES: &str = "mutual { inductive Rose { Node(label: ℕ, kids: Roses) } inductive Roses { RNil, RCons(head: Rose, tail: Roses) } } ";
+
+#[test]
+fn wrong_groups_are_refused() {
+    let roses = |text: &str| format!("{ROSES}{text}");
+    let [dotted, missing_arm, foreign_arm] = [
+        "fn Rose::total(r: Rose) → ℕ { match r { Node(l, k) => l + k.total() } } fn Roses::total(r: Roses) → ℕ { match r { RNil => 0, RCons(h, t) => h.total() } }",
+        "fn empty(r: Roses) → Bool { match r { RNil => true } }",
+        "fn empty(r: Roses) → Bool { match r { Node(a, b) => true, _ => false } }",
+    ].map(roses);
+    wrong_refusals("together-refused", LIBRARY, &[
+        ("fn f(n: ℕ) → ℕ { g(n) } fn g(n: ℕ) → ℕ { f(n) }",
+            ":2:4: error: nothing shows that the recursion of `f`, `g` ends, which are defined together. Write a number that gets smaller at each call \
+                after the type of each, as in `decreases n`. With `n` for `f`, `n` for `g` it fails `f` and `g` call each other, and the number stays the same all the way round\n"),
+        ("fn f(n: ℕ) → ℕ decreases n { g(n + 1) } fn g(n: ℕ) → ℕ decreases n { f(n) }",
+            "decreases proof failed for `g`: omega: counterexample to n + 1 < n"),
+        ("fn f(b: Bool) → ℕ { g(b) } fn g(b: Bool) → ℕ { f(b) }",
+            "`f` calls itself through the functions next to it, and no parameter of it is a number or has a size that could get smaller."),
+        ("fn f(n: ℕ) → ℕ { let h := g; 0 } fn g(n: ℕ) → ℕ { f(n) }",
+            "error: recursive reference to `g` must be directly called\n"),
+        ("fn f(n: ℕ) → ℕ { match n { Zero => 0, Succ(k) => g(k) } } fn g(n: ℕ) → Type { match n { Zero => ℕ, Succ(k) => { let x := f(k); ℕ } } }",
+            "error: `f` and `g` call each other, and what they give back is in different universes. That isn't supported yet\n"),
+        // The parameters are read twice, and told once.
+        ("fn f(n: Nope) → ℕ { g(n) } fn g(n: ℕ) → ℕ { f(n) }", ":2:9: error: unknown name `Nope`\n"),
+        ("fn f(n: ℕ) → ℕ { match n { Zero => 0, Succ(k) => g(k, true) } } fn g(n, m: ℕ) → ℕ { match n { Zero => 0, Succ(k) => f(k) } }",
+            "error: type mismatch\n"),
+        ("theorem f_eq: 1 = 1 { Refl() } fn f(n: ℕ) → ℕ { match n { Zero => 0, Succ(k) => g(k) } } fn g(n: ℕ) → ℕ { match n { Zero => 0, Succ(k) => f(k) } }",
+            "`f_eq`"),
+        // Only neighbours are defined together.
+        ("fn f(n: ℕ) → ℕ { match n { Zero => 0, Succ(k) => g(k) } } theorem between: 1 = 1 { Refl() } fn g(n: ℕ) → ℕ { f(n) }",
+            "error: unknown name `g`. It is declared further down, and only what is above can be used. Functions that call each other have to stand next to each other, and so do such theorems\n"),
+        (&dotted, "error: unknown field or method `total` on `Roses`. It is declared further down. If `Roses::total` stands next to this one and they call each other, write this call as `Roses::total(…)`\n"),
+        // A call is shown as it is written.
+        ("fn f(n: ℕ) → ℕ { match n { Zero => 0, Succ(k) => { have h: g(k) ≤ 3 := ?goal; 1 } } } fn g(n: ℕ) → ℕ { match n { Zero => 0, Succ(k) => f(k) } }",
+            "\ngoal: g(k) <= 3\n"),
+        (&missing_arm, "error: missing arm"),
+        (&foreign_arm, "error: `Node` isn't a constructor of `Roses`. It has `RNil`, `RCons`."),
+    ]);
+}
+
+/// The same from another module, which finds the names, the equations and what
+/// is private, also when the first one comes from the cache.
+#[test]
+fn others_use_functions_that_call_each_other() {
+    let sources = [
+        "import std::core; import std::num;
+            fn even<A>(a: A, n: ℕ) → Bool { match n { Zero => true, Succ(k) => odd(a, k) } }
+            priv fn odd<A>(a: A, n: ℕ) → Bool { match n { Zero => false, Succ(k) => even(a, k) } }
+            fn Go::there(n, sum: ℕ) → ℕ { match n { Zero => sum, Succ(k) => Go::back(k, sum + 1) } }
+            fn Go::back(n, sum: ℕ) → ℕ { match n { Zero => sum, Succ(k) => Go::there(k, sum + 1) } }".to_owned(),
+        "import std::core; import std::num; import a; theorem six: even(true, 6) = true { Refl() }
+            theorem step(n: ℕ): Go::there(Succ(n), 0) = Go::back(n, 1) { Go::there_eq(Succ(n), 0) }
+            theorem seven: Go::there(5, 2) = 7 { by simp }".to_owned(),
+    ];
+    for _ in 0..2 {
+        let (ok, text) = check_files("together-others", &sources);
+        assert!(ok, "{text}");
+    }
+    let hidden = [sources[0].clone(), "import std::core; import std::num; import a; theorem five: odd(true, 5) = true { Refl() }".to_owned()];
+    let (ok, text) = check_files("together-hidden", &hidden);
+    assert!(!ok && text.contains("name `odd` is private or not exported"), "{text}");
 }

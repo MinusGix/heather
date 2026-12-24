@@ -20,8 +20,7 @@ use heather_k1_tactics::{Poly, contradiction};
 const RING: &str = "std::algebra::ordered_ring";
 const ORDER: &str = "std::algebra::order";
 const LAWS: &[(&str, &str)] = &[
-    (ORDER, "Order::le_refl"), (ORDER, "Order::le_of_lt"), (ORDER, "Order::le_of_same"),
-    (ORDER, "Order::le_trans"), (ORDER, "Order::lt_of_lt_of_le"), (ORDER, "Order::lt_of_le_of_lt"),
+    (ORDER, "Order::le_of_lt"), (ORDER, "Order::lt_of_lt_of_le"), (ORDER, "Order::lt_of_le_of_lt"),
     (RING, "OrderedRing::add_le"), (RING, "OrderedRing::add_lt_le"),
     (RING, "OrderedRing::le_of_sum"), (RING, "OrderedRing::lt_of_sum"),
     (RING, "OrderedRing::le_of_sums"), (RING, "OrderedRing::lt_of_sums"), (RING, "OrderedRing::false_of_sum"),
@@ -252,7 +251,7 @@ impl Elab<'_, '_> {
             let turn = self.order_field(o, "symm")?.0;
             let back = self.a.apply(turn, &[left, right, proof])?;
             for (left, right, h) in [(left, right, proof), (right, left, back)] {
-                let proof = self.order_law(o, "le_of_same", &[left, right, h])?.0;
+                let proof = self.field_law(o, "le_of_same", &[left, right, h])?;
                 out.push(Fact { left, right, strict: false, proof });
             }
             return Ok(())
@@ -316,7 +315,7 @@ impl Elab<'_, '_> {
         };
         if let Some((from, to, strict)) = wanted && let Some(path) = chain(from, to, strict) {
             let (Goal::Lt(x, _) | Goal::Le(x, _)) = goal else { unreachable!() };
-            let Some(f) = self.linked(o, facts, &path)? else { return Ok(self.order_law(o, "le_refl", &[x])?.0) };
+            let Some(f) = self.linked(o, facts, &path)? else { return self.field_law(o, "le_refl", &[x]) };
             return Ok(if strict { f.proof } else { self.weaken(o, f)?.proof })
         }
         for (i, &(a, b)) in edges.iter().enumerate().filter(|e| facts[e.0].strict) {
@@ -349,7 +348,7 @@ impl Elab<'_, '_> {
                 (true, true) => { let law = self.order_field(o, "lt_trans")?.0; self.a.apply(law, &args)? }
                 (true, false) => self.order_law(o, "lt_of_lt_of_le", &args)?.0,
                 (false, true) => self.order_law(o, "lt_of_le_of_lt", &args)?.0,
-                (false, false) => self.order_law(o, "le_trans", &args)?.0,
+                (false, false) => self.field_law(o, "le_trans", &args)?,
             };
             all = Some(Fact { left: f.left, right: g.right, strict: f.strict || g.strict, proof });
         }
@@ -358,7 +357,7 @@ impl Elab<'_, '_> {
 
     /// Prove the goal by a sum of facts.
     fn summed(&mut self, o: &Order, r: &mut Reader, goal: Goal, facts: &[Fact], d: usize) -> Result<Local> {
-        (r.unfold, r.expand, r.atoms, r.known) = (false, true, vec![], vec![]);
+        r.start_over(false);
         if let Some(proof) = self.sum(o, r, goal, facts, d)? { return Ok(proof) }
         if let Some(Some(proof)) = self.unfolding(r, |el, r| el.sum(o, r, goal, facts, d)) { return Ok(proof) }
         Err(self.not_shown(goal, facts, "sum"))
@@ -437,7 +436,7 @@ impl Elab<'_, '_> {
         let mut sum = match (sum, goal) {
             (Some(sum), _) => sum,
             (None, Goal::Lt(x, _) | Goal::Le(x, _)) =>
-                Fact { left: x, right: x, strict: false, proof: self.order_law(o, "le_refl", &[x])?.0 },
+                Fact { left: x, right: x, strict: false, proof: self.field_law(o, "le_refl", &[x])? },
             (None, Goal::Never) => return Ok(None),
         };
         let (law, mut args) = match goal {
@@ -457,12 +456,8 @@ impl Elab<'_, '_> {
         let S::Pi(same, _) = self.a.get(rest) else { return Err(err("sum of facts arity")) };
         let same = self.a.beta(same)?;
         let Some((_, left, right)) = self.sides(same)? else { return Err(err("sum of facts")) };
-        r.atoms.clear();
-        r.known.clear();
-        r.expand = false;
-        let same = self.ring_term(r, left, right, &[], d);
-        r.expand = true;
-        let Ok(same) = same? else { return Ok(None) };
+        r.start_over(r.unfolds());
+        let Ok(same) = self.ring_term(r, left, right, &[], d)? else { return Ok(None) };
         let proof = self.a.put(S::App(f, same))?;
         let Some((relation, x, y)) = instead else { return Ok(Some(proof)) };
         let goal = self.a.apply(relation, &[x, y])?;
@@ -472,7 +467,7 @@ impl Elab<'_, '_> {
     }
 
     fn difference(&mut self, r: &mut Reader, left: Local, right: Local, d: usize) -> Result<Poly> {
-        let (low, high) = (self.read_ring(r, left, d)?.1, self.read_ring(r, right, d)?.1);
+        let (low, high) = (self.read_ring(r, left, d)?.poly, self.read_ring(r, right, d)?.poly);
         high.sub(&low).ok_or_else(|| err("linarith failed: a coefficient is too large"))
     }
 
@@ -506,6 +501,12 @@ impl Elab<'_, '_> {
         let (&last, others) = o.classes.split_last().unwrap();
         for &class in others { if let Ok(found) = self.class_field(class, name) { return Ok(found) } }
         self.class_field(last, name)
+    }
+
+    /// A law that the class of the order has as a field, used at these values.
+    fn field_law(&mut self, o: &Order, name: &str, args: &[Local]) -> Result<Local> {
+        let law = self.order_field(o, name)?.0;
+        self.a.apply(law, args)
     }
 
     /// A theorem about any order or ordered ring, used at this one.

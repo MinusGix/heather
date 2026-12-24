@@ -87,7 +87,7 @@ namespace TrieMap<K: Route, V: Type> {
 
     // The keys that both have, with `f` of the two values.
     fn intersect_with<W, X>(m: TrieMap<K, V>, n: TrieMap<K, W>, f: V → W → X) → TrieMap<K, X> {
-        join(m, n, λ v w => v.and_then(λ x => w.map(f(x))), Alone::goes(_, λ v => by ground()), Alone::goes(_, λ _ => Refl()))
+        join(m, n, λ v w => v.bind(λ x => w.map(f(x))), Alone::goes(_, λ v => by ground()), Alone::goes(_, λ _ => Refl()))
     }
 
     // The entries of `m` whose keys `n` has too.
@@ -122,7 +122,7 @@ namespace TrieMap<K: Route, V: Type> {
 
     theorem get_remove(m: TrieMap<K, V>, k, a: K): m.remove(k).get(a) = (if a = k { None } else { m.get(a) }) { get_put(m, k, None, a) }
 
-    theorem get_change<W>(m: TrieMap<K, V>, f: K → V → Option<W>, a: K): change(m, f).get(a) = m.get(a).and_then(f(a)) {
+    theorem get_change<W>(m: TrieMap<K, V>, f: K → V → Option<W>, a: K): change(m, f).get(a) = m.get(a).bind(f(a)) {
         Trie::value_at_change(f, Trie::in_place_recover(m.in_place), a)
     }
 
@@ -142,8 +142,8 @@ namespace TrieMap<K: Route, V: Type> {
         Trie::value_at_join(λ v w => v.merge_with(w, f), Refl(), _, _, a)
     }
 
-    theorem get_intersect_with<W, X>(m: TrieMap<K, V>, n: TrieMap<K, W>, f: V → W → X, a: K): m.intersect_with(n, f).get(a) = m.get(a).and_then(λ v => n.get(a).map(f(v))) {
-        Trie::value_at_join(λ v w => v.and_then(λ x => w.map(f(x))), Refl(), _, _, a)
+    theorem get_intersect_with<W, X>(m: TrieMap<K, V>, n: TrieMap<K, W>, f: V → W → X, a: K): m.intersect_with(n, f).get(a) = m.get(a).bind(λ v => n.get(a).map(f(v))) {
+        Trie::value_at_join(λ v w => v.bind(λ x => w.map(f(x))), Refl(), _, _, a)
     }
 
     theorem get_intersect<W>(m: TrieMap<K, V>, n: TrieMap<K, W>, a: K): m.intersect(n).get(a) = (if n.get(a).is_some() { m.get(a) } else { None }) {
@@ -177,11 +177,11 @@ namespace TrieMap<K: Route, V: Type> {
         }
     }
 
-    theorem lookup_entries(m: TrieMap<K, V>, a: K): m.entries().lookup(a) = m.get(a) { trans(_, _, _, Trie::lookup_onto(m.trie, Nil, λ k => Some(K.path(k)), leads(m), a), Option::or_none(m.get(a))) }
+    theorem lookup_entries(m: TrieMap<K, V>, a: K): m.entries().lookup(a) = m.get(a) { Trie::lookup_onto(m.trie, Nil, λ k => Some(K.path(k)), leads(m), a).trans(Option::or_none(m.get(a))) }
 
-    theorem size_to_map(m: TrieMap<K, V>): m.to_map().size() = m.size() { trans(_, _, _, Trie::len_onto(m.trie, Nil, λ k => Some(K.path(k)), leads(m), λ _ _ _ => Refl()), plus_zero_right(m.size())) }
+    theorem size_to_map(m: TrieMap<K, V>): m.to_map().size() = m.size() { Trie::len_onto(m.trie, Nil, λ k => Some(K.path(k)), leads(m), λ _ _ _ => Refl()).trans(plus_zero_right(m.size())) }
 
-    theorem get_to_map(m: TrieMap<K, V>, a: K): m.to_map().get(a) = m.get(a) { trans(_, _, _, FinMap::get_of(m.entries(), a), lookup_entries(m, a)) }
+    theorem get_to_map(m: TrieMap<K, V>, a: K): m.to_map().get(a) = m.get(a) { FinMap::get_of(m.entries(), a).trans(lookup_entries(m, a)) }
 
     theorem to_map_empty: (empty<K, V>).to_map() = FinMap::empty { Refl() }
 
@@ -225,6 +225,6 @@ namespace TrieMap<K: Route, V: Type> {
 
     // A map in a trie is known by the finite map that it is.
     theorem eq_of_to_map({ m, n: TrieMap<K, V> }, h: m.to_map() = n.to_map()): m = n {
-        ext(λ a => trans(_, _, _, sym(_, _, get_to_map(m, a)), trans(_, _, _, by rw(h), get_to_map(n, a))))
+        ext(λ a => get_to_map(m, a).symm.trans(Eq::trans(by rw(h), get_to_map(n, a))))
     }
 }

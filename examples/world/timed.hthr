@@ -3,7 +3,6 @@ import std::world;
 import std::core::loop;
 import std::core::source;
 import std::data::list::list;
-import std::text::decimal;
 import std::num;
 import std::tactic::ground;
 
@@ -15,12 +14,18 @@ fn timed_copy<M: Clock + Write, R: Read>(from: &mut R, on: &mut M) → Nat {
     on.now() - start
 }
 
-fn timed<C: Clock, R: Read, W: Write, E: Write>(clock: &mut C, from: &mut R, out: &mut W, errors: &mut E) {
+fn timed<C: Clock, R: Read, W: Write, E: Write>(
+    clock: &mut C,
+    from: &mut R,
+    out: &mut W,
+    errors: &mut E,
+)
+{
     let mut on := Beside { clock: clock, out: out };
     let took := timed_copy(&mut from, &mut on);
     clock := on.clock;
     out := on.out;
-    errors.write(b"It took " ++ decimal(took / 1000000) ++ b" ms.\n");
+    errors.write(f"It took {took / 1000000} ms.\n");
 }
 
 theorem two_seconds: {
@@ -29,7 +34,8 @@ theorem two_seconds: {
     let mut out := b"";
     let mut errors := b"";
     timed(&mut clock, &mut from, &mut out, &mut errors);
-    out = b"Hello, Ada!" ∧ errors = b"It took 2000 ms.\n"
+    out = b"Hello, Ada!"
+        ∧ errors = b"It took 2000 ms.\n"
 } { ⟨Refl(), Refl()⟩ }
 
 // # What the number says
@@ -45,11 +51,9 @@ instance Write<Slow> { write := λ on t => Slow { time: on.time + 3 * len(t), te
 
 // The answer is what the copying took, all of it and nothing else.
 theorem says_what_it_took<R: Read>(from: R, on: Slow): (timed_copy(from, on)).fst = 3 * len(contents(from)) {
-    let after := copy_same(λ rest now => now.time + 3 * len(joined(rest)), λ piece rest now => by ground(joined, len_append), from, on);
-    have took: (copy(from, on)).snd.time - on.time = 3 * len(contents(from)) := {
-        have none: len(joined(Nil)) = 0 := Refl();
-        by omega
-    };
+    // While it copies, the time and what is still to come make up the same sum.
+    have after: (copy(from, on)).snd.time + 3 * 0 = on.time + 3 * len(contents(from)) := copy_same(λ rest now => now.time + 3 * len(rest.flatten), λ piece rest now => by ground(List::flatten, len_append), from, on);
+    have took: (copy(from, on)).snd.time - on.time = 3 * len(contents(from)) := by omega;
     took
 }
 
@@ -68,7 +72,7 @@ theorem nothing_is_cut_off<R: Read, C: Clock, W: Write>(from: R, on: Beside<Forw
     let ⟨_, start_is⟩ := Forward::later(on.clock);
     let ⟨later, end_is⟩ := Forward::later(after.clock);
     have order: start <= end := calc {
-        start = begun.clock.last := flip(start_is),
+        start = begun.clock.last := start_is,
         = after.clock.last := by rw(untouched),
         <= end := later,
     };

@@ -431,23 +431,90 @@ impl Elab<'_, '_> {
         };
         let (mut f, mut t) = self.global(id, None)?;
         for side in [a, b] {
-            let (mut x, ty) = self.infer(side, d)?;
-            let mut ty = self.a.whnf(self.module, ty, d)?;
-            if !matches!(self.a.get(ty), Sort(_)) {
-                let Some(claim) = self.as_claim(side, x, ty, d)? else {
-                    let ty = self.format_local(ty, self.ctx.len());
-                    return Err(tactics::err(format!("`{symbol}` joins propositions, and this is a `{ty}`")).at(self.ast[side].span))
-                };
-                let level = self.carrier_level(claim, d)?;
-                (x, ty) = (claim, self.a.put(Sort(level))?);
-            }
-            if !self.pending.is_empty() { self.resolve_known()?; }
-            let Pi(domain, rest) = self.a.get(t) else { return Err("connective arity".into()) };
-            self.a.attempt(self.module, domain, ty, true)?;
-            f = self.a.put(App(f, x))?;
-            t = self.a.sub(rest, x)?;
+            let part = self.type_or_test(side, &format!("`{symbol}` joins propositions"), "", d)?;
+            (f, t) = self.given((f, t), part)?;
         }
         Ok(Some((f, t)))
+    }
+
+    /// One side of `∧`, `×` and the others, with its sort. A test stands for
+    /// what it says. The two texts are what is said about anything else.
+    fn type_or_test(&mut self, side: Index, what: &str, hint: &str, d: usize) -> Result<(E, E)> {
+        let (mut x, ty) = self.infer(side, d)?;
+        let mut ty = self.a.whnf(self.module, ty, d)?;
+        if !matches!(self.a.get(ty), Sort(_)) {
+            let Some(claim) = self.as_claim(side, x, ty, d)? else {
+                let ty = self.format_local(ty, self.ctx.len());
+                return Err(tactics::err(format!("{what}, and this is a `{ty}`{hint}")).at(self.ast[side].span))
+            };
+            let level = self.carrier_level(claim, d)?;
+            (x, ty) = (claim, self.a.put(Sort(level))?);
+        }
+        if !self.pending.is_empty() { self.resolve_known()?; }
+        Ok((x, ty))
+    }
+
+    /// `A × B`, as the library's `Pair`.
+    pub(super) fn product(&mut self, sides: [Index; 2], d: usize) -> Result<(E, E)> {
+        let Some(id) = self.module.library(PAIR, "Pair") else { return Err(tactics::err("`×` needs `Pair` from `std::core::pair`")) };
+        let mut pair = self.global(id, None)?;
+        for side in sides {
+            let part = self.type_or_test(side, "`×` joins two types to the type of a pair", ". A product of numbers is written with `*`", d)?;
+            pair = self.given(pair, part)?;
+        }
+        Ok(pair)
+    }
+
+    fn given(&mut self, (f, t): (E, E), (x, ty): (E, E)) -> Result<(E, E)> {
+        let Pi(domain, rest) = self.a.get(t) else { return Err("connective arity".into()) };
+        self.a.attempt(self.module, domain, ty, true)?;
+        Ok((self.a.put(App(f, x))?, self.a.sub(rest, x)?))
+    }
+
+    /// What `∃ i < n, P` says of `i`: `i < n ∧ P`. If something in `P` uses the
+    /// proof that `i < n`, as `xs[i]` does, it is `∃ inside: i < n, P`.
+    pub(super) fn within_range(&mut self, family: Index, d: usize) -> Result<(E, E)> {
+        let X::Lambda(ps, body) = &self.ast[family].kind else { return Err("the range of `∃`".into()) };
+        let (test, body) = (ps[0].kind.ty, *body);
+        if self.may_leave_out(body) && let Some(found) = self.with_range((test, body), d)? { return Ok(found) }
+        self.connective(Binary::Conj, test, body, d)?.ok_or_else(|| "expected `And`".into())
+    }
+
+    /// The same, read with the proof in scope. There is no result if that fails,
+    /// or if something in it is still open, which could be the proof.
+    fn with_range(&mut self, (test, body): (Index, Index), d: usize) -> Result<Option<(E, E)>> {
+        let ids = ["And", "Exists"].map(|name| self.module.library("std::core::logic", name));
+        let [Some(and), Some(exists)] = ids else { return Ok(None) };
+        let (known, open) = (self.facts.len(), self.a.open_count());
+        let found = self.tried(|el| {
+            let outer = std::mem::take(&mut el.unfilled);
+            let (test, sort) = el.type_or_test(test, "`∃` joins propositions", "", d)?;
+            let test = el.a.zonk(test)?;
+            ensure(el.a.unsolved(test)? == 0, "the range of `∃`")?;
+            let (start, choices) = (el.ctx.len(), el.choices.len());
+            let (nothing, mut parts) = (el.a.put(super::solve::Node::Triv(0))?, None);
+            el.assuming(&[(nothing, test)], None, |el| {
+                let (x, t) = el.type_or_test(body, "`∃` joins propositions", "", d)?;
+                // What it leaves out can't be found later, without this fact.
+                for group in el.groups()? { el.fill(&group, false)?; }
+                el.resolve_known()?;
+                let (x, t) = (el.a.zonk(x)?, el.a.zonk(t)?);
+                ensure(el.a.unsolved(x)? == 0 && el.a.open_count() == open, "the range of `∃`")?;
+                parts = Some((x, t, el.a.depends_on(x, 0, 0)?));
+                Ok(nothing)
+            })?;
+            el.unfilled = outer;
+            el.locals.retain(|&i| i < start);
+            // Those would be about the proof that was put in for the fact.
+            el.choices.truncate(choices);
+            let (x, t, used) = parts.ok_or("the range of `∃`")?;
+            let second = if used { (el.a.put(Lam(test, x))?, el.a.put(Pi(test, t))?) } else { (el.a.sub(x, nothing)?, el.a.sub(t, nothing)?) };
+            let f = el.global(if used { exists } else { and }, None)?;
+            let f = el.given(f, (test, sort))?;
+            el.given(f, second)
+        })?;
+        self.facts.truncate(known);
+        Ok(found.ok())
     }
 }
 
@@ -463,4 +530,4 @@ pub(super) fn shown(op: &str) -> Option<(&'static str, usize)> {
     })
 }
 
-fn spelled(op: &str) -> &str { op.strip_prefix("unary ").unwrap_or(op) }
+pub(super) fn spelled(op: &str) -> &str { op.strip_prefix("unary ").unwrap_or(op) }

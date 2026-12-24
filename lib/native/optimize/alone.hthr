@@ -110,6 +110,10 @@ namespace Native {
         fn changes(o: Op) → Bool {
             match o {
                 store(_) => true,
+                lanes(_, o) => match o {
+                    store_lanes(_) => true,
+                    _ => false
+                },
                 _ => false
             }
         }
@@ -198,23 +202,23 @@ namespace Native {
                         Inl(v) => |i, j| {
                             let r = f(d, Inl(v), i);
                             let s = g(_, x, j);
-                            ⟨s.witness, (⟨Inl(v), (carry(Goes(D, Cons(vs, ps), us, c1)(d), r.witness, Inl(v), flip(way_under(vs, ps, outs, k, Inl(v), r.witness, r.proof.snd)), r.proof.fst), s.proof.fst)⟩, s.proof.snd)⟩
+                            ⟨s.witness, (⟨Inl(v), (carry(Goes(D, Cons(vs, ps), us, c1)(d), r.witness, Inl(v), way_under(vs, ps, outs, k, Inl(v), r.witness, r.proof.snd), r.proof.fst), s.proof.fst)⟩, s.proof.snd)⟩
                         },
                         Inr(w) => |i, j| {
                             let r = f(d, Inr(w), i);
                             let s = way_under(vs, ps, outs, k, Inr(w), r.witness, r.proof.snd);
-                            ⟨s.witness, (⟨Inr(s.witness), (carry(Goes(D, Cons(vs, ps), us, c1)(d), r.witness, Inr(s.witness), flip(s.proof.fst), r.proof.fst), Refl())⟩, carry(|x: Left(outs)| SameWay(ps, outs)(k, x, s.witness), w, x, j, s.proof.snd))⟩
+                            ⟨s.witness, (⟨Inr(s.witness), (carry(Goes(D, Cons(vs, ps), us, c1)(d), r.witness, Inr(s.witness), s.proof.fst, r.proof.fst), Refl())⟩, carry(|x: Left(outs)| SameWay(ps, outs)(k, x, s.witness), w, x, j, s.proof.snd))⟩
                         }
                     };
                     go(q.witness, q.proof.fst, q.proof.snd)
                 }, _, _, a(Cons(vs, ps), over_under(vs, ps, outs, k)), b(ps, k)),
                 repeat(outs, us, vs, start, body) with (a) => |ps, k| if_one_is(_, _, _, |c1, f, d, x, q| rounds_follow::<Vals(vs), Left(outs), Left(ps)>(_, |s, z| Goes(D, Cons(vs, ps), _, c1)(push_vals(vs)(us, d, s), z), SameWay(ps, outs)(k), |s, t, i| {
                     let r = f(_, Inl(t), i);
-                    carry(Goes(D, Cons(vs, ps), _, c1)(push_vals(vs)(us, d, s)), r.witness, Inl(t), flip(way_under(vs, ps, outs, k, Inl(t), r.witness, r.proof.snd)), r.proof.fst)
+                    carry(Goes(D, Cons(vs, ps), _, c1)(push_vals(vs)(us, d, s)), r.witness, Inl(t), way_under(vs, ps, outs, k, Inl(t), r.witness, r.proof.snd), r.proof.fst)
                 }, |s, w, i| {
                     let r = f(_, Inr(w), i);
                     let z = way_under(vs, ps, outs, k, Inr(w), r.witness, r.proof.snd);
-                    ⟨z.witness, (carry(Goes(D, Cons(vs, ps), _, c1)(push_vals(vs)(us, d, s)), r.witness, Inr(z.witness), flip(z.proof.fst), r.proof.fst), z.proof.snd)⟩
+                    ⟨z.witness, (carry(Goes(D, Cons(vs, ps), _, c1)(push_vals(vs)(us, d, s)), r.witness, Inr(z.witness), z.proof.fst, r.proof.fst), z.proof.snd)⟩
                 }, read(vs, d)(start), x, q), _, a(Cons(vs, ps), over_under(vs, ps, outs, k))),
                 call(_, _, _, _, _) => |_, _| ()
             }

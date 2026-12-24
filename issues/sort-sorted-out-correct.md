@@ -34,6 +34,6 @@ lines in place of bytes.
 
 ## Done when
 
-The theorem checks, and with `sort_native` it gives one about the machine code.
+The theorem checks, and with `sort::native` it gives one about the machine code.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/sort-sorted-out-correct.md`.

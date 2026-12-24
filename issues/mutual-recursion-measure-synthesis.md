@@ -1,6 +1,6 @@
 ---
 title: Functions and proofs that call each other
-status: open
+status: closed
 labels: [frontend, elaboration, design, lost-in-cutover]
 area: language
 created: 2026-09-05
@@ -43,3 +43,7 @@ Forward calls between functions that aren't neighbours could stay refused, with 
 `even2`/`odd2` check, `size` and a `count` for `Roses` are two functions with the arms of their own types, and a small expression parser with three functions checks.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/mutual-recursion-measure-synthesis.md`.
+
+## Log
+
+- 2026-12-24: Done. Neighbours that call each other are found in `crates/syntax-v2/src/together.rs` and compiled by `crates/elab-v2-arena/src/decreases/group.rs`, functions and theorems alike. A `match` has the arms of its own type. `even`/`odd`, `size`/`count` and a parser with three functions are in `crates/k1-cli/tests/together.hthr`. What was left: [[groups-compute-on-open-arguments]] (done the same day), [[machine-code-for-functions-that-call-each-other]]. A group whose functions give back values in different universes is refused with a message of its own, since nobody has needed one.
