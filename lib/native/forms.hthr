@@ -100,6 +100,10 @@ namespace Native {
         theorem signed_lt(w: Width, x, y: BitVec(bits(w))): Computes(Op::compare(Compare::signed_below, w), (x, (y, ())), BitVec::signed_lt_bit(x, y)) { ((), Refl()) }
 
         // Tests on numbers that words hold.
+        // The length of a list in memory is below 2 ^ 64, so there is nothing to ask at run time. This stands
+        // before `number_lt`, since the reader takes the first that is about the expression.
+        theorem list_fits(w: Width, xs: List<BitVec(bits(w))>, n: Nat, h: small(Ty::buffer(w))(xs), enough: leb(pow(2, 64), n) == true): Computes(Op::flag(true), (), leb(Succ(len(xs)), n)) { ((), flip(leb_true(_, _, le_trans(_, _, _, h, le_of_leb(_, _, enough))))) }
+
         theorem number_lt(w: Width, x, y: BitVec(bits(w)), m, n: Nat, p: BitVec::toNat(x) == m, q: BitVec::toNat(y) == n): Computes(Op::compare(Compare::below, w), (x, (y, ())), leb(Succ(m), n)) { ((), cong_args(leb, mapped(|n: Nat| Succ(n), p), q)) }
 
         theorem number_le(w: Width, x, y: BitVec(bits(w)), m, n: Nat, p: BitVec::toNat(x) == m, q: BitVec::toNat(y) == n): Computes(Op::compare(Compare::at_most, w), (x, (y, ())), leb(m, n)) { ((), cong_args(leb, p, q)) }
@@ -361,6 +365,8 @@ namespace Native {
     register native Form::unsigned_le;
 
     register native Form::signed_lt;
+
+    register native Form::list_fits;
 
     register native Form::number_lt;
 

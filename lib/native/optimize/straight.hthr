@@ -119,6 +119,7 @@ namespace Native {
                 known => false,
                 lanes(_, o) => match o {
                     load_lanes(_) => false,
+                    store_lanes(_) => false,
                     _ => true
                 },
                 owning(_) => false,
@@ -140,6 +141,7 @@ namespace Native {
                 known => impossible_ft(h),
                 lanes(_, o) => match o generalizing (h, v) {
                     load_lanes(_) => impossible_ft(h),
+                    store_lanes(_) => impossible_ft(h),
                     _ => ()
                 },
                 owning(_) => impossible_ft(h),

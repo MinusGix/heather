@@ -1,20 +1,20 @@
 # find_byte: a loop with two ways out
 
-2026-12-24 15:57 UTC, commit a3092a424  
+2026-12-24 16:43 UTC, commit 5bda407bb  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-As fast as gcc, with two tests in a round, as the source has them. A loop over vectors would test 16 or 32 bytes at a time, and gcc doesn't write one either.
+As fast as gcc, with two tests in a round, as the source has them. gcc makes no vectors for it. `find_in_lanes` has them.
 
 Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 0.98 (0.99) | 0.99 (0.99) | 0.99 (0.99) | 0.97 (0.99) |
-| 524,288 | 0.98 (0.98) | 0.98 (0.98) | 0.98 (0.98) | 0.96 (0.98) |
-| 16,777,216 | 2.01 (2.08) | 2.00 (2.09) | 2.03 (2.14) | 2.00 (2.10) |
-| instructions | 6.04 | 5.01 | 5.01 | 5.01 |
-| bytes of code | 70 | 34 | 33 | 33 |
+| 16,384 | 0.93 (0.99) | 0.98 (0.99) | 0.98 (0.99) | 0.90 (0.99) |
+| 524,288 | 0.98 (0.98) | 0.98 (0.98) | 0.98 (1.04) | 0.98 (1.16) |
+| 16,777,216 | 2.02 (2.25) | 1.99 (2.09) | 1.91 (2.05) | 1.96 (2.07) |
+| instructions | 6.03 | 5.01 | 5.01 | 5.01 |
+| bytes of code | 69 | 34 | 33 | 33 |
 
 ## Heather
 
@@ -81,12 +81,12 @@ L4:                                                 ·  mov rax,rcx
        ·  setbe al                                     cs nop WORD PTR [rax+rax*1+0x0]
        ·  ret                                          nop DWORD PTR [rax+0x0]
 a call starts here:
-       ·  cld
        ·  call L4
        ·  cmp eax,0x0
        ·  jne L1
           ud2
           cs nop WORD PTR [rax+rax*1+0x0]
+          nop
 ```
 
-`instructions` in bench/programs.toml is 6.04 for this machine code.
+`instructions` in bench/programs.toml is 6.03 for this machine code.
