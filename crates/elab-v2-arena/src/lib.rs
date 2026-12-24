@@ -57,7 +57,7 @@ use heather_syntax_v2::{
 };
 use instance::Trie;
 use k1_arena::check::{CoIndDecl, Decl, IndBlock};
-use nominal::Family;
+use nominal::{Family, Rest, Telescope};
 use solve::{Arena, ExprId as E, Node::*};
 use std::{borrow::Cow};
 
@@ -93,7 +93,7 @@ impl Error {
     }
 
     /// Whether the declaration has to begin again, with what a tactic needs.
-    fn wants_more(&self) -> bool { [tactics::SYNC, hooks::SYNC, omega::MISSING_ARITHMETIC].contains(&&*self.message) }
+    fn wants_more(&self) -> bool { [tactics::SYNC, hooks::SYNC, omega::MISSING_ARITHMETIC, hydration::VACANT].contains(&&*self.message) }
 
     fn kernel(e: k::Error, message: &'static str) -> Box<Self> {
         let resource = matches!(e, k::Error::Fuel | k::Error::Depth | k::Error::Overflow);
@@ -586,7 +586,8 @@ impl Module {
             let steps = (scratch.arena.levels.steps(), self.db.get_mut().steps);
             let watched = !outer && trace::watched();
             if watched { k1_arena::tally::start() }
-            let result = self.item(ast, root, &mut emit, scratch)
+            let started = if self.begins_with_tactics(ast, root) { Err(hooks::SYNC.into()) } else { self.item(ast, root, &mut emit, scratch) };
+            let result = started
                 .or_else(|e| self.retry_tactics(ast, root, &mut emit, scratch, e))
                 .or_else(|e| self.retry_forward(ast, root, &mut emit, scratch, e))
                 .or_else(|e| self.retry_certain(ast, root, &mut emit, scratch, e))
@@ -1124,7 +1125,7 @@ impl<'a> Elab<'a, '_> {
     /// Check an argument. One that needs a type which later arguments or the
     /// goal still have to supply is left open for [Self::settle]. `rest` is the
     /// type of the call after it.
-    fn argument(&mut self, mut i: Index, (t, rest): (E, E), d: usize) -> Result<E> {
+    fn argument(&mut self, mut i: Index, (t, rest): (E, Rest<'_>), d: usize) -> Result<E> {
         while let X::Group(x) = self.ast[i].kind && !self.is_named_goal(i, x) { i = x; }
         let hole = match &self.ast[i].kind {
             X::Hole(None) => self.implicit(t)?,
@@ -1133,7 +1134,7 @@ impl<'a> Elab<'a, '_> {
             X::Call(h, args) if args.is_empty() && self.unbound(*h, "Refl") => self.a.fresh(self.ctx, t)?,
             // Not one that a later argument's type mentions: that would be solved
             // for it. The type of the whole call is compared with the goal.
-            _ if self.is_open_number(i, t, d)? && !self.a.arguments_need(rest, d)? => self.a.fresh(self.ctx, t)?,
+            _ if self.is_open_number(i, t, d)? && !self.a.arguments_need(rest.rest, d)? => self.a.fresh(self.ctx, t)?,
             // `Some(0)` still has a number that waits for its type.
             _ => match self.while_waiting(true, |el| el.first_tried(|el| { el.leaves = true; el.check(i, t, d) }))? {
                 Ok(x) => return Ok(x),
@@ -1147,7 +1148,7 @@ impl<'a> Elab<'a, '_> {
 
     /// Leave an argument until the type of the whole call has been compared
     /// with what is expected.
-    fn leave(&mut self, mut source: Index, (ty, rest): (E, E), d: usize) -> Result<E> {
+    fn leave(&mut self, mut source: Index, (ty, rest): (E, Rest<'_>), d: usize) -> Result<E> {
         while let X::Group(x) = self.ast[source].kind && !self.is_named_goal(source, x) { source = x; }
         if self.a.unsolved(ty)? == 0 { return self.argument(source, (ty, rest), d) }
         let hole = if matches!(self.ast[source].kind, X::Hole(None)) { self.implicit(ty)? } else { self.a.fresh(self.ctx, ty)? };
@@ -1166,7 +1167,7 @@ impl<'a> Elab<'a, '_> {
     /// Check a part of a pair. The other one, whose type is `rest`, can say
     /// what `_` is.
     fn component_of(&mut self, i: Index, (t, rest): (E, E), d: usize) -> Result<E> {
-        if matches!(self.ast[i].kind, X::Hole(None)) || self.a.unsolved(t)? != 0 { self.argument(i, (t, rest), d) } else { self.check(i, t, d) }
+        if matches!(self.ast[i].kind, X::Hole(None)) || self.a.unsolved(t)? != 0 { self.argument(i, (t, rest.into()), d) } else { self.check(i, t, d) }
     }
 
     /// Whether this is a number of a type that something else has to tell.
@@ -1711,7 +1712,7 @@ impl<'a> Elab<'a, '_> {
             let arg = args.iter().find(|a| a.kind.name.is_some_and(|n| self.ast[n.kind] == field.as_str()))
                 .ok_or_else(|| tactics::err(format!("missing required field `{field}`")))?;
             let Pi(dom, rest) = self.a.get(t) else { return Err("bad record fields".into()) };
-            let value = self.argument(arg.kind.value, (dom, rest), d)?;
+            let value = self.argument(arg.kind.value, (dom, rest.into()), d)?;
             x = self.a.put(App(x, value))?;
             t = self.a.sub(rest, value)?;
         }

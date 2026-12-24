@@ -1,5 +1,10 @@
 # Ownership for the new compiler
 
+> **This is being designed again.** Minus, 2026-12-23: functions must be able to return references, and data must be able to hold
+> them. Leaving that out is half a method. So §9 and question 41 are rejected, question 44 is agreed, new memory holds
+> something unknown (43), and running out of memory needs a proper model (42). `grow` is a method, `v.grow()`, that takes `&mut`.
+> Nothing here should be built as it stands.
+
 Status: **proposed, 2026-12-23**, for part E of [the native compiler](../native/compiler-design.md#13-ownership). What is called *proved* is in
 [`owning.hthr`](../../examples/compiler-sketch/owning.hthr), on the compiler's real language, with no axioms. Error messages and the word
 `own` are proposals: nothing in the elaborator is built. §10 has the questions for Minus, numbered from 40.
