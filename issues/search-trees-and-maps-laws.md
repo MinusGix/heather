@@ -9,13 +9,13 @@ updated: 2026-12-24
 
 `lib/std/data` has balanced trees, tries, a hash table and interval trees. When
 they were moved to the new checker, the functions came over in a short form and
-most theorems didn't. A user who stores a value in the balanced tree can't
-prove what a later lookup gives:
+most theorems didn't. A user who stored a value in the balanced tree couldn't
+prove what a later lookup gives (`SummaryMap::get_insert` says it now, and the old tree is deleted):
 
 ```heather
 theorem t<V>(t: WBTree<Nat, V>, k: Nat, v: V):
     wb_lookup(wb_nat_order(), wb_insert(wb_nat_order(), t, k, v), k) == Some(v) { by ground }
-// can't prove
+// couldn't be proved
 ```
 
 The numbers of theorems fell from 915 to 136 for the trees and from 460 to 54
@@ -30,10 +30,10 @@ what it gave before. Then the same for `remove`, and that `to_list` is sorted.
 
 | File in `lib/std/data` | Proved today | In the old file and not here |
 |---|---|---|
-| `tree/wbtree.hthr` (balanced tree) | **replaced** by `tree/tree_map.hthr`: `TreeMap` carries its proofs, and has the lookup laws, the entries in order, that it is balanced and not deep. Only the interval tree still uses the old file | first and last entry, splitting at a key, union and the others, `map`, `filter` |
+| `tree/wbtree.hthr` (balanced tree) | **replaced** by `tree/tree_map.hthr`: `TreeMap` carries its proofs, and has the lookup laws, the entries in order, that it is balanced and not deep. The old file is deleted | last entry, splitting at a key, union and the others, `map`, `filter` |
 | `map/patricia.hthr` (trie on numbers), `map/byte_trie.hthr` (trie on bytes) | **replaced** by `map/trie_map.hthr`: `TrieMap` has keys of every type that can be written as bits, and carries its proofs. The lookup laws, `merge`, `intersect` and `difference`, the size, and that two maps with the same values are equal. `map/prefix.hthr`: the keys that begin with a list, and the longest stored one | nodes that skip a stretch without branches |
 | `tree/bit_tree.hthr` (set of numbers) | insert and union | remove, smallest and largest, next and previous member, count, the sorted list |
-| `tree/interval_tree.hthr` | one interval, and an example | `remove`; "some stored interval overlaps this one" and "covers this point" are answered correctly |
+| `tree/interval_tree.hthr` | **done**: a `SummaryMap` with intervals as keys, so with all laws of `TreeMap`, `remove` too. `overlapping` gives exactly the stored intervals that overlap, in order, and `any_overlapping` finds one if there is one | how many steps a search takes |
 | `hash/robin_hood.hthr` (hash table) | a hit means the entry is stored, for a table that satisfies the invariant | the lookup laws after set and remove, that they keep the invariant, the size |
 | `tree/eytzinger.hthr`, `tree/static_btree.hthr` (search in a sorted array) | the length of the layout, and examples | the search finds the right position |
 
@@ -55,8 +55,7 @@ Hash tables come with their storage: [[data-structures-stored-in-lists]].
 
 Three people can work side by side:
 
-1. `tree/wbtree.hthr` and `tree/interval_tree.hthr`, which is built on it. First
-   lookup after insert and after remove, for any ordered key.
+1. ~~`tree/wbtree.hthr` and `tree/interval_tree.hthr`, which is built on it.~~ Done.
 2. `map/`: `patricia`, `byte_trie`, `assoc`. First lookup after `remove`, then
    union.
 3. `tree/bit_tree.hthr`, `tree/eytzinger.hthr`, `tree/static_btree.hthr`: what `min`,
@@ -71,7 +70,6 @@ about its list, and each search is proved right. The old proofs show the way:
 git show legacy-final-2026-12:lib/std/data/wbtree.hthr
 git show legacy-final-2026-12:lib/std/data/patricia_map.hthr
 git show legacy-final-2026-12:lib/std/data/robin_hood.hthr
-git show legacy-final-2026-12:lib/std/data/interval_tree.hthr
 ```
 
 One class that all maps share is [[view-class-and-syntax]]. Heaps and
@@ -84,3 +82,6 @@ sequences are [[heaps-sequences-and-range-trees-laws]].
 - 2026-12-24: `lib/std/data/map/trie_map.hthr` is done, and the two old tries are deleted. A key alone in its part of the trie still has a node for each bit, where the Patricia trie had one.
   A node for a stretch without branches would save that, and only `trie.hthr` would change. `nat_map.hthr` can become a `TrieMap<ℕ, A>` when its users don't build `MNode` themselves
   (`uf/cc/core.hthr`, `uf/cc/index.hthr` and `vec/array_dense.hthr` do).
+- 2026-12-24: The interval tree is done and `wbtree.hthr` is deleted. The nodes of `balanced.hthr` have a summary of what is below them, which a class says how to make: `SummaryMap<K, V, M>`. `TreeMap<K, V>` is the one where it is
+  nothing (`Unit`), and an interval tree keeps where the last interval ends. A map that answers "how many keys are below `k`" or "the sum of the values between two keys" needs only another instance and its search.
+  The register allocator uses the tree, and `verify_reg_iff` in `lib/std/sys/regalloc.hthr` says that its check is right.

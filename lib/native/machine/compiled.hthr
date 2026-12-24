@@ -63,11 +63,10 @@ import self::parts;
 import self::called_back;
 import self::names;
 import self::program;
+import self::settled;
 
 namespace Native {
     // ## The tests that passed
-    theorem some_same<A>(x, y: A, h: Some(x) = Some(y)): x = y { map_eq(λ(o: Option<A>) => if_there(o, x), _, _, h) }
-
     theorem all_built_right(ms: List<Built>, h: all_built(ms) = true): (i: Nat) → (m: Built) → nth(ms, i) = Some(m) → m.ok = true {
         match ms generalizing (h) {
             Nil => λ i m no => false_elim(none_is_some(_, no)),
@@ -134,6 +133,8 @@ namespace Native {
     // where the layout says, with as many slots.
     struct RoutineThere(own: Rights, base: Linear, o: Layout, plans: Part → Picked → Planned, x: Part) {
         ok: built_ok(o.conv, o.sums, o.constants, plans, x) = true,
+        // Its code fits what its callers were told.
+        fits: (pick_code(o.conv, o.sums, o.constants, x)).fits = true,
         slots: o.slots(x.f) = (finish(o.conv, o.sums, o.constants, plans, x)).slots,
         code: RoutineAt(own, base, o.start, o.start(x.f), build(o.conv, o.sums, o.constants, plans, x))
     }
@@ -162,7 +163,7 @@ namespace Native {
             have arr': Arrived(own, fr, m.done.slots, changing((sums(f)).wrote), A, after_bytes(base, o.start(f)), to, regs, x) := eq_subst_r(λ(n: Nat) => Arrived(own, fr, n, changing((sums(f)).wrote), A, after_bytes(base, o.start(f)), to, regs, x), it.slots, arr);
             have given': GivenInside(A, m.done.slots, conv(f), f.params, vs, entered(fr, regs, x.mem)) := eq_subst_r(λ(n: Nat) => GivenInside(A, n, conv(f), f.params, vs, entered(fr, regs, x.mem)), it.slots, given);
             have entry: Entry(own, fr, m.done.slots, changing((sums(f)).wrote), A, after_bytes(base, o.start(f)), to, routine_lines(Site::mk(o.start(f), o.start), m.done, f.ways), regs, x) := Entry::mk(arr'.at_, mine.there, low_at(_, _, chain(map_eq(after_bytes(after_bytes(base, o.start(f))), _, _, routine_sized(_, m.done, f.ways)), after_two(base, o.start(f), built_size(m))), mine.end), arr'.sp, arr'.regs, arr'.kept, arr'.to_low, arr'.back, arr'.stocked);
-            Eventually::weaken(routine_right(fr, A, D', conv, sums, (sums(f)).back, all, home.same_, Site::mk(o.start(f), o.start), conv(f), f.params, f.ways, c, plans(me, pick_code(conv, sums, all, me)), vs, r, after_bytes(base, o.start(f)), to, calls_run(fr, A, few_of(f.params), some_more(buffers_in(f.params)), D', o, below, base, home, o.start(f), ready), regs, x, slots', ok.fst, entry, given', goes_among(D, calls_in(c), _, _, c)(λ _ in_ => in_, _, r, goes)), λ w g => match g {
+            Eventually::weaken(routine_right(fr, A, D', conv, sums, (sums(f)).back, all, home.same_, Site::mk(o.start(f), o.start), conv(f), f.params, f.ways, c, plans(me, pick_code(conv, sums, all, me)), vs, r, after_bytes(base, o.start(f)), to, calls_run(fr, A, few_of(f.params), some_more(buffers_in(f.params)), D', o, below, base, home, o.start(f), ready), regs, x, slots', ok.fst, it.fits, entry, given', goes_among(D, calls_in(c), _, _, c)(λ _ in_ => in_, _, r, goes)), λ w g => match g {
                 ⟨l, t, came⟩ => ⟨l, t, eq_subst_l(λ(n: Nat) => Came(own, fr, n, changing((sums(f)).wrote), A, few_of(f.params), conv(f), f.ways, (sums(f)).back, r, entered(fr, regs, x.mem), to, w, l, t), it.slots, came)⟩
             })
         }
@@ -226,6 +227,13 @@ namespace Native {
     // `r`. It needs `below` words of stack below the routine's own slots.
     fn Answers(c: Compiled, below: Nat, f: Routine, vs: Vals(f.params), r: Left(f.ways)) → Sort(1) { (own: Rights) → (base: Linear) → Rights::Sound(own) → Loaded(own, base, c.bytes) → Serves(own, c.layout, below, base, after_bytes(base, c.layout.start(f)), f, vs, r) }
 
+    theorem encoded_program(to: Routine → Nat, ms: List<Built>): (at_: Nat) → From_encoder(lines_from(to, ms)(at_)) {
+        match ms {
+            Nil => λ _ => (),
+            Cons(m, _) with (ih) => λ at_ => encoded_both(_, _, encoded_routine(_, m.done, m.f.ways), ih(_))
+        }
+    }
+
     // The compiler's program is in memory if its bytes are.
     theorem compiled_there(target: Target, conv: Routine → Convention, plans: Part → Picked → Planned, parts: List<Part>, ok: (compile_with(target, conv, plans, parts)).ok = true, own: Rights, base: Linear, sound: Rights::Sound(own), h: Loaded(own, base, (compile_with(target, conv, plans, parts)).bytes)): InMemory(own, base, (compile_with(target, conv, plans, parts)).layout, plans, parts) {
         let sums := sums_from(parts, summaries(conv, parts));
@@ -237,11 +245,12 @@ namespace Native {
         let both := both_true(_, _, ok);
         let lines := lines_from(o.start, ms)(at_);
         let two := held_parts(own, first, bytes_of_lines(lines))(base, h.there);
-        have there: Lines(own, after_bytes(base, at_), lines) := code_there(own, target, _, _, both.snd, two.snd);
+        have there: Lines(own, after_bytes(base, at_), lines) := code_there(own, target, _, _, encoded_program(o.start, ms)(at_), both.snd, two.snd);
         have low: Low(after_bytes(base, at_ + code_size(lines))) := low_at(_, _, map_eq(after_bytes(base), _, _, flip(chain(length_append(first, _), map_eq(λ(n: Nat) => at_ + n, _, _, size_bytes(lines))))), h.low);
         λ f c found => {
             have nth_: nth(ms, part_number(parts)(f)) = Some(build(conv, sums, all, plans, Part::mk(f, c))) := nth_map_some(parts, build(conv, sums, all, plans), part_number(parts)(f), Part::mk(f, c), part_right(parts, f, c, found));
-            RoutineThere::mk(all_built_right(_, both.fst)(_, _, nth_), map_eq(λ(o: Option<Built>) => (if_there(o, not_built)).done.slots, _, _, nth_), routine_at(own, sound, base, _, _)(at_, there, low, part_number(parts)(f), _, nth_))
+            let fine := all_built_right(_, both.fst)(_, _, nth_);
+            RoutineThere::mk(fine, always_fits(conv, all, parts, f, c, found, (both_true(_, _, (both_true(_, _, (both_true(_, _, fine)).fst)).snd)).fst), map_eq(λ(o: Option<Built>) => (if_there(o, not_built)).done.slots, _, _, nth_), routine_at(own, sound, base, _, _)(at_, there, low, part_number(parts)(f), _, nth_))
         }
     }
 

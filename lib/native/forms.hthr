@@ -30,6 +30,12 @@ import self::program;
 import self::read;
 
 namespace Native {
+    fn proved_bit(b: Bool, _h: b == true) → Bool { b }
+
+    // A test that the source proves. It is `true` and costs nothing, but the optimizer hears of
+    // it: with `h: x < 256`, nothing is left of `if proved(h) { x & 255 } else { 0 }` but `x`.
+    fn proved<P>(inst d: Decide<P>, h: P) → Bool { proved_bit(d.bit, decide_bit_of(d, h)) }
+
     namespace Form {
         theorem computed(o: Op, v: Vals(takes(o)), h: Fine(o)(v)): Computes(o, v, compute(o)(v)) { (h, Refl()) }
 
@@ -86,6 +92,8 @@ namespace Native {
 
         // ## Bits
         theorem not(a: Bool): Computes(Op::invert, (a, ()), Bool::not(a)) { ((), Refl()) }
+
+        theorem proved(b: Bool, h: b == true): Computes(Op::known, (b, ()), Native::proved_bit(b, h)) { (h, flip(h)) }
 
         theorem and(a, b: Bool): Computes(Op::logic(Logic::and), (a, (b, ())), Bool::and(a, b)) { ((), Refl()) }
 
@@ -238,6 +246,8 @@ namespace Native {
     register native Form::number_eq;
 
     register native Form::not;
+
+    register native Form::proved;
 
     register native Form::and;
 
