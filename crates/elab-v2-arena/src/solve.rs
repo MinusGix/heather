@@ -1616,13 +1616,23 @@ impl Arena {
     }
 
     fn within(&mut self, f: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
-        let rest = self.levels.fuel.saturating_sub(super::calls::TRIAL);
+        let rest = self.allot(super::calls::TRIAL);
+        let result = f(self);
+        self.give_back(rest);
+        result
+    }
+
+    /// Leave only so many steps for what comes next, and say how many there are besides.
+    pub(super) fn allot(&mut self, steps: usize) -> usize {
+        let rest = self.levels.fuel.saturating_sub(steps);
         self.levels.fuel -= rest;
         self.next_ask = self.next_ask.saturating_sub(rest);
-        let result = f(self);
+        rest
+    }
+
+    pub(super) fn give_back(&mut self, rest: usize) {
         self.levels.fuel += rest;
         self.next_ask = self.next_ask.saturating_add(rest);
-        result
     }
 
     /// The hole that keeps `x` from reducing.

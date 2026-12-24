@@ -121,6 +121,7 @@ impl Module {
             plan: self.plan,
             dry: self.dry,
             blamed: Default::default(),
+            remarks: Default::default(),
             written: Default::default(),
         }
     }

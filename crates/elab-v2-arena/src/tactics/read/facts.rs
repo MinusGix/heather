@@ -47,40 +47,38 @@ impl Facts {
 
 impl Reader<'_, '_, '_> {
     /// Remember `x: ty` if it proves something that can be tested, or the proofs in its
-    /// fields.
+    /// fields. What they say depends on the type, so a variable stands for `x`. That can be
+    /// what a loop gives, and nobody has to compute it to see that `9 <= len(x.items)` is a test.
     pub(super) fn has_facts(&mut self, x: Local, ty: Local, scope: &mut Scope) -> Result<()> {
         if self.asking != Asking::No || self.t.optional("proved").is_none() || self.machine(ty)?.is_some() { return Ok(()) }
-        if let Some(fields) = self.fields(ty, x)? {
-            for (x, ty) in fields { self.has_facts(x, ty, scope)?; }
-            return Ok(())
-        }
-        // `¬P` is a function type too, once it is opened.
-        if matches!(self.t.el.a.get(ty), N::Sort(_) | N::Nat | N::Pi(..)) || self.runs(ty)? { return Ok(()) }
-        if let Some(test) = self.tested(ty)? {
-            let test = self.t.call("proved", &[ty, test, x])?;
+        let mut proofs = vec![];
+        self.t.ctx.push(ty);
+        let (any, of) = (self.t.var(0)?, self.t.shift(ty, 1)?);
+        self.proofs_in(any, of, &mut proofs)?;
+        self.t.ctx.pop();
+        for proof in proofs {
+            let test = self.t.sub(proof, x)?;
             let test = self.t.name(test)?;
             Rc::make_mut(&mut scope.facts.new).push(test);
         }
         Ok(())
     }
 
-    /// The instance that turns a claim into a test, if there is one.
-    fn tested(&mut self, claim: Local) -> Result<Option<Local>> {
-        let class = self.t.known("Decide")?;
-        let class = self.t.global_id(class)?;
-        let goal = self.t.apply(class, &[claim])?;
-        let ctx: Vec<_> = self.t.ctx.iter().map(|&ty| (None, ty)).collect();
-        let before = std::mem::replace(self.t.el.ctx, ctx);
-        let found = self.t.el.algebra_instance(goal);
-        *self.t.el.ctx = before;
-        match found {
-            Ok(x) => {
-                let x = self.t.el.a.zonk(x)?;
-                self.t.copy(x).map(Some)
-            }
-            Err(e) if e.is_resource_error() => Err(e),
-            Err(_) => Ok(None),
+    fn proofs_in(&mut self, x: Local, ty: Local, proofs: &mut Vec<Local>) -> Result<()> {
+        if self.machine(ty)?.is_some() { return Ok(()) }
+        if let Some(fields) = self.fields(ty, x)? {
+            for (x, ty) in fields { self.proofs_in(x, ty, proofs)?; }
+            return Ok(())
         }
+        // `¬P` is a function type too, once it is opened.
+        if matches!(self.t.el.a.get(ty), N::Sort(_) | N::Nat | N::Pi(..)) || self.runs(ty)? { return Ok(()) }
+        let decide = self.t.known("Decide")?;
+        let class = self.t.global_id(decide)?;
+        let class = self.t.apply(class, &[ty])?;
+        // The same test whatever else is imported, as in a guard.
+        let ways = std::cell::RefCell::new(crate::instance::Ways::new(decide));
+        if let Ok(test) = self.searched(class, |el| el.next_way(class, &ways))? { proofs.push(self.t.call("proved", &[ty, test, x])?); }
+        Ok(())
     }
 
     /// Say what is new, as far as it doesn't have to wait.
@@ -107,8 +105,7 @@ impl Reader<'_, '_, '_> {
     /// Say one hypothesis. If that isn't possible, everything is as before, and the
     /// answer is what it waits for.
     fn waits(&mut self, fact: Fun, line: &mut Line) -> Result<Option<Key>> {
-        let (mark, steps, scope, spot, deep) = (self.log.len(), line.steps.len(), line.scope.clone(), self.spot.clone(), self.deep);
-        let (level, facts, said) = (self.t.level(), self.facts.len(), line.scope.facts.said.len());
+        let (before, said) = (self.before(line), line.scope.facts.said.len());
         let (test, ty) = (self.t.at(fact)?, self.t.global_id(self.boolean)?);
         self.asking = Asking::Yes;
         let read = self.value(&self.t.exp(test), ty, line);
@@ -118,12 +115,7 @@ impl Reader<'_, '_, '_> {
             Ok(_) => if line.scope.facts.said.len() > said { return Ok(None) },
             Err(e) => if e.is_resource_error() { return Err(e) },
         }
-        self.forget(mark);
-        self.t.ctx.truncate(level);
-        self.facts.truncate(facts);
-        line.steps.truncate(steps);
-        (line.scope, self.spot, self.deep) = (scope, spot, deep);
-        *self.t.el.module.blamed.borrow_mut() = None;
+        self.take_back(before, line);
         Ok(if let Asking::Waits(key) = asked { Some(key) } else { None })
     }
 

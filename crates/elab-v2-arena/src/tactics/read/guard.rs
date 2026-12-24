@@ -235,18 +235,21 @@ impl Reader<'_, '_, '_> {
         Ok(Some(claim))
     }
 
-    /// `x` with `value` in place of `Digit::mk(value, small).value`.
-    fn taken_out(&mut self, x: Local) -> Result<Local> {
-        if self.t.el.a.is_closed(x) { return Ok(x) }
-        let node = self.t.el.a.get(x).map(|y, _| self.taken_out(y))?;
-        let x = self.t.put(node)?;
+    /// `x` with `value` in place of `Digit::mk(value, small).value`. What is closed can be
+    /// large, so only the whole of it is looked at.
+    pub(super) fn taken_out(&mut self, x: Local) -> Result<Local> {
+        let x = if self.t.el.a.is_closed(x) { x } else {
+            let node = self.t.el.a.get(x).map(|y, _| self.taken_out(y))?;
+            self.t.put(node)?
+        };
         let (N::Global(id, _), args) = self.t.el.a.head_args(x) else { return Ok(x) };
-        let Some(&(family, _)) = self.t.el.module.observations.get(&id) else { return Ok(x) };
+        let Some((family, field)) = self.t.el.module.projection(id) else { return Ok(x) };
         let family_params = self.t.el.module.families[&family].params.len();
         let [.., value] = args[..] else { return Ok(x) };
         if args.len() != family_params + 1 || !self.t.el.module.families[&family].eta { return Ok(x) }
+        let value = self.t.el.a.beta(value)?;
         let (N::Global(mk, _), fields) = self.t.el.a.head_args(value) else { return Ok(x) };
-        Ok(if mk == family + 1 { fields[family_params + (id - family - 2) as usize] } else { x })
+        Ok(if mk == family + 1 { fields[family_params + field] } else { x })
     }
 
     /// The code of the tests, as a function of one value after another.

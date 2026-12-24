@@ -374,6 +374,8 @@ pub struct Module {
     /// A refusal that belongs where the source of a function is, and the
     /// expressions of the function that is looked at for that.
     blamed: std::cell::RefCell<Option<blame::Blamed>>,
+    /// What `read` says about code that could have been better.
+    remarks: std::cell::RefCell<Vec<String>>,
     written: std::cell::RefCell<Option<blame::Written>>,
 }
 impl Default for Module {
@@ -450,6 +452,7 @@ impl Module {
             plan: None,
             dry: false,
             blamed: Default::default(),
+            remarks: Default::default(),
             written: Default::default(),
         }
     }
@@ -710,6 +713,9 @@ impl Module {
             .or_else(|e| if self.cant_read(&e) { Err(e) } else { self.retry_certain(ast, root, accept, scratch, e) })
             .or_else(|e| self.explain(ast, root, accept, scratch, e))
     }
+
+    /// What `read` says about the loops that it could have made better code for, and why it didn't.
+    pub fn remarks(&self) -> Vec<String> { self.remarks.borrow().clone() }
 
     /// Whether `read` refused the function that it is about. The other ways only differ in how the
     /// declaration here is elaborated, so they must not lead to other code.

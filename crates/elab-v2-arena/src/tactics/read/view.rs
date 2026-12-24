@@ -421,7 +421,7 @@ impl Reader<'_, '_, '_> {
     }
 
     /// What an expression is known by, with its first argument last.
-    fn spelled(&mut self, e: &Exp) -> Result<Key> {
+    pub(super) fn spelled(&mut self, e: &Exp) -> Result<Key> {
         let mut x = self.t.term(&e.head)?;
         for a in e.args.iter().rev() { let a = self.t.term(a)?; x = self.t.apply(x, &[a])?; }
         self.key(x)
@@ -464,8 +464,10 @@ impl Reader<'_, '_, '_> {
             let missing = self.missing.len();
             for rule in rules {
                 if known { break }
+                if self.barred.contains(&(rule.id, key)) { continue }
                 if let Some(found) = self.applies(&rule, &args)? {
-                    self.missing.truncate(missing);
+                    let passed = self.missing.split_off(missing);
+                    self.passed.extend(passed);
                     if sums && !rule.sums() && !self.has_words(&rule, &found)? { continue }
                     ensure(args.len() == rule.args.len(), "`read`: a rule for a function that gives a function")?;
                     return Ok(Some(match rule.does {

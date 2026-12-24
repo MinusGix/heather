@@ -447,7 +447,35 @@ error: `read` can't make code for `xs`: this takes a buffer or word apart one pi
 ```
 
 The operation can also depend on an argument, such as `x & y` or `x | y` after a test ([examples](../../lib/native/examples/totals.hthr)). A form that asks for an instance comes before one that doesn't, since it's there for better code.
-The [loops with lanes](vectors-in-the-source.md#who-has-to-look-at-what) need the same condition.
+
+**A plain loop can get the vector registers this way.** With `import native::vectors;` in the file, this changes eight places in a round, and then the rest one by one:
+
+```heather
+for i in m.toNat() { out[i] := out[i] ⊕ key; }
+```
+
+There is one equation for all such loops ([vectors.hthr](../../lib/native/vectors.hthr)). It asks for two instances:
+
+| The equation asks for | Found | Says |
+| --- | --- | --- |
+| `Lanes::Count<Buffer(u32, m)>` | `count_buffer`, `count_u32` | 8 places in a round |
+| `Lanes::Round(8, m, λ i out h => …, out)` | `round_change`, and for `out[i] ⊕ key` a `There`: it looks at `out[i]` and at no other place | how a round does its 8 places, with the proof that this is the same |
+
+The right side is what the second one has found, and the reader reads that as if it stood in the source. [parts.hthr](../../lib/std/data/lanes/parts.hthr) has the instances: a total, a buffer, both together, and what goes into them.
+
+**If the right side can't be read, the reader takes the step back** and reads the loop as it stands. With other forms this can't happen, since their right side always has code. Here it can: `total + k * x` has a `Round`, but no instruction of 2003 multiplies four words of 32 bits. `heather build --report=scaled` tells it:
+
+```text
+  stays one by one
+    `Native::count_in_lanes` could read `Loop::run(Loop::count(…), (0, 0))`, but what it gives can't be read. `read` can't make code for `BitVec::mul<32>`: no instruction does this with all lanes at once. …
+```
+
+For a loop like `h := (h ⊕ x) * 16777619` it names the instance that is missing. Lanes are only for speed, so the reader refuses nothing with the import that it reads without it.
+A search for an instance that finds two, or takes too many steps, counts as "none", and the same line says so.
+
+*Decided against:* instances only for what the processor can do. Then the library would have the list of instructions a second time, and each new instruction would have to be written down in both places.
+
+The [examples](../../lib/native/examples/plain_loops.hthr) have theorems about which loops become two. [What isn't found yet](../../issues/native-plain-loops-in-lanes.md): a loop that counts with a word (`for i in n` with `n: u64`), and `total + x.resize(64)`.
 
 **What the source proves is said in the code.** A proof has no register, so nothing of it was left for the optimizer. But often it is the reason why shorter code is right. Here is a function that adds two bytes, and
 looks at the length of a buffer:
@@ -469,6 +497,9 @@ fn low_sum(xs: List<u64>, n, x: u64, small: x < 256, room: n.toNat() <= len(xs),
 The rule: **every proof that comes into scope and can be tested is said once, as soon as the code has computed everything in it but the tests.** It comes into scope as a parameter, as a `have`, as a
 field of a struct, of an arm or of what a loop changes, and also as what a function that is read in place asks for. `known` is no instruction, and a comparison that only `known` uses is dropped with it.
 So a fact that nobody needs leaves nothing in the machine code.
+
+The test is looked for by the type of the proof alone, in the order that the tests at the start of an exported function use. So an import with other ways to decide something changes nothing.
+What the proof is about stays closed: in `have low := small(out);`, `out` can be the result of a loop, and a search that begins to compute it wouldn't come to an end.
 
 *Why facts wait:* almost every function on buffers has a hypothesis such as `room`, so that its accesses are allowed. If the code never asks how long the buffer is, no test can depend on the answer.
 Said right away, `room` alone made the compiler take 13% more steps for a function with one loop, for nothing. The same holds for a sum that is only in a hypothesis: `known(a + b < 511)` helps where the code adds `a` and `b`, and it is said there.

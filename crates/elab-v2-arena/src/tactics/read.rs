@@ -11,7 +11,7 @@
 //! with the source, once. docs/native/compiler-design.md, section 7, says more.
 use super::*;
 use crate::{blame::{Blamed, Form, Text}, ensure, solve::Node as N};
-use heather_k1::{hash::HashMap, nesting};
+use heather_k1::{hash::{HashMap, HashSet}, nesting};
 use std::rc::Rc;
 
 mod choice;
@@ -85,6 +85,9 @@ const TOO_LONG: &str = "with this, the code has more than 4,000 steps in a row. 
 /// Code that is being read from the start on.
 struct Line { scope: Scope, steps: Vec<Step>, outs: Rc<Vec<Vec<Ty>>> }
 
+/// How many steps it may take to see that a term with variables is a number.
+const NEAR: usize = 1 << 14;
+
 struct Reader<'e, 'a, 'b> {
     t: Terms<'e, 'a, 'b>,
     /// The values in scope. `log` is what to take back when a scope ends.
@@ -102,6 +105,11 @@ struct Reader<'e, 'a, 'b> {
     facts: Vec<(Fun, bool, Fun)>,
     /// The instances that weren't there, for messages.
     missing: Vec<forms::Missing>,
+    /// The same for what something else has read. See [Self::remark].
+    passed: Vec<forms::Missing>,
+    /// The rules with instances that led to a refusal, and for which expression. And the last one that was chosen.
+    barred: HashSet<(u32, Key)>,
+    chosen: Option<(u32, Key)>,
     /// Whether a hypothesis is being read, which may only take operations.
     asking: Asking,
     /// The function being read, if it calls itself.
@@ -167,7 +175,7 @@ impl Elab<'_, '_> {
             let mut reader = Reader::new(self, d)?;
             reader.called.clone_from(&called);
             let out = run(&mut reader)?;
-            if reader.called == called { return Ok(out) }
+            if reader.called == called { reader.remark(); return Ok(out) }
             called = reader.called;
         }
     }
@@ -182,7 +190,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             .map(|(home, name, k)| (t.el.module.library(home, name), k));
         let thing = t.el.module.library("std::world::thing", "Thing");
         let mut reader = Self { t, known: HashMap::default(), log: vec![], placed: vec![], rules: HashMap::default(), natives: HashMap::default(),
-            called: vec![], facts: vec![], missing: vec![], asking: Asking::No, recursion: None, choices_kept: HashMap::default(), lane_functions: None, root: None, spot: None, deep: 0, boolean, list, word, lanes, to_nat, lent, thing, no_case };
+            called: vec![], facts: vec![], missing: vec![], passed: vec![], barred: HashSet::default(), chosen: None, asking: Asking::No, recursion: None, choices_kept: HashMap::default(), lane_functions: None, root: None, spot: None, deep: 0, boolean, list, word, lanes, to_nat, lent, thing, no_case };
         reader.load()?;
         Ok(reader)
     }
@@ -278,8 +286,17 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         Ok(Width::ALL.into_iter().find(|w| n == Some(w.bits())))
     }
 
-    /// The number that a term computes to, if it is a small one.
+    /// The number that a term computes to, if it is a small one. With variables in it, a term can be
+    /// the length of what a loop gives, and a number is only looked for near by.
     fn literal(&mut self, n: Local) -> Result<Option<u64>> {
+        if self.t.el.a.is_closed(n) { return self.computed(n) }
+        let rest = self.t.el.a.allot(NEAR);
+        let found = self.computed(n);
+        self.t.el.a.give_back(rest);
+        match found { Err(e) if e.message == "fuel" && rest > 0 => Ok(None), found => found }
+    }
+
+    fn computed(&mut self, n: Local) -> Result<Option<u64>> {
         let (mut n, mut more) = (self.t.whnf(n)?, 0);
         loop {
             match self.t.el.a.get(n) {
@@ -609,6 +626,10 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
 
     fn value_of(&mut self, view: View, ty: Local, line: &mut Line) -> Result<Held> {
         match view {
+            view if self.has_other_way(&view) => match self.or_without(view, line, |me, view, line| me.value_of(view, ty, line))? {
+                Ok(held) => Ok(held),
+                Err(view) => self.value_of(view, ty, line),
+            },
             View::Held(held) => Ok(held),
             View::Op(rule, found) => self.operation(&rule, found, line),
             View::Make { head, params, fields } => {
@@ -931,6 +952,12 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     }
 
     fn end(&mut self, view: View, ty: Local, line: &mut Line, dest: &Dest) -> Result<Read> {
+        if self.has_other_way(&view) {
+            return match self.or_without(view, line, |me, view, line| me.end(view, ty, line, dest))? {
+                Ok(read) => Ok(read),
+                Err(view) => self.end(view, ty, line, dest),
+            }
+        }
         match (view, &dest.to) {
             (View::Run(_, Run::Cases(cases)), _) if cases.family == self.boolean => self.branch(*cases, ty, line, dest),
             (View::Run(_, Run::Cases(cases)), _) => self.split(*cases, ty, line, dest),

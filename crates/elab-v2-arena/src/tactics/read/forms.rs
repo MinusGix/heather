@@ -56,12 +56,15 @@ enum Parts { Plus([Local; 2]), Times(u32, Local, Local), Timed(u32, Local, Local
 /// A number, the word that holds it, and why.
 pub(super) struct Number { pub m: Local, pub x: Local, pub width: Width, pub at: usize, pub why: Reason }
 
-/// A rule that found no instance of its class, and the expression that it would have read.
-pub(super) struct Missing { rule: u32, class: String, of: String, at: Option<Rc<Spot>> }
+/// A rule with an instance that didn't read an expression, and why.
+pub(super) struct Missing { rule: u32, why: String, of: String, at: Option<Rc<Spot>>, is_loop: bool }
+
+/// What a try can change, to take it back.
+pub(super) struct Before { log: usize, level: usize, facts: usize, called: usize, missing: usize, passed: usize, steps: usize, scope: Scope, spot: Option<Rc<Spot>>, deep: usize, placed: Vec<Key> }
 
 impl Rule {
     pub fn sums(&self) -> bool { self.binders.iter().any(|b| matches!(b.kind, Kind::Sum)) }
-    fn asks(&self) -> bool { self.binders.iter().any(|b| matches!(b.kind, Kind::Instance)) }
+    pub fn asks(&self) -> bool { self.binders.iter().any(|b| matches!(b.kind, Kind::Instance)) }
 }
 
 impl Reader<'_, '_, '_> {
@@ -194,12 +197,17 @@ impl Reader<'_, '_, '_> {
             if let (Kind::Instance, None) = (&b.kind, &found[i]) {
                 let env = self.filled(&found[..i]);
                 let class = self.t.term(&Src { x: b.ty, ..env })?;
-                let Some(x) = self.instance(class)? else {
+                let (class, about) = self.t.el.a.head_args(class);
+                let about = about.into_iter().map(|x| self.taken_out(x)).collect::<Result<Vec<_>>>()?;
+                let class = self.t.put(class)?;
+                let class = self.t.apply(class, &about)?;
+                let x = match self.instance(class)? { Ok(x) => self.numbers_known(x)?, Err(why) => {
                     let mut of = self.t.global_id(rule.head)?;
                     for a in args { let a = self.t.term(a)?; of = self.t.apply(of, &[a])?; }
-                    self.missing.push(Missing { rule: rule.id, class: self.t.show(class), of: self.t.show(of), at: self.spot.clone() });
+                    let missing = self.missed(rule, of, why);
+                    self.missing.push(missing);
                     return Ok(None)
-                };
+                } };
                 found[i] = Some(self.t.src(x));
             }
             if let (Kind::Test { test, want }, None) = (&b.kind, &found[i]) {
@@ -211,24 +219,116 @@ impl Reader<'_, '_, '_> {
         Ok(Some(found))
     }
 
-    /// An instance of this class, over the variables in scope. The answer is the same whichever
-    /// way the declaration around this is elaborated.
-    fn instance(&mut self, class: Local) -> Result<Option<Local>> {
+    /// An instance with its numbers worked out: `8` for the lanes of a `Buffer(u32, m)`, and not a term
+    /// with `m` in it.
+    fn numbers_known(&mut self, x: Local) -> Result<Local> {
+        let open = self.t.whnf(x)?;
+        let (N::Global(id, ls), mut args) = self.t.el.a.head_args(open) else { return Ok(x) };
+        let Some(family) = self.t.el.module.built_by(id) else { return Ok(x) };
+        let params = self.t.el.module.families[&family].params.len();
+        let (fields, mut any) = (self.statement(id)?.0, false);
+        for (arg, ty) in args.iter_mut().zip(fields).skip(params) {
+            if matches!(self.t.el.a.get(ty), N::Nat) && let Some(n) = self.literal(*arg)? { *arg = self.t.put(N::Lit(n))?; any = true; }
+        }
+        if !any { return Ok(x) }
+        let head = self.t.put(N::Global(id, ls))?;
+        self.t.apply(head, &args)
+    }
+
+    /// An instance of this class, over the variables in scope, or why there is none. The code is right
+    /// without it, so nothing that ends the search ends the reading. That can be two that fit, or that
+    /// it takes too long. And the answer is the same whichever way the declaration around this is
+    /// elaborated.
+    fn instance(&mut self, class: Local) -> Result<std::result::Result<Local, String>> { self.searched(class, |el| el.algebra_instance(class)) }
+
+    pub(super) fn searched(&mut self, class: Local, find: impl FnOnce(&mut Elab) -> Result<Local>) -> Result<std::result::Result<Local, String>> {
         let ctx = self.t.ctx.iter().map(|&ty| (None, ty)).collect();
         let outer = (std::mem::replace(self.t.el.ctx, ctx), std::mem::take(&mut self.t.el.locals));
-        let certain = self.t.el.module.certain.replace(false);
-        let found = self.t.el.tried(|el| { let x = el.algebra_instance(class)?; el.a.zonk(x) });
+        let (certain, rest) = (self.t.el.module.certain.replace(false), self.t.el.a.allot(crate::calls::TRIAL));
+        // Whatever ends the search is undone.
+        let found = self.t.el.tried(|el| match find(el).and_then(|x| el.a.zonk(x)) {
+            Err(e) => Err(Box::new(Error { resource: false, ..*e })),
+            found => found,
+        })?;
+        self.t.el.a.give_back(rest);
         self.t.el.module.certain.set(certain);
         (*self.t.el.ctx, self.t.el.locals) = outer;
-        let Ok(x) = found? else { return Ok(None) };
-        self.t.copy(x).map(Some)
+        match found {
+            Ok(x) => self.t.copy(x).map(Ok),
+            Err(e) if e.message == crate::instance::NONE => Ok(Err(format!("there is no instance of `{}`", self.t.show(class)))),
+            Err(e) if e.message == "fuel" => Ok(Err(format!("the search for an instance of `{}` takes too many steps", self.t.show(class)))),
+            Err(e) => Ok(Err(format!("the search for an instance of `{}` ends with: {}", self.t.show(class), e.shown.as_deref().unwrap_or(&e.message)))),
+        }
     }
 
     /// For a refusal at this spot: an instance that would have helped.
     pub(super) fn would_help(&self, at: &Rc<Spot>) -> Option<String> {
         let missing = self.missing.iter().find(|m| m.at.as_ref().is_some_and(|x| Rc::ptr_eq(x, at)))?;
-        let rule = self.t.el.module.display_name(missing.rule)?;
-        Some(format!("`{rule}` could read `{}`, but there is no instance of `{}`", missing.of, missing.class))
+        self.says(missing)
+    }
+
+    fn missed(&mut self, rule: &Rule, of: Local, why: String) -> Missing {
+        Missing { rule: rule.id, why, of: self.t.show(of), at: self.spot.clone(), is_loop: rule.head == self.t.id("Loop::run") }
+    }
+
+    fn says(&self, missing: &Missing) -> Option<String> {
+        Some(format!("`{}` could read `{}`, but {}", self.t.el.module.display_name(missing.rule)?, missing.of, missing.why))
+    }
+
+    /// Everything has been read. Say which loops could have had better code, and why they don't.
+    pub(super) fn remark(&self) {
+        let mut remarks = self.t.el.module.remarks.borrow_mut();
+        for missing in self.passed.iter().chain(&self.missing).filter(|m| m.is_loop) {
+            if let Some(text) = self.says(missing) && !remarks.contains(&text) { remarks.push(text); }
+        }
+    }
+
+    pub(super) fn before(&self, line: &Line) -> Before {
+        Before {
+            log: self.log.len(), level: self.t.level(), facts: self.facts.len(), called: self.called.len(), missing: self.missing.len(), passed: self.passed.len(),
+            steps: line.steps.len(), scope: line.scope.clone(), spot: self.spot.clone(), deep: self.deep, placed: self.placed.clone(),
+        }
+    }
+
+    /// Take back all that came after `before`, with the refusal that ended it.
+    pub(super) fn take_back(&mut self, before: Before, line: &mut Line) {
+        self.forget(before.log);
+        self.t.ctx.truncate(before.level);
+        self.facts.truncate(before.facts);
+        self.called.truncate(before.called);
+        self.missing.truncate(before.missing);
+        self.passed.truncate(before.passed);
+        line.steps.truncate(before.steps);
+        (line.scope, self.spot, self.deep, self.placed) = (before.scope, before.spot, before.deep, before.placed);
+        *self.t.el.module.blamed.borrow_mut() = None;
+    }
+
+    /// Whether what this view stands for can be read in another way, if this one ends in a refusal.
+    pub(super) fn has_other_way(&self, view: &View) -> bool {
+        matches!(view, View::Run(key, view::Run::Same(rule, _)) if rule.asks() && self.chosen != Some((rule.id, *key)))
+    }
+
+    /// Read what a rule with an instance makes of an expression. That can have something in it that
+    /// can't be read, such as an operation on lanes that no instruction does. Nobody wrote that, so
+    /// then everything is as before, and the answer is what is there without this rule. The report
+    /// says why.
+    pub(super) fn or_without<T>(&mut self, view: View, line: &mut Line, read: impl FnOnce(&mut Self, View, &mut Line) -> Result<T>) -> Result<std::result::Result<T, View>> {
+        let View::Run(key, view::Run::Same(rule, _)) = &view else { return read(self, view, line).map(Ok) };
+        let (rule, key) = (rule.clone(), *key);
+        let x = self.view_term(&view)?;
+        let (before, chosen) = (self.before(line), self.chosen.replace((rule.id, key)));
+        let out = read(self, view, line);
+        self.chosen = chosen;
+        let e = match out { Ok(out) => return Ok(Ok(out)), Err(e) => e };
+        if !self.t.el.module.cant_read(&e) { return Err(e) }
+        self.take_back(before, line);
+        let why = format!("what it gives can't be read. {}", e.message);
+        let missed = self.missed(&rule, x, why);
+        self.passed.push(missed);
+        let e = self.t.exp(x);
+        let again = self.spelled(&e)?;
+        self.barred.extend([(rule.id, key), (rule.id, again)]);
+        self.view(e, line).map(Err)
     }
 
     /// Whether each number that a rule is about is in a word already, or is known.
@@ -531,6 +631,7 @@ impl Reader<'_, '_, '_> {
         let env = self.with(&terms);
         let mut out = [ty, e, f, ty];
         for x in &mut out[..3] { *x = self.t.term(&Src { x: *x, ..env.clone() })?; }
+        if rule.asks() { out[2] = self.taken_out(out[2])?; }
         if rule.sums() {
             // The proofs in the sums aren't in the numbers.
             out[1] = self.t.global_id(rule.head)?;
