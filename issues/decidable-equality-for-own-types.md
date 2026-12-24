@@ -1,6 +1,6 @@
 ---
 title: Compare values of your own type with == after generate decidable_eq
-status: open
+status: closed
 labels: [elaboration, library, lost-in-cutover]
 area: language
 created: 2026-12-24
@@ -47,3 +47,9 @@ the name is counted because the source doesn't have its body.
 ## Worth reusing
 
 `git show legacy-final-2026-12:lib/std/tactic/derive.hthr` (`decidable_eq`) and `git show legacy-final-2026-12:lib/_tests/std/tactic/decidable_eq_tests.hthr`.
+
+## Log
+
+- 2026-12-24: Done: the generator makes an instance of `DecEq` that takes the instances of the field types and of the parameters. Its test is an ordinary function, so
+  `heather run` and `by read` compile it for `Color` and `Point`. A type inside of another one takes too many steps to prove: [[compiler-steps-for-types-in-types]].
+  Still refused: [[generated-equality-with-a-proof-field]], [[generated-equality-for-many-constructors]]. Tests: `crates/k1-cli/tests/equality.hthr` and `equality.rs`.

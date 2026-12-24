@@ -71,7 +71,7 @@ Sizes are rounded up to one of 17 classes, and a page has blocks of one class. W
 
 | | |
 | --- | --- |
-| On Linux | `mremap` gives a page another address, and what it holds goes along. The assumption is one sentence in [mover.hthr](heap/mover.hthr). The calls themselves aren't written yet |
+| `Shelves` | on Linux, which gives a page another address, with what it holds (`mremap`). [shelves.hthr](heap/shelves.hthr) assumes only that a call changes no page but those that it names. If Linux refuses, the block is right too |
 | `Alone` | for a heap that has nothing but its own memory. It moves nothing, so such a block is refused |
 
 With a mover for as many pages as the heap has, only the number of free pages counts. It doesn't matter where they are.
@@ -92,7 +92,7 @@ The next section has a program on it. Another one is `six_runs` in [memory.hthr]
 
 To find a page, it looks at 2 words of the table for up to 16 MiB, and at 65 for 1 GiB ([how long that takes](../../../issues/heap-looks-at-every-page.md)).
 
-**What it can't do yet:** ask Linux for more memory.
+**What it can't do yet:** ask Linux for more memory. And the machine code for the two calls of `Shelves` isn't there ([what it needs](../../../issues/heap-asks-linux-to-move-pages.md)).
 
 ## A server in 1 MiB
 
@@ -122,7 +122,7 @@ The table is one block of the heap. For a new key without room it takes a block 
 
 **Why 6144?** The table grows from 21 words to 42, 84 and so on. For the step to 43,008 words both blocks have to be there, 42 pages and 84, and with the small blocks from the beginning the heap needs 130. It has 251 beside its own table. So this step never fails, and then there is room for 6144 entries. The next step would need 84 pages and 168, and 252 is one too many.
 
-This holds if somebody can put pages side by side, as on Linux. Without that it would depend on where the free pages are.
+This holds if somebody can put pages side by side. `linux_server_right` is the server with Linux doing that, whatever Linux answers. Without anybody it would depend on where the free pages are.
 
 | | |
 | --- | --- |
@@ -139,7 +139,7 @@ This holds if somebody can put pages side by side, as on Linux. Without that it 
 
 - **How long a search is.** It goes on until it finds the key or a place where the key would have to be. With a good hash that is a few slots. Nothing here says how good the hash is.
 - **That nobody makes it slow.** The hash has no seed. Somebody who can choose the keys can choose many with the same home, and then each search goes over all of them. For such keys take a tree, which only needs `Compare`.
-- **Everything twice.** Heather has a fast kernel and a small one that checks it. The small one gets 5 million steps for each theorem, and some of them don't finish: 71 about the hash tables ([why](../../../issues/small-kernel-opens-structures-first.md)) and 378 about the heap and the server on it ([why](../../../issues/small-kernel-opens-numbers-under-succ.md)). Those rest on the fast kernel alone.
+- **Everything twice.** Heather has a fast kernel and a small one that checks it. The small one gets 5 million steps for each theorem, and some of them don't finish: about the hash tables ([why](../../../issues/small-kernel-opens-structures-first.md)), and most about the heap and the server on it ([why](../../../issues/small-kernel-opens-numbers-under-succ.md)). [Their names](../../../crates/k1-cli/tests/unfinished/std.txt). Those rest on the fast kernel alone.
 - **Anything about bytes.** That a `Vec` is a pointer, a length and room, and that `push` moves it when it is full, is step 4 of the [order of work](../../../docs/native/memory-design.md#15-the-order-of-work).
 
 ## Around it

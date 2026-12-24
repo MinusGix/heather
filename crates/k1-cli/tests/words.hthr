@@ -162,3 +162,36 @@ fn lower_bound(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= len(xs)) → u6
 }
 
 theorem lower_bound_is: lower_bound([2, 3, 5, 8], 4, 4, by omega) == 2 { Refl() }
+
+namespace Bounds {
+    // An argument that is left out and `xs[i]` take the same proof: what is in scope, before `omega`.
+    fn item(xs: List<u8>, i: ℕ, h: i < len(xs) := by omega) → u8 { at(xs, i, h) }
+
+    theorem named(xs: List<u8>, i: ℕ, h: i < len(xs)): xs[i] = at(xs, i, h) ∧ item(xs, i) = at(xs, i, h) { ⟨Refl(), Refl()⟩ }
+
+    // Of two, the first. A name that is used again stands for the later one.
+    theorem first(xs: List<u8>, i: ℕ, h, g: i < len(xs)): xs[i] = at(xs, i, h) ∧ item(xs, i) = at(xs, i, h) { ⟨Refl(), Refl()⟩ }
+
+    theorem again(xs: List<u8>, i: ℕ, h: i < len(xs)): ∀ h: i < len(xs), xs[i] = at(xs, i, h) ∧ item(xs, i) = at(xs, i, h) { λ h => ⟨Refl(), Refl()⟩ }
+
+    // A condition and the bound of a loop have no name, and count too.
+    fn seven(xs: List<u8>, i: ℕ) → Bool { i < len(xs) && xs[i] == 7 }
+
+    fn seven'(xs: List<u8>, i: ℕ) → Bool { i < len(xs) && item(xs, i) == 7 }
+
+    theorem condition(xs: List<u8>, i: ℕ): seven(xs, i) = seven'(xs, i) { Refl() }
+
+    fn sum(xs: List<u8>) → u8 {
+        let mut s = 0;
+        for i in len(xs) { s := s + xs[i]; }
+        s
+    }
+
+    fn sum'(xs: List<u8>) → u8 {
+        let mut s = 0;
+        for i in len(xs) { s := s + item(xs, i); }
+        s
+    }
+
+    theorem loop(xs: List<u8>): sum(xs) = sum'(xs) { Refl() }
+}

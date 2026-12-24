@@ -57,7 +57,7 @@ theorem Deriv::sub<K: OrderedField>(hf: Deriv(d, f, p), hg: Deriv(d, g, q)): Der
 | A test in a statement | `g.edge(a, b)` where a proposition is expected means that it is true ([[bool-as-proposition]]). |
 | Parameters of a type | What it holds comes before the sizes, all in `<…>`: `Matrix<K, m, n>`, `Buffer<A, n>`, `Lanes<u32, 4>`, `Array<A, n>`. Round brackets are for a type that only has a number, `BitVec(8)`, and for one that says something, `Distance(g, s, a, d)`. |
 | Lists with a length | A `Vec<A>` grows. An `Array<A, n>` has exactly `n` items, and `[A; n]` is its short form, as in Rust. A `Matrix<K, m, n>` is one block, `items: Array<K, m * n>`, for proofs and for programs (2026-12-24). A `Vector<K, n>` belongs to linear algebra, with `x + y` and `x.dot(y)` (Minus, 2026-12-24). |
-| What belongs to a function | It stands below its name: `lower_bound::native` for its code, `lower_bound::time` for the theorem about its time, as `lower_bound::loop` already does (Minus, 2026-12-24). Today it is `lower_bound_native`, about 550 times. One script changes them all, once `claude/object-files` is merged. |
+| What belongs to a function | It stands below its name: `lower_bound::native` for its code, `lower_bound::time` for the theorem about its time, as `lower_bound::loop` already does (Minus, 2026-12-24). Today it is `lower_bound_native`, about 550 times. [scripts/native-names](../../scripts/native-names) changes them all, once `claude/object-files` is merged. |
 | An entry | `A[i, j]`, and `x[i]` in a vector. |
 | Code in documents | Follows the same rules as the library, also in sketches: `a * b` and `1`, not `M.mul(a, b)` and `M.one`. |
 
@@ -258,7 +258,7 @@ before the dot.
 | `fn empty → T` | 224 declared so, 402 as `fn empty() → T` | `fn empty() → T`, and `T::empty()` where it is used | `rename` finds the uses | Yes, and it is the same term |
 | `inst fn` around a dictionary | 253 | `instance`, unless its name is used | `rename` | Yes, the style guide says so already |
 
-`Buffer<A>(n)` and `Matrix<K, m, n>` are two ways to give a type its size, and an older type named `Buffer` has a third, `Buffer(A, n)`. All become `Buffer<A, n>` (Minus, 2026-12-24), as `Lanes<A, n>` is already. The list `Vector<A>(n)` becomes `Array<A, n>`. Who uses `Vector<A>(n)` is in [[methods-on-the-vector-type]].
+`Buffer<A>(n)` and `Matrix<K, m, n>` are two ways to give a type its size, and an older type named `Buffer` has a third, `Buffer(A, n)`. All become `Buffer<A, n>` (Minus, 2026-12-24), as `Lanes<A, n>` is already. The list `Vector<A>(n)` is `Array<A, n>` now, with `v[i]` and `v.push(x)`, in [array.hthr](../../lib/std/data/vec/array.hthr).
 
 The newer files have less of this, but not none. What the "files that show the style" have of it:
 
@@ -338,16 +338,18 @@ To talk about:
 
 | Remark | What to do | State |
 |---|---|---|
-| How are errors done, as in Rust? | `Result` and `?` for what can fail. A write that fails is remembered, and can't be forgotten: question 155 | `?` isn't built, [[question-mark-leaves-early]] |
-| `complain` asks for format strings | `f"cat: {name}: {why}\n"`, in the program and in the theorem: question 156 | [[format-strings]] |
+| How are errors done, as in Rust? | `Result` and `?`, also for `write` and `print`. "We don't want panics. Result. Println should give result too." | decided, [[question-mark-leaves-early]], [[defer-and-results-that-nobody-looks-at]] |
+| `complain` asks for format strings | `f"cat: {name}: {why}\n"`, in the program and in the theorem | approved, [[format-strings]] |
 | `show` and `one` are questionable names | One function, `print_file`, that returns a `Result`. Then `cat` is a loop with one `if let` | with `?` |
 | `map(files, shown)` | `files.map(shown)` | with the list pass, [[names-into-namespaces]] |
 | `joined` by receiver? | It joins a list of texts. With `map` in front of it, it is `files.flat_map(shown)`. The library has five such functions under four names (`joined` twice, `concat` twice, `list_concat_monoid`): one is enough, `xss.flatten()` | with the list pass |
-| `drained(Input::new(file))` | `drained` is what is left of a file after reading all of it, and `contents` what came out. Nobody asks for one alone, so they become one value: `Found { name, text, trouble }`. Then there is no `Pair<Text, Result<R, Error>>`, no `.fst`, and `shown`, `trouble` and `well` are gone | today |
+| `drained(Input::new(file))` | `drained` is what is left of a file after reading all of it, and `contents` what came out. A theorem about the good case needs neither: `disk.read_all(names) = Ok(texts)`. One about trouble gets one value, `Reading { name, text, trouble }`, since a file that breaks off has both | today |
+| What `cat_does` says is opaque | One theorem for each case that somebody asks about: `cat_joins` (all is well), and `cat_tells`, which goes through the answers `Ok(true)`, `Ok(false)` and `Err` and says what each means. The general one gives both | with the new `cat` |
+| `let was := (out: out.text, errors: errors.text)` is "beautiful" | Tuples whose parts have names | [[tuples-with-names]] |
+| What if one forgets to close a file? | It is an error, and `defer disk.close(file);` runs at every way out: question 157 | [[defer-and-results-that-nobody-looks-at]] |
 | Statements with `∧` on one long line | Each part on its own line, with the `∧` in front. A formatter rule: if a statement with `∧` breaks, it breaks at every `∧` of the outermost level | [[formatter-keeps-line-breaks]] |
-| Some of it should be abstractions | `Found` and `disk.found(names)` carry it. What `cat` does is then three lines | today |
 | `fn main` and `start` on one line | A signature breaks by what the parameters are, and then the body has lines of its own, too | [[formatter-keeps-line-breaks]] |
-| Proofs should be more programmatic, to be read naturally | They go along the program, loop by loop, in the names of the source | a design with several ways, [[proofs-that-follow-the-program]] |
+| Proofs should be more programmatic, to be read naturally | They go along the program, loop by loop, in the names of the source. `follow` is a tactic that opens the program in the goal, and ordinary theorems carry facts through its loops: no second language | a design with several ways, [[proofs-that-follow-the-program]] |
 
 `fn start` goes away when `main` gets its things by the names of its parameters (question 152).
 

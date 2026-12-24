@@ -43,7 +43,7 @@ fn cached_opaque_cutoff() {
 #[test]
 fn a_generated_proof_is_no_axiom() {
     let p = Project::new("generated");
-    let source = "inductive Color { Red, Blue } namespace N { struct P { x: Nat } generate ext(P); } generate decidable_eq(Color);";
+    let source = "import std::core; inductive Color { Red, Blue } namespace N { struct P { x: Nat } generate ext(P); } generate decidable_eq(Color);";
     let file = p.put("color.hthr", source);
     let (root, cache) = (p.0.to_str().unwrap().to_owned(), p.0.join("cache"));
     for _ in 0..2 {

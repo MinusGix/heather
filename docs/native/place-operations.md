@@ -31,13 +31,13 @@ In a type, `ref` is `place` or `look`. Each operation says which of them it take
 | `put(c)` | place, word or ref, owners → owners | write | it holds one, or nothing that is known | a store |
 | `swap` | place, place, owners → owners | two owned pointers change places, with all they own | both are owned pointers | two loads, two stores |
 | `surely_apart` | ref, ref → bit | "these are apart, here is the proof" | they are apart | nothing |
-| `lend(ways)` | owners, refs → owners | what the called routine sees: each lent thing as an owner of its own | every reference in them leads to something that is lent | nothing |
+| `lend(ways)` | owners, refs → owners | what the called routine sees: each lent thing as an owner of its own | each is one cell, and every reference in it leads to something that is lent | nothing |
 | `named(j)` | ref → ref | the lent thing number `j`, in the routine's names. It is the owner `j` there | always | nothing |
 | `into(ways)` | ref, refs → ref | any other place of ours, in the routine's names | it is `None`, or lies in something lent | nothing |
-| `take_back(ways)` | owners before, owners after, refs → owners | what we have after the call. What was lent for reading is as it was | each thing has the size that it had | nothing |
+| `take_back(ways)` | owners before, owners after, refs → owners | what we have after the call. Only what was lent for writing is new | each thing has the size that it had, its references lead to something that was lent, and what wasn't lent for writing is as it was | nothing |
 | `out_of(ways)` | ref, refs → ref | the routine's place, in our names | it is `None`, or lies in something lent | nothing |
 
-`c` is a word of some width, or a reference. `ways` says for each lent thing whether it is lent for reading. "Allowed" is `Fine`, a statement about values. **Whether the machine still has the right address is not in it.** That is what the check decides.
+`c` is a word of some width, or a reference. `ways` says for each lent thing what for: `write` (an `&mut`), `read` (an `&`), or `along`: an `&mut` that the routine needs only because something points into it, such as the list behind `it.at`. Nobody writes there. "Allowed" is `Fine`, a statement about values. **Whether the machine still has the right address is not in it.** That is what the check decides.
 
 **A place is one cell,** and a struct is lent as its fields. So `step` has the size of an element in cells and in bytes. For `struct { a: u64, b: u64 }`, `&mut xs[i].b` is `step(2, 1, 16, 8)` with the index `i`: elements of 2 cells and 16 bytes, and of these cell 1, which begins at byte 8. A wrong number isn't `Fine`, which `wrong_bytes` shows.
 

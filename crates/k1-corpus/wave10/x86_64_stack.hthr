@@ -5,7 +5,7 @@ inductive StackOp {
 }
 generate decidable_eq(StackOp);
 fn opcode(op: StackOp) -> Nat {
-    StackOp::decidable_eq(op, Load, Nat, |p: op == Load| 139, |q: (op == Load) -> Empty| 137)
+    DecEq::cases(op, Load, |t: Bool| Nat, |p: op == Load| 139, |q: (op == Load) -> Empty| 137)
 }
 fn operand(op: StackOp, rex, modrm, disp: Nat) -> List<Nat> {
     Cons(rex, Cons(opcode(op), Cons(modrm, Cons(36, Cons(disp, Nil)))))
