@@ -41,10 +41,11 @@ namespace BitLevels {
         rw(empty_eq(n));
         if small: n <= 64 { small } else {
             let words := (n + 63) / 64;
+            have enough: n <= 64 * words := by omega;
             have long: len(replicate(words, (0: u64))) = words := len_replicate(_, _);
             have room: (level(replicate(words, 0), empty(words))).room() = 64 * words := map_eq(λ k => 64 * k, _, _, long);
             rw(room);
-            by omega
+            enough
         }
     }
 

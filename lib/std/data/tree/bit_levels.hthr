@@ -221,8 +221,7 @@ namespace BitLevels {
     theorem has_insert(l: BitLevels, x, y: ℕ): x < l.room() → (l.insert(x)).has(y) = (if y = x { true } else { l.has(y) }) {
         match l {
             top(w) => λ h => BitVec::bit_at_with_bit(w, x, y, h),
-            level(ws, above) => λ h => {
-                have h: x < 64 * len(ws) := h;
+            level(ws, above) => λ(h: x < 64 * len(ws)) => {
                 has_replace(ws, above, _, x, _, true, y, Inl(by omega), BitVec::bit_at_with_bit(_, _, _, place_small(x)))
             },
         }
@@ -254,9 +253,8 @@ namespace BitLevels {
     theorem sums_insert(l: BitLevels, x: ℕ): Sums(l) → x < l.room() → Sums(l.insert(x)) {
         match l generalizing (x) {
             top(_) => λ _ _ => Triv,
-            level(ws, above) with (ih) => λ sums h => {
+            level(ws, above) with (ih) => λ(sums: Sums(level(ws, above)))(h: x < 64 * len(ws)) => {
                 let ⟨rest, covers, agree⟩ := sums;
-                have h: x < 64 * len(ws) := h;
                 have inside: x / 64 < len(ws) := by omega;
                 have up: x / 64 < above.room() := by omega;
                 let new := (word(ws, x / 64)).with_bit(x % 64);
