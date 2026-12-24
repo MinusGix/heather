@@ -140,7 +140,7 @@ In a project, `heather run` starts `main` of `src/main.hthr`, and `heather build
 - `out.write(text)` writes all of the text or says why it couldn't. The program above ends with 1 if its disk is full.
 - The proof (`--proof <file>` keeps it) covers the whole file: when Linux starts it, the program asks for exactly what `main` asks for and then for its end, whatever Linux answers.
   [What it rests on](../../docs/trust-base.md#programs-that-heather-run-starts) is what is written down about Linux and the processor.
-- `args: List<Text>` has the arguments of the command line, without the name of the program. *Example:* `fn main(args: List<Text>, out: &mut Output) { for a in args { let _ := out.write(a); } }`.
+- `args: List<Text>` has the arguments of the command line, without the name of the program. *Example:* `fn main(args: List<Text>, out: &mut Output) → Result<Unit, Error> { for a in args { out.write(a)?; } Ok(()) }`.
 - Not there yet: files to write to. A function that calls itself is refused, since no number says how much stack it needs.
 
 ## Building a C-callable object
@@ -168,8 +168,9 @@ In a project, `heather build` without a file compiles the functions in `exports`
 header to `target`. The first build or run checks `lib/native`, which takes about a minute, once for all projects.
 
 - The output names the processors that the code is for: every 64-bit x86 processor, on Linux.
-- An exported function can call others, and itself. A function that is called needs `register native` for its code in Heather. The header says how many bytes of stack a function
-  uses, unless it calls itself, since then that depends on the arguments.
+- An exported function can call others, and itself. The others are written into it, but for those that call themselves. If all in one would be too much for a proof, `heather build` keeps some
+  functions apart, and `--report` says which and why. `register native` keeps a function apart in any case, for example because others call it, too.
+- The header says how many bytes of stack a function uses, unless it calls itself, since then that depends on the arguments.
 - A list is passed as a pointer and a number of items. `NULL` is fine for an empty one. A `Bool` argument is a `uint64_t` that is 0 or 1.
 - A result with several constructors is a struct. Its `way` says which one it is, with names such as `memchr_None` and `memchr_Some` from the header.
 - C can't pass proofs. So before anything else the code tests the preconditions that it can, the proofs inside of a struct such as `struct Digit { value: u64, small: value < 10 }`, and that a buffer that changes has no byte in common with another one. If a test fails, the program stops there with an illegal instruction (`SIGILL`).
@@ -178,7 +179,7 @@ header to `target`. The first build or run checks `lib/native`, which takes abou
 - `--report` also says how well the optimizer did: a line for each function with the operations in a round of its loop before and after, what saved most and what is left, and three facts that would help most.
   `--report=sum` says all about one function: each step with the theorem behind it and its place in your file, each test that is gone since it always holds, and each fact that would make the code better, such as `(x + y) <= 255` for `(x + y) & 255`. After an `if` that tests a fact, it is known.
   `--report --json` prints that for every function, for a script. A name such as `v5` stands for a value of a loop. Gains are guesses, by a price for each operation. `--without RULE` compiles without a rule, so that one can measure it.
-  The kernel runs the compiler for the proof, with at most 100 million steps for each function. `--report` names the functions that need more than 75 million, and `steps` in the JSON has the number for each. [More about it](../../docs/native/compiler-design.md#what-the-optimizer-says)
+  The kernel runs the compiler for the proof, with at most 100 million steps for each function. `--report` names the functions that need more than 75 million, and `steps` in the JSON has the number for each. The report itself may take ten times as long. [More about it](../../docs/native/compiler-design.md#what-the-optimizer-says)
 - [What the proof rests on](../../docs/trust-base.md#object-files) is short, and worth reading.
 - An export with the name of a C library function, such as `memchr`, replaces it in the whole program. Compile the callers with
   `-fno-builtin`, or choose another name. In a static program the C library calls the new one too, with its own arguments, and `memcmp` can then crash. So choose
