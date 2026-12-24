@@ -196,6 +196,57 @@ A `Method` is *done* or *ask, and go on with the answer* ([methods.hthr](../../l
 
 **What it is good for** is the other direction: "no method needs fewer". For binary search that is proved. For sorting, `log₂(n!)` would be a statement about all values of the type `Method<K × K, Bool, List<A>>`.
 
+## 5½. A variant of the third way: a list, and not a number
+
+Minus, 2026-12-24, on the third way: "In some ways this is just ability to work with high level syntax tree but without funext getting in the way... unsure on this whole setup", and "I'm just generally uneasy". So this is open.
+
+**It isn't funext.** Heather has none ([the trust base](../trust-base.md)). `no_count` has the proof `Refl()`: the kernel computes, and a `let` that nobody uses is gone. To tell the two programs apart, computing would have to change what something is.
+
+**What Heather could write instead** is what the program asks on its way, beside its result:
+
+```heather
+struct Trace<Q, R> { result: R, asked: List<Q> }
+
+theorem look: merge::trace(λ(n: ℕ) => n, [1, 4], [2, 3]) = Trace { result: [1, 2, 3, 4], asked: [(1, 2), (4, 2), (4, 3)] } { Refl() }
+
+theorem merge::trace_is<A, K: Compare>(key: A → K, xs, ys: List<A>): (merge::trace(key, xs, ys)).result = merge(key, xs, ys)
+```
+
+- **The kernel checks the result** (`trace_is`). A generator that takes a wrong branch is found out. A question that is missing from the list, or stands there twice, isn't.
+- **One can look at it,** and see which questions they are. A number can't be looked at.
+- **Counting is `len`,** and needs no new word in the language. Other questions about the same list are possible: that a search looks at each byte once, or that no question depends on a secret.
+
+[trace.hthr](../../examples/loops-sketch/counting/trace.hthr) has it by hand for `merge`, with a bound, and for a `merge` that looks twice.
+
+## 5¾. The general form: a language that somebody makes up
+
+Minus, the same evening: "computational complexity is considering 'compiled to this particular abstract IR', so how do we give a high-value general way to compile particular functions to your custom IR. So then you can do varying sorts of cost-models high above CPU-land?" And: "the mathematical reality is real and functions referenced are real".
+
+**The compiler has no trouble with two texts of one function,** because it never speaks about the text. `Native(merge)` is a value: machine code, with a proof that it computes `merge`. `merge_twice` is the same function, so either code is code for both. The time is a statement about the code.
+
+**Complexity can be said the same way:** *there is a program in this language that computes `merge`, and it costs at most this*. That is about the function, so equal functions may share it, as in the textbooks, where a problem is in P and not a text. The text only helps to find the program.
+
+[languages.hthr](../../examples/loops-sketch/counting/languages.hthr) has it for `merge`, and all of it checks:
+
+```heather
+struct Language { Gives: Type → Type, done: ∀ A: Type, A → Gives(A), then: ∀ A, B: Type, Gives(A) → (A → Gives(B)) → Gives(B) }
+
+fn merge::program<A, K>(L: Language, before: K → K → L.Gives(Bool), key: A → K, xs, ys: List<A>) → L.Gives(List<A>)
+
+theorem merge::program_is<A, K: Compare>(key: A → K, xs, ys: List<A>): merge::program(plain, le, key, xs, ys) = merge(key, xs, ys)
+```
+
+- **One program for every language that has a `before`.** In `plain` it is `merge` itself, and the kernel checks it. In `priced` it gives a number beside the result, in `traced` the list of §5½.
+- **It can't cheat.** `K` has no order here, so the only way to an answer is to ask.
+- **A reduction is a program too.** `earlier` compares two dates with at most two or three questions about numbers. Give it to `merge::program` as its `before`, and the price is in numbers.
+
+**Open:**
+
+1. **What is free?** Here building a list costs nothing. A language has to say what costs, and Heather should name in the statement what was taken as free. Where numbers are the real ℕ, a program could compute `a % b` by itself and not ask.
+2. **`gcd`** ends because `a % b < b`. So an answer has to come with what it means. Not tried.
+3. **Theorems about all programs of a language,** such as "no program needs fewer", want a program as data. `Method` (§5) is that, and leads to every other language. How the two fit together isn't written down.
+4. **Who writes `merge::program`?** `by read` goes through a function in the same way, and what to do with each part is said by theorems of the library (`register native`). It knows one language. Rules for each language would be the general form. That is large, and by hand one can learn first what it has to do.
+
 ## 6. Side by side
 
 | | From outside | Calls as a value | **Heather writes the count** | A method that asks |
@@ -226,7 +277,7 @@ A `Method` is *done* or *ask, and go on with the answer* ([methods.hthr](../../l
 
 ## Questions
 
-**204.** Should Heather write the function that counts? *Recommended: yes, the third way.*
+**204.** Should Heather write the function that counts? *Recommended by the costs session: yes, the third way. The coordinator would rather have the general form of §5¾, tried by hand first.* In discussion with Minus.
 
 And how should the line read? The words are open. Three that would work:
 
