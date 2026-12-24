@@ -479,6 +479,12 @@ namespace Buffered {
         Refl()
     }
 
+    // One that fits into the page.
+    theorem write_short<W: Write>(inner: W, waiting, t: Text, short: len(waiting) + len(t) < page): write(Buffered { inner: inner, waiting: waiting, trouble: None }, t) = (Ok(()), Buffered { inner: inner, waiting: waiting ++ t, trouble: None }) {
+        rw(write_next(inner, waiting, t));
+        if h: len(waiting) + len(t) < page { Refl() } else { false_elim(h(short)) }
+    }
+
     // One that fills the page.
     theorem write_full<W: Write>(inner: W, waiting, t: Text, full: ¬len(waiting) + len(t) < page): write(Buffered { inner: inner, waiting: waiting, trouble: None }, t) = match W.write(inner, waiting ++ take(t, page - len(waiting))) {
         (Ok(_), inner) => write(new(inner), drop(t, page - len(waiting))),

@@ -5,6 +5,7 @@
 import std::word;
 import std::world::disk;
 import std::world::output;
+import std::world::paged;
 import self::copies;
 import self::files;
 import self::forms;
@@ -26,3 +27,6 @@ register native output_all::native;
 register native errors_all::native;
 
 register native number_of::native;
+
+// Texts that are joined need no place: they go into the page one after the other.
+register native Paged::write_append;
