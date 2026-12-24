@@ -68,7 +68,7 @@ New code should use these files. The older ones stay until someone moves what de
 | Older | Instead |
 | --- | --- |
 | `data/set/finite.hthr` (laws of an abstract finite set, up to `Iff`), `data/set/dec.hthr` | `set.hthr` |
-| `fold_perm` and the sums over a list in `algebra/finite_fold.hthr` | `sum.hthr`. Sums over a finite *type* stay there |
+| `algebra/finite_fold.hthr`, sums over a list and over a finite type | `sum.hthr`. For a type with a list `d` of its values it is `d.elems.sum(f)` |
 | `occurrences` in `core/perm.hthr` | `List::count` |
 | `Sorted` and insertion in `data/vec/sorting.hthr` | `sorted.hthr` |
 | the pigeonhole and size theorems in `core/fintype_card.hthr` | `counting.hthr` |
