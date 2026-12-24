@@ -306,6 +306,8 @@ A theorem names those that it uses, as in `copy_on_linux<R: Gives, F: Takes, D: 
 - *That input ends*, and that signals do, looks like an assumption, since the classes have a number that gets smaller. It isn't one. The theorem above speaks of the first `n` calls, and for those one can take
   things that end after the run's answers so far.
 
+For a program that Linux started, there is also [what it gives a new program](#14-what-machine-code-has-to-give) (point 5), and that it leaves the program alone and answers its calls (point 3).
+
 `heather check` should list what a theorem assumes, as it does for axioms. The [trust base](../trust-base.md) has to say which ones the tests
 compare with a real kernel.
 
@@ -657,8 +659,9 @@ answers that it got. `calls_so_far` in [`pretend.hthr`](../../lib/std/world/pret
 | [`Linux`](../../lib/x86/Thread/Linux.hthr) | One table with a line for each call: its number, the bytes that Linux may fill, and whether it comes back |
 | [`Proceeds`](../../lib/x86/Thread/Proceeds.hthr) | **What to prove about a program**, as above: for lists of answers, with nothing about runs or the kernel in it |
 | [`SystemCalls`](../../lib/x86/Thread/SystemCalls.hthr) | A rule for each call: `writes`, `reads`, `exits` |
-| [`WholeRun`](../../lib/x86/Thread/WholeRun.hthr) | **What follows for a run.** `calls_of_a_program`: a program with `Proceeds` for all lists of answers does, at any time of any run, what `Stopped` says for the answers of this run, and gets to its next call. `calls_of_a_plan` is the same for a program with a plan: what it asks of each thing, and which thing comes last |
-| [`Outside`](../../lib/x86/Thread/Outside.hthr) | The standard output and input as lists of answers, for `main` in Heather. `calls_of_main`: all calls of a run, the next one included, are the first that `main` makes with these answers |
+| [`WholeRun`](../../lib/x86/Thread/WholeRun.hthr) | **What follows for a run.** `calls_of_a_program`: a program with `Proceeds` for all lists of answers does, at any time of any run, what `Stopped` says for the answers of this run, and gets to its next call. A `World::Plan` says what a program asks of each thing, and which thing comes last |
+| [`Image`](../../lib/x86/Thread/Image.hthr), [`Start`](../../lib/x86/Thread/Start.hthr) | What a program has in memory when it starts, and **the theorem from there**: `Process::follows` for any program, and `Process::follows_plan` for one with a plan |
+| [`Outside`](../../lib/x86/Thread/Outside.hthr) | The standard output and input as lists of answers, for `main` in Heather. `Process::follows_main`: all calls of a run, the next one included, are the first that `main` makes with these answers |
 | [`Talks`](../../lib/x86/Thread/Talks.hthr), [`Conversation`](../../lib/x86/Thread/Conversation.hthr) | The step in between, about calls and answers in one row. Nobody has to use it |
 | [`Hello`](../../lib/x86/Thread/Programs/Hello.hthr) | `out.send(b"Hello!\n")` as a whole program, from the function in Heather down to the calls on the full machine. The 33 bytes of code were written by hand, and make the same two calls on a real Linux |
 | [`WriteAll`](../../lib/x86/Thread/Programs/WriteAll.hthr) | `File::send_all` as a program: Linux may take a part of the text, be interrupted, or refuse, and what it asks next depends on that. [`SendAll`](../../lib/x86/Thread/SendAll.hthr) says for the function in Heather which calls it makes with which answers |
@@ -677,7 +680,7 @@ Nothing here depends on [question 150](../questions.md). A loop needs no conditi
 *Assumed of the kernel* (`Heeds`, with the table in `Linux`): if a thread is back from a call, it shows its old view but for RAX, RCX, R11, the flags and the bytes that this call may fill. Nobody promises that it comes back.
 A call that Linux starts again by itself, as after a stop and `fg`, counts as one. The thread has no handlers for signals.
 
-*What the compiler has to give for this:* `Proceeds` for the code of `main`, for all lists of answers. From it, `calls_of_a_plan` gives the calls of every run, or `calls_of_main` if the output is all that `main` is lent. `Proceeds::runs` takes what the compiler proves already, `Eventually` up to the next
+*What the compiler has to give for this:* `Proceeds` for the code of `main`, for all lists of answers. From it, `Process::follows_plan` gives the calls of every run, or `Process::follows_main` if the output is all that `main` is lent. `Proceeds::runs` takes what the compiler proves already, `Eventually` up to the next
 `SYSCALL`. `Proceeds::then` puts pieces together.
 
 **4. What each operation of the library becomes:**
@@ -695,10 +698,37 @@ A call that Linux starts again by itself, as after a stop and `fg`, counts as on
 | `Tell::tell(clock)` | `clock_gettime` (228) with `CLOCK_MONOTONIC` | It fills 16 bytes |
 | the answer of `run` | `exit_group` (231) | |
 
-**5. The start.** `calls_of_a_program` begins at a time where the thread shows a view (`Stands`), and its rights name `Feature::syscall`. That adds one condition to the start: the kernel has turned `SYSCALL` on (EFER.SCE, with a proper address in
-LSTAR) and FRED off, which would send it elsewhere (`Switches::calls`). Nothing else is new. At the entry RSP points to the number of arguments, and their addresses follow. Each ends with a zero byte, and the first one is the name of the program, which `main` doesn't get.
-`input`, `out` and `errors` are the descriptors 0, 1 and 2. `disk` and `clock` need no register at all.
+**5. The start. This is built** (2026-12-24), in [`Start`](../../lib/x86/Thread/Start.hthr). `Process(…, program, command)` says that Linux started this program with this command, and a theorem about a program begins there. The one of `Pass` reads:
+
+```heather
+theorem on_machine(…, cat: Process(n, cfg, program, command), …, did: cat.Did(calls, u)): cat.Next(World::Planned(whose, plan), calls, u)
+```
+
+In words: `cat` is a process of this program, started with any command, and until `u` it `did` these calls. Then it gets to its next call, and all of them together are what the plan says. Registers and memory aren't in it.
+
+*What Linux gives a new program* is one record, `Linux::Begins`, with a line for each point:
+
+| Assumed | Where it is written down |
+| --- | --- |
+| The first instruction is the one that the file names | ELF gABI, `e_entry` |
+| Every byte of the file's parts is in memory at its address. The program may read them, and run or write those of which the file says so | gABI, `PT_LOAD` and `p_flags` |
+| The stack is somewhere else, below 2^47, and isn't code. There is as much of it below RSP as the program needs, up to 8 MiB unless Linux is told otherwise | elf(5), `PT_GNU_STACK`; execve(2); getrlimit(2) |
+| RSP is a multiple of 16 | System V ABI for AMD64, 3.4.1 |
+| RSP points at the number of words of the command. Then come their addresses and a zero, then the addresses of the settings (the environment) and a zero. At each address is the text, with a zero at its end and none inside | the same, "Initial Process Stack" |
+| `SYSCALL` works: EFER.SCE is on, with a proper address in LSTAR, and FRED is off, which would send it elsewhere (`Switches::calls`) | the same, A.2.1 |
+
+*Not said*, so a program can't rely on it: every other register, the stack below RSP, and what comes after the settings. The ABI says a little more: string instructions go forwards, floating point has its usual modes, and RDX may have a function
+to call at the end. That can come into the list when a program needs it.
+
+*What follows from the list* and was an assumption before: what the program may do with each byte of its memory (`Image::rights`), that nothing it can write is code, and that it can't write its constants.
+
+*Can all of it be true?* If not, a theorem about a process would say nothing. [`Started`](../../lib/x86/Thread/Programs/Started.hthr) has a memory for `./hello a bc` where all of it holds, whatever is in the other registers. And a program that writes out its own stack
+was started 205 times on Linux 6.18, with up to 500 arguments: RSP, the number, the addresses and the texts were as the list says. That was tried by hand and isn't in the suite.
+
+The first word is the name that the program was started with, which `main` doesn't get. Linux adds an empty one if there is none, since version 5.18. `input`, `out` and `errors` are the descriptors 0, 1 and 2. `disk` and `clock` need no register at all.
 A write to a pipe that nobody reads any more ends the process with SIGPIPE. For the theorem that is a run that isn't over. If the program should get an error instead, the start has to ignore that signal (`rt_sigaction`, 13).
+
+*Where the file ends.* `Image` is what a file says: where to start, and the parts with their addresses and bytes. That a file on the disk says so is for the format (`lib/native/executable`), and nothing here assumes it.
 
 **6. What these programs need from the compiler besides:**
 
