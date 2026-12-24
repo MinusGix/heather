@@ -1,6 +1,6 @@
 # How much work a program does
 
-Status: built 2026-12-24, in [lib/std/cost](../../lib/std/cost/README.md). What is left and the questions for Minus are at the end.
+Status: counting questions and rounds is built, in [lib/std/cost](../../lib/std/cost/README.md). The running time of compiled code is [proposed](#is-that-the-real-complexity), and is to become the main way.
 
 ## In short
 
@@ -9,7 +9,7 @@ Status: built 2026-12-24, in [lib/std/cost](../../lib/std/cost/README.md). What 
   lends one that also counts. It is the same `merge_sort` both times.
 - **Loops are counted from outside.** A `while` in `f` is a value, `f::loop`. How many rounds it makes and what they cost are functions of that value, so the program stays as it is.
 - **No effects, no second kind of function, and no change to the language.**
-- **What this can't see:** work that is neither lent nor in a loop, and seconds. For those there is the compiler's own language (§6), later.
+- **What this can't see:** work that is neither lent nor in a loop. So it isn't the running time. That comes from the compiler's own language ([below](#is-that-the-real-complexity)), for ordinary functions with nothing handed in.
 
 | Proved about the function that one runs | |
 | --- | --- |
@@ -118,6 +118,76 @@ theorem search_cost(meter: Meter(spent, λ _ => price), …): {
 | §4, a second function | `search::cost(xs, key)`, made by Heather from the text of `search`. The program in step 1 stays as it is | the theorem is about `search::cost`. That it counts what `search` does is a matter of trust in whoever makes it. As a tool that writes step 3 from step 1, with a proof that they belong together, it would be good to have |
 | §5, steps in the type | `fn search(…) → Steps<ℕ>`, and `step(1);` before each question | whoever calls it has `Steps` in the type too, so there are two versions of everything |
 | §6, count the machine's work | `Cost(model, code(search), …) <= 9 * width(n) + 4`, say | the numbers change with every compiler. It sees everything, and isn't built |
+
+## Is that the real complexity?
+
+Minus, 2026-12-24: "you need a really rather generic implementation to measure it properly. The idea however is neat. And, fundamentally is this the 'real' complexity or something else? [...] Should we instead define it via IR? [...] It works but seems hard to apply to real code."
+
+**It isn't the running time.** The search above shows it. It works on a `List`, and `xs[middle]` in a linked list has to walk there from the front. So it asks 20 questions about a million elements, and as written it would take between one and nineteen million steps. The theorem is true and says nothing about that.
+
+Three different things are called complexity:
+
+| | What it is | Good for |
+| --- | --- | --- |
+| **Questions asked** | how often a method uses what it was handed | "no sort can do with fewer than `log₂(n!)` comparisons", or how often a program reads from a disk |
+| **Operations done** | what the compiled program does: each operation, test and jump, with a price | what a textbook means by "it runs in `O(log n)`", with the constant |
+| **Nanoseconds** | what a processor takes, with its caches and its guesses | measured, in the [race](../../bench/README.md). A theorem can only be about a model of a processor |
+
+So far the library has the first. **The second should be what "running time" means in Heather** (proposed, question 190).
+
+### The same search, as one writes it
+
+[`lower_bound`](../../bench/programs/lower_bound/lower_bound.hthr) is in the race against C and Rust. It is an ordinary function with nothing handed in, and it stays exactly like this:
+
+```heather
+fn lower_bound(xs: List<u32>, n: u64, c: u32, fits: n.toNat() <= len(xs)) → u64 {
+    let mut lo = 0;
+    let mut hi = n;
+    while lo < hi && hi <= n {
+        let m = lo + (hi - lo) / 2;
+        if xs[m] < c { lo := m + 1; } else { hi := m; }
+    }
+    lo
+}
+
+fn lower_bound_native → Native(lower_bound) { by read }
+```
+
+`lower_bound_native` is built today. It holds the program in the compiler's language, which is *data*, and the proof that it computes `lower_bound`. Here is why the trap of §1 is gone: a search that asks twice is the same function, but its code is different data, and may have another time.
+
+**1. What the compiler works out.** One round has at most 9 operations: two `<` or `<=`, the `&&`, `hi - lo`, `/ 2`, `lo +`, the load `xs[m]`, `< c` and `m + 1`. After the optimizer it is 7. Both numbers are [checked today](../../lib/native/examples/optimized.hthr#L135), by computing:
+
+```heather
+theorem lower_bound_less: (before(work, lower_bound_native), after(work, lower_bound_native)) == ((0, 9), (0, 7)) { Refl() }
+//                                                                    outside of loops ^  ^ inside
+```
+
+**2. What a person proves,** about the ordinary function: how many rounds there are. That is the idea of the algorithm, and nothing else is in it. This way exists too (§3, [Euclid's algorithm](../../lib/std/cost/euclid.hthr)):
+
+```heather
+theorem lower_bound_rounds(…): Loop::round_count(lower_bound::loop, …) <= n.log2() + 1        // each round leaves at most half
+```
+
+**3. Both together,** which isn't built:
+
+```heather
+theorem lower_bound_time(…): lower_bound_native.time(xs, n, c) <= 9 * (n.log2() + 1) + 3      // the last test has 3
+```
+
+For a million elements that is at most 183 operations. With a price list in place of "1 for each", it is another number of the same kind. A list that says 1 for a load and 0 for everything else counts how often memory is read, and one that only has a price for `< u32` counts comparisons. So this also gives the first kind of number, for a program that nobody had to rewrite.
+
+### What has to be built
+
+1. `time` for the compiler's language, beside [`Goes`](../../lib/native/code.hthr), which says what code does. Each operation adds its price, a test adds the way that is taken, a loop adds up its rounds, a call adds the time of what is called.
+2. One theorem for all loops: the time is at most *rounds × the dearest round + the rest*. The dearest round is computed from the code. For a loop in a loop the inner time is part of the price of an outer round, and may depend on it, so there it is a sum.
+3. The link between a loop in the source and its loop in the code: they make the same rounds. The reader makes one loop for one loop, but its proof only speaks of results today. *This is the uncertain part.* If it is hard, the rounds are proved about the code's loop, with the same measure.
+4. The optimizer: a theorem for each pass that the time doesn't grow. Until then one can ask for the time of the code after the optimizer, which has other loops if it unrolled some.
+5. Later: at most `k` machine instructions for each operation, so that the bound holds for the bytes.
+
+**What it can't do.** A function that isn't compiled has no running time. That is most of the library today: everything on ℕ and on linked lists. I think that is honest, because whether `xs[i]` is one step depends on how `xs` is kept. For such functions there are only the rounds of their loops and the calls of what they are handed. Functions that call themselves
+need a recurrence, which can be made from the code as in §4, and there with a proof.
+
+**What becomes of `lib/std/cost`?** Rounds, sums, recurrences and growth are needed either way. `Operation` stays for claims of the first kind, and for programs that are handed something anyway, such as a sort with the caller's own comparison. No other code is rewritten to have one. A plain `sort(xs)` is then simply a plain sort.
 
 ## 1. The problem
 
@@ -415,29 +485,18 @@ All of it is in `lib/std/cost` and doesn't depend on §2. It holds in any ordere
 
 - **What the vector holds.** That it holds what was pushed is shown by an example, and not proved.
 - **Long sequences in a union-find.** Each `find` climbs at most `log₂ n` steps. Because `find` shortens the way for later ones, many of them need far fewer together. That proof is long and isn't here.
-- **Compiled programs** (§6). It waits for `Cost(model, code, values)`, and for a compiler that reads calls of something lent.
+- **Compiled programs.** [What has to be built](#what-has-to-be-built).
 - **The rules of functions that call themselves** are written by hand (question 192).
 - **More of the small kernel.** 32 of the proofs take it more than 20 million steps, mostly because of [one known cost](../../issues/small-kernel-repeats-shared-terms.md). Those rest on the fast kernel alone.
 
 ## Questions for Minus
 
-**190. Is lending what is counted, with loops counted from outside, the way for Heather?** The rest of the library would follow it, as in the three programs of §2.
+**190. Is "running time" the number of operations of the compiled program?** [The section above](#is-that-the-real-complexity) has the example.
 
-- (a) Yes. *Recommended.*
-- (b) The second function of §4, made by the elaborator.
-- (c) Only bounds on compiled code (§6).
+- (a) Yes. What is handed in and counted stays for claims about a method, and no other code is written that way. *Recommended.*
+- (b) Lending as the main way, and compiled code later.
 
-**191. What does everybody else call?** `merge_sort(&mut before, xs)` is for whoever has a comparison of their own. For the others:
-
-```heather
-fn sort(xs: List<ℕ>) → List<ℕ> {
-    let mut before = Plain { does: λ(p: Pair<ℕ, ℕ>) => leb(Succ(p.fst), p.snd) };
-    merge_sort(&mut before, xs)
-}
-```
-
-- (a) Both, and the plain one is made like this. All that is proved about `merge_sort` holds for it. *Recommended,* for the few functions where the number of calls matters.
-- (b) Only the plain one, with the lent form in a file for proofs. Then nobody can lend a comparison of their own, such as one that reads a file.
+191 is gone with (a): a plain `sort(xs)` needs nothing handed in.
 
 **192. Should Heather make the rule of a function that calls itself?** "Probably" (Minus, 2026-12-24). The previous toolchain had it as `f::induct` and `induct f(x)`, with [a design](../tactics/functional-induction-design.md). For `merge` it says: "to show something of every call, show it of each way through the body, and assume it of the calls inside". By hand it is about 50 lines of `merge_sort.hthr`, an eighth.
 
