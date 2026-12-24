@@ -2,7 +2,7 @@
 title: A declaration starts again when it needs an import that isn't loaded
 status: open
 labels: [elaborator,modules,performance]
-area: elaborator
+area: language
 created: 2026-12-23
 updated: 2026-12-23
 ---

@@ -1,11 +1,11 @@
 ---
 title: Design runtime fn setups: fragment, judgment, soundness once, lowering
-status: open
+status: closed
 labels: [design,native,metaprogramming,compiler]
 area: heather-in-heather
 milestone: [nh-front]
 created: 2026-10-31
-updated: 2026-11-01
+updated: 2026-12-24
 ---
 
 Round R4 of `docs/native/compiler-milestones-proposal.md` (§4, §7): the design round for `hih-native-heather`.
@@ -33,3 +33,4 @@ Minus has decided the note, and [[runtime-fn-default-setup]] states its scope ag
 - 2026-10-31: 2026-10-31: Design note written: `docs/native/runtime-fn-setups-design.md` (PR on `claude/project-thread-spds80`). A setup is a record (judgment with reasons, lowering, `sound` proved once) over one reflected language `rt`; reflection is a Heather generator over new host requests; each function is tied to its reflection by one pin by conversion, and the lowering is proved once (route 2). Six decisions in §14 wait on Minus. Follow-ups filed: [[runtime-body-reflection-requests]], [[runtime-fn-reflected-language]], [[runtime-default-setup-soundness]], [[declaration-prefix-generators]], [[function-ir-multi-word-calls]], [[runtime-nat-checked-arithmetic]]; [[runtime-fn-default-setup]] narrowed to the integration slice.
 - 2026-11-01: R5c landed ([[declaration-prefix-generators]], docs/metaprogramming/value-definitions-design.md §3); the generator receives the declaration's name and looks up its `GlobalRef` (design §9.1 updated).
 - 2026-11-05: gardener: cites a file it shares with [[effects-uniqueness-surface]] (`lib/native/native_build.hthr`).
+- 2026-12-24: Closed: this can't come up any more. The design of runtime fn and its setups. docs/native/compiler-design.md §2 and §5: ordinary functions compile, with no marker

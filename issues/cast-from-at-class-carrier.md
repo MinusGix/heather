@@ -1,10 +1,10 @@
 ---
 title: cast_from and cast_to at a class carrier
-status: open
+status: closed
 labels: [tactics,casting]
 area: tactics
 created: 2026-10-31
-updated: 2026-10-31
+updated: 2026-12-24
 ---
 
 Split from [[cast-reading-at-class-carrier]], which landed `ring`,
@@ -34,3 +34,4 @@ Wanted when a generic proof carries a cast fact by name rather than by
 ## Log
 
 - 2026-11-05: gardener: cites a file it shares with [[cast-carrier-reader]] (`lib/std/tactic/cast.hthr`).
+- 2026-12-24: Closed: merged into [[cast-carrier-reader]]. Same tactic, for a class; it is point 2 of the new text.

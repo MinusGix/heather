@@ -1,10 +1,10 @@
 ---
 title: compile-x86 maps twice what it holds: the 8 GiB rail is met on the allocator's reservations
-status: open
+status: closed
 labels: [native,compiler,performance]
 area: heather-in-heather
 created: 2026-11-14
-updated: 2026-11-14
+updated: 2026-12-24
 ---
 
 `heather compile-x86` on the linked SHA-256 compression maps about twice
@@ -139,3 +139,4 @@ middle two.
 ## Log
 
 - 2026-11-14: The time side of the optimizer's reads is its own issue: [[optimizer-search-answers-memo]] (a warm compile evaluates every search again; remembering an answer is safe because the certificate checks what it made).
+- 2026-12-24: Closed: this can't come up any more. The command is gone, and the new compiler's checks stay far below the limit. Checking the examples of lib/native/machine under scripts/capped mapped 2.9 GiB of the 8 when the time limit ended it; docs/native/compiler-design.md §12 has the limit that matters now

@@ -1,9 +1,9 @@
 ---
 title: Compose Wp views over disjoint regions (separating product)
-status: open
+status: closed
 labels: [native,memory,proofs]
 created: 2026-10-22
-updated: 2026-11-09
+updated: 2026-12-24
 area: heather-in-heather
 milestone: [hih-memory-model]
 ---
@@ -50,3 +50,4 @@ to avoid; the general piece is a separating product.
 ## Log
 
 - 2026-11-09: 2026-11-09: footprints, their disjointness and the packing of regions are filed as [[address-interval-sets]] (docs/surveys/native-mathematics-survey.md §4); build the local views over them.
+- 2026-12-24: Closed: done. A proof about some memory holds inside more memory, and areas that are apart are one notion. lib/x86/Thread/Inside.hthr, inside; lib/x86/Thread/Ranges.hthr, Apart

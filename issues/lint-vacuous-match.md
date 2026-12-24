@@ -1,11 +1,11 @@
 ---
 title: "Lint matches whose reachable arms do no meaningful case analysis"
-status: open
+status: closed
 labels: [tooling,lint,frontend,patterns,proofs,ergonomics]
 area: language
 blocked-by: [lint-review-only-mode]
 created: 2026-08-22
-updated: 2026-08-22
+updated: 2026-12-24
 ---
 
 A match can remain after a proof refactor even though every reachable arm has
@@ -53,3 +53,4 @@ a narrower definitionally verified subset proves useful.
 - 2026-08-22: Filed from the clean-stdlib lint review. The issue records the
   intensional caveat rather than silently equating identical branch behavior
   with definitional equality.
+- 2026-12-24: Closed: merged into [[lint-roadmap]]. All arms the same is in its table.

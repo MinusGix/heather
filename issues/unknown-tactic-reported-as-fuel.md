@@ -1,10 +1,10 @@
 ---
 title: A module's first tactic can run out of steps before it starts
-status: open
+status: closed
 labels: [elaborator,diagnostics]
 area: language
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-24
 ---
 
 With `std::num` imported, a tactic name that doesn't exist is reported as a
@@ -41,3 +41,7 @@ which may need more than gas.
 
 Using `CERTIFICATE_GAS` there gave the right message for the example above. The
 suite has not been run with it.
+
+## Log
+
+- 2026-12-24: Closed: done. A tactic that does not exist is reported by name in a file with imports too. Tried on 2026-12-24 with the current checker: `by nonsense` with `std::num` imported prints ``unknown tactic `nonsense` `` at the name. crates/elab-v2-arena/src/tactics.rs

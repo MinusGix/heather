@@ -5,7 +5,7 @@ labels: [docs,presentation,visuals]
 area: infrastructure
 milestone: [none]
 created: 2026-12-08
-updated: 2026-12-08
+updated: 2026-12-24
 ---
 
 Replace the raster PNG banner (`docs/images/heather-logo-{light,dark}.png`) with a clean, programmatically generated vector SVG reproducing the chosen R5-2 design:

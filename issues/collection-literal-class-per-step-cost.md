@@ -1,10 +1,10 @@
 ---
 title: prelude::class CollectionLiteral checks at 70–105 µs per evaluator step, 60–100× the median, in every file
-status: open
+status: closed
 labels: [performance,kernel,prelude,traits]
 area: kernel
 created: 2026-09-22
-updated: 2026-09-23
+updated: 2026-12-24
 ---
 
 The 2026-09-23 perf snapshot's per-step outlier list names one declaration,
@@ -37,3 +37,4 @@ module and `--timings`, then `HEATHER_VALUE_METRICS=1` under
 
 - 2026-09-23: 2026-09-23 suite-wide reading (HEATHER_SUITE_DECLS=1 fast lane): the class is checked by 1,855 test threads, 2,531 times, 6.28 s summed — the prelude tax, measured across the suite rather than per file.
 - 2026-09-23: 2026-09-23 suite-wide rows add a wrinkle: of the prelude module's 6.9 s over 1,855 tests, most is the images & cache phase group (image_*, merkle_walk, cache_hash), not the kernel gate — so the per-test prelude price is not only this class's check. Split the two before sizing a fix (dashboard: What the suite elaborates → prelude row).
+- 2026-12-24: Closed: this can't come up any more. The prelude class is gone, and there is no prelude that every file pays for. crates/k1-corpus/tests/growth.tsv has "list literal" with linear cost

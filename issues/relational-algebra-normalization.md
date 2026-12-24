@@ -1,10 +1,10 @@
 ---
 title: Normalize relational algebra expressions with checked law certificates
-status: open
+status: closed
 labels: [setoids,design,backlog]
 area: tactics
 created: 2026-09-05
-updated: 2026-09-05
+updated: 2026-12-24
 ---
 
 Current calc and rel_cong proofs still spell out associativity, commutativity, and idempotence rearrangements. A bounded normalizer could remove that repetition when a real proof workload warrants it.
@@ -25,3 +25,4 @@ Captured for a future concrete driver; not scheduled by this filing. See [[setoi
 ## Log
 
 - 2026-11-05: gardener: cites a file it shares with [[per-instantiation-projection-boundaries]] (`docs/showcase/finite_set_client.hthr`).
+- 2026-12-24: Closed: merged into [[monoid-normalisation]]. Same wish: rearranging with associative, commutative and idempotent laws.

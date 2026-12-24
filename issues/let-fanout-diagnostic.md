@@ -1,10 +1,10 @@
 ---
 title: Say which let multiplies a slow proof, and suggest have
-status: open
+status: closed
 labels: [elaboration,diagnostics,proofs,performance]
 area: language
 created: 2026-09-25
-updated: 2026-12-01
+updated: 2026-12-24
 milestone: [lang-proof-modularity]
 ---
 
@@ -219,3 +219,4 @@ or a library-wide precision sweep.
 - 2026-10-26: [[kernel-equality-walks-dags-as-trees]] closed: `==` on terms compares a pair of shared nodes once, so a let value elaborated twice and compared (the statement and its `refl`, two sides of an equation) is linear in the shared size, in the elaborator's `refl` test and the gate's conversion shortcut alike. Of the multipliers listed, module images remain.
 - 2026-10-31: 2026-10-31: Part of round P5 of docs/native/compiler-milestones-proposal.md (§6), milestone lang-proof-modularity, beside [[frontend-large-proof-composition-cost]].
 - 2026-12-01: Bears on 'Source attribution is the first implementation spike': a use of a `let` is no longer a copy of the value's root in the finished body — [[elaborated-let-sharing-lost]] restores the value's node at each use (`context::SplicedValues`, `subst::reshare`), and `SplicedValues` is a per-declaration record of exactly the values the body spliced, which attribution could key on. Statement values and type annotations are not restored, so a tree-versus-shared count still differs there.
+- 2026-12-24: Closed: this can't come up any more. A `let` that is used often is shared and no longer checked once for each use. [[let-chain-cost-k1]] is closed, 21 `let`s that each double the last check at once, and `scripts/perf why NAME` shows what a slow declaration spends its time on

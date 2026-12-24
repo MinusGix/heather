@@ -1,10 +1,10 @@
 ---
 title: "Lint removable explicit type arguments and implicit-insertion escapes"
-status: open
+status: closed
 labels: [tooling,lint,frontend,elaboration,inference,ergonomics]
 area: language
 created: 2026-08-22
-updated: 2026-08-22
+updated: 2026-12-24
 ---
 
 Explicit type arguments and `@` are essential escape hatches when inference or
@@ -45,3 +45,4 @@ obvious cases should enter the conservative default.
 
 - 2026-08-22: Filed from the lint review with speculative equivalence as the
   required evidence; syntactic guesses are explicitly out of scope.
+- 2026-12-24: Closed: merged into [[lint-roadmap]]. A type argument that would be found is in its table.

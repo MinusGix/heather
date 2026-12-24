@@ -1,10 +1,10 @@
 ---
 title: "Investigate a value-first pipeline operator"
 status: open
-labels: [frontend,syntax,operators,programming,ergonomics]
+labels: [frontend, syntax, operators, programming, ergonomics, ask-minus]
 area: language
 created: 2026-08-22
-updated: 2026-10-31
+updated: 2026-12-24
 ---
 
 Investigate a conventional value-first pipeline, provisionally `|>`:

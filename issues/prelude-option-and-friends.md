@@ -1,10 +1,10 @@
 ---
 title: Option/Result/List in the prelude, with helpers and chaining
-status: open
+status: closed
 labels: [frontend,stdlib,elaboration,design]
 area: language
 created: 2026-07-31
-updated: 2026-11-01
+updated: 2026-12-24
 ---
 
 From the first real library file ([[ir-simulate-design]], lib/certgen/ir_v1.hthr):
@@ -103,3 +103,4 @@ issue's open scope.
   `Option` is still open: the parser lowers `?` to `result::Result::and_then`
   before any type is known, so choosing `Option::and_then` is type-directed and
   belongs in the elaborator (docs/language/sequencing-surface-design.md §13 item 6).
+- 2026-12-24: Closed: merged into [[question-mark-leaves-early]]. `Option`, `Result` and `List` are in the library; `?` is what was left.

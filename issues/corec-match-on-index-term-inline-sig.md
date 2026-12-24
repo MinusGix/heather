@@ -1,10 +1,10 @@
 ---
 title: Corecursive match on an index term at an inline codata signature
-status: open
+status: closed
 labels: [codata,coinduction,elaborator]
 area: interaction-trees
 created: 2026-11-06
-updated: 2026-11-06
+updated: 2026-12-24
 ---
 
 A corecursive body matching a term its result index mentions works when the
@@ -32,3 +32,7 @@ the cause until then.
 
 The example elaborates (or is refused with a message naming the inline
 signature), with a probe at a literal and an open argument.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[codata-up-to-friends-round-2]]. One case of corecursive functions, which are all gone

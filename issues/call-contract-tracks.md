@@ -1,11 +1,11 @@
 ---
 title: The call contract tracked on fuel: claims with lower bounds, Site::Tracks, room by call depth
-status: open
+status: closed
 labels: [native,x86,linux,ownership]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-11-25
-updated: 2026-11-26
+updated: 2026-12-24
 ---
 
 The coordinator's round on the call contract (docs/language/ownership-design.md §17.7): the contract tracked on fuel. Three things were wrong with `Site::Meets` (`lib/std/arch/x86_64/x86_64_call_contract.hthr`) and are fixed together: its going clause is a universal over every reachable state, which no region theorem proves; the generic region theorems are over `Site::Moves`, so a region holding a system call cannot cite them; and a routine's room is fixed for every fuel, so recursion cannot be stated.
@@ -102,3 +102,4 @@ A to D landed with `scripts/linked --check` unchanged and `HEATHER_PR_NATIVE=all
   3. **The region theorems at `Site::linux_kernel`, at world `Io`.** `Body::emit_emits` as an `EmitsClaim` at the Linux kernel, counting system calls. Its parts are the generic claim forms B built (`may_emit_claim_seq`, `branch_emits_claim`, `call_step_claim`, `Site::loop_iterates_claim`, `function_runs_claim`), plus one new step: `Sys`'s `SYSCALL` as a claim (`kernel.resumes`). The same goes for `Body::emit_goes`.
   4. **The routine and program inductions at the Linux kernel.** `program_returns` and `program_goes` lose `program_quiet` and `program_going_quiet`; the world is tracked instead. The exited reading is no longer vacuous: an `Exit` node's claim reaches `Site::Reached`'s exited state.
   5. **Probes.** The language's `write` and `exit` programs (`bytes_level_tests`) lowered and tracked, with a control that one asking a request Linux refuses is stuck.
+- 2026-12-24: Closed: merged into [[bytes-level-out-of-room]]. Its claim, the right answer or the one stop, is the theorem wanted there

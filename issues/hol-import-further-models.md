@@ -1,10 +1,10 @@
 ---
 title: Import further HOL4 models through the exporter
-status: open
+status: closed
 labels: [native,generator,riscv,arm64]
 area: heather-in-heather
 created: 2026-12-10
-updated: 2026-12-10
+updated: 2026-12-24
 ---
 
 `scripts/hol-import` was written against Sequent's x86-64 theories and
@@ -35,3 +35,7 @@ Minus (2026-12-10): may want to extend and import further models soon.
   has only HOL `EVAL` vectors.
 - Licences per source (HOL4 is BSD-style; check each), with a
   directory under `vendor/` and a row in `THIRD-PARTY-NOTICES.md` for each.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[arm64-hol-observation-replay]]. Another source for the same ARM model, and for later ones

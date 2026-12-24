@@ -1,10 +1,10 @@
 ---
 title: "A review-only lint tier for optional simplification advice"
-status: open
+status: closed
 labels: [tooling,lint,diagnostics,design,ergonomics]
 area: language
 created: 2026-08-22
-updated: 2026-08-22
+updated: 2026-12-24
 ---
 
 Some observations are valuable during an explicit request for review but are
@@ -47,3 +47,4 @@ Initial candidate customers are removable type annotations,
 - 2026-08-22: Filed after deciding that mechanically removable annotations
   can be useful review comments without being problems worth showing on every
   check.
+- 2026-12-24: Closed: merged into [[lint-roadmap]]. `--review` is one of its two levels.

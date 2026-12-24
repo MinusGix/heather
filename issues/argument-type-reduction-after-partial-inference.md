@@ -1,10 +1,10 @@
 ---
 title: Retry reducible argument types after partial implicit inference
-status: open
+status: closed
 labels: [frontend,elaboration,inference,proofs]
 area: language
 created: 2026-08-28
-updated: 2026-08-28
+updated: 2026-12-24
 ---
 
 `Elaborator::unify_arg_ty` reads implicit arguments structurally from an
@@ -74,3 +74,4 @@ fully instantiated call.
   is specifically partial-progress plus reduction: one endpoint is learned
   syntactically and the other is exposed only by reducing `lookup`. It was left
   explicit rather than widening every partly successful call's inference path.
+- 2026-12-24: Closed: done. Its shape checks today. Program checked 2026-12-24: `si(h)` with `h: look(Some(k)) = Some(v)`, where the left value is found only after unfolding `look` and the right one is visible

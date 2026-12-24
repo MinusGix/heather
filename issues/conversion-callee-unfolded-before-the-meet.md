@@ -1,10 +1,10 @@
 ---
 title: A callee's body is compared when one side of a conversion reaches its call first
-status: open
+status: closed
 labels: [native,runtime-fn,performance,kernel]
 area: heather-in-heather
 created: 2026-11-12
-updated: 2026-11-13
+updated: 2026-12-24
 ---
 
 Found scaling a `runtime fn` of a laid record ([[sha256-context-type]]). Two costs of one cause: the kernel reached a callee's call on one side of a comparison before the other side had computed down to it, unfolded the callee, and compared bodies.
@@ -24,3 +24,7 @@ What is left:
 - For the kernel: whether eight is the right window, and whether a failed meet could be retried by name before both sides are unfolded. Recorded, not asked for.
 
 Related: [[conversion-proof-compared-at-computed-type]], [[runtime-link-compares-functions]], [[runtime-measured-reader-heavy-callee]], [[conversion-fuel-failure-says-where]].
+
+## Log
+
+- 2026-12-24: Closed: done. Definitions unfold one at a time, the newest first, so the two sides meet at a shared call; four reads of two calls each compare at once. crates/k1-arena/src/calls.rs, docs/kernel/k1-fast-kernel-design.md §7; run on 2026-12-24

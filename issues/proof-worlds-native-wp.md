@@ -1,11 +1,11 @@
 ---
 title: Proof worlds for native verification: WP/frame, stack-room, and coinductive Bisim
-status: open
+status: closed
 labels: [native,proofs,itrees,design]
 area: heather-in-heather
 milestone: [hih-pl-wp]
 created: 2026-11-24
-updated: 2026-11-24
+updated: 2026-12-24
 ---
 
 Follow-up to [[proof-worlds]] targeting Heather's native x86-64 / IR / ITree
@@ -23,5 +23,6 @@ verification stack:
 3. **Coinductive bisimulation world (`within Bisim` / `within Eutt`):**
    parameterized coinduction (`Paco`) + up-to closures — see [[proof-worlds-paco-bisim]].
 
+## Log
 
-
+- 2026-12-24: Closed: merged into [[proof-worlds]]. Further uses of the same block, listed there

@@ -1,11 +1,11 @@
 ---
 title: A compiled function can't use `*` and has little memory
-status: open
+status: closed
 labels: [k1,codegen,cli]
 area: infrastructure
 milestone: [none]
 created: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 `heather new` makes it easy to write a function and run it, and the second or
@@ -30,3 +30,7 @@ whole function has a shape that the backend knows.
 `crates/k1-cli/tests/projects.rs` tests the refusal of `*`. Change it with the fix.
 [The native compiler](../docs/native/compiler-design.md) will replace this backend.
 What matters until then is that a first project doesn't run into it.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[no-c-in-the-build]]. Both limits are the C backend's, which goes away

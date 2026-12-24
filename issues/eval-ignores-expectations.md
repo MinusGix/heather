@@ -1,9 +1,9 @@
 ---
 title: heather eval fails on a file whose expected refusals fire
-status: open
+status: closed
 labels: [cli,diagnostics,ergonomics]
 created: 2026-12-01
-updated: 2026-12-01
+updated: 2026-12-24
 area: tactics
 ---
 
@@ -18,3 +18,7 @@ the probe as a `refl` theorem and run `heather check --expectations`.
 `eval` honours `// expect-error` the way `check --expectations` does (or
 takes `--expectations`), so the file's matched refusals do not block the
 evaluation.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[heather-eval]]. eval itself is gone; its return is that issue.

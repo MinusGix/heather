@@ -1,10 +1,10 @@
 ---
 title: Nested match can capture the outer argument of an aliased recursive type
-status: open
+status: closed
 labels: [recursion,elaboration,correctness]
 area: language
 created: 2026-12-17
-updated: 2026-12-17
+updated: 2026-12-24
 ---
 
 Reproduced on master `e10c20cf98cd` while optimizing the bytes-level
@@ -48,3 +48,7 @@ Either lower the alias case like the directly spelled list and accept
 `drain([1], 1) = []` by `refl`, or diagnose the unsupported function
 at declaration. Retain the two-child map case as a test of a nested
 match where a later argument changes to a computed value.
+
+## Log
+
+- 2026-12-24: Closed: done. The recursion now means what is written. Program checked 2026-12-24: the function of the issue gives `[]` by `Refl()`, and the wrong value `[1]` is refused

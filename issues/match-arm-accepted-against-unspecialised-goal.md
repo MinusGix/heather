@@ -2,7 +2,7 @@
 title: The elaborator accepts a match arm proved about the unspecialised goal; only the kernel refuses it
 status: closed
 labels: [elaborator,diagnostics]
-area: elaborator
+area: language
 created: 2026-11-11
 updated: 2026-11-15
 ---

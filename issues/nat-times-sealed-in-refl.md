@@ -1,10 +1,10 @@
 ---
 title: Nat `*` still refuses to compute under `Refl()`, though the kernel multiplies directly
 status: open
-labels: [frontend,elaboration]
+labels: [frontend, elaboration, ask-minus]
 area: tactics
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-24
 ---
 
 With only `std::num::nat` imported, `theorem t: 3 * 5 == 15 { Refl() }` is refused:

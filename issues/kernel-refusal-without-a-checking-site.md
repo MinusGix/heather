@@ -1,10 +1,10 @@
 ---
 title: A kernel NotConvertible inside a term no checking site recorded stays unlocated
-status: open
+status: closed
 labels: [kernel,diagnostics]
 area: kernel
 created: 2026-09-24
-updated: 2026-09-24
+updated: 2026-12-24
 ---
 
 Residue of [[elab-accepts-projection-through-opaque-theorem]] (2026-09-24).
@@ -26,3 +26,4 @@ Not urgent: no instance is known today that the site notes miss.
 ## Log
 
 - 2026-11-05: gardener: cites a file it shares with [[kernel-coinductive-types]] (`crates/kernel/src/fmt.rs`).
+- 2026-12-24: Closed: merged into [[conversion-fuel-failure-says-where]]. The same message lacks the same thing; it is the second case there

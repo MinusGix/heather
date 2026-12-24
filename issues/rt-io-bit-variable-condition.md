@@ -1,11 +1,11 @@
 ---
 title: A loop condition that is a bit variable compiles
-status: open
+status: closed
 labels: [native,effects,runtime]
 area: heather-in-heather
 milestone: [nh-effects]
 created: 2026-11-12
-updated: 2026-11-16
+updated: 2026-12-24
 ---
 
 `ETm::placed` (`lib/native/runtime/rt_io_lower.hthr`) leaves a bit in the
@@ -34,3 +34,4 @@ A loop whose condition is a bit variable compiles through `write-elf`.
 ## Log
 
 - 2026-11-16: 2026-11-16: `ETm::If`'s test met it too: a test bound by an `ETm::Let` and read as `Var` made write-elf refuse tr_upper's pass. The reflector now writes an `if`'s test as one `Tm` with its lets inside, as a loop's is; a written `If(Var(b), …)` over a `Bool` variable still hits this.
+- 2026-12-24: Closed: done. A loop whose condition is a Bool variable is read; machine code has no one-bit moves to refuse. lib/native/read.hthr; tried `while going && 0 < left` with `by read`

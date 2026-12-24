@@ -4,7 +4,7 @@ status: open
 labels: [kernel,research,funext,design]
 area: kernel
 created: 2026-10-23
-updated: 2026-10-23
+updated: 2026-12-24
 ---
 
 Research record, not scheduled. From the Arend survey
@@ -19,9 +19,9 @@ extensionality is then a definition, `path(λi. λx. p x @ i)`, with a
 computing inverse, and `J` is derived with definitional β.
 
 **Why it is on record.** Heather does not assume funext
-(`lib/std/itree/itree.hthr:23`), and that is felt: tier-2 tree laws hold only up
-to `Same` or depth-indexed equivalence, `Acc` is not provably a
-proposition (`issues/kernel-v1-extensions.md`, log 2026-07-26), and
+(`lib/std/codata/itree/core.hthr`), and that is felt: laws of trees hold only up
+to `ITree::Same` or depth-indexed equivalence, `Acc` is not provably a
+proposition (it needs funext), and
 setoids carry what quotients would. The interval is compatible with the
 no-UIP groupoid model (`docs/kernel/no-uip-model.md`): the groupoid `0 ≅ 1` is a
 contractible interval, `Path` over it is `Id`, regularity and funext hold
@@ -37,14 +37,14 @@ one of the few routes to funext the no-UIP decision leaves open.
    `coe` rules for every former (Isaev's schemata, paper p. 25, cover only
    pairs, functions, paths and `Nat`, and their metatheory is open).
 2. Regularity is a free-variable test that conversion must decide stably
-   under reduction, which needs its own completeness argument against
-   DeLaM ch. 06–08 and in heather-coq.
-3. About seven new codes and code-recursor branches on top of 65.
+   under reduction, which needs its own completeness argument in
+   `lean/k1`.
+3. New rules in both kernels, which are meant to stay small.
 4. Export: endpoint and regularity equations have no Lean or Rocq
    realisation, unlike `Wf` or irrelevance.
 
 **A cheaper variant to weigh first**: an interval whose `coe` is admitted
-at strict motives only, the analogue of the UIP-free `transp` that
+at strict motives only, the analogue of the step out of `SEq` that
 `docs/kernel/sprop-design.md` keeps open. No funext, no canonicity cost. Its use
 would have to come from somewhere else.
 
@@ -60,6 +60,4 @@ cannot take a setoid, or bisimulation-to-equality for coinductive trees
 - **`docs/library/export-fragment-design.md`** owns the export lens. Assumed here:
   only that each definitional rule needs a target realisation.
 
-## Log
-
-- 2026-11-05: gardener: cites a file it shares with [[constructor-conditions]] (`docs/kernel/no-uip-model.md`); [[indexed-families]] (`docs/kernel/sprop-design.md`).
+The text before the move to K1: `git show legacy-final-2026-12:issues/interval-paths-for-funext.md`.

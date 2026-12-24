@@ -1,41 +1,49 @@
 ---
-title: Ownership: SafeAt evaluated, and a search over small programs for a checked program that breaks it
+title: Search small programs for one that the ownership check accepts wrongly
 status: open
-labels: [ownership,library]
+labels: [ownership, library, lost-in-cutover]
 area: heather-in-heather
-milestone: [nh-ownership]
+milestone: [nc-ownership]
 created: 2026-11-26
-updated: 2026-11-26
+updated: 2026-12-24
 ---
 
-`check_sound` is being proved stage by stage, and the proof has been the way defects in the checker and its interface are found: about twenty so far, each met where the proof happened to arrive (`Ret([x, x])`, a moved parameter answered twice, a result's code, a forward atom, an atom that is a view). The checker, the run and the meaning are all functions, so the theorem's statement can be *evaluated* at closed instances. This issue builds that: an executable reading of `SafeAt` and a search over small programs for a checked program that breaks it. Design note §24.
+Before the old ownership check was proved, a program tested it. It built all small
+programs up to a size, kept those that the check accepted, ran them on a machine
+with real memory and compared the result. It found five bugs at the places where
+two branches meet, before the proof did. After the repairs, 559,119 accepted
+programs in 1,267,120 runs had no failure. Nothing like it exists today.
 
-## What it is
+[The new design](../docs/language/ownership-k1-design.md) has a check and a proof
+for whole buffers, and doesn't need the search there. Its step 5 is new ground: parts of a
+buffer (`xs.split(m)`), an element that is lent (`&mut xs[i]`), and two at once
+with `i ≠ j`. Most of the old bugs were about parts.
 
-- **Deciders at closed data** for each clause `SafeAt` concludes (the run is not stuck; `ReadAll`; `Written`; `Heap::Frame`; `Heap::Kept`; `Value::Views`; the owning results apart; the results coded) and for what a verdict owes at closed arguments (`Owes::Due`). Each is a `Bool` function beside the `Type`-valued clause; a clause's decider is proved to refute it where it answers `False` only when a counterexample needs that to be believed (a finding is confirmed by hand as a `¬` theorem or a refusal probe, so an unproved decider cannot produce a false alarm that lands).
-- **A generator** of small programs over the real `Func`/`Sig`/`Prog` types: bodies up to a size over every statement kind (joins and `Jump` included, which the proof has not reached), signatures over every mode and origin, one or two functions and a primitive, values over a word, a record of two words and a short sequence. Enumerated, not sampled, up to the size that runs in the budget; then sampled beyond it.
-- **The search**: for each program the checker accepts and each small argument list and world at which what it owes holds, evaluate the run and the meaning and every clause. A checked program that fails a clause is a finding.
-- **Calibration by mutation**: each defect already found and fixed (design note §23, the checker issue's log) is put back as a mutant of the checker, and the search must find it. A mutant it misses is a hole in the generator, fixed before the search's silence is trusted.
+## What to build
 
-## Rules
+A Heather function that lists the small programs of the compiler's language with
+one or two buffers, a split, a join and a loop, and runs `check` and the machine of
+[`owning.hthr`](../examples/compiler-sketch/owning.hthr) on each. It prints the
+first program that the check accepts and the machine gets wrong.
 
-- It reads `checker.hthr`, `run.hthr`, `body.hthr`, `verdict.hthr`; it does not edit them (the soundness session owns them). Findings go to the coordinating session with the smallest program, and are filed here.
-- It lives where a tool lives: the deciders in a module of their own under `lib/lang/ownership/`, the generator and the search wherever they run fastest (Heather on the untrusted evaluator, or a Rust driver over it), per `docs/test-value-audit.md`. Say which and why, and the rate reached.
-- It follows the interface as the soundness branch changes it: a new `SafeAt` clause gets its decider.
+Test the test first: remove one condition of the check at a time, and see that the
+search finds a program each time. The old one found all ten of its planted bugs.
+One of the programs that it needed was small and unusual: a function
+`keep(x, y, z) = x`, which reads two of its arguments nowhere.
 
 ## Done when
 
-Every known defect is found as a mutant, the search runs in the PR lane within a stated budget, and the count of programs enumerated and checked at each size is logged, with every finding either fixed by the soundness session or recorded as a decision.
+The search runs in under a minute, finds every planted bug, and finds nothing in
+the check with parts. It runs before the proof for parts is written.
 
-## Log
+## What it assumes from elsewhere
 
-- 2026-11-28: Built executable `SafeAt`, `Owes::Due`, and step-by-step refined §26 `LocalInv` deciders in `lib/lang/ownership/oracle.hthr`, plus a fast Rust fuzzer/calibrator over `(Nat, u8, Point, List<Point>, List<Nat>)` with 5 callees (`ByWrite`, `ByTake`, primitive, `OView`, dual-`ByWrite`).
-  - **Calibration:** 10/10 historical defect mutants caught (`NoFreshOnce`, `NoSigOnce`, `NoOParamMoves`, `NoRetPending`, `NoInRegionsDeath`, `NoApartArgs`, `NoGivesBackUnsynced`, `NoTakeHasViews`, `NoDeathHasViews`, `NoWritesBackGate`).
-  - **Findings on `checker.hthr` (5 real `Join` bugs in `CSt::meet` / `CSt::out_role`):**
-    1. `KPlain` vs `KHold(_, AcRead)` hardcoded `AcOwn`, escalating `ByRead` params to writable/owned (`FailStuck`, `FailHeapFrame`).
-    2. `CSt::meet` allowed yielding the same object twice in an arm (`Yield([a, a])`), aliasing one block under two holders (`FailReadAll`, `InvFootprintOverlap`).
-    3. `CSt::out_role` minted `nobj >= na` when merging a parameter object, letting `Ret` return a parameter block as `OFresh` (`FailViews(ofresh)`).
-    4. `CSt::out_role` on `KView` omitted `!has_children`, breaking `anc_of` for child views (`InvFootprintOverlap`).
-    5. `CSt::out_role` on `KView` allowed arm-local atoms (`>= lo`) in `e.reg`/`e.at`, shifting the view's static region onto join outputs.
-  - **Refined §26 `LocalInv` insight (`o1 = o2` with surviving views):** Yielding the same holder `o1 = o2` from both arms while a view of `o1` is alive (the `branch`/`swapped`/`poke` idiom in `checker_tests.hthr`) IS sound because `CSt::meets` checks `KHold(o, _)` against every live view of `o`, not only `anc_of`. Matching that in `LocalInv` (skipping `(KHold(o, _), KView(obj=o))` in footprint disjointness and patching `KHold(o, _)` over unsynced `Writing` views of `o`) reconciles both the existing tests and the invariant.
-  - **Fixed & re-tested:** All 5 bugs fixed in `lib/lang/ownership/checker.hthr`, locked in as `refl` regressions + positive `o1 = o2` control in `lib/_tests/lang/ownership/oracle_tests.hthr`. Post-fix 1,000,000-trial sweep: **559,119 checked programs / 1,267,120 due-passing runs / 0 `SafeAt` failures / 0 refined §26 `LocalInv` failures**.
+- **[[ownership-checker]]** owns the check and its rules.
+
+The old search is `git show legacy-final-2026-12:lib/lang/ownership/oracle.hthr`.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/ownership-soundness-oracle.md`.
+
+## From merged issues
+
+- [[holds-bytes-enum-payload]]: The old check said that a value with several constructors never shares memory with a buffer, although a constructor can hold a buffer: `enum Piece { Whole(xs: List<u8>), Nothing }`. Whether a program could use this was never found out. When the new compiler takes such values, a program that keeps `Whole(xs)`, changes `xs` and then reads the old contents has to be refused.

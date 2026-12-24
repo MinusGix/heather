@@ -1,10 +1,10 @@
 ---
 title: Slot sections under a call are refused at a meta-bearing parameter
-status: open
+status: closed
 labels: [frontend,elaboration,ergonomics]
 area: language
 created: 2026-10-08
-updated: 2026-10-08
+updated: 2026-12-24
 ---
 
 A section whose slot sits under a call is refused when it is passed at a
@@ -39,3 +39,7 @@ needs its own look at the library.
 
 - **[[argument-slot-sections]]** owns `·` and the ownership probe. Assumed
   here: only that the smallest function-typed checking position owns a slot.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. The argument slot `·` does not come back (decided by Minus, 2026-12-23). docs/language/calls-and-bundles-design.md, "Decided", point 6

@@ -1,11 +1,11 @@
 ---
 title: Runtime fn agreement unfolds large-count shifts
-status: open
+status: closed
 labels: [native,runtime-fn,elaborator,performance]
 area: heather-in-heather
 milestone: [nh-front]
 created: 2026-11-08
-updated: 2026-11-10
+updated: 2026-12-24
 ---
 
 A `runtime fn` whose body puts a shift by a large count beside another shift
@@ -63,3 +63,4 @@ Shifts by realistic counts compile, rotations among them
   So the fix here pays twice: once shifts of an open word are compared
   without being unfolded (or folded by the evaluator), the lowering's checks
   can stop building equations.
+- 2026-12-24: Closed: done. A shift by 64 beside another shift is read. lib/native/read.hthr; tried `(a << 64) | (b >> 1)` with `by read`

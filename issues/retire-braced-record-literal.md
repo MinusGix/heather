@@ -1,10 +1,10 @@
 ---
 title: Retire the braced record literal now that a named call says the same thing
-status: open
+status: closed
 labels: [frontend,syntax,cleanup]
 area: language
 created: 2026-08-18
-updated: 2026-08-18
+updated: 2026-12-24
 ---
 
 The braced literal `Monoid { unit: 0, op: f }` was marked **provisional** the
@@ -57,3 +57,4 @@ As of filing, the first half is met (shipped; `lib/std` uses named calls at
 ## Log
 
 - 2026-11-05: gardener: cites a file it shares with [[numeral-stack-depth]] (`docs/language/surface-records.md`).
+- 2026-12-24: Closed: this can't come up any more. Decided the other way: a struct is written `R { a: 1 }`. docs/style-guide.md, "Construct structs with `Type { field: expr }`"

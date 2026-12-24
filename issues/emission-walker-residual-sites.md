@@ -1,10 +1,10 @@
 ---
 title: The slots the emission walker still lists on the library: route each emitter through emit_ty, or quote the respelled type once
-status: open
+status: closed
 labels: [elaboration,representation,performance]
 area: language
 created: 2026-09-06
-updated: 2026-10-24
+updated: 2026-12-24
 ---
 
 Filed from [[emission-spelling-chokepoint]]'s round (2026-09-06), which landed
@@ -85,3 +85,4 @@ rows 1–2.
 - 2026-09-23: Item 2 (`elab_arm`'s alias projections) landed 2026-09-23 in this issue's fix shape — each link's `fst`/`snd` through `emit_ty` at depth 0 / 1, `cur` kept structural — as part of [[elaborator-canonical-type-spelling]]'s constructor-value round (numbers there: a `match` on an `Instruction`-field declaration 13.5 K kernel steps → 21). The unannotated `FstAt`/`SndAt` `project_field` writes were tried first and refused: the elaborator's reducts substitute a constructor literal for the scrutinee, and the kernel cannot infer a projection of an unannotated tuple (`NotInferable` on two `x86_64` model declarations).
 - 2026-10-24: B2 (2026-10-24) deleted `lib/certgen/ir_v1.hthr`; the guard now runs over its frozen copy `crates/elab/tests/fixtures/ir_v1.hthr`, so `WALK_RESIDUE` still measures the same corpus. The five-node FunctionIR/x86 module and `mixed_binary_alu_raw` are deleted too.
 - 2026-11-05: gardener: cites a file it shares with [[conversion-typed-eliminator-congruence]] (`docs/elaborator/record-projection-reference-design.md`); [[parser-certified-composition-cost]] (`docs/elaborator/complete-post-attribution-design.md`).
+- 2026-12-24: Closed: this can't come up any more. There is no walk that respells types before they are written. crates/elab-v2-arena/src/nominal.rs builds kernel terms directly; named inductive types need no respelling (docs/kernel/k1-spec.md)

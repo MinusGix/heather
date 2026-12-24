@@ -1,10 +1,10 @@
 ---
 title: Clarify scoped parser commitment and backtracking
-status: open
+status: closed
 labels: [stdlib,parsing,proofs]
 area: heather-in-heather
 created: 2026-09-15
-updated: 2026-09-15
+updated: 2026-12-24
 ---
 
 ## Problem
@@ -20,3 +20,7 @@ Acceptance: a concise behavior table, nested checked examples, and an explicit c
 ## What it assumes from elsewhere
 
 [[parser-combinator-library]] supplies the current checked failure semantics.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[parser-contextual-diagnostics]]. The names commit and attempt are a section of the target

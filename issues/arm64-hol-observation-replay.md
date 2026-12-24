@@ -1,54 +1,46 @@
 ---
-title: Replay arm64-hol's hardware observations against the generated A64 model
+title: An ARM model that the checker accepts, compared with real processors
 status: open
-labels: [native,arm64,testing]
+labels: [native, arm64, testing, lost-in-cutover]
 area: heather-in-heather
-milestone: [hih-program-logic]
+milestone: [none]
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-24
 ---
 
-The generated A64 model (`vendor/sequent-isa/arm64isa.hthr`) kernel-checks
-and has never been run against anything. The x86-64 model has agreed with
-5,902 of Sequent's hardware observations; the A64 one with none, though
-arm64-hol carries 13,168 (`tests/arm64NativeCases*Script.sml`, recorded with
-`tests/native_a64.c` and `native_a64.S`). [[hol-generated-isa-models]] item
-1 names this; it is its own piece of work and the one that decides whether
-the A64 model can be leaned on at all.
+Heather should also compile for ARM one day (Minus, 2026-12-10: "in view, not immediate"). For that
+it needs a model of the processor that has been compared with real ones.
 
-## Scope
+`vendor/sequent-isa/arm64isa.hthr` is one: Sequent's HOL4 model of 64-bit ARM, 203 definitions,
+translated by `scripts/hol-import`. The previous kernel accepted all of them. Today the file doesn't
+load, because it is in the old syntax and imports a module that is gone:
 
-1. **Parse the cases.** `scripts/hol-import/parse_cases.py` reads x86-hol's
-   case theories. arm64-hol's are a different record (general registers, SP,
-   PC, NZCV, the vector registers, FPCR and FPSR, memory) in a table theory
-   (`arm64NativeCaseTableScript.sml`). Read as data, as the x86 ones are.
-2. **A harness.** `scripts/hol-import/heather/replay_harness.hthr` builds an
-   x86 machine over a functional memory. The A64 one does the same for
-   `SqArm64…` state and takes the feature record (`SqArm64Feat`) the model's
-   step needs: which extensions the observed processor had.
-3. **Run it** as `scripts/hol-import/run replay` does: chunks, resumable,
-   per-case agreement, with the cases that get no answer counted apart.
-4. **Sort the misses.** On x86 every miss so far was the evaluator (fuel or
-   memory on wide numbers) and none a disagreement. A64's first run is
-   where a translation mistake in a library entry only A64 uses would show.
-5. **NEON and scalar float vectors from a host.** The float library is
-   checked against x86 only (`scripts/float-conformance`). A64 differs where
-   IEEE lets it: tininess before rounding, the default NaN's sign, which NaN
-   propagates, FMA's invalid case, saturating float-to-integer conversion.
-   `env_vectors.c` needs an A64 twin (intrinsics from `arm_neon.h`, FPCR and
-   FPSR for mode and flags) so that the same `env_diff.py` compares an ARM
-   machine with an x86 one row by row. This needs an ARM machine, or
-   `qemu-aarch64` as a first approximation that is itself one of the
-   environments under test ([[execution-environment-differences]]).
+```
+error: cannot import logic (/home/user/heather/lib/logic.hthr): there is no such file
+```
+
+It was also never compared with a processor. Sequent recorded 13,168 observations for that.
+
+## What should happen
+
+1. **A model that loads.** Change the translator to write today's syntax, and use the types that
+   `lib/x86` uses. Or look for a better source first: the x86 model was replaced by a port of
+   Rattle's.
+2. **A comparison with the recorded cases**, as `scripts/rattle-import/replay.py` does it for x86:
+   how many agree, how many differ, how many get no answer and why.
+3. **Floating point on a real ARM machine.** ARM differs from x86 where the standard allows it: when
+   a result counts as too small, the sign of the default NaN, which NaN is passed on,
+   `0 · ∞ + NaN`, and conversions to integers that saturate. `scripts/float-conformance` compares
+   x86 environments and needs an ARM version.
 
 ## Done when
 
-- A count like the x86 one: of 13,168 observations, how many agree, how
-  many differ, how many get no answer and why.
-- The count is in `docs/surveys/sequent-hol-isa-survey.md` and
-  `docs/how-heather-earns-trust.md` beside the x86 figures.
+`docs/surveys/sequent-hol-isa-survey.md` has a count for ARM like the one for x86 in
+`docs/native/rattle-x86-port.md`.
 
-## What it assumes from elsewhere
+The text before the move to K1: `git show legacy-final-2026-12:issues/arm64-hol-observation-replay.md`.
 
-- [[nat-wide-evaluation]] for the cases that will run out of fuel.
-- arm64-hol's cases stay out of `lib/`: BSD 3-Clause data, used for sweeps.
+## From merged issues
+
+- [[hol-generated-isa-models]]: The translation stands on a table that says what each HOL library constant means in Heather, and that table was never checked by itself. HOL can evaluate each constant on sample values, and the results can be stated as theorems. Decided by Minus (2026-12-10): generated modules and the dumps they come from are checked in, so ordinary work never needs HOL4. HOL proofs are not imported.
+- [[hol-import-further-models]]: Other sources: HOL4's examples/l3-machine-code has models of RISC-V, ARMv7, ARMv8, Cortex-M0 and MIPS, which CakeML is proved against. They are written in another style and are much larger, so run the translator with --report on one of them before planning. Each source needs its own licence check and its own evidence. Minus (2026-12-10) may want further models.

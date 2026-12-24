@@ -1,11 +1,11 @@
 ---
 title: place_check: name lookups make the closed verdict quadratic in program length
-status: open
+status: closed
 labels: [ownership,library,performance]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-11-25
-updated: 2026-11-25
+updated: 2026-12-24
 ---
 
 `lib/lang/ownership/place_check.hthr`'s `check` costs the kernel a quadratic in the program's length, and the quadratic is name lookup, not the checker's logic ([[ownership-checker-spike]], log of 2026-11-25): names and word counters are unary `Nat`s compared by `same`, a name's buffer is `nth` into the plan list, the holder table is a closure with one layer per write, and the views table is appended with `++ [v]` and measured with `len()`; each is linear per operation. A program with no views shows the same growth as one with many.
@@ -22,3 +22,4 @@ Not wanted before the checker meets code longer than a few hundred operations; t
 
   Still open for this module, and for the checker's next increment, with several objects ([[ownership-checker-loans-and-joins]]): the holder table and the plan as a `NatMap` keyed by buffer. One more cost found there: a verdict stated against a signature table written out costs about 95 steps per signature to read the table, whatever the call; the table should be one named value (and a map, if a lookup by position, about 7 steps an entry, ever matters).
 - 2026-11-25: The fourth experiment's checker (`call_check.hthr` after [[ownership-checker-loans-and-joins]]) stays linear with loans held across statements, joins with union regions and residuals: 2 to 64 units of ten statements cost 9.2k to 290k kernel steps for the full verdict, each doubling about 2.0 times the last (that issue's log has the rows). Still one object per function, so the holder table as a map keyed by object is still untested.
+- 2026-12-24: Closed: this can't come up any more. A cost inside the old check; the rule 'names in a map, linear cost' is in ownership-checker. docs/language/ownership-k1-design.md §8, 'The old work, part by part': checker.hthr is done again, simpler

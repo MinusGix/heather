@@ -1,11 +1,11 @@
 ---
 title: Migrate active lib/ subsystems onto hierarchical package paths
-status: open
+status: closed
 labels: [stdlib,modules,refactor]
 area: language
 milestone: [none]
 created: 2026-12-12
-updated: 2026-12-12
+updated: 2026-12-24
 ---
 
 Follow-up to [[module-paths-and-packages]] (`docs/language/module-paths-design.md` §5.4).
@@ -38,3 +38,7 @@ piloted on `lib/std/text/regex`, migrate the remaining multi-file subsystems in
   `scripts/lib-closures` support.
 - **[[lazy-closure-module-loading]]** owns making packaged facade umbrellas
   cheap to import without eagerly replaying unused submodules.
+
+## Log
+
+- 2026-12-24: Closed: done. The whole library is on paths by folder now, with no global file names left. lib/std/std.hthr; lib/std/data/bitvec/core.hthr; lib/std/float/round/core.hthr; lib/std/tactic/cc

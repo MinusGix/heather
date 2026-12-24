@@ -1,10 +1,10 @@
 ---
 title: Add role-bearing aliases for classes
-status: open
+status: closed
 labels: [design,traits,elaboration,ergonomics,stdlib]
 area: language
 created: 2026-08-09
-updated: 2026-08-09
+updated: 2026-12-24
 ---
 
 Long-range design direction from the operation-indexed library discussion.
@@ -157,3 +157,4 @@ ordinary `Preorder` was requested.
   role, preserves that name for diagnostics, and may prefer the unique
   alias-named instance when the request itself uses the alias. It is a named
   tie-break only, not a general priority system.
+- 2026-12-24: Closed: merged into [[operation-indexed-classes]]. The same question, how to tell two structures of one kind apart.

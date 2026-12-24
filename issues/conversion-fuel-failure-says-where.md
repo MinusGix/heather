@@ -1,32 +1,39 @@
 ---
-title: A conversion that runs out of fuel does not say where the steps went
+title: When a limit is reached, say where the steps went
 status: open
 labels: [diagnostics,kernel,elaboration,performance]
 area: heather-in-heather
 created: 2026-11-12
-updated: 2026-11-12
+updated: 2026-12-24
 ---
 
-Three rounds now have found a conversion-budget failure only by patching the compiler to count ([[runtime-measured-instance-conversion-budget]], [[runtime-link-compares-functions]], and [[runtime-measured-reader-heavy-callee]] is waiting on the same). The message is the whole of what a user gets:
+When the kernel or the elaborator runs out of steps, the message says which limit it was and points at the proof. It doesn't say where the steps went:
 
-> an argument's type could not be compared with the expected type within the conversion budget (1048576 steps): the comparison ran out of fuel, which is not a mismatch
+```heather
+fn no(a, b: Nat) → Bool { match nat_le_dec(a, b) { Inl(_) => true, Inr(_) => false } }
+theorem a(): no(1000001, 1000000) = false { Refl() }
+// the kernel ran out of steps before it could decide this declaration. It may still be correct.
+// Prove it in smaller steps, or avoid `Refl()` on a large computation
+```
 
-or, from the gate, `the kernel rejected f::compile: OutOfFuel`. Neither says which subterms the steps went to, and the terms are too large to read (a dump of the two sides of one link was gigabytes).
+In a large proof this is not enough to act on. `scripts/perf why NAME` says what a declaration that *passes* spends its time on.
 
-What found the last one, kept as a patch outside the tree (`host-conversion-ladder.patch`, in the project's shared files), is small:
+## What helped before
 
-- **A ladder**: the failed comparison run again at doubling fuel until it passes, so the cost is known and "infinite" is told from "twice the budget".
-- **Unfoldings by head**: a count of δ-steps per global over the failed run, top forty by name. A function's own body among them is the sign that something is being evaluated that should have been compared.
-- **Same-head attempts**: where `Conv::tm_w` compares two applications of one global argument by argument before unfolding, a line for each attempt over a threshold with the head, its cost and whether it succeeded. A failed attempt at a large cost names the pairing; this is the line that found the link.
+Three rounds of work on the old compiler found their cause only with a patch that counted. These three counts were enough:
 
-It runs only where the elaborator's own budgeted comparison fails, not where the kernel gate does.
+- **How far off is it?** Run the failed comparison again with twice the steps, a few times. That tells "twice the budget" from "never".
+- **What was unfolded?** The number of unfoldings for each definition, the largest forty. When a function's own body is among them, something is being computed that should have been compared by name.
+- **Which comparison of two calls was expensive and failed?** The kernel compares the arguments of two calls of the same function before it unfolds them. One line for each such attempt above a threshold, with the function, the cost and the outcome. This was the line that found the cause each time.
 
-## Scope
+Names and counts only, no terms: one of those terms was gigabytes as text.
 
-- The three counters behind a flag (`heather check --explain-fuel`, or an environment variable as the patch has it), for a host failure and for a gate rejection of a named declaration (`--only`).
-- No dump of terms by default; heads and counts only.
-- Counting must cost nothing when off: the same-head line is in the kernel's conversion, which has no logging today, so it is a counter the caller reads and not a print, and that part is a kernel change, Minus's to accept.
+## A related case
+
+A term that the elaborator or a tactic *built* can be refused by the kernel. The message then says "K1 rejected declaration" with no reason and no place inside the term. When a refusal happens, compare once more and record the first two parts that differ. That needn't touch the path that decides. The old kernel did it so: `locate_refusal` ran the check again and returned the innermost part that failed, with the type it had and the type it needed (`git show legacy-final-2026-12:crates/kernel/src/typing.rs`). `Error` in `crates/k1/src/lib.rs` has ten cases and no place.
 
 ## Done when
 
-The reproduction in [[runtime-measured-reader-heavy-callee]] is located with a flag and no patch.
+A flag prints the three counts for the example above and names `nat_le_dec`, and a refused term says which two parts differ. It costs nothing when it is off.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/conversion-fuel-failure-says-where.md`.
