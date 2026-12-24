@@ -109,6 +109,8 @@ fn instances_come_from_the_imports_only() {
         "import b; import c;",
     ], &[
         ("import a; import c; import d; theorem t(): u() = 7 { Refl() }", ""),
+        // This file's own one would have been taken. So only that one has a mistake.
+        ("import a; import c; import d; import b; inst fn mine() → C<Nat> { C { c: λ x => nothing } } fn t → Nat { use(3) }", "note: `t` was not checked, since it uses `mine`"),
         ("import a; import c; theorem t(): use(3) = 7 { Refl() }", ""),
         ("import a; import d; theorem t(): use(3) = 9 { Refl() }", "two instances of `C<Nat>` fit here, `nine` from `b` and `seven` from `a`"),
         ("import d; theorem t(): 0 = 1 { Refl() }", ":3:32: error: `Refl()` proves an equality only when"),
@@ -144,6 +146,7 @@ fn an_import_never_changes_what_a_line_means() {
         inst fn b_index → Operator::Index<V, Nat, Nat> {{ Operator::Index {{ within: λ v i => i < 1, get: λ v i h => v.x }} }}
         inst fn b_store → Operator::Store<V, Nat, Nat> {{ Operator::Store {{ room: λ v i => i < 1, put: λ v i x h => V {{ x: x }} }} }}
         inst fn b_dec({{ n: Nat }}) → Decide<P(n)> {{ Decide {{ dec: asked(n), bit: or_bit(asked(n)), reflects: or_bit_reflects(asked(n)) }} }}
+        inst fn b_divides → Divisibility<V> {{ Divisibility {{ divides: λ x y => x = y }} }}
         fn up as ^(a: V, n: Nat) → V {{ a }}");
     let c = format!("{operators}
         inst fn c_c → C<Nat> {{ C {{ c: λ x => 9 }} }}
@@ -161,6 +164,7 @@ fn an_import_never_changes_what_a_line_means() {
         inst fn c_store → Operator::Store<V, Nat, Nat> {{ Operator::Store {{ room: λ v i => i < 1, put: λ v i x h => v }} }}
         inst fn c_dec({{ n: Nat }}) → Decide<P(n)> {{ Decide {{ dec: other(n), bit: or_bit(other(n)), reflects: or_bit_reflects(other(n)) }} }}
         inst fn c_count → Operator::Count<List<Nat>> {{ Operator::Count {{ number: λ w => 0, first: [], next: λ w => w, starts: Refl(), steps: λ i n h => match lt_irrefl(0, h) {{}} }} }}
+        inst fn c_divides → Divisibility<V> {{ Divisibility {{ divides: λ x y => y = x }} }}
         fn upper as ^(a: V, n: Nat) → V {{ V {{ x: n }} }}");
     let equal = "and they aren't equal by computing";
     let choose = "To choose one, declare an instance in this file";
@@ -176,6 +180,7 @@ fn an_import_never_changes_what_a_line_means() {
         ("fn t(a: V) → Nat { V.get(a) }", "`get` could be from `Has` or from `Gets` here".into()),
         ("fn t(a: V) → Nat { let x := a[0]; 4 }", "two instances fit here, `c_index` from `c` and `b_index` from `b`, because nothing says yet which type is meant in".into()),
         ("fn t(a: V) → V { let mut b = a; b[0] := 5; b }", format!("two instances of `Operator::Store<V, Nat, Nat>` fit here, `c_store` from `c` and `b_store` from `b`, {equal}. {choose}\n")),
+        ("fn t(a, b: V) → Sort { a ∣ b }", format!("two instances of `Divisibility<V>` fit here, `c_divides` from `c` and `b_divides` from `b`, {equal}. {choose}\n")),
         ("fn t(a: V) → V { a ^ 3 }", format!("`^` has two meanings on `V`, `up` from `b` and `upper` from `c`, {equal}\n")),
     ];
     let mut last = vec![];
@@ -233,6 +238,62 @@ fn two_instances_can_be_the_same_or_come_together() {
         // `Nat::eq_decide` fits too, but whoever has `P` has its own test.
         ("import c; fn t(n: Nat) → Nat { if P(n) { 1 } else { 2 } }", ""),
     ]);
+}
+
+/// `*` can be a function for two types. `n * b` with a number is about the type
+/// of `b` by a class, and about what is in `b` by such a function.
+#[test]
+fn a_product_of_two_types_has_one_meaning() {
+    let a = "struct V { x: Nat } struct W { y: Nat } struct Box<A> { it: A }
+        class Times<A> { times as *: A → A → A }
+        class Unit<A> { unit: A }
+        fn W::own as *(w: W, v: V) → V { v }";
+    let operators = "import std::num::operators; import a;";
+    let b = format!("{operators}
+        fn V::left as *(x, y: V) → V {{ x }}
+        fn W::take as *(v: V, w: W) → V {{ v }}
+        fn Box::few as *<A>(x: A, b: Box<A>) → Box<A> {{ b }}
+        fn Box::unit as *<A: Unit>(b: Box<A>, w: W) → A {{ A.unit }}");
+    let c = format!("{operators}
+        fn V::right as *(x, y: V) → V {{ y }}
+        fn W::drop as *(v: V, w: W) → V {{ V {{ x: w.y }} }}
+        fn W::also as *(w: W, v: V) → V {{ V {{ x: v.x }} }}
+        fn Box::many as *<A>(x: A, b: Box<A>) → Box<A> {{ Box {{ it: x }} }}");
+    // By a class, for two values of one type.
+    let k = format!("{operators}
+        inst fn by_class → Times<V> {{ Times {{ times: λ x y => V {{ x: 9 }} }} }}
+        inst fn numbers → Operator::Literal<Box<Nat>> {{ Operator::Literal {{ limit: None, literal: λ n => Box {{ it: n }} }} }}
+        inst fn boxes → Times<Box<Nat>> {{ Times {{ times: λ x y => Box {{ it: 9 }} }} }}");
+    // More special than the one in `b`, and the same as another.
+    let special = format!("{operators}
+        fn Box::special as *(x: V, b: Box<V>) → Box<V> {{ Box {{ it: x }} }}
+        fn V::first as *(x, y: V) → V {{ x }}");
+    let equal = "and they aren't equal by computing";
+    let mut last = vec![];
+    for (line, one, two, why) in [
+        ("fn t(x, y: V) → V { x * y }", "b", "c", format!("`*` has two meanings here, `V::left` from `b` and `V::right` from `c`, {equal}\n")),
+        ("fn t(x: V, w: W) → V { x * w }", "b", "c", format!("`*` has two meanings here, `W::take` from `b` and `W::drop` from `c`, {equal}\n")),
+        ("fn t(b: Box<Nat>) → Box<Nat> { 3 * b }", "b", "c", format!("`*` has two meanings here, `Box::few` from `b` and `Box::many` from `c`, {equal}\n")),
+        ("fn t(x, y: V) → V { x * y }", "b", "d", format!("`*` has two meanings on `V`, `V::left` from `b` and `by_class` from `d`, {equal}\n")),
+        ("fn t(b: Box<Nat>) → Box<Nat> { 3 * b }", "b", "d", format!("`*` has two meanings on `Box<Nat>`, `Box::few` from `b` and `boxes` from `d`, {equal}\n")),
+        ("fn t(x: V, b: Box<V>) → Box<V> { x * b }", "b", "e", format!("`*` has two meanings here, `Box::special` from `e` and `Box::few` from `b`, {equal}\n")),
+    ] {
+        for one in [one, two] { last.push((format!("import a; import {one}; {line}"), String::new())); }
+        for (one, two) in [(one, two), (two, one)] { last.push((format!("import a; import {one}; import {two}; {line}"), why.clone())); }
+    }
+    for source in [
+        // Equal ones are no trouble, also if one of them is from where the type is.
+        "import b; import e; theorem t(x, y: V): x * y = V::left(x, y) { Refl() }",
+        "import c; theorem t(w: W, v: V): w * v = W::own(w, v) { Refl() }",
+        // This file goes before all others.
+        "import b; import c; import d; fn mine as *(x, y: V) → V { V { x: 1 } } theorem t(x, y: V): x * y = V { x: 1 } { Refl() }",
+        "import b; import c; fn mine as *(x: V, w: W) → V { V { x: 1 } } theorem t(x: V, w: W): x * w = V { x: 1 } { Refl() }",
+        // A function that doesn't fit takes nothing away from the class.
+        "import d; fn mine as *(x: V, b: Box<V>) → V { x } theorem t(x, y: V): x * y = V { x: 9 } { Refl() }",
+        "import d; import b; inst fn one → Unit<Nat> { Unit { unit: 1 } } theorem t(b: Box<Nat>, w: W): b * w = 1 { Refl() }",
+    ] { last.push((format!("import a; {source}"), String::new())); }
+    let last: Vec<_> = last.iter().map(|(source, why)| (&**source, &**why)).collect();
+    wrong_projects("times", &[a, &b, &c, &k, &special], &last);
 }
 
 /// An order for a type that could be compared before changes nothing about it.

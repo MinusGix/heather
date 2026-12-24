@@ -711,6 +711,8 @@ impl<'a> Search<'a> {
         path.push((key[0], weight, ty));
         let found = self.first(module, a, ty, &self.candidates(module, a, ty, key.clone()), path, failed);
         path.pop();
+        // With one in this file, two others would be no trouble.
+        if found.as_ref().is_err_and(|e| e.message == TWO) { module.missing.no_instance(&key); }
         let (found, local_cycle) = found?;
         if let Some(x) = found { return Ok(x) }
         if local_cycle {

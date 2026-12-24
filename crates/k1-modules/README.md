@@ -62,7 +62,8 @@ one is taken, and after that the last. So a type's own `Decide` comes before one
 that fits every type like it.
 
 Operators, `0` and `1`, `-x`, `x⁻¹`, `xs[i]`, `x ^ n`, `for` and `U.get(u)` follow
-the same rule, also when two classes give them. Only a `designation` doesn't: it
+the same rule, also when two classes give them, or a class and a function such as
+`fn Matrix::mul as *`. Only a `designation` doesn't: it
 goes before all instances, [wherever it is from](../../issues/x86-import-changes-number-operators.md).
 The rule is in `crates/elab-v2-arena/src/instance.rs`, and for operators in `declared.rs`.
 
