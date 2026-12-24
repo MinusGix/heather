@@ -18,13 +18,14 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 - Counting ones and zeros needs no newer processor. The three operations were compared with C at each width, for 2 million inputs.
 - `sum`, `memchr`, `memcmp`, `memcpy`, binary search, division at every width and `twice` were each called 200,000 times from C, with the same answers and with all registers that C wants back unchanged. `fibonacci`, `side` and `add_up` ran for all small arguments.
 - For the byte loops the code takes 1.5 to 3 times as long as gcc `-O2` without vectors, and for binary search 5.6 times. Most of the difference is in the code that arrives: loops are there two or three times.
-- On 126a89c6f, which has `claude/next` fef251cf8: `scripts/test` gives 1153 passed, 1 failed, 17 ignored, and the lints pass. The one is `the_rest_of_std_in_the_small_kernel` (424 unfinished, 412 allowed). It fails with the same number on fef251cf8 alone, and nothing in `lib/std` is different here.
+- On a5ec12041, which has the optimizer: `scripts/test` gives 1164 passed, 0 failed, 17 ignored.
+- `always_fits`: the look ahead at buffers and the translation never disagree, for programs with any loops and calls. `has_code` lists what can keep a routine from having code.
 
 ## Remaining
 - Refused: `sort` and `planned`, which the reader reads twice. Changing a table of constants.
 - The reader also makes a call for each result, so a callee that changes a buffer and gives back a word can't be called.
 - More than eight words of results.
-- Some tests on a program are still ours and should be theorems, such as that the summaries of routines settle. Section 10 of the design lists every test that can refuse a program.
+- Three tests on a program are still ours and should be theorems: that a store goes to a buffer that the callers know of, that the encoder has bytes for each line, and at most 8 words of results. Section 10 of the design lists every test that can refuse a program.
 - Outside loops, words that live across a call go to the stack. A last call isn't a jump.
 - Nothing follows the processor model yet, and nobody chooses where a loop starts ([[native-loop-placement]]).
 - Object files are in a [note of their own](native-object-files.md).
@@ -40,6 +41,6 @@ The reader has a session of its own (`claude/reader`). A change that reads every
 ## Handoff
 - `lib/native/machine/`: `select` and `selected` (words), `sequence` and `counted` (counting bits), `plan` (guess), `assign` (test and proof), `slots` (code that needs no plan), `place` and `laid` (jumps), `encoded` (bytes), `called` (the frame and the return), `finished` (one routine), `no_plan` (`needs_no_plan`).
 - Buffers: `names` (which ones a number may mean), `renamed` (what that says about stores), `landed` (at labels).
-- Calls: `convention` (what a routine changes and keeps), `across` (what a call means to the caller), `callee` and `called_back` (that the call instruction does this), `parts` (a program and its stack), `program` (`compile`) and `compiled` (the theorem).
+- Calls: `convention` (what a routine changes and keeps), `across` (what a call means to the caller), `callee` and `called_back` (that the call instruction does this), `parts` (a program and its stack), `program` (`compile`) `agrees` and `settled` (the look ahead is right), and `compiled` (the theorem).
 - [[native-reader-one-loop-for-all-values]], [[x86-import-changes-number-operators]] and [[constructor-pattern-depends-on-loaded-modules]] came up on the way.
 - To see bytes or listings, write a definition and print it: `scripts/capped target/release/examples/print lib target/k1-cache FILE NAME,NAME` (`crates/k1-bench/examples/print.rs`).

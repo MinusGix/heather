@@ -289,6 +289,18 @@ namespace Native {
 
     theorem moved_below(all: List<Pair<Nat, Arg>>, base: Nat, u: Mach, h: sorted_out(all, all, base) = true): Below(base, u.at, moved_to(all, u)) { λ k low_ => map_eq(λ(o: Option<Arg>) => arg_or(o, u, k), _, _, not_moved(all, all, base, k, low_, h)) }
 
+    // Code that is right: it passed the tests, and it agrees with `see`.
+    struct Good(p: Picked) {
+        ok: p.ok = true,
+        fits: p.fits = true
+    }
+
+    theorem good_two(a, b: Picked, h: and_then(a.ok, b.ok) = true, g: and_then(a.fits, b.fits) = true): Pair<Good(a), Good(b)> {
+        let p := both_true(_, _, h);
+        let q := both_true(_, _, g);
+        (Good::mk(p.fst, q.fst), Good::mk(p.snd, q.snd))
+    }
+
     theorem at_most_more(n, m: Nat): n <= n + m { by omega }
 
     // The values go to one word after another. So each goes to its own word, and none of these
@@ -613,10 +625,10 @@ namespace Native {
     }
 
     // Going to a label.
-    theorem go_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), K: Calls, few: Nat, who: Nat → Nat, next: Nat, names: Names(), means: Means(few, names, next, who), now: Versions(), { outs: Ways() }, us: List<Ty>, l: In<List<Ty>>(outs, us), vs: Vals(us), at_: Nat → Desc, known: (i: Nat) → NotOld(next, now, at_(i)), ways: Nat → Way, n: Nat, reach: (l: Nat) → Reaches(few, names, next, n, ways(l)), s: Mach, shown: ArgsShown(under(A, who), n, us)(vs)(at_)(s), ok: (go_to(names, us, l, at_, ways(label_number(l)), n)).ok = true): Leaves(word_machine(f, K), A, few, who, next, (go_to(names, us, l, at_, ways(label_number(l)), n)).code, mark_only(label_number(l)), outs, leave(outs, us, l)(vs), ways, s) {
-        let b := both_true(_, _, ok);
+    theorem go_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), K: Calls, few: Nat, who: Nat → Nat, next: Nat, names: Names(), means: Means(few, names, next, who), now: Versions(), { outs: Ways() }, us: List<Ty>, l: In<List<Ty>>(outs, us), vs: Vals(us), at_: Nat → Desc, known: (i: Nat) → NotOld(next, now, at_(i)), ways: Nat → Way, n: Nat, reach: (l: Nat) → Reaches(few, names, next, n, ways(l)), s: Mach, shown: ArgsShown(under(A, who), n, us)(vs)(at_)(s), ok: Good(go_to(names, us, l, at_, ways(label_number(l)), n))): Leaves(word_machine(f, K), A, few, who, next, (go_to(names, us, l, at_, ways(label_number(l)), n)).code, mark_only(label_number(l)), outs, leave(outs, us, l)(vs), ways, s) {
+        let b := both_true(_, _, ok.ok);
         let w := ways(label_number(l));
-        let e := came_in(A, few, who, next, names, means, now, us, vs, at_, known, w, n, reach(label_number(l)), s, shown, b.fst, b.snd);
+        let e := came_in(A, few, who, next, names, means, now, us, vs, at_, known, w, n, reach(label_number(l)), s, shown, b.fst, ok.fits);
         run_words_ends(f, K, _, Native::Flow::go(label_number(l)), _)(s, e.fine, GotTo::mk(e.who_, e.same_, eq_subst_l(λ(us: List<Ty>) => Means(few, w.names, w.next + buffers_in(us), e.who_), label_way(l), e.means), at_leave(under(A, e.who_), l, vs, _)(ways, e.params), e.at_, wrote_nothing(A, who, next, label_number(l), _, _, e.mem)))
     }
 
@@ -638,37 +650,36 @@ namespace Native {
     }
 
     // Nobody comes to code that `never` stands for.
-    theorem seen_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, m: Machine<WordStep(), Ask, Mach>, A: Areas(own, f, may), few: Nat, who: Nat → Nat, next: Nat, who': Nat → Nat, next': Nat, a, b: Bytewise, outs: Ways(), r: Left(outs), ways: Nat → Way, t: Mach, x: Option<Exit>, mark: Option<List<Nat>>, came: WroteTo(A, who, next, mark, a, b), then: Picked, ok: (if_seen(x, mark, then)).ok = true, right: then.ok = true → Leaves(m, A, few, who', next', then.code, then.wrote, outs, r, ways, t)): Leaves(m, A, few, who', next', (if_seen(x, mark, then)).code, (if_seen(x, mark, then)).wrote, outs, r, ways, t) {
+    theorem seen_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, m: Machine<WordStep(), Ask, Mach>, A: Areas(own, f, may), few: Nat, who: Nat → Nat, next: Nat, who': Nat → Nat, next': Nat, a, b: Bytewise, outs: Ways(), r: Left(outs), ways: Nat → Way, t: Mach, x: Option<Exit>, mark: Option<List<Nat>>, came: WroteTo(A, who, next, mark, a, b), then: Picked, ok: Good(if_seen(x, mark, then)), right: Good(then) → Leaves(m, A, few, who', next', then.code, then.wrote, outs, r, ways, t)): Leaves(m, A, few, who', next', (if_seen(x, mark, then)).code, (if_seen(x, mark, then)).wrote, outs, r, ways, t) {
         match x generalizing (ok) {
             None => match mark generalizing (came, ok) {
                 None => false_elim(came),
-                Some(_) => impossible_ft(ok)
+                Some(_) => impossible_ft(ok.fits)
             },
             Some(_) => right(ok)
         }
     }
 
-    theorem asked_ways({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, K: Calls, A: Areas(own, f, may), few: Nat, who: Nat → Nat, next: Nat, q: Ask, a, b: Picked, c: Bool, outs: Ways(), r: Left(outs), ways: Nat → Way, s: Mach, h: ask_holds(q, s) = c, ok: and_then(a.ok, b.ok) = true, yes: a.ok = true → c = true → Leaves(word_machine(f, K), A, few, who, next, a.code, a.wrote, outs, r, ways, s), no: b.ok = true → c = false → Leaves(word_machine(f, K), A, few, who, next, b.code, b.wrote, outs, r, ways, s)): Leaves(word_machine(f, K), A, few, who, next, Native::Flow::branch(q, a.code, b.code), marks_either(a.wrote)(b.wrote), outs, r, ways, s) {
-        let p := both_true(_, _, ok);
+    theorem asked_ways({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, K: Calls, A: Areas(own, f, may), few: Nat, who: Nat → Nat, next: Nat, q: Ask, a, b: Picked, c: Bool, outs: Ways(), r: Left(outs), ways: Nat → Way, s: Mach, h: ask_holds(q, s) = c, ok: Pair<Good(a), Good(b)>, yes: Good(a) → c = true → Leaves(word_machine(f, K), A, few, who, next, a.code, a.wrote, outs, r, ways, s), no: Good(b) → c = false → Leaves(word_machine(f, K), A, few, who, next, b.code, b.wrote, outs, r, ways, s)): Leaves(word_machine(f, K), A, few, who, next, Native::Flow::branch(q, a.code, b.code), marks_either(a.wrote)(b.wrote), outs, r, ways, s) {
         match c generalizing (h, yes, no) {
-            true => Inl((h, ends_weaken(word_machine(f, K), a.code, _, _, λ l t e => GotTo::mk(e.who_, e.same_, e.means, e.there, e.at_, wrote_first(A, who, next, _, _, a.wrote)(b.wrote, l, e.mem)), s, yes(p.fst, Refl())))),
-            false => Inr((h, ends_weaken(word_machine(f, K), b.code, _, _, λ l t e => GotTo::mk(e.who_, e.same_, e.means, e.there, e.at_, wrote_second(A, who, next, _, _, a.wrote)(b.wrote, l, e.mem)), s, no(p.snd, Refl()))))
+            true => Inl((h, ends_weaken(word_machine(f, K), a.code, _, _, λ l t e => GotTo::mk(e.who_, e.same_, e.means, e.there, e.at_, wrote_first(A, who, next, _, _, a.wrote)(b.wrote, l, e.mem)), s, yes(ok.fst, Refl())))),
+            false => Inr((h, ends_weaken(word_machine(f, K), b.code, _, _, λ l t e => GotTo::mk(e.who_, e.same_, e.means, e.there, e.at_, wrote_second(A, who, next, _, _, a.wrote)(b.wrote, l, e.mem)), s, no(ok.snd, Refl()))))
         }
     }
 
-    theorem one_way({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, K: Calls, A: Areas(own, f, may), few: Nat, who: Nat → Nat, next: Nat, a, b: Picked, c: Bool, outs: Ways(), r: Left(outs), ways: Nat → Way, s: Mach, ok: (way(c, a, b)).ok = true, yes: a.ok = true → c = true → Leaves(word_machine(f, K), A, few, who, next, a.code, a.wrote, outs, r, ways, s), no: b.ok = true → c = false → Leaves(word_machine(f, K), A, few, who, next, b.code, b.wrote, outs, r, ways, s)): Leaves(word_machine(f, K), A, few, who, next, (way(c, a, b)).code, (way(c, a, b)).wrote, outs, r, ways, s) {
+    theorem one_way({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, K: Calls, A: Areas(own, f, may), few: Nat, who: Nat → Nat, next: Nat, a, b: Picked, c: Bool, outs: Ways(), r: Left(outs), ways: Nat → Way, s: Mach, ok: Good(way(c, a, b)), yes: Good(a) → c = true → Leaves(word_machine(f, K), A, few, who, next, a.code, a.wrote, outs, r, ways, s), no: Good(b) → c = false → Leaves(word_machine(f, K), A, few, who, next, b.code, b.wrote, outs, r, ways, s)): Leaves(word_machine(f, K), A, few, who, next, (way(c, a, b)).code, (way(c, a, b)).wrote, outs, r, ways, s) {
         match c generalizing (ok, yes, no) {
             true => yes(ok, Refl()),
             false => no(ok, Refl())
         }
     }
 
-    theorem two_ways_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, K: Calls, A: Areas(own, f, may), few: Nat, who: Nat → Nat, next: Nat, d: Desc, a, b: Picked, c: Bool, outs: Ways(), r: Left(outs), ways: Nat → Way, s: Mach, now_: BitShows(c, d, s), ok: (two_ways(d, a, b)).ok = true, yes: a.ok = true → c = true → Leaves(word_machine(f, K), A, few, who, next, a.code, a.wrote, outs, r, ways, s), no: b.ok = true → c = false → Leaves(word_machine(f, K), A, few, who, next, b.code, b.wrote, outs, r, ways, s)): Leaves(word_machine(f, K), A, few, who, next, (two_ways(d, a, b)).code, (two_ways(d, a, b)).wrote, outs, r, ways, s) {
+    theorem two_ways_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, K: Calls, A: Areas(own, f, may), few: Nat, who: Nat → Nat, next: Nat, d: Desc, a, b: Picked, c: Bool, outs: Ways(), r: Left(outs), ways: Nat → Way, s: Mach, now_: BitShows(c, d, s), ok: Good(two_ways(d, a, b)), yes: Good(a) → c = true → Leaves(word_machine(f, K), A, few, who, next, a.code, a.wrote, outs, r, ways, s), no: Good(b) → c = false → Leaves(word_machine(f, K), A, few, who, next, b.code, b.wrote, outs, r, ways, s)): Leaves(word_machine(f, K), A, few, who, next, (two_ways(d, a, b)).code, (two_ways(d, a, b)).wrote, outs, r, ways, s) {
         match d generalizing (now_, ok) {
             known(k) => one_way(K, A, few, who, next, a, b, k, outs, r, ways, s, ok, λ x e => yes(x, chain(flip(now_), e)), λ x e => no(x, chain(flip(now_), e))),
-            asked(q) => asked_ways(K, A, few, who, next, q, a, b, c, outs, r, ways, s, now_, ok, yes, no),
-            held(x) => asked_ways(K, A, few, who, next, ask_of(Desc::held(x)), a, b, c, outs, r, ways, s, ask_right(c, Desc::held(x), s, now_, Refl()), ok, yes, no),
-            _ => impossible_ft(ok)
+            asked(q) => asked_ways(K, A, few, who, next, q, a, b, c, outs, r, ways, s, now_, good_two(a, b, ok.ok, ok.fits), yes, no),
+            held(x) => asked_ways(K, A, few, who, next, ask_of(Desc::held(x)), a, b, c, outs, r, ways, s, ask_right(c, Desc::held(x), s, now_, Refl()), good_two(a, b, ok.ok, ok.fits), yes, no),
+            _ => impossible_ft(ok.ok)
         }
     }
 

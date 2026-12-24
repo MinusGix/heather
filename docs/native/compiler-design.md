@@ -1060,7 +1060,7 @@ what a store changes, has to say something new. So **each buffer that comes to a
 - *Recursion* starts from nothing: a routine that nobody has looked at counts as one that never returns. Each round adds the ways to return that it finds, until nothing changes.
 
 *What is proved.* While the program runs, each number means one of the caller's buffers, and which one is a function that the proof carries and the compiler never sees. The lists only have to allow it (`names_fit`), and
-that is what each jump is tested for. If two numbers aren't in each other's lists, they mean different buffers, so a store to one leaves the other. `renamed.hthr` has the theorems.
+that holds at every jump ([`agrees`](#every-test-that-can-still-say-no)). If two numbers aren't in each other's lists, they mean different buffers, so a store to one leaves the other. `renamed.hthr` has the theorems.
 
 *What is lost.* The lists speak about each buffer, and not about which way was taken. After `let zs := if b { xs } else { ys }`, a store to `zs` makes `xs` old also where a second test of `b` would show that it can't be `xs`.
 
@@ -1154,13 +1154,32 @@ The aim is that a program is refused only for something that its author can see.
 | every routine that is called is given to `compile` | the author | stays |
 | the plan for the registers passes, `assign` | nobody | done: `needs_no_plan`, below |
 | the moves into a label's words are in order, `sorted_out` | nobody | done: `sent_sorted` |
-| what goes to a label fits what is known there: which buffers it may be, and which have changed (`names_fit`) | nobody should | a theorem that `see`, which collects this, and `select_code` find the same, by recursion on the code |
-| the summaries of the routines have settled, `settle` | nobody should | each round adds to a list or is the last, and there are only as many entries as buffers |
-| each routine agrees with its summary | nobody should | follows from the two before |
-| the convention names places that may be used, `of_regs` and `has_places` | nobody should | one check of the convention itself |
+| what goes to a label fits what is known there: which buffers it may be, and which have changed (`names_fit`) | nobody | done: `agrees`, below |
+| the summaries of the routines have settled, `settle`, and each routine agrees with its own | nobody | done: `always_fits` |
+| the convention names places that may be used, `of_regs` and `has_places` | nobody | done for C's convention: `has_code`. Another convention is tested once |
+| a store goes to a buffer that the callers were told of, `may_through` | nobody should | `see` reports what changes on the ways out of a routine. A store on a way that never ends isn't on one. So `see` has to say, too, what changes at all |
 | the encoder knows each instruction, and takes the bytes of our jumps for right, `well_encoded` | nobody should | for each form of instruction that we emit, a theorem that the encoder has bytes for it. That the bytes are right is proved (`encoded_routine`), except for jumps |
 
-Apart from the old buffers and the table of constants, none of these refuses any of the examples. But that is experience, and not a theorem.
+Apart from the old buffers and the table of constants, none of these refuses any of the examples.
+
+**The translation agrees with the look ahead.** `see` runs before `select_code` and says which buffers go to each label, and which have changed on the way. The translation relies on that at every jump. It used to
+test it there. Now `agrees` proves it for all code:
+
+```heather
+theorem agrees(sums, few, may, all, c: Code(outs, ts)): (n, k, names, ds, now, ways) → …
+    → (select_code(sums, few, may, all, c)(n, k, names, ds, now, ways)).ok = true
+    → All_welcome(outs, ways, see(sums, c)(ds, names, k))
+    → Agreed(k, select_code(sums, few, may, all, c)(n, k, names, ds, now, ways), see(sums, c)(ds, names, k))
+```
+
+In words: if each label has room for what `see` said goes there, then what the translation sends there fits, and it changes nothing on the way that `see` didn't say. It is proved by recursion on the code, and
+the numbers of the buffers, their versions and the labels outside can be anything. A `Picked` has two bits for this. `ok` is for what an author can see, and it is worked out. `fits` is for the agreement. Nobody works it
+out when a program is compiled.
+
+*A loop* needs what is true in every round, so `look_around` looks again until nothing new comes out. That a certain number of looks is enough would be a proof about counting. It isn't needed: if the looks run out,
+each buffer may be any of them. That is less than could be known, and it is right for every loop. `settle` does the same for the summaries of routines that call each other. Neither has happened.
+
+`has_code` puts the pieces together. For C's convention there are four things that can keep a routine from having code: its own code (`ok`), more than eight words of results, in it or in what it calls, and a frame of 2 GiB.
 
 **A plan can never fail**, because none is needed. `in_slots` makes code without any choice: each word has a slot of its own, an instruction takes its operands to the registers 0
 to 3, computes there, and puts the result back.
