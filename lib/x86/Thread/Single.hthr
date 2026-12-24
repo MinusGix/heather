@@ -180,9 +180,12 @@ namespace InstrAt {
 
     // Every run of the instruction ends in one of its next views, or starts again after a page fault.
     theorem steps(own: Rights, sound: Rights::Sound(own), v: View, i: Instr, bytes: List<Byte>, decodes: DecodesWith(own.features, bytes, i), here: Rights::Holds(own, v.rip, bytes), met: needs(own, v, i, List::length(bytes)), w: View, again: View::Restarts(own, v, i, List::length(bytes), w)): Steps(own, w, |w| View::Restarts(own, v, i, List::length(bytes), w), View::Next(v, i, List::length(bytes))) {
-        |cpu, f, r, regs, offers| {
-            let n = List::length(bytes);
-            eq_subst_r(|t: Prog<Regs>| Prog::Runs(own, Frames::place(f), |r', _, m| Ends(View::Next(v, i, n), r, r', m), |e, r', m| Refused(own, |w| View::Restarts(own, v, i, n, w), r, e, r', m), t, r, w.mem), flip(plain_isa(cpu, r, regs.user)), runs(own, sound, v, i, bytes, decodes, here, met, w, again, cpu, f, r, regs, offers))
+        |cpu, f, r, regs, offers, _| {
+            let I = |w: View| View::Restarts(own, v, i, List::length(bytes), w);
+            let K = View::Next(v, i, List::length(bytes));
+            let code = Sem::run(Cycle::cycleWithin(Follows::every), cpu, r);
+            let bad = |e: Exception, r': Regs, m: Bytewise| Refused(own, I, r, e, r', m);
+            eq_subst_r(|t: Prog<Regs>| Prog::Runs(own, Frames::place(f), |r', _, m| Stops(I, K, r, r', m), bad, t, r, w.mem), flip(plain_isa(cpu, r, regs.user)), Prog::runs_mono(own := own, |_, _, _, h| Stops::ends(h), |_, _, _, h| h, code, r, w.mem, runs(own, sound, v, i, bytes, decodes, here, met, w, again, cpu, f, r, regs, offers)))
         }
     }
 }

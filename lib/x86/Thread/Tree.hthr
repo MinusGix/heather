@@ -55,6 +55,9 @@ namespace Rights {
             _ => Empty
         }
     }
+
+    // The byte belongs to the thread.
+    fn Owned(own: Rights, la: Linear) → Sort { Or::<Readable(own, la), Sigma(|b: Byte| own.code(la) == Some(b))> }
 }
 
 // Where each byte of the thread is in physical memory.
@@ -67,6 +70,9 @@ record Frames {
 
 namespace Frames {
     fn place(f: Frames, la: Linear) → PAddr { f.base(Bits::toNat(la) / Address::pageBytes) + Bits::toNat(la) % Address::pageBytes }
+
+    // Different bytes of the thread are in different places.
+    fn Apart(own: Rights, f: Frames) → Sort { (la, lb: Linear) → Rights::Owned(own, la) → Rights::Owned(own, lb) → place(f, la) == place(f, lb) → la == lb }
 }
 
 // A byte to store, by linear address.

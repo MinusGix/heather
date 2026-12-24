@@ -28,6 +28,15 @@ record Ends(K: Views, start, r: Regs, m: Bytewise) {
     post: K(view)
 }
 
+// How a cycle may complete: at a view in `K`, or as if nothing had happened, at a view in `I`, from which
+// the instruction starts again. The second is for string instructions with a repeat prefix, which may
+// stop before they get anywhere. The processor then sets the resume flag, RF, and a cycle that starts
+// with RF doesn't stop like that.
+inductive Stops(I, K: Views, start, r: Regs, m: Bytewise) {
+    ends(h: Ends(K, start, r, m)),
+    stalls(fresh: start.systemFlags.rf == false, resumes: r.systemFlags.rf == true, again: Ends(I, start, r, m))
+}
+
 // The machine refused an access that the thread may make. Nothing is stored yet, and the saved
 // registers and the memory are those of a view in `I`, from which the instruction starts again.
 record Refused(own: Rights, I: Views, start: Regs, e: Exception, r: Regs, m: Bytewise) {
