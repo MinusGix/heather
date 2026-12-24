@@ -93,7 +93,10 @@ theorem series_sum_growth(s: Series, h: Pi(|i: Nat| NonNeg(series_term(s, i))), 
     }
 }
 
-theorem series_sum_bound(s: Series, h: Pi(|i: Nat| NonNeg(series_term(s, i))), k, n: Nat, p: k <= n): rLe(series_sum(s, k), series_sum(s, n)) = by rw_then(-sub_add_cancel(k, n, p), series_sum_growth(s, h, k, sub(n, k)));
+theorem series_sum_bound(s: Series, h: Pi(|i: Nat| NonNeg(series_term(s, i))), k, n: Nat, p: k <= n): rLe(series_sum(s, k), series_sum(s, n)) {
+    rw(-sub_add_cancel(k, n, p));
+    series_sum_growth(s, h, k, sub(n, k))
+}
 
 theorem series_sum_le_real(s: Series, h: Pi(|i: Nat| NonNeg(series_term(s, i))), k: Nat): cLe(ofRat(series_sum(s, k)), series_real(s)) { series_eventual_le(ofRat(series_sum(s, k)), series_real(s), k, |i: Nat, g: k <= i| series_sum_bound(s, h, k, series_index(s, i), series_index_le(s, k, i, g))) }
 
@@ -159,4 +162,7 @@ theorem series_order(s, t: Series, g: Pi(|i: Nat| NonNeg(series_term(s, i))), h:
 
 theorem exp_rat_series(a: Rat): exp_rat(a) == series_real(exp_series(a)) = Refl();
 
-theorem exp_rat_le_nonneg(a, b: Rat, ha: NonNeg(a), h: rLe(a, b)): cLe(exp_rat(a), exp_rat(b)) = by rw_then(exp_rat_series(a), exp_rat_series(b), series_order(exp_series(a), exp_series(b), exp_term_nonneg(a, ha), exp_term_mono(a, b, ha, h)));
+theorem exp_rat_le_nonneg(a, b: Rat, ha: NonNeg(a), h: rLe(a, b)): cLe(exp_rat(a), exp_rat(b)) {
+    rw(exp_rat_series(a), exp_rat_series(b));
+    series_order(exp_series(a), exp_series(b), exp_term_nonneg(a, ha), exp_term_mono(a, b, ha, h))
+}

@@ -138,6 +138,11 @@ Try `by decide` for closed decidable goals and `by grind` for facts that
 follow from the local context. Use `by omega`, `by ring`, `by abel` or
 `by linarith` for the corresponding arithmetic or algebraic reasoning.
 Keep routine steps inline with `by omega`, `by decide` or `by grind`.
+If `ring` or `linarith` proves it, use that. Use `rw(h);` for what isn't arithmetic, such as
+`SeqConverges(xs, u)`, and not a `J` with its motive or a call of `congr` with `refl`s.
+When a call ends in one long proof, write `apply f(…);` and the proof after it. When it has a
+long proof in the middle, or two, name them, `f(x, ?near, ?far);`, and prove them below. A proof
+whose statement is worth reading is a `have` before the call.
 Leave out a proof that is in scope when the statement says all there is to
 say, as in `K.half_pos`. Write it when it carries the argument, as in
 `K.lt_trans(below, small)`.

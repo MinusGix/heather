@@ -30,5 +30,6 @@ theorem point_bounds(x, y, z: Nat, p: x == y, q: y == z): (point(x)).lo == z {
     }
 }
 theorem overlap_transport(a, b, c, d: Interval, p: a == c, q: b == d, h: overlaps_bool(c, d) == True): overlaps_bool(a, b) == True {
-    by rw_then(p, q, h)
+    rw(p, q);
+    h
 }

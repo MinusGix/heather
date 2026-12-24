@@ -18,32 +18,32 @@ fn wave5() {
     // Pin loader postorder, source declarations, proofs and tactic calls.
     // String brings in Char transitively. Support must be emitted only once.
     let expected = [
-        ("support", 10, 2, 0, 0, 1),
-        ("bitblast", 4, 4, 3, 1, 0),
-        ("bitvec_omega", 8, 8, 4, 1, 7),
-        ("cdcl_replay_complete", 2, 2, 0, 1, 3),
-        ("hgrind_core", 5, 5, 3, 1, 0),
-        ("k0_domain_tok", 5, 4, 2, 1, 6),
-        ("longest", 17, 11, 1, 1, 2),
-        ("omega", 6, 4, 3, 1, 0),
-        ("regalloc", 10, 4, 1, 1, 0),
-        ("relation", 6, 4, 2, 0, 0),
-        ("robin_hood", 8, 4, 2, 0, 0),
-        ("solver_auto_path", 6, 6, 4, 2, 0),
-        ("char", 9, 2, 1, 0, 0),
-        ("string", 13, 7, 0, 1, 2),
-        ("entry", 1, 1, 0, 0, 0),
+        ("support", 10, 2, 0, 1),
+        ("bitblast", 4, 4, 4, 0),
+        ("bitvec_omega", 8, 8, 5, 7),
+        ("cdcl_replay_complete", 2, 2, 1, 3),
+        ("hgrind_core", 5, 5, 4, 0),
+        ("k0_domain_tok", 5, 4, 3, 6),
+        ("longest", 17, 11, 2, 2),
+        ("omega", 6, 4, 4, 0),
+        ("regalloc", 10, 4, 2, 0),
+        ("relation", 6, 4, 2, 0),
+        ("robin_hood", 8, 4, 2, 0),
+        ("solver_auto_path", 6, 6, 6, 0),
+        ("char", 9, 2, 1, 0),
+        ("string", 13, 7, 1, 2),
+        ("entry", 1, 1, 0, 0),
     ];
     assert_eq!(fs::read_dir(&root).unwrap().count(), expected.len());
     assert_eq!(sources.len(), expected.len());
     let mut module = Module::default();
     let mut decls = Vec::new();
-    for (file, (name, count, proofs, rewrite, rw_then, omega)) in sources.iter().zip(expected) {
+    for (file, (name, count, proofs, rw, omega)) in sources.iter().zip(expected) {
         assert_eq!(file.name, name);
         assert!(!file.text.contains("sorry"), "{name}");
-        let calls = ["by rewrite(", "by rw_then(", "by omega"]
+        let calls = ["    rw(", "by omega"]
             .map(|pattern| file.text.matches(pattern).count());
-        assert_eq!(calls, [rewrite, rw_then, omega], "{name}");
+        assert_eq!(calls, [rw, omega], "{name}");
         let mut ast = parse_file(&file.text);
         assert_eq!(heather_syntax_v2::format_ast(&ast), file.text, "{name}");
         assert!(ast.errors.is_empty(), "{name}: {:?}", ast.errors.first());

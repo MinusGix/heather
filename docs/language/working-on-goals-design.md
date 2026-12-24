@@ -3,29 +3,27 @@
 How a proof says what is left to prove and works on it: `apply`, goals by name, one tactic
 for several goals, `rw` in any goal and along `≈`, and chains in a plain order.
 
-Status: decided by Minus on 2026-12-23, and being built on `claude/build-notation`. Named
-goals come back, against what this design proposed. [What was decided](#decided) is at the
-end, and wins where the text above it says something else. "The prototype" is the branch
-`claude/design-goals`.
+Status: decided by Minus on 2026-12-23 ([what was decided](#decided)) and built on
+`claude/build-notation`. The examples are in `crates/k1-cli/tests/goals.hthr`, and the refusals in
+`goals.rs` beside it. The library uses `rw(h); p`. The rest of it is converted later.
 
-Every Heather program below was run on the prototype, and every message is what it printed.
-The proofs marked "after" are in `crates/k1-cli/tests/goals.hthr`, and the refusals are in
-`goals.rs` beside it. Where something is only an idea, the text says so. All of `lib/std`
-still checks with the prototype (408 files, 16357 declarations), and no file of it changed.
+The counts in this document come from the prototype on `claude/design-goals`, whose scripts replaced
+text and checked the file. They say that a proof can be written so, and not that it reads better.
 
 ## In short
 
 | Question | Answer |
 |---|---|
 | What is left after `apply f;`? | The proofs that `f` takes, that you didn't write, and that nothing in scope proves. They have the names of `f`'s parameters, in that order |
-| How do I prove several of them? | As named arguments: `f(up := …, down := …)`. The language has that already |
-| What is `apply` for, then? | The one long proof that is left: `apply f(…); rest of the block` |
-| `?name` with `on ?name := e;` | Doesn't come back. `?name` stays the way to look at a goal |
+| How do I prove several of them? | Below, by name: `apply f; ?up := …; ?down := …;`. Short ones as named arguments: `f(up := …, down := …)` |
+| And if one is left? | `apply f(…); rest of the block` |
+| How do I put one proof of a call later? | `f(x, ?h); ?h := …;` |
+| What if I leave it open? | The check prints the goal and what is in scope |
 | `give`, `all_goals`, `split_all` | Don't come back. `match x { _ => t }` runs `t` in every case |
 | `rw(h); p` | Changes any goal, at every place, along `=` and `≈`. `rw(h) in p;` changes a hypothesis |
 | How does `rw` know what respects `≈`? | A theorem says it, and `register rw name;` adds the theorem |
 | Order tactic | It is `linarith`. Without a `+` it looks for a chain. No second name |
-| `induct f(x)` | Later, with the work on verified programs |
+| `induct f(x)` | Refused for now. It comes with the work on verified programs |
 
 What it is worth, counted in `lib/std`:
 
@@ -37,7 +35,7 @@ What it is worth, counted in `lib/std`:
 | `apply f(…); rest` | 141 calls that end in a long proof | 118 |
 | `f(…, .. := t)`, a tactic for all other goals of a call | 37 | 17, and it saves almost nothing |
 
-So `rw` comes first, by a wide margin. `.. := t` can be left out.
+So `rw` matters most, by a wide margin. `.. := t` was left out.
 
 ## Before and after
 
@@ -90,20 +88,22 @@ theorem band_comm(n: Nat, x, y: BitVec(n)): band(x, y) = band(y, x) {
 }
 ```
 
-**Goals by name.** `Patch::join`, from `integral.hthr`. `v` is below `z` or above it, and
-then `u` is. The two short cases go where they are decided, and the long one comes last.
-Before, the four arguments of each `Bound::of_either` had a line each:
+**Goals by name.** `Patch::join`, from `integral.hthr`. `v` is below `z` or above it, and then `u`
+is. Before, the four arguments of each `Bound::of_either` had a line each, and the second long proof
+was inside the first. After:
 
 ```
-apply Bound::of_either(v, z, up := λ vz => left(u, v, c, au, uv, vz, near));
-λ zv => {
-    apply Bound::of_either(u, z, down := λ zu => right(u, v, c, zu, uv, vb, near));
-    λ uz => {
+Bound::of_either(v, z, ?below, ?above);
+?below := λ vz => left(u, v, c, au, uv, vz, near);
+?above := λ zv => {
+    Bound::of_either(u, z, ?across, ?beyond);
+    ?beyond := λ zu => right(u, v, c, zu, uv, vb, near);
+    ?across := λ uz => {
         let first := left(u, z, c, au, uz, K.le_refl(z), λ w uw wz => near(w, uw, K.le_trans(wz, zv)));
         let second := right(z, v, c, K.le_refl(z), zv, vb, λ w zw wv => near(w, K.le_trans(uz, zw), wv));
         by linarith(first, second)
-    }
-}
+    };
+};
 ```
 
 **Orders.** `Max::max_congr`, from `algebra/order.hthr`, for a class with only an order:
@@ -126,8 +126,8 @@ A call can already leave out proofs, and the scope is searched for them
 3. What you write wins. `f(h := p)` never looks in scope for `h`.
 4. A named argument may skip the ones before it: `Order::le_trans(g := k)` leaves `h` to the
    scope. Until now that was an error.
-5. `apply f(…); rest` is `f(…)` with `rest` for the one goal that is left. If two are left, or
-   none, that is an error.
+5. `apply f(…); rest` is `f(…)` with `rest` for the one goal that is left.
+6. `apply f(…); ?up := p; ?down := q;` proves each goal by its name, and then the block ends.
 
 ### One program through it
 
@@ -148,26 +148,78 @@ error: nothing is left to prove after `Order::le_trans`. Leave out `apply`, and 
 `Order::le_trans(h)` is the whole proof. Without `k` in scope there is one goal, `y <= z`, and
 `?a` in its place prints it with what is in scope.
 
-### Refused
+### Several goals
 
-With two goals, `apply` doesn't choose. It says what they are and how to write them:
+Without a name, `apply` doesn't choose. The same message comes when nothing follows it, so
+`apply f;` is also the way to ask what `f` needs:
 
 ```
-error: `Bound::of_either` leaves 2 goals, and `apply` is for one. Write the others as arguments: `Bound::of_either(up := …, down := …)`
-    λ u v c au uv vb near => { apply Bound::of_either(v, z); ?rest }
-                                     ^^^^^^^^^^^^^^^^^^^^^^
-  up: v <= z -> Bound(…)
-  down: z <= v -> Bound(…)
+theorem t<K: OrderedField>(x, y, c: K, h: 0 < c): Bound(x, y) { apply Bound::of_either(x, y); }
+
+error: `Bound::of_either` leaves 2 goals. Prove each of them below by its name, as in `?up := …;`
+  ?up: x <= y -> |x| <= y
+  ?down: y <= x -> |x| <= y
+context:
+  …
+  h: 0 < c
 ```
 
-(The two statements are shortened here.) A plain call that lacks several unrelated proofs
-now lists them all the same way. Before, it named the first one:
+A plain call that lacks several unrelated proofs lists them the same way. Before, it named the
+first one:
 
 ```
 error: `low` needs these, and nothing in scope proves them:
   ha: 0 <= a
   hb: 0 <= b
 ```
+
+### Goals by name
+
+`?name` as an argument means that its proof comes later in the block, as `?name := p;`.
+
+- The proof stands for `?name`. So its statement, and the variables that it may use, are those of the
+  place where the name is, also inside a `λ` or an arm of a `match`.
+- `?name: T := p;` repeats the statement for the reader, and it is checked.
+- Fills come right after the statement that has the names, in any order. A proof can have goals of its own.
+- `let`, `have` and a call can have goals. When the call is the last thing in a block, the block
+  ends after its last fill.
+- Only proofs. A value that comes later would hide what the statement is about.
+
+What is refused, and what it says:
+
+| Written | Message |
+|---|---|
+| `K.le_trans(?low, g);` and nothing more | ``unsolved hole `?low` ``, `goal: x <= y`, and what is in scope |
+| `?p := h; ?p := h;` | ``expected a goal that has no proof yet, found `p` `` |
+| `?q := h;` without a `?q` above | ``expected the name of a `?goal` above in this block, found `q` `` |
+| `⟨?p, ?p⟩; ?p := h;` | ``expected a name that only one goal above has, found `p` `` |
+| `?p: x <= z := h;` with a wrong statement | `type mismatch`, with both |
+| `⟨?n, ?p⟩; ?n := 3; …` where `n` is a number | ``only a proof can come later, and this is a `Nat`. Write the value here`` |
+| `?upp := h;` after `apply f;` | `` `f` leaves no goal `?upp`. It leaves `?up` and `?down` `` |
+
+### The trial
+
+Nobody had written proofs this way in K1, so I first tried it on four real ones, in five versions:
+`band_comm`, `Patch::join` (once with names and once with `apply` and the parameters of `of_either`),
+`Deriv::mean_value` and `OrderComplete::max_exists`. All of them check. What I found:
+
+- **It reads well when a call has two long proofs, or a long one that isn't last.** In `join` the
+  short case is said first and the long one after it, and nothing ends in `})`. In `mean_value`
+  the long proof is the fourth of nine arguments of `by_halves`. With the name, that call is one line.
+- **For one long proof, `apply f(…); rest` is shorter.** `band_comm` with `?bits` has a name and an
+  indentation that say nothing.
+- **Names of one's own read better than those of the parameters.** `?below` and `?above` say which
+  case it is. `?up` and `?down` say how `of_either` calls it. `apply f;` with its names is best for
+  finding out what is needed.
+- **The statement has to be repeated when it decides something.** In `max_exists` the set of
+  `located_sup` was only found from `h: UpperBound(BelowBoth(x, y), …)`. With `?above` it is found when
+  the fill says `?above: UpperBound(BelowBoth(x, y), …) := …;`. That line also helps the reader.
+- **One oddity.** The proof may use names that are bound where the goal is, and not where the
+  proof is: after `match h { Inl(p) => ?same, … };` the fill `?same := p;` is right. Where that is
+  confusing, bind the name again: `λ p => ?same`.
+
+A `have` says the same for a proof that is worth a statement: `have near: … := …;` and then `near`. So:
+`have` when what it says is worth reading, `?name` when the call already says it.
 
 ### When a plain call is better
 
@@ -176,39 +228,22 @@ Nearly always. In `derivative.hthr` there is a call with seven proofs,
 most of them. Taking them apart into goals would make seven lines of one.
 
 - All proofs short: a plain call.
-- Short ones and one long one: `apply`, with the short ones as arguments.
-- Several long ones: a call with named arguments, one per line. Or `have` them first, when
-  what they say is worth reading.
+- One long one: `apply`, with the short ones as arguments.
+- Several long ones: names.
 
-`apply` was used 0 times in `lib/std`. It read `apply f; give a; b`, which takes arguments by
-position, and it needed every one of them. That is a second notation for a call, so `give`
-goes. What is left is a way to end a call early, so that a long proof isn't indented and
-doesn't end in `})`.
+### Compared with the previous toolchain
 
-### Why no `?name` and `on ?name := e;`
-
-I looked at what the previous library did with them: 145 lines `on ?name := …`. About 134 are
-`?dec` and its relatives, the proof that a recursion gets smaller, which K1 finds by itself. The
-other eleven name a premise of a call. `f(compatibility := …)` says the same, and there is one
-place to look for it.
+It filled goals with `on ?name := e;`, on 145 lines. About 134 of those were the proof that a recursion gets
+smaller, which K1 finds by itself. The other eleven named a premise of a call. The new form has no
+`on`, no filling by statement (`on _: P := e`) and no goals that are values.
 
 I also tried goals as arms, `apply f(x) { up => …, down => … }`. It worked, and it looked like
-`match`. But it is a third way to write an argument, beside position and name, so I took it out.
-
-One wart to know: `?goal` in a call whose type isn't known yet is treated like `_`. It should
-always stop and print.
+`match` without being one.
 
 ### The price
 
 Parameter names of theorems become something that callers write, so renaming one can break a
-caller. Laws that a class states with arrows have no names, and their goals print as `_`:
-
-```
-  _: x < ?2
-  _: ?2 < z
-```
-
-A class can name them today, and then `K.tr(g := k)` works (checked with a small class):
+caller. Laws that a class states with arrows have no names. A class can give them:
 
 ```
 lt_trans: ∀ { x, y, z: A }, (h: x < y) → (g: y < z) → x < z,
@@ -226,10 +261,10 @@ theorem two_ors(a, b, c: Nat, h: a = 0 ∨ a = 1, g: b = 0 ∨ b = 1): a + b <= 
 }
 ```
 
-The first works without the prototype. In each case the constructor is known, so
+In each case the constructor is known, so
 `Refl()` computes too. I replaced the arms of 154 theorems whose cases are all alike, such
 as `match a { false => Refl(), true => Refl() }`, and all 154 check. Another 33 split two or
-three values, one inside the other. For those the prototype adds that `match (a, b, c) { _ => t }`
+three values, one inside the other. For those, `match (a, b, c) { _ => t }`
 splits all three. I checked that on small examples, not on the 33.
 
 The hard cases keep their own arm, and `_` takes the rest: `match x { Cons(y, t) => …, _ => by omega }`.
@@ -253,21 +288,9 @@ error: `_` fails in 3 of 4 cases
 
 If one of twenty cases fails, that is the one to write an arm for.
 
-### And for the goals of a call
-
-I built `f(x, .. := by ring)`: this tactic for every goal that is left. `..` is what an update of
-a record used to say, `v with { a = b, .. := t }`. It works, and it lists each goal that fails:
-
-```
-error: `.. :=` fails in 1 of 3 goals
-  hb: 0 <= b
-    linarith failed: no sum of these gives K.zero <= b
-```
-
-But `lib/std` has 37 calls with the same tactic twice or three times at the end, and what they
-save is `by ring, by ring` for `.. := by ring`. A theorem with side goals that a tactic always
-finds has a better way already, once for all calls: `h: 0 < n := by omega` in the parameters.
-So I would leave `..` out until a theorem with many easy goals turns up.
+I also built `f(x, .. := by ring)`, this tactic for every goal of a call. It saved `by ring, by ring`
+in 17 places and is not in the language. A theorem with side goals that a tactic always finds says so
+once, for all calls: `h: 0 < n := by omega` in its parameters.
 
 ## 3. `rw`
 
@@ -281,15 +304,16 @@ hypothesis: `q` is the new one from there on.
 - `h: ∀ n, f(n) = n` first settles on one `n`: the first place that fits, reading from the
   outside in and from the left. Then every place with that `n` changes. `h(3)` settles it by hand.
 - Several rules go one after the other: `rw(h, -g)`.
-- If the goal is a name such as `Bound(x, e)` and `a` isn't in it as written, `rw` looks at what
-  the name stands for.
+- If `a` isn't in the goal as written, `rw` looks at what the names in it stand for: first the whole
+  goal, such as `Convex(d)`, and then each side of it. `rw(-len_map(xs, f))` changes `card(a) <= n`, where
+  `card(a)` is `len(a.elems)`.
 
 Changing every place means there is no counting of positions, and the result can be read off the
 goal. When only one place should change, say so with a step of `calc`, or with a `have` that
 states the new goal. Some of the failures below have this reason.
 
-`rw(h); p` replaces `by rw_then(h, p)`, which is used 57 times. That one changes one place for
-each rule, and works out what `p` proves instead of checking it. `by rw(h, g)`, which finishes an
+`rw(h); p` replaced `by rw_then(h, p)`, `by rewrite(h, p)` and `rewrite h;`. They changed one place for
+each rule, and worked out what `p` proves instead of checking it. `by rw(h, g)`, which finishes an
 equation, stays: 146 uses.
 
 ### Along `≈`
@@ -304,9 +328,15 @@ theorem le_congr({ x, x2, y, y2: K }, h: x <= y, hx: x ≈ x2, hy: y ≈ y2): x2
 register rw Order::le_congr;
 ```
 
-The first kind is about a value and the second about a statement. `register rw` is like
-`register omega`, which has 26 uses, and `register sign` in the division design
-(`docs/language/division-design.md`, on the branch `claude/design-division`).
+The first kind is about a value and the second about a statement. The theorem can be a law of a
+class, as in `register rw Order::lt_congr;`. A theorem that `rw` could never use is refused:
+
+```
+error: `Order::le_trans` can't be a rule of `rw`. One says `f(x) ≈ f(y)`, or takes a statement and proves it about other values
+```
+
+The library registers `+`, `*`, `-`, `^`, `∑`, `<`, `<=`, `|x| <= e`, `SeqConverges`, `HasIntegral` and `IsSup`,
+each beside its theorem.
 Hypotheses count too: with `hf: ∀ x, y: K, x ≈ y → f(x) ≈ f(y)` in scope, `rw` goes under `f`.
 
 I considered finding them by their shape alone, without `register`. Then a theorem could change what
@@ -332,8 +362,7 @@ theorem in_a_sum<K: Ring>(n: Nat, f: Nat → K, a, b, c: K, h: a ≈ b, p: c ≈
 4. With `i` in scope, the theorem for `*` leaves `f(i) ≈ ?` and `a ≈ ?`: `refl`, and `h`.
 5. The new goal is `c ≈ K.sum(n, λ i => f(i) * b)`, which is `p`.
 
-The same works for a limit: with `register rw SeqConverges::congr;`, `rw(-same); h` turns the integral
-`u` into `v`, where `same: u ≈ v`.
+The same works for a limit: `rw(-same); h` turns the integral `u` into `v`, where `same: u ≈ v`.
 
 ### Refused
 
@@ -352,7 +381,17 @@ error: rw takes proofs of `=` and `≈`, and this proves `a < b`
 error: `rw` works on a goal, and nothing here says what to prove
 ```
 
-The last one is `let q := { rw(h); p };`. Where the goal isn't known, `rw(h) in p;` is what works.
+A rule about every `i` can't change what is under a binder, and the message says what does:
+
+```
+theorem t<K: Ring>(n: Nat, f, g: Nat → K, c: K, h: ∀ i: Nat, f(i) ≈ g(i), p: c ≈ ∑ i < n, g(i)): c ≈ ∑ i < n, f(i) { rw(h); p }
+
+error: rw found no `f(_)` in the goal
+  c ≈ (∑ i < n, f(i))
+One is there about the variable of a binder, as in `∑ i < n, f(i)`, and `rw` can't change that. Use the theorem about what binds it, as in `apply K.sum_congr;`
+```
+
+The one about what to prove is `let q := { rw(h); p };`. Where the goal isn't known, `rw(h) in p;` is what works.
 
 ### What is for what
 
@@ -365,7 +404,7 @@ The last one is `let q := { rw(h); p };`. Where the goal isn't known, `rw(h) in 
 
 I tested the border. Of the 100 calls of `K.add_congr`, `K.le_congr` and the like in the library, `ring`
 or `linarith` with the same facts replaces 10. Of the rest, 56 are in the files that `ring` itself is
-built on, where it can't be used yet. So `rw` isn't a second `ring`. The style guide should say:
+built on, where it can't be used yet. So `rw` isn't a second `ring`. The style guide says:
 if `ring` or `linarith` proves it, use that.
 
 ### What the 396 `J` showed
@@ -382,7 +421,7 @@ failures are in files that `Rat`'s own field instance needs, and 26 have no know
 ## 4. Orders
 
 `linarith` finds which facts to add. In a class that only has an `Order` there is nothing to
-add, and before the prototype it answered `linarith endpoint mismatch, expected x < z, got 0 <= 0`.
+add, and it used to answer `linarith endpoint mismatch, expected x < z, got 0 <= 0`.
 Now it looks at the class. If it has a `+`, nothing changes. If not, it looks for a chain:
 
 ```
@@ -409,7 +448,7 @@ isn't arithmetic. Both are "the order tactic".
 
 Honest about its worth: few theorems have only an `Order` today. 38 order steps go through a class at
 all, in 7 files. Another 41 are in `lib/std/order`, `topology/locale` and `data/vec/sorting`, about a
-relation in a struct: `fa.le_trans(x, y, z, …)`. The prototype doesn't reach those. It could, by
+relation in a struct: `fa.le_trans(x, y, z, …)`. `linarith` doesn't reach those. It could, by
 asking for an instance of `Trans`, as `calc` does. That is an idea and not tried.
 
 Steps about `Nat`, `Int` and `Rat` are far more: 672. There `omega` and `linarith` exist, and I tried them on
@@ -430,47 +469,22 @@ theorems that mention one and seem to repeat a test. That is worth having. It is
 - It pays off for loops, and how programs are verified in K1 is being designed. `induct` should be
   built for that and not guessed at now.
 
-One thing to fix soon: `induct f(x) { … }` is accepted today and means `match` on the *value* of
-`f(x)`, without an induction. It should be refused.
+`induct f(x) { … }` used to be accepted and meant `match` on the *value* of `f(x)`, without an
+induction. It is refused now, and the message says to write `match f(x) { … }`.
 
-## What I tried, and what I didn't
+## Known limits
 
-Built, with tests, on the branch:
-
-- `apply f(…); rest`, `f(…, .. := t)`, and named arguments that skip earlier ones, also for laws of a class.
-- `rw(h); p` and `rw(h) in p;` along `=` and `≈`, and `register rw`.
-- Chains in `linarith`.
-- `_` that reports every case, and that splits every value of `match (a, b)`.
-- A message that lists all unrelated proofs that a call lacks.
-
-Tried and taken out: goals as arms of `apply`.
-
-Not tried: `rw` inside `∧`, `∨` and `∃` along `≈` (it is refused today: split the goal first), relations other
-than `=` and `≈`, chains through `Trans`, `omega` with facts or with `∧` in the goal, and a person
-converting a whole file. The counts come from scripts that replace text and check the file. They
-say that a proof can be written so, and not that it reads better.
-
-Known faults of the prototype:
-
-- `register` doesn't take laws of a class. `K.lt_congr` has to be stated once more as a theorem. The
-  division design found the same. It should take them.
-- A rule under a binder can't mention the bound variable: `h: ∀ i, f(i) ≈ g(i)` doesn't change
-  `λ i => f(i)`. Use `apply K.sum_congr;`.
-- `rw` along `=` in `K.inv(a, ha)` gives `K.inv(b, ha)`, where `ha` is about `a`. The message then comes from
-  `p`, and it should come from `rw`. Along `≈`, a theorem `inv_congr` needs a proof that `b` is
-  apart from zero, and `rw` doesn't yet look for it in scope.
+- `rw` along `≈` doesn't go inside `∧`, `∨`, `→` and `∃`. Split the goal first. Along `=` it goes anywhere.
+- `rw` along `=` in `K.inv(a, ha)` gives `K.inv(b, ha)`, where `ha` is still about `a`. The error then
+  comes from `ha`. The division step changes this.
 - `apply` leaves one more nested block when it is inside a call, since the rest of the *block* is the proof.
-- The formatter keeps the new forms as written. The printer that some tests use doesn't know them.
-
-Tests run: the parser, elaborator and module crates (477 pass), `goals`, `diagnostics` and `front_door`
-of the command line. The full suite wasn't run.
-
-`cargo run --release -q -p heather-syntax-v2 --example goal_shapes -- lib/std` prints most of the counts.
+- After `match … { … }` a fill needs a `;` before it, because `}?` is the operator for errors.
+- Not tried: relations other than `=` and `≈`, chains through `Trans`, `omega` with facts or with `∧` in the goal.
 
 ## Where this touches the other three designs
 
-- **Division.** `register rw` and `register sign` should be one mechanism that also takes class
-  laws. `x⁻¹` needs `inv_congr`, and `rw` has to find its proof the way `x⁻¹` does. `sign` stays its own
+- **Division.** `register rw` and `register positivity` should be one mechanism that also takes class
+  laws. `x⁻¹` needs `inv_congr`, and `rw` has to find its proof the way `x⁻¹` does. `positivity` stays its own
   tactic: a chain doesn't multiply.
 - **Numerals, powers, sums, `|x|`.** Each operation brings its theorem for `rw`: `pow_congr`, `sum_congr`,
   `abs_congr`. `rw` sees `K.pow` and `K.sum`, so the notation doesn't matter to it. Chains don't know that `1 < 2`.
@@ -481,8 +495,7 @@ of the command line. The full suite wasn't run.
 
 ## Older notes that this goes against
 
-- `issues/goal-holes.md` made `?name` with `on` the centre, and said that filling by statement, `on _: P := e`,
-  is a feature. It was used once.
+- `issues/goal-holes.md` filled `?name` with `on`, and also by statement, `on _: P := e`. The second was used once.
 - `issues/surface-proof-automation.md` wanted `apply` for programs as much as for proofs. Here it is only for
   proofs, because goals are what the search in scope leaves. No program in `lib/std` used it.
 - `docs/language/named-arguments-design.md`, §4.3 "No gaps": naming an argument while an earlier explicit one is
@@ -491,22 +504,7 @@ of the command line. The full suite wasn't run.
 - `docs/tactics/goal-combinators.md`: `split_all` splits whatever is finite in scope. `match (a, b) { _ => t }` says
   what is split. The library used `split_all` on 49 lines and `all_goals` on 56, mostly in tests.
 - `docs/tactics/functional-induction-design.md` stays the plan for `induct`, only later.
-- `issues/ring-for-any-class.md` asks for a separate tactic for a plain `Order`.
-
-## Order of work
-
-1. **`rw(h); p` and `rw(h) in p;` along `=`.** 303 places, nothing else needed. `rw_then` goes with it.
-2. **`_` that reports every case, and `match (a, b) { _ => t }`.** Small, and helps at once.
-3. **`apply` for one goal, named arguments that skip, and the list of what is missing.** `give` goes.
-4. **`linarith` in a plain order.** Small.
-5. **`rw` along `≈`**, together with class laws in `register`, which division needs too. After it, the
-   proof in `x⁻¹`.
-6. **`omega(h, g)`**, and `∧` in its goal.
-7. Convert the library, file by file, after the other branches have landed.
-8. **`induct f(x)`**, with the design for verified programs.
-
-Before 1 to 5 go to master, the full suite has to run, and `scripts/perf ab master` for the new
-search in `rw`.
+- `issues/ring-for-any-class.md` asked for a separate tactic for a plain `Order`.
 
 ## Decided
 
@@ -527,7 +525,7 @@ By Minus, 2026-12-23.
    - `apply f;` leaves goals named after the parameters of `f`, and they are filled the same way.
    - It is for proofs only. A `?name` that is never used, or is filled twice, is an error.
    - There is no `on`, and `give` goes.
-   - It starts with a trial on three or four real proofs.
+   - It starts with [a trial](#the-trial) on three or four real proofs.
 2. **`apply f(…); rest` for the one goal that is left**, and named arguments for short proofs.
 3. **Laws in a class can name their proofs**: `(h: x < y) → (g: y < z) → x < z`.
 4. **No `f(x, .. := by ring)`.**

@@ -25,6 +25,12 @@ impl Family {
             .or_else(|| self.params.iter().position(|s| s == name))
     }
 
+    /// The name of an argument of a constructor.
+    pub(super) fn part(&self, ctor: u32, at: usize) -> Option<&str> {
+        let shape = self.ctors.get(ctor.checked_sub(self.first_ctor)? as usize)?;
+        Some(shape.labels.get(at.checked_sub(self.params.len())?)?)
+    }
+
     // Angle arguments have already occupied the leading uniform slots.
     pub(super) fn selects_field(&self, name: &str, occupied: usize) -> bool {
         self.projections.iter().any(|s| s == name)
@@ -114,11 +120,33 @@ pub(super) struct Family {
     pub(super) operators: Vec<(String, usize)>,
     /// For a field written `∀ { x: A }, …`, which of its arguments calls leave out.
     pub(super) hidden: Vec<(usize, Vec<bool>)>,
+    /// What the arguments of a field are called, `""` for those without a name.
+    pub(super) called: Vec<(usize, Vec<String>)>,
 }
 
 /// The fields that hide arguments, when `parents` come before them.
 pub(super) fn hidden_fields(ast: &s::Ast<'_>, fields: &[s::Node<s::Field>], parents: usize) -> Vec<(usize, Vec<bool>)> {
     fields.iter().enumerate().map(|(i, f)| (parents + i, hidden_arguments(ast, f.kind.value))).filter(|h| !h.1.is_empty()).collect()
+}
+
+/// The names that the types of fields give to their arguments.
+pub(super) fn called_fields(ast: &s::Ast<'_>, fields: &[s::Node<s::Field>], parents: usize) -> Vec<(usize, Vec<String>)> {
+    fields.iter().enumerate().map(|(i, f)| {
+        let (mut ty, mut found) = (f.kind.value, vec![]);
+        loop {
+            match &ast[ty].kind {
+                X::Group(x) => ty = *x,
+                X::Binary(Binary::Arrow, _, rest) => { found.push(String::new()); ty = *rest }
+                X::Call(f, args) if matches!(&ast[*f].kind, X::Path(p) if p.len() == 1 && ast[p[0].kind] == "Pi")
+                    && let [arg] = args.as_slice() && let X::Lambda(ps, body) = &ast[arg.kind.value].kind =>
+                {
+                    found.extend(ps.iter().map(|p| ast[p.kind.name.kind].to_owned()));
+                    ty = *body
+                }
+                _ => return (parents + i, found),
+            }
+        }
+    }).filter(|f| f.1.iter().any(|name| !name.is_empty())).collect()
 }
 
 // Which arguments a field's type puts in braces, up to the last one.
@@ -151,6 +179,8 @@ enum Test {
     /// `⟨a, b, …⟩`, from the pattern at this position on.
     Tuple(s::PatId, usize),
     Nat(u64),
+    /// Any constructor, with an arm of its own for each: `match (a, b) { _ => e }`.
+    Each,
 }
 
 #[derive(Clone)]
@@ -178,6 +208,18 @@ struct Matrix<'a> {
     dependent: bool,
     // Whether the next split also collects the results at everything below.
     below: bool,
+    // The constructors around the place that is checked now.
+    case: Vec<String>,
+    // How many cases a final `_` stood for, and those that it doesn't prove.
+    others: usize,
+    failed: Vec<(String, Box<Error>)>,
+}
+
+impl Matrix<'_> {
+    /// Every case in which the final `_` failed, as one error.
+    fn all_proved(&mut self) -> Result<()> {
+        Error::each("`_`", std::mem::take(&mut self.failed), self.others, "cases").map_or(Ok(()), Err)
+    }
 }
 
 // The rows of a match, by the constructor that they test for.
@@ -288,6 +330,7 @@ pub(super) struct Member {
     /// See [Family].
     pub operators: Vec<(String, usize)>,
     pub hidden: Vec<(usize, Vec<bool>)>,
+    pub called: Vec<(usize, Vec<String>)>,
 }
 
 pub(super) fn is_class(ast: &s::Ast<'_>, h: &s::Header) -> bool {
@@ -426,7 +469,7 @@ impl Module {
                 let range = if self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
                     self.publish(univ_params, &[], &checked, GAS, accept)
                 } else { self.db.get_mut().add_coind(block, GAS) }.map_err(|e| Error::kernel(e, "K1 rejected coinductive"))?;
-                self.register_coind(range, block, Member { name, class, labels, modes, parents, ctors: vec![], projections, defaults, field_defaults, operators: vec![], hidden: vec![] });
+                self.register_coind(range, block, Member { name, class, labels, modes, parents, ctors: vec![], projections, defaults, field_defaults, operators: vec![], hidden: vec![], called: vec![] });
                 return Ok(checked);
             }
             if block.members.is_empty() {
@@ -442,7 +485,8 @@ impl Module {
             field_lends.extend(lends);
             let ctors = shapes.into_iter().map(|shape| (self.published(&name, &shape), shape)).collect();
             let hidden = if let Item::Struct(_, _, fs) = item { hidden_fields(ast, fs, projections.len() - fs.len()) } else { vec![] };
-            metadata.push(Member { name, class, labels, modes, parents, ctors, projections, defaults, field_defaults, operators, hidden });
+            let called = if let Item::Struct(_, _, fs) = item { called_fields(ast, fs, projections.len() - fs.len()) } else { vec![] };
+            metadata.push(Member { name, class, labels, modes, parents, ctors, projections, defaults, field_defaults, operators, hidden, called });
         }
         let checked = Checked::Block(block);
         let Checked::Block(block) = &checked else { unreachable!() };
@@ -469,7 +513,7 @@ impl Module {
             self.observations.insert(range.start + 1 + i as u32, (range.start, recursive));
         }
         self.families.insert(range.start, Family {
-            class: false, parents: vec![], eta: false, owner: name, params: labels, rec: range.end - 1, ctors: vec![], projections, operators: vec![], hidden: vec![], indices: block.indices.len(),
+            class: false, parents: vec![], eta: false, owner: name, params: labels, rec: range.end - 1, ctors: vec![], projections, operators: vec![], hidden: vec![], called: vec![], indices: block.indices.len(),
             co: true, first: range.start, members: 1, first_ctor: range.start + 1,
         });
     }
@@ -489,7 +533,7 @@ impl Module {
         for (i, lends) in lends { self.lends.insert(range.start + 2 + i as u32, lends); }
         let mut ctor = range.start + size;
         for (i, member) in members.into_iter().enumerate() {
-            let Member { name, class, labels, modes, parents, ctors, projections, defaults, field_defaults, operators, hidden } = member;
+            let Member { name, class, labels, modes, parents, ctors, projections, defaults, field_defaults, operators, hidden, called } = member;
             let id = range.start + i as u32;
             let rec = if block.eta { id } else { end + i as u32 };
             let mut ctor_modes = vec![Parameter::unnamed(Mode::Implicit); block.params.len()];
@@ -533,7 +577,7 @@ impl Module {
             self.families.insert(id, Family {
                 class, parents: superclasses, eta: block.eta, owner: name, params: labels, rec, projections, indices: block.members[i].indices.len(),
                 ctors: ctors.into_iter().map(|c| c.1).collect(),
-                operators, hidden, co: false, first: range.start, members: size, first_ctor,
+                operators, hidden, called, co: false, first: range.start, members: size, first_ctor,
             });
             if operates { self.operator_classes.push(id); }
         }
@@ -1222,7 +1266,8 @@ impl Elab<'_, '_> {
         expected: Option<E>, d: usize,
     ) -> Result<(E, E)> {
         if let X::Tuple(xs) = &self.ast[scrutinee].kind && xs.len() > 1
-            && arms.iter().any(|a| matches!(self.ast[a.kind.pat].kind, Pattern::Tuple(_)))
+            && (arms.iter().any(|a| matches!(self.ast[a.kind.pat].kind, Pattern::Tuple(_)))
+                || matches!(arms, [a] if matches!(self.ast[a.kind.pat].kind, Pattern::Wild)))
         {
             ensure(names.is_empty() && annotation.is_none(), "a match on several values infers its motive")?;
             return self.several(scrutinee, xs, arms, expected, d);
@@ -1360,8 +1405,10 @@ impl Elab<'_, '_> {
             arms, nat_motive: None, rebind: vec![], first: self.splits.len(), used: vec![false; arms.len()],
             general, varied, recursive, below, dependent,
             inferred: expected.is_none().then_some(goal),
+            case: vec![], others: 0, failed: vec![],
         };
         let mut result = self.split((x, ty), rows, goal, annotation, &mut matrix, d)?;
+        matrix.all_proved()?;
         if below { result = self.a.put(Fst(result))?; }
         ensure(matrix.used.iter().all(|&u| u), "duplicate arm or unreachable pattern")?;
         if !args.is_empty() {
@@ -1478,6 +1525,8 @@ impl Elab<'_, '_> {
             ensure(arm.kind.ih.is_none(), "a match on several values has no separate hypotheses")?;
             let mut row = Row { arm: i, test: None, columns: vec![], bindings: vec![] };
             match &self.ast[arm.kind.pat].kind {
+                // Alone, it stands for each constructor of each value.
+                Pattern::Wild if arms.len() == 1 => row.columns.extend(positions.iter().map(|&pos| (pos, Test::Each))),
                 Pattern::Wild => ensure(i + 1 == arms.len(), "wildcard must be final")?,
                 pat => {
                     let ps = match pat {
@@ -1515,6 +1564,7 @@ impl Elab<'_, '_> {
             general: vec![], varied: 0, below: false, dependent: false,
             recursive: self.function.is_some_and(|(_, target)| target == scrutinee),
             inferred: expected.is_none().then_some(inner),
+            case: vec![], others: 0, failed: vec![],
         };
         let first = rows.first().and_then(|r| r.columns.iter().find(|c| !open.contains(&c.0))).map(|c| c.0);
         if let (None, Some(e)) = (first, unsettled) { return Err(e) }
@@ -1524,6 +1574,7 @@ impl Elab<'_, '_> {
         } else {
             self.specialized_branch(&Rows::new(self.ast, rows), ("", 0, 0), inner, &mut matrix, d, &[])?
         };
+        matrix.all_proved()?;
         ensure(matrix.used.iter().all(|&u| u), "duplicate arm or unreachable pattern")?;
         self.ctx.truncate(outer);
         for &ty in domains.iter().rev() { result = self.a.put(Lam(ty, result))?; }
@@ -2343,7 +2394,9 @@ impl Elab<'_, '_> {
             self.ctx.push((self.ctx[pos].0, dom));
             target = cod;
         }
+        matrix.case.push(name.to_owned());
         let value = self.specialized_branch(rows, (name, fields, ih), target, matrix, d, &pending)?;
+        matrix.case.pop();
         self.moved.truncate(moves);
         matrix.rebind = pending;
         self.splits.pop();
@@ -2379,7 +2432,7 @@ impl Elab<'_, '_> {
                     selected.push(row);
                     continue;
                 }
-                None => {
+                None | Some(Test::Each) => {
                     selected.push(row);
                     continue;
                 }
@@ -2540,7 +2593,18 @@ impl Elab<'_, '_> {
             self.ctx.push((name.filter(|_| !shadowed), dom));
             target = cod;
         }
-        let mut value = self.arm_body(body, target, d)?;
+        let others = matches!(self.ast[matrix.arms[first.arm].kind.pat].kind, Pattern::Wild) && !matrix.case.is_empty();
+        let mut value = if others {
+            matrix.others += 1;
+            match self.arm_body(body, target, d) {
+                // Go on, to report all cases that fail. The hole is never used.
+                Err(e) if !e.is_resource_error() && !e.wants_more() => {
+                    matrix.failed.push((matrix.case.join(", "), e));
+                    self.a.fresh(self.ctx, target)?
+                }
+                value => value?,
+            }
+        } else { self.arm_body(body, target, d)? };
         self.moved.truncate(moves);
         self.facts.retain(|&i| i < start);
         while self.ctx.len() > start {

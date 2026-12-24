@@ -1,0 +1,66 @@
+//! Proofs that work on their goals, and what their author sees when one fails.
+//! `docs/language/working-on-goals-design.md` explains them.
+mod programs;
+use programs::check;
+
+#[test]
+fn proofs_name_and_change_their_goals() {
+    let (ok, text) = check("written", &[include_str!("goals.hthr").to_owned()]).remove(0);
+    assert!(ok, "{text}");
+}
+
+/// Each source, and everything its message has to say.
+const REFUSED: &[(&str, &[&str])] = &[
+    // Only one goal can do without its name, and each one is shown.
+    ("theorem t<K: OrderedField>(x, y, c: K, h: 0 < c): Bound(x, y) { apply Bound::of_either(x, y); λ xy => by linarith }",
+        &["`Bound::of_either` leaves 2 goals. Prove each of them below by its name, as in `?up := …;`\n", "\n  ?up: x <= y -> |x| <= y\n  ?down: y <= x -> |x| <= y\ncontext:\n", "\n  h: 0 < c"]),
+    ("theorem t<K: OrderedField>(x, y, c: K, h: 0 < c): Bound(x, y) { apply Bound::of_either(x, y); }", &["leaves 2 goals", "\n  ?up: ", "\n  h: 0 < c"]),
+    ("theorem t<K: Order>(x, y, z: K, h: x <= y): x <= z { apply K.le_trans(h); }", &["`K.le_trans` leaves a goal. Prove it below, with `?g := …;`"]),
+    ("theorem t<K: OrderedField>(x, y, c: K, h: 0 < c): Bound(x, y) { apply Bound::of_either(x, y); ?upp := h; }", &["`Bound::of_either` leaves no goal `?upp`. It leaves `?up` and `?down`"]),
+    ("theorem t<K: Order>(x, y, z: K, h: x <= y, g: y <= z): x <= z { apply K.le_trans(g := g); ?h := h; h }", &["expected another `?name := …;` or }"]),
+    // A goal without a proof is shown as it is where it was written.
+    ("theorem t<K: Order>(x, y, z: K, h: x <= y, g: y <= z): x <= z { K.le_trans(?low, g); }", &["unsolved hole `?low`\n", "\ngoal: x <= y\ncontext:", "\n  g: y <= z"]),
+    ("theorem t<K: OrderedField>(x, y, c: K, h: 0 < c): Bound(x, y) { Bound::of_either(x, y, ?below, λ yx => ?above); ?below := λ xy => ?here; }", &["unsolved hole `?here`\n", "\ngoal: |x| <= y\n", "\n  xy: x <= y"]),
+    // Each has one place and one proof.
+    ("theorem t<K: Order>(x, y, z: K, h: x <= y, g: y <= z): x <= z { K.le_trans(?p, g); ?p := h; ?p := h; }", &["expected a goal that has no proof yet, found `p`"]),
+    ("theorem t<K: Order>(x, y, z: K, h: x <= y, g: y <= z): x <= z { K.le_trans(?p, g); ?p := h; ?q := h; }", &["expected the name of a `?goal` above in this block, found `q`"]),
+    ("theorem t<K: Order>(x, y: K, h: x <= y): x <= y ∧ x <= y { ⟨?p, ?p⟩; ?p := h; }", &["expected a name that only one goal above has, found `p`"]),
+    ("theorem t<K: Order>(x, y, z: K, h: x <= y, g: y <= z): x <= z { K.le_trans(?p, g); ?p: x <= z := h; }", &["type mismatch\n", "\nexpected: x <= z\n   found: x <= y"]),
+    ("theorem t: ∃ n: Nat, n = 3 { ⟨?n, ?p⟩; ?n := 3; ?p := Refl(); }", &["only a proof can come later, and this is a `Nat`. Write the value here"]),
+    ("theorem t<K: Order>(x, y, z: K, h: x <= y, k: y <= z): x <= z { apply Order::le_trans(h); k }",
+        &["nothing is left to prove after `Order::le_trans`. Leave out `apply`"]),
+    // Every case that a tactic can't prove.
+    ("inductive Color { Red, Green, Blue }
+        fn code(c: Color) → Nat { match c { Red => 1, Green => 5, Blue => 4 } }
+        theorem t(c: Color): code(c) <= 3 { match c { _ => by omega } }",
+        &["`_` fails in 2 of 3 cases", "\n  Green\n    omega: ", "\n  Blue\n    omega: "]),
+    // Everything that a call lacks, by name.
+    ("theorem low<K: OrderedRing>({ a, b: K }, ha: 0 <= a, hb: 0 <= b): 0 <= a + b { by linarith }
+        theorem t<K: OrderedRing>(a, b: K): 0 <= a + b { low(a := a, b := b) }",
+        &["`low` needs these, and nothing in scope proves them:\n", "\n  ha: 0 <= a\n  hb: 0 <= b\n"]),
+    // `rw` has to find what it changes, and a reason for `≈`.
+    ("theorem t(a, b, c: Nat, h: a = b, p: b < c): b < c { rw(h); p }", &["rw found no `a` in the goal\n", "\n  b < c\n"]),
+    ("theorem t(a, b, c: Nat, h: a = b, p: b < c): b < c { rw(h) in p; p }", &["rw found no `a` in this hypothesis\n", "\n  b < c\n"]),
+    ("theorem t(a, b, c: Nat, h: a < b, p: b < c): b < c { rw(h); p }", &["rw takes proofs of `=` and `≈`, and this proves `a < b`"]),
+    ("theorem t<K: Order>(f: K → K, a, b, c: K, h: a ≈ b, p: f(b) <= c): f(a) <= c { rw(h); p }",
+        &["rw can't change `a` to `b` in `f(a)`: no theorem says that this respects `≈`. One that does can be added with `register rw name;`"]),
+    ("register rw Order::le_trans;", &["`Order::le_trans` can't be a rule of `rw`. One says `f(x) ≈ f(y)`, or takes a statement and proves it about other values"]),
+    ("register rw Order::le_congruent;", &["unknown register target"]),
+    ("theorem t(a, b: Nat, h: a = b, p: b < 3): a < 4 { let q := { rw(h); p }; by omega }", &["`rw` works on a goal, and nothing here says what to prove"]),
+    ("theorem t(a: Nat): 0 <= a / 2 { induct a / 2 { 0 => by omega, Succ(n) => by omega } }",
+        &["expected `match f(x) { … }`, since there is no induction along a function yet and only a variable can follow `induct`, found `induct`"]),
+    ("theorem t<K: Ring>(n: Nat, f, g: Nat → K, c: K, h: ∀ i: Nat, f(i) ≈ g(i), p: c ≈ ∑ i < n, g(i)): c ≈ ∑ i < n, f(i) { rw(h); p }",
+        &["rw found no `f(_)` in the goal\n", "One is there about the variable of a binder, as in `∑ i < n, f(i)`, and `rw` can't change that. Use the theorem about what binds it, as in `apply K.sum_congr;`"]),
+    // A chain of an order has no sums, so the message doesn't mention them.
+    ("theorem t<K: Order>(x, y, z: K, h: x <= y, g: y <= z): x < z { by linarith }",
+        &["linarith failed: no chain of these gives x < z\n", "\n  x <= y\n  y <= z\n"]),
+];
+
+#[test]
+fn a_refusal_says_what_is_left_to_prove() {
+    let sources: Vec<_> = REFUSED.iter().map(|(text, _)| format!("import std::algebra::field;\nimport std::algebra::bound;\nimport std::num;\n{text}\n")).collect();
+    for ((source, reasons), (ok, text)) in REFUSED.iter().zip(check("refused", &sources)) {
+        assert!(!ok, "accepted: {source}");
+        for reason in *reasons { assert!(text.contains(reason), "{source}\nexpected {reason:?} in\n{text}"); }
+    }
+}
