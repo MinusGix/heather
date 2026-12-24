@@ -16,11 +16,11 @@ fn FormalTopology::frame<P>(le_p: P → P → Sort, cov: P → Opens<P> → Sort
 
 fn FormalTopology::basic<P>(le_p: P → P → Sort, a: P) → Opens<P> { Opens::mk(λ b => le_p(b, a)) }
 
-theorem FormalTopology::sup_basic<P>(le_p: P → P → Sort, pr: Preorder<P>(le_p), cov: P → Opens<P> → Sort, t: FormalTopology(P, le_p, cov), u: Opens<P>): And<FormalTopology::Le(cov, u, Opens::sup(Exists<P>(u.has), λ e => FormalTopology::basic(le_p, e.witness))), FormalTopology::Le(cov, Opens::sup(Exists<P>(u.has), λ e => FormalTopology::basic(le_p, e.witness)), u)> { ⟨λ a h => t.cov_refl(a, Opens::sup(Exists<P>(u.has), λ e => FormalTopology::basic(le_p, e.witness)), ⟨⟨a, h⟩, pr.rel_refl(a)⟩), λ b e => t.cov_left(b, e.witness.witness, u, e.proof, t.cov_refl(e.witness.witness, u, e.witness.proof))⟩ }
+theorem FormalTopology::sup_basic<P>(le_p: P → P → Sort, pr: Relation::Preorder<P>(le_p), cov: P → Opens<P> → Sort, t: FormalTopology(P, le_p, cov), u: Opens<P>): And<FormalTopology::Le(cov, u, Opens::sup(Exists<P>(u.has), λ e => FormalTopology::basic(le_p, e.witness))), FormalTopology::Le(cov, Opens::sup(Exists<P>(u.has), λ e => FormalTopology::basic(le_p, e.witness)), u)> { ⟨λ a h => t.cov_refl(a, Opens::sup(Exists<P>(u.has), λ e => FormalTopology::basic(le_p, e.witness)), ⟨⟨a, h⟩, pr.rel_refl(a)⟩), λ b e => t.cov_left(b, e.witness.witness, u, e.proof, t.cov_refl(e.witness.witness, u, e.witness.proof))⟩ }
 
 fn Opens::Below<P>(le_p: P → P → Sort, a: P, u: Opens<P>) → Sort { Exists<P>(λ b => And<u.has(b), le_p(a, b)>) }
 
-fn FormalTopology::alexandrov<P>(le_p: P → P → Sort, pr: Preorder<P>(le_p)) → FormalTopology(P, le_p, λ a u => Opens::Below(le_p, a, u)) { FormalTopology::mk(λ a u h => ⟨a, h, pr.rel_refl(a)⟩, λ a u v h k => ⟨(k(h.witness, h.proof.left)).witness, (k(h.witness, h.proof.left)).proof.left, pr.rel_trans(a, h.witness, (k(h.witness, h.proof.left)).witness, h.proof.right, (k(h.witness, h.proof.left)).proof.right)⟩, λ a b u hab h => ⟨h.witness, h.proof.left, pr.rel_trans(a, b, h.witness, hab, h.proof.right)⟩, λ a u v hu hv => ⟨a, ⟨hu, hv⟩, pr.rel_refl(a)⟩) }
+fn FormalTopology::alexandrov<P>(le_p: P → P → Sort, pr: Relation::Preorder<P>(le_p)) → FormalTopology(P, le_p, λ a u => Opens::Below(le_p, a, u)) { FormalTopology::mk(λ a u h => ⟨a, h, pr.rel_refl(a)⟩, λ a u v h k => ⟨(k(h.witness, h.proof.left)).witness, (k(h.witness, h.proof.left)).proof.left, pr.rel_trans(a, h.witness, (k(h.witness, h.proof.left)).witness, h.proof.right, (k(h.witness, h.proof.left)).proof.right)⟩, λ a b u hab h => ⟨h.witness, h.proof.left, pr.rel_trans(a, b, h.witness, hab, h.proof.right)⟩, λ a u v hu hv => ⟨a, ⟨hu, hv⟩, pr.rel_refl(a)⟩) }
 
 // Generated cover. A branch of an axiom proof is indexed by membership
 // in the generating family, so each branch carries its own basic open.
@@ -44,7 +44,7 @@ fn cover_here<P>(le_p: P → P → Sort, C: P → Sort, ax: (a: P) → C(a) → 
 
 // First recurse on the right cover with a fixed member of the left.
 // Then recurse on the left cover, using the right lemma in the base case.
-fn Cover::meet_r<P>(le_p: P → P → Sort, pr: Preorder<P>(le_p), C: P → Sort, ax: (a: P) → C(a) → Opens<P>, loc: Cover::Localised(le_p, C, ax), u, v: Opens<P>, a0: P, hu: u.has(a0), b: P, c: Cover(P, le_p, C, ax, v, b)) → (d: P) → le_p(d, a0) → le_p(d, b) → Cover(P, le_p, C, ax, Opens::down_meet(le_p, u, v), d) {
+fn Cover::meet_r<P>(le_p: P → P → Sort, pr: Relation::Preorder<P>(le_p), C: P → Sort, ax: (a: P) → C(a) → Opens<P>, loc: Cover::Localised(le_p, C, ax), u, v: Opens<P>, a0: P, hu: u.has(a0), b: P, c: Cover(P, le_p, C, ax, v, b)) → (d: P) → le_p(d, a0) → le_p(d, b) → Cover(P, le_p, C, ax, Opens::down_meet(le_p, u, v), d) {
     match c {
         Here(b1, hv) => λ d hda hdb => cover_here(le_p, C, ax, Opens::down_meet(le_p, u, v), d, And::mk::<Opens::Below(le_p, d, u), Opens::Below(le_p, d, v)>(⟨a0, hu, hda⟩, ⟨b1, hv, hdb⟩)),
         Down(b1, b2, h12, c1) with (ih) => λ d hda hdb => ih(d, hda, pr.rel_trans(d, b1, b2, hdb, h12)),
@@ -52,7 +52,7 @@ fn Cover::meet_r<P>(le_p: P → P → Sort, pr: Preorder<P>(le_p), C: P → Sort
     }
 }
 
-fn Cover::meet_l<P>(le_p: P → P → Sort, pr: Preorder<P>(le_p), C: P → Sort, ax: (a: P) → C(a) → Opens<P>, loc: Cover::Localised(le_p, C, ax), u, v: Opens<P>, a: P, c: Cover(P, le_p, C, ax, u, a)) → (b: P) → Cover(P, le_p, C, ax, v, b) → (d: P) → le_p(d, a) → le_p(d, b) → Cover(P, le_p, C, ax, Opens::down_meet(le_p, u, v), d) {
+fn Cover::meet_l<P>(le_p: P → P → Sort, pr: Relation::Preorder<P>(le_p), C: P → Sort, ax: (a: P) → C(a) → Opens<P>, loc: Cover::Localised(le_p, C, ax), u, v: Opens<P>, a: P, c: Cover(P, le_p, C, ax, u, a)) → (b: P) → Cover(P, le_p, C, ax, v, b) → (d: P) → le_p(d, a) → le_p(d, b) → Cover(P, le_p, C, ax, Opens::down_meet(le_p, u, v), d) {
     match c {
         Here(a1, hu) => λ b c2 d hda hdb => Cover::meet_r(le_p, pr, C, ax, loc, u, v, a1, hu, b, c2, d, hda, hdb),
         Down(a1, a2, h12, c1) with (ih) => λ b c2 d hda hdb => ih(b, c2, d, pr.rel_trans(d, a1, a2, hda, h12), hdb),
@@ -60,18 +60,18 @@ fn Cover::meet_l<P>(le_p: P → P → Sort, pr: Preorder<P>(le_p), C: P → Sort
     }
 }
 
-fn FormalTopology::of_axioms<P>(le_p: P → P → Sort, pr: Preorder<P>(le_p), C: P → Sort, ax: (a: P) → C(a) → Opens<P>, loc: Cover::Localised(le_p, C, ax)) → FormalTopology(P, le_p, λ a u => Cover(P, le_p, C, ax, u, a)) { FormalTopology::mk(λ a u h => Here(a, h), λ a u v c h => Cover::trans(le_p, C, ax, u, v, a, c, h), λ a b u h c => Down(a, b, h, c), λ a u v cu cv => Cover::meet_l(le_p, pr, C, ax, loc, u, v, a, cu, a, cv, a, pr.rel_refl(a), pr.rel_refl(a))) }
+fn FormalTopology::of_axioms<P>(le_p: P → P → Sort, pr: Relation::Preorder<P>(le_p), C: P → Sort, ax: (a: P) → C(a) → Opens<P>, loc: Cover::Localised(le_p, C, ax)) → FormalTopology(P, le_p, λ a u => Cover(P, le_p, C, ax, u, a)) { FormalTopology::mk(λ a u h => Here(a, h), λ a u v c h => Cover::trans(le_p, C, ax, u, v, a, c, h), λ a b u h c => Down(a, b, h, c), λ a u v cu cv => Cover::meet_l(le_p, pr, C, ax, loc, u, v, a, cu, a, cv, a, pr.rel_refl(a), pr.rel_refl(a))) }
 
-fn FormalTopology::inductive_frame<P>(le_p: P → P → Sort, pr: Preorder<P>(le_p), C: P → Sort, ax: (a: P) → C(a) → Opens<P>, loc: Cover::Localised(le_p, C, ax)) → LocaleFrame<Opens<P>>(λ u v => FormalTopology::Le(λ a w => Cover(P, le_p, C, ax, w, a), u, v), λ u v => Opens::down_meet(le_p, u, v), Opens::sup<P>) { FormalTopology::frame(le_p, λ a u => Cover(P, le_p, C, ax, u, a), FormalTopology::of_axioms(le_p, pr, C, ax, loc)) }
+fn FormalTopology::inductive_frame<P>(le_p: P → P → Sort, pr: Relation::Preorder<P>(le_p), C: P → Sort, ax: (a: P) → C(a) → Opens<P>, loc: Cover::Localised(le_p, C, ax)) → LocaleFrame<Opens<P>>(λ u v => FormalTopology::Le(λ a w => Cover(P, le_p, C, ax, w, a), u, v), λ u v => Opens::down_meet(le_p, u, v), Opens::sup<P>) { FormalTopology::frame(le_p, λ a u => Cover(P, le_p, C, ax, u, a), FormalTopology::of_axioms(le_p, pr, C, ax, loc)) }
 
 fn Cover::LocalAxiom<P>(le_p: P → P → Sort, C: P → Sort, a: P) → Sort { Exists<P>(λ b => And<le_p(a, b), C(b)>) }
 
 fn Cover::local<P>(le_p: P → P → Sort, C: P → Sort, ax: (a: P) → C(a) → Opens<P>, a: P, k: Cover::LocalAxiom(le_p, C, a)) → Opens<P> { Opens::down_meet(le_p, FormalTopology::basic(le_p, a), ax(k.witness, k.proof.right)) }
 
-theorem Cover::local_localised<P>(le_p: P → P → Sort, pr: Preorder<P>(le_p), C: P → Sort, ax: (a: P) → C(a) → Opens<P>): Cover::Localised(le_p, λ a => Cover::LocalAxiom(le_p, C, a), λ a k => Cover::local(le_p, C, ax, a, k)) { λ a c k hca => ⟨⟨k.witness, pr.rel_trans(c, a, k.witness, hca, k.proof.left), k.proof.right⟩, λ x hx => ⟨pr.rel_trans(x, hx.left.witness, c, hx.left.proof.right, hx.left.proof.left), x, ⟨⟨c, hca, pr.rel_trans(x, hx.left.witness, c, hx.left.proof.right, hx.left.proof.left)⟩, hx.right⟩, pr.rel_refl(x)⟩⟩ }
+theorem Cover::local_localised<P>(le_p: P → P → Sort, pr: Relation::Preorder<P>(le_p), C: P → Sort, ax: (a: P) → C(a) → Opens<P>): Cover::Localised(le_p, λ a => Cover::LocalAxiom(le_p, C, a), λ a k => Cover::local(le_p, C, ax, a, k)) { λ a c k hca => ⟨⟨k.witness, pr.rel_trans(c, a, k.witness, hca, k.proof.left), k.proof.right⟩, λ x hx => ⟨pr.rel_trans(x, hx.left.witness, c, hx.left.proof.right, hx.left.proof.left), x, ⟨⟨c, hca, pr.rel_trans(x, hx.left.witness, c, hx.left.proof.right, hx.left.proof.left)⟩, hx.right⟩, pr.rel_refl(x)⟩⟩ }
 
 fn FormalTopology::imp<P>(le_p: P → P → Sort, cov: P → Opens<P> → Sort, x, y: Opens<P>) → Opens<P> { Opens::mk(λ a => FormalTopology::Le(cov, Opens::down_meet(le_p, FormalTopology::basic(le_p, a), x), y)) }
 
-theorem FormalTopology::imp_intro<P>(le_p: P → P → Sort, pr: Preorder<P>(le_p), cov: P → Opens<P> → Sort, t: FormalTopology(P, le_p, cov), x, y, z: Opens<P>, h: FormalTopology::Le(cov, Opens::down_meet(le_p, z, x), y)): FormalTopology::Le(cov, z, FormalTopology::imp(le_p, cov, x, y)) { λ a ha => t.cov_refl(a, FormalTopology::imp(le_p, cov, x, y), λ c hc => h(c, ⟨⟨a, ha, pr.rel_trans(c, hc.left.witness, a, hc.left.proof.right, hc.left.proof.left)⟩, hc.right⟩)) }
+theorem FormalTopology::imp_intro<P>(le_p: P → P → Sort, pr: Relation::Preorder<P>(le_p), cov: P → Opens<P> → Sort, t: FormalTopology(P, le_p, cov), x, y, z: Opens<P>, h: FormalTopology::Le(cov, Opens::down_meet(le_p, z, x), y)): FormalTopology::Le(cov, z, FormalTopology::imp(le_p, cov, x, y)) { λ a ha => t.cov_refl(a, FormalTopology::imp(le_p, cov, x, y), λ c hc => h(c, ⟨⟨a, ha, pr.rel_trans(c, hc.left.witness, a, hc.left.proof.right, hc.left.proof.left)⟩, hc.right⟩)) }
 
-theorem FormalTopology::imp_elim<P>(le_p: P → P → Sort, pr: Preorder<P>(le_p), cov: P → Opens<P> → Sort, t: FormalTopology(P, le_p, cov), x, y, z: Opens<P>, h: FormalTopology::Le(cov, z, FormalTopology::imp(le_p, cov, x, y))): FormalTopology::Le(cov, Opens::down_meet(le_p, z, x), y) { λ c hc => t.cov_trans(c, Opens::down_meet(le_p, FormalTopology::imp(le_p, cov, x, y), x), y, t.cov_meet(c, FormalTopology::imp(le_p, cov, x, y), x, t.cov_left(c, hc.left.witness, FormalTopology::imp(le_p, cov, x, y), hc.left.proof.right, h(hc.left.witness, hc.left.proof.left)), t.cov_left(c, hc.right.witness, x, hc.right.proof.right, t.cov_refl(hc.right.witness, x, hc.right.proof.left))), λ e he => he.left.proof.left(e, ⟨⟨e, he.left.proof.right, pr.rel_refl(e)⟩, he.right⟩)) }
+theorem FormalTopology::imp_elim<P>(le_p: P → P → Sort, pr: Relation::Preorder<P>(le_p), cov: P → Opens<P> → Sort, t: FormalTopology(P, le_p, cov), x, y, z: Opens<P>, h: FormalTopology::Le(cov, z, FormalTopology::imp(le_p, cov, x, y))): FormalTopology::Le(cov, Opens::down_meet(le_p, z, x), y) { λ c hc => t.cov_trans(c, Opens::down_meet(le_p, FormalTopology::imp(le_p, cov, x, y), x), y, t.cov_meet(c, FormalTopology::imp(le_p, cov, x, y), x, t.cov_left(c, hc.left.witness, FormalTopology::imp(le_p, cov, x, y), hc.left.proof.right, h(hc.left.witness, hc.left.proof.left)), t.cov_left(c, hc.right.witness, x, hc.right.proof.right, t.cov_refl(hc.right.witness, x, hc.right.proof.left))), λ e he => he.left.proof.left(e, ⟨⟨e, he.left.proof.right, pr.rel_refl(e)⟩, he.right⟩)) }

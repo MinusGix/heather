@@ -65,15 +65,16 @@ impl AlgebraLemmas {
 
 /// Congruence for a user relation, e.g. equality of unreduced fractions.
 /// The normalizer never turns evidence of this relation into identity.
-pub(super) struct RelationLemmas {
+pub struct RelationLemmas {
     pub ty: Expr,
     pub relation: Expr,
     pub refl: Expr,
     pub sym: Expr,
     pub trans: Expr,
     pub add: Expr,
-    pub neg: Expr,
-    pub mul: Expr,
+    /// Needed where the laws have a negation or a product.
+    pub neg: Option<Expr>,
+    pub mul: Option<Expr>,
 }
 
 impl Simp<'_> {
@@ -148,6 +149,28 @@ impl Simp<'_> {
         Ok((e.clone(), 1, 1))
     }
 
+    /// The same sum, where unknowns that compute to each other are written as
+    /// the first of them, such as `leaf.merge(k)` and `k`.
+    fn joined_unknowns(&self, e: &Expr, l: &AlgebraLemmas, p: Option<&ProductLemmas>, seen: &mut Vec<Expr>) -> Expr {
+        for op in [Some(&l.add), l.group.as_ref().map(|g| &g.sub), p.map(|m| &m.mul)].into_iter().flatten() {
+            if let Some((x, y)) = parts(op, e) {
+                let x = self.joined_unknowns(x, l, p, seen);
+                return apply(op, &x, &self.joined_unknowns(y, l, p, seen));
+            }
+        }
+        if let (Some(g), Some(x)) = (&l.group, l.negative(e)) {
+            return g.neg.app(self.joined_unknowns(x, l, p, seen));
+        }
+        if e == &l.zero || p.is_some_and(|m| e == &m.one) {
+            return e.clone();
+        }
+        if let Some(first) = seen.iter().find(|x| *x == e || self.matches_operation(e, x)) {
+            return first.clone();
+        }
+        seen.push(e.clone());
+        e.clone()
+    }
+
     pub(crate) fn additive_terms(&self, e: &Expr, l: &AlgebraLemmas) -> Result<Vec<(Expr, i32)>> {
         fn collect(l: &AlgebraLemmas, e: &Expr, sign: i32, out: &mut Vec<(Expr, i32)>) {
             if let Some((x, y)) = parts(&l.add, e) {
@@ -171,6 +194,11 @@ impl Simp<'_> {
     /// Multiplication and all other unrecognized applications remain atoms.
     pub fn abel(&self, goal: &Expr, laws: &AlgebraLemmas) -> Result<Expr> {
         self.algebra(goal, laws, None)
+    }
+
+    /// The same for an equation along another relation, such as the `≈` of a class.
+    pub fn abel_along(&self, goal: &Expr, laws: &AlgebraLemmas, relation: &RelationLemmas) -> Result<Expr> {
+        self.algebra_with_relation(goal, laws, None, Some(relation))
     }
 
     pub(super) fn algebra(
@@ -200,6 +228,28 @@ impl Simp<'_> {
         };
         let x = self.prepare(a, laws, product, 0)?.0;
         let y = self.prepare(b, laws, product, 0)?.0;
+        let proof = match self.normal_forms_meet(ty, &x, &y, laws, product, relation) {
+            Err(Error::Mismatch) => {
+                let mut seen = vec![];
+                let [u, v] = [&x, &y].map(|e| self.joined_unknowns(e, laws, product, &mut seen));
+                if (&u, &v) == (&x, &y) { return Err(Error::Mismatch) }
+                self.normal_forms_meet(ty, &u, &v, laws, product, relation)?
+            }
+            found => found?,
+        };
+        self.check(goal.clone(), proof.clone())?;
+        Ok(proof)
+    }
+
+    fn normal_forms_meet(
+        &self,
+        ty: &Expr,
+        x: &Expr,
+        y: &Expr,
+        laws: &AlgebraLemmas,
+        product: Option<&ProductLemmas>,
+        relation: Option<&RelationLemmas>,
+    ) -> Result<Expr> {
         let mut solver = Normalizer {
             ty,
             laws,
@@ -208,14 +258,12 @@ impl Simp<'_> {
             atoms: HashMap::default(),
             fuel: Fuel::new(FUEL),
         };
-        let left = solver.normalize(&x)?;
-        let right = solver.normalize(&y)?;
+        let left = solver.normalize(x)?;
+        let right = solver.normalize(y)?;
         if left.rhs != right.rhs {
             return Err(Error::Mismatch);
         }
-        let proof = solver.chain(left, solver.reverse(right)?)?.proof;
-        self.check(goal.clone(), proof.clone())?;
-        Ok(proof)
+        Ok(solver.chain(left, solver.reverse(right)?)?.proof)
     }
 }
 
@@ -302,7 +350,7 @@ impl Normalizer<'_> {
         let start = apply(op, &a.lhs, &b.lhs);
         let end = apply(op, &a.rhs, &b.rhs);
         if let Some(r) = self.relation {
-            let respect = if op == &self.laws.add { &r.add } else { &r.mul };
+            let respect = if op == &self.laws.add { &r.add } else { r.mul.as_ref().ok_or(Error::Mismatch)? };
             let proof = respect.apps([a.lhs, a.rhs, b.lhs, b.rhs, a.proof, b.proof]);
             return Ok(Exact {
                 lhs: start,
@@ -468,7 +516,7 @@ impl Normalizer<'_> {
             Exact {
                 lhs,
                 rhs,
-                proof: r.neg.apps([path.lhs, path.rhs, path.proof]),
+                proof: r.neg.as_ref().ok_or(Error::Mismatch)?.apps([path.lhs, path.rhs, path.proof]),
             }
         } else {
             self.map(g.neg.clone(), lhs, rhs, path)?

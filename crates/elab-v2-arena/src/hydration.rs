@@ -68,6 +68,8 @@ pub struct Form {
     pub instance: bool,
     /// Whether it is `priv`.
     pub private: bool,
+    /// How far after a function the equation comes that a measure gives it.
+    pub equation: Option<u32>,
     /// The symbol it was declared with, as in `fn pow as ^(…)`.
     pub notation: Option<String>,
 }
@@ -315,6 +317,7 @@ impl Module {
             if form.private { m.private.insert(id); }
             if let Some(symbol) = &form.notation { m.import_notation(symbol, id); }
             if let Some(lends) = &form.lends { m.lends.insert(id, lends.clone()); }
+            if let Some(after) = form.equation { m.equations.insert(id, id + after); }
             Ok(())
         }).map_err(|e| *e)
     }

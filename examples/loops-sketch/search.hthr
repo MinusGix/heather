@@ -1,0 +1,98 @@
+// Binary search, with a loop whose two variables come closer. The program is the one of lib/native/examples/buffers.hthr.
+import std::core;
+import std::core::condition;
+import std::core::loop;
+import std::num;
+import std::num::facts;
+import std::word;
+import std::data::list::buffer;
+import std::tactic::ground;
+import loops;
+
+// The first place among the first `n` whose number isn't below `c`, in a sorted list.
+fn lower_bound(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= len(xs)) → u64 {
+    let mut lo = 0;
+    let mut hi = n;
+    while lo < hi && hi <= n {
+        let m = lo + (hi - lo) / 2;
+        if xs[m] < c {
+            lo := m + 1;
+        } else {
+            hi := m;
+        }
+    }
+    lo
+}
+
+// The number at place `i`, and 0 after the end.
+fn num(xs: List<u32>, i: ℕ) → ℕ { ((nth(xs, i)).unwrap_or(0)).toNat() }
+
+theorem num_is({ xs: List<u32> }, { i: ℕ }, h: i < len(xs)): (@at(u32, xs, i, h)).toNat() = num(xs, i) { flip(cong(λ o => (o.unwrap_or(0)).toNat(), _, _, (read_index(xs, i, h)).found)) }
+
+fn Sorted(xs: List<u32>) → Sort { ∀ i, j: ℕ, i <= j → j < len(xs) → num(xs, i) <= num(xs, j) }
+
+// Below `lo` all are smaller than `c`, and from `hi` on none is.
+struct Between(xs: List<u32>, c: u32, n, lo, hi: u64) {
+    order: lo.toNat() <= hi.toNat(),
+    fits: hi.toNat() <= n.toNat(),
+    smaller: ∀ i: ℕ, i < lo.toNat() → num(xs, i) < c.toNat(),
+    others: ∀ i: ℕ, hi.toNat() <= i → i < n.toNat() → c.toNat() <= num(xs, i),
+}
+
+theorem found_less({ xs: List<u32> }, { c: u32 }, { i: ℕ }, { h: i < len(xs) }, e: leb(Succ((@at(u32, xs, i, h)).toNat()), c.toNat()) = true): num(xs, i) < c.toNat() {
+    rw(-num_is(h));
+    if on: (@at(u32, xs, i, h)) < c { on } else { impossible_ft(e) }
+}
+
+theorem found_more({ xs: List<u32> }, { c: u32 }, { i: ℕ }, { h: i < len(xs) }, e: leb(Succ((@at(u32, xs, i, h)).toNat()), c.toNat()) = false): c.toNat() <= num(xs, i) {
+    rw(-num_is(h));
+    if on: (@at(u32, xs, i, h)) < c { impossible_tf(e) } else { by omega }
+}
+
+// The number at `m` is smaller: what is left begins after `m`.
+theorem Between::after({ xs: List<u32> }, { c: u32 }, { n, lo, hi: u64 }, all: Between(xs, c, n, lo, hi), sorted: Sorted(xs), fits: n.toNat() <= len(xs), m: u64, high: m.toNat() < hi.toNat(), less: num(xs, m.toNat()) < c.toNat()): Between(xs, c, n, m + 1, hi) {
+    let ⟨_, inside, _, others⟩ := all;
+    have next: (m + 1).toNat() = m.toNat() + 1 := by omega;
+    Between {
+        order: by omega, fits: inside, others: others, smaller: λ i before => {
+            have up_to: num(xs, i) <= num(xs, m.toNat()) := sorted(i, m.toNat(), by omega, by omega);
+            by omega
+        }
+    }
+}
+
+// It isn't: what is left ends at `m`.
+theorem Between::before({ xs: List<u32> }, { c: u32 }, { n, lo, hi: u64 }, all: Between(xs, c, n, lo, hi), sorted: Sorted(xs), fits: n.toNat() <= len(xs), m: u64, low: lo.toNat() <= m.toNat(), high: m.toNat() < hi.toNat(), above: c.toNat() <= num(xs, m.toNat())): Between(xs, c, n, lo, m) {
+    let ⟨_, inside, smaller, _⟩ := all;
+    Between { order: low, fits: by omega, smaller: smaller, others: λ i after below => le_trans(_, _, _, above, sorted(m.toNat(), i, after, by omega)) }
+}
+
+// `found` is the first place whose number isn't below `c`, or `n`.
+fn Found(xs: List<u32>, c: u32, n, found: ℕ) → Sort { found <= n ∧ (∀ i: ℕ, i < found → num(xs, i) < c.toNat()) ∧ (∀ i: ℕ, found <= i → i < n → c.toNat() <= num(xs, i)) }
+
+theorem lower_bound_is(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= len(xs), sorted: Sorted(xs)): Found(xs, c, n.toNat(), (lower_bound(xs, c, n, fits)).toNat()) {
+    have all: Between(xs, c, n, 0, n) := Between { order: by omega, fits: le_refl(_), smaller: λ i less => match (by omega: Empty) {}, others: λ i above less => match (by omega: Empty) {} };
+
+    // while lo < hi && hi <= n
+    apply Loop::repeat_rule(lower_bound::loop(xs, c, n, fits), Refl(), λ now => match now {
+        (lo, hi) => Between(xs, c, n, lo, hi)
+    }, λ(end: Sigma(λ(_: u64) => u64)) => Found(xs, c, n.toNat(), end.fst.toNat()), start = all);
+    ?keeps := λ now more so_far => {
+        let (lo, hi) := now;
+        let m := lo + (hi - lo) / 2;
+        have some: lo < hi := more.left;
+        have low: lo.toNat() <= m.toNat() := by omega;
+        have high: m.toNat() < hi.toNat() := by omega;
+        // if xs[m] < c
+        apply Bool::either(_, Refl(), λ(then: Sigma(λ(_: u64) => u64)) => Between(xs, c, n, then.fst, then.snd));
+        ?taken := λ e => so_far.after(sorted, fits, m, high, found_less(e));
+        ?skipped := λ e => so_far.before(sorted, fits, m, low, high, found_more(e));
+    };
+    ?done := λ now over so_far => {
+        let ⟨order, inside, smaller, others⟩ := so_far;
+        let (lo, hi) := now;
+        have no: ¬(lo < hi ∧ hi <= n) := over;
+        have met: hi.toNat() <= lo.toNat() := if more: lo < hi { false_elim(no(⟨more, inside⟩)) } else { by omega };
+        ⟨le_trans(_, _, _, order, inside), smaller, λ i after => others(i, le_trans(_, _, _, met, after))⟩
+    };
+}

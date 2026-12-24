@@ -66,12 +66,14 @@ namespace Native {
         }
 
         // That a rule was used: in place of `old`, or beside it, there is class `n`. `way` is the
-        // cheapest form that it had then. This is for reports. Nothing depends on it.
+        // cheapest form that it had then, and `brings` are the operations of the rule's new side, for
+        // this use. This is for reports. Nothing depends on it.
         struct Use {
             rule: List<u8>,
             old: Node,
             n: Nat,
-            way: Option<Node>
+            way: Option<Node>,
+            brings: List<Op>
         }
 
         struct Graph(p: Property) {
@@ -245,12 +247,12 @@ namespace Native {
             fn push(p: Property, G: Graph(p), c: Class(p)) → Graph(p) { Graph::mk(Table::push(G.classes, c), G.shelf, G.used) }
 
             // Writes down that this rule was used on `old`, and gave class `n`.
-            fn use_noted(p: Property, rule: List<u8>, old: Node, n: Nat, G: Graph(p)) → Graph(p) {
+            fn use_noted(p: Property, rule: List<u8>, old: Node, n: Nat, brings: List<Op>, G: Graph(p)) → Graph(p) {
                 let way = match Table::get(G.classes, n) {
                     None => None,
                     Some(c) => c.cheap
                 };
-                Graph::mk(G.classes, G.shelf, Cons(Use::mk(rule, old, n, way), G.used))
+                Graph::mk(G.classes, G.shelf, Cons(Use::mk(rule, old, n, way, brings), G.used))
             }
         }
 

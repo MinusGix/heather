@@ -49,6 +49,9 @@ programs that talk to [the outside world](../docs/language/outside-world-design.
 [`tactics-sketch`](tactics-sketch/monoid.hthr) has tactics that are ordinary functions, for equations between products, for membership in lists, and for
 all cases of a type. [The design](../docs/metaprogramming/tactics-in-heather-design.md) compares them with other ways to write tactics.
 
+[`loops-sketch`](loops-sketch/loops.hthr) has theorems that carry a fact through a loop, and four programs that are proved with them: `cat`, a sum with
+vector registers, binary search and the walk of union-find. [The design](../docs/tactics/proofs-that-follow-the-program-design.md) says how such proofs could read.
+
 ## Needing the previous toolchain
 
 These need the tag `legacy-final-2026-12`. None of them checks or builds with

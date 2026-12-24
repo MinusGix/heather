@@ -13,8 +13,8 @@ struct Call {
 
 /// An eliminator applied to its value, and that to further arguments.
 struct Elim {
-    /// The recursor, its universes and its parameters. `Nat` has its own form.
-    rec: Option<(u32, Vec<KL>, Vec<KE>)>,
+    /// `Nat` has its own form.
+    rec: Option<Rec>,
     motive: KE,
     minors: Vec<KE>,
     /// The indices, then the value.
@@ -22,16 +22,91 @@ struct Elim {
     args: Vec<KE>,
 }
 
+/// A recursor. A type that is defined together with others has a motive for
+/// each of them. A `match` gives `Unit` for the others, which stays that way.
+struct Rec {
+    id: u32,
+    levels: Vec<KL>,
+    params: Vec<KE>,
+    /// The motives in order, with nothing where the one of this type is.
+    motives: Vec<Option<KE>>,
+    /// Which motive each arm is for.
+    owners: Vec<usize>,
+}
+
+/// The motive of another type `i` is `Const(OTHER - i)` in the types of arms.
+const OTHER: u32 = u32::MAX / 2;
+
+impl Rec {
+    fn own(&self) -> usize { self.motives.iter().position(Option::is_none).unwrap() }
+
+    fn level(&self) -> Result<&KL> { Ok(self.levels.last().ok_or("recursor universes")?) }
+
+    /// `|x| Unit` for another type, at this universe.
+    fn unit(t: &KE, level: &KL) -> Result<KE> {
+        Ok(match &**t {
+            Lam(a, b) => Lam(a.clone(), Self::unit(b, level)?).expr(),
+            Unit(_) => Unit(level.clone()).expr(),
+            _ => return Err("recursive call inside a mutual match".into()),
+        })
+    }
+
+    /// Put the motives of the other types where only their places were.
+    fn filled(&self, t: &KE, level: &KL, by: usize) -> Result<KE> {
+        fn go(t: &KE, with: &[Option<KE>], depth: usize) -> k::Result<KE> {
+            if let Const(id, _) = **t && let Some(i) = OTHER.checked_sub(id) && let Some(Some(motive)) = with.get(i as usize) {
+                return k::Fuel::new(GAS).shift(motive, depth, 0)
+            }
+            Ok(t.map(&mut (), |_, x, d| go(x, with, depth + d as usize), |_, l| Ok(l.clone()))?.expr())
+        }
+        if self.motives.len() == 1 { return Ok(t.clone()) }
+        let with = self.motives.iter().map(|m| m.as_ref().map(|m| Self::unit(m, level)).transpose()).collect::<Result<Vec<_>>>()?;
+        Ok(go(t, &with, by)?)
+    }
+}
+
 impl Elim {
-    fn build(&self, motive: KE, level: Option<&KL>, minors: Vec<KE>, at: Vec<KE>, by: usize) -> Result<KE> {
-        let Some((id, ls, params)) = &self.rec else {
+    fn params(&self) -> &[KE] { self.rec.as_ref().map_or(&[], |r| &r.params) }
+
+    /// `t` has a type of the arms in it, `by` variables further in.
+    fn filled(&self, t: &KE, level: Option<&KL>, by: usize) -> Result<KE> {
+        match &self.rec { Some(rec) => rec.filled(t, level.unwrap_or(rec.level()?), by), None => Ok(t.clone()) }
+    }
+
+    fn build(&self, env: &k::Env, motive: KE, level: Option<&KL>, minors: Vec<KE>, at: Vec<KE>, by: usize) -> Result<KE> {
+        let Some(rec) = &self.rec else {
             let [base, step] = <[KE; 2]>::try_from(minors).map_err(|_| "Nat arms")?;
             return Ok(ElimNat(motive, base, step, at[0].clone()).expr());
         };
-        let mut ls = ls.clone();
-        if let Some(l) = level { *ls.last_mut().ok_or("recursor universes")? = l.clone() }
-        let params = params.iter().map(|p| kshift(p, by)).collect::<Result<Vec<_>>>()?;
-        Ok(Const(*id, ls).expr().apps(params).app(motive).apps(minors).apps(at))
+        let level = level.unwrap_or(rec.level()?);
+        let mut ls = rec.levels.clone();
+        *ls.last_mut().ok_or("recursor universes")? = level.clone();
+        let params = rec.params.iter().map(|p| kshift(p, by)).collect::<Result<Vec<_>>>()?;
+        let whole = Const(rec.id, ls.clone()).expr().apps(params.iter().cloned());
+        if rec.motives.len() == 1 { return Ok(whole.app(motive).apps(minors).apps(at)) }
+        let motives = rec.motives.iter().map(|m| match m {
+            Some(m) => kshift(&Rec::unit(m, level)?, by),
+            None => Ok(motive.clone()),
+        }).collect::<Result<Vec<_>>>()?;
+        let mut fuel = k::Fuel::new(GAS);
+        let mut ty = fuel.levels(&env.decl(rec.id)?.ty, &ls)?;
+        for x in params.iter().chain(&motives) {
+            let Pi(_, b) = &*ty else { return Err("recursor motives".into()) };
+            let next = fuel.sub(b, x)?;
+            ty = next;
+        }
+        let (mut minors, mut all) = (minors.into_iter(), vec![]);
+        for &owner in &rec.owners {
+            let Pi(a, b) = &*ty else { return Err("recursor arms".into()) };
+            all.push(if owner == rec.own() { minors.next().ok_or("recursor arms")? } else {
+                let (mut doms, mut end) = (vec![], a);
+                while let Pi(x, rest) = &**end { doms.push(x.clone()); end = rest; }
+                kbind(&doms, Triv(level.clone()).expr(), true)
+            });
+            let next = fuel.sub(b, &Zero.expr())?;
+            ty = next;
+        }
+        Ok(whole.apps(motives).apps(all).apps(at))
     }
 }
 
@@ -367,34 +442,63 @@ impl Walk<'_> {
                 if args.len() <= prefix + indices { return Ok(None) }
                 let rest = args.split_off(prefix + indices + 1);
                 let at = args.split_off(prefix);
-                let minors = args.split_off(params + 1);
-                let motive = args.pop().ok_or("recursor motive")?;
-                Some(Elim { rec: Some((*id, ls.clone(), args)), motive, minors, at, args: rest })
+                let (own, owners) = self.owners(*id, params, prefix)?;
+                let minors = args.split_off(prefix - owners.len());
+                let mut motives: Vec<_> = args.split_off(params).into_iter().map(Some).collect();
+                let motive = motives[own].take().ok_or("recursor motive")?;
+                let minors = minors.into_iter().zip(&owners).filter(|x| *x.1 == own).map(|x| x.0).collect();
+                Some(Elim { rec: Some(Rec { id: *id, levels: ls.clone(), params: args, motives, owners }), motive, minors, at, args: rest })
             }
             _ => None,
         })
     }
 
+    /// Which motive a recursor is about, and which one each arm is for.
+    fn owners(&self, id: u32, params: usize, prefix: usize) -> Result<(usize, Vec<usize>)> {
+        let mut ty = &self.env.decl(id)?.ty;
+        let mut next = || { let Pi(a, b) = &**ty else { return Err(Box::<Error>::from("recursor type")) }; ty = b; Ok(a) };
+        // The variable at the end of a type, under `depth` more binders.
+        let end = |t: &KE| {
+            let (mut t, mut depth) = (t, 0);
+            while let Pi(_, b) = &**t { t = b; depth += 1; }
+            match &**t.spine().0 { Var(i) => Some(*i as usize - depth), _ => None }
+        };
+        for _ in 0..params { next()?; }
+        let (mut motives, mut owners) = (0, vec![]);
+        for i in params..prefix {
+            match end(next()?) {
+                None => motives += 1,
+                // The motives come first, and `i` binders are around this type.
+                Some(var) => owners.push(i - 1 - var - params),
+            }
+        }
+        ensure(motives + owners.len() + params == prefix, "recursor type")?;
+        let own = prefix - 1 - end(ty).ok_or("recursor type")? - params;
+        Ok((own, owners))
+    }
+
     /// What each arm has to give, under a variable for the motive.
     fn minor_types(&mut self, e: &Elim) -> Result<Vec<KE>> {
-        let Some((id, ls, params)) = &e.rec else {
+        let Some(rec) = &e.rec else {
             let step = Pi(kv(1).app(kv(0)), kv(2).app(Succ(kv(1)).expr())).expr();
             return Ok(vec![kv(0).app(Zero.expr()), Pi(Nat.expr(), step).expr()]);
         };
-        let mut ty = self.fuel.levels(&self.env.decl(*id)?.ty, ls)?;
-        for p in params {
+        let mut ty = self.fuel.levels(&self.env.decl(rec.id)?.ty, &rec.levels)?;
+        for p in &rec.params {
             let Pi(_, b) = &*ty else { return Err("recursor parameters".into()) };
             ty = self.fuel.sub(b, p)?;
         }
-        let Pi(_, b) = &*ty else { return Err("recursor motive".into()) };
-        let mut ty = b.clone();
+        // This type's own motive is the variable that stays free.
+        ty = kshift(&ty, 1)?;
+        for (i, m) in rec.motives.iter().enumerate() {
+            let Pi(_, b) = &*ty else { return Err("recursor motive".into()) };
+            let motive = if m.is_none() { kv(0) } else { Const(OTHER - i as u32, vec![]).expr() };
+            ty = self.fuel.sub(b, &motive)?;
+        }
         let mut out = vec![];
-        for _ in &e.minors {
+        for &owner in &rec.owners {
             let Pi(a, b) = &*ty else { return Err("recursor arms".into()) };
-            let mut end = a;
-            while let Pi(_, b) = &**end { end = b }
-            ensure(!matches!(**end, Sort(_)), "recursive call inside a mutual match")?;
-            out.push(a.clone());
+            if owner == rec.own() { out.push(a.clone()); }
             let next = self.fuel.sub(b, &Zero.expr())?;
             ty = next;
         }
@@ -441,8 +545,7 @@ impl Walk<'_> {
             return Ok(Some(Unit::Call(outside(t)?, i)));
         }
         if let Some(e) = self.elim(t)? {
-            let params = e.rec.iter().flat_map(|r| &r.2);
-            for x in params.chain([&e.motive]).chain(&e.at).chain(&e.args) {
+            for x in e.params().iter().chain([&e.motive]).chain(&e.at).chain(&e.args) {
                 if Self::callback(x, len + depth, calls) { continue }
                 if let Some(u) = self.unit(x, len, depth, calls, false)? { return Ok(Some(u)) }
             }
@@ -514,7 +617,7 @@ impl Walk<'_> {
         let by = j + doms.len();
         let at = end.spine().1.iter().map(|a| self.fuel.replace(a, &[Zero.expr()], 0, by)).collect::<k::Result<_>>()?;
         let minors = e.minors.iter().map(|m| kshift(m, by)).collect::<Result<_>>()?;
-        let fold = e.build(kshift(&e.motive, by)?, None, minors, at, by)?;
+        let fold = e.build(self.env, kshift(&e.motive, by)?, None, minors, at, by)?;
         kshift(&kbind(&doms, fold, true), fields - j)
     }
 
@@ -522,7 +625,7 @@ impl Walk<'_> {
     /// proofs of the calls, such as what a condition said, goes with them.
     fn arms(&mut self, ctx: &mut Vec<KE>, e: &Elim, calls: &[Call]) -> Result<(KE, KE)> {
         let len = ctx.len();
-        let fixed = e.rec.iter().flat_map(|r| &r.2).chain([&e.motive]).chain(&e.at)
+        let fixed = e.params().iter().chain([&e.motive]).chain(&e.at)
             .chain(e.args.iter().filter(|a| !Self::callback(a, len, calls)));
         for x in fixed { ensure(!Self::calls_in(x, len, calls), "recursive call under unsupported binder")? }
         let mut arms = vec![];
@@ -530,7 +633,7 @@ impl Walk<'_> {
             let mut fields = vec![];
             while let Pi(a, b) = &*ty {
                 let j = fields.len();
-                ctx.push(self.fuel.replace(a, std::slice::from_ref(&e.motive), 0, j)?);
+                ctx.push(e.filled(&self.fuel.replace(a, std::slice::from_ref(&e.motive), 0, j)?, None, j)?);
                 fields.push(a.clone());
                 let next = b.clone();
                 ty = next;
@@ -601,7 +704,7 @@ impl Walk<'_> {
         let mut minors = vec![];
         for a in &arms {
             let fields = a.fields.iter().enumerate()
-                .map(|(j, d)| self.fuel.replace(d, std::slice::from_ref(&motive), 0, j)).collect::<k::Result<Vec<_>>>()?;
+                .map(|(j, d)| e.filled(&self.fuel.replace(d, std::slice::from_ref(&motive), 0, j)?, level.as_ref(), j)).collect::<Result<Vec<_>>>()?;
             let body = kbind(&kept_doms(&a.tele)?, narrow(&a.right, m)?, true);
             minors.push(kbind(&fields, body, true));
         }
@@ -609,16 +712,16 @@ impl Walk<'_> {
         // For any value and arguments, the old choice equals the new one.
         let up = |ts: &[KE]| ts.iter().map(|t| kshift(t, k + m)).collect::<Result<Vec<_>>>();
         let at: Vec<_> = vars(k, m).collect();
-        let old = e.build(kshift(&e.motive, k + m)?, None, up(&e.minors)?, at.clone(), k + m)?
+        let old = e.build(self.env, kshift(&e.motive, k + m)?, None, up(&e.minors)?, at.clone(), k + m)?
             .apps(tele.values.iter().map(|&(i, _)| kv(m - 1 - i)));
-        let new = e.build(kshift(&motive, k + m)?, level.as_ref(), up(&minors)?, at, k + m)?
+        let new = e.build(self.env, kshift(&motive, k + m)?, level.as_ref(), up(&minors)?, at, k + m)?
             .apps(keep.iter().map(|&i| kv(m - 1 - i)));
         let goal = Id(tele.ty.clone(), old, new).expr();
         let family = kbind(&at_doms, kbind(&tele.doms, goal, false), true);
         let mut proofs = vec![];
         for a in &arms {
             let fields = a.fields.iter().enumerate()
-                .map(|(j, d)| self.fuel.replace(d, std::slice::from_ref(&family), 0, j)).collect::<k::Result<Vec<_>>>()?;
+                .map(|(j, d)| e.filled(&self.fuel.replace(d, std::slice::from_ref(&family), 0, j)?, None, j)).collect::<Result<Vec<_>>>()?;
             // The proof holds for any hypothesis, so also for what it computes.
             let q = fields.len();
             let hyps = a.fields.iter().enumerate().map(|(j, d)| if uses(d, j) { self.hypothesis(e, d, j, q) }
@@ -635,9 +738,9 @@ impl Walk<'_> {
                 given.push(Self::at(ctx, c.same));
             }
         }
-        let right = e.build(motive, level.as_ref(), minors, e.at.clone(), 0)?
+        let right = e.build(self.env, motive, level.as_ref(), minors, e.at.clone(), 0)?
             .apps(keep.iter().map(|&i| given[i].clone()));
-        let proof = e.build(family, None, proofs, e.at.clone(), 0)?.apps(given);
+        let proof = e.build(self.env, family, None, proofs, e.at.clone(), 0)?.apps(given);
         Ok((right, proof))
     }
 }

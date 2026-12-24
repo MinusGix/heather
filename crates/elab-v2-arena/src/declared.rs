@@ -431,20 +431,21 @@ impl Elab<'_, '_> {
         };
         let (mut f, mut t) = self.global(id, None)?;
         for side in [a, b] {
-            let part = self.proposition(symbol, side, d)?;
+            let part = self.type_or_test(side, &format!("`{symbol}` joins propositions"), "", d)?;
             (f, t) = self.given((f, t), part)?;
         }
         Ok(Some((f, t)))
     }
 
-    /// One side of `∧` and the others, with its sort.
-    fn proposition(&mut self, symbol: &str, side: Index, d: usize) -> Result<(E, E)> {
+    /// One side of `∧`, `×` and the others, with its sort. A test stands for
+    /// what it says. The two texts are what is said about anything else.
+    fn type_or_test(&mut self, side: Index, what: &str, hint: &str, d: usize) -> Result<(E, E)> {
         let (mut x, ty) = self.infer(side, d)?;
         let mut ty = self.a.whnf(self.module, ty, d)?;
         if !matches!(self.a.get(ty), Sort(_)) {
             let Some(claim) = self.as_claim(side, x, ty, d)? else {
                 let ty = self.format_local(ty, self.ctx.len());
-                return Err(tactics::err(format!("`{symbol}` joins propositions, and this is a `{ty}`")).at(self.ast[side].span))
+                return Err(tactics::err(format!("{what}, and this is a `{ty}`{hint}")).at(self.ast[side].span))
             };
             let level = self.carrier_level(claim, d)?;
             (x, ty) = (claim, self.a.put(Sort(level))?);
@@ -455,18 +456,13 @@ impl Elab<'_, '_> {
 
     /// `A × B`, as the library's `Pair`.
     pub(super) fn product(&mut self, sides: [Index; 2], d: usize) -> Result<(E, E)> {
-        if self.module.library(PAIR, "Pair").is_none() { return Err(tactics::err("`×` needs `Pair` from `std::core::pair`")) }
-        let mut types = vec![];
+        let Some(id) = self.module.library(PAIR, "Pair") else { return Err(tactics::err("`×` needs `Pair` from `std::core::pair`")) };
+        let mut pair = self.global(id, None)?;
         for side in sides {
-            let (x, ty) = self.infer(side, d)?;
-            let ty = self.a.whnf(self.module, ty, d)?;
-            if !matches!(self.a.get(ty), Sort(_)) {
-                let ty = self.format_local(ty, self.ctx.len());
-                return Err(tactics::err(format!("`×` joins two types to the type of a pair, and this is a `{ty}`. A product of numbers is written with `*`")).at(self.ast[side].span))
-            }
-            types.push((x, ty));
+            let part = self.type_or_test(side, "`×` joins two types to the type of a pair", ". A product of numbers is written with `*`", d)?;
+            pair = self.given(pair, part)?;
         }
-        self.known_call(PAIR, "Pair", &types)
+        Ok(pair)
     }
 
     fn given(&mut self, (f, t): (E, E), (x, ty): (E, E)) -> Result<(E, E)> {
@@ -492,13 +488,13 @@ impl Elab<'_, '_> {
         let (known, open) = (self.facts.len(), self.a.open_count());
         let found = self.tried(|el| {
             let outer = std::mem::take(&mut el.unfilled);
-            let (test, sort) = el.proposition("∃", test, d)?;
+            let (test, sort) = el.type_or_test(test, "`∃` joins propositions", "", d)?;
             let test = el.a.zonk(test)?;
             ensure(el.a.unsolved(test)? == 0, "the range of `∃`")?;
             let (start, choices) = (el.ctx.len(), el.choices.len());
             let (nothing, mut parts) = (el.a.put(super::solve::Node::Triv(0))?, None);
             el.assuming(&[(nothing, test)], None, |el| {
-                let (x, t) = el.proposition("∃", body, d)?;
+                let (x, t) = el.type_or_test(body, "`∃` joins propositions", "", d)?;
                 // What it leaves out can't be found later, without this fact.
                 for group in el.groups()? { el.fill(&group, false)?; }
                 el.resolve_known()?;
@@ -534,4 +530,4 @@ pub(super) fn shown(op: &str) -> Option<(&'static str, usize)> {
     })
 }
 
-fn spelled(op: &str) -> &str { op.strip_prefix("unary ").unwrap_or(op) }
+pub(super) fn spelled(op: &str) -> &str { op.strip_prefix("unary ").unwrap_or(op) }

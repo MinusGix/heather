@@ -5,6 +5,10 @@ LLVM Project (`llvmorg-20.1.0`, commit `24a30daaa559829ad079f2ff7f73eb4e18095f88
 by `scripts/import-llvm-sched`, which is in the tag `legacy-final-2026-12`
 together with the tools that read these files. Nothing reads them today.
 
+`lea_lat` is the latency of the simplest address. One that multiplies its index
+by 2, 4 or 8 took two cycles, not one, when we measured it on an Intel Xeon of
+family 6, model 207.
+
 ## License & Attribution
 
 All `.json` files in this directory are derived from LLVM's

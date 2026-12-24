@@ -861,7 +861,8 @@ impl Linked {
                 block => { nominal::map(block, |term| { terms.push(term.clone()); Ok(term.clone()) })?; }
             }
             // A measured function is followed by two theorems that say what it
-            // computes. Code generation looks for them there.
+            // computes. Code generation looks for them there. In a group the
+            // name of its equation finds it.
             if matches!(decl, Decl::Def { reducible: true, .. }) {
                 pending.extend((starts[i] + 1..=starts[i] + 2).filter(|&id| id < next
                     && self.symbols[id as usize].name.starts_with(&self.symbols[starts[i] as usize].name)))

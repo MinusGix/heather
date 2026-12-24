@@ -435,6 +435,9 @@ impl<'a> Elab<'a, '_> {
         match &self.ast[h].kind {
             X::Group(x) | X::Generic(x, ..) => self.callee(*x, d),
             X::Path(p) => {
+                if let Some(group) = self.measured.and_then(|m| m.group) && let Some(which) = self.called(p) {
+                    return Ok(Some((group.members[which].lends.clone(), None)))
+                }
                 if let Some(name) = p.last().filter(|_| p.len() == 1 || self.is_own(p)) {
                     let local = self.local(name.kind).map(|(i, _)| self.ctx.len() - 1 - i);
                     if self.lets.iter().any(|l| l.0 == Some(name.kind)) { return Ok(Some((None, None))) }

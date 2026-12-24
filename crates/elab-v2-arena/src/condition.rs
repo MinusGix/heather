@@ -166,8 +166,7 @@ impl Elab<'_, '_> {
         let (mut todo, mut stmts) = (vec![arm], vec![]);
         while let Some(i) = todo.pop() {
             if matches!(self.ast[i].kind, X::By(_) | X::Hole(_)) || self.unbound_tactic(i).is_some() || self.element(i).is_some() { return true }
-            if let (X::Path(p), Some(m)) = (&self.ast[i].kind, self.measured)
-                && p.last().is_some_and(|n| n.kind == m.header.name.kind) && (p.len() == 1 || self.is_own(p)) { return true }
+            if let X::Path(p) = &self.ast[i].kind && self.measured.is_some() && self.called(p).is_some() { return true }
             if self.has_own_tactic(i) { return true }
             parts(self.ast, i, &mut todo, &mut stmts);
             if stmts.iter().any(|&id| matches!(self.ast[id].kind, s::Stmt::While(..))) { return true }

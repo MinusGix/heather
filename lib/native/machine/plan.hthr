@@ -827,11 +827,13 @@ namespace Native {
         Later::mk(needs, larger(Succ(word_count(needs, vecs)), larger(a.most, b.most)), append(a.across, b.across), those(a.keeps, λ p => within(p, b.keeps)), vecs, given_)
     }
 
+    // What later code can use: the words that it needs, and constants that a register happens
+    // to hold. Such a register is free all the same.
     fn only(hs: Know(), needs: Needs()) → Know() {
         match hs {
             Nil => Nil,
             Cons(h, _) with (rest) => match h.snd {
-                imm(_) => rest,
+                imm(_) => Cons(h, rest),
                 at_(k) => way(within(k, needs), Cons(h, rest), rest)
             }
         }

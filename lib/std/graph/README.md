@@ -27,7 +27,7 @@ A **function** computes it, and a theorem says that both are the same: `has_reac
 | --- | --- |
 | [graph.hthr](graph.hthr) | `Graph`: `edge`, `next`, `reverse`, `keep`, and `Graph::of(nodes, edge)` |
 | [path.hthr](path.hthr) | `Path(g, a, via, b)` and `Reaches(g, a, b)`. A path can be made to visit no node twice (`Path::simple`) |
-| [solve.hthr](solve.hthr) | `x = f(x)`, solved by repeated steps: the result is the least solution. `FinSet::least` for sets |
+| [solve.hthr](solve.hthr) | `FinSet::least`: the least set with `s = f(s)`. For other types this is `settle`, in [fixpoint.hthr](../order/fixpoint.hthr) |
 | [reach.hthr](reach.hthr) | `g.reach(a)`, the nodes that can be reached |
 | [search.hthr](search.hthr) | Depth-first search: `g.postorder(s)` and `g.reverse_postorder(s)` |
 | [topological.hthr](topological.hthr) | `Acyclic(g)`, and `g.topological_order()`, which is one exactly if there is no cycle |
@@ -78,7 +78,6 @@ head, and `g.loop(s, h)` doesn't see them. `g.component(a)` does. `Graph::nested
   each node would be read at once.
 - **Kruskal's algorithm** asks for the labels of both ends of each edge, and a label is found by going through all chosen edges. With a union-find it takes a few steps for each edge, and
   [std::cost::kruskal](../cost/kruskal.hthr) proves that it finds the same edges, for nodes that are numbers. [Machine code](../../../issues/spanning-forest-as-machine-code.md) is one step more.
-- **`std::order::fixpoint`** does what `solve.hthr` does, for finite types with a listed set of values. `Domain` covers that too.
 
 These algorithms are written to be proved. `reach` looks at every pair of nodes in each step, and `search` keeps what it has seen in a list. A fast one,
 with bit sets and arrays, is right if it gives the same result.

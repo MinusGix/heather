@@ -56,33 +56,10 @@ namespace Native {
     }
 
     // ## Products
-    theorem product_ok(ok: Bool, w: Width, x, y: Arg, n: Nat, p: Option<Steps>): (multiply_by(ok, w, x, y, n, p)).ok = ok {
-        match p {
-            None => Refl(),
-            Some(p) => match p.second {
-                None => Refl(),
-                Some(_) => Refl()
-            }
-        }
-    }
-
-    theorem product_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n: Nat, now: Versions(), ok: Bool, w: Width, x, y: Arg, s: Mach, p: Option<Steps>, is_: steps_of(y) = p): ChosenRight(own, f, may, A, who, next, n, now, multiply_by(ok, w, x, y, n, p), Ty::word(w), BitVec::mul(low_part(w, arg_value(s, x)), low_part(w, arg_value(s, y))), s) {
-        let a := arg_value(s, x);
-        have by_: ((p: Steps) → steps_of(y) = Some(p) → low_part(w, BitVec::mul(a, steps_number(p))) = BitVec::mul(low_part(w, a), low_part(w, arg_value(s, y)))) := λ p is_ => chain(map_eq(λ(k: Bits(64)) => low_part(w, BitVec::mul(a, k)), _, _, steps_right(y, s, p, is_)), product_part(w, a, arg_value(s, y)));
-        match p generalizing (is_) {
+    theorem product_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n: Nat, now: Versions(), ok: Bool, w: Width, x, y: Arg, s: Mach, by_: Option<Scale>, is_: multiple_of(y) = by_): ChosenRight(own, f, may, A, who, next, n, now, multiply_by(ok, w, x, y, n, by_), Ty::word(w), BitVec::mul(low_part(w, arg_value(s, x)), low_part(w, arg_value(s, y))), s) {
+        match by_ generalizing (is_) {
             None => new_word(A, who, next, n, now, _, _, w, _, s, (), times_right(w, _, _)),
-            Some(p) => match p generalizing (is_) {
-                mk(first, second) => match second generalizing (is_) {
-                    None => new_word(A, who, next, n, now, _, _, w, _, s, (), chain(map_eq(low_part(w), _, _, multiple_right(a, first)), by_(Steps::mk(first, None), is_))),
-                    Some(t) => {
-                        let r := with_multiple(x, first);
-                        let s1 := run_all([WordIns::def(n, WordOp::address(r))])(s);
-                        have there: s1.at(n) = BitVec::mul(a, multiple(first)) := chain(put_same(s.at, n, _), multiple_right(a, first));
-                        have whole: op_value(WordOp::address(with_multiple(Arg::at_(n), t)), s1) = BitVec::mul(a, steps_number(Steps::mk(first, Some(t)))) := chain(multiple_right(s1.at(n), t), chain(map_eq(λ(b: Bits(64)) => BitVec::mul(b, multiple(t)), _, _, there), BitVec::mul_assoc(a, multiple(first), multiple(t))));
-                        there_first_right(A, who, next, n, now, r, _, _, _, s, new_word(A, who, next, n + 1, now, _, _, w, _, s1, (), chain(map_eq(low_part(w), _, _, whole), by_(Steps::mk(first, Some(t)), is_))))
-                    }
-                }
-            }
+            Some(by_) => new_word(A, who, next, n, now, _, _, w, _, s, (), chain(map_eq(low_part(w), _, _, chain(multiple_right(arg_value(s, x), by_), map_eq(λ(k: Bits(64)) => BitVec::mul(arg_value(s, x), k), _, _, scale_right(y, s, by_, is_)))), product_part(w, _, _)))
         }
     }
 
@@ -97,10 +74,10 @@ namespace Native {
             data(_, _) => impossible_ft(ok),
             arith(k, w) => match k generalizing (ok) {
                 times => {
-                    let b := both_true(_, _, chain(flip(product_ok(_, w, _, _, n, _)), ok));
+                    let b := both_true(_, _, ok);
                     let p := word_right(A, who, next, n, w, _, _, s, h.fst, b.fst);
                     let q := word_right(A, who, next, n, w, _, _, s, h.snd.fst, b.snd);
-                    eq_subst_r(λ(v: BitVec(bits(w))) => ChosenRight(own, f, may, A, who, next, n, now, multiply_by(and_then(is_word(at_(0)), is_word(at_(1))), w, word_arg(at_(0)), word_arg(at_(1)), n, steps_of(word_arg(at_(1)))), Ty::word(w), v, s), cong_args(λ(x: BitVec(bits(w)))(y: BitVec(bits(w))) => BitVec::mul(x, y), p, q), product_right(A, who, next, n, now, _, w, _, _, s, _, Refl()))
+                    eq_subst_r(λ(v: BitVec(bits(w))) => ChosenRight(own, f, may, A, who, next, n, now, multiply_by(and_then(is_word(at_(0)), is_word(at_(1))), w, word_arg(at_(0)), word_arg(at_(1)), n, multiple_of(word_arg(at_(1)))), Ty::word(w), v, s), cong_args(λ(x: BitVec(bits(w)))(y: BitVec(bits(w))) => BitVec::mul(x, y), p, q), product_right(A, who, next, n, now, _, w, _, _, s, _, Refl()))
                 },
                 plus => plain_right(A, who, next, n, now, Arith::plus, Refl(), w, v, at_, s, h, ok),
                 minus => plain_right(A, who, next, n, now, Arith::minus, Refl(), w, v, at_, s, h, ok),

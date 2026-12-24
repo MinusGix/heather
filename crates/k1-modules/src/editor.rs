@@ -308,7 +308,8 @@ impl EditorSession {
         ast.errors.clear();
         let mut roots = std::mem::take(&mut ast.roots);
         roots.retain(|&r| !matches!(ast[leaf(&ast, r).1].kind.item, Item::Import(_)));
-        let Some(k) = roots.iter().position(|&r| ast[r].span.start <= pos && pos <= ast[r].span.end) else { return Arc::default() };
+        let Some(k) = roots.iter().position(|&r| ast[r].span.start <= pos && pos <= ast[r].span.end
+            && ast.arguments_of(leaf(&ast, r).1).is_none()) else { return Arc::default() };
         // What is before it can change what it says.
         let hash = digest(&text.as_bytes()[..ast[roots[k]].span.end as usize]);
         if let Some((at, old, items)) = &self.info && *at == k && *old == hash { return items.clone() }
@@ -788,7 +789,8 @@ impl<'w> Walk<'w> {
         let (span, message) = (place(e.span), e.to_string());
         if let Some(broken) = self.m.take_missed() {
             let hint = Diagnostic { span, severity: Severity::Hint, message: format!("depends on broken declaration `{broken}`") };
-            self.follows.insert(i, broken);
+            // What is wrong with the parameters of a group is said already.
+            if !broken.ends_with("::#arguments") { self.follows.insert(i, broken); }
             return Ok(vec![hint])
         }
         if !e.is_hole() { return Ok(vec![Diagnostic::error(span, message)]) }
@@ -914,6 +916,20 @@ fn declared_names(ast: &s::Ast<'_>, scope: &str, id: s::DeclId) -> Vec<String> {
             if ast.has_equation(id) {
                 names.extend(["#step", "#agrees", "_eq"].map(|end| format!("{name}{end}")));
             }
+            names
+        }
+        Item::Mutual(ids) if ast.is_recursion(id) => {
+            let name = |id: s::DeclId| match &ast[id].kind.item {
+                Item::Fn(h, ..) | Item::Theorem(h, ..) => Module::qualifier(ast, id).iter().chain([&h.name]).map(|n| ast[n.kind]).collect::<Vec<_>>().join("::"),
+                _ => String::new(),
+            };
+            let members: Vec<_> = ids.iter().map(|&id| name(id)).collect();
+            let mut names = members.clone();
+            if matches!(ast[ids[0]].kind.item, Item::Fn(..)) {
+                names.extend(members.iter().map(|m| format!("{m}_eq")));
+                names.extend(["#step", "#agrees", "_eq"].map(|end| format!("{}#all{end}", members[0])));
+            }
+            names.push(format!("{}#all", members[0]));
             names
         }
         Item::Inductive(..) | Item::Struct(..) | Item::Coinductive(..) | Item::Mutual(_) => nominal::names(ast, id).map_or(vec![], |n| n.1),

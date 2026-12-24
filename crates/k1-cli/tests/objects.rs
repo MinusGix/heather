@@ -25,6 +25,13 @@ impl Place {
         assert!(good, "{args:?}\n{said}");
         said
     }
+    /// What it prints as its answer. The first build of all says something on the other stream.
+    fn answer(&self, args: &[&str]) -> String {
+        let out = Command::new(env!("CARGO_BIN_EXE_heather")).args(args).args(["--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")])
+            .current_dir(&self.0).output().unwrap();
+        assert!(out.status.success(), "{args:?}\n{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    }
     /// The same for files that import one another.
     fn beside(&self, args: &[&str]) -> String {
         let out = Command::new(env!("CARGO_BIN_EXE_heather")).args(args).args(["--root", ".", "--cache", &format!("{ROOT}/target/k1-cache")])
@@ -311,26 +318,47 @@ fn half(n: u64) → u64 {
 
 /// What it says for each function is in `lib/native/examples/reported.hthr`, and `missing.hthr` beside it.
 #[test]
-fn the_report_names_what_was_done_and_what_would_help() {
+fn the_report_has_three_forms() {
     let at = Place::new("facts");
     at.write("facts.hthr", &format!("{IMPORTS}{FACTS}"));
     let line = |part: &str| format!("facts.hthr:{}:", format!("{IMPORTS}{FACTS}").lines().position(|l| l.contains(part)).unwrap() + 1);
     let build = ["build", "facts.hthr", "--export", "low", "--export", "sum_of", "--export", "mixed", "--export", "either", "--export", "half", "--obj", "facts.o"];
-    let said = at.ok(&[&build[..], &["--report"]].concat());
+    let all = |name: &str| at.answer(&[&build[..], &[&format!("--report={name}")]].concat()).split_once(&format!("\n\n{name}\n")).unwrap().1.to_owned();
     // With the place of the expression and the name of the rule, which is a theorem.
-    let low = |value: &str, limit: u64| format!("`({value}) & {limit}` is `{value}` by the rule `Native::Optimize::Standard::and_low`, if this is known: `({value}) <= {limit}`");
-    let none = "no fact that a rule asks for is missing";
-    let nothing = "nothing that a rule or a loop asks for";
-    assert!(said.contains(&format!("low\n  did\n    {nothing}\n  would help\n    {}27: {}\n\nsum_of\n  did\n    {nothing}\n  would help\n    {none}\n", line("fn low"), low("x + y", 255))), "{said}");
+    let low = |value: &str, limit: u64| format!("`({value}) & {limit}` is `{value}` by the rule `Native::Optimize::Standard::and_low`, if this is known: `({value}) <= {limit}`. That would save about 1 cycle");
+    let said = all("low");
+    assert!(said.ends_with(&format!("  did\n    nothing\n\n  is left\n    no load, store, division or test\n\n  would help\n    {}27: {}\n", line("fn low"), low("x + y", 255))), "{said}");
+    assert!(all("sum_of").ends_with("  would help\n    no fact that a rule asks for is missing\n"));
     // With the names of the source, also for what changes in the loop.
-    assert!(said.contains(&format!("half\n  did\n    {}17: `(hi - lo) / 2` is `(hi - lo) >> 1` by the rule `Native::Optimize::Standard::div_power`\n", line("(hi - lo) / 2"))), "{said}");
-    // In the order of the source. A name stands for its value.
-    let help = |name: &str| said.split(&format!("\n{name}\n")).nth(1).unwrap().split("would help\n").nth(1).unwrap();
-    let mixed = help("mixed").lines().take(2).collect::<Vec<_>>();
-    assert!(mixed[0].contains(&format!("{}14: ", line("(i * k)"))) && mixed[0].ends_with("(i * k) <= 65535`"), "{said}");
-    assert_eq!(mixed[1], format!("    {}10: {}", line("(both & 255)"), low("x + k", 255)));
+    let half = all("half");
+    assert!(half.contains(&format!("  did\n    {}17: `(hi - lo) / 2` is `(hi - lo) >> 1` by the rule `Native::Optimize::Standard::div_power`. That saves about 24 cycles in each round\n", line("(hi - lo) / 2"))), "{half}");
+    assert!(half.contains(&format!("  is left in a round\n    {}11: `lo < hi` is tested\n", line("while lo < hi"))), "{half}");
+    // The deepest loop first. An expression is written as in the source, and a name stands for its value.
+    let mixed = all("mixed");
+    let help: Vec<_> = mixed.split("would help\n").nth(1).unwrap().lines().take(2).collect();
+    assert!(help[0].contains(&format!("{}14: ", line("(i * k)"))) && help[0].ends_with("(i * k) <= 65535`. That would save about 1 cycle in each round"), "{mixed}");
+    assert_eq!(help[1], format!("    {}10: {}", line("(both & 255)"), low("x + k", 255).replacen("(x + k) & 255", "both & 255", 1)));
     // Two loops have such an expression, so it names neither.
-    assert!(help("either").starts_with("    `("), "{said}");
+    let either = all("either");
+    assert!(either.split("would help\n").nth(1).unwrap().starts_with("    `("), "{either}");
+
+    // One line for each function, and the largest gains.
+    let short = at.answer(&[&build[..], &["--report"]].concat());
+    let row = short.lines().find(|l| l.starts_with("half ")).unwrap();
+    assert!(row.contains(&format!("`(hi - lo) / 2` is `(hi - lo) >> 1` (line {})", line("(hi - lo) / 2").split(':').nth(1).unwrap())) && row.ends_with("2 tests"), "{short}");
+    assert!(short.contains("\nwould help most\n  ") && short.contains("\n    saves about 1 cycle in each round\n"), "{short}");
+
+    // Nothing but JSON, with the same lines.
+    let json: serde_json::Value = serde_json::from_str(&at.answer(&[&build[..], &["--report", "--json"]].concat())).unwrap();
+    let of = |name: &str| json.as_array().unwrap().iter().find(|f| f["function"].as_str().unwrap().ends_with(name)).unwrap();
+    assert_eq!(json.as_array().unwrap().len(), 5);
+    let step = &of("half")["lines"][0];
+    assert_eq!((step["kind"].as_str(), step["what"].as_str(), step["saves"].as_u64(), step["place"]["column"].as_u64()), (Some("step"), Some("(hi - lo) / 2"), Some(24), Some(17)));
+
+    for (args, why) in [(&["--report=none"][..], "there is no such function here. The report is about low, sum_of, mixed, either, half"), (&["--json"], "it needs --report"), (&["--report=half", "--json"], "takes no name with it")] {
+        let (good, said) = at.heather(&[&build[..], args].concat());
+        assert!(!good && said.contains(why), "{args:?}\n{said}");
+    }
     assert!(!at.ok(&build).contains("by the rule"));
 }
 
