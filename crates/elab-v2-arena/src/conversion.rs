@@ -233,6 +233,11 @@ impl Arena {
                         };
                         head = value;
                     } else {
+                        // A recursion with a measure goes along a proof that it
+                        // ends, and only the kernel opens proofs. A call with
+                        // nothing open in it has a value, however few steps it took.
+                        if !asked && module.recurses_along_proof(id) && self.is_closed(original) && self.unsolved(original)? == 0
+                            && let Some(x) = self.ask_head(module, original)? { return Ok(x); }
                         break;
                     }
                 }

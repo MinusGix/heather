@@ -50,3 +50,7 @@ The second one comes first. It changes the trusted kernel, and Minus said yes on
 ## Done when
 
 40 such `if`s check, and "lets in ifs" grows like the others.
+
+## Log
+
+- 2026-12-24: The elaborator's own steps for this no longer double: `mentions` walked a shared value once for each use. The kernel's still do.

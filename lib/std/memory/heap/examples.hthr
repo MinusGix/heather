@@ -3,11 +3,12 @@ import std::word;
 import std::num;
 import std::memory::lists;
 import std::memory::heap;
+import std::memory::heap::pretend;
 
 fn region3 → Region(3) { Region::mk(by omega, by omega) }
 
 // A new heap. What the memory holds before doesn't matter.
-fn three(old: u64) → Pages(3) { Pages::new(replicate(1536, old), by omega, region3()) }
+fn three(old: u64) → Room<Alone(3)>(3) { Room::mk(Pages::new(replicate(1536, old), by omega, region3()), Alone::mk()) }
 
 // Blocks begin at the first word that is free in their class, and a page belongs to the class
 // that took its first block.
@@ -18,11 +19,48 @@ fn some_blocks(old: u64) → List<Option<u64>> {
     let c := h.take(4);
     h.give(b.unwrap_or(0), 3);
     let d := h.take(3);
-    let e := h.take(513);
-    [a, b, c, d, e]
+    [a, b, c, d]
 }
 
-theorem some_blocks_are: some_blocks(9) = [Some(512), Some(515), Some(1024), Some(515), None] { Refl() }
+theorem some_blocks_are: some_blocks(9) = [Some(512), Some(515), Some(1024), Some(515)] { Refl() }
+
+// # Blocks of more than a page
+// 700 words are two pages, side by side.
+fn two_pages(old: u64) → List<Option<u64>> {
+    let mut h := three(old);
+    let a := h.take(700);
+    let b := h.take(1);
+    h.give(a.unwrap_or(0), 700);
+    let c := h.take(1);
+    let d := h.take(700);
+    [a, b, c, d]
+}
+
+theorem two_pages_are: two_pages(9) = [Some(512), None, Some(512), None] { Refl() }
+
+// Four pages, the first for the table. `a` and `c` are given back. So two pages are free, with
+// `b` between them.
+fn scattered<M: Mover>(old: u64, mover: M) → List<Option<u64>> {
+    let mut h: Room<M>(4) := Room::mk(Pages::new(replicate(2048, old), by omega, Region::mk(by omega, by omega)), mover);
+    let a := h.take(512);
+    let b := h.take(512);
+    let c := h.take(512);
+    h.give(a.unwrap_or(0), 512);
+    h.give(c.unwrap_or(0), 512);
+    let both := h.take(1024);
+    let more := h.take(1);
+    [both, more]
+}
+
+// If somebody moves pages, the two are a block behind the heap, at word 188416. If nobody does,
+// they are too far from each other.
+theorem scattered_are: scattered(9, Shelf::empty()) = [Some(188416), None] { Refl() }
+
+theorem too_far: scattered(9, (Alone::mk(): Alone(4))) = [None, Some(512)] { Refl() }
+
+// The count knows of both. 1024 words are two pages, and no more than three were held at one
+// time.
+theorem three_pages: new_pages(λ _ => 0, in_pages([Ask::took(1024), Ask::gave(512), Ask::gave(512), Ask::took(512), Ask::took(512), Ask::took(512)])) = 3 { Refl() }
 
 // # Holding less can be worse
 // Two programs. The first one takes a block `x` that it never uses, and the second doesn't.

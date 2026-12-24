@@ -17,6 +17,8 @@ import self::opened_right;
 import self::table;
 import self::table_right;
 import self::calls_right;
+import self::behind;
+import self::behind_right;
 import self::check;
 import self::named_right;
 import self::flow_right;
@@ -651,8 +653,8 @@ namespace Places {
                 },
                 root(_) => {
                     let ⟨z, _, h⟩ = h;
-                    let see = Places::seen(s.tree, z, there_(inside(n, ps, s.tree), z, _, h, ()));
-                    ours_in((into_ref(_, p, chain(flip(see.is_), h))).in_)
+                    let see = Places::seen(s.tree, z, points_there(_, _, h));
+                    ours_in((into_points(_, p, along(|v: Cell| Points(v, p), see.is_, h))).fst)
                 }
             }
         }
@@ -714,9 +716,11 @@ namespace Places {
         }
 
         theorem ops_right({ s0: State }, G: Nat → Signature, k: Nat, firm: Nat → Bool, ways: Nat → Way, o: Op, t: Known, F: Fine(k, t), D: Language(State), A: Language(Machine), is_op: (s, u: State) → D.op(o)(s)(u) → Does(o, s, u), does: (m, x: Machine) → Acts(o, m, x) → A.op(o)(m)(x)): Both(k, begun(ways, s0), firm, D, A, Code::op(o), t, flow(G, k, firm, ways, Code::op(o))(t)) {
-            unless_right(no_op(k, ways, t, o), _, |ok| step_right(t, _, |s, u| D.op(o)(s)(u), |m, x| A.op(o)(m)(x), |s, m, at_, w, u, run| {
-                let went = op_right(firm, o, s, u, is_op(s, u, run), w, ready_all(needs(o), (none_first(_, _, ok)).fst), writes_right(k, ways, t, o, (none_first(_, _, ok)).snd));
-                Went::mk(went.machine, went.to, does(m, went.machine, went.acts), world_weaker((do_op_right(F, ways, o, ok)).less, went.world), went.kept)
+            let L = ahead_right(F, written(o));
+            let v = ahead(k, t, written(o));
+            unless_right(no_op(k, ways, v, o), _, |ok| step_right(t, _, |s, u| D.op(o)(s)(u), |m, x| A.op(o)(m)(x), |s, m, at_, w, u, run| {
+                let went = op_right(firm, o, s, u, is_op(s, u, run), world_weaker(L.less, w), ready_all(needs(o), (none_first(_, _, ok)).fst), writes_right(k, ways, v, o, (none_first(_, _, ok)).snd));
+                Went::mk(went.machine, went.to, does(m, went.machine, went.acts), world_weaker((do_op_right(L.goes.fine, ways, o, ok)).less, went.world), went.kept)
             }))
         }
 
@@ -888,7 +892,8 @@ namespace Places {
                 Succ(d) with (ih) => |s0, k, firm, ways, c| code_right(sigs(P), O, Meaning(G, Succ(d)), Machinery(G, Succ(d)), k, firm, ways, |c, t, F| unless_right(_, _, |ok| step_right(t, _, |s, u| (Meaning(G, Succ(d))).call(c)(s)(u), |m, x| (Machinery(G, Succ(d))).call(c)(m)(x), |s, m, at_, w, u, run| {
                     let ⟨sent, v, run, is_⟩ = run;
                     let g = sigs(P)(c.routine);
-                    along(|u: State| Went(k, begun(ways, s0), firm, what(k, do_call(k, t, g, c)), s, m, at_, u, (Machinery(G, Succ(d))).call(c)(m)), flip(is_), checked_call(F, firm, ways, w, c, g, O.starts_(c.routine), O.ends(c.routine), ok, sent, _, _, body_right(P, d, O, P(c.routine), pass(c.routine), ih), v, run))
+                    let L = ahead_right(F, loose_lent(g, c));
+                    along(|u: State| Went(k, begun(ways, s0), firm, what(k, do_call(k, ahead(k, t, loose_lent(g, c)), g, c)), s, m, at_, u, (Machinery(G, Succ(d))).call(c)(m)), flip(is_), checked_call(L.goes.fine, firm, ways, world_weaker(L.less, w), c, g, O.starts_(c.routine), O.ends(c.routine), ok, sent, _, _, body_right(P, d, O, P(c.routine), pass(c.routine), ih), v, run))
                 })), |o, t, F| ops_right(sigs(P), k, firm, ways, o, t, F, Meaning(G, Succ(d)), Machinery(G, Succ(d)), |_, _, h| h, |_, _, h| h), Same_numbers::mk(|_, _, _, _, _, _, w, r, n, h| w.words(r, n, h)), c)
             }
         }
