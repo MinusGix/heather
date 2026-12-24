@@ -38,3 +38,7 @@ first operand doesn't get to it.
 
 Wanted: where the class of an operator isn't known from its first operand, the elaborator waits
 for the other one, or for what is expected, as it does for `2 * x`.
+
+## Log
+
+- 2026-12-24: The same with a number inside an `if`: `(if c { 1 } else { 0 }) * x` with `x: K` fails with "expected: Nat, found: K", and `x * (if c { 1 } else { 0 })` works. `1 * x` and `(1 + 1) * x` work too. The identity matrix has such sums, and `lib/std/linear/matrix.hthr` writes `(1: K)` there.
