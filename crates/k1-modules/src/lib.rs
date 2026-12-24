@@ -256,6 +256,7 @@ impl<'a> Unit<'a> {
         if let Some(e) = ast.errors.first() {
             return Err(refuse(e.span, e.describe(source)))
         }
+        if let Some((span, message)) = ast.unread() { return Err(refuse(span, message)) }
         let mut import_spans = Vec::new();
         let mut imports = Vec::new();
         let mut filters = Vec::new();
@@ -877,7 +878,7 @@ fn canonical_hash(slots: &[Symbol],
 
 /// Part of every key in the cache. It changes when the elaborator may
 /// produce something else for the same text.
-const KEY: &[u8] = b"K1DB/modules11/goals-speed-1";
+const KEY: &[u8] = b"K1DB/modules11/no-silent-syntax-1";
 
 /// The files of a project. Each is parsed when it is first needed.
 struct Project<'a>(BTreeMap<String, File<'a>>);

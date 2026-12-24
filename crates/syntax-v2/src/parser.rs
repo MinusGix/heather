@@ -2347,16 +2347,13 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
             let name = self.symbol();
             self.bump();
             let pat = self.pattern()?;
-            self.ast.syntax.push(Surface::NamedPattern(pat, name));
-            Ok(pat)
+            self.ast.patterns.push(self.node(name.span.start, Pattern::Field(name, pat)));
         } else if self.kind() == Dot {
             let at = self.bump().span.start;
             self.need(Dot, "..")?;
-            let id = PatId(self.ast.patterns.len() as u32);
-            self.ast.patterns.push(self.node(at, Pattern::Wild));
-            self.ast.syntax.push(Surface::RestPattern(id));
-            Ok(id)
-        } else { self.pattern() }
+            self.ast.patterns.push(self.node(at, Pattern::Rest));
+        } else { return self.pattern() }
+        Ok(PatId(self.ast.patterns.len() as u32 - 1))
     }
 
     fn pattern(&mut self) -> Parsed<PatId> {

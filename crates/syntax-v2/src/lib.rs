@@ -7,6 +7,7 @@ mod wrap;
 mod lex;
 mod parser;
 mod section;
+mod readers;
 pub use fmt::{format_ast, format_source, format_width};
 pub use lex::{Token, Kind, lex};
 pub use parser::{parse_decl, parse_file, parse_imports};
@@ -95,8 +96,8 @@ pub struct Fill {
     pub value: ExprId,
 }
 
-/// Source forms retained alongside the ordinary arena nodes. Consumers that
-/// elaborate only core syntax can check this table before processing a file.
+/// Source forms retained alongside the ordinary arena nodes. `readers.rs` says
+/// who reads each of them, and refuses those that nobody reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Surface {
@@ -128,8 +129,6 @@ pub enum Surface {
     OpenRange(ExprId, bool),
     ListPattern(PatId, Option<PatId>),
     BracedPattern(PatId),
-    NamedPattern(PatId, Name),
-    RestPattern(PatId),
     Suffices(StmtId, Option<Name>, ExprId),
     /// True for the right alternative in a sum constructor.
     Injection(ExprId, bool),
@@ -337,6 +336,10 @@ pub enum Pattern {
     Nat(SymId),
     Path(Path, Option<Vec<PatId>>),
     Tuple(Vec<PatId>),
+    /// `field := pattern`, only directly inside a constructor.
+    Field(Name, PatId),
+    /// `..` for all other fields, in the same place.
+    Rest,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

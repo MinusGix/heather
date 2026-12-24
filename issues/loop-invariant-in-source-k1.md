@@ -4,7 +4,7 @@ status: open
 labels: [elaborator,proofs,native]
 area: language
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-24
 ---
 
 In the body of a loop, `omega` knows the test, and nothing that was true before the loop about a variable that changes. So these are
@@ -30,3 +30,7 @@ at the start and for the next round. The state's proof isn't there at run time, 
 ## Done when
 
 Binary search over a sorted `List<u32>` is written with one comparison in its test, checks, and is read by `by read`.
+
+## Log
+
+- 2026-12-24: `while … invariant …` was parsed, and nothing read it. It is an error now, which points to `Loop::repeat_rule`.

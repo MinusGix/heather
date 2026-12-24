@@ -4,7 +4,7 @@ status: open
 labels: [elaborator,proofs,match]
 area: language
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-24
 ---
 
 A proof about a function that branches on `c` has to know, in each branch, how `c` came out. In K1
@@ -38,3 +38,7 @@ The previous front end's designs are [[match-with-equation]] and [[match-equatio
 ## Done when
 
 Both examples check, and `find_round` in the sketch no longer takes its two decisions as arguments.
+
+## Log
+
+- 2026-12-24: `match h: c as M { … }` was accepted, and `h` was dropped. It is an error now ([[unread-syntax-to-restore]]). Without `as M`, the message is still that `h` is unknown.

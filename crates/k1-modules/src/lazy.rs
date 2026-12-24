@@ -663,7 +663,7 @@ mod tests {
             fn spare -> Nat { 0 }";
         let src = "import base; fn first -> Color { N::id(Red) }
             theorem law: first == Red = Refl();
-            register simp law;";
+            register native law;";
         let build = build(&dir, &[("base", base), ("client", src)]).unwrap();
         build.with_client("client", |client| {
             let index = &client.index;

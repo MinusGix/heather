@@ -6,8 +6,6 @@ struct Annotations<'a> {
     extra: HashMap<ExprId, &'a Surface>,
     statements: HashMap<StmtId, &'a Surface>,
     braced: HashSet<PatId>,
-    named: HashMap<PatId, Name>,
-    rests: HashSet<PatId>,
     fills: HashMap<ExprId, &'a [Fill]>,
     lists: HashMap<PatId, Option<PatId>>,
     moves: HashSet<u32>,
@@ -52,8 +50,6 @@ impl<'a> From<&'a [Surface]> for Annotations<'a> {
                 Method(n, _, _) => { a.methods.insert(n.span.start, entry); }
                 SpecField(n) => { a.specs.insert(n.span.start); }
                 BracedPattern(id) => { a.braced.insert(id); }
-                NamedPattern(id, n) => { a.named.insert(id, n); }
-                RestPattern(id) => { a.rests.insert(id); }
                 Fills(id, ref fills) => { a.fills.insert(id, fills); }
                 ListPattern(id, tail) => { a.lists.insert(id, tail); }
                 Move(n) => { a.moves.insert(n.span.start); }
@@ -392,11 +388,11 @@ impl<'a> Printer<'a> {
 
     fn pattern(&mut self, id: PatId) {
         use Pattern::*;
-        if let Some(&n) = self.notes.named.get(&id) { self.name(n); self.text(" := "); }
-        if self.notes.rests.contains(&id) { self.text(".."); return; }
         let args = match &self.ast[id].kind {
             Wild => { self.text("_"); return; }
             Nat(s) => { self.text(self.ast[*s]); return; }
+            Rest => { self.text(".."); return; }
+            Field(n, inner) => { self.name(*n); self.text(" := "); self.pattern(*inner); return; }
             Path(path, Some(_)) if self.is_plus(path) => {
                 // `m + 2` is `Succ(Succ(m))`.
                 let (mut inner, mut n) = (id, 0);

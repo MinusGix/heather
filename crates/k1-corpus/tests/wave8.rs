@@ -115,7 +115,6 @@ fn project(entry: &str) -> Vec<u8> {
             "generate decidable_eq(",
             "generate ext(",
             "designation * :=",
-            "register simp",
         ] {
             assert!(text.contains(form), "lost coverage of {form}");
         }
