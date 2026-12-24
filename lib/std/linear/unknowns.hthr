@@ -44,7 +44,7 @@ theorem Matrix::other_rows<K: Semiring>({ m, n: ℕ }, A: Matrix<K, Succ(m), n>,
     have ⟨h, low, same⟩ := skipped(inside, row, other);
     have there := skip_below(p, low);
     calc {
-        (A * x)[i] ≈ (A * x)[skip(p, h)] := K.same_of_eq((A * x).same_place(same)),
+        (A * x)[i] ≈ (A * x)[skip(p, h)] := by rw(same),
         ≈ (A.without_row(p) * x)[h] := K.symm(A.without_row_apply(p, x, h, low, there)),
         ≈ 0 := by rw(rest, Vector::zero_at),
     }
@@ -70,7 +70,7 @@ theorem Matrix::more_unknowns<K: CommRing + DecidableField>({ m, n: ℕ }, A: Ma
                     let less := A.others().take_row(p, inside, c);
                     have ⟨x, right, j, column, one⟩ := fewer(l, less.without_row(p), by omega);
                     have zero: ∀ i: ℕ, ∀ row: i < Succ(l), (A.others() * x)[i] - A.first()[i] * d * (A.others() * x)[p] ≈ 0 := λ i row => if same: i = p {
-                        rw((A.others() * x).same_place(same, low' := inside), (A.first()).same_place(same, low' := inside));
+                        rw(same);
                         by ring(inverse)
                     } else {
                         have at_i := K.trans(K.symm(A.others().take_row_apply(p, inside, c, x, i, row)), less.other_rows(p, x, inside, right, i, row, same));

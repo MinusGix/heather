@@ -110,8 +110,7 @@ equivalence to the legacy compiler, runtime, or tactic registrations.
   successor step. Counts track fresh insertions and present removals.
   General extensional bit sets need no finite storage witness.
 * Ring buffers retain a front-relative read function. The physical laws
-  describe wrapped indices, movement of the head and access with an
-  explicit `IndexBound`. The public record does not store a backing array
+  describe wrapped indices and movement of the head. The public record does not store a backing array
   or a physical head. `RingValid` records the head and capacity conditions.
 * Sorted vectors use a strictly increasing list of naturals. The search
   proves the interval invariant for `bsearch_fuel`, the public lower

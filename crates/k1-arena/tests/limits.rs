@@ -218,3 +218,22 @@ fn terms_of_another_arena() {
     assert_eq!(mine.whnf_in(0, &[zero], zero, GAS), Err(Error::Mismatch));
     assert_eq!(mine.def_eq(0, zero, bad, GAS), Err(Error::InvalidBlock));
 }
+
+/// Each value is used below a binder of its own and beside it, as in
+/// `let u = t + 1; t := u + t`. Its type is worked out once at each depth, and
+/// not once for each way there.
+#[test]
+fn values_used_below_binders() {
+    let steps = |n: usize| {
+        // The value below `i` more binders, for each `i` that is needed.
+        let mut t: Vec<_> = (0..=n as u32).map(v).collect();
+        for _ in 0..n {
+            t = t.windows(2).map(|t| App(lam(nat(), succ(t[1].clone())), succ(t[0].clone())).expr()).collect();
+        }
+        let mut db = Arena::new(true);
+        insert(&mut db, &def(pi(nat(), nat()), lam(nat(), t.remove(0))), GAS).unwrap();
+        db.steps
+    };
+    let (half, full) = (steps(20), steps(40));
+    assert!(full < 5 * half, "{half} steps, and {full} for twice as many");
+}

@@ -16,6 +16,7 @@ import self::raw_runs;
 import self::ends;
 import self::in_step;
 import self::five_in_step;
+import self::labels;
 import self::five_ends;
 
 namespace Native {
@@ -156,7 +157,7 @@ namespace Native {
             theorem like_given(C: Heap_code, { now, all: Now }, v: Nat, { vs: List<Nat> }, l: Like(now, all, vs)): Like(now_given(C, now, v), now_given(C, all, v), vs) { Like::mk(mapped(|n: Nat| n + len(C.moving), l.size), mapped(|n: Nat| Outline::from_on(n, len(C.moving)), l.size), l.places, |u, in_| without_same(now.ours, all.ours, v, u, l.ours(u, in_))) }
 
             // What comes after some blocks went back.
-            fn After_these<X>(C: Heap_code, D: Does(), H: Heap_is::<X>(C), was: Contents(), given: List<Nat>, vals: Table<Value>, Q: End(), vs: List<Nat>, now, all: Now, more: Now → Out) → Sort { (after, all2: Now) → Gave(now, after, vs) → Gave(all, all2, vs) → Like(after, all2, Nil) → (c: Raw) → more(after) == Out::ok(c) → (u: Table<Value>) → (m: X) → In_step(C, H, was, given, all2, vals, u, m) → Ends(D, c, u, Q) }
+            fn After_these<X>(C: Heap_code, D: Does(), H: Heap_is::<X>(C), was: Contents(), given: List<Nat>, vals: Table<Value>, Q: End(), vs: List<Nat>, now, all: Now, more: Now → Out, t: Table<Value>, who: Names(), bs: Contents()) → Sort { (after, all2: Now) → Gave(now, after, vs) → Gave(all, all2, vs) → Like(after, all2, Nil) → (c: Raw) → more(after) == Out::ok(c) → (u: Table<Value>) → (m: X) → Grows(t, u) → (s: In_step(C, H, was, given, all2, vals, u, m)) → Stayed(all, all2, who, s.who, bs, s.bs, vals.size) → Ends(D, c, u, Q) }
 
             // `give_back` for one more, where it is at `w`.
             fn give_at(C: Heap_code, now: Now, v: Nat, rest: Now → Out, w: Where) → Out {
@@ -167,9 +168,9 @@ namespace Native {
             }
 
             // **If what comes after them ends well, so does the code that gives them back.**
-            theorem give_back_ends<X>(C: Heap_code, D: Does(), K: In_code::<X>(C, D), was: Contents(), given: List<Nat>, vals: Table<Value>, Q: End(), vs: List<Nat>): (now, all: Now) → Like(now, all, vs) → (more: Now → Out) → (c: Raw) → give_back(C, vs)(now, more) == Out::ok(c) → (t: Table<Value>) → (m: X) → In_step(C, K.is_, was, given, all, vals, t, m) → After_these(C, D, K.is_, was, given, vals, Q, vs, now, all, more) → Ends(D, c, t, Q) {
+            theorem give_back_ends<X>(C: Heap_code, D: Does(), K: In_code::<X>(C, D), was: Contents(), given: List<Nat>, vals: Table<Value>, Q: End(), vs: List<Nat>): (now, all: Now) → Like(now, all, vs) → (more: Now → Out) → (c: Raw) → give_back(C, vs)(now, more) == Out::ok(c) → (t: Table<Value>) → (m: X) → (s: In_step(C, K.is_, was, given, all, vals, t, m)) → After_these(C, D, K.is_, was, given, vals, Q, vs, now, all, more, t, s.who, s.bs) → Ends(D, c, t, Q) {
                 match vs {
-                    Nil => |now, all, l, more, c, is, t, m, s, on| on(now, all, gave_none(now), gave_none(all), l, c, is, t, m, s),
+                    Nil => |now, all, l, more, c, is, t, m, s, on| on(now, all, gave_none(now), gave_none(all), l, c, is, t, m, |_, _, is| is, s, stayed_same(all, all, s.who, s.bs, vals.size, |_, _, is| is)),
                     Cons(v, vs) with (ih) => |now, all, l, more, c, is, t, m, s, on| {
                         have same_: Places::has(now.ours, v) == Places::has(all.ours, v) = l.ours(v, has_cons_here(v, vs));
                         have skipped: ((start, size: Nat) → now.places(v) == Where::block(start, size) → Places::has(now.ours, v) == false) → give_back(C, vs)(now, more) == Out::ok(c) → Ends(D, c, t, Q) = |skip, is| ih(now, all, like_fewer(l), more, c, is, t, m, s, |after, all2, g, g2| on(after, all2, gave_skipped(v, skip, g), gave_skipped(v, |start, size, placed| same_.symm.trans(skip(start, size, (mapped(|f: Nat → Where| f(v), l.places)).trans(placed))), g2)));
@@ -182,7 +183,7 @@ namespace Native {
                                     let mine = same_.symm.trans(e);
                                     let placed2 = (mapped(|f: Nat → Where| f(v), l.places)).symm.trans(placed);
                                     let one = ours_block(s, v, start, size, placed2, mine);
-                                    let code = give_ends(C, D, K, s, v, start, size, one.witness, one.proof, |y, has_| lost_ours(s, v, start, size, placed2, mine, now_with(all, all.size, all.heap, without(all.ours, [v]), all.places), placed2, without_here(all.ours, v), Refl(), y, has_), |u, m2, s2| ih(now_given(C, now, v), now_given(C, all, v), like_given(C, v, like_fewer(l)), more, o.inner, o.went, u, m2, s2, |after, all2, g, g2| on(after, all2, gave_one(C, v, g), gave_one(C, v, g2))));
+                                    let code = give_ends(C, D, K, s, v, start, size, one.witness, one.proof, |y, has_| lost_ours(s, v, start, size, placed2, mine, now_with(all, all.size, all.heap, without(all.ours, [v]), all.places), placed2, without_here(all.ours, v), Refl(), y, has_), |u, m2, g1, s2, one_| ih(now_given(C, now, v), now_given(C, all, v), like_given(C, v, like_fewer(l)), more, o.inner, o.went, u, m2, s2, |after, all2, g, g2, l2, c2, is2, u2, m3, g3, s3, more_| on(after, all2, gave_one(C, v, g), gave_one(C, v, g2), l2, c2, is2, u2, m3, |n, x, is| g3(n, x, g1(n, x, is)), s3, stayed_both(one_, more_))));
                                     have is2: call_then(give_routine(C), heap_and(C, all, [start, size]), C.moving, o.inner) == c = (mapped(|h: List<Nat>| call_then(give_routine(C), append(Outline::from_on(0, len(C.steady)), append(h, [start, size])), C.moving, o.inner), l.heap.symm)).trans(o.is_);
                                     carry(|c: Raw| Ends(D, c, t, Q), _, _, is2, code)
                                 }

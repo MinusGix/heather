@@ -1,20 +1,20 @@
 // The one binary search (../lower_bound.hthr) on machine words.
 //
 // `place_of` is `lower_bound` with `N = u64`, for a list of `u32`. The compiler reads it like any
-// other function, and nothing is left of `N` or of the operation that was lent: what comes out
-// are the 18 instructions that it makes of the search written for these types
-// (`lower_bound` in lib/native/examples/buffers.hthr), with the same bound on the time.
+// other function, and nothing is left of `N` or of the order of `u32`: what comes out are the
+// instructions that it makes of a search written for these types. A test compares the two
+// (`a_program_for_any_kind_of_number_is_as_good_as_one_for_words` in crates/k1-cli/tests/objects.rs).
 import self::bill;
 import self::examples;
 import self::function;
 import self::time;
-import std::cost::binary_search;
 import std::cost::log2;
-import std::cost::lower_bound::{ Between, lower_bound, lower_bound_finds };
-import std::cost::operation;
+import std::cost::lower_bound::{ Found, lower_bound, lower_bound_finds };
 import std::core;
 import std::data::bitvec::natural;
 import std::data::list::list;
+import std::finite::orders;
+import std::finite::sorted;
 import std::num;
 import std::num::natural;
 import std::word;
@@ -27,40 +27,31 @@ import native::scope;
 import native::table;
 import native::value;
 
-// Compares two words, and remembers nothing.
-struct Less {}
-
-fn smaller(p: Pair<u32, u32>) → Bool { BitVec::unsigned_lt_bit(p.fst, p.snd) }
-
-instance Operation<Less, Pair<u32, u32>, Bool> { call := λ less p => (smaller(p), less) }
-
-fn place_of(xs: List<u32>, key: u32, n: u64, fits: n.toNat() <= len(xs)) → u64 { (lower_bound(Less::mk, xs, n, key, fits)).fst }
+fn place_of(xs: List<u32>, key: u32) → u64 { lower_bound(xs, key) }
 
 fn place_of::native → Native(place_of) { by read }
 
-theorem Less::answers: Answers(Less::mk, smaller) {
-    λ asked => match asked {
-        Nil => Refl(),
-        Cons(p, _) with (ih) => cong(Cons(smaller(p)), _, _, ih),
-    }
-}
+// All before the place are smaller than `key`, and from the place on none is.
+theorem place_of_finds(xs: List<u32>, key: u32, sorted: Sorted(xs), fits: Fits<u64>(len(xs))): Found(xs, key, (place_of(xs, key)).toNat(), (place_of(xs, key)).toNat()) { lower_bound_finds<u64, u32>(xs, key, sorted, fits) }
 
-// All before the place are smaller than the key, and from the place on none is.
-theorem place_of_finds(xs: List<u32>, sorted: Pairwise(xs, λ x y => x <= y), key: u32, n: u64, fits: n.toNat() <= len(xs)): {
-    let place := (place_of(xs, key, n, fits)).toNat();
-    Between(smaller, xs, key, n.toNat(), place, place)
-} {
-    lower_bound_finds(Comparison::along(λ x => x.toNat()), Less::mk, Less::answers, xs, sorted, n, key, fits)
-}
-
-// Word for word the proof for the other one, `lower_bound_time` in examples.hthr.
-theorem place_of_time: place_of::native.time_le(Native::operations, λ xs key n _ => 9 * (n.toNat().log2() + 1) + 3) {
-    place_of::native.time_by(λ xs _ key _ n _ _ => Native::Account {
-        says: Native::rounds(n.toNat().log2() + 1, λ lo hi => width((hi - lo).toNat()), Native::done),
-        holds: λ _ _ => ⟨Native::width_at_first(n), λ lo hi => ⟨λ on => {
-            let half := Native::halves(lo, hi, n, on);
-            ⟨λ _ => half.left, λ _ => half.right⟩
-        }, λ _ => ()⟩⟩,
-        bound: le_refl(_)
+// The search that is written for `u32` takes `9 * (…) + 3` (`lower_bound_time` in examples.hthr). Here `xs[m] < key` is the one
+// of `Compare`, "not `key <= xs[m]`", which is an operation more in each round, until the optimizer turns the comparison
+// around. And it asks for the length once.
+theorem place_of_time: place_of::native.time_le(Native::operations, λ xs key => 10 * (len(xs).log2() + 1) + 4) {
+    place_of::native.time_by(λ xs small key _ => {
+        let n: u64 := BitVec::ofNat(len(xs));
+        have fits: len(xs) < 2 ^ 64 := small.fst;
+        have whole: n.toNat() = len(xs) := by omega;
+        Native::Account {
+            says: Native::rounds(n.toNat().log2() + 1, λ lo hi => width((hi - lo).toNat()), Native::done),
+            holds: λ _ _ => ⟨Native::width_at_first(n), λ lo hi => ⟨λ on => {
+                let half := Native::halves(lo, hi, n, on);
+                ⟨λ _ => half.left, λ _ => half.right⟩
+            }, λ _ => ()⟩⟩,
+            bound: {
+                rw(whole);
+                le_refl(_)
+            }
+        }
     })
 }

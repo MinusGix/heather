@@ -1,6 +1,6 @@
 ---
 title: Read a fact inside bars, ∥P∥, when P can be tested
-status: open
+status: closed
 labels: [tactics,ergonomics,proofs]
 area: tactics
 milestone: [lang-proof-modularity]
@@ -27,3 +27,12 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/infer-thro
 ## Log
 
 - 2026-12-24: This is what matrices without entries outside need most (a trial (`6-no-junk.hthr` of 3142422f9), question 404). Their entry takes `∥i < m∥`, and a sum hands `∥k < n∥` to its terms. `A[i, k]` asks `omega` for `i < m ∧ k < n`, which doesn't see the two facts, so a definition says `A.entry(i, row, k, low)`. The other direction is as frequent: `omega` for a goal `∥j - n < p∥` ("unsupported goal"), so one writes `squash_map(column, λ h => by omega)`. Tried in a scratch build, on no branch: `omega` takes a goal out of its bars, and gets the bare proof of each `∥a < b∥` in scope as a fact. The trial then says `A[i, k]` and `by omega` in all these places.
+
+## Done (2026-12-24)
+
+- `omega`, `ground` and the other tactics that prove a goal outright prove `∥P∥` by proving `P`. They read `∥P∥` in
+  scope as `P` if it is a claim with a test (`without_bars` in `crates/elab-v2-arena/src/bars.rs`).
+- `h: P` can be given where `∥P∥` is wanted, and `h: ∥P∥` where `P` is, if `P` has a test (`across_bars`). `_` and
+  arguments that are left out find such a proof too.
+
+Tests: the part "Between `P` and `∥P∥`" of `crates/k1-cli/tests/bars.hthr`.

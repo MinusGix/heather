@@ -40,7 +40,7 @@ fn Vector::search_inverse<K: CommRing + DecidableField>({ m: ℕ }, x: Vector<K,
             Inl(found) => Inl(found),
             Inr(zero) => match K.inverse(x[l]) {
                 Inr(inverse) => Inl(⟨l, by omega, inverse⟩),
-                Inl(last) => Inr(λ i inside low => if same: i = l { K.trans(K.same_of_eq(x.same_place(same)), last) } else { zero(i, inside, by omega) }),
+                Inl(last) => Inr(λ i inside low => if same: i = l { by rw(same, last) } else { zero(i, inside, by omega) }),
             },
         },
     }

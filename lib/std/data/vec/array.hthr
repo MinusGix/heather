@@ -89,32 +89,34 @@ namespace Array<A, n: ℕ> {
 }
 
 // # Reading and writing
-
-// `at` for lists. In the namespace below, that name is the one for arrays.
-fn item_at<A>(xs: List<A>, i: ℕ, h: i < len(xs)) → A { at(xs, i, h) }
-
 namespace Array<A, n: ℕ> {
     theorem inside(v: [A; n], { i: ℕ }, h: i < n): i < len(v.value) { lt_cast(i, i, n, len(v.value), Refl(), v.len_value, h) }
 
-    fn at(v: [A; n], i: ℕ, h: i < n := by omega) → A { item_at(v.value, i, v.inside(h)) }
+    fn at(v: [A; n], i: ℕ, h: ∥i < n∥ := by omega) → A {
+        have here: ∥i < len(v.value)∥ := squash_map(h, λ h => v.inside(h));
+        v.value[i]
+    }
 
     // The item at `i`, or `other` behind the end.
     fn get_or(v: [A; n], i: ℕ, other: A) → A { or_pad(nth(v.value, i), other) }
 
     // `x` in place of the item at `i`. `heather build` makes one store of it, and one load of `at`.
-    fn set(v: [A; n], i: ℕ, x: A, h: i < n := by omega) → [A; n] { of(put_at(v.value, i, x, v.inside(h)), len_put_at(v.value, i, x, v.inside(h)).trans(v.len_value)) }
+    fn set(v: [A; n], i: ℕ, x: A, h: ∥i < n∥ := by omega) → [A; n] {
+        have here: ∥i < len(v.value)∥ := squash_map(h, λ h => v.inside(h));
+        of(put_at(v.value, i, x, here), len_put_at(v.value, i, x, here).trans(v.len_value))
+    }
 
     // The same without a proof that `i` is inside. Behind the end, nothing changes.
     fn put(v: [A; n], i: ℕ, x: A) → [A; n] { of(update(v.value, i, λ _ => x), len_update(v.value, i, λ _ => x).trans(v.len_value)) }
 }
 
-// `v[i]` and `v[i] := x`, for a number or a word `i`.
 // `[1, 2, 3]` where a `[A; 3]` is expected.
 instance<A, n: ℕ> Operator::FromList<[A; n], A> {
     fits := λ xs => len(xs) = n,
     from_list := λ xs size => Array::of(xs, size)
 }
 
+// `v[i]` and `v[i] := x`, for a number or a word `i`.
 instance<A, n: ℕ, I: Operator::Position> Operator::Index<[A; n], I, A> {
     within := λ v i => I.position(i) < n,
     get := λ v i h => v.at(I.position(i), h)
@@ -127,9 +129,6 @@ instance<A, n: ℕ, I: Operator::Position> Operator::Store<[A; n], I, A> {
 
 namespace Array<A, n: ℕ> {
     theorem nth_value(v: [A; n], i: ℕ, h: i < n): nth(v.value, i) = Some(v[i]) { at_nth(v.value, i, v.inside(h)) }
-
-    // The proof of `i < n` makes no difference.
-    theorem at_irrel(v: [A; n], i: ℕ, h, g: i < n): v.at(i, h) = v.at(i, g) { at_of_nth_eq(v.value, v.value, i, i, v.inside(h), v.inside(g), Refl()) }
 
     theorem ext(v, w: [A; n], same: ∀ i: ℕ, ∀ h: i < n, v[i] = w[i]): v = w {
         value_inj(v, w, ext_nth(v.value, w.value, Eq::trans(v.len_value, w.len_value), λ i h => {

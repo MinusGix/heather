@@ -126,7 +126,7 @@ impl Module {
         a.finish()?;
         let found = a.zonk(found)?;
         let given = self.statement(id, &mut a)?;
-        let places = differing(&mut a, given, found);
+        let places = differing(self, &mut a, given, found);
         let Some(first) = places.first() else { return Ok(None) };
         // Another way to write the same statement is fine, such as a sum for its
         // value, or what a type name stands for. A type name that the
@@ -144,8 +144,9 @@ impl Module {
     }
 }
 
-/// The places where two terms differ, and how many variables each is under.
-fn differing(a: &mut Arena, x: E, y: E) -> Vec<(E, E, u32)> {
+/// The places where two terms differ, and how many variables each is under. Any
+/// two proofs in bars are the same.
+pub(super) fn differing(module: &Module, a: &mut Arena, x: E, y: E) -> Vec<(E, E, u32)> {
     let (mut seen, mut found) = (HashSet::default(), vec![]);
     let mut todo = vec![(x, y, 0)];
     while let Some((x, y, depth)) = todo.pop() {
@@ -166,6 +167,10 @@ fn differing(a: &mut Arena, x: E, y: E) -> Vec<(E, E, u32)> {
             _ => std::mem::discriminant(&l) == std::mem::discriminant(&r),
         };
         if !same { found.push((x, y, depth)); continue }
+        if let (App(f, _), App(g, _)) = (l, r) && a.call_takes_bars(module, f) {
+            todo.push((f, g, depth));
+            continue
+        }
         let mut parts = vec![];
         let mut others = r.children();
         let _ = l.map(|x, by| { parts.push((x, others.next().unwrap(), depth + by)); Ok(x) });

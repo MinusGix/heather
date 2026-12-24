@@ -362,6 +362,8 @@ pub(super) struct Arena {
     eager: bool,
     /// Inside such a comparison.
     pub(super) nested: bool,
+    /// Comparing two proofs in bars, to fill their holes.
+    pub(super) within_bars: bool,
     /// Keep an equation that a hole blocks until the hole is filled.
     patient: bool,
     /// Do so in the next attempt before trying anything else.
@@ -564,6 +566,8 @@ impl Arena {
         }
         Ok(x.index().checked_sub(base).map_or(x, |i| kept[i].unwrap()))
     }
+    /// Which of the first 63 variables are free. The top bit is for the rest.
+    pub(super) fn free_bits(&self, x: ExprId) -> u64 { self.about[x.index()].free }
     /// Whether what a term is depends on an unsolved variable.
     pub(super) fn open_head(&self, mut x: ExprId) -> bool {
         loop {
@@ -628,12 +632,10 @@ impl Arena {
     }
     /// How many equations wait for a hole.
     pub(super) fn open_count(&self) -> usize { self.waiting.len() - self.retired.len() }
-    /// A proof can mention a universe that nothing in it determines, such as
-    /// that of a type it only passes on. Any will do then, but one in the
-    /// claim itself has to be known.
-    pub(super) fn settle_proof(&mut self, claim: ExprId) -> Result<()> {
-        if self.levels.finish().is_ok() { return Ok(()) }
-        let (mut todo, mut seen) = (vec![self.zonk(claim)?], HashSet::default());
+    /// Whether every universe in a term is known.
+    pub(super) fn knows_levels(&mut self, x: ExprId) -> Result<bool> {
+        if self.levels.finish().is_ok() { return Ok(true) }
+        let (mut todo, mut seen) = (vec![self.zonk(x)?], HashSet::default());
         while let Some(x) = todo.pop() {
             if !seen.insert(x) { continue }
             self.tick(0)?;
@@ -648,9 +650,16 @@ impl Arena {
                 }
                 _ => true,
             };
-            if !known { return Ok(()) }
+            if !known { return Ok(false) }
             todo.extend(node.children());
         }
+        Ok(true)
+    }
+    /// A proof can mention a universe that nothing in it determines, such as
+    /// that of a type it only passes on. Any will do then, but one in the
+    /// claim itself has to be known.
+    pub(super) fn settle_proof(&mut self, claim: ExprId) -> Result<()> {
+        if self.levels.finish().is_ok() || !self.knows_levels(claim)? { return Ok(()) }
         self.levels.settle_all()
     }
     pub fn finish(&self) -> Result<()> {
@@ -1628,33 +1637,14 @@ impl Arena {
         self.next_ask = self.next_ask.saturating_add(rest);
     }
 
-    pub(super) fn within(&mut self, f: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> { self.within_steps(super::calls::TRIAL, f) }
-
-    /// With no more than this many steps.
-    fn within_steps(&mut self, steps: usize, f: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
-        let rest = self.levels.fuel.saturating_sub(steps);
+    pub(super) fn within(&mut self, f: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
+        let rest = self.levels.fuel.saturating_sub(super::calls::TRIAL);
         self.levels.fuel -= rest;
         self.next_ask = self.next_ask.saturating_sub(rest);
         let result = f(self);
         self.levels.fuel += rest;
         self.next_ask = self.next_ask.saturating_add(rest);
         result
-    }
-
-    /// Whether a universe in the term isn't known yet.
-    fn has_open_level(&mut self, x: ExprId) -> Result<bool> {
-        let (mut todo, mut seen) = (vec![self.zonk(x)?], HashSet::default());
-        while let Some(x) = todo.pop() {
-            if !seen.insert(x) { continue }
-            self.tick(0)?;
-            let node = self.get(x);
-            if let Some(level) = node.level() && !self.levels.is_closed(level)? { return Ok(true) }
-            if let Global(_, args) | Rec(_, args) = node {
-                for level in self.levels.args(args).to_vec() { if !self.levels.is_closed(level)? { return Ok(true) } }
-            }
-            todo.extend(node.children());
-        }
-        Ok(false)
     }
 
     /// The hole that keeps `x` from reducing.
@@ -1958,6 +1948,9 @@ impl Arena {
         let (a, wait_a) = self.settle(module, a, d)?;
         let (b, wait_b) = self.settle(module, b, d)?;
         if self.alike(a, b)? { return Ok(None) }
+        if !self.within_bars && (self.in_bars(module, a) || self.in_bars(module, b)) {
+            return self.compare_proofs(module, a, b, d, defer).map(|()| None)
+        }
         // The other side may be the function that the instance will name, so
         // don't unfold it before the instance is found.
         let differ = |x: Node, y: Node| !matches!((x, y), (Global(i, _), Global(j, _)) if i == j);
@@ -2079,25 +2072,10 @@ impl Arena {
                 self.beneath(a, |s| s.compare(module, x, y, d + 1, defer))?;
                 Ok(None)
             }
-            // Any two proofs in bars are the same, and the kernel knows that. What is
-            // in them can still say what a hole is, if it fits as a whole and shows
-            // quickly. A universe that is open in one of them is settled only here.
-            (MkSquash(p, x), MkSquash(q, y)) => {
-                self.compare(module, p, q, d + 1, defer)?;
-                let (mark, open) = (self.mark(), self.open_count());
-                if self.within_steps(1 << 14, |this| this.compare(module, x, y, d + 1, false)).is_ok() && self.open_count() == open { return Ok(None) }
-                self.rollback(mark);
-                if self.has_open_level(x)? || self.has_open_level(y)? {
-                    let mark = self.mark();
-                    match self.compare(module, x, y, d + 1, defer) {
-                        Err(e) if e.is_resource_error() => return Err(e),
-                        // While only trying, it would stay open.
-                        Err(_) if self.trying => return ensure(false, super::calls::UNDECIDED).map(|()| None),
-                        Err(_) => self.rollback(mark),
-                        Ok(()) => {}
-                    }
-                }
-                Ok(None)
+            (App(f, x), App(g, y)) => {
+                self.compare(module, f, g, d + 1, defer)?;
+                let (head, before) = self.head_args(f);
+                self.compare_argument(module, head, before.len(), (x, y), d, defer).map(|()| None)
             }
             (x, y) if x.tag() == y.tag() && x.children().len() != 0 => {
                 for (a, b) in x.children().zip(y.children()) { self.compare(module, a, b, d + 1, defer)?; }

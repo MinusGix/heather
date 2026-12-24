@@ -32,8 +32,8 @@ theorem four_at_once<K: Semiring>({ m, n, p, q, r: ℕ }, A: Matrix<K, m, n>, B:
 - Write `A ≈ B` if `K` is any `Setoid`, a fraction or a real number: the entries are `≈`. For `ℕ`, `Int`, words and `Mod(n)`, `Matrix::eq_of_same(h)` makes `A = B` of it.
 - `[[1, 2], [3, 4]]` and `[5, 6]` write down numbers.
 - A new matrix is `Matrix::build(λ i j row column => …)`, with `row: i < m` and `column: j < n`. `Matrix::build_at` says what its entries are.
-- `A[i, j]` and `x[i]` ask for a position inside, and `omega` looks whether it is. There is nothing outside. `A.same_row(same)` is `A[i, j] = A[k, j]` for `same: i = k`, where `rw(same)` can't change the
-  proof along with the number ([issue](../../../issues/rw-changes-a-proof-in-bars.md)).
+- `A[i, j]` and `x[i]` ask for a position inside, and `omega` looks whether it is. There is nothing outside. It doesn't matter
+  which proof there is, and `rw(same)` with `same: i = k` makes `A[k, j]` of `A[i, j]`.
 - `(A * B)[i, j]` doesn't compute for a variable `A`. `rw(Matrix::mul_at)` makes the sum of it, and `transpose_at`, `add_at`, `scalar_at` and the others do the same.
 - `rw(h)` with `h: A ≈ B` goes through products, transposes and `dot`, and `rw(Matrix::mul_assoc)` finds its place. For a function of your own, prove
   `f_congr` and write `register rw f_congr;`.

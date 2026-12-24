@@ -249,6 +249,8 @@ pub(super) struct Printer<'a> {
     full: bool,
     /// For a message: `f * g` for `λ x => f(x) * g(x)`.
     message: bool,
+    /// For a text that says the same when it is read again.
+    statement: bool,
     /// The next term stands where nothing says that it is a proposition, so
     /// `p(a) = true` can't be written `p(a)`.
     in_full: bool,
@@ -256,7 +258,7 @@ pub(super) struct Printer<'a> {
 
 impl<'a> Printer<'a> {
     pub(super) fn new(m: &'a Module, a: &'a mut Arena, ast: Option<&'a s::Ast<'a>>, scope: Vec<String>) -> Self {
-        Self { m, a, ast, scope, types: HashMap::default(), signatures: HashMap::default(), names: HashMap::default(), decide: None, shows: None, meanings: None, left: 0, deep: 0, max: 0, full: false, message: false, in_full: false }
+        Self { m, a, ast, scope, types: HashMap::default(), signatures: HashMap::default(), names: HashMap::default(), decide: None, shows: None, meanings: None, left: 0, deep: 0, max: 0, full: false, message: false, statement: false, in_full: false }
     }
 
     /// The text of a term. If it is longer than `length`, leave out what is
@@ -281,7 +283,7 @@ impl<'a> Printer<'a> {
     /// `instance` says which of them stand for an instance.
     pub(super) fn statement(&mut self, mut t: E, instance: impl Fn(usize) -> bool) -> String {
         (self.a.levels.fuel, self.a.next_ask) = (FUEL, usize::MAX);
-        (self.left, self.max) = (usize::MAX, k::nesting::limit());
+        (self.left, self.max, self.statement) = (usize::MAX, k::nesting::limit(), true);
         let mut params = vec![];
         while let Pi(a, b) = self.a.get(t) && (self.a.get(b) != Empty(0) || !matches!(self.a.get(a), Id(..))) {
             let ty = self.term(a, 0, false);
@@ -548,7 +550,8 @@ impl<'a> Printer<'a> {
             return Some(self.term(body, power, false))
         }
         let h = self.bind(None, test, true);
-        let text = self.term(body, power, false);
+        // What finds it also finds it in bars.
+        let text = self.term(body, power, false).replace(&format!("Squash::mk({h})"), &h);
         let part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '\'' | '?');
         let (mut out, mut rest) = (String::new(), text.as_str());
         while let Some(at) = rest.find(&h) {
@@ -662,8 +665,8 @@ impl<'a> Printer<'a> {
         let number = self.is_number(x);
         let (p, q) = (x, y);
         let (mut x, mut y) = (self.value(p, COMPARE + 1, number), self.value(q, COMPARE + 1, !number));
-        // `x == x` would hide what is different.
-        if x == y && !self.full && self.left > 0 && !self.same(p, q) {
+        // `x == x` would hide what is different, unless that is only a proof in bars.
+        if x == y && !self.full && self.left > 0 && !self.same(p, q) && !read_back::differing(self.m, self.a, p, q).is_empty() {
             self.full = true;
             (x, y) = (self.value(p, COMPARE + 1, number), self.value(q, COMPARE + 1, !number));
             self.full = false;
@@ -848,7 +851,9 @@ impl<'a> Printer<'a> {
 
     fn applied(&mut self, head: String, args: &[(E, bool)]) -> String {
         if args.is_empty() { return head }
-        let args: Vec<_> = args.iter().map(|&(x, known)| self.value(x, 0, known)).collect();
+        // Any proof in bars does as well as another. Whoever reads a statement again needs one that is found.
+        let hidden = |p: &Self, x| !p.full && !p.statement && !matches!(p.a.get(p.a.solved(x)), Meta(_)) && p.a.in_bars(p.m, x);
+        let args: Vec<_> = args.iter().map(|&(x, known)| if hidden(self, x) { "_".into() } else { self.value(x, 0, known) }).collect();
         format!("{head}({})", args.join(", "))
     }
 
@@ -1918,6 +1923,8 @@ impl<'a> Printer<'a> {
                 found[i] = Some(t);
                 true
             }
+            // It doesn't matter which proof in bars there is.
+            _ if self.a.in_bars(self.m, pattern) => true,
             // One half of the place in `A[i, j]`, which stands there without the pair.
             (App(f, x), _) if let Var(i) = self.a.get(x) && let (Global(id, ls), of) = self.a.head_args(f)
                 && let Some((pair, half)) = self.m.projection(id) && Some(pair) == self.m.library(PAIR, "Pair")
@@ -1934,7 +1941,6 @@ impl<'a> Printer<'a> {
                 found[i].is_some()
             }
             (App(f, x), App(g, y)) => self.matches(f, g, found) && self.matches(x, y, found),
-            (MkSquash(..), MkSquash(..)) => true,
             (Succ(x), Succ(y)) => self.matches(x, y, found),
             (Global(i, _), Global(j, _)) => i == j,
             (x, y) => self.a.is_closed(pattern) && x == y,

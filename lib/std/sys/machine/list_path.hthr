@@ -185,7 +185,7 @@ theorem List::nth_update_const<A>(xs: List<A>, i: Nat, v: A): nth(update(xs, i, 
 
 theorem List::update_none<A>(xs: List<A>, i: Nat, f: A → A, h: nth(xs, i) == None<A>): update(xs, i, f) == xs {
     match lt_or_ge(i, len(xs)) {
-        Inl(l) => false_elim(lookup_none_ne_some(list_at(xs, i, l), Eq::trans(h, at_nth(xs, i, l)))),
+        Inl(l) => false_elim(lookup_none_ne_some(at(xs, i, l), Eq::trans(h, at_nth(xs, i, l)))),
         Inr(g) => update_past(xs, i, f, g),
     }
 }

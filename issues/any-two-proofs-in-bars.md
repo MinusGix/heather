@@ -1,6 +1,6 @@
 ---
 title: The elaborator refuses f(k, p) for f(k, q), though all proofs of ∥P∥ are the same
-status: open
+status: closed
 labels: [elaborator,ergonomics,proofs]
 area: language
 milestone: [math-finite]
@@ -53,13 +53,38 @@ declaration). I didn't find the reason. Perhaps an open hole on one side was ski
 
 The second theorem checks, `ring` treats both as one number, and trial 6 checks without `K.same_of_eq(Refl())`.
 
-## Log
+## Done for proofs in bars (2026-12-24)
 
-- 2026-12-24: A finished form of the rule, in a scratch build, and with it the whole of `lib/std/linear` on the new `Matrix` checks, the determinant too. It is in `compare_heads` of `solve.rs`, among the other pairs of equal shape, and concerns only two `MkSquash`:
+All of the above checks, and trial 6 has none of its detours left. How it works (`crates/elab-v2-arena/src/bars.rs`):
 
-  - The two propositions are compared as before. Then the proofs may differ.
-  - They are still looked at, for at most 2¹⁴ steps, since what is in them can say what a hole is. If they don't fit as a whole, nothing of it is kept.
-  - If a universe is still open in one of them, it is settled only here. So then they are compared fully, and while the elaborator is only trying, the answer is "undecided" and not "equal". Without this, `lib/native/optimize/grow.hthr` ran out of steps: nothing had filled the universe, and everything after it was compared by computing. This may also be the reason for the term that the kernel refused in the first attempt.
+- **The comparison.** An argument counts as a proof in bars if the type of the function says so, or if the term itself
+  shows it. Two of them are equal without a look inside. The rule holds for every type with at most one value, as in
+  the kernel: `∥P∥`, `¬P`, `Unit` and functions into them.
+- **Holes.** If one of the two has a hole or an open universe, they are compared as before, to fill it. A mismatch then
+  says nothing. This was the reason for the refusal by the kernel in the draft above.
+- **Tactics.** Before a tactic runs, each `f(k, …)` in the goal and the context gets the proof that `f(k, …)` was seen
+  with first. So `omega`, `ring`, `rw`, `simp` and `positivity` see one term. `ground` does the same for its normal
+  forms, and its rules fit whatever the proof is.
 
-  Variables of type `∥P∥` and `ElimSquash` aren't needed for matrices, and are left out.
-- 2026-12-24: That form is built. Two proofs that are written as `∥…∥` count as the same, so entries of matrices and vectors don't need the detours any more. The example above, with two variables, is still refused.
+Tests: `crates/k1-cli/tests/bars.hthr`. The whole library checks in the time that it took before.
+
+## Lists (2026-12-24)
+
+`at(xs, i, h)` and `put_at` take `∥i < len(xs)∥`, and so do the operations of the classes `Operator::Index` and
+`Operator::Store`. So this holds for each container with `xs[i]`: lists, arrays, buffers, vectors and slots. A proof
+without bars can still be given everywhere ([[infer-through-squash-hypothesis]]), so callers stay as they are.
+
+**What it cost the library:** 20 of its files changed (70 lines in, 86 out, with a README). A cold check of everything takes as long as it did (99.4 s against
+99.2 s and 100.3 s). The changes, by kind:
+
+- Some 35 functions and theorems take their proof in bars, most of them in `lib/std/data/list/words.hthr` and `list.hthr`. A
+  theorem about `at(xs, i, h)` with a bare `h` works, but `_` doesn't find `h` in it: in the term that it is compared
+  with, any proof can stand.
+- `Native::Form::at` and `put_at` do so too, which are how the compiler reads `xs[i]`.
+- `at_irrel`, `IndexBound` with its six theorems, and `list_at` and `at_below`, two more names for `at`, are gone.
+
+`examples/loops-sketch/plain_search.hthr` has no `at_any`, and `Found::below` is one line. Goals show `xs[i]`, and `_` for
+a proof in bars that has no name.
+
+What still has bare proofs: the body of a loop, as in `Loop::count(m, λ i s h => …)`. A theorem that compares two loops
+needs `le_unique` for its `h: i < m`: [[loop-body-takes-its-proof-in-bars]].

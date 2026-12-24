@@ -3,9 +3,6 @@ export import self::below;
 import std::core;
 import std::num::nat;
 
-// `∥k < n∥` doesn't say which proof it was, so all of them are the same. Since `k < n` can be tested, one gets a proof back.
-theorem bare({ k, n: ℕ }, low: ∥k < n∥): k < n { Squash::recover_with(low, if h: k < n { Inl(h) } else { Inr(h) }) }
-
 // Whether all numbers below `n` have the property `P`.
 fn all_below_or_not({ n: ℕ }, { P: (k: ℕ) → k < n → Sort }, test: ∀ k: ℕ, ∀ low: k < n, P(k, low) ∨ ¬P(k, low)) → (∀ k: ℕ, ∀ low: k < n, P(k, low)) ∨ ¬(∀ k: ℕ, ∀ low: k < n, P(k, low)) {
     match n generalizing (P, test) {

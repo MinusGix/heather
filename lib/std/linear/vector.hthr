@@ -16,17 +16,13 @@ struct Vector<K, n: ℕ> {
 }
 
 // The bars say that it doesn't matter which proof one has. Write `x[i]`.
-fn Vector::entry<K>({ n: ℕ }, x: Vector<K, n>, i: ℕ, inside: ∥i < n∥) → K { x.items.at(i, bare(inside)) }
+fn Vector::entry<K>({ n: ℕ }, x: Vector<K, n>, i: ℕ, inside: ∥i < n∥) → K { x.items[i] }
 
 // `x[i]`
 instance<K, n: ℕ> Operator::Index<Vector<K, n>, ℕ, K> {
     within := λ x i => i < n,
-    get := λ x i inside => x.entry(i, Squash::mk(inside))
+    get := λ x i inside => x.entry(i, inside)
 }
-
-// The same place, written in two ways. `rw(same)` can't do it, since the proof would have to change too.
-// workaround: [[rw-changes-a-proof-in-bars]].
-theorem Vector::same_place<K>({ n: ℕ }, x: Vector<K, n>, { i, j: ℕ }, same: i = j, { low: i < n }, { low': j < n }): x[i] = x[j] { same_term(n := n, λ k low => x[k], same) }
 
 // `[1, 2, 3]` where a `Vector<K, 3>` is expected.
 fn Vector::of<K>({ n: ℕ }, numbers: List<K>, size: len(numbers) = n) → Vector<K, n> { Vector { items: Array::of(numbers, size) } }
@@ -43,10 +39,10 @@ namespace Vector<K>({ n: ℕ }) {
     // Each entry is computed once.
     fn build(f: (i: ℕ) → i < n → K) → Vector<K, n> { Vector { items: Array::build(f) } }
 
-    theorem build_at({ f: (i: ℕ) → i < n → K }, { i: ℕ }, { inside: i < n }): (Vector::build(f))[i] = f(i, inside) { Array::at_irrel(_, _, _, inside).trans(Array::build_at) }
+    theorem build_at({ f: (i: ℕ) → i < n → K }, { i: ℕ }, { inside: i < n }): (Vector::build(f))[i] = f(i, inside) { Array::build_at }
 
     theorem ext({ x, y: Vector<K, n> }, same: ∀ i: ℕ, ∀ inside: i < n, x[i] = y[i]): x = y {
-        have items: x.items = y.items := x.items.ext(y.items, λ i inside => Array::at_irrel(_, _, _, _).trans(same(i, inside).trans(Array::at_irrel(_, _, _, _))));
+        have items: x.items = y.items := x.items.ext(y.items, same);
         cong_fn(λ all => Vector::mk<K, n>(all), items)
     }
 }
@@ -77,7 +73,7 @@ theorem Vector::by_test<K>({ n: ℕ }, { same: K → K → Sort }, { x, y: Vecto
     or_bit_reflects(Vector::same_or_not(test, x, y)).left(equal)
 }
 
-theorem Vector::entry_congr<K: Setoid>({ n: ℕ }, { x, y: Vector<K, n> }, h: x ≈ y, { i: ℕ }, { inside: ∥i < n∥ }): x.entry(i, inside) ≈ y.entry(i, inside) { K.trans(K.same_of_eq(Refl()), K.trans(h(i, bare(inside)), K.same_of_eq(Refl()))) }
+theorem Vector::entry_congr<K: Setoid>({ n: ℕ }, { x, y: Vector<K, n> }, h: x ≈ y, { i: ℕ }, { inside: ∥i < n∥ }): x.entry(i, inside) ≈ y.entry(i, inside) { h(i, inside) }
 
 // So `rw(h)` with `h: x ≈ y` changes `x[i]`.
 register rw Vector::entry_congr;

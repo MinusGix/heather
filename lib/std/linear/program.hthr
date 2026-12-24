@@ -22,16 +22,14 @@ theorem Matrix::same_place({ n, i, j, k, l: ℕ }, column: j < n, column': l < n
 
 namespace Matrix<K>({ m, n: ℕ }) {
     // `A` with `x` in row `i` and column `j`
-    fn set(A: Matrix<K, m, n>, i, j: ℕ, x: K, row: i < m := by omega, column: j < n := by omega) → Matrix<K, m, n> { Matrix { items: A.items.set(i * n + j, x, place(row, column)) } }
+    fn set(A: Matrix<K, m, n>, i, j: ℕ, x: K, row: ∥i < m∥ := by omega, column: ∥j < n∥ := by omega) → Matrix<K, m, n> { Matrix { items: A.items.set(i * n + j, x, place(row, column)) } }
 
     theorem set_here({ A: Matrix<K, m, n> }, { i, j, k, l: ℕ }, { x: K }, { row: i < m }, { column: j < n }, { row': k < m }, { column': l < n }, here: k = i ∧ l = j): (A.set(i, j, x))[k, l] = x {
         have same: k * n + l = i * n + j := by rw(here.left, here.right);
-        rw(-(A.set(i, j, x)).item_is_entry(k, l, inside := place(row', column'), row', column'));
         A.items.at_put_same(i * n + j, k * n + l, x, place(row', column'), same)
     }
 
     theorem set_there({ A: Matrix<K, m, n> }, { i, j, k, l: ℕ }, { x: K }, { row: i < m }, { column: j < n }, { row': k < m }, { column': l < n }, other: ¬(k = i ∧ l = j)): (A.set(i, j, x))[k, l] = A[k, l] {
-        rw(-(A.set(i, j, x)).item_is_entry(k, l, inside := place(row', column'), row', column'), -A.item_is_entry(k, l, inside := place(row', column'), row', column'));
         A.items.at_put_other(i * n + j, k * n + l, x, place(row', column'), λ same => other(same_place(column', column, same)))
     }
 }
@@ -72,12 +70,14 @@ instance<K, m: ℕ, n: ℕ, w: ℕ> Operator::Store<Matrix<K, m, n>, Pair<BitVec
 
 // Both are the entry that the words mean.
 namespace Matrix<K>({ w, m, n: ℕ }) {
-    theorem word_at(A: Matrix<K, m, n>, i, j: BitVec(w), { inside: i.toNat() < m ∧ j.toNat() < n ∧ m * n < 2 ^ w }): A.items.at((i * BitVec::ofNat(n) + j).toNat(), word_inside(inside)) = A.entry(i.toNat(), j.toNat(), Squash::mk(inside.left), Squash::mk(inside.right.left)) {
-        same_term(A.items.at, word_place(inside))
+    theorem word_at(A: Matrix<K, m, n>, i, j: BitVec(w), { inside: i.toNat() < m ∧ j.toNat() < n ∧ m * n < 2 ^ w }): A[i, j] = A[i.toNat(), j.toNat()] {
+        rw(Matrix::entry, word_place(inside));
+        Refl()
     }
 
-    theorem word_set(A: Matrix<K, m, n>, i, j: BitVec(w), x: K, { inside: i.toNat() < m ∧ j.toNat() < n ∧ m * n < 2 ^ w }): Matrix { items: A.items.set((i * BitVec::ofNat(n) + j).toNat(), x, word_inside(inside)) } = A.set(i.toNat(), j.toNat(), x, inside.left, inside.right.left) {
-        same_term(λ p low => Matrix { items: A.items.set(p, x, low) }, word_place(inside))
+    theorem word_set(A: Matrix<K, m, n>, i, j: BitVec(w), x: K, { inside: i.toNat() < m ∧ j.toNat() < n ∧ m * n < 2 ^ w }): Matrix { items: A.items.set((i * BitVec::ofNat(n) + j).toNat(), x, word_inside(inside)) } = A.set(i.toNat(), j.toNat(), x) {
+        rw(Matrix::set, word_place(inside));
+        Refl()
     }
 }
 
@@ -115,7 +115,7 @@ theorem Matrix::fill_rule<K: Setoid>({ w, m, n: ℕ }, { rows, columns: BitVec(w
         ?entry := λ j out left before k l row column less => {
             rw(Matrix::word_set);
             if here: k = i.toNat() ∧ l = j.toNat() {
-                rw(Matrix::set_here(here), want.same_row(here.left), want.same_column(here.right));
+                rw(Matrix::set_here(here), here.left, here.right);
                 values(i, j, low, left, by omega, by omega)
             } else {
                 rw(Matrix::set_there(here));

@@ -30,6 +30,9 @@ import x86::Thread::View;
 // What a call is about. Files are counted as they are opened, and the first three are open from the start: the
 // input, the output, and the one for errors. Only the count tells files apart: Linux gives the number of a file
 // again when it is closed.
+//
+// There are two ways to look at a file that the program opened itself. `apart`: it is a thing of its own. `together`:
+// what is done with it belongs to the disk, in the order in which the program does it.
 inductive About {
     // The end of the program, and every call that isn't about one of the others.
     process,
@@ -55,6 +58,26 @@ namespace About {
             (memory, memory) => true,
             (file(m), file(n)) => beq(m, n),
             _ => false
+        }
+    }
+
+    // `file` is the one that has the number of the call.
+    fn apart(file: Option<Nat>) → About {
+        match file {
+            Some(n) => About::file(n),
+            None => process
+        }
+    }
+
+    fn together(file: Option<Nat>) → About {
+        match file {
+            Some(n) => match n {
+                0 => input,
+                1 => output,
+                2 => errors,
+                _ => disk
+            },
+            None => disk
         }
     }
 
@@ -98,17 +121,16 @@ namespace About {
 struct Numbers {
     file: Bits(64) → Option<Nat>,
     count: Nat,
+    // What a call with a number is about: `About::apart` or `About::together`.
+    sorts: Option<Nat> → About,
 }
 
 namespace Numbers {
-    fn start → Numbers { Numbers { file: λ x => if blt(Bits::toNat(x), 3) { Some(Bits::toNat(x)) } else { None }, count: 3 } }
+    fn start(sorts: Option<Nat> → About) → Numbers { Numbers { file: λ x => if blt(Bits::toNat(x), 3) { Some(Bits::toNat(x)) } else { None }, count: 3, sorts: sorts } }
 
     // What a call is about.
     fn about(self: Numbers, r: Linux::Request) → About {
-        let of := λ(x: Bits(64)) => match self.file(x) {
-            Some(n) => About::file(n),
-            None => About::process
-        };
+        let of := λ(x: Bits(64)) => self.sorts(self.file(x));
         match r {
             write(x, _) => of(x),
             read(x, _) => of(x),
@@ -125,10 +147,10 @@ namespace Numbers {
     fn after(self: Numbers, r: Linux::Request, a: Linux::Reply) → Numbers {
         match r {
             open(_) => match Answer::of(a.word) {
-                did(_) => Numbers { file: λ x => if beq(x, a.word) { Some(self.count) } else { self.file(x) }, count: Succ(self.count) },
+                did(_) => Numbers { file: λ x => if beq(x, a.word) { Some(self.count) } else { self.file(x) }, count: Succ(self.count), sorts: self.sorts },
                 _ => self
             },
-            close(x) => Numbers { file: λ y => if beq(y, x) { None } else { self.file(y) }, count: self.count },
+            close(x) => Numbers { file: λ y => if beq(y, x) { None } else { self.file(y) }, count: self.count, sorts: self.sorts },
             _ => self
         }
     }
@@ -141,6 +163,34 @@ namespace Numbers {
                 _ => Unit
             },
             _ => Unit
+        }
+    }
+
+    // How the calls are sorted has nothing to do with who has which number.
+    theorem after_sorted(self: Numbers, sorts: Option<Nat> → About, r: Linux::Request, a: Linux::Reply): (self with { sorts = sorts }).after(r, a) = self.after(r, a) with { sorts = sorts } {
+        match r {
+            open(_) => {
+                rw(after);
+                match Answer::of(a.word) {
+                    did(_) => Refl(),
+                    _ => Refl()
+                }
+            },
+            _ => Refl()
+        }
+    }
+
+    theorem free_as_before(self: Numbers, sorts: Option<Nat> → About, r: Linux::Request, a: Linux::Reply, free: self.Free(r, a)): (self with { sorts = sorts }).Free(r, a) {
+        match r generalizing (free) {
+            open(_) => {
+                rw(Numbers::Free) in free;
+                rw(Numbers::Free);
+                match Answer::of(a.word) generalizing (free) {
+                    did(_) => free,
+                    _ => ()
+                }
+            },
+            _ => ()
         }
     }
 
@@ -177,7 +227,7 @@ namespace World {
     }
 
     // At the start nothing was asked.
-    fn start(answers: About → List<Linux::Reply>) → World { World { thing: λ i => Thing { answers: answers(i), asked: Nil }, numbers: Numbers::start, given: Nil } }
+    fn start(sorts: Option<Nat> → About, answers: About → List<Linux::Reply>) → World { World { thing: λ i => Thing { answers: answers(i), asked: Nil }, numbers: Numbers::start(sorts), given: Nil } }
 }
 
 // What a call leaves behind besides its answer: anything in RCX, R11 and the flags.

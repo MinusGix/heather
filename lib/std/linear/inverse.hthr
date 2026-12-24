@@ -32,8 +32,6 @@ namespace Matrix<K: Semiring>({ m, n: ℕ }) {
 }
 
 namespace Matrix<K>({ m, n: ℕ }) {
-    theorem column_same(B: Matrix<K, m, n>, { j, k: ℕ }, same: j = k, { inside: j < n }, { inside': k < n }): B.column(j, inside) = B.column(k, inside') { same_term(n := n, λ k low => B.column(k, low), same) }
-
     theorem before_last_column({ B: Matrix<K, m, Succ(n)> }, { j: ℕ }, { inside: j < n }): B.before_last.column(j) = B.column(j) {
         Vector::ext(λ i row => {
             rw(Matrix::column_at, Matrix::column_at, Matrix::before_last, Matrix::build_at);
@@ -68,7 +66,7 @@ fn solve_all<K: CommRing + DecidableField>({ m, n, p: ℕ }, A: Matrix<K, m, n>,
                 Inr(⟨y, gone, j, inside, one⟩) => Inr(⟨y, gone, j, by omega, by rw(-Matrix::before_last_column, one)⟩),
                 Inl(⟨X, others⟩) => Inl(⟨X.with_column(x), Matrix::of_columns(λ j column => {
                     rw(Matrix::mul_column);
-                    if last: j = k { by rw(Matrix::last_column(last), B.column_same(last), right) } else {
+                    if last: j = k { by rw(Matrix::last_column(last), last, right) } else {
                         have low: j < k := by omega;
                         by rw(Matrix::other_column(low), -Matrix::mul_column, others, Matrix::before_last_column)
                     }
@@ -125,7 +123,7 @@ theorem Matrix::other_side<K: CommRing + DecidableField>({ n: ℕ }, A, B: Matri
                 };
                 have all: B * z ≈ 0 := λ i row => {
                     rw(Vector::zero_at);
-                    if same: i = j { by rw((B * z).same_place(same, low' := inside), at_j) } else { others(i, row, same) }
+                    if same: i = j { by rw(same, at_j) } else { others(i, row, same) }
                 };
                 rw(B.zero_of_left_inverse(A, right, z, all), Vector::zero_at) in one_z;
                 λ i j row column => K.trans(only_zero(K.symm(one_z), _), K.symm(only_zero(K.symm(one_z), _)))

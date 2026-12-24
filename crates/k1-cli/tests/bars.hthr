@@ -1,0 +1,185 @@
+// Any two proofs of `∥P∥` are the same, so `f(k, p)` and `f(k, q)` are one term, for the elaborator
+// and for every tactic.
+import std::data;
+import std::num;
+import std::num::int::ring;
+import std::tactic::ground;
+
+theorem equation(n: ℕ, f: (k: ℕ) → ∥k < n∥ → ℕ, k: ℕ, p, q: ∥k < n∥): f(k, p) = f(k, q) { Refl() }
+
+theorem passed(n: ℕ, P: ∥n < 3∥ → Sort, p, q: ∥n < 3∥, h: P(p)): P(q) { h }
+
+theorem of_order(n: ℕ, f: (k: ℕ) → ∥k < n∥ → ℕ, i, j: ℕ, p, p2: ∥i < n∥, q, q2: ∥j < n∥, h: f(i, p) ≤ f(j, q)): f(i, p2) ≤ f(j, q2) { h }
+
+theorem in_a_function(n: ℕ, f: (k: ℕ) → ∥k < n∥ → ℕ, g: (ℕ → ℕ) → ℕ, k: ℕ, p, q: ∥k < n∥, h: g(λ i => f(k, p) + i) = 0): g(λ i => f(k, q) + i) = 0 { h }
+
+theorem written(n: ℕ, f: (k: ℕ) → ∥k < n∥ → ℕ, h: ∀ k < n, f(k, Squash::mk(by omega)) = 3, k: ℕ, l: k < n, p: ∥k < n∥): f(k, p) = 3 { h(k, l) }
+
+// So are any two proofs of `¬P`.
+theorem apart(f: (k: ℕ) → ¬(k = 0) → ℕ, k: ℕ, p, q: ¬(k = 0), h: f(k, p) = 3): f(k, q) = 3 { h }
+
+struct Small {
+    value: ℕ,
+    ok: ∥value < 10∥
+}
+
+theorem small_made(a: Small, q: ∥a.value < 10∥): Small { value: a.value, ok: q } = a { Refl() }
+
+// A hole in one of two proofs is still filled.
+theorem kept({ n, k: ℕ }, p: ∥k < n∥): ∥k < Succ(n)∥ { squash_map(p, λ h => by omega) }
+
+theorem with_holes(n: ℕ, f: (k: ℕ) → ∥k < Succ(n)∥ → ℕ, k: ℕ, p: ∥k < n∥, h: ∀ q: ∥k < n∥, f(k, kept(q)) = 3): f(k, kept(p)) = 3 { h(_) }
+
+// ## Tactics
+
+theorem rewritten(n: ℕ, f: (k: ℕ) → ∥k < n∥ → ℕ, k: ℕ, p, q: ∥k < n∥, h: f(k, p) = 3): f(k, q) + 1 = 4 {
+    rw(h);
+    Refl()
+}
+
+theorem rewritten_at_once(n: ℕ, f: (k: ℕ) → ∥k < n∥ → ℕ, h: ∀ k < n, f(k, Squash::mk(by omega)) = 3): ∀ k < n, ∀ p: ∥k < n∥, f(k, p) + 1 = 4 {
+    λ k l p => by rw(h(k, l))
+}
+
+theorem by_omega(n: ℕ, f: (k: ℕ) → ∥k < n∥ → ℕ, i, j: ℕ, p, p2: ∥i < n∥, q, q2: ∥j < n∥, h: f(i, p) ≤ f(j, q)): f(i, p2) < f(j, q2) + 1 { by omega }
+
+theorem by_ring(n: ℕ, f: (k: ℕ) → ∥k < n∥ → ℕ, i, j: ℕ, p, p2: ∥i < n∥, q, q2: ∥j < n∥): f(i, p) * f(j, q) = f(j, q2) * f(i, p2) { by ring }
+
+theorem by_ring_with(n: ℕ, f: (k: ℕ) → ∥k < n∥ → Int, k: ℕ, p, q: ∥k < n∥, h: f(k, p) = 2): f(k, q) * f(k, p) = 4 { by ring(h) }
+
+theorem by_positivity(n: ℕ, f: (k: ℕ) → ∥k < n∥ → ℕ, k: ℕ, p, q: ∥k < n∥, h: 0 < f(k, p)): 0 < f(k, q) { by positivity }
+
+fn entry(n, k: ℕ, inside: ∥k < n∥) → ℕ { k + n }
+
+theorem by_simp(n, k: ℕ, p, q: ∥k < n∥, h: entry(n, k, p) = 0): entry(n, k, q) + 1 = 1 { by simp(h) }
+
+theorem by_ground(n: ℕ, f: (k: ℕ) → ∥k < n∥ → ℕ, g: ℕ → ℕ, i, j: ℕ, p, p2: ∥i < n∥, q, q2: ∥j < n∥, h: f(i, p) = f(j, q)): g(f(i, p2)) = g(f(j, q2)) { by ground }
+
+theorem from_a_fact(n: ℕ, f: (k: ℕ) → ∥k < n∥ → ℕ, k: ℕ, p, q: ∥k < n∥, h: ∀ m: ℕ, f(k, p) = m → m = 3): f(k, q) = 3 { by ground(h(f(k, p), Refl())) }
+
+// A rule fits whatever the proof is.
+theorem by_a_rule(n: ℕ, f: (k: ℕ) → ∥k < n∥ → ℕ, k: ℕ, p: ∥k < n∥, l: k < n, h: ∀ i: ℕ, ∀ l: i < n, f(i, Squash::mk(l)) = 3): f(k, p) = 3 { by ground(h) }
+
+theorem by_a_barred_rule(n: ℕ, f: (k: ℕ) → ∥k < n∥ → ℕ, k: ℕ, p: ∥k < n∥, h: ∀ i: ℕ, ∀ l: ∥i < n∥, f(i, l) = 3): f(k, p) = 3 { by ground(h) }
+
+// ## `rw` takes a proof along with the number that it is about
+
+theorem moved(n: ℕ, f: (k: ℕ) → ∥k < n∥ → ℕ, i, j: ℕ, same: i = j, p: ∥i < n∥, q: ∥j < n∥): f(i, p) = f(j, q) {
+    rw(same);
+    Refl()
+}
+
+theorem moved_back(n: ℕ, f: (k: ℕ) → ∥k < n∥ → ℕ, i, j: ℕ, same: i = j, p: ∥i < n∥, q: ∥j < n∥): f(i, p) = f(j, q) {
+    rw(-same);
+    Refl()
+}
+
+theorem moved_both(m, n: ℕ, f: (i: ℕ) → ∥i < m∥ → (j: ℕ) → ∥j < n∥ → ℕ, i, j, k: ℕ, a: i = k, b: j = k, p: ∥i < m∥, q: ∥j < n∥, p2: ∥k < m∥, q2: ∥k < n∥):
+    f(i, p, j, q) = f(k, p2, k, q2)
+{
+    rw(a);
+    rw(b);
+    Refl()
+}
+
+theorem moved_under_a_binder(n: ℕ, f: (k: ℕ) → ∥k < n∥ → ℕ, i, j: ℕ, same: i = j, h: ∀ p: ∥j < n∥, f(j, p) = 0): ∀ p: ∥i < n∥, f(i, p) = 0 {
+    rw(same);
+    h
+}
+
+theorem moved_bound(m, n: ℕ, f: (n: ℕ) → (k: ℕ) → ∥k < n∥ → ℕ, k: ℕ, same: m = n, p: ∥k < m∥, q: ∥k < n∥): f(m, k, p) = f(n, k, q) {
+    rw(same);
+    Refl()
+}
+
+theorem moved_by_ground(n: ℕ, f: (k: ℕ) → ∥k < n∥ → ℕ, i, j: ℕ, same: i = j, p: ∥i < n∥, q: ∥j < n∥): f(i, p) = f(j, q) { by ground }
+
+theorem moved_with_lemma(n: ℕ, f: (k: ℕ) → ∥k < n∥ → ℕ, i, j: ℕ, same: i = j, p: i < n, q: j < n): f(i, p) = f(j, q) { by ground }
+
+// Each case has another proof, and none of them gets out of its case.
+theorem moved_in_cases(n: ℕ, f: (k: ℕ) → ∥k < n∥ → ℕ, i, j: ℕ, same: i = j ∨ j = i, p: ∥i < n∥, q: ∥j < n∥): f(i, p) = f(j, q) { by ground }
+
+theorem small_same(a, b: Small, same: a.value = b.value): a = b {
+    match a {
+        Small::mk(v, p) => match b {
+            Small::mk(w, q) => { by ground }
+        }
+    }
+}
+
+// ## Between `P` and `∥P∥`
+// `P` does wherever `∥P∥` is wanted, and the other way round if `P` can be tested.
+
+theorem given({ a, b: ℕ }, s: a < b): ∥a < b∥ { s }
+
+theorem taken_out({ a, b: ℕ }, s: ∥a < b∥): a < b { s }
+
+theorem omega_reads(a, b: ℕ, s: ∥a < b∥): a < b + 1 { by omega }
+
+theorem omega_proves(a, b: ℕ, s: a < b): ∥a < b + 1∥ { by omega }
+
+theorem omega_reads_both(a, b, c: ℕ, s: ∥a < b ∧ b < c∥): ∥a + 1 < c∥ { by omega }
+
+theorem omega_reads_a_have(a, b: ℕ, s: a < b): a < b + 1 {
+    have t: ∥a < b∥ := s;
+    by omega
+}
+
+theorem ground_reads(a, b: ℕ, s: ∥a < b∥): ∥a < b + 1∥ { by ground }
+
+fn bare(k, n: ℕ, inside: k < n) → ℕ { k + n }
+
+fn found(k, n: ℕ, h: k < n) → ℕ { entry(n, k, _) }
+
+fn found_in_bars(k, n: ℕ, h: ∥k < n∥) → ℕ { bare(k, n, _) }
+
+theorem left_out(k, n: ℕ, h: k < n): ∥k < Succ(n)∥ { kept() }
+
+// ## Lists
+
+theorem place(xs: List<ℕ>, i: ℕ, p, q: i < len(xs)): at(xs, i, p) = at(xs, i, q) { Refl() }
+
+fn Sorted(xs: List<ℕ>) → Sort { ∀ j < len(xs), ∀ i <= j, xs[i] <= xs[j] }
+
+// `Sorted` finds its own proof of `i < len(xs)`, and here is another one.
+theorem from_sorted(xs: List<ℕ>, sorted: Sorted(xs), i, j: ℕ, h: j + 1 < len(xs), less: i < j): xs[i] <= xs[j] { sorted(j, by omega, i, by omega) }
+
+theorem by_a_rule_for_lists(xs: List<ℕ>, h: ∀ i < len(xs), xs[i] = 3, k: ℕ, l: k + 1 < len(xs)): xs[k] + 1 = 4 {
+    rw(h);
+    Refl()
+}
+
+theorem by_ground_for_lists(xs: List<ℕ>, h: ∀ i < len(xs), xs[i] = 3, k: ℕ, l: k + 1 < len(xs)): xs[k] + 1 = 4 { by ground(h) }
+
+theorem moved_in_a_list(xs: List<ℕ>, i, j: ℕ, a: i < len(xs), b: j < len(xs), same: i = j): xs[i] = xs[j] {
+    rw(same);
+    Refl()
+}
+
+// The proof of `p < n` is from a fact about `p + 1`, which stays as it is. A proof about another number stays, too.
+theorem moved_with_its_reason(n: ℕ, f: (k: ℕ) → ∥k < n∥ → ℕ, i, p: ℕ, there: i < n, inside: p + 1 < n, same: p = i): f(p, (by omega: p < n)) = f(i, there) {
+    rw(same);
+    Refl()
+}
+
+// The same if the proof is a `have` in the statement.
+theorem moved_with_a_have(n: ℕ, f: (k: ℕ) → ∥k < n∥ → ℕ, i, p: ℕ, there: i < n, inside: p + 1 < n, same: p = i):
+    { have low: p < n := by omega; f(p, low) } = f(i, there)
+{
+    rw(same);
+    Refl()
+}
+
+theorem moved_past_another(n: ℕ, f: (k: ℕ) → ∥0 < n∥ → ℕ, i, p: ℕ, inside: p + 1 < n, same: p = i): f(p, (by omega: 0 < n)) = f(i, (by omega: 0 < n)) {
+    rw(same);
+    Refl()
+}
+
+theorem moved_in_a_list_by_ground(xs: List<ℕ>, i, j: ℕ, a: i < len(xs), b: j < len(xs), same: i = j): xs[i] = xs[j] { by ground }
+
+theorem with_an_open_place(xs: List<ℕ>, i: ℕ, there: ∥i < len(xs)∥): xs[i] = at(xs, i, there) { Refl() }
+
+// Whatever made the second proof, also with a universe in it that nothing fixes yet.
+theorem mapped(v: [ℕ; 4], i: ℕ, p: i < 4, q: ∥i < 4∥, x: ℕ, h: v.at(i, p) = x): v.at(i, squash_map(q, λ q => q)) = x { h }
+
+theorem in_an_array(v: [ℕ; 4], i: ℕ, p, q: i < 4): v.at(i, p) = v.at(i, q) { Refl() }

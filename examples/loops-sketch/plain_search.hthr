@@ -1,7 +1,7 @@
 // Binary search as one would want to read it. The order comes from a class, so the program says `xs[m] < key`.
 //
-// lib/std/cost/lower_bound.hthr is the same search with an operation that is lent to it, so that its questions can be counted.
-// Here the program doesn't know that somebody counts. `Loop::round_count` can count the rounds from outside, and each round asks once.
+// The library has it for every kind of number, in lib/std/cost/lower_bound.hthr, with a theorem about how many rounds it makes. This
+// is the same on ℕ alone, so nothing here is about numbers that could be too large.
 import std::std;
 import std::loop;
 import std::finite::compare;
@@ -33,8 +33,6 @@ struct Found<A: Compare>(xs: List<A>, key: A, from, to: ℕ) {
     right: ∀ i < len(xs), to <= i → key <= xs[i],
 }
 
-theorem at_any<A>(xs: List<A>, i: ℕ, p, q: i < len(xs)): at(xs, i, p) = at(xs, i, q) { cong(λ h => at(xs, i, h), p, q, le_unique(_, _, p, q)) }
-
 // The middle goes before `key`, so all up to it do.
 theorem Found::above<A: Compare>({ xs: List<A> }, { key: A }, { lo, hi, m: ℕ }, { here: m < len(xs) }, known: Found(xs, key, lo, hi), sorted: Sorted(xs), high: m < hi, less: xs[m] < key): Found(xs, key, m + 1, hi) {
     Found { order: by omega, inside: known.inside, left: λ i early => A.lt_of_le_of_lt(sorted(m, here, i, by omega), less), right: known.right }
@@ -42,12 +40,7 @@ theorem Found::above<A: Compare>({ xs: List<A> }, { key: A }, { lo, hi, m: ℕ }
 
 // It doesn't, and neither does what stands after it.
 theorem Found::below<A: Compare>({ xs: List<A> }, { key: A }, { lo, hi, m: ℕ }, { here: m < len(xs) }, known: Found(xs, key, lo, hi), sorted: Sorted(xs), low: lo <= m, high: m < hi, no: ¬(xs[m] < key)): Found(xs, key, lo, m) {
-    have after: ∀ i < len(xs), m <= i → key <= xs[i] := λ i h late => {
-        have later := sorted(i, h, m, late);
-        rw(at_any(xs, m, _, here)) in later;
-        A.le_trans(A.le_of_not_lt(no), later)
-    };
-    Found { order: low, inside: by omega, left: known.left, right: after }
+    Found { order: low, inside: by omega, left: known.left, right: λ i h late => A.le_trans(A.le_of_not_lt(no), sorted(i, h, m, late)) }
 }
 
 // All before the answer go before `key`, and none from it on does.

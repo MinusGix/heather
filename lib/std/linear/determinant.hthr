@@ -128,7 +128,7 @@ theorem det_equal<K: CommRing>({ n: ℕ }, A: Matrix<K, n, n>, p: ℕ, inside: S
                     rw(Matrix::minor_at, Matrix::minor_at);
                     have at_p: skip(i, q) = p := by ground(skip, skip_back, a);
                     have at_next: skip(i, Succ(q)) = Succ(p) := by ground(skip, skip_back, a, b);
-                    rw(A.same_row(at_p, row' := by omega), A.same_row(at_next, row' := inside));
+                    rw(at_p, at_next);
                     same(Succ(j), by omega)
                 });
                 by ring(gone)
@@ -138,11 +138,11 @@ theorem det_equal<K: CommRing>({ n: ℕ }, A: Matrix<K, n, n>, p: ℕ, inside: S
                 if here: r = p {
                     have one: skip(p, r) = Succ(p) := by ground(skip, here);
                     have other: skip(Succ(p), r) = p := by ground(skip, here);
-                    rw(A.same_row(one, row' := inside), A.same_row(other, row' := by omega));
+                    rw(one, other);
                     K.symm(same(Succ(j), by omega))
                 } else {
                     have both: skip(p, r) = skip(Succ(p), r) := by ground(skip, here);
-                    K.same_of_eq(A.same_row(both))
+                    by rw(both)
                 }
             };
             calc {
@@ -228,11 +228,22 @@ theorem Alternating::exchange<K: CommRing>({ m, n: ℕ }, { D: Matrix<K, m, n> �
     });
     have before: D(two(x, y)) ≈ D(A) := h.congr(λ i j row column => {
         rw(two_at, Matrix::row_at, Matrix::row_at);
-        if at_p: i = p { K.same_of_eq(A.same_row(at_p.symm)) } else { if at_q: i = q { K.same_of_eq(A.same_row(at_q.symm)) } else { K.refl } }
+        if at_p: i = p { by rw(at_p.symm) } else { if at_q: i = q { by rw(at_q.symm) } else { K.refl } }
     });
     have after: D(two(y, x)) ≈ D(A.swapped(p, inside)) := h.congr(λ i j row column => {
         rw(two_at, Matrix::row_at, Matrix::row_at, Matrix::swapped_at);
-        if at_p: i = p { K.same_of_eq(A.same_row(by ground(swap, at_p))) } else { if at_q: i = q { K.same_of_eq(A.same_row(by ground(swap, at_q))) } else { K.same_of_eq(A.same_row(by ground(swap, at_p, at_q))) } }
+        if at_p: i = p {
+            have moved: swap(p, i) = Succ(p) := by ground(swap, at_p);
+            by rw(moved)
+        } else {
+            if at_q: i = q {
+                have moved: swap(p, i) = p := by ground(swap, at_q);
+                by rw(moved)
+            } else {
+                have moved: swap(p, i) = i := by ground(swap, at_p, at_q);
+                by rw(moved)
+            }
+        }
     });
     by ring(before, after, equal(x + y), equal(x), equal(y), first(x + y), second(x), second(y))
 }
@@ -244,7 +255,7 @@ theorem Alternating::equal_below<K: CommRing>({ m, n: ℕ }, { D: Matrix<K, m, n
         r + 1 with (ih) => if beside: p = r {
             h.equal(A, p, by omega, λ j column => {
                 have next: Succ(p) = Succ(r) := by omega;
-                rw(A.same_row(next));
+                rw(next);
                 same(j, column)
             })
         } else {
@@ -252,7 +263,7 @@ theorem Alternating::equal_below<K: CommRing>({ m, n: ℕ }, { D: Matrix<K, m, n
             have gone: D(A.swapped(r, inside)) ≈ 0 := ih(A.swapped(r, inside), by omega, low, λ j column => {
                 have at_p: swap(r, p) = p := by ground(swap, order, beside);
                 have at_r: swap(r, r) = Succ(r) := by ground(swap);
-                rw(Matrix::swapped_at, Matrix::swapped_at, A.same_row(at_p, row' := by omega), A.same_row(at_r, row' := inside));
+                rw(Matrix::swapped_at, Matrix::swapped_at, at_p, at_r);
                 same(j, column)
             });
             by ring(gone, h.exchange(A, r, inside))
@@ -277,13 +288,17 @@ theorem to_top_inside({ m, r, i: ℕ }, inside: r < Succ(m), row: i < Succ(m)): 
 theorem Alternating::bring_to_top<K: CommRing>({ m, n: ℕ }, { D: Matrix<K, Succ(m), n> → K }, h: Alternating<K, Succ(m), n>(D), A, B: Matrix<K, Succ(m), n>, r: ℕ, inside: r < Succ(m), rows: ∀ i, j: ℕ, ∀ row: i < Succ(m), ∀ column: j < n, ∀ there: to_top(r, i) < Succ(m), B[i, j] ≈ A[to_top(r, i), j]): D(A) ≈ (-1) ^ r * D(B) {
     match r generalizing (A, inside, rows) {
         0 => {
-            have same: B ≈ A := λ i j row column => K.trans(rows(i, j, row, column, to_top_inside(inside, row)), K.same_of_eq(A.same_row(by ground(to_top, skip))));
+            have same: B ≈ A := λ i j row column => {
+                have here: to_top(0, i) = i := by ground(to_top, skip);
+                K.trans(rows(i, j, row, column, to_top_inside(inside, row)), by rw(here))
+            };
             by ring(h.congr(same))
         },
         q + 1 with (ih) => {
             have before := ih(A.swapped(q, inside), by omega, λ i j row column there => {
                 rw(Matrix::swapped_at);
-                K.trans(rows(i, j, row, column, to_top_inside(inside, row)), K.same_of_eq(A.same_row(by ground(to_top, swap, skip))))
+                have moved: to_top(Succ(q), i) = swap(q, to_top(q, i)) := by ground(to_top, swap, skip);
+                K.trans(rows(i, j, row, column, to_top_inside(inside, row)), by rw(moved))
             });
             by ring(before, h.exchange(A, q, inside))
         },
@@ -331,7 +346,7 @@ theorem Alternating::take_rows<K: CommRing>({ m, n: ℕ }, { D: Matrix<K, m, n> 
                 have same: after ≈ before := λ i j row column => {
                     rw(Matrix::take_row_at, Matrix::take_row_at);
                     if at_s: i = s {
-                        have none: c[i] ≈ 0 := by rw(c.same_place(at_s.trans(here.symm), low' := inside), zero);
+                        have none: c[i] ≈ 0 := by rw(at_s.trans(here.symm), zero);
                         by rw(c.upto_zero(none), c.upto_zero(none))
                     } else { by rw(c.upto_next(at_s)) }
                 };
@@ -347,8 +362,8 @@ theorem Alternating::take_rows<K: CommRing>({ m, n: ℕ }, { D: Matrix<K, m, n> 
                     if at_s: i = s {
                         have now: i < Succ(s) := by omega;
                         have before: ¬(i < s) := by omega;
-                        rw(Matrix::with_row_here(at_s), Matrix::row_at, c.upto_low(now), c.upto_high(before), c.same_place(at_s, low' := low));
-                        ⟨λ _ => by ring, λ other => false_elim(other(at_s))⟩
+                        rw(Matrix::with_row_here(at_s), Matrix::row_at, c.upto_low(now), c.upto_high(before), at_s);
+                        ⟨λ _ => by ring, λ other => false_elim(other(Refl()))⟩
                     } else {
                         rw(Matrix::with_row_elsewhere(at_s), Matrix::take_row_at, c.upto_next(at_s));
                         ⟨λ here => false_elim(at_s(here)), λ _ => ⟨K.refl, K.refl⟩⟩
@@ -524,14 +539,14 @@ theorem Alternating::by_first_column<K: CommRing>({ m, n: ℕ }, { D: Matrix<K, 
             have sum: RowSum(peeled, A.cleared(Succ(s)), A.cleared(s), s, A[s, 0]) := λ i j row column => if at_s: i = s {
                 have high: ¬(i < s) := by omega;
                 have now: i < Succ(s) := by omega;
-                rw(A.cleared_above(high), A.cleared_below(now), Matrix::with_row_here(at_s), A.same_row(at_s, row' := low));
+                rw(A.cleared_above(high), A.cleared_below(now), Matrix::with_row_here(at_s));
                 ⟨λ _ => match j {
                     0 => {
-                        rw(Vector::on_top_first, Matrix::padded_first);
+                        rw(Vector::on_top_first, Matrix::padded_first, at_s);
                         by ring
                     },
                     l + 1 => {
-                        rw(Vector::on_top_next, Vector::zero_at, Matrix::padded_rest, Matrix::others_at, A.same_row(at_s, row' := low));
+                        rw(Vector::on_top_next, Vector::zero_at, Matrix::padded_rest, Matrix::others_at, at_s);
                         by ring
                     },
                 }, λ other => false_elim(other(at_s))⟩
@@ -717,7 +732,7 @@ theorem det_mul<K: CommRing>({ n: ℕ }, A, B: Matrix<K, n, n>): det(A * B) ≈ 
 
 theorem Alternating::zero_row<K: CommRing>({ m, n: ℕ }, { D: Matrix<K, m, n> → K }, h: Alternating<K, m, n>(D), A: Matrix<K, m, n>, p: ℕ, inside: p < m, zero: ∀ j: ℕ, ∀ column: j < n, A[p, j] ≈ 0): D(A) ≈ 0 {
     have sum: RowSum(A, A, A, p, 1) := λ i j row column => ⟨λ here => {
-        rw(A.same_row(here, row' := inside), zero(j, column));
+        rw(here, zero(j, column));
         by ring
     }, λ _ => ⟨K.refl, K.refl⟩⟩;
     by ring(h.linear(inside, sum))
@@ -800,11 +815,11 @@ theorem det_equal_columns<K: CommRing>({ n: ℕ }, A: Matrix<K, n, n>, p, q: ℕ
         have small: from(j) < n := if at_q: j = q { inside } else { column };
         have moved: (∀ k: ℕ, ∀ low: k < n, k = from(j) → A[i, k] ≈ A[i, j]) := λ k low is => if at_q: j = q {
             calc {
-                A[i, k] ≈ A[i, p] := K.same_of_eq(A.same_column(is.trans(Condition::taken(at_q)))),
+                A[i, k] ≈ A[i, p] := by rw(is.trans(Condition::taken(at_q))),
                 ≈ A[i, q] := same(i, row),
-                ≈ A[i, j] := K.same_of_eq(A.same_column(at_q.symm)),
+                ≈ A[i, j] := by rw(at_q.symm),
             }
-        } else { K.same_of_eq(A.same_column(is.trans(Condition::skipped(at_q)))) };
+        } else { by rw(is.trans(Condition::skipped(at_q))) };
         calc {
             (A * E)[i, j] ≈ ∑ l < n, A[i, l] * E[l, j] := K.same_of_eq(Matrix::mul_at),
             ≈ A[i, from(j)] * E[from(j), j] := K.sum_single(from(j), small, λ l low other => by rw(E_at, Condition::skipped(other), K.mul_zero)),
@@ -849,7 +864,7 @@ theorem det_dependent<K: CommRing>({ n: ℕ }, A: Matrix<K, n, n>, y: Vector<K, 
     have column: (∀ i: ℕ, ∀ row: i < n, E[i, p] ≈ y[i]) := λ i row => {
         rw(Matrix::take_row_at, Matrix::identity, Matrix::scalar_same);
         if here: i = p {
-            have y_i: y[i] ≈ 1 := by rw(y.same_place(here, low' := inside), one);
+            have y_i: y[i] ≈ 1 := by rw(here, one);
             have c_i: (c.except(p))[i] = 0 := Vector::build_at.trans(Condition::taken(here));
             rw(Matrix::scalar_at, Condition::taken(here), c_i, y_i);
             by ring

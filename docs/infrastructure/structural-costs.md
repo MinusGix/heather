@@ -23,6 +23,53 @@ cache, and vary by about 10%. What was sped up before is in
 Proposals 1 and 2 were not measured together. I expect most of both gains to
 add up, since they concern different work.
 
+## What a person waits for
+
+Measured on 2026-12-24 on four cores, at b96e52160 of `claude/check-speed`. The library is checked already, except in the last two rows
+of the first part.
+
+| | Seconds | CPU seconds |
+|---|---:|---:|
+| **After one change in a file of `lib/`,** until all of std is checked | | |
+| nothing changed | 0.14 | 0.26 |
+| the proof of a theorem in `data/list/list.hthr` | 0.3 | 0.6 |
+| a new theorem in `graph/kruskal.hthr`, which 3 modules import | 1.2 | 2.4 |
+| a new theorem in `data/list/list.hthr`: 1,048 of 1,190 modules are checked again | **54** | **201** |
+| a new theorem in `num/nat.hthr`: 1,159 modules | **58** | **216** |
+| **`heather build`** | | |
+| one function, `(x + y) / 2` | 2.0 | 3.9 |
+| the program that writes `Hello!` | 2.2 | 4.3 |
+| a function with a type error | 1.2 | 2.7 |
+| **A test while working on the checker** | | |
+| `scripts/test -p heather-k1-cli --test ground`, after a change in the elaborator | 24 | 61 |
+| the same again | 0.9 | 1.7 |
+
+**The largest part of each:**
+
+1. **A new name in a module that many import.** Nobody uses it yet, but all that import the module are checked again, since a
+   receipt belongs to everything that the imports offer. A changed proof offers the same, and costs next to nothing. So the
+   cause is one question that the cache can't answer: would this module have looked at the new name? Most of what a module
+   reads is known already (`registry_reads`, and the declarations that it used). What isn't written down is what it looked for and didn't
+   find, and which names it would have found twice.
+2. **Opening the library, for each build.** With `--timings` on one core, 3.0 of the 4.8 s for one function go there, and 1.4 to the
+   five questions to the compiler. The kernel's check of the proof about the bytes is under 0.1 s. A build asks the
+   compiler, so it needs its modules, and for that all modules behind them are opened: each text is parsed (1.35 s), and for each
+   module all that it imports is listed once more (1.9 s), only to compute the name of its cache file. Its receipt has said before
+   that nothing changed. The same happens in `heather run`, in the editor, and for each file that a check looks at again. A type error is
+   found only after that, too.
+3. **Compiling the checker.** 23 of the 24 s are for that, the crate of the elaborator above all.
+
+**What the tests spend.** One full run takes 3,170 CPU seconds in 136 files. These have 77% of it:
+
+| File | CPU seconds | |
+|---|---:|---|
+| `library.rs` | 578 | the small kernel on all of std |
+| `objects.rs`, `race.rs`, `projects.rs`, `front_door.rs` | 500, 419, 224, 151 | many builds, each of which opens the library |
+| `remembered.rs` | 300 | the fast kernel works out again what it remembers |
+| `read_back.rs` | 275 | each statement printed and read again |
+
+So opening the library is what one build and four of the seven dearest tests have in common.
+
 ## Where the time goes
 
 CPU seconds of a check from an empty cache:

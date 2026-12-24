@@ -1,6 +1,6 @@
 ---
 title: rw(i = j) should change a proof in bars along with the number
-status: open
+status: closed
 labels: [tactics,ergonomics,proofs]
 area: tactics
 milestone: [math-finite]
@@ -33,3 +33,12 @@ Today one shows the statement for all proofs, and then `rw` has nothing in the w
 A trial (`6-no-junk.hthr` of 3142422f9) has this once, as `term_same`, and uses it for entries whose column is written in two ways (`beside_assoc`, `below_single`, `find_inverse`).
 
 Done when the theorem at the top checks. See also [[any-two-proofs-in-bars]].
+
+## Done (2026-12-24)
+
+`rw(same)` puts the proof of `∥j < n∥` that comes from `p` and `same` in the place of `p` (`carried` in
+`crates/elab-v2-arena/src/tactics/step.rs`). Nobody sees which one it is, since [[any-two-proofs-in-bars]]. A proof
+without bars is still refused with the message above. Tests: `moved…` in `crates/k1-cli/tests/bars.hthr`. The helper
+`term_same` of trial 6 is gone.
+
+`ground` does this too: [[ground-carries-proofs-in-bars]].

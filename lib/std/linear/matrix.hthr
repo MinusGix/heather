@@ -26,19 +26,15 @@ theorem Matrix::place({ m, n, i, j: ℕ }, row: i < m, column: j < n): i * n + j
 }
 
 // The bars say that it doesn't matter which proof one has. Write `A[i, j]`.
-fn Matrix::entry<K>({ m, n: ℕ }, A: Matrix<K, m, n>, i, j: ℕ, row: ∥i < m∥, column: ∥j < n∥) → K { A.items.at(i * n + j, Matrix::place(bare(row), bare(column))) }
+fn Matrix::entry<K>({ m, n: ℕ }, A: Matrix<K, m, n>, i, j: ℕ, row: ∥i < m∥, column: ∥j < n∥) → K {
+    have inside: i * n + j < m * n := Matrix::place(row, column);
+    A.items[i * n + j]
+}
 
 // `A[i, j]`
 instance<K, m: ℕ, n: ℕ> Operator::Index<Matrix<K, m, n>, Pair<ℕ, ℕ>, K> {
     within := λ A at => at.fst < m ∧ at.snd < n,
-    get := λ A at inside => A.entry(at.fst, at.snd, Squash::mk(inside.left), Squash::mk(inside.right))
-}
-
-// The same entry, with its row or column written in two ways. workaround: [[rw-changes-a-proof-in-bars]].
-namespace Matrix<K>({ m, n: ℕ }) {
-    theorem same_row(A: Matrix<K, m, n>, { i, k, j: ℕ }, same: i = k, { row: i < m }, { row': k < m }, { column: j < n }): A[i, j] = A[k, j] { same_term(n := m, λ k low => A[k, j], same) }
-
-    theorem same_column(A: Matrix<K, m, n>, { i, j, k: ℕ }, same: j = k, { row: i < m }, { column: j < n }, { column': k < n }): A[i, j] = A[i, k] { same_term(n := n, λ k low => A[i, k], same) }
+    get := λ A at inside => A.entry(at.fst, at.snd, squash_map(inside, λ h => h.left), squash_map(inside, λ h => h.right))
 }
 
 // # A matrix from its entries
@@ -60,10 +56,6 @@ theorem Matrix::column_of({ m, n, p: ℕ }, inside: p < m * n): p % n < n {
     } else { mod_lt(p, n, by omega) }
 }
 
-theorem Matrix::item_is_entry<K>({ m, n: ℕ }, A: Matrix<K, m, n>, i, j: ℕ, { inside: i * n + j < m * n }, row: i < m, column: j < n): A.items.at(i * n + j, inside) = A[i, j] {
-    A.items.at_irrel(_, _, _)
-}
-
 namespace Matrix<K>({ m, n: ℕ }) {
     // Each entry is computed once.
     fn build(f: (i, j: ℕ) → i < m → j < n → K) → Matrix<K, m, n> { Matrix { items: Array::build(λ p inside => f(p / n, p % n, row_of(inside), column_of(inside))) } }
@@ -71,18 +63,21 @@ namespace Matrix<K>({ m, n: ℕ }) {
     theorem build_at({ f: (i, j: ℕ) → i < m → j < n → K }, { i, j: ℕ }, { row: i < m }, { column: j < n }): (Matrix::build(f))[i, j] = f(i, j, row, column) {
         have parts := div_mod_unique(i * n + j, n, i, j, Refl(), column);
         have inside: i * n + j < m * n := place(row, column);
-        have at_place: (Matrix::build(f)).items.at(i * n + j, inside) = f((i * n + j) / n, (i * n + j) % n, row_of(inside), column_of(inside)) := Array::build_at;
-        have same_row := same_term(λ k low => f(k, (i * n + j) % n, low, column_of(inside)), parts.left, low := row_of(inside), low' := row);
-        have same_column := same_term(λ k low => f(i, k, row, low), parts.right, low := column_of(inside), low' := column);
-        (Matrix::build(f)).item_is_entry(i, j, row, column).symm.trans(at_place.trans(same_row.trans(same_column)))
+        rw(Matrix::entry);
+        calc {
+            (Matrix::build(f)).items[i * n + j] = f((i * n + j) / n, (i * n + j) % n, row_of(inside), column_of(inside)) := Array::build_at,
+            = f(i, (i * n + j) % n, row, column_of(inside)) := same_term(λ k low => f(k, (i * n + j) % n, low, column_of(inside)), parts.left),
+            = f(i, j, row, column) := same_term(λ k low => f(i, k, row, low), parts.right),
+        }
     }
 
     theorem ext({ A, B: Matrix<K, m, n> }, same: ∀ i, j: ℕ, ∀ row: i < m, ∀ column: j < n, A[i, j] = B[i, j]): A = B {
         have items: A.items = B.items := A.items.ext(B.items, λ p inside => {
             have row: p / n < m := row_of(inside);
             have column: p % n < n := column_of(inside);
-            have at_p: (∀ M: Matrix<K, m, n>, M[p / n, p % n] = M.items.at(p, inside)) := λ M => M.item_is_entry(_, _, _, _).symm.trans(same_term(M.items.at, div_mul_add_mod(p, n), low := place(row, column)));
-            at_p(A).symm.trans(same(p / n, p % n, row, column).trans(at_p(B)))
+            have entry: A[p / n, p % n] = B[p / n, p % n] := same(p / n, p % n, row, column);
+            rw(Matrix::entry, div_mul_add_mod(p, n)) in entry;
+            entry
         });
         cong_fn(λ all => Matrix::mk<K, m, n>(all), items)
     }
@@ -130,7 +125,7 @@ theorem Matrix::by_test<K>({ m, n: ℕ }, { same: K → K → Sort }, { A, B: Ma
     or_bit_reflects(Matrix::same_or_not(test, A, B)).left(equal)
 }
 
-theorem Matrix::entry_congr<K: Setoid>({ m, n: ℕ }, { A, B: Matrix<K, m, n> }, h: A ≈ B, { i, j: ℕ }, { row: ∥i < m∥ }, { column: ∥j < n∥ }): A.entry(i, j, row, column) ≈ B.entry(i, j, row, column) { K.trans(K.same_of_eq(Refl()), K.trans(h(i, j, bare(row), bare(column)), K.same_of_eq(Refl()))) }
+theorem Matrix::entry_congr<K: Setoid>({ m, n: ℕ }, { A, B: Matrix<K, m, n> }, h: A ≈ B, { i, j: ℕ }, { row: ∥i < m∥ }, { column: ∥j < n∥ }): A.entry(i, j, row, column) ≈ B.entry(i, j, row, column) { h(i, j, row, column) }
 
 // So `rw(h)` with `h: A ≈ B` changes `A[i, j]`.
 register rw Matrix::entry_congr;
@@ -141,9 +136,9 @@ theorem Matrix::eq_of_same<K: Setoid + Discrete>({ m, n: ℕ }, { A, B: Matrix<K
 
 namespace Matrix<K>({ m, n: ℕ }) {
     // Rows and columns are both vectors: `A.row(i)[j]` is `A[i, j]`.
-    fn row(A: Matrix<K, m, n>, i: ℕ, inside: i < m := by omega) → Vector<K, n> { Vector::build(λ j column => A[i, j]) }
+    fn row(A: Matrix<K, m, n>, i: ℕ, inside: ∥i < m∥ := by omega) → Vector<K, n> { Vector::build(λ j column => A[i, j]) }
 
-    fn column(A: Matrix<K, m, n>, j: ℕ, inside: j < n := by omega) → Vector<K, m> { Vector::build(λ i row => A[i, j]) }
+    fn column(A: Matrix<K, m, n>, j: ℕ, inside: ∥j < n∥ := by omega) → Vector<K, m> { Vector::build(λ i row => A[i, j]) }
 
     fn transpose as ᵀ(A: Matrix<K, m, n>) → Matrix<K, n, m> { Matrix::build(λ i j row column => A[j, i]) }
 

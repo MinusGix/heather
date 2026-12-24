@@ -326,7 +326,7 @@ namespace Native {
     }
 
     theorem in_all(c: Given): Member(c, Given::all) {
-        Given::each(λ c => Member(c, Given::all), Member::head(_), Member::tail(_, _, Member::head(_)), Member::tail(_, _, Member::tail(_, _, Member::head(_))), Member::tail(_, _, Member::tail(_, _, Member::tail(_, _, Member::head(_)))), c)
+        Given::each(λ c => Member(c, Given::all), Member::head(_), Member::tail(_, _, Member::head(_)), Member::tail(_, _, Member::tail(_, _, Member::head(_))), Member::tail(_, _, Member::tail(_, _, Member::tail(_, _, Member::head(_)))), Member::tail(_, _, Member::tail(_, _, Member::tail(_, _, Member::tail(_, _, Member::head(_))))), Member::tail(_, _, Member::tail(_, _, Member::tail(_, _, Member::tail(_, _, Member::tail(_, _, Member::head(_)))))), Member::tail(_, _, Member::tail(_, _, Member::tail(_, _, Member::tail(_, _, Member::tail(_, _, Member::tail(_, _, Member::head(_))))))), c)
     }
 
     theorem given_there(own: Rights, base: Linear, c: Given, cs: List<Given>, h: Member(c, cs)): (at_: Nat) → Rights::Holds(own, after_bytes(base, at_), given_bytes(cs)) → Rights::Holds(own, after_bytes(base, given_start(cs)(at_, Given::name(c))), Given::bytes(c)) {

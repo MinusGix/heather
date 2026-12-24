@@ -180,10 +180,14 @@ pub(super) struct Values {
     templates: HashMap<u32, Arc<[Option<E>]>>,
     vars: Vec<T>,
     pub ctx: Vec<Local>,
-    /// Types so far. Closed terms are under environment 0. An open one has the
-    /// same type wherever its environment is the same, and no number for an
-    /// environment is used twice.
+    /// Types so far. Closed terms are under environment 0. An open one is under
+    /// the context from the innermost variable that it mentions. That fixes all
+    /// variables that it mentions, with their types: no two variables share an
+    /// environment, and what is outside of one never changes. See section 6 of
+    /// `docs/kernel/k1-fast-kernel-design.md`.
     pub inferred: HashMap<(E, N), T>,
+    /// With [Arena::doubts], the terms in each context that were looked at again.
+    pub rechecked: HashSet<(E, N)>,
     /// Closed functions, with the spelling of a type each was checked at.
     pub checked: HashSet<(E, u32)>,
     pub converted: HashSet<(V, V)>,
@@ -324,6 +328,10 @@ impl Values {
     }
     pub fn var_ty(&self, v: u32) -> T { self.vars[v as usize] }
     pub fn env(&self) -> N { self.ctx.last().map_or(N(0), |l| l.env) }
+    /// The context from its variable `i` outwards.
+    pub fn env_from(&self, i: u32) -> Result<N> {
+        self.ctx.iter().nth_back(i as usize).map(|l| l.env).ok_or(Error::Unbound(i))
+    }
     fn list(&mut self, ls: Vec<u32>) -> Result<Ls> {
         if ls.is_empty() { return Ok(0); }
         if let Some(&i) = self.list_ids.get(&ls) { return Ok(i); }
