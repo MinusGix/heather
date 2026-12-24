@@ -1,7 +1,8 @@
 # Matrices
 
-A design for `lib/std/linear`. The trials are three files in [matrices/](matrices), and all of them pass `check --deny-axioms`. **Checked** means
-that one of them contains it, or, for something that is refused, that I tried it. **Planned** means that nobody has. The trials go when the library has what they show.
+A design for `lib/std/linear`. The [first file](../../lib/std/linear/matrix.hthr) is there. What isn't in the library yet stands in three trials in
+[matrices/](matrices), and all of it passes `check --deny-axioms`. **Checked** means that the library or a trial contains it, or, for something that is refused, that I
+tried it. **Planned** means that nobody has. The trials go when the library has what they show.
 
 ## What one writes
 
@@ -10,7 +11,7 @@ fn A → Matrix<2, 3, Int> { Matrix::of([[1, 2, 3], [4, 5, 6]]) }
 
 fn B → Matrix<3, 2, Int> { Matrix::of([[1, 2], [3, 4], [5, 6]]) }
 
-theorem example: (A * B).lists = [[22, 28], [49, 64]] { Refl() }
+theorem example: (A * B).rows = [[22, 28], [49, 64]] { Refl() }
 
 theorem mul_assoc<K: Semiring>({ m, n, p, q: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>, C: Matrix<p, q, K>): (A * B) * C ≈ A * (B * C)
 
@@ -62,7 +63,8 @@ to show each time that places are different. Only `Rows` does that, once, in `se
 | `A` with `n + m` rows in place of `m + n` | the same function | the proofs have to be changed |
 
 What we lose is that nothing stops `A.entry(7, 9)`. That is what `A[i, j]` is for: it demands `i < m ∧ j < n`, and leaves the proof out of the term. One writes that,
-and `entry` is only for definitions.
+and `entry` is only for definitions. Until `A[i, j]` can be written, there is `A.at(i, j)`. It demands the same, but the proofs stay in its term, so inside of a sum it
+has to be `entry`: the terms of a sum are a function of `k` alone.
 
 ## Vectors
 
@@ -92,7 +94,7 @@ Blocks need nothing more. `A.beside(B)` has the size `m × (n + p)`, and `(A.bes
 
 | | |
 | --- | --- |
-| `Aᵀ`, blocks, rows, `lists` | nothing |
+| `Aᵀ`, blocks, `row`, `rows` | nothing |
 | `A ≈ B` | `Setoid` |
 | `A + B` and its laws | `AddCommMonoid` |
 | `(A * B) * C`, `1 * A`, `A * (B + C)` | `Semiring`, so also `ℕ`, as for counting paths |
@@ -127,9 +129,10 @@ In the order in which I would like them. I leave all of them to whoever has the 
 2. [[matrix-symbols]]: `A * B` and `c * A` for two types, `Aᵀ`, `A[i, j]`, and goals that show them.
 3. [[sum-body-knows-its-range]]: `∑ k < n, A[i, k]` has to know that `k < n`. The same is refused today for `∑ i < len(xs), xs[i]`.
 4. [[omega-proves-and]]: the bound of `A[i, j]` is `i < m ∧ j < n`.
-5. [[ring-without-commutativity]]: `by ring` for `n × n` matrices.
+5. [[calc-along-an-instance-of-setoid]]: `calc` doesn't chain `A ≈ B ≈ C` for matrices, though it does for numbers.
+6. [[ring-without-commutativity]]: `by ring` for `n × n` matrices.
 
-Step 2 can start without them, with `A.mul(B)` and `A.transpose`. When the symbols come, only the spelling changes.
+The first file does without them, with `A.mul(B)` and `A.transpose`. When the symbols come, only the spelling changes.
 
 ## Not decided
 
