@@ -57,6 +57,8 @@ Next in line, each when its session says that it is ready. The first five follow
 7. Question 104 on `claude/fast-kernel-types`, when the kernels session has reviewed it. 100 is in.
 8. The rest of the spelling pass over `lib/`: `A × B`, `d ∣ a`, no `= true`, `∃` and `∧`. By a script that can run twice, so that each branch runs it too (notation).
 
+**The first larger program is a [grep](../../issues/grep-in-heather.md)** that can stand beside ripgrep. The files session makes the first step after `cat`, and the session for x86 instructions makes the patterns run.
+
 What the others do now: the optimizer turns tests on one word into a tree, machine code makes the last call a jump, the memory session compiles the memory that asks Linux, ownership goes on with the proof for the heap, the graph session lets Heather find what a loop keeps, and the speed session looks for what tests and builds spend their time on.
 
 ## What starts next
