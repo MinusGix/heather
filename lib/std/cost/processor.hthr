@@ -1,0 +1,230 @@
+// How long a few instructions take that are done again and again, on a processor that does
+// many of them at once.
+//
+// Adding up what each instruction takes says little. This round of `xor` and `imul` takes 4
+// cycles, because each round waits for the one before:
+//
+//     h := h ^ x        1 cycle     needs h and x
+//     h := h * prime    3 cycles    needs h
+//     x := xs[i]        5 cycles    needs i, and nobody waits for it: it is asked for early
+//     i := i + 1        nothing     done on the way in
+//     if i < n          1 cycle     guessed, so nobody waits for this either
+//
+// So the time is the larger of two numbers:
+//
+// - **The chain**: the longest way from one instruction to the next that needs its result.
+// - **The crowd**: how many instructions there are for each part of the processor, over how
+//   many of them that part can do in a cycle.
+//
+// And after a jump that was guessed wrong, nothing begins until the jump is done, and some
+// cycles more.
+//
+// `scripts/clock` compares this with real programs and real processors. bench/clock/README.md
+// says how far it is off, and what it leaves out.
+import std::core;
+import std::num;
+
+namespace Processor {
+    // Which part of the processor does it. Shifts, choices, `set…` and jumps have the same two
+    // places. All of these but loads and stores share the places for `simple` ones.
+    inductive Part {
+        free,
+        simple,
+        shift,
+        multiply,
+        load,
+        store
+    }
+
+    // Values have numbers. A step reads some and gives one, `takes` cycles after it has them. If
+    // it is a jump, it is guessed `wrong` so many times in 100. `slots` is 0 if it goes together with
+    // the step before, as an addition does with the load of what it adds.
+    struct Step {
+        part: Part,
+        slots: ℕ,
+        takes: ℕ,
+        reads: List<ℕ>,
+        gives: ℕ,
+        wrong: ℕ
+    }
+
+    // How many of each it does in a cycle, and how long nothing begins after a wrong guess.
+    struct Speeds {
+        all: ℕ,
+        simple: ℕ,
+        shift: ℕ,
+        multiply: ℕ,
+        load: ℕ,
+        store: ℕ,
+        wrong_guess: ℕ
+    }
+
+    // Intel's Golden Cove, as measured. The 20 are 14 for the guess, and what the next jumps take
+    // that the processor has to look up again.
+    fn golden_cove → Speeds { Speeds { all: 6, simple: 5, shift: 2, multiply: 1, load: 3, store: 2, wrong_guess: 20 } }
+
+    // ## The crowd
+    fn count(ss: List<Step>, each: Step → ℕ) → ℕ {
+        match ss {
+            Nil => 0,
+            Cons(s, _) with (rest) => each(s) + rest,
+        }
+    }
+
+    fn one(b: Bool) → ℕ { if b { 1 } else { 0 } }
+
+    fn Part::is_shift(self p: Part) → Bool {
+        match p {
+            shift => true,
+            _ => false
+        }
+    }
+
+    fn Part::is_multiply(self p: Part) → Bool {
+        match p {
+            multiply => true,
+            _ => false
+        }
+    }
+
+    fn Part::is_load(self p: Part) → Bool {
+        match p {
+            load => true,
+            _ => false
+        }
+    }
+
+    fn Part::is_store(self p: Part) → Bool {
+        match p {
+            store => true,
+            _ => false
+        }
+    }
+
+    fn Part::is_simple(self p: Part) → Bool {
+        match p {
+            simple => true,
+            shift => true,
+            multiply => true,
+            _ => false
+        }
+    }
+
+    // So many cycles 100 rounds take at least, however they are arranged.
+    fn Speeds::crowd(self v: Speeds, ss: List<Step>) → ℕ {
+        let need = λ(n, each: ℕ) => 100 * n / each;
+        max(need(count(ss, λ s => s.slots), v.all),
+            max(need(count(ss, λ s => one(s.part.is_simple())), v.simple),
+                max(need(count(ss, λ s => one(s.part.is_shift())), v.shift),
+                    max(need(count(ss, λ s => one(s.part.is_multiply())), v.multiply),
+                        max(need(count(ss, λ s => one(s.part.is_load())), v.load), need(count(ss, λ s => one(s.part.is_store())), v.store))))))
+    }
+
+    // ## The chain
+    struct Clock {
+        // When each value is there.
+        there: List<ℕ>,
+        // Nothing begins before this.
+        from: ℕ,
+        // Adds up `wrong`. Each 100 are one wrong guess.
+        luck: ℕ
+    }
+
+    fn at(ts: List<ℕ>) → ℕ → ℕ {
+        match ts {
+            Nil => λ _ => 0,
+            Cons(t, _) with (rest) => λ n => match n {
+                0 => t,
+                m + 1 => rest(m),
+            },
+        }
+    }
+
+    fn put(n, t: ℕ) → List<ℕ> → List<ℕ> {
+        match n {
+            0 => λ ts => match ts {
+                Nil => [t],
+                Cons(_, rest) => Cons(t, rest),
+            },
+            _ + 1 with (deeper) => λ ts => match ts {
+                Nil => Cons(0, deeper([])),
+                Cons(u, rest) => Cons(u, deeper(rest)),
+            },
+        }
+    }
+
+    // When the last of these values is there, and not before `from`.
+    fn latest(ts: List<ℕ>, from: ℕ, ns: List<ℕ>) → ℕ {
+        match ns {
+            Nil => from,
+            Cons(n, _) with (rest) => max(at(ts)(n), rest),
+        }
+    }
+
+    fn Speeds::step(self v: Speeds, c: Clock, s: Step) → Clock {
+        let done = latest(c.there, c.from, s.reads) + s.takes;
+        let there = put(s.gives, done)(c.there);
+        match s.wrong {
+            0 => Clock { there: there, from: c.from, luck: c.luck },
+            _ => if 100 <= c.luck + s.wrong {
+                Clock { there: there, from: done + v.wrong_guess, luck: c.luck + s.wrong - 100 }
+            } else {
+                Clock { there: there, from: c.from, luck: c.luck + s.wrong }
+            },
+        }
+    }
+
+    fn Speeds::steps(self v: Speeds, ss: List<Step>) → Clock → Clock {
+        match ss {
+            Nil => λ c => c,
+            Cons(s, _) with (rest) => λ c => rest(v.step(c, s)),
+        }
+    }
+
+    fn Speeds::rounds(self v: Speeds, ss: List<Step>, n: ℕ) → Clock → Clock {
+        match n {
+            0 => λ c => c,
+            _ + 1 with (rest) => λ c => rest(v.steps(ss)(c)),
+        }
+    }
+
+    fn last_of(ts: List<ℕ>, from: ℕ) → ℕ {
+        match ts {
+            Nil => from,
+            Cons(t, _) with (rest) => max(t, rest),
+        }
+    }
+
+    // When all is done.
+    fn Clock::end(self c: Clock) → ℕ { last_of(c.there, c.from) }
+
+    // So many cycles 100 rounds take at least, however many can be done at once. It looks at ten rounds, when it
+    // has been running for ten.
+    fn Speeds::chain(self v: Speeds, ss: List<Step>) → ℕ {
+        let warm = v.rounds(ss, 10)(Clock { there: [], from: 0, luck: 0 });
+        (v.rounds(ss, 10)(warm).end() - warm.end()) * 10
+    }
+
+    // About how many cycles 100 rounds take.
+    fn Speeds::for_100(self v: Speeds, ss: List<Step>) → ℕ { max(v.chain(ss), v.crowd(ss)) }
+
+    // ## The round at the top
+    fn step(part: Part, takes: ℕ, reads: List<ℕ>, gives: ℕ) → Step { Step { part: part, slots: 1, takes: takes, reads: reads, gives: gives, wrong: 0 } }
+
+    // h is value 0, i is 1 and x is 2. Nobody reads 3.
+    fn fnv1a → List<Step> {
+        [
+            step(simple, 1, [0, 2], 0),
+            step(multiply, 3, [0], 0),
+            step(load, 5, [1], 2),
+            step(free, 0, [1], 1),
+            step(shift, 1, [1], 3),
+        ]
+    }
+
+    theorem fnv1a_waits: golden_cove.chain(fnv1a) = 400 { by decide }
+
+    theorem fnv1a_has_room: golden_cove.crowd(fnv1a) = 100 { by decide }
+
+    theorem fnv1a_takes: golden_cove.for_100(fnv1a) = 400 { by decide }
+}

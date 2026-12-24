@@ -219,7 +219,7 @@ This answers question 190: running time is about the compiled program, and **a t
 | Counts | operations. All memory is equally far away | cycles, on one described processor |
 | Changes with | the source, and the compiler's reader | the compiler, the target, the processor |
 | Good for | "did somebody make this quadratic?" | "is this faster?", and what the optimizer goes by. The default |
-| Exists | yes: `operations` in [time.hthr](../../lib/std/cost/native/time.hthr) | no. The [model of the old compiler](../native/performance-models-design.md) comes back |
+| Exists | yes: `operations` in [time.hthr](../../lib/std/cost/native/time.hthr) | only for one loop, as [`Processor`](../../lib/std/cost/processor.hthr). It isn't a `CostModel` yet: [what is missing](../native/processor-model-design.md#what-a-theorem-can-say) |
 
 **Decided** (Minus, 2026-12-24, questions 194 to 199). Two separate things: "Yeah two separate things. The third kind it lists is also interesting", which is a theorem about every method, such as `search_needs` in [methods.hthr](../../lib/std/cost/methods.hthr).
 
