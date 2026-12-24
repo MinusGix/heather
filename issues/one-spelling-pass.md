@@ -1,7 +1,7 @@
 ---
 title: The formatter writes the agreed spelling
 status: open
-labels: [tooling,syntax]
+labels: [tooling,syntax, lost-in-cutover]
 area: language
 milestone: [none]
 created: 2026-12-22
@@ -27,3 +27,7 @@ The pass over `lib/` happens at a moment agreed with Minus.
 [The plan](../docs/library/spelling-pass.md) says which rewrites are in it, which tool does
 each, and how `scripts/same-terms` shows that no file says something else. A trial on a copy
 of `lib/` worked.
+
+## From the audit of 2026-12-24
+
+- The printer (`crates/elab-v2-arena/src/print.rs`) writes `Unit`, `Empty`, `==`, `->` and `|x| x`. A goal says `(p -> Empty) ∨ f == f` for `(p → ⊥) ∨ f = f`.

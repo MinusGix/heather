@@ -2594,9 +2594,10 @@ impl Elab<'_, '_> {
         let goal = if matches!(self.ast[matrix.arms[first.arm].kind.body].kind, X::By(_)) {
             goal
         } else {
-            // A goal with a name, as `Deriv(d, f, p)`, keeps it.
+            // A name for a `∀` or a `∧`, as `Deriv(d, f, p)`, says more than what it stands for.
             let written = self.a.beta(goal)?;
-            if matches!(self.a.head_of(written), Global(id, _) if self.module.names_type(id)) { written } else { self.a.whnf(self.module, goal, d)? }
+            let shape = self.a.whnf(self.module, goal, d)?;
+            if matches!(self.a.get(shape), Pi(..) | Sigma(..)) && matches!(self.a.head_of(written), Global(id, _) if self.module.names_type(id)) { written } else { shape }
         };
         // Test only what the first surviving row needs. Rows without
         // a test at this position fall through into every child, in order.

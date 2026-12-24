@@ -1,17 +1,52 @@
 ---
-title: An answer carrying an erased field: Heap::alloc's Grant and Heap::grow's VecHandle compiled
+title: Leave out data that is only there for proofs (Erased)
 status: open
-labels: [ownership,native,runtime-fn]
+labels: [ownership, native, runtime-fn, lost-in-cutover]
 area: heather-in-heather
-milestone: [nh-ownership]
+milestone: [nc-reader]
 created: 2026-11-25
-updated: 2026-11-25
+updated: 2026-12-24
 ---
 
-[[runtime-record-erased-fields]] compiles a `runtime fn` whose record is a plain record of one laid field and erased fields (`Heap`), and a record parameter of words and erased fields (`Window`). It does not compile a function whose *answer* carries an erased field: `Heap::alloc` answers `Mutated<Heap, Grant>`, where `Granted(window)` holds a `Window` whose `key: Erased<Key>` is the new claim's key, and `Heap::grow` answers a `VecHandle` of two windows. The code's answer would be the answer's words with the erased fields dropped (a `Grant` as the arena's `Alloc`: a tag and a base, the count being the size asked for), and the statement the answer read back at those words beside the function's own erased values.
+Some data is there only for proofs: the order in which two files were written, the version of a
+key, everything that a counter has seen. It has to be in the program, so that a theorem can speak
+of it, and it shouldn't cost anything when the program runs.
 
-What it needs: the result side of the reading (`rt_held_result`, `runtime_words_out`) taking a record or an enum's payload whose fields are words and erased ones, and the published agreement stating the answer's word fields (the projection `HWorld::through` already drops the record's erased fields; the answer's need the same, field by field, which is a statement of an enum's payload, not only a record's). `Heap::alloc` is also written as a `match` over the arena's answer with its equation (`alloc_by`), which the laid-record reflector reads as a call of an ordinary function; it would be written as the arena's call and a branch on its tag.
+The library has a type for this, `Erased<A>` (`lib/std/core/erased.hthr`), whose text says that compiled code
+leaves it out, and that nothing checks this yet. It is half true:
 
-## What it assumes from elsewhere
+```heather
+struct Seen { n: u64, history: Erased<List<Nat>> }
 
-- **[[runtime-record-erased-fields]]** owns reading a record with erased fields as its laid field. Assumed here: its `FieldWord`/`FieldErased` reading of a record parameter, which an answer would mirror.
+fn add(s: Seen, x: u64) → Seen { Seen::mk(s.n + x, Erased::mk(Cons(x.toNat(), s.history.value))) }
+
+fn peek(g: Erased<u64>, x: u64) → u64 { g.value + x }
+```
+
+- `by read` refuses `add`: "`read` can't make code for `List<Nat>`: the function gives something of this
+  type back, and no register or buffer holds it."
+- `by read` *accepts* `peek`, and the "erased" number becomes a real argument in a register.
+
+Proofs are fine: a field `Squash(P)` is left out of parameters and results.
+
+## What should happen
+
+- An `Erased<A>` is left out everywhere: in parameters, fields, results and loop variables.
+- A function whose code would need such a value is refused, and the message names the place where it is
+  used: "`g` is only there for proofs, and this needs it at run time".
+- The function's theorem holds for every value of what was left out, and says what the result's
+  erased part is.
+
+## Done when
+
+`add` compiles to one addition, `peek` is refused with that message, and `Both` of
+[the design for programs](../docs/language/outside-world-design.md) (§5), whose `order` is only for proofs, keeps no list at run time.
+
+The old toolchain did the first two for parameters and some records:
+`git show legacy-final-2026-12:lib/_tests/native/runtime/runtime_erased_tests.hthr`.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/runtime-erased-field-answers.md`.
+
+## From merged issues
+
+- [[runtime-erased-field-callers]]: A call that hands on an `Erased` value, inside a record or alone, is left out in the same way.

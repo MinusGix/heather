@@ -1,11 +1,11 @@
 ---
 title: Cut what every process over the native world pays before its own work
-status: open
+status: closed
 labels: [performance,caching,images,native,tests]
 area: infrastructure
 milestone: [nh-effects]
 created: 2026-10-29
-updated: 2026-10-31
+updated: 2026-12-24
 ---
 
 Every native test spawns `heather write-elf`, and every one of those
@@ -112,3 +112,4 @@ those cases.
     cache vouches for, so it is its own round.
 - 2026-10-31: 2026-10-31: hih-tools closed (docs/native/compiler-milestones-proposal.md §8). Retagged nh-effects: [[effects-uniqueness-surface]] rewrites the tools, which must check under the suite's rail.
 - 2026-11-05: gardener: cites a file it shares with [[dependency-policy]] (`docs/infrastructure/cache-v1-design.md`); [[parallel-checking-and-caching]] (`docs/infrastructure/cache-v1-design.md`).
+- 2026-12-24: Closed: this can't come up any more. No process per program loads a stored native world any more. docs/native/compiler-design.md §16: programs are ordinary modules checked in one run; an unchanged module isn't opened (crates/k1-modules/tests/receipts.rs, only_what_changed_is_opened)

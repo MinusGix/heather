@@ -1,10 +1,10 @@
 ---
 title: Narrow the PR lane's run-time readers to the modules they load
-status: open
+status: closed
 labels: [testing,performance]
 area: infrastructure
 created: 2026-10-30
-updated: 2026-10-30
+updated: 2026-12-24
 ---
 
 `scripts/affected-targets.mjs` (docs/infrastructure/testing-architecture-design.md
@@ -35,3 +35,4 @@ the library.
 ## Log
 
 - 2026-11-05: gardener: cites a file it shares with [[pr-affected-sentinel-miss-report]] (`scripts/affected-targets.mjs`).
+- 2026-12-24: Closed: merged into [[testing-architecture]]. Tests that read files at run time matter only for a new choice of tests

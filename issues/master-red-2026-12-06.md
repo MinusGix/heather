@@ -1,10 +1,10 @@
 ---
 title: Master red 2026-12-06 — library.rs every_library_module_checks
-status: open
+status: closed
 labels: [testing, sentinel]
 area: infrastructure
 created: 2026-12-06
-updated: 2026-12-06
+updated: 2026-12-24
 ---
 
 Nightly sentinel on master `4abdc7f37` (Merge pull request #936).
@@ -45,3 +45,4 @@ One cause: a single failing target with a single failing test file (`real_log_te
 ## Log
 
 - 2026-12-06: Also red here (cloud box, `scripts/test --pr` and alone, at master `0b2260c` sources too): `crates/cli/tests/native_owned.rs` `owned_nested_loops_compile_certify_and_run` — `compile-owned … lex_tokens --report --run` aborts with `memory allocation of 1610612736 bytes failed` in the untrusted evaluator (`heather_run::alloc_thunk` growing its state vector, crates/run/src/lib.rs:665, under `eval_loop`). Not seen by the 4abdc7f sentinel, so likely past the address-space rail only on this box (or new since #937); found while verifying the arena EndToEnd round (issues/owned-fresh-arena-end-to-end.md), which does not touch it.
+- 2026-12-24: Closed: this can't come up any more. An expected refusal of a deleted test ran out of steps and changed its words. issues/failing-blocks-in-language.md owns expected refusals; docs/kernel/k1-spec.md describes the kernel that replaced the one with that limit

@@ -5,7 +5,7 @@ labels: [stdlib,mathematics,analysis,design]
 area: mathematics
 milestone: [math-reals]
 created: 2026-10-27
-updated: 2026-11-06
+updated: 2026-12-24
 ---
 
 Axis 2 of `docs/library/analysis-foundations-design.md` (§3.2): smallness as a
@@ -23,7 +23,9 @@ Scope:
   (non-archimedean, from [[formal-power-series]]);
 - Cauchy convergence for the relation, with rates; `CReal` regularity and
   `ε`-adic stabilisation as instances;
-- a fixed-point theorem with rates in a complete structure, and from it
+- a fixed-point theorem with rates in a complete structure (`Contraction::fixed_point` in
+  `lib/std/analysis/sequence.hthr` is for a contraction of the whole field; Newton's lemma
+  needs one on a domain that is closed under limits), and from it
   Hensel's lemma (`v(f(a)) > 2·v(f'(a))`) and Newton–Kantorovich at `CReal`;
 - state convergence and the Newton lemma for modules over the ring (vectors
   of series, `Fin n → CReal`), not only for the ring itself, so that
@@ -39,6 +41,8 @@ Scope:
 - **[[asymptotic-relations]]**: approaches and the Landau closure lemmas.
 - **[[formal-power-series]]**: the `ε`-adic instance.
 - **[[finite-linear-algebra]]**: vectors and matrices for the module form.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/valued-rings-and-newton.md`.
 
 ## Log
 

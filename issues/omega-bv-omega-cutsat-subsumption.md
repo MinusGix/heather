@@ -1,11 +1,11 @@
 ---
 title: Subsume bv_omega and heavy omega into Heather cutsat, shrinking Rust omega to a minimal bootstrap core
-status: open
+status: closed
 labels: [tactics,arith,solver,bitvec,omega,performance,heather-in-heather]
 area: tactics
 milestone: [tac-arith,tac-general]
 created: 2026-12-11
-updated: 2026-12-12
+updated: 2026-12-24
 ---
 
 `crates/elab/src/` currently carries **22,128 LOC** of Rust arithmetic tactics:
@@ -60,3 +60,4 @@ Almost every `bv_omega` caller sits above `bitvec` and `tactic`.
 
 - 2026-12-12: Stage 2 routes bv_omega through the Heather CutSat tactic. Removed bv_omega.rs and bv_term.rs. The host retains the checking-position syntax, branch equations, memoization and diagnostics. The solver now preserves focused branches while gathering record facts, recognizes convertible nested calls, and avoids chasing upper bounds around strict cycles after eliminating modular rows. The arithmetic family passed 253 tests with one ignored. The decimal-line fixture, positive and negative overflow controls, and union-find proofs check. Stage 3 remains open for the ordinary omega bootstrap.
 - 2026-12-12: All 73 files mentioning bv_omega under lib/_tests, lib/native and lib/std passed across the cached check runs with --expectations --deny-axioms and targeted reruns. The decimal-line probe passed. WordMap deletion now reuses slot and counter bounds explicitly. Runtime ports remains expensive, especially Bytes::port_count_clear_word (156 s on a cold declaration check).
+- 2026-12-24: Closed: merged into [[omega-dark-grey-shadows]]. The Rust code it wanted to delete is gone; what is left is to connect the proved CutSat.

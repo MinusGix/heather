@@ -1,18 +1,18 @@
 ---
 title: Prove what a checked Heather theorem means in Lean
-reviewed: 2026-12-17
+reviewed: 2026-12-23
 ---
 ## Done when
 For a theorem in Heather’s small core, we can show why passing the checker gives a valid theorem in Lean’s own logic. You can compare the two statements side by side.
 
 ## Evidence
-Lean can already run a checker for Heather’s rules. That answers whether Heather would accept the proof. It leaves open how the theorem itself carries over to Lean.
+`lean/k1` has the rules of today's kernel in Lean, with models that show they are consistent and a proof about a checker. An older one, `crates/core-kernel/lean`, runs a checker for the small core K0. Both say that Heather's proofs can be trusted. Neither turns a Heather theorem into a Lean theorem.
 
 ## Remaining
 Define the translation precisely and prove it preserves typing. Start with a theorem about lists and make clear where the two logics differ.
 
 ## Resume
-Follow Horizon 2 in `docs/kernel/trust-and-bootstrap-status.md`. Pair `lib/c0/k0_spec.hthr` with a small LeanTT judgment. Check a dependent example through substitution, conversion and universe levels.
+Pick one theorem about lists, write it to a declaration file with `heather wire`, and write by hand the Lean statement it should become. Then look at what `lean/k1/K1/Model.lean` assigns to its type: is that the same statement?
 
 ## Handoff
-Keep K0 replay, a metatheorem about the translation, and user-facing proof export distinct. Compare the statement checks in [[export-checks-theorem]].
+See `lean/k1/README.md` and Horizon 2 in `docs/kernel/trust-and-bootstrap-status.md`, which was written before the new kernel. Keep three things apart: replaying a proof, a theorem about the translation, and exporting a proof for users. Compare the statement checks in [[export-checks-theorem]].

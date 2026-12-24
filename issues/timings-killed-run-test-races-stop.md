@@ -1,10 +1,10 @@
 ---
 title: timings test reads the table before SIGSTOP has stopped the process
-status: open
+status: closed
 labels: [tooling,infrastructure,testing]
 area: infrastructure
 created: 2026-11-25
-updated: 2026-11-25
+updated: 2026-12-24
 ---
 
 `crates/cli/tests/timings.rs`'s `a_killed_run_leaves_its_rows_and_what_was_running`
@@ -37,3 +37,7 @@ The test waits until the child is actually stopped (`/proc/<pid>/stat`
 state `T`) before reading. If the writer rewrites the table, it does so
 atomically (write a temporary file and rename it), or appends only. The test
 passes repeatedly under a loaded machine (e.g. alongside the library gate).
+
+## Log
+
+- 2026-12-24: Closed: merged into [[limits-flag]]. The test is gone; writing timings of a stopped run is part of the limits issue

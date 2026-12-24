@@ -1,11 +1,11 @@
 ---
 title: write-elf: lower, allocate and check sources with procedures a part at a time
-status: open
+status: closed
 labels: [native,compiler]
 area: heather-in-heather
 milestone: [nh-procedures]
 created: 2026-11-01
-updated: 2026-11-01
+updated: 2026-12-24
 ---
 
 Residue of [[native-compiled-procedures]] (closed 2026-11-01): what `heather write-elf` does for sources with procedures that it does more cheaply for sources without them.
@@ -23,3 +23,4 @@ A builder tool with procedures goes through the part-wise lowering, the Rust all
 ## Log
 
 - 2026-11-05: gardener: cites a file it shares with [[kernel-failed-conversion-cost]] (`crates/cli/src/native/elf.rs`); [[native-allocator-cost]] (`lib/native/native_alloc.hthr`); [[native-certificate-fork-byte-reads]] (`crates/cli/src/native/emission.rs`); [[self-hosted-compiler]] (`crates/cli/src/native/elf.rs`).
+- 2026-12-24: Closed: merged into [[native-certificate-whole-program-evaluations]]. Checking a program in parts is a goal there

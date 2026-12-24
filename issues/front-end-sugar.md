@@ -1,10 +1,10 @@
 ---
 title: Front-end sugar over the fixed-former kernel
-status: open
+status: closed
 labels: [kernel,frontend,design]
 area: language
 created: 2026-07-23
-updated: 2026-07-23
+updated: 2026-12-24
 ---
 
 Mental-development / tracking issue, not a work item yet. The
@@ -76,3 +76,4 @@ elaborator will be checked against.
   Σ's motive is recoverable by projection (η), a sum's is not — `match` needs
   its result type from context, sharpening the checking-descent constraint.
 - 2026-07-23: Frontend-first route decided; the elaborator now has a real design issue ([[elaborator-design]]) plus [[surface-syntax]], [[inductive-compiler]], [[stress-proof-suite]]. This issue stays the requirements/constraints tracker the elaborator is checked against.
+- 2026-12-24: Closed: this can't come up any more. A list of what the surface language should cover, all of it built or replaced by later plans. docs/library/surface-plan.md and docs/style-guide.md list the notation of today and what is missing

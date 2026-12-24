@@ -1,10 +1,10 @@
 ---
 title: Find out where a furnace round trip's 2-3 minutes go
-status: open
+status: closed
 labels: [tooling,infrastructure,performance,measurement]
 area: infrastructure
 created: 2026-09-16
-updated: 2026-09-16
+updated: 2026-12-24
 ---
 
 A `furnace run` whose remote command takes 30 seconds takes 2–3 minutes
@@ -34,3 +34,4 @@ the number of questions), [[furnace-run-invocation-ergonomics]].
 
 - 2026-09-16: Filed from a session where ~8 probes of ~30 s of compute each
   consumed most of the wall time.
+- 2026-12-24: Closed: merged into [[furnace-concurrent-jobs]]. Same tool, same question whether it is still used

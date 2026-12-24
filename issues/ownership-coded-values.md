@@ -1,11 +1,11 @@
 ---
 title: Ownership: the universal value as a native value tagged with its code (sixth experiment)
-status: open
+status: closed
 labels: [ownership,library,design]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-11-25
-updated: 2026-11-25
+updated: 2026-12-24
 ---
 
 The sixth ownership experiment (docs/language/ownership-design.md §18.4 item 4). Five experiments built the checker so that its soundness theorem is stated once, over a reflected body and a meaning function. Their headline results were two: a source function pins to its reflected body's meaning by `refl`, and a residual is discharged by the source's own proof by conversion. Both were shown only where every object is a `List<Nat>`. A real function has records, lists of records and type parameters, and the library's universal value (`Val`, `value_steps.hthr`) would make the meaning compute on an encoding.
@@ -127,3 +127,4 @@ Items 1 to 7 are answered with probes in `lib/_tests`, the log reports what pins
 
   Not built: the agreement of the model's write (`Dyn::put_in`, which decides the code outside the part) with the meaning's modification (`Dyn::over`, which decides it per part, with defaults). They agree where the write fits. That lemma, one per step kind, is what would tie a level-2 run to this meaning.
 - 2026-11-25: Verified on the final tree: `scripts/test --pr`, `== suite: 4140 passed, 0 failed, 3 ignored ==`. Left open for the coordinator to close.
+- 2026-12-24: Closed: this can't come up any more. An experiment about tagging values for the old checker's meaning. docs/language/ownership-k1-design.md §8, 'The old work, part by part': the check runs on code, where values are numbered and need no tag

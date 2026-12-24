@@ -1,10 +1,10 @@
 ---
 title: Validate relational abstraction through an ideal finite-set client
-status: open
+status: closed
 labels: [stdlib,setoids,transfer,ergonomics,design]
 area: mathematics
 created: 2026-09-04
-updated: 2026-09-05
+updated: 2026-12-23
 ---
 
 Design from client code before committing to lifting syntax or whole-interface
@@ -82,3 +82,4 @@ entry points remain candidates until compared with manual expansions.
 - 2026-09-05: Second backend round: independent SetTree with branching membership and image proofs, reuse of the unchanged abstract client, and tree/list membership-preserving conversions with semantic round trips. Added docs/showcase/setoids.md and two showcases. Validation in progress.
 - 2026-09-05: Independent SetTree backend and tree/list transfer now pass the full plain Furnace suite: 2,413 passed, 0 failed, 5 ignored. The original interface and abstract client are unchanged. Checked controls distinguish semantic round trips from tree identity and reject root-shape observation as a semantic function. Dependent wrappers explicitly pin otherwise-undetermined algebraic indices.
 - 2026-09-05: The list/tree showcases now serve as a checked baseline while this area is paused. [[setoid-roadmap-and-resumption]] maps remaining capabilities and resumption criteria; further finite-set generalization is not scheduled without a concrete driver.
+- 2026-12-23: Closed: merged into [[finite-set-enumeration-and-folds]]. The client was built (the class FiniteSets and two implementations are in lib/std/data/set); what is left is in the target

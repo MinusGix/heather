@@ -1,10 +1,10 @@
 ---
 title: "`<…>` type arguments: keep them (decided); allow `Or(Nat, Nat)` as a second spelling"
-status: open
+status: closed
 labels: [frontend,syntax,design,elaboration]
 area: language
 created: 2026-08-16
-updated: 2026-08-16
+updated: 2026-12-24
 ---
 
 ## Decided 2026-08-16: `<…>` stays; only `Or(Nat, Nat)` remains open
@@ -142,3 +142,4 @@ should write the same file both ways and read them**, per
   round produced are both *instances* of it, and they should not be fixed
   separately if this is the answer.
 - 2026-08-16: 2026-08-16: DECLINED as filed, same day, and rescoped to the Or(Nat, Nat) half — see the decision header. The proposal's mechanical case was sound and its two probes stand (implicit binders at Type check today; @f gives implicits positionally), but it weighed only the grammar and not the reading, and the reading is why <> exists: it demotes type arguments out of the value-argument stream. The ambiguity that motivated the proposal was fixed without touching the notation (docs/language/type-argument-disambiguation.md), which removes the argument's urgency as well as its premise — [[comparison-inside-type-arguments]] is closed and declaration sites were never ambiguous. What survives is that <...> and (...) elaborate to the same application, so admitting the call spelling is a restriction to remove.
+- 2026-12-24: Closed: done. Type arguments keep `<…>`, and `Option(Nat)` is read as well, so no second form is needed. Tried on 2026-12-24 with the current checker: `Or(Nat, Nat)` and `Option(Nat)` check as types. docs/style-guide.md writes `<…>`

@@ -1,65 +1,46 @@
 ---
-title: bv_omega proves a summary lemma per definition instead of unfolding it at every use
+title: "omega on words: open functions, masks, borrows and shifts"
 status: open
-labels: [performance,proofs,bitvec,metaprogramming]
+labels: [performance, proofs, bitvec, metaprogramming, lost-in-cutover]
 area: tactics
 created: 2026-09-27
-updated: 2026-09-27
+updated: 2026-12-24
+milestone: [tac-arith]
 ---
 
-`bv_omega` steps through a definition (`double`, `times256`) by unfolding it
-at each use (docs/tactics/bv-omega-design.md §2, "a definition"). So its cost grows
-with the *unfolded* size of a word, not the number of definitions in it.
-`raise(n)` is five `times256`, each eight `double`s: `raise_value` takes 40
-`add`s apart and is the heaviest row left in `lib/decimal_line.hthr` (see
-[[bv-omega-check-cost]]'s 2026-09-27 log).
+`omega` knows the sums and bounds of words, but doesn't open a function on words:
 
-A hand proof avoids this by proving a lemma per layer (`double_value`, then
-`times256_value`, then `raise_value`), each used several times. The tactic
-should do the same automatically.
+```heather
+fn double(x: u64) → u64 { x + x }
+fn times256(x: u64) → u64 { double(double(double(double(double(double(double(double(x)))))))) }
+theorem t(x: u64, h: x.toNat() < 256): times256(x).toNat() = 256 * x.toNat() { by omega }
+```
 
-## Shape of a fix
+    error: omega: counterexample to times256(x).toNat() == 256 * x.toNat() [times256(x).toNat() = 1, x.toNat() = 0]
 
-When the walk steps into a non-recursive definition `f(a₁ … aₖ)` whose body is
-arithmetic over its parameters, prove a **summary** once. The summary is
-`f`'s fact generalised over its arguments' forms, with the side conditions as
-hypotheses stated over those forms, in the spirit of `add_form` and
-`sub_form`. It is lifted into a lemma of its own, and every use instantiates
-it. With summaries, `raise` costs one summary per definition (`double`,
-`times256`, `raise`) plus five and eight instantiations, and never takes apart
-40 `add`s.
+The old `bv_omega` opened it. `by bv_decide` proves this one, but only with `x < 256` as the fact and `mul(256, x.toNat())` for the
+product, and it needs a fixed width and no other numbers in the claim.
+Functions on `Nat` are opened by `omega` today.
 
-Questions to settle first:
+Two more shapes that the old one read and `omega` doesn't:
 
-- **Where a summary lives.** Per declaration (a goal-arena slot, like
-  `omega`'s atom list) is simplest. Per module, cached by definition key,
-  would reuse across declarations, but the lemma would have to be a
-  declaration that module images carry.
-- **What a summary generalises over.** Argument forms with symbolic
-  coefficients are not linear, since a form times a literal scale is.
-  Simplest is to generalise over each argument's *value* (`toNat(aᵢ) = vᵢ`
-  as hypotheses). Then the summary is a lemma over Nat variables, and the
-  caller supplies each argument's fact.
-- **Side conditions.** Their shape depends on the body. `double`'s is
-  `v + v < 2^64`. They are stated over the `vᵢ` and discharged at each use,
-  where they may compose into a single `omega` call.
+| Goal | Today |
+|---|---|
+| `i < 4, j < 4 ⊢ ((j - i) & 3).toNat() = (j.toNat() + 4 - i.toNat()) % 4` | false "counterexample" |
+| `(g << 3 \| l).toNat() = 8 * g.toNat() + l.toNat()` from `l < 8` and `g` small | false "counterexample" |
 
-## Acceptance
+The hash table with four slots needs the first, packed fields need the second.
 
-- `raise_value`'s check time scales with the number of definitions, not with
-  their unfolded size. A probe of `raise` at three and at five `times256`
-  layers shows the per-layer increment flat.
-- Stating a sub-word's value by hand before `bv_omega` stops being needed
-  for speed (the `line_state_start_value` trap in [[bv-omega-check-cost]]).
-- No regression on the rest of `bv_omega`'s fixture
-  (`perf/fixtures/bv_omega/`).
+Wanted: a mask `x & (2^k - 1)` is read as `x.toNat() % 2^k`, `a - b` as `(a + 2^n - b) % 2^n`, a shift as a product or a quotient,
+and a function on words by its body. A function that is used many times should get one lemma about `toNat`, which each use
+applies. The old tactic opened all 40 additions of five nested `times256` and was slow for that reason.
 
-## What it assumes from elsewhere
+The text before the move to K1: `git show legacy-final-2026-12:issues/bv-omega-definition-summaries.md`.
 
-- **[[bv-omega-check-cost]]** owns the per-call costs (omega context width,
-  generalised words, facts shared between calls). Assumed here: only that a
-  summary's instantiation costs less than the unfolding it replaces.
+## From merged issues
 
-## Log
+- [[bv-omega-word-arithmetic-modulo]]: A borrow should be a case of the division, not a refusal. The coefficients reach `2^64` times a small number, so they need more than 64 bits, and products of two of them more than 128.
 
-- 2026-11-05: gardener: cites a file it shares with [[certifying-arithmetic-proof-automation]] (`docs/tactics/bv-omega-design.md`).
+## From the audit of 2026-12-24
+
+- The audit counts `bv_omega` 589 times in 79 files. Its simple sums work with `omega` today: `a < 100, b < 100 ⊢ (a + b).toNat() = a.toNat() + b.toNat()` on `u32`.

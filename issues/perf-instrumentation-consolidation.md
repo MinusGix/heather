@@ -1,10 +1,10 @@
 ---
 title: One instrumentation layer: scoped counters and timers on every phase, dumped from heather check
-status: open
+status: closed
 labels: [tooling,performance,measurement,kernel,elaboration,cli]
 area: infrastructure
 created: 2026-09-11
-updated: 2026-09-17
+updated: 2026-12-24
 ---
 
 Every performance issue in the tracker starts its next action with "re-measure first", and the main command has nothing to measure with: `heather check` has no timing flag at all. What exists is real but scattered (survey 2026-09-11):
@@ -98,3 +98,4 @@ Here `omega_check` also sheds half a second, and correctly: that bracket wraps `
   recorded tables, not a column.
 - 2026-09-17: 2026-09-17: a standing consumer of the --timings tables: [[perf-dashboard]] summarizes the run, module and heaviest item rows of a corpus of files into perf/snapshots/ and reads them back with deltas. Residue it exposed on first use: at width > 1 the run row's kernel_gate_ns is the main thread's share only, so the snapshot attributes at width one and records the default-width wall separately.
 - 2026-11-05: gardener: cites a file it shares with [[elab-emits-normal-form-of-matched-type-argument]] (`crates/kernel/src/stats.rs`, `lib/std/tactic/omega.hthr`); [[shard-long-unit-test-binaries]] (`crates/cli/src/main.rs`); [[testing-architecture]] (`crates/cli/src/semantic.rs`); [[warm-replay-relocate-cost]] (`crates/cli/src/semantic.rs`).
+- 2026-12-24: Closed: done. One layer of timers serves the whole checker. crates/trace/src/lib.rs, used by the elaborator, tactics and kernels; heather check --timings and --profile (crates/k1-cli/README.md)

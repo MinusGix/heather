@@ -2,7 +2,8 @@
 
 These compact microarchitecture profiles are extracted offline from the
 LLVM Project (`llvmorg-20.1.0`, commit `24a30daaa559829ad079f2ff7f73eb4e18095f88`)
-by `scripts/import-llvm-sched`.
+by `scripts/import-llvm-sched`, which is in the tag `legacy-final-2026-12`
+together with the tools that read these files. Nothing reads them today.
 
 ## License & Attribution
 
@@ -24,14 +25,7 @@ dual-licensed under `MIT OR Apache-2.0`.
 | `alderlake.json` | Intel Alder Lake P-core (Golden Cove) | 6 | 512 | 5 / 3 / 2 / 2 | 5 | 14 | 3 | 18 | 3 | 3 | 3 | 2 (2u) |
 | `sapphire_rapids.json` | Intel Sapphire Rapids (Golden Cove Xeon) | 6 | 512 | 5 / 3 / 2 / 2 | 5 | 14 | 3 | 18 | 3 | 3 | 3 | 2 (2u) |
 
-## Regenerating
-
-```sh
-scripts/import-llvm-sched --input-dir <dir-with-X86Sched-td> --output-dir profiles/llvm
-```
-
 Note: LLVM `.td` models capture core pipeline widths, execution pipes,
 and instruction latencies/µops, but do not model system-specific L2/L3/DRAM
 latencies, prefetcher thresholds, or host branch-predictor dynamics. Use
-these files as priors and refine them for a specific machine via
-`heather obj perf --profile-file <calibrated.json>`.
+these files as priors and refine them for a specific machine.

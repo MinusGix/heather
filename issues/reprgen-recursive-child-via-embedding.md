@@ -1,10 +1,10 @@
 ---
 title: "reprgen: transfer arms that use the recursive child, through the embedding"
-status: open
+status: closed
 labels: [compiler,datarepr,design]
 area: heather-in-heather
 created: 2026-10-28
-updated: 2026-10-28
+updated: 2026-12-24
 ---
 
 `reprgen` declines a structural arm that uses its recursive child anywhere
@@ -133,3 +133,4 @@ theorem pred_raw_refines(r: Bin, h: bin_canon(r)): bin_abs(pred_raw(r)) = pred(b
 ## Log
 
 - 2026-11-05: gardener: cites a file it shares with [[datatype-container-algebras]] (`docs/surveys/proof-repair-algebra-survey.md`); [[parallel-checking-and-caching]] (`crates/elab/tests/support/mod.rs`); [[suite-tests-reelaborate-library-modules]] (`crates/elab/tests/support/mod.rs`).
+- 2026-12-24: Closed: merged into [[datarepr-separation]]. Its problem and its way out are in the target

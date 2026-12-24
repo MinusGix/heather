@@ -22,7 +22,7 @@ machine, so it stands in the theorem about the compiled program:
 **If your program should go on without the memory, ask in one place:**
 
 ```heather
-match h.attempt(|| self.larger()) {
+match h.attempt(λ => self.larger()) {
     Some(new) => …,            // what `larger` gives. It knows nothing about heaps
     None => …                  // there wasn't enough. All that it took is free again
 }
@@ -30,6 +30,7 @@ match h.attempt(|| self.larger()) {
 
 - **`h` is a heap that one is lent**, as a file is. Whether there is room can differ from day to day, so it comes in as an argument.
 - **A program that must not stop can say so.** `NeverStops(native(serve))` is a statement about compiled code. It is refused with the line of the `push` that spoils it.
+- **A piece may also change what it is lent, if it takes all its memory first:** `h.attempt_change(&mut shop, λ shop => shop.add(r))`. This is new since the first version, and comes from an import that touches five tables (§11).
 - **New memory holds nothing until one writes to it.** Reading it earlier isn't undefined. There is no way to write it down.
 - **Memory goes back after its last use,** and that nothing is lost is part of the theorem.
 - **No effects.** I had one agent argue for them as hard as it could, and another for this (§11). They do some things better, and those stay without an answer here. I think a second kind of function costs more than they are worth.
@@ -64,18 +65,18 @@ fn Store::make_room<H: Memory>(self: &mut Store, h: &mut H) → Bool {
     if self.has_room() {
         true
     } else {
-        match h.attempt(|| self.larger()) {           // a new store with the same rows
+        match h.attempt(λ => self.larger()) {          // a new store with the same rows
             None => false,
-            Some(new) => { self = new; true }         // the old one goes back here
+            Some(new) => { self := new; true }         // the old one goes back here
         }
     }
 }
 
 fn main<N: Net, H: Memory>(net: &mut N, h: &mut H) {
-    let mut store = Store::new();                     // takes nothing yet
+    let mut store := Store::new();                     // takes nothing yet
     loop {
-        let r = net.next();
-        let reply = store.answer(&mut h, r);
+        let r := net.next();
+        let reply := store.answer(&mut h, r);
         net.send(reply);
     }
 }
@@ -84,7 +85,7 @@ fn main<N: Net, H: Memory>(net: &mut N, h: &mut H) {
 `larger` is a loop of `push`. It was written by someone who didn't think of running out, and needn't have.
 
 **What one proves about it.** `server_good`: after every round, for every net and every heap, each request that came has got one reply, and the reply fits. A question gets what was stored, and never
-`busy`. Only `set` can be refused, and then the store is as before. *Proved* for this program in a simpler form: a list of rows in place of a hash table, `larger` that only changes a number, `λ _ =>` in place of `||`, and rounds that are counted in place of `loop`.
+`busy`. Only `set` can be refused, and then the store is as before. *Proved* for this program in a simpler form: a list of rows in place of a hash table, `larger` that only changes a number, `λ _ =>` in place of `λ =>`, and rounds that are counted in place of `loop`.
 
 Nothing in the theorem says when it is `busy`. In the source nobody knows. That comes from below.
 
@@ -147,9 +148,9 @@ first one had**, as long as the store itself hasn't grown. A server that loses a
 A key of unknown length has to be put somewhere. Who asks for that?
 
 ```heather
-let r = net.next();                                   // lies in the net's own buffer. We are lent it until the next `next`
+let r := net.next();                                  // lies in the net's own buffer. We are lent it until the next `next`
 …
-set(k, v) => match h.attempt(|| Row::new(copy(k), copy(v), self.larger_if_full())) {
+set(k, v) => match h.attempt(λ => Row::new(copy(k), copy(v), self.larger_if_full())) {
     None => Reply::busy,
     Some(row) => { self.put(row); Reply::done }       // moves it in, never asks
 }
@@ -163,7 +164,7 @@ The net has one buffer from the start, and refuses a request that doesn't fit. `
 
 ```heather
     loop {
-        let r = net.next();
+        let r := net.next();
         log.push(r);                                  // new
         …
 ```
@@ -181,7 +182,7 @@ error: `main` can stop when memory runs out
 **One that reads too early:**
 
 ```heather
-let mut s = Slots::new(8);
+let mut s := Slots::new(8);
 s.write(0, x);
 s.get(3)
 ```
@@ -194,7 +195,7 @@ error: slot 3 may not have been written
 **One that can't be undone:**
 
 ```heather
-h.attempt(|| { net.send(hello); self.larger() })
+h.attempt(λ => { net.send(hello); self.larger() })
 ```
 
 ```text
@@ -206,7 +207,7 @@ The second kind can be had today, since it is only a proof that is missing. The 
 
 ## 3. What is proved
 
-`memory.hthr` has a small language: `v.push(x)` where `x` may look at everything in scope, one after the other, `if`, a loop, and `let mut v = Vec::new(); …` with an end where `v` goes back. For it:
+`memory.hthr` has a small language: `v.push(x)` where `x` may look at everything in scope, one after the other, `if`, a loop, and `let mut v := Vec::new(); …` with an end where `v` goes back. For it:
 
 - **`run_right`**, for *every* program and *every* heap: the machine does what the values say, or it stops at a request that was refused. Either way each vector lies in blocks of its own, and everybody else's memory is unchanged. The heap has to give blocks that nobody uses, and leave the others alone. It may refuse whenever it likes.
 - **When does it stop?** That depends on the heap, so there is a theorem for each kind:
@@ -269,7 +270,7 @@ So the heap that everybody shares **has answers and no laws.** `h.free()` can be
 | | You write | Who it is for | What one knows |
 | --- | --- | --- | --- |
 | **Say nothing** | `v.push(x)` | nearly everybody | the source's theorem has nothing about memory. The compiled one adds "or it stopped" |
-| **Ask once** | `h.attempt(\|\| …)` | a server, an editor that opens a large picture, a sort that would like a second buffer | the right answer or `None`, and after `None` nothing has changed |
+| **Ask once** | `h.attempt(λ => …)` | a server, an editor that opens a large picture, a sort that would like a second buffer | the right answer or `None`, and after `None` nothing has changed |
 | **Hold a heap** | `v.push(&mut arena, x)` | who manages memory: arenas, two heaps side by side, a cache | what that heap's laws say |
 
 All three are ordinary functions. The first two need something from the compiler, and the third is a library.
@@ -315,26 +316,46 @@ That is the whole meaning, and in the source it is no special thing. `attempt_sa
 - **The piece only reads what is outside it.** What it makes is its own. So it can't change a buffer of its caller in place, send, or write to a file. The check on ownership says this, with the message of §2. Half of it exists: a lambda that changes something lent is refused today.
 - **It catches running out of stack too** (§9).
 - **It says nothing about why, or how much would have been enough.** `None` could come from any place in `f`. If that matters, use two.
-- **It can be inside another.** A piece that wants to ask for itself is lent the heap again: `attempt_with(&mut h, |h| …)`, with the same theorem.
-- **An arena for code that never heard of one:** `let mut a = h.arena(1 << 20);` and then `a.attempt(|| parse(text))` runs `parse` with everything taken from `a`. This arena is a heap that the source knows nothing about, like `h`. One with a room that one can see is for pushing by hand, and silent code never touches it.
+- **It can be inside another.** A piece that wants to ask for itself is lent the heap again: `attempt_with(&mut h, λ h => …)`, with the same theorem.
+- **An arena for code that never heard of one:** `let mut a := h.arena(1 << 20);` and then `a.attempt(λ => parse(text))` runs `parse` with everything taken from `a`. This arena is a heap that the source knows nothing about, like `h`. One with a room that one can see is for pushing by hand, and silent code never touches it.
 
 ### Changing something in place, and surviving
 
 The ownership design names this as the best argument for effects: *a function that allocates, changes something it was lent, and must survive running out, needs `try_` versions of everything that it calls.* Take a table that is lent, and a library's `insert`, which grows it when it is full:
 
 ```heather
-h.attempt(|| table.insert(k, v))                      // refused: `table` is outside
+h.attempt(λ => table.insert(k, v))                    // refused: `table` is outside
 ```
 
-**Take first, then change.** That is what `make_room` does. All that may ask comes first and makes new things. Then they are put in, and that never asks. So a container in the library offers both halves, `larger_if_full` and `put`, and `insert` is one after the other. A tree is the same: make the node, then hang it in. *After a no, everything is as before*, and that is a theorem about the source.
+**Take first, then change.** All that may ask comes first. What changes the table comes after it, and never asks. There are two forms:
 
-**If changes and requests alternate** through many calls, say an import that touches five tables, this shape is a burden. Three ways out:
+1. **The piece makes new things, and one puts them in after it.** That is `make_room` in §2, and needs only the rule above.
+2. **The piece changes `t` itself, and nothing in it asks after the first change:**
 
-1. Work on copies and put them in at the end. Costs memory and time, and is right.
-2. A heap in one's own hands, with an answer at each step. That is the `try_` way.
-3. *Later, perhaps:* `h.attempt_on(&mut table, |table| …)`. If memory runs out, `table` is **whatever it was at that moment**. The heap decides that too, so one knows only that it is a table (*written down* as `attempt_on`). It is right for things that one throws away after a no, such as a cache. It can't be used for types that carry a proof, since halfway the proof may not hold.
+```heather
+h.attempt_change(&mut table, λ table => table.insert(k, v))
+```
 
-With effects, 3 can say more: each place where the program may stop is visible in it, so one can prove what holds there. That is a real advantage, and §11 counts it.
+If memory runs out in the second form, nothing was changed yet. So after a no, everything is as before, exactly as with `attempt`. *Proved* for every list of requests and changes, and for all answers of the heap (`all_or_nothing`). That a routine keeps the order is for the compiler to check, and isn't written.
+
+**What the check looks at.** Each routine asks, changes what it was lent, both in this order, or neither. A change followed by a request is refused, with the line of both:
+
+```text
+error: `self.log.push` may ask for memory, and `self.customers` was changed before it, on line 12
+  if there is none, that change can't be undone. Take the room before the first change
+```
+
+- **Making a table larger is not a change.** Nobody can see its room (question 116). After a no it may be larger than before, with the same rows. So a little less is free than before, and that is the one thing that doesn't come back.
+- **A loop that takes and changes in each round is refused,** since the second round asks after the first has changed something. Make it two loops, or one `attempt_change` for each round.
+- **The library has to offer both halves.** `table.spot(k)` finds the place of `k`, or takes a free one. `spot.fill(v)` never asks. `insert` is one after the other.
+
+**If that doesn't fit,** since a piece learns what it needs only by changing things, or since a library does both in turns:
+
+- Work on a copy and put it in at the end. Costs memory and time, and is right.
+- A heap in one's own hands, with an answer at each step. That is the `try_` way.
+- *Later, perhaps:* `h.attempt_on(&mut table, …)` without the rule. If memory runs out, `table` is **whatever it was at that moment**. The heap decides that too, so one knows only that it is a table (*written down* as `attempt_on`). It is right for things that one throws away after a no, such as a cache. It can't be used for types that carry a proof, since halfway the proof may not hold.
+
+With effects, the last one can say more: each place where the program may stop is visible in it, so one can prove what holds there. §11 has a program where that matters.
 
 ### How "ran out" is compiled
 
@@ -439,11 +460,11 @@ may change between two looks. Question 115.
 **Long chains.** Giving back a tree or a list with a million cells must not need a million frames, or it runs out of stack while freeing. And it can't ask for memory. The way out: a cell that goes back is no longer needed, so the to-do list is written into the cells themselves. Each block has room for one pointer, so the smallest class is 8 bytes. Rust has the plain version, and long lists overflow
 the stack there unless one writes the loop by hand.
 
-**Values used twice.** `let t = tree; f(t); g(t)` only reads, and that is free. To *keep* one tree in two places means a copy, or a type `Shared<A>` with a count next to the value. Heather's data has no cycles, so counting gives everything back. That is a library type for later, and never something that the compiler chooses without saying so.
+**Values used twice.** `let t := tree; f(t); g(t)` only reads, and that is free. To *keep* one tree in two places means a copy, or a type `Shared<A>` with a count next to the value. Heather's data has no cycles, so counting gives everything back. That is a library type for later, and never something that the compiler chooses without saying so.
 
 **The wrong heap.** A block has to go back where it came from. Inside an `attempt` this can't go wrong: a piece can't change what is outside, so it can't grow a vector from another heap. Two places are left:
 
-- *Its result.* `let mut v = a.attempt(|| numbers()); …; v.push(1);` would grow a block of the arena `a` with the main heap.
+- *Its result.* `let mut v := a.attempt(λ => numbers()); …; v.push(1);` would grow a block of the arena `a` with the main heap.
 - *By hand.* `if v.push(&mut a, 1) { v.push(&mut b, 2) } else { false }` with two arenas checks today (`mixed`), and every theorem about its values holds. In [Zig](https://raw.githubusercontent.com/ziglang/zig/0.15.1/lib/std/heap/arena_allocator.zig), freeing in the wrong arena does nothing and says nothing.
 
 Both have one answer: a vector from an arena *lies in* it, and its type says so, as the type of a parser says into which input its slices point. That is the ownership design's notion, and §14 asks for it.
@@ -463,14 +484,14 @@ number.
 **Who gives the first stack?** Linux gives each program one that grows when it is touched, up to a limit. If it can't grow, the program is killed without a word. So `main` doesn't run on it. The few instructions before `main` ask Linux for a stack of our own, of the computed size, or of a chosen one (say 8 MiB) if the depth isn't known, with a page below it that may not be touched. A no is then
 an ordinary answer, before anything has happened.
 
-**Arrays on the stack** need no word. `let mut line = Buffer::new(4096)` has a size that the compiler knows, and `line` doesn't leave the function. So it goes into the frame. Whether it is there or on the heap changes no value, so it is the compiler's choice, like registers. Who relies on it writes `NeverStops`: a buffer in the frame isn't a request, and
+**Arrays on the stack** need no word. `let mut line := Buffer::new(4096)` has a size that the compiler knows, and `line` doesn't leave the function. So it goes into the frame. Whether it is there or on the heap changes no value, so it is the compiler's choice, like registers. Who relies on it writes `NeverStops`: a buffer in the frame isn't a request, and
 one that ended up on the heap would be named. Large ones stay on the heap (say, above 64 KiB), since stack is what runs out first. A frame larger than a page has to touch each page in order, or it could jump over the guard page.
 
 **A constant table is in the file.** `fn crc_table → List<u32> { … }` is closed, so its value is known when compiling. It becomes bytes that may only be read:
 
 - It needs nothing, takes no time, and is there before `main`.
 - It is lent for reading, forever. It has no owner, so nobody gives it back.
-- *Refused:* `let mut t = crc_table(); t[0] := 1;`. There is no memory of one's own to change. `copy(crc_table())` is, and asks.
+- *Refused:* `let mut t := crc_table(); t[0] := 1;`. There is no memory of one's own to change. `copy(crc_table())` is, and asks.
 - A closed tree or a text works in the same way. Its cells are in the file.
 
 So "lent forever" is a third kind next to "my own" and "lent for this call", and a function that only reads doesn't notice.
@@ -517,7 +538,7 @@ theorem (heap, t, k, v): insert(t, k, v) finishes with u → u.get(j) = if j = k
 
 // Here
 fn insert(t: &mut Table<K, V>, k: K, v: V) { if t.full() { t.grow(); } t.put(k, v); }
-theorem (t, k, v): let old = t.get(j); t.insert(k, v); t.get(j) = if j = k { Some(v) } else { old }
+theorem (t, k, v): let old := t.get(j); t.insert(k, v); t.get(j) = if j = k { Some(v) } else { old }
 ```
 
 *Effects:* one sees that `insert` can run out. *Here:* the theorem is an equation about `t`, and other proofs can rewrite with it at once. With effects one first proves which plain function the tree computes, and rewrites with that. For pushing a list into a vector that is `push_all_does`, and then "for every heap, right or stopped" follows (`push_all_right`, *proved*). Here that part
@@ -531,7 +552,7 @@ fn sort(xs: &mut List<u64>) ! Memory? { if may_take(len(xs)) as buffer { merge_s
 
 // Here
 fn sort<H: Memory>(h: &mut H, xs: &mut List<u64>) {
-    match h.attempt(|| merge_sorted(xs)) { Some(ys) => { xs = ys; } None => heap_sort(xs) }
+    match h.attempt(λ => merge_sorted(xs)) { Some(ys) => { xs := ys; } None => heap_sort(xs) }
 }
 theorem (both): sort(xs) = sorted(xs), for every heap
 ```
@@ -542,11 +563,11 @@ theorem (both): sort(xs) = sorted(xs), for every heap
 
 ```heather
 // Effects
-fn serve(net, store) ! {} { loop { let r = net.next(); net.send(try { handle(&mut store, r) } else { busy }); } }
+fn serve(net, store) ! {} { loop { let r := net.next(); net.send(try { handle(&mut store, r) } else { busy }); } }
 theorem: in the type. `! {}` means that nothing is left that could stop it
 
 // Here
-fn main(net, h) { loop { let r = net.next(); let reply = store.answer(&mut h, r); net.send(reply); } }     // §2
+fn main(net, h) { loop { let r := net.next(); let reply := store.answer(&mut h, r); net.send(reply); } }     // §2
 theorem goes_on: NeverStops(native(main))
 ```
 
@@ -556,11 +577,11 @@ theorem goes_on: NeverStops(native(main))
 
 ```heather
 // Effects
-let tree = within(arena(1 << 20)) { parse(text) };               // `parse` never heard of arenas
+let tree := within(arena(1 << 20)) { parse(text) };              // `parse` never heard of arenas
 within(a) { v.push(1) }; within(b) { w.push(2) };                // when they alternate
 
 // Here
-let tree = arena.attempt(|| parse(text));
+let tree := arena.attempt(λ => parse(text));
 if v.push(&mut a, 1) { w.push(&mut b, 2) } else { false }
 theorem: a full `b` doesn't change what gets into `v`
 ```
@@ -572,20 +593,109 @@ A draw for whole pieces. When they alternate, "the nearest handler" is the wrong
 ```heather
 // Effects
 fn map<A, B, e>(xs: List<A>, f: A → B ! e) → List<B> ! e          // one for all
-names.map(|n| n ++ "!")
+names.map(λ n => n ++ "!")
 
 // Here
 fn map<A, B>(xs: List<A>, f: A → B) → List<B>
-names.map(|n| n ++ "!")                                           // the plain one, nothing to see
-h.attempt(|| names.map(|n| n ++ "!"))                             // if one wants to know
+names.map(λ n => n ++ "!")                                        // the plain one, nothing to see
+h.attempt(λ => names.map(λ n => n ++ "!"))                        // if one wants to know
 ```
 
 *Here:* shorter for these, and `map` keeps the theorems that it has. Only a callback that looks at the answer for *each element* needs a `map` that passes the heap along. *Effects:* there it is still the one `map`. *Proved:* if the callback computes `g`, then for every heap one gets `map(xs, g)` or a stop (`map_in_right`).
 
+### A sixth program: an import that touches five tables
+
+Those five are small, and in the server one table grows. So here is the kind that I was afraid of. Each row of a file names an order, a customer, a product and a count. A shop has a table for customers, one for products, one for orders, a list of lines, and what was sold of each product. New names are copied from the file. If memory runs out, we stop and say how many rows are in.
+
+**With effects,** one writes it as it comes:
+
+```heather
+fn Shop::add(self: &mut Shop, r: &Row) ! Memory {
+    let c := self.customers.number(r.customer);         // the number that it has, or a new one
+    let p := self.products.number(r.product);
+    if p = len(self.sold) { self.sold.push(0); }
+    let o := self.orders.number(r.order, c);
+    self.lines.push(Line { order: o, product: p, count: r.count });
+    self.sold[p] := self.sold[p] + r.count;
+}
+
+for r in rows {
+    if try { shop.add(r); true } else { false } { got := got + 1; } else { break; }
+}
+```
+
+It can stop at seven places: three tables and two lists may grow, and two names are copied. **What is in the shop then?** Perhaps a customer without an order. Effects let me say that this is fine, and make me prove it at each of the seven: every line has its order, every order its customer, every product its place in `sold`.
+
+That proof *fails*, at the fifth place: the product is in, and `sold` has no place for it. A report that goes through the products would read past the end. So effects find a mistake here. It is right if `sold` gets its place first. If I want "this row is in, or nothing has changed", effects don't give it. I have to take first there too, or undo by hand.
+
+**Here, with the rule of `attempt`** ("only reads what is outside"), it can be written, and isn't nice:
+
+```heather
+struct RoomForRow {
+    customers: Option<Table<Text, u32>>,                // a larger one, if it is full
+    products: Option<Table<Text, u32>>,
+    …                                                   // three more, and the two names
+}
+
+match h.attempt(λ => shop.room_for(r)) {
+    None => { break; }
+    Some(room) => { shop.put(room, r); got := got + 1; }
+}
+```
+
+A type that only carries room, with a field for each table. If somebody adds a sixth table and forgets it here, then `put` asks for memory outside of the `attempt`, and only `NeverStops` notices.
+
+**Here, with `attempt_change`:**
+
+```heather
+fn Shop::add(self: &mut Shop, r: &Row) {
+    // Take. If there is none, nothing has changed
+    let c := self.customers.spot(r.customer);           // where it is, or a free place and a copy of the name
+    let p := self.products.spot(r.product);
+    let o := self.orders.spot(r.order);
+    let line := self.lines.spot();                      // a free place at the end
+    let sum := self.sold.spot_at(p.number());
+    // Change. None of these asks
+    c.fill();
+    p.fill();
+    o.fill(c.number());
+    line.fill(Line { order: o.number(), product: p.number(), count: r.count });
+    sum.add(r.count);
+}
+
+for r in rows {
+    match h.attempt_change(&mut shop, λ shop => shop.add(r)) { Some(_) => { got := got + 1; } None => { break; } }
+}
+```
+
+```heather
+theorem (for every heap): shop = the shop at the start, with the first `got` rows added
+```
+
+*Proved,* with lists in place of tables, and one request for the line and its sum together: as it comes, a no can leave a customer and a product without an order (`half_a_row`). Taking first means the same function (`both_add`) and keeps the rule, which the other doesn't (`only_one`). Then a row is in, or nothing has changed (`row_or_nothing`), and the theorem about the whole import is a few lines (`bring_in_right`).
+*Not proved:* `spot`, which holds a free place in five tables at one time. That is the ownership design's to allow (§14, assumption 7).
+
+| | As it comes, with effects | Take first, with `attempt_change` |
+| --- | --- | --- |
+| Lines in `add` | 6 | 10 |
+| After a no | what one proves, at each of 7 places | as before, and nobody proves it for this program |
+| A sixth table that is added carelessly | a place more, where the proof may fail | refused, with the line |
+| What the library needs | one `number` | `spot` and `fill` as well |
+| The caller | needs `! Memory`, or a handler | hears nothing |
+| "All rows or none" | undo by hand, or a second shop | a second shop. Taking first for a million rows is no use |
+
+**What I take from it:**
+
+- **It changed the rule, not the answer.** As I had proposed `attempt`, this program needs a type like `RoomForRow`. That was too tight, and `attempt_change` repairs it (question 111).
+- **Taking first costs four lines here, and buys the stronger promise.** Whoever wants "the row or nothing" has to do it with effects too.
+- **Effects are still better if something halfway is good enough,** and one wants to know exactly what. Also if one can't know what to take before changing something: a graph that finds its next nodes by adding the last ones, or a plugin that edits a document in turns. There I'd use copies, and would envy effects.
+
+I wrote this program myself, so it is one try and no proof that larger ones are comfortable.
+
 ### What effects do better
 
 1. **The border of a library.** If `sort` starts to allocate, its type changes, and everybody who calls it hears of it. Here only those hear of it who wrote `NeverStops`.
-2. **Changing in place, asking in between, and going on.** One writes it as it comes, and can prove what holds at each place where it may stop. Here one has to take first and change afterwards (§5).
+2. **Changing in place, asking in between, and going on.** One writes it as it comes, and can prove what holds at each place where it may stop. Here one has to take first and change afterwards. That was fine for the import, and isn't for a program that learns what it needs by changing things.
 3. **One `map` for every callback,** also those that ask for each element.
 4. **The need belongs to the program,** since a program is data. No trap 3.
 5. **No `h` to pass along** from `main` to the place that asks. A server has it in a field, so it was short in our programs. In a deep library it won't be.
@@ -602,7 +712,7 @@ These are real. For 1 and 2 this design has no full answer. The second is the on
 - **Handlers can go on twice.** *Proved* (`freed_twice`): a program that gives back what it took leaves 20 as 20. Under a handler that tries both answers it leaves 28, since one block went back twice. One more rule to check.
 - **If a program never looks at whether it got memory,** then all it does is compute a result and make a list of requests. That is §6, without a tree.
 
-**What would change my mind:** if "take first, then change" turns out too tight in real programs, or if much of the library has to ask for each element. Neither happened in ours, and ours are small. Then I'd first try `attempt_on` and heaps by hand, which is how Zig programs do all of it.
+**What would change my mind:** if "take first, then change" turns out too tight in real programs, or if much of the library has to ask for each element. The import came close to the first: it was too tight, until `attempt_change`. If a real program needs what is halfway, as the graph above does, that would count for effects. Then I'd first try `attempt_on` and heaps by hand, which is how Zig programs do all of it.
 
 ## 12. How others do it
 
@@ -628,7 +738,7 @@ I found nobody who has all of it: nothing in the source, a proof that stopping m
 | **A heap that is found from scope** | Heather finds *proofs* by itself, and [never data](../language/proofs-from-scope-design.md), since with a proof nobody asks which one it was. With a heap that is the whole question. Adding a parameter `arena` to a function would change where its `push` takes memory from, without a change in its body. It also saves little: the `&mut h` in calls, and not the results or the tests |
 | **A heap in every signature** | Honest, and Zig lives well with it. But `a + b` and `Cons(x, xs)` take memory, and theorems about lists would all have a heap in them |
 | **`try_` versions as the main way** | Everything twice, up to the place that can do something. Each function in the chain gets a test after each call, and a theorem with two cases. After a no in the middle, half of the work is done and somebody has to undo it |
-| **A refusal type that can be empty** (`Result<Unit, H.No>`) | Tried. With a heap that never refuses one still writes `let _ =`, and the same text on another heap loses a real no. A class whose *answer* is its own choice works better: `()` for one that never refuses, a `Bool` for one that may (*proved*, `push_does`) |
+| **A refusal type that can be empty** (`Result<Unit, H.No>`) | Tried. With a heap that never refuses one still writes `let _ :=`, and the same text on another heap loses a real no. A class whose *answer* is its own choice works better: `()` for one that never refuses, a `Bool` for one that may (*proved*, `push_does`) |
 | **The vector carries its heap** | Two vectors couldn't share one, since a heap is a value that changes |
 | **Laws for the shared heap** ("what fits is given") | §4: *proved, and false on a machine* (`both_works`, `still_there`). Laws are for a heap that silent code can't touch, such as an arena that one pushes into by hand |
 | **`need(f, x)` in the source** | Trap 3 |
@@ -656,11 +766,12 @@ Its earlier questions 42 and 43 are 110, 111 and 116 here.
 1. **Every block has one owner, and the check knows the last use** of the owner and of the references into it, on every path.
 2. **A type can say in which owner its blocks lie,** as `Parser(input)` says where its slices point: `Vec<u64>` *in* `a`. Then "the wrong heap" is an ordinary error of ownership, and `a.attempt(…)` can return something that lies in the arena.
 3. **At each call, the check knows which owners the routine holds,** so that the compiler can give them back when the call returns by "ran out".
-4. **A lambda can be told to only read what is outside.** Also when it takes a thing apart and returns it: `attempt(|| net.send(hello))` without `&mut` gives a new `net`, and has to be refused too. That design doesn't speak of lambdas yet.
+4. **A lambda can be told to only read what is outside.** Also when it takes a thing apart and returns it: `attempt(λ => net.send(hello))` without `&mut` gives a new `net`, and has to be refused too. That design doesn't speak of lambdas yet.
 5. **A reference can point into nothing that ends:** `&{} T`, for constants. With places in the type, this needs no new idea.
-6. **`self = new` gives the old value back** in that moment, before the function goes on.
+6. **`self := new` gives the old value back** in that moment, before the function goes on.
+7. **Free places in several fields can be held at one time,** as `c`, `p`, `o`, `line` and `sum` in the import of §11, while the tables can still be read, and nothing else can be put in. Each is a reference into one field of `self`.
 
-If 2 can't be had, arenas work only for pieces whose answer is copied out. The rest of the design doesn't change.
+If 7 can't be had, `attempt_change` works for one table at a time, and the import needs `RoomForRow`. If 2 can't be had, arenas work only for pieces whose answer is copied out. The rest of the design doesn't change.
 
 ## 15. The order of work
 
@@ -672,29 +783,32 @@ Each step is useful if the next one never comes.
 | 2 | **A second way to return,** "ran out" | a routine calls one that may run out, and both theorems say so | calls in `lib/native/machine` |
 | 3 | **A heap:** pages, and classes for small blocks, where an empty page goes back to all. Written in Heather and compiled like everything else | it meets the contract `Heap` of the sketch, with real addresses. `classes_right` and `served` hold for it | 2 |
 | 4 | **`push` and giving back** | `Vec` grows in a loop. "Right, or it needs more than there is" and "nothing is lost" hold for the bytes | 3, and ownership: assumptions 1, 3 and 6 |
-| 5 | **`attempt` and `NeverStops`,** with their messages | the server of §2 compiles, `goes_on` is proved, and its three broken versions are refused with those texts. One theorem joins the source's `attempt` with the machine's | 4, and ownership: assumption 4 |
+| 5 | **`attempt`, `attempt_change` and `NeverStops`,** with their messages | the server of §2 compiles, `goes_on` is proved, and its three broken versions are refused with those texts. The import of §11 runs with too little memory and has whole rows. One theorem joins the source's `attempt` with the machine's | 4, and ownership: assumptions 4 and 7 |
 | 6 | **The need:** `needs` on the code before the optimizer, "no more than before" for each pass, bounds for the library's containers | `fill_needs` for a real `Vec`, in a few lines. `heather build` prints the list | 4, and the optimizer's agreement on one more line in the theorem of a pass |
 | 7 | **Programs:** pages and the first stack from Linux, `Backed`, the theorem about `main` | the server runs for a day in 1 MiB, and answers `busy` when it should | 5, and part G |
 | 8 | **Arenas,** two heaps, small arrays in the frame, long chains without stack | a parser that never heard of arenas runs in one | 5, and ownership: assumption 2 |
 
-**What would help the third way of §5 now,** and is small: `v.push(&mut a, 1) && w.push(&mut b, 2)` is [refused today](../../issues/lending-after-and-or.md), since the second call may not run. It could be read as the `if` that it is.
+**What would help with a heap in one's own hands,** and is small: `v.push(&mut a, 1) && w.push(&mut b, 2)` is [refused today](../../issues/lending-after-and-or.md), since the second call may not run. It could be read as the `if` that it is.
 
-**Least tested:** that "ran out" costs as little as I think, step 3's proof with real addresses, and whether "take first, then change" is comfortable in a program of a few thousand lines. Step 5 answers the last one early, if one tries it on an import that touches several tables and not only on the server.
+**Least tested:** that "ran out" costs as little as I think, step 3's proof with real addresses, and whether "take first, then change" is comfortable in a program of a few thousand lines. The import of §11 is a first answer to the last one, on paper.
 
 ## 16. Questions for Minus
 
 **110. Does `v.push(x)` say nothing about memory?**
 
 ```heather
-fn squares(n: u64) → Vec<u64> { let mut v = Vec::new(); for i in n { v.push(i * i); } v }
+fn squares(n: u64) → Vec<u64> { let mut v := Vec::new(); for i in n { v.push(i * i); } v }
 ```
 
 Choices: (a) Yes. The source has the plain theorem, and the compiled one adds "or it stopped, since it needs more than there is". (b) Each function that may ask is marked, `squares(n) → Vec<u64> asks`, and the mark is checked but isn't a type. (c) Effects.
 *Recommended:* (a). (b) shows at the border of a library that something may ask, which (a) doesn't. It would be on most functions, and it could be added later without changing a program's meaning.
 
-**111. Is `h.attempt(|| …)` the way to go on, with the rule that the piece only reads what is outside?**
+**111. Is `h.attempt(λ => …)` the way to go on, with the rule that the piece only reads what is outside?**
 
-Choices: (a) Yes, and `try_push` only for containers on a heap of one's own. (b) `try_push`, `try_insert` and so on in the whole library, as was once proposed for Rust. (c) `attempt` without the rule: after a no, what the piece was changing is whatever it was at that moment. *Recommended:* (a). The price is "take first, then change". (c) can come later as a second form, `attempt_on`, for things that one throws away after a no (§5).
+*Changed after the first version: (d) is new, and I recommend it now in place of (a).*
+
+Choices: (a) Yes, and `try_push` only for containers on a heap of one's own. (b) `try_push`, `try_insert` and so on in the whole library, as was once proposed for Rust. (c) `attempt` without the rule: after a no, what the piece was changing is whatever it was at that moment.
+(d) As (a), and a second form `h.attempt_change(&mut shop, λ shop => shop.add(r))`: the piece may change `shop`, if nothing in it asks after the first change. *Recommended:* (d). In both forms, after a no everything is as before. The import of §11 shows why (a) alone is too tight. The price is "take first, then change", and a library that offers both halves. (c) can come later as a third form, `attempt_on`, for things that one throws away after a no (§5).
 
 **112. Must a program that may stop say so?**
 
@@ -722,17 +836,17 @@ Choices: (a) Yes. (b) `v.room()` exists, and two vectors with the same elements 
 
 **117. Where does a small array go: is that the compiler's choice?**
 
-`let mut line = Buffer::new(4096)`. Choices: (a) Yes. Into the frame if its size is known, it is below a limit, and it doesn't leave the function. (b) A word for it, such as `Buffer::on_stack(4096)`, that is refused if it can't be done. *Recommended:* (a). `NeverStops` finds out if it went to the heap.
+`let mut line := Buffer::new(4096)`. Choices: (a) Yes. Into the frame if its size is known, it is below a limit, and it doesn't leave the function. (b) A word for it, such as `Buffer::on_stack(4096)`, that is refused if it can't be done. *Recommended:* (a). `NeverStops` finds out if it went to the heap.
 
 **118. Do we close the question of effects for memory?**
 
-Choices: (a) Yes. If they come one day, then for another reason. (b) Leave it open until step 5 has run on a larger program. *Recommended:* (b) in this form: we build steps 1 to 5 without them, and look again if "take first, then change" turns out too tight. Nothing in those steps would be thrown away.
+Choices: (a) Yes. If they come one day, then for another reason. (b) Leave it open until step 5 has run on a larger program. *Recommended:* (b) in this form: we build steps 1 to 5 without them, and look again if "take first, then change" turns out too tight. Nothing in those steps would be thrown away. The import of §11 didn't change this: it needed a better rule, and no effects. It is one program, on paper.
 
 **119. When does memory go back: after the last use, or at the end of the scope?**
 
 ```heather
-let big = read_all(file);
-let n = count_lines(big);          // the last use of `big`
+let big := read_all(file);
+let n := count_lines(big);          // the last use of `big`
 long_work(n);
 ```
 

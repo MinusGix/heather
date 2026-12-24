@@ -1,11 +1,11 @@
 ---
 title: Mark FunctionIR ids in time logarithmic in the id, not linear
-status: open
+status: closed
 labels: [native,function-ir,perf]
 area: heather-in-heather
 milestone: [nh-front]
 created: 2026-11-07
-updated: 2026-11-10
+updated: 2026-12-24
 ---
 
 `program_scan` (`lib/native/function_ir/function_ir_eval.hthr`,
@@ -69,3 +69,4 @@ only join ids walk.
 
   Left for this issue: where the remaining superlinear part comes from (the joins of a conditional's marks, or `calls_fit` and the mentions lists being rebuilt per level), measured once emission no longer hides it.
 - 2026-11-10: From the emission round ([[native-function-emission-one-statement]]): the scan compares ids too, so the kernel reading a written counter as a run ([[succ-chain-numbers-fold-unary]]) and `Nat::eq_dec` deciding by `same` moved it without touching it. A 100-leaf tree's `scanned_0` is 0.40M steps, where the 64-leaf tree's was 0.74M: about a third of the cost per node. It is half of the same function's emission and still not the first limit.
+- 2026-12-24: Closed: merged into [[native-certificate-whole-program-evaluations]]. Its lesson, a tree instead of a list for marks, is kept there

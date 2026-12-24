@@ -1,13 +1,13 @@
 ---
 title: Design how Heather would check a GPU kernel
-reviewed: 2026-12-17
+reviewed: 2026-12-23
 milestone: gpu-model
 ---
 ## Done when
 We have a design that explains how several threads can safely add up parts of a dot product, where they must wait for each other and what we could prove about the cost.
 
 ## Evidence
-Heather has a model for native CPU code. The GPU proposal still leaves open how threads share memory and which operations a Heather program would describe.
+Heather has a detailed model of an x86 processor, including several threads and their memory. The GPU proposal still leaves open how threads share memory and which operations a Heather program would describe.
 
 ## Remaining
 Work through the same example one thread at a time and in whole tiles. Show what goes wrong if someone removes a necessary wait.

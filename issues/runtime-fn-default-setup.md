@@ -1,11 +1,11 @@
 ---
 title: The runtime fn generator in Heather and the default setup's pure fragment
-status: open
+status: closed
 labels: [native,compiler,metaprogramming]
 area: heather-in-heather
 milestone: [nh-front]
 created: 2026-10-31
-updated: 2026-11-06
+updated: 2026-12-24
 ---
 
 Round R5 of `docs/native/compiler-milestones-proposal.md` (§4.2 N1, §7): the `runtime fn` generator and the default
@@ -105,3 +105,4 @@ integration round. The other slices have their own issues:
   reflect` from instances, callees by instance search, a `decreases` measure
   that is not a word's `toNat`.
   The generator's cost per linked function is [[runtime-generator-link-cost]].
+- 2026-12-24: Closed: this can't come up any more. The old plan for one kind of runtime fn. docs/native/compiler-design.md §2 and §18: ordinary functions, one path

@@ -4,7 +4,7 @@ status: open
 labels: [kernel,research,quotients,design]
 area: kernel
 created: 2026-10-23
-updated: 2026-10-23
+updated: 2026-12-24
 ---
 
 Research record, waiting for a client. From the Arend survey
@@ -28,26 +28,23 @@ does not reduce to `g(n)`. Arend keeps `neg n` a constructor and fires the
 condition only when the arguments match it.
 
 **Clients that would pull it.** Heather sidestepped `Int` by choosing the
-Lean encoding (`issues/std-int-encoding.md`), so the clients are the next
+Lean encoding ([[std-int-encoding]]), so the clients are the next
 quotient-shaped types with normal forms: polynomials without trailing
 zeros (Arend's `Poly` with `padd pzero 0 = pzero`, and the quotient
 `QPoly`), finite multisets as lists up to permutation (`PermSet`), and
-reduced fractions if `Rat` ever wants `=` rather than `Rat::Same`.
+reduced fractions if `Rat` ever wants `=` rather than `rSame`.
 
 **What it would take.** A former with per-constructor condition clauses;
 conversion that fires a condition on canonical arguments; an eliminator
 whose branches are checked against each condition; a soundness argument
 (the groupoid model of `docs/kernel/no-uip-model.md` should interpret the type as
-its normal forms, given termination and confluence); code-recursor
-branches; and an export story (Lean has no such conversion, so exported
+its normal forms, given termination and confluence); the same rules in
+both kernels and in `lean/k1`; and an export story (Lean has no such conversion, so exported
 terms would see the normal-form carrier and explicit normalisation).
 
 ## What it assumes from elsewhere
 
-- **[[setoid-roadmap-and-resumption]]** owns the paused setoid area.
-  Assumed here: only that setoids remain the route for quotients without
+- Assumed here: only that setoids remain the route for quotients without
   normal forms (Cauchy reals and the like), so this does not replace them.
 
-## Log
-
-- 2026-11-05: gardener: cites a file it shares with [[interval-paths-for-funext]] (`docs/kernel/no-uip-model.md`).
+The text before the move to K1: `git show legacy-final-2026-12:issues/constructor-conditions.md`.

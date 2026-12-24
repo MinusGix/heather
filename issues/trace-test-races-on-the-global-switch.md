@@ -1,6 +1,6 @@
 ---
 title: phases_add_up in crates/trace fails when it runs beside the other test
-status: closed
+status: open
 labels: [tests]
 area: infrastructure
 milestone: [none]
@@ -17,4 +17,9 @@ failed in one full `scripts/test`.
 
 A lock that both tests take would fix it.
 
-- 2026-12-24: Both tests take one lock and start with the switch off.
+## Log
+
+- 2026-12-24: Fixed for `phases_add_up`. A lock alone left 51 failures in 300 runs, because nothing turns tracing off again: the
+  test also fails when it is second. `turn()` in `crates/trace/src/lib.rs` takes the lock and turns tracing off.
+  What is left is 1 in about 1000 runs, in the other test: `a_watched_declaration_is_a_tree` expects an empty step to take less
+  than `BRIEF`, 20 µs, and sometimes the system interrupts it.

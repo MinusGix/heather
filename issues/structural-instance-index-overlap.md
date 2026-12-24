@@ -1,10 +1,10 @@
 ---
 title: Make indexed-instance overlap structural
-status: open
+status: closed
 labels: [frontend,elaboration,traits,correctness]
 area: language
 created: 2026-08-31
-updated: 2026-08-31
+updated: 2026-12-24
 ---
 
 Value-generic class indices currently receive alpha-stable `#binderN`
@@ -41,3 +41,4 @@ order.
 - 2026-08-31: Filed after value-generic indices landed for collection literals;
   the current string-wildcard check is correct for today's admitted forms but
   is the wrong extension boundary.
+- 2026-12-24: Closed: merged into [[x86-import-changes-number-operators]]. How to compare two instances is one of the points there.

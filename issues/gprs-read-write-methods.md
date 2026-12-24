@@ -1,10 +1,10 @@
 ---
 title: Make read_gpr/write_gpr methods on Gprs
-status: open
+status: closed
 labels: [x86,style]
 area: heather-in-heather
 created: 2026-10-21
-updated: 2026-10-21
+updated: 2026-12-24
 ---
 
 `read_gpr(register, gprs)` and `write_gpr(register, value, gprs)` are free
@@ -39,3 +39,7 @@ theorems beside them.
   scrutinee, or those motives stop converting.
 - A refactor like this should change no terms. Compare the counts with
   `scripts/timings --diff` on a whole-library run before and after.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. It renames functions of the old x86 model, which is to be removed. docs/native/rattle-x86-model-design.md §7 retires it; lib/x86/Thread/Act.hthr has Gprs in the style that was asked for

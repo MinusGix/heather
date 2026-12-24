@@ -1,11 +1,11 @@
 ---
 title: "Inductive declaration compiler: tiered encodings"
-status: open
+status: closed
 labels: [frontend,elaboration,inductives,design]
 area: language
 milestone: [it-function-fields]
 created: 2026-07-23
-updated: 2026-10-20
+updated: 2026-12-24
 ---
 
 Mechanize the encoding doctrine of [[kernel-v1-extensions]]: surface
@@ -98,3 +98,4 @@ at the leaves. The rest of the tier is [[tier2-fragment-extensions]].
 - 2026-07-26: Tier 2 has its hand-built instance: Acc via W is kernel-checked (docs/inductives/acc-via-w.md, crates/kernel/tests/acc.rs, 13 tests), which is what the tier-2 section said a hand-built Acc would do -- it exercises the synthesized-ih beta rule at an abstract position, and it does so with Psi empty (no funext; see [[kernel-v1-extensions]]). What a tier-2 GENERATOR would now have to emit, from the construction: (1) the code-valued coherence predicate coh by elim_W at the large motive Ty 0, per declaration; (2) the four-argument ih spine -- ih is Pi(y : positions). M[f y/z], so a recursor case applies it to the position FIRST and only then to the index, the index proof and the coherence proof, which is the one place a bug hides; (3) index-fording via Id on the label, with the disjointness/injectivity story unchanged from tiers 0-1. Two surface blockers stay ahead of any of that: a function-typed inductive field (reject_function_fields) and the fact that Acc's positions are a Sigma over the carrier, so the surface would need to write R at all. Not scheduled.
 - 2026-10-20: Tier 2 has a generator for its first fragment: a recursive function field (k: A -> D), at most one recursive field per constructor, unindexed (docs/inductives/inductive-tier2-w-lowering.md, crates/elab/src/infinitary.rs, [[recursive-function-fields]]). It is not the funext route this issue's tier-2 section planned: a leaf predicate carried beside the W tree (an Id from the leaf's children to the canonical elim_Empty function, proved by refl and eliminated by J in match) replaces the Empty-domain eta the kernel lacks, so Psi stays empty and constructors stay definitional at open payloads. Index-fording for tier 2 and the rest of the fragment are [[tier2-fragment-extensions]].
 - 2026-11-05: gardener: cites a file it shares with [[parametric-type-families]] (`docs/inductives/inductive-tier0-lowering.md`).
+- 2026-12-24: Closed: this can't come up any more. Inductive types are rules of the kernel, so there is nothing to compile them into. docs/kernel/k1-spec.md; what users still miss is in nested-inductives-container-fields and indexed-families

@@ -1,10 +1,10 @@
 ---
 title: check --build-jobs / --unbuilt build nothing when a closure holds the ordered_field-linarith tactic cycle
-status: open
+status: closed
 labels: [testing,infrastructure,memory]
 area: infrastructure
 created: 2026-12-18
-updated: 2026-12-18
+updated: 2026-12-24
 ---
 
 On master fc19428, `heather check --cache --unbuilt <file>` for any file
@@ -24,3 +24,7 @@ finished by replaying what the first stored ([[native-owned-cold-images-oom]]).
 Done when the planner treats the cycle as the loader does, an error in
 planning is reported as one (not as zero modules built), and a test holds
 `--unbuilt` to listing a closure that contains the cycle.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. Modules that import each other are refused, and there is no separate planner. crates/k1-modules/src/files.rs reports import cycle: a -> b -> a (tried); crates/k1-modules/src/schedule.rs orders the modules

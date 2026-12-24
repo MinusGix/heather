@@ -1,10 +1,10 @@
 ---
 title: SAT-decided goals in the WebAssembly build
-status: open
+status: closed
 labels: [wasm,web,sat,bv_decide]
 area: infrastructure
 created: 2026-12-09
-updated: 2026-12-09
+updated: 2026-12-23
 ---
 
 The WebAssembly build has no SAT solver: CaDiCaL (`vendor/cadical`) is C++,
@@ -27,3 +27,7 @@ oracle whose LRAT refutations the kernel checks, so the gap is capability
   crates as they are.
 
 wasi-sdk is the smaller step and keeps one solver.
+
+## Log
+
+- 2026-12-23: Closed: merged into [[wasm-build]]. Part of bringing the page back

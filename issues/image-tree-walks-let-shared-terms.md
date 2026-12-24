@@ -1,6 +1,6 @@
 ---
 title: Module images and the merkle walk treat a let-shared term as a tree
-status: done
+status: closed
 labels: [caching,performance,images]
 area: infrastructure
 created: 2026-10-26

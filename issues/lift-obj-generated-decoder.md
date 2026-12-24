@@ -1,10 +1,10 @@
 ---
 title: Lift foreign code through the generated ISA model
-status: open
+status: closed
 labels: [native,x86,linking,analysis]
 area: heather-in-heather
 created: 2026-12-10
-updated: 2026-12-10
+updated: 2026-12-24
 ---
 
 [[foreign-binary-contracts]] owns proving contracts of machine code Heather
@@ -32,3 +32,7 @@ scans, vectorised loops.
   target language of lifting has no vector values today.
 - Cost of decoding through the generated decoder in the kernel, per
   function.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[foreign-binary-contracts]]. Lifting with the full decoder is the starting point of the new text
