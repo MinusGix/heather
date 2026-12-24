@@ -44,8 +44,12 @@ theorem Deriv::sub<K: OrderedField>(hf: Deriv(d, f, p), hg: Deriv(d, g, q)): Der
 | Trailing commas | Present when there is one item per line, and absent otherwise. |
 | Constructors | `SquashOut::mk(x)` or `SquashOut { out: x }`. `MkSquashOut` doesn't exist any more. Pairs are `(a, b)`, and proofs of `∧`, `↔` and `∃` are `⟨p, q⟩`. |
 | Names | `Trunc::exit`, not `Trunc_exit`. What belongs to a type or a construction is in its namespace. |
-| Calls | A function that is called has its `()`: `it.next()`, `xs.partition()`, `xs.len()`. A field has none: `p.fst`. For proofs, see question 401. |
-| Parameters of a type | What the entries are comes before the sizes: `Matrix<K, m, n>`. |
+| Calls | A function that is called has its `()`: `it.next()`, `xs.partition()`, `xs.len()`. A field has none: `p.fst`. A proof has none either: `h.symm`, `hf.neg` ("Proofs are effectively non-data/non-computed", Minus, 2026-12-24). With nothing before the dot it is the same: `Vec::new()`. |
+| Before the dot | What a function is mostly about: `xs.map(f)`, `n.range()`, `x.dot(y)`. `gcd(a, b)` and `a.gcd(b)` are both fine. `max(a, b, c)` stays flat if it takes any number of them. What makes a value is named after its type: `Matrix::of(rows)`. |
+| Turning and joining equations | `h.symm` and `h.trans(g)`, one name each. |
+| "For all `i` below `m`" | `∀ i < m, …` ([[bounded-forall]]). |
+| A test in a statement | `g.edge(a, b)` where a proposition is expected means that it is true ([[bool-as-proposition]]). |
+| Parameters of a type | What it holds comes before the sizes, all in `<…>`: `Matrix<K, m, n>`, `Buffer<A, n>`, `Lanes<u32, 4>`, `Vector<A, n>`. Round brackets are for a type that only has a number, `BitVec(8)`, and for one that says something, `Distance(g, s, a, d)`. |
 | An entry | `A[i, j]`, and `x[i]` in a vector. |
 | Code in documents | Follows the same rules as the library, also in sketches: `a * b` and `1`, not `M.mul(a, b)` and `M.one`. |
 
@@ -160,8 +164,8 @@ The verdict: it mostly looks good, with a ton of small things that are wonky, an
 is the whole list, in three parts.
 
 - Before: [matrix.hthr](../../lib/std/linear/matrix.hthr), as Minus read it.
-- After: [5-after.hthr](matrices/5-after.hthr), the whole file with the recommended answers to
-  [questions 400 to 404](../questions.md#400-to-407-how-library-code-is-written). It is a trial. Nothing in `lib/` has changed, and it is **not checked yet**.
+- After: [5-after.hthr](matrices/5-after.hthr), the whole file as it would look by these rules. What is open is in
+  [questions 404, 408 and 409](../questions.md#404-408-and-409-how-library-code-is-written). It is a trial. Nothing in `lib/` has changed, and it is **not checked yet**.
 
 Three pieces of it:
 
@@ -233,15 +237,15 @@ name means, and "try" needs types, so a script changes it and the check decides.
 | `append(xs, ys)` | 1,020 in 105 | `xs ++ ys` | `rename` | Yes, and it is the same term |
 | `same(a, b)` as a `Bool` | up to 964 in 151. Some are a local name | `a == b` | `rename` | Yes, and it is the same term: the instance that decides `a = b` on `ℕ` has `same(a, b)` as its answer ([condition.hthr](../../lib/std/core/condition.hthr#L8)) |
 | `same(a, b) = true` in a statement | 72 in 25 | `a = b` | by hand, it says something else | Yes |
-| `s.has(a) = true`, `g.edge(a, b) = true` in a statement | about 840 of 1,970 `= true` | `a ∈ s`, and `g.edge(a, b)`, question 407 | by a script, since it is the same term | Needs [[bool-as-proposition]], which sorts the rest |
+| `s.has(a) = true`, `g.edge(a, b) = true` in a statement | about 840 of 1,970 `= true` | `a ∈ s`, and `g.edge(a, b)` | by a script, since it is the same term | Needs [[bool-as-proposition]], which sorts the rest |
 | `(f(x)).left` | 654 in 119 | `f(x).left` | `fmt` | Yes |
 | `K.add_assoc(_, _, _)` | about 700 with two or more `_` | `K.add_assoc` | try | Yes for theorems, where a proof is expected |
-| `sym(_, _, h)`, `flip(h)` | 1,103 and 229 | one name, question 406 | `rename` | Both work, for one thing |
-| `trans(_, _, _, h, g)`, `chain(h, g)` | 1,920 and 566 | one name, question 406 | `rename` | The same |
+| `sym(_, _, h)`, `flip(h)` | 1,103 and 229 | `h.symm`, or nothing (question 408) | `rename` | Both work, for one thing |
+| `trans(_, _, _, h, g)`, `chain(h, g)` | 1,920 and 566 | `h.trans(g)` | `rename` | The same |
 | `cong(f, _, _, h)`, `cong_fn(f, h)` | 827 and 714 | one name, and `rw(h)` where that does it | `rename` | The same |
 | `inst fn` around a dictionary | 253 | `instance`, unless its name is used | `rename` | Yes, the style guide says so already |
 
-`Buffer<A>(n)`, `Lanes(n, A)` and `Matrix<K, m, n>` are three ways to give a type its size, and an older type named `Buffer` has a fourth, `Buffer(A, n)`: question 400.
+`Buffer<A>(n)`, `Lanes(n, A)` and `Matrix<K, m, n>` are three ways to give a type its size, and an older type named `Buffer` has a fourth, `Buffer(A, n)`. All become `Buffer<A, n>`, `Lanes<A, n>` and `Vector<A, n>` (Minus, 2026-12-24).
 
 The newer files have less of this, but not none. What the "files that show the style" have of it:
 
@@ -261,7 +265,7 @@ The newer files have less of this, but not none. What the "files that show the s
 | What one wants to write | Instead of | How often | What it takes |
 |---|---|---|---|
 | `[] => …` and `[x, ..rest] => …` | `Nil =>`, `Cons(x, rest) =>` | 1,648 and 1,647 | [[list-patterns]]. `[x, ..rest]` builds a list already |
-| `∀ i < m, ∀ j < n, A[i, j] ≈ B[i, j]` | `∀ i, j: ℕ, ∀ row: i < m, ∀ column: j < n, …` | about 230, in three spellings | [[bounded-forall]], question 405 |
+| `∀ i < m, ∀ j < n, A[i, j] ≈ B[i, j]` | `∀ i, j: ℕ, ∀ row: i < m, ∀ column: j < n, …` | about 230, in three spellings | [[bounded-forall]] |
 | `by omega` in a case that can't happen, whatever the goal is | `false_elim(by omega)`, `match (by omega: Empty) {}` | 29 and 39 | [[omega-closes-any-goal]] |
 | The side of an `if` that is known | `rw(Condition::skipped(apart))` | 141 | Needs a design. `rw(h)` with `h: i = k` means something else already |
 | `rows[i]` where nothing proves that `i` is inside | | | Nothing. `rows[i]` is the item and needs the proof, `rows.get(i)` is an `Option` |
@@ -269,7 +273,7 @@ The newer files have less of this, but not none. What the "files that show the s
 
 ### What comes next
 
-1. The answers to 400 to 407.
+1. The answers to 404 and 408. The others came on 2026-12-24 and are in the table of what is decided.
 2. A cloud session checks the trial.
 3. The repair of `lib/std/linear`, after `claude/matrices` is merged: that branch changes the same lines and has four more files in the same style.
 4. The other files that show the style, then lists as a whole with `rename`, a folder at a time.
