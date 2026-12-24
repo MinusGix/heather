@@ -7,51 +7,32 @@ created: 2026-12-24
 updated: 2026-12-24
 ---
 
-How often does `merge_sort` compare? One writes a second function with the same branches, which gives the number in place of the list, and proves a bound for it:
+How often does `merge_sort` compare? Today a person writes the program a second time, with a number in place of the list (`merge::comparisons` in [merge_sort.hthr](../lib/std/cost/merge_sort.hthr)), and proves a bound for it.
+
+**What goes wrong:** with a `merge` that compares each pair twice and uses both answers, all 255 lines of the file still check, also "at most `n * ⌈log₂ n⌉` comparisons". No theorem can connect a function and its work ([why](../docs/library/counting-design.md#2-first-way-a-compare-that-counts-from-outside)).
+
+**So Heather should write it,** from the program, each time the file is checked:
 
 ```heather
-fn merge<A, K: Compare>(key: A → K, xs, ys: List<A>) → List<A> decreases len(xs) + len(ys) {
-    match (xs, ys) {
-        (Nil, _) => ys,
-        (_, Nil) => xs,
-        (Cons(x, more), Cons(y, rest)) => if key(x) <= key(y) { [x, ..merge(key, more, ys)] } else { [y, ..merge(key, xs, rest)] },
-    }
-}
-
-fn merge::comparisons<A, K: Compare>(key: A → K, xs, ys: List<A>) → ℕ decreases len(xs) + len(ys) {
-    match (xs, ys) {
-        (Nil, _) => 0,
-        (_, Nil) => 0,
-        (Cons(x, more), Cons(y, rest)) => 1 + if key(x) <= key(y) { merge::comparisons(key, more, ys) } else { merge::comparisons(key, xs, rest) },
-    }
-}
+count K.le in merge_sort as comparisons;       // makes merge_sort::comparisons and merge::comparisons
+count % in gcd as divisions;                   // fn gcd::divisions(a, b: ℕ) → ℕ { if b = 0 { 0 } else { 1 + gcd::divisions(b, a % b) } }
 ```
 
-The second one is copied by hand, and a forgotten `1 +` goes unnoticed: no theorem connects a function and its work ([why](../docs/library/cost-design.md#1-the-problem)). Heather should write it. The syntax is open, for example:
+[The design](../docs/library/counting-design.md) compares this with three other ways, and has [the rules](../docs/library/counting-design.md#the-rules): what each form of the language counts. The words are open ([question 204](../docs/questions.md)).
 
-```heather
-count merge_sort { K.le } as comparisons;
-```
+## How
 
-## What it makes
+`decreases` leaves the body of each such function as `gcd#step`, with the call of itself as a variable, also for other files. `by read` starts from it (`crates/elab-v2-arena/src/tactics/read/native.rs`, `unfolding`). The count goes the same way through the same body and makes an ordinary function. It makes the same calls as the program, so it ends for the
+same reason.
 
-1. `merge_sort::comparisons` and, since `merge_sort` calls `merge`, `merge::comparisons`.
-2. `merge_sort::counted`: the text of the program once more, with a number that goes along and grows by 1 at each comparison.
-3. The theorem `merge_sort::counted(key, xs) = (merge_sort(key, xs), merge_sort::comparisons(key, xs))`.
+1. `if`, `match`, `let`, calls, and the function itself: `merge_sort` and `gcd`.
+2. Loops: `Loop::work`, with what a round counts as the price. So "each round of `lower_bound` compares once" is no comment any more.
+3. Functions that are handed on, as in `xs.map(f)`. Before that they are refused, if `f` can get to what is counted. Isabelle's [`time_fun`](https://isabelle.in.tum.de/library/HOL/HOL-Library/Time_Manual.html) has this.
 
-So the version that counts gives the same list. What is left to believe is that the `1 +` stands at each comparison, and one can read that.
-
-**All three exist, written by hand:** [merge_sort.hthr](../lib/std/cost/merge_sort.hthr) has the first, and [counted.hthr](../examples/loops-sketch/counted.hthr) the others. The proofs are mechanical: open the functions, take the step of each `if`, use the theorem for each call, and `Refl()`.
-
-## To decide
-
-- **What can be counted.** The operation of a class at a type (`<=` of `K`), calls of a function by name, or each call of the function itself.
-- **An `if` with `&&`** compares the second only if the first says yes.
-- **Loops.** `f::loop` is counted with `Loop::work` and a price for a round. The price is what the body counts.
-- **`let`** computes its value once, however often it is used. So the number has to be added where the `let` stands.
-
-Isabelle's `time_fun` does the first of the three, for calls of functions.
+To watch out for: `len(xs) < 2` compares numbers and not keys. And `x < y` on a `Compare` opens to a test of `y <= x`, but in the program it is one `<`.
 
 ## Done when
 
-`merge_sort` in `lib/std/cost` has its count from its text, and `merge_sort_comparisons` stays as it is.
+- `merge_sort` in `lib/std/cost` has its count from this, and the proofs in the file stay as they are. With a `merge` that compares twice, `merge_comparisons` fails.
+- `gcd` from `lib/std/number` gets one from another file.
+- For ten programs the count is the number that a lent counter gives (`Callable`), for lists of ten elements.

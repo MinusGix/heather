@@ -101,7 +101,7 @@ namespace Native {
 
     fn push({ ts: Scope() }, { t: Ty }, e: Env(ts), v: Val(t)) → Env(Table::push(ts, t)) { Env::mk(Table::push(e.vals, Value::mk(t, v)), squash_map(e.fits, push_fits(ts, t, e.vals, v))) }
 
-    fn no_values → Env(Table::empty()) { Env::mk(Table::empty(), Squash::mk(Fits::mk(Refl(), |n| Refl()))) }
+    fn no_values → Env(Table::empty()) { Env::mk(Table::empty(), Squash::mk(Fits::mk(Refl(), |n| mapped(ty_of, Table::get_empty(n)).trans(Table::get_empty(n).symm)))) }
 
     fn found_nat(n, m: Nat, q: Squash(n == m)) → n == m { Squash::recover_with(q, eq_dec(n, m)) }
 
@@ -270,7 +270,7 @@ namespace Native {
         }
     }
 
-    theorem nothing_there<A>(n: Nat, a: A, p: Table::get(Table::empty::<A>(), n) == Some(a), T: Sort): T { Option::none_ne_some(a, p, T) }
+    theorem nothing_there<A>(n: Nat, a: A, p: Table::get(Table::empty::<A>(), n) == Some(a), T: Sort): T { Option::none_ne_some(a, (Table::get_empty::<A>(n)).symm.trans(p), T) }
 
     theorem nowhere_leads(ts: Scope()): Leads(Table::empty(), ts, Table::empty()) { Leads::mk(Refl(), |n, t, p| nothing_there::<Ty>(n, t, p, _)) }
 
