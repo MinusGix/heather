@@ -7,7 +7,6 @@ import std::tactic;
 import x86::Arith::Scalar;
 import x86::Base::Bits;
 import x86::Base::Size;
-import x86::Config::Config;
 import x86::Config::Feature;
 import x86::Init::Basic;
 import x86::Isa;
@@ -214,16 +213,6 @@ namespace Cat {
     }
 
     // # The whole routine
-    // In a plan, `at(l)` is what is left if `l` is left of the thing `j`.
-    fn Places(j: About, at: List<Linux::Request> → About → List<Linux::Request>) → Sort { (r: Linux::Request, l: List<Linux::Request>) → World::Takes(at(Cons(r, l)), j, r, at(l)) }
-
-    // From `o` to `o'` only the thing `j` was asked something, and it has these answers left.
-    record Only(j: About, left: List<Linux::Reply>, o, o': World) {
-        numbers: o'.numbers = o.numbers,
-        mine: (o'.thing(j)).answers = left,
-        others: (i: About) → About::same(i, j) = false → (o'.thing(i)).answers = (o.thing(i)).answers,
-    }
-
     // It is through with a text, and `s` is how the thing is now.
     record Wrote(k: Saved, s: Sink, w: View) {
         rip: w.rip = k.r13,
@@ -233,30 +222,20 @@ namespace Cat {
 
     record Writes(own: Rights, base: Linear, plan: World::Plan, answers: About → List<Linux::Reply>, number: Bits(64), j: About, at: List<Linux::Request> → About → List<Linux::Request>) {
         program: Program(mine(own), base, code),
-        places: Places(j, at),
+        places: World::Places(j, at),
         other: About::same(plan.last, j) = false,
     }
 
     record Through(plan: World::Plan, answers: About → List<Linux::Reply>, j: About, left: About → List<Linux::Request>, k: Saved, s: Sink, o, o': World, w: View) {
         wrote: Wrote(k, s, w),
-        only: Only(j, s.answers, o, o'),
+        only: World::Only(j, s.answers, o.numbers, o, o'),
         owes: World::Owes(plan, answers, o', left),
     }
 
-    theorem Only::itself(j: About, o: World): Only(j, (o.thing(j)).answers, o, o) { Only(numbers = Refl(), mine = Refl(), others = λ _ _ => Refl()) }
-
-    // Asking the thing `j` first, and then only that thing again.
-    theorem Only::after({ j: About }, { left: List<Linux::Reply> }, { o, o': World }, r: Linux::Request, same: (World::ask(o, j, r)).numbers = o.numbers, h: Only(j, left, World::ask(o, j, r), o')): Only(j, left, o, o') {
-        let asked := (Thing::ask(o.thing(j), r)).snd;
-        Only(numbers = chain(h.numbers, same), mine = h.mine, others = λ i other => chain(h.others(i, other), map_eq(λ(b: Bool) => (if b { asked } else { o.thing(i) }).answers, _, _, other)))
-    }
-
-    theorem Through::after({ plan: World::Plan }, { answers: About → List<Linux::Reply> }, { j: About }, { left: About → List<Linux::Request> }, { k: Saved }, { s: Sink }, { o: World }, r: Linux::Request, same: (World::ask(o, j, r)).numbers = o.numbers, o': World, w: View, h: Through(plan, answers, j, left, k, s, World::ask(o, j, r), o', w)): Through(plan, answers, j, left, k, s, o, o', w) { Through(wrote = h.wrote, only = Only::after(r, same, h.only), owes = h.owes) }
+    theorem Through::after({ plan: World::Plan }, { answers: About → List<Linux::Reply> }, { j: About }, { left: About → List<Linux::Request> }, { k: Saved }, { s: Sink }, { o: World }, r: Linux::Request, same: (World::ask(o, j, r)).numbers = o.numbers, o': World, w: View, h: Through(plan, answers, j, left, k, s, World::ask(o, j, r), o', w)): Through(plan, answers, j, left, k, s, o, o', w) { Through(wrote = h.wrote, only = eq_subst_r(λ(n: Numbers) => World::Only(j, s.answers, n, o, o'), same, World::Only::after(r, h.only)), owes = h.owes) }
 
     // Where the call is.
     theorem calls_at({ own: Rights }, { base: Linear }, p: Program(mine(own), base, code), w: View, at: w.rip = base + bv(518, 64)): SysCall::Here(mine(own), w) { eq_subst_l(λ(a: Linear) => Rights::Holds(mine(own), a, SysCall::bytes), at, (Code::placed_from(mine(own), base, code, 518, p.placed)).fst) }
-
-    theorem after_one(o: World, j: About, r: Linux::Request, a: Linux::Reply, left: List<Linux::Reply>, is: (o.thing(j)).answers = Cons(a, left)): ((World::ask(o, j, r)).thing(j)).answers = left { chain(map_eq(λ(b: Bool) => (if b { (Thing::ask(o.thing(j), r)).snd } else { o.thing(j) }).answers, _, _, About::same_self(j)), World::takes_one(o.thing(j), r, a, left, is)) }
 
     // A call that only shows something leaves the rest as it is.
     theorem written(w: View, x: Linux::Reply, u: Spoilt): saved(Linux::behind(w, Linux::Service::write, x, u)) = saved(w) { Refl() }
@@ -267,7 +246,7 @@ namespace Cat {
         let s := Sink { number: number, answers: left, broken: broken };
         let ⟨after, asks⟩ := Sink::idle(s, t, why);
         have owes: World::Owes(plan, answers, o, at(rest)) := eq_subst_r(λ(l: List<Linux::Request>) => World::Owes(plan, answers, o, at(l ++ rest)), asks, owes);
-        have only: Only(j, left, o, o) := eq_subst_r(λ(l: List<Linux::Reply>) => Only(j, l, o, o), is, Only::itself(j, o));
+        have only: World::Only(j, left, o.numbers, o, o) := eq_subst_r(λ(l: List<Linux::Reply>) => World::Only(j, l, o.numbers, o, o), is, World::Only::itself(j, o));
         have all: Through(plan, answers, j, at(rest), k, s, o, o, w) := Through(wrote = Wrote(rip = rip, flag = flag, same = same), only = only, owes = owes);
         Proceeds::ends(o, w, eq_subst_l(λ(s: Sink) => Through(plan, answers, j, at(rest), k, s, o, o, w), after, all))
     }
@@ -297,7 +276,7 @@ namespace Cat {
                         let w1 := Linux::behind(w, Linux::Service::write, x, u);
                         let t' := SendAll::left(x.word, t);
                         let broken' := Sink::breaks(x.word, t);
-                        have is1: (o1.thing(j)).answers = left := after_one(o, j, write, a, left, is);
+                        have is1: (o1.thing(j)).answers = left := World::after_ask(o, j, write, a, left, is);
                         have owes1: World::Owes(plan, answers, o1, at((Sink { number: number, answers: left, broken: broken' }).asks(t') ++ rest)) := owes.asks(j, _, _, c.places(_, _), c.other);
                         have rip1: w1.rip = base + bv(520, 64) := behind(w, x, u, 518, rip);
                         have same1: saved(w1) = k := chain(written(w, x, u), same);

@@ -191,6 +191,53 @@ namespace World {
     theorem Owes::begins(plan: Plan, answers: About → List<Linux::Reply>): Owes(plan, answers, start(answers), plan.asks(answers)) { Owes(so = λ _ => Refl(), early = Refl()) }
 }
 
+// # A part of a program that asks only one thing
+namespace World {
+    // In a plan, `at(l)` is what is left if `l` is left of the thing `j`.
+    fn Places(j: About, at: List<Linux::Request> → About → List<Linux::Request>) → Sort { (r: Linux::Request, l: List<Linux::Request>) → Takes(at(Cons(r, l)), j, r, at(l)) }
+
+    // From `o` to `o'` only the thing `j` was asked something. It has the answers `left` now, and files have
+    // these numbers.
+    record Only(j: About, left: List<Linux::Reply>, numbers: Numbers, o, o': World) {
+        numbers: o'.numbers = numbers,
+        mine: (o'.thing(j)).answers = left,
+        others: (i: About) → About::same(i, j) = false → (o'.thing(i)).answers = (o.thing(i)).answers,
+    }
+
+    theorem Only::itself(j: About, o: World): Only(j, (o.thing(j)).answers, o.numbers, o, o) { Only(numbers = Refl(), mine = Refl(), others = λ _ _ => Refl()) }
+
+    // Asking the thing `j` first, and then only that thing again.
+    theorem Only::after({ j: About }, { left: List<Linux::Reply> }, { numbers: Numbers }, { o, o': World }, r: Linux::Request, h: Only(j, left, numbers, ask(o, j, r), o')): Only(j, left, numbers, o, o') {
+        let asked := (Thing::ask(o.thing(j), r)).snd;
+        Only(numbers = h.numbers, mine = h.mine, others = λ i other => chain(h.others(i, other), map_eq(λ(b: Bool) => (if b { asked } else { o.thing(i) }).answers, _, _, other)))
+    }
+
+    theorem answers_first(t: Thing, r: Linux::Request, a: Linux::Reply, left: List<Linux::Reply>, is: t.answers = Cons(a, left)): (Thing::ask(t, r)).fst = a {
+        match t generalizing (is) {
+            Thing::mk(answers, _) => match answers generalizing (is) {
+                Nil => false_elim(nil_cons(is)),
+                Cons(_, _) => (cons_inj(_, _, _, _, is)).fst
+            }
+        }
+    }
+
+    // The numbers after the answer `a`.
+    theorem numbers_after(o: World, j: About, r: Linux::Request, a: Linux::Reply, left: List<Linux::Reply>, is: (o.thing(j)).answers = Cons(a, left)): (ask(o, j, r)).numbers = o.numbers.after(r, a) { map_eq(λ(a: Linux::Reply) => o.numbers.after(r, a), _, _, answers_first(o.thing(j), r, a, left, is)) }
+
+    // The other things have as many answers as before.
+    theorem others_after(o: World, j: About, r: Linux::Request, i: About, other: About::same(i, j) = false): ((ask(o, j, r)).thing(i)).answers = (o.thing(i)).answers { map_eq(λ(b: Bool) => (if b { (Thing::ask(o.thing(j), r)).snd } else { o.thing(i) }).answers, _, _, other) }
+
+    // One answer less is left then.
+    theorem after_ask(o: World, j: About, r: Linux::Request, a: Linux::Reply, left: List<Linux::Reply>, is: (o.thing(j)).answers = Cons(a, left)): ((ask(o, j, r)).thing(j)).answers = left { chain(map_eq(λ(b: Bool) => (if b { (Thing::ask(o.thing(j), r)).snd } else { o.thing(j) }).answers, _, _, About::same_self(j)), takes_one(o.thing(j), r, a, left, is)) }
+
+    // One call, with the answer `a`.
+    theorem Only::one(o: World, j: About, r: Linux::Request, a: Linux::Reply, left: List<Linux::Reply>, is: (o.thing(j)).answers = Cons(a, left), { numbers: Numbers }, same: o.numbers.after(r, a) = numbers): Only(j, left, numbers, o, ask(o, j, r)) {
+        let after := ask(o, j, r);
+        have mine: Only(j, left, after.numbers, after, after) := eq_subst_r(λ(l: List<Linux::Reply>) => Only(j, l, after.numbers, after, after), after_ask(o, j, r, a, left, is), Only::itself(j, after));
+        Only::after(r, eq_subst_r(λ(n: Numbers) => Only(j, left, n, after, after), chain(numbers_after(o, j, r, a, left, is), same), mine))
+    }
+}
+
 // # A program that is lent its output
 // It is a function from the output before it to the one after it. This is all that it asks for, if these are the
 // answers. At last the program ends with the status 0.

@@ -1,0 +1,324 @@
+// How `cat` reads a file and shows it, from the first `read` to where it closes the file. This file is ours.
+import std::core::bool::{ impossible_ft };
+import std::core::loop::{ chain, flip };
+import std::data::list::list;
+import std::num;
+import std::tactic;
+import x86::Arith::Scalar;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Init::Basic;
+import x86::Isa;
+import x86::State::Regs;
+import x86::State::Segment;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Syntax::Operand;
+import x86::Thread::Asm;
+import x86::Thread::Compare;
+import x86::Thread::Conversation;
+import x86::Thread::Encoded;
+import x86::Thread::Exchanges;
+import x86::Thread::Image;
+import x86::Thread::Linux;
+import x86::Thread::Machine::Lists::{ nil_cons };
+import x86::Thread::Outside;
+import x86::Thread::Path;
+import x86::Thread::Placed;
+import x86::Thread::Proceeds;
+import x86::Thread::Program::{ Program };
+import x86::Thread::Program;
+import x86::Thread::Programs::Cat::Calls;
+import x86::Thread::Programs::Cat::Code;
+import x86::Thread::Programs::Cat::Opens;
+import x86::Thread::Programs::Cat::Writes;
+import x86::Thread::Ranges::{ Range };
+import x86::Thread::Ranges;
+import x86::Thread::Rules;
+import x86::Thread::SendAll;
+import x86::Thread::Start;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::SysCall;
+import x86::Thread::SysCallRuns;
+import x86::Thread::SystemCalls;
+import x86::Thread::Tree::{ Rights, Linear };
+import x86::Thread::View::{ View };
+import x86::Thread::View;
+import x86::Thread::WholeRun;
+
+namespace Cat {
+    // What stays from one call to the next.
+    struct Kept {
+        rbx: Bits(64),
+        rbp: Bits(64),
+        rsp: Bits(64),
+        r10: Bits(64),
+        r12: Bits(64),
+        r14: Bits(64),
+        r15: Bits(64),
+        mem: Bytewise,
+    }
+
+    fn kept(v: View) → Kept { Kept { rbx: v.gpr.rbx, rbp: v.gpr.rbp, rsp: v.gpr.rsp, r10: v.gpr.r10, r12: v.gpr.r12, r14: v.gpr.r14, r15: v.gpr.r15, mem: v.mem } }
+
+    fn Kept::but(k: Kept, r12: Bits(64), mem: Bytewise) → Kept { k with { r12 = r12, mem = mem } }
+
+    // The routine that writes leaves more alone than that.
+    fn saved_kept(k: Saved) → Kept { Kept { rbx: k.rbx, rbp: k.rbp, rsp: k.rsp, r10: k.r10, r12: k.r12, r14: k.r14, r15: k.r15, mem: k.mem } }
+
+    // The 4096 bytes below the stack.
+    fn Kept::buffer(k: Kept) → Range { Range(start = k.rsp + Asm::back(4096), size = 4096) }
+
+    // It reads into the buffer.
+    record Gets(base: Linear, k: Kept, w: View) {
+        rip: w.rip = base + bv(92, 64),
+        rax: w.gpr.rax = bv(0, 64),
+        rdi: w.gpr.rdi = k.r10,
+        rsi: w.gpr.rsi = k.rsp + Asm::back(4096),
+        rdx: w.gpr.rdx = bv(4096, 64),
+        same: kept(w) = k,
+    }
+
+    theorem gets({ own: Rights }, { base: Linear }, { k: Kept }, p: Program(mine(own), base, code), v: View, at: v.rip = base + bv(74, 64), same: kept(v) = k): Eventually(mine(own), Gets(base, k), v) {
+        have gets: Eventually(mine(own), Gets(base, kept(v)), v) := Program::run(own := Rights::using(own, features), base := base, lines := code, p, [92], Gets(base, kept(v)), 74, v, at, λ us => Gets(rip = Refl(), rax = Bits::cleared(_), rdi = Refl(), rsi = Refl(), rdx = Refl(), same = Refl()));
+        J(λ k _ => Eventually(mine(own), Gets(base, k), v), gets, same)
+    }
+
+    // The number of what went wrong with a file, as R9 has it. It is 4096 if nothing did.
+    inductive Tells(trouble: Option<Error>, r9: Bits(64)) {
+        fine(is: trouble = None, none: r9 = bv(4096, 64)),
+        bad(is: trouble = Some(Error::mk(Bits::toNat(r9))), some: ¬(r9 = bv(4096, 64))),
+    }
+
+    // Where `lea` with RIP points: behind its `size` bytes at `at`, and `more` further.
+    theorem lands(base: Linear, at, size, more: Nat): ((base + bv(at, 64)) + bv(size, 64)) + bv(more, 64) = base + bv((at + size) + more, 64) { chain(map_eq(λ(a: Linear) => a + bv(more, 64), _, _, Linear::plus_plus(base, at, size)), Linear::plus_plus(base, at + size, more)) }
+
+    theorem neg_some(x: Bits(64), h: beq(x & x, bv(0, 64)) = false): blt(0, Bits::toNat(BitVec::neg(x))) = true { by bv_decide }
+
+    theorem not_below(a, b: Bits(64), h: Bits::msb(((BitVec::complement(a)) & b) | (((BitVec::complement(a)) | b) & (a - b))) = false): Bits::toNat(b) <= Bits::toNat(a) {
+        have h: blt(Bits::toNat(a), Bits::toNat(b)) = false := chain(flip(Compare::below64(a, b)), h);
+        have not: ¬(Bits::toNat(a) < Bits::toNat(b)) := λ less => impossible_ft(chain(flip(h), leb_true(_, _, less)));
+        by omega
+    }
+
+    theorem tells_error(x: Bits(64), few: Bits::toNat(x) < 4096): Tells(Some(Error::mk(Bits::toNat(x))), x) {
+        Tells::bad(Refl(), λ is => {
+            have is: Bits::toNat(x) = 4096 := map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, is);
+            by omega
+        })
+    }
+
+    theorem tells_zero(x: Bits(64), zero: x = bv(0, 64)): Tells(Some(Error::impossible), x) {
+        have zero: Bits::toNat(x) = 0 := map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, zero);
+        have tells := tells_error(x, by omega);
+        eq_subst_r(λ(n: Nat) => Tells(Some(Error::mk(n)), x), zero, tells)
+    }
+
+    // What the answer in RAX means.
+    inductive Reached(base, start: Linear, k: Kept, a: Linux::Reply, w: View) {
+        again(is: In::answer(a) = Answer::interrupted, rip: w.rip = base + bv(74, 64), same: kept(w) = k),
+        over(is: In::answer(a) = Answer::did(Nil), rip: w.rip = base + bv(165, 64), tells: Tells(None, w.gpr.r9), same: kept(w) = k),
+        failed(why: Error, is: In::answer(a) = Answer::failed(why), rip: w.rip = base + bv(165, 64), tells: Tells(Some(why), w.gpr.r9), same: kept(w) = k),
+        piece(is: In::answer(a) = Answer::did(a.text(Bits::toNat(a.word))), some: 0 < Bits::toNat(a.word), few: Bits::toNat(a.word) <= 4096, rip: w.rip = base + bv(503, 64), rdi: w.gpr.rdi = bv(1, 64), rsi: w.gpr.rsi = start, rdx: w.gpr.rdx = a.word, r8: w.gpr.r8 = k.r12, r13: w.gpr.r13 = base + bv(142, 64), same: kept(w) = k),
+    }
+
+    theorem reaches({ own: Rights }, { base: Linear }, p: Program(mine(own), base, code), a: Linux::Reply, v: View, at: v.rip = base + bv(94, 64), is: v.gpr.rax = a.word): Eventually(mine(own), Reached(base, v.gpr.rsi, kept(v), a), v) {
+        let x := v.gpr.rax;
+        Program::run(own := Rights::using(own, features), base := base, lines := code, p, [74, 165, 503], Reached(base, v.gpr.rsi, kept(v), a), 94, v, at, λ us => (λ signal => {
+            have signal: a.word = BitVec::neg(bv(4, 64)) := chain(flip(is), Compare::equal(x, Asm::back(4), signal));
+            Reached::again(In::answer_signal(a, signal), Refl(), Refl())
+        }, λ real => {
+            have real: ¬(x = BitVec::neg(bv(4, 64))) := Compare::unequal(x, Asm::back(4), real);
+            have real: ¬(a.word = BitVec::neg(bv(4, 64))) := eq_subst_r(λ(x: Bits(64)) => ¬(x = BitVec::neg(bv(4, 64))), is, real);
+            (λ none => {
+                have none: Bits::toNat(a.word) = 0 := eq_subst_r(λ(x: Bits(64)) => Bits::toNat(x) = 0, is, is_zero(x, none));
+                Reached::over(In::answer_end(a, none), Refl(), Tells::fine(Refl(), Refl()), Refl())
+            }, λ some => (λ large => {
+                have large: 4096 < Bits::toNat(a.word) := eq_subst_r(λ(x: Bits(64)) => 4096 < Bits::toNat(x), is, larger(x, bv(4096, 64), large));
+                (λ error => {
+                    have few: Bits::toNat(BitVec::neg(x)) < 4096 := le_of_leb(_, _, chain(flip(Compare::below64(BitVec::neg(x), bv(4096, 64))), error));
+                    have some: 0 < Bits::toNat(BitVec::neg(x)) := le_of_leb(_, _, neg_some(x, some));
+                    have failed: In::answer(a) = Answer::failed(Error::mk(Bits::toNat(BitVec::neg(x)))) := eq_subst_l(λ(x: Bits(64)) => (0 < Bits::toNat(BitVec::neg(x))) → (Bits::toNat(BitVec::neg(x)) < 4096) → (In::answer(a) = Answer::failed(Error::mk(Bits::toNat(BitVec::neg(x))))), is, In::answer_error(a, real))(some, few);
+                    Reached::failed(_, failed, Refl(), tells_error(BitVec::neg(x), few), Refl())
+                }, λ no => {
+                    have far: 4096 <= Bits::toNat(BitVec::neg(a.word)) := eq_subst_r(λ(x: Bits(64)) => 4096 <= Bits::toNat(BitVec::neg(x)), is, not_below(BitVec::neg(x), bv(4096, 64), no));
+                    Reached::failed(_, In::answer_impossible(a, large, far), Refl(), tells_zero(_, Bits::cleared(_)), Refl())
+                })
+            }, λ few => {
+                have few: Bits::toNat(a.word) <= 4096 := eq_subst_r(λ(x: Bits(64)) => Bits::toNat(x) <= 4096, is, not_larger(x, bv(4096, 64), few));
+                have some: 0 < Bits::toNat(a.word) := eq_subst_r(λ(x: Bits(64)) => 0 < Bits::toNat(x), is, not_zero(x, some));
+                Reached::piece(In::answer_did(a, few), some, few, Refl(), Refl(), Refl(), is, Refl(), lands(base, 130, 7, 5), Refl())
+            }))
+        }))
+    }
+
+    // After a piece was shown it reads on. R12 says then whether that went well.
+    record Shown(base: Linear, k: Kept, r8: Bits(64), w: View) {
+        rip: w.rip = base + bv(74, 64),
+        same: kept(w) = k.but(r8, k.mem),
+    }
+
+    theorem shown({ own: Rights }, { base: Linear }, p: Program(mine(own), base, code), v: View, at: v.rip = base + bv(142, 64)): Eventually(mine(own), Shown(base, kept(v), v.gpr.r8), v) { Program::run(own := Rights::using(own, features), base := base, lines := code, p, [74], Shown(base, kept(v), v.gpr.r8), 142, v, at, λ us => Shown(rip = Refl(), same = Refl())) }
+
+    // # The whole loop
+    // The registers and the memory in between: as at first, but for R12 and the buffer.
+    record Amid(k: Kept, s: Sink, w: View) {
+        same: kept(w) = k.but(bit(s.broken), w.mem),
+        only: Range::Only(k.buffer, k.mem, w.mem),
+    }
+
+    // The file `j` with this number is read, and what comes is shown. In a plan, `at(l, l')` is what is left if
+    // `l` is left of the file and `l'` of the output.
+    record Shows(own: Rights, base: Linear, plan: World::Plan, answers: About → List<Linux::Reply>, number: Bits(64), j: About, at: List<Linux::Request> → List<Linux::Request> → About → List<Linux::Request>, k: Kept) {
+        program: Program(mine(own), base, code),
+        low: (n: Nat) → (n < 1000) → Bits::toNat(base + bv(n, 64)) < pow(2, 47),
+        file: (out: List<Linux::Request>) → World::Places(j, λ l => at(l, out)),
+        out: (file: List<Linux::Request>) → World::Places(About::output, λ l => at(file, l)),
+        other_file: About::same(plan.last, j) = false,
+        other_out: About::same(plan.last, About::output) = false,
+        apart: About::same(About::output, j) = false,
+        apart': About::same(j, About::output) = false,
+        number: k.r10 = number,
+        room: Rights::Writes(mine(own), k.buffer),
+    }
+
+    // From `o` to `o'` only the file `j` and the output were asked something.
+    record Two(j: About, s: Sink, o, o': World) {
+        numbers: o'.numbers = o.numbers,
+        out: (o'.thing(About::output)).answers = s.answers,
+        others: (i: About) → About::same(i, j) = false → About::same(i, About::output) = false → (o'.thing(i)).answers = (o.thing(i)).answers,
+    }
+
+    record Showed(base: Linear, plan: World::Plan, answers: About → List<Linux::Reply>, j: About, left: About → List<Linux::Request>, k: Kept, trouble: Option<Error>, s: Sink, o, o': World, w: View) {
+        rip: w.rip = base + bv(165, 64),
+        tells: Tells(trouble, w.gpr.r9),
+        amid: Amid(k, s, w),
+        two: Two(j, s, o, o'),
+        owes: World::Owes(plan, answers, o', left),
+    }
+
+    theorem Amid::still({ k: Kept }, { s: Sink }, { v: View }, w: View, h: Amid(k, s, v), same: kept(w) = kept(v)): Amid(k, s, w) {
+        have mem: w.mem = v.mem := map_eq(λ(k: Kept) => k.mem, _, _, same);
+        Amid(same = eq_subst_l(λ(mem: Bytewise) => kept(w) = k.but(bit(s.broken), mem), mem, chain(same, h.same)), only = eq_subst_l(λ(mem: Bytewise) => Range::Only(k.buffer, k.mem, mem), mem, h.only))
+    }
+
+    // After something was put into the buffer.
+    theorem overlaid(mem: Bytewise, r: Range, bytes: List<Byte>): Range::Only(r, mem, Linux::overlay(mem, r.start, r.size, bytes)) { λ la far => map_eq(λ(b: Bool) => if b { List::getD(bytes, Bits::toNat(la - r.start), bv(0, 8)) } else { mem(la) }, _, _, far) }
+
+    theorem Range::Only::then({ r: Range }, { a, b, c: Bytewise }, first: Range::Only(r, a, b), next: Range::Only(r, b, c)): Range::Only(r, a, c) { λ la far => chain(next(la, far), first(la, far)) }
+
+    // Behind the call that read. What came is in the buffer, and the rest is as it was.
+    theorem Amid::filled({ base: Linear }, { k: Kept }, { s: Sink }, { v: View }, w: View, a: Linux::Reply, u: Spoilt, amid: Amid(k, s, v), h: Gets(base, k.but(bit(s.broken), v.mem), w)): Amid(k, s, Linux::behind(w, Linux::Service::read, a, u)) {
+        let w1 := Linux::behind(w, Linux::Service::read, a, u);
+        have mem: w.mem = v.mem := map_eq(λ(k: Kept) => k.mem, _, _, h.same);
+        have there: Range::Only(Range(start = w.gpr.rsi, size = Bits::toNat(w.gpr.rdx)), w.mem, w1.mem) := overlaid(w.mem, Range(start = w.gpr.rsi, size = Bits::toNat(w.gpr.rdx)), a.bytes);
+        have there: Range::Only(Range(start = k.rsp + Asm::back(4096), size = Bits::toNat(w.gpr.rdx)), w.mem, w1.mem) := eq_subst_r(λ(start: Linear) => Range::Only(Range(start = start, size = Bits::toNat(w.gpr.rdx)), w.mem, w1.mem), h.rsi, there);
+        have there: Range::Only(k.buffer, w.mem, w1.mem) := eq_subst_r(λ(x: Bits(64)) => Range::Only(Range(start = k.rsp + Asm::back(4096), size = Bits::toNat(x)), w.mem, w1.mem), h.rdx, there);
+        Amid(same = map_eq(λ(k: Kept) => k with { mem = w1.mem }, _, _, h.same), only = Range::Only::then(amid.only, eq_subst_r(λ(mem: Bytewise) => Range::Only(k.buffer, mem, w1.mem), mem, there)))
+    }
+
+    // And it can be written from there.
+    theorem piece_there({ own: Rights }, w: View, a: Linux::Reply, u: Spoilt, size: Bits::toNat(w.gpr.rdx) = 4096, room: Rights::Writes(mine(own), Range(start = w.gpr.rsi, size = 4096)), few: Bits::toNat(a.word) <= 4096): Piece(own, a.text(Bits::toNat(a.word)), w.gpr.rsi, a.word, (Linux::behind(w, Linux::Service::read, a, u)).mem) {
+        let n := Bits::toNat(a.word);
+        have text: Linux::Text(own, Linux::overlay(w.mem, w.gpr.rsi, 4096, a.bytes), w.gpr.rsi, a.text(n)) := Linux::has_read(w.mem, w.gpr.rsi, 4096, n, a, few, le_of_leb(_, _, Refl()), room);
+        have long: len(a.text(n)) = n := In::text_length(a, n);
+        have small: len(a.text(n)) < 140737488355328 := by omega;
+        Piece(sized = flip(long), there = eq_subst_l(λ(size: Nat) => Linux::Text(own, Linux::overlay(w.mem, w.gpr.rsi, size, a.bytes), w.gpr.rsi, a.text(n)), size, text), small = small)
+    }
+
+    // After the piece was written.
+    theorem Amid::next({ k: Kept }, { s: Sink }, { w1: View }, s': Sink, w3, w4: View, amid: Amid(k, s, w1), same: saved_kept(saved(w3)) = kept(w1), flag: w3.gpr.r8 = bit(s'.broken), g: kept(w4) = (saved_kept(saved(w3))).but(w3.gpr.r8, w3.mem)): Amid(k, s', w4) {
+        let r12 := bit(s'.broken);
+        have mem: w3.mem = w1.mem := map_eq(λ(k: Kept) => k.mem, _, _, same);
+        have all: kept(w4) = k.but(r12, w1.mem) := {
+            rw(g, flag, mem, same, amid.same);
+            Refl()
+        };
+        have mem: w4.mem = w1.mem := map_eq(λ(k: Kept) => k.mem, _, _, all);
+        Amid(same = eq_subst_l(λ(mem: Bytewise) => kept(w4) = k.but(r12, mem), mem, all), only = eq_subst_l(λ(mem: Bytewise) => Range::Only(k.buffer, k.mem, mem), mem, amid.only))
+    }
+
+    theorem Two::one(j: About, s: Sink, o: World, r: Linux::Request, same: (World::ask(o, j, r)).numbers = o.numbers, out: ((World::ask(o, j, r)).thing(About::output)).answers = s.answers): Two(j, s, o, World::ask(o, j, r)) { Two(numbers = same, out = out, others = λ i other _ => World::others_after(o, j, r, i, other)) }
+
+    // First this, and then the rest.
+    theorem Showed::after({ base: Linear }, { plan: World::Plan }, { answers: About → List<Linux::Reply> }, { j: About }, { left: About → List<Linux::Request> }, { k: Kept }, { trouble: Option<Error> }, { s, s': Sink }, { o, o1: World }, two: Two(j, s', o, o1), o': World, w: View, h: Showed(base, plan, answers, j, left, k, trouble, s, o1, o', w)): Showed(base, plan, answers, j, left, k, trouble, s, o, o', w) {
+        let next := h.two;
+        Showed(rip = h.rip, tells = h.tells, amid = h.amid, two = Two(numbers = chain(next.numbers, two.numbers), out = next.out, others = λ i x y => chain(next.others(i, x, y), two.others(i, x, y))), owes = h.owes)
+    }
+
+    theorem shows({ own: Rights }, { base: Linear }, { plan: World::Plan }, { answers: About → List<Linux::Reply> }, { number: Bits(64) }, { j: About }, { at: List<Linux::Request> → List<Linux::Request> → About → List<Linux::Request> }, { k: Kept }, c: Shows(own, base, plan, answers, number, j, at, k), rest, rest': List<Linux::Request>, left: List<Linux::Reply>, o: World, about: o.numbers.about(Reads::read(number)) = j, about': (t: List<Byte>) → o.numbers.about(Linux::Request::write(bv(1, 64), t)) = About::output, is: (o.thing(j)).answers = left, s: Sink, to: s.number = bv(1, 64), is': (o.thing(About::output)).answers = s.answers, owes: World::Owes(plan, answers, o, at((Reads::of(number, left)).asks ++ rest, s.asks_all((Reads::of(number, left)).pieces) ++ rest')), v: View, rip: v.rip = base + bv(74, 64), amid: Amid(k, s, v)): Proceeds(mine(own), Showed(base, plan, answers, j, at(rest, rest'), k, (Reads::of(number, left)).trouble, s.after_all((Reads::of(number, left)).pieces), o), λ o => World::Within(plan, answers, World::all_asked(o)), o, v) {
+        have reading: (w: View) → (x: Bits(64)) → (mem: Bytewise) → Gets(base, k.but(x, mem), w) → Linux::Reading(mine(own), w, number, In::room) := λ w _ _ h => {
+            have here: SysCall::Here(mine(own), w) := eq_subst_l(λ(a: Linear) => Rights::Holds(mine(own), a, SysCall::bytes), h.rip, (Code::placed_from(mine(own), base, code, 92, (c.program).placed)).fst);
+            have room: Rights::Writes(mine(own), Range(start = w.gpr.rsi, size = In::room)) := eq_subst_l(λ(start: Linear) => Rights::Writes(mine(own), Range(start = start, size = In::room)), h.rsi, c.room);
+            have size: Bits::toNat(w.gpr.rdx) = In::room := map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, h.rdx);
+            Linux::Reading(here = here, number = h.rax, file = chain(h.rdi, c.number), size = size, mine = room)
+        };
+        match left generalizing (o, about, about', is, s, to, is', owes, v, rip, amid) {
+            Nil => Proceeds::runs(o, v, Gets(base, k.but(bit(s.broken), v.mem)), gets(c.program, v, rip, amid.same), λ w h => Proceeds::reads(reading(w, _, _, h), about, λ _ => (owes.asks(j, Reads::read(number), _, c.file(rest')(_, _), c.other_file)).waits, λ _ _ some _ => false_elim(nil_cons(chain(flip(is), some))))),
+            Cons(a, left) with (later) => Proceeds::runs(o, v, Gets(base, k.but(bit(s.broken), v.mem)), gets(c.program, v, rip, amid.same), λ w h => Proceeds::reads(reading(w, _, _, h), about, λ none => false_elim(nil_cons(chain(flip(none), is))), λ x _ got u => {
+                have one: a = x := (cons_inj(_, _, _, _, chain(flip(is), got))).fst;
+                rw(one) in owes;
+                rw(one);
+                let read := Reads::read(number);
+                let o1 := World::ask(o, j, read);
+                let w1 := Linux::behind(w, Linux::Service::read, x, u);
+                have is1: (o1.thing(j)).answers = left := World::after_ask(o, j, _, a, left, is);
+                have out1: (o1.thing(About::output)).answers = s.answers := chain(World::others_after(o, j, read, About::output, c.apart), is');
+                have two1: Two(j, s, o, o1) := Two::one(j, s, o, read, Refl(), out1);
+                have rip1: w1.rip = base + bv(94, 64) := chain(map_eq(λ(a: Linear) => a + bv(2, 64), _, _, h.rip), Linear::plus_plus(base, 92, 2));
+                have amid1: Amid(k, s, w1) := Amid::filled(w, x, u, amid, h);
+                have may := reading(w, _, _, h);
+                have text1: (Bits::toNat(x.word) <= 4096) → Piece(own, x.text(Bits::toNat(x.word)), w.gpr.rsi, x.word, w1.mem) := λ few => piece_there(w, x, u, may.size, may.mine, few);
+                Proceeds::runs(o1, w1, Reached(base, w1.gpr.rsi, kept(w1), x), reaches(c.program, x, w1, rip1, Refl()), λ w2 h => match h {
+                    again(signal, rip, same) => {
+                        rw(Reads::of_signal(number, x, left, signal)) in owes;
+                        rw(Reads::of_signal(number, x, left, signal));
+                        Proceeds::mono(λ o' w h => Showed::after(two1, o', w, h), later(o1, about, about', is1, s, to, out1, owes.asks(j, read, _, c.file(_)(_, _), c.other_file), w2, rip, Amid::still(w2, amid1, same)))
+                    },
+                    over(end, rip, tells, same) => {
+                        rw(Reads::of_end(number, x, left, end)) in owes;
+                        rw(Reads::of_end(number, x, left, end));
+                        Proceeds::ends(o1, w2, Showed(rip = rip, tells = tells, amid = Amid::still(w2, amid1, same), two = two1, owes = owes.asks(j, read, _, c.file(rest')(_, _), c.other_file)))
+                    },
+                    failed(why, error, rip, tells, same) => {
+                        rw(Reads::of_failed(number, x, left, why, error)) in owes;
+                        rw(Reads::of_failed(number, x, left, why, error));
+                        Proceeds::ends(o1, w2, Showed(rip = rip, tells = tells, amid = Amid::still(w2, amid1, same), two = two1, owes = owes.asks(j, read, _, c.file(rest')(_, _), c.other_file)))
+                    },
+                    piece(is_did, real, fits, rip, rdi, rsi, rdx, r8, r13, same) => {
+                        let t := x.text(Bits::toNat(x.word));
+                        let more := Reads::of(number, left);
+                        have long: 0 < len(t) := eq_subst_l(λ(n: Nat) => 0 < n, In::text_length(x, Bits::toNat(x.word)), real);
+                        rw(Reads::of_piece(number, x, left, t, long, is_did)) in owes;
+                        rw(Reads::of_piece(number, x, left, t, long, is_did));
+                        have owes1: World::Owes(plan, answers, o1, at(more.asks ++ rest, (s.asks(t) ++ (s.after(t)).asks_all(more.pieces)) ++ rest')) := owes.asks(j, read, _, c.file(_)(_, _), c.other_file);
+                        have owes1: World::Owes(plan, answers, o1, at(more.asks ++ rest, s.asks(t) ++ ((s.after(t)).asks_all(more.pieces) ++ rest'))) := eq_subst_r(λ(l: List<Linux::Request>) => World::Owes(plan, answers, o1, at(more.asks ++ rest, l)), append_assoc(_, _, _), owes1);
+                        have flag: w2.gpr.r8 = bit(s.broken) := chain(r8, map_eq(λ(k: Kept) => k.r12, _, _, amid1.same));
+                        have mem: w2.mem = w1.mem := map_eq(λ(k: Kept) => k.mem, _, _, same);
+                        have text2: Piece(own, t, w2.gpr.rsi, x.word, w1.mem) := eq_subst_l(λ(start: Linear) => Piece(own, t, start, x.word, w1.mem), rsi, text1(fits));
+                        have text2: Piece(own, t, w2.gpr.rsi, w2.gpr.rdx, w1.mem) := eq_subst_l(λ(size: Bits(64)) => Piece(own, t, w2.gpr.rsi, size, w1.mem), rdx, text2);
+                        have text2: PieceAt(own, t)(w2) := eq_subst_l(λ(mem: Bytewise) => Piece(own, t, w2.gpr.rsi, w2.gpr.rdx, mem), mem, text2);
+                        have lands2: Bits::toNat(w2.gpr.r13) < pow(2, 47) := eq_subst_l(λ(a: Linear) => Bits::toNat(a) < pow(2, 47), r13, c.low(142, le_of_leb(_, _, Refl())));
+                        have writing: Writes(own, base, plan, answers, bv(1, 64), About::output, λ l => at(more.asks ++ rest, l)) := Writes(program = c.program, places = c.out(more.asks ++ rest), other = c.other_out);
+                        Proceeds::then(writes(at := λ l => at(more.asks ++ rest, l), writing, (s.after(t)).asks_all(more.pieces) ++ rest', s, to, o1, about', out1, t, owes1, w2, lands2, rip, rdi, flag, text2), λ o3 w3 h => {
+                            let wrote := h.wrote;
+                            let only := h.only;
+                            have rip3: w3.rip = base + bv(142, 64) := chain(wrote.rip, r13);
+                            have same3: saved_kept(saved(w3)) = kept(w1) := chain(map_eq(saved_kept, _, _, wrote.same), same);
+                            Proceeds::runs(o3, w3, Shown(base, kept(w3), w3.gpr.r8), shown(c.program, w3, rip3), λ w4 g => {
+                                have amid4: Amid(k, s.after(t), w4) := Amid::next(s.after(t), w3, w4, amid1, same3, wrote.flag, g.same);
+                                have two3: Two(j, s.after(t), o, o3) := Two(numbers = only.numbers, out = only.mine, others = λ i x y => chain(only.others(i, y), two1.others(i, x, y)));
+                                have about3: o3.numbers.about(Reads::read(number)) = j := eq_subst_l(λ(n: Numbers) => n.about(Reads::read(number)) = j, only.numbers, about);
+                                have about3': (t: List<Byte>) → o3.numbers.about(Linux::Request::write(bv(1, 64), t)) = About::output := λ t => eq_subst_l(λ(n: Numbers) => n.about(Linux::Request::write(bv(1, 64), t)) = About::output, only.numbers, about'(t));
+                                have is3: (o3.thing(j)).answers = left := chain(only.others(j, c.apart'), is1);
+                                Proceeds::mono(λ o' w h => Showed::after(two3, o', w, h), later(o3, about3, about3', is3, s.after(t), chain(Sink::after_number(s, t), to), only.mine, h.owes, w4, g.rip, amid4))
+                            })
+                        })
+                    }
+                })
+            }))
+        }
+    }
+}
