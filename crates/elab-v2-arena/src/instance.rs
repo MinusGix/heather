@@ -167,7 +167,7 @@ impl Elab<'_, '_> {
     pub fn resolve_known(&mut self) -> Result<bool> {
         let (mut ready, mut waiting) = (vec![], vec![]);
         for goal in std::mem::take(&mut self.pending) {
-            if self.a.unsolved(goal.ty)? == 0 || self.finds_item(goal.ty)? { ready.push(goal) } else { waiting.push(goal) }
+            if self.a.unsolved(goal.ty)? == 0 || self.finds_rest(&goal)? { ready.push(goal) } else { waiting.push(goal) }
         }
         self.pending = ready;
         let found = !self.pending.is_empty();
@@ -177,11 +177,22 @@ impl Elab<'_, '_> {
         self.pending = waiting;
         result.map(|()| found)
     }
-    // `Operator::Source<R, A>` for a known `R`. The instance says what `A` is.
-    fn finds_item(&mut self, class: E) -> Result<bool> {
-        let (Global(id, _), args) = self.a.head_args(class) else { return Ok(false) };
-        Ok(args.len() == 2 && self.a.unsolved(args[0])? == 0
-            && self.module.library(super::loops::SOURCE, "Operator::Source") == Some(id))
+    // Whether the instance says what the other arguments of the class are. It
+    // does for `Operator::Source<R, A>` and a known `R`. For another class, it
+    // does if `R` is a parameter and only one bound in scope is about it.
+    fn finds_rest(&mut self, goal: &Goal) -> Result<bool> {
+        let (Global(id, _), args) = self.a.head_args(goal.ty) else { return Ok(false) };
+        if args.len() < 2 || self.a.unsolved(args[0])? != 0 { return Ok(false) }
+        if args.len() == 2 && self.module.library(super::loops::SOURCE, "Operator::Source") == Some(id) { return Ok(true) }
+        let Var(of) = self.a.zonk(args[0]).map(|x| self.a.get(x))? else { return Ok(false) };
+        let mut found = 0;
+        for &i in &goal.locals {
+            let (Global(class, _), given) = self.a.head_args(goal.ctx[i].1) else { continue };
+            // From where the bound stands, `R` is nearer.
+            let lift = (goal.ctx.len() - i) as u32;
+            if class == id && of >= lift && given.first().is_some_and(|&x| self.a.get(x) == Var(of - lift)) { found += 1; }
+        }
+        Ok(found == 1)
     }
     pub fn resolve(&mut self) -> Result<()> {
         let mut found = vec![];

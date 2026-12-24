@@ -2191,7 +2191,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 }
                 let capture = if prefix.is_none() && self.kind() == Pipe { Some(self.capture()?) } else { prefix };
                 let yes = self.block()?;
-                let no = if statement && self.kind() != Else && pat.is_none() {
+                let no = if statement && self.kind() != Else {
                     self.push(self.ast[yes].span.start, Expr::Block(vec![], None))
                 } else {
                     self.need(Else, "else")?;

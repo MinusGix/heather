@@ -275,3 +275,27 @@ fn total<R>(inst source: Operator::Source<R, Nat>, from: &mut R) → Nat {
 }
 
 theorem total_in_turn<R>(inst source: Operator::Source<R, Nat>, from: R): in_turn(λ x sum => sum + x, from, 0) = (ended(from), (total(from)).fst) { each_in_turn(λ x sum => sum + x, from, 0) }
+
+// A loop's variables are taken apart by name. No round changes the sum so far
+// together with what is still to come.
+fn total_of(xs: List<Nat>) → Pair<Nat, Nat> {
+    let mut sum := 0;
+    let mut rounds := 0;
+    for x in xs {
+        sum := sum + x;
+        rounds := rounds + 1;
+    }
+    (sum, rounds)
+}
+
+fn added(xs: List<Nat>) → Nat {
+    match xs {
+        Nil => 0,
+        Cons(x, rest) => x + added(rest),
+    }
+}
+
+theorem total_of_adds(xs: List<Nat>): (total_of(xs)).fst = added(xs) {
+    have same: (total_of(xs)).fst + 0 = 0 + added(xs) := Loop::each_same(total_of::loop, Refl(), λ rest now => match now { (sum, _) => sum + added(rest) }, λ x rest now => match now { (sum, _) => add_assoc(sum, x, added(rest)) }, xs, (0, 0));
+    by omega
+}
