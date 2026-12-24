@@ -291,8 +291,8 @@ impl Search<'_> {
             }
         }
         // Every instance fits a need such as `Compare<?>`, also `Compare<List<?>>`,
-        // which has the same need again.
-        if !path.is_empty() && a.is_vague(module, ty)? { return Err("the type of an instance isn't known".into()) }
+        // which has the same need again, without end.
+        if path.iter().any(|&(head, ..)| head == key[0]) && a.is_vague(module, ty)? { return Err("the type of an instance isn't known".into()) }
         let memo_key = a.pattern_key(ty);
         if let Some(ref mk) = memo_key && failed.contains(mk) {
             return Err("no instance".into());
