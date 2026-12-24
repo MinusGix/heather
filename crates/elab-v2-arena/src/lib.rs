@@ -790,9 +790,7 @@ impl Module {
             item,
             Item::Mutual(_) | Item::Inductive(..) | Item::Struct(..) | Item::Coinductive(..)
         ) {
-            if let Item::Mutual(ids) = item {
-                if ast.is_recursion(root) { return self.together(ast, ids, accept, scratch) }
-            }
+            if let Item::Mutual(ids) = item && ast.is_recursion(root) { return self.together(ast, ids, accept, scratch) }
             ensure(!ast[root].kind.instance, "instance block")?;
             let cp = self.db.get_mut().checkpoint();
             if let Some(members) = ast.arguments_of(root) {
