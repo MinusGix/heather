@@ -40,18 +40,18 @@ A small change in another area is fine if you say so in the commit. For a large 
 
 ## Order
 
-`master` moves to a commit of `claude/next` when GitHub's full run on it is green. In `claude/next` since the last one, 24 December 14:30 UTC: ownership in `lib/native/owning` with a check that reads the compiler's own code, the running time of compiled code,
-fast 64-bit division by a constant, `heather build --report`, routines with any number of results, Kruskal's algorithm, RSA with keys, the finished notation (signs for sets, `∀ i < n`, `h.symm`, `h.trans(g)`), and files, a terminal and a clock.
+`master` moves to a commit of `claude/next` when the full suite on it is green. Whoever merges checks all of `lib/` on the merged state first, since two branches often fail only together. `claude/next` on 24 December 16:15 UTC has 170 merges more than `master`, among them: ownership with its proof for whole
+programs but for `swap`, the notation (signs for sets, `∀ i < n`, `h.symm`), `==` for one's own types, functions that call each other, one hierarchy of orders, `[A; n]`, vector registers from source, the report of the optimizer, files and terminal, and `fn main` as a program without C.
 
 Next in line, each when its session says that it is ready:
 
-1. `claude/more-instructions`: a program from source with vector registers. It also takes away a sketch that doesn't check in `claude/next`, so `master` waits for it.
-2. `claude/costs`: loops without a proof, calls, recursion, and a machine with a cache.
-3. `claude/object-files`: `fn main` as a program without C.
-4. `claude/memory-model`: the heap asks Linux to move pages.
-5. `claude/array`: `[A; n]` is `Array<A, n>`. Then `claude/blissful-goodall-qb1x8u` (`==` and `by decide` for one's own types, recursion wherever it ends), and `claude/matrices` with `solve`, the inverse and the determinant. After that one type for a matrix, and one kind of sum.
-6. The names `f::native`, by a script, after object files.
-7. The change of the small kernel that finishes half of what is left, after its review and with Minus's yes.
+1. `claude/early-return`: `e?`, `return`, `break` and `continue`, with 415 (what follows `i < n` knows it) and 416 (`A × B`). Then tuples with names, and format strings (issue cleanup).
+2. The program with memory of its own (`claude/zen-clarke-p0l6x3`, memory session), now that `fn main` is in.
+3. `claude/reader`, after it has merged `claude/next` and given its change of the kernel to `claude/fast-kernel-types`.
+4. `claude/small-kernel-same` (question 103) and `claude/fast-kernel-types` (100 and 104). Minus said yes to all three. Each gets a review by the kernels session, and tests that notice deliberate mistakes.
+5. `claude/matrices`: `solve`, the inverse and the determinant, then one type for a matrix and one kind of sum.
+6. Three scripts that change most of the library, each on every branch: `f::native` (scripts/native-names, can run now that object files are in), `h.symm` and `h.trans(g)` (scripts/equations, style thread), and the spelling.
+7. Proofs that follow the program (graph session): the theorems about loops and `apply` first.
 8. The spelling pass over `lib/`. No other branch may have open changes there.
 
 ## What starts next
@@ -69,4 +69,5 @@ A library thread first finishes one file for Minus to read. The others are writt
 ## A branch is ready
 
 when current `master` is merged into it, the full `scripts/test` has run on that commit, and the message of the commit says so with the counts. If something fails, say
-whether master has it too, and how you know.
+whether master has it too, and how you know. Then run `scripts/try-merge`: it merges your commit into today's `claude/next` in a checkout of its own, checks `lib/`
+and runs the tests that branches break for each other. Say in your message which commit of `claude/next` that was.

@@ -60,11 +60,11 @@ namespace Cat {
 
     // Either there is a text for it, or it goes on with the digits.
     inductive Chosen(base: Linear, v, w: View) {
-        known(at: Nat, t: List<Byte>, is: (Error::mk(Bits::toNat(v.gpr.r9))).text = t, here: Known(at, t), says: Says(base, telling(v), v.gpr.rdi, v.gpr.r8, base + bv(461, 64), base + bv(at, 64), bv(len(t), 64), w)),
-        other(is: (Error::mk(Bits::toNat(v.gpr.r9))).text = b"error " ++ std::text::decimal::decimal(Bits::toNat(v.gpr.r9)), rip: w.rip = base + bv(407, 64), rax: w.gpr.rax = v.gpr.r9, rcx: w.gpr.rcx = bv(10, 64), rsi: w.gpr.rsi = v.gpr.rsp + Asm::back(8), rdi: w.gpr.rdi = v.gpr.rdi, r8: w.gpr.r8 = v.gpr.r8, same: telling(w) = telling(v)),
+        known(at: Nat, t: List<Byte>, is: (Error::mk(v.gpr.r9)).text = t, here: Known(at, t), says: Says(base, telling(v), v.gpr.rdi, v.gpr.r8, base + bv(461, 64), base + bv(at, 64), bv(len(t), 64), w)),
+        other(is: (Error::mk(v.gpr.r9)).text = b"error " ++ std::text::decimal::decimal(Bits::toNat(v.gpr.r9)), rip: w.rip = base + bv(407, 64), rax: w.gpr.rax = v.gpr.r9, rcx: w.gpr.rcx = bv(10, 64), rsi: w.gpr.rsi = v.gpr.rsp + Asm::back(8), rdi: w.gpr.rdi = v.gpr.rdi, r8: w.gpr.r8 = v.gpr.r8, same: telling(w) = telling(v)),
     }
 
-    theorem text_is(x: Bits(64), n: Nat, is: Bits::toNat(x) = n): (Error::mk(Bits::toNat(x))).text = (Error::mk(n)).text { map_eq(λ(n: Nat) => (Error::mk(n)).text, _, _, is) }
+    theorem text_is(x: Bits(64), n: Nat, is: Bits::toNat(x) = n): (Error::mk(x)).text = Error::told(n) { map_eq(Error::told, _, _, is) }
 
     theorem number_is(x: Bits(64), n: Nat, is: x = bv(n, 64)): Bits::toNat(x) = Bits::toNat(bv(n, 64)) { map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, is) }
 
@@ -227,7 +227,7 @@ namespace Cat {
         }
     }
 
-    theorem explains({ own: Rights }, { base: Linear }, p: Program(mine(own), base, code), v: View, at: v.rip = base + bv(279, 64), there: Linux::Text(own, v.mem, base + bv(553, 64), texts), may: Rights::Writes(own, (telling(v)).notes)): Eventually(mine(own), Explained(own, base, telling(v), v.gpr.rdi, v.gpr.r8, (Error::mk(Bits::toNat(v.gpr.r9))).text), v) {
+    theorem explains({ own: Rights }, { base: Linear }, p: Program(mine(own), base, code), v: View, at: v.rip = base + bv(279, 64), there: Linux::Text(own, v.mem, base + bv(553, 64), texts), may: Rights::Writes(own, (telling(v)).notes)): Eventually(mine(own), Explained(own, base, telling(v), v.gpr.rdi, v.gpr.r8, (Error::mk(v.gpr.r9)).text), v) {
         Eventually::then(chooses(p, v, at), λ w c => match c {
             known(at, t, is, here, says) => {
                 have mem: w.mem = v.mem := map_eq(λ(k: Telling) => k.mem, _, _, says.same);

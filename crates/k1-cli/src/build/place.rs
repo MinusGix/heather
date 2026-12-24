@@ -6,7 +6,7 @@
 use heather_syntax_v2::{Ast, Binary, Expr, ExprId, Item, Span, Stmt, Unary, parse_file};
 
 /// Where a value is computed, and which variable of the source each name like `v5` is there.
-pub(super) struct Place { pub start: u32, pub names: Vec<(String, String)> }
+pub(super) struct Place { pub span: Span, pub names: Vec<(String, String)> }
 
 /// The place in the file of the expression that is most like `shown`, or nothing if there
 /// is none, or if two different ones are equally like it. `whole` is the function.
@@ -38,7 +38,7 @@ pub(super) fn find(file: &Ast<'_>, whole: Span, params: &[&str], shown: &str) ->
     let (_, at, _) = best.filter(|b| b.2)?;
     let mut names = vec![];
     search.names(*old, at, 0, &mut names);
-    Some(Place { start: file[at].span.start, names })
+    Some(Place { span: file[at].span, names })
 }
 
 /// An expression as an operation on others, however it is written.

@@ -53,34 +53,15 @@ Entry resolves `*` through the imported `Meet` instance and exercises
 expression-position `simp()`, `omega()` and `calc`. The bounded proofs use
 `by calc`, and child ordering uses `apply(next_larger)` with inferred index.
 
-## Reproduction and release results
+## Reproduction
 
-Run from the workspace root with Bash and Rust installed.
+From the workspace root, run
 
 ```sh
 scripts/test -p heather-k1-corpus --test wave8
-cargo clippy --no-deps --all-targets -p heather-k1-corpus -- -D warnings
-scripts/test --release -p heather-k1-corpus --test wave8 wave8_bench -- --ignored --nocapture
 ```
 
-The [Wave 9 release comparison](../wave9/README.md#release-measurements)
-reports the before and after measurements at `44b9d678a` including disk
-sizes and peak replay RSS. The merged build reloads warm with zero
-rebuilds. After the timed rounds the driver edits the zero-iteration
-proof in termination itself and checks proof hash, interface stability,
-one rebuild and a subsequent clean reload.
-
-The standalone Rust driver links the release workspace libraries. Build
-times cover `build_file`. Compilation, copying, mutations, registry checks
-and both project verifiers run outside the timer. The driver checks that
-entry read the Meet class. Replacing the proof of `repeat_once` with
-`Refl()` changes its proof hash and preserves the interface. The next
-edit adds `register grind repeat_once;` alongside the original simp rule,
-preserving the edited proof hash. Each edit rebuilds only repetition.
-
-A fresh child reads the unedited entry wire and times only
-`k1::wire::replay`. Linux VmHWM includes the process and input buffer.
-The comparison reports the median peak.
+`scripts/perf` measures how long checking takes (perf/README.md).
 
 ## Friction for Wave 9
 

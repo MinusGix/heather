@@ -8,7 +8,7 @@ created: 2026-12-24
 updated: 2026-12-24
 ---
 
-For machine code. The compiled `cat` ([examples/pass](../lib/native/examples/pass.hthr)) has 112 bytes and 30 more to start it. [By hand](../lib/x86/Thread/Programs/Pass.hthr) it has 65 with the start. This is its loop, as `objdump` shows it:
+For machine code. A `cat` in the compiler's language (`pass_part` in `lib/native/examples/pass.hthr` until f4535fef1) has 112 bytes and 30 more to start it. The example is an ordinary loop with `send_all` now, which has more of the same moves. [By hand](../lib/x86/Thread/Programs/Pass.hthr) it has 65 with the start. This is its loop, as `objdump` shows it:
 
 ```
 100: mov  rdx,rsi          the length, for `read`

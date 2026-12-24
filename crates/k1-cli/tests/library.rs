@@ -166,8 +166,9 @@ const MATHEMATICS: [&str; 9] = ["std/algebra", "std/analysis", "std/codata", "st
     "std/num", "std/order", "std/topology", "std/sys/os/linux/base"];
 const ALL_STEPS: u64 = 100_000_000;
 
+// The loops of `std/core` know words, whose proofs are with the rest of `std`.
 #[test]
-fn mathematics_in_the_small_kernel() { check("mathematics", &MATHEMATICS, &[], ALL_STEPS) }
+fn mathematics_in_the_small_kernel() { check("mathematics", &MATHEMATICS, &["std/data"], ALL_STEPS) }
 
 /// Its records carry the proofs of their laws, which the small kernel checks
 /// one record after another. So this runs beside the rest.

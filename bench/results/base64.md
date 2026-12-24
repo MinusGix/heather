@@ -1,7 +1,7 @@
 # base64: bytes cut into pieces, and four stores in a round
 
-2026-12-24 14:16 UTC, commit 53cc62933  
-Intel(R) Xeon(R) Processor @ 2.80GHz, family 6 model 85, 4 processors  
+2026-12-24 15:57 UTC, commit a3092a424  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 Nearly as fast as gcc. The letters are a table in the source, and the code finds it once, before the loop. Six places are computed with an addition each, which could be part of the load or the store. `base64_lent`, which borrows the letters, compiles as well.
@@ -10,11 +10,11 @@ Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 2.50 (3.00) | 2.29 (2.37) | 2.37 (3.16) | 1.66 (2.40) |
-| 131,072 | 2.49 (3.19) | 2.29 (2.36) | 2.36 (2.67) | 1.68 (4.23) |
-| 4,194,304 | 2.68 (4.96) | 2.50 (4.98) | 2.57 (5.25) | 1.86 (3.98) |
+| 4,096 | 2.08 (2.08) | 1.91 (1.97) | 1.94 (1.97) | 1.29 (1.31) |
+| 131,072 | 2.07 (2.07) | 1.96 (1.96) | 1.96 (1.96) | 1.31 (1.31) |
+| 4,194,304 | 2.37 (2.43) | 2.30 (2.37) | 2.30 (2.39) | 1.72 (1.94) |
 | instructions | 13.17 | 12.35 | 12.35 | 9.04 |
-| bytes of code | 531 | 161 | 161 | 178 |
+| bytes of code | 525 | 161 | 161 | 178 |
 
 ## Heather, `base64` is measured
 
@@ -122,25 +122,24 @@ Heather                                           gcc -O2
           jo <base64.before+0x9c>                     0.33  movzx r8d,BYTE PTR [r8+0x494fc0]
           jb <base64.before+0xa0>                     0.33  shl eax,0x8
           je <base64.before+0xa4>                     0.33  or eax,r8d
-          jbe L2                                      0.33  shl eax,0x8
+          jbe <base64.before+0xa8>                    0.33  shl eax,0x8
           js <base64.before+0xac>                     0.33  or eax,edx
-          jp <base64.before+0x65>                     0.33  movzx edx,BYTE PTR [r9+0x494fc0]
+          jp L2                                       0.33  movzx edx,BYTE PTR [r9+0x494fc0]
           xor DWORD PTR [rdx],esi                     0.33  shl eax,0x8
           xor esi,DWORD PTR [rsi*1+0x39383736]        0.33  or eax,edx
           sub ebp,DWORD PTR [rdi]                     0.33  mov DWORD PTR [rdi-0x4],eax
 L1:                                                   0.33  cmp rsi,rcx
        ·  sub rsp,0x10                                0.33  jne L1
-       ·  mov eax,0x3                             L2:
-       ·  mov r10,r8                                     ·  ret
-       ·  imul r10,rax                                      cs nop WORD PTR [rax+rax*1+0x0]
-       ·  movabs rax,0x5555555555555555                     nop DWORD PTR [rax+rax*1+0x0]
-       ·  mov r11d,0x0
-       ·  cmp r8,rax
+       ·  lea rax,[r8+r8*2]                       L2:
+       ·  movabs r10,0x5555555555555555                  ·  ret
+       ·  mov r11d,0x0                                      cs nop WORD PTR [rax+rax*1+0x0]
+       ·  cmp r8,r10                                        nop DWORD PTR [rax+rax*1+0x0]
        ·  setbe r11b
-       ·  mov eax,0x0
-       ·  cmp r10,rcx
-       ·  setbe al
-       ·  and r11d,eax
+       ·  mov r10d,0x0
+L2:
+       ·  cmp rax,rcx
+       ·  setbe r10b
+       ·  and r11d,r10d
        ·  mov rax,r8
        ·  shl rax,0x2
        ·  movabs r10,0x3fffffffffffffff
@@ -152,7 +151,6 @@ L1:                                                   0.33  cmp rsi,rcx
        ·  cmp rax,rsi
        ·  setbe r10b
        ·  and r15d,r10d
-L2:
        ·  and r11d,r15d
        ·  mov r15,QWORD PTR [rsp+0x8]
        ·  mov rax,r11
@@ -160,7 +158,7 @@ L2:
        ·  ret
 L3:
        ·  sub rsp,0x20
-       ·  lea rax,[rip+0xffffffffffffff3d]
+       ·  lea rax,[rip+0xffffffffffffff43]
        ·  mov ecx,0x0
        ·  mov r9d,0x0
        ·  mov QWORD PTR [rsp],r12
@@ -251,7 +249,6 @@ L10:
        ·  cmp eax,0x0
        ·  jne L3
           ud2
-          cs nop WORD PTR [rax+rax*1+0x0]
           nop DWORD PTR [rax]
 ```
 

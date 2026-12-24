@@ -9,7 +9,7 @@ goes on with the recommendation, since it can be undone later. Look there only f
 
 ### Answered on 24 December
 
-103: the small kernel may see that two whole terms are written the same, "though make sure to test it well". 157: forgetting to close a file is [an error](../issues/defer-and-results-that-nobody-looks-at.md), and `defer` goes on as recommended. 155: errors are a `Result` everywhere, also from `write` and `print`, and nothing panics. 156: [format strings](../issues/format-strings.md), `f"cat: {name}: {why}\n"`, with any expression in the braces. 415: what follows `i < n` always knows it, after `∀`, `∃`, `∑` and `∏` ([the `∃`](../issues/bounded-forall.md), [the sum](../issues/sum-body-knows-its-range.md)). 416: a pair has the type [`A × B`](../issues/product-type-sign.md), and `Pair<A, B>` goes away. 99 is a yes, and more: a session may change what its work needs outside its area. 190 (running time) and 404 (one type for a matrix) are answered: see [several cost models](library/cost-design.md#several-cost-models) and
+194 to 199, [what a program costs](library/cost-design.md#several-cost-models): the guard and the complexity of a method are two things, and the rest goes on as recommended. 104: the fast kernel may remember what a call computes by the variables that it mentions. It has no word for ownership, so nothing changes there. 421 to 427: [proofs that follow the program](tactics/proofs-that-follow-the-program-design.md#10-questions) are built as designed. 103: the small kernel may see that two whole terms are written the same, "though make sure to test it well". 157: forgetting to close a file is [an error](../issues/defer-and-results-that-nobody-looks-at.md), and `defer` goes on as recommended. 155: errors are a `Result` everywhere, also from `write` and `print`, and nothing panics. 156: [format strings](../issues/format-strings.md), `f"cat: {name}: {why}\n"`, with any expression in the braces. 415: what follows `i < n` always knows it, after `∀`, `∃`, `∑` and `∏` ([the `∃`](../issues/bounded-forall.md), [the sum](../issues/sum-body-knows-its-range.md)). 416: a pair has the type [`A × B`](../issues/product-type-sign.md), and `Pair<A, B>` goes away. 99 is a yes, and more: a session may change what its work needs outside its area. 190 (running time) and 404 (one type for a matrix) are answered: see [several cost models](library/cost-design.md#several-cost-models) and
 [one type for a matrix](library/matrices-design.md#one-type-kept-as-it-is-in-memory). With them goes 234: a vector is a type of its own.
 
 ### Needs some thought, and holds up little
@@ -93,12 +93,6 @@ A theorem can say how long a compiled program takes at most, such as `(13 * n + 
 
 | | Question | Recommended | Waits |
 | --- | --- | --- | --- |
-| **194** | You wondered whether two things should be separate: a guard against a program that got slow, and how much work a method needs in principle. Are they? | Yes. The guard is about compiled code, and mostly inferred. The method is counted by lending it what is counted, such as the comparison, and no compiler is in that. Both are built. New is [a third kind](../lib/std/cost/methods.hthr), about every method: nobody finds a place in a sorted list with fewer questions than binary search | |
-| **195** | On numbers of 64 bits every program that ends is O(1), and [Heather proves it](../lib/std/cost/native/examples.hthr) for insertion sort. What does one claim then? | The number itself, never only how it grows | |
-| **196** | What does an addition in ℕ cost, where numbers can have a million digits? | No price. When ℕ is compiled, `+` is a loop over words and has its own theorem | |
-| **197** | What do `n` words of new memory cost: 1, or `n`? | `1 + n`, since somebody clears them | Nothing, until programs that ask for memory are compiled |
-| **198** | Is a division as dear as an addition? | Yes, in the abstract model. Who cares about divisions counts them with prices of their own, which is one line. The model of the processor has the real price | |
-| **199** | What does a call cost? | 1, and the time of what is called | |
 
 ### Libraries for C, and running programs
 
@@ -137,6 +131,8 @@ A program gets the things outside of it as arguments, and changes them through `
 | **152** | Does `main` get its things by the names of its parameters? `fn main(args: List<Text>, input: &mut R, out: &mut W, errors: &mut E) → u8`. The names would be `args`, `input`, `out`, `errors`, `disk`, `clock` and `terminal`, in any order, and the answer is the exit status | Yes. A type can't say which it is, since `out` and `errors` are both `Write`. A name that isn't one of these is an error | Step 7 of [the outside world](language/outside-world-design.md#12-what-to-build) |
 | **153** | Who closes a file: the file itself, or the disk that it came from? `disk.close(file)` gives it back to the disk. With `file.close()`, whose answer is `Unit`, nothing in the program's meaning says that it was closed: a theorem couldn't ask for it, and a compiler could leave it out | The disk, as `remove` and `rename` do already. It is built so | |
 | **154** | What is the `terminal` that a `main` gets? A program that asks "How old are you?" writes the question and reads the answer. That can be the input and the output, taken as one thing, or `/dev/tty`, the window that the program runs in. With the first, `echo 41 \| ask > note` works, and the question lands in `note`. With the second, `ask` still asks the person | The input and the output. Tests and scripts can then use such a program. `/dev/tty` can come later for passwords, as a file that one opens | The machine side of `terminal`, not the library |
+| **158** | `main` returns `Err(why)`. What does the person see? Today a full disk ends `cat a b > c` with status 1 and not a word | `cat: no space left` on `errors`, and status 1. The name is the one that the program was started with, as in GNU's programs. `error: no space left` would need no name, but in a script with ten programs nobody knows whose it is | The library, after `?` |
+| **159** | A file gives `alpha\nbe`, and then an error. Does `for line in …` give `be` before the error? | No, only `alpha`, and then the error. A program that acts on lines would act on half of one. If the file just ends without a newline, `be` is a line, as today | The library, after `?` |
 
 ### Memory
 
@@ -154,6 +150,7 @@ A program can run out of memory, and Heather says so in its theorems. [The desig
 | | Question | Recommended | Waits |
 | --- | --- | --- | --- |
 | **235** | A matrix with `m + n` rows where `n + m` are expected: may one write `↑A`? `omega` proves that the sizes are equal, and nothing about the entries changes | Yes. It is the same rule as for `↑n`: the step is always written, and its target is found | |
+| **236** | A basis of a space is a list of vectors, `Basis<ℚ, Quadratic>([1, x, x²])`, and the dimension is a relation: "there is a basis with `n` vectors", with the theorem that there is at most one such `n`. Is that how you want to read it? The [trial](library/matrices/4-spaces.hthr) has it, with the polynomials of degree below 3 | Yes. A function `ℕ → V` would be easier for some proofs, but one would have to say each time how many of its values count | |
 | **181** | What is `Divides(d, n)`: `n % d = 0`, or `∃ k, n = d * k`? | The first, as now. It can be evaluated, and `Divides::factor(h)` gives the `k` | |
 | **182** | May one write `a ≡ b (mod n)` for `a % n = b % n`? (`d ∣ n` is agreed) | Yes | |
 | **183** | Numbers mod a prime are a field without an order, where `x⁻¹` needs `¬(x ≈ 0)`. Real numbers can't have that one, since nothing decides whether a real number is zero. Is `Field` the name for the first kind, next to `OrderedField`? | Yes, and `lib/std/algebra/field.hthr` is the place for both | |
@@ -185,13 +182,6 @@ A number mod `2^255 - 19` is too long for one word, so a program keeps it in fiv
 | **69** | May four small syntax ideas be closed? They are `x \|> f`, `Result<T, enum EOF \| Unexpected(Char)>`, `type WellFormed(d: D) = …` and `instance Default<Nat> ⟨0⟩` | Yes | |
 | **419** | `f(a = b)` gives the parameter `a` a value. A proposition as an argument is `f((a = b))`. Is that fine? | Yes. The message says so when one forgets it | |
 | **420** | Does `let { a, b } := x` come back? It takes the fields `a` and `b` out of `x`. The parser knows more forms that are [refused today](../issues/unread-syntax-to-restore.md) | This one yes. The others go from the parser, unless somebody misses them | |
-| **421** | [Proofs that follow the program](tactics/proofs-that-follow-the-program-design.md): is `follow f;` a step that opens `f` up to its first loop, and does nothing else? | Yes. The loops are for theorems | the proofs about programs |
-| **422** | May one name, `Loop::keeps`, do for all kinds of loops? | Yes, as soon as `apply` finds the loop in the goal | |
-| **423** | Does the state of a loop get the names of the source, `now.out` for `now.snd.fst`? | Yes, with the pair of today underneath | |
-| **424** | May a proof say "the next test in the goal", `if less: _ { … } else { … }`? | Yes | |
-| **425** | Does `ground` leave a function closed if it is given a theorem about it? | Yes, after a run over the library | |
-| **426** | Is `while … keeps` in a program only for what the program needs to run? | Yes, as a rule of style. What a theorem says belongs beside the program | |
-| **427** | Do we want `ghost` values, which a program carries only for its proof? | Not now | |
 
 ### Tools and tests
 
@@ -234,6 +224,9 @@ Files that show the style of new library code. The others will be written like t
   [grep.hthr](../examples/world/grep.hthr), a program down to Linux
 - [multiset.hthr](../lib/std/finite/multiset.hthr): finite things
 - [matrix.hthr](../lib/std/linear/matrix.hthr): matrices, and [its README](../lib/std/linear/README.md). Questions 234 and 235 are about how they are written
+- [solve.hthr](../lib/std/linear/solve.hthr): `solve(A, b)` finds an `x` with `A * x ≈ b`, or the reason that there is none
+- [4-spaces.hthr](library/matrices/4-spaces.hthr): spaces, bases, the dimension, and that a linear map is a matrix. Question 236 is about it
+- [5-determinant.hthr](library/matrices/5-determinant.hthr): the determinant, `det(A * B) ≈ det(A) * det(B)`, and that `A` has an inverse exactly if `det(A)` isn't 0
 - [shortest.hthr](../lib/std/graph/shortest.hthr): Dijkstra's algorithm on any graph
 - [Hello.hthr](../lib/x86/Thread/Programs/Hello.hthr): a whole program for Linux, from `out.send(b"Hello!\n")` to its bytes
 

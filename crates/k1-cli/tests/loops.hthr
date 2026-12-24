@@ -5,6 +5,7 @@ import std::core::source;
 import std::data::list::core;
 import std::data::list::buffer;
 import std::word;
+import std::tactic::ground;
 
 // A `for` over a number, with two variables and a test in the body.
 fn weigh(n: Nat, b: Bool) → Nat {
@@ -324,4 +325,40 @@ fn copied_again(to, a: List<u32>, r: 1024 <= len(to), p: 1024 <= len(a)) → Lon
     let mut out: Buffer(u32, 1024) := Buffer::mk(to, r);
     for i in (1024: u64) { out[i] := a[i]; }
     Long { items: out.items, full: long_enough(_, out.room) }
+}
+
+// One theorem for every kind of loop. A loop over a word is about a number `i`, and
+// not about a state with a word in it, although such a loop is a `while` underneath.
+fn rounds(n: u64) → Nat {
+    let mut count := 0;
+    for i in n { count := count + 1; }
+    count
+}
+
+theorem rounds_is(n: u64): rounds(n) = n.toNat() {
+    Loop::keeps(rounds::loop(n), λ i count => count = i, (0, 0), Q = λ count => count = n.toNat(), round = λ i count h same => by omega)
+}
+
+fn word_rounds(n: u64) → u64 {
+    let mut count: u64 := 0;
+    for i in n { count := count + 1; }
+    count
+}
+
+theorem word_rounds_is(n: u64): (word_rounds(n)).toNat() = n.toNat() {
+    // workaround: [[goal-is-a-field-of-a-known-instance]]. `omega` doesn't read the goal as it stands.
+    Loop::keeps(word_rounds::loop(n), λ i count => count.toNat() = i, (0, 0), Q = λ count => count.toNat() = n.toNat(), round = λ i count h same => {
+        have next: (count + 1).toNat() = Succ(i.toNat()) := by omega;
+        next
+    })
+}
+
+fn halvings(n: Nat) → Nat {
+    let mut left := n;
+    while 1 < left decreases left { left := left / 2; }
+    left
+}
+
+theorem halvings_end(n: Nat): halvings(n) <= 1 {
+    Loop::keeps(halvings::loop, λ left => left <= n, n, Q = λ left => left <= 1, round = λ left more h => by ground(more, h), end = λ left stop h => by omega)
 }

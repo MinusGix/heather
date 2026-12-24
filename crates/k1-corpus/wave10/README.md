@@ -67,44 +67,15 @@ layout for every count. A separate version with the result in an argument
 agrees with two instructions for arbitrary initial addresses via a
 `calc` expression.
 
-## Release measurements
+## Reproduction
 
-Run from the repository root with Bash and Rust.
+From the workspace root, run
 
 ```sh
 scripts/test -p heather-k1-corpus --test wave10
-cargo clippy --no-deps --all-targets -p heather-k1-corpus -- -D warnings
-scripts/test --release -p heather-k1-corpus --test wave10 wave10_bench -- --ignored --nocapture --test-threads=1
 ```
 
-Base `e6d198cbe`, Linux x86-64, Intel Xeon Platinum 8573C, four CPU
-equivalents by quota, rustc 1.100.1 (20ddd0171 2026-11-25). One full
-warmup was discarded. Values are independent column medians of five
-rounds on a shared host. Each round copies the sources to a new
-directory with an empty module cache. OS caches remain intact.
-
-| Phase | Wall ms | Rebuilt | .k1s bytes | .k1r bytes | Peak KiB |
-|---|---:|---:|---:|---:|---:|
-| Cold | 1489.084267 | 32 | 284123 | 478 | — |
-| Warm | 27.386733 | 0 | — | — | — |
-| Opaque proof edit | 63.981578 | 1 | — | — | — |
-| Unrelated register edit | 81.589351 | 1 | — | — | — |
-| Independent replay | 188.037062 | — | — | — | 3124 |
-
-Cold file lengths total **284601 bytes**. Only `build_file` is timed
-for the cache phases. Both kernels verify each build and all registry
-sidecars reload outside the timer. A fresh child reads the original
-entry wire and times only `k1::wire::replay`. Linux VmHWM includes
-the input buffer. The maximum measured replay peak was 3212 KiB.
-
-The first edit replaces `apply(scale_step, 0)` in `dyadic.scale_once`
-with `Refl()`. Only dyadic rebuilds. Its proof hash changes while
-the interface stays fixed, even though entry uses the proof. Appending
-`register grind scale_once;` next grows the registry from one entry to
-two with the same proof hash. Again only dyadic rebuilds. An untimed
-warm reload checks both the updated registry and proof hash with zero
-rebuilds. The harness also checks the Multiply class read in entry.
-Invalidation of a queried grind rule remains unmeasured.
+`scripts/perf` measures how long checking takes (perf/README.md).
 
 ## Wave 11 friction
 

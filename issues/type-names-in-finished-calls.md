@@ -21,3 +21,15 @@ One statement in `lib/x86` is affected (`Words::some_bytes`). It is among the ex
 `crates/k1-modules/tests/read_back.rs`. Returning the type with its holes should
 fix them, but keeping holes in more places made some declarations run out of
 steps before, so it has to be measured.
+
+## A second way to lose the plainer name
+
+`_` for a proof in a parameter of a statement keeps the name of the list's elements (2026-12-24):
+
+```heather
+axiom a({ m: Nat }, x: Bits(m), y: List<u8>, holds: ∀ i: Nat, ∀ h: i < len(y), Bits::lane(x, 8, i) = at(y, i, h)): 1 = 1;   // an equation in BitVec(8)
+axiom b({ m: Nat }, x: Bits(m), y: List<u8>, holds: ∀ i < len(y), Bits::lane(x, 8, i) = at(y, i, _)): 1 = 1;                 // the same in u8
+```
+
+Both are the same statement to the kernel. Goals print the first as the second, so its text reads back with
+the other name. `ByteTotals::totals` in `lib/x86` was the only one, and is written as the second now.

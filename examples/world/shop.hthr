@@ -7,7 +7,7 @@ import std::tactic::ground;
 
 fn confirm<L: Write, W: Write>(shop: &mut Logged<L, W>, order: Text) {
     shop.note(order);
-    shop.write(b"Thank you for " ++ order);
+    shop.write(f"Thank you for {order}");
 }
 
 fn serve<R: Read, L: Write, W: Write>(orders: &mut R, shop: &mut Logged<L, W>) {
@@ -22,7 +22,8 @@ theorem two_orders: {
     let mut orders := [b"tea\nca", b"ke\n"];
     let mut shop := Logged::new(b"", b"");
     serve(&mut orders, &mut shop);
-    shop.log = b"tea\ncake\n" ∧ shop.out = b"Thank you for tea\nThank you for cake\n"
+    shop.log = b"tea\ncake\n"
+        ∧ shop.out = b"Thank you for tea\nThank you for cake\n"
 } { ⟨Refl(), Refl()⟩ }
 
 // # Nothing is confirmed that isn't in the log
@@ -38,7 +39,7 @@ fn Honest(order: List<Did>) → Sort {
     match order {
         Nil => Unit,
         Cons(did, before) => match did {
-            Did::sent(text) => (∃ item: Text, text = b"Thank you for " ++ item ∧ has(Did::logged(item), before)) ∧ Honest(before),
+            Did::sent(text) => (∃ item: Text, text = f"Thank you for {item}" ∧ has(Did::logged(item), before)) ∧ Honest(before),
             Did::logged(_) => Honest(before),
         },
     }

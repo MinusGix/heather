@@ -192,6 +192,17 @@ namespace Native {
         ⟨Succ(run.witness), once_at(RunsTo(p, run.witness), f, p(f), c, found, v, x, run.proof)⟩
     }
 
+    // ## Routines that the compiler doesn't make
+    // The program has none of its own in the place of this one.
+    fn Leaves(p: Program(), c: Given) → Sort { p(Given::routine(c)) == None }
+
+    // So a call of it does what `Given::does` says.
+    theorem given_returns(c: Given, p: Program(), left: Leaves(p, c), v: Vals(Given::params(c))): Returns(p)(Given::routine(c), v, Given::does(c)(v)) {
+        let f = Given::routine(c);
+        let x = Given::does(c)(v);
+        ⟨1, along(|body| RunsOnce(RunsTo(p, 0), f, body, v, x), flip(left), along(|d| Gives(f, d, v, x), flip(given_self(c)), Refl()))⟩
+    }
+
     theorem smaller_below(m: Nat, h: m < 0): Empty { by omega }
 
     theorem by_measure<V>(m: V → Nat, P: V → Sort, step: (v: V) → ((w: V) → m(w) < m(v) → P(w)) → P(v), k: Nat): (v: V) → m(v) < k → P(v) {

@@ -1,0 +1,214 @@
+//! A program that Linux starts, from a function `main`. No linker takes part, and the proof is
+//! about the whole program (`Standalone` in lib/native/whole.hthr).
+use super::*;
+
+const PROGRAM: [&[&str]; 5] = [&["std", "world", "read"], &["std", "world", "input"], &["native", "lent"], &["native", "sending"], &["native", "whole"]];
+
+/// The bytes that an input can hold at a time (`zero_page` in lib/native/lent.hthr).
+const PAGE: usize = 4096;
+
+/// What a program can lend its `main`.
+#[derive(Clone, Copy, PartialEq)]
+enum Lent { Input, Output, Errors }
+
+impl Lent {
+    /// What a parameter is lent, as in `out: &mut Output`. An input can also be any `R: Read`.
+    fn of(param: &str, params: &[(String, String)]) -> Option<Self> {
+        let ty = param.split_once(": ")?.1.strip_prefix("&mut ")?;
+        if params.iter().any(|(name, text)| name == ty && is_reader(text)) { return Some(Self::Input) }
+        [Self::Input, Self::Output, Self::Errors].into_iter().find(|k| short(ty) == k.names().0)
+    }
+    /// Its type, and what Heather calls it elsewhere.
+    fn names(self) -> (&'static str, &'static str) {
+        match self { Self::Input => ("Input<File<StandardInput>>", "input"), Self::Output => ("Output", "output"), Self::Errors => ("Errors", "errors") }
+    }
+    /// The type of what the routine gets. An input has no page yet then.
+    fn raw(self) -> String {
+        match self { Self::Input => "Native::Unread".into(), _ => format!("std::world::output::{}", self.names().0) }
+    }
+    fn written(self) -> String { format!("Native::Lent::{}", self.names().1) }
+    fn given(self) -> String { format!("{}::mk(o.thing(x86::Thread::Proceeds::About::{}))", self.raw(), self.names().1) }
+}
+
+/// Whether a parameter is a type to read from, as in `R: Read`.
+fn is_reader(param: &str) -> bool { param.split_once(": ").is_some_and(|(_, class)| short(class) == "Read") }
+
+/// How `main` is called, and what comes back.
+struct Shape { lent: Vec<Lent>, status: bool }
+
+impl Shape {
+    /// A program has memory for the page of an input.
+    fn page(&self) -> usize { if self.lent.contains(&Lent::Input) { PAGE } else { 0 } }
+
+    /// What Linux starts. That is `main` itself, if it has no input. Else the input gets its page
+    /// first, and the page is filled with zeros, so that nothing depends on what was there.
+    fn starts(&self, path: &str) -> (String, String) {
+        if self.page() == 0 { return (String::new(), path.to_owned()) }
+        let names: Vec<_> = self.lent.iter().map(|k| k.names().1).collect();
+        let types: Vec<_> = self.lent.iter().map(|k| k.raw()).collect();
+        let nested = |all: Vec<String>, open: &str, close: &str| all.into_iter().rev().reduce(|rest, one| format!("{open}{one}, {rest}{close}")).unwrap_or_default();
+        let params: String = names.iter().zip(&types).map(|(name, ty)| format!(", {name}: {ty}")).collect();
+        let result = nested([if self.status { vec!["u8".into()] } else { vec![] }, types].concat(), "Pair<", ">");
+        let owned: String = self.lent.iter().map(|k| match k {
+            Lent::Input => "        let mut input := std::world::read::Input::new(std::world::linux::File { raw: std::world::input::StandardInput { thing: input.thing, page: page } });\n".into(),
+            other => format!("        let mut {0} := {0};\n", other.names().1),
+        }).collect();
+        let passed: Vec<_> = names.iter().map(|name| format!("&mut {name}")).collect();
+        let call = format!("{path}({})", passed.join(", "));
+        let mut back = if self.status { vec!["status".to_owned()] } else { vec![] };
+        back.extend(self.lent.iter().map(|k| if *k == Lent::Input { "Native::Unread { thing: input.inner.raw.thing }".into() } else { k.names().1.to_owned() }));
+        let call = if self.status { format!("let status := {call}") } else { call };
+        let back = nested(back, "(", ")");
+        (format!("    // `main` with a page for its input.
+    fn started(page: List<u8>{params}) → {result} {{\n{owned}        {call};\n        {back}\n    }}
+
+    // Linux gives the page with unknown bytes in it, so zeros come first.
+    fn start(page: List<u8>{params}) → {result} {{ started(std::data::list::copied::copy_over(page, Native::zero_page), {}) }}\n\n", names.join(", ")), "start".into())
+    }
+}
+
+/// The file, and the proof about it.
+pub(crate) struct Program { pub file: Vec<u8>, pub proof: String }
+
+pub(crate) fn report() -> String {
+    format!("{TARGET}\nProved: when Linux starts the program, that asks for what `main` in Heather asks for, and then for its\nend. docs/trust-base.md lists what is assumed about Linux.")
+}
+
+/// Whether only a program can pass something for this parameter.
+pub(super) fn only_here(param: &str, params: &[(String, String)]) -> bool { Lent::of(param, params).is_some() }
+
+/// Whether a file has a `main`. One that can't be read may have it where the error is, and `make` says what is wrong there.
+pub(crate) fn there(source: &str) -> bool {
+    let ast = parse_file(source);
+    !ast.errors.is_empty() || function(&ast, "main").is_some()
+}
+
+/// Compile `main` with all that it calls, and have the kernel check the proof about it.
+pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_>, keep_proof: bool) -> Result<Program, String> {
+    let exports = std::slice::from_ref(main);
+    let questions = Questions::new(roots, exports, keep_proof, &PROGRAM)?;
+    questions.ask(workspace, |client| {
+        let refuse = |why: &str| refusal(main, why);
+        let mut code = Code::default();
+        let (function, shape) = questions.main(client, main, &questions.modules[0], &mut code)?;
+        let mut all = Vec::new();
+        code.add_called(&mut all, &function.calls, 0, CALLS);
+        let parts: Vec<_> = all.iter().map(|r| r.part.clone()).chain([function.part()]).collect();
+        let names: Vec<_> = shape.lent.iter().map(|k| k.written()).collect();
+        let definitions = format!("{RULES}\n{}{}    // The program: all its routines, and what `main` is lent.
+    fn whole → Native::Standalone {{
+        Native::Standalone {{
+            target: Native::Target::usual,
+            rules: rules,
+            parts: [{}],
+            name: main::native.routine.name,
+            buffer: {},
+            lent: [{}],
+            status: {},
+        }}
+    }}\n\n", shape.starts(&format!("{}::main", questions.modules[0])).0, natives(&function, &code), parts.join(", "), shape.page(), names.join(", "), shape.status);
+        let mut trial = client.elaborate(&questions.question(&format!("{definitions}    fn outcome → Nat {{ whole.outcome }}\n")))?;
+        let last = trial.len() - 1;
+        let file = match &text(&mut trial, last).map_err(|e| refuse(&e))?[..] {
+            [1, file @ ..] if !file.is_empty() => file.to_vec(),
+            [1, ..] => return Err(refuse("a file can't hold it: it is too large")),
+            [0] => {
+                // Some routine has no code. Looking at each by itself gives the reason.
+                questions.compile_all(client, exports, &mut [function], &mut code)?;
+                return Err(refuse("the compiler gave no answer"))
+            }
+            [0, why @ ..] => return Err(refuse(&String::from_utf8_lossy(why))),
+            _ => return Err(refuse("the compiler gave no answer")),
+        };
+        let proof = proof(&questions.head, &definitions, &function, &shape, &code, &file);
+        client.elaborate(&proof).map_err(|e| {
+            let e = e.to_string();
+            if e.contains("ran out of steps") { refuse(&too_long("this one")) }
+            else { io::Error::other(format!("the kernel doesn't accept the proof about this program, which is a mistake in Heather:\n{e}")) }
+        })?;
+        Ok(Program { file, proof })
+    })
+}
+
+impl Questions {
+    /// Read `main`, and see what it is lent and what it returns.
+    fn main<'a>(&self, client: &Client<'_>, export: &Export<'a>, module: &str, code: &mut Code) -> io::Result<(Compiled<'a>, Shape)> {
+        let refuse = |why: &str| refusal(export, why);
+        let path = format!("{module}::{}", export.name);
+        let (signature, params) = self.source(export, module)?;
+        // The parameters say all that a program has to know, so nothing else is asked first.
+        let mut lent = Vec::new();
+        for (_, text) in params.iter().filter(|p| !is_reader(&p.1)) {
+            let Some(k) = Lent::of(text, &params) else {
+                return Err(refuse(&format!("a program has nothing to pass for `{text}`. It can lend `input: &mut Input<File<StandardInput>>`, `out: &mut Output` and `errors: &mut Errors`")))
+            };
+            if lent.contains(&k) { return Err(refuse(&format!("it takes `&mut {}` twice, and a program has one", k.names().0))) }
+            lent.push(k);
+        }
+        let result = signature.rsplit_once(')').and_then(|(_, rest)| rest.trim().strip_prefix(['→', '-'])).map(|ty| ty.trim_start_matches('>').trim());
+        let status = match result {
+            None | Some("" | "Unit" | "()") => false,
+            Some("u8") => true,
+            Some(ty) => return Err(refuse(&format!("it returns `{ty}`, and a program can only return its exit status, a `u8`"))),
+        };
+        let shape = Shape { lent, status };
+        let (before, path) = shape.starts(&path);
+        let said = |e: io::Error| e.to_string().replace(&format!("{module}::"), "");
+        let mut trial = client.elaborate(&self.question(&format!("{before}    fn code → Native({path}) {{ by read }}\n"))).map_err(|e| refuse(&said(e)))?;
+        let last = trial.len() - 1;
+        let calls = code.callees(&mut trial, last, NEEDS).ok_or_else(|| refuse("the reader's answer isn't code"))?;
+        let number = trial.body(last).and_then(number);
+        let main = Compiled { name: "main", path, signature, params: vec![], ways: vec![], number, calls, guard: None, separate: None, answer: Answer::default() };
+        Ok((main, shape))
+    }
+}
+
+/// The module that says what the file is.
+fn proof(head: &str, definitions: &str, main: &Compiled<'_>, shape: &Shape, code: &Code, file: &[u8]) -> String {
+    let given: Vec<_> = shape.lent.iter().map(|k| k.given()).collect();
+    // The status comes first, and lending gives each thing back.
+    let count = given.len() + usize::from(shape.status);
+    let back: String = (0..count).map(|i| {
+        let at = match (i, i + 1 == count) { (_, true) => format!("after{}", ".snd".repeat(i)), _ => format!("after{}.fst", ".snd".repeat(i)) };
+        format!("({at}{}, ", if i == 0 && shape.status { "" } else { ".thing" })
+    }).collect();
+    let back = format!("{back}(){}", ")".repeat(count));
+    let page = shape.page() > 0;
+    let call = |page: &str| if given.is_empty() { main.path.clone() } else if page.is_empty() { format!("{}({})", main.path, given.join(", ")) } else { format!("started({page}, {})", given.join(", ")) };
+    let runs = format!("Native::runs(main::native, program, Native::link(main::native, program, Refl(), {}))", linked(&main.calls));
+    let passed: Vec<_> = page.then(|| "xs, (Native::page_small(xs, long), ())".to_owned()).into_iter().chain(given.iter().map(|g| format!("{g}, ((), ())"))).collect();
+    let runs = if passed.is_empty() { runs } else { format!("{runs}({})", passed.join(", ")) };
+    // With zeros in the page it does the same, whatever was there.
+    let returns = if page {
+        format!("λ o xs long => Native::along(λ(page: List<u8>) => Native::Returns(program)(whole.routine, Native::main_given(whole.buffer, whole.lent, xs, o), Inl({{
+            let after := {};
+            {back}
+        }})), Native::zeros_over(xs, long), {})", call("page"), runs)
+    } else { format!("λ o _ _ => {runs}") };
+    let call = call(if page { "Native::zero_page" } else { "" });
+    format!("// `heather build` wrote this together with a program. It says what that file is, and
+// `heather check` proves it again.
+{head}
+namespace Proof {{
+{definitions}    fn program → Native::Program() {{ Native::program_of(whole.parts) }}
+{}
+    // The status that `main` returns, and how the things of the program are then.
+    fn main → whole.Main {{
+        λ o => {{
+            let after := {call};
+            {back}
+        }}
+    }}
+
+    theorem does: whole.Does(main) {{ Native::Standalone::Does::mk(⟨_, Refl()⟩, {returns}) }}
+
+    fn file → List<u8> {{ {} }}
+
+    // The compiler makes this file.
+    theorem passes: whole.passes(file) = true {{ chain(Refl(), Refl()) }}
+
+    // Whoever starts the file gets what `main` says.
+    theorem made: whole.Made(main, file) {{ whole.made(main, does, file, passes) }}
+}}
+", links(code), literal(file))
+}
