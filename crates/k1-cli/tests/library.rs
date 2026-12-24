@@ -71,14 +71,15 @@ const RESULTS: &[(&str, &str, &str)] = &[
         list_join_assoc option_join_assoc nat_comp_example"),
     ("std", "std::data", "XorFilter::no_false_negatives uf_find_is_root uf_find_compress_valid uf_union_parents \
         eg_close_agrees eg_preview_spec eg_winner_minimum eg_advance_exact cc_undo_restore cc_close_connected_sound \
-        cc_rollback_close FenwickTree::prefix_add FenwickTree::prefix_of nth_window nth_put_window seg_lookup_modify_other seg_query_modify TreeMap::get_insert \
-        TreeMap::get_remove TreeMap::to_map_insert TreeMap::to_map_remove TreeMap::depth_bound \
+        cc_rollback_close FenwickTree::prefix_add FenwickTree::prefix_of nth_window nth_put_window seg_lookup_modify_other seg_query_modify SummaryMap::get_insert \
+        SummaryMap::get_remove SummaryMap::to_map_insert SummaryMap::to_map_remove SummaryMap::depth_bound SummaryMap::mem_overlapping SummaryMap::overlaps_iff \
         TrieMap::ext TrieMap::to_map_insert TrieMap::to_map_merge TrieMap::to_map_intersect TrieMap::to_map_difference \
         TrieMap::get_starting_with TrieMap::longest_is_longest \
         MinHeap::items_rest MinHeap::first_least MinHeap::in_order_of PriorityQueue::get_insert PriorityQueue::first_least \
-        PriorityQueue::get_first TreeMap::first_least Deque::to_list_pop_front Deque::to_list_pop_back \
+        PriorityQueue::get_first SummaryMap::first_least Deque::to_list_pop_front Deque::to_list_pop_back \
         UnionFind::union_joins Equalities::explain_walks Equalities::explain_given Equalities::walk_equal Equalities::equal_values buf_undo \
         rh_lookup_some_iff finite_image_union tree_image_composition tree_of_list_image span_minus_has"),
+    ("std", "std::sys", "verify_reg_iff"),
     ("std", "std::text", "Utf8::decode_iff Utf8::encode_injective Utf8::valid_iff Utf8::valid_up_to_is Regex::utf8_string \
         List::distance_way List::distance_least List::distance_symm List::distance_triangle List::distance_end EditRow::distance_is"),
 ];
@@ -119,11 +120,11 @@ fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEP
 
 /// Proofs about words rely on the arithmetic of the fast kernel, and the small
 /// one counts in unary. A few steps are enough to tell which they are. Some of
-/// these would finish with more. In `std/number` that is 63 of 521: 40 compute
+/// these would finish with more. In `std/number` that is 63 of 695: 40 compute
 /// with numbers, and 23 are `ring` on `Mod(n)` and equations of functions. In
 /// `std/finite` and `std/graph` it is 79: 21 compute examples, and the others
-/// are about pairs, sets and tables. In `std/memory` it is 71, nearly all about
-/// hash tables, which are structures that hold finite maps. With 20 times the
+/// are about pairs, sets and tables. In `std/memory` it is 71 about its hash
+/// tables, which are structures that hold finite maps. With 20 times the
 /// steps, 36 of the 79 finish and 26 of the 71. The trees, tries,
 /// heaps and union-find in `std/data` have 46 for the same reasons, and
 /// Fenwick trees and windows 12 more. The UTF-8 check has 28 and the edit
@@ -131,9 +132,38 @@ fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEP
 /// among them the program with one row: sums of words are counted in unary
 /// (issues/small-kernel-opens-structures-first.md). In `std/world` it is 47, and 4
 /// in `std/core/source`: texts, a `match` on error numbers, and equations of loops
-/// (issues/small-kernel-repeats-shared-terms.md).
+/// (issues/small-kernel-repeats-shared-terms.md). `std/data/lanes`, and SHA-2 by
+/// four, have 37 for the last reason: loops over buffers and what is proved of them.
+/// The heap in `std/memory`
+/// has 134: it computes with words, and more steps help few of them. One more
+/// case in the small kernel would leave 92 of those
+/// (issues/small-kernel-opens-numbers-under-succ.md).
 #[test]
 fn the_rest_of_std_in_the_small_kernel() {
     let done: Vec<_> = MATHEMATICS.into_iter().chain(["std/category", "std/cost"]).collect();
-    check("std", &["std"], &done, 5_000_000, 521)
+    check("std", &["std"], &done, 5_000_000, 695)
+}
+
+/// What `omega` proves about a shift. The small kernel would never finish if it
+/// had to open the word to see that `mul(pow(2, 9), x)` is `512 * x`.
+#[test]
+fn shifts_in_the_small_kernel() {
+    let file = std::env::temp_dir().join(format!("heather-shifts-{}.k1", std::process::id()));
+    let run = |args: &[&str]| {
+        let out = Command::new(binary()).current_dir(ROOT).args(args).arg(&file).output().unwrap();
+        let text = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
+        assert!(out.status.success(), "{text}");
+        text
+    };
+    run(&["wire", "crates/k1-cli/tests/shifts.hthr", "--root", "lib", "-o"]);
+    let text = run(&["replay", "--partial", "--json", "--fuel", "200000"]);
+    fs::remove_file(&file).unwrap();
+    let ids = |key: &str| {
+        let list = text.split(&format!("\"{key}\":")).nth(1).unwrap().trim_start_matches('[');
+        list.split([']', '}']).next().unwrap().split(',').filter_map(|id| id.trim().parse::<usize>().ok()).collect::<Vec<_>>()
+    };
+    let theorems = include_str!("shifts.hthr").lines().filter(|line| line.starts_with("theorem")).count();
+    let first = ids("entries")[0] - theorems;
+    let unfinished: Vec<_> = ids("unfinished").into_iter().chain(ids("dependent")).filter(|&id| id >= first).collect();
+    assert!(unfinished.is_empty(), "{unfinished:?} of the theorems from {first} on");
 }

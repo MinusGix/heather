@@ -79,6 +79,22 @@ namespace Elf {
         append(first, append([Native::call_line(Native::from_to(n, 5, n + (5 + Native::code_size(last)) + start))], last))
     }
 
+    theorem encoded_ins(is_: List<Native::Ins>): Native::From_encoder(ins_lines(is_)) {
+        match is_ {
+            Nil => (),
+            Cons(_, _) with (ih) => Native::encoded_both(_, _, Native::encoded_lines(_), ih)
+        }
+    }
+
+    theorem encoded_ask: Native::From_encoder(ask_linux) { Native::encoded_lines([Instr::far(FarInstr::syscall)]) }
+
+    theorem encoded_after(home: Linear, size: Nat): Native::From_encoder(after_call(home, size)) { Native::encoded_both(ins_lines(answer_code(home, size)), _, encoded_ins(_), Native::encoded_both(ask_linux, _, encoded_ask, Native::encoded_both(ins_lines(end_request), ask_linux, encoded_ins(_), encoded_ask))) }
+
+    theorem encoded_call(by_: Bits(64), ls: List<AsmLine>, h: Native::From_encoder(ls)): Native::From_encoder(append([Native::call_line(by_)], ls)) { (Inl(Refl()), h) }
+
+    // The start code is what the encoder gives, except for the call, whose bytes are written by hand.
+    theorem encoded_start(ws: List<Bits(64)>, home: Linear, size, start: Nat): Native::From_encoder(start_lines(ws, home, size, start)) { Native::encoded_both(ins_lines(give_words(ws)), _, encoded_ins(_), encoded_call(_, _, encoded_after(home, size))) }
+
     // ## Instructions one after another
     theorem ins_run({ own: Rights }, f: Native::Frame(own), is_: List<Native::Ins>): (la: Linear) → (s: Native::Mach) → (v: View) → Native::Runs_(own, f, is_, s) → Native::Holds(own, f, s, v) → v.rip = la → Native::Lines(own, la, ins_lines(is_)) → Native::Gets(own, Native::frame_shown(f), v, Native::after_bytes(la, Native::code_size(ins_lines(is_))), Native::after_all(is_)(s)) {
         match is_ {

@@ -15,7 +15,8 @@ On the test programs, compiled code does everything that `gcc -O2` does without 
 - Checked in full on fff4ceeae, with master 8170ef8b8 and machine code 7a5e19f64: 1164 tests passed and none failed.
 
 ## Remaining
-- Facts that are proved in the source don't reach the optimizer (question 301), and nothing is known at the start of a loop's round ([[dataflow-checked-fixpoints]]).
+- A fact that is proved in the source counts where the program says `proved(h)`. The reader could add `known` for each hypothesis by itself (question 301).
+- Nothing is known at the start of a loop's round ([[dataflow-checked-fixpoints]]).
 - 64-bit divisions by a constant stay divisions (question 300).
 - Overwritten stores stay ([[bytes-level-passes]]).
 - The report doesn't name rules, or the place in the source ([[optimizer-rules-as-theorems]]).
@@ -24,10 +25,10 @@ On the test programs, compiled code does everything that `gcc -O2` does without 
 - Tests on one value inside each other are the most expensive thing to optimize. `utf8_valid` needs half of the steps that a build may use.
 
 ## Decision
-Questions 30 to 34 at the end of [the design](../docs/native/compiler-design.md#19-open-questions), each with a recommendation.
+Questions 300 to 304 at the end of [the design](../docs/native/compiler-design.md#19-open-questions), each with a recommendation.
 
 ## Resume
-Question 31 first: it is small, and other areas need the same. Then what holds in every round, with `hi <= n` in `lower_bound` as the example.
+What holds in every round, with `hi <= n` in `lower_bound` as the example. Then stores that are overwritten, and then names and places in the report.
 
 ## Handoff
 - `lib/native/optimize/`: `graph` to `grow` are the e-graph, `walk` the one pass with its theorem, `planner` and `steps` the guesses, `standard` and its neighbours the rules, `missing` the report.

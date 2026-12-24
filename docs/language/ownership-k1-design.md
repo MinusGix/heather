@@ -16,7 +16,7 @@ Updating a list gives a new list. The machine wants to write over the old one. T
 - **The owner is always current.** `*r := 5` updates `xs` at that moment, in the meaning as on the machine.
 - **So references are ordinary data.** A function can return one. A struct, an `Option` or a `Vec` can hold them. They need no rule of their own.
 - **On the machine a reference is an address.** The one danger is that the thing at the address has moved or is gone. That is all the check looks for.
-- **You write no lifetimes inside a function.** The check finds everything, and it has an answer for every program. That is a theorem (`never_stuck`), so "the compiler couldn't work it out" doesn't exist.
+- **You write no lifetimes inside a function.** The check finds everything, and it always ends with an answer: the program passes, or here is the reason. (One of the reasons is "this loop didn't settle". I know of no program that gets it, but haven't proved that there is none. §7)
 - **What passes is right.** That is a theorem too (`references_right`).
 
 ## 2. What a reference is
@@ -357,7 +357,7 @@ round 1:  a is good at the start, and spoiled at the end   → take that out
 round 2:  a is spoiled at the start: `*a := 5` is refused
 ```
 
-Each time the table gets smaller, and it is finite. So this always ends. No guess is involved. *Proved:* `never_stuck`, for every program and every table.
+Each time the table gets smaller, and it is finite. So this ends, and no guess is involved. All the examples need two rounds. (That it always settles was proved for the first check, but not yet for the one with the short table. §7)
 
 **A proof of your own** goes in where two places are compared: `swap(&mut xs[i], &mut xs[j])` asks for `i ≠ j`. `omega` often finds it, for example after `if i != j`. If it doesn't, you give it.
 
@@ -512,7 +512,7 @@ I worked this out on paper. Nothing of it is built or proved. The old compiler's
 
 ## 7. What is proved
 
-**The theorem,** `references_right`, in words:
+**The theorem,** `references_right` in [`check_right.hthr`](../../examples/compiler-sketch/references/check_right.hthr), in words:
 
 > Take a program in which every routine passes the check, and start with memory that holds what its owners are. Whenever a routine means something, that is, whenever its run on values and places ends in a state `u`, the machine has a run on addresses and stores that ends too, and:
 > 1. memory holds what the owners are in `u`, each cell at an address of its own,
@@ -528,20 +528,16 @@ address of its place*. So names have nothing to do with each other, until someth
 **What the prototype taught**
 
 - **Returning and storing cost nothing extra.** They are the same case as a local reference: a place in what was lent. I had expected that to be the hard part.
-- **The hard part is calls,** about 1,600 of the 5,800 lines without the short table. After a call, memory consists of what the routine left and what it never saw, and one has to show that the two fit together. A routine sees only its own trees, so this is proved once.
+- **The hard part is calls,** about a quarter of the proof. After a call, memory consists of what the routine left and what it never saw, and one has to show that the two fit together. A routine sees only its own trees, so this is proved once.
 - **Loops were easy** (about 40 lines), because the table only shrinks.
-- **I expected fewer than 2,000 lines.** The reason isn't a rule that grew cases. No construct needs another one's proof. Memory as trees of blocks has eleven conditions, and the calls and the two built-in routines each show all of them. The formatter's wide layout does the rest.
+- **I expected fewer than 2,000 lines** for the rules alone, and it is more. The reason isn't a rule that grew cases. No construct needs another one's proof. Memory as trees of blocks has eleven conditions, and the calls and the two built-in routines each show all of them. The formatter's wide layout does the rest.
 - **A first version refused `longest`.** The routine wasn't told that its unused registers hold no reference. That was one line in the check, and the proof took the change.
-- **Every test is needed.** I weakened the check in 23 ways, one at a time, and in 22 more after later changes. Each time a proof failed. The short table has a count of its own, in the next section.
 - **Two names for one field cost little.** `swap(it.next(), it.next())` and the rule of §2 were the last two gaps. The first took about 700 lines, nearly all for calls, and the second about 240, since it is a layer on top. That is 22% more in all, and no older proof had to be thought out again.
-- **The full table is too slow, and a short one is fast enough.** That is the next section.
+- **The rules aren't a fast check.** The one that is run has a shorter table, and is proved to say no more than the rules. That is the next section.
 
 ### A function with 100 names
 
-The first table is a full square: an entry for every two names, and every operation makes all of them again.
-
-**A number here was wrong.** I had written that one operation takes about 400,000 steps of the kernel with 11 names. That was measured on a variant that is gone. In straight code an operation takes some thousands (about 3,000 for a load and 14,000 for a call), because the kernel only works out the entries that somebody asks for. The trouble comes with a loop, which
-compares two whole tables and so asks for every entry, back through all operations before it. With 10 names that takes 5 million steps, and with 50 it isn't done after 2,000 million.
+The rules know something about every two names. Written down like that, 100 names need a square of 10,000 entries, and a loop asks for all of them. My first check did that, and with 10 names one loop took 5 million steps of the kernel.
 
 **The short table** has a row for each name, with only the names that it *may have to do with*. What isn't in the row is apart:
 
@@ -552,33 +548,32 @@ let b := &mut r[1];                   b:  r, xs        (0 ≠ 1, so not a)
 let n := 5;                           n:  –
 ```
 
-A new name writes its own row, and one entry in the row of each name that it has to do with. Using a name looks at its own row and at those names. Two rows that meet are merged. What two older names have to do with each other never changes, unless one is an owner. So a loop compares the owners' rows, and for the others only looks if they are still there.
+A new name writes its own row, and one entry in the row of each name that it has to do with. Using a name looks at its own row and at those names. What two older names have to do with each other never changes, unless one is an owner. So a loop compares the owners' rows, and for the others only looks if they are still there.
 
-Measured with everything in the table worked out, in millions of kernel steps. 100 million are allowed for a function, and the machine here does 30 to 45 million in a second:
+A variable that gets a new value gets a new name, and the old one stays in the table. So each name means one thing for good. Beside the rows the check keeps a list that says which name each variable has now.
 
-| Names | 10 | 50 | 100 | 100, and then a loop |
+**The whole check** ([`check.hthr`](../../examples/compiler-sketch/references/check.hthr), 535 lines) goes through a program once with this table, and the theorem above is about this check. The rules ([`rules.hthr`](../../examples/compiler-sketch/references/rules.hthr)) are the statement that people read. They aren't run.
+
+Measured in millions of kernel steps, for a whole function (the machine here does 20 to 45 million in a second):
+
+| What the function makes | 10 | 20 | 40 | 40, and then a loop |
 | --- | --- | --- | --- | --- |
-| numbers, one reference | 0.02 | 0.09 | 0.18 | 0.3 (5 ms) |
-| places in one array, all apart | 0.07 | 1.0 | 3.2 | 3.2 (73 ms) |
-| places in one array, nothing known, so each ends the one before | 0.08 | 1.7 | 6.9 | 7.0 (202 ms) |
-| each inside the one before | 0.12 | 3.6 | 16.1 | 13.9 (416 ms) |
-| places in one array, each stored in another owner | 0.6 | 5.6 | 16.6 | |
+| numbers | 0.01 | 0.02 | 0.04 | 1.1 (23 ms) |
+| places in one array, nothing known, so each ends the one before | 0.09 | 0.3 | 1.1 | 2.0 (43 ms) |
+| places in one array, each with a proof that it is apart from the others | 0.1 | 0.3 | 1.2 | 2.1 (48 ms) |
+| places, each inside the one before | 0.1 | 0.5 | 1.9 | 2.9 (70 ms) |
+| calls of `append` on one list | 0.7 | 1.3 | 2.5 | 2.7 (57 ms) |
+| calls of `it.next()`, with all results still in use | 3.4 | 9.6 | over 20 | over 20 |
 
-So the goal of step 2, 100 names in a second, is reached with some room. One more operation on a finished table takes between 2,000 and 300,000 steps.
+With 100 names and then a loop: 3 million for numbers (77 ms) and 9 million for the second line (0.4 s). The third and fourth go over the 20 million where my measuring tool stops, so they take about a second or more. Five nested loops take 3.6 million (82 ms).
+
+The last line is the weak one. Twenty results of `next` that are all kept have to be apart from each other, and each call asks about all of them. A loop over an iterator keeps only one, and `for x in xs.iter_mut() { *x += 1; }` takes 0.8 million.
 
 **What still touches many entries,** and why:
 
-- *A name that has to do with many others.* It has as many entries as such names, and making, using or storing it goes through them. In the fourth line all 100 names have to do with each other, so there the short table is a square too. I see no way around that which keeps the facts.
+- *A name that has to do with many others.* It has as many entries as such names. If all have to do with each other, the short table is a square too. I see no way around that which keeps the facts.
 - *Storing into an owner* goes through the names that have to do with the owner, and those that have to do with what is stored.
 - *`far`, your own proofs that places are apart.* For 100 places in one array the list itself has 5,000 entries. A real program should say `i ≠ j` once for a range (step 6).
-
-**What is proved** about the short table, [`table.hthr`](../../examples/compiler-sketch/references/table.hthr):
-
-- `short_right`: after every operation, storing a reference included, it says no more than the rules of §5. So what is proved for the rules about places and memory holds for it.
-- `call_world`: the same behind a call, down to the machine.
-- `way_right`: the same where two ways meet. The machine at the end of either way is one that the new table allows.
-- `loop_right`: the test at a loop is enough, for every round.
-- `one_or_apart`: the bold sentence of §2, for two names of the table.
 
 **Three things came out simpler than expected:**
 
@@ -591,29 +586,29 @@ let r = if c { &mut xs[5] } else { &mut ys[6] };        r:  xs, ys
 
 - *A loop looks for its own start.* The table before the loop may know too much, as with `r = &mut *(*r).next`, which is only sure to lie somewhere below. The check goes once through the body, joins the two ends, and tries again with that. Which start it finds doesn't matter for the proof, only that the test passes.
 
-**What isn't proved: whose turn it is.** The rules keep two kinds of things: which addresses are good and what is apart, and which name may be used next (Rust's rule, that using `a` ends what was taken from it). The theorems above are about the first. That is what memory depends on. The second is proved for the
-rules (`one_at_a_time`), and for the short table only as `one_or_apart`. That an operation or a call also *ends* all that it should is only compared with the rules, by examples (16 of them with calls) and by random programs (below).
-This gap matters. I weakened the new parts in 31 ways, one at a time. 26 stopped a proof and one an example, but four passed, all about turns. Looking for examples that catch them, I found a mistake of my own:
+**Whose turn it is.** The rules keep two kinds of things: which addresses are good and what is apart, and which name may be used next (Rust's rule, that using `a` ends what was taken from it). Memory depends on the first only. The second is easy to get wrong without noticing, because nothing breaks at once. I had such a mistake in an earlier version:
 
 ```heather
 fn keep(r: &mut &mut Node, x: &mut Node) { let y = &mut *x; *r = y; (*x).size = 0; }
 ```
 
-Using `x` ends `y`, but `*r` still holds it. The rules see that, and the short table called the owner of `*r` usable. It is right now, and each of the four has an example that catches it. Step 2 should start with this proof.
+Using `x` ends `y`, but `*r` still holds it, and the check called the owner of `*r` usable. Now the second kind is proved as well: an operation (`turn_right`) and a call (`call_turn_right`) end every name that the rules end. `one_at_a_time` follows for the whole check. Two more theorems are about the edge of a routine. It may count on a turn at its start only if the caller has it to give (`start_turn`), and promise one at its end only if it still has it (`finish_turn`).
 
-**Random programs,** compared with the rules: 501 with a call and 555 with two ways that meet, up to 14 operations each. All agree. With my old mistake put back, 8 of 111 differ. Of the four weakenings that no proof stopped, the random programs find two. The other two are only caught by an example, so random programs don't replace the proof.
+**Every test is needed.** I weakened the table in 35 ways and the check in 33, one at a time. Each of the 68 stops a proof now. Four about calls had passed before, and that is how I found the mistake above. Two more passed this time, until `start_turn` and `finish_turn` were there.
 
-**What a call costs:** with 10 names in the table about 0.1 million steps, with 50 about 0.35 million (some 25 ms). It is one new row, and one pass over the names that have to do with what is lent.
+**What only measuring found.** A row also says where its place may come from. That was a list, and each call put it behind itself, so it doubled with every call. Everything was proved and right, and after ten calls a loop didn't finish. Now it is a set, and `twenty_calls` in the examples watches it.
 
-The short table is about 600 lines, with about 3,400 lines of proof. Calls are 1,000 of all these. The rules and their proofs didn't change, except for one more refusal that the comparison showed to be missing: `*r = x` where using `r` ends `x`, as in
-`let b := &mut a[i]; *a := b` (`stored_into_itself`). Memory stayed right there, but `b` was used after it had ended.
+**One thing got weaker: loops.** For the old check it was proved that every loop settles (`never_stuck`). The new one counts the rounds and refuses a loop that needs too many, with a message of its own (`restless`). All my examples settle in two rounds, and the limit is never below a hundred. It should be more than enough, since a round that isn't the last always loses something. But that is an argument and not a theorem.
+
+**Sizes.** What a compiler runs is the table and the check, 1,200 lines. The rules, with the meaning of programs and the machine, are 1,300. The proofs are 10,600, of which 2,800 are for the rules, 5,400 for the table, and 2,400 for the whole check. The examples are 800.
 
 **What is left out, or weaker than it sounds**
 
 - *Not there at all:* `&T`, ranges, `enum`s, owners that are local to a function, traits, threads, freeing, and running out of memory.
 - *Types.* A run on values that makes no sense, like reading a number where a reference is, has no meaning, so the theorem says nothing about it. One such condition was missing in the check and is there now: what a lent thing points to has to be lent too (`along_right`, and `list_not_lent` is refused). In
   Rust this is a lifetime bound. One won't have to write anything: what a lent thing points to goes along by itself. `it.next()` lends the list too.
-- *The short table* isn't in the whole check yet. Each of its steps is proved, but the check that walks through a program (`flow`), and `references_right`, still use the full one. And whose turn it is is only compared (see above).
+- *That every loop settles* isn't proved for the check with the short table (see above).
+- *That nothing is refused needlessly* isn't proved. The rules and the table are compared on 25 examples, and earlier on about 1,000 random programs, without a difference.
 - *`swap` of trees that hold references* is refused. The rule "what is stored in it points elsewhere and goes along unchanged" is missing.
 - *The run on the machine exists,* but I didn't prove that it is the only one. The machine does one thing at each step, except for which free block it takes.
 - Memory is blocks of words, not bytes.
@@ -817,7 +812,7 @@ Each step is useful if the next one never comes.
 | | Step | Strong when | Touches | Needs |
 | --- | --- | --- | --- | --- |
 | 1 | **The reader makes one loop** for all values | `sort` compiles, and no loop, call or `if` appears twice | reader's files | `claude/reader`. [Settled](../../issues/native-reader-one-loop-for-all-values.md) |
-| 2 | **Places in the compiler's language,** and the check for it, with a reason for each refusal | the programs of §3 without ranges, in the real language. The theorem and `never_stuck` for it. Five nested loops check quickly. The check walks through a program with the short table (§7), which does 100 names in half a second. Its steps are proved. Still to do: the walk itself, and the proof of whose turn it is. A function's own variables can own things and hold references: five free places at one time | new `lib/native/owning/`; [thirteen operations and two types](../native/place-operations.md) in `op.hthr` | no objections from reader (**none**, 2026-12-24), optimizer and machine code |
+| 2 | **Places in the compiler's language,** and the check for it, with a reason for each refusal | the programs of §3 without ranges, in the real language. The theorems of §7 for it. Five nested loops check quickly, and so do 100 names. The prototype has all of that for its small language, so this step is moving `table.hthr` and `check.hthr` over, with their proofs, and adding what the real language has more of. Still open: that every loop settles. A function's own variables can own things and hold references: five free places at one time | new `lib/native/owning/`; [thirteen operations and two types](../native/place-operations.md) in `op.hthr` | no objections from reader (**none**, 2026-12-24), optimizer and machine code |
 | 3 | **`&T`, types with several shapes, `move`** | the parser, `Option<&mut A>` as one word, `entry` | `lib/native/owning/` | step 2 |
 | 4 | **Down to addresses:** the code after the check, and the table as facts | a load moves over a store only with `apart`. Then no second check, by a theorem | `lib/native/owning/`, then `optimize/` and `machine/` by their threads | steps 2 and 3, calls in machine code |
 | 5 | **The surface:** references in results and fields, `move`, messages with source lines, the `T → T` reading | the messages of §5 from the command line. `iter_mut` in a proof is a `map` | elaborator, `lend.rs` | the notation thread |
@@ -830,7 +825,7 @@ The reader has read the operations and asked for two things. Both are right, and
 - **`nowhere`, a thirteenth operation.** It takes nothing and gives a place where nothing is allowed. In `let mut last: Option<&mut Node> = None;` a loop has to carry *some* place next to the bit that says `None`. On the machine it is 0. In the table it is a name like a number: its row is empty, and it may not be used.
 - **The length of a buffer or slice is a word next to the place,** and no operation that asks `owners`. In `while o < len(to) { out[o] := 7; … }` the name `to` is from before the loop. An operation would ask an old value of `owners`, and the check would refuse it, though the length can't have changed (the reader's branch has an issue for it, `native-length-of-changed-buffer`). A word has no such question. It fits slices too, which are a place, a start and a length.
 
-Step 2 should start by moving the prototype's `Path`, `Apart` and table over as they are. The proof about calls is the part to keep.
+Step 2 should start by moving the prototype's `Path`, `Apart`, table and check over as they are. The proof about calls is the part to keep.
 
 ### Answered by Minus
 

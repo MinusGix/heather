@@ -1,0 +1,385 @@
+// SYSCALL on the full machine: from 64-bit user code it takes the thread into the kernel, and changes none of
+// the registers and bytes that the thread uses, but for RCX and R11. This file is ours.
+import std::core::bool::{ impossible_ft };
+import x86::Thread::SysCall;
+import x86::Thread::BitIndex;
+import std::data::bitvec::bits;
+import std::tactic::ground;
+import x86::Std::List;
+import x86::Thread::Features;
+import std::core::loop::{ chain, flip };
+import std::num;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Table;
+import x86::Config::Config;
+import x86::Config::Quirk;
+import x86::Init::Basic;
+import x86::Insn::System::KernelEntry;
+import x86::Machine::Prog;
+import x86::Machine::Request;
+import x86::Sem::Access;
+import x86::Sem::ControlFlow;
+import x86::Sem::Registers;
+import x86::Sem::SegmentLoad;
+import x86::Sem::Segmentation;
+import x86::Sem::Sem;
+import x86::Sem::ShadowFrame;
+import x86::Sem::Stack;
+import x86::State::Cet;
+import x86::State::Control;
+import x86::State::Mode;
+import x86::State::Regs;
+import x86::State::Segment;
+import x86::State::Translation;
+import x86::Std::BitVec;
+import x86::Syntax::General;
+import x86::Syntax::Operand;
+import x86::Thread::Insn::Branches;
+import x86::Thread::Memory;
+import x86::Thread::Tree;
+import x86::Thread::View;
+import x86::Cycle;
+import x86::Isa;
+import x86::Fetch;
+import x86::Syntax::Instr;
+import x86::Thread::Follows;
+import x86::Thread::Decoded;
+import x86::Thread::Path;
+import x86::Thread::Placed;
+import x86::Decode::Decoder;
+import x86::Decode::Encodable;
+import x86::Thread::Single;
+import x86::Thread::Shows;
+import x86::Thread::Update;
+import x86::Machine::Processor;
+import x86::Config::Feature;
+import x86::State::Interrupt;
+import x86::Thread::Act;
+import x86::Thread::Ends::{ Refused, Views };
+import x86::Thread::Vecs;
+import x86::State::Regs;
+import x86::Thread::Instruction;
+import x86::Thread::Operands;
+import x86::Insn::Instr;
+import x86::Insn::StepTrap;
+import x86::Sem::Breakpoint;
+
+// From view `v`, every way to run one instruction of the full model asks the kernel for something at a view
+// in `A`, unless a page fault first sends the thread back to a view in `I`.
+fn Calls(own: Rights, v: View, I, A: Views) → Sort { (cpu: CpuModel, f: Frames, r: Regs) → View::Registers(v, r) → Offers(own.features, cpu, Regs::switches(r)) → Frames::Apart(own, f) → Prog::Runs(own, Frames::place(f), λ r' _ m => SysCall::Asked(A, r', m), λ e r' m => Refused(own, I, r, e, r', m), Isa::x86Isa(cpu, r, EntryPoint::instruction), r, v.mem) }
+
+namespace Prog {
+    // The computation asks for nothing but choices of the processor, and ends with a result in `P`.
+    fn Only<α>(P: α → Sort, t: Prog<α>) → Sort {
+        match t {
+            ret(a) => P(a),
+            exit(_) => Empty,
+            ask(q, k) with (rec) => match q generalizing (k, rec) {
+                choice(_) => (b: Bool) → rec(b),
+                _ => Empty
+            }
+        }
+    }
+
+    theorem only_mono<α>({ P, Q: α → Sort }, each: (a: α) → P(a) → Q(a), t: Prog<α>, h: Only(P, t)): Only(Q, t) {
+        match t generalizing (h) {
+            ret(a) => each(a, h),
+            exit(_) => h,
+            ask(q, k) with (rec) => match q generalizing (k, rec, h) {
+                choice(_) => λ b => rec(b, h(b)),
+                _ => h
+            }
+        }
+    }
+
+    theorem only_bind<α, β>({ Q: β → Sort }, f: α → Prog<β>, t: Prog<α>, h: Only(λ a => Only(Q, f(a)), t)): Only(Q, bind(t, f)) {
+        match t generalizing (h) {
+            ret(_) => h,
+            exit(_) => h,
+            ask(q, k) with (rec) => match q generalizing (k, rec, h) {
+                choice(_) => λ b => rec(b, h(b)),
+                _ => h
+            }
+        }
+    }
+
+    // It leaves the saved registers and the memory alone.
+    theorem only_runs<α>({ own: Rights }, { place: Placement }, { P: α → Sort }, { done: α → Regs → Bytewise → Sort }, { fault: Exception → Regs → Bytewise → Sort }, t: Prog<α>, s: Regs, m: Bytewise, ends: (a: α) → P(a) → done(a, s, m), h: Only(P, t)): Runs(own, place, done, fault, t, s, m) {
+        match t generalizing (h) {
+            ret(a) => ends(a, h),
+            exit(_) => false_elim(h),
+            ask(q, k) with (rec) => match q generalizing (k, rec, h) {
+                choice(_) => λ b => rec(b, h(b)),
+                _ => false_elim(h)
+            }
+        }
+    }
+}
+
+namespace Bits {
+    // None of these flags sets bit `q`.
+    fn leaves(q: Nat, p: Pair<Nat, Bool>) → Bool { (! beq(q, p.fst)) || (! p.snd) }
+
+    theorem flags_leave({ n: Nat }, q: Nat, h: q < n, flags: List<Pair<Nat, Bool>>, x: Bits(n), start: bit(x, q) = false, all: List::all(flags, leaves(q)) = true): bit(List::foldl(λ x p => setBit(x, p.fst, p.snd), x, flags), q) = false {
+        match flags generalizing (x, start, all) {
+            Nil => start,
+            Cons(p, rest) => {
+                have either: (c, b: Bool) → (((! c) || (! b)) = true) → (if c { b } else { bit(x, q) }) = false := λ c b h => match c generalizing (h) {
+                    true => match b generalizing (h) {
+                        true => impossible_ft(h),
+                        false => Refl()
+                    },
+                    false => start
+                };
+                have parts: (leaves(q, p) = true) ∧ (List::all(rest, leaves(q)) = true) := by ground(all);
+                flags_leave(q, h, rest, setBit(x, p.fst, p.snd), chain(setBit_at(x, p.fst, p.snd, q, h), either(beq(q, p.fst), p.snd, parts.left)), parts.right)
+            }
+        }
+    }
+}
+
+namespace SysCall {
+    // The bytes of the instruction.
+    fn bytes → List<Byte> { [0x0F, 0x05] }
+
+    // The thread is about to make a call.
+    fn Here(own: Rights, v: View) → Sort { Rights::Holds(own, v.rip, bytes) }
+
+    // Code that changes only registers, and leaves them in `P`.
+    fn Sets(env: Env, code: Sem(Unit), p: Regs, P: Regs → Sort) → Sort { Prog::Only(λ x => P(x.snd), code(env, p)) }
+
+    theorem and_then({ P: Regs → Sort }, env: Env, code: Sem(Unit), next: Unit → Sem(Unit), p: Regs, h: Sets(env, code, p, λ r => Sets(env, next(()), r, P))): Sets(env, Sem::bind(code, next), p, P) {
+        Prog::only_bind(λ x => next(x.fst)(env, x.snd), code(env, p), Prog::only_mono(λ _ h => h, code(env, p), h))
+    }
+
+    theorem if_so({ P: Regs → Sort }, env: Env, b: Bool, code: Sem(Unit), p: Regs, so: Sets(env, code, p, P), not: P(p)): Sets(env, Sem::when(b, code), p, P) {
+        match b {
+            true => so,
+            false => not
+        }
+    }
+
+    // Whether the processor has a quirk may depend on the processor.
+    theorem usually({ P: Regs → Sort }, env: Env, q: Quirk, code: Sem(Unit), p: Regs, so: Sets(env, code, p, P), not: P(p)): Sets(env, Sem::whenQuirk(q, code), p, P) {
+        have each: (b: Bool) → Sets(env, Sem::when(b, code), p, P) := λ b => if_so(env, b, code, p, so, not);
+        let usual := CpuModel::hasQuirk(env.cpu, q);
+        have lifted: (d: Option<Choice>) → Sets(env, Sem::bind(match d {
+            Some(d) => Sem::usually(d, usual),
+            None => Sem::pure(usual)
+        }, λ b => Sem::when(b, code)), p, P) := λ d => match d {
+            Some(_) => λ b => each(bne(usual, b)),
+            None => each(usual)
+        };
+        lifted(Quirk::liftedBy(q))
+    }
+
+    // What SYSCALL does to the registers `p`. RCX holds the address after it, R11 the flags. All other
+    // registers that the thread uses are as they were, and the privilege is no longer the user's.
+    record Enters(p, r: Regs) {
+        ring: beq(r.cpl, Segment::ring3) = false,
+        gpr: (g: Gpr) → beq(g, Gpr::rcx) = false → beq(g, Gpr::r11) = false → Table::get(r.gpr, g) = Table::get(p.gpr, g),
+        back: Table::get(r.gpr, Gpr::rcx) = p.rip,
+        vec: r.vec = p.vec,
+        kept: Regs::kept(r) = Regs::kept(p),
+        // No debugger steps through the kernel.
+        trap: r.systemFlags.tf = false
+    }
+
+    // The registers once the kernel's code segment is loaded. The processor may forget what MONITOR watched.
+    fn inside(p: Regs, cs: Segment, watched: Loc) → Regs { p with { cs = cs with { selector = cs.selector with { rpl = Segment::ring0 } }, cpl = Segment::ring0, monitored = watched } }
+
+    theorem loads_code({ P: Regs → Sort }, env: Env, q: Regs, cs: Segment, then: (watched: Loc) → P(inside(Regs::asUser(q), cs, watched))): Sets(env, SegmentLoad::setCode(cs, Segment::ring0), Regs::asUser(q), P) {
+        let p := Regs::asUser(q);
+        let enter := Sem::modifyRegs(λ r => r with { cs = cs with { selector = cs.selector with { rpl = Segment::ring0 } }, cpl = Segment::ring0 });
+        have forgets: Sets(env, SegmentLoad::noteFarTransfer, p, λ r => Sets(env, enter, r, P)) := usually(P := λ r => Sets(env, enter, r, P), env, Quirk::farTransferEndsMonitor, Registers::setMonitored(Nil), p, then(Nil), then(p.monitored));
+        have selects: Sets(env, SegmentLoad::selectCode(cs, Segment::ring0), p, P) := and_then(P := P, env, SegmentLoad::noteFarTransfer, λ _ => enter, p, forgets);
+        and_then(P := P, env, SegmentLoad::selectCode(cs, Segment::ring0), λ _ => SegmentLoad::widenFrom(p), p, selects)
+    }
+
+    // User code has no shadow stack to save. The kernel may have one, which starts empty.
+    theorem no_shadow({ P: Regs → Sort }, env: Env, cs: Segment, watched: Loc, q: Regs, then: (ssp: Bits(64)) → P(inside(Regs::asUser(q), cs, watched) with { ssp = ssp })): Sets(env, ShadowFrame::enterShadowFast(Regs::asUser(q)), inside(Regs::asUser(q), cs, watched), P) {
+        by_cet(λ p => ((ssp: Bits(64)) → P(inside(p, cs, watched) with { ssp = ssp })) → Sets(env, ShadowFrame::enterShadowFast(p), inside(p, cs, watched), P), λ c q then => {
+            let p := inside(Regs::asUser(q with { cr4 = q.cr4 with { cet = c } }), cs, watched);
+            have starts: Sets(env, Sem::when(Regs::shadowActive(p), ControlFlow::setSsp(bv(0, 64))), p, P) := if_so(P := P, env, Regs::shadowActive(p), ControlFlow::setSsp(bv(0, 64)), p, then(bv(0, 64)), then(p.ssp));
+            match c generalizing (starts, then) {
+                true => starts,
+                false => starts
+            }
+        }, q, then)
+    }
+
+    // The registers after all but the last step.
+    fn landed(p: Regs, cs, ss: Segment, watched: Loc, ssp: Bits(64)) → Regs { inside(p, cs, watched) with { ssp = ssp, gpr = Table::set(Table::set(p.gpr, Gpr::rcx, p.rip), Gpr::r11, Regs::rflags(p)), ss = ss, flags = Flags::ofBits(Regs::rflags(p) & BitVec::complement(p.fmask)), systemFlags = SystemFlags::ofBits(Regs::rflags(p) & BitVec::complement(p.fmask)), rip = p.lstar } }
+
+    theorem enters(p: Regs, trap: (landed(p, p.cs, p.cs, Nil, p.ssp)).systemFlags.tf = false, cs, ss: Segment, watched: Loc, ssp: Bits(64), t: Option<Tracker>): Enters(p, match t {
+        None => landed(p, cs, ss, watched, ssp),
+        Some(t) => Regs::withTracker(landed(p, cs, ss, watched, ssp), t)
+    }) {
+        have others: (g: Gpr) → (beq(g, Gpr::rcx) = false) → (beq(g, Gpr::r11) = false) → (Table::get(Table::set(Table::set(p.gpr, Gpr::rcx, p.rip), Gpr::r11, Regs::rflags(p)), g) = Table::get(p.gpr, g)) := λ g c r => chain(map_eq(λ(b: Bool) => if b { Regs::rflags(p) } else { if beq(g, Gpr::rcx) { p.rip } else { Table::get(p.gpr, g) } }, _, _, r), map_eq(λ(b: Bool) => if b { p.rip } else { Table::get(p.gpr, g) }, _, _, c));
+        match t {
+            None => Enters(ring = Refl(), gpr = others, back = Refl(), vec = Refl(), kept = Refl(), trap = trap),
+            Some(_) => Enters(ring = Refl(), gpr = others, back = Refl(), vec = Refl(), kept = Refl(), trap = trap)
+        }
+    }
+
+    // The flags that a user has don't ask for a trap, and SYSCALL only clears some.
+    theorem no_trap_flag(q: Regs): (landed(Regs::asUser(q), q.cs, q.cs, Nil, q.ssp)).systemFlags.tf = false {
+        let r := Regs::asUser(q);
+        have flags: Bits::bit(Flags::toBits(r.flags), 8) = false := Bits::flags_leave(8, by omega, _, bv(0, 64), Refl(), Refl());
+        have others: Bits::bit(SystemFlags::toBits(r.systemFlags), 8) = false := Bits::flags_leave(8, by omega, _, bv(0, 64), Refl(), Refl());
+        have all: Bits::bit(Regs::rflags(r), 8) = false := chain(BitVec::bit_at_bor(64, Flags::toBits(r.flags), SystemFlags::toBits(r.systemFlags), 8), by ground(flags, others));
+        chain(BitVec::bit_at_band(64, Regs::rflags(r), BitVec::complement(q.fmask), 8), map_eq(λ(b: Bool) => b && Bits::bit(BitVec::complement(q.fmask), 8), _, _, all))
+    }
+
+    fn last(p: Regs, ss: Segment) → Sem(Unit) {
+        <- Registers::setGpr(Gpr::rcx, p.rip);
+        <- Registers::setGpr(Gpr::r11, Regs::rflags(p));
+        <- SegmentLoad::setSegment(Seg::ss, ss);
+        <- Registers::setRflags(Regs::rflags(p) & (BitVec::complement(p.fmask)));
+        <- Sem::modifyRegs(λ s => s with { rip = p.lstar });
+        ControlFlow::setTracker(Tracker::waiting)
+    }
+
+    theorem finishes(env: Env, p: Regs, trap: (landed(p, p.cs, p.cs, Nil, p.ssp)).systemFlags.tf = false, cs, ss: Segment, watched: Loc, ssp: Bits(64)): Sets(env, last(p, ss), inside(p, cs, watched) with { ssp = ssp }, Enters(p)) {
+        let r := landed(p, cs, ss, watched, ssp);
+        if_so(P := Enters(p), env, Regs::tracking(r), Sem::modifyRegs(λ x => Regs::withTracker(x, Tracker::waiting)), r, enters(p, trap, cs, ss, watched, ssp, Some(Tracker::waiting)), enters(p, trap, cs, ss, watched, ssp, None))
+    }
+
+    // An address that fits passes the check of a jump.
+    theorem passes(env: Env, q: Regs, la: Linear, fits: Segmentation::canonical(Regs::asUser(q), la) = true): Stack::checkTarget(la)(env, Regs::asUser(q)) = Prog::ret(((), Regs::asUser(q))) {
+        let r := Regs::asUser(q);
+        have all: Segmentation::canonicalRange(r, la, 1) = true := chain(map_eq(λ(b: Bool) => b && Segmentation::canonical(r, Segmentation::lastByte(la, 1)), _, _, fits), eq_subst_r(λ(a: Linear) => Segmentation::canonical(r, a) = true, flip(Linear::plus_zero(la)), fits));
+        have linear: Segmentation::linear(r, Seg::cs, la, 1, AccessKind::execute) = Prog::ret(la) := chain(map_eq(λ(a: Linear) => Segmentation::checked(r, Seg::cs, a, 1), _, _, InHalf::start(q, Seg::cs, Refl(), la)), map_eq(λ(b: Bool) => if b { Prog::ret(la) } else { Segmentation::refuse(Seg::cs) }, _, _, all));
+        map_eq(λ(t: Prog<Linear>) => Prog::bind(Prog::bind(Prog::bind(t, λ a => Prog::ret((a, r))), λ x => InHalf::rest(r, Seg::cs, la, 1, AccessKind::execute, x.fst)(env, x.snd)), λ x => Prog::ret(((), x.snd))), _, _, linear)
+    }
+
+    theorem fast_target({ P: Regs → Sort }, env: Env, q: Regs, la: Linear, fits: Segmentation::canonical(Regs::asUser(q), la) = true, then: P(Regs::asUser(q))): Sets(env, KernelEntry::checkFastTarget(la), Regs::asUser(q), P) {
+        usually(P := P, env, Quirk::syscallChecksTarget, Stack::checkTarget(la), Regs::asUser(q), eq_subst_r(λ(t: Prog<Pair<Unit, Regs>>) => Prog::Only(λ x => P(x.snd), t), flip(passes(env, q, la, fits)), then), then)
+    }
+
+    // SYSCALL once its target is checked, where `bad` says whether the target is out of range.
+    fn onward(p: Regs, bad: Bool) → Sem(Unit) {
+        <- Fault::gpIf(bad && (! (<- Sem::showsIf(Choice::syscallUnchecked, bad))));
+        <- Sem::when(beq(Stack::stackBits(p), 32), Sem::unlessShown(Choice::upperRspFree, Stack::clearUpperRsp));
+        <- SegmentLoad::setCode(Segment::flatCode64(p.star.kernel, Segment::ring0), Segment::ring0);
+        <- ShadowFrame::enterShadowFast(p);
+        last(p, Segment::flatData(Selector::plus(p.star.kernel, bv(1, 13)), Segment::ring0))
+    }
+
+    theorem runs_onward(env: Env, q: Regs): Sets(env, onward(Regs::asUser(q), false), Regs::asUser(q), Enters(Regs::asUser(q))) {
+        let p := Regs::asUser(q);
+        let cs := Segment::flatCode64(p.star.kernel, Segment::ring0);
+        let ss := Segment::flatData(Selector::plus(p.star.kernel, bv(1, 13)), Segment::ring0);
+        let ending: Unit → Sem(Unit) := λ _ => last(p, ss);
+        have rest: (watched: Loc) → Sets(env, Sem::bind(ShadowFrame::enterShadowFast(p), ending), inside(p, cs, watched), Enters(p)) := λ watched => and_then(P := Enters(p), env, ShadowFrame::enterShadowFast(p), ending, inside(p, cs, watched), no_shadow(P := λ r => Sets(env, last(p, ss), r, Enters(p)), env, cs, watched, q, λ ssp => finishes(env, p, no_trap_flag(q), cs, ss, watched, ssp)));
+        let after: Unit → Sem(Unit) := λ _ => Sem::bind(ShadowFrame::enterShadowFast(p), ending);
+        and_then(P := Enters(p), env, SegmentLoad::setCode(cs, Segment::ring0), after, p, loads_code(P := λ r => Sets(env, after(()), r, Enters(p)), env, q, cs, rest))
+    }
+
+    // SYSCALL in 64-bit code, as the kernel has set it up.
+    theorem runs_long(env: Env, q: Regs, fits: Segmentation::canonical(Regs::asUser(q), q.lstar) = true): Sets(env, KernelEntry::syscallLongMode, Regs::asUser(q), Enters(Regs::asUser(q))) {
+        let p := Regs::asUser(q);
+        have fine: (! Segmentation::canonical(p, q.lstar)) = false := map_eq(λ(b: Bool) => ! b, _, _, fits);
+        have rest: Sets(env, onward(p, ! Segmentation::canonical(p, q.lstar)), p, Enters(p)) := eq_subst_r(λ(bad: Bool) => Sets(env, onward(p, bad), p, Enters(p)), flip(fine), runs_onward(env, q));
+        and_then(P := Enters(p), env, KernelEntry::checkFastTarget(q.lstar), λ _ => onward(p, ! Segmentation::canonical(p, q.lstar)), p, fast_target(P := λ r => Sets(env, onward(p, ! Segmentation::canonical(p, q.lstar)), r, Enters(p)), env, q, q.lstar, fits, rest))
+    }
+
+    // SYSCALL, where the kernel has switched it on.
+    theorem runs(env: Env, q: Regs, on: Switches::calls(Regs::switches(q)) = true): Sets(env, KernelEntry::execSyscall, Regs::asUser(q), Enters(Regs::asUser(q))) {
+        let p := λ(sce, fred: Bool) => q with { efer = q.efer with { sce = sce }, cr4 = q.cr4 with { fred = fred } };
+        have each: (sce, fred: Bool) → Switches::calls(Regs::switches(p(sce, fred))) = true → Sets(env, KernelEntry::execSyscall, Regs::asUser(p(sce, fred)), Enters(Regs::asUser(p(sce, fred)))) := λ sce fred on => match sce generalizing (on) {
+            true => match fred generalizing (on) {
+                true => impossible_ft(on),
+                false => runs_long(env, p(true, false), on)
+            },
+            false => impossible_ft(on)
+        };
+        each(q.efer.sce, q.cr4.fred, on)
+    }
+
+    fn instr → Instr { Instr::far(FarInstr::syscall) }
+
+    // User registers `q` at the start of the instruction itself, once it is fetched.
+    theorem runs_instr(env: Env, user: InUser(env.start), q: Regs, on: Switches::calls(Regs::switches(q)) = true): Sets(env, Instr::run(instr), Regs::asUser(q), Enters(Regs::asUser(q))) {
+        let p := Regs::asUser(q);
+        have here: Sets(env, Instr::dispatch(instr), p, Enters(p)) := runs(env, q, on);
+        have ready: Sets(env, ControlFlow::checkEndbranch, p, λ r => Sets(env, Instr::dispatch(instr), r, Enters(p))) := eq_subst_r(λ(t: Prog<Pair<Unit, Regs>>) => Prog::Only(λ x => Sets(env, Instr::dispatch(instr), x.snd, Enters(p)), t), flip(Follows::no_endbranch_at(env, user, p)), here);
+        let waits := ! Instr::isBranchTarget(p, instr);
+        and_then(P := Enters(p), env, Sem::when(waits, ControlFlow::checkEndbranch), λ _ => Instr::dispatch(instr), p, if_so(P := λ r => Sets(env, Instr::dispatch(instr), r, Enters(p)), env, waits, ControlFlow::checkEndbranch, p, ready, here))
+    }
+
+    // User code doesn't run step by step, so no trap follows.
+    theorem no_trap(env: Env, start, r: Regs, plain: r.systemFlags.tf = false): Cycle::singleStep(instr, Regs::asUser(start))(env, r) = Prog::ret(((), r)) {
+        let with_flag := λ(tf: Bool) => r with { systemFlags = r.systemFlags with { tf = tf } };
+        eq_subst_l(λ(tf: Bool) => Cycle::singleStep(instr, Regs::asUser(start))(env, with_flag(tf)) = Prog::ret(((), with_flag(tf))), plain, Refl())
+    }
+
+    // What a SYSCALL does to `p'` it does to registers `p` that hold the same.
+    theorem begun(p, p', r: Regs, gpr: p'.gpr = p.gpr, rip: p'.rip = p.rip, vec: p'.vec = p.vec, kept: Regs::kept(p') = Regs::kept(p), h: Enters(p', r)): Enters(p, r) { Enters(trap = h.trap, p := p, r := r, ring = h.ring, gpr = λ g c d => chain(h.gpr(g, c, d), map_eq(λ(t: Table<Gpr, Bits(64)>) => Table::get(t, g), _, _, gpr)), back = chain(h.back, rip), vec = chain(h.vec, vec), kept = chain(h.kept, kept)) }
+
+    // The instruction once it is fetched, from a user's registers. No debugger watches it, no jump is
+    // waited for, and user code doesn't run step by step.
+    theorem runs_fetched(env: Env, user: InUser(env.start), start, q: Regs, on: Switches::calls(Regs::switches(q)) = true): Sets(env, Cycle::runFetched(Regs::asUser(start), Some(instr)), Regs::asUser(q), Enters(Regs::asUser(q))) {
+        let p := Regs::asUser(q);
+        let p' := Follows::begin(p);
+        have ran: Sets(env, Instr::run(instr), p', Enters(p)) := Prog::only_mono(λ x h => begun(p, p', x.snd, Refl(), Linear::wrap(p.rip), Refl(), Refl(), h), Instr::run(instr)(env, p'), runs_instr(env, user, p', on));
+        let watched := Breakpoint::watchingAccesses(Instr::trapChoice(instr), Instr::run(instr));
+        have watches: Sets(env, watched, p', Enters(p)) := eq_subst_r(λ(t: Prog<Pair<Unit, Regs>>) => Prog::Only(λ x => Enters(p, x.snd), t), flip(Follows::unwatched_tree(Instr::trapChoice(instr), Instr::run(instr), env, p')), ran);
+        let last := λ(_: Unit) => Cycle::singleStep(instr, Regs::asUser(start));
+        and_then(P := Enters(p), env, watched, last, p', Prog::only_mono(λ x h => eq_subst_r(λ(t: Prog<Pair<Unit, Regs>>) => Prog::Only(λ y => Enters(p, y.snd), t), flip(no_trap(env, start, x.snd, h.trap)), h), watched(env, p'), watches))
+    }
+
+    // Whatever a user's registers `p` show of a view, the kernel finds.
+    theorem finds(cx: Running, v: View, p, r: Regs, w: Working(cx, v with { rip = v.rip + bv(2, 64) }, p), h: Enters(p, r)): Entered(v, r) {
+        have gpr: (g: Gpr, x: Bits(64)) → (spoils(g) = false) → (Gprs::get(v.gpr, g) = Some(x)) → (Table::get(r.gpr, g) = x) := λ g x other at => {
+            have neither: (beq(g, Gpr::rcx) = false) ∧ (beq(g, Gpr::r11) = false) := by ground(other);
+            chain(h.gpr(g, neither.left, neither.right), w.regs.gpr(g, x, at))
+        };
+        Entered(v := v, r := r, ring = h.ring, gpr = gpr, back = chain(h.back, w.regs.rip), vec = eq_subst_r(λ(x: Table<VReg, Bits(512)>) => Vecs::Are(x, v.vec), flip(h.vec), w.regs.vec), kept = chain(h.kept, w.regs.kept))
+    }
+
+    // Code whose outcome is known, then code that ends anyhow.
+    theorem then_runs<α, β>({ cx: Running }, v: View, code: Sem(α), f: α → Sem(β), x: Act(α), { done: Pair<β, Regs> → Regs → Bytewise → Sort }, first: From(cx, false, false, v, code, λ _ => x), met: Meets(cx.own, x(v).needs), next: (p, s: Regs, m: Bytewise) → Working(cx, x(v).view, p) → SameBytes(m, x(v).view.mem) → Clean(cx, s, m) → Prog::Runs(cx.own, Frames::place(cx.frames), done, λ e s m => Refused(cx.own, cx.again, cx.env.start, e, s, m), f(x(v).value)(cx.env, p), s, m), p, s: Regs, m: Bytewise, w: Working(cx, v, p), same: SameBytes(m, v.mem), clean: Clean(cx, s, m)): Prog::Runs(cx.own, Frames::place(cx.frames), done, λ e s m => Refused(cx.own, cx.again, cx.env.start, e, s, m), Sem::bind(code, f)(cx.env, p), s, m) {
+        Prog::runs_bind(λ r => f(r.fst)(cx.env, r.snd), code(cx.env, p), s, m, Prog::runs_mono(own := cx.own, λ r s' m' h => {
+            let g := h.snd;
+            eq_subst_r(λ(a: α) => Prog::Runs(cx.own, Frames::place(cx.frames), done, λ e s m => Refused(cx.own, cx.again, cx.env.start, e, s, m), f(a)(cx.env, r.snd), s', m'), flip(g.value), next(r.snd, s', m', g.regs, g.mem, g.clean(Refl())))
+        }, λ _ _ _ h => h, code(cx.env, p), s, m, first(p, s, m, w, same, λ _ => clean, λ _ => met)))
+    }
+
+    theorem encoded: Decodes(bytes, instr) { (Code::decoded([AsmLine::mk(bytes, instr)], Refl(), λ _ _ => Refl(), λ _ _ => Refl())).fst.decodes }
+
+    // A SYSCALL that the thread may run asks the kernel at the view where it is, or starts again there after
+    // a page fault.
+    theorem calls(own: Rights, sound: Rights::Sound(own), uses: List::contains(own.features, Feature::syscall) = true, v: View, here: Here(own, v)): Calls(own, v, λ w => w = v, λ w => w = v) {
+        λ cpu f r regs offers _ => {
+            let I: Views := λ w => w = v;
+            let cx := View::running(own, sound, cpu, r, f, I, offers);
+            let q := Regs::asUser(r);
+            have user: r = q := regs.user.switches;
+            have on: Switches::calls(Regs::switches(r)) = true := offers.calls(uses);
+            let done := λ(x: Pair<Unit, Regs>)(_: Regs)(m: Bytewise) => Asked(I, x.snd, m);
+            let bad := λ(e: Exception)(s: Regs)(m: Bytewise) => Refused(own, I, r, e, s, m);
+            let w := v with { rip = v.rip + bv(2, 64) };
+            let d := Follows::dialect(cx, r);
+            have start: Working(cx, v, q) := eq_subst_r(λ(q: Regs) => Working(cx, v, q), user, Follows::working_at(cx := cx, v, r, Refl(), regs));
+            have clean: Clean(cx, r, v.mem) := Follows::ends_at(I, r, r, v.mem, v, Refl(), regs, λ _ => Refl(), Refl());
+            have last: (p, s: Regs, m: Bytewise) → Working(cx, w, p) → SameBytes(m, v.mem) → Clean(cx, s, m) → Prog::Runs(own, Frames::place(f), done, bad, Cycle::runFetched(q, Some(instr))(cx.env, p), s, m) := λ p s m works same _ => {
+                have at: p = Regs::asUser(p) := works.regs.user.switches;
+                have on': Switches::calls(Regs::switches(p)) = true := eq_subst_l(λ(s: Switches) => Switches::calls(s) = true, works.switches, on);
+                have sets: Sets(cx.env, Cycle::runFetched(q, Some(instr)), p, Enters(p)) := eq_subst_l(λ(p: Regs) => Sets(cx.env, Cycle::runFetched(q, Some(instr)), p, Enters(p)), at, runs_fetched(cx.env, regs.user, r, p, on'));
+                Prog::only_runs(own := own, place := Frames::place(f), P := λ x => Enters(p, x.snd), done := done, fault := bad, Cycle::runFetched(q, Some(instr))(cx.env, p), s, m, λ x h => Asked(view = v, entered = finds(cx, v, p, x.snd, works, h), mem = same, holds = Refl()), sets)
+            };
+            // The three steps before it: nothing is due, the mode is 64-bit, and the bytes are fetched.
+            let fetches := Follows::fetchFrom(q, d);
+            let after := Cycle::runFetched(q);
+            have three: (p, s: Regs, m: Bytewise) → Working(cx, v, p) → SameBytes(m, v.mem) → Clean(cx, s, m) → Prog::Runs(own, Frames::place(f), done, bad, Sem::bind(fetches, after)(cx.env, p), s, m) := then_runs(cx := cx, v, fetches, after, Follows::fetched(instr, 2), done := done, Follows::fetch_all(cx, instr, bytes, Decoder::decode(d), encoded(cpu, r.cr4.osxsave && r.xcr0.apx), v, here, Nil, Nil, ()), (), last);
+            let fetching := λ(d: Dialect) => Sem::bind(Follows::fetchFrom(q, d), after);
+            have two: (p, s: Regs, m: Bytewise) → Working(cx, v, p) → SameBytes(m, v.mem) → Clean(cx, s, m) → Prog::Runs(own, Frames::place(f), done, bad, Sem::bind(Fetch::dialectOf(q), fetching)(cx.env, p), s, m) := then_runs(cx := cx, v, Fetch::dialectOf(q), fetching, Act::pure(d), done := done, Follows::dialect_of(cx, r)(v), (), three);
+            let choosing := λ(_: Unit) => Sem::bind(Fetch::dialectOf(q), fetching);
+            have ran: Prog::Runs(own, Frames::place(f), done, bad, Follows::cycleFrom(q)(cx.env, q), r, v.mem) := then_runs(cx := cx, v, Cycle::beforeFetch(q), choosing, Act::pure(()), done := done, Follows::before_fetch(cx, r)(v), (), two, q, r, v.mem, start, λ _ => Refl(), clean);
+            have ran': Prog::Runs(own, Frames::place(f), done, bad, Cycle::cycleWithin(Follows::every)(cx.env, r), r, v.mem) := eq_subst_l(λ(q: Regs) => Prog::Runs(own, Frames::place(f), done, bad, Follows::cycleFrom(q)(cx.env, q), r, v.mem), user, ran);
+            eq_subst_r(λ(t: Prog<Regs>) => Prog::Runs(own, Frames::place(f), λ r' _ m => Asked(I, r', m), bad, t, r, v.mem), flip(InstrAt::plain_isa(cpu, r, regs.user)), Prog::runs_bind(λ(x: Pair<Unit, Regs>) => Prog::ret(x.snd), Cycle::cycleWithin(Follows::every)(cx.env, r), r, v.mem, ran'))
+        }
+    }
+}

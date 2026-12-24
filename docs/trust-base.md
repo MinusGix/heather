@@ -324,8 +324,11 @@ assumptions. They use no axioms. They rest on:
   place (`Shows`).
 - **The system leaves the thread undisturbed** (`Undisturbed`). Nobody else writes its memory
   or page tables while it runs, and the kernel brings it back as it was after each interrupt.
+- **The kernel answers system calls as they are documented** (`Heeds`, with one line for each call in
+  `Thread/Linux`), for programs that make some. It changes only what the call says, and may never
+  come back.
 
-The last two are hypotheses in the theorem, so you can read them there. The last one isn't quite true of
+The last three are hypotheses in the theorem, so you can read them there. `Undisturbed` isn't quite true of
 Linux, which may change page tables while a thread runs, and nobody has proved that any
 run meets all of them. [In detail](native/compiler-design.md#11-the-machine-underneath).
 

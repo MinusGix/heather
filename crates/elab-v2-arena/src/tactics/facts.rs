@@ -49,6 +49,8 @@ struct Rule {
     /// Both under all parameters, except that an assumption is under those before it.
     trigger: E,
     claim: E,
+    /// The theorem's type in other names, if the claim uses them.
+    stated: Option<E>,
 }
 
 /// The ids of what a claim is made of.
@@ -116,16 +118,16 @@ impl Signature {
         let mut terms = vec![];
         if self.numbers(&body, &mut terms) {
             if let Some(t) = terms.into_iter().find(|t| matches!(**t, App(..)) && covers(t, params, params)) {
-                return Ok(Rule { id, kind: Use::Term, params, levels, trigger: t, claim: body })
+                return Ok(Rule { id, kind: Use::Term, params, levels, trigger: t, claim: body, stated: None })
             }
             if let Some(t) = doms.pop() && covers(&t, params - 1, params - 1) {
-                return Ok(Rule { id, kind: Use::Assumption, params, levels, trigger: t, claim: body })
+                return Ok(Rule { id, kind: Use::Assumption, params, levels, trigger: t, claim: body, stated: None })
             }
             return Err(err("`omega` can't tell when to use this theorem: no term in it, and not its last assumption, determines all parameters"))
         }
         if let Some(claim) = doms.pop() && self.numbers(&claim, &mut vec![]) && covers(&body, params, params - 1) && !mentions(&body, 0) {
             let trigger = k::Fuel::new(GAS).sub(&body, &Zero.expr())?;
-            return Ok(Rule { id, kind: Use::Goal, params, levels, trigger, claim })
+            return Ok(Rule { id, kind: Use::Goal, params, levels, trigger, claim, stated: None })
         }
         Err(err("expected a theorem about numbers: `<`, `<=`, `==`, `¬`, `And` and `Or` of them"))
     }
@@ -288,6 +290,25 @@ impl Problem<'_> {
         Some(Const(VALUE - at as u32, vec![]).expr())
     }
 
+    /// A factor or a summand, such as the two `pow(2, 9)` in what a shift by 9
+    /// does. A theorem says what they are. Without it, the small kernel would
+    /// open `x` to see that `mul(pow(2, 9), x)` is `mul(512, x)`.
+    fn part(&mut self, t: &E, d: usize) -> Result<E> {
+        let pow = self.module.library("std::num::nat", "pow");
+        if let Some((base, n)) = self.signature.pair(t, pow) && let (NatLit(2), NatLit(_)) = (&**base, &**n)
+            && let Some(law) = self.module.library("std::num::facts", "Nat::power_value")
+            && let Some(v) = self.value(t) && let NatLit(value) = *v && value <= LARGE
+        {
+            let at = self.values.iter().position(|v| v.term == *t).unwrap_or_else(|| {
+                let proof = Const(law, vec![]).expr().apps([n.clone(), v.clone(), Refl(Nat.expr(), v.clone()).expr()]);
+                self.values.push(Value { term: t.clone(), value, proof });
+                self.values.len() - 1
+            });
+            return Ok(Const(VALUE - at as u32, vec![]).expr())
+        }
+        self.number(t, d)
+    }
+
     /// The value that stands for a term, if `t` is one of `values`.
     fn valued(&self, t: &E) -> Option<&Value> {
         if let Const(i, _) = **t { VALUE.checked_sub(i).and_then(|i| self.values.get(i as usize)) } else { None }
@@ -376,10 +397,10 @@ impl Problem<'_> {
     fn linear(&mut self, t: &E, d: usize) -> Result<Option<E>> {
         let binary = |id: u32, a: E, b: E| Const(id, vec![]).expr().apps([a, b]);
         if let Some((a, b)) = self.signature.pair(t, Some(self.signature.add)) {
-            return Ok(Some(binary(self.signature.add, self.number(a, d + 1)?, self.number(b, d + 1)?)))
+            return Ok(Some(binary(self.signature.add, self.part(a, d + 1)?, self.part(b, d + 1)?)))
         }
         if let Some((a, b)) = self.signature.pair(t, Some(self.signature.mul)) {
-            let (a, b) = (self.number(a, d + 1)?, self.number(b, d + 1)?);
+            let (a, b) = (self.part(a, d + 1)?, self.part(b, d + 1)?);
             let literal = |t: &E| matches!(**t, Zero | NatLit(_)) || self.valued(t).is_some();
             return Ok(if literal(&a) || literal(&b) { Some(binary(self.signature.mul, a, b)) } else { None })
         }
@@ -621,7 +642,11 @@ fn applied(rule: &Rule, t: &E, proof: Option<&E>) -> Result<Option<(E, E)>> {
     if rule.kind == Use::Assumption { args.extend(proof.cloned()) }
     let mut fuel = k::Fuel::new(GAS);
     let claim = fuel.levels(&rule.claim, &levels)?;
-    Ok(Some((fuel.replace(&claim, &args, 0, 0)?, Const(rule.id, levels).expr().apps(args))))
+    let law = Const(rule.id, levels).expr();
+    // Compare the names here, for all arguments. For these arguments, the
+    // small kernel would open words to compare them.
+    let law = match &rule.stated { Some(ty) => Lam(ty.clone(), var(0)).expr().app(law), None => law };
+    Ok(Some((fuel.replace(&claim, &args, 0, 0)?, law.apps(args))))
 }
 
 impl Elab<'_, '_> {
@@ -639,8 +664,9 @@ impl Elab<'_, '_> {
         }
         if let Some(mul) = signature.product && let Some(laws) = &self.state().omega {
             let product = |id| Const(id, vec![]).expr().apps([var(1), var(0)]);
-            rules.push(Rule { id: laws.eval_mul(), kind: Use::Term, params: 2, levels: 0, trigger: product(mul),
-                claim: Id(Nat.expr(), product(signature.mul), product(mul)).expr() });
+            let claim = Id(Nat.expr(), product(signature.mul), product(mul)).expr();
+            let stated = Pi(Nat.expr(), Pi(Nat.expr(), claim.clone()).expr()).expr();
+            rules.push(Rule { id: laws.eval_mul(), kind: Use::Term, params: 2, levels: 0, trigger: product(mul), claim, stated: Some(stated) });
         }
         let domains = self.domains()?;
         // An equality of words is one of the numbers they hold.

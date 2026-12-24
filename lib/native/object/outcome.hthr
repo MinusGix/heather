@@ -105,7 +105,7 @@ namespace Native {
 
     fn settle_own(conv: Routine → Convention, sums: Routine → Summary, x: Part, rounds: Nat) → Summary → Summary {
         match rounds {
-            Zero => λ own => own,
+            Zero => λ _ => any_summary(x),
             Succ(_) with (rest) => λ own => {
                 let next := summary_of(conv, with_own(sums, x, own), x);
                 way(same_summaries([x])([own], [next]), own, rest(next))
@@ -113,7 +113,10 @@ namespace Native {
         }
     }
 
-    fn own_summary(conv: Routine → Convention, sums: Routine → Summary, x: Part) → Summary { settle_own(conv, sums, x, way(any_calls([x]), all_rounds([x]), 0))(summary_of(conv, with_own(sums, x, nothing_known), x)) }
+    fn own_summary(conv: Routine → Convention, sums: Routine → Summary, x: Part) → Summary {
+        let first := summary_of(conv, with_own(sums, x, nothing_known), x);
+        way(any_calls([x]), settle_own(conv, sums, x, all_rounds([x]))(first), first)
+    }
 
     fn pair_bytes(ps: List<Pair<Span, Span>>) → List<Nat> {
         match ps {

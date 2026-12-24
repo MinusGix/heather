@@ -35,6 +35,7 @@ import self::does;
 import self::ins;
 import self::words;
 import self::facts;
+import self::high;
 import self::select;
 import self::constants;
 import self::names;
@@ -87,6 +88,7 @@ namespace Native {
     fn WordShows(w: Width, v: BitVec(bits(w)), d: Desc, s: Mach) → Sort {
         match d {
             word(a) => low_part(w, arg_value(s, a)) = v,
+            narrow(a, h) => Pair<low_part(w, arg_value(s, a)) = v, Clear_from(h, arg_value(s, a))>,
             gone => Unit,
             _ => Empty
         }
@@ -156,6 +158,10 @@ namespace Native {
         match t generalizing (v, h) {
             word(w) => match d generalizing (h) {
                 word(a) => match a generalizing (h) {
+                    at_(_) => h,
+                    imm(_) => h
+                },
+                narrow(a, _) => match a generalizing (h) {
                     at_(_) => h,
                     imm(_) => h
                 },
@@ -411,6 +417,7 @@ namespace Native {
                 Inr(no) => eq_subst_l(λ(c: Bool) => Stays(under(A, who), m, t, v, way(c, Desc::buffer(b), Desc::changed(b.size)), s'), no, λ at' k => shows_later(under(A, who), t, v, Desc::changed(b.size), at', s.mem, s'.mem, size_known(under(A, who), n, t, v, b, s, _, h)(at', below_then(n, s.at, s'.at, at', at_, below_less(n, m, _, _, le, k))), ()))
             },
             word(a) => λ at' k => shows_later(under(A, who), t, v, Desc::word(a), at', s.mem, s'.mem, h(at', below_then(n, s.at, s'.at, at', at_, below_less(n, m, _, _, le, k))), ()),
+            narrow(a, b) => λ at' k => shows_later(under(A, who), t, v, Desc::narrow(a, b), at', s.mem, s'.mem, h(at', below_then(n, s.at, s'.at, at', at_, below_less(n, m, _, _, le, k))), ()),
             known(a) => λ at' k => shows_later(under(A, who), t, v, Desc::known(a), at', s.mem, s'.mem, h(at', below_then(n, s.at, s'.at, at', at_, below_less(n, m, _, _, le, k))), ()),
             asked(a) => λ at' k => shows_later(under(A, who), t, v, Desc::asked(a), at', s.mem, s'.mem, h(at', below_then(n, s.at, s'.at, at', at_, below_less(n, m, _, _, le, k))), ()),
             held(a) => λ at' k => shows_later(under(A, who), t, v, Desc::held(a), at', s.mem, s'.mem, h(at', below_then(n, s.at, s'.at, at', at_, below_less(n, m, _, _, le, k))), ()),

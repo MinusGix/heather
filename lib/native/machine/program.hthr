@@ -152,10 +152,14 @@ namespace Native {
         }
     }
 
-    // Each round looks at every routine once more, until nothing new comes out.
+    // What holds of every routine: it may change each of its buffers, and give back any.
+    fn any_summary(x: Part) → Summary { Summary::mk(own_areas(x.f.params)(1), λ l => Some(any_homes(few_of(x.f.params), buffers_in(nth_way(x.f.ways)(l))))) }
+
+    // Each round looks at every routine once more, until nothing new comes out. Should the
+    // rounds run out, nothing is known of any routine.
     fn settle(conv: Routine → Convention, parts: List<Part>, rounds: Nat) → List<Summary> → List<Summary> {
         match rounds {
-            Zero => λ known => known,
+            Zero => λ _ => map(parts, any_summary),
             Succ(_) with (rest) => λ known => {
                 let next := map(parts, summary_of(conv, sums_from(parts, known)));
                 way(same_summaries(parts)(known, next), known, rest(next))

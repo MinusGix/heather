@@ -310,29 +310,6 @@ namespace Native {
     // The words of stack that a caller leaves free below the function's own.
     fn export_stack(all: Contents, facts: Facts, e: Export) → Option<Nat> { stack_with(all, facts, separate_guard(e.f, e.separate), stack_with(all, facts, asking_guard(e), stack_below(file_layout(all), routines(all), e.f))) }
 
-    // ## What `system_v` says
-    theorem given_from(k, m: Nat): (i: Nat) → i + m <= k → all_given(k, places_from(m)(15 + i)) = true {
-        match m {
-            Zero => λ _ _ => Refl(),
-            Succ(m) with (ih) => λ i h => both_hold(_, _, leb_true(_, _, (by omega: Succ(15 + i) <= 15 + k)), ih(Succ(i), by omega))
-        }
-    }
-
-    theorem from_none(k: Nat): 0 + k <= k { by omega }
-
-    theorem usual_regs(words: Nat, ways: Ways()): of_regs(system_v(words, ways)) = true {
-        let k := sub(words, 6);
-        let reg := λ(p: Nat)(h: is_reg(p) = true) => reg_in(k, p, h);
-        have args: all_given(k, (system_v(words, ways)).args) = true := both_hold(_, _, reg(4, Refl()), both_hold(_, _, reg(3, Refl()), both_hold(_, _, reg(2, Refl()), both_hold(_, _, reg(1, Refl()), both_hold(_, _, reg(5, Refl()), both_hold(_, _, reg(6, Refl()), given_from(k, k)(0, from_none(k))))))));
-        both_hold(_, _, args, match ways {
-            Nil => Refl(),
-            Cons(_, more) => match more {
-                Nil => Refl(),
-                Cons(_, _) => Refl()
-            }
-        })
-    }
-
     // ## What `looking` says
     theorem more_words(words: Nat, h: 6 < words): sub(words, 5) = Succ(sub(words, 6)) { by omega }
 
@@ -358,7 +335,7 @@ namespace Native {
         let k := sub(words, 6);
         let over := way(leb(words, 6), 0, sub(words, 5));
         let reg := λ(p: Nat)(h: is_reg(p) = true) => reg_in(over, p, h);
-        have stack: all_given(over, places_from(over)(15)) = true := given_from(over, over)(0, from_none(over));
+        have stack: all_given(over, places_from(over)(15)) = true := given_from(over, over)(0, whole_run(over));
         have args: all_given(over, (looking(words, [[Ty::bit]])).args) = true := both_hold(_, _, reg(4, Refl()), both_hold(_, _, reg(3, Refl()), both_hold(_, _, reg(2, Refl()), both_hold(_, _, reg(1, Refl()), both_hold(_, _, reg(5, Refl()), both_hold(_, _, reg(6, Refl()), stack_given(k, over, over_is(words))))))));
         have kept: all_given(over, (looking(words, [[Ty::bit]])).kept) = true := both_hold(_, _, reg(4, Refl()), both_hold(_, _, reg(3, Refl()), both_hold(_, _, reg(2, Refl()), both_hold(_, _, reg(1, Refl()), both_hold(_, _, reg(5, Refl()), both_hold(_, _, reg(6, Refl()), both_hold(_, _, reg(9, Refl()), both_hold(_, _, reg(10, Refl()), both_hold(_, _, reg(11, Refl()), both_hold(_, _, reg(12, Refl()), both_hold(_, _, reg(13, Refl()), both_hold(_, _, reg(14, Refl()), stack))))))))))));
         both_hold(_, _, args, both_hold(_, _, Refl(), kept))
@@ -437,7 +414,9 @@ namespace Native {
 
     fn stub(o: Layout, base: Linear, g: Routine, at_, next: Nat) → Stub { Stub::mk(from_to(at_, 5, o.start(g)), after_bytes(base, o.start(g)), from_to(at_, stop_at, next), after_bytes(base, next)) }
 
-    theorem stub_there(own: Rights, base: Linear, o: Layout, g: Routine, at_, next: Nat, h: With(own, base, o, Some(g), at_, next), low: Low(after_bytes(base, o.start(g))), low_next: Low(after_bytes(base, next))): StubAt(own, after_bytes(base, at_), stub(o, base, g, at_, next)) { StubAt::mk(code_there(own, Target::usual, _, _, h.encoded, h.there.there), low_at(_, _, map_eq(after_bytes(after_bytes(base, at_)), _, _, flip(lines_size(o, Some(g), at_, next))), low_end(_, _, h.there.low)), jump_there(base, at_, 5, o.start(g)), jump_there(base, at_, stop_at, next), low, low_next) }
+    theorem encoded_stub(ask, on: Bits(64)): From_encoder(stub_lines(ask, on)) { (Inl(Refl()), encoded_both(_, _, encoded_lines([compare_code(is_yes)]), (Inl(Refl()), encoded_lines([stop])))) }
+
+    theorem stub_there(own: Rights, base: Linear, o: Layout, g: Routine, at_, next: Nat, h: With(own, base, o, Some(g), at_, next), low: Low(after_bytes(base, o.start(g))), low_next: Low(after_bytes(base, next))): StubAt(own, after_bytes(base, at_), stub(o, base, g, at_, next)) { StubAt::mk(code_there(own, Target::usual, _, _, encoded_stub(_, _), h.encoded, h.there.there), low_at(_, _, map_eq(after_bytes(after_bytes(base, at_)), _, _, flip(lines_size(o, Some(g), at_, next))), low_end(_, _, h.there.low)), jump_there(base, at_, 5, o.start(g)), jump_there(base, at_, stop_at, next), low, low_next) }
 
     // The guard `guard_of(name, q)` stands before the code of `f`.
     theorem guarded_at(all: Contents, facts: Facts, f, q: Routine, name: Nat, same_: sub(args_count(q), 6) = sub(args_count(f), 6), ok: GuardOk(all, guard_of(name, q)), own: Rights, at_: Linear, e: Stub, there: StubAt(own, at_, e), below: Nat, more: guard_room(all, facts, guard_of(name, q)) <= below): Guarded(own, facts.layout(all.tables), below, at_, f, q, file_layout(all), name, room_in(file_layout(all), routines(all), len(routines(all)))(guard_of(name, q)), e) { Guarded::mk(enough_places(args_count(f), f.ways), usual_guards(_, guard_of(name, q), args_count(f), f.ways, same_, as_guard(all, guard_of(name, q), ok.guard), ok.changes), Refl(), enough_room(_, _, _, _, more), there) }
