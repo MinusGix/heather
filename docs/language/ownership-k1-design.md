@@ -423,8 +423,8 @@ Findings for that design, which came up while I was working here:
 - With `next` called twice, there are two ways back into one list, and they have to be joined in the right order. With `longest`, the way back leads to one of two lists. Each needs a tag that says where it leads. Such a tag is a place.
 - Between taking a reference and giving it back, the owner has no value. So a loop that holds one has nothing to state about it.
 
-*What stays of it:* **for a place `p`, the way back is `λ x. put(p, x, owner)`.** So everything in it can be derived. Where a function or a loop touches the owner through one reference only, the compiler shows it as `T → T`. For functions this holds always, since each thing lent is an owner of its own
-inside. For loops that walk down it is `same_meaning`. I tested it on the programs where it matters: `iter_mut`, `append` and `longest`. In the first two no place reaches the proof. In the third one does, since "one of the two" is what the function says.
+*What stays of it:* **for a place `p`, the way back is `λ x. put(p, x, owner)`.** So everything in it can be derived. Where a function or a loop touches the owner through one reference only, the compiler should show it as `T → T`. For functions this holds always, since each thing lent is an owner of its own
+inside. For loops that walk down it is `same_meaning`. I wrote out by hand what the compiler would make of three programs where it matters, `iter_mut`, `append` and `longest`. In the first two no place reaches the proof. In the third one does, since "one of the two" is what the function says.
 
 **B. The first design: a name holds a buffer or doesn't.** It is [proved for the compiler's real language](../../examples/compiler-sketch/owning.hthr) and can't say most of §3. What it does for whole buffers is the case where every path is one step long. The file stays until step 2 replaces it.
 
