@@ -516,13 +516,13 @@ fn grep<R: Read, W: Write>(word: Text, input: &mut R, out: &mut W) {
 }
 ```
 
-`grep_adds` says that `out` grows by `joined(filter(lines(all), has(word)))`, where `all` is everything that comes. The layers below turn that into a claim about a run of `grep WORD < file > found` on Linux:
+`grep_adds` says that `out` grows by `(filter(lines(all), has(word))).flatten`, where `all` is everything that comes. The layers below turn that into a claim about a run of `grep WORD < file > found` on Linux:
 
 ```heather
 theorem grep_on_linux<R: Gives, W: Takes, E: Write>(word: Text, input: R, out: W, errors: E): {
     let mut found := File { raw: out };
     let status := run(Program { main: main([word]) }, File { raw: input }, &mut found, &mut errors);
-    status = 0 → W.sent(found.raw) = W.sent(out) ++ joined(filter(lines(R.rest(input)), has(word)))
+    status = 0 → W.sent(found.raw) = W.sent(out) ++ (filter(lines(R.rest(input)), has(word))).flatten
 }
 ```
 
@@ -798,20 +798,66 @@ Minus, 2026-12-24: "How will we handle io_uring in due time, new api?"
 
 Today each call waits for its answer. With `io_uring` a program puts many requests in a queue that it shares with Linux, and takes the answers from a second queue, in whatever order they come. That saves a switch into Linux for each call, and one thread can wait for many things.
 
-**Programs that do one thing after another keep the API that they have.** `Files`, `Read` and `Write` say nothing about how a request gets to Linux. A `D: Files<R>` may be a ring that sends "open, read, close" in one go. `cat` stays as it is, with the same theorem.
+There are three levels, and most programs need only the first two. What the manual says here is from `io_uring_setup(2)`, `io_uring_enter(2)` and `io_uring_linked_requests(7)`.
 
-**A program that wants many things at once needs a new one,** since its meaning is another: the answers have no order. It could be this (a sketch):
+### Programs that do one thing after another keep the API that they have
+
+`Read`, `Write` and `Files` say nothing about how a request gets to Linux. So an instance can use a ring, and what is proved about `cat` with `Files` holds as it is. Three things limit what it can gain:
+
+- **`open` returns the file, so the program waits for it.** To send "open, read, close" in one go, the read has to name a file that isn't open yet. `io_uring` can do that, with a table of files of its own and requests that are linked. But a program that says `disk.open(name)` and then looks at the answer doesn't ask for that. An instance can only guess, and read ahead.
+- **Reading ahead can be seen.** For a file on a disk it does no harm. From a terminal or a pipe it takes something that the next program should have got. So only files on a disk may do it.
+- **Writes to one file aren't kept in order.** An instance of `Write` has to link them, or have one on the way at a time. A short write breaks the link, and the rest is refused, which is what we want: nothing has a hole in it. That such an error is only known later fits what we have: a write returns nothing, and `finish` says what went wrong.
+
+What does change is the theorem about the machine code, since it speaks of the calls.
+
+### Many files at once: a function, with the theorem of the loop
+
+What most programs want of a ring is this:
 
 ```heather
-class Ring<Q> {
-    submit: &mut Q → Request → Ticket,            // `Request::read(file, buffer)`
-    next: &mut Q → Pair<Ticket, Done>,            // one that is finished, whichever it is
+// The same as `Files::found`, with up to `most` files on the way at a time.
+fn Ring::found<D: Ring>(disk: &mut D, names: List<Text>, most: Nat) → List<Found>
+```
+
+The answers come in any order, and the result is in the order of the names. Its theorem says that it is what one gets one after the other, for every order in which Linux finishes. That is proved once, in the library. `grep -r`, `wc` of many files and a build tool are written with it, and their proofs don't know about the ring.
+
+### Any order: for servers
+
+A program that reacts to whatever comes first needs a new class, since its meaning is another. A sketch:
+
+```heather
+// `T` is what the program wants to know again when the answer comes, such as whose request it was.
+class Ring<Q, T> {
+    // `Some`, if there was no room. Then nothing was sent.
+    ask: &mut Q → T → Request → Option<Pair<T, Request>>,
+    // One that is finished, whichever it is. `None`, if nothing is on the way.
+    next: &mut Q → Option<Pair<T, Reply>>,
 }
 ```
 
-- **The buffer goes along with the request and comes back with the answer.** Until then it belongs to Linux, and the program can't touch it. That is what [ownership](ownership-k1-design.md) says about a value that was given away, so nothing new is needed for it. In C this is the usual mistake.
-- **A theorem holds for every order,** as it holds for every answer today. The program is given which request is finished next, and can't know it before.
-- **What is assumed of Linux** is one sentence for each kind of request, the same as for the call that waits, and one more: each ticket is answered once.
-- **The queues are memory that two sides use at the same time.** The machine's side needs what threads need, a store that others see only after what was written before it. So this comes after threads (146 in [the order of work](../infrastructure/parallel-work.md#what-starts-next)).
+- **`next` says `None` when nothing is on the way.** Without that a program would wait forever, and no theorem would say so. How many are on the way gets less with each `next`, so `for (who, reply) in &mut ring` ends, as `for piece in &mut input` does.
+- **`ask` can have no room.** The queue has a fixed length.
+- **The program's own `T` comes back, not a number.** `io_uring` carries 64 bits along. The library keeps the table behind them, so that no program can mix up two numbers.
+- **Requests and answers hold text and no addresses,** as they do now. A `write` has the text, a `read` says how much, and its answer has what came. Where the bytes lie in the meantime is a matter of the compiled library. There the memory belongs to Linux until the answer is there. That is what [ownership](ownership-k1-design.md) says about a value that was given away. In C this is the usual mistake.
+- **Giving up a request is a request too.** Its memory comes back only with the answer. So a ring can't just be dropped: it is closed, and that waits until nothing is on the way.
+- **A theorem holds for every order,** as it holds for every answer today. In the model, each thing has its list of answers as now, and one more list says which request is finished next.
 
-On top of it, `async` functions or a small scheduler are ordinary library code. Whether Heather gets a word for them is a question for then.
+### What is assumed of Linux
+
+For each kind of request the same sentence as for the call that waits, and these:
+
+- Each request that was taken is answered once. For reading, writing, opening and closing that is so. It isn't for all: a request can ask for many answers (`multishot`), and sending without a copy (`SEND_ZC`) is answered twice, and only the second gives the memory back. We leave those out until somebody needs them.
+- Before its answer is there, Linux writes only to the memory of a request, and reads only that.
+- The answer queue changes only while the program waits in a call. That is so with the setting `IORING_SETUP_DEFER_TASKRUN`, since Linux 6.1. The manual calls the setting a hint, so this has to be read in the kernel's source and tried before we assume it.
+
+### What the machine's side needs
+
+**Less than threads.** With the last assumption, and without the setting for a thread of the kernel that polls (`SQPOLL`), Linux looks at the request queue only in `io_uring_enter`, and writes to the answer queue only there. So the queues are plain memory, no store has to be seen in time by anybody else, and one instruction after another is proved as today. Without that assumption it does need what threads need (146 in [the order of work](../infrastructure/parallel-work.md#what-starts-next)).
+
+What is left is the memory of the requests that are on the way. Linux changes it at any time, so the program has no right to it from the call that sends the request to the call that brings the answer. Rights that change at calls are what [the heap needs too](../../issues/heap-asks-linux-to-move-pages.md): [Stretch.hthr](../../lib/x86/Thread/Stretch.hthr) has them for one range that is gone, and shows that everything between two calls is proved as before. For a ring it becomes a list of ranges.
+
+The queues themselves come from `mmap` of the ring, or, since Linux 6.5, lie in memory that the program has already.
+
+**A program always needs the other way as well.** The administrator can switch `io_uring` off (`kernel.io_uring_disabled`), and containers often do. So the first instance of `Ring` is one that does each request at once and with the calls of today. It is also the one for tests, and the first two levels can be built on it before there is any ring.
+
+`async` functions or a small scheduler are ordinary library code on top of this. Whether Heather gets a word for them is a question for then.

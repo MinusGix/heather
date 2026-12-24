@@ -1,6 +1,7 @@
 // `cat` as it could look, after Minus's reading of examples/world/cat.hthr on 24 December 2026.
 //
-// A sketch. Nothing here is checked, since `f"…"`, `?`, `if let` with `:=` and `follow` aren't built.
+// A sketch. Nothing here is checked, since `f"…"`, `?`, `if let` with `:=`, `disk.found(names)` and `follow`
+// aren't built. The names are those of examples/world/cat.hthr, which has everything else already.
 // docs/library/surface-plan.md says what each piece needs.
 import std::world;
 
@@ -8,13 +9,14 @@ import std::world;
 //
 // `cat a b c`: the files one after the other. One that can't be read doesn't stop it.
 
+// Prints a file, or as much of it as can be read, and then says why that isn't all.
 fn print_file<R: Fetch, D: Files<R>, O: Write>(
     disk: &mut D,
     name: Text,
     out: &mut O,
 ) → Result<Unit, Error> {
     let mut file := disk.open(name)?;
-    let copied := copy(&mut file, &mut out);
+    let copied := copy_file(&mut file, &mut out);
     disk.close(file);
     copied
 }
@@ -61,13 +63,8 @@ theorem poem: {
 
 // # What it does
 //
-// `Found` is in std::world: what there is to say about a file that a program opened and read.
-//
-//     struct Found {
-//         name: Text,
-//         text: Text,                 // what came out of it
-//         trouble: Option<Error>,     // why there wasn't more, or none at all
-//     }
+// `Found { name, text, trouble }` is in std::world: what a program finds when it opens a file, reads all of
+// it and closes it. `trouble` says why there wasn't more, or nothing at all.
 
 fn complaint(file: Found) → Text {
     match file.trouble {
@@ -88,7 +85,7 @@ theorem cat_does<R: Fetch, D: Files<R>, O: Writes, E: Writes>(
 
     out.text = was.out ++ files.flat_map(λ file => file.text)
     ∧ errors.text = was.errors ++ files.flat_map(complaint)
-    ∧ fine = files.all(λ file => file.trouble = None)
+    ∧ fine = files.all(λ file => file.is_whole)
 } {
     // The proof goes along the program. `done` are the files that were printed so far, and what
     // `cat` keeps true is what it does, said about them.
@@ -97,15 +94,15 @@ theorem cat_does<R: Fetch, D: Files<R>, O: Writes, E: Writes>(
             keeps
                 out.text = was.out ++ done.flat_map(λ file => file.text)
                 ∧ errors.text = was.errors ++ done.flat_map(complaint)
-                ∧ fine = done.all(λ file => file.trouble = None);
+                ∧ fine = done.all(λ file => file.is_whole);
 
             by print_file_does(disk, name, out)
         }
     }
 }
 
-// If the status is 0, each file was there and could be read, and `out` has the whole of each.
-theorem main_shows<R: Fetches, D: Files<R>, O: Writes, E: Writes>(
+// If the status is 0, each file was there and could be read, and all of them were printed.
+theorem main_prints<R: Fetch, D: Files<R>, O: Writes, E: Writes>(
     args: List<Text>,
     out: O,
     errors: E,
