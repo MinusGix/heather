@@ -457,11 +457,19 @@ namespace Native {
                 }
             }
 
+            fn operations_in(vars, ts: List<Ty>, c: Terms(vars, ts)) → List<Op> {
+                match c {
+                    none => Nil,
+                    var (_, _, _, _) with (rest) => rest,
+                    op(o, _, _, _) with (inside, rest) => Cons(o, append(inside, rest))
+                }
+            }
+
             // Class `n`, which `f` computes, can also be computed like this.
             fn accept(p: Property, again: Nat → Graph(p) → Graph(p), make: Maker(p), n: Nat, f: Node, s: Suggestion) → Graph(p) → Graph(p) {
                 |G| {
                     let m = place(p, make, s.vars, [s.t], s.new)(s.ns, G);
-                    unite(p, again, n, head_or(n, m.ns), use_noted(p, s.by, f, head_or(n, m.ns), m.graph))
+                    unite(p, again, n, head_or(n, m.ns), use_noted(p, s.by, f, head_or(n, m.ns), operations_in(s.vars, [s.t], s.new), m.graph))
                 }
             }
         }
@@ -643,7 +651,7 @@ namespace Native {
                     Some(s) => {
                         let m = place(p, make, s.vars, [s.t], s.new)(s.ns, G);
                         let n = head_or(0, m.ns);
-                        one_of(is_cheaper(less, cost(p, m.graph, root(p, m.graph, n)), way_cost(way(p, m.graph, t.price, Node::mk(o, ns)))), Made::mk(learn_result(p, t, again, o, ns, n, use_noted(p, s.by, Node::mk(o, ns), n, m.graph)), n), other(o, ns, m.graph))
+                        one_of(is_cheaper(less, cost(p, m.graph, root(p, m.graph, n)), way_cost(way(p, m.graph, t.price, Node::mk(o, ns)))), Made::mk(learn_result(p, t, again, o, ns, n, use_noted(p, s.by, Node::mk(o, ns), n, operations_in(s.vars, [s.t], s.new), m.graph)), n), other(o, ns, m.graph))
                     }
                 }
             }
