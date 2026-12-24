@@ -44,8 +44,8 @@ namespace View {
 record Called(own: Rights, v: View) {
     readable: Rights::Reads(own, View::top(v)),
     lands: Lt(Bits::toNat(View::returnTo(v)), pow(2, 47)),
-    // The direction flag is clear, so `rep movsb` copies upwards. Code that C or Linux starts
-    // clears it first.
+    // The direction flag is clear, so `rep movsb` copies upwards. The calling
+    // rules promise it.
     up: v.flags.df == false
 }
 

@@ -1190,7 +1190,7 @@ there. This isn't known across labels. A total of 32 bits that a loop hands on, 
 
 ### The direction flag
 
-String instructions such as `rep movsb` go down in memory if the flag DF is set. No instruction of ours sets it, and the frame remembers what it was at the call (`down`). So each step proves: if DF was clear at the call, it still is. A caller in C counts on that, and nothing is assumed about the caller. Whoever writes a string instruction puts `cld` in front of it. [Why there, and not at the start of each function](x86-instructions.md#who-makes-sure-that-the-direction-flag-is-clear).
+String instructions such as `rep movsb` go down in memory if the flag DF is set. No instruction of ours sets it, and the frame remembers what it was at the call (`down`). So each step proves: if DF was clear at the call, it still is. A caller in C counts on that, and nothing is assumed about the caller. Where the `cld` stands that makes sure of it is [question 163](x86-instructions.md#who-makes-sure-that-the-direction-flag-is-clear).
 
 ### `sum`, through every stage
 
@@ -1966,10 +1966,11 @@ and that the buffers are as long as the caller says.
 
 ### Who makes sure of a precondition
 
-`memcpy(to, from, n, …)` in Heather asks for proofs that `n` is no more than either length. C passes no proofs. So the code tests what it can before it does anything else:
+`memcpy(to, from, n, …)` in Heather asks for proofs that `n` is no more than either length. C passes no proofs. So the code tests what it can before it computes anything:
 
 ```text
-memcpy:  call  separate      do to and from have a byte in common?
+memcpy:  cld                 string instructions count upwards, whatever the caller did
+         call  separate      do to and from have a byte in common?
          cmp   eax, 0
          jne   next
          ud2                 yes: the program stops here
@@ -2002,7 +2003,11 @@ has code: first those from `std::core` and from the modules that declare what th
 has code, the precondition is assumed, and the output says what is missing for the first one: ``not tested: `read` can't make code for … (in `rank`)``. `by read(1)` asks for this about the second parameter, and fails with the reason.
 
 **The theorem covers them.** It has no hypothesis that the preconditions hold or that the buffers are separate. If a test fails, the program stops at the `ud2`, and nothing in the buffers has changed. If all of them succeed, the function has the proofs that it asked for.
-A function without anything to test has no extra code, and its name is at its code. `memcpy` has 47 bytes, 32 for the drawing above, and 191 for the two tests.
+`memcpy` has 47 bytes, 33 for the drawing above, and 191 for the two tests.
+
+**What C calls is this start, not the function's own code.** If there is nothing to test, it is `cld` and a jump, 6 bytes. A C program may only call while the direction flag is clear, but nothing checks it. So the start clears the flag
+([who makes sure of it](x86-instructions.md#who-makes-sure-that-the-direction-flag-is-clear)), and the theorem holds for a caller who left it set, too ([direction.hthr](../../lib/native/object/direction.hthr)). The program that `heather run` starts
+begins with `cld` for the same reason. In a file, `memcpy` is the start, and the function's own code has its whole name for people, such as `native::examples::buffers::memcpy`.
 
 **The tests take the same arguments as the function**, wherever they are. A test gives back each register that has an argument. Arguments beyond the sixth word stay on the stack, and the test
 reads them there. When it starts, two return addresses lie below them, its own and the function's:
@@ -2029,7 +2034,7 @@ A call from Heather has the proofs, so it needs no tests and goes to the functio
 
 **A file has each routine once.** Its code is one program: the exported functions, all that they call, directly or not, and the tests. The command finds what is called
 in the `needs` of the code (§7). If five functions call `mix`, or `mix` is exported, too, there is one `mix`. Functions that take the same buffers share one test for them. Calls inside of a
-file are finished when it is written, so no linker has to join them. The calls and the jumps in the drawing come last, 16 bytes for each test.
+file are finished when it is written, so no linker has to join them. The starts of the exported functions come last, with 16 bytes for each test.
 
 **Each routine has a theorem of its own**, since the kernel can't evaluate a whole file in one proof. They fit together because the file says beforehand what it claims
 ([placed.hthr](../../lib/native/object/placed.hthr)). For each routine it lists

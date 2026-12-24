@@ -149,23 +149,23 @@ namespace SumLanes {
     }
 
     // ## The loops for these words
-    fn none → Lanes(8, u32) { std::data::lanes::core::Lanes::all(8, 0) }
+    fn none → Lanes<u32, 8> { std::data::lanes::core::Lanes::all(8, 0) }
 
     // The loop with eight in a round, from a state on.
-    fn rounds(v: View, x: Lanes(8, u32), i: u64) → Sigma(|_: Lanes(8, u32)| u64) { Loop::run(Lanes::rounds::loop(8, len(words(v)), some, fits(v), λ i there totals => Lanes::both(λ total x => total + x, totals, Lanes::each(λ x => x, Lanes::load(words(v), i, 8, there)))), (x, i)) }
+    fn rounds(v: View, x: Lanes<u32, 8>, i: u64) → Sigma(|_: Lanes<u32, 8>| u64) { Loop::run(Lanes::rounds::loop(8, len(words(v)), some, fits(v), λ i there totals => Lanes::both(λ total x => total + x, totals, Lanes::each(λ x => x, Lanes::load(words(v), i, 8, there)))), (x, i)) }
 
     // The loop after it.
     fn others(v: View, i: u64, total: u32) → u32 { (Loop::run(Lanes::rounds::loop2(len(words(v)), fits(v), λ i total h => total + at(words(v), i, h)), (i, total))).snd }
 
-    fn together(x: Lanes(8, u32)) → u32 { 0 + Lanes::together(λ total x => total + x, 0, x) }
+    fn together(x: Lanes<u32, 8>) → u32 { 0 + Lanes::together(λ total x => total + x, 0, x) }
 
     theorem in_lanes_is(v: View): in_lanes(words(v), fits(v)) == others(v, (rounds(v, none, 0)).snd, together((rounds(v, none, 0)).fst)) { Refl() }
 
-    fn eight(v: View, i: u64, there: i.toNat() + 8 <= len(words(v))) → Lanes(8, u32) { Lanes::each(λ x => x, Lanes::load(words(v), i.toNat(), 8, there)) }
+    fn eight(v: View, i: u64, there: i.toNat() + 8 <= len(words(v))) → Lanes<u32, 8> { Lanes::each(λ x => x, Lanes::load(words(v), i.toNat(), 8, there)) }
 
-    theorem round_on(v: View, x: Lanes(8, u32), i: u64, there: i.toNat() + 8 <= len(words(v))): rounds(v, x, i) == rounds(v, Lanes::both(λ total x => total + x, x, eight(v, i, there)), i + bv(8, 64)) { Lanes::next_round(x, i, there) }
+    theorem round_on(v: View, x: Lanes<u32, 8>, i: u64, there: i.toNat() + 8 <= len(words(v))): rounds(v, x, i) == rounds(v, Lanes::both(λ total x => total + x, x, eight(v, i, there)), i + bv(8, 64)) { Lanes::next_round(x, i, there) }
 
-    theorem rounds_end(v: View, x: Lanes(8, u32), i: u64, no: ¬(i.toNat() + 8 <= len(words(v)))): rounds(v, x, i) == (x, i) { Lanes::no_round(x, i, no) }
+    theorem rounds_end(v: View, x: Lanes<u32, 8>, i: u64, no: ¬(i.toNat() + 8 <= len(words(v)))): rounds(v, x, i) == (x, i) { Lanes::no_round(x, i, no) }
 
     theorem other_on(v: View, i: u64, total: u32, there: i.toNat() < len(words(v))): others(v, i, total) == others(v, i + 1, total + at(words(v), i.toNat(), there)) { cong_fn(λ s => s.snd, Lanes::next_one(i, total, there)) }
 
@@ -194,14 +194,14 @@ namespace SumLanes {
     }
 
     // The eight totals are in XMM0 and XMM1.
-    record Totals(x: Lanes(8, u32), a, b: Bits(128)) {
+    record Totals(x: Lanes<u32, 8>, a, b: Bits(128)) {
         low: InLanes(x, 0, 4, a),
         high: InLanes(x, 4, 4, b)
     }
 
     // After some rounds. What is left of the loop gives the same as the whole one.
     record Rounds(v: View, base: Linear, k: Nat, w: View) {
-        x: Lanes(8, u32),
+        x: Lanes<u32, 8>,
         s: Mess,
         left: Bits::toNat(s.rcx) + k == count(v),
         same: rounds(v, x, s.rcx) == rounds(v, none, 0),
@@ -211,7 +211,7 @@ namespace SumLanes {
     }
 
     record Summed(v: View, base: Linear, w: View) {
-        x: Lanes(8, u32),
+        x: Lanes<u32, 8>,
         s: Mess,
         inside: Bits::toNat(s.rcx) <= count(v),
         same: rounds(v, none, 0) == (x, s.rcx),
@@ -299,9 +299,9 @@ namespace SumLanes {
     fn plus(a, b: Bits(32)) → Bits(32) { PackedOp::apply(a, b, PackedOp::padd) }
 
     // Eight totals become four, two and one.
-    fn last(x: Lanes(8, u32)) → Lanes(1, u32) { Lanes::halved(n := 1, plus, Lanes::halved(n := 2, plus, Lanes::halved(n := 4, plus, x))) }
+    fn last(x: Lanes<u32, 8>) → Lanes<u32, 1> { Lanes::halved(n := 1, plus, Lanes::halved(n := 2, plus, Lanes::halved(n := 4, plus, x))) }
 
-    theorem together_is(x: Lanes(8, u32), a: Bits(128), h: InLanes(last(x), 0, 1, a)): together(x) == Bits::lane(a, 32, 0) {
+    theorem together_is(x: Lanes<u32, 8>, a: Bits(128), h: InLanes(last(x), 0, 1, a)): together(x) == Bits::lane(a, 32, 0) {
         let laws: CommMonoid<u32>(λ total x => total + x) = BitVec::add_monoid(n := 32);
         let one := Lanes::halved(n := 4, plus, x);
         let two := Lanes::halved(n := 2, plus, one);

@@ -43,7 +43,7 @@ theorem Added::whole_page({ count, first: Nat }, { live, after: Blocks() }, { b:
 }
 
 // # Pages go elsewhere
-fn elsewhere<M: Moves>({ count: u64 }, r: Room<M>(count)) → Places { M.seen(r.mover) }
+fn elsewhere<M: Moves, count: u64>(r: Room<M, count>) → Places { M.seen(r.mover) }
 
 fn how_many_away({ count: u64 }, s: Pages(count)) → Nat { how_many(64 * (rows(count)).toNat(), s.away) }
 
@@ -57,7 +57,7 @@ struct Tidy(count: u64, s: Pages(count), live, mine: Blocks()) {
 }
 
 // `i` pages went to the place `b`.
-struct Sent<M: Moves>(count: u64, s, now: Room<M>(count), live, mine: Blocks(), b, i: Nat) {
+struct Sent<M: Moves>(count: u64, s, now: Room<M, count>, live, mine: Blocks(), b, i: Nat) {
     tidy: Tidy(count, now.pages, live, mine),
     kept: Kept(count, table_size(count.toNat()), s.pages, now.pages),
     counts: Counts(count, over(s.pages, live), over(now.pages, live), times(i, Ask::took(512))),
@@ -149,7 +149,7 @@ theorem still_low({ x, y, i, k: Nat }, same: x = y, is: y = k, low: i < k): i < 
 
 theorem in_begin({ p, n, x, y: Nat }, low: p < n, room: 512 * n <= x, same: y = x): 512 * p < y { by omega }
 
-namespace Sent<M: Moves>({ count: u64 }, { s: Room<M>(count) }, { live, mine: Blocks() }, { b: Nat }) {
+namespace Sent<M: Moves, count: u64>({ s: Room<M, count> }, { live, mine: Blocks() }, { b: Nat }) {
     theorem none(t: Tidy(count, s.pages, live, mine)): Sent(count, s, s, live, mine, b, 0) {
         Sent {
             tidy: t,
@@ -162,9 +162,9 @@ namespace Sent<M: Moves>({ count: u64 }, { s: Room<M>(count) }, { live, mine: Bl
     }
 }
 
-namespace Room<M: Moves>({ count: u64 }) {
+namespace Room<M: Moves, count: u64> {
     // The first free page goes, if there is one.
-    theorem send_right(s, now: Room<M>(count), { live, mine: Blocks() }, b, i, k: u64, low: i < k, so_far: Sent(count, s, now, live, mine, b.toNat(), i.toNat()), enough: k.toNat() <= unused(s.pages, live), room: 512 * count.toNat() <= (elsewhere(s)).begin, held: (elsewhere(s)).held(b.toNat()) = k.toNat(), o: Option<u64>, taken: Pages(count), kept: now.pages.KeptBehind(taken)): TakeRight(count, now.pages, table_pages(count.toNat()), over(now.pages, live), 512, o, taken) → Sent(count, s, Room::send(Room::mk(taken, now.mover), o, b, i), live, mine, b.toNat(), Succ(i.toNat())) {
+    theorem send_right(s, now: Room<M, count>, { live, mine: Blocks() }, b, i, k: u64, low: i < k, so_far: Sent(count, s, now, live, mine, b.toNat(), i.toNat()), enough: k.toNat() <= unused(s.pages, live), room: 512 * count.toNat() <= (elsewhere(s)).begin, held: (elsewhere(s)).held(b.toNat()) = k.toNat(), o: Option<u64>, taken: Pages(count), kept: now.pages.KeptBehind(taken)): TakeRight(count, now.pages, table_pages(count.toNat()), over(now.pages, live), 512, o, taken) → Sent(count, s, Room::send(Room::mk(taken, now.mover), o, b, i), live, mine, b.toNat(), Succ(i.toNat())) {
         match o {
             None => λ no => {
                 have full: Full(count.toNat(), table_pages(count.toNat()), over(now.pages, live), 512) := match no.right {
@@ -189,11 +189,11 @@ namespace Room<M: Moves>({ count: u64 }) {
         }
     }
 
-    theorem send_out_right(s: Room<M>(count), { live, mine: Blocks() }, t: Tidy(count, s.pages, live, mine), b, k: u64, enough: k.toNat() <= unused(s.pages, live), room: 512 * count.toNat() <= (elsewhere(s)).begin, held: (elsewhere(s)).held(b.toNat()) = k.toNat()): Sent(count, s, Room::send_out(s, b, k), live, mine, b.toNat(), k.toNat()) { Loop::words_rule(Room::send_out::loop(b, k), Refl(), λ i now => Sent(count, s, now, live, mine, b.toNat(), i), λ i now low so_far => s.send_right(now, b, i, k, low, so_far, enough, room, held, _, _, now.pages.take_kept(512), now.pages.take_right(so_far.tidy.fits.right, 512)), s, Sent::none(t)) }
+    theorem send_out_right(s: Room<M, count>, { live, mine: Blocks() }, t: Tidy(count, s.pages, live, mine), b, k: u64, enough: k.toNat() <= unused(s.pages, live), room: 512 * count.toNat() <= (elsewhere(s)).begin, held: (elsewhere(s)).held(b.toNat()) = k.toNat()): Sent(count, s, Room::send_out(s, b, k), live, mine, b.toNat(), k.toNat()) { Loop::words_rule(Room::send_out::loop(b, k), Refl(), λ i now => Sent(count, s, now, live, mine, b.toNat(), i), λ i now low so_far => s.send_right(now, b, i, k, low, so_far, enough, room, held, _, _, now.pages.take_kept(512), now.pages.take_right(so_far.tidy.fits.right, 512)), s, Sent::none(t)) }
 }
 
 // # And come back
-struct Came<M: Moves>(count: u64, s, now: Room<M>(count), live, mine: Blocks(), b, i: Nat) {
+struct Came<M: Moves>(count: u64, s, now: Room<M, count>, live, mine: Blocks(), b, i: Nat) {
     tidy: Tidy(count, now.pages, live, mine),
     kept: Kept(count, table_size(count.toNat()), s.pages, now.pages),
     counts: Counts(count, over(s.pages, live), over(now.pages, live), times(i, Ask::gave(512))),
@@ -201,7 +201,7 @@ struct Came<M: Moves>(count: u64, s, now: Room<M>(count), live, mine: Blocks(), 
     outside: SameSize(elsewhere(s), elsewhere(now), b)
 }
 
-theorem Came::none<M: Moves>({ count: u64 }, { s: Room<M>(count) }, { live, mine: Blocks() }, { b: Nat }, t: Tidy(count, s.pages, live, mine)): Came(count, s, s, live, mine, b, 0) {
+theorem Came::none<M: Moves, count: u64>({ s: Room<M, count> }, { live, mine: Blocks() }, { b: Nat }, t: Tidy(count, s.pages, live, mine)): Came(count, s, s, live, mine, b, 0) {
     Came {
         tidy: t,
         kept: Pages::kept_none(s.pages, _),
@@ -251,8 +251,8 @@ theorem Pages::unmarked({ count: u64 }, s: Pages(count), { live, mine: Blocks() 
 
 theorem none_away({ n, m, i, k: Nat }, all: n = m + i, enough: k <= n, low: i < k, none: m = 0): Empty { by omega }
 
-namespace Room<M: Moves>({ count: u64 }) {
-    theorem fetch_right(s, now: Room<M>(count), { live, mine: Blocks() }, b, i, k: u64, low: i < k, so_far: Came(count, s, now, live, mine, b.toNat(), i.toNat()), enough: k.toNat() <= how_many_away(s.pages), room: 512 * count.toNat() <= (elsewhere(s)).begin, held: (elsewhere(s)).held(b.toNat()) = k.toNat(), o: Option<u64>): OneYes(64 * (rows(count)).toNat(), now.pages.away, o) → Came(count, s, Room::fetch(now, o, b, i), live, mine, b.toNat(), Succ(i.toNat())) {
+namespace Room<M: Moves, count: u64> {
+    theorem fetch_right(s, now: Room<M, count>, { live, mine: Blocks() }, b, i, k: u64, low: i < k, so_far: Came(count, s, now, live, mine, b.toNat(), i.toNat()), enough: k.toNat() <= how_many_away(s.pages), room: 512 * count.toNat() <= (elsewhere(s)).begin, held: (elsewhere(s)).held(b.toNat()) = k.toNat(), o: Option<u64>): OneYes(64 * (rows(count)).toNat(), now.pages.away, o) → Came(count, s, Room::fetch(now, o, b, i), live, mine, b.toNat(), Succ(i.toNat())) {
         match o {
             None => λ none => false_elim(none_away(so_far.away, enough, low, sum_none(_, _, λ q small => cong(one, _, _, none(q, small))))),
             Some(p) => λ found => {
@@ -270,5 +270,5 @@ namespace Room<M: Moves>({ count: u64 }) {
         }
     }
 
-    theorem bring_back_right(s: Room<M>(count), { live, mine: Blocks() }, t: Tidy(count, s.pages, live, mine), b, k: u64, enough: k.toNat() <= how_many_away(s.pages), room: 512 * count.toNat() <= (elsewhere(s)).begin, held: (elsewhere(s)).held(b.toNat()) = k.toNat()): Came(count, s, Room::bring_back(s, b, k), live, mine, b.toNat(), k.toNat()) { Loop::words_rule(Room::bring_back::loop(b, k), Refl(), λ i now => Came(count, s, now, live, mine, b.toNat(), i), λ i now low so_far => s.fetch_right(now, b, i, k, low, so_far, enough, room, held, _, now.pages.some_away_is()), s, Came::none(t)) }
+    theorem bring_back_right(s: Room<M, count>, { live, mine: Blocks() }, t: Tidy(count, s.pages, live, mine), b, k: u64, enough: k.toNat() <= how_many_away(s.pages), room: 512 * count.toNat() <= (elsewhere(s)).begin, held: (elsewhere(s)).held(b.toNat()) = k.toNat()): Came(count, s, Room::bring_back(s, b, k), live, mine, b.toNat(), k.toNat()) { Loop::words_rule(Room::bring_back::loop(b, k), Refl(), λ i now => Came(count, s, now, live, mine, b.toNat(), i), λ i now low so_far => s.fetch_right(now, b, i, k, low, so_far, enough, room, held, _, now.pages.some_away_is()), s, Came::none(t)) }
 }

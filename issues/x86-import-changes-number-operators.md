@@ -54,6 +54,12 @@ So a function and its machine code can't be in one file. `lib/native/examples/ma
 
 `import M hiding instances` exists, but each importer has to know that it is needed.
 
+Since [[instances-depend-on-import-order]], two instances of different modules are an error at the use if they don't compute to the same. What is left (checked 2026-12-24):
+
+- A `designation` goes before all instances and isn't compared with them. The x86 model exports 13, so `n * 2` still has no instance beside `x86::Init::Basic`, and `a / b` on `u32` still is the model's division,
+  without a word. `both_firsts` in `lib/native/examples/machine.hthr` adds its bytes with the model's `+`.
+- In one file or one module, the last of two instances is still taken.
+
 ## Done when
 
 The first file is refused, and the two others check.

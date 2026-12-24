@@ -142,29 +142,29 @@ theorem not_both({ n, m: Nat }, enough: n <= m, fewer: m < n): Empty { by omega 
 
 theorem one_before({ k: Nat }, some: 0 < k): k = Succ(k - 1) { by omega }
 
-namespace State<M: Moves>({ count: u64 }) {
+namespace State<M: Moves, count: u64> {
     // The pages that nobody has.
-    fn free(s: State<M>(count)) → Nat { free_pages(count.toNat(), table_pages(count.toNat()), s.known) }
+    fn free(s: State<M, count>) → Nat { free_pages(count.toNat(), table_pages(count.toNat()), s.known) }
 
     // The blocks of class `c` that can be had without a new page.
-    fn spare(s: State<M>(count), c: Nat) → Nat { free_of(count.toNat(), s.known, c) }
+    fn spare(s: State<M, count>, c: Nat) → Nat { free_of(count.toNat(), s.known, c) }
 
     // `log` asks for more pages than are free.
-    fn Short(s: State<M>(count), log: List<Ask>) → Sort { s.free() < new_pages(s.spare, in_pages(log)) }
+    fn Short(s: State<M, count>, log: List<Ask>) → Sort { s.free() < new_pages(s.spare, in_pages(log)) }
 
     // Or it asks for a block of more than a page, and nobody can move as many pages as the heap
     // has. Then it is enough that the free pages don't lie side by side.
-    fn Little(s: State<M>(count), log: List<Ask>) → Sort { s.Short(log) ∨ M.most < count ∧ large(log) = true }
+    fn Little(s: State<M, count>, log: List<Ask>) → Sort { s.Short(log) ∨ M.most < count ∧ large(log) = true }
 
-    fn Tallied(s0: State<M>(count), log: List<Ask>, s: State<M>(count)) → Sort { Tally(count.toNat(), table_pages(count.toNat()), s0.known, in_pages(log), s.known) }
+    fn Tallied(s0: State<M, count>, log: List<Ask>, s: State<M, count>) → Sort { Tally(count.toNat(), table_pages(count.toNat()), s0.known, in_pages(log), s.known) }
 
-    theorem gave_tally(s: State<M>(count), { s0: State<M>(count) }, { log: List<Ask> }, t: s0.Tallied(log, s), b: Nat, old: List<u64>, had: s.block(b) = Some(old)): s0.Tallied(Cons(Ask::gave(len(old)), log), s.give(b, len(old))) {
+    theorem gave_tally(s: State<M, count>, { s0: State<M, count> }, { log: List<Ask> }, t: s0.Tallied(log, s), b: Nat, old: List<u64>, had: s.block(b) = Some(old)): s0.Tallied(Cons(Ask::gave(len(old)), log), s.give(b, len(old))) {
         have ⟨m, there, long⟩ := s.size_of_block(b, old, had);
         rw(long);
         s.give_is(b, m, there, λ after => s0.Tallied(Cons(Ask::gave(m.toNat()), log), after), λ has => (s.whole.give(as_word(b), m, has)).step.counts(s0.known, in_pages(log), t))
     }
 
-    theorem wrote_tally(s: State<M>(count), { s0: State<M>(count) }, { log: List<Ask> }, t: s0.Tallied(log, s), b: Nat, old, xs: List<u64>, had: s.block(b) = Some(old), long: len(xs) = len(old)): s0.Tallied(log, s.store(b, xs)) {
+    theorem wrote_tally(s: State<M, count>, { s0: State<M, count> }, { log: List<Ask> }, t: s0.Tallied(log, s), b: Nat, old, xs: List<u64>, had: s.block(b) = Some(old), long: len(xs) = len(old)): s0.Tallied(log, s.store(b, xs)) {
         have ⟨m, there, size⟩ := s.size_of_block(b, old, had);
         s.storing_is(b, xs, m, trans(_, _, _, long, size), λ after => s0.Tallied(log, after), λ has fits => match has {
             Inl(_) => t,
@@ -172,7 +172,7 @@ namespace State<M: Moves>({ count: u64 }) {
         }, s.size_at(b), Refl(), there)
     }
 
-    theorem tally({ s0: State<M>(count) }, { log: List<Ask> }, { s: State<M>(count) }, heard: Heard(heap<M>(count), s0, log, s)): s0.Tallied(log, s) {
+    theorem tally({ s0: State<M, count> }, { log: List<Ask> }, { s: State<M, count> }, heard: Heard(heap<M>(count), s0, log, s)): s0.Tallied(log, s) {
         match heard {
             begins => Tally::begins(_, _, _),
             took(log, s, n, after, before, t) with (ih) => t(s0.known, in_pages(log), ih),
@@ -181,13 +181,13 @@ namespace State<M: Moves>({ count: u64 }) {
         }
     }
 
-    theorem short_for(s0, s: State<M>(count), log: List<Ask>, t: s0.Tallied(log, s), n: Nat, large: 512 < n, few: s.free() < whole(n)): s0.Short(Cons(Ask::took(n), log)) {
+    theorem short_for(s0, s: State<M, count>, log: List<Ask>, t: s0.Tallied(log, s), n: Nat, large: 512 < n, few: s.free() < whole(n)): s0.Short(Cons(Ask::took(n), log)) {
         have next: whole(n) = Succ(whole(n) - 1) := one_before(whole_some(n, large));
         have less := t.refused_pages(s.whole.tidy.fits.right.lie, whole(n) - 1, eq_subst_r(λ(k: Nat) => s.free() < k, next, few));
         eq_subst_l(λ(asks: List<Ask>) => s0.free() < new_pages(s0.spare, append(asks, in_pages(log))), trans(_, _, _, took_large(n, large), cong(λ(k: Nat) => times(k, Ask::took(512)), _, _, next)), less)
     }
 
-    theorem refused_little(s0: State<M>(count), log: List<Ask>, s: State<M>(count), heard: Heard(heap<M>(count), s0, log, s), n: Nat, no: s.Refused(n)): s0.Little(Cons(Ask::took(n), log)) {
+    theorem refused_little(s0: State<M, count>, log: List<Ask>, s: State<M, count>, heard: Heard(heap<M>(count), s0, log, s), n: Nat, no: s.Refused(n)): s0.Little(Cons(Ask::took(n), log)) {
         have t := tally(heard);
         match no {
             Inl(small) => {
@@ -204,7 +204,7 @@ namespace State<M: Moves>({ count: u64 }) {
         }
     }
 
-    theorem little_longer(s: State<M>(count), log, more: List<Ask>, little: s.Little(log)): s.Little(append(more, log)) {
+    theorem little_longer(s: State<M, count>, log, more: List<Ask>, little: s.Little(log)): s.Little(append(more, log)) {
         match little {
             Inl(short) => {
                 rw(in_pages_both(log, more));
@@ -215,7 +215,7 @@ namespace State<M: Moves>({ count: u64 }) {
     }
 
     // If somebody can move as many pages as the heap has, only the pages can run out.
-    theorem short_of(s: State<M>(count), { log: List<Ask> }, enough: count <= M.most, little: s.Little(log)): s.Short(log) {
+    theorem short_of(s: State<M, count>, { log: List<Ask> }, enough: count <= M.most, little: s.Little(log)): s.Short(log) {
         match little {
             Inl(short) => short,
             Inr(no) => false_elim(not_both(enough, no.left))
@@ -237,8 +237,8 @@ theorem large_is_mine({ count: u64 }, s: Pages(count), mine: Blocks(), b: Nat, n
     trans(_, _, _, sym(_, _, over_at(s, mine, b, not)), had)
 }
 
-namespace State<M: Moves>({ count: u64 }) {
-    theorem size_near(s: State<M>(count), b: Nat, low: b < 512 * count.toNat()): s.far(b) = None ∧ s.size_at(b) = s.mine(b) {
+namespace State<M: Moves, count: u64> {
+    theorem size_near(s: State<M, count>, b: Nat, low: b < 512 * count.toNat()): s.far(b) = None ∧ s.size_at(b) = s.mine(b) {
         have none := s.whole.not_far(b, low);
         ⟨none, cong(λ(f: Option<u64>) => match f {
             Some(n) => Some(n),
@@ -246,7 +246,7 @@ namespace State<M: Moves>({ count: u64 }) {
         }, _, _, none)⟩
     }
 
-    theorem size_far(s: State<M>(count), b: Nat, high: 512 * count.toNat() <= b): s.mine(b) = None ∧ s.size_at(b) = s.far(b) {
+    theorem size_far(s: State<M, count>, b: Nat, high: 512 * count.toNat() <= b): s.mine(b) = None ∧ s.size_at(b) = s.far(b) {
         have none := s.whole.mine_low(b, high);
         have at: (∀ f: Option<u64>, (match f {
             Some(n) => Some(n),
@@ -258,12 +258,12 @@ namespace State<M: Moves>({ count: u64 }) {
         ⟨none, at(s.far(b))⟩
     }
 
-    theorem same_size(s, after: State<M>(count), same: ∀ b: Nat, after.block(b) = s.block(b), b: Nat): after.size_at(b) = s.size_at(b) {
-        have some: (∀ s, t: State<M>(count), t.block(b) = s.block(b) → ∀ m: u64, s.size_at(b) = Some(m) → ∃ xs: List<u64>, s.block(b) = Some(xs)) := λ s t _ m there => match s.size_has(b, m, there) {
+    theorem same_size(s, after: State<M, count>, same: ∀ b: Nat, after.block(b) = s.block(b), b: Nat): after.size_at(b) = s.size_at(b) {
+        have some: (∀ s, t: State<M, count>, t.block(b) = s.block(b) → ∀ m: u64, s.size_at(b) = Some(m) → ∃ xs: List<u64>, s.block(b) = Some(xs)) := λ s t _ m there => match s.size_has(b, m, there) {
             Inl(far) => ⟨_, s.block_far(b, m, far)⟩,
             Inr(near) => ⟨_, s.block_near(b, Some(m), near.left, near.right)⟩
         };
-        have goes: (∀ s, t: State<M>(count), t.block(b) = s.block(b) → ∀ m: u64, s.size_at(b) = Some(m) → t.size_at(b) = Some(m)) := λ s t is m there => {
+        have goes: (∀ s, t: State<M, count>, t.block(b) = s.block(b) → ∀ m: u64, s.size_at(b) = Some(m) → t.size_at(b) = Some(m)) := λ s t is m there => {
             have ⟨xs, had⟩ := some(s, t, is, m, there);
             have ⟨k, here, long⟩ := s.size_of_block(b, xs, had);
             have ⟨n, now, too⟩ := t.size_of_block(b, xs, trans(_, _, _, is, had));
@@ -279,7 +279,7 @@ namespace State<M: Moves>({ count: u64 }) {
         at(_, _, Refl(), Refl())
     }
 
-    theorem same_blocks(s, after: State<M>(count), same: ∀ b: Nat, after.block(b) = s.block(b), b: Nat): after.mine(b) = s.mine(b) ∧ after.far(b) = s.far(b) {
+    theorem same_blocks(s, after: State<M, count>, same: ∀ b: Nat, after.block(b) = s.block(b), b: Nat): after.mine(b) = s.mine(b) ∧ after.far(b) = s.far(b) {
         have is := s.same_size(after, same, b);
         match lt_or_ge(b, 512 * count.toNat()) {
             Inl(low) => {
@@ -295,7 +295,7 @@ namespace State<M: Moves>({ count: u64 }) {
         }
     }
 
-    theorem same_held(s, after: State<M>(count), far: ∀ b: Nat, after.far(b) = s.far(b), x: Nat): (elsewhere(after.room)).held(x) = (elsewhere(s.room)).held(x) {
+    theorem same_held(s, after: State<M, count>, far: ∀ b: Nat, after.far(b) = s.far(b), x: Nat): (elsewhere(after.room)).held(x) = (elsewhere(s.room)).held(x) {
         have at: (∀ o: Option<u64>, s.far(x) = o → (elsewhere(after.room)).held(x) = (elsewhere(s.room)).held(x)) := λ o => match o {
             None => λ none => trans(_, _, _, after.whole.near(x, trans(_, _, _, far(x), none)), sym(_, _, s.whole.near(x, none))),
             Some(n) => λ there => trans(_, _, _, (after.whole.far(x, n, trans(_, _, _, far(x), there))).held, sym(_, _, (s.whole.far(x, n, there)).held))
@@ -303,10 +303,10 @@ namespace State<M: Moves>({ count: u64 }) {
         at(_, Refl())
     }
 
-    theorem same_marks(s, after: State<M>(count), far: ∀ b: Nat, after.far(b) = s.far(b)): how_many_away(after.room.pages) = how_many_away(s.room.pages) { trans(_, _, _, sym(_, _, after.whole.total), trans(_, _, _, M.same(s.room.mover, after.room.mover, s.same_held(after, far)), s.whole.total)) }
+    theorem same_marks(s, after: State<M, count>, far: ∀ b: Nat, after.far(b) = s.far(b)): how_many_away(after.room.pages) = how_many_away(s.room.pages) { trans(_, _, _, sym(_, _, after.whole.total), trans(_, _, _, M.same(s.room.mover, after.room.mover, s.same_held(after, far)), s.whole.total)) }
 
     // What the table has of the blocks that a program sees.
-    theorem live_goes(s, after: State<M>(count), mine: ∀ b: Nat, after.mine(b) = s.mine(b), x: Nat, m: u64, there: s.live(x) = Some(m)): after.live(x) = Some(m) {
+    theorem live_goes(s, after: State<M, count>, mine: ∀ b: Nat, after.mine(b) = s.mine(b), x: Nat, m: u64, there: s.live(x) = Some(m)): after.live(x) = Some(m) {
         let t := s.whole.tidy;
         let u := after.whole.tidy;
         have not: NotAway(s.room.pages, x) := λ start => not_true(_, λ on => match lt_or_ge(x / 512, 64 * (rows(count)).toNat()) {
@@ -341,7 +341,7 @@ namespace State<M: Moves>({ count: u64 }) {
         }
     }
 
-    theorem same_live(s, after: State<M>(count), mine: ∀ b: Nat, after.mine(b) = s.mine(b)): Alike(s.live, after.live) {
+    theorem same_live(s, after: State<M, count>, mine: ∀ b: Nat, after.mine(b) = s.mine(b)): Alike(s.live, after.live) {
         λ x => {
             have at: (∀ o, p: Option<u64>, s.live(x) = o → after.live(x) = p → p = o) := λ o p => match (o, p) {
                 (None, None) => λ _ _ => Refl(),
@@ -352,7 +352,7 @@ namespace State<M: Moves>({ count: u64 }) {
         }
     }
 
-    theorem same_short(s, after: State<M>(count), same: ∀ b: Nat, after.block(b) = s.block(b), log: List<Ask>, little: after.Short(log)): s.Short(log) {
+    theorem same_short(s, after: State<M, count>, same: ∀ b: Nat, after.block(b) = s.block(b), log: List<Ask>, little: after.Short(log)): s.Short(log) {
         have blocks := s.same_blocks(after, same);
         have live := s.same_live(after, λ b => (blocks(b)).left);
         have ⟨room, _, spare⟩ := same_counts(live, count.toNat(), table_pages(count.toNat()));
@@ -361,7 +361,7 @@ namespace State<M: Moves>({ count: u64 }) {
         eq_subst_r(λ(n: Nat) => n < new_pages(s.spare, in_pages(log)), free, eq_subst_r(λ(n: Nat) => after.free() < n, needs, little))
     }
 
-    theorem same_little(s, after: State<M>(count), same: ∀ b: Nat, after.block(b) = s.block(b), log: List<Ask>, little: after.Little(log)): s.Little(log) {
+    theorem same_little(s, after: State<M, count>, same: ∀ b: Nat, after.block(b) = s.block(b), log: List<Ask>, little: after.Little(log)): s.Little(log) {
         match little {
             Inl(short) => Inl(s.same_short(after, same, log, short)),
             Inr(no) => Inr(no)
@@ -388,7 +388,7 @@ theorem pages_behind(first: Nat): ∀ n: Nat, sum(n, λ p => one(leb(first, p)))
     }
 }
 
-namespace State<M: Moves>({ count: u64 }) {
+namespace State<M: Moves, count: u64> {
     // Its pages are free, but for those of the table.
     theorem new_free(words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count), mover: M, begin: 512 * count.toNat() <= (M.seen(mover)).begin, none: (M.seen(mover)).all = 0): (State::new(words, room, region, mover, begin, none)).free() = count.toNat() - table_pages(count.toNat()) {
         have ⟨same, _, _⟩ := same_counts(Pages::nothing_away(words, room, region), count.toNat(), table_pages(count.toNat()));
@@ -411,4 +411,4 @@ namespace State<M: Moves>({ count: u64 }) {
 }
 
 // A heap of `count` pages refuses only if the requests need more.
-fn limit<M: Moves>(count: u64) → Limit<State<M>(count)>(heap(count)) { Limit::mk(State::Little, State::refused_little, State::little_longer, State::same_little) }
+fn limit<M: Moves>(count: u64) → Limit<State<M, count>>(heap(count)) { Limit::mk(State::Little, State::refused_little, State::little_longer, State::same_little) }

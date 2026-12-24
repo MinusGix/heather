@@ -55,7 +55,11 @@ impl<'a> Imports<'a> {
     pub fn collect(order: &[String], done: &'a impl Finished, slots: &[Symbol], unit: &Unit<'_>,
         context: &mut Vec<u8>) -> Result<Self>
     {
-        let (deltas, view) = registered(order, done, slots)?;
+        let (mut deltas, view) = registered(order, done, slots)?;
+        // Of instances that are the same, the one from the oldest module is
+        // taken. So their order matters, also between classes with one operator.
+        deltas.sort_by_key(|(seg, _)| (seg.dependencies.len(), &seg.name));
+        for (seg, _) in deltas.iter().filter(|(seg, _)| !seg.registry_delta.instances.is_empty()) { field(context, seg.name.as_bytes()) }
         let mut instances = BTreeMap::new();
         let mut classes = BTreeMap::<String, (RegistryDelta, Vec<u8>)>::new();
         for (seg, delta) in &deltas {
