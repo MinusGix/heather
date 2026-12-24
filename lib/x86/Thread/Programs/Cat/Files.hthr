@@ -73,6 +73,7 @@ namespace Cat {
             process => Refl(),
             disk => Refl(),
             clock => Refl(),
+            memory => Refl(),
             file(n) => match n {
                 0 => Refl(),
                 1 => Refl(),
@@ -87,6 +88,7 @@ namespace Cat {
             process => Refl(),
             disk => Refl(),
             clock => Refl(),
+            memory => Refl(),
             file(n) => match n {
                 0 => Refl(),
                 1 => Refl(),
@@ -109,6 +111,7 @@ namespace Cat {
             process => Refl(),
             disk => Refl(),
             clock => Refl(),
+            memory => Refl(),
             file(n) => match n {
                 0 => Refl(),
                 1 => Refl(),
@@ -164,7 +167,7 @@ namespace Cat {
     }
 
     theorem about_file({ n: Numbers }, sorts: n.sorts = About::apart, { number: Bits(64) }, { k: Nat }, is: n.file(number) = Some(k)): n.about(Reads::read(number)) = About::file(k) ∧ n.about(Linux::Request::close(number)) = About::file(k) {
-        have it: n.sorts(n.file(number)) = About::file(k) := chain(map_eq(n.sorts, _, _, is), map_eq(λ(sorts: Option<Nat> → About) => sorts(Some(k)), _, _, sorts));
+        have it: n.sorts(n.file(number)) = About::file(k) := map_eq(n.sorts, _, _, is).trans(map_eq(λ(sorts: Option<Nat> → About) => sorts(Some(k)), _, _, sorts));
         ⟨it, it⟩
     }
 
@@ -204,7 +207,7 @@ namespace Cat {
         }, two = {
             rw(same);
             still_open(h.number, _, h.two, by omega)
-        }, sorts = chain(map_eq(λ(n: Numbers) => n.sorts, _, _, same), h.sorts), count = {
+        }, sorts = map_eq(λ(n: Numbers) => n.sorts, _, _, same).trans(h.sorts), count = {
             rw(same);
             h.count
         }, others = λ j from => {
@@ -232,7 +235,7 @@ namespace Cat {
         have about := about_file(reading.sorts, reading.number);
         have amid: Amid(k, s.out, v) := Amid(same = map_eq(λ(r12: Bits(64)) => k.but(r12, v.mem), _, _, r12), only = Range::Only::none(k.buffer, v.mem));
         Proceeds::then(shows(reads, close, l.out, files(s.count), o, about.left, λ t => about_output(reading.sorts, reading.one, t), reading.others(s.count, le_refl(_)), s.out, reading.out_number, reading.out, owes, v, rip, amid), λ o1 w h => {
-            have r10: w.gpr.r10 = number := chain(map_eq(λ(k: Kept) => k.r10, _, _, h.amid.same), r10);
+            have r10: w.gpr.r10 = number := map_eq(λ(k: Kept) => k.r10, _, _, h.amid.same).trans(r10);
             have about1: o1.numbers.about(Linux::Request::close(number)) = j := eq_subst_l(λ(n: Numbers) => n.about(Linux::Request::close(number)) = j, h.two.numbers, about.right);
             have held1: held(w) = s1.held(rbx, place, rsp, w.mem) := map_eq(λ(k: Kept) => held_kept(k), _, _, h.amid.same).trans(map_eq(λ(k: Held) => k.shown(bit(s1.out.broken), w.mem), _, _, same));
             have only1: Range::Only(under(rsp), mem, w.mem) := Range::Only::then(only, eq_subst_r(λ(rsp: Bits(64)) => Range::Only(under(rsp), v.mem, w.mem), rsp_is, h.amid.only));
@@ -250,7 +253,7 @@ namespace Cat {
                             have m := mid(same2);
                             have rbx2: w2.gpr.rbx = rbx := map_eq(λ(k: Held) => k.rbx, _, _, m.same);
                             have owes3: World::Owes(plan, answers, o2, (Left::telling(s1, name, None, more)).things) := eq_subst_r(λ(t: Option<Error>) => World::Owes(plan, answers, o2, (Left::telling(s1, name, t, more)).things), is, owes2);
-                            J(λ t _ => Goal(t), Proceeds::ends(o2, w2, Round(rip = rip2, mid = Mid(same = eq_subst_l(λ(rbx: Bits(64)) => held(w2) = (s1.told(name, None)).held(rbx, place, rsp, w2.mem), rbx2, m.same), only = m.only, stand = Stand(disk = stand.disk, out = stand.out, errors = stand.errors, out_number = stand.out_number, errors_number = stand.errors_number, one = stand.one, two = stand.two, sorts = stand.sorts, count = stand.count, others = stand.others), owes = owes3))), flip(is))
+                            J(λ t _ => Goal(t), Proceeds::ends(o2, w2, Round(rip = rip2, mid = Mid(same = eq_subst_l(λ(rbx: Bits(64)) => held(w2) = (s1.told(name, None)).held(rbx, place, rsp, w2.mem), rbx2, m.same), only = m.only, stand = Stand(disk = stand.disk, out = stand.out, errors = stand.errors, out_number = stand.out_number, errors_number = stand.errors_number, one = stand.one, two = stand.two, sorts = stand.sorts, count = stand.count, others = stand.others), owes = owes3))), is.symm)
                         },
                         tells(wrong, _, _, _) => false_elim(wrong(whole))
                     },

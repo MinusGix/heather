@@ -18,6 +18,7 @@ On the test programs, compiled code does everything that `gcc -O2` does without 
 - [What each rule promises and brings](../bench/results/gains.md), measured with the rule off and on.
 - The report in three forms, merged with `claude/next` d3c3597ee and later: all of `lib/native` checks with `--deny-axioms`, 33,086 declarations. 59 tests of k1-cli and k1-bench pass, and clippy. The race's instruction counts didn't change. `library` fails for `std` there, about `std::memory::heap::in_place`, which this branch doesn't touch. No full suite of its own.
 - Tests between places that step together, the page of gains, and names of the source in the report, merged with `claude/next` 75088506d: `scripts/try-merge` finds nothing new that fails, which includes all of `lib/`, clippy and the issues. The race and the gains are from this tree. No full suite of its own.
+- Lengths before a loop, `Lanes::Count`, and the report's line for lanes, on top of `claude/next` after 47e60d4f3: `lib/native`, `lib/std/cost` and `lib/std/data/lanes` check with `--deny-axioms`, 37,742 declarations. `scripts/try-merge` finds nothing new that fails, and 64 tests of k1-cli and k1-bench pass beside it. The race and the gains are from this tree. No full suite of its own.
 
 ## Remaining
 - A fact that is proved in the source counts where the program says `proved(h)`. The reader could add `known` for each hypothesis by itself (question 301).
@@ -37,7 +38,7 @@ On the test programs, compiled code does everything that `gcc -O2` does without 
 Questions 300 to 306 at the end of [the design](../docs/native/compiler-design.md#19-open-questions), each with a recommendation.
 
 ## Resume
-[Rules on whole functions](../docs/native/compiler-design.md#rules-on-whole-functions) are designed, and the first step is the reader's. Meanwhile: the places in a heap ([[optimizer-places-in-a-heap]]), and overwritten stores past labels and loops. The processor model has another owner, and what a small trial of it gave is in [[optimizer-infers-from-a-processor-model]].
+Lanes in plain loops: the reader finds the loop, and `Lanes::Count`, the tests around it and the report are ready ([the border](../docs/native/vectors-in-the-source.md)). What would help short lists is a smaller block after the large one. [Rules on whole functions](../docs/native/compiler-design.md#rules-on-whole-functions) wait for the reader, with [an example that is proved](../examples/loops-sketch/known_sorted.hthr). Meanwhile: overwritten stores past labels and loops, and `copy_bytes` as `copy_over`. The processor model has another owner ([[optimizer-infers-from-a-processor-model]]).
 
 ## Handoff
 - `lib/native/optimize/`: `graph` to `grow` are the e-graph, `walk` the one pass with its theorem, `planner`, `steps` and `guesses` what it tries, `holding` what is known in every round of a loop, `thin` what leaves things out, with `looks` for buffers that are needed in part, `late` what moves values into the arm that uses them, with `alone` and `waiting`, `choose` what makes a choice of an `if`, `standard` and its neighbours the rules, `missing` the report.

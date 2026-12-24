@@ -341,7 +341,7 @@ namespace Elf {
 
     fn symbol_part(inside, fs: List<Named>) → Part { Part::mk(1, Kind::symbols, Use::none, 3, Succ(len(inside)), 8, 24, rows_bytes(symbol_widths, table_rows(inside, fs))) }
 
-    fn code_part(code: List<u8>) → Part { Part::mk(9, Kind::bytes, Use::code, 0, 0, 16, 0, code) }
+    fn code_part(code: List<u8>) → Part { Part::mk(9, Kind::bytes, Use::code, 0, 0, 64, 0, code) }
 
     // An empty section named `.note.GNU-stack` tells the linker that the code doesn't need a
     // stack that can be run.

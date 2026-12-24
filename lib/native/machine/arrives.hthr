@@ -22,6 +22,7 @@ import x86::Std::List;
 import x86::Thread::Ends::{ Views };
 import x86::Thread::Linux;
 import std::world::answer::{ Answer };
+import x86::Thread::More;
 import x86::Thread::Proceeds;
 import x86::Thread::Rules;
 import x86::Thread::Steps::{ Eventually };
@@ -49,7 +50,8 @@ namespace Native {
             input => About::input,
             errors => About::errors,
             disk => About::disk,
-            clock => About::clock
+            clock => About::clock,
+            memory => About::memory
         }
     }
 
@@ -88,23 +90,23 @@ namespace Native {
         // A call that opens and closes nothing.
         theorem same({ o: World }, { p: World }, numbers: p.numbers = o.numbers, stand: Standing(o)): Standing(p) {
             Standing::mk(
-                chain(map_eq(λ(n: Numbers) => n.file(BitVec::ofNat(0)), _, _, numbers), stand.input),
-                chain(map_eq(λ(n: Numbers) => n.file(BitVec::ofNat(1)), _, _, numbers), stand.output),
-                chain(map_eq(λ(n: Numbers) => n.file(BitVec::ofNat(2)), _, _, numbers), stand.errors),
-                chain(map_eq(λ(n: Numbers) => n.sorts, _, _, numbers), stand.sorts),
-                J(λ(n: Numbers) _ => 3 <= n.count, stand.count, flip(numbers)),
-                J(λ(n: Numbers) _ => (x: Bits(64)) → 3 <= Bits::toNat(x) → About::together(n.file(x)) = About::disk, stand.others, flip(numbers))
+                map_eq(λ(n: Numbers) => n.file(BitVec::ofNat(0)), _, _, numbers).trans(stand.input),
+                map_eq(λ(n: Numbers) => n.file(BitVec::ofNat(1)), _, _, numbers).trans(stand.output),
+                map_eq(λ(n: Numbers) => n.file(BitVec::ofNat(2)), _, _, numbers).trans(stand.errors),
+                map_eq(λ(n: Numbers) => n.sorts, _, _, numbers).trans(stand.sorts),
+                J(λ(n: Numbers) _ => 3 <= n.count, stand.count, numbers.symm),
+                J(λ(n: Numbers) _ => (x: Bits(64)) → 3 <= Bits::toNat(x) → About::together(n.file(x)) = About::disk, stand.others, numbers.symm)
             )
         }
 
-        theorem about({ o: World }, stand: Standing(o), x: Bits(64), large: 3 <= Bits::toNat(x)): o.numbers.sorts(o.numbers.file(x)) = About::disk { chain(map_eq(λ(sorts: Option<Nat> → About) => sorts(o.numbers.file(x)), _, _, stand.sorts), stand.others(x, large)) }
+        theorem about({ o: World }, stand: Standing(o), x: Bits(64), large: 3 <= Bits::toNat(x)): o.numbers.sorts(o.numbers.file(x)) = About::disk { map_eq(λ(sorts: Option<Nat> → About) => sorts(o.numbers.file(x)), _, _, stand.sorts).trans(stand.others(x, large)) }
 
-        theorem known({ o: World }, stand: Standing(o), x: Bits(64), { k: Nat }, has: o.numbers.file(x) = Some(k)): o.numbers.sorts(o.numbers.file(x)) = About::together(Some(k)) { chain(map_eq(o.numbers.sorts, _, _, has), map_eq(λ(sorts: Option<Nat> → About) => sorts(Some(k)), _, _, stand.sorts)) }
+        theorem known({ o: World }, stand: Standing(o), x: Bits(64), { k: Nat }, has: o.numbers.file(x) = Some(k)): o.numbers.sorts(o.numbers.file(x)) = About::together(Some(k)) { map_eq(o.numbers.sorts, _, _, has).trans(map_eq(λ(sorts: Option<Nat> → About) => sorts(Some(k)), _, _, stand.sorts)) }
 
         // `x` has no file, so it isn't one of the first three.
         theorem still(n: Numbers, x, y: Bits(64), new: Option<Nat>, { k: Nat }, has: n.file(y) = Some(k), free: n.file(x) = None): (if beq(y, x) { new } else { n.file(y) }) = Some(k) {
             match same_: beq(y, x) {
-                true => none_some(chain(flip(free), chain(map_eq(n.file, _, _, flip(same_bits(y, x, same_))), has))),
+                true => none_some(free.symm.trans(Eq::trans(map_eq(n.file, _, _, same_bits(y, x, same_)), has))),
                 false => has
             }
         }
@@ -131,8 +133,8 @@ namespace Native {
             Standing::mk(still(n, x, _, _, stand.input, free), still(n, x, _, _, stand.output, free), still(n, x, _, _, stand.errors, free), stand.sorts, le_succ_r(3, n.count, stand.count), λ y large => {
                 let of := λ(b: Bool) => About::together(if b { Some(n.count) } else { n.file(y) });
                 match is: beq(y, x) {
-                    true => chain(map_eq(of, _, _, is), together_large(n.count, stand.count)),
-                    false => chain(map_eq(of, _, _, is), stand.others(y, large))
+                    true => Eq::trans(map_eq(of, _, _, is), together_large(n.count, stand.count)),
+                    false => Eq::trans(map_eq(of, _, _, is), stand.others(y, large))
                 }
             })
         }
@@ -155,17 +157,17 @@ namespace Native {
             have other: (k: Nat) → (k < 3) → (beq((BitVec::ofNat(k): Bits(64)), x) = false) := λ k small => match same_: beq((BitVec::ofNat(k): Bits(64)), x) {
                 true => {
                     have is_: (BitVec::ofNat(k): Bits(64)) = x := same_bits(BitVec::ofNat(k), x, same_);
-                    have same_: k = Bits::toNat(x) := chain(flip(BitVec::toNat_ofNat(64, k, lt_trans(_, _, _, small, le_of_leb(4, pow(2, 64), Refl())))), map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, is_));
+                    have same_: k = Bits::toNat(x) := Eq::trans(BitVec::toNat_ofNat(64, k, lt_trans(_, _, _, small, le_of_leb(4, pow(2, 64), Refl()))), map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, is_));
                     false_elim(by omega)
                 },
                 false => Refl()
             };
             have kept: (k: Nat) → (k < 3) → ((if beq((BitVec::ofNat(k): Bits(64)), x) { None } else { o.numbers.file(BitVec::ofNat(k)) }) = o.numbers.file(BitVec::ofNat(k))) := λ k small => map_eq(λ(b: Bool) => if b { None } else { o.numbers.file(BitVec::ofNat(k)) }, _, _, other(k, small));
-            Standing::mk(chain(kept(0, le_of_leb(_, _, Refl())), stand.input), chain(kept(1, le_of_leb(_, _, Refl())), stand.output), chain(kept(2, le_of_leb(_, _, Refl())), stand.errors), stand.sorts, stand.count, λ y large => {
+            Standing::mk(kept(0, le_of_leb(_, _, Refl())).trans(stand.input), kept(1, le_of_leb(_, _, Refl())).trans(stand.output), kept(2, le_of_leb(_, _, Refl())).trans(stand.errors), stand.sorts, stand.count, λ y large => {
                 let of := λ(b: Bool) => About::together(if b { None } else { o.numbers.file(y) });
                 match is: beq(y, x) {
                     true => map_eq(of, _, _, is),
-                    false => chain(map_eq(of, _, _, is), stand.others(y, large))
+                    false => Eq::trans(map_eq(of, _, _, is), stand.others(y, large))
                 }
             })
         }
@@ -176,30 +178,36 @@ namespace Native {
         there(o: World, v: View, holds: Q(o)(v)): Walk(own, asks, Q, o, v),
         // `K` isn't empty. `gets` alone would also hold if the processor started the same
         // instruction again for ever.
-        on_its_own(o: World, v: View, K: Views, some: Exists<View>(K), gets: Eventually(own, K, v), next: (w: View) → K(w) → Walk(own, asks, Q, o, w)): Walk(own, asks, Q, o, v),
+        // It may use what it had at the start, and the memory that Linux has given it since.
+        by_itself(o: World, v: View, K: Views, some: Exists<View>(K), gets: Eventually(o.may(own), K, v), next: (w: View) → K(w) → Walk(own, asks, Q, o, w)): Walk(own, asks, Q, o, v),
         // It is at a SYSCALL that comes back, and asks something of the thing `i`. That the
         // request is about this one may need that the files have their numbers, and then they
         // have them afterwards too.
-        calls(o: World, v: View, i: About, may: asks = true, call: Linux::Asks(own, v), back: call.known.call.returns = true, about: Standing(o) → o.numbers.about(Linux::request(v)) = i, stays: Standing(o) → o.numbers.Free(Linux::request(v), (Thing::ask(o.thing(i), Linux::request(v))).fst) → Standing(World::ask(o, i, Linux::request(v))), next: (u: Spoilt) → Walk(own, asks, Q, World::ask(o, i, Linux::request(v)), Linux::behind(v, call.known.call, (Thing::ask(o.thing(i), Linux::request(v))).fst, u))): Walk(own, asks, Q, o, v)
+        asks_for(o: World, v: View, i: About, may: asks = true, call: Linux::Asks(o.may(own), v), back: call.known.call.returns = true, about: Standing(o) → o.numbers.about(Linux::request(v)) = i, stays: Standing(o) → o.numbers.Free(Linux::request(v), (Thing::ask(o.thing(i), Linux::request(v))).fst) → Standing(World::ask(o, i, Linux::request(v))), next: (u: Spoilt) → Walk(own, asks, Q, World::ask(o, i, Linux::request(v)), Linux::behind(v, call.known.call, (Thing::ask(o.thing(i), Linux::request(v))).fst, u))): Walk(own, asks, Q, o, v)
     }
 
     namespace Walk {
+        // Code that uses only what the thread had at the start.
+        theorem on_its_own({ own: Rights }, { asks: Bool }, { Q: World → Views }, o: World, v: View, K: Views, some: Exists<View>(K), gets: Eventually(own, K, v), next: (w: View) → K(w) → Walk(own, asks, Q, o, w)): Walk(own, asks, Q, o, v) { Walk::by_itself(o, v, K, some, Eventually::with_more(Rights::having_within(own, o.given), gets), next) }
+
+        theorem calls({ own: Rights }, { asks: Bool }, { Q: World → Views }, o: World, v: View, i: About, may: asks = true, call: Linux::Asks(own, v), back: call.known.call.returns = true, about: Standing(o) → o.numbers.about(Linux::request(v)) = i, stays: Standing(o) → o.numbers.Free(Linux::request(v), (Thing::ask(o.thing(i), Linux::request(v))).fst) → Standing(World::ask(o, i, Linux::request(v))), next: (u: Spoilt) → Walk(own, asks, Q, World::ask(o, i, Linux::request(v)), Linux::behind(v, call.known.call, (Thing::ask(o.thing(i), Linux::request(v))).fst, u))): Walk(own, asks, Q, o, v) { Walk::asks_for(o, v, i, may, Linux::Asks::with_more(Rights::having_within(own, o.given), call), back, about, stays, next) }
+
         theorem then({ own: Rights }, { asks: Bool }, { K, Q: World → Views }, { o: World }, { v: View }, first: Walk(own, asks, K, o, v), next: (o: World) → (w: View) → K(o)(w) → Walk(own, asks, Q, o, w)): Walk(own, asks, Q, o, v) {
             match first {
                 there(o, v, h) => next(o, v, h),
-                on_its_own(o, v, K', some, gets, _) with (later) => Walk::on_its_own(o, v, K', some, gets, later),
-                calls(o, v, i, may, call, back, about, stays, _) with (later) => Walk::calls(o, v, i, may, call, back, about, stays, later)
+                by_itself(o, v, K', some, gets, _) with (later) => Walk::by_itself(o, v, K', some, gets, later),
+                asks_for(o, v, i, may, call, back, about, stays, _) with (later) => Walk::asks_for(o, v, i, may, call, back, about, stays, later)
             }
         }
 
         // The same world, said in another way.
         theorem along({ own: Rights }, { asks: Bool }, { Q: World → Views }, { o, p: World }, { v: View }, e: o = p, h: Walk(own, asks, Q, o, v)): Walk(own, asks, Q, p, v) { J(λ(p: World)(_: o = p) => Walk(own, asks, Q, p, v), h, e) }
 
-        theorem silent({ own: Rights }, { asks: Bool }, { Q: World → Views }, { o: World }, { v: View }, never: asks = false, h: Walk(own, asks, Q, o, v)): Eventually(own, Q(o), v) {
+        theorem silent({ own: Rights }, { asks: Bool }, { Q: World → Views }, { o: World }, { v: View }, never: asks = false, h: Walk(own, asks, Q, o, v)): Eventually(o.may(own), Q(o), v) {
             match h {
                 there(o, v, h) => Eventually::now(v, h),
-                on_its_own(o, v, K, _, gets, _) with (later) => Eventually::then(gets, later),
-                calls(_, _, _, may, _, _, _, _, _) => false_elim(impossible_ft(Eq::trans(never, may)))
+                by_itself(o, v, K, _, gets, _) with (later) => Eventually::then(gets, later),
+                asks_for(_, _, _, may, _, _, _, _, _) => false_elim(impossible_ft(Eq::trans(never, may)))
             }
         }
     }

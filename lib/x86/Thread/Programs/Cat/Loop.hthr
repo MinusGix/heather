@@ -97,6 +97,7 @@ namespace Cat {
             process => Refl(),
             disk => Refl(),
             clock => Refl(),
+            memory => Refl(),
             file(n) => Refl()
         }
     }
@@ -110,7 +111,7 @@ namespace Cat {
         }, two = {
             rw(same);
             h.two
-        }, sorts = chain(map_eq(λ(n: Numbers) => n.sorts, _, _, same), h.sorts), count = {
+        }, sorts = map_eq(λ(n: Numbers) => n.sorts, _, _, same).trans(h.sorts), count = {
             rw(same);
             h.count
         }, others = λ j from => only.others(About::file(3 + j), Refl()).trans(h.others(j, from)))
@@ -137,7 +138,7 @@ namespace Cat {
         }, two = {
             rw(same);
             opened_other(o.numbers, number, bv(2, 64), h.two, fresh)
-        }, sorts = chain(map_eq(λ(n: Numbers) => n.sorts, _, _, same), h.sorts), count = {
+        }, sorts = map_eq(λ(n: Numbers) => n.sorts, _, _, same).trans(h.sorts), count = {
             rw(same);
             map_eq(λ(n: Nat) => Succ(n), _, _, h.count)
         }, number = {
@@ -191,6 +192,7 @@ namespace Cat {
             process => Refl(),
             disk => Refl(),
             clock => Refl(),
+            memory => Refl(),
             file(n) => match n {
                 0 => Refl(),
                 1 => Refl(),

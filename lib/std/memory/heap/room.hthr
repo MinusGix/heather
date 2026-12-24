@@ -199,7 +199,7 @@ namespace Room<M: Mover, count: u64> {
 
     // A block of `k` pages, from pages that lie apart.
     fn gather(self: &mut Room<M, count>, k: u64) → Option<u64> {
-        if k <= self.pages.count_free() && self.pages.count_away() + k <= M.most {
+        if k <= self.pages.count_free() && k <= M.most && self.pages.count_away() <= M.most - k {
             let b := self.mover.place(k);
             self.send_out(b, k);
             Some(b)

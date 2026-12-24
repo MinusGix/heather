@@ -32,7 +32,7 @@ namespace Native {
     fn writing(k: Sink) → Given { Given::asks(LinuxCall::write(k)) }
 
     // What it asks for, and what is there afterwards.
-    fn sent(k: Sink, before: Thing, t: List<BitVec(8)>) → Left(Given::ways(writing(k))) { Given::does(writing(k))((before, (t, ()))) }
+    fn sent(k: Sink, before: Thing, t: List<BitVec(8)>) → Left(Given::ways(writing(k))) { Given::does(writing(k))((Sink::lend(k)(before), (t, ()))) }
 
     // Their numbers come after that of `copy_routine` (`copies`).
     fn sends(k: Sink) → Routine { Routine::mk(16 + Sink::file(k), Given::params(writing(k)), Given::ways(writing(k))) }
@@ -45,7 +45,7 @@ namespace Native {
     }
 
     // Its arguments are the routine's own.
-    theorem sends_right(k: Sink, p: Program(), found: p(sends(k)) == Some(sends_code(k)), left: Leaves(p, writing(k)), before: Thing, t: List<BitVec(8)>): Returns(p)(sends(k), (before, (t, ())), sent(k, before, t)) {
+    theorem sends_right(k: Sink, p: Program(), found: p(sends(k)) == Some(sends_code(k)), left: Leaves(p, writing(k)), before: Thing, t: List<BitVec(8)>): Returns(p)(sends(k), (Sink::lend(k)(before), (t, ())), sent(k, before, t)) {
         match k generalizing (found, left) {
             output => returns_right(p, sends(Sink::output), sends_code(Sink::output), found, (before, (t, ())), sent(Sink::output, before, t), ⟨sent(Sink::output, before, t), (given_returns(writing(Sink::output), p, left, (before, (t, ()))), Refl())⟩),
             errors => returns_right(p, sends(Sink::errors), sends_code(Sink::errors), found, (before, (t, ())), sent(Sink::errors, before, t), ⟨sent(Sink::errors, before, t), (given_returns(writing(Sink::errors), p, left, (before, (t, ()))), Refl())⟩)
@@ -55,7 +55,7 @@ namespace Native {
     // ## For `read`
     // It passes the thing and the text. It gets back the answer and the thing.
     fn passed_on({ F: Sort }, k: Sink, thing: F → Thing) → Passing(F → List<BitVec(8)> → Pair<u64, F>, (sends(k)).params, (sends(k)).ways) {
-        Passing::takes(F, [Ty::thing(Sink::lent(k))], |out| (thing(out), ()), _, _, _, |_| Passing::takes(List<BitVec(8)>, [Ty::buffer(Width::w8)], |t| (t, ()), _, _, _, |_| Passing::gives(Pair<u64, F>, _, |r| Inl((r.fst, (thing(r.snd), ()))))))
+        Passing::takes(F, [Ty::thing(Sink::lent(k))], |out| (Sink::lend(k)(thing(out)), ()), _, _, _, |_| Passing::takes(List<BitVec(8)>, [Ty::buffer(Width::w8)], |t| (t, ()), _, _, _, |_| Passing::gives(Pair<u64, F>, _, |r| Inl((r.fst, (Sink::lend(k)(thing(r.snd)), ()))))))
     }
 
     fn write::native → Native(Output::call) { NativeCode::mk(sends(Sink::output), passed_on(Sink::output, |out| out.thing), sends_code(Sink::output), |p| Leaves(p, writing(Sink::output)), |p, found, left, out, _, t, _| sends_right(Sink::output, p, found, left, out.thing, t)) }

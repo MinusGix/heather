@@ -126,12 +126,17 @@ namespace Native {
             }
 
             // Operations that this theorem covers: all but `swap`, which is a call in the outline (`swap_right`), and
-            // `into`, which the outline refuses to use.
+            // those that the outline refuses to use: `into`, and blocks, which are in the heap by then.
             fn Covered_here(o: Native::Op) → Sort {
                 match o {
                     owning(o) => match o {
                         swap => Empty,
                         into(_, _) => Empty,
+                        take_block(_) => Empty,
+                        write_block(_) => Empty,
+                        read_block(_) => Empty,
+                        size_of_block(_) => Empty,
+                        part_of_block(_) => Empty,
                         _ => Unit
                     },
                     _ => Unit
@@ -288,6 +293,11 @@ namespace Native {
                         Places::along(to, (went_on(_, _, _, e)).same_, named_right(sh, r, j, p, vs.fst, args.fst, x))
                     },
                     into(_, _) => false_elim(covers),
+                    take_block(_) => false_elim(covers),
+                    write_block(_) => false_elim(covers),
+                    read_block(_) => false_elim(covers),
+                    size_of_block(_) => false_elim(covers),
+                    part_of_block(_) => false_elim(covers),
                     take_back(ways) => on_take_back(S, sh, ways, far, ns, vs, args, fine, x, step_, e),
                     out_of(r, ways) => on_out_of(S, sh, r, ways, far, ns, vs, args, fine, x, step_, e)
                 }

@@ -46,6 +46,21 @@ namespace Native {
         }
     }
 
+    // What a program has of these two is only the thing.
+    fn Sink::lend(k: Sink) → Thing → Lent::Val(Sink::lent(k)) {
+        match k {
+            output => |t| t,
+            errors => |t| t
+        }
+    }
+
+    fn Sink::held(k: Sink) → Lent::Val(Sink::lent(k)) → Thing {
+        match k {
+            output => |t| t,
+            errors => |t| t
+        }
+    }
+
     // The system calls.
     inductive LinuxCall {
         // `out.send(text)`
@@ -132,8 +147,8 @@ namespace Native {
         fn answered(k: LinuxCall) → Vals(params(k)) → Left(ways(k)) {
             match k {
                 write(to) => |v| {
-                    let got = Thing::ask(v.fst, request(LinuxCall::write(to))(v));
-                    Inl((got.fst.word, (got.snd, ())))
+                    let got = Thing::ask(Sink::held(to)(v.fst), request(LinuxCall::write(to))(v));
+                    Inl((got.fst.word, (Sink::lend(to)(got.snd), ())))
                 },
                 receive => |v| {
                     let got = Thing::ask(v.fst, request(LinuxCall::receive)(v));
@@ -334,13 +349,13 @@ namespace Native {
 
     theorem named_right(n: Nat, c: Given, h: Given::named(n) == Some(c)): Given::name(c) == n {
         match n generalizing (h) {
-            1 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), flip(h)),
-            2 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), flip(h)),
-            3 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), flip(h)),
-            4 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), flip(h)),
-            5 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), flip(h)),
-            6 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), flip(h)),
-            7 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), flip(h)),
+            1 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), h),
+            2 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), h),
+            3 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), h),
+            4 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), h),
+            5 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), h),
+            6 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), h),
+            7 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), h),
             _ => Option::none_ne_some(c, h)(_)
         }
     }

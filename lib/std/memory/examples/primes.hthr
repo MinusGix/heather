@@ -1,10 +1,8 @@
 // Prints the primes below 500. The list of them grows, and nothing here says where it lies.
 //
-//   primes/on_heap   what the compiler will write for it one day: the same with the memory at hand
-//   primes/right     the two do the same, whatever is in the memory
-//   primes/file      the program that Linux starts
+//   primes/on_memory   the same with the memory at hand. The compiler will write this one day
+//   primes/right       the two do the same, in any memory, or the memory says why it can't
 //
-// docs/native/program-memory.md follows it all the way.
 import std::std;
 import std::word;
 import std::memory::vec;

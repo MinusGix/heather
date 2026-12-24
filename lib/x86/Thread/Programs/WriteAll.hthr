@@ -209,7 +209,7 @@ namespace WriteAll {
 
     // From a SYSCALL on, whatever the answers are.
     theorem round({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), answers: About → List<Linux::Reply>, left: List<Linux::Reply>, o: World, numbers: o.numbers = Numbers::start(About::apart), is: (o.thing(About::output)).answers = left, r: List<Byte>, owes: Owes(answers, o, left, r), w: View, a: Asking(own, base, r, w)): Proceeds(Rights::using(own, features), λ _ _ => Empty, λ o => World::Within(plan, answers, World::all_asked(o)), o, w) {
-        have writing: (r: List<Byte>, w: View) → Asking(own, base, r, w) → Linux::Writing(Rights::using(own, features), w, bv(1, 64), r) := λ r w a => Linux::Writing(here = call_at(p, w, Inl(a.rip)), number = a.rax, file = a.left.output, size = chain(a.left.sized, SendAll::len_is(r)), text = a.left.there);
+        have writing: (r: List<Byte>, w: View) → Asking(own, base, r, w) → Linux::Writing(Rights::using(own, features), w, bv(1, 64), r) := λ r w a => Linux::Writing(here = call_at(p, w, Inl(a.rip)), number = a.rax, file = a.left.output, size = a.left.sized.trans(SendAll::len_is(r)), text = a.left.there);
         have about: (o: World) → (o.numbers = Numbers::start(About::apart)) → (r: List<Byte>) → (o.numbers.about(Linux::Request::write(bv(1, 64), r)) = About::output) := λ o same r => map_eq(λ(n: Numbers) => n.about(Linux::Request::write(bv(1, 64), r)), _, _, same);
         match left generalizing (o, numbers, is, r, owes, w, a) {
             Nil => Proceeds::writes(writing(r, w, a), about(o, numbers, r), λ _ => writes_next(answers, o, r, owes, a.left.some), λ _ _ some _ => false_elim(nil_cons(Eq::trans(is, some)))),

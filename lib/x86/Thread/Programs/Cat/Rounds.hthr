@@ -172,6 +172,7 @@ namespace Cat {
             process => Refl(),
             disk => Refl(),
             clock => Refl(),
+            memory => Refl(),
             file(n) => match n {
                 0 => Refl(),
                 1 => Refl(),
@@ -189,9 +190,9 @@ namespace Cat {
     }
 
     // The number 2 is still that of the errors.
-    theorem about_errors({ n: Numbers }, sorts: n.sorts = About::apart, two: n.file(bv(2, 64)) = Some(2), t: List<Byte>): n.about(Linux::Request::write(bv(2, 64), t)) = About::errors { chain(map_eq(n.sorts, _, _, two), map_eq(λ(sorts: Option<Nat> → About) => sorts(Some(2)), _, _, sorts)) }
+    theorem about_errors({ n: Numbers }, sorts: n.sorts = About::apart, two: n.file(bv(2, 64)) = Some(2), t: List<Byte>): n.about(Linux::Request::write(bv(2, 64), t)) = About::errors { map_eq(n.sorts, _, _, two).trans(map_eq(λ(sorts: Option<Nat> → About) => sorts(Some(2)), _, _, sorts)) }
 
-    theorem about_output({ n: Numbers }, sorts: n.sorts = About::apart, one: n.file(bv(1, 64)) = Some(1), t: List<Byte>): n.about(Linux::Request::write(bv(1, 64), t)) = About::output { chain(map_eq(n.sorts, _, _, one), map_eq(λ(sorts: Option<Nat> → About) => sorts(Some(1)), _, _, sorts)) }
+    theorem about_output({ n: Numbers }, sorts: n.sorts = About::apart, one: n.file(bv(1, 64)) = Some(1), t: List<Byte>): n.about(Linux::Request::write(bv(1, 64), t)) = About::output { map_eq(n.sorts, _, _, one).trans(map_eq(λ(sorts: Option<Nat> → About) => sorts(Some(1)), _, _, sorts)) }
 
     // The errors were written, and nothing else was asked.
     theorem Stand::told({ files: Nat → List<Linux::Reply> }, { s: Now }, { o, o': World }, h: Stand(files, s, o), name: List<Byte>, trouble: Option<Error>, only: World::Only(About::errors, (s.errors.after_all(complaint(name, trouble))).answers, o.numbers, o, o')): Stand(files, s.told(name, trouble), o') {
@@ -201,7 +202,7 @@ namespace Cat {
         }, two = {
             rw(only.numbers);
             h.two
-        }, sorts = chain(map_eq(λ(n: Numbers) => n.sorts, _, _, only.numbers), h.sorts), count = {
+        }, sorts = map_eq(λ(n: Numbers) => n.sorts, _, _, only.numbers).trans(h.sorts), count = {
             rw(only.numbers);
             h.count
         }, others = λ j from => only.others(About::file(3 + j), Refl()).trans(h.others(j, from)))

@@ -110,7 +110,7 @@ namespace Native {
         let few := few_of(x.f.params);
         let seen := seen_of(conv, sums, x);
         let back := listed(len(x.f.ways))(λ l => back_of(few, exit_to(seen)(l)));
-        Summary::mk(numbers_in(all_seen(seen), 5 + buffers_in(x.f.params))(1), nth_home(back))
+        Summary::mk(numbers_in(all_seen(seen), 6 + buffers_in(x.f.params))(1), nth_home(back))
     }
 
     // A routine that nothing is known of never returns. That is where the search starts, and
@@ -192,7 +192,7 @@ namespace Native {
     }
 
     // The things that it is lent, and its buffers.
-    fn can_change(params: List<Ty>) → List<Nat> { append([1, 2, 3, 4, 5], own_areas(params)(first_own)) }
+    fn can_change(params: List<Ty>) → List<Nat> { append([1, 2, 3, 4, 5, 6], own_areas(params)(first_own)) }
 
     // What holds of every routine: it may change each of its buffers, and give back any.
     fn any_summary(x: Part) → Summary { Summary::mk(can_change(x.f.params), λ l => Some(any_homes(few_of(x.f.params), buffers_in(nth_way(x.f.ways)(l))))) }

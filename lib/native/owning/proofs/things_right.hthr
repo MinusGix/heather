@@ -85,7 +85,7 @@ namespace Native {
                 Cons(i, c) with (ih) => |v, o, x| {
                     let on: (m: Option<Thing>) → find(c)(o) == m → Option::bind(m, |t| go(t, i)) == Some(x) → find(Cons(i, c))(changed(o, i, v, m, put(c))) == Some(v) = |m| match m {
                         None => |_, h| Option::none_ne_some(x, h, _),
-                        Some(t) => |e, h| chain(Places::mapped(|m: Option<Thing>| Option::bind(m, |t| go(t, i)), ih(change(t, i, v), o, t, e)), go_there(t, i, x, v)(h))
+                        Some(t) => |e, h| Places::mapped(|m: Option<Thing>| Option::bind(m, |t| go(t, i)), ih(change(t, i, v), o, t, e)).trans(go_there(t, i, x, v)(h))
                     };
                     on(_, Refl())
                 }
@@ -192,7 +192,7 @@ namespace Native {
             match ps {
                 Nil => |_, r, _, h| Option::none_ne_some(r, h, _),
                 Cons(p, ps) with (ih) => |j, r, here| {
-                    have after := ih(Succ(j), r, |i| chain(Places::mapped(nth(all), by omega), here(Succ(i))));
+                    have after := ih(Succ(j), r, |i| Eq::trans(Places::mapped(nth(all), by omega), here(Succ(i))));
                     let last: (at: Place()) → p.at == at → Option::bind(at, |at| Option::map(Places::strip(at, c), |further| append(further, [j]))) == Some(r) → outward(all)(r) == Some(c) = |at| match at {
                         None => |_, h| Option::none_ne_some(r, h, _),
                         Some(at) => |a| {

@@ -1,5 +1,5 @@
 ---
-title: The same loop takes up to three times as long at another address
+title: The times of `parse_decimal` depend on where its code is, and nobody knows why
 status: open
 labels: [k1,native,machine-code,performance]
 area: heather-in-heather
@@ -8,17 +8,10 @@ created: 2026-12-24
 updated: 2026-12-24
 ---
 
-For machine code. Nobody chooses where a loop starts, and it can matter more than everything in the loop. This is `merge` of
-[bench](../bench/README.md) with 4,096 words, with 0 to 48 bytes of `nop` before the function. The bytes of the function are the same in each row:
+For machine code. A loop that lies across two lines of 64 bytes can take twice as long, and [the compiler avoids that now](../docs/native/compiler-design.md#where-a-routine-starts).
+That explains `matmul`, `utf8_valid`, `merge` and `insertion_sort`. `merge` once took 10 cycles for a word instead of 3 at one start, and that was with older code.
 
-| | +0 | +16 | +32 | +48 | instructions for a word |
-| --- | --: | --: | --: | --: | --: |
-| with saves in the loop | 3.67 | **10.23** | 3.22 | 2.87 | 20.7 |
-| saved before the loop | 4.02 | 3.94 | 3.42 | 4.50 | 18.7 |
-
-The numbers are cycles for a word, on an Intel Xeon (family 6, model 207), in one run of three rounds. With 131,072 words and more the rows are within 11% of each other. gcc's code takes 3.02.
-
-`parse_decimal` does the same in the first cache, where the processor learns the digits of all 600 numbers by heart. Two versions of its code, before and after a change of the compiler, in cycles for a number:
+`parse_decimal` isn't explained. Its loop has 79 bytes, so the rule says nothing about it. In the first cache, the processor learns the digits of all 600 numbers by heart. Two versions of its code, before and after a change of the compiler, in cycles for a number:
 
 | | +0 | +8 | +16 | +24 | +32 | +40 | +48 | +56 | mean |
 | --- | --: | --: | --: | --: | --: | --: | --: | --: | --: |
@@ -27,9 +20,12 @@ The numbers are cycles for a word, on an Intel Xeon (family 6, model 207), in on
 
 At +0, where `scripts/race` looks, the change seems to cost 22%. It costs nothing. With 20,000 numbers and more, the rows are within 15% of each other.
 
-Why isn't known. The jumps of `merge` can't be predicted, so where they and their targets lie in the processor's tables could matter, and that would not be repaired by starting loops at a
-multiple of 16 or 32. So measure first, with counters for wrong guesses if the machine has them.
+My guess: the processor finds what it has learned about a jump by the addresses of the last jumps. At some starts two of them share a place, and one is forgotten. If that is so, the compiler can't choose well.
+Counters for wrong guesses would show it, and the machine that I have has none.
 
 It also means that a difference of 10% for one program in `scripts/race` can be chance. The number of instructions isn't.
 
-**Done when** we know what makes `+16` slow, and either the compiler avoids it, or `scripts/race` takes the time at several addresses.
+`scripts/race` takes the time at four addresses now, for gcc's and Rust's code too, and the middle one counts. gcc's code varies nearly as much. The `interpreter` of the race, over eight addresses: 9.5 to 13.0 cycles for an instruction,
+and with [its tests as a tree](optimizer-tests-on-one-word-as-a-tree.md) 7.3 to 8.9. Without this I would have reported that a second routine costs `json_scan` 15%. It costs nothing.
+
+**Done when** we know what makes `+16` slow, and the compiler avoids it.
