@@ -1751,7 +1751,9 @@ It is the same code behind it, so a loop over such a part is as fast as over any
 
 **In the proofs,** the rights of a thread can grow (`Rights::having` in `lib/x86/Thread/More`): `World.given` has the ranges that Linux said yes to. Whatever holds with fewer rights holds with more, so nothing that was proved about code without memory changed.
 
-*What is missing:* `heather build` makes a program in pieces, and there an entrance is [refused for now](../../issues/entrances-in-a-program-in-pieces.md). And a call of an entrance is written by hand, ten lines each ([`growing`](../../lib/native/growing.hthr)). [The reader could write them](../../issues/reader-calls-a-part-of-the-memory.md).
+**In a file** the entrances stand after the system calls and before the program's routines, so where each one is is known before there is any code. `heather build` finds them in the code of the routines (`Contents.entrances` in `lib/native/object/placed`).
+
+*What is missing:* a call of an entrance is written by hand, ten lines each ([`growing`](../../lib/native/growing.hthr)). [The reader could write them](../../issues/reader-calls-a-part-of-the-memory.md).
 
 #### Copying
 
@@ -1816,7 +1818,7 @@ syscall
 `Standalone` says what such a program is: its routines, which one is `main`, what memory it has (`Room`), which things of the outside it is lent, and whether it returns the exit status. `main` is an ordinary function from the things before to the things afterwards. What was in the memory at first isn't known, so the theorem
 about `main` has to hold for whatever is in it (`Standalone::Does`). `ok` tests the program, also that nothing in it calls itself. So the stack that it takes is one number for all runs.
 
-*The memory* is a row of words at a fixed address. It is a part of the file that has only a size: Linux makes it, all zeros, before the first instruction ([`room`](../../lib/native/machine/room.hthr)). It has nothing to do with the stack, so it can be up to 32 GiB, and it is where a program has its [heap](program-memory.md).
+*The memory* is a row of words at a fixed address. It is a part of the file that has only a size: Linux makes it, all zeros, before the first instruction ([`room`](../../lib/native/machine/room.hthr)). It has nothing to do with the stack, so it can be up to 32 GiB, and it is where a program has its [heap](program-memory.md), if that is a fixed room.
 
 *The proof comes in pieces.* `Compiles(code, parts)` is all that the theorem has to know of the code, and there are two ways to prove it. `native_compiles` lets the kernel make the whole program at once, which is fine for `hello`. `pieces_compile` ([`object/program`](../../lib/native/object/program.hthr)) puts it together from routines
 that each have a theorem of their own, as in an [object file](#12-the-bytes-in-the-file). Only the last test looks at all of them, and it compares bytes. So a program can be as large as it likes, as long as no single routine takes more than one proof may. *Example:* the program with a [growing list](program-memory.md) has 13 routines, and one proof of it took 218 million steps, where 100 million are allowed.
@@ -2016,10 +2018,9 @@ So, for the step that puts the heap in:
    `count` is the length again, so please don't hand it on beside the heap.
 5. **"It ran out" as a second way to return** costs a comparison and a jump after each call that can run out. That is fine.
 
-Two things don't work today, and I'd like to hear early if they are needed:
+Two things didn't work when this was written, and I'd like to hear early if the second one is needed:
 
-- **A heap that gets longer while the program runs.** What a thread may write is fixed for the whole run, and a buffer that comes back from a call is one of those that went in. A large room that is there from the beginning needs nothing new, since Linux gives a page when it is first touched. It refuses to start a program whose room is larger than the
-  whole machine has, though. Memory from `mmap` would be a buffer that nobody lent, and that is a change to the central theorem.
+- **A heap that gets longer while the program runs** works since then: [more memory while the program runs](#more-memory-while-the-program-runs).
 - **Items that aren't as wide as the heap's words.** `load(w8)` reads from a buffer of bytes. For `Vec<u8>` in a heap of `u64` I would add one operation: a part of a buffer, seen as words of another width. It does nothing on the machine, and its value is what the bytes say, lowest first. If the block's type has the width of its items from the start, this can come later.
 
 ### The target

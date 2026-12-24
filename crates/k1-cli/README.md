@@ -133,6 +133,7 @@ heather build hello.hthr && ./hello
 In a project, `heather run` starts `main` of `src/main.hthr`, and `heather build` writes `target/<name>`.
 
 - `main` is lent what it takes, and the type says which one it is: `out: &mut Output`, `errors: &mut Errors`, and `input: &mut Input<File<StandardInput>>` from `std::world::input`, each once at most.
+  Also `memory: &mut Growing` from `std::memory::memory::growing`: the memory that asks Linux when it has no room left. [An example](../../lib/native/examples/primes/on_linux.hthr).
 - `for piece in &mut input { … }` gets what comes, in pieces of up to 4096 bytes, until there is no more. If that is all `main` does with it, any `R: Read` will do: `fn main<R: Read>(input: &mut R, …)`. Otherwise `input.trouble` says afterwards whether reading failed.
 - If it returns a `u8`, that is the exit status. Otherwise the status is 0.
 - It decides what happens if Linux can't write. The program above ends with 1 if its disk is full.
