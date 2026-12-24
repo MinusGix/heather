@@ -4,11 +4,8 @@ Status: **agreed in outline with Minus, 2026-12-22**: programs get *things* and 
 compiling and not a kernel rule. `main` is generic too, so there is no `Io` type at the bottom (§7). The details are proposals, above all
 callbacks (§8) and the meaning of loops without an end (§9). §11 has the open questions.
 
-**Errors change, 2026-12-24:** `write` returns a `Result`. [§16](#16-a-write-says-whether-it-worked) is the design, proved in a prototype and not in the library yet.
-
 **The library is built, 2026-12-24.** [What is built](#13-what-is-built) shows it, with seven programs, the three assumptions about Linux, and what
-came out different from the plan. [What machine code has to give](#14-what-machine-code-has-to-give) is for the thread that compiles `main`. With the machine code
-of ec6930e23 merged in, the full `scripts/test` has passed.
+came out different from the plan. A write says whether it worked, and [§16](#16-a-write-says-whether-it-worked) has the reasons. [What machine code has to give](#14-what-machine-code-has-to-give) is for the thread that compiles `main`.
 
 What is called *proved* in §2 to §9 is in [`world.hthr`](../../examples/compiler-sketch/world.hthr) or [`in_place.hthr`](../../examples/compiler-sketch/in_place.hthr),
 the first sketches. Both check without axioms.
@@ -20,9 +17,9 @@ toolchain before K1.
 **Give a program things, not a world.** A thing is an ordinary value that a function may be lent and may change:
 
 ```heather
-fn greet<W: Write>(w: &mut W, name: Text) {
-    w.write(b"Hi ");
-    w.write(name);
+fn greet<W: Write>(w: &mut W, name: Text) → Result<Unit, Error> {
+    w.write(b"Hi ")?;
+    w.write(name)
 }
 ```
 
@@ -62,17 +59,22 @@ E and F still have uses. The sketch uses a tree (E) to state something about *al
 **You write them. Nothing is generated.** There are three parts:
 
 ```heather
-class Write<W> { write: &mut W → Text → Unit }               // 1. what one can do
+class Write<W> { write: &mut W → Text → Result<Unit, Error> }          // 1. what one can do
 
-inst fn in_memory → Write<Text> { … }                        // 2. how this type does it
+instance Write<Text> { write := λ w t => (Ok(()), w ++ t) }            // 2. how this type does it
 
-class Writes<W: Write> {                                     // 3. what it means
+class Writes<W: Write> {                                               // 3. what it means
     text: W → Text,
-    adds: ∀ w: W, ∀ t: Text, text(W.write(w, t)) = text(w) ++ t
+    adds: ∀ w: W, ∀ t: Text, {
+        let mut after := w;
+        let answer := after.write(t);
+        Told(text(after), text(w) ++ t, answer)                        // `Ok`: all of it. `Err`: a beginning
+    },
+    …
 }
 ```
 
-`write` takes a `W` and returns the new one, so its type is `W → Text → W`. Written without `&mut`, as in `adds`, a call gives that new value.
+`write` takes a `W` and returns the new one behind its answer, so its type is `W → Text → Pair<Result<Unit, Error>, W>`. Written without `&mut`, a call gives that pair.
 
 **A `class` is found, a `struct` is given.** That is the only difference between the two words. For `greet(w, name)`, Heather looks
 up how a `W` is written to. A struct is an ordinary value that you pass yourself. The sketch gave the meaning as a struct, since one type may have several.
@@ -81,14 +83,14 @@ In the library it is a class too: each type had one, and a theorem then says `<W
 **When compiled, both disappear.** The compiler makes a `greet` for each `W` that is used, as Rust does. The call to `write` then goes straight to that type's
 own function, and may be placed inside.
 
-**A program has one proof, for anything that it can write to.** It says what is added:
+**A program has one proof, for anything that it can write to.** It says what the thing was given, and what each answer means ([§16](#one-theorem-is-proved-and-the-others-follow)):
 
 ```heather
-theorem copy_adds<R: Read, W: Writes>(from: R, to: W): {
-    let was := to.text;
-    let all := contents(from);
-    copy(&mut from, &mut to);
-    to.text = was ++ all
+theorem copy_tells<R: Read, W: Write>(from: R, to: W): {
+    let was := to;
+    let all := (Read::all(from)).fst;
+    let copied := copy(&mut from, &mut to);
+    Copied(all.trouble, all.text, was, to, copied)
 }
 ```
 
@@ -97,8 +99,8 @@ Then each kind of thing adds its own meaning once, for all programs:
 | The thing | What follows for `copy` |
 | --- | --- |
 | a text in memory | it is that text |
-| a buffer in front of anything | the same, once it is closed (`Buffered::adds`, `close_text`) |
-| a file, which can fail half way | what arrived is a beginning, and all of it if no failure is reported (`writer_adds`) |
+| a buffer in front of anything | the same, once it is closed (`Buffered::given`) |
+| a file, which can fail half way | what arrived is a beginning, and all of it if the answer is `Ok` (`Given::tells`) |
 | a log next to a terminal | which came first (`Logged`, §5) |
 
 That is what I like most about this design.
@@ -265,7 +267,7 @@ So the compiler keeps the order of the source as a matter of habit. If you need 
 **There is no `Io` type, at the bottom either.** `main` is generic like everything else:
 
 ```heather
-fn main<R: Fetch, D: Files<R>, O: Write, E: Write>(args: List<Text>, out: &mut O, errors: &mut E, disk: &mut D) → u8 { … }
+fn main<R: Read, D: Files<R>, O: Write, E: Write>(args: List<Text>, out: &mut O, errors: &mut E, disk: &mut D) → Result<u8, Error> { … }
 ```
 
 The names of its parameters say what it gets (`args`, `input`, `out`, `errors`, `disk`, `clock`), and its answer is the exit status. The target says what the types are and which system calls their operations become. In Heather they stay unknown types. The compiler's theorem, still to be proved, would be:
@@ -283,7 +285,7 @@ class Send<F> {
     …
 }
 
-class Takes<F: Send> {                      // if it says that it took `n` bytes, it took the first `n`
+class TakesPart<F: Send> {                  // if it says that it took `n` bytes, it took the first `n`
     sent: F → Text,
     took: ∀ file: F, ∀ t: Text, Took(sent, file, t, F.send(file, t)),
 }
@@ -293,11 +295,11 @@ There are three, all in [`linux.hthr`](../../lib/std/world/linux.hthr):
 
 | Assumption | What it says |
 | --- | --- |
-| `Takes` | If `write` says that it took `n` bytes, then the first `n` of those that it was given are now at the end of the output. If it says anything else, it took nothing |
+| `TakesPart` | If `write` says that it took `n` bytes, then the first `n` of those that it was given are now at the end of the output. If it says anything else, it took nothing |
 | `Gives` | The bytes that `read` gives are the next ones of the input. No bytes mean the end. A signal loses none |
 | `Renames` | `rename` puts the whole new file in the place of the old one, or does nothing. The other calls leave all names alone. This includes that nobody else writes to these names meanwhile |
 
-A theorem names those that it uses, as in `copy_on_linux<R: Gives, F: Takes, D: Renames<F>>`. What `ask` answers needs none of them: it holds for whatever was typed.
+A theorem names those that it uses, as in `copy_on_linux<R: Gives, F: TakesPart, D: Renames<F>>`. What `ask` answers needs none of them: it holds for whatever was typed.
 
 **What isn't in the list is checked, or not claimed:**
 
@@ -436,29 +438,16 @@ The compiler's theorem has to be stated per system call too, and not per round.
 
 **1. What does lending a part mean?** The usual rule works without saying anything, and a type may replace it (§6). *Open:* how one writes the replacement.
 
-**2. How do failures work?** The point is that one can't miss one. There are three parts, all built. [§16](#16-a-write-says-whether-it-worked) will replace them, since `write` itself is going to say whether it worked:
-
-*A file isn't something you can `Write` to.* It has only `attempt`, which says whether it worked. So `greet(&mut file, name)` doesn't check
-([`unheard.hthr`](../../examples/world/unheard.hthr)). You have to say what should happen if it fails:
-
-| You want | You write | Then |
-| --- | --- | --- |
-| to know at the end (a report, `cat`) | `writer(file)` | It is a `Write`, with a buffer. After a failure it writes no more, and remembers |
-| to act at once (a database) | `file.attempt(text)` | You get the answer now, and have to look at it |
-
-*One can't forget to ask.* The file inside comes back only through `finish`, and that has two cases:
+**2. How do failures work?** The point is that one can't miss one. `write`, `close` and everything that prints return a `Result`, and so does each piece that is read ([§16](#16-a-write-says-whether-it-worked)).
+A call whose answer is thrown away is refused ([`unheard.hthr`](../../examples/world/unheard.hthr)), and `?` hands the trouble on:
 
 ```heather
-match out.close.finish {
-    complete(file, whole) => …,           // `whole` proves that everything was written
-    failed(file, why, some) => …          // something wasn't, and `some` proves that a beginning was
+for piece in &mut file {
+    out.write(piece?)?;
 }
 ```
 
-So "I thought it was written" isn't possible. Whoever wants the proof `whole` has to be in the first case. Dropping `out` without a word is refused only by the used-once condition (§6), which isn't built.
-
-*Reading* has three answers: a piece, the end, or a failure. `Input::new(file)` makes a `Read` of it, for which both of the last two are the end. `input.trouble` then says whether there was any.
-Around `main` that happens by itself, and the exit status can't be 0 then.
+A buffer tells it later, at the latest when it is closed. Around `main` that happens by itself, and the exit status can't be 0 then. Dropping a buffer without closing it is refused only by the used-once condition (§6), which isn't built.
 
 **3. What may a program assume about files?** Nothing by default. The list grows only when a theorem needs something (§7).
 
@@ -499,7 +488,7 @@ proved, not even for a tiny program. Both come before more library.
 | | What it speaks of | In |
 | --- | --- | --- |
 | **What a program sees** | A text that grows, and pieces that come: `Write`, `Read`, `Lines`, `Files`, `Drafts`, `Terminal`, `Clock`, `Logged` | `write` `read` `lines` `number` `files` `drafts` `terminal` `clock` `logged` |
-| **What buffers and failures do** | Small writes are collected. After trouble nothing more is written, and it isn't forgotten: `Buffered`, `Careful`, `Input`, `Console` | `write` `read` `console` |
+| **What buffers and failures do** | Small writes are collected. After trouble nothing more is written, and it isn't forgotten: `Buffered`, `Input`, `Console` | `write` `read` `console` |
 | **What Linux's calls answer** | It did it, a signal came first, or it failed. It may take or give less than was asked for: `Send`, `Receive`, `Open`, `Rename`, `Tell` | `linux` |
 
 `main` has what stands around a `main`, and `pretend` a Linux for tests, which answers what the test says. All three assumptions hold there, so they don't contradict each other.
@@ -507,24 +496,25 @@ proved, not even for a tiny program. Both come before more library.
 **From top to bottom, with `grep`.** The program is written and proved for anything to read and write:
 
 ```heather
-fn grep<R: Read, W: Write>(word: Text, input: &mut R, out: &mut W) {
-    let mut each := Lines::new(input);
-    for line in &mut each {
+fn print_matches<R: Read, W: Write>(word: Text, lines: &mut R, out: &mut W) → Result<Unit, CopyError> {
+    for line in &mut lines {
+        let line := line.map_err(CopyError::reading)?;
         if has(word, line) {
-            out.write(line);
+            out.write(line).map_err(CopyError::writing)?;
         }
     }
-    input := each.inner;
+    Ok(())
 }
 ```
 
-`grep_adds` says that `out` grows by `(filter(lines(all), has(word))).flatten`, where `all` is everything that comes. The layers below turn that into a claim about a run of `grep WORD < file > found` on Linux:
+`grep_tells` says that `out` was given `(filter(lines_of(input), has(word))).flatten`, and what each answer means. The layers below turn that into a claim about a run of `grep WORD < file > found` on Linux:
 
 ```heather
-theorem grep_on_linux<R: Gives, W: Takes, E: Write>(word: Text, input: R, out: W, errors: E): {
+theorem grep_on_linux<R: Gives, W: TakesPart, E: Write>(word: Text, input: R, out: W, errors: E): {
     let mut found := File { raw: out };
-    let status := run(Program { main: main([word]) }, File { raw: input }, &mut found, &mut errors);
-    status = 0 → W.sent(found.raw) = W.sent(out) ++ (filter(lines(R.rest(input)), has(word))).flatten
+    let mut others := ();
+    let status := run(started(word), b"grep", File { raw: input }, &mut found, &mut errors, &mut others);
+    status = 0 → W.sent(found.raw) = W.sent(out) ++ (filter(whole_lines(R.rest(input)), has(word))).flatten
 }
 ```
 
@@ -534,22 +524,23 @@ If the status is 0, then `found` has exactly the lines with the word. Pieces tha
 
 | Program | What is proved |
 | --- | --- |
-| `cat` | All files that can be read, in order, and a line for each one that can't. If the status is 0, the output has each file to its last byte |
+| `cat` | All files that can be read, in order, and a line for each one that can't. If the status is 0, the output has each file to its last byte. And if all can be read and there is room, the status is 0 |
 | `wc` | The three numbers are those of the whole file, wherever the pieces are cut |
 | `grep` | As above |
 | `copy` | Whoever opens the name sees the old text or all of the new one, never a part. *Writing over the old file doesn't have that property*, and `writing_over_is_not_safe` proves so |
-| `ask` | At any terminal: each question is shown before its answer is typed, the first line that is a number counts, and the reply comes after it |
+| `ask` | At any terminal: each question is shown before its answer is typed, the first line that is a number counts, and the reply comes after it. A terminal that went away is an error, and not the end of the input |
 | `timed` | The number is the time that the copying took |
-| `shop` | Nothing is confirmed that isn't in the log |
-| `unheard` | *Refused:* it writes to a file and doesn't look whether that worked |
+| `shop` | Nothing is confirmed that isn't in the log, also if the disk with the log is full |
+| `unheard` | *Refused:* it writes and doesn't look whether that worked |
 
 **A terminal is one thing.** With `input` and `out` apart, a program that asks a question had a mistake that nobody could state. `out` has a buffer, so the question stayed there while the program already waited for the answer. The theorem about `ask` was true
 all the same, since it spoke of two things and not of their order. Now there is one thing for both:
 
 ```heather
-fn next_year<T: Terminal>(terminal: &mut T) {
-    match ask_until(&mut terminal, b"How old are you? ", number, b"Please type a number.\n") {
-        None => (),
+fn next_year<T: Terminal>(terminal: &mut T) → Result<Unit, Error> {
+    let age := ask_until(&mut terminal, question, number, again)?;
+    match age {
+        None => Ok(()),
         Some(n) => terminal.write(…),
     }
 }
@@ -576,7 +567,7 @@ So a program can measure and give up after some time, and its theorem says what 
 **What came out different from the plan:**
 
 - **Meanings are classes** and not structs that one passes (§3).
-- **Linux's calls are apart from files.** The sketch had `attempt` at the bottom. Now `File` makes that out of `send`, which may take only a part or be interrupted. That is the one place where a program tries again.
+- **Linux's calls are apart from files.** The sketch had one layer. Now `File` makes a write out of `send`, which may take only a part or be interrupted. That is the one place where a program tries again.
 - **Replacing a file is a thing of its own** (`Drafts`). Opening a file for writing makes it empty first, so it can't be half written only if the new text goes somewhere else. What a name has held is a list of texts.
 - **How long something took is a claim about two things**, a clock and a file. So one thing has to hold both (`Beside`), as for the order of two outputs. A program doesn't notice.
 - **A file is given back to the disk that it came from:** `disk.close(file)`. At first a file closed itself, by a function to `Unit`. Such a function says nothing, so no theorem could tell a program that closes its files from one that doesn't, and a compiler could have left the call out ([question 153](../questions.md)).
@@ -866,9 +857,7 @@ The queues themselves come from `mmap` of the ring, or, since Linux 6.5, lie in 
 
 ## 16. A write says whether it worked
 
-Minus, 2026-12-24: "We don't want panics. Result. Println should give result too." So `write` returns `Result<Unit, Error>`, and so does everything that prints. This is the design for `std::world`. The library still has the old way (§13).
-
-**Proved, without axioms:** [`write_errors.hthr`](../../examples/compiler-sketch/write_errors.hthr) has all of it, for `cat`, for `cat` behind a buffer and for `grep`. Its programs are written with `match`, since `?` and `return` aren't merged yet. They were tried with both as well ([below](#with--and-return)). [`cat-after.hthr`](../library/cat-after.hthr) shows how they will look.
+Minus, 2026-12-24: "We don't want panics. Result. Println should give result too." So `write` returns `Result<Unit, Error>`, and so does everything that prints. It is built, in [`std::world`](../../lib/std/world) and all programs of [`examples/world`](../../examples/world). [`write_errors.hthr`](../../examples/compiler-sketch/write_errors.hthr) was the prototype, with `match` where the programs have `?` now.
 
 ### What a write promises
 
@@ -877,10 +866,8 @@ class Writes<W: Write> {
     text: W → Text,
     adds: ∀ w: W, ∀ t: Text, {
         let mut after := w;
-        match after.write(t) {
-            Ok(_) => after.text = w.text ++ t,
-            Err(_) => Begins(after.text, w.text ++ t),
-        }
+        let answer := after.write(t);
+        Told(text(after), text(w) ++ t, answer)      // `Ok`: this is all of it. `Err`: a beginning of it
     },
     // Writing nothing always works, and changes nothing.
     nothing: ∀ w: W, W.write(w, b"") = (Ok(()), w),
@@ -890,9 +877,9 @@ class Writes<W: Write> {
 - **`Err` says: what is there is a beginning of what should be there.** "It grew by a beginning of `t`" would be more, and false for a buffer. Ten bytes wait there, accepted by an earlier write, and the disk gets full. Then the text is shorter than the program was told.
 - **`nothing` is for the good case.** Without it, `cat_joins` needs a condition about `errors`, where nothing is written. A real file keeps this law already: `send_all` makes no call for an empty text.
 
-`Attempt` was the class for writing that may fail. It becomes `Write` itself, so one layer goes away, and with it `Careful` and `finish`. They were there to remember a trouble that nobody was told.
+`Attempt` was the class for writing that may fail. It is `Write` itself now, so one layer is gone, and with it `Careful` and `finish`. They were there to remember a trouble that nobody was told.
 
-**One can't miss an error.** A file wasn't a `Write` for this reason (§11, question 2). It can be one now, since `out.write(t);` with the answer thrown away is refused today:
+**One can't miss an error.** A file wasn't a `Write` for this reason. It is one now, since `out.write(t);` with the answer thrown away is refused today:
 
 ```text
 error: `write` also gives an answer, which would be lost here. Use it, or write `let _ = …`
@@ -909,7 +896,7 @@ Minus asked whether to split theorems into cases of success and of error, which 
 | `cat_gives` | what each output *was given*, and which of the two ended it | along the program |
 | `cat_tells` | what each answer means for the texts | read off `cat_gives` |
 | `cat_joins` | if all can be read and the output takes it, the texts are there, and the answer is `Ok(true)` | four lines, from `cat_tells` |
-| `cat_quiet` | in that case `errors` is as before, and not only its text | from `cat_gives` |
+| `cat_works` | in that case `errors` is as before, and not only its text | from `cat_gives` |
 
 Whoever calls `cat` doesn't know which case will come. So the proof of a larger program needs all of them, and that is why the general one is the one to prove.
 
@@ -917,9 +904,7 @@ Whoever calls `cat` doesn't know which case will come. So the proof of a larger 
 
 ```heather
 // `was` was given `t` in some pieces, and was left alone after the first trouble.
-fn Given<W: Write>(was: W, t: Text, out: W, answer: Result<Unit, Error>) → Sort {
-    ∃ pieces: List<Text>, pieces.flatten = t ∧ write_all(was, pieces) = (answer, out)
-}
+fn Given<W: Write>(was: W, t: Text, out: W, answer: Result<Unit, Error>) → Sort { ∃ pieces: List<Text>, pieces.flatten = t ∧ write_all(was, pieces) = (answer, out) }
 ```
 
 - `Given::then` puts two parts of a program together, and `Given::stop` leaves out what comes after a trouble. The proof of `cat_gives` is made of these two.
@@ -933,22 +918,25 @@ A statement about texts alone isn't enough to go on with. After `cat`, a caller 
 The first sketch said about `Err`: "what arrived is a beginning". A `cat` that does nothing and returns `Err` satisfies that, so nobody can conclude anything for the good case. Now it says that there wasn't room:
 
 ```heather
+let all := (out: out.text ++ shown, errors: errors.text ++ said);
+let room := Takes(out, shown) ∧ Takes(errors, said);
+
 match cat(&mut disk, names, &mut out, &mut errors) {
     Ok(fine) =>
-        out.text = was.out ++ shown
-        ∧ errors.text = was.errors ++ said
+        out.text = all.out
+        ∧ errors.text = all.errors
         ∧ fine = files.all(λ file => file.is_whole),
     Err(_) =>
-        ¬(out.takes(shown) ∧ errors.takes(said))
-        ∧ Begins(out.text, was.out ++ shown)
-        ∧ Begins(errors.text, was.errors ++ said),
+        ¬room
+        ∧ Begins(out.text, all.out)
+        ∧ Begins(errors.text, all.errors),
 }
 ```
 
-**What does `out.takes(t)` mean for a real file, where nobody knows beforehand?** It means that writing `t` works, in whatever pieces. No program can compute that, and it isn't there to be computed. What a file will answer is part of its model, so the sentence is true or false.
+**What does `Takes(out, t)` mean for a real file, where nobody knows beforehand?** It means that writing `t` works, in whatever pieces. No program can compute that, and it isn't there to be computed. What a file will answer is part of its model, so the sentence is true or false.
 
 - *As a condition* it says "if the disk doesn't get full".
-- *As `¬out.takes(t)`* it says: there was a text that it didn't take.
+- *As `¬Takes(out, t)`* it says: there was a text that it didn't take.
 - *In memory it is a theorem* (`in_memory`), for every text. On a concrete example nothing has to be proved, since `Refl()` computes the `Ok`.
 
 It speaks of all ways to cut the text, since a caller doesn't know how `cat` cuts it.
@@ -964,9 +952,9 @@ It speaks of all ways to cut the text, since a caller doesn't know how `cat` cut
 
 So the buffer remembers the first trouble, as `bufio.Writer` in Go does. `close` returns the answer *and* what is behind the buffer, since the program goes on with that also after an error.
 
-**`Buffered::given`: nobody outside sees the buffer.** If a program gave `t` to the buffer, then what is behind it was given `t`, with the answer of `close`. And if `close` says `Ok`, no write before it said anything else. With it, `buffer_gives` is the same statement as `cat_gives`, for the program that `main` runs.
+**`Buffered::given`: nobody outside sees the buffer.** If a program gave `t` to the buffer, then what is behind it was given `t`, with the answer of `close`. And if `close` says `Ok`, no write before it said anything else. With it, what is proved about `cat` for any output holds for the program that `main` runs, too.
 
-A theorem about the text of an open buffer goes away. What should it be after a failure: what was accepted, or what arrived? Today it is the first, which is why the failure had to be remembered elsewhere.
+There is no theorem about the text of an open buffer any more. What should it be after a failure: what was accepted, or what arrived? It was the first, which is why the failure had to be remembered elsewhere.
 
 ### `copy` can fail on two sides
 
@@ -984,94 +972,44 @@ fn Copied<W: Write>(trouble: Option<Error>, shown: Text, was, out: W, answer: Re
 
 `?` in a function that returns `Error` needs a way from `CopyError` to `Error`. In Rust that is `From`. Here `.map_err(CopyError::error)?` is enough until several programs ask for more.
 
-**Reading** gets the same form. A piece is a `Result<Text, Error>`, and after an error nothing comes. So `Fetch` and `Input` go away for programs, and `for piece in &mut file { out.write(piece?)?; }` is the whole loop. What came out is `Reading { name, text, trouble }`.
+**Reading** has the same form. A piece is a `Result<Text, Error>`, and after an error nothing comes. So `for piece in &mut file { out.write(piece?)?; }` is the whole loop. `Read::all` is what came out in the end, `Reading { text, trouble }`, and theorems speak of that.
 
 ### The second program: `grep`
 
 `grep_tells` is `Copied(trouble_of(file), (filter(lines_of(file), keep)).flatten, was, out, answer)`, and its proof is the one of `copy` with an `if` in it. So the form isn't only for `cat`. Where it gets in the way:
 
-- **A last line that breaks off.** The file gives `or`, and then an error. Is that a line? The statement asks, and without the question one wouldn't have noticed. The prototype says no (question 159), since nobody knows how it would have gone on, and a program that acts on lines would act on half of one. So `lines_of` looks at the trouble. A last line without a newline in a file that ends well is a line, as today.
+- **A last line that breaks off.** The file gives `or`, and then an error. Is that a line? The statement asks, and without the question one wouldn't have noticed. No, says Minus (question 159), since nobody knows how it would have gone on, and a program that acts on lines would act on half of one. So `Reading::lines` looks at the trouble. A last line without a newline in a file that ends well is a line, as today.
 - **`match` in the statement or a name for it?** `cat_tells` is read best with the `match` in it. Three programs with the same three cases are read best with `Copied`. A name pays off from the second program on.
 - **Two outputs make the `Err` case of `cat_gives` long:** one was refused something, and the other was given a beginning. With three outputs it would be three such cases. `cat_tells` doesn't have this problem, since `¬room` doesn't say which one it was. If a program has more than two, one thing that holds them all is better (§5).
 
 ### `main`
 
-`main` returns `Result<u8, Error>`, or `Result<Unit, Error>` if it has no status of its own. Then `Ok` is 0. What stands around it:
+`main` returns `Result<u8, Error>`. What stands around it:
 
 - **`Ok(status)`:** the output is closed. If that worked, the status is `status`.
-- **`Err(why)`, or a trouble that only `close` tells:** `cat: no space left` on `errors`, and status 1. Today the second case ends with status 1 and says nothing. The name is the one that the program was started with (question 158).
+- **`Err(why)`, or a trouble that only `close` tells:** `cat: no space left` on `errors`, and status 1. The name is the one that the program was started with (question 158).
 - **If `errors` can't be written to either,** the status is all that is left.
 - **`cat big | head -1`:** Linux ends `cat` with a signal when nobody reads any more, before `write` can return anything. That stays, since a message there would only be in the way. If whoever started `cat` switched the signal off, `write` returns an error like any other.
 
-`zero_says` stays: if the status is 0, all of it arrived. The converse is new: if all can be read and the outputs take it, the status *is* 0. `buffer_gives` has what it needs, but the prototype stops before `main`, so this isn't proved yet.
+**Status 0 says that all of it arrived** (`zero_says`), for any program. **The other direction holds too** (`zero_if`): if `main` says `Ok(0)` and the output takes what it was given, the status is 0. For `cat` both are proved down to Linux's calls, `cat_on_linux` and `cat_on_linux_works`. Without the second one, a `cat` that always ends with 1 would do.
 
 One difference to GNU's `cat`: if the line on `errors` can't be written, ours stops with `Err`, as in the sketch. GNU's goes on with the other files. Who wants that writes `let _ := errors.write(…);`.
 
-### What changes in `std::world`
+### What came out different
 
 | | |
 | --- | --- |
-| Goes away | `Attempt`, `Attempts`, `Arrived`, `Careful`, `Finished`, `Fetch`, `Fetches`, `Input` |
-| Changes | `Write`, `Writes`, `Buffered`, `Read`, `Console`, `Logged`, `Terminal`, `run`, and all programs in `examples/world` |
-| Stays | `Send`, `Receive` and what is assumed of Linux, `Files`, `Drafts`, `Clock` |
-| Gets another name | `Found` is `Reading` |
+| Gone | `Attempt`, `Attempts`, `Careful`, `finish` |
+| Meant to go, and still there | `Fetch` and `Input`: a file says "nothing more" with an empty piece, and `Input` turns that into the end. Programs don't see them, since they ask for a `Read` |
+| Another name | `Takes` of Linux is `TakesPart`, since `Takes(out, t)` says now that there is room. The raw call of `Output` is `out.call(t)`, since `out.write(t)` means what it means everywhere |
+| New | `Given`, `Began` and `Copied` for proofs, and `Read::sees_all` for programs that go through an input in pieces: if it doesn't matter where the text is cut, one round is all there is to show. `wc` uses it |
 
-`Given` and its theorems are new, and `Takes` in [`linux.hthr`](../../lib/std/world/linux.hthr) needs another name, since `takes` now says that there is room.
+**Around the loops** the work was in three places, and all three are done:
 
-**`Output` and `Errors`,** which a compiled `fn main` gets ([`output.hthr`](../../lib/std/world/output.hthr)), become instances of `Write`. The first program that anybody sees throws away what Linux answered today:
+- **`for piece in &mut input` can be left early,** and what wasn't asked for is still in `input` then. Before, a `break` there threw the rest away without a word.
+- **`f::loop_eq` is the round of such a loop,** for any input: ask, and go on with what is left. So a theorem about the round is one line (`by ground(copy, copy::loop_eq)`), and an induction over the input has the same cases as the program.
+- **The compiler makes code for it.** [`pass.hthr`](../../lib/native/examples/pass.hthr) is the loop above, proved down to the calls of Linux, and `heather build` makes a program of it.
 
-```heather
-fn main(out: &mut Output) { let _ := out.send(b"Hello!\n"); }                            // now
-fn main(out: &mut Output) → Result<Unit, Error> { out.write(b"Hello!\n") }               // then
-```
+**What is still written by hand:** a name for a loop when it is halfway. `cat` starts with `fine := true`, and after a bad file the rest runs with `false`. So the induction is about `cat_from(fine, …)`, the loop from any `fine` on (16 lines).
 
-`Output::write` is there already and means something else: one call, and the word that Linux answers. That one needs another name, since `out.write(…)` finds it and not the one of the class (tried). The compiler has the code for it (`write::native` in `lib/native/lent.hthr`), so its thread makes this change, or agrees to it.
-
-### With `?` and `return`
-
-**It should be built after `?` and `return`,** which are on `claude/early-return` ([the issue](../../issues/question-mark-leaves-early.md)). Without them each `write` is a `match`. The programs would get uglier, only to be written once more.
-
-On 24 December 2026 the prototype was tried with that branch (c5b8da96b) merged in, but only there. These took the place of the functions that call themselves, for `grep` too:
-
-```heather
-fn copy<W: Write>(from: Pieces, to: &mut W) → Result<Unit, CopyError> {
-    for piece in from {
-        let t := piece.map_err(CopyError::reading)?;
-        to.write(t).map_err(CopyError::writing)?;
-    }
-    Ok(())
-}
-
-fn cat<D: Files, O: Write, E: Write>(disk: &mut D, names: List<Text>, out: &mut O, errors: &mut E) → Result<Bool, Error> {
-    let mut fine := true;
-    for name in names {
-        match print_file(&mut disk, name, &mut out) {
-            Ok(_) => {},
-            Err(CopyError::writing(why)) => {
-                return Err(why);
-            },
-            Err(CopyError::reading(why)) => {
-                errors.write(line(name, why))?;
-                fine := false;
-            },
-        }
-    }
-    Ok(fine)
-}
-```
-
-All 102 declarations checked, without axioms. What the proofs needed:
-
-- **One theorem for each loop, which says what one round does.** Its proof is one line. The induction then has the same cases as before:
-
-  ```heather
-  theorem copy_next<W: Write>(t: Text, rest: Pieces, to: W): copy(Cons(Ok(t), rest), to) = match W.write(to, t) {
-      (Ok(_), after) => copy(rest, after),
-      (Err(why), after) => (Err(CopyError::writing(why)), after),
-  } { by ground(copy, copy::loop_eq) }
-  ```
-
-  `loop_eq` says the same about `Loop::run`, `Leaving::then`, `Stay` and `Leave`, which nobody wants to read in a goal. **A `for` could give this theorem by itself,** since it is only the round, written down once more.
-- **A name for the loop when it is halfway.** `cat` starts with `fine := true`, and after a bad file the rest runs with `false`. So the induction is about `cat_from(fine, …)`, the loop from any `fine` on, and that had to be written by hand (16 lines).
-- `cat_tells`, `cat_joins` and `cat_quiet` stayed as they were, and `buffer_gives` but for a word in its statement (`Gives(true, …)`).
-- One bug: [`ground` after `rw` with `loop_eq`](../../issues/ground-after-loop-eq-of-a-loop-that-leaves.md).
+**The `cat` in machine code** (`lib/x86/Thread/Programs/Cat`) was written by hand for the old way: it remembers a trouble and goes on to the end. Its theorem speaks in those words, and [`Quietly.hthr`](../../lib/x86/Thread/Quietly.hthr) has them for it alone. Both go when the compiler makes `cat` from its source.

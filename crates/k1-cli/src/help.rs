@@ -104,8 +104,10 @@ its output, and can return its exit status:
   import std::world::output;
 
   fn main(out: &mut Output) → u8 {
-      let _ := out.send(b\"Hello!\\n\");
-      0
+      match out.write(b\"Hello!\\n\") {
+          Ok(_) => 0,
+          Err(_) => 1,
+      }
   }
 
 In a project, compiles `main` of src/main.hthr to target/<name>, and the

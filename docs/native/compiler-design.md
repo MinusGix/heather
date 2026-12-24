@@ -1799,7 +1799,12 @@ that each have a theorem of their own, as in an [object file](#12-the-bytes-in-t
 The smallest program that reads is a `cat` from its input to its output, [`examples/pass`](../../lib/native/examples/pass.hthr). It is an ordinary loop, and there are two theorems about it:
 
 ```heather
-fn pass<R: Read>(input: &mut R, out: &mut Output) { for piece in &mut input { let _ := File::send_all(&mut out, piece); } }
+fn pass<R: Read>(input: &mut R, out: &mut Output) → Result<Unit, Error> {
+    for piece in &mut input {
+        out.write(piece?)?;
+    }
+    Ok(())
+}
 theorem pass_right: pass_program.Does(pass_main)      // the program does what the function says
 theorem pass_on_machine(…, did: started.Did(calls, u)): started.Next(World::Planned(pass_program.plan(pass_main)), calls, u)
 ```
@@ -1810,6 +1815,10 @@ The second says: Linux started the file, whatever the arguments, and the program
 So `heather build` puts a function in front of `main` that fills the page with zeros and makes the `Input`. The proof shows that this gives the same for whatever was there. *Example:* `main(input, out)` becomes `started(copy_over(page, zero_page), …)`, and `copy_over(page, zero_page) = zero_page`. The zeros are a table in the file, so it has 4096 bytes more than its code.
 
 *A loop over what comes.* `for piece in &mut input { … }` is a loop over the list of all pieces that will come, and afterwards `input` is what is left. No program has that list. [`source_in_turns`](../../lib/native/forms.hthr) proves that asking for one piece at a time gives the same loop and the same input afterwards, and it is registered as a pair: `(the loop, the input afterwards) == one loop that gives both`. The reader computes both when it comes to the first.
+
+*A loop over what comes that can be left,* with `piece?`, `break` or `return`, is another one, `Source::until` in [`source`](../../lib/std/core/source.hthr). It asks for one after the other as it stands, so the reader needs no theorem for it. What it doesn't ask for is still in `input`.
+
+*A `return` out of a loop* gives a choice in a choice: whether the loop goes on, and whether the function does. In a function that is lent a thing, the inner choice has that thing in it, and no register holds one. So the reader moves the match on it into the arms of the match that makes it: `match (match x { p => a, q => b }) { … }` becomes `match x { p => match a { … }, q => match b { … } }`, and each way out goes at once where it leads. The equation has one `Refl()` for each arm (`inward` in `read/choice.rs`). [Out of two loops](../../issues/native-return-out-of-two-loops.md) that isn't enough.
 
 *A part of a buffer.* `read` says how many bytes came, and the next `write` sends that many. For that there are two operations, `prefix` (the first `n`) and `suffix` (all but the first `n`). They make no new buffer: the part has the number and the version of the whole one, so a store
 into the whole one makes the part old. Both are allowed only if `n` is at most the length. So `prefix` is no instruction at all, since `n` is the new length, and `suffix` is an addition and a subtraction, with a shift before them if the items are wider than a byte ([`part_of_buffer`](../../lib/native/machine/part_of_buffer.hthr)).

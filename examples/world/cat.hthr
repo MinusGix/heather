@@ -111,24 +111,24 @@ theorem print_file_tells<R: Read, D: Files<R>, O: Write>(disk: D, name: Text, ou
 // # What the outputs were given
 // This is the theorem to prove, since it is about any `Write`, also a buffer, and since the parts of
 // a program put together give the whole. What people ask about follows from it.
-fn Cat::Gives<O: Write, E: Write>(fine: Bool, files: List<Found>, was, now: Pair<O, E>, answer: Result<Bool, Error>) → Sort {
+fn Cat::Gives<O: Write, E: Write>(fine: Bool, files: List<Found>, was, now: (out: O, errors: E), answer: Result<Bool, Error>) → Sort {
     let shown := files.flat_map(λ file => file.text);
     let said := files.flat_map(complaint);
     match answer {
-        Ok(all) => Given(was.fst, shown, now.fst, Ok(())) ∧ Given(was.snd, said, now.snd, Ok(())) ∧ all = (fine && files.all(λ file => file.is_whole)),
-        Err(why) => Given(was.fst, shown, now.fst, Err(why)) ∧ Began(was.snd, said, now.snd) ∨ Began(was.fst, shown, now.fst) ∧ Given(was.snd, said, now.snd, Err(why)),
+        Ok(all) => Given(was.out, shown, now.out, Ok(())) ∧ Given(was.errors, said, now.errors, Ok(())) ∧ all = (fine && files.all(λ file => file.is_whole)),
+        Err(why) => Given(was.out, shown, now.out, Err(why)) ∧ Began(was.errors, said, now.errors) ∨ Began(was.out, shown, now.out) ∧ Given(was.errors, said, now.errors, Err(why)),
     }
 }
 
 // One file, and then the others.
 theorem Cat::next<O: Write, E: Write>(
-    { was, mid, now: Pair<O, E> },
+    { was, mid, now: (out: O, errors: E) },
     { fine: Bool },
     file: Found,
     { rest: List<Found> },
     { answer: Result<Bool, Error> },
-    shown: Given(was.fst, file.text, mid.fst, Ok(())),
-    said: Given(was.snd, complaint(file), mid.snd, Ok(())),
+    shown: Given(was.out, file.text, mid.out, Ok(())),
+    said: Given(was.errors, complaint(file), mid.errors, Ok(())),
     later: Cat::Gives(fine && file.is_whole, rest, mid, now, answer),
 ): Cat::Gives(fine, Cons(file, rest), was, now, answer)
 {
@@ -145,14 +145,14 @@ theorem Cat::next<O: Write, E: Write>(
 }
 
 fn cat_from<R: Read, D: Files<R>, O: Write, E: Write>(fine: Bool, disk: &mut D, names: List<Text>, out: &mut O, errors: &mut E) → Result<Bool, Error> {
-    match Loop::run(cat::loop<R, D, O, E>, (names, (disk, (out, (errors, fine))))) {
-        Stay((disk', (out', (errors', fine)))) => {
+    match Loop::run(cat::loop<R, D, O, E>, (names, (disk, out, errors, fine))) {
+        Stay((disk', out', errors', fine)) => {
             disk := disk';
             out := out';
             errors := errors';
             Ok(fine)
         },
-        Leave((answer, (disk', (out', errors')))) => {
+        Leave((answer, disk', out', errors')) => {
             disk := disk';
             out := out';
             errors := errors';
@@ -231,24 +231,24 @@ theorem cat_gives<R: Read, D: Files<R>, O: Write, E: Write>(disk: D, names: List
 // An `Err` says that there was no room. Without that, a `cat` which gives up at once would do what
 // the theorem says, and nobody could conclude anything for the good case.
 theorem cat_tells<R: Read, D: Files<R>, O: Writes, E: Writes>(disk: D, names: List<Text>, out: O, errors: E): {
-    let was := (out, errors);
     let files := Files::found(disk, names);
     let shown := files.flat_map(λ file => file.text);
     let said := files.flat_map(complaint);
+    let all := (out: out.text ++ shown, errors: errors.text ++ said);
     let room := Takes(out, shown) ∧ Takes(errors, said);
 
     match cat(&mut disk, names, &mut out, &mut errors) {
         // It came to the end. `errors` has a line for each file that broke off, and `fine` says that
         // there was none.
         Ok(fine) =>
-            out.text = O.text(was.fst) ++ shown
-            ∧ errors.text = E.text(was.snd) ++ said
+            out.text = all.out
+            ∧ errors.text = all.errors
             ∧ fine = files.all(λ file => file.is_whole),
         // One of the two didn't take everything. What arrived is a beginning.
         Err(_) =>
             ¬room
-            ∧ Begins(out.text, O.text(was.fst) ++ shown)
-            ∧ Begins(errors.text, E.text(was.snd) ++ said),
+            ∧ Begins(out.text, all.out)
+            ∧ Begins(errors.text, all.errors),
     }
 } {
     have gives := cat_gives(disk, names, out, errors);
