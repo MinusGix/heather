@@ -134,9 +134,9 @@ fn contextual_requirement_names_parse_as_instance_parameters() {
 }
 
 #[test]
-fn generalizing_precedes_the_equation_scrutinee() {
-    let src = "fn f -> T { match h generalizing (x): y as P { _ => p } }";
-    assert!(format_ast(&round_trip(src)).contains("match h generalizing (x): y as P"));
+fn generalizing_follows_the_value() {
+    let src = "fn f -> T { match h: y generalizing (x) { _ => p } }";
+    assert!(format_ast(&round_trip(src)).contains("match h: y generalizing (x) {"));
 }
 
 #[test]

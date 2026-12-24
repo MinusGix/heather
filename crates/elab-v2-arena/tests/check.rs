@@ -494,7 +494,7 @@ fn dependent_vectors_and_impossible_minors() {
             match v { Nil => Nil, Cons(k,x,_) with (ih) => Cons(k,x,ih) }
         }
         fn singleton(x: Nat) -> Vec(Nat,1) {
-            match Cons(0,x,Nil) : |n: Nat, v: Vec(Nat,n)| Vec(Nat,n) {
+            match Cons(0,x,Nil) as |n: Nat, v: Vec(Nat,n)| Vec(Nat,n) {
                 Nil => Nil, Cons(k,y,_,ih) => Cons(k,y,ih)
             }
         }
@@ -521,10 +521,10 @@ fn explicit_and_inferred_motives() {
              match n { Zero => base, Succ(k) with (ih) => next(k,ih) }
          }
          theorem explicit(n: Nat): Succ(n) == Succ(n) {
-             match Succ(n) : |k: Nat| k == k { Zero => Refl(), Succ(k) => Refl() }
+             match Succ(n) as |k: Nat| k == k { Zero => Refl(), Succ(k) => Refl() }
          }
          fn inferred(n: Nat) -> P(n) {
-             let v = match n : |k: Nat| P(k) { Zero => base, Succ(k,ih) => next(k,ih) };
+             let v = match n as |k: Nat| P(k) { Zero => base, Succ(k,ih) => next(k,ih) };
              v
          }
          fn inferConstant(n: Nat) -> Nat {
@@ -540,13 +540,13 @@ fn explicit_and_inferred_motives() {
          }
          mutual { inductive E { L, Seq(s: S) } inductive S { Print(e: E) } }
          fn copy(e: E) -> E {
-             match e : (|x: E| E, |s: S| S) {
+             match e as (|x: E| E, |s: S| S) {
                  L => L, Seq(_, ih) => Seq(ih), Print(_, ih) => Print(ih)
              }
          }").unwrap();
     for bad in [
-        "fn f(n: Nat) -> Nat { match n : |k: Nat| k == k { _ => Refl() } }",
-        "fn f(n: Nat) -> n == n { match n : |k: Nat| k == k { Zero => Refl(), Succ(_) => 0 } }",
+        "fn f(n: Nat) -> Nat { match n as |k: Nat| k == k { _ => Refl() } }",
+        "fn f(n: Nat) -> n == n { match n as |k: Nat| k == k { Zero => Refl(), Succ(_) => 0 } }",
         "fn f(n: Nat) -> n == n { match n { Zero => Refl(), Succ(k,ih) => ih } }",
     ] {
         assert!(run(bad).is_err(), "{bad}");
@@ -914,8 +914,8 @@ fn recursive_fixed_argument_wrappers() {
     for arg in ["x", "(x)", "((x))", "{ (x) }"] {
         check_nat_probes(&source(arg), &[("result", 7)]);
     }
-    assert_eq!(run(&source("Succ(x)")).unwrap_err(),
-        "fixed recursive parameter depends on accumulator");
+    // `p` is about `x`, and the call needs a proof about `Succ(x)`.
+    assert_eq!(run(&source("Succ(x)")).unwrap_err(), "type mismatch");
 }
 
 #[test]

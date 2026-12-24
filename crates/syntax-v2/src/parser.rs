@@ -4,6 +4,8 @@ use Kind::*;
 
 type Parsed<T> = Result<T, Error>;
 
+const RESULT: &str = "{ after the value of `match`. Write `as` before a type for its result";
+
 fn error_at<T>(Token { span, kind }: Token, expected: &'static str) -> Parsed<T> {
     Err(Error { span, expected, found: kind })
 }
@@ -2235,6 +2237,13 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 if binding && self.bump().kind == Lt { self.bump(); }
                 let code = !binding && self.word() == "code" && self.ast[TokId(self.pos.0+1)].kind == Ident
                     && &self.source[self.ast[TokId(self.pos.0+1)].span] != "as" && self.eat(Ident);
+                // `match h: value` gives each arm the equation `h`.
+                let equation = if self.kind() == Ident && self.ast[TokId(self.pos.0+1)].kind == Colon {
+                    let name = self.symbol();
+                    self.bump();
+                    if self.kind() == Pipe { return self.error(RESULT) }
+                    Some(name)
+                } else { None };
                 let scrutinee = if self.kind() == By && self.ast[TokId(self.pos.0+1)].kind == LBrace {
                     let name = self.symbol();
                     self.push(name.span.start, Expr::Path(vec![name]))
@@ -2244,16 +2253,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     if self.kind() == RParen { return self.error("local name"); }
                     self.list(RParen, Self::name)?
                 } else { Vec::new() };
-                // `match h: value` gives each arm the equation `h`.
-                let (scrutinee, equation) = if self.kind() == Colon {
-                    let name = match &self.ast[scrutinee].kind {
-                        Expr::Path(path) if let [name] = path.as_slice() => Some(*name),
-                        _ => None,
-                    };
-                    let Some(name) = name else { return self.error("{ after the value of `match`. Write `as` before a type for its result") };
-                    self.bump();
-                    (self.expr()?, Some(name))
-                } else { (scrutinee, None) };
+                if self.kind() == Colon { return self.error(RESULT) }
                 let motive = if self.keyword("as") { Some(self.type_expr()?) } else { None };
                 self.need(LBrace, "{")?;
                 let arms = self.list(RBrace, Self::arm)?;

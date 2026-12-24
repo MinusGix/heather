@@ -25,6 +25,7 @@ const REFUSED: &[(&str, &[&str])] = &[
     ("theorem t(n: ℕ, P: Sort, no: zero(n) = false → P): P { match h: zero(n) { true => no(h), false => no(h) } }", &["type mismatch\n", "\nexpected: true == false\n   found: zero(n) == true"]),
     // Where the name of an equation makes no sense.
     ("fn f(a, b: ℕ) → ℕ { match h: (a, b) { (0, _) => 1, (_, _) => 2 } }", &["`match h: …` takes one value. Match on the others inside the arms\n"]),
+    ("fn f(n: ℕ) → ℕ { match n: |k: ℕ| ℕ { _ => 0 } }", &["Write `as` before a type for its result"]),
     ("theorem t(a: ℕ): a = a { match a: a = a { 0 => Refl(), _ + 1 => Refl() } }", &["expected {, found `=`"]),
 ];
 
