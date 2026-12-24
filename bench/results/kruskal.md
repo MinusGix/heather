@@ -74,9 +74,9 @@ fn sink(k: Nat, a: &mut Buffer(u64, k), start, m: u64, fits: m.toNat() <= k) →
 }
 
 // Functions that others call need these two lines to be compiled.
-fn sink_native → Native(sink) { by read }
+fn sink::native → Native(sink) { by read }
 
-register native sink_native;
+register native sink::native;
 
 fn sort(k: Nat, a: &mut Buffer(u64, k), n: u64, fits: n.toNat() <= k) → Unit {
     let mut i = n >> 1;
@@ -94,9 +94,9 @@ fn sort(k: Nat, a: &mut Buffer(u64, k), n: u64, fits: n.toNat() <= k) → Unit {
     }
 }
 
-fn sort_native → Native(sort) { by read }
+fn sort::native → Native(sort) { by read }
 
-register native sort_native;
+register native sort::native;
 
 // # Union-find
 // The root of `x`. Each town on the way gets the parent of its parent, so the next way is shorter.
@@ -117,9 +117,9 @@ fn root(k: Nat, parents: &mut Buffer(u32, k), n, x: u64, fits: n.toNat() <= k) �
     at
 }
 
-fn root_native → Native(root) { by read }
+fn root::native → Native(root) { by read }
 
-register native root_native;
+register native root::native;
 
 // # The algorithm
 struct Road {

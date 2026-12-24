@@ -38,7 +38,7 @@ import native::native;
 import native::forms;
 import x86::Std::BitVec;
 fn half(a, b: u32, some: b != 0) → u32 { a / b }
-fn half_native → Native(half) { by read }
+fn half::native → Native(half) { by read }
 ```
 
 So a function and its machine code can't be in one file. `lib/native/examples/machine.hthr` keeps the functions in other files.

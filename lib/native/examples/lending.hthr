@@ -13,7 +13,7 @@ fn add_to(x: &mut u64, y: u64) {
     x := x + y;
 }
 
-fn add_to_native → Native(add_to) { by read }
+fn add_to::native → Native(add_to) { by read }
 
 // The old value is the answer, and the new one goes back to its place.
 fn take(x: &mut u64, y: u64) → u64 {
@@ -22,7 +22,7 @@ fn take(x: &mut u64, y: u64) → u64 {
     old
 }
 
-fn take_native → Native(take) { by read }
+fn take::native → Native(take) { by read }
 
 // Lends two fields of a record, one after the other.
 fn both(p, q: u64) → u64 {
@@ -32,4 +32,4 @@ fn both(p, q: u64) → u64 {
     t.a ⊕ t.b
 }
 
-fn both_native → Native(both) { by read }
+fn both::native → Native(both) { by read }

@@ -3,8 +3,8 @@
 // `twice` calls `mix` two times. What `mix` takes is a theorem of its own, and the one about
 // `twice` uses it:
 //
-//     mix_native.call_time_le(operations, λ a b => 3)
-//     twice_native.call_time_le(operations, λ a b => 9)       3 and 1 for each call, and a `-`
+//     mix::native.call_time_le(operations, λ a b => 3)
+//     twice::native.call_time_le(operations, λ a b => 9)       3 and 1 for each call, and a `-`
 //
 // `call_time_le` is about each program that has `twice` and what `twice` calls (`Linked`), and
 // about its runs in which calls go at most `depth` deep (`RunsTo`), for all depths. A call costs
