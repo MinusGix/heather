@@ -63,6 +63,9 @@ pub struct Ast<'s> {
     pub tokens: Vec<Token>,
     pub decls: Vec<Node<Decl>>,
     pub exprs: Vec<Node<Expr>>,
+    /// How many of them the parser made. What is added later comes after
+    /// these, wherever its place in the source is.
+    pub parsed: usize,
     /// Declaration parameter and field defaults as (parameter type, value) pairs.
     /// Each ungrouped parameter has its own type expression ID.
     pub defaults: Vec<(ExprId, ExprId)>,
@@ -82,6 +85,15 @@ pub struct Ast<'s> {
 }
 
 impl Ast<'_> {
+    /// The expressions of the declaration at this place, as they were parsed.
+    /// Those of one declaration are together, and the declarations are in their
+    /// order. Within a declaration they are in no order.
+    pub fn exprs_of(&self, declaration: Span) -> &[Node<Expr>] {
+        let parsed = &self.exprs[..self.parsed];
+        let [start, end] = [declaration.start, declaration.end].map(|at| parsed.partition_point(|x| x.span.start < at));
+        &parsed[start..end]
+    }
+
     /// `h` in `match h: x { … }` or `if let h: p = x`.
     pub fn equation(&self, id: ExprId) -> Option<Name> {
         self.equations.binary_search_by_key(&id.0, |e| e.0.0).ok().map(|i| self.equations[i].1)

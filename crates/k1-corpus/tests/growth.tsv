@@ -2,7 +2,7 @@ case and size	elaborator steps	kernel steps	small kernel steps	bytes
 definitions, 800	14393	11998	16796	31214
 parameters, 40	335	611	619	1145
 implicit arguments, 40	3667	394	1135	897
-lets in a row, 800	9622	4836	653617	22515
+lets in a row, 800	12025	4836	653617	22515
 lets used twice, 12	336	205	98395	816
 record fields, 40	388	562	599	714
 nested records, 20	551	1046	1170	1938
@@ -24,6 +24,7 @@ omega, cases, 16	3388	2642	9166	2804
 ground, calls, 8	2056	1786	50330	2284
 ground, a hole around it, 16	14188	1634	3640	2621
 ring, 8	7599	14010	160971	10106
+ring, large numbers, 400	2560	5521	1840511	1213
 ring, many unknowns, 16	8971	54395	568176	2746
 calc, 16	987	1100	2676	2205
 word arithmetic, 200	20643	4868	10000000	10987

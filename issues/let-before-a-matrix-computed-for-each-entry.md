@@ -1,6 +1,6 @@
 ---
 title: Rows bound by `let` cost the kernel far more steps than rows as an argument
-status: open
+status: closed
 labels: [performance,elaborator,kernel]
 area: language
 milestone: [math-finite]
@@ -53,3 +53,7 @@ There, `Matrix::reading` is a function of its own only for this reason.
 ## Done when
 
 `r` checks as it stands.
+
+## Log
+
+- 2026-12-24: The example checks as it stands, and with `power(24)` too: a function with repeated `let`s is given to the kernel with a variable for each (ef0793d90). `Matrix::reading` in `docs/library/matrices/4-solve.hthr` may no longer be needed; not tried.

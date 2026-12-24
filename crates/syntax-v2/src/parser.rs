@@ -51,6 +51,7 @@ fn parse_with<const ANGLES: bool>(source: &str) -> Ast<'_> {
     let mut p = Parser::<ANGLES>::new(source);
     p.ast.roots = p.items(false);
     p.share_names();
+    p.ast.parsed = p.ast.exprs.len();
     p.ast
 }
 
@@ -1959,7 +1960,14 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                             || self.binder_start(1)) => {}
                     LBracket => {
                         let span = self.bump().span;
-                        let index = self.nested(|p| p.pratt(Context::Index))?;
+                        let mut index = self.nested(|p| p.pratt(Context::Index))?;
+                        // `A[i, j]` is `A[(i, j)]`.
+                        if self.kind() == Comma {
+                            let at = self.ast[index].span.start;
+                            let mut parts = vec![index];
+                            while self.eat(Comma) { parts.push(self.nested(|p| p.pratt(Context::Index))?); }
+                            index = self.push(at, Expr::Tuple(parts));
+                        }
                         self.need(RBracket, "] after index")?;
                         let f = self.head(span, "Index");
                         lhs = self.call(start, f, &[lhs, index]);

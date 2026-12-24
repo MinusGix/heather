@@ -1,0 +1,49 @@
+// Words whose bits change places, and words that are put together from the bits of others.
+import std::word;
+import std::data::bitvec::rotate;
+import native::native::{ Native };
+import native::read;
+import native::forms;
+
+// The processor turns a word with one instruction.
+fn turned(x: u32) → u32 { (x >> 6) | (x << 26) }
+
+fn turned_native → Native(turned) { by read }
+
+// The low bits come down last here, and that is the same.
+fn turned_up(x: u64) → u64 { (x << 13) | (x >> 51) }
+
+fn turned_up_native → Native(turned_up) { by read }
+
+// No bit comes from both parts, so `⊕` does the same as `|`.
+fn turned_with_xor(x: u32) → u32 { (x >> 6) ⊕ (x << 26) }
+
+fn turned_with_xor_native → Native(turned_with_xor) { by read }
+
+// One bit gets lost, so this isn't a turn.
+fn nearly_turned(x: u32) → u32 { (x >> 6) | (x << 25) }
+
+fn nearly_turned_native → Native(nearly_turned) { by read }
+
+// The library's own function, by a count that isn't known.
+fn turned_by(x, k: u32) → u32 { x.rotr((k & 31).toNat()) }
+
+fn turned_by_native → Native(turned_by) { by read }
+
+// For a byte, this swaps its halves.
+fn swapped_halves(x: u8) → u8 { x.rotr(4) }
+
+fn swapped_halves_native → Native(swapped_halves) { by read }
+
+// From SHA-256.
+fn big_one(x: u32) → u32 { x.rotr(6) ⊕ x.rotr(11) ⊕ x.rotr(25) }
+
+fn big_one_native → Native(big_one) { by read }
+
+fn choice(e, f, g: u32) → u32 { (e & f) ⊕ (e.complement() & g) }
+
+fn choice_native → Native(choice) { by read }
+
+fn majority(a, b, c: u32) → u32 { (a & b) ⊕ (a & c) ⊕ (b & c) }
+
+fn majority_native → Native(majority) { by read }

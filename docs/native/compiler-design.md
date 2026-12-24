@@ -644,6 +644,8 @@ The derivation back is what makes tests useful. After `if i < n { … }` the gra
 | Constants, dead branches, tests that follow from others | the property `facts` (ranges, bits) |
 | Algebra, `x * 8`, `x / 8`, `x % 8` | a rule each |
 | `x / 10`, `x % 10` for words of up to 32 bits | a rule that computes the factor |
+| Turning a word: `(x >> k) \| (x << m)` | a rule whose condition is that `k + m` is the width. `Op::shift` turns too, and the library's `rotr` is read as that, by any count |
+| Fewer steps on bits: `(e & f) ⊕ (~e & g)` as in SHA-256 | a rule each |
 | Reading a place after a store to it, or beside it | a rule about `load(store(b, i, v), j)` |
 | Common subexpressions, `x - x`, a load that was made before | nothing: the graph does it |
 | Skipping a second null or tag test | a property (which constructor). *Not built: there are no such values yet* |
@@ -821,6 +823,33 @@ For small functions, the optimizer pays for itself or nearly so, because the sta
 A branch on `a && b` becomes one on `a` and then one on `b`, and the same for `a || b` and `!a`. The side that both lead to is then there twice, so this happens where it is small, which it is in the usual case: a jump out of a loop.
 What tests are made of is in the graph, as with every value. [testing.hthr](../../lib/native/optimize/testing.hthr) has this, and the split of a loop, which is the same step.
 
+**Where that side is large, it gets a label**, and both parts jump there. `if a || b { large } else { … }` is then
+
+```
+  if a → L        if b → L        …
+L: large
+```
+
+This is worth it only if `b` costs something, since a jump more is one more to guess wrong. The rule, for `&&` as for `||`: **the second part gets a jump of its own if what only it needs costs at least 3**, in the prices that everything else goes by. Not counted
+is what the first part needs too, what is used behind the test, and what was computed before the last jump. In `a || b || c` it is enough that one of `b` and `c` costs that much. If the test comes to its label as a value, the jump that brings it knows
+the parts, and says so in the plan. Nothing new had to be proved about programs. The walk goes on as if the program had a block around the test, so the theorems about labels and about tests cover it.
+
+In the race's `parse_decimal`, `total < K || total == K && d < 6` took 15 of 26 instructions for a digit. The second part is needed for the largest numbers only. A digit takes 14 instructions now, and gcc's 16.
+
+*The 3 was measured*, on a loop with such a test in front of a large body. Cycles for a word, where `b` is one comparison and where it is three operations more:
+
+| The data | cheap `b`: computed, jump | dear `b`: computed, jump |
+| --- | --: | --: |
+| `a` is nearly always true | 3.5, 3.5 | 3.5, 3.5 |
+| both are nearly always false | 1.5, 1.2 | 1.9, 1.4 |
+| `a` is random, `b` is never true | 9.0, 7.8 | 9.8, 7.8 |
+| `a` is never true, `b` is random | 9.4, 8.2 | 10.2, 9.3 |
+| each is true for a quarter | 9.2, 7.9 | 10.2, 8.3 |
+| `a` is random, and `b` is true whenever `a` isn't | **3.6, 8.3** | **3.6, 8.5** |
+
+So a jump mostly wins a little, and more the more `b` costs. It loses a lot in the last row, where nobody can guess `a`, though the whole test is easy to guess. For a dear `b` such data gets slower with this rule: 5 cycles for a word here. An example is "a lower case letter, or in this
+table" on ordinary text. The program doesn't show it, so this needs the same word from the programmer as `lower_bound` (`Native::unguessable`, 305). In the race, no program gets slower. With 1 in place of 3 no program of the five that test most would change either, so the race doesn't decide between the two.
+
 ### Labels
 
 In the intermediate language `a && b` is a block that gives back a bit, and a branch on it. The walk copies a small part behind a label to each jump that leads there. Where the jump
@@ -942,6 +971,14 @@ round's values only. So the values may use what was there before the loop, and o
 **Moving work out is built.** The plan looks for values that don't change from round to round, and the walk computes them before the loop. It does so only where the graph knows that the operation is
 allowed there. A round that didn't need the value, or a loop without rounds, then has the work done for
 nothing. That costs a little and changes nothing.
+
+**In general:** whatever a loop computes from values that don't change in it is computed once, before it. That goes for each operation that is allowed there, and for what is computed from such values in turn. The next paragraph is about a test
+that has such a value in it, but not as the program wrote it.
+
+**A test can be asked the other way round.** A loop with a step has to say that the step doesn't wrap around, as in `while j < n && step < n - j { …; j := j + step; }`. The right side of the second test is new in every round. But
+the test asks the same as `j < n - step`, and there it isn't. So the plan has `n - step` computed before the loop, and two rules do the rest. If the graph knows `step <= n` and `j <= n`, they write the test this way. And if it knows `j < n - step`, then `j + step < n`
+holds, so the next round's `j < n` is known too. One test is left, as in C, where a loop that wraps around is the programmer's fault. This is the inner loop of the race's `sieve`, and `mark_every` in the examples.
+A rule that asks for `x <= y` is content with `x < y` now, in every rule.
 
 **Splitting on a test is built.** Operations in Heather come with tests that C doesn't have: a division gives a constant for 0, a shift by a word tests that it is small. In a loop the answer is often the same in each
 round, and the test keeps the division inside. So the walk makes the test once, before the loop, and writes the loop for each answer. Each of the two has learnt the answer, so the test is gone, and the division is
@@ -2257,9 +2294,10 @@ Mine first where I have a preference.
 304. **How large may code get for speed?** A loop is split or written out up to 48 operations in all. *Recommended:* leave such numbers in the [planner](../../lib/native/optimize/planner.hthr) until the model of the processor is
     back, and give users no switch for them now.
 
-305. **How does a programmer say that nobody can guess a test?** In `lower_bound` the compiler makes a jump, and [a choice would be four times as fast](#a-choice-in-place-of-a-jump) for random searches. *Recommended:* a mark on the test, such as
+305. **How does a programmer say that nobody can guess a test?** In `lower_bound` the compiler makes a jump, and [a choice would be four times as fast](#a-choice-in-place-of-a-jump) for random searches. *Agreed on 2026-12-24:* a mark on the test, such as
     `if Native::unguessable(xs[m] < c) { lo := m + 1; } else { hi := m; }`. It means nothing, so `if`, `omega` and all proofs stay as they are, and only the optimizer reads it. It says something about the data, which is what the programmer knows, and not which
     instruction to use. The other ways: `Bool::select` everywhere, which hides the test from proofs, or the compiler recognises that a loop halves something, which is a guess about a guess.
+    Minus added that the mark mustn't replace a compiler that finds this out by itself, with a model of the processor as we had before: [the issue](../../issues/optimizer-infers-from-a-processor-model.md).
 
 Settled on 2026-12-22: no new kind of `fn` for asking for code, loops nest, the encoder's proof is ported, e-graphs from the start,
 and the kernel starts the compiler, which then runs by itself.

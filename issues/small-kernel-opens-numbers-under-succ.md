@@ -31,6 +31,8 @@ Measured with that line in a build that wasn't committed, on master 851b337c6 wi
 | `std/memory/heap` | 134 | 92 |
 | the rest | 521 | 488 |
 
+Later on the same day, with blocks of more than a page, a second row of bits and the hash table in `std/memory/store`, it is 267 for the heap and 111 for that table. I didn't measure these with the line.
+
 21 of the 33 others are about words, in `std/data/bitvec`. The theorem `t` about `a < 0xffffffff` in [[small-kernel-opens-structures-first]] doesn't finish with the line either, so that has another cause.
 
 The line isn't in. The kernels belong to the kernel review ([parallel-work.md](../docs/infrastructure/parallel-work.md)), and the small one was to get no shortcuts. [Question 101](../docs/questions.md) is whether it may have one: to compare the arguments of two calls before it unfolds them. That exception (commit 37dec1382 on `claude/nice-einstein-bw01bs`) covers most of this as well. Measured on the examples of the heap with all they import, 4740 declarations:

@@ -25,6 +25,7 @@ jump or from where a word is loaded. `Bool::select(c, a, b)` is always a choice.
   `Bool::select`, so the loop can't be written that way. Question 305 is a mark on the test that means nothing.
 - **A load that is allowed in both cases** may also move out of its arm. Today none does.
 - **A hint to fetch memory early**, below.
+- **Finding out by itself** which test can't be guessed: [[optimizer-infers-from-a-processor-model]]. The mark is agreed since 2026-12-24.
 
 Measured with the old compiler, on a search in 4,096 entries (Eytzinger order), nanoseconds for a lookup:
 

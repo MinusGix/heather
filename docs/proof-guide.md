@@ -14,12 +14,10 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   `3 * 5 = 15`, also for large numbers. `mul(a, b)` is the same as `a * b`.
   `a * b = b * a` doesn't compute. Use `by ring`.
 - `by omega` proves linear Nat arithmetic from the hypotheses in scope, and `P ∧ Q` if it proves both.
-- `by ring` proves polynomial identities. For `=` it takes no arguments and does
-  not accept function applications such as `f(n)` as unknowns. State the identity
-  for a variable and apply it, as `sums.hthr` does.
-- `by ring` also proves `a ≈ b` in any `CommRing`. There
-  `f(n)` can be an unknown, and `by ring(h, g)` uses the equations `h` and `g`:
-  from `h: a * x ≈ 1` it proves `b * a * x ≈ b`. If it fails, it says by how much
+- `by ring` proves polynomial identities on `Nat` and in any `CommRing`, with numbers of any
+  size and powers such as `(a + b) ^ 3`. `f(n)` can be an unknown, and `by ring(h, g)` uses
+  the equations `h` and `g`: from `h: a * x ≈ 1` it proves `b * a * x ≈ b`, and
+  `sums.hthr` uses the claim for `k`. If it fails, it says by how much
   the sides differ. The rings and ordered fields in `std::algebra::field` are such classes.
 - `by linarith` proves `<`, `<=`, `≈` or a contradiction in any `OrderedRing`, such as
   the fields above, when it follows by adding up what is known. It takes whole
@@ -35,7 +33,7 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
 - `2 * x`, `x ^ 2`, `∑ i < n, f(i)`, `∏ i <= n, f(i)` and `|x| <= e` work in every class that has them.
   In the body of `∑ i < n`, `i < n` is known, so `x[i]` finds its proof if `x` has a value everywhere, as a
   matrix does. For a list, say what there is outside: `∑ i < len(xs), if i < len(xs) { xs[i] } else { 0 }`.
-  `A * B` for two types, `Aᵀ` and an entry `A[(i, j)]` are there for a library that declares them, as
+  `A * B` for two types, `Aᵀ` and `A[i, j]` are there for a library that declares them, as
   `fn Matrix::mul as *<…>(…)` (`crates/k1-cli/tests/matrices.hthr`).
   A numeral takes its type from the other operand or from what is expected, and an exponent is always
   a `Nat`. Where only numbers are written and a class is in scope, say which: `(0: K) < 2`.
