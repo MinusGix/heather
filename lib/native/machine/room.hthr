@@ -6,6 +6,8 @@
 //
 //   Room          how wide the words are, and how many
 //   setup         the instructions that tell the routine where they are, in front of its call
+//   ArgsPassed    where the routine gets its arguments, if it takes them: as the stack, which is one
+//                 more buffer, with its address in front
 //   WithRoom      the thread behind them
 //   lies_items    what is in the row, as a list. A program is right for any such list
 //
@@ -75,10 +77,12 @@ import self::x86;
 namespace Native {
     struct Room {
         width: Width,
-        count: Nat
+        count: Nat,
+        // Whether it gets its arguments, too. Linux has them on the stack.
+        args: Bool
     }
 
-    fn Room::none → Room { Room::mk(Width::w8, 0) }
+    fn Room::none → Room { Room::mk(Width::w8, 0, false) }
 
     fn Room::bytes(r: Room) → Nat { r.count * bytes_of(r.width) }
 
@@ -105,28 +109,50 @@ namespace Native {
         }
     }
 
+    // The registers with the stack, `n` bytes of it.
+    fn ArgsPassed(r: Room, w: View, n: Nat) → Sort {
+        match r.args {
+            false => Unit,
+            true => match r.count {
+                Zero => Pair<w.gpr.rdi = w.gpr.rsp, Pair<w.gpr.rsi = w.gpr.rsp, w.gpr.rdx = bv(n, 64)>>,
+                Succ(_) => Pair<w.gpr.rdx = w.gpr.rsp, Pair<w.gpr.rcx = w.gpr.rsp, w.gpr.r8 = bv(n, 64)>>
+            }
+        }
+    }
+
     // The thread is behind these instructions.
     struct WithRoom(r: Room, v, w: View, there: Linear) {
         rip: w.rip = there,
         sp: w.gpr.rsp = v.gpr.rsp,
         mem: w.mem = v.mem,
-        passed: Passed(r, w)
+        passed: Passed(r, w),
+        args: (n: Nat) → ArgsPassed(r, v, n) → ArgsPassed(r, w, n)
     }
 
     theorem small_word(n: Nat, small: n < pow(2, 32)): Bits::zext(64, BitVec::ofNat(n, n := 32)) = BitVec::ofNat(n) { map_eq(λ(n: Nat) => BitVec::ofNat(n, n := 64), _, _, BitVec::toNat_ofNat(32, n, small)) }
 
+    // The registers of the arguments behind a memory.
+    fn SameThree(v, w: View) → Sort { Pair<w.gpr.rdx = v.gpr.rdx, Pair<w.gpr.rcx = v.gpr.rcx, w.gpr.r8 = v.gpr.r8>> }
+
+    theorem args_kept(width: Width, k: Nat, args: Bool, v, w: View, sp: w.gpr.rsp = v.gpr.rsp, same: SameThree(v, w), n: Nat, h: ArgsPassed(Room::mk(width, Succ(k), args), v, n)): ArgsPassed(Room::mk(width, Succ(k), args), w, n) {
+        match args generalizing (h) {
+            false => (),
+            true => (Eq::trans(same.fst, Eq::trans(h.fst, sp)), (Eq::trans(same.snd.fst, Eq::trans(h.snd.fst, sp)), same.snd.snd.trans(h.snd.snd)))
+        }
+    }
+
     theorem setup_runs(own: Rights, sound: Rights::Sound(own), r: Room, small: r.count < pow(2, 32), v: View, la: Linear, at_: v.rip = la, there: Lines(own, la, lines_of(setup(r)))): Eventually(own, λ w => WithRoom(r, v, w, past_lines(la, lines_of(setup(r)))), v) {
         match r generalizing (small, there) {
-            Room::mk(width, count) => match count generalizing (small, there) {
-                Zero => Eventually::now(v, WithRoom::mk(at_, Refl(), Refl(), ())),
+            Room::mk(width, count, args) => match count generalizing (small, there) {
+                Zero => Eventually::now(v, WithRoom::mk(at_, Refl(), Refl(), (), λ _ h => h)),
                 Succ(n) => {
                     let count := Succ(n);
                     let i := Asm::movImm(Size::b32, Gpr::rdi, room_at);
                     let j := Asm::movImm(Size::b32, Gpr::rsi, count);
                     let one := two_parts(own, la, [i], [j], there);
-                    let P1 := λ(w: View) => Pair<w.gpr.rsp = v.gpr.rsp, Pair<w.gpr.rdi = room_start, w.mem = v.mem>>;
-                    let P2 := λ(w: View) => Pair<w.gpr.rsp = v.gpr.rsp, Pair<w.gpr.rdi = room_start, Pair<w.gpr.rsi = Bits::zext(64, BitVec::ofNat(count, n := 32)), w.mem = v.mem>>>;
-                    Eventually::then(line_does(own, sound, P1, v, la, _, i, Refl(), at_, one.fst, λ u => ((), (Refl(), (small_word(room_at, le_of_leb(_, _, Refl())), Refl())))), λ x h => Eventually::weaken(line_does(own, sound, P2, x, _, _, j, Refl(), h.snd, one.snd, λ u => ((), (h.fst.fst, (h.fst.snd.fst, (Refl(), h.fst.snd.snd))))), λ z e => WithRoom::mk(e.snd, e.fst.fst, e.fst.snd.snd.snd, (e.fst.snd.fst, e.fst.snd.snd.fst.trans(small_word(count, small))))))
+                    let P1 := λ(w: View) => Pair<w.gpr.rsp = v.gpr.rsp, Pair<w.gpr.rdi = room_start, Pair<w.mem = v.mem, SameThree(v, w)>>>;
+                    let P2 := λ(w: View) => Pair<w.gpr.rsp = v.gpr.rsp, Pair<w.gpr.rdi = room_start, Pair<w.gpr.rsi = Bits::zext(64, BitVec::ofNat(count, n := 32)), Pair<w.mem = v.mem, SameThree(v, w)>>>>;
+                    Eventually::then(line_does(own, sound, P1, v, la, _, i, Refl(), at_, one.fst, λ u => ((), (Refl(), (small_word(room_at, le_of_leb(_, _, Refl())), (Refl(), (Refl(), (Refl(), Refl()))))))), λ x h => Eventually::weaken(line_does(own, sound, P2, x, _, _, j, Refl(), h.snd, one.snd, λ u => ((), (h.fst.fst, (h.fst.snd.fst, (Refl(), (h.fst.snd.snd.fst, h.fst.snd.snd.snd)))))), λ z e => WithRoom::mk(e.snd, e.fst.fst, e.fst.snd.snd.snd.fst, (e.fst.snd.fst, e.fst.snd.snd.fst.trans(small_word(count, small))), args_kept(width, n, args, v, z, e.fst.fst, e.fst.snd.snd.snd.snd))))
                 }
             }
         }

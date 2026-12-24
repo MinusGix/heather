@@ -29,6 +29,7 @@ Compiler:
 
 - [The native compiler](native/compiler-design.md) is the main reference for compilation to x86-64: the design in short, a section for each piece, the order of work and the open questions.
 - [How a value is kept in machine words](native/representations-design.md): a proposal for libraries that choose another way, such as a null pointer for `None`.
+- [Numbers in ℕ, kept in words](native/numbers-in-words.md): whether a function may use ℕ for its own places and counts, and what the compiler would do with them. Decided: we wait. One page.
 - [Compilation in Heather](compilation-vision.md): the settled principles of native compilation.
 - [Arithmetic mod a large prime](native/field-arithmetic-design.md): a proposal for `2^255 - 19` and `2^130 - 5` on limbs. The multiplication is proved.
 - [A model of the processor](native/processor-model-design.md): how the compiler can know whether a jump or a choice is faster, what a theorem about cycles would say, how far the model is from the processor, and where it is wrong.

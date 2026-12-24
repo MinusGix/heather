@@ -219,7 +219,7 @@ namespace Native {
             // first. `code` is what the optimizer made.
             fn help(t: Tools(facts()), names: List<Text()>, f: Routine, code: Code(f.ways, Table::of_list(f.params))) → List<Hint> {
                 let w = worker(facts(), t, steps_deep());
-                let say = Say::mk(|G, s| about(names, t, G, s), |us, _, found, _, to, G, _, inner| Entering::mk(stays(names, t, w.make, found)(us, to, G), Nil, inner.snd), |G, _, _, _, _, _, n, _, _| still_tested(names, G, n));
+                let say = Say::mk(|G, s| about(names, t, G, s), |us, _, found, _, to, G, _, inner| Entering::mk(stays(names, t, w.make, found)(us, to, G), Nil, inner.snd), |G, _, _, _, _, _, n, _, _| still_tested(names, G, n), |_, _, _| Nil);
                 best_first(worth_a_proof(all_seen(say, t, f, code, planned(f.ways, f.params, code))))
             }
 

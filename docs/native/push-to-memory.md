@@ -96,7 +96,7 @@ What the step needs from a heap is then the same for all three: the types of its
 | | |
 | --- | --- |
 | [`owning/op.hthr`](../../lib/native/owning/op.hthr) | the five operations of the compiler's language |
-| [`owning/memory.hthr`](../../lib/native/owning/memory.hthr) | the step, 690 lines. It gives new code, or says why not |
+| [`owning/memory.hthr`](../../lib/native/owning/memory.hthr) | the step, 765 lines. It gives new code, or says why not |
 | [`owning/memory_says.hthr`](../../lib/native/owning/memory_says.hthr) | **the statement: `Step_right`**, which is proved in [`step_right.hthr`](../../lib/native/owning/proofs/step_right.hthr), **and `Prints_a_beginning`**, proved in [`prints_right.hthr`](../../lib/native/owning/proofs/prints_right.hthr) |
 | [`owning/heap_in_code.hthr`](../../lib/native/owning/heap_in_code.hthr) | *proved:* every memory that keeps the class `Remembers` does what the statement asks of a heap, once its four routines are compiled |
 | [`owning/fixed_code.hthr`](../../lib/native/owning/fixed_code.hthr) | *proved:* these four for a room of a size that never changes, blocks of several pages included |
@@ -197,6 +197,18 @@ So three of the conditions couldn't be met by any program. `blocks_met.hthr` can
 - **One theorem has all changes of the heap in it,** `tidy_put`: something is put at one place that belongs to nobody else, or taken from there. Take, write and give are three uses of it.
 - **A loop is in step with the old one,** or it is left for a reason. A reason that is good in a later round has to be good from the start, which is what "ran out" needs.
 
+### When a block goes back
+
+**Right after its last use, also in the middle of the code.** In front of each piece of code the step gives back every block of ours that neither this code mentions nor a label keeps. And a label keeps only what the code behind it still needs. Two programs in a room for one block of 512 words, in [`blocks_after_use.hthr`](../../lib/native/owning/examples/blocks_after_use.hthr):
+
+| | In that room |
+| --- | --- |
+| write and read one block, then a second one | works: `room_for_one`. Before, the first block stayed to the end, and it ran out |
+| the same, but read the first block once more at the end | runs out: `no_room_for_two`. Both are needed at once |
+| read a block in a loop, then take a second one | works: `room_after_the_loop` |
+
+**The moment is only a proposal.** `first_right` in [`take_right.hthr`](../../lib/native/owning/proofs/take_right.hthr) says that it is right to give back *any* blocks before *any* piece of code. If one is used afterwards, that use is refused as `gone`. So nobody had to prove how the last use is found, and another way to choose the moment needs no new proof.
+
 ### It runs, and what is missing for a `Vec` in the source
 
 **One function goes all the way today,** to an object file that a C program calls. `square_of(n, k)` takes a block of `n` places, writes the squares into it, and reads number `k`. `heather build` compiles [its code with a heap](../../lib/native/owning/examples/squares_in_memory.hthr) as it does any other, with the proof:
@@ -220,15 +232,14 @@ heather build lib/native/owning/examples/squares_in_memory.hthr --root lib --exp
 | **the reader** | **1.** `Slots<u64, n>` is a value of type `Ty::owning(block)`, and that is its `slots`. `Slots::new` is `take_block`, `s[i] := x` is `write_block`, and `s.get(i, _)` is `read_block`. Its types are fixed in `tactics/read.rs`, so no `register native` can add one | then `by read` makes what I wrote by hand in `squares.hthr` |
 | | **2.** The function with a `Vec` becomes the one with a block by [the rule](#one-program-all-the-way), before it is read | nobody writes blocks |
 | | **3.** `heather build` sends each routine with a block through `InHeap::in_memory`. What comes out is a `Native` as any other. The number of its routine and what it calls have to be written out in the term, since `heather build` reads them there | the example does this by hand for its two routines |
-| **the start of a program** | **4.** `Standalone::Does` asks for one result, whatever is in the room at first. A program with a heap does one of two things, and which one can depend on the room. It is enough to ask it for a room of zeros: the file says that there are zeros (`only_zeros`), so `main_works` can know it. Then `main` is what the code does with that room | otherwise a program that can run out has no `main` that one could name |
-| | **5.** The other way back of `main`: `out of memory` on the errors, and status 71. The errors are lent for this line, as for a `main` that returns a `Result` | the step adds that way, and says what had been printed by then |
+| **the start of a program** | **4.** *Done.* `Filled` says that the room is zeros (`m.zeros`), and `Standalone::Does` is only asked about that. So `main` is what the code does with a room of zeros | [`pass.hthr`](../../lib/native/examples/pass.hthr) shows how a proof uses it, with its page: `along(…, m.zeros, …)` |
+| | **5.** *Done.* `errors.out_of_memory()` writes the line and gives the status 71. `AllOrOutOfMemory(main, ran)` is the promise: the program does what `main` says, or it has written a beginning of it, then `out of memory`, and the status is 71 | [`ends.hthr`](../../lib/std/memory/examples/primes/ends.hthr) proves it for the primes with a heap that asks Linux. Your last function calls it on the way "ran out" |
 | **this side** | **6.** What `squares_in_memory.hthr` does for one function, for any: from `Native(f)` to a function that gets a heap, and its `Native`. [`runs_in`](../../lib/native/owning/in_program.hthr) is the general half of it: a program with more routines does the same | then 3 needs no code of its own for each function |
 
 ### What isn't in it
 
 - **Only words of 64 bits** in a block. The type has blocks of blocks and rows too, and the step refuses all of these and says so (`other_items`). A byte for each word would be simple, but it takes eight times the room and is thrown away again. So bytes come packed, as a step of their own after `Step_right`: a block of elements of a width, with `u8`, `u32` and `u64` as its cases. The first program that needs it is [grep](../../issues/grep-in-heather.md).
 - **On "ran out" nothing is given back.** The program ends there. For `attempt` that has to change, and the statement gets a third sentence in case 2.
-- **The step gives a block back where control leaves its scope,** and not yet [right after its last use](#1-the-block), which is the rule. The statement is the same for both. The step will get the moment as a proposal: it may give back any block of ours anywhere, and a later use is refused as `gone`. So nobody has to prove how the last use was found.
 - **A block that a routine only reads can't go around a loop.** It is refused as `only_lent`.
 - **Reading a part of a block as a buffer** (`part_of_block`). The step refuses it (`no_parts`), until a routine can be called on a part of the heap. The memory session builds that.
 - **The memory that asks Linux has no compiled routines yet.** Its model keeps `Remembers`, so what is missing is a `RoutinesDo` for it. The witnesses are all for a fixed room.
@@ -336,7 +347,7 @@ That was my first proposal: a type for lists that grow, with `push` as an operat
 | **Memory** | `RawVec` with `push`, `get` and `grow` as a loop, the theorems `push_fits` and `get_items` for it, and the heap that asks Linux, with its contract. Done: the contract, the heap in the source, and its theorems for many vectors at a time |
 | **Ownership** (this session) | the type and the operations of the block, step 3 with its theorem, what is refused |
 | **Optimizer** | nothing for the first program. For lanes over `part`: that a buffer made before a loop stays outside of it |
-| **Machine code** | nothing for the first program, and no objection. [Which form of the code is fast](compiler-design.md#what-blocks-will-need): `push` in place and only `grow` as a routine, `part` before a loop that reads, one heap in the whole program. **Please say early** if the heap has to get longer while the program runs, or if a `Vec<u8>` lies in a heap of words. Neither works today |
+| **Machine code** | nothing for the first program, and no objection. [Which form of the code is fast](compiler-design.md#what-blocks-will-need): `push` in place and only `grow` as a routine, `part` before a loop that reads, one heap in the whole program. For the memory that asks Linux I propose two operations for one word in place, so that `v[i]` is no call. **Please say early** if a `Vec<u8>` lies in a heap of words, which doesn't work yet |
 
 ## The order
 
@@ -345,4 +356,5 @@ That was my first proposal: a type for lists that grow, with `push` as an operat
 3. ✓ The statement, with `remember`, `turns` and the primes as witnesses, and its proof for all programs. A first function runs, [called from C](#it-runs-and-what-is-missing-for-a-vec-in-the-source).
 4. The reader's form for `Slots`, and `remember` on `RawVec` from its source to bytes.
 5. The rule of step 2, and `remember` as you wrote it.
-6. Give a block back right after its last use. Then blocks of `u8`, `u32` and `u64`, packed.
+6. ✓ A block goes back [right after its last use](#when-a-block-goes-back).
+7. Blocks of `u8`, `u32` and `u64`, packed.

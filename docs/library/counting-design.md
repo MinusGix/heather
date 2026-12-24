@@ -196,6 +196,28 @@ A `Method` is *done* or *ask, and go on with the answer* ([methods.hthr](../../l
 
 **What it is good for** is the other direction: "no method needs fewer". For binary search that is proved. For sorting, `log₂(n!)` would be a statement about all values of the type `Method<K × K, Bool, List<A>>`.
 
+## 5½. A variant of the third way: a list, and not a number
+
+Minus, 2026-12-24, on the third way: "In some ways this is just ability to work with high level syntax tree but without funext getting in the way... unsure on this whole setup", and "I'm just generally uneasy". So this is open.
+
+**It isn't funext.** Heather has none ([the trust base](../trust-base.md)). `no_count` has the proof `Refl()`: the kernel computes, and a `let` that nobody uses is gone. To tell the two programs apart, computing would have to change what something is.
+
+**What Heather could write instead** is what the program asks on its way, beside its result:
+
+```heather
+struct Trace<Q, R> { result: R, asked: List<Q> }
+
+theorem look: merge::trace(λ(n: ℕ) => n, [1, 4], [2, 3]) = Trace { result: [1, 2, 3, 4], asked: [(1, 2), (4, 2), (4, 3)] } { Refl() }
+
+theorem merge::trace_is<A, K: Compare>(key: A → K, xs, ys: List<A>): (merge::trace(key, xs, ys)).result = merge(key, xs, ys)
+```
+
+- **The kernel checks the result** (`trace_is`). A generator that takes a wrong branch is found out. A question that is missing from the list, or stands there twice, isn't.
+- **One can look at it,** and see which questions they are. A number can't be looked at.
+- **Counting is `len`,** and needs no new word in the language. Other questions about the same list are possible: that a search looks at each byte once, or that no question depends on a secret.
+
+[trace.hthr](../../examples/loops-sketch/counting/trace.hthr) has it by hand for `merge`, with a bound, and for a `merge` that looks twice.
+
 ## 6. Side by side
 
 | | From outside | Calls as a value | **Heather writes the count** | A method that asks |
@@ -226,7 +248,7 @@ A `Method` is *done* or *ask, and go on with the answer* ([methods.hthr](../../l
 
 ## Questions
 
-**204.** Should Heather write the function that counts? *Recommended: yes, the third way.*
+**204.** Should Heather write the function that counts? *Recommended by the costs session: yes, the third way. The coordinator would rather have the variant of §5½, or nothing for now.* In discussion with Minus.
 
 And how should the line read? The words are open. Three that would work:
 

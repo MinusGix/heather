@@ -3,10 +3,24 @@
 import std::core::loop;
 import std::core::result;
 import std::world::linux;
+import std::world::output;
 import std::world::read;
 import std::world::text;
 import self::read;
 import self::native;
+import self::lent;
+import self::forms;
+
+// # One routine for each output
+// A program often sends more than one text. Its code calls these, and they are there once. The reader takes
+// the first equation that fits, so these two come before the one for any file.
+fn Output::send_all(self: &mut Output, t: Text) → Option<Error> { File::send_all(&mut self, t) }
+
+fn Errors::send_all(self: &mut Errors, t: Text) → Option<Error> { File::send_all(&mut self, t) }
+
+theorem Output::sends(out: Output, t: Text): File::send_all(out, t) = Output::send_all(out, t) { Refl() }
+
+theorem Errors::sends(out: Errors, t: Text): File::send_all(out, t) = Errors::send_all(out, t) { Refl() }
 
 // # A call that is made again after a signal
 // What comes after the answer `got`. An arm may be told what `got` is equal to, but the compiler
@@ -97,3 +111,16 @@ register native insist_loops;
 register native File::send_all_loops;
 
 register native Got::tests;
+
+// # The code of the two outputs
+fn Output::send_all::native → Native(Output::send_all) { by read }
+
+fn Errors::send_all::native → Native(Errors::send_all) { by read }
+
+register native Output::send_all::native;
+
+register native Errors::send_all::native;
+
+register native Output::sends;
+
+register native Errors::sends;
