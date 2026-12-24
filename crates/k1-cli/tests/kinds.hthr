@@ -1,0 +1,28 @@
+// ℤ, ℚ and ℝ are signs that the library's types declare, as in `struct Rat as ℚ { … }`.
+import std::algebra;
+import std::num;
+
+fn half → ℚ { 1 / 2 }
+
+theorem doubled: half + half ≈ 1 { by linarith }
+
+fn same_type(x: ℚ) → Rat { x }
+
+fn inside(xs: List<ℤ>) → List<Int> { xs }
+
+fn reals(x: ℝ) → CReal { x }
+
+// A type can have one of its own.
+struct Gaussian as ℂ {
+    re: ℤ,
+    im: ℤ,
+}
+
+fn i → ℂ { Gaussian { re: 0, im: 1 } }
+
+theorem i_im: i.im = 1 { Refl() }
+
+// Names from closer by come first.
+fn closer<ℚ>(x: ℚ) → ℚ { x }
+
+theorem closer_is: closer(3) = 3 { Refl() }

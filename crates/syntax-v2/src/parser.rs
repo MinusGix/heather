@@ -807,6 +807,11 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                     let op = self.operator_name()?;
                     self.ast.syntax.push(Surface::Alias(name, op));
                 }
+                // `struct Rat as ℚ { … }`, a second way to write the type.
+                if matches!(head, Struct | Inductive) && self.keyword("as") {
+                    let sign = self.name()?;
+                    self.ast.syntax.push(Surface::Alias(name, sign));
+                }
                 let universes = if self.eat(Dot) {
                     self.need(LBracket, "[")?;
                     if self.kind() == RBracket { return self.error("universe name"); }

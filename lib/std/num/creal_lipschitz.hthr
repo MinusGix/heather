@@ -1,7 +1,7 @@
 import self::rat;
 
 // Regular rational approximations. A strict gap must persist on a tail.
-struct CReal {
+struct CReal as ℝ {
     at: Nat → Rat,
     regular: Pi(|m, n: Nat| rLe(rabs(rsub(at(m), at(n))), radd(inv_pow2(m), inv_pow2(n)))),
 }

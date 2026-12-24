@@ -509,6 +509,7 @@ impl Module {
         let mut block = IndBlock { eta: matches!(item, Item::Struct(..)), univ_params: first.universes.len() as u16, params: vec![], members: vec![] };
         let mut metadata = vec![];
         let mut field_lends = vec![];
+        let mut signs = vec![];
         let co = matches!(item, Item::Coinductive(..));
         for header in headers {
             let h = header.h;
@@ -517,6 +518,7 @@ impl Module {
             ctx.clear();
             let name = self.qualified(ast[h.name.kind]).into_owned();
             let class = is_class(ast, h);
+            signs.extend(Self::type_sign(ast, h)?.map(|sign| (sign, metadata.len() as u32)));
             let labels = h.params.iter().map(|p| ast[p.kind.name.kind].to_owned()).collect();
             let modes = h.params.iter().map(|p| if p.kind.mode == Mode::Inst { Mode::Inst } else { Mode::Explicit }).collect();
             let Lowered { parents, univ_params, defaults, field_defaults, params, mut decl, shapes, projections, lends } =
@@ -566,7 +568,9 @@ impl Module {
             self.publish(block.univ_params, &[], &checked, GAS, accept)
         } else { self.db.get_mut().add_ind(block, GAS) }.map_err(|e| Error::kernel(e, "K1 rejected block"))?;
         for member in &metadata { self.declare_operators(member); }
+        let first = range.start;
         self.register_block(range, block, metadata, field_lends, Self::add_instance);
+        for (sign, i) in signs { self.declare_sign(sign, first + i); }
         Ok(checked)
     }
 

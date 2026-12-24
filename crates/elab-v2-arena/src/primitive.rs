@@ -195,7 +195,7 @@ impl Elab<'_, '_> {
                 return Ok((t, self.a.put(Sort(level))?));
             }
             _ => {
-                let mut e = unresolved(name, args.len());
+                let mut e = self.module.unknown_sign(name).map_or_else(|| unresolved(name, args.len()), tactics::err);
                 if self.comes_later(name) {
                     e.message.push_str(LATER);
                 }

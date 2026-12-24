@@ -47,7 +47,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   says which part it knows too little about. A hypothesis has to come before the `⁻¹` that needs it.
   `K.inv(x, h)` takes a proof of your own. See [the design](language/division-design.md).
 - `m + 1` is a pattern for `Succ(m)`, and `m + 2` for `Succ(Succ(m))`. As an expression, `m + 1` is still
-  a sum, and the goal in that arm shows `Succ(m)`. `ℕ` can be written for `Nat`.
+  a sum, and the goal in that arm shows `Succ(m)`. `ℕ` can be written for `Nat`,
+  `ℤ` for `Int`, `ℚ` for `Rat` and `ℝ` for `CReal`. The last three are declared with the types, as `struct Rat as ℚ { … }`.
 - `h.symm` turns `h: a = b` into `b = a`, and `h.trans(g)` joins two proofs, where the second begins as the
   first ends. Both work for `=`, `≈` and `↔`, `h.symm` for `≠`, and otherwise for the relations that a `calc` can
   turn or join: from `h: a < b` and `g: b <= c`, `h.trans(g)` proves `a < c`. For more than two steps write a `calc`.
