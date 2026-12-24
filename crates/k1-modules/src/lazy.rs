@@ -156,7 +156,7 @@ impl Needs {
         if uses("ring") || uses("linarith") || signs { Module::ring_names().for_each(|name| add(&name)); }
         if uses("linarith") || signs { Module::order_names().for_each(|name| add(&name)); }
         let tokens = written(source, ast, s::Span { start: 0, end: u32::MAX });
-        for (op, class) in [("!", "Not"), ("&&", "And"), ("||", "Or"), ("<=", "Ord"), ("∧", "And"), ("∨", "Or"), ("↔", "Iff")] {
+        for (op, class) in [("!", "Not"), ("&&", "And"), ("||", "Or"), ("<=", "Ord"), ("∧", "And"), ("∨", "Or"), ("↔", "Iff"), ("×", "Pair")] {
             if tokens.contains(op) { add(class); }
         }
         // `∃ i < n, P` is `∃ i: _, i < n ∧ P`.

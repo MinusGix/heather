@@ -26,7 +26,7 @@ const REFUSED: &[(&str, &[&str])] = &[
     // Where nothing says that a set is meant, and where it can't be made.
     ("theorem t: [1, 2] ⊆ [1] { ?goal }", &["nothing here says what `⊆` joins, since `[…]` can be a list or a set. Write the type of one, as in `([1, 2]: FinSet<ℕ>)`"]),
     ("theorem t: [1, 2] ∪ [1] = [1, 2] { ?goal }", &["nothing here says what `∪` joins"]),
-    ("fn f() → Pair<ℕ, ℕ> { [1, 2] }", &["type mismatch\n", "\nexpected: Pair<Nat, Nat>"]),
+    ("fn f() → ℕ × ℕ { [1, 2] }", &["type mismatch\n", "\nexpected: Nat × Nat"]),
     // The other operand and the expected type say what the literal is, so they have to fit.
     ("theorem t(p: Pile<ℕ>): [true] + p = p { ?goal }", &["type mismatch\n", "\nexpected: Nat\n   found: Bool"]),
     ("fn f(n: ℕ) → Option<Pile<ℕ>> { match n { 0 => None, _ + 1 => Some([true]) } }", &["type mismatch\n", "\nexpected: Nat\n   found: Bool"]),

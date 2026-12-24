@@ -47,6 +47,8 @@ fn powers(op: &str) -> (u8, u8, u8) {
         "∪" => 10,
         "∩" | "∖" => 11,
         "≫" | "∘" => return (12, PREFIX, PREFIX),
+        // `A × B × C` is `A × (B × C)`.
+        "×" => return (11, 12, 11),
         // `a ++ b ++ c` is `a ++ (b ++ c)`.
         "++" => return (10, 11, 10),
         _ => return (COMPARE, COMPARE + 1, COMPARE + 1),
@@ -700,6 +702,11 @@ impl<'a> Printer<'a> {
                     let (p, q) = (self.term(p, l, false), self.term(q, r, false));
                     return (own, format!("{p} {op} {q}"))
                 }
+                if let [x, y] = args[..] && !self.full && self.m.library(PAIR, "Pair") == Some(id) {
+                    let (own, l, r) = powers(PRODUCT);
+                    let (x, y) = (self.term(x, l, false), self.term(y, r, false));
+                    return (own, format!("{x} × {y}"))
+                }
                 if let [ty, family] = args[..] && let Lam(_, body) = self.a.get(family) && self.is(id, "std::core::logic", "Exists") {
                     if let (Global(and, _), parts) = self.a.head_args(body) && let [test, body] = parts[..] && self.m.library("std::core::logic", "And") == Some(and)
                         && let Some(text) = self.each("∃", self.hint(family), ty, test, body, false) { return (0, text) }
@@ -833,8 +840,8 @@ impl<'a> Printer<'a> {
                 let types: Vec<_> = args[..n].iter().map(|&x| self.term(x, 0, true)).collect();
                 let types = types.join(", ");
                 // Without `::` the parser takes only a list of plain types.
-                let plain = |c: char| c.is_alphanumeric() || "_:,.()[]<>".contains(c);
-                let open = if types.replace(" -> ", "").replace(", ", "").chars().all(plain) { "<" } else { "::<" };
+                let plain = |c: char| c.is_alphanumeric() || "_:,.()[]<>×".contains(c);
+                let open = if types.replace(" -> ", "").replace(", ", "").replace(" × ", "").chars().all(plain) { "<" } else { "::<" };
                 self.applied(format!("{name}{open}{types}>"), &rest.into_iter().map(|(i, known)| (args[i], known)).collect::<Vec<_>>())
             }
         }

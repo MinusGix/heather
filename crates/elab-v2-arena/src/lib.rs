@@ -166,6 +166,8 @@ impl From<&'static str> for Box<Error> {
 }
 type Result<T> = std::result::Result<T, Box<Error>>;
 const PAIR: &str = "std::core::pair";
+/// `A × B`, the type of a pair. The parser makes it a call.
+const PRODUCT: &str = "×";
 const NOT_A_PART: &str = "expected recursive child";
 
 fn strip_groups(ast: &s::Ast<'_>, mut id: Index) -> Index {
@@ -1314,6 +1316,23 @@ impl<'a> Elab<'a, '_> {
         if matches!(self.ast[i].kind, X::Hole(None)) || self.a.unsolved(t)? != 0 { self.argument(i, (t, rest.into()), d) } else { self.check(i, t, d) }
     }
 
+    /// `(a, b, c)` as a value of `t`, which has to be `A × (B × C)`.
+    fn tuple(&mut self, i: Index, xs: &[Index], t: E, d: usize) -> Result<E> {
+        let [first, others @ ..] = xs else { return Err("expected a pair".into()) };
+        if others.is_empty() { return self.check(*first, t, d + 1) }
+        let goal = self.a.built(self.module, t, d)?;
+        let Some((make, ty)) = self.library_pair(goal)? else {
+            let ty = self.format_local(t, self.ctx.len());
+            return Err(tactics::err(format!("`(a, b, c)` is `(a, (b, c))`, and here the last {} parts have to make one `{ty}`", xs.len())).at(self.ast[i].span))
+        };
+        let Pi(a, rest) = self.a.get(ty) else { return Err("expected a pair".into()) };
+        let x = self.component_of(*first, (a, rest), d + 1)?;
+        let rest = self.a.supply(self.module, rest, x)?;
+        let Pi(b, _) = self.a.get(rest) else { return Err("expected a pair".into()) };
+        let y = self.tuple(i, others, b, d + 1)?;
+        self.a.apply(make, &[x, y])
+    }
+
     /// Whether this is a number, or `[a, b]`, of a type that something else has
     /// to tell. It is one of `Nat`, or a list, if nothing does.
     fn is_open_literal(&mut self, i: Index, t: E, d: usize) -> Result<bool> {
@@ -1644,6 +1663,12 @@ impl<'a> Elab<'a, '_> {
             X::Tuple(xs) if xs.is_empty() => {
                 let goal = self.a.whnf(self.module, t, d)?;
                 if let Unit(level) = self.a.get(goal) { return self.a.put(Triv(level)); }
+            }
+            // `(a, b, c)` is `(a, (b, c))`.
+            X::Tuple(xs) if xs.len() > 2 => {
+                let goal = self.a.built(self.module, t, d)?;
+                if self.library_pair(goal)?.is_none() { return self.check_inferred(i, t, d, body) }
+                return self.tuple(i, xs, t, d);
             }
             X::Tuple(xs) if xs.len() == 2 => {
                 let mut goal = self.a.built(self.module, t, d)?;
@@ -2110,6 +2135,12 @@ impl<'a> Elab<'a, '_> {
                 let t = self.a.put(Sigma(a, b))?;
                 return Ok((self.a.put(Pair(t, x, y))?, t));
             }
+            X::Tuple(xs) if xs.len() > 2 && self.module.library(PAIR, "Pair::mk").is_some() => {
+                let parts = xs.iter().map(|&x| self.infer(x, d)).collect::<Result<Vec<_>>>()?;
+                let mut parts = parts.into_iter().rev();
+                let last = parts.next().unwrap();
+                return parts.try_fold(last, |rest, x| self.paired(x, rest));
+            }
             X::Nat(n) => (self.a.number(literal(self.ast[*n])?)?, Nat),
             X::Str(s) => return self.text(self.ast[*s], d),
             X::Unary(s::Unary::Not, a) if let Some((class, method)) = self.module.operator("!") => {
@@ -2180,6 +2211,7 @@ impl<'a> Elab<'a, '_> {
             }
             X::Call(..) if let Some((symbol, a, b)) = self.bit_operator(i) => return self.bitwise(symbol, a, b, None, d),
             X::Call(..) if let Some(w) = self.notated(i) => return self.notation(i, w, None, d),
+            X::Call(h, args) if self.name(*h) == Some(PRODUCT) => return self.product([args[0].kind.value, args[1].kind.value], d),
             X::Call(..) if let Some((xs, at)) = self.element(i) => return self.indexed(xs, at, d),
             X::Call(h, args) if let [a] = args.as_slice() && self.unbound(*h, declared::INVERSE) => {
                 let x = self.infer(a.kind.value, d)?;

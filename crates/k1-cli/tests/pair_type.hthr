@@ -1,0 +1,53 @@
+// `A × B` is the type of a pair, and `A × B × C` is `A × (B × C)`.
+import std::num;
+import std::core;
+import std::word;
+import std::data::list::list;
+
+theorem another_name(A, B: Sort): (A × B) = Pair<A, B> { Refl() }
+theorem to_the_right(A, B, C: Sort): (A × B × C) = (A × (B × C)) { Refl() }
+
+fn swap<A, B>(p: A × B) → B × A { (p.snd, p.fst) }
+theorem swap_twice<A, B>(p: A × B): swap(swap(p)) = p { Refl() }
+
+// It binds more tightly than `→`, `=` and the signs between statements.
+fn both<A, B, C>(f: A → B × C) → (A → B) × (A → C) { (λ x => f(x).fst, λ x => f(x).snd) }
+fn on_pairs(f: ℕ × ℕ → ℕ) → ℕ { f((1, 2)) }
+theorem exists_pair: ∃ p: ℕ × Bool, p.fst = 1 ∧ p.snd = true { ⟨(1, true), Refl(), Refl()⟩ }
+
+// Longer tuples, with and without a type that is expected
+fn three(a: ℕ, b: Bool, c: List<ℕ>) → ℕ × Bool × List<ℕ> { (a, b, c) }
+theorem three_is(a: ℕ, b: Bool, c: List<ℕ>): three(a, b, c) = (a, (b, c)) { Refl() }
+
+fn last(a: ℕ) → ℕ {
+    let t := (a, true, a + 1);
+    t.snd.snd
+}
+theorem last_is: last(3) = 4 { Refl() }
+
+fn table → List<ℕ × ℕ × ℕ> { [(1, 2, 3), (4, 5, 6)] }
+
+fn ends(t: ℕ × Bool × ℕ) → ℕ {
+    let (a, _, c) := t;
+    a + c
+}
+theorem ends_are: ends((1, true, 2)) = 3 { Refl() }
+
+fn chosen(t: ℕ × Bool × ℕ) → ℕ {
+    match t {
+        (a, true, _) => a,
+        (_, false, c) => c,
+    }
+}
+theorem chosen_is: chosen((1, false, 2)) = 2 { Refl() }
+
+// In structures, between angle brackets and after `&mut`
+struct Twice<A> { both: A × A, more: List<A × A> }
+
+fn sized<n: ℕ>(x: BitVec(n) × BitVec(n * 2)) → BitVec(n) { x.fst }
+
+fn set_first(p: &mut ℕ × Bool) → ℕ {
+    let old := p.fst;
+    p.fst = 0;
+    old
+}

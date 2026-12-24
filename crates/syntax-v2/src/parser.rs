@@ -520,6 +520,8 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             "∪" if min <= 10 => Some(("∪", 11)),
             "∩" if min <= 11 => Some(("∩", 12)),
             "∖" if min <= 11 => Some(("∖", 12)),
+            // `A × B × C` is `A × (B × C)`, as `(a, b, c)` is `(a, (b, c))`.
+            "×" if min <= 11 => Some(("×", 11)),
             "∈" if min <= 5 => Some(("∈", 6)),
             "∉" if min <= 5 => Some(("∉", 6)),
             "⊆" if min <= 5 => Some(("⊆", 6)),
@@ -2108,6 +2110,8 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 }
 
                 let min = match stack.last() {
+                    // `&mut A × B` lends the pair.
+                    Some(Frame::Borrow(_)) if &self.source[self.ast[self.pos].span] == "×" => 11,
                     Some(Frame::Prefix(..) | Frame::Pull(_) | Frame::Mode(_) | Frame::Borrow(_)) => 13,
                     Some(Frame::Range(..) | Frame::Over(..)) => 6,
                     Some(Frame::Not(_)) => 5,

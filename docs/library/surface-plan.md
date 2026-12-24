@@ -91,7 +91,7 @@ started) or **discuss**.
 | `λ => e` for a function of `Unit` | done | |
 | `A * B` for two types, `Aᵀ` and `A[i, j]`, as a library declares them | done, see [the design](../language/class-notation-design.md). The matrices themselves are [planned](matrices-design.md) | [[matrix-symbols]] |
 | The body of `∑ i < n` knows that `i < n` | done. Where `∑` is declared with terms `(i: ℕ) → i < n → K`, they get the proof, so `∑ i < len(xs), xs[i]` works. `Semiring::sum` isn't declared that way yet | [[sum-body-knows-its-range]] |
-| `(a, b)` for `Pair<A, B>` | open | [[k1-anonymous-constructor-literals]] |
+| `A × B` for the type of a pair, and `(a, b, c)` for `(a, (b, c))` | done, and what goals show. `lib/` still writes `Pair<A, B>` | [[product-type-sign]] |
 | `∃ x, P(x)` without writing the type | open | [[proposition-operators]] |
 
 ### Proofs

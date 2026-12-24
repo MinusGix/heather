@@ -453,6 +453,22 @@ impl Elab<'_, '_> {
         Ok((x, ty))
     }
 
+    /// `A × B`, as the library's `Pair`.
+    pub(super) fn product(&mut self, sides: [Index; 2], d: usize) -> Result<(E, E)> {
+        if self.module.library(PAIR, "Pair").is_none() { return Err(tactics::err("`×` needs `Pair` from `std::core::pair`")) }
+        let mut types = vec![];
+        for side in sides {
+            let (x, ty) = self.infer(side, d)?;
+            let ty = self.a.whnf(self.module, ty, d)?;
+            if !matches!(self.a.get(ty), Sort(_)) {
+                let ty = self.format_local(ty, self.ctx.len());
+                return Err(tactics::err(format!("`×` joins two types to the type of a pair, and this is a `{ty}`. A product of numbers is written with `*`")).at(self.ast[side].span))
+            }
+            types.push((x, ty));
+        }
+        self.known_call(PAIR, "Pair", &types)
+    }
+
     fn given(&mut self, (f, t): (E, E), (x, ty): (E, E)) -> Result<(E, E)> {
         let Pi(domain, rest) = self.a.get(t) else { return Err("connective arity".into()) };
         self.a.attempt(self.module, domain, ty, true)?;

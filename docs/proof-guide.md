@@ -181,6 +181,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   `∃ i < len(xs), xs[i] = 0` find the proof for `xs[i]`. Where the proof is an argument, `_` finds it: `∀ i < n, f(i, _) = g(i, _)`. Goals show all of this as it is written.
 - Where a proposition is expected, a test says that it is true: `h: g.edge(a, b)` is `h: g.edge(a, b) = true`, the same term, so `rw(h)` and `ground` work as before. Goals show it
   without `= true` too. The signs there are `∧`, `∨` and `¬`. `&&`, `||` and `!` are for tests, and refused in a statement.
+- `A × B` is the type of the pair `(a, b)`, and `A × B × C` is `A × (B × C)`, as `(a, b, c)` is `(a, (b, c))`. It binds more tightly than `→` and `=`. `Pair<A, B>` is the same type, and
+  goals show `A × B`.
 - `a ∈ s`, `a ∉ s`, `s ∪ t`, `s ∩ t`, `s ∖ t` and `s ⊆ t` are calls of the functions that the type of `s` declares for them, such as
   `fn has as ∈(s: FinSet<A>, a: A) → Bool`. So `a ∈ s` is `s.has(a)`: a test in a program, and in a statement that it is true. `rw`, `ground` and theorems see the call. `∩` and `∖`
   bind tighter than `∪`. For a list, `x ∈ xs` is `Mem(x, xs)` from `std::data::list::annotate`. In an editor that uses `heather lsp`, type `\in`, `\cup`, `\cap`, `\setminus` or `\subseteq`.
@@ -240,7 +242,7 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
 ```
 
 - A function with `x: &mut A` is an ordinary function that takes an `A`. It returns its answer, and then the new value of each
-  lent parameter: `next : Nat → Pair<Nat, Nat>`. With two of them it is `Pair<B, Pair<A1, A2>>`. If the result is `Unit` or left out, only the new
+  lent parameter: `next : Nat → Nat × Nat`. With two of them it is `B × A1 × A2`. If the result is `Unit` or left out, only the new
   values come back: `bump : Nat → Nat`. `Pair` needs `import std::core;`.
 - `f(&mut x)` puts the new value into `x`, and stands for the answer. One can lend a `let mut`, a `&mut` or `mut` parameter, a field of one, or
   a field of a field. Several places in one call must not overlap.
