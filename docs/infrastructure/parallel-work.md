@@ -40,7 +40,8 @@ A small change in another area is fine if you say so in the commit. For a large 
 ## Order
 
 Object files, the kernel review, the scripts, the third step of the notation, and the designs of ownership and memory are in.
-`claude/next` holds what is being tested together before it goes to `master`: the optimizer, the functions on real numbers with their digits, UTF-8 and edit distance, the ownership prototype, imports that are complete at the first try, and the Lean proof that data types keep the logic consistent.
+`claude/next` holds what is being tested together before it goes to `master`: the optimizer, the functions on real numbers with their digits, UTF-8 and edit distance, the ownership prototype, imports that are complete at the first try, the Lean proof that data types keep the logic consistent, what an arm knows, and operations of a class at a named type.
+That an importer has exactly what was checked is on `master` already, because it closes a hole.
 
 1. The optimizer, then reader and memory, in whatever order they are tested. Machine code with tables of constants is in, and so is the outside world with its library `std::world`. Object files, more x86 instructions and matches that know their case are on `master`.
 2. Repairs to language features that the change of kernels lost. The editor, private instances, and a name that never means another declaration are in.
