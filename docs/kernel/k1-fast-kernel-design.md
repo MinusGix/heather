@@ -281,30 +281,6 @@ The elaborator does the same in its own
 [`calls.rs`](../../crates/elab-v2-arena/src/calls.rs). An attempt there never fills in a
 hole: `f(?a)` can equal `f(b)` without `?a` being `b`.
 
-**The type of a term is remembered up to its innermost variable.** Here the old `t` stands
-in both arms, and it is a `match` like this one itself, and so on:
-
-```heather
-match o { Some(v) => t + v, None => t }
-```
-
-In the first arm there is one variable more. The kernel used to remember a type together
-with all variables around the term, so it worked out the old `t` twice, the one before it
-four times, and 20 such `match`es in a row ran out of steps. Now it goes by the term and
-by the innermost variable that the term mentions, which is the same in both arms.
-
-That is enough. The kernel never uses the number of a variable twice, and its type stays
-with the number. So the innermost variable fixes everything outside it: the other variables
-that the term mentions, their types, and what those mention. Which variables a term
-mentions is worked out once, when its type is first asked for, with one bit for each, and
-it is exact. Only a term that reaches out over more than 1024 variables counts as one
-that mentions all of them, which costs time and nothing else.
-
-[A test](../../crates/k1-modules/tests/remembered.rs) lets the kernel doubt this on the
-whole library. Wherever a term comes up in another context, it works out the type again
-with everything in it, and both have to be spelled the same: 6.2 million times in all.
-The small kernel doesn't do any of this.
-
 **The kernel can also say what holes must be.** In `Refl()` for `decode(encode(i)) == ?`,
 often only evaluating both sides tells what a hole is. The elaborator then asks the
 kernel to compare them with the holes as variables. Where one side is a hole, or stuck

@@ -3,10 +3,6 @@
 use super::*;
 use value::{N, T, V, Val, ZERO};
 
-/// A term that reaches out further than this doesn't have its variables written
-/// down, since each takes a bit in every such term.
-const SETS: u32 = 1024;
-
 impl Checker<'_> {
     fn level_id(&mut self, l: &L) -> Result<T> {
         let l = self.db.intern_level(l)?;
@@ -88,84 +84,13 @@ impl Checker<'_> {
         self.f.tick()?;
         let n = self.db.node(e);
         let cache = n.tag.arity() > 0;
-        let key = (e, self.known_to(e, n)?);
-        if cache && n.loose_bvars > 0 && self.db.doubts.is_some() { self.doubt(e, key)?; }
+        let key = (e, if n.loose_bvars == 0 { self.vm.root(0) } else { self.vm.env() });
         if cache && let Some(&t) = self.vm.inferred.get(&key) { return Ok(t); }
         self.f.enter()?;
         let t = self.infer_node(n)?;
         self.f.leave();
         if cache { self.vm.inferred.insert(key, t); }
         Ok(t)
-    }
-
-    /// Forget what is known about the type of an open term, unless it was worked
-    /// out in this very context, and compare it with what comes out now.
-    fn doubt(&mut self, e: E, key: (E, N)) -> Result<()> {
-        if !self.vm.doubted.insert((e, self.vm.env())) { return Ok(()); }
-        let Some(before) = self.vm.inferred.remove(&key) else { return Ok(()) };
-        let now = self.infer_value(e)?;
-        assert_eq!(self.spell(before)?, self.spell(now)?, "a remembered type is another one here");
-        if let Some(n) = &mut self.db.doubts { *n += 1; }
-        Ok(())
-    }
-
-    /// The context as far as the type of `e` depends on it: up to the innermost
-    /// variable that `e` mentions. Each variable has a number of its own, and its
-    /// entry knows all those outside it, so this fixes every other one, too.
-    fn known_to(&mut self, e: E, n: Node) -> Result<N> {
-        if n.loose_bvars == 0 { return Ok(self.vm.root(0)); }
-        let i = self.innermost(e)?;
-        let i = self.vm.ctx.len().checked_sub(1 + i as usize).ok_or(Error::Unbound(i))?;
-        Ok(self.vm.ctx[i].env)
-    }
-
-    /// The innermost variable that an open term mentions. It is 0 if the term
-    /// reaches out so far that nobody writes them down.
-    pub(super) fn innermost(&mut self, e: E) -> Result<u32> {
-        let n = self.db.node(e);
-        if n.tag == Var { return Ok(n.operands[0]); }
-        // The parts first. A term can be too deep to go through it by recursion.
-        let mut todo = vec![];
-        if !self.vm.mentions.contains_key(&e) { todo.push(e); }
-        while let Some(&x) = todo.last() {
-            let n = self.db.node(x);
-            let from = todo.len();
-            for y in n.children() {
-                let m = self.db.node(y);
-                if m.loose_bvars > 0 && m.tag != Var && !self.vm.mentions.contains_key(&y) { todo.push(y); }
-            }
-            if todo.len() > from { continue }
-            todo.pop();
-            let set = self.all_mentioned(n)?;
-            self.vm.mentions.insert(x, set);
-        }
-        Ok((0..n.loose_bvars.div_ceil(64)).map(|i| (i, self.mentioned(e, i))).find(|&(_, word)| word != 0)
-            .map_or(0, |(i, word)| 64 * i + word.trailing_zeros()))
-    }
-    /// The variables of a term, as [Values::mentions] keeps them, from those of its parts.
-    fn all_mentioned(&mut self, n: Node) -> Result<u64> {
-        if n.loose_bvars > SETS { return Ok(0); }
-        let start = self.vm.far.len();
-        for i in 0..n.loose_bvars.div_ceil(64) {
-            let mut word = 0;
-            for (k, x) in n.children().enumerate() {
-                // Under a binder, each of them is one further out.
-                word |= if n.tag.binds(k) == 0 { self.mentioned(x, i) } else { self.mentioned(x, i) >> 1 | self.mentioned(x, i + 1) << 63 };
-            }
-            if n.loose_bvars <= 64 { return Ok(word); }
-            self.vm.far.push(word);
-        }
-        Ok(start as u64)
-    }
-    /// The bits for the variables from `64 * i` on.
-    pub(super) fn mentioned(&self, x: E, i: u32) -> u64 {
-        let n = self.db.node(x);
-        if i >= n.loose_bvars.div_ceil(64) { return 0; }
-        // Nobody writes them down, so it may be any.
-        if n.loose_bvars > SETS { return !0; }
-        if n.tag == Var { return if n.operands[0] / 64 == i { 1 << (n.operands[0] % 64) } else { 0 }; }
-        let at = self.vm.mentions[&x];
-        if n.loose_bvars <= 64 { at } else { self.vm.far[at as usize + i as usize] }
     }
 
     fn infer_node(&mut self, n: Node) -> Result<T> {
