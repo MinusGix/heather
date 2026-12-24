@@ -139,7 +139,7 @@ class Decide<P> {
 // `Decidable(R)`: for any two values one can find out whether `R` holds. A function that
 // tests `x < y` says so, as in `fn larger<A: Order + Decidable(<)>(x, y: A) → A`. A type
 // whose `x < y` has a test has this too, and nothing is declared for it.
-fn Decidable<A>(R: A → A → Sort) → Sort { ∀ x, y: A, Decide<R(x, y)> }
+fn Decidable<A>(R: A → A → Sort) → Sort { (x: A) → (y: A) → Decide<R(x, y)> }
 
 fn dec_of_reflects<P>(b: Bool) → Reflects(P, b) → Or<P, ¬P> {
     match b {
@@ -169,7 +169,7 @@ theorem or_bit_reflects<P>(d: Or<P, ¬P>): Reflects(P, or_bit(d)) {
 }
 
 // A test from a decision.
-fn Decide::of<P>(dec: P ∨ ¬P) → Decide<P> { Decide::mk(dec, or_bit(dec), or_bit_reflects(dec)) }
+fn Decide::of<P>(dec: Or<P, ¬P>) → Decide<P> { Decide::mk(dec, or_bit(dec), or_bit_reflects(dec)) }
 
 theorem eq_true_of_is_true(b: Bool): Bool::IsTrue(b) → b == true {
     match b {
