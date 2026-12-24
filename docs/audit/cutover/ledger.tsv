@@ -215,9 +215,9 @@ crates/elab/src/code.rs	260	01-language	none	unread
 crates/elab/src/codes.rs	269	03-messages	none	compared	A	M-01	All family/name diagnostic codes & kernel_phrase gone; 25 docs/diagnostics pages orphaned
 crates/elab/src/constructor.rs	1298	01-language	none	unread			
 crates/elab/src/context.rs	625	01-language	none	unread			
-crates/elab/src/counterexample.rs	1532	02-tactics	none	unread			
-crates/elab/src/cutsat.rs	1511	02-tactics	none	unread			
-crates/elab/src/cutsat_cert.rs	483	02-tactics	none	unread			
+crates/elab/src/counterexample.rs	1532	02-tactics	crates/k1-omega/src/solver.rs	compared	C	T-15	General CutSat+Nitpick ADT/overflow counterexample engine gone; solver-specific models in omega/bv_decide/finite_cases
+crates/elab/src/cutsat.rs	1511	02-tactics	crates/k1-omega/src/cutsat.rs	compared	C	T-10	K1 cutsat only replays user-supplied Nat cuts; no Cooper splits, divisibility, or Int CutSat
+crates/elab/src/cutsat_cert.rs	483	02-tactics	crates/k1-omega/src/cutsat.rs	compared	C	T-10	No have-DAG CutSat certificate emitter; cutsat.rs replays manual Cut::Derive only
 crates/elab/src/datarepr.rs	2793	01-language	none	unread			
 crates/elab/src/decl_record.rs	992	01-language	none	unread			
 crates/elab/src/declarations.rs	3437	01-language	none	unread			
@@ -236,7 +236,7 @@ crates/elab/src/dispatch/receiver.rs	761	01-language	none	unread
 crates/elab/src/display.rs	2609	03-messages	crates/elab-v2-arena/src/print.rs	compared	B,C	M-11	Strong K1 printer + format_both + plainer + read_back; old spellings (B) and no deferred rough-type preview (C)
 crates/elab/src/emission_walk.rs	607	01-language	none	unread			
 crates/elab/src/expr.rs	1915	01-language	none	unread			
-crates/elab/src/function_induction.rs	1192	02-tactics	none	unread			
+crates/elab/src/function_induction.rs	1192	02-tactics	crates/elab-v2-arena/src/decreases.rs	compared	A	T-04	Auto-generated f::induct and branch equations missing (standalone induct stmt is Class D)
 crates/elab/src/function_ir_cert.rs	1535	01-language	none	unread			
 crates/elab/src/function_ir_source.rs	114	01-language	none	unread			
 crates/elab/src/function_ir_source/program.rs	1154	01-language	none	unread			
@@ -244,13 +244,13 @@ crates/elab/src/gate.rs	233	01-language	none	unread
 crates/elab/src/gendefs.rs	4994	01-language	none	unread			
 crates/elab/src/generalize.rs	777	01-language	none	unread			
 crates/elab/src/generator_reads.rs	164	01-language	none	unread			
-crates/elab/src/goal_combinators.rs	1912	02-tactics	none	unread			
-crates/elab/src/goals.rs	1127	02-tactics	none	unread			
+crates/elab/src/goal_combinators.rs	1912	02-tactics	crates/elab-v2-arena/src/tactics/ground.rs	compared	A	T-02	split_all; all_goals { ... } missing; ground covers automatic subset without user leaf block
+crates/elab/src/goals.rs	1127	02-tactics	crates/elab-v2-arena/src/tactics.rs	compared	C	T-01	Single-goal ?name works; multi-goal GoalArena and deferred on ?name := discharge gone
 crates/elab/src/heather_emit.rs	303	01-language	none	unread			
-crates/elab/src/host.rs	8201	02-tactics	none	unread			
-crates/elab/src/host/sat.rs	669	02-tactics	none	unread			
-crates/elab/src/hypothesis_cases.rs	201	02-tactics	none	unread			
-crates/elab/src/hypothesis_invert.rs	517	02-tactics	none	unread			
+crates/elab/src/host.rs	8201	02-tactics	crates/elab-v2-arena/src/tac_host.rs	compared	C	T-05,T-13,T-17,T-19	53-request Tac<Expr> host (10k budget) reduced to 19 requests (64 budget); missing Cases/Arith/RingEq/Simp/Sat/Publish
+crates/elab/src/host/sat.rs	669	02-tactics	crates/elab-v2-arena/src/tactics/bv.rs	compared	C	T-17	Generic Sat(cs, vars) tactic-host hook removed; CaDiCaL wired directly only for Rust bv_decide
+crates/elab/src/hypothesis_cases.rs	201	02-tactics	none	compared	D	T-03	Standalone cases h; stmt dropped (k1-language-cut-list.md:88); not yet moved into by
+crates/elab/src/hypothesis_invert.rs	517	02-tactics	none	compared	D	T-03	Standalone invert h; stmt dropped (k1-language-cut-list.md:88); not yet moved into by
 crates/elab/src/import_graph.rs	65	01-language	none	unread			
 crates/elab/src/import_usage.rs	1632	03-messages	none	compared	A	M-03	Semantic import usage tracking, UnusedImport lint+autofix, and ImportExplanation absent
 crates/elab/src/indexed.rs	2296	01-language	none	unread			
@@ -264,10 +264,10 @@ crates/elab/src/iwf_family.rs	1988	01-language	none	unread
 crates/elab/src/iwf_w.rs	1674	01-language	none	unread			
 crates/elab/src/known_guards.rs	261	01-language	none	unread			
 crates/elab/src/layered.rs	540	01-language	none	unread			
-crates/elab/src/lgg.rs	1712	02-tactics	none	unread			
+crates/elab/src/lgg.rs	1712	02-tactics	crates/elab-v2-arena/src/tactics.rs	compared	A	T-08	cong(p) anti-unification missing; congr_args requires explicit head and all arg proofs
 crates/elab/src/lib.rs	4785	01-language	none	unread			
 crates/elab/src/lifetimes.rs	1053	01-language	none	unread			
-crates/elab/src/linarith.rs	2202	02-tactics	none	unread			
+crates/elab/src/linarith.rs	2202	02-tactics	crates/elab-v2-arena/src/tactics/ordered.rs	compared	C	T-11	OrderedRing linarith present; missing nlinarith, positivity (F: sign), denom clearing (F), not-lt goals, monomials
 crates/elab/src/lint.rs	2622	03-messages	none	compared	A	M-02	20-lint warning engine, --review semantic lints, and LintFix autofixes absent
 crates/elab/src/literals.rs	1002	01-language	none	unread			
 crates/elab/src/loops.rs	3469	01-language	none	unread			
@@ -278,7 +278,7 @@ crates/elab/src/measure.rs	6974	01-language	none	unread
 crates/elab/src/measure_context.rs	565	01-language	none	unread			
 crates/elab/src/measure_inference.rs	174	01-language	none	unread			
 crates/elab/src/measure_lex.rs	1085	01-language	none	unread			
-crates/elab/src/metaprograms.rs	157	02-tactics	none	unread			
+crates/elab/src/metaprograms.rs	157	02-tactics	none	compared	D	T-20	DeLaM layer-m meta fn slot metaprograms dropped permanently (minimal-core-redesign.md:22,29,57-59)
 crates/elab/src/mismatch_notes.rs	747	03-messages	crates/elab-v2-arena/src/tactics.rs	compared	C	M-06	mismatch/unequal/format_both present; lost differing_middle, slot_clash_note, check_sides, opaque_stuck_note, fuel_note, kept_field
 crates/elab/src/module_delta.rs	2123	09-performance	none	unread			
 crates/elab/src/module_image.rs	5285	09-performance	none	unread			
@@ -290,10 +290,10 @@ crates/elab/src/mutual_family.rs	765	01-language	none	unread
 crates/elab/src/mutual_rec.rs	1695	01-language	none	unread			
 crates/elab/src/name_lookup.rs	1166	01-language	none	unread			
 crates/elab/src/names.rs	2254	01-language	none	unread			
-crates/elab/src/omega.rs	1300	02-tactics	none	unread			
-crates/elab/src/omega_cert.rs	9391	02-tactics	none	unread			
-crates/elab/src/omega_term.rs	581	02-tactics	none	unread			
-crates/elab/src/oracle.rs	1406	02-tactics	none	unread			
+crates/elab/src/omega.rs	1300	02-tactics	crates/k1-omega/src/solver.rs	compared	C	T-09,T-10	Nat FM + GCD rounding + 1-level split present; missing full Int linear arithmetic and divisibility
+crates/elab/src/omega_cert.rs	9391	02-tactics	crates/elab-v2-arena/src/omega.rs	compared	C	T-09	Nat + 15 Word::* BitVec register-omega facts present; missing omega(h...), omega_only, general Int, Bool guards
+crates/elab/src/omega_term.rs	581	02-tactics	crates/k1-omega/src/replay.rs	compared		T-09	Replaced cleanly by direct K1 kernel term emission in k1-omega/src/replay.rs
+crates/elab/src/oracle.rs	1406	02-tactics	crates/elab-v2-arena/src/solve.rs	compared		-	Replaced cleanly by arena-native WHNF/defeq/unfold with O(1) rollback
 crates/elab/src/parallel_theorems.rs	2239	09-performance	none	unread			
 crates/elab/src/partial.rs	609	01-language	none	unread			
 crates/elab/src/path_calls.rs	331	01-language	none	unread			
@@ -309,26 +309,26 @@ crates/elab/src/record_extends.rs	636	01-language	none	unread
 crates/elab/src/recursion.rs	1975	01-language	none	unread			
 crates/elab/src/refold.rs	377	01-language	none	unread			
 crates/elab/src/refusals.rs	530	03-messages	crates/elab-v2-arena/src/lib.rs	compared	C	M-06	Re-elab explain + resource error present; lost 8x-fuel retry, kernel locate_refusal, refused_decide/trivial
-crates/elab/src/registered.rs	234	02-tactics	none	unread			
-crates/elab/src/registered/tactic_quote.rs	110	02-tactics	none	unread			
-crates/elab/src/relational_context.rs	489	02-tactics	none	unread			
-crates/elab/src/relational_context/proof.rs	1088	02-tactics	none	unread			
-crates/elab/src/relational_context/rewrite.rs	333	02-tactics	none	unread			
+crates/elab/src/registered.rs	234	02-tactics	crates/elab-v2-arena/src/registry.rs	compared	C,E	T-07,T-18	Immutable .k1r sidecars improve caching; missing register def/registered(T)/name_of(p); register simp is silent no-op (E)
+crates/elab/src/registered/tactic_quote.rs	110	02-tactics	none	compared	D	T-18	quote_pat/quote_term $x quotation splices dropped (k1-language-cut-list.md:53,96)
+crates/elab/src/relational_context.rs	489	02-tactics	none	compared	C	T-06	PreservesRelation/Respectful relational context cert generator missing
+crates/elab/src/relational_context/proof.rs	1088	02-tactics	none	compared	C	T-06	rel_cong, rel_derive, pointwise lambda congruence, and Eutt relation rewriting missing
+crates/elab/src/relational_context/rewrite.rs	333	02-tactics	none	compared	C	T-06	Contextual rewrite planner over local relation proofs missing
 crates/elab/src/representations.rs	157	01-language	none	unread			
 crates/elab/src/reprgen.rs	1520	01-language	none	unread			
 crates/elab/src/resolve.rs	3143	01-language	none	unread			
 crates/elab/src/return_tuples.rs	330	01-language	none	unread			
-crates/elab/src/rewrite.rs	1245	02-tactics	none	unread			
-crates/elab/src/rewrite/relation.rs	2433	02-tactics	none	unread			
-crates/elab/src/rewrite/simp.rs	1226	02-tactics	none	unread			
-crates/elab/src/rewrite/squash.rs	1197	02-tactics	none	unread			
-crates/elab/src/rewrite/statement.rs	689	02-tactics	none	unread			
-crates/elab/src/ring.rs	3224	02-tactics	none	unread			
+crates/elab/src/rewrite.rs	1245	02-tactics	crates/k1-tactics/src/rw.rs	compared	C	T-06	Missing in := hyp, multi-occ at := [...], statement rewrite h1, h2; (design-goals prototypes stmt/in/approx)
+crates/elab/src/rewrite/relation.rs	2433	02-tactics	none	compared	C	T-06	Setoid approx/R(a,b) rewriting & Pointwise(R) missing on master (design-goals prototypes register rw)
+crates/elab/src/rewrite/simp.rs	1226	02-tactics	crates/k1-tactics/src/lib.rs	compared	C,E	T-07	by simp is Id-only without discharge/then/using/simp_show/simp_check; register simp is silent no-op
+crates/elab/src/rewrite/squash.rs	1197	02-tactics	none	compared	C	T-06	Squash-dependent motive repair (SquashRepairer) missing
+crates/elab/src/rewrite/statement.rs	689	02-tactics	none	compared	C	T-07	P <-> Q statement rewriting under logical connectives missing
+crates/elab/src/ring.rs	3224	02-tactics	crates/elab-v2-arena/src/tactics/relation.rs	compared	C	T-12	CommRing approx ring(h...) present; = ring rejects args, Nat rejects non-Var atoms; inv/pow on F branches
 crates/elab/src/sealing.rs	217	01-language	none	unread			
 crates/elab/src/session.rs	261	01-language	none	unread			
 crates/elab/src/shown.rs	275	03-messages	crates/k1-cli/src/run.rs	compared	A	M-10	Generic WHNF closed-value printer lost; heather run only prints U64/Bool/U64Slice
 crates/elab/src/slots.rs	433	01-language	none	unread			
-crates/elab/src/solution_check.rs	272	02-tactics	none	unread			
+crates/elab/src/solution_check.rs	272	02-tactics	crates/elab-v2-arena/src/solve.rs	compared		-	Replaced cleanly by typed arena metavariables and bidirectional elaboration
 crates/elab/src/spelling.rs	414	03-messages	none	compared	D	M-12	DeLaM checked-spelling @-reader superseded by K1 nominal kernel (typo gaps tracked in M-12)
 crates/elab/src/spine.rs	595	01-language	none	unread			
 crates/elab/src/statements.rs	1577	01-language	none	unread			
@@ -336,7 +336,7 @@ crates/elab/src/stats.rs	1267	09-performance	none	unread
 crates/elab/src/subst_local.rs	792	01-language	none	unread			
 crates/elab/src/sum_layout.rs	232	01-language	none	unread			
 crates/elab/src/surface.rs	1175	01-language	none	unread			
-crates/elab/src/tested.rs	858	02-tactics	none	unread			
+crates/elab/src/tested.rs	858	02-tactics	crates/elab-v2-arena/src/scope.rs	compared	C	T-16	known closer, absurd, subst, and When f?(args) missing; by decide ignores Decide<G>
 crates/elab/src/traits.rs	5299	01-language	none	unread			
 crates/elab/src/types.rs	297	01-language	none	unread			
 crates/elab/src/unification.rs	2386	01-language	none	unread			
