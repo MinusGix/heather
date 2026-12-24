@@ -1,10 +1,10 @@
 ---
 title: Start the native certificate gates once their images exist, not after the whole library gate
-status: open
+status: closed
 labels: [testing, performance, images]
 area: infrastructure
 created: 2026-10-31
-updated: 2026-10-31
+updated: 2026-12-24
 ---
 
 Since [[library-gate-warmup-runs-alone]] the test runner starts the library
@@ -72,3 +72,4 @@ only earlier.
   are built by about 99 s with the step's length unchanged
   ([[native-closure-builds-first]]).
 - 2026-11-05: gardener: cites a file it shares with [[early-cutoff-registry-and-order-granularity]] (`crates/cli/tests/library.rs`); [[pr-lane-prelude-change-images]] (`crates/cli/tests/library.rs`).
+- 2026-12-24: Closed: this can't come up any more. No test waits for stored library results of a native world. docs/native/compiler-design.md §16: compiled programs are checked as ordinary modules of lib/native; crates/k1-modules/src/schedule.rs: the library is checked by threads of one process, and an importer starts when its imports are ready

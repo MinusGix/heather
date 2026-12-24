@@ -1,10 +1,10 @@
 ---
 title: Capture missing bindings when replaying ordered_field and linarith
-status: open
+status: closed
 labels: [perf,caching,elaboration]
 area: infrastructure
 created: 2026-12-17
-updated: 2026-12-17
+updated: 2026-12-24
 ---
 
 The native CutSat import still falls back to incremental replay in the
@@ -31,3 +31,7 @@ Trace where these bindings are appended and ensure the full replay captures
 them in order. Check that the replayed component exposes the same bindings
 as the fresh run and that an unchanged second load needs no item retries.
 Keep the dependency identity and opened-proof checks intact.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. It needed two modules that import each other, which is refused now. crates/k1-modules/README.md: an import cycle is an error; crates/k1-modules/src/receipt.rs uses a stored module whole or checks it whole

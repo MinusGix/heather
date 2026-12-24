@@ -1,10 +1,10 @@
 ---
 title: Master red 2026-11-21 (lib_std_int.rs)
-status: open
+status: closed
 labels: [testing, sentinel]
 area: infrastructure
 created: 2026-11-21
-updated: 2026-11-21
+updated: 2026-12-24
 ---
 
 Nightly sentinel at 714a3ecb (`Merge pull request #834 from MinusGix/claude/runtime-several-words`),
@@ -73,3 +73,4 @@ relocation-audit line is a separate sentinel-tooling error.
 ## Log
 
 - 2026-11-21: filed by the nightly sentinel.
+- 2026-12-24: Closed: this can't come up any more. It tested which motives the old elaborator had to write into int.hthr. docs/kernel/k1-spec.md: the terms of K1 have no such annotation to omit; lib/std/num is checked by scripts/test
