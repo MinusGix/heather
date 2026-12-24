@@ -1,0 +1,24 @@
+// The memory that asks Linux, with a Linux that says yes and one that says no.
+import std::word;
+import std::num;
+import std::memory::memory;
+import std::memory::space;
+import std::memory::memory::growing;
+import std::world::thing;
+
+fn yes(at: u64) → Linux::Reply { Linux::Reply { word: Space::address(at), bytes: Nil } }
+
+fn no → Linux::Reply { Linux::Reply { word: -12, bytes: Nil } }
+
+fn blocks(answers: List<Linux::Reply>, sizes: List<u64>) → List<Option<u64>> {
+    let mut h := Growing::new(Thing { answers: answers, asked: Nil });
+    let mut out := Nil;
+    for n in sizes {
+        let b := h.take(n);
+        out := out ++ [b];
+    }
+    out
+}
+
+// The first page is the list of the pieces. Then come 16 pages, one of them for the piece's own table.
+theorem first_blocks: blocks([yes(0), yes(512)], [4, 4, 5]) = [Some(1024), Some(1028), Some(1536)] { Refl() }
