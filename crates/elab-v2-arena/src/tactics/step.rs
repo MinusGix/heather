@@ -393,7 +393,7 @@ impl Elab<'_, '_> {
                         let ((f, xs), (g, ys)) = (el.a.head_args(inside), el.a.head_args(part));
                         crate::ensure(xs.len() == ys.len() && std::mem::discriminant(&f) == std::mem::discriminant(&g), "arity")?;
                         if let (S::Rec(f, _), S::Rec(g, _)) = (f, g) { crate::ensure(f == g, "another match")?; }
-                        let (xs, ys): (Vec<_>, Vec<_>) = (f.children().into_iter().chain(xs).collect(), g.children().into_iter().chain(ys).collect());
+                        let (xs, ys): (Vec<_>, Vec<_>) = (f.children().chain(xs).collect(), g.children().chain(ys).collect());
                         for (x, y) in xs.into_iter().zip(ys) { el.equate(x, y)?; }
                         let call = el.a.zonk(call)?;
                         crate::ensure(el.a.unsolved(call)? == 0, "unsolved")?;
