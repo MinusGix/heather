@@ -322,6 +322,7 @@ namespace Places {
             match way {
                 along => N(Way::along),
                 behind => N(Way::behind),
+                unwritten => N(Way::unwritten),
                 read => turn_taken(E(Way::read), N(Way::read), d, size, _, lend_right_(k, t, d, j, Way::read, G, size, low), Refl()),
                 write => turn_taken(E(Way::write), N(Way::write), d, size, _, lend_right_(k, t, d, j, Way::write, G, size, low), Refl())
             }

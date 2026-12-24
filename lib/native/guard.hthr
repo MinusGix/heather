@@ -1,5 +1,5 @@
-// Functions with preconditions, called by someone who has no proof of them. What can be
-// decided is tested before the function starts, by a routine that is compiled as well.
+// Functions with preconditions, and with arguments that have proofs inside, called by someone
+// who has no proof of them. What can be decided is tested before the function starts, by a routine that is compiled as well.
 // docs/native/compiler-design.md, section 12, explains it.
 import std::core;
 import std::core::loop;
@@ -21,12 +21,20 @@ namespace Native {
         }
     }
 
-    // `K` holds of the arguments whenever a precondition that is tested doesn't hold.
-    // `tested` has a bit for each precondition. The arguments after a failed one are
-    // plain values, since the types of the function don't have to make sense any more.
+    // `K` holds of the arguments whenever a parameter that is tested can't have what the caller
+    // gives for it: a precondition doesn't hold, or the values that are passed aren't those of
+    // any argument, such as 12 for a struct with a field `low: n < 10`. `tested` has a bit for
+    // each parameter. The arguments after a failed one are plain values, since the types of the
+    // function don't have to make sense any more.
     fn Fails.[u]({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways)) → List<Bool> → (Vals(ps) → Sort(u)) → Sort(u) {
         match how {
-            takes(T, us, put, _, ps, _, _) with (rest) => |tested, K| (x: T) → small_all(us)(put(x)) → rest(x)(tested, |v| K(joined(us, ps)(put(x), v))),
+            takes(T, us, put, _, ps, _, _) with (rest) => |tested, K| match tested {
+                Nil => (x: T) → small_all(us)(put(x)) → rest(x)(Nil, |v| K(joined(us, ps)(put(x), v))),
+                Cons(b, tested) => match b {
+                    true => Pair<(u: Vals(us)) → ¬Exists<T>(|x| put(x) == u) → (v: Vals(ps)) → small_all(append(us, ps))(joined(us, ps)(u, v)) → K(joined(us, ps)(u, v)), (x: T) → small_all(us)(put(x)) → rest(x)(tested, |v| K(joined(us, ps)(put(x), v)))>,
+                    false => (x: T) → small_all(us)(put(x)) → rest(x)(tested, |v| K(joined(us, ps)(put(x), v)))
+                }
+            },
             knows(T, _, ps, _, _) with (rest) => |tested, K| match tested {
                 Nil => (x: T) → rest(x)(Nil, K),
                 Cons(b, tested) => match b {
@@ -38,7 +46,7 @@ namespace Native {
         }
     }
 
-    // Nothing is claimed if no precondition is tested.
+    // Nothing is claimed if nothing is tested.
     theorem fails_never.[u]({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways)): (K: Vals(ps) → Sort(u)) → Fails(how)(Nil, K) {
         match how {
             takes(T, us, put, B, ps, ways, _) with (rest) => |K, x, _| rest(x)(|v| K(joined(us, ps)(put(x), v))),
@@ -49,7 +57,13 @@ namespace Native {
 
     theorem fails_each.[u, w]({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways)): (tested: List<Bool>) → (K: Vals(ps) → Sort(u)) → (L: Vals(ps) → Sort(w)) → ((v: Vals(ps)) → small_all(ps)(v) → K(v) → L(v)) → Fails(how)(tested, K) → Fails(how)(tested, L) {
         match how {
-            takes(T, us, put, B, ps, ways, _) with (rest) => |tested, K, L, each, h, x, small| rest(x)(tested, |v| K(joined(us, ps)(put(x), v)), |v| L(joined(us, ps)(put(x), v)), |v, more| each(joined(us, ps)(put(x), v), small_joined(us, ps, put(x), v, small, more)), h(x, small)),
+            takes(T, us, put, B, ps, ways, _) with (rest) => |tested, K, L, each| match tested {
+                Nil => |h, x, small| rest(x)(Nil, |v| K(joined(us, ps)(put(x), v)), |v| L(joined(us, ps)(put(x), v)), |v, more| each(joined(us, ps)(put(x), v), small_joined(us, ps, put(x), v, small, more)), h(x, small)),
+                Cons(b, tested) => match b {
+                    true => |h| (|u, no, v, small| each(joined(us, ps)(u, v), small, h.fst(u, no, v, small)), |x, small| rest(x)(tested, |v| K(joined(us, ps)(put(x), v)), |v| L(joined(us, ps)(put(x), v)), |v, more| each(joined(us, ps)(put(x), v), small_joined(us, ps, put(x), v, small, more)), h.snd(x, small))),
+                    false => |h, x, small| rest(x)(tested, |v| K(joined(us, ps)(put(x), v)), |v| L(joined(us, ps)(put(x), v)), |v, more| each(joined(us, ps)(put(x), v), small_joined(us, ps, put(x), v, small, more)), h(x, small))
+                }
+            },
             knows(T, B, ps, ways, _) with (rest) => |tested, K, L, each| match tested {
                 Nil => |h, x| rest(x)(Nil, K, L, each, h(x)),
                 Cons(b, tested) => match b {
@@ -70,9 +84,9 @@ namespace Native {
         }
     }
 
-    // Some arguments have proofs inside, such as a struct with a field `low: n < 10`. `open`
-    // has a bit for each argument that is passed. If it is true, whatever the caller passes
-    // is a value of the function's type, so nothing is assumed there.
+    // `open` has a bit for each argument that is passed. If it is true, whatever the caller
+    // passes is a value of the function's type, so there is nothing to test and nothing is
+    // assumed. A struct with a field `low: n < 10` isn't like that.
     fn Open({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways)) → List<Bool> → Sort {
         match how {
             takes(T, us, put, _, _, _, _) with (rest) => |open| match open {
@@ -93,8 +107,9 @@ namespace Native {
 
     fn answered(b: Bool) → Left([[Ty::bit]]) { Inl((b, ())) }
 
-    // Native code that says whether the preconditions of `f` hold. It is made from those
-    // that have a `Decide` instance, and `tested` says which these are.
+    // Native code that says whether a caller's values can be arguments of `f`. It is made from
+    // the preconditions, and the proofs inside of arguments, that have a `Decide` instance that
+    // can be code. `tested` says for which parameters that is all there is to know.
     struct GuardCode(A: Sort, f: A, n: NativeCode(A, f)) {
         name: Nat,
         asks: Vals(n.routine.params) → Bool,
@@ -108,23 +123,21 @@ namespace Native {
         any: Open(n.how)(open)
     }
 
-    // How `read` puts the answer of several tests together.
-    theorem both_yes(a, b: Bool, p: a == true, q: b == true): Bool::and(a, b) == true { cong_args(Bool::and, p, q) }
+    // How `read` puts the answers of several tests together. They are all yes if the whole
+    // answer is, and if that can't be, it is no.
+    theorem all_yes(a, b: Bool, p: a == true, q: b == true): Bool::and(a, b) == true { cong_args(Bool::and, p, q) }
 
-    theorem first_no(a, b: Bool, p: a == false): Bool::and(a, b) == false {
-        match a generalizing (p) {
-            true => impossible_tf(p),
-            false => Refl()
-        }
-    }
+    theorem first_yes(a, b: Bool, yes: Bool::and(a, b) == true): a == true { Bool::and_true_split(a, b, yes).left }
 
-    theorem later_no(a, b: Bool, q: b == false): Bool::and(a, b) == false {
-        match a {
-            true => q,
+    theorem later_yes(a, b: Bool, yes: Bool::and(a, b) == true): b == true { Bool::and_true_split(a, b, yes).right }
+
+    theorem not_yes(a: Bool, never: a == true → Empty): a == false {
+        match a generalizing (never) {
+            true => ElimEmpty(|_| true == false, never(Refl())),
             false => Refl()
         }
     }
 }
 
-// Native code that tests the preconditions of a function.
+// Native code that tests what a function is called with.
 fn Guard({ A: Sort }, { f: A }, n: Native(f)) → Sort(1) { Native::GuardCode(A, f, n) }

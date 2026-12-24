@@ -1510,7 +1510,8 @@ fn sparse_facade_preserves_wire_and_tracks_unfolding_reads() {
     let seg = &edited.modules["client"];
     assert_eq!(seg.id("client", "check"), Some(5102));
     assert_eq!(seg.hydrated, 2);
-    edited.with_client("client", |session| {
+    let opened = heather_k1_modules::open(&cache.0, &[("large", &src), ("api", "export import large;"), ("client", client)]).unwrap();
+    opened.with_client("client", |session| {
         // What a definition unfolds to always comes with it.
         assert_eq!(session.check("import api; fn copy -> Nat { used }")?, 2);
         assert_eq!(session.check("import api; theorem t: used == 0 = sealed;")?, 3);
