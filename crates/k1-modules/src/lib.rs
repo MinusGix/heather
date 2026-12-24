@@ -27,7 +27,7 @@ pub use heather_elab_v2_arena::registry;
 mod registry_cache;
 use heather_elab_v2_arena::sha;
 mod reference;
-pub use reference::{Report, reference};
+pub use reference::{Report, reference, reference_where};
 mod receipt;
 mod schedule;
 mod storage;
