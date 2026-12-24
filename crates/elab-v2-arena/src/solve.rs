@@ -358,6 +358,8 @@ pub(super) struct Arena {
     pub(super) nested: bool,
     /// Keep an equation that a hole blocks until the hole is filled.
     patient: bool,
+    /// Comparing parts of two terms without holes.
+    finished: bool,
     /// Do so in the next attempt before trying anything else.
     pub(super) expectant: bool,
     /// Comparing the sides of a proof by evaluation. Its calls are there to be
@@ -1602,7 +1604,11 @@ impl Arena {
 
     /// The hole that keeps `x` from reducing.
     fn blocker(&mut self, module: &Module, x: ExprId, d: usize) -> Result<Option<MetaId>> {
-        if let Some(m) = self.flex(x) { return Ok(Some(m)) }
+        let x = self.blocking(module, x, d)?;
+        Ok(self.flex(x))
+    }
+    /// The innermost part that keeps `x` from reducing.
+    pub(super) fn blocking(&mut self, module: &Module, x: ExprId, d: usize) -> Result<ExprId> {
         let (head, args) = self.head_args(x);
         let on = match head {
             Fst(p) | Snd(p) => Some(p),
@@ -1613,10 +1619,10 @@ impl Arena {
                 .and_then(|f| args.get(f.params.len() + f.indices).copied()),
             _ => None,
         };
-        let Some(on) = on else { return Ok(None) };
+        let Some(on) = on else { return Ok(x) };
         let on = self.whnf(module, on, d + 1)?;
-        if on == x { return Ok(None) }
-        self.blocker(module, on, d + 1)
+        if on == x { return Ok(x) }
+        self.blocking(module, on, d + 1)
     }
     /// Retry the equations that waited for the holes filled since `from`.
     fn wake(&mut self, module: &Module, from: usize) -> Result<()> {
@@ -1736,7 +1742,26 @@ impl Arena {
         }
         result
     }
-    pub(super) fn compare(&mut self, module: &Module, mut a: ExprId, mut b: ExprId, d: usize, defer: bool) -> Result<()> {
+    /// Whether two finished terms are equal is for the kernel to say, which has more
+    /// rules and more patience. It is asked before they count as different, once and
+    /// about the whole of them.
+    pub(super) fn compare(&mut self, module: &Module, a: ExprId, b: ExprId, d: usize, defer: bool) -> Result<()> {
+        if self.trying || self.finished || self.about[a.index()].holes || self.about[b.index()].holes {
+            return self.compare_here(module, a, b, d, defer)
+        }
+        let mark = self.mark();
+        self.finished = true;
+        let result = self.compare_here(module, a, b, d, defer);
+        self.finished = false;
+        match result {
+            Err(e) if e.message == "type mismatch" => {
+                self.rollback(mark);
+                if self.ask_same(module, a, b)? == Some(true) { Ok(()) } else { Err(e) }
+            }
+            result => result,
+        }
+    }
+    fn compare_here(&mut self, module: &Module, mut a: ExprId, mut b: ExprId, d: usize, defer: bool) -> Result<()> {
         // Matching the sides of a proof is to fill its holes. The kernel compares
         // the parts without any, and if they differ, `retry_certain` does too.
         if self.proving && !self.trying && !module.certain && !module.explaining {
@@ -1919,6 +1944,21 @@ impl Arena {
             let (a, b) = (self.zonk(original.0)?, self.zonk(original.1)?);
             self.wait(a, b, blockers)?;
             return Ok(None);
+        }
+        // Comparing the arguments of a recursion with those of a value can't help.
+        if self.stands_still(module, a) != self.stands_still(module, b) {
+            let of = if self.stands_still(module, a) { a } else { b };
+            if self.is_measured(module, of, d)? {
+                if self.patient && self.unsolved(of)? != 0 {
+                    ensure(!self.trying, super::calls::UNDECIDED)?;
+                    ensure(defer, "non-pattern")?;
+                    let (a, b) = (self.zonk(original.0)?, self.zonk(original.1)?);
+                    self.wait(a, b, [None; 2])?;
+                    return Ok(None);
+                }
+                // Nothing else fills the holes, so compute as far as it goes without them.
+                if let Some(x) = self.ask_head(module, of)? && !self.stands_still(module, x) { return Ok(Some(if of == a { (x, b) } else { (a, x) })) }
+            }
         }
         match pair {
             // Compare a function with a lambda under the same fresh binder.

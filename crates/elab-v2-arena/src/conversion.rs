@@ -200,12 +200,20 @@ impl Arena {
 
     /// Whether a head normal form is no value: it takes something apart that
     /// isn't known.
-    fn stands_still(&self, module: &Module, x: E) -> bool {
+    pub(super) fn stands_still(&self, module: &Module, x: E) -> bool {
         match self.head_of(x) {
             Rec(..) | ElimNat(..) | J(..) | Fst(_) | Snd(_) | ElimSquash(..) | UnsquashEmpty(_) => true,
             Global(id, _) => module.along_measures == Some(id) || module.observations.contains_key(&id),
             _ => false,
         }
+    }
+
+    /// Whether a recursion along a measure keeps a head normal form from having a
+    /// value. It has a rule only in the kernel.
+    pub(super) fn is_measured(&mut self, module: &Module, x: E, d: usize) -> Result<bool> {
+        if module.along_measures.is_none() || !self.stands_still(module, x) { return Ok(false) }
+        let on = self.blocking(module, x, d)?;
+        Ok(matches!(self.head_of(on), Global(id, _) if module.along_measures == Some(id)))
     }
 
     fn reduce_head(&mut self, module: &Module, original: E, d: usize) -> Result<E> {
@@ -243,9 +251,6 @@ impl Arena {
                         };
                         head = value;
                     } else {
-                        // Only the kernel has a rule for this one.
-                        if !asked && module.along_measures == Some(id)
-                            && let Some(x) = self.ask_head(module, original)? && !self.stands_still(module, x) { return Ok(x) }
                         break;
                     }
                 }
