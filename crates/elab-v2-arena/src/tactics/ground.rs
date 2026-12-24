@@ -500,6 +500,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
     /// and have nothing to do with a contradiction in them.
     fn given_alone(&mut self, queue: VecDeque<Fact>, goal: Local) -> Result<Option<Local>> {
         if queue.is_empty() || self.context.is_empty() { return Ok(None) }
+        if let Some(proof) = self.unopened(queue.iter().copied().collect(), goal)? { return Ok(Some(proof)) }
         let mut s = State { facts: vec![], equations: vec![], index: HashMap::default(), queue, goal, depth: 0 };
         let rules = self.rules.clone();
         let bad = self.saturate(&mut s)?;
