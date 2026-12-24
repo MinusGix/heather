@@ -3,7 +3,7 @@
 //   Files      open one to read it, and close it again
 //
 // What a file will give isn't known before it is opened. A theorem about a program speaks
-// about what each `open` found.
+// about what it found: `Files::found(disk, names)`.
 import self::text;
 import self::error;
 import self::write;
@@ -20,27 +20,52 @@ class Files<D, R> {
     close: &mut D → R → Unit,
 }
 
+// What a program finds when it opens a file, reads all of it and closes it.
+struct Found {
+    name: Text,
+    // What came out of it.
+    text: Text,
+    // Why there wasn't more, or nothing at all.
+    trouble: Option<Error>,
+}
+
+fn Found::is_whole(file: Found) → Bool { file.trouble.is_none }
+
 namespace Files {
-    // What a name gives, if the file is opened, read to its end and closed.
-    fn gives<D, R: Fetch>(inst disk: Files<D, R>, d: &mut D, name: Text) → Result<R, Error> {
-        let file := disk.open(&mut d, name);
-        match file {
+    fn find<R: Fetch, D: Files<R>>(disk: &mut D, name: Text) → Found {
+        match disk.open(name) {
             Ok(file) => {
-                disk.close(&mut d, (drained(Input::new(file))).inner);
+                let read := drained(Input::new(file));
+                disk.close(read.inner);
+                Found { name: name, text: contents(Input::new(file)), trouble: read.trouble }
             },
-            Err(_) => {},
+            Err(why) => Found { name: name, text: b"", trouble: Some(why) },
         }
-        file
     }
 
     // The same for each of these names, one after the other.
-    fn found<D, R: Fetch>(inst disk: Files<D, R>, d: &mut D, names: List<Text>) → List<Pair<Text, Result<R, Error>>> decreases len(names) {
+    fn found<R: Fetch, D: Files<R>>(disk: D, names: List<Text>) → List<Found> decreases len(names) {
         match names {
             Nil => Nil,
             Cons(name, rest) => {
-                let file := gives(&mut d, name);
-                Cons((name, file), found(&mut d, rest))
+                let (file, disk) := find(disk, name);
+                Cons(file, found(disk, rest))
             },
+        }
+    }
+
+    // A file that is whole has given all that was in it, and any other one a beginning of that.
+    theorem finds<R: Fetches, D: Files<R>>(disk: D, name: Text): {
+        let (file, _) := find(disk, name);
+        match (D.open(disk, name)).fst {
+            Ok(from) => Arrived(file.text, R.rest(from), file.trouble),
+            Err(_) => file.text = b"",
+        }
+    } {
+        rw(find);
+        match D.open(disk, name) {
+            (Ok(from), _) => Input::reads(from),
+            (Err(_), _) => Refl(),
         }
     }
 }

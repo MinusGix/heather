@@ -1,0 +1,49 @@
+// `∑ i < n, f(i)` for a sum whose terms get the proof of `i < n`.
+import std::num;
+import std::data::list::list;
+
+class Adds<A> { nil: A, plus: A → A → A }
+instance Adds<ℕ> { nil := 0, plus := λ x y => x + y }
+
+theorem below_last(n: ℕ): n < Succ(n) { by omega }
+theorem below_more({ i, n: ℕ }, inside: i < n): i < Succ(n) { by omega }
+
+namespace Adds<K: Adds> {
+    fn wide({ n: ℕ }, f: (i: ℕ) → i < Succ(n) → K) → (i: ℕ) → i < n → K { λ i inside => f(i, below_more(inside)) }
+
+    fn total as ∑(n: ℕ, f: (i: ℕ) → i < n → K) → K {
+        match n {
+            0 => K.nil,
+            m + 1 with (ih) => K.plus(ih(K.wide(f)), f(m, below_last(m))),
+        }
+    }
+
+    // The proof is an argument of the terms, so `_` is enough for it.
+    theorem total_congr(n: ℕ, { f, g: (i: ℕ) → i < n → K }, h: ∀ i < n, f(i, _) = g(i, _)): ∑ i < n, f(i, _) = ∑ i < n, g(i, _) {
+        match n generalizing (f, g, h) {
+            0 => Refl(),
+            m + 1 with (ih) => {
+                have front: K.total(m, K.wide(f)) = K.total(m, K.wide(g)) := ih(_, _, λ i inside => h(i, below_more(inside)));
+                have last: f(m, below_last(m)) = g(m, below_last(m)) := h(m, _);
+                calc {
+                    K.plus(K.total(m, K.wide(f)), f(m, below_last(m))) = K.plus(K.total(m, K.wide(g)), f(m, below_last(m))) := by rw(front),
+                    = K.plus(K.total(m, K.wide(g)), g(m, below_last(m))) := by rw(last),
+                }
+            },
+        }
+    }
+}
+
+fn of_list<K: Adds>(xs: List<K>) → K { ∑ i < len(xs), xs[i] }
+theorem of_three: of_list([1, 2, 3]) = 6 { Refl() }
+
+// A term that doesn't need the proof ignores it.
+theorem small: ∑ i < 5, i = 10 { Refl() }
+theorem closed: ∑ i <= 3, 1 = 4 { Refl() }
+theorem same_term(n: ℕ): ∑ i < n, 2 * i = Adds::total(n, λ i _ => 2 * i) { Refl() }
+
+// One range can depend on the other, and each term knows both.
+fn pairs(xs: List<ℕ>) → ℕ { ∑ i < len(xs), ∑ j < i, xs[i] * xs[j] }
+theorem pairs_of_three: pairs([1, 2, 3]) = 11 { Refl() }
+
+theorem all_ones(xs: List<ℕ>, h: ∀ i < len(xs), xs[i] = 1): ∑ i < len(xs), xs[i] = ∑ i < len(xs), 1 { Adds::total_congr(len(xs), λ i inside => h(i, _)) }

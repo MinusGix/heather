@@ -2423,11 +2423,11 @@ fn fill(xs: List<u8>, n: u64, v: u8, room: n.toNat() <= len(xs)) → List<u8> {
     to.items
 }
 
-fn fill_native → Native(fill) { by read }
+fn fill::native → Native(fill) { by read }
 
-fn program → Native::Program() { Native::Program::with_native(Native::Program::empty(), fill_native()) }
+fn program → Native::Program() { Native::Program::with_native(Native::Program::empty(), fill::native()) }
 
-theorem fill_checked: Native::AllChecked(program(), |_| Native::lends_first()) { Native::with_checked(|_| Native::lends_first(), Native::Program::empty(), Native::none_checked(|_| Native::lends_first()), fill_native().routine, fill_native().code, Refl()) }
+theorem fill_checked: Native::AllChecked(program(), |_| Native::lends_first()) { Native::with_checked(|_| Native::lends_first(), Native::Program::empty(), Native::none_checked(|_| Native::lends_first()), fill::native().routine, fill::native().code, Refl()) }
 
 theorem no_more(i, a: Nat): Native::held_at([Native::Held::other, Native::Held::other])(i) == Native::Held::is_(a) → Empty {
     match i {
@@ -2437,7 +2437,7 @@ theorem no_more(i, a: Nat): Native::held_at([Native::Held::other, Native::Held::
 }
 
 // `fill` in place: the block that held `xs` holds `fill(xs, n, v)` after any run.
-theorem fill_in_place(xs: List<u8>, n: u64, v: u8, room: n.toNat() <= len(xs), size: len(xs) < pow(2, 64), b: Nat, mem: Native::Memory(), here: mem(b) == Some(Native::contents(xs)), out: Native::Out, runs: Native::ReturnsInPlace(program())(fill_native().routine, Native::reg_at(|x| x, [b, n.toNat(), v.toNat()]), mem, out)): Pair<out.mem(b) == Some(Native::contents(fill(xs, n, v, room))), (c: Nat) → (b == c → Empty) → Native::Filled(mem(c)) → out.mem(c) == mem(c)> { Native::lent_back(program(), fill_checked, _, _, _, no_more, xs, fill(xs, n, v, room), (n, (v, ())), Native::alone_by_itself(program(), fill_native().routine, fill_native().code, Refl(), Refl(), (xs, (n, (v, ()))), Inl((fill(xs, n, v, room), ())), Native::runs(fill_native(), program(), Native::link(fill_native(), program(), Refl(), ()))(xs, (size, ()))(n, ((), ()))(v, ((), ()))(room)), Native::reg_at(|x| x, [b, n.toNat(), v.toNat()]), mem, here, (Refl(), (Refl(), ())), out, runs) }
+theorem fill_in_place(xs: List<u8>, n: u64, v: u8, room: n.toNat() <= len(xs), size: len(xs) < pow(2, 64), b: Nat, mem: Native::Memory(), here: mem(b) == Some(Native::contents(xs)), out: Native::Out, runs: Native::ReturnsInPlace(program())(fill::native().routine, Native::reg_at(|x| x, [b, n.toNat(), v.toNat()]), mem, out)): Pair<out.mem(b) == Some(Native::contents(fill(xs, n, v, room))), (c: Nat) → (b == c → Empty) → Native::Filled(mem(c)) → out.mem(c) == mem(c)> { Native::lent_back(program(), fill_checked, _, _, _, no_more, xs, fill(xs, n, v, room), (n, (v, ())), Native::alone_by_itself(program(), fill::native().routine, fill::native().code, Refl(), Refl(), (xs, (n, (v, ()))), Inl((fill(xs, n, v, room), ())), Native::runs(fill::native(), program(), Native::link(fill::native(), program(), Refl(), ()))(xs, (size, ()))(n, ((), ()))(v, ((), ()))(room)), Native::reg_at(|x| x, [b, n.toNat(), v.toNat()]), mem, here, (Refl(), (Refl(), ())), out, runs) }
 
 fn owns({ A: Sort }, { f: A }, n: Native(f), d: Native::Deal) → Option<Native::Refused> { Native::check_routine(|_| d, n.routine, n.code) }
 
@@ -2454,9 +2454,9 @@ fn carry_up(xs: List<u8>, i: u64, h: i.toNat() < len(xs)) → List<u8> {
     to.items
 }
 
-fn carry_up_native → Native(carry_up) { by read }
+fn carry_up::native → Native(carry_up) { by read }
 
-theorem carry_up_checked: owns(carry_up_native(), Native::lends_first()) == None { Refl() }
+theorem carry_up_checked: owns(carry_up::native(), Native::lends_first()) == None { Refl() }
 
 // ## Lent with `&mut`
 fn swap(xs: &mut List<u8>, i, j: u64, h: i.toNat() < len(xs), g: j.toNat() < len(xs)) {
@@ -2468,9 +2468,9 @@ fn swap(xs: &mut List<u8>, i, j: u64, h: i.toNat() < len(xs), g: j.toNat() < len
     xs := to.items;
 }
 
-fn swap_native → Native(swap) { by read }
+fn swap::native → Native(swap) { by read }
 
-theorem swap_checked: owns(swap_native(), Native::lends_first()) == None { Refl() }
+theorem swap_checked: owns(swap::native(), Native::lends_first()) == None { Refl() }
 
 // Where `k` is in a table of `n` slots, looking from slot `start` on.
 fn lookup(keys, vals: List<u64>, n, start, k, missing: u64, room: n.toNat() <= len(keys), also: n.toNat() <= len(vals)) → u64 {
@@ -2481,20 +2481,20 @@ fn lookup(keys, vals: List<u64>, n, start, k, missing: u64, room: n.toNat() <= l
     if i < n { vals[i] } else { missing }
 }
 
-fn lookup_native → Native(lookup) { by read }
+fn lookup::native → Native(lookup) { by read }
 
-theorem lookup_checked: owns(lookup_native(), Native::Deal::mk([], |_| [Native::Held::other])) == None { Refl() }
+theorem lookup_checked: owns(lookup::native(), Native::Deal::mk([], |_| [Native::Held::other])) == None { Refl() }
 
 fn put_in(keys, vals: &mut List<u64>, slot, k, v: u64, h: slot.toNat() < len(keys), g: slot.toNat() < len(vals)) {
     keys[slot] := k;
     vals[slot] := v;
 }
 
-fn put_in_native → Native(put_in) { by read }
+fn put_in::native → Native(put_in) { by read }
 
 fn table_deal → Native::Deal { Native::Deal::mk([0, 1], |_| [Native::Held::is_(0), Native::Held::is_(1)]) }
 
-theorem put_in_checked: owns(put_in_native(), table_deal()) == None { Refl() }
+theorem put_in_checked: owns(put_in::native(), table_deal()) == None { Refl() }
 
 // ## Code written by hand
 // The reader can't produce these yet. The check and the theorem are about any code.
@@ -2601,10 +2601,10 @@ fn first_then(xs: List<u8>, h: 0 < len(xs)) → Pair<u8, List<u8>> {
     (xs[(0: u64)], to.items)
 }
 
-fn first_then_native → Native(first_then) { by read }
+fn first_then::native → Native(first_then) { by read }
 
 // `xs` (0) is used, but the result of the store (3) has taken its place.
-theorem read_too_late: owns(first_then_native(), Native::lends_first()) == Some(Native::Refused::used_up(0, 3)) { Refl() }
+theorem read_too_late: owns(first_then::native(), Native::lends_first()) == Some(Native::Refused::used_up(0, 3)) { Refl() }
 
 // `old` is the list before the store.
 fn first_lent(xs: &mut List<u8>, h: 0 < len(xs)) → u8 {
@@ -2613,35 +2613,35 @@ fn first_lent(xs: &mut List<u8>, h: 0 < len(xs)) → u8 {
     old[(0: u64)]
 }
 
-fn first_lent_native → Native(first_lent) { by read }
+fn first_lent::native → Native(first_lent) { by read }
 
-theorem lent_and_read_too_late: owns(first_lent_native(), Native::Deal::mk([0], |_| [Native::Held::other, Native::Held::is_(0)])) == Some(Native::Refused::used_up(0, 3)) { Refl() }
+theorem lent_and_read_too_late: owns(first_lent::native(), Native::Deal::mk([0], |_| [Native::Held::other, Native::Held::is_(0)])) == Some(Native::Refused::used_up(0, 3)) { Refl() }
 
 // A caller who only lends `xs` for reading doesn't want it changed.
-theorem only_lent_for_reading: owns(first_then_native(), Native::Deal::mk([], |_| [])) == Some(Native::Refused::only_read(0)) { Refl() }
+theorem only_lent_for_reading: owns(first_then::native(), Native::Deal::mk([], |_| [])) == Some(Native::Refused::only_read(0)) { Refl() }
 
 fn pick(xs, ys: List<u8>, c: u8) → List<u8> { if c == 0 { xs } else { ys } }
 
-fn pick_native → Native(pick) { by read }
+fn pick::native → Native(pick) { by read }
 
 // Given both buffers, `pick` hands one on. That is a join of two different buffers.
-theorem picks_one: owns(pick_native(), Native::Deal::mk([0, 1], |_| [Native::Held::is_(3)])) == None { Refl() }
+theorem picks_one: owns(pick::native(), Native::Deal::mk([0, 1], |_| [Native::Held::is_(3)])) == None { Refl() }
 
 // It can't bring `ys` back in the place of `xs`.
-theorem comes_back_elsewhere: owns(pick_native(), Native::lends_first()) == Some(Native::Refused::elsewhere(1)) { Refl() }
+theorem comes_back_elsewhere: owns(pick::native(), Native::lends_first()) == Some(Native::Refused::elsewhere(1)) { Refl() }
 
 // It can't give `ys` away when that was only lent.
-theorem gives_away_a_loan: owns(pick_native(), Native::Deal::mk([0], |_| [Native::Held::is_(3)])) == Some(Native::Refused::only_read(1)) { Refl() }
+theorem gives_away_a_loan: owns(pick::native(), Native::Deal::mk([0], |_| [Native::Held::is_(3)])) == Some(Native::Refused::only_read(1)) { Refl() }
 
 fn twice(xs: List<u8>) → Pair<List<u8>, List<u8>> { (xs, xs) }
 
-fn twice_native → Native(twice) { by read }
+fn twice::native → Native(twice) { by read }
 
 // One buffer can't become two that can be changed.
-theorem given_twice: owns(twice_native(), Native::Deal::mk([0], |_| [Native::Held::is_(1), Native::Held::is_(2)])) == Some(Native::Refused::shared(0, 0)) { Refl() }
+theorem given_twice: owns(twice::native(), Native::Deal::mk([0], |_| [Native::Held::is_(1), Native::Held::is_(2)])) == Some(Native::Refused::shared(0, 0)) { Refl() }
 
 // To read, both can be the same.
-theorem read_twice: owns(twice_native(), Native::Deal::mk([], |_| [Native::Held::is_(0), Native::Held::is_(0)])) == None { Refl() }
+theorem read_twice: owns(twice::native(), Native::Deal::mk([], |_| [Native::Held::is_(0), Native::Held::is_(0)])) == None { Refl() }
 
 // Marks the slot as taken, and then asks the old table what was there.
 fn replace(keys, vals: &mut List<u64>, slot, k, v: u64, h: slot.toNat() < len(keys), g: slot.toNat() < len(vals)) → u64 {
@@ -2651,10 +2651,10 @@ fn replace(keys, vals: &mut List<u64>, slot, k, v: u64, h: slot.toNat() < len(ke
     before[slot]
 }
 
-fn replace_native → Native(replace) { by read }
+fn replace::native → Native(replace) { by read }
 
 // `keys` (0) is read after the store (5) into it.
-theorem asks_the_old_table: owns(replace_native(), Native::Deal::mk([0, 1], |_| [Native::Held::other, Native::Held::is_(0), Native::Held::is_(1)])) == Some(Native::Refused::used_up(0, 5)) { Refl() }
+theorem asks_the_old_table: owns(replace::native(), Native::Deal::mk([0, 1], |_| [Native::Held::other, Native::Held::is_(0), Native::Held::is_(1)])) == Some(Native::Refused::used_up(0, 5)) { Refl() }
 
 // ## Around calls, loops and joins
 namespace Native {

@@ -462,6 +462,9 @@ namespace Native {
     fn room(c: Compiled, depth: Nat) → Routine → Nat { room_below(c.calls, c.layout.slots, depth) }
 
     // The same room is enough however deep the calls from `f` go. That is so if neither `f`
-    // nor a routine that it gets to can come back to itself.
-    fn no_recursion(c: Compiled, parts: List<Part>, f: Routine) → Bool { calls_end(c.calls, len(parts))(f) }
+    // nor a routine that it gets to can come back to itself. A system call at the end is one
+    // level more than there are routines.
+    fn levels(parts: List<Part>) → Nat { Succ(len(parts)) }
+
+    fn no_recursion(c: Compiled, parts: List<Part>, f: Routine) → Bool { calls_end(c.calls, levels(parts))(f) }
 }

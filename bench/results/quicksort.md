@@ -1,7 +1,7 @@
 # quicksort: recursion, and a partition
 
-2026-12-24 14:16 UTC, commit 53cc62933  
-Intel(R) Xeon(R) Processor @ 2.80GHz, family 6 model 85, 4 processors  
+2026-12-24 16:43 UTC, commit 5bda407bb  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 One loop for the buffer and the place. Two of its three tests, `lo <= i` and `i <= j`, are always true and only there for the proof. **This was written for older machine code, with 160.26 instructions.**
@@ -10,11 +10,11 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 183.02 (219.31) | 153.12 (154.42) | 164.44 (190.24) | 152.29 (154.43) |
-| 131,072 | 266.64 (335.81) | 223.50 (238.70) | 241.29 (303.33) | 220.93 (231.63) |
-| 1,048,576 | 313.04 (328.84) | 263.13 (277.28) | 285.67 (366.46) | 266.38 (297.09) |
-| instructions | 156.27 | 89.41 | 90.86 | 94.60 |
-| bytes of code | 647 | 10 | 134 | 5 |
+| 4,096 | 176.74 (212.90) | 150.23 (199.63) | 149.67 (150.84) | 131.67 (152.02) |
+| 131,072 | 256.47 (308.85) | 222.88 (223.81) | 220.25 (227.32) | 201.42 (238.65) |
+| 1,048,576 | 303.41 (364.57) | 264.47 (276.43) | 258.53 (263.92) | 239.49 (285.75) |
+| instructions | 154.26 | 89.41 | 90.86 | 94.60 |
+| bytes of code | 626 | 10 | 134 | 5 |
 
 ## Heather
 
@@ -48,9 +48,9 @@ fn partition(n: Nat, a: &mut Buffer(u32, n), lo, hi: u64, some: lo < hi, fits: h
 }
 
 // Functions that others call, or that call themselves, need these two lines to be compiled.
-fn partition_native → Native(partition) { by read }
+fn partition::native → Native(partition) { by read }
 
-register native partition_native;
+register native partition::native;
 
 // Sort what is before and after `m`, where `partition` put the word that belongs there.
 // The first test always passes. It says to `omega` what `partition` gives.
@@ -68,9 +68,9 @@ fn sort(n: Nat, a: &mut Buffer(u32, n), lo, hi, m: u64, fits: hi.toNat() <= n) �
     }
 }
 
-fn sort_native → Native(sort) { by read }
+fn sort::native → Native(sort) { by read }
 
-register native sort_native;
+register native sort::native;
 
 fn quicksort(xs: List<u32>, n: u64, fits: n.toNat() <= len(xs)) → List<u32> {
     let mut a = Buffer::mk(xs, fits);
@@ -120,13 +120,12 @@ void quicksort(uint32_t *xs, size_t n) { sort(xs, 0, n); }
 In front of each instruction is how often it runs for one word. A dot stands for a few times in all, and nothing for never.
 
 ```
-Heather                                     gcc -O2
-L1:                                                ·  mov rdx,rsi
-    1.00  sub rsp,0x10                             ·  xor esi,esi
-    1.00  lea rax,[rcx-0x1]                        ·  jmp <sort>
-    1.00  mov r8d,DWORD PTR [rdi+rax*4]               nop WORD PTR [rax+rax*1+0x0]
-    1.00  mov QWORD PTR [rsp],r14              89.39  in sort
-    1.00  mov QWORD PTR [rsp+0x8],r15
+Heather                                      gcc -O2
+L1:                                                 ·  mov rdx,rsi
+    1.00  sub rsp,0x8                               ·  xor esi,esi
+    1.00  lea rax,[rcx-0x1]                         ·  jmp <sort>
+    1.00  mov r8d,DWORD PTR [rdi+rax*4]                nop WORD PTR [rax+rax*1+0x0]
+    1.00  mov QWORD PTR [rsp],r15               89.39  in sort
     1.00  mov r9,rdx
     1.00  mov r10,rdx
     1.00  cmp rdx,r9
@@ -139,8 +138,8 @@ L2:
     7.82  mov r11d,DWORD PTR [rdi+r10*4]
     7.82  cmp r11d,r8d
     7.82  jae L3
-    4.00  mov r14d,DWORD PTR [rdi+r9*4]
-    4.00  mov DWORD PTR [rdi+r10*4],r14d
+    4.00  mov r15d,DWORD PTR [rdi+r9*4]
+    4.00  mov DWORD PTR [rdi+r10*4],r15d
     4.00  mov DWORD PTR [rdi+r9*4],r11d
     4.00  add r9,0x1
     4.00  add r10,0x1
@@ -154,24 +153,21 @@ L3:
           jmp L6
 L4:
     1.00  mov rdx,r9
-    1.00  mov r14,QWORD PTR [rsp]
-    1.00  mov r15,QWORD PTR [rsp+0x8]
+    1.00  mov r15,QWORD PTR [rsp]
     1.00  mov r9,rsi
     1.00  mov rsi,rdi
     1.00  mov rdi,r9
     1.00  jmp L7
 L5:
           mov rdx,r9
-          mov r14,QWORD PTR [rsp]
-          mov r15,QWORD PTR [rsp+0x8]
+          mov r15,QWORD PTR [rsp]
           mov r9,rsi
           mov rsi,rdi
           mov rdi,r9
           jmp L7
 L6:
           mov rdx,r9
-          mov r14,QWORD PTR [rsp]
-          mov r15,QWORD PTR [rsp+0x8]
+          mov r15,QWORD PTR [rsp]
           mov r9,rsi
           mov rsi,rdi
           mov rdi,r9
@@ -190,7 +186,7 @@ L8:
           mov rdx,rsi
           mov rcx,rdi
 L9:
-    1.00  add rsp,0x10
+    1.00  add rsp,0x8
     1.00  ret
 L10:
        ·  mov eax,0x0
@@ -306,12 +302,12 @@ L19:
        ·  add rsp,0x8
        ·  ret
 a call starts here:
-       ·  cld
        ·  call L10
        ·  cmp eax,0x0
        ·  jne L17
           ud2
-          nop WORD PTR [rax+rax*1+0x0]
+          cs nop WORD PTR [rax+rax*1+0x0]
+          nop DWORD PTR [rax+0x0]
 ```
 
-`instructions` in bench/programs.toml is 156.27 for this machine code.
+`instructions` in bench/programs.toml is 154.26 for this machine code.

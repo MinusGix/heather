@@ -1,0 +1,90 @@
+// More unknowns than equations: then `A * x ≈ 0` has an answer apart from 0.
+//
+// So a matrix with a left inverse has at least as many rows as columns, and one with an inverse is a square. That is why all
+// bases of a space have the same size.
+export import self::solve;
+import std::algebra::ring;
+import std::core;
+
+fn Matrix::without_row<K>({ m, n: ℕ }, A: Matrix<K, Succ(m), n>, p: ℕ) → Matrix<K, m, n> { Matrix { entry: λ i => if i < p { A.entry(i) } else { A.entry(Succ(i)) } } }
+
+// What holds for the rows of `A.without_row(p)` holds for all rows of `A` but `p`.
+theorem Matrix::other_rows<K: Semiring>({ m, n: ℕ }, A: Matrix<K, Succ(m), n>, p: ℕ, x: Vector<K, n>, inside: p < Succ(m), rest: A.without_row(p) * x ≈ 0, i: ℕ, row: i < Succ(m), other: ¬(i = p)): (A * x)[i] ≈ 0 {
+    if low: i < p {
+        have at_i := rest(i, 0, by omega, by omega);
+        rw(Matrix::mul, Matrix::without_row, Condition::taken(low)) in at_i;
+        at_i
+    } else {
+        match i {
+            0 => false_elim(by omega),
+            h + 1 => {
+                have high: ¬(h < p) := by omega;
+                have at_h := rest(h, 0, by omega, by omega);
+                rw(Matrix::mul, Matrix::without_row, Condition::skipped(high)) in at_h;
+                at_h
+            },
+        }
+    }
+}
+
+// `x` isn't 0, since one of its entries is 1.
+theorem Matrix::more_unknowns<K: CommRing + DecidableField>({ m, n: ℕ }, A: Matrix<K, m, n>, more: m < n): ∃ x: Vector<K, n>, A * x ≈ 0 ∧ ∃ j: ℕ, j < n ∧ x.entry(j, 0) ≈ 1 {
+    match n generalizing (m, A) {
+        0 => false_elim(by omega),
+        k + 1 with (fewer) => match find_inverse(λ i => A.entry(i, 0), m) {
+            // The first column is 0, so the first unknown can be 1.
+            Inr(zero) => {
+                let others: Vector<K, k> := 0;
+                have nothing: A.others() * others ≈ 0 := Matrix::mul_zero;
+                ⟨Vector::on_top(1, others), Vector::ext(λ i row => calc {
+                    (A * Vector::on_top(1, others))[i] ≈ A[i, 0] * 1 + (A.others() * others)[i] := A.mul_on_top(1, others, i, row),
+                    ≈ 0 := by ring(zero(i, row), nothing(i, 0, row, by omega)),
+                }), 0, by omega, K.refl(1)⟩
+            },
+            Inl(⟨p, inside, d, inverse⟩) => match m generalizing (A) {
+                0 => false_elim(by omega),
+                l + 1 => {
+                    let c: ℕ → K := λ i => A.entry(i, 0) * d;
+                    let less := A.others().take_row(p, c);
+                    have ⟨x, right, j, column, one⟩ := fewer(l, less.without_row(p), by omega);
+                    have zero: ∀ i: ℕ, ∀ row: i < Succ(l), (A.others() * x)[i] - c(i) * (A.others() * x)[p] ≈ 0 := λ i row => if same: i = p {
+                        rw(same);
+                        by ring(inverse)
+                    } else { K.trans(K.symm(A.others().mul_take_row(p, c, x, i, 0, row, by omega)), less.other_rows(p, x, inside, right, i, row, same)) };
+                    let first := -((A.others() * x)[p] * d);
+                    ⟨Vector::on_top(first, x), Vector::ext(λ i row => calc {
+                        (A * Vector::on_top(first, x))[i] ≈ A[i, 0] * first + (A.others() * x)[i] := A.mul_on_top(first, x, i, row),
+                        ≈ 0 := by ring(zero(i, row)),
+                    }), Succ(j), by omega, one⟩
+                },
+            },
+        },
+    }
+}
+
+// # The size of an inverse
+
+// `B * (A * X)` is `X`, and it is 0.
+theorem Matrix::zero_of_left_inverse<K: Semiring>({ m, n, p: ℕ }, A: Matrix<K, m, n>, B: Matrix<K, n, m>, left: B * A ≈ Matrix::identity, X: Matrix<K, n, p>, gone: A * X ≈ 0): X ≈ 0 {
+    have both: B * (A * X) ≈ X := {
+        rw(-Matrix::mul_assoc(B, A, X), left, Matrix::identity_mul);
+        Matrix::setoid.refl
+    };
+    rw(gone, Matrix::mul_zero) in both;
+    Matrix::setoid.symm(both)
+}
+
+// Nothing but 0 becomes 0, so there can't be more columns than rows.
+theorem Matrix::left_inverse_size<K: CommRing + DecidableField>({ m, n: ℕ }, A: Matrix<K, m, n>, B: Matrix<K, n, m>, left: B * A ≈ Matrix::identity): n <= m {
+    if more: m < n {
+        have ⟨x, gone, j, inside, one⟩ := A.more_unknowns(more);
+        have nothing: x ≈ 0 := Matrix::zero_of_left_inverse(A, B, left, x, gone);
+        false_elim(K.one_ne_zero(K.trans(K.symm(one), nothing(j, 0, inside, by omega))))
+    } else { by omega }
+}
+
+theorem Matrix::inverse_is_square<K: CommRing + DecidableField>({ m, n: ℕ }, A: Matrix<K, m, n>, B: Matrix<K, n, m>, left: B * A ≈ Matrix::identity, right: A * B ≈ Matrix::identity): m = n {
+    have wide := A.left_inverse_size(B, left);
+    have tall := B.left_inverse_size(A, right);
+    by omega
+}

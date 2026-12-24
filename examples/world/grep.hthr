@@ -39,26 +39,27 @@ theorem poem: {
     out = b"a rose is a rose\na rose"
 } { Refl() }
 
-theorem joined_filter(ts: List<Text>, keep: Text → Bool): joined(map(ts, λ t => if keep(t) { t } else { b"" })) = joined(filter(ts, keep)) {
-    match ts {
-        Nil => Refl(),
-        Cons(t, rest) => by ground(joined, joined_filter(rest, keep), filter, map),
-    }
-}
-
 // What comes out are the lines of the file that have the word, in order.
 theorem grep_adds<R: Read, W: Writes>(word: Text, input: R, out: W): {
     let was := out.text;
     let all := contents(input);
     grep(word, &mut input, &mut out);
-    out.text = was ++ joined(filter(lines(all), has(word)))
+    out.text = was ++ (filter(lines(all), has(word))).flatten
 } {
-    rw(each_adds(grep::loop(word), Refl(), λ out => W.text(out), λ line => if has(word, line) { line } else { b"" }, λ line out => by ground(W.adds(_, _), append_nil), coming(Lines::new(input)), out), lines_come(input), joined_filter(lines(contents(input)), has(word)));
+    let adds := λ(line: Text) => if has(word, line) { line } else { b"" };
+    let each := each_adds(grep::loop(word), Refl(), λ out => W.text(out), adds, λ line out => by ground(W.adds(_, _), append_nil), coming(Lines::new(input)), out);
+    rw(each, lines_come(input), List::flatten_filter(lines(contents(input)), has(word)));
     Refl()
 }
 
 // # The program
-fn main<R: Read, W: Write, E: Write>(args: List<Text>, input: &mut R, out: &mut W, errors: &mut E) → u8 {
+fn main<R: Read, W: Write, E: Write>(
+    args: List<Text>,
+    input: &mut R,
+    out: &mut W,
+    errors: &mut E,
+) → u8
+{
     match args {
         Cons(word, Nil) => {
             grep(word, &mut input, &mut out);
@@ -76,9 +77,9 @@ fn main<R: Read, W: Write, E: Write>(args: List<Text>, input: &mut R, out: &mut 
 theorem grep_on_linux<R: Gives, W: Takes, E: Write>(word: Text, input: R, out: W, errors: E): {
     let mut found := File { raw: out };
     let status := run(Program { main: main([word]) }, File { raw: input }, &mut found, &mut errors);
-    status = 0 → W.sent(found.raw) = W.sent(out) ++ joined(filter(lines(R.rest(input)), has(word)))
+    status = 0 → W.sent(found.raw) = W.sent(out) ++ (filter(lines(R.rest(input)), has(word))).flatten
 } {
     let from := File { raw: input };
     let to := File { raw: out };
-    zero_means_all(Program { main: main([word]) }, λ t => joined(filter(lines(t), has(word))), from, to, errors, λ _ => ⟨lines_drain(Input::new(from)), grep_adds(word, Input::new(from), writer(to))⟩)
+    zero_means_all(Program { main: main([word]) }, λ t => (filter(lines(t), has(word))).flatten, from, to, errors, λ _ => ⟨lines_drain(Input::new(from)), grep_adds(word, Input::new(from), writer(to))⟩)
 }

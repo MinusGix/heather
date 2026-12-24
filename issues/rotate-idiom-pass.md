@@ -12,7 +12,7 @@ Heather's source has no rotate for `u32` and `u64` that the compiler knows, so p
 
 ```
 fn turn(x: u32) → u32 { (x >> 6) | (x << 26) }
-fn turn_native → Native(turn) { by read }
+fn turn::native → Native(turn) { by read }
 ```
 
 This compiles today, to 12 bytes: two shifts, a copy and an `or`. It should be one `ror`. SHA-256 has six rotates in each round. In the old

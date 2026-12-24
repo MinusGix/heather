@@ -1,64 +1,62 @@
-// The program that writes "Hello!\n", from Heather to the machine that runs it. `read` doesn't
-// make this code from the function yet, so it is written here in the compiler's own language.
+// The program that writes "Hello!\n", from Heather to the machine that runs it.
 import std::core;
 import std::num::nat;
-import std::data::bitvec::core;
-import std::data::list::list;
 import std::world::linux::{ Send };
+import std::world::output;
 import std::world::thing;
 import x86::Config::Config;
-import x86::Thread::Outside;
 import x86::Thread::Proceeds;
 import x86::Thread::Start;
 import x86::Thread::Talks;
 import x86::Thread::Theorem;
 import x86::Thread::WholeRun;
-import native::table;
 import native::value;
 import native::outside;
-import native::scope;
-import native::op;
 import native::code;
 import native::given;
 import native::program;
 import native::native;
+import native::native::{ Native };
+import native::forms;
+import native::lent;
 import native::whole;
-import native::optimize::write;
 import native::optimize::standard;
 import native::machine::target;
-import native::machine::given;
+import native::machine::arrives;
 import native::machine::compiled;
 import native::machine::main;
+import native::machine::room;
+import native::machine::names;
+import native::machine::parts;
+
+fn hello(out: &mut Output) {
+    let _ := out.send(b"Hello!\n");
+}
+
+fn hello::native → Native(hello) { by read }
 
 namespace Native {
-    fn hello<F: Send>(out: &mut F) {
-        let _ := out.send(b"Hello!\n");
-    }
-
-    fn hello_part → Part {
-        let W := [Ty::word(Width::w64), Ty::thing(Lent::output)];
-        let f := main_routine(1000, 0, [Lent::output]);
-        let ts := Table::of_list(f.params);
-        let send := Given::routine(Given::asks(LinuxCall::write(Sink::output)));
-        let text := Op::data(Width::w8, b"Hello!\n");
-        let with_text := Table::push(ts, Ty::buffer(Width::w8));
-        Part::mk(f, Optimize::set_at(f.ways, ts, text, Nil, Native::Code::block(f.ways, with_text, W, Optimize::call_at(Cons(W, f.ways), with_text, send, [0, 1], (In::here(f.ways, W), ())), Optimize::jump_at(f.ways, _, _, In::here(Nil, _), [3]))))
-    }
-
-    fn hello_program → Standalone { Standalone { target: Target::usual, rules: usual_rules, parts: [hello_part], name: 1000, buffer: 0, lends: [Lent::output], depth: 1 } }
+    fn hello_program → Standalone { Standalone { target: Target::usual, rules: usual_rules, parts: [part(hello::native), part(write::native)], name: hello::native.routine.name, room: Room::none, lent: [Lent::output], status: false } }
 
     theorem hello_ok: hello_program.ok = true { Refl() }
 
-    // The code does what the function says.
-    theorem hello_does: hello_program.Does(leaves_output(hello)) {
-        Standalone::Does::mk(⟨_, Refl()⟩, λ o _ _ => {
-            let sent := Thing::ask(o.thing(About::output), Linux::Request::write(1, b"Hello!\n"));
-            (le_of_leb(_, _, Refl()), ⟨Inl((sent.fst.word, (sent.snd, ()))), (⟨_, (Refl(), Refl())⟩, Refl())⟩)
-        })
+    // What the function says about the things of the program: only the output is another one
+    // afterwards.
+    fn hello_main → hello_program.Main { λ o => ((hello(Output { thing: o.thing(About::output) })).thing, ()) }
+
+    // The code does that.
+    theorem hello_does: hello_program.Does(hello_main) {
+        let program := program_of(hello_program.parts);
+        have writes: LinkedCode(_, _, write::native, program) := link(write::native, program, Refl(), Refl());
+        have linked: LinkedCode(_, _, hello::native, program) := link(hello::native, program, Refl(), (writes, ()));
+        Standalone::Does::mk(⟨_, Refl()⟩, λ o _ _ => runs(hello::native, program, linked)(Output { thing: o.thing(About::output) }, ((), ())))
     }
 
     // **From `out.send(b"Hello!\n")` to the machine.** Linux started the file with whatever
     // arguments, and gives whatever answers. Then the program asks it to write "Hello!\n" to
     // the output, and after that for its end. It gets to both.
-    theorem hello_on_machine({ n: Nat }, { cfg: Config(n) }, { command: Command }, started: Process(n, cfg, hello_program.file, command), { calls: History }, { u: Nat }, did: started.Did(calls, u)): started.Next(World::Planned(World::writes(hello)), calls, u) { hello_program.on_machine(leaves_output(hello), hello_does, hello_ok, (World::writes(hello)).asks, plans_output(hello), started, did) }
+    theorem hello_on_machine({ n: Nat }, { cfg: Config(n) }, { command: Command }, started: Process(n, cfg, hello_program.file, command), { calls: History }, { u: Nat }, did: started.Did(calls, u)): started.Next(World::Planned(hello_program.plan(hello_main)), calls, u) { hello_program.on_machine(hello_main, hello_does, hello_ok, started, did) }
+
+    // This is all that it asks for, if these are the answers.
+    theorem hello_asks(answers: About → List<Linux::Reply>): hello_program.plan(hello_main).asks(answers, About::output) = [Linux::Request::write(1, b"Hello!\n")] { World::asks_one(World::start(answers).thing(About::output), Linux::Request::write(1, b"Hello!\n")) }
 }

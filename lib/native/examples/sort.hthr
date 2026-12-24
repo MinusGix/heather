@@ -19,4 +19,4 @@ fn sort(xs: List<u8>, n: u64, room: n.toNat() <= len(xs)) → List<u8> {
     to.items
 }
 
-fn sort_native → Native(sort) { by read }
+fn sort::native → Native(sort) { by read }

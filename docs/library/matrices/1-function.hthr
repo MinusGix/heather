@@ -8,21 +8,21 @@ import std::num::int;
 import std::num::int::ring;
 
 // # Sizes that are equal and not written alike
-fn Matrix::resize<K>({ m, n: ℕ }, A: Matrix<m, n, K>, p, q: ℕ, h: m = p := by omega, g: n = q := by omega) → Matrix<p, q, K> { Matrix { entry: A.entry } }
+fn Matrix::resize<K>({ m, n: ℕ }, A: Matrix<K, m, n>, p, q: ℕ, h: m = p := by omega, g: n = q := by omega) → Matrix<K, p, q> { Matrix { entry: A.entry } }
 
-fn turned<K>({ m, n: ℕ }, A: Matrix<m + n, 2, K>) → Matrix<n + m, 2, K> { A.resize(n + m, 2) }
+fn turned<K>({ m, n: ℕ }, A: Matrix<K, m + n, 2>) → Matrix<K, n + m, 2> { A.resize(n + m, 2) }
 
-theorem turned_entry<K>({ m, n: ℕ }, A: Matrix<m + n, 2, K>, i, j: ℕ): (turned(A)).entry(i, j) = A.entry(i, j) { Refl() }
+theorem turned_entry<K>({ m, n: ℕ }, A: Matrix<K, m + n, 2>, i, j: ℕ): (turned(A)).entry(i, j) = A.entry(i, j) { Refl() }
 
-fn Matrix::beside<K>({ m, n, p: ℕ }, A: Matrix<m, n, K>, B: Matrix<m, p, K>) → Matrix<m, n + p, K> {
+fn Matrix::beside<K>({ m, n, p: ℕ }, A: Matrix<K, m, n>, B: Matrix<K, m, p>) → Matrix<K, m, n + p> {
     Matrix { entry: λ i j => if j < n { A.entry(i, j) } else { B.entry(i, j - n) } }
 }
 
-theorem Matrix::beside_assoc<K: Setoid>({ m, n, p, q: ℕ }, A: Matrix<m, n, K>, B: Matrix<m, p, K>, C: Matrix<m, q, K>):
+theorem Matrix::beside_assoc<K: Setoid>({ m, n, p, q: ℕ }, A: Matrix<K, m, n>, B: Matrix<K, m, p>, C: Matrix<K, m, q>):
     (A.beside(B)).beside(C).resize(m, n + (p + q)) ≈ A.beside(B.beside(C))
 {
     λ i j _ _ => {
-        rw(Matrix::at, Matrix::resize, Matrix::beside);
+        rw(Matrix::resize, Matrix::beside);
         if a: j < n {
             have b: j < n + p := by omega;
             rw(Condition::taken(b));
@@ -47,7 +47,7 @@ fn power(n: ℕ) → List<List<Int>> {
     match n {
         0 => [[1, 0], [0, 1]],
         m + 1 => {
-            let before: Matrix<2, 2, Int> := Matrix { entry: λ i j => or_pad(nth(or_pad(nth(power(m), i), Nil), j), 0) };
+            let before: Matrix<Int, 2, 2> := Matrix { entry: λ i j => or_pad(nth(or_pad(nth(power(m), i), Nil), j), 0) };
             (before.mul(Matrix::of([[1, 1], [1, 0]]))).rows
         },
     }

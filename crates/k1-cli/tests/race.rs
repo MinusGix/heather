@@ -8,3 +8,13 @@ fn programs_in_bench_give_the_answers_of_c() {
     let said = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
     assert!(out.status.success() && said.contains("all versions give the same answers"), "{}\n{said}", out.status);
 }
+
+/// `compiled.hthr` joins two theorems: the program computes the product of the matrices, and
+/// the machine code computes what the program does.
+#[test]
+fn matmul_in_machine_code_is_the_product_of_matrices() {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+    let out = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(root)
+        .args(["check", "--deny-axioms", "--cache", "target/k1-cache", "bench/programs/matmul/compiled.hthr"]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8([out.stdout, out.stderr].concat()).unwrap());
+}

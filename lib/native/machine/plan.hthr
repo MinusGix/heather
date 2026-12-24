@@ -81,6 +81,30 @@ namespace Native {
         }
     }
 
+    // How many registers these take for themselves, beside those of the words that they use: one
+    // for each constant that has to be loaded, and one for a word that has to move out of
+    // register 1.
+    fn own_registers(ws: List<Want>) → List<Arg> → Nat {
+        match ws {
+            Nil => λ _ => 0,
+            Cons(w, _) with (rest) => λ xs => match xs {
+                Nil => 0,
+                Cons(x, xs) => match w {
+                    count => Succ(rest(xs)),
+                    in_reg => match x {
+                        imm(_) => Succ(rest(xs)),
+                        at_(_) => rest(xs)
+                    },
+                    anywhere => match x {
+                        imm(_) => Succ(rest(xs)),
+                        at_(_) => rest(xs)
+                    },
+                    _ => rest(xs)
+                }
+            }
+        }
+    }
+
     // ## Words that are needed
     // The ones that are used soonest come first.
     fn Needs → Sort { List<Nat> }
@@ -210,6 +234,18 @@ namespace Native {
         }
     }
 
+    fn any_may_change → List<Nat> { [0, 1, 2, 3, 4, 5, 6, 7, 8] }
+
+    fn holds_needed(hs: Know(), needs: Needs(), p: Nat) → Bool {
+        match hs {
+            Nil => false,
+            Cons(h, _) with (rest) => either(rest, match h.snd {
+                imm(_) => false,
+                at_(k) => and_then(same(h.fst, p), within(k, needs))
+            })
+        }
+    }
+
     // A slot that is free. The first `up` are for the arguments of calls.
     fn slot_for(up: Nat, hs: Know(), needs: Needs(), taken: List<Nat>) → Nat { free_slot(hs, needs, taken)(Succ(len(hs) + len(taken)))(15 + up) }
 
@@ -239,7 +275,9 @@ namespace Native {
             None => None,
             Some(p) => way(good(p), Some(p), None)
         };
-        match or_else(hinted, find_first(registers(), good)) {
+        // One that is empty is better than a second place of a word that is needed again.
+        let empty := λ(p: Nat) => and_then(good(p), Bool::not(holds_needed(hs, needs, p)));
+        match or_else(hinted, or_else(find_first(any_may_change(), empty), find_first(registers(), good))) {
             Some(p) => Moved::mk(Nil, hs, p),
             None => match last_used(hs, needs, taken) {
                 None => Moved::mk(Nil, hs, 0),
@@ -453,6 +491,54 @@ namespace Native {
         }
     }
 
+    fn can_turn(o: WordOp) → Bool {
+        match o {
+            alu(o, size, _, _) => turns(o, size),
+            times(size, _, _) => no_rest(Size16Up::size(size)),
+            _ => false
+        }
+    }
+
+    fn can_be_address(o: WordOp) → Bool {
+        match o {
+            alu(o, size, _, _) => whole_sum(o, size),
+            _ => false
+        }
+    }
+
+    // The first operand is needed later. Then the result can go over the second one, or a sum
+    // to a register of its own. Neither takes a copy.
+    fn no_copy(up: Nat, o: WordOp, x, y: Arg, s: Set_, later: Needs(), hint: Option<Nat>) → Option<Ready> {
+        match y {
+            imm(_) => None,
+            at_(q) => match place_for(s.hs, x) {
+                None => None,
+                Some(p) => {
+                    let xs := put_first(s.xs, Arg::at_(p));
+                    way(and_then(can_turn(o), and_then(is_reg(q), free(s.hs, later, q))), Some(Ready::mk(Nil, xs, q, s.hs)), way(and_then(can_be_address(o), and_then(is_reg(p), is_reg(q))), {
+                        let r := some_register(up, s.hs, later, Nil, hint);
+                        Some(Ready::mk(r.cs, xs, r.at_, r.hs))
+                    }, None))
+                }
+            }
+        }
+    }
+
+    // The result can't go where an operand is that is read after the first one was put in its
+    // place. So a constant or a copy to start with takes a register more.
+    fn op_registers(o: WordOp, later: Needs()) → Nat {
+        let ws := op_wants(o);
+        let xs := op_args(o);
+        let starts := match xs {
+            Cons(x, Cons(_, _)) => and_then(owns_first(ws), match x {
+                imm(_) => true,
+                at_(k) => and_then(within(k, later), Bool::not(can_turn(o)))
+            }),
+            _ => false
+        };
+        way(starts, 1, 0) + own_registers(ws)(xs)
+    }
+
     // `later` are the words that are needed after the operation.
     fn ready(up: Nat, o: WordOp, hs: Know(), later: Needs(), hint: Option<Nat>) → Ready {
         let ws := op_wants(o);
@@ -469,9 +555,12 @@ namespace Native {
             };
             match there {
                 Some(p) => Ready::mk(start, put_first(s.xs, Arg::at_(p)), p, s.hs),
-                None => {
-                    let m := bring(up, s.hs, x, needs, s.taken, hint);
-                    Ready::mk(append(start, m.cs), put_first(s.xs, Arg::at_(m.at_)), m.at_, m.hs)
+                None => match no_copy(up, o, x, nth_arg(s.xs)(1), s, later, hint) {
+                    Some(r) => r with { cs = append(start, r.cs) },
+                    None => {
+                        let m := bring(up, s.hs, x, needs, s.taken, hint);
+                        Ready::mk(append(start, m.cs), put_first(s.xs, Arg::at_(m.at_)), m.at_, m.hs)
+                    }
                 }
             }
         }, {
@@ -802,8 +891,7 @@ namespace Native {
     // What is known of code before anyone has chosen its places.
     struct Later {
         needs: Needs(),
-        // The most words that wait for their use at one point, with one more for what an
-        // instruction takes for itself.
+        // The most registers that are in use at one point.
         most: Nat,
         // The words that are needed after a call from before it, and the registers that all
         // calls keep.
@@ -819,12 +907,12 @@ namespace Native {
 
     fn before_vec(r: Later, needs, vecs: Needs(), more: Nat, given_: (Nat → Know()) → Made_) → Later { Later::mk(needs, larger(word_count(needs, vecs) + more, r.most), r.across, r.keeps, vecs, given_) }
 
-    // One instruction more.
+    // One instruction more, that takes `more` registers for itself.
     fn before(r: Later, needs: Needs(), more: Nat, given_: (Nat → Know()) → Made_) → Later { before_vec(r, needs, r.vecs, more, given_) }
 
-    fn both_ways(a, b: Later, needs: Needs(), given_: (Nat → Know()) → Made_) → Later {
+    fn both_ways(a, b: Later, needs: Needs(), more: Nat, given_: (Nat → Know()) → Made_) → Later {
         let vecs := joined_needs(a.vecs, b.vecs);
-        Later::mk(needs, larger(Succ(word_count(needs, vecs)), larger(a.most, b.most)), append(a.across, b.across), those(a.keeps, λ p => within(p, b.keeps)), vecs, given_)
+        Later::mk(needs, larger(word_count(needs, vecs) + more, larger(a.most, b.most)), append(a.across, b.across), those(a.keeps, λ p => within(p, b.keeps)), vecs, given_)
     }
 
     // What later code can use: the words that it needs, and constants that a register happens
@@ -1043,14 +1131,35 @@ namespace Native {
         }
     }
 
-    // The words that code uses, and not only passes on. Some are in it several times.
-    fn reads(c: WordFlow()) → List<Nat> → List<Nat> {
+    // Labels in a part that can also go to `here`.
+    fn or_here(here: Bool, goal: Nat → Bool) → Nat → Bool {
+        λ l => match l {
+            Zero => here,
+            Succ(l) => goal(l)
+        }
+    }
+
+    // Can this code go to a label of these?
+    fn comes_to(c: WordFlow()) → (Nat → Bool) → Bool {
         match c {
-            go(_) => λ ks => ks,
-            run(i, _) with (rest) => λ ks => words_among(step_reads(i), rest(ks)),
-            branch(q, _, _) with (yes, no) => λ ks => words_among([q.left, q.right], yes(no(ks))),
-            block(_, _) with (first, then) => λ ks => first(then(ks)),
-            repeat(_) with (body) => body
+            go(l) => λ goal => goal(l),
+            run(_, _) with (rest) => rest,
+            branch(_, _, _) with (yes, no) => λ goal => either(yes(goal), no(goal)),
+            block(_, _) with (first, then) => λ goal => first(or_here(then(goal), goal)),
+            repeat(_) with (body) => λ goal => body(or_here(false, goal))
+        }
+    }
+
+    // The words that code uses, and not only passes on, on its way to a label of these. Some
+    // are in it several times. The code after a loop can stand in the loop, where it is left,
+    // and what is used there isn't used in a round.
+    fn reads(c: WordFlow()) → (Nat → Bool) → List<Nat> → List<Nat> {
+        match c {
+            go(_) => λ _ ks => ks,
+            run(i, next) with (rest) => λ goal ks => way(comes_to(next)(goal), words_among(step_reads(i), rest(goal)(ks)), ks),
+            branch(q, a, b) with (yes, no) => λ goal ks => way(either(comes_to(a)(goal), comes_to(b)(goal)), words_among([q.left, q.right], yes(goal)(no(goal)(ks))), ks),
+            block(_, b) with (first, then) => λ goal ks => first(or_here(comes_to(b)(goal), goal))(then(goal)(ks)),
+            repeat(a) with (body) => λ goal ks => way(comes_to(a)(or_here(false, goal)), body(or_here(true, goal))(ks), ks)
         }
     }
 
@@ -1059,7 +1168,7 @@ namespace Native {
     // before it starts. One of these is what the caller has in `rbx`. The words that the
     // loop uses, and that have to live through a call in it, get the registers that calls keep.
     fn in_loop(again: Needs(), a: Later, body: WordFlow(), hs: Know()) → Nat → Liking {
-        let used := reads(body)(Nil);
+        let used := reads(body)(or_here(true, λ _ => false))(Nil);
         let has_register := λ(k: Nat) => match place_for(hs, Arg::at_(k)) {
             None => false,
             Some(p) => is_reg(p)
@@ -1087,7 +1196,7 @@ namespace Native {
         match c {
             go(l) => λ of => {
                 let x := of(l);
-                Later::mk(x.words, Succ(word_count(x.words, x.vecs)), Nil, registers(), x.vecs, λ ends => Made_::mk(hint_in(ends(l)), λ hs => Plan::go(arrange(up, x.vecs, ends(l))(fuel_for(ends(l)))(hs).cs)))
+                Later::mk(x.words, word_count(x.words, x.vecs), Nil, registers(), x.vecs, λ ends => Made_::mk(hint_in(ends(l)), λ hs => Plan::go(arrange(up, x.vecs, ends(l))(fuel_for(ends(l)))(hs).cs)))
             },
             run(i, _) with (rest) => λ of => {
                 let r := rest(of);
@@ -1110,7 +1219,7 @@ namespace Native {
                     },
                     address(d, _) => {
                         let later := without(r.needs, d);
-                        before(r, later, 1, λ ends => {
+                        before(r, later, 0, λ ends => {
                             let m := r.given_(ends);
                             Made_::mk(m.hints, λ hs => {
                                 let x := some_register(up, hs, later, Nil, m.hints(d));
@@ -1121,7 +1230,7 @@ namespace Native {
                     simple(i) => match i {
                         def(d, o) => {
                             let later := without(r.needs, d);
-                            before(r, arg_needs(op_args(o), later), 1, λ ends => {
+                            before(r, arg_needs(op_args(o), later), op_registers(o, later), λ ends => {
                                 let m := r.given_(ends);
                                 let first := way(owns_first(op_wants(o)), nth_arg(op_args(o))(0), zero_arg());
                                 Made_::mk(λ k => or_else(m.hints(k), way(owns(first, k), m.hints(d), None)), λ hs => {
@@ -1132,7 +1241,7 @@ namespace Native {
                         },
                         moves(ms) => {
                             let old := needs_moved(ms, r.needs);
-                            before_vec(r, old, needs_moved(ms, r.vecs), 1, λ ends => {
+                            before_vec(r, old, needs_moved(ms, r.vecs), 0, λ ends => {
                                 let m := r.given_(ends);
                                 Made_::mk(λ k => or_else(moved_hint(ms, k, m.hints), m.hints(k)), λ hs => {
                                     let x := place_constants(up, ms, r.needs, old, m.hints)(hs)(Nil);
@@ -1143,7 +1252,7 @@ namespace Native {
                         store(size, a, v) => {
                             let xs := Cons(v, at_args(a));
                             let needs := arg_needs(xs, r.needs);
-                            before(r, needs, 1, λ ends => {
+                            before(r, needs, own_registers([stored(size, v)])([v]), λ ends => {
                                 let m := r.given_(ends);
                                 Made_::mk(m.hints, λ hs => {
                                     let x := set_up(up, [stored(size, v), Want::in_reg, Want::in_reg])(xs)(hs)(needs)(Nil);
@@ -1179,7 +1288,7 @@ namespace Native {
                 let b := right_(of);
                 let later := joined_needs(a.needs, b.needs);
                 let needs := arg_needs([q.left, q.right], later);
-                both_ways(a, b, needs, λ ends => {
+                both_ways(a, b, needs, own_registers([Want::in_reg, given_or_reg(q.size, q.right)])([q.left, q.right]), λ ends => {
                     let x := a.given_(ends);
                     let y := b.given_(ends);
                     Made_::mk(λ k => or_else(x.hints(k), y.hints(k)), λ hs => {
@@ -1191,7 +1300,7 @@ namespace Native {
             block(_, _) with (one, two) => λ of => {
                 let b := two(of);
                 let a := one(with_live(Live::mk(b.needs, b.vecs), of));
-                both_ways(a, b, a.needs, λ ends => {
+                both_ways(a, b, a.needs, 0, λ ends => {
                     let y := b.given_(ends);
                     // Hints for the first part, before it is known where the words will be.
                     Made_::mk(y.hints, λ hs => {

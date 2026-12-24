@@ -817,6 +817,11 @@ fn find_local_binder(ast: &Ast<'_>, pos: u32, target: &str) -> Option<(Span, Spa
                 find_in_expr(ast, *e, pos, target, best);
             }
             Expr::Sort(Some(e)) => find_in_expr(ast, *e, pos, target, best),
+            Expr::Format(values, _) => {
+                for &(_, x) in values {
+                    find_in_expr(ast, x, pos, target, best);
+                }
+            }
             Expr::Tuple(xs) => {
                 for &x in xs {
                     find_in_expr(ast, x, pos, target, best);

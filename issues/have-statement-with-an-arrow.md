@@ -1,6 +1,6 @@
 ---
 title: "`have h: P → a = b := …` doesn't parse"
-status: open
+status: closed
 labels: [syntax,have]
 area: language
 milestone: [none]
@@ -23,3 +23,7 @@ A function that gives a statement has the same trouble, but only with parenthese
 ## Done when
 
 `t` and `Q` check, and `have k := p;` is allowed or the message says why it isn't.
+
+## Log
+
+- 2026-12-24: Done, with [[equation-where-the-parser-stops]]. `have k := h;` without a statement checks too.

@@ -28,14 +28,14 @@ struct Counted<F> {
 }
 
 namespace Counted {
-    fn part(answer: Answer<Nat>, t: List<Byte>) → List<Byte> {
+    fn part(answer: Answer<Bits(64)>, t: List<Byte>) → List<Byte> {
         match answer {
-            Answer::did(n) => take(t, n),
+            Answer::did(n) => take(t, n.toNat()),
             _ => Nil
         }
     }
 
-    fn send<F: Send>(self: &mut Counted<F>, t: List<Byte>) → Answer<Nat> {
+    fn send<F: Send>(self: &mut Counted<F>, t: List<Byte>) → Answer<Bits(64)> {
         let answer := self.raw.send(t);
         self.sent := self.sent ++ part(answer, t);
         answer
@@ -88,11 +88,11 @@ namespace Told {
     fn sink_of(trouble: Option<Error>, out: Counted<Out>) → Sink { Sink { number: out.raw.number, answers: out.raw.thing.answers, broken: troubled(trouble) } }
 
     // Whether this answer to writing `t` ends the attempt, without all of `t` written.
-    fn ends(answer: Answer<Nat>, t: List<Byte>) → Bool {
+    fn ends(answer: Answer<Bits(64)>, t: List<Byte>) → Bool {
         match answer {
             Answer::interrupted => false,
             Answer::failed(_) => true,
-            Answer::did(n) => if 0 < n { if n <= len(t) { false } else { true } } else { true }
+            Answer::did(n) => if 0 < n { if n.toNat() <= len(t) { false } else { true } } else { true }
         }
     }
 
@@ -105,7 +105,7 @@ namespace Told {
     fn out(number: Bits(64), answers: List<Linux::Reply>, asked: List<Linux::Request>, sent: List<Byte>) → Counted<Out> { Counted { raw: Out { number: number, thing: Thing { answers: answers, asked: asked } }, sent: sent } }
 
     // The same behind the first answer, where `rest` are the others.
-    record Goes(number: Bits(64), rest: List<Linux::Reply>, asked: List<Linux::Request>, t: List<Byte>, answer: Answer<Nat>, got: Pair<Option<Error>, Counted<Out>>) {
+    record Goes(number: Bits(64), rest: List<Linux::Reply>, asked: List<Linux::Request>, t: List<Byte>, answer: Answer<Bits(64)>, got: Pair<Option<Error>, Counted<Out>>) {
         sink: sink_of(got.fst, got.snd) = (if ends(answer, t) { Sink { number: number, answers: rest, broken: true } } else { Sink::sent(number, rest, SendAll::rest(answer, t)) }),
         asked: got.snd.raw.thing.asked = asked ++ Cons(Linux::Request::write(number, t), SendAll::calls(number, rest, SendAll::rest(answer, t))),
     }
@@ -130,10 +130,10 @@ namespace Told {
                 Cons(b, t) => {
                     let t := Cons(b, t);
                     let write := Linux::Request::write(number, t);
-                    let after := λ(answer: Answer<Nat>) => out(number, rest, asked ++ [write], sent ++ Counted::part(answer, t));
+                    let after := λ(answer: Answer<Bits(64)>) => out(number, rest, asked ++ [write], sent ++ Counted::part(answer, t));
                     have stops: (asked ++ [write]) = asked ++ Cons(write, SendAll::calls(number, rest, Nil)) := by rw(SendAll::no_calls(number, rest));
                     have goes: (sent, t': List<Byte>) → Sent(number, rest, asked ++ [write], t', File::send_all(out(number, rest, asked ++ [write], sent), t')) := λ sent t' => later(asked ++ [write], sent, t');
-                    have one: (answer: Answer<Nat>) → Goes(number, rest, asked, t, answer, SendAll::goes_on(t, settled((answer, after(answer)), λ after => File::send_some(after, t)))) := λ answer => match answer {
+                    have one: (answer: Answer<Bits(64)>) → Goes(number, rest, asked, t, answer, SendAll::goes_on(t, settled((answer, after(answer)), λ after => File::send_some(after, t)))) := λ answer => match answer {
                         Answer::interrupted => {
                             have next := goes(sent ++ Nil, t);
                             rw(SendAll::all_once) in next;
@@ -141,8 +141,8 @@ namespace Told {
                         },
                         Answer::failed(_) => Goes(sink = Refl(), asked = stops),
                         Answer::did(n) => if some: 0 < n {
-                            if whole: n <= len(t) {
-                                have next := goes(sent ++ take(t, n), drop(t, n));
+                            if whole: n.toNat() <= len(t) {
+                                have next := goes(sent ++ take(t, n.toNat()), drop(t, n.toNat()));
                                 Goes(sink = next.sink, asked = chain(next.asked, append_assoc(asked, [write], _)))
                             } else { Goes(sink = Refl(), asked = stops) }
                         } else { Goes(sink = Refl(), asked = stops) }
@@ -393,7 +393,7 @@ struct Shelf {
 namespace Shelf {
     fn new(answers: List<Linux::Reply>, files: Nat → List<Linux::Reply>) → Shelf { Shelf { thing: Thing { answers: answers, asked: Nil }, files: files, count: 0, asked: λ _ => Nil } }
 
-    fn given(self: &mut Shelf, number: Bits(64), answer: Answer<Nat>) → Answer<OpenFile> {
+    fn given(self: &mut Shelf, number: Bits(64), answer: Answer<Bits(64)>) → Answer<OpenFile> {
         match answer {
             Answer::did(_) => {
                 let place := self.count;
@@ -423,7 +423,7 @@ namespace Shelf {
                     Cons(a, rest) => {
                         let from := Shelf { thing: Thing { answers: Cons(a, rest), asked: asked' }, files: files, count: count, asked: asked };
                         let after := Shelf { thing: Thing { answers: rest, asked: asked' ++ [Opens::open(name)] }, files: files, count: count, asked: asked };
-                        have any: (answer: Answer<Nat>) → Answer::Less(λ d => List::length(d.thing.answers), from, Shelf::given(after, a.word, answer)) := λ answer => match answer {
+                        have any: (answer: Answer<Bits(64)>) → Answer::Less(λ d => List::length(d.thing.answers), from, Shelf::given(after, a.word, answer)) := λ answer => match answer {
                             Answer::did(_) => (),
                             Answer::interrupted => le_refl(Succ(List::length(rest))),
                             Answer::failed(_) => ()
@@ -474,7 +474,7 @@ namespace Shelf {
             Nil => chain(once(_), Refl()),
             Cons(a, rest) with (later) => {
                 let after := Shelf { thing: Thing { answers: rest, asked: before ++ [Opens::open(name)] }, files: files, count: count, asked: asked };
-                have any: (answer: Answer<Nat>) → settled(given(after, a.word, answer), λ d => tries(d, name)) = opened(Opens::once(name, a, answer, rest, Opens::of(name, rest)), before, files, count, asked) := λ answer => match answer {
+                have any: (answer: Answer<Bits(64)>) → settled(given(after, a.word, answer), λ d => tries(d, name)) = opened(Opens::once(name, a, answer, rest, Opens::of(name, rest)), before, files, count, asked) := λ answer => match answer {
                     Answer::did(_) => Refl(),
                     Answer::interrupted => chain(later(before ++ [Opens::open(name)]), once_more(Opens::of(name, rest), Opens::open(name), before, files, count, asked)),
                     Answer::failed(_) => Refl()

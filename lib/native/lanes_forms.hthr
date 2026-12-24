@@ -4,12 +4,17 @@
 // `BitVec::add` here too.
 import std::core;
 import std::data::bitvec::core;
-import std::data::lanes::core::{ Lanes, Lanes::all, Lanes::both, Lanes::load, Lanes::together };
+import std::data::lanes::apart::{ Lanes::apart::alike_one, Lanes::apart::alike_two, Lanes::apart::first_of_two, Lanes::apart::known_of_two, Lanes::apart::known_with, Lanes::apart::one_of_two, Lanes::apart::second_of_two, Lanes::apart::swapped, Lanes::apart::two_of_two, Lanes::apart::with_known };
+import std::data::lanes::bits::{ Lanes::bits };
+import std::data::lanes::core::{ Lanes, Lanes::all, Lanes::any, Lanes::both, Lanes::each, Lanes::load, Lanes::together };
+import std::data::lanes::write::{ Lanes::put };
+import std::data::list::written::{ stored };
 import std::num::operators;
 import self::table;
 import self::value;
 import self::op;
 import self::code;
+import self::lanes_words::{ Native::Form::at_most, Native::Form::complement_is, Native::Form::neg_is, Native::Form::top_bit, Native::Form::turned_over };
 import self::read;
 
 namespace Native {
@@ -33,6 +38,11 @@ namespace Native {
                 (along(|k: Nat| k + n <= len(xs), flip(p), there), chain(mapped(|k: Nat| neighbours(n, xs, k), p), neighbours_are(n, xs, k, there)))
             }
 
+            // They take the places from `k` on.
+            theorem store(xs: List<BitVec(bits(w))>, i: BitVec(64), x: Lanes<BitVec(bits(w)), n>, k: Nat, there: k + n <= len(xs), p: BitVec::toNat(i) == k): Computes(Op::lanes(n, LaneOp::store_lanes(w)), (xs, (i, (x, ()))), Lanes::put(xs, k, x, there)) {
+                (along(|k: Nat| k + n <= len(xs), flip(p), there), mapped(|k: Nat| stored(xs, k, x.items), p))
+            }
+
             // All lanes together, for the operations that may take them in any order.
             theorem sum(x: Lanes<BitVec(bits(w)), n>): Computes(Op::lanes(n, LaneOp::fold_lanes(Arith::plus, w)), (x, ()), Lanes::together(BitVec::add, BitVec::ofNat(0), x)) { ((), Refl()) }
 
@@ -41,6 +51,52 @@ namespace Native {
             theorem some(x: Lanes<BitVec(bits(w)), n>): Computes(Op::lanes(n, LaneOp::fold_lanes(Arith::either, w)), (x, ()), Lanes::together(BitVec::bor, BitVec::ofNat(0), x)) { ((), Refl()) }
 
             theorem parity(x: Lanes<BitVec(bits(w)), n>): Computes(Op::lanes(n, LaneOp::fold_lanes(Arith::differ, w)), (x, ()), Lanes::together(BitVec::bxor, BitVec::ofNat(0), x)) { ((), Refl()) }
+
+            // ## Comparisons
+            // SSE2 has an instruction for `==` and one for `<` with a sign, for words of up to 32 bits.
+            theorem equal(x, y: Lanes<BitVec(bits(w)), n>, h: leb(bits(w), 32) == true): Computes(Op::lanes(n, LaneOp::compare_lanes(Compare::equal, w)), (x, (y, ())), Lanes::both(BitVec::eq_bit, x, y)) { ((), Refl()) }
+
+            theorem signed_less(x, y: Lanes<BitVec(bits(w)), n>, h: leb(bits(w), 32) == true): Computes(Op::lanes(n, LaneOp::compare_lanes(Compare::signed_below, w)), (x, (y, ())), Lanes::both(BitVec::signed_lt_bit, x, y)) { ((), Refl()) }
+
+            // Without a sign there is none, and the top bits are turned over first.
+            theorem less(x, y: Lanes<BitVec(bits(w)), n>): Lanes::both(BitVec::unsigned_lt_bit, x, y) == Lanes::both(BitVec::signed_lt_bit, Lanes::both(BitVec::bxor, x, Lanes::all(n, top_bit(w))), Lanes::both(BitVec::bxor, y, Lanes::all(n, top_bit(w)))) {
+                let turned := |a: BitVec(bits(w))| BitVec::bxor(a, top_bit(w));
+                chain(Lanes::apart::alike_two(_, |a, b| BitVec::signed_lt_bit(turned(a), turned(b)), turned_over(w), x, y),
+                    chain(Lanes::apart::two_of_two(BitVec::signed_lt_bit, |a, _| turned(a), |_, b| turned(b), x, y),
+                        cong_args(Lanes::both(BitVec::signed_lt_bit),
+                            chain(Lanes::apart::two_of_two(BitVec::bxor, |a, _| a, |_, _| top_bit(w), x, y), cong_args(Lanes::both(BitVec::bxor), Lanes::apart::first_of_two(x, y), Lanes::apart::known_of_two(top_bit(w), x, y))),
+                            chain(Lanes::apart::two_of_two(BitVec::bxor, |_, b| b, |_, _| top_bit(w), x, y), cong_args(Lanes::both(BitVec::bxor), Lanes::apart::second_of_two(x, y), Lanes::apart::known_of_two(top_bit(w), x, y))))))
+            }
+
+            theorem not_more(x, y: Lanes<BitVec(bits(w)), n>): Lanes::both(BitVec::unsigned_le_bit, x, y) == Lanes::each(Bool::not, Lanes::both(BitVec::unsigned_lt_bit, y, x)) {
+                chain(Lanes::apart::alike_two(_, |a, b| Bool::not(BitVec::unsigned_lt_bit(b, a)), at_most(w), x, y),
+                    chain(Lanes::apart::one_of_two(Bool::not, |a, b| BitVec::unsigned_lt_bit(b, a), x, y), cong(Lanes::each(Bool::not), _, _, Lanes::apart::swapped(BitVec::unsigned_lt_bit, y, x))))
+            }
+
+            theorem complement(x: Lanes<BitVec(bits(w)), n>): Lanes::each(BitVec::complement, x) == Lanes::both(BitVec::bxor, x, Lanes::all(n, BitVec::all_ones())) {
+                chain(Lanes::apart::alike_one(_, _, complement_is(w), x), Lanes::apart::with_known(BitVec::bxor, x, BitVec::all_ones()))
+            }
+
+            theorem neg(x: Lanes<BitVec(bits(w)), n>): Lanes::each(BitVec::neg, x) == Lanes::both(BitVec::sub, Lanes::all(n, BitVec::ofNat(0)), x) {
+                chain(Lanes::apart::alike_one(_, _, neg_is(w), x), Lanes::apart::known_with(BitVec::sub, BitVec::ofNat(0), x))
+            }
+        }
+
+        // ## Answers
+        // A value of `Lanes<Bool, n>` comes from a comparison.
+        namespace answers(n: Nat) {
+            theorem and(x, y: Lanes<Bool, n>): Computes(Op::lanes(n, LaneOp::logic_lanes(Logic::and)), (x, (y, ())), Lanes::both(Bool::and, x, y)) { ((), Refl()) }
+
+            theorem or(x, y: Lanes<Bool, n>): Computes(Op::lanes(n, LaneOp::logic_lanes(Logic::or)), (x, (y, ())), Lanes::both(Bool::or, x, y)) { ((), Refl()) }
+
+            theorem xor(x, y: Lanes<Bool, n>): Computes(Op::lanes(n, LaneOp::logic_lanes(Logic::xor)), (x, (y, ())), Lanes::both(Bool::xor, x, y)) { ((), Refl()) }
+
+            theorem not(x: Lanes<Bool, n>): Computes(Op::lanes(n, LaneOp::invert_lanes), (x, ()), Lanes::each(Bool::not, x)) { ((), Refl()) }
+
+            theorem any(x: Lanes<Bool, n>): Computes(Op::lanes(n, LaneOp::any_lane), (x, ()), Lanes::any(x)) { ((), Refl()) }
+
+            // One bit for each lane, the first one lowest.
+            theorem as_word(w: Width, x: Lanes<Bool, n>, h: leb(n, 64) == true): Computes(Op::lanes(n, LaneOp::lane_bits(w)), (x, ()), Lanes::bits(x, m := bits(w))) { ((), Refl()) }
         }
 
         // The processor multiplies lanes of 16 bits.
@@ -65,6 +121,8 @@ namespace Native {
 
     register native Form::lanes::load;
 
+    register native Form::lanes::store;
+
     register native Form::lanes::sum;
 
     register native Form::lanes::product;
@@ -74,4 +132,28 @@ namespace Native {
     register native Form::lanes::some;
 
     register native Form::lanes::parity;
+
+    register native Form::lanes::equal;
+
+    register native Form::lanes::signed_less;
+
+    register native Form::lanes::less;
+
+    register native Form::lanes::not_more;
+
+    register native Form::lanes::complement;
+
+    register native Form::lanes::neg;
+
+    register native Form::answers::and;
+
+    register native Form::answers::or;
+
+    register native Form::answers::xor;
+
+    register native Form::answers::not;
+
+    register native Form::answers::any;
+
+    register native Form::answers::as_word;
 }
