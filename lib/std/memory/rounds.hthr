@@ -33,3 +33,8 @@ theorem Loop::words_done<S>({ n: u64 }, { body: (i: u64) → S → i < n → S }
     have at := Loop::count_by_next(BitVec::op_count(n := 64), n, body, l, same, i, s, (i, s), λ h => false_elim(stop(h)));
     at.trans(cong(λ(b: Bool) => Bool::select(b, Loop::run(l, (i, s)), s), _, _, decide_bit_of_not(Range::under(BitVec::op_count(n := 64), n, i), stop)))
 }
+
+// What each round keeps, all rounds from the `i`-th on keep.
+theorem Loop::words_keep<S>({ n: u64 }, { body: (i: u64) → S → i < n → S }, l: Loop<Pair<u64, S>, S>, same: l = Loop::count_by(BitVec::op_count(n := 64), n, body), Holds: S → Sort, keeps: ∀ i: u64, ∀ s: S, ∀ low: i < n, Holds(s) → Holds(body(i, s, low)), i: u64, s: S, start: Holds(s)): Holds(Loop::run(l, (i, s))) {
+    Loop::repeat_rule(l, same, λ p => Holds(p.snd), Holds, λ p low held => keeps(p.fst, p.snd, low, held), λ _ _ held => held, (i, s), start)
+}

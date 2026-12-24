@@ -383,7 +383,17 @@ namespace Native {
             // Steps that keep a value below another.
             rule theorem next_at_most(w: Width, x, z: BitVec(bits(w)), h: x < z): BitVec::unsigned_le_bit(x + 1, z) == true { leb_true(_, _, next_low(bits(w), x, z, h)) }
 
-            rule theorem less_at_most(w: Width, x, c, z: BitVec(bits(w)), kc: Constant(c), h: c <= x, b: x <= z): BitVec::unsigned_le_bit(x - c, z) == true { leb_true(_, _, le_trans(_, _, _, less_low(bits(w), x, c, h), b)) }
+            rule theorem at_most_sums(w: Width, x, y, c: BitVec(bits(w)), kc: Constant(c), hx: x <= 0 - 1 - c, hy: y <= 0 - 1 - c): BitVec::unsigned_le_bit(x + c, y + c) == BitVec::unsigned_le_bit(x, y) { same_yes(_, _, |l| leb_true(_, _, sums_at_most_back(bits(w), x, y, c, hx, hy, le_of_leb(_, _, l))), |l| leb_true(_, _, sums_at_most(bits(w), x, y, c, hx, hy, le_of_leb(_, _, l)))) }
+
+            rule theorem below_sums(w: Width, x, y, c: BitVec(bits(w)), kc: Constant(c), hx: x <= 0 - 1 - c, hy: y <= 0 - 1 - c): BitVec::unsigned_lt_bit(x + c, y + c) == BitVec::unsigned_lt_bit(x, y) { same_yes(_, _, |l| leb_true(_, _, sums_below_back(bits(w), x, y, c, hx, hy, le_of_leb(_, _, l))), |l| leb_true(_, _, sums_below(bits(w), x, y, c, hx, hy, le_of_leb(_, _, l)))) }
+
+            rule theorem at_most_differences(w: Width, x, y, c: BitVec(bits(w)), kc: Constant(c), some: ¬c == 0, hx: 0 - c <= x, hy: 0 - c <= y): BitVec::unsigned_le_bit(x + c, y + c) == BitVec::unsigned_le_bit(x, y) { same_yes(_, _, |l| leb_true(_, _, differences_at_most_back(bits(w), x, y, c, some, hx, hy, le_of_leb(_, _, l))), |l| leb_true(_, _, differences_at_most(bits(w), x, y, c, some, hx, hy, le_of_leb(_, _, l)))) }
+
+            rule theorem below_differences(w: Width, x, y, c: BitVec(bits(w)), kc: Constant(c), some: ¬c == 0, hx: 0 - c <= x, hy: 0 - c <= y): BitVec::unsigned_lt_bit(x + c, y + c) == BitVec::unsigned_lt_bit(x, y) { same_yes(_, _, |l| leb_true(_, _, differences_below_back(bits(w), x, y, c, some, hx, hy, le_of_leb(_, _, l))), |l| leb_true(_, _, differences_below(bits(w), x, y, c, some, hx, hy, le_of_leb(_, _, l)))) }
+
+            rule theorem at_most_more(w: Width, x, y, c: BitVec(bits(w)), kc: Constant(c), h: x <= y, hy: y <= 0 - 1 - c): BitVec::unsigned_le_bit(x, y + c) == true { leb_true(_, _, at_most_grown(bits(w), x, y, c, h, hy)) }
+
+            rule theorem fewer_at_most(w: Width, x, y, c: BitVec(bits(w)), kc: Constant(c), h: x <= y, some: ¬c == 0, hx: 0 - c <= x): BitVec::unsigned_le_bit(x + c, y) == true { leb_true(_, _, shrunk_at_most(bits(w), x, y, c, h, some, hx)) }
 
             rule theorem shifted_at_most(w: Width, x, z, k: BitVec(bits(w)), hk: BitVec::toNat(k) < bits(w), b: x <= z): BitVec::unsigned_le_bit(x >> BitVec::toNat(k), z) == true { leb_true(_, _, le_trans(_, _, _, shifted_low(bits(w), x, _), b)) }
 

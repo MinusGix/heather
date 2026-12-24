@@ -1,6 +1,6 @@
 ---
 title: A word type that is found from the goal ends in a type mismatch
-status: open
+status: closed
 labels: [elaborator,proofs,ergonomics]
 area: language
 milestone: [lang-proof-modularity]
@@ -25,8 +25,12 @@ theorem given(x: u32): x = x { same(x = x) }        // checks
 
 The error is at the whole theorem and says nothing about the two types. It is the same with `BitVec(8)`, and with `x ≈ x` as the goal.
 
-I haven't looked for the cause. What is different for a word: its equality comes from the ring (`BitVec::comm_ring`, through the parents of `CommRing`), where `ℕ` has an instance of its own. So perhaps `≈` is compared with `=` while the instance is still a hole, and the hole gets something that isn't the instance that the search finds later.
+**The cause** has nothing to do with words. `?x ≈ ?y` against `x = x` waited for the instance of `Setoid<?A>`. Nothing said what `?A` is, so the search took any instance, and that was the one of `ℕ`. The theorem about a number checked by luck.
 
 ## Where it was met
 
 The facts about sums in a loop ([sum_loop.hthr](../lib/std/data/list/sum_loop.hthr), [lanes/sum.hthr](../lib/std/data/lanes/sum.hthr)) take everything from the goal and from `so_far`. For `u32` one has to write `List::sum_next<u32>(so_far, step)`, as in [checksum.hthr](../bench/programs/checksum/checksum.hthr).
+
+## Done
+
+2026-12-24. An equation that waits for such an instance says which type it is: that of the two sides of `=`. `types_from_equations` in `solve.rs` reads it there, as soon as nothing around the call can still say it.

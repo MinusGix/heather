@@ -807,6 +807,11 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                     let op = self.operator_name()?;
                     self.ast.syntax.push(Surface::Alias(name, op));
                 }
+                // `struct Rat as ℚ { … }`, a second way to write the type.
+                if matches!(head, Struct | Inductive) && self.keyword("as") {
+                    let sign = self.name()?;
+                    self.ast.syntax.push(Surface::Alias(name, sign));
+                }
                 let universes = if self.eat(Dot) {
                     self.need(LBracket, "[")?;
                     if self.kind() == RBracket { return self.error("universe name"); }
@@ -1358,6 +1363,21 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
             .is_some_and(|t| t.kind == Colon)
     }
 
+    /// Whether `(x: a, y: b)` was a tuple and not the parameters of a
+    /// function type or of a proof.
+    fn ends_named_tuple(&self, params: &[Node<Param>]) -> bool {
+        params.len() > 1
+            && params.iter().all(|p| p.kind.mode == Mode::Explicit)
+            && params.windows(2).all(|two| two[0].kind.ty != two[1].kind.ty)
+            && match self.kind() {
+                Arrow | Turnstile => false,
+                LParen => !self.typed_binder_group(),
+                Ident | Hole => self.ast.tokens[self.pos.0 as usize..].iter().take(62)
+                    .find(|t| !matches!(t.kind, Ident | Hole)).is_none_or(|t| t.kind != Turnstile),
+                _ => true,
+            }
+    }
+
     fn proof_binders(&self) -> bool {
         match self.ast[TokId(self.pos.0+1)].kind {
             Turnstile => true,
@@ -1685,9 +1705,10 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     let colon = self.ast[TokId(self.pos.0+1)].span;
                     let mut params = Vec::new();
                     self.param_list(RParen, false, &mut params)?;
-                    if context == Context::Signature && params.len() > 1 && (self.kind() == LBrace || self.word() == "decreases") {
+                    if self.ends_named_tuple(&params) {
                         let id = self.push(start, Expr::Tuple(params.iter().map(|p| p.kind.ty).collect()));
-                        self.ast.syntax.push(Surface::NamedResult(id, params));
+                        self.ast.labels.push((id, params.iter().map(|p| p.kind.name).collect()));
+                        self.ast.syntax.push(Surface::NamedTuple(id, params));
                         id
                     } else if let [param] = params.as_slice()
                         && (infix(self.kind()).is_some() && self.kind() != Arrow
@@ -2554,6 +2575,17 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         Ok(PatId(self.ast.patterns.len() as u32 - 1))
     }
 
+    /// `x` or `out: x` in the pattern of a tuple.
+    fn named_part(&mut self, inner: impl FnOnce(&mut Self) -> Parsed<PatId>) -> Parsed<PatId> {
+        if self.kind() == Dot { return self.pattern_field() }
+        if self.kind() != Ident || self.ast[TokId(self.pos.0+1)].kind != Colon { return inner(self) }
+        let name = self.symbol();
+        self.bump();
+        let pat = inner(self)?;
+        self.ast.patterns.push(self.node(name.span.start, Pattern::Field(name, pat)));
+        Ok(PatId(self.ast.patterns.len() as u32 - 1))
+    }
+
     /// The fields in `C { a, b := x, .. }`, where `a` is short for `a := a`.
     fn braced_fields(&mut self) -> Parsed<Vec<PatId>> {
         self.list(RBrace, |p| {
@@ -2612,7 +2644,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     Pattern::Tuple(fields)
                 }
                 LAngle => { p.bump(); Pattern::Tuple(p.list(RAngle, Self::pattern)?) }
-                LParen => { p.bump(); Pattern::Tuple(p.list(RParen, Self::pattern)?) }
+                LParen => { p.bump(); Pattern::Tuple(p.list(RParen, |p| p.named_part(Self::pattern))?) }
                 _ => return p.error("pattern"),
             };
             let mut id = PatId(p.ast.patterns.len() as u32);
@@ -2663,8 +2695,12 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 let close = if self.bump().kind == LParen { RParen } else { RAngle };
                 let fields = self.nested(|p| if close == RAngle {
                     p.list(close, Self::pattern)
-                } else { p.list(close, Self::binding_pattern) })?;
-                if close == RParen && fields.len() < 2 { return self.error("at least two destructured fields"); }
+                } else { p.list(close, |p| p.named_part(Self::binding_pattern)) })?;
+                if close == RParen && fields.len() < 2 {
+                    return self.error(if fields.first().is_some_and(|&p| matches!(self.ast[p].kind, Pattern::Field(..))) {
+                        "a second part of the tuple, or `..` for all others"
+                    } else { "at least two destructured fields" })
+                }
                 Pattern::Tuple(fields)
             }
             LBrace => return self.pattern(),

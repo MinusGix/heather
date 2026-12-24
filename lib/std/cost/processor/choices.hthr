@@ -1,0 +1,93 @@
+// A jump, or a choice without one? The model says why a search wants a choice and a merge that
+// the processor can learn wants a jump.
+//
+// Both ask `x < c`, and both use the answer to say what is loaded next. With a jump the processor
+// goes on with its guess, and loads the next word early. With a choice nothing is guessed, and
+// each round waits for the load of the one before. So a choice makes the chain longer, and a jump
+// costs a wrong guess now and then:
+//
+//     cycles for a round             jump   choice    the choice is faster from
+//     search, half wrong               16       10    30 wrong guesses in 100 on
+//     merge, never wrong              1.5        9    40
+//     `a || b`, a third wrong         7.8        4    20
+//
+// So an optimizer that takes 50 for a loop that halves what is left, and 10 for everything else, gets a
+// choice in the search and a jump in the merge, and nobody has to mark anything.
+//
+// Measured, on data like that: a merge takes 2.7 with a jump and 11 with a choice, and `a || b` takes 8.3
+// with two jumps and 3.6 with one. A whole search takes 214 and 52. There the choice wins by more than this says,
+// since one search doesn't wait for the one before, and the model only sees one.
+import std::cost::processor;
+import std::num;
+
+namespace Processor {
+    // A jump that is guessed `wrong` so many times in 100, after a comparison of these values. Nobody
+    // reads 9.
+    fn jump(wrong: ℕ, reads: List<ℕ>) → Step { Step { part: shift, slots: 1, takes: 1, reads: reads, gives: 9, wrong: wrong } }
+
+    // ## A search
+    // `while lo < hi { let m = lo + (hi - lo) / 2; … }`, where lo is value 0, hi 1, m 2 and xs[m] 3.
+    fn middle → List<Step> { [step(simple, 1, [0, 1], 2), step(shift, 1, [2], 2), step(simple, 1, [0, 2], 2), step(load, 5, [2], 3)] }
+
+    // `if xs[m] < c { lo := m + 1; } else { hi := m; }`. After the guess, `lo` is there as soon as `m` is.
+    fn search_by_jump(wrong: ℕ) → List<Step> { append(middle, [jump(wrong, [3]), step(free, 0, [2], 0), jump(0, [0, 1])]) }
+
+    // The same with two choices, and value 4 for the answer.
+    fn search_by_choice → List<Step> { append(middle, [step(simple, 1, [3], 4), step(shift, 1, [4, 0, 2], 0), step(shift, 1, [4, 1, 2], 1), jump(0, [0, 1])]) }
+
+    // ## A merge
+    // i is value 0 and j is 1, a[i] is 2 and b[j] is 3, and k is 5. One of the two goes to `out`, and one of i and j moves on.
+    fn merge_by_jump(wrong: ℕ) → List<Step> {
+        [jump(wrong, [2, 3]), step(store, 1, [2, 5], 9), step(free, 0, [0], 0), step(load, 5, [0], 2), step(free, 0, [5], 5), jump(0, [0]), jump(0, [1])]
+    }
+
+    // The smaller one is chosen, the answer is added to i, and j is k - i.
+    fn merge_by_choice → List<Step> {
+        [
+            step(load, 5, [0], 2),
+            step(load, 5, [1], 3),
+            step(simple, 1, [2, 3], 4),
+            step(shift, 1, [4, 2, 3], 6),
+            step(store, 1, [6, 5], 9),
+            step(shift, 1, [4], 4),
+            step(simple, 1, [0, 4], 0),
+            step(free, 0, [5], 5),
+            step(simple, 1, [5, 0], 1),
+            jump(0, [0]),
+            jump(0, [1]),
+        ]
+    }
+
+    // ## Two tests in one
+    // `if a || b { t := (t ^ x) * 31 + 7; }`, where `a` is random, and `b` is true whenever `a` isn't. i is value 0,
+    // x is 1 and t is 2.
+    fn body → List<Step> { [step(simple, 1, [2, 1], 2), step(shift, 1, [2], 5), step(simple, 1, [5, 2], 2), step(simple, 1, [2], 2), step(free, 0, [0], 0), jump(0, [0])] }
+
+    fn either_by_two_jumps(wrong: ℕ) → List<Step> { append([step(load, 5, [0], 1), jump(wrong, [1]), jump(0, [1])], body) }
+
+    // Both are computed into 3 and 4, and there is one jump, which is easy to guess.
+    fn either_by_one_jump → List<Step> {
+        append([step(load, 5, [0], 1), step(simple, 1, [1], 3), step(shift, 1, [3], 3), step(simple, 1, [1], 4), step(shift, 1, [4], 4), step(simple, 1, [3, 4], 3), jump(0, [3])], body)
+    }
+
+    // ## What an optimizer asks
+    fn slower_from(v: Speeds, by_jump: ℕ → List<Step>, limit, tries: ℕ) → ℕ → ℕ {
+        match tries {
+            0 => λ wrong => wrong,
+            _ + 1 with (rest) => λ wrong => if v.for_100(by_jump(wrong)) <= limit { rest(wrong + 10) } else { wrong },
+        }
+    }
+
+    // Nobody has to know the data for this: from how many wrong guesses in 100 on is it faster without this
+    // jump? The answer is 0, 10, … or 50, and 60 if it never is. A jump that goes either way with the same chance is
+    // wrong 50 times, and most jumps are wrong less than 10 times.
+    fn Speeds::pays_from(self v: Speeds, by_jump: ℕ → List<Step>, by_choice: List<Step>) → ℕ { slower_from(v, by_jump, v.for_100(by_choice), 6)(0) }
+
+    theorem search_wants_a_choice: golden_cove.for_100(search_by_choice) < golden_cove.for_100(search_by_jump(50)) { by decide }
+
+    theorem merge_wants_a_jump: golden_cove.for_100(merge_by_jump(0)) < golden_cove.for_100(merge_by_choice) { by decide }
+
+    theorem either_wants_one_jump: golden_cove.for_100(either_by_one_jump) < golden_cove.for_100(either_by_two_jumps(50)) { by decide }
+
+    theorem from_which_guess: (golden_cove.pays_from(search_by_jump, search_by_choice), golden_cove.pays_from(merge_by_jump, merge_by_choice)) = (30, 40) { by decide }
+}

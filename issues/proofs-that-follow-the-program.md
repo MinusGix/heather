@@ -112,8 +112,9 @@ The theorem that covers `cat`, where a file depends on the disk after the files 
 ### What is there
 
 - **The theorems** ([loop.hthr](../lib/std/loop.hthr)): `Loop::keeps` is one theorem for every loop, `Loop::reads` is the one for `cat`. The four programs, [the first steps](../examples/first-steps/loops.hthr) and the [proof guide](../docs/proof-guide.md) use them.
-- **Found on the way:** [[goal-is-a-field-of-a-known-instance]] is in the way of everyone who uses `Loop::keeps`. [[lambda-is-checked-before-the-instance-that-gives-its-type]] and [[instance-that-determines-an-argument-comes-late]] cost an argument each.
-- **Next** is `apply`: [[apply-finds-what-the-goal-says-about-a-value]], so that nobody writes `Q = …`.
+- **Goals and `apply`** (2026-12-24): a goal says what the instance says ([[goal-is-a-field-of-a-known-instance]]), and `apply` takes from the goal what a loop starts with and what is wanted of its result ([[apply-finds-what-the-goal-says-about-a-value]]). So [`checksum`](../examples/loops-sketch/checksum.hthr) reads as in the design, with `now.totals` for the state since the tuples with names.
+- **`if less: _`** takes the next test from the goal ([[rules-for-an-if-that-uses-its-test]]). With it, [a plain binary search](../examples/loops-sketch/plain_search.hthr) has a proof whose round is one line.
+- **Next** is `ground` with a function that stays closed, and then the new proof for `cat_does`. After that `follow`.
 
 ## What to compare
 

@@ -18,6 +18,7 @@ import x86::Thread::WholeRun;
 import native::value;
 import native::outside;
 import native::code;
+import native::compile;
 import native::copies;
 import native::given;
 import native::program;
@@ -56,7 +57,9 @@ fn pass_start(page: Text, input: Native::Unread, out: Output) → Pair<Native::U
 fn pass::native → Native(pass_start) { by read }
 
 namespace Native {
-    fn pass_program → Standalone { Standalone { target: Target::usual, rules: usual_rules, parts: [part(copy_over::native), part(fill::native), part(write::native), part(Output::send_all::native), part(pass::native)], name: pass::native.routine.name, room: Room::mk(Width::w8, 4096, false), lent: [Lent::input, Lent::output], status: false } }
+    fn pass_parts → List<Part> { [part(copy_over::native), part(fill::native), part(write::native), part(Output::send_all::native), part(pass::native)] }
+
+    fn pass_program → Standalone { Standalone::in_one(Target::usual, usual_rules, pass_parts, pass::native.routine.name, Room::mk(Width::w8, 4096, false), [Lent::input, Lent::output], false) }
 
     // The kernel runs the compiler for this. With one `Refl()` the elaborator would do it first,
     // and it may take a tenth of the steps.
@@ -88,5 +91,5 @@ namespace Native {
     // **From `pass` to the machine.** Linux started the file with whatever arguments, and gives
     // whatever answers. Then the program makes the calls that `pass` makes, with the answers of
     // this run, and it gets to each of them. It ends when the function does.
-    theorem pass_on_machine({ n: Nat }, { cfg: Config(n) }, { command: Command }, started: Process(n, cfg, pass_program.file, command), { calls: History }, { u: Nat }, did: started.Did(calls, u)): started.Next(World::Planned(pass_program.plan(pass_main, command.args)), calls, u) { pass_program.on_machine(pass_main, pass_right, pass_ok, started, did) }
+    theorem pass_on_machine({ n: Nat }, { cfg: Config(n) }, { command: Command }, started: Process(n, cfg, pass_program.file, command), { calls: History }, { u: Nat }, did: started.Did(calls, u)): started.Next(World::Planned(pass_program.plan(pass_main, command.args)), calls, u) { pass_program.on_machine(Standalone::in_one_right(_, _, _, _, _, _, _), pass_main, pass_right, pass_ok, started, did) }
 }

@@ -168,13 +168,13 @@ namespace Places {
 
         // What the tests at a call say of the places that are lent.
         theorem lent_known({ k: Nat }, { s0: Start }, { firm, fixed: Nat → Bool }, { p: Known }, { s: State }, { m: Machine }, { at_: Path() → Adr }, w: World(k, s0, what(k, p), s, m, at_), g: Signature, c: Call, T: Call_tests(k, firm, fixed, p, g, c), hows: List<Way>, ways_: g.ways == hows, many_: g.count == len(hows)): Native::Owning::Outline::Lent_apart(hows, c, s) {
-            Native::Owning::Outline::Lent_apart::mk(chain(T.many, many_), |i, j, x, y, no, at_i, at_j, writes| {
+            Native::Owning::Outline::Lent_apart::mk(T.many.trans(many_), |i, j, x, y, no, at_i, at_j, writes| {
                 let ⟨a, one⟩ = spot_arg(s.regs, c.lent)(i, x, at_i);
                 let ⟨b, two⟩ = spot_arg(s.regs, c.lent)(j, y, at_j);
-                have loose: fixed_in(g)(i) == false := chain(mapped(|ways: List<Way>| is_fixed(at_or(ways, Way::write)(i)), ways_), writes);
+                have loose: fixed_in(g)(i) == false := mapped(|ways: List<Way>| is_fixed(at_or(ways, Way::write)(i)), ways_).trans(writes);
                 match lent_apart(what(k, p), c.lent, fixed_in(g), T.apart_, i, j, a, b, no, one.fst, two.fst) {
-                    Inl(both) => impossible_tf(chain(flip(both.fst), loose)),
-                    Inr(e) => along(|K: Know| Fact(K, x, y), e, w.known(Name::reg(a), Name::reg(b), x, y, along(|v: Cell| Points(v, x), flip(one.snd), Refl()), along(|v: Cell| Points(v, y), flip(two.snd), Refl())))
+                    Inl(both) => impossible_tf(Eq::trans(both.fst, loose)),
+                    Inr(e) => along(|K: Know| Fact(K, x, y), e, w.known(Name::reg(a), Name::reg(b), x, y, along(|v: Cell| Points(v, x), one.snd.symm, Refl()), along(|v: Cell| Points(v, y), two.snd.symm, Refl())))
                 }
             })
         }
@@ -201,12 +201,12 @@ namespace Places {
 
         // What the tests at a call say of an exchange.
         theorem swap_known({ k: Nat }, { s0: Start }, { firm, fixed: Nat → Bool }, { p: Known }, { s: State }, { m: Machine }, { at_: Path() → Adr }, w: World(k, s0, what(k, p), s, m, at_), g: Signature, c: Call, T: Call_tests(k, firm, fixed, p, g, c), loose: fixed_in(g)(0) == false, full: g.empty == false, lends: Lends(c, s)): Native::Owning::Outline::Swap_apart(c, s) {
-            Native::Owning::Outline::Swap_apart::mk(Places::sent_right(w, c, all_use(what(k, p), c.lent, T.lent), g.empty, along(|b: Bool| Sent(b, c, s), flip(full), lends), T.along_), |x, y, at_i, at_j| {
+            Native::Owning::Outline::Swap_apart::mk(Places::sent_right(w, c, all_use(what(k, p), c.lent, T.lent), g.empty, along(|b: Bool| Sent(b, c, s), full.symm, lends), T.along_), |x, y, at_i, at_j| {
                 let ⟨a, one⟩ = spot_arg(s.regs, c.lent)(0, x, at_i);
                 let ⟨b, two⟩ = spot_arg(s.regs, c.lent)(1, y, at_j);
                 match lent_apart(what(k, p), c.lent, fixed_in(g), T.apart_, 0, 1, a, b, |e| impossible_tf(mapped(is_zero_, e)), one.fst, two.fst) {
-                    Inl(both) => impossible_tf(chain(flip(both.fst), loose)),
-                    Inr(e) => along(|K: Know| Fact(K, x, y), e, w.known(Name::reg(a), Name::reg(b), x, y, along(|v: Cell| Points(v, x), flip(one.snd), Refl()), along(|v: Cell| Points(v, y), flip(two.snd), Refl())))
+                    Inl(both) => impossible_tf(Eq::trans(both.fst, loose)),
+                    Inr(e) => along(|K: Know| Fact(K, x, y), e, w.known(Name::reg(a), Name::reg(b), x, y, along(|v: Cell| Points(v, x), one.snd.symm, Refl()), along(|v: Cell| Points(v, y), two.snd.symm, Refl())))
                 }
             })
         }
@@ -265,16 +265,16 @@ namespace Places {
                     let w = world_weaker(A.less, w);
                     let T = call_tests(k, firm, ways, ahead(k, t, loose_lent(g, c)), g, c, ok);
                     (|is_, lends| {
-                        have loose: fixed_in(g)(0) == false := chain(mapped(|i: Nat| fixed_in(sigs(P)(i))(0), is_), swap_loose(P, P(1), pass(1), swaps));
-                        have full: g.empty == false := chain(mapped(|i: Nat| (routines(P)(i)).empty, is_), mapped(|r: Routine| r.empty, swaps));
+                        have loose: fixed_in(g)(0) == false := mapped(|i: Nat| fixed_in(sigs(P)(i))(0), is_).trans(swap_loose(P, P(1), pass(1), swaps));
+                        have full: g.empty == false := mapped(|i: Nat| (routines(P)(i)).empty, is_).trans(mapped(|r: Routine| r.empty, swaps));
                         swap_known(w, g, c, T, loose, full, lends)
                     }, |name, is_, there_| {
-                        have ways_: g.ways == hows(name) := chain(mapped(|i: Nat| (sigs(P)(i)).ways, is_), signed(name));
-                        have many_: g.count == len(hows(name)) := chain(mapped(|i: Nat| (sigs(P)(i)).count, is_), there_.fst);
-                        have full: g.empty == false := chain(mapped(|i: Nat| (sigs(P)(i)).empty, is_), there_.snd);
+                        have ways_: g.ways == hows(name) := mapped(|i: Nat| (sigs(P)(i)).ways, is_).trans(signed(name));
+                        have many_: g.count == len(hows(name)) := mapped(|i: Nat| (sigs(P)(i)).count, is_).trans(there_.fst);
+                        have full: g.empty == false := mapped(|i: Nat| (sigs(P)(i)).empty, is_).trans(there_.snd);
                         (lent_known(w, g, c, T, hows(name), ways_, many_), |lends| {
-                            let S = starts_in(A.goes.fine, firm, ways, w, c, g, O.starts_(c.routine), ok, along(|b: Bool| Sent(b, c, s), flip(full), lends));
-                            along(|n: Nat| Fine_in(Meaning(routines(P), d), Native::Owning::Outline::Fine_calls(routines(P), hows, d), Native::Owning::Outline::body_of(routines(P)(c.routine)))(with_own(n, Native::Owning::Outline::own_of(routines(P)(c.routine)), Places::enter(c, s))), flip(T.many), body_sure(P, O, P(c.routine), pass(c.routine), Meaning(routines(P), d), _, ih, Places::enter(c, s), S))
+                            let S = starts_in(A.goes.fine, firm, ways, w, c, g, O.starts_(c.routine), ok, along(|b: Bool| Sent(b, c, s), full.symm, lends));
+                            along(|n: Nat| Fine_in(Meaning(routines(P), d), Native::Owning::Outline::Fine_calls(routines(P), hows, d), Native::Owning::Outline::body_of(routines(P)(c.routine)))(with_own(n, Native::Owning::Outline::own_of(routines(P)(c.routine)), Places::enter(c, s))), T.many, body_sure(P, O, P(c.routine), pass(c.routine), Meaning(routines(P), d), _, ih, Places::enter(c, s), S))
                         })
                     })
                 }), c)
@@ -315,7 +315,7 @@ namespace Native {
                         let fine0: Allowed(L, In, b)(s0) = Places::along(|r: Places::Routine| Allowed(L, In, body_of(r))(Places::with_own(g.count, own_of(r), s)), two.snd, fine);
                         let R = routine_right(setting(p, P, hows, O, d, program_answers(p, P, hows, O, d)), f, code, E.fst, b, ends, two.fst, vs, s0, begins_own(f.params, vs, g.count, s, B), fine0, r, goes);
                         have many: g.count == len(hows(f.name)) := Places::mapped(|r: Places::Routine| r.count, two.snd);
-                        let does_: Places::Routine_does(L, P(i))(s)(Places::without_own(g.count, R.t)) = Places::along(|r: Places::Routine| Places::Routine_does(L, r)(s)(Places::without_own(g.count, R.t)), flip(chain(two.snd, Places::mapped(|n: Nat| Places::Routine::mk(n, false, Places::Body::code(0, b)), flip(many)))), ⟨R.t, (R.runs, Refl())⟩);
+                        let does_: Places::Routine_does(L, P(i))(s)(Places::without_own(g.count, R.t)) = Places::along(|r: Places::Routine| Places::Routine_does(L, r)(s)(Places::without_own(g.count, R.t)), two.snd.trans(Places::mapped(|n: Nat| Places::Routine::mk(n, false, Places::Body::code(0, b)), many.symm)).symm, ⟨R.t, (R.runs, Refl())⟩);
                         Runs_there::mk(R.t, R.left, Places::Short::references_right(Q, pass, Succ(d), i)(s, m, at_, w, owned, _, does_))
                     }
                 };

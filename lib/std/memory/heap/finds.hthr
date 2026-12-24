@@ -1,0 +1,173 @@
+// If there are free pages side by side, the search finds them.
+//
+//     s.run(k) = None        // then there are no `k` free pages side by side
+//
+// `steps` says the other half: what it finds is free.
+import std::word;
+import std::num;
+import std::core::condition;
+import std::data::bitvec::count;
+import std::data::bitvec::bits;
+import std::memory::lists;
+import self::bits;
+import self::sizes;
+import self::table;
+import self::blocks;
+import self::pages;
+import self::right;
+import self::contents;
+import self::room;
+import self::runs;
+import self::steps;
+
+theorem no_ones(x: u64, on: BitVec::bit_at(x, 0) = true): ¬((x.complement()).trailing_zeros() = 0) {
+    λ none => {
+        have first := BitVec::bit_at_trailing_zeros(64, x.complement(), by omega);
+        rw(none, BitVec::bit_at_complement(64, x, 0, by omega), on) in first;
+        clash(first)
+    }
+}
+
+theorem zeros_before(x: u64, d: Nat, on: BitVec::bit_at(x, d) = true): x.trailing_zeros() <= d {
+    match lt_or_ge(d, x.trailing_zeros()) {
+        Inl(under) => false_elim(clash(Eq::trans(BitVec::bit_at_under_trailing_zeros(64, x, d, under), on))),
+        Inr(from) => from
+    }
+}
+
+theorem set_not_zero(x: u64, d: Nat, on: BitVec::bit_at(x, d) = true): ¬(x = 0) {
+    λ is => {
+        rw(is) in on;
+        clash(Eq::trans(BitVec::bit_at_zero(64, d), on))
+    }
+}
+
+theorem same_row({ p, q: Nat }, up: p <= q, near: p % 64 + (q - p) < 64): q / 64 = p / 64 ∧ q % 64 = p % 64 + (q - p) {
+    have both := next_place(p, q - p, near);
+    have at: p + (q - p) = q := by omega;
+    rw(at) in both;
+    both
+}
+
+namespace Pages({ count: u64 }) {
+    // Bit `d` of `free_word` is about page `p + d`.
+    theorem free_word_bit(s: Pages(count), p: u64, k: p < count, q: Nat, up: p.toNat() <= q, near: p.toNat() % 64 + (q - p.toNat()) < 64): BitVec::bit_at(s.free_word(p, k), q - p.toNat()) = s.in_set(0, q) {
+        let word := s.row(0, p >> 6, by omega, s.region.row_of(p, k));
+        have ⟨row, bit⟩ := same_row(up, near);
+        have at: q / 64 = (p >> 6).toNat() := row.trans(used_at(p).symm);
+        BitVec::bit_at_shift_right(64, word, (p & 63).toNat(), q - p.toNat()).trans(cong(λ(n: Nat) => BitVec::bit_at(word, n + (q - p.toNat())), _, _, low_six(p)).trans(Eq::trans(cong(BitVec::bit_at(word), _, _, bit), s.row_word_is(0, p >> 6, by omega, s.region.row_of(p, k), q, at))))
+    }
+
+    // A free page is counted.
+    theorem free_counts(s: Pages(count), p: u64, k: p < count, free: s.in_set(0, p.toNat()) = true): ¬(s.free_from(p, k) = 0) {
+        λ none => {
+            have near: p.toNat() % 64 + (p.toNat() - p.toNat()) < 64 := by omega;
+            have on := s.free_word_bit(p, k, p.toNat(), le_refl(_), near);
+            rw((by omega: p.toNat() - p.toNat() = 0), free) in on;
+            no_ones(s.free_word(p, k), on)(BitVec::ctz_toNat(_).symm.trans(cong(λ(x: u64) => x.toNat(), _, _, none)))
+        }
+    }
+
+    // No free page is passed over.
+    theorem step_short(s: Pages(count), p: u64, k: p < count, q: Nat, after: p.toNat() < q, free: s.in_set(0, q) = true): p.toNat() + (s.step_from(p, k)).toNat() <= q {
+        let word := s.free_word(p, k);
+        let rest := word >> 1;
+        rw(Pages::step_from);
+        have shifted: (∀ d: Nat, BitVec::bit_at(rest, d) = BitVec::bit_at(word, 1 + d)) := λ d => BitVec::bit_at_shift_right(64, word, 1, d);
+        match lt_or_ge(p.toNat() % 64 + (q - p.toNat()), 64) {
+            Inl(near) => {
+                have on: BitVec::bit_at(word, q - p.toNat()) = true := s.free_word_bit(p, k, q, by omega, near).trans(free);
+                have there: BitVec::bit_at(rest, q - p.toNat() - 1) = true := shifted(_).trans(cong(BitVec::bit_at(word), _, _, (by omega: 1 + (q - p.toNat() - 1) = q - p.toNat())).trans(on));
+                have zeros := zeros_before(rest, _, there);
+                if none: rest == 0 { false_elim(set_not_zero(rest, _, there)(none)) } else {
+                    have size: (rest.ctz()).toNat() = rest.trailing_zeros() := BitVec::ctz_toNat(rest);
+                    by omega
+                }
+            },
+            Inr(far) => {
+                if none: rest == 0 {
+                    have low: (p & 63).toNat() = p.toNat() % 64 := low_six(p);
+                    by omega
+                } else {
+                    have ⟨_, bit⟩ := first_bit(rest, none);
+                    have size: (rest.ctz()).toNat() = rest.trailing_zeros() := BitVec::ctz_toNat(rest);
+                    let row := s.row(0, p >> 6, by omega, s.region.row_of(p, k));
+                    have there: BitVec::bit_at(row, p.toNat() % 64 + (1 + rest.trailing_zeros())) = true := Eq::trans(shifted(rest.trailing_zeros()).trans(BitVec::bit_at_shift_right(64, row, (p & 63).toNat(), 1 + rest.trailing_zeros()).trans(cong(λ(n: Nat) => BitVec::bit_at(row, n + (1 + rest.trailing_zeros())), _, _, low_six(p)))), bit);
+                    match lt_or_ge(p.toNat() % 64 + (1 + rest.trailing_zeros()), 64) {
+                        Inl(inside) => by omega,
+                        Inr(past) => false_elim(clash(Eq::trans(BitVec::bit_at_ge(64, row, _, past), there)))
+                    }
+                }
+            }
+        }
+    }
+}
+
+// `k` free pages side by side, from page `p` on.
+fn FreeRun(count: u64, s: Pages(count), p, k: Nat) → Sort { ∀ i: Nat, i < k → p + i < count.toNat() ∧ s.in_set(0, p + i) = true }
+
+// The search is at page `p` and has seen `n` free pages just before. No `k` free pages begin sooner.
+fn Passed(count: u64, s: Pages(count), k, p, n: Nat) → Sort { n <= p ∧ p <= count.toNat() + 64 ∧ (∀ q: Nat, FreeRun(count, s, q, k) → p <= q + n) }
+
+namespace Pages({ count: u64 }) {
+    fn PassedAt(s: Pages(count), k: Nat, q: (p: u64, long: u64)) → Sort { Passed(count, s, k, q.p.toNat(), q.long.toNat()) }
+
+    theorem pass_round(s: Pages(count), k: Nat, some: 1 <= k, p, n: u64, low: p < count, more: n.toNat() < k, so_far: Passed(count, s, k, p.toNat(), n.toNat())): s.PassedAt(k, if s.free_from(p, low) == 0 { (p + s.step_from(p, low), 0) } else { (p + s.free_from(p, low), n + s.free_from(p, low)) }) {
+        have few: (s.free_from(p, low)).toNat() <= 64 := few_zeros(_);
+        have ⟨_, small⟩ := s.step_some(p, low);
+        have ⟨before, _, none_yet⟩ := so_far;
+        have step: (p + s.step_from(p, low)).toNat() = p.toNat() + (s.step_from(p, low)).toNat() := goes_up(p, _, count, s.region.fits, low, small);
+        have on: (p + s.free_from(p, low)).toNat() = p.toNat() + (s.free_from(p, low)).toNat() := goes_up(p, _, count, s.region.fits, low, by omega);
+        have up: (n + s.free_from(p, low)).toNat() = n.toNat() + (s.free_from(p, low)).toNat() := sum_below(n, _, p, count, s.region.fits, low, before, few);
+        have inside: p.toNat() < count.toNat() := low;
+        if none: s.free_from(p, low) == 0 {
+            ⟨by omega, by omega, λ q run => {
+                have from := none_yet(q, run);
+                have ⟨_, first⟩ := run(0, by omega);
+                rw((by omega: q + 0 = q)) in first;
+                match lt_or_ge(p.toNat(), q) {
+                    Inl(after) => {
+                        have short := s.step_short(p, low, q, after, first);
+                        have zero: (0: u64).toNat() = 0 := Refl();
+                        by omega
+                    },
+                    Inr(here) => {
+                        have ⟨_, free⟩ := run(p.toNat() - q, by omega);
+                        rw((by omega: q + (p.toNat() - q) = p.toNat())) in free;
+                        false_elim(s.free_counts(p, low, free)(none))
+                    }
+                }
+            }⟩
+        } else {
+            ⟨by omega, by omega, λ q run => {
+                have from := none_yet(q, run);
+                by omega
+            }⟩
+        }
+    }
+}
+
+// Where the search ends.
+fn SearchEnd(count: u64, s: Pages(count), k: u64, q: (p: u64, long: u64)) → Sort { ¬(q.p < count ∧ q.long < k) ∧ s.PassedAt(k.toNat(), q) }
+
+namespace Pages({ count: u64 }) {
+    theorem search_end(s: Pages(count), k: u64, some: 1 <= k): SearchEnd(count, s, k, Loop::run(Pages::run::loop(s, k), (0, 0))) { Loop::repeat_rule(Pages::run::loop(s, k), Refl(), λ q => s.PassedAt(k.toNat(), q), λ q => SearchEnd(count, s, k, q), λ q on so_far => s.pass_round(k.toNat(), some, q.p, q.long, _, on.right, so_far), λ q stop so_far => ⟨stop, so_far⟩, (0, 0), ⟨by omega, by omega, λ q _ => by omega⟩) }
+
+    theorem none_after(s: Pages(count), k, p, n: u64, some: 1 <= k, stop: ¬(p < count ∧ n < k), passed: Passed(count, s, k.toNat(), p.toNat(), n.toNat()), no: (if k <= n { Some(p - n) } else { None }) = None, q: Nat, run: FreeRun(count, s, q, k.toNat())): Empty {
+        if enough: k <= n { none_or_some(no.symm) } else {
+            have ⟨_, _, none⟩ := passed;
+            have from := none(q, run);
+            have ⟨last, _⟩ := run(k.toNat() - 1, by omega);
+            match lt_or_ge(p.toNat(), count.toNat()) {
+                Inl(low) => stop(⟨low, by omega⟩),
+                Inr(past) => by omega
+            }
+        }
+    }
+
+    // **After a no there are no `k` free pages side by side.**
+    theorem run_none(s: Pages(count), k: u64, some: 1 <= k, no: s.run(k) = None, q: Nat): ¬FreeRun(count, s, q, k.toNat()) {
+        have end := s.search_end(k, some);
+        λ run => s.none_after(k, _, _, some, end.left, end.right, no, q, run)
+    }
+}

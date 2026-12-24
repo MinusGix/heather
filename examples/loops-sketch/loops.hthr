@@ -1,30 +1,11 @@
-// What the programs beside this file need besides `Loop::keeps` and `Loop::reads` of std::loop: an `if` in a program,
-// and what a loop keeps as a value that functions build.
+// What the programs beside this file need besides `Loop::keeps` and `Loop::reads` of std::loop: what a loop keeps, as a
+// value that functions build.
 // docs/tactics/proofs-that-follow-the-program-design.md compares the ways to write such proofs.
 import std::world;
 import std::core::loop;
 import std::data::list::pointwise;
 import std::world::number;
 import std::tactic::ground;
-
-// # One `if`
-// What holds in each branch holds for the `if`. `same` finds its parts: give `Refl()`.
-theorem Bool::either<A>({ bit: Bool }, { yes, no: A }, x: A, same: x = if bit { yes } else { no }, Q: A → Sort, taken: bit = true → Q(yes), skipped: bit = false → Q(no)): Q(x) {
-    rw(same);
-    match e: bit {
-        true => taken(e),
-        false => skipped(e),
-    }
-}
-
-// The same for an `if` whose branches use the proof of its test.
-theorem Bool::either_with<A>({ bit: Bool }, { yes: bit = true → A }, { no: bit = false → A }, x: A, same: x = if e: bit { yes(e) } else { no(e) }, Q: A → Sort, taken: ∀ e: bit = true, Q(yes(e)), skipped: ∀ e: bit = false, Q(no(e))): Q(x) {
-    rw(same);
-    match e: bit {
-        true => taken(e),
-        false => skipped(e),
-    }
-}
 
 // # What a loop keeps, as a value
 // What a loop keeps, as a value: what is true after `read` was read, and why it stays true.
@@ -69,11 +50,14 @@ namespace Kept {
     }
 }
 
-theorem Loop::each_keeping<A, B, D, S>({ body: A → S → S }, l: Loop<Pair<List<A>, S>, S>, same: l = Loop::each(body), world: S → D, step: D → A → Pair<B, D>, xs: List<A>, s: S, moves: ∀ x: A, ∀ now: S, world(body(x, now)) = (step(world(now), x)).snd, kept: Kept(body, world, step, s)): {
+theorem Loop::each_keeping<A, B, D, S>(l: Loop<Pair<List<A>, S>, S>, { body: A → S → S }, inst each: Loop::Each(l, body), world: S → D, step: D → A → Pair<B, D>, xs: List<A>, s: S, moves: ∀ x: A, ∀ now: S, world(body(x, now)) = (step(world(now), x)).snd, kept: Kept(body, world, step, s)): {
     let (read, after) := xs.through(world(s), step);
     let end := Loop::run(l, (xs, s));
     world(end) = after ∧ kept.says(read, end)
 } {
     let whole := xs.through(world(s), step);
-    Loop::reads(l, same, world, step, kept.says, xs, s, Q = λ end => world(end) = whole.snd ∧ kept.says(whole.fst, end), start = kept.start, round = λ read x now h => ⟨moves(x, now), kept.round(read, x, now, h)⟩, end = λ end last says => ⟨last, says⟩)
+    apply Loop::reads(l, world, step, kept.says);
+    ?start := kept.start;
+    ?round := λ read x now so_far => ⟨moves(x, now), kept.round(read, x, now, so_far)⟩;
+    ?end := λ end last says => ⟨last, says⟩;
 }

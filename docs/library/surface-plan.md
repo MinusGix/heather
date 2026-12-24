@@ -51,7 +51,7 @@ theorem Deriv::sub<K: OrderedField>(hf: Deriv(d, f, p), hg: Deriv(d, g, q)): Der
 | Calls | A function that is called has its `()`: `it.next()`, `xs.partition()`, `xs.len()`. A field has none: `p.fst`. A proof has none either: `h.symm`, `hf.neg` ("Proofs are effectively non-data/non-computed", Minus, 2026-12-24). Nothing checks it yet ([[parentheses-of-a-call]]). With nothing before the dot it is the same: `Vec::new()`. |
 | Before the dot | What a function is mostly about: `xs.map(f)`, `n.range()`, `x.dot(y)`. `gcd(a, b)` and `a.gcd(b)` are both fine. `max(a, b, c)` stays flat if it takes any number of them. What makes a value is named after its type: `Matrix::of(rows)`. |
 | Turning and joining equations | `h.symm` and `h.trans(g)`, one name each. Where `b = a` is expected and both sides are known, a proof of `a = b` is enough: the elaborator writes the `h.symm` (Minus, 2026-12-24, [[equality-orientation-ergonomics]]). |
-| Pairs | `(a, b)` has the type `A × B`. `Pair<A, B>` goes away, in goals too (Minus, 2026-12-24, [[product-type-sign]]). |
+| Pairs | `(a, b)` has the type `A × B`. `Pair<A, B>` goes away, in goals too (Minus, 2026-12-24, [[product-type-sign]]). Where the order says too little, the parts have names: `(left: List<A>, right: List<A>)` ([[tuples-with-names]]). |
 | After a bound | What follows `i < n` knows that `i < n`, after `∀`, `∃`, `∑` and `∏` alike. So `xs[i]` is allowed there (Minus, 2026-12-24, [[bounded-forall]], [[sum-body-knows-its-range]]). |
 | "For all `i` below `m`" | `∀ i < m, …` ([[bounded-forall]]). |
 | A test in a statement | `g.edge(a, b)` where a proposition is expected means that it is true ([[bool-as-proposition]]). |
@@ -82,6 +82,7 @@ started) or **discuss**.
 | `x ^ n`, `∑ i < n, f(i)`, `2` and `\|x\| <= e` for any class, declared as in `fn pow as ^(…)` | done, see [the design](../language/class-notation-design.md). Used all through `std/algebra` and `std/analysis` | [[k1-math-notation]] |
 | `⊕` for exclusive or, and `^` only for powers | done | [[bitvec-xor-complement-symbols]] |
 | `ℕ` as a second way to write `Nat` | done. Goals print `Nat` | [[k1-math-notation]] |
+| `ℤ`, `ℚ` and `ℝ` for `Int`, `Rat` and `CReal` | done, declared with the type: `struct Rat as ℚ { … }`. Goals print `Rat`, as they print `Nat` (question 417). `lib/` uses them with the spelling pass | [[signs-for-the-kinds-of-numbers]] |
 | `x / y` and `x⁻¹` for an ordered field, and `by positivity` | done, see [the design](../language/division-design.md). Used all through `std/algebra` and `std/analysis` | [[k1-math-notation]] |
 | `*` on `ℕ` computes: `3 * 5 = 15 { Refl() }` | done | [[nat-times-sealed-in-refl]] |
 | `∀ i < n, P`, `∃ i <= n, P` and `∀ x ∈ s, P` | done in the language, and in `ring/sums.hthr` | [[bounded-forall]] |
@@ -347,7 +348,7 @@ Other things that exist twice are listed in [[classes-made-twice]].
 | `drained(Input::new(file))` | `drained` is what is left of a file after reading all of it, and `contents` what came out. A theorem about the good case needs neither: `disk.read_all(names) = Ok(texts)`. One about trouble gets one value, `Reading { name, text, trouble }`, since a file that breaks off has both | one value, `Found`, is done. `read_all` and the name `Reading` come with the new `cat` |
 | What `cat_does` says is opaque | One theorem for each case that somebody asks about: `cat_joins` (all is well, "much more elegant"), and `cat_tells`, a `match` on the answer that says what each one means. What all cases share stands above the `match`. "Kinda verbose in the prop statement but also quite elegant for pinning down what each case *means*." | with the new `cat` |
 | "Having to explicitly reproduce errors is kinda eh", and "can we define cat_joins in terms of cat_tells then?" | One full theorem, `cat_tells`, and small ones that follow from it and say only what somebody asks about. No syntax for it | [[theorems-say-what-changes]] |
-| `let was := (out: out.text, errors: errors.text)` is "beautiful" | Tuples whose parts have names | [[tuples-with-names]] |
+| `let was := (out: out.text, errors: errors.text)` is "beautiful" | Tuples whose parts have names | done, [[tuples-with-names]] |
 | What if one forgets to close a file? | It is an error (agreed), and `defer disk.close(file);` runs at every way out | [[defer-and-results-that-nobody-looks-at]] |
 | Statements with `∧` on one long line | Each part on its own line, with the `∧` in front. A formatter rule: if a statement with `∧` breaks, it breaks at every `∧` of the outermost level | in the [style guide](../style-guide.md), and for the formatter [[formatter-keeps-line-breaks]] |
 | `fn main` and `start` on one line | A signature breaks by what the parameters are, and then the body has lines of its own, too | in the [style guide](../style-guide.md), and for the formatter [[formatter-keeps-line-breaks]] |

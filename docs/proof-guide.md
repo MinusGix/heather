@@ -66,7 +66,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   says which part it knows too little about. A hypothesis has to come before the `⁻¹` that needs it.
   `K.inv(x, h)` takes a proof of your own. See [the design](language/division-design.md).
 - `m + 1` is a pattern for `Succ(m)`, and `m + 2` for `Succ(Succ(m))`. As an expression, `m + 1` is still
-  a sum, and the goal in that arm shows `Succ(m)`. `ℕ` can be written for `Nat`.
+  a sum, and the goal in that arm shows `Succ(m)`. `ℕ` can be written for `Nat`,
+  `ℤ` for `Int`, `ℚ` for `Rat` and `ℝ` for `CReal`. The last three are declared with the types, as `struct Rat as ℚ { … }`.
 - `h.symm` turns `h: a = b` into `b = a`, and `h.trans(g)` joins two proofs, where the second begins as the
   first ends. Both work for `=`, `≈` and `↔`, `h.symm` for `≠`, and otherwise for the relations that a `calc` can
   turn or join: from `h: a < b` and `g: b <= c`, `h.trans(g)` proves `a < c`. For more than two steps write a `calc`.
@@ -83,6 +84,14 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
 - `let (a, b) := f(x);` in a proof names the parts of a pair or another record: `a` is `f(x).fst`, so what is
   proved about one is proved about the other. If the goal should say `(a, b)` where it says `f(x)`, take
   `match f(x) { (a, b) => … }`.
+- The parts of a tuple can have names: `(out: a, errors: b)` has the type `(out: Text, errors: Text)`, and `t.out` takes
+  a part. `let (out: o, errors: e) := t`, `let (errors: e, ..) := t` and `let (o, e) := t` take it apart. A result type is
+  written the same way: `fn split(xs: List<A>) → (left: List<A>, right: List<A>)`. Underneath it is the pair `(a, b)`, so a
+  tuple without names can stand for it, `t.fst` works, and nothing is declared. Two types with the same parts under
+  different names don't fit. In a theorem about something that changes,
+  `let was := (out: out.text, errors: errors.text);` keeps what was there before
+  ([named.hthr](../crates/k1-cli/tests/named.hthr)). One gap: `(x: A, y: B) → C` is a function with two arguments, so one
+  that takes such a tuple is `((x: A, y: B)) → C`.
 - `namespace Bound<K: OrderedRing>({ d: K → Sort }) { … }` puts these parameters in
   front of every `fn` and `theorem` inside. `section<…>(…) { … }` does it without a name.
 - A theorem's name can stand where a `∀` is expected, also when calls leave out some
@@ -126,7 +135,12 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   matter: a fact about `Byte` also rewrites `Bits(8)`.
 - `apply f(…); rest` ends the call early, and `rest` proves the one thing it still needs. If it needs
   more, prove them by name: `apply f; ?up := …; ?down := …;`. The names are those of the parameters.
-  `apply f;` alone prints what `f` needs.
+  `apply f;` alone prints what `f` needs. A proof that you write counts, also if `f` has a default for it.
+- `if h: _ { … } else { … }` is about the next test that the goal takes, so a proof doesn't repeat a test of the program.
+  In each branch, `h` says it, and the goal has taken its step. If the test is inside of a function, `rw(f);` first.
+- If `f` ends in `Q(t)` for a `Q` that it takes, as an induction does, `apply` finds `t` in the goal, and `Q` is the
+  goal for any value in its place. So `t` can be a term, as in `apply Nat::rule(n = len(xs) / 2);`. If the goal says
+  nothing about `t`, or has several, the message says so.
 - `f(x, ?long); ?long := …;` puts a proof after the call that uses it. The proof sees what is in scope
   at the call. `?long: T := …;` also says what it proves.
 - `match x { _ => by omega }` runs the same proof in every case, and `match (a, b) { _ => … }` in every
@@ -366,18 +380,22 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
   loop uses parameters of `f` or other locals from outside, it takes them as arguments:
   `f::loop(n)`. So does its equation, before the variables.
 - The state of a loop is a tuple of the variables that its body assigns, in the order of
-  their declarations. One variable is the state by itself. A `for` puts the round's
-  number, or the rest of the list, in front: `(i, state)`.
+  their declarations, and the parts have their names: `now.total`, and in a type `(i: u64, total: ℕ)`. Of two variables with
+  the same name the later one has it. One variable is the state by itself. A `for` puts the round's number, or the rest of
+  the list, in front: `(i, state)`. An `if` or a `match` that assigns several variables gives the same tuple.
 - `f::loop_eq(i, total)` says what one round does, for any values of the variables:
   `Loop::run(f::loop, (i, total))` is a choice between the next round and the result.
   Use it as you use `f_eq`, usually in an induction.
-- A proof about a loop often needs no induction. `Loop::keeps` ([loop.hthr](../lib/std/loop.hthr)) takes the loop,
-  a claim that every round keeps, the state before the first round, and what one wants of the result.
-  `import std::word;` brings it, or `import std::loop;`:
+- A proof about a loop often needs no induction. `Loop::keeps` ([loop.hthr](../lib/std/loop.hthr)) takes the loop and
+  a claim that every round keeps. `import std::word;` brings it, or `import std::loop;`:
 
   ```heather
-  Loop::keeps(below::loop(n), λ i s => s + i == up_to(i), (0, 0), Q = λ s => s + n == up_to(n),
-      round = λ i s h same => by omega)
+  theorem move_all(n: Nat): move(n) == n {
+      rw(move);                                                     // now the loop is in the goal
+      apply Loop::keeps(move::loop, λ now => now.fst + now.snd == n);
+      ?round := λ now more same => by omega;
+      ?end := λ now stop same => by omega;
+  }
   ```
 
   | Loop | The claim is about | `round` gets, before the claim |
@@ -387,10 +405,14 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
   | `for i in w`, with a word `w` | `λ i now`: the same, with a number `i` | `i now h`, with a word `i` |
   | `while` | `λ now`: the variables | `now h`, where `h` is the test |
 
-  `start` says that the claim holds before the first round, and `end` that it gives `Q` at the end. For a `while`, `end`
-  gets the state, that the test fails, and the claim. `by ground` tries both if you leave them out. After
-  `apply Loop::keeps(…);` each of the three that is missing is a goal. If a goal shows as `Pair<…>.Round(…)`, write its
-  `λ` and look again ([why](../issues/goal-is-a-field-of-a-known-instance.md)).
+  `start` says that the claim holds before the first round, and `end` that it gives the goal, with the result of the loop
+  as a variable. For an `if` in the round, `if less: _ { … } else { … }` takes the test from the goal
+  ([plain_search](../examples/loops-sketch/plain_search.hthr)). For a `while`, `end` gets the state, that the test fails, and the claim. `by ground` tries both if you
+  leave them out. With two loops, `?end` of the first is where the second is proved, in the order of the program
+  ([checksum](../examples/loops-sketch/checksum.hthr)). `_` for the loop takes the first one that runs.
+
+  As a term it also needs the variables before the first round, and what you want of the result:
+  `Loop::keeps(move::loop, λ now => …, (n, 0), Q = λ now => now.snd == n, round = …, end = …)`.
 - `Loop::reads` is for a list whose elements stand for something that changes on the way, as the names of files do. Its
   claim is about what was read. `Loop::each_same` says that a value that no round changes is the same at the end, and
   `Loop::each_rule` is about the rest of the list in place of the elements that are done.

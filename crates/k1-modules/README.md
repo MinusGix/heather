@@ -61,6 +61,12 @@ are in one module, or come with the type that they are for. Then the more specia
 one is taken, and after that the last. So a type's own `Decide` comes before one
 that fits every type like it.
 
+**An instance about `x < y` in every order is also for `List::Lt(a, b)`,** which is what
+`<` is on lists. That is seen from the type of `a`: its order says so. The same goes for
+`<=`, `≈`, `∣`, `∈` and `⊆`. So `if a < b` works for every type with a `Compare`. Such
+an instance is tried only if none is about `List::Lt` itself. An import with one of
+those changes which test runs, but both answer the same question.
+
 Operators, `0` and `1`, `-x`, `x⁻¹`, `xs[i]`, `x ^ n`, `for` and `U.get(u)` follow
 the same rule, also when two classes give them, or a class and a function such as
 `fn Matrix::mul as *`. Only a `designation` doesn't: it

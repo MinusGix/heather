@@ -88,8 +88,8 @@ theorem larger_cost<A, F: Operation<A, A>, K: OrderedRing>({ spent: F → K }, {
     spent(copy) <= spent(was) + K.of_nat(len(old)) * price
 } {
     Loop::count_rule(
-        larger::loop(old), Refl(), λ i s => spent(s.0) <= spent(copy) + K.of_nat(i) * price,
-        λ i s h so_far => by linarith(so_far, meter.each(s.0, old[i])),
+        larger::loop(old), Refl(), λ i s => spent(s.copy) <= spent(copy) + K.of_nat(i) * price,
+        λ i s h so_far => by linarith(so_far, meter.each(s.copy, old[i])),
         _, by linarith
     )
 }

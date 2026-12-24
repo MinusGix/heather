@@ -44,13 +44,17 @@ namespace Arguments {
 
     theorem wide_is(stack: Text, i: ℕ, here: i < len(stack), b: u8, there: nth(stack, i) = Some(b)): wide(stack, i, here) = BitVec::resize(b, 64) { map_eq(λ(b: u8) => (BitVec::resize(b, 64): u64), _, _, at_of_nth(stack, i, here, b, there)) }
 
+    theorem joined_same({ a0, a1, a2, a3, a4, a5, a6, a7, b0, b1, b2, b3, b4, b5, b6, b7: u64 }, h0: a0 = b0, h1: a1 = b1, h2: a2 = b2, h3: a3 = b3, h4: a4 = b4, h5: a5 = b5, h6: a6 = b6, h7: a7 = b7): joined(a0, a1, a2, a3, a4, a5, a6, a7) = joined(b0, b1, b2, b3, b4, b5, b6, b7) {
+        rw(h0, h1, h2, h3, h4, h5, h6, h7);
+        Refl()
+    }
+
     // `bytes(j)` is byte `j` of it.
     theorem word_is(stack: Text, i: u64, bytes: ℕ → u8, inside: i.toNat() + 8 <= len(stack), small: len(stack) < 2 ^ 64, each: ∀ j: ℕ, j < 8 → nth(stack, i.toNat() + j) = Some(bytes(j))): word(stack, i) = joined(BitVec::resize(bytes(0), 64), BitVec::resize(bytes(1), 64), BitVec::resize(bytes(2), 64), BitVec::resize(bytes(3), 64), BitVec::resize(bytes(4), 64), BitVec::resize(bytes(5), 64), BitVec::resize(bytes(6), 64), BitVec::resize(bytes(7), 64)) {
         have one: ∀ j: ℕ, j < 8 → ∀ k: ℕ, k = i.toNat() + j → ∀ here: k < len(stack), wide(stack, k, here) = BitVec::resize(bytes(j), 64) := λ j low k is here => wide_is(stack, k, here, bytes(j), map_eq(nth(stack), _, _, is).trans(each(j, low)));
         rw(word);
         if room: i < BitVec::ofNat(len(stack)) && 8 <= BitVec::ofNat(len(stack)) - i {
-            rw(one(0, by omega, i.toNat(), by omega), one(1, by omega, (i + 1).toNat(), by omega), one(2, by omega, (i + 2).toNat(), by omega), one(3, by omega, (i + 3).toNat(), by omega), one(4, by omega, (i + 4).toNat(), by omega), one(5, by omega, (i + 5).toNat(), by omega), one(6, by omega, (i + 6).toNat(), by omega), one(7, by omega, (i + 7).toNat(), by omega));
-            Refl()
+            joined_same(one(0, by omega, i.toNat(), by omega), one(1, by omega, (i + 1).toNat(), by omega), one(2, by omega, (i + 2).toNat(), by omega), one(3, by omega, (i + 3).toNat(), by omega), one(4, by omega, (i + 4).toNat(), by omega), one(5, by omega, (i + 5).toNat(), by omega), one(6, by omega, (i + 6).toNat(), by omega), one(7, by omega, (i + 7).toNat(), by omega))
         } else { false_elim(room(⟨by omega, by omega⟩)) }
     }
 

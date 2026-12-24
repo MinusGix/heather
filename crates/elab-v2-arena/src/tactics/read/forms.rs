@@ -237,7 +237,9 @@ impl Reader<'_, '_, '_> {
             _ => {
                 let (N::Global(g, _), patterns) = self.t.el.a.head_args(pattern) else { later.push((pattern, arg.clone())); return Ok(true) };
                 if g == self.t.id("Sum::total") { return self.fit(patterns[0], arg, found, later) }
-                if g == self.t.id("bits") && let N::Var(i) = self.t.el.a.get(patterns[0]) {
+                if g == self.t.id("bits") {
+                    // `bits(wider(w))`: the lanes say what `w` is, and then this is a number.
+                    let N::Var(i) = self.t.el.a.get(patterns[0]) else { later.push((pattern, arg.clone())); return Ok(true) };
                     let i = count - 1 - i as usize;
                     if found[i].is_some() { later.push((pattern, arg.clone())); return Ok(true) }
                     let n = self.t.term(arg)?;

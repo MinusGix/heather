@@ -1,6 +1,6 @@
 ---
 title: A lambda is checked before the instance that says what its type is
-status: open
+status: closed
 labels: [elaborator,proofs,ergonomics]
 area: language
 milestone: [lang-proof-modularity]
@@ -30,3 +30,7 @@ theorem without: 0 = 0 { have x := about(0, λ a => a = a); Refl() }            
 ## Where it was met
 
 `Loop::keeps` (`lib/std/loop.hthr`), where the kind of the loop says what a claim about it looks like. `have kept := Loop::keeps(f::loop(n), λ i now => …, …)` fails, while a stated result or `Q = …` helps. In `bench/programs/checksum/checksum.hthr` the claim of the first loop stands there twice, the second time as `Q`. Without it, what the first loop leaves still has a hole when the second one needs it.
+
+## Done
+
+2026-12-24. `settle` looks for the instances that are known already before it takes such an argument.

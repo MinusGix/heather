@@ -86,6 +86,9 @@ namespace Linux {
         // lets it grow to 8 MiB unless it is told otherwise. execve(2), and getrlimit(2) with `RLIMIT_STACK`.
         apart: program.image.Apart(stack),
         ends: stack.end <= pow(2, 47),
+        // It is near the end of them. A process has 128 TiB of addresses, and the stack is below the last of them, a
+        // few GiB away at most (`arch_align_stack` and `STACK_TOP` in Linux).
+        high: pow(2, 46) <= stack.low,
         enough: program.room <= stack.below,
         // RSP is a multiple of 16. psABI, section 3.4.1.
         top: v.gpr.rsp = bv(stack.top, 64),
@@ -107,10 +110,11 @@ record Process(n: Nat, cfg: Config(n), program: Executable, command: Command) {
     // What the whole machine does, with everything else that runs on it.
     run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)),
     calm: Undisturbed(_, Isa::x86Isa, cfg, program.rights(stack), run),
-    linux: Heeds(n, cfg, program.rights(stack), run, calm, Linux::kernel(program.rights(stack))),
     // It gets to its first instruction. The processor has the features, and SYSCALL works if it is one of them:
     // psABI, section A.2.1.
     time: Nat,
+    // From then on Linux answers its calls, and gives it memory when it says so.
+    linux: Heeds(n, cfg, program.rights(stack), run, calm, time),
     view: View,
     stands: Stands(n, cfg, program.rights(stack), run, calm, time, view),
     begins: Linux::Begins(program, command, stack, view),
@@ -137,7 +141,7 @@ fn Executable::Works(program: Executable, command: Command, Stopped: (About → 
 // **Linux started the program. Then its next call, after any number of calls, is as `Stopped` says, and it gets
 // there.**
 theorem Process::follows({ n: Nat }, { cfg: Config(n) }, { program: Executable }, { command: Command }, p: Process(n, cfg, program, command), uses: List::contains(program.features, Feature::syscall) = true, { Stopped: (About → List<Linux::Reply>) → World → Sort }, works: program.Works(command, Stopped), { calls: History }, { u: Nat }, did: p.Did(calls, u)): p.Next(World::Follows(Stopped), calls, u) {
-    calls_of_a_program(cfg, program.rights(p.stack), p.run, p.calm, p.linux, uses, Stopped, p.time, p.view, p.stands, works(p.stack, p.view, p.begins), calls, p.numbers(calls, u, did), u, did)
+    calls_of_a_program(cfg, program.rights(p.stack), p.run, p.calm, p.time, p.linux, uses, Stopped, p.view, p.stands, works(p.stack, p.view, p.begins), calls, p.numbers(calls, u, did), u, did)
 }
 
 // The same for a program that is described by what it asks each thing for.

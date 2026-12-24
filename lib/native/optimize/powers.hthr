@@ -74,6 +74,26 @@ namespace Native {
 
         theorem less_low(n: Nat, x, c: BitVec(n), h: c <= x): (x - c).toNat() <= x.toNat() { by omega }
 
+        theorem sums_at_most(n: Nat, x, y, c: BitVec(n), hx: x <= 0 - 1 - c, hy: y <= 0 - 1 - c, l: x.toNat() <= y.toNat()): (x + c).toNat() <= (y + c).toNat() { by omega }
+
+        theorem sums_at_most_back(n: Nat, x, y, c: BitVec(n), hx: x <= 0 - 1 - c, hy: y <= 0 - 1 - c, l: (x + c).toNat() <= (y + c).toNat()): x.toNat() <= y.toNat() { by omega }
+
+        theorem sums_below(n: Nat, x, y, c: BitVec(n), hx: x <= 0 - 1 - c, hy: y <= 0 - 1 - c, l: Succ(x.toNat()) <= y.toNat()): Succ((x + c).toNat()) <= (y + c).toNat() { by omega }
+
+        theorem sums_below_back(n: Nat, x, y, c: BitVec(n), hx: x <= 0 - 1 - c, hy: y <= 0 - 1 - c, l: Succ((x + c).toNat()) <= (y + c).toNat()): Succ(x.toNat()) <= y.toNat() { by omega }
+
+        theorem differences_at_most(n: Nat, x, y, c: BitVec(n), some: ¬c == 0, hx: 0 - c <= x, hy: 0 - c <= y, l: x.toNat() <= y.toNat()): (x + c).toNat() <= (y + c).toNat() { by omega }
+
+        theorem differences_at_most_back(n: Nat, x, y, c: BitVec(n), some: ¬c == 0, hx: 0 - c <= x, hy: 0 - c <= y, l: (x + c).toNat() <= (y + c).toNat()): x.toNat() <= y.toNat() { by omega }
+
+        theorem differences_below(n: Nat, x, y, c: BitVec(n), some: ¬c == 0, hx: 0 - c <= x, hy: 0 - c <= y, l: Succ(x.toNat()) <= y.toNat()): Succ((x + c).toNat()) <= (y + c).toNat() { by omega }
+
+        theorem differences_below_back(n: Nat, x, y, c: BitVec(n), some: ¬c == 0, hx: 0 - c <= x, hy: 0 - c <= y, l: Succ((x + c).toNat()) <= (y + c).toNat()): Succ(x.toNat()) <= y.toNat() { by omega }
+
+        theorem at_most_grown(n: Nat, x, y, c: BitVec(n), h: x <= y, hy: y <= 0 - 1 - c): x.toNat() <= (y + c).toNat() { by omega }
+
+        theorem shrunk_at_most(n: Nat, x, y, c: BitVec(n), h: x <= y, some: ¬c == 0, hx: 0 - c <= x): (x + c).toNat() <= y.toNat() { by omega }
+
         theorem middle_low(n: Nat, x, y: BitVec(n), k: Nat, h: x < y): (x + ((y - x) >> k)).toNat() <= y.toNat() { by omega }
 
         theorem mixed_xor(a, b, c: Bool): Bool::xor(Bool::and(a, b), Bool::and(Bool::not(a), c)) == Bool::xor(c, Bool::and(a, Bool::xor(b, c))) {

@@ -91,7 +91,8 @@ namespace Native {
                     owning(k) => match k generalizing (v, h) {
                         place => copied_place(S, d, x, false, v, Ty::owning(Kind::place), v, s, h, Refl()),
                         look => copied_place(S, d, x, true, v, Ty::owning(Kind::look), v, s, h, Refl()),
-                        owners => One_copied::mk(s.regs, Refl(), (), Inr(Refl()))
+                        owners => One_copied::mk(s.regs, Refl(), (), Inr(Refl())),
+                        block(_) => One_copied::mk(s.regs, Refl(), (), Inr(Refl()))
                     }
                 }
             }
