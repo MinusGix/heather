@@ -203,7 +203,7 @@ namespace Places {
                 filled(d, _) => with_less(new(d), f, _, _, _, _, _, _, |_| Refl(), |_| Refl()),
                 load_word(d, _) => with_less(new(d), f, _, _, _, _, _, _, |_| Refl(), |_| Refl()),
                 same(d, _, _) => with_less(new(d), f, _, _, _, _, _, _, |_| Refl(), |_| Refl()),
-                step(d, r, _, far) => far_less(new(d), once, _, _, with_less(new(d), f, _, _, _, _, _, _, |_| Refl(), |_| Refl()), far),
+                step(d, r, _, _, far) => far_less(new(d), once, _, _, with_less(new(d), f, _, _, _, _, _, _, |_| Refl(), |_| Refl()), far),
                 lend(d, _, _) => with_less(new(d), f, _, _, _, _, _, _, |y| match y {
                     reg(_) => Refl(),
                     root(_) => Refl()
@@ -277,7 +277,7 @@ namespace Places {
         }
 
         // The call as the short table sees it.
-        fn with_names(n: Nat → Nat, c: Call, named: List<Pair<Nat, Nat>>) → Call { Call::mk(c.routine, each(n, c.lent), each(n, c.passed), named) }
+        fn with_names(n: Nat → Nat, c: Call, named: List<Pair<Nat, Nat>>) → Call { Call::mk(c.routine, each(n, c.lent), c.slices, each(n, c.passed), named) }
 
         theorem same_count(n: Nat → Nat, c: Call, b: List<Pair<Nat, Nat>>): count(with_names(n, c, b)) == count(c) { len_each(n, c.lent) }
 
