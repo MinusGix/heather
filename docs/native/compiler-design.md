@@ -786,7 +786,7 @@ loop which operations stay in it since they may not be allowed before it. It is 
 **The place is found from the words.** The code has no positions, and giving it some would mean that every pass has to keep them. But the words of the report are an expression again. So `heather build` looks for one like it in the
 function's source, where a name counts as the value that it stands for, and a changed variable or a value of a loop fits any of the report's `v5`. If two different expressions fit as well, it names no place, since a wrong one is worse than none.
 
-What it doesn't have yet: the names of a loop's values (they are `v5`), and which rules were used.
+What it doesn't have yet: the names of a loop's values (they are `v5`), and which rules were used. Minus wants the whole report back that the old compiler had begun: [the steps, and which proof would help most](../../issues/optimizer-says-what-it-did.md).
 
 **What the source proves counts too.** The operation `known(b)` takes a bit. Its condition is that the bit is `true`, and on the machine it is nothing. In a program, `proved(h)` writes it:
 
@@ -2275,7 +2275,7 @@ For Minus. Each works in the recommended way today.
 
 **Agreed:** automatic as in Rust, with room for your own proofs, and the checker itself proved. References can be returned and stored. The details
 are proposed: [Ownership for the new compiler](../language/ownership-k1-design.md) has the design, the programs that decide it, a proved prototype
-([`references`](../../examples/compiler-sketch/references/rules.hthr)), and the steps. It corrects one thing below: there is no fact `Unique(xs)`. A reference is a place, several names may mean
+([`references`](../../lib/native/owning/rules.hthr)), and the steps. It corrects one thing below: there is no fact `Unique(xs)`. A reference is a place, several names may mean
 the same one, and only `Apart` is a proposition.
 
 [A worked example](../language/outside-world-design.md#6-how-the-compiler-changes-things-in-place) follows one program through this step, and

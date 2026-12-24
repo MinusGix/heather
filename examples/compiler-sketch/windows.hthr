@@ -1,0 +1,120 @@
+// A returned reference can name a part of a parameter: `&mut{xs[1..]} [A]`. What does the caller gain?
+// An element outside of the named range is apart from all that lies in it.
+//
+// The check in `lib/native/owning` can name whole parameters only. This shows what a range would mean
+// there, with its places. `docs/language/ownership-k1-design.md` has the example.
+import std::core;
+import std::num::nat;
+import std::data::list::list;
+import native::owning::rules;
+import native::owning::proofs::rules_right;
+
+namespace Places {
+    namespace Windows {
+        // `&mut{xs[a..b]} [A]`: `count` elements of the block at `at`, from number `start` on. Each has
+        // `size` cells.
+        struct Window {
+            at: Path(),
+            size: Nat,
+            start: Nat,
+            count: Nat
+        }
+
+        // `q` is a cell of element `k` of the block at `p`, or something that such a cell leads to.
+        struct InElement(p: Path(), size, k: Nat, q: Path()) {
+            cell: Nat,
+            small: cell < size,
+            rest: Path(),
+            path: append(rest, Cons(k * size + cell, p)) == q
+        }
+
+        struct InWindow(w: Window, q: Path()) {
+            k: Nat,
+            element: InElement(w.at, w.size, k, q),
+            low: w.start <= k,
+            high: k < w.start + w.count
+        }
+
+        theorem past(js, ks, size, a, b: Nat, less: size + js <= ks, small: a < size, h: js + a == ks + b): Empty { by omega }
+
+        theorem no_later(j, k, size, a, b: Nat, less: j < k, small: a < size, h: j * size + a == k * size + b): Empty { past(j * size, k * size, size, a, b, mul_le_mono_r(size, Succ(j), k, less), small, h) }
+
+        theorem same_element(j, k, size, a, b: Nat, no: j == k → Empty, ha: a < size, hb: b < size, h: j * size + a == k * size + b): Empty {
+            match lt_trichotomy(j, k) {
+                Inl(l) => no_later(j, k, size, a, b, l, ha, h),
+                Inr(r) => match r {
+                    Inl(e) => no(e),
+                    Inr(g) => no_later(k, j, size, b, a, g, hb, flip(h))
+                }
+            }
+        }
+
+        fn last_of(p: Path()) → Nat {
+            match p {
+                Nil => 0,
+                Cons(i, rest) with (last) => match rest {
+                    Nil => i,
+                    Cons(_, _) => last
+                }
+            }
+        }
+
+        theorem last_is(rest: Path(), i: Nat): last_of(append(rest, [i])) == i {
+            match rest {
+                Nil => Refl(),
+                Cons(_, rest) with (ih) => match rest generalizing (ih) {
+                    Nil => Refl(),
+                    Cons(_, _) => ih
+                }
+            }
+        }
+
+        // Two cells of one block that both lead to the same place are the same cell.
+        theorem same_cell(p: Path(), i, j: Nat, q, r: Path(), h: append(q, Cons(i, p)) == append(r, Cons(j, p))): i == j {
+            have ends := append_same(append(q, [i]), append(r, [j]), p, chain(append_assoc(q, [i], p), chain(h, flip(append_assoc(r, [j], p)))));
+            chain(flip(last_is(q, i)), chain(mapped(last_of, ends), last_is(r, j)))
+        }
+
+        // Two elements with different numbers are apart, with all that they lead to.
+        theorem elements_apart({ p, q, r: Path() }, { size, j, k: Nat }, a: InElement(p, size, j, q), b: InElement(p, size, k, r), no: j == k → Empty): Apart(q, r) {
+            Apart::mk(|h| same_element(j, k, size, a.cell, b.cell, no, a.small, b.small, same_cell(p, _, _, a.rest, append(h.witness, b.rest), chain(a.path, chain(flip(h.proof), chain(mapped(append(h.witness), flip(b.path)), flip(append_assoc(h.witness, b.rest, _))))))), |h| same_element(k, j, size, b.cell, a.cell, |e| no(flip(e)), b.small, a.small, same_cell(p, _, _, b.rest, append(h.witness, a.rest), chain(b.path, chain(flip(h.proof), chain(mapped(append(h.witness), flip(a.path)), flip(append_assoc(h.witness, a.rest, _))))))))
+        }
+
+        // Two windows are apart if one ends before the other begins. That is a question about numbers.
+        theorem windows_apart(p: Path(), size, from, count, from2, count2: Nat, h: from + count <= from2, q, r: Path(), a: InWindow(Window::mk(p, size, from, count), q), b: InWindow(Window::mk(p, size, from2, count2), r)): Apart(q, r) {
+            have high: a.k < from + count := a.high;
+            have low: from2 <= b.k := b.low;
+            elements_apart(a.element, b.element, by omega)
+        }
+
+        // fn split(xs: &mut [A], n: u64) → (&mut{xs[..n]} [A], &mut{xs[n..]} [A])
+        fn before(w: Window, n: Nat) → Window { Window::mk(w.at, w.size, w.start, n) }
+
+        fn after(w: Window, n: Nat) → Window { Window::mk(w.at, w.size, w.start + n, sub(w.count, n)) }
+
+        theorem split_apart(w: Window, n: Nat, q, r: Path(), a: InWindow(before(w, n), q), b: InWindow(after(w, n), r)): Apart(q, r) { windows_apart(w.at, w.size, w.start, n, w.start + n, sub(w.count, n), le_refl(_), q, r, a, b) }
+
+        // Both halves lie in what was split.
+        theorem first_inside(w: Window, n: Nat, le: n <= w.count, q: Path(), a: InWindow(before(w, n), q)): InWindow(w, q) {
+            have high: a.k < w.start + n := a.high;
+            InWindow::mk(a.k, a.element, a.low, by omega)
+        }
+
+        theorem second_inside(w: Window, n: Nat, le: n <= w.count, q: Path(), a: InWindow(after(w, n), q)): InWindow(w, q) {
+            have low: w.start + n <= a.k := a.low;
+            have high: a.k < w.start + n + sub(w.count, n) := a.high;
+            InWindow::mk(a.k, a.element, by omega, by omega)
+        }
+
+        // What a caller gains: a reference to an element outside of the named window is good, and it
+        // holds what it held.
+        theorem outside_apart(w: Window, q, r: Path(), j: Nat, a: InWindow(w, q), b: InElement(w.at, w.size, j, r), h: Or<j < w.start, w.start + w.count <= j>): Apart(q, r) {
+            have low := a.low;
+            have high := a.high;
+            elements_apart(a.element, b, |e| match h {
+                Inl(_) => by omega,
+                Inr(_) => by omega
+            })
+        }
+    }
+}
