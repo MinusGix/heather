@@ -36,7 +36,8 @@ record Rights {
     writes: Linear → Bool,
     // The program, which never changes.
     code: Linear → Option<Byte>,
-    features: List<Feature>
+    // None, unless it is said.
+    features: List<Feature> := Nil
 }
 
 // The same rights with these features, which a theorem about a program can name.
