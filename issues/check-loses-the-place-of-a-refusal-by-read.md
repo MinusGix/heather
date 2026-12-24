@@ -2,7 +2,7 @@
 title: "heather check points at the declaration, not at the expression that read refuses"
 status: open
 labels: [diagnostics,native]
-area: diagnostics
+area: infrastructure
 milestone: [none]
 created: 2026-12-24
 updated: 2026-12-24
