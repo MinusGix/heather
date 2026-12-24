@@ -55,21 +55,6 @@ struct Drawn(count: u64, s: Pages(count), c: Nat) {
     rest: ∀ k, j: Nat, c <= k → k < 17 → j < 512 → s.starts(k, j) = false
 }
 
-theorem used_in(n, x: Nat, low: x < 512 * n): x / 64 < table_end(n) {
-    have all: x / 64 < 8 * n + 136 + 18 * ((n + 63) / 64) := by omega;
-    all
-}
-
-theorem set_in(n, r, p, set: Nat, is: r = (n + 63) / 64, low: p < 64 * r, small: set < 18): 8 * n + 136 + 18 * (p / 64) + set < table_end(n) {
-    have all: 8 * n + 136 + 18 * (p / 64) + set < 8 * n + 136 + 18 * ((n + 63) / 64) := by omega;
-    all
-}
-
-theorem starts_in(n, c, j: Nat, low: c < 17, small: j < 512): 8 * n + 8 * c + j / 64 < table_end(n) {
-    have all: 8 * n + 8 * c + j / 64 < 8 * n + 136 + 18 * ((n + 63) / 64) := by omega;
-    all
-}
-
 namespace Pages({ count: u64 }) {
     theorem cleared(s: Pages(count), h: (table_words(count)).toNat() <= 512 * count.toNat()): Drawn(count, Pages::clear(s, table_words(count), h), 0) {
         have zero: (∀ i, k: Nat, i < table_end(count.toNat()) → (Pages::clear(s, table_words(count), h)).has(i, k) = false) := eq_subst_r(λ(n: Nat) => ∀ i, k: Nat, i < n → (Pages::clear(s, table_words(count), h)).has(i, k) = false, s.region.words_is(), s.clear_right(table_words(count), h));

@@ -54,6 +54,22 @@ theorem below_rows(count, r: Nat, some: 1 <= count, low: r < (count + 63) / 64):
 
 theorem row_below(count, set, r: Nat, some: 1 <= count, low: r < (count + 63) / 64, k: set < 18): 8 * count + 136 + 18 * r + set < 512 * count { by omega }
 
+// Each part of the table is before its end.
+theorem used_in(n, x: Nat, low: x < 512 * n): x / 64 < table_end(n) {
+    have all: x / 64 < 8 * n + 136 + 18 * ((n + 63) / 64) := by omega;
+    all
+}
+
+theorem set_in(n, r, p, set: Nat, is: r = (n + 63) / 64, low: p < 64 * r, small: set < 18): 8 * n + 136 + 18 * (p / 64) + set < table_end(n) {
+    have all: 8 * n + 136 + 18 * (p / 64) + set < 8 * n + 136 + 18 * ((n + 63) / 64) := by omega;
+    all
+}
+
+theorem starts_in(n, c, j: Nat, low: c < 17, small: j < 512): 8 * n + 8 * c + j / 64 < table_end(n) {
+    have all: 8 * n + 8 * c + j / 64 < 8 * n + 136 + 18 * ((n + 63) / 64) := by omega;
+    all
+}
+
 namespace Region({ count: u64 }) {
     theorem pattern_is(s: Region(count), c, i: u64, h: c.toNat() < 17, k: i.toNat() < 8): (pattern_at(count, c, i)).toNat() = 8 * count.toNat() + 8 * c.toNat() + i.toNat() {
         have some: 1 <= count.toNat() := s.some;
