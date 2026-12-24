@@ -47,6 +47,37 @@ namespace Pages({ count: u64 }) {
         self.put(row_at(count, set, p >> 6), p, on, self.region.row_in(set, p >> 6, h, self.region.row_of(p, k)));
     }
 
+    // # Setting it up
+    fn clear(self: &mut Pages(count), n: u64, h: n.toNat() <= 512 * count.toNat()) {
+        for i in n {
+            self.set(i, 0, by omega);
+        }
+    }
+
+    // Write down where the blocks of class `c` can begin in a page.
+    fn draw(self: &mut Pages(count), c: u64, h: c.toNat() < 17) {
+        let size := size_word(c);
+        have some: 1 <= size.toNat() ∧ size.toNat() <= 512 := size_word_low(c, h);
+        let mut j: u64 := 0;
+        while j <= 512 - size {
+            self.put(pattern_at(count, c, j >> 6), j, true, self.region.pattern_in(c, j >> 6, h, by omega));
+            j := j + size;
+        }
+    }
+
+    // A heap in `words`, whatever is in them now. All pages after the table are free.
+    fn new(words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count)) → Pages(count) {
+        let mut s := Pages::mk(words, room, region);
+        s.clear(table_words(count), region.words_in());
+        for c in(17: u64) {
+            s.draw(c, by omega);
+        }
+        for p in count {
+            s.put_page(0, p, table_words(count) <= 512 * p, by omega, by omega);
+        }
+        s
+    }
+
     // # Finding room
     fn some_used(s: Pages(count), p: u64, k: p < count) → Option<u64> { first_set(8, λ i low => s.used_word(p, i, k, low)) }
 
