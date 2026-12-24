@@ -86,7 +86,7 @@ The three columns are about the same, and the limit in `library.rs` is down agai
 - 2026-12-24: The heap in `lib/std/memory/heap` has 134 more. There the reason is another one: [[small-kernel-opens-numbers-under-succ]].
 - 2026-12-24: The same happens to types. `rigid_inner` works out both sides before it looks whether they are written the same, and the type of `UfImage(u)` or `CCEffect(s, t, …)` is a large structure. Arguments and the ends of
   equations have the shortcut already (`same_argument`). It matters more since a block is `(λ x: T. λ _: Unit. x)(value)(lets)`: the value is compared with `T`, and then `T` with what is expected. `cc_rounds_effect`, `union_keeps`
-  and `safe_call_bind` take twice the steps for that, and don't finish in 5 million any more. The limit is 697.
+  and `safe_call_bind` take twice the steps for that, and don't finish in 5 million any more. That is two more in the limit, with one that finishes now.
   I tried the shortcut for types as well, one line in `types` of `check.rs`:
 
   ```rust

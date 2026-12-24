@@ -679,7 +679,7 @@ life. It can only drop an operation: a load whose value is at hand isn't made ag
 - **Loads and stores stay where they are at first.** It takes one line for each new operation, in the function `in_order`. The code after the ownership check needs nothing else from the optimizer.
 - **The two laws come in as rules that never write a load or store** ([stored.hthr](../../lib/native/optimize/stored.hthr), *built* for buffers). `load(store(b, i, v), j)` is `v` if `i` is `j`, and else
   what `b` has there. A load that the program makes finds its value at hand by this, or stays as it is. No code moves over a store.
-- **A store that nobody reads** is dead code, not a rule. The walk leaves it out if nothing needs the buffer after it. If a later store overwrites it, it still stays: *not built*.
+- **A store that nobody reads** is dead code, not a rule. The walk leaves it out if nothing needs the buffer after it. A store that is overwritten is found from the end of the program (next section).
 - **Laws about whole buffers must not become rules**, such as "writing back what is there changes nothing", because its right side is the old buffer. `rule theorem` refuses operations on buffers for this reason.
 
 *Missing:* a theorem which says that code that uses each buffer once still does after the optimizer. The walk keeps it, but only the test in the machine stage says so. The statement depends on how ownership is
@@ -692,6 +692,18 @@ What nothing uses is left out first, by a pass of its own ([thin.hthr](../../lib
 - a value that goes through a label or around a loop, and that nobody reads. A loop index that only counts for itself goes away too
 - a value that is the same at every jump to its label. It is taken from where it was before
 - a loop that gives nothing
+- a store that a later one overwrites before anyone reads it
+
+**For a buffer, "used" has parts.** Going from the end of the program to its start, a load needs one index of the buffer, a store hides one from what comes after it, and `size` needs none. Both sides of a test add up.
+So what is needed of a buffer is "all but these indices", or "only this one" ([looks.hthr](../../lib/native/optimize/looks.hthr)). A store to an index that nobody needs is left out, and the buffer before it takes its place.
+The theorem says that the new buffer agrees with the old one where someone looks, and has the same size.
+
+- An index is written as a value and a constant, such as `i + 1` ([lines.hthr](../../lib/native/optimize/lines.hthr)). So a load of `ys[i + 1]` between two stores to `ys[i]` doesn't keep the first one.
+  If two indices could be the same and it isn't known, the store stays.
+- *What turned out differently:* an index was first the number of the place that holds it. But a load's index is often computed after the store that it is compared with, and then nothing was known about it.
+- **Limits:** at most eight hidden indices are remembered for each look, and sixteen looks at a time. With more, whole buffers count as needed, which is always right. This keeps the pass proportional to the program.
+- **Not across labels and loops:** a buffer that goes to a label or into a loop is needed in whole. So clearing a buffer in a loop and filling it in a second one keeps both.
+- **A store that clears a secret** is such a store, if the buffer is written again. One at the end stays, since the caller gets the buffer. See [the issue about erasing secrets](../../issues/native-secret-erasure.md).
 
 **It can't fail:** it is a function on any code, and its theorem has no condition. The walk is the same. No step of the optimizer tests its result and goes back to the old code, except one: writing an operation compares the
 numbers of places with the scope. It is proved that this test always passes where a run comes.
@@ -712,15 +724,20 @@ When an optimization doesn't happen for lack of a fact, the compiler says which.
 
 ```text
 low_byte:
-  `(x + y) & 255` is `x + y`, if this is known: `(x + y) <= 255`
+  bytes.hthr:3:32: `(x + y) & 255` is `x + y` by the rule `Native::Optimize::Standard::and_low`, if this is known: `(x + y) <= 255`
 scaled:
-  `a / b` is computed in every round, and could be before the loop, if this is known: `b != 0`
+  bytes.hthr:8:38: `a / b` is computed in every round, and could be before the loop, if this is known: `b != 0`
 ```
 
 [`missing.hthr`](../../lib/native/optimize/missing.hthr) goes through the finished code once more with the same graph. At each value it asks which rules fit but for a condition that is neither known nor known to be false, and at each
 loop which operations stay in it since they may not be allowed before it. It is a function on code like the rest, so [an example](../../lib/native/examples/missing.hthr) can state what it says. Normal builds don't pay for it.
 
-What it doesn't have yet: the names of a loop's values (they are `v5`), the place in the source, and the name of the rule.
+**A rule has the name of its theorem.** `by rules` writes it into the rules, so nobody states it, and code can ask for it too. The name isn't a part of any proof.
+
+**The place is found from the words.** The code has no positions, and giving it some would mean that every pass has to keep them. But the words of the report are an expression again. So `heather build` looks for one like it in the
+function's source, where a name counts as the value that it stands for, and a changed variable or a value of a loop fits any of the report's `v5`. If two different expressions fit as well, it names no place, since a wrong one is worse than none.
+
+What it doesn't have yet: the names of a loop's values (they are `v5`), and which rules were used.
 
 **What the source proves counts too.** The operation `known(b)` takes a bit. Its condition is that the bit is `true`, and on the machine it is nothing. In a program, `proved(h)` writes it:
 
@@ -767,7 +784,7 @@ Ours is built like Cranelift's: a value enters the graph when it is created, and
 **The library's [e-graph](../../lib/std/data/egraph.hthr) isn't used.** It has no statement that its equations are true, and its maps are far too slow in the kernel. What we took from it is the idea of
 the cheapest form.
 
-**What it costs.** The work grows in proportion to the program: 25, 50, 100 and 200 operations take 0.9, 1.7, 3.5 and 6.9 million steps of the kernel, with all rules of the library. Without rules it is a quarter of that. The
+**What it costs.** The work grows in proportion to the program: 25, 50, 100 and 200 operations take 1.4, 2.6, 5.3 and 10.6 million steps of the kernel for the whole optimizer, with all rules of the library. A load costs several times as much, since it looks for its value in the stores before it, but only in so many. For the graph alone it is 0.9, 1.7, 3.5 and 6.9 million. Without rules it is a quarter of that. The
 sketch, with its list, ran out of steps at 80 operations. Five things keep it straight:
 
 - Classes are found by number in a [table](../../lib/native/table.hthr), and expressions and rules by a number made from their operation. Nothing is hashed with a random seed.
@@ -776,10 +793,12 @@ sketch, with its list, ran out of steps at 80 operations. Five things keep it st
 - When classes are joined, some forms say the same as others. The old one goes away when the current one arrives, and a class that uses both is looked at once. Else patterns through several operations match each copy.
 - A test tells the graph something, and that tells it more. This stops where nothing is new.
 
-*Tests on one value inside each other* cost more than a straight line, since each new fact about the value looks at all its users again. `character_width` in [loops.hthr](../../lib/native/examples/loops.hthr) has 21
-operations and takes 9 million steps, and `utf8_valid` of the race takes about half of the 100 million that a build may use.
+*Tests inside each other* cost no more than others: rows of 4, 8, 16 and 32 tests on one value take 0.5, 1.0, 2.2 and 5.4 million steps. It was the square of their number before, and 58 million for the last one. All tests that
+are known to be false are in one class, the constant `false`, and two places went through all of them again for each new one. A fact is told now only to the ways to compute the class that it is about, and not to those of the constant that this
+turns out to be. And a class that is a constant already isn't looked at again, since a new fact says nothing more about it. [optimized.hthr](../../lib/native/examples/optimized.hthr) has a row of 24 tests that fails if this comes back.
+`utf8_valid` of the race, with 124 operations after the optimizer, takes 34 million steps, which is still much for its size.
 
-For small functions, the optimizer pays for itself: `sum` with it compiles in fewer steps than `sum` without it, because the stages after it have less to do.
+For small functions, the optimizer pays for itself or nearly so, because the stages after it have less to do: `memchr`, `memcmp`, `sort` and `lower_bound` compile in fewer steps than without it, and `sum` and `crc32` take up to a fifth more.
 
 ### Tests
 
@@ -803,25 +822,26 @@ Operations without the constants, which are mostly part of an instruction. The f
 
 | | before | after | bytes before | after |
 | --- | --- | --- | --- | --- |
-| `sum` | 2 + 8 | 1 + 4 | 92 | 42 |
-| `memchr` | 1 + 8 | 0 + 4 | 124 | 58 |
-| `memcmp` | 5 + 8 | 0 + 7 | 158 | 83 |
+| `sum` | 1 + 4 | 1 + 4 | 48 | 42 |
+| `memchr` | 1 + 5 | 0 + 4 | 97 | 58 |
+| `memcmp` | 5 + 5 | 0 + 7 | 127 | 83 |
 | `memcpy` | 0 + 4 | 0 + 4 | 47 | 39 |
-| `lower_bound` | 0 + 36 | 0 + 8 | 454 | 77 |
-| `sort` | 0 + 56 | 0 + 12 | *refused* | 106 |
-| `crc32` | 2 + 9 | 1 + 10 | | 73, and the table |
-| `fill_sum`, with `a * b + 7` in its loop | 0 + 14 | 2 + 5 | | |
-| `table_sum`, with `y * w + x` in the inner loop | 0 + 36 | 0 + 9 | | |
-| `scaled`, which divides `a / b` in its loop | 0 + 14, with 2 divisions | 2 + 10, one division, before the loop | | |
-| `four_products`, a loop of 4 rounds | 0 + 12 | 15 + 0 | | |
-| `column_sum`, which adds up `xs[k * 32 + j]` | 0 + 12, with 2 products | 0 + 5, no product | | |
-| `leading_number`, with `i < n && xs[i] - 48 < 10` | 0 + 39 | 0 + 8 | | |
-| `digit`, which is `(x / 10, x % 10)` | 2, both divisions | 6, no division | | |
+| `lower_bound` | 0 + 9 | 0 + 7 | 128 | 64 |
+| `sort` | 0 + 15 | 0 + 12 | 179 | 122 |
+| `crc32` | 2 + 9 | 1 + 10 | 80 | 73, both with the table |
+| `fill_sum`, with `a * b + 7` in its loop | 0 + 7 | 2 + 5 | 64 | 55 |
+| `table_sum`, with `y * w + x` in the inner loop | 0 + 8 | 0 + 9 | 99 | 99 |
+| `scaled`, which divides `a / b` in its loop | 0 + 7, with a division | 2 + 10, the division before the loop | 105 | 104 |
+| `four_products`, a loop of 4 rounds | 0 + 6 | 15 + 0 | 58 | 56 |
+| `column_sum`, which adds up `xs[k * 32 + j]` | 0 + 6, with a product | 0 + 5, no product | 62 | 46 |
+| `leading_number`, with `i < n && xs[i] - 48 < 10` | 0 + 10 | 0 + 8 | 108 | 79 |
+| `digit`, which is `(x / 10, x % 10)` | 2, both divisions | 6, no division | 41 | 39 |
 
 What a loop does once when it ends counts as inside where it stands there. That is why `crc32` seems to get worse: its last operation has moved to the exit.
 A table of constants isn't counted here. Its place is computed once, before the loop.
 
-`sort` had no code because the reader writes a loop once for each of its results, and the copies used an old buffer. The copies compute the same values, so they are the same classes, and all but one go away.
+The reader reads each value once now, so there is much less to clean up than there was. Before that, a loop with several results was written once for each of them, and `lower_bound` came as 36 operations.
+The copies computed the same values, so the graph had them as one, and as many operations were left as now.
 
 ### Next to gcc
 
@@ -852,7 +872,7 @@ round keeps the relation and both leave together.
 | Buffer fields in registers | those fields as values | writing them back gives the buffer |
 | Strength reduction | one more value `j` | `j = 4 * i` |
 | Work moved out | nothing: it is computed before | it is what the round would compute |
-| A check moved out | nothing | a fact, such as `i <= n` |
+| A check that always holds | nothing | the check, such as `i <= n` |
 | Unrolling | nothing | one round here is two there |
 | Vectors | wider values | each lane is one round |
 | Two loops into one | both states | each is where it was |
@@ -878,6 +898,24 @@ This uses the rounds that may stand before a loop. The plan only guesses their n
 carry them. Nothing says how they step: three rules bring constants to the outside, so the graph finds out that `(k + 1) * 32 + j` is `(k * 32 + j) + 32`, and that this is cheaper. It costs a register, so
 the plan does it only for a line that saves a product or two operations, in a loop with no other loop or call in it, and while at most eight values are kept. In the race's `matmul` there are more, so the line stays
 as it was. It would pay there too, if the machine stage saved a register around the loop and not in each round.
+
+**What holds in every round is built** ([holding.hthr](../../lib/native/optimize/holding.hthr)). `lower_bound` has `hi <= n` as a test in its loop. It holds at the start, and each round keeps it, so it is gone from the new loop.
+Three steps do this:
+
+1. The plan guesses. The candidates are the tests in the loop that compare values a round starts with, values from before the loop, and constants. The first four count.
+2. The walk tries each guess, one after the other: is it known at the start? If one round is written that knows it, is it known at each jump to the next? This writes the body once and throws it away.
+3. The loop is written with the guesses that passed. Each round begins by telling the graph that they are true.
+
+*What came out better than planned:* the trial isn't proved, and needs no proof. The new loop may only be entered where the graph knows its facts. At a jump where it doesn't know them, the ordinary loop goes on, written there. So the
+theorem is about any guess at all, and a bad one costs code and can't make the program wrong. There is no fixpoint, no order of facts and nothing to check about them. It is the theorem about related states,
+with "and the facts hold" added to the relation. A loop without facts is the case of none.
+
+Whether a round keeps a fact is a question about its steps, so rules answer it, for example `x + 1 <= z` if `x < z`, and `x + ((y - x) >> k) <= z` if `x < y` and `y <= z`, for the middle in a binary search. Anyone can add
+such rules. [loops.hthr](../../lib/native/examples/loops.hthr) has `both_ends`, where two places come closer to each other, and `wanders`, where the guess holds at the start only and the test stays.
+
+*What it costs:* a look through the body for each candidate that is known before the loop. In this look, loops inside don't try guesses of their own, so the work grows with the depth of the loops and doesn't double with each.
+
+*What it doesn't find:* a fact that no test in the loop says, and two facts of which each needs the other.
 
 The theorem also covers several rounds in one when their number isn't known. No plan asks for it yet, since a model of the processor should say when it pays.
 
@@ -1605,7 +1643,7 @@ bytes that we emit.
 | say that ranges don't overlap, and read memory after a write | `Range::Apart`, `Bytewise::word_written`, `write_elsewhere` ([`Ranges`](../../lib/x86/Thread/Ranges.hthr)) |
 | use a proof about some memory inside more memory | `Eventually::inside`. What wasn't given for writing stays as it was ([`Inside`](../../lib/x86/Thread/Inside.hthr)) |
 | get to the full machine | `Eventually::on_machine` ([`Machine`](../../lib/x86/Thread/Programs/Machine.hthr)) |
-| say what a program asks the kernel for, also one without an end | `Talks` ([`Talks`](../../lib/x86/Thread/Talks.hthr)). `calls_of_a_run` takes it to the full machine ([`Conversation`](../../lib/x86/Thread/Conversation.hthr), and [an example](../../lib/x86/Thread/Programs/Hello.hthr)) |
+| say what a program asks the kernel for, also one without an end | `Proceeds`, for lists of answers ([`Proceeds`](../../lib/x86/Thread/Proceeds.hthr)), with a rule for each call ([`SystemCalls`](../../lib/x86/Thread/SystemCalls.hthr)). `calls_of_main` takes it to the full machine ([`Outside`](../../lib/x86/Thread/Outside.hthr), and [an example](../../lib/x86/Thread/Programs/Hello.hthr)) |
 | know what an instruction can change | `Touches` ([`Touches`](../../lib/x86/Thread/Touches.hthr)) |
 
 **Instructions.** One function, [`Act`](../../lib/x86/Thread/Act.hthr), says what each instruction does to a view, using the model's own
@@ -1677,12 +1715,25 @@ about 250 bytes. All examples but `divided_often` are below that. So there is no
 | --- | --- | --- |
 | `Elf::read` | the format: a function that takes a file apart into sections and symbols, or refuses it | yes, it is the specification |
 | `Elf::Linked` | what a linker and a loader make of such a file | yes, an assumption about them |
-| `object` | writes the file from the code and the names, each with its place in it | no, `object_reads` says what `Elf::read` finds in it |
+| `object` | writes the file from the code and the names, for other files and for people, each with its place in it | no, `object_reads` says what `Elf::read` finds in it |
 | `Exported` | the claim about one function in the file | read it to know what you get |
 
 **The format is a reader, not a list of bytes.** `Elf::read` says what a file *means*, for any file that it accepts, and knows nothing of our writer. So the
 writer's theorem can't hold by both making the same mistake with a layout that only they share. The reader accepts only what it can explain: a file with
 relocations, or with a kind of section that isn't described, is refused. Accepting more later means describing more.
+
+**Some names are only for people.** The file also names what isn't exported, so that a debugger, a profiler or a disassembler can say where it is:
+
+```text
+0000000000000000 t tables                        the tables of constants, as data and not as code
+0000000000000010 t calls::odd::preconditions     tests the preconditions of `odd`
+000000000000001f t helper::mix                   a function that others call
+000000000000002d t calls::odd                    the code of `odd`, after the tests
+000000000000004a T odd                           what C calls: the tests, then the code
+```
+
+These are local symbols, which a linker uses for nothing. `Elf::read` lists them apart from the others (`Object::inside`), and `Linked` assumes nothing about them. So a wrong one can mislead a reader but not the theorem.
+A function without tests that is exported has only its exported name. The test that buffers are separate is `f::separate`, after the first function that needs it.
 
 **What the linker is assumed to do**, in words: each section that the program has in memory gets an address, its bytes are there, all of it is in the lower half of the
 addresses, and a global symbol's address is the start of its section plus the symbol's value. The code section holds what the thread may run (`Rights::Holds`).
@@ -1723,6 +1774,10 @@ next:    call  small         is n <= len(to) and n <= len(from)?
 **The tests are compiled Heather code.** `by read` finds a test for each precondition whose type has a `Decidable` instance that it can read, and puts them in one function that returns a `Bool` (`Guard` in
 [guard.hthr](../../lib/native/guard.hthr)). `clear` in [clear.hthr](../../lib/native/clear.hthr) tests two buffers. It computes with words that can wrap around, and is proved right for all of them. Buffers that touch are fine, and so is an empty buffer anywhere,
 also at `NULL`. Two buffers that are only read may be the same memory.
+
+**Which test it is doesn't depend on imports.** Another module can say how to decide the same thing, and `heather build` imports the whole compiler besides the file. So for a guard the ways to decide a precondition are tried in a fixed order until one
+has code: first those from `std::core` and from the modules that declare what the precondition is about, then the rest of `std`, then all others by name. A decision that another one needs, such as each side of `a < b ∧ c < d`, is chosen for itself. If no way
+has code, the precondition is assumed, and the output says what is missing for the first one: ``not tested: `read` can't make code for … (in `rank`)``. `by read(1)` asks for this about the second parameter, and fails with the reason.
 
 **The theorem covers them.** It has no hypothesis that the preconditions hold or that the buffers are separate. If a test fails, the program stops at the `ud2`, and nothing in the buffers has changed. If all of them succeed, the function has the proofs that it asked for.
 A function without anything to test has no extra code, and its name is at its code. `memcpy` has 47 bytes, 32 for the drawing above, and 191 for the two tests.
@@ -1785,8 +1840,8 @@ arguments. Then the theorem says only that some number is enough. The header has
 
 A theorem that evaluates a program may take 100 million steps, ten times as many as others. So there is room for about 2,500 bytes of code in one function. A long
 row of operations is dearer, at about a million steps for each, so [about 100 of them](../../issues/native-reader-long-functions.md) fit. The reader itself takes 500. A longer function is refused, with that reason. A file can have many functions, since each has its own theorem.
-A build of all five takes 5.5 seconds. Most of it is
-[loading `lib/native`](../../issues/many-imports-rescope-names.md).
+A build of all five takes 13 seconds. Most of it is [loading the optimizer's rules](../../issues/compiler-questions-load-the-rules-again.md) for each question,
+and [`lib/native`](../../issues/many-imports-rescope-names.md).
 
 So there is one kind of file, and none whose bytes were only computed by a program that nobody checked. When the compiled compiler
 runs (stage 3 below), that will be a second kind, and the output must say which one it is.
@@ -1802,8 +1857,27 @@ one more section that `Elf::read` accepts, and one more sentence in `Linked`: wh
 **There is one path.** What this compiler refuses is an error that names the function and the reason, and nothing is written. A function on `Nat` is refused with the advice to use `u64`. A function that is marked `spec fn`, or
 calls one, is refused. So is one in a file with an axiom, or that imports one, since the proof would be worth as much as the axiom.
 
-**`heather run`** makes the same code and checks the same proof before it starts anything. Then it writes a small Linux program around the code, without a C compiler or a linker. That program has
-[no theorem yet](../../issues/executables-without-a-linker.md).
+**`heather run`** makes the same code and checks the same proof before it starts anything. Then it starts a small Linux program with the arguments in it, which needs no C compiler and no linker.
+The compiler in the library writes this program too, and there is a theorem about it, in [lib/native/executable](../../lib/native/executable):
+
+| Part | What it is | Trusted? |
+| --- | --- | --- |
+| `Elf::read_program` | the format: segments, their rights, and the first instruction | yes, it is the specification |
+| `Elf::Started` | what Linux has done before the first instruction | yes, an assumption about Linux. `can_be_started` proves that it can hold |
+| `call_file` | writes the program for one function and its arguments | no, `program_reads` says what `Elf::read_program` finds in it |
+| `Runs` | the claim | read it to know what you get |
+
+*Example:* `heather run main::sum 10,20,12`. The program has two segments. The first may be written, and holds room for nine registers and then the numbers 10, 20 and 12. The second may be run. It sets `rdi` and `rsi`, calls `sum`, stores the registers of
+the result, and asks Linux to write the first segment to the output. The claim, `Runs`, holds for all arguments:
+
+> When Linux has started this file, the thread gets to the `syscall` that writes to the output, and the bytes to write are the result of `sum` on the arguments in the file, or it gets to the `ud2` of a precondition that doesn't hold.
+
+Before the command starts the file, the kernel checks that its bytes are those of `call_file` for the arguments that were given (`program_written`). The claim ends at the system call. What Linux does with the bytes isn't in it, and
+neither is the Rust code that reads the arguments and shows the result as `42`. It asks for enough stack, as the header does for C: a function that calls itself has no fixed number.
+
+*In a real run:* `Started(file, room, own, x)` is about the rights `own` of the thread and what it has at its first instruction, `x`. If the thread stands there at some time `t` of a run of the whole machine
+([`Stands`](../../lib/x86/Thread/Programs/Machine.hthr)), `one_thread` takes `Runs` to that run. [Programs that talk to the system](../language/outside-world-design.md) can start from the same two facts. They also need that `own` allows system calls,
+and `can_be_started` works for any such list of features. So there is one assumption about a file that Linux starts, for `heather run` and for whole programs.
 
 **The header isn't proved.** The command writes it from the convention that the proof uses, and the source gives the names. A result with several ways to return has an `enum` with the constructors' names, such as `memchr_None`. What a caller has to know is in comments: what is tested, what is assumed, and which
 buffers change. A test calls one function of each shape from C.
@@ -1849,7 +1923,7 @@ For Minus. Each works in the recommended way today.
 25. **Where are the library's checked modules kept?** The first `heather run` or `heather build` checks this compiler's proofs, 41 seconds on four cores. They are kept in `~/.cache/heather` for all projects of a user. On
    2026-12-23 you agreed that each project keeps everything in its own `target/cache`, before the compiler was among it, and then each new project would start with that wait. *Recommended:* the library's modules in one
    place, a project's own in its `target/cache`. [Decision 1 of the projects](../infrastructure/projects-and-packaging-design.md#6-decisions-for-minus) has the reasons on both sides.
-26. **Does `heather run` check the proof about the bytes that it runs?** *Example:* `heather run main::sum 10,20,12` takes about 1.8 seconds, and most of that is loading the compiler and checking. *Recommended:* yes, and it does since 2026-12-24. Before,
+26. **Does `heather run` check the proof about the bytes that it runs?** *Example:* `heather run main::sum 10,20,12` takes about 6 seconds (1.8 before the optimizer, and [it can come down again](../../issues/compiler-questions-load-the-rules-again.md)), and most of that is loading the compiler and checking. *Recommended:* yes, and it does since 2026-12-24. Before,
    the recommendation was no. Answer 23 speaks for it, and without C nothing else stands behind the answer on the screen. The other way is faster, and then the output has to say that nothing was checked.
 29. **What happens when a test at the entry fails?** *Example:* C calls `memcpy(to, 4, from, 4, 9)`. The program stops at a `ud2`, and the shell says "Illegal instruction". *Recommended:* leave it so. The C signature is the same as without
    tests, nobody can overlook it, and nothing was changed. The other way is one more way to return, which C has to look at and can forget. `memcpy` has no room for it: its result already takes both registers that C reads.

@@ -8,14 +8,14 @@ export import std::data::list::list;
 // for `t = (b - a % m) * x`.
 fn chinese(m, n, a, b: ℕ) → ℕ {
     let t: Int := (OfNat(b) - OfNat(a % m)) * bezout(m, n).fst % OfNat(n);
-    a % m + mul(m, toNat(t))
+    a % m + m * toNat(t)
 }
 
 theorem three_and_five: chinese(3, 5, 2, 4) = 14 { Refl() }
 
 theorem chinese_left(m, n, a, b: ℕ): chinese(m, n, a, b) % m = a % m {
     let t: ℕ := toNat((OfNat(b) - OfNat(a % m)) * bezout(m, n).fst % OfNat(n));
-    have parts: OfNat(a % m + mul(m, t)) = OfNat(a) + OfNat(m) * (OfNat(t) - OfNat(a / m)) := by ring(Int::of_nat_div_add_mod(a, m));
+    have parts: OfNat(a % m + m * t) = OfNat(a) + OfNat(m) * (OfNat(t) - OfNat(a / m)) := by ring(Int::of_nat_div_add_mod(a, m));
     Nat::mod_eq(_, parts)
 }
 
@@ -39,7 +39,7 @@ theorem chinese_right({ m, n: ℕ }, h: Coprime(m, n), a, b: ℕ): chinese(m, n,
     let y := bezout(m, n).snd;
     let v: Int := (OfNat(b) - OfNat(a % m)) * x;
     have same: OfNat(toNat(v % OfNat(n))) = v % OfNat(n) := ofNat_toNat(_, chinese_nonneg(h, a, b));
-    have parts: OfNat(a % m + mul(m, toNat(v % OfNat(n)))) = OfNat(b) + OfNat(n) * (y * (OfNat(a % m) - OfNat(b)) - OfNat(m) * (v / OfNat(n))) := {
+    have parts: OfNat(a % m + m * toNat(v % OfNat(n))) = OfNat(b) + OfNat(n) * (y * (OfNat(a % m) - OfNat(b)) - OfNat(m) * (v / OfNat(n))) := {
         by ring(same, Coprime::bezout_one(h), Int::div_add_mod(v, OfNat(n)))
     };
     Nat::mod_eq(_, parts)
@@ -66,7 +66,7 @@ theorem chinese_unique({ m, n: ℕ }, h: Coprime(m, n), { x, y: ℕ }, left: x %
 fn moduli_product(goals: List<Pair<ℕ, ℕ>>) → ℕ {
     match goals {
         Nil => 1,
-        Cons(x, rest) => mul(x.snd, moduli_product(rest)),
+        Cons(x, rest) => x.snd * moduli_product(rest),
     }
 }
 
@@ -80,7 +80,7 @@ fn chinese_list(goals: List<Pair<ℕ, ℕ>>) → ℕ {
 // Sun Tzu's question: what leaves 2 mod 3, 3 mod 5 and 2 mod 7?
 theorem sun_tzu: chinese_list([(2, 3), (3, 5), (2, 7)]) = 23 { Refl() }
 
-theorem moduli_product_cons(x: Pair<ℕ, ℕ>, rest: List<Pair<ℕ, ℕ>>): moduli_product(Cons(x, rest)) = x.snd * moduli_product(rest) { sym(_, _, Nat::mul_eq(x.snd, moduli_product(rest))) }
+theorem moduli_product_cons(x: Pair<ℕ, ℕ>, rest: List<Pair<ℕ, ℕ>>): moduli_product(Cons(x, rest)) = x.snd * moduli_product(rest) { Refl() }
 
 fn CoprimeModuli(x, y: Pair<ℕ, ℕ>) → Sort { Coprime(x.snd, y.snd) }
 

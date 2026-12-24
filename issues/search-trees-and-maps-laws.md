@@ -32,10 +32,11 @@ what it gave before. Then the same for `remove`, and that `to_list` is sorted.
 |---|---|---|
 | `tree/wbtree.hthr` (balanced tree) | **replaced** by `tree/tree_map.hthr`: `TreeMap` carries its proofs, and has the lookup laws, the entries in order, that it is balanced and not deep. The old file is deleted | last entry, splitting at a key, union and the others, `map`, `filter` |
 | `map/patricia.hthr` (trie on numbers), `map/byte_trie.hthr` (trie on bytes) | **replaced** by `map/trie_map.hthr`: `TrieMap` has keys of every type that can be written as bits, and carries its proofs. The lookup laws, `merge`, `intersect` and `difference`, the size, and that two maps with the same values are equal. `map/prefix.hthr`: the keys that begin with a list, and the longest stored one | nodes that skip a stretch without branches |
-| `tree/bit_tree.hthr` (set of numbers) | insert and union | remove, smallest and largest, next and previous member, count, the sorted list |
+| `tree/bit_tree.hthr` (set of numbers) | **done**: `BitTree` carries its proof and has as many levels as it needs, where the old one stopped at 4,096. What is in it after `insert` and `remove`, and what `next_ge`, `prev_le`, `min` and `max` answer | the count, union, intersection and difference |
 | `tree/interval_tree.hthr` | **done**: a `SummaryMap` with intervals as keys, so with all laws of `TreeMap`, `remove` too. `overlapping` gives exactly the stored intervals that overlap, in order, and `any_overlapping` finds one if there is one | how many steps a search takes |
 | `hash/robin_hood.hthr` (hash table) | a hit means the entry is stored, for a table that satisfies the invariant | the lookup laws after set and remove, that they keep the invariant, the size |
-| `tree/eytzinger.hthr`, `tree/static_btree.hthr` (search in a sorted array) | the length of the layout, and examples | the search finds the right position |
+| `tree/eytzinger.hthr` (search in a sorted list) | **done**: `at_least` finds the smallest item that isn't below `x`, for every type with an order, and `Eytzinger::of` takes any list | the search on words that the old compiler made, with the place it finds |
+| `tree/static_btree.hthr` (the same, with 8 items in a node) | **deleted**: it answers the same question as `eytzinger`, had no user, and is only worth its longer proof once the compiler can compare 8 numbers at once | |
 
 `map/nat_map.hthr` has the lookup laws, and the e-graph and the congruence closure use
 it. It finds the path of `k` by counting up to `k`, where `TrieMap` halves it.
@@ -58,8 +59,8 @@ Three people can work side by side:
 1. ~~`tree/wbtree.hthr` and `tree/interval_tree.hthr`, which is built on it.~~ Done.
 2. `map/`: `patricia`, `byte_trie`, `assoc`. First lookup after `remove`, then
    union.
-3. `tree/bit_tree.hthr`, `tree/eytzinger.hthr`, `tree/static_btree.hthr`: what `min`,
-   `next_ge` and `lower_bound` answer.
+3. ~~`tree/bit_tree.hthr` and `tree/eytzinger.hthr`: what `min`, `next_ge` and
+   `at_least` answer.~~ Done.
 
 ## Done when
 

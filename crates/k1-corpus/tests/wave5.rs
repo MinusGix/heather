@@ -83,7 +83,7 @@ fn wave5() {
                 )
             })
             .count();
-        let (extra, opaque_extra) = if name == "support" { (59, 52) } else { (0, 0) };
+        let (extra, opaque_extra) = if name == "support" { (60, 53) } else { (0, 0) };
         assert_eq!(
             (added.len(), opaque),
             (count + extra, proofs + opaque_extra),

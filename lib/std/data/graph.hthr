@@ -1,4 +1,3 @@
-// Shortest-path and minimum-spanning-tree graph algorithms.
-export import self::graph::dijkstra;
+// Minimum spanning trees. Shortest paths are in `std::graph::shortest`.
 export import self::graph::kruskal;
 export import self::graph::kruskal_paths;

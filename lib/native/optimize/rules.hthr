@@ -60,7 +60,10 @@ namespace Native {
             odd
         }
 
-        // What `by rules` gives: the rules of every `rule theorem` in scope.
+        // The rules that this declaration makes.
+        fn named(name: List<u8>, xs: Rules()) → Rules() { map(xs, |x| x with { name = name }) }
+
+        // What `by rules` gives: the rules of every `rule theorem` in scope, with their names.
         fn all_rules(xs: List<Rules()>) → Rules() {
             match xs {
                 Nil => Nil,

@@ -271,10 +271,6 @@ impl Ground<'_, '_, '_> {
     fn step(&mut self, id: u32, levels: u32, args: &[Local]) -> Result<Option<Local>> {
         if let Some(&k) = self.known.get(&id) {
             match k {
-                Known::Add if args.len() == 2 => {
-                    if let Some(y) = self.computed(id, levels, args)? { return Ok(Some(y)) }
-                    return self.body(id, levels)?.map(|f| self.applied(f, args)).transpose();
-                }
                 Known::Beq if args.len() == 4 => return self.compared(args),
                 Known::Le | Known::Lt => return Ok(None),
                 Known::Number if args.len() == 2 && matches!(self.el.a.head_of(args[1]), N::Global(c, _) if self.el.module.built_by(c).is_some()) => {}
@@ -289,8 +285,9 @@ impl Ground<'_, '_, '_> {
                     let Some(test) = self.number_test.flatten() else { return Ok(None) };
                     return self.beq(nat, test, args[0], args[1]).map(Some);
                 }
-                // `*` is sealed. `next_redex` has the equation for two literals.
-                Known::Product => return Ok(None),
+                // Both go down on their first argument.
+                Known::Plus if args.len() == 2 && matches!(self.el.a.get(args[0]), N::Lit(0)) => return Ok(Some(args[1])),
+                Known::Times if args.len() == 2 && matches!(self.el.a.get(args[0]), N::Lit(0)) => return Ok(Some(args[0])),
                 Known::Plus | Known::Times | Known::Arithmetic | Known::Same | Known::Over | Known::Rest | Known::Minus | Known::AtMost =>
                     return self.computed(id, levels, args),
                 _ => {}
@@ -315,7 +312,7 @@ impl Ground<'_, '_, '_> {
         if args.is_empty() || !args.iter().all(|&a| matches!(self.el.a.get(a), N::Lit(_) | N::Big(_))) { return Ok(None) }
         if let (Some(&k), &[a, b]) = (self.known.get(&id), args) && let (N::Lit(a), N::Lit(b)) = (self.el.a.get(a), self.el.a.get(b)) {
             let number = match k {
-                Known::Add | Known::Plus => a.checked_add(b),
+                Known::Plus => a.checked_add(b),
                 Known::Times => a.checked_mul(b),
                 Known::Minus => Some(a.saturating_sub(b)),
                 Known::Over => a.checked_div(b),

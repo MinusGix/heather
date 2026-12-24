@@ -44,7 +44,7 @@ mod hydration;
 mod info;
 mod stop;
 pub use stop::Stop;
-pub use hydration::{BlockForm, Form, Imports};
+pub use hydration::{BlockForm, Form, Imports, Learned, LeftOut, Slots};
 pub use info::{GoalAt, InfoItem, InfoKind, TypeAt, goal_at, member_at, type_at};
 pub use linked::OPERATOR_PRELUDE;
 pub use registry::{RegistryDelta, RegistryReads};
@@ -290,7 +290,8 @@ pub struct Module {
     vars: [k1_arena::ExprId; 8],
     arities: HashMap<u32, u16>,
     names: Names,
-    importing: bool,
+    /// The loops in functions, and their equations.
+    loops: heather_k1::hash::HashSet<u32>,
     scope: String,
     defaults: HashMap<u32, Vec<defaults::DefaultArg>>,
     /// The functions and fields that take something as `&mut`.
@@ -322,6 +323,8 @@ pub struct Module {
     explaining: bool,
     // Format type mismatches and kernel rejections even with imports on demand.
     format_on_demand: bool,
+    /// Whether an error left that out. See [Self::told_less].
+    told_less: std::cell::Cell<bool>,
     // Record on-demand editor info (goals, types, block scopes). Off by default.
     record_info: bool,
     info: std::cell::RefCell<Vec<InfoItem>>,
@@ -373,7 +376,7 @@ impl Module {
             arities: HashMap::default(),
             db: db.into(),
             names: Names::default(),
-            importing: false,
+            loops: Default::default(),
             scope: String::new(),
             defaults: HashMap::default(),
             lends: HashMap::default(),
@@ -398,6 +401,7 @@ impl Module {
             private: Default::default(),
             explaining: false,
             format_on_demand: false,
+            told_less: Default::default(),
             record_info: false,
             info: Default::default(),
             stop: None,
@@ -419,27 +423,12 @@ impl Module {
         })
     }
 
-    /// Replay checked dependencies with module-local unfoldings sealed.
-    pub fn extend_import(&mut self, ast: &s::Ast<'_>, accept: impl FnMut(Checked))
-        -> std::result::Result<(), Error>
-    {
-        self.importing = true;
-        let result = self.extend_with(ast, accept);
-        self.importing = false;
-        result
-    }
-
-    /// The same as [Self::extend_with], or with `imported` as
-    /// [Self::extend_import], for syntax that can change on the way. It is as
-    /// before afterwards. Use this to elaborate a file one declaration at a
-    /// time: the others copy the file if a declaration in it has class bounds.
-    pub fn extend_in_place(&mut self, ast: &mut s::Ast<'_>, imported: bool, accept: impl FnMut(Checked))
-        -> std::result::Result<(), Error>
-    {
+    /// The same as [Self::extend_with] for syntax that can change on the way. It
+    /// is as before afterwards. Use this to elaborate a file one declaration at
+    /// a time: the others copy the file if a declaration in it has class bounds.
+    pub fn extend_in_place(&mut self, ast: &mut s::Ast<'_>, accept: impl FnMut(Checked)) -> std::result::Result<(), Error> {
         let mut tree = Cow::Owned(std::mem::take(ast));
-        self.importing = imported;
         let result = self.extend_tree(&mut tree, accept);
-        self.importing = false;
         *ast = tree.into_owned();
         result
     }
@@ -448,6 +437,17 @@ impl Module {
     pub fn stop_when(&mut self, stop: Option<Stop>) { self.stop = stop; }
 
     pub fn set_format_on_demand(&mut self, on: bool) { self.format_on_demand = on; }
+
+    /// Whether an error since the last call said less than it can with
+    /// [Self::set_format_on_demand]. Most errors with imports on demand only
+    /// mean that one is missing, and formatting them takes long.
+    pub fn told_less(&self) -> bool { self.told_less.take() }
+
+    fn tells_all(&self) -> bool {
+        let all = !self.on_demand() || self.format_on_demand;
+        if !all { self.told_less.set(true) }
+        all
+    }
 
     pub fn set_recording_info(&mut self, on: bool) {
         self.record_info = on;
@@ -520,7 +520,7 @@ impl Module {
         self.grind.begin(ast, self.count);
         let roots = ast.roots.clone();
         let mut scratch = self.scratch.take().unwrap_or_default();
-        scratch.arena.levels.stop = self.stop.clone().filter(|_| !self.importing);
+        scratch.arena.levels.stop = self.stop.clone();
         // A file can introduce prerequisites before its first omega proof.
         // Stage their IDs too: switching arenas after publication is unsafe.
         if self.auto_intern && self.is_empty()
@@ -529,7 +529,6 @@ impl Module {
                 || decreases::has_decreases(ast))
         {
             let mut candidate = Self::with_interning(true);
-            candidate.importing = self.importing;
             candidate.grind.begin(ast, 0);
             candidate.producers.clone_from(&self.producers);
             let mut staged = vec![];
@@ -546,7 +545,7 @@ impl Module {
             }
             // Rebuild any accepted prefix in the original arena on failure.
         }
-        let _phase = (!self.importing).then(|| trace::phase("elaborate"));
+        let _phase = trace::phase("elaborate");
         let result = self.items(ast, &roots, &mut accept, &mut scratch);
         self.steps += scratch.arena.levels.take_steps();
         if scratch.arena.small() && scratch.memo.capacity() <= 1024 && scratch.children.capacity() <= 1024 {
@@ -628,7 +627,7 @@ impl Module {
             let expansion = self.expand_bounds(ast, root);
             let first = self.count as u32;
             let outer = trace::watched();
-            let mut timed = (!self.importing).then(|| trace::declaration(|| self.title(ast, root)));
+            let mut timed = trace::declaration(|| self.title(ast, root));
             let steps = (scratch.arena.levels.steps(), self.db.get_mut().steps);
             let watched = !outer && trace::watched();
             if watched { k1_arena::tally::start() }
@@ -639,9 +638,7 @@ impl Module {
                 .or_else(|e| self.retry_certain(ast, root, &mut emit, scratch, e))
                 .or_else(|e| self.explain(ast, root, &mut emit, scratch, e));
             if watched { self.count_opened("other"); k1_arena::tally::stop() }
-            if let Some(timed) = &mut timed {
-                timed.steps(scratch.arena.levels.steps() - steps.0, self.db.get_mut().steps.saturating_sub(steps.1));
-            }
+            timed.steps(scratch.arena.levels.steps() - steps.0, self.db.get_mut().steps.saturating_sub(steps.1));
             if Self::modifier(ast, root) == Some("priv") { self.private.extend(first..self.count as u32); }
             let result = result.and_then(|()| self.mark_spec(ast, root));
             self.scope.truncate(start);
@@ -691,7 +688,7 @@ impl Module {
         &mut self, ast: &s::Ast<'_>, root: s::DeclId,
         accept: &mut impl FnMut(Checked), scratch: &mut Scratch, rejected: Box<Error>,
     ) -> Result<()> {
-        if rejected.message != "K1 rejected declaration" || rejected.resource || (self.on_demand() && !self.format_on_demand) {
+        if rejected.message != "K1 rejected declaration" || rejected.resource || !self.tells_all() {
             return Err(rejected);
         }
         self.explaining = true;
@@ -865,12 +862,11 @@ impl Module {
         }
         let ty = arena.zonk(ty)?;
         let body = body.map(|x| arena.zonk(x)).transpose()?;
-        let sealed = self.importing && matches!(Self::modifier(ast, root), Some("interface" | "priv"));
         self.settled()?;
         let cp = self.db.get_mut().checkpoint();
         let exporting = trace::phase("export");
         let inputs = (|| {
-            let loops = self.export_loops(&named, sealed, arena, memo, univ_params)?;
+            let loops = self.export_loops(&named, arena, memo, univ_params)?;
             let defaults = self.export_defaults(ast, h, arena, defaults, memo, univ_params)?;
             let mut export = |x| arena.export(self, x, memo, 0);
             let mut ty = export(ty)?;
@@ -894,13 +890,13 @@ impl Module {
             }
         };
         let decl = match body {
-            Some(b) if matches!(item, Item::Fn(..)) && !sealed => Decl::Def(ty, b),
+            Some(b) if matches!(item, Item::Fn(..)) => Decl::Def(ty, b),
             Some(b) => Decl::Theorem(ty, b),
             None => Decl::Axiom(ty),
         };
         let checked = Checked::Term(CheckedTerm { decl, univ_params });
         drop(exporting);
-        let checking = trace::phase_of(trace::KERNEL, if self.importing { "imports" } else { "declarations" });
+        let checking = trace::phase_of(trace::KERNEL, "declarations");
         let id = if !loops.is_empty() || self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
             self.publish(univ_params, &loops, &checked, arena.fuel, accept)
                 .map(|range| range.start)
@@ -1259,8 +1255,9 @@ impl<'a> Elab<'a, '_> {
     /// Whether this is a number of a type that something else has to tell.
     /// It is one of `Nat` if nothing does.
     fn is_open_number(&mut self, i: Index, t: E, d: usize) -> Result<bool> {
-        let others = self.has_declared() || self.module.library(operators::HOME, "Operator::Literal").is_some();
-        if !others || !self.only_numbers(i) { return Ok(false) }
+        // Looking for a name imports it, so that comes last.
+        let others = |el: &Self| el.has_declared() || el.module.library(operators::HOME, "Operator::Literal").is_some();
+        if !self.only_numbers(i) || !others(self) { return Ok(false) }
         let t = self.a.whnf(self.module, t, d)?;
         Ok(self.a.open_head(t))
     }

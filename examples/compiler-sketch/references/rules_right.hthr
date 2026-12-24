@@ -369,25 +369,25 @@ namespace Places {
         }
     }
 
-    theorem new_reg({ k: Nat }, { s0: State }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path() → Adr }, w: World(k, s0, f, s, m, at_), d: Nat, v: Cell, x: Word, u: Bool, row, col: Name → Know, number: (n: Nat) → v == Cell::num(n) → x == Word::num(n), live: (p: Path()) → u == true → v == Cell::ref(p) → Live(s.tree, at_, p, x), in_row: (y: Name) → (p, q: Path()) → v == Cell::ref(p) → Spot(s, y, q) → Fact(row(y), p, q), in_col: (y: Name) → (p, q: Path()) → Holds(s, y, p) → v == Cell::ref(q) → Fact(col(y), p, q), src: Source → Bool, born: (p: Path()) → v == Cell::ref(p) → Born(k, s0, src, p)): World(k, s0, with_reg(f, d, u, row, col, src), State::mk(set(s.regs, d, v), s.tree), Machine::mk(set(m.regs, d, x), m.roots, m.mem), at_) {
+    theorem new_reg({ k: Nat }, { s0: State }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path() → Adr }, w: World(k, s0, f, s, m, at_), d: Nat, v: Cell, x: Word, u: Bool, row, col: Name → Know, number: (n: Nat) → v == Cell::num(n) → x == Word::num(n), live: (p: Path()) → u == true → v == Cell::ref(p) → Live(s.tree, at_, p, x), in_row: (y: Name) → (p, q: Path()) → v == Cell::ref(p) → Spot(s, y, q) → Fact(row(y), p, q), in_col: (y: Name) → (p, q: Path()) → Holds(s, y, p) → v == Cell::ref(q) → Fact(col(y), p, q), src: Source → Bool, born: (p: Path()) → v == Cell::ref(p) → Born(k, s0, src, p), some: u == true → v == Cell::none → Empty): World(k, s0, with_reg(f, d, u, row, col, src), State::mk(set(s.regs, d, v), s.tree), Machine::mk(set(m.regs, d, x), m.roots, m.mem), at_) {
         World::mk(w.lies, w.roots, |r, n| by_reg(r, d, |b| on_side(b, v, s.regs(r)) == Cell::num(n) → on_side(b, x, m.regs(r)) == Word::num(n), |_| number(n), |_| w.words(r, n)), |r, p| by_reg(r, d, |b| on_side(b, u, f.use_(Name::reg(r))) == true → on_side(b, v, s.regs(r)) == Cell::ref(p) → Live(s.tree, at_, p, on_side(b, x, m.regs(r))), |_| live(p), |_| w.live(r, p)), w.stored, |a, b, p, q, h, g| known_new(is_reg(d, a), is_reg(d, b), row(b), col(a), f.know(a, b), p, q, v, Holds(s, a, p), Spot(s, b, q), set_holds(s, d, v, a, p, h), set_spot(s, d, v, b, q, g), in_row(b, p, q), in_col(a, p, q), w.known(a, b, p, q)), w.split, |x, p, h| match x generalizing (h) {
             reg(r) => by_reg(r, d, |b| on_side(b, v, s.regs(r)) == Cell::ref(p) → Born(k, s0, |z| on_side(b, src(z), f.not_from(Name::reg(r), z)), p), |_, h| born(p, h), |_, h| w.born(Name::reg(r), p, h))(h),
             root(j) => w.born(Name::root(j), p, h)
-        })
+        }, |r| by_reg(r, d, |b| on_side(b, u, f.use_(Name::reg(r))) == true → on_side(b, v, s.regs(r)) == Cell::none → Empty, |_| some, |_| w.holds(r)))
     }
 
     theorem no_place({ v: Cell }, n: Nat, h: v == Cell::num(n), { p: Path() }, g: v == Cell::ref(p)): Empty { along(IsNum, chain(flip(h), g), ()) }
 
     theorem no_number({ v: Cell }, p: Path(), h: v == Cell::ref(p), { n: Nat }, g: v == Cell::num(n)): Empty { along(IsRef, chain(flip(h), g), ()) }
 
-    theorem word_right({ k: Nat }, { s0: State }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path() → Adr }, w: World(k, s0, f, s, m, at_), d, n: Nat): World(k, s0, word_facts(f, d), State::mk(set(s.regs, d, Cell::num(n)), s.tree), Machine::mk(set(m.regs, d, Word::num(n)), m.roots, m.mem), at_) { new_reg(w, d, Cell::num(n), Word::num(n), true, _, _, |i, h| mapped(|n: Nat| Word::num(n), same_num(h)), |p, _, h| false_elim(no_place(n, Refl(), h)), |_, _, _, h, _| false_elim(no_place(n, Refl(), h)), |_, _, _, _, h| false_elim(no_place(n, Refl(), h)), _, |_, h| false_elim(no_place(n, Refl(), h))) }
+    theorem word_right({ k: Nat }, { s0: State }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path() → Adr }, w: World(k, s0, f, s, m, at_), d, n: Nat): World(k, s0, word_facts(f, d), State::mk(set(s.regs, d, Cell::num(n)), s.tree), Machine::mk(set(m.regs, d, Word::num(n)), m.roots, m.mem), at_) { new_reg(w, d, Cell::num(n), Word::num(n), true, _, _, |i, h| mapped(|n: Nat| Word::num(n), same_num(h)), |p, _, h| false_elim(no_place(n, Refl(), h)), |_, _, _, h, _| false_elim(no_place(n, Refl(), h)), |_, _, _, _, h| false_elim(no_place(n, Refl(), h)), _, |_, h| false_elim(no_place(n, Refl(), h)), |_, e| along(IsSome, e, ())) }
 
     // The new place `c` is `*r`, or lies below it.
     theorem below_right({ k: Nat }, { s0: State }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path() → Adr }, w: World(k, s0, f, s, m, at_), d, r: Nat, p, c: Path(), at_r: s.regs(r) == Cell::ref(p), u: Under(c, p), x: Word, live: Live(s.tree, at_, c, x)): World(k, s0, below_facts(f, d, r), State::mk(set(s.regs, d, Cell::ref(c)), s.tree), Machine::mk(set(m.regs, d, x), m.roots, m.mem), at_) {
         new_reg(w, d, Cell::ref(c), x, f.use_(Name::reg(r)), _, _, |_, h| false_elim(no_number(c, Refl(), h)), |q, _, h| along(|q: Path()| Live(s.tree, at_, q, x), same_place(h), live), |y, a, q, h, g| along(|a: Path()| Fact(through(f.know(Name::reg(r), y)), a, q), same_place(h), through_under(_, p, q, c, u, w.known(Name::reg(r), y, p, q, at_r, g))), |y, a, q, h, g| along(|q: Path()| Fact(f.know(y, Name::reg(r)), a, q), same_place(g), right_under(_, a, p, c, u, w.known(y, Name::reg(r), a, p, h, at_r))), _, |q, h| {
             let b = w.born(Name::reg(r), p, at_r);
             Born::mk(b.z, b.q, b.maybe, b.from_, along(|q: Path()| Under(q, b.q), same_place(h), under_trans(c, p, b.q, u, b.under)))
-        })
+        }, |_, e| along(IsSome, e, ()))
     }
 
     theorem single(i, j: Nat, h: Under([j], [i])): j == i {
@@ -406,7 +406,7 @@ namespace Places {
         }, a, q), same_place(h), match y generalizing (g) {
             root(i) => along(|q: Path()| Fact(on_side(same(i, j), Know::beside, Know::apart), [j], q), flip(g), by_reg(i, j, |b| Fact(on_side(b, Know::beside, Know::apart), [j], [i]), |e| along(|i: Nat| Below([j], [i]) → Empty, flip(e), not_below_self([j])), |no| singles(j, i, |e| no(flip(e))))),
             reg(r) => through_flip(_, q, [j], w.known(Name::reg(r), Name::root(j), q, [j], g, Refl()))
-        }), |y, a, q, h, g| along(|q: Path()| Fact(f.know(y, Name::root(j)), a, q), same_place(g), w.known(y, Name::root(j), a, [j], h, Refl())), _, |q, h| Born::mk(Source::own(j), [j], mapped(Bool::not, same_self(j)), (w.lies.no_more(j, there), Refl()), along(|q: Path()| Under(q, [j]), same_place(h), under_self([j]))))
+        }), |y, a, q, h, g| along(|q: Path()| Fact(f.know(y, Name::root(j)), a, q), same_place(g), w.known(y, Name::root(j), a, [j], h, Refl())), _, |q, h| Born::mk(Source::own(j), [j], mapped(Bool::not, same_self(j)), (w.lies.no_more(j, there), Refl()), along(|q: Path()| Under(q, [j]), same_place(h), under_self([j]))), |_, e| along(IsSome, e, ()))
     }
 
     theorem or_right(a, b: Bool, no: a == false): Bool::or(a, b) == true → b == true {
@@ -595,7 +595,7 @@ namespace Places {
         }, _, |c, h| {
             let b = w.born(Name::root(j), q, held);
             Born::mk(b.z, b.q, every_false(k, |j| Bool::or(not_in(f, r, j), f.not_from(Name::root(j), b.z)), j, low, or_false(_, _, in_, b.maybe)), b.from_, along(|c: Path()| Under(c, b.q), same_place(h), b.under))
-        })
+        }, |_, e| along(IsSome, e, ()))
     }
 
     // A name still has something from before the store: an owner has it in another cell than `p`.
@@ -620,7 +620,7 @@ namespace Places {
         }, split, |n, q, h| match n generalizing (h) {
             reg(r) => came(Name::reg(r), q, (), w.born(Name::reg(r), q, h)),
             root(j) => by_path(h.witness, p, |y| on_side(y, v, s.tree(h.witness)) == Cell::ref(q) → Born(k, s0, g.not_from(Name::root(j)), q), |i, is_| new_from(j, q, along(|c: Path()| Under(c, [j]), i, h.proof.fst), is_), |no, is_| came(Name::root(j), q, ⟨h.witness, (no, (h.proof.fst, there_(s.tree, h.witness, _, is_, ())))⟩, w.born(Name::root(j), q, ⟨h.witness, (h.proof.fst, is_)⟩)))(h.proof.snd)
-        })
+        }, |r, u| w.holds(r, fewer(_, (), u)))
     }
 
     // ### All of them
@@ -709,7 +709,7 @@ namespace Places {
                 let ⟨i, j⟩ = and_parts_(_, _, t);
                 apart_flip(along(|b: Path()| Apart(b, a), same_place(chain(flip(at_d), spot_reg(s, d, y, b, j, g))), far(a, along(|x: Name| Holds(s, x, a), flip(name_eq(n, x, i)), h))))
             }
-        }, w.known(x, y, a, b, h, g)), w.split, w.born)
+        }, w.known(x, y, a, b, h, g)), w.split, w.born, w.holds)
     }
 
     theorem far_right({ k: Nat }, { s0: State }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path() → Adr }, w: World(k, s0, f, s, m, at_), d: Nat, p: Path(), at_d: s.regs(d) == Cell::ref(p), far: List<Name>): Far(s, far, p) → World(k, s0, far_facts(f, d, far), s, m, at_) {
@@ -1291,6 +1291,23 @@ namespace Places {
         Cell_at::mk(at.a, at.is_, at.holds, at.live.fst, i, low, is_in(w, at.a, ps(j), at.holds, i, root), see.in_, below_, under_trans(_, ps(j), [i], below_, root), o.in_, o.is_)
     }
 
+    theorem into_nothing(n: Nat, ps: Nat → Path(), v: Cell, h: Covered(n, ps, v)): into(n, ps, v) == Cell::none → v == Cell::none {
+        match v generalizing (h) {
+            ref(_) => |e| {
+                let ⟨_, is_⟩ = h;
+                false_elim(along(IsSome, chain(flip(mapped(inner_ref, is_)), e), ()))
+            },
+            _ => |e| e
+        }
+    }
+
+    theorem out_none(ps: Nat → Path(), v: Cell): outward(ps, v) == Cell::none → v == Cell::none {
+        match v {
+            ref(_) => |e| false_elim(along(IsSome, e, ())),
+            _ => |e| e
+        }
+    }
+
     theorem enter_right({ k: Nat }, { s0: State }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path() → Adr }, w: World(k, s0, f, s, m, at_), c: Call, ok_: Lendable(f, c), fit: Fit(c, s)): World(count(c), enter(c, s), lifted(k, f, c), enter(c, s), enter_machine(c, m), |q| at_(outer(spots(s, c))(q))) {
         let ps = spots(s, c);
         let n = count(c);
@@ -1310,7 +1327,7 @@ namespace Places {
             };
             go(_, h)
         }, |r, q, may, h| {
-            let go: (o: Option<Nat>) → arg(c.passed, r) == o → from_arg(o, true, |a| f.use_(Name::reg(a))) == true → from_arg(o, Cell::none, |a| into(n, ps, s.regs(a))) == Cell::ref(q) → Live(inside(n, ps, s.tree), |q| at_(outer(ps)(q)), q, from_arg(o, Word::num(0), m.regs)) = |o| match o {
+            let go: (o: Option<Nat>) → arg(c.passed, r) == o → from_arg(o, false, |a| f.use_(Name::reg(a))) == true → from_arg(o, Cell::none, |a| into(n, ps, s.regs(a))) == Cell::ref(q) → Live(inside(n, ps, s.tree), |q| at_(outer(ps)(q)), q, from_arg(o, Word::num(0), m.regs)) = |o| match o {
                 None => |_, _, h| false_elim(along(IsSome, flip(h), ())),
                 Some(a) => |is_, may, h| live(_, q, _, fit.passed(r, a, is_), h, |p, e| w.live(a, p, may, e))
             };
@@ -1344,7 +1361,13 @@ namespace Places {
             let ok = or_right(_, _, a.maybe, every_one(k, |i| Bool::or(not_in(f, a.a, i), every(k, |j| Bool::or(not_in(f, b.a, j), f.split(i, j)))), ok, a.i, a.low));
             let ok = or_right(_, _, b.maybe, every_one(k, |j| Bool::or(not_in(f, b.a, j), f.split(a.i, j)), ok, b.i, b.low));
             fact_in(ps, Know::apart, p, q, in_some(a.in_), in_some(b.in_), w.split(a.i, b.i, outer(ps)(y), outer(ps)(z), outer(ps)(p), outer(ps)(q), ok, |e| no(outer_inj(lent, y, z, a.cell, b.cell, e)), a.under, b.under, a.is_, b.is_))
-        }, |x, p, h| Born::mk(Source::name(x), p, mapped(Bool::not, self_source(x)), h, under_self(p)))
+        }, |x, p, h| Born::mk(Source::name(x), p, mapped(Bool::not, self_source(x)), h, under_self(p)), |r, may, h| {
+            let go: (o: Option<Nat>) → arg(c.passed, r) == o → from_arg(o, false, |a| f.use_(Name::reg(a))) == true → from_arg(o, Cell::none, |a| into(n, ps, s.regs(a))) == Cell::none → Empty = |o| match o {
+                None => |_, may, _| impossible_ft(may),
+                Some(a) => |is_, may, h| w.holds(a, may, into_nothing(n, ps, _, fit.passed(r, a, is_), h))
+            };
+            go(_, Refl(), may, h)
+        })
     }
 
     // ## Coming back
@@ -1990,7 +2013,13 @@ namespace Places {
                     along(|x: Word| Live(Grafted(d), Layout(d), p, x), flip(chain(mapped(mu.mem.at, adr), theirs_kept(d, z, there_(s.tree, z, _, h, ()), no).same_)), live_still(d, Name::root(j), p, _, two.snd, |a, q| d.w.known(Name::root(j), a, p, q, ⟨z, (under, h)⟩), d.w.stored(j, z, p, two.fst, under, h)))
                 }
             }
-        }, |x, y, p, q, h, e| known_back(d, x, y, p, q, h, e), |i, j, y, z, p, q, ok, no, one, two, h, e| split_back(d, i, j, y, z, p, q, ok, no, one, two, h, e), |x, p, h| born_back(d, x, p, h))
+        }, |x, y, p, q, h, e| known_back(d, x, y, p, q, h, e), |i, j, y, z, p, q, ok, no, one, two, h, e| split_back(d, i, j, y, z, p, q, ok, no, one, two, h, e), |x, p, h| born_back(d, x, p, h), |r| {
+            let go: (o: Option<Nat>) → from_arg(o, Bool::and(f.use_(Name::reg(r)), safe(f, c, steady, Name::reg(r))), |l| g.use_(Name::reg(l))) == true → from_arg(o, s.regs(r), |l| outward(ps, u.regs(l))) == Cell::none → Empty = |o| match o {
+                None => |may, h| d.w.holds(r, (and_parts_(_, _, may)).fst, h),
+                Some(l) => |may, h| d.world.holds(l, may, out_none(ps, _, h))
+            };
+            go(pick(c.back, r))
+        })
     }
 
     theorem kept_back({ k: Nat }, { s0: State }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path() → Adr }, { c: Call }, { g: Facts }, { steady: Nat → Bool }, { u: State }, { mu: Machine }, { to: Path() → Adr }, d: Done(k, s0, f, s, m, at_, c, g, steady, u, mu, to), firm: Nat → Bool, ok: keeps_firm(k, f, c, steady, firm) == true): Kept(firm, s, m, at_, leave(c, s, u), leave_machine(c, m, mu), Layout(d)) {
@@ -2284,7 +2313,7 @@ namespace Places {
         World::mk(w.lies, w.roots, w.words, |r, p, u| w.live(r, p, h.use_(_, u)), |j, c, p, u| w.stored(j, c, p, h.use_(_, u)), |x, y, p, q, a, b| h.know(x, y, p, q, w.known(x, y, p, q, a, b)), |i, j, c, e, p, q, u| w.split(i, j, c, e, p, q, h.split(i, j, u)), |x, p, a| {
             let b = w.born(x, p, a);
             Born::mk(b.z, b.q, not_true(_, |yes| impossible_tf(chain(flip(h.not_from(x, b.z, yes)), b.maybe))), b.from_, b.under)
-        })
+        }, |r, u| w.holds(r, h.use_(_, u)))
     }
 
     // `named(r)` is the register that has the name `r` from now on.
@@ -2304,7 +2333,7 @@ namespace Places {
         World::mk(w.lies, w.roots, |r| w.words(named(r)), |r, p, u, h| w.live(named(r), p, u, h), w.stored, |x, y, p, q, h, g| w.known(_, _, p, q, holds(x, p, h), spot(y, q, g)), w.split, |x, p, h| {
             let b = w.born(_, p, holds(x, p, h));
             Born::mk(b.z, b.q, b.maybe, b.from_, b.under)
-        })
+        }, |r| w.holds(named(r)))
     }
 
     theorem le_fact(a, b: Know, p, q: Path()): le_know(a, b) == true → Fact(b, p, q) → Fact(a, p, q) {

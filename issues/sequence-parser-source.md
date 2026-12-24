@@ -14,13 +14,11 @@ can carry a proof of what they read. It works on text today:
 import std::parse; import std::text; import std::data;
 fn digit() → Parser<Char, Nat> { recognize(digit_of, 0) }
 fn number() → Parser<Char, Nat> {
-    Parser::map(some(digit(), recognize_consumes(digit_of, 0)), λ ds => foldl(ds, λ n d => mul(10, n) + d, 0))
+    Parser::map(some(digit(), recognize_consumes(digit_of, 0)), λ ds => foldl(ds, λ n d => 10 * n + d, 0))
 }
 fn read(s: String) → Result<Nat, ErrorView> { Parser::run_start(number(), s.chars) }
 theorem ok(): read("407") = Ok(407) { Refl() }
 ```
-
-(`mul(10, n)` and not `10 * n`, because `Refl()` doesn't compute `*` on `Nat` today.)
 
 Nothing uses it. The two calculators that showed how to write a grammar and
 prove the parser right (`docs/showcase/calc_parser.hthr`, `calc_text.hthr`) stopped
