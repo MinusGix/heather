@@ -84,14 +84,26 @@ theorem of_nat_double<K: OrderedRing>(m, n: ℕ, h: m <= 2 * n): K.of_nat(m) <= 
 
 theorem of_nat_two<K: OrderedRing>(c, d: ℕ, h: K.of_nat(c * d) <= 5, g: K.of_nat(c * d) ≈ K.of_nat(c) * K.of_nat(d)): K.of_nat(c) * K.of_nat(d) <= 5 { by linarith(h, g) }
 
-// `omega` sees the product in the arm of a `match`, and doesn't take it apart.
-inductive Levels { top(w: ℕ), level(ws: List<ℕ>, above: Levels) }
+// ## A product inside a `match`
+// To see the product, `omega` has to evaluate `room`, and that goes on to take
+// `640 * n` apart into 640 sums.
+inductive Shelf {
+    Plain,
+    Boxes(n: ℕ)
+}
 
-fn room(l: Levels) → ℕ {
-    match l {
-        top(_) => 64,
-        level(ws, _) => 64 * len(ws),
+fn Shelf::room(s: Shelf) → ℕ {
+    match s {
+        Plain => 8,
+        Boxes(n) => 640 * n
     }
 }
 
-theorem word_of_a_level(ws: List<ℕ>, above: Levels, x: ℕ, h: x < room(Levels::level(ws, above))): x / 64 < len(ws) { by omega }
+theorem room_of_boxes(n, x: ℕ, h: x < 1 + (Boxes(n)).room()): x <= 640 * n { by omega }
+
+theorem room_in_an_arm(s: Shelf, x: ℕ): x < s.room() → 0 < s.room() {
+    match s {
+        Plain => λ _ => by omega,
+        Boxes(n) => λ h => by omega
+    }
+}
