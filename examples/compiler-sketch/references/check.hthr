@@ -24,7 +24,7 @@ namespace Places {
 
         fn now(p: Known) → Nat → Nat { at_or(p.now, 0) }
 
-        fn row_of(k: Nat, p: Known, r: Nat) → Row { row_at(p.rows, up(k, now(p)(r))) }
+        fn reg_row(k: Nat, p: Known, r: Nat) → Row { row_at(p.rows, up(k, now(p)(r))) }
 
         // What the rows say, for the registers.
         fn what(k: Nat, p: Known) → Facts { renamed(now(p), facts(k, p.rows)) }
@@ -88,14 +88,14 @@ namespace Places {
 
         // Not there, or not good any more.
         fn is_stale(k: Nat, p: Known, r: Nat) → Option<Why> {
-            match row_of(k, p, r) {
+            match reg_row(k, p, r) {
                 gone(_) => Some(on_side(same(now(p)(r), 0), Why::stale(r), Why::ended(r))),
                 here(use_, _, _, _) => or_why(use_, Why::stale(r))
             }
         }
 
         // The same, or it isn't its turn.
-        fn is_ended(k: Nat, p: Known, r: Nat) → Option<Why> { first_of(is_stale(k, p, r), or_why(is_mine(row_of(k, p, r)), Why::ended(r))) }
+        fn is_ended(k: Nat, p: Known, r: Nat) → Option<Why> { first_of(is_stale(k, p, r), or_why(is_mine(reg_row(k, p, r)), Why::ended(r))) }
 
         // # One operation
         // `o` with a name for each register, and `new` for the one that it writes.
@@ -141,7 +141,7 @@ namespace Places {
             match o {
                 lend(_, j, goes) => or_why(Bool::and(leb(Succ(j), k), Bool::or(goes, open(j))), Why::closed(j)),
                 // `*r = x` uses `r` first. That may end `x`.
-                store_ref(r, x) => first_of(or_why(there(row_at(use_one(k, p.rows, up(k, now(p)(r))), up(k, now(p)(x)))), Why::ended(x)), or_why(Bool::not(is_nil(homes(k, near_of(row_of(k, p, r))))), Why::stale(r))),
+                store_ref(r, x) => first_of(or_why(there(row_at(use_one(k, p.rows, up(k, now(p)(r))), up(k, now(p)(x)))), Why::ended(x)), or_why(Bool::not(is_nil(homes(k, near_of(reg_row(k, p, r))))), Why::stale(r))),
                 _ => None
             }
         }
@@ -169,7 +169,7 @@ namespace Places {
         fn open_in(g: Signature) → Nat → Bool { |j| Bool::not(at_or(g.closed, false)(j)) }
 
         // Is the routine's register `l` there at its end?
-        fn gives(g: Signature, l: Nat) → Bool { there(row_of(g.count, g.finish, l)) }
+        fn gives(g: Signature, l: Nat) → Bool { there(reg_row(g.count, g.finish, l)) }
 
         // The results, each with the next new name.
         fn results(g: Signature, back: List<Pair<Nat, Nat>>) → Nat → List<Pair<Nat, Nat>> {
@@ -179,7 +179,7 @@ namespace Places {
             }
         }
 
-        fn given(g: Signature, back: List<Pair<Nat, Nat>>, xs: List<Nat>) → Nat → List<Nat> {
+        fn names_back(g: Signature, back: List<Pair<Nat, Nat>>, xs: List<Nat>) → Nat → List<Nat> {
             match back {
                 Nil => |_| xs,
                 Cons(b, _) with (ih) => |d| on_side(gives(g, b.snd), set_at(d, b.fst)(ih(Succ(d))), set_at(0, b.fst)(ih(d)))
@@ -188,7 +188,7 @@ namespace Places {
 
         fn call_names(k: Nat, p: Known, g: Signature, c: Call) → Call { Call::mk(c.routine, each(now(p), c.lent), each(now(p), c.passed), results(g, c.back)(unused(k, p))) }
 
-        fn do_call(k: Nat, p: Known, g: Signature, c: Call) → Known { Known::mk(after_call(k, p.rows, call_names(k, p, g, c), open_in(g), firm_of(g), g.finish.rows), given(g, c.back, p.now)(unused(k, p))) }
+        fn do_call(k: Nat, p: Known, g: Signature, c: Call) → Known { Known::mk(after_call(k, p.rows, call_names(k, p, g, c), open_in(g), firm_of(g), g.finish.rows), names_back(g, c.back, p.now)(unused(k, p))) }
 
         // ## What the routine counts on
         // Does `f` say all that `a` says? `n` is the number of names in `a`.
@@ -213,7 +213,7 @@ namespace Places {
         }
 
         // What is stored around the place in `a` may be used.
-        fn may_around(k: Nat, p: Known, a: Nat) → Bool { all_of(homes(k, near_of(row_of(k, p, a))), |i| Bool::and(is_mine(row_at(p.rows, i)), not_twice(row_at(p.rows, i), i))) }
+        fn may_around(k: Nat, p: Known, a: Nat) → Bool { all_of(homes(k, near_of(reg_row(k, p, a))), |i| Bool::and(is_mine(row_at(p.rows, i)), not_twice(row_at(p.rows, i), i))) }
 
         fn lent_mine(k: Nat, p: Known, g: Signature, c: Call) → Bool { every(count(c), |j| Bool::or(Bool::not(is_mine(row_at(g.start.rows, j))), from_arg(arg(c.lent, j), true, may_around(k, p)))) }
 

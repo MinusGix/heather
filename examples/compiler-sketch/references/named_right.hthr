@@ -94,7 +94,7 @@ namespace Places {
         }
 
         // Two registers never have one name, except for 0.
-        fn Once(n: Nat → Nat) → Sort { (r, q: Nat) → n(r) == n(q) → (n(r) == 0 → Empty) → r == q }
+        fn One_each(n: Nat → Nat) → Sort { (r, q: Nat) → n(r) == n(q) → (n(r) == 0 → Empty) → r == q }
 
         inductive Kind(n, after_: Nat → Nat, d, new: Nat, x: Name) {
             is_new(is_: x == Name::reg(d), that: is_reg(d, x) == true, there: is_reg(new, name_there(after_, x)) == true),
@@ -136,7 +136,7 @@ namespace Places {
         }
 
         // ## What the program shows to be apart
-        theorem same_there({ n, after_: Nat → Nat }, { d, new: Nat }, N: New(n, after_, d, new), once: Once(n), m, y: Name, some: Named(after_, y)): same_name(name_there(n, m), name_there(after_, y)) == true → same_name(m, y) == true {
+        theorem same_there({ n, after_: Nat → Nat }, { d, new: Nat }, N: New(n, after_, d, new), once: One_each(n), m, y: Name, some: Named(after_, y)): same_name(name_there(n, m), name_there(after_, y)) == true → same_name(m, y) == true {
             match m {
                 reg(a) => match y generalizing (some) {
                     reg(b) => |h| {
@@ -169,7 +169,7 @@ namespace Places {
             }
         }
 
-        theorem pair_there({ n, after_: Nat → Nat }, { d, new: Nat }, N: New(n, after_, d, new), once: Once(n), m, x, y: Name, a: Named(after_, x), b: Named(after_, y), h: is_pair(new, name_there(n, m), name_there(after_, x), name_there(after_, y)) == true): is_pair(d, m, x, y) == true {
+        theorem pair_there({ n, after_: Nat → Nat }, { d, new: Nat }, N: New(n, after_, d, new), once: One_each(n), m, x, y: Name, a: Named(after_, x), b: Named(after_, y), h: is_pair(new, name_there(n, m), name_there(after_, x), name_there(after_, y)) == true): is_pair(d, m, x, y) == true {
             match Places::either(_, _, h) {
                 Inl(h) => {
                     let two = and_parts_(_, _, h);
@@ -183,7 +183,7 @@ namespace Places {
             }
         }
 
-        theorem far_less({ n, after_: Nat → Nat }, { d, new: Nat }, N: New(n, after_, d, new), once: Once(n), f, g: Facts, h: Says_less(after_, f, g), far: List<Name>): Says_less(after_, far_facts(f, new, each(name_there(n), far)), far_facts(g, d, far)) {
+        theorem far_less({ n, after_: Nat → Nat }, { d, new: Nat }, N: New(n, after_, d, new), once: One_each(n), f, g: Facts, h: Says_less(after_, f, g), far: List<Name>): Says_less(after_, far_facts(f, new, each(name_there(n), far)), far_facts(g, d, far)) {
             match far {
                 Nil => h,
                 Cons(m, more) with (ih) => Says_less::mk(ih.use_, |x, y, a, b| {
@@ -196,7 +196,7 @@ namespace Places {
         }
 
         // # One operation
-        theorem op_less(k: Nat, p: Known, o: Op, f: Facts, once: Once(now(p)), new: (d: Nat) → New(now(p), at_or(set_at(unused(k, p), d)(p.now), 0), d, unused(k, p))): Says_less(now(do_op(k, p, o)), after(k, f, as_names(now(p), unused(k, p), o)), after(k, renamed(now(p), f), o)) {
+        theorem op_less(k: Nat, p: Known, o: Op, f: Facts, once: One_each(now(p)), new: (d: Nat) → New(now(p), at_or(set_at(unused(k, p), d)(p.now), 0), d, unused(k, p))): Says_less(now(do_op(k, p, o)), after(k, f, as_names(now(p), unused(k, p), o)), after(k, renamed(now(p), f), o)) {
             match o {
                 word(d, _, _) => with_less(new(d), f, _, _, _, _, _, _, |_| Refl(), |_| Refl()),
                 full(d, _) => with_less(new(d), f, _, _, _, _, _, _, |_| Refl(), |_| Refl()),
