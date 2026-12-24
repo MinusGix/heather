@@ -101,7 +101,7 @@ utf8_valid     … → …       nothing                               … tests
 base64         … → …       `v4 * 3` steps along                  4 loads, 4 stores
 
 would help most
-  utf8_valid.hthr:9:73   …
+  (place)   (fact, and what it would save)
 ```
 
 ## What it says today, on 25 programs of the race
