@@ -24,6 +24,30 @@ BEFORE = re.compile(r"(?:^|[(\[{,;⟨→≈∧∨↔]|=>|:=|(?<![<>!])=|(?<!:):)
 AFTER = re.compile(r"\s*(?:$|[)\]},;⟩→≈∧∨↔{]|:=|=)")
 
 
+def formatted(text, i):
+    """The format string whose first quote is at `i`, with spaces for its text. What stands in its braces
+    is code, and can have strings of its own: `f"Hello, {name.unwrap_or(b"you")}"`."""
+    out, i = ['"'], i + 1
+    while i < len(text) and text[i] != '"':
+        if text[i] == "\\" or text[i:i + 2] in ("{{", "}}"):
+            out.append("  ")
+            i += 2
+        elif text[i] == "{":
+            depth, start = 0, i
+            while i < len(text):
+                if text.startswith('f"', i) and not re.match(r"[\w']", text[i - 1:i]): i += 1 + len(formatted(text, i + 1))
+                elif m := STRING.match(text, i): i = m.end()
+                else:
+                    depth += {"{": 1, "}": -1}.get(text[i], 0)
+                    i += 1
+                    if depth == 0: break
+            out.append(blanked(text[start:i])[0])
+        else:
+            out.append(" ")
+            i += 1
+    return "".join(out) + text[i:i + 1]
+
+
 def blanked(text):
     """The text with strings and comments as spaces, and where the comments are."""
     out, comments, i = [], [], 0
@@ -34,6 +58,10 @@ def blanked(text):
             comments.append((i, end))
             out.append(" " * (end - i))
             i = end
+        elif text.startswith('f"', i) and not re.match(r"[\w']", text[i - 1:i]):
+            shown = formatted(text, i + 1)
+            out.append("f" + shown)
+            i += 1 + len(shown)
         elif m := STRING.match(text, i):
             out.append('"' + " " * (m.end() - i - 2) + '"')
             i = m.end()
