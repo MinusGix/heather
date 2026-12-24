@@ -38,6 +38,7 @@ const REFUSED: &[(&str, &[&str])] = &[
     ("theorem low<K: OrderedRing>({ a, b: K }, ha: 0 <= a, hb: 0 <= b): 0 <= a + b { by linarith }
         theorem t<K: OrderedRing>(a, b: K): 0 <= a + b { low(a := a, b := b) }",
         &["`low` needs these, and nothing in scope proves them:\n", "\n  ha: 0 <= a\n  hb: 0 <= b\n"]),
+    ("theorem t(i, m: Nat, h: i < m): i < m ∧ 1 < m { by omega }", &["omega: counterexample to 1 < m [m = 1, i = 0]"]),
     // `rw` has to find what it changes, and a reason for `≈`.
     ("theorem t(a, b, c: Nat, h: a = b, p: b < c): b < c { rw(h); p }", &["rw found no `a` in the goal\n", "\n  b < c\n"]),
     ("theorem t(a, b, c: Nat, h: a = b, p: b < c): b < c { rw(h) in p; p }", &["rw found no `a` in this hypothesis\n", "\n  b < c\n"]),

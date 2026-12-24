@@ -276,7 +276,9 @@ section<A: Setoid, B: Setoid> {
 }
 
 // The size is in the type, so `A`, `B` and `A.join(B)` have three types.
-struct Row<n: ℕ, K> { at: ℕ → K }
+struct Row<n: ℕ, K> {
+    at: ℕ → K
+}
 
 inst fn Row::setoid<n: ℕ, K: Setoid> → Setoid<Row<n, K>> {
     Setoid {
@@ -322,6 +324,26 @@ theorem inside_a_function(xs: List<Nat>, n: Nat, h: len(xs) = n, p: n + 0 <= 3):
     rw(h);
     p
 }
+
+// `omega` proves both halves of `∧`, also where a name stands for it.
+theorem both_halves(i, m: ℕ, h: i < m): (i < m ∧ 0 < m) ∧ i <= m { by omega }
+
+fn Inside(i, m: ℕ) → Sort { i < m ∧ 0 < m }
+
+theorem both_by_name(i, m: ℕ, h: i < m): Inside(i, m) { by omega }
+
+theorem both_in_a_witness(i, m: ℕ, h: i < m): ∃ x: ℕ, x <= i ∧ x < m { ⟨i, by omega⟩ }
+
+fn inside(i, m: ℕ, h: i < m ∧ 0 < m := by omega) → ℕ { i }
+
+fn asks_for_both(n: ℕ) → ℕ { inside(n, n + 1) }
+
+// The call finds its proof itself, and what the condition says helps.
+fn List::at<K>(xs: List<K>, i: ℕ, h: i < len(xs) := by omega) → K { xs[i] }
+
+fn at_or(xs: List<ℕ>, i: ℕ) → ℕ { if i < len(xs) { List::at(xs, i) } else { 0 } }
+
+fn at_or_by_method(xs: List<ℕ>, i: ℕ) → ℕ { if i < len(xs) { xs.at(i) + 1 } else { 0 } }
 
 // `linarith` with only an order.
 theorem max_congr<K: Order + Max>({ x, y, z: K }, h: x ≈ y): K.max(x, z) ≈ K.max(y, z) {
@@ -532,7 +554,10 @@ theorem index_in_a_later_type(
 
 // `rw` in a goal that binds a proof about the old value. That proof is about the
 // new one then, so nothing is in the way.
-struct Few { items: List<Nat>, few: ∥len(items) <= 3∥ }
+struct Few {
+    items: List<Nat>,
+    few: ∥len(items) <= 3∥
+}
 
 theorem Few::known_by_items(m, n: Few, h: m.items = n.items): m = n {
     have fields: (∀ xs: List<Nat>, m.items = xs → ∀ few: ∥len(xs) <= 3∥, m = Few::mk(xs, few)) := λ xs h => {
@@ -587,7 +612,9 @@ class Sized<A> {
     some: ∀ a: A, 0 < size(a),
 }
 
-struct Box { width: Nat }
+struct Box {
+    width: Nat
+}
 
 instance Sized<Box> {
     size := λ box => box.width + 1,
