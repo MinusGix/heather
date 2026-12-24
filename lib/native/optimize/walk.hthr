@@ -439,4 +439,133 @@ namespace Native {
             }
         }
     }
+
+    // ## Loops
+    // Starting from these values, the loop is left after this many more rounds.
+    fn Took(S: Sort, R: Sort, round: S → Or<S, R> → Sort, r: R, n: Nat) → S → Sort {
+        match n {
+            Zero => |s| round(s, Inr(r)),
+            Succ(_) with (ih) => |s| Exists<S>(|t| Pair<round(s, Inl(t)), ih(t)>)
+        }
+    }
+
+    theorem rounds_took<S, R>(round: S → Or<S, R> → Sort, s: S, r: R, h: Rounds<S, R>(round, s, r)): Exists<Nat>(|n| Took(S, R, round, r, n)(s)) {
+        match h {
+            last(_, _, h) => ⟨0, h⟩,
+            next(_, t, _, h, _) with (ih) => ⟨Succ(ih.witness), ⟨t, (h, ih.proof)⟩⟩
+        }
+    }
+
+    // The exits of a round: `next` for another one, and the old ones.
+    fn round_exits(p: Property, vs: List<Ty>, outs, os: Ways(), next: Exit(p, os), L: Exits(p, outs, os)) → Exits(p, Cons(vs, outs), os) { (next, L) }
+
+    // At the end of a round of the new loop: the jump to the next. Before that there can
+    // stand some more rounds of the old one.
+    fn turn(p: Property, t: Tools(p), w: Worker(p), outs, os: Ways(), vs: List<Ty>, y: Doorway(vs), body: Walk(p, Cons(vs, outs)), to: Table<Nat>, L: Exits(p, outs, Cons(y.door.ws, os)), n: Nat) → Exit(p, Cons(y.door.ws, os)) {
+        match n {
+            Zero => door_exit(p, t, w, os, vs, y),
+            Succ(_) with (next) => then_exit(p, Cons(vs, outs), Cons(y.door.ws, os), to, round_exits(p, vs, outs, Cons(y.door.ws, os), next, L), body)
+        }
+    }
+
+    // The loop, for a start with these values.
+    fn loop_exit(p: Property, t: Tools(p), w: Worker(p), outs, os: Ways(), vs: List<Ty>, y: Doorway(vs), turns: Nat, body: Walk(p, Cons(vs, outs)), to: Table<Nat>, L: Exits(p, outs, os)) → Exit(p, os) {
+        |ps, ls, ts, G, ns| go_through(p, t, w, ps, vs, y, ts, G, ns, |ts, G, ms| {
+            let qs = Cons(y.door.ws, ps);
+            let L = exits_inside(p, outs, ps, qs, past_label(y.door.ws, ps))(exits_inside(p, outs, os, ps, ls)(L));
+            let A = Graph::arrive(p, t, w, vs, y, ts.size, G);
+            repeat_at(ps, ts, y.door.ws, places_at(ts, y.door.ws)(ms), body(Table::push_all(A.ns)(to), qs, round_exits(p, vs, outs, qs, turn(p, t, w, outs, ps, vs, y, body, to, L, turns), L), Table::push_all(y.door.ws)(ts), A.graph))
+        })
+    }
+
+    // Some rounds stand before the loop.
+    fn enter(p: Property, t: Tools(p), w: Worker(p), outs, os: Ways(), vs: List<Ty>, y: Doorway(vs), turns: Nat, body: Walk(p, Cons(vs, outs)), to: Table<Nat>, L: Exits(p, outs, os), n: Nat) → Exit(p, os) {
+        match n {
+            Zero => loop_exit(p, t, w, outs, os, vs, y, turns, body, to, L),
+            Succ(_) with (next) => then_exit(p, Cons(vs, outs), os, to, round_exits(p, vs, outs, os, next, L), body)
+        }
+    }
+
+    fn walk_loop(p: Property, t: Tools(p), w: Worker(p), outs: Ways(), us: Scope(), vs: List<Ty>, start: Places(us, vs), needs: List<Nat>, door: Door(vs), peel, turns: Nat, body: Walk(p, Cons(vs, outs))) → Walk(p, outs) {
+        |to, os, L, ts, G| prepare(p, os, numbers_in(to, needs))(ts, G, |ts, G, _| {
+            let y = doorway(vs, to, door, Graph::classes_there(p, G, to, door.same));
+            if_open(p, os, ts, G, vs, y, exit_now(p, os, enter(p, t, w, outs, os, vs, y, turns, body, to, L, peel), ts, G, args(vs, us, to)(start)))
+        })
+    }
+
+    fn OldRound(outs: Ways(), us: Scope(), vs: List<Ty>, body: Env(Table::push_all(vs)(us)) → Left(Cons(vs, outs)) → Sort, d: Env(us)) → Vals(vs) → Or<Vals(vs), Left(outs)> → Sort { |s, x| body(push_vals(vs)(us, d, s), x) }
+
+    // The way out of a round, and that its exits are right.
+    theorem round_exits_end(p: Property, D: Does(), outs, os: Ways(), vs: List<Ty>, round: Vals(vs) → Or<Vals(vs), Left(outs)> → Sort, x: Left(outs), n: Nat, v: Vals(vs), g: Table<Value>, Q: Left(os) → Sort, next: Exit(p, os), L: Exits(p, outs, os), a: (m: Nat) → (u: Vals(vs)) → m < n → Took(Vals(vs), Left(outs), round, x, m)(u) → ExitEnds(p, D, os, g, Q, vs, next, u), b: ExitsEnd(p, D, os, g, Q, outs)(L, x)): Took(Vals(vs), Left(outs), round, x, n)(v) → Exists<Or<Vals(vs), Left(outs)>>(|z| Pair<round(v, z), ExitsEnd(p, D, os, g, Q, Cons(vs, outs))(round_exits(p, vs, outs, os, next, L), z)>) {
+        match n generalizing (a) {
+            Zero => |r| ⟨Inr(x), (r, b)⟩,
+            Succ(m) => |r| ⟨Inl(r.witness), (r.proof.fst, a(m, r.witness, le_refl(Succ(m)), r.proof.snd))⟩
+        }
+    }
+
+    // One round, written where it starts from these values.
+    theorem round_ends(p: Property, D: Does(), outs, os: Ways(), us: Scope(), vs: List<Ty>, old: Env(Table::push_all(vs)(us)) → Left(Cons(vs, outs)) → Sort, body: Walk(p, Cons(vs, outs)), ih: WalkEnds(p, D, Cons(vs, outs), Table::push_all(vs)(us), old, body), to: Table<Nat>, g: Table<Value>, d: Env(us), named: Named(to, g, d.vals), x: Left(outs), Q: Left(os) → Sort, next: Exit(p, os), L: Exits(p, outs, os), n: Nat, v: Vals(vs), a: (m: Nat) → (u: Vals(vs)) → m < n → Took(Vals(vs), Left(outs), OldRound(outs, us, vs, old, d), x, m)(u) → ExitEnds(p, D, os, g, Q, vs, next, u), b: ExitsEnd(p, D, os, g, Q, outs)(L, x), r: Took(Vals(vs), Left(outs), OldRound(outs, us, vs, old, d), x, n)(v)): ExitEnds(p, D, os, g, Q, vs, then_exit(p, Cons(vs, outs), os, to, round_exits(p, vs, outs, os, next, L), body), v) {
+        let z = round_exits_end(p, D, outs, os, vs, OldRound(outs, us, vs, old, d), x, n, v, g, Q, next, L, a, b)(r);
+        then_exit_ends(p, D, Cons(vs, outs), us, vs, old, body, ih, to, g, d, named, v, z.witness, z.proof.fst, os, round_exits(p, vs, outs, os, next, L), Q, z.proof.snd)
+    }
+
+    theorem less_two(a, b, c: Nat, h: a < b, g: b < c): a < c { by omega }
+
+    // What the values of the new loop have to do with those of the old, with `n` rounds to go.
+    fn Related(g: Table<Value>, vs: List<Ty>, y: Doorway(vs), c: Vals(y.door.cs), took: Nat → Vals(vs) → Sort) → Nat → Vals(y.door.ws) → Sort { |n, s| Exists<Vals(vs)>(|v| Pair<took(n, v), Pair<sent(vs, y, c, v) == s, Welcome(g, vs, y, c, v)>>) }
+
+    theorem turn_ends(p: Property, D: Does(), t: Tools(p), w: Worker(p), works: (vals: Table<Value>) → Works(p, vals, w), outs, os: Ways(), us: Scope(), vs: List<Ty>, y: Doorway(vs), c: Vals(y.door.cs), old: Env(Table::push_all(vs)(us)) → Left(Cons(vs, outs)) → Sort, body: Walk(p, Cons(vs, outs)), ih: WalkEnds(p, D, Cons(vs, outs), Table::push_all(vs)(us), old, body), to: Table<Nat>, g: Table<Value>, o: Opened(g, vs, y, c), d: Env(us), named: Named(to, g, d.vals), x: Left(outs), Q: Left(os) → Sort, L: Exits(p, outs, Cons(y.door.ws, os)), n: Nat, b: ExitsEnd(p, D, Cons(y.door.ws, os), g, Splits(y.door.ws, os, Fewer(y.door.ws, Related(g, vs, y, c, |n| Took(Vals(vs), Left(outs), OldRound(outs, us, vs, old, d), x, n)), n), Q), outs)(L, x), k: Nat): (m: Nat) → (v: Vals(vs)) → m < n → Took(Vals(vs), Left(outs), OldRound(outs, us, vs, old, d), x, m)(v) → ExitEnds(p, D, Cons(y.door.ws, os), g, Splits(y.door.ws, os, Fewer(y.door.ws, Related(g, vs, y, c, |n| Took(Vals(vs), Left(outs), OldRound(outs, us, vs, old, d), x, n)), n), Q), vs, turn(p, t, w, outs, os, vs, y, body, to, L, k), v) {
+        match k {
+            Zero => |m, v, low, r| door_exit_ends(p, D, t, w, works, os, vs, y, c, g, o, v, _, |i| ⟨m, (low, ⟨v, (r, (Refl(), i))⟩)⟩),
+            Succ(k) with (less) => |m, v, low, r| round_ends(p, D, outs, Cons(y.door.ws, os), us, vs, old, body, ih, to, g, d, named, x, _, turn(p, t, w, outs, os, vs, y, body, to, L, k), L, m, v, |m2, u, low2| less(m2, u, less_two(m2, m, n, low2, low)), b, r)
+        }
+    }
+
+    theorem loop_exit_ends(p: Property, D: Does(), t: Tools(p), w: Worker(p), works: (vals: Table<Value>) → Works(p, vals, w), outs, os: Ways(), us: Scope(), vs: List<Ty>, y: Doorway(vs), c: Vals(y.door.cs), turns: Nat, old: Env(Table::push_all(vs)(us)) → Left(Cons(vs, outs)) → Sort, body: Walk(p, Cons(vs, outs)), ih: WalkEnds(p, D, Cons(vs, outs), Table::push_all(vs)(us), old, body), to: Table<Nat>, g: Table<Value>, o: Opened(g, vs, y, c), d: Env(us), named: Named(to, g, d.vals), x: Left(outs), Q: Left(os) → Sort, L: Exits(p, outs, os), b: ExitsEnd(p, D, os, g, Q, outs)(L, x), n: Nat, v: Vals(vs), r: Took(Vals(vs), Left(outs), OldRound(outs, us, vs, old, d), x, n)(v)): ExitEnds(p, D, os, g, Q, vs, loop_exit(p, t, w, outs, os, vs, y, turns, body, to, L), v) {
+        |ps, ls, h, ts, e, G, ns, more, i, a| {
+            let ws = y.door.ws;
+            let P = Through(ps, os, ls, Q);
+            let took = |n: Nat| Took(Vals(vs), Left(outs), OldRound(outs, us, vs, old, d), x, n);
+            go_through_ends(p, D, t, w, ps, vs, y, c, g, o, h, more, ts, e, works(e.vals), G, i, ns, v, a, _, P, |welcome, g2, more2, ts2, e2, G2, ms, _, h2, b2| {
+                let up = grows_after(g, h, g2, more, more2);
+                let o2 = opened_later(g, g2, up, vs, y, c, o);
+                let named2 = named_now(to, g, g2, d.vals, named, up);
+                let qs = Cons(ws, ps);
+                let L1 = exits_inside(p, outs, os, ps, ls)(L);
+                let L2 = exits_inside(p, outs, ps, qs, past_label(ws, ps))(L1);
+                let State = Related(g2, vs, y, c, took);
+                let b1: ExitsEnd(p, D, ps, g2, P, outs)(L1, x) = exits_later(p, D, ps, g, g2, up, P, outs)(L1, x, exits_inside_end(p, D, os, ps, ls, g, Q, P, |_, t| t, outs)(L, x, b));
+                repeat_ends(D, ps, ts2, ws, ms, _, e2, State, P, |n, s, was| {
+                    let N = Splits(ws, ps, Fewer(ws, State, n), P);
+                    let b3: ExitsEnd(p, D, qs, g2, N, outs)(L2, x) = exits_inside_end(p, D, ps, qs, past_label(ws, ps), g2, P, N, past_label_splits(ws, ps, Fewer(ws, State, n), P), outs)(L1, x, b1);
+                    match was {
+                        ⟨u, (r, (same_, welcome))⟩ => {
+                            let e3 = push_vals(ws)(ts2, e2, s);
+                            let i3 = arrive_is(p, t, w, vs, y, c, g2, e3.vals, o2, works(e3.vals), u, welcome, ts2.size, G2, holds_later(p, g2, e2.vals, e3.vals, push_all_grows(ws)(ts2, e2, s), G2, h2), carry(From(e3.vals, ws)(ts2.size), s, _, flip(same_), pushed_from(ws)(ts2, e2, s)));
+                            let next = turn(p, t, w, outs, ps, vs, y, body, to, L2, turns);
+                            let z = round_exits_end(p, D, outs, qs, vs, OldRound(outs, us, vs, old, d), x, n, u, g2, N, next, L2, turn_ends(p, D, t, w, works, outs, ps, us, vs, y, c, old, body, ih, to, g2, o2, d, named2, x, P, L2, n, b3, turns), b3)(r);
+                            goes_on(p, D, Cons(vs, outs), us, vs, old, body, ih, to, g2, i3.later.now, i3.later.more, d, named2, u, z.witness, z.proof.fst, qs, round_exits(p, vs, outs, qs, next, L2), N, exits_later(p, D, qs, g2, i3.later.now, i3.later.more, N, Cons(vs, outs))(_, z.witness, z.proof.snd), _, e3, _, _, i3.later.holds, i3.here)
+                        }
+                    }
+                }, n, sent(vs, y, c, v), b2, ⟨v, (r, (Refl(), welcome_later(g, g2, up, vs, y, c, v, welcome)))⟩)
+            })
+        }
+    }
+
+    theorem enter_ends(p: Property, D: Does(), t: Tools(p), w: Worker(p), works: (vals: Table<Value>) → Works(p, vals, w), outs, os: Ways(), us: Scope(), vs: List<Ty>, y: Doorway(vs), c: Vals(y.door.cs), turns: Nat, old: Env(Table::push_all(vs)(us)) → Left(Cons(vs, outs)) → Sort, body: Walk(p, Cons(vs, outs)), ih: WalkEnds(p, D, Cons(vs, outs), Table::push_all(vs)(us), old, body), to: Table<Nat>, g: Table<Value>, o: Opened(g, vs, y, c), d: Env(us), named: Named(to, g, d.vals), x: Left(outs), Q: Left(os) → Sort, L: Exits(p, outs, os), b: ExitsEnd(p, D, os, g, Q, outs)(L, x), k: Nat): (n: Nat) → (v: Vals(vs)) → Took(Vals(vs), Left(outs), OldRound(outs, us, vs, old, d), x, n)(v) → ExitEnds(p, D, os, g, Q, vs, enter(p, t, w, outs, os, vs, y, turns, body, to, L, k), v) {
+        match k {
+            Zero => |n, v, r| loop_exit_ends(p, D, t, w, works, outs, os, us, vs, y, c, turns, old, body, ih, to, g, o, d, named, x, Q, L, b, n, v, r),
+            Succ(k) with (less) => |n, v, r| round_ends(p, D, outs, os, us, vs, old, body, ih, to, g, d, named, x, Q, enter(p, t, w, outs, os, vs, y, turns, body, to, L, k), L, n, v, |m, u, _| less(m, u), b, r)
+        }
+    }
+
+    theorem walk_loop_ends(p: Property, D: Does(), t: Tools(p), w: Worker(p), works: (vals: Table<Value>) → Works(p, vals, w), outs: Ways(), us: Scope(), vs: List<Ty>, start: Places(us, vs), needs: List<Nat>, door: Door(vs), peel, turns: Nat, body: Walk(p, Cons(vs, outs)), old: Env(Table::push_all(vs)(us)) → Left(Cons(vs, outs)) → Sort, ih: WalkEnds(p, D, Cons(vs, outs), Table::push_all(vs)(us), old, body)): WalkEnds(p, D, outs, us, |d, x| Rounds::<Vals(vs), Left(outs)>(OldRound(outs, us, vs, old, d), read(vs, d)(start), x), walk_loop(p, t, w, outs, us, vs, start, needs, door, peel, turns, body)) {
+        |to, os, L, ts, e, G, g, d, x, Q, h, named, was, exits| prepare_ends(p, D, os, g, Q, numbers_in(to, needs))(ts, e, G, _, h, |ts2, e2, G2, _, _, h2, _| {
+            let y = doorway(vs, to, door, Graph::classes_there(p, G2, to, door.same));
+            let r = rounds_took::<Vals(vs), Left(outs)>(OldRound(outs, us, vs, old, d), read(vs, d)(start), x, was);
+            one_of_true(|c: Option<Code(os, ts2)>| Ends(D, os, ts2, c)(e2, Q), _, _, None, |q| match opens_right(p, g, e2.vals, G2, h2, vs, to, door)(q) {
+                ⟨c, o⟩ => exit_now_ends(p, D, os, g, Q, vs, enter(p, t, w, outs, os, vs, y, turns, body, to, L, peel), read(vs, d)(start), enter_ends(p, D, t, w, works, outs, os, us, vs, y, c, turns, old, body, ih, to, g, o, d, named, x, Q, L, exits, peel)(r.witness, _, r.proof), ts2, e2, G2, _, h2, args_are(vs, us, to, g, d, named)(start))
+            }, ())
+        })
+    }
 }

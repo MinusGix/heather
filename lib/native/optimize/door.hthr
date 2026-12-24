@@ -180,6 +180,8 @@ namespace Native {
         when: AllTrue(y.door.n)(worth(y.door.when, join_vals(us, y.door.cs)(v, c)))
     }
 
+    theorem welcome_later(g, h: Table<Value>, m: Grows(g, h), us: List<Ty>, y: Doorway(us), c: Vals(y.door.cs), v: Vals(us), i: Welcome(g, us, y, c, v)): Welcome(h, us, y, c, v) { Welcome::mk(fixed_grows(g, h, m, us)(y.same, v, i.same), i.when) }
+
     // The new values.
     fn sent(us: List<Ty>, y: Doorway(us), c: Vals(y.door.cs), v: Vals(us)) → Vals(y.door.ws) { worth(y.door.news, join_vals(us, y.door.cs)(v, c)) }
 
