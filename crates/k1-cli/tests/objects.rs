@@ -251,22 +251,23 @@ fn a_function_without_code_is_refused_with_the_reason() {
 /// The types of a function say which way it goes, and the output says which way
 /// it went.
 #[test]
-fn c_is_used_only_for_nat_or_on_request() {
-    let at = Place::new("ways");
-    at.write("f.hthr", &format!("{IMPORTS}fn more(n: Nat) → Nat {{ Succ(n) }}\nfn inc(x: u8) → u8 {{ x + 1 }}\nfn double(x: u8) → u8 {{ x + x }}\nspec fn view(x: u8) → Nat {{ x.toNat() }}\nspec fn next(x: u8) → u8 {{ x + 1 }}\n"));
-    let said = at.ok(&["build", "f.hthr", "--export", "more", "--obj", "more.o"]);
-    assert!(said.contains("Nothing is proved about this object file: more works with Nat"), "{said}");
+fn wrong_requests_are_refused() {
+    let at = Place::new("requests");
+    let source = format!("{IMPORTS}fn more(n: Nat) → Nat {{ Succ(n) }}\nfn inc(x: u8) → u8 {{ x + 1 }}\nfn double(x: u8) → u8 {{ x + x }}\nspec fn view(x: u8) → Nat {{ x.toNat() }}\nspec fn next(x: u8) → u8 {{ x + 1 }}\n");
+    at.write("f.hthr", &source);
+    at.write("f.o", "saved");
     for (args, why) in [
-        (&["--export", "more", "--export", "inc"][..], "Build them into two files"),
-        (&["--export", "more", "--proof", "p.hthr"], "more works with Nat, and goes through C, where nothing is proved"),
-        (&["--export", "inc", "--emit-c", "f.c", "--proof", "p.hthr"], "--emit-c asks for C, and nothing proves"),
-        (&["--export", "inc", "--opt", "2"], "takes and gives only Nat, Bool and List<Nat>"),
-        (&["--export", "view"], "cannot compile view: it is a `spec fn`, which is only for proofs"),
-        (&["--export", "next"], "cannot compile next: it is a `spec fn`, which is only for proofs"),
-        (&["--export", "double"], "C has another meaning for this name"),
+        (&["--export", "more", "--obj", "f.o"][..], "cannot compile more: `read` can't make code for `Nat`"),
+        (&["--export", "view", "--obj", "f.o"], "cannot compile view: it is a `spec fn`, which is only for proofs"),
+        (&["--export", "next", "--obj", "f.o"], "cannot compile next: it is a `spec fn`, which is only for proofs"),
+        (&["--export", "double", "--obj", "f.o"], "C has another meaning for this name"),
+        (&["--export", "ince", "--obj", "f.o"], "Did you mean `inc`?"),
+        (&["--export", "inc", "--obj", "f.o", "--header", "f.o"], "distinct"),
+        (&["--export", "inc", "--obj", "f.hthr"], "overwrite"),
     ] {
-        let (good, said) = at.heather(&[&["build", "f.hthr", "--obj", "f.o"], args].concat());
+        let (good, said) = at.heather(&[&["build", "f.hthr"], args].concat());
         assert!(!good && said.contains(why), "{args:?}\n{said}");
-        assert!(!at.0.join("f.o").exists());
     }
+    // Whatever goes wrong, the files that are there stay.
+    assert_eq!((at.read("f.hthr"), at.read("f.o")), (source, "saved".into()));
 }

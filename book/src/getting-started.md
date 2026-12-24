@@ -191,8 +191,7 @@ wrote target/hello.o, target/hello.h (export sum)
 ```
 
 Machine code needs values that a processor has: words such as `u64` and `u8`,
-`Bool`, and lists of words. A function on `Nat`, which has numbers of any size,
-still goes through a C compiler. `run` and `build` say so when that happens, and
-nothing is proved about the result. A function can be proved correct and still be
-one that Heather can't compile yet, such as one that calls itself on the rest of a
-list. The message then says what stands in the way.
+`Bool`, and lists of words. A `Nat` can be larger than any register, so a function
+on `Nat` can be checked and proved, but not compiled. A function can also be
+proved correct and still be one that Heather can't compile yet. The message then
+says what stands in the way.

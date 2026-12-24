@@ -74,8 +74,8 @@ Compiles the function and calls it. An argument is a number, true or false, or
 a list of numbers such as 10,20,12.
 
 A function on machine words, Bool and lists of words, such as u64 and List<u8>,
-gets the same machine code as from `heather build`. One on Nat goes through a C
-compiler, and the output says so.
+gets the same machine code as from `heather build`. Any other is refused, and the
+message says why.
 
   heather run main::sum 10,20,12",
     },
@@ -101,20 +101,8 @@ target/<name>.o, with a C header beside it:
 
 Functions on machine words, Bool and lists of words, such as u64 and List<u8>,
 get machine code that is proved to do what they say. If one can't be compiled
-yet, nothing is written, and the message says why.
-
-Functions on Nat still go through a C compiler, which nothing proves. The
-output says so. These options ask for that way:
-
-  --emit-c <file>    Also write the generated C
-  --opt <level>      0, 1, 2 (default), 3 or s
-  --target <triple>  Passed to a compiler that supports --target=
-
-heather build --owned <kernel> --obj <out.o> [--header <out.h>]
-              [--emit-c <out.c>] [--cert <out.cert>]
-
-The last form builds one of the certified kernels shipped with Heather.
---cert also writes <cert>.k1w, which verify-cert requires.",
+yet, nothing is written, and the message says why. A Nat can be larger than any
+register, so a function on Nat is refused: use a word.",
     },
     Page {
         name: "fmt",
@@ -128,11 +116,6 @@ In a project, formats every file in src if you name none.
   --quiet  Print errors only
 
 Without --write or --check, prints the formatted source.",
-    },
-    Page {
-        name: "verify-cert",
-        summary: "Rebuild a certified kernel and compare it",
-        text: "heather verify-cert --cert <cert> --obj <obj> --emit-c <c> [--json] [--oracle]",
     },
     Page {
         name: "wire",
@@ -170,7 +153,7 @@ pub fn overview() -> String {
     let mut out = String::from("Usage: heather <command> [options]\n\nCommands:\n");
     for page in PAGES {
         // The rest is for tools, and for looking into Heather itself.
-        if page.name == "verify-cert" { out.push_str("\nFor tools:\n") }
+        if page.name == "wire" { out.push_str("\nFor tools:\n") }
         out.push_str(&format!("  {:<12} {}\n", page.name, page.summary));
     }
     out.push_str("\nStart with `heather new hello`. Run `heather <command> --help` for its options.");

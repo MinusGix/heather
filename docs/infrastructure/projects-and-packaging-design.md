@@ -244,10 +244,8 @@ If it is somewhere else, set HEATHER_LIB_DIR to the folder that contains `std`.
 - **Not every function can be compiled.** The compiler in the library takes machine
   words, `Bool` and lists of words, and no calls or recursion yet. It says what
   stands in the way. Checking has no such limit.
-- **A function on `Nat` goes through C** and needs a C compiler, and the output says
-  so. It can't use `*`, and has little memory in `target/hello.o`
-  ([issue](../../issues/c-backend-multiplication-and-memory.md)). This way
-  [will be removed](../../issues/no-c-in-the-build.md).
+- **A function on `Nat` is refused**, since a `Nat` can be larger than any register.
+  [What each kind of function needs](../../issues/no-c-in-the-build.md#what-each-kind-of-function-needs).
 - **`run` takes about three seconds**, nearly all of them for reading the proof that
   the compiler is right ([issue](../../issues/native-compiler-imports-its-proof.md)).
 - **The version means little until there are releases.** It is `0.0.1` in every

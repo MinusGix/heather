@@ -8,8 +8,6 @@ default-run = "heather"
 
 [dependencies]
 heather-k1-modules = { path = "../k1-modules" }
-heather-k1-owned = { path = "../k1-owned" }
-heather-k1-codegen = { path = "../k1-codegen" }
 heather-k1-arena = { path = "../k1-arena" }
 heather-k1 = { path = "../k1" }
 heather-syntax-v2 = { path = "../syntax-v2" }

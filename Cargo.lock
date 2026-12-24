@@ -86,21 +86,9 @@ dependencies = [
  "heather-elab-v2-arena",
  "heather-k1",
  "heather-k1-arena",
- "heather-k1-codegen",
  "heather-k1-modules",
- "heather-k1-owned",
  "heather-syntax-v2",
  "heather-trace",
-]
-
-[[package]]
-name = "heather-k1-codegen"
-version = "0.0.1"
-dependencies = [
- "heather-elab-v2-arena",
- "heather-k1",
- "heather-k1-modules",
- "heather-syntax-v2",
 ]
 
 [[package]]
@@ -149,14 +137,6 @@ name = "heather-k1-omega"
 version = "0.0.1"
 dependencies = [
  "heather-k1",
-]
-
-[[package]]
-name = "heather-k1-owned"
-version = "0.0.1"
-dependencies = [
- "heather-k1",
- "heather-k1-codegen",
 ]
 
 [[package]]

@@ -418,7 +418,7 @@ fn no_randomly_seeded_tables() {
         }
     }
     let mut found = vec![];
-    for name in ["k1", "k1-arena", "k1-omega", "k1-tactics", "k1-modules", "k1-store", "k1-codegen", "k1-owned",
+    for name in ["k1", "k1-arena", "k1-omega", "k1-tactics", "k1-modules", "k1-store",
         "k1-cli", "k1-derive", "elab-v2-arena", "syntax-v2"] {
         visit(&Path::new(ROOT).join("../crates").join(name).join("src"), &mut found);
     }

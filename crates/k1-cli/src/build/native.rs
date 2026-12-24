@@ -104,7 +104,14 @@ impl Questions {
         let path = format!("{module}::{}", export.name);
         let source = format!("{}namespace Trial {{\n    fn code → Native({path}) {{ by read }}\n    fn outcome → Nat {{ Native::outcome(code) }}\n}}\n", self.head);
         let file = self.files.iter().find(|f| f.name == *module).unwrap();
-        let (signature, params) = source_of(&file.text, export.name).ok_or_else(|| refuse(&format!("{} has no `fn` of this name, and only a function has code", files::label(&file.path))))?;
+        let ast = parse_file(&file.text);
+        let Some(id) = function(&ast, export.name) else {
+            let near = files::nearest(export.name, ast.symbols.iter().copied().filter(|name| function(&ast, name).is_some()));
+            let hint = near.map_or(String::new(), |near| format!("\nDid you mean `{}{near}`?", export.prefix));
+            return Err(refuse(&format!("{} has no `fn` of this name, and only a function has code{hint}", files::label(&file.path))))
+        };
+        if is_spec(&ast, id) { return Err(refuse("it is a `spec fn`, which is only for proofs")) }
+        let (signature, params) = source_of(&file.text, &ast, id);
         let mut trial = client.elaborate(&source).map_err(|e| refuse(&e.to_string()))?;
         // issues/native-reader-long-functions.md
         if trial.body(0).is_some_and(|body| wire::encode(&[Decl::Def { univ_params: 0, ty: Node::Nat.expr(), body: body.clone(), reducible: true }]).is_err()) {
@@ -263,25 +270,21 @@ fn function(ast: &Ast<'_>, name: &str) -> Option<DeclId> {
 
 /// Whether a function is a `spec fn`. One that is called by another function
 /// isn't found: issues/spec-fn-in-compiled-code.md.
-pub(super) fn is_spec(source: &str, name: &str) -> bool {
-    let ast = parse_file(source);
-    function(&ast, name).is_some_and(|id| ast.syntax.iter().any(|s| matches!(s, Surface::Modifier(of, word) if *of == id && ast[word.kind] == "spec")))
+fn is_spec(ast: &Ast<'_>, id: DeclId) -> bool {
+    ast.syntax.iter().any(|s| matches!(s, Surface::Modifier(of, word) if *of == id && ast[word.kind] == "spec"))
 }
 
 /// The signature of a function as its source has it, and its parameters: each
 /// name, and what was written for it.
-fn source_of(source: &str, name: &str) -> Option<(String, Vec<(String, String)>)> {
-    let ast = parse_file(source);
-    let id = function(&ast, name)?;
-    let Item::Fn(h, _, body) = &ast[id].kind.item else { return None };
-    let signature = source.get(ast[id].span.start as usize..ast[*body].span.start as usize)?;
+fn source_of(source: &str, ast: &Ast<'_>, id: DeclId) -> (String, Vec<(String, String)>) {
+    let Item::Fn(h, _, body) = &ast[id].kind.item else { unreachable!("`function` finds only these") };
+    let text = |from: u32, to: u32| source.get(from as usize..to as usize).unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
+    let signature = text(ast[id].span.start, ast[*body].span.start);
     let params = h.params.iter().map(|p| {
-        let name = ast[p.kind.name.kind].to_owned();
-        let ty = source.get(ast[p.kind.ty].span.start as usize..ast[p.kind.ty].span.end as usize).unwrap_or("");
-        let text = format!("{name}: {}", ty.split_whitespace().collect::<Vec<_>>().join(" "));
-        (name, text)
+        let (name, ty) = (ast[p.kind.name.kind], ast[p.kind.ty].span);
+        (name.to_owned(), format!("{name}: {}", text(ty.start, ty.end)))
     }).collect();
-    Some((signature.trim_end().trim_end_matches('{').split_whitespace().collect::<Vec<_>>().join(" "), params))
+    (signature.trim_end_matches('{').trim_end().to_owned(), params)
 }
 
 // ## The proof

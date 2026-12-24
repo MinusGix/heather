@@ -1,11 +1,8 @@
-//! `heather run` compiles one function, calls it and prints the answer. As with
-//! `heather build`, the types decide which compiler that is.
+//! `heather run` compiles one function, calls it and prints the answer.
 mod start;
 
-use super::{Workspace, build::{self, Export, Program, Scratch, Uses, native::{self, Compiled, Type}}, files, project};
+use super::{Workspace, build::{Export, native::{self, Compiled, Type}}, project};
 use start::{Answer, Argument};
-use heather_k1_codegen::AbiType;
-use std::{fs, path::Path, process::Command};
 
 pub fn run(function: &str, args: &[&str]) -> Result<(), String> {
     let refuse = |message: &str| message.to_owned();
@@ -26,14 +23,10 @@ pub fn run(function: &str, args: &[&str]) -> Result<(), String> {
             (project::Work { project: Some(project), roots, files: vec![] }, export)
         }
     };
-    let sources = files::discover_all(&[&export.entry], work.roots.clone())?;
     let workspace = Workspace::new(None, work.cache())?;
-    if Uses::all(&workspace, &sources, std::slice::from_ref(&export))?[0].as_ref().is_some_and(|uses| !uses.numbers) {
-        let compiled = native::one(&workspace, &work.roots, &export)?;
-        println!("{}", answer(function, &compiled, args)?);
-        return Ok(())
-    }
-    through_c(function, args, Program::new(&workspace, &sources, &[export])?)
+    let compiled = native::one(&workspace, &work.roots, &export)?;
+    println!("{}", answer(function, &compiled, args)?);
+    Ok(())
 }
 
 fn count(function: &str, wants: &[&str], args: &[&str]) -> Result<(), String> {
@@ -52,8 +45,6 @@ fn items(text: &str) -> impl Iterator<Item = &str> {
     let text = text.strip_prefix('[').and_then(|t| t.strip_suffix(']')).unwrap_or(text);
     text.split(',').filter(move |_| !text.trim().is_empty())
 }
-
-// ## Machine words
 
 impl Type {
     fn wants(self) -> String {
@@ -115,81 +106,4 @@ fn answer(function: &str, compiled: &Compiled<'_>, args: &[&str]) -> Result<Stri
         })
     });
     shown.ok_or_else(|| format!("cannot run {function}: its answer makes no sense, which is a mistake in Heather"))
-}
-
-// ## `Nat`, by way of C
-
-const NAME: &str = "heather_run";
-/// What a program gets in one call, and the longest list it can give back.
-const SLOTS: usize = 1 << 24;
-const ANSWERS: usize = 1 << 20;
-
-fn kind(ty: AbiType) -> &'static str {
-    match ty {
-        AbiType::U64 => "a number",
-        AbiType::Bool => "true or false",
-        AbiType::U64Slice => "a list such as 10,20,12",
-        AbiType::Value => "a value",
-    }
-}
-
-/// The C text of an argument, and what has to be declared for it.
-fn argument(i: usize, ty: AbiType, text: &str) -> Option<(String, String)> {
-    let number = |text: &str| text.trim().parse::<u64>().ok().map(|n| format!("UINT64_C({n})"));
-    match ty {
-        AbiType::U64 => Some((String::new(), number(text)?)),
-        AbiType::Bool => matches!(text, "true" | "false").then(|| (String::new(), text.to_owned())),
-        AbiType::U64Slice => {
-            let items = items(text).map(number).collect::<Option<Vec<_>>>()?;
-            if items.is_empty() { return Some((String::new(), "NULL, 0".into())) }
-            Some((format!("    static const uint64_t x{i}[] = {{{}}};\n", items.join(", ")), format!("x{i}, {}", items.len())))
-        }
-        AbiType::Value => None,
-    }
-}
-
-fn through_c(function: &str, args: &[&str], program: Program) -> Result<(), String> {
-    let (params, result) = (&program.functions[0].params, program.functions[0].result);
-    count(function, &params.iter().map(|ty| kind(*ty)).collect::<Vec<_>>(), args)?;
-    let (mut declared, mut passed) = (String::new(), vec!["&arena".to_owned()]);
-    for (i, (&ty, text)) in params.iter().zip(args).enumerate() {
-        let (declaration, value) = argument(i, ty, text).ok_or_else(|| wrong(function, text, kind(ty), i, args.len()))?;
-        declared += &declaration;
-        passed.push(value)
-    }
-    let print = match result {
-        AbiType::Bool => "puts(answer ? \"true\" : \"false\");",
-        AbiType::U64Slice => {
-            declared += &format!("    static uint64_t out[{ANSWERS}];\n");
-            passed.push(format!("out, {ANSWERS}"));
-            "putchar('['); for (size_t i = 0; i < answer; i++) printf(i ? \", %\" PRIu64 : \"%\" PRIu64, out[i]); puts(\"]\");"
-        }
-        _ => "printf(\"%\" PRIu64 \"\\n\", answer);",
-    };
-    let main = format!("#include <inttypes.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include \"module.h\"\nint main(void) {{\n{declared}    \
-        Arena arena = {{malloc({SLOTS} * sizeof(Slot)), {SLOTS}, OK}};\n    if (!arena.slots) return 10 + NO_SPACE;\n    \
-        {} answer = {NAME}({});\n    if (arena.fault) return 10 + arena.fault;\n    {print}\n    return 0;\n}}\n",
-        match result { AbiType::Bool => "bool", AbiType::U64Slice => "size_t", _ => "uint64_t" }, passed.join(", "));
-    let c = program.c(&[NAME], true).map_err(|e| format!("cannot run {function}: {e}"))?;
-    let dir = Scratch::new()?;
-    let put = |name: &str, text: &str| { let path = dir.0.join(name); fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?; Ok::<_, String>(path) };
-    put("module.h", &c.header)?;
-    let (module, main) = (put("module.c", &c.implementation)?, put("main.c", &main)?);
-    let exe = dir.0.join("program");
-    build::compile(&["-std=c99".as_ref(), module.as_os_str(), main.as_os_str()], &exe, "2", None)?;
-    eprintln!("{function} works with Nat, so it went through C, and nothing is proved about the answer.");
-    stopped(function, &exe)
-}
-
-fn stopped(function: &str, exe: &Path) -> Result<(), String> {
-    let status = Command::new(exe).status().map_err(|e| format!("cannot run {}: {e}", exe.display()))?;
-    // The order of the faults in runtime.h.
-    let why = match status.code() {
-        Some(0) => return Ok(()),
-        Some(11) => "it needs more memory than `heather run` gives it",
-        Some(12) => "a number, in the answer or on the way to it, is too big for 64 bits",
-        Some(14) => "its calls are nested too deep",
-        _ => return Err(format!("{function} stopped: {status}")),
-    };
-    Err(format!("{function} stopped: {why}."))
 }

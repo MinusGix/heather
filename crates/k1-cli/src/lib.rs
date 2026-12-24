@@ -109,8 +109,6 @@ const CHECK: (&[&str], &[&str]) = (&["--json", "--deny-axioms", "--timings"],
 fn dispatch(command: &str, rest: &[&str]) -> Result<(), String> {
     let usage = |message: String| help::hint(command, &message);
     match command {
-        "build" if rest.first() == Some(&"--owned") => build::owned::build(&rest[1..]),
-        "verify-cert" => build::owned::verify(rest),
         "build" => build::run(rest),
         "new" => match Args::parse(rest, &[], &[]).map_err(usage)?.paths[..] {
             [path] => new::new(path),

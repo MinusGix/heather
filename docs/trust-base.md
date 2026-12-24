@@ -19,9 +19,8 @@ page disagree, the page is wrong and needs fixing.
 You don't have to trust the tactics, the solvers, the library or whoever wrote the
 proof, human or AI. They only produce proofs, and the kernel checks every one.
 
-**For a compiled program, you trust much more today.** Ordinary builds go through
-an unproved C generator and your C compiler. See
-[Compiled programs](#compiled-programs).
+**For a compiled program, you trust a little more:** what is written down about the
+processor, the linker and the caller. See [Compiled programs](#compiled-programs).
 
 ## From source to verdict
 
@@ -220,21 +219,9 @@ plan is then a second fast kernel, and in the end one written and proved in Heat
 A proof about a Heather function is about the function. Whether the machine code does
 the same thing depends on how you built it.
 
-| Build | What connects the proof to the machine code |
-| --- | --- |
-| `heather build`, functions on machine words and buffers | A kernel-checked proof about the exact object file. [What it rests on](#object-files). |
-| `heather build`, functions on `Nat` | **Nothing proved**, and the output says so. You trust Heather's C generator, your C compiler and the linker. |
-| `heather build --owned` | A kernel-checked proof about the exact bytes, for 16 built-in functions only. |
-
-The `--owned` proofs still rest on these:
-
-- The meaning of each instruction, which was written by hand and needs review
-  against Intel's manual. Nothing proves it matches real chips.
-- The Rust code that chooses the theorem and matches it to the object file.
-- What the caller promises, such as valid pointers and memory that doesn't overlap.
-
-Its [README](../crates/k1-owned/README.md#what-still-needs-trust) has the full list.
-It needs GCC 14.2.0, and refuses output it doesn't recognise.
+`heather build` and `heather run` have one compiler, which is written and proved in Heather. It makes code for functions
+on machine words, `Bool` and lists of words, and refuses all others. No C compiler takes part.
+[What the proof rests on](#object-files) is below.
 
 The previous toolchain had a proved optimizing compiler. It's archived under the tag
 `legacy-final-2026-12` and doesn't run on K1. The
