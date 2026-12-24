@@ -154,7 +154,7 @@ impl Checker<'_> {
                 actual.extend_from_slice(&values[prefix..values.len() - 1]);
                 let builder = h.apps(values[..prefix].iter().cloned());
                 // The levels of the producer, like its parameters. The last one is the state's.
-                let levels = &levels[..levels.len() - 1];
+                let (_, levels) = levels.split_last().ok_or(Error::Level)?;
                 self.f
                     .recursive(tele, indices, &actual, levels, &builder, &step)?
             } else {
