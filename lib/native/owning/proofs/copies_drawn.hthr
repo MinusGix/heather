@@ -111,7 +111,8 @@ namespace Native {
                         place => copied_place(S, d, x, false, v, Ty::owning(Kind::place), v, s, h, Refl()),
                         look => copied_place(S, d, x, true, v, Ty::owning(Kind::look), v, s, h, Refl()),
                         owners => One_copied::mk(s.regs, Refl(), (), Inr(Refl()))
-                    }
+                    },
+                    lanes(n, k) => copied_word(S, d, x, _, Ty::lanes(n, k), v, s, h, Refl())
                 }
             }
 

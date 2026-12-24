@@ -113,7 +113,8 @@ namespace Native {
                     bit => Refl(),
                     buffer(_) => Refl(),
                     thing(_) => false_elim(h),
-                    owning(_) => false_elim(h)
+                    owning(_) => false_elim(h),
+                    lanes(_, _) => Refl()
                 }
             }
 
@@ -123,7 +124,8 @@ namespace Native {
                     bit => k,
                     buffer(_) => k,
                     thing(_) => false_elim(h),
-                    owning(_) => false_elim(h)
+                    owning(_) => false_elim(h),
+                    lanes(_, _) => k
                 }
             }
 
@@ -133,7 +135,8 @@ namespace Native {
                     bit => ok,
                     buffer(_) => ok,
                     thing(_) => false_elim(h),
-                    owning(_) => false_elim(h)
+                    owning(_) => false_elim(h),
+                    lanes(_, _) => ok
                 }
             }
 

@@ -2,10 +2,12 @@
 // the way, so an operation computes the same.
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop::{ chain, flip };
 import std::num::nat;
 import std::num::nat::{ same };
 import std::data::bitvec::core;
 import std::data::bitvec::resize;
+import std::data::lanes::core;
 import std::data::list::list;
 import std::tactic::ground;
 import native::table;
@@ -54,6 +56,36 @@ namespace Native {
             }
         }
 
+        // # Lanes as a number
+        // The first `m` of `m` items are all of them.
+        theorem all_neighbours({ n, m: Nat }, x: Lanes<BitVec(n), m>): neighbours(m, x.items, 0) == x {
+            Lanes::of_is(_, _, |j, less| {
+                have inside: 0 + j < len(x.items) := {
+                    rw(x.full);
+                    by omega
+                };
+                have there: 0 + j == j := by omega;
+                chain(cong(|i: Nat| nth(x.items, i), _, _, flip(there)), chain((read_index(x.items, 0 + j, inside)).found, cong(|x: BitVec(n)| Some(x), _, _, flip(word_at_right(x.items, 0 + j, inside)))))
+            })
+        }
+
+        theorem words_back(n, m: Nat, x: Lanes<BitVec(n), m>): neighbours(m, undigits(n, digits(n)(x.items))(digits(n)(x.items)), 0) == x { chain(cong(|xs: List<BitVec(n)>| neighbours(m, xs, 0), _, _, digits_back(n, x.items)(_, le_refl(_))), all_neighbours(x)) }
+
+        fn bit_digit(b: Bool) → BitVec(1) { on_side(b, 1, 0) }
+
+        theorem bits_back(xs: List<Bool>): map(map(xs, bit_digit), |b: BitVec(1)| BitVec::eq_bit(b, 1)) == xs {
+            match xs {
+                Nil => Refl(),
+                Cons(x, xs) with (ih) => cong_cons(_, _, _, _, match x {
+                    _ => Refl()
+                }, ih)
+            }
+        }
+
+        theorem lane_bits_back(m: Nat, x: Lanes<Bool, m>): Lanes::each(|b: BitVec(1)| BitVec::eq_bit(b, 1), neighbours(m, undigits(1, digits(1)(map(x.items, bit_digit)))(digits(1)(map(x.items, bit_digit))), 0)) == x {
+            chain(cong(|y: Lanes<BitVec(1), m>| Lanes::each(|b: BitVec(1)| BitVec::eq_bit(b, 1), y), _, _, words_back(1, m, Lanes::each(bit_digit, x))), flip(Lanes::same_items(x, flip(bits_back(x.items)), _)))
+        }
+
         // # One value
         fn Numeric(t: Ty) → Sort {
             match t {
@@ -78,7 +110,11 @@ namespace Native {
                 },
                 buffer(w) => digits_back(bits(w), v)(_, le_refl(_)),
                 thing(_) => false_elim(h),
-                owning(_) => false_elim(h)
+                owning(_) => false_elim(h),
+                lanes(m, k) => match k generalizing (v) {
+                    word(w) => words_back(bits(w), m, v),
+                    bit => lane_bits_back(m, v)
+                }
             }
         }
 
