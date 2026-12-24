@@ -278,5 +278,43 @@ namespace Native {
         // **From the source to word code.** `x + y` on `n` lanes, and the other operations that `lane_op`
         // has.
         theorem each_code_shows(k: Arith, w: Width, { o: VecTwo }, chosen: lane_op(k, w) = Some(o), { n, p: Nat }, a, b, d, count: Nat, { x, y: Lanes(n, Bits(bits(w))) }, { s: Mach }, h: Shows(n, bits(w), p, count, x, from_(a), s), g: Shows(n, bits(w), p, count, y, from_(b), s), first: a + 2 * count <= d, second: b + 2 * count <= d, room: p <= 128 / bits(w)): Shows(n, bits(w), p, count, Lanes::both(λ a b => arith_of(k, a, b), x, y), from_(d), run_all(both_code(o, a, b, d, count))(s)) { both_code_shows(lane_op_right(k, w, o, chosen), a, b, d, count, h, g, first, second, room) }
+
+        // ## Neighbours of a buffer
+        theorem lane_word(w: Width, m: Bytewise, la: Linear, j: Nat, small: mul(bytes_of(w), Succ(j)) <= 16): Bits::lane(Bytewise::word(m, 128, 16, la), bits(w), j) = Bytewise::word(m, bits(w), bytes_of(w), BitVec::add(la, BitVec::ofNat(bytes_of(w) * j))) {
+            match w {
+                w8 => Bytewise::lane_there(m, 128, 16, la, 1, j, Refl(), small),
+                w16 => Bytewise::lane_there(m, 128, 16, la, 2, j, Refl(), small),
+                w32 => Bytewise::lane_there(m, 128, 16, la, 4, j, Refl(), small),
+                w64 => Bytewise::lane_there(m, 128, 16, la, 8, j, Refl(), small)
+            }
+        }
+
+        // 16 bytes of a buffer are the words of the list that lie there.
+        theorem lies_in({ w: Width }, { m: Bytewise }, { r: Range }, { p: Bits(64) }, { xs: List<BitVec(bits(w))> }, lies: Lies(w, m, r, p, xs), i, n: Nat, there: i + n <= len(xs), from, q: Nat, inside: from + q <= n, room: mul(bytes_of(w), q) <= 16): InLanes(Lanes::load(xs, i, n, there), from, q, Bytewise::word(m, 128, 16, BitVec::add(p, BitVec::ofNat(bytes_of(w) * (i + from))))) {
+            λ j less => {
+                let at_ := i + (from + j);
+                have some: at_ < len(xs) := by omega;
+                have place: BitVec::add(BitVec::add(p, BitVec::ofNat(bytes_of(w) * (i + from))), BitVec::ofNat(bytes_of(w) * j)) = BitVec::add(p, BitVec::ofNat(bytes_of(w) * at_)) := chain(Linear::plus_plus(p, mul(bytes_of(w), i + from), mul(bytes_of(w), j)), cong_fn(λ a => BitVec::add(p, BitVec::ofNat(a)), chain(flip(mul_add_distr(bytes_of(w), i + from, j)), cong_fn(mul(bytes_of(w)), by omega))));
+                have small: mul(bytes_of(w), Succ(j)) <= 16 := le_trans(_, _, _, mul_le_mono_l(bytes_of(w), Succ(j), q, less), room);
+                have lane: Bits::lane(Bytewise::word(m, 128, 16, BitVec::add(p, BitVec::ofNat(bytes_of(w) * (i + from)))), bits(w), j) = word_at(xs, at_) := chain(lane_word(w, m, _, j, small), chain(cong_fn(Bytewise::word(m, bits(w), bytes_of(w)), place), lies.words(at_, some)));
+                chain(Lanes::nth_load(xs, i, n, there, from + j, by omega), chain((read_index(xs, at_, some)).found, cong_fn(λ v => Some(v), flip(chain(lane, word_at_right(xs, at_, some))))))
+            }
+        }
+
+        theorem place_of(w: Width, p, i: Bits(64), q, parts: Nat, whole: mul(bytes_of(w), parts) = 16): BitVec::add(BitVec::add(p, Act::scaled(i, scale_of(w))), BitVec::ofNat(16 * q)) = BitVec::add(p, BitVec::ofNat(bytes_of(w) * (i.toNat() + mul(q, parts)))) {
+            let k := bytes_of(w);
+            have far: mul(16, q) = mul(k, mul(q, parts)) := {
+                chain(cong_fn(λ a => mul(a, q), flip(whole)), chain(mul_assoc(k, parts, q), cong_fn(mul(k), mul_comm(parts, q))))
+            };
+            chain(cong_fn(λ a => BitVec::add(BitVec::add(p, a), BitVec::ofNat(16 * q)), scaled_is(w, i)), chain(Linear::plus_plus(p, mul(k, i.toNat()), mul(16, q)), cong_fn(λ a => BitVec::add(p, BitVec::ofNat(a)), chain(cong_fn(λ a => mul(k, i.toNat()) + a, far), flip(mul_add_distr(k, i.toNat(), mul(q, parts)))))))
+        }
+
+        // **Loading `n` neighbours** is one instruction for each register, whatever the width of a word.
+        theorem load_code_shows({ w: Width }, { r: Range }, { xs: List<BitVec(bits(w))> }, base, i, d, count, parts, n: Nat, s: Mach, lies: Lies(w, s.mem.bytes, r, s.at(base), xs), whole: mul(bytes_of(w), parts) = 16, there: (s.at(i)).toNat() + n <= len(xs), all: mul(count, parts) <= n, b: base < d, j: i < d): Shows(n, bits(w), parts, count, Lanes::load(xs, (s.at(i)).toNat(), n, there), from_(d), run_all(load_code(base, i, scale_of(w), d, count))(s)) {
+            λ q less => {
+                have fits: mul(q, parts) + parts <= n := le_trans(_, _, _, eq_subst_r(λ(a: Nat) => a <= mul(count, parts), (by omega: parts + mul(q, parts) = mul(q, parts) + parts), mul_le_mono_r(parts, Succ(q), count, less)), all);
+                InLanes::same(chain(load_code_reads(base, i, scale_of(w), d, count, s, b, j, q, less), cong_fn(Bytewise::word(s.mem.bytes, 128, 16), place_of(w, s.at(base), s.at(i), q, parts, whole))), lies_in(lies, (s.at(i)).toNat(), n, there, mul(q, parts), parts, fits, by omega))
+            }
+        }
     }
 }

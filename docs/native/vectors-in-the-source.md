@@ -297,7 +297,7 @@ The function comes straight from those rules, so nothing here says again what `p
 - `for_each_fills`: a list with one instruction for each register gives each its value, and leaves the words before it and the memory alone. It is one theorem for any operation and any number of registers.
 - `lane_op` chooses the instruction for one of the compiler's operations and the width of a lane, and `lane_op_right` says that it does that operation on each lane. PAND, POR and PXOR go by lanes of 64 bits and are right for every width (`bitwise_lanes`). Of the products, SSE2 only has the one of 16 bits.
 - `each_code_shows`: so "this on each lane" is `count` instructions, and the result shows `Lanes::both(f, x, y)`, where `f` is the operation as the source has it.
-- `load_code_reads`: neighbours in memory are `count` loads, 16 bytes apart.
+- `load_code_shows`: `count` loads, 16 bytes apart, show `Lanes::load(xs, i, n)` for a buffer `xs` that lies in memory as the compiler says it does (`Lies`), whatever the width of its words.
 - `down_right` and `halves_added`: to add up a register, its upper half is moved down and added to it, until one lane is left. A move and an operation do each step, for any width of a lane.
 
 ### Types and operations
