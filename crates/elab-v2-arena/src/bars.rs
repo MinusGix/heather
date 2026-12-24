@@ -318,6 +318,35 @@ impl Elab<'_, '_> {
         }
     }
 
+    /// `x.field` for `x: ∥claim∥`. What was in bars stays in them, so that
+    /// `h.left` is a proof of `∥P∥` if `h` is one of `∥P ∧ Q∥`.
+    pub(super) fn field_in_bars(&mut self, x: E, claim: E, field: &str, d: usize) -> Result<Option<(E, E)>> {
+        let ty = self.a.whnf(self.module, claim, d)?;
+        let (inner, over) = (self.a.put(Var(0))?, self.a.shift(ty, 1)?);
+        let has = |f: &Family| f.projections.iter().any(|p| p == field);
+        let (inner, over) = match self.a.head_of(over) {
+            Global(id, _) if self.module.families.get(&id).is_some_and(has) => (inner, over),
+            Global(id, _) if self.module.families.contains_key(&id) => match self.a.inherited(self.module, inner, over, |_, f| has(f))? {
+                Some(parent) => parent,
+                None => return Ok(None),
+            },
+            _ => return Ok(None),
+        };
+        let (mut part, mut of) = self.project(inner, over, field)?;
+        of = self.a.beta(of)?;
+        if self.a.mentions(of, 0, d)? {
+            return Err(tactics::err(format!("the type of `{field}` mentions the value that is in bars, so it can't be taken out of them alone")))
+        }
+        match self.a.get(of) {
+            Squash(claim) => of = claim,
+            _ => part = self.a.put(MkSquash(of, part))?,
+        }
+        let barred = self.a.put(Squash(claim))?;
+        let (motive, step) = (self.a.put(Lam(barred, of))?, self.a.put(Lam(claim, part))?);
+        let of = self.a.sub(of, x)?;
+        Ok(Some((self.a.put(ElimSquash(motive, step, x))?, self.a.put(Squash(of))?)))
+    }
+
     /// Run a tactic for the claim itself where the goal has it in bars, and with
     /// the claims in scope that a test gets out of theirs.
     pub(super) fn without_bars(&mut self, name: &str, goal: E, d: usize, run: impl Fn(&mut Self, E) -> Result<E>) -> Result<E> {

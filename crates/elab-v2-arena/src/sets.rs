@@ -42,6 +42,18 @@ impl Elab<'_, '_> {
         }
     }
 
+    /// Whether this is a literal that goes on with something else, `[a, ..rest]`. Any
+    /// other one ends with its own `]`, where the tree has a `Nil`.
+    pub(super) fn has_rest(&self, i: Index) -> bool {
+        let mut at = super::strip_groups(self.ast, i);
+        if !self.is_listed(at) { return false }
+        while let X::Call(head, args) = &self.ast[at].kind && self.name(*head) == Some("Cons") && let [_, rest] = &args[..] { at = rest.kind.value; }
+        let X::Path(_) = &self.ast[at].kind else { return true };
+        let end = self.ast[at].span.start;
+        let token = self.ast.tokens.partition_point(|t| t.span.start < end);
+        !matches!(self.ast.tokens.get(token), Some(t) if t.span.start == end && matches!(t.kind, s::Kind::LBracket | s::Kind::RBracket))
+    }
+
     /// Whether `[a, b]` can be something other than a list.
     pub(super) fn others_from_lists(&self) -> bool { self.module.library(LIST, "Operator::FromList").is_some() }
 

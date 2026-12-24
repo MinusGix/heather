@@ -95,9 +95,8 @@ constructor is what the proof needs. A count that looks like magic
 (`let done = labels + 4`) should not be written at all: a label comes from
 the builder, which is also why it is right.
 
-**Lists are written as lists.** `Cons(x, xs)` is the constructor; a reader
-thinks `[x] ++ xs` or `x :: xs`. Prefer the notation wherever the language
-has it, and file where it does not.
+**Lists are written as lists.** `Cons(x, xs)` is the constructor. Write `[x, ..xs]`,
+`[x, y]` and `[]`, in terms and in patterns.
 
 ## 3. Proofs
 
@@ -246,7 +245,7 @@ theorem Regex::matches_iff(r: Regex, w: List<ℕ>): r.matches(w) ↔ r.Denotes(w
 | `Regex::deriv(r, c)`, `map(line, f)`, `filter(lines(text), p)` | `r.deriv(c)`, `line.map(f)`, `text.lines.filter(p)` | works for a type's own functions, also inside of a recursion. `map`, `filter` and the folds have to move into `List`, and `lines` into `Text` |
 | `Iff<A, B>`, `iff_refl()`, `iff_trans(h, k)` | `A ↔ B`, `Iff::refl`, `h.trans(k)` | works, but for `Iff::refl`, which has to be declared |
 | `f(x) == true`, `Bool::or(a, b)`, `Bool::select(c, a, b)` | `f(x)`, `a \|\| b`, `if c { a } else { b }` | works |
-| `Cons(x, xs)`, `Nil` | `[x, ..xs]`, `[]` | works in terms. As [patterns](../../issues/list-patterns.md) not yet |
+| `Cons(x, xs)`, `Nil` | `[x, ..xs]`, `[]` | works in terms and as patterns, and goals show it like this |
 | `with (x, y)` for the results of the recursion | the call itself, `a.nullable` | works. Where a parameter changes on the way, it stands behind the arrow: `fn Denotes(r: Regex) → List<ℕ> → Type` |
 
 **A fact about a relation is one `↔`, and its parameters are implicit.** Not `mem_append_l`, `mem_append_r`, `mem_append` and `mem_append_iff` with three `_` each, but

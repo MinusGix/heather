@@ -86,6 +86,15 @@ const REFUSED: &[(&str, &str)] = &[
     // A goal has the short form for the proofs that it finds, and shows others.
     ("theorem t({ m, n: ℕ }, T: Grid(m, n), i, j: ℕ, row: i < m, column: j < n, again: j < n): T[i, j] = T.at((i, j), ⟨row, again⟩) { ?goal }",
         "goal: T[i, j] == Grid::at(T, (i, j), And::mk(row, again))\n"),
+    // The instance can also take the place and its proof apart.
+    ("struct Board(m, n: ℕ) { cell: ℕ → ℕ → ℕ }
+fn Board::at({ m, n: ℕ }, T: Board(m, n), i, j: ℕ, row: i < m, column: j < n) → ℕ { T.cell(i, j) }
+instance<m: ℕ, n: ℕ> Operator::Index<Board(m, n), Pair<ℕ, ℕ>, ℕ> {
+    within := λ T at => at.fst < m ∧ at.snd < n,
+    get := λ T at inside => T.at(at.fst, at.snd, inside.left, inside.right)
+}
+theorem t({ m, n: ℕ }, T: Board(m, n), p: Pair<ℕ, ℕ>, row: p.fst < m, column: p.snd < n): (∀ i < m, ∀ j < n, T[i, j] = 1) ∧ T[p] = T.cell(3, 4) { ?goal }",
+        "goal: (∀ i < m, ∀ j < n, T[i, j] == 1) ∧ T[p] == T.cell(3, 4)\n"),
     ("theorem t<K: Semiring>({ m, n, p, q: ℕ }, A: Matrix<m, n, K>, B, C, D: Matrix<n, p, K>, h: B ≈ C): A * B ≈ A * D { rw(h) }",
         "after `rw` this is left to prove. Write `rw(…);` and then its proof\n"),
     // Which functions can be written like this.

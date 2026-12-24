@@ -160,7 +160,7 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
     text around it doesn't say what it is.
   - `?3` is something the elaborator still has to find.
 - `match` on an argument is induction. Call the theorem on the smaller value. A part
-  of a part is smaller too: `Cons(a, Cons(b, rest))` may recurse on `rest`.
+  of a part is smaller too: `[a, b, ..rest]` may recurse on `rest`.
 - In an arm of `match x { … }`, `x` is what the arm says it is, in the goal and in everything in scope
   that mentions it. With `h: 0 < n`, the first arm of `match n { 0 => …, k + 1 => … }` has `h: 0 < 0`.
   `match f(n) { true => …, false => … }` does the same for `f(n)`, as far as it is written that way. Four
@@ -220,6 +220,14 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   without `= true` too. The signs there are `∧`, `∨` and `¬`. `&&`, `||` and `!` are for tests, and refused in a statement.
 - `A × B` is the type of the pair `(a, b)`, and `A × B × C` is `A × (B × C)`, as `(a, b, c)` is `(a, (b, c))`. It binds more tightly than `→` and `=`. `Pair<A, B>` is the same type, and
   goals show `A × B`.
+- A parameter can have a symbol: with `op as ⋄: A → A → A`, `x ⋄ y` is `op(x, y)` in this declaration, and goals print it so. `⋄` binds
+  like `+`. A parameter can also have an operator that classes have, for the type of its values: `rel as ≈: A → A → Sort` or `add as +: A → A → A`.
+  It works for a theorem, a function, a class, a type and a namespace. In an editor, type `\op`.
+- `↑x` is the same number in a larger type: `i + ↑n` for `i: ℤ` and `n: ℕ`. The place says which type, and where none does one writes it:
+  `(↑n: ℚ)`. It goes from ℕ to every type with numerals of any size, so also to `Mod(n)`, and to `K` in a class, where it is `K.of_nat(n)`. It also goes from ℤ to
+  ℚ, ℝ, `Dyadic` and every ring, from ℚ to ℝ, and from a word to a longer word. It never loses anything, except that `Mod(n)` counts in a circle. So for
+  `ℕ → u64` one writes the function that one means. A number needs none: `2 * i`. `↑` binds more tightly than `^`: `↑a ^ k = ↑(a ^ k)`. A function to a larger type declares itself a
+  step, as `fn ofInt as ↑(n: ℤ) → ℚ` does. In an editor, type `\up`.
 - `a ∈ s`, `a ∉ s`, `s ∪ t`, `s ∩ t`, `s ∖ t` and `s ⊆ t` are calls of the functions that the type of `s` declares for them, such as
   `fn has as ∈(s: FinSet<A>, a: A) → Bool`. So `a ∈ s` is `s.has(a)`: a test in a program, and in a statement that it is true. `rw`, `ground` and theorems see the call. `∩` and `∖`
   bind tighter than `∪`. For a list, `x ∈ xs` is `Mem(x, xs)` from `std::data::list::annotate`. In an editor that uses `heather lsp`, type `\in`, `\cup`, `\cap`, `\setminus` or `\subseteq`.
@@ -249,7 +257,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   this form, as in `entry(k: ℕ, inside: ∥k < n∥)`. Then `entry(k, p)` and `entry(k, q)` are one term, for a
   statement and for every tactic, and `rw` with `i = j` takes the proof along. A proof `h: k < n` can be given as it
   is. `omega` and `ground` read `∥k < n∥` and prove it, and it does where `k < n` is wanted, since that can be tested.
-  Goals show such a proof as `_`. Take it in bars in a theorem about `entry(k, h)` too: then `_` finds it at each use.
+  `h.left` works on `h: ∥P ∧ Q∥` as well, and is a proof of `∥P∥`. Goals show such a proof as `_`. Take it in bars
+  in a theorem about `entry(k, h)` too: then `_` finds it at each use.
 - `theorem f(n, d: Nat, pos: 0 < d := by omega)` runs `omega` at each call that leaves
   `pos` out, if nothing in scope proves it.
 - `class Order<A: Setoid> { … }` is a class that needs another one. `<K: Order>`
@@ -453,7 +462,7 @@ fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= len(xs)) → u64 {
 - `+ - * / %`, `-x`, `& | ⊕`, `<<`, `>>` and the comparisons work on words, without signs. `x + y` *is*
   `BitVec::add(x, y)`, so theorems about one are about the other. Arithmetic wraps, `x / 0` is the largest word, and
   `x % 0` is `x`. The count of a shift can be a number or a word.
-- **A number takes the type that is expected**, also inside `Some(0)`, `Cons(1, xs)` or `[1, 2]`. In `x + 1` it is the
+- **A number takes the type that is expected**, also inside `Some(0)`, `[1, ..xs]` or `[1, 2]`. In `x + 1` it is the
   type of `x`. After `let mut i = 0`, the first use of `i` that needs another type decides. With nothing to tell, it
   is a `Nat`. A number that doesn't fit is an error, and never cut off. In a call inside another generic call, write the
   type, as in `f(g((1: u8)))` ([issue](../issues/number-in-a-nested-generic-call-k1.md)).

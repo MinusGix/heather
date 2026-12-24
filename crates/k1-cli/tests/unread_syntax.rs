@@ -41,7 +41,6 @@ const REFUSED: &[(&str, &str)] = &[
     ("struct S { spec a: Nat }", "`spec` is not supported. Write `a` without it\n"),
     ("fn f(move a: Nat) → Nat { a }", "`move` is not supported: ownership is not checked yet. Leave it out\n"),
     ("struct P { a: Nat } fn P::get(k: Nat, self b: P) → Nat { b.a }", "`self b` has to be the first parameter, since `x.f(y)` passes `x` first\n"),
-    ("fn f(add as +: Nat → Nat → Nat) → Nat { add(1, 2) }", "`as +` has no meaning here. A field of a class can be written as an operator, and so can a function. A type can have a sign such as `ℚ`\n"),
     ("mutual { inductive A::T { C(b: Nat) } inductive A::U { D(b: Nat) } }", "Put the block in `namespace A { … }` and write `T`\n"),
     // Tables that nothing reads.
     ("theorem f: 3 = 3 { Refl() } register simp f;", "`register simp` is not supported: nothing reads it. There are `rw`, `positivity`, `omega`, `grind`, `native` and `tactic`\n"),
@@ -55,7 +54,6 @@ const REFUSED: &[(&str, &str)] = &[
     ("fn f(n: Nat) → Nat { var i := 0; while i.lt_bool(n) invariant nosuch decreases n - i { i = i + 1; } i }", "`invariant` is not supported. Leave it out, and use a rule such as `Loop::repeat_rule` in a theorem about the loop\n"),
     ("fn f(a: Nat) → Nat { let code x := a; x }", "`let code` is not supported\n"),
     // Patterns.
-    ("struct P { a: Nat, b: Nat } fn f(p: P) → Nat { match p { [a, b, ..rest] => a } }", "a list pattern is not supported. Write `Nil` or `Cons(x, rest)`\n"),
     ("fn f(n: Nat) → Nat { match h: n as λ x => Nat { _ => 3 } }", "`match h: …` can't have a type after `as`. Leave out `as`, or `h: `\n"),
     // Expressions.
     ("fn twice(f: Nat → Nat, x: Nat) → Nat { f(f(x)) } fn g(x: Nat) → Nat { twice(Succ(·), x) }", "`·` is not supported. Write `λ x => …`, or `_` for a value that can be found\n"),

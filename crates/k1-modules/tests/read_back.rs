@@ -118,6 +118,9 @@ axiom text(s: String): s != "a\tb\"\\é" -> s == "";
 axiom with_fact(a, b: Nat): (if h: a < b { a } else { b }) == 0;
 axiom conditions(a, b: Nat, c: Bool): (if a != b && !(c || a <= b) { 1 } else if c { 2 } else { 3 }) == 0;
 axiom changed(c: Counter): c with { log = Cons(1, c.log) } == c;
+fn Path → Sort { List<Nat> }
+axiom type_of_the_constructor(n: Nat, x, y: Path()): Cons(n, x) == y;
+axiom type_of_the_rest(n: Nat, x, y: Path()): [n, ..x] == y;
 axiom changed_type(p: Pair<Nat, Nat>): Pair::mk(p.fst, true) == Pair::mk(p.fst, false);
 axiom nested(f: (Nat -> Nat) -> Nat -> Nat, g: Nat -> Nat): f(|x| f(g, x), 3) == f(f(g), 2);
 axiom functions: (|x: Nat, y: Nat| x - y - (x - 1)) == |x: Nat, y: Nat| x * (y + 1) * 2;
@@ -174,7 +177,10 @@ fn other_forms_read_back() {
     shows("dependent", "(n: Nat): (match n as (|m: Nat| m == m) { 0 => Refl(0), Succ(m) => Refl(Succ(m)) }) == Refl()");
     shows("bytes", r#"(x: List<BitVec(8)>): b"ab\n\"" ++ x == b"\\x""#);
     shows("conditions", "(n: Nat, m: Nat, x: Bool): (if n != m && !(x || n <= m) { 1 } else if x { 2 } else { 3 }) == 0");
-    shows("changed", "(x: Counter): x with { log = Cons(1, x.log) } == x");
+    shows("changed", "(x: Counter): x with { log = [1, ..x.log] } == x");
+    // Both are equations of `List<Nat>`, or what is shown wouldn't read back as the first one.
+    shows("type_of_the_constructor", "(n: Nat, x: Path, y: Path): [n, ..x] == y");
+    shows("type_of_the_rest", "(n: Nat, x: Path, y: Path): [n, ..x] == y");
     shows("changed_type", "(x: Nat × Nat): (x.fst, true) == (x.fst, false)");
     shows("functions", ": (|n: Nat, m: Nat| n - m - (n - 1)) == (|n, m| n * (m + 1) * 2)");
     shows("words", "(x: u64, y: u64, n: Nat): x + y * 3 - x / y % 7 == (x & y | x ⊕ 12) << n >> y");
@@ -182,7 +188,7 @@ fn other_forms_read_back() {
     shows("word_orders", "(x: u32, y: u32, h: x < y, h1: 5 <= x, h2: 7 < y): (if x < y && !(y <= 9) { x } else { 1 }) == y");
     shows("of_numbers", "(n: Nat, m: Nat): n / 3 + n % m == 2");
     shows("element", "(x: List<u8>, n: Nat, h: n < len(x), h1: x[n] == 7): x[n] + x[n] == x[n]");
-    shows("element_of_word", "(x: List<List<Nat>>, y: u64, h: y.toNat() < len(x), n: Nat, h1: n < len(x[y])): x[y] == Nil");
+    shows("element_of_word", "(x: List<List<Nat>>, y: u64, h: y.toNat() < len(x), n: Nat, h1: n < len(x[y])): x[y] == []");
     // Any proof does, so it isn't shown.
     shows("element_by_name", "(x: List<Nat>, n: Nat, h: n < len(x)): x[n] == 7");
     shows("element_twice", "(x: List<Nat>, n: Nat, h: n < len(x), h1: n < len(x)): x[n] == x[n]");

@@ -78,6 +78,25 @@ fn constructors_have_one_name() {
     assert!(text.contains("`Box::make` isn't a constructor of `Box`"), "{text}");
 }
 
+/// `[]` and `[x, ..rest]` are patterns of lists, and of nothing else.
+#[test]
+fn list_patterns_say_what_they_take() {
+    let dir = Dir::new("list-patterns");
+    let library = ["--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")];
+    let refused = |source: &str| {
+        dir.write("main.hthr", &format!("import std::core;\nimport std::data::list::list;\n{source}\n"));
+        let (ok, text) = dir.check(&[&["main.hthr"], &library[..]].concat());
+        assert!(!ok, "{source}: {text}");
+        text
+    };
+    let text = refused("fn f(o: Option<Nat>) → Nat { match o { [] => 0, [x, ..t] => x } }");
+    assert!(text.contains("main.hthr:3:40: error: `[…]` takes a list apart, and this is a `Option<Nat>`\n"), "{text}");
+    let text = refused("fn f(xs: List<Nat>) → Nat { match xs { [..t] => 0 } }");
+    assert!(text.contains("main.hthr:3:41: error: expected an item before `..`, as in `[x, ..rest]`, found `.`\n"), "{text}");
+    let text = refused("theorem t(xs: List<Nat>): len(xs) = 3 { match xs { [] => ?none, [x, ..rest] => ?some } }");
+    assert!(text.contains("goal: len([x, ..rest]) == 3\n"), "{text}");
+}
+
 /// `(a, b)` is the library's `Pair` with or without an expected type, and
 /// waits for the type of an argument that isn't known yet.
 #[test]
@@ -706,7 +725,8 @@ fn goals_print_as_source() {
         ("s: String", r#"s == "Hi""#),
         ("s: String", r#"s == "a\n\"b\"" -> 'x' == '\''"#),
         ("n, i, t: Nat", "Loop::run(sum::loop(n), (t, i)) == Loop::run(sum::loop(n), (i, t))"),
-        ("xs: List<Nat>", "[1, 2, 3] ++ xs == Nil"),
+        ("xs: List<Nat>", "[1, 2, 3] ++ xs == []"),
+        ("x: Nat, xs: List<Nat>", "[x, ..xs] == [1, x, ..xs]"),
         ("a, b: Nat", "(a, b) == (b, a)"),
         ("P: Nat -> Type, Q: Nat -> Type", "(P(3) ↔ Q(3)) -> (∃ x: Nat, P(x)) -> 1 != 2"),
         ("a, b, c: Nat", "a * (b + c) - 1 <= a - (b - c)"),
@@ -718,7 +738,7 @@ fn goals_print_as_source() {
         ("n: u64", "n.toNat() < 9 -> n < 9"),
         ("xs: List<u8>, i: u64, h: i.toNat() < len(xs), b: u8", "(if xs[i] < b { 1 } else { 2 }) == 1"),
     ] { shows(params, statement, statement) }
-    shows("xs: List<Nat>", "(match xs { Nil => 0, Cons(x, r) => x }) == 0", "(match xs { Nil => 0, Cons(x, _) => x }) == 0");
+    shows("xs: List<Nat>", "(match xs { [] => 0, [x, ..r] => x }) == 0", "(match xs { [] => 0, [x, .._] => x }) == 0");
     shows("n: Nat", "(|x: Nat| x + 1) == (|x: Nat| 1 + x)", "(|x: Nat| x + 1) == (|x| 1 + x)");
     // Steps that anybody sees are taken.
     shows("a: App", "(a with { log = 3 }).log == a.log", "3 == a.log");

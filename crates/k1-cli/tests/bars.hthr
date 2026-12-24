@@ -183,3 +183,19 @@ theorem with_an_open_place(xs: List<ℕ>, i: ℕ, there: ∥i < len(xs)∥): xs[
 theorem mapped(v: [ℕ; 4], i: ℕ, p: i < 4, q: ∥i < 4∥, x: ℕ, h: v.at(i, p) = x): v.at(i, squash_map(q, λ q => q)) = x { h }
 
 theorem in_an_array(v: [ℕ; 4], i: ℕ, p, q: i < 4): v.at(i, p) = v.at(i, q) { Refl() }
+
+// ## Parts
+
+// What is taken out of a proof in bars is in bars too.
+theorem right_part(P, Q: Sort, h: ∥P ∧ Q∥): ∥Q∥ { h.right }
+
+theorem inner_part(P, Q, R: Sort, h: ∥P ∧ Q ∧ R∥): ∥R∥ { h.right.right }
+
+theorem tested_part(i, m, n: ℕ, h: ∥i < m ∧ i < n∥): i < n { h.right }
+
+struct Kept(P, Q: Sort) {
+    first: P,
+    second: ∥Q∥
+}
+
+theorem no_second_bars(P, Q: Sort, h: ∥Kept(P, Q)∥): ∥Q∥ { h.second }

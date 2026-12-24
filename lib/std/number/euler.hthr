@@ -80,21 +80,21 @@ theorem nodup_coprimes(n: ℕ): NoDup(coprimes(n)) {
     pairwise_nodup(coprimes(n), λ x y => x < y, λ x => lt_irrefl(x), pairwise_filter(count_from(0, n), _, _, count_from_rises(n, 0)))
 }
 
-fn units(n: ℕ) → List<Mod(n)> { map(coprimes(n), λ k => Mod::of_nat(k)) }
+fn units(n: ℕ) → List<Mod(n)> { map(coprimes(n), λ k => ↑k) }
 
 theorem mem_units({ n: ℕ }, pos: 0 < n, x: Mod(n)): Mem(x, units(n)) ↔ Invertible(x) {
     ⟨λ m => ?invertible, λ h => ?listed⟩;
     ?invertible := {
-        have ⟨k, hk⟩ := mem_map_inv(coprimes(n), λ k => (Mod::of_nat(k): Mod(n)), x, m);
+        have ⟨k, hk⟩ := mem_map_inv(coprimes(n), λ k => (↑k: Mod(n)), x, m);
         rw(-hk.snd);
         Coprime::invertible(((mem_coprimes(n, k)).mp(hk.fst)).right)
     };
     ?listed := {
         let k := x.remainder;
-        have same: (Mod::of_nat(k): Mod(n)) = x := Mod::of_nat_remainder(pos, x);
+        have same: (↑k: Mod(n)) = x := Mod::of_nat_remainder(pos, x);
         rw(-same) in h;
         have here: Mem(k, coprimes(n)) := (mem_coprimes(n, k)).mpr(⟨Mod::remainder_lt(pos, x), Invertible::coprime(h)⟩);
-        mem_move(_, x, units(n), same, mem_map(k, coprimes(n), λ k => (Mod::of_nat(k): Mod(n)), here))
+        mem_move(_, x, units(n), same, mem_map(k, coprimes(n), λ k => (↑k: Mod(n)), here))
     };
 }
 
@@ -185,19 +185,19 @@ namespace Prime {
 
 // The same about remainders of natural numbers.
 theorem Coprime::euler({ a, n: ℕ }, h: Coprime(a, n)): a ^ totient(n) % n = 1 % n {
-    have same: (Mod::of_nat(a): Mod(n)) ^ totient(n) = 1 := std::number::euler::euler(Coprime::invertible(h));
+    have same: (↑a: Mod(n)) ^ totient(n) = 1 := std::number::euler::euler(Coprime::invertible(h));
     rw(Mod::of_nat_pow(n, a, totient(n))) in same;
     Mod::of_nat_inj(same)
 }
 
 theorem Prime::fermat_nat({ p: ℕ }, h: Prime(p), a: ℕ): a ^ p % p = a % p {
-    have same: (Mod::of_nat(a): Mod(p)) ^ p = Mod::of_nat(a) := h.fermat(_);
+    have same: (↑a: Mod(p)) ^ p = ↑a := h.fermat(_);
     rw(Mod::of_nat_pow(p, a, p)) in same;
     Mod::of_nat_inj(same)
 }
 
 theorem Prime::pow_back_nat({ p: ℕ }, h: Prime(p), a, k: ℕ): a ^ ((p - 1) * k + 1) % p = a % p {
-    have same: (Mod::of_nat(a): Mod(p)) ^ ((p - 1) * k + 1) = Mod::of_nat(a) := h.pow_back(_, k);
+    have same: (↑a: Mod(p)) ^ ((p - 1) * k + 1) = ↑a := h.pow_back(_, k);
     rw(Mod::of_nat_pow(p, a, (p - 1) * k + 1)) in same;
     Mod::of_nat_inj(same)
 }
@@ -226,11 +226,11 @@ theorem Prime::pow_back_both(
     };
     have coprime: Coprime(p, q) := hp.coprime(λ divides => apart(hp.same_of_divides(hq, divides)));
     have both: a ^ k % (p * q) = a % (p * q) := chinese_unique(coprime, left, right);
-    have whole: Mod::of_nat(a) = x := Mod::of_nat_remainder(Nat::mul_pos(hp.pos, hq.pos), x);
+    have whole: ↑a = x := Mod::of_nat_remainder(Nat::mul_pos(hp.pos, hq.pos), x);
     calc {
-        x ^ k = Mod::of_nat(a) ^ k := by rw(whole),
-        _ = Mod::of_nat(a ^ k) := Mod::of_nat_pow(p * q, a, k),
-        _ = Mod::of_nat(a) := Mod::of_nat_eq(both),
+        x ^ k = ↑a ^ k := by rw(whole),
+        _ = ↑(a ^ k) := Mod::of_nat_pow(p * q, a, k),
+        _ = ↑a := Mod::of_nat_eq(both),
         _ = x := whole,
     }
 }
