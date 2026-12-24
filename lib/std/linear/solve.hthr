@@ -240,18 +240,18 @@ fn solve<K: CommRing + DecidableField>({ m, n: ℕ }, A: Matrix<K, m, n>, b: Vec
 // # Examples
 
 // Whether `x` is the solution that was found.
-fn Solved::is<K: CommRing>({ m, n: ℕ }, inst test: DecidableRel<K>(K.same), { A: Matrix<K, m, n> }, { b: Vector<K, m> }, s: Solved<K, m, n>(A, b), x: Vector<K, n>) → Bool {
+fn Solved::is<K: CommRing + Decidable(≈)>({ m, n: ℕ }, { A: Matrix<K, m, n> }, { b: Vector<K, m> }, s: Solved<K, m, n>(A, b), x: Vector<K, n>) → Bool {
     match s {
-        solution(found, _) => or_bit(Matrix::same_or_not(test, found, x)),
+        solution(found, _) => if found ≈ x { true } else { false },
         none(_, _, _) => false,
     }
 }
 
 // Whether there is none, and `y` is the reason that was found.
-fn Solved::is_none_by<K: CommRing>({ m, n: ℕ }, inst test: DecidableRel<K>(K.same), { A: Matrix<K, m, n> }, { b: Vector<K, m> }, s: Solved<K, m, n>(A, b), y: Vector<K, m>) → Bool {
+fn Solved::is_none_by<K: CommRing + Decidable(≈)>({ m, n: ℕ }, { A: Matrix<K, m, n> }, { b: Vector<K, m> }, s: Solved<K, m, n>(A, b), y: Vector<K, m>) → Bool {
     match s {
         solution(_, _) => false,
-        none(found, _, _) => or_bit(Matrix::same_or_not(test, found, y)),
+        none(found, _, _) => if found ≈ y { true } else { false },
     }
 }
 

@@ -63,7 +63,7 @@ impl<'a> From<&'a [Surface]> for Annotations<'a> {
                 Goal(id, _) | Decreasing(id, _) | Induction(id) | CodeBlock(id) |
                 CodeMatch(id) | Injection(id, _) | RestUpdate(id) | HaveParts(id) | WithinUntyped(id, _) |
                 QuestionHole(id) | OpenRange(id, _) | ArgumentMode(id) | AllGoals(id) |
-                View(id) | NamedTuple(id, _) | Index(id) | Splice(id, _) | Range(id, _, _) | Over(id, _) | Each(id, _) | NotIn(id) => {
+                View(id) | NamedTuple(id, _) | Index(id) | Splice(id, _) | Range(id, _, _) | Over(id, _) | Each(id, _) | NotIn(id) | Sign(id) => {
                     a.extra.insert(id, entry);
                 }
                 Varies(id, n) => { a.varies.insert(id, n); }
@@ -796,6 +796,11 @@ impl<'a> Printer<'a> {
                     }
                     todo.push(S(if generic { ">" } else { ")" }));
                 }
+                Lambda(_, x) if matches!(self.notes.extra.get(&id), Some(Surface::Sign(_))) => match &self.ast[*x].kind {
+                    Binary(op, ..) => self.text(operator(*op).trim()),
+                    Call(f, _) if let Path(name) = &self.ast[*f].kind => self.text(match self.ast[name[0].kind] { "Same" => "≈", "Concat" => "++", name => name }),
+                    _ => unreachable!(),
+                },
                 Lambda(ps, x) => { self.params(ps, true); todo.push(E(*x)); }
                 By(x) => { self.text("by "); self.expr(*x); }
                 If { cond, capture, yes, no } => {

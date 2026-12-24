@@ -59,7 +59,7 @@ struct Table<V: Compare, L> {
     entries: FinMap<V, L>
 }
 
-namespace Table<V: Compare, L: OrderBottom + DecideLe> {
+namespace Table<V: Compare, L: OrderBottom + Decidable(<=)> {
     fn at(x: Table<V, L>, a: V) → L { x.entries.get(a).unwrap_or(L.bottom) }
 
     fn of(s: FinSet<V>, f: V → L) → Table<V, L> { Table { entries: FinMap::tabulate(s, f) } }
@@ -102,18 +102,18 @@ namespace Table<V: Compare, L: OrderBottom + DecideLe> {
         }
     }
 
-    instance DecideLe<Table<V, L>> {
-        le_decide := λ x y => Decide::of(match compare(x, y) {
+    inst fn le_test({ x, y: Table<V, L> }) → Decide<x <= y> {
+        Decide::of(match compare(x, y) {
             Inl(le) => Inl(le),
             Inr(some) => Inr(λ le => {
                 let ⟨a, no⟩ := some;
                 no(le(a))
             }),
-        }),
+        })
     }
 }
 
-theorem Table::same_le<V: Compare, L: OrderBottom + DecideLe>(s: FinSet<V>, y: L, a: V): Table::of(s, λ _ => y).at(a) <= y {
+theorem Table::same_le<V: Compare, L: OrderBottom + Decidable(<=)>(s: FinSet<V>, y: L, a: V): Table::of(s, λ _ => y).at(a) <= y {
     if here: a ∈ s {
         rw(Table::at_in(λ _ => y, here));
         L.le_refl(y)
@@ -125,7 +125,7 @@ theorem Table::same_le<V: Compare, L: OrderBottom + DecideLe>(s: FinSet<V>, y: L
 
 // If values below `top` can grow at most `room` times, then tables with such values
 // on `s` can grow at most as often as the rooms add up to.
-theorem Table::room_lt<V: Compare, L: PartialOrder + OrderBottom + DecideLe + Discrete>(
+theorem Table::room_lt<V: Compare, L: PartialOrder + OrderBottom + Decidable(<=) + Discrete>(
     s: FinSet<V>,
     { top: L },
     room: L → ℕ,
@@ -168,7 +168,7 @@ struct Flow<V: Compare, L: Preorder> {
     mono: ∀ a: V, Monotone(pass(a)),
 }
 
-namespace Flow<V: Compare, L: JoinSemilattice + OrderBottom + DecideLe + Discrete> {
+namespace Flow<V: Compare, L: JoinSemilattice + OrderBottom + Decidable(<=) + Discrete> {
     // What `x` says about the nodes after `a`, together.
     fn after(flow: Flow<V, L>, x: V → L, a: V) → L { flow.graph.next(a).elems.joined(x) }
 

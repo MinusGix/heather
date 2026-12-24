@@ -385,14 +385,61 @@ impl Elab<'_, '_> {
         let (_, goal) = self.decided((claim, claim))?;
         let found = find(self, goal);
         let part = if found.is_err() { self.untested(claim, find)? } else { claim };
+        let advice = if found.is_err() { self.advice(part) } else { None };
         let decision = found.map_err(|e| {
             if e.is_resource_error() { return e }
             let claim = self.format_local(part, self.ctx.len());
             let why = if e.message == instance::DEEP { format!("no `Decide` instance was found for this proposition, since {}", instance::DEEP) }
+                else if let Some(advice) = &advice { return tactics::err(format!("this tests `{claim}`, and nothing says that one can. {advice}")) }
                 else { "this proposition has no `Decide` instance, so it can't be tested".to_owned() };
             tactics::err(format!("{why}: {claim}"))
         })?;
         self.by_instance(claim, decision, goal, d)
+    }
+
+    /// How to say that `x < y` can be tested, where `x` and `y` are of a type `A` that can be any.
+    #[cold]
+    fn advice(&mut self, claim: E) -> Option<String> {
+        let claim = self.a.zonk(claim).ok()?;
+        let [x, y] = [1, 0].map(|i| self.a.put(Var(i)));
+        let (x, y) = (x.ok()?, y.ok()?);
+        let (ty, body) = match self.a.get(claim) {
+            Id(ty, ..) => {
+                let inner = self.a.shift(ty, 2).ok()?;
+                (ty, self.a.put(Id(inner, x, y)).ok()?)
+            }
+            App(f, second) => {
+                let App(f, _) = self.a.get(f) else { return None };
+                let f = self.a.shift(f, 2).ok()?;
+                (self.neutral_type(second, 0).ok()?, self.a.apply(f, &[x, y]).ok()?)
+            }
+            _ => return None,
+        };
+        let inner = self.a.shift(ty, 1).ok()?;
+        let relation = self.a.put(Lam(inner, body)).ok()?;
+        let relation = self.a.put(Lam(ty, relation)).ok()?;
+        self.bound_for(ty, relation)
+    }
+
+    /// The bound that `A` lacks, for a test of this relation.
+    pub(super) fn bound_for(&mut self, ty: E, relation: E) -> Option<String> {
+        let ty = self.a.zonk(ty).ok()?;
+        if !matches!(self.a.get(ty), Var(_)) { return None }
+        let sign = self.format_sign(relation)?;
+        let name = self.format_local(ty, self.ctx.len());
+        let depth = self.ctx.len();
+        let order = self.module.known("Order");
+        let ordered = self.locals.clone().into_iter().any(|i| {
+            let Ok(t) = self.a.shift(self.ctx[i].1, (depth - i) as u32) else { return false };
+            let (Global(id, _), args) = self.a.head_args(t) else { return false };
+            args.first().is_some_and(|&x| self.a.get(x) == self.a.get(ty)) && order.is_some_and(|order| self.module.gives(id, order))
+        });
+        let other = match &*sign {
+            "<" | "<=" | "=" if ordered => format!(", or write `{name}: Compare`"),
+            "=" => format!(", or write `{name}: DecEq`"),
+            _ => String::new(),
+        };
+        Some(format!("Add `Decidable({sign})` to `{name}`{other}"))
     }
 
     /// The part of a claim with `∧` and `∨` that has no test, for a message.

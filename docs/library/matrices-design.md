@@ -232,7 +232,7 @@ less. Its `x` gets the first unknown from row `p`. Its `y` goes back to the rows
 **What the numbers have to do.** `solve` asks one question: is `x` 0, and if not, what is its inverse? That is the class `DecidableField` in
 [field.hthr](../../lib/std/algebra/field.hthr). It also asks how to write a number as short as possible, which is where a fraction is reduced. The rational numbers and the numbers mod a prime have it. The real numbers can't, since nothing decides whether one is 0.
 
-I first wanted `Field`, with an instance for `Rat`, and `DecidableRel` for the test. But `Rat` is an `OrderedField`, whose `⁻¹` asks for `x < 0 ∨ 0 < x`, and the one of `Field` asks for `¬(x ≈ 0)`.
+I first wanted `Field`, with an instance for `Rat`, and `Decidable(≈)` for the test. But `Rat` is an `OrderedField`, whose `⁻¹` asks for `x < 0 ∨ 0 < x`, and the one of `Field` asks for `¬(x ≈ 0)`.
 With both instances, `1 / 3` in `Rat` has two meanings, and is refused. A class without a symbol can't collide, and one question is easier to answer than two.
 
 **What it computes.** Each step is kept as rows (`Matrix::kept`), and `Solved::replace` takes the answer back to the matrix that was meant. The rows hold reduced fractions:

@@ -25,7 +25,7 @@ impl Module {
         let db = self.db.borrow();
         let (mut ty, mut from) = (db.decl_type(id).map_err(|_| "it has no type")?, None);
         let kind = |mut x| loop {
-            let Some(node) = db.view(x) else { return None };
+            let node = db.view(x)?;
             match node.tag {
                 Tag::App => x = node.children().next()?,
                 Tag::Const => return Some(self.named_kind(node.operands[0])),

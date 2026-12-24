@@ -8,6 +8,8 @@
 // other relation, such as `∣` on numbers or an order turned around, `std::order::order` has
 // the same classes with the relation as an argument: `Relation::Preorder<A>(r)`.
 export import std::algebra::ring;
+// `<A: Order + Decidable(<)>` belongs to an order.
+export import std::core::bool::{Decidable};
 import std::core::relation::laws;
 
 class Preorder<A> {

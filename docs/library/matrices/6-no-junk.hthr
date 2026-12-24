@@ -633,20 +633,20 @@ fn Vector::of<K>(numbers: List<K>) → Vector<K, len(numbers)> { Vector { at: λ
 fn Matrix::textbook → Solved<Rat, 2, 2>(Matrix::of([[2, 3], [4, -1]]), Vector::of([7, 3])) { solve(_, _) }
 
 // Whether both lists have the same numbers.
-fn agree<K>({ same: K → K → Sort }, test: DecidableRel<K>(same), xs, ys: List<K>) → Bool {
+fn agree<K: CommRing + Decidable(≈)>(xs, ys: List<K>) → Bool {
     match xs generalizing (ys) {
         Nil => true,
         Cons(x, rest) with (ih) => match ys {
             Nil => false,
-            Cons(y, others) => or_bit(test.rel_dec(x, y)) && ih(others),
+            Cons(y, others) => if x ≈ y { ih(others) } else { false },
         },
     }
 }
 
 // Whether these are the numbers that were found.
-fn Solved::is<K: CommRing>({ m, n: ℕ }, inst test: DecidableRel<K>(K.same), { A: Matrix<K, m, n> }, { b: Vector<K, m> }, s: Solved<K, m, n>(A, b), numbers: List<K>) → Bool {
+fn Solved::is<K: CommRing + Decidable(≈)>({ m, n: ℕ }, { A: Matrix<K, m, n> }, { b: Vector<K, m> }, s: Solved<K, m, n>(A, b), numbers: List<K>) → Bool {
     match s {
-        solution(x, _) => agree(test, List::tabulate_below(n, x.at), numbers),
+        solution(x, _) => agree(List::tabulate_below(n, x.at), numbers),
         none(_, _, _) => false,
     }
 }

@@ -47,14 +47,14 @@ fn ordered_step<A, P>(x, y: A, t, u: List<A>, cmp: Or<P, ¬P>) → List<A> {
     }
 }
 
-fn insert_ordered<A>(r: A → A → Sort, d: DecidableRel<A>(r), x: A, xs: List<A>) → List<A> {
+fn insert_ordered<A>(r: A → A → Sort, d: Decidable<A>(r), x: A, xs: List<A>) → List<A> {
     match xs {
         Nil => [x],
-        Cons(y, t) with (ih) => ordered_step(x, y, t, ih, d.rel_dec(x, y)),
+        Cons(y, t) with (ih) => ordered_step(x, y, t, ih, d(x, y).dec),
     }
 }
 
-fn insertion_sort<A>(r: A → A → Sort, d: DecidableRel<A>(r), xs: List<A>) → List<A> {
+fn insertion_sort<A>(r: A → A → Sort, d: Decidable<A>(r), xs: List<A>) → List<A> {
     match xs {
         Nil => Nil,
         Cons(x, t) with (ih) => insert_ordered(r, d, x, ih)
@@ -75,28 +75,28 @@ theorem ordered_step_head<A, P>(r: A → A → Sort, h, x, y: A, t, u: List<A>, 
     }
 }
 
-theorem le_head_insert<A>(r: A → A → Sort, d: DecidableRel<A>(r), h, x: A, t: List<A>, hx: r(h, x)): LeHead(r, h, t) → LeHead(r, h, insert_ordered(r, d, x, t)) {
+theorem le_head_insert<A>(r: A → A → Sort, d: Decidable<A>(r), h, x: A, t: List<A>, hx: r(h, x)): LeHead(r, h, t) → LeHead(r, h, insert_ordered(r, d, x, t)) {
     match t {
         Nil => λ p => hx,
-        Cons(y, u) => λ p => ordered_step_head(r, h, x, y, u, insert_ordered(r, d, x, u), hx, p, d.rel_dec(x, y)),
+        Cons(y, u) => λ p => ordered_step_head(r, h, x, y, u, insert_ordered(r, d, x, u), hx, p, d(x, y).dec),
     }
 }
 
-theorem ordered_step_sorted<A>(r: A → A → Sort, d: DecidableRel<A>(r), tot: Total<A>(r), x, y: A, t: List<A>, s: Sorted(Cons(y, t), r), ih: Sorted(insert_ordered(r, d, x, t), r), cmp: Or<r(x, y), ¬r(x, y)>): Sorted(ordered_step(x, y, t, insert_ordered(r, d, x, t), cmp), r) {
+theorem ordered_step_sorted<A>(r: A → A → Sort, d: Decidable<A>(r), tot: Total<A>(r), x, y: A, t: List<A>, s: Sorted(Cons(y, t), r), ih: Sorted(insert_ordered(r, d, x, t), r), cmp: Or<r(x, y), ¬r(x, y)>): Sorted(ordered_step(x, y, t, insert_ordered(r, d, x, t), cmp), r) {
     match cmp {
         Inl(p) => (p, s),
         Inr(p) => (le_head_insert(r, d, y, x, t, rel_of_not(r, tot, x, y, p), s.fst), ih),
     }
 }
 
-theorem insert_ordered_sorted<A>(r: A → A → Sort, d: DecidableRel<A>(r), tot: Total<A>(r), x: A, xs: List<A>): Sorted(xs, r) → Sorted(insert_ordered(r, d, x, xs), r) {
+theorem insert_ordered_sorted<A>(r: A → A → Sort, d: Decidable<A>(r), tot: Total<A>(r), x: A, xs: List<A>): Sorted(xs, r) → Sorted(insert_ordered(r, d, x, xs), r) {
     match xs {
         Nil => λ s => (Triv, Triv),
-        Cons(y, t) with (ih) => λ s => ordered_step_sorted(r, d, tot, x, y, t, s, ih(s.snd), d.rel_dec(x, y)),
+        Cons(y, t) with (ih) => λ s => ordered_step_sorted(r, d, tot, x, y, t, s, ih(s.snd), d(x, y).dec),
     }
 }
 
-theorem insertion_sort_sorted<A>(r: A → A → Sort, d: DecidableRel<A>(r), tot: Total<A>(r), xs: List<A>): Sorted(insertion_sort(r, d, xs), r) {
+theorem insertion_sort_sorted<A>(r: A → A → Sort, d: Decidable<A>(r), tot: Total<A>(r), xs: List<A>): Sorted(insertion_sort(r, d, xs), r) {
     match xs {
         Nil => Triv,
         Cons(x, t) with (ih) => insert_ordered_sorted(r, d, tot, x, insertion_sort(r, d, t), ih)
@@ -110,14 +110,14 @@ theorem ordered_step_picks<A, P>(x, y: A, t, u: List<A>, p: Picks(A, x, u, t), c
     }
 }
 
-theorem insert_ordered_picks<A>(r: A → A → Sort, d: DecidableRel<A>(r), x: A, xs: List<A>): Picks(A, x, insert_ordered(r, d, x, xs), xs) {
+theorem insert_ordered_picks<A>(r: A → A → Sort, d: Decidable<A>(r), x: A, xs: List<A>): Picks(A, x, insert_ordered(r, d, x, xs), xs) {
     match xs {
         Nil => PickHead(Nil),
-        Cons(y, t) with (ih) => ordered_step_picks(x, y, t, insert_ordered(r, d, x, t), ih, d.rel_dec(x, y)),
+        Cons(y, t) with (ih) => ordered_step_picks(x, y, t, insert_ordered(r, d, x, t), ih, d(x, y).dec),
     }
 }
 
-theorem insertion_sort_perm<A>(r: A → A → Sort, d: DecidableRel<A>(r), xs: List<A>): Perm(A, xs, insertion_sort(r, d, xs)) {
+theorem insertion_sort_perm<A>(r: A → A → Sort, d: Decidable<A>(r), xs: List<A>): Perm(A, xs, insertion_sort(r, d, xs)) {
     match xs {
         Nil => PNil,
         Cons(x, t) with (ih) => {
@@ -130,7 +130,7 @@ theorem insertion_sort_perm<A>(r: A → A → Sort, d: DecidableRel<A>(r), xs: L
 
 fn SortedPerm<A>(xs: List<A>, r: A → A → Sort, out: List<A>) → Sort { Pair<Sorted(out, r), Perm(A, xs, out)> }
 
-theorem insertion_sort_correct<A>(r: A → A → Sort, d: DecidableRel<A>(r), tot: Total<A>(r), xs: List<A>): SortedPerm(xs, r, insertion_sort(r, d, xs)) { (insertion_sort_sorted(r, d, tot, xs), insertion_sort_perm(r, d, xs)) }
+theorem insertion_sort_correct<A>(r: A → A → Sort, d: Decidable<A>(r), tot: Total<A>(r), xs: List<A>): SortedPerm(xs, r, insertion_sort(r, d, xs)) { (insertion_sort_sorted(r, d, tot, xs), insertion_sort_perm(r, d, xs)) }
 
 // Antisymmetry forces the two heads to coincide, so cancellation
 // reduces uniqueness to the shorter sorted tails.
@@ -153,7 +153,7 @@ theorem sorted_perm_eq<A>(r: A → A → Sort, d: Relation::PartialOrder<A>(r), 
 
 theorem sorted_perm_unique<A>(r: A → A → Sort, d: Relation::PartialOrder<A>(r), xs, ys, zs: List<A>, h: SortedPerm(xs, r, ys), g: SortedPerm(xs, r, zs)): ys == zs { sorted_perm_eq(r, d, ys, zs, h.fst, g.fst, PTrans(ys, xs, zs, perm_sym(xs, ys, h.snd), g.snd)) }
 
-theorem insert_ordered_unique<A>(r: A → A → Sort, d: DecidableRel<A>(r), o: Relation::LinearOrder<A>(r), x: A, ys, out: List<A>, s: Sorted(ys, r), v: Sorted(out, r), p: Perm(A, Cons(x, ys), out)): out == insert_ordered(r, d, x, ys) {
+theorem insert_ordered_unique<A>(r: A → A → Sort, d: Decidable<A>(r), o: Relation::LinearOrder<A>(r), x: A, ys, out: List<A>, s: Sorted(ys, r), v: Sorted(out, r), p: Perm(A, Cons(x, ys), out)): out == insert_ordered(r, d, x, ys) {
     let u = insert_ordered(r, d, x, ys);
     sorted_perm_unique(r, o.partial, Cons(x, ys), out, u, (v, p), (insert_ordered_sorted(r, d, Total::mk(o.total), x, ys, s), perm_of_picks(x, u, ys, insert_ordered_picks(r, d, x, ys))))
 }
@@ -186,14 +186,14 @@ theorem ordered_step_filter<A>(r: A → A → Sort, p: A → Bool, c: FilterChai
     }
 }
 
-theorem insert_ordered_filter<A>(r: A → A → Sort, d: DecidableRel<A>(r), p: A → Bool, c: FilterChain<A>(r, p), x: A, xs: List<A>): filter(insert_ordered(r, d, x, xs), p) == filter(Cons(x, xs), p) {
+theorem insert_ordered_filter<A>(r: A → A → Sort, d: Decidable<A>(r), p: A → Bool, c: FilterChain<A>(r, p), x: A, xs: List<A>): filter(insert_ordered(r, d, x, xs), p) == filter(Cons(x, xs), p) {
     match xs {
         Nil => Refl(),
-        Cons(h, t) with (ih) => ordered_step_filter(r, p, c, x, h, t, insert_ordered(r, d, x, t), ih, d.rel_dec(x, h)),
+        Cons(h, t) with (ih) => ordered_step_filter(r, p, c, x, h, t, insert_ordered(r, d, x, t), ih, d(x, h).dec),
     }
 }
 
-theorem insertion_sort_stable<A>(r: A → A → Sort, d: DecidableRel<A>(r), p: A → Bool, c: FilterChain<A>(r, p), xs: List<A>): filter(insertion_sort(r, d, xs), p) == filter(xs, p) {
+theorem insertion_sort_stable<A>(r: A → A → Sort, d: Decidable<A>(r), p: A → Bool, c: FilterChain<A>(r, p), xs: List<A>): filter(insertion_sort(r, d, xs), p) == filter(xs, p) {
     match xs {
         Nil => Refl(),
         Cons(x, t) with (ih) => {
@@ -247,14 +247,14 @@ theorem lex_antisym<A>(r: A → A → Sort, d: Relation::PartialOrder<A>(r), xs,
     }
 }
 
-fn lex_dec<A>(r: A → A → Sort, d: DecidableRel<A>(r), xs, ys: List<A>) → Or<Lex(r, xs, ys), ¬Lex(r, xs, ys)> {
+fn lex_dec<A>(r: A → A → Sort, d: Decidable<A>(r), xs, ys: List<A>) → Or<Lex(r, xs, ys), ¬Lex(r, xs, ys)> {
     match xs generalizing (ys) {
         Nil => Inl(Triv),
         Cons(x, t) with (ih) => match ys {
             Nil => Inr(|p: Empty| p),
-            Cons(y, u) => match d.rel_dec(x, y) {
+            Cons(y, u) => match d(x, y).dec {
                 Inr(n) => Inr(|p: Lex(r, Cons(x, t), Cons(y, u))| n(p.fst)),
-                Inl(xy) => match d.rel_dec(y, x) {
+                Inl(xy) => match d(y, x).dec {
                     Inr(n) => Inl((xy, |yx: r(y, x)| false_elim<Lex(r, t, u)>(n(yx)))),
                     Inl(yx) => match ih(u) {
                         Inl(g) => Inl((xy, |e: r(y, x)| g)),
@@ -266,14 +266,14 @@ fn lex_dec<A>(r: A → A → Sort, d: DecidableRel<A>(r), xs, ys: List<A>) → O
     }
 }
 
-theorem lex_total<A>(r: A → A → Sort, d: DecidableRel<A>(r), tot: Total<A>(r), xs, ys: List<A>): Or<Lex(r, xs, ys), Lex(r, ys, xs)> {
+theorem lex_total<A>(r: A → A → Sort, d: Decidable<A>(r), tot: Total<A>(r), xs, ys: List<A>): Or<Lex(r, xs, ys), Lex(r, ys, xs)> {
     match xs generalizing (ys) {
         Nil => Inl(Triv),
         Cons(x, t) with (ih) => match ys {
             Nil => Inr(Triv),
-            Cons(y, u) => match d.rel_dec(x, y) {
+            Cons(y, u) => match d(x, y).dec {
                 Inr(n) => Inr((rel_of_not(r, tot, x, y, n), |e: r(x, y)| false_elim<Lex(r, u, t)>(n(e)))),
-                Inl(xy) => match d.rel_dec(y, x) {
+                Inl(xy) => match d(y, x).dec {
                     Inr(n) => Inl((xy, |e: r(y, x)| false_elim<Lex(r, t, u)>(n(e)))),
                     Inl(yx) => match ih(u) {
                         Inl(p) => Inl((xy, |e: r(y, x)| p)),
@@ -287,15 +287,13 @@ theorem lex_total<A>(r: A → A → Sort, d: DecidableRel<A>(r), tot: Total<A>(r
 
 fn lex_preorder<A>(r: A → A → Sort, d: Relation::Preorder<A>(r)) → Relation::Preorder<List<A>>(Lex(r)) { Relation::Preorder::mk(lex_refl(r, d), lex_trans(r, d)) }
 
-fn lex_decidable<A>(r: A → A → Sort, d: DecidableRel<A>(r)) → DecidableRel<List<A>>(Lex(r)) { DecidableRel::mk(lex_dec(r, d)) }
+fn lex_total_preorder<A>(r: A → A → Sort, d: Decidable<A>(r), o: Relation::TotalPreorder<A>(r)) → Relation::TotalPreorder<List<A>>(Lex(r)) { Relation::TotalPreorder::mk(lex_preorder(r, o.pre), lex_total(r, d, Total::mk(o.total))) }
 
-fn lex_total_preorder<A>(r: A → A → Sort, d: DecidableRel<A>(r), o: Relation::TotalPreorder<A>(r)) → Relation::TotalPreorder<List<A>>(Lex(r)) { Relation::TotalPreorder::mk(lex_preorder(r, o.pre), lex_total(r, d, Total::mk(o.total))) }
+fn lex_linear_order<A>(r: A → A → Sort, d: Decidable<A>(r), o: Relation::LinearOrder<A>(r)) → Relation::LinearOrder<List<A>>(Lex(r)) { Relation::LinearOrder::mk(Relation::PartialOrder::mk(lex_preorder(r, o.partial.pre), lex_antisym(r, o.partial)), lex_total(r, d, Total::mk(o.total))) }
 
-fn lex_linear_order<A>(r: A → A → Sort, d: DecidableRel<A>(r), o: Relation::LinearOrder<A>(r)) → Relation::LinearOrder<List<A>>(Lex(r)) { Relation::LinearOrder::mk(Relation::PartialOrder::mk(lex_preorder(r, o.partial.pre), lex_antisym(r, o.partial)), lex_total(r, d, Total::mk(o.total))) }
+inst fn Lex::test<A>({ r: A → A → Sort }, inst d: Decidable<A>(r), { xs, ys: List<A> }) → Decide<Lex(r, xs, ys)> { Decide::of(lex_dec(r, d, xs, ys)) }
 
-inst fn list_lex_decidable<A>(implicit r: A → A → Sort, inst d: DecidableRel<A>(r)) → DecidableRel<List<A>>(Lex(r)) { lex_decidable(r, d) }
-
-inst fn list_lex_linear_order<A>(implicit r: A → A → Sort, inst d: DecidableRel<A>(r), inst o: Relation::LinearOrder<A>(r)) → Relation::LinearOrder<List<A>>(Lex(r)) { lex_linear_order(r, d, o) }
+inst fn list_lex_linear_order<A>(implicit r: A → A → Sort, inst d: Decidable<A>(r), inst o: Relation::LinearOrder<A>(r)) → Relation::LinearOrder<List<A>>(Lex(r)) { lex_linear_order(r, d, o) }
 
 theorem le_head_prefix<A>(r: A → A → Sort, x: A, t, zs: List<A>): LeHead(r, x, append(t, zs)) → LeHead(r, x, t) {
     match t {
@@ -339,11 +337,11 @@ theorem ordered_step_append<A, P>(x, y: A, t, u, v, zs: List<A>, e: v == append(
     }
 }
 
-theorem insert_ordered_snoc<A>(r: A → A → Sort, d: DecidableRel<A>(r), x, a: A, ys: List<A>, xa: r(x, a)): insert_ordered(r, d, x, append(ys, [a])) == append(insert_ordered(r, d, x, ys), [a]) {
+theorem insert_ordered_snoc<A>(r: A → A → Sort, d: Decidable<A>(r), x, a: A, ys: List<A>, xa: r(x, a)): insert_ordered(r, d, x, append(ys, [a])) == append(insert_ordered(r, d, x, ys), [a]) {
     match ys {
-        Nil => ordered_step_first(x, a, xa, d.rel_dec(x, a)),
-        Cons(y, t) with (ih) => ordered_step_append(x, y, t, insert_ordered(r, d, x, t), insert_ordered(r, d, x, append(t, [a])), [a], ih, d.rel_dec(x, y)),
+        Nil => ordered_step_first(x, a, xa, d(x, a).dec),
+        Cons(y, t) with (ih) => ordered_step_append(x, y, t, insert_ordered(r, d, x, t), insert_ordered(r, d, x, append(t, [a])), [a], ih, d(x, y).dec),
     }
 }
 
-theorem sort_repeated_key(): insertion_sort(Le, nat_le_decidable(), [2, 1, 2]) == [1, 2, 2] { Refl() }
+theorem sort_repeated_key(): insertion_sort(<=, λ m n => Nat::le_decide, [2, 1, 2]) == [1, 2, 2] { Refl() }

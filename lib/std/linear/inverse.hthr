@@ -131,9 +131,9 @@ theorem Matrix::solution_iff<K: CommRing + DecidableField>({ n: ℕ }, A, B: Mat
 
 // # An example
 
-fn Inverse::is<K: CommRing>({ n: ℕ }, inst test: DecidableRel<K>(K.same), { A: Matrix<K, n, n> }, s: Inverse<K, n>(A), B: Matrix<K, n, n>) → Bool {
+fn Inverse::is<K: CommRing + Decidable(≈)>({ n: ℕ }, { A: Matrix<K, n, n> }, s: Inverse<K, n>(A), B: Matrix<K, n, n>) → Bool {
     match s {
-        found(C, _, _) => or_bit(Matrix::same_or_not(test, C, B)),
+        found(C, _, _) => if C ≈ B { true } else { false },
         none(_, _, _, _, _) => false,
     }
 }

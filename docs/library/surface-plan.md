@@ -331,6 +331,9 @@ Decided (Minus, 2026-12-24):
 
 - **414.** One hierarchy of orders, by type: `Preorder`, `PartialOrder`, and today's `Order` as `LinearOrder` later, with joins and meets on top ([[one-order-hierarchy]]).
 
+- **428.** A function says in its signature what it tests: `<A: Order + Decidable(<)>`. `Decidable(R)` is the one notion for every relation, and took the place of `DecidableRel` and `DecideLe`
+  ([[decidable-relations-and-comparison]], [examples](../../crates/k1-cli/tests/decidable.hthr)). Built.
+
 Other things that exist twice are listed in [[classes-made-twice]].
 
 ## Minus's reading of cat.hthr, 2026-12-24

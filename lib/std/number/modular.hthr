@@ -199,7 +199,6 @@ inst fn Mod::decide(implicit n: ℕ, implicit x: Mod(n), implicit y: Mod(n)) →
     Decide::mk(dec_of_reflects(isame(x.value, y.value), reflects), isame(x.value, y.value), reflects)
 }
 
-inst fn Mod::same_decidable({ n: ℕ }) → DecidableRel<Mod(n)>(λ x y => x = y) { DecidableRel::mk(λ x y => (Mod::decide: Decide<x = y>).dec) }
 
 namespace Mod {
     theorem of_nat_add(n, a, b: ℕ): (↑a: Mod(n)) + ↑b = ↑(a + b) { of_add(n, OfNat(a), OfNat(b)) }

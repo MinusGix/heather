@@ -13,8 +13,8 @@ import std::algebra::binomial;
 import std::num::int::ring;
 
 class Compare<A: Order> {
-    le_decide: ∀ x, y: A, Decide<x <= y>,
-    eq_decide: ∀ x, y: A, Decide<x = y>,
+    le_decide: Decidable<A>(<=),
+    eq_decide: Decidable<A>(=),
     compare: ∀ x, y: A, x < y ∨ x = y ∨ y < x,
 }
 
@@ -82,9 +82,7 @@ namespace Compare<A: Compare> {
     }
 }
 
-// A test from a decision, and a test for `P` from one for a claim that says the same.
-fn Decide::of<P>(dec: P ∨ ¬P) → Decide<P> { Decide { dec: dec, bit: or_bit(dec), reflects: or_bit_reflects(dec) } }
-
+// A test for `P` from one for a claim that says the same.
 fn Decide::along<P, Q>(same: P ↔ Q, test: Decide<P>) → Decide<Q> {
     Decide {
         dec: match test.dec {

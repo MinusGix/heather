@@ -535,6 +535,38 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
         }
     }
 
+    /// An operator without its operands, as the function that it stands for.
+    fn sign_alone(&mut self) -> Option<ExprId> {
+        let span = self.ast[self.pos].span;
+        let sign = &self.source[span];
+        let kind = if self.kind() == Assign { Eq } else { self.kind() };
+        let op = infix(kind).map(|x| x.0).filter(|op| *op != Binary::Arrow);
+        let head = match kind { Approx => Some("Same"), Concat => Some("Concat"), Pipe => Some("|"), _ => self.symbol_infix(0).map(|x| x.0) }.filter(|name| *name != "∉");
+        if op.is_none() && head.is_none() { return None }
+        self.bump();
+        if sign == DIAMOND && let Some(&kind) = self.diamonds.last() {
+            return Some(self.push_node(Node { span, kind: Expr::Path(vec![Node { span, kind }]) }))
+        }
+        let mut params = vec![];
+        let [x, y] = ["x", "y"].map(|name| {
+            let name = self.intern_name(span, name);
+            self.inferred_param(&mut params, name);
+            self.push_node(Node { span, kind: Expr::Path(vec![name]) })
+        });
+        let body = match (op, head) {
+            (Some(op), _) => self.push_node(Node { span, kind: Expr::Binary(op, x, y) }),
+            (_, Some(name)) => {
+                let f = self.head(span, name);
+                let args = [x, y].map(|value| Node { span, kind: Arg { name: None, value } }).to_vec();
+                self.push_node(Node { span, kind: Expr::Call(f, args) })
+            }
+            _ => return None,
+        };
+        let id = self.push_node(Node { span, kind: Expr::Lambda(params, body) });
+        self.ast.syntax.push(Surface::Sign(id));
+        Some(id)
+    }
+
     /// `|x| <= e`, where a lambda can't have `<=` after its parameters.
     fn absolute(&self) -> bool {
         let mut depth = 0;
@@ -1644,6 +1676,9 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 stack.push(Frame::Action(start));
                 return Ok(Operand::More);
             }
+            // `(<)` is `λ x y => x < y`, and so is the `<` in `Decidable(<)`.
+            _ if matches!(stack.last(), Some(Frame::Call(..) | Frame::Parens(..)))
+                && self.ast.tokens.get(self.pos.0 as usize + 1).is_some_and(|t| matches!(t.kind, Comma | RParen)) && let Some(id) = self.sign_alone() => id,
             // A bare operator in an argument slot denotes the operation.
             Plus | Minus | Star | Slash | Percent | Then | Compose | Approx | Divides | Lt | Le | Ge | Concat | Invalid | Or | And
                 if &self.source[self.ast[self.pos].span] != "·" && matches!(self.ast[TokId(self.pos.0+1)].kind, Comma | RParen)
