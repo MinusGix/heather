@@ -1931,6 +1931,8 @@ impl<'a> Elab<'a, '_> {
         if comparison.as_ref().is_err_and(|e| e.message == "type mismatch") && self.resolve_known()? {
             comparison = self.equate(u, t);
         }
+        // Nothing around this call can still say which type `≈` is about.
+        if comparison.is_ok() && !self.waiting && !self.pending.is_empty() && self.a.types_from_equations(self.module)? { self.resolve_known()?; }
         if comparison.as_ref().is_err_and(|e| e.message == "type mismatch") {
             let goal = self.a.whnf(self.module, t, d)?;
             if matches!(self.a.get(goal), Sort(_)) && let Some(claim) = self.as_claim(i, x, u, d)? {
