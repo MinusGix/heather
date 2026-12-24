@@ -116,7 +116,7 @@ A theorem can say how long a compiled program takes at most, such as `(13 * n + 
 
 | | Question | Recommended | Waits |
 | --- | --- | --- | --- |
-| **204** | How often does a sort compare? The sort says `if key(x) <= key(y)` and nothing about counting, and [a second function with the same branches](library/cost-design.md#4-a-function-beside-the-program) gives the number. Should Heather write that one? | Yes, from the text of the program, together with a version of it that carries a counter, and the proof that this one gives the same result. [By hand all three check](../examples/loops-sketch/counted.hthr). What to write for it, such as `count merge_sort { K.le } as comparisons;`, is open | Nothing. Until then one writes the second function by hand |
+| **204** | How often does a sort compare? The sort says `if key(x) <= key(y)` and nothing about counting. Beside it stands the program a second time, with a number in place of the list. If somebody changes the sort, the number silently speaks of another program. Should Heather write that second function? | Yes. One writes `count K.le in merge_sort as comparisons;`, and Heather makes `merge_sort::comparisons` from the program. If the program compares more often, the proof of the bound fails. [Four ways, with everything written out](library/counting-design.md): counting with a `Compare` from outside is impossible, and that is a theorem. How the line should read is open | Nothing. Until then one writes the second function by hand |
 
 ### Libraries for C, and running programs
 
