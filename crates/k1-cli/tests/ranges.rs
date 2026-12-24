@@ -28,7 +28,7 @@ const REFUSED: &[(&str, &[&str])] = &[
         &["\n  f: (i: Nat) -> i < 3 -> Nat\n", "\n  g: (i: Nat) -> (h: i < 3) -> f(i, h) == 0\n", "\n  k: (x: K) -> x < 3 -> x < 4"]),
     ("theorem t(n: ℕ): ∀ i, j < n, i = j { ?goal }", &["expected `:`, or one name before the range, as in `∀ i < n, ∀ j < n, …`, found `<`\n"]),
     ("theorem t(n: ℕ): ∀ x ∈ n, x = x { ?goal }", &["`∈` has no meaning on `Nat`"]),
-    ("theorem t(b: Bool): ∀ x < b, x = x { ?goal }", &["no class gives `<` a meaning for `Bool`"]),
+    ("theorem t(b: Bool): ∀ x < b, x = x { ?goal }", &["`<` has no meaning on `Bool`"]),
     // The other half of an `∧` doesn't know the first, so `∃` can't tell that `i` is inside.
     ("theorem t(xs: List<ℕ>): ∃ i < len(xs), xs[i] = 1 { ?goal }", &["i < len(xs)"]),
 ];

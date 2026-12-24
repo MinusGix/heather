@@ -83,6 +83,61 @@ impl Elab<'_, '_> {
         Ok((all.proof, all.claim))
     }
 
+    /// `h.symm` and `h.trans(g)`, for equations and for the relations that a
+    /// `calc` can turn or join. The laws are the same ones.
+    #[cold]
+    pub(in super::super) fn linked_by_dot(&mut self, (proof, ty): (E, E), field: &str, args: Option<&[Node<Arg>]>, at: Index, d: usize) -> Result<Option<(E, E)>> {
+        if !matches!(field, "symm" | "trans") { return Ok(None) }
+        let Some(first) = self.a_step((proof, ty), d)? else { return Ok(None) };
+        let mut laws = Laws::default();
+        if field == "symm" {
+            if args.is_some() { return Err(err("a theorem without arguments has no `()`. Write `h.symm`").at(self.ast[at].span)) }
+            if let Some(s) = self.turned(&mut laws, &first, d)? { return Ok(Some((s.proof, s.claim))) }
+            if let Pi(same, no) = self.a.get(first.claim) && let Id(a, x, y) = self.a.get(same) {
+                // `y ≠ x` takes a proof of `y = x`, and turns that one.
+                let same = self.a.put(Id(a, y, x))?;
+                self.ctx.push((None, same));
+                let turned = (|| {
+                    let given = (self.a.put(Var(0))?, self.a.shift(same, 1)?);
+                    let step = self.a_step(given, d)?.ok_or("an equation")?;
+                    let given = self.turned(&mut laws, &step, d)?.ok_or("an equation")?.proof;
+                    let proof = self.a.shift(proof, 1)?;
+                    self.a.put(App(proof, given))
+                })();
+                self.ctx.pop();
+                let proof = self.a.put(Lam(same, turned?))?;
+                return Ok(Some((proof, self.a.put(Pi(same, no))?)))
+            }
+            let text = self.format_local(first.claim, self.ctx.len());
+            return Err(err(format!("`{text}` can't be turned round: there is no instance of `Symmetric` for it")).at(self.ast[at].span))
+        }
+        let Some([Node { kind: Arg { name: None, value }, .. }]) = args else {
+            return Err(err("`trans` takes a proof of the next step, as in `h.trans(g)`").at(self.ast[at].span))
+        };
+        let next = self.before_dot(*value, d)?;
+        let Some(second) = self.a_step(next, d)? else {
+            let text = self.format_local(next.1, self.ctx.len());
+            return Err(err(format!("`trans` takes a proof of the next step, and this proves {text}")).at(self.ast[*value].span))
+        };
+        let meets = self.tried(|el| {
+            el.a.attempt(el.module, first.to, second.from, false)?;
+            el.a.attempt(el.module, first.y, second.x, true)
+        })?;
+        if meets.is_err() {
+            let [x, y] = self.format_both(first.y, second.x);
+            return Err(err(format!("the first step ends with `{x}`, and the next one begins with `{y}`")).at(self.ast[*value].span))
+        }
+        let all = self.join(&mut laws, first, second)?;
+        Ok(Some((all.proof, all.claim)))
+    }
+
+    /// A proof as a step, unless what it proves is an implication.
+    fn a_step(&mut self, (proof, ty): (E, E), d: usize) -> Result<Option<Step>> {
+        let ty = self.a.zonk(ty)?;
+        if matches!(self.a.get(ty), Pi(_, b) if !matches!(self.a.get(b), Empty(_))) { return Ok(None) }
+        Ok(self.related(ty, d)?.map(|s| Step { proof, ..s }))
+    }
+
     /// Check what the steps prove against the goal, as for any other term.
     #[cold]
     pub(in super::super) fn proved(&mut self, proof: E, claim: E, goal: E) -> Result<E> {

@@ -351,6 +351,10 @@ impl Elab<'_, '_> {
                         return Err(self.itself(key, found).at(f.span));
                     }
                     let Some(id) = found else {
+                        if let Some((x, t)) = self.linked_by_dot((v, written), field, call.then_some(args), whole, d)? {
+                            ensure(!decorated, "expected global")?;
+                            return Ok((x, t))
+                        }
                         let error = match (owner, &key) {
                             (Some(owner), Some(key)) => self.module.ambiguity(key)
                                 .unwrap_or_else(|| tactics::err(format!("unknown field or method `{field}` on `{owner}`"))),

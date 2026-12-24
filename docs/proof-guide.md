@@ -45,6 +45,10 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   `K.inv(x, h)` takes a proof of your own. See [the design](language/division-design.md).
 - `m + 1` is a pattern for `Succ(m)`, and `m + 2` for `Succ(Succ(m))`. As an expression, `m + 1` is still
   a sum, and the goal in that arm shows `Succ(m)`. `ℕ` can be written for `Nat`.
+- `h.symm` turns `h: a = b` into `b = a`, and `h.trans(g)` joins two proofs, where the second begins as the
+  first ends. Both work for `=`, `≈` and `↔`, `h.symm` for `≠`, and otherwise for the relations that a `calc` can
+  turn or join: from `h: a < b` and `g: b <= c`, `h.trans(g)` proves `a < c`. For more than two steps write a `calc`.
+  Like other theorems that take nothing more, `h.symm` has no `()`.
 - After `have h: P := …;` the name `h` stands for some proof of `P`, and nothing sees
   which one. The proof is checked once, however often `h` is used. That matters most where
   a value contains it, as in `K.inv(c + 1, Inr(pos))`. `let` keeps the value, and each use
