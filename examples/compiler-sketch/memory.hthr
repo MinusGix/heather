@@ -7,11 +7,8 @@
 // The heaps in here are models. At the end the same is said about a real one, `std::memory::heap`: `region_right`, `region_served`,
 // `region_enough`, and `six_runs`, where a program runs on it.
 import std::core;
-import std::memory::heap::contract;
+import std::memory::heap;
 import std::memory::heap::table;
-import std::memory::heap::state;
-import std::memory::heap::needs;
-import std::memory::heap::limit;
 import std::num::nat;
 import std::num::nat::{ same };
 import std::num::facts;

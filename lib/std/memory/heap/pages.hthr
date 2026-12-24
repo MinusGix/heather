@@ -1,4 +1,39 @@
-// A heap in a given piece of memory.
+// A heap: it hands out blocks of a piece of memory, and takes them back.
+//
+//     let mut h := Pages::new(words, room, region);   // 3 pages of 512 words
+//     h.take(3)            // Some(512): words 512, 513 and 514 are yours
+//     h.take(3)            // Some(515)
+//     h.take(4)            // Some(1024): another size, so another page
+//     h.give(515, 3);      // with the size that it was asked for
+//     h.take(3)            // Some(515)
+//     h.take(513)          // None: a block has at most a page
+//
+// It means a map from the beginnings of the blocks in use to their sizes, `live`, and
+// `Right(count, h, first, live)` says that the heap agrees with it. `new_right`, `take_right`
+// and `give_right` say what each operation does to `live`: a new block lies in the memory
+// behind the table, and has no word in common with the others. `take_kept` and `give_kept`
+// say that only words of the table are written. So a block holds what it held, and a new one
+// holds what was there before.
+//
+// Sizes are rounded up to one of 17 classes: 1, 2, 3, 4, 6, 8, 12, … 192, 256 and 512 words.
+// A page has blocks of a single class, until all of them are given back. Then any class can
+// have it. The heap says no when all pages with blocks of the class are full and no page is
+// free (`Full`). `needs.hthr` makes a number of that: how many pages are always enough for a
+// list of requests.
+//
+// Which block one gets depends only on what is in use (`take_same`), and not on what was
+// done before.
+//
+// The table takes a little more than 1/64 of the memory. `take` and `give` look at 18 words
+// of it, some of them twice. `take` has to find a page too: it goes over one word for each
+// 64 pages until it finds a bit, and again if the class has no page with room. That is up to
+// 4 words for 1 MiB, and up to 4096 for 1 GiB, which is too many.
+//
+// Nobody can be given a block that somebody has, whatever is asked for. But `give` believes
+// what it is told: given a place where no block begins, or another size, it writes down
+// something wrong. `State::give` checks that and does nothing, and in a compiled program the
+// owner of a block knows its size. Somebody who can choose the sizes, and what is given back,
+// can leave one small block in each page. Then no page is free with little in use.
 import std::word;
 import std::num;
 import std::memory::lists;
