@@ -27,8 +27,8 @@ struct Step {
     steps: (usize, usize),
 }
 
-/// The instances that one `calc` has looked for, each by its class and
-/// relations: the law and its type, or the type that has none.
+/// The laws that one `calc` has looked for, each by its class and relations:
+/// the law and the relation that it gives, or the type that has no instance.
 type Laws = Vec<(&'static str, Vec<E>, std::result::Result<(E, E), Option<E>>)>;
 
 /// Say in which step an error is. The reason itself stays as it is.
@@ -235,8 +235,7 @@ proved: {claim}").into());
             let base = self.a.put(Refl(s.from, s.x))?;
             proof = self.a.put(J(motive, base, s.proof))?;
         } else {
-            let Ok((law, ty)) = self.law(laws, "Symmetric", s, &[(s.relation, s.level)])? else { return Ok(None) };
-            let (law, _) = self.project(law, ty, "rel_sym")?;
+            let Ok((law, _)) = self.law(laws, "Symmetric", s, &[(s.relation, s.level)])? else { return Ok(None) };
             proof = self.a.apply(law, &[s.x, s.y, s.proof])?;
             relation = s.relation;
             claim = self.between(relation, s.y, s.x)?;
@@ -281,14 +280,12 @@ proved: {claim}").into());
             let turn = self.a.put(J(motive, same, p.proof))?;
             proof = self.a.put(App(turn, q.proof))?;
         } else {
-            let (law, ty) = match self.law(laws, "Trans", &p, &[(p.relation, p.level), (q.relation, q.level)])? {
+            let (law, given) = match self.law(laws, "Trans", &p, &[(p.relation, p.level), (q.relation, q.level)])? {
                 Ok(found) => found,
                 Err(wanted) => return Err(self.unjoined(&p, &q, wanted)),
             };
-            let given = *self.a.head_args(ty).1.last().unwrap();
             relation = self.spelling(given, [p.relation, q.relation])?;
             level = p.level;
-            let (law, _) = self.project(law, ty, "rel_chain")?;
             proof = self.a.apply(law, &[p.x, p.y, q.y, p.proof, q.proof])?;
         }
         let claim = self.between(relation, p.x, q.y)?;
@@ -296,21 +293,43 @@ proved: {claim}").into());
         Ok(Step { relation, level, x: p.x, y: q.y, from: p.from, to: q.to, proof, claim, equation, down: p.down, steps })
     }
 
-    /// The instance of the class at these relations. A long chain asks for the
-    /// same few again and again, and a search goes through all structures.
+    /// What the class says of these relations. A long chain asks for the same
+    /// few again and again, and a search goes through all structures.
     fn law(&mut self, laws: &mut Laws, class: &'static str, s: &Step, relations: &[(E, u32)])
         -> Result<std::result::Result<(E, E), Option<E>>> {
         let key = relations.iter().map(|&(r, _)| self.a.zonk(r)).collect::<Result<Vec<_>>>()?;
         if let Some((.., found)) = laws.iter().find(|(c, k, _)| *c == class && *k == key) { return Ok(*found) }
+        let (field, own) = if class == "Trans" { ("rel_chain", "trans") } else { ("rel_sym", "symm") };
         let found = match self.wanted(class, s, relations)? {
             Ok(ty) => match self.instance(ty)? {
-                Some(law) => Ok((law, self.a.zonk(ty)?)),
-                None => Err(Some(ty)),
+                Some(law) => {
+                    let ty = self.a.zonk(ty)?;
+                    Ok((self.project(law, ty, field)?.0, *self.a.head_args(ty).1.last().unwrap()))
+                }
+                None => {
+                    let found = self.of_setoid(own, relations)?;
+                    // The relation that they give was a hole in the class.
+                    if let (Some((_, relation)), Some(&hole)) = (found, self.a.head_args(ty).1.last()) { self.a.attempt(self.module, hole, relation, false)?; }
+                    found.ok_or(Some(ty))
+                }
             },
             Err(()) => Err(None),
         };
         laws.push((class, key, found));
         Ok(found)
+    }
+
+    /// The law of the `Setoid` instance whose `≈` all of these relations are.
+    /// The search for `Trans` can't find it: `Matrix::setoid.same` computes to
+    /// what the instance says, and no longer tells which instance it was.
+    fn of_setoid(&mut self, law: &str, relations: &[(E, u32)]) -> Result<Option<(E, E)>> {
+        let relation = relations[0].0;
+        for &(r, _) in &relations[1..] { if !self.same(relation, r)? { return Ok(None) } }
+        match self.setoid_of(relation).and_then(|setoid| self.class_field(setoid, law)) {
+            Ok((law, _)) => Ok(Some((law, relation))),
+            Err(e) if e.is_resource_error() => Err(e),
+            Err(_) => Ok(None),
+        }
     }
 
     /// The class at these relations, with a hole for each one that is left.

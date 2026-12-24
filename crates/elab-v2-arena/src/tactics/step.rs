@@ -698,7 +698,7 @@ impl Elab<'_, '_> {
     }
 
     /// The `Setoid` whose `≈` this is.
-    fn setoid_of(&mut self, relation: Local) -> Result<(Local, Local)> {
+    pub(super) fn setoid_of(&mut self, relation: Local) -> Result<(Local, Local)> {
         let ty = self.neutral_type(relation, 0)?;
         let ty = self.a.whnf(self.module, ty, 0)?;
         let S::Pi(carrier, _) = self.a.get(ty) else { return Err(err("rw expected a relation")) };

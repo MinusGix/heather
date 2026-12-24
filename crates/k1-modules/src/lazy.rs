@@ -163,10 +163,11 @@ impl Needs {
         // `read` takes whatever is registered for native code, and no `spec fn`.
         if reads { tables.extend(["native", "rule", "spec"]); }
         if signs { tables.push("positivity"); }
-        if uses(":rw") || uses(":rw_in") {
+        if ["rw", ":rw", ":rw_in"].iter().any(|name| uses(name)) {
             tables.push("rw");
             add("Setoid::same_of_eq");
         }
+        if uses(":calc") && tokens.contains("≈") { add("Setoid::same_of_eq"); }
         let arithmetic = ast.exprs.iter().any(|e| matches!(e.kind,
             s::Expr::Binary(s::Binary::Add | s::Binary::Mul | s::Binary::Lt | s::Binary::Le
                 | s::Binary::Gt | s::Binary::Ge, ..)));
