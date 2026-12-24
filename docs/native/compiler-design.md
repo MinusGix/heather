@@ -845,7 +845,7 @@ as "a loop with two exits".
 | --- | --- | --- | --- |
 | Instruction choice, `select_code` | the language → code on *words*, numbered without end | each value is what its *description* says | `code_right` |
 | Places, `assign`, or `in_slots` | words → registers and stack slots | the listed places hold the listed words | `assign_right`, `in_slots_right` |
-| Layout, `place` | a tree → lines, one after the other, with jumps | the processor is at the address of label `l` | `place_joined`, `laid_runs` |
+| Layout, `place` | a tree → pieces in [any order](#the-order-of-the-pieces) → lines, with jumps | the processor is at an address of label `l` | `order_right`, `laid_runs` |
 | Frame and return | the flow → a routine that can be called | the caller finds its registers and stack again | `whole_runs` |
 | Calls | one routine → a program of routines | a call instruction does what the caller's proof assumes of it | `calls_run`, `serves_to` |
 | Encoding | lines → bytes | every 64-bit processor reads the bytes as these instructions | `lines_decode` |
@@ -861,6 +861,7 @@ cleans up after it:
 | Description | Meaning | Example |
 | --- | --- | --- |
 | `word(a)` | the low bits of a word, or a constant | `7`, or word 3. The upper bits may be anything |
+| `narrow(a, high)` | the same, and from bit `high` on the word is clear | after `mov eax, [p]`, all of `rax` is the 32-bit word |
 | `known(b)` | a bit that is known | |
 | `asked(q)` | a comparison that hasn't been made | `i < n` becomes one `cmp` and one jump, at the branch |
 | `held(a)` | a word that is 0 or 1 | a bit that crosses a label |
@@ -883,6 +884,58 @@ Registers and slots have numbers in one row: 0 to 14 are registers, and from 15 
 wants back is no special case. What it holds at the start is a word like any other, and the convention says that this word must be there
 again at the end.
 
+### The order of the pieces
+
+A `Flow` is a tree, and code is a row of bytes. Someone has to say what comes after what, and where a jump is needed. The plain way is to write the tree down from left to right. For a loop that gives two jumps in each round, one to
+leave and one to go back:
+
+```
+again:  cmp  rax, rsi                          cmp  rax, rsi
+        jae  done                              jae  done
+        …                              again:  …
+        jmp  again                             cmp  rax, rsi
+done:   …                                      jb   again
+                                       done:   …
+```
+
+On the right the test is at the end, as gcc does it, and a round has one jump. The test is there twice, so the first round needs no jump either.
+
+**This is one mechanism and not a rule for loops.** `cut` takes the code apart into *pieces*. A piece is a run of instructions that ends with where it goes on: at one piece, or at one of two after a test. An order is any list
+of pieces. A piece may come twice, as the test above does. Then every piece ends with as few jumps as possible: none, if it goes on at the next one in the list. And the theorem has no condition on the list at all:
+
+```heather
+theorem order_right(…, f: Flow<I, C>, order: List<Nat>, …): Laid(…, lines of f in this order, f, …)
+```
+
+A list that names no piece twice, one that names some three times, and one that forgets half of them all give right code. (What is forgotten comes last, and the first piece always comes first.) For that, a label is no longer *an* address. It is a list of
+addresses, and a jump may go to each. At each of them the same code follows.
+
+So the order can come from anywhere, as the plan for the registers does. `good_order` in [order.hthr](../../lib/native/machine/order.hthr) proposes one, and nothing is proved about it:
+
+- In a loop, the pieces up to the first test that can leave it move to the end. If they have at most five instructions, they also stay where they were, so that nothing has to jump to the test at the start. Otherwise the loop starts with a jump.
+- Pieces in a loop from which no way leads back to its start go behind the loop. An example is the arm that has found something, and returns.
+- All other pieces stay in the order in which they were written.
+
+The first rule is only for loops that end with a plain jump back. In `do … while`, the test is at the end already.
+
+*What it doesn't know:* which arm is taken more often. If the reader or a person could say so, it would be one more input to `good_order`.
+
+### Clearing what is clear
+
+The language says `(xs[i] as u64) * (ys[i] as u64)`. Making a word of 32 bits longer is an instruction, `mov esi, esi`, since the upper half may be anything after, say, an addition of bytes. But after a load it is clear, because
+every processor with 64-bit mode clears the upper half when it writes the lower one. In `dot`, two of ten instructions did that for nothing.
+
+Which operations leave which bits clear is known once and for all, from the operation alone:
+
+```heather
+fn high_after(o: WordOp) → Width          // load of a byte: w8, `add` with 32 bits: w32, `add` with 64 bits: w64
+
+theorem clear_after(o: WordOp, s: Mach): Clear_from(high_after(o), op_value(o, s))
+```
+
+A description has this with it, `narrow(a, high)`, and `resize` from `v` to `w` bits makes no code if `high` is at most `v`. The theorem that every operation gives a right description has a second half for it, so no operation needs a case of its own
+there. This isn't known across labels. A total of 32 bits that a loop hands on, and that is made longer after the loop, costs one instruction there.
+
 ### `sum`, through every stage
 
 ```heather
@@ -900,7 +953,7 @@ v1 = 0                       v0 is the buffer
 v2 = size v0
 repeat (v4 = 0, v5 = 0) {    v4 is the index, v5 the total
     v6 = v4 < v2
-    if v6 { v9 = load v0 v4;  v10 = v5 + v9;  v8 = v4 + 1;  again (v8, v10) }
+    if v6 { v9 = load v0 v4;  v8 = v4 + 1;  v10 = v5 + v9;  again (v8, v10) }
     else  { return v5 }
 }
 ```
@@ -915,10 +968,10 @@ waits until the branch. The addition is done on 32 bits, since nobody looks at t
 w3, w4 := 0, 0
 repeat {
     if w3 below w1 {
-        w5 := w3 + 1
-        w6 := byte at [w0 + w3]
-        w7 := w4 + w6         (32 bits)
-        w3, w4 := w5, w7
+        w5 := byte at [w0 + w3]
+        w6 := w3 + 1
+        w7 := w4 + w5         (32 bits)
+        w3, w4 := w6, w7
     } else { w0 := w4;  leave }
 }
 ```
@@ -932,32 +985,32 @@ caller wants back are never touched, so nothing is saved.
 *Tested here:* before each instruction, the places that it reads hold the right words. At the end of a round, `rax` and `rcx` hold
 the *new* `w3` and `w4`, as they did at the start.
 
-**4. Lines.** The code for a label that comes next needs no jump. A branch with one side that only leaves becomes one conditional jump.
+**4. Lines.** The code is cut into four pieces: the start, the test, the body and the end. Their order is start, test, body, test, end, so the test is there twice. A piece whose way goes on at the next one needs no jump.
 
 ```
-        mov  rax, 0
-        mov  rcx, 0
-again:  cmp  rax, rsi
-        jae  done
-        mov  rdx, rax
-        add  rdx, 1
-        movzx eax, byte [rdi + rax]
-        add  ecx, eax
-        mov  rax, rdx
-        jmp  again
-done:   mov  rax, rcx
+        mov   rax, 0
+        mov   rcx, 0
+        cmp   rax, rsi
+        jae   done
+again:  movzx edx, byte [rdi + rax]
+        add   rax, 1
+        add   ecx, edx
+        cmp   rax, rsi
+        jb    again
+done:   mov   rax, rcx
         ret
 ```
 
-*Proved here:* wherever the code is loaded in the lower half of the addresses, each jump lands on the line that its label names.
+This is the whole output, 46 bytes. The loop has the five instructions that gcc gives.
+
+*Proved here:* wherever the code is loaded in the lower half of the addresses, each jump lands where the code of its label starts. The test stands at two addresses, and both are right.
 
 **5. Bytes.** The bytes of each line are what Rattle's encoder gives, and the encoder's theorem says that every
 processor with 64-bit mode reads them back as the same instruction. Only jumps, calls and the addresses of constants are written by hand, because their length may not depend on the distance.
 These are tested to be one of the encodings that the encoder allows.
 
 The bytes have run: `sum`, `memchr`, `memcmp` and `memcpy` were each called 200,000 times from C on random input, with the
-results compared to C and all kept registers compared. There was no difference. (One thing is left out above: the
-real output has the loop twice. That is the reader's doing, see [below](#what-the-optimizer-should-send).)
+results compared to C and all kept registers compared. There was no difference.
 
 `lower_bound` (a search in a sorted table) and division at every width, signed and unsigned, ran 200,000 times too, without a difference. Two routines there divide four
 and seven times and use all of the results at the end, so that words have to go to the stack.
@@ -1866,7 +1919,7 @@ Mine first where I have a preference.
     A program says `if proved(h) { x & 255 } else { 0 }`. *Still open, for the reader:* that hypotheses count by themselves, as in `fn low(x: u64, h: x < 256) → u64 { x & 255 }`. *Recommended:* the reader adds a `known` for each hypothesis in
     scope that it can read as a test. The proofs that places are apart, from the [operations on places](place-operations.md), can come in the same way.
 302. **Is every `rule theorem` in an imported file used?** Today yes, so importing a library can change what a function compiles to, and never what it returns. *Recommended:* keep that. The other way is a list in `heather.toml`, which people would forget.
-303. **Who moves the test of a loop to its end?** `memcpy` has two jumps in each round and gcc's has one. *Recommended:* the machine stage, when it puts blocks in order: it is about where code stands and not about what is computed.
+303. **Who moves the test of a loop to its end?** `memcpy` has two jumps in each round and gcc's has one. *Built as recommended,* by the machine stage when it puts [the pieces in order](#the-order-of-the-pieces): it is about where code stands and not about what is computed.
 304. **How large may code get for speed?** A loop is split or written out up to 48 operations in all. *Recommended:* leave such numbers in the [planner](../../lib/native/optimize/planner.hthr) until the model of the processor is
     back, and give users no switch for them now.
 
