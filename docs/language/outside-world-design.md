@@ -1025,7 +1025,7 @@ fn main(out: &mut Output) { let _ := out.send(b"Hello!\n"); }                   
 fn main(out: &mut Output) → Result<Unit, Error> { out.write(b"Hello!\n") }               // then
 ```
 
-`Output::write` is there already and means something else: one call, and the word that Linux answers. That one needs another name, since `out.write(…)` finds it and not the one of the class (tried). The compiler has the code for it (`write_native` in `lib/native/lent.hthr`), so its thread makes this change, or agrees to it.
+`Output::write` is there already and means something else: one call, and the word that Linux answers. That one needs another name, since `out.write(…)` finds it and not the one of the class (tried). The compiler has the code for it (`write::native` in `lib/native/lent.hthr`), so its thread makes this change, or agrees to it.
 
 ### With `?` and `return`
 

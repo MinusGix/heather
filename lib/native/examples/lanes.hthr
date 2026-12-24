@@ -100,7 +100,7 @@ fn crossed(xs: List<u32>, n: u64, fits: n.toNat() <= len(xs)) → List<u32> {
     to.items
 }
 
-fn crossed_native → Native(crossed) { by read }
+fn crossed::native → Native(crossed) { by read }
 
 // Each load sees what the stores before it wrote, of lanes and of single words.
 fn over_one_another(xs, ys: List<u16>, i: u64, h: i.toNat() + 20 <= len(xs), k: 16 <= len(ys)) → List<u16> {
@@ -113,7 +113,7 @@ fn over_one_another(xs, ys: List<u16>, i: u64, h: i.toNat() + 20 <= len(xs), k: 
     to.items
 }
 
-fn over_one_another_native → Native(over_one_another) { by read }
+fn over_one_another::native → Native(over_one_another) { by read }
 
 // # Tests
 // A comparison gives `Lanes<Bool, n>`, and `Lanes::bits` a word with a bit for each lane. A function with
