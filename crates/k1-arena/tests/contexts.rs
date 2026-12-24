@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
-//! The type of an open term is remembered from the innermost variable on that it
-//! mentions (`docs/kernel/k1-fast-kernel-design.md`, section 6). Each test has the same
+//! The type of an open term, and the value of an open call, are remembered from the innermost variable on that they
+//! mention (`docs/kernel/k1-fast-kernel-design.md`, section 6). Each test has the same
 //! term in two places where its variables have different types. A claim with one of the
 //! two types wrong would be accepted if the type from the other place were used. So the
 //! false claims come first.
@@ -22,7 +22,7 @@ fn many(n: usize, bind: fn(Expr, Expr) -> Expr, e: Expr) -> Expr { (0..n).fold(e
 fn says(decls: &[Decl], accepted: bool) { k1::nesting::deep(|| compare(decls, accepted)) }
 fn compare(decls: &[Decl], accepted: bool) {
     let mut small = Env::default();
-    let mut dbs = [None, Some(0)].map(|doubts| { let mut db = Arena::new(true); db.doubts = doubts; db });
+    let mut dbs = [None, Some(Default::default())].map(|doubts| { let mut db = Arena::new(true); db.doubts = doubts; db });
     for (i, d) in decls.iter().enumerate() {
         let last = i + 1 == decls.len();
         let want = if last && !accepted { Some(Error::Mismatch) } else { None };
@@ -249,5 +249,106 @@ fn holes() {
         } else {
             assert_eq!(found.err(), Some(Error::Mismatch));
         }
+    }
+}
+
+// Calls are remembered in the same way, by the environment from the innermost variable
+// on that they mention. Two sides with the same remembered call are equal without a look
+// at it, so a wrong one proves something false.
+
+const NEAR_AND_FAR: [usize; 9] = [0, 1, 5, 62, 63, 64, 65, 100, 130];
+fn call(f: Expr, xs: impl IntoIterator<Item = Expr>) -> Expr { f.apps(xs) }
+fn next() -> Expr { lam(nat(), succ(v(0))) }
+/// `λ m n. m + n`
+fn plus() -> Expr { lam(nat(), lam(nat(), ElimNat(lam(nat(), nat()), v(1), lam(nat(), lam(nat(), succ(v(0)))), v(0)).expr())) }
+/// `g(l…) = g(r…)`, by `Refl`, for a function `g` of this many numbers.
+fn equal(params: usize, body: &Expr, l: &[u64], r: &[u64]) -> Decl {
+    let g = many(params, lam, body.clone());
+    let at = |xs: &[u64]| call(g.clone(), xs.iter().map(|&n| lit(n)));
+    theorem(Id(nat(), at(l), at(r)).expr(), refl(&nat(), at(l)))
+}
+
+/// One function called twice, with one argument changed. The call inside mentions two
+/// of its variables, or one. In the first case the innermost of them can stand for the
+/// same in both, and only one outside of it differs.
+#[test]
+fn a_call_with_another_argument() {
+    for far in NEAR_AND_FAR {
+        for near in NEAR_AND_FAR.into_iter().filter(|&near| near < far) {
+            let params = far + 2;
+            let two = succ(call(plus(), [v(far as u32), v(near as u32)]));
+            let one = succ(call(next(), [v(near as u32)]));
+            let below = |inner: Expr| succ(call(lam(nat(), call(plus(), [inner, v(0)])), [lit(1)]));
+            let l = vec![7; params];
+            for (place, matters) in [(near, [true, true]), (far, [true, false]), (far + 1, [false, false]), (near + 1, [near + 1 == far, false])] {
+                let mut r = l.clone();
+                r[params - 1 - place] = 8;
+                for (body, matters) in [&two, &one].into_iter().zip(matters) {
+                    says(&[equal(params, body, &l, &r)], !matters);
+                    // The same call once more, below a variable of its own.
+                    says(&[equal(params, &below(up(body, 1)), &l, &r)], !matters);
+                }
+            }
+            says(&[equal(params, &two, &l, &l)], true);
+        }
+    }
+}
+
+/// `f.{u}(n) = Unit.{u} × ℕ`, with a call that gives the `Unit`. The argument is the same
+/// in both universes.
+#[test]
+fn a_call_in_another_universe() {
+    for k in [0, 1, 63, 64] {
+        let body = pair_of(&call(lam(nat(), unit(L::param(0))), [v(k as u32)]), nat());
+        let f = Decl::Def { univ_params: 1, ty: many(k + 1, pi, Sort(L::param(0)).expr()), body: many(k + 1, lam, body), reducible: true };
+        let at = |l: u64| call(Const(0, vec![L::constant(l)]).expr(), vec![lit(3); k + 1]);
+        let into = |a: Expr, b: Expr| def(pi(a.clone(), b), lam(a, v(0)));
+        says(&[f.clone(), into(at(0), at(1))], false);
+        says(&[f.clone(), into(at(1), at(0))], false);
+        says(&[f, into(at(1), at(1))], true);
+    }
+}
+
+/// Remembered types and remembered calls together. The type of `q` is an open call, and
+/// so is what it turns into when `n` gets a value.
+#[test]
+fn a_type_that_is_a_call() {
+    // P: ℕ → Type and make: Π n, P(n + 1)
+    let p = |n: Expr| call(con(0), [n]);
+    let given = [axiom(pi(nat(), Sort(L::zero()).expr())), axiom(pi(nat(), p(call(next(), [v(0)]))))];
+    let claim = |d: Decl, right| says(&[&given[..], &[d]].concat(), right);
+    for k in NEAR_AND_FAR {
+        // F = λ n (q: P(n + 1)) … . q, and F(1), F(2): P(2) → … → P(2), P(3) → … → P(3)
+        let f = lam(nat(), lam(p(call(next(), [v(0)])), many(k, lam, v(k as u32))));
+        let part = |n: u64| pi(p(lit(n)), many(k, pi, p(lit(n))));
+        let wrong = |n: u64, m: u64| pi(p(lit(n)), many(k, pi, p(lit(m))));
+        let both = |a: Expr, b: Expr| {
+            let ty = pair_of(&a, b);
+            def(ty.clone(), Pair(ty, call(f.clone(), [lit(1)]), call(f.clone(), [lit(2)])).expr())
+        };
+        claim(both(part(2), part(2)), false);
+        claim(both(part(2), wrong(3, 2)), false);
+        claim(both(part(2), wrong(3, 3)), true);
+        // λ x … y. (make(x), make(y)): P(x + 1) × P(y + 1), with the calls swapped or doubled.
+        let (x, y) = (v(k as u32 + 1), v(0));
+        let made = |a: &Expr, b: &Expr| {
+            let at = |n: &Expr| p(call(next(), [n.clone()]));
+            let ty = pair_of(&at(a), at(&up(b, 1)));
+            def(many(k + 2, pi, ty.clone()), many(k + 2, lam, Pair(ty, call(con(1), [x.clone()]), call(con(1), [y.clone()])).expr()))
+        };
+        claim(made(&y, &x), false);
+        claim(made(&x, &x), false);
+        claim(made(&y, &y), false);
+        claim(made(&x, &y), true);
+        // The same function `λ z. make(z)` at both, so that one term gives both types.
+        let g = lam(nat(), call(con(1), [v(0)]));
+        let twice = |a: &Expr, b: &Expr| {
+            let at = |n: &Expr| p(call(next(), [n.clone()]));
+            let ty = pair_of(&at(a), at(&up(b, 1)));
+            def(many(k + 2, pi, ty.clone()), many(k + 2, lam, Pair(ty, call(g.clone(), [x.clone()]), call(g.clone(), [y.clone()])).expr()))
+        };
+        claim(twice(&y, &x), false);
+        claim(twice(&x, &x), false);
+        claim(twice(&x, &y), true);
     }
 }
