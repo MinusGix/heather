@@ -87,15 +87,16 @@ pub(super) struct Fun { pub f: Local, pub level: usize }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Ty { Word(Width), Bit, Buffer(Width), Thing(Lent), Lanes(u64, Width), Answers(u64) }
+/// Something of the outside world that a program is lent. It takes no register, and its type
+/// says which one it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Lent { Output, Errors, Input }
 
 impl Ty {
     /// Lanes of words, or of the bits that comparing these gives.
     pub fn has_lanes(self) -> bool { matches!(self, Self::Lanes(..) | Self::Answers(_)) }
 }
-/// Something of the outside world that a program is lent. It takes no register, and its type
-/// says which one it is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) enum Lent { Output, Errors, Input }
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum Width { W8, W16, W32, W64 }
 

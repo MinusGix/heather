@@ -44,8 +44,7 @@ and the ASCII codes in `byte` use Nat, so these slices do not model overflow.
 | data/xor_filter | One-bit XOR cancellation and back-substitution for the first slot |
 
 The entry uses the imported `Difference(Bool)` instance through
-`designation - := Difference::minus;`. The benchmark checks that the entry
-recorded this class read. The entry also exercises inline `simp()`, `omega()`
+`designation - := Difference::minus;`. The entry also exercises inline `simp()`, `omega()`
 and a two-step `calc`. The Swiss table proof uses `apply(next_larger)` with
 the index inferred from the goal. The imported termination file uses
 `measured_eq` to prove by induction that the `decreases` version agrees
@@ -59,39 +58,9 @@ From the workspace root, run
 
 ```sh
 scripts/test -p heather-k1-corpus --test wave7
-cargo clippy --no-deps --all-targets -p heather-k1-corpus -- -D warnings
-cargo build --release -p heather-k1-cli
-target/release/heather-k1 check crates/k1-corpus/wave7/entry.hthr
-target/release/heather-k1 check crates/k1-corpus/wave7/termination.hthr
-scripts/test --release -p heather-k1-corpus --test wave7 -- --ignored --nocapture
 ```
 
-The CLI checks both inputs directly. It has no cache flag at this base.
-The ignored test uses Bash to link a separate Rust driver against the
-workspace's release `heather-k1-modules` and `heather-k1` artifacts without
-changing the corpus manifest. Compilation and source copying are untimed.
-
-## Release results
-
-The [Wave 9 release comparison](../wave9/README.md#release-measurements)
-reports the before and after measurements at `44b9d678a` including disk
-sizes and peak replay RSS. The merged build reloads warm with zero
-rebuilds. After the timed rounds the driver edits the zero-iteration
-proof in termination itself and checks proof hash, interface stability,
-one rebuild and a subsequent clean reload.
-
-The opaque edit replaces `apply(doubled_succ, x, 0)` with `Refl()` in
-`doubled_once`. Its proof hash changes and the module interface stays
-identical. The direct consumer `modulus_one` in `bitvec_bounds` remains
-cached. Keeping that edit, the next phase adds `register grind doubled_once;`
-beside `register simp doubled_succ;`. The recorded delta grows from one to
-two entries. Both phases rebuilt only `bitvec_concat` in every round.
-This demonstrates cutoff for an unused registration. It does not measure
-invalidation of a client that queries the edited entry.
-
-Replay uses the original entry wire in a fresh child per round. Only
-`wire::replay` is timed, excluding process startup and reading the bytes.
-Peak RSS is the child's Linux `VmHWM` including its input buffer.
+`scripts/perf` measures how long checking takes (perf/README.md).
 
 ## Wave 8 friction
 

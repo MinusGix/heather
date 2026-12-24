@@ -33,3 +33,7 @@ This is the usual form of a proof that a step keeps an invariant: most fields ar
 ## Done when
 
 `without_b` checks as written: if the expected type of a structure literal is known, its parameters come from there.
+
+## Log
+
+- 2026-12-24: The shortest case has one field, and a number in it: with `struct Box<K> { item: ℕ → K }`, `fn one → Box<Int> { Box { item: λ _ => 1 } }` is refused with "expected: `Box<Int>`, found: `Box<Nat>`". The same as an argument: `solve(A, Matrix { entry: λ _ _ => 1 })` for a matrix `A` over `Rat`. In `lib/std/linear/solve.hthr`, `Matrix::hilbert_system` names the system in the type of a function for that.

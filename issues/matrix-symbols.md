@@ -18,7 +18,7 @@ What one wants to write about matrices, and what there is today ([design](../doc
 | `A[i, j]` | `A.entry(i, j)` |
 
 1. **`*` for two types.** A class declares `mul as *: A → A → A`. A function has a symbol with `fn pow as ^(…)`, and only `^`, `∑`, `∏`,
-   `++` and `|_| <=` are possible. With `fn Matrix::mul as *<K: Semiring>({ m, n, p: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>) → Matrix<m, p, K>`
+   `++` and `|_| <=` are possible. With `fn Matrix::mul as *<K: Semiring>({ m, n, p: ℕ }, A: Matrix<K, m, n>, B: Matrix<K, n, p>) → Matrix<K, m, p>`
    the error is
 
    > a function can't be written as `*`
@@ -42,4 +42,18 @@ Left as it is: a goal shows an entry as `A.entry(i, j)`, which is what `A[i, j]`
 ## Log
 
 - 2026-12-24: `lib/std/linear/matrix.hthr` is written, with `A.mul(B)`, `A.transpose` and `A.at(i, j)`. About goals: if a field of an instance is a function with a name, goals show that name, `Matrix::add(A, B)`. With `λ A B => …` in its place they show `A + B`. So `+` has a `λ` there, and `*` for square matrices shows as `Matrix::mul(A, B)`.
+- 2026-12-24: A space over `K` needs the same: `c * v` for a number `c: K` and a vector `v: V`. A class can declare `scale as *: K → V → V` today, and then `c * v` is refused with "expected: `K`, found: `V`", since both sides are read with one type. The [fourth trial](../docs/library/matrices/4-spaces.hthr) writes `v.scale(c)`, with the vector first, because a method is looked up by the first argument.
+- 2026-12-24: For `A[i, j]`, only the parser is missing. `omega` proves `i < m ∧ j < n`, and a sum knows its range. `A[(i, j)]` with an `Operator::Index` over pairs is a test in `crates/k1-cli/tests/notation.hthr`. For vectors, `dot` is `∑ i < n, x[i] * y[i]` now. As soon as `A[i, j]` can be written, `A.at(i, j)` can go. It leaves its proofs in the term, which broke `std_reads_back` twice ([[printed-statement-shows-a-found-proof]]).
 - 2026-12-24: `lib/std/linear/matrix.hthr` is written with `A * B` and `Aᵀ`. `dot_transpose` is one `rw` now. Goals show `A * B` for square matrices too.
+- 2026-12-24: `lib/std/linear`, the program `matmul_32` and the trials 4 and 5 are written with `A * B` and `Aᵀ`. A script changed 73 lines, and no proof had to change. What is left is `c * v` in a space, where both types are variables:
+
+    ```heather
+    import std::core;
+    import std::algebra::ring;
+
+    class Space<V, K: CommRing> extends Setoid<V>, AddCommMonoid<V> { scale: V → K → V }
+
+    fn Space::times as *<K: CommRing, V: Space<K>>(c: K, v: V) → V { V.scale(v, c) }
+    ```
+
+    It says that one of the two has to name its type, since the function would be about everything. It isn't: it is about a `V` with an instance of `Space`. If the types of the two sides differ and no function fits, `*` could look for one whose parameters are variables and whose instances exist. Until then a space writes `v.scale(c)`.

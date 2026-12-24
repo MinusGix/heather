@@ -23,16 +23,16 @@ fn table<A>(n: ℕ, f: ℕ → A) → List<A> {
     }
 }
 
-fn by_let<K: Semiring>({ m, n: ℕ }, A: Matrix<m, n, K>) → Matrix<m, n, K> {
+fn by_let<K: Semiring>({ m, n: ℕ }, A: Matrix<K, m, n>) → Matrix<K, m, n> {
     let rows := table(m, λ i => table(n, A.entry(i)));
     Matrix { entry: λ i j => or_pad(nth(or_pad(nth(rows, i), Nil), j), 0) }
 }
 
-fn reading<K: Semiring>({ m, n: ℕ }, rows: List<List<K>>) → Matrix<m, n, K> { Matrix { entry: λ i j => or_pad(nth(or_pad(nth(rows, i), Nil), j), 0) } }
+fn reading<K: Semiring>({ m, n: ℕ }, rows: List<List<K>>) → Matrix<K, m, n> { Matrix { entry: λ i j => or_pad(nth(or_pad(nth(rows, i), Nil), j), 0) } }
 
-fn by_argument<K: Semiring>({ m, n: ℕ }, A: Matrix<m, n, K>) → Matrix<m, n, K> { reading(table(m, λ i => table(n, A.entry(i)))) }
+fn by_argument<K: Semiring>({ m, n: ℕ }, A: Matrix<K, m, n>) → Matrix<K, m, n> { reading(table(m, λ i => table(n, A.entry(i)))) }
 
-fn power(n: ℕ) → Matrix<2, 2, ℕ> {
+fn power(n: ℕ) → Matrix<ℕ, 2, 2> {
     match n {
         0 => Matrix::of([[1, 0], [0, 1]]),
         k + 1 with (before) => by_let(before.mul(Matrix::of([[1, 1], [1, 0]]))),
@@ -47,8 +47,8 @@ theorem r: same((power(12)).entry(0, 0), (power(12)).entry(0, 1) + (power(12)).e
 **Cause.** Not known. Smaller programs don't show it: a recursion over `ℕ → ℕ`, or over a struct with one such field, where each step binds a number or a list by `let` and reads the
 step before at two places, checks for 40 steps. So it isn't every `let`. Different here are the implicit and class parameters around the `let`, and the rows inside of rows. I didn't try these one by one.
 
-**What it costs.** `solve` in `docs/library/matrices/4-solve.hthr` answers a system with 16 unknowns in the kernel with the rows as an argument. With `let` it stops at 7.
-There, `Matrix::reading` is a function of its own only for this reason.
+**What it costs.** `solve` in `lib/std/linear/solve.hthr` answers a system with 16 unknowns in the kernel with the rows as an argument. With `let` it stops at 7.
+In `lib/std/linear/matrix.hthr`, `Matrix::kept` goes through the function `Matrix::from_rows` for this reason.
 
 ## Done when
 
