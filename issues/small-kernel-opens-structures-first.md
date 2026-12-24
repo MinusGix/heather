@@ -1,0 +1,40 @@
+---
+title: `ring` on a structure costs the small kernel four times as much with each factor
+status: open
+labels: [kernel,performance,tactics]
+area: kernel
+milestone: [none]
+created: 2026-12-24
+updated: 2026-12-24
+---
+
+The small kernel compares two terms of a structure by comparing their fields, before it looks whether they are written the same or start with the same function
+(`equal_inner` in `crates/k1/src/check.rs`, the arm for `Kind::Struct`). So `x * y` on a structure is always opened, and what is inside it as well. A proof by `ring`
+compares the goal with the value of a polynomial, one operation at a time, and pays for it at each level:
+
+```heather
+theorem m3({ n: ℕ }, x0, x1, x2: Mod(n)): x0 * x1 * x2 = x0 * (x1 * x2) { by ring }
+theorem m4({ n: ℕ }, x0, x1, x2, x3: Mod(n)): x0 * x1 * x2 * x3 = x0 * (x1 * (x2 * x3)) { by ring }
+```
+
+Steps of the small kernel for this theorem, found with `heather replay --partial --fuel`:
+
+| Factors | `K: CommRing` | `Int` | `Mod(n)` |
+| --- | --- | --- | --- |
+| 3 | below 50 thousand | 50 to 100 thousand | 0.5 to 1 million |
+| 4 | 50 to 100 thousand | 100 to 200 thousand | 1 to 5 million |
+| 5 | 50 to 100 thousand | 200 to 500 thousand | 5 to 20 million |
+
+The fast kernel takes 13 thousand steps for `Invertible::mul` in [units.hthr](../lib/std/number/units.hthr), and the small one more than 5 million.
+23 general theorems in `lib/std/number` don't finish in the 5 million steps that `crates/k1-cli/tests/library.rs` gives them, and most of them use `ring` on `Mod(n)`. Its limit went from 187 to 216
+unfinished proofs for that reason and for the closed computations there. Real numbers are a structure too, and their group in that test allows no unfinished proof.
+
+Two ways, and either would do:
+
+- **In the kernel**, compare the heads and arguments first when both sides start with the same function, and open them only if that fails.
+- **In `ring`**, prove the equation once for any ring `K` and any elements, and apply it to the type at hand. Then only the statement is compared at `Mod(n)`, and not each step of the
+  proof. That helps the fast kernel as well. [[ring-certificate-kernel-cost]] is about the same certificate.
+
+## Done when
+
+The three columns are about the same, and the limit in `library.rs` is down again.

@@ -38,3 +38,10 @@ The old rules worth keeping: a test on `P` is stated with `P` and `¬P`, not wit
 `use1` can be proved without writing the branch's result, and a function with `decreases` needs one step, not two.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/definition-branch-equations.md`.
+
+## Log
+
+- 2026-12-24: Ten theorems in `lib/std/number` do nothing else than take one branch: `gcd_step`, `bezout_step`, `prime_factors_none`, `prime_factors_step`,
+  `factor_from_stop`, `factor_from_found`, `factor_from_next`, `sieve_from_nil`, `sieve_from_stop` and `sieve_from_next`. The longest is
+  `chain(factor_from_eq(n, d), chain(Condition::skipped(large), Condition::taken(g)))`. If `omega` decided the tests from what is in scope, no `h` would have to be named, and
+  `omega` itself could prove `f(n) = 2` from `¬(n = 0)` for `fn f(n: ℕ) → ℕ { if n = 0 { 1 } else { 2 } }`. Today it answers with `f(n) = 3`.

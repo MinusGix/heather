@@ -33,3 +33,12 @@ The planned `induct f(x)` will cover the case where the proof follows the functi
 ## Done when
 
 `hf_le` checks, and a theorem that calls itself on something that isn't smaller is refused with the condition that failed.
+
+## Log
+
+- 2026-12-24: `lib/std/number` has six functions with `decreases` (`gcd`, `bezout`, `factor_from`, `prime_factors`, `sieve_from`, `fast_pow`). Each proof about
+  one either repeats its statement for `Nat::strong_induction(λ n => …, λ n smaller => …, n)`, or recurses on a number that is only there to
+  bound it, such as `gap` in `factor_from_least` and `size` in `mem_sieve_from`. The second form has two limits of its own:
+
+    - A theorem calls itself only when the `match` on its argument comes first. `theorem t(gap, n: ℕ): 0 <= n { match nat_le_dec(5, n) { Inl(h) => nonneg(n), Inr(h) => match gap { 0 => nonneg(n), k + 1 => t(k, n) } } }` says "unknown name `t`".
+    - What the recursion goes over can't be implicit: `theorem imp({ n: ℕ }, h: 0 <= n): 0 = 0 { match n { 0 => Refl(), k + 1 => imp(nonneg(k)) } }`.

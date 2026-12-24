@@ -710,10 +710,10 @@ impl Elab<'_, '_> {
         let forward = if statement { walk.given } else { None };
         // About a value, `x` is the left side. About a statement, it is the end,
         // or what the theorem takes if we have a proof of it.
-        let (old, new) = if forward.is_some() {
+        let (old, new) = if let Some(given) = forward {
             let i = holes.iter().position(|&(_, dom)| self.same_relation(dom, x)).ok_or("rw law")?;
             self.equate(holes[i].1, x)?;
-            self.equate(holes[i].0, forward.unwrap())?;
+            self.equate(holes[i].0, given)?;
             (x, None)
         } else if statement { (ty, None) } else {
             let (_, left, right) = self.sides(ty)?.ok_or("rw law")?;
