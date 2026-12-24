@@ -16,4 +16,6 @@ For `std` this takes about four minutes on four cores. `cost` in place of `std` 
 
 **The list has more names than the test needs.** It has what takes over 4 million steps (`cost`: 16), and the test allows 5 million (`cost`: 20). So a proof doesn't come and go with small changes: one that isn't listed has to take a quarter more steps before the test names it.
 
+`$instance` stands for all instances of a module that have no name of their own.
+
 How many there are in an area: `grep -c ^std::memory::heap std.txt`.
