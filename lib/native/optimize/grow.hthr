@@ -163,7 +163,7 @@ namespace Native {
                         let b = p.both(c.ty, c.known, carry(p.About, t, c.ty, q, k));
                         let is: p.Is(c.ty, b, i.v) = p.both_right(c.ty, c.known, _, i.v, i.known, known_moved(p, t, k, v, s, c.ty, q)(i.v, Option::some_inj(_, _, chain(flip(x), i.here))));
                         let H = Graph::edited(p, G, n, Some(c), |_| Graph::with_known(p, c, b));
-                        let hh: Holds(p, g, vals, H) = edited_holds(p, g, vals, G, h, n, |_| Graph::with_known(p, c, b), |_, _| ClassIs::mk(i.v, i.here, is, i.forms, i.cheap, i.head, i.held), Some(c))(r);
+                        let hh: Holds(p, g, vals, H) = edited_holds(p, g, vals, G, h, n, |_| Graph::with_known(p, c, b), |_, _| ClassIs::mk(i.v, i.here, is, i.forms, i.cheap, i.head, i.held, i.ready), Some(c))(r);
                         one_of_is(Later(p, g, vals), p.more(c.ty, b, c.known), _, G, later_after(p, g, vals, _, _, settle_keeps(p, vals, again, a, g, H, hh, n, _, x), |g, h| for_each_keeps(p, vals, again, a, c.users)(g, _, h)), later_self(p, g, vals, G, h))
                     }
                 };
@@ -508,16 +508,16 @@ namespace Native {
 
     // ## Looking at a class again
     namespace Graph {
-        // Class `n` is also computed by `f`, for this price with all that it needs.
-        fn with_form(p: Property, f: Node, cost: Nat, c: Class(p)) → Class(p) {
-            let best = cheaper(Cheap::mk(c.cheap, c.cost), Cheap::mk(cheap_form(f), cost));
-            Class::mk(c.ty, c.known, Cons(f, c.forms), best.form, best.cost, c.users, c.head, c.held)
+        // It is also computed by `f`.
+        fn with_form(p: Property, f: Node, way: Cheap, c: Class(p)) → Class(p) {
+            let best = cheaper(Cheap::mk(c.cheap, c.cost), way);
+            Class::mk(c.ty, c.known, c.first, Cons(f, c.forms), best.form, best.cost, c.users, c.head, c.held)
         }
 
         fn same_as(p: Property, t: Tools(p), again: Nat → Graph(p) → Graph(p), n: Nat, f: Node, m: Option<Nat>, G: Graph(p)) → Graph(p) {
             match m {
                 Some(m) => unite(p, again, m, n, G),
-                None => noted(p, edit(p, G, n, with_form(p, f, t.price(f.op) + costs(p, G, f.args))), n, f)
+                None => noted(p, edit(p, G, n, with_form(p, f, way(p, G, t.price, f))), n, f)
             }
         }
 
@@ -546,8 +546,6 @@ namespace Native {
         }
     }
 
-    theorem cheap_form_is(g: Table<Value>, f: Node, w: Value, i: NodeIs(g, f, w)): MaybeIs(g, cheap_form(f), w) { one_of_is(|f: Option<Node>| MaybeIs(g, f, w), in_order(f.op), None, Some(f), (), i) }
-
     theorem same_as_keeps(p: Property, t: Tools(p), vals: Table<Value>, again: Nat → Graph(p) → Graph(p), k: (n: Nat) → Keeps(p, vals, again(n)), g: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n: Nat, f: Node, w: Value, x: Table::get(g, n) == Some(w), i: NodeIs(g, f, w), m: Option<Nat>): Graph::find(p, G, f.op, f.args) == m → Later(p, g, vals, Graph::same_as(p, t, again, n, f, m, G)) {
         match m {
             Some(m) => |q| match find_is(p, g, vals, G, h, f.op, f.args, m, q) {
@@ -555,7 +553,7 @@ namespace Native {
             },
             None => |_| later_self(p, g, vals, _, shelf_holds(p, g, vals, _, edit_holds(p, g, vals, G, h, n, Graph::with_form(p, f, _), |c, j| {
                 let i = carry(NodeIs(g, f), w, _, Option::some_inj(_, _, chain(flip(x), j.here)), i);
-                ClassIs::mk(j.v, j.here, j.known, (i, j.forms), cheaper_is(g, _, _, _, j.cheap, cheap_form_is(g, f, _, i)), j.head, j.held)
+                ClassIs::mk(j.v, j.here, j.known, (i, j.forms), cheaper_is(g, _, _, _, j.cheap, way_is(p, g, G, t.price, f, _, i)), j.head, j.held, j.ready)
             }), _))
         }
     }

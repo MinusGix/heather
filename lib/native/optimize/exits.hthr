@@ -17,58 +17,23 @@ import self::grow;
 import self::emit;
 
 namespace Native {
-    theorem ends_map(D: Does(), os: Ways(), ts: Scope(), c: Option<Code(os, ts)>, e: Env(ts), P, Q: Left(os) → Sort, f: (r: Left(os)) → P(r) → Q(r)): Ends(D, os, ts, c)(e, P) → Ends(D, os, ts, c)(e, Q) {
-        match c {
-            None => |_| (),
-            Some(_) => |h| ⟨h.witness, (h.proof.fst, f(h.witness, h.proof.snd))⟩
-        }
-    }
+    theorem ends_map(D: Does(), os: Ways(), ts: Scope(), c: Code(os, ts), e: Env(ts), P, Q: Left(os) → Sort, f: (r: Left(os)) → P(r) → Q(r), h: Ends(D, os, ts, c)(e, P)): Ends(D, os, ts, c)(e, Q) { ⟨h.witness, (h.proof.fst, f(h.witness, h.proof.snd))⟩ }
 
     // ## Jumps
-    fn jump_at(os: Ways(), ts: Scope(), us: List<Ty>, l: In<List<Ty>>(os, us), xs: Option<Places(ts, us)>) → Option<Code(os, ts)> {
-        match xs {
-            None => None,
-            Some(xs) => Some(Code::jump(os, ts, us, l, xs))
-        }
-    }
+    fn jump_at(os: Ways(), ts: Scope(), us: List<Ty>, l: In<List<Ty>>(os, us), ns: List<Nat>) → Code(os, ts) { with_places(os, ts, us, ns, |xs| Code::jump(os, ts, us, l, xs)) }
 
-    theorem jump_ends(D: Does(), os: Ways(), ts: Scope(), us: List<Ty>, l: In<List<Ty>>(os, us), ns: List<Nat>, e: Env(ts), Q: Left(os) → Sort, v: Vals(us), a: HeldAll(e.vals, us)(ns, v), k: Q(leave(os, us, l)(v))): Ends(D, os, ts, jump_at(os, ts, us, l, places_at(ts, us)(ns)))(e, Q) {
-        let go: (xs: Option<Places(ts, us)>) → Perhaps(|xs: Places(ts, us)| read(us, e)(xs) == v, xs) → Ends(D, os, ts, jump_at(os, ts, us, l, xs))(e, Q) = |xs| match xs {
-            None => |_| (),
-            Some(xs) => |q| ⟨leave(os, us, l)(v), (mapped(leave(os, us, l), q), k)⟩
-        };
-        go(_, places_at_are(e, us)(ns, v, a))
-    }
+    theorem jump_ends(D: Does(), os: Ways(), ts: Scope(), us: List<Ty>, l: In<List<Ty>>(os, us), ns: List<Nat>, e: Env(ts), Q: Left(os) → Sort, v: Vals(us), a: HeldAll(e.vals, us)(ns, v), k: Q(leave(os, us, l)(v))): Ends(D, os, ts, jump_at(os, ts, us, l, ns))(e, Q) { with_places_ends(D, os, ts, us, ns, _, e, Q, v, a, |_, q| ⟨leave(os, us, l)(v), (mapped(leave(os, us, l), q), k)⟩) }
 
     // ## Tests
-    fn branch_at(os: Ways(), ts: Scope(), c: Option<Place(ts, Ty::bit)>, yes, no: Option<Code(os, ts)>) → Option<Code(os, ts)> {
-        match c {
-            None => None,
-            Some(c) => match yes {
-                None => None,
-                Some(yes) => match no {
-                    None => None,
-                    Some(no) => Some(Code::branch(os, ts, c, yes, no))
-                }
-            }
-        }
-    }
+    fn branch_at(os: Ways(), ts: Scope(), n: Nat, yes, no: Code(os, ts)) → Code(os, ts) { with_places(os, ts, [Ty::bit], [n], |xs| Code::branch(os, ts, xs.fst, yes, no)) }
 
-    theorem branch_ends(D: Does(), os: Ways(), ts: Scope(), n: Nat, yes, no: Option<Code(os, ts)>, e: Env(ts), Q: Left(os) → Sort, b: Bool, h: Table::get(e.vals, n) == Some(Value::mk(Ty::bit, b)), k: Taken(b, Ends(D, os, ts, yes)(e, Q), Ends(D, os, ts, no)(e, Q))): Ends(D, os, ts, branch_at(os, ts, place_at(ts, Ty::bit, n), yes, no))(e, Q) {
-        let go: (c: Option<Place(ts, Ty::bit)>) → Perhaps(|x: Place(ts, Ty::bit)| look(e, x) == b, c) → Ends(D, os, ts, branch_at(os, ts, c, yes, no))(e, Q) = |c| match c {
-            None => |_| (),
-            Some(c) => |q| match yes generalizing (k) {
-                None => (),
-                Some(yes) => match no generalizing (k) {
-                    None => (),
-                    Some(no) => match b generalizing (k, q) {
-                        true => ⟨k.witness, (carry(|b: Bool| Taken(b, Goes(D, os, ts, yes)(e, k.witness), Goes(D, os, ts, no)(e, k.witness)), true, look(e, c), flip(q), k.proof.fst), k.proof.snd)⟩,
-                        false => ⟨k.witness, (carry(|b: Bool| Taken(b, Goes(D, os, ts, yes)(e, k.witness), Goes(D, os, ts, no)(e, k.witness)), false, look(e, c), flip(q), k.proof.fst), k.proof.snd)⟩
-                    }
-                }
-            }
+    theorem branch_ends(D: Does(), os: Ways(), ts: Scope(), n: Nat, yes, no: Code(os, ts), e: Env(ts), Q: Left(os) → Sort, b: Bool, h: Table::get(e.vals, n) == Some(Value::mk(Ty::bit, b)), k: Taken(b, Ends(D, os, ts, yes)(e, Q), Ends(D, os, ts, no)(e, Q))): Ends(D, os, ts, branch_at(os, ts, n, yes, no))(e, Q) {
+        let P = |b: Bool, r: Left(os)| Taken(b, Goes(D, os, ts, yes)(e, r), Goes(D, os, ts, no)(e, r));
+        let go: (b: Bool) → Taken(b, Ends(D, os, ts, yes)(e, Q), Ends(D, os, ts, no)(e, Q)) → Exists<Left(os)>(|r| Pair<P(b, r), Q(r)>) = |b| match b {
+            _ => |k| k
         };
-        go(_, place_at_is(e, Ty::bit, n, b, h))
+        let r = go(b, k);
+        with_places_ends(D, os, ts, [Ty::bit], [n], _, e, Q, (b, ()), (h, ()), |xs, q| ⟨r.witness, (carry(|b: Bool| P(b, r.witness), b, look(e, xs.fst), flip(mapped(|v: Vals([Ty::bit])| v.fst, q)), r.proof.fst), r.proof.snd)⟩)
     }
 
     // ## Blocks and loops
@@ -80,51 +45,23 @@ namespace Native {
         }
     }
 
-    fn block_at(os: Ways(), ts: Scope(), us: List<Ty>, first: Option<Code(Cons(us, os), ts)>, then: Option<Code(os, Table::push_all(us)(ts))>) → Option<Code(os, ts)> {
-        match first {
-            None => None,
-            Some(a) => match then {
-                None => None,
-                Some(b) => Some(Code::block(os, ts, us, a, b))
-            }
-        }
+    theorem block_ends(D: Does(), os: Ways(), ts: Scope(), us: List<Ty>, first: Code(Cons(us, os), ts), then: Code(os, Table::push_all(us)(ts)), e: Env(ts), To: Vals(us) → Sort, Q: Left(os) → Sort, a: Ends(D, Cons(us, os), ts, first)(e, Splits(us, os, To, Q)), b: (v: Vals(us)) → To(v) → Ends(D, os, Table::push_all(us)(ts), then)(push_vals(us)(ts, e, v), Q)): Ends(D, os, ts, Code::block(os, ts, us, first, then))(e, Q) {
+        let go: (x: Or<Vals(us), Left(os)>) → Goes(D, Cons(us, os), ts, first)(e, x) → Splits(us, os, To, Q)(x) → Ends(D, os, ts, Code::block(os, ts, us, first, then))(e, Q) = |x| match x {
+            Inl(v) => |g, i| {
+                let r = b(v, i);
+                ⟨r.witness, (⟨Inl(v), (g, r.proof.fst)⟩, r.proof.snd)⟩
+            },
+            Inr(r) => |g, i| ⟨r, (⟨Inr(r), (g, Refl())⟩, i)⟩
+        };
+        go(a.witness, a.proof.fst, a.proof.snd)
     }
 
-    theorem block_ends(D: Does(), os: Ways(), ts: Scope(), us: List<Ty>, first: Option<Code(Cons(us, os), ts)>, then: Option<Code(os, Table::push_all(us)(ts))>, e: Env(ts), To: Vals(us) → Sort, Q: Left(os) → Sort, a: Ends(D, Cons(us, os), ts, first)(e, Splits(us, os, To, Q)), b: (v: Vals(us)) → To(v) → Ends(D, os, Table::push_all(us)(ts), then)(push_vals(us)(ts, e, v), Q)): Ends(D, os, ts, block_at(os, ts, us, first, then))(e, Q) {
-        match first generalizing (a) {
-            None => (),
-            Some(first) => match then generalizing (b) {
-                None => (),
-                Some(then) => {
-                    let go: (x: Or<Vals(us), Left(os)>) → Goes(D, Cons(us, os), ts, first)(e, x) → Splits(us, os, To, Q)(x) → Ends(D, os, ts, Some(Code::block(os, ts, us, first, then)))(e, Q) = |x| match x {
-                        Inl(v) => |g, i| {
-                            let r = b(v, i);
-                            ⟨r.witness, (⟨Inl(v), (g, r.proof.fst)⟩, r.proof.snd)⟩
-                        },
-                        Inr(r) => |g, i| ⟨r, (⟨Inr(r), (g, Refl())⟩, i)⟩
-                    };
-                    go(a.witness, a.proof.fst, a.proof.snd)
-                }
-            }
-        }
-    }
-
-    fn repeat_at(os: Ways(), ts: Scope(), us: List<Ty>, start: Option<Places(ts, us)>, body: Option<Code(Cons(us, os), Table::push_all(us)(ts))>) → Option<Code(os, ts)> {
-        match start {
-            None => None,
-            Some(xs) => match body {
-                None => None,
-                Some(b) => Some(Code::repeat(os, ts, us, xs, b))
-            }
-        }
-    }
+    fn repeat_at(os: Ways(), ts: Scope(), us: List<Ty>, ns: List<Nat>, body: Code(Cons(us, os), Table::push_all(us)(ts))) → Code(os, ts) { with_places(os, ts, us, ns, |xs| Code::repeat(os, ts, us, xs, body)) }
 
     // One round with fewer to come, or the loop is left.
     fn Fewer(us: List<Ty>, State: Nat → Vals(us) → Sort, n: Nat) → Vals(us) → Sort { |v| Exists<Nat>(|m| Pair<m < n, State(m, v)>) }
 
-    theorem less_still(m, n, b: Nat, h: m < n, g: n < Succ(b)): m < b { by omega }
-
-    theorem rounds_end(D: Does(), os: Ways(), ts: Scope(), us: List<Ty>, body: Code(Cons(us, os), Table::push_all(us)(ts)), e: Env(ts), State: Nat → Vals(us) → Sort, Q: Left(os) → Sort, step: (n: Nat) → (v: Vals(us)) → State(n, v) → Ends(D, Cons(us, os), Table::push_all(us)(ts), Some(body))(push_vals(us)(ts, e, v), Splits(us, os, Fewer(us, State, n), Q)), bound: Nat): (n: Nat) → n < bound → (v: Vals(us)) → State(n, v) → Exists<Left(os)>(|r| Pair<Rounds::<Vals(us), Left(os)>(|s, x| Goes(D, Cons(us, os), Table::push_all(us)(ts), body)(push_vals(us)(ts, e, s), x), v, r), Q(r)>) {
+    theorem rounds_end(D: Does(), os: Ways(), ts: Scope(), us: List<Ty>, body: Code(Cons(us, os), Table::push_all(us)(ts)), e: Env(ts), State: Nat → Vals(us) → Sort, Q: Left(os) → Sort, step: (n: Nat) → (v: Vals(us)) → State(n, v) → Ends(D, Cons(us, os), Table::push_all(us)(ts), body)(push_vals(us)(ts, e, v), Splits(us, os, Fewer(us, State, n), Q)), bound: Nat): (n: Nat) → n < bound → (v: Vals(us)) → State(n, v) → Exists<Left(os)>(|r| Pair<Rounds::<Vals(us), Left(os)>(|s, x| Goes(D, Cons(us, os), Table::push_all(us)(ts), body)(push_vals(us)(ts, e, s), x), v, r), Q(r)>) {
         match bound {
             Zero => |n, low, _, _| false_elim(below_zero(n, low)),
             Succ(b) with (ih) => |n, low, v, i| {
@@ -142,25 +79,18 @@ namespace Native {
     }
 
     // A loop ends well if each round does, and comes closer to the last.
-    theorem repeat_ends(D: Does(), os: Ways(), ts: Scope(), us: List<Ty>, ns: List<Nat>, body: Option<Code(Cons(us, os), Table::push_all(us)(ts))>, e: Env(ts), State: Nat → Vals(us) → Sort, Q: Left(os) → Sort, step: (n: Nat) → (v: Vals(us)) → State(n, v) → Ends(D, Cons(us, os), Table::push_all(us)(ts), body)(push_vals(us)(ts, e, v), Splits(us, os, Fewer(us, State, n), Q)), n: Nat, v: Vals(us), a: HeldAll(e.vals, us)(ns, v), begin_: State(n, v)): Ends(D, os, ts, repeat_at(os, ts, us, places_at(ts, us)(ns), body))(e, Q) {
-        let go: (xs: Option<Places(ts, us)>) → Perhaps(|xs: Places(ts, us)| read(us, e)(xs) == v, xs) → Ends(D, os, ts, repeat_at(os, ts, us, xs, body))(e, Q) = |xs| match xs {
-            None => |_| (),
-            Some(xs) => |q| match body generalizing (step) {
-                None => (),
-                Some(body) => {
-                    let r = rounds_end(D, os, ts, us, body, e, State, Q, step, Succ(n))(n, le_refl(Succ(n)), v, begin_);
-                    ⟨r.witness, (carry(|s: Vals(us)| Rounds::<Vals(us), Left(os)>(|s, x| Goes(D, Cons(us, os), Table::push_all(us)(ts), body)(push_vals(us)(ts, e, s), x), s, r.witness), v, _, flip(q), r.proof.fst), r.proof.snd)⟩
-                }
-            }
-        };
-        go(_, places_at_are(e, us)(ns, v, a))
+    theorem repeat_ends(D: Does(), os: Ways(), ts: Scope(), us: List<Ty>, ns: List<Nat>, body: Code(Cons(us, os), Table::push_all(us)(ts)), e: Env(ts), State: Nat → Vals(us) → Sort, Q: Left(os) → Sort, step: (n: Nat) → (v: Vals(us)) → State(n, v) → Ends(D, Cons(us, os), Table::push_all(us)(ts), body)(push_vals(us)(ts, e, v), Splits(us, os, Fewer(us, State, n), Q)), n: Nat, v: Vals(us), a: HeldAll(e.vals, us)(ns, v), begin_: State(n, v)): Ends(D, os, ts, repeat_at(os, ts, us, ns, body))(e, Q) {
+        with_places_ends(D, os, ts, us, ns, _, e, Q, v, a, |_, q| {
+            let r = rounds_end(D, os, ts, us, body, e, State, Q, step, Succ(n))(n, le_refl(Succ(n)), v, begin_);
+            ⟨r.witness, (carry(|s: Vals(us)| Rounds::<Vals(us), Left(os)>(|s, x| Goes(D, Cons(us, os), Table::push_all(us)(ts), body)(push_vals(us)(ts, e, s), x), s, r.witness), v, _, flip(q), r.proof.fst), r.proof.snd)⟩
+        })
     }
 
     // ## What to do instead of a jump
     // The code that stands where the old code jumps to a label, given the classes of the
     // values that go there. It can stand inside more blocks than there were when this
     // was decided, so it gets the ways out as they are seen from there.
-    fn Exit(p: Property, os: Ways()) → Sort { (ps: Ways()) → Routes(ps, os) → (ts: Scope()) → Graph(p) → List<Nat> → Option<Code(ps, ts)> }
+    fn Exit(p: Property, os: Ways()) → Sort { (ps: Ways()) → Routes(ps, os) → (ts: Scope()) → Graph(p) → List<Nat> → Code(ps, ts) }
 
     fn Exits(p: Property, outs, os: Ways()) → Sort {
         match outs {
@@ -236,14 +166,14 @@ namespace Native {
     }
 
     // An exit that is used where it was made.
-    fn exit_now(p: Property, os: Ways(), x: Exit(p, os), ts: Scope(), G: Graph(p), ns: List<Nat>) → Option<Code(os, ts)> { x(os, own(os), ts, G, ns) }
+    fn exit_now(p: Property, os: Ways(), x: Exit(p, os), ts: Scope(), G: Graph(p), ns: List<Nat>) → Code(os, ts) { x(os, own(os), ts, G, ns) }
 
     theorem exit_now_ends(p: Property, D: Does(), os: Ways(), g: Table<Value>, Q: Left(os) → Sort, us: List<Ty>, x: Exit(p, os), v: Vals(us), a: ExitEnds(p, D, os, g, Q, us, x, v), ts: Scope(), e: Env(ts), G: Graph(p), ns: List<Nat>, h: Holds(p, g, e.vals, G), b: HeldAll(g, us)(ns, v)): Ends(D, os, ts, exit_now(p, os, x, ts, G, ns))(e, Q) { ends_map(D, os, ts, _, e, Through(os, os, own(os), Q), Q, |r, t| carry(Q, t.witness, r, chain(flip(route_own(os)(t.witness)), t.proof.fst), t.proof.snd))(a(os, own(os), g, ts, e, G, ns, grows_self(g), h, b)) }
 
     // ## Leaving to a label of the new code
-    fn exit_to(p: Property, os: Ways(), us: List<Ty>, l: In<List<Ty>>(os, us)) → Exit(p, os) { |ps, ls, ts, G, ns| find_each(p, ps, need(p, ps, 1000), ns)(ts, G, |ts, G, ms| jump_at(ps, ts, us, pick(ps, os, us, l)(ls), places_at(ts, us)(ms))) }
+    fn exit_to(p: Property, os: Ways(), us: List<Ty>, l: In<List<Ty>>(os, us)) → Exit(p, os) { |ps, ls, ts, G, ns| need_all(p, ps, ns)(ts, G, |ts, G, ms| jump_at(ps, ts, us, pick(ps, os, us, l)(ls), ms)) }
 
-    theorem exit_to_ends(p: Property, D: Does(), os: Ways(), g: Table<Value>, Q: Left(os) → Sort, us: List<Ty>, l: In<List<Ty>>(os, us), v: Vals(us), k: Q(leave(os, us, l)(v))): ExitEnds(p, D, os, g, Q, us, exit_to(p, os, us, l), v) { |ps, ls, h, ts, e, G, ns, _, i, a| find_each_ends(p, D, ps, h, Through(ps, os, ls, Q), need(p, ps, 1000), need_finds(p, D, ps, h, _, 1000), us)(ns, v, a, ts, e, G, _, i, |ts2, e2, G2, ms, _, _, b| jump_ends(D, ps, ts2, us, _, ms, e2, _, v, b, ⟨leave(os, us, l)(v), (flip(route_leave(ps, os, us, l)(ls, v)), k)⟩)) }
+    theorem exit_to_ends(p: Property, D: Does(), os: Ways(), g: Table<Value>, Q: Left(os) → Sort, us: List<Ty>, l: In<List<Ty>>(os, us), v: Vals(us), k: Q(leave(os, us, l)(v))): ExitEnds(p, D, os, g, Q, us, exit_to(p, os, us, l), v) { |ps, ls, h, ts, e, G, ns, _, i, a| need_all_ends(p, D, ps, h, Through(ps, os, ls, Q), us, ns, v, a, ts, e, G, _, i, |ts2, e2, G2, ms, _, _, b| jump_ends(D, ps, ts2, us, _, ms, e2, _, v, b, ⟨leave(os, us, l)(v), (flip(route_leave(ps, os, us, l)(ls, v)), k)⟩)) }
 
     // Each label of the old code is one of the new code.
     fn exits_to(p: Property, os, outs: Ways()) → Routes(os, outs) → Exits(p, outs, os) {

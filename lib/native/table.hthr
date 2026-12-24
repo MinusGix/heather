@@ -353,6 +353,8 @@ namespace Native {
 
         theorem found<A>(t: Table<A>, i: Nat, h: i < t.size): Has(Items::find(t.items)(i)) { has_again(Items::find(t.items)(i))(squash_map(t.full, |f: Full(t.size, t.items)| f(i, h))) }
 
+        theorem get_has<A>(t: Table<A>, n: Nat, h: n < t.size): Has(get(t, n)) { has_same(_, _, get_there(t, n, h), found(t, _, away_less(n, t.size, _, h, sub_add_cancel(Succ(n), t.size, h)))) }
+
         theorem get_put<A>(t: Table<A>, n: Nat, a: A, h: n < t.size): get(put(t, n, a), n) == Some(a) { chain(get_there(put(t, n, a), n, h), Items::put_right(t.items, a)(sub(t.size, Succ(n))).fst(found(t, _, away_less(n, t.size, _, h, sub_add_cancel(Succ(n), t.size, h))))) }
 
         theorem get_put_other<A>(t: Table<A>, n: Nat, a: A, m: Nat, g: n < t.size, h: n == m → Empty): get(put(t, n, a), m) == get(t, m) {

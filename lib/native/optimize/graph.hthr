@@ -27,9 +27,13 @@ namespace Native {
         ty: Ty,
         // What is known about the value.
         known: p.About(ty),
+        // The operation that it was made for. Its arguments are older classes, so following
+        // this always ends. It never changes.
+        first: Option<Node>,
         // All ways to compute it.
         forms: List<Node>,
-        // The cheapest of those that code may use, and what it costs with all that it needs.
+        // The cheapest of those that code may write here, and what it costs with all that it
+        // needs.
         cheap: Option<Node>,
         cost: Nat,
         // Classes that are computed from this one.
@@ -89,6 +93,29 @@ namespace Native {
         }
     }
 
+    fn AllBelow(n: Nat, ms: List<Nat>) → Sort {
+        match ms {
+            Nil => Unit,
+            Cons(m, _) with (ih) => Pair<m < n, ih>
+        }
+    }
+
+    struct Earlier(g: Table<Value>, n: Nat, f: Node, w: Value) {
+        is: NodeIs(g, f, w),
+        args: AllBelow(n, f.args)
+    }
+
+    // The value of class `n` is in scope, or older classes give it. So code can always have it.
+    fn Ready(g: Table<Value>, n: Nat, first: Option<Node>, held: Option<Nat>, w: Value) → Sort {
+        match held {
+            Some(_) => Unit,
+            None => match first {
+                None => Empty,
+                Some(f) => Earlier(g, n, f, w)
+            }
+        }
+    }
+
     // Class number `n` has the value `v`. `vals` are the values in scope.
     struct ClassIs(p: Property, g, vals: Table<Value>, n: Nat, c: Class(p)) {
         v: Val(c.ty),
@@ -97,7 +124,8 @@ namespace Native {
         forms: NodesAre(g, c.forms, Value::mk(c.ty, v)),
         cheap: MaybeIs(g, c.cheap, Value::mk(c.ty, v)),
         head: At(g, c.head, Value::mk(c.ty, v)),
-        held: At(vals, c.held, Value::mk(c.ty, v))
+        held: At(vals, c.held, Value::mk(c.ty, v)),
+        ready: Ready(g, n, c.first, c.held, Value::mk(c.ty, v))
     }
 
     struct Holds(p: Property, g, vals: Table<Value>, G: Graph(p)) {
@@ -150,7 +178,17 @@ namespace Native {
         }
     }
 
-    theorem class_grows(p: Property, g, h, vals, ws: Table<Value>, m: Grows(g, h), l: Grows(vals, ws), n: Nat, c: Class(p), i: ClassIs(p, g, vals, n, c)): ClassIs(p, h, ws, n, c) { ClassIs::mk(i.v, m(n, _, i.here), i.known, nodes_grow(g, h, m, c.forms, _, i.forms), maybe_grows(g, h, m, c.cheap, _, i.cheap), at_grows(g, h, m, c.head, _, i.head), at_grows(vals, ws, l, c.held, _, i.held)) }
+    theorem ready_grows(g, h: Table<Value>, m: Grows(g, h), n: Nat, first: Option<Node>, held: Option<Nat>, w: Value): Ready(g, n, first, held, w) → Ready(h, n, first, held, w) {
+        match held {
+            Some(_) => |_| (),
+            None => match first {
+                None => |a| a,
+                Some(f) => |a| Earlier::mk(node_grows(g, h, m, f, w, a.is), a.args)
+            }
+        }
+    }
+
+    theorem class_grows(p: Property, g, h, vals, ws: Table<Value>, m: Grows(g, h), l: Grows(vals, ws), n: Nat, c: Class(p), i: ClassIs(p, g, vals, n, c)): ClassIs(p, h, ws, n, c) { ClassIs::mk(i.v, m(n, _, i.here), i.known, nodes_grow(g, h, m, c.forms, _, i.forms), maybe_grows(g, h, m, c.cheap, _, i.cheap), at_grows(g, h, m, c.head, _, i.head), at_grows(vals, ws, l, c.held, _, i.held), ready_grows(g, h, m, n, c.first, c.held, _, i.ready)) }
 
     // More values in scope change nothing.
     theorem holds_later(p: Property, g, vals, ws: Table<Value>, l: Grows(vals, ws), G: Graph(p), h: Holds(p, g, vals, G)): Holds(p, g, ws, G) { Holds::mk(h.size, |n, c, q| class_grows(p, g, g, vals, ws, grows_self(g), l, n, c, h.each(n, c, q))) }
