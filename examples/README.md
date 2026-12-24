@@ -29,6 +29,8 @@ its user would want. They use [`std::world`](../lib/std/world), which is explain
 |---|---|
 | [`cat.hthr`](world/cat.hthr) | Files one after the other, where one may be missing |
 | [`grep.hthr`](world/grep.hthr) | The lines with a word in them, of a file larger than memory |
+| [`wc.hthr`](world/wc.hthr) | Lines, words and bytes, wherever the input is cut into pieces |
+| [`ask.hthr`](world/ask.hthr) | A question that is asked until the answer is a number |
 
 [`language_tour.hthr`](../book/src/examples/language_tour.hthr) and the
 [propositions world](../web/worlds/propositions.hthr) also check.
