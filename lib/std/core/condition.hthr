@@ -138,3 +138,32 @@ namespace Condition {
         }
     }
 }
+
+// # One proof for `b == true`
+fn Bool::again(b: Bool, p: true == b) → true == b {
+    match b generalizing (p) {
+        true => Refl(),
+        false => p
+    }
+}
+
+theorem Bool::again_is(p: true == true): p == Refl(true) { J(λ b p => p == Bool::again(b, p), Refl(), p) }
+
+theorem Bool::yes_unique({ b: Bool }, p, q: b == true): p == q {
+    match b generalizing (p, q) {
+        true => trans(p, Refl(true), q, Bool::again_is(p), sym(q, Refl(true), Bool::again_is(q))),
+        false => impossible_ft(p)
+    }
+}
+
+namespace Condition {
+    // Where both hold, `a && b` holds.
+    theorem also_yes_at(b: Bool, then: b == true → Bool, x: Bool, e: b == x, h: b == true, holds: then(h) == true): also_at(b, then, x, e) == true {
+        match x generalizing (e) {
+            true => J(λ e _ => then(e) == true, holds, Bool::yes_unique(h, e)),
+            false => impossible_ft(trans(false, b, true, sym(b, false, e), h))
+        }
+    }
+
+    theorem also_yes(b: Bool, then: b == true → Bool, h: b == true, holds: then(h) == true): also(b, then) == true { also_yes_at(b, then, b, Refl(), h, holds) }
+}

@@ -1,0 +1,139 @@
+// Loops that say themselves how they collect and what they add. `Loop::each_in_lanes` and
+// `Loop::count_in_lanes` are used without either, and the search for the laws comes after.
+import std::data::lanes;
+
+fn plain(xs: List<u64>) → u64 {
+    let mut total = 0;
+    for x in xs {
+        total := total + x;
+    }
+    total
+}
+
+theorem plain_found(xs: List<u64>, fits: len(xs) < pow(2, 64)): ∃ fast: u64, plain(xs) = fast { ⟨_, Loop::each_in_lanes(4, by omega, xs, 0, fits)⟩ }
+
+// Into a wider total.
+theorem wider_found(xs: List<u32>, fits: len(xs) < pow(2, 64)): ∃ fast: u64, Words::sum(xs) = fast { ⟨_, Loop::each_in_lanes(4, by omega, xs, 0, fits)⟩ }
+
+// Neighbours first.
+theorem bytes_found(xs: List<u8>, fits: len(xs) < pow(2, 64)): ∃ fast: u64, Bytes::total(xs) = fast { ⟨_, Loop::each_in_groups(4, 8, by omega, xs, 0, fits)⟩ }
+
+fn ones(xs: List<u64>) → u64 {
+    let mut total = 0;
+    for x in xs {
+        total := total + x.popcount();
+    }
+    total
+}
+
+theorem ones_found(xs: List<u64>, fits: len(xs) < pow(2, 64)): ∃ fast: u64, ones(xs) = fast { ⟨_, Loop::each_in_lanes(4, by omega, xs, 0, fits)⟩ }
+
+// `k` is only known when the program runs.
+fn scaled(k: u64, xs: List<u64>) → u64 {
+    let mut total = 0;
+    for x in xs {
+        total := total + k * x;
+    }
+    total
+}
+
+theorem scaled_found(k: u64, xs: List<u64>, fits: len(xs) < pow(2, 64)): ∃ fast: u64, scaled(k, xs) = fast { ⟨_, Loop::each_in_lanes(4, by omega, xs, 0, fits)⟩ }
+
+// Another operation than `+`, although `+` is the first one with laws for `u64`.
+fn both(xs: List<u64>) → u64 {
+    let mut h = 0;
+    for x in xs {
+        h := h ⊕ x;
+    }
+    h
+}
+
+theorem both_found(xs: List<u64>, fits: len(xs) < pow(2, 64)): ∃ fast: u64, both(xs) = fast { ⟨_, Loop::each_in_lanes(4, by omega, xs, 0, fits)⟩ }
+
+fn marked(xs: List<u64>, mask: u64) → u64 {
+    let mut found = 0;
+    for x in xs {
+        found := found | (x & mask);
+    }
+    found
+}
+
+theorem marked_found(xs: List<u64>, mask: u64, fits: len(xs) < pow(2, 64)): ∃ fast: u64, marked(xs, mask) = fast { ⟨_, Loop::each_in_lanes(4, by omega, xs, 0, fits)⟩ }
+
+fn largest(xs: List<u32>) → u32 {
+    let mut most = 0;
+    for x in xs {
+        most := BitVec::umax(most, x);
+    }
+    most
+}
+
+theorem largest_found(xs: List<u32>, fits: len(xs) < pow(2, 64)): ∃ fast: u32, largest(xs) = fast { ⟨_, Loop::each_in_lanes(8, by omega, xs, 0, fits)⟩ }
+
+// By places, with two lists.
+theorem dot_found(m: Nat, xs, ys: List<u32>, p: m <= len(xs), q: m <= len(ys), fits: m < pow(2, 64)): ∃ fast: u64, Words::dot(m, xs, ys, p, q) = fast { ⟨_, Loop::count_in_lanes(4, m, by omega, 0, fits)⟩ }
+
+// # Loops that write
+// The equation finds `xs[i] + ys[i]`. If a loop looks at what is there now, the change is given.
+fn added(xs, ys: List<u32>, h: len(xs) = len(ys), out: Buffer(u32, len(xs))) → Buffer(u32, len(xs)) {
+    let mut out = out;
+    for i in len(xs) {
+        out[i] := xs[i] + ys[i];
+    }
+    out
+}
+
+fn masked(m: Nat, key: u32, out: Buffer(u32, m)) → Buffer(u32, m) {
+    let mut out = out;
+    for i in m {
+        out[i] := out[i] ⊕ key;
+    }
+    out
+}
+
+theorem added_found(xs, ys: List<u32>, h: len(xs) = len(ys), out: Buffer(u32, len(xs)), fits: len(xs) < pow(2, 64)): ∃ fast: Buffer(u32, len(xs)), added(xs, ys, h, out) = fast { ⟨_, Loop::write_in_lanes(4, _, by omega, out, fits)⟩ }
+
+theorem masked_found(m: Nat, key: u32, out: Buffer(u32, m), fits: m < pow(2, 64)): ∃ fast: Buffer(u32, m), masked(m, key, out) = fast { ⟨_, Loop::change_in_lanes(4, m, by omega, out, λ i h x => x ⊕ key, fits)⟩ }
+
+// What a compiler makes of one block of it.
+theorem masked_block(m, i: Nat, key: u32, there: i + 4 <= m, now: Lanes(4, u32)): Lanes::change(4, m, λ i h x => x ⊕ key, i, there, now) = Lanes::both(BitVec::word_xor(32), now, Lanes::all(4, key)) {
+    chain(Lanes::of_both(BitVec::word_xor(32), _, λ _ _ => key), eq_congr(cong_fn(Lanes::both(BitVec::word_xor(32)), Lanes::of_lanes(now)), Lanes::of_all(key)))
+}
+
+// # Loops that search
+fn find_byte(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= len(xs)) → u64 {
+    let mut i = 0;
+    while i < n && xs[i] != c {
+        i := i + 1;
+    }
+    i
+}
+
+fn spaces(xs: List<u8>, from: u64, fits: len(xs) < pow(2, 64)) → u64 {
+    let mut i = from;
+    while i.toNat() < len(xs) && (xs[i] == 32 || xs[i] == 9) {
+        i := i + 1;
+    }
+    i
+}
+
+fn same_for(xs, ys: List<u32>, n: u64, h: n.toNat() <= len(xs), h': n.toNat() <= len(ys)) → u64 {
+    let mut i = 0;
+    while i < n && xs[i] == ys[i] {
+        i := i + 1;
+    }
+    i
+}
+
+theorem find_byte_found(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= len(xs)): ∃ fast: u64, find_byte(xs, n, c, fits) = fast { ⟨_, Loop::search_in_lanes(32, by omega, 0, by omega)⟩ }
+
+theorem spaces_found(xs: List<u8>, from: u64, fits: len(xs) < pow(2, 64)): ∃ fast: u64, spaces(xs, from, fits) = fast { ⟨_, Loop::search_in_lanes(32, by omega, from, fits)⟩ }
+
+theorem same_for_found(xs, ys: List<u32>, n: u64, h: n.toNat() <= len(xs), h': n.toNat() <= len(ys)): ∃ fast: u64, same_for(xs, ys, n, h, h') = fast { ⟨_, Loop::search_in_lanes(8, by omega, 0, by omega)⟩ }
+
+// A block of `find_byte` is one load, a comparison with the same value everywhere, and `not` twice.
+theorem find_byte_block(xs: List<u8>, n, i: u64, c: u8, within: n.toNat() <= len(xs), there: i.toNat() + 32 <= n.toNat()):
+    Lanes::stops(32, n.toNat(), by omega, λ i e => ! BitVec::eq_bit(at(xs, i.toNat(), le_trans(_, _, _, Condition::yes(Nat::le_decide(), e), within)), c), i, there) = Lanes::each(λ x => ! ! BitVec::eq_bit(x, c), Lanes::load(xs, i.toNat(), 32, by omega))
+{
+    chain(Lanes::of_each(λ x => ! ! BitVec::eq_bit(x, c), _), cong_fn(Lanes::each(λ x => ! ! BitVec::eq_bit(x, c)), Lanes::of_load_at(xs, n.toNat(), by omega, within, i, there)))
+}

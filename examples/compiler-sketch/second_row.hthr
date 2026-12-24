@@ -1,0 +1,224 @@
+// The second row of registers, tried beside the compiler. Nothing in `lib/native` imports this file.
+//
+// The compiler's states map a number to a word of 64 bits: 0 to 14 are the registers, and the slots of the
+// stack come after them. Here a register of 128 bits is two places next to each other, above the slots.
+// So a state needs no second part, and what is proved about words at places holds for halves too.
+//
+// `docs/native/vectors-in-the-source.md` has the whole design.
+import std::core;
+import std::core::bool::{ impossible_ft };
+import std::core::loop::{ chain, flip };
+import std::data::lanes::core;
+import std::num;
+import std::num::nat::{ mul };
+import std::tactic;
+import x86::Arith::Lanes;
+import x86::Arith::Packed;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Config::Feature;
+import x86::Init::Basic;
+import x86::State::Regs;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::Syntax::VecShape;
+import x86::Thread::Act;
+import x86::Thread::Asm;
+import x86::Thread::Bytes;
+import x86::Thread::Follow;
+import x86::Thread::Follows::{ Meets };
+import x86::Thread::LaneRegs;
+import x86::Thread::Limbs;
+import x86::Thread::Made;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Rules;
+import x86::Thread::Tree;
+import x86::Thread::TwoWords;
+import x86::Thread::VecRecipe;
+import x86::Thread::Vecs;
+import x86::Thread::View;
+import x86::Thread::View::{ View };
+import native::machine::frame;
+import native::machine::does;
+import native::machine::does::{ Native::Does };
+import native::machine::ins;
+
+namespace Native {
+    namespace SecondRow {
+        // # A register is two places
+        // Register `x`, in a frame with `n` slots.
+        fn place(n: Nat, x: Xmm) → Nat { 15 + n + mul(2, Xmm::number(x)) }
+
+        fn both_at(s: Mach, p: Nat) → Bits(128) { TwoWords::joined(s.at(p), s.at(Succ(p))) }
+
+        fn put_both(s: Mach, p: Nat, x: Bits(128)) → Mach { Mach::set(Mach::set(s, p, TwoWords::lower(x)), Succ(p), TwoWords::upper(x)) }
+
+        // The view has in its second row what the state has above the slots.
+        fn Row(n: Nat, s: Mach, v: View) → Sort { ∀ x: Xmm, both_at(s, place(n, x)) = Ymm::low(Vecs::get(v.vec, x)) }
+
+        // In the compiler this would be one more field of `Holds`.
+        record HoldsAll(own: Rights, f: Frame(own), s: Mach, v: View) {
+            old: Holds(own, f, s, v),
+            row: Row(f.slots, s, v)
+        }
+
+        // # What the compiler does today leaves the second row alone
+        // A new value in a register or a slot.
+        theorem row_elsewhere({ n: Nat }, { s: Mach }, { v, w: View }, h: Row(n, s, v), l: Nat, below_: l < 15 + n, x: Bits(64), same_: w.vec = v.vec): Row(n, Mach::set(s, l, x), w) {
+            λ r => {
+                let p := place(n, r);
+                have low: put(s.at, l, x)(p) = s.at(p) := put_other(s.at, l, p, x, λ e => by omega);
+                have high: put(s.at, l, x)(Succ(p)) = s.at(Succ(p)) := put_other(s.at, l, Succ(p), x, λ e => by omega);
+                chain(eq_congr(cong_fn(TwoWords::joined, low), high), chain(h(r), cong_fn(λ vec => Ymm::low(Vecs::get(vec, r)), flip(same_))))
+            }
+        }
+
+        // The other way round: places above the slots mean nothing to what is there today.
+        theorem holds_above({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), p: Nat, above: 15 + f.slots <= p, x: Bits(64), vec': Vecs): Holds(own, f, Mach::set(s, p, x), v with { vec = vec' }) {
+            Holds::mk(λ l small => chain(h.regs(l, small), cong_fn(λ x => Some(x), flip(put_other(s.at, p, l, x, λ e => by omega)))), h.sp, λ j small => chain(h.slots(j, small), flip(put_other(s.at, p, 15 + j, x, λ e => by omega))), h.mem, h.kept)
+        }
+
+        // # A new value in the second row
+        theorem set_row({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: HoldsAll(own, f, s, v), r: Xmm, x: Bits(128), y: Ymm, low: Ymm::low(y) = x): HoldsAll(own, f, put_both(s, place(f.slots, r), x), v with { vec = Vecs::set(v.vec, r, y) }) {
+            let p := place(f.slots, r);
+            let s1 := Mach::set(s, p, TwoWords::lower(x));
+            HoldsAll(
+                old = holds_above(holds_above(h.old, p, by omega, TwoWords::lower(x), v.vec), Succ(p), by omega, TwoWords::upper(x), Vecs::set(v.vec, r, y)),
+                row = λ k => {
+                    let q := place(f.slots, k);
+                    let found := λ(b: Bool) => if b { y } else { Vecs::get(v.vec, k) };
+                    have now: Vecs::get(Vecs::set(v.vec, r, y), k) = found(beq(Xmm::number(k), Xmm::number(r))) := Vecs::get_set(v.vec, r, y, k);
+                    match bool_dec(beq(Xmm::number(k), Xmm::number(r))) {
+                        Inl(yes) => {
+                            have e: Xmm::number(k) = Xmm::number(r) := same_sound(_, _, yes);
+                            have to: q = p := cong_fn(λ i => 15 + f.slots + mul(2, i), e);
+                            have a: put(s1.at, Succ(p), TwoWords::upper(x))(p) = TwoWords::lower(x) := chain(put_other(s1.at, Succ(p), p, TwoWords::upper(x), λ e => by omega), put_same(s.at, p, TwoWords::lower(x)));
+                            have b: put(s1.at, Succ(p), TwoWords::upper(x))(Succ(p)) = TwoWords::upper(x) := put_same(s1.at, Succ(p), TwoWords::upper(x));
+                            have there: both_at(put_both(s, p, x), p) = x := chain(eq_congr(cong_fn(TwoWords::joined, a), b), TwoWords::again(x));
+                            chain(cong_fn(both_at(put_both(s, p, x)), to), chain(there, chain(flip(low), cong_fn(Ymm::low, flip(chain(now, cong_fn(found, yes)))))))
+                        },
+                        Inr(no) => {
+                            have apart: Xmm::number(k) = Xmm::number(r) → Empty := ne_of_same(_, _, no);
+                            let keep := λ(i: Nat)(first: p = i → Empty)(second: Succ(p) = i → Empty) => chain(put_other(s1.at, Succ(p), i, TwoWords::upper(x), second), put_other(s.at, p, i, TwoWords::lower(x), first));
+                            have a: put(s1.at, Succ(p), TwoWords::upper(x))(q) = s.at(q) := keep(q, λ e => apart(by omega), λ e => by omega);
+                            have b: put(s1.at, Succ(p), TwoWords::upper(x))(Succ(q)) = s.at(Succ(q)) := keep(Succ(q), λ e => by omega, λ e => apart(by omega));
+                            chain(eq_congr(cong_fn(TwoWords::joined, a), b), chain(h.row(k), cong_fn(Ymm::low, flip(chain(now, cong_fn(found, no))))))
+                        }
+                    }
+                }
+            )
+        }
+
+        // # Instructions
+        // For any two registers, and for any function of two operands. So PADDD, PXOR, PCMPEQB, PSHUFB, PADDQ
+        // and the rest of the family are one theorem.
+        theorem named(x: Xmm): Xmm::of(Xmm::reg(x)) = Some(x) {
+            match x {
+                x0 => Refl(),
+                x1 => Refl(),
+                x2 => Refl(),
+                x3 => Refl(),
+                x4 => Refl(),
+                x5 => Refl(),
+                x6 => Refl(),
+                x7 => Refl(),
+                x8 => Refl(),
+                x9 => Refl(),
+                x10 => Refl(),
+                x11 => Refl(),
+                x12 => Refl(),
+                x13 => Refl(),
+                x14 => Refl(),
+                x15 => Refl()
+            }
+        }
+
+        fn whole_part → Span { Span::vec(Length::v128) }
+
+        theorem reads_row({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: HoldsAll(own, f, s, v), r: Xmm, Q: Bits(128) → View → Sort, then: Q(both_at(s, place(f.slots, r)), v)): Does(own, Act::part(whole_part(), Xmm::reg(r)), v, Q) {
+            eq_subst_l(λ(o: Option<Xmm>) => Pair<Meets(own, (Act::partOf(o, whole_part(), v)).needs), Q((Act::partOf(o, whole_part(), v)).value, (Act::partOf(o, whole_part(), v)).view)>, named(r), ((), eq_subst_r(λ x => Q(x, v), h.row(r), then)))
+        }
+
+        theorem writes_row({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: HoldsAll(own, f, s, v), r: Xmm, x: Bits(128), Q: Unit → View → Sort, then: ∀ w: View, HoldsAll(own, f, put_both(s, place(f.slots, r), x), w) → Q((), w)): Does(own, Act::setVec(Encoding::legacy, Length::v128, Xmm::reg(r), x), v, Q) {
+            eq_subst_l(λ(o: Option<Xmm>) => Pair<Meets(own, (Act::setVecOf(o, Encoding::legacy, Length::v128, x, v)).needs), Q((Act::setVecOf(o, Encoding::legacy, Length::v128, x, v)).value, (Act::setVecOf(o, Encoding::legacy, Length::v128, x, v)).view)>, named(r), ((), then(_, set_row(h, r, x, _, Refl()))))
+        }
+
+        // What an instruction with the function `F` makes.
+        fn made(F: VecFn, s: Mach, p, q: Nat) → Bits(128) { F(128, both_at(s, p), both_at(s, p), both_at(s, q)) }
+
+        theorem two_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: HoldsAll(own, f, s, v), sse: List::contains(own.features, Feature::sse2) = true, u: Undefined, d, l: Xmm, lane: Size, F: VecFn):
+            Does(own, Act::dispatched(u, ExecUnit::simd(Encoding::legacy), Operands::recipe(Packed::operands(|x| x, lane, Packed::legacy(Xmm::reg(d), VecMem::reg(Xmm::reg(l)))), Shape::faultSuppression, F)), v, λ _ w => HoldsAll(own, f, put_both(s, place(f.slots, d), made(F, s, place(f.slots, d), place(f.slots, l))), w))
+        {
+            have same_: ∀ D, L: Bits(128), Made::by (Operands::applied(F, 128, 128), (D, (D, (L, ())))) = F(128, D, D, L) := λ D L => Operands::applied_is(F, D, D, L);
+            Does::bind(_, _, v, _, ((sse, ()), Does::bind(_, _, v, _, reads_row(h, l, _, Does::bind(_, _, v, _, reads_row(h, d, _, Does::bind(_, _, v, _, reads_row(h, d, _, Does::bind(_, _, v, _, ((), writes_row(h, d, _, _, λ w g => eq_subst_r(λ x => HoldsAll(own, f, put_both(s, place(f.slots, d), x), w), same_(_, _), g))))))))))))
+        }
+
+        // PADDB, PADDW, PADDD, PADDQ, PSUB, PAND, POR, PXOR, PMIN, PMAX, PMULLW and so on.
+        theorem lanes_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: HoldsAll(own, f, s, v), sse: List::contains(own.features, Feature::sse2) = true, u: Undefined, op: PackedOp, lane: Size, d, l: Xmm):
+            Does(own, Act::run(u, Asm::simd(op, lane, d, l)), v, λ _ w => HoldsAll(own, f, put_both(s, place(f.slots, d), Lanes::zipLanes(Size::bits(lane), |a, b| PackedOp::apply(a, b, op), both_at(s, place(f.slots, d)), both_at(s, place(f.slots, l)))), w))
+        { two_does(h, sse, u, d, l, lane, |_, _| Lanes::zipLanes(Size::bits(lane), |a, b| PackedOp::apply(a, b, op))) }
+
+        // # To the stack and back
+        // Two slots next to each other hold a register, with the same two words. So where a value of 128 bits
+        // is, is said in the same way for a register and for the stack.
+        theorem eight_more(j: Nat): 8 * Succ(j) = 8 * j + 8 { by omega }
+
+        theorem slots_there({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), j: Nat, room: Succ(j) < f.slots): Bytewise::word(v.mem, 128, 16, slot_at(f, j)) = both_at(s, 15 + j) {
+            have next: slot_at(f, Succ(j)) = slot_at(f, j) + bv(8, 64) := chain(cong_fn(λ d => f.sp + bv(d, 64), eight_more(j)), flip(Linear::plus_plus(f.sp, 8 * j, 8)));
+            chain(flip(TwoWords::read(v.mem, slot_at(f, j))), eq_congr(cong_fn(TwoWords::joined, h.slots(j, by omega)), chain(cong_fn(Bytewise::word(v.mem, 64, 8), flip(next)), h.slots(Succ(j), room))))
+        }
+
+        theorem slots_inside({ own: Rights }, f: Frame(own), j: Nat, room: Succ(j) < f.slots): Rights::Writes(own, Range::mk(slot_at(f, j), 16)) {
+            have starts: slot_at(f, j) = f.low + bv(8 * f.under + 8 * j, 64) := chain(cong_fn(λ a => a + bv(8 * j, 64), f.starts), Linear::plus_plus(f.low, 8 * f.under, 8 * j));
+            λ a there => f.writes(a, Range::part(f.low, 8 * (f.under + f.slots), 8 * f.under + 8 * j, 16, by omega, a, eq_subst_r(λ p => Range::Has(Range::mk(p, 16), a), starts, there)))
+        }
+
+        // The same view with its memory said in another way.
+        theorem holds_bytes({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, { m: Bytewise }, h: Holds(own, f, s, v with { mem = m }), m': Bytewise, same_: ∀ a: Linear, m'(a) = m(a)): Holds(own, f, s, v with { mem = m' }) {
+            Holds::mk(h.regs, h.sp, λ j small => chain(Bytewise::same_word(m', m, 64, 8, slot_at(f, j), λ a _ => same_(a)), h.slots(j, small)), λ a out => chain(same_(a), h.mem(a, out)), h.kept)
+        }
+
+        // MOVDQU from a register to its two slots.
+        theorem save_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: HoldsAll(own, f, s, v), sse: List::contains(own.features, Feature::sse2) = true, u: Undefined, j: Nat, room: Succ(j) < f.slots, r: Xmm):
+            Does(own, Act::run(u, Asm::movdquStore(slot_address(15 + j), r)), v, λ _ w => HoldsAll(own, f, put_both(s, 15 + j, both_at(s, place(f.slots, r))), w))
+        {
+            let x := both_at(s, place(f.slots, r));
+            have next: slot_at(f, Succ(j)) = slot_at(f, j) + bv(8, 64) := chain(cong_fn(λ d => f.sp + bv(d, 64), eight_more(j)), flip(Linear::plus_plus(f.sp, 8 * j, 8)));
+            let one := holds_slot(h.old, j, by omega, TwoWords::lower(x));
+            let two := holds_slot(one, Succ(j), room, TwoWords::upper(x));
+            let whole := Bytewise::write(v.mem, 16, slot_at(f, j), x);
+            have old: Holds(own, f, put_both(s, 15 + j, x), v with { mem = whole }) := holds_bytes(two, whole, λ a => chain(TwoWords::write(v.mem, slot_at(f, j), x, a), cong_fn(λ p => Bytewise::write(Bytewise::write(v.mem, 8, slot_at(f, j), TwoWords::lower(x)), 8, p, TwoWords::upper(x))(a), flip(next))));
+            have row: Row(f.slots, put_both(s, 15 + j, x), v with { mem = whole }) := row_elsewhere(row_elsewhere(h.row, 15 + j, by omega, TwoWords::lower(x), Refl()), 15 + Succ(j), by omega, TwoWords::upper(x), Refl());
+            Does::bind(_, _, v, _, ((sse, ()), Does::bind(_, _, v, _, ((), Does::bind(_, _, v, _, reads_row(h, r, _, Does::bind(_, _, v, _, Does::near_address(Gpr::rsp, _, f.sp, v, _, cong_fn(λ x => Some(x), h.old.sp), ((Rights::writing(slot_at(f, j), 16, slots_inside(f, j, room)), ()), HoldsAll(old = old, row = row))))))))))
+        }
+
+        // MOVDQU from any address that somebody finds.
+        theorem load_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: HoldsAll(own, f, s, v), sse: List::contains(own.features, Feature::sse2) = true, u: Undefined, r: Xmm, a: Address, la: Linear, x: Bits(128), finds: ∀ Q: Linear → View → Sort, Q(la, v) → Does(own, Act::address(a), v, Q), may: Rights::Reads(own, Range::mk(la, 16)), value: Bytewise::word(v.mem, 128, 16, la) = x):
+            Does(own, Act::run(u, Asm::movdqu(r, a)), v, λ _ w => HoldsAll(own, f, put_both(s, place(f.slots, r), x), w))
+        {
+            let done := λ(_: Unit)(w: View) => HoldsAll(own, f, put_both(s, place(f.slots, r), x), w);
+            have written: Does(own, Act::setVec(Encoding::legacy, Length::v128, Xmm::reg(r), Bytewise::word(v.mem, 128, 16, la)), v, done) := writes_row(h, r, _, _, λ w g => eq_subst_r(λ x => HoldsAll(own, f, put_both(s, place(f.slots, r), x), w), value, g));
+            have loaded: Does(own, Act::loadSpan(whole_part(), la), v, λ y w => Does(own, Act::setVec(Encoding::legacy, Length::v128, Xmm::reg(r), y), w, done)) := ((Rights::reading(la, 16, may), ()), written);
+            Does::bind(_, _, v, _, ((sse, ()), Does::bind(_, _, v, _, ((), Does::bind(_, _, v, _, Does::bind(_, _, v, _, finds(_, loaded)))))))
+        }
+
+        // Back from its two slots.
+        theorem back_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: HoldsAll(own, f, s, v), sse: List::contains(own.features, Feature::sse2) = true, u: Undefined, j: Nat, room: Succ(j) < f.slots, r: Xmm):
+            Does(own, Act::run(u, Asm::movdqu(r, slot_address(15 + j))), v, λ _ w => HoldsAll(own, f, put_both(s, place(f.slots, r), both_at(s, 15 + j)), w))
+        { load_does(h, sse, u, r, slot_address(15 + j), slot_at(f, j), _, λ Q then => Does::near_address(Gpr::rsp, _, f.sp, v, Q, cong_fn(λ x => Some(x), h.old.sp), then), λ a there => Inr(slots_inside(f, j, room, a, there)), slots_there(h.old, j, room)) }
+
+        // # A value of lanes in as many registers as it needs
+        // Register `q` of it has `p` lanes, and its two words are at `places(q)`.
+        fn Shows(n, w, p, count: Nat, x: Lanes(n, Bits(w)), places: Nat → Nat, s: Mach) → Sort { ∀ q: Nat, q < count → InLanes(x, mul(q, p), p, both_at(s, places(q))) }
+
+        // So "this on each lane" is one instruction for each register, for any number of lanes.
+        theorem both_shows({ n, w, p, count: Nat }, f: Bits(w) → Bits(w) → Bits(w), { x, y: Lanes(n, Bits(w)) }, { xs, ys, zs: Nat → Nat }, { s, t: Mach }, h: Shows(n, w, p, count, x, xs, s), g: Shows(n, w, p, count, y, ys, s), room: p <= 128 / w, done: ∀ q: Nat, q < count → both_at(t, zs(q)) = Lanes::zipLanes(w, f, both_at(s, xs(q)), both_at(s, ys(q)))): Shows(n, w, p, count, Lanes::both(f, x, y), zs, t) {
+            λ q small => InLanes::same(done(q, small), InLanes::both(f, h(q, small), g(q, small), room))
+        }
+    }
+}

@@ -1,5 +1,6 @@
 // `n` values side by side, and what it means that they are the values for `n` places.
 import std::core::loop::{ chain, flip };
+import std::num::eq_unique;
 import std::number::division;
 import std::word;
 import super::list::total;
@@ -50,7 +51,68 @@ theorem Lanes::lane_both<A, B, C>({ n: Nat }, f: A → B → C, x: Lanes(n, A), 
     at_of_nth(_, j, _, _, nth_pairwise(f, _, _, j, at_nth(x.items, j, _), at_nth(y.items, j, _)))
 }
 
+// # Values from a rule
+// `value(0)`, `value(1)` and so on.
+fn list_of<A>(n: Nat, value: (j: Nat) → j < n → A) → List<A> {
+    match n generalizing (value) {
+        Zero => Nil,
+        Succ(n) with (others) => Cons(value(0, by omega), others(λ j h => value(Succ(j), by omega)))
+    }
+}
+
+theorem len_list_of<A>(n: Nat, value: (j: Nat) → j < n → A): len(list_of(n, value)) = n {
+    match n generalizing (value) {
+        Zero => Refl(),
+        Succ(n) with (others) => cong_fn(λ k => Succ(k), others(_))
+    }
+}
+
+theorem nth_list_of<A>(n: Nat, value: (j: Nat) → j < n → A, j: Nat, h: j < n): nth(list_of(n, value), j) = Some(value(j, h)) {
+    match n generalizing (value, j, h) {
+        Zero => false_elim(by omega),
+        Succ(n) with (others) => match j {
+            Zero => cong_fn(λ g => Some(value(0, g)), le_unique(_, _, _, h)),
+            Succ(j) => chain(others(λ j h => value(Succ(j), by omega), j, by omega), cong_fn(λ g => Some(value(Succ(j), g)), le_unique(_, _, _, h)))
+        }
+    }
+}
+
+fn Lanes::of<A>(n: Nat, value: (j: Nat) → j < n → A) → Lanes(n, A) { Lanes::mk(list_of(n, value), len_list_of(n, value)) }
+
+// What the values are made with goes through to the lanes. So a compiler can turn the rule for one
+// value into operations on all of them.
+namespace Lanes({ n: Nat }) {
+    theorem same_items<A>(x: Lanes(n, A), { ys: List<A> }, e: x.items = ys): ∀ full: len(ys) = n, x = Lanes::mk(ys, full) {
+        J(λ ys _ => ∀ full: len(ys) = n, x = Lanes::mk(ys, full), λ full => cong_fn(λ p => Lanes::mk(x.items, p), Nat::eq_unique(x.full, full)), e)
+    }
+
+    theorem of_is<A>(value: (j: Nat) → j < n → A, x: Lanes(n, A), all: ∀ j: Nat, ∀ h: j < n, nth(x.items, j) = Some(value(j, h))): of(n, value) = x {
+        let ys := list_of(n, value);
+        flip(same_items(x, flip(ext_nth(ys, x.items, chain(len_list_of(n, value), flip(x.full)), λ j h => {
+            have inside: j < n := {
+                rw(flip(len_list_of(n, value)));
+                h
+            };
+            chain(nth_list_of(n, value, j, inside), flip(all(j, inside)))
+        })), len_list_of(n, value)))
+    }
+
+    theorem of_lanes<A>(x: Lanes(n, A)): of(n, λ j h => x.lane(j, h)) = x { of_is(_, _, λ j h => at_nth(x.items, j, _)) }
+
+    theorem of_all<A>(x: A): of(n, λ _ _ => x) = all(n, x) { of_is(_, _, λ j h => nth_replicate(x, n, j, h)) }
+
+    theorem of_each<A, B>(f: A → B, x: (j: Nat) → j < n → A): of(n, λ j h => f(x(j, h))) = each(f, of(n, x)) { of_is(_, _, λ j h => nth_map_some(_, f, j, _, nth_list_of(n, x, j, h))) }
+
+    theorem of_both<A, B, C>(f: A → B → C, x: (j: Nat) → j < n → A, y: (j: Nat) → j < n → B): of(n, λ j h => f(x(j, h), y(j, h))) = both(f, of(n, x), of(n, y)) { of_is(_, _, λ j h => nth_pairwise(f, _, _, j, nth_list_of(n, x, j, h), nth_list_of(n, y, j, h))) }
+
+    // Whatever proves that the places are there.
+    theorem of_load<A>(xs: List<A>, i: Nat, there: i + n <= len(xs), { one: ∀ j: Nat, j < n → i + j < len(xs) }): of(n, λ j h => at(xs, i + j, one(j, h))) = load(xs, i, n, there) { of_is(_, _, λ j h => chain(nth_load(xs, i, n, there, j, h), at_nth(xs, i + j, one(j, h)))) }
+}
+
 // # From one place to `n`
+// Place `j` of a block is a place. This fact has a name, since statements contain it.
+theorem Lanes::in_block({ i, j, n, m: Nat }, there: i + n <= m, less: j < n): i + j < m { by omega }
+
 // `block(i)` holds the values for the places from `i` on.
 fn Gives<A>(n, m: Nat, value: (i: Nat) → i < m → A, block: (i: Nat) → i + n <= m → Lanes(n, A)) → Sort {
     ∀ i, j: Nat, ∀ there: i + n <= m, ∀ h: i + j < m, j < n → nth((block(i, there)).items, j) = Some(value(i + j, h))
@@ -58,6 +120,10 @@ fn Gives<A>(n, m: Nat, value: (i: Nat) → i < m → A, block: (i: Nat) → i + 
 
 namespace Gives<A>(n, m: Nat) {
     theorem all(x: A): Gives(n, m, λ _ _ => x, λ _ _ => Lanes::all(n, x)) { λ i j there h less => nth_replicate(x, n, j, less) }
+
+    theorem of(value: (i: Nat) → i < m → A): Gives(n, m, value, λ i there => Lanes::of(n, λ j less => value(i + j, Lanes::in_block(there, less)))) {
+        λ i j there h less => chain(nth_list_of(n, λ j less => value(i + j, Lanes::in_block(there, less)), j, less), cong_fn(λ g => Some(value(i + j, g)), le_unique(_, _, _, h)))
+    }
 
     // Whatever proves that the places are there.
     theorem load(xs: List<A>, { one: ∀ i: Nat, i < m → i < len(xs) }, { many: ∀ i: Nat, i + n <= m → i + n <= len(xs) }): Gives(n, m, λ i h => at(xs, i, one(i, h)), λ i there => Lanes::load(xs, i, n, many(i, there))) {
