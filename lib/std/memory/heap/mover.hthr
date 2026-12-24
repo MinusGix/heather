@@ -1,14 +1,18 @@
 // Who puts pages side by side that lie apart.
 //
 // When the free pages of a heap are scattered, it can still give a block of many pages, if
-// somebody moves them. The heap says which pages, and where to. On Linux:
+// somebody moves them. The heap says which pages, and where to:
 //
-//     place(k)       mmap      a place for `k` pages side by side. Nothing is there yet
-//     out(p, b, i)   mremap    page `p` of the heap is now the `i`-th page of the place `b`
-//     back(b, i, p)  mremap    and now it is page `p` of the heap again
-//     done(b, k)     munmap    nobody needs the place `b` for `k` pages any more
+//     place(k)             a place for `k` pages side by side, which nobody has
+//     out(words, p, b, i)  page `p` of the heap is now the `i`-th page of the place `b`
+//     back(words, b, i, p) and now it is page `p` of the heap again
+//     done(b, k)           nobody needs the place `b` for `k` pages any more
 //
-// Places are counted in words from the beginning of the heap, and lie behind it.
+// `words` are the words of the heap. The heap lends them, since a page that has moved leaves
+// something else behind: on Linux, zeros. Places are counted in words from the beginning of
+// the heap, and lie behind it.
+//
+// `Alone` moves nothing, and `Shelves` lets Linux do it.
 import std::word;
 import std::num;
 import std::memory::lists;
@@ -17,10 +21,21 @@ class Mover<M> {
     // How many pages may have a place at one time.
     most: u64,
     place: &mut M → u64 → u64,
-    out: &mut M → u64 → u64 → u64 → Unit,
-    back: &mut M → u64 → u64 → u64 → Unit,
+    out: &mut M → &mut List<u64> → u64 → u64 → u64 → Unit,
+    back: &mut M → &mut List<u64> → u64 → u64 → u64 → Unit,
     done: &mut M → u64 → u64 → Unit,
+    // The heap has as many words as before.
+    long_out: ∀ m: M, ∀ words: List<u64>, ∀ p, b, i: u64, len((out(m, words, p, b, i)).snd) = len(words),
+    long_back: ∀ m: M, ∀ words: List<u64>, ∀ b, i, p: u64, len((back(m, words, b, i, p)).snd) = len(words),
 }
+
+// Nothing is different but the words of the `k` pages from page `p` on.
+struct OnlyPages(xs, after: List<u64>, p, k: Nat) {
+    long: len(after) = len(xs),
+    others: ∀ i: Nat, i < 512 * p ∨ 512 * (p + k) <= i → nth(after, i) = nth(xs, i)
+}
+
+theorem OnlyPages::none(xs: List<u64>, p, k: Nat): OnlyPages(xs, xs, p, k) { OnlyPages::mk(Refl(), λ _ _ => Refl()) }
 
 // What there is outside of the heap.
 struct Places {
@@ -66,17 +81,18 @@ struct Wrote(s, after: Places, b: Nat, xs: List<u64>) {
     now: take(after.words(b), len(xs)) = xs
 }
 
-// Assumed of Linux: as long as at most `most` pages have a place, there is another one, which
-// nobody has, and pages can be moved to it and back. Nothing changes but what was asked for.
+// What the heap needs to know of a mover. As long as at most `most` pages have a place, there
+// is another one, which nobody has. And nothing changes but what was asked for. What a page
+// holds after it moved, no law says.
 class Moves<M: Mover> {
     seen: M → Places,
     long: ∀ m: M, ∀ x: Nat, len((seen(m)).words(x)) = 512 * (seen(m)).held(x),
     part: ∀ m: M, ∀ x: Nat, (seen(m)).held(x) <= (seen(m)).all,
     same: ∀ m, after: M, (∀ x: Nat, (seen(after)).held(x) = (seen(m)).held(x)) → (seen(after)).all = (seen(m)).all,
     placed: ∀ m: M, ∀ k: u64, 1 <= k.toNat() → (seen(m)).all + k.toNat() <= (M.most).toNat() → NewPlace(seen(m), seen((M.place(m, k)).snd), ((M.place(m, k)).fst).toNat(), k.toNat()),
-    went: ∀ m: M, ∀ p, b, i: u64, 512 * p.toNat() < (seen(m)).begin → i.toNat() < (seen(m)).held(b.toNat()) → SameSize(seen(m), seen(M.out(m, p, b, i)), b.toNat()),
-    came: ∀ m: M, ∀ b, i, p: u64, 512 * p.toNat() < (seen(m)).begin → i.toNat() < (seen(m)).held(b.toNat()) → SameSize(seen(m), seen(M.back(m, b, i, p)), b.toNat()),
-    left: ∀ m: M, ∀ b, k: u64, (seen(m)).held(b.toNat()) = k.toNat() → NoPlace(seen(m), seen(M.done(m, b, k)), b.toNat(), k.toNat()),
+    went: ∀ m: M, ∀ words: List<u64>, ∀ p, b, i: u64, 512 * p.toNat() < (seen(m)).begin → i.toNat() < (seen(m)).held(b.toNat()) → SameSize(seen(m), seen((M.out(m, words, p, b, i)).fst), b.toNat()) ∧ OnlyPages(words, (M.out(m, words, p, b, i)).snd, p.toNat(), 1),
+    came: ∀ m: M, ∀ words: List<u64>, ∀ b, i, p: u64, 512 * p.toNat() < (seen(m)).begin → i.toNat() < (seen(m)).held(b.toNat()) → SameSize(seen(m), seen((M.back(m, words, b, i, p)).fst), b.toNat()) ∧ OnlyPages(words, (M.back(m, words, b, i, p)).snd, p.toNat(), 1),
+    left: ∀ m: M, ∀ b, k: u64, 1 <= k.toNat() → (seen(m)).held(b.toNat()) = k.toNat() → NoPlace(seen(m), seen(M.done(m, b, k)), b.toNat(), k.toNat()),
     // The program writes to a place.
     write: M → Nat → List<u64> → M,
     wrote: ∀ m: M, ∀ b: Nat, ∀ xs: List<u64>, len(xs) <= 512 * (seen(m)).held(b) → Wrote(seen(m), seen(write(m, b, xs)), b, xs),

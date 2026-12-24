@@ -1,0 +1,50 @@
+// `[A; n]`, a list of exactly `n` items. Checked by `arrays_have_methods`.
+import std::core;
+import std::num;
+import std::data;
+import std::word;
+
+def primes: [ℕ; 3] := Array::of([2, 3, 5]);
+
+theorem read: primes[1] = 3 ∧ primes.at(2) = 5 { ⟨Refl(), Refl()⟩ }
+
+theorem changed: primes.put(0, 7).value = [7, 3, 5] ∧ primes.push(7).value = [2, 3, 5, 7] ∧ primes.rev().value = [5, 3, 2] { ⟨Refl(), Refl(), Refl()⟩ }
+
+// The bounds come from the types and from what is around.
+fn last<A, n: ℕ>(v: [A; n + 1]) → A { v[n] }
+
+theorem last_push<A, n: ℕ>(v: [A; n], x: A): last(v.push(x)) = x { v.at_push_last(x) }
+
+fn twice<A, n: ℕ>(v: [A; n], x: A) → [A; n + 2] { v.push(x).push(x).cast() }
+
+fn sum<n: ℕ>(v: [u32; n]) → u32 {
+    let mut s = 0;
+    for i in n {
+        s := s + v[i];
+    }
+    s
+}
+
+theorem sum_is: sum(Array::of([1, 2, 3])) = 6 { Refl() }
+
+fn doubled<n: ℕ>(v: [u8; n]) → [u8; n] {
+    let mut v = v;
+    for i in n {
+        v[i] := v[i] + v[i];
+    }
+    v
+}
+
+theorem doubled_is: doubled(Array::of([1, 2, 200])).value = [2, 4, 144] { Refl() }
+
+// A word can be the position.
+fn pick(v: [u8; 256], i: u8) → u8 { v[i] }
+
+fn swap<A, n: ℕ>(v: [A; n], i, j: ℕ, h: i < n := by omega, g: j < n := by omega) → [A; n] { v.put(i, v[j]).put(j, v[i]) }
+
+theorem swap_swap<A, n: ℕ>(v: [A; n], i, j: ℕ, h: i < n, g: j < n): swap(v, i, j)[j] = v[i] { v.put(i, v[j]).at_put_same(j, j, v[i], g, Refl()) }
+
+// Where nothing says how long it is, the list does.
+fn size<A, n: ℕ>(v: [A; n]) → ℕ { n }
+
+theorem size_of(xs: List<u8>): size(Array::of(xs)) = len(xs) { Refl() }

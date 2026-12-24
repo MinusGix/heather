@@ -37,21 +37,30 @@ namespace Native {
             }
         }
 
-        theorem equal_at(w: Width): Compares((VecTwo::two_equal(size_of(w)), false), bits(w), λ x y => BitVec::eq_bit(x, y)) {
+        // All ones, in this library and in the processor's model.
+        theorem ones_are(w: Width): Bits::allOnes(bits(w)) = BitVec::all_ones(n := bits(w)) {
             match w {
-                w8 => equal_compares(Size::b8),
-                w16 => equal_compares(Size::b16),
-                w32 => equal_compares(Size::b32),
-                w64 => equal_compares(Size::b64)
+                w8 => Refl(),
+                w16 => Refl(),
+                w32 => Refl(),
+                w64 => Refl()
             }
         }
 
-        // All ones say yes in every lane.
-        theorem all_yes(n: Nat, w: Width, p, count, d: Nat, v: Bits(128), s: Mach, room: p <= 128 / bits(w), here: both_at(s.at, d) = two_value(VecTwo::two_equal(size_of(w)), v, v)): ShowsMasks(n, bits(w), p, count, std::data::lanes::core::Lanes::all(n, true), Registers::mk(d, 0), s) {
+        theorem ones_lane(n, w, j: Nat, h: j < n / w): Bits::lane((BitVec::all_ones(): Bits(n)), w, j) = BitVec::all_ones(n := w) {
+            BitVec::ext_bit_at(w, _, _, λ i less => chain(Lanes::lane_bit((BitVec::all_ones(): Bits(n)), w, j, i, less), chain(BitVec::bit_at_all_ones(n, w * j + i)(Lanes::fits(n, w, j, i, h, less)), flip(BitVec::bit_at_all_ones(w, i)(less)))))
+        }
+
+        // They come from comparing a register with itself.
+        theorem ones_there(v: Bits(128)): two_value(VecTwo::two_equal(Size::b8), v, v) = BitVec::all_ones(n := 128) {
+            Lanes::same_bytes(16, _, _, λ q less => chain(equal_compares(Size::b8)(v, v, q, less), chain(cong_fn(Packed::filled(8), same_self(BitVec::toNat(Bits::lane(v, 8, q)))), chain(ones_are(Width::w8), flip(ones_lane(128, 8, q, less))))))
+        }
+
+        // They say yes in every lane.
+        theorem all_yes(n: Nat, w: Width, p, count, d: Nat, v: Bits(128), s: Mach, room: p <= 128 / bits(w), here: both_at(s.at, d) = two_value(VecTwo::two_equal(Size::b8), v, v)): ShowsMasks(n, bits(w), p, count, std::data::lanes::core::Lanes::all(n, true), Registers::mk(d, 0), s) {
             λ q _ j small inside => {
                 have same_place: register(Registers::mk(d, 0), q) = d := by omega;
-                have same_: BitVec::eq_bit(Bits::lane(v, bits(w), j), Bits::lane(v, bits(w), j)) = true := same_self(BitVec::toNat(Bits::lane(v, bits(w), j)));
-                chain(cong_fn(λ(r: Nat) => Bits::lane(both_at(s.at, r), bits(w), j), same_place), chain(cong_fn(λ(z: Bits(128)) => Bits::lane(z, bits(w), j), here), chain(equal_at(w)(v, v, j, by omega), chain(cong_fn(Packed::filled(bits(w)), same_), cong_fn(Packed::filled(bits(w)), flip(Option::some_inj(_, _, chain(flip(at_nth((std::data::lanes::core::Lanes::all(n, true)).items, mul(q, p) + j, _)), nth_replicate(true, n, mul(q, p) + j, inside)))))))))
+                chain(cong_fn(λ(r: Nat) => Bits::lane(both_at(s.at, r), bits(w), j), same_place), chain(cong_fn(λ(z: Bits(128)) => Bits::lane(z, bits(w), j), chain(here, ones_there(v))), chain(ones_lane(128, bits(w), j, by omega), chain(flip(ones_are(w)), cong_fn(Packed::filled(bits(w)), flip(Option::some_inj(_, _, chain(flip(at_nth((std::data::lanes::core::Lanes::all(n, true)).items, mul(q, p) + j, _)), nth_replicate(true, n, mul(q, p) + j, inside)))))))))
             }
         }
 
@@ -73,16 +82,16 @@ namespace Native {
             shows: ShowsMasks(n, bits(w), p, count, Lanes::each(Bool::not, x), from_(d + 2), run_all(is_)(s))
         }
 
-        theorem invert_right({ own: Rights }, f: Frame(own), w: Width, { n, p: Nat }, a: Registers, d, count: Nat, { x: Lanes<Bool, n> }, s: Mach, h: ShowsMasks(n, bits(w), p, count, x, a, s), low: Low(a, count, d), some: 1 <= count, room: p <= 128 / bits(w)): Inverted(own, f, n, w, p, count, d, x, invert_code(w, a, d, count), s) {
-            let o := VecOp::vec_two(VecTwo::two_equal(size_of(w)), register(a, 0), register(a, 0));
+        theorem invert_right({ own: Rights }, f: Frame(own), w: Width, { n, p: Nat }, a: Registers, d, count: Nat, { x: Lanes<Bool, n> }, s: Mach, h: ShowsMasks(n, bits(w), p, count, x, a, s), low: Low(a, count, d), some: 1 <= count, room: p <= 128 / bits(w)): Inverted(own, f, n, w, p, count, d, x, invert_code(a, d, count), s) {
+            let o := VecOp::vec_two(VecTwo::two_equal(Size::b8), register(a, 0), register(a, 0));
             let t := put_both(s, d, vec_value(o, s));
-            let one := made_one(f, d, d + 2, le_refl(_), o, s, ());
+            let one := made_one(f, d, d + 2, le_refl(_), o, s, Refl());
             let ones := Registers::mk(d, 0);
             have low_a: Low(a, count, d + 2) := low_more(low, by omega);
             have low_b: Low(ones, count, d + 2) := λ q _ => by omega;
             have yes: ShowsMasks(n, bits(w), p, count, std::data::lanes::core::Lanes::all(n, true), ones, t) := all_yes(n, w, p, count, d, both_at(s.at, register(a, 0)), t, room, Wide::both_there(s, d, _));
-            have both_: ShowsMasks(n, bits(w), p, count, Lanes::both(logic_of(Logic::xor), x, std::data::lanes::core::Lanes::all(n, true)), from_(d + 2), run_all(invert_code(w, a, d, count))(s)) := logic_code_shows(Logic::xor, w, a, ones, d + 2, count, answers_later(h, one.before, low), yes, low_a, low_b, room);
-            Inverted::mk(made_then(one, both_code_made(f, logic_op(Logic::xor), a, ones, d + 2, count, t, low_a, low_b)), λ q less j small inside => chain(both_(q, less)(j, small, inside), cong_fn(Packed::filled(bits(w)), other_answer(x, _, inside))))
+            have both_: ShowsMasks(n, bits(w), p, count, Lanes::both(logic_of(Logic::xor), x, std::data::lanes::core::Lanes::all(n, true)), from_(d + 2), run_all(invert_code(a, d, count))(s)) := logic_code_shows(Logic::xor, w, a, ones, d + 2, count, answers_later(h, one.before, low), yes, low_a, low_b, room);
+            Inverted::mk(made_then(one, both_code_made(f, logic_op(Logic::xor), a, ones, d + 2, count, t, low_a, low_b, Refl())), λ q less j small inside => chain(both_(q, less)(j, small, inside), cong_fn(Packed::filled(bits(w)), other_answer(x, _, inside))))
         }
 
         // ## Does one lane pass?
@@ -91,7 +100,7 @@ namespace Native {
                 Zero => λ q acc d s => made_more(made_nothing(f, d, s), by omega),
                 Succ(count) with (ih) => λ q acc d s => {
                     let o := VecOp::vec_two(joined_to(), acc, register(a, q));
-                    made_more(made_then(made_one(f, d, d + 2, le_refl(_), o, s, ()), ih(Succ(q), d, d + 2, put_both(s, d, vec_value(o, s)))), by omega)
+                    made_more(made_then(made_one(f, d, d + 2, le_refl(_), o, s, Refl()), ih(Succ(q), d, d + 2, put_both(s, d, vec_value(o, s)))), by omega)
                 }
             }
         }

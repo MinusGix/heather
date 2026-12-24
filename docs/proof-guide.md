@@ -19,6 +19,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   the equations `h` and `g`: from `h: a * x ≈ 1` it proves `b * a * x ≈ b`, and
   `sums.hthr` uses the claim for `k`. If it fails, it says by how much
   the sides differ. The rings and ordered fields in `std::algebra::field` are such classes.
+- `by abel` proves that two sums are the same up to order and brackets, for types that only
+  have a commutative `+`, such as multisets and matrices (an `AddCommMonoid`).
 - `by linarith` proves `<`, `<=`, `≈` or a contradiction in any `OrderedRing`, such as
   the fields above, when it follows by adding up what is known. It takes whole
   multiples, and it uses every hypothesis and `have` in scope, also through `∧`,
@@ -70,6 +72,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   field builds that field, so `∃ x: Nat, P(x) ∧ Q(x)` takes three values. `(a, b)`
   is for plain pairs.
 - `∀ x, y: Nat, P(x, y)` and `∃ x, y: Nat, P(x, y)` bind several names of one type.
+- `by decide` computes the answer of a question without variables, such as `7 < 100 ∧ ¬([1, 2] = [1, 3])`. It
+  uses the test that `if` uses, and says whether the claim is false or has no test.
 - `by bv_decide` proves claims about words of a known size and about single bits:
   arithmetic, masks, shifts, slices, carries, signed and unsigned comparisons. It uses
   the hypotheses in scope and shows values for a false claim. Put
@@ -217,6 +221,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   bit, and `by rw(…)` can run out of steps.
 - `"Hi"` is a `String` and `'é'` a `Char`, with `import std::text::string;`. `b"Hi\n"` is a list of
   bytes, `List<BitVec(8)>`, and `b'H'` one byte, with `import std::data::bitvec::core;`.
+- `generate decidable_eq(Color);` after a type of your own makes `a == b`, `if a = b` and `by decide` work for its
+  values ([examples](../crates/k1-cli/tests/equality.hthr)). A field can have any type that is compared like this. If the type has parameters, a function that compares its values asks for `<A: DecEq>`.
 - `designation & := Class::method;` lets an operator work on your own types. It
   accepts `+ - * / % & | ^ << >> < <= ! && ||` and a few more.
 
@@ -264,9 +270,24 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
 
 - `fn f(…) → T decreases m { … }` may call itself wherever `m` goes down. `omega` finds
   that from the hypotheses in scope, and each arm of an `if`, `&&`, `||`, `!` or `match`
-  knows how its test came out. Without `decreases`, a function can call itself only in the
-  arms of a `match` on a parameter, if that is the whole body. Its name never means another
-  function: `BitVec::mul` calls the one for numbers as `std::num::nat::mul`.
+  knows how its test came out. `decreases m` is needed only if no simple number goes down.
+  These are tried: a part of a parameter, a parameter that is a number, the length of a
+  list, the size of a value, the distance of two numbers, and their sum. The message for a
+  recursion that isn't accepted names what was tried. A theorem can call itself in the same way.
+- The name of a function never means another one in its own body: `BitVec::mul` calls the one
+  for numbers as `std::num::nat::mul`.
+- Functions that call each other stand next to each other, and so do theorems that use each
+  other. No word says so. Each function has its own equation. If the functions are on types of
+  one `mutual` block, a `match` has the arms of its own type:
+
+  ```heather
+  fn even(n: Nat) → Bool { match n { Zero => true, Succ(k) => odd(k) } }
+  fn odd(n: Nat) → Bool { match n { Zero => false, Succ(k) => even(k) } }
+  theorem next(n: Nat): even(Succ(n)) = odd(n) { even_eq(Succ(n)) }
+  ```
+
+  `Refl()` computes `even(4)`, but proves `next` no more than for other functions with a
+  measure. [together.hthr](../crates/k1-cli/tests/together.hthr) has more, with a small parser.
 - `f_eq(args)` proves that a call equals the body. After it, `Condition::taken(h)` and
   `Condition::skipped(h)` pick the side of an `if` whose test holds or fails:
   `chain(f_eq(i, s), Condition::taken(h))`. `Refl()` can take a step only while the measure
@@ -324,6 +345,8 @@ fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= len(xs)) → u64 {
 - **`xs[i]`** takes a number or a word, reads, and with `xs[i] := v;` writes. `omega` finds that `i` is in range from
   the tests around it and the hypotheses. If it can't, the error shows values for which it isn't: `counterexample to
   i.toNat() < len(xs)`. In `a && xs[i] == 0`, the second part knows that `a` holds.
+  If a hypothesis `h` says exactly that `i` is in range, `h` is the proof, so `xs[i]` is `at(xs, i, h)`. Of several,
+  the first counts. An argument with `:= by omega` that a call leaves out is found in the same way.
 - `omega` knows how words count: that `i < n` keeps `i + 1` from wrapping, what `/`, `%`, `&` and shifts bound, and that
   words with the same number are equal. It also uses what you proved before with `have h: i.toNat() < len(xs) := …;`.
 - `for i in n` counts from 0 to a number or a word. In the body it knows `i < n`. `for x in xs` goes over a list,
@@ -331,6 +354,9 @@ fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= len(xs)) → u64 {
   ([std::core::source](../lib/std/core/source.hthr)).
 - `Buffer(A, n)` is a list with room for `n` elements. Use it for a list that a loop writes to: the bound of `out[i]` is
   `i < n` in every round, whatever was stored before.
+- `[A; n]`, short for `Array<A, n>`, is a list of exactly `n` items ([array.hthr](../lib/std/data/vec/array.hthr)).
+  `Array::of([2, 3, 5])` makes one. It has `v[i]`, `v[i] := x`, `v.put(i, x)`, `v.push(x)` and `v.rev()`, and `v.value`
+  is the list. No call takes the length, since the type says it. `v.cast()` turns a `[A; n + 2]` into a `[A; 2 + n]`.
 
 **Your own type** gets these from an instance of a class in [operators.hthr](../lib/std/num/operators.hthr), such as
 `Operator::Add`, `Operator::Literal`, `Operator::Index`, `Operator::Position` for a type that counts something, and

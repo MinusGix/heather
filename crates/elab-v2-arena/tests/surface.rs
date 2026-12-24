@@ -122,7 +122,7 @@ fn generated_names_and_diagnostics() {
         "
         namespace M {
             fn Concat(a, b: Nat) -> Nat { a }
-            fn Vec(A: Sort, n: Nat) -> Sort { A }
+            fn Array<A, n: Nat> -> Sort { A }
             fn AnonCtor(x: Nat) -> Nat { x }
             fn Same(x, y: Nat) -> Sort { x == y }
             fn Not(P: Sort) -> Sort { P -> Empty }
@@ -138,7 +138,7 @@ fn generated_names_and_diagnostics() {
     .unwrap();
     for (expr, head, form) in [
         ("0 ++ 1", "std::data::list::list", "++"),
-        ("[Nat; 1]", "Vec", "[T; n]"),
+        ("[Nat; 1]", "std::data::vec::array", "[A; n]"),
         ("⟨0⟩", "one constructor", "⟨…⟩"),
         ("0 ≈ 1", "Same", "≈"),
         ("¬Empty", "Not", "¬"),

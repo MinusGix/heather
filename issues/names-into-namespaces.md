@@ -49,6 +49,8 @@ Uses are calls in `lib/std`, without comments. All the new names are free there.
 | `take(xs, n)`, `drop(xs, n)` | 449, 427 | `xs.take(n)`, `xs.drop(n)` | |
 | `rev(xs)`, `find(xs, p)` | 113, 99 | `xs.rev()`, `xs.find(p)` | `find` is a local name in places |
 | `update(xs, i, f)`, `replace(xs, i, v)` | 159, 115 | `xs.update(i, f)`, `xs.replace(i, v)` | |
+| `joined(map(xs, f))` | | `xs.flat_map(f)` | Minus, 2026-12-24, on [cat.hthr](../examples/world/cat.hthr) |
+| `joined(xss)`, `concat(xss)` | | `xss.flatten()` | The same function four times: `joined` in `world/text.hthr` and `crypto/sha2_stream.hthr`, `concat` in `tactic/arith/cutsat/diag.hthr`, `Regex::concat` in `text/regex/language.hthr` |
 | `foldr(xs, f, z)`, `foldl(xs, f, z)` | 89, 78 | `xs.foldr(f, z)`, `xs.foldl(f, z)` | |
 | `or_pad(o, d)` | 50 | `o.unwrap_or(d)` | A copy of `Option::unwrap_or` |
 | `range(n)` | 26 | `n.range()` | Minus, 2026-12-24 |

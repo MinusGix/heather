@@ -152,7 +152,6 @@ default arguments, `h: P := by omega` · `g::<Nat>(1)`, `f<Nat>` · `calc` · `r
 | `import m as c;` | [[import-with-another-name]] |
 | `def x = e;` | [[def-without-a-type]] |
 | `generate decidable(P);` for a recursive `P` | [[test-a-recursive-statement]] |
-| `generate decidable_eq(T);` that makes an instance | [[decidable-equality-for-own-types]] |
 | `nlinarith`, `positivity`, denominators | [[ring-for-any-class]], [[positivity-evidence]] |
 | `norm_num`, `norm_num_real` | [[norm-num-float-values]] |
 | `intervals` | [[interval-evaluation-budget]] |
@@ -182,7 +181,7 @@ default arguments, `h: P := by omega` · `g::<Nat>(1)`, `f<Nat>` · `calc` · `r
 | `ring` | `by ring`, `ring(h)` in a class | on `Nat` only variables and no `ring(h)`: [[k1-ring-opaque-atoms]] |
 | `linarith`, `linarith(h)` | the same, also in a plain `Order` | no products, no `¬(a < b)` goal: [[ring-for-any-class]] |
 | `bv_decide` | the same | [[bv-decide-goal-shapes]] |
-| `decide` | small numbers, `Bool`, enums | doesn't use `Decide<P>`, fails on `7 < 40`: [[decide-uses-decide-instances]] |
+| `decide` | what has a `Decide<P>` instance, and `∀` over `Bool` and enums | nothing |
 | `generate decidable_eq(T)`, `generate ext(T)` | the same | other generators: [[generators-in-the-language]] |
 | `simp` | only equations named in the call, with their types written | [[simp-tactic]] |
 | `grind` | much weaker; use `ground` | [[grind-port]] |

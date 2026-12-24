@@ -18,6 +18,7 @@ import native::owning::outline;
 import self::rules_right;
 import self::things_right;
 import self::seen_as_tree;
+import self::lent_as_tree;
 
 namespace Native {
     namespace Owning {
@@ -52,7 +53,8 @@ namespace Native {
             struct Place_at(g: Values(), n: Nat, p: Place()) {
                 value: Value,
                 there: g(n) == Some(value),
-                is_: place_in(value) == p
+                is_: place_in(value) == p,
+                ref_: Exists<Bool>(|r| value.ty == ref_ty(r))
             }
 
             fn Places_at(g: Values(), ns: List<Nat>) → List<Place()> → Sort {
@@ -67,10 +69,10 @@ namespace Native {
 
             fn Owners_at(g: Values(), n: Nat, o: Thing) → Sort { g(n) == Some(Value::mk(Ty::owning(Kind::owners), o)) }
 
-            fn loans_of(ps: List<Place()>) → (ways: List<Bool>) → List<Loan> {
+            fn loans_of(ps: List<Place()>) → (ways: List<How>) → List<Loan> {
                 match ps {
                     Nil => |_| Nil,
-                    Cons(p, _) with (ih) => |ways| Cons(Loan::mk(Places::at_or(ways, false)(0), p), ih(Places::Short::tail(ways)))
+                    Cons(p, _) with (ih) => |ways| Cons(Loan::mk(stays(Places::at_or(ways, How::write)(0)), p), ih(Places::Short::tail(ways)))
                 }
             }
 
@@ -80,8 +82,8 @@ namespace Native {
                     word(w) => |v, c| c == Places::Cell::num(BitVec::toNat(v)),
                     bit => |b, c| c == Places::Cell::num(number(Ty::bit)(b)),
                     buffer(w) => |xs, c| c == Places::Cell::num(digits(bits(w))(xs)),
-                    thing(_) => |_, _| Unit,
                     lanes(n, k) => |x, c| c == Places::Cell::num(number(Ty::lanes(n, k))(x)),
+                    thing(_) => |_, _| Unit,
                     owning(k) => match k {
                         place => |p, c| c == as_cell(p),
                         look => |p, c| c == as_cell(p),
@@ -95,8 +97,8 @@ namespace Native {
                     good => Kept(v.ty)(v.val)(c),
                     own(j) => Pair<Kept(v.ty)(v.val)(c), place_in(v) == Some([j])>,
                     named(j, x) => Exists<Place()>(|p| Pair<Place_at(g, x, p), place_in(v) == Option::map(p, |_| [j])>),
-                    seen(refs, ways, o) => Exists<List<Place()>>(|ps| Exists<Thing>(|was| Pair<Places_at(g, refs)(ps), Pair<Owners_at(g, o, was), v == Value::mk(Ty::owning(Kind::owners), lent(loans_of(ps)(ways), was))>>)),
-                    back(refs) => Exists<List<Place()>>(|ps| Pair<Places_at(g, refs)(ps), c == as_cell(Option::and_then(place_in(v), outward(loans_of(ps)(Nil))))>),
+                    seen(refs, ways, o) => Exists<List<Place()>>(|ps| Exists<Thing>(|was| Pair<Places_at(g, refs)(ps), Pair<Owners_at(g, o, was), Pair<v == Value::mk(Ty::owning(Kind::owners), lent(loans_of(ps)(ways), was)), Lendable(loans_of(ps)(ways), was)>>>)),
+                    back(refs) => Exists<List<Place()>>(|ps| Pair<Places_at(g, refs)(ps), Goes(outward(loans_of(ps)(Nil)), place_in(v)) → c == as_cell(Option::and_then(place_in(v), outward(loans_of(ps)(Nil))))>),
                     other => Unit
                 }
             }
@@ -107,7 +109,7 @@ namespace Native {
             fn Owned(now: Now, g: Values(), t: Places::Tree()) → Sort {
                 match now {
                     these(ns) => (n: Nat) → Places::has(ns, n) == true → Exists<Thing>(|o| Pair<Owners_at(g, n, o), Same_tree(t, o)>),
-                    away(refs, ways, was, left) => Exists<List<Place()>>(|ps| Exists<Thing>(|l| Pair<Places_at(g, refs)(ps), Pair<Owners_at(g, left, l), (n: Nat) → Places::has(was, n) == true → Exists<Thing>(|o| Pair<Owners_at(g, n, o), Same_tree(t, given_back(loans_of(ps)(ways), o, l))>)>>))
+                    away(refs, ways, was, left) => Exists<List<Place()>>(|ps| Exists<Thing>(|l| Pair<Places_at(g, refs)(ps), Pair<Owners_at(g, left, l), (n: Nat) → Places::has(was, n) == true → Exists<Thing>(|o| Pair<Owners_at(g, n, o), Fits(o, l, loans_of(ps)(ways), loans_of(ps)(ways))(0) → Same_tree(t, given_back(loans_of(ps)(ways), o, l))>)>>))
                 }
             }
 
@@ -119,7 +121,7 @@ namespace Native {
             }
 
             // # More values
-            theorem more_place({ g, h: Values() }, m: More(g, h), n: Nat, p: Place(), a: Place_at(g, n, p)): Place_at(h, n, p) { Place_at::mk(a.value, m(n, a.value, a.there), a.is_) }
+            theorem more_place({ g, h: Values() }, m: More(g, h), n: Nat, p: Place(), a: Place_at(g, n, p)): Place_at(h, n, p) { Place_at::mk(a.value, m(n, a.value, a.there), a.is_, a.ref_) }
 
             theorem more_places({ g, h: Values() }, m: More(g, h), ns: List<Nat>): (ps: List<Place()>) → Places_at(g, ns)(ps) → Places_at(h, ns)(ps) {
                 match ns {

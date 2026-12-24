@@ -7,16 +7,6 @@ import std::data::list::equal;
 import std::num::int::ring;
 import std::tactic::ground;
 
-// The equality of a type, as the `≈` that classes ask for.
-fn Setoid::eq<A> → Setoid<A> {
-    Setoid {
-        same: λ x y => x = y,
-        refl: λ x => Refl(),
-        symm: λ x y h => by rw(h),
-        trans: λ x y z h g => by rw(h, g),
-    }
-}
-
 // The order of `B` by a number, name or other value that tells its elements
 // apart. `exact` says that `≈` is `=` on `B`.
 fn Order::along<A: Compare, B: Setoid>(f: B → A, inj: ∀ x, y: B, f(x) = f(y) → x = y, exact: ∀ x, y: B, x ≈ y → x = y) → Order<B> {
@@ -32,6 +22,12 @@ fn Order::along<A: Compare, B: Setoid>(f: B → A, inj: ∀ x, y: B, f(x) = f(y)
         lt_split: λ x y h z => A.lt_split(h, f(z)),
         le_of_not_lt: λ x y h => A.le_of_not_lt(h),
         not_lt_of_le: λ x y h => A.not_lt_of_le(h),
+        le_refl: λ x => A.le_refl(f(x)),
+        le_trans: λ x y z h g => A.le_trans(h, g),
+        le_of_same: λ x y h => {
+            rw(exact(x, y, h));
+            A.le_refl(f(y))
+        },
         le_antisymm: λ x y h g => B.same_of_eq(inj(x, y, A.eq_of_le(h, g))),
     }
 }
@@ -93,6 +89,19 @@ fn Order::of_lt<B: Setoid>(
         },
         le_of_not_lt: λ x y h => h,
         not_lt_of_le: λ x y h => h,
+        le_refl: irrefl,
+        le_trans: λ x y z h g back => match compare(y, z) {
+            Inl(low) => h(transitive(y, z, x, low, back)),
+            Inr(Inl(e)) => h({
+                rw(e);
+                back
+            }),
+            Inr(Inr(high)) => g(high),
+        },
+        le_of_same: λ x y h => {
+            rw(exact(x, y, h));
+            irrefl(y)
+        },
         le_antisymm: λ x y h g => match compare(x, y) {
             Inl(low) => match g(low) {},
             Inr(Inl(e)) => B.same_of_eq(e),
@@ -234,5 +243,5 @@ namespace List<A: Compare> {
     // `if xs = ys` is the usual one, with the test of `A`.
     fn tests → DecEq<A> { DecEq { eq_dec: λ x y => A.eq_decide(x, y).dec, eq_bit: A.is_eq, eq_reflects: λ x y => A.eq_decide(x, y).reflects } }
 
-    inst fn comparable → Compare<List<A>> { Compare::testing(Compare::of(compare), λ xs ys => @list_decide(A, tests, xs, ys)) }
+    inst fn comparable → Compare<List<A>> { Compare::testing(Compare::of(compare), λ xs ys => @DecEq::decides(List<A>, @list_dec_eq(A, tests), xs, ys)) }
 }

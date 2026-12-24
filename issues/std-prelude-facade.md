@@ -18,10 +18,10 @@ fn f(x: Option<Nat>) → Bool { true }
 ```
 
 ```
-error: unexpected primitive arguments
+error: unknown name `Option`
 ```
 
-The message doesn't mention `Option` or an import. For `∧` it does better:
+The message doesn't mention an import. For `∧` it does better:
 ``  `∧` needs `And` from `std::core::logic`  ``. And `import std;` says
 ``cannot import std … Did you mean `std::std`?``. That file,
 `lib/std/std.hthr`, holds a few checks of the data library and isn't meant for

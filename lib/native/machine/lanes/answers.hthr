@@ -134,7 +134,7 @@ namespace Native {
             code_made(f, λ q => VecOp::vec_two(o, register(a, 2 * q), register(a, partner(count, q))), d, half_of(count), λ q less s t e => {
                 have there: 2 * q < count := in_half(q, count, less);
                 cong_args(two_value(o), same_both(e, low(2 * q, there)), same_both(e, low(partner(count, q), partner_in(count, q, there))))
-            }, s, λ _ _ _ _ => ())
+            }, s, λ _ _ _ _ => Refl())
         }
 
         // ## The bytes of a register as bits

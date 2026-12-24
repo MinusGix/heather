@@ -114,7 +114,7 @@ namespace Native {
         }
 
         // The other answers: PXOR with all ones, which come from comparing a register with itself.
-        fn invert_code(w: Width, a: Registers, d, count: Nat) → List<WordIns> { Cons(WordIns::vector(VecIns::vec_def(d, VecOp::vec_two(VecTwo::two_equal(size_of(w)), register(a, 0), register(a, 0)))), both_code(logic_op(Logic::xor), a, Registers::mk(d, 0), d + 2, count)) }
+        fn invert_code(a: Registers, d, count: Nat) → List<WordIns> { Cons(WordIns::vector(VecIns::vec_def(d, VecOp::vec_two(VecTwo::two_equal(Size::b8), register(a, 0), register(a, 0)))), both_code(logic_op(Logic::xor), a, Registers::mk(d, 0), d + 2, count)) }
 
         // ## Neighbours in memory
         // 16 bytes for each register.

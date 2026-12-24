@@ -191,7 +191,7 @@ namespace Native {
 
         // ## Several registers at once
         // They go on top of each other with POR, and a lane is full if it was in one of them.
-        theorem filled_or(w: Width, x, y: Bool): BitVec::bor(Packed::filled(bits(w), x), Packed::filled(bits(w), y)) = Packed::filled(bits(w), Bool::or(x, y)) {
+        theorem filled_or(w: Width, x, y: Bool): Packed::filled(bits(w), x) | Packed::filled(bits(w), y) = Packed::filled(bits(w), x || y) {
             match w {
                 _ => match x {
                     _ => match y {

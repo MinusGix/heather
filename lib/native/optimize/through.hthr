@@ -1,0 +1,437 @@
+// Going through a program with the graph, for the reports. At each stretch of code, each loop and
+// each test somebody has something to say. This knows how deep in loops that is, and sorts the lines by it.
+import std::core;
+import std::core::option::{ Option::map };
+import std::num::nat;
+import std::word;
+import std::data::bitvec::core;
+import std::data::list::list::{ map };
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::op::{ Native::takes, Native::gives };
+import native::code;
+import native::read;
+import native::machine::parts;
+import self::same;
+import self::terms;
+import self::pieces;
+import self::shelf;
+import self::graph;
+import self::find;
+import self::join;
+import self::ask;
+import self::matching;
+import self::sight;
+import self::grow;
+import self::facts;
+import self::tools;
+import self::plan;
+import self::planner;
+import self::places;
+import self::entering;
+import self::walk;
+import self::program;
+import self::choose;
+import self::emit;
+import self::holding;
+import self::words;
+
+namespace Native {
+    namespace Optimize {
+        namespace Report {
+            // ## Which loops go on
+            // For each loop around, from the outside, whether the code can come to its next round. So
+            // code that only leaves the loops around it has none, and runs once.
+            fn Rounds → Sort { List<Bool> }
+
+            fn either(xs: Rounds()) → Rounds() → Rounds() {
+                match xs {
+                    Nil => |ys| ys,
+                    Cons(x, rest) with (ih) => |ys| match ys {
+                        Nil => Cons(x, rest),
+                        Cons(y, ys) => Cons(Bool::or(x, y), ih(ys))
+                    }
+                }
+            }
+
+            fn only(k: Nat) → Rounds() {
+                match k {
+                    Zero => [true],
+                    Succ(_) with (ih) => Cons(false, ih)
+                }
+            }
+
+            fn count(xs: Rounds()) → Nat {
+                match xs {
+                    Nil => 0,
+                    Cons(x, _) with (ih) => one_of(x, ih + 1, ih)
+                }
+            }
+
+            fn has_round(k: Nat) → Rounds() → Bool {
+                match k {
+                    Zero => next_flag,
+                    Succ(_) with (ih) => |xs| ih(rest_flags(xs))
+                }
+            }
+
+            // Without loop `k` and those inside.
+            fn outside(k: Nat) → Rounds() → Rounds() {
+                match k {
+                    Zero => |_| Nil,
+                    Succ(_) with (ih) => |xs| match xs {
+                        Nil => Nil,
+                        Cons(x, xs) => Cons(x, ih(xs))
+                    }
+                }
+            }
+
+            // ## Lines
+            // A step that was made, a test or value that is known, what becomes of a loop, a mark that changed
+            // nothing, a fact that would help, a test that a proof could answer, and what is left.
+            inductive Kind {
+                step,
+                gone,
+                around,
+                mark,
+                fact,
+                test,
+                left
+            }
+
+            // The code asks this at one place, and comes there in one or more ways. `known` is the answer
+            // there, if there is one.
+            struct Asked {
+                path: Nat,
+                place: Nat,
+                known: Option<Text()>
+            }
+
+            // One line: `what` is an expression of the program, and `says` goes on from it. `rule` has a name if
+            // it was one, and `needs` what isn't known. `gain` is about the number of cycles that it saves, or
+            // would save, each time that the code comes there. `data` says that it is about loaded words, and
+            // `ends` which loop a test can end.
+            struct Hint {
+                kind: Kind,
+                rounds: Rounds(),
+                gain: Nat,
+                what: Text(),
+                says: Text(),
+                rule: Text(),
+                needs: Text(),
+                data: Bool,
+                ends: Option<Nat>,
+                asked: Option<Asked>
+            }
+
+            fn hint(kind: Kind, gain: Nat, what, says: Text()) → Hint() { Hint::mk(kind, Nil, gain, what, says, Nil, Nil, false, None, None) }
+
+            fn is_test(h: Hint) → Bool {
+                match h.kind {
+                    test => true,
+                    _ => false
+                }
+            }
+
+            fn in_these(rounds: Rounds(), hs: List<Hint>) → List<Hint> { map(hs, |h: Hint| h with { rounds = rounds }) }
+
+            // What goes on with loop `k` goes on with `later` too, once that loop ends.
+            fn and_later(k: Nat, later: Rounds(), hs: List<Hint>) → List<Hint> { map(hs, |h: Hint| one_of(has_round(k)(h.rounds), h with { rounds = either(h.rounds)(later) }, h)) }
+
+            fn those(hs: List<Hint>, f: Hint → Bool) → List<Hint> { for_all(hs, |h| one_of(f(h), [h], Nil)) }
+
+            // In how many loops, one inside of the other, it runs again and again.
+            fn loops_deep(h: Hint) → Nat { count(h.rounds) }
+
+            // Nobody knows how many rounds a loop makes, so a deeper loop comes first, whatever is saved.
+            fn at_most(a, b: Hint) → Bool { one_of(same(loops_deep(a), loops_deep(b)), leb(a.gain, b.gain), leb(loops_deep(a), loops_deep(b))) }
+
+            fn put(x: Hint, hs: List<Hint>) → List<Hint> {
+                match hs {
+                    Nil => [x],
+                    Cons(h, rest) with (ih) => one_of(at_most(x, h), Cons(x, Cons(h, rest)), Cons(h, ih))
+                }
+            }
+
+            fn sorted(hs: List<Hint>) → List<Hint> {
+                match hs {
+                    Nil => Nil,
+                    Cons(h, _) with (ih) => put(h, ih)
+                }
+            }
+
+            fn same_line(a, b: Hint) → Bool { Bool::and(same_text(a.what)(b.what), same_text(a.says)(b.says)) }
+
+            fn said(h: Hint, hs: List<Hint>) → Bool {
+                match hs {
+                    Nil => false,
+                    Cons(g, _) with (ih) => one_of(same_line(h, g), true, ih)
+                }
+            }
+
+            // Each line once, the last time that it is there.
+            fn once(hs: List<Hint>) → List<Hint> {
+                match hs {
+                    Nil => Nil,
+                    Cons(h, _) with (ih) => one_of(said(h, ih), ih, Cons(h, ih))
+                }
+            }
+
+            fn best_first(hs: List<Hint>) → List<Hint> { rev_fast(once(sorted(hs))) }
+
+            // ## Lines about tests
+            // A test between two ways ends loop `k` if only one of them goes on with it.
+            fn ending(loops: Nat, y, z: Rounds(), hs: List<Hint>) → List<Hint> {
+                match loops {
+                    Zero => hs,
+                    Succ(k) => one_of(same(one_of(has_round(k)(y), 1, 0), one_of(has_round(k)(z), 1, 0)), hs, map(hs, |h: Hint| h with { ends = Some(k) }))
+                }
+            }
+
+            fn is_end(k: Nat, h: Hint) → Bool {
+                match h.ends {
+                    None => false,
+                    Some(n) => Bool::and(Bool::and(is_test(h), Bool::not(h.data)), same(k, n))
+                }
+            }
+
+            // If one test alone can end a loop, whatever is in memory, the loop needs it.
+            fn without_only_end(k: Nat, hs: List<Hint>) → List<Hint> {
+                match those(hs, is_end(k)) {
+                    Nil => hs,
+                    Cons(_, more) => match more {
+                        Nil => those(hs, |h| Bool::not(is_end(k, h))),
+                        Cons(_, _) => hs
+                    }
+                }
+            }
+
+            // What a proof can't change goes: a test about data, and one that runs once.
+            fn worth_a_proof(hs: List<Hint>) → List<Hint> { those(hs, |h| Bool::not(Bool::and(is_test(h), Bool::or(h.data, same(loops_deep(h), 0))))) }
+
+            fn same_place(a: Asked, h: Hint) → Bool {
+                match h.asked {
+                    None => false,
+                    Some(b) => Bool::and(same(a.path, b.path), same(a.place, b.place))
+                }
+            }
+
+            // The answer that all of these have.
+            fn one_answer(x: Text(), hs: List<Hint>) → Bool {
+                match hs {
+                    Nil => true,
+                    Cons(h, _) with (ih) => match h.asked {
+                        None => ih,
+                        Some(a) => match a.known {
+                            None => false,
+                            Some(y) => one_of(same_text(x)(y), ih, false)
+                        }
+                    }
+                }
+            }
+
+            fn is_mark(h: Hint) → Bool {
+                match h.kind {
+                    mark => true,
+                    _ => false
+                }
+            }
+
+            // A test that a mark is about came with an answer here. If it comes with another one on another
+            // way, there was a jump before.
+            fn answered(all: List<Hint>, h: Hint) → List<Hint> {
+                match h.asked {
+                    None => [h],
+                    Some(a) => match a.known {
+                        None => Nil,
+                        Some(x) => one_of(Bool::same(is_mark(h), one_answer(x, those(all, |g| Bool::and(Bool::same(is_mark(g), is_mark(h)), same_place(a, g))))), Nil, [h])
+                    }
+                }
+            }
+
+            // Lines about answers that are the same, however the code comes there.
+            fn same_answers(hs: List<Hint>) → List<Hint> { for_all(hs, answered(those(hs, |h| is_found(h.asked)))) }
+
+            // ## A line as a sentence
+            fn after_that(x, before, after: Text()) → Text() {
+                match x {
+                    Nil => Nil,
+                    Cons(_, _) => joined([before, x, after])
+                }
+            }
+
+            fn sentence(h: Hint) → Text() { joined([after_that(h.what, b"`", b"`"), h.says, after_that(h.rule, b" by the rule `", b"`"), after_that(h.needs, b", if this is known: ", Nil)]) }
+
+            fn in_rounds(depth: Nat) → Text() {
+                match depth {
+                    Zero => Nil,
+                    Succ(k) => match k {
+                        Zero => b" in each round",
+                        Succ(_) => joined([b" in each round, ", number_shown(depth), b" loops deep"])
+                    }
+                }
+            }
+
+            fn with_gain(h: Hint) → Text() {
+                match h.gain {
+                    Zero => sentence(h),
+                    Succ(n) => joined([sentence(h), b". That would save about ", number_shown(h.gain), one_of(leb(n, 0), b" cycle", b" cycles"), in_rounds(loops_deep(h))])
+                }
+            }
+
+            // ## Going through the code
+            fn comes_in(us: List<Ty>, to: Table<Nat>, G: Graph(facts())) → Pair<Table<Nat>, Graph(facts())> {
+                let A = Graph::incoming(facts(), us)(to.size, G);
+                (Table::push_all(A.ns)(to), A.graph)
+            }
+
+            // An operation of the code, at its place, on these classes, and the class of its result.
+            struct Did {
+                path: Nat,
+                place: Nat,
+                node: Node,
+                n: Nat
+            }
+
+            // The code between two tests or labels. It is asked about when all of it is known: what it
+            // computes, and what its last test or jump needs.
+            struct Stretch {
+                did: List<Did>,
+                last: List<Nat>
+            }
+
+            // What there is to say about a stretch and about a loop: `found` could be before it, `plan`
+            // says what becomes of it, `known` are the tests that hold at the start of each round, and
+            // `inner` has the graph there. That gives the lines, and the graph for the body. `turn` is about
+            // a test, with how the plan writes it, its place and its two arms.
+            struct Say {
+                stretch: Graph(facts()) → Stretch → List<Hint>,
+                around: (us: Scope()) → (vs: List<Ty>) → (found: List<Early>) → Plan → (to: Table<Nat>) → Graph(facts()) → (known: List<Nat>) → (inner: Pair<Table<Nat>, Graph(facts())>) → Pair<List<Hint>, Graph(facts())>,
+                turn: Graph(facts()) → Marks() → (how: Apart) → (outs: Ways()) → (us: Scope()) → (k, n: Nat) → (yes, no: Code(outs, us)) → List<Hint>
+            }
+
+            fn no_stretch → Stretch() { Stretch::mk(Nil, Nil) }
+
+            struct Seen {
+                hints: List<Hint>,
+                rounds: Rounds()
+            }
+
+            fn seen(rounds: Rounds(), hints: List<Hint>) → Seen() { Seen::mk(in_these(rounds, hints), rounds) }
+
+            // The loops that go on from a label. If the plan writes its code at each jump, `goes` is that code,
+            // for the classes that the jump brings.
+            struct Label {
+                rounds: Rounds(),
+                goes: Option<List<Nat> → Graph(facts()) → Seen()>
+            }
+
+            // Where the walk is: the loops around, the labels, a number for the part of the code, and the
+            // places of the tests that the source calls random.
+            struct Around {
+                loops: Nat,
+                labels: List<Label>,
+                path: Nat,
+                marks: Marks()
+            }
+
+            fn first_part(a: Around) → Around() { a with { path = 2 * a.path } }
+
+            fn second_part(a: Around) → Around() { a with { path = 2 * a.path + 1 } }
+
+            fn at_label(outs: Ways(), us: List<Ty>, l: In<List<Ty>>(outs, us)) → List<Label> → Label() {
+                match l {
+                    here(_, _) => |ls| match ls {
+                        Nil => Label::mk(Nil, None),
+                        Cons(x, _) => x
+                    },
+                    there(_, _, _, _) with (ih) => |ls| match ls {
+                        Nil => Label::mk(Nil, None),
+                        Cons(_, ls) => ih(ls)
+                    }
+                }
+            }
+
+            fn at_labels(outs, ws: Ways()) → Routes(outs, ws) → List<Label> → Rounds() {
+                match ws {
+                    Nil => |_, _| Nil,
+                    Cons(w, _) with (ih) => |xs, ls| either((at_label(outs, w, xs.fst)(ls)).rounds)(ih(xs.snd, ls))
+                }
+            }
+
+            fn jumps(say: Say, G: Graph(facts()), s: Stretch, l: Label, ns: List<Nat>) → Seen() {
+                let here = say.stretch(G, s with { last = ns });
+                match l.goes {
+                    None => seen(l.rounds, here),
+                    Some(f) => {
+                        let x = f(ns, G);
+                        Seen::mk(append(in_these(x.rounds, here), x.hints), x.rounds)
+                    }
+                }
+            }
+
+            // Every place of the source has its value there. The walk of the optimizer can start from this.
+            fn places_held(to: Table<Nat>, G: Graph(facts())) → Graph(facts()) {
+                match to.size {
+                    Zero => G,
+                    Succ(k) with (ih) => Graph::hold(facts(), ih, Graph::root(facts(), ih, number_in(to, k)), k)
+                }
+            }
+
+            // The tests of which the optimizer finds that they hold in each round. It is the same search.
+            fn known_there(t: Tools(facts()), w: Worker(facts()), outs: Ways(), us: Scope(), vs: List<Ty>, start: List<Nat>, body: Code(Cons(vs, outs), Table::push_all(vs)(us)), plan: Plan, to: Table<Nat>, G: Graph(facts())) → Facts(facts(), vs) {
+                let trial = walk(facts(), t, w, Cons(vs, outs), Table::push_all(vs)(us), body)(Plan::quick(Plan::first(plan)));
+                facts_here(facts(), w, us, vs, to, seem_to_hold(facts(), t, w, outs, vs, trial, to, us, places_held(to, G), start), Plan::guesses(plan, vs))
+            }
+
+            fn in_code(say: Say, t: Tools(facts()), w: Worker(facts()), outs: Ways(), us: Scope(), c: Code(outs, us)) → Around() → Plan → Table<Nat> → Graph(facts()) → Stretch() → Seen() {
+                match c {
+                    jump(outs, us, vs, l, xs) => |here, _, to, G, s| jumps(say, G, s, at_label(outs, vs, l)(here.labels), args(vs, us, to)(xs)),
+                    set(_, us, o, xs, _) with (rest) => |here, plan, to, G, s| {
+                        let ns = args(takes(o), us, to)(xs);
+                        let m = w.make(o, ns, G);
+                        rest(here with { marks = marks_before(us.size, o, numbers(us, takes(o))(xs), here.marks) }, Plan::first(plan), Table::push(to, m.n), Graph::allowed(facts(), t, w.again, o, ns, m.graph), s with { did = Cons(Did::mk(here.path, us.size, Node::mk(o, Graph::roots(facts(), G, ns)), m.n), s.did) })
+                    },
+                    branch(outs, us, c, a, b) with (yes, no) => |here, plan, to, G, s| {
+                        let n = number_in(to, c.n);
+                        let side: Bool → Graph(facts()) = |b| Graph::tell(facts(), t, w.again, deep())(n, Ty::bit, (facts()).exactly(Ty::bit, b))(G);
+                        let y = one_of(is_answer(G, n, false), Seen::mk(Nil, Nil), yes(first_part(here), Plan::first(plan), to, side(true), no_stretch()));
+                        let z = one_of(is_answer(G, n, true), Seen::mk(Nil, Nil), no(second_part(here), Plan::second(plan), to, side(false), no_stretch()));
+                        let both = seen(either(y.rounds)(z.rounds), append(say.stretch(G, s with { last = [n] }), ending(here.loops, y.rounds, z.rounds, say.turn(G, here.marks, Plan::how(plan), outs, us, c.n, n, a, b))));
+                        Seen::mk(append(both.hints, append(y.hints, z.hints)), both.rounds)
+                    },
+                    block(_, _, vs, _, _) with (first, then) => |here, plan, to, G, s| match Plan::is_inline(plan) {
+                        true => first(first_part(here) with { labels = Cons(Label::mk(Nil, Some(|ns, G| then(second_part(here), Plan::second(plan), Table::push_all(ns)(to), G, no_stretch()))), here.labels) }, Plan::first(plan), to, G, s),
+                        false => {
+                            let inner = comes_in(vs, to, G);
+                            let z = then(second_part(here), Plan::second(plan), inner.fst, inner.snd, no_stretch());
+                            let y = first(first_part(here) with { labels = Cons(Label::mk(z.rounds, None), here.labels) }, Plan::first(plan), to, G, s);
+                            Seen::mk(append(y.hints, z.hints), y.rounds)
+                        }
+                    },
+                    repeat(outs, us, vs, start, body) with (rest) => |here, plan, to, G, s| {
+                        let k = here.loops;
+                        let ns = args(vs, us, to)(start);
+                        let F = known_there(t, w, outs, us, vs, ns, body, plan, to, G);
+                        let A = Graph::incoming(facts(), vs)(to.size, G);
+                        let B = F.place(A.ns, A.graph);
+                        let inner = (Table::push_all(A.ns)(to), Graph::tell_true(facts(), t, w.again, B.ns)(B.graph));
+                        let a = say.around(us, vs, (same_each_round(_, us, vs, body)).found, plan, to, G, B.ns, inner);
+                        let y = rest(here with { loops = Succ(k), labels = Cons(Label::mk(only(k), None), here.labels) }, Plan::first(plan), inner.fst, a.snd, no_stretch());
+                        let later = outside(k)(y.rounds);
+                        Seen::mk(append(in_these(later, say.stretch(G, s with { last = ns })), and_later(k, later, append(in_these(y.rounds, a.fst), without_only_end(k, y.hints)))), later)
+                    },
+                    call(outs, us, f, xs, ls) => |here, _, to, G, s| seen(at_labels(outs, f.ways)(ls, here.labels), say.stretch(G, s with { last = args(f.params, us, to)(xs) }))
+                }
+            }
+
+            // Everything that `say` has to say about this code.
+            fn all_seen(say: Say, t: Tools(facts()), f: Routine, c: Code(f.ways, Table::of_list(f.params)), plan: Plan) → List<Hint> {
+                let start = comes_in(f.params, Table::empty(), Graph::empty(facts()));
+                (in_code(say, t, worker(facts(), t, steps_deep()), _, _, c)(Around::mk(0, Nil, 1, Nil), plan, start.fst, start.snd, no_stretch())).hints
+            }
+        }
+    }
+}

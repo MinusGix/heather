@@ -6,6 +6,7 @@ import std::num::nat;
 import std::num::nat::{ same };
 import std::data::bitvec::core;
 import std::data::bitvec::resize;
+import std::data::lanes::core;
 import std::data::list::list;
 import std::tactic::ground;
 import native::table;
@@ -70,21 +71,27 @@ namespace Native {
             }
         }
 
-        theorem lanes_back({ w: Nat }, n: Nat, x: Lanes<BitVec(w), n>, xs: List<BitVec(w)>, same_: xs == x.items): neighbours(n, xs, 0) == x {
-            Lanes::of_is(_, x, |j, less| {
-                have many: len(xs) == n := chain(cong(len::<BitVec(w)>, _, _, same_), x.full);
-                have inside: 0 + j < len(xs) := by omega;
-                chain(cong(|ys: List<BitVec(w)>| nth(ys, j), _, _, flip(same_)), chain(cong(|k: Nat| nth(xs, k), j, 0 + j, by omega), chain((read_index(xs, 0 + j, inside)).found, cong(|y: BitVec(w)| Some(y), _, _, flip(word_at_right(xs, 0 + j, inside))))))
-            })
+        theorem lane_back(k: LaneTy, v: In_lane(k)): to_lane(k)(from_lane(k)(v)) == v {
+            match k generalizing (v) {
+                word(_) => Refl(),
+                bit => match v {
+                    _ => Refl()
+                }
+            }
         }
 
-        // A bit is the digit 0 or 1.
-        theorem answers_back(n: Nat, x: Lanes<Bool, n>, xs: List<BitVec(1)>, same_: xs == map(x.items, |b| on_side(b, 1, 0))): Lanes::each(|b| BitVec::eq_bit(b, 1), neighbours(n, xs, 0)) == x {
-            have back: map(map(x.items, |b: Bool| (on_side(b, 1, 0): BitVec(1))), |b: BitVec(1)| BitVec::eq_bit(b, 1)) == x.items := chain(map_map(x.items, _, _), chain(map_ext(_, _, |b: Bool| b, |b| match b {
-                _ => Refl()
-            }), map_id(x.items)));
-            let digits_ := Lanes::each(|b: Bool| (on_side(b, 1, 0): BitVec(1)), x);
-            chain(cong(|y: Lanes<BitVec(1), n>| Lanes::each(|b| BitVec::eq_bit(b, 1), y), _, _, lanes_back(n, digits_, xs, same_)), flip(Lanes::same_items(x, flip(back), _)))
+        theorem lanes_there(k: LaneTy, xs: List<In_lane(k)>): map(map(xs, from_lane(k)), to_lane(k)) == xs {
+            match xs {
+                Nil => Refl(),
+                Cons(x, xs) with (ih) => cong_cons(_, x, _, xs, lane_back(k, x), ih)
+            }
+        }
+
+        theorem count_found(m, n: Nat, e: m == n): Exists<m == n>(|p| same_count(m)(n) == Some(p)) { J(|n: Nat, _: m == n| Exists<m == n>(|p| same_count(m)(n) == Some(p)), ⟨Refl(), same_count_self(m)⟩, e) }
+
+        theorem lanes_back<A>(n: Nat, other: A, x: Lanes<A, n>, ys: List<A>, e: ys == x.items): as_lanes(n, other, ys) == x {
+            let ⟨p, found⟩ = count_found(len(ys), n, chain(Places::mapped(|xs: List<A>| len(xs), e), x.full));
+            chain(Places::mapped(lanes_if(n, other, ys), found), flip(Lanes::same_items(x, flip(e), p)))
         }
 
         theorem value_back(t: Ty, h: Numeric(t), v: Val(t)): valued(t)(number(t)(v)) == v {
@@ -94,10 +101,7 @@ namespace Native {
                     _ => Refl()
                 },
                 buffer(w) => digits_back(bits(w), v)(_, le_refl(_)),
-                lanes(n, k) => match k generalizing (v) {
-                    word(w) => lanes_back(n, v, _, digits_back(bits(w), v.items)(_, le_refl(_))),
-                    bit => answers_back(n, v, _, digits_back(1, _)(_, le_refl(_)))
-                },
+                lanes(n, k) => lanes_back(n, _, v, _, chain(Places::mapped(|xs: List<BitVec(lane_bits(k))>| map(xs, to_lane(k)), digits_back(lane_bits(k), map(v.items, from_lane(k)))(_, le_refl(_))), lanes_there(k, v.items))),
                 thing(_) => false_elim(h),
                 owning(_) => false_elim(h)
             }

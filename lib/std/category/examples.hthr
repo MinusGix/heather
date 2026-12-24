@@ -17,7 +17,7 @@ fn curry_hom(A: HSetoid) → HomAdj(SetoidCat(), SetoidCat(), times_setoid(A), h
 
 theorem curry_adjunction(A: HSetoid): Adjunction(SetoidCat(), SetoidCat(), times_setoid(A), hom_from(SetoidCat(), A)) { hom_to_adj(SetoidCat(), SetoidCat(), times_setoid(A), hom_from(SetoidCat(), A), curry_hom(A)) }
 
-fn order_category<A>(r: A → A → Sort, p: Preorder<A>(r)) → Category.[0] { preorder_cat(A, r, p.rel_refl, p.rel_trans) }
+fn order_category<A>(r: A → A → Sort, p: Relation::Preorder<A>(r)) → Category.[0] { preorder_cat(A, r, p.rel_refl, p.rel_trans) }
 
 fn nat_category() → Category.[0] { order_category(Le, nat_linear_order().partial.pre) }
 

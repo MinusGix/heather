@@ -94,11 +94,40 @@ namespace Native {
             ChosenRight::mk(ran(A, who, next, made), λ at' below => answers_later(h, Before::mk(below, Refl()), low), ())
         }
 
-        theorem compare_code_made({ own: Rights }, f: Frame(own), c: Pair<VecTwo, Bool>, a, b: Registers, d, count: Nat, s: Mach, low_a: Low(a, count, d), low_b: Low(b, count, d)): Made(own, f, d, compare_code(c, a, b, d, count), d + 2 * count, s) {
-            match c {
+        // SSE2 compares lanes of up to 32 bits.
+        theorem compare_op_real(k: Compare, w: Width, c: Pair<VecTwo, Bool>, e: compare_op(k, w) = Some(c)): two_real(c.fst) = true {
+            let is_ := λ(c': Pair<VecTwo, Bool>) => λ(e: Some(c') = Some(c)) => λ(h: two_real(c'.fst) = true) => eq_subst_r(λ(c: Pair<VecTwo, Bool>) => two_real(c.fst) = true, Option::some_inj(_, _, e), h);
+            match w generalizing (e) {
+                w64 => Option::none_ne_some(_, e, _),
+                w8 => match k generalizing (e) {
+                    equal => is_(_, e, Refl()),
+                    signed_below => is_(_, e, Refl()),
+                    _ => Option::none_ne_some(_, e, _)
+                },
+                w16 => match k generalizing (e) {
+                    equal => is_(_, e, Refl()),
+                    signed_below => is_(_, e, Refl()),
+                    _ => Option::none_ne_some(_, e, _)
+                },
+                w32 => match k generalizing (e) {
+                    equal => is_(_, e, Refl()),
+                    signed_below => is_(_, e, Refl()),
+                    _ => Option::none_ne_some(_, e, _)
+                }
+            }
+        }
+
+        theorem logic_op_real(k: Logic): two_real(logic_op(k)) = true {
+            match k {
+                _ => Refl()
+            }
+        }
+
+        theorem compare_code_made({ own: Rights }, f: Frame(own), c: Pair<VecTwo, Bool>, a, b: Registers, d, count: Nat, s: Mach, low_a: Low(a, count, d), low_b: Low(b, count, d), real: two_real(c.fst) = true): Made(own, f, d, compare_code(c, a, b, d, count), d + 2 * count, s) {
+            match c generalizing (real) {
                 Pair::mk(o, swapped) => match swapped {
-                    true => both_code_made(f, o, b, a, d, count, s, low_b, low_a),
-                    false => both_code_made(f, o, a, b, d, count, s, low_a, low_b)
+                    true => both_code_made(f, o, b, a, d, count, s, low_b, low_a, real),
+                    false => both_code_made(f, o, a, b, d, count, s, low_a, low_b, real)
                 }
             }
         }
@@ -144,7 +173,7 @@ namespace Native {
                         let low_a := low_right(_, _, _, a.snd);
                         let low_b := low_right(_, _, _, b.snd);
                         let count := registers_for(m, w);
-                        new_lanes(A, who, next, n, now, _, m, w, _, s, both_code_made(f, o, _, _, n, count, s, low_a, low_b), each_code_shows(k, w, e, _, _, n, count, shown(A, who, n, m, w, v.fst, at_(0), s, h.fst, a.fst), shown(A, who, n, m, w, v.snd.fst, at_(1), s, h.snd.fst, b.fst), low_a, low_b, in_register(w)), low_from(n, count, _, le_refl(_)))
+                        new_lanes(A, who, next, n, now, _, m, w, _, s, both_code_made(f, o, _, _, n, count, s, low_a, low_b, lane_op_real(k, w, o, e)), each_code_shows(k, w, e, _, _, n, count, shown(A, who, n, m, w, v.fst, at_(0), s, h.fst, a.fst), shown(A, who, n, m, w, v.snd.fst, at_(1), s, h.snd.fst, b.fst), low_a, low_b, in_register(w)), low_from(n, count, _, le_refl(_)))
                     }
                 },
                 every_lane(w) => {
@@ -187,7 +216,7 @@ namespace Native {
                         let low_a := low_right(_, _, _, a.snd);
                         let low_b := low_right(_, _, _, b.snd);
                         let count := registers_for(m, w);
-                        new_answers(A, who, next, n, now, _, m, w, _, s, compare_code_made(f, c, _, _, n, count, s, low_a, low_b), compare_code_shows(k, w, e, _, _, n, count, shown(A, who, n, m, w, v.fst, at_(0), s, h.fst, a.fst), shown(A, who, n, m, w, v.snd.fst, at_(1), s, h.snd.fst, b.fst), low_a, low_b, in_register(w)), low_from(n, count, _, le_refl(_)))
+                        new_answers(A, who, next, n, now, _, m, w, _, s, compare_code_made(f, c, _, _, n, count, s, low_a, low_b, compare_op_real(k, w, c, e)), compare_code_shows(k, w, e, _, _, n, count, shown(A, who, n, m, w, v.fst, at_(0), s, h.fst, a.fst), shown(A, who, n, m, w, v.snd.fst, at_(1), s, h.snd.fst, b.fst), low_a, low_b, in_register(w)), low_from(n, count, _, le_refl(_)))
                     }
                 },
                 logic_lanes(k) => {
@@ -201,7 +230,7 @@ namespace Native {
                             let count := registers_for(m, w);
                             have shows_b: ShowsMasks(m, bits(w), lanes_in(w), count, v.snd.fst, registers_of(at_(1)), s) := eq_subst_l(λ(l: Width) => ShowsMasks(m, bits(l), lanes_in(l), registers_for(m, l), v.snd.fst, registers_of(at_(1)), s), same_, b.shows);
                             have low_b: Low(registers_of(at_(1)), count, n) := eq_subst_l(λ(l: Width) => Low(registers_of(at_(1)), registers_for(m, l), n), same_, b.low);
-                            new_answers(A, who, next, n, now, _, m, w, _, s, both_code_made(f, logic_op(k), _, _, n, count, s, a.low, low_b), logic_code_shows(k, w, _, _, n, count, a.shows, shows_b, a.low, low_b, in_register(w)), low_from(n, count, _, le_refl(_)))
+                            new_answers(A, who, next, n, now, _, m, w, _, s, both_code_made(f, logic_op(k), _, _, n, count, s, a.low, low_b, logic_op_real(k)), logic_code_shows(k, w, _, _, n, count, a.shows, shows_b, a.low, low_b, in_register(w)), low_from(n, count, _, le_refl(_)))
                         }
                     }
                 },
