@@ -92,7 +92,8 @@ Useful mechanics:
   passes them to `cargo test` and the run is focused.
   `scripts/test --isolate PACKAGE TARGET TEST` runs one integration test, and
   `scripts/test --checks` only what comes before the tests: the scripts' own
-  tests, the release build, the format and the check of `lib/`.
+  tests, the release build, the format, the check of `lib/` and clippy.
+  `scripts/test --lints` runs clippy alone, the same way as GitHub.
   A full run starts several test binaries at once, as far as free memory
   allows. `HEATHER_TEST_JOBS=2` leaves more of the machine to other work.
 - **Reading suite output**: check the exit status and the `== suite: N passed, … ==`

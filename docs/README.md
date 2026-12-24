@@ -52,6 +52,7 @@ Proofs, library and tests:
 
 - [The proof guide](proof-guide.md): how to write proofs today, with the tactics (read before writing proofs).
 - [Program and proof style](library/program-and-proof-style.md): how definitions, data and proofs about programs should read.
+- [How much work a program does](library/cost-design.md): how a theorem speaks of comparisons, copies and rounds, and the mathematics for it in `lib/std/cost`.
 - [What the surface is getting](library/surface-plan.md): the notation, tactics and names being brought back or improved, and where each stands.
 - [Testing generated terms](testing-generated-terms.md): the axes a test of generated terms varies.
 - [Tests versus theorems](test-value-audit.md): when a claim is a Rust test and when a theorem.
