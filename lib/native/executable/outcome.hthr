@@ -4,7 +4,7 @@ import std::core;
 import native::native;
 import native::program;
 import native::object::guarded;
-import native::object::outcome;
+import native::answer;
 import native::object::placed;
 import native::machine::facts;
 import native::machine::parts;
@@ -12,4 +12,4 @@ import x86::Std::List;
 import self::runs;
 
 // The program, or nothing if it can't call the function with these arguments.
-fn Elf::program_outcome(all: Native::Contents, e: Native::Export, facts: Native::Facts, vs: Native::Vals(e.f.params)) → Nat { 1 * native::object::outcome::Native::as_number(Native::if_there(program_for(all, e, facts, vs), Nil))(1) }
+fn Elf::program_outcome(all: Native::Contents, e: Native::Export, facts: Native::Facts, vs: Native::Vals(e.f.params)) → Nat { Native::answer(Native::if_there(program_for(all, e, facts, vs), Nil)) }

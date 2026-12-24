@@ -28,7 +28,7 @@ one in use. A project keeps its own checked modules in `target/cache`. Those of
 the library are in `$XDG_CACHE_HOME/heather` or `~/.cache/heather`, for all
 projects of a user. Deleting either folder is safe.
 
-`run` prints the answer of one function. An argument is a number, `true` or
+`run` starts [the program](#building-a-program) that a file with `fn main` is, or prints the answer of one function. An argument is a number, `true` or
 `false`, or a list such as `10,20,12`. The function is compiled as
 by `heather build`, and the kernel checks the same proof before anything starts. The
 compiler also writes the small Linux program that calls the function, with a theorem about
@@ -108,6 +108,37 @@ success and 1 on failure.
 Use a trusted local cache. Stop all readers and builders before running
 `gc`. A dry run copies segment files to temporary storage. Omit
 `--dry-run` to delete orphaned registry sidecars.
+
+## Building a program
+
+`fn main` becomes a program, without a C compiler or a linker:
+
+```heather
+import std::std;
+import std::world::output;
+
+fn main(out: &mut Output) → u8 {
+    match out.send(b"Hello!\n") {
+        Answer::did(_) => 0,
+        _ => 1,
+    }
+}
+```
+
+```sh
+heather run hello.hthr
+heather build hello.hthr && ./hello
+```
+
+In a project, `heather run` starts `main` of `src/main.hthr`, and `heather build` writes `target/<name>`.
+
+- `main` is lent what it takes, and the type says which one it is: `out: &mut Output`, `errors: &mut Errors`, and `input: &mut Input<File<StandardInput>>` from `std::world::input`, each once at most.
+- `for piece in &mut input { … }` gets what comes, in pieces of up to 4096 bytes, until there is no more. If that is all `main` does with it, any `R: Read` will do: `fn main<R: Read>(input: &mut R, …)`. Otherwise `input.trouble` says afterwards whether reading failed.
+- If it returns a `u8`, that is the exit status. Otherwise the status is 0.
+- It decides what happens if Linux can't write. The program above ends with 1 if its disk is full.
+- The proof (`--proof <file>` keeps it) covers the whole file: when Linux starts it, the program asks for exactly what `main` asks for and then for its end, whatever Linux answers.
+  [What it rests on](../../docs/trust-base.md#programs-that-heather-run-starts) is what is written down about Linux and the processor.
+- Not there yet: the arguments of the command line, and files. A function that calls itself is refused, since no number says how much stack it needs.
 
 ## Building a C-callable object
 

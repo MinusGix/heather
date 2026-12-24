@@ -1,7 +1,7 @@
 # copy: the library's own copy
 
-2026-12-24 14:16 UTC, commit 53cc62933  
-Intel(R) Xeon(R) Processor @ 2.80GHz, family 6 model 85, 4 processors  
+2026-12-24 15:57 UTC, commit a3092a424  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 One `rep movsb`, as in the C library, which gcc and rustc call.
@@ -10,10 +10,10 @@ Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 0.02 (0.02) | 0.03 (0.03) | 0.03 (0.03) | 0.03 (0.03) |
-| 524,288 | 0.08 (0.08) | 0.07 (0.09) | 0.08 (0.09) | 0.07 (0.09) |
-| 16,777,216 | 0.37 (0.48) | 0.41 (0.54) | 0.35 (0.51) | 0.41 (0.45) |
-| instructions | 1.12 | 0.12 | 0.12 | 0.12 |
+| 16,384 | 0.02 (0.02) | 0.02 (0.02) | 0.02 (0.02) | 0.02 (0.02) |
+| 524,288 | 0.07 (0.07) | 0.07 (0.07) | 0.07 (0.07) | 0.07 (0.07) |
+| 16,777,216 | 0.24 (0.28) | 0.25 (0.26) | 0.24 (0.26) | 0.23 (0.26) |
+| instructions | 1.12 | 0.09 | 0.09 | 0.09 |
 | bytes of code | 128 | 5 | 5 | 12 |
 
 ## Heather
@@ -51,7 +51,7 @@ L1:                                                              ·  jmp <_init+
        ·  mov rax,rdi                                               cs nop WORD PTR [rax+rax*1+0x0]
        ·  cmp rcx,rdx                                               nop
        ·  cmova rcx,rdx                                          ·  in .plt
-       ·  cld                                                 0.11  in __memcpy_evex_unaligned_erms
+       ·  cld                                                 0.08  in __memcpy_avx512_unaligned_erms
     1.00  rep movs BYTE PTR es:[rdi],BYTE PTR ds:[rsi]
        ·  ret
 L2:
