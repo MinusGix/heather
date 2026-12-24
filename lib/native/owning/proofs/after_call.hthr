@@ -110,6 +110,123 @@ namespace Native {
                     }
                 })
             }
+
+            // What the step knows behind the call, and what the new code has there. `u` has the heap `m2`.
+            struct Behind_call<X>(C: Heap_code, H: Heap_is::<X>(C), now, h, next: Now, t, u: Table<Value>, m2: X) {
+                size: u.size == next.size,
+                heap: vals_at(u, next.heap) == Some(H.moving(m2)),
+                heap_long: len(next.heap) == len(C.moving),
+                places: next.places == now.places,
+                lent: next.lent == now.lent,
+                things: next.things == now.things,
+                ours: next.ours == h.ours,
+                spent: (v: Nat) → is_spent(next, v) == false → is_spent(now, v) == false,
+                grows: Grows(t, u)
+            }
+
+            theorem call_stands<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now, h, next: Now }, { vals, t, u: Table<Value> }, { m, m2: X }, { s: In_step(C, H, was, given, now, vals, t, m) }, { vs, sent, came: List<Nat> }, { after: Contents() }, w: Went(C, H, was, given, now, h, vals, t, m, s, vs, sent, came, after), b: Behind_call(C, H, now, h, next, t, u, m2), v: Nat, x: Value, p: Where): Stands_at(now, t, was, given, s.who, s.bs, v, x, p) → Stands_at(next, u, framed(was, came, after), without(given, came), kept_names(h.ours, s.who), after, v, x, p) {
+                let g = b.grows;
+                have ours: Places::has(next.ours, v) == Places::has(h.ours, v) = mapped(|xs: List<Nat>| Places::has(xs, v), b.ours);
+                have lent: Places::has(next.lent, v) == Places::has(now.lent, v) = mapped(|xs: List<Nat>| Places::has(xs, v), b.lent);
+                match p {
+                    here(n) => |st| (st.fst, |free| g(_, _, st.snd(b.spent(v, free)))),
+                    block(start, size) => |st| ⟨st.witness, (st.proof.fst, |can| match e: Places::has(h.ours, v) {
+                        true => {
+                            have mine: Places::has(now.ours, v) == true = ours_before(w.on, v, e);
+                            let k = st.proof.snd(mapped(|b: Bool| Bool::or(b, Places::has(now.lent, v)), mine));
+                            have name: Has_name(s.who, v, k.at_, st.witness) = match k.whose {
+                                Inl(x) => x.snd,
+                                Inr(no) => impossible_tf(mine.symm.trans(no.fst))
+                            };
+                            Block_here::mk(k.at_, k.n, g(_, _, k.begins), g(_, _, k.places), Lies::mk(k.lies.size, |some| lies_too(k.lies.there(some), (mine_stays(w, _, v, e, name(some))).snd)), Inl((ours.trans(e), |some| kept_name(h.ours, s.who, _, v, name(some), e))))
+                        },
+                        false => {
+                            have is_lent: Places::has(now.lent, v) == true = lent.symm.trans((mapped(|b: Bool| Bool::or(b, Places::has(next.lent, v)), ours.trans(e))).symm.trans(can));
+                            let not_ours = (s.lent(v, is_lent)).fst;
+                            let k = st.proof.snd((mapped(|b: Bool| Bool::or(b, Places::has(now.lent, v)), not_ours)).trans(is_lent));
+                            have theirs: Lent_block(was, given, k.at_, st.witness) = match k.whose {
+                                Inl(no) => impossible_tf(no.fst.symm.trans(not_ours)),
+                                Inr(x) => x.snd
+                            };
+                            have stays: (some: 0 < len(st.witness)) → Pair<Places::has(came, BitVec::toNat(k.at_)) == false, after(BitVec::toNat(k.at_)) == was(BitVec::toNat(k.at_))> = |some| {
+                                let l = theirs.stays(some);
+                                theirs_stays(w, _, l.fst, some_there(l.snd.here))
+                            };
+                            Block_here::mk(k.at_, k.n, g(_, _, k.begins), g(_, _, k.places), Lies::mk(k.lies.size, |some| lies_too((theirs.stays(some)).snd, (stays(some)).snd)), Inr((ours.trans(e), Lent_block::mk(|some| {
+                                let l = theirs.stays(some);
+                                (still_not_given(given, came, _, l.fst), lies_too(l.snd, framed_out(was, came, after, _, (stays(some)).fst)))
+                            }))))
+                        }
+                    })⟩
+                }
+            }
+
+            // **After the call the new code is in step again,** and the blocks that came back are somebody else's for now.
+            fn call_step<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now, h: Now }, next: Now, { vals, t: Table<Value> }, u: Table<Value>, { m: X }, m2: X, { s: In_step(C, H, was, given, now, vals, t, m) }, { vs, sent, came: List<Nat> }, { after: Contents() }, w: Went(C, H, was, given, now, h, vals, t, m, s, vs, sent, came, after), b: Behind_call(C, H, now, h, next, t, u, m2), holds: H.Holds(m2, after)) → In_step(C, H, framed(was, came, after), without(given, came), next, vals, u, m2) {
+                In_step::mk(kept_names(h.ours, s.who), after, holds, call_tidy(w), b.size, vals_grow(b.grows, _)(_, s.steady), b.heap, b.heap_long,
+                    |v, x, is| carry(|p: Where| Stands_at(next, u, framed(was, came, after), without(given, came), kept_names(h.ours, s.who), after, v, x, p), _, _, (mapped(|f: Nat → Where| f(v), b.places)).symm, call_stands(w, b, v, x, now.places(v))(s.values(v, x, is))),
+                    |c, v, has_| {
+                        let k = of_kept(h.ours, s.who, c, v, has_);
+                        let o = s.owned(c, v, k.snd);
+                        Owned::mk(o.start, o.size, o.slots, o.at_, (mapped(|f: Nat → Where| f(v), b.places)).trans(o.placed), (mapped(|xs: List<Nat>| Places::has(xs, v), b.ours)).trans(k.fst), o.value, o.some, b.grows(_, _, o.begins), o.is_)
+                    },
+                    |k, n, is| s.things(k, n, (mapped(|ts: List<Pair<Lent, Nat>>| newest(ts, k), b.things)).symm.trans(is)),
+                    |v, in_| {
+                        let l = s.lent(v, (mapped(|xs: List<Nat>| Places::has(xs, v), b.lent)).symm.trans(in_));
+                        (not_so(_, |mine| impossible_tf((ours_before(w.on, v, (mapped(|xs: List<Nat>| Places::has(xs, v), b.ours)).symm.trans(mine))).symm.trans(l.fst))), l.snd)
+                    },
+                    |v, mine| s.ours_old(v, ours_before(w.on, v, (mapped(|xs: List<Nat>| Places::has(xs, v), b.ours)).symm.trans(mine))))
+            }
+
+            // # On to the label
+            // **What the label gets,** seen from before the call. In `all` everything that nobody needs has gone back.
+            theorem handed_after<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now, h, next: Now }, { vals, t, u: Table<Value> }, { m, m2: X }, { s: In_step(C, H, was, given, now, vals, t, m) }, { vs, sent: List<Nat> }, { after: Contents() }, { blocks: List<Option<Nat>> }, w: Went(C, H, was, given, now, h, vals, t, m, s, vs, sent, there_are(blocks), after), b: Behind_call(C, H, now, h, next, t, u, m2), holds: H.Holds(m2, after), to: Label, { all: Now }, { u2: Table<Value> }, { m3: X }, s4: In_step(C, H, framed(was, there_are(blocks), after), without(given, there_are(blocks)), all, vals, u2, m3), kept: (v: Nat) → Places::has(to.keeps, v) == true → Places::has(next.ours, v) == true, gave: Gave(next, all, without(next.ours, to.keeps)), stayed: Stayed(next, all, kept_names(h.ours, s.who), s4.who, after, s4.bs, vals.size), zs, values: List<Value>, values_: Kept(after, zs, values, blocks), apart: NoDup(there_are(blocks)), ys: List<Value>, heap: Heap_comes(C, H, t, to.heap, m3, values, ys)): Handed(C, H, was, given, now, t, s.who, s.bs, to, zs, ys) {
+                let came = there_are(blocks);
+                let keeps = to.keeps;
+                have ours: (v: Nat) → Places::has(next.ours, v) == Places::has(h.ours, v) = |v| mapped(|xs: List<Nat>| Places::has(xs, v), b.ours);
+                have h_ours: (v: Nat) → Places::has(keeps, v) == true → Places::has(h.ours, v) == true = |v, in_| (ours(v)).symm.trans(kept(v, in_));
+                have mine: (v: Nat) → Places::has(keeps, v) == true → Places::has(now.ours, v) == true = |v, in_| ours_before(w.on, v, h_ours(v, in_));
+                // All that is ours now is what the label keeps.
+                have all_kept_: (c, v: Nat) → s4.who(c) == Some(v) → Places::has(keeps, v) == true = |c, v, has_| match k: Places::has(keeps, v) {
+                    true => Refl(),
+                    false => {
+                        let o = s4.owned(c, v, has_);
+                        impossible_tf(o.ours.symm.trans(gave.gone(v, in_without(next.ours, keeps, v, gave.fewer(v, o.ours), k), o.start, o.size, (mapped(|f: Nat → Where| f(v), gave.places)).symm.trans(o.placed))))
+                    }
+                };
+                // A block that came back is still as it was then.
+                have came_: (c: Nat) → Places::has(came, c) == true → Pair<s4.who(c) == None, s4.bs(c) == after(c)> = |c, in_| {
+                    let t = s4.tidy.theirs(c, not_so(_, |x| impossible_tf(in_.symm.trans((without_in(given, came, c, x)).snd))), carry(There::<List<u64>>, _, _, (framed_in(was, came, after, c, in_)).symm, w.there(c, in_)));
+                    (t.fst, t.snd.trans(framed_in(was, came, after, c, in_)))
+                };
+                Handed::mk(m3, s4.bs, kept_names(keeps, s4.who), values, blocks, s4.holds, heap, (vals_long(all.heap)(_, s4.heap)).symm.trans(s4.heap_long), kept_too(s4.bs, values_)(|c, in_| (came_(c, in_)).snd), apart, mine,
+                    |c, v, in_, has_| {
+                        have not_back: Places::has(without(next.ours, keeps), v) == false = not_so(_, |yes| impossible_tf(in_.symm.trans((without_in(next.ours, keeps, v, yes)).snd)));
+                        let on = stayed.on(c, v, s.ours_old(v, mine(v, in_)), (gave.others(v, not_back)).trans(kept(v, in_)), kept_name(h.ours, s.who, c, v, has_, h_ours(v, in_)));
+                        (kept_name(keeps, s4.who, c, v, on.fst, in_), on.snd.trans((mine_stays(w, c, v, h_ours(v, in_), has_)).snd))
+                    },
+                    |c, v, has_| {
+                        let k = of_kept(keeps, s4.who, c, v, has_);
+                        (k.fst, (of_kept(h.ours, s.who, c, v, stayed.back(c, v, s.ours_old(v, mine(v, k.fst)), (s4.owned(c, v, k.snd)).ours, k.snd))).snd)
+                    },
+                    |c, no, there| {
+                        let x = theirs_stays(w, c, no, there);
+                        have f: framed(was, came, after)(c) == was(c) = framed_out(was, came, after, c, x.fst);
+                        let y = s4.tidy.theirs(c, still_not_given(given, came, c, no), carry(There::<List<u64>>, _, _, f.symm, there));
+                        ((no_name(keeps, s4.who, c, y.fst), x.fst), y.snd.trans(f))
+                    },
+                    |c, in_| no_name(keeps, s4.who, c, (came_(c, in_)).fst),
+                    |c, there| match s4.tidy.no_more(c, there) {
+                        Inl(named) => match e: s4.who(c) {
+                            None => false_elim(named(e)),
+                            Some(v) => Inl(some_there(kept_name(keeps, s4.who, c, v, e, all_kept_(c, v, e))))
+                        },
+                        Inr(theirs) => match e: Places::has(came, c) {
+                            true => Inr(Inl(Refl())),
+                            false => Inr(Inr((not_so(_, |in_| impossible_tf((in_without(given, came, c, in_, e)).symm.trans(theirs.fst))), carry(There::<List<u64>>, _, _, framed_out(was, came, after, c, e), theirs.snd))))
+                        }
+                    })
+            }
         }
     }
 }
