@@ -284,8 +284,9 @@ impl Questions {
             let (passed, sure) = match passed { Passed::These(types) => (types, open.next()), Passed::Nothing { .. } => (vec![], tested.next()) };
             Param { name, text, passed, sure: sure == Some(true), untested: None }
         }).collect::<Vec<_>>();
+        let names: String = params.iter().enumerate().map(|(i, p)| if p.name == "_" { format!(", arg{}", i + 1) } else { format!(", {}", p.name) }).collect();
         for (i, p) in params.iter_mut().enumerate().filter(|(_, p)| p.passed.is_empty() && !p.sure) {
-            let why = client.elaborate(&self.question(&format!("    fn code → Native({path}) {{ by read }}\n    fn guard → Guard(code) {{ by read({i}) }}\n"))).err();
+            let why = client.elaborate(&self.question(&format!("    fn code → Native({path}) {{ by read }}\n    fn guard → Guard(code) {{ by read({i}{names}) }}\n"))).err();
             p.untested = why.map(|e| { let e = said(e); e.rsplit_once("error: ").map_or(e.as_str(), |(_, why)| why).lines().next().unwrap_or_default().to_owned() });
         }
         Ok(Compiled { name: short(export.name), path, signature, params, ways: shape.ways, number, calls, guard, separate: None, answer: Answer::default(), facts: None })

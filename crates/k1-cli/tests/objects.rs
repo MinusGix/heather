@@ -469,7 +469,7 @@ fn below(n: u64, h: 1 <= rank(n < 5)) → u64 { n }
 
     // Here nothing else decides it, and the output names what is missing.
     let said = more.beside(&["build", "tested.hthr", "--obj", "below.o", "--export", "below", "--header", "below.h"]);
-    for part in ["Assumed about the caller:\n  below: h: 1 <= rank(n < 5) (not tested: `read` can't make code for `", "`: no word holds this number", "(in `rank`"] { assert!(said.contains(part), "{part}\n{said}") }
+    for part in ["Assumed about the caller:\n  below: h: 1 <= rank(n < 5) (not tested: `read` can't make code for `rank(n < 5)`: no word holds this number", "(in `rank`))\n"] { assert!(said.contains(part), "{part}\n{said}") }
     assert!(fs::read_to_string(more.0.join("below.h")).unwrap().contains(" *   - h: 1 <= rank(n < 5)\n"));
 }
 

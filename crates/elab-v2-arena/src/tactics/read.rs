@@ -116,10 +116,14 @@ struct Reader<'e, 'a, 'b> {
 
 impl Elab<'_, '_> {
     pub(super) fn read(&mut self, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
-        let wanted = match args {
-            [] => None,
-            [one] if let X::Nat(n) = self.ast[one.kind.value].kind => self.ast[n].parse().ok(),
-            _ => return Err(err("`read` takes no arguments, or the number of a precondition that has to be tested")),
+        let odd = || err("`read` takes no arguments, or the number of a precondition that has to be tested and the names of all parameters");
+        let (wanted, names) = match args {
+            [] => (None, vec![]),
+            [one, names @ ..] if let X::Nat(n) = self.ast[one.kind.value].kind => (self.ast[n].parse().ok(), names.iter().map(|name| match &self.ast[name.kind.value].kind {
+                X::Path(path) if let [name] = path.as_slice() => Ok(self.ast[name.kind].to_owned()),
+                _ => Err(odd()),
+            }).collect::<Result<_>>()?),
+            _ => return Err(odd()),
         };
         self.resolve()?;
         self.a.fuel = crate::CERTIFICATE_GAS;
@@ -133,7 +137,7 @@ impl Elab<'_, '_> {
         };
         ensure(native || guard, "`read` proves `Native(f)` for a function `f`, or `Guard(n)` for its native code")?;
         ensure(args.iter().all(|&x| self.a.is_closed(x)), "`read` needs a function that doesn't depend on anything local")?;
-        if guard { return self.guard([args[0], args[1], args[2]], wanted, d) }
+        if guard { return self.guard([args[0], args[1], args[2]], wanted, &names, d) }
         ensure(wanted.is_none(), "`read` takes the number of a precondition only for `Guard(n)`")?;
         self.reading(d, |reader| {
             let (a, f) = (reader.t.copy(args[0])?, reader.t.copy(args[1])?);
@@ -212,7 +216,9 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             }
             spot = now.up.clone();
         }
-        let names: Vec<_> = within.iter().filter_map(|(id, _)| self.t.el.module.display_name(*id)).take(8).collect();
+        // An instance that a test needed isn't something that anyone wrote there.
+        let instance = |id: u32| self.t.el.module.instances.ids().any(|x| x == id);
+        let names: Vec<_> = within.iter().enumerate().filter(|&(i, x)| i == 0 || !instance(x.0)).map(|x| x.1).filter_map(|(id, _)| self.t.el.module.display_name(*id)).take(8).collect();
         if !names.is_empty() { out.push_str(&format!(" (in `{}`)", names.join("`, used by `"))); }
         if within.is_empty() && let Some(id) = self.root { within.push((id, vec![])); }
         *self.t.el.module.blamed.borrow_mut() = Some(Blamed { message: out.clone(), within, made });

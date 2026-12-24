@@ -28,47 +28,47 @@ enum About<'t> {
 impl Elab<'_, '_> {
     /// A term of type `GuardCode(a, f, n)`. A precondition is tested if there is a
     /// way to decide it that can be read as code. With `wanted`, the parameter with
-    /// this number has to be one of those.
-    pub(super) fn guard(&mut self, [a, f, n]: [Local; 3], wanted: Option<usize>, d: usize) -> Result<Local> {
+    /// this number has to be one of those. Messages use the `names` of the parameters.
+    pub(super) fn guard(&mut self, [a, f, n]: [Local; 3], wanted: Option<usize>, names: &[String], d: usize) -> Result<Local> {
         let (claims, open) = Reader::new(self, d)?.claims(a)?;
         let class = self.library("std::core::bool", "Decide")?;
         let ways = RefCell::new(Ways::new(class));
         if let Some(wanted) = wanted {
             let claim = claims.iter().find(|c| c.0 == wanted).ok_or_else(|| err("`read`: this parameter isn't a precondition about what is passed"))?;
-            self.way([a, f], claim, &ways, d)?.map_err(|why| err(why.message))?;
+            self.way([a, f], claim, &ways, names, d)?.map_err(|why| err(why.message))?;
         }
         // Mostly the first way to decide each of them has code.
         let first = self.tried(|el| {
             let tests = claims.iter().map(|c| el.test(c, &ways, d)).collect::<Result<Vec<_>>>()?;
-            Ok((el.asking([a, f], &tests, d)?, tests))
+            Ok((el.asking([a, f], &tests, names, d)?, tests))
         })?;
         let (made, tests) = match first {
             Ok(found) => found,
             Err(_) => {
                 let mut tests = vec![];
-                for claim in &claims { if let Ok(test) = self.way([a, f], claim, &ways, d)? { tests.push(test); } }
-                (self.asking([a, f], &tests, d)?, tests)
+                for claim in &claims { if let Ok(test) = self.way([a, f], claim, &ways, names, d)? { tests.push(test); } }
+                (self.asking([a, f], &tests, names, d)?, tests)
             }
         };
         Reader::new(self, d)?.guarded([a, f, n], &tests, &open, made)
     }
 
-    fn asking(&mut self, [a, f]: [Local; 2], tests: &[Test], d: usize) -> Result<Made> { self.reading(d, |reader| reader.asking(a, f, tests)) }
+    fn asking(&mut self, [a, f]: [Local; 2], tests: &[Test], names: &[String], d: usize) -> Result<Made> { self.reading(d, |reader| reader.asking(a, f, tests, names)) }
 
     /// The first way to decide a precondition that has code, or else what is wrong
     /// with the very first one.
-    fn way(&mut self, on: [Local; 2], claim: &Claim, ways: &RefCell<Ways>, d: usize) -> Result<std::result::Result<Test, Box<Error>>> {
+    fn way(&mut self, on: [Local; 2], claim: &Claim, ways: &RefCell<Ways>, names: &[String], d: usize) -> Result<std::result::Result<Test, Box<Error>>> {
         let mut first = None;
         loop {
             let mut more = false;
             let found = self.tried(|el| {
                 let test = el.test(claim, ways, d)?;
-                let why = match el.tried(|el| el.asking(on, &[test], d))? { Ok(_) => return Ok(test), Err(why) => why };
+                let why = match el.tried(|el| el.asking(on, &[test], names, d))? { Ok(_) => return Ok(test), Err(why) => why };
                 // One of the decisions that it uses is to blame.
                 let made = ways.borrow().untested();
                 for one in made {
                     let part = el.test_of(claim, &one, d)?;
-                    let good = el.tried(|el| el.asking(on, &[part], d))?.is_ok();
+                    let good = el.tried(|el| el.asking(on, &[part], names, d))?.is_ok();
                     ways.borrow_mut().tested(one, good);
                     if !good { more = true; break }
                 }
@@ -157,9 +157,11 @@ impl Reader<'_, '_, '_> {
     }
 
     /// The code of the tests, as a function of one value after another.
-    fn asking(&mut self, a: Local, f: Local, tests: &[Test]) -> Result<Made> {
+    fn asking(&mut self, a: Local, f: Local, tests: &[Test], names: &[String]) -> Result<Made> {
         let (a, f) = (self.t.copy(a)?, self.t.copy(f)?);
-        let us = self.shape(a)?.us;
+        let native::Shape { us, uses, .. } = self.shape(a)?;
+        // One name for each value. A record has several.
+        self.t.names = names.iter().zip(&uses).flat_map(|(name, us)| (1..=us.len()).map(move |i| if us.len() == 1 { name.clone() } else { format!("{name}.{i}") })).collect();
         self.t.ctx = us.iter().map(|&u| self.t.val(u)).collect::<Result<_>>()?;
         let given = (0..us.len()).rev().map(|i| self.t.var(i)).collect::<Result<Vec<_>>>()?;
         let mut asks = self.joined(tests, &given)?;

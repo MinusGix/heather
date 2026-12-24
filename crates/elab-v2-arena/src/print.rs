@@ -592,6 +592,10 @@ impl<'a> Printer<'a> {
                 (ATOM, self.applied(name, &args.iter().map(|&x| (x, false)).collect::<Vec<_>>()))
             }
             Global(id, ls) => {
+                // The answer of an instance is what it says about the claim. This reads back.
+                if known && !self.full && let [_, by] = args[..] && self.is_answer(id) && let Global(by, _) = self.a.head_of(by) && self.m.instances.ids().any(|i| i == by) {
+                    return (0, self.condition(t, 0))
+                }
                 if let Some(found) = self.record(id, &args).or_else(|| self.list(id, &args, known)) { return found }
                 if let [p] = args[..] && self.is(id, "std::core::logic", "Not") { 
                     let text = self.term(p, COMPARE + 1, false);
@@ -1426,9 +1430,15 @@ impl<'a> Printer<'a> {
         if own < level { format!("({text})") } else { text }
     }
 
+    /// Whether this is the field `bit` of `Decide`.
+    fn is_answer(&self, id: u32) -> bool {
+        self.m.projection(id).is_some_and(|(class, field)| { let f = &self.m.families[&class]; f.owner == "Decide" && f.projections[field] == "bit" })
+    }
+
     // Find the instance that answers with this bit, and what it decides.
     fn claim(&mut self, bit: E) -> Option<E> {
         let m = self.m;
+        if let (Global(id, _), args) = self.a.head_args(bit) && let [claim, _] = args[..] && self.is_answer(id) { return Some(claim) }
         if !matches!(self.a.head_of(bit), Global(..)) { return None }
         let class = *self.decide.get_or_insert_with(|| m.families.iter().find(|(_, f)| f.class && f.owner == "Decide").map(|(&id, _)| id));
         let ids: Vec<_> = m.instances.candidates(vec![instance::Head::Global(class?), instance::Head::Any]).map(|x| x.0).filter(|&id| m.knows(id)).collect();
