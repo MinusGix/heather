@@ -101,7 +101,8 @@ namespace Native {
         // things are afterwards. A program that doesn't take its arguments doesn't look at them here.
         fn Main(self: Standalone) → Sort { List<Text> → World → Vals(back_types(self.status, self.lent)) }
 
-        // The routine does what `main` says, for all arguments, and whatever else is in its memory.
+        // The routine does what `main` says, for all arguments. Its memory is zeros then (`m.zeros`). So a program with a heap,
+        // for which it can depend on the room whether it runs out, has a `main` too: what the code does with a room of zeros.
         struct Does(self: Standalone, main: self.Main) {
             there: IsPart(self.parts, self.routine),
             returns: (o: World) → (args: List<Text>) → (m: Filled(self.room, args)) → Returns(program_of(self.parts))(self.routine, main_given(self.room, self.lent, m, o), Inl(main(args, o)))

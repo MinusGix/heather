@@ -78,3 +78,22 @@ fn Errors::status_of(self: &mut Errors, answer: Result<Unit, Error>) → u8 {
         },
     }
 }
+
+// # A program with a heap
+// If there is no more memory, it ends with this line and this status.
+fn Errors::out_of_memory(self: &mut Errors) → u8 {
+    let _ := File::send_all(&mut self, b"out of memory\n");
+    71
+}
+
+// `some` was asked for a beginning of what `all` was asked for.
+fn Thing::Begins(some, all: Thing) → Sort { ∃ rest: List<Linux::Request>, all.asked = some.asked ++ rest }
+
+// **What a program with a heap promises.** `main` is what the source says, as if memory had no end: the exit status, and the
+// output and the errors afterwards. `ran` is what the program does.
+//
+// Either that is the same. Or it has written a beginning of it, then `out of memory` on the errors, and the status is 71.
+fn AllOrOutOfMemory(main, ran: Pair<u8, Pair<Output, Errors>>) → Sort {
+    ran = main ∨ ∃ out: Output, ∃ errors: Errors,
+        Thing::Begins(out.thing, main.snd.fst.thing) ∧ Thing::Begins(errors.thing, main.snd.snd.thing) ∧ ran = (71, (out, (Errors::out_of_memory(errors)).snd))
+}

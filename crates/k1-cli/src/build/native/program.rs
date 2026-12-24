@@ -57,7 +57,7 @@ impl Shape {
     }
 
     /// What Linux starts. That is `main` itself, if it has no input, takes no arguments and can't
-    /// fail. Else an input gets its page first, filled with zeros, so that nothing depends on what was there. And
+    /// fail. Else an input gets its page first, which is zeros, as all memory of a program at its start. And
     /// the arguments are read from the stack. And an `Err` becomes a line and a status.
     fn starts(&self, path: &str) -> (String, String) {
         if !self.is_wrapped() { return (String::new(), path.to_owned()) }
@@ -79,14 +79,12 @@ impl Shape {
         let back = nested(back, "(", ")", "()");
         let list = |first: String| -> String { first.split_terminator(", ").map(str::to_owned).chain(lent.iter().cloned()).collect::<Vec<_>>().join(", ") };
         let names: String = self.lent.iter().map(|k| k.names().1).collect::<Vec<_>>().join(", ");
-        let page = if self.page() > 0 { "\n    // Linux gives the page with unknown bytes in it, so zeros come first." } else { "" };
-        let stack = if self.args.is_some() { "\n    // The arguments are on the stack, which begins at `from`." } else { "" };
-        (format!("    // `main` with all that it gets.
-    fn started({}) → {result} {{\n{owned}        {call};\n        {back}\n    }}
-{page}{stack}
+        let started = format!("    // `main` with all that it gets.
+    fn started({}) → {result} {{\n{owned}        {call};\n        {back}\n    }}\n\n", list(self.first("page: List<u8>", "args: List<List<u8>>")));
+        if self.args.is_none() { return (started, "started".into()) }
+        (format!("{started}    // The arguments are on the stack, which begins at `from`.
     fn start({}) → {result} {{ started({}{names}) }}\n\n",
-            list(self.first("page: List<u8>", "args: List<List<u8>>")), list(self.first("page: List<u8>", "from: u64, stack: List<u8>")),
-            self.first("std::data::list::copied::copy_over(page, Native::zero_page)", "arguments(from, stack)")).replace(", )", ")"), "start".into())
+            list(self.first("page: List<u8>", "from: u64, stack: List<u8>")), self.first("page", "arguments(from, stack)")).replace(", )", ")"), "start".into())
     }
 }
 
@@ -211,9 +209,9 @@ fn proof(head: &str, definitions: &str, main: &Compiled<'_>, shape: &Shape, code
             {back}
         }}))", call(page, args));
     let zeros = "Native::zero_page";
-    // With zeros in the page it does the same, whatever was there.
+    // The page is zeros at first.
     let mut returns = runs;
-    if shape.page() > 0 { returns = format!("Native::along(λ(page: List<u8>) => {}, Native::zeros_over(m.xs, m.long), {returns})", gives("page", "arguments(m.from, m.stack)")) }
+    if shape.page() > 0 { returns = format!("Native::along(λ(page: List<u8>) => {}, m.zeros, {returns})", gives("page", "arguments(m.from, m.stack)")) }
     // And what is on the stack are the arguments.
     if shape.args.is_some() { returns = format!("Native::along(λ(args: List<List<u8>>) => {}, m.has, {returns})", gives(zeros, "args")) }
     let (returns, call) = (format!("λ o {} {} => {returns}", if shape.args.is_some() { "args" } else { "_" }, if wrapped { "m" } else { "_" }), call(zeros, "args"));

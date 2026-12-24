@@ -1825,8 +1825,10 @@ theorem pass_on_machine(…, did: started.Did(calls, u)): started.Next(World::Pl
 
 The second says: Linux started the file, whatever the arguments, and the program has made the calls `calls` by now. Then the next thing that it does is what the function says for the answers that it got.
 
-*An input has a page.* The bytes that come need a place, and `StandardInput` ([`input`](../../lib/std/world/input.hthr)) has one for 4096 of them. Each `receive` fills it anew, and the piece that it gives is the first part of it, so nothing is copied. Linux gives a program memory with unknown bytes in it, and what `main` does may not depend on them.
-So `heather build` puts a function in front of `main` that fills the page with zeros and makes the `Input`. The proof shows that this gives the same for whatever was there. *Example:* `main(input, out)` becomes `started(copy_over(page, zero_page), …)`, and `copy_over(page, zero_page) = zero_page`. The zeros are a table in the file, so it has 4096 bytes more than its code.
+*An input has a page.* The bytes that come need a place, and `StandardInput` ([`input`](../../lib/std/world/input.hthr)) has one for 4096 of them. Each `receive` fills it anew, and the piece that it gives is the first part of it, so nothing is copied. The page is a part of the program's own memory, and that is zeros when `main` begins: the file says so, Linux does it (`Linux::Begins`), and the theorem about the start hands it on (`Filled`).
+So `heather build` puts a function in front of `main` that only makes the `Input` from the page. A `cat` has 983 bytes.
+
+*That the memory is zeros* is also what a program with a heap needs. It can run out, and where that happens may depend on what is in its room. With zeros in it, it does one thing, and that is its `main` (`Standalone::Does`). Nothing is lost by this: a program that does the same for any memory does it for zeros, and what is proved of the file is as before.
 
 *A loop over what comes.* `for piece in &mut input { … }` is a loop over the list of all pieces that will come, and afterwards `input` is what is left. No program has that list. [`source_in_turns`](../../lib/native/forms.hthr) proves that asking for one piece at a time gives the same loop and the same input afterwards, and it is registered as a pair: `(the loop, the input afterwards) == one loop that gives both`. The reader computes both when it comes to the first.
 
