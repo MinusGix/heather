@@ -1,0 +1,219 @@
+// The logarithm to base 2 on ℕ, rounded down and rounded up.
+//
+// Merge sort cuts a list in two until every piece has at most one element. Of
+// 10 elements the larger piece has 5, then 3, then 2, then 1: four cuts, which
+// is `log2_up(10)`. Binary search cuts what is left in two and looks at the
+// middle. Of 10 elements at most 5 are left, then 2, then 1: three cuts, which
+// is `log2(10)`.
+//
+//     n            0  1  2  3  4  5  6  7  8  9  10
+//     n.log2()     0  0  1  1  2  2  2  2  3  3  3
+//     n.log2_up()  0  0  1  2  2  3  3  3  3  4  4
+//
+// Two theorems say what they are, for every `n`, and the rest follows from
+// them:
+//
+//     log2_le       n.log2()    <= k  ↔  n <  2 ^ Succ(k)
+//     log2_up_le    n.log2_up() <= k  ↔  n <= 2 ^ k
+//
+// So a question about a logarithm is one about a power of 2, and `omega`
+// answers that once it knows `two_pow_succ` for the powers at hand.
+import std::num;
+import std::num::facts;
+
+namespace Nat {
+    fn log2(n: ℕ) → ℕ { pred(width(n)) }
+
+    fn log2_up(n: ℕ) → ℕ { width(pred(n)) }
+
+    // Powers of 2
+    // -----------
+
+    theorem two_pow_succ(k: ℕ): 2 ^ Succ(k) = 2 * 2 ^ k {
+        let double := pow_two_succ_add(k);
+        by omega
+    }
+
+    theorem two_pow_mono({ j, k: ℕ }, h: j <= k): 2 ^ j <= 2 ^ k { pow_le_pow_r(2, j, k, by omega, h) }
+
+    theorem two_pow_pos(k: ℕ): 0 < 2 ^ k { two_pow_mono(j := 0, by omega) }
+
+    theorem lt_of_two_pow({ j, k: ℕ }, h: 2 ^ j < 2 ^ k): j < k {
+        apply lt_of_not_le;
+        λ back => {
+            let grown := two_pow_mono(back);
+            by omega
+        }
+    }
+
+    theorem le_of_two_pow({ j, k: ℕ }, h: 2 ^ j <= 2 ^ k): j <= k {
+        apply le_of_not_lt;
+        λ back => {
+            let grown := two_pow_mono(back);
+            let double := two_pow_succ(k);
+            let some := two_pow_pos(k);
+            by omega
+        }
+    }
+
+    // What the logarithms are
+    // -----------------------
+
+    theorem width_pos({ n: ℕ }): 0 < width(n) ↔ 0 < n {
+        match n {
+            0 => ⟨λ h => h, λ h => h⟩,
+            m + 1 => ⟨λ _ => by omega, λ _ => by omega⟩,
+        }
+    }
+
+    // `n` has at most `k` binary digits if and only if it is below `2 ^ k`.
+    theorem width_le({ n, k: ℕ }): width(n) <= k ↔ n < 2 ^ k {
+        ⟨λ few => {
+            let below := lt_pow_width(n);
+            let grown := two_pow_mono(few);
+            by omega
+        }, λ below => {
+            apply le_of_not_lt;
+            λ many => {
+                let close := pow_width_le(n, width_pos.mp(by omega));
+                let grown := two_pow_mono(many);
+                let double := two_pow_succ(k);
+                by omega
+            }
+        }⟩
+    }
+
+    theorem log2_le({ n, k: ℕ }): n.log2() <= k ↔ n < 2 ^ Succ(k) {
+        ⟨λ h => width_le.mp(by omega), λ h => {
+            let few := width_le.mpr(h);
+            by omega
+        }⟩
+    }
+
+    theorem log2_up_le({ n, k: ℕ }): n.log2_up() <= k ↔ n <= 2 ^ k {
+        match n {
+            0 => ⟨λ _ => by omega, λ _ => by omega⟩,
+            m + 1 => width_le(n := m, k := k),
+        }
+    }
+
+    // Between which powers a number is
+    // --------------------------------
+
+    theorem lt_two_pow_log2(n: ℕ): n < 2 ^ Succ(n.log2()) { log2_le.mp(le_refl(_)) }
+
+    theorem le_two_pow_log2_up(n: ℕ): n <= 2 ^ n.log2_up() { log2_up_le.mp(le_refl(_)) }
+
+    theorem two_pow_log2_le({ n: ℕ }, pos: 0 < n): 2 ^ n.log2() <= n {
+        let digits := width_pos.mpr(pos);
+        apply le_of_not_lt;
+        λ below => {
+            let few := width_le.mpr(below);
+            by omega
+        }
+    }
+
+    // Rounding up adds at most 1.
+    theorem log2_up_le_succ_log2(n: ℕ): n.log2_up() <= Succ(n.log2()) { log2_up_le.mpr(le_of_lt(_, _, lt_two_pow_log2(n))) }
+
+    theorem log2_le_log2_up(n: ℕ): n.log2() <= n.log2_up() {
+        let below := le_two_pow_log2_up(n);
+        let some := two_pow_pos(n.log2_up());
+        let double := two_pow_succ(n.log2_up());
+        log2_le.mpr(by omega)
+    }
+
+    theorem log2_lt({ n: ℕ }, pos: 0 < n): n.log2() < n { lt_of_lt_of_le(_, _, _, lt_two_pow(_), two_pow_log2_le(pos)) }
+
+    theorem two_pow_log2_up_le({ n: ℕ }, pos: 0 < n): 2 ^ n.log2_up() <= 2 * n {
+        let low := two_pow_log2_le(pos);
+        let double := two_pow_succ(n.log2());
+        let grown := two_pow_mono(log2_up_le_succ_log2(n));
+        by omega
+    }
+
+    theorem log2_eq({ n, k: ℕ }, low: 2 ^ k <= n, high: n < 2 ^ Succ(k)): n.log2() = k {
+        let most := log2_le.mpr(high);
+        let above := lt_two_pow_log2(n);
+        let least := lt_of_two_pow(j := k, k := Succ(n.log2()), by omega);
+        by omega
+    }
+
+    theorem log2_up_eq({ n, k: ℕ }, low: 2 ^ k < n, high: n <= 2 ^ Succ(k)): n.log2_up() = Succ(k) {
+        let most := log2_up_le.mpr(high);
+        let above := le_two_pow_log2_up(n);
+        let least := lt_of_two_pow(j := k, k := n.log2_up(), by omega);
+        by omega
+    }
+
+    theorem log2_two_pow(k: ℕ): (2 ^ k).log2() = k {
+        let some := two_pow_pos(k);
+        let double := two_pow_succ(k);
+        log2_eq(le_refl(_), by omega)
+    }
+
+    theorem log2_up_two_pow(k: ℕ): (2 ^ k).log2_up() = k {
+        le_antisym(_, _, log2_up_le.mpr(le_refl(_)), le_of_two_pow(le_two_pow_log2_up(_)))
+    }
+
+    // Halving
+    // -------
+
+    theorem log2_half({ n: ℕ }, h: 2 <= n): n.log2() = (n / 2).log2() + 1 {
+        let k := (n / 2).log2();
+        have some: 0 < n / 2 := by omega;
+        let low := two_pow_log2_le(some);
+        let high := lt_two_pow_log2(n / 2);
+        let once := two_pow_succ(k);
+        let twice := two_pow_succ(Succ(k));
+        let value := log2_eq(n := n, k := Succ(k), by omega, by omega);
+        by omega
+    }
+
+    theorem log2_up_half({ n: ℕ }, h: 2 <= n): n.log2_up() = ((n + 1) / 2).log2_up() + 1 {
+        let k := ((n + 1) / 2).log2_up();
+        let above := le_two_pow_log2_up((n + 1) / 2);
+        let double := two_pow_succ(k);
+        let most := (log2_up_le(n := n, k := Succ(k))).mpr(by omega);
+        have some: 0 < n.log2_up() := width_pos.mpr(by omega);
+        let j := pred(n.log2_up());
+        let whole := (log2_up_le(n := n, k := Succ(j))).mp(by omega);
+        let half := two_pow_succ(j);
+        let least := (log2_up_le(n := (n + 1) / 2, k := j)).mpr(by omega);
+        by omega
+    }
+
+    // Counting up
+    // -----------
+
+    theorem log2_mono({ m, n: ℕ }, h: m <= n): m.log2() <= n.log2() { log2_le.mpr(lt_of_le_lt(_, _, _, h, lt_two_pow_log2(n))) }
+
+    theorem log2_up_mono({ m, n: ℕ }, h: m <= n): m.log2_up() <= n.log2_up() { log2_up_le.mpr(le_trans(_, _, _, h, le_two_pow_log2_up(n))) }
+
+    // From `n` to `n + 1` a logarithm stays, or it grows by 1 at a power of 2.
+    theorem log2_succ(n: ℕ):
+        (Succ(n) < 2 ^ Succ(n.log2()) ∧ Succ(n).log2() = n.log2()) ∨ (Succ(n) = 2 ^ Succ(n.log2()) ∧ Succ(n).log2() = Succ(n.log2()))
+    {
+        let k := n.log2();
+        let below := lt_two_pow_log2(n);
+        let some := two_pow_pos(Succ(k));
+        let double := two_pow_succ(Succ(k));
+        match lt_or_ge(Succ(n), 2 ^ Succ(k)) {
+            Inl(h) => Inl(⟨h, le_antisym(_, _, log2_le.mpr(h), log2_mono(by omega))⟩),
+            Inr(h) => Inr(⟨by omega, log2_eq(h, by omega)⟩),
+        }
+    }
+
+    theorem log2_up_succ(n: ℕ):
+        (n < 2 ^ n.log2_up() ∧ Succ(n).log2_up() = n.log2_up()) ∨ (n = 2 ^ n.log2_up() ∧ Succ(n).log2_up() = Succ(n.log2_up()))
+    {
+        let k := n.log2_up();
+        let below := le_two_pow_log2_up(n);
+        let some := two_pow_pos(k);
+        let double := two_pow_succ(k);
+        match lt_or_ge(n, 2 ^ k) {
+            Inl(h) => Inl(⟨h, le_antisym(_, _, log2_up_le.mpr(h), log2_up_mono(by omega))⟩),
+            Inr(h) => Inr(⟨by omega, log2_up_eq(by omega, by omega)⟩),
+        }
+    }
+}
