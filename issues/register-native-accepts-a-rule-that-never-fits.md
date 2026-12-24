@@ -1,6 +1,6 @@
 ---
 title: register native accepts a rule that the reader can never use
-status: open
+status: closed
 labels: [native,reader]
 area: heather-in-heather
 created: 2026-12-24
@@ -26,3 +26,7 @@ That was found only by the tests that build programs (2026-12-24).
 `register native f;` refuses a rule with a parameter that neither the left side of its equation nor a later premise can say. The message names the parameter: "nothing says what `h` is. It stands in the statement only inside of `∥…∥`. Write its type as `∥n < len(…)∥`".
 
 `nothing says what parameter … is` in `crates/elab-v2-arena/src/tactics/read/forms.rs` is where it is noticed now. The kinds of the parameters are found when the rule is registered, so it can be decided there.
+
+## Log
+
+- 2026-12-24: The check is there: `register native f;` refuses a rule if a parameter stands in the left side of its equation only as a proof in bars, and no later premise speaks of it. A rule that can never fit for another reason is still accepted, and noticed where it is used.
