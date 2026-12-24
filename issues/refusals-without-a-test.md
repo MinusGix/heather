@@ -36,7 +36,6 @@ one file each, but no test holds it to that. A change that lets one through woul
   second variable of the same name. All four give a counterexample.
 - After a parameter `{ n: Nat }` is renamed in a module, a cached caller that wrote `n := 1` is checked again and refused.
 - A changed key of the cache (`KEY` in `crates/k1-modules/src/lib.rs`) makes old results invisible.
-- With errors in several modules, the same one is reported first however many threads run ([[check-reports-every-error]]).
 
 A false claim belongs in the library as a `¬` theorem. For the rest, a place in a `.hthr` file would be
 best ([[failing-blocks-in-language]]). Until that exists, `crates/k1-cli/tests/diagnostics.rs` is a good

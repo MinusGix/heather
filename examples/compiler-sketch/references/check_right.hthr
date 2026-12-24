@@ -727,6 +727,11 @@ namespace Places {
                     let ⟨is_, same_⟩ = run;
                     along(|e: Option<Nat>| Ran(k, begun(ways, s0), firm, exit_of(Some(t), Nil, e), s, m, at_, s2, |x| Pair<e == None<Nat>, m == x>), flip(is_), along(|s2: State| Ran(k, begun(ways, s0), firm, Some(t), s, m, at_, s2, |x| Pair<None<Nat> == None<Nat>, m == x>), same_, Ran::mk(m, at_, (Refl(), Refl()), w, kept_self(_, firm, s, m, at_))))
                 },
+                only(keep) => |t, F, s, m, at_, w, e, s2, run| {
+                    let ⟨is_, same_⟩ = run;
+                    let u = do_only(t, keep);
+                    along(|e: Option<Nat>| Ran(k, begun(ways, s0), firm, exit_of(Some(u), Nil, e), s, m, at_, s2, |x| Pair<e == None<Nat>, m == x>), flip(is_), along(|s2: State| Ran(k, begun(ways, s0), firm, Some(u), s, m, at_, s2, |x| Pair<None<Nat> == None<Nat>, m == x>), same_, Ran::mk(m, at_, (Refl(), Refl()), world_weaker((do_only_right(F, keep)).snd, w), kept_self(_, firm, s, m, at_))))
+                },
                 op(o) => ops(o),
                 call(c) => calls(c),
                 seq(a, b) with (first, then) => |t, F| seq_right(a, b, t, _, _, F, fine(a, t, F), first(t, F), fine(b), then),

@@ -1,18 +1,18 @@
 # crc32: a table of constants, and a load that waits for another
 
-2026-12-24 09:24 UTC, commit 1297548e1  
+2026-12-24 10:29 UTC, commit 99bbe3464 with changes  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-As fast as gcc, since each byte waits for the load before it. The table is computed in the source, and the code finds it once, before the loop. **This was written for older machine code.**
+As fast as gcc, since each byte waits for the load before it. The table is computed in the source, stands in front of the code, and is found once, before the loop.
 
 Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 7.52 (7.84) | 7.85 (7.85) | 7.85 (7.85) | 7.85 (7.86) |
-| 524,288 | 7.92 (7.92) | 7.94 (7.94) | 7.94 (7.95) | 7.93 (7.97) |
-| 16,777,216 | 7.98 (8.18) | 8.00 (8.07) | 8.00 (8.02) | 8.02 (8.04) |
+| 16,384 | 7.84 (7.84) | 7.85 (7.85) | 7.85 (7.85) | 7.84 (7.86) |
+| 524,288 | 7.92 (7.93) | 7.94 (7.94) | 7.94 (7.94) | 7.95 (7.97) |
+| 16,777,216 | 7.99 (8.06) | 8.03 (8.16) | 8.01 (8.05) | 8.02 (8.15) |
 | instructions | 10.03 | 9.03 | 9.03 | 6.55 |
 | bytes of code | 1094 | 51 | 51 | 132 |
 
@@ -487,4 +487,4 @@ L6:
           cs nop WORD PTR [rax+rax*1+0x0]
 ```
 
-`code` in bench/programs.toml is `6f636e335c154a43` for this machine code.
+`instructions` in bench/programs.toml is 10.03 for this machine code.

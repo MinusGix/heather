@@ -71,7 +71,26 @@ A wire output requires one entry and includes its imports. A denied
 axiom anywhere in the import graph prevents publication. Without `--cache`,
 the modules of a file in no project are kept in a temporary directory.
 
-Errors print as `path:line:column: error: message` with the source line.
+Errors print as `path:line:column: error: message` with the source line. `heather
+check` goes on after an error:
+
+```
+$ heather check main.hthr
+main.hthr:1:18: error: unknown name `nothing`
+fn f(n: ℕ) → ℕ { nothing(n) }
+                 ^^^^^^^
+main.hthr:3:13: error: unknown name `missing`
+theorem h : missing = 3 { Refl() }
+            ^^^^^^^
+main.hthr:1:1: note: `g` was not checked, since it uses `f`
+2 errors in 1 file. 1 other file was not checked, since it imports one with errors
+```
+
+- A theorem whose proof fails can still be used, since it says the same.
+- Every `?hole` is an error with its goal, also several in one proof.
+- A file that can't be read to its end, or with an import that leads nowhere, shows only
+  those errors. The rest would be about what is missing.
+- Files come in the order of their imports, and at most 100 errors are printed.
 
 Check JSON reports numeric `checked_decls` (source declarations), `files`,
 `cache_hits`, `cache_misses`, `axioms` and `elapsed_ms`. Shared files count

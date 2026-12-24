@@ -97,13 +97,15 @@ One piece of the rule is already known to be spare. Reading through an `&` ends 
 
 ## 3. The programs that decide it
 
+Two kinds of lists come up. `LinkedList<A>` is a chain of nodes, for programs that hang nodes on each other. `List<A>` is the ordinary list, and its elements may lie side by side in memory. In a proof both are the same list.
+
 Each one shows what you write, what it means, what the check knows, and what the machine does. The names in brackets are the tests in [`programs.hthr`](../../examples/compiler-sketch/references/programs.hthr).
 The prototype has lists of nodes and cells, and slices. One program is marked **not in the prototype**.
 
 ### An iterator that gives out `&mut`
 
 ```heather
-struct Iter<A> { at: &mut List<A> }
+struct Iter<A> { at: &mut LinkedList<A> }
 
 fn next(it: &mut Iter<A>) → Option<&mut A> {
     match it.at {
@@ -112,8 +114,8 @@ fn next(it: &mut Iter<A>) → Option<&mut A> {
     }
 }
 
-let a := it.next();
-let b := it.next();        // `it` is lent again, and `a` is still good
+let a := it.next;
+let b := it.next;        // `it` is lent again, and `a` is still good
 swap(a, b);
 ```
 
@@ -123,13 +125,13 @@ swap(a, b);
 
 *Checked:* `next`, which returns one word as here, the program above (`swaps_two_next`), three results at once, an iterator that lies in a list (`swaps_from_list`), one with a counter as a second field (`swaps_two_counted`), and the loop, `adds_one`. §6 shows why `a` and `b` are apart.
 
-**For a proof** this has to be better than places, since `for x in xs.iter_mut() { *x += 1 }` should be a `map`. It is: the library proves `for_each(xs, f) == map(xs, f)` once (`each_place` in `meaning.hthr`), and no later proof mentions a place.
+**For a proof** this has to be better than places, since `for x in xs.iter_mut { *x += 1 }` should be a `map`. It is: the library proves `for_each(xs, f) == map(xs, f)` once (`each_place` in `meaning.hthr`), and no later proof mentions a place.
 
 ### Get, or insert
 
 ```heather
-fn or_insert(m: &mut Map, k: u64, v: u64) → &mut u64 {
-    let mut r := &mut m.entries;
+fn or_insert<K, V>(m: &mut Map<K, V>, k: K, v: V) → &mut V {
+    let mut r := &mut m.entries;             // a LinkedList
     while let Cons(e, rest) = r {
         if e.key == k { return &mut e.val; }       // out of the middle of the loop
         r := rest;
@@ -151,7 +153,7 @@ This is the program that Rust's present checker refuses. It thinks that the loan
 ### A result with several shapes
 
 ```heather
-enum Entry { Occupied(&mut u64), Vacant(&mut List) }
+enum Entry { Occupied(&mut u64), Vacant(&mut LinkedList<u64>) }
 
 match xs.entry(word) {
     Occupied(n) => *n += 1,
@@ -171,23 +173,23 @@ if let Some(x) = found { *x += 1; }
 
 Rust refuses it: `found` was taken from `xs`, and `xs` is changed in between. But where it is changed, `found` is `None`. With the `push` in the other arm it is refused here too.
 
-*Checked:* `counts_words`, `finds_or_inserts`, `takes_twice` (`slot.take()`, after which the slot has nothing to do with the list any more). *Refused:* `insert_where_found`, `entry_is_stale`, and `slot_twice`, which reads the slot twice without `take`.
+*Checked:* `counts_words`, `finds_or_inserts`, `takes_twice` (`slot.take`, after which the slot has nothing to do with the list any more). *Refused:* `insert_where_found`, `entry_is_stale`, and `slot_twice`, which reads the slot twice without `take`.
 
 ### The longer of two
 
 ```heather
 fn longest(a, b: &mut List<u8>) → &mut{a, b} List<u8> {
-    if a.len() < b.len() { b } else { a }
+    if a.len < b.len { b } else { a }
 }
 
 let r := longest(&mut x, &mut y);
 r[0] := 5;
-let n := x.len();                   // allowed: a write to an element doesn't move anything
+let n := x.len;                   // allowed: a write to an element doesn't move anything
 x.push(1);
 r[0] := 6;                          // refused
 ```
 
-The line `x.len()` ends `r` under the rule of §2, so `r[0] := 6` is refused already without the `push`.
+The line `x.len` ends `r` under the rule of §2, so `r[0] := 6` is refused already without the `push`.
 
 - **Means:** a place in one of two owners. Which one, only the run knows.
 - **The check:** `r` lies somewhere in `a` or `b`. Whatever may move `x` or `y` spoils `r`.
@@ -198,7 +200,7 @@ The line `x.len()` ends `r` under the rule of §2, so `r[0] := 6` is refused alr
 ### Walking down with a reference that moves
 
 ```heather
-fn append(xs: &mut List<u64>, x: u64) {
+fn append(xs: &mut LinkedList<u64>, x: u64) {
     let mut r := &mut *xs;
     while let Cons(_, rest) = r { r := rest; }
     *r := Cons(x, Nil);
@@ -232,7 +234,7 @@ r.rest …                              // `r` is still good
 
 ```heather
 let mut out: Vec<&mut u64> := [];
-for x in xs.iter_mut() { if big(*x) { out.push(x); } }
+for x in xs.iter_mut { if big(*x) { out.push(x); } }
 for x in out { *x := 0; }
 ```
 
@@ -257,15 +259,15 @@ row[j] := 6;                          // refused, unless k ≠ i
 fn split(xs: &mut [A], n: u64) → (&mut{xs[..n]} [A], &mut{xs[n..]} [A])
 
 fn sort(xs: &mut [u8]) {
-    if xs.len() < 2 { return; }
-    let p := partition(xs);
+    if xs.len < 2 { return; }
+    let p := xs.partition;
     let (a, b) := xs.split(p);
-    sort(a);
-    sort(b);
+    a.sort;
+    b.sort;
 }
 ```
 
-- **Means:** `xs := sort(take(p, xs')) ++ sort(drop(p, xs'))`, where `xs'` is what `partition` made. Each call to `sort` is an ordinary function on a list.
+- **Means:** `xs := (xs'.take(p)).sort ++ (xs'.drop(p)).sort`, where `xs'` is what `partition` made. Each call to `sort` is an ordinary function on a list.
 - **The check:** a slice is a place with a start and a length. `split` isn't built in. It takes two slices of `xs`, and gives the proof that the second is apart from the first. That proof is one theorem for all lists and all `n` (`parts_far`). In Rust, `split_at_mut` is `unsafe` inside.
 - **The machine:** a slice is an address, with its length in a word beside it. Nothing is copied.
 
@@ -437,7 +439,7 @@ error: `a` may point to memory that has moved
 
 ```text
 error: `longer` may return a reference to `mine`, which is gone when it ends
-  1 | fn longer(xs: &mut List) → &mut List {
+  1 | fn longer(xs: &mut LinkedList) → &mut LinkedList {
   2 |     let mut mine := Nil;
     |             ---- this variable belongs to `longer`
   3 |     longest(xs, &mut mine)
@@ -472,7 +474,7 @@ There are eleven, and each names what to look at:
 | `move xs: List<u8>`, and at the call `f(move ys)` | It is mine now. One sees at the call that `ys` is gone |
 | `→ &mut{a, b} T`, `→ &{xs[2..]} T` | a reference into what is named in the braces. If only one parameter is possible, leave them out |
 | `struct Iter<A> { at: &mut List<A> }` | data with a reference in it |
-| `v.push(x)`, `v.grow()` | methods on `&mut self`. The compiler may turn them into "old one in, new one out" |
+| `v.push(x)`, `v.grow` | methods on `&mut self`. The compiler may turn them into "old one in, new one out" |
 
 There is no `owned fn`. Every function that is compiled is checked.
 
@@ -504,8 +506,8 @@ fn next(it: &mut Iter<A>) → Option<&mut{it.at} A>
 "The result lies in what `it.at` pointed to when you called." That is the first half. The second is that `it` lets go of it: *the result is apart from what `it.at` points to now*. With both, two results are apart:
 
 ```text
-let a := it.next();    a is apart from it.at
-let b := it.next();    b lies in what it.at was before this call, so b is apart from a
+let a := it.next;    a is apart from it.at
+let b := it.next;    b lies in what it.at was before this call, so b is apart from a
 swap(a, b);            fine
 ```
 
@@ -526,7 +528,7 @@ Neither half has to be written. The check finds both, with two things in its tab
 
 ```heather
 fn clear_all(rows: List<&mut Row>) {
-    for r in rows { r.clear(); }           // `clear` gives back what the row owns
+    for r in rows { r.clear; }           // `clear` gives back what the row owns
 }
 ```
 
@@ -578,7 +580,7 @@ error: `drop` takes `xs`, and `xs` is still used
     |                      ^^ it returns a part of `xs`, so it can't just read it
   5 |     log(xs);
     |         -- used here
-  help: put line 5 before line 4, or give it a copy: `drop(xs.copy(), 1)`
+  help: put line 5 before line 4, or give it a copy: `drop(xs.copy, 1)`
 ```
 
 **The reading version is proved** for the language with references (`as_with_copies`, §7): a function that is lent `&xs` does the same as with a copy of `xs`, and `xs` is as it was.
@@ -634,7 +636,7 @@ address of its place*. So names have nothing to do with each other, until someth
 - **Loops were easy** (about 40 lines) in the theorem, because the table only shrinks. That they always settle is another question, and took far more (below).
 - **I expected fewer than 2,000 lines** for the rules alone, and it is more. The reason isn't a rule that grew cases. No construct needs another one's proof. Memory as trees of blocks has eleven conditions, and the calls and the two built-in routines each show all of them. The formatter's wide layout does the rest.
 - **A first version refused `longest`.** The routine wasn't told that its unused registers hold no reference. That was one line in the check, and the proof took the change.
-- **Two names for one field cost little.** `swap(it.next(), it.next())` and the rule of §2 were the last two gaps. The first took about 700 lines, nearly all for calls, and the second about 240, since it is a layer on top. That is 22% more in all, and no older proof had to be thought out again.
+- **Two names for one field cost little.** `swap(it.next, it.next)` and the rule of §2 were the last two gaps. The first took about 700 lines, nearly all for calls, and the second about 240, since it is a layer on top. That is 22% more in all, and no older proof had to be thought out again.
 - **A function's own variables needed no new rule.** They took about 1,100 lines, and the next part is about them.
 - **The rules aren't a fast check.** The one that is run has a shorter table, and is proved to say no more than the rules. It has [a part of its own](#a-function-with-100-names).
 
@@ -666,7 +668,7 @@ The cells under `y` are all as they were, so the theorem was true, but this isn'
 ### Variables of its own
 
 ```heather
-fn insert_at(at: &mut List, x: u64) {
+fn insert_at(at: &mut LinkedList, x: u64) {
     let mut new := Cons(x, Nil);
     swap(at, &mut new.rest);
     swap(at, &mut new);
@@ -680,8 +682,8 @@ fn insert_at(at: &mut List, x: u64) {
 
 ```heather
 fn of_mine() → &mut u64 { let mut x := 5; &mut x }                                    // refused: the result
-fn longer(xs: &mut List) → &mut List { let mut mine := Nil; longest(xs, &mut mine) }  // refused: it may be `mine`
-fn keep(slot: &mut &mut List) { let mut mine := Nil; *slot := &mut mine; }            // refused: `slot` still has it
+fn longer(xs: &mut LinkedList) → &mut LinkedList { let mut mine := Nil; longest(xs, &mut mine) }  // refused: it may be `mine`
+fn keep(slot: &mut &mut LinkedList) { let mut mine := Nil; *slot := &mut mine; }            // refused: `slot` still has it
 ```
 
 If one leaves out the test, the proof stops (`nothing_left`). The same happens if one leaves out only the results, or only what is stored, or if only the first variable is asked about.
@@ -690,7 +692,7 @@ The last value that a loop found works too. It carries a reference that may not 
 
 ```heather
 let mut last: Option<&mut u64> := None;
-for x in xs.iter_mut() { if *x != 0 { last := Some(x); } }
+for x in xs.iter_mut { if *x != 0 { last := Some(x); } }
 if let Some(x) := last { *x := 7; }
 ```
 
@@ -713,7 +715,7 @@ let n := 5;                           n:  –
 
 A new name writes its own row, and one entry in the row of each name that it has to do with. Using a name looks at its own row and at those names. What two older names have to do with each other never changes, unless one is an owner. So a loop compares the owners' rows, and for the others only looks if they are still there.
 
-A variable that gets a new value gets a new name, and the old one stays in the table. So each name means one thing for good. Beside the rows the check keeps a list that says which name each variable has now.
+A variable that gets a new value gets a new name. So each name means one thing for good. Beside the rows the check keeps a list that says which name each variable has now.
 
 **The whole check** ([`check.hthr`](../../examples/compiler-sketch/references/check.hthr), 700 lines) goes through a program once with this table, and the theorem above is about this check. The rules ([`rules.hthr`](../../examples/compiler-sketch/references/rules.hthr)) are the statement that people read. They aren't run.
 
@@ -726,13 +728,27 @@ Measured in millions of kernel steps, for a whole function (the machine here doe
 | places in one array, each with a proof that it is apart from the others | 0.1 | 0.3 | 1.2 | 2.1 (76 ms) |
 | places, each inside the one before | 0.1 | 0.5 | 1.8 | 2.8 (97 ms) |
 | calls of `append` on one list | 1.0 | 1.8 | 3.4 | 3.6 (0.2 s) |
-| calls of `it.next()`, with all results still in use | 3.6 | 10.0 | over 20 | over 20 |
+| calls of `it.next`, with all results still in use | 3.6 | 10.0 | over 20 | over 20 |
 
 I measured again after slices came in, and nothing changed. `partition` takes 2.6 million (55 ms), and `sort` 1.2 million (25 ms).
 
-With 100 names and then a loop: 3 million for numbers (77 ms) and 9 million for the second line (0.4 s). The third and fourth go over the 20 million where my measuring tool stops, so they take about a second or more. Five nested loops take 3.6 million (0.1 s).
+With 100 names and then a loop: 3.1 million for numbers (0.13 s) and 7.8 million for the second line (0.4 s). Five nested loops take 3.6 million (0.1 s).
 
-The last line is the weak one. Twenty results of `next` that are all kept have to be apart from each other, and each call asks about all of them. A loop over an iterator keeps only one, and `for x in xs.iter_mut() { *x += 1; }` takes 0.8 million.
+**A thousand names, and ten loops.** Unrolled or inlined code easily has a thousand values. Code without loops takes the same few steps for each: 1,000 numbers are 0.5 million steps (8 ms), and 250 rounds of load, compute and store are 4.7 million (0.2 s). But each loop looked at every name there had ever been, so ten loops after such code were out of reach. Now two things keep that small:
+
+- *A name that no variable has any more leaves the table* at the next place where two ways meet, and every loop has one. Nobody can ask for such a name. No theorem needed the old ones: the search for a loop's start only compares what is still there.
+- *`only(…)`, a mark in the outline.* The compiler's code makes a new variable for each value and never writes over one. So "some variable has it" is always true there. The mark says which variables are still read further on, and the check forgets the others. The program does nothing at that point. If the mark is wrong, a later use of that place is refused, so nobody has to trust it (`forgets_too_much`).
+
+| | before | now |
+| --- | ---: | ---: |
+| 10 loops, one after the other | 3.2 million | 2.1 million (0.07 s) |
+| 20 loops | over 10 million | 5.0 million (0.2 s) |
+| 1,000 numbers, the mark, and one loop | over 10 million | 2.4 million (0.05 s) |
+| 1,000 numbers, the mark, and ten loops | over 10 million | 5.7 million (0.2 s) |
+
+A loop still costs about 30,000 steps for each variable that is alive across it. A dead name costs a few hundred.
+
+The last line is the weak one. Twenty results of `next` that are all kept have to be apart from each other, and each call asks about all of them. A loop over an iterator keeps only one, and `for x in xs.iter_mut { *x += 1; }` takes 0.8 million.
 
 **What still touches many entries,** and why:
 
@@ -783,15 +799,15 @@ The limit is the sum of all that. It took 1,360 lines, more than I expected, bec
 - A name that a call doesn't pass was counted as good inside the routine.
 - At its end a routine couldn't leave a name out, even if its signature said that the caller doesn't get it. That refused good programs.
 
-**Sizes.** What a compiler runs is the table and the check, 1,450 lines. The rules, with the meaning of programs and the machine, are 1,680. The proofs are 15,420, of which 4,620 are for the rules, 6,250 for the table, 2,480 for the whole check, 1,440 for the loops, and 630 for the meaning of `&T`. The examples are 1,400. Plain parameters (§6) are apart from that: 630 lines with the examples, and 1,440 of proofs.
+**Sizes.** What a compiler runs is the table and the check, 1,490 lines. The rules, with the meaning of programs and the machine, are 1,680. The proofs are 15,420, of which 4,620 are for the rules, 6,250 for the table, 2,480 for the whole check, 1,440 for the loops, and 630 for the meaning of `&T`. The examples are 1,400. Plain parameters (§6) are apart from that: 630 lines with the examples, and 1,440 of proofs.
 
 **What is left out, or weaker than it sounds**
 
 - *Not there at all:* slices that are stored in memory, traits, threads, freeing, and running out of memory.
 - *An owner that holds both* an `&` and an `&mut` counts as holding an `&mut`. The real language knows more from the types.
-- *An `&` into a list ends when an iterator over it moves on,* if it was taken from what `it.next()` gave out (`reads_over_next`). One takes it again.
+- *An `&` into a list ends when an iterator over it moves on,* if it was taken from what `it.next` gave out (`reads_over_next`). One takes it again.
 - *Types.* A run on values that makes no sense, like reading a number where a reference is, has no meaning, so the theorem says nothing about it. One such condition was missing in the check and is there now: what a lent thing points to has to be lent too (`along_right`, and `list_not_lent` is refused). In
-  Rust this is a lifetime bound. One won't have to write anything: what a lent thing points to goes along by itself. `it.next()` lends the list too.
+  Rust this is a lifetime bound. One won't have to write anything: what a lent thing points to goes along by itself. `it.next` lends the list too.
 - *That nothing is refused needlessly* isn't proved. The rules and the table are compared on 29 examples, and earlier on about 1,000 random programs, without a difference.
 - *`swap` of trees that hold references* is refused. The rule "what is stored in it points elsewhere and goes along unchanged" is missing.
 - *The run on the machine exists,* but I didn't prove that it is the only one. The machine does one thing at each step, except for which free block it takes.
@@ -861,11 +877,11 @@ This is the import, shortened:
 let c := self.customers.spot(r.customer);
 let p := self.products.spot(r.product);
 …
-c.fill();
-p.fill();
+c.fill;
+p.fill;
 ```
 
-**The check accepts it as written.** `spot` may move the table that it is lent, and it is lent only `self.customers`. So it spoils what lies there and nothing in the other four fields. Reading another table in between is fine. Reading `self.customers` itself before `c.fill()` ends `c` (`reads_too_early`). The import doesn't do it. *Checked,* with lists for tables: `five_at_once`. A second `self.customers.spot(…)` before `c.fill()` spoils `c`
+**The check accepts it as written.** `spot` may move the table that it is lent, and it is lent only `self.customers`. So it spoils what lies there and nothing in the other four fields. Reading another table in between is fine. Reading `self.customers` itself before `c.fill` ends `c` (`reads_too_early`). The import doesn't do it. *Checked,* with lists for tables: `five_at_once`. A second `self.customers.spot(…)` before `c.fill` spoils `c`
 (`not_two_in_one`), and so does lending all of `self` to something that may move (`not_the_whole`).
 
 **The signature** has to say only where the place is:
@@ -1019,7 +1035,7 @@ Each step is useful if the next one never comes.
 | | Step | Strong when | Touches | Needs |
 | --- | --- | --- | --- | --- |
 | 1 | **The reader makes one loop** for all values | `sort` compiles, and no loop, call or `if` appears twice | reader's files | `claude/reader`. [Settled](../../issues/native-reader-one-loop-for-all-values.md) |
-| 2 | **Places in the compiler's language,** and the check for it, with a reason for each refusal | the programs of §3 without ranges, in the real language. The theorems of §7 for it. Five nested loops check quickly, and so do 100 names. The prototype has all of that for its small language, so this step is moving `table.hthr` and `check.hthr` over, with their proofs, and adding what the real language has more of. A function's own variables can own things and hold references: five free places at one time | new `lib/native/owning/`; [thirteen operations and two types](../native/place-operations.md) in `op.hthr` | no objections from reader (**none**, 2026-12-24), optimizer and machine code |
+| 2 | **Places in the compiler's language,** and the check for it, with a reason for each refusal | the programs of §3 without ranges, in the real language. The theorems of §7 for it. Five nested loops check quickly, and so do 100 names. The prototype has all of that for its small language. [The plan for the move](#the-plan-for-the-move) has the parts. A function's own variables can own things and hold references: five free places at one time | new `lib/native/owning/`; one constructor each in `op.hthr` and `value.hthr`, for [the operations on places](../native/place-operations.md) | no objections from reader (**none**, 2026-12-24), optimizer and machine code |
 | 3 | **`&T`, types with several shapes, `move`.** The prototype has the first two, and which version of a function reads or takes a plain parameter | the parser, `Option<&mut A>` as one word, `entry` | `lib/native/owning/` | step 2 |
 | 4 | **Down to addresses:** the code after the check, and the table as facts | a load moves over a store only with `apart`. Then no second check, by a theorem | `lib/native/owning/`, then `optimize/` and `machine/` by their threads | steps 2 and 3, calls in machine code |
 | 5 | **The surface:** references in results and fields, `move`, messages with source lines, the `T → T` reading | the messages of §5 from the command line. `iter_mut` in a proof is a `map` | elaborator, `lend.rs` | the notation thread |
@@ -1029,21 +1045,151 @@ Each step is useful if the next one never comes.
 
 The reader has read the operations and asked for two things. Both are right, and they are part of step 2:
 
-- **`nowhere`, a thirteenth operation.** It takes nothing and gives a place where nothing is. In `let mut last: Option<&mut Node> = None;` a loop has to carry *some* place next to the bit that says `None`. On the machine it is 0. In the table it is a name like a number: its row is empty, so it has nothing to do with any other name, and the check lets it be used. I had written here that it may not be used. That was wrong: where a loop comes round, only what both ways allow stays, so `last` could never be used after it. What keeps one from using it is the bit. A program that writes to `nowhere` has no meaning, so it is up to the ordinary proof that a load or store is allowed (`Fine`), and not to ownership. For that `nowhere` must be a value that no owner has ([how](../native/place-operations.md#the-table)). `sets_last` in the examples is this loop.
+- **`nowhere`, one more operation.** It takes nothing and gives a place where nothing is. In `let mut last: Option<&mut Node> = None;` a loop has to carry *some* place next to the bit that says `None`. On the machine it is 0. In the table it is a name like a number: its row is empty, so it has nothing to do with any other name, and the check lets it be used. I had written here that it may not be used. That was wrong: where a loop comes round, only what both ways allow stays, so `last` could never be used after it. What keeps one from using it is the bit. A program that writes to `nowhere` has no meaning, so it is up to the ordinary proof that a load or store is allowed (`Fine`), and not to ownership. For that `nowhere` must be a value that no owner has ([how](../native/place-operations.md#the-table)). `sets_last` in the examples is this loop.
 - **The length of a buffer or slice is a word next to the place,** and no operation that asks `owners`. In `while o < len(to) { out[o] := 7; … }` the name `to` is from before the loop. An operation would ask an old value of `owners`, and the check would refuse it, though the length can't have changed (the reader's branch has an issue for it, `native-length-of-changed-buffer`). A word has no such question. It fits slices too, which are a place, a start and a length.
 
-Step 2 should start by moving the prototype's `Path`, `Apart`, table and check over as they are. The proof about calls is the part to keep.
+### The plan for the move
 
-### Open
+This is step 2, and the part of step 4 without which no program runs. Nothing of it has begun: `lib/native` waits for Minus's yes. Each part ends in something that checks.
 
-**96. May there be an `&` to something that holds an `&mut`?** The example is in [§7](#t-means-the-value): `let y := &*slot`, where `slot` holds an `&mut`.
+**The idea.** The prototype has a small language of its own: registers, blocks that one leaves, and places. The compiler's language has types, values in scope, and labels that take values. One can prove everything again for the second one, or *translate*. I propose to translate, for the check only:
 
-- *No, for now.* An `&` then always means a value that doesn't change, with no exception to explain. `iter.left()` has to take `&mut Iter`.
-- *Yes, with a finer rule:* such an `&` counts as a name for what lies behind as well, and a write there ends it. This is what Rust does. I expect a few hundred lines.
+```text
+the compiler's code                    its outline, which the check reads
+v3 := step(v1, 0)                      r3 := &mut (*r1)[0]
+v4 := v2 * 3 + 1                       r4 := a number
+jump 'next(v3)                         r9 := r3;  r2 := r9;  leave 0
+```
 
-I recommend *no* for now, and the finer rule when a real program needs it. It only makes more programs pass, so nothing breaks.
+The outline is the same program with everything left out that the check doesn't ask about: types, widths, and what a number is. The check, the table and the big theorem then stay **as they are**, but for two small additions (part 2), since they speak of the small language. New is the proof that a program and its outline do the same.
 
-**97. Is `f(&xs, &xs)` worth its price?** Lending one thing twice, only for reading, is a good part of why `&T` took 1,790 lines and not 1,500 ([§10](#the-old-work)). Without it, one would write `f(&xs, &xs.copy())`, or a second version of `f`. I recommend to keep it. It is in and proved, and comparing a thing with itself is common.
+Why this way? I counted what the 20,000 lines of the prototype talk about:
+
+| | Lines |
+| --- | ---: |
+| only the table: names, rows, what is known | 14,600 |
+| values: trees and places | 2,600 |
+| memory: addresses and blocks | 2,500 |
+
+Proving again would touch nearly all of it, most of it only to say the same with other names. That would be the disease of the old checker.
+
+**What could have gone wrong, and is tried:** labels. In the small language a jump hands over nothing. [`outline.hthr`](../../examples/compiler-sketch/references/outline.hthr) translates code with labels that take values, without the types, and runs the check as it is. `append`, a loop over an iterator, `last = Some(x)` carried
+round a loop, and two places that change names in every round all pass. `swap` in a loop with an old place is refused, and so is one `&mut` that is handed over twice. I compared the cost for two of them: `append` takes three times as many steps (457,000, where a proof may take 10 million), and the iterator about as many as before. That the outline is *right* isn't proved. It is part 5.
+
+#### The parts
+
+| | Part | Ends in | Touches |
+| --- | --- | --- | --- |
+| 1 | **Move the prototype** as it is | `references_right` and `never_restless` in `lib`, with all programs and all refusals | new files only |
+| 2 | **What the outline needs from the small language** | `last = None`, handed to a label, has a meaning, and the theorems hold again | `owning/` |
+| 3 | **The types and the operations** | the library checks. A program with `get` and `put` computes | `value.hthr`, **`op.hthr`**, and 74 lines in 18 files |
+| 4 | **The outline of real code** | the programs of §3 that need no slices, as the compiler's code, pass or are refused with the reason | `owning/` |
+| 5 | **The outline is right** | theorem: when a program returns, its outline does too, with the same places | `owning/` |
+| 6 | **Down to addresses** | theorem: the code with loads and stores returns the same, and memory holds what the owners are. For the optimizer it hands on three facts with each load and store: from which others its address is `apart`, that it is a cell of the present memory, and whether it goes through an `&`, so that nothing changes there while the `&` is used ([§8](#8-optimizer-and-machine)) | `owning/`, `value.hthr`, **`op.hthr`** for the second and last time |
+| 7 | **Loads and stores in machine code** | their bytes do that | `machine/`, by its thread |
+| 8 | **The reader makes such code** | `*x += 1` for each `x` of a list, from the source | reader's files, by its thread |
+| 9 | **Together** | `append(xs: &mut LinkedList, ys: &mut LinkedList)` hangs one list on the end of the other, from the source to the bytes, and one theorem says so. It needs no new memory | `compile.hthr` |
+
+Parts 1 and 2 disturb nobody. After 3, the reader can start on 8 while I do 4 to 6. After 6, machine code can start on 7.
+
+#### Which file goes where
+
+| In the sketch | In `lib/native/owning/` | Lines | |
+| --- | --- | ---: | --- |
+| `rules` | `rules` | 1,680 | as it is, but for part 2 |
+| `table`, `check` | `table`, `check` | 1,450 | as they are. This is what runs |
+| `table_right`, `calls_right`, `turns_right`, `call_turns_right` | `proofs/`, same names | 5,830 | as they are |
+| `named_right`, `flow_right`, `check_right`, `one_at_a_time` | the same | 2,590 | as they are |
+| `settles` | the same | 1,440 | as it is |
+| `rules_right`, `built_in_right`, `own_right`, `opened_right` | the same | 4,940 | as they are, but for part 2 |
+| `alike`, `reads` | the same | 630 | as they are. Part 5 uses `alike` |
+| `programs`, `slices`, `compare` | `examples/` | 1,120 | as they are. Part 4 adds the same programs as real code |
+| `places` (one folder up) | types to `value.hthr`, the rest to `things` and `op` | 970 | changes, see below |
+| `outline` | `outline` | 180 | written again for typed code |
+| `append_in_place` | stays, until part 9 replaces it | 280 | |
+
+`entry.hthr` imports `check` and `outline`, and a build loads no proof, as with the optimizer's rules. All files of the folder check in 6 seconds from nothing.
+
+**Theorems that move as they are:** all in the table with "as it is". Among them are `references_right`, `one_at_a_time`, `never_restless` and `call_world`, the hard one about calls.
+
+**Theorems that change:** in part 2, those that go through the operations one by one: `op_right`, and one lemma each in `named_right`, `table_right`, `turns_right`, `one_at_a_time`, `reads` and `settles`. The laws of `places.hthr` (`get_put`, `get_over_put`, `outside_stays`) keep their proofs, but `nowhere` gives each a case more.
+
+**New theorems:** parts 5 and 6. `references_right` stands between them, and nobody has to open it.
+
+```text
+the program on values  →  its outline on values  →  its outline on the machine  →  loads and stores
+                   part 5                references_right                     part 6
+```
+
+#### Part 2: what the small language lacks
+
+- **Copying what is there.** `same` copies a place, and not a `None` or a slice. A label gets whichever it is. This is one more case for `None` and one for slices.
+- **`&` and `&mut` are two types.** A copy of an `&` is an `&`, and the outline has to know which to write. For a value that a label takes, only its type can say it. So the compiler's language gets `place` and `look`, and the reader knows which from the source.
+
+#### Part 3: what exactly comes into `op.hthr`
+
+**One constructor, and not thirteen.** The operations on places get a type of their own, and the compiler's language takes it in as a whole. The types do the same:
+
+```heather
+inductive Op {
+    …,
+    known,
+    owning(o: Owning::Op)
+}
+
+inductive Ty {
+    …,
+    owning(k: Owning::Kind)      // place, look, owners. Later slices
+}
+```
+
+`takes`, `gives`, `compute` and `Fine` get one line each, which leads to the function of the same name in `owning/op.hthr`. Slices, shapes and whatever comes later then change `owning/op.hthr` and no file of another thread.
+
+I tried this on a copy, and all of `lib/native` checks, also with today's `master`. Outside of `value.hthr` (77 lines, nearly all of them the types themselves), `op.hthr` (12) and `owning/`, it took **74 lines in 18 files**. The optimizer's say "nothing is known of this", and machine code's say "refused", since neither ever gets such code. With thirteen constructors, the lines about operations would be thirteen
+times as many. `Width` has to stay in `value.hthr`: the reader asks for it by its full name.
+
+**The table of operations changes before it goes in.** The three threads agreed to [the old one](../native/place-operations.md#what-changed-after-the-answers), so they should look at this:
+
+- **`step` in place of `part`, `item` and `inside`.** The prototype has one operation from an owned pointer, or a slice, to a cell of what it leads to. The proofs know no place for "the whole block", which is what `inside` gives. For machine code it is a load and an addition, or for a slice only the addition.
+- **A place is one cell**: one word or one reference. A struct is lent as its fields. So `step` has the size of an element in bytes and also in cells: field `b` of `xs[i]`, for `struct { a, b, c: u64 }`, is the cell `3·i + 1`, `24·i + 8` bytes in.
+- **`nowhere`,** and `place` means `Option<Place>`, as the reader asked. **`look`,** from part 2, and `share` to make one.
+
+#### The order with the other branches
+
+1. **Machine code's `Ty::thing` is on `master`,** so nothing is left to wait for. I repeated the trial there, and part 3 still takes 74 lines in the same 18 files.
+2. **Part 3 is the first step of mine that touches `op.hthr`.** It is one commit, made on the `master` of that day, with a full test. The other threads merge it before they go on. Until then I work on parts 1 and 2, which can start at any time.
+3. **The optimizer's `cmov` doesn't matter.** It uses `select`, which is there, and none of its changes meets one of part 3. It may come before or after.
+4. **Vectors want `op.hthr` too:** [their design](../native/vectors-in-the-source.md#which-files-change) adds a type and six operations in its third step. That is another line in the same places as part 3, so the two shouldn't happen on the same day. Which is first makes no difference. One constructor `lanes(o: …)` for the six would save them as many lines as it saves here.
+5. **Part 6 is the second time,** with `memory` as a type, and a load and a store at an address. These two aren't dull lines: machine code has to prove them. So its thread should say when.
+
+#### Who does what
+
+| Part | Reader | Optimizer | Machine code |
+| --- | --- | --- | --- |
+| 1, 2 | – | – | – |
+| 3 | looks at the new table. Merges | the same | the same |
+| 4, 5 | may start on 8. Around a call it writes `lend`, `into`, the call, `take_back`, `out_of`, always in this order, since the outline makes one call of the five. If one is missing, the check refuses | – | – |
+| 6 | – | one line in `in_order` for each of the two. The laws `load` after `store` as rules, when it likes. The theorem that code which passes `newest` ([§8](#8-optimizer-and-machine)) still does afterwards | agrees to the two operations. `memory` is one area with a version |
+| 7 | – | – | `load` and `store` at an address, with the fact that the bytes are ours and outside of the frame. Addresses that wait until they are used, so that `step` costs no instruction of its own |
+| 8 | `&mut` parameters, `&mut` of a field or element. For each type in memory, the theorem that says what lies where | – | – |
+| 9 | – | – | the theorem about bytes, for a routine that is lent memory |
+
+#### Sizes
+
+My estimates have been too low by half or more nearly every time. So here are two numbers: what I would have written before, and what I expect after that experience.
+
+| Part | At first sight | More likely | Why |
+| --- | ---: | ---: | --- |
+| 1 | 0 new, 19,700 moved | 100 | imports and names |
+| 2 | 150 | 400 | two cases in about ten proofs |
+| 3 | 200 | 400 | 163 lines are measured. The rest is `step` and `nowhere` in the laws |
+| 4 | 300 | 700 | half of it is calls, with several ways to return |
+| 5 | 1,000 | 2,500 | calls again: what is lent, seen from both sides |
+| 6 | 1,200 | 3,000 | words become bytes, and a cell gets a size |
+
+**Parts 5 and 6 are what I am least sure of.** If 5 passes 3,000 lines, something is wrong, and I stop and say so. The likely reason would be that a call in the outline is one thing and in the code five, and then a call should become one construct in the code too.
+
+**What comes after part 9 and not before:** a function's own variables in memory, which need a place in the frame (machine code), new nodes (`fresh`, which needs [the memory design](../native/memory-design.md)), and slices in the compiler's language, though their proofs are there from part 1 on.
 
 ### Answered by Minus
 
@@ -1051,13 +1197,15 @@ I recommend *no* for now, and the finer rule when a real program needs it. It on
 - **41.** (Functions can't return references.) Rejected, which is why there is a second design.
 - **42, 43.** With the memory design.
 - **44.** A missing fact is refused. No silent copy.
-- **45.** A plain parameter is whichever fits (§6), if the function neither changes it nor returns a reference into it. A function that fits neither way, like `both(xs) = sorted(xs) ++ reversed(xs)`, is fine in a proof and refused at the first call that is compiled.
+- **45.** A plain parameter is whichever fits (§6), if the function neither changes it nor returns a reference into it. A function that fits neither way, like `both(xs) = xs.sorted ++ xs.reversed`, is fine in a proof and refused at the first call that is compiled.
 - **46.** `Vec<Vec<u8>>` is one owner: whoever owns `rows` owns the rows.
 - **90.** `&mut{a, b} T`, with any expression for a place in the braces (§6).
 - **91.** Rust's rule for copies, now. Two names for one place may be allowed later, on the condition in §2.
 - **93.** Traits on references are refused for now. Minus thinks about it, and nothing here depends on it.
 - **94.** "Moves nothing" is a property that one proves, and no word of the language (§6).
 - **95.** Step 2 may go into the compiler, once the reader, the optimizer and the machine code have no objections.
+- **96.** (`let y := &*slot`, where `slot` holds an `&mut`.) Yes, with the finer rule: such an `&` is also a name for what lies behind, and a write there ends it. So `iter.left` takes `&Iter`. The prototype still refuses it ([§7](#t-means-the-value)).
+- **97.** `f(&xs, &xs)` stays allowed. It is in and proved.
 
 **92** is part of a [larger question](../../issues/linked-views.md): simple and detailed views of one thing, linked by proofs. So for a loop with a reference both readings are there, as a function on what lies at the reference and with places, and the theorem that they agree is generated with them (`same_meaning` is that theorem for `append`). A proof takes
 the one that it likes.

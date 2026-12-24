@@ -219,7 +219,7 @@ namespace Places {
             let two = both_tables(k, width, os);
             let a = both_after(k, width, yes)(two.fst, two.snd);
             let b = both_after(k, width, no)(two.fst, two.snd);
-            agree_tables(k, (ways_meet(k, two.fst, a.fst, b.fst, tabulate(a.fst.size - two.fst.size, |i| (two.fst.size + i, two.fst.size + i)))).rows, join_tables(a.snd, b.snd))
+            agree_tables(k, (ways_meet(k, two.fst, a.fst, b.fst, tabulate(two.fst.size, |i| i), tabulate(a.fst.size - two.fst.size, |i| (two.fst.size + i, two.fst.size + i)))).rows, join_tables(a.snd, b.snd))
         }
 
         // let r = if c { &mut xs[5] } else { &mut ys[6] };

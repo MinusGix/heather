@@ -311,6 +311,8 @@ impl Elab<'_, '_> {
         if self.has_declared() && self.module.library(HOME, &format!("Operator::{class}")).is_none() {
             return self.meaningless(if symbol == "neg" { "-" } else { symbol }, carrier)
         }
+        let head = match self.a.head_of(carrier) { Global(id, _) => instance::Head::Global(id), _ => instance::Head::Any };
+        self.module.missing.no_instance_named(class, &[head]);
         let ty = self.format_local(carrier, self.ctx.len());
         if symbol == "|" && self.declared("∣", carrier).is_ok_and(|found| found.is_some()) {
             return tactics::err(format!("`|` joins bits, and `{ty}` has none. For \"divides\" write `∣` (U+2223)"))

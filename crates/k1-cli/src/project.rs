@@ -278,9 +278,10 @@ pub fn work(args: &Args) -> Result<Vec<Work>, String> {
 }
 
 impl Work {
-    /// Everything that these files need, imports first.
+    /// Everything that these files need, imports first. An import that leads
+    /// nowhere is an error of the file that has it.
     pub fn sources(&self) -> Result<Vec<files::Source>, String> {
-        files::discover_all(&self.files.iter().map(Path::new).collect::<Vec<_>>(), self.roots.clone())
+        files::discover_every(&self.files.iter().map(Path::new).collect::<Vec<_>>(), self.roots.clone())
     }
     pub fn cache(&self) -> Option<PathBuf> { self.project.as_ref().map(|project| project.target().join("cache")) }
 }
