@@ -29,6 +29,9 @@ A yes takes the recommendation. The link has the reasons.
 | **184** | Fast arithmetic mod `2^255 - 19`: are all limbs of a number the same size? | Yes, five of 51 bits. Ten of 26 and 25 bits in turn can come with vectors | The second multiplication |
 | **185** | Does a program hold such a number as a record of five words, or as a list with a proof of its length? | A record in programs, the list inside the proofs | The first compiled version |
 | **186** | Does it get a declaration of its own, `field def Fe25519 = 2^255 - 19 limbs 5 x 51;`? | No. A value `Layout { … }`, and a function that makes the program from it | |
+| **270** | ARM: on x86, the view that one thread has is proved from a machine with several processors. May it be an assumption on ARM at first? | Yes. A model with several processors comes with threads | Step 2 of ARM |
+| **271** | May `lib/arm64` be under BSD 3-Clause? It would be a rewriting of Sequent's model, arm64-hol. The licence says nothing about patents | Yes. The models under Apache-2.0 lack division, and have no recorded answers of a processor | Step 2 of ARM |
+| **272** | May a test be started by hand on GitHub's ARM machines? They cost nothing for a public repository | Yes. It is the only real ARM processor that we can reach | |
 | **240** | Should `heather verify` check a whole project again with the small kernel, without a cache? | Yes | |
 | **241** | May a theorem be used above the place where it is written? You decided yes on 13 December, for the old toolchain | Inside one file, for theorems. Circles between files later, if packages need them | |
 | **242** | Should `scripts/test --changed` run only the crates that depend on a change? | Yes, and the full run stays the last check | |
@@ -37,7 +40,7 @@ A yes takes the recommendation. The link has the reasons.
 
 Reasons: [60 to 69](infrastructure/issue-review-2026-12.md#questions-for-minus),
 [180](../issues/nat-times-sealed-in-refl.md), [181 and 182](../issues/divides-and-congruence-notation.md),
-[183](../issues/division-mod-a-prime.md), [184 to 186](native/field-arithmetic-design.md#questions),
+[183](../issues/division-mod-a-prime.md), [184 to 186](native/field-arithmetic-design.md#questions), [270 to 272](native/arm-design.md#questions),
 [240](infrastructure/projects-and-packaging-design.md#6-decisions-for-minus),
 [241](../issues/declarations-in-any-order.md), [242](../issues/testing-architecture.md), [243](../issues/furnace-concurrent-jobs.md),
 [244](../issues/enabling-area-directions.md). 25 and 26 are in the compiler design on the branch `claude/object-files`.
