@@ -92,7 +92,7 @@ Lean proofs in [`lean/k1`](../lean/k1/README.md) cover part of it:
 
 | Shown in Lean | Not covered |
 | --- | --- |
-| The core rules can't prove falsehood, in the lowest universes | higher universes in that same proof |
+| The core rules can't prove falsehood, in `Sort(0)` to `Sort(2)` | higher universes in that same proof |
 | The same for all universes, when there are no earlier definitions | the two combined |
 | A checker written in Lean follows the core rules | the two Rust kernels |
 | Definitions, inductive types, structures and coinductive records keep the logic consistent, in the lowest universes ([how](kernel/k1-metatheory.md#plan-data-types-keep-the-logic-consistent)) | **that the Rust kernels follow these rules** |
@@ -106,8 +106,11 @@ by the rules. A proof of `Empty` from them would need `Sort(3)` or higher somewh
 1. **Nobody proved that `crates/k1` follows the rules.** They were written down in Lean by hand. If the program has
    a bug, or a rule in Lean says something else, the theorem doesn't notice. A test compares the generated
    types and reductions on three examples. The rest is reading and other tests.
-2. **Universes from `Sort(3)` on** are left out. The library writes nothing above `Sort(1)`, but nobody measured at which
-   levels its generic definitions are used.
+2. **Universes from `Sort(3)` on** are left out. Nothing in `lib/` needs them. The test `the_library_needs_no_sort_3`
+   starts from all 40,997 declarations and follows each generic definition to the levels it is used at. The highest
+   sort is `Sort(2)`, once: in `Category.[1]`, which the category of all small setoids is one of. Everything else stays at `Sort(1)`
+   or below, except eliminators into `Sort(1)`, whose types name `Sort(2)`. So the theorem covers the whole
+   library. If a declaration goes higher one day, that test fails.
 3. **Axioms.** The theorem allows none, so it says nothing about a development that has one.
 4. **`heather check` runs the fast kernel**, `k1-arena`. Only tests connect it with `k1`.
 5. **Lean.** You trust its kernel, and its three standard axioms.

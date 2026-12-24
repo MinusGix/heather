@@ -715,8 +715,8 @@ may only use those, for example all levels up to 2.
   fixed bound works, at one more universe of Lean each. One proof for all bounds needs the other
   model, `K1.RawConv`. It covers all levels, but no definitions at all. Adding definitions
   and data types there is a second project, probably larger than this one. The library
-  writes nothing above `Sort(1)`. I didn't measure which levels its generic definitions are
-  used at.
+  doesn't need more: at the levels where its generic definitions are used, nothing is above `Sort(2)`
+  (`crates/k1-cli/tests/universes.rs`).
 - **That K isn't provable.** In sets, any two proofs of an equality are equal.
 - **That checking always ends**, or that reduction preserves types.
 - **That the Rust kernels follow the rules.** `CheckSound` has a checker in Lean for the core. It
