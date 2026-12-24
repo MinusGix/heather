@@ -467,6 +467,39 @@ namespace Native {
         }
     }
 
+    fn can_turn(o: WordOp) → Bool {
+        match o {
+            alu(o, size, _, _) => turns(o, size),
+            times(size, _, _) => no_rest(Size16Up::size(size)),
+            _ => false
+        }
+    }
+
+    fn can_be_address(o: WordOp) → Bool {
+        match o {
+            alu(o, size, _, _) => whole_sum(o, size),
+            _ => false
+        }
+    }
+
+    // The first operand is needed later. Then the result can go over the second one, or a sum
+    // to a register of its own. Neither takes a copy.
+    fn no_copy(up: Nat, o: WordOp, x, y: Arg, s: Set_, later: Needs(), hint: Option<Nat>) → Option<Ready> {
+        match y {
+            imm(_) => None,
+            at_(q) => match place_for(s.hs, x) {
+                None => None,
+                Some(p) => {
+                    let xs := put_first(s.xs, Arg::at_(p));
+                    way(and_then(can_turn(o), and_then(is_reg(q), free(s.hs, later, q))), Some(Ready::mk(Nil, xs, q, s.hs)), way(and_then(can_be_address(o), and_then(is_reg(p), is_reg(q))), {
+                        let r := some_register(up, s.hs, later, Nil, hint);
+                        Some(Ready::mk(r.cs, xs, r.at_, r.hs))
+                    }, None))
+                }
+            }
+        }
+    }
+
     // `later` are the words that are needed after the operation.
     fn ready(up: Nat, o: WordOp, hs: Know(), later: Needs(), hint: Option<Nat>) → Ready {
         let ws := op_wants(o);
@@ -483,9 +516,12 @@ namespace Native {
             };
             match there {
                 Some(p) => Ready::mk(start, put_first(s.xs, Arg::at_(p)), p, s.hs),
-                None => {
-                    let m := bring(up, s.hs, x, needs, s.taken, hint);
-                    Ready::mk(append(start, m.cs), put_first(s.xs, Arg::at_(m.at_)), m.at_, m.hs)
+                None => match no_copy(up, o, x, nth_arg(s.xs)(1), s, later, hint) {
+                    Some(r) => r with { cs = append(start, r.cs) },
+                    None => {
+                        let m := bring(up, s.hs, x, needs, s.taken, hint);
+                        Ready::mk(append(start, m.cs), put_first(s.xs, Arg::at_(m.at_)), m.at_, m.hs)
+                    }
                 }
             }
         }, {
