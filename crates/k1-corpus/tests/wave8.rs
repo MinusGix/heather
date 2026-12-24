@@ -128,7 +128,7 @@ fn project(entry: &str) -> Vec<u8> {
                 ("termination", 4)
             ]
         );
-        assert_eq!(decls.len(), 101);
+        assert_eq!(decls.len(), 102);
         let text = &sources.last().unwrap().text;
         for form in ["decreases n", "= measured_eq("] {
             assert!(text.contains(form), "lost coverage of {form}");
