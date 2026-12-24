@@ -111,6 +111,10 @@ impl Reader<'_, '_, '_> {
                 let elem = self.t.val(Ty::Word(w))?;
                 self.t.list_of(elem, &[])
             }
+            Ty::Lanes(n, w) => {
+                let (word, n, zero) = (self.t.val(Ty::Word(w))?, self.t.number(n as usize)?, self.word_of(w, 0)?);
+                self.t.call("Lanes::all", &[word, n, zero])
+            }
         }
     }
 
@@ -120,7 +124,8 @@ impl Reader<'_, '_, '_> {
         for (j, &t) in kept.slots.iter().enumerate() {
             if let Some(i) = kept.part(k, j) { out.push(at[i]); continue }
             let x = if j < kept.tags() { self.tag(kept, k)? } else { self.nothing(t)? };
-            out.push(self.constant_of(x, t, line)?.at[0]);
+            let ty = self.t.val(t)?;
+            out.push(self.value(&self.t.exp(x), ty, line)?.at[0]);
         }
         Ok(out)
     }

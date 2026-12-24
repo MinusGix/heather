@@ -227,7 +227,8 @@ namespace Native {
                 prefix(_) => |a| first_length(a.snd.fst),
                 suffix(_) => |a| rest_length(a.fst, a.snd.fst),
                 known => |_| Some(true),
-                random => |a| a.fst
+                random => |a| a.fst,
+                lanes(n, o) => |_| no_fact(lanes_give(n, o))
             }
         }
 
@@ -256,7 +257,8 @@ namespace Native {
                 prefix(_) => |a, v, i, f| first_length_right(v.fst, a.snd.fst, _, i.snd.fst, f),
                 suffix(_) => |a, v, i, _| rest_length_right(v.fst, a.fst, a.snd.fst, _, i.fst.fst, i.fst.snd, i.snd.fst),
                 known => |_, _, _, _| Refl(),
-                random => |_, _, i, _| i.fst
+                random => |_, _, i, _| i.fst,
+                lanes(n, o) => |_, _, _, _| no_fact_right(lanes_give(n, o))(_)
             }
         }
 
@@ -456,6 +458,13 @@ namespace Native {
             }
         }
 
+        fn lanes_may(n: Nat, o: LaneOp) → Each(facts(), lanes_take(n, o)) → Bool {
+            match o {
+                load_lanes(_) => |a| leb(a.snd.fst.hi + n, a.fst.least),
+                _ => |_| true
+            }
+        }
+
         fn may_do(o: Op) → Each(facts(), takes(o)) → Bool {
             match o {
                 shift(_, w) => |a| leb(Succ(a.snd.fst.hi), bits(w)),
@@ -468,6 +477,7 @@ namespace Native {
                 suffix(_) => |a| leb(a.snd.fst.hi, a.fst.least),
                 data(_, xs) => |_| leb(Succ(len(xs)), pow(2, 64)),
                 known => |a| is_true(a.fst),
+                lanes(n, o) => lanes_may(n, o),
                 owning(_) => |_| false,
                 _ => |_| true
             }
@@ -516,6 +526,15 @@ namespace Native {
 
         theorem inside(l: Length, r: Range, i, n: Nat, h: leb(Succ(r.hi), l.least) == true, a: i <= r.hi, b: l.least <= n): i < n { le_trans(_, _, _, nat_lift_le(_, _, a), le_trans(_, _, _, yes_le(_, _, h), b)) }
 
+        theorem up_by(a, b, n: Nat, h: a <= b): a + n <= b + n { by omega }
+
+        theorem lanes_may_right(n: Nat, o: LaneOp): (k: Each(facts(), lanes_take(n, o))) → (v: Vals(lanes_take(n, o))) → EachIs(facts(), lanes_take(n, o), k, v) → lanes_may(n, o)(k) == true → Lanes_fine(n, o)(v) {
+            match o {
+                load_lanes(_) => |a, _, i, t| le_trans(_, _, _, up_by(_, _, n, i.snd.fst.snd), le_trans(_, _, _, yes_le(_, _, t), i.fst.fst)),
+                _ => |_, _, _, _| ()
+            }
+        }
+
         theorem may_do_right(o: Op): (k: Each(facts(), takes(o))) → (v: Vals(takes(o))) → EachIs(facts(), takes(o), k, v) → may_do(o)(k) == true → Fine(o)(v) {
             match o {
                 shift(_, w) => |a, v, i, t| in_word_right(w, v.snd.fst, a.snd.fst, i.snd.fst, t),
@@ -528,6 +547,7 @@ namespace Native {
                 suffix(_) => |a, _, i, t| le_trans(_, _, _, i.snd.fst.snd, le_trans(_, _, _, yes_le(_, _, t), i.fst.fst)),
                 data(_, _) => |_, _, _, t| yes_le(_, _, t),
                 known => |a, v, i, t| is_true_right(a.fst, v.fst)(t, i.fst),
+                lanes(n, o) => lanes_may_right(n, o),
                 owning(_) => |_, _, _, t| impossible_ft(t),
                 _ => |_, _, _, _| ()
             }

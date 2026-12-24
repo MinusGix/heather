@@ -331,6 +331,26 @@ Decided (Minus, 2026-12-24):
 
 Other things that exist twice are listed in [[classes-made-twice]].
 
+## Minus's reading of cat.hthr, 2026-12-24
+
+"Overall this is good, to be clear, it shows the breadth of what we can do but there's also a lot of elegance we can improve upon."
+[As it is](../../examples/world/cat.hthr), and [as it could look](cat-after.hthr), which can't be checked yet.
+
+| Remark | What to do | State |
+|---|---|---|
+| How are errors done, as in Rust? | `Result` and `?` for what can fail. A write that fails is remembered, and can't be forgotten: question 155 | `?` isn't built, [[question-mark-leaves-early]] |
+| `complain` asks for format strings | `f"cat: {name}: {why}\n"`, in the program and in the theorem: question 156 | [[format-strings]] |
+| `show` and `one` are questionable names | One function, `print_file`, that returns a `Result`. Then `cat` is a loop with one `if let` | with `?` |
+| `map(files, shown)` | `files.map(shown)` | with the list pass, [[names-into-namespaces]] |
+| `joined` by receiver? | It joins a list of texts. With `map` in front of it, it is `files.flat_map(shown)`. The library has five such functions under four names (`joined` twice, `concat` twice, `list_concat_monoid`): one is enough, `xss.flatten()` | with the list pass |
+| `drained(Input::new(file))` | `drained` is what is left of a file after reading all of it, and `contents` what came out. Nobody asks for one alone, so they become one value: `Found { name, text, trouble }`. Then there is no `Pair<Text, Result<R, Error>>`, no `.fst`, and `shown`, `trouble` and `well` are gone | today |
+| Statements with `∧` on one long line | Each part on its own line, with the `∧` in front. A formatter rule: if a statement with `∧` breaks, it breaks at every `∧` of the outermost level | [[formatter-keeps-line-breaks]] |
+| Some of it should be abstractions | `Found` and `disk.found(names)` carry it. What `cat` does is then three lines | today |
+| `fn main` and `start` on one line | A signature breaks by what the parameters are, and then the body has lines of its own, too | [[formatter-keeps-line-breaks]] |
+| Proofs should be more programmatic, to be read naturally | They go along the program, loop by loop, in the names of the source | a design with several ways, [[proofs-that-follow-the-program]] |
+
+`fn start` goes away when `main` gets its things by the names of its parameters (question 152).
+
 ## Order
 
 1. Operators for any class, `≈`, and `∧ ∨ ↔`.

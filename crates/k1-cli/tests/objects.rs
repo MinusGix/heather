@@ -602,6 +602,70 @@ fn a_file_has_each_function_once() {
     at.run("./caller", &[]);
 }
 
+/// The instructions on vector registers, against the same functions one word at a time. The buffers
+/// end where a page ends that nobody may read.
+const LANES_CALLER: &str = r#"
+#define _DEFAULT_SOURCE
+#include "lanes.h"
+#include <stdio.h>
+#include <stddef.h>
+#include <sys/mman.h>
+#define CHECK(x) do { if (!(x)) { printf("%s at n = %d\n", #x, (int)n); return 1; } } while (0)
+
+static uint64_t next_word(void) { static uint64_t x = 88172645463325252u; x ^= x << 13; x ^= x >> 7; x ^= x << 17; return x; }
+static void *room(uint64_t bytes) {
+    uint8_t *p = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED || mprotect(p + 4096, 4096, PROT_NONE)) return NULL;
+    for (uint64_t i = 0; i < bytes; i++) p[4096 - bytes + i] = (uint8_t)next_word();
+    return p + 4096 - bytes;
+}
+static uint64_t lane(const uint64_t *xs, uint64_t n, uint64_t i, uint64_t k, uint64_t without) { return i <= n && 4 <= n - i ? xs[i + k] : without; }
+
+int main(void) {
+    for (uint64_t n = 0; n < 200; n++) {
+        uint8_t *bytes = room(n), odd = 0;
+        for (uint64_t i = 0; i < n; i++) odd ^= bytes[i];
+        CHECK(parity(bytes, n) == odd);
+
+        uint64_t count = n % 24, *longs = room(8 * count), i = next_word() % (count + 2), j = n % 7 ? next_word() % (count + 2) : ~(uint64_t)0 - n % 5;
+        uint64_t sum = 0, common = ~(uint64_t)0;
+        for (uint64_t k = 0; k < 4; k++) {
+            uint64_t a = lane(longs, count, i, k, 7);
+            sum += a;
+            common &= a & lane(longs, count, j, k, a);
+        }
+        CHECK(common_bits(longs, count, i, j) == common + sum);
+
+        uint32_t *xs = room(32), *ys = room(32), bits = 0, x = (uint32_t)next_word(), y = x * 69069 + 1, call = 0;
+        for (uint64_t k = 0; k < 8; k++) bits |= (((xs[k] + ys[k] - 3) & 0x00ff00ff) ^ xs[k]) | ys[k];
+        CHECK(mixed(xs, 8, ys, 8) == bits);
+        for (uint64_t k = 0; k < 4; k++) call += (xs[k] ^ y) + xs[k];
+        CHECK(over_a_call(xs, 4, x) == call);
+
+        uint16_t *shorts = room(2 * (8 + count)), factor = (uint16_t)(next_word() | 1);
+        uint32_t product = 1;
+        for (uint64_t k = 0; k < 8; k++) { shorts[count + k] |= 1; product = (uint16_t)(product * (uint16_t)((uint32_t)shorts[count + k] * factor)); }
+        CHECK(products(shorts, 8 + count, factor, count) == product);
+    }
+    /* Two GiB that nobody writes to, but for the last page. */
+    uint64_t n = 268435455, *far = mmap(NULL, 8 * (n + 513), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    CHECK(far != MAP_FAILED);
+    for (uint64_t k = 0; k < 4; k++) far[n + k] = 5 + 100 * k;
+    CHECK(two_gib_along(far, n + 4) == 620);
+    return 0;
+}
+"#;
+
+#[test]
+fn lanes_give_what_c_gives_one_by_one() {
+    let at = Place::new("lanes");
+    let exports = ["mixed", "products", "parity", "common_bits", "over_a_call", "two_gib_along"].map(|name| ["--export", name]).concat();
+    at.ok(&[&["build", &format!("{ROOT}/lib/native/examples/lanes.hthr"), "--obj", "lanes.o", "--header", "lanes.h"], &exports[..]].concat());
+    at.write("caller.c", LANES_CALLER);
+    at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "-O2", "caller.c", "lanes.o", "-o", "caller"]);
+    at.run("./caller", &[]);
+}
+
 /// More words of arguments than C has registers for. The others are on the
 /// stack, from C, between our own functions, and in a loop.
 const MANY: &str = r#"

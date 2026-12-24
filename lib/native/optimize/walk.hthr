@@ -431,7 +431,8 @@ namespace Native {
                     },
                     owning(_) => |_| None,
                     buffer(_) => |_| None,
-                    thing(_) => |_| None
+                    thing(_) => |_| None,
+                    lanes(_, _) => |_| None
                 }
             }
 
