@@ -1,0 +1,180 @@
+//! Object files with code from the compiler in Heather, linked into C programs.
+//! What the code does is proved. These check what the proof assumes: that a
+//! linker, a loader and a C compiler do what `lib/native/object` and the
+//! convention say, and that the header fits.
+use std::{fs, path::PathBuf, process::Command};
+
+const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+
+/// A folder for one test, with the library's cache.
+struct Place(PathBuf);
+
+impl Place {
+    fn new(test: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("heather-objects-{}-{test}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        Self(dir)
+    }
+    fn heather(&self, args: &[&str]) -> (bool, String) {
+        let out = Command::new(env!("CARGO_BIN_EXE_heather")).args(args).args(["--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")])
+            .current_dir(&self.0).output().unwrap();
+        (out.status.success(), String::from_utf8([out.stdout, out.stderr].concat()).unwrap())
+    }
+    fn ok(&self, args: &[&str]) -> String {
+        let (good, said) = self.heather(args);
+        assert!(good, "{args:?}\n{said}");
+        said
+    }
+    fn write(&self, name: &str, text: &str) { fs::write(self.0.join(name), text).unwrap() }
+    fn read(&self, name: &str) -> String { fs::read_to_string(self.0.join(name)).unwrap() }
+    fn run(&self, program: &str, args: &[&str]) {
+        let out = Command::new(program).args(args).current_dir(&self.0).output().unwrap();
+        assert!(out.status.success(), "{program} {args:?}: {}\n{}{}", out.status, String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.stderr.is_empty(), "{program} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+}
+impl Drop for Place { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
+
+/// Compare with the plain C version of each function, on buffers that end where
+/// a page ends that nobody may read.
+const CALLER: &str = r#"
+#define _DEFAULT_SOURCE
+#include "found.h"
+#include <stdio.h>
+#include <stddef.h>
+#include <sys/mman.h>
+#define CHECK(x) do { if (!(x)) { printf("%s at n = %d\n", #x, (int)n); return 1; } } while (0)
+
+static uint32_t next(void) { static uint32_t x = 2463534242u; x ^= x << 13; x ^= x >> 17; x ^= x << 5; return x; }
+/* The last n bytes of a page, before one that can't be read. */
+static uint8_t *room(uint64_t n) {
+    uint8_t *p = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED || mprotect(p + 4096, 4096, PROT_NONE)) return NULL;
+    return p + 4096 - n;
+}
+
+int main(void) {
+    uint64_t n = 0;
+    CHECK(sum(NULL, 0) == 0);
+    CHECK(memchr(NULL, 0, 0, 7).way == 0);
+    CHECK(memcmp(NULL, 0, NULL, 0, 0) == 1);
+    CHECK(lower_bound(NULL, 0, 5, 0) == 0);
+    /* The upper bits of an argument that is shorter than its register can be anything. */
+    struct memchr_result (*wide)(const uint8_t *, uint64_t, uint64_t, uint64_t) = (struct memchr_result (*)(const uint8_t *, uint64_t, uint64_t, uint64_t))(void (*)(void))memchr;
+    for (int round = 0; round < 600; round++) {
+        n = round < 40 ? (uint64_t)round : next() % 1000;
+        uint8_t *xs = room(n), *ys = room(n);
+        uint32_t *ws = (uint32_t *)room(4 * n);
+        CHECK(xs && ys && ws);
+        uint8_t total = 0, c = (uint8_t)next();
+        uint32_t last = 0, w;
+        uint64_t at, count = n ? next() % (n + 1) : 0;
+        for (uint64_t i = 0; i < n; i++) {
+            xs[i] = (uint8_t)(next() % (round % 3 ? 256 : 3));
+            ys[i] = xs[i];
+            last += next() % 5 * (round % 7 ? 1 : 100000000u / 1000);
+            ws[i] = last;
+            total += xs[i];
+        }
+        CHECK(sum(xs, n) == total);
+
+        for (at = 0; at < count && xs[at] != c; at++) {}
+        struct memchr_result found = memchr(xs, n, count, c), same = wide(xs, n, count, 0xabcdef0123456700u | c);
+        CHECK(found.way == (at < count) && (found.way == 0 || found.value == at));
+        CHECK(same.way == found.way && (same.way == 0 || same.value == at));
+
+        CHECK(memcmp(xs, n, ys, n, n) == 1);
+        if (n) {
+            ys[next() % n] ^= (uint8_t)(1 + next() % 255);
+            for (at = 0; at < count && xs[at] == ys[at]; at++) {}
+            CHECK(memcmp(xs, n, ys, n, count) == (at == count ? 1u : xs[at] < ys[at] ? 0u : 2u));
+        }
+
+        w = round % 4 ? next() % (last + 2) : round % 8 ? 0 : UINT32_MAX;
+        for (at = 0; at < count && ws[at] < w; at++) {}
+        CHECK(lower_bound(ws, n, w, count) == at);
+        munmap(xs + n - 4096, 8192); munmap(ys + n - 4096, 8192); munmap((uint8_t *)ws + 4 * n - 4096, 8192);
+    }
+    return 0;
+}
+"#;
+
+#[test]
+fn a_c_program_links_and_calls_proved_code() {
+    let at = Place::new("call");
+    let buffers = format!("{ROOT}/lib/native/examples/buffers.hthr");
+    let said = at.ok(&["build", &buffers, "--export", "sum", "--export", "memchr", "--export", "memcmp", "--export", "lower_bound",
+        "--obj", "found.o", "--header", "found.h", "--proof", "found.hthr"]);
+    assert!(said.contains("Compiling for x86-64 (x86-64-v1)") && said.contains("Proved: ") && said.contains("The header isn't proved"), "{said}");
+
+    at.write("caller.c", CALLER);
+    for (level, layout) in [("-O0", "-no-pie"), ("-O2", "-pie"), ("-O2", "-static")] {
+        let place = if layout == "-pie" { "-fPIE" } else { "-fno-pie" };
+        at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "-fno-builtin", level, place, layout, "-Wl,--fatal-warnings", "caller.c", "found.o", "-o", "caller"]);
+        at.run("./caller", &[]);
+    }
+    // The file asks for no stack that can run, and has nothing else in it.
+    let symbols = Command::new("nm").arg("found.o").current_dir(&at.0).output().unwrap();
+    let symbols = String::from_utf8(symbols.stdout).unwrap();
+    assert_eq!(symbols.lines().map(|l| l[17..].to_owned()).collect::<Vec<_>>(), ["T lower_bound", "T memchr", "T memcmp", "T sum"]);
+
+    // Anyone can check the proof again. It holds for these bytes only.
+    assert!(at.ok(&["check", "--deny-axioms", "found.hthr"]).contains("found.hthr: checked "));
+    let proof = at.read("found.hthr");
+    let object: String = fs::read(at.0.join("found.o")).unwrap().iter().map(|b| format!("\\x{b:02x}")).collect();
+    assert!(proof.contains(&format!("fn file → List<Elf::Byte> {{ b\"{object}\" }}")));
+    let start = proof.find("fn file").unwrap();
+    // The first symbol's value: `sum` would start one byte later.
+    let (byte, value) = (start + proof[start..].find("b\"").unwrap() + 2 + 4 * (384 + 24 + 8), "\\x00");
+    assert_eq!(&proof[byte..byte + 4], value);
+    at.write("wrong.hthr", &format!("{}\\x01{}", &proof[..byte], &proof[byte + 4..]));
+    let (good, said) = at.heather(&["check", "wrong.hthr"]);
+    assert!(!good && said.contains("theorem written: "), "{said}");
+}
+
+/// Functions that have no object file, and what the message says. The first
+/// ones reach the compiler, and the others stop at the reader.
+const REFUSED: &[(&str, &str)] = &[
+    ("fn inc(x: u8) → u8 { x + 1 }\nfn inc_native → Native(inc) { by read }\nfn f(x: u8) → u8 { inc(x) + inc(x + 2) }", "it calls another function"),
+    ("fn f(x: u32) → u32 { BitVec::popcount(x) }", "it counts bits"),
+    ("fn f(a, b, c, d: List<u8>) → u64 { BitVec::ofNat(1) }", "its arguments take more than six words"),
+    ("fn f(x: u64) → Option<Pair<u64, u64>> { Some(Pair::mk(x, x)) }", "and C can receive two words in all"),
+    ("fn f(x: BitVec(24)) → BitVec(24) { x }", "no register or buffer holds it"),
+];
+const IMPORTS: &str = "import std::word;\nimport native::native;\nimport native::forms;\n";
+
+#[test]
+fn a_function_without_code_is_refused_with_the_reason() {
+    let at = Place::new("refused");
+    std::thread::scope(|scope| for (i, (source, why)) in REFUSED.iter().enumerate() {
+        let at = &at;
+        scope.spawn(move || {
+            let (file, object) = (format!("f{i}.hthr"), format!("f{i}.o"));
+            at.write(&file, &format!("{IMPORTS}{source}\n"));
+            let (good, said) = at.heather(&["build", &file, "--export", "f", "--obj", &object]);
+            assert!(!good && said.starts_with(&format!("{file}: cannot compile f: ")) && said.contains(why), "{source}\n{said}");
+            assert!(!at.0.join(object).exists());
+        });
+    });
+}
+
+/// The types of a function say which way it goes, and the output says which way
+/// it went.
+#[test]
+fn c_is_used_only_for_nat_or_on_request() {
+    let at = Place::new("ways");
+    at.write("f.hthr", &format!("{IMPORTS}fn more(n: Nat) → Nat {{ Succ(n) }}\nfn inc(x: u8) → u8 {{ x + 1 }}\nfn double(x: u8) → u8 {{ x + x }}\n"));
+    let said = at.ok(&["build", "f.hthr", "--export", "more", "--obj", "more.o"]);
+    assert!(said.contains("Nothing is proved about this object file: more works with Nat"), "{said}");
+    for (args, why) in [
+        (&["--export", "more", "--export", "inc"][..], "Build them into two files"),
+        (&["--export", "more", "--proof", "p.hthr"], "more works with Nat, and goes through C, where nothing is proved"),
+        (&["--export", "inc", "--emit-c", "f.c", "--proof", "p.hthr"], "--emit-c asks for C, and nothing proves"),
+        (&["--export", "inc", "--opt", "2"], "takes and gives only Nat, Bool and List<Nat>"),
+        (&["--export", "double"], "C has another meaning for this name"),
+    ] {
+        let (good, said) = at.heather(&[&["build", "f.hthr", "--obj", "f.o"], args].concat());
+        assert!(!good && said.contains(why), "{args:?}\n{said}");
+        assert!(!at.0.join("f.o").exists());
+    }
+}

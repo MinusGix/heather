@@ -1,0 +1,92 @@
+// What `heather build --proved` asks the kernel to work out before it writes a file and its
+// proof. Nothing rests on the answers: they are only what the proof is then tried with.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+import std::data::bitvec::core;
+import x86::Base::Prelude;
+import x86::Std::List;
+import native::table;
+import native::value;
+import native::op;
+import native::code;
+import native::native;
+import native::machine::select;
+import native::machine::routine;
+import native::machine::compiled;
+import self::write;
+
+namespace Native {
+    // ## Why there is no code
+    fn uncounted(k: Unary) → Bool {
+        match k {
+            count_ones => true,
+            leading_zeros => true,
+            trailing_zeros => true,
+            _ => false
+        }
+    }
+
+    fn unsupported(o: Op) → Option<List<Byte>> {
+        match o {
+            data(_, _) => Some(b"it has a table of constants"),
+            unary(k, _) => if uncounted(k) { Some(b"it counts bits") } else { None },
+            _ => None
+        }
+    }
+
+    fn first_of<A>(x, y: Option<A>) → Option<A> {
+        match x {
+            None => y,
+            Some(a) => Some(a)
+        }
+    }
+
+    // The first thing in the program that the compiler has no code for.
+    fn missing({ outs: Ways() }, { ts: Scope() }, c: Code(outs, ts)) → Option<List<Byte>> {
+        match c {
+            jump(_, _, _, _, _) => None,
+            set(_, _, o, _, _) with (rest) => first_of(unsupported(o), rest),
+            branch(_, _, _, _, _) with (yes, no) => first_of(yes, no),
+            block(_, _, _, _, _) with (first, then) => first_of(first, then),
+            repeat(_, _, _, _, _) with (body) => body,
+            call(_, _, _, _, _) => Some(b"it calls another function, or itself")
+        }
+    }
+
+    fn refusal({ A: Sort }, { f: A }, n: NativeCode(A, f)) → List<Byte> {
+        let r := n.routine;
+        match missing(n.code) {
+            Some(why) => why,
+            None => if leb(after_params(r.params)(0), 6) {
+                if leb(most_words(r.ways), 8) { b"a loop needs a buffer as it was before it changed, or no plan for the registers passed its test" } else { b"its results take more than eight words" }
+            } else { b"its arguments take more than six words, and a buffer takes two" }
+        }
+    }
+
+    // ## The answer as one number
+    // It starts with 1, and each byte multiplies by 256 and is added, so the evaluator
+    // gives all of it at once.
+    fn as_number(bytes: List<Byte>) → Nat → Nat {
+        match bytes {
+            Nil => λ n => n,
+            Cons(b, _) with (rest) => λ n => rest(n * 256 + BitVec::toNat(b))
+        }
+    }
+
+    // A one, the number of changed buffers, which ones, and the code. Or a zero and the reason.
+    fn outcome({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Nat {
+        let c := compile_native(n);
+        1 * as_number(if c.ok { Cons(BitVec::ofNat(1), Cons(BitVec::ofNat(len(c.wrote)), append(map(c.wrote, λ i => BitVec::ofNat(i)), c.bytes))) } else { Cons(BitVec::ofNat(0), refusal(n)) })(1)
+    }
+}
+
+namespace Elf {
+    // The file as a number, or 0 if `object` refuses the functions.
+    fn file_outcome(fs: List<Function>) → Nat {
+        match object(fs) {
+            None => 0,
+            Some(file) => 1 * Native::as_number(file)(1)
+        }
+    }
+}
