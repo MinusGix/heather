@@ -76,11 +76,13 @@ trans(…, get_items(_, full, k), …)                                          
 | | |
 | --- | --- |
 | [`owning/op.hthr`](../../lib/native/owning/op.hthr) | the five operations of the compiler's language |
-| [`owning/memory.hthr`](../../lib/native/owning/memory.hthr) | the step, 570 lines. It gives new code, or says why not |
+| [`owning/memory.hthr`](../../lib/native/owning/memory.hthr) | the step, 560 lines. It gives new code, or says why not |
 | [`owning/memory_says.hthr`](../../lib/native/owning/memory_says.hthr) | **the statement: `Step_right` and `Prints_a_beginning`.** Not proved |
-| [`owning/heap_in_code.hthr`](../../lib/native/owning/heap_in_code.hthr) | *proved:* the library's heap does what the statement asks of a heap |
+| [`owning/heap_in_code.hthr`](../../lib/native/owning/heap_in_code.hthr) | *proved:* every memory that keeps the class `Remembers` does what the statement asks of a heap, once its four routines are compiled |
+| [`owning/fixed_code.hthr`](../../lib/native/owning/fixed_code.hthr) | *proved:* these four for a room of a size that never changes, blocks of several pages included |
 | [`examples/blocks.hthr`](../../lib/native/owning/examples/blocks.hthr), [`blocks_print.hthr`](../../lib/native/owning/examples/blocks_print.hthr) | six routines by hand in the compiler's code, run before and after the step |
-| [`examples/blocks_met.hthr`](../../lib/native/owning/examples/blocks_met.hthr) | *proved:* `remember`, two vectors in turn, and the primes meet every condition of the statement |
+| [`examples/blocks_met.hthr`](../../lib/native/owning/examples/blocks_met.hthr) | *proved:* `remember`, two vectors in turn, and the primes meet every condition of the statement, and a block of 600 words |
+| [`examples/blocks_refused.hthr`](../../lib/native/owning/examples/blocks_refused.hthr) | what the step refuses and why. Beside most of them is a twin that differs in one number, and that it takes |
 
 **Before and after give the same,** computed by the kernel:
 
@@ -88,7 +90,7 @@ trans(…, get_items(_, full, k), …)                                          
 | --- | --- | --- |
 | `remember(9, 7)`: a block that grows from 0 places to 4 and to 12 | 49 | 49 |
 | `turns(4, 3)`: two that grow in turn | 3 and 9 | 3 and 9 |
-| `waits(6)`: one block waits, while another goes through `push` six times | 77 | 77 |
+| `waits(4)`: one block waits, while another goes through `push` four times | 77 | 77 |
 | the primes below 12 (below 8 with the heap) | `2 3 5 7 11` | `2 3 5 7` |
 | the same below 12, with too few pages | | ran out, having printed `2 3 5 7` |
 
@@ -109,7 +111,25 @@ After `remember` the heap's own table is as it was before: all was given back.
 
 #### What a heap has to do
 
-`In_code`, ten lines: `take` gives a block that wasn't there, or says no with a reason. `give` takes it away. The word `i` of a block at `b` is the word `b + i` of the buffer. And the heap may say what it needs to stay in order (`good`). It says nothing of pages, or of Linux.
+The new code has four routines and the types of the heap's value (`Heap_code`), and nothing else of it:
+
+| Routine | It gets | It returns |
+| --- | --- | --- |
+| `take` | the heap, `a` and `b` | whether there were `a + b` words, where they begin, and the heap |
+| `give` | the heap, where a block begins and its size | the heap |
+| `word` | the heap, a block and a number | the word |
+| `set_word` | the heap, a block, a number and a word | the heap |
+
+| Memory | What never changes of its value | What each change gives anew |
+| --- | --- | --- |
+| A fixed room | the number of pages | one buffer |
+| One that asks Linux | | the thing from outside, and one word |
+
+`In_code` says what the four do to the blocks, and it names no buffer and no page. `take` gives a block that wasn't there, or says no with a reason. **After a no the blocks are as before, but it may be another heap:** one that asks Linux has asked. A block without places is nowhere, and none of the four fails for it.
+
+**This was different until the memory session's branch was tried with it.** The statement asked that a no changes nothing, and the step read words as loads from a buffer. A memory that asks Linux keeps neither.
+
+`remembers_in_code` gives `In_code` for *any* memory with the class `Remembers`. So a memory needs its four routines compiled, and nothing has to be proved about blocks a second time.
 
 ### What came out on the way
 
@@ -120,7 +140,8 @@ Writing the statement down and looking for a program that meets it found these. 
 | **The step was wrong** for `change(b, b)`, where `change` gets the first and reads the second: the old program reads what was there, the new one what was just written | refused now: `same_twice` |
 | **The step let a program go back** to what its output was before it printed. Then what was printed isn't a beginning of anything | an output is used once, like a block: `old_output` |
 | The condition "the new program has only routines of the old one" was false for every program, since the heap's routines are new | |
-| The condition "the buffer has fewer than 2⁶⁴ words" was asked of every heap there is | `good`, which every operation keeps |
+| The condition "the buffer has fewer than 2⁶⁴ words" was asked of every heap there is | each heap says itself what it needs (`Holds`), and every operation keeps it |
+| The condition "after a no nothing has changed" was false for the heap that asks Linux | the heap may be another one with the same blocks |
 | The condition "a routine with a plan has code" was false for a routine with the same number and other types | |
 | The conclusion spoke of *some* block with the same content, and not of the one that was given | |
 
@@ -130,9 +151,11 @@ So three of the conditions couldn't be met by any program. `blocks_met.hthr` can
 
 - **Only words of 64 bits** in a block. The type has blocks of blocks and rows, and the step refuses them.
 - **On "ran out" nothing is given back.** The program ends there. For `attempt` that has to change, and the statement gets a third sentence in case 2.
-- **A block is given back where control leaves its scope,** and not right after its last use. So a program may need more at one time than it has to.
+- **A block is given back where control leaves its scope,** and not right after its last use. So a program may need more at one time than it has to. The [memory session](#is-an-owned-block-enough) wants the earlier moment from the beginning. The statement is the same for both. I'd let the step get the moment as a proposal: it may give back any block of ours anywhere, and a later use is refused as `gone`. Then nobody has to prove how the last use was found.
 - **A block that a routine only reads can't go around a loop.** It is refused as `only_lent`.
-- **The heap of pages takes no block of more than 512 words,** so there `No` is true for these without a reason.
+- **Reading a part of a block as a buffer** (`part_of_block`). The step refuses it (`no_parts`), until a routine can be called on a part of the heap. The memory session builds that.
+- **The memory that asks Linux has no compiled routines yet.** Its model keeps `Remembers`, so what is missing is a `RoutinesDo` for it. The witnesses are all for a fixed room.
+- **For a fixed room, the reason for a no is weak once a block of more than a page was asked for:** `Fixed::Short` says only that. A free page may lie between two that are taken. The memory that asks Linux gives a better one.
 
 ## 2. What the reader needs
 

@@ -1,208 +1,187 @@
-// The heap of the library does in the code what the step asks of a heap (`In_code` in `memory_says`). So there is one.
-import std::std;
+// **Any memory that keeps what it is given (`Remembers`) does in the code what the step asks of a heap** (`In_code` in
+// `memory_says`). So there are three at least: a room of one size, an arena, and the memory that asks Linux.
 import std::word;
 import std::num;
-import std::memory::heap;
-import std::memory::heap::contract;
-import std::memory::heap::contents;
-import std::memory::heap::state;
-import std::memory::heap::whole;
-import std::memory::heap::in_place;
+import std::data::list::list;
 import std::memory::lists;
-import native::native::{ Native };
-import native::native::{ Linked };
+import std::memory::memory;
+import std::memory::heap::contract::{ Ask };
+import native::value;
 import native::native;
 import native::program;
-import native::value;
-import native::read;
-import native::heap;
-import native::owning::memory;
-import native::owning::memory_says;
+import self::heap_routines;
+import self::memory;
+import self::memory_says;
 
-namespace Native {
-    namespace Owning {
-        namespace Memory {
-            // Its buffer has fewer than 2^64 words, and no block is larger than a page.
-            fn Good_pages({ count: u64 }, s: Own(count)) → Sort { len(s.room.pages.words) < pow(2, 64) ∧ ∀ b: ℕ, ∀ ws: List<u64>, s.block(b) = Some(ws) → len(ws) <= 512 }
-
-            // A block of more than a page isn't there, and otherwise the heap says why.
-            fn No_pages({ count: u64 }, s: Own(count), n: ℕ) → Sort { n <= 512 → s.Refused(n) }
-
-            theorem sum_fits(a, b: u64, over: ¬(a + b < a)): (a + b).toNat() = a.toNat() + b.toNat() { by omega }
-
-            theorem sum_over(a, b: u64, over: a + b < a): pow(2, 64) <= a.toNat() + b.toNat() { by omega }
-
-            theorem some_words(a, b: u64, sum: (a + b).toNat() = a.toNat() + b.toNat(), some: 0 < a.toNat() + b.toNat()): ¬(a + b = 0) {
-                λ e => {
-                    have zero: (a + b).toNat() = 0 := cong(λ(x: u64) => x.toNat(), _, _, e);
-                    by omega
-                }
-            }
-
-            fn first_word(r: Option<u64>) → u64 {
-                match r {
-                    None => 0,
-                    Some(b) => b
-                }
-            }
-
-            fn there_was(r: Option<u64>) → Bool {
-                match r {
-                    None => false,
-                    Some(_) => true
-                }
-            }
-
-            theorem now_is({ count: u64 }, s: Own(count), { n, b: Nat }, { h: Pages(count) }, f: Fresh(count, s, n, b, h)): (c: Nat) → f.now.block(c) = on_side(same(c, b), Some(f.found), s.block(c)) {
-                λ c => match is: same(c, b) {
-                    true => {
-                        rw(same_sound(c, b, is));
-                        f.here
-                    },
-                    false => f.others(c, ne_of_same(c, b, is))
-                }
-            }
-
-            // One block more, of at most a page.
-            theorem still_pages({ count: u64 }, s, after: Own(count), b: Nat, found: List<u64>, small: len(found) <= 512, before: ∀ b: ℕ, ∀ ws: List<u64>, s.block(b) = Some(ws) → len(ws) <= 512, now: (c: Nat) → after.block(c) = on_side(same(c, b), Some(found), s.block(c))): ∀ b: ℕ, ∀ ws: List<u64>, after.block(b) = Some(ws) → len(ws) <= 512 {
-                λ c ws there => {
-                    have is := trans(_, _, _, sym(_, _, now(c)), there);
-                    match on: same(c, b) {
-                        true => eq_subst_l(λ(ws: List<u64>) => len(ws) <= 512, Option::some_inj(_, _, is), small),
-                        false => before(c, ws, is)
-                    }
-                }
-            }
-
-            theorem answered({ count: u64 }, q: Program(), s: Own(count), good: Good_pages(s), a, b: u64, sum: (a + b).toNat() = a.toNat() + b.toNat(), r: Option<u64>, after: Pages(count), kept: len(after.words) = len(s.room.pages.words), runs: Takes(Returns(q), count, s.room.pages.words, a, b, there_was(r), first_word(r), after.words), says: TakeSays(count, s, a + b, r, after)): Took(heap(count), Returns(q), count, λ(s: Own(count)) => s.room.pages.words, λ(s: Own(count)) => Good_pages(s), s, a, b) ∨ No_room(Returns(q), count, λ(s: Own(count)) => s.room.pages.words, λ(s: Own(count)) n => No_pages(s, n), s, a, b) {
-                match r generalizing (runs, says) {
-                    None => {
-                        rw(says.left) in runs;
-                        Inr(No_room::mk(_, runs, Inr(λ small => {
-                            have why := says.right;
-                            rw(sum) in why;
-                            why(small)
-                        })))
-                    },
-                    Some(at_) => {
-                        have short: len(says.now.room.pages.words) < pow(2, 64) := {
-                            rw(says.same, kept);
-                            good.left
-                        };
-                        rw(-says.same) in runs;
-                        Inl(Took::mk(at_, says.now, ⟨short, still_pages(s, says.now, at_.toNat(), says.found, eq_subst_r(λ(n: Nat) => n <= 512, says.long, says.small), good.right, now_is(s, says))⟩, says.found, runs, trans(_, _, _, says.long, sum), says.free, now_is(s, says)))
-                    }
-                }
-            }
-
-            theorem pages_takes({ count: u64 }, q: Program(), l: Linked(heap_block::native, q), s: Own(count), good: Good_pages(s), a, b: u64, some: 0 < a.toNat() + b.toNat()): Took(heap(count), Returns(q), count, λ(s: Own(count)) => s.room.pages.words, λ(s: Own(count)) => Good_pages(s), s, a, b) ∨ No_room(Returns(q), count, λ(s: Own(count)) => s.room.pages.words, λ(s: Own(count)) n => No_pages(s, n), s, a, b) {
-                have runs := Native::runs(heap_block::native, q, l)(count, ((), ()))(s.room.pages, (good.left, ()))(a, ((), ()))(b, ((), ()));
-                if over: a + b < a {
-                    have is: heap_block(count, s.room.pages, a, b) = (None, s.room.pages) := {
-                        rw(heap_block);
-                        Condition::taken(over)
-                    };
-                    rw(is) in runs;
-                    Inr(No_room::mk(_, runs, Inl(sum_over(a, b, over))))
-                } else {
-                    have sum := sum_fits(a, b, over);
-                    have not_none: ¬(a + b = 0) := some_words(a, b, sum, some);
-                    have is: heap_block(count, s.room.pages, a, b) = Pages::take(s.room.pages, a + b) := {
-                        rw(heap_block);
-                        trans(_, _, _, Condition::skipped(over), Condition::skipped(not_none))
-                    };
-                    rw(is) in runs;
-                    answered(q, s, good, a, b, sum, _, _, (Pages::take_kept(s.room.pages, a + b)).long, runs, State::take_says(s, a + b))
-                }
-            }
-
-            theorem pages_takes_none({ count: u64 }, q: Program(), l: Linked(heap_block::native, q), s: Own(count), good: Good_pages(s)): Takes(Returns(q), count, s.room.pages.words, 0, 0, true, 0, s.room.pages.words) { Native::runs(heap_block::native, q, l)(count, ((), ()))(s.room.pages, (good.left, ()))(0, ((), ()))(0, ((), ())) }
-
-            theorem pages_gives_none({ count: u64 }, q: Program(), l: Linked(heap_drop::native, q), s: Own(count), good: Good_pages(s), at_: u64): Drops(Returns(q), count, s.room.pages.words, at_, 0, s.room.pages.words) { Native::runs(heap_drop::native, q, l)(count, ((), ()))(s.room.pages, (good.left, ()))(at_, ((), ()))(0, ((), ())) }
-
-            theorem some_size(n: u64, { size: Nat }, is: size = n.toNat(), some: 0 < size): n != 0 {
-                λ e => {
-                    have zero: n.toNat() = 0 := cong(λ(x: u64) => x.toNat(), _, _, e);
-                    by omega
-                }
-            }
-
-            theorem pages_gives({ count: u64 }, q: Program(), l: Linked(heap_drop::native, q), s: Own(count), good: Good_pages(s), at_, n: u64, old: List<u64>, here: s.block(at_.toNat()) = Some(old), long: len(old) = n.toNat(), some: 0 < len(old)): Good_pages(s.give(at_.toNat(), len(old))) ∧ Drops(Returns(q), count, s.room.pages.words, at_, n, (s.give(at_.toNat(), len(old))).room.pages.words) {
-                have runs := Native::runs(heap_drop::native, q, l)(count, ((), ()))(s.room.pages, (good.left, ()))(at_, ((), ()))(n, ((), ()));
-                have small: n.toNat() <= 512 := {
-                    have most := good.right(at_.toNat(), old, here);
-                    rw(long) in most;
-                    most
-                };
-                have pages := State::give_pages(s, at_, n, old, here, long, small);
-                have is: heap_drop(count, s.room.pages, at_, n) = Pages::give(s.room.pages, at_, n) := {
-                    rw(heap_drop);
-                    if not: n != 0 { Refl() } else { false_elim(not(some_size(n, long, some))) }
-                };
-                rw(is, -pages) in runs;
-                ⟨⟨{
-                    rw(pages, (Pages::give_kept(s.room.pages, at_, n)).long);
-                    good.left
-                }, λ c ws there => {
-                    rw(State::give_right(s, at_.toNat(), old, here, c)) in there;
-                    match on: same(c, at_.toNat()) {
-                        true => by ground(there),
-                        false => good.right(c, ws, there)
-                    }
-                }⟩, runs⟩
-            }
-
-            theorem pages_inside({ count: u64 }, s: Own(count), at_: Nat, old: List<u64>, here: s.block(at_) = Some(old)): at_ + len(old) <= len(s.room.pages.words) {
-                let l := s.lying(at_, old, here);
-                have long := l.long;
-                have inside := l.inside;
-                have room := s.room.pages.room;
-                by omega
-            }
-
-            theorem pages_reads({ count: u64 }, s: Own(count), at_, i: Nat, old: List<u64>, here: s.block(at_) = Some(old), low: i < len(old)): nth(s.room.pages.words, at_ + i) = nth(old, i) {
-                let l := s.lying(at_, old, here);
-                have less: i < l.m.toNat() := eq_subst_r(λ(n: Nat) => i < n, l.long, low);
-                sym(_, _, trans(_, _, _, cong(λ(ys: List<u64>) => nth(ys, i), _, _, l.is), trans(_, _, _, List::nth_start(_, _, _, less), List::nth_from(_, _, _))))
-            }
-
-            theorem pages_writes({ count: u64 }, s: Own(count), good: Good_pages(s), at_, i: Nat, old: List<u64>, x: u64, here: s.block(at_) = Some(old), low: i < len(old)): Good_pages(s.store(at_, replace(old, i, x))) ∧ (s.store(at_, replace(old, i, x))).room.pages.words = replace(s.room.pages.words, at_ + i, x) {
-                have inside := pages_inside(s, at_, old, here);
-                have short := good.left;
-                have low_at: at_ < pow(2, 64) := by omega;
-                have is: (BitVec::ofNat(at_): u64).toNat() = at_ := BitVec::toNat_ofNat(64, at_, low_at);
-                have long: len(replace(old, i, x)) = len(old) := length_replace(_, _, _);
-                have there: s.block((BitVec::ofNat(at_): u64).toNat()) = Some(old) := {
-                    rw(is);
-                    here
-                };
-                have words: (s.store(at_, replace(old, i, x))).room.pages.words = put_window(s.room.pages.words, at_, replace(old, i, x)) := eq_subst_r(λ(b: Nat) => (s.store(b, replace(old, i, x))).room.pages.words = put_window(s.room.pages.words, b, replace(old, i, x)), sym(_, _, is), (State::store_words(s, BitVec::ofNat(at_), old, there, replace(old, i, x), long)).left);
-                let l := s.lying(at_, old, here);
-                have room := le_trans(_, _, _, l.inside, s.room.pages.room);
-                have all := trans(_, _, _, words, List::put_there(s.room.pages.words, old, at_, l.m.toNat(), i, at_ + i, x, l.is, room, low, Refl(), by omega));
-                ⟨⟨{
-                    rw(all, length_replace(s.room.pages.words, at_ + i, x));
-                    short
-                }, still_pages(s, _, at_, replace(old, i, x), eq_subst_r(λ(n: Nat) => n <= 512, long, good.right(at_, old, here)), good.right, λ c => State::store_right(s, at_, old, replace(old, i, x), here, long, c))⟩, all⟩
-            }
-
-            // **The heap of the library is one of those that the step may have.**
-            fn pages_in_code(count: u64, q: Program(), take_: Linked(heap_block::native, q), drop_: Linked(heap_drop::native, q)) → In_code(heap<Alone(count)>(count), Returns(q)) {
-                In_code::mk(count, λ s => s.room.pages.words, λ s n => No_pages(s, n), λ s => Good_pages(s), λ s good => good.left,
-                    λ s good a b some => pages_takes(q, take_, s, good, a, b, some),
-                    λ s good at_ n old here long some => {
-                        have both := pages_gives(q, drop_, s, good, at_, n, old, here, long, some);
-                        (both.left, both.right)
-                    },
-                    λ s good => pages_takes_none(q, take_, s, good),
-                    λ s good at_ => pages_gives_none(q, drop_, s, good, at_),
-                    λ s good at_ old here => pages_inside(s, at_, old, here),
-                    λ s good at_ i old here low => pages_reads(s, at_, i, old, here, low),
-                    λ s good at_ i old x here low => {
-                        have both := pages_writes(s, good, at_, i, old, x, here, low);
-                        (both.left, both.right)
-                    })
-            }
-        }
+fn place_or_none(r: Option<u64>) → u64 {
+    match r {
+        None => 0,
+        Some(b) => b
     }
+}
+
+fn was_there(r: Option<u64>) → Bool {
+    match r {
+        None => false,
+        Some(_) => true
+    }
+}
+
+// What the routines have to do in the code, for a memory `M`: what the four functions say. `moving(m)` are the values that the
+// code has of it. `Fits` is what the code needs, as that a buffer has fewer than 2^64 words. Each of the four keeps it.
+struct RoutinesDo<M: Memory>(C: Native::Owning::InHeap::Heap_code, D: Native::Does(), steady: List<Native::Value>, moving: M → List<Native::Value>, Fits: M → Sort) {
+    take_: ∀ m: M, ∀ a, b: u64, Fits(m) → Fits((block_take(m, a, b)).snd) ∧ Native::Owning::InHeap::Heap_does(D, steady, moving, Native::Owning::InHeap::take_routine(C), m, [Native::Owning::InHeap::word_value(a), Native::Owning::InHeap::word_value(b)], [Native::Owning::InHeap::bit_value(was_there((block_take(m, a, b)).fst)), Native::Owning::InHeap::word_value(place_or_none((block_take(m, a, b)).fst))], (block_take(m, a, b)).snd),
+    give_: ∀ m: M, ∀ b, n: u64, Fits(m) → Fits(block_give(m, b, n)) ∧ Native::Owning::InHeap::Heap_does(D, steady, moving, Native::Owning::InHeap::give_routine(C), m, [Native::Owning::InHeap::word_value(b), Native::Owning::InHeap::word_value(n)], Nil, block_give(m, b, n)),
+    word_: ∀ m: M, ∀ b, i: u64, Fits(m) → Native::Owning::InHeap::Does_so(D, Native::Owning::InHeap::word_routine(C), append(steady, append(moving(m), [Native::Owning::InHeap::word_value(b), Native::Owning::InHeap::word_value(i)])), 0, [Native::Owning::InHeap::word_value(M.word(m, b, i))]),
+    set_word_: ∀ m: M, ∀ b, i, x: u64, Fits(m) → Fits(M.set_word(m, b, i, x)) ∧ Native::Owning::InHeap::Heap_does(D, steady, moving, Native::Owning::InHeap::set_word_routine(C), m, [Native::Owning::InHeap::word_value(b), Native::Owning::InHeap::word_value(i), Native::Owning::InHeap::word_value(x)], Nil, M.set_word(m, b, i, x))
+}
+
+// Since the program began, the memory was asked for something, and now it has these blocks.
+struct HasBlocks<M: Remembers>(s, m: M, bs: Native::Owning::InHeap::Contents) {
+    log: List<Ask>,
+    cs: Native::Owning::InHeap::Contents,
+    now: M.Now(s, log, m, cs),
+    same_: ∀ c: ℕ, cs(c) = bs(c)
+}
+
+theorem HasBlocks::had<M: Remembers>({ s, m: M }, { bs: Native::Owning::InHeap::Contents }, h: HasBlocks(s, m, bs), { b: ℕ }, { ws: List<u64> }, here: bs(b) = Some(ws)): h.cs(b) = Some(ws) { trans(_, _, _, h.same_(b), here) }
+
+theorem one_changed(cs, bs: Native::Owning::InHeap::Contents, same_: ∀ c: ℕ, cs(c) = bs(c), b: ℕ, now: Option<List<u64>>): ∀ c: ℕ, (Contents::with (cs, b, now))(c) = (Native::Owning::InHeap::with_block(bs, b, now))(c) {
+    λ c => match on: same(c, b) {
+        true => cong(λ(t: Bool) => if t { now } else { cs(c) }, _, _, on),
+        false => trans(_, _, _, cong(λ(t: Bool) => if t { now } else { cs(c) }, _, _, on), same_(c))
+    }
+}
+
+// How many words are asked for.
+theorem sum_fits(a, b: u64, over: ¬(a + b < a)): (a + b).toNat() = a.toNat() + b.toNat() { by omega }
+
+theorem sum_over(a, b: u64, over: a + b < a): pow(2, 64) <= a.toNat() + b.toNat() { by omega }
+
+theorem is_zero(n: u64, none: n.toNat() = 0): n = 0 { BitVec::toNat_inj(_, _, none) }
+
+theorem sum_none(a, b: u64, none: a.toNat() + b.toNat() = 0): a = 0 ∧ b = 0 { ⟨is_zero(a, by omega), is_zero(b, by omega)⟩ }
+
+theorem not_zero(n: u64, { size: ℕ }, is: size = n.toNat(), some: 0 < size): ¬(n = 0) {
+    λ e => {
+        have zero: n.toNat() = 0 := cong(λ(x: u64) => x.toNat(), _, _, e);
+        by omega
+    }
+}
+
+// It hasn't got `n` more words, after what it was asked for until now. Each memory has its own reasons (`Short`).
+fn no_more<M: Remembers>(s, m: M, n: ℕ) → Sort { ∃ log: List<Ask>, ∃ cs: Native::Owning::InHeap::Contents, M.Now(s, log, m, cs) ∧ M.Short(s, Cons(Ask::took(n), log)) }
+
+fn the_heap<M: Remembers>(s: M, C: Native::Owning::InHeap::Heap_code, steady: List<Native::Value>, moving: M → List<Native::Value>, Fits: M → Sort) → Native::Owning::InHeap::Heap_is::<M>(C) { Native::Owning::InHeap::Heap_is::mk(steady, moving, λ m bs => Fits(m) ∧ HasBlocks(s, m, bs)) }
+
+theorem HasBlocks::changed<M: Remembers>({ s, after: M }, { cs, bs: Native::Owning::InHeap::Contents }, same_: ∀ c: ℕ, cs(c) = bs(c), { log: List<Ask> }, { b: ℕ }, { now: Option<List<u64>> }, there: M.Now(s, log, after, Contents::with (cs, b, now))): HasBlocks(s, after, Native::Owning::InHeap::with_block(bs, b, now)) { HasBlocks::mk(log, _, there, one_changed(cs, bs, same_, b, now)) }
+
+fn No_words<M: Remembers>({ C: Native::Owning::InHeap::Heap_code }, D: Native::Does(), H: Native::Owning::InHeap::Heap_is::<M>(C), s, m: M, bs: Native::Owning::InHeap::Contents, a, b: u64) → Sort { ∃ t: Native::Owning::InHeap::Took_none::<M>(C, D, H, m, bs, a, b, false), pow(2, 64) <= Native::Owning::InHeap::both_(a, b) ∨ no_more(s, t.after, Native::Owning::InHeap::both_(a, b)) }
+
+theorem take_answered<M: Remembers>(s: M, C: Native::Owning::InHeap::Heap_code, D: Native::Does(), steady: List<Native::Value>, moving: M → List<Native::Value>, Fits: M → Sort, m: M, bs: Native::Owning::InHeap::Contents, h: HasBlocks(s, m, bs), a, b: u64, sum: (a + b).toNat() = Native::Owning::InHeap::both_(a, b), r: Option<u64>, after: M, fits: Fits(after),
+    does_: Native::Owning::InHeap::Heap_does(D, steady, moving, Native::Owning::InHeap::take_routine(C), m, [Native::Owning::InHeap::word_value(a), Native::Owning::InHeap::word_value(b)], [Native::Owning::InHeap::bit_value(was_there(r)), Native::Owning::InHeap::word_value(place_or_none(r))], after),
+    says: Takes(M.Now(s), M.Short(s), h.log, h.cs, (a + b).toNat(), r, after)): Native::Owning::InHeap::Took::<M>(C, D, the_heap(s, C, steady, moving, Fits), m, bs, a, b) ∨ No_words(D, the_heap(s, C, steady, moving, Fits), s, m, bs, a, b)
+{
+    match r generalizing (does_, says) {
+        None => Inr(⟨Native::Owning::InHeap::Took_none::mk(0, after, ⟨fits, HasBlocks::mk(h.log, h.cs, says.now, h.same_)⟩, does_), Inr(⟨h.log, h.cs, says.now, eq_subst_r(λ(n: ℕ) => M.Short(s, Cons(Ask::took(n), h.log)), sum, says.why)⟩)⟩),
+        Some(at_) => Inl(Native::Owning::InHeap::Took::mk(at_, after, says.found, trans(_, _, _, says.long, sum), trans(_, _, _, sym(_, _, h.same_(at_.toNat())), says.free), ⟨fits, HasBlocks::changed(h.same_, says.now)⟩, does_))
+    }
+}
+
+theorem code_takes<M: Remembers>(s: M, C: Native::Owning::InHeap::Heap_code, D: Native::Does(), steady: List<Native::Value>, moving: M → List<Native::Value>, Fits: M → Sort, code: RoutinesDo(C, D, steady, moving, Fits), m: M, bs: Native::Owning::InHeap::Contents, holds: (the_heap(s, C, steady, moving, Fits)).Holds(m, bs), a, b: u64, some: 0 < Native::Owning::InHeap::both_(a, b)): Native::Owning::InHeap::Took::<M>(C, D, the_heap(s, C, steady, moving, Fits), m, bs, a, b) ∨ No_words(D, the_heap(s, C, steady, moving, Fits), s, m, bs, a, b) {
+    have ⟨fits, does_⟩ := code.take_(m, a, b, holds.left);
+    if over: a + b < a {
+        have is: block_take(m, a, b) = (None, m) := {
+            rw(block_take);
+            Condition::taken(over)
+        };
+        rw(is) in does_;
+        Inr(⟨Native::Owning::InHeap::Took_none::mk(0, m, holds, does_), Inl(sum_over(a, b, over))⟩)
+    } else {
+        have sum := sum_fits(a, b, over);
+        have is: block_take(m, a, b) = M.take(m, a + b) := {
+            rw(block_take);
+            trans(_, _, _, Condition::skipped(over), Condition::skipped(not_zero(a + b, sym(_, _, sum), some)))
+        };
+        rw(is) in fits;
+        rw(is) in does_;
+        take_answered(s, C, D, steady, moving, Fits, m, bs, holds.right, a, b, sum, _, _, fits, does_, M.taken(s, holds.right.log, m, holds.right.cs, holds.right.now, a + b))
+    }
+}
+
+theorem code_takes_none<M: Remembers>(s: M, C: Native::Owning::InHeap::Heap_code, D: Native::Does(), steady: List<Native::Value>, moving: M → List<Native::Value>, Fits: M → Sort, code: RoutinesDo(C, D, steady, moving, Fits), m: M, bs: Native::Owning::InHeap::Contents, holds: (the_heap(s, C, steady, moving, Fits)).Holds(m, bs), a, b: u64, none: Native::Owning::InHeap::both_(a, b) = 0): Native::Owning::InHeap::Took_none::<M>(C, D, the_heap(s, C, steady, moving, Fits), m, bs, a, b, true) {
+    have ⟨a_is, b_is⟩ := sum_none(a, b, none);
+    have ⟨fits, does_⟩ := code.take_(m, a, b, holds.left);
+    have is: block_take(m, a, b) = (Some(0), m) := {
+        rw(a_is, b_is);
+        Refl()
+    };
+    rw(is) in does_;
+    Native::Owning::InHeap::Took_none::mk(0, m, holds, does_)
+}
+
+theorem code_gives<M: Remembers>(s: M, C: Native::Owning::InHeap::Heap_code, D: Native::Does(), steady: List<Native::Value>, moving: M → List<Native::Value>, Fits: M → Sort, code: RoutinesDo(C, D, steady, moving, Fits), m: M, bs: Native::Owning::InHeap::Contents, holds: (the_heap(s, C, steady, moving, Fits)).Holds(m, bs), at_, n: u64, old: List<u64>, here: bs(at_.toNat()) = Some(old), long: len(old) = n.toNat(), some: 0 < len(old)): ∃ after: M, Pair<(the_heap(s, C, steady, moving, Fits)).Holds(after, Native::Owning::InHeap::with_block(bs, at_.toNat(), None)), Native::Owning::InHeap::Heap_does(D, steady, moving, Native::Owning::InHeap::give_routine(C), m, [Native::Owning::InHeap::word_value(at_), Native::Owning::InHeap::word_value(n)], Nil, after)> {
+    have ⟨fits, does_⟩ := code.give_(m, at_, n, holds.left);
+    have is: block_give(m, at_, n) = M.give(m, at_, n) := {
+        rw(block_give);
+        if not: n != 0 { Refl() } else { false_elim(not(not_zero(n, long, some))) }
+    };
+    rw(is) in fits;
+    rw(is) in does_;
+    ⟨_, (⟨fits, HasBlocks::changed(holds.right.same_, M.given(s, holds.right.log, m, holds.right.cs, holds.right.now, at_, n, old, holds.right.had(here), long))⟩, does_)⟩
+}
+
+theorem code_gives_none<M: Remembers>(s: M, C: Native::Owning::InHeap::Heap_code, D: Native::Does(), steady: List<Native::Value>, moving: M → List<Native::Value>, Fits: M → Sort, code: RoutinesDo(C, D, steady, moving, Fits), m: M, bs: Native::Owning::InHeap::Contents, holds: (the_heap(s, C, steady, moving, Fits)).Holds(m, bs), at_, n: u64, none: n.toNat() = 0): ∃ after: M, Pair<(the_heap(s, C, steady, moving, Fits)).Holds(after, bs), Native::Owning::InHeap::Heap_does(D, steady, moving, Native::Owning::InHeap::give_routine(C), m, [Native::Owning::InHeap::word_value(at_), Native::Owning::InHeap::word_value(n)], Nil, after)> {
+    have n_is := is_zero(n, none);
+    have ⟨fits, does_⟩ := code.give_(m, at_, n, holds.left);
+    have is: block_give(m, at_, n) = m := {
+        rw(n_is);
+        Refl()
+    };
+    rw(is) in does_;
+    ⟨m, (holds, does_)⟩
+}
+
+theorem code_reads<M: Remembers>(s: M, C: Native::Owning::InHeap::Heap_code, D: Native::Does(), steady: List<Native::Value>, moving: M → List<Native::Value>, Fits: M → Sort, code: RoutinesDo(C, D, steady, moving, Fits), m: M, bs: Native::Owning::InHeap::Contents, holds: (the_heap(s, C, steady, moving, Fits)).Holds(m, bs), at_, i: u64, old: List<u64>, x: u64, here: bs(at_.toNat()) = Some(old), there: nth(old, i.toNat()) = Some(x)): Native::Owning::InHeap::Does_so(D, Native::Owning::InHeap::word_routine(C), append(steady, append(moving(m), [Native::Owning::InHeap::word_value(at_), Native::Owning::InHeap::word_value(i)])), 0, [Native::Owning::InHeap::word_value(x)]) {
+    have does_ := code.word_(m, at_, i, holds.left);
+    have is := M.read(s, holds.right.log, m, holds.right.cs, holds.right.now, at_, i, old, holds.right.had(here), nth_some_below(old, i.toNat(), x, there));
+    rw(Option::some_inj(_, _, trans(_, _, _, sym(_, _, is), there))) in does_;
+    does_
+}
+
+theorem code_writes<M: Remembers>(s: M, C: Native::Owning::InHeap::Heap_code, D: Native::Does(), steady: List<Native::Value>, moving: M → List<Native::Value>, Fits: M → Sort, code: RoutinesDo(C, D, steady, moving, Fits), m: M, bs: Native::Owning::InHeap::Contents, holds: (the_heap(s, C, steady, moving, Fits)).Holds(m, bs), at_, i, x: u64, old: List<u64>, here: bs(at_.toNat()) = Some(old), low: i.toNat() < len(old)): ∃ after: M, Pair<(the_heap(s, C, steady, moving, Fits)).Holds(after, Native::Owning::InHeap::with_block(bs, at_.toNat(), Some(replace(old, i.toNat(), x)))), Native::Owning::InHeap::Heap_does(D, steady, moving, Native::Owning::InHeap::set_word_routine(C), m, [Native::Owning::InHeap::word_value(at_), Native::Owning::InHeap::word_value(i), Native::Owning::InHeap::word_value(x)], Nil, after)> {
+    have ⟨fits, does_⟩ := code.set_word_(m, at_, i, x, holds.left);
+    ⟨_, (⟨fits, HasBlocks::changed(holds.right.same_, M.written(s, holds.right.log, m, holds.right.cs, holds.right.now, at_, i, x, old, holds.right.had(here), low))⟩, does_)⟩
+}
+
+// Where the function gives a block, the code gives the same one. With this, one can compute whether there is room.
+theorem code_takes_some<M: Remembers>(s: M, C: Native::Owning::InHeap::Heap_code, D: Native::Does(), steady: List<Native::Value>, moving: M → List<Native::Value>, Fits: M → Sort, code: RoutinesDo(C, D, steady, moving, Fits), m: M, bs: Native::Owning::InHeap::Contents, holds: (the_heap(s, C, steady, moving, Fits)).Holds(m, bs), a, b: u64, some: 0 < Native::Owning::InHeap::both_(a, b), at_: u64, is: (block_take(m, a, b)).fst = Some(at_)): Native::Owning::InHeap::Heap_does(D, steady, moving, Native::Owning::InHeap::take_routine(C), m, [Native::Owning::InHeap::word_value(a), Native::Owning::InHeap::word_value(b)], [Native::Owning::InHeap::bit_value(true), Native::Owning::InHeap::word_value(at_)], (block_take(m, a, b)).snd) ∧ ∃ ws: List<u64>, len(ws) = Native::Owning::InHeap::both_(a, b) ∧ HasBlocks(s, (block_take(m, a, b)).snd, Native::Owning::InHeap::with_block(bs, at_.toNat(), Some(ws))) {
+    have ⟨_, does_⟩ := code.take_(m, a, b, holds.left);
+    rw(is) in does_;
+    ⟨does_, {
+        if over: a + b < a {
+            have none: block_take(m, a, b) = (None, m) := {
+                rw(block_take);
+                Condition::taken(over)
+            };
+            rw(none) in is;
+            false_elim(Option::none_ne_some(_, is, _))
+        } else {
+            have sum := sum_fits(a, b, over);
+            have takes: block_take(m, a, b) = M.take(m, a + b) := {
+                rw(block_take);
+                trans(_, _, _, Condition::skipped(over), Condition::skipped(not_zero(a + b, sym(_, _, sum), some)))
+            };
+            rw(takes) in is;
+            rw(takes);
+            have says := M.taken(s, holds.right.log, m, holds.right.cs, holds.right.now, a + b);
+            rw(is) in says;
+            ⟨says.found, trans(_, _, _, says.long, sum), HasBlocks::changed(holds.right.same_, says.now)⟩
+        }
+    }⟩
+}
+
+// **So such a memory is one that the step may have.**
+fn remembers_in_code<M: Remembers>(s: M, C: Native::Owning::InHeap::Heap_code, D: Native::Does(), steady: List<Native::Value>, moving: M → List<Native::Value>, Fits: M → Sort, code: RoutinesDo(C, D, steady, moving, Fits)) → Native::Owning::InHeap::In_code::<M>(C, D) {
+    Native::Owning::InHeap::In_code::mk(the_heap(s, C, steady, moving, Fits), λ m n => no_more(s, m, n), code_takes(s, C, D, steady, moving, Fits, code), code_takes_none(s, C, D, steady, moving, Fits, code), code_gives(s, C, D, steady, moving, Fits, code), code_gives_none(s, C, D, steady, moving, Fits, code), code_reads(s, C, D, steady, moving, Fits, code), code_writes(s, C, D, steady, moving, Fits, code))
 }

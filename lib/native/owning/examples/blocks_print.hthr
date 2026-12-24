@@ -23,7 +23,7 @@ import native::native;
 import native::program;
 import native::heap;
 import native::lent;
-import native::examples::primes::on_heap;
+import native::examples::primes::in_room;
 import native::owning::op;
 import native::owning::written;
 import native::owning::memory;
@@ -54,15 +54,15 @@ namespace Native {
             // What reading already gave: `number` and what it calls.
             fn printing(p: Program()) → Program() { Program::with_native(Program::with_native(Program::with_native(p, number::native), digit::native), Native::write::native) }
 
-            fn plans2 → Memory::Plans() { |n| on_side(same(n, 107), Some(Nil), plans(n)) }
+            fn plans2 → InHeap::Plans() { |n| on_side(same(n, 107), Some(Nil), plans(n)) }
 
             fn code2 → Option<Code(primes_is.ways, Table::of_list(primes_is.params))> { typed(print_primes())(_, _) }
 
             fn before2 → Program() { printing(with_code(before(parts), primes_is, code2)) }
 
-            fn after2 → Program() { printing(with_code(after(parts), Memory::routine_with(primes_is), Option::bind(code2, |c| Memory::in_memory(plans2, primes_is, Nil, c)))) }
+            fn after2 → Program() { printing(with_code(after(parts), InHeap::routine_with(H_, primes_is), Option::bind(code2, |c| InHeap::in_memory(H_, plans2, primes_is, Nil, c)))) }
 
-            theorem it_has_code: (has(before2, primes_is), has(after2, Memory::routine_with(primes_is))) == (true, true) { Refl() }
+            theorem it_has_code: (has(before2, primes_is), has(after2, InHeap::routine_with(H_, primes_is))) == (true, true) { Refl() }
 
             // # What they print
             fn texts(rs: List<Linux::Request>) → List<u8> {
@@ -79,7 +79,7 @@ namespace Native {
                 match us {
                     Nil => |_| Nil,
                     Cons(u, _) with (ih) => |v| match u generalizing (v) {
-                        thing(_) => texts(v.fst.asked),
+                        thing(k) => texts((Lent::thing(k)(v.fst)).asked),
                         _ => ih(v.snd)
                     }
                 }
@@ -104,7 +104,7 @@ namespace Native {
 
             fn old_print(limit: u64) → Option<Pair<Nat, List<u8>>> { Option::map(runs(true, before2, 100, 8)(primes_is, (output_, (limit, ()))), printed(_)) }
 
-            fn new_print(count: u64, heap: List<u64>, limit: u64) → Option<Pair<Nat, List<u8>>> { Option::map(runs(false, after2, 100, 9)(Memory::routine_with(primes_is), (count, (heap, (output_, (limit, ()))))), printed(_)) }
+            fn new_print(count: u64, heap: List<u64>, limit: u64) → Option<Pair<Nat, List<u8>>> { Option::map(runs(false, after2, 100, 9)(InHeap::routine_with(H_, primes_is), (count, (heap, (output_, (limit, ()))))), printed(_)) }
 
             theorem old_prints: old_print(12) == Some((0, b"2\n3\n5\n7\n11\n")) { Refl() }
 
@@ -113,12 +113,6 @@ namespace Native {
             // With two pages there is room for four primes. It returns the way that the step has added (number 1), and what it
             // has printed is a beginning of the line above.
             theorem runs_out_later: new_print(2, heap2, 12) == Some((1, b"2\n3\n5\n7\n")) { Refl() }
-
-            // # Refused
-            // Prints 7, and returns the output from before.
-            theorem old_output: refused(primes_is, Nil, Raw::block([T], Raw::call(number::native.routine, [0, 1], [0]), Raw::jump(0, [0]))) == Some(Memory::Refused::gone(0, 2, 3)) { Refl() }
-
-            theorem two_outputs: refused(Native::Routine::mk(107, [T, T], [[T]]), Nil, Raw::jump(0, [0])) == Some(Memory::Refused::two_of_a_kind) { Refl() }
         }
     }
 }

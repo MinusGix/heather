@@ -29,6 +29,9 @@ import native::owning::things;
 import native::owning::op;
 import native::owning::written;
 import native::owning::memory;
+import native::owning::fixed_code;
+import std::memory::memory;
+import std::memory::memory::fixed;
 
 namespace Native {
     namespace Owning {
@@ -347,6 +350,9 @@ namespace Native {
             }
 
             // # Before and after
+            // The heap is a room of a size that never changes.
+            fn H_ → InHeap::Heap_code { InHeap::fixed_code }
+
             struct Part {
                 self_: Native::Routine,
                 // Which of its arguments it gets for good, where they are blocks.
@@ -363,7 +369,7 @@ namespace Native {
                 }
             }
 
-            fn plans → Memory::Plans() { plan_in(parts) }
+            fn plans → InHeap::Plans() { plan_in(parts) }
 
             // The part with the new code, if it has types.
             fn with_code(p: Program(), f: Native::Routine, c: Option<Code(f.ways, Table::of_list(f.params))>) → Program() {
@@ -380,12 +386,12 @@ namespace Native {
                 }
             }
 
-            fn heap_program → Program() { Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::empty, heap_mark::native), heap_take::native), heap_give::native), heap_block::native), heap_drop::native) }
+            fn heap_program → Program() { Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::with_native(Program::empty, heap_mark::native), heap_take::native), heap_give::native), heap_run::native), heap_take_run::native), heap_give_run::native), room_take::native), room_give::native), fixed_block_take::native), fixed_block_give::native), fixed_word::native), fixed_set_word::native) }
 
             fn after(ps: List<Part>) → Program() {
                 match ps {
                     Nil => heap_program,
-                    Cons(q, _) with (rest) => with_code(rest, Memory::routine_with(q.self_), Option::bind(typed(q.code)(q.self_.ways, Table::of_list(q.self_.params)), |c| Memory::in_memory(plans, q.self_, q.takes, c)))
+                    Cons(q, _) with (rest) => with_code(rest, InHeap::routine_with(H_, q.self_), Option::bind(typed(q.code)(q.self_.ways, Table::of_list(q.self_.params)), |c| InHeap::in_memory(H_, plans, q.self_, q.takes, c)))
                 }
             }
 
@@ -393,7 +399,7 @@ namespace Native {
 
             theorem have_types: [has(before(parts), push_is), has(before(parts), remember_is), has(before(parts), turns_is), has(before(parts), peek_is), has(before(parts), waits_is)] == [true, true, true, true, true] { Refl() }
 
-            theorem have_memory: [has(after(parts), Memory::routine_with(push_is)), has(after(parts), Memory::routine_with(remember_is)), has(after(parts), Memory::routine_with(turns_is)), has(after(parts), Memory::routine_with(peek_is)), has(after(parts), Memory::routine_with(waits_is))] == [true, true, true, true, true] { Refl() }
+            theorem have_memory: [has(after(parts), InHeap::routine_with(H_, push_is)), has(after(parts), InHeap::routine_with(H_, remember_is)), has(after(parts), InHeap::routine_with(H_, turns_is)), has(after(parts), InHeap::routine_with(H_, peek_is)), has(after(parts), InHeap::routine_with(H_, waits_is))] == [true, true, true, true, true] { Refl() }
 
             // # What they return
             inductive Answer {
@@ -439,14 +445,16 @@ namespace Native {
             // A heap of so many pages. One of them is for its own table.
             theorem some_pages(count: u64, low: 1 <= count.toNat(), high: count.toNat() <= 1000): Region(count) { Region::mk(low, by omega) }
 
-            fn heap_of(count: u64, low: 1 <= count.toNat(), high: count.toNat() <= 1000) → List<u64> { (Pages::new(replicate(512 * count.toNat(), (5: u64)), by ground(len_replicate), some_pages(count, low, high))).words }
+            fn fixed_of(count: u64, low: 1 <= count.toNat(), high: count.toNat() <= 1000) → Fixed(count) { Fixed::new(replicate(512 * count.toNat(), (5: u64)), by ground(len_replicate), some_pages(count, low, high), by omega) }
+
+            fn heap_of(count: u64, low: 1 <= count.toNat(), high: count.toNat() <= 1000) → List<u64> { (fixed_of(count, low, high)).room.pages.words }
 
             fn heap2 → List<u64> { heap_of(2, by omega, by omega) }
 
             // The heap, and then the answer.
-            fn new(f: Native::Routine, v: Vals((Memory::routine_with(f)).params)) → Option<Left((Memory::routine_with(f)).ways)> { runs(false, after(parts), 100, 6)(Memory::routine_with(f), v) }
+            fn new(f: Native::Routine, v: Vals((InHeap::routine_with(H_, f)).params)) → Option<Left((InHeap::routine_with(H_, f)).ways)> { runs(false, after(parts), 100, 6)(InHeap::routine_with(H_, f), v) }
 
-            fn answer2(f: Native::Routine, x: Option<Left((Memory::routine_with(f)).ways)>) → Answer { answer((Memory::routine_with(f)).ways, x) }
+            fn answer2(f: Native::Routine, x: Option<Left((InHeap::routine_with(H_, f)).ways)>) → Answer { answer((InHeap::routine_with(H_, f)).ways, x) }
 
             fn heap_after(outs: Ways()) → Left(outs) → List<u64> {
                 match outs {
@@ -482,20 +490,20 @@ namespace Native {
 
             // Are `n` words of the heap from `i` on as they were? In its first words the heap keeps which blocks of each
             // page are taken, and from 152 on, which pages have room, if there are two. So this says that all was given back.
-            fn as_before(f: Native::Routine, heap: List<u64>, i, n: Nat, x: Option<Left((Memory::routine_with(f)).ways)>) → Bool {
+            fn as_before(f: Native::Routine, heap: List<u64>, i, n: Nat, x: Option<Left((InHeap::routine_with(H_, f)).ways)>) → Bool {
                 match x {
                     None => false,
-                    Some(x) => same_words(take(drop(heap, i), n))(take(drop(heap_after((Memory::routine_with(f)).ways)(x), i), n))
+                    Some(x) => same_words(take(drop(heap, i), n))(take(drop(heap_after((InHeap::routine_with(H_, f)).ways)(x), i), n))
                 }
             }
 
             fn heap4 → List<u64> { heap_of(4, by omega, by omega) }
 
-            fn remembers(n, k: u64) → Option<Left((Memory::routine_with(remember_is)).ways)> { new(remember_is, (4, (heap4, (n, (k, ()))))) }
+            fn remembers(n, k: u64) → Option<Left((InHeap::routine_with(H_, remember_is)).ways)> { new(remember_is, (4, (heap4, (n, (k, ()))))) }
 
-            fn turned(n, k: u64) → Option<Left((Memory::routine_with(turns_is)).ways)> { new(turns_is, (4, (heap4, (n, (k, ()))))) }
+            fn turned(n, k: u64) → Option<Left((InHeap::routine_with(H_, turns_is)).ways)> { new(turns_is, (4, (heap4, (n, (k, ()))))) }
 
-            fn waited(n: u64) → Option<Left((Memory::routine_with(waits_is)).ways)> { new(waits_is, (4, (heap4, (n, ())))) }
+            fn waited(n: u64) → Option<Left((InHeap::routine_with(H_, waits_is)).ways)> { new(waits_is, (4, (heap4, (n, ())))) }
 
             // From 0 places to 4 and to 12, and then number 7 is read.
             theorem remembers_nine: (old(remember_is, (9, (7, ()))), answer2(remember_is, remembers(9, 7))) == (Answer::words([49]), Answer::words([49])) { Refl() }
@@ -504,7 +512,7 @@ namespace Native {
 
             theorem turns_four: (old(turns_is, (4, (3, ()))), answer2(turns_is, turned(4, 3))) == (Answer::words([3, 9]), Answer::words([3, 9])) { Refl() }
 
-            theorem waits_six: (old(waits_is, (6, ())), answer2(waits_is, waited(6))) == (Answer::words([77]), Answer::words([77])) { Refl() }
+            theorem waits_four: (old(waits_is, (4, ())), answer2(waits_is, waited(4))) == (Answer::words([77]), Answer::words([77])) { Refl() }
 
             // With two pages there is one for blocks of 4 places, and none for those of 12.
             fn little(n: u64) → Answer { answer2(remember_is, new(remember_is, (2, (heap2, (n, (0, ())))))) }
@@ -513,7 +521,7 @@ namespace Native {
 
             theorem runs_out: little(5) == Answer::ran_out { Refl() }
 
-            fn after_two → Option<Left((Memory::routine_with(remember_is)).ways)> { new(remember_is, (2, (heap2, (2, (1, ()))))) }
+            fn after_two → Option<Left((InHeap::routine_with(H_, remember_is)).ways)> { new(remember_is, (2, (heap2, (2, (1, ()))))) }
 
             theorem gives_back: as_before(remember_is, heap2, 0, 16, after_two) == true { Refl() }
 
@@ -521,38 +529,6 @@ namespace Native {
 
             // `push` alone returns its block, so that one is still taken.
             theorem still_taken: as_before(push_is, heap2, 0, 16, new(push_is, (2, (heap2, (0, (0, (0, (9, ())))))))) == false { Refl() }
-
-            // # Refused
-            fn why(o: Memory::Out) → Option<Memory::Refused> {
-                match o {
-                    no(w) => Some(w),
-                    ok(_) => None
-                }
-            }
-
-            fn refused(f: Native::Routine, takes: List<Bool>, c: Raw) → Option<Memory::Refused> { Option::bind(typed(c)(f.ways, Table::of_list(f.params)), |c| why(Memory::routine(plans, f, takes, c))) }
-
-            fn one_word → Native::Routine { Native::Routine::mk(105, [], [[W]]) }
-
-            // let old = b; b[0] := 5; old[0]
-            // 0: 0, 1: 1, 2: the block, 3: 7, 4: with a 7, 5: 5, 6: with a 5. The old one is number 4.
-            theorem uses_the_old: refused(one_word, Nil, steps([let_(0), let_(1), new_(0, 1), let_(7), write(2, 0, 3), let_(5), write(4, 0, 5), read_(4, 0)], Raw::jump(0, [7]))) == Some(Memory::Refused::gone(4, 6, 7)) { Refl() }
-
-            // The block goes to `push`, and is read afterwards.
-            theorem gave_it_away: refused(one_word, Nil, steps([let_(0), let_(1), new_(0, 1), let_(7), write(2, 0, 3)], Raw::block([B, W], Raw::call(push_is, [4, 1, 1], [0]), steps([read_(4, 0)], Raw::jump(0, [7]))))) == Some(Memory::Refused::gone(4, 5, 7)) { Refl() }
-
-            // `peek` is only lent its block, and writes to it.
-            theorem writes_what_is_lent: refused(peek_is, Nil, steps([write(0, 1, 1), read_(2, 1)], Raw::jump(0, [3]))) == Some(Memory::Refused::only_lent(0, 2)) { Refl() }
-
-            // One round of a loop uses up a block that the next one needs.
-            theorem gone_next_round: refused(one_word, Nil, steps([let_(0), let_(1), new_(0, 1)], Raw::repeat([W], [0], steps([write(2, 0, 1)], Raw::jump(0, [1]))))) == Some(Memory::Refused::gone(2, 4, 5)) { Refl() }
-
-            // fn change(b: gets it, c: reads it) → u64 { b[0] := 5; c[0] }, called as change(b, b)
-            fn change_is → Native::Routine { Native::Routine::mk(106, [B, B, W], [[W]]) }
-
-            theorem both_ways: Option::is_some(typed(steps([let_(0), let_(1), new_(0, 1), let_(7), write(2, 0, 3)], Raw::block([W], Raw::call(change_is, [4, 4, 0], [0]), Raw::jump(0, [5]))))(one_word.ways, Table::of_list(one_word.params))) == true { Refl() }
-
-            theorem same_twice: Option::bind(typed(steps([let_(0), let_(1), new_(0, 1), let_(7), write(2, 0, 3)], Raw::block([W], Raw::call(change_is, [4, 4, 0], [0]), Raw::jump(0, [5]))))(one_word.ways, Table::of_list(one_word.params)), |c| why(Memory::routine(|n| on_side(same(n, 106), Some([true, false, false]), plans(n)), one_word, Nil, c))) == Some(Memory::Refused::gone(4, 5, 5)) { Refl() }
         }
     }
 }
