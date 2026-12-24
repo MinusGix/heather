@@ -18,11 +18,33 @@ namespace Lanes {
 
     fn all<A>(n: Nat, x: A) → Lanes(n, A) { Lanes::mk(replicate(n, x), len_replicate(n, x)) }
 
+    fn four<A>(a, b, c, d: A) → Lanes(4, A) { Lanes::mk([a, b, c, d], Refl()) }
+
+    fn lane<A>({ n: Nat }, x: Lanes(n, A), j: Nat, less: j < n := by omega) → A {
+        at(x.items, j, {
+            rw(x.full);
+            less
+        })
+    }
+
     fn load<A>(xs: List<A>, i, n: Nat, there: i + n <= len(xs)) → Lanes(n, A) { Lanes::mk(take(drop(xs, i), n), len_take(drop(xs, i), n, by omega)) }
 
     fn together<A>({ n: Nat }, op: A → A → A, unit: A, x: Lanes(n, A)) → A { foldr(x.items, op, unit) }
 
     fn any({ n: Nat }, x: Lanes(n, Bool)) → Bool { list_any_bit(x.items, λ b => b) }
+}
+
+theorem Lanes::nth_load<A>(xs: List<A>, i, n: Nat, there: i + n <= len(xs), j: Nat, less: j < n): nth((Lanes::load(xs, i, n, there)).items, j) = nth(xs, i + j) {
+    have in_it: j < len(take(drop(xs, i), n)) := {
+        rw(len_take(drop(xs, i), n, by omega));
+        less
+    };
+    chain(nth_take(drop(xs, i), n, j, in_it), nth_from(xs, i, j))
+}
+
+// Lane by lane, for the lanes that are read out again.
+theorem Lanes::lane_both<A, B, C>({ n: Nat }, f: A → B → C, x: Lanes(n, A), y: Lanes(n, B), j: Nat, less: j < n): (Lanes::both(f, x, y)).lane(j, less) = f(x.lane(j, less), y.lane(j, less)) {
+    at_of_nth(_, j, _, _, nth_pairwise(f, _, _, j, at_nth(x.items, j, _), at_nth(y.items, j, _)))
 }
 
 // # From one place to `n`
@@ -36,14 +58,7 @@ namespace Gives<A>(n, m: Nat) {
 
     // Whatever proves that the places are there.
     theorem load(xs: List<A>, { one: ∀ i: Nat, i < m → i < len(xs) }, { many: ∀ i: Nat, i + n <= m → i + n <= len(xs) }): Gives(n, m, λ i h => at(xs, i, one(i, h)), λ i there => Lanes::load(xs, i, n, many(i, there))) {
-        λ i j there h less => {
-            have fits: i + n <= len(xs) := many(i, there);
-            have in_it: j < len(take(drop(xs, i), n)) := {
-                rw(len_take(drop(xs, i), n, by omega));
-                less
-            };
-            chain(nth_take(drop(xs, i), n, j, in_it), chain(nth_from(xs, i, j), at_nth(xs, i + j, _)))
-        }
+        λ i j there h less => chain(Lanes::nth_load(xs, i, n, many(i, there), j, less), at_nth(xs, i + j, one(i + j, h)))
     }
 }
 
