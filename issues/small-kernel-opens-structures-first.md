@@ -84,3 +84,13 @@ The three columns are about the same, and the limit in `library.rs` is down agai
   faster, but it still grows, since the statement alone is opened in the same way (eight factors: more than 13 million). Only the change in the kernel ends the growth.
   Cheaper normal forms ([[ring-certificate-kernel-cost]]) don't help here: the same 522 proofs of the group `std` are unfinished with and without them.
 - 2026-12-24: The heap in `lib/std/memory/heap` has 134 more. There the reason is another one: [[small-kernel-opens-numbers-under-succ]].
+- 2026-12-24: The same happens to types. `rigid_inner` works out both sides before it looks whether they are written the same, and the type of `UfImage(u)` or `CCEffect(s, t, …)` is a large structure. Arguments and the ends of
+  equations have the shortcut already (`same_argument`). It matters more since a block is `(λ x: T. λ _: Unit. x)(value)(lets)`: the value is compared with `T`, and then `T` with what is expected. `cc_rounds_effect`, `union_keeps`
+  and `safe_call_bind` take twice the steps for that, and don't finish in 5 million any more. The limit is 697.
+  I tried the shortcut for types as well, one line in `types` of `check.rs`:
+
+  ```rust
+  Ok(a.structural_hash() == b.structural_hash() && self.same_argument(a, b)? || self.rigid(a, b)?)
+  ```
+
+  Then 665 of `std` are left instead of 697, 31 of them fewer in the heap of `lib/std/memory/heap`. It isn't built, since a change to the small kernel is for Minus to allow (question 101 in [questions.md](../docs/questions.md)).

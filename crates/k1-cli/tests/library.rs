@@ -120,7 +120,7 @@ fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEP
 
 /// Proofs about words rely on the arithmetic of the fast kernel, and the small
 /// one counts in unary. A few steps are enough to tell which they are. Some of
-/// these would finish with more. In `std/number` that is 63 of 695: 40 compute
+/// these would finish with more. In `std/number` that is 63 of 697: 40 compute
 /// with numbers, and 23 are `ring` on `Mod(n)` and equations of functions. In
 /// `std/finite` and `std/graph` it is 79: 21 compute examples, and the others
 /// are about pairs, sets and tables. In `std/memory` it is 71 about its hash
@@ -137,11 +137,14 @@ fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEP
 /// The heap in `std/memory`
 /// has 134: it computes with words, and more steps help few of them. One more
 /// case in the small kernel would leave 92 of those
-/// (issues/small-kernel-opens-numbers-under-succ.md).
+/// (issues/small-kernel-opens-numbers-under-succ.md). Three more are proofs of
+/// two million steps and more that end in a block: it names its type, and the
+/// small kernel works out a type to compare it, even with itself
+/// (issues/small-kernel-opens-structures-first.md).
 #[test]
 fn the_rest_of_std_in_the_small_kernel() {
     let done: Vec<_> = MATHEMATICS.into_iter().chain(["std/category", "std/cost"]).collect();
-    check("std", &["std"], &done, 5_000_000, 695)
+    check("std", &["std"], &done, 5_000_000, 697)
 }
 
 /// What `omega` proves about a shift. The small kernel would never finish if it
