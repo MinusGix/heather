@@ -110,10 +110,10 @@ The last one comes first. So the list had a block of 4 words, then one of 8, and
 
 *Six questions to the memory are two to Linux.* The first one brings 16 pages, and the other five blocks fit in there too. That is what `strace` shows above, and no theorem.
 
-These theorems speak of the program with the memory in its hands, `print_primes_on`. *And in a program that knows of no memory?* `print_primes` has only a `Vec`, and that shows its items and not its room. With a list whose room one can see, a theorem says it there too. The [sketch](../../examples/compiler-sketch/raw_vec.hthr) from ownership has one, and its theorem is short:
+These theorems speak of the program with the memory in its hands, `print_primes_on`. *And in a program that knows of no memory?* `print_primes` has only a `Vec`, and that shows its items and not its room. With a list whose room one can see, a theorem says it there too. [`RoomVec`](../../lib/std/memory/vec/room.hthr) is one, and the vector that the compiler takes in place of `Vec`:
 
 ```heather
-theorem squares_ask_once(n: ℕ): squares(n).room = n { … }
+theorem squares_ask_once(n: u64): (squares_in_room(n, n)).room = n.toNat() { … }
 ```
 
 It ends with the room that it began with, and growing always makes the room larger, so the list never grew. For a program with several lists, or one that gives them away, `Watched` counts all of them.
