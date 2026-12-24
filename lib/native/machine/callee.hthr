@@ -50,35 +50,34 @@ import x86::Std::List;
 
 namespace Native {
     // ## The frame
-    theorem room_split(n, u, s, w: Nat, h: Succ(n) <= u): 8 * (sub(u, Succ(n)) + n) <= 8 * (u + s) { by omega }
-
-    theorem room_all(n, u: Nat, h: Succ(n) <= u): 8 * (sub(u, Succ(n)) + n) + 8 = 8 * u { by omega }
-
-    theorem part_fits(a, b: Nat, h: a = b): a <= b { by omega }
-
-    theorem one_part(k, n: Nat): 8 * k + 8 * n = 8 * (k + n) { by omega }
+    theorem room_split(n, k, u, s, w: Nat, h: Succ(n) <= u, few: k <= s): 8 * (sub(u, Succ(n)) + (Succ(n) + k)) <= 8 * (u + s) { by omega }
 
     theorem below_all(a, b, c: Nat, h: a <= b, g: b < c): a < c { by omega }
 
-    // A routine with `n` slots that is called with the frame `f`. Its own slots are below
-    // the return address, which is the first word below the caller's slots.
-    fn inner({ own: Rights }, f: Frame(own), n: Nat, room: Succ(n) <= f.under) → Frame(own) { Frame::mk(f.sound, f.low, sub(f.under, Succ(n)), BitVec::add(f.low, BitVec::ofNat(8 * sub(f.under, Succ(n)))), Refl(), n, λ a in_ => f.writes(a, lt_of_lt_of_le(_, _, _, in_, room_split(n, f.under, f.slots, 0, room))), below_all(_, _, _, room_split(n, f.under, f.slots, 0, room), f.small), f.kept) }
+    // The part of the stack for a routine with `n` slots that is called with the frame `f`.
+    // Its own slots are below the return address, and that is the first word below the
+    // caller's slots. The first `k` of these have its arguments, and are its own as well.
+    fn inner({ own: Rights }, f: Frame(own), n, k: Nat, room: Succ(n) <= f.under, few: k <= f.slots) → Frame(own) { Frame::mk(f.sound, f.low, sub(f.under, Succ(n)), BitVec::add(f.low, BitVec::ofNat(8 * sub(f.under, Succ(n)))), Refl(), Succ(n) + k, λ a in_ => f.writes(a, lt_of_lt_of_le(_, _, _, in_, room_split(n, k, f.under, f.slots, 0, room, few))), below_all(_, _, _, room_split(n, k, f.under, f.slots, 0, room, few), f.small), f.kept) }
 
-    theorem inner_inside({ own: Rights }, f: Frame(own), n: Nat, room: Succ(n) <= f.under): Range::Inside(frame_range(inner(f, n, room)), frame_range(f)) { λ a in_ => lt_of_lt_of_le(_, _, _, in_, room_split(n, f.under, f.slots, 0, room)) }
+    theorem inner_inside({ own: Rights }, f: Frame(own), n, k: Nat, room: Succ(n) <= f.under, few: k <= f.slots): Range::Inside(frame_range(inner(f, n, k, room, few)), frame_range(f)) { λ a in_ => lt_of_lt_of_le(_, _, _, in_, room_split(n, k, f.under, f.slots, 0, room, few)) }
 
-    theorem inner_top({ own: Rights }, f: Frame(own), n: Nat, room: Succ(n) <= f.under): BitVec::add(top(inner(f, n, room)), BitVec::ofNat(8)) = f.sp {
-        let u := sub(f.under, Succ(n));
-        chain(map_eq(λ(a: Linear) => BitVec::add(a, BitVec::ofNat(8)), _, _, Linear::plus_plus(f.low, 8 * u, 8 * n)), chain(Linear::plus_plus(f.low, _, 8), chain(map_eq(λ(k: Nat) => BitVec::add(f.low, BitVec::ofNat(k)), _, _, chain(map_eq(λ(k: Nat) => k + 8, _, _, one_part(u, n)), room_all(n, f.under, room))), flip(f.starts))))
+    theorem slots_shift(n, u, i: Nat, h: Succ(n) <= u): 8 * sub(u, Succ(n)) + 8 * (Succ(n) + i) = 8 * u + 8 * i { by omega }
+
+    // The two frames overlap: slot `i` of the caller is one of the routine's.
+    theorem slots_meet({ own: Rights }, f: Frame(own), n, k: Nat, room: Succ(n) <= f.under, few: k <= f.slots, i: Nat): slot_at(inner(f, n, k, room, few), Succ(n) + i) = slot_at(f, i) {
+        chain(Linear::plus_plus(f.low, 8 * sub(f.under, Succ(n)), 8 * (Succ(n) + i)), chain(map_eq(λ(m: Nat) => BitVec::add(f.low, BitVec::ofNat(m)), _, _, slots_shift(n, f.under, i, room)), chain(flip(Linear::plus_plus(f.low, 8 * f.under, 8 * i)), map_eq(λ(a: Linear) => BitVec::add(a, BitVec::ofNat(8 * i)), _, _, flip(f.starts)))))
     }
+
+    theorem no_slot(a: Linear): BitVec::add(a, BitVec::ofNat(8 * 0)) = a { by bv_decide }
+
+    theorem inner_top({ own: Rights }, f: Frame(own), n, k: Nat, room: Succ(n) <= f.under, few: k <= f.slots): slot_at(inner(f, n, k, room, few), Succ(n)) = f.sp { chain(map_eq(slot_at(inner(f, n, k, room, few)), _, _, flip(no_step(Succ(n)))), chain(slots_meet(f, n, k, room, few, 0), no_slot(f.sp))) }
 
     theorem back_down(x, y: Bits(64), h: BitVec::add(y, BitVec::ofNat(8)) = x): BitVec::add(x, BitVec::neg(BitVec::ofNat(8))) = y { by bv_decide }
 
-    // The return address is in the caller's part of the stack, below its slots.
-    theorem return_inside({ own: Rights }, f: Frame(own), n: Nat, room: Succ(n) <= f.under): Range::Inside(return_range(inner(f, n, room)), Range::mk(f.low, 8 * f.under)) {
-        let u := sub(f.under, Succ(n));
-        have at_: top(inner(f, n, room)) = BitVec::add(f.low, BitVec::ofNat(8 * (u + n))) := chain(Linear::plus_plus(f.low, 8 * u, 8 * n), map_eq(λ(k: Nat) => BitVec::add(f.low, BitVec::ofNat(k)), _, _, one_part(u, n)));
-        eq_subst_l(λ(a: Linear) => Range::Inside(Range::mk(a, 8), Range::mk(f.low, 8 * f.under)), at_, Range::part(f.low, 8 * f.under, 8 * (u + n), 8, part_fits(_, _, room_all(n, f.under, room))))
-    }
+    theorem return_slot(n, k: Nat): n < Succ(n) + k { by omega }
+
+    // The return address goes to slot `n`.
+    theorem inner_down({ own: Rights }, f: Frame(own), n, k: Nat, room: Succ(n) <= f.under, few: k <= f.slots, v: View, sp: v.gpr.rsp = f.sp): View::down(v) = slot_at(inner(f, n, k, room, few), n) { back_down(_, _, chain(next_slot(inner(f, n, k, room, few), n), chain(inner_top(f, n, k, room, few), flip(sp)))) }
 
     // ## The buffers
     fn nowhere → Range { Range::mk(BitVec::ofNat(0), 0) }

@@ -84,7 +84,8 @@ namespace Elf {
     // **Whoever links and loads `file` and calls `name` gets what `f` returns**, for all
     // arguments, and wherever the file and the stack are. `parts` are `f`'s routine and the
     // ones that it calls. The caller leaves `stack` words free below the routine's own. The
-    // arguments and the results are where a C compiler puts them. If the function uses tables
+    // arguments and the results are where a C compiler puts them, and the function may change
+    // the arguments that are on the stack. If the function uses tables
     // of constants, they are part of its bytes, and the caller lets the thread read them.
     fn Exported(file, name: List<u8>, parts: List<Native::Part>, { A: Sort }, { f: A }, n: Native::NativeCode(A, f), stack: Option<Nat>) → Sort(1) { (own: Rights) → (address: List<u8> → Linear) → Linked(file, own, address) → Native::Implements(n.how)(f, λ vs r => WithStack(stack, λ words => Native::Serves(own, (Native::compile_native(Native::Target::usual, parts)).layout, words, address(name), address(name), n.routine, vs, r))) }
 

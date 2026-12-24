@@ -294,13 +294,69 @@ fn functions_that_call_others_have_them_in_their_code() {
     at.run("./caller", &[]);
 }
 
+/// More words of arguments than C has registers for. The others are on the
+/// stack, from C, between our own functions, and in a loop.
+const MANY: &str = r#"
+fn eight(a: u8, b: u16, c: u32, d: u64, e: u8, f: u64, g: u16, h: Bool) → u64 { if h { d - f + a.resize(64) + b.resize(64) + c.resize(64) + e.resize(64) + g.resize(64) } else { g.resize(64) } }
+fn eight_native → Native(eight) { by read }
+register native eight_native;
+
+// Its own arguments on the stack go to those of the function that it calls, in another order.
+fn turned(a, b, c, d, e, f, g, h, i: u64) → u64 { let x := eight(i.resize(8), h.resize(16), g.resize(32), f, e.resize(8), d, c.resize(16), b < a); x + eight(1, 2, 3, i, 5, h, 7, true) * i + g }
+fn turned_native → Native(turned) { by read }
+register native turned_native;
+
+// Four buffers, so the last length and more are on the stack.
+fn four(a, b, c, d: List<u8>, i: u64, ha: i.toNat() < len(a), hb: i.toNat() < len(b), hc: i.toNat() < len(c), hd: i.toNat() < len(d)) → u8 { a[i] + b[i] * 2 + c[i] * 4 + d[i] * 8 }
+
+fn sum_turned(n, a, b, c, d, e, f, g: u64) → u64 {
+    let mut s: u64 = 0;
+    for i in n {
+        s := s + turned(i, a, b, c, d, e, f, g, s);
+    }
+    s + g
+}
+"#;
+const MANY_CALLER: &str = r#"
+#include "many.h"
+static uint64_t plain_eight(uint8_t a, uint16_t b, uint32_t c, uint64_t d, uint8_t e, uint64_t f, uint16_t g, bool h) { return h ? d - f + a + b + c + e + g : g; }
+static uint64_t plain_turned(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h, uint64_t i) { return plain_eight(i, h, g, f, e, d, c, b < a) + plain_eight(1, 2, 3, i, 5, h, 7, 1) * i + g; }
+static uint64_t x = 88172645463325252u;
+static uint64_t next(void) { x ^= x << 13; x ^= x >> 7; x ^= x << 17; return x; }
+int main(void) {
+    for (int k = 0; k < 20000; k++) {
+        uint64_t a[9]; for (int j = 0; j < 9; j++) a[j] = next();
+        if (eight(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7] & 1) != plain_eight(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7] & 1)) return 1;
+        if (turned(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8]) != plain_turned(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8])) return 2;
+        uint8_t p[3] = {a[0], a[1], a[2]}, q[4] = {a[3], a[4], a[5], 1}, s[5] = {a[6], a[7], a[8], 2, 3}, t[6] = {a[1], 7, a[2]};
+        for (uint64_t i = 0; i < 3; i++) if (four(p, 3, q, 4, s, 5, t, 6, i) != (uint8_t)(p[i] + q[i] * 2 + s[i] * 4 + t[i] * 8)) return 3;
+        uint64_t n = k % 7, want = 0;
+        for (uint64_t i = 0; i < n; i++) want += plain_turned(i, a[0], a[1], a[2], a[3], a[4], a[5], a[6], want);
+        if (sum_turned(n, a[0], a[1], a[2], a[3], a[4], a[5], a[6]) != want + a[6]) return 4;
+    }
+    return 0;
+}
+"#;
+
+#[test]
+fn arguments_on_the_stack_are_where_c_has_them() {
+    let at = Place::new("many");
+    at.write("many.hthr", &format!("{IMPORTS}import std::data::list::buffer;\n{MANY}"));
+    at.write("caller.c", MANY_CALLER);
+    let exports = ["eight", "turned", "four", "sum_turned"].map(|name| ["--export", name]).concat();
+    at.ok(&[&["build", "many.hthr", "--obj", "many.o", "--header", "many.h"], &exports[..]].concat());
+    for level in ["-O0", "-O2"] {
+        at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", level, "caller.c", "many.o", "-o", "caller"]);
+        at.run("./caller", &[]);
+    }
+}
+
 /// Functions that have no object file, and what the message says. The first
 /// ones reach the compiler, and the others stop at the reader.
 const REFUSED: &[(&str, &str)] = &[
     ("fn small → List<u16> { [5, 6, 65535] }\nfn f(x: u16, i: u64, h: i.toNat() < 3) → u16 {\n    let mut ys = small();\n    ys[1] := x;\n    ys[i]\n}", "it writes to a table of constants"),
     ("fn small → List<u16> { [5, 6, 65535] }\nfn at(x: u16, i: u64, h: i.toNat() < 3) → u16 {\n    let mut ys = small();\n    ys[1] := x;\n    ys[i]\n}\nfn at_native → Native(at) { by read }\nregister native at_native;\nfn f(x: u64, h: x.toNat() < 3) → u16 { at(7, x, h) + 1 }", "it calls a function without machine code: it writes to a table of constants"),
     ("fn f(xs, ys: List<u8>, n: u64) → List<u8> { if n == 0 { ys } else { xs } }", "one of two buffers, depending on a test"),
-    ("fn f(a, b, c, d: List<u8>) → u64 { BitVec::ofNat(1) }", "its arguments take more than six words"),
     ("fn f(x: u64) → Option<Pair<u64, u64>> { Some(Pair::mk(x, x)) }", "and C can receive two words in all"),
     ("fn f(x: BitVec(24)) → BitVec(24) { x }", "no register or buffer holds it"),
     ("fn f(x, y: u64) → u64 { LONG }", "it is too long"),

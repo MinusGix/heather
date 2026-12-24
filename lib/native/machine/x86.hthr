@@ -211,7 +211,7 @@ namespace Native {
 
     // The routines that are called are there, and do what `K` says. `base` is where the
     // caller starts.
-    fn CallsRun({ own: Rights }, f: Frame(own), conv: Routine → Convention, K: Calls, base: Linear, at_: Site) → Sort(1) { (c: Call) → (k: Nat) → (s: Mach) → (v: View) → (Q: Mach → Sort) → call_runs(K, conv(c.f), c, s, Q) → Holds(own, f, s, v) → v.rip = after_bytes(base, k) → Lines(own, after_bytes(base, k), call_from(at_, k, c)) → Low(past_lines(after_bytes(base, k), call_from(at_, k, c))) → Goes_past(f, Q, past_lines(after_bytes(base, k), call_from(at_, k, c)), v) }
+    fn CallsRun({ own: Rights }, f: Frame(own), conv: Routine → Convention, K: Calls, base: Linear, at_: Site) → Sort(1) { (c: Call) → (k: Nat) → (s: Mach) → (v: View) → (Q: Mach → Sort) → call_runs(f.slots, K, conv(c.f), c, s, Q) → Holds(own, f, s, v) → v.rip = after_bytes(base, k) → Lines(own, after_bytes(base, k), call_from(at_, k, c)) → Low(past_lines(after_bytes(base, k), call_from(at_, k, c))) → Goes_past(f, Q, past_lines(after_bytes(base, k), call_from(at_, k, c)), v) }
 
     // The rest of the program is there as well: the routines, and the constants. It starts at
     // `start`.

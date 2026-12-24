@@ -119,7 +119,7 @@ header to `target`. The first build in a new cache checks `lib/native`, which ta
   `-fno-builtin`, or choose another name. In a static program the C library calls the new one too, with its own arguments, and `memcmp` can then crash. So choose
   another name there.
 - If one function can't be compiled, nothing is written, and the message names it and says why. Not yet: changing a
-  table of constants, a result that is one of two buffers, more than six words of arguments, results that C can't receive in two registers, and very long functions.
+  table of constants, a result that is one of two buffers, results that C can't receive in two registers, and very long functions.
 
 ### Functions on `Nat`
 

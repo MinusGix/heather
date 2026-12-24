@@ -11,7 +11,7 @@ Each section in Part 2 is marked:
 - **Open**: needs a decision or an experiment first.
 
 Status on 2026-12-23: the machine model and `bv_decide` are done. The path from a Heather function
-to bytes exists, with one theorem over all of it, except for more than six words of arguments (§10).
+to bytes exists, with one theorem over all of it (§10 lists what is still refused).
 `sum`, `memchr`, `memcmp`, `memcpy`, `lower_bound` and tests of division run as machine code. The optimizer isn't started.
 
 ---
@@ -912,6 +912,29 @@ theorem fibonacci_room(depth: Nat): room(…, depth)(fibonacci) = 2 * depth
 **The caller's and the callee's view of one stack.** The callee has everything below its return address, down to what it needs. For the caller this is the room under its own slots. So `Frame`
 has a part `under`, which the routine never uses itself, and the callee gets a frame of its own inside it. The buffers of the callee are the caller's, with the rights that the caller has.
 
+#### Arguments on the stack
+
+C's convention has six registers for arguments, and a buffer takes two. So a function of four lists has two words more, and these go to the stack. This is what lies there during the call of a routine with `n` slots:
+
+| Slot, as the callee counts | Slot, as the caller counts | What is there |
+| --- | --- | --- |
+| 0 to n − 1 | | the callee's own words |
+| n | | the address to return to |
+| n + 1, n + 2, … | 0, 1, … | the arguments from the seventh word on |
+
+There is no new kind of place for them. The two frames overlap: the caller's first slots are also the callee's last ones, and `slots_meet` says that both mean the same bytes. For the caller, "argument 7 goes to slot 0" is a move as any other,
+and the callee finds a word in slot n + 1 at the start as it finds one in `rdi`. It may write there, too, as in C. So the caller forgets what was in these slots, as it does for the registers that a call doesn't keep.
+
+**The return address is a word that must be there again at the end**, in slot n, just as the old value of `rbx` must be in `rbx` again. So it needs no proof of its own that nothing has written over it. It used to: the return address was outside
+the frame, and every buffer had to be apart from it. That is gone, and the theorem about one routine asks for less than before.
+
+The convention is still data. `system_v(words, ways)` lists the places, registers or slots, and `over` is how many of the caller's slots they take. `from_inside(n, v)` is the same convention as the callee sees it. A convention for our own routines may have more
+registers, or fewer.
+
+The plan has to know where the arguments are before it has chosen how many slots it needs, and they are above those slots. So it is made for a routine with very many slots, and afterwards the places above the ones in use move down (`lowered`). That is part of the guess, and the test sees only the result.
+
+Functions of 8 to 11 words that call each other in a loop, with arguments that go from stack to stack in another order, were compared with C for 20,000 random inputs each, compiled with and without optimization.
+
 *What it costs.* The bytes of `fibonacci` are what one would write by hand, but for one thing: a word that lives across a call goes to the stack each time, even in a loop, where a register that the callee keeps would be better (`rbx`, say). The convention allows that, and the plan
 doesn't choose it yet. A call that comes last could also become a jump, so that `add_up` over a list of a million bytes wouldn't need a million return addresses.
 
@@ -927,7 +950,7 @@ program, and [doesn't matter](#every-test-that-can-still-say-no) for whether it 
 | --- | --- |
 | changing a table of constants | a buffer in the frame |
 | a buffer that is one of two, depending on a test, such as `if b { xs } else { ys }` as a result | a description with a list of areas in place of one. A store through it makes all of them old |
-| more than six words of arguments, or more than eight of results | places in the caller's frame |
+| more than eight words of results | places in the caller's frame, as for arguments. C can't receive them this way, so it is only for calls between our own routines |
 | a function that changes a buffer *and* gives back something else, when it is called | the reader must make one call for both. Today it makes one for each, and the second one wants the old buffer. This is the same change as one loop for all results |
 
 #### Every test that can still say no
@@ -940,7 +963,7 @@ The aim is that a program is refused only for something that its author can see.
 | a store to a table of constants | the author, in the source | buffers in the frame, and then a copy that the author asks for |
 | the table that an operation uses is among the program's, `find_bytes` | nobody | done: `constants_there` |
 | a value of an old buffer is used, or one buffer is given twice to a call that changes it | the author, in the source | ownership (§13). Then a theorem: a program that keeps to it never has a `gone` description |
-| at most 6 words of arguments, 8 of results | nobody should | places in the caller's frame |
+| at most 8 words of results | nobody should | places in the caller's frame |
 | code and frames below 2 GiB, and fewer than 2³² ways to return | the author | stays, as a condition on sizes |
 | every routine that is called is given to `compile` | the author | stays |
 | the plan for the registers passes, `assign` | nobody | done: `needs_no_plan`, below |
@@ -948,10 +971,10 @@ The aim is that a program is refused only for something that its author can see.
 | what a round changes is within what `see` said before | nobody should | a theorem that `see` and `select_code` find the same areas, by recursion on the code |
 | the summaries of the routines have settled, `settle` | nobody should | each round adds an area or is the last, and there are only as many areas as buffers |
 | each routine agrees with its summary | nobody should | follows from the two before |
-| the convention names registers that may be used, `of_regs` and `has_places` | nobody should | one check of the convention itself |
+| the convention names places that may be used, `of_regs` and `has_places` | nobody should | one check of the convention itself |
 | each line has an encoding for the target, `well_encoded` | nobody should | the encoder's theorem for each form of instruction that we emit |
 
-Apart from the old buffers and the table of constants, and the words of arguments, none of these refuses any of the examples. But that is experience, and not a theorem.
+Apart from the old buffers and the table of constants, none of these refuses any of the examples. But that is experience, and not a theorem.
 
 **A plan can never fail**, because none is needed. `in_slots` makes code without any choice: each word has a slot of its own, an instruction takes its operands to the registers 0
 to 3, computes there, and puts the result back.
@@ -961,17 +984,17 @@ w7 := w4 + w6      mov rax, [slot 4];  mov rcx, [slot 6];  add eax, ecx;  mov [s
 ```
 
 Moves of several words at once go through a second row of slots, so it doesn't matter which one reads what another one writes. The theorem `in_slots_right` has the same form as `assign_right`, with one
-difference: there is no test of the code in it. Its proof is short because the invariant is one line, "the word `k` is in slot `k`".
+difference: there is no test of the code in it. Its proof is short because the invariant is one line, "the word `k` is in slot `k`", counted from the first slot that calls don't use for arguments.
 
 `finish_with` takes the plan if it passes, and this code otherwise. So the registers are no reason to refuse a routine, and that is a theorem (`needs_no_plan`):
 
 ```heather
-theorem needs_no_plan(p: Plan, params: List<Ty>, ways: Ways(), picked: Picked, chosen: picked.ok = true,
-    few: has_places(system_v(ways), params, ways) = true, calls: all_callable(usual_convention, picked.code) = true):
-    (finish_with(usual_convention, p, system_v(ways), params, ways, picked)).ok = true
+theorem needs_no_plan(p: Planned, params: List<Ty>, ways: Ways(), picked: Picked, chosen: picked.ok = true,
+    few: leb(most_words(ways), 8) = true, calls: calls_few(picked.code) = true):
+    (finish_with(usual_convention, p, system_v(…, ways), params, ways, picked)).ok = true
 ```
 
-It holds for every `p`, so also for a plan that comes from elsewhere and is nonsense. `few` and `calls` say that the routine and the ones that it calls have at most six words of arguments and eight of results.
+It holds for every `p`, so also for a plan that comes from elsewhere and is nonsense. `few` and `calls` say that the routine and the ones that it calls have at most eight words of results.
 
 No example needs this code: all their plans pass. To test it, all of them were compiled with a plan that never passes. The same ones compile, `mix` has 157 bytes in place of
 14, and `sum`, `memchr`, `memcmp`, `memcpy`, `lower_bound` and `sort` gave the right results in 200,000 calls from C.

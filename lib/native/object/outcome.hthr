@@ -40,9 +40,7 @@ namespace Native {
     // Why this routine has no code, if the reason is in the routine. Area 0 is the program's
     // constants.
     fn unfit(sums: Routine → Summary, x: Part) → Option<List<u8>> {
-        if within(0, all_seen(see(sums, x.code)(param_descs(edges(usual_convention(x.f), x.f.params, x.f.ways), x.f.params)))) { Some(b"it writes to a table of constants") } else { if leb(after_params(x.f.params)(0), 6) {
-            if leb(most_words(x.f.ways), 8) { None } else { Some(b"its results take more than eight words") }
-        } else { Some(b"its arguments take more than six words, and a buffer takes two") } }
+        if within(0, all_seen(see(sums, x.code)(param_descs(edges_for(usual_convention(x.f), x.f.params), x.f.params)))) { Some(b"it writes to a table of constants") } else { if leb(most_words(x.f.ways), 8) { None } else { Some(b"its results take more than eight words") } }
     }
 
     fn first_unfit(sums: Routine → Summary, parts: List<Part>) → Option<List<u8>> {

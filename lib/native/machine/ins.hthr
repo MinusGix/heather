@@ -258,8 +258,8 @@ namespace Native {
 
     // ## Calls
     // A routine leaves these places as they are: the registers that its convention keeps,
-    // and the slots of its caller.
-    fn stays_put(v: Convention, p: Nat) → Bool { way(leb(15, p), true, within(p, v.kept)) }
+    // and the slots of its caller, except for those with its arguments.
+    fn stays_put(v: Convention, p: Nat) → Bool { way(leb(15, p), leb(15 + v.over, p), within(p, v.kept)) }
 
     struct PlacesBack(v: Convention, c: Call, s: Mach, ys: Nat → Bits(64), m: Bytewise, t: Mach) {
         others: (p: Nat) → stays_put(v, p) = true → t.at(p) = s.at(p),
@@ -267,7 +267,10 @@ namespace Native {
         mem: t.mem = m
     }
 
-    fn call_runs(K: Calls, v: Convention, c: Call, s: Mach, Q: Mach → Sort) → Sort { Pair<fits(v, c.f) = true, Exists<Nat → Bits(64)>(λ xs => Pair<(i: Nat) → i < args_count(c.f) → s.at(nth_place(v.args)(i)) = xs(i), K.Runs(c, xs, s.mem)(λ ys m => (t: Mach) → PlacesBack(v, c, s, ys, m, t) → Q(t))>)> }
+    // A caller with `n` slots can make the call.
+    fn call_fits_in(n: Nat, v: Convention, f: Routine) → Bool { and_then(leb(v.over, n), fits(v, f)) }
+
+    fn call_runs(n: Nat, K: Calls, v: Convention, c: Call, s: Mach, Q: Mach → Sort) → Sort { Pair<call_fits_in(n, v, c.f) = true, Exists<Nat → Bits(64)>(λ xs => Pair<(i: Nat) → i < args_count(c.f) → s.at(nth_place(v.args)(i)) = xs(i), K.Runs(c, xs, s.mem)(λ ys m => (t: Mach) → PlacesBack(v, c, s, ys, m, t) → Q(t))>)> }
 
     fn PlaceStep → Sort { Step<Ins, Call> }
 
@@ -277,7 +280,7 @@ namespace Native {
     fn step_runs({ own: Rights }, f: Frame(own), conv: Routine → Convention, K: Calls, i: PlaceStep(), s: Mach) → (Mach → Sort) → Sort {
         match i {
             simple(i) => λ Q => Pair<InsFine(f, i, s), Q(ins_after(i, s))>,
-            call(c) => call_runs(K, conv(c.f), c, s),
+            call(c) => call_runs(f.slots, K, conv(c.f), c, s),
             address(d, k) => λ Q => Pair<is_reg(d) = true, Q(Mach::set(s, d, constant_at(K.home, k)))>
         }
     }
