@@ -286,6 +286,8 @@ impl Elab<'_, '_> {
         if self.has_declared() && self.module.library(HOME, &format!("Operator::{class}")).is_none() {
             return self.meaningless(if symbol == "neg" { "-" } else { symbol }, carrier)
         }
+        let head = match self.a.head_of(carrier) { Global(id, _) => instance::Head::Global(id), _ => instance::Head::Any };
+        self.module.missing.no_instance_named(class, &[head]);
         let ty = self.format_local(carrier, self.ctx.len());
         tactics::err(format!("`{symbol}` has no meaning on `{ty}`. Give it one with an instance of `Operator::{class}` from `{HOME}`"))
     }

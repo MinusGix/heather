@@ -105,6 +105,8 @@ impl Module {
             explaining: self.explaining,
             format_on_demand: self.format_on_demand,
             told_less: Default::default(),
+            missing: self.missing.clone(),
+            holes: None,
             record_info: false,
             info: Default::default(),
             stop: None,

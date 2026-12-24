@@ -105,7 +105,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   mix, and so does your own relation, `Prefix(_, c) := q`, once it has an
   instance of `Trans` from `std::core::relation::laws`. Along `>=` and `>` a
   chain goes down. See [what it joins and what it refuses](tactics/calc-design.md).
-- `?goal` prints what is left to prove and the hypotheses in scope. Goals and
+- `?goal` prints what is left to prove and the hypotheses in scope. A proof can have
+  several, `⟨?one, ?two⟩`, and each is printed, next to every other error. Goals and
   errors show terms the way you write them (`s.a`, `if`, `match`, `s with { … }`,
   `"Hi"`), and nothing is computed first, so a goal can be pasted into a `have`.
   Four things you may meet there:
