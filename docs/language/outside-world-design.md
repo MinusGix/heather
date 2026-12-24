@@ -1075,3 +1075,32 @@ All 102 declarations checked, without axioms. What the proofs needed:
 - **A name for the loop when it is halfway.** `cat` starts with `fine := true`, and after a bad file the rest runs with `false`. So the induction is about `cat_from(fine, …)`, the loop from any `fine` on, and that had to be written by hand (16 lines).
 - `cat_tells`, `cat_joins` and `cat_quiet` stayed as they were, and `buffer_gives` but for a word in its statement (`Gives(true, …)`).
 - One bug: [`ground` after `rw` with `loop_eq`](../../issues/ground-after-loop-eq-of-a-loop-that-leaves.md).
+
+### What a compiled program needs
+
+*From the thread of the compiler, 2026-12-24.* The program that should compile, `echo` with one argument on each line:
+
+```heather
+fn main(args: List<Text>, out: &mut Output) → Result<Unit, Error> {
+    for a in args {
+        out.write(a)?;
+        out.write(b"\n")?;
+    }
+    Ok(())
+}
+```
+
+**A `write` with a `Result` compiles today.** This was tried with a function under another name, a `match` for each `?`, and a status in place of the `Result` of `main`. It printed its arguments, and with `/dev/full` as its output it ended with status 1:
+
+```heather
+fn Output::write(self: &mut Output, t: Text) → Result<Unit, Error> { ok_unless(File::send_all(&mut self, t)) }
+```
+
+No code in the compiler has to change for that. `File::send_all` for `Output` and `Errors` is one routine each, however often a program writes. What is left:
+
+| What | Who |
+| --- | --- |
+| **The name.** `Output::write` and `Errors::write` are the single call today. I agree to `write_once` for them. They are used in `lib/std/world/output.hthr`, in `lib/native/lent.hthr` (`write::native` and `write_errors::native`), `lib/native/examples/primes/on_heap.hthr`, and three tests in `crates/k1-cli/tests/objects.rs` | the thread that makes `write` return a `Result`, in the same change |
+| **No second word for it.** `out.print(a)` would do the same as `out.write(a)`. *Recommended:* only `write`, and `print` if it takes anything that can be shown, as `out.print(n)` for a number | Minus |
+| **`?` and `return`** in functions that are compiled | the reader |
+| **`main` with a `Result`.** `heather build` says now: "it returns `Result<Unit, Error>`, and a program can only return its exit status, a `u8`". `Err` has to write its line to `errors` and give status 1 | the compiler, after `write` |

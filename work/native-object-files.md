@@ -31,9 +31,10 @@ reviewed: 2026-12-24
 - Heather can't call C yet: [[c-functions-are-axioms]].
 
 ## Decision
-Questions 25, 26 and 29 to 31 at the end of [section 12 of the design](../docs/native/compiler-design.md#questions-about-object-files), and 27 and 28 in [representations](../docs/native/representations-design.md#questions-for-minus), each with a recommendation. The answers to 20 to 24 are there too.
+Question 32 has [a page of its own](../docs/native/numbers-in-words.md), about numbers in ℕ that are kept in words. Nothing of it is built. Questions 25, 26 and 29 to 31 at the end of [section 12 of the design](../docs/native/compiler-design.md#questions-about-object-files), and 27 and 28 in [representations](../docs/native/representations-design.md#questions-for-minus), each with a recommendation. The answers to 20 to 24 are there too.
 
 ## Resume
+First: `main` with a `Result<Unit, Error>`, when `write` returns one. [What a compiled program needs](../docs/language/outside-world-design.md#what-a-compiled-program-needs) says who does what. When `claude/ownership-design` is merged, `machine/main.hthr` has conflicts: [how to resolve them](../docs/native/program-memory.md#beside-the-arguments).
 `examples/world/cat.hthr` as a program of its own: [[executables-without-a-linker]] lists what is missing, in order. The first is `Buffered`.
 After that, tables of constants in a section that nobody may run: describe it in `Elf::read` first, then add it to `Linked`.
 
