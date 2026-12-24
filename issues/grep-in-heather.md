@@ -43,3 +43,7 @@ What had to be written otherwise than one wanted, goes on a list as in [what-wou
 ## Done when
 
 `hgrep` searches Heather's own repository with the patterns that people use, prints what `rg` prints, takes at most twice as long, and the theorem about the lines is for the bytes of the program.
+
+## Log
+
+- 2026-12-24: Step 2 for any automaton that reads a line: lib/std/text/regex/bytes.hthr checks a table of bytes against a Dfa, and lib/std/text/regex/search.hthr has the loop on words, find_line, with next_line: the lines from a place on that are wanted are the one it finds, and those after it. Still to come: a table in a program of the race, and the spelling of patterns.

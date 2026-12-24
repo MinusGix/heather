@@ -82,6 +82,23 @@ struct Table::Follows<S>(t: Table, d: Dfa<S>, states: List<S>) {
 
 Letters that no state tells apart are one class. `next` has the place where the next row starts, so there is no multiplication. Row 0 means "found".
 
+**This is in the library**, for any `Dfa<S>` that reads one line: [bytes.hthr](../../lib/std/text/regex/bytes.hthr) and [search.hthr](../../lib/std/text/regex/search.hthr).
+Nothing is assumed of the table but that a test passes, `t.searches(d, cuts, even, others)`. So a table may come from anywhere, also from a program outside of Heather. The loop is
+
+```heather
+fn find_line(class: List<u8>, next: List<u16>, start: u64, xs: List<u8>, n, from: u64, fits: …) → u64     // where the line stops, or `from` if there is none
+```
+
+and with `line_start`, which goes back to the newline before, this is proved of it (`next_line`):
+
+```heather
+let stop = find_line(t.class, t.next, start, xs, n, from, fits);
+d.wanted(window(xs, from, n)) = if stop = from { [] } else { [window(xs, line_start(xs, from, stop), stop), ..d.wanted(window(xs, stop, n))] }
+```
+
+`d.wanted(text)` are the lines whose letters `d` accepts, so this is the equation of section 1 with `d.accept(run(line))` for `p.within(line)`. The proof has a structure for each thing that is true in the middle of
+the loop: `Part` (the text so far is lines that aren't wanted, and a piece of the next one), `Found`, and `Walked` (which row the program is at).
+
 **For a pattern that is known when compiling**, the table stands in the program as numbers, and one theorem says whose it is. For `\bcat\b` it has 7 rows of 16, and this takes a few seconds:
 
 ```heather
@@ -126,7 +143,7 @@ A pattern without a word, such as `[0-9]+\.[0-9]+`, has a letter that every matc
 | | Step | Done when |
 | --- | --- | --- |
 | 1 | The meaning, and that derivatives decide it | `p.within(line) ↔ p.Within(line)` |
-| 2 | The table of bytes for any `Dfa`, and the walk over a buffer | `Follows` for `Table::of`, `IsNext` for `Table::next_line`, one program in the race |
+| 2 | The table of bytes for any `Dfa`, and the walk over a buffer: **proved** | one program in the race, with a table that stands in it as numbers |
 | 3 | The spelling: `.`, `\d`, `\w`, `\b`, `[^a]`, `^`, `$`, `{2,5}`, `-i` | the parser reads them, each with an example |
 | 4 | Words by vector registers: one (done), then several | `IsNext` for the fast search, a program in the race beside `rg` |
 | 5 | The table when the program runs, row by row | after memory that grows. Then `hgrep PATTERN FILE` |
