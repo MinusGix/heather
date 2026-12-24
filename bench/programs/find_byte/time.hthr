@@ -1,0 +1,28 @@
+// A search looks at each byte at most once.
+import self::find_byte;
+import native::forms;
+import native::native;
+import std::cost::native::adding_up;
+import std::cost::native::function;
+import std::cost::native::model;
+import std::cost::native::time;
+import std::cost::native::visits;
+import std::num;
+import std::word;
+
+fn find_byte::native → Native(find_byte) { by read }
+
+theorem find_byte_time: find_byte::native.time_le(Native::operations, λ xs n c _ => 5 * n.toNat() + 4) { find_byte::native.time_counted(Refl()) }
+
+theorem looks_at_each_byte_once(k: ℕ): find_byte::native.cost_le(Native::visits(k), λ xs n c _ => 1) {
+    find_byte::native.cost_by(λ xs _ n _ c _ _ D calls clock under from s => {
+        let once := Native::to_come_once(k, 0);
+        ⟨λ _ _ i => Native::to_come(k, i.toNat()), λ _ _ spent i so => ⟨
+            λ inside => {
+                let up := Native::up_one(i, n, Native::is_below(inside));
+                ⟨λ other => Native::round_goes_on(k, i.toNat(), (i + 1).toNat(), 1, up, so), λ found => le_trans(_, _, _, Native::round_leaves(k, i.toNat(), 1, so), once)⟩
+            },
+            λ over => ⟨λ no => impossible_ft(no), λ _ => Native::at_most_all(so, once)⟩
+            ⟩⟩
+    })
+}
