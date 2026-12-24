@@ -149,7 +149,7 @@ theorem still_low({ x, y, i, k: Nat }, same: x = y, is: y = k, low: i < k): i < 
 
 theorem in_begin({ p, n, x, y: Nat }, low: p < n, room: 512 * n <= x, same: y = x): 512 * p < y { by omega }
 
-namespace Sent<M: Moves>({ count: u64 }, { s: Room<M>(count) }, { live, mine: Blocks() }, { b, i: Nat }) {
+namespace Sent<M: Moves>({ count: u64 }, { s: Room<M>(count) }, { live, mine: Blocks() }, { b: Nat }) {
     theorem none(t: Tidy(count, s.pages, live, mine)): Sent(count, s, s, live, mine, b, 0) {
         Sent {
             tidy: t,

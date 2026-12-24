@@ -60,13 +60,6 @@ impl Path {
         }
     }
 }
-fn number(t: &Expr) -> Option<i128> {
-    match **t {
-        NatLit(k) => Some(k.into()),
-        Zero => Some(0),
-        _ => None,
-    }
-}
 fn head(t: &Expr) -> Result<(i128, u32)> {
     let (_, k, x) = split(t).ok_or(Unsupported)?;
     let Var(i) = **x else { return Err(Unsupported) };
@@ -194,7 +187,7 @@ impl Work<'_> {
         let l = self.l;
         match &**t {
             Zero => Ok(Path::same(z())),
-            NatLit(k) => Ok(Path::same(self.literal((*k).into())?)),
+            NatLit(_) | NatBig(_) => Ok(Path::same(self.literal(number(t).ok_or(Overflow)?)?)),
             Var(i) => {
                 if let Some(path) = self.variables.get(i) { return Ok(path.clone()) }
                 let h = self.mul(&self.literal(1)?, t);
