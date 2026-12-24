@@ -9,6 +9,7 @@ mod parser;
 pub mod rules;
 mod section;
 mod readers;
+mod recursion;
 pub use fmt::{format_ast, format_source, format_width};
 pub use lex::{Token, Kind, lex};
 pub use parser::{parse_decl, parse_file, parse_imports};
@@ -88,10 +89,12 @@ impl Ast<'_> {
     /// The expressions of the declaration at this place, as they were parsed.
     /// Those of one declaration are together, and the declarations are in their
     /// order. Within a declaration they are in no order.
-    pub fn exprs_of(&self, declaration: Span) -> &[Node<Expr>] {
+    pub fn exprs_of(&self, declaration: Span) -> &[Node<Expr>] { &self.exprs[self.places_of(declaration)] }
+
+    fn places_of(&self, declaration: Span) -> std::ops::Range<usize> {
         let parsed = &self.exprs[..self.parsed];
         let [start, end] = [declaration.start, declaration.end].map(|at| parsed.partition_point(|x| x.span.start < at));
-        &parsed[start..end]
+        start..end
     }
 
     /// `h` in `match h: x { … }` or `if let h: p = x`.
@@ -187,6 +190,13 @@ pub enum Surface {
     Index(ExprId),
     /// `∑ i < n, f`, or `∑ i <= n, f` if the flag is set.
     Range(ExprId, Name, bool),
+    /// `∑ x ∈ s, f`, which is the call `s.sum(λ x => f)`.
+    Over(ExprId, Name),
+    /// `∀ i < n, P`, which is `∀ i: _, i < n → P`. If the flag isn't set, it is
+    /// `∃ i < n, P`, which is `∃ i: _, i < n ∧ P`.
+    Each(ExprId, bool),
+    /// `a ∉ s`, which is the call `¬(a ∈ s)`.
+    NotIn(ExprId),
     LoopMeasure(StmtId, ExprId),
     Modifier(DeclId, Name),
     Tactics(DeclId),
@@ -229,8 +239,23 @@ index!(SymId, symbols, &'s str);
 index!(TokId, tokens, Token);
 index!(ExprId, exprs, Node<Expr>);
 index!(StmtId, stmts, Node<Stmt>);
-index!(PatId, patterns, Node<Pattern>);
 index!(DeclId, decls, Node<Decl>);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PatId(pub u32);
+
+impl PatId {
+    /// A `_` that isn't in the file.
+    pub const WILD: Self = Self(u32::MAX);
+}
+
+impl Index<PatId> for Ast<'_> {
+    type Output = Node<Pattern>;
+    fn index(&self, id: PatId) -> &Self::Output {
+        const NOWHERE: &Node<Pattern> = &Node { kind: Pattern::Wild, span: Span { start: 0, end: 0 } };
+        if id == PatId::WILD { NOWHERE } else { &self.patterns[id.0 as usize] }
+    }
+}
 
 pub type Name = Node<SymId>;
 pub type Path = Vec<Name>;
@@ -329,6 +354,8 @@ pub enum Expr {
     Str(SymId),
     Hole(Option<Name>),
     InferredSort,
+    /// The type of `i` in `i < n` or `i ∈ s`, for `∀ i < n, …`.
+    Ranged(ExprId),
     /// A declaration by its number. Only the elaborator writes this.
     Known(u32),
     Sort(Option<ExprId>),

@@ -446,26 +446,21 @@ namespace UnionFind {
     }
 
     theorem new_forest(n: ℕ): Forest(uf_new(n), uf_read(uf_new(n).parent)) {
-        let zero: 0 = uf_read(uf_new(n).parent, 0) := match n {
+        let root := uf_read(uf_new(n).parent);
+        have size := uf_new_size(n);
+        have zero: root(0) = 0 := match n {
             0 => Refl(),
-            _ + 1 => Refl(),
+            _ + 1 => Refl()
         };
-        have up: ∀ i: ℕ, uf_read(uf_new(n).parent, i) = uf_read(uf_new(n).parent, uf_read(uf_new(n).parent, i)) := λ i => match lt_or_ge(i, n) {
-            Inl(inside) => cong(uf_read(uf_new(n).parent), _, _, uf_new_root(n, i, inside)),
-            Inr(outside) => {
-                have past: uf_read(uf_new(n).parent, i) = 0 := cong(λ o => Option::unwrap_or(o, 0), _, _, nth_past_end(_, _, {
-                    rw(uf_new_size(n));
-                    outside
-                }));
-                rw(past);
-                zero
-            },
-        };
+        have outside: ∀ i: ℕ, n <= i → root(i) = 0 := λ i past => cong(λ o => Option::unwrap_or(o, 0), _, _, nth_past_end(_, i, by omega));
         Forest {
             ranked: uf_new_ranked(n),
-            parents: uf_new_size(n),
+            parents: size,
             ranks: len_replicate(n, 0),
-            up: up,
+            up: λ i => if inside: i < n { cong(root, _, _, uf_new_root(n, i, inside)) } else {
+                rw(outside(i, by omega));
+                sym(_, _, zero)
+            },
             top: λ i h => sym(_, _, h.snd),
             large: λ i h => {
                 rw(uf_new_rank(n, i, h.fst));

@@ -473,7 +473,7 @@ impl Elab<'_, '_> {
         Ok(())
     }
 }
-const NONE: &str = "no instance";
+pub(super) const NONE: &str = "no instance";
 /// How many instances may need one another in a row.
 const DEPTH: usize = 24;
 pub(super) const DEEP: &str = "the search stops after 24 instances that need one another";
@@ -576,6 +576,22 @@ impl<'a> Search<'a> {
         let found = self.search(module, a, ty, &mut vec![], &mut HashSet::default(), &mut false);
         if self.deep.get() && found.as_ref().is_err_and(|e| e.message == NONE) { return Err(DEEP.into()) }
         found
+    }
+
+    /// What decides whether instance `id` fits: the type, and the instances in
+    /// scope. Only for a type without variables and holes, since for others it
+    /// also matters what those are.
+    fn question(&self, a: &mut Arena, ty: E, id: u32) -> Result<Option<Vec<u64>>> {
+        if !a.is_closed(ty) || a.unsolved(ty)? != 0 { return Ok(None) }
+        let Some(mut question) = a.pattern_key(ty) else { return Ok(None) };
+        question.push(id as u64);
+        for &i in self.locals {
+            let ty = a.zonk(self.ctx[i].1)?;
+            let Some(key) = a.pattern_key(ty) else { return Ok(None) };
+            question.push(key.len() as u64);
+            question.extend(key);
+        }
+        Ok(Some(question))
     }
 
     /// A class at its type, with holes for the instances that it needs.
@@ -690,7 +706,10 @@ impl<'a> Search<'a> {
         }
         // Every instance fits a need such as `Compare<?>`, also `Compare<List<?>>`,
         // which has the same need again, without end.
-        if path.iter().any(|&(head, ..)| head == key[0]) && a.is_vague(module, ty)? { return Err("the type of an instance isn't known".into()) }
+        if path.iter().any(|&(head, ..)| head == key[0]) && a.is_vague(module, ty)? {
+            *hit_cycle = true;
+            return Err("the type of an instance isn't known".into())
+        }
         let memo_key = a.pattern_key(ty);
         if let Some(ref mk) = memo_key && failed.contains(mk) {
             return Err(NONE.into());
@@ -769,7 +788,20 @@ impl<'a> Search<'a> {
 
     /// Whether an instance fits, with those that it needs in turn.
     #[allow(clippy::too_many_arguments)]
-    fn fit(&self, module: &Module, a: &mut Arena, ty: E, (id, modes, ..): &Entry, path: &mut Path, failed: &mut HashSet<Vec<u64>>, cycle: &mut bool)
+    fn fit(&self, module: &Module, a: &mut Arena, ty: E, entry: &Entry, path: &mut Path, failed: &mut HashSet<Vec<u64>>, cycle: &mut bool)
+        -> Result<E>
+    {
+        let question = self.question(a, ty, entry.0)?;
+        if question.as_ref().is_some_and(|q| a.misfits.contains(q)) { return Err(NONE.into()) }
+        let mut own_cycle = false;
+        let found = self.fit_once(module, a, ty, entry, path, failed, &mut own_cycle);
+        if !own_cycle && found.as_ref().is_err_and(|e| !e.is_resource_error()) { a.misfits.extend(question); }
+        *cycle |= own_cycle;
+        found
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fit_once(&self, module: &Module, a: &mut Arena, ty: E, (id, modes, ..): &Entry, path: &mut Path, failed: &mut HashSet<Vec<u64>>, cycle: &mut bool)
         -> Result<E>
     {
         let mark = a.mark();
@@ -921,5 +953,35 @@ mod tests {
         trie.insert_with_priority(vec![Head::Global(0), Head::Any], 30, vec![], 5);
         let order: Vec<_> = trie.candidates(vec![Head::Global(0), Head::Nat]).map(|x| x.0).collect();
         assert_eq!(order, vec![30, 10, 20]);
+    }
+
+    /// That an instance doesn't fit is remembered, together with the instances in
+    /// scope, since another one there can change it.
+    #[test]
+    fn what_does_not_fit_is_tried_once() -> Result<()> {
+        let mut module = Module::default();
+        module.extend_with(&s::parse_file("class Named<A> { name: A -> Nat }
+            class Shown<A> { show: A -> Nat }
+            inst fn by_name(implicit A: Sort, inst d: Named<A>) -> Shown<A> { Shown(show = |x| 0) }"), drop)?;
+        let [named, shown] = ["Named", "Shown"].map(|c| module.names.get(c).unwrap());
+        let mut a = Arena::default();
+        a.reset();
+        a.levels.raise(GAS as usize);
+        let class = |a: &mut Arena, id| -> Result<E> {
+            let levels = a.levels.list(vec![0; module.arity(id) as usize])?;
+            let class = a.put(Global(id, levels))?;
+            a.put(App(class, E::NAT))
+        };
+        let goal = class(&mut a, shown)?;
+        let mut tries = vec![];
+        for _ in 0..2 {
+            let before = a.levels.steps();
+            assert_eq!(Search::new(&[], &[]).run(&module, &mut a, goal).map_err(|e| e.message), Err(NONE.into()));
+            tries.push(a.levels.steps() - before);
+        }
+        assert!(2 * tries[1] < tries[0], "{tries:?} steps");
+        let ctx = [(None, class(&mut a, named)?)];
+        assert!(Search::new(&ctx, &[0]).run(&module, &mut a, goal).is_ok());
+        Ok(())
     }
 }

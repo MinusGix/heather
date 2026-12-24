@@ -75,31 +75,32 @@ namespace Sum {
         i: Nat,
         flags: Flags,
         left: i + k == count(v),
-        at: w == head(v, base, bv(i, 64), total(v.mem, v.gpr.rdi, i), flags)
+        at: w == head(v, base, bv(i, 64), total(v.mem, v.gpr.rdi, i), flags),
+        up: flags.df == false
     }
 
     // The address of number `i`, as the instruction computes it.
     theorem place(p: Linear, i: Nat): p + Act::scaled(bv(i, 64), Scale::x8) == p + bv(8 * i, 64) { map_eq(|x: Bits(64)| p + x, _, _, chain(Bits::times8(bv(i, 64)), flip(BitVec::ofNat_mul(64, 8, i)))) }
 
-    theorem turn({ own: Rights }, { base: Linear }, p: Program(own, base, code), v: View, g: Given(own, v), k, i: Nat, f: Flags, left: i + k == count(v)): Eventually(own, Eventually::Around(Added(v, base), Done(v), k), head(v, base, bv(i, 64), total(v.mem, v.gpr.rdi, i), f)) {
+    theorem turn({ own: Rights }, { base: Linear }, p: Program(own, base, code), v: View, g: Given(own, v), k, i: Nat, f: Flags, up: f.df == false, left: i + k == count(v)): Eventually(own, Eventually::Around(Added(v, base), Done(v), k), head(v, base, bv(i, 64), total(v.mem, v.gpr.rdi, i), f)) {
         let n = count(v);
         let here = v.gpr.rdi + Act::scaled(bv(i, 64), Scale::x8);
         have within: Le(i, n) = turns_done(i, k, n, left);
         Program::run(own := own, base := base, lines := code, p, [4], Eventually::Around(Added(v, base), Done(v), k), 4, head(v, base, bv(i, 64), total(v.mem, v.gpr.rdi, i), f), Refl(), |us| (|end| {
             have all: i == n = Bits::counted(i, v.gpr.rsi, within, Compare::equal(bv(i, 64), v.gpr.rsi, end));
-            (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(Done(returned = HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl()), result = map_eq(|i: Nat| total(v.mem, v.gpr.rdi, i), _, _, all), memory = Refl()))))
+            (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(Done(returned = HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl(), up = up), result = map_eq(|i: Nat| total(v.mem, v.gpr.rdi, i), _, _, all), memory = Refl()))))
         }, |more| {
             have inside: Lt(i, n) = turns_left(i, k, n, left, |e| Compare::unequal(bv(i, 64), v.gpr.rsi, more, chain(map_eq(|j: Nat| bv(j, 64), _, _, e), BitVec::ofNat_toNat(v.gpr.rsi))));
             have reads: Rights::Reads(own, Range::mk(here, 8)) = eq_subst_r(|a: Linear| Rights::Reads(own, Range::mk(a, 8)), flip(place(v.gpr.rdi, i)), |a, at| g.reads(a, Range::part(v.gpr.rdi, 8 * n, 8 * i, 8, eight_parts(i, n, inside), a, at)));
-            (Rights::reading(here, 8, reads), Eventually::Around::turned(k - 1, turn_down(i, k, n, left, inside), Added(i = Succ(i), flags = _, left = turn_kept(i, k, n, left, inside), at = head_at(v, base, Bits::count_up(i), map_eq(|a: Linear| total(v.mem, v.gpr.rdi, i) + Bytewise::word(v.mem, 64, 8, a), _, _, place(v.gpr.rdi, i))))))
+            (Rights::reading(here, 8, reads), Eventually::Around::turned(k - 1, turn_down(i, k, n, left, inside), Added(i = Succ(i), flags = _, left = turn_kept(i, k, n, left, inside), at = head_at(v, base, Bits::count_up(i), map_eq(|a: Linear| total(v.mem, v.gpr.rdi, i) + Bytewise::word(v.mem, 64, 8, a), _, _, place(v.gpr.rdi, i))), up = up)))
         }))
     }
 
     // From its first byte, `sum` returns, and with what it owes.
     theorem works({ own: Rights }, { base: Linear }, p: Program(own, base, code), v: View, g: Given(own, v), start: v.rip == base): Eventually(own, Done(v), v) {
         let Inv = Added(v, base);
-        let first = Program::run(own := own, base := base, lines := code, p, [4], Inv(count(v)), 0, v, chain(start, flip(Linear::plus_zero(base))), |us| Added(i = 0, flags = _, left = Refl(), at = head_at(v, base, Bits::cleared(v.gpr.rcx), Bits::cleared(v.gpr.rax))));
-        Eventually::then(own := own, P := Inv(count(v)), Q := Done(v), v := v, first, |w, h| Eventually::loop(own := own, Inv, Q := Done(v), |k, w, h| Eventually::along(own := own, Q := Eventually::Around(Inv, Done(v), k), flip(h.at), turn(own := own, base := base, p, v, g, k, h.i, h.flags, h.left)), count(v), w, h))
+        let first = Program::run(own := own, base := base, lines := code, p, [4], Inv(count(v)), 0, v, chain(start, flip(Linear::plus_zero(base))), |us| Added(i = 0, flags = _, left = Refl(), at = head_at(v, base, Bits::cleared(v.gpr.rcx), Bits::cleared(v.gpr.rax)), up = g.call.up));
+        Eventually::then(own := own, P := Inv(count(v)), Q := Done(v), v := v, first, |w, h| Eventually::loop(own := own, Inv, Q := Done(v), |k, w, h| Eventually::along(own := own, Q := Eventually::Around(Inv, Done(v), k), flip(h.at), turn(own := own, base := base, p, v, g, k, h.i, h.flags, h.up, h.left)), count(v), w, h))
     }
 }
 

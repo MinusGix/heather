@@ -1,0 +1,128 @@
+// The clock as Linux has it. This file is ours.
+import std::core::loop::{ chain, flip };
+import std::data::list::list;
+import std::num;
+import std::world::answer::{ Answer };
+import std::world::linux::{ Moment, Tell, Ticking };
+import x86::Base::Bits;
+import x86::Init::Basic;
+import x86::State::Regs;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Thread::Linux;
+import x86::Thread::Outside;
+import x86::Thread::Pieces;
+import x86::Thread::Proceeds;
+import x86::Thread::Ranges;
+import x86::Thread::Start;
+import x86::Thread::SystemCalls;
+import x86::Thread::Tree;
+import x86::Thread::View;
+
+struct Ticks {
+    number: Bits(64),
+    thing: Thing,
+}
+
+namespace Ticks {
+    // CLOCK_MONOTONIC. Nobody can set it, and it doesn't go back. It counts from some moment, stands still while
+    // the machine sleeps, and Linux corrects its speed: only the difference of two times means something.
+    fn steady(answers: List<Linux::Reply>) → Ticks { Ticks { number: bv(1, 64), thing: Thing { answers: answers, asked: Nil } } }
+
+    // The seconds and then the nanoseconds, as Linux leaves them in the buffer.
+    fn moment(a: Linux::Reply) → Moment {
+        let word := λ(from: Nat) => Bits::toNat(Bits::ofBytes(64, take(drop(a.text(16), from), 8)));
+        Moment { seconds: word(0), nanoseconds: word(8) }
+    }
+
+    fn told(got: Answer<Nat>, a: Linux::Reply) → Answer<Moment> {
+        match got {
+            Answer::did(_) => Answer::did(moment(a)),
+            Answer::interrupted => Answer::interrupted,
+            Answer::failed(why) => Answer::failed(why)
+        }
+    }
+
+    fn tell(self: &mut Ticks) → Answer<Moment> {
+        let a := self.thing.ask(Linux::Request::time(self.number));
+        told(Answer::of(a.word), a)
+    }
+}
+
+instance Tell<Ticks> { tell := Ticks::tell }
+
+namespace World {
+    fn clock(o: World) → Ticks { Ticks { number: bv(1, 64), thing: o.thing(About::clock) } }
+}
+
+// # In memory
+// A thread that finds the text `t` finds `n` bytes of it in a span.
+theorem Linux::Text::spans({ own: Rights }, { mem: Bytewise }, start: Linear, t: List<Byte>, n: Nat, h: Linux::Text(own, mem, start, t), fits: n <= List::length(t)): List::map(mem, Linear::span(start, n)) = take(t, n) {
+    match n generalizing (start, t, h, fits) {
+        Zero => flip(take_zero(t)),
+        Succ(n) with (rest) => match t generalizing (h, fits) {
+            Nil => false_elim(by omega),
+            Cons(b, t) => {
+                have later: List::map(mem, Linear::span(start + bv(1, 64), n)) = take(t, n) := rest(start + bv(1, 64), t, h.snd, by omega);
+                chain(map_eq(λ(x: Byte) => Cons(x, List::map(mem, Linear::span(start + bv(1, 64), n))), _, _, h.fst.snd), map_eq(Cons(b), _, _, later))
+            }
+        }
+    }
+}
+
+theorem Linux::Text::part({ own: Rights }, { mem: Bytewise }, start: Linear, t: List<Byte>, k: Nat, h: Linux::Text(own, mem, start, t)): Linux::Text(own, mem, start + bv(k, 64), drop(t, k)) {
+    match k generalizing (start, t, h) {
+        Zero => {
+            rw(drop_zero(t), Linear::plus_zero(start));
+            h
+        },
+        Succ(k) with (rest) => match t generalizing (h) {
+            Nil => (),
+            Cons(_, t) => eq_subst_r(λ(a: Linear) => Linux::Text(own, mem, a, drop(t, k)), Linear::step(start, k), rest(start + bv(1, 64), t, h.snd))
+        }
+    }
+}
+
+theorem left_after(t: List<Byte>, k, n: Nat, fits: k + n <= List::length(t)): n <= List::length(drop(t, k)) {
+    match k generalizing (t, fits) {
+        Zero => {
+            rw(drop_zero(t));
+            have fits: 0 + n <= List::length(t) := fits;
+            by omega
+        },
+        Succ(k) with (rest) => match t generalizing (fits) {
+            Nil => false_elim(by omega),
+            Cons(_, t) => {
+                have fits: Succ(k) + n <= Succ(List::length(t)) := fits;
+                rest(t, by omega)
+            }
+        }
+    }
+}
+
+namespace Linux {
+    // The word at place `k` of a text in memory.
+    theorem Text::word({ own: Rights }, { mem: Bytewise }, start: Linear, t: List<Byte>, k: Nat, h: Text(own, mem, start, t), fits: k + 8 <= List::length(t)): Bytewise::word(mem, 64, 8, start + bv(k, 64)) = Bits::ofBytes(64, take(drop(t, k), 8)) { map_eq(Bits::ofBytes(64), _, _, Text::spans(start + bv(k, 64), drop(t, k), 8, Text::part(start, t, k, h), left_after(t, k, 8, fits))) }
+
+    // After the call the two words in the buffer are the time that `Ticks::tell` gives.
+    theorem Timing::words({ own: Rights }, { v: View }, { clock: Bits(64) }, h: Timing(own, v, clock), a: Reply, u: Spoilt): {
+        let mem := (behind(v, Service::time, a, u)).mem;
+        let time := Ticks::moment(a);
+        Bits::toNat(Bytewise::word(mem, 64, 8, v.gpr.rsi)) = time.seconds ∧ Bits::toNat(Bytewise::word(mem, 64, 8, v.gpr.rsi + bv(8, 64))) = time.nanoseconds
+    } {
+        let t := a.text(16);
+        have there := Timing::told(h, a, u);
+        have long: List::length(t) = 16 := firsts_length(a.bytes, 16);
+        have first := Text::word(v.gpr.rsi, t, 0, there, by omega);
+        have second := Text::word(v.gpr.rsi, t, 8, there, by omega);
+        rw(Linear::plus_zero(v.gpr.rsi)) in first;
+        ⟨map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, first), map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, second)⟩
+    }
+}
+
+// 5 seconds and 7 nanoseconds.
+theorem Ticks::first_low: {
+    let mut clock := Ticking { raw: Ticks::steady([Linux::Reply { word: 0, bytes: [5, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0] }]) };
+    let time := clock.now();
+    time = 5_000_000_007 ∧ clock.raw.thing.asked = [Linux::Request::time(1)]
+} { ⟨Refl(), Refl()⟩ }

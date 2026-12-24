@@ -45,6 +45,26 @@ Agreed with Minus on 2026-12-22. The formatter does not make these changes yet
 - `let` and `have` use `:=`, and so does assignment in a loop.
 - A signature broken over lines has its `{` on a line of its own. A signature on
   one line ends with it.
+- A long signature is broken by what its parameters are, not where the line happens
+  to be full: values together, plain facts about one of them together, and each
+  condition of its own on its own line. The order stays.
+
+  ```heather
+  theorem Mod::pow_back(
+      { p, q, k: ℕ },
+      hp: Prime(p), hq: Prime(q),
+      apart: ¬(p = q),
+      once: k % ((p - 1) * (q - 1)) = 1,
+      x: Mod(p * q),
+  ): x ^ k = x
+  {
+  ```
+- An `if` is on one line, or all its branches are open. Never
+  `if c { x } else {` with more lines after it.
+- Every step of a `calc` has a left side. `_` is the end of the step above, and
+  something that computes to it can stand there too, to show it in another form:
+  `_ = b := h`, not `= b := h`.
+- No brackets that do nothing: `f(x).left`, not `(f(x)).left`.
 - A function that is called has its `()`, also when there is nothing in it:
   `it.next()`, `xs.partition()`, `Vec::new()`. A field has none: `p.fst`. A
   theorem without arguments has none either: `h.symm`, `hf.neg`. A proof isn't
@@ -72,6 +92,22 @@ missing, and where each piece stands.
 - Use `snake_case` for functions, methods, values and locals.
 - Use lowercase `true` and `false` for `Bool`. Write `False` or `⊥` for
   propositional bottom. Avoid raw `Empty` as a proof target for falsehood.
+- To use that a proposition is true or false, write `if h: x = 0 { … } else { … }`.
+  `h` is the proof in both branches. Nobody has to know what decides it, so no
+  `match Mod::eq_dec(x, 0)`.
+- A condition that has a name in mathematics gets one: `mono: Monotone(f)`, not
+  `mono: ∀ x, y: L, x <= y → f(x) <= f(y)`. The same for `Injective(f)`.
+- Names in a file that share a prefix belong in a namespace: `t.len()` and
+  `t.join(u)`, not `seg_len(t)` and `seg_join(t, u)`. `scripts/prefixes` finds them.
+- Lemmas about a function that isn't a type live in a namespace with its name:
+  `window::len`, `totient::pos`. The function itself belongs to the type that it is
+  about: `xs.window(1, 3)`.
+- A lemma stands in the file of what it is about, not where it was first needed.
+- An operation that is a parameter is written `⋄`: `op as ⋄: A → A → A`
+  ([[symbol-on-a-parameter]], not built yet).
+- A comment is for a reader who doesn't know the file. Say what a theorem means in
+  the world, and what it doesn't say, such as that RSA gives the message back, and
+  not that nobody else can read it.
 - Put constructors, methods and laws in the type's namespace, with
   `fn Type::name` or `namespace Type { ... }`. Prefer `XorFilter::empty`,
   `SwissTable::has`, `Bool::xor` and `Nat::pred` over `type_foo` free
@@ -97,8 +133,8 @@ fn or_default<A: Default>(o: Option<A>) → A {
     Option::unwrap_or(o, A.default)
 }
 
-fn below_default<A: Cmp + Default>(x: A) → Sort {
-    A.le(x, A.default)
+fn below_default<A: Order + Default>(x: A) → Sort {
+    x <= A.default
 }
 ```
 
@@ -133,6 +169,10 @@ for `Bool`. Give a class its operators where it is declared:
 ```heather
 class Field<K> { zero as 0: K, add as +: K → K → K, same as ≈: K → K → Sort }
 ```
+
+Then write `x + y` and `0`, not `K.add(x, y)` and `K.zero`. A test looks for such calls in the library, the examples and
+the documents that one reads first, and shows each line with the sign. `K.add` stays the way to pass the
+operation itself, as in `cong_args(K.add, p, q)`, and `K.zero` is for a place where nothing else says that it is a `K`.
 
 A function that has a symbol in mathematics says so itself, `fn pow as ^<K: Semiring>(x: K, n: Nat) → K`,
 and is then written with it: `2 * x`, `x ^ n`, `∑ i < n, f(i)` and `|x| <= e`, not `x + x`,

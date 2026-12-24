@@ -101,7 +101,7 @@ namespace Space {
         }
     }
 
-    fn put_from<A, C>(space: Space<A>, cells: A → C, a: A, i: Nat, { k: Nat }, cs: Vector<C>(k)) → A → C { put_list(space, cells, a, i, cs.value) }
+    fn put_from<A, C>(space: Space<A>, cells: A → C, a: A, i: Nat, { k: Nat }, cs: [C; k]) → A → C { put_list(space, cells, a, i, cs.value) }
 }
 
 namespace Memory {
@@ -109,18 +109,18 @@ namespace Memory {
 
     fn set<A, C>(m: Memory<A, C>, a: A, c: C) → Memory<A, C> { m with { cells = Space::put(m.space, m.cells, a, c) } }
 
-    fn get_from<A, C>(m: Memory<A, C>, a: A, i, k: Nat) → Vector<C>(k) {
+    fn get_from<A, C>(m: Memory<A, C>, a: A, i, k: Nat) → [C; k] {
         match k generalizing (i) {
-            Zero => vnil<C>(),
-            Succ(j) with (ih) => vcons(j, get(m, m.space.offset(a, i)), ih(Succ(i))),
+            Zero => Array::empty(),
+            Succ(j) with (ih) => Array::cons(get(m, m.space.offset(a, i)), ih(Succ(i))),
         }
     }
 
-    fn get_span<A, C>(m: Memory<A, C>, a: A, k: Nat) → Vector<C>(k) { get_from(m, a, 0, k) }
+    fn get_span<A, C>(m: Memory<A, C>, a: A, k: Nat) → [C; k] { get_from(m, a, 0, k) }
 
-    fn set_from<A, C>(m: Memory<A, C>, a: A, i: Nat, { k: Nat }, cs: Vector<C>(k)) → Memory<A, C> { m with { cells = Space::put_from(m.space, m.cells, a, i, cs) } }
+    fn set_from<A, C>(m: Memory<A, C>, a: A, i: Nat, { k: Nat }, cs: [C; k]) → Memory<A, C> { m with { cells = Space::put_from(m.space, m.cells, a, i, cs) } }
 
-    fn set_span<A, C>(m: Memory<A, C>, a: A, { k: Nat }, cs: Vector<C>(k)) → Memory<A, C> { set_from(m, a, 0, cs) }
+    fn set_span<A, C>(m: Memory<A, C>, a: A, { k: Nat }, cs: [C; k]) → Memory<A, C> { set_from(m, a, 0, cs) }
 }
 
 namespace Memory {
@@ -145,12 +145,12 @@ namespace Memory {
         }
     }
 
-    theorem get_set_from_outside<A, C>(k: Nat, m: Memory<A, C>, a: A, i: Nat, cs: Vector<C>(k), x: A, outside: Outside(m.space, a, i, k, x)): get(set_from(m, a, i, cs), x) == get(m, x) {
-        let e := vector_entries_len(k, cs);
+    theorem get_set_from_outside<A, C>(k: Nat, m: Memory<A, C>, a: A, i: Nat, cs: [C; k], x: A, outside: Outside(m.space, a, i, k, x)): get(set_from(m, a, i, cs), x) == get(m, x) {
+        let e := cs.len_value;
         store_outside(m, a, i, cs.value, x, |p: Nat, lo: i <= p, hi: p < len(cs.value) + i| outside(p, lo, Bounds::equal(len(cs.value), k, i, p, e, hi)))
     }
 
-    theorem get_set_span_outside<A, C>(m: Memory<A, C>, a: A, { k: Nat }, cs: Vector<C>(k), x: A, outside: (p: Nat) → p < k → m.space.same(m.space.offset(a, p), x) == false): get(set_span(m, a, cs), x) == get(m, x) { get_set_from_outside(k, m, a, 0, cs, x, |p: Nat, lo: 0 <= p, hi: p < k + 0| outside(p, Bounds::at_zero(k, p, hi))) }
+    theorem get_set_span_outside<A, C>(m: Memory<A, C>, a: A, { k: Nat }, cs: [C; k], x: A, outside: (p: Nat) → p < k → m.space.same(m.space.offset(a, p), x) == false): get(set_span(m, a, cs), x) == get(m, x) { get_set_from_outside(k, m, a, 0, cs, x, |p: Nat, lo: 0 <= p, hi: p < k + 0| outside(p, Bounds::at_zero(k, p, hi))) }
 }
 
 namespace Memory {
@@ -169,26 +169,26 @@ namespace Memory {
         }
     }
 
-    theorem get_set_from<A, C>(k: Nat, m: Memory<A, C>, laws: SpaceLaws<A>(m.space), a: A, i: Nat, cs: Vector<C>(k), distinct: DistinctFrom(m.space, a, i, k)): get_from(set_from(m, a, i, cs), a, i, k) == cs {
-        let e := vector_entries_len(k, cs);
+    theorem get_set_from<A, C>(k: Nat, m: Memory<A, C>, laws: SpaceLaws<A>(m.space), a: A, i: Nat, cs: [C; k], distinct: DistinctFrom(m.space, a, i, k)): get_from(set_from(m, a, i, cs), a, i, k) == cs {
+        let e := cs.len_value;
         let h := store_readback(m, laws, a, i, cs.value, |p: Nat, q: Nat, lo: i <= p, lt: p < q, hi: q < len(cs.value) + i| distinct(p, q, lo, lt, Bounds::equal(len(cs.value), k, i, q, e, hi)));
-        vector_entries_inj(k, get_from(set_from(m, a, i, cs), a, i, k), cs, J(|j: Nat, eq: len(cs.value) == j| get_from(set_from(m, a, i, cs), a, i, j).value == cs.value, h, e))
+        Array::value_inj(get_from(set_from(m, a, i, cs), a, i, k), cs, J(|j: Nat, eq: len(cs.value) == j| get_from(set_from(m, a, i, cs), a, i, j).value == cs.value, h, e))
     }
 
-    theorem get_set_span<A, C>(m: Memory<A, C>, laws: SpaceLaws<A>(m.space), a: A, { k: Nat }, cs: Vector<C>(k), distinct: Space::Distinct(m.space, a, k)): get_span(set_span(m, a, cs), a, k) == cs { get_set_from(k, m, laws, a, 0, cs, |p: Nat, q: Nat, lo: 0 <= p, lt: p < q, hi: q < k + 0| distinct(p, q, lt, Bounds::at_zero(k, q, hi))) }
+    theorem get_set_span<A, C>(m: Memory<A, C>, laws: SpaceLaws<A>(m.space), a: A, { k: Nat }, cs: [C; k], distinct: Space::Distinct(m.space, a, k)): get_span(set_span(m, a, cs), a, k) == cs { get_set_from(k, m, laws, a, 0, cs, |p: Nat, q: Nat, lo: 0 <= p, lt: p < q, hi: q < k + 0| distinct(p, q, lt, Bounds::at_zero(k, q, hi))) }
 
     theorem get_from_agree<A, B, C>(k: Nat, m: Memory<A, C>, n: Memory<B, C>, a: A, b: B, i: Nat, agree: (p: Nat) → i <= p → p < k + i → get(m, m.space.offset(a, p)) == get(n, n.space.offset(b, p))): get_from(m, a, i, k) == get_from(n, b, i, k) {
         match k generalizing (i, agree) {
             Zero => Refl(),
-            Succ(j) with (ih) => cong_args(vcons<C>(j), agree(i, le_refl(i), Bounds::first(i, j)), ih(Succ(i), |p: Nat, lo: Succ(i) <= p, hi: p < j + Succ(i)| agree(p, Bounds::weaken(i, p, lo), Bounds::shift(i, j, p, hi)))),
+            Succ(j) with (ih) => cong_args(λ(x: C)(v: [C; j]) => Array::cons(x, v), agree(i, le_refl(i), Bounds::first(i, j)), ih(Succ(i), |p: Nat, lo: Succ(i) <= p, hi: p < j + Succ(i)| agree(p, Bounds::weaken(i, p, lo), Bounds::shift(i, j, p, hi)))),
         }
     }
 
     theorem get_span_agree<A, B, C>(m: Memory<A, C>, n: Memory<B, C>, a: A, b: B, k: Nat, agree: (p: Nat) → p < k → get(m, m.space.offset(a, p)) == get(n, n.space.offset(b, p))): get_span(m, a, k) == get_span(n, b, k) { get_from_agree(k, m, n, a, b, 0, |p: Nat, lo: 0 <= p, hi: p < k + 0| agree(p, Bounds::at_zero(k, p, hi))) }
 
-    theorem get_from_set_span_apart<A, C>(l: Nat, m: Memory<A, C>, a: A, k: Nat, cs: Vector<C>(k), b: A, j: Nat, apart: (p, q: Nat) → p < k → j <= q → q < l + j → m.space.same(m.space.offset(a, p), m.space.offset(b, q)) == false): get_from(set_span(m, a, cs), b, j, l) == get_from(m, b, j, l) { get_from_agree(l, set_span(m, a, cs), m, b, b, j, |q: Nat, lo: j <= q, hi: q < l + j| get_set_span_outside(m, a, cs, m.space.offset(b, q), |p: Nat, h: p < k| apart(p, q, h, lo, hi))) }
+    theorem get_from_set_span_apart<A, C>(l: Nat, m: Memory<A, C>, a: A, k: Nat, cs: [C; k], b: A, j: Nat, apart: (p, q: Nat) → p < k → j <= q → q < l + j → m.space.same(m.space.offset(a, p), m.space.offset(b, q)) == false): get_from(set_span(m, a, cs), b, j, l) == get_from(m, b, j, l) { get_from_agree(l, set_span(m, a, cs), m, b, b, j, |q: Nat, lo: j <= q, hi: q < l + j| get_set_span_outside(m, a, cs, m.space.offset(b, q), |p: Nat, h: p < k| apart(p, q, h, lo, hi))) }
 
-    theorem get_set_span_apart<A, C>(m: Memory<A, C>, a: A, { k: Nat }, cs: Vector<C>(k), b: A, l: Nat, apart: Space::Apart(m.space, a, k, b, l)): get_span(set_span(m, a, cs), b, l) == get_span(m, b, l) { get_from_set_span_apart(l, m, a, k, cs, b, 0, |p: Nat, q: Nat, h: p < k, lo: 0 <= q, hi: q < l + 0| apart(p, q, h, Bounds::at_zero(l, q, hi))) }
+    theorem get_set_span_apart<A, C>(m: Memory<A, C>, a: A, { k: Nat }, cs: [C; k], b: A, l: Nat, apart: Space::Apart(m.space, a, k, b, l)): get_span(set_span(m, a, cs), b, l) == get_span(m, b, l) { get_from_set_span_apart(l, m, a, k, cs, b, 0, |p: Nat, q: Nat, h: p < k, lo: 0 <= q, hi: q < l + 0| apart(p, q, h, Bounds::at_zero(l, q, hi))) }
 }
 
 // Numbered spaces turn address separation into interval arithmetic.
@@ -389,17 +389,17 @@ namespace Memory {
         }
     }
 
-    fn read_span<A, C>(m: Memory<A, C>, a: A, k: Nat) → Result<Vector<C>(k), Fault<A>> { checked(refused(m, Perm::reads, a, k), get_span(m, a, k), ReadFault<A>) }
+    fn read_span<A, C>(m: Memory<A, C>, a: A, k: Nat) → Result<[C; k], Fault<A>> { checked(refused(m, Perm::reads, a, k), get_span(m, a, k), ReadFault<A>) }
 
     theorem read_span_allowed<A, C>(m: Memory<A, C>, a: A, k: Nat, all: Allows(m, Perm::reads, a, k)): read_span(m, a, k) == Ok(get_span(m, a, k)) { cong(|r: Option<A>| checked(r, get_span(m, a, k), ReadFault<A>), refused(m, Perm::reads, a, k), None<A>, refused_none(m, Perm::reads, a, k, all)) }
 
     theorem read_span_refused<A, C>(m: Memory<A, C>, a: A, k: Nat, x: A, h: refused(m, Perm::reads, a, k) == Some(x)): read_span(m, a, k) == Err(ReadFault(x)) { cong(|r: Option<A>| checked(r, get_span(m, a, k), ReadFault<A>), refused(m, Perm::reads, a, k), Some(x), h) }
 
-    fn write_span<A, C>(m: Memory<A, C>, a: A, { k: Nat }, cs: Vector<C>(k)) → Result<Memory<A, C>, Fault<A>> { checked(refused(m, Perm::writes, a, k), set_span(m, a, cs), WriteFault<A>) }
+    fn write_span<A, C>(m: Memory<A, C>, a: A, { k: Nat }, cs: [C; k]) → Result<Memory<A, C>, Fault<A>> { checked(refused(m, Perm::writes, a, k), set_span(m, a, cs), WriteFault<A>) }
 
-    theorem write_span_allowed<A, C>(m: Memory<A, C>, a: A, { k: Nat }, cs: Vector<C>(k), all: Allows(m, Perm::writes, a, k)): write_span(m, a, cs) == Ok(set_span(m, a, cs)) { cong(|r: Option<A>| checked(r, set_span(m, a, cs), WriteFault<A>), refused(m, Perm::writes, a, k), None<A>, refused_none(m, Perm::writes, a, k, all)) }
+    theorem write_span_allowed<A, C>(m: Memory<A, C>, a: A, { k: Nat }, cs: [C; k], all: Allows(m, Perm::writes, a, k)): write_span(m, a, cs) == Ok(set_span(m, a, cs)) { cong(|r: Option<A>| checked(r, set_span(m, a, cs), WriteFault<A>), refused(m, Perm::writes, a, k), None<A>, refused_none(m, Perm::writes, a, k, all)) }
 
-    theorem write_span_refused<A, C>(m: Memory<A, C>, a: A, { k: Nat }, cs: Vector<C>(k), x: A, h: refused(m, Perm::writes, a, k) == Some(x)): write_span(m, a, cs) == Err(WriteFault(x)) { cong(|r: Option<A>| checked(r, set_span(m, a, cs), WriteFault<A>), refused(m, Perm::writes, a, k), Some(x), h) }
+    theorem write_span_refused<A, C>(m: Memory<A, C>, a: A, { k: Nat }, cs: [C; k], x: A, h: refused(m, Perm::writes, a, k) == Some(x)): write_span(m, a, cs) == Err(WriteFault(x)) { cong(|r: Option<A>| checked(r, set_span(m, a, cs), WriteFault<A>), refused(m, Perm::writes, a, k), Some(x), h) }
 }
 
 // The fault reports the earliest denied index, even for overlapping spans.
@@ -446,29 +446,29 @@ namespace Memory {
 
     fn set_le<A>(m: Memory<A, BitVec(8)>, a: A, k: Nat, w: BitVec(byte_width(k))) → Memory<A, BitVec(8)> { set_span(m, a, BitVec::bytes_le(k, w)) }
 
-    fn read_le<A>(m: Memory<A, BitVec(8)>, a: A, k: Nat) → Result<BitVec(byte_width(k)), Fault<A>> { Result::map(read_span(m, a, k), |v: Vector<BitVec(8)>(k)| BitVec::of_bytes_le(v)) }
+    fn read_le<A>(m: Memory<A, BitVec(8)>, a: A, k: Nat) → Result<BitVec(byte_width(k)), Fault<A>> { Result::map(read_span(m, a, k), |v: [BitVec(8); k]| BitVec::of_bytes_le(v)) }
 
     fn write_le<A>(m: Memory<A, BitVec(8)>, a: A, k: Nat, w: BitVec(byte_width(k))) → Result<Memory<A, BitVec(8)>, Fault<A>> { write_span(m, a, BitVec::bytes_le(k, w)) }
 
     theorem get_set_le<A>(m: Memory<A, BitVec(8)>, laws: SpaceLaws<A>(m.space), a: A, k: Nat, w: BitVec(byte_width(k)), distinct: Space::Distinct(m.space, a, k)): get_le(set_le(m, a, k, w), a, k) == w {
         let v := BitVec::bytes_le(k, w);
-        chain(cong(|u: Vector<BitVec(8)>(k)| BitVec::of_bytes_le(u), get_span(set_span(m, a, v), a, k), v, get_set_span(m, laws, a, v, distinct)), BitVec::of_bytes_le_bytes_le(k, w))
+        chain(cong(|u: [BitVec(8); k]| BitVec::of_bytes_le(u), get_span(set_span(m, a, v), a, k), v, get_set_span(m, laws, a, v, distinct)), BitVec::of_bytes_le_bytes_le(k, w))
     }
 
     fn get_be<A>(m: Memory<A, BitVec(8)>, a: A, k: Nat) → BitVec(byte_width(k)) { BitVec::of_bytes_be(get_span(m, a, k)) }
 
     fn set_be<A>(m: Memory<A, BitVec(8)>, a: A, k: Nat, w: BitVec(byte_width(k))) → Memory<A, BitVec(8)> { set_span(m, a, BitVec::bytes_be(k, w)) }
 
-    fn read_be<A>(m: Memory<A, BitVec(8)>, a: A, k: Nat) → Result<BitVec(byte_width(k)), Fault<A>> { Result::map(read_span(m, a, k), |v: Vector<BitVec(8)>(k)| BitVec::of_bytes_be(v)) }
+    fn read_be<A>(m: Memory<A, BitVec(8)>, a: A, k: Nat) → Result<BitVec(byte_width(k)), Fault<A>> { Result::map(read_span(m, a, k), |v: [BitVec(8); k]| BitVec::of_bytes_be(v)) }
 
     fn write_be<A>(m: Memory<A, BitVec(8)>, a: A, k: Nat, w: BitVec(byte_width(k))) → Result<Memory<A, BitVec(8)>, Fault<A>> { write_span(m, a, BitVec::bytes_be(k, w)) }
 
     theorem get_set_be<A>(m: Memory<A, BitVec(8)>, laws: SpaceLaws<A>(m.space), a: A, k: Nat, w: BitVec(byte_width(k)), distinct: Space::Distinct(m.space, a, k)): get_be(set_be(m, a, k, w), a, k) == w {
         let v := BitVec::bytes_be(k, w);
-        chain(cong(|u: Vector<BitVec(8)>(k)| BitVec::of_bytes_be(u), get_span(set_span(m, a, v), a, k), v, get_set_span(m, laws, a, v, distinct)), BitVec::of_bytes_be_bytes_be(k, w))
+        chain(cong(|u: [BitVec(8); k]| BitVec::of_bytes_be(u), get_span(set_span(m, a, v), a, k), v, get_set_span(m, laws, a, v, distinct)), BitVec::of_bytes_be_bytes_be(k, w))
     }
 
-    theorem read_le_allowed<A>(m: Memory<A, BitVec(8)>, a: A, k: Nat, all: Allows(m, Perm::reads, a, k)): read_le(m, a, k) == Ok(get_le(m, a, k)) { cong(|r: Result<Vector<BitVec(8)>(k), Fault<A>>| Result::map(r, |v: Vector<BitVec(8)>(k)| BitVec::of_bytes_le(v)), read_span(m, a, k), Ok<Vector<BitVec(8)>(k), Fault<A>>(get_span(m, a, k)), read_span_allowed(m, a, k, all)) }
+    theorem read_le_allowed<A>(m: Memory<A, BitVec(8)>, a: A, k: Nat, all: Allows(m, Perm::reads, a, k)): read_le(m, a, k) == Ok(get_le(m, a, k)) { cong(|r: Result<[BitVec(8); k], Fault<A>>| Result::map(r, |v: [BitVec(8); k]| BitVec::of_bytes_le(v)), read_span(m, a, k), Ok<[BitVec(8); k], Fault<A>>(get_span(m, a, k)), read_span_allowed(m, a, k, all)) }
 
     theorem write_le_allowed<A>(m: Memory<A, BitVec(8)>, a: A, k: Nat, w: BitVec(byte_width(k)), all: Allows(m, Perm::writes, a, k)): write_le(m, a, k, w) == Ok(set_le(m, a, k, w)) { write_span_allowed(m, a, BitVec::bytes_le(k, w), all) }
 
@@ -520,7 +520,7 @@ namespace Memory {
         }
     }
 
-    theorem agrees_set_from<A, C>(k: Nat, m, n: Memory<A, C>, agree: Agrees<A, C>(m, n), a: A, i: Nat, cs: Vector<C>(k)): Agrees<A, C>(set_from(m, a, i, cs), set_from(n, a, i, cs)) { agrees_store(m, n, agree, a, i, cs.value) }
+    theorem agrees_set_from<A, C>(k: Nat, m, n: Memory<A, C>, agree: Agrees<A, C>(m, n), a: A, i: Nat, cs: [C; k]): Agrees<A, C>(set_from(m, a, i, cs), set_from(n, a, i, cs)) { agrees_store(m, n, agree, a, i, cs.value) }
 
     theorem swap_cell<C>(u, v: Bool, c, d, e: C, apart: u == true → v == true → Empty): Bool::select(u, d, Bool::select(v, e, c)) == Bool::select(v, e, Bool::select(u, d, c)) {
         match u generalizing (apart) {
@@ -553,9 +553,9 @@ namespace Memory {
         }
     }
 
-    theorem set_from_set_outside<A, C>(k: Nat, m: Memory<A, C>, laws: SpaceLaws<A>(m.space), a: A, i: Nat, cs: Vector<C>(k), y: A, d: C, outside: Outside(m.space, a, i, k, y)): Agrees<A, C>(set_from(set(m, y, d), a, i, cs), set(set_from(m, a, i, cs), y, d)) { store_set_outside(m, laws, a, i, cs.value, y, d, λ p lo hi => outside(p, lo, Bounds::equal(len(cs.value), k, i, p, vector_entries_len(k, cs), hi))) }
+    theorem set_from_set_outside<A, C>(k: Nat, m: Memory<A, C>, laws: SpaceLaws<A>(m.space), a: A, i: Nat, cs: [C; k], y: A, d: C, outside: Outside(m.space, a, i, k, y)): Agrees<A, C>(set_from(set(m, y, d), a, i, cs), set(set_from(m, a, i, cs), y, d)) { store_set_outside(m, laws, a, i, cs.value, y, d, λ p lo hi => outside(p, lo, Bounds::equal(len(cs.value), k, i, p, cs.len_value, hi))) }
 
-    theorem store_set_span_apart<A, C>(m: Memory<A, C>, laws: SpaceLaws<A>(m.space), a: A, k: Nat, cs: Vector<C>(k), b: A, j: Nat, ds: List<C>, apart: (p, q: Nat) → p < k → j <= q → q < len(ds) + j → m.space.same(m.space.offset(a, p), m.space.offset(b, q)) == false): Agrees<A, C>(store(set_span(m, a, cs), b, j, ds), set_span(store(m, b, j, ds), a, cs)) {
+    theorem store_set_span_apart<A, C>(m: Memory<A, C>, laws: SpaceLaws<A>(m.space), a: A, k: Nat, cs: [C; k], b: A, j: Nat, ds: List<C>, apart: (p, q: Nat) → p < k → j <= q → q < len(ds) + j → m.space.same(m.space.offset(a, p), m.space.offset(b, q)) == false): Agrees<A, C>(store(set_span(m, a, cs), b, j, ds), set_span(store(m, b, j, ds), a, cs)) {
         match ds generalizing (m, laws, j, apart) {
             Nil => agrees_refl(set_span(m, a, cs)),
             Cons(d, tail) with (ih) => {
@@ -571,9 +571,9 @@ namespace Memory {
         }
     }
 
-    theorem set_from_set_span_apart<A, C>(l: Nat, m: Memory<A, C>, laws: SpaceLaws<A>(m.space), a: A, k: Nat, cs: Vector<C>(k), b: A, j: Nat, ds: Vector<C>(l), apart: (p, q: Nat) → p < k → j <= q → q < l + j → m.space.same(m.space.offset(a, p), m.space.offset(b, q)) == false): Agrees<A, C>(set_from(set_span(m, a, cs), b, j, ds), set_span(set_from(m, b, j, ds), a, cs)) { store_set_span_apart(m, laws, a, k, cs, b, j, ds.value, λ p q h lo hi => apart(p, q, h, lo, Bounds::equal(len(ds.value), l, j, q, vector_entries_len(l, ds), hi))) }
+    theorem set_from_set_span_apart<A, C>(l: Nat, m: Memory<A, C>, laws: SpaceLaws<A>(m.space), a: A, k: Nat, cs: [C; k], b: A, j: Nat, ds: [C; l], apart: (p, q: Nat) → p < k → j <= q → q < l + j → m.space.same(m.space.offset(a, p), m.space.offset(b, q)) == false): Agrees<A, C>(set_from(set_span(m, a, cs), b, j, ds), set_span(set_from(m, b, j, ds), a, cs)) { store_set_span_apart(m, laws, a, k, cs, b, j, ds.value, λ p q h lo hi => apart(p, q, h, lo, Bounds::equal(len(ds.value), l, j, q, ds.len_value, hi))) }
 
-    theorem set_span_comm<A, C>(m: Memory<A, C>, laws: SpaceLaws<A>(m.space), a: A, { k: Nat }, cs: Vector<C>(k), b: A, { l: Nat }, ds: Vector<C>(l), apart: Space::Apart(m.space, a, k, b, l)): Agrees<A, C>(set_span(set_span(m, a, cs), b, ds), set_span(set_span(m, b, ds), a, cs)) { set_from_set_span_apart(l, m, laws, a, k, cs, b, 0, ds, λ p q h lo hi => apart(p, q, h, Bounds::at_zero(l, q, hi))) }
+    theorem set_span_comm<A, C>(m: Memory<A, C>, laws: SpaceLaws<A>(m.space), a: A, { k: Nat }, cs: [C; k], b: A, { l: Nat }, ds: [C; l], apart: Space::Apart(m.space, a, k, b, l)): Agrees<A, C>(set_span(set_span(m, a, cs), b, ds), set_span(set_span(m, b, ds), a, cs)) { set_from_set_span_apart(l, m, laws, a, k, cs, b, 0, ds, λ p q h lo hi => apart(p, q, h, Bounds::at_zero(l, q, hi))) }
 }
 
 namespace BitVec {

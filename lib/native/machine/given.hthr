@@ -1,5 +1,5 @@
-// The code of the system calls. It is written by hand. `given_right` proves that it does what
-// `native/given` says.
+// The code of the system calls and of `copied`. It is written by hand. `given_right` and `copy_right`
+// prove that it does what `native/given` says.
 // docs/native/compiler-design.md, section 10, "System calls", explains it.
 import std::core;
 import std::core::loop;
@@ -15,6 +15,7 @@ import x86::Syntax::General;
 import x86::Syntax::Instr;
 import x86::Syntax::Operand;
 import x86::Thread::Asm;
+import x86::Thread::Programs::CopyOver;
 import x86::Thread::SysCallRuns;
 import native::table;
 import native::value;
@@ -25,50 +26,94 @@ import native::given;
 import native::outside;
 import self::convention;
 import self::names;
+import self::direction;
 import self::encoded;
 import self::x86;
 
 namespace Native {
-    namespace Given {
+    namespace LinuxCall {
         // The text is where Linux wants it, so only the number of the file and of the call are
         // missing. All registers but those of the two numbers and the two that SYSCALL spoils
         // are kept.
-        fn convention(c: Given) → Convention {
-            match c {
-                write(_) => Convention::mk([3, 2], [0], [2, 3, 5, 6, 7, 9, 10, 11, 12, 13, 14], 0)
+        //
+        // `receive` gives the buffer back, and it is still in rsi and rdx.
+        fn convention(k: LinuxCall) → Convention {
+            match k {
+                write(_) => Convention::mk([3, 2], [0], [2, 3, 5, 6, 7, 9, 10, 11, 12, 13, 14], 0),
+                receive => Convention::mk([3, 2], [0, 3, 2], [5, 6, 7, 9, 10, 11, 12, 13, 14], 0)
             }
         }
 
-        // It changes nothing but the thing that it asks.
-        fn summary(c: Given) → Summary {
-            match c {
-                write(k) => Summary::mk([Lent::area(Sink::lent(k))], λ l => match l {
+        // It changes nothing but the thing that it asks, and `receive` changes its buffer.
+        fn summary(k: LinuxCall) → Summary {
+            match k {
+                write(to) => Summary::mk([Lent::area(Sink::lent(to))], λ l => match l {
                     Zero => Some(Nil),
+                    Succ(_) => None
+                }),
+                receive => Summary::mk([Lent::area(Lent::input), first_own], λ l => match l {
+                    Zero => Some([Maybe::mk([first_own], Nil)]),
                     Succ(_) => None
                 })
             }
         }
 
-        // The instructions in front of the SYSCALL. After it there is only a return.
-        fn before(c: Given) → List<Instr> {
-            match c {
-                write(k) => [Asm::movImm(Size::b32, Gpr::rdi, Sink::file(k)), Asm::movImm(Size::b32, Gpr::rax, 1)]
+        // The number of the file, and the number that Linux has for the call.
+        fn file(k: LinuxCall) → Nat {
+            match k {
+                write(to) => Sink::file(to),
+                receive => 0
             }
         }
 
-        fn bytes(c: Given) → List<Byte> { append(bytes_of_lines(lines_of(before(c))), append(SysCall::bytes, bytes_of_lines(lines_of([Asm::ret])))) }
-
-        theorem named_self(c: Given): named(name(c)) = Some(c) {
-            match c {
-                write(k) => match k {
-                    Sink::output => Refl(),
-                    Sink::errors => Refl()
-                }
+        fn call(k: LinuxCall) → Nat {
+            match k {
+                write(_) => 1,
+                receive => 0
             }
         }
+
+        // The instructions in front of the SYSCALL.
+        fn before(k: LinuxCall) → List<Instr> { [Asm::movImm(Size::b32, Gpr::rdi, file(k)), Asm::movImm(Size::b32, Gpr::rax, call(k))] }
+
+        // Behind the SYSCALL. Nothing is known of the flags there, so DF has to be cleared again.
+        fn after → List<Instr> { [clear_up, Asm::ret] }
+
+        fn bytes(k: LinuxCall) → List<Byte> { append(bytes_of_lines(lines_of(before(k))), append(SysCall::bytes, bytes_of_lines(lines_of(after)))) }
     }
 
-    // Which system call `f` is. Both the name and the types have to be right.
+    namespace Given {
+        // `copy` has both buffers where `rep movsb` wants them, the length of `to` in rdx, and
+        // that of `from` in rcx. `to` comes back in rax and rdx.
+        fn convention(c: Given) → Convention {
+            match c {
+                asks(k) => LinuxCall::convention(k),
+                copy => Convention::mk([4, 2, 3, 1], [0, 2], [5, 6, 7, 8, 9, 10, 11, 12, 13, 14], 0)
+            }
+        }
+
+        // `copy` changes its first buffer, and gives it back.
+        fn summary(c: Given) → Summary {
+            match c {
+                asks(k) => LinuxCall::summary(k),
+                copy => Summary::mk([first_own], λ l => match l {
+                    Zero => Some([Maybe::mk([first_own], Nil)]),
+                    Succ(_) => None
+                })
+            }
+        }
+
+        fn bytes(c: Given) → List<Byte> {
+            match c {
+                asks(k) => LinuxCall::bytes(k),
+                copy => bytes_of_lines(CopyOver::code)
+            }
+        }
+
+        theorem named_self(c: Given): named(name(c)) = Some(c) { each(λ c => named(name(c)) = Some(c), Refl(), Refl(), Refl(), Refl(), c) }
+    }
+
+    // Which of these routines `f` is. Both the name and the types have to be right.
     fn given_of(f: Routine) → Option<Given> {
         match native::given::Native::given(f) {
             None => None,
@@ -79,12 +124,5 @@ namespace Native {
     // Two with the same name are the same.
     theorem same_given(c, d: Given, h: same(Given::name(c), Given::name(d)) = true): c = d { Option::some_inj(_, _, chain(flip(Given::named_self(c)), chain(map_eq(Given::named, _, _, same_sound(_, _, h)), Given::named_self(d)))) }
 
-    theorem given_of_self(c: Given): given_of(Given::routine(c)) = Some(c) {
-        match c {
-            write(k) => match k {
-                Sink::output => Refl(),
-                Sink::errors => Refl()
-            }
-        }
-    }
+    theorem given_of_self(c: Given): given_of(Given::routine(c)) = Some(c) { Given::each(λ c => given_of(Given::routine(c)) = Some(c), Refl(), Refl(), Refl(), Refl(), c) }
 }

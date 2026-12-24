@@ -132,11 +132,15 @@ namespace Native {
             },
             alu(o, size, d, a) => {
                 let ok := both_true(_, _, fine.fst);
-                one_runs(f, v, la, _, Refl(), s, _, at_, h, there, λ v h => alu_does(h, o, size, d, a, reg_ok(d, ok.fst), arg_is_ok(f, a, ok.snd)))
+                one_runs(f, v, la, _, Refl(), s, _, at_, h, there, λ v h => alu_does(h, o, size, d, a, reg_ok(d, ok.fst), second_is_ok(f, size, a, ok.snd)))
             },
             times(size, d, l) => {
                 let ok := both_true(_, _, fine.fst);
                 one_runs(f, v, la, _, Refl(), s, _, at_, h, there, λ v h => times_does(h, size, d, l, reg_ok(d, ok.fst), frame_ok(f, l, ok.snd)))
+            },
+            times_by(size, d, l, k) => {
+                let ok := both_true(_, _, fine.fst);
+                one_runs(f, v, la, _, Refl(), s, _, at_, h, there, λ v h => times_by_does(h, size, d, l, k, reg_ok(d, ok.fst), reg_ok(l, ok.snd)))
             },
             scan(from, d, l) => {
                 let ok := both_true(_, _, fine.fst);
@@ -158,17 +162,17 @@ namespace Native {
                 let ok := both_true(_, _, fine.fst);
                 one_runs(f, v, la, _, extend_plain(sign, from, d, l), s, _, at_, h, there, λ v h => extend_does(h, sign, from, d, l, reg_ok(d, ok.fst), frame_ok(f, l, ok.snd)))
             },
-            sum(d, l, a) => {
+            address(d, r) => {
                 let ok := both_true(_, _, fine.fst);
-                one_runs(f, v, la, _, Refl(), s, _, at_, h, there, λ v h => sum_does(h, d, l, a, reg_ok(d, ok.fst), reg_ok(l, ok.snd)))
+                one_runs(f, v, la, _, Refl(), s, _, at_, h, there, λ v h => address_does(h, d, r, reg_ok(d, ok.fst), ref_is_ok(r, ok.snd)))
             },
             load(size, d, r) => {
                 let ok := both_true(_, _, fine.fst);
                 one_runs(f, v, la, _, load_plain(size, d, _), s, _, at_, h, there, λ v h => load_does(h, size, d, r, reg_ok(d, ok.fst), ref_is_ok(r, ok.snd), fine.snd))
             },
-            store(size, r, l) => {
+            store(size, r, a) => {
                 let ok := both_true(_, _, fine.fst);
-                one_runs(f, v, la, _, Refl(), s, _, at_, h, there, λ v h => store_does(h, size, r, l, reg_ok(l, ok.fst), ref_is_ok(r, ok.snd), fine.snd))
+                one_runs(f, v, la, _, Refl(), s, _, at_, h, there, λ v h => store_does(h, size, r, a, ok.fst, ref_is_ok(r, ok.snd), fine.snd))
             },
             pair(k, l) => pair_runs(f, v, la, k, l, s, fine.fst, fine.snd, at_, h, there),
             wide(w) => one_runs(f, v, la, _, Wide::wide_plain(w), s, _, at_, h, there, λ v h => Wide::wide_does(h, f.offers(Feature::sse2, Refl()), w, fine.fst, fine.snd))
@@ -235,7 +239,7 @@ namespace Native {
         let by_ := from_to(at_.here + k, 7, i);
         have begins: v.rip = after_bytes(K.home, at_.here + k) := chain(here, chain(map_eq(λ(a: Linear) => after_bytes(a, k), _, _, program.here), after_two(K.home, at_.here, k)));
         have goes: BitVec::add(after_bytes(v.rip, 7), by_) = constant_at(K.home, i) := chain(map_eq(λ(a: Linear) => BitVec::add(after_bytes(a, 7), by_), _, _, begins), jump_there(K.home, at_.here + k, 7, i));
-        Arrives::runs(s, v, line_does(own, f.sound, λ w => Holds(own, f, Mach::set(s, d, constant_at(K.home, i)), w), v, _, _, _, Refl(), here, there, λ u => address_does((frame_shown(f)).moved(s, v, _, h), d, by_, _, reg_ok(d, can.fst), goes, u)), λ w g => Arrives::now(Mach::set(s, d, constant_at(K.home, i)), w, (can.snd, g)))
+        Arrives::runs(s, v, gets_some(frame_shown(f), Mach::set(s, d, constant_at(K.home, i)), v, _), line_does(own, f.sound, λ w => Holds(own, f, Mach::set(s, d, constant_at(K.home, i)), w), v, _, _, _, Refl(), here, there, λ u => address_does((frame_shown(f)).moved(s, v, _, h), d, by_, _, reg_ok(d, can.fst), goes, u)), λ w g => Arrives::now(Mach::set(s, d, constant_at(K.home, i)), w, (can.snd, g)))
     }
 
     // No instruction changes what the outside will answer.
@@ -255,7 +259,7 @@ namespace Native {
 
     theorem step_does({ own: Rights }, f: Frame(own), conv: Routine → Convention, K: Calls, base: Linear, at_: Site, program: InProgram(own, f, conv, K, base, at_), i: PlaceStep(), k: Nat, s: Mach, v: View, Q: Mach → Sort, can: step_runs(f, conv, K, i, s)(Q), h: Holds(own, f, s, v), here: v.rip = after_bytes(base, k), there: Lines(own, after_bytes(base, k), code_of_step(at_, k, i)), low: Low(past_lines(after_bytes(base, k), code_of_step(at_, k, i)))): Goes_past(f, Q, past_lines(after_bytes(base, k), code_of_step(at_, k, i)), s, v) {
         match i generalizing (can, there, low) {
-            simple(i) => Arrives::runs(s, v, ins_runs(f, i, _, s, v, can.fst, h, here, there), λ w g => Walk::along(same_world(i, s), Arrives::now(ins_after(i, s), w, (can.snd, g)))),
+            simple(i) => Arrives::runs(s, v, gets_some(frame_shown(f), ins_after(i, s), v, _), ins_runs(f, i, _, s, v, can.fst, h, here, there), λ w g => Walk::along(same_world(i, s), Arrives::now(ins_after(i, s), w, (can.snd, g)))),
             call(c) => program.calls(c, k, s, v, Q, can, h, here, there, low),
             address(d, i) => address_runs(f, conv, K, base, at_, program, d, i, k, s, v, Q, can, h, here, there)
         }

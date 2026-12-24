@@ -1,5 +1,5 @@
-// Loops with vector registers, written in the compiler's word code, and what the plan makes of them. Nobody
-// reads such code off a function yet (`docs/native/vectors-in-the-source.md`).
+// Loops with vector registers, written in the compiler's word code, and what the plan makes of them. Functions
+// that become such code are in `lanes.hthr`.
 //
 // A plan that passes is right (`assign_right`). That the code is short says that it is a good one: a routine
 // whose plan is refused keeps every value on the stack.
@@ -84,7 +84,7 @@ namespace Native {
         // Four numbers of 32 bits at a time. At the end the four sums are added. The last numbers, if their
         // count isn't a multiple of four, are left out.
         fn sum → WordFlow() {
-            let round := run_words([vec(14, VecOp::vec_load(at_index(7, 13, Scale::x4, 0))), vec(16, VecOp::vec_two(add(), 10, 14)), WordIns::def(18, WordOp::sum(word(13), BitVec::ofNat(4))), WordIns::moves(both_words(10, 16, [(13, word(18))]))], leave(0));
+            let round := run_words([vec(14, VecOp::vec_load(at_index(7, 13, Scale::x4, 0))), vec(16, VecOp::vec_two(add(), 10, 14)), WordIns::def(18, WordOp::address(at_far(13, 4))), WordIns::moves(both_words(10, 16, [(13, word(18))]))], leave(0));
             let total := run_words([vec(14, VecOp::vec_shuffle(10, 238)), vec(16, VecOp::vec_two(add(), 10, 14)), vec(18, VecOp::vec_shuffle(16, 85)), vec(20, VecOp::vec_two(add(), 16, 18)), WordIns::vector(VecIns::vec_to(9, 20))], leave(0));
             run_words([vec(10, VecOp::vec_from(number(0))), WordIns::def(12, WordOp::alu(AluOp::and, Size::b64, word(8), Arg::imm(BitVec::neg(BitVec::ofNat(4))))), WordIns::moves([(13, number(0))])], loop_while(word(13), word(12), round, total))
         }
@@ -104,7 +104,7 @@ namespace Native {
         // Word 8 is the byte eight times. It is in the list, so the loop ends.
         fn search → WordFlow() {
             let found := run_words([WordIns::def(21, WordOp::scan(Half::low, word(20), word(20))), WordIns::def(9, WordOp::alu(AluOp::add, Size::b64, word(14), word(21)))], leave(1));
-            let next := run_words([WordIns::def(21, WordOp::sum(word(14), BitVec::ofNat(16))), WordIns::moves([(14, word(21))])], leave(0));
+            let next := run_words([WordIns::def(21, WordOp::address(at_far(14, 16))), WordIns::moves([(14, word(21))])], leave(0));
             let round := run_words([vec(16, VecOp::vec_load(at_index(7, 14, Scale::x1, 0))), vec(18, VecOp::vec_two(VecTwo::two_equal(Size::b8), 16, 12)), WordIns::vector(VecIns::vec_signs(20, 18))], Native::Flow::branch(Ask::mk(Cond::equal, Size::b64, word(20), number(0)), next, found));
             run_words([vec(10, VecOp::vec_from(word(8))), vec(12, VecOp::vec_shuffle(10, 68)), WordIns::moves([(14, number(0))])], Native::Flow::repeat(round))
         }
@@ -113,7 +113,7 @@ namespace Native {
 
         // ## Two values that change places
         fn exchange → WordFlow() {
-            let round := run_words([WordIns::def(18, WordOp::sum(word(14), BitVec::ofNat(1))), WordIns::moves(both_words(10, 12, both_words(12, 10, [(14, word(18))])))], leave(0));
+            let round := run_words([WordIns::def(18, WordOp::address(at_far(14, 1))), WordIns::moves(both_words(10, 12, both_words(12, 10, [(14, word(18))])))], leave(0));
             let end := run_words([WordIns::vector(VecIns::vec_store(at_far(7, 0), 12)), WordIns::vector(VecIns::vec_to(9, 10))], leave(0));
             run_words([vec(10, VecOp::vec_load(at_far(7, 0))), vec(12, VecOp::vec_load(at_far(7, 16))), WordIns::moves([(14, number(0))])], loop_while(word(14), word(8), round, end))
         }

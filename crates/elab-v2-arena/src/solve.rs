@@ -368,6 +368,9 @@ pub(super) struct Arena {
     pub(super) expectant: bool,
     /// Whether the declaration has a `let`.
     pub(super) has_lets: bool,
+    /// The function that is being defined by a measure, and how many arguments
+    /// it takes besides the proof that the measure goes down.
+    pub(super) itself: Option<(String, usize)>,
     /// If a hole sees a variable and also gets it as an argument, take the argument.
     presuming: bool,
     /// Comparing the sides of a proof by evaluation. Its calls are there to be
@@ -392,6 +395,9 @@ pub(super) struct Arena {
     /// Closed terms without holes, as the kernel has them.
     pub(super) sent: Memo<ExprId, heather_k1::Expr>,
     pub(super) questions: super::ask::Questions,
+    /// The instances that were tried in this declaration and don't fit, each with
+    /// the type and the instances that were in scope.
+    pub(super) misfits: HashSet<Vec<u64>>,
     /// The same for the current [Arena::rewrite] alone.
     rewritten: super::side::Rewritten,
     seen: super::side::Marks,
@@ -577,8 +583,10 @@ impl Arena {
         self.rollback(Mark(0, 0, 0, Default::default(), Default::default(), (0, 0), [0; 4]));
         self.leaves.clear();
         self.questions.clear();
+        self.misfits.clear();
         self.stated = 0;
         self.has_lets = false;
+        self.itself = None;
         // A declaration's cost must not depend on the ones before it.
         self.shared.clear();
         self.shared.shrink_to(1 << 12);
@@ -1618,6 +1626,8 @@ impl Arena {
     /// The hole that keeps `x` from reducing.
     fn blocker(&mut self, module: &Module, x: ExprId, d: usize) -> Result<Option<MetaId>> {
         if let Some(m) = self.flex(x) { return Ok(Some(m)) }
+        // Each step down computes, which can take long for a word of 64 bits.
+        if self.unsolved(x)? == 0 { return Ok(None) }
         let (head, args) = self.head_args(x);
         let on = match head {
             Fst(p) | Snd(p) => Some(p),
@@ -1886,23 +1896,28 @@ impl Arena {
             return Ok(None);
         }
         // A hole takes a call as written below, so don't compute it first.
+        let mut early = false;
         if !self.trying && self.flex(a).is_some() != self.flex(b).is_some() {
             let (hole, value) = if self.flex(a).is_some() { (a, original.1) } else { (b, original.0) };
-            let value = self.zonk(value)?;
+            // `(λ x. f(x))(a)` is the call `f(a)`.
+            let value = self.beta(value)?;
             if matches!(self.head_of(value), Global(..)) {
                 let mark = self.mark();
                 let hole = self.zonk(hole)?;
                 match self.assign(module, hole, value) {
                     Ok(true) => return Ok(None),
                     Err(e) if e.is_resource_error() => return Err(e),
+                    // What `?f(?x)` is depends on `?x`, however the value is written.
+                    Ok(false) => { early = self.flex(hole).is_some() && self.unsolved(value)? == 0; self.rollback(mark) }
                     _ => self.rollback(mark),
                 }
             }
         }
         if self.eager && !self.trying && self.agree_by_arguments(module, a, b, d, defer)? { return Ok(None) }
-        let Some((a, b)) = self.unlike(module, a, b, d)? else { return Ok(None) };
-        let a = self.whnf(module, a, d)?;
-        let b = self.whnf(module, b, d)?;
+        let (a, b) = if early { (a, b) } else {
+            let Some((a, b)) = self.unlike(module, a, b, d)? else { return Ok(None) };
+            (self.whnf(module, a, d)?, self.whnf(module, b, d)?)
+        };
         // Parts of an expensive value are often expensive too.
         if self.impatient(start, d) && let Some(same) = self.ask_same(module, original.0, original.1)? {
             return ensure(same, "type mismatch").map(|()| None);
@@ -1923,7 +1938,7 @@ impl Arena {
             // says which methods it has, and simp matches rules by their heads.
             for (hole, value, written) in [(a, b, original.1), (b, a, original.0)] {
                 if self.flex(hole).is_none() { continue }
-                let written = self.zonk(written)?;
+                let written = self.beta(written)?;
                 let named = matches!(self.head_of(written), Global(..));
                 match self.assign(module, hole, if named { written } else { value }) {
                     // Unfolding can drop a variable that the hole must not use.
@@ -2463,3 +2478,73 @@ mod scaling {
     }
 }
 
+/// What `?f(?x)` is depends on `?x`, so the other side isn't computed before
+/// `?x` is known.
+#[test]
+fn a_hole_that_must_wait_does_not_compute_the_other_side() -> Result<()> {
+    let mut module = Module::default();
+    module.extend_with(&heather_syntax_v2::parse_file("fn down(n: Nat) -> Nat { match n { 0 => 0, Succ(k) => down(k) } }"), drop)?;
+    let down = module.names.get("down").unwrap();
+    let mut a = Arena::default();
+    a.reset();
+    a.levels.raise(super::GAS as usize);
+    let nat = a.put(Nat)?;
+    let function = a.put(Pi(nat, nat))?;
+    let (f, x) = (a.fresh(&[], function)?, a.fresh(&[], nat)?);
+    let left = a.put(App(f, x))?;
+    let (down, many) = (a.put(Global(down, 0))?, a.put(Lit(200))?);
+    let right = a.put(App(down, many))?;
+    let before = a.levels.steps();
+    a.attempt(&module, left, right, true)?;
+    let steps = a.levels.steps() - before;
+    assert!(steps < 100, "{steps} steps");
+    // Once `?f` is known, the two are compared.
+    let zero = a.put(Zero)?;
+    let nothing = a.put(Lam(nat, zero))?;
+    a.attempt(&module, f, nothing, true)?;
+    assert!(a.levels.steps() - before > 200);
+    assert!(a.waiting.iter().all(|w| !w.active));
+    Ok(())
+}
+
+/// `(λ x. down(x))(200)` is a call too, and a hole takes it without computing it.
+#[test]
+fn a_hole_takes_the_call_that_a_lambda_gives() -> Result<()> {
+    let mut module = Module::default();
+    module.extend_with(&heather_syntax_v2::parse_file("fn down(n: Nat) -> Nat { match n { 0 => 0, Succ(k) => down(k) } }"), drop)?;
+    let down = module.names.get("down").unwrap();
+    let mut a = Arena::default();
+    a.reset();
+    a.levels.raise(super::GAS as usize);
+    let (nat, x) = (a.put(Nat)?, a.put(Var(0))?);
+    let hole = a.fresh(&[], nat)?;
+    let (down, many) = (a.put(Global(down, 0))?, a.put(Lit(200))?);
+    let (inner, call) = (a.put(App(down, x))?, a.put(App(down, many))?);
+    let function = a.put(Lam(nat, inner))?;
+    let right = a.put(App(function, many))?;
+    let before = a.levels.steps();
+    a.attempt(&module, hole, right, true)?;
+    let steps = a.levels.steps() - before;
+    assert!(steps < 100, "{steps} steps");
+    assert_eq!(a.zonk(hole)?, call);
+    Ok(())
+}
+
+/// Finding out what keeps a term from reducing computes it, which can take long.
+#[test]
+fn a_term_without_holes_is_not_searched_for_one() {
+    let mut a = Arena::default();
+    a.reset();
+    let (n, x) = (a.put(Nat).unwrap(), a.put(Var(0)).unwrap());
+    let motive = a.put(Lam(n, n)).unwrap();
+    let id = a.put(Lam(n, x)).unwrap();
+    let step = a.put(Lam(n, id)).unwrap();
+    // Each of these waits for the one inside it, and the last for a variable.
+    let stuck = (0..50).fold(x, |inner, _| {
+        let inner = a.put(App(id, inner)).unwrap();
+        a.put(ElimNat(motive, x, step, inner)).unwrap()
+    });
+    let before = a.levels.steps();
+    assert_eq!(a.blocker(&Module::default(), stuck, 0), Ok(None));
+    assert_eq!(a.levels.steps(), before);
+}

@@ -145,7 +145,8 @@ namespace AesBlock {
         count: s.rcx == bv(i, 64),
         keys: s.rsi == v.gpr.rsi + bv(16 * i, 64),
         block: s.low0 == held(middle, v, i),
-        at: w == head(v, base, s)
+        at: w == head(v, base, s),
+        up: s.flags.df == false
     }
 
     theorem first({ own: Rights }, { base: Linear }, middle, last: AesRound, p: Program(Rights::using(own, features), base, code(middle, last)), v: View, g: Given(own, v), start: v.rip == base): Eventually(Rights::using(own, features), Turning(middle, v, base, sub(rounds(v), 1)), v) {
@@ -153,7 +154,7 @@ namespace AesBlock {
         have key0: Rights::Reads(own, Range::mk(v.gpr.rsi, 16)) := eq_subst_r(|p: Linear| Rights::Reads(own, Range::mk(p, 16)), here, g.keys(0, by omega));
         have some: 0 < rounds(v) := g.some;
         have all: Succ(0) + sub(rounds(v), 1) == rounds(v) := by omega;
-        Program::run(own := Rights::using(own, features), base := base, lines := code(middle, last), p, [14], Turning(middle, v, base, sub(rounds(v), 1)), 0, v, chain(start, flip(Linear::plus_zero(base))), |us| (Rights::reading(v.gpr.rdi, 16, |a, at| Inr(g.block(a, at))), (Rights::reading(v.gpr.rsi, 16, key0), Turning(i = 0, s = _, left = all, count = Bits::cleared(v.gpr.rcx), keys = flip(here), block = chain(Quad::xored_is(load(v.mem, v.gpr.rdi), load(v.mem, v.gpr.rsi)), cong_fn(λ p => load(v.mem, v.gpr.rdi) ⊕ load(v.mem, p), flip(here))), at = Refl()))))
+        Program::run(own := Rights::using(own, features), base := base, lines := code(middle, last), p, [14], Turning(middle, v, base, sub(rounds(v), 1)), 0, v, chain(start, flip(Linear::plus_zero(base))), |us| (Rights::reading(v.gpr.rdi, 16, |a, at| Inr(g.block(a, at))), (Rights::reading(v.gpr.rsi, 16, key0), Turning(i = 0, s = _, left = all, count = Bits::cleared(v.gpr.rcx), keys = flip(here), block = chain(Quad::xored_is(load(v.mem, v.gpr.rdi), load(v.mem, v.gpr.rsi)), cong_fn(λ p => load(v.mem, v.gpr.rdi) ⊕ load(v.mem, p), flip(here))), at = Refl(), up = chain(Refl(), g.call.up)))))
     }
 
     fn after(v: View, x: Bits(128)) → Bytewise { Bytewise::write(v.mem, 16, v.gpr.rdi, x) }
@@ -162,7 +163,7 @@ namespace AesBlock {
 
     theorem next_place(p: Linear, i: Nat): p + bv(16 * i, 64) + bv(16, 64) == p + bv(16 * Succ(i), 64) { chain(Linear::plus_plus(p, 16 * i, 16), cong_fn(λ k => p + bv(k, 64), by omega)) }
 
-    theorem turn({ own: Rights }, { base: Linear }, middle, last: AesRound, p: Program(Rights::using(own, features), base, code(middle, last)), v: View, g: Given(own, v), k: Nat, i: Nat, s: Mess, left: Succ(i) + k == rounds(v), count: s.rcx == bv(i, 64), keys: s.rsi == v.gpr.rsi + bv(16 * i, 64), block: s.low0 == held(middle, v, i)):
+    theorem turn({ own: Rights }, { base: Linear }, middle, last: AesRound, p: Program(Rights::using(own, features), base, code(middle, last)), v: View, g: Given(own, v), k: Nat, i: Nat, s: Mess, left: Succ(i) + k == rounds(v), count: s.rcx == bv(i, 64), keys: s.rsi == v.gpr.rsi + bv(16 * i, 64), block: s.low0 == held(middle, v, i), up: s.flags.df == false):
         Eventually(Rights::using(own, features), Eventually::Around(Turning(middle, v, base), Done(middle, last, v), k), head(v, base, s))
     {
         have place: s.rsi + bv(16, 64) == v.gpr.rsi + bv(16 * Succ(i), 64) := chain(cong_fn(λ p => p + bv(16, 64), keys), next_place(v.gpr.rsi, i));
@@ -176,10 +177,10 @@ namespace AesBlock {
         Program::run(own := Rights::using(own, features), base := base, lines := code(middle, last), p, [14], Eventually::Around(Turning(middle, v, base), Done(middle, last, v), k), 14, head(v, base, s), Refl(), |us| (Rights::reading(s.rsi + bv(16, 64), 16, key1), (|end| {
             have all: Succ(i) == rounds(v) := Bits::counted(Succ(i), v.gpr.rdx, by omega, chain(flip(counted), Compare::equal(s.rcx + bv(1, 64), v.gpr.rdx, end)));
             have value: load(after(v, x), v.gpr.rdi) == done(middle, last, v, rounds(v)) := chain(stored, chain(stepped_is(last, s.low0, fetched), chain(eq_congr(cong_fn(λ x k => AesRound::apply(x, last) ⊕ k, block), key_is), cong_fn(done(middle, last, v), all))));
-            (Rights::writing(v.gpr.rdi, 16, |a, at| g.block(a, at)), (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(|a: Linear| Lt(Bits::toNat(a), pow(2, 47)), flip(back), g.call.lands), Eventually::Around::left(Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl()), block = value, rest = |a, no| elsewhere(v, x, Range::mk(a, 1), |b, at, here| no(eq_subst_r(|b: Linear| Range::Has(target(v), b), Range::only(a, b, here), at)), a, Range::itself(a)))))))
+            (Rights::writing(v.gpr.rdi, 16, |a, at| g.block(a, at)), (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(|a: Linear| Lt(Bits::toNat(a), pow(2, 47)), flip(back), g.call.lands), Eventually::Around::left(Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl(), up = chain(Refl(), up)), block = value, rest = |a, no| elsewhere(v, x, Range::mk(a, 1), |b, at, here| no(eq_subst_r(|b: Linear| Range::Has(target(v), b), Range::only(a, b, here), at)), a, Range::itself(a)))))))
         }, |more| {
             have some: Succ(i) < rounds(v) := turns_left(Succ(i), k, rounds(v), left, |e| Compare::unequal(s.rcx + bv(1, 64), v.gpr.rdx, more, chain(counted, chain(cong_fn(λ j => bv(j, 64), e), BitVec::ofNat_toNat(v.gpr.rdx)))));
-            Eventually::Around::turned(k - 1, turn_down(Succ(i), k, rounds(v), left, some), Turning(i = Succ(i), s = _, left = turn_kept(Succ(i), k, rounds(v), left, some), count = counted, keys = place, block = chain(stepped_is(middle, s.low0, fetched), eq_congr(cong_fn(λ x k => AesRound::apply(x, middle) ⊕ k, block), key_is)), at = Refl()))
+            Eventually::Around::turned(k - 1, turn_down(Succ(i), k, rounds(v), left, some), Turning(i = Succ(i), s = _, left = turn_kept(Succ(i), k, rounds(v), left, some), count = counted, keys = place, block = chain(stepped_is(middle, s.low0, fetched), eq_congr(cong_fn(λ x k => AesRound::apply(x, middle) ⊕ k, block), key_is)), at = Refl(), up = chain(Refl(), up)))
         })))
     }
 
@@ -188,7 +189,7 @@ namespace AesBlock {
         let mine = Rights::using(own, features);
         let Inv = Turning(middle, v, base);
         let Q = Done(middle, last, v);
-        Eventually::then(own := mine, P := Inv(sub(rounds(v), 1)), Q := Q, v := v, first(middle, last, p, v, g, start), |w, h| Eventually::loop(own := mine, Inv, Q := Q, |k, w, h| Eventually::along(own := mine, Q := Eventually::Around(Inv, Q, k), flip(h.at), turn(middle, last, p, v, g, k, h.i, h.s, h.left, h.count, h.keys, h.block)), sub(rounds(v), 1), w, h))
+        Eventually::then(own := mine, P := Inv(sub(rounds(v), 1)), Q := Q, v := v, first(middle, last, p, v, g, start), |w, h| Eventually::loop(own := mine, Inv, Q := Q, |k, w, h| Eventually::along(own := mine, Q := Eventually::Around(Inv, Q, k), flip(h.at), turn(middle, last, p, v, g, k, h.i, h.s, h.left, h.count, h.keys, h.block, h.up)), sub(rounds(v), 1), w, h))
     }
 
     // ## In the words of the standard

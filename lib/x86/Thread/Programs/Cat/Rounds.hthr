@@ -1,0 +1,240 @@
+// What `cat` has between two names, and one round: from the place of a name to the next one. This file is ours.
+import std::core::loop::{ chain };
+import std::data::list::list;
+import std::num;
+import std::tactic;
+import std::world::error::{ Error };
+import std::world::error;
+import x86::Arith::Scalar;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Config::Feature;
+import x86::Init::Basic;
+import x86::State::Regs;
+import x86::State::Segment;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Syntax::Operand;
+import x86::Thread::Asm;
+import x86::Thread::Calls;
+import x86::Thread::Compare;
+import x86::Thread::Conversation;
+import x86::Thread::Copy;
+import x86::Thread::Encoded;
+import x86::Thread::Exchanges;
+import x86::Thread::Image;
+import x86::Thread::Linux;
+import x86::Thread::Outside;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Placed;
+import x86::Thread::Proceeds;
+import x86::Thread::Program::{ Program };
+import x86::Thread::Program;
+import x86::Thread::Programs::Cat::Between;
+import x86::Thread::Programs::Cat::Calls;
+import x86::Thread::Programs::Cat::Code;
+import x86::Thread::Programs::Cat::Complains;
+import x86::Thread::Programs::Cat::Digits;
+import x86::Thread::Programs::Cat::Explains;
+import x86::Thread::Programs::Cat::Opens;
+import x86::Thread::Programs::Cat::Reads;
+import x86::Thread::Programs::Cat::Tells;
+import x86::Thread::Programs::Cat::Writes;
+import x86::Thread::Ranges::{ Range };
+import x86::Thread::Ranges;
+import x86::Thread::Rules;
+import x86::Thread::SendAll;
+import x86::Thread::Start;
+import x86::Thread::SysCallRuns;
+import x86::Thread::SystemCalls;
+import x86::Thread::Tree::{ Rights, Linear };
+import x86::Thread::View::{ View };
+import x86::Thread::View;
+import x86::Thread::WholeRun;
+
+namespace Cat {
+    // # Places in memory
+    // The buffer is below the stack.
+    fn under(rsp: Bits(64)) → Range { Range(start = rsp + Asm::back(4096), size = 4096) }
+
+    theorem notes_place(rsp: Bits(64)): (rsp + Asm::back(8)) - bv(28, 64) = (rsp + Asm::back(4096)) + bv(4060, 64) { by bv_decide }
+
+    // The notes are in it.
+    theorem notes_inside(rsp: Bits(64)): Range::Inside(before(rsp + Asm::back(8), 28), under(rsp)) { eq_subst_l(λ(a: Linear) => Range::Inside(Range(start = a, size = 28), under(rsp)), notes_place(rsp), Range::part(rsp + Asm::back(4096), 4096, 4060, 28, le_of_leb(_, _, Refl()))) }
+
+    theorem far_inside({ r, r': Range }, inside: Range::Inside(r, r'), a: Linear, far: Linux::Fills::within(r'.start, r'.size, a) = false): Linux::Fills::within(r.start, r.size, a) = false {
+        match one: Linux::Fills::within(r.start, r.size, a) {
+            false => Refl(),
+            true => {
+                have here: Linux::Fills::within(r'.start, r'.size, a) = true := leb_true(_, _, inside(a, le_of_leb(_, _, one)));
+                impossible_ft(chain(flip(far), here))
+            }
+        }
+    }
+
+    theorem far_from({ own: Rights }, { r: Range }, { a: Linear }, may: Rights::Readable(own.without(r), a)): Linux::Fills::within(r.start, r.size, a) = false {
+        match may {
+            Inl(reads) => not_false((Bool::and_true_split(_, _, reads)).right),
+            Inr(no) => impossible_ft(no)
+        }
+    }
+
+    // What is outside the larger range is there for one that may not touch the smaller one.
+    theorem finds_outside({ own: Rights }, { r, r': Range }, { mem, mem': Bytewise }, inside: Range::Inside(r, r'), only: Range::Only(r', mem, mem')): Rights::Finds(own.without(r'), own.without(r), mem, mem') {
+        λ a may => {
+            let ⟨there, same⟩ := only.finds(a, may);
+            ⟨Rights::without_reads(there, far_inside(inside, a, far_from(may))), same⟩
+        }
+    }
+
+    theorem Rights::Finds::then({ a, b, c: Rights }, { m, m', m'': Bytewise }, first: Rights::Finds(a, b, m, m'), next: Rights::Finds(b, c, m', m'')): Rights::Finds(a, c, m, m'') {
+        λ la may => {
+            let ⟨there, same⟩ := first(la, may);
+            let ⟨there', same'⟩ := next(la, there);
+            ⟨there', chain(same', same)⟩
+        }
+    }
+
+    // No text is longer than the addresses go.
+    theorem too_far(a: Bits(64), low: blt(Bits::toNat(a), 140737488355328) = true, high: blt(Bits::toNat(a + bv(140737488355328, 64)), 140737488355328) = true): Empty { by bv_decide }
+
+    theorem few_bytes({ own: Rights }, { mem: Bytewise }, sound: Rights::Sound(mine(own)), start: Linear, t: List<Byte>, there: Linux::Text(own, mem, start, t)): len(t) <= 140737488355328 {
+        match lt_or_ge(140737488355328, len(t)) {
+            Inr(h) => h,
+            Inl(h) => {
+                have first: Rights::Readable(own, start + bv(0, 64)) := Linux::text_at(t, start, 0, there, by omega);
+                have last: Rights::Readable(own, start + bv(140737488355328, 64)) := Linux::text_at(t, start, 140737488355328, there, h);
+                have low: Bits::toNat(start) < 140737488355328 := eq_subst_r(λ(a: Linear) => Bits::toNat(a) < 140737488355328, Linear::plus_zero(start), sound.low(_, Inl(first)));
+                have high: Bits::toNat(start + bv(140737488355328, 64)) < 140737488355328 := sound.low(_, Inl(last));
+                false_elim(too_far(start, leb_true(_, _, low), leb_true(_, _, high)))
+            }
+        }
+    }
+
+    theorem name_length({ own: Rights }, { mem: Bytewise }, sound: Rights::Sound(mine(own)), { start: Linear }, { name: List<Byte> }, there: Linux::Marked(own, mem, start, name)): len(name) < 140737488355328 {
+        have all := few_bytes(sound, start, name ++ [bv(0, 8)], there.there);
+        have long: len(name ++ [bv(0, 8)]) = len(name) + 1 := len_append(name, [bv(0, 8)]);
+        by omega
+    }
+
+    // # Between two names
+    // What each thing will still answer, and which file has which number.
+    record Stand(files: Nat → List<Linux::Reply>, s: Now, o: World) {
+        disk: (o.thing(About::disk)).answers = s.disk,
+        out: (o.thing(About::output)).answers = s.out.answers,
+        errors: (o.thing(About::errors)).answers = s.errors.answers,
+        out_number: s.out.number = bv(1, 64),
+        errors_number: s.errors.number = bv(2, 64),
+        one: o.numbers.file(bv(1, 64)) = Some(1),
+        two: o.numbers.file(bv(2, 64)) = Some(2),
+        count: o.numbers.count = 3 + s.count,
+        others: (j: Nat) → (s.count <= j) → (o.thing(About::file(3 + j))).answers = files(j),
+    }
+
+    // What the registers and the memory are, with a name at `rbx`, and RBP at the place of the next.
+    fn Now::held(s: Now, rbx, place, rsp: Bits(64), mem: Bytewise) → Held { Held { rbx: rbx, rbp: place, rsp: rsp, r12: bit(s.out.broken), r14: bit(s.errors.broken), r15: bit(s.bad), mem: mem } }
+
+    // What holds from the first name to the last.
+    record Whole(own, given: Rights, base: Linear, plan: World::Plan, rsp: Bits(64), mem: Bytewise) {
+        program: Program(mine(own), base, code),
+        low: (n: Nat) → (n < 1000) → Bits::toNat(base + bv(n, 64)) < pow(2, 47),
+        room: Rights::Writes(own, under(rsp)),
+        texts: Linux::Text(own.without(under(rsp)), mem, base + bv(553, 64), texts),
+        finds: Rights::Finds(given, own.without(under(rsp)), mem, mem),
+        nowhere: ¬(Rights::Readable(given, bv(0, 64))),
+        last: plan.last = About::process,
+    }
+
+    // Somewhere in the middle: `left` is what `cat` still asks for.
+    record Mid(plan: World::Plan, answers: About → List<Linux::Reply>, files: Nat → List<Linux::Reply>, rsp: Bits(64), mem: Bytewise, s: Now, rbx, place: Bits(64), left: Left, o: World, w: View) {
+        same: held(w) = s.held(rbx, place, rsp, w.mem),
+        only: Range::Only(under(rsp), mem, w.mem),
+        stand: Stand(files, s, o),
+        owes: World::Owes(plan, answers, o, left.things),
+    }
+
+    // At the next name.
+    record Round(base: Linear, plan: World::Plan, answers: About → List<Linux::Reply>, files: Nat → List<Linux::Reply>, rsp: Bits(64), mem: Bytewise, s: Now, place: Bits(64), left: Left, o: World, w: View) {
+        rip: w.rip = base + bv(14, 64),
+        mid: Mid(plan, answers, files, rsp, mem, s, w.gpr.rbx, place, left, o, w),
+    }
+
+    theorem not_last({ plan: World::Plan }, last: plan.last = About::process, j: About, other: About::same(About::process, j) = false): About::same(plan.last, j) = false { eq_subst_l(λ(i: About) => About::same(i, j) = false, last, other) }
+
+    // # The complaint in a round
+    fn Left::saying(l: Left, errors: List<Linux::Request>) → Left { l with { errors = errors } }
+
+    theorem saying_places(l: Left): World::Places(About::errors, λ errors => (l.saying(errors)).things) {
+        λ r rest i => match i {
+            process => Refl(),
+            disk => Refl(),
+            clock => Refl(),
+            file(n) => match n {
+                0 => Refl(),
+                1 => Refl(),
+                2 => Refl(),
+                Succ(Succ(Succ(j))) => Refl()
+            }
+        }
+    }
+
+    theorem all_number(s: Sink, ts: List<List<Byte>>): (s.after_all(ts)).number = s.number {
+        match ts generalizing (s) {
+            Nil => Refl(),
+            Cons(t, _) with (later) => chain(later(s.after(t)), Sink::after_number(s, t))
+        }
+    }
+
+    // The number 2 is still that of the errors.
+    theorem about_errors({ n: Numbers }, two: n.file(bv(2, 64)) = Some(2), t: List<Byte>): n.about(Linux::Request::write(bv(2, 64), t)) = About::errors {
+        map_eq(λ(f: Option<Nat>) => match f {
+            Some(n) => About::file(n),
+            None => About::process
+        }, _, _, two)
+    }
+
+    theorem about_output({ n: Numbers }, one: n.file(bv(1, 64)) = Some(1), t: List<Byte>): n.about(Linux::Request::write(bv(1, 64), t)) = About::output {
+        map_eq(λ(f: Option<Nat>) => match f {
+            Some(n) => About::file(n),
+            None => About::process
+        }, _, _, one)
+    }
+
+    // The errors were written, and nothing else was asked.
+    theorem Stand::told({ files: Nat → List<Linux::Reply> }, { s: Now }, { o, o': World }, h: Stand(files, s, o), name: List<Byte>, trouble: Option<Error>, only: World::Only(About::errors, (s.errors.after_all(complaint(name, trouble))).answers, o.numbers, o, o')): Stand(files, s.told(name, trouble), o') {
+        Stand(disk = chain(only.others(About::disk, Refl()), h.disk), out = chain(only.others(About::output, Refl()), h.out), errors = only.mine, out_number = h.out_number, errors_number = chain(all_number(s.errors, complaint(name, trouble)), h.errors_number), one = {
+            rw(only.numbers);
+            h.one
+        }, two = {
+            rw(only.numbers);
+            h.two
+        }, count = {
+            rw(only.numbers);
+            h.count
+        }, others = λ j from => chain(only.others(About::file(3 + j), Refl()), h.others(j, from)))
+    }
+
+    fn held_of(k: Telling) → Held { Held { rbx: k.rbx, rbp: k.rbp, rsp: k.rsp, r12: k.r12, r14: k.r14, r15: k.r15, mem: k.mem } }
+
+    fn Held::told(k: Held, broken: Bits(64), mem: Bytewise) → Held { k with { r14 = broken, r15 = bv(1, 64), mem = mem } }
+
+    // The complaint about a name, and on to the next.
+    theorem tells_round({ own, given: Rights }, { base: Linear }, { plan: World::Plan }, { answers: About → List<Linux::Reply> }, { files: Nat → List<Linux::Reply> }, { rsp: Bits(64) }, { mem: Bytewise }, c: Whole(own, given, base, plan, rsp, mem), more: Left, name: List<Byte>, s: Now, { rbx, place: Bits(64) }, marked: Linux::Marked(given, mem, rbx, name), o: World, v: View, rip: v.rip = base + bv(188, 64), m: Mid(plan, answers, files, rsp, mem, s, rbx, place, Left::telling(s, name, Some(Error::mk(Bits::toNat(v.gpr.r9))), more), o, v)): Proceeds(mine(own), Round(base, plan, answers, files, rsp, mem, s.told(name, Some(Error::mk(Bits::toNat(v.gpr.r9)))), place, more), λ o => World::Within(plan, answers, World::all_asked(o)), o, v) {
+        let trouble := Some(Error::mk(Bits::toNat(v.gpr.r9)));
+        have flag: v.gpr.r14 = bit(s.errors.broken) := map_eq(λ(k: Held) => k.r14, _, _, m.same);
+        have rsp_is: v.gpr.rsp = rsp := map_eq(λ(k: Held) => k.rsp, _, _, m.same);
+        have rbx_is: v.gpr.rbx = rbx := map_eq(λ(k: Held) => k.rbx, _, _, m.same);
+        have inside: Range::Inside((telling(v)).notes, under(rsp)) := eq_subst_l(λ(rsp': Bits(64)) => Range::Inside(before(rsp' + Asm::back(8), 28), under(rsp)), rsp_is, notes_inside(rsp));
+        have found: Linux::Marked(own, v.mem, rbx, name) := Linux::Marked::found(Rights::Finds::then(c.finds, m.only.finds), marked);
+        have found: Linux::Marked(own, v.mem, v.gpr.rbx, name) := eq_subst_l(λ(a: Linear) => Linux::Marked(own, v.mem, a, name), rbx_is, found);
+        have there: Linux::Text(own.without((telling(v)).notes), v.mem, base + bv(553, 64), texts) := Linux::Text::found(finds_outside(inside, m.only), base + bv(553, 64), texts, c.texts);
+        have speaker: Speaker(own, base, plan, answers, λ errors => (more.saying(errors)).things, o) := Speaker(writes = Writes(program = c.program, places = saying_places(more), other = not_last(c.last, About::errors, Refl())), low = c.low, about = λ t => about_errors(m.stand.two, t));
+        Proceeds::mono(λ o' w h => {
+            have all: held(w) = (held(v)).told(bit((s.errors.after_all(complaint(name, trouble))).broken), w.mem) := map_eq(held_of, _, _, h.same);
+            have all: held(w) = (s.told(name, trouble)).held(rbx, place, rsp, w.mem) := chain(all, map_eq(λ(k: Held) => k.told(bit((s.errors.after_all(complaint(name, trouble))).broken), w.mem), _, _, m.same));
+            have same: w.gpr.rbx = rbx := map_eq(λ(k: Held) => k.rbx, _, _, all);
+            Round(rip = h.rip, mid = Mid(same = eq_subst_l(λ(rbx: Bits(64)) => held(w) = (s.told(name, trouble)).held(rbx, place, rsp, w.mem), same, all), only = Range::Only::then(m.only, Range::Only::wider(inside, h.kept)), stand = m.stand.told(name, trouble, h.only), owes = h.owes))
+        }, complains(at := λ errors => (more.saying(errors)).things, speaker, more.errors, name, s.errors, m.stand.errors_number, m.stand.errors, v, rip, flag, found, name_length(c.program.sound, found), there, λ a at => c.room(a, inside(a, at)), m.owes))
+    }
+}

@@ -84,7 +84,7 @@ namespace Native {
         let few := few_of(params);
         let back := ways_back(x.out, few, told);
         let more := at_most_sum(x.out, most_words(ways));
-        eq_subst_r(λ(all: List<BitVec(8)>) => Good(select_all(sums, may, told, all, x, params, ways, code)) → Leaves(word_machine(f, calls_of(A, few, D, sums)), A, few, λ i => i, few, (select_all(sums, may, told, all, x, params, ways, code)).code, (select_all(sums, may, told, all, x, params, ways, code)).wrote, ways, r, back, w), same_, λ ok => code_right(A, few, some_numbers(buffers_in(params)), D, sums, code)(n, few, Nil, param_descs(x, params), Nil, back, start(params, vs), r, w, λ i => i, Good::mk(ok.ok, (both_true(_, _, ok.fits)).fst), λ l => Reaches::mk(more, le_refl(few), le_refl(few), agree_with(few, Nil, homes_told(told(l)))), means_first(few, own_after(buffers_in(params))), le_refl(few), rel_params(A, λ i => i, few, n, Nil, w, params)(Table::empty(), Table::empty(), x.first, first_own, no_values(), vs, nothing_yet(A, λ i => i, few, n, w, stocked), given, eq_subst_r(λ(k: Nat) => k <= n, out, more), le_refl(few)), goes), ok)
+        eq_subst_r(λ(all: List<BitVec(8)>) => Good(select_all(sums, may, told, all, x, params, ways, code)) → Leaves(word_machine(f, calls_of(A, few, D, sums)), A, few, λ i => i, few, (select_all(sums, may, told, all, x, params, ways, code)).code, (select_all(sums, may, told, all, x, params, ways, code)).wrote, ways, r, back, w), same_, λ ok => code_right(A, few, some_numbers(buffers_in(params)), D, sums, code)(no_access, n, few, Nil, param_descs(x, params), Nil, back, start(params, vs), r, w, λ i => i, Good::mk(ok.ok, (both_true(_, _, ok.fits)).fst), λ l => Reaches::mk(more, le_refl(few), le_refl(few), agree_with(few, Nil, homes_told(told(l)))), means_first(few, own_after(buffers_in(params))), le_refl(few), rel_params(A, λ i => i, few, n, Nil, w, params)(Table::empty(), Table::empty(), x.first, first_own, no_values(), vs, nothing_yet(A, λ i => i, few, n, w, stocked), given, eq_subst_r(λ(k: Nat) => k <= n, out, more), le_refl(few)), goes), ok)
     }
 
     theorem returns_some(o: Option<Homes()>, mark: Option<List<Nat>>, ok: (match o {
@@ -299,7 +299,8 @@ namespace Native {
         kept: v.kept = f.kept,
         to_low: Low(to),
         back: Bytewise::word(v.mem, 64, 8, slot_at(f, n)) = to,
-        stocked: Stocked(A, v.mem)
+        stocked: Stocked(A, v.mem),
+        up: Still_up(f, v)
     }
 
     theorem slot_first(j: Nat): 15 <= 15 + j { by omega }
@@ -316,7 +317,7 @@ namespace Native {
 
     theorem entered_called({ own: Rights }, f: Frame(own), n: Nat, { may: Nat → Bool }, A: Areas(own, f, may), base, to: Linear, lines: List<AsmLine>, regs: Nat → Bits(64), v: View, o: World, h: Entry(own, f, n, may, A, base, to, lines, regs, v)): Called(own, f, n, base, lines, entered(f, regs, Memory::mk(v.mem, o)), v) {
         let m := v.mem;
-        Called::mk(h.at_, h.there, h.low, h.sp, λ l small => chain(h.regs(l, small), map_eq(λ(x: Bits(64)) => Some(x), _, _, flip(way_true(_, _, _, leb_true(Succ(l), 15, small))))), λ j small => flip(entered_slot(f, regs, Memory::mk(m, o), j, small)), Refl(), h.kept, row_same(h.row, λ p big => entered_wide(f, regs, Memory::mk(m, o), p, big)))
+        Called::mk(h.at_, h.there, h.low, h.sp, λ l small => chain(h.regs(l, small), map_eq(λ(x: Bits(64)) => Some(x), _, _, flip(way_true(_, _, _, leb_true(Succ(l), 15, small))))), λ j small => flip(entered_slot(f, regs, Memory::mk(m, o), j, small)), Refl(), h.kept, row_same(h.row, λ p big => entered_wide(f, regs, Memory::mk(m, o), p, big)), h.up)
     }
 
     // The routine has returned by way `l`, with the values that `r` says: they are in the
@@ -326,7 +327,7 @@ namespace Native {
         home: Home(own, f, n, t, to, w),
         who_: Nat → Nat,
         told_: AsTold(few, told, ways, l, who_),
-        results: AtLabel(under(A, who_), ways)(r)(λ _ => Way::mk(0, few, Nil))(l)(first_words(v.results, t)),
+        results: AtLabel(under(A, who_), ways)(r)(λ _ => Way::mk(0, few, Nil))(l)(first_words(all_inside(n, v.results), t)),
         way_: many_ways(ways) = true → t.at(0) = way_number(l),
         kept: (i: Nat) → i < len(v.kept) → t.at(seen_inside(n, nth_place(v.kept)(i))) = s.at(seen_inside(n, nth_place(v.kept)(i))),
         mem: OnlyMay(own, f, may, A, s.mem, t.mem)
@@ -374,6 +375,17 @@ namespace Native {
         }
     }
 
+    // Seen from inside, register 0 is as free as before.
+    theorem all_inside_clear(n: Nat, ps: List<Nat>): clear_of(0, ps) = true → clear_of(0, all_inside(n, ps)) = true {
+        match ps {
+            Nil => λ _ => Refl(),
+            Cons(p, _) with (ih) => λ h => {
+                let b := both_true(_, _, h);
+                both_hold(_, _, map_eq(Bool::not, _, _, inside_clear(n, p, was_false(_, b.fst))), ih(b.snd))
+            }
+        }
+    }
+
     theorem no_more_than(a, b: Nat, h: b = a): a <= b { by omega }
 
     theorem place_first(ps, qs: List<Nat>): (i: Nat) → i < len(ps) → nth_place(append(ps, qs))(i) = nth_place(ps)(i) {
@@ -415,8 +427,8 @@ namespace Native {
                 let home := both.snd;
                 let ends := known_both(_, _, _, _, g.there);
                 let count := after_params(nth_way(ways)(l))(0);
-                have few: count <= len(v.results) := le_trans(_, _, _, way_words(ways)(l), le_of_leb(_, _, room.fst));
-                let got := from_word_gives(v.results, g.w, t)(count, e.out, few, ends.snd);
+                have few: count <= len(u.results) := le_trans(_, _, _, way_words(ways)(l), le_trans(_, _, _, le_of_leb(_, _, room.fst), no_more_than(_, _, same_length(n, v.results))));
+                let got := from_word_gives(u.results, g.w, t)(count, e.out, few, ends.snd);
                 let old := from_word_gives(u.kept, g.w, t)(e.first, 0, no_more_than(_, _, inside_count(n, v)), ends.fst);
                 let t' := tagged(many, l, t);
                 have kept: ((i: Nat) → i < len(v.kept) → t'.at(seen_inside(n, nth_place(v.kept)(i))) = s.at(seen_inside(n, nth_place(v.kept)(i)))) := λ i small => {
@@ -424,13 +436,13 @@ namespace Native {
                     have there: t.at(nth_place(all_inside(n, v.kept))(i)) = s.at(nth_place(all_inside(n, v.kept))(i)) := chain(old(Succ(i), small'), chain(map_eq(g.w.at, _, _, flip(from_zero(Succ(i)))), chain(g.kept(Succ(i), lt_of_lt_of_le(_, _, _, small', after_least(params)(e.first))), kept_first(u.kept, u.args, s, Succ(i), eq_subst_l(λ(k: Nat) => Succ(i) < k, inside_count(n, v), small')))));
                     chain(tagged_clear(many, l, _, t, λ _ => inside_clear(n, _, clear_there(0, v.kept)(clear.fst, i, small))), eq_subst_l(λ(p: Nat) => t.at(p) = s.at(p), flip(nth_inside(n, v.kept)(i)), there))
                 };
-                have moved: SameFrom(e.out, 0, after_params(nth_way(ways)(l))(e.out), g.w, first_words(v.results, t')) := λ j below => {
+                have moved: SameFrom(e.out, 0, after_params(nth_way(ways)(l))(e.out), g.w, first_words(u.results, t')) := λ j below => {
                     have j_small: j < count := below_part(e.out, j, _, _, after_from(nth_way(ways)(l))(e.out), below);
-                    chain(map_eq(λ(k: Nat) => t'.at(nth_place(v.results)(k)), _, _, flip(from_zero(j))), chain(tagged_clear(many, l, _, t, λ m => clear_there(0, v.results)(when_way(_, _, clear.snd, m), j, lt_of_lt_of_le(_, _, _, j_small, few))), got(j, j_small)))
+                    chain(map_eq(λ(k: Nat) => t'.at(nth_place(u.results)(k)), _, _, flip(from_zero(j))), chain(tagged_clear(many, l, _, t, λ m => clear_there(0, u.results)(all_inside_clear(n, v.results)(when_way(_, _, clear.snd, m)), j, lt_of_lt_of_le(_, _, _, j_small, few))), got(j, j_small)))
                 };
                 have same_mem: t'.mem = g.w.mem := chain(tagged_mem(many, l, t), g.same_mem);
                 have mem: OnlyMay(own, f, may, A, s.mem, t'.mem) := eq_subst_l(λ(m: Memory) => OnlyMay(own, f, may, A, s.mem, m), tagged_mem(many, l, t), g.mem);
-                Walk::along(map_eq(λ(m: Memory) => m.world, _, _, tagged_mem(many, l, t)), Arrives::now(t', w, ⟨l, Came::mk(home, g.who_, g.told_, at_label_moved(under(A, g.who_), g.w, first_words(v.results, t'), same_mem, e.out, 0, ways)(r, few_of(params), l, moved, g.arrives), λ m => tagged_way(many, l, t, m), kept, mem)⟩))
+                Walk::along(map_eq(λ(m: Memory) => m.world, _, _, tagged_mem(many, l, t)), Arrives::now(t', w, ⟨l, Came::mk(home, g.who_, g.told_, at_label_moved(under(A, g.who_), g.w, first_words(u.results, t'), same_mem, e.out, 0, ways)(r, few_of(params), l, moved, g.arrives), λ m => tagged_way(many, l, t, m), kept, mem)⟩))
             }
         })
     }

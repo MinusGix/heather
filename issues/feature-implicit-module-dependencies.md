@@ -21,7 +21,7 @@ These don't, with the checker of 2026-12-24:
 | Written | Printed | Import that is missing |
 |---|---|---|
 | `x: u8` | ``unknown name `u8` `` | `std::word` |
-| `Option<Nat>` | `unexpected primitive arguments` | `std::core` |
+| `Option<Nat>` | ``unknown name `Option` `` | `std::core` |
 | `s: String` | ``unknown name `String` `` | `std::text` |
 | `i - j` on `Int` with only `std::num` | make an instance of `Operator::Sub` | `std::algebra` |
 | `let x <- o;` | `type mismatch` | none: see [[question-mark-leaves-early]] |

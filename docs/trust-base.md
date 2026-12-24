@@ -70,8 +70,10 @@ the kernel written in Heather, with no axioms** and nothing left over.
 
 Proofs about machine words are too slow for it. `heather replay` lists each proof it
 couldn't finish, and everything that rests on one, then fails. `--partial` accepts
-that result. In the rest of `std` the test allows 424 declarations to stay
-unfinished after 5 million steps each. The ones that no limit finishes rest on the
+that result. In the rest of `std` some don't finish in the 5 million steps that the
+test gives each. Their names are in
+[crates/k1-cli/tests/unfinished](../crates/k1-cli/tests/unfinished/README.md), with a
+reason for each area. The ones that no limit finishes rest on the
 fast kernel alone. So do the libraries outside `std` that work on words, `native` and
 `x86`, which this test leaves out.
 
@@ -329,8 +331,10 @@ assumptions. They use no axioms. They rest on:
   [13,396 cases](native/rattle-x86-port.md#checking-it-against-real-processors), and 134 more are
   undecided. Those are single instructions. Page tables, store buffers and interrupts, which these
   proofs also rely on, were not compared with a processor.
-- **The program starts as the proof says**: its bytes, its registers and its memory are in
-  place (`Shows`).
+- **The program starts as the proof says.** For a routine, its bytes, its registers and its memory are in
+  place (`Shows`). For a whole program, Linux gives it what the file says, a stack and its arguments
+  (`Linux::Begins` in `Thread/Start`, with [a line for each point and where it is written down](language/outside-world-design.md#14-what-machine-code-has-to-give)).
+  `Elf::Started` above follows from it ([`Files`](../lib/x86/Thread/Programs/Files.hthr)).
 - **The system leaves the thread undisturbed** (`Undisturbed`). Nobody else writes its memory
   or page tables while it runs, and the kernel brings it back as it was after each interrupt.
 - **The kernel answers system calls as they are documented** (`Heeds`, with one line for each call in
@@ -356,8 +360,8 @@ run meets all of them. [In detail](native/compiler-design.md#11-the-machine-unde
 4. Nothing shows you the exact statement the kernel checked. So nothing notices either if an import
    changes what a line of yours means.
 5. `--deny-axioms` reads the source instead of asking the kernel.
-6. The tests run the small kernel on `std` and `k1`, but not on `native` and `x86`,
-   and it leaves some proofs about words unfinished.
+6. The tests run the small kernel on `std` and `k1`, but not on `native`, `x86` and
+   `std/cost/native`, and it leaves some proofs about words unfinished.
 7. The two kernels share their universe-level code.
 
 8. `heather check --cache` believes what is in the cache, except for damage and changes.

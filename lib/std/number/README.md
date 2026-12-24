@@ -116,7 +116,7 @@ theorem which_powers({ n: ℕ }, pos: 0 < n, { x: Mod(n) }, h: Invertible(x), k:
 **RSA.** For every message, also one that isn't coprime to the modulus.
 
 ```heather
-theorem rsa_again({ p, q, e, d: ℕ }, hp: Prime(p), hq: Prime(q), apart: ¬(p = q), key: e * d % ((p - 1) * (q - 1)) = 1, x: Mod(p * q)): (x ^ e) ^ d = x { rsa(hp, hq, apart, key, x) }
+theorem rsa_again(key: SecretKey, message: Mod(key.public().n)): key.decrypt(key.public().encrypt(message)) = message { key.decrypt_encrypt(message) }
 ```
 
 **Fast products mod `n`.** `redc` divides by `r` mod `n`, and never by `n`. With `r = 2^32` that is a shift.

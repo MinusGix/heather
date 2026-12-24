@@ -1,7 +1,7 @@
 # crc32: a table of constants, and a load that waits for another
 
-2026-12-24 11:13 UTC, commit 50e2567f4  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-24 14:16 UTC, commit 53cc62933  
+Intel(R) Xeon(R) Processor @ 2.80GHz, family 6 model 85, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 As fast as gcc, since each byte waits for the load before it. The table is computed in the source, stands in front of the code, and is found once, before the loop.
@@ -10,11 +10,11 @@ Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 7.49 (7.83) | 7.54 (7.86) | 7.45 (7.75) | 7.67 (7.86) |
-| 524,288 | 7.61 (8.13) | 7.73 (7.96) | 7.44 (7.94) | 7.86 (7.94) |
-| 16,777,216 | 7.98 (8.64) | 7.87 (8.28) | 7.96 (8.02) | 7.99 (8.25) |
-| instructions | 10.03 | 9.03 | 9.03 | 6.55 |
-| bytes of code | 1094 | 51 | 51 | 132 |
+| 16,384 | 8.02 (8.08) | 8.12 (8.12) | 8.07 (8.12) | 7.91 (7.95) |
+| 524,288 | 8.21 (8.49) | 8.24 (8.28) | 8.23 (8.26) | 7.83 (8.25) |
+| 16,777,216 | 8.36 (8.78) | 8.39 (8.45) | 8.37 (8.55) | 8.20 (9.60) |
+| instructions | 10.04 | 9.03 | 9.03 | 6.55 |
+| bytes of code | 1100 | 51 | 51 | 132 |
 
 ## Heather, `crc32` is measured
 
@@ -450,7 +450,7 @@ L4:
           push rdi
           ficom WORD PTR [rdi+rdi*4+0x67]
           fldenv [rbx]
-          cs jp 402509 <crc32+0x49>
+          cs jp 402509 <crc32+0x3>
           mov bl,0xb8
           rex.WX (bad)
           (bad)
@@ -462,9 +462,10 @@ L4:
           or al,0xc3
           sbb ebx,edi
           add eax,0x2ef8d5a
-          .byte 0x2d
-a call starts here:
-       ·  lea rax,[rip+0xfffffffffffffbf9]
+          sub eax,0xf9058d48
+          sti
+          (bad)
+          (bad)
        ·  mov ecx,0x0
        ·  mov edx,0xffffffff
        ·  cmp rcx,rsi
@@ -484,7 +485,10 @@ L6:
        ·  not edx
        ·  mov rax,rdx
        ·  ret
-          cs nop WORD PTR [rax+rax*1+0x0]
+a call starts here:
+       ·  cld
+       ·  jmp <crc32.before+0x400>
+          nop DWORD PTR [rax+0x0]
 ```
 
-`instructions` in bench/programs.toml is 10.03 for this machine code.
+`instructions` in bench/programs.toml is 10.04 for this machine code.

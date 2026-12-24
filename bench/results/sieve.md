@@ -1,20 +1,20 @@
 # sieve: stores with a stride, in a loop inside a loop
 
-2026-12-24 11:13 UTC, commit 50e2567f4  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-24 14:16 UTC, commit 53cc62933  
+Intel(R) Xeon(R) Processor @ 2.80GHz, family 6 model 85, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-The inner loop is as short as gcc's, but for the number to store, which goes [through a register](../../issues/native-store-a-constant.md) in each round. The source tests the step in two parts, `n - i` and then `p < n - i`, since `i + p` could wrap. The optimizer computes `n - i` once, before the loop. The loops for 2 and 3 are there a second time, where the optimizer wrote out known rounds.
+The inner loop is as short as gcc's, but for the number to store, which goes [through a register](../../issues/native-store-a-constant.md) in each round. The source tests the step in two parts, `n - i` and then `p < n - i`, since `i + p` could wrap. The optimizer computes `n - i` once, before the loop. The loops for 2 and 3 are there a second time, where the optimizer wrote out known rounds. **This was written for older machine code, with 7.48 instructions.**
 
 Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 1.45 (1.53) | 1.74 (1.78) | 1.75 (1.77) | 1.84 (1.84) |
-| 524,288 | 3.17 (3.68) | 3.38 (3.47) | 3.42 (3.47) | 3.47 (3.74) |
-| 16,777,216 | 11.92 (12.46) | 12.46 (12.58) | 12.20 (12.84) | 12.00 (12.71) |
-| instructions | 7.48 | 5.90 | 5.93 | 8.93 |
-| bytes of code | 391 | 78 | 152 | 159 |
+| 16,384 | 2.35 (4.18) | 1.92 (3.50) | 1.82 (1.88) | 3.52 (3.52) |
+| 524,288 | 3.59 (6.02) | 3.25 (4.59) | 3.09 (3.25) | 4.68 (4.68) |
+| 16,777,216 | 10.84 (30.64) | 16.29 (26.04) | 14.77 (25.85) | 15.11 (22.22) |
+| instructions | 6.06 | 5.90 | 5.93 | 8.93 |
+| bytes of code | 359 | 78 | 152 | 159 |
 
 ## Heather
 
@@ -78,24 +78,22 @@ L1:                                                ·  cmp rsi,0x4
        ·  cmp rcx,rax                       L2:
        ·  jae L3                                0.03  cmp BYTE PTR [rdi+rdx*1],0x0
 L2:                                             0.03  je L5
-    0.50  mov r8d,0x1                           0.02  add rdx,0x1
-    0.50  mov BYTE PTR [rdi+rcx*1],r8b          0.02  mov rax,rdx
-    0.50  add rcx,0x2                           0.02  imul rax,rdx
-    0.50  cmp rcx,rax                           0.02  cmp rax,rsi
-    0.50  jb L2                                 0.02  jb L2
-L3:                                         L3:
-       ·  mov eax,0x1                              ·  ret
-       ·  mov BYTE PTR [rdi+rcx*1],al                 nop
-       ·  mov rax,rdi                       L4:
-       ·  mov rcx,rsi                           1.42  mov BYTE PTR [rdi+rax*1],0x1
-       ·  jmp L5                                1.42  add rax,rdx
-L4:                                         L5:
-          mov rax,rdi                           1.43  cmp rax,rsi
-          mov rcx,rsi                           1.43  jb L4
-L5:                                             0.01  jmp L1
-       ·  mov esi,0x9                                 xchg ax,ax
-       ·  cmp rsi,rdx
-       ·  jae L16
+    0.50  mov BYTE PTR [rdi+rcx*1],0x1          0.02  add rdx,0x1
+    0.50  add rcx,0x2                           0.02  mov rax,rdx
+    0.50  cmp rcx,rax                           0.02  imul rax,rdx
+    0.50  jb L2                                 0.02  cmp rax,rsi
+L3:                                             0.02  jb L2
+       ·  mov BYTE PTR [rdi+rcx*1],0x1      L3:
+       ·  mov rax,rdi                              ·  ret
+       ·  mov rcx,rsi                                 nop
+       ·  jmp L5                            L4:
+L4:                                             1.42  mov BYTE PTR [rdi+rax*1],0x1
+          mov rax,rdi                           1.42  add rax,rdx
+          mov rcx,rsi                       L5:
+L5:                                             1.43  cmp rax,rsi
+       ·  mov esi,0x9                           1.43  jb L4
+       ·  cmp rsi,rdx                           0.01  jmp L1
+       ·  jae L16                                     xchg ax,ax
        ·  movzx esi,BYTE PTR [rax+0x3]
        ·  cmp sil,0x0
        ·  jne L8
@@ -104,14 +102,12 @@ L5:                                             0.01  jmp L1
        ·  cmp rdi,rsi
        ·  jae L7
 L6:
-    0.33  mov r8d,0x1
-    0.33  mov BYTE PTR [rax+rdi*1],r8b
+    0.33  mov BYTE PTR [rax+rdi*1],0x1
     0.33  add rdi,0x3
     0.33  cmp rdi,rsi
     0.33  jb L6
 L7:
-       ·  mov esi,0x1
-       ·  mov BYTE PTR [rax+rdi*1],sil
+       ·  mov BYTE PTR [rax+rdi*1],0x1
 L8:
        ·  mov esi,0x4
        ·  mov edi,0x1
@@ -132,14 +128,12 @@ L9:
     0.01  cmp rdi,r8
     0.01  jae L11
 L10:
-    0.58  mov r9d,0x1
-    0.58  mov BYTE PTR [rax+rdi*1],r9b
+    0.58  mov BYTE PTR [rax+rdi*1],0x1
     0.58  add rdi,rsi
     0.58  cmp rdi,r8
     0.58  jb L10
 L11:
-    0.01  mov r8d,0x1
-    0.01  mov BYTE PTR [rax+rdi*1],r8b
+    0.01  mov BYTE PTR [rax+rdi*1],0x1
 L12:
     0.03  add rsi,0x1
     0.03  mov edi,0x1
@@ -173,6 +167,7 @@ L20:
        ·  setbe al
        ·  ret
 a call starts here:
+       ·  cld
        ·  call L20
        ·  cmp eax,0x0
        ·  jne L1
@@ -180,4 +175,4 @@ a call starts here:
           nop WORD PTR [rax+rax*1+0x0]
 ```
 
-`instructions` in bench/programs.toml is 7.48 for this machine code.
+`instructions` in bench/programs.toml is 6.06 for this machine code.

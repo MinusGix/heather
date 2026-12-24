@@ -58,7 +58,7 @@ namespace Elf {
     fn keep_words(ps: List<Nat>) → Nat → List<Native::Ins> {
         match ps {
             Nil => λ _ => Nil,
-            Cons(p, _) with (rest) => λ k => Cons(Native::Ins::store(Size::b64, Native::Ref::mk(9, None, BitVec::ofNat(k)), p), rest(8 + k))
+            Cons(p, _) with (rest) => λ k => Cons(Native::Ins::store(Size::b64, Native::Ref::mk(9, None, BitVec::ofNat(k)), Native::Arg::at_(p)), rest(8 + k))
         }
     }
 
@@ -116,13 +116,19 @@ namespace Elf {
     // ## Registers in memory
     theorem no_index(a, x: Bits(64)): (a + 0) + x = a + x { map_eq(λ(a: Bits(64)) => a + x, _, _, Linear::plus_zero(a)) }
 
-    // Where the store with number `k` goes.
-    theorem kept_at(s: Native::Mach, home: Linear, base: s.at(9) = home, k: Nat): Native::ref_address(s, Native::Ref::mk(9, None, BitVec::ofNat(k))) = BitVec::add(home, BitVec::ofNat(k)) { chain(no_index(s.at(9), _), map_eq(λ(a: Linear) => BitVec::add(a, BitVec::ofNat(k)), _, _, base)) }
+    // Where the store `k` bytes on goes.
+    theorem kept_at(s: Native::Mach, home: Linear, base: s.at(9) = home, k: Nat, small: k < 2147483648): Native::ref_address(s, Native::Ref::mk(9, None, BitVec::ofNat(k))) = BitVec::add(home, BitVec::ofNat(k)) { chain(no_index(s.at(9), _), cong_args(λ(a: Linear)(d: Bits(64)) => BitVec::add(a, d), base, Native::small_far(k, small))) }
 
-    theorem words_kept(home: Linear, ps: List<Nat>): (k: Nat) → (s: Native::Mach) → s.at(9) = home → Native::after_all(keep_words(ps)(k))(s) = Native::Mach::mk(s.at, Native::Memory::mk(Bytewise::store(s.mem.bytes, home, k, map(ps, s.at)), s.mem.world)) {
+    theorem later_fits(k, n, m: Nat, h: k + 8 * Succ(n) <= m): 8 + k + 8 * n <= m { by omega }
+
+    theorem first_fits(k, n, m: Nat, h: k + 8 * Succ(n) <= m): k + 8 <= m { by omega }
+
+    theorem starts_below(k, n, m: Nat, h: k + 8 * Succ(n) <= m): k < m { by omega }
+
+    theorem words_kept(home: Linear, ps: List<Nat>): (k: Nat) → k + 8 * len(ps) <= 2147483648 → (s: Native::Mach) → s.at(9) = home → Native::after_all(keep_words(ps)(k))(s) = Native::Mach::mk(s.at, Native::Memory::mk(Bytewise::store(s.mem.bytes, home, k, map(ps, s.at)), s.mem.world)) {
         match ps {
-            Nil => λ _ _ _ => Refl(),
-            Cons(p, ps) with (ih) => λ k s base => chain(map_eq(λ(a: Linear) => Native::after_all(keep_words(ps)(8 + k))(Native::Mach::mk(s.at, Native::Memory::write(s.mem, 8, a, s.at(p)))), _, _, chain(kept_at(s, home, base, k), flip(Bytewise::spot_is(home, k)))), ih(8 + k, Native::Mach::mk(s.at, Native::Memory::write(s.mem, 8, Bytewise::spot(home, k), s.at(p))), base))
+            Nil => λ _ _ _ _ => Refl(),
+            Cons(p, ps) with (ih) => λ k low s base => chain(map_eq(λ(a: Linear) => Native::after_all(keep_words(ps)(8 + k))(Native::Mach::mk(s.at, Native::Memory::write(s.mem, 8, a, s.at(p)))), _, _, chain(kept_at(s, home, base, k, starts_below(k, _, _, low)), flip(Bytewise::spot_is(home, k)))), ih(8 + k, later_fits(k, _, _, low), Native::Mach::mk(s.at, Native::Memory::write(s.mem, 8, Bytewise::spot(home, k), s.at(p))), base))
         }
     }
 }

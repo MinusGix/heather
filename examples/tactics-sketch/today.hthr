@@ -9,7 +9,7 @@ import std::tactic::core::proof_context;
 // Where the names that the tactic needs are found. The elaborator looks them up.
 struct Names { one: Nat, mul: Nat, unit: Nat, letter: Nat, times: Nat, by_solving: Nat }
 
-// ## a · (1 · b) = b · a
+// ## a * (1 * b) = b * a
 
 struct Read { word: Expr, letters: List<Nat> }
 

@@ -1,7 +1,7 @@
 # copy_bytes: is a loop recognised as a copy?
 
-2026-12-24 11:13 UTC, commit 50e2567f4  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-24 14:16 UTC, commit 53cc62933  
+Intel(R) Xeon(R) Processor @ 2.80GHz, family 6 model 85, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 Five instructions copy one byte, and gcc sees that the loop is `memcpy`. One `rep movsb` would do the same.
@@ -10,11 +10,11 @@ Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 0.66 (0.67) | 0.02 (0.02) | 0.02 (0.02) | 0.02 (0.02) |
-| 524,288 | 0.67 (0.78) | 0.07 (0.07) | 0.07 (0.07) | 0.07 (0.07) |
-| 16,777,216 | 1.50 (1.71) | 0.24 (0.25) | 0.24 (0.27) | 0.25 (0.26) |
-| instructions | 5.13 | 0.10 | 0.10 | 0.09 |
-| bytes of code | 177 | 17 | 17 | 12 |
+| 16,384 | 0.99 (0.99) | 0.03 (0.03) | 0.03 (0.03) | 0.03 (0.03) |
+| 524,288 | 1.02 (1.06) | 0.07 (0.09) | 0.08 (0.09) | 0.07 (0.11) |
+| 16,777,216 | 1.19 (1.25) | 0.38 (0.55) | 0.44 (0.56) | 0.41 (0.57) |
+| instructions | 5.14 | 0.13 | 0.13 | 0.12 |
+| bytes of code | 178 | 17 | 17 | 12 |
 
 ## Heather
 
@@ -80,7 +80,7 @@ L2:                                          L1:
     1.00  mov BYTE PTR [rdi+rax*1],cl                  cs nop WORD PTR [rax+rax*1+0x0]
     1.00  add rax,0x1                                  nop DWORD PTR [rax+rax*1+0x0]
     1.00  cmp rax,r8                                ·  in .plt
-    1.00  jb L2                                  0.08  in __memcpy_avx512_unaligned_erms
+    1.00  jb L2                                  0.11  in __memcpy_evex_unaligned_erms
 L3:
        ·  mov rax,rdi
        ·  mov rdx,rsi
@@ -117,6 +117,7 @@ L7:
 L8:
        ·  ret
 a call starts here:
+       ·  cld
        ·  call L5
        ·  cmp eax,0x0
        ·  jne L9
@@ -127,7 +128,7 @@ L9:
        ·  jne L1
           ud2
           cs nop WORD PTR [rax+rax*1+0x0]
-          nop DWORD PTR [rax+rax*1+0x0]
+          nop DWORD PTR [rax+0x0]
 ```
 
-`instructions` in bench/programs.toml is 5.13 for this machine code.
+`instructions` in bench/programs.toml is 5.14 for this machine code.

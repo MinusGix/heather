@@ -1,11 +1,13 @@
 // What the compiler's language can hold: machine words, single bits, buffers of
-// words, and the things that a program is lent from outside.
+// words, the things that a program is lent from outside, and references to what others own.
 import std::core;
 import std::core::loop;
 import std::data::bitvec::core;
+import std::data::lanes::core::{ Lanes };
 import std::world::thing;
 import self::table;
 import self::outside;
+import self::owning::things;
 
 namespace Native {
     // The word sizes that a processor has.
@@ -25,12 +27,29 @@ namespace Native {
         }
     }
 
+    // What one lane has.
+    inductive LaneTy {
+        word(w: Width),
+        bit
+    }
+
     inductive Ty {
         word(w: Width),
         bit,
         buffer(w: Width),
         // It takes no register and no memory.
-        thing(k: Lent)
+        thing(k: Lent),
+        // Places, and all that they lead to. They are gone before machine code is made.
+        owning(k: Owning::Kind),
+        // `n` words or bits side by side.
+        lanes(n: Nat, k: LaneTy)
+    }
+
+    fn In_lane(k: LaneTy) → Sort {
+        match k {
+            word(w) => BitVec(bits(w)),
+            bit => Bool
+        }
     }
 
     fn Val(t: Ty) → Sort {
@@ -38,7 +57,9 @@ namespace Native {
             word(w) => BitVec(bits(w)),
             bit => Bool,
             buffer(w) => List<BitVec(bits(w))>,
-            thing(_) => Thing
+            thing(_) => Thing,
+            owning(k) => Owning::Held(k),
+            lanes(n, k) => Lanes<In_lane(k), n>
         }
     }
 
@@ -72,10 +93,67 @@ namespace Native {
         }
     }
 
-    fn at_lent(a, b: Lent, p: Option<a = b>) → Option<Ty::thing(a) == Ty::thing(b)> {
+    fn at_lent(a, b: Lent, p: Option<a == b>) → Option<Ty::thing(a) == Ty::thing(b)> {
         match p {
             None => None,
-            Some(p) => Some(J(|x: Lent, _: a = x| Ty::thing(a) == Ty::thing(x), Refl(), p))
+            Some(p) => Some(J(|x: Lent, _: a == x| Ty::thing(a) == Ty::thing(x), Refl(), p))
+        }
+    }
+
+    fn at_lane_ty(a, b: Width, p: Option<a == b>) → Option<LaneTy::word(a) == LaneTy::word(b)> {
+        match p {
+            None => None,
+            Some(p) => Some(J(|x: Width, _: a == x| LaneTy::word(a) == LaneTy::word(x), Refl(), p))
+        }
+    }
+
+    fn same_lane_ty(k, l: LaneTy) → Option<k == l> {
+        match k {
+            word(a) => match l {
+                word(b) => at_lane_ty(a, b, same_width(a, b)),
+                _ => None
+            },
+            bit => match l {
+                bit => Some(Refl()),
+                _ => None
+            }
+        }
+    }
+
+    fn at_next(n, m: Nat, p: Option<n == m>) → Option<Succ(n) == Succ(m)> {
+        match p {
+            None => None,
+            Some(p) => Some(J(|x: Nat, _: n == x| Succ(n) == Succ(x), Refl(), p))
+        }
+    }
+
+    fn same_count(n: Nat) → (m: Nat) → Option<n == m> {
+        match n {
+            Zero => |m| match m {
+                Zero => Some(Refl()),
+                Succ(_) => None
+            },
+            Succ(n) with (ih) => |m| match m {
+                Zero => None,
+                Succ(m) => at_next(n, m, ih(m))
+            }
+        }
+    }
+
+    fn at_lanes(n, m: Nat, k, l: LaneTy, p: Option<n == m>, q: Option<k == l>) → Option<Ty::lanes(n, k) == Ty::lanes(m, l)> {
+        match p {
+            None => None,
+            Some(p) => match q {
+                None => None,
+                Some(q) => Some(J(|x: Nat, _: n == x| Ty::lanes(n, k) == Ty::lanes(x, l), J(|y: LaneTy, _: k == y| Ty::lanes(n, k) == Ty::lanes(n, y), Refl(), q), p))
+            }
+        }
+    }
+
+    fn at_kind(a, b: Owning::Kind, p: Option<a == b>) → Option<Ty::owning(a) == Ty::owning(b)> {
+        match p {
+            None => None,
+            Some(p) => Some(J(|x: Owning::Kind, _: a == x| Ty::owning(a) == Ty::owning(x), Refl(), p))
         }
     }
 
@@ -96,6 +174,14 @@ namespace Native {
             thing(a) => match u {
                 thing(b) => at_lent(a, b, Lent::same_(a, b)),
                 _ => None
+            },
+            owning(a) => match u {
+                owning(b) => at_kind(a, b, Owning::same_kind(a, b)),
+                _ => None
+            },
+            lanes(n, k) => match u {
+                lanes(m, l) => at_lanes(n, m, k, l, same_count(n)(m), same_lane_ty(k, l)),
+                _ => None
             }
         }
     }
@@ -109,12 +195,28 @@ namespace Native {
         }
     }
 
+    theorem same_lane_ty_self(k: LaneTy): same_lane_ty(k, k) == Some(Refl()) {
+        match k {
+            word(a) => cong(at_lane_ty(a, a), same_width(a, a), Some(Refl()), same_width_self(a)),
+            bit => Refl()
+        }
+    }
+
+    theorem same_count_self(n: Nat): same_count(n)(n) == Some(Refl()) {
+        match n {
+            Zero => Refl(),
+            Succ(n) with (ih) => cong(at_next(n, n), same_count(n)(n), Some(Refl()), ih)
+        }
+    }
+
     theorem same_ty_self(t: Ty): same_ty(t, t) == Some(Refl()) {
         match t {
             word(a) => cong(at_width(Ty::word, a, a), same_width(a, a), Some(Refl()), same_width_self(a)),
             bit => Refl(),
             buffer(a) => cong(at_width(Ty::buffer, a, a), same_width(a, a), Some(Refl()), same_width_self(a)),
-            thing(a) => cong(at_lent(a, a), Lent::same_(a, a), Some(Refl()), Lent::same_self(a))
+            thing(a) => cong(at_lent(a, a), Lent::same_(a, a), Some(Refl()), Lent::same_self(a)),
+            owning(a) => cong(at_kind(a, a), Owning::same_kind(a, a), Some(Refl()), Owning::same_kind_self(a)),
+            lanes(n, k) => cong_args(|p, q| at_lanes(n, n, k, k, p, q), same_count_self(n), same_lane_ty_self(k))
         }
     }
 

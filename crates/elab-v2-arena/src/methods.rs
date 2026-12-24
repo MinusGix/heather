@@ -44,7 +44,7 @@ impl Elab<'_, '_> {
         // Something has to have a name at the end.
         let mut end = self.a.zonk(ty)?;
         while let Pi(_, rest) = self.a.get(end) { end = rest; }
-        if !matches!(self.a.head_of(end), Global(..)) { return Ok((x, ty)) }
+        if !matches!(self.a.head_of(end), Global(..) | Id(..)) { return Ok((x, ty)) }
         self.fill_rest(obj, (x, ty))
     }
 

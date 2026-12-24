@@ -43,7 +43,7 @@ inst fn laid_u64() → LaidCodec<BitVec(64)> {
     })
 }
 
-inst fn laid_array<A>({ n: Nat }, inst item: LaidCodec<A>) → LaidCodec<Vector<A>(n)> { LaidCodec::mk(λ e => Stored::array(item.codec(e), n)) }
+inst fn laid_array<A>({ n: Nat }, inst item: LaidCodec<A>) → LaidCodec<[A; n]> { LaidCodec::mk(λ e => Stored::array(item.codec(e), n)) }
 
 fn laid_derive<A>(endian: Endian, inst c: LaidCodec<A>) → Stored<A> { c.codec(endian) }
 

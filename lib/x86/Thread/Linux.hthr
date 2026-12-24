@@ -7,8 +7,7 @@
 // It may never come back from any call. A call that Linux starts again by itself, as after a stop of the
 // process, is one call, and the thread is away until it is answered. The thread has no handlers for
 // signals: with one it would be back somewhere else.
-import std::core::bool::{ impossible_ft };
-import std::core::loop::{ chain, flip };
+import std::core::loop::{ chain };
 import std::num;
 import std::tactic::ground;
 import std::world::thing;
@@ -19,7 +18,6 @@ import x86::Init::Basic;
 import x86::State::Regs;
 import x86::Std::BitVec;
 import x86::Std::List;
-import x86::Thread::Ends::{ Views };
 import x86::Thread::SysCall;
 import x86::Thread::Talks;
 import x86::Thread::Tree;
@@ -46,9 +44,17 @@ namespace Linux {
         }
     }
 
+    // Which bytes of the thread a call reads: as many as a word says from an address on, or a name with a zero
+    // at its end.
+    inductive Look {
+        counted(start, size: Gpr),
+        name(start: Gpr),
+    }
+
     // One of its calls.
     record Service {
         number: Nat,
+        looks: List<Look>,
         fills: Fills,
         returns: Bool,
     }
@@ -57,23 +63,23 @@ namespace Linux {
     fn services → List<Service> {
         [
             // read(file, start, size)
-            Service(number = 0, fills = Fills::counted(Gpr::rsi, Gpr::rdx), returns = true),
+            Service(number = 0, looks = Nil, fills = Fills::counted(Gpr::rsi, Gpr::rdx), returns = true),
             // write(file, start, size)
-            Service(number = 1, fills = Fills::nothing, returns = true),
+            Service(number = 1, looks = [Look::counted(Gpr::rsi, Gpr::rdx)], fills = Fills::nothing, returns = true),
             // close(file)
-            Service(number = 3, fills = Fills::nothing, returns = true),
+            Service(number = 3, looks = Nil, fills = Fills::nothing, returns = true),
             // fsync(file)
-            Service(number = 74, fills = Fills::nothing, returns = true),
+            Service(number = 74, looks = Nil, fills = Fills::nothing, returns = true),
             // clock_gettime(clock, start)
-            Service(number = 228, fills = Fills::some(Gpr::rsi, 16), returns = true),
+            Service(number = 228, looks = Nil, fills = Fills::some(Gpr::rsi, 16), returns = true),
             // exit_group(status)
-            Service(number = 231, fills = Fills::nothing, returns = false),
+            Service(number = 231, looks = Nil, fills = Fills::nothing, returns = false),
             // openat(folder, name, flags, mode)
-            Service(number = 257, fills = Fills::nothing, returns = true),
+            Service(number = 257, looks = [Look::name(Gpr::rsi)], fills = Fills::nothing, returns = true),
             // unlinkat(folder, name, flags)
-            Service(number = 263, fills = Fills::nothing, returns = true),
+            Service(number = 263, looks = [Look::name(Gpr::rsi)], fills = Fills::nothing, returns = true),
             // renameat(folder, name, folder, name)
-            Service(number = 264, fills = Fills::nothing, returns = true)
+            Service(number = 264, looks = [Look::name(Gpr::rsi), Look::name(Gpr::r10)], fills = Fills::nothing, returns = true)
         ]
     }
 
@@ -112,17 +118,64 @@ namespace Linux {
         }
     }
 
-    fn asked(number: Bits(64), word: Gpr → Bits(64), mem: Bytewise) → Request {
-        if beq(number, bv(1, 64)) {
-            Request::write(word(Gpr::rdi), bytes(mem, word(Gpr::rsi), Bits::toNat(word(Gpr::rdx))))
-        } else if beq(number, bv(0, 64)) {
-            Request::read(word(Gpr::rdi), Bits::toNat(word(Gpr::rdx)))
-        } else if beq(number, bv(231, 64)) {
-            Request::exit(word(Gpr::rdi))
-        } else {
-            Request::other(number, List::map(word, [Gpr::rdi, Gpr::rsi, Gpr::rdx, Gpr::r10, Gpr::r8, Gpr::r9]))
+    // The bytes from `start` up to a zero, or `most` of them.
+    fn name(mem: Bytewise, start: Linear, most: Nat) → List<Byte> {
+        match most generalizing (start) {
+            Zero => Nil,
+            Succ(_) with (rest) => if beq(mem(start), bv(0, 8)) { Nil } else { Cons(mem(start), rest(start + bv(1, 64))) }
         }
     }
+
+    // Linux looks at so many bytes of a name, and refuses it if the end isn't among them.
+    fn longest → Nat { 4096 }
+
+    fn Look::text(look: Look, word: Gpr → Bits(64), mem: Bytewise) → List<Byte> {
+        match look {
+            counted(start, size) => bytes(mem, word(start), Bits::toNat(word(size))),
+            name(start) => Linux::name(mem, word(start), longest)
+        }
+    }
+
+    fn looks(number: Bits(64)) → List<Look> {
+        match service(number) {
+            Some(s) => s.looks,
+            None => Nil
+        }
+    }
+
+    // AT_FDCWD, as a word of 32 bits: the folder that the program is in.
+    fn here → Bits(64) { bv(0xFFFF_FF9C, 64) }
+
+    // O_RDONLY and O_CLOEXEC: to read it, and not for programs that this one starts.
+    fn to_read → Bits(64) { bv(0x80000, 64) }
+
+    fn first_text(texts: List<List<Byte>>) → List<Byte> {
+        match texts {
+            Nil => Nil,
+            Cons(t, _) => t
+        }
+    }
+
+    // A call by its number, the six words that it can have, and the texts that it shows.
+    fn said(number, rdi, rsi, rdx, r10, r8, r9: Bits(64), texts: List<List<Byte>>) → Request {
+        if beq(number, bv(1, 64)) {
+            Request::write(rdi, first_text(texts))
+        } else if beq(number, bv(0, 64)) {
+            Request::read(rdi, Bits::toNat(rdx))
+        } else if beq(number, bv(257, 64)) && beq(rdi, here) && beq(rdx, to_read) {
+            Request::open(first_text(texts))
+        } else if beq(number, bv(3, 64)) {
+            Request::close(rdi)
+        } else if beq(number, bv(228, 64)) {
+            Request::time(rdi)
+        } else if beq(number, bv(231, 64)) {
+            Request::exit(rdi)
+        } else {
+            Request::other(number, [rdi, rsi, rdx, r10, r8, r9], texts)
+        }
+    }
+
+    fn asked(number: Bits(64), word: Gpr → Bits(64), mem: Bytewise) → Request { said(number, word(Gpr::rdi), word(Gpr::rsi), word(Gpr::rdx), word(Gpr::r10), word(Gpr::r8), word(Gpr::r9), List::map(λ look => Look::text(look, word, mem), looks(number))) }
 
     fn Sight::request(s: Sight) → Request { asked(Table::get(s.gpr, Gpr::rax), Table::get(s.gpr), s.mem) }
 

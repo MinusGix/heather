@@ -45,6 +45,12 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   `K.inv(x, h)` takes a proof of your own. See [the design](language/division-design.md).
 - `m + 1` is a pattern for `Succ(m)`, and `m + 2` for `Succ(Succ(m))`. As an expression, `m + 1` is still
   a sum, and the goal in that arm shows `Succ(m)`. `ℕ` can be written for `Nat`.
+- `h.symm` turns `h: a = b` into `b = a`, and `h.trans(g)` joins two proofs, where the second begins as the
+  first ends. Both work for `=`, `≈` and `↔`, `h.symm` for `≠`, and otherwise for the relations that a `calc` can
+  turn or join: from `h: a < b` and `g: b <= c`, `h.trans(g)` proves `a < c`. For more than two steps write a `calc`.
+  Like other theorems that take nothing more, `h.symm` has no `()`.
+- Where `b = a` is expected, `h: a = b` is enough, if both sides are known at that point. Only a whole equation
+  is turned, and not one inside of what is expected. `rw(h)` keeps its direction, and `rw(-h)` goes backwards.
 - After `have h: P := …;` the name `h` stands for some proof of `P`, and nothing sees
   which one. The proof is checked once, however often `h` is used. That matters most where
   a value contains it, as in `K.inv(c + 1, Inr(pos))`. `let` keeps the value, and each use
@@ -64,6 +70,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   field builds that field, so `∃ x: Nat, P(x) ∧ Q(x)` takes three values. `(a, b)`
   is for plain pairs.
 - `∀ x, y: Nat, P(x, y)` and `∃ x, y: Nat, P(x, y)` bind several names of one type.
+- `by decide` computes the answer of a question without variables, such as `7 < 100 ∧ ¬([1, 2] = [1, 3])`. It
+  uses the test that `if` uses, and says whether the claim is false or has no test.
 - `by bv_decide` proves claims about words of a known size and about single bits:
   arithmetic, masks, shifts, slices, carries, signed and unsigned comparisons. It uses
   the hypotheses in scope and shows values for a false claim. Put
@@ -136,8 +144,9 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
     theorem itself, `t(k, by omega)`, reads better.
 - `generalizing (acc)` after the value is only for `with (ih)`, and for something that doesn't mention the
   value, so that `ih` holds for any `acc`. For a fact about the value it does nothing.
-- In a function, don't write `_ => t` in a `match t` that has `with (ih)`: in the recursive results `t` is the
-  outermost value ([issue](../issues/match-with-ih-names-outer-value.md)). Write the pattern again, or call the function itself.
+- In a function, an arm of `match t` that uses `with (ih)` can't name `t`: `ih` was made with the `t` from outside, so
+  `_ => t` wouldn't mean the value at this point. Call the function itself, `one(u) => f(u)`, or write `let whole := t;`
+  before the `match` if you mean the outer one. With `generalizing` or a fact about `t` in scope, `t` is the value at this point.
 - `P ∧ Q`, `P ∨ Q` and `P ↔ Q` are `And<P, Q>`, `Or<P, Q>` and `Iff<P, Q>`. With
   `h: P ↔ Q`, `h.mp` goes from left to right and `h.mpr` back. `&&` and `||` are
   for `Bool`.
@@ -168,6 +177,18 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
 - With `hf: Deriv(d, f, p)`, `hf.add(hg)` is `Deriv::add(hf, hg)`, also when `Deriv` only stands
   for a `∀` or an `∧`. The value before the dot fills the first parameter that is about `Deriv`.
   Leave `()` out when there is nothing in it: `hf.neg`.
+- `∀ i < n, P(i)` is `∀ i: ℕ, i < n → P(i)`, and `∃ i < n, P(i)` is `∃ i: ℕ, i < n ∧ P(i)`: the same terms, so a proof is `λ i inside => …` or `⟨i, inside, h⟩`. `<=` and
+  `∈` work too, as in `∀ x ∈ xs, P(x)`. The variable has the type of its bound, or of what is in the set. After `∀`, `P(i)` knows that `i` is inside, so `∀ i < len(xs), xs[i] = 0` finds
+  the proof for `xs[i]`. After `∃` it doesn't, since the second half of an `∧` can't use the first. Goals show both.
+- Where a proposition is expected, a test says that it is true: `h: g.edge(a, b)` is `h: g.edge(a, b) = true`, the same term, so `rw(h)` and `ground` work as before. Goals show it
+  without `= true` too. The signs there are `∧`, `∨` and `¬`. `&&`, `||` and `!` are for tests, and refused in a statement.
+- `a ∈ s`, `a ∉ s`, `s ∪ t`, `s ∩ t`, `s ∖ t` and `s ⊆ t` are calls of the functions that the type of `s` declares for them, such as
+  `fn has as ∈(s: FinSet<A>, a: A) → Bool`. So `a ∈ s` is `s.has(a)`: a test in a program, and in a statement that it is true. `rw`, `ground` and theorems see the call. `∩` and `∖`
+  bind tighter than `∪`. For a list, `x ∈ xs` is `Mem(x, xs)` from `std::data::list::annotate`. In an editor that uses `heather lsp`, type `\in`, `\cup`, `\cap`, `\setminus` or `\subseteq`.
+- `∑ x ∈ s, f(x)` is `s.sum(λ x => f(x))`, for every type that has a `sum`, and `∏ x ∈ s, f(x)` is `s.prod(…)`.
+- `[1, 2]` is a list, and a set where a set is expected: in `let s: Set<ℕ> := [1, 2];`, as an argument, and beside another set, as in `s ∪ [1, 2]`. An
+  instance of `Operator::FromList<Set<A>, A>` says how the type is made from a list. Goals show the function that made it. Where nothing says which is meant, as in
+  `[1, 2] ⊆ [1]`, write `([1, 2]: Set<ℕ>)`.
 - `d ∣ n` says that `d` divides `n`, on `ℕ`, `Int` and any type with an instance of `Divisibility`. The sign is
   U+2223, not the `|` of the keyboard. In an editor that uses `heather lsp`, type `\dvd`. It binds like `=` and `<`:
   `d ∣ a + b` is `d ∣ (a + b)`. On `ℕ` it computes, so `7 ∣ 1001 { Refl() }` checks and
@@ -198,6 +219,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   bit, and `by rw(…)` can run out of steps.
 - `"Hi"` is a `String` and `'é'` a `Char`, with `import std::text::string;`. `b"Hi\n"` is a list of
   bytes, `List<BitVec(8)>`, and `b'H'` one byte, with `import std::data::bitvec::core;`.
+- `generate decidable_eq(Color);` after a type of your own makes `a == b`, `if a = b` and `by decide` work for its
+  values ([examples](../crates/k1-cli/tests/equality.hthr)). A field can have any type that is compared like this. If the type has parameters, a function that compares its values asks for `<A: DecEq>`.
 - `designation & := Class::method;` lets an operator work on your own types. It
   accepts `+ - * / % & | ^ << >> < <= ! && ||` and a few more.
 
@@ -305,6 +328,8 @@ fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= len(xs)) → u64 {
 - **`xs[i]`** takes a number or a word, reads, and with `xs[i] := v;` writes. `omega` finds that `i` is in range from
   the tests around it and the hypotheses. If it can't, the error shows values for which it isn't: `counterexample to
   i.toNat() < len(xs)`. In `a && xs[i] == 0`, the second part knows that `a` holds.
+  If a hypothesis `h` says exactly that `i` is in range, `h` is the proof, so `xs[i]` is `at(xs, i, h)`. Of several,
+  the first counts. An argument with `:= by omega` that a call leaves out is found in the same way.
 - `omega` knows how words count: that `i < n` keeps `i + 1` from wrapping, what `/`, `%`, `&` and shifts bound, and that
   words with the same number are equal. It also uses what you proved before with `have h: i.toNat() < len(xs) := …;`.
 - `for i in n` counts from 0 to a number or a word. In the body it knows `i < n`. `for x in xs` goes over a list,
@@ -312,6 +337,9 @@ fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= len(xs)) → u64 {
   ([std::core::source](../lib/std/core/source.hthr)).
 - `Buffer(A, n)` is a list with room for `n` elements. Use it for a list that a loop writes to: the bound of `out[i]` is
   `i < n` in every round, whatever was stored before.
+- `[A; n]`, short for `Array<A, n>`, is a list of exactly `n` items ([array.hthr](../lib/std/data/vec/array.hthr)).
+  `Array::of([2, 3, 5])` makes one. It has `v[i]`, `v[i] := x`, `v.put(i, x)`, `v.push(x)` and `v.rev()`, and `v.value`
+  is the list. No call takes the length, since the type says it. `v.cast()` turns a `[A; n + 2]` into a `[A; 2 + n]`.
 
 **Your own type** gets these from an instance of a class in [operators.hthr](../lib/std/num/operators.hthr), such as
 `Operator::Add`, `Operator::Literal`, `Operator::Index`, `Operator::Position` for a type that counts something, and

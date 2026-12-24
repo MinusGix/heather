@@ -10,6 +10,7 @@ export import self::path;
 export import self::solve;
 export import std::finite::sum;
 import std::core::condition;
+import std::core::loop;
 import std::tactic::ground;
 
 // Values with a smallest one, `bottom`, and a smallest one above any two, `join`.
@@ -25,7 +26,7 @@ class Joined<L: Domain> {
 
 namespace FinSet<A: Compare> {
     instance Joined<FinSet<A>> {
-        bottom := FinSet::empty,
+        bottom := [],
         join := FinSet::union,
         bottom_le := FinSet::empty_le,
         le_join_left := FinSet::le_union_left,
@@ -44,7 +45,7 @@ fn List::joined<A, L: Joined>(xs: List<A>, f: A → L) → L {
 }
 
 namespace List<A, L: Joined> {
-    theorem le_joined(xs: List<A>, f: A → L, a: A): Mem(a, xs) → f(a) <= xs.joined(f) {
+    theorem le_joined(xs: List<A>, f: A → L, a: A): a ∈ xs → f(a) <= xs.joined(f) {
         match xs {
             Nil => λ none => match none {},
             Cons(b, t) with (ih) => λ m => match m {
@@ -57,7 +58,7 @@ namespace List<A, L: Joined> {
         }
     }
 
-    theorem joined_le(xs: List<A>, f: A → L, y: L): (∀ a: A, Mem(a, xs) → f(a) <= y) → xs.joined(f) <= y {
+    theorem joined_le(xs: List<A>, f: A → L, y: L): (∀ a ∈ xs, f(a) <= y) → xs.joined(f) <= y {
         match xs {
             Nil => λ _ => L.bottom_le(y),
             Cons(b, t) with (ih) => λ h => L.join_le(h(b, Inl(Refl())), ih(λ a m => h(a, Inr(m))))
@@ -65,10 +66,10 @@ namespace List<A, L: Joined> {
     }
 }
 
-theorem List::has_joined<A, B: Compare>(xs: List<A>, f: A → FinSet<B>, b: B): xs.joined(f).has(b) = true → (∃ a: A, Mem(a, xs) ∧ (f(a)).has(b) = true) {
+theorem List::has_joined<A, B: Compare>(xs: List<A>, f: A → FinSet<B>, b: B): b ∈ xs.joined(f) → (∃ a ∈ xs, b ∈ f(a)) {
     match xs {
         Nil => λ none => impossible_ft(none),
-        Cons(a, t) with (ih) => λ m => if here: (f(a)).has(b) = true { ⟨a, Inl(Refl()), here⟩ } else {
+        Cons(a, t) with (ih) => λ m => if here: b ∈ f(a) { ⟨a, Inl(Refl()), here⟩ } else {
             let ⟨c, there, m⟩ := ih(by ground(FinSet::has_union(f(a), t.joined(f), b), m, here));
             ⟨c, Inr(there), m⟩
         }
@@ -81,19 +82,19 @@ struct Table<V: Compare, L: Joined> {
 }
 
 namespace Table<V: Compare, L: Joined> {
-    fn at(x: Table<V, L>, a: V) → L { (x.entries.get(a)).unwrap_or(L.bottom) }
+    fn at(x: Table<V, L>, a: V) → L { x.entries.get(a).unwrap_or(L.bottom) }
 
     fn of(s: FinSet<V>, f: V → L) → Table<V, L> { Table { entries: FinMap::tabulate(s, f) } }
 
     fn empty → Table<V, L> { Table { entries: FinMap::empty } }
 
-    theorem at_of(s: FinSet<V>, f: V → L, a: V): of(s, f).at(a) = (if s.has(a) { f(a) } else { L.bottom }) {
+    theorem at_of(s: FinSet<V>, f: V → L, a: V): of(s, f).at(a) = (if a ∈ s { f(a) } else { L.bottom }) {
         by ground(FinMap::get_tabulate(s, f, a))
     }
 
-    theorem at_in({ s: FinSet<V> }, f: V → L, { a: V }, here: s.has(a) = true): of(s, f).at(a) = f(a) { by ground(at_of(s, f, a), here) }
+    theorem at_in({ s: FinSet<V> }, f: V → L, { a: V }, here: a ∈ s): of(s, f).at(a) = f(a) { by ground(at_of(s, f, a), here) }
 
-    theorem at_out({ s: FinSet<V> }, f: V → L, { a: V }, no: ¬(s.has(a) = true)): of(s, f).at(a) = L.bottom { by ground(at_of(s, f, a), Condition::is_false(_, no)) }
+    theorem at_out({ s: FinSet<V> }, f: V → L, { a: V }, no: a ∉ s): of(s, f).at(a) = L.bottom { by ground(at_of(s, f, a), Condition::is_false(_, no)) }
 
     fn le(x, y: Table<V, L>) → Sort { ∀ a: V, x.at(a) <= y.at(a) }
 
@@ -102,20 +103,20 @@ namespace Table<V: Compare, L: Joined> {
         lt := λ x y => Table::le(x, y) ∧ ¬Table::le(y, x),
     }
 
-    theorem at_other({ x: Table<V, L> }, { a: V }, no: ¬(x.entries.keys().has(a) = true)): x.at(a) = L.bottom {
+    theorem at_other({ x: Table<V, L> }, { a: V }, no: a ∉ x.entries.keys()): x.at(a) = L.bottom {
         by ground(FinMap::has_keys(x.entries, a), Condition::is_false(_, no))
     }
 
     // Either `x` is below `y`, or there is a node that shows it isn't.
     fn compare(x, y: Table<V, L>) → x <= y ∨ (∃ a: V, ¬(x.at(a) <= y.at(a))) {
-        match (x.entries.keys()).find(λ a => ¬(x.at(a) <= y.at(a)), λ a => Decide::not_dec) {
+        match x.entries.keys().find(λ a => ¬(x.at(a) <= y.at(a)), λ a => Decide::not_dec) {
             Inl(some) => Inr({
                 let ⟨a, _, no⟩ := some;
                 ⟨a, no⟩
             }),
             Inr(none) => Inl(λ a => if h: x.at(a) <= y.at(a) { h } else {
-                if key: x.entries.keys().has(a) = true { match none(a, key, h) {} } else {
-                    rw(at_other(key));
+                if key: a ∈ x.entries.keys() { match none(a, key, h) {} } else {
+                    rw(at_other(x := x, a := a, by ground(key)));
                     L.bottom_le(_)
                 }
             }),
@@ -135,12 +136,12 @@ namespace Table<V: Compare, L: Joined> {
     }
 }
 
-theorem Table::same_le<V: Compare, L: Joined>(s: FinSet<V>, y: L, a: V): (Table::of(s, λ _ => y)).at(a) <= y {
-    if here: s.has(a) = true {
+theorem Table::same_le<V: Compare, L: Joined>(s: FinSet<V>, y: L, a: V): Table::of(s, λ _ => y).at(a) <= y {
+    if here: a ∈ s {
         rw(Table::at_in(λ _ => y, here));
         L.le_refl(y)
     } else {
-        rw(Table::at_out(λ _ => y, here));
+        rw(Table::at_out(s := s, λ _ => y, a := a, by ground(here)));
         L.bottom_le(y)
     }
 }
@@ -156,30 +157,30 @@ theorem Table::room_lt<V: Compare, L: Joined>(
     within: y <= Table::of(s, λ _ => top),
     h: x <= y,
     more: ¬(y <= x)
-): s.sum(λ a => room(y.at(a))) < s.sum(λ a => room(x.at(a)))
+): ∑ a ∈ s, room(y.at(a)) < ∑ a ∈ s, room(x.at(a))
 {
     match Table::compare(y, x) {
         Inl(back) => match more(back) {},
         Inr(⟨a, no⟩) => {
-            have here: s.has(a) = true := if here: s.has(a) = true { here } else {
+            have here: a ∈ s := if here: a ∈ s { here } else {
                 have none: y.at(a) <= L.bottom := {
-                    rw(-(Table::at_out(λ _ => top, here)));
+                    rw(-(Table::at_out(s := s, λ _ => top, a := a, by ground(here))));
                     within(a)
                 };
                 match no(L.le_trans(none, L.bottom_le(_))) {}
             };
-            have low: (∀ b: V, s.has(b) = true → y.at(b) <= top) := λ b m => {
+            have low: (∀ b ∈ s, y.at(b) <= top) := λ b m => {
                 rw(-(Table::at_in(λ _ => top, m)));
                 within(b)
             };
-            have each: (∀ b: V, Mem(b, s.elems) → room(y.at(b)) <= room(x.at(b))) := λ b m => if back: y.at(b) <= x.at(b) {
+            have each: (∀ b ∈ s.elems, room(y.at(b)) <= room(x.at(b))) := λ b m => if back: y.at(b) <= x.at(b) {
                 rw(L.le_antisymm(back, h(b)));
                 by omega
             } else {
-                have next: room(y.at(b)) < room(x.at(b)) := less(_, _, low(b, (List::has_iff_mem(_, b)).mpr(m)), h(b), back);
+                have next: room(y.at(b)) < room(x.at(b)) := less(_, _, low(b, List::has_iff_mem(_, b).mpr(m)), h(b), back);
                 by omega
             };
-            List::sum_lt(s.elems, λ a => room(y.at(a)), λ a => room(x.at(a)), a, less(_, _, low(a, here), h(a), no), each, (List::has_iff_mem(_, a)).mp(here))
+            List::sum_lt(s.elems, λ a => room(y.at(a)), λ a => room(x.at(a)), a, less(_, _, low(a, here), h(a), no), each, List::has_iff_mem(_, a).mp(here))
         },
     }
 }
@@ -187,22 +188,22 @@ theorem Table::room_lt<V: Compare, L: Joined>(
 struct Flow<V: Compare, L: Joined> {
     graph: Graph<V>,
     pass: V → L → L,
-    mono: ∀ a: V, ∀ x, y: L, x <= y → pass(a, x) <= pass(a, y),
+    mono: ∀ a: V, Monotone(pass(a)),
 }
 
 namespace Flow<V: Compare, L: Joined> {
     // What `x` says about the nodes after `a`, together.
-    fn after(flow: Flow<V, L>, x: V → L, a: V) → L { (flow.graph.next(a)).elems.joined(x) }
+    fn after(flow: Flow<V, L>, x: V → L, a: V) → L { flow.graph.next(a).elems.joined(x) }
 
-    theorem le_after(flow: Flow<V, L>, x: V → L, { a, b: V }, h: flow.graph.edge(a, b) = true): x(b) <= flow.after(x, a) {
-        have next: (flow.graph.next(a)).has(b) = true := trans(_, _, _, flow.graph.has_next(a, b), h);
-        List::le_joined(_, x, b, (List::has_iff_mem(_, b)).mp(next))
+    theorem le_after(flow: Flow<V, L>, x: V → L, { a, b: V }, h: flow.graph.edge(a, b)): x(b) <= flow.after(x, a) {
+        have next: b ∈ flow.graph.next(a) := chain(flow.graph.has_next(a, b), h);
+        List::le_joined(_, x, b, List::has_iff_mem(_, b).mp(next))
     }
 
-    theorem after_le(flow: Flow<V, L>, x: V → L, a: V, y: L, h: ∀ b: V, flow.graph.edge(a, b) = true → x(b) <= y): flow.after(x, a) <= y {
+    theorem after_le(flow: Flow<V, L>, x: V → L, a: V, y: L, h: ∀ b: V, flow.graph.edge(a, b) → x(b) <= y): flow.after(x, a) <= y {
         List::joined_le(_, x, y, λ b m => {
-            have next: (flow.graph.next(a)).has(b) = true := (List::has_iff_mem(_, b)).mpr(m);
-            h(b, trans(_, _, _, sym(_, _, flow.graph.has_next(a, b)), next))
+            have next: b ∈ flow.graph.next(a) := List::has_iff_mem(_, b).mpr(m);
+            h(b, chain(flip(flow.graph.has_next(a, b)), next))
         })
     }
 
@@ -210,20 +211,20 @@ namespace Flow<V: Compare, L: Joined> {
         flow.after_le(x, a, _, λ b e => L.le_trans(h(b), flow.le_after(y, e)))
     }
 
-    fn Solution(flow: Flow<V, L>, x: V → L) → Sort { ∀ a: V, flow.graph.nodes.has(a) = true → flow.pass(a, flow.after(x, a)) <= x(a) }
+    fn Solution(flow: Flow<V, L>, x: V → L) → Sort { ∀ a ∈ flow.graph.nodes, flow.pass(a, flow.after(x, a)) <= x(a) }
 
     fn step(flow: Flow<V, L>, x: Table<V, L>) → Table<V, L> { Table::of(flow.graph.nodes, λ a => flow.pass(a, flow.after(x.at, a))) }
 
-    theorem step_in(flow: Flow<V, L>, x: Table<V, L>, { a: V }, here: flow.graph.nodes.has(a) = true): (flow.step(x)).at(a) = flow.pass(a, flow.after(x.at, a)) { Table::at_in(_, here) }
+    theorem step_in(flow: Flow<V, L>, x: Table<V, L>, { a: V }, here: a ∈ flow.graph.nodes): flow.step(x).at(a) = flow.pass(a, flow.after(x.at, a)) { Table::at_in(_, here) }
 
-    theorem step_out(flow: Flow<V, L>, x: Table<V, L>, { a: V }, no: ¬(flow.graph.nodes.has(a) = true)): (flow.step(x)).at(a) = L.bottom { Table::at_out(_, no) }
+    theorem step_out(flow: Flow<V, L>, x: Table<V, L>, { a: V }, no: a ∉ flow.graph.nodes): flow.step(x).at(a) = L.bottom { Table::at_out(_, no) }
 
     theorem step_mono(flow: Flow<V, L>, x, y: Table<V, L>, h: x <= y): flow.step(x) <= flow.step(y) {
-        λ a => if here: flow.graph.nodes.has(a) = true {
+        λ a => if here: a ∈ flow.graph.nodes {
             rw(flow.step_in(x, here), flow.step_in(y, here));
             flow.mono(a, _, _, flow.after_mono(h, a))
         } else {
-            rw(flow.step_out(x, here));
+            rw(flow.step_out(x, a := a, by ground(here)));
             L.bottom_le(_)
         }
     }
@@ -235,22 +236,22 @@ namespace Flow<V: Compare, L: Joined> {
         flow: Flow<V, L>,
         P: V → L → Sort,
         start: ∀ a: V, P(a, L.bottom),
-        step: ∀ x: V → L, (∀ a: V, P(a, x(a))) → ∀ a: V, flow.graph.nodes.has(a) = true → P(a, flow.pass(a, flow.after(x, a))),
+        step: ∀ x: V → L, (∀ a: V, P(a, x(a))) → ∀ a ∈ flow.graph.nodes, P(a, flow.pass(a, flow.after(x, a))),
         n: ℕ,
         a: V
-    ): P(a, (flow.solve(n)).at(a))
+    ): P(a, flow.solve(n).at(a))
     {
-        Domain::solve_keeps(flow.step, λ x => ∀ a: V, P(a, x.at(a)), λ x h a => if here: flow.graph.nodes.has(a) = true {
+        Domain::solve_keeps(flow.step, λ x => ∀ a: V, P(a, x.at(a)), λ x h a => if here: a ∈ flow.graph.nodes {
             rw(flow.step_in(x, here));
             step(x.at, h, a, here)
         } else {
-            rw(flow.step_out(x, here));
+            rw(flow.step_out(x, a := a, by ground(here)));
             start(a)
         }, n, Table::empty, start, a)
     }
 
     // It is below every solution.
-    theorem solve_le(flow: Flow<V, L>, { x: V → L }, h: flow.Solution(x), n: ℕ, a: V): (flow.solve(n)).at(a) <= x(a) {
+    theorem solve_le(flow: Flow<V, L>, { x: V → L }, h: flow.Solution(x), n: ℕ, a: V): flow.solve(n).at(a) <= x(a) {
         flow.solve_keeps(λ a y => y <= x(a), λ a => L.bottom_le(x(a)), λ y below a here => L.le_trans(flow.mono(a, _, _, flow.after_mono(below, a)), h(a, here)), n, a)
     }
 
@@ -259,24 +260,24 @@ namespace Flow<V: Compare, L: Joined> {
     theorem solve_eq(
         flow: Flow<V, L>,
         { top: L },
-        closed: ∀ a: V, flow.graph.nodes.has(a) = true → flow.pass(a, top) <= top,
+        closed: ∀ a ∈ flow.graph.nodes, flow.pass(a, top) <= top,
         room: L → ℕ,
         less: ∀ x, y: L, y <= top → x <= y → ¬(y <= x) → room(y) < room(x),
         n: ℕ,
-        enough: flow.graph.nodes.sum(λ _ => room(L.bottom)) <= n,
+        enough: ∑ _ ∈ flow.graph.nodes, room(L.bottom) <= n,
         a: V,
-        here: flow.graph.nodes.has(a) = true
-    ): flow.pass(a, flow.after((flow.solve(n)).at, a)) = (flow.solve(n)).at(a)
+        here: a ∈ flow.graph.nodes
+    ): flow.pass(a, flow.after(flow.solve(n).at, a)) = flow.solve(n).at(a)
     {
         let nodes := flow.graph.nodes;
-        have solution: flow.step(Table::of(nodes, λ _ => top)) <= Table::of(nodes, λ _ => top) := λ a => if here: nodes.has(a) = true {
+        have solution: flow.step(Table::of(nodes, λ _ => top)) <= Table::of(nodes, λ _ => top) := λ a => if here: a ∈ nodes {
             rw(flow.step_in(_, here), Table::at_in(λ _ => top, here));
             L.le_trans(flow.mono(a, _, _, flow.after_le(_, a, top, λ b _ => Table::same_le(nodes, top, b))), closed(a, here))
         } else {
-            rw(flow.step_out(_, here));
+            rw(flow.step_out(_, a := a, by ground(here)));
             L.bottom_le(_)
         };
-        let both := Domain::solve_fixed(flow.step_mono, solution, λ x => nodes.sum(λ a => room(x.at(a))), λ x y => Table::room_lt(nodes, room, less), n, Table::empty, λ a => L.bottom_le(_), λ a => L.bottom_le(_), enough);
+        let both := Domain::solve_fixed(flow.step_mono, solution, λ x => ∑ a ∈ nodes, room(x.at(a)), λ x y => Table::room_lt(nodes, room, less), n, Table::empty, λ a => L.bottom_le(_), λ a => L.bottom_le(_), enough);
         let low := both.left(a);
         let high := both.right(a);
         rw(flow.step_in(_, here)) in low;
@@ -302,11 +303,11 @@ namespace Flow<V: Compare, L: Joined> {
         }
     }
 
-    theorem along_le(flow: Flow<V, L>, { x: V → L }, h: flow.Solution(x), a, b: V, via: List<V>): flow.graph.nodes.has(a) = true → Path(flow.graph, a, via, b) → flow.along(a, via) <= x(a) {
+    theorem along_le(flow: Flow<V, L>, { x: V → L }, h: flow.Solution(x), a, b: V, via: List<V>): a ∈ flow.graph.nodes → Path(flow.graph, a, via, b) → flow.along(a, via) <= x(a) {
         match via generalizing (a) {
             Nil => λ here _ => L.le_trans(flow.mono(a, _, _, L.bottom_le(_)), h(a, here)),
             Cons(c, t) with (ih) => λ here p => {
-                have rest: flow.along(c, t) <= x(c) := ih(c, (flow.graph.ends(p.left)).right, p.right);
+                have rest: flow.along(c, t) <= x(c) := ih(c, flow.graph.ends(p.left).right, p.right);
                 L.le_trans(flow.mono(a, _, _, L.le_trans(rest, flow.le_after(x, p.left))), h(a, here))
             }
         }

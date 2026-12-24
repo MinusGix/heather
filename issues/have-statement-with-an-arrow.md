@@ -11,7 +11,7 @@ updated: 2026-12-24
     theorem t(a, b: Nat, h: a = b): a = b { have k: a = a → a = b := λ _ => h; k(Refl()) }
 
 The parser says ``expected ;, found `:=` ``, at the second `:=`. With parentheses around the statement, or without the arrow, it works.
-A `let` with such a type is refused too, with `expected type`. The same happens with `∧`: `have k: a = a ∧ a = b := …`.
+A `let` with such a type is refused too, with `expected type`. The same happens with `∧` and `↔`: `have k: a = a ∧ a = b := …`.
 
 A function that gives a statement has the same trouble, but only with parentheses around it, and then `(a = a → (a = b))` is what works:
 
