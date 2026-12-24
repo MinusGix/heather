@@ -45,7 +45,7 @@ A block that ends with the value of its last `let`, such as `{ t := t + 3; }`, i
    It is right only if the key also fixes the types of these variables, and whatever those mention. In `k1-arena` it does: `fresh` gives each variable a number that is never used again, and `var_ty` belongs to the number. A key with positions would be wrong.
    The number of keys isn't constant, because a term has another spelling at each depth (`Var(1)` becomes `Var(2)`). That makes `n²` and not `2ⁿ`.
 
-I would try the second one first. That is [question 100](../docs/questions.md#100-may-the-kernel-remember-a-type-by-only-the-variables-that-its-term-mentions) for Minus, since it changes the trusted kernel. It isn't built before the answer. The growth test has the program as "lets in ifs", and says when this is fixed.
+The second one comes first. It changes the trusted kernel, and Minus said yes on 2026-12-24 (question 100). Before it is used, a test lets the kernel work out every remembered type again and compares the two. It stays only if it is clearly faster. The growth test has the program as "lets in ifs", and says when this is fixed.
 
 ## Done when
 
