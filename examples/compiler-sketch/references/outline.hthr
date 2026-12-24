@@ -12,10 +12,10 @@ import std::core;
 import std::num::nat;
 import std::num::nat::{ same };
 import std::data::list::list;
-import self::rules;
-import self::table;
-import self::check;
-import self::programs;
+import native::owning::rules;
+import native::owning::table;
+import native::owning::check;
+import native::owning::examples::programs;
 
 namespace Places {
     namespace Short {
@@ -130,7 +130,7 @@ namespace Places {
 
         fn is_node(r: Nat) → Nat → (Nat → Nat) → Code { |d, at_| full(d, at_(r)) }
 
-        fn is_place(r: Nat) → Nat → (Nat → Nat) → Code { |d, at_| programs::Places::Short::filled(d, at_(r)) }
+        fn is_place(r: Nat) → Nat → (Nat → Nat) → Code { |d, at_| native::owning::examples::programs::Places::Short::filled(d, at_(r)) }
 
         fn loads(r: Nat) → Nat → (Nat → Nat) → Code { |d, at_| load(d, at_(r)) }
 

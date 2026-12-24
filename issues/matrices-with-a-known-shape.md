@@ -53,6 +53,8 @@ The first is needed where memory counts. For everything else the next section is
 
 ## Rules that rewrite the source
 
+**Agreed** (Minus, 2026-12-24: "Yep I like this").
+
 Minus, 2026-12-24:
 
 > some of that could possibly be smart rules if we can somehow rewrite at the high-level. So you can just write a matmul and it tries to find if there's a proof of it being Diagonal in context and rewrites it to the proven diagonal specific mul
@@ -72,7 +74,8 @@ takes `A.scale_rows(B)`. The rule is a theorem, so nothing new has to be trusted
 
 What can go wrong:
 
-- **A rule doesn't fire, and nobody notices.** The proof was one function further out. So the compiler has to say which rules it used, and one needs a way to demand it: if `A * B` isn't the cheap product here, it is an error.
+- **A rule doesn't fire, and nobody notices.** The proof was one function further out. So the compiler has to say which rules it used, and which it would have used with one more proof ([[optimizer-says-what-it-did]]). There is no
+  special way to demand a rule: whoever has the proof and cares writes `A.scale_rows(B)`.
 - **Two rules fit.** Then the costs decide, or an order that is written down.
 - **The search gets slow.** It should look only for the conditions of rules whose left side is there.
 
@@ -85,4 +88,4 @@ For numbers that round, as floats do, `(A * B) * x` and `A * (B * x)` differ, an
 A program that writes `A * B` and has a proof that `A` is diagonal compiles to the cheap product, and one can see that it did. The same for triangular matrices and permutations. A design says who
 puts `A * B * x` in the better order.
 
-It comes after the trial of [question 404](../docs/questions.md#404-how-library-code-is-written) and after the product for any size and any `K`. See also [[linked-views]] and [[finite-linear-algebra]].
+It comes after [one type for a matrix](../docs/library/matrices-design.md#one-type-kept-as-it-is-in-memory) and after the product for any size and any `K`. See also [[linked-views]] and [[finite-linear-algebra]].

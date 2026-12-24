@@ -85,35 +85,35 @@ namespace Native {
         // A way to compute a value, if code may write it here, and what it costs.
         struct Cheap {
             form: Option<Node>,
-            cost: Nat
+            cost: Cost
         }
 
-        fn no_way → Cheap { Cheap::mk(None, 0) }
+        fn no_way → Cheap { Cheap::mk(None, Cost::none()) }
 
         // The operation `f` at this price, with what its arguments cost.
-        fn Cheap::with_costs(f: Node, price: Nat, args: Option<Nat>) → Cheap {
+        fn Cheap::with_costs(f: Node, price: Nat, args: Option<Cost>) → Cheap {
             match args {
                 None => no_way(),
-                Some(n) => Cheap::mk(Some(f), price + n)
+                Some(c) => Cheap::mk(Some(f), Cost::after(price, c))
             }
         }
 
-        fn add_cost(a, b: Option<Nat>) → Option<Nat> {
+        fn add_cost(a, b: Option<Cost>) → Option<Cost> {
             match a {
                 None => None,
                 Some(m) => match b {
                     None => None,
-                    Some(n) => Some(m + n)
+                    Some(n) => Some(Cost::both(m, n))
                 }
             }
         }
 
         namespace Graph {
-            fn class_cost(p: Property, c: Option<Class(p)>) → Option<Nat> {
+            fn class_cost(p: Property, c: Option<Class(p)>) → Option<Cost> {
                 match c {
                     None => None,
                     Some(c) => match c.held {
-                        Some(_) => Some(0),
+                        Some(_) => Some(Cost::none()),
                         None => match c.cheap {
                             None => None,
                             Some(_) => Some(c.cost)
@@ -123,11 +123,11 @@ namespace Native {
             }
 
             // What it costs to have class `n` in code, or nothing if code can't write it here.
-            fn cost(p: Property, G: Graph(p), n: Nat) → Option<Nat> { class_cost(p, Table::get(G.classes, n)) }
+            fn cost(p: Property, G: Graph(p), n: Nat) → Option<Cost> { class_cost(p, Table::get(G.classes, n)) }
 
-            fn costs(p: Property, G: Graph(p), ns: List<Nat>) → Option<Nat> {
+            fn costs(p: Property, G: Graph(p), ns: List<Nat>) → Option<Cost> {
                 match ns {
-                    Nil => Some(0),
+                    Nil => Some(Cost::none()),
                     Cons(n, _) with (ih) => add_cost(cost(p, G, n), ih)
                 }
             }
@@ -154,7 +154,7 @@ namespace Native {
             }
 
             // A new class for the value at place `m`, of which only this is known.
-            fn fresh(p: Property, G: Graph(p), t: Ty, known: p.About(t), m: Nat) → Graph(p) { push(p, G, Class::mk(t, known, None, Nil, None, 0, Nil, None, Some(m))) }
+            fn fresh(p: Property, G: Graph(p), t: Ty, known: p.About(t), m: Nat) → Graph(p) { push(p, G, Class::mk(t, known, None, Nil, None, Cost::none(), Nil, None, Some(m))) }
         }
 
         theorem used_by_holds(p: Property, g, vals: Table<Value>, u: Nat, ns: List<Nat>): (G: Graph(p)) → Holds(p, g, vals, G) → Holds(p, g, vals, Graph::used_by(p, u, ns)(G)) {
@@ -167,7 +167,7 @@ namespace Native {
         theorem get_next(g: Table<Value>, w: Value): Table::get(Table::push(g, w), g.size) == Some(w) { Table::get_newest(g, w) }
 
         theorem way_is(p: Property, g: Table<Value>, G: Graph(p), price: Op → Nat, f: Node, w: Value, i: NodeIs(g, f, w)): MaybeIs(g, (Graph::way(p, G, price, f)).form, w) {
-            let go: (n: Option<Nat>) → MaybeIs(g, (Cheap::with_costs(f, price(f.op), n)).form, w) = |n| match n {
+            let go: (n: Option<Cost>) → MaybeIs(g, (Cheap::with_costs(f, price(f.op), n)).form, w) = |n| match n {
                 None => (),
                 Some(_) => i
             };
@@ -219,7 +219,7 @@ namespace Native {
                 None => b,
                 Some(_) => match b.form {
                     None => a,
-                    Some(_) => one_of(leb(a.cost, b.cost), a, b)
+                    Some(_) => one_of(Cost::at_most(a.cost, b.cost), a, b)
                 }
             }
         }
@@ -270,7 +270,7 @@ namespace Native {
                     Some(f) => match b generalizing (j) {
                         Cheap::mk(e, n) => match e generalizing (j) {
                             None => i,
-                            Some(e) => one_of_is(|c: Cheap| MaybeIs(g, c.form, w), leb(m, n), Cheap::mk(Some(f), m), Cheap::mk(Some(e), n), i, j)
+                            Some(e) => one_of_is(|c: Cheap| MaybeIs(g, c.form, w), Cost::at_most(m, n), Cheap::mk(Some(f), m), Cheap::mk(Some(e), n), i, j)
                         }
                     }
                 }
@@ -325,6 +325,7 @@ namespace Native {
             match t {
                 word(w) => |v| Some(Node::mk(Op::word(w, v), Nil)),
                 bit => |v| Some(Node::mk(Op::flag(v), Nil)),
+                owning(_) => |_| None,
                 buffer(_) => |_| None,
                 thing(_) => |_| None
             }
@@ -334,6 +335,7 @@ namespace Native {
             match t {
                 word(w) => |v| NodeIs::mk((), (), (), Refl()),
                 bit => |v| NodeIs::mk((), (), (), Refl()),
+                owning(_) => |_| (),
                 buffer(_) => |_| (),
                 thing(_) => |_| ()
             }
@@ -354,7 +356,7 @@ namespace Native {
         }
 
         namespace Graph {
-            fn with_literal(p: Property, f: Node, c: Class(p)) → Class(p) { c with { forms = Cons(f, c.forms), cheap = Some(f), cost = 0 } }
+            fn with_literal(p: Property, f: Node, c: Class(p)) → Class(p) { c with { forms = Cons(f, c.forms), cheap = Some(f), cost = Cost::none() } }
 
             // Class `n` is computed like this too, for nothing.
             fn write(p: Property, G: Graph(p), n: Nat, f: Node) → Graph(p) { noted(p, edit(p, G, n, with_literal(p, f)), n, f) }

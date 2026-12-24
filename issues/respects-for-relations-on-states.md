@@ -14,7 +14,7 @@ program needs a proof that it goes on in the same way from both. Nothing in that
 
 ## Example
 
-`examples/compiler-sketch/references/alike.hthr`, at `d0db5fc58`. It has 312 lines. About 20 are about something else (`none_again`), and the rest follows
+`lib/native/owning/proofs/alike.hthr`, at `d0db5fc58`. It has 312 lines. About 20 are about something else (`none_again`), and the rest follows
 the definitions line by line:
 
 ```heather
