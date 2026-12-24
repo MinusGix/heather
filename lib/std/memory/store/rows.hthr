@@ -51,8 +51,8 @@ theorem List::nth_first_of<A>(f: Nat → A, n: Nat): ∀ i: Nat, i < n → nth(L
             rw(List::nth_append_last(List::first_of(f, m), f(m), i), long);
             if is: i = m {
                 rw(is);
-                Condition::taken(Refl(m))
-            } else { trans(_, _, _, Condition::skipped(is), ih(i, by omega)) }
+                Refl()
+            } else { ih(i, by omega) }
         }
     }
 }
@@ -159,8 +159,8 @@ namespace Rows({ n: u64 }) {
                 rw(List::slot_replace(r.slots(), new, i, j, size));
                 if is: j = i {
                     rw(is);
-                    trans(_, _, _, trans(_, _, _, after.slot_is(i, low), here), sym(_, _, Condition::taken(Refl(i))))
-                } else { trans(_, _, _, trans(_, _, _, after.slot_is(j, small), three_same(r.words, after.words, 3 * j, others(j, 0, is, by omega), others(j, 1, is, by omega), others(j, 2, is, by omega))), trans(_, _, _, sym(_, _, r.slot_is(j, small)), sym(_, _, Condition::skipped(is)))) }
+                    trans(_, _, _, after.slot_is(i, low), here)
+                } else { trans(_, _, _, trans(_, _, _, after.slot_is(j, small), three_same(r.words, after.words, 3 * j, others(j, 0, is, by omega), others(j, 1, is, by omega), others(j, 2, is, by omega))), sym(_, _, r.slot_is(j, small))) }
             }
         })
     }

@@ -174,8 +174,9 @@ with that before its result counts, and so is what a module from the cache rests
 | What a name, an operator, an instance, a `register` line or a default argument means in the module's own text | **nothing** | **no** |
 
 The last row can't make the kernel accept a false statement. It decides what your text says, so it belongs to [the
-statement](#3-the-statement). One case is known: when two instances fit equally well, the order of
-the imports [decides](../issues/instances-depend-on-import-order.md). A module from the cache has the meaning that it had when it was
+statement](#3-the-statement). An import can't change it without a word: if instances of two modules fit, they have to be
+[equal by computing](../crates/k1-modules/README.md#names), or it is an error. The exception is a `designation`, which only
+the x86 model [exports](../issues/x86-import-changes-number-operators.md). A module from the cache has the meaning that it had when it was
 checked, and only its key says that a new check would give the same.
 
 **`--wire-out` with `heather replay` is the stronger check.** It puts all modules in one file with one numbering, and one
@@ -299,7 +300,7 @@ processor and the system, and on these:
 - **The processor has `cmov`**, which every 64-bit one has. The model has it as a feature with a name, so the theorem asks for it (`Loaded`). The same goes for programs that `heather run` starts.
 - **The caller follows the C convention of Linux**, leaves enough room on the stack (the header says how much, except for functions that call themselves), and passes
   buffers that are as long as it says. The buffers can be read, and written if the function changes them, and don't contain the function's own part of the stack or its code.
-- **What the header lists as assumed holds.** Preconditions that code can decide are tested at each call, and so is that a buffer that changes has
+- **What the header lists as assumed holds.** Preconditions, and proofs inside of arguments, that code can decide are tested at each call, and so is that a buffer that changes has
   no byte in common with another one. The theorem covers these tests. [Who makes sure of a precondition](native/compiler-design.md#who-makes-sure-of-a-precondition) has an example of each kind.
 - **The header fits the code.** It is written by Rust code that nobody proved, and tested with C programs.
 - **The command says what it did.** Rust code states the theorem and writes the bytes that it names. With

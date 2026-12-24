@@ -56,7 +56,7 @@ struct Buffered<W> {
 }
 
 namespace Buffered {
-    fn page → Nat { 4096 }
+    fn page() → Nat { 4096 }
 
     fn new<W>(w: W) → Buffered<W> { Buffered { inner: w, waiting: b"" } }
 
@@ -66,11 +66,11 @@ namespace Buffered {
     }
 
     fn write<W: Write>(self: &mut Buffered<W>, t: Text) {
-        if len(self.waiting) + len(t) <= page {
+        if len(self.waiting) + len(t) <= page() {
             self.waiting := self.waiting ++ t;
         } else {
             self.flush();
-            if len(t) <= page {
+            if len(t) <= page() {
                 self.waiting := t;
             } else {
                 self.inner.write(t);
@@ -98,11 +98,11 @@ namespace Buffered {
     theorem close_text<W: Writes>(b: Buffered<W>): b.close.text = b.text { W.adds(b.inner, b.waiting) }
 
     // It never holds more than a page.
-    theorem fits<W: Write>(b: Buffered<W>, t: Text, h: len(b.waiting) <= page): {
+    theorem fits<W: Write>(b: Buffered<W>, t: Text, h: len(b.waiting) <= page()): {
         b.write(t);
-        len(b.waiting) <= page
+        len(b.waiting) <= page()
     } {
-        by ground(write, flush, len_append, nat_nonneg(page))
+        by ground(write, flush, len_append, nat_nonneg(page()))
     }
 }
 
@@ -218,7 +218,7 @@ fn Careful::finish<W: Attempts>(self: Careful<W>) → Finished<W>(self.text) {
 // What `main` writes to a terminal or a file: through a buffer, and with an eye on trouble.
 fn writer<W: Attempts>(w: W) → Buffered<Careful<W>> { Buffered::new(Careful::new(w)) }
 
-theorem writer_text<W: Attempts>({ w: W }, { t: Text }, { out: Buffered<Careful<W>> }, adds: out.text = (writer(w)).text ++ t): out.close.text = w.text ++ t {
+theorem writer_text<W: Attempts>({ w: W }, { t: Text }, { out: Buffered<Careful<W>> }, adds: out.text = writer(w).text ++ t): out.close.text = w.text ++ t {
     calc {
         out.close.text = out.text := Buffered::close_text(out),
         = (w.text ++ b"") ++ t := adds,
@@ -227,7 +227,7 @@ theorem writer_text<W: Attempts>({ w: W }, { t: Text }, { out: Buffered<Careful<
 }
 
 // What a program adds to anything arrives outside: all of it, or a beginning and the trouble.
-theorem writer_adds<W: Attempts>({ w: W }, { t: Text }, { out: Buffered<Careful<W>> }, adds: out.text = (writer(w)).text ++ t): {
+theorem writer_adds<W: Attempts>({ w: W }, { t: Text }, { out: Buffered<Careful<W>> }, adds: out.text = writer(w).text ++ t): {
     let done := out.close;
     Arrived(done.inner.text, w.text ++ t, done.trouble)
 } {

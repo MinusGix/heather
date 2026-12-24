@@ -33,7 +33,7 @@ pub struct Segment {
     /// Deduplicated transitive imports in this segment's slot numbering.
     pub registry_view: RegistryView,
     file: Mutex<File>,
-    pub(super) dependencies: Vec<String>,
+    pub(super) dependencies: Arc<[String]>,
     imports: Vec<String>,
     pub(super) slots: Vec<Symbol>,
     /// What arithmetic its imports install. See `imports` in `lib.rs`.
@@ -119,7 +119,7 @@ impl Segment {
             field(&mut bytes, row.name.as_bytes());
             bytes.extend(row.interface);
         }
-        for name in &self.dependencies { field(&mut bytes, name.as_bytes()) }
+        for name in self.dependencies.iter() { field(&mut bytes, name.as_bytes()) }
         bytes
     }
     /// The names that an import can have from here.
@@ -513,8 +513,7 @@ fn read_registry(data: &mut &[u8], path: &Path, imports: &registry_cache::Import
     -> Result<(RegistryDelta, RegistryReads, Vec<Symbol>, Hash)>
 {
     let mut reads = RegistryReads::default();
-    let mut original = slots.iter().enumerate().filter(|(i, _)| !imports.instances.contains_key(&(*i as u32)))
-        .map(|(_, sym)| *sym).collect::<Vec<_>>();
+    let mut old = vec![];
     let mut expected = [0; 32];
     if data.starts_with(&REGISTRY) {
         take(data, 4)?;
@@ -529,12 +528,23 @@ fn read_registry(data: &mut &[u8], path: &Path, imports: &registry_cache::Import
             }
         }
         imports.validate(&reads, &classes, &tables)?;
-        for _ in 0..number(data)? {
-            let id = number(data)? as usize;
-            if id > original.len() { return Err(invalid("instance slot")) }
-            original.insert(id, Symbol::new(&string(data)?, &string(data)?));
-        }
+        for _ in 0..number(data)? { old.push((number(data)? as usize, Symbol::new(&string(data)?, &string(data)?))); }
     }
+    // Instances can have moved. All others are where they are now.
+    let mut others = Vec::with_capacity(slots.len());
+    let mut from = 0;
+    for &i in imports.instances.keys() {
+        others.extend_from_slice(&slots[from..i as usize]);
+        from = i as usize + 1;
+    }
+    others.extend_from_slice(&slots[from..]);
+    let mut original = Vec::with_capacity(others.len() + old.len());
+    let mut rest = &others[..];
+    for (slot, sym) in old {
+        original.extend(slot.checked_sub(original.len()).and_then(|n| rest.split_off(..n)).ok_or_else(|| invalid("instance slot"))?);
+        original.push(sym);
+    }
+    original.extend(rest);
     let delta = if expected == [0; 32] {
         write_delta(&delta_path(path, expected), &[])?;
         RegistryDelta::default()
@@ -757,7 +767,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, context: Vec<
             { return Err(invalid("stale derivation")) }
         }
         let phase = slots[..slots.len() - rows.len()].iter().map(|s| phase_of(&s.name)).max().unwrap_or(0);
-        Ok((Segment { name: name.into(), private: unit.private.clone(), hydrated: 0, restarts: 0, source: unit.source.into(), path: path.clone(), registry_hash, file: Mutex::new(file), dependencies: dependencies.clone(),
+        Ok((Segment { name: name.into(), private: unit.private.clone(), hydrated: 0, restarts: 0, source: unit.source.into(), path: path.clone(), registry_hash, file: Mutex::new(file), dependencies: dependencies.clone().into(),
             imports: unit.imports.clone(), hidden: Symbols::new(), scope: None, public: OnceLock::new(), slots, phase, rows, names: OnceLock::new(), blocks, learned, interface: exported.finish(), signatures,
             bodies, registry_delta: delta, registry_reads, registry_view: RegistryView::default() }, layout, used))
     };
@@ -1074,7 +1084,7 @@ impl Build {
             let owner = segment(name)?;
             if !seen.insert(name) { return Err(invalid(("duplicate module", name))) }
             let mut expected = heather_k1::hash::HashSet::default();
-            for dep in &owner.dependencies {
+            for dep in owner.dependencies.iter() {
                 let module = segment(dep)?;
                 for i in 0..module.rows.len() {
                     expected.insert(module.local_symbol(i));

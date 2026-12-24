@@ -1,7 +1,7 @@
 //! `heather run` compiles one function, calls it and prints the answer.
 mod start;
 
-use super::{Workspace, build::{Export, native::{self, Argument, Compiled, Type}}, project};
+use super::{Workspace, build::{Export, native::{self, Argument, Compiled, Proofs, Type}}, project};
 use start::Answer;
 
 pub fn run(function: &str, args: &[&str]) -> Result<(), String> {
@@ -87,9 +87,10 @@ const REGISTERS: usize = 6;
 
 /// The arguments, as the function's type says.
 fn passed(function: &str, compiled: &Compiled<'_>, args: &[&str]) -> Result<Vec<Argument>, String> {
-    if let Some(p) = compiled.params.iter().find(|p| !p.sure) {
-        let what = if p.passed.is_empty() { format!("a proof, `{}`", p.text) } else { format!("`{}`, which has a proof in it", p.text) };
-        return Err(format!("{function} needs {what}. The command line has no way to give one, and the code can't test it.\nWrite a function that takes the other arguments and calls it."))
+    if let Some((p, why)) = compiled.params.iter().find_map(|p| match &p.proofs { Proofs::Assumed(why) => Some((p, why)), _ => None }) {
+        let cannot = if p.passed.is_empty() { format!("{function} needs a proof, `{}`. The command line has no way to give one, and the code can't test it.", p.text) }
+            else { format!("{function} takes `{}`, and the code can't test whether the arguments make one: {why}.", p.text) };
+        return Err(format!("{cannot}\nWrite a function that takes the other arguments and calls it."))
     }
     let types: Vec<_> = compiled.params.iter().flat_map(|p| &p.passed).collect();
     let wants: Vec<_> = types.iter().map(|t| t.wants()).collect();
@@ -104,7 +105,7 @@ fn passed(function: &str, compiled: &Compiled<'_>, args: &[&str]) -> Result<Vec<
 /// The result, as Heather would write it.
 fn shown(function: &str, compiled: &Compiled<'_>, answer: Option<Answer>) -> Result<String, String> {
     let Some(answer) = answer else {
-        let tested: Vec<_> = compiled.params.iter().filter(|p| p.passed.is_empty()).map(|p| format!("`{}`", p.text)).collect();
+        let tested: Vec<_> = compiled.params.iter().filter(|p| matches!(p.proofs, Proofs::Tested)).map(|p| format!("`{}`", p.text)).collect();
         return Err(format!("{function} stopped, because {} not hold for these arguments.", match &tested[..] { [one] => format!("{one} does"), all => format!("one of {} does", all.join(", ")) }))
     };
     let mut words = answer.words();

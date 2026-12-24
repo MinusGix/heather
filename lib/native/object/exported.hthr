@@ -77,7 +77,7 @@ namespace Elf {
 
     // ## What a call does
     // Calls of `f` that go to `at_`, by callers whose buffers are separate. `tested` says which
-    // preconditions are tested, and the tables start at `home`.
+    // parameters are tested, and the tables start at `home`.
     struct Starts(own: Rights, tables: List<u8>, home, at_: Linear, facts: Native::Facts, A: Sort, f: A, n: Native::NativeCode(A, f), tested: List<Bool>, stack: Option<Nat>) {
         serves: Native::Implements(n.how)(f, λ vs r => WithStack(stack, λ words => Native::Serves_alone(own, facts.layout(tables), words, home, at_, n.routine, vs, r))),
         stops: Native::Fails(n.how)(tested, λ vs => WithStack(stack, λ words => Native::Stops(own, facts.layout(tables), words, home, at_, n.routine, vs)))
@@ -88,7 +88,7 @@ namespace Elf {
         // The call returns what `f` returns. But if a buffer that changes has a byte in
         // common with another one, it stops the program.
         serves: Native::Implements(n.how)(f, λ vs r => WithStack(stack, λ words => Native::Handles(own, facts.layout(tables), words, home, at_, n.routine, vs, r))),
-        // If a tested precondition doesn't hold, it stops the program.
+        // If what is passed for one of these can't be right, it stops the program.
         stops: Native::Fails(n.how)(tested, λ vs => WithStack(stack, λ words => Native::Refuses(own, facts.layout(tables), words, home, at_, n.routine, vs)))
     }
 

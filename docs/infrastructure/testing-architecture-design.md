@@ -92,6 +92,7 @@ is shown until the next full run of `master`.
 ## 4. GitHub
 
 `.github/workflows/web.yml` runs `scripts/test`
-after a push to `master`, unless it changed only `issues/` or `work/`. A run that has started
+after a push to `master` or `claude/next`, unless it changed only `issues/` or `work/`.
+`claude/next` is where finished branches are tested together before they go to `master`. A run that has started
 ends, and of the pushes that come meanwhile the newest is next. It uses the newest stable
 Rust, so a new lint can turn it red without a change here. It doesn't write the record of §3.

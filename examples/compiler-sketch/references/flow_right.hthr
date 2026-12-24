@@ -396,8 +396,8 @@ namespace Places {
             apart_: first_overlap(what(k, p), c.lent)(fixed_in(g)) == None,
             constant: first_constant(k, p, c.lent)(fixed_in(g)) == None,
             fixed_: keeps_firm(k, what(k, p), c, fixed_in(g), fixed) == true,
-            turn: first_why(is_ended(k, p), sent_regs(c, open_in(g))) == None,
-            ends: sent_ends(k, p, open_in(g), c) == None,
+            turn: first_why(is_ended(k, p), sent_regs(c, way_in(g))) == None,
+            ends: sent_ends(k, p, way_in(g), c) == None,
             many: count(c) == g.count,
             mine_: lent_mine(k, p, g, c) == true,
             tells_: tells(g.count, names_in(g.count, g.start), what(g.count, g.start), lifted(k, what(k, p), c), from_itself(g.count, g.start)) == true,
@@ -483,13 +483,13 @@ namespace Places {
             let R = results(g, c.back)(d);
             let c2 = with_names(n, c, R);
             let end = g.finish.rows;
-            let u = after_call(k, p.rows, c2, open_in(g), firm_of(g), end);
+            let u = after_call(k, p.rows, c2, way_in(g), firm_of(g), end);
             let v = believed(k, p.rows, c2, end);
             let first = call_fits(F, g, E, firm, ways, c, h);
             let B = believed_right(k, p.rows, c2, first.there_, end, first.good, first.alone);
             let fits = fits_believed(first, B);
-            let C = call_right(k, p.rows, c2, open_in(g), firm_of(g), v, d, F.good, fits, B.vague_);
-            let size: u.size == p.rows.size + len(R) = chain(give_size(k, p.rows, c2, v, R)(_, _), mapped(|m: Nat| m + len(R), (call_steps(k, p.rows, c2, open_in(g), firm_of(g), v, d, F.good, fits, B.vague_)).size));
+            let C = call_right(k, p.rows, c2, way_in(g), firm_of(g), v, d, F.good, fits, B.vague_);
+            let size: u.size == p.rows.size + len(R) = chain(give_size(k, p.rows, c2, v, R)(_, _), mapped(|m: Nat| m + len(R), (call_steps(k, p.rows, c2, way_in(g), firm_of(g), v, d, F.good, fits, B.vague_)).size));
             let after_ = at_or(names_back(g, c.back, p.now)(d), 0);
             let nameless = still_nameless(F, C.steady_);
             let low: (r: Nat) → n(r) < d = |r| up_less(k, _, _, along(|m: Nat| up(k, n(r)) < m, flip(up_unused(F)), F.below(r)));

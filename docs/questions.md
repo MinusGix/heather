@@ -7,27 +7,26 @@ goes on with the recommendation, since it can be undone later. Look there only f
 
 ## Holds up work
 
-### 190 and 191. How to say how much work a program does
+### 190. What is the running time of a function?
 
-This is about computational complexity: "binary search asks at most `log₂ n + 1` questions". [One example, from beginning to end](library/cost-design.md#one-example-from-beginning-to-end) goes through it in nine steps. In short:
+You asked on 24 December whether counting questions is the "real" complexity, or whether it should come from the compiler's language. [The answer, with an example](library/cost-design.md#is-that-the-real-complexity): it isn't the real one, and yes.
 
-- A function in Heather is what it returns. A search that asks everything twice returns the same, so it is *equal* to a good one, and there can be no `cost(search)`.
-- So the search doesn't compare by itself. It asks somebody who is handed in, and that one can count:
+- A binary search in a *linked* list asks 20 questions about a million elements, and still walks through the list to get to the middle. So "few questions" isn't "fast".
+- The compiler's language is data, so two programs for the same function can have different times. An operation has a price, and the time is the sum.
+- The program stays as one writes it. The compiler works out the dearest round, 9 operations for `lower_bound`. A person proves only how many rounds there are:
 
 ```heather
-let mut before = Counting { does: Plain { does: less }, calls: 0 };
-let place = search(&mut before, [2, 3, 5, 7, 11, 13, 17, 19], 11);      // 4
-before.calls                                                            // 3, and the theorem says at most 4
+theorem lower_bound_time(…): lower_bound_native.time(xs, n, c) <= 9 * (n.log2() + 1) + 3
 ```
 
-- **190.** Is this the way for the rest of the library? The example has the other three ways next to it. *Recommended: yes.*
-- **191.** Then `sort` needs a comparison at each call, `merge_sort(&mut before, xs)`. Does everybody else get a plain `sort(xs)`, which hands in an ordinary one? *Recommended: yes.*
+- (a) This is what running time means. Counting what is handed in stays for claims about a method, such as "no sort can do with fewer comparisons". *Recommended,* and a trial with `lower_bound` starts now.
+- (b) Handing in stays the main way.
 
 Waits: more programs with a cost, such as hash tables and Dijkstra's algorithm.
 
-### 400 and 404. How library code is written
+### 404. How library code is written
 
-You read [matrix.hthr](../lib/std/linear/matrix.hthr) on 24 December. [The whole list](library/surface-plan.md#minuss-reading-of-matrixhthr-2026-12-24) has counts and your answers to 401 to 407, and [this file](library/matrices/5-after.hthr) shows most of it.
+You read [matrix.hthr](../lib/std/linear/matrix.hthr) on 24 December. [The whole list](library/surface-plan.md#minuss-reading-of-matrixhthr-2026-12-24) has counts and your answers to 400 to 409, and [this file](library/matrices/5-after.hthr) shows most of it.
 
 #### 404. No values for places outside a matrix
 
@@ -52,35 +51,6 @@ The second form was tried on 24 December and lost, for three reasons. Two are we
 A new trial does the same proofs with one kind of sum and with the bars. It is a guess that this is enough. *Recommended:* if `mul_assoc`, `solve` and the determinant don't get longer, the library changes. Nothing waits for you here, except if you see it differently.
 
 For lists where nobody can know that an item is there, it is `rows.get(i).unwrap_or([])`.
-
-#### 400. Where a type says its size
-
-You decided `Matrix<K, m, n>`: first what is in it, then the sizes, all in `<…>`. Three other types have a size, and each writes it in its own way:
-
-```heather
-Buffer<A>(n)       Buffer<A, n>       // a list with room for at most `n` items
-Lanes(4, u32)      Lanes<u32, 4>      // four numbers side by side, which the processor adds at once
-Vector<A>(n)       Vector<A, n>       // a list of exactly `n` items
-// today           (a)
-```
-
-- (a) All like `Matrix`. Round brackets are then for a type that only has a number, `BitVec(8)`, and for one that says something, `Distance(g, s, a, d)`: "the way from `s` to `a` in `g` has length `d`". *Recommended,* and it goes on like this.
-- (b) Only `Matrix` and its vectors.
-
-#### 408. May `a = b` stand for `b = a`?
-
-You thought about it on 24 December. `h.symm` turns an equation around. With this, one leaves it out:
-
-```heather
-theorem t(h: a = b): b = a { h.symm }      // today
-theorem t(h: a = b): b = a { h }           // proposed
-```
-
-- (a) The elaborator does it ([the issue](../issues/equality-orientation-ergonomics.md)), and writes `h.symm` into the proof. It tries this only where a whole equation is expected, both types are known, and the straight way fails. The kernel doesn't change. `omega`, `linarith` and `ground` take both directions already, and in `rw(h)` the direction keeps its meaning. *Recommended,* after a count of how many of the 1,600 lines in `lib/std` with `flip`, `sym` or `symm` get shorter.
-- (b) The kernel treats both as the same. No: this is trusted code, and the proofs `h` and `h.symm` are different things there.
-- (c) No. One sees each turn.
-
-What it doesn't do: an equation inside of something, as in `∀ x, f(x) = g(x)` or `p ∧ a = b`, still has to be turned by hand.
 
 ### Needs some thought, and holds up little
 
@@ -139,7 +109,7 @@ A *fast kernel* checks everything that you write. A *small kernel* is written to
 
 | | Question | Recommended | Waits |
 | --- | --- | --- | --- |
-| **101** | May the small kernel have one shortcut? To compare `f(a, b)` with `f(a, c)`, it would compare `b` with `c` first, and only unfold `f` if they differ. We agreed that it gets no shortcuts, so that it stays easy to trust. It is about 40 lines, and a yes from it is always the ordinary rule for calls. With it, 231 proofs of `lib/std` are too slow for the small kernel, and without it 424 | **Wait** (changed on 24 December). A checker written in Lean, proved to follow the rules, now accepts 18,604 of the 19,378 declarations of `std`. A shortcut *there* costs no trust, since its proof covers it. So the small kernel may not need one. We are counting which proofs neither of the two finishes | The last commit of the kernel review |
+| **101** | May the small kernel have one shortcut? To compare `f(a, b)` with `f(a, c)`, it would compare `b` with `c` first, and only unfold `f` if they differ. We agreed that it gets no shortcuts, so that it stays easy to trust. It is about 40 lines, and a yes from it is always the ordinary rule for calls. With it, 231 proofs of `lib/std` are too slow for the small kernel, and without it 424 | **No, it stays without** (24 December, after a count). A checker written in Lean, proved to follow the rules, has such shortcuts, and there they cost no trust, since its proof covers them. Of the 20,498 declarations of `std`, 84 are left that neither of the two finishes, down from 404. 68 of these compute with words, and that comes next in the Lean checker | The two commits with the shortcut are dropped, and nothing changes in the small kernel |
 | **102** | May the fast kernel take over what another part of the same run has just checked? Each module has a kernel of its own, and it checks all imports again. [Taking them over](../issues/kernel-takes-over-what-it-checked.md) would save 6% of the time for all of `lib/x86`, and next to nothing when you edit one file. It is trusted code | Not now. The gain is small for something that has to be right, and the design stays in the issue | Nothing is built before your answer |
 | **240** | Should `heather verify` check a whole project again with the small kernel, without a cache? | Yes | |
 | **285** | When a solver is compiled one day, does its answer count as a proof? You want this kept open: a compiled *check* with a proof is what large theorems from outside need | Decide when a real file is too large for the kernel. Such a theorem would say that it rests on a run ([more](metaprogramming/tactics-in-heather-design.md#compiled-answers-question-285)) | Nothing |
@@ -158,16 +128,17 @@ A *fast kernel* checks everything that you write. A *small kernel* is written to
 
 ### Libraries for C, and running programs
 
-A file can be built so that C calls its functions. C knows nothing of our proofs, so the code tests at the border what a theorem needs. [Why, 25 to 30](native/compiler-design.md#questions-about-object-files), and [27 and 28](native/representations-design.md#questions-for-minus).
+A file can be built so that C calls its functions. C knows nothing of our proofs, so the code tests at the border what a theorem needs. [Why, 25 to 31](native/compiler-design.md#questions-about-object-files), and [27 and 28](native/representations-design.md#questions-for-minus).
 
 | | Question | Recommended | Waits |
 | --- | --- | --- | --- |
 | **25** | Where are the library's checked modules kept? The first `heather build` checks the compiler's proofs, 41 seconds. With a cache in each project, each new project would wait that long | The library's in one place for all projects, a project's own in its `target/cache` | |
-| **26** | `heather run` checks the proof about the bytes before it starts them, as `heather build` does. Is that worth its time? A run takes about 3 seconds, and [can take less](../issues/compiler-questions-load-the-rules-again.md) | Yes. You want to refuse whatever isn't sure (answer 23) | |
+| **26** | `heather run` checks the proof about the bytes before it starts them, as `heather build` does. Is that worth its time? A run takes about 1.6 seconds | Yes. You want to refuse whatever isn't sure (answer 23) | |
 | **27** | A library can say how a type is kept in words, such as `Option<Handle>` as one pointer where `None` is null. Does a type have one such way, or can each function choose? | One for a type | The first such type |
 | **28** | Who may say it for a type that isn't theirs? Two libraries could both do it for `Option<Handle>` | Only the module that declares one of the types in it, here `Handle` | The first such type |
 | **29** | C calls `memcpy(to, 4, from, 4, 9)`. The code tests `n <= len(to)` first. What happens when that fails? | The program stops there, with "Illegal instruction". Nothing was changed, and nobody can overlook it. An error result would have no room in `memcpy`, and C can forget to look | |
 | **30** | `parse.hthr` has an axiom that `digits` doesn't use. May `digits` be built? | Not for now: a file with an axiom, or one that imports it, is refused. Later the kernel could say which axioms a proof uses | |
+| **31** | A struct has two proofs inside, and code can decide only one of them: `struct Known { value: u64, small: value < 10, xs: List<u8>, all: xs == [1, 2] }`. Is `small` tested when C passes one? | No: half of the proofs don't make a `Known`, so the theorem couldn't say what the test is good for. The output names `all` as the field that is in the way | |
 
 ### What a proof says about the processor
 
