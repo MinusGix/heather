@@ -1,5 +1,5 @@
 // Two loops, one after the other. What the first keeps is where the second starts, and the proof says it in this order.
-// The program is the one of bench/programs/checksum/checksum.hthr.
+// The program is the one of bench/programs/checksum_by_hand/checksum_by_hand.hthr.
 import std::word;
 import std::data::lanes;
 import std::core::loop;
@@ -27,8 +27,7 @@ fn checksum(xs: List<u32>) → u32 {
 fn sum(xs: List<u32>) → u32 { foldr(xs, λ a b => a + b, 0) }
 
 theorem checksum_adds(xs: List<u32>, fits: len(xs) < 2 ^ 64): checksum(xs) == sum(xs) {
-    let laws: CommMonoid<u32>(λ a b => a + b) := BitVec::add_monoid;
-    let left := CommMonoid::left(laws, xs);
+    let left := λ(i: Nat) => sum(drop(xs, i));
     let together := λ(totals: Lanes<u32, 16>) => Lanes::together(λ a b => a + b, 0, totals);
 
     // while i + 16 <= n
@@ -38,7 +37,7 @@ theorem checksum_adds(xs: List<u32>, fits: len(xs) < 2 ^ 64): checksum(xs) == su
     ?sixteen := λ now more so_far => {
         have next: (now.snd + 16).toNat() = now.snd.toNat() + 16 := by omega;
         rw(next);
-        chain(CommMonoid::take_lanes(laws, now.fst, xs, now.snd.toNat(), _), so_far)
+        chain(CommMonoid::take_lanes(now.fst, xs, now.snd.toNat(), _, op := λ a b => a + b), so_far)
     };
     let (totals, i) := Loop::run(checksum::loop(xs), (Lanes::all(16, 0), 0));
 
@@ -49,10 +48,10 @@ theorem checksum_adds(xs: List<u32>, fits: len(xs) < 2 ^ 64): checksum(xs) == su
     ?one := λ now more so_far => {
         have next: (now.fst + 1).toNat() = Succ(now.fst.toNat()) := by omega;
         rw(next);
-        chain(CommMonoid::take_one(laws, xs, now.fst.toNat(), _, now.snd), so_far)
+        chain(CommMonoid::take_one(xs, now.fst.toNat(), _, now.snd, op := λ a b => a + b), so_far)
     };
     let (i, total) := Loop::run(checksum::loop2(xs), (i, together(totals)));
 
-    have none: left(i.toNat()) = 0 := CommMonoid::none_left(laws, xs, i.toNat(), by omega);
+    have none: left(i.toNat()) = 0 := CommMonoid::none_left(xs, i.toNat(), by omega);
     trans(_, _, _, flip(BitVec::add_zero(total)), chain(cong_fn(BitVec::add(total), flip(none)), whole))
 }

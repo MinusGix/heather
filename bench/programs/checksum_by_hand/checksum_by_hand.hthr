@@ -1,0 +1,65 @@
+// `checksum` again, with its two loops written here and not taken from the library.
+import std::word;
+import std::data::lanes;
+
+// What it stands for.
+fn one_by_one(xs: List<u32>) → u32 {
+    let mut total = 0;
+    for x in xs {
+        total := total + x;
+    }
+    total
+}
+
+// Sixteen totals side by side, and then what is left one by one.
+fn checksum_by_hand(xs: List<u32>) → u32 {
+    let n: u64 = BitVec::ofNat(len(xs));
+    let mut totals: Lanes<u32, 16> = Lanes::all(16, 0);
+    let mut i: u64 = 0;
+    while i.toNat() + 16 <= n.toNat() {
+        totals := Lanes::both(λ a b => a + b, totals, Lanes::load(xs, i.toNat(), 16, by omega));
+        i := i + 16;
+    }
+    let mut total = Lanes::together(λ a b => a + b, 0, totals);
+    while i < n {
+        total := total + xs[i];
+        i := i + 1;
+    }
+    total
+}
+
+// # It is the plain loop
+// Both add up the list. What a round takes from the rest of the list, it adds to the total.
+fn sum(xs: List<u32>) → u32 { foldr(xs, λ a b => a + b, 0) }
+
+fn together(totals: Lanes<u32, 16>) → u32 { Lanes::together(λ a b => a + b, 0, totals) }
+
+theorem one_by_one_adds(xs: List<u32>): one_by_one(xs) = sum(xs) {
+    chain(flip(BitVec::add_zero(one_by_one(xs))), Loop::each_rule(one_by_one::loop, Refl(), λ rest total => total + sum(rest) = sum(xs), λ x rest total before => chain(BitVec::add_assoc(total, x, sum(rest)), before), xs, 0, BitVec::zero_add(sum(xs))))
+}
+
+theorem rest_adds(xs: List<u32>, fits: len(xs) < 2 ^ 64, i: u64, total: u32, start: total + sum(drop(xs, i.toNat())) = sum(xs)): (Loop::run(checksum_by_hand::loop2(xs), (i, total))).snd = sum(xs) {
+    apply Loop::repeat_rule(checksum_by_hand::loop2(xs), Refl(), λ s => s.snd + sum(drop(xs, s.fst.toNat())) = sum(xs), λ s => s.snd = sum(xs), start = start);
+    ?keeps := λ s more before => {
+        have next: (s.fst + 1).toNat() = Succ(s.fst.toNat()) := by omega;
+        rw(next);
+        chain(CommMonoid::take_one(xs, s.fst.toNat(), _, s.snd, op := λ a b => a + b), before)
+    };
+    ?done := λ s over before => {
+        have none: sum(drop(xs, s.fst.toNat())) = 0 := CommMonoid::none_left(xs, s.fst.toNat(), by omega);
+        chain(flip(BitVec::add_zero(s.snd)), chain(cong_fn(BitVec::add(s.snd), flip(none)), before))
+    };
+}
+
+theorem checksum_adds(xs: List<u32>, fits: len(xs) < 2 ^ 64): checksum_by_hand(xs) = sum(xs) {
+    apply Loop::repeat_rule(checksum_by_hand::loop(xs), Refl(), λ s => together(s.fst) + sum(drop(xs, s.snd.toNat())) = sum(xs), λ s => (Loop::run(checksum_by_hand::loop2(xs), (s.snd, together(s.fst)))).snd = sum(xs));
+    ?keeps := λ s more before => {
+        have next: (s.snd + 16).toNat() = s.snd.toNat() + 16 := by omega;
+        rw(next);
+        chain(CommMonoid::take_lanes(s.fst, xs, s.snd.toNat(), _, op := λ a b => a + b), before)
+    };
+    ?done := λ s _ before => rest_adds(xs, fits, s.snd, together(s.fst), before);
+    ?start := chain(BitVec::zero_add(sum(drop(xs, 0))), cong_fn(sum, drop_zero(xs)));
+}
+
+theorem checksum_is_the_loop(xs: List<u32>, fits: len(xs) < 2 ^ 64): checksum_by_hand(xs) = one_by_one(xs) { chain(checksum_adds(xs, fits), flip(one_by_one_adds(xs))) }
