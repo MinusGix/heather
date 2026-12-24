@@ -49,3 +49,4 @@ on the right number is the one to keep.
   Tried on every row of the table with the `heather` of `claude/blissful-goodall-qb1x8u`. Not tried on `master`, but `rat_step` in
   `lib/std/num/rat.hthr` proves `n + 1 == Succ(n)` with `omega`.
 - 2026-12-24: In `Matrix::semiring` of [matrix.hthr](../lib/std/linear/matrix.hthr): `K.of_nat(c + 1)` was wanted, and `K.of_nat_succ(c)` proves it only for `K.of_nat(Succ(c))`. The smallest form is `theorem t(f: ℕ → ℕ, c: ℕ, h: f(Succ(c)) = 0): f(c + 1) = 0 { h }`, refused with `import std::num;`.
+- 2026-12-24: It hurts more when the number stands in the type of a proof. In [trial 6](../docs/library/matrices/6-no-junk.hthr), where an entry asks for `∥i < m∥`, a matrix with one more column is `Matrix<K, m, Succ(n)>` throughout, since after `match n { … k + 1 => … }` the proofs are about `Succ(k)`.

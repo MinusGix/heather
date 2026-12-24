@@ -1,8 +1,8 @@
 # Matrices
 
-A design for `lib/std/linear`. The [first file](../../lib/std/linear/matrix.hthr) is there. What isn't in the library yet stands in four trials in
+A design for `lib/std/linear`. The [first file](../../lib/std/linear/matrix.hthr) is there. What isn't in the library yet stands in trials in
 [matrices/](matrices), and all of it passes `check --deny-axioms`. **Checked** means that the library or a trial contains it, or, for something that is refused, that I
-tried it. **Planned** means that nobody has. The trials go when the library has what they show. A [fifth one](matrices/5-after.hthr) is only about how the file reads
+tried it. **Planned** means that nobody has. The trials go when the library has what they show. [5-after.hthr](matrices/5-after.hthr) is only about how the file reads
 ([why](surface-plan.md#minuss-reading-of-matrixhthr-2026-12-24)).
 
 ## What one writes
@@ -54,36 +54,88 @@ So whoever proves something writes `Matrix`, and never sees where a number is ke
 12th power runs out of steps as a function, and the 16th is no trouble if each product is kept as rows (checked). The other way round, a proof about `items[i * n + j]` has
 to show each time that places are different. Only `Rows` does that, once, in `set_entry`.
 
-**Why may `entry` be asked about places outside?** The alternative is a function that takes the proofs, `entry: (i, j: ℕ) → i < m → j < n → K`, or `Fin(m) → Fin(n) → K`. The
-[second trial](matrices/2-proofs-inside.hthr) has the first of them:
+**Why may `entry` be asked about places outside?** Because our tools want it. A trial without that is the next section. Until the library changes, `A[i, j]` demands
+`i < m ∧ j < n` and leaves the proof out of the term. One writes that, and `entry` is for definitions, and for the few places where the bound isn't known, like
+`∀ j: ℕ, j < n → A.entry(p, j) ≈ 0` ([[bounded-forall]]). So a sum is written `∑ k < n, A[i, k] * B[k, j]`, and `x.dot(y)` is `∑ i < n, x[i] * y[i]`.
 
-| | a function of all numbers | with proofs inside |
-| --- | --- | --- |
-| Sums | the ones we have | a second `sum_below`, with all its theorems again: 53 lines |
-| `A` next to `B`, and then `C` | split into cases, and each is `refl` | after the split, the proofs are part of the goal, and `rw` doesn't find the place any more |
-| `A` with `n + m` rows in place of `m + n` | the same function | the proofs have to be changed |
+## No entries outside
 
-What we lose is that nothing stops `A.entry(7, 9)`. That is what `A[i, j]` is for: it demands `i < m ∧ j < n`, and leaves the proof out of the term. One writes that,
-and `entry` is for definitions, and for the few places where the bound isn't known, like `∀ j: ℕ, j < n → A.entry(p, j) ≈ 0` ([[bounded-forall]]).
-So a sum is written `∑ k < n, A[i, k] * B[k, j]`, and `x.dot(y)` is `∑ i < n, x[i] * y[i]`.
+Minus, 2026-12-24: "We should perhaps make so Matrix requires proofs you're in bound. I heavily dislike junk values, the proofs can be inferred in context 98% of the times"
+(question 404 in [questions.md](../questions.md)). The [sixth trial](matrices/6-no-junk.hthr) does it, from `Matrix::of` to `solve`:
 
-**This is open again.** Minus, 2026-12-24: "We should perhaps make so Matrix requires proofs you're in bound. I heavily dislike junk values, the proofs can be inferred in context 98% of the times". The three rows of the table are weaknesses of our tools, more than reasons.
-A new trial is to do `mul_assoc`, `beside_assoc`, `solve` and the determinant with
+```heather
+struct Matrix<K, m, n> { entry: (i: ℕ) → ∥i < m∥ → (j: ℕ) → ∥j < n∥ → K }
+```
 
-- one kind of sum, which hands `k < n` to its terms ([[sum-body-knows-its-range]], the second kind of access there), and no second set of theorems,
-- the proofs in bars, `entry: (i, j: ℕ) → ∥i < m∥ → ∥j < n∥ → K`. The kernel treats any two proofs of a proposition in bars as the same, so `rw` shouldn't care which one is there. The second trial didn't use this. A value may not be computed from such a proof, and an entry of a list, `rows[i]`, wants the bare proof, so
-  `Matrix::of` has to get one back. `i < m` can be decided, and for such propositions `Squash::recover` does it. Whether that computes well enough is one of the things to find out,
-- a cast for `m + n` where `n + m` is expected.
+**It works, and I recommend it, after three repairs of our tools.** The bars are what was missing in the trial before this one: the kernel treats any two proofs of `∥i < m∥` as the same.
 
-If the proofs don't get longer and checking doesn't get slower, the library changes. If they do, the trial says at which step, and that becomes an issue. See question 404 in [questions.md](../questions.md).
+- **One kind of sum is enough.** `K.sum_below(n, f)` hands `∥k < n∥` to `f`. The sum of the library is the same one, for an `f` that doesn't look at the proof (`sum_is_below`).
+- **It computes.** `Matrix::of` gets the bare proof of `i < m` back, since `i < m` can be tested. Products and `solve` for small systems are `Refl()`, as today. A product of lists with 8 or 10 rows takes about twice
+  as long as today, since each step of the sum wraps `f` once more. A sum with a fixed `f` took 1.4 times as long. With 12 rows, both run out of steps.
+- **Sizes.** `A.cast(rows, columns)` changes the proofs and nothing else, so its entries compute. `omega` finds both equations. That is `↑A` below.
+
+What it costs, against the same theorems with today's entries. "Short form" is how the trial reads when the three repairs are there. I made a rough version of them in a scratch build, and it took
+this form, except where a term of a sum is an unknown function `f(k, low)`:
+
+| Lines, characters | Today's entries | Trial, today's tools | Trial, short form |
+| --- | --- | --- | --- |
+| `mul_assoc` | 9, 539 | 9, 933 | 9, 568 |
+| `1 * A` | 14, 381 | 14, 499 | 14, 424 |
+| `beside_assoc` | 23, 536 | 16, 546 | 16, 518 |
+| determinant of a 2 × 2 | 4, 219 | 1, 106 | 1, 106 |
+| one step of elimination (`first_from`) | 25, 1002 | 28, 1233 | 25, 1012 |
+| `solve` | 15, 740 | 15, 730 | 12, 694 |
+| the 47 declarations that both have | 254, 11198 | 261, 13445 | 249, 11959 |
+
+Checking the whole trial takes about 1.7 times as long as the file with today's entries. A part of that is its own sums and lists, which the library would have once. The rest is terms that carry proofs.
+
+The repairs, in the order in which they help:
+
+1. [[any-two-proofs-in-bars]]: the elaborator refuses `f(k, p)` for `f(k, q)`, which the kernel takes.
+2. [[infer-through-squash-hypothesis]]: `omega` reads and proves `∥i < n∥`. Then `A[i, k]` finds its proofs in a definition.
+3. [[sum-body-knows-its-range]]: `∑ k < n, …` hands its proof on, with the one kind of sum.
+
+Two smaller ones are [[rw-changes-a-proof-in-bars]] and [[nat-plus-depends-on-imports]]. Before the three, the change would make each definition longer, and it would have to be done twice.
 
 ## Vectors
 
-A vector is a matrix with one column: `Vector<K, n>` is `Matrix<K, n, 1>`, and `x[i]` is its entry (checked). Then `A * x` is the product that we have,
+Today a vector is a matrix with one column: `Vector<K, n>` is `Matrix<K, n, 1>`, and `x[i]` is its entry (checked). Then `A * x` is the product that we have,
 `(A * B) * x ≈ A * (B * x)` needs no proof of its own, and `(A * x).dot(y) ≈ x.dot(Aᵀ * y)` follows from the theorem about `(A * x)ᵀ` and from `mul_assoc`. Several right
 sides at once are `A * X ≈ B`, and the inverse is one of these.
 
 The price is `A.row(i)` for a row, since `A[i]` with one number is only there for vectors.
+
+**As a type of its own.** The sixth trial has both forms next to each other, and `solve` with both (the second one only in a scratch file):
+
+```heather
+struct Vector<K, n> { at: (i: ℕ) → ∥i < n∥ → K }           // its own
+fn Vector<K, n: ℕ> → Sort { Matrix<K, n, 1> }              // one column
+```
+
+Little is needed twice, since `x.column()`, the same numbers as a matrix, leads back to the theorems about matrices. `Matrix::apply_column: (A * x).column() ≈ A * x.column()` holds by computation, and so do
+the entries. That makes these proofs one line each:
+
+```heather
+theorem Matrix::apply_apply(A, B, x): A * B * x ≈ A * (B * x) { λ i row => Matrix::mul_assoc(A, B, x.column(), i, row, 0, by omega) }
+
+theorem Matrix::identity_apply(x): Matrix::identity<K, n> * x ≈ x { λ i row => Matrix::identity_mul(x.column(), i, row, 0, by omega) }
+
+theorem Matrix::dot_transpose(A, x, y): (A * x).dot(y) ≈ x.dot(Aᵀ * y) {
+    have same: (A * x.column())ᵀ * y.column() ≈ x.column()ᵀ * (Aᵀ * y.column()) := by rw(Matrix::transpose_mul, Matrix::mul_assoc);
+    same(0, by omega, 0, by omega)
+}
+```
+
+| | Its own | One column |
+| --- | --- | --- |
+| Only there because of the choice | `≈`, `+` and `0`, `x.column()`, `A * x` with `apply_congr`, `apply_apply` and `identity_apply`, `b.take(…)` beside `A.take_row(…)`: 28 lines | `Vector::ext` and the entries as a function: 7 lines |
+| `any_first`, `first_from` and `solve` | 49 lines, 2289 characters | 49 lines, 2485 characters |
+| `x ≈ y` | `λ i row => …` | `Vector::ext(λ i row => …)`, 6 times in `solve` and its lemmas |
+| What `h: x ≈ y` says about entry `i` | `h(i, row)` | `h(i, row, 0, by omega)` |
+| Goals | `x.at(i, row)` | `x.entry(i, row, 0, …)`, with a proof of `0 < 1` |
+
+I recommend the type of its own. The 28 lines are written once, and whoever uses vectors no longer meets the column 0. `Array<K, n>`, the list of `n` items (question 409), keeps no
+connection to it, except for `Vector::of`.
 
 ## Sizes
 
@@ -93,7 +145,7 @@ The price is `A.row(i)` for a row, since `A[i]` with one number is only there fo
 | `m + 1`, `1 + m` and `Succ(m)` | `1 + m` is `Succ(m)`, and `m + 1` isn't | all three the same, once `m + 1` is read as `Succ(m)` ([[k1-math-notation]], decided) |
 | `m + n` and `n + m`, or `m + (n + p)` and `(m + n) + p` | different | different, and `↑A` goes from one to the other |
 
-For the last row there is `A.resize(n + m, 2)` in the trial. `omega` proves the sizes equal, and the entries stay the same function: `turned_entry` is `Refl()`. With
+For the last row there is `A.resize(n + m, 2)` in the [first trial](matrices/1-function.hthr), and `A.cast(rows, columns)` in the sixth. `omega` proves the sizes equal, and the entries stay the same function: `turned_entry` is `Refl()`. With
 `rw(add_comm(n, m)); A` one gets there too, but the entry of the result doesn't compute.
 
 I propose to write it `↑A`, with the new size taken from the place. That is what [the design for casts](../language/casting-design.md) says of numbers: the step is always

@@ -42,13 +42,16 @@ fn of(rows) { Matrix { entry: λ i j => rows[i][j] } }
 
 `A[7, 9]` is refused in both, when it isn't inside. The difference is in definitions and in what a goal can show.
 
-The second form was tried on 24 December and lost, for three reasons. Two are weaknesses of our tools:
+The second form was tried twice on 24 December. The first trial lost. [The second](library/matrices/6-no-junk.hthr) works, from `Matrix::of` to `solve`, with two changes:
 
-1. **Sums.** `∑ k < n, A[i, k] * B[k, j]` needs `k < n` inside of the sum, and the library's sum gives its terms no proof. The trial had a second kind of sum. There should be one kind, and it gives the proof.
-2. **Two proofs of `k < n` are two different things to the checker,** so `A[i, k]` with one isn't `A[i, k]` with the other, and `rw` finds nothing. The kernel has a way out that the trial didn't use: a proposition in bars, `∥k < n∥`, says *that* it holds, and all proofs of it are the same.
-3. **`m + n` rows where `n + m` are expected** needs a step that changes the proofs. That is `↑A` (question 235).
+- **One kind of sum**, which gives `k < n` to its terms. The sum that we have is the same one, for terms that don't need the proof.
+- **The proofs are in bars**, `∥k < n∥`. That says *that* it holds, and all proofs of it are the same to the kernel.
 
-A new trial does the same proofs with one kind of sum and with the bars. It is a guess that this is enough. *Recommended:* if `mul_assoc`, `solve` and the determinant don't get longer, the library changes. Nothing waits for you here, except if you see it differently.
+The proofs are as long as today's, and some are shorter. The definitions are longer for now, since three of our tools don't know the bars yet: one writes `A.entry(i, row, k, low)` for `A[i, k]`. With a rough repair of the three in a scratch build, one writes `∑ k < n, A[i, k] * B[k, j]`, as you want it. Checking takes about 1.7 times as long. [The numbers and the three issues](library/matrices-design.md#no-entries-outside).
+
+*Recommended:* yes, and first the three repairs, since without them every definition would have to be written twice.
+
+**Vectors.** The same trial has `Vector<K, n>` as a type of its own beside a matrix with one column. It costs 28 lines, once, and the theorems about `A * x` still come from those about matrices, in a line each. In exchange, nobody meets column 0 and a proof of `0 < 1` any more. *Recommended:* its own type. [Both side by side](library/matrices-design.md#vectors).
 
 For lists where nobody can know that an item is there, it is `rows.get(i).unwrap_or([])`.
 
