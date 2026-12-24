@@ -257,7 +257,7 @@ namespace Places {
         word(d: Nat, f: List<Nat> → Nat, xs: List<Nat>),
         // d := &mut of the owner `j`, or `&` of it.
         lend(d, j: Nat, way: Way),
-        // d := &mut *r, or &*r with `reads`.
+        // d := &mut *r, or &*r with `reads`. `r` may be a slice, or an `Option<&mut A>`.
         same(d, r: Nat, reads: Bool),
         // d := the cell with the number in `i`, of the node that lies at `*r`. It is an `&` if `r` is one.
         // With a length it is a slice: the cells from `i` on. `r` can be a slice too.
@@ -356,7 +356,9 @@ namespace Places {
     inductive Does: Op → State → State → Sort {
         word(d: Nat, f: List<Nat> → Nat, xs, ns: List<Nat>, s: State, args: Numbers(s.regs, xs, ns)): Does(Op::word(d, f, xs), s, State::mk(set(s.regs, d, Cell::num(f(ns))), s.tree)),
         lend(d, j: Nat, way: Way, s: State, there: There(s.tree, [j])): Does(Op::lend(d, j, way), s, State::mk(set(s.regs, d, Cell::ref([j])), s.tree)),
-        same(d, r: Nat, reads: Bool, p: Path(), s: State, at_: s.regs(r) == Cell::ref(p)): Does(Op::same(d, r, reads), s, State::mk(set(s.regs, d, Cell::ref(p)), s.tree)),
+        same(d, r: Nat, reads: Bool, v: Cell, s: State, is_: s.regs(r) == v, place: A_place(v)): Does(Op::same(d, r, reads), s, State::mk(set(s.regs, d, v), s.tree)),
+        // The same with a `None`. A label takes whichever it is.
+        same_none(d, r: Nat, reads: Bool, s: State, is_: s.regs(r) == Cell::num(0)): Does(Op::same(d, r, reads), s, State::mk(set(s.regs, d, Cell::num(0)), s.tree)),
         step(d, r, i, n, a, len, m: Nat, cut: Cut, q: Path(), s: State, of: Row(s.tree, cut.slice, s.regs(r), q, a, len), index: s.regs(i) == Cell::num(n), long: Long(s.regs, cut.long, m), fits: n + m <= len, far: List<Name>, far_: All_far(State::mk(set(s.regs, d, cut_at(cut.long, q, a + n, m)), s.tree), far, cut_at(cut.long, q, a + n, m))): Does(Op::step(d, r, i, cut, far), s, State::mk(set(s.regs, d, cut_at(cut.long, q, a + n, m)), s.tree)),
         full(d, r, b: Nat, p: Path(), s: State, at_: s.regs(r) == Cell::ref(p), is_: Fullness(s.tree(p))(b)): Does(Op::full(d, r), s, State::mk(set(s.regs, d, Cell::num(b)), s.tree)),
         filled(d, r, b: Nat, s: State, is_: Filled(s.regs(r))(b)): Does(Op::filled(d, r), s, State::mk(set(s.regs, d, Cell::num(b)), s.tree)),
@@ -391,7 +393,7 @@ namespace Places {
     inductive Acts: Op → Machine → Machine → Sort {
         word(d: Nat, f: List<Nat> → Nat, xs, ns: List<Nat>, m: Machine, args: Words(m.regs, xs, ns)): Acts(Op::word(d, f, xs), m, Machine::mk(set(m.regs, d, Word::num(f(ns))), m.roots, m.mem)),
         lend(d, j: Nat, way: Way, m: Machine): Acts(Op::lend(d, j, way), m, Machine::mk(set(m.regs, d, Word::adr(m.roots(j))), m.roots, m.mem)),
-        same(d, r: Nat, reads: Bool, a: Adr, m: Machine, at_: m.regs(r) == Word::adr(a)): Acts(Op::same(d, r, reads), m, Machine::mk(set(m.regs, d, Word::adr(a)), m.roots, m.mem)),
+        same(d, r: Nat, reads: Bool, m: Machine): Acts(Op::same(d, r, reads), m, Machine::mk(set(m.regs, d, m.regs(r)), m.roots, m.mem)),
         step(d, r, i, n: Nat, cut: Cut, x: Adr, m: Machine, begins: Begins(cut.slice, m, m.regs(r), x), index: m.regs(i) == Word::num(n), far: List<Name>): Acts(Op::step(d, r, i, cut, far), m, Machine::mk(set(m.regs, d, Word::adr(Adr::mk(x.block, x.index + n))), m.roots, m.mem)),
         full(d, r, b: Nat, a: Adr, m: Machine, at_: m.regs(r) == Word::adr(a), is_: WordFull(m.mem.at(a))(b)): Acts(Op::full(d, r), m, Machine::mk(set(m.regs, d, Word::num(b)), m.roots, m.mem)),
         filled(d, r, b: Nat, m: Machine, is_: WordFull(m.regs(r))(b)): Acts(Op::filled(d, r), m, Machine::mk(set(m.regs, d, Word::num(b)), m.roots, m.mem)),

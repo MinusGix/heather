@@ -5,7 +5,7 @@ references and data couldn't hold them. Minus rejected that as half a method, an
 
 Minus has answered the questions (§12), but hasn't read this closely yet. The operations that it adds to the compiler's language are on [a page of their own](../native/place-operations.md).
 
-What is called *proved* is in the folder [`references`](../../examples/compiler-sketch/references) (start with `rules.hthr`), without axioms, for a small language with references, loops and calls. What programs mean is in
+What is called *proved* is in [`lib/native/owning`](../../lib/native/owning) (start with [`rules.hthr`](../../lib/native/owning/rules.hthr)), without axioms, for a small language with references, loops and calls. What programs mean is in
 [`meaning.hthr`](../../examples/compiler-sketch/meaning.hthr). Plain parameters (§6) have a small language of their own, in [`whichever.hthr`](../../examples/compiler-sketch/whichever.hthr). Nothing is built in the elaborator, so error messages and new words are proposals.
 
 ## 1. In short
@@ -1146,7 +1146,7 @@ The reader has read the operations and asked for two things. Both are right, and
 
 ### The plan for the move
 
-This is step 2, and the part of step 4 without which no program runs. Nothing of it has begun: `lib/native` waits for Minus's yes. Each part ends in something that checks.
+This is step 2, and the part of step 4 without which no program runs. Each part ends in something that checks. **Parts 1 and 2 are done** (2026-12-24): the prototype is in `lib/native/owning`, and still no program is compiled with it.
 
 **The idea.** The prototype has a small language of its own: registers, blocks that one leaves, and places. The compiler's language has types, values in scope, and labels that take values. One can prove everything again for the second one, or *translate*. I propose to translate, for the check only:
 
@@ -1176,8 +1176,8 @@ round a loop, and two places that change names in every round all pass. `swap` i
 
 | | Part | Ends in | Touches |
 | --- | --- | --- | --- |
-| 1 | **Move the prototype** as it is | `references_right` and `never_restless` in `lib`, with all programs and all refusals | new files only |
-| 2 | **What the outline needs from the small language** | `last = None`, handed to a label, has a meaning, and the theorems hold again | `owning/` |
+| 1 ✓ | **Move the prototype** as it is | `references_right` and `never_restless` in `lib`, with all programs and all refusals | new files only |
+| 2 ✓ | **What the outline needs from the small language** | `last = None`, handed to a label, has a meaning, and the theorems hold again | `owning/` |
 | 3 | **The types and the operations** | the library checks. A program with `get` and `put` computes | `value.hthr`, **`op.hthr`**, and 74 lines in 18 files |
 | 4 | **The outline of real code** | the programs of §3 that need no slices, as the compiler's code, pass or are refused with the reason | `owning/` |
 | 5 | **The outline is right** | theorem: when a program returns, its outline does too, with the same places | `owning/` |
@@ -1219,8 +1219,8 @@ the program on values  →  its outline on values  →  its outline on the machi
 
 #### Part 2: what the small language lacks
 
-- **Copying what is there.** `same` copies a place, and not a `None` or a slice. A label gets whichever it is. This is one more case for `None` and one for slices.
-- **`&` and `&mut` are two types.** A copy of an `&` is an `&`, and the outline has to know which to write. For a value that a label takes, only its type can say it. So the compiler's language gets `place` and `look`, and the reader knows which from the source.
+- **Copying what is there.** `same` copied a place, and not a `None` or a slice. A label gets whichever it is. Now `same` copies any of the three. Only two proofs open the meaning of an operation, `op_right` and `op_alike`, so this took about ten lines and not the 400 that I expected. The table and the check are as before.
+- **`&` and `&mut` are two types.** A copy of an `&` is an `&`, and the outline has to know which to write. For a value that a label takes, only its type can say it. So the compiler's language gets `place` and `look`, and the reader knows which from the source. The small language has both already (`reads` in `same`), so this is work for parts 3 and 4.
 
 #### Part 3: what exactly comes into `op.hthr`
 
@@ -1277,7 +1277,7 @@ My estimates have been too low by half or more nearly every time. So here are tw
 | Part | At first sight | More likely | Why |
 | --- | ---: | ---: | --- |
 | 1 | 0 new, 19,700 moved | 100 | imports and names |
-| 2 | 150 | 400 | two cases in about ten proofs |
+| 2 | 150 | 400, and it was 10 | two cases in about ten proofs. It was two |
 | 3 | 200 | 400 | 163 lines are measured. The rest is `step` and `nowhere` in the laws |
 | 4 | 300 | 700 | half of it is calls, with several ways to return |
 | 5 | 1,000 | 2,500 | calls again: what is lent, seen from both sides |

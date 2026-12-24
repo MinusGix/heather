@@ -87,7 +87,8 @@ namespace Places {
         |s, t, a, u, does| match does generalizing (a) {
             word(d, f, xs, ns, s, args) => Also::mk(_, Does::word(d, f, xs, ns, t, alike_numbers(a, xs, ns, args)), alike_set(a, d, _)),
             lend(d, j, way, s, there) => Also::mk(_, Does::lend(d, j, way, t, |e| there(chain(a.tree_(_), e))), alike_set(a, d, _)),
-            same(d, r, reads, p, s, at_) => Also::mk(_, Does::same(d, r, reads, p, t, chain(flip(a.regs_(r)), at_)), alike_set(a, d, _)),
+            same(d, r, reads, v, s, is_, place) => Also::mk(_, Does::same(d, r, reads, v, t, chain(flip(a.regs_(r)), is_), place), alike_set(a, d, _)),
+            same_none(d, r, reads, s, is_) => Also::mk(_, Does::same_none(d, r, reads, t, chain(flip(a.regs_(r)), is_)), alike_set(a, d, _)),
             step(d, r, i, n, x, len, m, cut, q, s, of, index, long, fits, far, far_) => {
                 let b = alike_set(a, d, cut_at(cut.long, q, x + n, m));
                 Also::mk(_, Does::step(d, r, i, n, x, len, m, cut, q, t, along(|v: Cell| Row(t.tree, cut.slice, v, q, x, len), a.regs_(r), alike_row(a, cut.slice, _, q, x, len, of)), chain(flip(a.regs_(i)), index), alike_long(a, cut.long, m, long), fits, far, |p, h| alike_far(b, far, p, far_(p, h))), b)
