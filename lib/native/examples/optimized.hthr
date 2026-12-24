@@ -92,6 +92,9 @@ namespace Native {
         // No loop: 8 loads, 4 products and 3 sums.
         theorem four_products_less: (before(work, four_products_native), after(work, four_products_native)) == ((0, 12), (15, 0)) { Refl() }
 
+        // Two loads, two bytes made wide, a shift, and three additions, one of them for `i + 1`.
+        theorem get_less: (before(work, get_native), after(work, get_native)) == ((9, 0), (8, 0)) { Refl() }
+
         theorem swapped_less: (before(work, swapped_native), after(work, swapped_native)) == ((8, 0), (6, 0)) { Refl() }
 
         theorem digit_less: (before(work, digit_native), after(work, digit_native)) == ((2, 0), (6, 0)) { Refl() }

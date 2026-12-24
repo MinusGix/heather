@@ -198,6 +198,17 @@ int main(void) {
 }
 "#;
 
+/// What it says for each function is in `lib/native/examples/missing.hthr`.
+#[test]
+fn the_facts_that_would_have_helped_are_named() {
+    let at = Place::new("facts");
+    at.write("facts.hthr", &format!("{IMPORTS}fn low(x, y: u64) → u64 {{ (x + y) & 255 }}\nfn sum_of(x, y: u64) → u64 {{ x + y }}\n"));
+    let build = ["build", "facts.hthr", "--export", "low", "--export", "sum_of", "--obj", "facts.o"];
+    let said = at.ok(&[&build[..], &["--missing-facts"]].concat());
+    assert!(said.contains("low:\n  `(x + y) & 255` is `x + y`, if this is known: `(x + y) <= 255`\nsum_of: no fact is missing"), "{said}");
+    assert!(!at.ok(&build).contains("is known"));
+}
+
 #[test]
 fn the_header_fits_the_code() {
     let at = Place::new("shapes");

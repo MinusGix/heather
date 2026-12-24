@@ -8,17 +8,14 @@ created: 2026-11-09
 updated: 2026-12-24
 ---
 
-The optimizer in `lib/native/knowledge.hthr` carries what it knows through a
-program: a constant, how a value came about, which way a test went. A new kind of
-knowledge is a record with a few local proofs, and one theorem covers the walk
-through the code.
+The optimizer in `lib/native/optimize` carries what it knows through a program: equal
+forms of a value, and a range for each word. A new kind of knowledge is a `Property` and a
+`Derivation`, and one theorem covers the walk through the code.
 
 At a loop it forgets. The values at the head of a loop count as fresh, about
 which nothing is known:
 
-```
-repeat(…) => … body(…, fresh_all(w, vs)(ts, k))
-```
+`Graph::incoming` in `lib/native/optimize/incoming.hthr` gives them classes about which nothing is known.
 
 So `i <= n`, which holds in every round, isn't known in the body by this route.
 
@@ -43,7 +40,7 @@ Before building ranges, check how much `omega` finds there already.
 
 ## Done when
 
-First find an example where such a test stays. Then: a bounds test inside a loop, implied by the loop's own test and the start value,
+The example is `lower_bound` in `lib/native/examples/buffers.hthr`: its loop tests `hi <= n` in each round, and that always holds. (`gcc -O2` keeps this test too.) Then: a bounds test inside a loop, implied by the loop's own test and the start value,
 is gone from the machine code of an example in `lib/native/examples`, and the
 second kind of knowledge needed only its local proofs.
 

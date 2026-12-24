@@ -71,6 +71,16 @@ fn scaled_hashes(xs: List<u64>, n, a, b: u64, fits: n.toNat() <= len(xs)) → u6
 
 fn scaled_hashes_native → Native(scaled_hashes) { by read }
 
+// `+ 0` goes away, and `* 8` is a shift.
+fn get(xs: List<u8>, i: u64, h: i.toNat() + 1 < len(xs)) → u64 {
+    let a = xs[i].as_u64();
+    let b = xs[i + 1].as_u64();
+    let c = xs[i].as_u64();
+    (a + 0) * 8 + b + c
+}
+
+fn get_native → Native(get) { by read }
+
 // Four rounds, which is known here. They stand one after the other.
 fn four_products(xs, ys: List<u64>, a: 4 <= len(xs), b: 4 <= len(ys)) → u64 {
     let mut s: u64 = 0;
