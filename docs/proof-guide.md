@@ -124,6 +124,11 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   class gives the fields of its parents the same way.
 - With `<K: OrderedField>`, `K.half_pos(h)` is the theorem `OrderedField::half_pos`,
   written like the laws of the class.
+- With `hf: Deriv(d, f, p)`, `hf.add(hg)` is `Deriv::add(hf, hg)`, also when `Deriv` only stands
+  for a `∀` or an `∧`. The value before the dot fills the first parameter that is about `Deriv`.
+  Leave `()` out when there is nothing in it: `hf.neg`.
+- `f * g`, `c * f`, `-f`, `f ^ 2` and `g ∘ f` are functions if `f` and `g` are: `f * g` is
+  `λ x => f(x) * g(x)`, the same term. Goals show such a function as `f * g`.
 - A proof that is in scope can be left out: `K.half_pos` instead of `K.half_pos(h)`, or
   `_` for one argument. If two hypotheses say different things and the choice shows later, it is
   an error that names both. A function takes the oldest proof of a statement, and wants the

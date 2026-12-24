@@ -1,0 +1,128 @@
+// Method calls on a proposition with a name, and operators on functions.
+// `docs/language/calls-and-bundles-design.md` explains them.
+import std::algebra::field;
+import std::core;
+
+// `f` lies below `g`.
+fn Below<K: OrderedField>(f, g: K → K) → Sort { ∀ x: K, f(x) < g(x) }
+
+namespace Below<K: OrderedField>({ f, g: K → K }) {
+    theorem add({ p, q: K → K }, h: Below(f, g), i: Below(p, q)): Below(f + p, g + q) { λ x => by linarith(h(x), i(x)) }
+
+    theorem trans({ k: K → K }, h: Below(f, g), i: Below(g, k)): Below(f, k) { λ x => K.lt_trans(h(x), i(x)) }
+
+    // The value before the dot is `h`, wherever it stands.
+    theorem scale(c: K, pos: 0 < c, h: Below(f, g)): Below(c * f, c * g) {
+        λ x => {
+            have gap: 0 < g(x) - f(x) := by linarith(h(x));
+            by linarith(K.mul_pos(pos, gap))
+        }
+    }
+
+    theorem next(h: Below(f, g)): Below(f, g + 1) { λ x => by linarith(h(x)) }
+
+    theorem shift(c: K, pos: 0 < c): Below(f, f + c) { λ x => by linarith }
+}
+
+// The name can stand for another one, and what it stands for has methods too.
+fn Under<K: OrderedField>(f: K → K, c: K) → Sort { Below(f, λ _ => c) }
+
+theorem Under::weaken<K: OrderedField>({ f: K → K }, { c, e: K }, h: Under(f, c), le: c <= e): Under(f, e) { λ x => by linarith(h(x)) }
+
+section<K: OrderedField>({ f, g, p, q: K → K }, { c, e: K }) {
+    theorem call(h: Below(f, g), i: Below(p, q)): Below(f + p, g + q) { h.add(i) }
+
+    // Without arguments there is nothing to write.
+    theorem bare(h: Below(f, g)): Below(f, g + 1) { h.next }
+
+    theorem empty(h: Below(f, g)): Below(f, g + 1) { h.next() }
+
+    theorem behind(h: Below(f, g), pos: 0 < c): Below(c * f, c * g) { h.scale(c, _) }
+
+    theorem named(h: Below(f, g), pos: 0 < c): Below(c * f, c * g) { h.scale(c := c, pos := pos) }
+
+    // What `scale` leaves out is found in scope before the next dot.
+    theorem chain(h: Below(f, g), i: Below(p, q), pos: 0 < c): Below(c * f + p, c * g + q) { h.scale(c).add(i) }
+
+    // It still is what it stands for.
+    theorem at_a_point(h: Below(f, g), x: K): f(x) < g(x) { h(x) }
+
+    theorem outer_name(h: Under(f, c), le: c <= e): Under(f, e) { h.weaken }
+
+    theorem inner_name(h: Under(f, c)): Below(f, (λ _ => c) + 1) { h.next }
+
+    // A goal keeps its name when a hypothesis is taken apart.
+    theorem taken_apart(h: ∃ c: K, 0 < c ∧ Below(f, g), i: Below(p, q)): Below(f + p, g + q) {
+        let ⟨c, pos, below⟩ := h;
+        below.add(i)
+    }
+
+    // What comes out of an `∃` can be called.
+    theorem out_of_exists(h: ∃ k: K → K, Below(f, k) ∧ Below(k, g)): Below(f, g) {
+        let ⟨k, low, high⟩ := h;
+        low.trans(high)
+    }
+
+    // A function proves a goal whose name stands for a `∀`.
+    theorem a_function(h: Below(f, g)): Below(f, g) { λ x => h(x) }
+}
+
+// An operator on functions is the function that one would have written.
+section<K: OrderedField>(f, g: K → K, c: K) {
+    theorem product: f * g = (λ x => f(x) * g(x)) { Refl() }
+
+    theorem many: -f + c * g - 1 = (λ x => -f(x) + c * g(x) - 1) { Refl() }
+
+    theorem numbers: 2 * f ^ 2 = (λ x => 2 * f(x) ^ 2) { Refl() }
+
+    theorem quotient(pos: 0 < c): f / c = (λ x => f(x) / c) { Refl() }
+
+    theorem apart(pos: ∀ x: K, 0 < g(x)): f / g = (λ x => f(x) / g(x)) { Refl() }
+
+    theorem composed: f ∘ g * f = (λ x => f(g(x)) * f(x)) { Refl() }
+
+    theorem a_lambda: f * (λ x => x) = (λ x => f(x) * x) { Refl() }
+
+    theorem two_arguments(u, v: Nat → K → K): u * v = (λ n x => u(n, x) * v(n, x)) { Refl() }
+
+    theorem one_given(u: Nat → K → K, n: Nat): u(n) * f = (λ x => u(n, x) * f(x)) { Refl() }
+
+    theorem called(x: K, h: 0 < (f * g + c)(x)): 0 < f(x) * g(x) + c { h }
+}
+
+theorem of_numbers(f: Nat → Nat): 2 * f + 1 = (λ n => 2 * f(n) + 1) { Refl() }
+
+// A method can change the value before its dot, wherever it stands.
+struct Log {
+    count: Nat,
+    last: Nat
+}
+
+fn Log::write(n: Nat, to: &mut Log) {
+    to = Log(count := to.count + 1, last := n);
+}
+
+fn both(log: Log) → Log {
+    let mut log = log;
+    log.write(3);
+    log.write(5);
+    log
+}
+
+theorem wrote(log: Log): both(log) = Log(count := log.count + 1 + 1, last := 5) { Refl() }
+
+// So can one for a name that stands for another type.
+fn Stack → Sort { List<Nat> }
+
+fn Stack::push(s: &mut Stack, n: Nat) {
+    s = Cons(n, s);
+}
+
+fn two(s: Stack) → Stack {
+    let mut s = s;
+    s.push(1);
+    s.push(2);
+    s
+}
+
+theorem pushed(s: Stack): two(s) = Cons(2, Cons(1, s)) { Refl() }

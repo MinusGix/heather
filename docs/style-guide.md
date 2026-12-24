@@ -122,6 +122,12 @@ and is then written with it: `2 * x`, `x ^ n`, `∑ i < n, f(i)` and `|x| <= e`,
 `K.pow(x, n)`, `K.sum(n, λ i => f(i))` or `Bound(x, e)`. `K.sum(n, f)` stays the way to pass a
 function that has a name. In a `match` on a number, write `m + 1` and not `Succ(m)`. Exclusive or is `⊕`.
 
+Combine functions without a lambda where the operators say it: `f * g`, `c * f`, `-f`, `f ^ 2`
+and `g ∘ f`, not `λ x => f(x) * g(x)`. Keep the lambda where the argument is used in another way.
+
+Call a theorem on the proof that is being worked on, `hf.add(hg.neg)`, and by its full name when
+there is nothing to start from, `Deriv::constant(c)`.
+
 Write `f ≫ g` for forward composition and `g ∘ f` for function composition.
 Both associate to the left and bind more tightly than multiplication.
 Parenthesize mixed chains. The syntax operators are `Binary::Then` and

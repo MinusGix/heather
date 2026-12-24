@@ -2593,7 +2593,11 @@ impl Elab<'_, '_> {
         // Keep arithmetic heads intact for the tactic's own reducer.
         let goal = if matches!(self.ast[matrix.arms[first.arm].kind.body].kind, X::By(_)) {
             goal
-        } else { self.a.whnf(self.module, goal, d)? };
+        } else {
+            // A goal with a name, as `Deriv(d, f, p)`, keeps it.
+            let written = self.a.beta(goal)?;
+            if matches!(self.a.head_of(written), Global(id, _) if self.module.names_type(id)) { written } else { self.a.whnf(self.module, goal, d)? }
+        };
         // Test only what the first surviving row needs. Rows without
         // a test at this position fall through into every child, in order.
         if let Some(&(pos, _)) = first.columns.first() {
