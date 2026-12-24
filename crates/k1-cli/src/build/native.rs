@@ -8,6 +8,7 @@ use super::{*, report::Report};
 use heather_k1::{Decl, Fuel};
 use heather_k1_modules::{Client, Elaborated};
 use heather_syntax_v2::{Ast, DeclId, Item, parse_file};
+use heather_trace as trace;
 
 /// What the compiler assumes about the processor.
 const TARGET: &str = "Compiling for x86-64 (x86-64-v1), which every 64-bit x86 processor since 2003 can run.";
@@ -279,7 +280,9 @@ impl Questions {
             eprintln!("Checking the compiler, which is a part of the library, before its first use. This takes a minute or more, once.");
         }
         // The program ends soon after this, and taking all terms apart takes a while.
+        let opening = trace::phase("open the library");
         let built = std::mem::ManuallyDrop::new(workspace.open(&self.files, QUESTIONS)?);
+        drop(opening);
         // The proof would be worth as much as the axiom.
         for file in &self.files {
             if let Some(name) = built.declared.get(&file.name).and_then(|d| d.axioms.first()) {
@@ -314,7 +317,7 @@ impl Questions {
         let advice = if mentions_nat { "\nA `Nat` can be larger than any register. Use a word, such as `u64`" } else { "" };
         // The module can have a name that nobody wrote.
         let said = |e: io::Error| e.to_string().replace(&format!("{module}::"), "");
-        let mut trial = client.elaborate(&self.question(&format!("    fn code → Native({path}) {{ by read }}\n    fn guard → Guard(code) {{ by read }}\n"))).map_err(|e| refuse(&(said(e) + advice)))?;
+        let mut trial = ask(client, "read the function", &self.question(&format!("    fn code → Native({path}) {{ by read }}\n    fn guard → Guard(code) {{ by read }}\n"))).map_err(|e| refuse(&(said(e) + advice)))?;
         // issues/native-reader-long-functions.md
         if trial.body(0).is_some_and(|body| wire::encode(&[Decl::Def { univ_params: 0, ty: Node::Nat.expr(), body: body.clone(), reducible: true }]).is_err()) {
             return Err(refuse("it is too long: what the reader makes of it is nested more deeply than a proof may be.\nSplit the function into shorter ones"))
@@ -338,7 +341,7 @@ impl Questions {
         }).collect::<Vec<_>>();
         for (i, p) in params.iter_mut().enumerate() {
             let Proofs::Assumed(reason) = &mut p.proofs else { continue };
-            let why = client.elaborate(&self.question(&format!("    fn code → Native({path}) {{ by read }}\n    fn guard → Guard(code) {{ by read({i}) }}\n"))).err();
+            let why = ask(client, "read a precondition", &self.question(&format!("    fn code → Native({path}) {{ by read }}\n    fn guard → Guard(code) {{ by read({i}) }}\n"))).err();
             if let Some(e) = why { let e = said(e); *reason = e.rsplit_once("error: ").map_or(e.as_str(), |(_, why)| why).lines().next().unwrap_or_default().to_owned(); }
         }
         Ok(Compiled { name: short(export.name), before: String::new(), path, signature, params, ways: shape.ways, number, calls, guard, separate: None, answer: Answer::default() })
@@ -361,7 +364,7 @@ impl Questions {
 
     fn report(&self, client: &Client<'_>, own: &str, path: &str, part: &str, names: &str, params: &[&str]) -> Result<Report, String> {
         let question = format!("{own}{rules}    fn report → Nat {{ Native::answer(Native::Optimize::Report::everything(rules, {names}, {part})) }}\n", rules = self.rules);
-        let said = client.elaborate(&self.question(&question)).map_err(|e| e.to_string()).and_then(|mut trial| { let last = trial.len() - 1; text(&mut trial, last) });
+        let said = ask(client, "say what the optimizer did", &self.question(&question)).map_err(|e| e.to_string()).and_then(|mut trial| { let last = trial.len() - 1; text(&mut trial, last) });
         let source = self.files.iter().find_map(|file| Some((file, path.strip_prefix(&file.name)?.strip_prefix("::")?)));
         let source = source.and_then(|(file, name)| {
             let ast = parse_file(&file.text);
@@ -395,7 +398,7 @@ impl Questions {
             let before: Vec<_> = r.calls.iter().filter_map(|&c| Some(code.called(c)?.written("Nil"))).collect();
             declarations += &format!("    fn outcome_{i} → Nat {{ Native::outcome(rules, tables, others, [{}], {}, {start}, {}) }}\n", before.join(", "), r.guard, r.part);
         }
-        let mut trial = client.elaborate(&self.question(&declarations))?;
+        let mut trial = ask(client, "compile a routine", &self.question(&declarations))?;
         let first = trial.len() - routines.len();
         for (i, mut routine) in routines.into_iter().enumerate() {
             let refuse = |why: &str| refusal(&exports[routine.of], &format!("{}{why}", routine.trouble));
@@ -415,7 +418,7 @@ impl Questions {
     fn front(&self, client: &Client<'_>, functions: &[Compiled<'_>], code: &mut Code, all: &mut [Routine]) -> io::Result<()> {
         let natives: String = functions.iter().map(|f| natives(f, code)).collect();
         let parts: Vec<_> = all.iter().map(|r| r.part.as_str()).collect();
-        let mut trial = client.elaborate(&self.question(&format!("{natives}    fn front → Nat {{ Native::front_outcome([{}]) }}\n", parts.join(", "))))?;
+        let mut trial = ask(client, "find the tables", &self.question(&format!("{natives}    fn front → Nat {{ Native::front_outcome([{}]) }}\n", parts.join(", "))))?;
         let last = trial.len() - 1;
         let answer = text(&mut trial, last).map_err(io::Error::other)?;
         let mut rest = &answer[..];
@@ -577,6 +580,12 @@ impl Code {
 /// The name without its namespaces.
 pub(super) fn short(name: &str) -> &str { name.rsplit("::").next().unwrap() }
 
+/// Let the kernel check some declarations with the compiler at hand. `--timings` shows each question.
+fn ask<'c>(client: &'c Client<'_>, about: &str, source: &str) -> io::Result<Elaborated<'c>> {
+    let _phase = trace::phase_of("question", about);
+    client.elaborate(source)
+}
+
 /// Compile the functions, put them in an object file, and have the kernel
 /// check the proof about it.
 pub(crate) fn make<'a>(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'a>], wishes: Wishes<'_>, call: Option<Call<'_>>) -> Result<Made<'a>, String> {
@@ -584,7 +593,7 @@ pub(crate) fn make<'a>(workspace: &Workspace, roots: &files::Roots, exports: &[E
     let questions = Questions::new(roots, exports, wishes.keep_proof, &library, wishes.without)?;
     questions.ask(workspace, |client| {
         if let Some(name) = wishes.without {
-            let mut trial = client.elaborate(&questions.question(&format!("{}    fn fewer → Nat {{ 1 * (len(rules) + 1) }}\n    fn all → Nat {{ 1 * (len((by rules: Native::Optimize::Rules())) + 1) }}\n", questions.rules)))?;
+            let mut trial = ask(client, "find the rule", &questions.question(&format!("{}    fn fewer → Nat {{ 1 * (len(rules) + 1) }}\n    fn all → Nat {{ 1 * (len((by rules: Native::Optimize::Rules())) + 1) }}\n", questions.rules)))?;
             let last = trial.len() - 1;
             if text(&mut trial, last).map_err(io::Error::other)? == text(&mut trial, last - 1).map_err(io::Error::other)? { return Err(io::Error::other(format!("--without={name}: no rule has this name. `--report=NAME` prints the whole names of those that were used"))) }
         }
@@ -605,7 +614,7 @@ pub(crate) fn make<'a>(workspace: &Workspace, roots: &files::Roots, exports: &[E
             definitions += &format!("    fn export → Native::Export {{ {} }}\n\n    fn facts → Native::Facts {{ {} }}\n\n", f.exported(), code.routine(f).expect("compiled").facts());
             outcomes += "    fn program_outcome → Nat { Elf::program_outcome(all, export, facts, given) }\n";
         }
-        let mut trial = client.elaborate(&questions.question(&format!("{definitions}{outcomes}")))?;
+        let mut trial = ask(client, "put the file together", &questions.question(&format!("{definitions}{outcomes}")))?;
         let last = trial.len();
         let mut outcome = |back| text(&mut trial, last - back).map_err(io::Error::other);
         let program = given.map(|_| outcome(1)).transpose()?;
@@ -618,7 +627,7 @@ pub(crate) fn make<'a>(workspace: &Workspace, roots: &files::Roots, exports: &[E
 
         // Then have it check that they are, and what follows from that.
         let proof = proof(&questions, &definitions, &functions, &code, &object, program.as_deref());
-        client.elaborate(&proof).map_err(|e| code.unproved(exports, &e))?;
+        ask(client, "check the proof", &proof).map_err(|e| code.unproved(exports, &e))?;
         Ok(Made { functions, object, program, proof, reports })
     })
 }
