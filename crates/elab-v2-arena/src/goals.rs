@@ -220,21 +220,23 @@ impl Elab<'_, '_> {
             return Ok(tactics::err(format!("`{name}` proves something about {about}, and the goal has several. Say which one it is, with the argument that tells it:{}", fits.concat())))
         }
         let mut text = format!("`{name}` proves something about {about}, and the goal says nothing about that\n  {}", self.format_local(goal, depth));
-        // A function that has it inside.
-        let mut places = vec![];
+        text += &self.inside_of(goal, &mut |el, next| el.places_for(t, ty, next).is_ok_and(|fits| !fits.is_empty()), d)?;
+        Ok(tactics::err(text))
+    }
+
+    /// For a message: which function in the goal has something inside.
+    #[cold]
+    pub(super) fn inside_of(&mut self, goal: E, has: &mut dyn FnMut(&mut Self, E) -> bool, d: usize) -> Result<String> {
+        let (mut places, mut seen) = (vec![], vec![]);
         self.a.places(goal, &mut places)?;
-        let mut seen = vec![];
         for x in places {
             let Global(id, _) = self.a.head_of(x) else { continue };
             if seen.contains(&id) || self.own_equation(id).is_none() && !matches!(self.module.definitions.get(id as usize), Some(Some(_))) { continue }
             seen.push(id);
             let Ok(Some(next)) = self.with_body(id, goal, d) else { continue };
-            if self.places_for(t, ty, next).is_ok_and(|fits| !fits.is_empty()) {
-                text += &format!("\nIt is inside of `{0}`, which `rw({0});` opens", self.module.display_name(id).unwrap_or_default());
-                break
-            }
+            if has(self, next) { return Ok(format!("\nIt is inside of `{0}`, which `rw({0});` opens", self.module.display_name(id).unwrap_or_default())) }
         }
-        Ok(tactics::err(text))
+        Ok(String::new())
     }
 
     /// Where the proof of `?name` was put, so not a pair of parentheses. That

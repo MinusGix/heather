@@ -34,6 +34,16 @@ const REFUSED: &[(&str, &[&str])] = &[
         &["the goal says nothing about that\n", "\n  half(n) <= n\n", "\nIt is inside of `half`, which `rw(half);` opens\n"]),
     (concat!(BY_STEPS!(), "theorem t(n: Nat, P: (k: Nat) → k = 2 * n → Sort, h: 2 * n = 2 * n): P(2 * n, h) { apply by_steps(n = 2 * n); ?zero := ?a; ?next := ?b; }"),
         &["`by_steps` proves something for any value in the place of `2 * n`, and `h` in the goal is only right for this one\n"]),
+    // `if h: _` takes the next test of the goal, with the name and in the words of the program.
+    ("fn smaller(a, b: Nat) → Nat { if a < b { a } else { b } }\ntheorem t(a, b: Nat): smaller(a, b) <= a { rw(smaller); if less: _ { ?yes } else { ?no } }",
+        &["\ngoal: a <= a\n", "\n  less: a < b\n", "\ngoal: b <= a\n", "\n  less: ¬(a < b)\n"]),
+    ("fn pick(count: Nat, word: (i: Nat) → i < count → Nat, i: Nat) → Nat { if low: i < count { if word(i, low) = 0 { 1 } else { 2 } } else { 3 } }
+        theorem t(count: Nat, word: (i: Nat) → i < count → Nat, i: Nat): 1 <= pick(count, word, i) { rw(pick); if low: _ { if none: _ { ?yes } else { ?no } } else { ?far } }",
+        &["\n  low: i < count\n  none: word(i, low) == 0\n"]),
+    ("theorem t(a, b: Nat): a + b = b + a { if h: _ { ?yes } else { ?no } }", &["the goal takes no test\n", "\n  a + b == b + a\n"]),
+    ("fn smaller(a, b: Nat) → Nat { if a < b { a } else { b } }\ntheorem t(a, b: Nat): smaller(a, b) <= a { if h: _ { ?yes } else { ?no } }",
+        &["the goal takes no test\n", "\n  smaller(a, b) <= a\n", "\nIt is inside of `smaller`, which `rw(smaller);` opens\n"]),
+    ("theorem t(a: Nat): a = a { let x := if h: _ { 1 } else { 2 }; Refl() }", &["`if _` takes the next test from the goal, and nothing here says what to prove. Write the test\n"]),
     // What a known instance says, and not `Shape(0).Round(…)`. A field with a sign keeps it.
     ("class Shape(n: Nat) { Round: (Nat → Nat) → Sort }\ninstance Shape(0) { Round := λ f => ∀ x: Nat, x < f(x) }
         theorem about(n: Nat, inst shape: Shape(n), f: Nat → Nat, round: shape.Round(f)): 0 = 0 { Refl() }

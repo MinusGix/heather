@@ -751,3 +751,98 @@ theorem alike_words(w: BitVec(32)): w = w { alike() }
 theorem alike_tagged(x: Tagged): x = x { alike() }
 
 theorem alike_inside(x: Tagged): 0 = 0 ∧ x = x { ⟨alike(), alike()⟩ }
+
+// `if h: _` takes the next test of the goal, so a proof doesn't repeat it. In each branch the goal has taken its step.
+fn smaller(a, b: Nat) → Nat { if a < b { a } else { b } }
+
+theorem smaller_is(a, b: Nat): smaller(a, b) <= a ∧ smaller(a, b) <= b {
+    rw(smaller);
+    if less: _ {
+        have same: a < b := less;
+        by omega
+    } else { by omega }
+}
+
+theorem smaller_unnamed(a, b: Nat): smaller(a, b) <= a + b {
+    rw(smaller);
+    if _ { by omega } else { by omega }
+}
+
+// The part of a pair that a test chose.
+fn in_order(a, b: Nat) → Nat × Nat { if a < b { (a, b) } else { (b, a) } }
+
+theorem in_order_is(a, b: Nat): (in_order(a, b)).fst <= (in_order(a, b)).snd {
+    rw(in_order);
+    if _ { by omega } else { by omega }
+}
+
+// A second test that needs the first has its name for it, and not a proof of its own.
+fn picked(count: Nat, word: (i: Nat) → i < count → Nat, i: Nat) → Nat {
+    if low: i < count {
+        if word(i, low) = 0 { 1 } else { 2 }
+    } else { 3 }
+}
+
+theorem picked_is(count: Nat, word: (i: Nat) → i < count → Nat, i: Nat): 1 <= picked(count, word, i) {
+    rw(picked);
+    if low: _ {
+        if none: _ {
+            have same: word(i, low) = 0 := none;
+            by omega
+        } else { by omega }
+    } else { by omega }
+}
+
+theorem picked_as_written(count: Nat, word: (i: Nat) → i < count → Nat, i: Nat): 1 <= picked(count, word, i) {
+    rw(picked);
+    if low: i < count {
+        if word(i, low) = 0 { by omega } else { by omega }
+    } else { by omega }
+}
+
+// Tests with signs say what they say in a program, and a `Bool` says that it is `true`.
+fn signs(a, b, c: Nat) → Nat { if a < b && !(b = c) || c = 0 { a } else { b } }
+
+theorem signs_is(a, b, c: Nat): signs(a, b, c) <= a + b {
+    rw(signs);
+    if h: _ {
+        have same: a < b ∧ ¬(b = c) ∨ c = 0 := h;
+        by omega
+    } else { by omega }
+}
+
+fn of_bit(b: Bool) → Nat { if b { 1 } else { 0 } }
+
+theorem of_bit_is(b: Bool): b = true → of_bit(b) = 1 {
+    λ yes => {
+        rw(of_bit);
+        if h: _ { Refl() } else { by ground(h, yes) }
+    }
+}
+
+// A test that waits for another comes after it.
+theorem inner_first(a, b: Nat): (if (if a < b { a } else { b }) < 3 { 1 } else { 0 }) <= 1 {
+    if less: _ {
+        have first: a < b := less;
+        if small: _ {
+            have second: a < 3 := small;
+            by omega
+        } else { by omega }
+    } else {
+        if small: _ { by omega } else { by omega }
+    }
+}
+
+// `omega` takes apart what a `¬` says about several claims, as at the end of `while a < b && b <= c`.
+theorem denied_both(a, b, c: Nat, h: ¬(a < b ∧ b <= c), k: b <= c): b <= a { by omega }
+
+theorem denied_either(a, b, c: Nat, h: ¬(a < b ∨ b <= c)): c < a { by omega }
+
+theorem denied_twice(a, b: Nat, h: ¬¬(a < b)): a < b { by omega }
+
+theorem denied_inside(a, b, c: Nat, h: ¬(a = b ∧ (b < c ∨ ¬(c = 3)))): a = b → c = 3 ∧ c <= b { λ e => by omega }
+
+theorem denied_in_a_case(a, b, c: Nat, h: a = b ∨ ¬(b < c ∨ c = 7), k: ¬(a = b)): c <= b { by omega }
+
+// What isn't about numbers doesn't stand in the way.
+theorem denied_other<P: Sort>(a, b: Nat, h: ¬(P ∧ a < b), k: a < b): a <= b { by omega }
