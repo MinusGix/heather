@@ -17,6 +17,7 @@ reviewed: 2026-12-24
 - A function that can't be compiled is refused by name and with the reason. So is a `spec fn`, and a file with an axiom.
 - There is one way to load imports, on demand, and a module is elaborated once. So an error is the error of the file: [[loading-on-demand-misses-facts]]. A file with one mistake that imports all 502 modules of `lib/std`, in three orders, gives that mistake each time. Wrong arguments of `heather run` are refused before anything is compiled.
 - Small wrong files are refused, and a file with a symbol at the wrong place is proved to break the claim (`lib/native/examples/object.hthr`).
+- On d0b7b8b18, which has master 2671eb1b9: `scripts/test` gives 1183 passed, 0 failed, 17 ignored, and the lints pass. All of `lib/` checks from an empty cache with `--deny-axioms` (40,482 declarations in 1,312 files, and 1,938 in 25 of `lib/c0`), and no module is elaborated twice.
 
 ## Remaining
 - A file has one section, the code, with the tables of constants in front of it. There are no relocations.
