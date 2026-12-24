@@ -350,8 +350,8 @@ namespace Aes {
 
     theorem next_square(b: u8, k: Nat, square, product: u8, h: Squares(b, k, square, product)): Squares(b, Succ(k), times(square, square), times(product, times(square, square))) {
         let next := times(square, square);
-        have regroup: times(product, next) == times(times(product, b), times(product, b)) := chain(cong_fn(times(product), flip(h.right)), flip(@two_orders(u8, field, b, product)));
-        ⟨chain(regroup, cong_fn(λ r => times(times(r, b), times(r, b)), h.left)), chain(@later_square(u8, field, product, next, times(b, b)), cong_fn(λ c => times(c, next), h.right))⟩
+        have regroup: times(product, next) == times(times(product, b), times(product, b)) := Eq::trans(cong_fn(times(product), h.right.symm), @two_orders(u8, field, b, product));
+        ⟨regroup.trans(cong_fn(λ r => times(times(r, b), times(r, b)), h.left)), @later_square(u8, field, product, next, times(b, b)).trans(cong_fn(λ c => times(c, next), h.right))⟩
     }
 
     theorem inverse_by_squares(b: u8): inverse(b) == by_squares(b, 7) {
@@ -362,13 +362,13 @@ namespace Aes {
     theorem inv_affine_affine: ∀ b: u8, inv_affine(affine(b)) == b { each_byte(Refl()) }
 
     // (4.10)
-    theorem inverse_works(b: u8, some: BitVec::eq_bit(b, 0) == false): times(b, inverse(b)) == 1 { chain(times_inverse(b), cong_fn(λ(z: Bool) => if z { (0: u8) } else { 1 }, some)) }
+    theorem inverse_works(b: u8, some: BitVec::eq_bit(b, 0) == false): times(b, inverse(b)) == 1 { times_inverse(b).trans(cong_fn(λ(z: Bool) => if z { (0: u8) } else { 1 }, some)) }
 
     // The inverse is the only byte that does this.
     theorem inverse_unique(a, b: u8, one: times(a, b) == 1, some: BitVec::eq_bit(a, 0) == false): inverse(a) == b {
         let c := inverse(a);
         have regroup: times(c, times(a, b)) == times(times(a, c), b) := @turn(u8, field, a, b, c);
-        chain(flip(Poly2::mul_one(0x1b, c)), chain(chain(cong_fn(times(c), flip(one)), regroup), chain(cong_fn(λ d => times(d, b), inverse_works(a, some)), Poly2::one_mul(0x1b, b))))
+        Eq::trans(Poly2::mul_one(0x1b, c), cong_fn(times(c), one.symm).trans(regroup).trans(cong_fn(λ d => times(d, b), inverse_works(a, some)).trans(Poly2::one_mul(0x1b, b))))
     }
 
     theorem inverse_inverse(b: u8): inverse(inverse(b)) == b {
@@ -378,11 +378,11 @@ namespace Aes {
                 Refl()
             },
             false => {
-                have one: times(inverse(b), b) == 1 := chain(Poly2::mul_comm(0x1b, _, b), inverse_works(b, none));
+                have one: times(inverse(b), b) == 1 := Poly2::mul_comm(0x1b, _, b).trans(inverse_works(b, none));
                 match zero: BitVec::eq_bit(inverse(b), 0) {
                     true => {
-                        have wrong: 0 == (1: u8) := chain(flip(Poly2::times_zero(0x1b, b)), chain(cong_fn(λ c => times(c, b), flip(BitVec::eq_of_eq_bit(8, _, 0, zero))), one));
-                        false_elim(impossible(flip(cong_fn(λ c => BitVec::eq_bit(c, 0), wrong))))
+                        have wrong: 0 == (1: u8) := Eq::trans(Eq::symm(Poly2::times_zero(0x1b, b)), cong_fn(λ c => times(c, b), BitVec::eq_of_eq_bit(8, _, 0, zero).symm).trans(one));
+                        false_elim(impossible(cong_fn(λ c => BitVec::eq_bit(c, 0), wrong).symm))
                     },
                     false => inverse_unique(inverse(b), b, one, zero)
                 }
@@ -390,7 +390,7 @@ namespace Aes {
         }
     }
 
-    theorem inv_sbox_sbox(b: u8): inv_sbox(sbox(b)) == b { chain(cong_fn(inverse, inv_affine_affine(inverse(b))), inverse_inverse(b)) }
+    theorem inv_sbox_sbox(b: u8): inv_sbox(sbox(b)) == b { cong_fn(inverse, inv_affine_affine(inverse(b))).trans(inverse_inverse(b)) }
 
     theorem Word::ext({ w, v: Word }, h0: w.a0 == v.a0, h1: w.a1 == v.a1, h2: w.a2 == v.a2, h3: w.a3 == v.a3): w == v { eq_congr(eq_congr(eq_congr(cong_fn(Word::mk, h0), h1), h2), h3) }
 
@@ -406,7 +406,7 @@ namespace Aes {
     theorem sub_bytes_shift_rows(s: State): inv_shift_rows(inv_sub_bytes(s)) == inv_sub_bytes(inv_shift_rows(s)) { Refl() }
 
     theorem add_twice(s, key: State): add_round_key(add_round_key(s, key), key) == s {
-        have byte: ∀ a, k: u8, (a ⊕ k) ⊕ k == a := λ a k => chain(BitVec::bxor_assoc(8, a, k, k), chain(cong_fn(BitVec::bxor(a), Poly2::add_self(k)), Poly2::add_zero(a)));
+        have byte: ∀ a, k: u8, (a ⊕ k) ⊕ k == a := λ a k => BitVec::bxor_assoc(8, a, k, k).trans(cong_fn(BitVec::bxor(a), Poly2::add_self(k)).trans(Poly2::add_zero(a)));
         have word: ∀ w, k: Word, Word::add(Word::add(w, k), k) == w := λ w k => Word::ext(byte(w.a0, k.a0), byte(w.a1, k.a1), byte(w.a2, k.a2), byte(w.a3, k.a3));
         State::ext(word(s.v0, key.v0), word(s.v1, key.v1), word(s.v2, key.v2), word(s.v3, key.v3))
     }
@@ -430,15 +430,15 @@ namespace Aes {
         Word::ext(rows.left, rows.right.left, rows.right.right.left, rows.right.right.right)
     }
 
-    theorem inv_mix_columns_mix_columns(s: State): inv_mix_columns(mix_columns(s)) == s { State::map_back(s, _, _, λ w => chain(matrix_matrix(_, _, w), matrix_one(w))) }
+    theorem inv_mix_columns_mix_columns(s: State): inv_mix_columns(mix_columns(s)) == s { State::map_back(s, _, _, λ w => Eq::trans(matrix_matrix(_, _, w), matrix_one(w))) }
 
     // What the inverse cipher has before each of its rounds is a state of the cipher in the middle of a round.
     fn halfway(s: State) → State { shift_rows(sub_bytes(s)) }
 
-    theorem halfway_back(s: State): inv_sub_bytes(inv_shift_rows(halfway(s))) == s { chain(cong_fn(inv_sub_bytes, inv_shift_rows_shift_rows(sub_bytes(s))), inv_sub_bytes_sub_bytes(s)) }
+    theorem halfway_back(s: State): inv_sub_bytes(inv_shift_rows(halfway(s))) == s { cong_fn(inv_sub_bytes, inv_shift_rows_shift_rows(sub_bytes(s))).trans(inv_sub_bytes_sub_bytes(s)) }
 
     theorem inv_round_round(s, key: State): inv_round(halfway(round(s, key)), key) == halfway(s) {
-        chain(cong_fn(λ t => inv_mix_columns(add_round_key(t, key)), halfway_back(_)), chain(cong_fn(inv_mix_columns, add_twice(mix_columns(halfway(s)), key)), inv_mix_columns_mix_columns(_)))
+        cong_fn(λ t => inv_mix_columns(add_round_key(t, key)), halfway_back(_)).trans(cong_fn(inv_mix_columns, add_twice(mix_columns(halfway(s)), key)).trans(inv_mix_columns_mix_columns(_)))
     }
 
     // The state of the cipher after `k` rounds.
@@ -466,19 +466,19 @@ namespace Aes {
     theorem inv_cipher_cipher({ nr: Nat }, w: Buffer(Word, mul(4, nr + 1)), input: State): inv_cipher(cipher(input, w), w) == input {
         let state := after(w, input);
         let last := round_key(w, nr, by omega);
-        have start: add_round_key(cipher(input, w), last) == halfway(state(nr - 1, by omega)) := chain(cong_fn(λ s => add_round_key(s, last), cipher_is(w, input, _, _)), add_twice(_, last));
+        have start: add_round_key(cipher(input, w), last) == halfway(state(nr - 1, by omega)) := cong_fn(λ s => add_round_key(s, last), cipher_is(w, input, _, _)).trans(add_twice(_, last));
         // Before its round `i`, `nr - 1 - i` rounds of the cipher are left.
         have rounds: ∀ k: Nat, ∀ left: k + (nr - 1) = nr - 1, ∀ there: k <= nr, Loop::run(inv_cipher::loop(w), (0, add_round_key(cipher(input, w), last))) == halfway(state(k, there)) :=
             Loop::count_rule(inv_cipher::loop(w), Refl(), λ i s => ∀ k: Nat, ∀ left: k + i = nr - 1, ∀ there: k <= nr, s == halfway(state(k, there)), λ i s h so_far k left there => {
                 let key := round_key(w, k + 1, by omega);
-                have before: s == halfway(round(state(k, there), key)) := chain(so_far(Succ(k), by omega, by omega), cong_fn(halfway, after_one_more(w, input, k, _, there, _)));
-                chain(eq_congr(cong_fn(inv_round, before), same_at(round_key(w), by omega, _, _)), inv_round_round(state(k, there), key))
+                have before: s == halfway(round(state(k, there), key)) := so_far(Succ(k), by omega, by omega).trans(cong_fn(halfway, after_one_more(w, input, k, _, there, _)));
+                Eq::trans(eq_congr(cong_fn(inv_round, before), same_at(round_key(w), by omega, _, _)), inv_round_round(state(k, there), key))
             }, _, λ k left there => {
                 have all: k = nr - 1 := by omega;
-                chain(start, cong_fn(halfway, same_at(state, flip(all), _, _)))
+                Eq::trans(start, cong_fn(halfway, same_at(state, all, _, _)))
             });
         let first := round_key(w, 0, by omega);
-        chain(cong_fn(λ s => inv_last_round(s, first), rounds(0, by omega, by omega)), chain(cong_fn(λ s => add_round_key(s, first), halfway_back(_)), add_twice(input, first)))
+        cong_fn(λ s => inv_last_round(s, first), rounds(0, by omega, by omega)).trans(cong_fn(λ s => add_round_key(s, first), halfway_back(_)).trans(add_twice(input, first)))
     }
 
     theorem decrypt_encrypt(nk: Nat, key: Buffer(u8, mul(4, nk)), block: State): decrypt(nk, key, encrypt(nk, key, block)) == block { inv_cipher_cipher(key_expansion(nk, key), block) }
@@ -496,7 +496,7 @@ namespace Aes {
     // The two orders of a round, with the key for each.
     theorem eq_inv_round_is(s, key: State): eq_inv_round(s, inv_mix_columns(key)) == inv_round(s, key) {
         let t := inv_shift_rows(inv_sub_bytes(s));
-        flip(State::ext(matrix_add(_, t.v0, key.v0), matrix_add(_, t.v1, key.v1), matrix_add(_, t.v2, key.v2), matrix_add(_, t.v3, key.v3)))
+        State::ext(matrix_add(_, t.v0, key.v0), matrix_add(_, t.v1, key.v1), matrix_add(_, t.v2, key.v2), matrix_add(_, t.v3, key.v3))
     }
 
     // What `eq_schedule` puts at each place.
@@ -528,11 +528,11 @@ namespace Aes {
         let start := add_round_key(input, round_key(w, nr, by omega));
         have first: add_round_key(input, round_key(dw, nr, by omega)) == start := cong_fn(add_round_key(input), eq_key_outer(w, nr, _, Or::Inr(Refl())));
         have rounds: Loop::run(eq_inv_cipher::loop(dw), (0, start)) == Loop::run(inv_cipher::loop(w), (0, start)) :=
-            Loop::count_same(eq_inv_cipher::loop(dw), inv_cipher::loop(w), Refl(), Refl(), λ i s h => chain(cong_fn(eq_inv_round(s), eq_key_middle(w, nr - 1 - i, _, by omega, by omega)), eq_inv_round_is(s, _)), start);
-        chain(cong_fn(λ s => eq_inv_last_round(Loop::run(eq_inv_cipher::loop(dw), (0, s)), round_key(dw, 0, by omega)), first), eq_congr(cong_fn(eq_inv_last_round, rounds), eq_key_outer(w, 0, _, Or::Inl(Refl()))))
+            Loop::count_same(eq_inv_cipher::loop(dw), inv_cipher::loop(w), Refl(), Refl(), λ i s h => cong_fn(eq_inv_round(s), eq_key_middle(w, nr - 1 - i, _, by omega, by omega)).trans(eq_inv_round_is(s, _)), start);
+        cong_fn(λ s => eq_inv_last_round(Loop::run(eq_inv_cipher::loop(dw), (0, s)), round_key(dw, 0, by omega)), first).trans(eq_congr(cong_fn(eq_inv_last_round, rounds), eq_key_outer(w, 0, _, Or::Inl(Refl()))))
     }
 
-    theorem decrypt_is(nk: Nat, key: Buffer(u8, mul(4, nk)), block: State): decrypt(nk, key, block) == eq_inv_cipher(block, eq_schedule(key_expansion(nk, key))) { flip(eq_inv_cipher_is(block, key_expansion(nk, key))) }
+    theorem decrypt_is(nk: Nat, key: Buffer(u8, mul(4, nk)), block: State): decrypt(nk, key, block) == eq_inv_cipher(block, eq_schedule(key_expansion(nk, key))) { eq_inv_cipher_is(block, key_expansion(nk, key)).symm }
 
     // ## Other ways to compute them
     // Whoever goes from state to state as the cipher does, computes the cipher. So for AESENC it's enough to
@@ -541,16 +541,16 @@ namespace Aes {
         out == cipher(input, w)
     {
         have rounds: Loop::run(cipher::loop(w), (0, add_round_key(input, round_key(w, 0, by omega)))) == state(nr - 1) :=
-            Loop::count_rule(cipher::loop(w), Refl(), λ k s => s == state(k), λ k s h so_far => flip(chain(step(k, by omega), eq_congr(cong_fn(round, flip(so_far)), same_at(round_key(w), by omega, _, _)))), _, flip(start(by omega)));
-        chain(last(by omega), cong_fn(λ s => last_round(s, round_key(w, nr, by omega)), flip(rounds)))
+            Loop::count_rule(cipher::loop(w), Refl(), λ k s => s == state(k), λ k s h so_far => Eq::symm(Eq::trans(step(k, by omega), eq_congr(cong_fn(round, so_far), same_at(round_key(w), by omega, _, _)))), _, start(by omega));
+        last(by omega).trans(cong_fn(λ s => last_round(s, round_key(w, nr, by omega)), rounds.symm))
     }
 
     theorem eq_inv_cipher_by({ nr: Nat }, dw: Buffer(Word, mul(4, nr + 1)), input, out: State, state: Nat → State, start: ∀ there: nr <= nr, state(0) == add_round_key(input, round_key(dw, nr, there)), step: ∀ k: Nat, k < nr - 1 → ∀ there: nr - 1 - k <= nr, state(Succ(k)) == eq_inv_round(state(k), round_key(dw, nr - 1 - k, there)), last: ∀ there: 0 <= nr, out == eq_inv_last_round(state(nr - 1), round_key(dw, 0, there))):
         out == eq_inv_cipher(input, dw)
     {
         have rounds: Loop::run(eq_inv_cipher::loop(dw), (0, add_round_key(input, round_key(dw, nr, by omega)))) == state(nr - 1) :=
-            Loop::count_rule(eq_inv_cipher::loop(dw), Refl(), λ k s => s == state(k), λ k s h so_far => flip(chain(step(k, h, by omega), cong_fn(λ s => eq_inv_round(s, round_key(dw, nr - 1 - k, by omega)), flip(so_far)))), _, flip(start(by omega)));
-        chain(last(by omega), cong_fn(λ s => eq_inv_last_round(s, round_key(dw, 0, by omega)), flip(rounds)))
+            Loop::count_rule(eq_inv_cipher::loop(dw), Refl(), λ k s => s == state(k), λ k s h so_far => step(k, h, by omega).trans(cong_fn(λ s => eq_inv_round(s, round_key(dw, nr - 1 - k, by omega)), so_far.symm)), _, start(by omega));
+        last(by omega).trans(cong_fn(λ s => eq_inv_last_round(s, round_key(dw, 0, by omega)), rounds.symm))
     }
 
     // ## With the table
@@ -631,7 +631,7 @@ namespace Aes {
 
     theorem table_round_is(s, key: State): table_round(s, key) == round(s, key) {
         have columns: ∀ s: State, State::map(s, table_column) == mix_columns(s) := λ s => State::ext(table_column_is(s.v0), table_column_is(s.v1), table_column_is(s.v2), table_column_is(s.v3));
-        cong_fn(λ s => add_round_key(s, key), chain(columns(_), cong_fn(λ s => mix_columns(shift_rows(s)), table_bytes_is(s))))
+        cong_fn(λ s => add_round_key(s, key), columns(_).trans(cong_fn(λ s => mix_columns(shift_rows(s)), table_bytes_is(s))))
     }
 
     fn table_cipher({ nr: Nat }, input: State, w: Buffer(Word, mul(4, nr + 1))) → State {
@@ -647,10 +647,10 @@ namespace Aes {
         have rounds: Loop::run(table_cipher::loop(w), (0, start)) == Loop::run(cipher::loop(w), (0, start)) :=
             Loop::count_same(table_cipher::loop(w), cipher::loop(w), Refl(), Refl(), λ i s h => table_round_is(s, _), start);
         let last := λ(s: State) => add_round_key(shift_rows(s), round_key(w, nr, by omega));
-        chain(cong_fn(λ s => last(State::map(s, table_word)), rounds), cong_fn(last, table_bytes_is(_)))
+        cong_fn(λ s => last(State::map(s, table_word)), rounds).trans(cong_fn(last, table_bytes_is(_)))
     }
 
     fn table_encrypt(nk: Nat, key: Buffer(u8, mul(4, nk)), block: State) → State { table_cipher(block, table_key_expansion(nk, key)) }
 
-    theorem table_encrypt_is(nk: Nat, key: Buffer(u8, mul(4, nk)), block: State): table_encrypt(nk, key, block) == encrypt(nk, key, block) { chain(table_cipher_is(block, _), cong_fn(cipher(block), table_key_expansion_is(nk, key))) }
+    theorem table_encrypt_is(nk: Nat, key: Buffer(u8, mul(4, nk)), block: State): table_encrypt(nk, key, block) == encrypt(nk, key, block) { table_cipher_is(block, _).trans(cong_fn(cipher(block), table_key_expansion_is(nk, key))) }
 }

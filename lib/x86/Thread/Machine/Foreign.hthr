@@ -42,7 +42,7 @@ namespace Harmless {
     theorem avoids({ own: Rights }, { f: Frames }, { t: Tables }, e: MemEvent, h: Harmless(own, f, t, e), plain: MemEvent::marking(e) == false): Avoids(own, f, t, MemEvent::writes(e)) {
         match h {
             elsewhere(avoids) => avoids,
-            marks(a, holds, old, new, event, flags) => impossible_tf(chain(flip(same_image(MemEvent::marking, event)), plain))
+            marks(a, holds, old, new, event, flags) => impossible_tf(same_image(MemEvent::marking, event).symm.trans(plain))
         }
     }
 
@@ -65,8 +65,8 @@ namespace Harmless {
         match h {
             elsewhere(avoids) => Change::elsewhere(m, avoids),
             marks(a, holds, old, new, event, flags) => {
-                have new_run: Address::newBytes(changes) == Bytes::run(a, bytesOf(new)) = chain(same_image(news, event), mark_bytes(a, old, new));
-                have old_run: Address::oldBytes(changes) == Bytes::run(a, bytesOf(old)) = chain(same_image(olds, event), marked_bytes(a, old, new));
+                have new_run: Address::newBytes(changes) == Bytes::run(a, bytesOf(new)) = same_image(news, event).trans(mark_bytes(a, old, new));
+                have old_run: Address::oldBytes(changes) == Bytes::run(a, bytesOf(old)) = same_image(olds, event).trans(marked_bytes(a, old, new));
                 have found: Contents::holds(m, Bytes::run(a, bytesOf(old))) == true = eq_subst_r(|b: Bytes| Contents::holds(m, b) == true, old_run, current);
                 eq_subst_l(|b: Bytes| Change(own, f, t, m, Contents::write(m, b)), new_run, Change::mark(placed, m, a, holds, old, new, flags, found))
             }

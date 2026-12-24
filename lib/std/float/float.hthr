@@ -265,12 +265,12 @@ theorem flt_of_lt_of_le(F: Format, x, y, z: Finite(F), p: fLt(F, x, y), q: fLe(F
 
 theorem flt_of_le_of_lt(F: Format, x, y, z: Finite(F), p: fLe(F, x, y), q: fLt(F, y, z)): fLt(F, x, z) = rlt_of_le_of_lt(fval(F, x), fval(F, y), fval(F, z), p, q);
 
-theorem fneg_neg(F: Format, x: Finite(F)): fneg(F, fneg(F, x)) == x = J(|s: Bool, e: x.neg == s| x with { neg = s } == x, Refl(), sym(Bool::not(Bool::not(x.neg)), x.neg, Bool::not_not(x.neg)));
+theorem fneg_neg(F: Format, x: Finite(F)): fneg(F, fneg(F, x)) == x = J(|s: Bool, e: x.neg == s| x with { neg = s } == x, Refl(), Bool::not_not(x.neg).symm);
 
 theorem fsigned_neg(n: Bool, m: Nat): of_sign(Bool::not(n), m) == int_neg(of_sign(n, m)) {
     match n {
         false => Refl(),
-        true => int_flip(neg_negOfNat(m))
+        true => neg_negOfNat(m)
     }
 }
 
@@ -290,7 +290,7 @@ theorem fzeros_differ(F: Format, e: fzero(F, false) == fzero(F, true)): Empty = 
 theorem not_inf(F: Format, x: Float(F), none: has_inf(F.specials) == false): is_inf(F, x) == false {
     match x {
         FFin(_) => Refl(),
-        Inf(_, h) => trans(true, has_inf(F.specials), false, sym(has_inf(F.specials), true, truth_bit(has_inf(F.specials), h)), none),
+        Inf(_, h) => Eq::trans(truth_bit(has_inf(F.specials), h), none),
         NaN(_) => Refl()
     }
 }
@@ -299,7 +299,7 @@ theorem not_nan(F: Format, x: Float(F), none: has_nan(F.specials) == false): is_
     match x {
         FFin(_) => Refl(),
         Inf(_, _) => Refl(),
-        NaN(h) => trans(true, has_nan(F.specials), false, sym(has_nan(F.specials), true, truth_bit(has_nan(F.specials), h)), none)
+        NaN(h) => Eq::trans(truth_bit(has_nan(F.specials), h), none)
     }
 }
 
@@ -355,7 +355,7 @@ theorem canonical_elim(F: Format, m, b: Nat, ok: Truth(canonical(F, m, b))): And
     ⟨leb_sound(Succ(m), ftop(F), a.left), leb_sound(b, F.span, p.left), fnorm_bounds(b, fhalf(F), m, for_elim(same(b, 0), leb(fhalf(F), m), q.left)), ftop_room(m, b, ftop(F), F.cut, F.span, for_elim(leb(m, max_mag(F)), leb(Succ(b), F.span), q.right), sub_add_cancel(Succ(F.cut), ftop(F), fcut_bound(fhalf(F), ftop(F), F.cut, top_double(F), F.cut_ok)))⟩
 }
 
-theorem fmin_normal_dyadic(F: Format): dSame(fdyadic(F, min_normal(F)), Dyadic::mk(OfNat(1), F.emin)) = eq_subst_r(|v: Int| dSame(Dyadic::mk(v, fq(F, min_normal(F))), Dyadic::mk(OfNat(1), F.emin)), one_mul(OfNat(fhalf(F))), dalign_at(OfNat(1), fq(F, min_normal(F)), F.frac, F.emin, int_chain(under(|u: Int| iadd(u, OfNat(F.frac)), add_zero(qmin(F))), add_neg_cancel_l(F.emin, OfNat(F.frac)))));
+theorem fmin_normal_dyadic(F: Format): dSame(fdyadic(F, min_normal(F)), Dyadic::mk(OfNat(1), F.emin)) = eq_subst_r(|v: Int| dSame(Dyadic::mk(v, fq(F, min_normal(F))), Dyadic::mk(OfNat(1), F.emin)), one_mul(OfNat(fhalf(F))), dalign_at(OfNat(1), fq(F, min_normal(F)), F.frac, F.emin, under(|u: Int| iadd(u, OfNat(F.frac)), add_zero(qmin(F))).trans(add_neg_cancel_l(F.emin, OfNat(F.frac)))));
 
 theorem one_le_half(F: Format): 1 <= fhalf(F) = fhalf_pos(F);
 

@@ -48,24 +48,24 @@ import x86::Thread::WideArith;
 
 // ## Halves of a word
 namespace Bits {
-    theorem append_low({ n, m: Nat }, hi: Bits(n), lo: Bits(m), i: Nat, h: Lt(i, m)): bit(BitVec::append(hi, lo), i) == bit(lo, i) { chain(Nat::bit_ofNat(n + m, _, i, in_sum(i, m, n, h)), chain(map_eq(|x: Nat| Nat::digitAt(x, i), _, _, chain(add_comm(toNat(hi) * pow(2, m), toNat(lo)), map_eq(|x: Nat| toNat(lo) + x, _, _, mul_comm(toNat(hi), pow(2, m))))), Nat::digit_low(lo, toNat(hi), i, h))) }
+    theorem append_low({ n, m: Nat }, hi: Bits(n), lo: Bits(m), i: Nat, h: Lt(i, m)): bit(BitVec::append(hi, lo), i) == bit(lo, i) { Nat::bit_ofNat(n + m, _, i, in_sum(i, m, n, h)).trans(map_eq(|x: Nat| Nat::digitAt(x, i), _, _, add_comm(toNat(hi) * pow(2, m), toNat(lo)).trans(map_eq(|x: Nat| toNat(lo) + x, _, _, mul_comm(toNat(hi), pow(2, m))))).trans(Nat::digit_low(lo, toNat(hi), i, h))) }
 
-    theorem digit_word({ n: Nat }, x: Bits(n), d: Nat, h: Lt(d, n)): Nat::digitAt(toNat(x), d) == bit(x, d) { chain(flip(Nat::bit_ofNat(n, toNat(x), d, h)), map_eq(|x: Bits(n)| bit(x, d), _, _, BitVec::ofNat_toNat(x))) }
+    theorem digit_word({ n: Nat }, x: Bits(n), d: Nat, h: Lt(d, n)): Nat::digitAt(toNat(x), d) == bit(x, d) { Eq::trans(Nat::bit_ofNat(n, toNat(x), d, h), map_eq(|x: Bits(n)| bit(x, d), _, _, BitVec::ofNat_toNat(x))) }
 
-    theorem append_high({ n, m: Nat }, hi: Bits(n), lo: Bits(m), d: Nat, h: Lt(d, n), fits: Lt(m + d, n + m)): bit(BitVec::append(hi, lo), m + d) == bit(hi, d) { chain(Nat::bit_ofNat(n + m, _, m + d, fits), chain(map_eq(|x: Nat| Nat::digitAt(x, m + d), _, _, chain(add_comm(toNat(hi) * pow(2, m), toNat(lo)), map_eq(|x: Nat| toNat(lo) + x, _, _, mul_comm(toNat(hi), pow(2, m))))), chain(Nat::digit_high(lo, toNat(hi), d), digit_word(hi, d, h)))) }
+    theorem append_high({ n, m: Nat }, hi: Bits(n), lo: Bits(m), d: Nat, h: Lt(d, n), fits: Lt(m + d, n + m)): bit(BitVec::append(hi, lo), m + d) == bit(hi, d) { Nat::bit_ofNat(n + m, _, m + d, fits).trans(map_eq(|x: Nat| Nat::digitAt(x, m + d), _, _, add_comm(toNat(hi) * pow(2, m), toNat(lo)).trans(map_eq(|x: Nat| toNat(lo) + x, _, _, mul_comm(toNat(hi), pow(2, m))))).trans(Nat::digit_high(lo, toNat(hi), d).trans(digit_word(hi, d, h)))) }
 
     // Byte `j` of lane `i`, where a lane has `h` bytes.
     theorem lane_lane({ n: Nat }, x: Bits(n), w, h, i, j: Nat, half: w == 8 * h, l: Lt(j, h)): lane(lane(x, w, i), 8, j) == lane(x, 8, (h * i) + j) {
         BitVec::ext_bit_at(8, _, _, |b, s| {
             have inside: Lt(8 * j + b, w) = bit_inside(h, j, b, w, half, l, s);
-            have at: (w * i) + (8 * j + b) == 8 * ((h * i) + j) + b = eq_subst_r(|w: Nat| (w * i) + (8 * j + b) == 8 * ((h * i) + j) + b, flip(half), lane_index(h, i, j, b));
-            chain(lane_bit(lane(x, w, i), j, b, s), chain(zext_bit(w, x >>(w * i), 8 * j + b, inside), chain(shr_bit(x, w * i, 8 * j + b), chain(map_eq(|k: Nat| bit(x, k), _, _, at), flip(lane_bit(x, (h * i) + j, b, s))))))
+            have at: (w * i) + (8 * j + b) == 8 * ((h * i) + j) + b = eq_subst_r(|w: Nat| (w * i) + (8 * j + b) == 8 * ((h * i) + j) + b, half, lane_index(h, i, j, b));
+            lane_bit(lane(x, w, i), j, b, s).trans(zext_bit(w, x >>(w * i), 8 * j + b, inside).trans(shr_bit(x, w * i, 8 * j + b).trans(map_eq(|k: Nat| bit(x, k), _, _, at).trans(lane_bit(x, (h * i) + j, b, s).symm))))
         })
     }
 }
 
 namespace Bytewise {
-    theorem word_bit(m: Bytewise, w, n: Nat, la: Linear, j, b: Nat, small: Lt(b, 8), fits: Lt(8 * j + b, w), inside: Lt(j, n)): Bits::bit(word(m, w, n, la), 8 * j + b) == Bits::bit(m(la + bv(j, 64)), b) { chain(Bits::ofBytes_bit(w, List::map(m, Linear::span(la, n)), j, b, small, fits), map_eq(|x: Byte| Bits::bit(x, b), _, _, Linear::span_get(m, bv(0, 8), la, n, j, inside))) }
+    theorem word_bit(m: Bytewise, w, n: Nat, la: Linear, j, b: Nat, small: Lt(b, 8), fits: Lt(8 * j + b, w), inside: Lt(j, n)): Bits::bit(word(m, w, n, la), 8 * j + b) == Bits::bit(m(la + bv(j, 64)), b) { Bits::ofBytes_bit(w, List::map(m, Linear::span(la, n)), j, b, small, fits).trans(map_eq(|x: Byte| Bits::bit(x, b), _, _, Linear::span_get(m, bv(0, 8), la, n, j, inside))) }
 
     // Two halves of `h` bytes each make the whole word.
     theorem word_halves(m: Bytewise, w, n, h, t: Nat, la, second: Linear, half: w == 8 * h, whole: n == 8 * t, both: h + h == t, sum: n == w + w, at: second == la + bv(h, 64)): Bits::zext(n, BitVec::append(word(m, w, h, second), word(m, w, h, la))) == word(m, n, t, la) {
@@ -80,20 +80,20 @@ namespace Bytewise {
             have joined: Bits::bit(BitVec::append(hi, lo), 8 * j + b) == Bits::bit(m(la + bv(j, 64)), b) = match lt_or_ge(j, h) {
                 Inl(l) => {
                     have low: Lt(8 * j + b, w) = bit_inside(h, j, b, w, half, l, c.small);
-                    chain(Bits::append_low(hi, lo, 8 * j + b, low), word_bit(m, w, h, la, j, b, c.small, low, l))
+                    Bits::append_low(hi, lo, 8 * j + b, low).trans(word_bit(m, w, h, la, j, b, c.small, low, l))
                 },
                 Inr(g) => {
                     let d = sub(j, h);
                     have split: h + d == j = split_at(h, j, g);
                     have l: Lt(d, h) = rest_of(h, d, j, t, both, split, inside);
                     have low: Lt(8 * d + b, w) = bit_inside(h, d, b, w, half, l, c.small);
-                    have index: 8 * j + b == w + (8 * d + b) = chain(upper_index(h, d, j, split, b), map_eq(|x: Nat| x + (8 * d + b), _, _, flip(half)));
+                    have index: 8 * j + b == w + (8 * d + b) = Eq::trans(upper_index(h, d, j, split, b), map_eq(|x: Nat| x + (8 * d + b), _, _, half));
                     have fits': Lt(w + (8 * d + b), w + w) = eq_subst_r(|x: Nat| Lt(x, w + w), index, eq_subst_r(|x: Nat| Lt(8 * j + b, x), sum, fits));
-                    have there: second + bv(d, 64) == la + bv(j, 64) = chain(map_eq(|a: Linear| a + bv(d, 64), _, _, at), chain(Linear::plus_plus(la, h, d), map_eq(|x: Nat| la + bv(x, 64), _, _, split)));
-                    chain(map_eq(|x: Nat| Bits::bit(BitVec::append(hi, lo), x), _, _, index), chain(Bits::append_high(hi, lo, 8 * d + b, low, fits'), chain(word_bit(m, w, h, second, d, b, c.small, low, l), map_eq(|a: Linear| Bits::bit(m(a), b), _, _, there))))
+                    have there: second + bv(d, 64) == la + bv(j, 64) = map_eq(|a: Linear| a + bv(d, 64), _, _, at).trans(Linear::plus_plus(la, h, d).trans(map_eq(|x: Nat| la + bv(x, 64), _, _, split)));
+                    map_eq(|x: Nat| Bits::bit(BitVec::append(hi, lo), x), _, _, index).trans(Bits::append_high(hi, lo, 8 * d + b, low, fits').trans(word_bit(m, w, h, second, d, b, c.small, low, l).trans(map_eq(|a: Linear| Bits::bit(m(a), b), _, _, there))))
                 }
             };
-            eq_subst_r(|i: Nat| BitVec::bit_at(Bits::zext(n, BitVec::append(hi, lo)), i) == BitVec::bit_at(word(m, n, t, la), i), flip(c.is), chain(Bits::zext_bit(n, BitVec::append(hi, lo), 8 * j + b, fits), chain(joined, flip(word_bit(m, n, t, la, j, b, c.small, fits, inside)))))
+            eq_subst_r(|i: Nat| BitVec::bit_at(Bits::zext(n, BitVec::append(hi, lo)), i) == BitVec::bit_at(word(m, n, t, la), i), c.is.symm, Eq::trans(Bits::zext_bit(n, BitVec::append(hi, lo), 8 * j + b, fits), Eq::trans(joined, word_bit(m, n, t, la, j, b, c.small, fits, inside))))
         })
     }
 }
@@ -128,7 +128,7 @@ fn AllLow(la: Linear, n: Nat) → Sort { (j: Nat) → Lt(j, n) → Low(la + bv(j
 namespace AllLow {
     theorem in_half(la: Linear, n: Nat, some: Lt(0, n), h: AllLow(la, n)): InHalf(la, n) { InHalf(first = eq_subst_r(Low, Linear::plus_zero(la), h(0, some)), last = h(n - 1, last_below(n, some))) }
 
-    theorem part(la: Linear, k, len, n: Nat, inside: Le(k + len, n), h: AllLow(la, n)): AllLow(la + bv(k, 64), len) { |j, l| eq_subst_r(Low, flip(Linear::plus_plus(la, k, j)), h(k + j, last_inside(k, len, n, j, inside, l))) }
+    theorem part(la: Linear, k, len, n: Nat, inside: Le(k + len, n), h: AllLow(la, n)): AllLow(la + bv(k, 64), len) { |j, l| eq_subst_r(Low, Linear::plus_plus(la, k, j), h(k + j, last_inside(k, len, n, j, inside, l))) }
 }
 
 // The operand is at the offset `la`. Its address has 64 bits, and its segment starts at zero.
@@ -139,7 +139,7 @@ record Points(env: Env, q: Regs, a: Address, la: Linear) {
 }
 
 namespace Points {
-    theorem full(s: Size16Up, h: s == Size16Up::b64, x: Bits(64)): Bits::zext(64, Bits::zext(Size16Up::bits(s), x)) == x { eq_subst_r(|s: Size16Up| Bits::zext(64, Bits::zext(Size16Up::bits(s), x)) == x, flip(h), same_width_twice(x)) }
+    theorem full(s: Size16Up, h: s == Size16Up::b64, x: Bits(64)): Bits::zext(64, Bits::zext(Size16Up::bits(s), x)) == x { eq_subst_r(|s: Size16Up| Bits::zext(64, Bits::zext(Size16Up::bits(s), x)) == x, h.symm, same_width_twice(x)) }
 
     fn given(t: Prog<Pair<Linear, Regs>>, other: Linear) → Linear {
         match t {
@@ -151,28 +151,28 @@ namespace Points {
     theorem plus({ env: Env }, { q: Regs }, { a: Address }, { la: Linear }, h: Points(env, q, a, la), k: Nat): Points(env, q, Address::plus(a, k), la + bv(k, 64)) {
         let r = Regs::asUser(q);
         let base = AddrOrigin::value(r, a.origin);
-        have start: base + a.disp == la = chain(flip(full(a.addressSize, h.size, base + a.disp)), map_eq(|t: Prog<Pair<Linear, Regs>>| given(t, la), _, _, h.at));
-        have moved: Bits::zext(64, Bits::zext(Address::width(a), base + (a.disp + bv(k, 64)))) == la + bv(k, 64) = chain(full(a.addressSize, h.size, base + (a.disp + bv(k, 64))), chain(flip(BitVec::add_assoc(base, a.disp, bv(k, 64))), map_eq(|x: Linear| x + bv(k, 64), _, _, start)));
+        have start: base + a.disp == la = Eq::trans(full(a.addressSize, h.size, base + a.disp), map_eq(|t: Prog<Pair<Linear, Regs>>| given(t, la), _, _, h.at));
+        have moved: Bits::zext(64, Bits::zext(Address::width(a), base + (a.disp + bv(k, 64)))) == la + bv(k, 64) = full(a.addressSize, h.size, base + (a.disp + bv(k, 64))).trans(BitVec::add_assoc(base, a.disp, bv(k, 64)).symm.trans(map_eq(|x: Linear| x + bv(k, 64), _, _, start)));
         Points(size = h.size, zero = h.zero, at = map_eq(|x: Linear| Prog::ret((x, r)), _, _, moved))
     }
 }
 
 namespace Prog {
     // ## One access
-    theorem readWide_is({ env: Env }, { q: Regs }, { a: Address }, { la: Linear }, atomicity: Atomicity, n: Nat, p: Points(env, q, a, la), low: InHalf(la, n / 8)): ReadWrite::readWide(atomicity, n, a)(env, Regs::asUser(q)) == bind(Physical::loadLinear(env.cpu, atomicity, Access::ofUser(AccessKind::read), la, n), |x| Prog::ret((x, Regs::asUser(q)))) { chain(map_eq(|t: Prog<Pair<Linear, Regs>>| bind(t, |x| Access::loadAt(atomicity, a.seg, x.fst, n)(env, x.snd)), _, Prog::ret((la, Regs::asUser(q))), p.at), map_eq(|t: Prog<Pair<Linear, Regs>>| bind(t, |x| Access::loadLinear(atomicity, x.fst, n)(env, x.snd)), _, Prog::ret((la, Regs::asUser(q))), InHalf::aligned(env, q, a.seg, p.zero, la, n / 8, AccessKind::read, low))) }
+    theorem readWide_is({ env: Env }, { q: Regs }, { a: Address }, { la: Linear }, atomicity: Atomicity, n: Nat, p: Points(env, q, a, la), low: InHalf(la, n / 8)): ReadWrite::readWide(atomicity, n, a)(env, Regs::asUser(q)) == bind(Physical::loadLinear(env.cpu, atomicity, Access::ofUser(AccessKind::read), la, n), |x| Prog::ret((x, Regs::asUser(q)))) { map_eq(|t: Prog<Pair<Linear, Regs>>| bind(t, |x| Access::loadAt(atomicity, a.seg, x.fst, n)(env, x.snd)), _, Prog::ret((la, Regs::asUser(q))), p.at).trans(map_eq(|t: Prog<Pair<Linear, Regs>>| bind(t, |x| Access::loadLinear(atomicity, x.fst, n)(env, x.snd)), _, Prog::ret((la, Regs::asUser(q))), InHalf::aligned(env, q, a.seg, p.zero, la, n / 8, AccessKind::read, low))) }
 
-    theorem writeWide_is({ env: Env }, { q: Regs }, { a: Address }, { la: Linear }, atomicity: Atomicity, kind: StoreKind, { n: Nat }, v: Bits(n), p: Points(env, q, a, la), low: InHalf(la, n / 8)): ReadWrite::writeWide(atomicity, kind, a, v)(env, Regs::asUser(q)) == bind(Physical::storeLinear(env.cpu, atomicity, kind, Access::ofUser(AccessKind::write), la, v), |x| Prog::ret((x, Regs::asUser(q)))) { chain(map_eq(|t: Prog<Pair<Linear, Regs>>| bind(t, |x| Access::storeAt(atomicity, kind, a.seg, x.fst, v)(env, x.snd)), _, Prog::ret((la, Regs::asUser(q))), p.at), map_eq(|t: Prog<Pair<Linear, Regs>>| bind(t, |x| Access::storeLinear(atomicity, kind, x.fst, v)(env, x.snd)), _, Prog::ret((la, Regs::asUser(q))), InHalf::aligned(env, q, a.seg, p.zero, la, n / 8, AccessKind::write, low))) }
+    theorem writeWide_is({ env: Env }, { q: Regs }, { a: Address }, { la: Linear }, atomicity: Atomicity, kind: StoreKind, { n: Nat }, v: Bits(n), p: Points(env, q, a, la), low: InHalf(la, n / 8)): ReadWrite::writeWide(atomicity, kind, a, v)(env, Regs::asUser(q)) == bind(Physical::storeLinear(env.cpu, atomicity, kind, Access::ofUser(AccessKind::write), la, v), |x| Prog::ret((x, Regs::asUser(q)))) { map_eq(|t: Prog<Pair<Linear, Regs>>| bind(t, |x| Access::storeAt(atomicity, kind, a.seg, x.fst, v)(env, x.snd)), _, Prog::ret((la, Regs::asUser(q))), p.at).trans(map_eq(|t: Prog<Pair<Linear, Regs>>| bind(t, |x| Access::storeLinear(atomicity, kind, x.fst, v)(env, x.snd)), _, Prog::ret((la, Regs::asUser(q))), InHalf::aligned(env, q, a.seg, p.zero, la, n / 8, AccessKind::write, low))) }
 
-    theorem locateMem_is({ env: Env }, { q: Regs }, { a: Address }, { la: Linear }, n: Nat, kind: AccessKind, p: Points(env, q, a, la), low: InHalf(la, n)): ReadWrite::locateMem(a, n, kind)(env, Regs::asUser(q)) == bind(Physical::locate(la, n, Access::ofUser(kind)), |l| Prog::ret((l, Regs::asUser(q)))) { chain(map_eq(|t: Prog<Pair<Linear, Regs>>| bind(t, |x| Access::locate(a.seg, x.fst, n, kind)(env, x.snd)), _, Prog::ret((la, Regs::asUser(q))), p.at), map_eq(|t: Prog<Pair<Linear, Regs>>| bind(t, |x| Access::locatePages(x.fst, n, kind)(env, x.snd)), _, Prog::ret((la, Regs::asUser(q))), InHalf::aligned(env, q, a.seg, p.zero, la, n, kind, low))) }
+    theorem locateMem_is({ env: Env }, { q: Regs }, { a: Address }, { la: Linear }, n: Nat, kind: AccessKind, p: Points(env, q, a, la), low: InHalf(la, n)): ReadWrite::locateMem(a, n, kind)(env, Regs::asUser(q)) == bind(Physical::locate(la, n, Access::ofUser(kind)), |l| Prog::ret((l, Regs::asUser(q)))) { map_eq(|t: Prog<Pair<Linear, Regs>>| bind(t, |x| Access::locate(a.seg, x.fst, n, kind)(env, x.snd)), _, Prog::ret((la, Regs::asUser(q))), p.at).trans(map_eq(|t: Prog<Pair<Linear, Regs>>| bind(t, |x| Access::locatePages(x.fst, n, kind)(env, x.snd)), _, Prog::ret((la, Regs::asUser(q))), InHalf::aligned(env, q, a.seg, p.zero, la, n, kind, low))) }
 
-    theorem looks_readWide({ own: Rights }, { f: Frames }, { see: Seen }, { env: Env }, { q: Regs }, { a: Address }, { la: Linear }, atomicity: Atomicity, n: Nat, whole: n == 8 * (n / 8), some: Lt(0, n / 8), wide: Le(n / 8, 4096), p: Points(env, q, a, la), low: AllLow(la, n / 8), allows: Allows(own, AccessKind::read, la, n / 8), sure: (j: Nat) → Lt(j, n / 8) → see.sure(la + bv(j, 64))): Looks(own, Frames::place(f), see, PageFault(own), |x| x == (Bytewise::word(see.mem, n, n / 8, la), Regs::asUser(q)), ReadWrite::readWide(atomicity, n, a)(env, Regs::asUser(q))) { eq_subst_r(|t: Prog<Pair<Bits(n), Regs>>| Looks(own, Frames::place(f), see, PageFault(own), |x| x == (Bytewise::word(see.mem, n, n / 8, la), Regs::asUser(q)), t), flip(readWide_is(atomicity, n, p, AllLow::in_half(la, n / 8, some, low))), looks_then(own := own, place := Frames::place(f), see := see, |x: Bits(n)| Prog::ret((x, Regs::asUser(q))), Physical::loadLinear(env.cpu, atomicity, Access::ofUser(AccessKind::read), la, n), looks_loadLinear(own := own, f := f, see := see, env.cpu, atomicity, AccessKind::read, la, n, whole, some, wide, allows, |j, l| (allows.each(j, l), sure(j, l))), |x, e| pair_eq(e, Refl()))) }
+    theorem looks_readWide({ own: Rights }, { f: Frames }, { see: Seen }, { env: Env }, { q: Regs }, { a: Address }, { la: Linear }, atomicity: Atomicity, n: Nat, whole: n == 8 * (n / 8), some: Lt(0, n / 8), wide: Le(n / 8, 4096), p: Points(env, q, a, la), low: AllLow(la, n / 8), allows: Allows(own, AccessKind::read, la, n / 8), sure: (j: Nat) → Lt(j, n / 8) → see.sure(la + bv(j, 64))): Looks(own, Frames::place(f), see, PageFault(own), |x| x == (Bytewise::word(see.mem, n, n / 8, la), Regs::asUser(q)), ReadWrite::readWide(atomicity, n, a)(env, Regs::asUser(q))) { eq_subst_r(|t: Prog<Pair<Bits(n), Regs>>| Looks(own, Frames::place(f), see, PageFault(own), |x| x == (Bytewise::word(see.mem, n, n / 8, la), Regs::asUser(q)), t), readWide_is(atomicity, n, p, AllLow::in_half(la, n / 8, some, low)), looks_then(own := own, place := Frames::place(f), see := see, |x: Bits(n)| Prog::ret((x, Regs::asUser(q))), Physical::loadLinear(env.cpu, atomicity, Access::ofUser(AccessKind::read), la, n), looks_loadLinear(own := own, f := f, see := see, env.cpu, atomicity, AccessKind::read, la, n, whole, some, wide, allows, |j, l| (allows.each(j, l), sure(j, l))), |x, e| pair_eq(e, Refl()))) }
 
     theorem fills_writeWide({ own: Rights }, { f: Frames }, { see: Seen }, { want: Bytewise }, { env: Env }, { q: Regs }, { a: Address }, { la: Linear }, atomicity: Atomicity, kind: StoreKind, { n: Nat }, v: Bits(n), some: Lt(0, n / 8), wide: Le(n / 8, 4096), p: Points(env, q, a, la), low: AllLow(la, n / 8), allows: Allows(own, AccessKind::write, la, n / 8), wants: Wants(want, la, n / 8, v), wrote: List<Linear>): Fills(Fill(own = own, place = Frames::place(f), see = see, want = want), PageFault(own), |x, wrote| Pair<x.snd == Regs::asUser(q), Written(la, n / 8, wrote)>, ReadWrite::writeWide(atomicity, kind, a, v)(env, Regs::asUser(q)), wrote) {
         let fill = Fill(own = own, place = Frames::place(f), see = see, want = want);
-        eq_subst_r(|t: Prog<Pair<Unit, Regs>>| Fills(fill, PageFault(own), |x, wrote| Pair<x.snd == Regs::asUser(q), Written(la, n / 8, wrote)>, t, wrote), flip(writeWide_is(atomicity, kind, v, p, AllLow::in_half(la, n / 8, some, low))), fills_then(f := fill, |x: Unit| Prog::ret((x, Regs::asUser(q))), Physical::storeLinear(env.cpu, atomicity, kind, Access::ofUser(AccessKind::write), la, v), wrote, fills_storeLinear(own := own, f := f, see := see, want := want, env.cpu, atomicity, kind, la, v, some, wide, allows, wants, wrote), |_, _, k| (Refl(), k)))
+        eq_subst_r(|t: Prog<Pair<Unit, Regs>>| Fills(fill, PageFault(own), |x, wrote| Pair<x.snd == Regs::asUser(q), Written(la, n / 8, wrote)>, t, wrote), writeWide_is(atomicity, kind, v, p, AllLow::in_half(la, n / 8, some, low)), fills_then(f := fill, |x: Unit| Prog::ret((x, Regs::asUser(q))), Physical::storeLinear(env.cpu, atomicity, kind, Access::ofUser(AccessKind::write), la, v), wrote, fills_storeLinear(own := own, f := f, see := see, want := want, env.cpu, atomicity, kind, la, v, some, wide, allows, wants, wrote), |_, _, k| (Refl(), k)))
     }
 
-    theorem looks_locateMem({ own: Rights }, { f: Frames }, { see: Seen }, { env: Env }, { q: Regs }, { a: Address }, { la: Linear }, n: Nat, kind: AccessKind, some: Lt(0, n), wide: Le(n, 4096), p: Points(env, q, a, la), low: AllLow(la, n), allows: Allows(own, kind, la, n)): Looks(own, Frames::place(f), see, PageFault(own), |x| x.snd == Regs::asUser(q), ReadWrite::locateMem(a, n, kind)(env, Regs::asUser(q))) { eq_subst_r(|t: Prog<Pair<Loc, Regs>>| Looks(own, Frames::place(f), see, PageFault(own), |x| x.snd == Regs::asUser(q), t), flip(locateMem_is(n, kind, p, AllLow::in_half(la, n, some, low))), looks_then(own := own, place := Frames::place(f), see := see, |l: Loc| Prog::ret((l, Regs::asUser(q))), Physical::locate(la, n, Access::ofUser(kind)), looks_locate(own := own, f := f, see := see, kind, la, n, some, wide, allows), |_, _| Refl())) }
+    theorem looks_locateMem({ own: Rights }, { f: Frames }, { see: Seen }, { env: Env }, { q: Regs }, { a: Address }, { la: Linear }, n: Nat, kind: AccessKind, some: Lt(0, n), wide: Le(n, 4096), p: Points(env, q, a, la), low: AllLow(la, n), allows: Allows(own, kind, la, n)): Looks(own, Frames::place(f), see, PageFault(own), |x| x.snd == Regs::asUser(q), ReadWrite::locateMem(a, n, kind)(env, Regs::asUser(q))) { eq_subst_r(|t: Prog<Pair<Loc, Regs>>| Looks(own, Frames::place(f), see, PageFault(own), |x| x.snd == Regs::asUser(q), t), locateMem_is(n, kind, p, AllLow::in_half(la, n, some, low)), looks_then(own := own, place := Frames::place(f), see := see, |l: Loc| Prog::ret((l, Regs::asUser(q))), Physical::locate(la, n, Access::ofUser(kind)), looks_locate(own := own, f := f, see := see, kind, la, n, some, wide, allows), |_, _| Refl())) }
 
     // ## The operand of a vector instruction
     theorem looks_loadUnmasked({ own: Rights }, { f: Frames }, { see: Seen }, { env: Env }, { q: Regs }, { a: Address }, { la: Linear }, atomicity: Atomicity, n: Nat, sizes: Halved(n), p: Points(env, q, a, la), low: AllLow(la, n / 8), allows: Allows(own, AccessKind::read, la, n / 8), sure: (j: Nat) → Lt(j, n / 8) → see.sure(la + bv(j, 64))): Looks(own, Frames::place(f), see, PageFault(own), |x| x == (Bytewise::word(see.mem, n, n / 8, la), Regs::asUser(q)), VecMemory::loadUnmasked(atomicity, n, a)(env, Regs::asUser(q))) {
@@ -183,19 +183,19 @@ namespace Prog {
         let len = n / 2 / 8;
         let half: Nat → Sem(Bits(w)) = |i| ReadWrite::readWide(atomicity, w, Address::half(a, n, i));
         let join = |pair: Pair<Bits(w), Bits(w)>| Bits::zext(n, BitVec::append(pair.snd, pair.fst));
-        have size: h == len = flip(sizes.same);
+        have size: h == len = sizes.same;
         have someLen: Lt(0, len) = eq_subst_r(|x: Nat| Lt(0, x), size, sizes.someHalf);
         have wideLen: Le(len, 4096) = eq_subst_r(|x: Nat| Le(x, 4096), size, sizes.wideHalf);
         have both: len + len == n / 8 = eq_subst_r(|x: Nat| x + x == n / 8, size, sizes.both);
-        have one: (i: Nat) → Le((h * i) + len, n / 8) → Looks(own, place, see, PageFault(own), |x| x.fst == Bytewise::word(see.mem, w, len, la + bv(h * i, 64)), half(i)(env, user)) = |i, inside| looks_mono(|x, e| map_eq(|x: Pair<Bits(w), Regs>| x.fst, _, _, e), _, looks_readWide(own := own, f := f, see := see, atomicity, w, sizes.half, someLen, wideLen, Points::plus(p, h * i), AllLow::part(la, h * i, len, n / 8, inside, low), Allows::part(h * i, len, someLen, inside, allows), |j, l| eq_subst_r(see.sure, flip(Linear::plus_plus(la, h * i, j)), sure((h * i) + j, last_inside(h * i, len, n / 8, j, inside, l)))));
+        have one: (i: Nat) → Le((h * i) + len, n / 8) → Looks(own, place, see, PageFault(own), |x| x.fst == Bytewise::word(see.mem, w, len, la + bv(h * i, 64)), half(i)(env, user)) = |i, inside| looks_mono(|x, e| map_eq(|x: Pair<Bits(w), Regs>| x.fst, _, _, e), _, looks_readWide(own := own, f := f, see := see, atomicity, w, sizes.half, someLen, wideLen, Points::plus(p, h * i), AllLow::part(la, h * i, len, n / 8, inside, low), Allows::part(h * i, len, someLen, inside, allows), |j, l| eq_subst_r(see.sure, Linear::plus_plus(la, h * i, j), sure((h * i) + j, last_inside(h * i, len, n / 8, j, inside, l)))));
         have at_zero: h * 0 == 0 = mul_zero(h);
-        have at_one: h * 1 == len = chain(just_once(h), size);
-        have zeroth: Looks(own, place, see, PageFault(own), |x| x.fst == Bytewise::word(see.mem, w, len, la + bv(h * 0, 64)), half(0)(env, user)) = one(0, eq_subst_r(|x: Nat| Le(x + len, n / 8), flip(at_zero), lower_fits(len, n / 8, both)));
-        have first: Looks(own, place, see, PageFault(own), |x| x.fst == Bytewise::word(see.mem, w, len, la + bv(h * 1, 64)), half(1)(env, user)) = one(1, eq_subst_r(|x: Nat| Le(x + len, n / 8), flip(at_one), upper_fits(len, n / 8, both)));
-        have joined: join((Bytewise::word(see.mem, w, len, la + bv(h * 0, 64)), Bytewise::word(see.mem, w, len, la + bv(h * 1, 64)))) == Bytewise::word(see.mem, n, n / 8, la) = chain(map_eq(|a: Linear| join((Bytewise::word(see.mem, w, len, a), Bytewise::word(see.mem, w, len, la + bv(h * 1, 64)))), _, _, chain(map_eq(|x: Nat| la + bv(x, 64), _, _, at_zero), Linear::plus_zero(la))), Bytewise::word_halves(see.mem, w, n, len, n / 8, la, la + bv(h * 1, 64), sizes.half, sizes.whole, both, sizes.sum, map_eq(|x: Nat| la + bv(x, 64), _, _, at_one)));
+        have at_one: h * 1 == len = just_once(h).trans(size);
+        have zeroth: Looks(own, place, see, PageFault(own), |x| x.fst == Bytewise::word(see.mem, w, len, la + bv(h * 0, 64)), half(0)(env, user)) = one(0, eq_subst_r(|x: Nat| Le(x + len, n / 8), at_zero.symm, lower_fits(len, n / 8, both)));
+        have first: Looks(own, place, see, PageFault(own), |x| x.fst == Bytewise::word(see.mem, w, len, la + bv(h * 1, 64)), half(1)(env, user)) = one(1, eq_subst_r(|x: Nat| Le(x + len, n / 8), at_one, upper_fits(len, n / 8, both)));
+        have joined: join((Bytewise::word(see.mem, w, len, la + bv(h * 0, 64)), Bytewise::word(see.mem, w, len, la + bv(h * 1, 64)))) == Bytewise::word(see.mem, n, n / 8, la) = map_eq(|a: Linear| join((Bytewise::word(see.mem, w, len, a), Bytewise::word(see.mem, w, len, la + bv(h * 1, 64)))), _, _, map_eq(|x: Nat| la + bv(x, 64), _, _, at_zero).trans(Linear::plus_zero(la))).trans(Bytewise::word_halves(see.mem, w, n, len, n / 8, la, la + bv(h * 1, 64), sizes.half, sizes.whole, both, sizes.sum, map_eq(|x: Nat| la + bv(x, 64), _, _, at_one)));
         let Whole = |x: Pair<Bits(n), Regs>| x == (Bytewise::word(see.mem, n, n / 8, la), user);
         let apart: Sem(Bits(n)) = Sem::bind(Order::loadInTurn(Choice::partOrderFree, half(0), half(1)), |pair| Sem::pure(join(pair)));
-        have halves: Looks(own, place, see, PageFault(own), Whole, apart(env, user)) = looks_then(own := own, place := place, see := see, _, Order::loadInTurn(Choice::partOrderFree, half(0), half(1))(env, user), looks_inTurnUnder(left := |x| x == Bytewise::word(see.mem, w, len, la + bv(h * 0, 64)), right := |x| x == Bytewise::word(see.mem, w, len, la + bv(h * 1, 64)), Choice::loadsReorder, Choice::partOrderFree, half(0), half(1), env, user, zeroth, first), |x, k| pair_eq(chain(map_eq(|y: Bits(w)| join((x.fst.fst, y)), _, _, k.fst.snd), chain(map_eq(|y: Bits(w)| join((y, Bytewise::word(see.mem, w, len, la + bv(h * 1, 64)))), _, _, k.fst.fst), joined)), k.snd));
+        have halves: Looks(own, place, see, PageFault(own), Whole, apart(env, user)) = looks_then(own := own, place := place, see := see, _, Order::loadInTurn(Choice::partOrderFree, half(0), half(1))(env, user), looks_inTurnUnder(left := |x| x == Bytewise::word(see.mem, w, len, la + bv(h * 0, 64)), right := |x| x == Bytewise::word(see.mem, w, len, la + bv(h * 1, 64)), Choice::loadsReorder, Choice::partOrderFree, half(0), half(1), env, user, zeroth, first), |x, k| pair_eq(map_eq(|y: Bits(w)| join((x.fst.fst, y)), _, _, k.fst.snd).trans(map_eq(|y: Bits(w)| join((y, Bytewise::word(see.mem, w, len, la + bv(h * 1, 64)))), _, _, k.fst.fst).trans(joined)), k.snd));
         have together: Looks(own, place, see, PageFault(own), Whole, ReadWrite::readWide(atomicity, n, a)(env, user)) = looks_readWide(own := own, f := f, see := see, atomicity, n, sizes.whole, sizes.some, sizes.wide, p, low, allows, sure);
         have cases: (d: Choice, wide: Bool) → Looks(own, place, see, PageFault(own), Whole, Sem::bind(Sem::showsIf(d, wide), |b| if b { apart } else { ReadWrite::readWide(atomicity, n, a) })(env, user)) = |d, wide| match wide {
             true => |b| match b {
@@ -211,7 +211,7 @@ namespace Prog {
 // ## The store
 namespace Points {
     // Only an address of 32 bits can wrap here.
-    theorem no_wrap({ env: Env }, { q: Regs }, { a: Address }, { la: Linear }, h: Points(env, q, a, la)): ReadWrite::checkAlignedWrap(a)(env, Regs::asUser(q)) == Prog::ret(((), Regs::asUser(q))) { eq_subst_r(|s: Size16Up| ReadWrite::checkAlignedWrap(Address(seg = a.seg, origin = a.origin, disp = a.disp, addressSize = s))(env, Regs::asUser(q)) == Prog::ret(((), Regs::asUser(q))), flip(h.size), Refl()) }
+    theorem no_wrap({ env: Env }, { q: Regs }, { a: Address }, { la: Linear }, h: Points(env, q, a, la)): ReadWrite::checkAlignedWrap(a)(env, Regs::asUser(q)) == Prog::ret(((), Regs::asUser(q))) { eq_subst_r(|s: Size16Up| ReadWrite::checkAlignedWrap(Address(seg = a.seg, origin = a.origin, disp = a.disp, addressSize = s))(env, Regs::asUser(q)) == Prog::ret(((), Regs::asUser(q))), h.size.symm, Refl()) }
 }
 
 namespace Prog {
@@ -224,21 +224,21 @@ namespace Prog {
         let len = n / 2 / 8;
         let half: Nat → Sem(Unit) = |i| ReadWrite::writeWide(atomicity, kind, Address::half(a, n, i), Bits::lane(v, w, i));
         let Whole = |x: Pair<Unit, Regs>, wrote: List<Linear>| Pair<x.snd == user, Written(la, n / 8, wrote)>;
-        have size: h == len = flip(sizes.same);
+        have size: h == len = sizes.same;
         have someLen: Lt(0, len) = eq_subst_r(|x: Nat| Lt(0, x), size, sizes.someHalf);
         have wideLen: Le(len, 4096) = eq_subst_r(|x: Nat| Le(x, 4096), size, sizes.wideHalf);
         have both: len + len == n / 8 = eq_subst_r(|x: Nat| x + x == n / 8, size, sizes.both);
         have at_zero: h * 0 == 0 = mul_zero(h);
-        have at_one: h * 1 == len = chain(just_once(h), size);
-        have fits_zero: Le((h * 0) + len, n / 8) = eq_subst_r(|x: Nat| Le(x + len, n / 8), flip(at_zero), lower_fits(len, n / 8, both));
-        have fits_one: Le((h * 1) + len, n / 8) = eq_subst_r(|x: Nat| Le(x + len, n / 8), flip(at_one), upper_fits(len, n / 8, both));
-        have one: (i: Nat, wrote: List<Linear>) → Le((h * i) + len, n / 8) → Fills(fill, PageFault(own), |_, wrote| Written(la + bv(h * i, 64), len, wrote), half(i)(env, user), wrote) = |i, wrote, inside| fills_mono(|_, _, k| k.snd, |_, e| e, _, wrote, fills_writeWide(own := own, f := f, see := see, want := want, atomicity, kind, Bits::lane(v, w, i), someLen, wideLen, Points::plus(p, h * i), AllLow::part(la, h * i, len, n / 8, inside, low), Allows::part(h * i, len, someLen, inside, allows), |j, l| chain(map_eq(want, _, _, Linear::plus_plus(la, h * i, j)), chain(wants((h * i) + j, last_inside(h * i, len, n / 8, j, inside, l)), flip(Bits::lane_lane(v, w, h, i, j, chain(sizes.half, map_eq(|x: Nat| 8 * x, _, _, sizes.same)), eq_subst_r(|x: Nat| Lt(j, x), sizes.same, l))))), wrote));
+        have at_one: h * 1 == len = just_once(h).trans(size);
+        have fits_zero: Le((h * 0) + len, n / 8) = eq_subst_r(|x: Nat| Le(x + len, n / 8), at_zero.symm, lower_fits(len, n / 8, both));
+        have fits_one: Le((h * 1) + len, n / 8) = eq_subst_r(|x: Nat| Le(x + len, n / 8), at_one, upper_fits(len, n / 8, both));
+        have one: (i: Nat, wrote: List<Linear>) → Le((h * i) + len, n / 8) → Fills(fill, PageFault(own), |_, wrote| Written(la + bv(h * i, 64), len, wrote), half(i)(env, user), wrote) = |i, wrote, inside| fills_mono(|_, _, k| k.snd, |_, e| e, _, wrote, fills_writeWide(own := own, f := f, see := see, want := want, atomicity, kind, Bits::lane(v, w, i), someLen, wideLen, Points::plus(p, h * i), AllLow::part(la, h * i, len, n / 8, inside, low), Allows::part(h * i, len, someLen, inside, allows), |j, l| Eq::trans(map_eq(want, _, _, Linear::plus_plus(la, h * i, j)), Eq::trans(wants((h * i) + j, last_inside(h * i, len, n / 8, j, inside, l)), Bits::lane_lane(v, w, h, i, j, sizes.half.trans(map_eq(|x: Nat| 8 * x, _, _, sizes.same)), eq_subst_r(|x: Nat| Lt(j, x), sizes.same, l)))), wrote));
         have both_written: (wrote: List<Linear>) → Written(la + bv(h * 0, 64), len, wrote) → Written(la + bv(h * 1, 64), len, wrote) → Written(la, n / 8, wrote) = |wrote, k0, k1| |j, l| match lt_or_ge(j, len) {
-            Inl(g) => eq_subst_r(|a: Linear| Member<_>(a + bv(j, 64), wrote), chain(map_eq(|x: Nat| la + bv(x, 64), _, _, at_zero), Linear::plus_zero(la)), k0(j, g)),
+            Inl(g) => eq_subst_r(|a: Linear| Member<_>(a + bv(j, 64), wrote), map_eq(|x: Nat| la + bv(x, 64), _, _, at_zero).trans(Linear::plus_zero(la)), k0(j, g)),
             Inr(g) => {
                 let d = sub(j, len);
                 have split: len + d == j = split_at(len, j, g);
-                eq_subst_r(|a: Linear| Member<_>(a, wrote), chain(Linear::plus_plus(la, h * 1, d), map_eq(|x: Nat| la + bv(x, 64), _, _, chain(map_eq(|x: Nat| x + d, _, _, at_one), split))), k1(d, rest_of(len, d, j, n / 8, both, split, l)))
+                eq_subst_r(|a: Linear| Member<_>(a, wrote), Linear::plus_plus(la, h * 1, d).trans(map_eq(|x: Nat| la + bv(x, 64), _, _, map_eq(|x: Nat| x + d, _, _, at_one).trans(split))), k1(d, rest_of(len, d, j, n / 8, both, split, l)))
             }
         };
         let stores: Sem(Unit) = Sem::void(Sem::parUnder(Choice::storesReorder, half(0), half(1)));
@@ -248,11 +248,11 @@ namespace Prog {
             have inside': Le((h * i) + h, n / 8) = eq_subst_r(|x: Nat| Le((h * i) + x, n / 8), sizes.same, inside);
             looks_then(_, ReadWrite::locateMem(Address::half(a, n, i), h, AccessKind::write)(env, user), looks_locateMem(own := own, f := f, see := see, h, AccessKind::write, sizes.someHalf, sizes.wideHalf, Points::plus(p, h * i), AllLow::part(la, h * i, h, n / 8, inside', low), Allows::part(h * i, h, sizes.someHalf, inside', allows)), |_, e| e)
         };
-        have checked: Looks(own, place, see, PageFault(own), |x| x.snd == user, VecMemory::checkHalves(n, a)(env, user)) = looks_then(_, find(0)(env, user), finds(0, fits_zero), |x, e| eq_subst_r(|r: Regs| Looks(own, place, see, PageFault(own), |x| x.snd == user, Sem::forM(find, [1])(env, r)), flip(e), looks_then(_, find(1)(env, user), finds(1, fits_one), |_, e| e)));
+        have checked: Looks(own, place, see, PageFault(own), |x| x.snd == user, VecMemory::checkHalves(n, a)(env, user)) = looks_then(_, find(0)(env, user), finds(0, fits_zero), |x, e| eq_subst_r(|r: Regs| Looks(own, place, see, PageFault(own), |x| x.snd == user, Sem::forM(find, [1])(env, r)), e.symm, looks_then(_, find(1)(env, user), finds(1, fits_one), |_, e| e)));
         let apart: Sem(Unit) = Sem::bind(Sem::unlessShown(Choice::partOrderFree, VecMemory::checkHalves(n, a)), |_| stores);
         have halves: Fills(fill, PageFault(own), Whole, apart(env, user), wrote) = |free| match free {
             true => stored(wrote),
-            false => fills_look(_, VecMemory::checkHalves(n, a)(env, user), wrote, checked, |x, e| eq_subst_r(|r: Regs| Fills(fill, PageFault(own), Whole, stores(env, r), wrote), flip(e), stored(wrote)))
+            false => fills_look(_, VecMemory::checkHalves(n, a)(env, user), wrote, checked, |x, e| eq_subst_r(|r: Regs| Fills(fill, PageFault(own), Whole, stores(env, r), wrote), e, stored(wrote)))
         };
         have together: Fills(fill, PageFault(own), Whole, ReadWrite::writeWide(atomicity, kind, a, v)(env, user), wrote) = fills_writeWide(own := own, f := f, see := see, want := want, atomicity, kind, v, sizes.some, sizes.wide, p, low, allows, wants, wrote);
         let rest: Unit → Sem(Unit) = |_| Sem::bind(VecMemory::inHalves(n, AccessKind::write), |b| if b { apart } else { ReadWrite::writeWide(atomicity, kind, a, v) });
@@ -265,7 +265,7 @@ namespace Prog {
         };
         have after: Fills(fill, PageFault(own), Whole, rest(())(env, user), wrote) = cases(_, ble(256, n));
         have start: (b: Bool) → Fills(fill, PageFault(own), Whole, Sem::bind(Sem::when(b, ReadWrite::checkAlignedWrap(a)), rest)(env, user), wrote) = |b| match b {
-            true => eq_subst_r(|t: Prog<Pair<Unit, Regs>>| Fills(fill, PageFault(own), Whole, bind(t, |x| rest(x.fst)(env, x.snd)), wrote), flip(Points::no_wrap(p)), after),
+            true => eq_subst_r(|t: Prog<Pair<Unit, Regs>>| Fills(fill, PageFault(own), Whole, bind(t, |x| rest(x.fst)(env, x.snd)), wrote), Points::no_wrap(p).symm, after),
             false => after
         };
         start(beq(n, 512) && VecMemory::mustAlign(atomicity))
@@ -283,6 +283,6 @@ namespace Prog {
         let see = Seen(mem = m, sure = |_| Empty);
         let place = Frames::place(f);
         have small: Le(n, pow(2, 64)) = le_trans(n, 4096, pow(2, 64), (Halved::length(l)).wide, le_of_leb(4096, _, Refl()));
-        fills_all(own := own, place := place, see := see, want := want, |_, no| false_elim(no), r, |x, m', e, k| eq_subst_r(|x: Pair<Unit, Regs>| done(x, r, m'), flip(same_pair(x, ((), Regs::asUser(q)), Refl(), e)), onDone(m', k)), onFault, _, fills_mono(|x, wrote, k| (k.fst, written_full(m, la, n, v, wrote, k.snd)), |_, e| e, _, Nil, fills_storeUnmasked(own := own, f := f, see := see, want := want, atomicity, StoreKind::plain, v, Halved::length(l), p, low, allows, wants_write(m, la, n, v, small), Nil)))
+        fills_all(own := own, place := place, see := see, want := want, |_, no| false_elim(no), r, |x, m', e, k| eq_subst_r(|x: Pair<Unit, Regs>| done(x, r, m'), same_pair(x, ((), Regs::asUser(q)), Refl(), e).symm, onDone(m', k)), onFault, _, fills_mono(|x, wrote, k| (k.fst, written_full(m, la, n, v, wrote, k.snd)), |_, e| e, _, Nil, fills_storeUnmasked(own := own, f := f, see := see, want := want, atomicity, StoreKind::plain, v, Halved::length(l), p, low, allows, wants_write(m, la, n, v, small), Nil)))
     }
 }

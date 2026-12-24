@@ -76,7 +76,7 @@ namespace Native {
             }
         }
 
-        theorem or_first(b, z: Bool, h: b == true): one_of(b, true, z) == true { carry(|b: Bool| one_of(b, true, z) == true, true, b, flip(h), Refl()) }
+        theorem or_first(b, z: Bool, h: b == true): one_of(b, true, z) == true { carry(|b: Bool| one_of(b, true, z) == true, true, b, h, Refl()) }
 
         theorem or_same(b, y, z: Bool, f: y == true → z == true): one_of(b, true, y) == true → one_of(b, true, z) == true {
             match b {
@@ -112,7 +112,7 @@ namespace Native {
                     Nil => |h| impossible_ft(h),
                     Cons(y, ys) with (after) => |h| {
                         let P = |zs: List<Nat>| Places::has(n, zs) == true;
-                        one_of_true(P, same(x, y), _, _, |q| carry(|z: Nat| P(Cons(z, Places::merge(xs)(ys))), y, x, flip(same_sound(x, y, q)), or_same(same(n, y), _, _, ih(ys), h)), one_of_is(P, leb(x, y), _, _, or_same(same(n, y), _, _, after, h), or_after(same(n, x), _, ih(Cons(y, ys), h))))
+                        one_of_true(P, same(x, y), _, _, |q| carry(|z: Nat| P(Cons(z, Places::merge(xs)(ys))), y, x, same_sound(x, y, q), or_same(same(n, y), _, _, ih(ys), h)), one_of_is(P, leb(x, y), _, _, or_same(same(n, y), _, _, after, h), or_after(same(n, x), _, ih(Cons(y, ys), h))))
                     }
                 }
             }

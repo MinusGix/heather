@@ -112,7 +112,7 @@ namespace Sink {
                     },
                     true => {
                         have none: SendAll::left(a.word, t) = Nil := none(Answer::of(a.word), ends);
-                        map_eq(λ(l: List<Linux::Request>) => Cons(Linux::Request::write(number, t), l), _, _, chain(map_eq(SendAll::calls(number, rest), _, _, none), SendAll::no_calls(number, rest)))
+                        map_eq(λ(l: List<Linux::Request>) => Cons(Linux::Request::write(number, t), l), _, _, map_eq(SendAll::calls(number, rest), _, _, none).trans(SendAll::no_calls(number, rest)))
                     }
                 }
             }
@@ -256,7 +256,7 @@ namespace Reads {
             Nil => false_elim(by omega),
             Cons(_, _) => Refl()
         };
-        chain(map_eq(λ(answer: Answer<List<Byte>>) => Reads::once(number, answer, of(number, left)), _, _, h), once)
+        map_eq(λ(answer: Answer<List<Byte>>) => Reads::once(number, answer, of(number, left)), _, _, h).trans(once)
     }
 }
 
@@ -303,7 +303,7 @@ namespace In {
         fits
     }
 
-    theorem answer_end(a: Linux::Reply, none: Bits::toNat(a.word) = 0): answer(a) = Answer::did(Nil) { chain(answer_did(a, by omega), map_eq(λ(n: Nat) => Answer::did(a.text(n)), _, _, none)) }
+    theorem answer_end(a: Linux::Reply, none: Bits::toNat(a.word) = 0): answer(a) = Answer::did(Nil) { answer_did(a, by omega).trans(map_eq(λ(n: Nat) => Answer::did(a.text(n)), _, _, none)) }
 
     theorem answer_error(a: Linux::Reply, real: ¬(a.word = BitVec::neg(bv(4, 64))), some: 0 < Bits::toNat(BitVec::neg(a.word)), few: Bits::toNat(BitVec::neg(a.word)) < 4096): answer(a) = Answer::failed(Error::mk(BitVec::neg(a.word))) {
         have error := Answer::of_error(a.word, real, both_true(leb_true(_, _, some), leb_true(_, _, by omega)));
@@ -311,13 +311,13 @@ namespace In {
         Refl()
     }
 
-    theorem text_length(a: Linux::Reply, n: Nat): len(a.text(n)) = n { chain(SendAll::len_is(a.text(n)), Linux::firsts_length(a.bytes, n)) }
+    theorem text_length(a: Linux::Reply, n: Nat): len(a.text(n)) = n { SendAll::len_is(a.text(n)).trans(Linux::firsts_length(a.bytes, n)) }
 
     // Linux says that it read more than there was room for.
     theorem answer_impossible(a: Linux::Reply, large: 4096 < Bits::toNat(a.word), far: 4096 <= Bits::toNat(BitVec::neg(a.word))): answer(a) = Answer::failed(Error::impossible) {
         let n := Bits::toNat(a.word);
         have no: leb(Bits::toNat(BitVec::neg(a.word)), 4095) = false := leb_false(_, _, by omega);
-        have did := Answer::of_number(a.word, chain(map_eq(λ(b: Bool) => Bool::and(leb(1, Bits::toNat(BitVec::neg(a.word))), b), _, _, no), and_false(_)));
+        have did := Answer::of_number(a.word, map_eq(λ(b: Bool) => Bool::and(leb(1, Bits::toNat(BitVec::neg(a.word))), b), _, _, no).trans(and_false(_)));
         have fits: given(Answer::did(a.word), a) = Answer::failed(Error::impossible) := if small: n <= room { false_elim(by omega) } else { Refl() };
         rw(answer, did);
         fits

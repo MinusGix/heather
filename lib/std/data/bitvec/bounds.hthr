@@ -218,7 +218,7 @@ namespace BitVec {
             Inl(h) => {
                 let d = bv_magnitude(a, m);
                 let e = word_negative_size(d, a, p, m, h, word_diff_eq(a, m, toNat_lt_pow(x)), bv_limit_step(k));
-                let q = trans(toInt(x), subNatNat(a, m), negOfNat(d), toInt_eq_of_sign_true(Succ(k), x, sign_bit_large(k, x, h)), bv_sub_negative(a, m, toNat_lt_pow(x)));
+                let q = toInt_eq_of_sign_true(Succ(k), x, sign_bit_large(k, x, h)).trans(bv_sub_negative(a, m, toNat_lt_pow(x)));
                 eq_subst_l(|z: Int| fits_signed(z, k), q, ⟨le_neg(OfNat(d), OfNat(p), e), lt_of_le_of_lt(negOfNat(d), OfNat(0), OfNat(p), neg_ofNat_le_zero(d), pow_two_pos(k))⟩)
             },
             Inr(no) => {
@@ -252,7 +252,7 @@ namespace SInt {
         let s = BitVec::sign_bit_large(k, x, le_cast(p, p, p, BitVec::toNat(x), Refl(), nflip(e), le_refl(p)));
         let d = bv_magnitude(p, m);
         let r = word_half_diff(d, p, m, word_diff_eq(p, m, h), bv_limit_step(k));
-        trans(BitVec::toInt(x), subNatNat(BitVec::toNat(x), m), negOfNat(p), BitVec::toInt_eq_of_sign_true(Succ(k), x, s), trans(subNatNat(BitVec::toNat(x), m), subNatNat(p, m), negOfNat(p), map_eq(|v: Nat| subNatNat(v, m), BitVec::toNat(x), p, e), trans(subNatNat(p, m), negOfNat(d), negOfNat(p), bv_sub_negative(p, m, h), map_eq(negOfNat, d, p, r))))
+        BitVec::toInt_eq_of_sign_true(Succ(k), x, s).trans(map_eq(|v: Nat| subNatNat(v, m), BitVec::toNat(x), p, e).trans(bv_sub_negative(p, m, h).trans(map_eq(negOfNat, d, p, r))))
     }
 
     theorem max_value_toInt(k: Nat): toInt(max_value(n := Succ(k))) == OfNat(ones(k)) {
@@ -263,7 +263,7 @@ namespace SInt {
         let h = le_cast(Succ(a), Succ(a), Succ(a), p, Refl(), ones_succ_pow(k), le_refl(Succ(a)));
         let e = BitVec::toNat_ofNat(Succ(k), a, lt_trans(a, p, m, h, word_half_fits(p, m, pow_two_pos(k), bv_limit_step(k))));
         let s = BitVec::sign_bit_small(k, x, eq_subst_l(|v: Nat| v < p, e, h));
-        trans(BitVec::toInt(x), OfNat(BitVec::toNat(x)), OfNat(a), BitVec::toInt_eq_of_sign_false(Succ(k), x, s), cong_ofnat(BitVec::toNat(x), a, e))
+        BitVec::toInt_eq_of_sign_false(Succ(k), x, s).trans(cong_ofnat(BitVec::toNat(x), a, e))
     }
 }
 

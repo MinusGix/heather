@@ -63,8 +63,8 @@ namespace Native {
         match ss generalizing (is_) {
             Nil => false_elim(none_is_some(s, is_)),
             Cons(t, ss) with (ih) => match bool_dec(BitVec::eq_bit(multiple(t), k)) {
-                Inl(yes) => chain(map_eq(multiple, _, _, flip(Option::some_inj(_, _, chain(flip(way_true(_, _, _, yes)), is_)))), BitVec::eq_of_eq_bit(64, _, _, yes)),
-                Inr(no) => ih(chain(flip(way_false(_, _, _, no)), is_))
+                Inl(yes) => Eq::trans(map_eq(multiple, _, _, Option::some_inj(_, _, way_true(_, _, _, yes).symm.trans(is_))), BitVec::eq_of_eq_bit(64, _, _, yes)),
+                Inr(no) => ih(way_false(_, _, _, no).symm.trans(is_))
             }
         }
     }

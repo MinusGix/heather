@@ -72,7 +72,7 @@ theorem nothing_is_cut_off<R: Read, C: Clock, W: Write>(from: R, on: Beside<Forw
     let ⟨_, start_is⟩ := Forward::later(on.clock);
     let ⟨later, end_is⟩ := Forward::later(after.clock);
     have order: start <= end := calc {
-        start = begun.clock.last := flip(start_is),
+        start = begun.clock.last := start_is,
         = after.clock.last := by rw(untouched),
         <= end := later,
     };

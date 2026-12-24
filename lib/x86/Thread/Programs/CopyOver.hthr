@@ -65,7 +65,7 @@ namespace CopyOver {
             true => Refl(),
             false => Refl()
         };
-        chain(either(_), map_eq(|c: Bool| if c { Bits::toNat(a) } else { Bits::toNat(b) }, _, _, Compare::up_to64(a, b)))
+        either(_).trans(map_eq(|c: Bool| if c { Bits::toNat(a) } else { Bits::toNat(b) }, _, _, Compare::up_to64(a, b)))
     }
 
     fn source(v: View) → Range { Range::mk(v.gpr.rsi, count(v)) }
@@ -102,6 +102,6 @@ namespace CopyOver {
         let n = count(v);
         let m = Bytewise::copy(v.mem, v.gpr.rdi, v.gpr.rsi, n);
         have back: Bytewise::word(m, 64, 8, v.gpr.rsp) == View::returnTo(v) = Bytewise::same_word(m, v.mem, 64, 8, v.gpr.rsp, |a, at| Bytewise::copy_outside(v.mem, v.gpr.rdi, v.gpr.rsi, n, a, g.below(a, at)));
-        Program::run(own := own, base := base, lines := code, p, [], Done(v), 0, v, chain(start, flip(Linear::plus_zero(base))), |us| (Refl(), (Rights::writing(v.gpr.rdi, n, g.writes), (Rights::reading(v.gpr.rsi, n, g.reads), (Range::both_far(v.gpr.rsi, v.gpr.rdi, n, g.apart), (Rights::reading(v.gpr.rsp, 8, g.readable), (eq_subst_r(|x: Linear| Lt(Bits::toNat(x), pow(2, 47)), flip(back), g.lands), Done(gpr = Refl(), mem = Refl(), rip = back, kept = Refl(), vec = Refl(), up = Refl()))))))))
+        Program::run(own := own, base := base, lines := code, p, [], Done(v), 0, v, start.trans(Linear::plus_zero(base).symm), |us| (Refl(), (Rights::writing(v.gpr.rdi, n, g.writes), (Rights::reading(v.gpr.rsi, n, g.reads), (Range::both_far(v.gpr.rsi, v.gpr.rdi, n, g.apart), (Rights::reading(v.gpr.rsp, 8, g.readable), (eq_subst_r(|x: Linear| Lt(Bits::toNat(x), pow(2, 47)), back, g.lands), Done(gpr = Refl(), mem = Refl(), rip = back, kept = Refl(), vec = Refl(), up = Refl()))))))))
     }
 }

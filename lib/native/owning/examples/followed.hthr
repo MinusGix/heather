@@ -70,7 +70,7 @@ namespace Native {
 
             // The outline returns too. Its register 1 has the 42, and the tree is the one of the list after the write.
             theorem follows(Z: Outline::Setting, ways: Z.hows == hows): Exists<Places::State>(|t| Pair<Places::Runs(Z.language, Outline::code_in(outline()))(at_start(), None, t), Pair<t.regs(1) == Places::Cell::num(42), Outline::Same_tree(t.tree, Coded::after())>>) {
-                let R = Outline::routine_right(Z, routine_(), Coded::increase(), by ground, _, _, chain(Places::mapped(|h: Nat → List<Places::Way>| Outline::routine(h, routine_(), Coded::increase()), ways), has_outline()), lent(), at_start(), begins(), all_allowed(Z.language, Z.at_calls), Inl((BitVec::ofNat(42), (Coded::after(), ()))), Coded::runs(Z.does_));
+                let R = Outline::routine_right(Z, routine_(), Coded::increase(), by ground, _, _, Places::mapped(|h: Nat → List<Places::Way>| Outline::routine(h, routine_(), Coded::increase()), ways).trans(has_outline()), lent(), at_start(), begins(), all_allowed(Z.language, Z.at_calls), Inl((BitVec::ofNat(42), (Coded::after(), ()))), Coded::runs(Z.does_));
                 ⟨R.t, (R.runs, (R.left.kept(0, Value::mk(index(), BitVec::ofNat(42)), Refl()), R.left.tree))⟩
             }
         }

@@ -71,7 +71,7 @@ record InByte(i: Nat) {
 
 theorem eight_positive(): 0 < 8 { by omega }
 
-fn in_byte(i: Nat) → InByte(i) { InByte(byte = div(i, 8), bit = mod(i, 8), is = trans(i, mul(div(i, 8), 8) + mod(i, 8), mul(8, div(i, 8)) + mod(i, 8), nflip(div_mul_add_mod(i, 8)), nunder(|x: Nat| x + mod(i, 8), mul_comm(div(i, 8), 8))), small = mod_lt(i, 8, eight_positive())) }
+fn in_byte(i: Nat) → InByte(i) { InByte(byte = div(i, 8), bit = mod(i, 8), is = nflip(div_mul_add_mod(i, 8)).trans(nunder(|x: Nat| x + mod(i, 8), mul_comm(div(i, 8), 8))), small = mod_lt(i, 8, eight_positive())) }
 
 theorem at_most_same(a, b: Nat, h: a == b): a <= b { by omega }
 
@@ -128,7 +128,7 @@ theorem rest_fits(first, d, size, p: Nat, at: first + d == size, h: size <= p): 
 
 theorem at_most_last(first, d, size, p: Nat, at: first + d == size, h: size <= p): d <= p { by omega }
 
-theorem page_zero(k: Nat): k + mul(4096, 0) == k { trans(k + mul(4096, 0), k + mul(0, 4096), k, nunder(|x: Nat| k + x, mul_comm(4096, 0)), end_here(k)) }
+theorem page_zero(k: Nat): k + mul(4096, 0) == k { nunder(|x: Nat| k + x, mul_comm(4096, 0)).trans(end_here(k)) }
 
 theorem rest_below(first, e, n, p: Nat, at: first + Succ(e) == n, h: n <= p): e < p { by omega }
 

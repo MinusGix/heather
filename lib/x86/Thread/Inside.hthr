@@ -72,16 +72,16 @@ namespace Within {
             Nil => Refl(),
             Cons(x, rest) => {
                 have either: (c: Bool) → beq(a, x.fst) == c → (if c { x.snd } else { b }) == b = |c| match c {
-                    true => |e| impossible_ft(chain(flip(closed), chain(map_eq(own.writes, _, _, same_word(e)), h.fst))),
+                    true => |e| impossible_ft(Eq::trans(closed, map_eq(own.writes, _, _, same_word(e)).trans(h.fst))),
                     false => |_| Refl()
                 };
-                chain(others(own, a, closed, rest, if beq(a, x.fst) { x.snd } else { b }, h.snd), either(beq(a, x.fst), Refl()))
+                others(own, a, closed, rest, if beq(a, x.fst) { x.snd } else { b }, h.snd).trans(either(beq(a, x.fst), Refl()))
             }
         }
     }
 
     // A store of bytes that may be written leaves the others.
-    theorem stored(own: Rights, start: Bytewise, s: Stored, m: Bytewise, h: Each(|x: Pair<Linear, Byte>| own.writes(x.fst) == true, s), kept: Rights::Untouched(own, start, m)): Rights::Untouched(own, start, Stored::after(s, m)) { |a, closed| chain(others(own, a, closed, s, m(a), h), kept(a, closed)) }
+    theorem stored(own: Rights, start: Bytewise, s: Stored, m: Bytewise, h: Each(|x: Pair<Linear, Byte>| own.writes(x.fst) == true, s), kept: Rights::Untouched(own, start, m)): Rights::Untouched(own, start, Stored::after(s, m)) { |a, closed| others(own, a, closed, s, m(a), h).trans(kept(a, closed)) }
 }
 
 namespace Prog {
@@ -130,7 +130,7 @@ namespace Eventually {
             now(v, holds) => Eventually::now(v, (holds, kept)),
             step(v, I, K, here, steps, _) with (rec) => {
                 let L = |w: View| Rights::Untouched(own, start, w.mem);
-                Eventually::step(v, Keeping(own, start, I), Keeping(own, start, K), (here, kept), |w, h| |cpu, f, r, regs, offers, apart| Prog::runs_inside(own := own, all := all, sub, start, |r', _, m, kept, e| { Stops::also(I, K, L, r, r', m, e, |w, same| |a, closed| chain(flip(same(a)), kept(a, closed))) }, |e, r', m, kept, x| Refused::mk(la = x.la, kind = x.kind, cause = x.cause, what = x.what, may = Within::permits(sub, x.kind, x.la, x.may), again = Ends::also(I, L, r, r', m, x.again, |a, closed| chain(flip(x.again.mem(a)), kept(a, closed)))), _, r, w.mem, h.snd, steps(w, h.fst, cpu, f, r, regs, Offers::fewer(own.features, all.features, cpu, Regs::switches(r), sub.features, offers), |la, lb, a, b| apart(la, lb, Within::owned(sub, la, a), Within::owned(sub, lb, b)))), |w, h| rec(w, h.fst, h.snd))
+                Eventually::step(v, Keeping(own, start, I), Keeping(own, start, K), (here, kept), |w, h| |cpu, f, r, regs, offers, apart| Prog::runs_inside(own := own, all := all, sub, start, |r', _, m, kept, e| { Stops::also(I, K, L, r, r', m, e, |w, same| |a, closed| Eq::trans(same(a), kept(a, closed))) }, |e, r', m, kept, x| Refused::mk(la = x.la, kind = x.kind, cause = x.cause, what = x.what, may = Within::permits(sub, x.kind, x.la, x.may), again = Ends::also(I, L, r, r', m, x.again, |a, closed| Eq::trans(x.again.mem(a), kept(a, closed)))), _, r, w.mem, h.snd, steps(w, h.fst, cpu, f, r, regs, Offers::fewer(own.features, all.features, cpu, Regs::switches(r), sub.features, offers), |la, lb, a, b| apart(la, lb, Within::owned(sub, la, a), Within::owned(sub, lb, b)))), |w, h| rec(w, h.fst, h.snd))
             }
         }
     }
