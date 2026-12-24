@@ -15,9 +15,9 @@
 //     done(b, k)           new pages for the place. The old ones are gone already, but Linux
 //                          still counts each as a piece of its own, and allows some 65,000
 //
-// What is assumed of Linux are the two laws of `PageCalls`: a call changes the pages that it names, and
-// nothing else. That a page really moves is not assumed. If Linux refuses, the block is right all the
-// same, and takes memory of its own.
+// What is assumed are the two laws of `PageCalls`, and that both routines come back only when
+// the pages that they name can be read and written. That a page really moves is not assumed. If
+// Linux refuses, the block is right all the same, and takes memory of its own.
 import std::word;
 import std::num;
 import std::data::list::window;
@@ -35,6 +35,11 @@ import self::places;
 
 // Everything that a heap asks of Linux, and everything that is assumed of the answers. Rows are
 // counted in pages here. A page that a row doesn't have is not touched.
+//
+// Each is a routine around a system call. A call that Linux refuses can leave nothing where a
+// page was. The heap would give that page to the program. So the routine finds out, and puts a
+// new one there, or it doesn't come back
+// (issues/heap-asks-linux-to-move-pages.md).
 class PageCalls<L> {
     // Page `p` of the first row becomes page `q` of the second. What each holds then, Linux says.
     move_page: &mut L → &mut List<u64> → u64 → &mut List<u64> → u64 → Unit,

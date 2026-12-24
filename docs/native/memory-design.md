@@ -552,14 +552,13 @@ The places are the program's own memory from the beginning, like the heap. That 
 
 *Is there always another place?* There is a row of places for 2 pages, one for 4, one for 8, and so on, and each row has twice as many pages as the heap. A block gets a place that isn't twice too large. So if all places of a size were taken, their blocks would have as many pages as the heap, and there would be none for another. That is a theorem, [`never_full`](../../lib/std/memory/heap/places.hthr).
 
-**What is assumed of Linux for that,** the class `PageCalls`:
+**What is assumed for that,** the class `PageCalls`. It has two routines, `move_page` and `fresh_pages`:
 
-> A call changes the bytes that it names, and no others.
-
-[The outside world](../language/outside-world-design.md#7-what-we-assume-about-linux) assumes the same of every call. In the first draft there was more, and it wasn't needed:
+> A routine changes the pages that it names, and no others. When it comes back, the program can read and write them.
 
 - *That a page really moves* isn't assumed. No promise says what new memory holds (§7). If Linux refuses, the block is right all the same. It uses the page that is at that address already, so the program takes one page of memory more than its room.
-- *Linux can refuse* because a process has at most 65,530 pieces of address space (`vm.max_map_count`). The heap needs about two and a half for each of its pages, so up to some 80 MiB this doesn't happen. A larger heap works too, but may take more memory than its room.
+- *A refused call can leave a hole* where the page should go. The kernel does that if it has no memory of its own, or if somebody lowers the program's limits while it runs. Then the routine asks for a new page there. If it can't have one, the program stops with a message. The [issue](../../issues/heap-asks-linux-to-move-pages.md#what-the-heap-relies-on) has the steps.
+- *The usual refusal* does no harm: a process has at most 65,530 pieces of address space (`vm.max_map_count`), and Linux counts them before it changes anything. The heap needs about two and a half for each of its pages, so up to some 80 MiB this doesn't happen. A larger heap works too, but may take more memory than its room.
 - The assumption can't contradict itself: [pretend.hthr](../../lib/std/memory/heap/pretend.hthr) has two small ones in place of Linux, one that moves pages and one that refuses every call. A heap is right with both.
 
 [`linux_server_right`](../../lib/std/memory/store/fixed.hthr) is the theorem about the server in 1 MiB with this, whatever Linux answers. What the machine's side needs for the two calls is written down for its session in [this issue](../../issues/heap-asks-linux-to-move-pages.md), with [what was tried in C](../../examples/compiler-sketch/shelves.c).

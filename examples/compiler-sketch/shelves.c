@@ -6,13 +6,16 @@
 // go to a place, are used there, and come back to other pages. Each word is checked on the way.
 //
 //     ./shelves keep       leaves out the new pages for a place at the end (`done`)
-//     ./shelves refuse     moves pages until Linux says no, and looks at what is left of both
+//     ./shelves refuse     moves pages until Linux says no, and looks at what is left of both.
+//                          Then it lowers its own limit of addresses. After that, a refused move
+//                          leaves nothing at the place where the page should go
 #define _GNU_SOURCE
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <time.h>
 #ifndef MREMAP_DONTUNMAP
 #define MREMAP_DONTUNMAP 4
@@ -58,20 +61,33 @@ static long place(long k) {
     return row + rand() % many * pages;
 }
 
-// Every second page is a page to move, and the others are where to.
+// May the program use this page? With what it may do already, `mprotect` changes nothing.
+static int is_there(word *page) { return mprotect(page, PAGE, PROT_READ | PROT_WRITE) == 0; }
+
 static int refuse(void) {
     enum { MANY = 65530 };
     word *all = mmap(0, 4L * MANY * PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     if (all == MAP_FAILED) stop("mmap");
-    int moved = 0, refused = 0, first = 0, second = 0;
+    int moved = 0, refused = 0, first = 0, second = 0, there = 0;
     for (long i = 0; i < MANY && refused < 1000; i++) {
         word *from = all + 4 * i * WORDS, *to = from + 2 * WORDS;
         *from = 7, *to = 9;
         if (mremap(from, PAGE, PAGE, MREMAP_MAYMOVE | MREMAP_FIXED | MREMAP_DONTUNMAP, to) == to) moved++;
-        else refused++, first += *from == 7, second += *to == 9;
+        else refused++, there += is_there(to), first += *from == 7, second += *to == 9;
     }
     printf("%d moves, then %d were refused: %s\n", moved, refused, strerror(errno));
-    printf("the page to move was as before %d times, and the other one %d times\n", first, second);
+    printf("the page to move was as before %d times, and the other one %d times. `mprotect` knew it %d times\n", first, second, there);
+    if (munmap(all, 4L * MANY * PAGE)) stop("munmap");
+
+    word *from = heap[0], *to = places[0];
+    *from = 7, *to = 9;
+    struct rlimit low = { 1 << 20, RLIM_INFINITY }, high = { RLIM_INFINITY, RLIM_INFINITY };
+    if (setrlimit(RLIMIT_AS, &low)) stop("setrlimit");
+    int no = mremap(from, PAGE, PAGE, MREMAP_MAYMOVE | MREMAP_FIXED | MREMAP_DONTUNMAP, to) != to;
+    printf("with a lower limit: refused %d, the page to move holds %lu, the other one is there: %d\n", no, *from, is_there(to));
+    if (setrlimit(RLIMIT_AS, &high)) stop("setrlimit");
+    fresh(to, 1);
+    printf("after a fresh page: %d, and it holds %lu\n", is_there(to), *to);
     return 0;
 }
 
