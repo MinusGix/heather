@@ -34,6 +34,8 @@ A yes takes the recommendation. The link has the reasons.
 | **242** | Should `scripts/test --changed` run only the crates that depend on a change? | Yes, and the full run stays the last check | |
 | **243** | Do you still use the build machine `furnace`? | If not, its issue is closed | |
 | **244** | Do the areas "language" and "infrastructure" get milestones? | Yes, two: *every error is reported and names what is missing*, and *after a change to one proof the answer comes in about a second* | |
+| **201** | `heather check` can wait forever when several threads check one file. The [repair](../issues/check-hangs-when-a-namespace-shares-a-type.md#repair) is three lines in `crates/k1-modules`. May the session for finite things make it? | Yes, or the next one that works there. With it 0 of 8 checks hang, before 7 of 8 | Three notes in `lib/std/finite` that go around it |
+| **202** | Should Dijkstra's and Kruskal's algorithms get the graphs of `lib/std/graph`? Today each has its own type, and [two files](../lib/std/graph/README.md#what-should-be-replaced-later) say what their results mean | Yes, by the thread that has maps and trees, which owns `lib/std/data/graph` | |
 
 Reasons: [60 to 69](infrastructure/issue-review-2026-12.md#questions-for-minus),
 [180](../issues/nat-times-sealed-in-refl.md), [181 and 182](../issues/divides-and-congruence-notation.md),
@@ -68,6 +70,26 @@ Waits: nothing before the compiler's part of the memory work.
 - (b) Every generic function carries along what may be changed.
 
 You said that this needs thought. Nothing will be built that depends on it. [The question in the design](language/ownership-k1-design.md#questions).
+
+### 200. Signs for finite sets?
+
+`lib/std/finite` has finite sets, and `lib/std/graph` uses them everywhere. The lexer has none of the usual signs:
+
+```heather
+theorem step(h: s.has(a) = true): (s | t).has(a) = true            // today
+theorem step(h: a ∈ s): a ∈ s ∪ t                                  // with signs
+
+s <= t        s - t          s.sum(λ x => f(x))        FinSet::of([1, 2])
+s ⊆ t         s ∖ t          ∑ x ∈ s, f(x)             {1, 2}
+```
+
+- (a) All of them: `∈ ∉ ∪ ∩ ∖ ⊆`, `∑ x ∈ s, f(x)`, and `{1, 2}`. *Recommended.* `⊆` also gives `<=` back. Today it means "is a part of", so sets can't be put in order,
+  and there are no sets of sets. With `⊆`, `<=` can compare sets as it compares lists, and `s.subsets()` can be a set.
+- (b) Without `{1, 2}`, which looks like a block.
+- (c) None. Words like `s.has(a)` are enough.
+
+`a ∈ s` would stand for `s.has(a) = true`, so that proofs stay as they are. Read: [the issue](../issues/finite-set-notation.md).
+Waits: the lost proofs about trees, maps and heaps would be written with it from the start.
 
 ### 67. What does a program without an end mean?
 

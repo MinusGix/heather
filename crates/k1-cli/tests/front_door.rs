@@ -30,7 +30,7 @@ struct Checkout(PathBuf);
 impl Checkout {
     fn new(name: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("heather-front-door-{}-{name}", std::process::id())).join("heather");
-        for path in ["lib/std", "examples/first-steps", "examples/compiler-sketch", "book/src/examples", "web/worlds"] {
+        for path in ["lib/std", "lib/native", "examples/first-steps", "examples/compiler-sketch", "book/src/examples", "web/worlds"] {
             copy(&Path::new(REPO).join(path), &dir.join(path));
         }
         fs::create_dir_all(dir.join("target/release")).unwrap();
@@ -120,7 +120,8 @@ fn working_examples_check() {
         "examples/compiler-sketch/sketch.hthr".into(), "examples/compiler-sketch/world.hthr".into(),
         "examples/compiler-sketch/in_place.hthr".into(), "examples/compiler-sketch/memory.hthr".into(),
         "examples/compiler-sketch/memory_asking.hthr".into(), "examples/compiler-sketch/memory_effects.hthr".into(),
-        "examples/compiler-sketch/references.hthr".into()];
+        "examples/compiler-sketch/references.hthr".into(), "examples/compiler-sketch/places.hthr".into(),
+        "examples/compiler-sketch/meaning.hthr".into()];
     for entry in fs::read_dir(checkout.0.join("examples/first-steps")).unwrap() {
         let name = entry.unwrap().file_name().into_string().unwrap();
         if name.ends_with(".hthr") { files.push(format!("examples/first-steps/{name}")); }

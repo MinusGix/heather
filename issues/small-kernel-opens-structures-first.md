@@ -38,3 +38,9 @@ Two ways, and either would do:
 ## Done when
 
 The three columns are about the same, and the limit in `library.rs` is down again.
+
+## Log
+
+- 2026-12-24: `lib/std/finite` and `lib/std/graph` have 80 more theorems that don't finish in 5 million steps, so the limit in `library.rs` is 296 now. 21 of them compute examples. The other 59 are about
+  pairs, finite sets and tables, which are structures, and whose orders are instances made of smaller instances. With 100 million steps, 44 are left, 24 of them general, such as `List::has_row` (one induction and one
+  `ground`) and `Flow::solve_le`. It isn't shown yet that opening structures first is the reason here too. `heather wire` on a file that imports `std::graph::graph`, and `heather replay --partial --json`, show the smallest ones.
