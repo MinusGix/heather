@@ -25,7 +25,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 FILES = [f"crates/k1/src/{f}.rs" for f in "check reduce nominal level expr lib".split()] + \
-        [f"crates/k1-arena/src/{f}.rs" for f in "judge value calls check nominal convert fast words nat slots".split()]
+        [f"crates/k1-arena/src/{f}.rs" for f in "arena judge value calls check nominal convert fast words nat slots".split()]
 # These only count work or keep the time down.
 COST = re.compile(r"\.(tick|charge|enter|leave|spend|truncate)\(")
 CONDITION = re.compile(r"^(\s*(?:\} else )?if )(.*?)( \{)(?=\s*$| return (?:Err|Ok\(false\)))")
@@ -115,6 +115,7 @@ STAGES = [["-p", "heather-k1-arena", "--lib", "--test", "rules"],
           ["-p", "heather-k1-arena", "--tests", "--", "--skip", "random_"],
           ["-p", "heather-k1-arena", "--test", "agree"]]
 SMALL = [["-p", "heather-k1"]]
+FULL = "the disk is full"
 LIBRARY = ["-p", "heather-k1-corpus", "--test", "damage"]
 
 def run(copy, stages):
@@ -122,6 +123,7 @@ def run(copy, stages):
     env = dict(os.environ, RUST_TEST_THREADS="2", CARGO_BUILD_JOBS="2", CARGO_PROFILE_DEV_DEBUG="0", CARGO_TARGET_DIR=str(copy / "target"))
     for args in stages:
         done = subprocess.run(["timeout", "-k", "5", "600", "scripts/test", *args], cwd=copy, env=env, capture_output=True, text=True)
+        if "No space left on device" in done.stderr + done.stdout: return False, FULL
         if "error: could not compile" in done.stderr + done.stdout: return None, ""
         if done.returncode:
             failed = sorted(set(re.findall(r"^test (\S+) \.\.\. FAILED", done.stdout, re.M)))
@@ -179,6 +181,9 @@ def main():
             try:
                 ok, why = run(copy, (SMALL if "/k1/" in file and stages[0] != LIBRARY else []) + stages)
             finally: path.write_text(source)
+            if why == FULL:
+                broken.append(FULL)
+                return
             result = {None: "invalid", True: "MISSED", False: "caught"}[ok]
             with lock:
                 count.setdefault(file, {}).setdefault(result, 0)
