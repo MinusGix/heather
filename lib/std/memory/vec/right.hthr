@@ -1,31 +1,25 @@
-// A `VecAt` does what a `Vec` does.
+// A `VecAt` does what a `Vec` does, in any memory.
 //
-// `Lies(count, s0, h, v, xs)`: the list `xs` lies at `v` in the memory `h`, and the heap was
-// `s0` when the list was new. The heap is one of `count` pages in memory of its own.
+// `Lies(s, h, v, xs)`: the list `xs` lies at `v` in the memory `h`, and the memory was `s` when the
+// list was new. Nothing else was asked of it since then.
 //
 //     Lies::new       a new list lies anywhere
 //     Lies::push      after `push`, `x` is behind the items. Or there is no room for it, and
-//                     nothing has changed
+//                     the list is as before
 //     Lies::at        `v.at(h, i)` is item `i`
-//     never_stuck     with so many pages, there is always room for so many items
-//
-// A block has at most a page here, so that is 512 items.
+//     Lies::see       `v.see(h, f)` is `f(xs)`
 import std::word;
 import std::num;
 import std::core::condition;
 import std::data::list::window;
 import std::memory::lists;
-import std::memory::rounds;
-import std::memory::heap;
-import std::memory::heap::table;
-import std::memory::heap::blocks;
+import std::memory::middle;
+import std::memory::memory;
 import std::memory::heap::contents;
-import std::memory::heap::numbers;
-import std::memory::heap::whole;
-import std::memory::heap::in_place;
+import std::memory::heap::contract::{ Ask };
+import std::memory::heap::blocks::{ none_or_some };
 import self::at;
 
-// # A list on the heap
 // How much room it has after it has grown so often: 0, 4, 8, 16 and so on.
 fn doubled(k: Nat) → Nat {
     match k {
@@ -57,34 +51,31 @@ fn asked(step: Nat) → List<Ask> {
 }
 
 // The items are the first words of the block at `b`.
-struct InBlock(count: u64, s: Own(count), b, size: Nat, xs: List<u64>) {
+struct InBlock(bs: Contents, b, size: Nat, xs: List<u64>) {
     ws: List<u64>,
-    here: s.block(b) = Some(ws),
+    here: bs(b) = Some(ws),
     long: len(ws) = size,
     items: take(ws, len(xs)) = xs,
     fits: len(xs) <= size
 }
 
-fn InStep(count: u64, s: Own(count), b, step: Nat, xs: List<u64>) → Type {
+fn InStep(bs: Contents, b, step: Nat, xs: List<u64>) → Type {
     match step {
         Zero => xs = Nil,
-        Succ(k) => InBlock(count, s, b, doubled(k), xs)
+        Succ(k) => InBlock(bs, b, doubled(k), xs)
     }
 }
 
-// The list `xs` lies at `v` in the memory `h`. The heap was `s0` when the list was new.
-struct Lies(count: u64, s0: Own(count), h: Pages(count), v: VecAt, xs: List<u64>) {
-    s: Own(count),
-    same: s.room.pages = h,
+struct Lies<M: Remembers>(s, h: M, v: VecAt, xs: List<u64>) {
+    bs: Contents,
     step: Nat,
+    now: M.Now(s, asked(step), h, bs),
     room: v.room.toNat() = room_at(step),
-    small: room_at(step) <= 512,
     size: v.len.toNat() = len(xs),
-    items: InStep(count, s, v.start.toNat(), step, xs),
-    heard: Heard(heap(count), s0, asked(step), s)
+    items: InStep(bs, v.start.toNat(), step, xs)
 }
 
-theorem Lies::new({ count: u64 }, s0: Own(count)): Lies(count, s0, s0.room.pages, VecAt::none, Nil) { Lies::mk(s0, Refl(), 0, Refl(), le_of_leb(_, _, Refl()), Refl(), Refl(), Heard::begins) }
+theorem Lies::new<M: Remembers>({ s, h: M }, { bs: Contents }, now: M.Now(s, Nil, h, bs)): Lies(s, h, VecAt::none, Nil) { Lies::mk(bs, 0, now, Refl(), Refl(), Refl()) }
 
 theorem doubled_some(k: Nat): 4 <= doubled(k) {
     match k {
@@ -95,77 +86,60 @@ theorem doubled_some(k: Nat): 4 <= doubled(k) {
 
 theorem len_one_more<A>(xs: List<A>, x: A): len(append(xs, [x])) = len(xs) + 1 { len_append(xs, [x]) }
 
-// `x` is written behind the items.
-theorem InBlock::pushed({ count: u64 }, { s: Own(count) }, { b, size: Nat }, { xs: List<u64> }, l: InBlock(count, s, b, size, xs), x: u64, low: len(xs) < len(l.ws)): InBlock(count, s.store(b, put_at(l.ws, len(xs), x, low)), b, size, append(xs, [x])) {
-    let ws := put_at(l.ws, len(xs), x, low);
-    have more := len_one_more(xs, x);
-    have long: len(ws) = len(l.ws) := length_replace(_, _, _);
-    InBlock {
-        ws: ws,
-        here: store_here(s, b, l.ws, ws, l.here, long),
-        long: trans(_, _, _, long, l.long),
-        items: {
-            rw(more);
-            trans(_, _, _, take_next(ws, len(xs), nth_put_at_same(l.ws, len(xs), x, low)), cong(λ(ys: List<u64>) => append(ys, [x]), _, _, trans(_, _, _, List::take_put(l.ws, len(xs), x, low), l.items)))
-        },
-        fits: {
-            rw(more, -l.long);
-            by omega
-        }
-    }
-}
-
-// There is no room for one more item. The heap is `s`, and the list has grown `step` times.
-struct NoRoom(count: u64, s: Own(count), step, size: Nat) {
-    full: size = room_at(step),
-    // The next block is larger than a page, or there is no room for it.
-    why: 512 < room_at(Succ(step)) ∨ s.Refused(room_at(Succ(step)))
-}
-
 theorem no_less({ a, b: Nat }, less: a < b, none: b = 0): Empty { by omega }
 
 theorem next_len(len: u64, n: Nat, size: len.toNat() = n, { m: Nat }, more: m = n + 1, { room: u64 }, low: len < room): (len + 1).toNat() = m { by omega }
 
-// `x` is behind the items of the block at `b`.
-struct Behind(count: u64, s0: Own(count), log: List<Ask>, s: Own(count), b, size: Nat, xs: List<u64>, h: Pages(count)) {
-    now: Own(count),
-    same: now.room.pages = h,
-    items: InBlock(count, now, b, size, xs),
-    others: ∀ c: Nat, ¬(c = b) → now.block(c) = s.block(c),
-    heard: Heard(heap(count), s0, log, now)
+theorem InBlock::stays({ bs, cs: Contents }, { b, size: Nat }, { xs: List<u64> }, l: InBlock(bs, b, size, xs), same: cs(b) = bs(b)): InBlock(cs, b, size, xs) { InBlock::mk(l.ws, trans(_, _, _, same, l.here), l.long, l.items, l.fits) }
+
+// `x` is written behind the items.
+struct Behind<M: Remembers>(s: M, log: List<Ask>, bs: Contents, b, size: Nat, xs: List<u64>, h: M) {
+    cs: Contents,
+    now: M.Now(s, log, h, cs),
+    items: InBlock(cs, b, size, xs),
+    others: ∀ c: Nat, ¬(c = b) → cs(c) = bs(c)
 }
 
-theorem State::put_behind({ count: u64 }, { s0: Own(count) }, { log: List<Ask> }, s: Own(count), { h: Pages(count) }, same: s.room.pages = h, b, i: u64, { size: Nat }, { xs: List<u64> }, items: InBlock(count, s, b.toNat(), size, xs), is: i.toNat() = len(xs), low: i.toNat() < size, x: u64, heard: Heard(heap(count), s0, log, s)): Behind(count, s0, log, s, b.toNat(), size, append(xs, [x]), Pages::set_word(h, b, i, x)) {
-    have long := items.long;
-    have low_ws: i.toNat() < len(items.ws) := by omega;
-    have less: len(xs) < len(items.ws) := by omega;
-    have there: put_at(items.ws, i.toNat(), x, low_ws) = put_at(items.ws, len(xs), x, less) := cong(λ(n: Nat) => replace(items.ws, n, x), _, _, is);
-    have still: len(put_at(items.ws, len(xs), x, less)) = len(items.ws) := length_replace(_, _, _);
+theorem put_behind<M: Remembers>({ s: M }, { log: List<Ask> }, { bs: Contents }, { h: M }, now: M.Now(s, log, h, bs), b, i: u64, { size: Nat }, { xs: List<u64> }, l: InBlock(bs, b.toNat(), size, xs), is: i.toNat() = len(xs), low: i.toNat() < size, x: u64): Behind(s, log, bs, b.toNat(), size, append(xs, [x]), M.set_word(h, b, i, x)) {
+    have long := l.long;
+    have low_ws: i.toNat() < len(l.ws) := by omega;
+    have more := len_one_more(xs, x);
     Behind {
-        now: s.store(b.toNat(), put_at(items.ws, len(xs), x, less)),
-        same: trans(_, _, _, cong(λ(ws: List<u64>) => (s.store(b.toNat(), ws)).room.pages, _, _, sym(_, _, there)), trans(_, _, _, State::set_word_is(s, b, i, items.ws, items.here, low_ws, x), cong(λ(h: Pages(count)) => Pages::set_word(h, b, i, x), _, _, same))),
-        items: items.pushed(x, less),
-        others: λ c not => store_other(s, b.toNat(), _, _, items.here, still, c, not),
-        heard: Heard::wrote(_, _, _, _, _, heard, items.here, still)
+        cs: bs.with (b.toNat(), Some(put_at(l.ws, i.toNat(), x, low_ws))),
+        now: M.written(s, log, h, bs, now, b, i, x, l.ws, l.here, low_ws),
+        items: InBlock {
+            ws: put_at(l.ws, i.toNat(), x, low_ws),
+            here: bs.here(b.toNat(), _),
+            long: trans(_, _, _, length_replace(_, _, _), long),
+            items: {
+                rw(more, -is);
+                trans(_, _, _, take_next(_, i.toNat(), nth_put_at_same(l.ws, i.toNat(), x, low_ws)), cong(λ(ys: List<u64>) => append(ys, [x]), _, _, trans(_, _, _, List::take_put(l.ws, i.toNat(), x, low_ws), trans(_, _, _, cong(λ(n: Nat) => take(l.ws, n), _, _, is), l.items))))
+            },
+            fits: {
+                rw(more);
+                by omega
+            }
+        },
+        others: λ c not => bs.other(b.toNat(), _, not)
     }
 }
 
 // # A push where there is room
-theorem Lies::in_place({ count: u64 }, { s0: Own(count) }, { h: Pages(count) }, { v: VecAt }, { xs: List<u64> }, l: Lies(count, s0, h, v, xs), x: u64, low: v.len < v.room): Lies(count, s0, Pages::set_word(h, v.start, v.len, x), VecAt::mk(v.start, v.len + 1, v.room), append(xs, [x])) {
+theorem Lies::in_place<M: Remembers>({ s, h: M }, { v: VecAt }, { xs: List<u64> }, l: Lies(s, h, v, xs), x: u64, low: v.len < v.room): Lies(s, M.set_word(h, v.start, v.len, x), VecAt::mk(v.start, v.len + 1, v.room), append(xs, [x])) {
     match l {
-        Lies::mk(s, same, step, room, small, size, items, heard) => match step generalizing (room, small, items, heard) {
+        Lies::mk(bs, step, now, room, size, items) => match step generalizing (now, room, items) {
             Zero => false_elim(no_less(low, room)),
             Succ(k) => {
                 have less: v.len.toNat() < doubled(k) := eq_subst_r(λ(n: Nat) => v.len.toNat() < n, room, low);
-                let t := State::put_behind(s, same, v.start, v.len, items, size, less, x, heard);
-                Lies::mk(t.now, t.same, Succ(k), room, small, next_len(v.len, len(xs), size, len_one_more(xs, x), low), t.items, t.heard)
+                let t := put_behind(now, v.start, v.len, items, size, less, x);
+                Lies::mk(t.cs, Succ(k), t.now, room, next_len(v.len, len(xs), size, len_one_more(xs, x), low), t.items)
             }
         }
     }
 }
 
 // # A push that takes a larger block
-theorem VecAt::next_is(v: VecAt, step: Nat, room: v.room.toNat() = room_at(step), small: room_at(step) <= 512): (v.next_room).toNat() = room_at(Succ(step)) {
+theorem VecAt::next_is(v: VecAt, step: Nat, room: v.room.toNat() = room_at(step), small: room_at(step) + room_at(step) < pow(2, 64)): (v.next_room).toNat() = room_at(Succ(step)) {
     rw(VecAt::next_room);
     match step generalizing (room, small) {
         Zero => {
@@ -174,7 +148,7 @@ theorem VecAt::next_is(v: VecAt, step: Nat, room: v.room.toNat() = room_at(step)
         },
         Succ(k) => {
             have room: v.room.toNat() = doubled(k) := room;
-            have small: doubled(k) <= 512 := small;
+            have small: doubled(k) + doubled(k) < pow(2, 64) := small;
             have some := doubled_some(k);
             if none: v.room = 0 { false_elim(by omega) } else {
                 have twice: (v.room + v.room).toNat() = doubled(k) + doubled(k) := by omega;
@@ -184,25 +158,19 @@ theorem VecAt::next_is(v: VecAt, step: Nat, room: v.room.toNat() = room_at(step)
     }
 }
 
-theorem InBlock::stays({ count: u64 }, { s, t: Own(count) }, { b, size: Nat }, { xs: List<u64> }, l: InBlock(count, s, b, size, xs), same: t.block(b) = s.block(b)): InBlock(count, t, b, size, xs) { InBlock::mk(l.ws, trans(_, _, _, same, l.here), l.long, l.items, l.fits) }
+theorem now_as<M: Remembers>({ s, h: M }, { n, m: Nat }, { log: List<Ask> }, { bs: Contents }, is: n = m, now: M.Now(s, Cons(Ask::took(n), log), h, bs)): M.Now(s, Cons(Ask::took(m), log), h, bs) { eq_subst_r(λ(n: Nat) => M.Now(s, Cons(Ask::took(n), log), h, bs), is, now) }
 
-theorem Pages::copy_none({ count: u64 }, h: Pages(count), from, to, n: u64, none: n.toNat() = 0): Pages::copy_words(h, from, to, n) = h {
-    have is: n = 0 := BitVec::toNat_inj(_, _, none);
-    rw(is);
-    Refl()
-}
-
-theorem heard_as({ count: u64 }, { s0, s: Own(count) }, { n, m: Nat }, { log: List<Ask> }, is: n = m, heard: Heard(heap(count), s0, Cons(Ask::took(n), log), s)): Heard(heap(count), s0, Cons(Ask::took(m), log), s) { eq_subst_r(λ(n: Nat) => Heard(heap(count), s0, Cons(Ask::took(n), log), s), is, heard) }
+theorem now_log<M: Remembers>({ s, h: M }, { log, log2: List<Ask> }, { bs: Contents }, is: log = log2, now: M.Now(s, log, h, bs)): M.Now(s, log2, h, bs) { eq_subst_r(λ(l: List<Ask>) => M.Now(s, l, h, bs), is, now) }
 
 theorem no_room_there({ room: u64 }, { size: Nat }, none: room = 0, is: room.toNat() = size, some: 4 <= size): Empty { by omega }
 
 // The first block.
-theorem VecAt::moved_new({ count: u64 }, { s0: Own(count) }, { h1: Pages(count) }, v: VecAt, xs: List<u64>, s: Own(count), b, x, n: u64, none: v.room.toNat() = 0, size: v.len.toNat() = len(xs), empty: xs = Nil, heard: Heard(heap(count), s0, Nil, s), f: Fresh(count, s, n.toNat(), b.toNat(), h1), is: n.toNat() = 4): Lies(count, s0, (VecAt::move_to(v, h1, b, x, n)).snd, (VecAt::move_to(v, h1, b, x, n)).fst, append(xs, [x])) {
+theorem VecAt::moved_new<M: Remembers>({ s, h1: M }, v: VecAt, xs: List<u64>, { bs: Contents }, b, x, n: u64, none: v.room.toNat() = 0, size: v.len.toNat() = len(xs), empty: xs = Nil, f: NewBlock(M.Now(s, [Ask::took(n.toNat())], h1), bs, n.toNat(), b.toNat()), is: n.toNat() = 4): Lies(s, (VecAt::move_to(v, h1, b, x, n)).snd, (VecAt::move_to(v, h1, b, x, n)).fst, append(xs, [x])) {
     rw(VecAt::move_to);
     have no_items: v.len.toNat() = 0 := trans(_, _, _, size, cong(λ(xs: List<u64>) => len(xs), _, _, empty));
-    rw(Pages::copy_none(h1, v.start, b, v.len, no_items));
+    rw(copy_none(h1, v.start, b, v.len, no_items));
     if some: v.room != 0 { false_elim(some(BitVec::toNat_inj(_, _, none))) } else {
-        have items: InBlock(count, f.now, b.toNat(), 4, xs) := InBlock::mk(f.found, f.here, trans(_, _, _, f.long, is), {
+        have items: InBlock(bs.with (b.toNat(), Some(f.found)), b.toNat(), 4, xs) := InBlock::mk(f.found, bs.here(b.toNat(), _), trans(_, _, _, f.long, is), {
             rw(empty);
             take_zero(_)
         }, {
@@ -210,17 +178,18 @@ theorem VecAt::moved_new({ count: u64 }, { s0: Own(count) }, { h1: Pages(count) 
             le_of_leb(0, 4, Refl())
         });
         have low: v.len < n := by omega;
-        let t := State::put_behind(f.now, f.same, b, v.len, items, size, by omega, x, heard_as(is, Heard::took(_, _, _, _, heard, f.took)));
-        Lies::mk(t.now, t.same, 1, is, le_of_leb(4, 512, Refl()), next_len(v.len, len(xs), size, len_one_more(xs, x), low), t.items, t.heard)
+        let t := put_behind(now_as(is, f.now), b, v.len, items, size, by omega, x);
+        Lies::mk(t.cs, 1, t.now, is, next_len(v.len, len(xs), size, len_one_more(xs, x), low), t.items)
     }
 }
 
 // A larger block. The items go there, with `x` behind them, and the old one is given back.
-theorem VecAt::moved_on({ count: u64 }, { s0: Own(count) }, { h1: Pages(count) }, v: VecAt, xs: List<u64>, s: Own(count), k: Nat, b, x, n: u64, room: v.room.toNat() = doubled(k), small: doubled(k) <= 512, size: v.len.toNat() = len(xs), old: InBlock(count, s, v.start.toNat(), doubled(k), xs), heard: Heard(heap(count), s0, asked_from(k), s), f: Fresh(count, s, n.toNat(), b.toNat(), h1), is: n.toNat() = doubled(Succ(k)), fits: doubled(Succ(k)) <= 512): Lies(count, s0, (VecAt::move_to(v, h1, b, x, n)).snd, (VecAt::move_to(v, h1, b, x, n)).fst, append(xs, [x])) {
+theorem VecAt::moved_on<M: Remembers>({ s, h1: M }, v: VecAt, xs: List<u64>, { bs: Contents }, k: Nat, b, x, n: u64, room: v.room.toNat() = doubled(k), size: v.len.toNat() = len(xs), old: InBlock(bs, v.start.toNat(), doubled(k), xs), f: NewBlock(M.Now(s, Cons(Ask::took(n.toNat()), asked_from(k)), h1), bs, n.toNat(), b.toNat()), is: n.toNat() = doubled(Succ(k))): Lies(s, (VecAt::move_to(v, h1, b, x, n)).snd, (VecAt::move_to(v, h1, b, x, n)).fst, append(xs, [x])) {
     rw(VecAt::move_to);
     have some := doubled_some(k);
-    have apart: ¬(v.start.toNat() = b.toNat()) := λ same => none_or_some(trans(_, _, _, sym(_, _, f.free), trans(_, _, _, cong(s.block, _, _, sym(_, _, same)), old.here)));
-    have still: f.now.block(v.start.toNat()) = Some(old.ws) := trans(_, _, _, f.others(_, apart), old.here);
+    have apart: ¬(v.start.toNat() = b.toNat()) := λ same => none_or_some(trans(_, _, _, sym(_, _, f.free), trans(_, _, _, cong(bs, _, _, sym(_, _, same)), old.here)));
+    let ds := bs.with (b.toNat(), Some(f.found));
+    have still: ds(v.start.toNat()) = Some(old.ws) := trans(_, _, _, bs.other(b.toNat(), _, apart), old.here);
     have in_old: v.len.toNat() <= len(old.ws) := {
         rw(size, old.long);
         old.fits
@@ -231,11 +200,9 @@ theorem VecAt::moved_on({ count: u64 }, { s0: Own(count) }, { h1: Pages(count) }
         rw(f.long, is, size, twice);
         by omega
     };
-    have took: Heard(heap(count), s0, Cons(Ask::took(doubled(Succ(k))), asked_from(k)), f.now) := heard_as(is, Heard::took(_, _, _, _, heard, f.took));
-    let c := copied_right(s0, _, f.now, v.start, b, v.len, old.ws, f.found, still, f.here, apart, in_old, in_new, took);
-    have copied: c.now.room.pages = Pages::copy_words(h1, v.start, b, v.len) := trans(_, _, _, c.same, cong(λ(h: Pages(count)) => Pages::copy_words(h, v.start, b, v.len), _, _, f.same));
+    let c := copied_right(now_as(is, f.now), v.start, b, v.len, old.ws, f.found, still, bs.here(b.toNat(), _), apart, in_old, in_new);
     have size_new: len(f.found) = doubled(Succ(k)) := trans(_, _, _, f.long, is);
-    have items: InBlock(count, c.now, b.toNat(), doubled(Succ(k)), xs) := InBlock::mk(c.ws, c.here, trans(_, _, _, c.long, size_new), {
+    have items: InBlock(c.cs, b.toNat(), doubled(Succ(k)), xs) := InBlock::mk(c.ws, c.here, trans(_, _, _, c.long, size_new), {
         rw(-size);
         have first := c.first;
         rw(first, size);
@@ -244,75 +211,72 @@ theorem VecAt::moved_on({ count: u64 }, { s0: Own(count) }, { h1: Pages(count) }
         rw(twice);
         by omega
     });
-    have low: v.len < n := {
-        have less: v.len.toNat() < n.toNat() := {
-            rw(is, size, twice);
-            by omega
-        };
-        less
+    have less: v.len.toNat() < n.toNat() := {
+        rw(is, size, twice);
+        by omega
     };
-    let t := State::put_behind(c.now, copied, b, v.len, items, size, eq_subst_r(λ(n: Nat) => v.len.toNat() < n, is, low), x, c.heard);
+    let t := put_behind(c.now, b, v.len, items, size, eq_subst_r(λ(n: Nat) => v.len.toNat() < n, is, less), x);
     // The old block is as it was, until it is given back.
-    have had: t.now.block(v.start.toNat()) = Some(old.ws) := trans(_, _, _, t.others(_, apart), trans(_, _, _, c.others(_, apart), still));
+    have had: t.cs(v.start.toNat()) = Some(old.ws) := trans(_, _, _, t.others(_, apart), trans(_, _, _, c.others(_, apart), still));
     have old_size: len(old.ws) = v.room.toNat() := trans(_, _, _, old.long, sym(_, _, room));
-    have page: v.room.toNat() <= 512 := eq_subst_l(λ(n: Nat) => n <= 512, room, small);
-    let after := t.now.give(v.start.toNat(), len(old.ws));
-    have other: after.block(b.toNat()) = t.now.block(b.toNat()) := trans(_, _, _, State::give_right(t.now, v.start.toNat(), old.ws, had, b.toNat()), sym(_, _, if_other(_, _, λ same => apart(sym(_, _, same)))));
-    have gave: Heard(heap(count), s0, asked_from(Succ(k)), after) := eq_subst_r(λ(n: Nat) => Heard(heap(count), s0, Cons(Ask::gave(n), Cons(Ask::took(doubled(Succ(k))), asked_from(k))), after), old.long, Heard::gave(_, _, _, _, t.heard, had));
+    have gave := M.given(s, _, _, _, t.now, v.start, v.room, old.ws, had, old_size);
+    have all: Cons(Ask::gave(v.room.toNat()), Cons(Ask::took(doubled(Succ(k))), asked_from(k))) = asked_from(Succ(k)) := cong(λ(n: Nat) => Cons(Ask::gave(n), Cons(Ask::took(doubled(Succ(k))), asked_from(k))), _, _, room);
     if some: v.room != 0 {
-        Lies::mk(after, trans(_, _, _, State::give_pages(t.now, v.start, v.room, old.ws, had, old_size, page), cong(λ(h: Pages(count)) => Pages::give(h, v.start, v.room), _, _, t.same)), Succ(Succ(k)), is, fits, next_len(v.len, len(xs), size, len_one_more(xs, x), low), t.items.stays(other), gave)
+        Lies::mk(t.cs.with (v.start.toNat(), None), Succ(Succ(k)), now_log(all, gave), is, next_len(v.len, len(xs), size, len_one_more(xs, x), less), t.items.stays(t.cs.other(v.start.toNat(), _, λ same => apart(sym(_, _, same)))))
     } else { false_elim(some(λ none => no_room_there(none, room, doubled_some(k)))) }
 }
 
 // # Any push
-fn PushSays(count: u64, s0: Own(count), h: Pages(count), v: VecAt, xs: List<u64>, l: Lies(count, s0, h, v, xs), x: u64, ok: Bool, after: VecAt, memory: Pages(count)) → Type {
+// If there was no room, the list still lies where it was. The memory may have asked somebody for more, and
+// so be another one.
+struct Stuck<M: Remembers>(s, h: M, v, after: VecAt, xs: List<u64>, step: Nat) {
+    still: Lies(s, h, after, xs),
+    same: after = v,
+    full: len(xs) = room_at(step),
+    why: M.Short(s, Cons(Ask::took(room_at(Succ(step))), asked(step)))
+}
+
+fn PushSays<M: Remembers>(s: M, v: VecAt, xs: List<u64>, step: Nat, x: u64, ok: Bool, after: VecAt, h: M) → Type {
     match ok {
-        true => Lies(count, s0, memory, after, append(xs, [x])),
-        false => NoRoom(count, l.s, l.step, len(xs)) ∧ after = v ∧ memory = h
+        true => Lies(s, h, after, append(xs, [x])),
+        false => Stuck(s, h, v, after, xs, step)
     }
 }
 
-theorem Lies::moved({ count: u64 }, { s0: Own(count) }, { h: Pages(count) }, { v: VecAt }, { xs: List<u64> }, l: Lies(count, s0, h, v, xs), x, n, b: u64, { h1: Pages(count) }, f: Fresh(count, l.s, n.toNat(), b.toNat(), h1), is: n.toNat() = room_at(Succ(l.step))): Lies(count, s0, (VecAt::move_to(v, h1, b, x, n)).snd, (VecAt::move_to(v, h1, b, x, n)).fst, append(xs, [x])) {
+theorem Lies::moved<M: Remembers>({ s, h: M }, { v: VecAt }, { xs: List<u64> }, l: Lies(s, h, v, xs), x, n, b: u64, { h1: M }, f: NewBlock(M.Now(s, Cons(Ask::took(n.toNat()), asked(l.step)), h1), l.bs, n.toNat(), b.toNat()), is: n.toNat() = room_at(Succ(l.step))): Lies(s, (VecAt::move_to(v, h1, b, x, n)).snd, (VecAt::move_to(v, h1, b, x, n)).fst, append(xs, [x])) {
     match l generalizing (f, is) {
-        Lies::mk(s, same, step, room, small, size, items, heard) => match step generalizing (room, small, items, heard, f, is) {
-            Zero => VecAt::moved_new(v, xs, s, b, x, n, room, size, items, heard, f, is),
-            Succ(k) => VecAt::moved_on(v, xs, s, k, b, x, n, room, small, size, items, heard, f, is, eq_subst_r(λ(n: Nat) => n <= 512, is, f.small))
+        Lies::mk(bs, step, now, room, size, items) => match step generalizing (now, room, items, f, is) {
+            Zero => VecAt::moved_new(v, xs, b, x, n, room, size, items, f, is),
+            Succ(k) => VecAt::moved_on(v, xs, k, b, x, n, room, size, items, f, is)
         }
     }
 }
 
-fn VecAt::with_block({ count: u64 }, v: VecAt, h: Pages(count), x: u64, r: Option<u64>) → Pair<Bool, Pair<VecAt, Pages(count)>> {
+fn VecAt::with_block<M: Memory>(v: VecAt, h: M, x: u64, r: Option<u64>) → Pair<Bool, Pair<VecAt, M>> {
     match r {
         None => (false, (v, h)),
         Some(b) => (true, VecAt::move_to(v, h, b, x, v.next_room))
     }
 }
 
-theorem Lies::larger({ count: u64 }, { s0: Own(count) }, { h: Pages(count) }, { v: VecAt }, { xs: List<u64> }, l: Lies(count, s0, h, v, xs), x: u64, full: len(xs) = room_at(l.step), r: Option<u64>, h1: Pages(count), t: TakeSays(count, l.s, v.next_room, r, h1)): PushSays(count, s0, h, v, xs, l, x, (v.with_block(h1, x, r)).fst, (v.with_block(h1, x, r)).snd.fst, (v.with_block(h1, x, r)).snd.snd) {
-    have next := v.next_is(l.step, l.room, l.small);
+theorem Lies::larger<M: Remembers>({ s, h: M }, { v: VecAt }, { xs: List<u64> }, l: Lies(s, h, v, xs), x: u64, full: len(xs) = room_at(l.step), next: (v.next_room).toNat() = room_at(Succ(l.step)), r: Option<u64>, h1: M, t: Takes(M.Now(s), M.Short(s), asked(l.step), l.bs, (v.next_room).toNat(), r, h1)): PushSays(s, v, xs, l.step, x, (v.with_block(h1, x, r)).fst, (v.with_block(h1, x, r)).snd.fst, (v.with_block(h1, x, r)).snd.snd) {
     match r generalizing (t) {
         None => {
-            have ⟨same, why⟩ := t;
+            have why := t.why;
             rw(next) in why;
-            ⟨NoRoom::mk(full, match le_dec(room_at(Succ(l.step)), 512) {
-                Inl(small) => Inr(why(small)),
-                Inr(large) => Inl(by omega)
-            }), Refl(), trans(_, _, _, same, l.same)⟩
+            Stuck::mk(Lies::mk(l.bs, l.step, t.now, l.room, l.size, l.items), Refl(), full, why)
         },
-        Some(b) => {
-            let f: Fresh(count, l.s, (v.next_room).toNat(), b.toNat(), h1) := t;
-            l.moved(x, v.next_room, b, f, next)
-        }
+        Some(b) => l.moved(x, v.next_room, b, t, next)
     }
 }
 
-theorem VecAt::grow_is({ count: u64 }, v: VecAt, h: Pages(count), x: u64): VecAt::grow(v, h, x) = v.with_block((Pages::take(h, v.next_room)).snd, x, (Pages::take(h, v.next_room)).fst) { Refl() }
+theorem VecAt::grow_is<M: Memory>(v: VecAt, h: M, x: u64): VecAt::grow(v, h, x) = v.with_block((M.take(h, v.next_room)).snd, x, (M.take(h, v.next_room)).fst) { Refl() }
 
 theorem still_full({ len, room: u64 }, { size, all: Nat }, not: ¬(len < room), is: len.toNat() = size, room_is: room.toNat() = all, fits: size <= all): size = all { by omega }
 
-theorem Lies::fits({ count: u64 }, { s0: Own(count) }, { h: Pages(count) }, { v: VecAt }, { xs: List<u64> }, l: Lies(count, s0, h, v, xs)): len(xs) <= room_at(l.step) {
+theorem Lies::fits<M: Remembers>({ s, h: M }, { v: VecAt }, { xs: List<u64> }, l: Lies(s, h, v, xs)): len(xs) <= room_at(l.step) {
     match l {
-        Lies::mk(_, _, step, _, _, _, items, _) => match step generalizing (items) {
+        Lies::mk(_, step, _, _, _, items) => match step generalizing (items) {
             Zero => {
                 have none: xs = Nil := items;
                 eq_subst_l(λ(xs: List<u64>) => len(xs) <= 0, none, le_refl(0))
@@ -322,134 +286,62 @@ theorem Lies::fits({ count: u64 }, { s0: Own(count) }, { h: Pages(count) }, { v:
     }
 }
 
-theorem Lies::push({ count: u64 }, { s0: Own(count) }, { h: Pages(count) }, { v: VecAt }, { xs: List<u64> }, l: Lies(count, s0, h, v, xs), x: u64): PushSays(count, s0, h, v, xs, l, x, (VecAt::push(v, h, x)).fst, (VecAt::push(v, h, x)).snd.fst, (VecAt::push(v, h, x)).snd.snd) {
+theorem Lies::small<M: Remembers>({ s, h: M }, { v: VecAt }, { xs: List<u64> }, l: Lies(s, h, v, xs)): room_at(l.step) + room_at(l.step) < pow(2, 64) {
+    match l {
+        Lies::mk(bs, step, now, _, _, items) => match step generalizing (now, items) {
+            Zero => le_of_leb(1, pow(2, 64), Refl()),
+            Succ(k) => {
+                let b: InBlock(bs, v.start.toNat(), doubled(k), xs) := items;
+                eq_subst_l(λ(n: Nat) => n + n < pow(2, 64), b.long, M.bound(s, _, h, bs, now, _, _, b.here))
+            }
+        }
+    }
+}
+
+theorem Lies::push<M: Remembers>({ s, h: M }, { v: VecAt }, { xs: List<u64> }, l: Lies(s, h, v, xs), x: u64): PushSays(s, v, xs, l.step, x, (VecAt::push(v, h, x)).fst, (VecAt::push(v, h, x)).snd.fst, (VecAt::push(v, h, x)).snd.snd) {
     rw(VecAt::push);
     if low: v.len < v.room { l.in_place(x, low) } else {
         rw(VecAt::grow_is(v, h, x));
-        l.larger(x, still_full(low, l.size, l.room, l.fits()), _, _, eq_subst_r(λ(h: Pages(count)) => TakeSays(count, l.s, v.next_room, (Pages::take(h, v.next_room)).fst, (Pages::take(h, v.next_room)).snd), l.same, State::take_says(l.s, v.next_room)))
+        l.larger(x, still_full(low, l.size, l.room, l.fits()), v.next_is(l.step, l.room, l.small()), _, _, M.taken(s, _, h, l.bs, l.now, v.next_room))
     }
 }
 
 // # Reading
-theorem Lies::at({ count: u64 }, { s0: Own(count) }, { h: Pages(count) }, { v: VecAt }, { xs: List<u64> }, l: Lies(count, s0, h, v, xs), i: u64, low: i.toNat() < len(xs)): nth(xs, i.toNat()) = Some(v.at(h, i)) {
+theorem Lies::at<M: Remembers>({ s, h: M }, { v: VecAt }, { xs: List<u64> }, l: Lies(s, h, v, xs), i: u64, low: i.toNat() < len(xs)): nth(xs, i.toNat()) = Some(v.at(h, i)) {
     match l {
-        Lies::mk(s, same, step, _, _, _, items, _) => match step generalizing (items) {
+        Lies::mk(bs, step, now, _, _, items) => match step generalizing (now, items) {
             Zero => {
                 have none: xs = Nil := items;
                 false_elim(nat_succ_not_le_zero(_, eq_subst_r(λ(xs: List<u64>) => i.toNat() < len(xs), none, low)))
             },
             Succ(k) => {
-                let b: InBlock(count, s, v.start.toNat(), doubled(k), xs) := items;
+                let b: InBlock(bs, v.start.toNat(), doubled(k), xs) := items;
                 have fits := b.fits;
                 have long := b.long;
                 have inside: i.toNat() < len(b.ws) := by omega;
                 have first: nth(xs, i.toNat()) = nth(b.ws, i.toNat()) := trans(_, _, _, cong(λ(ys: List<u64>) => nth(ys, i.toNat()), _, _, sym(_, _, b.items)), List::nth_start(b.ws, _, _, low));
-                trans(_, _, _, first, trans(_, _, _, State::word_is(s, v.start, i, b.ws, b.here, inside), cong(λ(h: Pages(count)) => Some(h.word(v.start, i)), _, _, same)))
+                trans(_, _, _, first, M.read(s, _, h, bs, now, v.start, i, b.ws, b.here, inside))
             }
         }
     }
 }
 
-// # When there is always room
-// A new heap in the memory `words`, whatever is in it.
-fn new_own({ count: u64 }, words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count)) → Own(count) { State::new(words, room, region, Alone::mk(), le_refl(_), Refl()) }
-
-theorem new_pages_are({ count: u64 }, words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count)): (new_own(words, room, region)).room.pages = Pages::new(words, room, region) { Refl() }
-
-// What it asks when it grows for the next time.
-fn next_asked(step: Nat) → List<Ask> { Cons(Ask::took(room_at(Succ(step))), asked(step)) }
-
-fn pages_until(step: Nat) → Nat { new_pages(λ _ => 0, in_pages(next_asked(step))) }
-
-// Each time it asks for more than all times before.
-theorem next_asked_more(step: Nat): ∃ more: List<Ask>, next_asked(Succ(step)) = append(more, next_asked(step)) {
-    match step {
-        Zero => ⟨[Ask::took(8)], Refl()⟩,
-        Succ(k) => ⟨[Ask::took(doubled(Succ(Succ(k)))), Ask::gave(doubled(k))], Refl()⟩
-    }
-}
-
-theorem pages_grow(step, more: Nat): pages_until(step) <= pages_until(more + step) {
-    match more {
-        Zero => le_refl(_),
-        Succ(more) with (ih) => {
-            have ⟨first, is⟩ := next_asked_more(more + step);
-            have next: pages_until(more + step) <= pages_until(Succ(more + step)) := {
-                have longer := new_pages_longer(λ _ => 0, in_pages(next_asked(more + step)), in_pages(first));
-                eq_subst_l(λ(log: List<Ask>) => pages_until(more + step) <= new_pages(λ _ => 0, in_pages(log)), is, eq_subst_l(λ(log: List<Ask>) => pages_until(more + step) <= new_pages(λ _ => 0, log), in_pages_both(_, _), longer))
-            };
-            le_trans(_, _, _, ih, next)
-        }
-    }
-}
-
-theorem large_stays(step, more: Nat, yes: large(next_asked(step)) = true): large(next_asked(more + step)) = true {
-    match more {
-        Zero => yes,
-        Succ(more) with (ih) => {
-            have ⟨first, is⟩ := next_asked_more(more + step);
-            eq_subst_l(λ(log: List<Ask>) => large(log) = true, is, large_longer(_, _, ih))
-        }
-    }
-}
-
-theorem no_more({ count, need: Nat }, over: count < need, enough: need <= count): Empty { by omega }
-
-theorem less_need({ a, b, table, count: Nat }, less: a <= b, all: table + b <= count): table + a <= count { by omega }
-
-theorem up_to({ step, last: Nat }, low: step <= last): (last - step) + step = last { by omega }
-
-// `count` pages are enough for a list that grows up to step `last` and once more. One of them
-// or more have the heap's own table.
-struct Enough(count: u64, last: Nat) {
-    pages: table_pages(count.toNat()) + pages_until(last) <= count.toNat(),
-    near: large(next_asked(last)) = false
-}
-
-// In a new heap the list is never stuck before.
-theorem Enough::never_stuck({ count: u64 }, { last: Nat }, e: Enough(count, last), words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count), step: Nat, low: step <= last, small: room_at(Succ(step)) <= 512, s: Own(count), heard: Heard(heap(count), new_own(words, room, region), asked(step), s), { size: Nat }, stuck: NoRoom(count, s, step, size)): Empty {
-    have last_is := up_to(low);
-    match stuck.why {
-        Inl(large) => no_more(large, small),
-        Inr(why) => match State::refused_little(new_own(words, room, region), asked(step), s, heard, _, why) {
-            Inl(short) => no_more(State::new_short(words, room, region, Alone::mk(), le_refl(_), Refl(), next_asked(step), short), less_need(eq_subst_r(λ(l: Nat) => pages_until(step) <= pages_until(l), last_is, pages_grow(step, last - step)), e.pages)),
-            Inr(no) => {
-                have yes: large(next_asked(last)) = true := eq_subst_r(λ(l: Nat) => large(next_asked(l)) = true, last_is, large_stays(step, last - step, no.right));
-                false_elim(by ground(yes, e.near))
+theorem Lies::see<M: Remembers, R>({ s, h: M }, { v: VecAt }, { xs: List<u64> }, l: Lies(s, h, v, xs), f: List<u64> → R): v.see(h, f) = f(xs) {
+    match l {
+        Lies::mk(bs, step, now, _, size, items) => match step generalizing (now, items) {
+            Zero => {
+                have none: xs = Nil := items;
+                have zero: v.len = 0 := BitVec::toNat_inj(_, _, trans(_, _, _, size, cong(λ(xs: List<u64>) => len(xs), _, _, none)));
+                rw(VecAt::see, zero, none);
+                M.nothing(h, v.start, R, f)
+            },
+            Succ(k) => {
+                let b: InBlock(bs, v.start.toNat(), doubled(k), xs) := items;
+                have fits := b.fits;
+                have long := b.long;
+                have inside: v.len.toNat() <= len(b.ws) := by omega;
+                trans(_, _, _, M.seen(s, _, h, bs, now, v.start, v.len, b.ws, b.here, inside, R, f), cong(f, _, _, trans(_, _, _, cong(λ(n: Nat) => take(b.ws, n), _, _, size), b.items)))
             }
         }
     }
 }
-
-theorem below_double({ a, b: Nat }, less: a <= b): a <= b + b { by omega }
-
-theorem doubled_from(k, more: Nat): doubled(k) <= doubled(more + k) {
-    match more {
-        Zero => le_refl(_),
-        Succ(_) with (ih) => below_double(ih)
-    }
-}
-
-theorem steps_left({ k: Nat }, late: 7 <= k): (k - 7) + 7 = k { by omega }
-
-theorem step_early(step: Nat, small: room_at(step) < 512): step <= 7 {
-    match step {
-        Zero => le_of_leb(0, 7, Refl()),
-        Succ(k) => match lt_or_ge(k, 7) {
-            Inl(early) => early,
-            Inr(late) => {
-                have large: 512 <= doubled(k) := eq_subst_r(λ(k: Nat) => 512 <= doubled(k), steps_left(late), doubled_from(7, k - 7));
-                false_elim(no_more(small, large))
-            }
-        }
-    }
-}
-
-theorem next_small(step: Nat, small: room_at(step) < 512, early: step <= 7): room_at(Succ(step)) <= 512 {
-    have more := doubled_from(step, 7 - step);
-    have last: (7 - step) + step = 7 := by omega;
-    eq_subst_r(λ(k: Nat) => doubled(step) <= doubled(k), last, more)
-}
-
-// 16 pages are enough for 512 items.
-theorem sixteen_pages: Enough(16, 7) { Enough::mk(le_of_leb(_, _, Refl()), Refl()) }

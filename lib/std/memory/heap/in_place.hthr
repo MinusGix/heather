@@ -2,20 +2,18 @@
 //
 //     h.word(b, 3)             // word 3 of the block at `b`
 //     h.set_word(b, 3, x);
-//     h.copy_words(a, b, 10);  // the first 10 words of one block go to another
 //
 // `State` says what the blocks hold, each as a list. These are the same on the memory itself,
-// which is what a compiled program has: `word_is`, `set_word_is` and `copied_right`. `take_says`
-// and `give_pages` say it of taking a block and giving it back.
+// which is what a compiled program has: `word_is` and `set_word_is`. `take_says` and `give_says`
+// say it of taking a block and giving it back.
 //
-// It is for a heap that has nothing but its own memory (`Alone`), and for blocks of at most a
-// page.
+// It is for a heap that has nothing but its own memory (`Alone`).
 import std::word;
 import std::num;
 import std::core::condition;
 import std::data::list::window;
 import std::memory::lists;
-import std::memory::rounds;
+import std::memory::middle;
 import self::blocks;
 import self::table;
 import self::pages;
@@ -41,13 +39,6 @@ namespace Pages({ count: u64 }) {
             self.set(b + i, x, eq_subst_r(λ(n: Nat) => (b + i).toNat() < n, self.region.fits, low));
         }
     }
-
-    // The first `n` words of the block at `from` go to the one at `to`.
-    fn copy_words(self: &mut Pages(count), from, to, n: u64) {
-        for i in n {
-            self.set_word(to, i, self.word(from, i));
-        }
-    }
 }
 
 // # One word of a block
@@ -60,67 +51,6 @@ theorem Pages::same({ count: u64 }, s, t: Pages(count), words: s.words = t.words
             Pages::mk(ys, q, r2) => trans(_, _, _, eq_subst_r(λ(ys: List<u64>) => ∀ q: 512 * count.toNat() <= len(ys), Pages::mk(xs, p, r) = Pages::mk(ys, q, r), words, λ q => cong(λ p => Pages::mk(xs, p, r), _, _, le_unique(_, _, p, q)))(q), cong(Pages::mk(ys, q), _, _, region))
         }
     }
-}
-
-theorem List::by_nth<A>(xs: List<A>): ∀ ys: List<A>, len(xs) = len(ys) → (∀ i: Nat, nth(xs, i) = nth(ys, i)) → xs = ys {
-    match xs {
-        Nil => λ ys long _ => match ys {
-            Nil => Refl(),
-            Cons(_, _) => false_elim(succ_ne_zero(_, sym(_, _, long)))
-        },
-        Cons(x, xs) with (ih) => λ ys long same => match ys {
-            Nil => false_elim(succ_ne_zero(_, long)),
-            Cons(y, ys) => cong_cons(x, y, _, _, Option::some_inj(_, _, same(0)), ih(ys, by omega, λ i => same(Succ(i))))
-        }
-    }
-}
-
-theorem List::nth_put<A>(xs: List<A>, i: Nat, x: A, low: i < len(xs), j: Nat): nth(put_at(xs, i, x, low), j) = (if j = i { Some(x) } else { nth(xs, j) }) { List::nth_replace(xs, x, i, j, low) }
-
-// One word in a block, changed in the block or in the memory around it.
-theorem List::put_in_window<A>(xs: List<A>, b, n, i: Nat, x: A, room: b + n <= len(xs), low: i < n, inside: i < len(List::part(xs, b, n)), there: b + i < len(xs)): put_window(xs, b, put_at(List::part(xs, b, n), i, x, inside)) = put_at(xs, b + i, x, there) {
-    let ys := put_at(List::part(xs, b, n), i, x, inside);
-    have long: len(ys) = n := trans(_, _, _, length_replace(_, _, _), List::len_part(xs, b, n, room));
-    have fits: b + len(ys) <= len(xs) := by omega;
-    List::by_nth(_, _, trans(_, _, _, List::len_written(xs, ys, b, fits), sym(_, _, length_replace(xs, _, _))), λ j => {
-        rw(List::nth_put(xs, b + i, x, there, j));
-        match lt_or_ge(j, b) {
-            Inl(before) => {
-                have not: ¬(j = b + i) := λ is => by omega;
-                rw(List::written_other(xs, ys, b, j, fits, Inl(before)), Condition::skipped(not));
-                Refl()
-            },
-            Inr(from) => match lt_or_ge(j, b + n) {
-                Inr(behind) => {
-                    have not: ¬(j = b + i) := λ is => by omega;
-                    rw(List::written_other(xs, ys, b, j, fits, Inr(by omega)), Condition::skipped(not));
-                    Refl()
-                },
-                Inl(inner) => {
-                    have at: j = b + (j - b) := by omega;
-                    have here: nth(put_window(xs, b, ys), b + (j - b)) = nth(ys, j - b) := nth_put_window(xs, b, ys, j - b, by omega, by omega);
-                    have here: nth(put_window(xs, b, ys), j) = nth(ys, j - b) := trans(_, _, _, cong(λ(k: Nat) => nth(put_window(xs, b, ys), k), _, _, at), here);
-                    rw(here, List::nth_put(List::part(xs, b, n), i, x, inside, j - b));
-                    if is: j - b = i {
-                        have is: j = b + i := by omega;
-                        rw(Condition::taken(is));
-                        Refl()
-                    } else {
-                        have not: ¬(j = b + i) := λ is2 => is(by omega);
-                        rw(Condition::skipped(not));
-                        trans(_, _, _, List::nth_start(_, n, j - b, by omega), trans(_, _, _, List::nth_from(xs, b, j - b), cong(λ(k: Nat) => nth(xs, k), _, _, sym(_, _, at))))
-                    }
-                }
-            }
-        }
-    })
-}
-
-theorem List::put_there<A>(xs, ws: List<A>, b, m, i, k: Nat, x: A, is: ws = List::part(xs, b, m), room: b + m <= len(xs), low: i < len(ws), at: k = b + i, there: k < len(xs)): put_window(xs, b, put_at(ws, i, x, low)) = put_at(xs, k, x, there) {
-    have long: len(List::part(xs, b, m)) = m := List::len_part(xs, b, m, room);
-    have less: i < m := eq_subst_r(λ(n: Nat) => i < n, trans(_, _, _, cong(λ(ys: List<A>) => len(ys), _, _, is), long), low);
-    have inside: i < len(List::part(xs, b, m)) := eq_subst_l(λ(n: Nat) => i < n, long, less);
-    trans(_, _, _, cong(λ(ys: List<A>) => put_window(xs, b, replace(ys, i, x)), _, _, is), trans(_, _, _, List::put_in_window(xs, b, m, i, x, room, less, inside, by omega), cong(λ(k: Nat) => replace(xs, k, x), _, _, sym(_, _, at))))
 }
 
 theorem word_sum(b, i, m: u64, { end: Nat }, room: b.toNat() + m.toNat() <= end, low: i.toNat() < m.toNat(), { count: u64 }, fits: (512 * count).toNat() = end): (b + i).toNat() = b.toNat() + i.toNat() ∧ b + i < 512 * count {
@@ -210,68 +140,11 @@ theorem State::word_is({ count: u64 }, s: Own(count), b, i: u64, ws: List<u64>, 
     if on: b + i < 512 * count { at_nth(s.room.pages.words, (b + i).toNat(), _) } else { false_elim(on(in_heap)) }
 }
 
-// # Copying
-// `n` words are copied from `old` to the block at `to`, on the way from the heap `s`.
-struct Copied(count: u64, s0: Own(count), log: List<Ask>, s: Own(count), to: Nat, old: List<u64>, size, n: Nat, h: Pages(count)) {
-    now: Own(count),
-    same: now.room.pages = h,
-    ws: List<u64>,
-    here: now.block(to) = Some(ws),
-    long: len(ws) = size,
-    first: take(ws, n) = take(old, n),
-    others: ∀ c: Nat, ¬(c = to) → now.block(c) = s.block(c),
-    heard: Heard(heap(count), s0, log, now)
-}
-
-theorem List::take_put<A>(ws: List<A>, i: Nat, x: A, low: i < len(ws)): take(put_at(ws, i, x, low), i) = take(ws, i) {
-    List::same_start(i, _, _, λ j less => {
-        rw(List::nth_put(ws, i, x, low, j));
-        have not: ¬(j = i) := λ is => by omega;
-        Condition::skipped(not)
-    })
-}
-
-theorem List::one_more<A>(ws, old: List<A>, i: Nat, x: A, low: i < len(ws), first: take(ws, i) = take(old, i), is: nth(old, i) = Some(x)): take(put_at(ws, i, x, low), i + 1) = take(old, i + 1) {
-    trans(_, _, _, take_next(_, i, nth_put_at_same(ws, i, x, low)), trans(_, _, _, cong(λ(xs: List<A>) => append(xs, [x]), _, _, trans(_, _, _, List::take_put(ws, i, x, low), first)), sym(_, _, take_next(old, i, is))))
-}
-
-theorem store_other({ count: u64 }, s: Own(count), b: Nat, ws, xs: List<u64>, had: s.block(b) = Some(ws), long: len(xs) = len(ws), c: Nat, not: ¬(c = b)): (s.store(b, xs)).block(c) = s.block(c) { trans(_, _, _, s.store_right(b, ws, xs, had, long, c), sym(_, _, if_other(_, _, not))) }
-
-theorem store_here({ count: u64 }, s: Own(count), b: Nat, ws, xs: List<u64>, had: s.block(b) = Some(ws), long: len(xs) = len(ws)): (s.store(b, xs)).block(b) = Some(xs) { trans(_, _, _, s.store_right(b, ws, xs, had, long, b), sym(_, _, if_here(_, _, Refl()))) }
-
-// One more word.
-theorem copied_next({ count: u64 }, { s0: Own(count) }, { log: List<Ask> }, { s: Own(count) }, { from, to, i: u64 }, { old: List<u64> }, { size: Nat }, { h: Pages(count) }, c: Copied(count, s0, log, s, to.toNat(), old, size, i.toNat(), h), had: s.block(from.toNat()) = Some(old), apart: ¬(from.toNat() = to.toNat()), in_old: i.toNat() < len(old), in_new: i.toNat() < size): Copied(count, s0, log, s, to.toNat(), old, size, Succ(i.toNat()), Pages::set_word(h, to, i, h.word(from, i))) {
-    let x := h.word(from, i);
-    have low: i.toNat() < len(c.ws) := eq_subst_l(λ(n: Nat) => i.toNat() < n, c.long, in_new);
-    let ws := put_at(c.ws, i.toNat(), x, low);
-    have long: len(ws) = len(c.ws) := length_replace(_, _, _);
-    have read: nth(old, i.toNat()) = Some(x) := eq_subst_r(λ(h: Pages(count)) => nth(old, i.toNat()) = Some(h.word(from, i)), c.same, State::word_is(c.now, from, i, old, trans(_, _, _, c.others(_, apart), had), in_old));
-    Copied {
-        now: c.now.store(to.toNat(), ws),
-        same: trans(_, _, _, State::set_word_is(c.now, to, i, c.ws, c.here, low, x), cong(λ(h: Pages(count)) => Pages::set_word(h, to, i, x), _, _, c.same)),
-        ws: ws,
-        here: store_here(c.now, to.toNat(), c.ws, ws, c.here, long),
-        long: trans(_, _, _, long, c.long),
-        first: {
-            have next: Succ(i.toNat()) = i.toNat() + 1 := by omega;
-            rw(next);
-            List::one_more(c.ws, old, i.toNat(), x, low, c.first, read)
-        },
-        others: λ k not => trans(_, _, _, store_other(c.now, to.toNat(), c.ws, ws, c.here, long, k, not), c.others(k, not)),
-        heard: Heard::wrote(_, _, _, _, _, c.heard, c.here, long)
-    }
-}
-
-theorem copied_right({ count: u64 }, s0: Own(count), log: List<Ask>, s: Own(count), from, to, n: u64, old, new: List<u64>, had: s.block(from.toNat()) = Some(old), here: s.block(to.toNat()) = Some(new), apart: ¬(from.toNat() = to.toNat()), in_old: n.toNat() <= len(old), in_new: n.toNat() <= len(new), heard: Heard(heap(count), s0, log, s)): Copied(count, s0, log, s, to.toNat(), old, len(new), n.toNat(), Pages::copy_words(s.room.pages, from, to, n)) {
-    Loop::words_rule(Pages::copy_words::loop(from, to, n), Refl(), λ i h => Copied(count, s0, log, s, to.toNat(), old, len(new), i, h), λ i h low c => copied_next(c, had, apart, by omega, by omega), s.room.pages, Copied::mk(s, Refl(), new, here, Refl(), trans(_, _, _, take_zero(_), sym(_, _, take_zero(_))), λ _ _ => Refl(), heard))
-}
-
-// # The heap
+// # Whole blocks
 // The block of `n` words at `b` has just come from the heap `s`.
-struct Fresh(count: u64, s: Own(count), n, b: Nat, h: Pages(count)) {
-    small: n <= 512,
+struct Fresh(count: u64, s: Own(count), n, b: Nat, r: Room<Alone(count), count>) {
     now: Own(count),
-    same: now.room.pages = h,
+    same: now.room = r,
     found: List<u64>,
     here: now.block(b) = Some(found),
     long: len(found) = n,
@@ -280,51 +153,43 @@ struct Fresh(count: u64, s: Own(count), n, b: Nat, h: Pages(count)) {
     took: s.Took(n, now)
 }
 
-fn TakeSays(count: u64, s: Own(count), n: u64, r: Option<u64>, after: Pages(count)) → Type {
+fn TakeSays(count: u64, s: Own(count), n: u64, r: Option<u64>, after: Room<Alone(count), count>) → Type {
     match r {
-        None => after = s.room.pages ∧ (n.toNat() <= 512 → s.Refused(n.toNat())),
+        None => after = s.room ∧ s.Refused(n.toNat()),
         Some(b) => Fresh(count, s, n.toNat(), b.toNat(), after)
     }
 }
 
-theorem State::fresh({ count: u64 }, s: Own(count), n: u64, small: n.toNat() <= 512, { after: Pages(count) }, { b: Nat }, t: TookBlock(count, s.room, Room::mk(after, s.room.mover), s.live, s.mine, s.far, n, b)): Fresh(count, s, n.toNat(), b, after) {
-    have ⟨here, size⟩ := s.found_right(t);
-    Fresh::mk(small, s.after_step(t.step), Refl(), s.found(t), here, size, s.block_near(b, None, t.was.left, t.was.right), λ c not => s.step_others(t.step, c, not), t.step.counts)
-}
-
-theorem State::answer_says({ count: u64 }, s: Own(count), n: u64, small: n.toNat() <= 512, r: Option<u64>, after: Pages(count), a: Answered(count, s.room, s.live, s.mine, s.far, n, r, Room::mk(after, s.room.mover))): TakeSays(count, s, n, r, after) {
+theorem State::answer_says({ count: u64 }, s: Own(count), n: u64, r: Option<u64>, after: Room<Alone(count), count>, a: Answered(count, s.room, s.live, s.mine, s.far, n, r, after)): TakeSays(count, s, n, r, after) {
     match r generalizing (a) {
-        None => ⟨cong(λ(r: Room<Alone(count), count>) => r.pages, _, _, a.left), λ _ => match a.right {
+        None => ⟨a.left, match a.right {
             Inl(no) => Inl(⟨no.left, eq_subst_l(λ(w: u64) => Full(count.toNat(), table_pages(count.toNat()), s.known, w), BitVec::ofNat_toNat(n), no.right)⟩),
-            Inr(large) => false_elim(too_large(_, small, large.left))
+            Inr(large) => Inr(large)
         }⟩,
-        Some(b) => s.fresh(n, small, a)
-    }
-}
-
-theorem State::take_says({ count: u64 }, s: Own(count), n: u64): TakeSays(count, s, n, (Pages::take(s.room.pages, n)).fst, (Pages::take(s.room.pages, n)).snd) {
-    let p := s.room.pages;
-    match le_dec(n.toNat(), 512) {
-        Inl(small) => s.answer_says(n, small, _, _, s.whole.answer_words(n, small, _, _, p.take_kept(n), p.take_right(s.whole.tidy.fits.right, n))),
-        Inr(large) => {
-            rw(Pages::take);
-            if low: n <= 512 { false_elim(large(low)) } else { ⟨Refl(), λ small => false_elim(large(small))⟩ }
+        Some(b) => {
+            have ⟨here, size⟩ := s.found_right(a);
+            Fresh::mk(s.after_step(a.step), Refl(), s.found(a), here, size, s.block_near(b.toNat(), None, a.was.left, a.was.right), λ c not => s.step_others(a.step, c, not), a.step.counts)
         }
     }
 }
 
-// Giving a block back in the memory is giving it back.
-theorem Room::give_small({ count: u64 }, r: Room<Alone(count), count>, b, n: u64, small: n.toNat() <= 512): (Room::give(r, b, n)).pages = Pages::give(r.pages, b, n) {
-    rw(Room::give);
-    if low: n <= 512 { Refl() } else { false_elim(low(small)) }
-}
+theorem State::take_says({ count: u64 }, s: Own(count), n: u64): TakeSays(count, s, n, (Room::take(s.room, n)).fst, (Room::take(s.room, n)).snd) { s.answer_says(n, _, _, s.whole.answer(n)) }
 
-theorem State::give_pages({ count: u64 }, s: Own(count), b, n: u64, ws: List<u64>, had: s.block(b.toNat()) = Some(ws), long: len(ws) = n.toNat(), small: n.toNat() <= 512): (s.give(b.toNat(), len(ws))).room.pages = Pages::give(s.room.pages, b, n) {
+// Giving a block back in the memory is giving it back.
+theorem State::give_says({ count: u64 }, s: Own(count), b, n: u64, ws: List<u64>, had: s.block(b.toNat()) = Some(ws), long: len(ws) = n.toNat()): (s.give(b.toNat(), len(ws))).room = Room::give(s.room, b, n) {
     have ⟨m, there, size⟩ := s.size_of_block(b.toNat(), ws, had);
     have is: m = n := BitVec::toNat_inj(_, _, trans(_, _, _, sym(_, _, size), long));
     rw(size);
-    s.give_is(b.toNat(), m, there, λ after => after.room.pages = Pages::give(s.room.pages, b, n), λ has => {
-        have small: m.toNat() <= 512 := eq_subst_l(λ(m: u64) => m.toNat() <= 512, is, small);
-        trans(_, _, _, s.room.give_small(as_word(b.toNat()), m, small), trans(_, _, _, cong(λ(b: u64) => Pages::give(s.room.pages, b, m), _, _, BitVec::ofNat_toNat(b)), cong(Pages::give(s.room.pages, b), _, _, is)))
-    })
+    s.give_is(b.toNat(), m, there, λ after => after.room = Room::give(s.room, b, n), λ has => trans(_, _, _, cong(λ(b: u64) => Room::give(s.room, b, m), _, _, BitVec::ofNat_toNat(b)), cong(Room::give(s.room, b), _, _, is)))
+}
+
+// Nobody is the same as nobody.
+theorem Room::alone({ count: u64 }, r: Room<Alone(count), count>, p: Pages(count), m: Alone(count), is: r.pages = p): r = Room::mk(p, m) {
+    match r generalizing (is) {
+        Room::mk(pages, mover) => match mover {
+            Alone::mk() => match m {
+                Alone::mk() => cong(λ(p: Pages(count)) => Room::mk(p, Alone::mk()), _, _, is)
+            }
+        }
+    }
 }
