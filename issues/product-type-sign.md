@@ -15,9 +15,10 @@ fn Vec::zip<A, B>(xs: Vec<A>, ys: Vec<B>) → Vec<Pair<A, B>>      // today
 fn Vec::zip<A, B>(xs: Vec<A>, ys: Vec<B>) → Vec<A × B>           // with the sign
 ```
 
-To decide first:
+**Decided:** yes (Minus, 2026-12-24, question 416). `Pair<A, B>` goes away then, in goals too. The library changes with [the spelling pass](../docs/library/spelling-pass.md).
 
-- Whether to have it at all. "One way to do a thing" means that `Pair<A, B>` goes away then, in goals too.
+What goes with it:
+
 - `A × B × C` is `A × (B × C)`, as `(a, b, c)` is `(a, (b, c))`.
 - Whether categories, groups and rings use the same sign for their products, by a function `as ×`, like `*` for matrices. A type and a group are different things, so
   their types decide which is meant.
@@ -25,4 +26,4 @@ To decide first:
 
 ## Done when
 
-Minus has decided, and `A × B` checks and is what goals show, or this is closed with the reason.
+`A × B` checks and is what goals show, and nothing in `lib/` says `Pair<` any more.

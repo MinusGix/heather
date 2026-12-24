@@ -7,39 +7,9 @@ goes on with the recommendation, since it can be undone later. Look there only f
 
 ## Holds up work
 
-### 415. Does what follows `i < n` know that `i < n`?
-
-One can write `i < n` after four signs now. After `∀` the rest knows it, so `xs[i]` is allowed there. After `∃` it doesn't, and after `∑` only for a matrix, not for a list:
-
-```heather
-theorem all_small(xs: List<ℕ>, h: ∀ i < len(xs), xs[i] < 10): …          // works
-theorem found(xs: List<ℕ>, v: ℕ): (∃ i < len(xs), xs[i] = v) ↔ …         // refused: nothing shows that i is in range
-fn total(xs: List<ℕ>) → ℕ { ∑ i < len(xs), xs[i] }                        // refused, for the same reason
-```
-
-- (a) The rest always knows it, after `∀`, `∃`, `∑` and `∏`. One rule to remember. *Recommended.*
-- (b) As it is. For a list one writes `∑ x ∈ xs, x`, and for `∃` the bound stands twice.
-
-What (a) costs: `∃ i < n, P` is "a pair of `i < n` and `P`" today. Where `P` uses the bound, the second half depends on the first. A proof is `⟨i, inside, h⟩` both times. For `∑` over a list there are two ways,
-an `else 0` that nobody sees until a goal prints it, or a sum whose terms get the proof. The [one type for a matrix](library/matrices-design.md#one-type-kept-as-it-is-in-memory) needs the second one anyway.
-
-### 416. `A × B` for the type of a pair
-
-A pair is written `(a, b)`, and its type `Pair<A, B>`, on about 2,000 lines:
-
-```heather
-fn Vec::zip<A, B>(xs: Vec<A>, ys: Vec<B>) → Vec<Pair<A, B>>      // today
-fn Vec::zip<A, B>(xs: Vec<A>, ys: Vec<B>) → Vec<A × B>           // proposed
-```
-
-- (a) `A × B`, and `Pair<A, B>` goes away, in goals too. `A × B × C` fits `(a, b, c)`. *Recommended:* you like the signs of mathematics, and one way to write a thing.
-- (b) `Pair<A, B>` stays.
-
-It would be done with the spelling pass over `lib/`. More in [the issue](../issues/product-type-sign.md).
-
 ### Answered on 24 December
 
-99 is a yes, and more: a session may change what its work needs outside its area. 190 (running time) and 404 (one type for a matrix) are answered: see [several cost models](library/cost-design.md#several-cost-models) and
+Nothing waits at the moment. 415: what follows `i < n` always knows it, after `∀`, `∃`, `∑` and `∏` ([the `∃`](../issues/bounded-forall.md), [the sum](../issues/sum-body-knows-its-range.md)). 416: a pair has the type [`A × B`](../issues/product-type-sign.md), and `Pair<A, B>` goes away. 99 is a yes, and more: a session may change what its work needs outside its area. 190 (running time) and 404 (one type for a matrix) are answered: see [several cost models](library/cost-design.md#several-cost-models) and
 [one type for a matrix](library/matrices-design.md#one-type-kept-as-it-is-in-memory). With them goes 234: a vector is a type of its own.
 
 ### Needs some thought, and holds up little
