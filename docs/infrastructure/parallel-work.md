@@ -20,6 +20,7 @@ others keeps this up to date, merges tested branches into `master` and pushes it
 | **Tactics for numbers and words** | `crates/k1-omega`, `ground` | speed | Others file an issue |
 | **New mathematics** | `lib/std/analysis/functions/` (sine, `exp` and so on). `lib/std/number/`, `cost/`, `finite/`, `graph/` and `memory/` are on `master` | number theory | One folder or two for each thread, all of it new. What is missing in existing files goes on a list, and small additions there are fine |
 | **Real functions** | `lib/std/num/creal.hthr`, `lib/std/analysis/real` and new files beside it | number theory | Nobody else changes them |
+| **Matrices** | `lib/std/linear/`, new | number theory. Its design comes first, and then one file for Minus to read | the same |
 | **Maps and trees** | `lib/std/data/tree`, `map`, `heap`, `graph`, `uf` | issue cleanup, on `claude/blissful-goodall-qb1x8u` | the same. Each type carries the proof that it is well formed |
 | **Memory in the library** | `lib/std/memory/` | memory model | the same |
 | **Library** | the rest of `lib/std` | nobody yet | Waits for the spelling pass. Then it is split by folder |
