@@ -380,7 +380,7 @@ fn what_a_proof_is_first_to_use_is_there_as_on_a_fresh_open() {
     let cache = dir.join("cache");
     let path = dir.join("main.hthr");
     let base = "\
-import std::algebra::ring::classes;
+import std::algebra::field;
 import std::num::nat;
 import std::data::list::list;
 theorem used(a, b: Nat, h: a <= b): a <= b + 1 { by omega }
@@ -394,6 +394,8 @@ theorem same<K: AddCommMonoid>(x, y, z: K, h: x ≈ y): z + x ≈ z + x { K.refl
         "theorem product(a, b: Nat): a * b + b == b + b * a { by ring }",
         "theorem turned(a, b: Nat, h: a == b): b == a { by grind }",
         "fn two(x: Nat) -> List<Nat> { [x, x] }",
+        "fn part<K: OrderedField>(x, y: K, h: 0 < y) -> K { x / y }",
+        "theorem above<K: OrderedField>(x: K, h: 0 < x): 0 < x⁻¹ { by positivity }",
     ];
     let roots = Roots::new(&dir, &Ok(repo_root().join("lib"))).unwrap();
     let (overlays, skip, control) = (BTreeMap::new(), BTreeSet::new(), CheckControl::default());

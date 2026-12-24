@@ -235,8 +235,7 @@ If it is somewhere else, set HEATHER_LIB_DIR to the folder that contains `std`.
   a reason (same issue). A loop over a list, such as `sum`, isn't affected.
 - **The version means little until there are releases.** It is `0.0.1` in every
   build today, and nothing compares the program with the library beside it.
-- **No release is made.** `scripts/package-release` and `scripts/warm-release-cache`
-  still build the removed crate. The two copies in §2 are all that is needed.
+- **No release is made.** The two copies in §2 are all that is needed.
 
 ## 5. What the previous toolchain had
 

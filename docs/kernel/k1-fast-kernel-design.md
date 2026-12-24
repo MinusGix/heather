@@ -81,7 +81,7 @@ doesn't look at `x`.
 `+` needs no registration. Library addition unfolds to a recursion whose step only
 adds a successor. The evaluator recognizes that exact step, as it already recognizes
 the paired countdown in
-[`reduce.rs`](../../crates/k1-arena/src/reduce.rs), and takes all the steps at once.
+[`value.rs`](../../crates/k1-arena/src/value.rs), and takes all the steps at once.
 
 **The big-number code.** Heather's kernels use no outside libraries, and I'd keep it
 that way. We need add, subtract, multiply, divide, compare and shift. For division,

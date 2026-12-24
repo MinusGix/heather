@@ -840,23 +840,26 @@ impl Elab<'_, '_> {
         let family = &self.module.families[&id];
         let hidden = family.hidden.iter().find(|h| family.projections[h.0] == field).map_or(&[][..], |h| &h.1);
         let mut named: Vec<_> = args.iter().filter(|a| a.kind.name.is_some()).collect();
-        if args.is_empty() || hidden.is_empty() && named.is_empty() { return self.positional(f, t, args, types, d) }
-        ensure(types.is_empty(), "unexpected type arguments")?;
         let called = family.called.iter().find(|h| family.projections[h.0] == field).map_or(&[][..], |h| &h.1);
+        // The arguments that can be left out, up to the last one.
+        let found = called.iter().rposition(|c| c.tactic.is_some()).map_or(0, |i| i + 1);
+        if args.is_empty() || hidden.is_empty() && named.is_empty() && found == 0 { return self.positional(f, t, args, types, d) }
+        ensure(types.is_empty(), "unexpected type arguments")?;
         for a in &named {
-            if !called.iter().any(|c| c == self.ast[a.kind.name.unwrap().kind]) { return Err("unknown named argument".into()) }
+            if !called.iter().any(|c| c.name == self.ast[a.kind.name.unwrap().kind]) { return Err("unknown named argument".into()) }
         }
         let mut args = args.iter().filter(|a| a.kind.name.is_none());
         for i in 0.. {
-            if i >= hidden.len() && named.is_empty() { break }
+            if i >= hidden.len().max(found) && named.is_empty() { break }
             let head = self.a.whnf(self.module, t, d)?;
             let Pi(a, b) = self.a.get(head) else { return Err("expected function".into()) };
-            let own = named.iter().position(|a| called.get(i).is_some_and(|c| c == self.ast[a.kind.name.unwrap().kind]));
+            let own = named.iter().position(|a| called.get(i).is_some_and(|c| c.name == self.ast[a.kind.name.unwrap().kind]));
             let v = if let Some(j) = own { self.argument(named.remove(j).kind.value, (a, b.into()), d)? }
                 else if hidden.get(i) == Some(&true) { self.implicit(a)? }
                 else if let Some(arg) = args.next() { self.argument(arg.kind.value, (a, b.into()), d)? }
+                else if let Some(tactic) = called.get(i).and_then(|c| c.tactic.as_deref()) { self.proved_later(at, (a, b.into()), tactic.into())? }
                 else if named.is_empty() { return Ok((f, t)) }
-                else { self.proof_from_scope(at, (a, b.into()), called.get(i).map(String::as_str))? };
+                else { self.proof_from_scope(at, (a, b.into()), called.get(i).map(|c| &*c.name))? };
             f = self.a.put(App(f, v))?;
             t = self.a.sub(b, v)?;
         }
@@ -865,7 +868,7 @@ impl Elab<'_, '_> {
     }
 
     /// An argument that a call leaves out, although it gives a later one.
-    fn proof_from_scope(&mut self, at: Index, (a, rest): (E, Rest<'_>), name: Option<&str>) -> Result<E> {
+    pub(super) fn proof_from_scope(&mut self, at: Index, (a, rest): (E, Rest<'_>), name: Option<&str>) -> Result<E> {
         let hole = self.implicit(a)?;
         let proof = self.proving && !self.gives_data(rest);
         self.leave_open(at, a, hole, proof, None);

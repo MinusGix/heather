@@ -1,5 +1,8 @@
 # Declaration-slice replay: the edit path skips unchanged declarations
 
+> **History.** This describes the toolchain before 19 December 2026 (tag `legacy-final-2026-12`).
+> What a changed module costs today is in [`crates/k1-modules/README.md`](../../crates/k1-modules/README.md).
+
 Status: both rounds landed 2026-09-17 — `ModuleDelta` slices and
 `Elaborator::check_module_delta_from` with the differential suite
 `crates/elab/tests/slice_replay.rs`; the slice table in the image format

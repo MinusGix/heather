@@ -92,13 +92,25 @@ impl Elab<'_, '_> {
         let name = if let Some(&(family, _)) = self.module.observations.get(&id) {
             let f = &self.module.families[&family];
             let field = (id - family - 2) as usize;
-            f.called.iter().find(|c| c.0 == field)?.1.get(at.checked_sub(f.params.len() + 1)?)?.as_str()
+            f.called.iter().find(|c| c.0 == field)?.1.get(at.checked_sub(f.params.len() + 1)?)?.name.as_str()
         } else if let Some(family) = self.module.built_by(id) {
             self.module.families[&family].part(id, at)?
         } else {
             self.module.modes.get(&id)?.get(at)?.label()?
         };
         (!name.is_empty() && name != "_" && !name.starts_with('$')).then(|| name.to_owned())
+    }
+
+    /// The tactic that finds this argument where a call leaves it out.
+    pub(super) fn argument_tactic(&self, head: solve::Node, at: usize) -> Option<&str> {
+        let Global(id, _) = head else { return None };
+        if let Some(&(family, _)) = self.module.observations.get(&id) {
+            let f = &self.module.families[&family];
+            let field = (id - family - 2) as usize;
+            return f.called.iter().find(|c| c.0 == field)?.1.get(at.checked_sub(f.params.len() + 1)?)?.tactic.as_deref()
+        }
+        let name = self.module.modes.get(&id)?.get(at)?.label()?;
+        self.module.defaults.get(&id)?.iter().find(|x| x.name == name)?.tactic.as_deref()
     }
 
     /// The goals that have no proof, with what is in scope for them.

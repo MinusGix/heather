@@ -151,8 +151,10 @@ impl Needs {
         if uses("ground") { Module::ground_names().for_each(&mut add); }
         if ast.exprs.iter().any(|e| matches!(e.kind, s::Expr::Nat(..))) { add("Operator::Literal"); }
         if ast.exprs.iter().any(|e| matches!(&e.kind, s::Expr::Tuple(xs) if xs.len() == 2)) { add("Pair::mk"); }
-        if uses("ring") || uses("linarith") { Module::ring_names().for_each(|name| add(&name)); }
-        if uses("linarith") { Module::order_names().for_each(|name| add(&name)); }
+        // `positivity` asks `linarith`.
+        let signs = uses("positivity");
+        if uses("ring") || uses("linarith") || signs { Module::ring_names().for_each(|name| add(&name)); }
+        if uses("linarith") || signs { Module::order_names().for_each(|name| add(&name)); }
         let tokens: BTreeSet<_> = ast.tokens.iter().map(|t| &source[t.span]).collect();
         for (op, class) in [("!", "Not"), ("&&", "And"), ("||", "Or"), ("<=", "Ord"), ("∧", "And"), ("∨", "Or"), ("↔", "Iff")] {
             if tokens.contains(op) { add(class); }
@@ -164,6 +166,7 @@ impl Needs {
         let declared = tokens.iter().flat_map(|token| Module::declared_rows(token)).filter(known).collect();
         // `read` takes whatever is registered for native code.
         if uses("read") { tables.push("native"); }
+        if signs { tables.push("positivity"); }
         if uses(":rw") || uses(":rw_in") {
             tables.push("rw");
             add("Setoid::same_of_eq");
