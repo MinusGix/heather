@@ -1,6 +1,6 @@
 ---
 title: Refuse to compile a function that calls a spec fn
-status: open
+status: closed
 labels: [k1,native,language]
 area: language
 created: 2026-12-24
@@ -24,3 +24,6 @@ proof arguments may mention one, as the [design](../docs/language/spec-functions
 
 **Done when** `heather build --export total` above is refused, and names `slow_sum`, while a function whose *precondition* uses
 a `spec fn` still compiles.
+
+2026-12-24: done. A `spec fn` gets a row in a table of its own, as `register native` does, so a module that imports it knows. The reader refuses to open one, and `by read` to
+make code for one. The test is `wrong_requests_are_refused` in `crates/k1-cli/tests/objects.rs`.

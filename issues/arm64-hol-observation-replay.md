@@ -26,6 +26,10 @@ It was also never compared with a processor. Sequent recorded steps of real proc
 anew in Heather after Sequent's, integers first, instead of repairing the translation. It waits for
 Minus (questions 270 and 271).
 
+The random cases for step 2 are ready: `scripts/arm64/cases.py` runs single instructions in QEMU and
+compares everything they change ([how, and what it found](../docs/native/arm-design.md#the-random-cases)).
+They wait for a model, and for an ARM processor (question 272).
+
 ## What should happen
 
 1. **A model that loads.** Change the translator to write today's syntax, and use the types that

@@ -109,10 +109,6 @@ Useful mechanics:
   the full SHA, the UTC date, the count and what you ran. It is shown until the
   next full check. [How Heather is tested](docs/infrastructure/testing-architecture-design.md)
   has the details.
-- **Seven tests of the C-based owned kernels are ignored**: they need GCC
-  14.2.0. On a machine that has it, run them with
-  `scripts/test -p heather-k1-owned -p heather-k1-cli -- --ignored`. They go away
-  with the C path (`issues/no-c-in-the-build.md`), and GitHub's run has them too.
 - **The module cache**: `--cache` reuses a module when its source and the
   interfaces it read are unchanged. A change to what the elaborator produces
   needs a new key in `crates/k1-modules/src/lib.rs` (`K1DB/modules…`), or old
@@ -168,7 +164,7 @@ specific situation gives a clear reason not to:
 - **`owned fn` and `runtime fn` do not exist in K1.** Ordinary functions are
   compiled. `heather build` uses the compiler in `lib/native`, which proves
   x86-64 bytes for functions on words and buffers
-  (`docs/native/compiler-design.md`). Functions on `Nat` still go through C. Whether `owned` comes back, as a check
-  on ordinary functions, is being designed. `runtime fn` doesn't.
+  (`docs/native/compiler-design.md`). It is the only compiler: no C is made, and a function on `Nat` is refused.
+  Whether `owned` comes back, as a check on ordinary functions, is being designed. `runtime fn` doesn't.
 - **Commits**: keep verified changes in narrowly scoped, descriptive commits
   so work is easy to review and resume.

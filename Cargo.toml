@@ -3,8 +3,6 @@ resolver = "2"
 members = [
     "crates/core-kernel",
     "crates/k1",
-    "crates/k1-codegen",
-    "crates/k1-owned",
     "crates/k1-tactics",
     "crates/k1-omega",
     "crates/k1-arena",
@@ -36,7 +34,7 @@ debug = "line-tables-only"
 [profile.dev.package.heather-core-kernel]
 opt-level = 3
 
-# Corpus and owned-code tests replay proofs through both K1 checkers.
+# Corpus tests replay proofs through both K1 checkers.
 # Keep debug assertions and overflow checks enabled during these runs.
 [profile.dev.package.heather-k1]
 opt-level = 2
@@ -47,8 +45,8 @@ opt-level = 2
 [profile.dev.package.heather-elab-v2-arena]
 opt-level = 2
 
-# The library tests parse, build and print every module. Tactics, the solvers
-# and the C back end run in most tests, and were several times slower without this.
+# The library tests parse, build and print every module. Tactics and the
+# solvers run in most tests, and were several times slower without this.
 [profile.dev.package.heather-syntax-v2]
 opt-level = 2
 
@@ -65,12 +63,6 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.heather-k1-derive]
-opt-level = 2
-
-[profile.dev.package.heather-k1-codegen]
-opt-level = 2
-
-[profile.dev.package.heather-k1-owned]
 opt-level = 2
 
 [profile.dev.package.heather-sat]

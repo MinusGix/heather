@@ -164,8 +164,8 @@ impl Needs {
         let known = |op: &&str| !view.designations(op).is_empty();
         let operators = tokens.iter().copied().chain(shifts).filter(known).map(str::to_owned).collect();
         let declared = tokens.iter().flat_map(|token| Module::declared_rows(token)).filter(known).collect();
-        // `read` takes whatever is registered for native code.
-        if uses("read") { tables.push("native"); }
+        // `read` takes whatever is registered for native code, and no `spec fn`.
+        if uses("read") { tables.extend(["native", "spec"]); }
         if signs { tables.push("positivity"); }
         if uses(":rw") || uses(":rw_in") {
             tables.push("rw");
@@ -242,7 +242,7 @@ impl<'a> Index<'a> {
         let mut tactics = HashMap::<_, Vec<_>>::default();
         let mut rules = HashMap::<_, Vec<_>>::default();
         for row in view.table("tactic").iter().chain(view.table("GrindRule"))
-            .chain(view.table("grind").iter().filter(|r| r.grind_rule().is_some())).chain(view.table("native")).chain(view.table("omega"))
+            .chain(view.table("grind").iter().filter(|r| r.grind_rule().is_some())).chain(view.table("native")).chain(view.table("spec")).chain(view.table("omega"))
             .chain(LAWS.iter().flat_map(|t| view.table(t))) {
             let target = if let Some((_, name)) = row.tactic() {
                 tactics.entry(name.rsplit("::").next().unwrap()).or_default().push(row);
@@ -252,7 +252,7 @@ impl<'a> Index<'a> {
                 rule.lemma
             } else if let Some((name, _)) = row.law() {
                 name
-            } else if row.table == "native" {
+            } else if matches!(&*row.table, "native" | "spec") {
                 row.head.as_str()
             } else if let Some((_, name)) = row.fact() {
                 name
@@ -698,12 +698,14 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("k1-walkers-{}", std::process::id()));
         let base = "inductive Color { Red, Blue }
             theorem kept({ α: Type }, x: α): x == x { Refl() }
+            class Plain<A> { some: A }
             fn swap(x: Color) -> Color { match x { Red => Blue, Blue => Red } }";
-        // The proof of `narrow` says that `α` is small.
+        // The proofs of `narrow` and `bounded` say that `α` is small.
         let some = |i: usize| format!("
             fn color{i} -> Color {{ swap(swap(Red)) }}
             theorem any{i}<α>(x: α): x == x {{ Refl() }}
             theorem narrow{i}<α>(x: α): x == x {{ kept(x) }}
+            theorem bounded{i}<α: Plain>(x: α): x == x {{ kept(x) }}
             theorem law{i}: swap(color{i}) == Blue {{ Refl() }}
             theorem used{i}: (color{i} == color{i}) {{ narrow{i}(color{i}) }}");
         let good = format!("import base;{}", (0..40).map(some).collect::<String>());
