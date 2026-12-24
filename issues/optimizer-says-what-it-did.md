@@ -16,19 +16,12 @@ It matters more with [rules on whole functions](matrices-with-a-known-shape.md):
 
 ## What there is today
 
-`heather build --report` prints the steps, and the missing facts after them ([compiler-design](../docs/native/compiler-design.md#what-the-optimizer-says)). It took the place of `--missing-facts`.
+The three forms below are built ([compiler-design](../docs/native/compiler-design.md#what-the-optimizer-says)): `--report`, `--report=NAME` and `--report --json`. The name comes after a `=`, since `--report sum` could also mean a file. The short form for the race is [at the end](#the-short-form-for-the-race).
 
-```text
-lower_bound
-  did
-    lower_bound.hthr:9:22: `(hi - lo) / 2` is `(hi - lo) >> 1` by the rule `Native::Optimize::Standard::div_power`
-  would help
-    no fact that a rule asks for is missing
-```
-
-- **Built:** point 1 of the order below, and of point 2 the switch. For the open question there, the graph remembers: it has a list of the uses, beside the classes.
-- **Not built:** the largest gain first, marks that did nothing, rules on whole functions, and the collection over all programs.
-- **It can say too little.** It starts each label and each round with nothing known, and the optimizer knows more there.
+- **Built:** the steps with places, rules and gains; tests that always hold; what is left in a round; what would help, with the largest gain first; marks that did nothing; `scripts/race --report` for all programs.
+- **The gain is that of the use, not of the rule.** `x % 10` brings a division, so it saves nothing, and what replaces the division saves 20. What is computed from constants costs nothing.
+- **Not built:** what the machine stage did (instructions, moves to the stack); a page with the gain that was promised beside the cycles that were saved; rules on whole functions; that a computation moved into the arm that needs it, so `kruskal_lists` goes from 21 to 17 and the report says "nothing".
+- **What it has found so far:** `partition` in `quicksort` tests `lo <= i` and `i <= j` in each round, though both always hold. `checksum` tests `16 <= len(xs)` in each round, which is the same in all.
 
 ## What the old compiler had
 
@@ -89,7 +82,7 @@ Minus, 2026-12-24:
 | | Prints |
 | --- | --- |
 | `heather build --report` | One line for each function: operations in its dearest round before and after, what saved most, what is left. After that at most three things that would help, over all functions, the largest gain first |
-| `heather build --report NAME` | All about one function, loop by loop: each step with its place and its rule, each test that is gone and why it always holds, what stays in the round, what would help, and what the machine stage did (instructions, moves to the stack) |
+| `heather build --report=NAME` | All about one function, loop by loop: each step with its place and its rule, each test that is gone and why it always holds, what stays in the round, what would help, and what the machine stage did (instructions, moves to the stack) |
 | `heather build --report --json` | The same as the long form for every function, for scripts and the editor. `heather check --json` is the model |
 
 The short form, as a sketch. The numbers of `lower_bound` are [measured](../lib/native/examples/optimized.hthr), the others are left open:
@@ -118,17 +111,6 @@ Minus, 2026-12-24: "Saying everything that helped would get verbose as we add mo
 **Where it is wrong:** a price is a guess about one operation. It doesn't know that two of them run side by side, or that a load is far away. So the report says "about", and never "faster". Two things keep the guess honest: the race measures the programs, so a list of "gain that was promised" and "cycles that were saved" for its 27 programs shows
 where the prices lie. And when [the model of a processor](../docs/library/cost-design.md#several-cost-models) is there, it takes the place of `usual_price` for both.
 
-## What it says today, on 25 programs of the race
-
-Run on `claude/next` b4077b57c with `--report`. The whole output is at the end. It falls short in both directions:
-
-- **It is silent where the optimizer succeeded.** For 18 of the 25 it says "nothing that a rule or a loop asks for". But in `lower_bound` the test `hi <= n` is gone from the machine code, because the optimizer finds that it holds in every round. That is its best step there, and the report has only the division by 2.
-  In `insertion_sort` the test `j <= i` is gone, and the report says "nothing". A test that is gone should be the first thing it says, with the fact that decided it.
-- **It is silent where we are slow.** `utf8_valid` takes 1.5 times as long as gcc's code and `quicksort` 1.2 times ([results](../bench/results/README.md)). For both it says that nothing was done and nothing would help. So it needs a part about what is left in the round, also where no rule is waiting.
-- **Some of what "would help" can't help.** `levenshtein` gets four lines of 200 characters. Two say that a minimum would be simpler if `a < b` were known, and two if `a < b` were known to be false. Both can't be, and which one it is depends on the data. For `base64` it wants `xs[v8] <= 3`, which is false for most inputs.
-  A fact and its opposite in the same report should both go. A fact about what is in a buffer goes to the long form, and there to the end.
-- **Long expressions need a limit.** `_[_]` in the middle of 200 characters helps nobody. The name in the source and the place are enough.
-
 ## Order
 
 1. The rules that were used, with their places.
@@ -142,155 +124,54 @@ The report for the race's `lower_bound` and for the `take` of the heap names eve
 
 See also [[optimizer-rules-as-theorems]], [[linked-views]], and for the old report `git show legacy-final-2026-12:docs/native/performance-modeling-showcase.md` (§6.2).
 
-<details><summary>The report for 25 programs of the race, 24 December 2026</summary>
+## The short form for the race
+
+`scripts/race --report`, 24 December 2026:
 
 ```text
-base64
-  did
-    base64.hthr:17:34: `(((_[_] & 3) << 4) | (xs[(_ + _)] >> 4)) & 63` is `((_[_] & 3) << 4) | (xs[(_ + _)] >> 4)` by the rule `Standard::and_low`
-    base64.hthr:18:34: `(((_[_] & 15) << 2) | (xs[(_ + _)] >> 6)) & 63` is `((_[_] & 15) << 2) | (xs[(_ + _)] >> 6)` by the rule `Standard::and_low`
-    `v4 * 3` goes from one round to the next, with a sum in each
-    `v4 * 4` is `v4 << 2` by the rule `Standard::mul_power`
-  would help
-    base64.hthr:17:36: `xs[v8] & 3` is `xs[v8]` by the rule `Standard::and_low`, if this is known: `xs[v8] <= 3`
-    base64.hthr:18:36: `xs[(v8 + 1)] & 15` is `xs[(v8 + 1)]` by the rule `Standard::and_low`, if this is known: `xs[(v8 + 1)] <= 15`
-    base64.hthr:19:34: `xs[(v8 + 2)] & 63` is `xs[(v8 + 2)]` by the rule `Standard::and_low`, if this is known: `xs[(v8 + 2)] <= 63`
-bubble_pass
-  did
-    nothing that a rule or a loop asks for
-  would help
-    no fact that a rule asks for is missing
-checksum
-  did
-    `16 <= len(xs)` is computed once, before the loop
-    `len(xs) - 16` is computed once, before the loop
-  would help
-    no fact that a rule asks for is missing
-copy_bytes
-  did
-    nothing that a rule or a loop asks for
-  would help
-    no fact that a rule asks for is missing
-copy
-  did
-    nothing that a rule or a loop asks for
-  would help
-    no fact that a rule asks for is missing
-count_bits
-  did
-    nothing that a rule or a loop asks for
-  would help
-    no fact that a rule asks for is missing
-crc32
-  did
-    nothing that a rule or a loop asks for
-  would help
-    no fact that a rule asks for is missing
-dot
-  did
-    nothing that a rule or a loop asks for
-  would help
-    no fact that a rule asks for is missing
-find_byte
-  did
-    nothing that a rule or a loop asks for
-  would help
-    no fact that a rule asks for is missing
-fnv1a
-  did
-    nothing that a rule or a loop asks for
-  would help
-    no fact that a rule asks for is missing
-hash_probe
-  did
-    nothing that a rule or a loop asks for
-  would help
-    no fact that a rule asks for is missing
-heapsort
-  did
-    nothing that a rule or a loop asks for
-  would help
-    no fact that a rule asks for is missing
-insertion_sort
-  did
-    nothing that a rule or a loop asks for
-  would help
-    no fact that a rule asks for is missing
-levenshtein
-  did
-    nothing that a rule or a loop asks for
-  would help
-    `if (((if (_ < _) { _[_] } else { v24 }) + 1) < (v23 + !_)) { ((if (_[_] < v24) { v22[(_ + _)] } else { v24 }) + 1) } else { (v23 + !(_ == _)) }` is `(if (_[_] < v24) { v22[(_ + _)] } else { v24 }) + 1` by the rule `Stored`, if this is known: `((if (_ < _) { _[_] } else { v24 }) + 1) < (v23 + !_)`
-    `if (((if (_ < _) { _[_] } else { v24 }) + 1) < (v23 + !_)) { ((if (_[_] < v24) { v22[(_ + _)] } else { v24 }) + 1) } else { (v23 + !(_ == _)) }` is `v23 + !(_ == _)` by the rule `Stored`, if this is known: `!(((if (_ < _) { _[_] } else { v24 }) + 1) < (v23 + !_))`
-    `if (v22[(v25 + 1)] < v24) { v22[(v25 + 1)] } else { v24 }` is `v22[(v25 + 1)]` by the rule `Stored`, if this is known: `v22[(v25 + 1)] < v24`
-    `if (v22[(v25 + 1)] < v24) { v22[(v25 + 1)] } else { v24 }` is `v24` by the rule `Stored`, if this is known: `!(v22[(v25 + 1)] < v24)`
-lower_bound
-  did
-    lower_bound.hthr:9:22: `(hi - lo) / 2` is `(hi - lo) >> 1` by the rule `Standard::div_power`
-  would help
-    no fact that a rule asks for is missing
-matmul_32
-  did
-    `(v15 * 32) + v10` goes from one round to the next, with a sum in each
-    `v5 * 32` is `v5 << 5` by the rule `Standard::mul_power`
-    `v5 * 32` is computed once, before the loop
-  would help
-    no fact that a rule asks for is missing
-merge
-  did
-    nothing that a rule or a loop asks for
-  would help
-    no fact that a rule asks for is missing
-parse_decimal
-  did
-    nothing that a rule or a loop asks for
-  would help
-    no fact that a rule asks for is missing
-prefix_sums
-  did
-    nothing that a rule or a loop asks for
-  would help
-    no fact that a rule asks for is missing
-quicksort
-  did
-    nothing that a rule or a loop asks for
-  would help
-    no fact that a rule asks for is missing
-reverse
-  did
-    reverse.hthr:7:14: `n / 2` is `n >> 1` by the rule `Standard::div_power`
-    reverse.hthr:9:19: `n - 1` is computed once, before the loop
-  would help
-    no fact that a rule asks for is missing
-sha256_block
-  did
-    sha256_block.hthr:34:17: `state[1]` doesn't need the stores before it
-    sha256_block.hthr:35:17: `state[2]` doesn't need the stores before it
-    sha256_block.hthr:36:17: `state[3]` doesn't need the stores before it
-    sha256_block.hthr:37:17: `state[4]` doesn't need the stores before it
-    sha256_block.hthr:38:17: `state[5]` doesn't need the stores before it
-    sha256_block.hthr:39:17: `state[6]` doesn't need the stores before it
-    sha256_block.hthr:40:17: `state[7]` doesn't need the stores before it
-    `(v23 & v24) ⊕ (v23 & v25)` is `v23 & (v24 ⊕ v25)` by the rule `Standard::and_shared`
-    `(v27 & v28) ⊕ (~(v27) & v29)` is `v29 ⊕ (v27 & (v28 ⊕ v29))` by the rule `Standard::mixed`
-  would help
-    no fact that a rule asks for is missing
-sieve
-  did
-    sieve.hthr:11:32: `n - j` is computed once, before the loop
-    the loop has 1 round, which is written out
-  would help
-    no fact that a rule asks for is missing
-sum
-  did
-    nothing that a rule or a loop asks for
-  would help
-    no fact that a rule asks for is missing
-utf8_valid
-  did
-    nothing that a rule or a loop asks for
-  would help
-    no fact that a rule asks for is missing
-```
+                  a round          what saved most                                                                         left in a round
+sum               5 → 5            nothing                                                                                 1 load, 1 test
+checksum          7 → 5            `(16 <= len(xs)) && (v6 <= (le…` has a jump for each part, and 2 smaller                2 tests
+dot               8 → 8            nothing                                                                                 2 loads, 1 test
+prefix_sums       5 → 5            nothing                                                                                 1 load, 1 store, 1 test
+copy_bytes        4 → 4            nothing                                                                                 1 load, 1 store, 1 test
+copy              0 → 0, no loop   nothing                                                                                 no load, store or test
+reverse           8 → 7            `n / 2` is `n >> 1` (line 7), and 1 smaller                                             2 loads, 2 stores, 1 test
+find_byte         5 → 4            nothing                                                                                 1 load, 2 tests
+count_bits        5 → 5            nothing                                                                                 1 load, 1 test
+fnv1a             6 → 6            nothing                                                                                 1 load, 1 test
+crc32             9 → 9            nothing                                                                                 2 loads, 1 test
+sha256_block      30 → 28          `s[7]` doesn't need the stores before it (line 40), and 6 smaller                       2 loads, 1 test
+lower_bound       9 → 7            `(hi - lo) / 2` is `(hi - lo) >> 1` (line 9), and 1 smaller                             1 load, 2 tests
+hash_probe        11 → 7           `((v10 < mask) && !(_[_] == ke…` has a jump for each part                               1 load, 3 tests
+parse_decimal     17 → 11          `(total < 1844674407370955161)…` has a jump for each part (line 8), and 1 smaller       1 load, 5 tests
+utf8_valid        39 → 33          `((((_ == _) && (_ == _)) && (…` has a jump for each part, and 1 smaller                4 loads, 15 tests
+base64            36 → 34          `v4 * 3` goes from one round to the next, with a sum in each, and 3 smaller             7 loads, 4 stores, 1 test
+bubble_pass       7 → 7            nothing                                                                                 2 loads, 2 stores, 2 tests
+insertion_sort    9 → 5            `v10 <= v3` always holds                                                                1 load, 1 store, 2 tests
+quicksort         1 → 1, no loop   nothing                                                                                 1 test
+heapsort          8 → 6            `m <= n` always holds (line 62)                                                         2 loads, 2 stores, 1 test
+kruskal_lists     21 → 17          nothing                                                                                 3 loads, 2 stores, 6 tests
+merge             9 → 8            `(v9 < len(ys)) && (v5 <= len(…` has a jump for each part, and 2 smaller                2 loads, 1 store, 3 tests
+sieve             6 → 3            `n - j` is computed once, before the loop (line 11), and 3 smaller                      1 store, 1 test
+matmul_32         10 → 8           `(v15 * 32) + v10` goes from one round to the next, with a sum in each, and 2 smaller   2 loads, 1 test
+levenshtein       10 → 14          `((if (_[_] < v22) { v20[(_ + …` chooses between two words, and there…, and 2 smaller   2 loads, 1 store, 1 test
+add_big_to        10 → 12          `t < s` chooses between two words, and there is no jump (line 27), and 3 smaller        2 loads, 1 store, 1 test
+copy_over         0 → 0, no loop   nothing                                                                                 no load, store or test
+partition         12 → 10          `lo <= i && i <= j && j < hi -…` has a jump for each part (line 13)                     2 loads, 2 stores, 4 tests
+quicksort::sort   6 → 5, no loop   `lo <= m && m < hi` has a jump for each part (line 38)                                  4 tests
+heapsort::sink    19 → 15          `2 * v4` is `v4 << 1`, and 3 smaller                                                    4 loads, 2 stores, 6 tests
+kruskal::sink     19 → 15          `2 * i.toNat()` is `v4 << 1` (line 34), and 3 smaller                                   4 loads, 2 stores, 6 tests
+kruskal::sort     8 → 6            `v6 <= v1` always holds                                                                 2 loads, 2 stores, 1 test
+root              12 → 9           `(v3[v4].as_u64() < n) && !(_[…` has a jump for each part, and 1 smaller                2 loads, 1 store, 4 tests
 
-</details>
+would help most
+  checksum: `v8 <= (len(xs) - 16)` is tested, which isn't needed if its answer is known
+    saves about 2 cycles in each round
+  src/parse_decimal.hthr:8:40: `total < 1844674407370955161` is tested, which isn't needed if its answer is known
+    saves about 2 cycles in each round
+  utf8_valid: `4 <= (n - v4)` is tested, which isn't needed if its answer is known
+    saves about 2 cycles in each round
+
+`--report=sum` says all about one function, and `--report --json` all about each.
+```
