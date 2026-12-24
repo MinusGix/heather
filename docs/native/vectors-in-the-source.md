@@ -73,6 +73,30 @@ Two more are for loops that write, in [`lanes/write.hthr`](../../lib/std/data/la
 A search is the third kind, in [`lanes/first.hthr`](../../lib/std/data/lanes/first.hthr). On the left of `Loop::search_in_lanes` is `while i < m && xs[i] != c { i := i + 1; }` with a word `i`, for any test after the `&&`. On the right is *the same loop, started later*: `Lanes::skip` goes over the blocks in which it doesn't stop.
 So there's no new loop for the last places, and it needs no law. Heather finds the test itself, also for `(xs[i] == 32 || xs[i] == 9)` and for `xs[i] == ys[i]`.
 
+**Several things in one loop** need no equation of their own, and neither does a loop that stops at a test. [`lanes/rounds.hthr`](../../lib/std/data/lanes/rounds.hthr) has the one theorem under all of these equations:
+
+> A round is right if it does what the plain body does `n` times in a row.
+
+That is `Rounds(n, m, one, round, finish)`. `one` is the plain body. `round` works on what the registers hold, and `finish` says what that stands for: for `n` totals, what they add up to. A body, `n` places at a time, is then a value of three parts that fit together:
+
+| Part | The plain body | Needs |
+| --- | --- | --- |
+| `Widened::add(gives, 0)` | `total := total + value(i)`, or another operation | the laws of the operation |
+| `Widened::write(gives, out)`, `Widened::change(…)` | `out[i] := value(i)`, and with a look at `out[i]` | nothing |
+| `Widened::both(p, q)` | one after the other in one round | that neither looks at the other |
+
+So a loop with two totals, `total := total + x; squares := squares + x * x;`, is done by
+
+```heather
+Loop::each_widened(some, xs, fits, Widened::both(Widened::add(Gives::of(4, _, _), 0), Widened::add(Gives::of(4, _, _), 0)))
+```
+
+Heather finds the two bodies, the operations and what is added by looking at the loop. A loop that copies and makes a checksum is `both` of a `write` and an `add`. If the second total adds up the first, `sums := sums + total`, it is refused.
+
+`Loop::while_widened` is for a loop that stops at a test, such as `while i < m && xs[i] != 0 { out[i] := xs[i]; i := i + 1; }`. It goes over the blocks in which the test never stops, and the rest is the loop itself, as for a search.
+The test may look at the place and not at what the loop makes. Whoever uses it names the test and the body, and proves in two lines that the loop has these. They only differ in the proofs that `i` is in range.
+These examples are in [`lanes.hthr`](../../lib/std/data/lanes.hthr): `Words::sums`, `Bytes::copy_sum` and `Bytes::copy_until`.
+
 ## Three ways to get there
 
 **a. Lanes in the source.** The user writes `Bytes::sum_by(32, xs)`, or `Lanes::fold_list(32, …)` with another operation, or a loop over `Lanes` of their own.
@@ -86,7 +110,7 @@ So there's no new loop for the last places, and it needs no law. Heather finds t
 | Whoever reads `sum` sees | one line, or a loop with a second one behind it | the plain loop | the plain loop |
 | `sum` | done | done | needs its own routine |
 | `memchr` | done, and also "is it a space?" | done, if the loop has the known shape | done, for this one test only |
-| Proved once | each operation on lanes, for each processor. The three loops, for all: 315 lines, and 376 lines about lists below them | the same | nothing |
+| Proved once | each operation on lanes, for each processor. The loops, for all: 1,000 lines, and 376 lines about lists below them | the same | nothing |
 | Proved for each program | one line with these loops, as above. For a loop of one's own, that it equals the plain one | nothing | the whole routine for each processor. `memchr` with AVX2 is 278 lines |
 | When the order counts | it is another function, and an error if one claims that it's the same | a line in the output | nobody notices: your own loop stays slow |
 
@@ -338,7 +362,7 @@ The first step touches files that are being changed for things from outside. So 
 
 **Lanes as an ordinary type, and the compiler finds them in plain loops through the library's theorems.** No new kind of `fn`: this replaces the `simd fn` of the [vision](../compilation-vision.md). In this order:
 
-1. *Done:* the type, its operations and the three loops in the library, SHA-256, AES and GCM.
+1. *Done:* the type, its operations and the loops in the library, with several things in one loop, SHA-256, AES and GCM.
 2. The operations in the compiler, for the default processor, with `sum` and `memchr` written as in **a**. [Its five steps](#which-files-change).
 3. The equations in the reader, for sums, searches and loops that write, and the lines in the output.
 4. Newer processors, then the instructions for SHA-256 and AES.
