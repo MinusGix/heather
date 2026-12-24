@@ -227,6 +227,7 @@ std::linear::rows::Rows::fill_rule
 std::linear::solve::Matrix::hilbert_answer
 std::linear::solve::Matrix::textbook_answer
 # std::memory: hash tables, which are structures that hold finite maps (issues/small-kernel-opens-structures-first.md)
+std::memory::examples::backwards::from_linux::backwards_or_out_of_memory
 std::memory::examples::backwards::from_linux::backwards_or_refused
 std::memory::examples::backwards::from_linux::either
 std::memory::examples::backwards::keep_piece::loop_eq
