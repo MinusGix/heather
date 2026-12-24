@@ -12,7 +12,7 @@ Code here is marked. **Checked** code is in [`examples/loops-sketch`](../../exam
 - **`follow f;` is one step.** It opens `f` in the goal up to its first loop. `rw(f)` does most of that today. What it lacks is the names of the variables.
 - **Ordinary theorems carry facts through the loop.** Four are written and checked, forwards: what is true before each round is true at the end.
 - **What is left is a goal about one round,** for any tactic.
-- **All four programs have a checked proof in this shape,** with today's Heather: `cat`, `checksum`, binary search and the walk of union-find. The proofs follow the program. The noise that is left comes from five gaps, and only one of them is about `follow`.
+- **All four programs have a checked proof in this shape,** with today's Heather: `cat`, `checksum`, binary search and the walk of union-find. The proofs follow the program. The noise that is left comes from a few gaps, and only one of them is about `follow`.
 - **I recommend this way.** The most useful piece to build first is not `follow` but an `apply` that sees by itself what the goal says about the end of the loop.
 
 ## 2. `follow`
@@ -128,6 +128,20 @@ theorem Loop::each_reads(l, same, world: S → D, step: D → A → Pair<B, D>, 
 In words: *`world` is the disk among the variables. If each round reads one thing from it with `step`, then what is true of the things read so far is true at the end of all of them.* No lemma about `done ++ [name]` is left, only the laws of `map` and `++`.
 
 `Loop::each_adds` is the same for something that only grows. Its round says what *one* round adds, and has no `so_far`: `seen(then) = seen(now) ++ adds(b)`. For `cat` this is word for word what `one_does` says.
+
+### What a loop doesn't change
+
+[`changes disk, out;`](../../issues/theorems-say-what-changes.md) says in a theorem that everything else is as before. Does a loop need it too?
+
+- **What the loop never assigns** needs nothing. It isn't part of the state, so it is the same in the goal before and after. `n` and `x` in the walk of union-find are such.
+- **What it assigns only in some rounds** needs a sentence, because it depends on what happened. In `cat`, `errors` stays as it was *if all went well*. That is one more thing that the loop keeps (checked, `cat_is_quiet`):
+
+```heather
+have kept := Loop::each_keeps(cat::loop<R, D, O, E>, Refl(), λ _ now => now.snd.snd.snd = true → now.snd.snd.fst = errors, …);
+// with names:  apply Loop::keeps(λ _ now => now.fine → now.errors = errors);
+```
+
+This is the line that `changes` in `cat_joins` will need. It doesn't follow from `cat_tells`, which speaks about the *text* of `errors`: two values with the same text needn't be the same.
 
 ### `Loop::finds`
 
@@ -397,6 +411,7 @@ Each is useful without the ones after it.
 | --- | --- | --- | --- |
 | 1 | **The theorems** | `each_keeps`, `each_reads`, `each_adds`, `while_keeps` move to `lib/std/core/loop.hthr`, with `List::through`. New proofs go forwards | the library |
 | 2 | **`apply` sees what the goal says about a value.** If a theorem ends in `Q(t)`, and `Q` is one of its parameters, `apply` takes `Q` from the goal by looking for `t` in it | `?end`, for loops and for every induction theorem. Without it one writes the goal down once more. [Issue](../../issues/apply-finds-what-the-goal-says-about-a-value.md) | `apply` |
+| 2b | **`apply` for a goal with an arrow.** Today it leaves no goals if what is to be proved is itself `A → B`. [Issue](../../issues/apply-leaves-no-goals-if-the-goal-has-an-arrow.md) | claims such as `now.fine → …` | `apply` |
 | 3 | **The next test in the goal,** `if on: _`, also in the parts of a pair | rounds with an `if` | `condition.rs`, which can find that test already |
 | 4 | **A function with a theorem in the list stays closed,** in `ground` | `by ground(one_does)` | `ground` |
 | 5 | **Names for the state of a loop,** as [tuples with names](../../issues/tuples-with-names.md). Underneath they are the pairs of today, so the proofs that exist go on working | goals, messages, `now.out` | `loops.rs`, printing |

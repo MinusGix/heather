@@ -146,3 +146,22 @@ theorem cat_does_too<R: Fetch, D: Files<R>, O: Writes, E: Writes>(disk: D, names
     ?fine := λ name now => by ground(one_does(now.fst, name, now.snd.fst, now.snd.snd.fst), reads);
     all
 }
+
+// # What stays the same
+// If all went well, `errors` is the very same value as before, and not only a value with the same text.
+theorem one_is_quiet<R: Fetch, D: Files<R>, O: Write, E: Write>(disk: D, name: Text, out: O, errors: E): {
+    let was := errors;
+    let fine := one(&mut disk, name, &mut out, &mut errors);
+    fine = true → errors = was
+} { λ fine => by ground(fine, one) }
+
+theorem cat_is_quiet<R: Fetch, D: Files<R>, O: Write, E: Write>(disk: D, names: List<Text>, out: O, errors: E): {
+    let was := errors;
+    let fine := cat(&mut disk, names, &mut out, &mut errors);
+    fine = true → errors = was
+} {
+    // workaround: [[apply-leaves-no-goals-if-the-goal-has-an-arrow]]. This could be `apply`.
+    have kept := Loop::each_keeps(cat::loop<R, D, O, E>, Refl(), λ _ now => now.snd.snd.snd = true → now.snd.snd.fst = errors, xs = names, s = (disk, (out, (errors, true))), start = λ _ => Refl(), round = ?round);
+    ?round := λ _ name now so_far fine => by ground(so_far, fine, one_is_quiet(now.fst, name, now.snd.fst, now.snd.snd.fst));
+    kept
+}

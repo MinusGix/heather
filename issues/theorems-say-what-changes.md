@@ -46,6 +46,13 @@ Dafny has the same idea under the name `modifies`. There it is asked of every me
 
 - Should the compiler find it by itself for simple cases, "`cat_joins` never touches `errors`", and offer to add the line?
 - Does `changes` also help at a loop: "this loop changes `out` and `fine`"? That is known from the text of the loop, so it could always be there ([[proofs-that-follow-the-program]]).
+  *Answer:* it is there already. What a loop never assigns isn't part of its state. For what it assigns only in some rounds, such as `errors`, one says when: `now.fine → now.errors = errors`
+  ([the design](../docs/tactics/proofs-that-follow-the-program-design.md#what-a-loop-doesnt-change)).
+
+## Found by trying it
+
+`cat_joins` with `changes disk, out;` doesn't follow from `cat_tells`, as the sketch says. `cat_tells` speaks about the *text* of `errors`, and `changes` promises that `errors` itself is as before. For any `E: Write`, two values with the same text may differ.
+The stronger fact is true and has its own short proof: `one_is_quiet` and `cat_is_quiet` in [cat.hthr](../examples/loops-sketch/cat.hthr), checked for the `cat` of today. So `cat_joins` needs that lemma, or `cat_tells` says it too.
 
 ## Done when
 
