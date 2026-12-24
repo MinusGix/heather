@@ -66,6 +66,8 @@ namespace Native {
         buffer(b: Buf),
         // A buffer that has changed since. Only its length is still right.
         changed(size: Arg),
+        // What a thing from outside is after this many changes.
+        thing(k: Lent, version: Nat),
         // Nothing is known.
         gone
     }
@@ -92,6 +94,7 @@ namespace Native {
     fn fresh_desc(now: Versions(), d: Desc) → Desc {
         match d {
             buffer(b) => way(same(b.version, version_of(now, b.area)), d, Desc::changed(b.size)),
+            thing(k, version) => way(same(version, version_of(now, Lent::area(k))), d, Desc::gone),
             _ => d
         }
     }
@@ -172,6 +175,13 @@ namespace Native {
     fn is_buffer(d: Desc) → Bool {
         match d {
             buffer(_) => true,
+            _ => false
+        }
+    }
+
+    fn is_thing(d: Desc) → Bool {
+        match d {
+            thing(_, _) => true,
             _ => false
         }
     }
@@ -384,7 +394,8 @@ namespace Native {
         match t {
             word(_) => Desc::word(Arg::at_(base)),
             bit => Desc::held(Arg::at_(base)),
-            buffer(_) => Desc::buffer(Buf::mk(Arg::at_(base), Arg::at_(base + 1), first_area(areas), version_of(now, first_area(areas))))
+            buffer(_) => Desc::buffer(Buf::mk(Arg::at_(base), Arg::at_(base + 1), first_area(areas), version_of(now, first_area(areas)))),
+            thing(k) => Desc::thing(k, version_of(now, Lent::area(k)))
         }
     }
 
@@ -454,6 +465,11 @@ namespace Native {
                         let b := buf_of(at_(0));
                         let r := more(later, base + 2, n);
                         Sent::mk(and_then(is_buffer(at_(0)), r.ok), r.code, Cons((base, b.ptr), Cons((base + 1, b.size), r.moves)), r.next)
+                    },
+                    // It has to be the last value of this thing.
+                    thing(_) => {
+                        let r := more(later, base + 0, n);
+                        Sent::mk(and_then(is_thing(at_(0)), r.ok), r.code, r.moves, r.next)
                     }
                 }
             }

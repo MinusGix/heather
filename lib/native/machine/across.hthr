@@ -142,7 +142,7 @@ namespace Native {
                 have means: Means(few, to, next + buffers_in(us), b.who_) := eq_subst_l(λ(h: Homes()) => Means(few, names_back(names, next, areas, h), next + buffers_in(us), b.who_), e, b.means);
                 have reach': ((l: Nat) → Reaches(few, to, next + buffers_in(us), n, ways(l))) := λ l => reaches_in(few, names, next, n, ways(l), reach(l), called_homes(names, areas, homes), _, n, more, le_refl(n));
                 let go := go_right(A, K, few, b.who_, next + buffers_in(us), to, means, Nil, us, l, vs, descs_from(us)(base, own_areas(us)(next)), descs_known(_, us)(base, next, le_refl(_)), ways, n, reach', s, descs_shown(under(A, b.who_), n, s, us)(vs, base, own_areas(us)(next), fit, there), ok);
-                ends_weaken(word_machine(f, K), _, _, _, λ j t h => GotTo::mk(h.who_, λ i low_ => chain(h.same_(i, low_), b.same_(i, lt_of_lt_of_le(_, _, _, low_, (reach(j)).next))), h.means, h.there, h.at_, eq_subst_r(λ(ms: Marks()) => WroteTo(A, who, next, mark_at(ms)(j), s.mem, t.mem), only_nothing(next, label_number(l)), wrote_inner(A, who, next, b.who_, next + buffers_in(us), more, b.same_, _, _, mark_only(label_number(l)))(j, h.mem))), s, go)
+                ends_weaken(word_machine(f, K), _, _, _, λ j t h => GotTo::mk(h.who_, λ i low_ => chain(h.same_(i, low_), b.same_(i, lt_of_lt_of_le(_, _, _, low_, (reach(j)).next))), h.means, h.there, h.at_, eq_subst_r(λ(ms: Marks()) => WroteTo(A, who, next, mark_at(ms)(j), s.mem, t.mem), only_nothing(next, label_number(l)), wrote_inner(A, who, next, b.who_, next + buffers_in(us), more, le_trans(_, _, _, b.means.all, first), b.same_, _, _, mark_only(label_number(l)))(j, h.mem))), s, go)
             }
         }
     }

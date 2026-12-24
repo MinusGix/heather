@@ -134,6 +134,8 @@ namespace Native {
     // routine's own parameters, or the constants. Those are the numbers below `few`. It is
     // one that the names allow, and two numbers that the names keep apart mean two buffers.
     struct Means(few: Nat, names: Names(), next: Nat, who: Nat → Nat) {
+        // The numbers that all routines have in common mean themselves.
+        all: first_own <= few,
         own_: (i: Nat) → i < few → who(i) = i,
         low: (i: Nat) → i < next → who(i) < few,
         among: (i: Nat) → i < next → within(who(i), Cons(i, near_of(names, i))) = true,
@@ -141,7 +143,7 @@ namespace Native {
     }
 
     // At the start each parameter means itself.
-    theorem means_first(few: Nat): Means(few, Nil, few, λ i => i) { Means::mk(λ _ _ => Refl(), λ _ h => h, λ i _ => map_eq(λ(b: Bool) => way(b, true, false), _, _, same_self(i)), λ i j _ _ h => (neither(_, _, h)).fst) }
+    theorem means_first(few: Nat, all: first_own <= few): Means(few, Nil, few, λ i => i) { Means::mk(all, λ _ _ => Refl(), λ _ h => h, λ i _ => map_eq(λ(b: Bool) => way(b, true, false), _, _, same_self(i)), λ i j _ _ h => (neither(_, _, h)).fst) }
 
     // Of the numbers below `k`, both say the same.
     fn Agree_below(k: Nat, names, to: Names()) → Sort { (i: Nat) → i < k → near_of(to, i) = near_of(names, i) }
@@ -276,7 +278,7 @@ namespace Native {
             have no': meets(to, k + sub(i, k), k + sub(j, k)) = false := chain(cong_args(λ(x: Nat)(y: Nat) => meets(to, x, y), e, g), no);
             chain(cong_args(λ(x: Nat)(y: Nat) => same(x, y), new_is(i, e), new_is(j, g)), new_and_new(few, names, next, who, h, to, k, sent, below, fit, sub(j, k), sub(i, k), small, less, no'))
         };
-        Means::mk(λ i small => {
+        Means::mk(h.all, λ i small => {
             let old := lt_of_lt_of_le(i, few, k, small, first);
             chain(old_is(i, old), h.own_(i, small))
         }, λ i small => match old_or_new(k, len(sent), i, small) {

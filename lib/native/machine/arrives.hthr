@@ -5,6 +5,7 @@
 // Every way there has an end, since the answers after the last one in a list are known as well.
 //
 //   Walk      the thread gets there, if the outside answers as this world says
+//             (`Proceeds` in lib/x86/Thread is for runs that may wait for an answer)
 //   Arrives   the same for the states of the compiler, which have a world in them
 //   silent    a program that can't ask for anything gets there by itself
 //
@@ -20,6 +21,7 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Thread::Ends::{ Views };
 import x86::Thread::Linux;
+import x86::Thread::Proceeds;
 import x86::Thread::Rules;
 import x86::Thread::Steps::{ Eventually };
 import x86::Thread::SysCall;
@@ -30,11 +32,6 @@ import x86::Thread::View;
 import native::outside;
 
 namespace Native {
-    // The things that a program was lent, each with its number.
-    fn World → Sort { Nat → Thing }
-
-    fn World::after(o: World, i: Nat, r: Request) → World { λ k => if same(i, k) { Thing::after(o(k), r) } else { o(k) } }
-
     // What a routine may change besides words: the bytes of its memory, and what the outside will
     // answer. No instruction changes the second.
     struct Memory {
@@ -44,27 +41,13 @@ namespace Native {
 
     fn Memory::write({ w: Nat }, m: Memory, n: Nat, la: Linear, x: Bits(w)) → Memory { Memory::mk(Bytewise::write(m.bytes, n, la, x), m.world) }
 
-    // This is the call that Linux finds at `v`.
-    fn Request::linux(r: Request) → Linux::Request {
-        if beq(r.number, bv(1, 64)) {
-            Linux::Request::write(List::getD(r.words, 0, bv(0, 64)), r.text)
-        } else {
-            Linux::Request::other(r.number, r.words)
-        }
-    }
-
-    // The thread may be back at `w` from its call at `v`, with this answer.
-    struct Answers_at(v, w: View, a: Reply) {
-        back: (s: Linux::Service) → Linux::service(v.gpr.rax) = Some(s) → Linux::Returned(s, v, w),
-        word: w.gpr.rax = a.word
-    }
-
     // With `asks = false` the program has no code that asks the outside.
     inductive Walk(own: Rights, asks: Bool, Q: World → Views): World → View → Sort(1) {
         there(o: World, v: View, holds: Q(o)(v)): Walk(own, asks, Q, o, v),
         on_its_own(o: World, v: View, K: Views, gets: Eventually(own, K, v), next: (w: View) → K(w) → Walk(own, asks, Q, o, w)): Walk(own, asks, Q, o, v),
-        // It is at a SYSCALL, and asks the thing `i` for something.
-        calls(o: World, v: View, i: Nat, r: Request, may: asks = true, here: SysCall::Here(own, v), known: Linux::Known(own, v), says: (s: Sight) → Sight::Of(own, v, s) → Linux::Sight::request(s) = Request::linux(r), next: (w: View) → Answers_at(v, w, Thing::reply(o(i))) → Walk(own, asks, Q, World::after(o, i, r), w)): Walk(own, asks, Q, o, v)
+        // It is at a SYSCALL that comes back, and asks something of the thing that this request
+        // is about.
+        calls(o: World, v: View, may: asks = true, call: Linux::Asks(own, v), back: call.known.call.returns = true, next: (u: Spoilt) → Walk(own, asks, Q, World::ask(o, whose(Linux::request(v)), Linux::request(v)), Linux::behind(v, call.known.call, (Thing::ask(o(whose(Linux::request(v))), Linux::request(v))).fst, u))): Walk(own, asks, Q, o, v)
     }
 
     namespace Walk {
@@ -72,7 +55,7 @@ namespace Native {
             match first {
                 there(o, v, h) => next(o, v, h),
                 on_its_own(o, v, K', gets, _) with (later) => Walk::on_its_own(o, v, K', gets, later),
-                calls(o, v, i, r, may, here, known, says, _) with (later) => Walk::calls(o, v, i, r, may, here, known, says, later)
+                calls(o, v, may, call, back, _) with (later) => Walk::calls(o, v, may, call, back, later)
             }
         }
 
@@ -83,7 +66,7 @@ namespace Native {
             match h {
                 there(o, v, h) => Eventually::now(v, h),
                 on_its_own(o, v, K, gets, _) with (later) => Eventually::then(gets, later),
-                calls(_, _, _, _, may, _, _, _, _) => false_elim(impossible_ft(chain(flip(never), may)))
+                calls(_, _, may, _, _, _) => false_elim(impossible_ft(chain(flip(never), may)))
             }
         }
     }

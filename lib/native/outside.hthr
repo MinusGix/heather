@@ -1,52 +1,101 @@
-// What a program may ask the outside for, as a value.
+// What a program is lent by the outside, such as its output.
 //
-// A thing of the outside, such as the output of a program, is a list of the answers that are
-// still to come, and a list of what it was asked so far. So a function that writes to its
-// output is an ordinary function, from the thing before to the thing afterwards.
+// A thing is a value: the answers that are still to come, and what it was asked so far. So a
+// function that writes to its output is an ordinary function, from the thing before to the
+// thing afterwards (`Thing::ask`). It takes no register and no memory.
 //
-// No run is finished when it has as many answers as calls. After the last answer in the list
-// comes the same one for ever (`Reply::none`), so that each function has a result. A run that
-// got `n` answers is told apart from this by its first `n` calls and the next one alone.
-import std::num;
-import x86::Init::Basic;
-import x86::Std::BitVec;
+//   Lent       which thing it is. Each has a number, and there is one of each
+//   whose      to which of them a system call belongs, for all programs that are compiled
+import std::core;
+import std::data::bitvec::core;
+import std::num::nat;
+import std::world::thing;
+import self::table;
 
 namespace Native {
-    // One call: its number, the words that aren't addresses, and the bytes that it hands over.
-    struct Request {
-        number: BitVec(64),
-        words: List<BitVec(64)>,
-        text: List<BitVec(8)>
+    inductive Lent {
+        output,
+        input,
+        errors,
+        // All files that the program opens itself.
+        disk,
+        clock
     }
 
-    struct Reply {
-        word: BitVec(64),
-        bytes: List<BitVec(8)>
-    }
-
-    fn Reply::none → Reply { Reply::mk(BitVec::ofNat(0), Nil) }
-
-    struct Thing {
-        left: List<Reply>,
-        asked: List<Request>
-    }
-
-    namespace Thing {
-        // What it answers next.
-        fn reply(t: Thing) → Reply {
-            match t.left {
-                Nil => Reply::none,
-                Cons(r, _) => r
+    namespace Lent {
+        fn number(k: Lent) → Nat {
+            match k {
+                output => 0,
+                input => 1,
+                errors => 2,
+                disk => 3,
+                clock => 4
             }
         }
 
-        fn rest(rs: List<Reply>) → List<Reply> {
-            match rs {
-                Nil => Nil,
-                Cons(_, rs) => rs
+        // The answer computes, so a value that is carried along it isn't stuck.
+        fn same_(a, b: Lent) → Option<a = b> {
+            match a {
+                output => match b {
+                    output => Some(Refl()),
+                    _ => None
+                },
+                input => match b {
+                    input => Some(Refl()),
+                    _ => None
+                },
+                errors => match b {
+                    errors => Some(Refl()),
+                    _ => None
+                },
+                disk => match b {
+                    disk => Some(Refl()),
+                    _ => None
+                },
+                clock => match b {
+                    clock => Some(Refl()),
+                    _ => None
+                }
             }
         }
 
-        fn after(t: Thing, r: Request) → Thing { Thing::mk(rest(t.left), append(t.asked, Cons(r, Nil))) }
+        theorem same_self(a: Lent): same_(a, a) = Some(Refl()) {
+            match a {
+                output => Refl(),
+                input => Refl(),
+                errors => Refl(),
+                disk => Refl(),
+                clock => Refl()
+            }
+        }
+    }
+
+    // ## Numbers
+    // The compiler gives everything that can change a number, so that it can tell an old value
+    // from the last one. 0 is for the constants of the program, and then come the things. They
+    // are the same ones for all routines. Each routine numbers its buffers after them.
+    fn Lent::area(k: Lent) → Nat { Succ(Lent::number(k)) }
+
+    fn first_own → Nat { 6 }
+
+    theorem lent_area(k: Lent): Lent::area(k) < first_own {
+        match k {
+            output => by omega,
+            input => by omega,
+            errors => by omega,
+            disk => by omega,
+            clock => by omega
+        }
+    }
+
+    // The files 0, 1 and 2 are there when a program starts. The end of the program comes after
+    // all that it writes, so it belongs to the output.
+    fn whose(r: Linux::Request) → Nat {
+        match r {
+            Linux::Request::write(file, _) => if same(BitVec::toNat(file), 1) { 0 } else if same(BitVec::toNat(file), 2) { 2 } else { 3 },
+            Linux::Request::read(file, _) => if same(BitVec::toNat(file), 0) { 1 } else { 3 },
+            Linux::Request::exit(_) => 0,
+            Linux::Request::other(number, _) => if same(BitVec::toNat(number), 228) { 4 } else { 3 }
+        }
     }
 }

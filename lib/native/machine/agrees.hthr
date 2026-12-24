@@ -649,6 +649,7 @@ namespace Native {
         match u {
             word(_) => Refl(),
             bit => Refl(),
+            thing(_) => Refl(),
             buffer(_) => Refl()
         }
     }
@@ -670,6 +671,7 @@ namespace Native {
             Cons(u, us) with (ih) => λ xs => match u {
                 word(_) => ih(xs.snd),
                 bit => ih(xs.snd),
+                thing(_) => ih(xs.snd),
                 buffer(w) => chain(map_eq(λ(a: Nat) => Cons(a, areas_of(us, ds)(xs.snd)), _, _, same_place(ds, ds', h, w, xs.fst)), map_eq(λ(more: List<Nat>) => Cons(area_at(ds', xs.fst.n), more), _, _, ih(xs.snd)))
             }
         }
@@ -725,6 +727,13 @@ namespace Native {
 
     // ## What the translation reads
     // If it takes a value for a buffer, that is the one that `see` has.
+    theorem way_same<A, B>(f: A → B, c: Bool, x, y: A, z: B, h: f(x) = z, g: f(y) = z): f(way(c, x, y)) = z {
+        match c {
+            true => h,
+            false => g
+        }
+    }
+
     theorem still_area(now: Versions(), d: Desc, h: is_buffer(fresh_desc(now, d)) = true): (buf_of(fresh_desc(now, d))).area = (buf_of(d)).area {
         match d generalizing (h) {
             buffer(b) => {
@@ -734,6 +743,7 @@ namespace Native {
                 };
                 either_(_, h)
             },
+            thing(k, version) => way_same(λ(d: Desc) => (buf_of(d)).area, same(version, version_of(now, Lent::area(k))), _, _, 0, Refl(), Refl()),
             _ => Refl()
         }
     }
@@ -744,6 +754,7 @@ namespace Native {
             Cons(u, us) with (ih) => λ xs base n => match u {
                 word(_) => λ ok => ih(xs.snd, base + 1, n, (both_true(_, _, ok)).snd),
                 bit => λ ok => ih(xs.snd, base + 1, (settle(desc_at(ds, now, xs.fst.n), n)).next, (both_true(_, _, ok)).snd),
+                thing(_) => λ ok => ih(xs.snd, base + 0, n, (both_true(_, _, ok)).snd),
                 buffer(w) => λ ok => {
                     let b := both_true(_, _, ok);
                     let more := sent_areas(us)(place_descs(us, ds, now)(xs.snd));
@@ -758,13 +769,6 @@ namespace Native {
     struct OpAgrees(o: Op, x: Chosen, area: Nat, touch: Nat → List<Nat>) {
         wrote: x.wrote = way(is_store(o), touch(area), Nil),
         desc: is_area(Some(gives(o))) = true → (buf_of(x.desc)).area = area
-    }
-
-    theorem way_same<A, B>(f: A → B, c: Bool, x, y: A, z: B, h: f(x) = z, g: f(y) = z): f(way(c, x, y)) = z {
-        match c {
-            true => h,
-            false => g
-        }
     }
 
     theorem chosen_wrote(c: Desc, x, y: Arg, n: Nat): (select_word(c, x, y, n)).wrote = Nil {
@@ -984,6 +988,7 @@ namespace Native {
             Cons(u, us) with (ih) => λ base k => match u {
                 word(_) => ih(base + 1, k),
                 bit => ih(base + 1, k),
+                thing(_) => ih(base + 0, k),
                 buffer(_) => map_eq(λ(more: List<Nat>) => Cons(k, more), _, _, ih(base + 2, Succ(k)))
             }
         }

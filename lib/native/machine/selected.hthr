@@ -53,7 +53,7 @@ namespace Native {
         }
     }
 
-    theorem all_known({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, { A: Areas(own, f, may) }, { who: Nat → Nat }, { next: Nat }, { n: Nat }, { ts: Scope() }, { ds: Table<Desc> }, { now: Versions() }, { e: Env(ts) }, { s: Mach }, h: Rel(own, f, may, A, who, next, n, ts, ds, now, e, s), us: List<Ty>): (xs: Places(ts, us)) → (i: Nat) → NotOld(next, now, place_descs(us, ds, now)(xs)(i)) { places_known(next, now, ds, λ k => fresh_not_old(next, now, _, rel_older(h, k)), us) }
+    theorem all_known({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, { A: Areas(own, f, may) }, { who: Nat → Nat }, { next: Nat }, { n: Nat }, { ts: Scope() }, { ds: Table<Desc> }, { now: Versions() }, { e: Env(ts) }, { s: Mach }, h: Rel(own, f, may, A, who, next, n, ts, ds, now, e, s), us: List<Ty>): (xs: Places(ts, us)) → (i: Nat) → NotOld(next, now, place_descs(us, ds, now)(xs)(i)) { places_known(next, now, ds, λ k => fresh_not_old(next, now, _, h.older(k)), us) }
 
     theorem same_versions(now: Versions()): Newer(now, now, Nil) { Newer::mk(λ _ _ => Refl(), λ _ bad => impossible_ft(bad)) }
 
@@ -124,7 +124,7 @@ namespace Native {
                 have own_: Reaches(few, names, k, m, Way::mk(n, k, to)) := Reaches::mk(more, first, le_refl(k), agree_with(k, names, homes));
                 let start := one(m, k, names, ds, now, with_way(Way::mk(n, k, to), ways), e, g.witness, s, who, b.fst, with_reach(few, names, k, m, ways, Way::mk(n, k, to), own_, reach_m), means, first, rel_later(h, now, Nil, same_versions(now), m, more, s, λ _ _ => Refl(), wrote_none(A, who, k, Nil, s.mem)), g.proof.fst);
                 block_right(word_machine(f, calls_of(A, few, D, sums)), A, few, who, k, us, outs, a.code, _, n, to, a.wrote, _, ways, names, reach, s, r, _, g.witness, start, g.proof.snd, λ v q t c => {
-                    have mem: Wrote(own, f, may, A, who, k, wrote, s.mem, t.mem) := wrote_below(A, who, k, who, k, le_refl(k), λ _ _ => Refl(), _, _, _, wrote_in(A, who, k, _, _, _, c.mem));
+                    have mem: Wrote(own, f, may, A, who, k, wrote, s.mem, t.mem) := wrote_below(A, who, k, who, k, le_refl(k), le_trans(_, _, _, means.all, first), λ _ _ => Refl(), _, _, _, wrote_in(A, who, k, _, _, _, c.mem));
                     let h' := rel_renamed(rel_later(h, later, wrote, bump_all_newer(now, wrote), m, more, t, c.at_, mem), c.who_, next, more_k, c.same_);
                     seen_right(word_machine(f, calls_of(A, few, D, sums)), A, few, who, k, c.who_, next, _, _, outs, r, ways, t, x, mark, c.mem, _, b.snd, λ fine => two(m, next, to, push_params(us, later)(ds, n, own_areas(us)(k)), later, ways, push_vals(us)(ts, e, v), r, t, c.who_, fine, λ l => reaches_in(few, names, k, n, ways(l), reach(l), homes, next, m, more_k, more), c.means, le_trans(_, _, _, first, more_k), rel_params(A, c.who_, next, m, later, t, us)(ts, ds, n, k, e, v, h', c.there, le_refl(m), le_refl(next)), q))
                 })
@@ -149,7 +149,7 @@ namespace Native {
                 let vs := read(us, e)(begin_);
                 let same_ := rel_later(h, now, Nil, same_versions(now), m, more, s, λ _ _ => Refl(), wrote_none(A, who, k, Nil, s.mem));
                 let x := came_in(A, few, who, k, names, means, now, us, vs, at_, all_known(h, us)(begin_), Way::mk(n, k, to), m, Reaches::mk(more, first, le_refl(k), agree_with(k, names, homes)), s, args_shown(same_, us)(begin_), b.fst, t.fst);
-                let all := again(word_machine(f, calls_of(A, few, D, sums)), A, few, who, k, us, outs, a.code, n, to, wrote, a.wrote, all_within_right(_, _, t.snd), ways, names, reach, s, _, λ v x u starts_ q => {
+                let all := again(word_machine(f, calls_of(A, few, D, sums)), A, few, who, k, first, us, outs, a.code, n, to, wrote, a.wrote, all_within_right(_, _, t.snd), ways, names, reach, s, _, λ v x u starts_ q => {
                     let h' := rel_renamed(rel_later(h, later, wrote, bump_all_newer(now, wrote), m, more, u, starts_.at_, starts_.mem), starts_.who_, next, more_k, starts_.same_);
                     again_(m, next, to, push_params(us, later)(ds, n, own_), later, with_way(Way::mk(n, k, to), ways), push_vals(us)(ts, e, v), x, u, starts_.who_, Good::mk(b.snd, d.snd), with_reach(few, to, next, m, ways, Way::mk(n, k, to), reaches_own(few, names, k, n, first, homes, next, m, more_k, more), λ l => reaches_in(few, names, k, n, ways(l), reach(l), homes, next, m, more_k, more)), starts_.means, le_trans(_, _, _, first, more_k), rel_params(A, starts_.who_, next, m, later, u, us)(ts, ds, n, k, e, v, h', starts_.params, le_refl(m), le_refl(next)), q)
                 }, vs, r, g);
