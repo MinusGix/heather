@@ -9,7 +9,7 @@
 //! were read. The steps mention those pieces, and only the whole is compared
 //! with the source, once. docs/native/compiler-design.md, section 7, says more.
 use super::*;
-use crate::{ensure, solve::Node as N};
+use crate::{blame::{Blamed, Form, Text}, ensure, solve::Node as N};
 use heather_k1::hash::HashMap;
 use std::rc::Rc;
 
@@ -19,7 +19,7 @@ mod native;
 mod terms;
 mod view;
 use forms::{Reason, Rule};
-use terms::{Exp, Fun, Scope, Src, Terms, Ty, Width};
+use terms::{Exp, Fun, Scope, Spot, Src, Terms, Ty, Width};
 use view::{Callee, Cases, Run, View};
 
 /// What a value is known by, whatever the context.
@@ -89,8 +89,9 @@ struct Reader<'e, 'a, 'b> {
     recursion: Option<native::Recursion>,
     /// How a choice of each type is held.
     choices_kept: HashMap<Local, Option<Rc<choice::Kept>>>,
-    /// The function being read, for messages.
-    inside: terms::Of,
+    /// For messages: the function that `read` was called for, and what is read.
+    root: Option<u32>,
+    spot: Option<Rc<Spot>>,
     boolean: u32,
     list: u32,
     word: u32,
@@ -124,21 +125,69 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let (boolean, list, word, to_nat) = (t.known("Bool")?, t.known("List")?, t.known("BitVec")?, t.known("BitVec::toNat")?);
         let no_case = t.known("false_elim")?;
         let mut reader = Self { t, known: HashMap::default(), log: vec![], placed: vec![], rules: HashMap::default(), natives: HashMap::default(),
-            called: vec![], recursion: None, choices_kept: HashMap::default(), inside: None, boolean, list, word, to_nat, no_case };
+            called: vec![], recursion: None, choices_kept: HashMap::default(), root: None, spot: None, boolean, list, word, to_nat, no_case };
         reader.load()?;
         Ok(reader)
     }
 
+    /// What is read now, for messages. A term that the reader made is part of
+    /// the expression that it made it for.
+    fn read_at(&mut self, e: &Src) {
+        // Back in a function that something else was used by: go on from there.
+        let mut up = self.spot.clone();
+        if let Some(of) = &e.of {
+            for _ in 0..64 {
+                let Some(spot) = up.clone() else { break };
+                up = match &spot.of { Some(at) if Rc::ptr_eq(at, of) => break, Some(at) => at.by.clone(), None => spot.up.clone() };
+            }
+        }
+        self.spot = Some(Rc::new(Spot { of: e.of.clone(), at: e.x, env: e.env.clone(), up }));
+    }
+
+    /// Read `e`, and then go on with what was read before. After a refusal the
+    /// spot stays where it is.
+    fn reading<T>(&mut self, e: &Src, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        let before = self.spot.clone();
+        self.read_at(e);
+        let out = f(self)?;
+        self.spot = before;
+        Ok(out)
+    }
+
     fn refuse<T>(&mut self, x: Local, why: &str) -> Result<T> {
         let mut out = format!("`read` can't make code for `{}`: {why}", self.t.show(x));
-        let mut of = self.inside.clone();
-        for (i, said) in [" (in `", ", used by `"].iter().chain(std::iter::repeat(&", used by `")).take(8).enumerate() {
-            let Some(link) = of else { if i > 0 { out.push(')'); } break };
-            out.push_str(&format!("{said}{}`", self.t.el.module.display_name(link.id).unwrap_or_else(|| "?".into())));
-            of = link.by.clone();
-            if i == 7 { out.push(')'); }
+        // Every function on the way, with what is at fault in it, and around that.
+        let (mut within, mut made, mut memo, mut scope): (Vec<(u32, Vec<Form>)>, _, _, _) = (vec![], vec![], HashMap::default(), 0);
+        let (mut spot, mut last): (_, terms::Of) = (self.spot.clone(), None);
+        made.push(self.plain_text(x));
+        while let Some(now) = spot.or_else(|| last.take().and_then(|of| of.by.clone())) {
+            scope += 1;
+            match &now.of {
+                None => if made.len() < 100 { made.push(self.plain_text(now.at)) },
+                Some(of) => {
+                    if last.as_ref().is_none_or(|last| !Rc::ptr_eq(last, of)) { within.push((of.id, vec![])); }
+                    last = Some(of.clone());
+                    let form = self.t.el.a.form(now.at, 0, (scope, &self.t.outside(&now.env)), &mut memo);
+                    within.last_mut().unwrap().1.push(form);
+                }
+            }
+            spot = now.up.clone();
         }
+        for (i, (id, _)) in within.iter().take(8).enumerate() {
+            out.push_str([" (in `", ", used by `"][usize::from(i > 0)]);
+            out.push_str(&self.t.el.module.display_name(*id).unwrap_or_else(|| "?".into()));
+            out.push('`');
+        }
+        if !within.is_empty() { out.push(')'); }
+        if within.is_empty() && let Some(id) = self.root { within.push((id, vec![])); }
+        *self.t.el.module.blamed.borrow_mut() = Some(Blamed { message: out.clone(), within, made });
         Err(err(out))
+    }
+
+    fn plain_text(&mut self, x: Local) -> Text {
+        let x = self.t.written(x, &mut HashMap::default()).unwrap_or(x);
+        let level = self.t.level();
+        self.t.el.module.plain_text(self.t.el.a, self.t.el.ast, x, level)
     }
 
     // Types.
@@ -355,7 +404,9 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     // Single values.
 
     /// Have the code compute a value, and say where its parts are.
-    fn value(&mut self, e: &Exp, ty: Local, line: &mut Line) -> Result<Held> {
+    fn value(&mut self, e: &Exp, ty: Local, line: &mut Line) -> Result<Held> { self.reading(&e.head, |me| me.value_now(e, ty, line)) }
+
+    fn value_now(&mut self, e: &Exp, ty: Local, line: &mut Line) -> Result<Held> {
         if let Some(held) = self.constant(e, ty, line)? { return Ok(held) }
         // A `let` leaves its value written out at every use. Remember it as it
         // was written, to recognise it there without reading it again.
@@ -660,7 +711,9 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
 
     // Code that ends by leaving.
 
-    fn tail(&mut self, e: Exp, ty: Local, scope: Scope, dest: &Dest) -> Result<Read> {
+    fn tail(&mut self, e: Exp, ty: Local, scope: Scope, dest: &Dest) -> Result<Read> { self.reading(&e.head.clone(), |me| me.tail_now(e, ty, scope, dest)) }
+
+    fn tail_now(&mut self, e: Exp, ty: Local, scope: Scope, dest: &Dest) -> Result<Read> {
         let mark = self.log.len();
         let mut line = Line { scope, steps: vec![], outs: dest.outs.clone() };
         let view = match (self.machine(ty)?.is_some()).then(|| self.constant(&e, ty, &mut line)).transpose()?.flatten() {
@@ -739,6 +792,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 let proof = self.t.call("with_small", &[p, dest.ways, line.scope.ts, rest.code, env, r, h])?;
                 self.done(rest.code, proof, x, dest)
             }
+            (View::Run(_, Run::Cast { motive, base, proof }), _) => self.cast(motive, base, proof, ty, line, dest),
             (view @ View::Run(_, Run::Call { .. }), To::Label(_)) if self.kept(ty)?.is_some() => self.made_again(view, ty, line, dest),
             (View::Held(held), To::Each(labels)) => { let labels = labels.clone(); self.which(&held, ty, line, dest, &labels) }
             (View::Run(_, Run::Call { f, by, args }), To::Label(_) | To::Each(_)) => self.call(f, by, args, line, dest),
@@ -804,6 +858,54 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let code = self.t.call("Code::jump", &[dest.ways, ts, us_, label, places])?;
         let proof = self.t.call("read_jump", &[p, dest.ways, ts, us_, label, places, env, given, r, has, is])?;
         self.done(code, proof, x, dest)
+    }
+
+    /// `x = J(motive, base, proof)` is `base` in every register. Only its type is
+    /// another one. So `base` goes to the same label, and leaves as `x` does:
+    /// by the equation, for which that is so if both ends are the same.
+    fn cast(&mut self, motive: Local, base: Src, proof: Local, ty: Local, line: &mut Line, dest: &Dest) -> Result<Read> {
+        let why = "this equation changes the type of a value, and there is no form for that here. Give the value a name with `let` first";
+        let (N::Lam(all, says), To::Label(k)) = (self.t.el.a.get(motive), &dest.to) else { return self.refuse(proof, why) };
+        // `motive` is `λ (z: all) (h: a == z). type`.
+        let N::Lam(says, _) = self.t.el.a.get(says) else { return self.refuse(proof, why) };
+        self.t.ctx.push(all);
+        let says = self.t.whnf(says)?;
+        self.t.ctx.pop();
+        let N::Id(_, start, _) = self.t.el.a.get(says) else { return self.refuse(proof, why) };
+        let start = self.t.without(start)?;
+        let same = self.t.refl(all, start)?;
+        let first = self.t.apply(motive, &[start, same])?;
+        let us = self.parts_types(ty)?;
+        let (vs, put) = self.put_all(first)?;
+        if us != vs { return self.refuse(proof, "this equation changes the type of a value to one that has another form in registers") }
+        let there = self.dest(dest.outs.to_vec(), To::Label(*k), first, put)?;
+        let rest = self.tail(Exp { head: base.clone(), args: vec![] }, first, line.scope.clone(), &there)?;
+        // `out(J(motive, base, h)) == out(base)`, for every end `z` of `h`.
+        let base = self.t.term(&base)?;
+        let left = self.t.left(dest.ways)?;
+        let (goal, is) = {
+            self.t.ctx.push(all);
+            self.t.ctx.push(says);
+            let (m, b, z, h) = (self.t.shift(motive, 2)?, self.t.shift(base, 2)?, self.t.var(1)?, self.t.var(0)?);
+            let ty = self.t.apply(m, &[z, h])?;
+            let (_, put) = self.put_all(ty)?;
+            let any = self.dest(dest.outs.to_vec(), To::Label(*k), ty, put)?;
+            let x = self.t.put(N::J(m, b, h))?;
+            let (x, y, left) = (self.out(&any, x)?, self.out(&there, b)?, self.t.shift(left, 2)?);
+            let goal = self.t.put(N::Id(left, x, y))?;
+            let goal = self.t.leave(goal)?;
+            let goal = self.t.leave(goal)?;
+            let y = self.out(&there, base)?;
+            (goal, self.t.refl(left, y)?)
+        };
+        let is = self.t.put(N::J(goal, is, proof))?;
+        let x = self.t.put(N::J(motive, base, proof))?;
+        let (p, env, h) = (self.program()?, self.t.at(line.scope.env)?, self.t.at(rest.proof)?);
+        let (x_out, y_out) = (self.out(dest, x)?, self.out(&there, base)?);
+        let left = self.t.left(dest.ways)?;
+        let itself = { let r = self.t.var(0)?; self.t.lam(left, r)? };
+        let proof = self.t.call("read_same", &[left, p, dest.ways, line.scope.ts, rest.code, env, itself, x_out, y_out, is, h])?;
+        self.done(rest.code, proof, x, dest)
     }
 
     /// `if`, and any other match on a bit.

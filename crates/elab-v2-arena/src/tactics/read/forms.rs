@@ -161,7 +161,7 @@ impl Reader<'_, '_, '_> {
                 let i = count - 1 - i as usize;
                 if found[i].is_some() { later.push((pattern, arg.clone())); return Ok(true) }
                 let x = self.t.term(arg)?;
-                found[i] = Some(Src { of: arg.of.clone(), ..self.t.src(x) });
+                found[i] = Some(self.t.src(x));
                 Ok(true)
             }
             N::Succ(p) => {

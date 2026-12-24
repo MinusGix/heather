@@ -31,6 +31,9 @@ pub(super) enum Run {
     Cases(Box<Cases>),
     /// `Loop::run<S, R>(l, s)`
     Loop { s: Local, r: Local, l: Src, start: Src },
+    /// `J(motive, base, proof)`: `base`, with a type that says the same about
+    /// something equal.
+    Cast { motive: Local, base: Src, proof: Local },
     /// A function that has code to call.
     Call { f: Local, by: Callee, args: Vec<Src> },
 }
@@ -79,6 +82,15 @@ impl Reader<'_, '_, '_> {
                 }
                 ty
             }
+            Run::Cast { motive, proof, .. } => {
+                // Its type has the other end of the equation in it.
+                let N::Var(i) = self.t.el.a.get(*proof) else { return self.refuse(*proof, "a value that this equation changes the type of is matched on. Give it a name with `let` first") };
+                let says = self.t.ctx[self.t.level() - 1 - i as usize];
+                let says = self.t.shift(says, i as usize + 1)?;
+                let says = self.t.whnf(says)?;
+                let N::Id(_, _, end) = self.t.el.a.get(says) else { return Err(err("`read`: this isn't an equation")) };
+                self.t.apply(*motive, &[end, *proof])?
+            }
             Run::Call { f, args, .. } => {
                 let N::Global(id, ls) = self.t.el.a.get(*f) else { return Err(err("`read`: a call of something else than a function")) };
                 let ty = self.t.el.module.db.borrow().decl_type(id).map_err(|_| "invalid function")?;
@@ -117,6 +129,7 @@ impl Reader<'_, '_, '_> {
                 (c.head, args)
             }
             View::Run(_, Run::Loop { s, r, l, start }) => (self.t.call("Loop::run", &[*s, *r])?, vec![l.clone(), start.clone()]),
+            View::Run(_, Run::Cast { motive, base, proof }) => { let base = self.t.term(base)?; (self.t.put(N::J(*motive, base, *proof))?, vec![]) }
             View::Run(_, Run::Call { f, args, .. }) => (*f, args.clone()),
         };
         for a in args { let a = self.t.term(&a)?; x = self.t.apply(x, &[a])?; }
@@ -208,6 +221,8 @@ impl Reader<'_, '_, '_> {
         Ok(found)
     }
 
+    /// What `e` is once functions and matches are opened. For messages, the
+    /// reader is then at the spot where that was found.
     pub(super) fn view(&mut self, mut e: Exp, line: &mut Line) -> Result<View> {
         if !matches!(self.t.el.a.get(e.head.x), N::Var(_)) || !e.args.is_empty() {
             let x = self.t.whole(&e)?;
@@ -217,8 +232,8 @@ impl Reader<'_, '_, '_> {
         e.args.reverse();
         loop {
             self.t.el.a.tick(0)?;
-            self.inside = e.head.of.clone();
             let head = e.head.clone();
+            if e.args.is_empty() { self.read_at(&head); }
             match self.t.el.a.get(head.x) {
                 N::App(f, x) => {
                     e.args.push(self.t.child(&head, x));
@@ -251,14 +266,14 @@ impl Reader<'_, '_, '_> {
                         Some(v) => {
                             let mut body = v.f;
                             for _ in 0..v.level { let N::Lam(_, b) = self.t.el.a.get(body) else { unreachable!() }; body = b; }
-                            Src { x: body, env: None, level: v.level, of: head.of }
+                            Src { x: body, env: None, level: v.level, of: None }
                         }
                         None if matches!(self.t.el.a.get(x), N::Var(_)) => {
                             e.head = self.t.src(x);
                             e.args.reverse();
                             return Ok(View::Opaque(self.t.whole(&e)?))
                         }
-                        None => Src { of: head.of, ..self.t.src(x) },
+                        None => self.t.src(x),
                     };
                 }
                 N::Global(id, ls) => {
@@ -309,11 +324,16 @@ impl Reader<'_, '_, '_> {
                     e.args.reverse();
                     return Ok(View::Never(h, self.t.whole(&e)?))
                 }
-                N::J(_, base, proof) => {
-                    let p = self.t.term(&self.t.child(&head, proof))?;
-                    let p = self.t.whnf(p)?;
-                    if !matches!(self.t.el.a.get(p), N::Refl(..)) { return self.refuse(p, "this equation changes the type of a value, and there is no form for that") }
-                    e.head = self.t.child(&head, base);
+                N::J(motive, base, proof) => {
+                    let proof = self.t.term(&self.t.child(&head, proof))?;
+                    let p = self.t.whnf(proof)?;
+                    let base = self.t.child(&head, base);
+                    if matches!(self.t.el.a.get(p), N::Refl(..)) { e.head = base; continue }
+                    if !e.args.is_empty() { return self.refuse(p, "this equation changes the type of a function, and there is no form for that") }
+                    let motive = self.t.term(&self.t.child(&head, motive))?;
+                    let key = self.spelled(&e)?;
+                    if let Some(held) = self.known.get(&key) { return Ok(View::Held(held.clone())) }
+                    return Ok(View::Run(key, Run::Cast { motive, base, proof }))
                 }
                 _ => { e.args.reverse(); return Ok(View::Opaque(self.t.whole(&e)?)) }
             }
@@ -352,7 +372,6 @@ impl Reader<'_, '_, '_> {
 
     fn applied(&mut self, id: u32, ls: u32, e: &mut Exp, line: &mut Line) -> Result<Option<View>> {
         let have = e.args.len();
-        let of = e.head.of.clone();
         if let Some(family) = self.t.el.module.built_by(id) {
             let params = self.t.el.module.modes.get(&family).map_or(0, Vec::len);
             let args = Self::take(e, have);
@@ -438,7 +457,7 @@ impl Reader<'_, '_, '_> {
             e.args.reverse();
             return Ok(Some(View::Opaque(self.t.whole(e)?)))
         };
-        e.head = Src { x: body, env: None, level: 0, of: Some(Rc::new(terms::Used { id, by: of })) };
+        e.head = Src { x: body, env: None, level: 0, of: Some(Rc::new(terms::Used { id, by: self.spot.clone() })) };
         Ok(None)
     }
 
@@ -476,7 +495,9 @@ impl Reader<'_, '_, '_> {
         let front = front.iter().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
         let rec = self.t.term(&head)?;
         let rec = self.t.apply(rec, &front)?;
-        let mut view = self.view(Exp { head: on, args: vec![] }, line)?;
+        let mut view = self.reading(&on, |me| me.view(Exp { head: on.clone(), args: vec![] }, line))?;
+        // From here on, a message is about what is matched on.
+        self.read_at(&on);
         let made = |ctor: u32| (ctor - shape.first_constructor()) as usize;
         if let View::Held(held) = &view && family != self.boolean {
             // The fields of a struct, or a constant that was named.
@@ -489,7 +510,6 @@ impl Reader<'_, '_, '_> {
                 view = View::Make { head, params: args[..params].to_vec(), fields: args[params..].iter().map(|&a| self.t.src(a)).collect() };
             }
         }
-        self.inside = head.of;
         match view {
             View::Make { head: c, fields, .. } => {
                 let N::Global(c, _) = self.t.el.a.get(c) else { return Err(err("`read`: a match on a pair")) };

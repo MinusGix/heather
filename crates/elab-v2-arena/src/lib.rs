@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 //! Declaration-local, elaboration experiment.
+mod blame;
 mod block;
 mod condition;
 mod loops;
@@ -319,6 +320,10 @@ pub struct Module {
     /// Whether a default ran a tactic, which the source here doesn't mention.
     asked: std::cell::Cell<bool>,
     certain: bool,
+    /// A refusal that belongs where the source of a function is, and the
+    /// expressions of the function that is looked at for that.
+    blamed: std::cell::RefCell<Option<blame::Blamed>>,
+    written: std::cell::RefCell<Option<blame::Written>>,
 }
 impl Default for Module {
     fn default() -> Self {
@@ -380,6 +385,8 @@ impl Module {
             presumed: std::cell::Cell::new(false),
             asked: std::cell::Cell::new(false),
             certain: false,
+            blamed: Default::default(),
+            written: Default::default(),
         }
     }
 }
@@ -603,7 +610,7 @@ impl Module {
             }
             self.scope.truncate(start);
             expansion.undo(ast);
-            result.map_err(|e| e.at(ast[root].span))?;
+            result.map_err(|e| self.blame(ast, e).at(ast[root].span))?;
             self.derivations.append(first, &mut published);
         }
         Ok(())
@@ -737,7 +744,7 @@ impl Module {
             && ast.syntax.iter().any(|s| matches!(s, s::Surface::Instance(id) if *id == root));
         let name = if anonymous { format!("$instance{}", self.len()).into() }
             else { self.qualified(ast[h.name.kind]) };
-        self.fresh(&name).map_err(|e| e.at(h.name.span))?;
+        if self.written.get_mut().is_none() { self.fresh(&name).map_err(|e| e.at(h.name.span))?; }
         arena.levels.bind(ast, h)?;
         let mut el = Elab::new(ast, self, arena, ctx, children);
         let instance = ast[root].kind.instance;
@@ -804,6 +811,12 @@ impl Module {
             (Item::Fn(..), Some(b)) if !instance => self.named_loops(ast, h, &name, b, &mut found, arena)?,
             _ => vec![],
         };
+        if let Some(mut written) = self.written.take() {
+            let loops: Vec<_> = named.iter().filter_map(|l| Some((l.found.term, self.names.get(&l.name)?, ast[l.found.stmt].span))).collect();
+            let end = written.finish(self, ast, arena, &loops);
+            *self.written.get_mut() = Some(written);
+            return Err(end)
+        }
         let ty = arena.zonk(ty)?;
         let body = body.map(|x| arena.zonk(x)).transpose()?;
         let sealed = self.importing && matches!(Self::modifier(ast, root), Some("interface" | "priv"));
@@ -1111,6 +1124,7 @@ impl<'a> Elab<'a, '_> {
     fn check_now(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
         let (base, leave) = ((self.late.len(), self.guesses.len()), std::mem::take(&mut self.leaves));
         let x = self.check_inner(i, t, d, body).map_err(|e| e.at(self.ast[i].span));
+        if let Ok(x) = x { self.wrote(x, i) }
         if !leave || x.is_err() { return self.close(base, x, d) }
         self.settle(base, true, d)?;
         x
@@ -1302,6 +1316,7 @@ impl<'a> Elab<'a, '_> {
         let kept = (self.pending.clone(), self.inferred.clone(), self.late.clone(), self.unfilled.clone(), self.guesses.clone());
         let sizes = [self.ctx.len(), self.lets.len(), self.locals.len(), self.children.len(), self.loops.len(), self.choices.len(),
             self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len(), self.splits.len()];
+        let written = self.module.written.borrow().as_ref().map_or(0, |w| w.len());
         let (span, steps) = (trace::span("attempt", None, String::new), self.a.levels.steps());
         let result = f(self);
         let undone = undo(&result);
@@ -1326,6 +1341,7 @@ impl<'a> Elab<'a, '_> {
             self.guessed.truncate(sizes[11]);
             self.starts.truncate(sizes[12]);
             self.splits.truncate(sizes[13]);
+            if let Some(w) = &mut *self.module.written.borrow_mut() { w.truncate(written); }
             self.a.rollback(mark);
         }
         Ok(result)
@@ -1842,6 +1858,7 @@ impl<'a> Elab<'a, '_> {
     fn infer(&mut self, i: Index, d: usize) -> Result<(E, E)> {
         let base = (self.late.len(), self.guesses.len());
         let x = self.infer_open(i, d);
+        if let Ok((x, _)) = x { self.wrote(x, i) }
         self.close(base, x, d)
     }
 

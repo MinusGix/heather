@@ -47,11 +47,16 @@ impl crate::Module {
 /// The others belong to the context, whose size was `level`.
 #[derive(Clone)]
 pub(super) struct Src { pub x: Local, pub env: Env, pub level: usize, pub of: Of }
-/// The function that a source term was written in, and what used that one.
+/// The function that a source term was written in, and the spot that used that
+/// one, for messages. Terms that the reader made have none.
 pub(super) type Of = Option<Rc<Used>>;
-pub(super) struct Used { pub id: u32, pub by: Of }
+pub(super) struct Used { pub id: u32, pub by: Option<Rc<Spot>> }
+/// An expression of a definition, and what was gone through in the same function
+/// before it. Without a function it is a term that the reader made.
+pub(super) struct Spot { pub of: Of, pub at: Local, pub env: Env, pub up: Option<Rc<Spot>> }
 pub(super) type Env = Option<Rc<Link>>;
-pub(super) struct Link { value: (Local, usize), up: Env, len: usize }
+/// `named` counts the binders that aren't only the start of a block.
+pub(super) struct Link { value: (Local, usize), up: Env, len: usize, named: usize }
 
 /// A source term applied to arguments.
 #[derive(Clone)]
@@ -92,6 +97,8 @@ pub(super) struct Terms<'e, 'a, 'b> {
     pub ctx: Vec<Local>,
     /// Where the parameters of the function are in it, for messages.
     pub parameters: (usize, usize),
+    /// Their names, if the function is in this file.
+    pub names: Vec<String>,
     nodes: HashMap<N, Local>,
     copies: HashMap<Local, Local>,
     /// Functions without one of their parameters.
@@ -132,7 +139,7 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
             }
         }
         if let Some(name) = missing { return Err(err(format!("`read` needs `import native::forms;` (there is no `{name}`)"))) }
-        Ok(Self { el, d, ctx: vec![], parameters: (0, 0), nodes: HashMap::default(), copies: HashMap::default(), shifts: HashMap::default(), weights: HashMap::default(),
+        Ok(Self { el, d, ctx: vec![], parameters: (0, 0), names: vec![], nodes: HashMap::default(), copies: HashMap::default(), shifts: HashMap::default(), weights: HashMap::default(),
             innermost: HashMap::default(), lowered: HashMap::default(), terms: HashMap::default(), kept: vec![], dropped: HashMap::default(), globals, lists: HashMap::default() })
     }
 
@@ -364,8 +371,17 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
 
     /// The body of a binder, whose variable stands for `x`.
     pub fn bind(&self, s: &Src, body: Local, x: Local) -> Src {
-        let len = s.env.as_ref().map_or(0, |e| e.len) + 1;
-        Src { x: body, env: Some(Rc::new(Link { value: (x, self.ctx.len()), up: s.env.clone(), len })), level: s.level, of: s.of.clone() }
+        let (len, named) = s.env.as_ref().map_or((1, 0), |e| (e.len + 1, e.named));
+        let named = named + usize::from(!matches!(self.el.a.get(s.x), N::Lam(ty, _) if matches!(self.el.a.get(ty), N::Unit(_))));
+        Src { x: body, env: Some(Rc::new(Link { value: (x, self.ctx.len()), up: s.env.clone(), len, named })), level: s.level, of: s.of.clone() }
+    }
+
+    /// Which binder of its function each variable of a source term belongs to,
+    /// from the outside in, without those that only start a block.
+    pub fn outside(&self, env: &Env) -> Vec<usize> {
+        let (mut out, mut env) = (vec![], env);
+        while let Some(e) = env { out.push(e.named.wrapping_sub(1)); env = &e.up; }
+        out
     }
 
     pub fn child(&self, s: &Src, x: Local) -> Src { Src { x, ..s.clone() } }
@@ -429,7 +445,7 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
         let y = self.written(x, &mut HashMap::default()).unwrap_or(x);
         let (before, count) = self.parameters;
         let names = (0..self.ctx.len()).map(|at| match at.checked_sub(before) {
-            Some(k) if k < count => format!("arg{}", k + 1),
+            Some(k) if k < count => self.names.get(k).cloned().unwrap_or_else(|| format!("arg{}", k + 1)),
             _ => format!("v{at}"),
         }).collect();
         self.el.format_named(y, names, 160)

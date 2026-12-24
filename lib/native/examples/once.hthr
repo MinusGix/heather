@@ -112,6 +112,21 @@ fn trade_first(xs, ys: List<u8>, a: 0 < len(xs), b: 0 < len(ys)) → Pair<List<u
 
 fn trade_first_native → Native(trade_first) { by read }
 
+// An equation changes the type that the buffer has. The buffer stays.
+fn fill_twice(xs: List<u8>, n, m: u64, same: n.toNat() == m.toNat(), room: n.toNat() <= len(xs), v: u8) → Pair<u8, Buffer(u8, m.toNat())> {
+    let mut to = Buffer::mk(xs, room);
+    for i in n {
+        to[i] := v;
+    }
+    let mut out = J(|k: Nat, _: n.toNat() == k| Buffer(u8, k), to, same);
+    for i in m {
+        out[i] := v + 1;
+    }
+    if 0 < m { (out[0], out) } else { (0, out) }
+}
+
+fn fill_twice_native → Native(fill_twice) { by read }
+
 // ## Once each
 theorem sum_once: Native::counts(sum_native) = Native::Counts::mk(1, 0, 1, 0) { Refl() }
 
@@ -130,3 +145,5 @@ theorem fill_often_once: Native::counts(fill_often_native()) = Native::Counts::m
 theorem raise_once: Native::counts(raise_native()) = Native::Counts::mk(1, 0, 2, 1) { Refl() }
 
 theorem trade_first_once: Native::counts(trade_first_native()) = Native::Counts::mk(0, 2, 0, 0) { Refl() }
+
+theorem fill_twice_once: Native::counts(fill_twice_native()) = Native::Counts::mk(2, 0, 3, 2) { Refl() }

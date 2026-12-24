@@ -69,6 +69,8 @@ namespace Native {
 
     theorem fill_often_compiles: (compile_native(Target::usual, [part(fill_often_native()), part(fill_native())])).ok = true { Refl() }
 
+    theorem fill_twice_compiles: (compile_native(Target::usual, [part(fill_twice_native())])).ok = true { Refl() }
+
     // Choices that are kept. The first is found before its buffer is changed.
     theorem found_before_compiles: (compile_native(Target::usual, [part(found_before_native()), part(find_native)])).ok = true { Refl() }
 

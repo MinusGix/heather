@@ -122,6 +122,14 @@ impl Reader<'_, '_, '_> {
         let mut scope = self.t.empty_scope()?;
         let count = shape.params.len();
         self.t.parameters = (self.t.level() - count, count);
+        if let N::Global(id, _) = self.t.el.a.get(f) {
+            self.root = Some(id);
+            let ast = self.t.el.ast;
+            self.t.names = match self.t.el.module.written_as(ast, id) {
+                Some((root, _)) if let crate::Item::Fn(h, ..) = &ast[root].kind.item => h.params.iter().map(|p| ast[p.kind.name.kind].to_owned()).collect(),
+                _ => vec![],
+            };
+        }
         let mut e = self.t.exp(f);
         for i in 0..count { let x = self.t.var(count - 1 - i)?; e.args.push(self.t.src(x)); }
         let whole = self.t.whole(&e)?;
