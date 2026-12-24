@@ -98,7 +98,7 @@ fn wave6() {
             .count();
         // First omega and linarith_chain install (59, 52) and (12, 8).
         let (extra, opaque_extra) = if name == "indexed_heap" {
-            (71, 60)
+            (72, 61)
         } else {
             (0, 0)
         };

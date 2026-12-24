@@ -166,6 +166,8 @@ fn odds → List<u16> { [1, 3, 5, 7, 65535] }
 fn odd(i: u64, small: i.toNat() < 5) → u16 { odds()[i] }
 fn the_odds(n: u64) → List<u16> { odds() }
 fn odd_or(xs: List<u16>, some: 5 <= len(xs), b: Bool, i: u64, small: i.toNat() < 5) → u16 { if b { odds()[i] } else { xs[i] } }
+fn both_halves(x, y: u64) → Pair<u64, u64> { (x * y, Native::high_half(x, y)) }
+fn tenth(x: u64) → u64 { Native::high_half(x, 14757395258967641293) >> 3 }
 "#;
 const SHAPES_CALLER: &str = r#"
 #define _DEFAULT_SOURCE
@@ -210,6 +212,15 @@ int main(void) {
         CHECK(odd(i) == odds[i] && o.items[i] == odds[i]);
         CHECK(odd_or(to, 5, true, i) == odds[i] && odd_or(to, 5, false, i) == to[i]);
     }
+
+    uint64_t x = 88172645463325252u, y = 1;
+    for (int i = 0; i < 20000; i++) {
+        struct both_halves_result p = both_halves(x, y);
+        __extension__ unsigned __int128 all = (unsigned __int128)x * y;
+        CHECK(p.first == (uint64_t)all && p.second == (uint64_t)(all >> 64) && tenth(x) == x / 10);
+        y = x;
+        x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+    }
     return 0;
 }
 "#;
@@ -229,7 +240,7 @@ fn the_facts_that_would_have_helped_are_named() {
 fn the_header_fits_the_code() {
     let at = Place::new("shapes");
     at.write("shapes.hthr", &format!("{IMPORTS}{SHAPES}"));
-    let exports = ["sort_of", "halves", "same_bits", "six", "count_down", "taken", "copied", "odd", "the_odds", "odd_or"].map(|name| ["--export", name]).concat();
+    let exports = ["sort_of", "halves", "same_bits", "six", "count_down", "taken", "copied", "odd", "the_odds", "odd_or", "both_halves", "tenth"].map(|name| ["--export", name]).concat();
     at.ok(&[&["build", "shapes.hthr", "--obj", "shapes.o", "--header", "shapes.h"], &exports[..]].concat());
     let header = at.read("shapes.h");
     for part in ["enum { sort_of_nothing, sort_of_small, sort_of_flagged, sort_of_large };", " * Tested at the start. If one of these doesn't hold, the program stops there:\n *   - room: n.toNat() <= len(to)\n",

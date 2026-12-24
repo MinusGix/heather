@@ -119,6 +119,14 @@ namespace PriorityQueue<K: Compare, P: Compare> {
         }
     }
 
+    // Puts `k` into the queue, or lowers its priority to `p`. A smaller one stays.
+    fn lower(q: PriorityQueue<K, P>, k: K, p: P) → PriorityQueue<K, P> {
+        match q.get(k) {
+            None => q.insert(k, p),
+            Some(old) => if old <= p { q } else { q.insert(k, p) },
+        }
+    }
+
     fn remove(q: PriorityQueue<K, P>, k: K) → PriorityQueue<K, P> { PriorityQueue { priorities: q.priorities.remove(k), line: leave(q.line, k, q.get(k)), agree: squash_map(q.agree, λ h => agree_remove(h, k)) } }
 
     // The smallest priority, and the key that has it.
@@ -185,6 +193,72 @@ namespace PriorityQueue<K: Compare, P: Compare> {
                 rw(SummaryMap::first_none(nobody, (p, a))) in there;
                 Option::none_ne_some(Triv, there, _)
             },
+        }
+    }
+}
+
+// The key is in the queue, with this priority or a smaller one.
+fn PriorityQueue::Within<K: Compare, P: Compare>(q: PriorityQueue<K, P>, k: K, p: P) → Sort { ∃ r: P, q.get(k) = Some(r) ∧ r <= p }
+
+// What `lower` does: nothing gets a larger priority, `k` has at most `p`, and only `k` changes, to `p`.
+namespace PriorityQueue<K: Compare, P: Compare> {
+    theorem within_le({ q: PriorityQueue<K, P> }, { k: K }, { p, r: P }, h: Within(q, k, p), le: p <= r): Within(q, k, r) {
+        let ⟨least, has, small⟩ := h;
+        ⟨least, has, P.le_trans(small, le)⟩
+    }
+
+    theorem within_insert(q: PriorityQueue<K, P>, k: K, p: P): Within(q.insert(k, p), k, p) { ⟨p, SummaryMap::get_insert_here(q.priorities, k, p), P.le_refl(p)⟩ }
+
+    theorem within_lower(q: PriorityQueue<K, P>, k: K, p: P): Within(q.lower(k, p), k, p) {
+        match found: q.get(k) {
+            None => within_insert(q, k, p),
+            Some(old) => if le: old <= p { ⟨old, found, le⟩ } else { within_insert(q, k, p) },
+        }
+    }
+
+    theorem lower_other(q: PriorityQueue<K, P>, { k, a: K }, p: P, other: ¬(a = k)): q.lower(k, p).get(a) = q.get(a) {
+        have insert := SummaryMap::get_insert_other(q.priorities, p, other);
+        match q.get(k) {
+            None => insert,
+            Some(old) => if old <= p { Refl() } else { insert },
+        }
+    }
+
+    theorem lower_within({ q: PriorityQueue<K, P> }, { a: K }, { r: P }, k: K, p: P, h: Within(q, a, r)): Within(q.lower(k, p), a, r) {
+        if same: a = k {
+            rw(same) in h;
+            rw(same);
+            let ⟨s, has, small⟩ := h;
+            match found: q.get(k) {
+                None => Option::none_ne_some(s, trans(_, _, _, sym(_, _, found), has), _),
+                Some(old) => {
+                    have least: old <= r := {
+                        rw(Option::some_inj(old, s, trans(_, _, _, sym(_, _, found), has)));
+                        small
+                    };
+                    if le: old <= p {
+                        ⟨old, found, least⟩
+                    } else {
+                        ⟨p, SummaryMap::get_insert_here(q.priorities, k, p), P.le_trans(P.le_of_lt(P.lt_of_not_le(le)), least)⟩
+                    }
+                },
+            }
+        } else {
+            let ⟨s, has, small⟩ := h;
+            ⟨s, trans(_, _, _, lower_other(q, p, same), has), small⟩
+        }
+    }
+
+    theorem get_lower({ q: PriorityQueue<K, P> }, { k: K }, { p: P }, { a: K }, { r: P }, h: q.lower(k, p).get(a) = Some(r)): q.get(a) = Some(r) ∨ a = k ∧ r = p {
+        if same: a = k {
+            rw(same) in h;
+            rw(same);
+            match found: q.get(k) {
+                None => Inr(⟨Refl(), sym(_, _, Option::some_inj(p, r, trans(_, _, _, sym(_, _, SummaryMap::get_insert_here(q.priorities, k, p)), h)))⟩),
+                Some(old) => if le: old <= p { Inl(trans(_, _, _, sym(_, _, found), h)) } else { Inr(⟨Refl(), sym(_, _, Option::some_inj(p, r, trans(_, _, _, sym(_, _, SummaryMap::get_insert_here(q.priorities, k, p)), h)))⟩) },
+            }
+        } else {
+            Inl(trans(_, _, _, sym(_, _, lower_other(q, p, same)), h))
         }
     }
 }

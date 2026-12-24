@@ -1,0 +1,57 @@
+// Stores that a later one overwrites, and what keeps them.
+import std::word;
+import std::data::list::buffer;
+import native::native;
+import native::read;
+import native::forms;
+
+// Everything is cleared, and then three of four places are filled. Only one 0 is written.
+fn filled(xs: List<u64>, n, a, b: u64, room: n.toNat() <= len(xs), fits: 4 <= n.toNat()) → List<u64> {
+    let mut ys = Buffer::mk(xs, room);
+    ys[0] := 0;
+    ys[1] := 0;
+    ys[2] := 0;
+    ys[3] := 0;
+    ys[0] := a;
+    ys[1] := b;
+    ys[2] := a + b;
+    ys.items
+}
+
+fn filled_native → Native(filled) { by read }
+
+// What is read in between is at another place, so the first store can go.
+fn between(xs: List<u64>, n, i, a: u64, room: n.toNat() <= len(xs), fits: i.toNat() + 1 < n.toNat()) → List<u64> {
+    let mut ys = Buffer::mk(xs, room);
+    ys[i] := a;
+    let next = ys[i + 1];
+    ys[i] := next;
+    ys.items
+}
+
+fn between_native → Native(between) { by read }
+
+// Both sides of the test write there.
+fn chosen(xs: List<u64>, n, i, a: u64, room: n.toNat() <= len(xs), fits: i < n) → List<u64> {
+    let mut ys = Buffer::mk(xs, room);
+    ys[i] := 0;
+    if a < 10 {
+        ys[i] := a;
+    } else {
+        ys[i] := 10;
+    }
+    ys.items
+}
+
+fn chosen_native → Native(chosen) { by read }
+
+// `i` and `j` can be the same. Then the first store is seen by the load.
+fn seen(xs: List<u64>, n, i, j, a: u64, room: n.toNat() <= len(xs), fits: i < n, also: j < n) → List<u64> {
+    let mut ys = Buffer::mk(xs, room);
+    ys[i] := a;
+    let v = ys[j];
+    ys[i] := v + 1;
+    ys.items
+}
+
+fn seen_native → Native(seen) { by read }

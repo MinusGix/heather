@@ -802,10 +802,11 @@ namespace Native {
                 w32 => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
                 w64 => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad))
             },
+            high_product => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
             logic(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
             invert => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
             select(w) => OpAgrees::mk(chosen_wrote(desc_at(ds, now, xs.fst.n), _, _, n), λ bad => impossible_ft(bad)),
-            resize(v, w) => OpAgrees::mk(way_same(wrote_, narrower(v, w), _, _, Nil, Refl(), Refl()), λ bad => impossible_ft(bad)),
+            resize(v, w) => OpAgrees::mk(way_same(wrote_, must_clear(v, w, desc_at(ds, now, xs.fst.n)), _, _, Nil, Refl(), Refl()), λ bad => impossible_ft(bad)),
             signed_resize(v, w) => OpAgrees::mk(way_same(wrote_, narrower(v, w), _, _, Nil, Refl(), Refl()), λ bad => impossible_ft(bad)),
             word_of_bit(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
             bit_of_word(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),

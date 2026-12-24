@@ -10,11 +10,11 @@ import std::core::loop;
 fn Nat::product(xs: List<ℕ>) → ℕ {
     match xs {
         Nil => 1,
-        Cons(x, rest) => mul(x, product(rest)),
+        Cons(x, rest) => x * product(rest),
     }
 }
 
-theorem Nat::product_cons(x: ℕ, xs: List<ℕ>): Nat::product(Cons(x, xs)) = x * Nat::product(xs) { sym(_, _, Nat::mul_eq(x, Nat::product(xs))) }
+theorem Nat::product_cons(x: ℕ, xs: List<ℕ>): Nat::product(Cons(x, xs)) = x * Nat::product(xs) { Refl() }
 
 fn AllPrime(xs: List<ℕ>) → Sort { ∀ p: ℕ, Mem(p, xs) → Prime(p) }
 

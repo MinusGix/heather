@@ -523,15 +523,11 @@ namespace RingExpr<K: CommRing>({ xs: List<K> }) {
 // # Natural numbers
 // ℕ has no `-`, so it is no ring. But an expression without `-` has the same value in
 // `Int`, and a number is known by its value there.
-//
-// workaround: [[nat-times-sealed-in-refl]]. `NMul` is `mul`, which `x ^ n` and `imul` are
-// made with, and `NTimes` is `*`. One will do.
 inductive NatExpr {
     NAtom(index: Nat),
     NConst(value: Nat),
     NAdd(left: NatExpr, right: NatExpr),
     NMul(left: NatExpr, right: NatExpr),
-    NTimes(left: NatExpr, right: NatExpr),
 }
 
 namespace NatExpr {
@@ -541,7 +537,6 @@ namespace NatExpr {
             NConst(n) => RConst(OfNat(n)),
             NAdd(_, _) with (a, b) => RAdd(a, b),
             NMul(_, _) with (a, b) => RMul(a, b),
-            NTimes(_, _) with (a, b) => RMul(a, b),
         }
     }
 
@@ -564,8 +559,7 @@ namespace NatExpr {
             NAtom(i) => atom(i, xs),
             NConst(n) => n,
             NAdd(_, _) with (x, y) => x + y,
-            NMul(_, _) with (x, y) => mul(x, y),
-            NTimes(_, _) with (x, y) => x * y,
+            NMul(_, _) with (x, y) => x * y,
         }
     }
 
@@ -609,7 +603,9 @@ namespace NatExpr {
 
     fn int_value(e: NatExpr, xs: List<Nat>) → Int { @RingExpr::value(Int, integers, to_ring(e), all_to_int(xs)) }
 
-    theorem atom_to_int(i: Nat, xs: List<Nat>): @RingExpr::atom(Int, integers, i, all_to_int(xs)) = OfNat(atom(i, xs)) {
+    fn int_atom(i: Nat, xs: List<Int>) → Int { @RingExpr::atom(Int, integers, i, xs) }
+
+    theorem atom_to_int(i: Nat, xs: List<Nat>): int_atom(i, all_to_int(xs)) = OfNat(atom(i, xs)) {
         match i generalizing (xs) {
             0 => match xs {
                 Nil => Refl(),
@@ -619,15 +615,6 @@ namespace NatExpr {
                 Nil => ih(Nil),
                 Cons(_, t) => ih(t),
             },
-        }
-    }
-
-    theorem times_mul(m, n: Nat): m * n = mul(m, n) {
-        have none: (∀ n: Nat, 0 * n = 0) := λ n => by ring;
-        have more: (∀ m, n: Nat, Succ(m) * n = n + m * n) := λ m n => by ring;
-        match m {
-            0 => none(n),
-            k + 1 with (ih) => trans(_, _, _, more(k, n), by rw(ih)),
         }
     }
 
@@ -649,14 +636,18 @@ namespace NatExpr {
                 have parts: imul(int_value(a, xs), int_value(b, xs)) = imul(OfNat(value(a, xs)), OfNat(value(b, xs))) := by rw(ha, hb);
                 parts
             },
-            NTimes(a, b) with (ha, hb) => {
-                have parts: imul(int_value(a, xs), int_value(b, xs)) = imul(OfNat(value(a, xs)), OfNat(value(b, xs))) := by rw(ha, hb);
-                have parts: int_value(NTimes(a, b), xs) = OfNat(mul(value(a, xs), value(b, xs))) := parts;
-                rw(-times_mul(value(a, xs), value(b, xs))) in parts;
-                parts
-            },
         }
     }
+
+    // The kernel would compute `1000003 * k` in a million steps to compare it with its
+    // expression. These give the two parts, so it only compares terms that are written alike.
+    theorem add_is(xs: List<Nat>, a, b: NatExpr, x, y: Nat, p: x = value(a, xs), q: y = value(b, xs)): x + y = value(NAdd(a, b), xs) { by rw(p, q) }
+
+    theorem mul_is(xs: List<Nat>, a, b: NatExpr, x, y: Nat, p: x = value(a, xs), q: y = value(b, xs)): x * y = value(NMul(a, b), xs) { by rw(p, q) }
+
+    theorem same_of_values(x, y, a, b: Nat, p: x = a, q: y = b, h: a = b): x = y { trans(_, _, _, p, trans(_, _, _, h, sym(_, _, q))) }
+
+    theorem values_of_same(x, y, a, b: Nat, p: x = a, q: y = b, h: x = y): a = b { trans(_, _, _, sym(_, _, p), trans(_, _, _, h, q)) }
 
     // `by ring` on ℕ. The two lists stand for the same atoms.
     theorem same_of_int(xs: List<Nat>, a, b: NatExpr, h: int_value(a, xs) = int_value(b, xs)): value(a, xs) = value(b, xs) {

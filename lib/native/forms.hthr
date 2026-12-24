@@ -163,6 +163,9 @@ namespace Native {
 
         theorem remainder(w: Width, x, y: BitVec(bits(w)), h: BitVec::eq_bit(y, BitVec::zero()) == false): Computes(Op::divide(Divide::remainder, w), (x, (y, ())), urem_by(x, y, h)) { (h, Refl()) }
 
+        // The high half of a product, for programs that ask for it.
+        theorem high_product(x, y: BitVec(64)): Computes(Op::high_product, (x, (y, ())), high_half(x, y)) { ((), Refl()) }
+
         // Without a test, for a word that is seen not to be zero, such as the one of `x / 2`.
         theorem divide_known(w: Width, x, y: BitVec(bits(w)), h: BitVec::eq_bit(y, BitVec::zero()) == false): Computes(Op::divide(Divide::quotient, w), (x, (y, ())), BitVec::udiv(x, y)) { (h, Refl()) }
 
@@ -292,6 +295,8 @@ namespace Native {
     register native Form::divide;
 
     register native Form::remainder;
+
+    register native Form::high_product;
 
     register native Form::divide_known;
 

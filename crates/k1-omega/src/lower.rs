@@ -71,7 +71,7 @@ impl Work<'_> {
 // For d = a - b, one of b + d = a or (a + k = b and d = 0)
 // suffices. Encode the alternatives as continuations into Empty.
 // The proof is closed except for the installed add and succ_cong IDs.
-fn difference_cases(l: &NatArithLemmas, f: &mut k1::Fuel) -> Result<Expr> {
+fn difference_cases(l: &laws::Within, f: &mut k1::Fuel) -> Result<Expr> {
     let add = |x, y| c(l.add).apps([x, y]);
     let property = |f: &mut k1::Fuel, b: Expr, a: Expr| -> Result<Expr> {
         let d = nat_sub(a.clone(), b.clone());

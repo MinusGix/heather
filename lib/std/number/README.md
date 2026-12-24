@@ -141,6 +141,4 @@ theorem limbs_example(xs, ys: List<ℕ>, h: len(ys) = 5): value_25519(mul_mod_li
 
 ## Rules here
 
-- `ℕ` has two products that are equal but not the same to the checker ([issue](../../../issues/nat-times-sealed-in-refl.md)). Statements say `a * b`.
-  Functions that should be evaluated say `mul(a, b)`, and `Nat::mul_eq` goes between them.
 - A comment `workaround: [[slug]]` marks what an open issue would make shorter.

@@ -48,7 +48,6 @@ export import self::set::span;
 export import self::set::tree_finite;
 export import self::set::transfer;
 export import self::set::sparse;
-export import self::tree::static_btree;
 export import self::store::store;
 export import self::hash::triangular_probe;
 export import self::uf::equalities;

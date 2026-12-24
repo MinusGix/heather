@@ -22,7 +22,8 @@ const HOMES: [&str; 4] = [HOME, "std::data::list::core", "std::num::int", NAT];
 const CLASS: (&str, &str) = ("std::algebra::ring::classes", "CommRing");
 const NAMES: &[&str] = &["RingExpr", "RingPoly", "RingExpr::norm", "RingExpr::same_of_norm", "RingExpr::same_with",
     "RingExpr::zero_of_same", "RingExpr::zero_add_zero",
-    "NatExpr", "NatExpr::to_ring", "NatExpr::all_to_int", "NatExpr::integers", "NatExpr::same_of_int", "NatExpr::int_of_same"];
+    "NatExpr", "NatExpr::to_ring", "NatExpr::all_to_int", "NatExpr::integers", "NatExpr::same_of_int", "NatExpr::int_of_same",
+    "NatExpr::value", "NatExpr::add_is", "NatExpr::mul_is", "NatExpr::same_of_values", "NatExpr::values_of_same"];
 const OF_INT: (&str, &str) = ("std::algebra::ring::integers", "Ring::of_int");
 
 /// A term and its type.
@@ -48,7 +49,18 @@ pub(super) struct Reader {
     pub seen: HashMap<Local, Option<usize>>,
     /// What is known about atoms such as `K.of_nat(n + 1)` and `x⁻¹`: a proof and its type.
     pub known: Vec<Typed>,
+    /// The sums and products of natural numbers, each with its expression.
+    parts: HashMap<Local, Part>,
+    /// Whether there is a number that the kernel shouldn't count up to.
+    large: bool,
 }
+
+/// A sum or product in ℕ: its expression, the law for it, and the two sides, each with its expression.
+#[derive(Clone, Copy)]
+struct Part { read: Local, law: &'static str, sides: [(Local, Local); 2] }
+
+/// Up to here the kernel can take `n * k` apart into `k + … + k`.
+const COUNTED: u64 = 64;
 
 /// An expression as the library sees it, and the polynomial that it is.
 type Read = (Local, Poly);
@@ -141,6 +153,12 @@ impl Elab<'_, '_> {
         }
         let atoms = self.ring_atoms(r)?;
         let (naturals, mut xs) = ([a, b], atoms);
+        if r.large {
+            for (x, y, h, _) in &mut given {
+                let Some((_, s, t)) = self.sides(h.1)? else { return Err(err("ring laws arity")) };
+                h.0 = self.by_values("NatExpr::values_of_same", r, atoms, [(s, *x), (t, *y)], h.0)?;
+            }
+        }
         if r.natural {
             xs = self.ring_node("NatExpr::all_to_int", &[atoms])?;
             for (x, y, h, _) in &mut given {
@@ -166,6 +184,7 @@ impl Elab<'_, '_> {
                 });
             }
         }
+        let left_side = left;
         let left = if proof.is_some() { self.ring_node("RSub", &[a, b])? } else { a };
         let normal = self.ring_node("RingExpr::norm", &[left])?;
         let ty = self.ring_node("RingPoly", &[])?;
@@ -175,7 +194,31 @@ impl Elab<'_, '_> {
             Some((d, h)) => self.ring_law(r, "RingExpr::same_with", &[xs, a, b, d, h, refl]),
         }?;
         if !r.natural { return Ok(Ok(proof)) }
-        self.ring_node("NatExpr::same_of_int", &[atoms, naturals[0], naturals[1], proof]).map(Ok)
+        let proof = self.ring_node("NatExpr::same_of_int", &[atoms, naturals[0], naturals[1], proof])?;
+        if !r.large { return Ok(Ok(proof)) }
+        self.by_values("NatExpr::same_of_values", r, atoms, [(left_side, naturals[0]), (right, naturals[1])], proof).map(Ok)
+    }
+
+    /// Go from an equation of two terms to that of their values, or back.
+    fn by_values(&mut self, law: &str, r: &Reader, atoms: Local, sides: [(Local, Local); 2], h: Local) -> Result<Local> {
+        let mut args = sides.map(|s| s.0).to_vec();
+        for (_, e) in sides { args.push(self.ring_node("NatExpr::value", &[e, atoms])?); }
+        for (x, e) in sides { args.push(self.is_value(r, atoms, x, e, 0)?); }
+        args.push(h);
+        self.ring_node(law, &args)
+    }
+
+    /// A proof that `x` is the value of `e`, the expression it was read as.
+    fn is_value(&mut self, r: &Reader, atoms: Local, x: Local, e: Local, d: usize) -> Result<Local> {
+        self.a.tick(d)?;
+        let x = self.a.zonk(x)?;
+        let Some(part) = r.parts.get(&x).filter(|p| p.read == e) else {
+            let nat = self.a.put(S::Nat)?;
+            return self.a.put(S::Refl(nat, x))
+        };
+        let [(x, a), (y, b)] = part.sides;
+        let (p, q) = (self.is_value(r, atoms, x, a, d + 1)?, self.is_value(r, atoms, y, b, d + 1)?);
+        self.ring_node(part.law, &[atoms, a, b, x, y, p, q])
     }
 
     /// The relation and the two sides of `x ≈ y` or `x = y`.
@@ -291,7 +334,7 @@ impl Elab<'_, '_> {
         let of_nat = self.class_field(ring, "of_nat")?.0;
         let of_nat = self.a.whnf(self.module, of_nat, 0)?;
         Ok(Some(Reader { carrier, ring, relation, natural, operations: [add, mul, neg, of_int, of_nat], zero, one, pow, atoms: vec![], unfold: false, expand: false,
-            seen: HashMap::default(), known: vec![] }))
+            seen: HashMap::default(), known: vec![], parts: HashMap::default(), large: false }))
     }
 
     /// Read a term as a ring expression.
@@ -359,7 +402,7 @@ impl Elab<'_, '_> {
         loop {
             t = self.a.beta(t)?;
             let number = match self.a.get(t) { S::Lit(n) => Some(n), S::Zero => Some(0), _ => None };
-            if let Some(n) = number { return Ok((self.natural(n)?, Poly::constant(n.into()))) }
+            if let Some(n) = number { r.large |= n > COUNTED; return Ok((self.natural(n)?, Poly::constant(n.into()))) }
             if let S::Succ(m) = self.a.get(t) {
                 let (one, (m, p)) = (self.natural(1)?, self.read_ring(r, m, d + 1)?);
                 return Ok((self.ring_node("NAdd", &[one, m])?, Poly::constant(1).add(&p).ok_or_else(large)?))
@@ -368,7 +411,7 @@ impl Elab<'_, '_> {
                 let own = |name| self.module.library(NAT, name) == Some(id);
                 let name = match self.module.arith_op(id) {
                     Some("+") => Some("NAdd"),
-                    Some("*") => Some("NTimes"),
+                    Some("*") => Some("NMul"),
                     _ if own("add") => Some("NAdd"),
                     _ if own("mul") => Some("NMul"),
                     _ => None,
@@ -376,8 +419,13 @@ impl Elab<'_, '_> {
                 if let Some(name) = name {
                     let ((a, p), (b, q)) = (self.read_ring(r, x, d + 1)?, self.read_ring(r, y, d + 1)?);
                     let poly = if name == "NAdd" { p.add(&q) } else { p.mul(&q) };
-                    return Ok((self.ring_node(name, &[a, b])?, poly.ok_or_else(large)?))
+                    let read = self.ring_node(name, &[a, b])?;
+                    let law = if name == "NAdd" { "NatExpr::add_is" } else { "NatExpr::mul_is" };
+                    r.parts.insert(t, Part { read, law, sides: [(x, a), (y, b)] });
+                    return Ok((read, poly.ok_or_else(large)?))
                 }
+                // A power of a number, or a large power, is soon a large number.
+                if own("pow") { r.large |= matches!(self.a.get(x), S::Lit(_)) || matches!(self.a.get(y), S::Lit(n) if n > COUNTED); }
                 if own("pow") && let Some(power) = self.natural_power(r, x, y, d)? { return Ok(power) }
             }
             if !r.unfold { return self.ring_leaf(r, x) }
@@ -460,11 +508,10 @@ impl Elab<'_, '_> {
         self.semiring_law(r, law, &args).map(Some)
     }
 
-    /// `m + n` (0) or `mul(m, n)` (1) in `Nat`.
+    /// `m + n` (0) or `m * n` (1) in `Nat`.
     fn nat_sum(&mut self, n: Local) -> Option<(usize, Vec<Local>)> {
         let (S::Global(id, _), args) = self.a.head_args(n) else { return None };
-        let i = [("+", "add"), ("*", "mul")].iter()
-            .position(|&(op, name)| self.module.arith_op(id) == Some(op) || self.module.library(NAT, name) == Some(id))?;
+        let i = match self.module.arith_op(id)? { "+" => 0, "*" => 1, _ => return None };
         Some((i, args.to_vec()))
     }
 

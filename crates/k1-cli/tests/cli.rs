@@ -320,7 +320,7 @@ fn wave_four_replays_with_default_arena_fuel() {
     let entry = concat!(env!("CARGO_MANIFEST_DIR"), "/../k1-corpus/wave4/entry.hthr");
     let out = Temp::new("wave4.k1");
     run(&["wire", entry, "-o", &out.0], true);
-    assert!(run(&["replay", "--arena", &out.0], true).contains("526 entries"));
+    assert!(run(&["replay", "--arena", &out.0], true).contains("527 entries"));
 }
 
 #[path = "cli/daily.rs"]
