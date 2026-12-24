@@ -10,7 +10,7 @@ updated: 2026-12-24
 
 `heather build` proves for a program that `whole.passes(file) = true`, and the kernel runs the compiler over all of its routines
 for that ([`Standalone`](../docs/native/compiler-design.md#a-whole-program)). One proof may take 100 million steps. A program with a
-[growing list on the heap](../docs/native/program-memory.md) has 13 routines and needs 242 million:
+[growing list on the heap](../docs/native/program-memory.md) has 13 routines and needs 218 million. (It was 242 million when the parts below were measured. The compiler has got better since then.)
 
 | Compiled alone | Million steps |
 | --- | --- |

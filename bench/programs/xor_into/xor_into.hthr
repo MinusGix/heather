@@ -1,0 +1,23 @@
+// `out[i] ^= key[i]` for `n` bytes, 64 of them in a round, in the vector registers. A stream cipher ends with this.
+import std::word;
+import std::data::lanes;
+
+// What it stands for.
+fn one_by_one(out, key: List<u8>, n: u64, fits: n.toNat() <= len(out), there: n.toNat() <= len(key)) → List<u8> {
+    let mut to: Buffer(u8, n.toNat()) = Buffer::mk(out, fits);
+    for i in n.toNat() {
+        to[i] := to[i] ⊕ key[i];
+    }
+    to.items
+}
+
+// The type says what the loop does with one byte, and the value how it does that with 64.
+fn body(key: List<u8>, m: Nat, there: m <= len(key), to: Buffer(u8, m)) → Widened(64, m, λ i to h => Buffer::set(m, to, i, Buffer::get(m, to, i, h) ⊕ key[i], h), to) {
+    Widened::change(λ i h now => now ⊕ key[i], block = λ i on now => Lanes::both(λ a b => a ⊕ b, now, Lanes::load(key, i, 64, by omega)), λ to => Gives::both(λ a b => a ⊕ b, Lanes::present_gives(64, to), Gives::load(64, m, key)), to)
+}
+
+fn xor_into(out, key: List<u8>, n: u64, fits: n.toNat() <= len(out), there: n.toNat() <= len(key)) → List<u8> { ((body(key, n.toNat(), there, Buffer::mk(out, fits))).run(by omega, by omega)).items }
+
+theorem xor_into_is_the_loop(out, key: List<u8>, n: u64, fits: n.toNat() <= len(out), there: n.toNat() <= len(key)): xor_into(out, key, n, fits, there) = one_by_one(out, key, n, fits, there) {
+    cong_fn(λ(to: Buffer(u8, n.toNat())) => to.items, flip(Loop::count_widened(by omega, by omega, body(key, n.toNat(), there, Buffer::mk(out, fits)))))
+}
