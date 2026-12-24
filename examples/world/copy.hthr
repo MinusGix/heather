@@ -99,7 +99,7 @@ theorem copy_on_linux<R: Gives, F: Takes, D: Renames<F>>(from: R, disk: D, name:
 } { copy_to_is_safe(File { raw: from }, Folder { raw: disk }, name) }
 
 // `write` gives these answers.
-fn copied_with(answers: List<Answer<Nat>>) → Pair<Option<Error>, List<Text>> {
+fn copied_with(answers: List<Answer<u64>>) → Pair<Option<Error>, List<Text>> {
     let mut folder := Folder { raw: Drawer { disk: Disk { files: [(b"notes", b"old")] }, answers: answers } };
     let mut from := b"new text";
     let trouble := copy_to(&mut from, &mut folder, b"notes");

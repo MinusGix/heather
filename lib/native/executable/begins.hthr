@@ -163,7 +163,7 @@ namespace Elf {
         CodeLies::mk(two.fst, size, eq_subst_r(λ(k: Nat) => Loaded(own, Native::after_bytes(la, k), code), size, two.snd))
     }
 
-    theorem sized(ws: List<Bits(64)>, size, start: Nat): first_size(ws) + 5 <= Native::code_size(start_lines(ws, home, size, start)) { eq_subst_l(λ(k: Nat) => first_size(ws) + 5 <= k, Native::size_append(first_lines(ws), _), back_in(_, _)) }
+    theorem sized(ws: List<Bits(64)>, size, start: Nat): first_size(ws) + 5 <= Native::code_size(start_lines(ws, home, size, start)) { eq_subst_l(λ(k: Nat) => first_size(ws) + 5 <= k, Native::size_append(ins_lines(give_words(ws)), _), back_in(_, _)) }
 
     // Whatever the address `a` of the code is.
     theorem begins_at({ own: Rights }, facts: Native::Facts, { tables, code: List<u8> }, g: Native::Routine, vs: Native::Vals(g.params), { start: Nat }, a: Nat, ok: CanCall(start, facts.layout(tables), g, vs), few: kept_size + len(buffer_bytes(g.params)(vs)) < pow(2, 64), front: Native::Part_of(tables, code, 0), inside: start <= len(code), { room: Nat }, { x: View }, sound: Rights::Sound(own), low: Linear, top: x.gpr.rsp = BitVec::add(low, BitVec::ofNat(8 * room)), stack: Rights::Writes(own, Range::mk(low, 8 * room)), at_: x.rip = BitVec::ofNat(a), b: Both(own, x.mem, Range::mk(low, 8 * room), Segment::mk(data_at, May::write, data_of(g, vs)), Segment::mk(a, May::run, append(Native::bytes_of_lines(lines_for(start, g, vs)), code))), words: Nat, enough: words + call_slots(facts, tables, g) <= room, small: 8 * room < pow(2, 31)): Begins(own, facts, tables, g, vs, start, sub(room, call_slots(facts, tables, g)), BitVec::ofNat(a), x) {
