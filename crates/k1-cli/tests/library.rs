@@ -122,7 +122,7 @@ fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEP
 
 /// Proofs about words rely on the arithmetic of the fast kernel, and the small
 /// one counts in unary. A few steps are enough to tell which they are. Some of
-/// these would finish with more. In `std/number` that is 63 of 827: 40 compute
+/// these would finish with more. In `std/number` that is 63 of 839: 40 compute
 /// with numbers, and 23 are `ring` on `Mod(n)` and equations of functions. In
 /// `std/finite` and `std/graph` it is 79: 21 compute examples, and the others
 /// are about pairs, sets and tables. In `std/memory` it is 71 about its hash
@@ -137,7 +137,9 @@ fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEP
 /// (issues/small-kernel-opens-structures-first.md). In `std/world` it is 47, and 4
 /// in `std/core/source`: texts, a `match` on error numbers, and equations of loops
 /// (issues/small-kernel-repeats-shared-terms.md). `std/data/lanes`, and SHA-2 by
-/// four, have 60 for the last reason: loops over buffers and what is proved of them.
+/// four, have 70: loops that count with a word, and what is proved of them. That such a
+/// loop ends is a fact about words below 2^64, and each loop carries a copy of its proof
+/// (issues/proofs-in-definitions-as-theorems.md).
 /// AES and GCM have 92: the examples of the standards, facts about all 256 bytes,
 /// words of 128 bits, and what is proved with them.
 /// The heap in `std/memory`
@@ -149,7 +151,7 @@ fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEP
 #[test]
 fn the_rest_of_std_in_the_small_kernel() {
     let done: Vec<_> = MATHEMATICS.into_iter().chain(["std/category", "std/cost"]).collect();
-    check("std", &["std"], &done, 5_000_000, 827)
+    check("std", &["std"], &done, 5_000_000, 839)
 }
 
 /// What `omega` proves about a shift. The small kernel would never finish if it
