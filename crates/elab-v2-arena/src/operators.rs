@@ -344,7 +344,60 @@ impl Elab<'_, '_> {
     /// counts as one.
     pub(super) fn measure(&mut self, i: Index, d: usize) -> Result<E> {
         let e = match self.tried(|el| el.check(i, E::NAT, d))? { Ok(x) => return Ok(x), Err(e) => e };
-        self.tried(|el| el.position(i, d))?.map_err(|_| e)
+        if let Ok(x) = self.tried(|el| el.position(i, d))? { return Ok(x) }
+        if let Ok(x) = self.tried(|el| el.size(i, d))? { return Ok(x) }
+        self.tried(|el| el.sizes(i, d))?.map_err(|_| e)
+    }
+
+    /// `xs + ys` and `xs - ys`, of values that count as numbers.
+    fn sizes(&mut self, i: Index, d: usize) -> Result<E> {
+        let (symbol, a, b) = match self.ast[i].kind {
+            X::Group(x) => return self.measure(x, d),
+            X::Binary(Binary::Add, a, b) => ("+", a, b),
+            X::Binary(Binary::Sub, a, b) => ("-", a, b),
+            _ => return Err("expected a sum".into()),
+        };
+        let given = [self.measure(a, d)?, self.measure(b, d)?];
+        self.nat_arithmetic(symbol, given, b, d)?.ok_or_else(|| "expected a sum".into())
+    }
+
+    /// The size of a value of a recursive type: how many constructors with parts
+    /// of the same type it is made of. For a list that is its length.
+    fn size(&mut self, i: Index, d: usize) -> Result<E> {
+        const WHY: &str = "expected a recursive type";
+        let (x, ty) = self.infer(i, d)?;
+        let ty = self.a.whnf(self.module, ty, d)?;
+        let (Global(id, ls), params) = self.a.head_args(ty) else { return Err(WHY.into()) };
+        let family = self.module.families.get(&id).ok_or(WHY)?;
+        // A field that is a function has no end of parts.
+        ensure(family.recursive() && family.members == 1 && family.indices == 0 && !family.co
+            && family.ctors.iter().all(|c| c.children.iter().all(|c| c.2 == 0)), WHY)?;
+        let zero = self.a.levels.put(k::LevelExpr::zero())?;
+        let rec = self.a.levels.rec(family.rec, ls, zero)?;
+        let rec = self.a.put(rec)?;
+        let mut size = self.a.apply(rec, &params)?;
+        let motive = self.a.put(Lam(ty, E::NAT))?;
+        size = self.a.put(App(size, motive))?;
+        for (k, shape) in family.ctors.iter().enumerate() {
+            let start = self.ctx.len();
+            let fields = self.a.fields(self.module, family.first_ctor() + k as u32, ls, &params)?;
+            self.push_fields(fields, shape.fields)?;
+            for _ in &shape.children { self.ctx.push((None, E::NAT)); }
+            let mut sum = self.a.put(Zero)?;
+            for i in 0..shape.children.len() as u32 {
+                let part = self.a.put(Var(i))?;
+                sum = if i == 0 { part } else {
+                    let add = self.module.operations().ok_or(omega::MISSING_ARITHMETIC)?[0];
+                    let add = self.a.put(Global(add, 0))?;
+                    self.a.apply(add, &[part, sum])?
+                };
+            }
+            if !shape.children.is_empty() { sum = self.a.put(Succ(sum))?; }
+            let minor = self.a.bind(&self.ctx[start..], sum)?;
+            self.ctx.truncate(start);
+            size = self.a.put(App(size, minor))?;
+        }
+        self.a.put(App(size, x))
     }
 
     pub(super) fn negated(&mut self, a: Index, expected: Option<E>, d: usize) -> Result<(E, E)> {

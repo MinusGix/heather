@@ -427,7 +427,7 @@ impl<'a> Unit<'a> {
                 }
             }
             let loops = rows.len() - before;
-            let measured = ast.syntax.iter().any(|s| matches!(s, s::Surface::Decreases(root, _) if *root == id));
+            let measured = ast.has_equation(id);
             let given = || h.params.iter().filter_map(|p| defaults.get(&p.kind.ty));
             let tactics: Vec<_> = given().filter_map(|&x| Some(default_tactic(&ast, x)?.to_owned())).collect();
             if !tactics.is_empty() { runs.push((ast[h.name.kind], tactics)); }

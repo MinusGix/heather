@@ -20,6 +20,13 @@ pub(super) struct Support {
     pub nat_lt_wf: u32,
 }
 
+/// How the error starts if a measure is no number.
+pub(super) const NO_NUMBER: &str = "decreases measure must have type Nat";
+/// The measure works, and nothing was to be declared.
+pub(super) const DRY: &str = "a measure was found";
+/// How the error starts if a measure isn't known to get smaller.
+pub(super) const NOT_SMALLER: &str = "decreases proof failed";
+
 pub(super) fn has_decreases(ast: &s::Ast<'_>) -> bool {
     ast.syntax.iter().any(|x| matches!(x, s::Surface::Decreases(..) | s::Surface::LoopMeasure(..)))
 }
@@ -339,20 +346,17 @@ impl Module {
         ensure(!ast[root].kind.instance, "instance decreases is not supported")?;
         ensure(!h.params.is_empty(), "decreases requires at least one parameter")
             .map_err(|e| e.at(h.name.span))?;
-        for p in &h.params {
-            ensure(p.kind.mode != Mode::Mut, "mut parameter with decreases is not supported yet")
-                .map_err(|e| e.at(p.span))?;
-        }
+        let theorem = matches!(ast[root].kind.item, s::Item::Theorem(..));
         let name = self.qualified(ast[h.name.kind]).into_owned();
         self.fresh(&name).map_err(|e| e.at(h.name.span))?;
         let eq_name = format!("{name}_eq");
-        self.fresh(&eq_name).map_err(|mut e| {
-            e.message = format!("`{name}` uses `decreases`, which generates the equation `{eq_name}`, \
-                but this module already declares that name");
+        if !theorem { self.fresh(&eq_name).map_err(|mut e| {
+            e.message = format!("the recursion of `{name}` ends because a number gets smaller, and such a function comes with the equation `{eq_name}`. \
+                This module already declares that name");
             e.at(h.name.span)
-        })?;
+        })?; }
         let step_name = format!("{name}#step");
-        self.fresh(&step_name).map_err(|e| e.at(h.name.span))?;
+        if !theorem { self.fresh(&step_name).map_err(|e| e.at(h.name.span))?; }
 
         let fn_str = ast[h.name.kind];
 
@@ -380,7 +384,7 @@ impl Module {
 
         let result = prepared.and_then(|(laws, sup)| {
             let batch = self.elaborate_decreases(
-                ast, h, ret_expr, body_expr, measure_expr, fn_str,
+                ast, h, theorem, ret_expr, body_expr, measure_expr, fn_str,
                 &laws, sup, scratch,
             )?;
             // Arena rejection must take the same rollback path as K1
@@ -392,8 +396,9 @@ impl Module {
             }
             let (eq, others) = batch.decls.split_last().unwrap();
             for decl in others { omega::replay(&mut db, decl, crate::CERTIFICATE_GAS)?; }
-            omega::replay(&mut db, eq, crate::CERTIFICATE_GAS).map_err(|e|
-                err_at(ast[body_expr].span, format!("arena rejected {eq_name}: {e:?}")))?;
+            omega::replay(&mut db, eq, crate::CERTIFICATE_GAS).map_err(|e| if theorem { Error::kernel(e, crate::REJECTED).at(ast[body_expr].span) } else {
+                err_at(ast[body_expr].span, format!("arena rejected {eq_name}: {e:?}")) })?;
+            ensure(!self.dry, DRY)?;
             Ok(batch)
         });
 
@@ -458,6 +463,13 @@ impl Module {
             accept(Checked::Term(CheckedTerm { decl: d, univ_params: universes }));
         }
 
+        if theorem {
+            self.record_params(first..first + 1, universes);
+            let ty = self.db.borrow().decl_type(first).map_err(|_| "missing theorem")?;
+            self.grind.publish(self.db.get_mut(), first, ty);
+            self.register(&name, first, modes);
+            return self.declare_notation(ast, h, first)
+        }
         let step_id = first + 2 * loops.len() as u32;
         let fn_id = step_id + 1;
         self.record_params(step_id..fn_id + 3, universes);
@@ -476,6 +488,7 @@ impl Module {
         &mut self,
         ast: &s::Ast<'_>,
         h: &s::Header,
+        theorem: bool,
         ret_expr: Index,
         body_expr: Index,
         measure_expr: Index,
@@ -494,11 +507,10 @@ impl Module {
         let mut el = Elab::new(ast, self, arena, ctx, children);
         el.naming = Some((h.name.kind, "declaration"));
 
-        // The caller refused `mut`, so this only allows `&mut`.
-        let _ = el.header(h, true)?;
+        let _ = el.header(h, !theorem)?;
         let k = h.params.len();
-        let (mut ret_ty, _) = el.ty(ret_expr, 0)?;
-        let lends = Lends::of(ast, &h.params, ret_expr);
+        let mut ret_ty = if theorem { el.claimed(ret_expr, &h.params)? } else { el.ty(ret_expr, 0)?.0 };
+        let lends = if theorem { None } else { Lends::of(ast, &h.params, ret_expr) };
         if let Some(lends) = &lends {
             ret_ty = el.returned(ret_ty, lends.answers(), &el.lent_params(&h.params))?;
             el.own = Some((h.name.kind, lends.clone()));
@@ -506,7 +518,7 @@ impl Module {
         let measure_ty = el.measure(measure_expr, 0).map_err(|e| {
             Box::new(Error {
                 span: if e.span.end == 0 { ast[measure_expr].span } else { e.span },
-                message: format!("decreases measure must have type Nat: {}", e.message),
+                message: format!("{NO_NUMBER}: {}", e.message),
                 resource: e.resource, shown: None,
             })
         })?;
@@ -528,17 +540,21 @@ impl Module {
         let name = h.name.kind;
         let hidden = h.params.iter().any(|p| p.kind.name.kind == name);
         el.measured = Some(Measured { header: h, measure: measure_ty });
-        el.naming = Some((h.name.kind, "function"));
+        el.naming = Some((h.name.kind, if theorem { "theorem" } else { "function" }));
+        el.a.itself = Some((ast[name].to_owned(), k));
+        el.proving = theorem;
         el.facts.push(k);
         el.ctx.push(((!hidden).then_some(name), callback));
         let expected = el.a.shift(ret_ty, 1)?;
-        let body = el.check_body(body_expr, expected, &h.params, lends.as_ref())?;
+        let changing = if theorem { el.changing_proof(body_expr, expected, &h.params)? } else { None };
+        let body = match changing { Some(x) => x, None => el.check_body(body_expr, expected, &h.params, lends.as_ref())? };
         el.resolve()?;
         el.all_filled()?;
+        ensure(!el.module.has_holes(), crate::HAS_HOLE)?;
 
         let universes = el.a.levels.generalize()?;
         let mut found = std::mem::take(&mut el.loops);
-        let loops = el.module.named_loops(ast, h, &el.module.qualified(fn_str), body_expr, &mut found, el.a)?;
+        let loops = if theorem { vec![] } else { el.module.named_loops(ast, h, &el.module.qualified(fn_str), body_expr, &mut found, el.a)? };
         // From here on each loop is its name.
         let mut names = HashMap::default();
         let mut export = |x: E, names: &mut HashMap<E, KE>| -> Result<KE> {
@@ -584,6 +600,14 @@ impl Module {
         // Build f#step declaration and check it in state.env.
         let mut step_doms = doms_k.clone();
         step_doms.push(rec_ty_k.clone());
+        if theorem {
+            // Nothing unfolds a proof, so it is one declaration with no equation.
+            let step = kbind(&step_doms, step_body_k, true);
+            let (body, _) = wrapper(sup, laws.lt, whole, &doms_k, &ret_k, &measure_k, step)?;
+            let decl = k::Decl::Def { univ_params: universes, ty: kbind(&doms_k, ret_k, false), body: kbind(&doms_k, body, true), reducible: false };
+            let modes = h.params.iter().map(|p| Parameter::named(p.kind.mode.calling(), ast[p.kind.name.kind])).collect();
+            return Ok(Batch { decls: vec![decl], first, universes, modes, loops })
+        }
         let step_ret_k = kshift(&ret_k, 1)?;
         let step_decl = k::Decl::Def {
             univ_params: universes,

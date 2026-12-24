@@ -66,7 +66,7 @@ fn several_values_are_still_checked() {
     // It is enough that one of the values gets smaller.
     accept(&format!("{LIST}{}", r#"fn f(xs, ys: L<Nat>) -> Nat { match (xs, ys) { (cons(_, _), cons(_, r)) => Succ(f(xs, r)), _ => 0 } }
         theorem t(a, b: Nat, xs, ys: L<Nat>): f(cons(a, xs), cons(b, ys)) == Succ(f(cons(a, xs), ys)) { Refl() }"#));
-    refuse(&format!("{LIST}{}", r#"fn f(xs, ys: L<Nat>) -> Nat { match (xs, ys) { (cons(_, _), cons(_, r)) => f(xs, ys), _ => 0 } }"#), "expected recursive child");
+    refuse(&format!("{LIST}{}", r#"fn f(xs, ys: L<Nat>) -> Nat { match (xs, ys) { (cons(_, _), cons(_, r)) => f(xs, ys), _ => 0 } }"#), "None of these gets smaller at each call: `xs`, `ys` and `xs + ys`");
 }
 
 #[test]
@@ -407,8 +407,10 @@ fn recursion_on_parts_of_parts() {
             node(node(a, b), many(k)) => sum(count(1, a), sum(count(acc, b), count(7, k(3)))),
             node(_, r) => count(acc, r), many(k) => count(acc, k(acc)), leaf => acc } }
         theorem c: count(5, node(node(leaf, leaf), many(|n| leaf))) == 13 { Refl() }"));
-    refuse(&format!("{types}fn wrong(x: List<Nat>) -> Nat {{ match x {{ cons(a, cons(b, rest)) => wrong(cons(a, rest)), _ => 0 }} }}"),
-        "expected structural argument");
+    // This list isn't a part, but it is shorter.
+    accept(&format!("{types}fn shorter(x: List<Nat>) -> Nat {{ match x {{ cons(a, cons(b, rest)) => shorter(cons(a, rest)), _ => 0 }} }}"));
+    refuse(&format!("{types}fn wrong(x: List<Nat>) -> Nat {{ match x {{ cons(a, cons(b, rest)) => wrong(cons(a, cons(a, rest))), _ => 0 }} }}"),
+        "nothing shows that the recursion ends. `x` doesn't get smaller at each call");
 }
 
 const LOGIC: &str = "struct And<P, Q> { left: P, right: Q } inductive Or<P, Q> { inl(p: P), inr(q: Q) }

@@ -911,7 +911,7 @@ fn declared_names(ast: &s::Ast<'_>, scope: &str, id: s::DeclId) -> Vec<String> {
             if let Item::Fn(_, _, body) = &decl.item && !decl.instance {
                 names.extend(Module::loop_names(ast, *body).into_iter().map(|inner| format!("{name}::{inner}")));
             }
-            if ast.syntax.iter().any(|s| matches!(s, s::Surface::Decreases(root, _) if *root == id)) {
+            if ast.has_equation(id) {
                 names.extend(["#step", "#agrees", "_eq"].map(|end| format!("{name}{end}")));
             }
             names

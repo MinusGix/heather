@@ -1,0 +1,177 @@
+// A declaration can call itself wherever the calls end.
+import std::core;
+import std::num;
+import std::data;
+import std::word;
+
+// On a part of a parameter. The `match` can stand anywhere in the body, and the
+// function computes as if it were the whole one.
+fn sum(n: ℕ) → ℕ {
+    Succ(match n {
+        Zero => 0,
+        Succ(k) => sum(k)
+    })
+}
+
+theorem sum_next(n: ℕ): sum(Succ(n)) = Succ(sum(n)) { Refl() }
+
+fn halves(n: ℕ) → ℕ {
+    let r := match n {
+        0 => 0,
+        1 => 0,
+        l + 2 => Succ(halves(l))
+    };
+    r
+}
+
+theorem halves_next(n: ℕ): halves(Succ(Succ(n))) = Succ(halves(n)) { Refl() }
+
+fn added(xs, ys: List<ℕ>) → List<ℕ> {
+    let more := 1;
+    match (xs, ys) {
+        (Cons(x, r), Cons(y, s)) => Cons(x + y + more, added(r, s)),
+        _ => []
+    }
+}
+
+theorem added_ex: added([1, 2], [3, 4, 5]) = [5, 7] { Refl() }
+
+// What isn't smaller can change on the way.
+fn counted(n, so_far: ℕ) → ℕ {
+    let next := so_far + 1;
+    match n {
+        0 => next,
+        k + 1 => counted(k, next)
+    }
+}
+
+theorem counted_ex: counted(3, 0) = 4 { Refl() }
+
+inductive Tree {
+    Leaf,
+    Node(left: Tree, value: ℕ, right: Tree)
+}
+
+fn Tree::total(t: Tree) → ℕ {
+    1 + match t {
+        Leaf => 0,
+        Node(l, x, r) => l.total() + x + Tree::total(r)
+    }
+}
+
+theorem Tree::positive(t: Tree): t.total() ≠ 0 {
+    have start: 0 = 0 := Refl();
+    match t {
+        Leaf => by omega,
+        Node(l, x, r) => {
+            have h := Tree::positive(l);
+            by omega
+        }
+    }
+}
+
+// The parameter with the parts can be one that the calls find out.
+theorem found({ n: ℕ }, h: 0 ≤ n): 0 = 0 {
+    match n {
+        0 => Refl(),
+        k + 1 => found(nonneg(k))
+    }
+}
+
+// A number that gets smaller is found.
+fn half(n: ℕ) → ℕ { if 1 < n { half(n - 2) + 1 } else { 0 } }
+
+theorem half_ex: half(9) = 4 { Refl() }
+
+theorem half_twice(n: ℕ): 2 * half(n) ≤ n {
+    rw(half_eq(n));
+    if 1 < n {
+        have h := half_twice(n - 2);
+        by omega
+    } else { by omega }
+}
+
+fn up(i, n: ℕ) → ℕ { if i < n { up(i + 1, n) } else { i } }
+
+fn upto(i, n: ℕ) → ℕ { if i ≤ n { upto(i + 1, n) } else { i } }
+
+fn common(a, b: ℕ) → ℕ { if b = 0 { a } else { common(b, a % b) } }
+
+theorem common_ex: common(12, 18) = 6 { Refl() }
+
+fn first_from(low, high: ℕ, f: ℕ → Bool) → ℕ {
+    if low < high {
+        let middle := (low + high) / 2;
+        if f(middle) { first_from(low, middle, f) } else { first_from(middle + 1, high, f) }
+    } else { low }
+}
+
+theorem first_ex: first_from(0, 50, λ x => leb(50, x * x)) = 8 { Refl() }
+
+fn digits(n: ℕ) → List<ℕ> { if n < 10 { [n] } else { Cons(n % 10, digits(n / 10)) } }
+
+fn down(n: u64) → ℕ { if n == 0 { 0 } else { down(n - 1) + 1 } }
+
+// The size of a value is a number too, and so is the sum of two.
+fn merged(xs, ys: List<ℕ>) → List<ℕ> {
+    match (xs, ys) {
+        (Nil, ys) => ys,
+        (xs, Nil) => xs,
+        (Cons(x, r), Cons(y, s)) => if x ≤ y { Cons(x, merged(r, Cons(y, s))) } else { Cons(y, merged(Cons(x, r), s)) }
+    }
+}
+
+theorem merged_ex: merged([1, 4], [2, 3]) = [1, 2, 3, 4] { Refl() }
+
+fn turned(s, t: Tree) → Tree {
+    match s {
+        Leaf => t,
+        Node(l, x, r) => Node(turned(t, r), x, l)
+    }
+}
+
+fn spine(t: Tree) → ℕ {
+    match t {
+        Leaf => 0,
+        Node(Node(a, x, _), _, c) => spine(Node(a, x, c)) + 1,
+        Node(Leaf, _, c) => spine(c)
+    }
+}
+
+// Or it is written down.
+fn Tree::parts(s, t: Tree) → ℕ decreases s + t {
+    match s {
+        Leaf => 0,
+        Node(l, _, r) => match t {
+            Leaf => 1,
+            Node(a, _, _) => Tree::parts(a, l) + r.parts(t)
+        }
+    }
+}
+
+theorem up_to(i, n: ℕ, h: i ≤ n): up(i, n) = n decreases n - i {
+    rw(up_eq(i, n));
+    if i < n { up_to(i + 1, n, by omega) } else { by omega }
+}
+
+// A parameter that changes before the call.
+fn lower(mut n: ℕ) → ℕ {
+    if n = 0 { 0 } else {
+        n = n - 1;
+        lower(n)
+    }
+}
+
+// The full name of a function is the function itself, and so is a method.
+fn T::half(n: ℕ) → ℕ {
+    match n {
+        Succ(Succ(k)) => Succ(T::half(k)),
+        _ => 0
+    }
+}
+
+theorem T::half_ex: T::half(9) = 4 { Refl() }
+
+fn Nat::steps(n: ℕ) → ℕ decreases n { if 1 < n { (n / 2).steps() + 1 } else { 0 } }
+
+theorem steps_ex: (100).steps() = 6 { Refl() }
