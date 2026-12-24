@@ -40,16 +40,16 @@ A small change in another area is fine if you say so in the commit. For a large 
 
 ## Order
 
-`master` moves to a commit of `claude/next` when GitHub's full run on it is green. In `claude/next` since the last one, 24 December 14:00 UTC: ownership in `lib/native/owning` with its operations in the compiler's
-language, the running time of compiled code, fast 64-bit division by a constant, `Native::unguessable`, `copy_over` as one instruction, Kruskal's algorithm, RSA with keys, and a heap that compiles.
+`master` moves to a commit of `claude/next` when GitHub's full run on it is green. In `claude/next` since the last one, 24 December 14:30 UTC: ownership in `lib/native/owning` with a check that reads the compiler's own code, the running time of compiled code,
+fast 64-bit division by a constant, `heather build --report`, routines with any number of results, Kruskal's algorithm, RSA with keys, the finished notation (signs for sets, `∀ i < n`, `h.symm`, `h.trans(g)`), and files, a terminal and a clock.
 
 Next in line, each when its session says that it is ready:
 
-1. `claude/outside-world`: files, the terminal and the clock. And `claude/object-files`: `fn main` as a program without C. The second one to be merged takes in the first.
-2. `claude/memory-model`: the heap asks Linux to move pages.
-3. `claude/array`: `[A; n]` is `Array<A, n>`. Then `claude/matrices` with `solve`, the inverse and the determinant, and after that one type for a matrix.
-4. `claude/blissful-goodall-qb1x8u`: `==` and `by decide` for one's own types, and recursion wherever it ends.
-5. Signs for sets, then `if` with a proposition, `∀ i < m` and `h.symm` (notation).
+1. `claude/more-instructions`: a program from source with vector registers. It also takes away a sketch that doesn't check in `claude/next`, so `master` waits for it.
+2. `claude/costs`: loops without a proof, calls, recursion, and a machine with a cache.
+3. `claude/object-files`: `fn main` as a program without C.
+4. `claude/memory-model`: the heap asks Linux to move pages.
+5. `claude/array`: `[A; n]` is `Array<A, n>`. Then `claude/blissful-goodall-qb1x8u` (`==` and `by decide` for one's own types, recursion wherever it ends), and `claude/matrices` with `solve`, the inverse and the determinant. After that one type for a matrix, and one kind of sum.
 6. The names `f::native`, by a script, after object files.
 7. The change of the small kernel that finishes half of what is left, after its review and with Minus's yes.
 8. The spelling pass over `lib/`. No other branch may have open changes there.
