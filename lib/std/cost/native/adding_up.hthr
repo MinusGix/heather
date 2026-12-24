@@ -35,7 +35,7 @@ import std::word;
 import native::code;
 import native::forms;
 import native::native;
-import native::op;
+import native::op::{ Native::Op, Native::takes };
 import native::program;
 import native::scope;
 import native::table;
@@ -65,12 +65,41 @@ namespace Native {
 
     fn line_of(w: Width, from: ℕ → ℕ, i: u64) → ℕ { (from(0) + bytes(w) * i.toNat()) / 64 }
 
+    // The line that an operation reads or writes. Every operation is here, so that a new one can't
+    // be free because nobody thought of it.
+    fn line_used(o: Op, from: ℕ → ℕ) → Vals(takes(o)) → Option<ℕ> {
+        match o {
+            load(w) => λ v => Some(line_of(w, from, v.snd.fst)),
+            store(w) => λ v => Some(line_of(w, from, v.snd.fst)),
+            word(_, _) => λ _ => None,
+            flag(_) => λ _ => None,
+            data(_, _) => λ _ => None,
+            arith(_, _) => λ _ => None,
+            unary(_, _) => λ _ => None,
+            compare(_, _) => λ _ => None,
+            shift(_, _) => λ _ => None,
+            divide(_, _) => λ _ => None,
+            high_product => λ _ => None,
+            logic(_) => λ _ => None,
+            invert => λ _ => None,
+            select(_) => λ _ => None,
+            resize(_, _) => λ _ => None,
+            signed_resize(_, _) => λ _ => None,
+            word_of_bit(_) => λ _ => None,
+            bit_of_word(_) => λ _ => None,
+            size(_) => λ _ => None,
+            prefix(_) => λ _ => None,
+            suffix(_) => λ _ => None,
+            known => λ _ => None,
+            random => λ _ => None,
+        }
+    }
+
     fn memory → CostModel<Option<ℕ>> {
         CostModel {
-            step: λ last o from => match o {
-                load(w) => λ v => touch(last, line_of(w, from, v.snd.fst)),
-                store(w) => λ v => touch(last, line_of(w, from, v.snd.fst)),
-                _ => λ _ => (last, 0),
+            step: λ last o from v => match line_used(o, from, v) {
+                None => (last, 0),
+                Some(line) => touch(last, line),
             },
             test: 0,
             constant: λ _ => 0

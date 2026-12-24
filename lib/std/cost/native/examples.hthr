@@ -57,6 +57,14 @@ namespace Native {
     // `k` up to `i`, and `i` is below `n`.
     theorem sort_time: sort_native.time_le(operations, λ xs n _ => (13 * n.toNat() + 8) * n.toNat() + 1) { sort_native.time_counted(Refl()) }
 
+    // ## Why the bounds are numbers
+    // "There is a `c` with time at most `c`" is true of insertion sort, and of every program on
+    // `u64` that ends: `n` is at most 2⁶⁴. So `O(1)` says nothing here, and `O(n²)` doesn't either.
+    // Only the number does.
+    theorem sort_grows(m, n: ℕ, h: m <= n): (13 * m + 8) * m + 1 <= (13 * n + 8) * n + 1 { add_le_mono_r(1, _, _, mul_le_mono(_, _, _, _, (by omega: 13 * m + 8 <= 13 * n + 8), h)) }
+
+    theorem sort_constant: sort_native.time_le(operations, λ _ _ _ => (13 * 2 ^ 64 + 8) * 2 ^ 64 + 1) { sort_native.time_at_most(sort_time, λ xs n _ => sort_grows(n.toNat(), _, by omega)) }
+
     // ## Half as much is left
     // Both halves of the part between `lo` and `hi` have fewer binary digits than the part.
     theorem halves(lo, hi, n: u64, on: (lo < hi && hi <= n) = true):

@@ -94,6 +94,30 @@ namespace Native {
 
     theorem NativeCode::time_by({ A: Sort }, { f: A }, n: NativeCode(A, f), { p: Prices }, { most: Bound(n.how) }, account: Each(n.how)(most, Account(p, n.routine, n.code))): n.time_le(p, most) { n.code_time_by(account) }
 
+    // ## A bound that is easier to say
+    // For all arguments, `less` is at most `most`.
+    fn Smaller({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways)) → Bound(how) → Bound(how) → Sort {
+        match how {
+            takes(T, _, _, _, _, _, _) with (rest) => λ less most => ∀ x: T, rest(x)(less(x), most(x)),
+            knows(T, _, _, _, _) with (rest) => λ less most => ∀ x: T, rest(x)(less(x), most(x)),
+            gives(_, _, _) => λ less most => less <= most,
+        }
+    }
+
+    theorem each_smaller({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways)):
+        ∀ less, most: Bound(how), ∀ K: Vals(ps) → ℕ → Sort(1), (∀ v: Vals(ps), ∀ m, n: ℕ, m <= n → K(v, m) → K(v, n)) → Smaller(how)(less, most) → Each(how)(less, K) → Each(how)(most, K)
+    {
+        match how {
+            takes(T, us, put, _, ps, _, _) with (rest) => λ less most K up le h x small => rest(x)(less(x), most(x), λ v => K(joined(us, ps)(put(x), v)), λ v => up(joined(us, ps)(put(x), v)), le(x), h(x, small)),
+            knows(T, _, _, _, _) with (rest) => λ less most K up le h x => rest(x)(less(x), most(x), K, up, le(x), h(x)),
+            gives(_, _, _) => λ less most K up le h => up((), less, most, le, h),
+        }
+    }
+
+    theorem NativeCode::time_at_most({ A: Sort }, { f: A }, n: NativeCode(A, f), { p: Prices }, { less, most: Bound(n.how) }, h: n.time_le(p, less), le: Smaller(n.how)(less, most)): n.time_le(p, most) {
+        each_smaller(n.how)(less, most, _, λ v m k le fits D clock r run => le_trans(_, _, _, fits(D, clock, r, run), le), le, h)
+    }
+
     // ## Loops that count up
     // Nothing has to be said about them. `counted_bound` is the bound if all loops in `c` count up.
     // At the start it is known of each argument that it is at most itself.
