@@ -591,3 +591,88 @@ namespace Strings {
         }, way', half))))
     }
 }
+
+theorem zero_at_most_succ(n: Nat): 0 < Succ(n) { by omega }
+
+theorem not_zero(n: Nat, h: bne(n, 0) == true): 0 < n {
+    match n generalizing (h) {
+        Zero => impossible_ft(h),
+        Succ(n) => zero_at_most_succ(n)
+    }
+}
+
+theorem is_zero(n: Nat, h: bne(n, 0) == false): n == 0 {
+    match n generalizing (h) {
+        Zero => Refl(),
+        Succ(_) => impossible_tf(h)
+    }
+}
+
+theorem to_go(f, n, c: Nat, whole: f + n == c, h: 0 < n): f < c { by omega }
+
+theorem no_more(f, n, c: Nat, whole: f + n == c, h: n == 0): f == c { by omega }
+
+namespace Strings {
+    // ## All batches
+    // How the instruction may leave the working registers: at its end, or at a view on the way from
+    // which it starts again. If nothing was done since it started, it sets the resume flag, and
+    // it doesn't do so twice.
+    inductive Halts(cx: Running, op: StringOp, sz: Size, v: View, end: Linear, first: Nat, r: Regs, m: Bytewise) {
+        finished(regs: Working(cx, partway(op, sz, v with { rip = end }, total(op, v), v.mem), r), all: Halfway(op, sz, v, total(op, v), m)),
+        paused(d: Nat, low: Le(first, d), high: Le(d, total(op, v)), regs: Working(cx, partway(op, sz, v, d, m), r), half: Halfway(op, sz, v, d, m), new: d == first → Pair<cx.env.start.systemFlags.rf == false, r.systemFlags.rf == true>)
+    }
+
+    theorem same_count({ cx: Running }, { op: StringOp }, { sz: Size }, { v: View }, { first: Nat }, { end: Linear }, { d: Nat }, { q: Regs }, run: Runs(cx, op, sz, v, first), counts: times(op) == Times::counted, now: Now(cx, op, sz, v, end, d, q), e: d == first): sameCount(q, cx.env.start) == true {
+        have same: count(q) == count(cx.env.start) = chain(count_is(op, sz, v, v with { rip = end }, d, v.mem, Regs::asUser(q), counts, Refl(), now.regs), chain(map_eq(|x: Nat| total(op, v) - x, _, _, e), flip(count_is(op, sz, v, v, first, v.mem, cx.env.start, counts, Refl(), run.began))));
+        eq_subst_r(|x: Nat| beq(count(q), x) == true, same, self_nat(count(q)))
+    }
+
+    theorem halted({ cx: Running }, { op: StringOp }, { sz: Size }, { v: View }, { first: Nat }, { end: Linear }, { d: Nat }, { q, s: Regs }, { m: Bytewise }, run: Runs(cx, op, sz, v, first), counts: times(op) == Times::counted, low: Le(first, d), high: Le(d, total(op, v)), now: Now(cx, op, sz, v, end, d, q), way: Progress(cx, op, sz, v, first, d, s, m), before: Flags, still: d == first → cx.env.start.systemFlags.rf == false): Reaches(cx, |_, r, _, m| Halts(cx, op, sz, v, end, first, r, m), StringInstr::suspend(wide(op, sz), before), Regs::asUser(q), s, m) { suspended(cx := cx, done := |_, r, _, m| Halts(cx, op, sz, v, end, first, r, m), op, covered_by(cx.own, op, sz, v, run.ready), sz, run.began.user, before, |rf, sets| Halts::paused(d, low, high, turned(m, now, cx.env.start.rip, run.began.rip, rf), way.half, |e| (still(e), sets(same_count(run, counts, now, e))))) }
+
+    theorem between(a, b, c: Nat, h: a <= b, g: b <= c, e: c == a): c == b { by omega }
+
+    // Where `code` halts, whatever the saved registers are.
+    fn End(cx: Running, op: StringOp, sz: Size, v: View, end: Linear, first: Nat) → Unit → Regs → Regs → Bytewise → Sort { |_, r, _, m| Halts(cx, op, sz, v, end, first, r, m) }
+
+    // The last batch of a cycle.
+    theorem last_batch({ cx: Running }, { op: StringOp }, { sz: Size }, { v: View }, { first: Nat }, { end: Linear }, run: Runs(cx, op, sz, v, first), counts: times(op) == Times::counted, d: Nat, q, s: Regs, m: Bytewise, some: Lt(d, total(op, v)), now: Now(cx, op, sz, v, end, d, q), way: Progress(cx, op, sz, v, first, d, s, m)): Reaches(cx, End(cx, op, sz, v, end, first), StringInstr::iterate(wide(op, sz), 0), Regs::asUser(q), s, m) {
+        have low: Le(first, d) = le_trans(first, way.at, d, way.least, way.most);
+        one_batch(cx := cx, done := End(cx, op, sz, v, end, first), run, counts, some, now, way, StringInstr::suspend(wide(op, sz)), |q', _, m', regs, all| Halts::finished(regs, all), |d', q', s', m', before, l, less, h, now', way'| halted(run, counts, le_trans(first, d, d', low, l), le_of_lt(d', _, less), now', way', before, |e| h(between(first, d, d', low, l, e))))
+    }
+
+    theorem iterated({ cx: Running }, { op: StringOp }, { sz: Size }, { v: View }, { first: Nat }, { end: Linear }, run: Runs(cx, op, sz, v, first), counts: times(op) == Times::counted, more, d: Nat, q, s: Regs, m: Bytewise, some: Lt(d, total(op, v)), now: Now(cx, op, sz, v, end, d, q), way: Progress(cx, op, sz, v, first, d, s, m)): Reaches(cx, End(cx, op, sz, v, end, first), StringInstr::iterate(wide(op, sz), more), Regs::asUser(q), s, m) {
+        match more generalizing (d, q, s, m, some, now, way) {
+            Zero => last_batch(run, counts, d, q, s, m, some, now, way),
+            Succ(more) => one_batch(cx := cx, done := End(cx, op, sz, v, end, first), run, counts, some, now, way, |before| Sem::bind(StringInstr::mayShowOldFlags(wide(op, sz), before), |_| Sem::bind(Progress::commitProgress, |_| StringInstr::iterate(wide(op, sz), more))), |q', _, m', regs, all| Halts::finished(regs, all), |d', q', s', m', before, _, less, _, now', way'| Reaches::known(cx := cx, done := End(cx, op, sz, v, end, first), q := q', q' := q', |_| Sem::bind(Progress::commitProgress, |_| StringInstr::iterate(wide(op, sz), more)), StringInstr::mayShowOldFlags(wide(op, sz), before), (), flags_kept(op, covered_by(cx.own, op, sz, v, run.ready), sz, cx.env, q', before), committed(cx := cx, done := End(cx, op, sz, v, end, first), run, now', way', |_| StringInstr::iterate(wide(op, sz), more), |s'', way''| iterated(run, counts, more, d', q', s'', m', less, now', way''))))
+        }
+    }
+
+    // The whole instruction, with a repeat prefix.
+    theorem repeated({ cx: Running }, { op: StringOp }, { sz: Size }, { v: View }, { first: Nat }, { end: Linear }, { q, s: Regs }, { m: Bytewise }, run: Runs(cx, op, sz, v, first), counts: times(op) == Times::counted, now: Now(cx, op, sz, v, end, first, q), way: Progress(cx, op, sz, v, first, first, s, m)): Reaches(cx, End(cx, op, sz, v, end, first), StringInstr::repeated(wide(op, sz)), Regs::asUser(q), s, m) {
+        let w = wide(op, sz);
+        let done = End(cx, op, sz, v, end, first);
+        let n = count(q);
+        have left: n == total(op, v) - first = count_is(op, sz, v, v with { rip = end }, first, v.mem, Regs::asUser(q), counts, Refl(), now.regs);
+        have whole: first + n == total(op, v) = chain(map_eq(|x: Nat| first + x, _, _, left), le_add(first, _, run.fits));
+        let last = Sem::bind(Sem::regs, |r| Sem::when(Regs::stepsInstructions(r), Sem::modifyRegs(|r| r with { interruptShadow = InterruptShadow::none })));
+        have quiet: (r, s: Regs, m: Bytewise) → Halts(cx, op, sz, v, end, first, r, m) → Reaches(cx, done, last, r, s, m) = |r, s, m, h| {
+            have user: r == Regs::asUser(r) = match h {
+                finished(regs, _) => regs.regs.user.switches,
+                paused(_, _, _, regs, _, _) => regs.regs.user.switches
+            };
+            eq_subst_r(|p: Regs| Reaches(cx, done, last, p, s, m), flip(user), eq_subst_r(|p: Regs| Halts(cx, op, sz, v, end, first, p, m), user, h))
+        };
+        let some = |b: Bool| Sem::bind(Sem::anyUpTo(if b { n - 1 } else { 0 }), |more| Sem::bind(StringInstr::iterate(w, more), |_| last));
+        have by_count: (b: Bool) → bne(n, 0) == b → Reaches(cx, done, Sem::when(b, Sem::bind(Sem::shows(Choice::repOutlivesCode), |goes| Sem::bind(Sem::regs, |r| some(goes && (! Regs::stepsInstructions(r)))))), Regs::asUser(q), s, m) = |b| match b {
+            true => |e| {
+                have less: Lt(first, total(op, v)) = to_go(first, n, _, whole, not_zero(n, e));
+                |goes| Reaches::look(cx := cx, mid := |_| Unit, |more| Sem::bind(StringInstr::iterate(w, more), |_| last), Sem::anyUpTo(if goes && true { n - 1 } else { 0 }), clean(run.resumes, run.fits, way), Sees::lift(_, Prog::looks_anyUpTo(done := |_| Unit, _, |_, _| ())), |more, _| Reaches::then(cx := cx, |_| last, StringInstr::iterate(w, more), Prog::runs_mono(own := cx.own, |p, s, m, h| quiet(p.snd, s, m, h), |_, _, _, h| h, StringInstr::iterate(w, more)(cx.env, Regs::asUser(q)), s, m, iterated(run, counts, more, first, q, s, m, less, now, way))))
+            },
+            false => |e| {
+                have all: first == total(op, v) = no_more(first, n, _, whole, is_zero(n, e));
+                Halts::finished(eq_subst_r(|x: Nat| Now(cx, op, sz, v, end, x, q), all, now), eq_subst_r(|x: Nat| Halfway(op, sz, v, x, m), all, way.half))
+            }
+        };
+        by_count(bne(n, 0), Refl())
+    }
+}
