@@ -167,7 +167,7 @@ impl Elab<'_, '_> {
     pub fn resolve_known(&mut self) -> Result<bool> {
         let (mut ready, mut waiting) = (vec![], vec![]);
         for goal in std::mem::take(&mut self.pending) {
-            if self.a.unsolved(goal.ty)? == 0 { ready.push(goal) } else { waiting.push(goal) }
+            if self.a.unsolved(goal.ty)? == 0 || self.finds_item(goal.ty)? { ready.push(goal) } else { waiting.push(goal) }
         }
         self.pending = ready;
         let found = !self.pending.is_empty();
@@ -176,6 +176,12 @@ impl Elab<'_, '_> {
         self.inferred = inferred;
         self.pending = waiting;
         result.map(|()| found)
+    }
+    // `Operator::Source<R, A>` for a known `R`. The instance says what `A` is.
+    fn finds_item(&mut self, class: E) -> Result<bool> {
+        let (Global(id, _), args) = self.a.head_args(class) else { return Ok(false) };
+        Ok(args.len() == 2 && self.a.unsolved(args[0])? == 0
+            && self.module.library(super::loops::SOURCE, "Operator::Source") == Some(id))
     }
     pub fn resolve(&mut self) -> Result<()> {
         let mut found = vec![];

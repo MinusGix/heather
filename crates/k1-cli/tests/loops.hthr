@@ -1,6 +1,7 @@
 // What `while` and `for` compute, in the forms that a loop can take. Checked by
 // `loops_compute_and_have_equations`.
 import std::core;
+import std::core::source;
 import std::data::list::core;
 
 // A `for` over a number, with two variables and a test in the body.
@@ -222,3 +223,55 @@ fn count(n: Nat) → Nat decreases n {
 }
 
 theorem count_value: count(4) == 1 { Refl() }
+
+// # `for x in &mut from`
+// What comes from a list is its elements, and then it is empty.
+fn take(xs: &mut List<Nat>) → Option<Nat> {
+    match xs {
+        Nil => None,
+        Cons(x, rest) => {
+            xs := rest;
+            Some(x)
+        },
+    }
+}
+
+theorem take_less(xs: List<Nat>): Source::Less(λ xs => len(xs), xs, take(xs)) {
+    match xs {
+        Nil => (),
+        Cons(_, rest) => below_next(len(rest)),
+    }
+}
+
+instance Operator::Source<List<Nat>, Nat> {
+    next := take,
+    left := λ xs => len(xs),
+    less := take_less
+}
+
+struct Two {
+    from: List<Nat>,
+    sum: Nat,
+}
+
+fn sum_up(two: &mut Two, extra: List<Nat>) → Nat {
+    let mut more := extra;
+    let mut rounds := 0;
+    for x in &mut two.from {
+        two.sum := two.sum + x;
+        rounds := rounds + 1;
+        for y in &mut more { two.sum := two.sum + y; }
+    }
+    rounds
+}
+
+theorem sum_up_does: sum_up(Two { from: [1, 2, 3], sum: 0 }, [10, 20]) = (3, Two { from: Nil, sum: 36 }) { Refl() }
+
+// For any input, the loop does what asking for one after the other does.
+fn total<R>(inst source: Operator::Source<R, Nat>, from: &mut R) → Nat {
+    let mut sum := 0;
+    for x in &mut from { sum := sum + x; }
+    sum
+}
+
+theorem total_in_turn<R>(inst source: Operator::Source<R, Nat>, from: R): in_turn(λ x sum => sum + x, from, 0) = (ended(from), (total(from)).fst) { each_in_turn(λ x sum => sum + x, from, 0) }

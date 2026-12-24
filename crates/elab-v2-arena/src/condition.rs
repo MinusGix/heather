@@ -52,7 +52,7 @@ impl Module {
             (&["while"], &["sub"]),
             (&["while"], &["Loop::repeat", "Loop::repeat_unfold", "Loop::repeat_next", "Condition::positive_if", "Condition::positive_unless"]),
             (&["mut"], &["Pair", "Pair::mk"]),
-            (&["for"], &["Loop::count", "Loop::count_unfold", "Loop::count_next", "Loop::count_by", "Loop::count_by_unfold", "Loop::count_by_next", "Operator::Count", "Nat::le_decide", "Loop::each", "Loop::each_unfold", "List"]),
+            (&["for"], &["Loop::count", "Loop::count_unfold", "Loop::count_next", "Loop::count_by", "Loop::count_by_unfold", "Loop::count_by_next", "Operator::Count", "Nat::le_decide", "Loop::each", "Loop::each_unfold", "List", "Operator::Source", "coming", "ended"]),
             (&["!", "!="], &["Bool::not", "Condition::not", "Condition::not_not"]),
             (&["&&"], &["Bool::and", "Condition::and", "Condition::left", "Condition::right", "Condition::not_both", "Or"]),
             (&["||"], &["Or", "Bool::or", "Condition::or", "Condition::not_left", "Condition::not_right"]),
@@ -147,6 +147,11 @@ impl Elab<'_, '_> {
 
     /// Apply a library declaration to its explicit arguments.
     pub(super) fn known_call(&mut self, home: &str, name: &str, given: &[(E, E)]) -> Result<(E, E)> {
+        self.library_call(home, name, given, false)
+    }
+
+    /// The same. With `all`, the other arguments are given too.
+    pub(super) fn library_call(&mut self, home: &str, name: &str, given: &[(E, E)], all: bool) -> Result<(E, E)> {
         let id = self.library(home, name)?;
         let (mut x, mut t) = self.global(id, None)?;
         let modes = self.module.modes.get(&id);
@@ -155,7 +160,7 @@ impl Elab<'_, '_> {
             if given.as_slice().is_empty() { break }
             t = self.a.whnf(self.module, t, 0)?;
             let Pi(dom, cod) = self.a.get(t) else { return Err("library arity".into()) };
-            let arg = if modes.and_then(|m| m.get(i)).is_none_or(|p| p.mode == Mode::Explicit) {
+            let arg = if all || modes.and_then(|m| m.get(i)).is_none_or(|p| p.mode == Mode::Explicit) {
                 let &(value, ty) = given.next().unwrap();
                 if let Err(e) = self.a.attempt(self.module, ty, dom, true) { return Err(self.mismatch(e, dom, ty)) }
                 value
