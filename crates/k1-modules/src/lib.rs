@@ -49,10 +49,12 @@ pub struct Declared {
 impl Declared {
     fn of(ast: &s::Ast<'_>) -> Self {
         let mut found = Self::default();
-        for decl in &ast.decls {
+        for (i, decl) in ast.decls.iter().enumerate() {
             match &decl.kind.item {
                 Item::Import(_) | Item::Namespace(..) | Item::Mutual(_) | Item::Register(..)
                 | Item::LinkedDesignation(..) => continue,
+                // `generate ext(P);` has the syntax of an axiom. The kernel checks what it makes.
+                Item::Axiom(..) if !matches!(derive_wire::request(ast, s::DeclId(i as u32)), Ok(None)) => {}
                 Item::Axiom(h, _) => found.axioms.push(ast[h.name.kind].to_owned()),
                 _ => {}
             }
@@ -497,6 +499,9 @@ fn state(ast: &mut s::Ast<'_>, id: s::DeclId, known: Option<(u16, &Expr)>) {
         for p in &h.params {
             let Node::Pi(domain, rest) = &**ty else { return };
             ty = rest;
+            // `M` in `<M: Monoid>` is a type too, and its universe can't be
+            // written beside the class. In `<n: Nat>` the domain is no sort.
+            if p.kind.generic && p.kind.mode == s::Mode::Annotated && matches!(&**domain, Node::Sort(_)) { return }
             if matches!(ast[p.kind.ty].kind, s::Expr::InferredSort) {
                 if matches!(&**domain, Node::Sort(l) if *l == k::LevelExpr::zero()) {
                     small.push(p.kind.ty);
@@ -906,7 +911,7 @@ fn canonical_hash(slots: &[Symbol],
 
 /// Part of every key in the cache. It changes when the elaborator may
 /// produce something else for the same text.
-const KEY: &[u8] = b"K1DB/modules14/notation-and-objects-1";
+const KEY: &[u8] = b"K1DB/modules16/notation-objects-generate-1";
 
 /// The folders of a cache.
 const SEGMENTS: &str = "segments";
