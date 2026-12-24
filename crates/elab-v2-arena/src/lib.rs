@@ -1954,6 +1954,7 @@ impl<'a> Elab<'a, '_> {
             self.refuse_claim(i, goal)?;
             if let Some(x) = self.fitted(x, u, t, d)? { return Ok(x) }
             if let Some(x) = self.turned_to((x, u), t, d)? { return Ok(x) }
+            if let Some(x) = self.across_bars((x, u), t, d)? { return Ok(x) }
         }
         if !matches!(self.ast[i].kind, X::Path(_)) && let Refl(carrier, _) = self.a.get(x)
             && let Id(expected, _, _) = self.a.get(t)

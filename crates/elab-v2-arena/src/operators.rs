@@ -537,6 +537,7 @@ impl Elab<'_, '_> {
         let value = self.infer(xs, d)?;
         let (found, _) = self.access("Index", ["within", "get"], value, xs, i, d)?;
         let proof = self.inside(found.bound, i, d)?;
+        let proof = self.a.put(MkSquash(found.bound, proof))?;
         let x = self.a.put(App(found.run, proof))?;
         Ok((self.a.beta(x)?, found.item))
     }
@@ -551,6 +552,7 @@ impl Elab<'_, '_> {
         let now = self.infer(xs, d)?;
         if now.0 != old.0 { (found, _) = self.access("Store", names, now, xs, i, d)?; }
         let proof = self.inside(found.bound, i, d)?;
+        let proof = self.a.put(MkSquash(found.bound, proof))?;
         let x = self.a.apply(found.run, &[v, proof])?;
         self.a.beta(x)
     }

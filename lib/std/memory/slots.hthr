@@ -32,7 +32,7 @@ namespace Slots<A, n: Nat> {
 
     fn get(self: Slots<A, n>, i: Nat, h: self.Written(i)) → A { Option::get(self.look(i), h) }
 
-    fn set(self: &mut Slots<A, n>, i: Nat, x: A, h: i < n := by omega) {
+    fn set(self: &mut Slots<A, n>, i: Nat, x: A, h: ∥i < n∥ := by omega) {
         self := Slots { slots: replace(self.slots, i, Some(x)), size: Squash::mk(List::size_replace(self.slots, i, Some(x), self.has_size())) };
     }
 

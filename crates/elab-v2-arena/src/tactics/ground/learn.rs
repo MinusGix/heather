@@ -491,7 +491,8 @@ impl Ground<'_, '_, '_> {
                 inner = guards.len();
             }
             let theorem = matches!(self.el.a.get(x), N::App(..)) && self.is_opaque(x);
-            todo.extend(self.el.a.get(x).children().map(|y| (y, inner, theorem)));
+            // An equation is of no use inside a proof in bars.
+            todo.extend(self.telling(x)?.map(|y| (y, inner, theorem)));
         }
         Ok(None)
     }
@@ -633,7 +634,7 @@ impl Ground<'_, '_, '_> {
             if let Some(e) = self.next_redex(s, prop, &mut done)? {
                 let motive = self.motive(e.ty, e.left, e.left, prop)?;
                 proof = self.el.a.put(N::J(motive, proof, e.proof))?;
-                prop = self.swapped(prop, e.left, e.right)?;
+                prop = self.swapped_along(prop, e.left, e.right, e.ty, e.proof)?;
                 continue;
             }
             if let Some((call, body)) = self.unlocked(s, prop, &opened)? {
@@ -833,7 +834,7 @@ impl Ground<'_, '_, '_> {
             if x == part { return Ok(true) }
             if !self.may_wait_for(x, part)? || !seen.insert(x) || self.is_fixed(x, part)? { continue }
             self.el.a.tick(0)?;
-            todo.extend(self.el.a.get(x).children());
+            todo.extend(self.telling(x)?);
             todo.extend(self.blocked.get(&x));
         }
         Ok(false)
@@ -1108,8 +1109,8 @@ impl Ground<'_, '_, '_> {
         let mut goal = self.value(claim)?;
         while let Some(e) = self.next_redex(s, goal, &mut done)? {
             let back = self.turned(e.ty, e.left, e.proof)?;
-            moves.push((self.motive(e.ty, e.left, e.right, goal)?, back));
-            goal = self.swapped(goal, e.left, e.right)?;
+            moves.push((self.motive_back(&e, goal)?, back));
+            goal = self.swapped_along(goal, e.left, e.right, e.ty, e.proof)?;
             goal = self.value(goal)?;
         }
         let proof = match self.el.a.get(goal) {

@@ -23,6 +23,14 @@ fn other_arguments_still_differ() {
         ("theorem t(n: ℕ, P: n < 3 → Sort, p, q: n < 3, h: P(p)): P(q) { h }", "error: type mismatch\n"),
         ("theorem t(n: ℕ, f: (k: ℕ) → ∥k < n∥ → ℕ, i, j: ℕ, p: ∥i < n∥, q: ∥j < n∥, h: f(i, p) = 0): f(j, q) = 0 { h }", "error: type mismatch\n"),
         ("theorem t(P: ∥0 < 1∥ → Sort, p: ∥0 < 1∥, q: ∥0 < 2∥, h: P(p)): P(q) { h }", "error: type mismatch\n"),
+        // A term is shown without the proof, unless that has a name.
+        ("fn f(k, n: ℕ, h: ∥k < n∥) → ℕ { k + n } theorem t(k, n: ℕ, h: k + 1 < n): f(k, n, by omega) = 1 { by omega }", "counterexample to f(k, n, _) == 1"),
+        ("fn f(k, n: ℕ, h: ∥k < n∥) → ℕ { k + n } theorem t(k, n: ℕ, h: ∥k < n∥): f(k, n, h) = 1 { by omega }", "counterexample to f(k, n, h) == 1"),
+        ("import std::data; theorem t(xs: List<ℕ>, i: ℕ, h: i + 1 < len(xs)): xs[i] < 2 { by omega }", "counterexample to xs[i] < 2"),
+        // Only what can be tested gets out of its bars.
+        ("theorem t(P: Sort, h: ∥P∥): P { h }", "error: type mismatch\n"),
+        ("fn f(k, n: ℕ, h: ∥k < n∥) → ℕ { if k < n { k } else { 0 } } theorem small(k, n: ℕ, h: k < n): f(k, n, h) <= n { by omega } register omega small;",
+            "Take it in bars too, as `h: ∥i < n∥`"),
         ("theorem t(f: ℕ → ℕ → ℕ, k, p, q: ℕ, h: f(k, p) = 0): f(k, q) = 0 { by omega }", "error: omega: counterexample to f(k, q) == 0"),
     ]);
 }

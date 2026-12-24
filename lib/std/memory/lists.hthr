@@ -97,7 +97,7 @@ namespace List<A> {
         by omega
     }
 
-    theorem put_at_fits(xs: List<A>, { i, n: Nat }, x: A, h: i < len(xs), fits: len(xs) <= n): len(put_at(xs, i, x, h)) <= n { by omega }
+    theorem put_at_fits(xs: List<A>, { i, n: Nat }, x: A, h: ∥i < len(xs)∥, fits: len(xs) <= n): len(put_at(xs, i, x, h)) <= n { by omega }
 
     theorem replicate_fits(n: Nat, x: A): len(replicate(n, x)) <= n {
         have same: len(replicate(n, x)) = n := len_replicate(n, x);

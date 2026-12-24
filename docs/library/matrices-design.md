@@ -67,7 +67,7 @@ Minus, 2026-12-24: "We should perhaps make so Matrix requires proofs you're in b
 struct Matrix<K, m, n> { entry: (i: ℕ) → ∥i < m∥ → (j: ℕ) → ∥j < n∥ → K }
 ```
 
-**It works, and it needs three repairs of our tools, of which one is done.** It is the form to compare [the next one](#one-type-kept-as-it-is-in-memory) with. The bars are what was missing in the trial before this one: the kernel treats any two proofs of `∥i < m∥` as the same.
+**It works, and it needs three repairs of our tools, of which two are done.** It is the form to compare [the next one](#one-type-kept-as-it-is-in-memory) with. The bars are what was missing in the trial before this one: the kernel treats any two proofs of `∥i < m∥` as the same.
 
 - **One kind of sum is enough.** `K.sum_below(n, f)` hands `∥k < n∥` to `f`. The sum of the library is the same one, for an `f` that doesn't look at the proof (`sum_is_below`).
 - **It computes.** `Matrix::of` gets the bare proof of `i < m` back, since `i < m` can be tested. Products and `solve` for small systems are `Refl()`, as today. A product of lists with 8 or 10 rows takes about twice
@@ -92,7 +92,7 @@ Checking the whole trial takes about 1.7 times as long as the file with today's 
 The repairs, in the order in which they help:
 
 1. [[any-two-proofs-in-bars]] (done): the elaborator and every tactic take `f(k, p)` and `f(k, q)` for one term.
-2. [[infer-through-squash-hypothesis]]: `omega` reads and proves `∥i < n∥`. Then `A[i, k]` finds its proofs in a definition.
+2. [[infer-through-squash-hypothesis]] (done): `omega` reads and proves `∥i < n∥`. So `A[i, k]` finds its proofs in a definition.
 3. [[sum-body-knows-its-range]]: `∑ k < n, …` hands its proof on, with the one kind of sum.
 
 Two smaller ones are [[rw-changes-a-proof-in-bars]] (done: `rw(i = j)` takes the proof along) and [[nat-plus-depends-on-imports]]. Before the three, the change would make each definition longer, and it would have to be done twice.

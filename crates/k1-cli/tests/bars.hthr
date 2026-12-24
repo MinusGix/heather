@@ -1,5 +1,6 @@
 // Any two proofs of `∥P∥` are the same, so `f(k, p)` and `f(k, q)` are one term, for the elaborator
 // and for every tactic.
+import std::data;
 import std::num;
 import std::num::int::ring;
 import std::tactic::ground;
@@ -90,3 +91,73 @@ theorem moved_bound(m, n: ℕ, f: (n: ℕ) → (k: ℕ) → ∥k < n∥ → ℕ,
     rw(same);
     Refl()
 }
+
+theorem moved_by_ground(n: ℕ, f: (k: ℕ) → ∥k < n∥ → ℕ, i, j: ℕ, same: i = j, p: ∥i < n∥, q: ∥j < n∥): f(i, p) = f(j, q) { by ground }
+
+theorem moved_with_lemma(n: ℕ, f: (k: ℕ) → ∥k < n∥ → ℕ, i, j: ℕ, same: i = j, p: i < n, q: j < n): f(i, p) = f(j, q) { by ground }
+
+// Each case has another proof, and none of them gets out of its case.
+theorem moved_in_cases(n: ℕ, f: (k: ℕ) → ∥k < n∥ → ℕ, i, j: ℕ, same: i = j ∨ j = i, p: ∥i < n∥, q: ∥j < n∥): f(i, p) = f(j, q) { by ground }
+
+theorem small_same(a, b: Small, same: a.value = b.value): a = b {
+    match a {
+        Small::mk(v, p) => match b {
+            Small::mk(w, q) => { by ground }
+        }
+    }
+}
+
+// ## Between `P` and `∥P∥`
+// `P` does wherever `∥P∥` is wanted, and the other way round if `P` can be tested.
+
+theorem given({ a, b: ℕ }, s: a < b): ∥a < b∥ { s }
+
+theorem taken_out({ a, b: ℕ }, s: ∥a < b∥): a < b { s }
+
+theorem omega_reads(a, b: ℕ, s: ∥a < b∥): a < b + 1 { by omega }
+
+theorem omega_proves(a, b: ℕ, s: a < b): ∥a < b + 1∥ { by omega }
+
+theorem omega_reads_both(a, b, c: ℕ, s: ∥a < b ∧ b < c∥): ∥a + 1 < c∥ { by omega }
+
+theorem omega_reads_a_have(a, b: ℕ, s: a < b): a < b + 1 {
+    have t: ∥a < b∥ := s;
+    by omega
+}
+
+theorem ground_reads(a, b: ℕ, s: ∥a < b∥): ∥a < b + 1∥ { by ground }
+
+fn bare(k, n: ℕ, inside: k < n) → ℕ { k + n }
+
+fn found(k, n: ℕ, h: k < n) → ℕ { entry(n, k, _) }
+
+fn found_in_bars(k, n: ℕ, h: ∥k < n∥) → ℕ { bare(k, n, _) }
+
+theorem left_out(k, n: ℕ, h: k < n): ∥k < Succ(n)∥ { kept() }
+
+// ## Lists
+
+theorem place(xs: List<ℕ>, i: ℕ, p, q: i < len(xs)): at(xs, i, p) = at(xs, i, q) { Refl() }
+
+fn Sorted(xs: List<ℕ>) → Sort { ∀ j < len(xs), ∀ i <= j, xs[i] <= xs[j] }
+
+// `Sorted` finds its own proof of `i < len(xs)`, and here is another one.
+theorem from_sorted(xs: List<ℕ>, sorted: Sorted(xs), i, j: ℕ, h: j + 1 < len(xs), less: i < j): xs[i] <= xs[j] { sorted(j, by omega, i, by omega) }
+
+theorem by_a_rule_for_lists(xs: List<ℕ>, h: ∀ i < len(xs), xs[i] = 3, k: ℕ, l: k + 1 < len(xs)): xs[k] + 1 = 4 {
+    rw(h);
+    Refl()
+}
+
+theorem by_ground_for_lists(xs: List<ℕ>, h: ∀ i < len(xs), xs[i] = 3, k: ℕ, l: k + 1 < len(xs)): xs[k] + 1 = 4 { by ground(h) }
+
+theorem moved_in_a_list(xs: List<ℕ>, i, j: ℕ, a: i < len(xs), b: j < len(xs), same: i = j): xs[i] = xs[j] {
+    rw(same);
+    Refl()
+}
+
+theorem moved_in_a_list_by_ground(xs: List<ℕ>, i, j: ℕ, a: i < len(xs), b: j < len(xs), same: i = j): xs[i] = xs[j] { by ground }
+
+theorem with_an_open_place(xs: List<ℕ>, i: ℕ, there: ∥i < len(xs)∥): xs[i] = at(xs, i, there) { Refl() }
+
+theorem in_an_array(v: [ℕ; 4], i: ℕ, p, q: i < 4): v.at(i, p) = v.at(i, q) { Refl() }

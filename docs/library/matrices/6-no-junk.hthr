@@ -5,9 +5,9 @@
 // The proofs are as short as those of the library. The definitions are longer, for reasons that aren't about matrices:
 //
 //     K.sum_below(n, λ k low => A.entry(i, row, k, low) * x.at(k, low))      today
-//     ∑ k < n, A[i, k] * x[k]                                                with sum-body-knows-its-range and infer-through-squash-hypothesis
+//     ∑ k < n, A[i, k] * x[k]                                                with sum-body-knows-its-range
 //
-// A scratch build of the elaborator with a rough version of both took the short form, except where a term is an unknown function `f(k, low)`.
+// A scratch build of the elaborator with a rough version of it took the short form, except where a term is an unknown function `f(k, low)`.
 // Which proof of a bound a term has never matters: any two are the same for the elaborator, and `rw(same)` takes them along.
 import std::algebra::ring::sums;
 import std::algebra::ring::naturals;
@@ -146,7 +146,7 @@ struct Matrix<K, m: ℕ, n: ℕ> {
 // `A[i, j]`.
 instance<K, m: ℕ, n: ℕ> Operator::Index<Matrix<K, m, n>, Pair<ℕ, ℕ>, K> {
     within := λ A at => at.fst < m ∧ at.snd < n,
-    get := λ A at inside => A.entry(at.fst, Squash::mk(inside.left), at.snd, Squash::mk(inside.right))
+    get := λ A at inside => A.entry(at.fst, by omega, at.snd, by omega)
 }
 
 namespace Matrix {

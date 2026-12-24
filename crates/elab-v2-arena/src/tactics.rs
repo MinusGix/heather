@@ -93,7 +93,7 @@ impl Elab<'_, '_> {
     }
     fn run_tactic(&mut self, name: &str, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
         let (instances, types) = self.set_aside(goal)?;
-        let result = self.with_first_proofs(goal, |el, goal| el.run_alone(name, args, goal, d));
+        let result = self.without_bars(name, goal, d, |el, goal| el.with_first_proofs(goal, |el, goal| el.run_alone(name, args, goal, d)));
         self.pending.splice(0..0, instances);
         self.inferred.splice(0..0, types);
         result

@@ -317,6 +317,21 @@ impl Elab<'_, '_> {
                 if s.again.is_some() { return Ok(false) }
             }
         }
+        // `h: P` says `∥P∥`, and the other way round if `P` can be tested.
+        if !fits && unknown == 0 {
+            for k in &known {
+                *self.ctx = x.ctx.clone();
+                let Some(proof) = self.across_bars((k.value, k.ty), goal, 0)? else { continue };
+                fits = true;
+                s.picked[i] = k.name;
+                let result = self.tried(|el| {
+                    el.equate(x.hole, proof)?;
+                    ensure(el.search(s)?, "type mismatch")
+                })?;
+                if result.is_ok() { return Ok(true) }
+                if s.again.is_some() { return Ok(false) }
+            }
+        }
         s.picked[i] = None;
         // `len(xs) = ?n` says itself what `n` is.
         if x.tactic.is_some() && !fits && let Id(ty, a, b) = self.a.get(goal) && self.a.open_head(a) != self.a.open_head(b) {

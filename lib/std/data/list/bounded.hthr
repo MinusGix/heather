@@ -49,7 +49,7 @@ fn bounded_size_api<A>() → CollectionLen<BoundedList<A>> { CollectionLen::mk(b
 
 fn bounded_cap_api<A>() → CollectionCap<BoundedList<A>>(bounded_size_api<A>()) { CollectionCap::mk(|s: BoundedList<A>| s.capacity, bounded_len_le_cap<A>) }
 
-fn bounded_read_api<A>() → SeqRead<BoundedList<A>, A>(bounded_size_api<A>()) { SeqRead::mk(|s: BoundedList<A>, i: Nat, h: i < bounded_len(s)| list_at(s.contents, i, h)) }
+fn bounded_read_api<A>() → SeqRead<BoundedList<A>, A>(bounded_size_api<A>()) { SeqRead::mk(|s: BoundedList<A>, i: Nat, h: i < bounded_len(s)| at(s.contents, i, h)) }
 
 fn bounded_replace<A>(s: BoundedList<A>, i: Nat, x: A) → BoundedList<A> { BoundedList::mk(s.capacity, update(s.contents, i, |a: A| x), J(|n: Nat, e: len(s.contents) == n| n <= s.capacity, s.fit, sym(len(update(s.contents, i, |a: A| x)), len(s.contents), len_update(s.contents, i, |a: A| x)))) }
 

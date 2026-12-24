@@ -1,6 +1,6 @@
 ---
 title: ground should take a proof in bars along an equation, as rw does
-status: open
+status: closed
 labels: [tactics,ergonomics,proofs]
 area: tactics
 milestone: [math-finite]
@@ -28,3 +28,8 @@ the search finds `i` again. A variable can stand for the proof until the branch 
 `ground/rules.rs`.
 
 Done when the theorem checks.
+
+## Done (2026-12-24)
+
+`swapped_along` in `ground.rs` takes the proof along the equation, and the search doesn't look inside of it, so it doesn't
+find `i` again. The values of a structure with a proof in bars are equal too (`small_same` in `bars.hthr`).

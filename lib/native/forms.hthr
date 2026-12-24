@@ -139,9 +139,15 @@ namespace Native {
         // ## Buffers
         theorem size(w: Width, xs: List<BitVec(bits(w))>, h: small(Ty::buffer(w))(xs)): Computes(Op::size(w), (xs, ()), BitVec::ofNat(len(xs), n := 64)) { (h, Refl()) }
 
-        theorem at(w: Width, xs: List<BitVec(bits(w))>, i: BitVec(64), n: Nat, h: n < len(xs), p: BitVec::toNat(i) == n): Computes(Op::load(w), (xs, (i, ())), std::data::list::words::at(xs, n, h)) { (along(|n: Nat| n < len(xs), flip(p), h), chain(mapped(word_at(xs), p), word_at_right(xs, n, h))) }
+        theorem at(w: Width, xs: List<BitVec(bits(w))>, i: BitVec(64), n: Nat, h: ∥n < len(xs)∥, p: BitVec::toNat(i) == n): Computes(Op::load(w), (xs, (i, ())), std::data::list::words::at(xs, n, h)) {
+            have here: BitVec::toNat(i) < len(xs) := by omega;
+            (here, chain(mapped(word_at(xs), p), word_at_right(xs, n, by omega)))
+        }
 
-        theorem put_at(w: Width, xs: List<BitVec(bits(w))>, i: BitVec(64), v: BitVec(bits(w)), n: Nat, h: n < len(xs), p: BitVec::toNat(i) == n): Computes(Op::store(w), (xs, (i, (v, ()))), std::data::list::words::put_at(xs, n, v, h)) { (along(|n: Nat| n < len(xs), flip(p), h), mapped(|n: Nat| replace(xs, n, v), p)) }
+        theorem put_at(w: Width, xs: List<BitVec(bits(w))>, i: BitVec(64), v: BitVec(bits(w)), n: Nat, h: ∥n < len(xs)∥, p: BitVec::toNat(i) == n): Computes(Op::store(w), (xs, (i, (v, ()))), std::data::list::words::put_at(xs, n, v, h)) {
+            have here: BitVec::toNat(i) < len(xs) := by omega;
+            (here, mapped(|n: Nat| replace(xs, n, v), p))
+        }
 
         theorem within<A>(xs: List<A>, k: BitVec(64), n: Nat, p: BitVec::toNat(k) == n, h: leb(n, len(xs)) == true): BitVec::toNat(k) <= len(xs) { along(|n: Nat| n <= len(xs), flip(p), le_of_leb(n, len(xs), h)) }
 

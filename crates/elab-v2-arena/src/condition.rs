@@ -5,7 +5,7 @@
 use super::*;
 
 const HOME: &str = "std::core::condition";
-const BOOL: &str = "std::core::bool";
+pub(super) const BOOL: &str = "std::core::bool";
 
 #[derive(Clone)]
 enum Shape {

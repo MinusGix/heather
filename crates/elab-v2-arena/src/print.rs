@@ -843,7 +843,9 @@ impl<'a> Printer<'a> {
 
     fn applied(&mut self, head: String, args: &[(E, bool)]) -> String {
         if args.is_empty() { return head }
-        let args: Vec<_> = args.iter().map(|&(x, known)| self.value(x, 0, known)).collect();
+        // Any proof in bars does as well as another, and `_` finds one.
+        let hidden = |p: &Self, x| !p.full && !matches!(p.a.get(p.a.solved(x)), Meta(_)) && p.a.in_bars(p.m, x);
+        let args: Vec<_> = args.iter().map(|&(x, known)| if hidden(self, x) { "_".into() } else { self.value(x, 0, known) }).collect();
         format!("{head}({})", args.join(", "))
     }
 

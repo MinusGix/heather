@@ -1,6 +1,6 @@
 ---
 title: The elaborator refuses f(k, p) for f(k, q), though all proofs of ∥P∥ are the same
-status: open
+status: closed
 labels: [elaborator,ergonomics,proofs]
 area: language
 milestone: [math-finite]
@@ -68,4 +68,23 @@ All of the above checks, and trial 6 has none of its detours left. How it works 
 
 Tests: `crates/k1-cli/tests/bars.hthr`. The whole library checks in the time that it took before.
 
-Still open here: lists. `xs[i]` has a proof of `i < len(xs)` without bars.
+## Lists (2026-12-24)
+
+`at(xs, i, h)` and `put_at` take `∥i < len(xs)∥`, and so do the operations of the classes `Operator::Index` and
+`Operator::Store`. So this holds for each container with `xs[i]`: lists, arrays, buffers, vectors and slots. A proof
+without bars can still be given everywhere ([[infer-through-squash-hypothesis]]), so callers stay as they are.
+
+**What it cost the library:** 21 of 1589 files changed, with 24 lines less than before. A cold check of everything takes as long as it did (99.4 s against
+99.2 s and 100.3 s). The changes, by kind:
+
+- About 25 statements take their proof in bars, most of them in `lib/std/data/list/words.hthr` and `list.hthr`. A
+  theorem about `at(xs, i, h)` with a bare `h` works, but `_` doesn't find `h` in it: in the term that it is compared
+  with, any proof can stand.
+- `Native::Form::at` and `put_at` do so too, which are how the compiler reads `xs[i]`.
+- `at_irrel`, `IndexBound` with its six theorems, and `list_at` and `at_below`, two more names for `at`, are gone.
+
+`examples/loops-sketch/plain_search.hthr` has no `at_any`, and `Found::below` is one line. Goals show `xs[i]`, and `_` for
+a proof in bars that has no name.
+
+What still has bare proofs: the body of a loop, as in `Loop::count(m, λ i s h => …)`. A theorem that compares two loops
+needs `le_unique` for its `h: i < m` (23 uses, most in `lib/std/data/lanes`). The same change would do there.

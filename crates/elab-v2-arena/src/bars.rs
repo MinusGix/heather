@@ -3,6 +3,7 @@
 //! So two terms can be equal though each has a proof of its own inside, such as
 //! that of `i < n` in an entry of a matrix.
 use super::*;
+use super::condition::BOOL;
 
 /// What the type of a declaration says about proofs in bars.
 #[derive(Clone, Copy, Default)]
@@ -292,5 +293,83 @@ impl Arena {
         let mut ty = self.solved(ty);
         for _ in 0..n { let Pi(_, b) = self.get(ty) else { return false }; ty = self.solved(b); }
         matches!(self.get(ty), Pi(a, _) if self.one_value(module, a))
+    }
+}
+
+/// These prove a claim and leave nothing over, so they can prove it without its bars.
+const CLOSERS: &[&str] = &["omega", "ground", "ring", "field", "linarith", "positivity", "decide", "bv_decide", "compute"];
+
+/// Between `P` and `∥P∥`.
+impl Elab<'_, '_> {
+    /// `x: from` as a proof of `to`, if one of the two is the other in bars. To
+    /// get out of them, the claim needs a test.
+    pub(super) fn across_bars(&mut self, (x, from): (E, E), to: E, d: usize) -> Result<Option<E>> {
+        let (from, to) = (self.a.zonk(from)?, self.a.zonk(to)?);
+        let [a, b] = [from, to].map(|ty| self.a.whnf(self.module, ty, d));
+        match (self.a.get(a?), self.a.get(b?)) {
+            (Squash(_), Squash(_)) => Ok(None),
+            (_, Squash(claim)) if self.tried(|el| el.equate(from, claim))?.is_ok() =>
+                self.a.put(MkSquash(claim, x)).map(Some),
+            (Squash(claim), _) if self.tried(|el| el.equate(claim, to))?.is_ok() =>
+                Ok(self.recover(x, claim, d)?.map(|r| r.0)),
+            _ => Ok(None),
+        }
+    }
+
+    /// Run a tactic for the claim itself where the goal has it in bars, and with
+    /// the claims in scope that a test gets out of theirs.
+    pub(super) fn without_bars(&mut self, name: &str, goal: E, d: usize, run: impl Fn(&mut Self, E) -> Result<E>) -> Result<E> {
+        if !CLOSERS.contains(&name) { return run(self, goal) }
+        let facts = self.recovered(d)?;
+        let shown = self.a.whnf(self.module, goal, d)?;
+        if let Squash(claim) = self.a.get(shown) {
+            let by = facts.len() as u32;
+            let inner = self.a.shift(claim, by)?;
+            let proof = self.assuming(&facts, None, |el| run(el, inner))?;
+            return self.a.put(MkSquash(claim, proof))
+        }
+        if facts.is_empty() { return run(self, goal) }
+        let goal = self.a.shift(goal, facts.len() as u32)?;
+        self.assuming(&facts, None, |el| run(el, goal))
+    }
+
+    /// The claims in scope that are in bars and have a test, without them.
+    fn recovered(&mut self, d: usize) -> Result<Vec<(E, E)>> {
+        let mut facts = vec![];
+        let n = self.ctx.len();
+        let mut found = vec![];
+        for i in 0..n {
+            let ty = self.a.solved(self.ctx[i].1);
+            if !matches!(self.a.get(ty), Squash(_)) { continue }
+            let by = (n - i) as u32;
+            found.push((self.a.put(Var(by - 1))?, self.a.shift(ty, by)?));
+        }
+        for i in 0..self.lets.len() {
+            let (Some(name), depth, x, ty) = self.lets[i] else { continue };
+            let ty = self.a.solved(ty);
+            if !matches!(self.a.get(ty), Squash(_)) || self.visible(name) != Some(i) { continue }
+            let by = (n - depth) as u32;
+            found.push((self.a.shift(x, by)?, self.a.shift(ty, by)?));
+        }
+        for (x, ty) in found {
+            let Squash(claim) = self.a.get(ty) else { continue };
+            if let Some(fact) = self.recover(x, claim, d)? { facts.push(fact); }
+        }
+        Ok(facts)
+    }
+
+    /// A proof of `claim` from one with bars, if `claim` has a test.
+    fn recover(&mut self, x: E, claim: E, d: usize) -> Result<Option<(E, E)>> {
+        let claim = self.a.zonk(claim)?;
+        let ty = self.a.put(Squash(claim))?;
+        if self.a.unsolved(claim)? != 0 || !self.is_claim(claim, d)? || self.module.library(BOOL, "Squash::recover").is_none() { return Ok(None) }
+        self.tried(|el| {
+            let level = el.carrier_level(claim, d)?;
+            let sort = el.a.put(Sort(level))?;
+            let test = el.tested(claim, sort, d)?;
+            let claim = el.claim(&test)?;
+            let decision = el.decided(claim)?;
+            Ok((el.known_call(BOOL, "Squash::recover", &[decision, (x, ty)])?.0, claim.0))
+        }).map(Result::ok)
     }
 }

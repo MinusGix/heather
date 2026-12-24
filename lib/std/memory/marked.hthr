@@ -67,7 +67,7 @@ namespace Marked<A, n: Nat> {
         List::marks_replace(s.slots.slots, slot, i)
     }
 
-    fn set(self: &mut Marked<A, n>, i: Nat, x: A, h: i < n := by omega) {
+    fn set(self: &mut Marked<A, n>, i: Nat, x: A, h: ∥i < n∥ := by omega) {
         let mut marks := self.marks;
         let mut slots := self.slots;
         marks[i] := true;

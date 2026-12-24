@@ -41,4 +41,4 @@ Done when the theorem at the top checks. See also [[any-two-proofs-in-bars]].
 without bars is still refused with the message above. Tests: `moved…` in `crates/k1-cli/tests/bars.hthr`. The helper
 `term_same` of trial 6 is gone.
 
-`ground` doesn't do this yet: [[ground-carries-proofs-in-bars]].
+`ground` does this too: [[ground-carries-proofs-in-bars]].

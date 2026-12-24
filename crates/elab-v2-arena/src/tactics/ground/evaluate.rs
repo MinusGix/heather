@@ -69,23 +69,37 @@ impl Ground<'_, '_, '_> {
         if self.el.a.is_closed(g) && self.el.a.call_takes_bars(self.el.module, g) {
             match self.first.get(&g) {
                 Some(&first) => q = first,
-                // Those of a branch don't exist in another one.
-                None => if self.el.a.is_closed(p) && self.is_known_everywhere(p)? { self.first.insert(g, p); }
+                None => if let Some(everywhere) = self.is_known_here(p)? {
+                    self.first.insert(g, p);
+                    if !everywhere { self.passing.push(g); }
+                }
             }
         }
         if (f, p) == (g, q) { Ok(x) } else { self.el.a.put(N::App(g, q)) }
     }
 
-    /// Whether all variables in `x` are those of the context.
-    fn is_known_everywhere(&mut self, x: Local) -> Result<bool> {
-        let (mut todo, mut seen) = (vec![x], self.walks.start());
+    /// Forget the proofs that only existed in a branch.
+    pub(super) fn leave_branch(&mut self, passing: usize) {
+        if self.passing.len() == passing { return }
+        for g in self.passing.drain(passing..) { self.first.remove(&g); }
+        self.values.clear();
+    }
+
+    /// Whether all variables in `x` are those of the context. None if one of
+    /// them only stands for something, as the place in a motive.
+    fn is_known_here(&mut self, x: Local) -> Result<Option<bool>> {
+        if !self.el.a.is_closed(x) { return Ok(None) }
+        let (mut todo, mut seen, mut everywhere) = (vec![x], self.walks.start(), true);
         while let Some(x) = todo.pop() {
             if !self.is_open(x)? || !seen.insert(x) { continue }
             self.el.a.tick(0)?;
-            if matches!(self.el.a.get(x), N::Meta(_)) && !self.context.contains(&x) { return Ok(false) }
+            if matches!(self.el.a.get(x), N::Meta(_)) && !self.context.contains(&x) {
+                if !self.scope.contains(&x) { return Ok(None) }
+                everywhere = false;
+            }
             todo.extend(self.el.a.get(x).children());
         }
-        Ok(true)
+        Ok(Some(everywhere))
     }
 
     fn normal(&mut self, x: Local) -> Result<Local> {
