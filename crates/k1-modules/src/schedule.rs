@@ -144,12 +144,13 @@ impl<'p> Graph<'p> {
 }
 
 /// Check every module of `build.batches`, which lists imports first, except
-/// those with a receipt that nothing changed needs.
+/// those with a receipt that nothing changed needs, unless `all` are wanted.
 pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, caches: Caches<'_>,
-    receipts: HashMap<&'p str, (Hash, Option<Receipt>)>) -> Result<()>
+    receipts: HashMap<&'p str, (Hash, Option<Receipt>)>, all: bool) -> Result<()>
 {
     let mut graph = Graph::new(&build.batches, project, receipts);
     graph.consider((0..graph.order.len()).filter(|&i| graph.imports[i].is_empty()).collect());
+    if all { for i in 0..graph.order.len() { graph.want(i) } }
     let crew = Crew::new(width());
     let width = crew.width;
     let done = Done(graph.order.iter().map(|name| (*name, OnceLock::new())).collect());
