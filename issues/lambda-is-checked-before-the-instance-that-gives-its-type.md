@@ -29,4 +29,4 @@ theorem without: 0 = 0 { have x := about(0, λ a => a = a); Refl() }            
 
 ## Where it was met
 
-`Loop::keeps` (`lib/std/core/keeps.hthr`), where the kind of the loop says what a claim about it looks like. `have kept := Loop::keeps(f::loop(n), λ i now => …, …)` fails, while a stated result or `Q = …` helps. In `examples/loops-sketch/checksum.hthr` the claim of the first loop has a name of its own, `sixteens`, only to be given a second time as `Q`. Without it, what the first loop leaves still has a hole when the second one needs it.
+`Loop::keeps` (`lib/std/core/keeps.hthr`), where the kind of the loop says what a claim about it looks like. `have kept := Loop::keeps(f::loop(n), λ i now => …, …)` fails, while a stated result or `Q = …` helps. In `bench/programs/checksum/checksum.hthr` the claim of the first loop stands there twice, the second time as `Q`. Without it, what the first loop leaves still has a hole when the second one needs it.
