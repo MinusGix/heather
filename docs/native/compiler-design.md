@@ -1055,9 +1055,61 @@ between 2.0 and 5.3 million kernel steps, about a tenth of a second. The cost gr
 thirds of it is encoding, where each instruction is encoded once for its bytes and again for the test. `encodePortablyDecodes` can replace the test. As one theorem may take 10 million steps, `Refl()` does for
 about 250 bytes: `lower_bound` (451 bytes, 19 million steps, half a second) is past that until its loop is there once. So there is no need for a test of a stage in place of running it.
 
-**Not built:** the object file. It needs a second small language for the file format, with the claim that a loader which follows the format puts these bytes
-at some address in the lower half, so that `Answers` applies. `Answers` holds for every address, and the code has no relocations as long as it has no calls and tables, so the bytes of
-one routine can already be placed anywhere. Until then a C program can load the raw bytes, which is how the four functions were run.
+### The object file
+
+**Built** in [lib/native/object](../../lib/native/object), and `heather build` uses it. Questions 20 to 24, at the end of this section, are about it.
+
+`heather build` writes an ELF64 file for the linker, a header for C, and on request the proof. The parts:
+
+| Part | What it is | Trusted? |
+| --- | --- | --- |
+| `Elf::read` | the format: a function that takes a file apart into sections and symbols, or refuses it | yes, it is the specification |
+| `Elf::Linked` | what a linker and a loader make of such a file | yes, an assumption about them |
+| `object` | writes the file from names and code | no, `object_reads` says what `Elf::read` finds in it |
+| `Exported` | the claim about one function in the file | read it to know what you get |
+
+**The format is a reader, not a list of bytes.** `Elf::read` says what a file *means*, for any file that it accepts, and knows nothing of our writer. So the
+writer's theorem can't hold by both making the same mistake with a layout that only they share. The reader accepts only what it can explain: a file with
+relocations, or with a kind of section that isn't described, is refused. Accepting more later means describing more.
+
+**What the linker is assumed to do**, in words: each section that the program has in memory gets an address, its bytes are there, all of it is in the lower half of the
+addresses, and a global symbol's address is the start of its section plus the symbol's value. The code section holds what the thread may run (`Rights::Holds`).
+
+**What the theorem says.** `Exported(file, name, n)`: for all arguments of the function, whoever links and loads this file and calls the address of `name` with the arguments in
+place gets the function's result, as in `Answers` (§10). The three facts that `Answers` asks for, that the bytes are there, that they are in the lower half, and that the call goes to
+their first byte, come from `Linked`. The others stay with the caller: the stack, the return address, the buffers.
+
+**What the kernel evaluates: all of it.** For each function the kernel checks that `compile` gives these literal bytes, and once that `object` gives this literal file. Measured in its steps:
+
+| | code | steps |
+| --- | --- | --- |
+| `memcpy` | 47 bytes | 2.0 million |
+| `sum` | 92 | 3.7 |
+| `memchr` | 124 | 4.3 |
+| `memcmp` | 158 | 5.3 |
+| `lower_bound` | 451 | 19 |
+
+A theorem that evaluates a program may take 100 million steps, ten times as many as others. So there is room for about 2,500 bytes of code in one function. The reader's limit comes first
+for long chains of operations: [about 55 in a row](../../issues/native-reader-long-functions.md), or 1,000 bytes. A longer function is refused, with that reason. A file can have many functions, since each has its own theorem.
+A build of the last four functions takes 7 seconds. The compiler runs for 1.6 of them each time, and it runs twice. Most of the rest is
+[loading `lib/native`](../../issues/many-imports-rescope-names.md).
+
+So there is one kind of file, and none whose bytes were only computed by a program that nobody checked. When the compiled compiler
+runs (stage 3 below), that will be a second kind, and the output must say which one it is.
+
+**How the command does it.** First it asks the kernel for the bytes: `Native::outcome` gives the code or the reason why there is none, and `Elf::file_outcome` the file. Nothing rests on these answers.
+Then it writes a module with the literal bytes and the theorems above. The file is written only if the kernel accepts that module. `--proof <file>` keeps it, and `heather check` proves it again.
+
+**Tables, more routines and relocations** fit without a new start. A section is a name, a kind, flags and contents, and the writer takes a list of them. A table is one more section. A relocation is
+one more section that `Elf::read` accepts, and one more sentence in `Linked`: which four bytes the linker changes, and to what. A static program has segments instead of sections. It shares the header and the numbers in it, and has its own reading.
+
+**Which path a function takes** follows from its type. The old way through C knows `Nat`, `Bool` and `List<Nat>`, and this compiler machine words, `Bool` and buffers of words. So hardly any function could take
+either, and there is nothing to fall back to: one that this compiler refuses is an error that names the function and the reason, and nothing is written. Functions on `Nat` go through C until that is gone
+([the plan](../../issues/no-c-in-the-build.md)), and the output says so and that nothing is proved. All functions of one file go the same way. A function that is marked `spec fn` is refused, but one that calls
+it [isn't yet](../../issues/spec-fn-in-compiled-code.md).
+
+**The header isn't proved.** The command writes it from the convention that the proof uses, and the source gives the names. What a caller has to know is in comments: the preconditions, since C passes no proofs, and which
+buffers change. A test calls one function of each shape from C.
 
 **Agreed:** the kernel gets the compiler off the ground, and then the compiler does the work.
 
@@ -1081,6 +1133,22 @@ separate checker with its own theorem.
 
 The rest of the file (sections, symbols, start-up code) belongs to the claim too. The first target is
 an object file with an exported C function, then a static program for Linux.
+
+### Questions about object files
+
+For Minus. Each works in the recommended way today.
+
+20. **Does `heather build` still use C for functions on `Nat`?** The project that `heather new` makes has `sum(xs: List<Nat>) → Nat`, which has no machine code of its own. Today it goes through C, and the output says
+   "Nothing is proved about this object file". The other way is to refuse it now, and then a new project can't be built. *Recommended:* keep it until the new project uses machine words, with `heather run` too, and then
+   remove C at once. Nothing is added to the way through C meanwhile.
+21. **Is the proof always written beside the object file?** The kernel checks it at each build. `--proof sum.hthr` keeps it, and anybody can run `heather check` on it. *Recommended:* only on request. It is larger than the
+   object file and few will open it.
+22. **How does C see a function with several ways to return?** `memchr` returns `struct memchr_result { uint64_t way; uint64_t value; }`, and a comment says that 0 is `None` and 1 is `Some`. *Recommended:* keep the struct,
+   as it is what the registers hold, and later add an `enum` with the names of the constructors. A result that needs more than the two registers that C reads is refused.
+23. **What about a function that is too long for the kernel?** For example 60 operations in a row, or code over about 2,500 bytes. *Recommended:* refuse it, as today, until the compiled compiler runs. The other way is a file
+   with a weaker claim, and then every user has to ask which kind they have.
+24. **Who checks a precondition when C calls?** `memchr(xs, n, c)` asks for `n <= len(xs)`. A call from C with a larger `n` reads past the buffer, and the theorem says nothing about it. The header has the condition in a comment.
+   *Recommended:* leave it so. Someone who wants a test writes a Heather function that tests and returns `None`, and exports that one. Its proof covers every call.
 
 ## 13. Ownership
 
