@@ -1,24 +1,23 @@
 // The number that somebody types.
 import self::text;
 import self::lines;
+import std::data::bitvec::byte;
 import std::text::decimal;
-import std::data::list::pointwise;
+import std::data::list::mem;
 import std::tactic::ground;
-
-fn is_digit(c: u8) → Bool { b'0' <= c && c <= b'9' }
 
 // A line without its end.
 fn before_newline(line: Text) → Text {
     match line {
-        Nil => b"",
-        Cons(c, rest) => if c == Text::newline { b"" } else { Cons(c, before_newline(rest)) },
+        [] => [],
+        [c, ..rest] => if c == Text::newline { [] } else { [c, ..before_newline(rest)] },
     }
 }
 
 // Digits and nothing else, except for the end of the line.
-fn number(line: Text) → Option<Nat> {
+fn number(line: Text) → Option<ℕ> {
     let digits := before_newline(line);
-    if ! is_nil(digits) && all_bit(digits, is_digit) { Some(decimal_value(digits)) } else { None }
+    if ! is_nil(digits) && digits.all(BitVec::is_digit) { Some(decimal_value(digits)) } else { None }
 }
 
 theorem number_seven: number(b"7\n") = Some(7) { Refl() }
@@ -27,40 +26,26 @@ theorem number_maybe: number(b"seven\n") = None { Refl() }
 
 theorem number_empty: number(b"\n") = None { Refl() }
 
-theorem digit_is(d: Nat, small: d < 10): is_digit(digit(d)) = true {
-    let value := digit_value(d, small);
-    by ground(value, is_digit)
-}
-
-theorem before_newline_digits(ds: Text): all_bit(ds, is_digit) = true → before_newline(ds ++ b"\n") = ds {
+theorem before_newline_digits(ds: Text, all: ds.all(BitVec::is_digit)): before_newline(ds ++ b"\n") = ds {
     match ds {
-        Nil => λ _ => Refl(),
-        Cons(c, rest) => λ h => by ground(before_newline_digits(rest), h, is_digit, all_bit, before_newline, Text::newline, same_sound(c.toNat(), 10)),
-    }
-}
-
-theorem all_bit_append<A>(xs, ys: List<A>, f: A → Bool): all_bit(xs ++ ys, f) = (all_bit(xs, f) && all_bit(ys, f)) {
-    match xs {
-        Nil => Refl(),
-        Cons(x, rest) => by ground(all_bit_append(rest, ys, f), all_bit),
-    }
-}
-
-theorem not_nil<A>(xs: List<A>, x: A): is_nil(xs ++ [x]) = false {
-    match xs {
-        Nil => Refl(),
-        Cons(_, _) => Refl(),
-    }
-}
-
-theorem decimal_is_digits(fuel, n: Nat, room: n <= fuel): all_bit(decimal_digits(fuel, n), is_digit) = true ∧ is_nil(decimal_digits(fuel, n)) = false {
-    match fuel {
-        Zero => by ground(decimal_digits, digit_is(n, by omega), all_bit),
-        Succ(rest) => match lt_or_ge(n, 10) {
-            Inl(small) => by ground(decimal_one(Succ(rest), n, by omega), digit_is(n, small), all_bit),
-            Inr(big) => by ground(decimal_more(rest, n, big), decimal_is_digits(rest, div(n, 10), by omega), digit_is(mod(n, 10), mod_lt(n, 10, by omega)), all_bit_append, not_nil(_, _), all_bit),
+        [] => Refl(),
+        [c, ..rest] => {
+            have later := before_newline_digits(rest, by ground(all, List::all));
+            have digit := BitVec::is_digit_iff.mp((by ground(all, List::all): c.is_digit()));
+            by ground(later, digit, before_newline, Text::newline, same_sound(c.toNat(), 10))
         },
     }
 }
 
-theorem number_of_decimal(n: Nat): number(decimal(n) ++ b"\n") = Some(n) { by ground(number, decimal, decimal_is_digits(n, n, le_refl(n)), before_newline_digits(decimal(n)), decimal_roundtrip(n)) }
+theorem number_of_digits(ds: Text, some: ¬(ds = []), all: ds.all(BitVec::is_digit)): number(ds ++ b"\n") = Some(decimal_value(ds)) {
+    have line := before_newline_digits(ds, all);
+    match ds {
+        [] => match some(Refl()) {},
+        [_, .._] => by ground(number, line, all, is_nil),
+    }
+}
+
+theorem number_of_decimal(n: ℕ): number(decimal(n) ++ b"\n") = Some(n) {
+    have ⟨some, all⟩ := decimal_is_digits(n);
+    (number_of_digits(decimal(n), some, all)).trans(cong(Some, _, _, decimal_roundtrip(n)))
+}

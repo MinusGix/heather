@@ -829,8 +829,6 @@ std::world::linux::File::send_all_eq
 std::world::linux::drop_shorter
 std::world::main::ends_zero
 std::world::number::before_newline_digits
-std::world::number::decimal_is_digits
-std::world::number::digit_is
 std::world::number::number_empty
 std::world::number::number_maybe
 std::world::number::number_of_decimal
