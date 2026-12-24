@@ -208,3 +208,8 @@ fn keep_marked<A: Marked>(x, other: A) → A { if A.mark(x) = true { x } else { 
 theorem keep_marked_twice<A: Marked>(x: A): keep_marked(x, x) = x { by ground(keep_marked) }
 
 theorem rule_for_every_instance(n: Nat, xs: List<Nat>): keep_marked(n, n) = n ∧ keep_marked(xs, xs) = xs { by ground(keep_marked_twice) }
+
+// What the test on two numbers says about them, with and without an `if`.
+theorem not_one(m: ℕ, h: m < 2, e: same(m, 1) = false): m = 0 { by ground() }
+
+theorem is_one(m, n: ℕ, h: same(m + n, 1) = true): n <= 1 { by ground() }
