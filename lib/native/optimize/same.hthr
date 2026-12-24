@@ -352,6 +352,10 @@ namespace Native {
                 known => match b {
                     known => Some(Refl()),
                     _ => None
+                },
+                random => match b {
+                    random => Some(Refl()),
+                    _ => None
                 }
             }
         }
@@ -380,7 +384,8 @@ namespace Native {
                 size(w) => 670 + width_number(w),
                 prefix(w) => 680 + width_number(w),
                 suffix(w) => 690 + width_number(w),
-                known => 611
+                known => 611,
+                random => 613
             }
         }
     }

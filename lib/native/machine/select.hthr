@@ -381,6 +381,7 @@ namespace Native {
             logic(k) => two_bits(k, at_(0), at_(1), n),
             invert => just(is_bit(at_(0)), invert_desc(at_(0)), n),
             known => just(true, Desc::known(true), n),
+            random => just(is_bit(at_(0)), at_(0), n),
             select(w) => {
                 let c := select_word(at_(0), y, word_arg(at_(2)), n);
                 Chosen::mk(and_then(and_then(is_word(at_(1)), is_word(at_(2))), c.ok), c.code, c.desc, c.next, c.wrote)

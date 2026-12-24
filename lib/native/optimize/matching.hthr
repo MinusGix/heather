@@ -235,10 +235,20 @@ namespace Native {
         }
 
         namespace Graph {
+            fn or_only(f: Option<Node>, fs: List<Node>) → List<Node> {
+                match f {
+                    None => fs,
+                    Some(f) => [f]
+                }
+            }
+
+            // What the rules see of a class. A known value is that value, and not also `3 + 5`. A
+            // rule that takes constants out of a sum would take that apart again, and every test
+            // that is known to be true is in one class.
             fn forms(p: Property, c: Option<Class(p)>) → List<Node> {
                 match c {
                     None => Nil,
-                    Some(c) => c.forms
+                    Some(c) => or_only(worked_out(p, Some(c)), c.forms)
                 }
             }
 
@@ -283,12 +293,19 @@ namespace Native {
             }
         }
 
+        theorem or_only_are(g: Table<Value>, w: Value, fs: List<Node>, f: Option<Node>): MaybeIs(g, f, w) → NodesAre(g, fs, w) → NodesAre(g, Graph::or_only(f, fs), w) {
+            match f {
+                None => |_, a| a,
+                Some(_) => |i, _| (i, ())
+            }
+        }
+
         theorem forms_are(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n: Nat, w: Value, x: Table::get(g, n) == Some(w), o: Option<Class(p)>): Table::get(G.classes, n) == o → NodesAre(g, Graph::forms(p, o), w) {
             match o {
                 None => |_| (),
                 Some(c) => |q| {
                     let i = h.each(n, c, q);
-                    carry(NodesAre(g, c.forms), _, w, Option::some_inj(_, _, chain(flip(i.here), x)), i.forms)
+                    or_only_are(g, w, c.forms, _)(worked_out_is(p, g, vals, G, h, n, w, x, Some(c))(q), carry(NodesAre(g, c.forms), _, w, Option::some_inj(_, _, chain(flip(i.here), x)), i.forms))
                 }
             }
         }

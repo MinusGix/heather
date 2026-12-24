@@ -831,7 +831,8 @@ namespace Native {
             size(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
             prefix(_) => OpAgrees::mk(Refl(), λ _ => still_area(now, or_gone(Table::get(ds, xs.fst.n)), (both_true(_, _, ok)).fst)),
             suffix(_) => OpAgrees::mk(Refl(), λ _ => still_area(now, or_gone(Table::get(ds, xs.fst.n)), (both_true(_, _, ok)).fst)),
-            known => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad))
+            known => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+            random => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad))
         }
     }
 

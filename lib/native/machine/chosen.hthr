@@ -431,6 +431,15 @@ namespace Native {
         }
     }
 
+    theorem bit_not_old(next: Nat, now: Versions(), d: Desc, h: is_bit(d) = true): NotOld(next, now, d) {
+        match d generalizing (h) {
+            known(_) => (),
+            asked(_) => (),
+            held(_) => (),
+            _ => impossible_ft(h)
+        }
+    }
+
     theorem word_not_old(next: Nat, now: Versions(), d: Desc, h: is_word(d) = true): NotOld(next, now, d) {
         match d generalizing (h) {
             word(_) => (),

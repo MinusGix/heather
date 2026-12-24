@@ -28,27 +28,27 @@ Waits: more programs with a cost, such as hash tables and Dijkstra's algorithm.
 
 You read [matrix.hthr](../lib/std/linear/matrix.hthr) on 24 December. [The whole list](library/surface-plan.md#minuss-reading-of-matrixhthr-2026-12-24) has counts and your answers to 400 to 409, and [this file](library/matrices/5-after.hthr) shows most of it.
 
-#### 404. No values for places outside a matrix
+#### 404. One type for a matrix, kept as it is in memory
 
-You said: a matrix should ask for proofs that a place is inside, and no junk values. Today an entry is a function of *all* numbers, and says 0 outside:
+You said two things about matrices: no junk values outside, and that a second type `Rows` for programs is wonky. One change can do both:
 
 ```heather
-struct Matrix<K, m, n> { entry: ℕ → ℕ → K }                              // today
-fn of(rows) { Matrix { entry: λ i j => rows.get(i).unwrap_or([]).get(j).unwrap_or(0) } }
+// today: a function for proofs, and a second type for programs
+struct Matrix<K, m, n> { entry: ℕ → ℕ → K }                 // says 0 outside
+struct Rows<K, m, n> { items: List<K>, full: m * n <= len(items) }
 
-struct Matrix<K, m, n> { entry: ∀ i < m, ∀ j < n, K }                    // as you want it
-fn of(rows) { Matrix { entry: λ i j => rows[i][j] } }
+// proposed: one type, row after row in one block
+struct Matrix<K, m, n> { items: Array<K, m * n> }           // there is nothing outside
+
+fn Matrix::mul as *(A: Matrix<K, m, n>, B: Matrix<K, n, p>) → Matrix<K, m, p> {
+    Matrix::build(λ i j => ∑ k < n, A[i, k] * B[k, j])
+}
+theorem Matrix::build_at(f, i, j): (Matrix::build(f))[i, j] = f(i, j)
 ```
 
-`A[7, 9]` is refused in both, when it isn't inside. The difference is in definitions and in what a goal can show.
+`build` computes each entry once and keeps it. A proof uses `build_at` and never sees where an entry lies. [The design](library/matrices-design.md#one-type-kept-as-it-is-in-memory) has what is won and lost.
 
-The second form was tried on 24 December and lost, for three reasons. Two are weaknesses of our tools:
-
-1. **Sums.** `∑ k < n, A[i, k] * B[k, j]` needs `k < n` inside of the sum, and the library's sum gives its terms no proof. The trial had a second kind of sum. There should be one kind, and it gives the proof.
-2. **Two proofs of `k < n` are two different things to the checker,** so `A[i, k]` with one isn't `A[i, k]` with the other, and `rw` finds nothing. The kernel has a way out that the trial didn't use: a proposition in bars, `∥k < n∥`, says *that* it holds, and all proofs of it are the same.
-3. **`m + n` rows where `n + m` are expected** needs a step that changes the proofs. That is `↑A` (question 235).
-
-A new trial does the same proofs with one kind of sum and with the bars. It is a guess that this is enough. *Recommended:* if `mul_assoc`, `solve` and the determinant don't get longer, the library changes. Nothing waits for you here, except if you see it differently.
+*Recommended:* this one, if the trial shows that `mul_assoc`, `solve` and the determinant don't get longer. The trial does the same proofs with a function that asks for proofs, `entry: ∀ i < m, ∀ j < n, K`, to compare. Nothing waits for you here, except if you see it differently.
 
 For lists where nobody can know that an item is there, it is `rows.get(i).unwrap_or([])`.
 
