@@ -1,6 +1,6 @@
 # matmul: three loops, and places that are computed from two counters
 
-2026-12-24 15:57 UTC, commit a3092a424  
+2026-12-24 17:22 UTC, commit 0028481ef with changes  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,30 +10,57 @@ Cycles for one product: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 1,024 | 1.37 (1.39) | 0.77 (0.78) | 0.31 (0.31) | 0.67 (0.67) |
+| 1,024 | 1.38 (1.40) | 0.79 (0.81) | 0.25 (0.25) | 0.69 (0.69) |
 | instructions | 9.32 | 4.08 | 0.92 | 2.53 |
-| bytes of code | 576 | 151 | 131 | 2189 |
+| bytes of code | 575 | 151 | 131 | 2189 |
 
 ## Heather, `matmul_32` is measured
 
 ```heather
-// The product of two matrices of words, row by row.
+// The product of two matrices of words, row by row, and that it is the product of mathematics.
 import std::word;
 import std::data::list::buffer;
+import std::data::bitvec::loop_rule;
+import std::data::bitvec::ring;
+import std::linear::rows;
 
 // Matrices of 32 rows and 32 columns.
-fn matmul_32(to, a, b: List<u32>, room: 1024 <= len(to), p: 1024 <= len(a), q: 1024 <= len(b)) → List<u32> {
-    let mut out = Buffer::mk(to, room);
+fn matmul_32(to, a, b: Rows<u32, 32, 32>) → Rows<u32, 32, 32> {
+    have p: 1024 <= len(a.items) := a.full;
+    have q: 1024 <= len(b.items) := b.full;
+    let mut out: Buffer<u32, 1024> := Buffer::mk(to.items, to.full);
     for i in (32: u64) {
         for j in (32: u64) {
             let mut total = 0;
             for k in (32: u64) {
-                total := total + a[i * 32 + k] * b[k * 32 + j];
+                total := total + a.items[i * 32 + k] * b.items[k * 32 + j];
             }
             out[i * 32 + j] := total;
         }
     }
-    out.items
+    Rows { items: out.items, full: out.room }
+}
+
+theorem place_32(i, j: u64, low: i < 32, left: j < 32): (i * 32 + j).toNat() = i.toNat() * 32 + j.toNat() {
+    // workaround: [[omega-forgets-products-of-its-numbers]]. With 992 in sight, `omega` sees that nothing wraps.
+    have small: i.toNat() * 32 <= 992 := by omega;
+    by omega
+}
+
+// The inner loop adds up one entry of the product.
+theorem matmul_32::entry(a, b: Rows<u32, 32, 32>, i, j: u64, low: i < 32, left: j < 32):
+    Loop::run(matmul_32::loop3(a, b, a.full, b.full, i, low, j, left), (0, 0)) = (a.matrix() * b.matrix()).entry(i.toNat(), j.toNat())
+{
+    Loop::word_rule(matmul_32::loop3(a, b, a.full, b.full, i, low, j, left), Refl(), λ n total => total = ∑ k < n, a.matrix().entry(i.toNat(), k) * b.matrix().entry(k, j.toNat()), λ k total inside before => {
+        rw(before, a.item_is_entry((i * 32 + k).toNat(), i.toNat(), k.toNat(), place_32(i, k, low, inside)), b.item_is_entry((k * 32 + j).toNat(), k.toNat(), j.toNat(), place_32(k, j, inside, left)));
+        Refl()
+    }, 0, Refl())
+}
+
+// What the program computes, for the ring of the 32-bit words.
+theorem matmul_32::right(to, a, b: Rows<u32, 32, 32>): matmul_32(to, a, b).matrix() ≈ a.matrix() * b.matrix() {
+    have filled := Rows::fill_rule(matmul_32::loop(a, b, a.full, b.full), Refl(), a.matrix() * b.matrix(), place_32, matmul_32::entry(a, b), Buffer::mk(to.items, to.full));
+    filled
 }
 
 // One entry of the product.
@@ -222,7 +249,6 @@ L18:
        ·  add rsp,0x10
        ·  ret
 a call starts here:
-       ·  cld
        ·  call L9
        ·  cmp eax,0x0
        ·  jne L19
@@ -232,6 +258,7 @@ L19:
        ·  cmp eax,0x0
        ·  jne L1
           ud2
+          nop
 ```
 
 `instructions` in bench/programs.toml is 9.32 for this machine code.

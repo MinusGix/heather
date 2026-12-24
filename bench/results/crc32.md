@@ -1,6 +1,6 @@
 # crc32: a table of constants, and a load that waits for another
 
-2026-12-24 15:57 UTC, commit a3092a424  
+2026-12-24 17:22 UTC, commit 0028481ef with changes  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,11 +10,11 @@ Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 7.84 (7.84) | 7.85 (7.85) | 7.85 (7.85) | 7.85 (7.87) |
-| 524,288 | 7.93 (7.96) | 7.94 (7.95) | 7.93 (7.95) | 7.95 (7.99) |
-| 16,777,216 | 8.04 (8.09) | 8.07 (8.09) | 8.04 (8.09) | 8.02 (8.17) |
-| instructions | 9.04 | 9.03 | 9.03 | 6.55 |
-| bytes of code | 1097 | 51 | 51 | 132 |
+| 16,384 | 7.79 (8.01) | 7.97 (8.02) | 8.02 (8.03) | 8.02 (8.03) |
+| 524,288 | 8.09 (8.11) | 8.11 (8.12) | 8.11 (8.12) | 8.14 (8.15) |
+| 16,777,216 | 8.19 (8.21) | 8.23 (8.26) | 8.21 (8.31) | 8.22 (8.36) |
+| instructions | 9.03 | 9.03 | 9.03 | 6.55 |
+| bytes of code | 1091 | 51 | 51 | 132 |
 
 ## Heather, `crc32` is measured
 
@@ -98,7 +98,7 @@ Heather                                                       gcc -O2
           mov edx,0x19990951                                      1.00  add rdi,0x1
           (bad)                                                   1.00  movzx eax,al
           ins DWORD PTR es:[rdi],dx                               1.00  shr edx,0x8
-          (bad)                                                   1.00  xor edx,DWORD PTR [rax*4+0x4e3d40]
+          (bad)                                                   1.00  xor edx,DWORD PTR [rax*4+0x5e4de0]
           (bad)                                                   1.00  mov eax,edx
           hlt                                                     1.00  cmp rsi,rdi
           push 0x70                                               1.00  jne L1
@@ -107,13 +107,13 @@ Heather                                                       gcc -O2
           fs sahf                                                       nop
           xor cl,BYTE PTR [rax-0x475bf125]                    L2:
           fdivr QWORD PTR [rcx+0x1e]                                    xor eax,eax
-          jmp <_end+0xffffffffd97a6d5b>                                 ret
+          jmp <_end+0xffffffffd96a607b>                                 ret
           rcl BYTE PTR [rdi+0x9b64c2b],cl                               cs nop WORD PTR [rax+rax*1+0x0]
           mov ebp,0x77eb17c                                             nop DWORD PTR [rax]
           sub eax,0x1d91e7b8
           mov edi,0xb7106490
           sbb eax,0x6ab020f2
-          rex.W jno 4020c4 <crc32.before+0x4>
+          rex.W jno 402484 <crc32.before+0x4>
           repz fiadd WORD PTR [rcx-0x42]
           test BYTE PTR [rbp-0x2c],bh
           ficomp DWORD PTR [rdx]
@@ -192,7 +192,7 @@ L1:
           add BYTE PTR [rdi],cl
           mov gs,WORD PTR [rax-0x67e769f7]
           (bad)
-          loope 4021ac <crc32.before+0xec>
+          loope 40256c <crc32.before+0xec>
           or eax,0x3d2d7f6a
           ins DWORD PTR es:[rdi],dx
           or BYTE PTR [rdi+0x191646c],dl
@@ -221,7 +221,7 @@ L1:
           mov eax,0x887c8bbe
           mov ecx,0xdd1ddffc
           (bad)
-          repz jl 40220e <crc32.before+0x14e>
+          repz jl 4025ce <crc32.before+0x14e>
           mov WORD PTR [rbp+0x4c],fs
           (bad)
           sti
@@ -316,7 +316,7 @@ L2:
           imul ebp,DWORD PTR [rsi+0x76],0x1b
           (bad)
           (bad)
-          loopne 402351 <crc32.before+0x291>
+          loopne 402711 <crc32.before+0x291>
           ror DWORD PTR [rcx+0x10da7a5a],cl
           int3
           rex.WX frstor [rdi+0x6f]
@@ -352,7 +352,7 @@ L4:
           imul eax,DWORD PTR [rsi-0x74],0x1acb61b3
           and DWORD PTR [rsi-0x44],0xffffffa0
           shr BYTE PTR [rdi+0x25],cl
-          ss loop 4023f7 <crc32.before+0x337>
+          ss loop 4027b7 <crc32.before+0x337>
           push rdx
           xchg ebp,eax
           ja <crc32.before+0x2df>
@@ -439,7 +439,7 @@ L4:
           mov esp,0xbb9ec5a9
           fidivr WORD PTR [rdi-0x31]
           mov dl,0x47
-          jmp <_end+0x1c224618>
+          jmp <_end+0x1c123938>
           repnz mov ebp,0xbac28abd
           retf 0x9330
           mov bl,0x53
@@ -450,7 +450,7 @@ L4:
           push rdi
           ficom WORD PTR [rdi+rdi*4+0x67]
           fldenv [rbx]
-          cs jp 402509 <crc32+0x6>
+          cs jp 4028c9 <crc32+0x49>
           mov bl,0xb8
           rex.WX (bad)
           (bad)
@@ -462,10 +462,9 @@ L4:
           or al,0xc3
           sbb ebx,edi
           add eax,0x2ef8d5a
-          sub eax,0xf9058d48
-          sti
-          (bad)
-          (bad)
+          .byte 0x2d
+a call starts here:
+       ·  lea rax,[rip+0xfffffffffffffbf9]
        ·  mov ecx,0x0
        ·  mov edx,0xffffffff
        ·  cmp rcx,rsi
@@ -484,10 +483,8 @@ L6:
        ·  not edx
        ·  mov rax,rdx
        ·  ret
-a call starts here:
-       ·  cld
-       ·  jmp <crc32.before+0x400>
-          nop DWORD PTR [rax+0x0]
+          cs nop WORD PTR [rax+rax*1+0x0]
+          nop DWORD PTR [rax]
 ```
 
-`instructions` in bench/programs.toml is 9.04 for this machine code.
+`instructions` in bench/programs.toml is 9.03 for this machine code.

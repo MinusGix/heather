@@ -1,6 +1,6 @@
 # kruskal: a whole algorithm: a sort, a union-find, and a buffer that nobody gets back
 
-2026-12-24 15:57 UTC, commit a3092a424  
+2026-12-24 17:22 UTC, commit 0028481ef with changes  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,11 +10,11 @@ Cycles for one road: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 1,024 | 242.21 (244.40) | 222.70 (226.67) | 221.81 (222.10) | 203.86 (204.65) |
-| 32,768 | 367.85 (370.20) | 346.58 (348.17) | 348.32 (349.12) | 304.97 (315.54) |
-| 1,048,576 | 882.93 (920.61) | 825.08 (839.25) | 819.56 (837.96) | 725.13 (749.83) |
+| 1,024 | 246.41 (249.43) | 234.84 (237.64) | 229.49 (230.31) | 210.72 (213.19) |
+| 32,768 | 376.29 (377.35) | 359.12 (362.73) | 355.17 (357.60) | 327.45 (342.05) |
+| 1,048,576 | 895.99 (981.67) | 847.64 (897.74) | 836.19 (891.37) | 775.08 (859.61) |
 | instructions | 337.10 | 210.73 | 196.91 | 186.11 |
-| bytes of code | 3033 | 415 | 1166 | 911 |
+| bytes of code | 3032 | 415 | 1166 | 911 |
 
 The compiler refuses `kruskal`:
 
@@ -997,7 +997,6 @@ L56:
        ·  add rsp,0x48
        ·  ret
 a call starts here:
-       ·  cld
        ·  call L35
        ·  cmp eax,0x0
        ·  jne L57
@@ -1007,7 +1006,7 @@ L57:
        ·  cmp eax,0x0
        ·  jne L23
           ud2
-          nop DWORD PTR [rax+0x0]
+          nop DWORD PTR [rax+rax*1+0x0]
 ```
 
 `instructions` in bench/programs.toml is 337.10 for this machine code.

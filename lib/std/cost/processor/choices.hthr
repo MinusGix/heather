@@ -1,0 +1,57 @@
+// A jump, or a choice without one? The model says why a search wants a choice and a merge that
+// the processor can learn wants a jump.
+//
+// Both ask `x < c`, and both use the answer to say what is loaded next. With a jump the processor
+// goes on with its guess, and loads the next word early. With a choice nothing is guessed, and
+// each round waits for the load of the one before. So a choice makes the chain longer, and a jump
+// costs a wrong guess now and then:
+//
+//     cycles for a round          jump   choice
+//     search, half wrong            16       10    the choice wins
+//     merge, never wrong             2        9    the jump wins
+//
+// Measured for a merge: 2.7 with a jump and 10.4 with a choice.
+import std::cost::processor;
+import std::num;
+
+namespace Processor {
+    // A jump that is guessed `wrong` so many times in 100, after a comparison of these values. Nobody
+    // reads 9.
+    fn jump(wrong: ℕ, reads: List<ℕ>) → Step { Step { part: shift, slots: 1, takes: 1, reads: reads, gives: 9, wrong: wrong } }
+
+    // ## A search
+    // `while lo < hi { let m = lo + (hi - lo) / 2; … }`, where lo is value 0, hi 1, m 2 and xs[m] 3.
+    fn middle → List<Step> { [step(simple, 1, [0, 1], 2), step(shift, 1, [2], 2), step(simple, 1, [0, 2], 2), step(load, 5, [2], 3)] }
+
+    // `if xs[m] < c { lo := m + 1; } else { hi := m; }`. After the guess, `lo` is there as soon as `m` is.
+    fn search_by_jump(wrong: ℕ) → List<Step> { append(middle, [jump(wrong, [3]), step(free, 0, [2], 0), jump(0, [0, 1])]) }
+
+    // The same with two choices, and value 4 for the answer.
+    fn search_by_choice → List<Step> { append(middle, [step(simple, 1, [3], 4), step(shift, 1, [4, 0, 2], 0), step(shift, 1, [4, 1, 2], 1), jump(0, [0, 1])]) }
+
+    // ## A merge
+    // i is value 0 and j is 1, a[i] is 2 and b[j] is 3, and k is 5. One of the two goes to `out`, and one of i and j moves on.
+    fn merge_by_jump(wrong: ℕ) → List<Step> {
+        [jump(wrong, [2, 3]), step(store, 1, [2, 5], 9), step(free, 0, [0], 0), step(load, 5, [0], 2), step(free, 0, [5], 5), jump(0, [0]), jump(0, [1])]
+    }
+
+    // The smaller one is chosen, the answer is added to i, and j is k - i.
+    fn merge_by_choice → List<Step> {
+        [
+            step(load, 5, [0], 2),
+            step(load, 5, [1], 3),
+            step(simple, 1, [2, 3], 4),
+            step(shift, 1, [4, 2, 3], 6),
+            step(store, 1, [6, 5], 9),
+            step(shift, 1, [4], 4),
+            step(simple, 1, [0, 4], 0),
+            step(free, 0, [5], 5),
+            step(simple, 1, [5, 0], 1),
+            jump(0, [0]),
+            jump(0, [1]),
+        ]
+    }
+
+    theorem search_wants_a_choice: golden_cove.for_100(search_by_choice) < golden_cove.for_100(search_by_jump(50)) { by decide }
+    theorem merge_wants_a_jump: golden_cove.for_100(merge_by_jump(0)) < golden_cove.for_100(merge_by_choice) { by decide }
+}

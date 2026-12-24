@@ -48,27 +48,32 @@ static void start(size_t n) {
 
 static uint64_t ticks(void) { unsigned aux; _mm_lfence(); uint64_t t = __rdtscp(&aux); _mm_lfence(); return t; }
 
-/* Ticks for a chain of 4096 additions, each of which waits for the one before,
- * so 4096 cycles. The clock of the processor changes, and the ticks don't. */
-static uint64_t chain(void) {
+/* The fewest ticks for a chain of 16 * n additions, each of which waits for the one before. */
+static uint64_t adds(uint64_t n) {
     uint64_t best = UINT64_MAX;
     for (int i = 0; i < 12; i++) {
-        uint64_t x = 0, y = 3, n = 256, t = ticks();
-        __asm__ volatile("1: .rept 16; add %2, %0; .endr; dec %1; jnz 1b" : "+r"(x), "+r"(n) : "r"(y));
+        uint64_t x = 0, y = 3, left = n, t = ticks();
+        __asm__ volatile("1: .rept 16; add %2, %0; .endr; dec %1; jnz 1b" : "+r"(x), "+r"(left) : "r"(y));
         t = ticks() - t;
         if (t < best) best = t;
     }
     return best;
 }
 
+/* Ticks for 4096 cycles. The clock of the processor changes, and the ticks don't. Asking for the time takes
+ * some ticks itself, so this is the difference between two chains. */
+static uint64_t chain(void) { return adds(512) - adds(256); }
+
 static int order(const void *a, const void *b) { uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b; return (x > y) - (x < y); }
 
-static void timed(double ms) {
+/* At all three sizes, or only at `one`. */
+static void timed(double ms, size_t one) {
     enum { MOST = 20000 };
     static uint64_t took[MOST];
-    for (int s = 0; s < 3; s++) {
-        if (!sizes[s]) continue;
-        start(sizes[s]);
+    for (int s = 0; s < (one ? 1 : 3); s++) {
+        size_t size = one ? one : sizes[s];
+        if (!size) continue;
+        start(size);
         run();
         uint64_t before = chain(), begin = ticks(), limit = (uint64_t)(ms * 1e-3 * 2.1e9);
         int n = 0;
@@ -80,7 +85,7 @@ static void timed(double ms) {
         }
         uint64_t after = chain();
         qsort(took, n, sizeof *took, order);
-        printf("size %zu items %zu runs %d least %lu half %lu chain %lu %lu\n", sizes[s], items(), n, took[0], took[n / 2], before, after);
+        printf("size %zu items %zu runs %d least %lu half %lu chain %lu %lu\n", size, items(), n, took[0], took[n / 2], before, after);
     }
 }
 
@@ -145,7 +150,7 @@ static void check(void) {
 
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "check")) check();
-    else if (argc == 3 && !strcmp(argv[1], "time")) timed(atof(argv[2]));
+    else if ((argc == 3 || argc == 4) && !strcmp(argv[1], "time")) timed(atof(argv[2]), argc == 4 ? strtoul(argv[3], NULL, 10) : 0);
     else if (argc == 3 && !strcmp(argv[1], "count")) count(strtoul(argv[2], NULL, 10));
     else if (argc == 4 && !strcmp(argv[1], "trace")) trace(strtoul(argv[2], NULL, 10), strtoul(argv[3], NULL, 10));
     else return 2;

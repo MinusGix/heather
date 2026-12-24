@@ -1,20 +1,20 @@
 # sha256_block: eight values that change places, rotations, and too few registers
 
-2026-12-24 15:57 UTC, commit a3092a424  
+2026-12-24 17:22 UTC, commit 0028481ef with changes  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-All words of a round are in registers, and the six that wait for the end are saved once before it. A rotation is one instruction, as with gcc. The round itself is one loop. The constants come from the caller, and could be a table now. **This was written for older machine code, with 84.00 instructions.**
+All words of a round are in registers, and the six that wait for the end are saved once before it. A rotation is one instruction, as with gcc. The round itself is one loop. The constants come from the caller, and could be a table now.
 
 Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 256 | 12.82 (12.84) | 11.01 (11.24) | 11.54 (11.70) | 12.33 (12.35) |
-| 8,192 | 13.60 (13.66) | 11.53 (11.74) | 11.84 (11.93) | 12.73 (13.24) |
-| 262,144 | 13.78 (14.00) | 11.94 (12.13) | 12.12 (12.39) | 13.50 (13.61) |
-| instructions | 70.23 | 61.50 | 50.38 | 62.38 |
-| bytes of code | 1122 | 568 | 527 | 493 |
+| 256 | 13.28 (13.28) | 11.43 (11.49) | 11.82 (11.84) | 12.71 (12.77) |
+| 8,192 | 13.76 (13.79) | 11.85 (12.00) | 12.02 (12.05) | 13.26 (13.54) |
+| 262,144 | 13.93 (14.05) | 12.16 (12.29) | 12.28 (12.56) | 13.94 (14.17) |
+| instructions | 70.22 | 61.50 | 50.38 | 62.38 |
+| bytes of code | 1121 | 568 | 527 | 493 |
 
 ## Heather
 
@@ -221,7 +221,7 @@ L4:                                                 0.02  mov r8d,r15d
     1.00  mov r13,rax                               1.00  rol r13d,0x7
     1.00  ror r13d,0x16                             1.00  xor eax,r13d
     1.00  xor r12d,r13d                             1.00  mov r13d,DWORD PTR [rsp+rdi*1-0x58]
-    1.00  mov r13,rcx                               1.00  add r13d,DWORD PTR [rdi+0x495100]
+    1.00  mov r13,rcx                               1.00  add r13d,DWORD PTR [rdi+0x496140]
     1.00  xor r13d,esi                              1.00  add rdi,0x4
     1.00  and r13d,eax                              1.00  add eax,r13d
     1.00  mov r14,rcx                               1.00  mov r13d,ecx
@@ -423,7 +423,6 @@ L19:
     0.02  add rsp,0x28
     0.02  ret
 a call starts here:
-    0.02  cld
     0.02  call L7
     0.02  cmp eax,0x0
     0.02  jne L20
@@ -434,7 +433,7 @@ L20:
     0.02  jne L1
           ud2
           cs nop WORD PTR [rax+rax*1+0x0]
-          nop DWORD PTR [rax+0x0]
+          nop DWORD PTR [rax+rax*1+0x0]
 ```
 
-`instructions` in bench/programs.toml is 70.23 for this machine code.
+`instructions` in bench/programs.toml is 70.22 for this machine code.

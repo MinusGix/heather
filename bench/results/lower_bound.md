@@ -1,6 +1,6 @@
 # lower_bound: branches that nobody can predict
 
-2026-12-24 15:57 UTC, commit a3092a424  
+2026-12-24 17:22 UTC, commit 0028481ef with changes  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,11 +10,11 @@ Cycles for one search: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 209.22 (214.54) | 211.87 (213.06) | 213.25 (214.03) | 206.84 (207.21) |
-| 131,072 | 354.69 (364.45) | 359.22 (359.93) | 358.57 (359.55) | 352.71 (354.69) |
-| 4,194,304 | 1398.28 (1657.03) | 1308.28 (1468.31) | 1298.39 (1403.89) | 1301.93 (1454.52) |
-| instructions | 112.34 | 100.91 | 100.91 | 120.91 |
-| bytes of code | 99 | 46 | 46 | 72 |
+| 4,096 | 213.78 (214.94) | 228.91 (230.04) | 227.13 (229.37) | 206.63 (208.08) |
+| 131,072 | 368.92 (371.84) | 383.32 (387.07) | 381.98 (386.29) | 356.18 (359.03) |
+| 4,194,304 | 1396.98 (1412.30) | 1338.70 (1534.23) | 1342.38 (1544.03) | 1299.68 (1486.11) |
+| instructions | 111.34 | 100.91 | 100.91 | 120.91 |
+| bytes of code | 98 | 46 | 46 | 72 |
 
 ## Heather
 
@@ -88,13 +88,12 @@ L5:
     1.00  setbe al
     1.00  ret
 a call starts here:
-    1.00  cld
     1.00  call L5
     1.00  cmp eax,0x0
     1.00  jne L1
           ud2
           cs nop WORD PTR [rax+rax*1+0x0]
-          nop DWORD PTR [rax]
+          nop DWORD PTR [rax+0x0]
 ```
 
-`instructions` in bench/programs.toml is 112.34 for this machine code.
+`instructions` in bench/programs.toml is 111.34 for this machine code.

@@ -1,6 +1,6 @@
 # merge: three buffers, and two places that move by turns
 
-2026-12-24 15:57 UTC, commit a3092a424  
+2026-12-24 17:22 UTC, commit 0028481ef with changes  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,11 +10,11 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 2.71 (2.71) | 3.02 (3.02) | 2.06 (2.08) | 2.70 (2.70) |
-| 131,072 | 10.97 (11.14) | 10.51 (10.70) | 9.63 (9.75) | 11.87 (11.93) |
-| 2,097,152 | 12.11 (12.24) | 11.52 (11.58) | 10.78 (10.79) | 12.85 (12.98) |
-| instructions | 11.37 | 12.58 | 11.61 | 13.12 |
-| bytes of code | 722 | 193 | 217 | 581 |
+| 4,096 | 2.74 (2.76) | 2.19 (2.20) | 1.93 (1.93) | 2.96 (3.04) |
+| 131,072 | 11.21 (11.66) | 10.26 (10.41) | 9.69 (10.46) | 13.26 (13.29) |
+| 2,097,152 | 12.34 (13.38) | 11.60 (12.23) | 11.62 (11.76) | 14.26 (14.50) |
+| instructions | 11.36 | 12.58 | 11.61 | 13.12 |
+| bytes of code | 721 | 193 | 217 | 581 |
 
 ## Heather
 
@@ -272,7 +272,6 @@ L25:
        ·  add rsp,0x10
        ·  ret
 a call starts here:
-       ·  cld
        ·  call L16
        ·  cmp eax,0x0
        ·  jne L26
@@ -283,7 +282,7 @@ L26:
        ·  jne L1
           ud2
           cs nop WORD PTR [rax+rax*1+0x0]
-          nop DWORD PTR [rax+0x0]
+          nop DWORD PTR [rax+rax*1+0x0]
 ```
 
-`instructions` in bench/programs.toml is 11.37 for this machine code.
+`instructions` in bench/programs.toml is 11.36 for this machine code.

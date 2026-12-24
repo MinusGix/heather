@@ -2,11 +2,13 @@
 //!
 //!     race trace N ENOUGH | clock COSTS STEPS
 //!     race trace N ENOUGH | clock places
+//!     race trace N ENOUGH | clock rounds
 //!
 //! `race trace` lets the real processor stop after each instruction, and writes down where the
 //! instruction is and what is in the registers. STEPS says for each place in the code what the
 //! instruction there does, and COSTS describes the processor. `scripts/clock` writes both.
-//! The second form only says which places ran.
+//! The second form only says which places ran, and the third which way through the loop with the
+//! most rounds was taken most often.
 //!
 //! The model is `Clock::instruction`. Each instruction goes through five stations:
 //!
@@ -83,20 +85,18 @@ impl Cache {
 /// the same 34, 66 or 194 taken jumps, and the longest past that it knows decides. If it knows
 /// none, it goes by the place alone.
 const PASTS: [usize; 3] = [34, 66, 194];
-/// The fast table knows where a taken jump goes, after the same 16 taken jumps before it.
-const SHORT: usize = 16;
 const SPREAD: u64 = 0x9e3779b97f4a7c15;
 #[derive(Clone, Copy, Default)]
 struct Memory { tag: u16, count: i8, useful: u8 }
-struct Guesser { past: VecDeque<u64>, sums: [u64; 3], powers: [u64; 3], plain: Vec<i8>, tables: Vec<Vec<[Memory; 4]>>, turn: u64, doubt: i8, fast: VecDeque<u64>, fast_size: usize }
+struct Guesser { past: VecDeque<u64>, sums: [u64; 3], powers: [u64; 3], plain: Vec<i8>, tables: Vec<Vec<[Memory; 4]>>, turn: u64, doubt: i8, fast: VecDeque<u64>, fast_size: usize, fast_past: usize }
 impl Guesser {
-    fn new(sets: usize, fast_size: usize) -> Guesser {
+    fn new(sets: usize, fast_size: usize, fast_past: usize) -> Guesser {
         let power = |n: usize| (0..n).fold(1u64, |p, _| p.wrapping_mul(SPREAD));
-        Guesser { past: vec![0; 200].into(), sums: [0; 3], powers: PASTS.map(power), plain: vec![0; 1 << 13], tables: vec![vec![Default::default(); sets]; 3], turn: 0, doubt: 0, fast: VecDeque::new(), fast_size }
+        Guesser { past: vec![0; 200].into(), sums: [0; 3], powers: PASTS.map(power), plain: vec![0; 1 << 13], tables: vec![vec![Default::default(); sets]; 3], turn: 0, doubt: 0, fast: VecDeque::new(), fast_size, fast_past }
     }
     /// The jump at `from` is taken. Does the fast table know it?
     fn went(&mut self, from: u64, to: u64) -> bool {
-        let key = self.past.iter().take(SHORT).fold(0u64, |sum, p| sum.wrapping_mul(SPREAD).wrapping_add(*p)) ^ from.wrapping_mul(SPREAD);
+        let key = self.past.iter().take(self.fast_past).fold(0u64, |sum, p| sum.wrapping_mul(SPREAD).wrapping_add(*p)) ^ from.wrapping_mul(SPREAD);
         let found = self.fast.iter().position(|&k| k == key);
         if let Some(i) = found { self.fast.remove(i); }
         self.fast.push_front(key);
@@ -223,7 +223,7 @@ impl<'a> Clock<'a> {
             costs, ready: [0; REGISTERS], names: std::array::from_fn(|i| (i as u64, 0)), names_given: 17, units: Units { first: 0, busy: VecDeque::new(), used: [0; 32] },
             fetched: Row::default(), entered: Row::default(), finished: Row::default(), inside: VecDeque::new(), kept: Row::default(), kept_line: 0, stores: VecDeque::new(),
             levels: [Cache::new(costs["l1"], costs["l1_ways"]), Cache::new(costs["l2"], costs["l2_ways"]), Cache::new(costs["l3"], costs["l3_ways"])],
-            coming: HashMap::new(), streams: VecDeque::new(), guesser: Guesser::new(costs["guess_sets"] as usize, costs["fast_jumps"] as usize), seen: vec![Seen::default(); steps],
+            coming: HashMap::new(), streams: VecDeque::new(), guesser: Guesser::new(costs["guess_sets"] as usize, costs["fast_jumps"] as usize, costs["fast_past"] as usize), seen: vec![Seen::default(); steps],
         }
     }
 
@@ -375,6 +375,18 @@ fn main() {
         for p in places { writeln!(out, "{p:x}").unwrap(); }
         return;
     }
+    if args[1] == "rounds" {
+        let ran: Vec<u64> = trace.map(|r| r.map_or(0, |r| r.0)).collect();
+        // Where a loop begins, a jump back goes to it.
+        let mut heads: HashMap<u64, usize> = HashMap::new();
+        for w in ran.windows(2).filter(|w| w[1] != 0 && w[1] <= w[0]) { *heads.entry(w[1]).or_default() += 1; }
+        let Some((&head, _)) = heads.iter().max_by_key(|(at, n)| (**n, **at)) else { return };
+        let mut ways: HashMap<&[u64], usize> = HashMap::new();
+        for round in ran.chunk_by(|_, b| *b != head).filter(|r| r[0] == head && !r.contains(&0)) { *ways.entry(round).or_default() += 1; }
+        let (way, times) = ways.iter().max_by_key(|(way, n)| (**n, way.len())).unwrap();
+        writeln!(out, "{} {} {}", times, ways.values().sum::<usize>(), way.iter().map(|p| format!("{p:x}")).collect::<Vec<_>>().join(" ")).unwrap();
+        return;
+    }
     let costs: Costs = std::fs::read_to_string(&args[1]).unwrap().lines().map(|l| { let (k, v) = l.split_once(' ').unwrap(); (k.to_string(), v.trim().parse().unwrap()) }).collect();
     let steps = read_steps(&std::fs::read_to_string(&args[2]).unwrap());
     let at: HashMap<u64, usize> = steps.iter().enumerate().map(|(i, s)| (s.at, i)).collect();
@@ -383,7 +395,9 @@ fn main() {
     let mut started = 0;
     while let Some(now) = trace.next() {
         let Some((place, registers)) = now else {
+            // The race measures each run alone, so it begins when the one before is finished.
             started = clock.finished.now;
+            clock.fetched = Row { now: started, had: 0 };
             clock.seen.iter_mut().for_each(|s| *s = Seen::default());
             continue;
         };

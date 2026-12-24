@@ -1,6 +1,6 @@
 # base64: bytes cut into pieces, and four stores in a round
 
-2026-12-24 15:57 UTC, commit a3092a424  
+2026-12-24 17:22 UTC, commit 0028481ef with changes  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,11 +10,11 @@ Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 2.08 (2.08) | 1.91 (1.97) | 1.94 (1.97) | 1.29 (1.31) |
-| 131,072 | 2.07 (2.07) | 1.96 (1.96) | 1.96 (1.96) | 1.31 (1.31) |
-| 4,194,304 | 2.37 (2.43) | 2.30 (2.37) | 2.30 (2.39) | 1.72 (1.94) |
+| 4,096 | 2.12 (2.12) | 2.01 (2.01) | 2.00 (2.01) | 1.34 (1.34) |
+| 131,072 | 2.11 (2.11) | 2.01 (2.01) | 2.01 (2.01) | 1.33 (1.33) |
+| 4,194,304 | 2.52 (2.56) | 2.51 (2.69) | 2.50 (2.66) | 1.78 (1.82) |
 | instructions | 13.17 | 12.35 | 12.35 | 9.04 |
-| bytes of code | 525 | 161 | 161 | 178 |
+| bytes of code | 524 | 161 | 161 | 178 |
 
 ## Heather, `base64` is measured
 
@@ -115,16 +115,16 @@ Heather                                           gcc -O2
           pop rdx                                     0.33  shr al,0x6
           (bad)                                       0.33  movsxd rdx,edx
           (bad)                                       0.33  movzx eax,al
-          addr32 push 0x6c6b6a69                      0.33  movzx edx,BYTE PTR [rdx+0x494fc0]
+          addr32 push 0x6c6b6a69                      0.33  movzx edx,BYTE PTR [rdx+0x496020]
           ins DWORD PTR es:[rdi],dx                   0.33  or r8d,eax
-          outs dx,BYTE PTR ds:[rsi]                   0.33  movzx eax,BYTE PTR [r10+0x494fc0]
+          outs dx,BYTE PTR ds:[rsi]                   0.33  movzx eax,BYTE PTR [r10+0x496020]
           outs dx,DWORD PTR ds:[rsi]                  0.33  movsxd r8,r8d
-          jo <base64.before+0x9c>                     0.33  movzx r8d,BYTE PTR [r8+0x494fc0]
+          jo <base64.before+0x9c>                     0.33  movzx r8d,BYTE PTR [r8+0x496020]
           jb <base64.before+0xa0>                     0.33  shl eax,0x8
           je <base64.before+0xa4>                     0.33  or eax,r8d
           jbe <base64.before+0xa8>                    0.33  shl eax,0x8
           js <base64.before+0xac>                     0.33  or eax,edx
-          jp L2                                       0.33  movzx edx,BYTE PTR [r9+0x494fc0]
+          jp L2                                       0.33  movzx edx,BYTE PTR [r9+0x496020]
           xor DWORD PTR [rdx],esi                     0.33  shl eax,0x8
           xor esi,DWORD PTR [rsi*1+0x39383736]        0.33  or eax,edx
           sub ebp,DWORD PTR [rdi]                     0.33  mov DWORD PTR [rdi-0x4],eax
@@ -239,7 +239,6 @@ L8:
 L9:
        ·  ret
 a call starts here:
-       ·  cld
        ·  call L6
        ·  cmp eax,0x0
        ·  jne L10
@@ -249,7 +248,7 @@ L10:
        ·  cmp eax,0x0
        ·  jne L3
           ud2
-          nop DWORD PTR [rax]
+          nop DWORD PTR [rax+0x0]
 ```
 
 `instructions` in bench/programs.toml is 13.17 for this machine code.

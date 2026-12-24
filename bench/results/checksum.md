@@ -1,6 +1,6 @@
 # checksum: what do the vector registers bring?
 
-2026-12-24 15:57 UTC, commit a3092a424  
+2026-12-24 17:22 UTC, commit 0028481ef with changes  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,11 +10,11 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 0.15 (0.15) | 0.99 (1.00) | 0.15 (0.15) | 0.17 (0.18) |
-| 131,072 | 0.17 (0.17) | 0.95 (0.98) | 0.12 (0.13) | 0.17 (0.17) |
-| 4,194,304 | 0.50 (0.54) | 1.13 (1.25) | 0.50 (0.51) | 0.48 (0.58) |
-| instructions | 0.99 | 4.02 | 0.61 | 0.95 |
-| bytes of code | 204 | 35 | 246 | 116 |
+| 4,096 | 0.16 (0.16) | 1.02 (1.02) | 0.15 (0.15) | 0.18 (0.18) |
+| 131,072 | 0.17 (0.17) | 1.00 (1.00) | 0.13 (0.13) | 0.17 (0.17) |
+| 4,194,304 | 0.51 (0.56) | 1.25 (3.02) | 0.51 (0.54) | 0.48 (0.59) |
+| instructions | 0.98 | 4.02 | 0.61 | 0.95 |
+| bytes of code | 198 | 35 | 246 | 116 |
 
 ## Heather
 
@@ -49,40 +49,38 @@ fn checksum(xs: List<u32>) → u32 {
     total
 }
 
-// Both add up the list.
-fn sum(xs: List<u32>) → u32 { foldr(xs, λ a b => a + b, 0) }
-
-theorem one_by_one_adds(xs: List<u32>): one_by_one(xs) == sum(xs) {
-    chain(flip(BitVec::add_zero(one_by_one(xs))), Loop::each_rule(one_by_one::loop, Refl(), λ rest total => total + sum(rest) == sum(xs), λ x rest total before => chain(BitVec::add_assoc(total, x, sum(rest)), before), xs, 0, BitVec::zero_add(sum(xs))))
+// Both add up the list. What is there so far, with what is left, is always all of it.
+theorem one_by_one_adds(xs: List<u32>): one_by_one(xs) = ∑ x ∈ xs, x {
+    Loop::keeps(one_by_one::loop, λ done total => total = ∑ x ∈ done, x, (xs, 0), Q = λ total => total = ∑ x ∈ xs, x, round = λ done x total so_far => {
+        rw(so_far);
+        flip(List::sum_last<u32>(done, x))
+    })
 }
 
-theorem checksum_adds(xs: List<u32>, fits: len(xs) < 2 ^ 64): checksum(xs) == sum(xs) {
-    let laws: CommMonoid<u32>(λ a b => a + b) := BitVec::add_monoid;
-    let left := CommMonoid::left(laws, xs);
-    let together := λ(totals: Lanes<u32, 16>) => Lanes::together(λ a b => a + b, 0, totals);
-    have rest: ∀ i: u64, ∀ total: u32, total + left(i.toNat()) == sum(xs) → (Loop::run(checksum::loop2(xs), (i, total))).snd == sum(xs) := λ i total start => {
-        apply Loop::repeat_rule(checksum::loop2(xs), Refl(), λ s => s.snd + left(s.fst.toNat()) == sum(xs), λ s => s.snd == sum(xs), start = start);
-        ?keeps := λ s more before => {
-            have next: (s.fst + 1).toNat() == Succ(s.fst.toNat()) := by omega;
-            rw(next);
-            chain(CommMonoid::take_one(laws, xs, s.fst.toNat(), _, s.snd), before)
-        };
-        ?done := λ s over before => {
-            have none: left(s.fst.toNat()) == 0 := CommMonoid::none_left(laws, xs, s.fst.toNat(), by omega);
-            chain(flip(BitVec::add_zero(s.snd)), chain(cong_fn(BitVec::add(s.snd), flip(none)), before))
-        };
-    };
-    apply Loop::repeat_rule(checksum::loop(xs), Refl(), λ s => together(s.fst) + left(s.snd.toNat()) == sum(xs), λ s => (Loop::run(checksum::loop2(xs), (s.snd, together(s.fst)))).snd == sum(xs));
-    ?keeps := λ s more before => {
-        have next: (s.snd + 16).toNat() == s.snd.toNat() + 16 := by omega;
-        rw(next);
-        chain(CommMonoid::take_lanes(laws, s.fst, xs, s.snd.toNat(), _), before)
-    };
-    ?done := λ s _ before => rest(s.snd, together(s.fst), before);
-    ?start := chain(BitVec::zero_add(sum(drop(xs, 0))), cong_fn(sum, drop_zero(xs)));
+// workaround: [[inferred-word-type-is-a-type-mismatch]]. That is why the facts about sums say `<u32>`.
+theorem checksum_adds(xs: List<u32>, fits: len(xs) < 2 ^ 64): checksum(xs) = ∑ x ∈ xs, x {
+    let all := ∑ x ∈ xs, x;
+    let left := λ(i: u64) => ∑ x ∈ drop(xs, i.toNat()), x;
+
+    // while i + 16 <= n
+    have by_sixteen := Loop::keeps(checksum::loop(xs), λ now => now.fst.sum() + left(now.snd) = all, (Lanes::all(16, 0), 0), Q = λ now => now.fst.sum() + left(now.snd) = all,
+        start = Lanes::sum_start<u32>(),
+        round = λ now more so_far => {
+            have step: (now.snd + 16).toNat() = now.snd.toNat() + 16 := by omega;
+            Lanes::sum_next<u32>(so_far, step)
+        });
+
+    // while i < n
+    Loop::keeps(checksum::loop2(xs), λ now => now.snd + left(now.fst) = all, _, Q = λ end => end.snd = all,
+        start = by_sixteen,
+        round = λ now more so_far => {
+            have step: (now.fst + 1).toNat() = now.fst.toNat() + 1 := by omega;
+            List::sum_next<u32>(so_far, step)
+        },
+        end = λ now over so_far => List::sum_end<u32>(so_far))
 }
 
-theorem checksum_is_the_loop(xs: List<u32>, fits: len(xs) < 2 ^ 64): checksum(xs) == one_by_one(xs) { chain(checksum_adds(xs, fits), flip(one_by_one_adds(xs))) }
+theorem checksum_is_the_loop(xs: List<u32>, fits: len(xs) < 2 ^ 64): checksum(xs) = one_by_one(xs) { chain(checksum_adds(xs, fits), flip(one_by_one_adds(xs))) }
 ```
 
 ## C
@@ -104,24 +102,23 @@ In front of each instruction is how often it runs for one word. A dot stands for
 
 ```
 Heather                                               gcc -O2
-L1:                                                          ·  test rsi,rsi
-       ·  lea rax,[rsi-0x10]                                 ·  je L2
-       ·  mov ecx,0x0                                        ·  lea rdx,[rdi+rsi*4]
-       ·  movq xmm0,rcx                                      ·  xor eax,eax
-       ·  pshufd xmm0,xmm0,0x0                               ·  nop DWORD PTR [rax+rax*1+0x0]
-       ·  mov ecx,0x0                                 L1:
-       ·  movdqa xmm1,xmm0                                1.00  add eax,DWORD PTR [rdi]
-       ·  movdqa xmm2,xmm0                                1.00  add rdi,0x4
-       ·  movdqa xmm3,xmm0                                1.00  cmp rdi,rdx
-       ·  mov edx,0x10                                    1.00  jne L1
-       ·  cmp rdx,rsi                                        ·  ret
-       ·  ja L4                                                 nop DWORD PTR [rax+0x0]
-L2:                                                   L2:
-    0.07  cmp rcx,rax                                           xor eax,eax
-    0.07  ja L3                                                 ret
-    0.06  movdqu xmm4,XMMWORD PTR [rdi+rcx*4]                   cs nop WORD PTR [rax+rax*1+0x0]
-    0.06  movdqu xmm5,XMMWORD PTR [rdi+rcx*4+0x10]              nop DWORD PTR [rax]
-    0.06  movdqu xmm6,XMMWORD PTR [rdi+rcx*4+0x20]
+       ·  lea rax,[rsi-0x10]                                 ·  test rsi,rsi
+       ·  mov ecx,0x0                                        ·  je L2
+       ·  movq xmm0,rcx                                      ·  lea rdx,[rdi+rsi*4]
+       ·  pshufd xmm0,xmm0,0x0                               ·  xor eax,eax
+       ·  mov ecx,0x0                                        ·  nop DWORD PTR [rax+rax*1+0x0]
+       ·  movdqa xmm1,xmm0                            L1:
+       ·  movdqa xmm2,xmm0                                1.00  add eax,DWORD PTR [rdi]
+       ·  movdqa xmm3,xmm0                                1.00  add rdi,0x4
+       ·  mov edx,0x10                                    1.00  cmp rdi,rdx
+       ·  cmp rdx,rsi                                     1.00  jne L1
+       ·  ja L3                                              ·  ret
+L1:                                                             nop DWORD PTR [rax+0x0]
+    0.07  cmp rcx,rax                                 L2:
+    0.07  ja L2                                                 xor eax,eax
+    0.06  movdqu xmm4,XMMWORD PTR [rdi+rcx*4]                   ret
+    0.06  movdqu xmm5,XMMWORD PTR [rdi+rcx*4+0x10]              cs nop WORD PTR [rax+rax*1+0x0]
+    0.06  movdqu xmm6,XMMWORD PTR [rdi+rcx*4+0x20]              nop DWORD PTR [rax]
     0.06  movdqu xmm7,XMMWORD PTR [rdi+rcx*4+0x30]
     0.06  paddd xmm0,xmm4
     0.06  paddd xmm2,xmm5
@@ -130,14 +127,14 @@ L2:                                                   L2:
     0.06  add rcx,0x10
     0.06  mov edx,0x10
     0.06  cmp rdx,rsi
-    0.06  jbe L2
-          jmp L4
-L3:
+    0.06  jbe L1
+          jmp L3
+L2:
        ·  mov rax,rcx
-       ·  jmp L5
-L4:
+       ·  jmp L4
+L3:
           mov rax,rcx
-L5:
+L4:
        ·  paddd xmm0,xmm1
        ·  paddd xmm2,xmm3
        ·  paddd xmm0,xmm2
@@ -147,20 +144,17 @@ L5:
        ·  paddd xmm0,xmm1
        ·  movq rcx,xmm0
        ·  cmp rax,rsi
-       ·  jae L7
-L6:
+       ·  jae L6
+L5:
           mov edx,DWORD PTR [rdi+rax*4]
           add rax,0x1
           add ecx,edx
           cmp rax,rsi
-          jb L6
-L7:
+          jb L5
+L6:
        ·  mov rax,rcx
        ·  ret
-a call starts here:
-       ·  cld
-       ·  jmp L1
-          nop DWORD PTR [rax+0x0]
+          cs nop WORD PTR [rax+rax*1+0x0]
 ```
 
-`instructions` in bench/programs.toml is 0.99 for this machine code.
+`instructions` in bench/programs.toml is 0.98 for this machine code.

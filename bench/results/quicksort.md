@@ -1,6 +1,6 @@
 # quicksort: recursion, and a partition
 
-2026-12-24 15:57 UTC, commit a3092a424  
+2026-12-24 17:22 UTC, commit 0028481ef with changes  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,11 +10,11 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 163.06 (167.05) | 147.20 (150.33) | 148.75 (150.78) | 137.69 (139.40) |
-| 131,072 | 236.03 (238.96) | 215.32 (222.77) | 217.78 (224.86) | 200.72 (202.82) |
-| 1,048,576 | 281.41 (283.19) | 263.16 (265.90) | 255.49 (258.08) | 239.20 (240.28) |
-| instructions | 156.27 | 89.41 | 90.86 | 94.60 |
-| bytes of code | 647 | 10 | 134 | 5 |
+| 4,096 | 170.39 (203.22) | 144.48 (145.86) | 152.76 (153.61) | 143.73 (145.68) |
+| 131,072 | 243.69 (300.32) | 211.64 (215.29) | 209.77 (224.82) | 211.82 (216.68) |
+| 1,048,576 | 287.29 (301.53) | 250.23 (252.72) | 258.92 (270.92) | 252.90 (259.17) |
+| instructions | 156.26 | 89.41 | 90.86 | 94.60 |
+| bytes of code | 646 | 10 | 134 | 5 |
 
 ## Heather
 
@@ -120,12 +120,12 @@ void quicksort(uint32_t *xs, size_t n) { sort(xs, 0, n); }
 In front of each instruction is how often it runs for one word. A dot stands for a few times in all, and nothing for never.
 
 ```
-Heather                                     gcc -O2
-L1:                                                ·  mov rdx,rsi
-    1.00  sub rsp,0x10                             ·  xor esi,esi
-    1.00  lea rax,[rcx-0x1]                        ·  jmp <sort>
-    1.00  mov r8d,DWORD PTR [rdi+rax*4]               nop WORD PTR [rax+rax*1+0x0]
-    1.00  mov QWORD PTR [rsp],r14              89.39  in sort
+Heather                                      gcc -O2
+L1:                                                 ·  mov rdx,rsi
+    1.00  sub rsp,0x10                              ·  xor esi,esi
+    1.00  lea rax,[rcx-0x1]                         ·  jmp <sort>
+    1.00  mov r8d,DWORD PTR [rdi+rax*4]                nop WORD PTR [rax+rax*1+0x0]
+    1.00  mov QWORD PTR [rsp],r14               89.39  in sort
     1.00  mov QWORD PTR [rsp+0x8],r15
     1.00  mov r9,rdx
     1.00  mov r10,rdx
@@ -306,12 +306,11 @@ L19:
        ·  add rsp,0x8
        ·  ret
 a call starts here:
-       ·  cld
        ·  call L10
        ·  cmp eax,0x0
        ·  jne L17
           ud2
-          nop WORD PTR [rax+rax*1+0x0]
+          cs nop WORD PTR [rax+rax*1+0x0]
 ```
 
-`instructions` in bench/programs.toml is 156.27 for this machine code.
+`instructions` in bench/programs.toml is 156.26 for this machine code.

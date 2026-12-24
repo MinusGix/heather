@@ -1,6 +1,6 @@
 # heapsort: places that double in each round, so no test may wrap
 
-2026-12-24 15:57 UTC, commit a3092a424  
+2026-12-24 17:22 UTC, commit 0028481ef with changes  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,11 +10,11 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 215.44 (218.76) | 212.34 (214.27) | 211.96 (213.22) | 195.61 (197.42) |
-| 131,072 | 322.21 (326.93) | 323.94 (332.84) | 319.72 (325.35) | 294.74 (301.35) |
-| 1,048,576 | 444.41 (448.79) | 437.42 (454.59) | 446.14 (452.48) | 409.29 (421.24) |
+| 4,096 | 222.22 (223.25) | 224.12 (225.72) | 207.58 (208.43) | 195.41 (195.74) |
+| 131,072 | 330.52 (333.78) | 333.35 (341.30) | 311.09 (313.29) | 285.12 (290.74) |
+| 1,048,576 | 452.90 (469.69) | 464.02 (505.02) | 431.98 (456.31) | 390.58 (411.85) |
 | instructions | 213.82 | 156.21 | 145.77 | 133.68 |
-| bytes of code | 430 | 73 | 283 | 289 |
+| bytes of code | 429 | 73 | 283 | 289 |
 
 ## Heather
 
@@ -244,12 +244,11 @@ L15:
        ·  add rsp,0x20
        ·  ret
 a call starts here:
-       ·  cld
        ·  call L10
        ·  cmp eax,0x0
        ·  jne L11
           ud2
-          xchg ax,ax
+          nop DWORD PTR [rax]
 ```
 
 `instructions` in bench/programs.toml is 213.82 for this machine code.

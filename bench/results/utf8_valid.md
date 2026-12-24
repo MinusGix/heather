@@ -1,6 +1,6 @@
 # utf8_valid: many tests in a row
 
-2026-12-24 15:57 UTC, commit a3092a424  
+2026-12-24 17:22 UTC, commit 0028481ef with changes  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,11 +10,11 @@ Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 1.71 (1.71) | 1.33 (1.34) | 1.34 (1.39) | 1.24 (1.29) |
-| 524,288 | 5.18 (5.24) | 5.02 (5.15) | 5.23 (5.31) | 4.93 (5.01) |
-| 16,777,216 | 5.66 (5.76) | 5.33 (5.36) | 5.55 (5.57) | 5.37 (5.40) |
-| instructions | 7.77 | 6.74 | 6.74 | 7.25 |
-| bytes of code | 972 | 303 | 303 | 244 |
+| 16,384 | 1.74 (1.77) | 2.04 (2.06) | 1.34 (1.34) | 1.88 (1.94) |
+| 524,288 | 5.31 (5.38) | 4.99 (5.02) | 5.22 (5.26) | 4.34 (4.39) |
+| 16,777,216 | 5.74 (5.81) | 5.27 (5.44) | 5.56 (5.63) | 4.64 (6.28) |
+| instructions | 7.76 | 6.74 | 6.74 | 7.25 |
+| bytes of code | 971 | 303 | 303 | 244 |
 
 ## Heather
 
@@ -338,12 +338,11 @@ L28:
        ·  setbe al
        ·  ret
 a call starts here:
-       ·  cld
        ·  call L28
        ·  cmp eax,0x0
        ·  jne L1
           ud2
-          nop DWORD PTR [rax+0x0]
+          nop DWORD PTR [rax+rax*1+0x0]
 ```
 
-`instructions` in bench/programs.toml is 7.77 for this machine code.
+`instructions` in bench/programs.toml is 7.76 for this machine code.

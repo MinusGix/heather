@@ -1,6 +1,6 @@
 # dot: two lists in step, and a multiplication
 
-2026-12-24 15:57 UTC, commit a3092a424  
+2026-12-24 17:22 UTC, commit 0028481ef with changes  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,11 +10,11 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 1.01 (1.02) | 1.00 (1.01) | 0.51 (0.51) | 0.72 (0.72) |
-| 65,536 | 1.02 (1.02) | 1.01 (1.02) | 0.48 (0.49) | 0.69 (0.70) |
-| 2,097,152 | 1.43 (1.57) | 1.54 (1.66) | 1.01 (1.08) | 1.11 (1.24) |
+| 4,096 | 1.03 (1.03) | 1.03 (1.03) | 0.52 (0.52) | 0.73 (0.74) |
+| 65,536 | 1.05 (1.05) | 1.04 (1.04) | 0.50 (0.50) | 0.71 (0.71) |
+| 2,097,152 | 1.48 (1.75) | 1.44 (1.64) | 0.97 (1.05) | 1.18 (1.25) |
 | instructions | 7.07 | 7.03 | 1.97 | 3.82 |
-| bytes of code | 95 | 55 | 373 | 159 |
+| bytes of code | 94 | 55 | 373 | 159 |
 
 ## Heather
 
@@ -76,12 +76,11 @@ L4:                                        L2:
        ·  and eax,r10d
        ·  ret
 a call starts here:
-       ·  cld
        ·  call L4
        ·  cmp eax,0x0
        ·  jne L1
           ud2
-          nop
+          xchg ax,ax
 ```
 
 `instructions` in bench/programs.toml is 7.07 for this machine code.
