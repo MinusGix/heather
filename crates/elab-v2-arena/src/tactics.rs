@@ -81,6 +81,14 @@ impl Elab<'_, '_> {
         self.in_arms(goal, |el| el.claims_around(d), |el, goal| el.with_filled(&[goal], |el| el.run_tactic(name, args, goal, d)), d)
     }
     fn run_tactic(&mut self, name: &str, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
+        let (instances, types) = self.set_aside(goal)?;
+        let result = self.run_alone(name, args, goal, d);
+        self.pending.splice(0..0, instances);
+        self.inferred.splice(0..0, types);
+        result
+    }
+
+    fn run_alone(&mut self, name: &str, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
         if let Some(producer) = self.module.producers.get(name) {
             return self.produce(producer.as_ref(), args, goal, d);
         }

@@ -680,10 +680,14 @@ impl Elab<'_, '_> {
         let S::Pi(carrier, _) = self.a.get(ty) else { return Err(err("rw expected a relation")) };
         let (_, ty) = self.law_at((CLASSES, "Setoid::same_of_eq"), carrier)?;
         let S::Pi(class, _) = self.a.get(ty) else { return Err(err("rw: the laws of `≈`")) };
-        if let Ok(found) = self.algebra_instance(class) {
-            let setoid = (found, self.a.zonk(class)?);
-            let own = self.class_field(setoid, "same")?.0;
-            if self.same(own, relation)? { return Ok(setoid) }
+        match self.algebra_instance(class) {
+            Ok(found) => {
+                let setoid = (found, self.a.zonk(class)?);
+                let own = self.class_field(setoid, "same")?.0;
+                if self.same(own, relation)? { return Ok(setoid) }
+            }
+            Err(e) if e.is_resource_error() => return Err(e),
+            Err(_) => {}
         }
         let text = self.format_local(relation, self.ctx.len());
         Err(err(format!("rw works along `=` and `≈`, and `{text}` is neither")))
