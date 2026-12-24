@@ -43,6 +43,12 @@ The old rules are in `docs/language/result-propagation-design.md`, and the old l
 `?` inside a loop needs the early exit of [[pure-imperative-statements]]. `f?(x)` for a
 missing proof is [[guarded-to-option-adapter]].
 
+## Who does what (2026-12-24)
+
+The way out of a loop is being built on `claude/blissful-goodall-qb1x8u`, for [[pure-imperative-statements]]: `return`, `break` and `continue`, in loops in loops too, and `return` before the end of a function.
+It has one place that says what "leave the function with this value" is where a statement stands (in a loop, the round stops and the loop says so). `e?` can call it with the `None` or the `Err`, so it needs no
+loops of its own. The notation session builds `e?` itself.
+
 ## From the audit of 2026-12-24
 
 - Eight files of the old library used `e?`.
