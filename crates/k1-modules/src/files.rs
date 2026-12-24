@@ -8,6 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[derive(Clone)]
 pub struct Source {
     pub path: PathBuf,
     pub text: String,
@@ -22,7 +23,7 @@ struct Frame {
 
 /// The folders where imports start. A project has its own files and the
 /// library. `a::b` is in the library if the project has no `a`.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Roots {
     start: PathBuf,
     /// The folder with `std`, or what to tell someone who imports from it.
@@ -255,18 +256,6 @@ fn canonical_entry(path: &Path) -> Result<PathBuf, String> {
 /// from `overlays` before disk. Invalid import lines are reported in `errors`
 /// without preventing other imports from resolving.
 pub fn discover_for_editor(
-    entry: &Path,
-    text: &str,
-    roots: &Roots,
-    overlays: &BTreeMap<PathBuf, String>,
-) -> Result<OverlayDiscovery, String> {
-    let ast = syntax::parse_imports(text);
-    discover_for_editor_ast(entry, text, &ast, roots, overlays)
-}
-
-/// Same as [`discover_for_editor`], reusing an already-parsed AST so the
-/// caller avoids parsing the open file twice.
-pub fn discover_for_editor_ast(
     entry: &Path,
     text: &str,
     ast: &syntax::Ast<'_>,

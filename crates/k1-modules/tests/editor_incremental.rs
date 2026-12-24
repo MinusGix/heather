@@ -13,7 +13,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -407,5 +407,39 @@ theorem same<K: AddCommMonoid>(x, y, z: K, h: x ≈ y): z + x ≈ z + x { K.refl
         assert_eq!(edited.diagnostics, fresh.diagnostics, "{used}");
         assert_eq!(fresh.diagnostics, vec![], "{used}");
     }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_file_behind_an_import_is_read_again_when_its_time_changes() {
+    let dir = temp_dir("stamps");
+    let (cache, path, base) = (dir.join("cache"), dir.join("main.hthr"), dir.join("base.hthr"));
+    let hour = Duration::from_secs(3600);
+    let write = |value: u8, time: SystemTime| {
+        fs::write(&base, format!("fn value -> Nat {{ {value} }}\n")).unwrap();
+        fs::File::options().write(true).open(&base).unwrap().set_modified(time).unwrap();
+    };
+    let roots = Roots::new(&dir, &Ok(repo_root().join("lib"))).unwrap();
+    let (overlays, skip, control) = (BTreeMap::new(), BTreeSet::new(), CheckControl::default());
+    let mut session = EditorSession::default();
+    // The text changes each time, as when somebody types.
+    let mut errors = |i: u32| {
+        let text = format!("import base;\ntheorem one: value == 1 {{ Refl() }}\nfn f{i} -> Nat {{ {i} }}\n");
+        session.check(&cache, &path, &text, &roots, &overlays, &skip, &control, &mut |_| {}).diagnostics.len()
+    };
+    let old = SystemTime::now() - hour;
+    write(1, old);
+    assert_eq!(errors(0), 0);
+    // Nothing says that this is another text, so nothing reads it.
+    write(2, old);
+    assert_eq!(errors(1), 0);
+    write(2, old + Duration::from_secs(1));
+    assert_eq!(errors(2), 1);
+    // A file that was just written may change again within the same tick.
+    let now = SystemTime::now();
+    write(1, now);
+    assert_eq!(errors(3), 0);
+    write(2, now);
+    assert_eq!(errors(4), 1);
     let _ = fs::remove_dir_all(&dir);
 }

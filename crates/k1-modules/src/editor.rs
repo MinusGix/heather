@@ -15,7 +15,7 @@
 //! drops. So a check that nobody waits for any more can't spoil anything.
 use super::*;
 use heather_elab_v2_arena::{Checked, InfoItem};
-use std::{path::PathBuf, sync::{Arc, Mutex, atomic::AtomicBool}, time::Instant};
+use std::{path::PathBuf, sync::{Arc, Mutex, atomic::AtomicBool}, time::{Instant, SystemTime}};
 pub use heather_elab_v2_arena::Stop;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,6 +77,39 @@ const MAX_CHECKPOINTS: usize = 32;
 /// A declaration that takes this long gets a checkpoint of its own.
 const SLOW: Duration = Duration::from_millis(10);
 const PROGRESS: Duration = Duration::from_millis(500);
+
+/// How the files behind the imports were found, to see that they are still the
+/// same without reading them.
+struct Found {
+    path: PathBuf,
+    roots: files::Roots,
+    /// The imports as they are written.
+    written: Vec<String>,
+    /// The time and the length of each file, if they say that it didn't change.
+    stamps: Vec<Option<(SystemTime, u64)>>,
+}
+
+impl Found {
+    fn new(path: &Path, roots: &files::Roots, written: Vec<String>, files: &[files::Source], began: SystemTime) -> Self {
+        // A file that is as new as the look at it can change once more without
+        // a new time.
+        let stamps = files.iter().map(|file| stamp(&file.path).filter(|(time, _)| *time + Duration::from_secs(2) < began)).collect();
+        Self { path: path.to_owned(), roots: roots.clone(), written, stamps }
+    }
+
+    fn holds(&self, path: &Path, roots: &files::Roots, written: &[String], files: &[files::Source], overlays: &BTreeMap<PathBuf, String>) -> bool {
+        self.path == path && self.roots == *roots && self.written == written
+            && files.iter().zip(&self.stamps).all(|(file, old)| match overlays.get(&file.path) {
+                Some(text) => *text == file.text,
+                None => old.is_some() && *old == stamp(&file.path),
+            })
+    }
+}
+
+fn stamp(path: &Path) -> Option<(SystemTime, u64)> {
+    let meta = fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
 
 /// The modules behind the imports of a file.
 struct PinnedUpstream {
@@ -155,6 +188,7 @@ struct FileState {
 #[derive(Clone, Default)]
 pub struct EditorSession {
     upstream: Option<Arc<PinnedUpstream>>,
+    found: Option<Arc<Found>>,
     /// The imports of the last text, and where it has them.
     imports: Vec<(String, s::Span)>,
     state: Option<Arc<FileState>>,
@@ -318,10 +352,28 @@ impl EditorSession {
         let stop = Stop { flag: control.superseded.clone(), deadline: None };
         if text.len() > u32::MAX as usize { return Err(Diagnostic::error(START, "source exceeds 32-bit span limit")) }
         let mut ast = scoped_ast(text);
-        let found = files::discover_for_editor_ast(path, text, &ast, roots, overlays).map_err(|e| Diagnostic::error(START, e))?;
-        result.upstream = found.upstream.iter().map(|f| f.path.clone()).collect();
+        let mut written = vec![];
+        let mut written_at = vec![];
+        for &root in &ast.roots {
+            let Item::Import(parts) = &ast[root].kind.item else { break };
+            written.push(parts.iter().map(|n| ast[n.kind]).collect::<Vec<_>>().join("::"));
+            written_at.push(ast[root].span);
+        }
         let errors = &mut result.diagnostics;
-        errors.extend(found.errors.iter().map(|(span, message)| Diagnostic::error(*span, message)));
+        let kept = self.upstream.clone().filter(|p| self.found.as_ref().is_some_and(|f| f.holds(path, roots, &written, &p.files, overlays)));
+        let (module_name, direct, upstream) = if let Some(kept) = &kept {
+            let direct = kept.imports.iter().map(|i| i.0.clone()).zip(written_at).collect();
+            (kept.module_name.clone(), direct, None)
+        } else {
+            let began = SystemTime::now();
+            let found = files::discover_for_editor(path, text, &ast, roots, overlays).map_err(|e| Diagnostic::error(START, e))?;
+            // An import that wasn't found may be there next time.
+            if !found.errors.is_empty() { written.clear(); }
+            errors.extend(found.errors.iter().map(|(span, message)| Diagnostic::error(*span, message)));
+            self.found = Some(Arc::new(Found::new(path, roots, written, &found.upstream, began)));
+            (found.module_name, found.direct_imports, Some(found.upstream))
+        };
+        result.upstream = upstream.as_deref().or(kept.as_ref().map(|p| &p.files[..])).unwrap_or_default().iter().map(|f| f.path.clone()).collect();
         errors.extend(ast.errors.iter().map(|e| Diagnostic::error(e.span, e.describe(text))));
 
         let mut filters = BTreeMap::new();
@@ -334,14 +386,15 @@ impl EditorSession {
             if first && scope.is_empty() { filters.insert(span.start, Filter::of(&ast, id)); } else { errors.push(Diagnostic::error(span, LATE_IMPORT)); }
             false
         });
-        let (names, spans): (Vec<_>, Vec<_>) = found.direct_imports.iter().filter(|(_, span)| filters.contains_key(&span.start)).cloned().unzip();
+        let (names, spans): (Vec<_>, Vec<_>) = direct.iter().filter(|(_, span)| filters.contains_key(&span.start)).cloned().unzip();
         let filters: Vec<_> = spans.iter().map(|span: &s::Span| filters[&span.start].clone()).collect();
         let imports: Vec<_> = names.iter().cloned().zip(filters.iter().cloned()).collect();
         self.imports = names.iter().cloned().zip(spans.iter().copied()).collect();
-        let fingerprint = fingerprint(&found.upstream);
-        if self.upstream.as_ref().is_none_or(|p| p.module_name != found.module_name || p.imports != imports || p.fingerprint != fingerprint) {
+        let fingerprint = upstream.as_deref().map_or_else(|| kept.as_ref().unwrap().fingerprint, fingerprint);
+        if self.upstream.as_ref().is_none_or(|p| p.module_name != module_name || p.imports != imports || p.fingerprint != fingerprint) {
             (self.state, self.info, self.upstream) = (None, None, None);
-            let built = PinnedUpstream::new(cache, found.module_name, imports, fingerprint, found.upstream);
+            let files = upstream.unwrap_or_else(|| kept.unwrap().files.clone());
+            let built = PinnedUpstream::new(cache, module_name, imports, fingerprint, files);
             self.upstream = Some(Arc::new(built.map_err(|e| Diagnostic::error(spans.first().copied().unwrap_or(START), e.to_string()))?));
         }
         let upstream = self.upstream.clone().unwrap();
@@ -372,7 +425,7 @@ impl EditorSession {
         let on_decl = std::cell::RefCell::new(on_decl);
         let save = |state: FileState| {
             let state = Some(Arc::new(state));
-            *control.progress.lock().unwrap() = Some(Self { upstream: self.upstream.clone(), imports: self.imports.clone(), state, info: None });
+            *control.progress.lock().unwrap() = Some(Self { upstream: self.upstream.clone(), found: self.found.clone(), imports: self.imports.clone(), state, info: None });
         };
         let run = |m: &mut Module, load: &mut dyn Load, plan: Option<&Resume<'_>>| {
             let mut walk = Walk::new(text, &ast, &roots, &infos, m, load, stop.clone());
