@@ -1,6 +1,6 @@
 ---
 title: Looking into each loop before it starts costs the proof about a program up to 38% more steps
-status: open
+status: closed
 labels: [native,perf,optimizer]
 area: heather-in-heather
 milestone: [nc-optimizer]
@@ -35,3 +35,7 @@ Of the 117.9 million steps of `json_scan`, about 43 million go to looking things
 ## Done when
 
 `json_scan` compiles again, with some room below the limit.
+
+## Log
+
+- 2026-12-24: The look ahead is only there now if a length, a division or a shift could go before the loop, and it stops at the last of these. Beside it, a guess about a loop is refuted from the end of its body, which took a quarter off json_scan. Its largest proof takes 65 million steps now, before 118. insertion_sort takes 10, automaton 7, hash_probe 7, checksum 12, find_in_lanes 16.
