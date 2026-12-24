@@ -1,19 +1,19 @@
 ---
 title: Write matrix proofs once for any size
-reviewed: 2026-12-23
+reviewed: 2026-12-24
 milestone: [math-finite, math-classes, ml-layers]
 ---
 ## Done when
 You can multiply a matrix by a vector and prove that moving the matrix to the other side of a dot product transposes it. The same proof works for rectangular matrices and empty dimensions.
 
 ## Evidence
-Heather can sum over a range, rename the indices (`lib/std/algebra/big_operator.hthr`) and swap the order of two sums (`range_swap` in the same file). Those are the main steps in the pencil-and-paper proof. Finite types with a count are in `lib/std/core/fintype.hthr`.
+The [design](../docs/library/matrices-design.md) has three trials that check. In them, a matrix is a function of two numbers with its size in the type. `(A * B) * C ≈ A * (B * C)`, `(A * B)ᵀ ≈ Bᵀ * Aᵀ` and `dot(A * x, y) ≈ dot(x, Aᵀ * y)` are proved for any sizes, without casts, over a semiring. A program with three loops on rows in one list is proved to compute the product.
 
 ## Remaining
-Make dimensions part of the types and check how much you have to spell out to use the result with rational and real numbers. Try it in the backwards pass of a linear layer.
+The library files in `lib/std/linear`, elimination over a field with an answer that proves itself, and the backwards pass of a linear layer as a user.
 
 ## Resume
-Build dot, matvec and transpose over `Fin n`. Use `range_swap` for the interchange law, and see whether its explicit relation and operation can be found by a class. Check a concrete 2 by 3 example.
+Write the first file for Minus from `docs/library/matrices/1-function.hthr`. Delete the trials when the library has what they show.
 
 ## Handoff
-See [[finite-linear-algebra]] and [[finite-sums-and-products]]. Keep the scalar assumptions as weak as the identity allows. Record any extra instance arguments a second caller needs.
+See [[finite-linear-algebra]]. The design lists five things that the language lacks. The most important is [[rw-between-two-types]]. Questions 233 to 235 are for Minus.
