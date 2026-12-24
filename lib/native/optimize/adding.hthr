@@ -1,0 +1,954 @@
+// A routine that calls itself, and only adds something to what comes back.
+//
+//   place(free) = … here + place(free & (free - 1))
+//
+//   the routine      repeat (sum = 0, free)
+//                        …
+//                        again with (sum + here, free & (free - 1))
+//                        …
+//                        wherever it returns x: return sum + x
+//
+// It works for each operation that may be regrouped: `+`, `*`, `&`, `|` and `^`. What is added can be
+// left or right of the call, and there can be several sums around one call. The theorem is `summed_runs`.
+// docs/native/compiler-design.md, section 9, explains it.
+import std::core;
+import std::core::bool::{ impossible_ft };
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::bitvec::bits;
+import std::data::bitvec::ring;
+import native::table;
+import native::value;
+import native::scope;
+import native::scope::{ Native::Alike };
+import native::op;
+import native::code;
+import native::code::{ Native::Does };
+import native::move;
+import native::program;
+import self::join;
+import self::again;
+
+namespace Native {
+    namespace Optimize {
+        // ## Regrouping
+        fn unit_of({ n: Nat }, k: Arith) → BitVec(n) {
+            match k {
+                times => BitVec::ofNat(1),
+                both => BitVec::all_ones(n := n),
+                either => BitVec::zero(n := n),
+                differ => BitVec::zero(n := n),
+                _ => BitVec::ofNat(0)
+            }
+        }
+
+        struct Regroups(n: Nat, k: Arith) {
+            grouped: (a, b, c: BitVec(n)) → arith_of(k, arith_of(k, a, b), c) == arith_of(k, a, arith_of(k, b, c)),
+            turned: (a, b: BitVec(n)) → arith_of(k, a, b) == arith_of(k, b, a),
+            begins: (a: BitVec(n)) → arith_of(k, unit_of(k), a) == a
+        }
+
+        // Only a difference may not.
+        fn regroups(n: Nat, k: Arith) → Option<Regroups(n, k)> {
+            match k {
+                plus => Some(Regroups::mk(BitVec::add_assoc, BitVec::add_comm, BitVec::zero_add)),
+                minus => None,
+                times => Some(Regroups::mk(BitVec::mul_assoc, BitVec::mul_comm, BitVec::one_mul)),
+                both => Some(Regroups::mk(BitVec::band_assoc(n), BitVec::band_comm(n), BitVec::band_all_ones_l(n))),
+                either => Some(Regroups::mk(BitVec::bor_assoc(n), BitVec::bor_comm, BitVec::bor_zero_l(n))),
+                differ => Some(Regroups::mk(BitVec::bxor_assoc(n), BitVec::bxor_comm(n), BitVec::bxor_zero_l(n)))
+            }
+        }
+
+        // `a` and all of these.
+        fn total(k: Arith, w: Width, { ts: Scope() }, e: Env(ts), xs: List<Place(ts, Ty::word(w))>) → BitVec(bits(w)) → BitVec(bits(w)) {
+            match xs {
+                Nil => λ a => a,
+                Cons(x, _) with (ih) => λ a => ih(arith_of(k, a, look(e, x)))
+            }
+        }
+
+        theorem last_two_turned({ n: Nat }, k: Arith, g: Regroups(n, k), a, x, y: BitVec(n)): arith_of(k, arith_of(k, a, x), y) == arith_of(k, arith_of(k, a, y), x) { g.grouped(a, x, y).trans(mapped(arith_of(k, a), g.turned(x, y)).trans((g.grouped(a, y, x)).symm)) }
+
+        // One of them can go to the other side.
+        theorem total_adds(k: Arith, w: Width, g: Regroups(bits(w), k), { ts: Scope() }, e: Env(ts), x, b: BitVec(bits(w)), xs: List<Place(ts, Ty::word(w))>): (a: BitVec(bits(w))) → arith_of(k, total(k, w, e, xs)(arith_of(k, a, x)), b) == arith_of(k, total(k, w, e, xs)(a), arith_of(k, x, b)) {
+            match xs {
+                Nil => λ a => g.grouped(a, x, b),
+                Cons(y, xs) with (ih) => λ a => (mapped(λ(s: BitVec(bits(w))) => arith_of(k, total(k, w, e, xs)(s), b), last_two_turned(k, g, a, x, look(e, y)))).trans(ih(arith_of(k, a, look(e, y))))
+            }
+        }
+
+        fn moved_all({ us, ts: Scope() }, { t: Ty }, to: Place(us, t) → Place(ts, t), xs: List<Place(us, t)>) → List<Place(ts, t)> {
+            match xs {
+                Nil => Nil,
+                Cons(x, _) with (ih) => Cons(to(x), ih)
+            }
+        }
+
+        theorem total_moved(k: Arith, w: Width, { us, ts: Scope() }, to: Place(us, Ty::word(w)) → Place(ts, Ty::word(w)), e: Env(ts), d: Env(us), same: (x: Place(us, Ty::word(w))) → look(e, to(x)) == look(d, x), xs: List<Place(us, Ty::word(w))>): (a: BitVec(bits(w))) → total(k, w, e, moved_all(to, xs))(a) == total(k, w, d, xs)(a) {
+            match xs {
+                Nil => λ _ => Refl(),
+                Cons(x, xs) with (ih) => λ a => (ih(arith_of(k, a, look(e, to(x))))).trans(mapped(λ(v: BitVec(bits(w))) => total(k, w, d, xs)(arith_of(k, a, v)), same(x)))
+            }
+        }
+
+        // ## Labels where only something is added
+        // Whoever comes to such a label with `x` makes the routine return `x` and all of these.
+        struct Adds(ts: Scope(), w: Width, us: List<Ty>) {
+            only: us == [Ty::word(w)],
+            xs: List<Place(ts, Ty::word(w))>
+        }
+
+        // For each label, if it is one.
+        fn AddsTo(ts: Scope(), w: Width, os: Ways()) → Sort {
+            match os {
+                Nil => Unit,
+                Cons(o, _) with (ih) => Pair<Option<Adds(ts, w, o)>, ih>
+            }
+        }
+
+        fn at_label(ts: Scope(), w: Width, os: Ways(), o: List<Ty>, l: In<List<Ty>>(os, o)) → AddsTo(ts, w, os) → Option<Adds(ts, w, o)> {
+            match l {
+                here(_, _) => λ gs => gs.fst,
+                there(_, _, _, _) with (ih) => λ gs => ih(gs.snd)
+            }
+        }
+
+        fn IsSum(k: Arith, w: Width, { ts: Scope() }, e: Env(ts), us: List<Ty>, g: Option<Adds(ts, w, us)>, a, s: BitVec(bits(w)), v: Vals(us)) → Sort {
+            match g {
+                None => Empty,
+                Some(g) => s == arith_of(k, total(k, w, e, g.xs)(a), (carry(Vals, us, [Ty::word(w)], g.only, v)).fst)
+            }
+        }
+
+        // With `a` for what was added before, the routine would have returned `s` after this way out.
+        fn Reaches(k: Arith, w: Width, { ts: Scope() }, e: Env(ts), a, s: BitVec(bits(w)), os: Ways()) → AddsTo(ts, w, os) → Left(os) → Sort {
+            match os {
+                Nil => λ _ _ => Empty,
+                Cons(o, _) with (ih) => λ gs r => match r {
+                    Inl(v) => IsSum(k, w, e, o, gs.fst, a, s, v),
+                    Inr(y) => ih(gs.snd, y)
+                }
+            }
+        }
+
+        theorem reaches_label(k: Arith, w: Width, { ts: Scope() }, e: Env(ts), a, s: BitVec(bits(w)), os: Ways(), o: List<Ty>, l: In<List<Ty>>(os, o)): (gs: AddsTo(ts, w, os)) → (v: Vals(o)) → IsSum(k, w, e, o, at_label(ts, w, os, o, l)(gs), a, s, v) → Reaches(k, w, e, a, s, os)(gs, leave(os, o, l)(v)) {
+            match l {
+                here(_, _) => λ _ _ h => h,
+                there(_, _, _, _) with (ih) => λ gs v h => ih(gs.snd, v, h)
+            }
+        }
+
+        // The same from another scope.
+        fn one_moved({ us, ts: Scope() }, w: Width, to: Place(us, Ty::word(w)) → Place(ts, Ty::word(w)), o: List<Ty>, g: Option<Adds(us, w, o)>) → Option<Adds(ts, w, o)> {
+            match g {
+                None => None,
+                Some(g) => Some(Adds::mk(g.only, moved_all(to, g.xs)))
+            }
+        }
+
+        fn adds_moved({ us, ts: Scope() }, w: Width, to: Place(us, Ty::word(w)) → Place(ts, Ty::word(w)), os: Ways()) → AddsTo(us, w, os) → AddsTo(ts, w, os) {
+            match os {
+                Nil => λ _ => (),
+                Cons(o, _) with (ih) => λ gs => (one_moved(w, to, o, gs.fst), ih(gs.snd))
+            }
+        }
+
+        theorem sum_moved(k: Arith, { us, ts: Scope() }, w: Width, to: Place(us, Ty::word(w)) → Place(ts, Ty::word(w)), e: Env(ts), d: Env(us), same: (x: Place(us, Ty::word(w))) → look(e, to(x)) == look(d, x), a, s: BitVec(bits(w)), o: List<Ty>, g: Option<Adds(us, w, o)>, v: Vals(o)): IsSum(k, w, e, o, one_moved(w, to, o, g), a, s, v) → IsSum(k, w, d, o, g, a, s, v) {
+            match g {
+                None => λ h => h,
+                Some(g) => λ h => {
+                    let was: s == arith_of(k, total(k, w, e, moved_all(to, g.xs))(a), (carry(Vals, o, [Ty::word(w)], g.only, v)).fst) := h;
+                    was.trans(mapped(λ(t: BitVec(bits(w))) => arith_of(k, t, (carry(Vals, o, [Ty::word(w)], g.only, v)).fst), total_moved(k, w, to, e, d, same, g.xs)(a)))
+                }
+            }
+        }
+
+        theorem reaches_moved(k: Arith, { us, ts: Scope() }, w: Width, to: Place(us, Ty::word(w)) → Place(ts, Ty::word(w)), e: Env(ts), d: Env(us), same: (x: Place(us, Ty::word(w))) → look(e, to(x)) == look(d, x), a, s: BitVec(bits(w)), os: Ways()): (gs: AddsTo(us, w, os)) → (r: Left(os)) → Reaches(k, w, e, a, s, os)(adds_moved(w, to, os)(gs), r) → Reaches(k, w, d, a, s, os)(gs, r) {
+            match os {
+                Nil => λ _ _ h => h,
+                Cons(o, os) with (ih) => λ gs r => match r {
+                    Inl(v) => sum_moved(k, w, to, e, d, same, a, s, o, gs.fst, v),
+                    Inr(y) => ih(gs.snd, y)
+                }
+            }
+        }
+
+        // ## Code that only adds something
+        fn same_arith(a, b: Arith) → Option<a == b> {
+            match a {
+                plus => match b {
+                    plus => Some(Refl()),
+                    _ => None
+                },
+                minus => match b {
+                    minus => Some(Refl()),
+                    _ => None
+                },
+                times => match b {
+                    times => Some(Refl()),
+                    _ => None
+                },
+                both => match b {
+                    both => Some(Refl()),
+                    _ => None
+                },
+                either => match b {
+                    either => Some(Refl()),
+                    _ => None
+                },
+                differ => match b {
+                    differ => Some(Refl()),
+                    _ => None
+                }
+            }
+        }
+
+        // Code that leaves with one word.
+        struct Passing(os: Ways(), ts: Scope(), w: Width) {
+            to: In<List<Ty>>(os, [Ty::word(w)]),
+            what: Place(ts, Ty::word(w))
+        }
+
+        fn passing_typed(w: Width, os: Ways(), ts: Scope(), us: List<Ty>, l: In<List<Ty>>(os, us), xs: Places(ts, us), p: Option<us == [Ty::word(w)]>) → Option<Passing(os, ts, w)> {
+            match p {
+                None => None,
+                Some(p) => Some(Passing::mk(carry(In<List<Ty>>(os), us, [Ty::word(w)], p, l), (carry(Places(ts), us, [Ty::word(w)], p, xs)).fst))
+            }
+        }
+
+        fn passing(w: Width, os: Ways(), ts: Scope(), c: Code(os, ts)) → Option<Passing(os, ts, w)> {
+            match c {
+                jump(os, ts, us, l, xs) => passing_typed(w, os, ts, us, l, xs, same_all(same_ty, us)([Ty::word(w)])),
+                _ => None
+            }
+        }
+
+        fn LeavesWith(w: Width, os: Ways(), ts: Scope(), e: Env(ts), r: Left(os), g: Option<Passing(os, ts, w)>) → Sort {
+            match g {
+                None => Unit,
+                Some(g) => leave(os, [Ty::word(w)], g.to)((look(e, g.what), ())) == r
+            }
+        }
+
+        theorem passing_typed_is(w: Width, os: Ways(), ts: Scope(), us: List<Ty>, l: In<List<Ty>>(os, us), xs: Places(ts, us), e: Env(ts), r: Left(os), h: leave(os, us, l)(read(us, e)(xs)) == r, p: Option<us == [Ty::word(w)]>): LeavesWith(w, os, ts, e, r, passing_typed(w, os, ts, us, l, xs, p)) {
+            match p {
+                None => (),
+                Some(p) => J(λ(vs: List<Ty>)(q: us == vs) => leave(os, vs, carry(In<List<Ty>>(os), us, vs, q, l))(read(vs, e)(carry(Places(ts), us, vs, q, xs))) == r, h, p)
+            }
+        }
+
+        theorem passing_is(D: Does(), w: Width, os: Ways(), ts: Scope(), c: Code(os, ts)): (e: Env(ts)) → (r: Left(os)) → Goes(D, os, ts, c)(e, r) → LeavesWith(w, os, ts, e, r, passing(w, os, ts, c)) {
+            match c {
+                jump(os, ts, us, l, xs) => λ e r h => passing_typed_is(w, os, ts, us, l, xs, e, r, h, same_all(same_ty, us)([Ty::word(w)])),
+                set(_, _, _, _, _) => λ _ _ _ => (),
+                branch(_, _, _, _, _) => λ _ _ _ => (),
+                block(_, _, _, _, _) => λ _ _ _ => (),
+                repeat(_, _, _, _, _) => λ _ _ _ => (),
+                call(_, _, _, _, _) => λ _ _ _ => ()
+            }
+        }
+
+        // Code that leaves with `k` of two words.
+        struct Adding(os: Ways(), ts: Scope(), w: Width) {
+            to: In<List<Ty>>(os, [Ty::word(w)]),
+            x: Place(ts, Ty::word(w)),
+            y: Place(ts, Ty::word(w))
+        }
+
+        // The word that was made last is the one that goes out.
+        fn if_newest(w: Width, os: Ways(), ts: Scope(), x, y: Place(ts, Ty::word(w)), g: Option<Passing(os, Table::push(ts, Ty::word(w)), w)>) → Option<Adding(os, ts, w)> {
+            match g {
+                None => None,
+                Some(g) => match same(g.what.n, ts.size) {
+                    false => None,
+                    true => Some(Adding::mk(g.to, x, y))
+                }
+            }
+        }
+
+        fn adding_typed(w: Width, os: Ways(), ts: Scope(), j, k: Arith, u: Width, xs: Places(ts, [Ty::word(u), Ty::word(u)]), rest: Code(os, Table::push(ts, Ty::word(u))), p: Option<j == k>, q: Option<w == u>) → Option<Adding(os, ts, w)> {
+            match p {
+                None => None,
+                Some(_) => match q {
+                    None => None,
+                    Some(q) => if_newest(w, os, ts, carry(λ(u: Width) => Place(ts, Ty::word(u)), u, w, q.symm, xs.fst), carry(λ(u: Width) => Place(ts, Ty::word(u)), u, w, q.symm, xs.snd.fst), passing(w, os, _, carry(λ(u: Width) => Code(os, Table::push(ts, Ty::word(u))), u, w, q.symm, rest)))
+                }
+            }
+        }
+
+        fn adding_op(w: Width, k: Arith, os: Ways(), ts: Scope(), o: Op) → Places(ts, takes(o)) → Code(os, Table::push(ts, gives(o))) → Option<Adding(os, ts, w)> {
+            match o {
+                arith(j, u) => λ xs rest => adding_typed(w, os, ts, j, k, u, xs, rest, same_arith(j, k), same_width(w, u)),
+                _ => λ _ _ => None
+            }
+        }
+
+        fn adding(w: Width, k: Arith, os: Ways(), ts: Scope(), c: Code(os, ts)) → Option<Adding(os, ts, w)> {
+            match c {
+                set(os, ts, o, xs, rest) => adding_op(w, k, os, ts, o)(xs, rest),
+                _ => None
+            }
+        }
+
+        fn LeavesSum(k: Arith, w: Width, os: Ways(), ts: Scope(), e: Env(ts), r: Left(os), g: Option<Adding(os, ts, w)>) → Sort {
+            match g {
+                None => Unit,
+                Some(g) => leave(os, [Ty::word(w)], g.to)((arith_of(k, look(e, g.x), look(e, g.y)), ())) == r
+            }
+        }
+
+        theorem newest_is({ ts: Scope() }, { t: Ty }, e: Env(ts), v: Val(t), x: Place(Table::push(ts, t), t), h: x.n == ts.size): look(push(e, v), x) == v { look_is(push(e, v), x, v, (mapped(Table::get(push(e, v).vals), h)).trans(get_pushed(e, v))) }
+
+        theorem if_newest_is(k: Arith, w: Width, os: Ways(), ts: Scope(), x, y: Place(ts, Ty::word(w)), e: Env(ts), r: Left(os), g: Option<Passing(os, Table::push(ts, Ty::word(w)), w)>): LeavesWith(w, os, _, push(e, arith_of(k, look(e, x), look(e, y))), r, g) → LeavesSum(k, w, os, ts, e, r, if_newest(w, os, ts, x, y, g)) {
+            match g {
+                None => λ _ => (),
+                Some(g) => λ h => {
+                    let go: (b: Bool) → same(g.what.n, ts.size) == b → LeavesSum(k, w, os, ts, e, r, match b {
+                        false => None,
+                        true => Some(Adding::mk(g.to, x, y))
+                    }) := λ b => match b {
+                        false => λ _ => (),
+                        true => λ q => along(λ(v: BitVec(bits(w))) => leave(os, [Ty::word(w)], g.to)((v, ())) == r, newest_is(e, _, g.what, same_sound(_, _, q)), h)
+                    };
+                    go(_, Refl())
+                }
+            }
+        }
+
+        theorem adding_typed_is(D: Does(), w: Width, os: Ways(), ts: Scope(), j, k: Arith, u: Width, xs: Places(ts, [Ty::word(u), Ty::word(u)]), rest: Code(os, Table::push(ts, Ty::word(u))), e: Env(ts), r: Left(os), h: Goes(D, os, _, rest)(push(e, arith_of(j, look(e, xs.fst), look(e, xs.snd.fst))), r), p: Option<j == k>, q: Option<w == u>): LeavesSum(k, w, os, ts, e, r, adding_typed(w, os, ts, j, k, u, xs, rest, p, q)) {
+            match p {
+                None => (),
+                Some(p) => match q {
+                    None => (),
+                    Some(q) => J(λ(k: Arith)(p: j == k) => LeavesSum(k, w, os, ts, e, r, adding_typed(w, os, ts, j, k, u, xs, rest, Some(p), Some(q))), (J(λ(u: Width)(q: w == u) => (xs: Places(ts, [Ty::word(u), Ty::word(u)])) → (rest: Code(os, Table::push(ts, Ty::word(u)))) → Goes(D, os, _, rest)(push(e, arith_of(j, look(e, xs.fst), look(e, xs.snd.fst))), r) → LeavesSum(j, w, os, ts, e, r, adding_typed(w, os, ts, j, j, u, xs, rest, Some(Refl()), Some(q))), λ xs rest h => if_newest_is(j, w, os, ts, xs.fst, xs.snd.fst, e, r, _, passing_is(D, w, os, _, rest)(_, r, h)), q))(xs, rest, h), p)
+                }
+            }
+        }
+
+        theorem adding_op_is(D: Does(), w: Width, k: Arith, os: Ways(), ts: Scope(), e: Env(ts), r: Left(os), o: Op): (xs: Places(ts, takes(o))) → (rest: Code(os, Table::push(ts, gives(o)))) → Goes(D, os, _, rest)(push(e, compute(o)(read(takes(o), e)(xs))), r) → LeavesSum(k, w, os, ts, e, r, adding_op(w, k, os, ts, o)(xs, rest)) {
+            match o {
+                arith(j, u) => λ xs rest h => adding_typed_is(D, w, os, ts, j, k, u, xs, rest, e, r, h, same_arith(j, k), same_width(w, u)),
+                _ => λ _ _ _ => ()
+            }
+        }
+
+        theorem adding_is(D: Does(), w: Width, k: Arith, os: Ways(), ts: Scope(), c: Code(os, ts)): (e: Env(ts)) → (r: Left(os)) → Goes(D, os, ts, c)(e, r) → LeavesSum(k, w, os, ts, e, r, adding(w, k, os, ts, c)) {
+            match c {
+                jump(_, _, _, _, _) => λ _ _ _ => (),
+                set(os, ts, o, xs, rest) => λ e r h => adding_op_is(D, w, k, os, ts, e, r, o)(xs, rest, h.snd),
+                branch(_, _, _, _, _) => λ _ _ _ => (),
+                block(_, _, _, _, _) => λ _ _ _ => (),
+                repeat(_, _, _, _, _) => λ _ _ _ => (),
+                call(_, _, _, _, _) => λ _ _ _ => ()
+            }
+        }
+
+        // ## A label before such code
+        // The place in the scope outside, if it is from there.
+        struct Older(us: Scope(), t: Ty, n: Nat) {
+            place: Place(us, t),
+            same: place.n == n
+        }
+
+        fn older_typed(us: Scope(), t: Ty, n: Nat, o: Option<Ty>, found: Table::get(us, n) == o) → Option<Older(us, t, n)> {
+            match o {
+                None => None,
+                Some(u) => match same_ty(u, t) {
+                    None => None,
+                    Some(p) => Some(Older::mk(Place::mk(n, Squash::mk(found.trans(mapped(λ(u: Ty) => Some(u), p)))), Refl()))
+                }
+            }
+        }
+
+        fn from_outside(us: Scope(), t: Ty, n: Nat) → Option<Older(us, t, n)> { older_typed(us, t, n, Table::get(us, n), Refl()) }
+
+        // One of the two is what came to the label, and the other one is from before it.
+        fn one_result(w: Width, us: Scope(), x, y: Place(Table::push(us, Ty::word(w)), Ty::word(w))) → Option<Place(us, Ty::word(w))> {
+            match same(y.n, us.size) {
+                true => match from_outside(us, Ty::word(w), x.n) {
+                    None => None,
+                    Some(o) => Some(o.place)
+                },
+                false => match same(x.n, us.size) {
+                    false => None,
+                    true => match from_outside(us, Ty::word(w), y.n) {
+                        None => None,
+                        Some(o) => Some(o.place)
+                    }
+                }
+            }
+        }
+
+        fn SumOf(k: Arith, w: Width, us: Scope(), d: Env(us), b, s: BitVec(bits(w)), o: Option<Place(us, Ty::word(w))>) → Sort {
+            match o {
+                None => Unit,
+                Some(z) => s == arith_of(k, look(d, z), b)
+            }
+        }
+
+        theorem look_outside(w: Width, us: Scope(), d: Env(us), b: BitVec(bits(w)), x: Place(Table::push(us, Ty::word(w)), Ty::word(w)), o: Older(us, Ty::word(w), x.n)): look(push(d, b), x) == look(d, o.place) { (look_same(push(d, b), push(d, b), x, older(o.place), mapped(Table::get(push(d, b).vals), o.same.symm))).trans(look_older(d, b, o.place)) }
+
+        theorem one_result_is(k: Arith, w: Width, g: Regroups(bits(w), k), us: Scope(), d: Env(us), b: BitVec(bits(w)), x, y: Place(Table::push(us, Ty::word(w)), Ty::word(w))): SumOf(k, w, us, d, b, arith_of(k, look(push(d, b), x), look(push(d, b), y)), one_result(w, us, x, y)) {
+            let s := arith_of(k, look(push(d, b), x), look(push(d, b), y));
+            let right: (o: Option<Older(us, Ty::word(w), x.n)>) → look(push(d, b), y) == b → SumOf(k, w, us, d, b, s, match o {
+                None => None,
+                Some(o) => Some(o.place)
+            }) := λ o => match o {
+                None => λ _ => (),
+                Some(o) => λ q => cong_args(arith_of(k), look_outside(w, us, d, b, x, o), q)
+            };
+            let left: (o: Option<Older(us, Ty::word(w), y.n)>) → look(push(d, b), x) == b → SumOf(k, w, us, d, b, s, match o {
+                None => None,
+                Some(o) => Some(o.place)
+            }) := λ o => match o {
+                None => λ _ => (),
+                Some(o) => λ q => (g.turned(_, _)).trans(cong_args(arith_of(k), look_outside(w, us, d, b, y, o), q))
+            };
+            let second: (t: Bool) → same(x.n, us.size) == t → SumOf(k, w, us, d, b, s, match t {
+                false => None,
+                true => match from_outside(us, Ty::word(w), y.n) {
+                    None => None,
+                    Some(o) => Some(o.place)
+                }
+            }) := λ t => match t {
+                false => λ _ => (),
+                true => λ q => left(_, newest_is(d, b, x, same_sound(_, _, q)))
+            };
+            let first: (t: Bool) → same(y.n, us.size) == t → SumOf(k, w, us, d, b, s, match t {
+                true => match from_outside(us, Ty::word(w), x.n) {
+                    None => None,
+                    Some(o) => Some(o.place)
+                },
+                false => match same(x.n, us.size) {
+                    false => None,
+                    true => match from_outside(us, Ty::word(w), y.n) {
+                        None => None,
+                        Some(o) => Some(o.place)
+                    }
+                }
+            }) := λ t => match t {
+                true => λ q => right(_, newest_is(d, b, y, same_sound(_, _, q))),
+                false => λ _ => second(_, Refl())
+            };
+            first(_, Refl())
+        }
+
+        // What is added after a label with one word, if the code there only adds to it and goes to a label where only something is added.
+        fn after_word(k: Arith, w: Width, us: Scope(), os: Ways(), gs: AddsTo(us, w, os), g: Option<Adding(os, Table::push(us, Ty::word(w)), w)>) → Option<List<Place(us, Ty::word(w))>> {
+            match g {
+                None => None,
+                Some(g) => match one_result(w, us, g.x, g.y) {
+                    None => None,
+                    Some(z) => match at_label(us, w, os, [Ty::word(w)], g.to)(gs) {
+                        None => None,
+                        Some(h) => Some(Cons(z, h.xs))
+                    }
+                }
+            }
+        }
+
+        fn with_places(us: Scope(), w: Width, xs: Option<List<Place(us, Ty::word(w))>>) → Option<Adds(us, w, [Ty::word(w)])> {
+            match xs {
+                None => None,
+                Some(xs) => Some(Adds::mk(Refl(), xs))
+            }
+        }
+
+        fn label_typed(k: Arith, w: Width, us: Scope(), os: Ways(), gs: AddsTo(us, w, os), vs: List<Ty>, p: Option<[Ty::word(w)] == vs>, then: Code(os, Table::push_all(vs)(us))) → Option<Adds(us, w, vs)> {
+            match p {
+                None => None,
+                Some(p) => carry(λ(vs: List<Ty>) => Option<Adds(us, w, vs)>, [Ty::word(w)], vs, p, with_places(us, w, after_word(k, w, us, os, gs, adding(w, k, os, _, carry(λ(vs: List<Ty>) => Code(os, Table::push_all(vs)(us)), vs, [Ty::word(w)], p.symm, then)))))
+            }
+        }
+
+        fn label_adds(k: Arith, w: Width, us: Scope(), os: Ways(), gs: AddsTo(us, w, os), vs: List<Ty>, then: Code(os, Table::push_all(vs)(us))) → Option<Adds(us, w, vs)> { label_typed(k, w, us, os, gs, vs, same_all(same_ty, [Ty::word(w)])(vs), then) }
+
+        theorem carried_word(w: Width, p: [Ty::word(w)] == [Ty::word(w)], v: Vals([Ty::word(w)])): (carry(Vals, [Ty::word(w)], [Ty::word(w)], p, v)).fst == v.fst { mapped(λ(v: Vals([Ty::word(w)])) => v.fst, carried_same([Ty::word(w)], p, v)) }
+
+        theorem after_word_is(k: Arith, w: Width, g: Regroups(bits(w), k), us: Scope(), os: Ways(), gs: AddsTo(us, w, os), d: Env(us), b, a, s: BitVec(bits(w)), r: Left(os), f: Option<Adding(os, Table::push(us, Ty::word(w)), w)>, leaves: LeavesSum(k, w, os, _, push(d, b), r, f)): IsSum(k, w, d, [Ty::word(w)], with_places(us, w, after_word(k, w, us, os, gs, f)), a, s, (b, ())) → Reaches(k, w, d, a, s, os)(gs, r) {
+            match f {
+                None => λ no => false_elim(no),
+                Some(f) => {
+                    let sum := arith_of(k, look(push(d, b), f.x), look(push(d, b), f.y));
+                    let go: (z: Option<Place(us, Ty::word(w))>) → SumOf(k, w, us, d, b, sum, z) → IsSum(k, w, d, [Ty::word(w)], with_places(us, w, match z {
+                        None => None,
+                        Some(z) => match at_label(us, w, os, [Ty::word(w)], f.to)(gs) {
+                            None => None,
+                            Some(h) => Some(Cons(z, h.xs))
+                        }
+                    }), a, s, (b, ())) → Reaches(k, w, d, a, s, os)(gs, r) := λ z => match z {
+                        None => λ _ no => false_elim(no),
+                        Some(z) => λ is_ => {
+                            let on: (h: Option<Adds(us, w, [Ty::word(w)])>) → at_label(us, w, os, [Ty::word(w)], f.to)(gs) == h → IsSum(k, w, d, [Ty::word(w)], with_places(us, w, match h {
+                                None => None,
+                                Some(h) => Some(Cons(z, h.xs))
+                            }), a, s, (b, ())) → Reaches(k, w, d, a, s, os)(gs, r) := λ h => match h {
+                                None => λ _ no => false_elim(no),
+                                Some(h) => λ found has => {
+                                    let whole: s == arith_of(k, total(k, w, d, h.xs)(arith_of(k, a, look(d, z))), b) := has;
+                                    let one: sum == arith_of(k, look(d, z), b) := is_;
+                                    let split := whole.trans(total_adds(k, w, g, d, look(d, z), b, h.xs)(a)).trans(mapped(arith_of(k, total(k, w, d, h.xs)(a)), one.symm));
+                                    along(λ(r: Left(os)) => Reaches(k, w, d, a, s, os)(gs, r), leaves, reaches_label(k, w, d, a, s, os, [Ty::word(w)], f.to)(gs, (sum, ()), along(λ(h: Option<Adds(us, w, [Ty::word(w)])>) => IsSum(k, w, d, [Ty::word(w)], h, a, s, (sum, ())), found.symm, split.trans(mapped(arith_of(k, total(k, w, d, h.xs)(a)), (carried_word(w, h.only, (sum, ()))).symm)))))
+                                }
+                            };
+                            on(_, Refl())
+                        }
+                    };
+                    go(_, one_result_is(k, w, g, us, d, b, f.x, f.y))
+                }
+            }
+        }
+
+        theorem label_adds_is(D: Does(), k: Arith, w: Width, g: Regroups(bits(w), k), us: Scope(), os: Ways(), gs: AddsTo(us, w, os), vs: List<Ty>, then: Code(os, Table::push_all(vs)(us)), d: Env(us), v: Vals(vs), a, s: BitVec(bits(w)), r: Left(os), goes: Goes(D, os, Table::push_all(vs)(us), then)(push_vals(vs)(us, d, v), r)): IsSum(k, w, d, vs, label_adds(k, w, us, os, gs, vs, then), a, s, v) → Reaches(k, w, d, a, s, os)(gs, r) {
+            let go: (p: Option<[Ty::word(w)] == vs>) → IsSum(k, w, d, vs, label_typed(k, w, us, os, gs, vs, p, then), a, s, v) → Reaches(k, w, d, a, s, os)(gs, r) := λ p => match p {
+                None => λ no => false_elim(no),
+                Some(p) => (J(λ(vs: List<Ty>)(p: [Ty::word(w)] == vs) => (then: Code(os, Table::push_all(vs)(us))) → (v: Vals(vs)) → Goes(D, os, Table::push_all(vs)(us), then)(push_vals(vs)(us, d, v), r) → IsSum(k, w, d, vs, label_typed(k, w, us, os, gs, vs, Some(p), then), a, s, v) → Reaches(k, w, d, a, s, os)(gs, r), λ then v goes => after_word_is(k, w, g, us, os, gs, d, v.fst, a, s, r, _, adding_is(D, w, k, os, _, then)(push(d, v.fst), r, goes)), p))(then, v, goes)
+            };
+            go(_)
+        }
+
+        // ## The call
+        // The arguments, and what is added to what comes back.
+        struct Summed(us: Scope(), w: Width, ps: List<Ty>) {
+            args: Places(us, ps),
+            xs: List<Place(us, Ty::word(w))>
+        }
+
+        fn summed_with(us: Scope(), w: Width, ps: List<Ty>, args: Places(us, ps), h: Option<Adds(us, w, [Ty::word(w)])>) → Option<Summed(us, w, ps)> {
+            match h {
+                None => None,
+                Some(h) => Some(Summed::mk(args, h.xs))
+            }
+        }
+
+        fn summed_typed(w: Width, us: Scope(), os: Ways(), gs: AddsTo(us, w, os), a, ps: List<Ty>, u: Ways(), p: Option<a == ps>, q: Option<u == [[Ty::word(w)]]>, xs: Places(us, a), ks: Routes(os, u)) → Option<Summed(us, w, ps)> {
+            match p {
+                None => None,
+                Some(p) => match q {
+                    None => None,
+                    Some(q) => summed_with(us, w, ps, carry(Places(us), a, ps, p, xs), at_label(us, w, os, [Ty::word(w)], (carry(Routes(os), u, [[Ty::word(w)]], q, ks)).fst)(gs))
+                }
+            }
+        }
+
+        fn summed_call(name: Nat, ps: List<Ty>, w: Width, us: Scope(), os: Ways(), gs: AddsTo(us, w, os), f: Routine, xs: Places(us, f.params), ks: Routes(os, f.ways)) → Option<Summed(us, w, ps)> {
+            match same(f.name, name) {
+                false => None,
+                true => summed_typed(w, us, os, gs, f.params, ps, f.ways, same_all(same_ty, f.params)(ps), same_all(same_all(same_ty), f.ways)([[Ty::word(w)]]), xs, ks)
+            }
+        }
+
+        fn GivesSum(D: Does(), k: Arith, name: Nat, ps: List<Ty>, w: Width, us: Scope(), os: Ways(), gs: AddsTo(us, w, os), d: Env(us), r: Left(os), o: Option<Summed(us, w, ps)>) → Sort {
+            match o {
+                None => Unit,
+                Some(o) => Exists<BitVec(bits(w))>(λ y => Pair<D(Routine::mk(name, ps, [[Ty::word(w)]]), read(ps, d)(o.args), Inl((y, ()))), (a: BitVec(bits(w))) → Reaches(k, w, d, a, arith_of(k, total(k, w, d, o.xs)(a), y), os)(gs, r)>)
+            }
+        }
+
+        theorem summed_typed_is(D: Does(), k: Arith, name: Nat, w: Width, us: Scope(), os: Ways(), gs: AddsTo(us, w, os), a, ps: List<Ty>, u: Ways(), p: Option<a == ps>, q: Option<u == [[Ty::word(w)]]>, xs: Places(us, a), ks: Routes(os, u), d: Env(us), r: Left(os), x: Left(u), did: D(Routine::mk(name, a, u), read(a, d)(xs), x), leads: route(os, u)(ks, x) == r): GivesSum(D, k, name, ps, w, us, os, gs, d, r, summed_typed(w, us, os, gs, a, ps, u, p, q, xs, ks)) {
+            match p {
+                None => (),
+                Some(p) => match q {
+                    None => (),
+                    Some(q) => J(λ(ps: List<Ty>)(p: a == ps) => GivesSum(D, k, name, ps, w, us, os, gs, d, r, summed_typed(w, us, os, gs, a, ps, u, Some(p), Some(q), xs, ks)), {
+                        let ls := carry(Routes(os), u, [[Ty::word(w)]], q, ks);
+                        let y := carry(Left, u, [[Ty::word(w)]], q, x);
+                        let did2: D(Routine::mk(name, a, [[Ty::word(w)]]), read(a, d)(xs), y) := J(λ(z: Ways())(q: u == z) => D(Routine::mk(name, a, z), read(a, d)(xs), carry(Left, u, z, q, x)), did, q);
+                        let leads2: route(os, [[Ty::word(w)]])(ls, y) == r := J(λ(z: Ways())(q: u == z) => route(os, z)(carry(Routes(os), u, z, q, ks), carry(Left, u, z, q, x)) == r, leads, q);
+                        let go: (y: Left([[Ty::word(w)]])) → D(Routine::mk(name, a, [[Ty::word(w)]]), read(a, d)(xs), y) → route(os, [[Ty::word(w)]])(ls, y) == r → (h: Option<Adds(us, w, [Ty::word(w)])>) → at_label(us, w, os, [Ty::word(w)], ls.fst)(gs) == h → GivesSum(D, k, name, a, w, us, os, gs, d, r, summed_with(us, w, a, xs, h)) := λ y => match y {
+                            Inl(v) => λ did leads h => match h {
+                                None => λ _ => (),
+                                Some(h) => λ found => ⟨v.fst, (did, λ a => {
+                                    let s := arith_of(k, total(k, w, d, h.xs)(a), v.fst);
+                                    along(λ(r: Left(os)) => Reaches(k, w, d, a, s, os)(gs, r), leads, reaches_label(k, w, d, a, s, os, [Ty::word(w)], ls.fst)(gs, v, along(λ(h: Option<Adds(us, w, [Ty::word(w)])>) => IsSum(k, w, d, [Ty::word(w)], h, a, s, v), found.symm, mapped(arith_of(k, total(k, w, d, h.xs)(a)), (carried_word(w, h.only, v)).symm))))
+                                })⟩
+                            },
+                            Inr(no) => false_elim(no)
+                        };
+                        go(y, did2, leads2, _, Refl())
+                    }, p)
+                }
+            }
+        }
+
+        theorem summed_call_is(D: Does(), k: Arith, name: Nat, ps: List<Ty>, w: Width, us: Scope(), os: Ways(), gs: AddsTo(us, w, os), f: Routine, xs: Places(us, f.params), ks: Routes(os, f.ways), d: Env(us), r: Left(os), x: Left(f.ways), did: D(f, read(f.params, d)(xs), x), leads: route(os, f.ways)(ks, x) == r): GivesSum(D, k, name, ps, w, us, os, gs, d, r, summed_call(name, ps, w, us, os, gs, f, xs, ks)) {
+            let go: (t: Bool) → same(f.name, name) == t → GivesSum(D, k, name, ps, w, us, os, gs, d, r, match t {
+                false => None,
+                true => summed_typed(w, us, os, gs, f.params, ps, f.ways, same_all(same_ty, f.params)(ps), same_all(same_all(same_ty), f.ways)([[Ty::word(w)]]), xs, ks)
+            }) := λ t => match t {
+                false => λ _ => (),
+                true => λ h => summed_typed_is(D, k, name, w, us, os, gs, f.params, ps, f.ways, _, _, xs, ks, d, r, x, carry(λ(n: Nat) => D(Routine::mk(n, f.params, f.ways), read(f.params, d)(xs), x), f.name, name, same_sound(_, _, h), did), leads)
+            };
+            go(_, Refl())
+        }
+
+        // Add these to the sum, and start the next round with it.
+        fn next_round(k: Arith, w: Width, us: Scope(), ps: List<Ty>, outs: Ways(), again: In<List<Ty>>(outs, Cons(Ty::word(w), ps)), xs: List<Place(us, Ty::word(w))>) → (ts: Scope()) → Moves(us, ts) → Place(ts, Ty::word(w)) → Places(ts, ps) → Code(outs, ts) {
+            match xs {
+                Nil => λ ts _ sum args => Code::jump(outs, ts, Cons(Ty::word(w), ps), again, (sum, args)),
+                Cons(x, _) with (ih) => λ ts m sum args => Code::set(outs, ts, Op::arith(k, w), (sum, (move_place(m, x), ())), ih(Table::push(ts, Ty::word(w)), weaken(m), newest(), all_over([Ty::word(w)], ts, ps)(args)))
+            }
+        }
+
+        theorem next_round_goes(E: Does(), k: Arith, w: Width, us: Scope(), d: Env(us), ps: List<Ty>, outs: Ways(), again: In<List<Ty>>(outs, Cons(Ty::word(w), ps)), xs: List<Place(us, Ty::word(w))>): (ts: Scope()) → (e: Env(ts)) → (m: Moves(us, ts)) → Alike(m, e, d) → (sum: Place(ts, Ty::word(w))) → (args: Places(ts, ps)) → (a: BitVec(bits(w))) → look(e, sum) == a → (v: Vals(ps)) → read(ps, e)(args) == v → Goes(E, outs, ts, next_round(k, w, us, ps, outs, again, xs)(ts, m, sum, args))(e, leave(outs, Cons(Ty::word(w), ps), again)((total(k, w, d, xs)(a), v))) {
+            match xs {
+                Nil => λ ts e m alike sum args a is_ v are => mapped(leave(outs, Cons(Ty::word(w), ps), again), both_same(is_, are)),
+                Cons(x, xs) with (ih) => λ ts e m alike sum args a is_ v are => {
+                    let b := arith_of(k, look(e, sum), look(e, move_place(m, x)));
+                    let same: b == arith_of(k, a, look(d, x)) := cong_args(arith_of(k), is_, alike(Ty::word(w), x));
+                    ((), ih(Table::push(ts, Ty::word(w)), push(e, b), weaken(m), same_weaken(m, e, d, alike, b), newest(), all_over([Ty::word(w)], ts, ps)(args), arith_of(k, a, look(d, x)), (look_newest(e, b)).trans(same), v, (read_over([Ty::word(w)], ts, e, (b, ()), ps)(args)).trans(are)))
+                }
+            }
+        }
+
+        // ## The loop
+        fn is_sum(us: Scope(), w: Width, ps: List<Ty>, o: Option<Summed(us, w, ps)>) → Bool {
+            match o {
+                None => false,
+                Some(o) => match o.xs {
+                    Nil => false,
+                    Cons(_, _) => true
+                }
+            }
+        }
+
+        // Whether there is a call of the routine itself with something added to what comes back.
+        fn calls_adding(k: Arith, name: Nat, ps: List<Ty>, w: Width, os: Ways(), us: Scope(), c: Code(os, us)) → AddsTo(us, w, os) → Bool {
+            match c {
+                jump(_, _, _, _, _) => λ _ => false,
+                set(os, us, o, _, _) with (rest) => λ gs => rest(adds_moved(w, λ x => older(x), os)(gs)),
+                branch(_, _, _, _, _) with (yes, no) => λ gs => one_of(yes(gs), true, no(gs)),
+                block(os, us, vs, _, b) with (first, then) => λ gs => one_of(first((label_adds(k, w, us, os, gs, vs, b), gs)), true, then(adds_moved(w, over(vs)(us, Ty::word(w)), os)(gs))),
+                repeat(os, us, vs, _, _) with (body) => λ gs => body((None, adds_moved(w, over(vs)(us, Ty::word(w)), os)(gs))),
+                call(os, us, f, xs, ks) => λ gs => is_sum(us, w, ps, summed_call(name, ps, w, us, os, gs, f, xs, ks))
+            }
+        }
+
+        // The code moved, with the next round in the place of such a call. `sum` is what was added so far.
+        fn sums_in(k: Arith, name: Nat, ps: List<Ty>, w: Width, os: Ways(), us: Scope(), c: Code(os, us)) → AddsTo(us, w, os) → (outs: Ways()) → (ts: Scope()) → Routes(outs, os) → Moves(us, ts) → Place(ts, Ty::word(w)) → In<List<Ty>>(outs, Cons(Ty::word(w), ps)) → Code(outs, ts) {
+            match c {
+                jump(os, us, vs, l, xs) => λ _ outs ts ls m _ _ => Code::jump(outs, ts, vs, pick(outs, os, vs, l)(ls), move_places(m, vs)(xs)),
+                set(os, us, o, xs, _) with (rest) => λ gs outs ts ls m sum again => Code::set(outs, ts, o, move_places(m, takes(o))(xs), rest(adds_moved(w, λ x => older(x), os)(gs), outs, Table::push(ts, gives(o)), ls, lift(m), older(sum), again)),
+                branch(os, us, c, _, _) with (yes, no) => λ gs outs ts ls m sum again => Code::branch(outs, ts, move_place(m, c), yes(gs, outs, ts, ls, m, sum, again), no(gs, outs, ts, ls, m, sum, again)),
+                block(os, us, vs, _, b) with (first, then) => λ gs outs ts ls m sum again => Code::block(outs, ts, vs, first((label_adds(k, w, us, os, gs, vs, b), gs), Cons(vs, outs), ts, under_label(vs, outs, os, ls), m, sum, In::there(outs, Cons(Ty::word(w), ps), vs, again)), then(adds_moved(w, over(vs)(us, Ty::word(w)), os)(gs), outs, Table::push_all(vs)(ts), ls, lift_all(vs)(us, ts, m), over(vs)(ts, Ty::word(w), sum), again)),
+                repeat(os, us, vs, begin_, _) with (body) => λ gs outs ts ls m sum again => Code::repeat(outs, ts, vs, move_places(m, vs)(begin_), body((None, adds_moved(w, over(vs)(us, Ty::word(w)), os)(gs)), Cons(vs, outs), Table::push_all(vs)(ts), under_label(vs, outs, os, ls), lift_all(vs)(us, ts, m), over(vs)(ts, Ty::word(w), sum), In::there(outs, Cons(Ty::word(w), ps), vs, again))),
+                call(os, us, f, xs, ks) => λ gs outs ts ls m sum again => match summed_call(name, ps, w, us, os, gs, f, xs, ks) {
+                    None => Code::call(outs, ts, f, move_places(m, f.params)(xs), both_routes(outs, os, ls, f.ways)(ks)),
+                    Some(o) => next_round(k, w, us, ps, outs, again, o.xs)(ts, m, sum, move_places(m, ps)(o.args))
+                }
+            }
+        }
+
+        // The next round has another sum and other arguments. What they come to is the same.
+        struct Onwards(D: Does(), k: Arith, name: Nat, ps: List<Ty>, w: Width, us: Scope(), d: Env(us), a: BitVec(bits(w)), os, outs: Ways(), gs: AddsTo(us, w, os), again: In<List<Ty>>(outs, Cons(Ty::word(w), ps)), r: Left(os), z: Left(outs)) {
+            sum: BitVec(bits(w)),
+            args: Vals(ps),
+            back: BitVec(bits(w)),
+            goes: z == leave(outs, Cons(Ty::word(w), ps), again)((sum, args)),
+            did: D(Routine::mk(name, ps, [[Ty::word(w)]]), args, Inl((back, ()))),
+            comes: Reaches(k, w, d, a, arith_of(k, sum, back), os)(gs, r)
+        }
+
+        fn SumOr(D: Does(), k: Arith, name: Nat, ps: List<Ty>, w: Width, { us: Scope() }, d: Env(us), a: BitVec(bits(w)), os, outs: Ways(), gs: AddsTo(us, w, os), ls: Routes(outs, os), again: In<List<Ty>>(outs, Cons(Ty::word(w), ps)), r: Left(os), z: Left(outs)) → Sort { Or::<z == route(outs, os)(ls, r), Onwards(D, k, name, ps, w, us, d, a, os, outs, gs, again, r, z)> }
+
+        // For a round of a loop inside. Its own label isn't one where something is added.
+        theorem passed_sum(D: Does(), k: Arith, name: Nat, ps: List<Ty>, w: Width, us: Scope(), d: Env(us), a: BitVec(bits(w)), os, outs: Ways(), gs: AddsTo(us, w, os), ls: Routes(outs, os), again: In<List<Ty>>(outs, Cons(Ty::word(w), ps)), vs: List<Ty>, t: Vals(vs), x: Or<Vals(vs), Left(os)>, z: Or<Vals(vs), Left(outs)>, h: SumOr(D, k, name, ps, w, push_vals(vs)(us, d, t), a, Cons(vs, os), Cons(vs, outs), (None, adds_moved(w, over(vs)(us, Ty::word(w)), os)(gs)), under_label(vs, outs, os, ls), In::there(outs, Cons(Ty::word(w), ps), vs, again), x, z)): Passed(λ(r: Left(os))(y: Left(outs)) => SumOr(D, k, name, ps, w, d, a, os, outs, gs, ls, again, r, y), x, z) {
+            match h {
+                Inl(p) => match x {
+                    Inl(v) => p,
+                    Inr(r) => ⟨route(outs, os)(ls, r), (p.trans(route_inner(vs, outs, os)(ls, r)), Inl(Refl()))⟩
+                },
+                Inr(o) => {
+                    let go: (x: Or<Vals(vs), Left(os)>) → Reaches(k, w, push_vals(vs)(us, d, t), a, arith_of(k, o.sum, o.back), Cons(vs, os))((None, adds_moved(w, over(vs)(us, Ty::word(w)), os)(gs)), x) → Passed(λ(r: Left(os))(y: Left(outs)) => SumOr(D, k, name, ps, w, d, a, os, outs, gs, ls, again, r, y), x, z) := λ x => match x {
+                        Inl(_) => λ no => false_elim(no),
+                        Inr(r) => λ comes => ⟨leave(outs, Cons(Ty::word(w), ps), again)((o.sum, o.args)), (o.goes, Inr(Onwards::mk(o.sum, o.args, o.back, Refl(), o.did, reaches_moved(k, w, over(vs)(us, Ty::word(w)), push_vals(vs)(us, d, t), d, λ x => look_over(vs)(us, Ty::word(w), x, d, t), a, arith_of(k, o.sum, o.back), os)(gs, r, comes))))⟩
+                    };
+                    go(x, o.comes)
+                }
+            }
+        }
+
+        theorem sums_in_goes(D, E: Does(), within: Native::Within(D, E), k: Arith, name: Nat, ps: List<Ty>, w: Width, g: Regroups(bits(w), k), a: BitVec(bits(w)), os: Ways(), us: Scope(), c: Code(os, us)): (gs: AddsTo(us, w, os)) → (outs: Ways()) → (ts: Scope()) → (ls: Routes(outs, os)) → (m: Moves(us, ts)) → (sum: Place(ts, Ty::word(w))) → (again: In<List<Ty>>(outs, Cons(Ty::word(w), ps))) → (e: Env(ts)) → (d: Env(us)) → Alike(m, e, d) → look(e, sum) == a → (r: Left(os)) → Goes(D, os, us, c)(d, r) → Exists<Left(outs)>(λ z => Pair<Goes(E, outs, ts, sums_in(k, name, ps, w, os, us, c)(gs, outs, ts, ls, m, sum, again))(e, z), SumOr(D, k, name, ps, w, d, a, os, outs, gs, ls, again, r, z)>) {
+            match c {
+                jump(os, us, vs, l, xs) => λ gs outs ts ls m sum again e d p _ r h => ⟨route(outs, os)(ls, r), (mapped(leave(outs, vs, pick(outs, os, vs, l)(ls)), same_read(m, e, d, p, vs)(xs)).trans(route_leave(outs, os, vs, l)(ls, _).trans(mapped(route(outs, os)(ls), h))), Inl(Refl()))⟩,
+                set(os, us, o, xs, _) with (rest) => λ gs outs ts ls m sum again e d p is_ r h => {
+                    let q := same_read(m, e, d, p, takes(o))(xs);
+                    let v := compute(o)(read(takes(o), e)(move_places(m, takes(o))(xs)));
+                    let u := compute(o)(read(takes(o), d)(xs));
+                    let same: v == u := mapped(compute(o), q);
+                    let more := rest(adds_moved(w, λ x => older(x), os)(gs), outs, Table::push(ts, gives(o)), ls, lift(m), older(sum), again, push(e, v), push(d, u), along(λ u => Alike(lift::<us, ts, gives(o)>(m), push(e, v), push(d, u)), same, same_lift(m, e, d, p, v)), (look_older(e, v, sum)).trans(is_), r, h.snd);
+                    ⟨more.witness, ((along(Fine(o), q, h.fst), more.proof.fst), match more.proof.snd {
+                        Inl(p) => Inl(p),
+                        Inr(o) => Inr(Onwards::mk(o.sum, o.args, o.back, o.goes, o.did, reaches_moved(k, w, λ x => older(x), push(d, u), d, λ x => look_older(d, u, x), a, arith_of(k, o.sum, o.back), os)(gs, r, o.comes)))
+                    })⟩
+                },
+                branch(os, us, c, a1, b1) with (yes, no) => λ gs outs ts ls m sum again e d p is_ r => {
+                    let one := yes(gs, outs, ts, ls, m, sum, again, e, d, p, is_, r);
+                    let two := no(gs, outs, ts, ls, m, sum, again, e, d, p, is_, r);
+                    let left := Goes(E, outs, ts, sums_in(k, name, ps, w, os, us, a1)(gs, outs, ts, ls, m, sum, again))(e);
+                    let right := Goes(E, outs, ts, sums_in(k, name, ps, w, os, us, b1)(gs, outs, ts, ls, m, sum, again))(e);
+                    let go: (x, y: Bool) → x == y → Taken(x, Goes(D, os, us, a1)(d, r), Goes(D, os, us, b1)(d, r)) → Exists<Left(outs)>(λ z => Pair<Taken(y, left(z), right(z)), SumOr(D, k, name, ps, w, d, a, os, outs, gs, ls, again, r, z)>) := λ x y same => J(λ(y: Bool)(_: x == y) => Taken(x, Goes(D, os, us, a1)(d, r), Goes(D, os, us, b1)(d, r)) → Exists<Left(outs)>(λ z => Pair<Taken(y, left(z), right(z)), SumOr(D, k, name, ps, w, d, a, os, outs, gs, ls, again, r, z)>), match x {
+                        true => one,
+                        false => two
+                    }, same);
+                    go(_, _, (p(Ty::bit, c)).symm)
+                },
+                block(os, us, vs, a1, b1) with (first, then) => λ gs outs ts ls m sum again e d p is_ r h => {
+                    let head := label_adds(k, w, us, os, gs, vs, b1);
+                    let further := In::there(outs, Cons(Ty::word(w), ps), vs, again);
+                    let old := Goes(D, os, Table::push_all(vs)(us), b1);
+                    let new := Goes(E, outs, Table::push_all(vs)(ts), sums_in(k, name, ps, w, os, Table::push_all(vs)(us), b1)(adds_moved(w, over(vs)(us, Ty::word(w)), os)(gs), outs, Table::push_all(vs)(ts), ls, lift_all(vs)(us, ts, m), over(vs)(ts, Ty::word(w), sum), again));
+                    let starts := Goes(E, Cons(vs, outs), ts, sums_in(k, name, ps, w, Cons(vs, os), us, a1)((head, gs), Cons(vs, outs), ts, under_label(vs, outs, os, ls), m, sum, further))(e);
+                    let Whole := Exists<Left(outs)>(λ y => Pair<Exists<Or::<Vals(vs), Left(outs)>>(λ x => Pair<starts(x), After(x, λ v => new(push_vals(vs)(ts, e, v), y), y)>), SumOr(D, k, name, ps, w, d, a, os, outs, gs, ls, again, r, y)>);
+                    let one := first((head, gs), Cons(vs, outs), ts, under_label(vs, outs, os, ls), m, sum, further, e, d, p, is_, h.witness, h.proof.fst);
+                    match one.proof.snd {
+                        Inl(q) => {
+                            let go: (x: Or<Vals(vs), Left(os)>) → one.witness == route(Cons(vs, outs), Cons(vs, os))(under_label(vs, outs, os, ls), x) → After(x, λ v => old(push_vals(vs)(us, d, v), r), r) → Whole := λ x => match x {
+                                Inl(v) => λ q after => {
+                                    let more := then(adds_moved(w, over(vs)(us, Ty::word(w)), os)(gs), outs, Table::push_all(vs)(ts), ls, lift_all(vs)(us, ts, m), over(vs)(ts, Ty::word(w), sum), again, push_vals(vs)(ts, e, v), push_vals(vs)(us, d, v), same_lift_all(vs)(us, ts, m, e, d, p, v), (look_over(vs)(ts, Ty::word(w), sum, e, v)).trans(is_), r, after);
+                                    ⟨more.witness, (⟨Inl(v), (along(starts, q, one.proof.fst), more.proof.fst)⟩, match more.proof.snd {
+                                        Inl(p) => Inl(p),
+                                        Inr(o) => Inr(Onwards::mk(o.sum, o.args, o.back, o.goes, o.did, reaches_moved(k, w, over(vs)(us, Ty::word(w)), push_vals(vs)(us, d, v), d, λ x => look_over(vs)(us, Ty::word(w), x, d, v), a, arith_of(k, o.sum, o.back), os)(gs, r, o.comes)))
+                                    })⟩
+                                },
+                                Inr(y) => λ q after => ⟨route(outs, os)(ls, y), (⟨Inr(route(outs, os)(ls, y)), (along(starts, q.trans(route_inner(vs, outs, os)(ls, y)), one.proof.fst), Refl())⟩, Inl(mapped(route(outs, os)(ls), after)))⟩
+                            };
+                            go(h.witness, q, h.proof.snd)
+                        },
+                        Inr(o) => {
+                            let s := arith_of(k, o.sum, o.back);
+                            let go: (x: Or<Vals(vs), Left(os)>) → Reaches(k, w, d, a, s, Cons(vs, os))((head, gs), x) → After(x, λ v => old(push_vals(vs)(us, d, v), r), r) → Reaches(k, w, d, a, s, os)(gs, r) := λ x => match x {
+                                Inl(v) => λ comes after => label_adds_is(D, k, w, g, us, os, gs, vs, b1, d, v, a, s, r, after)(comes),
+                                Inr(y) => λ comes after => along(λ(r: Left(os)) => Reaches(k, w, d, a, s, os)(gs, r), after, comes)
+                            };
+                            let to := leave(outs, Cons(Ty::word(w), ps), again)((o.sum, o.args));
+                            ⟨to, (⟨Inr(to), (along(starts, o.goes, one.proof.fst), Refl())⟩, Inr(Onwards::mk(o.sum, o.args, o.back, Refl(), o.did, go(h.witness, o.comes, h.proof.snd))))⟩
+                        }
+                    }
+                },
+                repeat(os, us, vs, begin_, b1) with (body) => λ gs outs ts ls m sum again e d p is_ r h => {
+                    let further := In::there(outs, Cons(Ty::word(w), ps), vs, again);
+                    let round := λ(t: Vals(vs))(x: Or<Vals(vs), Left(outs)>) => Goes(E, Cons(vs, outs), Table::push_all(vs)(ts), sums_in(k, name, ps, w, Cons(vs, os), Table::push_all(vs)(us), b1)((None, adds_moved(w, over(vs)(us, Ty::word(w)), os)(gs)), Cons(vs, outs), Table::push_all(vs)(ts), under_label(vs, outs, os, ls), lift_all(vs)(us, ts, m), over(vs)(ts, Ty::word(w), sum), further))(push_vals(vs)(ts, e, t), x);
+                    let all := rounds_passed(λ(r: Left(os))(y: Left(outs)) => SumOr(D, k, name, ps, w, d, a, os, outs, gs, ls, again, r, y), λ t x => Goes(D, Cons(vs, os), Table::push_all(vs)(us), b1)(push_vals(vs)(us, d, t), x), round, λ t x h => {
+                        let one := body((None, adds_moved(w, over(vs)(us, Ty::word(w)), os)(gs)), Cons(vs, outs), Table::push_all(vs)(ts), under_label(vs, outs, os, ls), lift_all(vs)(us, ts, m), over(vs)(ts, Ty::word(w), sum), further, push_vals(vs)(ts, e, t), push_vals(vs)(us, d, t), same_lift_all(vs)(us, ts, m, e, d, p, t), (look_over(vs)(ts, Ty::word(w), sum, e, t)).trans(is_), x, h);
+                        ⟨one.witness, (one.proof.fst, passed_sum(D, k, name, ps, w, us, d, a, os, outs, gs, ls, again, vs, t, x, one.witness, one.proof.snd))⟩
+                    }, read(vs, d)(begin_), r, h);
+                    ⟨all.witness, (along(λ(t: Vals(vs)) => Rounds<Vals(vs), Left(outs)>(round, t, all.witness), (same_read(m, e, d, p, vs)(begin_)).symm, all.proof.fst), all.proof.snd)⟩
+                },
+                call(os, us, f, xs, ks) => λ gs outs ts ls m sum again e d p is_ r h => {
+                    let leaves: Option<Summed(us, w, ps)> → Left(outs) → Sort := λ o z => Goes(E, outs, ts, match o {
+                        None => Code::call(outs, ts, f, move_places(m, f.params)(xs), both_routes(outs, os, ls, f.ways)(ks)),
+                        Some(o) => next_round(k, w, us, ps, outs, again, o.xs)(ts, m, sum, move_places(m, ps)(o.args))
+                    })(e, z);
+                    let go: (o: Option<Summed(us, w, ps)>) → GivesSum(D, k, name, ps, w, us, os, gs, d, r, o) → Exists<Left(outs)>(λ z => Pair<leaves(o, z), SumOr(D, k, name, ps, w, d, a, os, outs, gs, ls, again, r, z)>) := λ o => match o {
+                        None => λ _ => ⟨route(outs, os)(ls, r), (⟨h.witness, (within(f, _, h.witness, along(λ v => D(f, v, h.witness), (same_read(m, e, d, p, f.params)(xs)).symm, h.proof.fst)), route_both(outs, os, ls, f.ways)(ks, h.witness).trans(mapped(route(outs, os)(ls), h.proof.snd)))⟩, Inl(Refl()))⟩,
+                        Some(o) => λ i => ⟨leave(outs, Cons(Ty::word(w), ps), again)((total(k, w, d, o.xs)(a), read(ps, d)(o.args))), (next_round_goes(E, k, w, us, d, ps, outs, again, o.xs)(ts, e, m, p, sum, move_places(m, ps)(o.args), a, is_, _, same_read(m, e, d, p, ps)(o.args)), Inr(Onwards::mk(total(k, w, d, o.xs)(a), read(ps, d)(o.args), i.witness, Refl(), i.proof.fst, i.proof.snd(a))))⟩
+                    };
+                    go(_, summed_call_is(D, k, name, ps, w, us, os, gs, f, xs, ks, d, r, h.witness, h.proof.fst, h.proof.snd))
+                }
+            }
+        }
+
+        // ## The routine
+        // In the loop there are the arguments from before it, the sum at first, and then the sum and the arguments of this round.
+        fn before_loop(ps: List<Ty>, w: Width) → Scope() { Table::push(Table::of_list(ps), Ty::word(w)) }
+
+        fn in_loop(ps: List<Ty>, w: Width) → Scope() { Table::push_all(Cons(Ty::word(w), ps))(before_loop(ps, w)) }
+
+        fn sum_place(ps: List<Ty>, w: Width) → Place(in_loop(ps, w), Ty::word(w)) { (these(Cons(Ty::word(w), ps))(before_loop(ps, w))).fst }
+
+        fn args_moved(ps: List<Ty>, w: Width) → Moves(Table::of_list(ps), in_loop(ps, w)) {
+            let ts := Table::push(before_loop(ps, w), Ty::word(w));
+            lift_all(ps)(Table::empty(), ts, nowhere(ts))
+        }
+
+        // Wherever the routine returns, it adds the sum first.
+        fn sum_out(k: Arith, ps: List<Ty>, w: Width) → Code(Cons(Cons(Ty::word(w), ps), [[Ty::word(w)]]), Table::push(in_loop(ps, w), Ty::word(w))) {
+            let ways := [[Ty::word(w)]];
+            Code::set(Cons(Cons(Ty::word(w), ps), ways), Table::push(in_loop(ps, w), Ty::word(w)), Op::arith(k, w), (older(sum_place(ps, w)), (newest(), ())), Code::jump(Cons(Cons(Ty::word(w), ps), ways), _, [Ty::word(w)], In::there(ways, [Ty::word(w)], Cons(Ty::word(w), ps), In::here(Nil, [Ty::word(w)])), (newest(), ())))
+        }
+
+        fn sum_rounds(k: Arith, name: Nat, ps: List<Ty>, w: Width, c: Code([[Ty::word(w)]], Table::of_list(ps))) → Code(Cons(Cons(Ty::word(w), ps), [[Ty::word(w)]]), in_loop(ps, w)) {
+            let ways := [[Ty::word(w)]];
+            let outs := Cons(Cons(Ty::word(w), ps), ways);
+            Code::block(outs, in_loop(ps, w), [Ty::word(w)], sums_in(k, name, ps, w, ways, _, c)((Some(Adds::mk(Refl(), Nil)), ()), Cons([Ty::word(w)], outs), in_loop(ps, w), (In::here(outs, [Ty::word(w)]), ()), args_moved(ps, w), sum_place(ps, w), In::there(outs, Cons(Ty::word(w), ps), [Ty::word(w)], In::here(ways, Cons(Ty::word(w), ps)))), sum_out(k, ps, w))
+        }
+
+        fn sum_code(k: Arith, name: Nat, ps: List<Ty>, w: Width, c: Code([[Ty::word(w)]], Table::of_list(ps))) → Code([[Ty::word(w)]], Table::of_list(ps)) { Code::set([[Ty::word(w)]], Table::of_list(ps), Op::word(w, unit_of(k)), (), Code::repeat([[Ty::word(w)]], before_loop(ps, w), Cons(Ty::word(w), ps), (newest(), all_over([Ty::word(w)], Table::of_list(ps), ps)(these(ps)(Table::empty()))), sum_rounds(k, name, ps, w, c))) }
+
+        fn SumRound(E: Does(), k: Arith, name: Nat, ps: List<Ty>, w: Width, c: Code([[Ty::word(w)]], Table::of_list(ps)), e: Env(before_loop(ps, w))) → Vals(Cons(Ty::word(w), ps)) → Or<Vals(Cons(Ty::word(w), ps)), Left([[Ty::word(w)]])> → Sort { λ t x => Goes(E, Cons(Cons(Ty::word(w), ps), [[Ty::word(w)]]), in_loop(ps, w), sum_rounds(k, name, ps, w, c))(push_vals(Cons(Ty::word(w), ps))(before_loop(ps, w), e, t), x) }
+
+        // With `a` as the sum, the loop ends with `a` and what the routine returns.
+        theorem sum_rounds_right(D, E: Does(), within: Native::Within(D, E), k: Arith, name: Nat, ps: List<Ty>, w: Width, g: Regroups(bits(w), k), c: Code([[Ty::word(w)]], Table::of_list(ps)), e: Env(before_loop(ps, w)), calls: (a, y: BitVec(bits(w))) → (v: Vals(ps)) → D(Routine::mk(name, ps, [[Ty::word(w)]]), v, Inl((y, ()))) → Rounds(SumRound(E, k, name, ps, w, c, e), (a, v), Inl((arith_of(k, a, y), ()))), a, y: BitVec(bits(w)), v: Vals(ps), h: Goes(D, [[Ty::word(w)]], Table::of_list(ps), c)(start(ps, v), Inl((y, ())))): Rounds(SumRound(E, k, name, ps, w, c, e), (a, v), Inl((arith_of(k, a, y), ()))) {
+            let ways := [[Ty::word(w)]];
+            let outs := Cons(Cons(Ty::word(w), ps), ways);
+            let ts := before_loop(ps, w);
+            let e2: Env(in_loop(ps, w)) := push_vals(Cons(Ty::word(w), ps))(ts, e, (a, v));
+            let there: look(e2, sum_place(ps, w)) == a := (look_over(ps)(Table::push(ts, Ty::word(w)), Ty::word(w), newest(), push(e, a), v)).trans(look_newest(e, a));
+            let further := In::there(outs, Cons(Ty::word(w), ps), [Ty::word(w)], In::here(ways, Cons(Ty::word(w), ps)));
+            let one := sums_in_goes(D, E, within, k, name, ps, w, g, a, ways, Table::of_list(ps), c)((Some(Adds::mk(Refl(), Nil)), ()), Cons([Ty::word(w)], outs), in_loop(ps, w), (In::here(outs, [Ty::word(w)]), ()), args_moved(ps, w), sum_place(ps, w), further, e2, start(ps, v), same_lift_all(ps)(Table::empty(), Table::push(ts, Ty::word(w)), nowhere(_), push(e, a), no_values(), same_nowhere(_, push(e, a), no_values()), v), there, Inl((y, ())), h);
+            let inside := Goes(E, Cons([Ty::word(w)], outs), in_loop(ps, w), sums_in(k, name, ps, w, ways, _, c)((Some(Adds::mk(Refl(), Nil)), ()), Cons([Ty::word(w)], outs), in_loop(ps, w), (In::here(outs, [Ty::word(w)]), ()), args_moved(ps, w), sum_place(ps, w), further))(e2);
+            match one.proof.snd {
+                Inl(q) => {
+                    let sum: arith_of(k, look(push(e2, y), older::<in_loop(ps, w), Ty::word(w), Ty::word(w)>(sum_place(ps, w))), look(push(e2, y), newest())) == arith_of(k, a, y) := cong_args(arith_of(k), (look_older(e2, y, sum_place(ps, w))).trans(there), look_newest(e2, y));
+                    let out: SumRound(E, k, name, ps, w, c, e)((a, v), Inr(Inl((arith_of(k, a, y), ())))) := ⟨Inl((y, ())), (along(inside, q, one.proof.fst), ((), mapped(λ(z: BitVec(bits(w))) => Or::Inr::<Vals(Cons(Ty::word(w), ps)), Left(ways)>(Inl((z, ()))), (look_newest(push(e2, y), _)).trans(sum))))⟩;
+                    Rounds::last((a, v), Inl((arith_of(k, a, y), ())), out)
+                },
+                Inr(o) => {
+                    let same: arith_of(k, o.sum, o.back) == arith_of(k, a, y) := o.comes;
+                    let on: SumRound(E, k, name, ps, w, c, e)((a, v), Inl((o.sum, o.args))) := ⟨Inr(Inl((o.sum, o.args))), (along(inside, o.goes, one.proof.fst), Refl())⟩;
+                    Rounds::next((a, v), (o.sum, o.args), Inl((arith_of(k, a, y), ())), on, along(λ(z: BitVec(bits(w))) => Rounds(SumRound(E, k, name, ps, w, c, e), (o.sum, o.args), Inl((z, ()))), same, calls(o.sum, o.back, o.args, o.did)))
+                }
+            }
+        }
+
+        theorem sum_code_goes(E: Does(), k: Arith, name: Nat, ps: List<Ty>, w: Width, g: Regroups(bits(w), k), c: Code([[Ty::word(w)]], Table::of_list(ps)), v: Vals(ps), y: BitVec(bits(w)), rounds: Rounds(SumRound(E, k, name, ps, w, c, push(start(ps, v), unit_of(k))), (unit_of(k), v), Inl((arith_of(k, unit_of(k), y), ())))): Goes(E, [[Ty::word(w)]], Table::of_list(ps), sum_code(k, name, ps, w, c))(start(ps, v), Inl((y, ()))) {
+            let e := push::<Table::of_list(ps), Ty::word(w)>(start(ps, v), unit_of(k));
+            let begins: read(Cons(Ty::word(w), ps), e)((newest(), all_over([Ty::word(w)], Table::of_list(ps), ps)(these(ps)(Table::empty())))) == (unit_of(k), v) := both_same(look_newest(start(ps, v), unit_of(k)), (read_over([Ty::word(w)], Table::of_list(ps), start(ps, v), (unit_of(k), ()), ps)(these(ps)(Table::empty()))).trans(read_these(ps)(Table::empty(), no_values(), v)));
+            ((), along(λ(z: BitVec(bits(w))) => Rounds(SumRound(E, k, name, ps, w, c, e), read(Cons(Ty::word(w), ps), e)((newest(), all_over([Ty::word(w)], Table::of_list(ps), ps)(these(ps)(Table::empty())))), Inl((z, ()))), g.begins(y), along(λ(t: Vals(Cons(Ty::word(w), ps))) => Rounds(SumRound(E, k, name, ps, w, c, e), t, Inl((arith_of(k, unit_of(k), y), ()))), begins.symm, rounds)))
+        }
+
+        // ## Which operation
+        // The first one that the routine has around a call of itself.
+        fn kind_among(name: Nat, ps: List<Ty>, w: Width, c: Code([[Ty::word(w)]], Table::of_list(ps)), ks: List<Arith>) → Option<Arith> {
+            match ks {
+                Nil => None,
+                Cons(k, _) with (rest) => match calls_adding(k, name, ps, w, [[Ty::word(w)]], _, c)((Some(Adds::mk(Refl(), Nil)), ())) {
+                    true => Some(k),
+                    false => rest
+                }
+            }
+        }
+
+        fn if_regroups(k: Arith, name: Nat, ps: List<Ty>, w: Width, c: Code([[Ty::word(w)]], Table::of_list(ps)), g: Option<Regroups(bits(w), k)>) → Code([[Ty::word(w)]], Table::of_list(ps)) {
+            match g {
+                None => c,
+                Some(_) => sum_code(k, name, ps, w, c)
+            }
+        }
+
+        // Most routines never do, and then there is nothing to look for.
+        fn calls_name(name: Nat, os: Ways(), us: Scope(), c: Code(os, us)) → Bool {
+            match c {
+                jump(_, _, _, _, _) => false,
+                set(_, _, _, _, _) with (rest) => rest,
+                branch(_, _, _, _, _) with (yes, no) => one_of(yes, true, no),
+                block(_, _, _, _, _) with (first, then) => one_of(first, true, then),
+                repeat(_, _, _, _, _) with (body) => body,
+                call(_, _, f, _, _) => same(f.name, name)
+            }
+        }
+
+        fn summed_as(o: Option<Arith>, name: Nat, ps: List<Ty>, w: Width, c: Code([[Ty::word(w)]], Table::of_list(ps))) → Code([[Ty::word(w)]], Table::of_list(ps)) {
+            match o {
+                None => c,
+                Some(k) => if_regroups(k, name, ps, w, c, regroups(bits(w), k))
+            }
+        }
+
+        fn summed_word(name: Nat, ps: List<Ty>, w: Width, c: Code([[Ty::word(w)]], Table::of_list(ps))) → Code([[Ty::word(w)]], Table::of_list(ps)) {
+            match calls_name(name, _, _, c) {
+                false => c,
+                true => summed_as(kind_among(name, ps, w, c, [Arith::plus, Arith::times, Arith::both, Arith::either, Arith::differ]), name, ps, w, c)
+            }
+        }
+
+        // It has to return one word, in one way.
+        fn summed_ways(name: Nat, ps: List<Ty>, ws: Ways()) → Code(ws, Table::of_list(ps)) → Code(ws, Table::of_list(ps)) {
+            match ws {
+                Nil => λ c => c,
+                Cons(us, more) => match more {
+                    Cons(_, _) => λ c => c,
+                    Nil => match us {
+                        Nil => λ c => c,
+                        Cons(t, others) => match others {
+                            Cons(_, _) => λ c => c,
+                            Nil => match t {
+                                word(w) => λ c => summed_word(name, ps, w, c),
+                                _ => λ c => c
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        fn summed(f: Routine, c: Code(f.ways, Table::of_list(f.params))) → Code(f.ways, Table::of_list(f.params)) { summed_ways(f.name, f.params, f.ways)(c) }
+
+        fn summed_all(p: Program()) → Program() { λ f => then_some(summed(f), p(f)) }
+
+        // ## The program
+        // What is true for calls that go at most this deep: each routine does what it did, and what it returns can be had with a sum.
+        struct SummedTo(p: Program(), depth: Nat) {
+            same: Native::Within(RunsTo(p, depth), RunsTo(summed_all(p), depth)),
+            rounds: (name: Nat) → (ps: List<Ty>) → (w: Width) → (k: Arith) → Regroups(bits(w), k) → (c: Code([[Ty::word(w)]], Table::of_list(ps))) → p(Routine::mk(name, ps, [[Ty::word(w)]])) == Some(c) → (e: Env(before_loop(ps, w))) → (a, y: BitVec(bits(w))) → (v: Vals(ps)) → RunsTo(p, depth)(Routine::mk(name, ps, [[Ty::word(w)]]), v, Inl((y, ()))) → Rounds(SumRound(RunsTo(summed_all(p), depth), k, name, ps, w, c, e), (a, v), Inl((arith_of(k, a, y), ())))
+        }
+
+        theorem summed_word_goes(D, E: Does(), within: Native::Within(D, E), name: Nat, ps: List<Ty>, w: Width, c: Code([[Ty::word(w)]], Table::of_list(ps)), v: Vals(ps), x: Left([[Ty::word(w)]]), rounds: (k: Arith) → Regroups(bits(w), k) → (e: Env(before_loop(ps, w))) → (a, y: BitVec(bits(w))) → Goes(D, [[Ty::word(w)]], Table::of_list(ps), c)(start(ps, v), Inl((y, ()))) → Rounds(SumRound(E, k, name, ps, w, c, e), (a, v), Inl((arith_of(k, a, y), ()))), h: Goes(D, [[Ty::word(w)]], Table::of_list(ps), c)(start(ps, v), x)): Goes(E, [[Ty::word(w)]], Table::of_list(ps), summed_word(name, ps, w, c))(start(ps, v), x) {
+            let as_before := goes_within(D, E, within, [[Ty::word(w)]], Table::of_list(ps), c)(start(ps, v), x, h);
+            let go: (o: Option<Arith>) → Goes(E, [[Ty::word(w)]], Table::of_list(ps), summed_as(o, name, ps, w, c))(start(ps, v), x) := λ o => match o {
+                None => as_before,
+                Some(k) => {
+                    let on: (g: Option<Regroups(bits(w), k)>) → Goes(E, [[Ty::word(w)]], Table::of_list(ps), if_regroups(k, name, ps, w, c, g))(start(ps, v), x) := λ g => match g {
+                        None => as_before,
+                        Some(g) => match x generalizing (h) {
+                            Inl(y) => sum_code_goes(E, k, name, ps, w, g, c, v, y.fst, rounds(k, g, _, unit_of(k), y.fst, h)),
+                            Inr(no) => false_elim(no)
+                        }
+                    };
+                    on(_)
+                }
+            };
+            let tested: (b: Bool) → Goes(E, [[Ty::word(w)]], Table::of_list(ps), match b {
+                false => c,
+                true => summed_as(kind_among(name, ps, w, c, [Arith::plus, Arith::times, Arith::both, Arith::either, Arith::differ]), name, ps, w, c)
+            })(start(ps, v), x) := λ b => match b {
+                false => as_before,
+                true => go(_)
+            };
+            tested(_)
+        }
+
+        theorem summed_to(p: Program(), depth: Nat): SummedTo(p, depth) {
+            match depth {
+                Zero => SummedTo::mk(λ _ _ _ h => h, λ _ _ _ _ _ _ _ _ _ _ _ h => false_elim(h)),
+                Succ(depth) with (ih) => {
+                    let q := summed_all(p);
+                    let D := RunsTo(p, depth);
+                    let E := RunsTo(q, depth);
+                    let in_rounds: (name: Nat) → (ps: List<Ty>) → (w: Width) → (k: Arith) → Regroups(bits(w), k) → (c: Code([[Ty::word(w)]], Table::of_list(ps))) → p(Routine::mk(name, ps, [[Ty::word(w)]])) == Some(c) → (e: Env(before_loop(ps, w))) → (a, y: BitVec(bits(w))) → (v: Vals(ps)) → Goes(D, [[Ty::word(w)]], Table::of_list(ps), c)(start(ps, v), Inl((y, ()))) → Rounds(SumRound(E, k, name, ps, w, c, e), (a, v), Inl((arith_of(k, a, y), ()))) := λ name ps w k g c found e a y v h => sum_rounds_right(D, E, ih.same, k, name, ps, w, g, c, e, ih.rounds(name, ps, w, k, g, c, found, e), a, y, v, h);
+                    SummedTo::mk(λ f v x => {
+                        let by_ways: (ws: Ways()) → (c: Code(ws, Table::of_list(f.params))) → p(Routine::mk(f.name, f.params, ws)) == Some(c) → (x: Left(ws)) → Goes(D, ws, Table::of_list(f.params), c)(start(f.params, v), x) → Goes(E, ws, Table::of_list(f.params), summed_ways(f.name, f.params, ws)(c))(start(f.params, v), x) := λ ws => {
+                            let same: (ws: Ways()) → (c: Code(ws, Table::of_list(f.params))) → (x: Left(ws)) → Goes(D, ws, Table::of_list(f.params), c)(start(f.params, v), x) → Goes(E, ws, Table::of_list(f.params), c)(start(f.params, v), x) := λ ws c x h => goes_within(D, E, ih.same, ws, Table::of_list(f.params), c)(start(f.params, v), x, h);
+                            match ws {
+                                Nil => λ c _ x h => same(_, c, x, h),
+                                Cons(us, more) => match more {
+                                    Cons(_, _) => λ c _ x h => same(_, c, x, h),
+                                    Nil => match us {
+                                        Nil => λ c _ x h => same(_, c, x, h),
+                                        Cons(t, others) => match others {
+                                            Cons(_, _) => λ c _ x h => same(_, c, x, h),
+                                            Nil => match t {
+                                                word(w) => λ c found x h => summed_word_goes(D, E, ih.same, f.name, f.params, w, c, v, x, λ k g e a y h => in_rounds(f.name, f.params, w, k, g, c, found, e, a, y, v, h), h),
+                                                _ => λ c _ x h => same(_, c, x, h)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        };
+                        let go: (o: Option<Code(f.ways, Table::of_list(f.params))>) → p(f) == o → RunsOnce(D, f, o, v, x) → RunsOnce(E, f, then_some(summed(f), o), v, x) := λ o => match o {
+                            None => λ _ h => h,
+                            Some(c) => λ found h => by_ways(f.ways, c, found, x, h)
+                        };
+                        go(_, Refl())
+                    }, λ name ps w k g c found e a y v h => rounds_same(SumRound(E, k, name, ps, w, c, e), SumRound(RunsTo(q, Succ(depth)), k, name, ps, w, c, e), λ t z => goes_within(E, RunsTo(q, Succ(depth)), runs_next(q, depth), Cons(Cons(Ty::word(w), ps), [[Ty::word(w)]]), in_loop(ps, w), sum_rounds(k, name, ps, w, c))(push_vals(Cons(Ty::word(w), ps))(before_loop(ps, w), e, t), z), (a, v), Inl((arith_of(k, a, y), ())), in_rounds(name, ps, w, k, g, c, found, e, a, y, v, along(λ(o: Option<Code([[Ty::word(w)]], Table::of_list(ps))>) => RunsOnce(D, Routine::mk(name, ps, [[Ty::word(w)]]), o, v, Inl((y, ()))), found, h))))
+                }
+            }
+        }
+
+        // With calls that go as deep as before, each routine returns what it did.
+        theorem summed_runs(p: Program(), depth: Nat): Native::Within(RunsTo(p, depth), RunsTo(summed_all(p), depth)) { (summed_to(p, depth)).same }
+    }
+}

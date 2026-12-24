@@ -1,0 +1,84 @@
+diff --git a/lib/native/optimize/through.hthr b/lib/native/optimize/through.hthr
+index 36bbe741c..bb8b506c2 100644
+--- a/lib/native/optimize/through.hthr
++++ b/lib/native/optimize/through.hthr
+@@ -443,7 +443,7 @@ namespace Native {
+                         let k = here.loops;
+                         let ns = args(vs, us, to)(start);
+                         // What the first round is certain to ask is known before the loop.
+-                        let G = Graph::leading(facts(), t, w, _, _, body)(Table::push_all(ns)(to), G);
++                        let G = Graph::told_first(facts(), t, w, _, _, body, Table::push_all(ns)(to), G);
+                         let F = known_there(t, w, outs, us, vs, ns, body, plan, to, G);
+                         let A = Graph::incoming(facts(), vs)(bound_in(here.path, to.size), G);
+                         let B = F.place(A.ns, A.graph);
+diff --git a/lib/native/optimize/walk.hthr b/lib/native/optimize/walk.hthr
+index a16df0787..3f87f0382 100644
+--- a/lib/native/optimize/walk.hthr
++++ b/lib/native/optimize/walk.hthr
+@@ -361,7 +361,20 @@ namespace Native {
+         // ## What the first round is certain to do
+         // The operations at the start of a loop's body, up to its first test. Whoever comes to the loop does
+         // them, so each is allowed for the values that the loop starts with. The graph hears of that before the
+-        // loop, and no code is written. So a length can be computed once before the loop, or a division.
++        // loop, and no code is written. So a length can be computed once before the loop, or a division. Most
++        // loops ask for neither, and then the graph stays as it is: what is put into it here makes every
++        // lookup later dearer.
++        fn asks_first(outs: Ways(), us: Scope(), c: Code(outs, us)) → Bool {
++            match c {
++                set(_, _, o, _, _) with (rest) => match o {
++                    size(_) => true,
++                    divide(_, _) => true,
++                    _ => rest
++                },
++                _ => false
++            }
++        }
++
+         namespace Graph {
+             fn leading(p: Property, t: Tools(p), w: Worker(p), outs: Ways(), us: Scope(), c: Code(outs, us)) → Table<Nat> → Graph(p) → Graph(p) {
+                 match c {
+@@ -372,6 +385,13 @@ namespace Native {
+                     _ => |_, G| G
+                 }
+             }
++
++            fn told_first(p: Property, t: Tools(p), w: Worker(p), outs: Ways(), us: Scope(), c: Code(outs, us), to: Table<Nat>, G: Graph(p)) → Graph(p) {
++                match asks_first(outs, us, c) {
++                    false => G,
++                    true => leading(p, t, w, outs, us, c)(to, G)
++                }
++            }
+         }
+ 
+         theorem leading_keeps(p: Property, t: Tools(p), w: Worker(p), vals: Table<Value>, works: Works(p, vals, w), D: Does(), outs: Ways(), us: Scope(), c: Code(outs, us)): (d: Env(us)) → (z: Left(outs)) → Goes(D, outs, us, c)(d, z) → (to: Table<Nat>) → (g: Table<Value>) → (G: Graph(p)) → Holds(p, g, vals, G) → Named(to, g, d.vals) → Later(p, g, vals, Graph::leading(p, t, w, outs, us, c)(to, G)) {
+@@ -386,16 +406,27 @@ namespace Native {
+             }
+         }
+ 
+-        fn told_by_first(p: Property, t: Tools(p), w: Worker(p), outs: Ways(), us: Scope(), vs: List<Ty>, start: Places(us, vs), body: Code(Cons(vs, outs), Table::push_all(vs)(us)), then: Walk(p, outs)) → Walk(p, outs) { |to, os, L, ts, G| then(to, os, L, ts, Graph::leading(p, t, w, _, _, body)(Table::push_all(args(vs, us, to)(start))(to), G)) }
++        theorem told_first_keeps(p: Property, t: Tools(p), w: Worker(p), vals: Table<Value>, works: Works(p, vals, w), D: Does(), outs: Ways(), us: Scope(), c: Code(outs, us), d: Env(us), z: Left(outs), did: Goes(D, outs, us, c)(d, z), to: Table<Nat>, g: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), a: Named(to, g, d.vals)): Later(p, g, vals, Graph::told_first(p, t, w, outs, us, c, to, G)) {
++            let go: (b: Bool) → Later(p, g, vals, match b {
++                false => G,
++                true => Graph::leading(p, t, w, outs, us, c)(to, G)
++            }) = |b| match b {
++                false => later_self(p, g, vals, G, h),
++                true => leading_keeps(p, t, w, vals, works, D, outs, us, c)(d, z, did, to, g, G, h, a)
++            };
++            go(_)
++        }
++
++        fn told_by_first(p: Property, t: Tools(p), w: Worker(p), outs: Ways(), us: Scope(), vs: List<Ty>, start: Places(us, vs), body: Code(Cons(vs, outs), Table::push_all(vs)(us)), then: Walk(p, outs)) → Walk(p, outs) { |to, os, L, ts, G| then(to, os, L, ts, Graph::told_first(p, t, w, _, _, body, Table::push_all(args(vs, us, to)(start))(to), G)) }
+ 
+         theorem told_by_first_ends(p: Property, D: Does(), t: Tools(p), w: Worker(p), works: (vals: Table<Value>) → Works(p, vals, w), outs: Ways(), us: Scope(), vs: List<Ty>, start: Places(us, vs), body: Code(Cons(vs, outs), Table::push_all(vs)(us)), then: Walk(p, outs), ih: WalkEnds(p, D, outs, us, Goes(D, outs, us, Code::repeat(outs, us, vs, start, body)), then)): WalkEnds(p, D, outs, us, Goes(D, outs, us, Code::repeat(outs, us, vs, start, body)), told_by_first(p, t, w, outs, us, vs, start, body, then)) {
+             |to, os, L, ts, e, G, g, d, x, Q, h, named, was, exits| {
+                 let v = read(vs, d)(start);
+                 let all = named_all(g, vs)(args(vs, us, to)(start), to, us, d, v, named, args_are(vs, us, to, g, d, named)(start));
+-                let lead = |z: Left(Cons(vs, outs)), did: Goes(D, Cons(vs, outs), _, body)(push_vals(vs)(us, d, v), z)| leading_keeps(p, t, w, e.vals, works(e.vals), D, _, _, body)(push_vals(vs)(us, d, v), z, did, _, g, G, h, all);
++                let lead = |z: Left(Cons(vs, outs)), did: Goes(D, Cons(vs, outs), _, body)(push_vals(vs)(us, d, v), z)| told_first_keeps(p, t, w, e.vals, works(e.vals), D, _, _, body, push_vals(vs)(us, d, v), z, did, _, g, G, h, all);
+                 let round = OldRound(outs, us, vs, Goes(D, Cons(vs, outs), _, body), d);
+                 let rounds = Rounds::<Vals(vs), Left(outs)>(round);
+-                let go: Or<round(v, Inr(x)), Exists<Vals(vs)>(|s| Pair<round(v, Inl(s)), rounds(s, x)>)> → Later(p, g, e.vals, Graph::leading(p, t, w, _, _, body)(Table::push_all(args(vs, us, to)(start))(to), G)) = |o| match o {
++                let go: Or<round(v, Inr(x)), Exists<Vals(vs)>(|s| Pair<round(v, Inl(s)), rounds(s, x)>)> → Later(p, g, e.vals, Graph::told_first(p, t, w, _, _, body, Table::push_all(args(vs, us, to)(start))(to), G)) = |o| match o {
+                     Inl(only) => lead(Inr(x), only),
+                     Inr(more) => lead(Inl(more.witness), more.proof.fst)
+                 };

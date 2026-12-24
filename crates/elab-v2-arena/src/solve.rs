@@ -452,6 +452,8 @@ impl Arena {
             [self.moved.order.len(), self.imported.order.len(), self.heads.order.len(), self.sent.order.len()],
         )
     }
+    /// Whether the term is still there, after a [Self::rollback].
+    pub(super) fn holds(&self, x: ExprId) -> bool { x.index() < self.nodes.len() }
     pub fn rollback(&mut self, Mark(n, s, t, levels, waiting, (renamed, links), found): Mark) {
         self.links.truncate(links);
         for (m, old) in self.renamed.drain(renamed..).rev() { self.slots[m.0 as usize].solution = Some(old); }

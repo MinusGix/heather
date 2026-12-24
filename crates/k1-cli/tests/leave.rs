@@ -35,8 +35,8 @@ const REFUSED: &[(&str, &str)] = &[
     ("fn f(b: Bool, o: Option<Nat>) → Option<Nat> { let x := b && Option::is_some(Some(o?)); None }",
         "`?` can't stand here, since this may run later or not at all. Name the value first, as in `let x := …;`"),
     // In an argument, `return 7` would once give the variables of the statement the value 7.
-    ("fn f(n: Nat) → Nat { Nat::max({ let mut i := 0; if n = 0 { return 7 } else { i := 5 }; i }, 1) }",
-        ":70: error: `return` can't stand here, since this may run later or not at all. Name the value first, as in `let x := …;`, or begin with the call, as in `apply Some;`"),
+    ("fn g(a, b: Nat) → Nat { a + b }\nfn f(n: Nat) → Nat { g({ let mut i := 0; if n = 0 { return 7 } else { i := 5 }; i }, 1) }",
+        ":53: error: `return` can't stand here, since this may run later or not at all. Name the value first, as in `let x := …;`, or begin with the call, as in `apply Some;`"),
     ("fn f(n: Nat) → Option<Nat> { Some({ match n { 0 => { return None; }, _ => {} }; n + 1 }) }",
         "`return` can't stand here"),
     ("fn f(o: Option<Nat>) → List<Nat> { [{ if o = None { o?; }; 1 }] }",

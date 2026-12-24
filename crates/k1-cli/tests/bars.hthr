@@ -156,9 +156,31 @@ theorem moved_in_a_list(xs: List<ℕ>, i, j: ℕ, a: i < len(xs), b: j < len(xs)
     Refl()
 }
 
+// The proof of `p < n` is from a fact about `p + 1`, which stays as it is. A proof about another number stays, too.
+theorem moved_with_its_reason(n: ℕ, f: (k: ℕ) → ∥k < n∥ → ℕ, i, p: ℕ, there: i < n, inside: p + 1 < n, same: p = i): f(p, (by omega: p < n)) = f(i, there) {
+    rw(same);
+    Refl()
+}
+
+// The same if the proof is a `have` in the statement.
+theorem moved_with_a_have(n: ℕ, f: (k: ℕ) → ∥k < n∥ → ℕ, i, p: ℕ, there: i < n, inside: p + 1 < n, same: p = i):
+    { have low: p < n := by omega; f(p, low) } = f(i, there)
+{
+    rw(same);
+    Refl()
+}
+
+theorem moved_past_another(n: ℕ, f: (k: ℕ) → ∥0 < n∥ → ℕ, i, p: ℕ, inside: p + 1 < n, same: p = i): f(p, (by omega: 0 < n)) = f(i, (by omega: 0 < n)) {
+    rw(same);
+    Refl()
+}
+
 theorem moved_in_a_list_by_ground(xs: List<ℕ>, i, j: ℕ, a: i < len(xs), b: j < len(xs), same: i = j): xs[i] = xs[j] { by ground }
 
 theorem with_an_open_place(xs: List<ℕ>, i: ℕ, there: ∥i < len(xs)∥): xs[i] = at(xs, i, there) { Refl() }
+
+// Whatever made the second proof, also with a universe in it that nothing fixes yet.
+theorem mapped(v: [ℕ; 4], i: ℕ, p: i < 4, q: ∥i < 4∥, x: ℕ, h: v.at(i, p) = x): v.at(i, squash_map(q, λ q => q)) = x { h }
 
 theorem in_an_array(v: [ℕ; 4], i: ℕ, p, q: i < 4): v.at(i, p) = v.at(i, q) { Refl() }
 

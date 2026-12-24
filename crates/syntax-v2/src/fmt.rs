@@ -1134,6 +1134,8 @@ fn source_layout(source: &str, ast: &Ast<'_>) -> Vec<Layout> {
         }
     }
     for stmt in &ast.stmts {
+        // What stands below an `apply` that can be left isn't a statement in the source.
+        if matches!(stmt.kind, Stmt::Bind { name, .. } if ast[name.kind] == PART) { continue }
         // `(e: T)` is a `let` with a colon for a name. It begins a line only
         // where the author made it.
         if matches!(stmt.kind, Stmt::Bind { name, .. } if ast[name.kind] == ":") {

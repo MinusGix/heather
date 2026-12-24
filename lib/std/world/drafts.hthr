@@ -3,7 +3,7 @@
 //   Drafts   write something new where nobody sees it, and then put it in its place at once
 //   Safe     what that means: which texts a name has held
 //
-// A draft is written like any file, so `copy`, `outside` and all programs work on it.
+// A draft is written like any file, so `copy` and all programs work on it.
 import self::text;
 import self::error;
 import self::write;
@@ -16,27 +16,27 @@ import std::tactic::ground;
 class Drafts<D, F> {
     // It starts empty. The name says where it will go.
     draft: &mut D → Text → Result<F, Error>,
-    // From now on the name stands for what was written. The answer is what went wrong.
-    place: &mut D → F → Text → Option<Error>,
+    // From now on the name stands for what was written, if this works.
+    place: &mut D → F → Text → Result<Unit, Error>,
     discard: &mut D → F → Unit,
 }
 
 // After `place`, the name holds the new text, or if there was trouble it may hold the old one.
-fn Placed(was, now: List<Text>, text: Text, trouble: Option<Error>) → Sort {
-    match trouble {
-        None => now = Cons(text, was),
-        Some(_) => now = was ∨ now = Cons(text, was),
+fn Placed(was, now: List<Text>, text: Text, answer: Result<Unit, Error>) → Sort {
+    match answer {
+        Ok(_) => now = Cons(text, was),
+        Err(_) => now = was ∨ now = Cons(text, was),
     }
 }
 
-fn Fresh<F: Attempts>(draft: Result<F, Error>) → Sort {
+fn Fresh<F: Writes>(draft: Result<F, Error>) → Sort {
     match draft {
         Ok(draft) => F.text(draft) = b"",
         Err(_) => Unit,
     }
 }
 
-class Safe<D: Drafts<F>, F: Attempts> {
+class Safe<D: Drafts<F>, F: Writes> {
     // All the texts that a name has held since the start, the last one first. Whoever opens
     // the name at some moment finds the one of that moment.
     held: D → Text → List<Text>,
@@ -45,8 +45,8 @@ class Safe<D: Drafts<F>, F: Attempts> {
     discarded: ∀ disk: D, ∀ draft: F, ∀ other: Text, held(D.discard(disk, draft), other) = held(disk, other),
     placed: ∀ disk: D, ∀ draft: F, ∀ name: Text, {
         let mut after := disk;
-        let trouble := D.place(&mut after, draft, name);
-        Placed(held(disk, name), held(after, name), F.text(draft), trouble)
+        let placed := D.place(&mut after, draft, name);
+        Placed(held(disk, name), held(after, name), F.text(draft), placed)
     },
     // The other names aren't touched.
     beside: ∀ disk: D, ∀ draft: F, ∀ name, other: Text, ¬(other = name) → held((D.place(disk, draft, name)).snd, other) = held(disk, other),
@@ -59,9 +59,9 @@ fn is_named(name: Text, file: Pair<Text, Text>) → Bool { file.fst == name }
 namespace Disk {
     fn held(disk: Disk, name: Text) → List<Text> { map(filter(disk.files, is_named(name)), λ file => file.snd) }
 
-    fn place(disk: &mut Disk, draft, name: Text) → Option<Error> {
+    fn place(disk: &mut Disk, draft, name: Text) → Result<Unit, Error> {
         disk.files := Cons((name, draft), disk.files);
-        None
+        Ok(())
     }
 }
 

@@ -10,6 +10,7 @@ import std::analysis::supremum;
 import std::data::bitvec::bits;
 import std::data::bitvec::ring;
 import std::data::map::nat_map;
+import std::linear::matrix;
 import std::num;
 import std::tactic::ground;
 
@@ -216,7 +217,13 @@ theorem in_a_fact<K: Order>(a, b, c: K, h: a ≈ b, p: a < c): b < c {
     p
 }
 
-theorem in_a_sum<K: Ring>(n: Nat, f: Nat → K, a, b, c: K, h: a ≈ b, p: c ≈ K.sum(n, λ i => f(i) * b)): c ≈ K.sum(n, λ i => f(i) * a) {
+theorem in_a_sum<K: Ring>(n: Nat, f: Nat → K, a, b, c: K, h: a ≈ b, p: c ≈ ∑ i < n, f(i) * b): c ≈ ∑ i < n, f(i) * a {
+    rw(h);
+    p
+}
+
+// The type of these terms mentions `n`, and says nothing for that.
+theorem in_a_sum_of_matrices<K: Ring>({ m, n: ℕ }, f: ℕ → Matrix<K, n, n>, A, B, C: Matrix<K, n, n>, h: A ≈ B, p: C ≈ ∑ i < m, f(i) * B): C ≈ ∑ i < m, f(i) * A {
     rw(h);
     p
 }

@@ -98,14 +98,16 @@ message says why.
        heather build <file.hthr> --export <fn>... --obj <out.o> [options]
 
 `fn main` becomes a program for Linux on x86-64, without a linker. It is lent
-its output, and can return its exit status:
+its output, and can return its exit status or a Result<Unit, Error>:
 
   import std::std;
   import std::world::output;
 
   fn main(out: &mut Output) → u8 {
-      let _ := out.send(b\"Hello!\\n\");
-      0
+      match out.write(b\"Hello!\\n\") {
+          Ok(_) => 0,
+          Err(_) => 1,
+      }
   }
 
 In a project, compiles `main` of src/main.hthr to target/<name>, and the

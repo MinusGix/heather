@@ -41,6 +41,7 @@ fn a_lambda_can_take_its_parameters_apart() {
     for (written, kept) in [
         ("λ (a,b)n (c , d) (x: A) {y} => a", "λ (a, b) n (c, d) (x: A) { y } => a"), ("λ ⟨a,⟨b,c⟩⟩=>a", "λ ⟨a, ⟨b, c⟩⟩ => a"), ("λ Some(x) => x", "λ Some(x) => x"),
         ("λ (x: A) (y: B) => x", "λ(x: A)(y: B) => x"),
+        ("apply P::mk; ?x := f(n)?; ?y := { if n = 1 { return a; } n };", "\n    apply P::mk;\n    ?x := f(n)?;\n    ?y := {\n"),
     ] {
         let text = format_source(&format!("fn f → T {{ {written} }}\n")).unwrap();
         assert!(text.contains(kept), "{written}: {text}");

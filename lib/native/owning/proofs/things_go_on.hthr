@@ -1,51 +1,4 @@
 // If the things that are ours are `a` or later, so are all that come out of a piece of code, and those that a label keeps.
-import std::core;
-import std::core::bool::{ impossible_tf };
-import std::num::nat;
-import std::word;
-import std::data::list::list;
-import native::table;
-import native::value;
-import native::scope;
-import native::op;
-import native::code;
-import native::program;
-import native::given;
-import native::move;
-import native::outside;
-import native::owning::op;
-import native::owning::written;
-import native::owning::memory;
-import native::owning::memory_says;
-import self::one_block;
-import self::raw_runs;
-import self::ends;
-import self::in_step;
-import self::five_in_step;
-import self::giving_back;
-import self::labels;
-import self::handing_on;
-import self::leaving;
-import self::coming;
-import self::arriving;
-import self::asks_right;
-import self::control_says;
-import self::five_ends;
-import self::control_right;
-import self::loops_right;
-import self::ops_right;
-import self::blocks_right;
-import self::take_right;
-import self::after_call;
-import self::ways_back;
-import self::call_args;
-import native::owning::outline;
-import self::one_way_back;
-import self::calls_in_code;
-import self::any_call;
-import self::starting;
-import self::step_right;
-import self::things_later;
 import self::things_kept;
 
 namespace Native {
@@ -121,7 +74,9 @@ namespace Native {
 
             theorem grows_pushed(us: List<Ty>, ts: Scope(), e: Env(ts), v: Vals(us)): Grows(e.vals, (push_vals(us)(ts, e, v)).vals) { carry(|t: Table<Value>| Grows(e.vals, t), _, _, (pushed_vals(us)(ts, e, v)).symm, grows_all(listed(us)(v))(e.vals)) }
 
-            fn Goes_since(C: Heap_code, G: Plans(), mine: List<Lent>, D: Does(), k: Lent, a: Value, outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Sort { (ls: List<Label>) → (now: Now) → (d: Raw) → place(C, G, mine, outs, ts, c)(ls, now) == Out::ok(d) → (e: Env(ts)) → Ours_since(k, a, now, e.vals) → (r: Left(outs)) → Native::Goes(D, outs, ts, c)(e, r) → On_since(k, a, ls, e.vals, returned(outs)(r)) }
+            fn Steps_since(D: Does(), k: Lent, a: Value, outs: Ways(), ts: Scope(), c: Code(outs, ts), step: Coded()) → Sort { (ls: List<Label>) → (now: Now) → (d: Raw) → step(ls, now) == Out::ok(d) → (e: Env(ts)) → Ours_since(k, a, now, e.vals) → (r: Left(outs)) → Native::Goes(D, outs, ts, c)(e, r) → On_since(k, a, ls, e.vals, returned(outs)(r)) }
+
+            fn Goes_since(C: Heap_code, G: Plans(), mine: List<Lent>, D: Does(), k: Lent, a: Value, outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Sort { Steps_since(D, k, a, outs, ts, c, place(C, G, mine, outs, ts, c)) }
 
             // ## A jump
             theorem leave_since(k: Lent, a: Value, C: Heap_code, G: Plans(), mine: List<Lent>, D: Does(), outs: Ways(), ts: Scope(), us: List<Ty>, l: In<List<Ty>>(outs, us), xs: Native::Places(ts, us)): Goes_since(C, G, mine, D, k, a, outs, ts, Code::jump(outs, ts, us, l, xs)) {
@@ -223,37 +178,82 @@ namespace Native {
                 carry(On_since(k, a, ls, e.vals), _, _, (routes_say(outs, f.ways)(to, x, r.fst, r.snd, Refl())).symm, On_since::mk(all, |v, y, there, in_| kept(r.fst, (way_types(f.ways)(x)(r.fst, r.snd, Refl())).snd, v, y, there, in_)))
             }
 
+            // ## Blocks that go back first
+            // The step knows the same things after it, and nothing else is ours.
+            struct Given_first(now: Now, more: Now → Out) {
+                next: Now,
+                c: Raw,
+                went: more(next) == Out::ok(c),
+                ours: (v: Nat) → Places::has(next.ours, v) == true → Places::has(now.ours, v) == true,
+                things: next.things == now.things
+            }
+
+            theorem given_first(C: Heap_code, vs: List<Nat>): (now: Now) → (more: Now → Out) → (d: Raw) → give_back(C, vs)(now, more) == Out::ok(d) → Given_first(now, more) {
+                match vs {
+                    Nil => |now, more, d, is| Given_first::mk(now, d, is, |_, in_| in_, Refl()),
+                    Cons(v, vs) with (ih) => |now, more, d, is| {
+                        have by_place: (w: Where) → give_at(C, now, v, |now| give_back(C, vs)(now, more), w) == Out::ok(d) → Given_first(now, more) = |w| match w {
+                            here(_) => |is| ih(now, more, d, is),
+                            block(start, size) => |is| match b: Places::has(now.ours, v) {
+                                false => ih(now, more, d, (mapped(|b: Bool| on_side(b, on_code(give_back(C, vs)(now_given(C, now, v), more), call_then(give_routine(C), heap_and(C, now, [start, size]), C.moving)), give_back(C, vs)(now, more)), b)).symm.trans(is)),
+                                true => {
+                                    let o = on_code_ok(_, _, d, (mapped(|b: Bool| on_side(b, on_code(give_back(C, vs)(now_given(C, now, v), more), call_then(give_routine(C), heap_and(C, now, [start, size]), C.moving)), give_back(C, vs)(now, more)), b)).symm.trans(is));
+                                    let g = ih(now_given(C, now, v), more, o.inner, o.went);
+                                    Given_first::mk(g.next, g.c, g.went, |u, in_| (without_in(now.ours, [v], u, g.ours(u, in_))).fst, g.things)
+                                }
+                            }
+                        };
+                        by_place(now.places(v), is)
+                    }
+                }
+            }
+
+            theorem first_since(k: Lent, a: Value, C: Heap_code, D: Does(), outs: Ways(), ts: Scope(), c: Code(outs, ts), used: Nat → Bool, step: Coded(), h: Steps_since(D, k, a, outs, ts, c, step)): Steps_since(D, k, a, outs, ts, c, first_give(C, used, ts.size, step)) {
+                |ls, now, d, is, e, ours, r, go| {
+                    let g = given_first(C, _)(_, _, d, is);
+                    h(ls, g.next, g.c, g.went, e, |v, x, there, in_| ours(v, x, there, g.ours(v, in_)), r, go)
+                }
+            }
+
+            // An operation, if it is so for what comes after it.
+            theorem set_goes(C: Heap_code, G: Plans(), mine: List<Lent>, D: Does(), k: Lent, a: Value, calls: Calls_since(k, a, D), outs: Ways(), ts: Scope(), o: Native::Op, xs: Native::Places(ts, native::op::Native::takes(o)), more: Code(outs, Table::push(ts, native::op::Native::gives(o))), rest: Goes_since(C, G, mine, D, k, a, outs, Table::push(ts, native::op::Native::gives(o)), more)): Steps_since(D, k, a, outs, ts, Code::set(outs, ts, o, xs, more), set_here(C, mine, ts, o, number_in(native::op::Native::takes(o), xs), place(C, G, mine, outs, Table::push(ts, native::op::Native::gives(o)), more))) {
+                |ls, now, d, is, e, h, r, go| {
+                    let s = set_on(C, o, ts.size, number_in(native::op::Native::takes(o), xs), ls, mine, at_value(ts.size, now), _, d, (asked_ok(_, _, _, _, d)(is)).fst);
+                    on_before(grows_one(e.vals, _), rest(ls, s.next, s.c, s.went, _, set_since(k, a, e, at_value(ts.size, now), _, s, _, op_no_thing(o), h), r, go.snd))
+                }
+            }
+
+            theorem call_goes(C: Heap_code, G: Plans(), mine: List<Lent>, D: Does(), k: Lent, a: Value, calls: Calls_since(k, a, D), outs: Ways(), ts: Scope(), f: Native::Routine, xs: Native::Places(ts, f.params), to: Native::Routes(outs, f.ways)): Steps_since(D, k, a, outs, ts, Code::call(outs, ts, f, xs, to), call_here(C, G(f.name), mine, ts, f, number_in(f.params, xs), Outline::routes(outs, f.ways)(to))) {
+                |ls, now, d, is, e, h, r, go| {
+                    let c = called(C, ls, mine, f, number_in(f.params, xs), Outline::routes(outs, f.ways)(to), at_value(ts.size, now), G(f.name), d, (asked_ok(_, _, _, _, d)(is)).fst);
+                    let all = calls(f, _, go.witness, go.proof.fst, sent_since(k, a, now, e.vals, h, f.params)(_, number_in(f.params, xs), _, numbers_there(e, f.params)(xs), |u, in_| (c.on.gone(u, in_)).snd));
+                    carry(|r: Left(outs)| On_since(k, a, ls, e.vals, returned(outs)(r)), _, _, go.proof.snd, call_since(D, f, xs, to, e, go.witness, all, |j, low, v, y, there, in_| h(v, y, there, ours_before(c.on, v, c.keeps(j, low, v, in_)))))
+                }
+            }
+
             // # Any code
             theorem goes_since(C: Heap_code, G: Plans(), mine: List<Lent>, D: Does(), k: Lent, a: Value, calls: Calls_since(k, a, D), outs: Ways(), ts: Scope(), c: Code(outs, ts)): Goes_since(C, G, mine, D, k, a, outs, ts, c) {
                 match c {
                     jump(outs, ts, us, l, xs) => leave_since(k, a, C, G, mine, D, outs, ts, us, l, xs),
-                    set(outs, ts, o, xs, _) with (rest) => |ls, now, d, is, e, h, r, go| {
-                        let s = set_on(C, o, ts.size, number_in(native::op::Native::takes(o), xs), ls, mine, at_value(ts.size, now), _, d, (asked_ok(_, _, _, _, d)(is)).fst);
-                        on_before(grows_one(e.vals, _), rest(ls, s.next, s.c, s.went, _, set_since(k, a, e, at_value(ts.size, now), _, s, _, op_no_thing(o), h), r, go.snd))
-                    },
-                    branch(outs, ts, c, _, _) with (yes, no) => |ls, now, d, is, e, h, r| {
+                    set(outs, ts, o, xs, more) with (rest) => first_since(k, a, C, D, _, _, _, _, _, set_goes(C, G, mine, D, k, a, calls, outs, ts, o, xs, more, rest)),
+                    branch(outs, ts, c, _, _) with (yes, no) => first_since(k, a, C, D, _, _, _, _, _, |ls, now, d, is, e, h, r| {
                         let two = both_went(_, _, _, d, (with_found_ok(_, _, d, is)).went);
                         taken_to(Native::look(e, c), yes(ls, now, two.first, two.one, e, h, r), no(ls, now, two.second, two.two, e, h, r))
-                    },
-                    block(outs, ts, us, first_, then_) with (first, then) => |ls, now, d, is, e, h, r, go| {
-                        let used = older_than(ts.size, uses_up(G, Cons(us, outs), ts, first_));
-                        let keeps = without(now.ours, used);
-                        let l = Label::mk(keeps, heap_for(changes(G, Cons(us, outs), ts, first_), now));
+                    }),
+                    block(outs, ts, us, first_, then_) with (first, then) => first_since(k, a, C, D, _, _, _, _, _, |ls, now, d, is, e, h, r, go| {
+                        let used = older_than(ts.size, way_used(used_on_ways(G, Cons(us, outs), ts, first_), 0));
+                        let l = between(ls, used, changes(G, Cons(us, outs), ts, first_), |v| mentions(v, outs, Table::push_all(us)(ts), then_), now);
                         let two = both_went(_, _, _, d, is);
-                        then_since(k, a, D, outs, ts, us, then_, l, ls, e, r, |v, one, went| then(ls, _, two.second, two.two, push_vals(us)(ts, e, v), behind_since(k, a, C, keeps, _, us, ts, e, spends(now, used, ts.size), v, one.kept, one.come_), r, went), go.witness, first(Cons(l, ls), now, two.first, two.one, e, h, go.witness, go.proof.fst), go.proof.snd)
-                    },
-                    repeat(outs, ts, us, start_, body_) with (body) => |ls, now, d, is, e, h, r, go| {
+                        then_since(k, a, D, outs, ts, us, then_, l, ls, e, r, |v, one, went| then(ls, _, two.second, two.two, push_vals(us)(ts, e, v), behind_since(k, a, C, l.keeps, l.heap, us, ts, e, spends(now, used, ts.size), v, one.kept, one.come_), r, went), go.witness, first(Cons(l, ls), now, two.first, two.one, e, h, go.witness, go.proof.fst), go.proof.snd)
+                    }),
+                    repeat(outs, ts, us, start_, body_) with (body) => first_since(k, a, C, D, outs, ts, Code::repeat(outs, ts, us, start_, body_), |v| mentions(v, outs, ts, Code::repeat(outs, ts, us, start_, body_)), repeat_here(C, ts.size, us, number_in(us, start_), changes(G, Cons(us, outs), Table::push_all(us)(ts), body_), place(C, G, mine, Cons(us, outs), Table::push_all(us)(ts), body_)), |ls, now, d, is, e, h, r, go| {
                         let xs = number_in(us, start_);
                         let on = hand_on_ok(once_in(us)(xs))(_, _, d, (with_found_ok(_, _, d, is)).went);
                         let l = Label::mk(on.after.ours, heap_for(Bool::or(some_block(us), changes(G, Cons(us, outs), Table::push_all(us)(ts), body_)), on.after));
                         let c = on_code_ok(_, _, d, on.went);
                         loop_since(k, a, D, outs, ts, us, body_, l, ls, e, |v, all, x, went| on_before(grows_pushed(us, ts, e, v), body(Cons(l, ls), _, c.inner, c.went, push_vals(us)(ts, e, v), behind_since(k, a, C, on.after.ours, _, us, ts, e, on.after, v, |u, x, there, in_| h(u, x, there, ours_before(on.on, u, in_)), all), x, went)), _, once_since(k, a, now, e.vals, h, us)(xs, _, numbers_there(e, us)(start_), |u, in_| (on.on.gone(u, in_)).snd), r, go)
-                    },
-                    call(outs, ts, f, xs, to) => |ls, now, d, is, e, h, r, go| {
-                        let c = called(C, ls, mine, f, number_in(f.params, xs), Outline::routes(outs, f.ways)(to), at_value(ts.size, now), G(f.name), d, (asked_ok(_, _, _, _, d)(is)).fst);
-                        let all = calls(f, _, go.witness, go.proof.fst, sent_since(k, a, now, e.vals, h, f.params)(_, number_in(f.params, xs), _, numbers_there(e, f.params)(xs), |u, in_| (c.on.gone(u, in_)).snd));
-                        carry(|r: Left(outs)| On_since(k, a, ls, e.vals, returned(outs)(r)), _, _, go.proof.snd, call_since(D, f, xs, to, e, go.witness, all, |j, low, v, y, there, in_| h(v, y, there, ours_before(c.on, v, c.keeps(j, low, v, in_)))))
-                    }
+                    }),
+                    call(outs, ts, f, xs, to) => first_since(k, a, C, D, _, _, _, _, _, call_goes(C, G, mine, D, k, a, calls, outs, ts, f, xs, to))
                 }
             }
         }

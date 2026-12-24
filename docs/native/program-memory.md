@@ -64,3 +64,28 @@ About the one that asks Linux, for any `limit`, and whatever Linux answers:
 That is [`all_or_refused`](../../lib/std/memory/examples/primes/from_linux.hthr). For the fixed room it is [`always_enough`](../../lib/std/memory/examples/primes/in_room.hthr): all primes below 500 are printed, whatever was in the room before. Both come from one proof, [`print_primes_right`](../../lib/std/memory/examples/primes/right.hthr), which holds for any memory that keeps the promises in [`Remembers`](../../lib/std/memory/memory.hthr).
 
 The other reasons to say no, 32 TiB and 255 pieces, stand in the theorem as well.
+
+## Beside the arguments
+
+A `main` can also ask for the arguments of the command line: `fn main(args: List<Text>, out: &mut Output)` ([how](compiler-design.md)). Memory of a fixed size and the arguments are there when the program starts, so both stand in `Room`: `Room { width, count, args }` has `count` words of memory, and `args` says whether the program wants its arguments.
+
+**The memory comes first in the call, and the arguments after it.**
+
+| Register | With memory | Without |
+| --- | --- | --- |
+| `rdi`, `rsi` | the memory, and how many words it has | the address of the stack, and the stack as a list of bytes |
+| `rdx` | the address of the stack | how many bytes that list has |
+| `rcx`, `r8` | the stack as a list of bytes, and how many it has | |
+
+The address is there as a number of its own, since the arguments are found by the addresses that Linux has written on the stack.
+
+**Nothing overlaps,** and the proof about the start says so for each pair:
+
+| | Why it is apart from the others |
+| --- | --- |
+| The constants of the program | nobody may write there |
+| Memory of a fixed size | it is a part of the file, and Linux puts no stack where a part of the file is |
+| The arguments | they are above the stack pointer, and calls use what is below it |
+| Memory from Linux, which comes later | it is asked for between 64 GiB and 32 TiB more. The file ends before that, and the stack is above 2⁴⁶ |
+
+**The heap that asks Linux doesn't change the start.** It is something that `main` is lent, as `out` is, and takes no register. So `args` and a growing heap have nothing to settle between them but the last line of the table.

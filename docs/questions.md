@@ -107,7 +107,7 @@ A theorem can say how long a compiled program takes at most, such as `(13 * n + 
 
 | | Question | Recommended | Waits |
 | --- | --- | --- | --- |
-| **204** | How often does a sort compare? The sort says `if key(x) <= key(y)` and nothing about counting, and [a second function with the same branches](library/cost-design.md#4-a-function-beside-the-program) gives the number. Should Heather write that one? | Yes, from the text of the program, together with a version of it that carries a counter, and the proof that this one gives the same result. [By hand all three check](../examples/loops-sketch/counted.hthr). What to write for it, such as `count merge_sort { K.le } as comparisons;`, is open | Nothing. Until then one writes the second function by hand |
+| **204** | How often does a sort compare? The sort says `if key(x) <= key(y)` and nothing about counting. Beside it stands the program a second time, with a number in place of the list. If somebody changes the sort, the number silently speaks of another program. Should Heather write that second function? | Yes. One writes `count K.le in merge_sort as comparisons;`, and Heather makes `merge_sort::comparisons` from the program. If the program compares more often, the proof of the bound fails. [Four ways, with everything written out](library/counting-design.md): counting with a `Compare` from outside is impossible, and that is a theorem. How the line should read is open | Nothing. Until then one writes the second function by hand |
 
 ### Libraries for C, and running programs
 
@@ -239,7 +239,7 @@ Files that show the style of new library code. The others will be written like t
 - [matrix.hthr](../lib/std/linear/matrix.hthr): matrices, and [its README](../lib/std/linear/README.md). Questions 234 and 235 are about how they are written
 - [solve.hthr](../lib/std/linear/solve.hthr): `solve(A, b)` finds an `x` with `A * x ≈ b`, or the reason that there is none
 - [4-spaces.hthr](library/matrices/4-spaces.hthr): spaces, bases, the dimension, and that a linear map is a matrix. Question 236 is about it
-- [5-determinant.hthr](library/matrices/5-determinant.hthr): the determinant, `det(A * B) ≈ det(A) * det(B)`, and that `A` has an inverse exactly if `det(A)` isn't 0
+- [determinant.hthr](../lib/std/linear/determinant.hthr): the determinant, `det(A * B) ≈ det(A) * det(B)`, and that `A` has an inverse exactly if `det(A)` isn't 0
 - [shortest.hthr](../lib/std/graph/shortest.hthr): Dijkstra's algorithm on any graph
 - [Hello.hthr](../lib/x86/Thread/Programs/Hello.hthr): a whole program for Linux, from `out.send(b"Hello!\n")` to its bytes
 

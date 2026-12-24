@@ -58,24 +58,22 @@ instance Send<Takers> {
     less := λ _ _ => by ground(Takers::send, Answer::Less, len)
 }
 
-instance Takes<Takers> {
+instance TakesPart<Takers> {
     sent := λ file => file.sent,
     took := λ _ _ => by ground(Takers::send, Took, take_len)
 }
 
-fn greeted(answers: List<Answer<u64>>) → Pair<Option<Error>, Takers> {
-    let mut out := writer(File { raw: Takers::new(answers) });
-    greet(&mut out, b"Ada");
-    match out.close.finish {
-        complete(file, _) => (None, file.raw),
-        failed(file, why, _) => (Some(why), file.raw),
-    }
+fn greeted(answers: List<Answer<u64>>) → Pair<Result<Unit, Error>, Takers> {
+    let mut out := Buffered::new(File { raw: Takers::new(answers) });
+    let _ := greet(&mut out, b"Ada");
+    let (answer, file) := out.close;
+    (answer, file.raw)
 }
 
 // Three bytes, a signal, one more byte, and the rest.
 theorem in_parts: {
-    let (trouble, file) := greeted([Answer::did(3), Answer::interrupted, Answer::did(1)]);
-    trouble = None ∧ file.sent = b"Hello, Ada!\n" ∧ file.calls = [b"Hello, Ada!\n", b"lo, Ada!\n", b"lo, Ada!\n", b"o, Ada!\n"]
+    let (answer, file) := greeted([Answer::did(3), Answer::interrupted, Answer::did(1)]);
+    answer = Ok(()) ∧ file.sent = b"Hello, Ada!\n" ∧ file.calls = [b"Hello, Ada!\n", b"lo, Ada!\n", b"lo, Ada!\n", b"o, Ada!\n"]
 } { ⟨Refl(), Refl(), Refl()⟩ }
 
 // The first three calls don't depend on what is answered to the third. The theorem about
@@ -88,12 +86,12 @@ theorem calls_so_far: {
 } { Refl() }
 
 theorem disk_full: {
-    let (trouble, file) := greeted([Answer::did(3), Answer::failed(Error::full)]);
-    trouble = Some(Error::full) ∧ file.sent = b"Hel"
+    let (answer, file) := greeted([Answer::did(3), Answer::failed(Error::full)]);
+    answer = Err(Error::full) ∧ file.sent = b"Hel"
 } { ⟨Refl(), Refl()⟩ }
 
 // It can't have taken 100 bytes of 12.
-theorem not_believed: (greeted([Answer::did(100)])).fst = Some(Error::impossible) { Refl() }
+theorem not_believed: (greeted([Answer::did(100)])).fst = Err(Error::impossible) { Refl() }
 
 // # Reading
 struct Givers {
@@ -151,16 +149,11 @@ instance Gives<Givers> {
     gave := λ file => Givers::gives(file.answers)
 }
 
-fn read(answers: List<Answer<Text>>) → Pair<Text, Option<Error>> {
-    let mut input := Input::new(File { raw: Givers { answers: answers } });
-    let mut all := b"";
-    copy(&mut input, &mut all);
-    (all, input.trouble)
-}
+fn received(answers: List<Answer<Text>>) → Reading { (Read::all(Input::new(File { raw: Givers { answers: answers } }))).fst }
 
-theorem past_a_signal: read([Answer::did(b"Hel"), Answer::interrupted, Answer::did(b"lo")]) = (b"Hello", None) { Refl() }
+theorem past_a_signal: received([Answer::did(b"Hel"), Answer::interrupted, Answer::did(b"lo")]) = Reading { text: b"Hello", trouble: None } { Refl() }
 
-theorem up_to_the_trouble: read([Answer::did(b"Hel"), Answer::failed(Error { number: 5 })]) = (b"Hel", Some(Error { number: 5 })) { Refl() }
+theorem up_to_the_trouble: received([Answer::did(b"Hel"), Answer::failed(Error { number: 5 }), Answer::did(b"lo")]) = Reading { text: b"Hel", trouble: Some(Error { number: 5 }) } { Refl() }
 
 // # A terminal
 inductive Call {
@@ -230,7 +223,7 @@ instance Send<Keyboard> {
     less := λ _ _ => ()
 }
 
-instance Takes<Keyboard> {
+instance TakesPart<Keyboard> {
     sent := λ keyboard => keyboard.shown,
     took := λ _ _ => by ground(Keyboard::send, Took, take_len)
 }
@@ -252,14 +245,15 @@ instance Talk<Keyboard> {
 
 // The question is written before the program waits, and what comes after the answer is written
 // at the end, in one call.
+fn welcomes<T: Terminal>(terminal: &mut T) → Result<Unit, Error> {
+    let name := ask(&mut terminal, b"Who is there? ")?;
+    terminal.write(f"Hello, {name.unwrap_or(b"nobody\n")}")
+}
+
 theorem in_turn: {
     let mut terminal := Console::new(File { raw: Keyboard::new([Answer::interrupted, Answer::did(b"A"), Answer::did(b"da\nmore")]) });
-    let name := ask(&mut terminal, b"Who is there? ");
-    terminal.write(f"Hello, {name.unwrap_or(b"nobody\n")}");
-    let file := match terminal.finish {
-        complete(file, _) => file,
-        failed(file, _, _) => file,
-    };
+    let _ := welcomes(&mut terminal);
+    let (_, file) := terminal.close;
     file.raw.calls = [Call::wrote(b"Who is there? "), Call::waited, Call::waited, Call::waited, Call::wrote(b"Hello, Ada\n")]
 } { Refl() }
 

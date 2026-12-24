@@ -49,7 +49,8 @@ fn merge_sort<A, K: Compare>(key: A → K, xs: List<A>) → List<A> decreases le
 }
 
 // ## How often it compares
-// The same two functions, with the number of comparisons in place of the result.
+// The same two functions, with the number of comparisons in place of the result. They are copied by hand: whoever
+// changes `merge` has to change them too, and nothing here notices if not (issues/count-a-program-from-its-text.md).
 fn merge::comparisons<A, K: Compare>(key: A → K, xs, ys: List<A>) → ℕ decreases len(xs) + len(ys) {
     match (xs, ys) {
         (Nil, _) => 0,

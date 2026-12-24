@@ -1,5 +1,5 @@
 ---
-title: "Some functions on lanes are refused: products of 32 bits, shifts, if, shorter lanes"
+title: "Lanes that don't fill whole registers are refused, and lanes with a place that isn't known"
 status: open
 labels: [native-codegen]
 area: heather-in-heather
@@ -7,31 +7,25 @@ created: 2026-12-24
 updated: 2026-12-24
 ---
 
-`Lanes<A, n>` in a function becomes vector registers ([the design](../docs/native/vectors-in-the-source.md#the-second-row-of-registers)). Some functions on lanes are refused, although a processor could do them, or could do each lane on its own. The message names the expression:
-
-    `read` can't make code for `|x: u32| x * x`: no instruction does this with all lanes at once
-
-## What is refused
+`Lanes<A, n>` in a function becomes vector registers ([the design](../docs/native/vectors-in-the-source.md#the-second-row-of-registers)). Every function on one word compiles for lanes. Two things are left, and the message names the expression in both cases:
 
 | In the source | What would do it |
 | --- | --- |
-| `x * y` on 32 and 64 bits, and with it `Words::dot_by` | `pmuludq`, which multiplies two words of 32 bits into 64. The encoder has it |
-| `x * y` on bytes | longer lanes, the product of 16 bits, and shorter ones again |
-| lanes that get shorter, as `x.resize(8)` | a mask, and `packuswb`, `packssdw` or `pshufd` |
-| shifts by a constant | the word code is there with its proof (`shift_code_shows`). The operation and the reader's rule are missing |
-| `x < y` and `x == y` on 64 bits | two comparisons of 32 bits |
-| `if x < y { a } else { b }` for each lane | the answer as a mask, `pand`, `pandn` and `por` |
-| `x.popcount()` | shifts and masks, as for one word |
-| `x / y`, a function of one's own | each lane taken out, computed, and put back. That is slow, and always possible |
-| a value that doesn't fill whole registers, as `Lanes<u32, 6>` | the last register has lanes that nobody looks at |
-| `Lanes<Bool, n>` through a loop or a choice | at a label the two ways can have answers of different widths |
+| a value that doesn't fill whole registers, as `Lanes<u32, 6>` | the last register has lanes that nobody looks at. `Shows` says already which lanes a register has (`p` of them), but `whole` asks that all registers are full |
+| `x.lane(i)` with an `i` that is only known when the program runs | the lanes go to the stack, and one word comes back. Or `pshufb` on processors that have it |
 
-Answers from comparisons of different widths can't be combined either, for the same reason. In both cases the reason that is printed is wrong: "it needs a buffer as it was before it changed, or calls a function that changes a buffer with two that may be the same". `unfit` in `lib/native/object/outcome.hthr` says this for everything that `select` refuses.
+## What could be faster
 
-## Order
-
-Most of these need no new operation: an equation between functions on lanes is enough, proved for one lane, as `lanes::less` and `lanes::longer` in `lib/native/lanes_forms.hthr` are. New operations are shifts, `pmuludq`, shorter lanes, and masks for `if`. Each lane on its own comes last, so that nothing is refused, with a line in the output.
+- **`x.popcount()`** goes one lane at a time, about 30 instructions for each. With shifts and masks, as for one word, it is about 12 for a register.
+- **A shift with a sign of 64 bits** goes one lane at a time too. SSE2 has none, but two shifts, a mask and a comparison do it.
+- **From 32 to 8 bits** takes 11 instructions for 16 words. A mask and `packuswb` twice would be 9, and less in a loop, where the mask is made once.
+- **A product with a constant,** as `x.resize(64) * 31`, takes the eight instructions of any two words of 64 bits. One would do, since both sides are short. The reader's rule asks for two lanes that got longer.
+- **The compiler's own steps.** One operation costs as much as one operation on words does, and `together` with an operation of one's own over 64 lanes is over the limit of 100 million steps for a proof.
 
 ## Done when
 
-Every function that compiles for one word compiles for lanes, and `Words::dot_by` in `lib/std/data/lanes.hthr` is in the race.
+No function on lanes is refused, for any number of them.
+
+## Log
+
+- 2026-12-24: The fifth step is done. Shifts, `if` for each lane, shorter lanes, comparisons of 64 bits, products of every width, and answers of two widths have operations, and everything else goes one lane at a time. `dot_in_lanes` is in the race. The table above was much longer before.

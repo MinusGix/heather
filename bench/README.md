@@ -1,6 +1,6 @@
 # A race against C and Rust
 
-How fast is the code from Heather's compiler, and what makes the difference? Thirty small programs are written in Heather, C and Rust, and each
+How fast is the code from Heather's compiler, and what makes the difference? Thirty-nine small programs are written in Heather, C and Rust, and each
 asks a compiler one question. `scripts/race` compiles them, checks that all versions give the same answers, and measures them.
 
 - [The last full run](results/README.md): a table, and a page for each program with its source, our machine code next to gcc's, and the reason for the difference
@@ -19,7 +19,7 @@ This takes one to two minutes, about two more after a change of the compiler or 
 | | |
 | --- | --- |
 | `scripts/race sum crc32` | only these programs, and only printed |
-| `scripts/race --check` | does everything that compiled in the last full run still compile, and are the answers those of C? `scripts/test` runs this |
+| `scripts/race --check` | does every program compile, in a form no worse than in the last full run, and are the answers those of C? `scripts/test` runs this |
 | `scripts/race --with branch=bench/what-if/branch` | also machine code that somebody wrote by hand, or that another version of the compiler made |
 | `scripts/race --report` | what the optimizer says of each program: operations in a round, what saved most, what is left |
 | `scripts/race --gains` | what each rule of the optimizer promises, and what it brings, with the rule off and on. Written to [gains.md](results/gains.md), in about ten minutes |

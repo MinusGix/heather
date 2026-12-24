@@ -1,5 +1,6 @@
 // Copies a file, and says how long it took.
 import std::world;
+import std::core::result;
 import std::core::loop;
 import std::core::source;
 import std::data::list::list;
@@ -8,10 +9,10 @@ import std::tactic::ground;
 
 // One thing has the clock and takes the copy. Otherwise one couldn't say that the time
 // is about the copying.
-fn timed_copy<M: Clock + Write, R: Read>(from: &mut R, on: &mut M) → Nat {
+fn timed_copy<M: Clock + Write, R: Read>(from: &mut R, on: &mut M) → Result<Nat, CopyError> {
     let start := on.now();
-    copy(&mut from, &mut on);
-    on.now() - start
+    copy(&mut from, &mut on)?;
+    Ok(on.now() - start)
 }
 
 fn timed<C: Clock, R: Read, W: Write, E: Write>(
@@ -19,21 +20,22 @@ fn timed<C: Clock, R: Read, W: Write, E: Write>(
     from: &mut R,
     out: &mut W,
     errors: &mut E,
-)
+) → Result<Unit, Error>
 {
     let mut on := Beside { clock: clock, out: out };
-    let took := timed_copy(&mut from, &mut on);
+    let copied := timed_copy(&mut from, &mut on);
     clock := on.clock;
     out := on.out;
-    errors.write(f"It took {took / 1000000} ms.\n");
+    let took := copied.map_err(CopyError::why)?;
+    errors.write(f"It took {took / 1000000} ms.\n")
 }
 
 theorem two_seconds: {
     let mut clock := Times { coming: [5000000000, 7000000000], last: 0 };
-    let mut from := [b"Hello, ", b"Ada!"];
+    let mut from := [Ok(b"Hello, "), Ok(b"Ada!")];
     let mut out := b"";
     let mut errors := b"";
-    timed(&mut clock, &mut from, &mut out, &mut errors);
+    let _ := timed(&mut clock, &mut from, &mut out, &mut errors);
     out = b"Hello, Ada!"
         ∧ errors = b"It took 2000 ms.\n"
 } { ⟨Refl(), Refl()⟩ }
@@ -47,14 +49,62 @@ struct Slow {
 
 instance Clock<Slow> { now := λ on => (on.time, on) }
 
-instance Write<Slow> { write := λ on t => Slow { time: on.time + 3 * len(t), text: on.text ++ t } }
+instance Write<Slow> { write := λ on t => (Ok(()), Slow { time: on.time + 3 * len(t), text: on.text ++ t }) }
+
+theorem copy_takes<R: Read>(from: R): ∀ on: Slow, {
+    let all := (Read::all(from)).fst;
+    let mut from := from;
+    let mut now := on;
+    let copied := copy(&mut from, &mut now);
+    now.time = on.time + 3 * len(all.text) ∧ copied = match all.trouble {
+        None => Ok(()),
+        Some(why) => Err(CopyError::reading(why)),
+    }
+} {
+    let Takes := λ(from: R) => ∀ on: Slow, (copy(from, on)).snd.snd.time = on.time + 3 * len((Read::all(from)).fst.text) ∧ (copy(from, on)).fst = match (Read::all(from)).fst.trouble {
+        None => Ok(()),
+        Some(why) => Err(CopyError::reading(why)),
+    };
+    Read::induct(Takes, λ from later on => {
+        rw(copy_next(from, on), Read::all_next(from));
+        match R.next(from) generalizing (later) {
+            (None, _) => ⟨by ground(len), Refl()⟩,
+            (Some(piece), after) => match piece {
+                Err(_) => ⟨by ground(len), Refl()⟩,
+                Ok(t) => {
+                    let then := Slow { time: on.time + 3 * len(t), text: on.text ++ t };
+                    let ⟨time, answer⟩ := later(then);
+                    have time: (copy(after, then)).snd.snd.time = (on.time + 3 * len(t)) + 3 * len((Read::all(after)).fst.text) := time;
+                    ⟨by ground(Reading::after, time, len_append(t, (Read::all(after)).fst.text)), answer⟩
+                },
+            },
+        }
+    }, from)
+}
 
 // The answer is what the copying took, all of it and nothing else.
-theorem says_what_it_took<R: Read>(from: R, on: Slow): (timed_copy(from, on)).fst = 3 * len(contents(from)) {
-    // While it copies, the time and what is still to come make up the same sum.
-    have after: (copy(from, on)).snd.time + 3 * 0 = on.time + 3 * len(contents(from)) := copy_same(λ rest now => now.time + 3 * len(rest.flatten), λ piece rest now => by ground(List::flatten, len_append), from, on);
-    have took: (copy(from, on)).snd.time - on.time = 3 * len(contents(from)) := by omega;
-    took
+theorem says_what_it_took<R: Read>(from: R, on: Slow): {
+    let all := (Read::all(from)).fst;
+    let took := timed_copy(&mut from, &mut on);
+    took = match all.trouble {
+        None => Ok(3 * len(all.text)),
+        Some(why) => Err(CopyError::reading(why)),
+    }
+} {
+    let begun := (Slow.now(on)).snd;
+    let ⟨time, copied⟩ := (copy_takes(from))(begun);
+    rw(timed_copy);
+    match copy(from, begun) generalizing (time, copied) {
+        (answer, (_, after)) => match (Read::all(from)).fst.trouble generalizing (copied) {
+            Some(_) => by rw(copied),
+            None => {
+                rw(copied);
+                have time: after.time = on.time + 3 * len((Read::all(from)).fst.text) := time;
+                have took: after.time - on.time = 3 * len((Read::all(from)).fst.text) := by omega;
+                map_eq(λ took => Ok<Nat, CopyError>(took), _, _, took)
+            },
+        },
+    }
 }
 
 // With a clock that never goes back, nothing is cut off when the times are subtracted.
@@ -62,20 +112,30 @@ theorem nothing_is_cut_off<R: Read, C: Clock, W: Write>(from: R, on: Beside<Forw
     let mut asked := on;
     let start := asked.now();
     let took := timed_copy(&mut from, &mut on);
-    start + took = on.clock.last
+    match took {
+        Ok(took) => start + took = on.clock.last,
+        Err(_) => Unit,
+    }
 } {
-    let (_, begun) := Beside::now(on);
-    let (_, after) := copy(from, begun);
-    have untouched: after.clock = begun.clock := copy_same(λ _ now => now.clock, λ _ _ _ => Refl(), from, begun);
-    let (start, _) := Forward::now(on.clock);
-    let (end, asked) := Forward::now(after.clock);
-    let ⟨_, start_is⟩ := Forward::later(on.clock);
-    let ⟨later, end_is⟩ := Forward::later(after.clock);
-    have order: start <= end := calc {
-        start = begun.clock.last := start_is,
-        = after.clock.last := by rw(untouched),
-        <= end := later,
-    };
-    have whole: start + (end - start) = asked.last := by omega;
-    whole
+    let begun := (Beside::now(on)).snd;
+    have untouched: (copy(from, begun)).snd.snd.clock = begun.clock := copy_keeps(λ now => now.clock, λ _ _ => Refl(), from, begun);
+    have start_is := (Forward::later(on.clock)).right;
+    rw(timed_copy);
+    match copy(from, begun) generalizing (untouched) {
+        (Err(_), _) => (),
+        (Ok(_), (_, after)) => {
+            have ends := Forward::later(after.clock);
+            rw(untouched) in ends;
+            let ⟨later, end_is⟩ := ends;
+            have start_is: begun.clock.last = (Beside::now(on)).fst := start_is;
+            have end: (Beside::now(after)).fst = (Forward::now(begun.clock)).fst := map_eq(λ(clock: Forward<C>) => (Forward::now(clock)).fst, _, _, untouched);
+            have last: (Beside::now(after)).snd.clock.last = (Forward::now(begun.clock)).fst := chain(map_eq(λ(clock: Forward<C>) => (Forward::now(clock)).snd.last, _, _, untouched), end_is);
+            have order: (Beside::now(on)).fst <= (Beside::now(after)).fst := {
+                rw(end, -start_is);
+                later
+            };
+            have whole: (Beside::now(on)).fst + ((Beside::now(after)).fst - (Beside::now(on)).fst) = (Beside::now(after)).fst := by omega;
+            chain(whole, chain(end, flip(last)))
+        },
+    }
 }

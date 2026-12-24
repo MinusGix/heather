@@ -26,6 +26,11 @@ impl Module {
         self.module.lookup(name)
     }
 
+    /// What is declared from now on belongs to this module of the library.
+    pub fn enter(&mut self, module: &str) {
+        self.module.enter(module);
+    }
+
     pub fn extend(&mut self, ast: &Ast<'_>) -> Result<(), Error> {
         self.extend_with(ast, |_| {})
     }

@@ -34,7 +34,7 @@ its user would want. They use [`std::world`](../lib/std/world), which is explain
 | [`copy.hthr`](world/copy.hthr) | A copy that is never half written, and why writing over the old file is no such copy |
 | [`timed.hthr`](world/timed.hthr) | How long the copying took, and that the number is about the copying |
 | [`world/shop.hthr`](world/shop.hthr) | Confirms orders, and has each one in its log before |
-| [`unheard.hthr`](world/unheard.hthr) | Refused: it writes to a file, and nobody would hear that something went wrong |
+| [`unheard.hthr`](world/unheard.hthr) | Refused: it writes, and nobody would hear that something went wrong |
 
 [`mathematics/matrices.hthr`](mathematics/matrices.hthr) computes with matrices: the prices behind two bills, a parabola through three points,
 the weather in the long run, flights, and a puzzle with nine lights. [What the library has](../lib/std/linear/README.md) is listed there.
@@ -53,7 +53,7 @@ programs that talk to [the outside world](../docs/language/outside-world-design.
 all cases of a type. [The design](../docs/metaprogramming/tactics-in-heather-design.md) compares them with other ways to write tactics.
 
 [`loops-sketch`](loops-sketch/loops.hthr) has theorems that carry a fact through a loop, and four programs that are proved with them: `cat`, a sum with
-vector registers, binary search and the walk of union-find. [`counted`](loops-sketch/counted.hthr) is merge sort with a counter in it, as Heather could write it. [The design](../docs/tactics/proofs-that-follow-the-program-design.md) says how such proofs could read.
+vector registers, binary search and the walk of union-find. The folder [`counting`](loops-sketch/counting/written.hthr) has four ways to say how often a program compares or divides, for merge sort and `gcd` ([the design](../docs/library/counting-design.md)). [The design](../docs/tactics/proofs-that-follow-the-program-design.md) says how such proofs could read.
 
 ## Needing the previous toolchain
 
