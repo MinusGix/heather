@@ -9,6 +9,16 @@ export import std::data::list::sum;
 import std::core::loop;
 import std::tactic::ground;
 
+// The order of a list doesn't matter for its sum.
+theorem List::sum_perm<A, B: AddCommMonoid>({ xs, ys: List<A> }, p: Perm(A, xs, ys), f: A → B): xs.sum(f) ≈ ys.sum(f) {
+    match p {
+        PNil => B.refl(0),
+        PCons(x, s, t, _) with (ih) => B.add_congr(B.refl(f(x)), ih),
+        PSwap(x, y, t) => B.add_left_comm(f(x), f(y), t.sum(f)),
+        PTrans(_, _, _, _, _) with (first, second) => B.trans(first, second)
+    }
+}
+
 // A multiset has each element as often as it occurs.
 namespace Multiset<A: Compare, B: AddCommMonoid> {
     fn sum(m: Multiset<A>, f: A → B) → B { m.elems.sum(f) }

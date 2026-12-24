@@ -6,8 +6,6 @@
 // multisets, sets and maps.
 import self::list;
 export import std::algebra::ring::naturals;
-import std::core::loop;
-import std::core::perm;
 
 fn List::sum<A, B: AddCommMonoid>(xs: List<A>, f: A → B) → B {
     match xs {
@@ -24,15 +22,6 @@ namespace List<A, B: AddCommMonoid> {
                 f(x) + (t ++ ys).sum(f) ≈ f(x) + (t.sum(f) + ys.sum(f)) := B.add_congr(B.refl(_), ih),
                 ≈ (f(x) + t.sum(f)) + ys.sum(f) := B.symm(B.add_assoc(_, _, _)),
             }
-        }
-    }
-
-    theorem sum_perm({ xs, ys: List<A> }, p: Perm(A, xs, ys), f: A → B): xs.sum(f) ≈ ys.sum(f) {
-        match p {
-            PNil => B.refl(0),
-            PCons(x, s, t, _) with (ih) => B.add_congr(B.refl(f(x)), ih),
-            PSwap(x, y, t) => B.add_left_comm(f(x), f(y), t.sum(f)),
-            PTrans(_, _, _, _, _) with (first, second) => B.trans(first, second)
         }
     }
 
@@ -134,7 +123,10 @@ namespace List<A> {
             },
             Cons(_, t) with (ih) => {
                 have step: (∀ k: ℕ, n + k * n = Succ(k) * n) := λ k => by ring;
-                have both: n + t.sum(λ _ => n) = Succ(len(t)) * n := chain(by rw(ih), step(len(t)));
+                have both: n + t.sum(λ _ => n) = Succ(len(t)) * n := {
+                    rw(ih);
+                    step(len(t))
+                };
                 both
             }
         }

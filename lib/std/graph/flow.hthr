@@ -48,7 +48,8 @@ theorem List::has_joined<A, B: Compare>(xs: List<A>, f: A → FinSet<B>, b: B): 
     match xs {
         Nil => λ none => impossible_ft(none),
         Cons(a, t) with (ih) => λ m => if here: f(a).has(b) = true { ⟨a, Inl(Refl()), here⟩ } else {
-            let ⟨c, there, m⟩ := ih(by ground(FinSet::has_union(f(a), t.joined(f), b), m, here));
+            have rest: t.joined(f).has(b) = true := by ground(FinSet::has_union(f(a), t.joined(f), b), m, here);
+            let ⟨c, there, m⟩ := ih(rest);
             ⟨c, Inr(there), m⟩
         }
     }

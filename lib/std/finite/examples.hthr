@@ -62,9 +62,9 @@ namespace Heap<A: Compare> {
     // Nothing is lost, and nothing is there twice.
     theorem items_merge(h: Heap<A>): ∀ k: Heap<A>, h.merge(k).items() = h.items() + k.items() {
         match h {
-            leaf => λ k => by abel,
+            leaf => λ k => Multiset::empty_add(k.items()),
             node(a, x, b) with (_, into_b) => λ k => match k {
-                leaf => by abel,
+                leaf => Multiset::add_empty(_),
                 node(c, y, d) with (_, into_d) => if x <= y {
                     let k := node(c, y, d);
                     calc {

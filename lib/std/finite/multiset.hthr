@@ -133,6 +133,11 @@ namespace Multiset<A: Compare> {
 
     theorem empty_add(m: Multiset<A>): empty + m = m { ext(λ a => count_add(empty, m, a)) }
 
+    theorem add_empty(m: Multiset<A>): m + empty = m {
+        rw(add_comm(m, empty));
+        empty_add(m)
+    }
+
     instance Setoid<Multiset<A>> {
         same := λ m n => m = n,
         refl := λ m => Refl(),

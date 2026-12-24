@@ -53,12 +53,20 @@ impl Elab<'_, '_> {
         let Some((carrier, [setoid, monoid], add_zero)) = self.sums_of(expected)? else { return Ok(None) };
         let goal = self.kernel_term(expected)?;
         let (ty, add_zero) = (self.kernel_term(carrier)?, self.kernel_term(add_zero)?);
+        // `x + y` on multisets is `Multiset::add(x, y)`, the function that the instance
+        // names. With that name in the proof a kernel compares, and doesn't compute.
+        let mut named = |name| -> Result<E> {
+            let x = self.class_field(monoid, name)?.0;
+            let x = self.opened(x, 0)?;
+            self.kernel_term(x)
+        };
+        let (add, zero) = (named("add")?, named("zero")?);
         let mut field = |class, name| -> Result<E> {
             let x = self.class_field(class, name)?.0;
             self.kernel_term(x)
         };
         let laws = AlgebraLemmas {
-            add: field(monoid, "add")?, zero: field(monoid, "zero")?,
+            add, zero,
             add_assoc: field(monoid, "add_assoc")?, add_comm: field(monoid, "add_comm")?,
             add_zero, group: None, product: None,
         };
