@@ -36,7 +36,7 @@ namespace Graph<V: Compare> {
     fn reach(g: Graph<V>, a: V) → FinSet<V> { FinSet::least(λ s => FinSet::single(a) | g.after(s), FinSet::single(a) | g.nodes) }
 
     theorem reach_eq(g: Graph<V>, a: V): FinSet::single(a) | g.after(g.reach(a)) = g.reach(a) {
-        FinSet::least_eq(λ s t h => FinSet::union_mono(FinSet::le_refl(_), g.after_mono(h)), λ s => FinSet::union_mono(FinSet::le_refl(_), g.after_le(s)))
+        FinSet::least_eq(λ s t h => FinSet::union_mono(FinSet::le_refl(_), g.after_mono(h)), FinSet::union_mono(FinSet::le_refl(_), g.after_le(_)))
     }
 
     theorem has_reach(g: Graph<V>, a, b: V): g.reach(a).has(b) = true ↔ Reaches(g, a, b) {

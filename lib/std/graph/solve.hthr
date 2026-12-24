@@ -52,30 +52,33 @@ namespace Domain<L: Domain> {
         L.solve_keeps(f, λ x => x <= p, λ x h => L.le_trans(mono(x, p, h), solution), n, x, h)
     }
 
-    // `room(x)` bounds how often `x` can still grow. With enough steps for that,
-    // the result is a solution.
+    // If there is some solution `p`, and between `x` and `p` one can go up at most
+    // `room(x)` times, then with that many steps the result is a solution.
     theorem solve_fixed(
-        f: L → L,
+        { f: L → L },
         mono: ∀ x, y: L, x <= y → f(x) <= f(y),
+        { p: L },
+        solution: f(p) <= p,
         room: L → ℕ,
-        less: ∀ x: L, x <= f(x) → ¬(f(x) <= x) → room(f(x)) < room(x),
+        less: ∀ x, y: L, y <= p → x <= y → ¬(y <= x) → room(y) < room(x),
         n: ℕ,
         x: L
-    ): x <= f(x) → room(x) <= n → f(L.solve(f, n, x)) <= L.solve(f, n, x) ∧ L.solve(f, n, x) <= f(L.solve(f, n, x))
+    ): x <= p → x <= f(x) → room(x) <= n → f(L.solve(f, n, x)) <= L.solve(f, n, x) ∧ L.solve(f, n, x) <= f(L.solve(f, n, x))
     {
         match n generalizing (x) {
-            0 => λ rise enough => if stop: f(x) <= x { ⟨stop, rise⟩ } else {
-                have next: room(f(x)) < room(x) := less(x, rise, stop);
+            0 => λ below rise enough => if stop: f(x) <= x { ⟨stop, rise⟩ } else {
+                have next: room(f(x)) < room(x) := less(x, f(x), L.le_trans(mono(x, p, below), solution), rise, stop);
                 have absurd: Empty := by omega;
                 match absurd {}
             },
-            m + 1 with (ih) => λ rise enough => if stop: f(x) <= x {
+            m + 1 with (ih) => λ below rise enough => if stop: f(x) <= x {
                 rw(solve_stop(f, m, stop));
                 ⟨stop, rise⟩
             } else {
-                have next: room(f(x)) < room(x) := less(x, rise, stop);
+                have within: f(x) <= p := L.le_trans(mono(x, p, below), solution);
+                have next: room(f(x)) < room(x) := less(x, f(x), within, rise, stop);
                 rw(solve_step(f, m, stop));
-                ih(f(x), mono(x, f(x), rise), by omega)
+                ih(f(x), within, mono(x, f(x), rise), by omega)
             }
         }
     }
@@ -88,7 +91,7 @@ namespace FinSet<A: Compare> {
         le_decide := λ s t => FinSet::le_test,
     }
 
-    // The least `s` with `s = f(s)`, for a monotone `f` whose values are below `u`.
+    // The least `s` with `s = f(s)`, for a monotone `f` with `f(u) <= u`.
     fn least(f: FinSet<A> → FinSet<A>, u: FinSet<A>) → FinSet<A> { Domain::solve(f, u.size(), FinSet::empty) }
 
     theorem least_keeps(f: FinSet<A> → FinSet<A>, u: FinSet<A>, P: FinSet<A> → Sort, start: P(FinSet::empty), step: ∀ s: FinSet<A>, P(s) → P(f(s))): P(least(f, u)) {
@@ -99,12 +102,16 @@ namespace FinSet<A: Compare> {
         Domain::solve_le(mono, h, u.size(), FinSet::empty_le(p))
     }
 
-    theorem least_eq({ f: FinSet<A> → FinSet<A> }, mono: ∀ s, t: FinSet<A>, s <= t → f(s) <= f(t), { u: FinSet<A> }, inside: ∀ s: FinSet<A>, f(s) <= u): f(least(f, u)) = least(f, u) {
-        have less: (∀ s: FinSet<A>, s <= f(s) → ¬(f(s) <= s) → (u - f(s)).size() < (u - s).size()) := λ s up no => FinSet::size_lt(
-            λ a m => by ground(FinSet::has_diff(u, f(s), a), FinSet::has_diff(u, s, a), up(a)),
-            λ same => no(λ a m => by ground(same(a), FinSet::has_diff(u, f(s), a), FinSet::has_diff(u, s, a), inside(s, a))),
-        );
-        let both := Domain::solve_fixed(f, mono, λ s => (u - s).size(), less, u.size(), FinSet::empty, FinSet::empty_le(_), FinSet::size_le(FinSet::diff_le(u, _)));
-        FinSet::le_antisymm(both.left, both.right)
+    // Below `u`, a larger set leaves fewer elements of `u` out.
+    theorem left_lt({ u, s, t: FinSet<A> }, inside: t <= u, h: s <= t, more: ¬(t <= s)): (u - t).size() < (u - s).size() {
+        size_lt(
+            λ a m => by ground(has_diff(u, t, a), has_diff(u, s, a), h(a)),
+            λ back => more(λ a m => by ground(back(a), has_diff(u, t, a), has_diff(u, s, a), inside(a))),
+        )
+    }
+
+    theorem least_eq({ f: FinSet<A> → FinSet<A> }, mono: ∀ s, t: FinSet<A>, s <= t → f(s) <= f(t), { u: FinSet<A> }, inside: f(u) <= u): f(least(f, u)) = least(f, u) {
+        let both := Domain::solve_fixed(mono, inside, λ s => (u - s).size(), λ s t => left_lt, u.size(), empty, empty_le(u), empty_le(_), size_le(diff_le(u, _)));
+        le_antisymm(both.left, both.right)
     }
 }
