@@ -1,0 +1,57 @@
+// Who answers a program's questions, and what the answers cost.
+//
+// A sort asks one question again and again: does `x` go before `y`? How often it
+// asks can't be seen from what it returns, since a slow sort returns the same
+// list. But the sort doesn't answer the question itself. It is lent a judge:
+//
+//     merge_sort(&mut judge, [5, 2, 8, 1])
+//
+// `judge.before(5, 2)` answers `false`, and may change the judge. The everyday
+// judge is `Plain`: it holds a function and never changes. `Counting` asks
+// another judge and adds 1 to a number:
+//
+//     let mut judge = Counting { judge: Plain { smaller: … }, asked: 0 };
+//     let sorted = merge_sort(&mut judge, [5, 2, 8, 1]);     // [1, 2, 5, 8]
+//     judge.asked                                            // 5
+//
+// It is the same `merge_sort` both times. A theorem about its cost is about every
+// judge, so it also holds for the one that a program uses. `docs/library/cost-design.md`
+// compares this with other ways to speak of costs.
+import std::core;
+import std::num;
+import std::algebra;
+
+// Says whether `x` goes before `y`, and may remember that it was asked.
+class Judge<J, A> {
+    before: &mut J → A → A → Bool
+}
+
+struct Plain<A> {
+    smaller: A → A → Bool
+}
+
+inst fn plain_judge<A> → Judge<Plain<A>, A> { Judge::mk(λ plain x y => (plain.smaller(x, y), plain)) }
+
+struct Counting<J> {
+    judge: J,
+    asked: ℕ
+}
+
+inst fn counting_judge<A, J: Judge<A>> → Judge<Counting<J>, A> {
+    Judge::mk(λ counting x y => {
+        let answer = J.before(counting.judge, x, y);
+        (answer.fst, Counting { judge: answer.snd, asked: Succ(counting.asked) })
+    })
+}
+
+// How to read off a judge what it has cost so far. Every question adds at most
+// `price`. If a judge has a clock, `spent` is the time and `price` is the longest
+// that an answer takes.
+struct Meter<A, J: Judge<A>, K: OrderedRing>(spent: J → K, price: K) {
+    nonneg: 0 <= price,
+    each: ∀ j: J, ∀ x, y: A, spent(J.before(j, x, y).snd) <= spent(j) + price,
+}
+
+theorem Counting::meter<A, J: Judge<A>, K: OrderedRing>(): Meter::<A, Counting<J>, K>(λ counting => K.of_nat(counting.asked), 1) {
+    Meter { nonneg: by linarith, each: λ counting x y => by linarith }
+}

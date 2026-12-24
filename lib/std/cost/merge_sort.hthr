@@ -1,0 +1,196 @@
+// Merge sort asks at most `n * ⌈log₂ n⌉` questions.
+//
+// Sorting 5, 2, 8, 1 splits the list in halves down to single elements, and then
+// merges upwards. `merge` asks once for each element that it puts out, except
+// that nothing is asked when one side has run out:
+//
+//     5 2 8 1                 split in halves,
+//     5 2 | 8 1               and again
+//     5 | 2 | 8 | 1           single elements are sorted
+//     2 5 | 1 8               merged in pairs: 1 + 1 questions
+//     1 2 5 8                 and once more: 3 questions
+//
+// There are `⌈log₂ n⌉` levels, and merging one level asks at most `n` questions.
+// For ten cards that is at most 10 * 4 = 40. The example at the end takes 23.
+import self::judge;
+import self::log2;
+import self::run;
+import std::core;
+import std::num;
+import std::num::facts;
+import std::algebra;
+import std::data::list::list;
+import std::data::list::facts;
+
+fn merge<A, J: Judge<A>>(judge: &mut J, xs, ys: List<A>) → List<A> decreases len(xs) + len(ys) {
+    match xs {
+        Nil => ys,
+        Cons(x, more) => match ys {
+            Nil => xs,
+            Cons(y, rest) => if judge.before(y, x) { Cons(y, merge(&mut judge, xs, rest)) } else { Cons(x, merge(&mut judge, more, ys)) },
+        },
+    }
+}
+
+fn merge_sort<A, J: Judge<A>>(judge: &mut J, xs: List<A>) → List<A> decreases len(xs) {
+    if len(xs) < 2 { xs } else {
+        let half = len(xs) / 2;
+        let left = merge_sort(&mut judge, take(xs, half));
+        let right = merge_sort(&mut judge, drop(xs, half));
+        merge(&mut judge, left, right)
+    }
+}
+
+// To show something of every run of `merge`, show it of each way that one goes on.
+// `Run(j, xs, ys, out, k)` says it of the run that starts with the judge `j` and
+// the lists `xs` and `ys`, and ends with the list `out` and the judge `k`.
+theorem merge_rule<A, J: Judge<A>>(
+    Run: J → List<A> → List<A> → List<A> → J → Sort,
+    no_left: ∀ j: J, ∀ ys: List<A>, Run(j, Nil, ys, ys, j),
+    no_right: ∀ j: J, ∀ xs: List<A>, Run(j, xs, Nil, xs, j),
+    right: ∀ j, k: J, ∀ x, y: A, ∀ xs, ys, out: List<A>, J.before(j, y, x).fst = true → Run(J.before(j, y, x).snd, Cons(x, xs), ys, out, k) → Run(j, Cons(x, xs), Cons(y, ys), Cons(y, out), k),
+    left: ∀ j, k: J, ∀ x, y: A, ∀ xs, ys, out: List<A>, J.before(j, y, x).fst = false → Run(J.before(j, y, x).snd, xs, Cons(y, ys), out, k) → Run(j, Cons(x, xs), Cons(y, ys), Cons(x, out), k),
+    judge: J, xs, ys: List<A>
+): Run(judge, xs, ys, merge(judge, xs, ys).fst, merge(judge, xs, ys).snd)
+{
+    have all: ∀ n: ℕ, ∀ j: J, ∀ xs, ys: List<A>, len(xs) + len(ys) < n → Run(j, xs, ys, merge(j, xs, ys).fst, merge(j, xs, ys).snd) := λ n => match n {
+        0 => λ j xs ys h => match (by omega: Empty) {},
+        m + 1 with (ih) => λ j xs ys h => {
+            let good = λ(r: Pair<List<A>, J>) => Run(j, xs, ys, r.fst, r.snd);
+            apply along(good, merge_eq(j, xs, ys));
+            match xs generalizing (h) {
+                Nil => no_left(j, ys),
+                Cons(x, more) => match ys generalizing (h) {
+                    Nil => no_right(j, Cons(x, more)),
+                    Cons(y, rest) => either_branch(
+                        λ(r: Pair<List<A>, J>) => Run(j, Cons(x, more), Cons(y, rest), r.fst, r.snd),
+                        λ yes => right(_, _, _, _, _, _, _, yes, ih(_, _, _, by omega)),
+                        λ no => left(_, _, _, _, _, _, _, no, ih(_, _, _, by omega))
+                    ),
+                },
+            }
+        },
+    };
+    all(_, judge, xs, ys, le_refl(_))
+}
+
+theorem len_merge<A, J: Judge<A>>(judge: J, xs, ys: List<A>): len(merge(judge, xs, ys).fst) = len(xs) + len(ys) {
+    merge_rule(
+        λ j xs ys out k => len(out) = len(xs) + len(ys),
+        λ j ys => Refl(),
+        λ j xs => by omega,
+        λ j k x y xs ys out _ ih => by omega,
+        λ j k x y xs ys out _ ih => by omega,
+        judge, xs, ys
+    )
+}
+
+theorem merge_cost<A, J: Judge<A>, K: OrderedRing>({ spent: J → K }, { price: K }, meter: Meter(spent, price), judge: J, xs, ys: List<A>): {
+    let was = judge;
+    let _ = merge(&mut judge, xs, ys);
+    spent(judge) <= spent(was) + (K.of_nat(len(xs)) + K.of_nat(len(ys))) * price
+} {
+    merge_rule(
+        λ j xs ys _ k => spent(k) <= spent(j) + (K.of_nat(len(xs)) + K.of_nat(len(ys))) * price,
+        λ j ys => by linarith(K.mul_nonneg(K.of_nat_nonneg(len(ys)), meter.nonneg)),
+        λ j xs => by linarith(K.mul_nonneg(K.of_nat_nonneg(len(xs)), meter.nonneg)),
+        λ j k x y xs ys out _ ih => by linarith(ih, meter.each(j, y, x)),
+        λ j k x y xs ys out _ ih => by linarith(ih, meter.each(j, y, x)),
+        judge, xs, ys
+    )
+}
+
+namespace OrderedRing<K: OrderedRing> {
+    // Two halves with `log2_up` levels each, and `n` steps on top.
+    theorem halves_log2_up({ n, a, b: ℕ }, h: 2 <= n, parts: a = n / 2 ∧ b = n - n / 2):
+        K.of_nat(a) * K.of_nat(a.log2_up()) + K.of_nat(b) * K.of_nat(b.log2_up()) + (K.of_nat(a) + K.of_nat(b)) <= K.of_nat(n) * K.of_nat(n.log2_up())
+    {
+        have whole: n = a + b := by omega;
+        have larger: b = (n + 1) / 2 := by omega;
+        have deeper: n.log2_up() = Succ(b.log2_up()) := {
+            let half := Nat::log2_up_half(h);
+            rw(larger);
+            by omega
+        };
+        let fewer := K.sub_nonneg(K.of_nat_le(Nat::log2_up_mono((by omega: a <= b))));
+        rw(deeper, whole);
+        by linarith(K.mul_nonneg(K.of_nat_nonneg(a), fewer))
+    }
+}
+
+// The same for `merge_sort`, which either has nothing to do or sorts both halves.
+theorem merge_sort_rule<A, J: Judge<A>>(
+    Run: J → List<A> → List<A> → J → Sort,
+    short: ∀ j: J, ∀ xs: List<A>, len(xs) < 2 → Run(j, xs, xs, j),
+    step: ∀ j, k, l: J, ∀ xs, left, right: List<A>, 2 <= len(xs) → Run(j, take(xs, len(xs) / 2), left, k) → Run(k, drop(xs, len(xs) / 2), right, l) → Run(j, xs, merge(l, left, right).fst, merge(l, left, right).snd),
+    judge: J, xs: List<A>
+): Run(judge, xs, merge_sort(judge, xs).fst, merge_sort(judge, xs).snd)
+{
+    have all: ∀ n: ℕ, ∀ j: J, ∀ xs: List<A>, len(xs) < n → Run(j, xs, merge_sort(j, xs).fst, merge_sort(j, xs).snd) := λ n => match n {
+        0 => λ j xs h => match (by omega: Empty) {},
+        m + 1 with (ih) => λ j xs h => {
+            let good = λ(r: Pair<List<A>, J>) => Run(j, xs, r.fst, r.snd);
+            apply along(good, merge_sort_eq(j, xs));
+            match lt_or_ge(len(xs), 2) {
+                Inl(few) => along(good, Condition::taken(few), short(j, xs, few)),
+                Inr(many) => {
+                    let long: ¬(len(xs) < 2) := by omega;
+                    let less_left: len(take(xs, len(xs) / 2)) < m := by omega;
+                    let less_right: len(drop(xs, len(xs) / 2)) < m := by omega;
+                    along(good, Condition::skipped(long), step(_, _, _, _, _, _, many, ih(_, _, less_left), ih(_, _, less_right)))
+                },
+            }
+        },
+    };
+    all(_, judge, xs, le_refl(_))
+}
+
+theorem len_merge_sort<A, J: Judge<A>>(judge: J, xs: List<A>): len(merge_sort(judge, xs).fst) = len(xs) {
+    merge_sort_rule(
+        λ j xs out k => len(out) = len(xs),
+        λ j xs few => Refl(),
+        λ j k l xs left right many hl hr => {
+            let whole := len_merge(l, left, right);
+            by omega
+        },
+        judge, xs
+    )
+}
+
+theorem merge_sort_cost<A, J: Judge<A>, K: OrderedRing>({ spent: J → K }, { price: K }, meter: Meter(spent, price), judge: J, xs: List<A>): {
+    let was = judge;
+    let _ = merge_sort(&mut judge, xs);
+    spent(judge) <= spent(was) + K.of_nat(len(xs)) * K.of_nat(len(xs).log2_up()) * price
+} {
+    let cost := merge_sort_rule(
+        λ j xs out k => len(out) = len(xs) ∧ spent(k) <= spent(j) + K.of_nat(len(xs)) * K.of_nat(len(xs).log2_up()) * price,
+        λ j xs few => ⟨Refl(), K.le_add(_, K.mul_nonneg(K.mul_nonneg(K.of_nat_nonneg(_), K.of_nat_nonneg(_)), meter.nonneg))⟩,
+        λ j k l xs left right many hl hr => {
+            let whole := len_merge(l, left, right);
+            let merging := merge_cost(meter, l, left, right);
+            rw(hl.left, hr.left) in merging;
+            let levels := K.mul_le(K.halves_log2_up(a := len(take(xs, len(xs) / 2)), b := len(drop(xs, len(xs) / 2)), many, ⟨by omega, by omega⟩), meter.nonneg);
+            ⟨by omega, by linarith(hl.right, hr.right, merging, levels)⟩
+        },
+        judge, xs
+    );
+    cost.right
+}
+
+// The same for a judge that counts, in natural numbers.
+theorem merge_sort_comparisons<A, J: Judge<A>>(judge: J, xs: List<A>): {
+    let mut counting = Counting { judge: judge, asked: 0 };
+    let _ = merge_sort(&mut counting, xs);
+    counting.asked <= len(xs) * len(xs).log2_up()
+} {
+    let cost := merge_sort_cost(Counting::meter::<A, J, Int>(), Counting { judge: judge, asked: 0 }, xs);
+    OrderedRing::le_mul_of_of_nat::<Int>(by linarith(cost))
+}
+
+// Ten cards are sorted with 23 questions. The bound says at most 10 * 4 = 40.
+theorem ten_cards: {
+    let smaller = Plain { smaller: λ(x: ℕ)(y: ℕ) => leb(Succ(x), y) };
+    merge_sort(Counting { judge: smaller, asked: 0 }, [5, 2, 8, 1, 9, 3, 7, 4, 6, 0]) = ([0, 1, 2, 3, 4, 5, 6, 7, 8, 9], Counting { judge: smaller, asked: 23 })
+} {
+    Refl()
+}
