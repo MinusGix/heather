@@ -1,6 +1,6 @@
 ---
 title: Writing declarations takes exponential time if two modules have the same large term
-status: open
+status: closed
 labels: [kernel,perf]
 area: kernel
 created: 2026-12-24
@@ -37,62 +37,7 @@ terms are ever compared as trees, and the bytes stay the same.
 
 **Since the optimizer's branch, the library has such terms itself:** `scaled` and `scaled_hashes` in `lib/native/examples/loops.hthr`. So `heather check --out` on `lib/native/entry.hthr` doesn't end there. No test does that.
 
-**Tried:** this patch. Loading the file above into `print` then takes about 10 s, and the values are the same. It wasn't run against the test suite, and isn't committed, since it is outside the optimizer's task.
+## Log
 
-```diff
-diff --git a/crates/k1/src/wire.rs b/crates/k1/src/wire.rs
-index 8dfaa50be..88cd83717 100644
---- a/crates/k1/src/wire.rs
-+++ b/crates/k1/src/wire.rs
-@@ -8,7 +8,10 @@ use crate::nesting;
- struct Writer {
-     data: Vec<u8>,
-     nodes: Vec<u8>,
--    ids: HashMap<Expr, (u32, usize)>,
-+    /// Terms by address, and by what was written for them. Two equal terms from different places are
-+    /// found by the second, without a comparison of all their parts.
-+    seen: HashMap<*const Node, (u32, usize)>,
-+    ids: HashMap<Vec<u8>, u32>,
-     depth: usize,
-     nesting: usize,
- }
-@@ -121,7 +124,7 @@ impl Codec for L {
- 
- impl Codec for Expr {
-     fn write(&self, w: &mut Writer) -> Result<()> {
--        let (id, depth) = if let Some(&pair) = w.ids.get(self) {
-+        let (id, depth) = if let Some(&pair) = w.seen.get(&(&**self as *const Node)) {
-             pair
-         } else {
-             let outer = std::mem::take(&mut w.data);
-@@ -136,10 +139,17 @@ impl Codec for Expr {
-             if depth > nesting::limit() {
-                 return Err(Error::Wire);
-             }
--            w.nodes.append(&mut w.data);
--            w.data = outer;
--            let id = w.ids.len().try_into().map_err(|_| Error::Wire)?;
--            w.ids.insert(self.clone(), (id, depth));
-+            let node = std::mem::replace(&mut w.data, outer);
-+            let next = w.ids.len().try_into().map_err(|_| Error::Wire)?;
-+            let id = match w.ids.get(&node) {
-+                Some(&id) => id,
-+                None => {
-+                    w.nodes.extend(&node);
-+                    w.ids.insert(node, next);
-+                    next
-+                }
-+            };
-+            w.seen.insert(&**self, (id, depth));
-             (id, depth)
-         };
-         w.depth = w.depth.max(depth + 1);
-@@ -310,6 +320,7 @@ pub fn encode(decls: &[Decl]) -> Result<Vec<u8>> {
-     let mut w = Writer {
-         data: vec![],
-         nodes: vec![],
-+        seen: HashMap::default(),
-         ids: HashMap::default(),
-         nesting: 0,
-         depth: 0,
-```
+- 2026-12-24: Repaired this way in `crates/k1/src/wire.rs`. The bytes for all of `lib/std` (19,378 declarations) are the same as before. `lib/std`, `lib/x86`, `lib/native` and `lib/k1` can be written as one
+  file now, 70 MB for 38,988 declarations, which hadn't ended after 17 minutes. The test is `wire_writes_equal_terms_from_two_places`.

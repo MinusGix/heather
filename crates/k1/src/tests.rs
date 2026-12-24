@@ -1208,6 +1208,17 @@ fn wire_shares_independently_allocated_subtrees() {
     assert!(std::ptr::eq(&**x, &**y));
 }
 
+/// Two equal terms that were built apart, each with a lot of sharing inside.
+/// As trees they have 2^100 nodes, so they can't be compared part by part.
+#[test]
+fn wire_writes_equal_terms_from_two_places() {
+    let tower = || (0..100).fold(nat(), |t, _| Sigma(t.clone(), t).expr());
+    let once = wire::encode(&[axiom(tower())]).unwrap();
+    let twice = wire::encode(&[axiom(tower()), axiom(tower())]).unwrap();
+    assert_eq!(twice[4..8], once[4..8]);
+    assert_eq!(wire::decode(&twice).unwrap().len(), 2);
+}
+
 #[test]
 fn eta_wire_v2() {
     let ds = [structure(vec![Plain(nat())])];
