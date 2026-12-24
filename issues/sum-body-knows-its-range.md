@@ -39,7 +39,16 @@ For the second kind the message is
 
 > `∑` needs a term for every number `i`, and this one is only there for `i < len(xs)`. Write `if i < len(xs) { … } else { 0 }`
 
-## Open: a question for Minus
+## Decided: it always knows
+
+Minus, 2026-12-24, question 415: what follows `i < n` knows it, after `∀`, `∃`, `∑` and `∏` alike. So `∑ i < len(xs), xs[i]` works as it stands.
+
+**Preferred: one kind of sum, whose terms get the proof,** `(i: ℕ) → i < n → K`. A term that doesn't need it ignores it. Then there is one set of theorems, and the one type for a matrix ([design](../docs/library/matrices-design.md#one-type-kept-as-it-is-in-memory)) uses the same.
+`sums_below.hthr` on `claude/matrices` has most of these theorems already, as a second set. To be tried: whether everyday sums get longer to prove or slower to check. If they do, say by how much before choosing something else.
+
+*Not wanted:* a hidden value outside, as in the next lines. Minus "heavily dislikes junk values".
+
+## The other way that was considered
 
 Should `∑ i < len(xs), xs[i]` mean just that, `∑ i < len(xs), if i < len(xs) { xs[i] } else { 0 }`? The elaborator knows when it is needed. All theorems about sums fit,
 and under `sum_congr`, `rw(Condition::taken(small))` takes the branch. Against it: goals show an `if` that nobody wrote. The alternative is a sum over the list, `∑ x ∈ xs, x`.

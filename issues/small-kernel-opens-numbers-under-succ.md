@@ -162,7 +162,7 @@ Most of the 120 that are left even then compute with numbers in words, which is 
 
 ## Done when
 
-`in_page` and `in_memory` stand in [shifts.hthr](../crates/k1-cli/tests/shifts.hthr) and finish in 200 thousand steps, and the limit in [library.rs](../crates/k1-cli/tests/library.rs) is down to what is measured then.
+`in_page` and `in_memory` stand in [shifts.hthr](../crates/k1-cli/tests/shifts.hthr) and finish in 200 thousand steps, and the list in [unfinished](../crates/k1-cli/tests/unfinished/README.md) is written again, which takes out what finishes then.
 
 The kernels belong to the kernel review ([parallel-work.md](../docs/infrastructure/parallel-work.md)), so the change isn't in any branch. Related: [[small-kernel-compares-equal-spellings-by-unfolding]] has two of the three
 gaps, [[small-kernel-opens-structures-first]] is the same for structures.
