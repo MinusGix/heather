@@ -22,9 +22,14 @@ import std::tactic::ground;
 struct Takers {
     answers: List<Answer<Nat>>,
     sent: Text,
+    // What each call was given, in order.
+    calls: List<Text>,
 }
 
+fn Takers::new(answers: List<Answer<Nat>>) → Takers { Takers { answers: answers, sent: b"", calls: [] } }
+
 fn Takers::send(self: &mut Takers, t: Text) → Answer<Nat> {
+    self.calls := self.calls ++ [t];
     match self.answers {
         Nil => {
             self.sent := self.sent ++ t;
@@ -58,19 +63,34 @@ instance Takes<Takers> {
     took := Takers::took
 }
 
-fn greeted(answers: List<Answer<Nat>>) → Pair<Option<Error>, Text> {
-    let mut out := writer(File { raw: Takers { answers: answers, sent: b"" } });
+fn greeted(answers: List<Answer<Nat>>) → Pair<Option<Error>, Takers> {
+    let mut out := writer(File { raw: Takers::new(answers) });
     greet(&mut out, b"Ada");
     match out.close.finish {
-        complete(file, _) => (None, file.raw.sent),
-        failed(file, why, _) => (Some(why), file.raw.sent),
+        complete(file, _) => (None, file.raw),
+        failed(file, why, _) => (Some(why), file.raw),
     }
 }
 
 // Three bytes, a signal, one more byte, and the rest.
-theorem in_parts: greeted([Answer::did(3), Answer::interrupted, Answer::did(1)]) = (None, b"Hello, Ada!\n") { Refl() }
+theorem in_parts: {
+    let (trouble, file) := greeted([Answer::did(3), Answer::interrupted, Answer::did(1)]);
+    trouble = None ∧ file.sent = b"Hello, Ada!\n" ∧ file.calls = [b"Hello, Ada!\n", b"lo, Ada!\n", b"lo, Ada!\n", b"o, Ada!\n"]
+} { ⟨Refl(), Refl(), Refl()⟩ }
 
-theorem disk_full: greeted([Answer::did(3), Answer::failed(Error::full)]) = (Some(Error::full), b"Hel") { Refl() }
+// The first three calls don't depend on what is answered to the third. The theorem about
+// `main` rests on this: what a run has asked so far is what `main` asks with the answers
+// that came so far.
+theorem calls_so_far: {
+    let so_far := (greeted([Answer::did(3), Answer::interrupted])).snd.calls;
+    let longer := (greeted([Answer::did(3), Answer::interrupted, Answer::did(1), Answer::failed(Error::full)])).snd.calls;
+    take(so_far, 3) = take(longer, 3)
+} { Refl() }
+
+theorem disk_full: {
+    let (trouble, file) := greeted([Answer::did(3), Answer::failed(Error::full)]);
+    trouble = Some(Error::full) ∧ file.sent = b"Hel"
+} { ⟨Refl(), Refl()⟩ }
 
 // It can't have taken 100 bytes of 12.
 theorem not_believed: (greeted([Answer::did(100)])).fst = Some(Error::impossible) { Refl() }
@@ -158,7 +178,7 @@ fn Drawer::rename(self: &mut Drawer, file: Takers, name: Text) → Answer<Unit> 
 }
 
 instance Rename<Drawer, Takers> {
-    create := λ drawer _ => (Answer::did(Takers { answers: drawer.answers, sent: b"" }), drawer),
+    create := λ drawer _ => (Answer::did(Takers::new(drawer.answers)), drawer),
     sync := λ drawer _ => (Answer::did(()), drawer),
     rename := Drawer::rename,
     remove := λ drawer _ => drawer,
