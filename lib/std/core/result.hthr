@@ -1,9 +1,12 @@
+import self::bool;
 import self::logic;
 
 inductive Result<A, E> {
     Ok(value: A),
     Err(error: E)
 }
+
+generate decidable_eq(Result);
 
 fn Result::map<A, B, E>(r: Result<A, E>, f: A → B) → Result<B, E> {
     match r {

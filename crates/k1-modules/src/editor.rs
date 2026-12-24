@@ -532,7 +532,8 @@ pub(super) fn every_error(name: &str, project: &Project<'_>, done: &impl Finishe
     let mut left_out = vec![];
     for (i, info) in infos.iter().enumerate().filter(|(i, _)| outcome.state.roots[*i].failed) {
         let id = leaf(&ast, roots[i]).1;
-        let instance = instance_type(&ast, id).map(|ty| text[ast[ty].span].to_owned());
+        let instance = generated(&ast, id).and_then(|req| req.instance())
+            .or_else(|| Some(text[ast[instance_type(&ast, id)?].span].to_owned()));
         let name = instance.as_ref().filter(|_| info.name.ends_with("instance")).unwrap_or(&info.name);
         let missed = follows.get(&i).and_then(|used| cause.get(used)).cloned();
         if let Some(missed) = &missed { left_out.push((name.clone(), missed.clone())) }
@@ -652,6 +653,7 @@ impl<'w> Walk<'w> {
             let stop = self.stop.clone();
             if let Ok(batch) = self.root(i, false, &stop)? { return Ok(batch) }
         }
+        if self.m.leave_out_generated(self.ast, id) { return Ok(vec![]) }
         let instance = instance_type(self.ast, id).map(|ty| (self.ast, ty, &self.text[self.ast[ty].span]));
         self.m.leave_out(declared_names(self.ast, &self.infos[i].scope, id), instance);
         Ok(vec![])
@@ -868,6 +870,7 @@ fn root_hash(source: &str, ast: &s::Ast<'_>, scope: &str, span: s::Span) -> Hash
 }
 
 fn decl_display_name(ast: &s::Ast<'_>, scope: &str, id: s::DeclId) -> String {
+    if let Some(req) = generated(ast, id) { return format!("{scope}{}", req.name()) }
     match &ast[id].kind.item {
         Item::Fn(h, ..)
         | Item::Theorem(h, ..)
@@ -885,6 +888,8 @@ fn decl_display_name(ast: &s::Ast<'_>, scope: &str, id: s::DeclId) -> String {
     }
 }
 
+fn generated(ast: &s::Ast<'_>, id: s::DeclId) -> Option<derive_wire::Request> { derive_wire::request(ast, id).ok()? }
+
 /// What an instance is for, as in `Add<Point>`.
 fn instance_type(ast: &s::Ast<'_>, id: s::DeclId) -> Option<s::ExprId> {
     match &ast[id].kind.item {
@@ -897,6 +902,7 @@ fn instance_type(ast: &s::Ast<'_>, id: s::DeclId) -> Option<s::ExprId> {
 /// but only if the whole text is without errors.
 fn declared_names(ast: &s::Ast<'_>, scope: &str, id: s::DeclId) -> Vec<String> {
     let decl = &ast[id].kind;
+    if let Some(req) = generated(ast, id) { return vec![req.name()] }
     let names = match &decl.item {
         Item::Fn(h, ..) | Item::Theorem(h, ..) | Item::Axiom(h, ..) => {
             let name = ast[h.name.kind];

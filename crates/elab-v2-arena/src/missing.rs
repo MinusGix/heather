@@ -55,6 +55,18 @@ impl Module {
         }
     }
 
+    /// The same for what a `generate` would have made.
+    pub fn leave_out_generated(&mut self, ast: &s::Ast<'_>, root: s::DeclId) -> bool {
+        let Ok(Some(req)) = derive_wire::request(ast, root) else { return false };
+        self.missing.names.insert(req.name());
+        if let Some(text) = req.instance()
+            && let (Some(class), Some(of)) = (self.library(derive_wire::HOME, "DecEq"), self.lookup(&req.target))
+        {
+            self.missing.instances.push((vec![Head::Global(class), Head::Global(of)], text));
+        }
+        true
+    }
+
     /// What was looked for since the last call, although it was left out.
     pub fn take_missed(&mut self) -> Option<String> { self.missing.met.take() }
 

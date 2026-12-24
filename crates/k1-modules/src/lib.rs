@@ -321,7 +321,12 @@ impl<'a> Unit<'a> {
                     widths.push(0);
                     continue
                 }
-                Item::Axiom(..) if let Some(mut req) = derive_wire::request(&ast, id).map_err(|e| rejected(*e))? => {
+                // A request that isn't one is refused where it is elaborated.
+                Item::Axiom(..) if derive_wire::request(&ast, id).is_err() => {
+                    widths.push(0);
+                    continue
+                }
+                Item::Axiom(..) if let Ok(Some(mut req)) = derive_wire::request(&ast, id) => {
                     // Generators publish under the resolved family, even
                     // when the request is nested inside a different scope.
                     let mut prefix = scope.as_str();
@@ -335,7 +340,7 @@ impl<'a> Unit<'a> {
                     }
                     let tag = if req.kind == "ext" { 2 } else { 1 };
                     rows.push((req.name(), tag, digest(req.kind.as_bytes())));
-                    forms.insert(widths.len(), Shape::Terms(Form::default(), false));
+                    forms.insert(widths.len(), Shape::Terms(Form { instance: req.kind == "decidable_eq", ..Form::default() }, false));
                     widths.push(1);
                     derives.push(req);
                     continue
@@ -1062,7 +1067,7 @@ fn build_one(crew: &Crew, name: &str, project: &Project<'_>, done: &impl Finishe
     // insertion may move a global inside a field without changing its name.
     let (scope, mut hidden) = visibility(unit, done, &slots)?;
     let mut targets = BTreeMap::new();
-    if !unit.derives.is_empty() { field(&mut context, b"k1-derive/v1"); }
+    if !unit.derives.is_empty() { field(&mut context, b"k1-derive/v2"); }
     for req in &unit.derives {
         if unit.rows.iter().any(|row| row.0 == req.target) { continue }
         if let Some(sym) = slots.iter().find(|s| s.name == req.target

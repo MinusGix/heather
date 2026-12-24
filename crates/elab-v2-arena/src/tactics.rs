@@ -643,7 +643,10 @@ impl Elab<'_, '_> {
             let goal = self.kernel_term(expected)?;
             let ctx = self.domains()?;
             let simp = Simp::in_context(&self.state().env, self.a.levels.tactic_params(), &ctx);
-            return simp.decide(&goal).map_err(|e| err(format!("decide failed: false or unsupported goal ({e:?})")));
+            let found = simp.decide(&goal);
+            if let Ok(proof) = found { return Ok(proof) }
+            let proof = self.proof_by_test(expected, d)?;
+            return self.kernel_term(proof)
         }
         if name == "grind" {
             return self.grind(expected, args);

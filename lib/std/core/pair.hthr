@@ -1,9 +1,13 @@
+import self::bool;
+
 // A non-dependent product. Unlike `logic_And`, this is data rather than a
 // proposition and exposes the conventional `fst` and `snd` projections.
 struct Pair<A, B> {
     fst: A,
     snd: B
 }
+
+generate decidable_eq(Pair);
 
 fn Pair::swap<A, B>(p: Pair<A, B>) → Pair<B, A> { Pair::mk(p.snd, p.fst) }
 

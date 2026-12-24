@@ -751,7 +751,7 @@ impl Module {
         let item = &ast[root].kind.item;
         match item {
             Item::Axiom(..) if let Some(request) = derive_wire::request(ast, root)? => {
-                return self.generate(request, accept)
+                return self.generate(ast, request, accept, scratch).map_err(|e| e.at(ast[root].span))
             }
             Item::Register(table, path) => return self.register_entry(ast, root, *table, path),
             Item::LinkedDesignation(op, path) => return self.link(ast, root, *op, path),

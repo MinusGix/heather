@@ -5,6 +5,8 @@ inductive Option<A> {
     Some(v: A)
 }
 
+generate decidable_eq(Option);
+
 fn Option::map<A, B>(o: Option<A>, f: A → B) → Option<B> {
     match o {
         None => None,
