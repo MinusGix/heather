@@ -1,6 +1,6 @@
 # insertion_sort: a short loop inside a loop, on one buffer
 
-2026-12-24 03:54 UTC, commit 5882ac112  
+2026-12-24 04:34 UTC, commit 6d037cb67  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,8 +10,8 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 64 | 80.67 (85.78) | 43.07 (44.18) | 40.81 (46.32) | 48.18 (52.30) |
-| 1,024 | 1075.02 (1093.91) | 266.27 (289.02) | 296.49 (361.72) | 372.65 (420.12) |
+| 64 | 82.02 (89.05) | 42.42 (45.81) | 42.09 (44.73) | 50.34 (51.07) |
+| 1,024 | 1019.49 (1072.69) | 247.78 (428.58) | 266.42 (295.44) | 368.03 (377.99) |
 | instructions | 473.98 | 136.55 | 136.55 | 107.39 |
 | bytes of code | 257 | 81 | 81 | 84 |
 

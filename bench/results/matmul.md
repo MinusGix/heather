@@ -1,6 +1,6 @@
 # matmul: three loops, and places that are computed from two counters
 
-2026-12-24 03:54 UTC, commit 5882ac112  
+2026-12-24 04:34 UTC, commit 6d037cb67  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,7 +10,7 @@ Cycles for one product: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 1,024 | 4.25 (4.27) | 0.63 (0.92) | 0.30 (0.31) | 0.67 (0.69) |
+| 1,024 | 4.22 (4.51) | 0.78 (0.90) | 0.30 (0.31) | 0.65 (0.67) |
 | instructions | 23.70 | 4.08 | 0.92 | 2.53 |
 | bytes of code | 745 | 151 | 131 | 2189 |
 
