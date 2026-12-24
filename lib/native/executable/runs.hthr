@@ -78,7 +78,13 @@ namespace Native {
 
     theorem fails_all({ I: Sort }, { A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways)): (tested: List<Bool>) → (K: I → Vals(ps) → Sort(1)) → ((i: I) → Fails(how)(tested, K(i))) → Fails(how)(tested, λ v => (i: I) → K(i)(v)) {
         match how {
-            takes(T, us, put, B, ps, ways, _) with (rest) => λ tested K h x small => rest(x)(tested, λ i v => K(i)(joined(us, ps)(put(x), v)), λ i => h(i)(x, small)),
+            takes(T, us, put, B, ps, ways, _) with (rest) => λ tested => match tested {
+                Nil => λ K h x small => rest(x)(Nil, λ i v => K(i)(joined(us, ps)(put(x), v)), λ i => h(i)(x, small)),
+                Cons(b, tested) => match b {
+                    true => λ K h => (λ u no v small i => (h(i)).fst(u, no, v, small), λ x small => rest(x)(tested, λ i v => K(i)(joined(us, ps)(put(x), v)), λ i => (h(i)).snd(x, small))),
+                    false => λ K h x small => rest(x)(tested, λ i v => K(i)(joined(us, ps)(put(x), v)), λ i => h(i)(x, small))
+                }
+            },
             knows(T, B, ps, ways, _) with (rest) => λ tested => match tested {
                 Nil => λ K h x => rest(x)(Nil, K, λ i => h(i)(x)),
                 Cons(b, tested) => match b {

@@ -1,8 +1,9 @@
 /* Runs the compiled heap, counts its instructions, and times it next to malloc.
  *
+ *   heather build heap_for_c.hthr --export empty_heap --obj empty_heap.o --header empty_heap.h
  *   heather build heap_for_c.hthr --export take --obj take.o --header take.h
  *   heather build heap_for_c.hthr --export give --obj give.o --header give.h
- *   gcc -O2 -o heap heap_for_c.c take.o give.o && ./heap
+ *   gcc -O2 -o heap heap_for_c.c empty_heap.o take.o give.o && ./heap
  */
 #include <signal.h>
 #include <stdint.h>
@@ -14,24 +15,17 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include "empty_heap.h"
 #include "take.h"
 #include "give.h"
 
 enum { COUNT = 32, WORDS = 512 * COUNT };
 static uint64_t mem[WORDS + 1];
-static const int sizes[17] = {1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 512};
 
-static void bit(uint64_t at, uint64_t b) { mem[at] |= 1ull << (b & 63); }
-
-/* What `Pages::new` writes. It is too large for `heather build` today. */
+/* What was there before doesn't matter. */
 static void new_heap(void) {
-    uint64_t rows = (COUNT + 63) / 64, table = 8 * COUNT + 136 + 18 * rows;
     memset(mem, 0x99, sizeof mem);
-    memset(mem, 0, table * 8);
-    for (int c = 0; c < 17; c++)
-        for (int j = 0; j <= 512 - sizes[c]; j += sizes[c]) bit(8 * COUNT + 8 * c + (j >> 6), j);
-    for (int p = 0; p < COUNT; p++)
-        if (512 * p >= table) bit(8 * COUNT + 136 + 18 * (p >> 6), p);
+    empty_heap(mem, WORDS + 1, WORDS + 1);
 }
 
 static uint64_t get(uint64_t n) { take(mem, WORDS + 1, WORDS + 1, n); return mem[WORDS]; }
@@ -40,6 +34,7 @@ static void back(uint64_t b, uint64_t n) { give(mem, WORDS + 1, WORDS + 1, b, n)
 static uint64_t n = 3, block;
 static void one_get(void) { get(n); }
 static void one_back(void) { back(block, n); }
+static void make(void) { empty_heap(mem, WORDS + 1, WORDS + 1); }
 static void nothing(void) { }
 
 /* The instructions of `f`, one step at a time. */
@@ -75,6 +70,8 @@ int main(void) {
     printf("the same blocks as in the checker: %s\n", right ? "yes" : "NO");
 
     long call = steps(nothing);
+    memset(mem, 0x99, sizeof mem);
+    printf("an empty heap of 32 pages: %ld instructions\n", steps(make) - call);
     const int tried[] = {3, 100, 512};
     for (int i = 0; i < 3; i++) {
         n = tried[i];

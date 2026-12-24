@@ -154,7 +154,8 @@ on what was loaded, or when. `Segment::hydrated` counts the loaded slots on a
 miss. A cache hit reports zero. Nominal families include their generated
 slots.
 
-The initial selection comes from the client's symbols and operators. The
+The initial selection comes from the client's symbols and operators, without
+those of its import lines, which name modules. The
 loader follows the constants in signatures, whole nominal blocks and the
 bodies that can unfold. While a declaration is elaborated, the module asks
 `Imports` about each name and each instance search. If a slot that could
@@ -314,9 +315,13 @@ scripts/test -p heather-k1-modules --test read_back -- --nocapture
 
 ## Repeated client edits
 
-For a non-exporting client, `build.with_client(name, |client| ...)` prepares
+`open` and `open_files` build, and keep the parsed texts to ask questions with.
+For a non-exporting client, `opened.with_client(name, |client| ...)` prepares
 one index over the build's pinned dependencies. `client.check(source)` checks
 an edit and returns its imported slot count. It does not write a segment.
+The next edit starts from the imports that this one has loaded, and gets the
+same answer as alone. Only one that uses `grind` begins anew, since that tactic
+tries every rule in scope.
 Use a fresh build for import changes, dependency edits or publication.
 Ordinary `build` and `build_file` calls include source discovery, parsing,
 signature validation and complete slot planning on each invocation.

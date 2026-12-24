@@ -293,7 +293,7 @@ processor and the system, and on these:
 - **The processor has `cmov`**, which every 64-bit one has. The model has it as a feature with a name, so the theorem asks for it (`Loaded`). The same goes for programs that `heather run` starts.
 - **The caller follows the C convention of Linux**, leaves enough room on the stack (the header says how much, except for functions that call themselves), and passes
   buffers that are as long as it says. The buffers can be read, and written if the function changes them, and don't contain the function's own part of the stack or its code.
-- **What the header lists as assumed holds.** Preconditions that code can decide are tested at each call, and so is that a buffer that changes has
+- **What the header lists as assumed holds.** Preconditions, and proofs inside of arguments, that code can decide are tested at each call, and so is that a buffer that changes has
   no byte in common with another one. The theorem covers these tests. [Who makes sure of a precondition](native/compiler-design.md#who-makes-sure-of-a-precondition) has an example of each kind.
 - **The header fits the code.** It is written by Rust code that nobody proved, and tested with C programs.
 - **The command says what it did.** Rust code states the theorem and writes the bytes that it names. With

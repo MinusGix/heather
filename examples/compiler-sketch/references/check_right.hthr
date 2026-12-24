@@ -197,6 +197,13 @@ namespace Places {
             from_: (x: Name) → Named(now(p), x) → (z: Source) → (what(k, p)).not_from(x, z) == true → from(x) == true
         }
 
+        theorem numberless(k: Nat, p: Known, x: Name): number(k, x) == None → name_there(now(p), x) == x {
+            match x {
+                reg(r) => |h| Option::none_ne_some(up(k, r), flip(h), _),
+                root(_) => |_| Refl()
+            }
+        }
+
         theorem told_all_(k: Nat, p: Known, f: Facts, from: Name → Bool, h: tells(k, names_in(k, p), what(k, p), f, from) == true): Told_all(k, p, f, from) {
             let a = what(k, p);
             let n = names_in(k, p);
@@ -205,11 +212,7 @@ namespace Places {
                 let one = and_parts_(_, _, every_one(n, _, two.fst, i, low));
                 (and_parts_(_, _, one.fst), one.snd)
             };
-            let missing_: (x: Name) → number(k, x) == None → name_there(now(p), x) == x = |x| match x {
-                reg(r) => |h| Option::none_ne_some(up(k, r), flip(h), _),
-                root(_) => |_| Refl()
-            };
-            let none_of: (x: Name) → number(k, x) == None → number(k, name_there(now(p), x)) == None = |x, h| chain(mapped(number(k), missing_(x, h)), h);
+            let none_of: (x: Name) → number(k, x) == None → number(k, name_there(now(p), x)) == None = |x, h| chain(mapped(number(k), numberless(k, p, x, h)), h);
             Told_all::mk(|x, s, u| match counted(k, p, x, s) {
                 numbered(i, low, e) => bit_over(_, _, along(|x: Name| le_bit(a.use_(x), f.use_(x)) == true, e, (row(i, low)).fst.fst), u),
                 unnumbered(e) => impossible_ft(chain(flip(from_none(_, _, _, none_of(x, e))), u))
@@ -795,25 +798,58 @@ namespace Places {
             }
         }
 
-        theorem swap_keeps(): Keeps_to(swap_sig(), Swaps(), Swaps_there()) {
-            |s, m, at_, w, _, u, run| {
-                let f = what(2, begins(2, Nil, Nil));
-                let use_: (i: Nat) → i < 2 → f.use_(Name::root(i)) == true = |i, low| match one_or_other(i, low) {
-                    Inl(e) => along(|i: Nat| f.use_(Name::root(i)) == true, flip(e), Refl()),
-                    Inr(e) => along(|i: Nat| f.use_(Name::root(i)) == true, flip(e), Refl())
-                };
-                let apart_: (i, j: Nat) → i < 2 → j < 2 → f.know(Name::root(i), Name::root(j)) == Know::apart = |i, j, a, b| match one_or_other(i, a) {
-                    Inl(e) => along(|i: Nat| f.know(Name::root(i), Name::root(j)) == Know::apart, flip(e), match one_or_other(j, b) {
-                        Inl(e) => along(|j: Nat| f.know(Name::root(0), Name::root(j)) == Know::apart, flip(e), Refl()),
-                        Inr(e) => along(|j: Nat| f.know(Name::root(0), Name::root(j)) == Know::apart, flip(e), Refl())
-                    }),
-                    Inr(e) => along(|i: Nat| f.know(Name::root(i), Name::root(j)) == Know::apart, flip(e), match one_or_other(j, b) {
-                        Inl(e) => along(|j: Nat| f.know(Name::root(1), Name::root(j)) == Know::apart, flip(e), Refl()),
-                        Inr(e) => along(|j: Nat| f.know(Name::root(1), Name::root(j)) == Know::apart, flip(e), Refl())
+        // A name that may be used is one of those that were asked about.
+        theorem used_named(k: Nat, p: Known, no: Nameless(k, p.rows), x: Name, u: (what(k, p)).use_(x) == true): Named(now(p), x) {
+            match x generalizing (u) {
+                reg(r) => |e| nameless_row(k, p.rows, no)(along(|n: Nat| Here(row_at(p.rows, up(k, n))), e, used_here(_)(u))),
+                root(_) => ()
+            }
+        }
+
+        theorem elsewhere_right(k: Nat, p: Known, no: Nameless(k, p.rows), h: all_elsewhere(k, p) == true, x: Name, j: Nat, u: (what(k, p)).use_(x) == true, low: j < 2): (what(k, p)).know(x, Name::root(j)) == Know::apart {
+            let f = what(k, p);
+            match counted(k, p, x, used_named(k, p, no, x, u)) {
+                numbered(i, less, e) => {
+                    let two = and_parts_(_, _, or_right(_, _, mapped(Bool::not, along(|x: Name| f.use_(x) == true, flip(e), u)), every_one(names_in(k, p), _, h, i, less)));
+                    along(|x: Name| f.know(x, Name::root(j)) == Know::apart, e, match one_or_other(j, low) {
+                        Inl(z) => along(|j: Nat| f.know(name(k, i), Name::root(j)) == Know::apart, flip(z), is_apart_(_)(two.fst)),
+                        Inr(z) => along(|j: Nat| f.know(name(k, i), Name::root(j)) == Know::apart, flip(z), is_apart_(_)(two.snd))
                     })
+                },
+                unnumbered(e) => impossible_ft(chain(flip(from_none(_, false, _, chain(mapped(number(k), numberless(k, p, x, e)), e))), u))
+            }
+        }
+
+        // Whatever the signature says of `swap`, if it passes the test then that is what happens.
+        theorem swap_keeps(g: Signature, no: Nameless(g.count, g.start.rows), E: Fine(g.count, g.finish), fits: swap_fits(g) == true): Keeps_to(g, Swaps(), Swaps_there()) {
+            let k = g.count;
+            let all_ = and_parts_(_, _, fits);
+            let more = and_parts_(_, _, all_.snd);
+            let two = and_parts_(_, _, more.snd);
+            let open = and_parts_(_, _, more.fst);
+            let moves: (j: Nat) → j < 2 → firm_of(g)(j) == false = |j, low| match one_or_other(j, low) {
+                Inl(e) => along(|j: Nat| firm_of(g)(j) == false, flip(e), not_not(_, open.fst)),
+                Inr(e) => along(|j: Nat| firm_of(g)(j) == false, flip(e), not_not(_, open.snd))
+            };
+            let T = told_all_(k, g.finish, crossed_facts(what(k, g.start)), crossed_from(g), (and_parts_(_, _, two.snd)).fst);
+            let told: Weaker(what(k, g.finish), crossed_facts(what(k, g.start))) = tells_weaker(k, g.finish, _, _, E.nameless, T, |x, z, a, u| {
+                let both = and_parts_(_, _, chain(flip(from_row(k, g.finish, x, z)), u));
+                let was = row_named(k, g.start, crossed_name(x));
+                let go: (r: Row) → there(r) == true → missing(from_of(r), z) == true → (match r {
+                    gone(_) => true,
+                    here(_, _, _, _, from) => Bool::and(there(was), all_from(from, from_of(was)))
+                }) == true → Bool::and(there(was), missing(from_of(was), z)) == true = |r| match r {
+                    gone(_) => |h, _, _| impossible_ft(h),
+                    here(_, _, _, _, _) => |_, m, h| {
+                        let h = and_parts_(_, _, h);
+                        and_true(_, _, h.fst, all_from_right(_, z, m, _)(h.snd))
+                    }
                 };
-                let went = swap_right(s, m, at_, w, u, run, use_, apart_);
-                Went::mk(went.machine, went.to, went.acts, world_weaker(begins_less(2), went.world), went.kept)
+                chain(from_row(k, g.start, crossed_name(x), z), go(_, both.fst, both.snd, T.from_(x, a, z, u)))
+            });
+            |s, m, at_, w, _, u, run| {
+                let went = swap_right(s, m, at_, w, u, run, le_of_leb(_, _, (and_parts_(_, _, all_.fst)).snd), |j, low| (or_no(_, _, moves(j, low))).fst, moves, elsewhere_right(k, g.start, no, two.fst));
+                Went::mk(went.machine, went.to, went.acts, world_weaker(told, went.world), went.kept)
             }
         }
 
@@ -823,8 +859,8 @@ namespace Places {
                 mk(g, b) => match b generalizing (pass) {
                     fresh(_) => (|h| h, in_order_right(1, begins(1, Nil, Nil), Refl())),
                     swap => {
-                        let F = in_order_right(2, begins(2, Nil, Nil), Refl());
-                        (F.nameless, F)
+                        let two = and_parts_(_, _, (and_parts_(_, _, pass)).fst);
+                        ((in_order_right(g.count, g.start, two.fst)).nameless, in_order_right(g.count, g.finish, two.snd))
                     },
                     code(_, _) => {
                         let two = and_parts_(_, _, (and_parts_(_, _, pass)).fst);
@@ -849,7 +885,11 @@ namespace Places {
             match p generalizing (pass) {
                 mk(g, b) => match b generalizing (pass) {
                     fresh(last) => fresh_keeps(last),
-                    swap => swap_keeps(),
+                    swap => {
+                        let both = and_parts_(_, _, pass);
+                        let two = and_parts_(_, _, both.fst);
+                        swap_keeps(g, (in_order_right(g.count, g.start, two.fst)).nameless, in_order_right(g.count, g.finish, two.snd), both.snd)
+                    },
                     code(own, c) => {
                         let D = Meaning(routines(P), d);
                         let A = Machinery(routines(P), d);
