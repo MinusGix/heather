@@ -57,7 +57,12 @@ namespace Native {
                 }
             }
 
-            theorem ref_plain(r: Bool): used_once(ref_ty(r)) == false { match r { true => Refl(), false => Refl() } }
+            theorem ref_plain(r: Bool): used_once(ref_ty(r)) == false {
+                match r {
+                    true => Refl(),
+                    false => Refl()
+                }
+            }
 
             theorem none_cons(u: Ty, us: List<Ty>, one: used_once(u) == false, more: none_once(us) == true): none_once(Cons(u, us)) == true { mapped(|b: Bool| Bool::and(Bool::not(b), none_once(us)), one).trans(more) }
 
@@ -101,7 +106,9 @@ namespace Native {
                         out_of(r, ways) => |_| (none_cons(_, _, ref_plain(r), hows_plain(ways)), ref_plain(r)),
                         _ => |no| impossible_tf(no)
                     },
-                    lanes(n, o) => match o { _ => |_| (Refl(), Refl()) },
+                    lanes(n, o) => match o {
+                        _ => |_| (Refl(), Refl())
+                    },
                     _ => |_| (Refl(), Refl())
                 }
             }
@@ -139,7 +146,8 @@ namespace Native {
                 ls: List<Label>, long: len(ls) == len(outs), now: Now, e: Env(ts), t: Table<Value>, m: X, s: In_step(C, A.K.is_, A.was, A.given, now, e.vals, t, m), fits: Labels_fit(ls, e.vals, t), gets: Gets_there(outs, Native::Goes(A.does_, outs, ts, Code::set(outs, ts, o, xs, rest))(e), Asks(A.does_, A.asks, outs, ts, Code::set(outs, ts, o, xs, rest))(e)),
                 fine: native::op::Native::Fine(o)(Native::read(native::op::Native::takes(o), e)(xs)), few: (n: Nat) → asks_here(o)(Native::read(native::op::Native::takes(o), e)(xs))(n) → n < pow(2, 64),
                 next: Now, d: Raw, went: place(C, A.plans, A.mine, outs, Table::push(ts, native::op::Native::gives(o)), rest)(ls, next) == Out::ok(d), u: Table<Value>, m2: X, g: Grows(t, u), s2: In_step(C, A.K.is_, A.was, A.given, next, Table::push(e.vals, Value::mk(native::op::Native::gives(o), native::op::Native::compute(o)(Native::read(native::op::Native::takes(o), e)(xs)))), u, m2), stayed: Stayed(now, next, s.who, s2.who, s.bs, s2.bs, e.vals.size)):
-                Ends(D, d, u, Good_end(A, now, t, s.who, s.bs, ls, outs, Native::Goes(A.does_, outs, ts, Code::set(outs, ts, o, xs, rest))(e), Asks(A.does_, A.asks, outs, ts, Code::set(outs, ts, o, xs, rest))(e))) {
+                Ends(D, d, u, Good_end(A, now, t, s.who, s.bs, ls, outs, Native::Goes(A.does_, outs, ts, Code::set(outs, ts, o, xs, rest))(e), Asks(A.does_, A.asks, outs, ts, Code::set(outs, ts, o, xs, rest))(e)))
+            {
                 let v = Native::read(native::op::Native::takes(o), e)(xs);
                 let e2 = Native::push(e, native::op::Native::compute(o)(v));
                 have gets2: Gets_there(outs, Native::Goes(A.does_, outs, Table::push(ts, native::op::Native::gives(o)), rest)(e2), Asks(A.does_, A.asks, outs, Table::push(ts, native::op::Native::gives(o)), rest)(e2)) = match gets {

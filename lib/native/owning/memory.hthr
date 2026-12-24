@@ -525,9 +525,19 @@ namespace Native {
                 }
             }
 
+            fn any_way(ways: Ways()) → Bool {
+                match ways {
+                    Nil => false,
+                    Cons(us, _) with (ih) => Bool::or(some_block(us), ih)
+                }
+            }
+
+            // A routine without a plan isn't changed, so no block goes in or comes out.
+            fn has_no_blocks(f: Native::Routine) → Bool { Bool::and(Bool::not(some_block(f.params)), Bool::not(any_way(f.ways))) }
+
             fn call_to(C: Heap_code, G: Plans(), ls: List<Label>, mine: List<Lent>, f: Native::Routine, xs, to: List<Nat>, now: Now) → Out {
                 match G(f.name) {
-                    None => with_found(find_all(now, xs), |ns| hand_on(sent_in(true, f.params)(Nil, xs))(now, |now| ways_back(C, ls, false, f.ways)(to, len(f.ways) - 1, now, Out::ok(Raw::call(f, ns, Outline::from_on(0, len(f.ways))))))),
+                    None => on_side(has_no_blocks(f), with_found(find_all(now, xs), |ns| hand_on(sent_in(true, f.params)(Nil, xs))(now, |now| ways_back(C, ls, false, f.ways)(to, len(f.ways) - 1, now, Out::ok(Raw::call(f, ns, Outline::from_on(0, len(f.ways))))))), Out::no(Refused::not_yet)),
                     Some(takes) => with_found(find_all(now, xs), |ns| hand_on(sent_in(true, f.params)(takes, xs))(now, |now| {
                         // What the routine only reads can't be what it gets for good, as in `f(b, b)`.
                         let read = sent_in(false, f.params)(takes, xs);

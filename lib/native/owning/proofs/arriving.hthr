@@ -109,9 +109,19 @@ namespace Native {
                 }
             }
 
-            theorem new_first(new, old: Names(), c, v: Nat, is: new(c) == Some(v)): all_names(new, old)(c) == Some(v) { mapped(|o: Option<Nat>| match o { None => old(c), Some(v) => Some(v) }, is) }
+            theorem new_first(new, old: Names(), c, v: Nat, is: new(c) == Some(v)): all_names(new, old)(c) == Some(v) {
+                mapped(|o: Option<Nat>| match o {
+                    None => old(c),
+                    Some(v) => Some(v)
+                }, is)
+            }
 
-            theorem then_old(new, old: Names(), c: Nat, none: new(c) == None): all_names(new, old)(c) == old(c) { mapped(|o: Option<Nat>| match o { None => old(c), Some(v) => Some(v) }, none) }
+            theorem then_old(new, old: Names(), c: Nat, none: new(c) == None): all_names(new, old)(c) == old(c) {
+                mapped(|o: Option<Nat>| match o {
+                    None => old(c),
+                    Some(v) => Some(v)
+                }, none)
+            }
 
             // # Behind the label
             theorem named_tidy<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now: Now }, { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), { to: Label }, { zs, ys: List<Value> }, h: Handed(C, H, was, given, now, t, s.who, s.bs, to, zs, ys), n: Nat): Tidy(was, given, all_names(new_names(zs)(h.blocks, n), h.names), h.after) {
