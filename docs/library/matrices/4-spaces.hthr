@@ -4,7 +4,7 @@ import std::algebra::ring;
 import std::core;
 import std::data::list::list;
 import std::data::list::tabulate;
-import std::num::rat::field;
+import std::number::fractions;
 
 // # Spaces
 

@@ -1,6 +1,5 @@
 // The rational numbers are an ordered field.
 export import std::num::rat;
-export import std::num::rat::reduced;
 export import std::algebra::field;
 import std::core::relation::props;
 
@@ -67,17 +66,6 @@ theorem Rat::lt_add_nonneg({ x, y, z: Rat }, h: x < y, hz: 0 <= z): x < y + z {
 }
 
 inst fn Rat::same_decidable → DecidableRel<Rat>(rSame) { DecidableRel::mk(same_dec) }
-
-inst fn Rat::decidable_field → DecidableField<Rat> {
-    DecidableField {
-        one_ne_zero: λ h => by linarith,
-        inverse: λ x => match same_dec(x, rzero()) {
-            Inl(zero) => Inl(zero),
-            Inr(other) => Inr(⟨recip(x), mul_recip(x, other)⟩),
-        },
-        short: λ x => ⟨x.reduced, x.reduced_same⟩,
-    }
-}
 
 inst fn Rat::archimedean → Archimedean<Rat> {
     Archimedean {

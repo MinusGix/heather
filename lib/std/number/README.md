@@ -16,6 +16,7 @@
 | [units](units.hthr) | inverses mod `n` |
 | [euler](euler.hthr) | Euler's and Fermat's theorems |
 | [field](field.hthr) | `Mod(p)` is a field for a prime `p` |
+| [fractions](fractions.hthr) | fractions in lowest terms: `x.reduced` |
 | [order](order.hthr) | the order of an element |
 | [rsa](rsa.hthr) | RSA gives the message back |
 | [montgomery](montgomery.hthr), [barrett](barrett.hthr) | a product mod `n` without a division |

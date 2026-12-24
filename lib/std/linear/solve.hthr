@@ -9,7 +9,7 @@
 export import self::matrix;
 import std::algebra::ring;
 export import std::algebra::field;
-import std::num::rat::field;
+import std::number::fractions;
 import std::core;
 import std::core::relation::props;
 import std::data::list::tabulate;

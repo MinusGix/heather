@@ -130,7 +130,7 @@ I first wanted `Field`, with an instance for `Rat`, and `DecidableRel` for the t
 With both instances, `1 / 3` in `Rat` has two meanings, and is refused. A class without a symbol can't collide, and one question is easier to answer than two.
 
 **What it computes.** Each step is kept as rows (`Matrix::kept`), and `Solved::replace` takes the answer back to the matrix that was meant. The rows hold reduced fractions:
-`x.reduced` in [reduced.hthr](../../lib/std/num/rat/reduced.hthr) is `≈ x`, with a numerator and a denominator that are coprime. Without that, every step makes the numbers longer, and 8 unknowns
+`x.reduced` in [fractions.hthr](../../lib/std/number/fractions.hthr) is `≈ x`, with a numerator and a denominator that are coprime. Without that, every step makes the numbers longer, and 8 unknowns
 were too many for the matrices `1 / (i + j + 1)`. Now 16 work in the kernel, as many as mod 7, and more than that runs out of steps with both. The rows have to be an argument: bound by `let`, they are no better
 than functions ([[let-before-a-matrix-computed-for-each-entry]]).
 
