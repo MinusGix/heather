@@ -17,6 +17,8 @@ use super::{*, declared::Meaning};
 const POWER: &str = "^";
 /// `|x| <= e`.
 pub(super) const WITHIN: &str = "|_| <=";
+/// The function behind `∑` at this type has terms without a proof.
+const OTHER_KIND: &str = "the terms of a sum without proofs";
 /// What the parser calls `|x|`.
 const BARS: &str = "|x|";
 /// `xs ++ ys` is a call of the function, so the values say what its types are.
@@ -134,8 +136,17 @@ impl Elab<'_, '_> {
         if let Some(claim) = claims.iter().flatten().next().copied() {
             if claims.iter().all(Option::is_some) { return self.proved_terms(op, n, claim, body, expected, d) }
             // Some take the proof. The type of the terms says which one this is.
-            if let Ok(found) = self.tried(|el| el.proved_terms(op, n, claim, body, expected, d))? { return Ok(found) }
+            return match self.tried(|el| el.proved_terms(op, n, claim, body, expected, d))? {
+                Ok(found) => Ok(found),
+                Err(e) if e.message == OTHER_KIND => self.plain_terms(op, n, body, expected, d),
+                Err(e) => self.plain_terms(op, n, body, expected, d).map_err(|_| e),
+            }
         }
+        self.plain_terms(op, n, body, expected, d)
+    }
+
+    /// The sum of terms that are there for all numbers, `f: ℕ → K`.
+    fn plain_terms(&mut self, op: s::Name, n: E, body: Index, expected: Option<E>, d: usize) -> Result<(E, E)> {
         // Numbers alone have the type that is expected of the sum.
         let numbers = matches!(self.ast[body].kind, X::Lambda(_, x) if self.only_numbers(x));
         let (f, item) = if numbers && let Some(t) = expected {
@@ -208,7 +219,7 @@ impl Elab<'_, '_> {
         let f = self.a.binder(Lam(E::NAT, f), Some(name))?;
         let item = if self.is_nat(item, d)? { E::NAT } else { item };
         let g = self.symbol_at(self.ast[op.kind], item, d).map_err(|e| e.at(op.span))?;
-        if let Global(id, _) = self.a.head_of(g) { ensure(self.claim_of_terms(id)?.is_some(), "the terms of a sum")?; }
+        if let Global(id, _) = self.a.head_of(g) { ensure(self.claim_of_terms(id)?.is_some(), OTHER_KIND)?; }
         Ok((self.a.apply(g, &[n, f])?, item))
     }
 
