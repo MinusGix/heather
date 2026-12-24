@@ -174,12 +174,13 @@ theorem idx_same (hm : e.members[i]? = some m) (hp : Fit (sem ν g e.tele) baseE
 
 /-- The type of a family, with any value `T` that is small enough. -/
 theorem family_type (hm : e.members[i]? = some m) (ρ : Env) {T : List V → List V → V}
-    (hT : ∀ ps is, Fit (sem ν g e.tele) baseEnv ps → T ps is ∈' ULevel (rank ν m.sort)) :
+    (hT : ∀ ps is, Fit (sem ν g e.tele) baseEnv ps → Fit (idxTel ν g m) (pushes ps baseEnv) is →
+      T ps is ∈' ULevel (rank ν m.sort)) :
     (lamT (sem ν g e.tele) baseEnv fun ps => lamT (idxTel ν g m) (pushes ps baseEnv) (T ps)) ∈'
       eval ν δ ρ (e.familyTy m) := by
   rw [IndBlock.familyTy, eval_pis_append, (h.tele_same ρ).piT fun ps hp =>
     (eval_pis ..).trans ((h.idx_same hm ((h.tele_same ρ).fit hp) ρ).piT fun is _ => rfl)]
-  exact lamT_mem fun ps hp => lamT_mem fun is _ => hT ps is hp
+  exact lamT_mem fun ps hp => lamT_mem fun is hi => hT ps is hp hi
 
 end Header
 

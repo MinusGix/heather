@@ -194,7 +194,7 @@ theorem fam_fits (h : Header g γ U base e) (hm : e.members[i]? = some m)
       ps ++ is.map (eval ν γ (pushes as baseEnv)) := by
     rw [List.map_append, eval_slots len _ _ (by omega), List.drop_zero, take]
   have ty := h.family_type (ν := ν) hm baseEnv (T := fun _ _ => low (rank ν m.sort))
-    fun _ _ _ => low_mem (bound _ _)
+    fun _ _ _ _ => low_mem (bound _ _)
   rw [IndBlock.familyTy, eval_pis] at ty
   have := Fits.fit fits (by rw [eval, fam]; exact ty) (by simp [sem, slots, IndBlock.tele, li])
   rw [front, sem_append] at this
@@ -204,8 +204,56 @@ theorem fam_fits (h : Header g γ U base e) (hm : e.members[i]? = some m)
   have fi := (h.idx_same hm hb baseEnv).fit hc
   exact ⟨fi, by rw [eval_apps, front, eval, fam, appSets_append, lowVal, lamT_beta hp, lamT_beta fi]⟩
 
-/-- The fields are small, and their indices and the results fit. `as` has the parameters and
-earlier fields in the first model, and `η` has labels. -/
+/-- A recursive field is small, and its indices fit. In the first model it has an element.
+`as` has the parameters and earlier fields in that model, and `η` has labels. -/
+theorem rec_ok (ok : EnvValid ν D γ) (h : Header g γ U base e)
+    (fam : ∀ {i : Nat} {m : IndDecl}, e.members[i]? = some m → γ (base + i) us = lowVal ν g e m)
+    (hp : Fit (sem ν g e.tele) baseEnv ps) (len : as.length = n) (take : as.take e.params.length = ps)
+    (le : e.params.length ≤ n) {bad : List Nat} {ts is : List Expr}
+    (free : CheckField ⟨base, U⟩ (arities e) n bad (.Rec j ts is))
+    (a : Agree n bad η (pushes as baseEnv)) (sat : Sat ν γ G (pushes as baseEnv))
+    (ty : HasType ν D G (fieldTy base us e.params.length n (.Rec j ts is)) (.Sort u)) :
+    (∃ m : IndDecl, e.members[j]? = some m ∧ Small (rank ν u) (sem ν g ts) η ∧
+      ∀ ds, Fit (sem ν g ts) η ds → rank ν m.sort ≤ rank ν u ∧
+        Fit (idxTel ν g m) (pushes ps baseEnv) (is.map (eval ν g (pushes ds η)))) ∧
+    ∃ x, x ∈' eval ν γ (pushes as baseEnv) (fieldTy base us e.params.length n (.Rec j ts is)) := by
+  obtain ⟨small, body⟩ := pis_parts ok (ts := ts) ty sat
+  have same := raw_tele (ν := ν) h.old free.2.1 a
+  obtain ⟨m, hm, lm⟩ : ∃ m, e.members[j]? = some m ∧ is.length = m.indices.length := by
+    have := free.1
+    rw [arities, List.getElem?_map] at this
+    cases hm : e.members[j]? with
+    | none => simp [hm] at this
+    | some m => exact ⟨m, rfl, by simpa [hm] using this.symm⟩
+  have inner {ds} (fit : Fit (sem ν γ ts) (pushes as baseEnv) ds) :
+      ds.length = ts.length ∧ Fit (idxTel ν g m) (pushes ps baseEnv)
+        (is.map (eval ν γ (pushes ds (pushes as baseEnv)))) ∧
+      eval ν γ (pushes ds (pushes as baseEnv)) (apps (.Const (base + j) us)
+        ((List.range e.params.length).map (fun i => Expr.Var (n + ts.length - 1 - i)) ++ is)) =
+          low (rank ν m.sort) := by
+    obtain ⟨v, hv, -⟩ := body ds fit
+    have lenT : ds.length = ts.length := by simpa [sem] using fit.length
+    have total : (as ++ ds).length = n + ts.length := by rw [List.length_append, len, lenT]
+    have args : (List.range e.params.length).map (fun i => Expr.Var (n + ts.length - 1 - i)) =
+        slots (n + ts.length) 0 e.params.length := by simp [slots]
+    have fits := (sort_value ok hv (sat_pushes sat fit)).2
+    rw [args, ← pushes_append] at fits ⊢
+    exact ⟨lenT, fam_fits h hm (fam hm) hp total
+      (by rw [List.take_append_of_le_length (by omega), take]) (by omega) lm fits⟩
+  refine ⟨⟨m, hm, small_same same.symm small, fun ds fit => ?_⟩,
+    lamT (sem ν γ ts) (pushes as baseEnv) fun _ => emptySet, ?_⟩
+  · have fit := same.fit fit
+    obtain ⟨lenT, fi, val⟩ := inner fit
+    obtain ⟨v, hv, lv⟩ := body ds fit
+    have := (sort_value ok hv (sat_pushes sat fit)).1
+    rw [val] at this
+    exact ⟨Nat.le_trans (low_le (bound _ _) this) lv,
+      (raw_indices (ν := ν) h.old (lenT ▸ free.2.2) (a.pushes ds)).symm ▸ fi⟩
+  · refine (congrArg (_ ∈' ·) (eval_pis ts _ _)).mpr (lamT_mem fun ds fit => ?_)
+    rw [(inner fit).2.2]
+    exact low_inhabited (bound _ _)
+
+/-- The fields are small, and their indices and the results fit. -/
 theorem fields_ok (ok : EnvValid ν D γ) (h : Header g γ U base e)
     (fam : ∀ {i : Nat} {m : IndDecl}, e.members[i]? = some m → γ (base + i) us = lowVal ν g e m)
     (hp : Fit (sem ν g e.tele) baseEnv ps) (hs : s.Canonical) {R : Env → Prop} {res : List Expr}
@@ -239,43 +287,11 @@ theorem fields_ok (ok : EnvValid ν D γ) (h : Header g γ U base e)
       obtain ⟨l₁, t₁, p₁⟩ := more x
       exact ih l₁ t₁ scope (p₁ ▸ a.push x) (p₁ ▸ extend sat (eq ▸ hx)) typed (by omega)
     | Rec j ts is =>
-      obtain ⟨small, body⟩ := pis_parts ok (ts := ts) ty sat
-      have same := raw_tele (ν := ν) h.old free.2.1 a
-      obtain ⟨m, hm, lm⟩ : ∃ m, e.members[j]? = some m ∧ is.length = m.indices.length := by
-        have := free.1
-        rw [arities, List.getElem?_map] at this
-        cases hm : e.members[j]? with
-        | none => simp [hm] at this
-        | some m => exact ⟨m, rfl, by simpa [hm] using this.symm⟩
-      have inner {ds} (fit : Fit (sem ν γ ts) (pushes as baseEnv) ds) :
-          ds.length = ts.length ∧ Fit (idxTel ν g m) (pushes ps baseEnv)
-            (is.map (eval ν γ (pushes ds (pushes as baseEnv)))) ∧
-          eval ν γ (pushes ds (pushes as baseEnv)) (apps (.Const (base + j) us)
-            ((List.range e.params.length).map (fun i => Expr.Var (n + ts.length - 1 - i)) ++ is)) =
-              low (rank ν m.sort) := by
-        obtain ⟨v, hv, -⟩ := body ds fit
-        have lenT : ds.length = ts.length := by simpa [sem] using fit.length
-        have total : (as ++ ds).length = n + ts.length := by rw [List.length_append, len, lenT]
-        have args : (List.range e.params.length).map (fun i => Expr.Var (n + ts.length - 1 - i)) =
-            slots (n + ts.length) 0 e.params.length := by simp [slots]
-        have fits := (sort_value ok hv (sat_pushes sat fit)).2
-        rw [args, ← pushes_append] at fits ⊢
-        exact ⟨lenT, fam_fits h hm (fam hm) hp total
-          (by rw [List.take_append_of_le_length (by omega), take]) (by omega) lm fits⟩
-      refine ⟨⟨m, hm, ?_, fun ds fit => ?_⟩, ?_⟩
-      · exact (small_same same.symm small).mono lu (bound _ _)
-      · have fit := same.fit fit
-        obtain ⟨lenT, fi, val⟩ := inner fit
-        obtain ⟨v, hv, lv⟩ := body ds fit
-        have := (sort_value ok hv (sat_pushes sat fit)).1
-        rw [val] at this
-        exact ⟨Nat.le_trans (low_le (bound _ _) this) (Nat.le_trans lv lu),
-          (raw_indices (ν := ν) h.old (lenT ▸ free.2.2) (a.pushes ds)).symm ▸ fi⟩
-      · obtain ⟨l₁, t₁, p₁⟩ := more (lamT (sem ν γ ts) (pushes as baseEnv) fun _ => emptySet)
-        refine ih l₁ t₁ scope (p₁ ▸ a.bind _ _) (p₁ ▸ extend sat ?_) typed (by omega)
-        refine (congrArg (_ ∈' ·) (eval_pis ts _ _)).mpr (lamT_mem fun ds fit => ?_)
-        rw [(inner fit).2.2]
-        exact low_inhabited (bound _ _)
+      obtain ⟨⟨m, hm, small, fits⟩, x, hx⟩ := rec_ok ok h fam hp len take le free a sat ty
+      refine ⟨⟨m, hm, small.mono lu (bound _ _), fun ds fit =>
+        ⟨Nat.le_trans (fits ds fit).1 lu, (fits ds fit).2⟩⟩, ?_⟩
+      obtain ⟨l₁, t₁, p₁⟩ := more x
+      exact ih l₁ t₁ scope (p₁ ▸ a.bind _ _) (p₁ ▸ extend sat hx) typed (by omega)
 
 /-! ## Instances of a block -/
 
@@ -386,26 +402,27 @@ def IndChecked (ν : Nat → Nat) (D : Signature) (base k : Nat) (b : IndBlock) 
   ∀ ls : List Level, ls.length = k → (∀ l ∈ ls, Valid D l) →
     IndTyped ν D (D.extend base (familiesOnly b k)) base ls (b.inst ls)
 
-section
-variable (old : ∀ δ : Globals, (∀ i, i < base → g i = δ i) → EnvValid ν D δ)
-  (chk : IndChecked ν D base k b)
-include old chk
-
-theorem low_valid : EnvValid ν (D.extend base (familiesOnly b k)) (lowGlobals ν g base b) := by
+theorem low_valid (old : ∀ δ : Globals, (∀ i, i < base → g i = δ i) → EnvValid ν D δ)
+    (head : ∀ ls : List Level, ls.length = k → (∀ l ∈ ls, Valid D l) →
+      Header g (lowGlobals ν g base b) U base (b.inst ls)) : EnvValid ν (D.extend base (familiesOnly b k)) (lowGlobals ν g base b) := by
   refine (old _ low_old).extend (fun i ls hi len valid ρ => ?_) (fun _ _ _ _ _ _ _ _ t => nomatch t)
     (fun _ _ _ _ _ _ _ s => nomatch s)
   obtain ⟨m, hm⟩ : ∃ m, (b.inst ls).members[i]? = some m :=
     ⟨_, List.getElem?_eq_getElem (by rw [(inst_lengths b ls).2.1]; exact hi)⟩
   rw [low_fam hm]
   simp only [familiesOnly, hm]
-  exact (positive_header (chk ls len valid).positive low_old).family_type hm ρ
-    fun _ _ _ => low_mem (bound _ _)
+  exact (head ls len valid).family_type hm ρ fun _ _ _ _ => low_mem (bound _ _)
+
+section
+variable (old : ∀ δ : Globals, (∀ i, i < base → g i = δ i) → EnvValid ν D δ)
+  (chk : IndChecked ν D base k b)
+include old chk
 
 theorem block_ok (len : ls.length = k) (valid : ∀ l ∈ ls, Valid D l)
     (hp : Fit (sem ν g (b.inst ls).tele) baseEnv ps) : BlockOk ν g (b.inst ls) ps := by
   have t := chk ls len valid
   have okg := old g fun _ _ => rfl
-  have ok := low_valid old chk
+  have ok := low_valid old fun ls len valid => positive_header (chk ls len valid).positive low_old
   have head : Header g (lowGlobals ν g base b) D.universes base (b.inst ls) :=
     positive_header t.positive low_old
   have satg : Sat ν g (b.inst ls).tele.reverse (pushes ps baseEnv) := by
@@ -528,7 +545,7 @@ theorem ind_valid (old : ∀ δ : Globals, (∀ i, i < base → g i = δ i) → 
     split
     · next m _ _ hm =>
       rw [hm]
-      exact ck.family_type hm ρ fun ps is hp => trees_small (ck.ok ps hp) hm
+      exact ck.family_type hm ρ fun ps is hp _ => trees_small (ck.ok ps hp) hm
     · next j d _ hn hc => rw [hn, hc]; exact ck.ctor_type hc ρ
     · next m hn hc hm => rw [hn, hc, hm]; exact ck.rec_type hm ρ
     · next hn hc hm =>

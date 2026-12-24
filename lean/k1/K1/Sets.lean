@@ -1269,13 +1269,14 @@ theorem record_observe {z x : ZFSet.{4}} (hx : x ∈' recordSet O B t z) :
   exact appSet_mem (at' (n+1)) hb
 
 /-- `Corec` and its computation rules. The states `S` may live in any universe. -/
-theorem record_corec (S : ZFSet.{4} → ZFSet.{4}) (out : ZFSet.{4} → ZFSet.{4} → ZFSet.{4})
+theorem record_corec (out : ZFSet.{4} → ZFSet.{4} → ZFSet.{4})
     (next : ZFSet.{4} → ZFSet.{4} → ZFSet.{4} → ZFSet.{4}) :
     ∃ go : ZFSet.{4} → ZFSet.{4} → ZFSet.{4},
       (∀ z w, appSet (go z w) (natOfNat 0) = out z w) ∧
       (∀ z w b, b ∈' B z → childSet (go z w) b = go (t z b) (next z w b)) ∧
-      ((∀ z w, w ∈' S z → out z w ∈' O z ∧ ∀ b, b ∈' B z → next z w b ∈' S (t z b)) →
-        ∀ z w, w ∈' S z → go z w ∈' recordSet O B t z) := by
+      ∀ S : ZFSet.{4} → ZFSet.{4},
+        (∀ z w, w ∈' S z → out z w ∈' O z ∧ ∀ b, b ∈' B z → next z w b ∈' S (t z b)) →
+        ∀ z w, w ∈' S z → go z w ∈' recordSet O B t z := by
   let run : Nat → ZFSet.{4} → ZFSet.{4} → ZFSet.{4} :=
     Nat.rec out fun _ prev z w => lamSet (B z) fun b => prev (t z b) (next z w b)
   let go := fun z w => lamSet natSet fun i => run (toNatSet i) z w
@@ -1283,7 +1284,7 @@ theorem record_corec (S : ZFSet.{4} → ZFSet.{4}) (out : ZFSet.{4} → ZFSet.{4
     unfold go
     rw [appSet_lamSet (mem_natSet.mpr ⟨n, rfl⟩), toNatSet_natOfNat]
   refine ⟨go, fun z w => atNat z w 0, fun z w b hb => lamSet_congr rfl fun i hi => ?_,
-    fun h z w hw => lamSet_mem_piSet fun i _ => ?_⟩
+    fun S h z w hw => lamSet_mem_piSet fun i _ => ?_⟩
   · obtain ⟨n, rfl⟩ := mem_natSet.mp hi
     rw [toNatSet_natOfNat]
     exact (congrArg (appSet · b) (atNat z w (n+1))).trans (appSet_lamSet hb)

@@ -286,7 +286,7 @@ theorem struct_valid (old : ∀ δ : Globals, (∀ i, i < base → g i = δ i) �
     match i, hi with
     | 0, _ =>
       have := ck.family_type s'.member ρ (T := fun ps is => trees ν g (b.inst ls) ps (ix 0 is))
-        fun ps is hp => trees_small (ck.ok ps hp) s'.member
+        fun ps is hp _ => trees_small (ck.ok ps hp) s'.member
       rw [Nat.add_zero, fam0]
       simpa only [IndBlock.structAdded, s'.members] using this
     | 1, _ =>
