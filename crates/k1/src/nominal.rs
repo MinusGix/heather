@@ -244,6 +244,8 @@ impl Checker<'_> {
         let first = id(self.next()?, count)?;
         self.ctx = params;
         let mut constructors = vec![];
+        // No constructor mentions another one, so they are checked without each other.
+        let mut checked = vec![];
         for (i, d) in b.members.iter().enumerate() {
             for ctor in &d.ctors {
                 if ctor.result_indices.len() != d.indices.len() {
@@ -270,17 +272,18 @@ impl Checker<'_> {
                     .apps(ctor.result_indices.clone());
                 self.sort(&ty)?;
                 self.ctx.truncate(p);
-                self.push(
+                checked.push((
                     pi(&b.params, pi(&fields, ty)),
                     Kind::Ctor {
                         rec: if b.eta { base } else { id(first, i)? },
                         minor: p + m + constructors.len(),
                         fields: ctor.fields.clone(),
                     },
-                )?;
+                ));
                 constructors.push((i, ctor, fields));
             }
         }
+        for (ty, kind) in checked { self.push(ty, kind)? }
         self.ctx.clear();
 
         if b.eta {
@@ -404,6 +407,8 @@ impl Checker<'_> {
         )?;
         let target = head(base, b.univ_params).apps(vars(n, 0, n));
         self.ctx = ctx;
+        // No projection's type mentions another one, so they are checked without each other.
+        let mut checked = vec![];
         for (j, field) in b.fields.iter().enumerate() {
             if let FieldDecl::Rec {
                 member, indices, ..
@@ -415,7 +420,7 @@ impl Checker<'_> {
             let ty = self.field_ty(field, base, p, n)?;
             self.small(&ty, &b.sort)?;
             let proj = Pi(target.clone(), self.f.shift(&ty, 1, 0)?).expr();
-            self.push(
+            checked.push((
                 pi(&b.params, pi(&b.indices, proj)),
                 Kind::Proj {
                     corec,
@@ -423,8 +428,9 @@ impl Checker<'_> {
                     field: j,
                     shape: field.clone(),
                 },
-            )?;
+            ));
         }
+        for (ty, kind) in checked { self.push(ty, kind)? }
         self.ctx.clear();
         self.universes = b.univ_params.checked_add(1).ok_or(Error::Overflow)?;
         let mut prefix = b.params.clone();
