@@ -51,3 +51,8 @@ pass on the compiled code, and its speed is measured next to a scalar C version.
 `linked_digest`) and `sha256_agreement.hthr` beside it, for the invariants of each loop.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/sha2-compress-native.md`.
+
+## From merged issues
+
+- [[linked-sha256-speed]]: Counted on 133,615 instructions a block: 15,424 cleared the upper bits of a byte that was already clean, 15,264 formed the address of a byte, and 10,534 were loads and stores of the stack frame. A tool that counts instructions exactly (callgrind) was a better guide than time on a shared machine.
+- [[sha256-linked-into-cache]]: The first user is heather's own cache (crates/k1-modules/src/storage.rs): two inputs with the same hash there mean a wrongly accepted proof. Switching to the proved code changes what has to be trusted, so it is off until Minus turns it on. The build script and other processors keep the Rust version, which is also the comparison: every key must stay the same.

@@ -38,3 +38,7 @@ This is the reference that a compiled lexer is proved against ([[self-lexer-link
 proofs go can stay.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/heather-lexer-evaluated.md`.
+
+## From merged issues
+
+- [[scan-token-end-fits-premise]]: One theorem says that a token ends inside the file. A caller that cuts the text at the token's end relies on it.

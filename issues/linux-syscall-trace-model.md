@@ -52,3 +52,11 @@ starts at the loaded file and covers failed and short calls. `lib/std/sys/arch/x
 [[io-program-whole-theorem]] is about what the theorem says in terms of the program's source.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/linux-syscall-trace-model.md`.
+
+## From merged issues
+
+- [[elf-touched-runs-exact]]: The theorem has two directions. One says that the process does what the program says. The other says that every run of the process, with answers that Linux may give, is one that the program allows. The second was only proved for a process whose stack was assumed to be there, and not for one that touches its stack at the start.
+- [[stack-touch-entry-loop]]: The code that touches the stack at the start should be a loop. The old one was written out, 16 bytes for each page, so one megabyte of stack took four kilobytes of code.
+- [[native-target-minimal-system-assumptions]]: With few assumptions, a theorem asks only for these: the file is loaded at its addresses, it starts at its entry, and the calls that this program makes are answered as Linux documents. The command line is an assumption only for programs that read it. Signals are either assumed not to come, or their default action is modelled. A program with its own stack needs no limit from outside the file, but has no guard page.
+- [[native-syscall-model]]: The old code had a first version of such a description: a record with the places for the number, the first three arguments and the result, and one record for each call with arguments named as in its manual page (git show legacy-final-2026-12:lib/native/native_compile.hthr, Abi).
+- [[native-compile-stat]]: The calls should include stat and fstat. GNU's cat needs them to refuse an input that is also its output, and wc for the width of its columns. Whether Linux may have written part of the record when the call fails has to be settled.

@@ -49,3 +49,7 @@ A small proof should be short enough to read. The first one wasn't.
 in `legacy-final-2026-12:crates/cli/tests/fixtures/lift_obj/`.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/foreign-binary-contracts.md`.
+
+## From merged issues
+
+- [[lift-obj-generated-decoder]]: Unmeasured: what decoding a whole function with the full decoder costs in the kernel. A report should tell apart instructions that aren't x86, those without a rule in the view yet, and code that nobody has proved.

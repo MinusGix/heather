@@ -36,3 +36,7 @@ GNU's on ordinary and random input. The others should then be short.
 `git show legacy-final-2026-12:lib/native/native_tools.hthr` has the tools as short programs, and
 `git show legacy-final-2026-12:crates/cli/tests/native_tools.rs` the comparison with GNU's.
 `docs/archive/native-wc-command-design.md` says what `wc` does in the odd cases.
+
+## From merged issues
+
+- [[wc-words-no-break-space]]: GNU wc 9.11 ends a word at byte 0xA0 (no-break space) also in the C locale: printf 'a\240a' | LC_ALL=C wc -w prints 2. The old wc used only the POSIX spaces, 9 to 13 and 32. Either count 0xA0 too, or say that it is POSIX's rule.

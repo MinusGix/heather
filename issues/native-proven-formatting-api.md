@@ -34,3 +34,7 @@ fn pad_left(width: Nat, fill: BitVec(8), bytes: List<BitVec(8)>) → List<BitVec
 ([[static-linux-programs]]).
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/native-proven-formatting-api.md`.
+
+## From merged issues
+
+- [[native-decimal-io-proved]]: The proof can't evaluate decimal. It goes by the number of digits, one lemma for each round of the loop, and the reader's theorem includes the case of a number that doesn't fit.

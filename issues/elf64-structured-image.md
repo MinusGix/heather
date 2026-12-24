@@ -54,3 +54,9 @@ A C program and a Rust program call `sum` from such a file, and `readelf` and `o
   safe wrapper whose comment lists the theorem's assumptions.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/elf64-structured-image.md`.
+
+## From merged issues
+
+- [[elf64-typed-flags]]: Unknown bits are refused when writing. A reader, if there is one, keeps them.
+- [[x86-symbolic-fragment-layout]]: Data such as tables of constants is placed by the same step as code, with its own alignment, and a function reaches it by an address relative to the instruction.
+- [[linked-program-entries-limits]]: Three cases that the old one refused: two exported functions that share callees but don't call each other, an exported function inside another's program that takes a buffer, and one inside a program that writes to memory. SHA-256 needed the second: init, update and finish are three entries, and the compression was in the file three times.

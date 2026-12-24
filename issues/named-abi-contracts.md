@@ -43,3 +43,7 @@ The convention for exported functions covers the list above, and a function that
 rules is refused.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/named-abi-contracts.md`.
+
+## From merged issues
+
+- [[open-component-refinement]]: To read before the design: CompCertO (Koenig and Shao, PLDI 2021, docs/papers/compcerto-koenig-shao-pldi2021.pdf). There a convention is a relation between the caller's state and the callee's, and two of them compose. Three questions: is our convention such a relation, can the steps of the compiler be composed in the same way, and is the boundary to Linux's system calls the same kind of thing?

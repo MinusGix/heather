@@ -41,3 +41,9 @@ A separate program that prints a file's tokens would do as a first step.
 ab` shows what it costs.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/self-lexer-linked.md`.
+
+## From merged issues
+
+- [[self-hosted-lexer]]: Minus (2026-10-31) wanted the lexer before a heap, so a lexer that writes its tokens to the output one by one is fine.
+- [[linked-scanner-refusals-and-token-loop]]: The compiled function returned the reason and the place of an error in its result, so a refused file was read only once. The reasons were named in the automaton itself, not in a second table. It stays off by default (Minus, 2026-11-14).
+- [[linked-scanner-speed-unmeasured]]: Measure a whole file and not one token at a time, and count instructions for each byte.

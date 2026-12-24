@@ -39,3 +39,8 @@ It was also never compared with a processor. Sequent recorded 13,168 observation
 `docs/native/rattle-x86-port.md`.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/arm64-hol-observation-replay.md`.
+
+## From merged issues
+
+- [[hol-generated-isa-models]]: The translation stands on a table that says what each HOL library constant means in Heather, and that table was never checked by itself. HOL can evaluate each constant on sample values, and the results can be stated as theorems. Decided by Minus (2026-12-10): generated modules and the dumps they come from are checked in, so ordinary work never needs HOL4. HOL proofs are not imported.
+- [[hol-import-further-models]]: Other sources: HOL4's examples/l3-machine-code has models of RISC-V, ARMv7, ARMv8, Cortex-M0 and MIPS, which CakeML is proved against. They are written in another style and are much larger, so run the translator with --report on one of them before planning. Each source needs its own licence check and its own evidence. Minus (2026-12-10) may want further models.
