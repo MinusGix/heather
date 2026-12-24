@@ -87,6 +87,7 @@ pub const CASES: &[Case] = &[
         join(n, ", ", |i| format!("f{i}: same(m, {i}) == true → {i} < {}", i + 1)), join(n, ", ", |i| format!("f{i} = |s| a.f{i}(by ground(s))")))) },
     case("ring", 2, |n| format!("theorem t({}: Nat): {} == {} {{ by ring }}",
         join(n + 1, ", ", |i| format!("x{i}")), join(n + 1, " + ", |i| format!("x{i}")), join(n + 1, " + ", |i| format!("x{}", n - i)))),
+    Case { import: "std/tactic/arith/ring.hthr", ..case("ring, large numbers", 100, |n| format!("theorem t(k: Nat): (k + {n}) * (k + {n}) == k * k + {} * k + {} {{ by ring }}", 2 * n, n * n)) },
     // In the second sum each unknown comes before all the others.
     Case { import: "std/tactic/arith/ring.hthr", ..case("ring, many unknowns", 4, |n| format!("theorem t<K: CommRing>({}: K): {} ≈ {} {{ by ring }}",
         join(n, ", ", |i| format!("x{i}")), join(n, " + ", |i| format!("x{i}")), join(n, " + ", |i| format!("x{}", n - 1 - i)))) },

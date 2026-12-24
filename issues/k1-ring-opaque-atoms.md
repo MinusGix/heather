@@ -1,6 +1,6 @@
 ---
 title: "ring on Nat: function calls as unknowns, and equations"
-status: open
+status: closed
 labels: [k1, tactics, lost-in-cutover]
 area: tactics
 milestone: [tac-arith]
@@ -42,3 +42,4 @@ What isn't `+`, `*`, `^` or a number should be an unknown, the same term twice b
   Powers are [[powers-on-nat]]. Unknowns that differ only in how their parts are written are [[ring-compares-unknowns-by-spelling]].
 - 2026-12-24: `by ring(h)` works on `Int` once `std::num::int::ring` is imported, and on `Mod(n)`. That `ring` takes only letters on `Nat`
   led to lemmas in [lib/std/number](../lib/std/number/README.md) such as `times_comm` and `mul_next`, which only state a line of algebra.
+- 2026-12-24: Done. What isn't `+`, `*`, `^` or a number is an unknown on `Nat`, and `ring(h, g)` uses equations there. All the examples above check, also `mul(m, n + 1) = m * n + m`. If the names alone don't do it, `ring` looks into definitions, so `examples/first-steps/sums.hthr` is `by ring(triangle_closed(k))`.

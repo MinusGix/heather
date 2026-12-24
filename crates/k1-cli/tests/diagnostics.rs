@@ -138,6 +138,27 @@ class Number<K> extends CommRing<K> { lt as <: K → K → Sort }
     }
 }
 
+/// On `Nat` it takes numbers of any size, unless what it rests on isn't imported.
+#[test]
+fn ring_on_nat_says_what_is_missing() {
+    let dir = Dir::new("ring-nat");
+    let run = |source: &str| {
+        dir.write("main.hthr", source);
+        dir.check(&["main.hthr", "--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")])
+    };
+    for (source, reason) in [
+        ("import std::num; theorem a(k: Nat): (k + 5) * (k + 5) = k * k + 10 * k + 24 { by ring }", "ring failed: the two sides differ by 1"),
+        ("import std::num::nat; theorem a(k: Nat): k + 48 = 48 + k { by ring }", "`import std::tactic::arith::ring;` for any size"),
+    ] {
+        let (ok, text) = run(source);
+        assert!(!ok && text.contains(reason), "{source}: {text}");
+    }
+    // The small kernel counts up to a million here, so this isn't in the library.
+    let (ok, text) = run("import std::num::nat; import std::tactic::arith::ring;
+        theorem a(k: Nat): (k + 1000000) * (k + 3) = k * k + 1000003 * k + 3000000 { by ring }");
+    assert!(ok, "{text}");
+}
+
 /// `linarith` for any ordered ring adds up what is in scope and what it is given.
 #[test]
 fn linarith_adds_up_inequalities_of_any_ordered_ring() {

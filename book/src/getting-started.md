@@ -102,7 +102,7 @@ context:
 ```
 
 [`sums.hthr`](../../examples/first-steps/sums.hthr)
-is a longer proof. It shows that twice 0 + 1 + … + n is n(n + 1).
+shows that twice 0 + 1 + … + n is n(n + 1), by induction and `ring`.
 
 ```console
 $ target/release/heather check examples/first-steps/sums.hthr

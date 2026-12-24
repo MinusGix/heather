@@ -26,14 +26,7 @@ namespace List<A: Compare, B: Compare> {
 }
 
 // workaround: [[nat-times-sealed-in-refl]]. `m * n` doesn't compute, and `m ^ n` is made with `mul`.
-theorem times_eq_mul(m, n: ℕ): m * n = mul(m, n) {
-    have none: (∀ n: ℕ, 0 * n = 0) := λ n => by ring;
-    have more: (∀ m, n: ℕ, Succ(m) * n = n + m * n) := λ m n => by ring;
-    match m {
-        0 => none(n),
-        k + 1 with (ih) => trans(_, _, _, more(k, n), by rw(ih))
-    }
-}
+theorem times_eq_mul(m, n: ℕ): m * n = mul(m, n) { by ring }
 
 theorem List::len_pairs<A, B>(xs: List<A>, ys: List<B>): len(list_product(xs, ys)) = mul(len(xs), len(ys)) {
     match xs {

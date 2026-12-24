@@ -36,7 +36,7 @@ The arguments of an unknown could be brought to their normal form before it is l
 
 It showed up in `lib/std/cost/growth.hthr`, for powers whose base is a cast.
 
-`ring` on ℕ, which takes no unknowns at all, is [[k1-ring-opaque-atoms]]. The spelling `Succ(j)` against `j + 1` goes away with a decision in
+`ring` on ℕ takes unknowns in the same way ([[k1-ring-opaque-atoms]]). The spelling `Succ(j)` against `j + 1` goes away with a decision in
 [[k1-math-notation]].
 
 ## Done when

@@ -637,6 +637,8 @@ impl Elab<'_, '_> {
                 }
                 rest
             }
+            "ring" if !args.is_empty() && !self.has_ring() => return Err(err(
+                "`ring` needs `import std::tactic::arith::ring;` to use equations").at(args[0].span)),
             "ring" if !args.is_empty() => return Err(err(
                 "`ring` can use equations for a type with a `CommRing` instance, and there is none here").at(args[0].span)),
             "ext_pi"|"omega" if !args.is_empty() =>
@@ -996,6 +998,9 @@ impl Elab<'_, '_> {
             ProofError::Kernel(k) => {
                 let message = match k {
                     k::Error::Mismatch => format!("{name} could not prove the equality"),
+                    k::Error::Fuel if name == "ring" && !self.has_ring() =>
+                        "ring takes only small numbers and few terms here. `import std::tactic::arith::ring;` for any size".into(),
+                    k::Error::Fuel if matches!(name, "ring" | "abel") => format!("{name} failed: too many terms"),
                     k::Error::Fuel => format!("{name} exhausted its rewrite or kernel budget"),
                     k::Error::Expected(what) => format!("{name} expected a {what}"),
                     _ => format!("{name} failed: {k:?}"),
