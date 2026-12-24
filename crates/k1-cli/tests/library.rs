@@ -160,7 +160,7 @@ fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEP
 #[test]
 fn the_rest_of_std_in_the_small_kernel() {
     let done: Vec<_> = MATHEMATICS.into_iter().chain(["std/category", "std/cost"]).collect();
-    check("std", &["std"], &done, 5_000_000, 1123)
+    check("std", &["std"], &done, 5_000_000, 1124)
 }
 
 /// What `omega` proves about a shift. The small kernel would never finish if it
