@@ -37,6 +37,7 @@ import native::machine::target;
 import native::machine::given;
 import native::machine::compiled;
 import native::machine::main;
+import native::machine::room;
 
 namespace Native {
     fn pass_ways → Ways() { [[Ty::thing(Lent::input), Ty::thing(Lent::output)]] }
@@ -76,9 +77,11 @@ namespace Native {
 
     fn pass_round → Code(pass_outs, pass_scope) { Code::block(pass_outs, pass_scope, got_types, Optimize::call_at(Cons(got_types, pass_outs), pass_scope, Given::routine(Given::asks(LinuxCall::receive)), [4, 3], (In::here(pass_outs, got_types), ())), pass_got(_)) }
 
-    fn pass_part → Part { Part::mk(main_routine(1000, 4096, [Lent::input, Lent::output], false), Optimize::repeat_at(pass_ways, Table::of_list(pass_state), pass_state, [0, 1, 2], pass_round)) }
+    fn pass_room → Room { Room::mk(Width::w8, 4096) }
 
-    fn pass_program → Standalone { Standalone { target: Target::usual, rules: usual_rules, parts: [pass_part], name: 1000, buffer: 4096, lent: [Lent::input, Lent::output], status: false } }
+    fn pass_part → Part { Part::mk(main_routine(1000, pass_room, [Lent::input, Lent::output], false), Optimize::repeat_at(pass_ways, Table::of_list(pass_state), pass_state, [0, 1, 2], pass_round)) }
+
+    fn pass_program → Standalone { Standalone { target: Target::usual, rules: usual_rules, parts: [pass_part], name: 1000, room: pass_room, lent: [Lent::input, Lent::output], status: false } }
 
     // ## It passes the tests of the compiler
     // The kernel runs the compiler for this. With one `Refl()` the elaborator would do it first, and

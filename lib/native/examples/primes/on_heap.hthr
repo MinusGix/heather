@@ -1,0 +1,89 @@
+// `primes.hthr` with its memory at hand: 16 pages of 512 words, of which one has the heap's own table.
+// The compiler will write this one day. Here it is written by hand.
+import std::std;
+import std::word;
+import std::num;
+import std::core::condition;
+import std::memory::vec;
+import std::memory::lists;
+import std::memory::heap;
+import std::memory::heap::table;
+import std::memory::heap::pages;
+import std::memory::rounds;
+import std::memory::vec::at;
+import std::world::output;
+import native::native::{ Native };
+import native::native;
+import native::forms;
+import native::lent;
+import native::heap;
+import native::examples::primes;
+
+fn divided_on(count: u64, v: VecAt, h: Pages(count), n: u64) → Bool {
+    let mut found := false;
+    for i in v.len {
+        if n % v.at(h, i) == 0 {
+            found := true;
+        }
+    }
+    found
+}
+
+// `false`: there was no room. Nothing is printed from then on.
+fn print_primes_on(count: u64, h: &mut Pages(count), out: &mut Output, limit: u64) → Bool {
+    let mut primes := VecAt::none;
+    let mut fine := true;
+    for n in limit {
+        if fine && 2 <= n && ! divided_on(count, primes, h, n) {
+            if primes.push(&mut h, n) {
+                out.number(n);
+            } else {
+                fine := false;
+            }
+        }
+    }
+    fine
+}
+
+theorem region16: Region(16) { Region::mk(by omega, by omega) }
+
+fn words → Nat { 8192 }
+
+theorem room16({ n: Nat }, long: n = words): 512 * (16: u64).toNat() <= n {
+    have long: n = 8192 := long;
+    by omega
+}
+
+fn new16(mem: List<u64>, long: len(mem) = words) → Pages(16) { Pages::new(mem, room16(long), region16) }
+
+fn main_until(mem: List<u64>, long: len(mem) = words, out: &mut Output, errors: &mut Errors, limit: u64) → u8 {
+    let mut h := new16(mem, long);
+    if print_primes_on(16, &mut h, &mut out, limit) { 0 } else {
+        let _ := errors.write(b"out of memory\n");
+        71
+    }
+}
+
+fn main_on(mem: List<u64>, long: len(mem) = words, out: &mut Output, errors: &mut Errors) → u8 { main_until(mem, long, &mut out, &mut errors, 500) }
+
+fn new16_native → Native(new16) { by read }
+
+register native new16_native;
+
+fn divided_on_native → Native(divided_on) { by read }
+
+register native divided_on_native;
+
+fn digit_native → Native(Output::digit) { by read }
+
+register native digit_native;
+
+fn number_native → Native(Output::number) { by read }
+
+register native number_native;
+
+fn print_primes_native → Native(print_primes_on) { by read }
+
+register native print_primes_native;
+
+fn main_on_native → Native(main_on) { by read }

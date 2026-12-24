@@ -61,7 +61,7 @@ pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_
             rules: rules,
             parts: [{}],
             name: main_native.routine.name,
-            buffer: 0,
+            room: Native::Room::none,
             lent: [{}],
             status: {},
         }}
