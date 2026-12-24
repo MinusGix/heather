@@ -829,6 +829,11 @@ impl<'a> Printer<'a> {
                 Block(..) if let Some((value, ty)) = self.ascription(id) => {
                     todo.extend([S("("), E(value), S(": "), E(ty), S(")")]);
                 }
+                Block(stmts, None) if let [s] = stmts[..] && self.ast[s].span == self.ast[id].span => {
+                    let Stmt::Return(x) = self.ast[s].kind else { unreachable!() };
+                    self.text("return");
+                    if let Some(x) = x { self.text(" "); todo.push(E(x)); }
+                }
                 Block(..) => self.braces(|p| p.block(id)),
             }
             todo[mark..].reverse();

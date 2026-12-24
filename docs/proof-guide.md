@@ -12,15 +12,34 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
 
 - `Refl()` proves an equality whose sides compute to the same value, such as
   `3 * 5 = 15`, also for large numbers. `mul(a, b)` is the same as `a * b`.
-  `a * b = b * a` doesn't compute. Use `by ring`.
+  `a * b = b * a` doesn't compute. Use `by ring`. `by compute` proves the same as `Refl()`, and
+  can be the default of a parameter: `h: n % 2 = 0 := by compute`.
 - `by omega` proves linear Nat arithmetic from the hypotheses in scope, and `P ∧ Q` if it proves both.
 - `by ring` proves polynomial identities on `Nat` and in any `CommRing`, with numbers of any
   size and powers such as `(a + b) ^ 3`. `f(n)` can be an unknown, and `by ring(h, g)` uses
   the equations `h` and `g`: from `h: a * x ≈ 1` it proves `b * a * x ≈ b`, and
   `sums.hthr` uses the claim for `k`. If it fails, it says by how much
   the sides differ. The rings and ordered fields in `std::algebra::field` are such classes.
+  An instance of `RingExpr::Reads` (`NatExpr::Reads` for ℕ) teaches it an operation of your own,
+  as in `crates/k1-cli/tests/ring.hthr`. `linarith` and `positivity` read terms the same way.
 - `by abel` proves that two sums are the same up to order and brackets, for types that only
   have a commutative `+`, such as multisets and matrices (an `AddCommMonoid`).
+- `by name` works for any theorem or hypothesis: `by Law::comm`, `by swap(h)`, `by swap::<Nat>`. It means
+  what `name` means without `by`: what is left out is found in the goal, in scope or by the default of the
+  parameter. So a tactic can be a theorem that needs the answer of a function.
+  [`by_name.hthr`](../crates/k1-cli/tests/by_name.hthr) has a small one for `++` and one for rings:
+
+  ```heather
+  theorem lists<A>({ xs: List<List<A>> }, { x, y: List<A> }, inst a: Reads<A>(xs, x), inst b: Reads<A>(xs, y),
+      h: OrSay(pieces(a.e) = pieces(b.e), differ(xs, pieces(a.e), pieces(b.e))) := by compute): x = y
+  ```
+
+  `Reads` is a class of that file, with data `e` and a proof that `e` means `x`. One instance says how `x ++ y`
+  is read, and `reads_piece` makes the unknowns: whatever no instance reads goes into the list `xs`.
+  A theorem about `x ≈ y` in any ring also proves `a = b` in `Int`: the ring is found from the type of `a`.
+- `OrSay(P, why)` in `std::tactic::say` is `P`. If a call lacks a proof of it, the message is `why`, worked out for
+  that call. With `h: OrSay(n % 2 = 0, (n, " has to be even")) := by compute`, `half(7)` says
+  "`half` refuses this: 7 has to be even".
 - `by linarith` proves `<`, `<=`, `≈` or a contradiction in any `OrderedRing`, such as
   the fields above, when it follows by adding up what is known. It takes whole
   multiples, and it uses every hypothesis and `have` in scope, also through `∧`,
@@ -279,6 +298,30 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
 
 [lending.hthr](../crates/k1-cli/tests/lending.hthr) has each of these with what it computes.
 
+### Leaving early
+
+`import std::core;` is enough for all of these. [leave.hthr](../crates/k1-cli/tests/leave.hthr) has each with what it computes.
+
+- `e?` takes the value out of an `Option` or a `Result`, or leaves the function with the `None` or the `Err`:
+
+  ```heather
+  fn one(disk: &mut Disk, name: ℕ, out: &mut List<ℕ>) → Result<ℕ, ℕ> {
+      let mut file := disk.open(name)?;
+      let copied := copy(&mut file, &mut out);
+      disk.close(file);
+      copied
+  }
+  ```
+
+  The success is written out, `Ok(x)`. A missing value becomes an error with `o.ok_or(e)?`, and an error another one with `r.map_err(f)?`.
+- `return e;` leaves the function, also as an arm: `None => return Err(e),`. In a loop, `break;` ends it and `continue;` goes on with the next round.
+- What was changed through `&mut` stays changed.
+- `e?` has to run whenever its statement does. In the right side of `&&`, in one branch of a value or in a `λ`, name the value first.
+- `if let Err(why) := f(x) { … }` looks at an error without leaving.
+- `let x <- o; …` is `Option::bind(o, λ x => …)`, and the same for `Result` and each type with a `bind`. It is for a block that is one expression:
+  no `&mut` and no loop can stand after it. For `Option` and `Result`, write `?`.
+- **In proofs,** a function without a loop is the `match` that one would write by hand, so `Refl()`, `rw(f)` and `match` see through it.
+
 ### Recursion with a measure, and loops
 
 [recursion.hthr](../examples/first-steps/recursion.hthr) and
@@ -356,6 +399,10 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
   `Loop::each_rule` is about the rest of the list in place of the elements that are done.
 - For two loops that write a matrix, row after row, `Rows::fill_rule` in `std::linear::rows` takes the matrix, where an entry
   belongs, and that each value is the entry.
+- A loop with `return` or `e?` in it gives `Stay(state)` or `Leave(result)`, and the function matches on that. With `break` alone it gives the state.
+  In `f::loop_eq` the round stands in `Leaving::then(round, λ next => …)`, which computes once the round is known, so
+  `if h: x = c { … } else { … }` or a `match` takes the step. The rules have `until` in their names, `Loop::repeat_until_rule`,
+  `Loop::count_until_rule`, `Loop::count_by_until_rule` and `Loop::each_until_rule`. They take one more thing, `Q`: what is true of the result, however the loop ends.
 - In a loop without `decreases`, the elaborator takes the distance from the test: `i < n`, `i <= n`,
   `i != n`, or one of the parts of an `&&` or `||`. If it doesn't go down, write
   `while test decreases m { … }`. `m` can be a word, and so can the `m` of a function.

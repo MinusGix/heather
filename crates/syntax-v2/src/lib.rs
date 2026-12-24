@@ -77,6 +77,8 @@ pub struct Ast<'s> {
     pub equations: Vec<(ExprId, Name)>,
     /// The `match`es that were written as `let (a, b) := v;`, in order.
     pub parts: Vec<ExprId>,
+    /// Whether `return` or `e?` is anywhere.
+    pub exits: bool,
     /// Sparse syntax annotations for forms without a dedicated core variant.
     pub syntax: Vec<Surface>,
     pub stmts: Vec<Node<Stmt>>,

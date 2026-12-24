@@ -1,5 +1,5 @@
 ---
-title: Leave a loop or a function early, and ranges a..b
+title: Ranges a..b, parts of a list, and the other statements that programs miss
 status: open
 labels: [frontend, syntax, elaboration, ergonomics, lost-in-cutover]
 area: language
@@ -21,19 +21,13 @@ fn find(xs: List<u8>, c: u8) → Option<u64> {
 }
 ```
 
-```text
-error: use a block tail expression instead of return
-```
-
-The old toolchain took it. Today `let mut`, `:=`, `+=`, fields (`q.a := 3`), `if` without `else`,
+It works since 2026-12-24, with `return`, `break` and `continue` in every loop, in loops in loops, and in functions that change something through `&mut`
+(`crates/k1-cli/tests/leave.hthr`). What is left of this issue are the other rows. Today `let mut`, `:=`, `+=`, fields (`q.a := 3`), `if` without `else`,
 loops in loops, `for` over a list or up to a number, and `while` with `decreases` all work. What
 doesn't:
 
 | Missing | Message today | Before |
 | --- | --- | --- |
-| `return` in a loop, or before the end of a function | "use a block tail expression instead of return" | worked, but for `return` in a nested loop |
-| `break` | "expected an `if` statement" | worked |
-| `continue` | "expected an `if` statement" | worked |
 | `for i in a..b` | "unknown name `..`" | worked |
 | a part of a list: `xs[lo..hi]`, `xs[lo..]` | "unknown name `..`" | worked |
 | `i &= 7`, `i \|= 1`, `i ⊕= x` (`+=`, `-=`, `*=` work) | "expected expression, found `=`" | worked |
@@ -44,15 +38,10 @@ doesn't:
 
 ## What should happen
 
-- All of these work in a pure function. An early `return` skips the rest of the function.
+- All of these work in a pure function.
 - `while let` stops when the pattern doesn't match, as the existing `if let` chooses.
-- The two messages about `break` and `continue` outside a loop say so.
-- **A theorem about such a loop is as short as about one without.** `break` and `return` are a third
-  way for a round to end, beside "again" and "the test failed". `Loop` already has a result type
-  apart from its state (`lib/std/core/loop.hthr`), so the rules stay the same.
 - `xs[lo..hi]` is `window` of the library, with its bound found like the one for `xs[i]`.
 - After `for i in a..b` the body knows `a <= i` and `i < b`.
-- The reader makes one jump from an early exit, with no flag that is set and tested again.
 - In a block over another type with `let x <- e;`, loops work too, and an early exit leaves the block.
 
 ## From the audit of 2026-12-24
@@ -61,8 +50,7 @@ doesn't:
 
 ## Done when
 
-`find` above checks, a theorem says that its answer is the first place of `c`, `by read` makes
-code for it with one test for the byte, and `for i in 1..n` and `xs[2..]` check.
+`for i in 1..n` and `xs[2..]` check. (`find` above checks and has code, and a theorem in `leave.hthr` says that `c` is at the place that it gives.)
 
 ## What it assumes from elsewhere
 

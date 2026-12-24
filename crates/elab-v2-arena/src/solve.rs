@@ -1837,6 +1837,11 @@ impl Arena {
         self.scope.pop();
         result
     }
+    /// The comparisons that still wait for a hole, each with its scope.
+    pub(super) fn still_open(&self) -> Vec<(Vec<ExprId>, [ExprId; 2])> {
+        self.waiting.iter().filter(|eq| eq.active).map(|eq| (eq.scope.clone(), [eq.lhs, eq.rhs])).collect()
+    }
+
     /// Compare these once one of their holes is filled, or once one of the
     /// `blockers` is, if there are any.
     fn wait(&mut self, a: ExprId, b: ExprId, blockers: [Option<MetaId>; 2]) -> Result<()> {
