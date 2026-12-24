@@ -309,8 +309,18 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
   that from the hypotheses in scope, and each arm of an `if`, `&&`, `||`, `!` or `match`
   knows how its test came out. `decreases m` is needed only if no simple number goes down.
   These are tried: a part of a parameter, a parameter that is a number, the length of a
-  list, the size of a value, the distance of two numbers, and their sum. The message for a
-  recursion that isn't accepted names what was tried. A theorem can call itself in the same way.
+  list, the size of a value, the distance of two numbers, their sum, and two numbers compared
+  from left to right. The message for a recursion that isn't accepted names what was tried.
+  A theorem can call itself in the same way.
+- `decreases (a, b)` compares from left to right: `a` gets smaller, or it stays the same and
+  `b` does. More than two parts work too. This needs `import std::core;`, and so does the next one.
+- `decreases x` takes a value of any type with an instance of `Descent`
+  (`lib/std/core/relation/descent.hthr`), which has an order and the proof that nothing gets
+  smaller forever. `WellFounded::via(ends, f)` is that proof for "`f(x)` gets smaller", and
+  `Or<A, B>` goes from every `Inr` to any `Inl`. For a work list, where one entry leaves any number
+  of smaller ones, write `decreases Work::mk(todo)` with `import std::data::list::work;`.
+  Where `omega` can't show that a call goes down, put the proof before it with
+  `have h := Work::next(…);`. [descent.hthr](../crates/k1-cli/tests/descent.hthr) has one of each.
 - The name of a function never means another one in its own body: `BitVec::mul` calls the one
   for numbers as `std::num::nat::mul`.
 - Functions that call each other stand next to each other, and so do theorems that use each
@@ -320,11 +330,14 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
   ```heather
   fn even(n: Nat) → Bool { match n { Zero => true, Succ(k) => odd(k) } }
   fn odd(n: Nat) → Bool { match n { Zero => false, Succ(k) => even(k) } }
-  theorem next(n: Nat): even(Succ(n)) = odd(n) { even_eq(Succ(n)) }
+  theorem next(n: Nat): even(Succ(n)) = odd(n) { Refl() }
   ```
 
-  `Refl()` computes `even(4)`, but proves `next` no more than for other functions with a
-  measure. [together.hthr](../crates/k1-cli/tests/together.hthr) has more, with a small parser.
+  `Refl()` proves `next` because every call is on a part of the parameter, or on a part of a
+  part. Functions that go by a number, or that write `decreases`, compute only for known
+  values such as `even(4)`. For the others, `even_eq(Succ(n))` is the step.
+  [together_parts.hthr](../crates/k1-cli/tests/together_parts.hthr) has an example of each
+  form, and [together.hthr](../crates/k1-cli/tests/together.hthr) a small parser.
 - `f_eq(args)` proves that a call equals the body. After it, `Condition::taken(h)` and
   `Condition::skipped(h)` pick the side of an `if` whose test holds or fails:
   `chain(f_eq(i, s), Condition::taken(h))`. `Refl()` can take a step only while the measure
