@@ -1,4 +1,21 @@
 {
+ "commit": "2671eb1b9fcf5278f35fbb402031eda4008002db",
+ "date": "2026-12-24T08:43:53Z",
+ "master": true,
+ "state": "running",
+ "phase": "suite",
+ "suite": null,
+ "failed": null,
+ "failed_targets": [],
+ "failures": [],
+ "lints": null,
+ "reason": null,
+ "last_green": {
+  "commit": "2b4e84cc7a7b20074b7f57bc426d9fa381eb702a",
+  "date": "2026-12-19T12:51:54Z",
+  "suite": "== suite: 5108 passed, 0 failed, 6 ignored =="
+ },
+ "last_failure": {
   "commit": "bb74b8ae7b127ea4fc8c7bb1e5916a42244a7505",
   "phase": "bisect",
   "master": true,
@@ -6,29 +23,14 @@
   "suite": "== suite: 1075 passed, 11 failed, 19 ignored ==",
   "failed": 11,
   "failed_targets": [
-    "crates/k1-cli/tests/cli.rs",
-    "crates/k1-owned/tests/end_to_end.rs",
-    "crates/k1-owned/tests/owned.rs",
-    "crates/k1-owned/tests/phase3.rs",
-    "heather-k1-cli (crates/k1-cli/src/lib.rs)",
-    "heather-k1-owned (crates/k1-owned/src/lib.rs)"
+   "crates/k1-cli/tests/cli.rs",
+   "crates/k1-owned/tests/end_to_end.rs",
+   "crates/k1-owned/tests/owned.rs",
+   "crates/k1-owned/tests/phase3.rs",
+   "heather-k1-cli (crates/k1-cli/src/lib.rs)",
+   "heather-k1-owned (crates/k1-owned/src/lib.rs)"
   ],
   "reason": "Sentinel stopped in bisect. FileNotFoundError [Errno 2] No such file or directory: '/home/user/heather/crates/k1-owned/Cargo.toml'",
-  "last_green": {
-    "commit": "2b4e84cc7a7b20074b7f57bc426d9fa381eb702a",
-    "date": "2026-12-19T12:51:54Z",
-    "suite": "== suite: 5108 passed, 0 failed, 6 ignored =="
-  },
-  "last_failure": {
-    "commit": "9f220fc82b3e4f53fa0e9c8d2799bd612ddd54e7",
-    "phase": "audit",
-    "master": true,
-    "state": "red",
-    "suite": "== suite: 921 passed, 22 failed, 19 ignored ==",
-    "failed": 22,
-    "failed_targets": [],
-    "reason": "Sentinel stopped in audit. RuntimeError Relocation audit failed",
-    "date": "2026-12-22T09:07:01Z"
-  },
   "date": "2026-12-23T09:01:12Z"
+ }
 }
