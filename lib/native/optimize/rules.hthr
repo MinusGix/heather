@@ -397,7 +397,7 @@ namespace Native {
                         Nil => Inl(Refusal::no_operation),
                         Cons(_, _) => match first_missing(Places::merge(mentions(new))(mentions(when)), mentions(xs)) {
                             Some(k) => Inl(Refusal::loose(k)),
-                            None => Inr(Equation::mk(known, vars, o, xs, n, when, new, right))
+                            None => Inr(Equation::plain(known, vars, o, xs, n, when, new, right))
                         }
                     },
                     _ => |_, _, _, _| Inl(Refusal::odd)

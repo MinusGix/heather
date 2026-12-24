@@ -104,13 +104,42 @@ namespace Native {
             new: (k: Each(p, vars)) → Option<Instead(p, vars, gives(top), Terms::op(top, Nil, args, Terms::none), n, when, k)>
         }
 
-        // These are the ones that have a single possible value.
-        fn all_constant(p: Property, us: List<Ty>) → List<Bool> → Each(p, us) → Bool {
+        // The values that are the only possible ones.
+        fn Constants(us: List<Ty>) → Sort {
+            match us {
+                Nil => Unit,
+                Cons(u, _) with (ih) => Pair<Option<Val(u)>, ih>
+            }
+        }
+
+        fn ConstantsAre(us: List<Ty>) → Constants(us) → Vals(us) → Sort {
+            match us {
+                Nil => |_, _| Unit,
+                Cons(_, _) with (ih) => |k, v| Pair<Agrees(k.fst, v.fst), ih(k.snd, v.snd)>
+            }
+        }
+
+        fn constants(p: Property, us: List<Ty>) → Each(p, us) → Constants(us) {
+            match us {
+                Nil => |_| (),
+                Cons(u, _) with (ih) => |k| (p.only(u, k.fst), ih(k.snd))
+            }
+        }
+
+        theorem constants_are(p: Property, us: List<Ty>): (k: Each(p, us)) → (v: Vals(us)) → EachIs(p, us, k, v) → ConstantsAre(us, constants(p, us)(k), v) {
+            match us {
+                Nil => |_, _, _| (),
+                Cons(u, _) with (ih) => |k, v, i| (p.only_right(u, k.fst, v.fst, i.fst), ih(k.snd, v.snd, i.snd))
+            }
+        }
+
+        // Whether all that are marked are constants.
+        fn all_constant(us: List<Ty>) → List<Bool> → Constants(us) → Bool {
             match us {
                 Nil => |_, _| true,
-                Cons(u, _) with (ih) => |bs, k| match bs {
+                Cons(_, _) with (ih) => |bs, k| match bs {
                     Nil => true,
-                    Cons(b, bs) => match Bool::and(b, Bool::not(Option::is_some(p.only(u, k.fst)))) {
+                    Cons(b, bs) => match Bool::and(b, Bool::not(Option::is_some(k.fst))) {
                         true => false,
                         false => ih(bs, k.snd)
                     }
@@ -118,8 +147,14 @@ namespace Native {
             }
         }
 
-        // A rule that says it all with its two sides and its tests. `known` marks the variables
-        // that have to be constants.
+        record Same(vars: List<Ty>, t: Ty, old: Terms(vars, [t]), n: Nat, when: Terms(vars, tests(n)), k: Constants(vars)) {
+            new: Terms(vars, [t]),
+            right: (v: Vals(vars)) → ConstantsAre(vars, k, v) → AllTrue(n)(worth(when, v)) → Replaces(old, new, v)
+        }
+
+        // A rule that needs no more than its tests and the values of the constants. `known` marks
+        // the variables that have to be constants. The compiler can compute the new side from them,
+        // and find that there is none.
         record Equation {
             known: List<Bool>,
             vars: List<Ty>,
@@ -127,16 +162,21 @@ namespace Native {
             args: Terms(vars, takes(top)),
             n: Nat,
             when: Terms(vars, tests(n)),
-            new: Terms(vars, [gives(top)]),
-            right: (v: Vals(vars)) → AllTrue(n)(worth(when, v)) → Replaces(Terms::op(top, Nil, args, Terms::none), new, v)
+            new: (k: Constants(vars)) → Option<Same(vars, gives(top), Terms::op(top, Nil, args, Terms::none), n, when, k)>
         }
+
+        // One whose new side is always the same.
+        fn Equation::plain(known: List<Bool>, vars: List<Ty>, top: Op, args: Terms(vars, takes(top)), n: Nat, when: Terms(vars, tests(n)), new: Terms(vars, [gives(top)]), right: (v: Vals(vars)) → AllTrue(n)(worth(when, v)) → Replaces(Terms::op(top, Nil, args, Terms::none), new, v)) → Equation { Equation::mk(known, vars, top, args, n, when, |_| Some(Same::mk(new, |v, _, h| right(v, h)))) }
 
         // What a `rule theorem` declares: one rule for each choice of its widths.
         fn Rules → Sort { List<Equation> }
 
         fn Equation::rule(e: Equation, p: Property) → Rule(p) {
-            Rule::mk(e.vars, e.top, e.args, e.n, e.when, |k| match all_constant(p, e.vars)(e.known, k) {
-                true => Some(Instead::mk(e.new, |v, _, h| e.right(v, h))),
+            Rule::mk(e.vars, e.top, e.args, e.n, e.when, |k| match all_constant(e.vars)(e.known, constants(p, e.vars)(k)) {
+                true => match e.new(constants(p, e.vars)(k)) {
+                    Some(s) => Some(Instead::mk(s.new, |v, i, h| s.right(v, constants_are(p, e.vars)(k, v, i), h))),
+                    None => None
+                },
                 false => None
             })
         }

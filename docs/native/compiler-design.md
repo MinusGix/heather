@@ -457,7 +457,7 @@ No theorem about a caller looks into the code of what it calls. A program with o
 **Agreed:** optimizations are theorems, anyone can add them, and we go to e-graphs directly. **Built** in
 [`lib/native/optimize`](../../lib/native/optimize/walk.hthr): the graph, rules from theorems, facts, and the walk over a program that uses them.
 [`compile_native`](../../lib/native/compile.hthr) runs it on every routine, and there is no way around it. Its theorem says that *the bytes* return what
-*the source* says, so it covers the optimizer. Loops are only begun, and the report of missing facts doesn't exist yet.
+*the source* says, so it covers the optimizer. Of the loop optimizations, moving work out is built. The report of missing facts doesn't exist yet.
 
 ```heather
 // The machine code of a program. `rules` are what the optimizer may use.
@@ -507,6 +507,11 @@ rule theorem div_power(w: Width, x, c: BitVec(bits(w)), kc: Constant(c), p: popc
 | **Derivation** | what an operation's result is like, given its arguments. And back: what the arguments are like, given the result | one operation |
 | **Rule** | the same value, computed in another way | an expression, and what is known about its variables |
 
+A rule can also **compute its new side** from the constants. `x / 10` has no shift, and the factor that replaces it differs for each constant. So
+[reciprocal.hthr](../../lib/native/optimize/reciprocal.hthr) has a function that proposes a factor, tests it, and gives an expression with its proof, or none. The proof uses the tests only. How the
+factor was found doesn't matter, and a wrong formula there could only lose the optimization. A `rule theorem` can't say this, since all its conditions are read at once: a shift in the second can't rely
+on the first. So this rule is a value of the type `Equation`, brought in with `register rule`, as any file can.
+
 None of them mentions scopes, labels, loops or the rest of the program. *New against the sketch:* a rule matches through several operations, a derivation goes in both
 directions, and it can say that an operation is *allowed*. The last one is needed since a rule may only bring a shift or a division where it is known to be allowed.
 
@@ -517,6 +522,8 @@ The derivation back is what makes tests useful. After `if i < n { … }` the gra
 | --- | --- |
 | Constants, dead branches, tests that follow from others | the property `facts` (ranges, bits) |
 | Algebra, `x * 8`, `x / 8`, `x % 8` | a rule each |
+| `x / 10`, `x % 10` for words of up to 32 bits | a rule that computes the factor |
+| Reading a place after a store to it, or beside it | a rule about `load(store(b, i, v), j)` |
 | Common subexpressions, `x - x`, a load that was made before | nothing: the graph does it |
 | Skipping a second null or tag test | a property (which constructor). *Not built: there are no such values yet* |
 
@@ -552,9 +559,9 @@ life. It can only drop an operation: a load whose value is at hand isn't made ag
 *This answers the question of the ownership thread about `memory` (`place-operations.md` on its branch)*, which is used in order, and where the old one is gone after a store:
 
 - **Loads and stores stay where they are at first.** It takes one line for each new operation, in the function `in_order`. The code after the ownership check needs nothing else from the optimizer.
-- **The two laws can come in as facts, without moving anything.** After a store, "loading here gives this value" goes into the graph, and so does "loading there gives what it gave before", for a place that is
-  apart. A load that the program makes later then finds its value at hand. The load goes away, and no code moves over a store.
-- **A store that is overwritten before anybody reads it** is dead code, not a rule. It belongs in the pass that leaves out what nothing uses.
+- **The two laws come in as rules that never write a load or store** ([stored.hthr](../../lib/native/optimize/stored.hthr), *built* for buffers). `load(store(b, i, v), j)` is `v` if `i` is `j`, and else
+  what `b` has there. A load that the program makes finds its value at hand by this, or stays as it is. No code moves over a store.
+- **A store that nobody reads** is dead code, not a rule. The walk leaves it out if nothing needs the buffer after it. If a later store overwrites it, it still stays: *not built*.
 - **Laws about whole buffers must not become rules**, such as "writing back what is there changes nothing", because its right side is the old buffer. `rule theorem` refuses operations on buffers for this reason.
 
 *Missing:* a theorem which says that code that uses each buffer once still does after the optimizer. The walk keeps it, but only the test in the machine stage says so. The statement depends on how ownership is
@@ -627,15 +634,23 @@ up to 8 operations for each jump more than one if there is a test to win, and 2 
 
 ### What it does to the examples
 
-| | operations before | after | bytes before | after |
+Operations without the constants, which are mostly part of an instruction. The first number is outside the loops, the second one inside.
+[optimized.hthr](../../lib/native/examples/optimized.hthr) says them as theorems, so they can't get worse unseen.
+
+| | before | after | bytes before | after |
 | --- | --- | --- | --- | --- |
-| `sum` | 17 | 9 | 92 | 42 |
-| `memchr` | 17 | 9 | 124 | 58 |
-| `memcmp` | 23 | 13 | 158 | 83 |
-| `memcpy` | 7 | 7 | 47 | 39 |
-| `lower_bound` | 55 | 14 | 454 | 100 |
-| `sort` | 74 | 21 | *refused* | 106 |
-| `crc32` | 17 | 17 | *refused* | *refused: no tables of constants yet* |
+| `sum` | 2 + 8 | 1 + 4 | 92 | 42 |
+| `memchr` | 1 + 8 | 0 + 5 | 124 | 58 |
+| `memcmp` | 5 + 8 | 0 + 7 | 158 | 83 |
+| `memcpy` | 0 + 4 | 0 + 4 | 47 | 39 |
+| `lower_bound` | 0 + 36 | 0 + 9 | 454 | 100 |
+| `sort` | 0 + 56 | 0 + 12 | *refused* | 106 |
+| `crc32` | 2 + 9 | 1 + 10 | *refused* | *refused: no tables of constants yet* |
+| `fill_sum`, with `a * b + 7` in its loop | 0 + 14 | 2 + 5 | | |
+| `table_sum`, with `y * w + x` in the inner loop | 0 + 36 | 0 + 9 | | |
+| `digit`, which is `(x / 10, x % 10)` | 2, both divisions | 6, no division | | |
+
+What a loop does once when it ends counts as inside where it stands there. That is why `crc32` seems to get worse: its last operation has moved to the exit.
 
 `sort` had no code because the reader writes a loop once for each of its results, and the copies used an old buffer. The copies compute the same values, so they are the same classes, and all but one go away.
 
@@ -657,6 +672,10 @@ round keeps the relation and both leave together.
 
 **The theorem is built**, for a relation of the form "the new loop carries the old values, and more values that are computed from them". It covers strength reduction, work moved out, unrolling, and rounds that stand
 before the loop. The plan says which of them happen.
+
+**Moving work out is built.** The plan looks for values that don't change from round to round, and the walk computes them before the loop. It does so only where the graph knows that the operation is
+allowed there, so a division that a test inside the loop protects stays inside, and so does what comes after it. A round that didn't need the value, or a loop without rounds, then has the work done for
+nothing. That costs a little and changes nothing.
 
 A user can give their own relation. It is an invariant, which is what people prove about loops anyway.
 
@@ -871,10 +890,10 @@ The test refused it. That is what the test is for.
 ### A program that is refused
 
 ```heather
-fn both_firsts(xs: List<u8>, some: 0 < len(xs)) → u8 {
+fn first_replaced(xs: List<u8>, some: 0 < len(xs)) → Pair<u8, List<u8>> {
     let mut ys = xs;
     ys[0] := 1;
-    xs[0] + ys[0]
+    (xs[0], ys)
 }
 ```
 

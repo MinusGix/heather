@@ -1,0 +1,43 @@
+import std::word;
+import std::data::list::buffer;
+import native::native;
+import native::read;
+import native::forms;
+
+// Loops, and what the optimizer does to them.
+
+// `a * b + 7` is the same in every round.
+fn fill_sum(xs: List<u64>, n, a, b: u64, fits: n.toNat() <= len(xs)) → u64 {
+    let mut s: u64 = 0;
+    for i in n {
+        s := s + xs[i] * (a * b + 7);
+    }
+    s
+}
+
+fn fill_sum_native → Native(fill_sum) { by read }
+
+// A table with rows of `w` words. Where a row starts is the same while going through it.
+fn table_sum(xs: List<u64>, h, w: u64) → u64 {
+    let mut s: u64 = 0;
+    for y in h {
+        for x in w {
+            let k: u64 = y * w + x;
+            if k < 1000 { s := s + k; }
+        }
+    }
+    s
+}
+
+fn table_sum_native → Native(table_sum) { by read }
+
+// Two entries change places, and then the first is read again: it doesn't have to be loaded.
+fn swapped(xs: List<u64>, n, i: u64, room: n.toNat() <= len(xs), fits: i.toNat() + 1 < n.toNat()) → Pair<u64, List<u64>> {
+    let mut b = Buffer::mk(xs, room);
+    let x = b[i];
+    b[i] := b[i + 1];
+    b[i + 1] := x;
+    (b[i] + b[i + 1], b.items)
+}
+
+fn swapped_native → Native(swapped) { by read }

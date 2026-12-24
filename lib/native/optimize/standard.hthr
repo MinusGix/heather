@@ -15,6 +15,8 @@ import native::native;
 import native::forms;
 import native::table;
 import self::powers;
+import self::reciprocal;
+import self::stored;
 import self::rules;
 
 namespace Native {
@@ -81,6 +83,9 @@ namespace Native {
                 let one = one_bit(c, has_bits(w), p);
                 chain(mapped(BitVec::urem(x), one.is), chain(rem_shifted(x, _, one.low), mapped(|c: BitVec(bits(w))| x & (c - 1), flip(one.is))))
             }
+
+            // `x % 10` is `x - 10 * (x / 10)`, and `reciprocal.hthr` divides by a constant.
+            rule theorem rem_known(w: Width, x, c: BitVec(bits(w)), kc: Constant(c), nz: ¬c == 0): BitVec::urem(x, c) == x - c * BitVec::udiv(x, c) { BitVec::urem_eq_sub_mul_udiv(x, c) }
 
             // ## Bits
             rule theorem and_self(w: Width, x: BitVec(bits(w))): x & x == x {
@@ -187,6 +192,36 @@ namespace Native {
             rule theorem down_and_up(w: Width, x, k: BitVec(bits(w)), kk: Constant(k), h: BitVec::toNat(k) < bits(w)): (x >> BitVec::toNat(k)) << BitVec::toNat(k) == x & BitVec::complement((1 << BitVec::toNat(k)) - 1) { chain(BitVec::shift_right_shift_left(_, _, x), mapped(|m: BitVec(bits(w))| x & BitVec::complement(m), low_bits(bits(w), _, h))) }
 
             // ## Tests
+            rule theorem equal_self(w: Width, x: BitVec(bits(w))): BitVec::eq_bit(x, x) == true {
+                match w generalizing (x) {
+                    _ => by bv_decide
+                }
+            }
+
+            rule theorem equal_shifted(w: Width, x, b, c: BitVec(bits(w)), kb: Constant(b), kc: Constant(c)): BitVec::eq_bit(x + b, x + c) == BitVec::eq_bit(b, c) {
+                match w generalizing (x, b, c) {
+                    _ => by bv_decide
+                }
+            }
+
+            rule theorem equal_next(w: Width, x, c: BitVec(bits(w)), kc: Constant(c)): BitVec::eq_bit(x + c, x) == BitVec::eq_bit(c, 0) {
+                match w generalizing (x, c) {
+                    _ => by bv_decide
+                }
+            }
+
+            rule theorem equal_before(w: Width, x, c: BitVec(bits(w)), kc: Constant(c)): BitVec::eq_bit(x - c, x) == BitVec::eq_bit(c, 0) {
+                match w generalizing (x, c) {
+                    _ => by bv_decide
+                }
+            }
+
+            rule theorem below_differs(w: Width, x, y: BitVec(bits(w)), h: x < y): BitVec::eq_bit(x, y) == false {
+                match w generalizing (x, y, h) {
+                    _ => by bv_decide
+                }
+            }
+
             rule theorem sub_is_zero(w: Width, x, y: BitVec(bits(w))): BitVec::eq_bit(x - y, 0) == BitVec::eq_bit(x, y) {
                 match w generalizing (x, y) {
                     _ => by bv_decide
