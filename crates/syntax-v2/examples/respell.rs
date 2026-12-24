@@ -38,7 +38,7 @@ const ATOM: u8 = 100;
 
 /// What the text of the library says of its functions. Each has only the last part of its name here.
 #[derive(Default)]
-struct Library {
+pub struct Library {
     /// Those that give a proposition.
     claims: HashSet<String>,
     /// The parameters that are a proposition or give one, as `P` in `along(P: A → Sort, …)`. One bit for each.
@@ -992,6 +992,16 @@ fn sources_in(dir: &std::path::Path, out: &mut Vec<String>) {
         if path.is_dir() { sources_in(&path, out); }
         else if path.extension().is_some_and(|e| e == "hthr") { out.push(std::fs::read_to_string(path).unwrap()); }
     }
+}
+
+/// The new text of a file, formatted.
+pub fn rewritten(source: &str, without: &[String], known: &Library) -> String {
+    let (ast, none) = (parse_file(source), HashSet::new());
+    assert!(ast.errors.is_empty(), "{}", ast.errors[0].describe(source));
+    let mut r = Respell::new(&ast, source, &none, without, known);
+    for &root in &ast.roots { r.declaration(root); }
+    let text = r.finished();
+    format_source(&text).unwrap_or_else(|e| panic!("{}: {text}", e.describe(&text)))
 }
 
 fn main() {
