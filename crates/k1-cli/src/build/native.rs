@@ -57,11 +57,26 @@ pub(crate) struct Param {
     name: String,
     pub text: String,
     pub passed: Vec<Type>,
-    /// What the code makes sure of. For a proof: the code tests what it says. For
-    /// other arguments: every value has the parameter's type.
-    pub sure: bool,
-    /// Why the code can't test what a proof says.
-    untested: Option<String>,
+    pub proofs: Proofs,
+}
+
+impl Param {
+    /// What has to hold at a call.
+    pub fn claim(&self) -> String {
+        if self.passed.is_empty() { return self.text.clone() }
+        let ty = self.text.split_once(": ").map_or(self.text.as_str(), |(_, ty)| ty);
+        format!("what is passed for {} is of type {ty}", self.name)
+    }
+}
+
+/// What stands behind the proofs that a parameter is or has inside. The caller gives none.
+pub(crate) enum Proofs {
+    /// There are none: whatever is passed is an argument.
+    None,
+    /// The code tests all that they say.
+    Tested,
+    /// Nothing, for this reason.
+    Assumed(String),
 }
 
 /// A function that other files can call, with its place in the code.
@@ -278,12 +293,14 @@ impl Questions {
         }
         let (mut tested, mut open) = (tested.into_iter(), open.into_iter());
         let mut params = params.into_iter().zip(shape.passed).map(|((name, text), passed)| {
-            let (passed, sure) = match passed { Passed::These(types) => (types, open.next()), Passed::Nothing { .. } => (vec![], tested.next()) };
-            Param { name, text, passed, sure: sure == Some(true), untested: None }
+            let (passed, open) = match passed { Passed::These(types) => (types, open.next() == Some(true)), Passed::Nothing { .. } => (vec![], false) };
+            let proofs = if tested.next() == Some(true) { Proofs::Tested } else if open { Proofs::None } else { Proofs::Assumed(String::new()) };
+            Param { name, text, passed, proofs }
         }).collect::<Vec<_>>();
-        for (i, p) in params.iter_mut().enumerate().filter(|(_, p)| p.passed.is_empty() && !p.sure) {
+        for (i, p) in params.iter_mut().enumerate() {
+            let Proofs::Assumed(reason) = &mut p.proofs else { continue };
             let why = client.elaborate(&self.question(&format!("    fn code → Native({path}) {{ by read }}\n    fn guard → Guard(code) {{ by read({i}) }}\n"))).err();
-            p.untested = why.map(|e| { let e = said(e); e.rsplit_once("error: ").map_or(e.as_str(), |(_, why)| why).lines().next().unwrap_or_default().to_owned() });
+            if let Some(e) = why { let e = said(e); *reason = e.rsplit_once("error: ").map_or(e.as_str(), |(_, why)| why).lines().next().unwrap_or_default().to_owned(); }
         }
         Ok(Compiled { name: short(export.name), path, signature, params, ways: shape.ways, number, calls, guard, separate: None, answer: Answer::default(), facts: None })
     }
@@ -919,10 +936,8 @@ impl Compiled<'_> {
             }
         }
         // Only a precondition can be a parameter that isn't passed.
-        let mut tested: Vec<_> = self.params.iter().filter(|p| p.passed.is_empty() && p.sure).map(|p| p.text.clone()).collect();
-        for p in self.params.iter().filter(|p| !p.sure) {
-            assumed.push(if p.passed.is_empty() { p.text.clone() } else { format!("{}, with a proof in it that isn't passed", p.text) })
-        }
+        let mut tested: Vec<_> = self.params.iter().filter(|p| matches!(p.proofs, Proofs::Tested)).map(Param::claim).collect();
+        assumed.extend(self.params.iter().filter(|p| matches!(p.proofs, Proofs::Assumed(_))).map(Param::claim));
         if !changed.is_empty() {
             notes.push(format!("Changes {}.", changed.join(" and ")));
             for (i, name) in changed.iter().enumerate() {
@@ -957,7 +972,7 @@ impl Compiled<'_> {
         }
         // The header is for callers, and why there is no test is for the author.
         for p in &self.params {
-            if let Some(why) = &p.untested && let Some(a) = assumed.iter_mut().find(|a| **a == p.text) { a.push_str(&format!(" (not tested: {why})")) }
+            if let Proofs::Assumed(why) = &p.proofs && let Some(a) = assumed.iter_mut().find(|a| **a == p.claim()) { a.push_str(&format!(" (not tested: {why})")) }
         }
         let notes: String = notes.iter().map(|n| format!(" * {}\n", n.replace("*/", "* /").replace("/*", "/ *"))).collect();
         let args = if args.is_empty() { "void".into() } else { args.join(", ") };

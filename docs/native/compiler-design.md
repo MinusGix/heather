@@ -1758,7 +1758,8 @@ addresses, and a global symbol's address is the start of its section plus the sy
 **What the theorem says.** `Exported(file, tables, name, n, facts, tested, stack)`: whoever links and loads this file and calls the address of `name` with any arguments in place gets one of two things.
 
 - The call returns the function's result, as in `Answers` (§10).
-- The call stops the program, because a tested precondition doesn't hold, or a buffer that changes has a byte in common with another one. `tested` says which preconditions are tested, and `facts` which buffers change and which ones come back.
+- The call stops the program, because a tested precondition doesn't hold, the values that are passed make no argument of the function's type, or a buffer that changes has a byte in common with another one.
+  `tested` says which parameters are tested, and `facts` which buffers change and which ones come back.
 
 `tables` are the bytes of the [tables of constants](#tables-of-constants), with which the code starts.
 
@@ -1785,12 +1786,18 @@ next:    call  small         is n <= len(to) and n <= len(from)?
 | Can be decided from the arguments | `n.toNat() <= len(xs)`, `even(n) == true` | tested |
 | A buffer that changes has no byte in common with another one | `to` and `from` in `memcpy` | tested: the addresses and lengths are known |
 | Can't be decided by code that we can compile | `h: xs == [1, 2]` | assumed, and listed |
-| A proof inside of an argument | the `small` of `struct Digit { value: u64, small: value < 10 }` | assumed, and listed |
+| A proof inside of an argument | the `small` of `struct Digit { value: u64, small: value < 10 }`, or the size of `Rows<32, 32, u32>` | tested, if code can decide all proofs in it |
+| An argument with several constructors | `o: Option<u64>`, which is passed as a `Bool` and a word | [assumed](../../issues/choices-as-arguments-untested.md), and listed |
 | What nobody can test | `xs` points to as many items as the length says, the stack is large enough | assumed, and listed |
 
 **The tests are compiled Heather code.** `by read` finds a test for each precondition whose type has a `Decidable` instance that it can read, and puts them in one function that returns a `Bool` (`Guard` in
 [guard.hthr](../../lib/native/guard.hthr)). `clear` in [clear.hthr](../../lib/native/clear.hthr) tests two buffers. It computes with words that can wrap around, and is proved right for all of them. Buffers that touch are fine, and so is an empty buffer anywhere,
 also at `NULL`. Two buffers that are only read may be the same memory.
+
+**A struct with a proof inside is tested as a whole.** C passes the fields that a register or a buffer can hold, and `struct Rows<m: ℕ, n: ℕ, K> { items: List<K>, full: len(items) = m * n }` becomes a pointer and a length.
+Not every length is one of a `Rows<32, 32, u32>`. So the guard decides each proof in it from the fields that are passed. If all hold, there is an argument with these fields, and the theorem speaks of that one. If one doesn't, there is none
+(`¬Exists<T>(|x| put(x) == u)` in `Fails`), and the program stops. If one of several proofs can't be decided, the others alone don't make an argument. Then nothing about it is tested, and the output names the field.
+A later precondition can mention the struct, such as `i.toNat() < len(R.items)`, as long as it doesn't need the proof itself.
 
 **Which test it is doesn't depend on imports.** Another module can say how to decide the same thing, and `heather build` imports the whole compiler besides the file. So for a guard the ways to decide a precondition are tried in a fixed order until one
 has code: first those from `std::core` and from the modules that declare what the precondition is about, then the rest of `std`, then all others by name. A decision that another one needs, such as each side of `a < b ∧ c < d`, is chosen for itself. If no way

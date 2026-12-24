@@ -280,6 +280,10 @@ fn seven() → u64 { 7 }
 fn second(xs: List<u8>, ys: List<u64>) → List<u64> { ys }
 fn primes() → List<u8> { [2, 3, 5] }
 fn many(xs, ys, zs: List<u8>, n: u64) → u64 { n }
+struct Digit { value: u64, small: value < 10 }
+fn next_digit(d: Digit) → u64 { d.value + 1 }
+struct Known { xs: List<u64>, one: xs == [1] }
+fn of_known(k: Known) → u64 { 1 }
 ");
     // Nothing here needs a C compiler, or a folder where one could be.
     let run = |args: &[&str]| {
@@ -301,6 +305,7 @@ fn many(xs, ys, zs: List<u8>, n: u64) → u64 { n }
         // This list is in the program, not among the arguments.
         (&["more::primes"], "[2, 3, 5]\n"),
         (&["more::at", "1,2", "1"], "2\n"),
+        (&["more::next_digit", "9"], "10\n"),
     ] {
         assert_eq!(run(args), answer, "{args:?}");
     }
@@ -314,6 +319,8 @@ fn many(xs, ys, zs: List<u8>, n: u64) → u64 { n }
         (&["main::smu", "1"], "Did you mean `main::sum`?"),
         (&["main::total", "1"], "Use a loop"),
         (&["more::at", "1,2", "2"], "more::at stopped, because `h: i.toNat() < len(xs)` does not hold for these arguments."),
+        (&["more::next_digit", "10"], "more::next_digit stopped, because `d: Digit` does not hold for these arguments."),
+        (&["more::of_known", "1"], "more::of_known takes `k: Known`, and the code can't test whether the arguments make one: the field `one`: "),
         (&["more::known", "1,2"], "more::known needs a proof, `h: xs == [1]`. The command line has no way to give one, and the code can't test it."),
     ] {
         home.refuses("hello", &[&["run"], args].concat(), &[says]);
