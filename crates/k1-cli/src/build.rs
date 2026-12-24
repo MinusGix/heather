@@ -83,7 +83,7 @@ To compile a file that is in no project, name it: `heather build file.hthr`. `he
         let main = project.src().join("main.hthr");
         let has_main = args.exports.is_empty() && has_main(&main);
         if exports.is_empty() && !has_main {
-            return Err(format!("this project has nothing to build. For a program, write `fn main` in src/main.hthr:\n\nimport std::std;\nimport std::world::output;\n\nfn main(out: &mut Output) {{ let _ := out.send(b\"Hello!\\n\"); }}\n
+            return Err(format!("this project has nothing to build. For a program, write `fn main` in src/main.hthr:\n\nimport std::std;\nimport std::world::output;\n\nfn main(out: &mut Output) {{ let _ := out.write(b\"Hello!\\n\"); }}\n
 To call functions from C, name them in {}:\n\n[build]\nexports = [\"main::sum\"]", files::label(&project.dir.join(project::FILE))))
         }
         if exports.is_empty() { object()? }

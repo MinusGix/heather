@@ -154,6 +154,10 @@ impl Called {
     fn part(&self) -> String { format!("Native::part({})", self.name) }
 }
 
+/// The function that a report is about, and the names of its parameters, for the compiler and
+/// from the source.
+struct About<'a> { path: &'a str, part: &'a str, names: &'a str, params: &'a [&'a str] }
+
 /// A routine, with its code as soon as the compiler has made it.
 #[derive(Default)]
 struct Routine {
@@ -225,6 +229,9 @@ struct Questions {
     rules: String,
 }
 
+/// Whether a module can be named in an `import`. A file called `by` or `a b` can't.
+fn importable(name: &str) -> bool { name.split("::").all(valid) && parse_file(&format!("import {name};")).errors.is_empty() }
+
 impl Questions {
     fn new(roots: &files::Roots, exports: &[Export<'_>], keep_proof: bool, more: &[&[&str]], without: Option<&str>) -> Result<Self, String> {
         let library = || LIBRARY.iter().chain(more);
@@ -243,10 +250,10 @@ impl Questions {
         for entry in &entries[..own] {
             let path = entry.canonicalize().map_err(|e| format!("{}: {e}", entry.display()))?;
             let at = files.iter().position(|f| f.path == path).ok_or("expected entry file")?;
-            if !files[at].name.split("::").all(valid) {
+            if !importable(&files[at].name) {
                 let name = format!("file{at}");
                 if files.iter().any(|f| f.name == name) { return Err(format!("{}: rename this file, so that a module can import it", entry.display())) }
-                if keep_proof { return Err(format!("{}: --proof needs a file inside the import root, so that the proof can import it", entry.display())) }
+                if keep_proof { return Err(format!("{}: with --proof, the proof has to import this file, so it needs a name that `import` takes, inside the import root", entry.display())) }
                 unnamed.push((name.clone(), path.file_stem().unwrap_or_default().to_string_lossy().into_owned()));
                 files[at].name = name;
             }
@@ -261,7 +268,7 @@ impl Questions {
         for (_, name) in own_names { if !imports.contains(&name) { imports.push(name) } }
         // A file with `register native` can have code that these functions call, and
         // the optimizer uses each `rule theorem`.
-        for f in &files { if ["register native", "rule theorem"].iter().any(|s| f.text.contains(s)) && f.name.split("::").all(valid) && !imports.contains(&f.name) { imports.push(f.name.clone()) } }
+        for f in &files { if ["register native", "rule theorem"].iter().any(|s| f.text.contains(s)) && importable(&f.name) && !imports.contains(&f.name) { imports.push(f.name.clone()) } }
         let guards = more.contains(&OBJECT[0]);
         let head = format!("import native::native::{{ Native }};\n{}{}", if guards { "import native::guard::{ Guard };\n" } else { "" }, imports.iter().map(|m| format!("import {m};\n")).collect::<String>());
         imports.splice(0..0, [&["native::native"][..], if guards { &["native::guard"] } else { &[] }].concat().iter().map(|name| (*name).to_owned()));
@@ -357,14 +364,15 @@ impl Questions {
         // Each question has only the function that it is about, or it would be read once for every other one.
         let mut all: Vec<_> = functions.iter().map(|f| {
             let params: Vec<_> = f.params.iter().map(|p| p.name.as_str()).collect();
-            self.report(client, code, &natives(f, code), &f.path, &f.part(), &f.value_names(), &params)
+            self.report(client, code, &natives(f, code), About { path: &f.path, part: &f.part(), names: &f.value_names(), params: &params })
         }).collect();
         // Nobody asked for the names of these parameters. The source has them where a place is found.
-        for c in &code.called { if !functions.iter().any(|f| f.path == c.of) { all.push(self.report(client, code, "", &c.of, &c.part(), "[]", &[])) } }
+        for c in &code.called { if !functions.iter().any(|f| f.path == c.of) { all.push(self.report(client, code, "", About { path: &c.of, part: &c.part(), names: "[]", params: &[] })) } }
         all
     }
 
-    fn report(&self, client: &Client<'_>, code: &Code, own: &str, path: &str, part: &str, names: &str, params: &[&str]) -> Result<Report, String> {
+    fn report(&self, client: &Client<'_>, code: &Code, own: &str, about: About<'_>) -> Result<Report, String> {
+        let About { path, part, names, params } = about;
         let question = format!("{own}{rules}    fn report → Nat {{ Native::answer(Native::Optimize::Report::everything(rules, {names}, {part})) }}\n", rules = self.rules);
         let said = ask(client, "say what the optimizer did", &self.question(&question)).map_err(|e| e.to_string()).and_then(|mut trial| { let last = trial.len() - 1; text(&mut trial, last) });
         let source = self.files.iter().find_map(|file| Some((file, path.strip_prefix(&file.name)?.strip_prefix("::")?)));

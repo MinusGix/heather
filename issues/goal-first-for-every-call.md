@@ -1,6 +1,6 @@
 ---
 title: Whether a call may start from its goal depends on where the theorem is
-status: open
+status: closed
 labels: [elaborator,bug]
 area: language
 created: 2026-12-24
@@ -32,7 +32,7 @@ and then `h` doesn't fit. From left to right it proves `x = y`, which is then tu
 **For an equation, one order or the other by the shape of the theorem** (the goal first for `trans` and `cong`, whose arguments are equations themselves). Three proofs broke, each for another reason.
 
 **For an equation, both ways, one after the other, in each call.** If the goal has holes, the arguments go first, and starting from the goal may not leave a comparison open while there is another chance later. Three proofs of
-the whole library break: `Poly2::times_times_x`, `Numbers::clear_is` and `Native::Optimize::one_more_comes`. The patch is `calls-goal-first.diff` in the notes of the sessions. It should also pass on errors that ask to
+the whole library break: `Poly2::times_times_x`, `Numbers::clear_is` and `Native::Optimize::one_more_comes`. The patch wasn't kept. It should also pass on errors that ask to
 begin again (`Error::wants_more`), and nested calls can double the work at each level, which has to be measured.
 
 ## What to do
@@ -45,3 +45,11 @@ The names of the parameters of imports are a small change by themselves (`form_o
 ## Done when
 
 `one` checks with `back` in the same file, imported, as a hypothesis and as a function. `?left := …` works after `apply` with an imported theorem.
+
+## What was done
+
+What is proposed above (2026-12-24). A call is read from left to right. If its result or one of its arguments then doesn't fit, it is read once more from the goal, just this call (`led_by_goal` in `crates/elab-v2-arena/src/lib.rs`). This holds for every
+kind of call. If the goal has holes itself and somebody comes back once they are filled, it waits for that. No proof in the library had to change, and a check of all of `lib/` takes as long as before. A wrong proof of 16 calls inside
+each other takes as long, too, since only a call whose own parts don't fit is read twice.
+
+So imports have the names of their parameters now, and `?left := …` works after `apply` with an imported theorem.

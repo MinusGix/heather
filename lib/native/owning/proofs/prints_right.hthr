@@ -107,8 +107,8 @@ namespace Native {
                         let two = both_went(_, _, _, d, (with_found_ok(_, _, d, is)).went);
                         taken_both(Native::look(e, c), |asks, go| yes(ls, now, two.first, two.one, e, right, n, w, asks, is_a, r, go), |asks, go| no(ls, now, two.second, two.two, e, right, n, w, asks, is_a, r, go))(asks, go)
                     }),
-                    block(outs, ts, us, first_, then_) with (first, then) => first_asked(H, D, C, k, a, outs, ts, Code::block(outs, ts, us, first_, then_), |v| mentions(v, outs, ts, Code::block(outs, ts, us, first_, then_)), block_here(H, ts.size, us, older_than(ts.size, uses_up(G, Cons(us, outs), ts, first_)), changes(G, Cons(us, outs), ts, first_), |v| mentions(v, outs, Table::push_all(us)(ts), then_), place(H, G, mine, Cons(us, outs), ts, first_), place(H, G, mine, outs, Table::push_all(us)(ts), then_)), |ls, now, d, is, e, right, n, w, asks, is_a, r, go| {
-                        let used = older_than(ts.size, uses_up(G, Cons(us, outs), ts, first_));
+                    block(outs, ts, us, first_, then_) with (first, then) => first_asked(H, D, C, k, a, outs, ts, Code::block(outs, ts, us, first_, then_), |v| mentions(v, outs, ts, Code::block(outs, ts, us, first_, then_)), block_here(H, ts.size, us, older_than(ts.size, way_used(used_on_ways(G, Cons(us, outs), ts, first_), 0)), changes(G, Cons(us, outs), ts, first_), |v| mentions(v, outs, Table::push_all(us)(ts), then_), place(H, G, mine, Cons(us, outs), ts, first_), place(H, G, mine, outs, Table::push_all(us)(ts), then_)), |ls, now, d, is, e, right, n, w, asks, is_a, r, go| {
+                        let used = older_than(ts.size, way_used(used_on_ways(G, Cons(us, outs), ts, first_), 0));
                         let l = between(ls, used, changes(G, Cons(us, outs), ts, first_), |v| mentions(v, outs, Table::push_all(us)(ts), then_), now);
                         let keeps = l.keeps;
                         let heap = l.heap;

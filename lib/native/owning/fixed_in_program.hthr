@@ -1,0 +1,63 @@
+// **A program with a heap of a fixed size.** The twelve routines of the heap, in Heather and compiled, and what follows if a program has
+// them: `In_code`, all that the step asks of a heap.
+import self::fixed_code;
+
+namespace Native {
+    namespace Owning {
+        namespace InHeap {
+            // A program with these routines has all that they need.
+            struct Has_heap(q: Program()) {
+                heap_mark_: q(heap_mark::native.routine) = Some(heap_mark::native.code),
+                heap_take_: q(heap_take::native.routine) = Some(heap_take::native.code),
+                heap_give_: q(heap_give::native.routine) = Some(heap_give::native.code),
+                heap_run_: q(heap_run::native.routine) = Some(heap_run::native.code),
+                heap_take_run_: q(heap_take_run::native.routine) = Some(heap_take_run::native.code),
+                heap_give_run_: q(heap_give_run::native.routine) = Some(heap_give_run::native.code),
+                room_take_: q(room_take::native.routine) = Some(room_take::native.code),
+                room_give_: q(room_give::native.routine) = Some(room_give::native.code),
+                fixed_block_take_: q(fixed_block_take::native.routine) = Some(fixed_block_take::native.code),
+                fixed_block_give_: q(fixed_block_give::native.routine) = Some(fixed_block_give::native.code),
+                fixed_word_: q(fixed_word::native.routine) = Some(fixed_word::native.code),
+                fixed_set_word_: q(fixed_set_word::native.routine) = Some(fixed_set_word::native.code)
+            }
+
+            fn has_heap_mark(q: Program(), h: Has_heap(q)) → Linked(heap_mark::native, q) { Native::link(heap_mark::native, q, h.heap_mark_, ()) }
+
+            fn has_heap_take(q: Program(), h: Has_heap(q)) → Linked(heap_take::native, q) { Native::link(heap_take::native, q, h.heap_take_, (has_heap_mark(q, h), ())) }
+
+            fn has_heap_give(q: Program(), h: Has_heap(q)) → Linked(heap_give::native, q) { Native::link(heap_give::native, q, h.heap_give_, (has_heap_mark(q, h), ())) }
+
+            fn has_heap_run(q: Program(), h: Has_heap(q)) → Linked(heap_run::native, q) { Native::link(heap_run::native, q, h.heap_run_, ()) }
+
+            fn has_heap_take_run(q: Program(), h: Has_heap(q)) → Linked(heap_take_run::native, q) { Native::link(heap_take_run::native, q, h.heap_take_run_, (has_heap_mark(q, h), ())) }
+
+            fn has_heap_give_run(q: Program(), h: Has_heap(q)) → Linked(heap_give_run::native, q) { Native::link(heap_give_run::native, q, h.heap_give_run_, (has_heap_give(q, h), ())) }
+
+            fn has_room_take(q: Program(), h: Has_heap(q)) → Linked(room_take::native, q) { Native::link(room_take::native, q, h.room_take_, (has_heap_run(q, h), (has_heap_take_run(q, h), (has_heap_take(q, h), ())))) }
+
+            fn has_room_give(q: Program(), h: Has_heap(q)) → Linked(room_give::native, q) { Native::link(room_give::native, q, h.room_give_, (has_heap_give(q, h), (has_heap_give_run(q, h), ()))) }
+
+            fn has_fixed_block_take(q: Program(), h: Has_heap(q)) → Linked(fixed_block_take::native, q) { Native::link(fixed_block_take::native, q, h.fixed_block_take_, (has_room_take(q, h), ())) }
+
+            fn has_fixed_block_give(q: Program(), h: Has_heap(q)) → Linked(fixed_block_give::native, q) { Native::link(fixed_block_give::native, q, h.fixed_block_give_, (has_room_give(q, h), ())) }
+
+            fn has_fixed_word(q: Program(), h: Has_heap(q)) → Linked(fixed_word::native, q) { Native::link(fixed_word::native, q, h.fixed_word_, ()) }
+
+            fn has_fixed_set_word(q: Program(), h: Has_heap(q)) → Linked(fixed_set_word::native, q) { Native::link(fixed_set_word::native, q, h.fixed_set_word_, ()) }
+
+            // A heap of so many pages.
+            fn fixed_heap(count: u64, s: Fixed(count), q: Program(), h: Has_heap(q)) → In_code::<Fixed(count)>(fixed_code, Returns(q)) { fixed_in_code(count, s, q, has_fixed_block_take(q, h), has_fixed_block_give(q, h), has_fixed_word(q, h), has_fixed_set_word(q, h)) }
+
+            // # A new heap
+            fn no_blocks → Contents() { λ _ => None }
+
+            // No block is in it yet, and the code can say how large it is.
+            fn Is_new({ count: u64 }, h: Fixed(count)) → Sort { FixedFits(h) ∧ HasBlocks(h, h, no_blocks) }
+
+            theorem fixed_new_long({ count: u64 }, words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count), small: count.toNat() <= pow(2, 53)): len((Fixed::new(words, room, region, small)).room.pages.words) = len(words) { Pages::new_long(words, room, region) }
+
+            // Whatever was in the room.
+            theorem fixed_is_new(count: u64, mem: List<u64>, room: 512 * count.toNat() <= len(mem), region: Region(count), small: count.toNat() <= pow(2, 53), low: len(mem) < pow(2, 64)): Is_new(fixed_new(count, mem, room, region, small)) { ⟨eq_subst_r(λ(n: ℕ) => n < pow(2, 64), fixed_new_long(mem, room, region, small), low), HasBlocks::mk(Nil, _, Fixed::begins(mem, room, region, small), λ _ => Refl())⟩ }
+        }
+    }
+}

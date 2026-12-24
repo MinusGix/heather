@@ -1,0 +1,27 @@
+// Proofs of `k < n`, for functions that ask for one: `f: (k: ℕ) → k < n → A`.
+//
+// They have names so that they are written in the same way everywhere. Two proofs that `omega` found in different places are different terms.
+import std::num::nat;
+
+theorem wider({ k, n: ℕ }, low: k < n): k < Succ(n) { by omega }
+
+theorem newest(n: ℕ): n < Succ(n) { by omega }
+
+theorem first_low(n: ℕ): 0 < Succ(n) { by omega }
+
+theorem next_low({ k, n: ℕ }, low: k < n): Succ(k) < Succ(n) { by omega }
+
+theorem in_front({ i, m, n: ℕ }, low: i < m): i < m + n { by omega }
+
+theorem behind({ i, n: ℕ }, m: ℕ, low: i < n): m + i < m + n { by omega }
+
+theorem earlier({ k, n: ℕ }, low: Succ(k) < n): k < n { by omega }
+
+// `f(i)` and `f(j)` for the same number, written in two ways. `rw(same)` can't do it, since the proof has to change too.
+theorem same_term<A>({ n: ℕ }, f: (k: ℕ) → k < n → A, { i, j: ℕ }, same: i = j, { low: i < n }, { low': j < n }): f(i, low) = f(j, low') {
+    have any: ∀ low: i < n, f(i, low) = f(j, low') := {
+        rw(same);
+        λ low => by rw(le_unique(_, _, low, low'))
+    };
+    any(low)
+}

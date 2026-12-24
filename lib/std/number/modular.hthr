@@ -193,6 +193,9 @@ namespace Mod {
     }
 }
 
+// `≈` is `=` here, and then for vectors and matrices too.
+instance<n: ℕ> Discrete<Mod(n)> { eq_of_same := λ x y h => h }
+
 inst fn Mod::decide(implicit n: ℕ, implicit x: Mod(n), implicit y: Mod(n)) → Decide<x = y> {
     have reflects: Reflects((x = y), isame(x.value, y.value)) := ⟨λ yes => Mod::ext((isame_reflects(x.value, y.value)).yes(yes)), λ no same => ?no⟩;
     ?no := (isame_reflects(x.value, y.value)).no(no, by rw(same));

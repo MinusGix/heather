@@ -47,6 +47,28 @@ fn mentions(t: &E, depth: u32) -> bool {
     found
 }
 
+/// Whether `t` has the variable `depth`, but only as a proof in bars.
+fn only_in_bars(t: &E, depth: u32) -> bool {
+    fn bare(t: &E, depth: u32) -> bool {
+        if t.loose_bvars() <= u64::from(depth) || matches!(**t, MkSquash(..)) { return false }
+        if let Var(i) = **t { return i == depth }
+        let mut found = false;
+        let _ = t.map(&mut found, |found, x, n| { *found = *found || bare(x, depth + n); Ok(x.clone()) }, |_, l| Ok(l.clone()));
+        found
+    }
+    !bare(t, depth) && mentions(t, depth)
+}
+
+/// The parameter of an equation that nobody can find by looking at a term, if there is one: what
+/// makes a proof in bars isn't seen from outside.
+pub(super) fn hidden_parameter(ty: &E) -> Option<usize> {
+    let (mut ty, mut takes) = (ty.clone(), vec![]);
+    while let Pi(a, b) = &*ty.clone() { takes.push(a.clone()); ty = b.clone(); }
+    let Id(_, left, _) = &*ty else { return None };
+    // A later premise can speak of it, too.
+    (0..takes.len()).find(|&i| only_in_bars(left, (takes.len() - 1 - i) as u32) && !(i + 1..takes.len()).any(|j| mentions(&takes[j], (j - 1 - i) as u32)))
+}
+
 fn var(i: usize) -> E { Var(i as u32).expr() }
 pub(super) fn bind(dom: &[E], body: E, lambda: bool) -> E {
     let ctor = if lambda { Lam } else { Pi };

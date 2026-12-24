@@ -98,7 +98,13 @@ impl Module {
         if self.register_typed(name, &head, id)? { return Ok(()) }
         // A new table needs a reader first.
         match name {
-            "native" | "rule" => {}
+            "native" => {
+                let ty = self.db.borrow().export(self.db.borrow().decl_type(id)?)?;
+                if let Some(i) = tactics::hidden_parameter(&ty) {
+                    return Err(tactics::err(format!("the reader could never use `{target}`: nothing says what its parameter {} is. It is a proof, and its left side wants it in bars. Write the type of the parameter as `∥…∥`", i + 1)).at(table.span))
+                }
+            }
+            "rule" => {}
             "grind" => return Err(tactics::err(format!("`grind` can't use `{target}`. It takes an equation whose left side is a call of a definition")).at(table.span)),
             _ => {
                 let laws: String = registry::LAWS.iter().map(|l| format!("`{l}`, ")).collect();
@@ -182,7 +188,7 @@ impl Elab<'_, '_> {
         let args = operands.map(|value| s::Node {
             span: self.ast[value].span, kind: s::Arg { name: None, value },
         });
-        self.positional(f, t, &args, &[], d)
+        self.positional((f, t), &args, &[], None, d)
     }
 }
 

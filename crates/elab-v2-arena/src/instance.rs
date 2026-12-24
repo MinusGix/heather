@@ -286,6 +286,8 @@ impl Elab<'_, '_> {
             let found = search.run(self.module, self.a, ty);
             let (used, conflict) = (search.used.into_inner(), search.conflict.into_inner());
             let Some(Conflict { class, ids, terms, under }) = conflict else { return found.map(|x| (x, used)) };
+            // The search can have dropped the part where they met. Then the message shows what was looked for.
+            let (class, under) = if self.a.holds(class) && under.iter().all(|&x| self.a.holds(x)) { (class, under) } else { (ty, vec![]) };
             let outer = self.ctx.len();
             self.ctx.extend(under.into_iter().map(|ty| (None, ty)));
             let same = match terms { Some([x, y]) => self.differ_in_proofs(class, x, y, 0), None => Ok(false) };

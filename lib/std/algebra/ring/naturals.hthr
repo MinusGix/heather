@@ -35,3 +35,5 @@ inst fn Nat::semiring → Semiring<Nat> {
 instance CommSemiring<Nat> { mul_comm := mul_comm }
 
 inst fn Nat::short → Short<Nat> { Short { short: λ n => ⟨n, Refl()⟩ } }
+
+instance Discrete<Nat> { eq_of_same := λ m n h => h }

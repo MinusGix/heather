@@ -1,0 +1,297 @@
+// Programs that remember what went wrong and go on.
+//
+// This is how `std::world` dealt with trouble until 24 December 2026. `write` returned nothing, `Careful`
+// remembered the first trouble, and `Input` too. Now each write says whether it worked. The `cat` in
+// `Programs/Cat` was written by hand for the old way: when the disk is full it still reads all files, and at the
+// end the status is 1. Its theorem compares it with a program in these words. When the compiler makes `cat`
+// from its source, that machine code goes, and this file with it. Nothing else should use it.
+export import std::core::source;
+import std::core::result;
+import std::core::option_result;
+import std::data::list::equal;
+import std::tactic::ground;
+import std::text::show;
+import std::world::error;
+import std::world::linux;
+import std::world::read::{ Got, Got::Less, Got::Comes, Fetch, Fetches };
+import std::world::text;
+import std::world::write::{ Told, Arrived, Told::arrived };
+
+fn worse(status: u8) → u8 { if status = 0 { 1 } else { status } }
+
+fn ok_unless(trouble: Option<Error>) → Result<Unit, Error> {
+    match trouble {
+        None => Ok(()),
+        Some(why) => Err(why),
+    }
+}
+
+class Write<W> {
+    write: &mut W → Text → Unit,
+}
+
+// `text` is all that was written so far. Only proofs look at it.
+class Writes<W: Write> {
+    text: W → Text,
+    adds: ∀ w: W, ∀ t: Text, text(W.write(w, t)) = text(w) ++ t,
+}
+
+// # Writing that may fail
+// The answer is what went wrong, if something did.
+class Attempt<W> {
+    attempt: &mut W → Text → Option<Error>,
+}
+
+theorem Arrived::after({ text, all: Text }, { trouble: Option<Error> }, h: Arrived(text, all, trouble), t: Text): Arrived(t ++ text, t ++ all, trouble) {
+    match trouble {
+        None => by rw(h),
+        Some(_) => Begins::after(h, t),
+    }
+}
+
+class Attempts<W: Attempt> {
+    text: W → Text,
+    arrives: ∀ w: W, ∀ t: Text, {
+        let mut after := w;
+        let trouble := after.attempt(t);
+        Arrived(text(after), text(w) ++ t, trouble)
+    },
+}
+
+// In memory nothing goes wrong.
+instance Attempt<Text> { attempt := λ w t => (None, w ++ t) }
+
+instance Attempts<Text> {
+    text := λ w => w,
+    arrives := λ _ _ => Refl()
+}
+
+// Makes a `Write` of something that may fail. After the first trouble it writes no more.
+struct Careful<W: Attempts> {
+    inner: W,
+    trouble: Option<Error>,
+    // All that should have been written. Only proofs look at it.
+    text: Text,
+    kept: Arrived(W.text(inner), text, trouble),
+}
+
+namespace Careful {
+    fn new<W: Attempts>(w: W) → Careful<W> { Careful { inner: w, trouble: None, text: w.text, kept: Refl() } }
+
+    fn write<W: Attempts>(self: &mut Careful<W>, t: Text) {
+        match self {
+            Careful::mk(inner, None, text, kept) => {
+                let mut w := inner;
+                let trouble := w.attempt(t);
+                have now: Arrived(w.text, text ++ t, trouble) := {
+                    rw(-kept);
+                    W.arrives(inner, t)
+                };
+                self := Careful { inner: w, trouble: trouble, text: text ++ t, kept: now };
+            },
+            Careful::mk(inner, Some(why), text, kept) => {
+                self := Careful { inner: inner, trouble: Some(why), text: text ++ t, kept: Begins::more(kept, t) };
+            },
+        }
+    }
+
+    theorem adds<W: Attempts>(c: Careful<W>, t: Text): {
+        let was := c.text;
+        c.write(t);
+        c.text = was ++ t
+    } {
+        match c {
+            Careful::mk(_, None, _, _) => Refl(),
+            Careful::mk(_, Some(_), _, _) => Refl()
+        }
+    }
+}
+
+instance<W: Attempts> Write<Careful<W>> { write := Careful::write }
+
+instance<W: Attempts> Writes<Careful<W>> {
+    text := λ c => c.text,
+    adds := Careful::adds
+}
+
+// The only way to get back what is inside. Only `complete` says that everything arrived, so
+// one can't take a failure for a success.
+inductive Finished<W: Attempts>(all: Text) {
+    complete(w: W, whole: w.text = all),
+    failed(w: W, why: Error, some: Begins(w.text, all)),
+}
+
+fn Finished::of<W: Attempts>({ all: Text }, w: W, trouble: Option<Error>, h: Arrived(w.text, all, trouble)) → Finished<W>(all) {
+    match trouble generalizing (h) {
+        None => Finished::complete(w, h),
+        Some(why) => Finished::failed(w, why, h),
+    }
+}
+
+fn Careful::finish<W: Attempts>(self: Careful<W>) → Finished<W>(self.text) {
+    match self {
+        Careful::mk(inner, None, text, kept) => Finished::complete(inner, kept),
+        Careful::mk(inner, Some(why), text, kept) => Finished::failed(inner, why, kept),
+    }
+}
+
+instance<F: Send> Attempt<File<F>> {
+    attempt := λ file t => {
+        let (answer, raw) := File::send_all(file.raw, t);
+        (answer.err, File { raw: raw })
+    }
+}
+
+instance<F: TakesPart> Attempts<File<F>> {
+    text := λ file => F.sent(file.raw),
+    arrives := λ file t => Told::arrived(File::sends_all(t, file.raw))
+}
+
+// # Reading
+class Read<R: Type> extends Operator::Source<R, Text> {}
+
+// All that will come. Only proofs look at it.
+fn contents<R: Read>(from: R) → Text { (coming(from)).flatten }
+
+// And what is left of the input then, which can tell why it stopped.
+fn drained<R: Read>(from: R) → R { ended<R, Text>(from) }
+
+// What comes is what `next` gives, and then the rest.
+theorem contents_next<R: Read>(from: R): contents(from) = match R.next(from) {
+    (None, _) => b"",
+    (Some(t), after) => t ++ contents(after),
+} {
+    rw(contents, coming_next(from));
+    match R.next(from) {
+        (None, _) => Refl(),
+        (Some(_), _) => Refl(),
+    }
+}
+
+theorem drained_next<R: Read>(from: R): drained(from) = match R.next(from) {
+    (None, after) => after,
+    (Some(_), after) => drained(after),
+} { ended_next<R, Text>(from) }
+
+// To prove something about every input, one may use it for what `next` leaves.
+theorem Read::induct<R: Read>(P: R → Sort, step: ∀ from: R, Then(P, R.next(from)) → P(from), from: R): P(from) { Source::induct(P, step, from) }
+
+fn copy<R: Read, W: Write>(from: &mut R, to: &mut W) {
+    for piece in &mut from {
+        to.write(piece);
+    }
+}
+
+theorem copy_adds<R: Read, W: Writes>(from: R, to: W): {
+    let was := to.text;
+    let all := contents(from);
+    copy(&mut from, &mut to);
+    to.text = was ++ all
+} {
+    rw(each_adds(copy::loop, Refl(), λ to => W.text(to), λ piece => piece, λ piece to => W.adds(to, piece), coming(from), to), List::flat_map_id(coming(from)));
+    Refl()
+}
+
+theorem copy_drains<R: Read, W: Write>(from: R, to: W): {
+    let all := drained(from);
+    copy(&mut from, &mut to);
+    from = all
+} { Refl() }
+
+// For a claim about what it writes to. `what` looks at the pieces that are still to come
+// and at `to`, and no single write changes it.
+theorem copy_same<R: Read, W: Write, B>(what: List<Text> → W → B, round: ∀ piece: Text, ∀ rest: List<Text>, ∀ to: W, what(rest, W.write(to, piece)) = what(Cons(piece, rest), to), from: R, to: W): what(Nil, (copy(from, to)).snd) = what(coming(from), to) { Loop::each_same(copy::loop, Refl(), what, round, coming(from), to) }
+
+// Makes a `Read` of something that may fail. It stops at the end or at the first trouble.
+struct Input<R> {
+    inner: R,
+    stopped: Bool,
+    // What went wrong on the way. Look at it when the reading is over.
+    trouble: Option<Error>,
+}
+
+namespace Input {
+    fn new<R>(from: R) → Input<R> { Input { inner: from, stopped: false, trouble: None } }
+
+    fn next<R: Fetch>(self: &mut Input<R>) → Option<Text> {
+        if self.stopped { None } else {
+            match self.inner.fetch() {
+                Got::some(t) => Some(t),
+                Got::end => {
+                    self.stopped := true;
+                    None
+                },
+                Got::failed(why) => {
+                    self.stopped := true;
+                    self.trouble := Some(why);
+                    None
+                },
+            }
+        }
+    }
+
+    fn left<R: Fetch>(self: Input<R>) → Nat { self.inner.left }
+
+    theorem less<R: Fetch>(from: Input<R>): Source::Less(left, from, next(from)) {
+        by ground(next, left, Source::Less, Got::Less, R.less(from.inner))
+    }
+}
+
+instance<R: Fetch> Read<Input<R>> {
+    next := Input::next,
+    left := Input::left,
+    less := Input::less
+}
+
+// What it gives is what the file still had: all of it, or a beginning and the trouble.
+fn Input::Tells<R: Fetches>(from: Input<R>) → Sort { from.stopped = false → from.trouble = None → Arrived(contents(from), R.rest(from.inner), (drained(from)).trouble) }
+
+theorem Input::next_is<R: Fetch>(from: Input<R>, fresh: from.stopped = false, fine: from.trouble = None): Input::next(from) = match R.fetch(from.inner) {
+    (Got::some(t), after) => (Some(t), Input::new(after)),
+    (Got::end, after) => (None, Input { inner: after, stopped: true, trouble: None }),
+    (Got::failed(why), after) => (None, Input { inner: after, stopped: true, trouble: Some(why) }),
+} { by ground(Input::next, Input::new) }
+
+theorem Input::tells<R: Fetches>(from: Input<R>): Input::Tells(from) {
+    Read::induct(Input::Tells, λ from later fresh fine => {
+        have comes: Got::Comes(R.rest, from.inner, R.fetch(from.inner)) := R.comes(from.inner);
+        rw(Input::next_is(from, fresh, fine)) in later;
+        rw(contents_next(from), drained_next(from), Input::next_is(from, fresh, fine));
+        match R.fetch(from.inner) {
+            (Got::some(t), after) => {
+                rw(comes);
+                Arrived::after(later(Refl(), Refl()), t)
+            },
+            (Got::end, _) => Eq::symm(comes),
+            (Got::failed(_), _) => Begins::none(R.rest(from.inner)),
+        }
+    }, from)
+}
+
+theorem Input::reads<R: Fetches>(file: R): Arrived(contents(Input::new(file)), R.rest(file), (drained(Input::new(file))).trouble) { Input::tells(Input::new(file), Refl(), Refl()) }
+
+theorem Input::reads_all<R: Fetches>(from: R, fine: (drained(Input::new(from))).trouble = None): contents(Input::new(from)) = R.rest(from) {
+    let reads := Input::reads(from);
+    rw(fine) in reads;
+    reads
+}
+
+// Copies all of a file. If something can't be read, it copies what comes before and says why.
+fn copy_file<R: Fetch, W: Write>(file: &mut R, to: &mut W) → Result<Unit, Error> {
+    let mut input := Input::new(file);
+    copy(&mut input, &mut to);
+    file := input.inner;
+    ok_unless(input.trouble)
+}
+
+// `R` is an opened file.
+class Files<D, R> {
+    open: &mut D → Text → Result<R, Error>,
+    // Gives it back. What goes wrong then is of no use to a reader.
+    close: &mut D → R → Unit,
+}
+
+instance<F, D: Open<F>> Files<Folder<D>, File<F>> {
+    open := Folder::open_raw,
+    close := Folder::close_raw
+}

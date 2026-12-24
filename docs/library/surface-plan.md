@@ -338,12 +338,12 @@ Other things that exist twice are listed in [[classes-made-twice]].
 ## Minus's reading of cat.hthr, 2026-12-24
 
 "Overall this is good, to be clear, it shows the breadth of what we can do but there's also a lot of elegance we can improve upon."
-[As it is now](../../examples/world/cat.hthr), and [as it could look](cat-after.hthr) once the rest of this table is built.
+[As it is now](../../examples/world/cat.hthr), and [as it could look](cat-after.hthr) once the rest of this table is built. Since 24 December 2026 most of it is the same.
 
 | Remark | What to do | State |
 |---|---|---|
-| How are errors done, as in Rust? | `Result` and `?`, also for `write` and `print`. "We don't want panics. Result. Println should give result too." | `?` works, and `return`, `break` and `continue` ([proof guide](../proof-guide.md#leaving-early)). `write` and `print`: [the design](../language/outside-world-design.md#16-a-write-says-whether-it-worked), [[question-mark-leaves-early]], [[defer-and-results-that-nobody-looks-at]] |
-| `complain` asks for format strings | `f"cat: {name}: {why}\n"`, in the program and in the theorem | approved, [[format-strings]] |
+| How are errors done, as in Rust? | `Result` and `?`, also for `write` and `print`. "We don't want panics. Result. Println should give result too." | `?` works, and `return`, `break` and `continue` ([proof guide](../proof-guide.md#leaving-early)). `write` and `print` return a `Result` too, and `main` says `cat: no space left` ([how](../language/outside-world-design.md#16-a-write-says-whether-it-worked)). `defer` is open: [[defer-and-results-that-nobody-looks-at]] |
+| `complain` asks for format strings | `f"cat: {name}: {why}\n"`, in the program and in the theorem | done |
 | `show` and `one` are questionable names | One function, `print_file`, that returns a `Result`. Then `cat` is a loop with one `match` | done |
 | `map(files, shown)` | `files.flat_map(λ file => file.text)`. For `map` alone, `files.map(shown)` comes with the list pass, [[names-into-namespaces]] | done |
 | `joined` by receiver? | `xss.flatten` and `xs.flat_map(f)` in `std::data::list::flatten`. The other `joined`, `Regex::concat` and `list_concat_monoid` are gone | done, but for the `concat` in the tactic `omega`, and `lib/native` |

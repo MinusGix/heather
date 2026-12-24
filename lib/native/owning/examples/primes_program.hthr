@@ -1,0 +1,44 @@
+// **The primes as a whole program with a heap.** The code of `main` has blocks, and nobody wrote anything about memory. The list of
+// routines goes through one test, and `runs_in_memory` says the rest.
+import self::blocks_print;
+import self::whole;
+import native::owning::program_in_memory;
+import native::whole;
+
+namespace Native {
+    namespace Owning {
+        namespace Primes {
+            fn E → Ty { Ty::thing(Lent::errors) }
+
+            // `main(out, errors)` prints the primes below 500, and its status is 0. 0: the output, 1: the errors, 2: 500, 3: the output.
+            fn main_raw → Raw { steps([Blocks::let_(500)], Raw::block([Blocks::T], Raw::call(Blocks::primes_is, [0, 2], [0]), steps([(Native::Op::word(Width::w8, 0), Nil)], Raw::jump(0, [4, 3, 1])))) }
+
+            fn there → InHeap::Main_there { InHeap::Main_there::mk(140, 141, [Lent::output, Lent::errors], 1, 16) }
+
+            fn main_ → Native::Routine { InHeap::main_is(140, [Lent::output, Lent::errors]) }
+
+            fn coded(f: Native::Routine, c: Raw, some: Option::IsSome(typed(c)(f.ways, Table::of_list(f.params)))) → Part { Part::mk(f, Whole::code_in(typed(c)(f.ways, Table::of_list(f.params)), some)) }
+
+            // With blocks.
+            fn olds → List<Part> { [part(write::native), part(write_errors::native), part(Errors::write::native), part(Errors::out_of_memory::native), part(digit::native), part(number::native), coded(Blocks::push_is, Blocks::push_(), ()), coded(Blocks::primes_is, Blocks::print_primes(), ()), coded(main_, main_raw, ())] }
+
+            // `write` to the errors and `out_of_memory` are there.
+            theorem last_words: LinkedCode(_, _, Errors::out_of_memory::native, program_of(olds)) { link(Errors::out_of_memory::native, program_of(olds), Refl(), (link(Errors::write::native, program_of(olds), Refl(), (link(write_errors::native, program_of(olds), Refl(), Refl()), ())), ())) }
+
+            fn plans → InHeap::Plans() { InHeap::plans_of(olds) }
+
+            // `push` gets its block for good. `primes_is` and `main` only call something that needs a heap, and the others don't.
+            theorem plans_are: map([18, 100, 107, 140], plans) == [None, Some([true, false, false]), Some(Nil), Some(Nil)] { Refl() }
+
+            theorem passes: InHeap::Passes(there, plans, olds) { InHeap::Passes::mk(Refl(), Refl(), Refl(), Refl(), last_words, Refl()) }
+
+            // With a heap of 16 pages.
+            fn news → List<Part> { InHeap::memory_parts(there, plans, olds) }
+
+            theorem how_many: len(news) == 24 { Refl() }
+
+            // The program that Linux starts, for whatever the compiler makes of its routines.
+            fn program(code: Compiled) → Standalone { InHeap::program_with(there, plans, olds, 8191, code) }
+        }
+    }
+}

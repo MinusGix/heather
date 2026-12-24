@@ -180,3 +180,67 @@ theorem each_byte<S>({ body: u8 → S → S }, outer: Loop<Pair<List<Text>, S>, 
     rw(each, bytes);
     each_byte_on(body, pieces, s)
 }
+
+// # Cutting a text
+theorem index_sub_is(n, k: Nat): index_sub(n, k) = n - k {
+    match n generalizing (k) {
+        Zero => by omega,
+        Succ(n) with (ih) => match k {
+            Zero => Refl(),
+            Succ(k) => {
+                rw(index_sub, ih(k));
+                by omega
+            },
+        },
+    }
+}
+
+theorem len_rest(t: Text, n: Nat): len(drop(t, n)) = len(t) - n { len_drop(t, n).trans(index_sub_is(_, _)) }
+
+theorem take_both(a, b: Text, n: Nat): take(a ++ b, n) = take(a, n) ++ take(b, n - len(a)) {
+    match a generalizing (n) {
+        Nil => by ground(len, take),
+        Cons(c, a) with (later) => match n {
+            Zero => by ground(take),
+            Succ(n) => {
+                have less: Succ(n) - len(Cons(c, a)) = n - len(a) := by omega;
+                rw(less);
+                map_eq(λ rest => Cons(c, rest), _, _, later(n))
+            },
+        },
+    }
+}
+
+theorem drop_both(a, b: Text, n: Nat): drop(a ++ b, n) = drop(a, n) ++ drop(b, n - len(a)) {
+    match a generalizing (n) {
+        Nil => by ground(len, drop),
+        Cons(c, a) with (later) => match n {
+            Zero => by ground(drop),
+            Succ(n) => {
+                have less: Succ(n) - len(Cons(c, a)) = n - len(a) := by omega;
+                rw(less);
+                later(n)
+            },
+        },
+    }
+}
+
+theorem take_whole(t: Text, n: Nat, enough: len(t) <= n): take(t, n) = t {
+    match t generalizing (n, enough) {
+        Nil => by ground(take),
+        Cons(c, t) with (later) => match n generalizing (enough) {
+            Zero => false_elim(by omega),
+            Succ(n) => map_eq(λ rest => Cons(c, rest), _, _, later(n, by omega)),
+        },
+    }
+}
+
+theorem drop_whole(t: Text, n: Nat, enough: len(t) <= n): drop(t, n) = b"" {
+    match t generalizing (n, enough) {
+        Nil => Refl(),
+        Cons(_, t) with (later) => match n generalizing (enough) {
+            Zero => false_elim(by omega),
+            Succ(n) => later(n, by omega),
+        },
+    }
+}

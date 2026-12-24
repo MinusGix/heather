@@ -77,25 +77,6 @@ namespace Native {
         // sign for 64 bits. The encoder refuses the others.
         fn shifts(k: Shift, l: Size16Up, by_: Nat) → VecTwo { VecTwo::two_shifted(shift_op(k), l, BitVec::ofNat(by_)) }
 
-        // The instruction, and whether it takes its operands the other way round. There is none for 64 bits.
-        fn compare_op(k: Compare, w: Width) → Option<Pair<VecTwo, Bool>> {
-            match w {
-                w64 => None,
-                _ => match k {
-                    equal => Some((VecTwo::two_equal(size_of(w)), false)),
-                    signed_below => Some((VecTwo::two_greater(size_of(w)), true)),
-                    _ => None
-                }
-            }
-        }
-
-        fn compare_code(c: Pair<VecTwo, Bool>, a, b: Registers, d, count: Nat) → List<WordIns> {
-            match c.snd {
-                true => both_code(c.fst, b, a, d, count),
-                false => both_code(c.fst, a, b, d, count)
-            }
-        }
-
         // PAND, POR and PXOR do to all ones and all zeros what the answers need.
         fn arith_for(k: Logic) → Arith {
             match k {
@@ -171,6 +152,101 @@ namespace Native {
         // The lanes of both values in turn. So each register gives two, `2 * count` in all.
         fn pairs_code(w: Width, low, high: Registers, d, count: Nat) → List<WordIns> { code_for(λ q => VecOp::vec_two(VecTwo::two_mixed(half_at(q), lane_of(w)), register(low, std::num::nat::div(q, 2)), register(high, std::num::nat::div(q, 2))), d, 2 * count) }
 
+        // A register has `2 ^ steps(w)` lanes of this width.
+        fn steps(w: Width) → Nat {
+            match w {
+                w8 => 4,
+                w16 => 3,
+                w32 => 2,
+                w64 => 1
+            }
+        }
+
+        // `b`, doubled `t` times.
+        fn doubled_from(b, t: Nat) → Nat {
+            match t {
+                Zero => b,
+                Succ(_) with (half) => half + half
+            }
+        }
+
+        // ## Words side by side
+        // Two registers become one: PUNPCKL puts the lowest lane of both next to each other.
+        fn zip_one(l: Lane, a: Registers, d, count: Nat) → List<WordIns> { code_for(λ q => VecOp::vec_two(VecTwo::two_mixed(Half::low, l), register(a, q + q), register(a, Succ(q + q))), d, count) }
+
+        // How wide what is in a register is, `t` steps before the last one.
+        fn zip_lane(t: Nat) → Lane {
+            match t {
+                Zero => Lane::b64,
+                Succ(t) => match t {
+                    Zero => Lane::b32,
+                    Succ(t) => match t {
+                        Zero => Lane::b16,
+                        Succ(_) => Lane::b8
+                    }
+                }
+            }
+        }
+
+        // `count`, doubled `t` times, is how many registers there are at first.
+        fn zip_code(count, t: Nat) → Registers → Nat → List<WordIns> {
+            match t {
+                Zero => λ _ _ => Nil,
+                Succ(t) with (rest) => λ a d => append(zip_one(zip_lane(t), a, d, doubled_from(count, t)), rest(from_(d))(d + 2 * doubled_from(count, t)))
+            }
+        }
+
+        fn zip_end(count, t: Nat) → Registers → Nat → Registers {
+            match t {
+                Zero => λ a _ => a,
+                Succ(t) with (rest) => λ _ d => rest(from_(d))(d + 2 * doubled_from(count, t))
+            }
+        }
+
+        fn zip_next(count, t: Nat) → Nat → Nat {
+            match t {
+                Zero => λ d => d,
+                Succ(t) with (rest) => λ d => rest(d + 2 * doubled_from(count, t))
+            }
+        }
+
+        // Each word goes to a register of its own first. There are `count` registers in the end.
+        fn gather_from(x: Nat → Arg, w: Width, count, d: Nat) → List<WordIns> { append(code_for(λ q => VecOp::vec_from(x(q)), d, doubled_from(count, steps(w))), zip_code(count, steps(w))(from_(d))(d + 2 * doubled_from(count, steps(w)))) }
+
+        fn gathered(w: Width, count, d: Nat) → Registers { zip_end(count, steps(w))(from_(d))(d + 2 * doubled_from(count, steps(w))) }
+
+        fn gathered_next(w: Width, count, d: Nat) → Nat { zip_next(count, steps(w))(d + 2 * doubled_from(count, steps(w))) }
+
+        // ## One lane
+        // How many lanes half of a register has.
+        fn half_lanes(w: Width) → Nat {
+            match w {
+                w8 => 8,
+                w16 => 4,
+                w32 => 2,
+                w64 => 1
+            }
+        }
+
+        // The half of a register that has lane `j` of it, and which lane of that half it is.
+        fn upper_lane(w: Width, j: Nat) → Bool { leb(half_lanes(w), j) }
+
+        fn lane_of_half(w: Width, j: Nat) → Nat { std::num::nat::mod(j, half_lanes(w)) }
+
+        // The half as a word, and then the lane is shifted down. What is above it can be anything.
+        fn half_code(upper: Bool, x, d: Nat) → List<WordIns> { way(upper, [WordIns::vector(VecIns::vec_def(d, VecOp::vec_shuffle(x, 238))), WordIns::vector(VecIns::vec_to(d + 2, d))], [WordIns::vector(VecIns::vec_to(d + 2, x))]) }
+
+        fn down_code(w: Width, k, d: Nat) → List<WordIns> { way(same(k, 0), Nil, [WordIns::def(Succ(d), WordOp::shift(ShiftOp::shr, Size::b64, Arg::at_(d), Act::low(Size::b8, BitVec::ofNat(bits(w) * k))))]) }
+
+        fn down_place(k, d: Nat) → Nat { way(same(k, 0), d, Succ(d)) }
+
+        fn lane_code(w: Width, i: Nat, a: Registers, d: Nat) → List<WordIns> {
+            let j := std::num::nat::mod(i, lanes_in(w));
+            append(half_code(upper_lane(w, j), register(a, std::num::nat::div(i, lanes_in(w))), d), down_code(w, lane_of_half(w, j), d + 2))
+        }
+
+        fn lane_place(w: Width, i, d: Nat) → Nat { down_place(lane_of_half(w, std::num::nat::mod(i, lanes_in(w))), d + 2) }
+
         // ## The same word in every lane
         // One register does for the whole value. The words from `d` on are free. PSHUFD repeats 32 or 64 bits,
         // so 8 and 16 bits are doubled first.
@@ -197,14 +273,6 @@ namespace Native {
         fn doubled(t: Nat) → Nat {
             match t {
                 Zero => 1,
-                Succ(_) with (half) => half + half
-            }
-        }
-
-        // `b`, doubled `t` times.
-        fn doubled_from(b, t: Nat) → Nat {
-            match t {
-                Zero => b,
                 Succ(_) with (half) => half + half
             }
         }
@@ -310,16 +378,6 @@ namespace Native {
             }
         }
 
-        // A register has `2 ^ steps(w)` lanes of this width.
-        fn steps(w: Width) → Nat {
-            match w {
-                w8 => 4,
-                w16 => 3,
-                w32 => 2,
-                w64 => 1
-            }
-        }
-
         // The value in the registers `a`, `doubled_from(more + 1, t)` of them, as one word.
         fn together_code(o: VecTwo, w: Width, more, t: Nat, a: Registers, d: Nat) → List<WordIns> {
             let x := wide_end(more, t)(a)(d);
@@ -346,25 +404,56 @@ namespace Native {
 
         fn narrow_code(size: PackSize, a: Registers, count, d: Nat) → List<WordIns> { code_for(λ q => VecOp::vec_two(VecTwo::two_packed(Sign::signed, size), register(a, 2 * q), register(a, partner(count, q))), d, half_of(count)) }
 
-        // Registers whose lanes are bytes, `count` of them, and the first free word after them.
-        struct Bytes {
+        // ## The answers of a comparison in lanes of another width
+        // All ones of 64 bits are all ones of 32 bits twice, so PACKSSDW takes these too.
+        fn pack_for(w: Width) → PackSize {
+            match w {
+                w8 => PackSize::wb,
+                w16 => PackSize::wb,
+                _ => PackSize::dw
+            }
+        }
+
+        fn slimmer(w: Width) → Width {
+            match w {
+                w64 => Width::w32,
+                w32 => Width::w16,
+                _ => Width::w8
+            }
+        }
+
+        // The same answers in `count` registers, and the first free word after them.
+        struct Cut {
             code: List<WordIns>,
             at_: Registers,
             count: Nat,
             next: Nat
         }
 
-        fn narrowed(w: Width, a: Registers, count, d: Nat) → Option<Bytes> {
-            let c := half_of(count);
-            let e := d + 2 * c;
-            match w {
-                w8 => Some(Bytes::mk(Nil, a, count, d)),
-                w16 => Some(Bytes::mk(narrow_code(PackSize::wb, a, count, d), from_(d), c, e)),
-                w32 => Some(Bytes::mk(append(narrow_code(PackSize::dw, a, count, d), narrow_code(PackSize::wb, from_(d), c, e)), from_(e), half_of(c), e + 2 * half_of(c))),
-                // PACK takes no lanes of 64 bits, and there is no comparison of them either.
-                w64 => None
+        // Lanes that are half as wide, `t` times.
+        fn cut_down(t: Nat) → Width → Registers → Nat → Nat → Cut {
+            match t {
+                Zero => λ _ a count d => Cut::mk(Nil, a, count, d),
+                Succ(_) with (rest) => λ w a count d => {
+                    let c := half_of(count);
+                    let r := rest(slimmer(w))(from_(d))(c)(d + 2 * c);
+                    Cut::mk(append(narrow_code(pack_for(w), a, count, d), r.code), r.at_, r.count, r.next)
+                }
             }
         }
+
+        // Lanes that are twice as wide: each is next to itself.
+        fn cut_up(t: Nat) → Width → Registers → Nat → Nat → Cut {
+            match t {
+                Zero => λ _ a count d => Cut::mk(Nil, a, count, d),
+                Succ(_) with (rest) => λ w a count d => {
+                    let r := rest(wider(w))(from_(d))(2 * count)(d + 2 * (2 * count));
+                    Cut::mk(append(pairs_code(w, a, a, d, count), r.code), r.at_, r.count, r.next)
+                }
+            }
+        }
+
+        fn recut(w, to: Width, a: Registers, count, d: Nat) → Cut { way(leb(steps(w), steps(to)), cut_down(std::num::nat::sub(steps(to), steps(w)))(w)(a)(count)(d), cut_up(std::num::nat::sub(steps(w), steps(to)))(w)(a)(count)(d)) }
 
         // The lowest bits of register `q`, one for each byte that belongs to one of the `n` lanes.
         fn part_code(n, x, q, d: Nat) → List<WordIns> {

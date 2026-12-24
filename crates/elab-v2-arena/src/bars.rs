@@ -110,15 +110,17 @@ impl Arena {
     /// Two proofs in bars of the same thing. They are equal. If one has holes
     /// or open universes, the other can still tell what they are.
     pub(super) fn compare_proofs(&mut self, module: &Module, a: E, b: E, d: usize, defer: bool) -> Result<()> {
-        if self.unsolved(a)? + self.unsolved(b)? == 0 && self.knows_levels(a)? && self.knows_levels(b)? { return Ok(()) }
+        let holes = self.unsolved(a)? + self.unsolved(b)?;
+        if holes == 0 && self.knows_levels(a)? && self.knows_levels(b)? { return Ok(()) }
         let outer = std::mem::replace(&mut self.within_bars, true);
         let mark = self.mark();
         let result = self.compare(module, a, b, d + 1, defer);
         self.within_bars = outer;
         match result {
             Err(e) if e.is_resource_error() => Err(e),
-            // Something else has to fill them.
-            Err(_) if self.trying => Err(calls::UNDECIDED.into()),
+            // Something else has to fill them. If only a universe is open and the proofs
+            // differ, the other one says nothing about it.
+            Err(e) if self.trying && (holes != 0 || e.message == calls::UNDECIDED) => Err(calls::UNDECIDED.into()),
             Err(_) => { self.rollback(mark); Ok(()) }
             Ok(()) => Ok(()),
         }
