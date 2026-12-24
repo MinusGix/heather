@@ -1114,7 +1114,7 @@ namespace Native {
         let free_ones := those(a.keeps, λ p => free(hs, again, p));
         let more := larger(missing_, sub(len(living), len(free_ones)));
         let out := append(lost, last_ones(could, more));
-        let room := leb(missing_, len(could));
+        let room := leb(missing_, Succ(len(could)));
         λ k => way(within(k, out), Liking::slot, way(within(k, through), Liking::one_of(a.keeps), way(and_then(room, and_then(Bool::not(has_register(k)), within(k, used))), Liking::register, Liking::stay)))
     }
 
