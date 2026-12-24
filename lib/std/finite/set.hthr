@@ -150,6 +150,8 @@ namespace FinSet<A: Compare> {
         ext(λ a => by ground(has_union(s - t, s & t, a), has_diff(s, t, a), has_inter(s, t, a)))
     }
 
+    theorem empty_le(s: FinSet<A>): empty <= s { λ a none => by ground() }
+
     theorem le_refl(s: FinSet<A>): s <= s { λ a h => h }
 
     theorem le_trans({ s, t, u: FinSet<A> }, h: s <= t, g: t <= u): s <= u { λ a m => g(a, h(a, m)) }
@@ -162,9 +164,13 @@ namespace FinSet<A: Compare> {
 
     theorem union_le({ s, t, u: FinSet<A> }, h: s <= u, g: t <= u): s | t <= u { λ a m => by ground(has_union(s, t, a), h(a), g(a)) }
 
+    theorem union_mono({ s, t, u, w: FinSet<A> }, h: s <= u, g: t <= w): s | t <= u | w { λ a m => by ground(has_union(s, t, a), has_union(u, w, a), h(a), g(a)) }
+
     theorem inter_le_left(s, t: FinSet<A>): s & t <= s { λ a h => by ground(has_inter(s, t, a)) }
 
     theorem inter_le_right(s, t: FinSet<A>): s & t <= t { λ a h => by ground(has_inter(s, t, a)) }
+
+    theorem diff_le(s, t: FinSet<A>): s - t <= s { λ a h => by ground(has_diff(s, t, a)) }
 
     theorem le_inter({ s, t, u: FinSet<A> }, h: u <= s, g: u <= t): u <= s & t { λ a m => by ground(has_inter(s, t, a), h(a), g(a)) }
 

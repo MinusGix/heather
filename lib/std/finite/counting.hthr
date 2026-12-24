@@ -66,6 +66,16 @@ namespace FinSet<A: Compare> {
             by ground(h(a), has_diff(t, s, a), out)
         })
     }
+
+    theorem size_lt({ s, t: FinSet<A> }, h: s <= t, more: ¬(t <= s)): s.size() < t.size() {
+        if small: s.size() < t.size() { small } else {
+            have same: s = t := eq_of_size(h, by omega);
+            match more({
+                rw(same);
+                le_refl(t)
+            }) {}
+        }
+    }
 }
 
 // Images, and the pigeonhole principle.
