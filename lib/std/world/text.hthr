@@ -2,7 +2,6 @@
 // are letters is a question for `std::text::utf8`.
 export import std::word;
 export import std::data::list::list;
-export import std::data::list::equal;
 
 fn Text → Sort { List<u8> }
 

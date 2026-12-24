@@ -17,7 +17,7 @@ fn small_low_byte(x, y: u64) → u64 {
 ```
 
 With jumps, the optimizer leaves out `& 255`, since both words are below 100 there. [A choice](../docs/native/compiler-design.md#a-choice-in-place-of-a-jump) computes `(x + y) & 255` before anybody has tested,
-so the `&` stays. That is one instruction more for two jumps less. `heather build --missing-facts` also says that `(x + y) <= 255` isn't known, though the source tests more than that.
+so the `&` stays. That is one instruction more for two jumps less. `heather build --report` also says that `(x + y) <= 255` isn't known, though the source tests more than that.
 
 ## Why
 

@@ -2,6 +2,7 @@
 // elements, `xs.distinct()`. Finite sets and the keys of finite maps are such lists.
 export import self::sorted;
 import std::core::condition;
+import std::core::loop;
 import std::tactic::ground;
 
 // Whether `a` is in a list, as a value that `if` can test.
@@ -50,7 +51,7 @@ namespace List<A: Compare> {
     theorem has_head(xs: List<A>, a, other: A): xs.has(a) = true → xs.has(head_or(xs, other)) = true {
         match xs {
             Nil => λ none => impossible_ft(none),
-            Cons(x, t) => λ _ => (has_iff_mem([x, ..t], x)).mpr(Inl(Refl()))
+            Cons(x, t) => λ _ => has_iff_mem([x, ..t], x).mpr(Inl(Refl()))
         }
     }
 
@@ -61,7 +62,7 @@ namespace List<A: Compare> {
         }
     }
 
-    theorem has_append(xs, ys: List<A>, a: A): append(xs, ys).has(a) = (xs.has(a) || ys.has(a)) {
+    theorem has_append(xs, ys: List<A>, a: A): (xs ++ ys).has(a) = (xs.has(a) || ys.has(a)) {
         match xs {
             Nil => Refl(),
             Cons(x, t) with (ih) => by ground(ih)
@@ -82,11 +83,11 @@ namespace List<A: Compare> {
         }
     }
 
-    theorem insert_new_lt({ x, y: A }, h: x < y, t: List<A>): [y, ..t].insert_new(x) = [x, y, ..t] { trans(_, _, _, Condition::skipped(A.ne_of_lt(h)), Condition::taken(A.le_of_lt(h))) }
+    theorem insert_new_lt({ x, y: A }, h: x < y, t: List<A>): [y, ..t].insert_new(x) = [x, y, ..t] { chain(Condition::skipped(A.ne_of_lt(h)), Condition::taken(A.le_of_lt(h))) }
 
     theorem insert_new_eq({ x, y: A }, h: x = y, t: List<A>): [y, ..t].insert_new(x) = [y, ..t] { Condition::taken(h) }
 
-    theorem insert_new_gt({ x, y: A }, h: y < x, t: List<A>): [y, ..t].insert_new(x) = [y, ..t.insert_new(x)] { trans(_, _, _, Condition::skipped(λ e => A.ne_of_lt(h, sym(_, _, e))), Condition::skipped(A.not_le_of_lt(h))) }
+    theorem insert_new_gt({ x, y: A }, h: y < x, t: List<A>): [y, ..t].insert_new(x) = [y, ..t.insert_new(x)] { chain(Condition::skipped(λ e => A.ne_of_lt(h, flip(e))), Condition::skipped(A.not_le_of_lt(h))) }
 
     theorem has_distinct(xs: List<A>, a: A): xs.distinct().has(a) = xs.has(a) {
         match xs {
@@ -120,9 +121,9 @@ namespace Increasing<A: Compare> {
                 have later: (y < x → ∀ z: A, Mem(z, t.insert_new(x)) → y < z) := λ lt z m => {
                     have there: [x, ..t].has(z) = true := {
                         rw(-List::has_insert_new(t, x, z));
-                        (List::has_iff_mem(t.insert_new(x), z)).mpr(m)
+                        List::has_iff_mem(t.insert_new(x), z).mpr(m)
                     };
-                    match (List::has_iff_mem([x, ..t], z)).mp(there) {
+                    match List::has_iff_mem([x, ..t], z).mp(there) {
                         Inl(e) => {
                             rw(e);
                             lt
@@ -156,7 +157,7 @@ namespace Increasing<A: Compare> {
     }
 
     theorem head_new({ x: A }, { t: List<A> }, h: Increasing([x, ..t])): t.has(x) = false {
-        Condition::is_false(t.has(x), λ again => A.lt_irrefl(x, h.fst(x, (List::has_iff_mem(t, x)).mp(again))))
+        Condition::is_false(t.has(x), λ again => A.lt_irrefl(x, h.fst(x, List::has_iff_mem(t, x).mp(again))))
     }
 
     // In such a list, `count` says no more than `has`.
@@ -257,14 +258,14 @@ theorem List::nodup_rev<A>(xs: List<A>): NoDup(xs) → NoDup(rev(xs)) {
     }
 }
 
-theorem List::nodup_later<A>(xs, ys: List<A>): NoDup(append(xs, ys)) → NoDup(ys) {
+theorem List::nodup_later<A>(xs, ys: List<A>): NoDup(xs ++ ys) → NoDup(ys) {
     match xs {
         Nil => λ h => h,
         Cons(_, _) with (ih) => λ h => ih(h.snd)
     }
 }
 
-theorem List::nodup_apart<A>(xs, ys: List<A>, x: A): NoDup(append(xs, ys)) → Mem(x, xs) → ¬Mem(x, ys) {
+theorem List::nodup_apart<A>(xs, ys: List<A>, x: A): NoDup(xs ++ ys) → Mem(x, xs) → ¬Mem(x, ys) {
     match xs {
         Nil => λ _ none => match none {},
         Cons(z, t) with (ih) => λ h m there => match m {

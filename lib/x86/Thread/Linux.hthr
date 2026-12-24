@@ -166,6 +166,8 @@ namespace Linux {
             Request::open(first_text(texts))
         } else if beq(number, bv(3, 64)) {
             Request::close(rdi)
+        } else if beq(number, bv(228, 64)) {
+            Request::time(rdi)
         } else if beq(number, bv(231, 64)) {
             Request::exit(rdi)
         } else {

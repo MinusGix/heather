@@ -6,6 +6,7 @@
 //   args: List<Text>    the arguments, without the name of the program
 //   input: &mut R       what is typed, or comes from the program before     `R: Read`
 //   out: &mut W         the terminal, or the program after                  `W: Write`
+//   terminal: &mut T    both of these as one thing, to talk with someone    `T: Terminal`
 //   errors: &mut E      the terminal                                        `E: Write`
 //   disk: &mut D        the files                    `D: Files<F>`, or `D: Drafts<F>`
 //   clock: &mut C       the time                                            `C: Clock`
@@ -17,6 +18,8 @@ import self::text;
 import self::error;
 import self::write;
 import self::read;
+import self::terminal;
+import self::console;
 import std::word;
 import std::core::condition;
 import std::tactic::bv_decide;
@@ -35,7 +38,7 @@ fn run<R: Fetch, W: Attempts, X>(program: Program<Input<R>, Buffered<Careful<W>>
     let mut input := Input::new(input);
     let mut writes := writer(out);
     let status := program.main(&mut input, &mut writes, &mut others);
-    let status := match input.close {
+    let status := match input.trouble {
         None => status,
         Some(_) => worse(status),
     };
@@ -63,7 +66,7 @@ theorem zero_says<R: Fetch, W: Attempts, X>(program: Program<Input<R>, Buffered<
     let mut after := others;
     let said := program.main(&mut from, &mut writes, &mut after);
     let status := run(program, input, &mut out, &mut others);
-    status = 0 → said = 0 ∧ from.close = None ∧ W.text(out) = writes.close.text
+    status = 0 → said = 0 ∧ from.trouble = None ∧ W.text(out) = writes.close.text
 } {
     rw(run);
     match program.main(Input::new(input), writer(out), others) {
@@ -72,7 +75,7 @@ theorem zero_says<R: Fetch, W: Attempts, X>(program: Program<Input<R>, Buffered<
                 (writes, _) => {
                     match writes.close.finish {
                         failed(_, _, _) => λ zero => absurd_of(zero, worse_is_not_zero(_)),
-                        complete(_, whole) => match from.close {
+                        complete(_, whole) => match from.trouble {
                             Some(_) => λ zero => absurd_of(zero, worse_is_not_zero(_)),
                             None => λ zero => ⟨zero, Refl(), whole⟩,
                         },
@@ -102,5 +105,50 @@ theorem zero_means_all<R: Fetches, W: Attempts, X>(program: Program<Input<R>, Bu
         rw(read) in fine;
         rw(-Input::reads_all(input, fine));
         chain(arrived, writer_text(wrote))
+    }
+}
+
+// # At a terminal
+// The same for a `main` that talks with someone.
+struct Conversation<T, X> {
+    main: &mut T → &mut X → u8,
+}
+
+fn talk<F: TwoWay, X>(program: Conversation<Console<F>, X>, file: &mut F, others: &mut X) → u8 {
+    let mut terminal := Console::new(file);
+    let status := program.main(&mut terminal, &mut others);
+    let status := match terminal.trouble {
+        None => status,
+        Some(_) => worse(status),
+    };
+    match terminal.finish {
+        complete(after, _) => {
+            file := after;
+            status
+        },
+        failed(after, _, _) => {
+            file := after;
+            worse(status)
+        },
+    }
+}
+
+// If the status is 0, then all that `main` said is on the screen.
+theorem talk_says<F: TwoWay, X>(program: Conversation<Console<F>, X>, file: F, others: X): {
+    let mut terminal := Console::new(file);
+    let mut after := others;
+    let said := program.main(&mut terminal, &mut after);
+    let status := talk(program, &mut file, &mut others);
+    status = 0 → said = 0 ∧ terminal.trouble = None ∧ F.text(file) = on_screen(terminal.said)
+} {
+    rw(talk);
+    match program.main(Console::new(file), others) {
+        (said, (terminal, _)) => match terminal.finish {
+            failed(_, _, _) => λ zero => absurd_of(zero, worse_is_not_zero(_)),
+            complete(_, whole) => match terminal.trouble {
+                Some(_) => λ zero => absurd_of(zero, worse_is_not_zero(_)),
+                None => λ zero => ⟨zero, Refl(), whole⟩,
+            },
+        },
     }
 }
