@@ -130,6 +130,13 @@ I compared it with the same program where a proof says that there is room, so th
 I would keep the first until something is measured, and nothing waits for the others. What helps now is to know that a way is rare, so that its code can go to the end of the routine. That is a hint, and no theorem needs it. It could be a list of ways in `Convention`.
 *Is the number in `rax` fine for a way that is nearly never taken, or do you want to give it a form of its own now, before many routines have it? And where should the hint "this way is rare" go?*
 
+**The answer: keep the number in `rax`** (2026-12-24). It works today with its proof, and nothing in `Code` says how the way comes back. So another form later changes `Convention`, and the proofs of calls and returns, but no routine and nothing before machine code.
+Two of the three instructions are the test and the jump, which run as one step. I would look again when a loop that pushes is measured and they show, and the carry flag would then be the first to try. The second address to return to I would leave alone: it makes the theorem about calls harder, for one or two instructions.
+
+**The hint goes into `Convention`,** as a list of rare ways. A routine and all its callers read it already, so both can put the code for such a way at the end. No test will look at the list and no theorem will need it, so a wrong hint costs time and nothing else.
+Only ways to return need it. A block inside a routine from which every path leaves by a rare way is rare itself, and the planner can find that, because it goes through the code from the end to the start anyway.
+None of this is built yet. Today the pieces of a routine lie in the order in which the reader puts them.
+
 **Optimizer.** The heap is a value like others in this code. It goes into a call and comes out of it, so no call can move over another one, and your theorem holds as it is: the improved routine returns what the old one did, on the same way.
 But that also forbids something that we want. If nobody uses the second box, its call should go. Then the heap that comes back is another one, and with little memory the way is another one too: "done" where it was "ran out". There are two places for it:
 
