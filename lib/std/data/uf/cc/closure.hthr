@@ -39,8 +39,6 @@ namespace Follows {
     }
 }
 
-theorem lt_zero(m: ℕ, h: m < 0): Empty { by omega }
-
 namespace IncrementalCC {
     theorem visit_unknown<R>(s: IncrementalCC<R>, derive: CCCong → R, i: ℕ, none: s.tables.app(i) = None): cc_visit(s, derive, i) = s { by ground(cc_visit, CCTables::app, none) }
 
@@ -254,7 +252,10 @@ namespace IncrementalCC {
 
     theorem rounds_end<R>(fuel: ℕ, { n: ℕ }, { s: IncrementalCC<R> }, { given: List<UfEdge<R>> }, right: Right(n, s, given, Nil), derive: CCCong → R, enough: tops(uf_find(s.uf()), n) < fuel): Closed(n, s, given, cc_rounds(fuel, derive, s)) {
         match fuel generalizing (s, right, enough) {
-            0 => false_elim(lt_zero(_, enough)),
+            0 => {
+                have no: Empty := by omega;
+                false_elim(no)
+            },
             k + 1 with (ih) => match work: s.tables.pending {
                 Nil => ⟨right, Refl(), work⟩,
                 Cons(i, rest) => {
