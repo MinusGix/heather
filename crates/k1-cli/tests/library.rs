@@ -70,7 +70,7 @@ const RESULTS: &[(&str, &str, &str)] = &[
         list_join_assoc option_join_assoc nat_comp_example"),
     ("std", "std::data", "XorFilter::no_false_negatives uf_find_is_root uf_find_compress_valid uf_union_parents \
         eg_close_agrees eg_preview_spec eg_winner_minimum eg_advance_exact cc_undo_restore cc_close_connected_sound \
-        cc_rollback_close fenwick_range_sum_spec seg_lookup_modify_other seg_query_modify TreeMap::get_insert \
+        cc_rollback_close FenwickTree::prefix_add FenwickTree::prefix_of nth_window nth_put_window seg_lookup_modify_other seg_query_modify TreeMap::get_insert \
         TreeMap::get_remove TreeMap::to_map_insert TreeMap::to_map_remove TreeMap::depth_bound \
         TrieMap::ext TrieMap::to_map_insert TrieMap::to_map_merge TrieMap::to_map_intersect TrieMap::to_map_difference \
         TrieMap::get_starting_with TrieMap::longest_is_longest \
