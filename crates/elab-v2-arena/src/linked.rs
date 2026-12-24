@@ -79,6 +79,18 @@ impl Module {
         Ok(())
     }
 
+    /// Remember that a `spec fn` is only for proofs, so that `read` makes no
+    /// code of it. An import brings its own rows.
+    pub(super) fn mark_spec(&mut self, ast: &s::Ast<'_>, root: s::DeclId) -> Result<()> {
+        let s::Item::Fn(h, ..) = &ast[root].kind.item else { return Ok(()) };
+        if self.importing || Self::modifier(ast, root) != Some("spec") { return Ok(()) }
+        let head = self.qualified(ast[h.name.kind]);
+        let decl_id = self.resolve_global(&head, "expected the `spec fn`")?;
+        self.registrations.spec.push(decl_id);
+        self.delta.entries.push(RegistryRow { table: "spec".into(), payload_hash: sha::digest(head.as_bytes()), head: head.into(), decl_id, priority: 0 });
+        Ok(())
+    }
+
     pub(super) fn link(&mut self, ast: &s::Ast<'_>, op: s::Name, path: &[s::Name]) -> Result<()> {
         let op = ast[op.kind];
         ensure(matches!(op, "+" | "-" | "*" | "/" | "%" | "<" | "<=" | "==" | "!" | "&&" | "||" | "≫" | "∘")

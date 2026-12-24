@@ -37,7 +37,7 @@ fn check(args: &Args, out: Option<&str>) -> Result<(), String> {
     }
     let cache = args.get("--cache").map(Path::new);
     // Shared by all files that are in no project.
-    let workspace = Workspace::new(cache)?;
+    let workspace = Workspace::new(cache, None)?;
     let cached = cache.is_some() || work.iter().any(|work| work.project.is_some());
     let mut seen = HashSet::default();
     let mut axioms = Vec::new();
@@ -61,7 +61,7 @@ fn check(args: &Args, out: Option<&str>) -> Result<(), String> {
     }
     for (work, files) in graphs {
         let path = &work.files[0];
-        let kept = work.cache().filter(|_| cache.is_none()).map(|dir| Workspace::new(Some(&dir))).transpose()?;
+        let kept = work.cache().filter(|_| cache.is_none()).map(|dir| Workspace::new(None, Some(dir))).transpose()?;
         let workspace = kept.as_ref().unwrap_or(&workspace);
         if let Some(out) = out {
             check_output(out, files.iter().map(|f| f.path.as_path()))?
