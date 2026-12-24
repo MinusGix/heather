@@ -6,6 +6,7 @@
 import std::core;
 import std::num;
 import std::word;
+import std::data::bitvec::facts;
 import std::data::bitvec::ring;
 import std::data::bitvec::count;
 import std::data::bitvec::bits;
@@ -216,6 +217,10 @@ namespace Native {
                 }
             }
 
+            rule theorem at_most_self(w: Width, x: BitVec(bits(w))): BitVec::unsigned_le_bit(x, x) == true { leb_true(_, _, le_refl(_)) }
+
+            rule theorem below_self(w: Width, x: BitVec(bits(w))): BitVec::unsigned_lt_bit(x, x) == false { reflected_false(_, leb_reflects(Succ(x.toNat()), x.toNat()), by omega) }
+
             rule theorem equal_shifted(w: Width, x, b, c: BitVec(bits(w)), kb: Constant(b), kc: Constant(c)): BitVec::eq_bit(x + b, x + c) == BitVec::eq_bit(b, c) {
                 match w generalizing (x, b, c) {
                     _ => by bv_decide
@@ -293,6 +298,25 @@ namespace Native {
                     _ => by bv_decide
                 }
             }
+
+            // Steps that keep a value below another.
+            rule theorem next_at_most(w: Width, x, z: BitVec(bits(w)), h: x < z): BitVec::unsigned_le_bit(x + 1, z) == true {
+                match w generalizing (x, z, h) {
+                    _ => by bv_decide
+                }
+            }
+
+            rule theorem less_at_most(w: Width, x, c, z: BitVec(bits(w)), kc: Constant(c), h: c <= x, b: x <= z): BitVec::unsigned_le_bit(x - c, z) == true {
+                match w generalizing (x, c, z, h, b) {
+                    _ => by bv_decide
+                }
+            }
+
+            rule theorem shifted_at_most(w: Width, x, z, k: BitVec(bits(w)), hk: BitVec::toNat(k) < bits(w), b: x <= z): BitVec::unsigned_le_bit(x >> BitVec::toNat(k), z) == true { leb_true(_, _, le_trans(_, _, _, shifted_low(bits(w), x, _), b)) }
+
+            // A place in the middle of two, as a binary search has it. It is below what the upper one
+            // is below.
+            rule theorem middle_at_most(w: Width, x, y, z, k: BitVec(bits(w)), hk: BitVec::toNat(k) < bits(w), h: x < y, b: y <= z): BitVec::unsigned_le_bit(x + ((y - x) >> BitVec::toNat(k)), z) == true { leb_true(_, _, le_trans(_, _, _, middle_low(bits(w), x, y, _, h), b)) }
 
             rule theorem signed_below(w: Width, x, y: BitVec(bits(w)), hx: x <= BitVec::all_ones() >> 1, hy: y <= BitVec::all_ones() >> 1): BitVec::signed_lt_bit(x, y) == BitVec::unsigned_lt_bit(x, y) {
                 match w generalizing (x, y, hx, hy) {

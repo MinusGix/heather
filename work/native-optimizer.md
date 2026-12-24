@@ -16,7 +16,6 @@ On the test programs, compiled code does everything that `gcc -O2` does without 
 
 ## Remaining
 - A fact that is proved in the source counts where the program says `proved(h)`. The reader could add `known` for each hypothesis by itself (question 301).
-- Nothing is known at the start of a loop's round ([[dataflow-checked-fixpoints]]).
 - 64-bit divisions by a constant stay divisions (question 300).
 - Overwritten stores stay ([[bytes-level-passes]]).
 - The report doesn't name rules, or the place in the source ([[optimizer-rules-as-theorems]]).
@@ -28,9 +27,9 @@ On the test programs, compiled code does everything that `gcc -O2` does without 
 Questions 300 to 304 at the end of [the design](../docs/native/compiler-design.md#19-open-questions), each with a recommendation.
 
 ## Resume
-What holds in every round, with `hi <= n` in `lower_bound` as the example. Then stores that are overwritten, and then names and places in the report.
+Stores that are overwritten, and then names and places in the report.
 
 ## Handoff
-- `lib/native/optimize/`: `graph` to `grow` are the e-graph, `walk` the one pass with its theorem, `planner` and `steps` the guesses, `standard` and its neighbours the rules, `missing` the report.
+- `lib/native/optimize/`: `graph` to `grow` are the e-graph, `walk` the one pass with its theorem, `planner`, `steps` and `guesses` what it tries, `holding` what is known in every round of a loop, `standard` and its neighbours the rules, `missing` the report.
 - `crates/elab-v2-arena/src/tactics/read/rule.rs` makes a rule from a theorem.
 - [[wire-writes-equal-terms]] makes `print` hang on files with equal functions, and [[read-two-divisions-of-words]] came up on the way.

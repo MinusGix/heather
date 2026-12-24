@@ -51,6 +51,13 @@ namespace Native {
             }
         }
 
+        fn compares(o: Op) → Bool {
+            match o {
+                compare(_, _) => true,
+                _ => false
+            }
+        }
+
         fn tables(o: Op) → Bool {
             match o {
                 data(_, _) => true,
@@ -82,7 +89,15 @@ namespace Native {
 
         theorem memcpy_less: (before(work, memcpy_native), after(work, memcpy_native)) == ((0, 4), (0, 4)) { Refl() }
 
-        theorem lower_bound_less: (before(work, lower_bound_native), after(work, lower_bound_native)) == ((0, 36), (0, 8)) { Refl() }
+        theorem lower_bound_less: (before(work, lower_bound_native), after(work, lower_bound_native)) == ((0, 36), (0, 7)) { Refl() }
+
+        // `hi <= n` holds at the start of every round, so the test is gone.
+        theorem lower_bound_tests: (before(compares, lower_bound_native), after(compares, lower_bound_native)) == ((0, 12), (0, 2)) { Refl() }
+
+        theorem both_ends_tests: (before(compares, both_ends_native), after(compares, both_ends_native)) == ((0, 8), (0, 1)) { Refl() }
+
+        // Here it holds only in the first one.
+        theorem wanders_tests: (before(compares, wanders_native), after(compares, wanders_native)) == ((0, 6), (0, 2)) { Refl() }
 
         theorem crc32_less: (before(work, crc_native), after(work, crc_native)) == ((2, 9), (1, 10)) { Refl() }
 

@@ -16,6 +16,7 @@ import self::places;
 import self::entering;
 import self::plan;
 import self::steps;
+import self::guesses;
 
 namespace Native {
     namespace Optimize {
@@ -471,19 +472,19 @@ namespace Native {
         }
 
         // A loop of which no round leads to another is one round.
-        fn noted_loop(k: Nat, us: List<Ty>, starts: List<Nat>, s: Same, n: Option<Nat>, more: List<Nat> → List<Early> → More(us), body: Notes) → Notes {
+        fn noted_loop(k: Nat, us: List<Ty>, starts: List<Nat>, s: Same, n: Option<Nat>, more: List<Nat> → List<Early> → More(us), guesses: List<Guess(us)>, body: Notes) → Notes {
             let outer = Places::below(k, body.live);
             let live = Places::merge(Places::all_of(starts))(outer);
             let jumps = to_others(body.jumps);
             let again = len(to_first(body.jumps));
             match rounds_written(again, body.size, n) {
-                Some(n) => Notes::mk(live, times(n + 1, jumps), std::num::nat::mul(n, body.size), body.tests, |after| Plan::loop(us, outer, s.found, Nil, no_more(us), n + 1, 0, body.plan(after))),
+                Some(n) => Notes::mk(live, times(n + 1, jumps), std::num::nat::mul(n, body.size), body.tests, |after| Plan::loop(us, outer, s.found, Nil, no_more(us), Nil, n + 1, 0, body.plan(after))),
                 None => {
                     let splits = chosen(s.tests)(body.size);
                     let copies = pow(2, len(splits));
                     Notes::mk(live, times(copies, jumps), std::num::nat::mul(copies, body.size), false, |after| {
                         let around = Places::merge(after)(outer);
-                        Plan::loop(us, outer, s.found, splits, more(around, s.found), one_of(same(again, 0), 1, 0), 0, body.plan(around))
+                        Plan::loop(us, outer, s.found, splits, more(around, s.found), guesses, one_of(same(again, 0), 1, 0), 0, body.plan(around))
                     })
                 }
             }
@@ -503,7 +504,7 @@ namespace Native {
                 block(_, us, vs, _, _) with (first, then) => |twice, known| noted_block(us.size, twice, known, first(twice, known), then, unknown_as(vs)),
                 repeat(outs, us, vs, start, c) with (body) => |twice, known| {
                     let starts = numbers(us, vs)(start);
-                    noted_loop(us.size, vs, starts, same_each_round(_, us, vs, c), rounds_left(_, _, c)(all_made(map(starts, made_at(known)))(known)), |around, found| steps_of(before_loop(known), places_kept(known, around) + words_kept(found), outs, us, vs, c), body(twice, all_made(unknown_as(vs))(known)))
+                    noted_loop(us.size, vs, starts, same_each_round(_, us, vs, c), rounds_left(_, _, c)(all_made(map(starts, made_at(known)))(known)), |around, found| steps_of(before_loop(known), places_kept(known, around) + words_kept(found), outs, us, vs, c), guesses_for(_, us, vs, c), body(twice, all_made(unknown_as(vs))(known)))
                 },
                 call(outs, us, f, xs, ls) => |_, _| Notes::mk(Places::all_of(numbers(us, f.params)(xs)), call_jumps(outs, f.ways)(ls), 1, false, |_| Plan::simple)
             }

@@ -692,7 +692,7 @@ Operations without the constants, which are mostly part of an instruction. The f
 | `memchr` | 1 + 8 | 0 + 4 | 124 | 58 |
 | `memcmp` | 5 + 8 | 0 + 7 | 158 | 83 |
 | `memcpy` | 0 + 4 | 0 + 4 | 47 | 39 |
-| `lower_bound` | 0 + 36 | 0 + 8 | 454 | 77 |
+| `lower_bound` | 0 + 36 | 0 + 7 | 454 | 64 |
 | `sort` | 0 + 56 | 0 + 12 | *refused* | 106 |
 | `crc32` | 2 + 9 | 1 + 10 | | 73, and the table |
 | `fill_sum`, with `a * b + 7` in its loop | 0 + 14 | 2 + 5 | | |
@@ -737,7 +737,7 @@ round keeps the relation and both leave together.
 | Buffer fields in registers | those fields as values | writing them back gives the buffer |
 | Strength reduction | one more value `j` | `j = 4 * i` |
 | Work moved out | nothing: it is computed before | it is what the round would compute |
-| A check moved out | nothing | a fact, such as `i <= n` |
+| A check that always holds | nothing | the check, such as `i <= n` |
 | Unrolling | nothing | one round here is two there |
 | Vectors | wider values | each lane is one round |
 | Two loops into one | both states | each is where it was |
@@ -763,6 +763,24 @@ This uses the rounds that may stand before a loop. The plan only guesses their n
 carry them. Nothing says how they step: three rules bring constants to the outside, so the graph finds out that `(k + 1) * 32 + j` is `(k * 32 + j) + 32`, and that this is cheaper. It costs a register, so
 the plan does it only for a line that saves a product or two operations, in a loop with no other loop or call in it, and while at most eight values are kept. In the race's `matmul` there are more, so the line stays
 as it was. It would pay there too, if the machine stage saved a register around the loop and not in each round.
+
+**What holds in every round is built** ([holding.hthr](../../lib/native/optimize/holding.hthr)). `lower_bound` has `hi <= n` as a test in its loop. It holds at the start, and each round keeps it, so it is gone from the new loop.
+Three steps do this:
+
+1. The plan guesses. The candidates are the tests in the loop that compare values a round starts with, values from before the loop, and constants. The first four count.
+2. The walk tries each guess, one after the other: is it known at the start? If one round is written that knows it, is it known at each jump to the next? This writes the body once and throws it away.
+3. The loop is written with the guesses that passed. Each round begins by telling the graph that they are true.
+
+*What came out better than planned:* the trial isn't proved, and needs no proof. The new loop may only be entered where the graph knows its facts. At a jump where it doesn't know them, the ordinary loop goes on, written there. So the
+theorem is about any guess at all, and a bad one costs code and can't make the program wrong. There is no fixpoint, no order of facts and nothing to check about them. It is the theorem about related states,
+with "and the facts hold" added to the relation. A loop without facts is the case of none.
+
+Whether a round keeps a fact is a question about its steps, so rules answer it, for example `x + 1 <= z` if `x < z`, and `x + ((y - x) >> k) <= z` if `x < y` and `y <= z`, for the middle in a binary search. Anyone can add
+such rules. [loops.hthr](../../lib/native/examples/loops.hthr) has `both_ends`, where two places come closer to each other, and `wanders`, where the guess holds at the start only and the test stays.
+
+*What it costs:* a look through the body for each candidate that is known before the loop. In this look, loops inside don't try guesses of their own, so the work grows with the depth of the loops and doesn't double with each.
+
+*What it doesn't find:* a fact that no test in the loop says, and two facts of which each needs the other.
 
 The theorem also covers several rounds in one when their number isn't known. No plan asks for it yet, since a model of the processor should say when it pays.
 
