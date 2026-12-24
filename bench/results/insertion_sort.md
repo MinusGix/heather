@@ -1,7 +1,7 @@
 # insertion_sort: a short loop inside a loop, on one buffer
 
-2026-12-24 02:13 UTC, commit c6a199d86  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 04:50 UTC, commit 23cbfd8b1  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 A store right after the inner loop can't be read.
@@ -10,15 +10,15 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|
-| 64 | 40.11 (41.78) | 41.57 (44.60) | 46.78 (47.41) |
-| 1,024 | 256.82 (339.63) | 264.84 (377.03) | 348.33 (407.11) |
+| 64 | 43.38 (45.37) | 43.32 (44.25) | 49.94 (50.80) |
+| 1,024 | 264.69 (329.92) | 265.74 (266.85) | 372.00 (416.25) |
 | instructions | 136.55 | 136.55 | 107.39 |
 | bytes of code | 81 | 81 | 84 |
 
 The compiler refuses `insertion_sort`:
 
 ```
-`read` can't make code for `Loop::run(Loop::mk(|x: …| …, |x: …| …), (v5.snd, v5.fst)).fst.items`: this is not there at run time (in `Buffer::set`, used by `Pass::when_bit`, used by `Loop::repeat`, used by `Loop::count_by`, used by `insertion_sort::loop`, used by `insertion_sort`)
+`read` can't make code for `Loop::run(Loop::mk(|x: …| …, |x: …| …), (v5.snd, v5.fst)).fst.items`: this is not there at run time (in `Buffer::set`, used by `Pass::when_bit`, used by `Loop::repeat`, used by `Loop::count_by`, used by `loop`, used by `insertion_sort`)
 ```
 
 ## Heather

@@ -42,7 +42,7 @@ A small change in another area is fine if you say so in the commit. For a large 
 Object files, the kernel review, the scripts, the third step of the notation, and the designs of ownership and memory are in.
 `claude/next` holds what is being tested together before it goes to `master`: matches that know their case (question 60).
 
-1. Reader, then machine code and optimizer. Object files without C are on `master`, and so is the cache key from the sources.
+1. Reader, maps, optimizer and machine code, in whatever order they are tested. Object files without C, each routine once in a file, and the cache key from the sources are on `master`.
 2. The editor (in), then repairs to language features that the change of kernels lost.
 3. The spelling pass over `lib/`. No other branch may have open changes there.
 4. Library work, many threads at once, one folder each.

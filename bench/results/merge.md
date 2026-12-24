@@ -1,7 +1,7 @@
 # merge: three buffers, and two places that move by turns
 
-2026-12-24 02:13 UTC, commit c6a199d86  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 04:50 UTC, commit 23cbfd8b1  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 The buffer goes from one loop to the function that copies the rest, and that can't be read.
@@ -10,16 +10,16 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|
-| 4,096 | 2.70 (2.89) | 1.99 (2.07) | 2.75 (3.30) |
-| 131,072 | 9.40 (10.01) | 8.50 (9.07) | 10.63 (12.50) |
-| 2,097,152 | 10.77 (11.44) | 9.53 (10.25) | 12.09 (13.26) |
+| 4,096 | 2.79 (3.02) | 2.03 (2.12) | 2.70 (3.54) |
+| 131,072 | 11.05 (11.73) | 9.55 (10.70) | 11.73 (13.69) |
+| 2,097,152 | 13.53 (14.44) | 11.27 (13.52) | 12.98 (15.26) |
 | instructions | 12.58 | 11.61 | 13.12 |
 | bytes of code | 193 | 217 | 581 |
 
 The compiler refuses `merge`:
 
 ```
-`read` can't make code for `Loop::run(Loop::mk(|x: …| …, |x: …| …), (….fst, ….snd)).fst.items`: this is not there at run time (in `merge::merge`)
+`read` can't make code for `Loop::run(Loop::mk(|x: …| …, |x: …| …), (….fst, ….snd)).fst.items`: this is not there at run time (in `merge`)
 ```
 
 ## Heather
@@ -127,7 +127,7 @@ L4:
        ·  add rax,rbx
        ·  shl rdx,0x2
        ·  lea rdi,[r13+rax*4+0x0]
-       ·  call 401030 <_init+0x30>
+       ·  call <_init+0x30>
        ·  cmp rbx,rbp
        ·  jae L7
 L5:

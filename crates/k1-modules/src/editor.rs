@@ -131,7 +131,7 @@ struct PinnedUpstream {
 #[derive(PartialEq)]
 struct Start {
     needs: lazy::Needs,
-    scope: Option<HashSet<Symbol>>,
+    scope: Option<Symbols>,
     /// Names of imports that the file declares itself.
     shadowed: BTreeSet<String>,
     derives: bool,
@@ -239,13 +239,14 @@ impl PinnedUpstream {
 
     fn project(&self) -> Result<Project<'_>> {
         let project = project(&self.files)?;
-        project.0.values().try_for_each(|file| file.parse().map(drop))?;
+        let files: Vec<_> = project.0.values().collect();
+        schedule::map(&files, |file| file.parse().map(drop)).into_iter().collect::<Result<()>>()?;
         Ok(project)
     }
 
     /// Run something with the lookup tables for imports, from a fork or from
     /// the first declaration.
-    fn within<T>(&self, text: &str, ast: &s::Ast<'_>, rows: &[String], scope: Option<&HashSet<Symbol>>, fork: Option<Fork>,
+    fn within<T>(&self, text: &str, ast: &s::Ast<'_>, rows: &[String], scope: Option<&Symbols>, fork: Option<Fork>,
         run: impl Fn(usize, &mut Module, &mut dyn Load) -> Result<T>) -> Result<T>
     {
         let project = self.project()?;
