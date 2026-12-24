@@ -39,7 +39,10 @@ inst fn Setoid::equivalence<K: Setoid> → Equivalence<K>(K.same) {
     Equivalence { rel_refl: K.refl, rel_sym: λ x y h => K.symm(h), rel_trans: λ x y z h g => K.trans(h, g) }
 }
 
-theorem Setoid::same_of_eq<K: Setoid>({ x, y: K }, h: x = y): x ≈ y { by rw_then(h, K.refl(y)) }
+theorem Setoid::same_of_eq<K: Setoid>({ x, y: K }, h: x = y): x ≈ y {
+    rw(h);
+    K.refl(y)
+}
 
 // The laws of `+` alone, for a type that has an equality.
 class AddCommMonoid<A: Setoid> extends Zero<A>, Add<A> {
@@ -48,6 +51,8 @@ class AddCommMonoid<A: Setoid> extends Zero<A>, Add<A> {
     add_comm: ∀ x, y: A, x + y ≈ y + x,
     zero_add: ∀ x: A, 0 + x ≈ x,
 }
+
+register rw AddCommMonoid::add_congr;
 
 namespace AddCommMonoid<K: AddCommMonoid> {
     theorem add_zero(x: K): x + 0 ≈ x { K.trans(K.add_comm(x, 0), K.zero_add(x)) }
@@ -76,6 +81,8 @@ class MulMonoid<A: Setoid> extends One<A>, Mul<A> {
     one_mul: ∀ x: A, 1 * x ≈ x,
     mul_one: ∀ x: A, x * 1 ≈ x,
 }
+
+register rw MulMonoid::mul_congr;
 
 // How `*` goes over `+`, from both sides.
 class Distrib<A: Setoid + Add + Mul> {
@@ -115,7 +122,16 @@ namespace Semiring<K: Semiring> {
             m + 1 => sum(m, f) + f(m)
         }
     }
+
+    theorem pow_congr({ x, y: K }, h: x ≈ y, n: Nat): x ^ n ≈ y ^ n {
+        match n {
+            0 => K.refl(1),
+            _ + 1 with (ih) => K.mul_congr(ih, h)
+        }
+    }
 }
+
+register rw Semiring::pow_congr;
 
 class Ring<A> extends Semiring<A>, Neg<A> {
     add_neg: ∀ x: A, x + -x ≈ 0,
@@ -175,3 +191,5 @@ namespace Ring<K: Ring> {
         })
     }
 }
+
+register rw Ring::neg_congr;

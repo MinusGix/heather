@@ -85,6 +85,16 @@ impl Ast<'_> {
     }
 }
 
+/// `?name: T := value;`
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fill {
+    /// How many statements of the block come before it.
+    pub at: usize,
+    pub name: Name,
+    pub ty: Option<ExprId>,
+    pub value: ExprId,
+}
+
 /// Source forms retained alongside the ordinary arena nodes. Consumers that
 /// elaborate only core syntax can check this table before processing a file.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -103,8 +113,11 @@ pub enum Surface {
     Invert(StmtId, Vec<Name>),
     RecordBind(StmtId, Vec<(Name, Name)>),
     Decreasing(ExprId, Name),
-    /// Block tail obligations. True indicates a named decreasing clause.
-    Obligations(ExprId, Vec<(bool, Name, ExprId)>),
+    /// `?name`, whose proof comes later in the block. The tree has the proof
+    /// here, so that is where it is checked.
+    Goal(ExprId, Name),
+    /// The proofs of named goals in a block, or after `apply`.
+    Fills(ExprId, Vec<Fill>),
     Codata(DeclId),
     Generate(DeclId),
     GeneratorCall(DeclId),
@@ -118,7 +131,6 @@ pub enum Surface {
     NamedPattern(PatId, Name),
     RestPattern(PatId),
     Suffices(StmtId, Option<Name>, ExprId),
-    ObligationType(Name, ExprId),
     /// True for the right alternative in a sum constructor.
     Injection(ExprId, bool),
     /// True for monadic destructuring with a left arrow.

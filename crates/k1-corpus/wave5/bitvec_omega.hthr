@@ -9,20 +9,25 @@ theorem lt_extend(a, b, k: Nat, h: a < b): a + k < b + k {
 }
 theorem below_top(x, p, k, top: Nat, h: x < k, hx: x == p, small: k <= top): p < top + 0 {
     let bound: x < top + 0 := by omega;
-    by rewrite(-hx, bound)
+    rw(-hx);
+    bound
 }
 theorem below_top_le(x, p, k, top: Nat, h: x <= k, hx: x == p, small: k < top): p < top + 0 {
     let bound: x < top + 0 := by omega;
-    by rewrite(-hx, bound)
+    rw(-hx);
+    bound
 }
 theorem below_arith(c, p, top: Nat, hc: c == p, bound: p < top + 0): c < top {
     let strict: p < top := by omega;
-    by rewrite(hc, strict)
+    rw(hc);
+    strict
 }
 theorem range_arith(x, q, p, top: Nat, f: x + q == p, h: x < top): p < top + q {
-    by rw_then(-f, lt_extend(x, top, q, h))
+    rw(-f);
+    lt_extend(x, top, q, h)
 }
 theorem sign_add(pa, qa, pb, qb, p, q: Nat, hp: pa + pb == p, hq: qa + qb == q, sa: qa <= pa, sb: qb <= pb): q <= p {
     let bound: qa + qb <= pa + pb := by omega;
-    by rewrite(-hp, -hq, bound)
+    rw(-hp, -hq);
+    bound
 }

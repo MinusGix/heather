@@ -7,6 +7,9 @@
 //! multiples of these polynomials and of the goal's opposite then add up to
 //! something impossible. The proof adds up the facts themselves with theorems
 //! of the library, and `ring` proves that the sum says what the goal says.
+//!
+//! A type with only an `Order` has no `+`. Then the facts are put one after the
+//! other instead: `x < y` and `y <= z` give `x < z`.
 use super::*;
 use super::relation::Reader;
 use crate::solve::Node as S;
@@ -18,6 +21,7 @@ const RING: &str = "std::algebra::ordered_ring";
 const ORDER: &str = "std::algebra::order";
 const LAWS: &[(&str, &str)] = &[
     (ORDER, "Order::le_refl"), (ORDER, "Order::le_of_lt"), (ORDER, "Order::le_of_same"),
+    (ORDER, "Order::le_trans"), (ORDER, "Order::lt_of_lt_of_le"), (ORDER, "Order::lt_of_le_of_lt"),
     (RING, "OrderedRing::add_le"), (RING, "OrderedRing::add_lt_le"),
     (RING, "OrderedRing::le_of_sum"), (RING, "OrderedRing::lt_of_sum"),
     (RING, "OrderedRing::le_of_sums"), (RING, "OrderedRing::lt_of_sums"), (RING, "OrderedRing::false_of_sum"),
@@ -27,11 +31,16 @@ const LAWS: &[(&str, &str)] = &[
 /// A type with its order.
 struct Order {
     carrier: Local,
-    /// The instance, and the class.
-    ring: (Local, Local),
+    /// The instances with their classes: an ordered ring, or a `Setoid` and an
+    /// `Order` for a type without `+`.
+    classes: Vec<(Local, Local)>,
     lt: Local, le: Local, same: Local,
     /// Which of these a relation is, for those seen so far.
     seen: HashMap<Local, Option<Relation>>,
+}
+
+impl Order {
+    fn has_sums(&self) -> bool { self.classes.len() == 1 }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -46,7 +55,7 @@ struct Fact { left: Local, right: Local, strict: bool, proof: Local }
 enum Goal { Lt(Local, Local), Le(Local, Local), Never }
 
 impl crate::Module {
-    pub(crate) fn has_ordered_rings(&self) -> bool { self.library(RING, "OrderedRing::le_of_sum").is_some() }
+    pub(crate) fn has_orders(&self) -> bool { self.library(ORDER, "Order::le_of_lt").is_some() }
 
     /// What `linarith` takes from the library, for a driver that loads on demand.
     pub fn order_names() -> impl Iterator<Item = String> { LAWS.iter().map(|(home, name)| format!("{home}::{name}")) }
@@ -55,7 +64,7 @@ impl crate::Module {
 impl Elab<'_, '_> {
     /// `None` when the goal is not about such a type.
     pub(super) fn ordered_linarith(&mut self, expected: Local, args: &[Node<Arg>], d: usize) -> Result<Option<E>> {
-        if !self.module.has_ordered_rings() { return Ok(None) }
+        if !self.module.has_orders() { return Ok(None) }
         let expected = self.a.beta(expected)?;
         // `linarith((8, h))` is about `Nat`, and has the weights written out.
         if self.a.unsolved(expected)? > 0 || args.iter().any(|a| matches!(self.ast[a.kind.value].kind, X::Tuple(_))) { return Ok(None) }
@@ -85,7 +94,8 @@ impl Elab<'_, '_> {
             }
         }
         for (h, ty) in known { self.facts_in(&mut o, h, ty, 0, &mut facts)?; }
-        let Some(mut r) = self.reader(o.same)? else { return Err(err("linarith needs a ring, and this order has none")) };
+        let mut r = if o.has_sums() { self.reader(o.same)? } else { None };
+        if r.is_none() && o.has_sums() { return Err(err("linarith needs a ring, and this order has none")) }
         let Some(proof) = self.prove_ordered(&mut o, &mut r, expected, &facts, d, 0)? else { return Ok(None) };
         self.kernel_term(proof).map(Some)
     }
@@ -113,18 +123,18 @@ impl Elab<'_, '_> {
         Some((S::Global(make, levels), args.try_into().ok()?))
     }
 
-    fn prove_ordered(&mut self, o: &mut Order, r: &mut Reader, goal: Local, facts: &[Fact], d: usize, depth: usize) -> Result<Option<Local>> {
+    fn prove_ordered(&mut self, o: &mut Order, r: &mut Option<Reader>, goal: Local, facts: &[Fact], d: usize, depth: usize) -> Result<Option<Local>> {
         self.a.tick(depth)?;
         let goal = self.a.beta(goal)?;
-        if self.is_never(goal)? { return self.summed(o, r, Goal::Never, facts, d).map(Some) }
+        if self.is_never(goal)? { return self.shown_by(o, r, Goal::Never, facts, d).map(Some) }
         if !matches!(self.a.get(goal), S::Id(..)) && let Some((relation, x, y)) = self.sides(goal)?
             && let Some(relation) = self.relation(o, relation)? {
             return Ok(Some(match relation {
-                Relation::Lt => self.summed(o, r, Goal::Lt(x, y), facts, d)?,
-                Relation::Le => self.summed(o, r, Goal::Le(x, y), facts, d)?,
+                Relation::Lt => self.shown_by(o, r, Goal::Lt(x, y), facts, d)?,
+                Relation::Le => self.shown_by(o, r, Goal::Le(x, y), facts, d)?,
                 Relation::Same => {
-                    let low = self.summed(o, r, Goal::Le(x, y), facts, d)?;
-                    let high = self.summed(o, r, Goal::Le(y, x), facts, d)?;
+                    let low = self.shown_by(o, r, Goal::Le(x, y), facts, d)?;
+                    let high = self.shown_by(o, r, Goal::Le(y, x), facts, d)?;
                     let both = self.order_field(o, "le_antisymm")?.0;
                     self.a.apply(both, &[x, y, low, high])?
                 }
@@ -170,25 +180,37 @@ impl Elab<'_, '_> {
         Ok(out)
     }
 
-    /// The ordered ring that has this relation.
+    /// The type that has this relation as its order.
     fn order_of(&mut self, relation: Local) -> Result<Option<Order>> {
         let (S::Global(own, ls), args) = self.a.head_args(relation) else { return Ok(None) };
         if self.unpublished(own) { return Ok(None) }
         let ty = self.a.fields(self.module, own, ls, &args)?;
         let ty = self.a.whnf(self.module, ty, 0)?;
         let S::Pi(carrier, _) = self.a.get(ty) else { return Ok(None) };
-        let mark = self.a.mark();
-        let (_, ty) = self.law_at((RING, "OrderedRing::le_of_sum"), carrier)?;
-        let S::Pi(class, _) = self.a.get(ty) else { return Err(err("ordered ring arity")) };
-        let ring = match self.algebra_instance(class) {
-            Ok(ring) => (ring, self.a.zonk(class)?),
-            Err(e) if e.is_resource_error() => return Err(e),
-            Err(_) => { self.a.rollback(mark); return Ok(None) }
-        };
-        let mut o = Order { carrier, ring, lt: carrier, le: carrier, same: carrier, seen: HashMap::default() };
-        (o.lt, o.le, o.same) = (self.order_field(&o, "lt")?.0, self.order_field(&o, "le")?.0, self.order_field(&o, "same")?.0);
-        if self.relation(&mut o, relation)?.is_some() { return Ok(Some(o)) }
-        self.a.rollback(mark);
+        // A ring first, since its facts can also be added up.
+        for (law, count) in [((RING, "OrderedRing::le_of_sum"), 1), ((ORDER, "Order::le_of_lt"), 2)] {
+            if self.module.library(law.0, law.1).is_none() { continue }
+            let mark = self.a.mark();
+            let (_, mut ty) = self.law_at(law, carrier)?;
+            let mut classes = vec![];
+            while classes.len() < count {
+                let S::Pi(class, rest) = self.a.get(ty) else { return Err(err("order arity")) };
+                let found = match self.algebra_instance(class) {
+                    Ok(found) => found,
+                    Err(e) if e.is_resource_error() => return Err(e),
+                    Err(_) => break,
+                };
+                classes.push((found, self.a.zonk(class)?));
+                let rest = self.a.sub(rest, found)?;
+                ty = self.a.whnf(self.module, rest, 0)?;
+            }
+            if classes.len() == count {
+                let mut o = Order { carrier, classes, lt: carrier, le: carrier, same: carrier, seen: HashMap::default() };
+                (o.lt, o.le, o.same) = (self.order_field(&o, "lt")?.0, self.order_field(&o, "le")?.0, self.order_field(&o, "same")?.0);
+                if self.relation(&mut o, relation)?.is_some() { return Ok(Some(o)) }
+            }
+            self.a.rollback(mark);
+        }
         Ok(None)
     }
 
@@ -243,16 +265,106 @@ impl Elab<'_, '_> {
         Ok(())
     }
 
+    /// Prove the goal by a sum of facts, or by a chain of them.
+    fn shown_by(&mut self, o: &Order, r: &mut Option<Reader>, goal: Goal, facts: &[Fact], d: usize) -> Result<Local> {
+        match r {
+            Some(r) => self.summed(o, r, goal, facts, d),
+            None => self.chained(o, goal, facts),
+        }
+    }
+
+    /// A chain of facts from one end of the goal to the other, the shortest one
+    /// there is. One that ends where it started, with a `<` in it, is impossible.
+    fn chained(&mut self, o: &Order, goal: Goal, facts: &[Fact]) -> Result<Local> {
+        // Each term once.
+        let mut ends: Vec<Local> = vec![];
+        let mut at = |el: &mut Self, x: Local| -> Result<usize> {
+            for (i, &y) in ends.iter().enumerate() { if el.same(x, y)? { return Ok(i) } }
+            ends.push(x);
+            Ok(ends.len() - 1)
+        };
+        let mut edges = vec![];
+        for f in facts { edges.push((at(self, f.left)?, at(self, f.right)?)); }
+        // The ends of the goal, and whether the chain needs a `<`.
+        let wanted = match goal {
+            Goal::Lt(x, y) => Some((at(self, x)?, at(self, y)?, true)),
+            Goal::Le(x, y) => Some((at(self, x)?, at(self, y)?, false)),
+            Goal::Never => None,
+        };
+        // The facts of a chain, by their places in `facts`.
+        let chain = |from: usize, to: usize, strict: bool| -> Option<Vec<usize>> {
+            let mut seen = vec![(from, false)];
+            let mut paths = vec![vec![]];
+            let mut next = 0;
+            while next < seen.len() {
+                let (x, below) = seen[next];
+                if x == to && (below || !strict) { return Some(paths.swap_remove(next)) }
+                for (i, &(a, b)) in edges.iter().enumerate() {
+                    let then = (b, below || facts[i].strict);
+                    if a != x || seen.contains(&then) { continue }
+                    seen.push(then);
+                    paths.push([&paths[next][..], &[i]].concat());
+                }
+                next += 1;
+            }
+            None
+        };
+        if let Some((from, to, strict)) = wanted && let Some(path) = chain(from, to, strict) {
+            let (Goal::Lt(x, _) | Goal::Le(x, _)) = goal else { unreachable!() };
+            let Some(f) = self.linked(o, facts, &path)? else { return Ok(self.order_law(o, "le_refl", &[x])?.0) };
+            return Ok(if strict { f.proof } else { self.weaken(o, f)?.proof })
+        }
+        for (i, &(a, b)) in edges.iter().enumerate().filter(|e| facts[e.0].strict) {
+            let Some(mut path) = chain(b, a, false) else { continue };
+            path.insert(0, i);
+            let f = self.linked(o, facts, &path)?.unwrap();
+            let never = self.order_field(o, "lt_irrefl")?.0;
+            let never = self.a.apply(never, &[f.left, f.proof])?;
+            let (relation, x, y) = match goal {
+                Goal::Never => return Ok(never),
+                Goal::Lt(x, y) => (o.lt, x, y),
+                Goal::Le(x, y) => (o.le, x, y),
+            };
+            let goal = self.a.apply(relation, &[x, y])?;
+            let (empty, goal) = (self.a.put(S::Empty(0))?, self.a.shift(goal, 1)?);
+            let motive = self.a.put(S::Lam(empty, goal))?;
+            return self.a.put(S::ElimEmpty(motive, never))
+        }
+        Err(self.not_shown(goal, facts, "chain"))
+    }
+
+    /// The facts on a path, as one.
+    fn linked(&mut self, o: &Order, facts: &[Fact], path: &[usize]) -> Result<Option<Fact>> {
+        let mut all: Option<Fact> = None;
+        for &i in path {
+            let g = facts[i].clone();
+            let Some(f) = all else { all = Some(g); continue };
+            let args = [f.left, f.right, g.right, f.proof, g.proof];
+            let proof = match (f.strict, g.strict) {
+                (true, true) => { let law = self.order_field(o, "lt_trans")?.0; self.a.apply(law, &args)? }
+                (true, false) => self.order_law(o, "lt_of_lt_of_le", &args)?.0,
+                (false, true) => self.order_law(o, "lt_of_le_of_lt", &args)?.0,
+                (false, false) => self.order_law(o, "le_trans", &args)?.0,
+            };
+            all = Some(Fact { left: f.left, right: g.right, strict: f.strict || g.strict, proof });
+        }
+        Ok(all)
+    }
+
     /// Prove the goal by a sum of facts.
     fn summed(&mut self, o: &Order, r: &mut Reader, goal: Goal, facts: &[Fact], d: usize) -> Result<Local> {
         (r.unfold, r.expand, r.atoms, r.known) = (false, true, vec![], vec![]);
         if let Some(proof) = self.sum(o, r, goal, facts, d)? { return Ok(proof) }
         if let Some(Some(proof)) = self.unfolding(r, |el, r| el.sum(o, r, goal, facts, d)) { return Ok(proof) }
+        Err(self.not_shown(goal, facts, "sum"))
+    }
+
+    fn not_shown(&mut self, goal: Goal, facts: &[Fact], how: &str) -> Box<Error> {
         let mut text = match goal {
             Goal::Never => "linarith failed: these don't contradict each other".to_owned(),
             Goal::Lt(x, y) | Goal::Le(x, y) => {
                 let [x, y] = [x, y].map(|x| self.format_number(x));
-                format!("linarith failed: no sum of these gives {x} {} {y}", if matches!(goal, Goal::Lt(..)) { "<" } else { "<=" })
+                format!("linarith failed: no {how} of these gives {x} {} {y}", if matches!(goal, Goal::Lt(..)) { "<" } else { "<=" })
             }
         };
         for f in facts.iter().take(12) {
@@ -261,7 +373,7 @@ impl Elab<'_, '_> {
         }
         if facts.len() > 12 { text += &format!("\n  and {} more", facts.len() - 12); }
         if facts.is_empty() { text = "linarith failed: nothing here says anything about this order".into(); }
-        Err(err(text))
+        err(text)
     }
 
     fn sum(&mut self, o: &Order, r: &mut Reader, goal: Goal, facts: &[Fact], d: usize) -> Result<Option<Local>> {
@@ -370,7 +482,11 @@ impl Elab<'_, '_> {
         Ok(Fact { left, right, strict: f, proof })
     }
 
-    fn order_field(&mut self, o: &Order, name: &str) -> Result<(Local, Local)> { self.class_field(o.ring, name) }
+    fn order_field(&mut self, o: &Order, name: &str) -> Result<(Local, Local)> {
+        let (&last, others) = o.classes.split_last().unwrap();
+        for &class in others { if let Ok(found) = self.class_field(class, name) { return Ok(found) } }
+        self.class_field(last, name)
+    }
 
     /// A theorem about any order or ordered ring, used at this one.
     fn order_law(&mut self, o: &Order, name: &str, args: &[Local]) -> Result<(Local, Local)> {
@@ -384,7 +500,7 @@ impl Elab<'_, '_> {
             let S::Pi(dom, rest) = self.a.get(ty) else { return Err(err(format!("`{name}` arity"))) };
             let x = match i.checked_sub(instances) {
                 Some(i) => args[i],
-                None if law.0 == RING => o.ring.0,
+                None if o.has_sums() == (law.0 == RING) => o.classes[i].0,
                 None => self.algebra_instance(dom)?,
             };
             f = self.a.put(S::App(f, x))?;

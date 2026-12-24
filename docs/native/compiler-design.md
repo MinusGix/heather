@@ -507,7 +507,7 @@ things that are used once stay in the code in their order, outside the e-graph, 
 ### Rules
 
 ```heather
-rule theorem clear_bits(x, y: BitVec(64)): x - (x & y) == x & (x ^ y) { by bv_decide }
+rule theorem clear_bits(x, y: BitVec(64)): x - (x & y) == x & (x ⊕ y) { by bv_decide }
 ```
 
 This theorem checks today. The word `rule` doesn't exist in K1 yet. The author states a fact about

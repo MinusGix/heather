@@ -15,6 +15,8 @@ namespace Bound<K: OrderedRing> {
     theorem of_nonneg({ x: K }, h: 0 <= x): |x| <= x { by linarith }
 
     // The same number, written in another way, and a larger bound.
+    theorem congr({ x, x2, e, e2: K }, h: |x| <= e, hx: x ≈ x2, he: e ≈ e2): |x2| <= e2 { by linarith }
+
     theorem weaken({ x, y, a, b: K }, h: |x| <= a, hx: x ≈ y, hb: a <= b): |y| <= b { by linarith }
 
     // The order of `a` and `b` can't be decided, but a proof may look at both.
@@ -49,6 +51,8 @@ namespace Bound<K: OrderedRing> {
         ⟨by linarith(K.square_nonneg(x + 1)), by linarith(K.square_nonneg(x - 1))⟩
     }
 }
+
+register rw Bound::congr;
 
 // A bound that can be missed by any `e` holds.
 theorem Bound::of_close<K: OrderedField>({ x, a: K }, h: ∀ e: K, 0 < e → |x| <= a + e): |x| <= a {

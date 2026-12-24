@@ -1,6 +1,6 @@
 //! Checked registrations use module-local IDs, relocated on sidecar import.
 use super::*;
-use registry::{RegistryRow, RegistryView, TacticEntry};
+use registry::{LAWS, RegistryRow, RegistryView, TacticEntry};
 
 #[derive(Clone, Default)]
 pub(super) struct Entries {
@@ -12,6 +12,16 @@ pub(super) struct Entries {
     pub native: Vec<u32>,
     /// Theorems about terms that `omega` can use.
     pub facts: Vec<u32>,
+    /// The rules of `rw`, each a theorem or a law of a class.
+    laws: Vec<Law>,
+}
+
+#[derive(Clone, PartialEq)]
+struct Law {
+    tactic: Box<str>,
+    /// The theorem, or the class that has this law.
+    id: u32,
+    field: Option<Box<str>>,
 }
 
 impl Entries {
@@ -28,6 +38,9 @@ impl Entries {
             if !self.rules.contains(row) { self.rules.push(row.clone()); }
         } else if row.table == "native" {
             if !self.native.contains(&row.decl_id) { self.native.push(row.decl_id); }
+        } else if let Some((_, field)) = row.law() {
+            let law = Law { tactic: row.table.as_str().into(), id: row.decl_id, field: field.map(Into::into) };
+            if !self.laws.contains(&law) { self.laws.push(law); }
         } else if row.fact().is_some() {
             if !self.facts.contains(&row.decl_id) { self.facts.push(row.decl_id); }
         } else {
@@ -42,15 +55,46 @@ impl Module {
     pub fn import_registrations(&mut self, view: &RegistryView) -> std::result::Result<(), Error> {
         let mut entries = Entries::default();
         for row in view.table("tactic").iter().chain(view.table("GrindRule"))
-            .chain(view.table("grind").iter().filter(|row| row.grind_rule().is_some())).chain(view.table("native")).chain(view.table("omega")) {
+            .chain(view.table("grind").iter().filter(|row| row.grind_rule().is_some())).chain(view.table("native")).chain(view.table("omega"))
+            .chain(LAWS.iter().flat_map(|t| view.table(t))) {
             let target = row.tactic().map(|t| t.1).or_else(|| row.grind_rule().map(|r| r.lemma)).or_else(|| row.fact().map(|f| f.1))
-                .or_else(|| (row.table == "native").then_some(&*row.head));
+                .or_else(|| row.law().map(|l| l.0)).or_else(|| (row.table == "native").then_some(&*row.head));
             if !target.is_some_and(|s| self.has_name(s, row.decl_id)) {
                 return Err("invalid registered target".into());
             }
             entries.insert(row).map_err(|e| *e)?;
         }
         self.registrations = entries;
+        Ok(())
+    }
+
+    /// The rules that a tactic has here. A law of a class is the function that
+    /// takes it out of an instance.
+    pub(super) fn laws(&self, tactic: &str) -> Vec<u32> {
+        self.registrations.laws.iter().filter(|l| *l.tactic == *tactic).filter_map(|l| match &l.field {
+            None => Some(l.id),
+            Some(name) => self.law_of(l.id, name),
+        }).collect()
+    }
+
+    fn law_of(&self, class: u32, name: &str) -> Option<u32> {
+        let at = self.families.get(&class).filter(|f| f.class)?.projections.iter().position(|p| p == name)?;
+        Some(class + 2 + at as u32)
+    }
+
+    /// `register rw name;`, where the name can also be that of a law in a class.
+    pub(super) fn register_law(&mut self, tactic: &str, target: &str) -> Result<()> {
+        let (decl_id, law, head) = match target.rsplit_once("::").and_then(|(class, law)| Some((self.lookup(class)?, law))) {
+            Some((class, name)) if self.lookup(target).is_none() && let Some(law) = self.law_of(class, name) =>
+                (class, law, format!("{}\0{name}", self.global_name(class))),
+            _ => { let id = self.resolve_global(target, "unknown register target")?; (id, id, self.global_name(id)) }
+        };
+        let ty = self.db.borrow().export(self.db.borrow().decl_type(law)?)?;
+        tactics::rule(tactic, target, &ty)?;
+        self.settled()?;
+        let row = RegistryRow { table: tactic.into(), payload_hash: sha::digest(head.as_bytes()), head, decl_id, priority: 0 };
+        self.registrations.insert(&row)?;
+        self.delta.entries.push(row);
         Ok(())
     }
 

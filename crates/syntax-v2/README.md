@@ -128,7 +128,6 @@ atom      = path | "@" path | number | string | "_" | "?" name
           | "λ" (name | "_" | params)+ "=>" expr
           | params ("->" | "→") expr
           | params (params | name | "_")* "⊢" expr
-          | "apply" path ";" ("give" expr ";")* expr
           | "[" expr ";" expr "]" | "⟨" list(expr) "⟩"
           | "[" list(expr) "]" | "∥" expr "∥"
           | "if" expr capture? block "else" block
@@ -148,6 +147,11 @@ stmt      = ("let" | "const" | "var") name annotation? ("=" | ":=") expr ";"
           | "return" expr? ";" | expr ("=" expr)? ";"
           | "while" expr ("decreases" expr)? block
           | "for" (expr capture | name "in" expr) block
+          | "rw" "(" some(rule) ")" ("in" name)? ";"
+          | "apply" expr ";"
+          | fill
+rule      = "-"? expr
+fill      = "?" name annotation? ":=" expr ";"
 ```
 
 A parenthesized prefix of names and commas with a colon in the first
@@ -159,7 +163,10 @@ default. `Ast::defaults` pairs its type ID with the default value ID.
 The formatter preserves these values. Default insertion at call sites
 and interpretation of nondecimal literals are left to downstream tools.
 
-`apply f; give a; b` becomes `f(a, b)`. The target must be a path.
+`rw(h); p` is a call of `:rw` on the rules and the rest of the block, and `rw(h) in p;` a `let` of `p` with
+a call of `:rw_in`. `apply f(a); rest` is a call of `:apply` on `f(a)` and `rest`, or on named arguments, one
+for each fill after it. `f(?h); ?h := p;` puts `p` where `?h` was, as a `Group` whose own span is the
+name and whose inside is `p`. `Surface::Goal` and `Surface::Fills` keep how it was written.
 A path or generic followed by `{ name: value, ... }` becomes a named
 call, except where a declaration expects its member list. The generated
 calls for `[T; n]`, `⟨a, b⟩`, `x ++ y` and `x ≈ y` use the heads

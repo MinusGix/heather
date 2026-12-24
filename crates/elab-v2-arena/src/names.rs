@@ -46,7 +46,7 @@ impl Names {
         Some(key)
     }
 
-    fn spelling(key: &[u8; 12]) -> &str {
+    pub fn spelling(key: &[u8; 12]) -> &str {
         std::str::from_utf8(&key[..key[11] as usize]).unwrap()
     }
 
