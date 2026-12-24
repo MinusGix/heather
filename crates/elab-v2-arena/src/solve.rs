@@ -1416,7 +1416,12 @@ impl Arena {
     /// Whether two terms are written the same, seeing through solved
     /// metavariables. Those give one term several IDs, and unfolding
     /// both can cost millions of steps. Gives up on very large terms.
-    pub(super) fn alike(&mut self, a: ExprId, b: ExprId) -> Result<bool> {
+    pub(super) fn alike(&mut self, a: ExprId, b: ExprId) -> Result<bool> { self.written_alike(a, b, false) }
+    /// The same for `rw`, which has to find every place. Each use of a name
+    /// finds its universes by itself, so equal ones differ in ID. Comparing
+    /// them is too much for a shortcut that often fails.
+    pub(super) fn alike_with_universes(&mut self, a: ExprId, b: ExprId) -> Result<bool> { self.written_alike(a, b, true) }
+    fn written_alike(&mut self, a: ExprId, b: ExprId, universes: bool) -> Result<bool> {
         const VISITS: usize = 4096;
         if self.get(a) == self.get(b) { return Ok(true); }
         let mut todo = vec![(a, b)];
@@ -1429,8 +1434,8 @@ impl Arena {
             if l == r || !seen.insert((x, y)) { continue; }
             self.tick(0)?;
             if seen.len() > VISITS || std::mem::discriminant(&l) != std::mem::discriminant(&r) { return Ok(false) }
-            // Each use of a name finds its universes by itself, so equal ones differ in ID.
             let levels = match (l, r) {
+                _ if !universes && l.children().len() == 0 => return Ok(false),
                 (Global(i, a), Global(j, b)) | (Rec(i, a), Rec(j, b)) if i == j => self.levels.agree(a, b),
                 _ if l.level().is_some() => self.levels.agree_one(l.level().unwrap(), r.level().unwrap()),
                 _ if l.children().len() == 0 => return Ok(false),
