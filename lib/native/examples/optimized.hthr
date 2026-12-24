@@ -16,6 +16,7 @@ import self::guessing;
 import self::loops;
 import self::many;
 import self::proved;
+import self::recursion;
 import self::sort;
 import self::stores;
 import self::turning;
@@ -85,6 +86,11 @@ namespace Native {
         theorem common_is_a_loop: calls_after(common::native) = 0 { Refl() }
 
         theorem places_calls_once: calls_after(places::native) = 1 { Refl() }
+
+        // So is one with only a sum after it.
+        theorem divisions_is_a_loop: calls_after(divisions::native) = 0 { Refl() }
+
+        theorem fibonacci_calls_once: calls_after(fibonacci::native) = 1 { Refl() }
 
         fn is_choice(o: Op) → Bool {
             match o {

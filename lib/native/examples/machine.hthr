@@ -169,29 +169,23 @@ namespace Native {
 
     theorem fibonacci_compiles: (compile_native(Target::usual, usual_rules, fibonacci_only)).ok = true { Refl() }
 
-    theorem two_more(d: Nat): 2 + 2 * d = 2 * Succ(d) { by omega }
+    theorem three_more(d: Nat): 3 + 3 * d = 3 * Succ(d) { by omega }
 
-    theorem way_same(b: Bool, x: Nat): way(b, x, x) = x {
-        match b {
-            true => Refl(),
-            false => Refl()
-        }
-    }
-
-    // A routine with one slot that calls itself in two places, and calls nothing else.
-    theorem twice_itself(calls: Routine → List<Routine>, slots: Routine → Nat, f: Routine, twice_: calls(f) = [f, f], one: slots(f) = 1, depth: Nat): room_below(calls, slots, depth)(f) = 2 * depth {
+    // A routine with two slots that calls itself in one place, and calls nothing else.
+    theorem once_itself(calls: Routine → List<Routine>, slots: Routine → Nat, f: Routine, once: calls(f) = [f], two: slots(f) = 2, depth: Nat): room_below(calls, slots, depth)(f) = 3 * depth {
         match depth {
             Zero => Refl(),
             Succ(depth) with (ih) => {
                 let each := λ(g: Routine) => Succ(slots(g)) + room_below(calls, slots, depth)(g);
-                have here: each(f) = 2 + 2 * depth := map_eq(λ(n: Nat) => Succ(n) + room_below(calls, slots, depth)(f), _, _, one).trans(map_eq(λ(n: Nat) => 2 + n, _, _, ih));
-                map_eq(λ(gs: List<Routine>) => most(gs, each), _, _, twice_).trans(way_same(_, each(f)).trans(here.trans(two_more(depth))))
+                have here: each(f) = 3 + 3 * depth := map_eq(λ(n: Nat) => Succ(n) + room_below(calls, slots, depth)(f), _, _, two).trans(map_eq(λ(n: Nat) => 3 + n, _, _, ih));
+                map_eq(λ(gs: List<Routine>) => most(gs, each), _, _, once).trans(here.trans(three_more(depth)))
             }
         }
     }
 
-    // Each level of the recursion takes two words: a slot, and the address to return to.
-    theorem fibonacci_room(depth: Nat): room(compile_native(Target::usual, usual_rules, fibonacci_only), depth)((fibonacci::native()).routine) = 2 * depth { twice_itself((compile_native(Target::usual, usual_rules, fibonacci_only)).calls, (compile_native(Target::usual, usual_rules, fibonacci_only)).layout.slots, (fibonacci::native()).routine, Refl(), Refl(), depth) }
+    // `fibonacci(n - 1) + fibonacci(n - 2)` has one call, and the other one is the next round of a loop.
+    // Each level takes three words: two slots, and the address to return to.
+    theorem fibonacci_room(depth: Nat): room(compile_native(Target::usual, usual_rules, fibonacci_only), depth)((fibonacci::native()).routine) = 3 * depth { once_itself((compile_native(Target::usual, usual_rules, fibonacci_only)).calls, (compile_native(Target::usual, usual_rules, fibonacci_only)).layout.slots, (fibonacci::native()).routine, Refl(), Refl(), depth) }
 }
 
 // The bytes for `sum`, called with a pointer in `rdi` and a length in `rsi`, come back

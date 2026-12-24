@@ -19,3 +19,8 @@ fn places(free: u32, sum: u64) → u64 decreases free.toNat() {
 }
 
 fn places::native → Native(places) { by read }
+
+// How many divisions Euclid needs. The sum is what the compiler carries along.
+fn divisions(a, b: u64) → u64 decreases b.toNat() { if some: b != 0 { 1 + divisions(b, a % b) } else { 0 } }
+
+fn divisions::native → Native(divisions) { by read }
