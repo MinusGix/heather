@@ -795,7 +795,7 @@ impl<'a> Printer<'a> {
                 let (x, y) = (self.term(x, l, known), self.term(y, r, true));
                 (own, format!("{x} ^ {y}"))
             }
-            notation::JOINED if let Some(text) = self.formatted(id, x, y) => text,
+            notation::JOINED if let Some(text) = self.formatted(id, args) => text,
             notation::JOINED => {
                 let (own, l, r) = powers(symbol);
                 let (x, y) = (self.term(x, l, known), self.term(y, r, known));
@@ -1499,10 +1499,15 @@ impl<'a> Printer<'a> {
 
     /// `f"cat: {name}"` for `b"cat: " ++ name`. They are the same term. A text before the first
     /// words stays outside, as in `was ++ f"cat: {name}"`.
-    fn formatted(&mut self, join: u32, x: E, y: E) -> Option<(u8, String)> {
+    fn formatted(&mut self, join: u32, args: &[E]) -> Option<(u8, String)> {
         if self.full || self.max < 16 || self.m.show_class().is_none_or(|id| !self.m.knows(id)) { return None }
+        let &[item, x, y] = args else { return None };
+        // `Text` has `u8`. A list of `BitVec(8)` is equal to it, but another term.
+        let u8 = self.m.library("std::data::bitvec::core", "u8")?;
+        let of_text = |a: &Arena, item| matches!(a.get(item), Global(id, _) if id == u8);
+        if !of_text(&*self.a, item) { return None }
         let (mut pieces, mut rest) = (vec![x], y);
-        while let (Global(id, _), args) = self.a.head_args(rest) && id == join && let [_, x, y] = args[..] { pieces.push(x); rest = y; }
+        while let (Global(id, _), args) = self.a.head_args(rest) && id == join && let [item, x, y] = args[..] && of_text(&*self.a, item) { pieces.push(x); rest = y; }
         pieces.push(rest);
         enum Piece { Words(String), Value(E), Text(E) }
         let mut readable = false;
