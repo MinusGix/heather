@@ -46,7 +46,7 @@ namespace Native {
             Nil => λ _ => Nil,
             Cons(u, _) with (rest) => λ n => match u {
                 buffer(w) => Cons(Span::mk(n, w), rest(n + 2)),
-                _ => rest(n + 1)
+                _ => rest(n + words_in(u))
             }
         }
     }
@@ -411,7 +411,7 @@ namespace Native {
             Nil => λ _ => (),
             Cons(u, us) with (ih) => λ k => match u {
                 buffer(_) => (after_least(us)(k + 2), ih(k + 2)),
-                _ => ih(k + 1)
+                _ => ih(k + words_in(u))
             }
         }
     }

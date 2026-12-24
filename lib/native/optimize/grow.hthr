@@ -179,7 +179,8 @@ namespace Native {
                 Some(_) => match t {
                     bit => (),
                     word(_) => i,
-                    buffer(_) => i
+                    buffer(_) => i,
+                    thing(_) => i
                 }
             }
         }

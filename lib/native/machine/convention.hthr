@@ -54,6 +54,7 @@ namespace Native {
     fn words_in(t: Ty) → Nat {
         match t {
             buffer(_) => 2,
+            thing(_) => 0,
             _ => 1
         }
     }
@@ -123,8 +124,9 @@ namespace Native {
 
     // What a caller has to know of a routine besides its types: the buffers that it may
     // change, and for each way to return, which ones it may give back. The buffers among its
-    // parameters are numbered in order, from 1. Number 0 is the constants of the program. A
-    // way that has nothing here is one that it never returns by.
+    // parameters are numbered in order, from `first_own` on. The numbers before that are for
+    // the constants of the program and for the things that it is lent. A way that has nothing
+    // here is one that it never returns by.
     struct Summary {
         wrote: List<Nat>,
         back: Nat → Option<Homes()>
@@ -140,7 +142,7 @@ namespace Native {
     }
 
     // The caller's number for each number that the called routine has.
-    fn numbered(areas: List<Nat>) → List<Nat> { Cons(0, areas) }
+    fn numbered(areas: List<Nat>) → List<Nat> { Cons(0, Cons(1, Cons(2, Cons(3, Cons(4, Cons(5, areas)))))) }
 
     // An instruction, a call, or the address of a constant: `d` gets the place that is `k`
     // bytes into the program's constants. What the last two do depends on the program.
@@ -155,8 +157,8 @@ namespace Native {
     // memory that come back. The program's constants start at `home`.
     struct Calls {
         home: Linear,
-        Runs: Call → (Nat → Bits(64)) → Bytewise → ((Nat → Bits(64)) → Bytewise → Sort) → Sort,
-        weaken: (c: Call) → (xs: Nat → Bits(64)) → (m: Bytewise) → (P, Q: (Nat → Bits(64)) → Bytewise → Sort) → ((ys: Nat → Bits(64)) → (m': Bytewise) → P(ys)(m') → Q(ys)(m')) → Runs(c, xs, m)(P) → Runs(c, xs, m)(Q)
+        Runs: Call → (Nat → Bits(64)) → Memory → ((Nat → Bits(64)) → Memory → Sort) → Sort,
+        weaken: (c: Call) → (xs: Nat → Bits(64)) → (m: Memory) → (P, Q: (Nat → Bits(64)) → Memory → Sort) → ((ys: Nat → Bits(64)) → (m': Memory) → P(ys)(m') → Q(ys)(m')) → Runs(c, xs, m)(P) → Runs(c, xs, m)(Q)
     }
 
     // The constant that is `k` bytes after the first one.
