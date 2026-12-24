@@ -1955,6 +1955,27 @@ So, for the step that puts the heap in:
    `count` is the length again, so please don't hand it on beside the heap.
 5. **"It ran out" as a second way to return** costs a comparison and a jump after each call that can run out. That is fine.
 
+*Tried with today's compiler*, with the heap handed on by hand, and point 1 only: `for i in n { if v.len < v.room { store; … } else { v.push(…) } }`. This is the way of a round that finds room. The routine is only called for a larger block, and nothing in the round is saved or moved for that call.
+
+```text
+d00: cmp  r13b, 0             has it run out before?
+     je   …
+     cmp  r8, r9              len < room
+     jae  …                   to the call of `push`
+     lea  rcx, [r10 + r8]     the word in the heap
+     cmp  rcx, r15            is it in the heap? Not needed with point 2
+     jae  …
+     mov  rdx, rbp
+     imul rdx, rbp            i * i
+     mov  [rsi + 8*rcx], rdx
+     add  rbp, 1
+     add  r8, 1
+     cmp  rbp, r12
+     jb   d00
+```
+
+500 squares were right in the memory afterwards. From 100 to 500 a push takes about 5 cycles, with three larger blocks among them. A heap of 16 pages takes about 6,000 cycles to set up, once.
+
 Two things don't work today, and I'd like to hear early if they are needed:
 
 - **A heap that gets longer while the program runs.** What a thread may write is fixed for the whole run, and a buffer that comes back from a call is one of those that went in. A large room that is there from the beginning needs nothing new, since Linux gives a page when it is first touched. It refuses to start a program whose room is larger than the

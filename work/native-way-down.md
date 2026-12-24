@@ -27,7 +27,8 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 - Words that live through a division in a loop stay out of `rax` and `rdx`.
 - If the direction flag was clear at the call, it's clear at the return, and nothing is assumed about the caller (`Still_up` in `frame`).
 - Values of 128 bits go to the vector registers (from the x86 session).
-- The last full `scripts/test` was on ff3414b0a: 1272 passed, 0 failed, 12 ignored.
+- The last full `scripts/test` was on 025862d58: 1297 passed, 0 failed, 12 ignored.
+- A loop that pushes to a list on the heap, with the test and the store in place, takes 14 instructions for a round. Its 500 squares were right when C called it.
 - The proof about a whole program is put together from one for each routine (`pieces_compile`), so only a single routine can be too long. The program with a growing list, 13 routines, was built that way in a trial.
 - `program_good`: every line of a program below 2 GiB has bytes. `compile` tests only the length.
 - `always_fits`: the look ahead at buffers and the translation never disagree, for programs with any loops and calls. `has_code` lists what can keep a routine from having code.
