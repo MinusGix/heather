@@ -58,7 +58,7 @@ its larger sizes say more.
 1. Make a folder in `programs/` with `NAME.hthr`, `NAME.c` and `NAME.rs`: the same algorithm in each, as one would like to write it, and not tuned by hand. A theorem is welcome if it is short.
 2. Write its `case.c`: the inputs, the call, and the answer. [`race.h`](race.h) says what it has to define, and `sum` is a short example.
 3. Give it an entry in [`programs.toml`](programs.toml). If the compiler refuses the form that you like, keep that first and add one that it accepts.
-4. Run it, look at its page, and write `why`, with the `code` that the page ends with. When the machine code has changed since, the page says so.
+4. Run it, look at its page, and write `why`, with the number of `instructions` that the page ends with. When that number has changed since, the page says so.
 
 ## Trying a change before the compiler has it
 

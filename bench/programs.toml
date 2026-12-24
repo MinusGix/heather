@@ -5,173 +5,174 @@
 # forms: the Heather functions, the one that we would like to write first. The
 #        first that compiles is measured, and what the compiler said about the
 #        others is listed
-# why:   what makes the difference, or why nothing compiles. It was written for the
-#        machine code with this `code`. If that has changed since, the page says so
+# why:   what makes the difference, or why nothing compiles. It was written when one
+#        item took this many `instructions`. If that has changed by more than one in a
+#        hundred since, the page says so
 
 [sum]
 asks = "One loop and one running total"
 item = "word"
 forms = ["sum"]
 why = """The same loop as gcc's, instruction for instruction. gcc's vectors bring another 2.5 times."""
-code = "a196f17f4facb8f9"
+instructions = 5.02
 
 [dot]
 asks = "Two lists in step, and a multiplication"
 item = "word"
 forms = ["dot"]
-why = """One loop, as with gcc. Two of the ten instructions clear upper halves that are clear already, and gcc needs neither."""
-code = "ad5879c49d4614c9"
+why = """The same loop as gcc's, instruction for instruction. gcc's vectors bring another 2 times."""
+instructions = 7.07
 
 [prefix_sums]
 asks = "A total that is also stored in each round"
 item = "word"
 forms = ["prefix_sums"]
-why = """As fast as gcc -O2, with one loop for the buffer and the total."""
-code = "daf98fd0715bf12c"
+why = """As fast as gcc -O2, with one loop for the buffer and the total. The load is an instruction of its own, and gcc adds the word straight from memory."""
+instructions = 6.05
 
 [copy_bytes]
 asks = "Is a loop recognised as a copy?"
 item = "byte"
 forms = ["copy_bytes"]
-why = """One byte goes over in each round, and gcc sees that the loop is `memcpy`. One `rep movsb` would do the same."""
-code = "bfd81484ea2ed72f"
+why = """Five instructions copy one byte, and gcc sees that the loop is `memcpy`. One `rep movsb` would do the same."""
+instructions = 5.13
 
 [reverse]
 asks = "Two places that move towards each other"
 item = "word"
 forms = ["reverse"]
-why = """As fast as gcc -O2, although the place on the right is computed anew in each round. Vectors make it 2.4 to 6.5 times as fast."""
-code = "1888ec922cbec8ff"
+why = """As fast as gcc -O2, although the place on the right is computed anew in each round, and gcc steps two pointers. Vectors make it 2.4 to 6.5 times as fast."""
+instructions = 4.56
 
 [find_byte]
 asks = "A loop with two ways out"
 item = "byte"
 forms = ["find_byte"]
-why = """As fast as gcc, with one test for each part of `i < n && …`. A loop over vectors would test 16 or 32 bytes at a time, and gcc doesn't write one either."""
-code = "c0a2cfb67483fa21"
+why = """As fast as gcc, with two tests in a round, as the source has them. A loop over vectors would test 16 or 32 bytes at a time, and gcc doesn't write one either."""
+instructions = 6.03
 
 [count_bits]
 asks = "An instruction that not every processor has"
 item = "word"
 forms = ["count_bits", "count_bits_by_hand"]
-why = """Each word is counted with masks and a multiplication. gcc calls a function that does the same, since not every processor has `popcnt`. With that instruction it would take 1.2 cycles for a word."""
-code = "6c900e3459462856"
+why = """Each word is counted with masks and a multiplication, in place. gcc calls a function that does the same, since not every processor has `popcnt`. With that instruction it would take 1.2 cycles for a word."""
+instructions = 25.02
 
 [fnv1a]
 asks = "A chain in which each round waits for the last"
 item = "byte"
 forms = ["fnv1a"]
 why = """Each byte waits for the multiplication before it, so there is nothing to win but the loop. The number to multiply with is written again in each round, which costs an instruction and no time."""
-code = "768385c41528d8ab"
+instructions = 7.02
 
 [crc32]
 asks = "A table of constants, and a load that waits for another"
 item = "byte"
 forms = ["crc32", "crc32_lent"]
-why = """As fast as gcc, since each byte waits for the load before it. The table is computed in the source, and the code finds it once, before the loop."""
-code = "c42a71e8ff282ef9"
+why = """As fast as gcc, since each byte waits for the load before it. The table is computed in the source, stands in front of the code, and is found once, before the loop."""
+instructions = 10.03
 
 [sha256_block]
 asks = "Eight values that change places, rotations, and too few registers"
 item = "byte"
 forms = ["sha256_block"]
-why = """There are more values than registers, so seven moves in a round go to the stack and seven come back, and a rotation takes five instructions and not one. The round itself is one loop. The constants come from the caller, and could be a table now."""
-code = "ee55015420aaefff"
+why = """There are more values than registers, so [six moves in a round](../../issues/native-moves-in-sha256-rounds.md) go to the stack and eight reads come back. A rotation is one instruction, as with gcc. The round itself is one loop. The constants come from the caller, and could be a table now."""
+instructions = 84.00
 
 [lower_bound]
 asks = "Branches that nobody can predict"
 item = "search"
 forms = ["lower_bound"]
-why = """One loop with one load and one division by 2, which is a shift. It has a test more than gcc's: the source asks in each round whether `hi <= n`, and nothing says yet that this holds in every round."""
-code = "7e82ae0e221c8b71"
+why = """The same steps as gcc's, and the test `hi <= n` of the source is gone, since the optimizer finds that it holds in every round. Both jump on the comparison, and nobody can predict that. [By hand, without this jump](../what-if/steers/lower_bound.s), a search in the first cache takes 50 cycles, but in other programs such a choice makes it slower. The compiler can't see which it is."""
+instructions = 125.91
 
 [hash_probe]
 asks = "Multiply, mask, and load from memory that isn't in the cache"
 item = "lookup"
 forms = ["hash_probe"]
 why = """One loop with one load. Unlike the C program, it also counts how often it has tried, since a table without a free place would keep it going forever. Most of the time goes into jumps that nobody can predict."""
-code = "3fe5038c4822c7f0"
+instructions = 39.41
 
 [parse_decimal]
 asks = "Short inputs, and an answer with two shapes"
 item = "number"
 forms = ["parse_decimal"]
-why = """One loop with one load. The test for a number that is too large is made of 0s and 1s, which takes 15 of the 26 instructions for a digit."""
-code = "4b4909cdc17858d0"
+why = """One loop with one load, and 14 instructions for a digit, where gcc has 16. The second part of the test for a number that is too large is behind a jump of its own, since only the largest numbers need it."""
+instructions = 169.59
 
 [utf8_valid]
 asks = "Many tests in a row"
 item = "byte"
 forms = ["utf8_valid"]
 why = """One loop that asks first whether a byte is a letter by itself, as gcc does. What is left for a letter is a second jump: it goes to the test at the end of the round, and that goes back. With a copy of this test in its place, made by hand, it is 2.0 cycles in the first cache."""
-code = "7bd4aefbd26f6fb9"
+instructions = 8.64
 
 [base64]
 asks = "Bytes cut into pieces, and four stores in a round"
 item = "byte"
 forms = ["base64", "base64_lent"]
-why = """Nearly as fast as gcc. The letters are a table in the source, and the code finds it once, before the loop. Four places are computed with an addition each, which could be part of the store. `base64_lent`, which borrows the letters, compiles as well."""
-code = "2cdb7e94cdf78f3f"
+why = """Nearly as fast as gcc. The letters are a table in the source, and the code finds it once, before the loop. Six places are computed with an addition each, which could be part of the load or the store. `base64_lent`, which borrows the letters, compiles as well."""
+instructions = 13.21
 
 [bubble_pass]
 asks = "A swap that happens half of the time"
 item = "word"
 forms = ["bubble_pass", "bubble_pass_always"]
-why = """The stores are behind an `if`, as in C, and a round has two instructions more than gcc's: a move of the index on each way, and a jump over one of them. gcc addresses the words with a pointer, and then this processor hands a stored word to the next load without delay."""
-code = "57592f557274b730"
+why = """The stores are behind an `if`, as in C, and a round has two instructions more than gcc's: the next index is computed apart, and there is a jump over its move. That isn't what makes it slow. gcc addresses the words with a pointer, and then this processor hands a stored word to the next load without delay. With an index the load waits four cycles, and Rust's code does the same. [By hand, with two `lea`](../what-if/address/bubble_pass.s), it is 1.8 cycles."""
+instructions = 10.95
 
 [insertion_sort]
 asks = "A short loop inside a loop, on one buffer"
 item = "word"
 forms = ["insertion_sort"]
-why = """The inner loop has 12 instructions, and gcc's 8. Two of the four are a test of `j <= i`, which is always true and only there for the proof. The others are a copy and a jump back."""
-code = "9432218e463b356d"
+why = """The inner loop has 8 instructions, as many as gcc's, and the test `j <= i` of the source, which is only there for the proof, is gone. gcc steps a pointer where we have an index."""
+instructions = 139.45
 
 [quicksort]
 asks = "Recursion, and a partition"
 item = "word"
 forms = ["quicksort"]
 why = """One loop for the buffer and the place. Two of its three tests, `lo <= i` and `i <= j`, are always true and only there for the proof."""
-code = "e64c795268904126"
+instructions = 160.26
 
 [heapsort]
 asks = "Places that double in each round, so no test may wrap"
 item = "word"
 forms = ["heapsort"]
-why = """The test `2 * i + 1 < m` is made in three parts, 10 instructions, so that nothing in it can wrap: `2 * i` fits, 2 <= m, and `2 * i <= m - 2`. It costs little: gcc needs two thirds of the instructions and is 6 percent faster."""
-code = "2d1c6f7e4cd9237c"
+why = """The test `2 * i + 1 < m` is made in three parts, 10 instructions, so that nothing in it can wrap: `2 * i` fits, 2 <= m, and `2 * i <= m - 2`. It costs little: gcc needs two thirds of the instructions and is only a few percent faster."""
+instructions = 220.01
 
 [merge]
 asks = "Three buffers, and two places that move by turns"
 item = "word"
 forms = ["merge"]
-why = """Faster than gcc -O2 here, with nearly the same instructions. Both choose the smaller word with a jump, and add up the place in the result in each round."""
-code = "01f1b01dd03db762"
+why = """Faster than gcc -O2 here, with nearly the same instructions. Both choose the smaller word with a jump, and add up the place in the result in each round. That is right for this data: [by hand, without the jump](../what-if/steers/merge.s), it takes 10 cycles here, and no less than with it when the words don't fit in the cache."""
+instructions = 12.91
 
 [sieve]
 asks = "Stores with a stride, in a loop inside a loop"
 item = "byte"
 forms = ["sieve"]
-why = """The step of the inner loop is tested in two parts, `n - i` and then `p < n - i`, since `i + p` could wrap. The loops for 2 and 3 are there a second time, where the optimizer wrote out known rounds."""
-code = "635c08cba927cb78"
+why = """The inner loop is as short as gcc's, but for the number to store, which goes [through a register](../../issues/native-store-a-constant.md) in each round. The source tests the step in two parts, `n - i` and then `p < n - i`, since `i + p` could wrap. The optimizer computes `n - i` once, before the loop. The loops for 2 and 3 are there a second time, where the optimizer wrote out known rounds."""
+instructions = 7.48
 
 [matmul]
 asks = "Three loops, and places that are computed from two counters"
 item = "product"
 forms = ["matmul_32", "row_by_column"]
-why = """All three loops are ours. Each round adds up both places again, one of them with a shift. A second counter would save two of 13 instructions, but the planner has no room for it: it doesn't see yet that inside another loop it pays to save a register first. gcc uses vectors even with -O2, since it knows that there are 32 rounds."""
-code = "3db6d0a7cdae105a"
+why = """All three loops are ours. The place in the column is stepped, and the place in the row is added up again in each round, since the loop keeps its counter: ten instructions for a product. gcc and Rust use vectors here even with -O2 and -O, since they know that there are 32 rounds."""
+instructions = 10.35
 
 [levenshtein]
 asks = "Choosing the least of three, and a row that is read and written"
 item = "entry"
 forms = ["levenshtein"]
-why = """Faster than gcc -O2, with one loop and no saves in it. gcc finds the least of three without jumps, and we jump."""
-code = "f79126a632d210bb"
+why = """Faster than gcc -O2, with one loop and no saves in it. Both find the least of three without a jump. gcc does it with `cmovbe`, which takes a cycle longer than our `cmovb`, and each entry waits for the one before."""
+instructions = 18.59
 
 [add_big]
 asks = "A carry from one word to the next"
 item = "word"
 forms = ["add_big", "add_big_to"]
-why = """The carry comes from two jumps that nobody can predict, and gcc and Rust find it without one. This is the second form, with a buffer for the sum. The first gives back three words, and C can receive two."""
-code = "c0b9956dd6257ae6"
+why = """As fast as gcc, and the carry comes without a jump. gcc has four instructions fewer, and that costs nothing here, since each word waits for the carry of the last. This is the second form, with a buffer for the sum. The first gives back three words, and C can receive two."""
+instructions = 16.34

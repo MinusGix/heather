@@ -1,6 +1,6 @@
 # utf8_valid: many tests in a row
 
-2026-12-24 09:24 UTC, commit 1297548e1  
+2026-12-24 11:13 UTC, commit 50e2567f4  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,11 +10,11 @@ Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 4.05 (4.15) | 1.33 (1.33) | 1.35 (1.61) | 1.29 (1.29) |
-| 524,288 | 5.84 (5.92) | 4.99 (5.01) | 5.19 (5.62) | 4.99 (5.02) |
-| 16,777,216 | 6.07 (6.27) | 5.30 (5.35) | 5.49 (5.55) | 5.35 (5.40) |
+| 16,384 | 3.85 (4.72) | 1.32 (1.33) | 1.32 (1.34) | 1.29 (1.29) |
+| 524,288 | 5.30 (5.66) | 4.97 (5.00) | 5.09 (5.16) | 5.01 (5.02) |
+| 16,777,216 | 5.59 (5.94) | 5.33 (5.45) | 5.50 (5.60) | 5.30 (5.63) |
 | instructions | 8.64 | 6.74 | 6.74 | 7.25 |
-| bytes of code | 783 | 303 | 303 | 244 |
+| bytes of code | 819 | 303 | 303 | 244 |
 
 ## Heather
 
@@ -193,10 +193,15 @@ L12:                                                   xor eax,eax
           jmp L27                                      nop DWORD PTR [rax+rax*1+0x0]
 L13:                                         L12:
           mov ecx,0x0                                  cmp r9b,0x8f
-          mov rax,rdx                                  ja L8
-          jmp L27                                      ret
-L14:                                                   nop
+          cmp r8b,0xa0                                 ja L8
+          setb cl                                      ret
+          mov rax,rdx                                  nop
+          jmp L27
+L14:
+          mov eax,0x9f
           mov ecx,0x0
+          cmp al,r8b
+          setb cl
           mov rax,rdx
           jmp L27
 L15:
@@ -260,10 +265,15 @@ L20:
           jmp L27
 L21:
           mov ecx,0x0
+          cmp r8b,0x90
+          setb cl
           mov rax,rdx
           jmp L27
 L22:
+          mov eax,0x8f
           mov ecx,0x0
+          cmp al,r8b
+          setb cl
           mov rax,rdx
           jmp L27
 L23:
@@ -299,7 +309,8 @@ a call starts here:
        ·  cmp eax,0x0
        ·  jne L1
           ud2
-          nop
+          cs nop WORD PTR [rax+rax*1+0x0]
+          nop DWORD PTR [rax]
 ```
 
-`code` in bench/programs.toml is `7bd4aefbd26f6fb9` for this machine code.
+`instructions` in bench/programs.toml is 8.64 for this machine code.

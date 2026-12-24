@@ -9,29 +9,33 @@ On the test programs, compiled code does everything that `gcc -O2` does without 
 - `compile_native` runs the optimizer on every routine, and its theorem is about the bytes. There is no way around it.
 - `sum`, `memchr` and `memcmp` take the same time as with `gcc -O2`. The table is in [section 9 of the design](../docs/native/compiler-design.md#next-to-gcc).
 - `lib/native/examples/optimized.hthr` states how many operations are left of each example. `rules.hthr` beside it has a rule of a user, and wrong ones that are refused.
-- In [the race](../bench/results/README.md) all 24 programs compile, with the reader that reads everything once, and take 1.5 times as long as with `gcc -O2` in the middle. It was 14 of 23 and four times before.
+- In [the race](../bench/results/README.md) all 24 programs compile, with the reader that reads everything once, and take 1.3 times as long as with `gcc -O2` in the middle. It was 14 of 23 and four times before.
 - The work grows in proportion to the program, up to 200 operations in a row.
 - `heather build --missing-facts` says which facts would have helped.
-- Checked in full on 489bea54f, with master 2671eb1b9: 1180 tests passed and none failed.
+- Checked in full on 5d9edc4bb, with master db6b9db4a: 1186 tests passed and none failed, and all of `lib/` from an empty cache with `--deny-axioms`.
 
 ## Remaining
 - A fact that is proved in the source counts where the program says `proved(h)`. The reader could add `known` for each hypothesis by itself (question 301).
-- 64-bit divisions by a constant stay divisions (question 300).
+- 64-bit divisions by a constant stay divisions. `Op::high_product` is there now, so only the rule is missing. The proofs in `reciprocal.hthr` hold for any width.
 - Overwritten stores stay if a label or a loop is in between ([[bytes-level-passes]]).
 - The report doesn't name the values of a loop as the source does ([[optimizer-rules-as-theorems]]).
 - Two equal loops, one after the other, don't become one (`parse_decimal`).
-- The planner keeps eight values in a loop. Inside another loop it would pay to save a register for more (`matmul`).
+- A loop keeps its counter when all that is left for it is the test. `matmul` would gain a sixth if the test asked the place in the column.
+- A choice before the walk forgets what the test said ([[optimizer-choice-forgets-the-test]]).
+- For machine code: constants in stores ([[native-store-a-constant]]), and the moves in a round of SHA-256 ([[native-moves-in-sha256-rounds]]).
+- `a || b` with a dear `b` gets slower where nobody can guess `a`, but `a || b` is easy to guess (question 305).
+- For machine code: a stored word that the next round reads ([[native-stored-word-read-next-round]]). It is most of what `bubble_pass` lacks.
 - Tests on one value inside each other are the most expensive thing to optimize. `utf8_valid` needs half of the steps that a build may use.
 - For machine code: an arm that goes on with a loop jumps to the loop's test ([[native-loop-test-at-each-arm]]). It is half of what a letter costs in `utf8_valid`.
 
 ## Decision
-Questions 300 to 304 at the end of [the design](../docs/native/compiler-design.md#19-open-questions), each with a recommendation.
+Questions 300 to 305 at the end of [the design](../docs/native/compiler-design.md#19-open-questions), each with a recommendation.
 
 ## Resume
-Overwritten stores past labels and loops, or 64-bit divisions by a constant if question 300 says so.
+The rule for 64-bit divisions by a constant, and then overwritten stores past labels and loops.
 
 ## Handoff
-- `lib/native/optimize/`: `graph` to `grow` are the e-graph, `walk` the one pass with its theorem, `planner`, `steps` and `guesses` what it tries, `holding` what is known in every round of a loop, `thin` what leaves things out, with `looks` for buffers that are needed in part, `late` what moves values into the arm that uses them, with `alone` and `waiting`, `standard` and its neighbours the rules, `missing` the report.
+- `lib/native/optimize/`: `graph` to `grow` are the e-graph, `walk` the one pass with its theorem, `planner`, `steps` and `guesses` what it tries, `holding` what is known in every round of a loop, `thin` what leaves things out, with `looks` for buffers that are needed in part, `late` what moves values into the arm that uses them, with `alone` and `waiting`, `choose` what makes a choice of an `if`, `standard` and its neighbours the rules, `missing` the report.
 - `crates/elab-v2-arena/src/tactics/read/rule.rs` makes a rule from a theorem.
 - [[omega-fails-while-an-import-is-asked-for]] is why two small theorems stand in `powers.hthr`.
 - The proof of a rule is a theorem beside it, `T::right`, so a build doesn't load it ([[compiler-questions-load-the-rules-again]] has what is left of the time for a run).
