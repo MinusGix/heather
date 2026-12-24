@@ -1,15 +1,15 @@
 # Operations on places
 
-Status: **built, but for one line, 2026-12-24.** This is what the [ownership design](../language/ownership-k1-design.md) adds to the compiler's language, which reader, optimizer, machine code and ownership share.
+Status: **built, 2026-12-24.** This is what the [ownership design](../language/ownership-k1-design.md) adds to the compiler's language, which reader, optimizer, machine code and ownership share.
 The types are in [`value.hthr`](../../lib/native/value.hthr), the operations in [`owning/op.hthr`](../../lib/native/owning/op.hthr), and two small routines with all of them in [`owning/examples/operations.hthr`](../../lib/native/owning/examples/operations.hthr).
-What is missing is the constructor `owning(o: Owning::Op)` in [`op.hthr`](../../lib/native/op.hthr), so code can't have them yet.
+[`op.hthr`](../../lib/native/op.hthr) takes them in with the constructor `owning(o: Owning::Op)`, and [`coded.hthr`](../../lib/native/owning/examples/coded.hthr) is `*x := *x + 1; *x` as the compiler's code. The reader doesn't make such code yet, and machine code refuses it.
 
 The three answers below are about an older table. [What changed since](#what-changed-after-the-answers) is short.
 
 ## In short
 
 - **Three types,** as one constructor `Ty::owning(k)`: `place` for `&mut`, `look` for `&`, and `owners`.
-- **Thirteen operations,** as one constructor too. Five of them do nothing on the machine.
+- **Fourteen operations,** as one constructor too. Seven of them do nothing on the machine.
 - **`Code` stays as it is:** no new form, and no new case in `one_way`, `goes_within` or the proofs about moving code. What there is for buffers stays too.
 - **The check comes before the optimizer.** After it, places are addresses, and there are only loads and stores.
 
@@ -32,7 +32,8 @@ In a type, `ref` is `place` or `look`. Each operation says which of them it take
 | `swap` | place, place, owners → owners | two owned pointers change places, with all they own | both are owned pointers | two loads, two stores |
 | `surely_apart` | ref, ref → bit | "these are apart, here is the proof" | they are apart | nothing |
 | `lend(ways)` | owners, refs → owners | what the called routine sees: each lent thing as an owner of its own | every reference in them leads to something that is lent | nothing |
-| `into(ways)` | ref, refs → ref | a place of ours, in the routine's names | it is `None`, or lies in something lent | nothing |
+| `named(j)` | ref → ref | the lent thing number `j`, in the routine's names. It is the owner `j` there | always | nothing |
+| `into(ways)` | ref, refs → ref | any other place of ours, in the routine's names | it is `None`, or lies in something lent | nothing |
 | `take_back(ways)` | owners before, owners after, refs → owners | what we have after the call. What was lent for reading is as it was | each thing has the size that it had | nothing |
 | `out_of(ways)` | ref, refs → ref | the routine's place, in our names | it is `None`, or lies in something lent | nothing |
 
@@ -51,7 +52,7 @@ let r := longest(&mut x, &mut y);        *r := 5;
 
 ```text
 seen  = lend(o, x, y)                          set
-a, b  = into(x, x, y), into(y, x, y)           set
+a, b  = named(0)(x), named(1)(y)               set
 call longest(seen, a, b)  →  (after, r0)       the call that we have
 o2    = take_back(o, after, x, y)              set
 r     = out_of(r0, x, y)                       set
@@ -122,6 +123,8 @@ Planning the move showed that three things in the old table don't fit the proofs
 | `part(k, at)`, `item(size)`, `inside` | **`step`**, from an owned pointer to cell number `k` of the block that it owns. It takes the place, the index and `owners` | The prototype has this one operation. Its proofs know no place for a whole block, which is what `inside` gave |
 | a place may be a struct | **a place is one cell**, a word or a reference. A struct is lent as its fields | The same |
 | one type `place` | **`place` and `look`**, for `&mut` and `&`. `share` makes the second from the first | A label takes a value, and only its type can say which of the two it is |
+
+`named` is new too. `into` gave both parameters of `f(&x, &x)` the same name.
 
 `nowhere` is there, as the reader asked, and `filled` came with it: an `Option<&mut A>` that is read from memory has no bit next to it.
 

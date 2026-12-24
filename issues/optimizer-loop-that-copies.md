@@ -22,6 +22,8 @@ One rule for the optimizer, with a theorem that this loop returns the same as `c
 
 A loop that nearly fits shouldn't lose the speed without a word. The output names it and says what is in the way, as in `copy_bytes: not one copy: out[i] is read again in line 7`.
 
+The compiler's language has the copy now: a `Code::call` of `Given::routine(Given::copy)` (`lib/native/given.hthr`). `lib/native/copies.hthr` shows the call, and the proof that it returns `copy_over(to, from)`.
+
 ## Done when
 
 `copy_bytes` in the race keeps its loop in the source, and takes as long as `copy`.

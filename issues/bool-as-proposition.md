@@ -49,10 +49,18 @@ agree, for each test. And it can't help with `p(a)` in `all_iff`, since `p` is a
 
 34 of them are in an `if`, as in `if left: s.has(a) = true { … }`. There `if left: s.has(a) { … }` gives the same fact today.
 
-## What it takes
+## What is there (2026-12-24)
 
-- Two places in `crates/elab-v2-arena/src/lib.rs`: `ty_inner`, where something is read as a type, and `check_inferred`, for an argument that has to be a proposition. If the type found is `Bool`, the result is
-  the equation with `true`. The printer does the reverse.
+The language has it. `crates/k1-cli/tests/claims.hthr` uses it in parameters, in fields, under `∀`, `∃`, `¬`, `∧` and `↔`, as an argument, and as what a function to `Sort` gives.
+
+- `Elab::as_claim` in `crates/elab-v2-arena/src/condition.rs` puts in `= true` where the type of something that has to be a proposition is `Bool`. It only runs where there was an error before.
+- Goals show `p(1)` for `p(1) = true`. For a variable, `b == true` stays. It is written out too where `p(1)` would mean the test, as in an equation between two propositions, and
+  in an error that compares it with another kind of statement: "expected: `p(2) == false`, found: `p(1) == true`".
+- `∧` and `∨` where a test is expected are refused with the name of the other sign as well.
+
+## What is left
+
+- The library: the statements in the first two rows of the table.
 - `= false`, second and by hand. `¬g.edge(a, b)` is another statement than `g.edge(a, b) = false`, and `if` gives its second branch the latter. It should give `¬g.edge(a, b)`, and `ground` should
   take either.
 - What stays: 41 or more theorems say that two tests are equal, as `g.next(a).has(b) = g.edge(a, b)`. With `↔` they would read better, but `rw` only takes equations.

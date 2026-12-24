@@ -23,17 +23,24 @@ pub(super) const TIMES: &str = "*";
 #[derive(Clone, Copy, PartialEq)]
 enum About { Anything, Nat, Named(u32) }
 
-/// A function that is written `*`, and what its two values are about.
-pub(super) struct Times { id: u32, about: [About; 2] }
+/// A function that is written with a sign, and what its two values are about.
+pub(super) struct Times { pub(super) id: u32, about: [About; 2] }
 
 impl Times {
     /// How many of its values it names a type for.
     fn special(&self) -> usize { self.about.iter().filter(|a| **a != About::Anything).count() }
+
+    /// Which value is the set, or the like, for the signs of [sets].
+    pub(super) fn whole(&self) -> usize { whole(&self.about) }
 }
 
-/// A value with its type, or numbers whose type isn't known yet.
+/// The first value whose type has a name. In `Mem(x: A, xs: List<A>)` that is the second.
+fn whole(about: &[About]) -> usize { about.iter().position(|a| matches!(a, About::Named(_))).unwrap_or(0) }
+
+/// A value with its type, or an expression that the type of the parameter
+/// decides about, such as a number.
 #[derive(Clone, Copy)]
-enum Factor { Value(E, E), Numbers(Index) }
+pub(super) enum Factor { Value(E, E), Open(Index) }
 
 impl Module {
     /// What the values are about that a function takes.
@@ -57,14 +64,23 @@ impl Module {
         found
     }
 
-    /// Why a function can't be written `*`.
-    pub(super) fn refuses_times(&self, id: u32) -> Option<String> {
-        if self.about(id).iter().any(|a| matches!(a, About::Named(_))) { return None }
+    /// [Times::whole] of a function.
+    pub(super) fn whole(&self, id: u32) -> usize { whole(&self.about(id)) }
+
+    /// Why a function can't be written with this sign.
+    pub(super) fn refuses_sign(&self, symbol: &str, id: u32) -> Option<String> {
+        let about = self.about(id);
+        if symbol != TIMES {
+            if matches!(about[..], [About::Named(_), _]) || symbol == sets::MEMBER && matches!(about[..], [_, About::Named(_)]) { return None }
+            return Some(format!("a function is written `{symbol}` for the type that {} names, and this one names none",
+                if symbol == sets::MEMBER { "one of its values" } else { "its first value" }))
+        }
+        if about.iter().any(|a| matches!(a, About::Named(_))) { return None }
         Some("a function is written `*` for the types that its two values name, and this one names none. An instance of a class gives `*` its meaning for two values of one type".into())
     }
 
-    fn times(&self) -> Vec<Times> {
-        self.notations.iter().filter(|n| n.0 == TIMES && self.knows(n.1))
+    pub(super) fn with_sign(&self, symbol: &str) -> Vec<Times> {
+        self.notations.iter().filter(|n| n.0 == symbol && self.knows(n.1))
             .filter_map(|n| Some(Times { id: n.1, about: self.about(n.1).try_into().ok()? })).collect()
     }
 }
@@ -79,7 +95,7 @@ impl Elab<'_, '_> {
     /// `a * b`, by the function for the types of `a` and `b`. Without one, these
     /// are the operands of an operator that is about one type.
     pub(super) fn factors(&mut self, a: Index, b: Index, expected: Option<E>, d: usize) -> Result<Product> {
-        let mut found = self.module.times();
+        let mut found = self.module.with_sign(TIMES);
         let numbers = [a, b].map(|x| self.only_numbers(x));
         if found.is_empty() || numbers == [true, true] { return self.operands(a, b, expected, d).map(Err) }
         let at = usize::from(numbers[0]);
@@ -96,23 +112,27 @@ impl Elab<'_, '_> {
                 Err(_) => found.clear(),
             }
         }
-        let product = Written { at: [a, b], factors: order(at, Factor::Value(x, t), other.map_or(Factor::Numbers(second), |(y, u)| Factor::Value(y, u))) };
+        let product = Written { at: [a, b], factors: order(at, Factor::Value(x, t), other.map_or(Factor::Open(second), |(y, u)| Factor::Value(y, u))) };
         if let Some(id) = self.function_for(found, &product, d)? && !self.means_without(id, &product, at, d)? {
-            return self.multiplied(id, &product, d).map(Ok)
+            return self.multiplied(id, product.factors, product.at, None, d).map(Ok)
         }
         let y = self.other_operand(first, t, second, other, d)?;
         Ok(Err(if at == 1 { (y, x, t) } else { (x, y, t) }))
     }
 
     /// Keep the functions whose parameter `at` can be about `ty`.
-    fn keep_fitting(&mut self, found: &mut Vec<Times>, at: usize, ty: E, d: usize) -> Result<()> {
-        let names: Vec<_> = found.iter().filter_map(|f| match f.about[at] { About::Named(id) => Some(id), _ => None }).collect();
+    pub(super) fn keep_fitting(&mut self, found: &mut Vec<Times>, at: usize, ty: E, d: usize) -> Result<()> {
+        self.keep_fitting_at(found, |_| at, ty, d)
+    }
+
+    pub(super) fn keep_fitting_at(&mut self, found: &mut Vec<Times>, at: impl Fn(&Times) -> usize, ty: E, d: usize) -> Result<()> {
+        let names: Vec<_> = found.iter().filter_map(|f| match f.about[at(f)] { About::Named(id) => Some(id), _ => None }).collect();
         let nat = self.is_nat(ty, d)?;
         let head = if nat || names.is_empty() { None } else {
             let ty = self.a.expose(self.module, ty, &|id| names.contains(&id), d)?;
             match self.a.head_of(ty) { Global(id, _) => Some(id), _ => None }
         };
-        found.retain(|f| match f.about[at] { About::Anything => true, About::Nat => nat, About::Named(id) => head == Some(id) });
+        found.retain(|f| match f.about[at(f)] { About::Anything => true, About::Nat => nat, About::Named(id) => head == Some(id) });
         Ok(())
     }
 
@@ -128,15 +148,15 @@ impl Elab<'_, '_> {
         let mut best: Option<&Times> = None;
         for f in &found {
             let Some(old) = best else {
-                if self.asked(|el| el.multiplied(f.id, product, d).map(drop))?.is_some() { best = Some(f); }
+                if self.asked(|el| el.multiplied(f.id, product.factors, product.at, None, d).map(drop))?.is_some() { best = Some(f); }
                 continue
             };
             if module.names.own(old.id) && !module.names.own(f.id) { break }
             if f.special() < old.special() && brings(old.id, f.id) && brings(f.id, old.id) { continue }
             let same = self.asked(|el| {
                 el.pending.clear();
-                let x = el.multiplied(old.id, product, d)?.0;
-                let y = el.multiplied(f.id, product, d)?.0;
+                let x = el.multiplied(old.id, product.factors, product.at, None, d)?.0;
+                let y = el.multiplied(f.id, product.factors, product.at, None, d)?.0;
                 el.resolve_known()?;
                 let (x, y) = (el.a.zonk(x)?, el.a.zonk(y)?);
                 Ok(el.a.equal_within(el.module, x, y))
@@ -160,7 +180,7 @@ impl Elab<'_, '_> {
         let about = self.about_both(product)?;
         if self.module.names.own(id) || self.module.bring(&about, &[id]) { return Ok(false) }
         let Factor::Value(x, t) = product.factors[at] else { return Ok(false) };
-        let other = match product.factors[1 - at] { Factor::Value(y, u) => Some((y, u)), Factor::Numbers(_) => None };
+        let other = match product.factors[1 - at] { Factor::Value(y, u) => Some((y, u)), Factor::Open(_) => None };
         let without = self.asked(|el| {
             el.pending.clear();
             let y = el.other_operand(product.at[at], t, product.at[1 - at], other, d)?;
@@ -169,7 +189,7 @@ impl Elab<'_, '_> {
                 Some(mut m) => { m.apply(el, &given)?; m }
                 None => Meaning::from(el.operate(TIMES, t, given, product.at[1], d)?, vec![]),
             };
-            let Ok((mut f, ty)) = el.tried(|el| { let found = el.multiplied(id, product, d)?; el.resolve_known()?; Ok(found) })? else { return Ok(true) };
+            let Ok((mut f, ty)) = el.tried(|el| { let found = el.multiplied(id, product.factors, product.at, None, d)?; el.resolve_known()?; Ok(found) })? else { return Ok(true) };
             (usual.f, f) = (el.a.zonk(usual.f)?, el.a.zonk(f)?);
             // The instances that it needs are from somewhere too.
             let needs = el.a.mentioned(f)?.into_iter().filter(|i| *i != id && !about.contains(i));
@@ -193,14 +213,32 @@ impl Elab<'_, '_> {
         Ok(answer)
     }
 
-    /// The function at two values. What they are says what its other arguments are.
-    fn multiplied(&mut self, id: u32, &Written { at, factors }: &Written, d: usize) -> Result<(E, E)> {
-        let mut modes = self.module.modes.get(&id).map_or(&[][..], Vec::as_slice).iter().map(|p| p.mode);
+    /// The function at two values. What they are says what its other arguments
+    /// are, or what is expected does.
+    pub(super) fn multiplied(&mut self, id: u32, factors: [Factor; 2], at: [Index; 2], expected: Option<E>, d: usize) -> Result<(E, E)> {
+        let mut open = vec![];
+        let (f, ty) = self.applied_to(id, factors, at, |el, i, dom| {
+            let hole = el.a.fresh(el.ctx, dom)?;
+            open.push((i, hole, dom));
+            Ok(hole)
+        }, d)?;
+        if let Some(t) = expected { self.a.attempt(self.module, t, ty, true).map_err(|e| self.mismatch(e, t, ty))?; }
+        for (i, hole, dom) in open {
+            let dom = self.a.zonk(dom)?;
+            let x = self.check(i, dom, d)?;
+            self.a.attempt(self.module, hole, x, true)?;
+        }
+        Ok((self.a.zonk(f)?, self.a.zonk(ty)?))
+    }
+
+    /// The function at two values, where `open` says what stands for an expression
+    /// of a type for now.
+    pub(super) fn applied_to(&mut self, id: u32, factors: [Factor; 2], at: [Index; 2], mut open: impl FnMut(&mut Self, Index, E) -> Result<E>, d: usize) -> Result<(E, E)> {
+        // Without hidden parameters, nothing is recorded.
+        let modes = self.module.modes.get(&id).map_or(vec![Mode::Explicit; 2], |ps| ps.iter().map(|p| p.mode).collect());
         let (mut f, mut ty) = self.global(id, None)?;
         let mut factors = factors.into_iter().zip(at);
-        let mut numbers = None;
-        // A function without implicit parameters has no list of them.
-        while let Some(mode) = modes.next().or((factors.len() != 0).then_some(Mode::Explicit)) {
+        for mode in modes {
             let pi = self.a.whnf(self.module, ty, d)?;
             let Pi(dom, rest) = self.a.get(pi) else { return Err("a function with two values".into()) };
             let x = match mode {
@@ -211,22 +249,13 @@ impl Elab<'_, '_> {
                         self.a.attempt(self.module, dom, u, true).map_err(|e| self.mismatch(e, dom, u).at(self.ast[i].span))?;
                         x
                     }
-                    (Factor::Numbers(i), _) => {
-                        let x = self.a.fresh(self.ctx, dom)?;
-                        numbers = Some((i, x, dom));
-                        x
-                    }
+                    (Factor::Open(i), _) => open(self, i, dom)?,
                 }
             };
             f = self.a.put(App(f, x))?;
             ty = self.a.sub(rest, x)?;
         }
-        if let Some((i, hole, dom)) = numbers {
-            let dom = self.a.zonk(dom)?;
-            let x = self.check(i, dom, d)?;
-            self.a.attempt(self.module, hole, x, true)?;
-        }
-        Ok((self.a.zonk(f)?, self.a.zonk(ty)?))
+        Ok((f, ty))
     }
 }
 

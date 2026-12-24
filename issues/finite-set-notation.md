@@ -65,6 +65,17 @@ namespace FinSet<A: Compare> {
 
 Then `lib/std/finite` and `lib/std/graph` change, about 149 places with `= true` or `= false`. The session that wrote them does it. The terms stay the same, so the proofs should too.
 
+## What is there (2026-12-24)
+
+The language has all of it, as proposed here. `crates/k1-cli/tests/sets.hthr` declares types of its own and uses every sign.
+
+- `∈` can belong to a test or to a proposition. The set is the first value whose type has a name, so `fn Mem as ∈<A>(x: A, xs: List<A>)` works, and `x ∈ xs` is there for lists.
+- Goals show the signs, and `Set::of([1, 2])` for a set made from a list, since `[1, 2]` alone would read as a list.
+- `Operator::FromList` is in `std::data::list::core`. `[1, 2] ⊆ [1]` says that nothing tells what is meant, and asks for a type.
+- `if a ∈ s && b ∉ s` finds its test for a proposition with a `Decide` instance. For a test one writes `!(b ∈ s)`.
+
+What is left is `lib/std/finite` and `lib/std/graph`.
+
 ## Done when
 
 The files in `lib/std/finite` and `lib/std/graph` use the notation, and `docs/proof-guide.md` lists it.

@@ -1169,8 +1169,7 @@ Why this way? I counted what the 20,000 lines of the prototype talk about:
 
 Proving again would touch nearly all of it, most of it only to say the same with other names. That would be the disease of the old checker.
 
-**What could have gone wrong, and is tried:** labels. In the small language a jump hands over nothing. [`outline.hthr`](../../examples/compiler-sketch/references/outline.hthr) translates code with labels that take values, without the types, and runs the check as it is. `append`, a loop over an iterator, `last = Some(x)` carried
-round a loop, and two places that change names in every round all pass. `swap` in a loop with an old place is refused, and so is one `&mut` that is handed over twice. I compared the cost for two of them: `append` takes three times as many steps (457,000, where a proof may take 10 million), and the iterator about as many as before. That the outline is *right* isn't proved. It is part 5.
+**What could have gone wrong, and is tried:** labels. In the small language a jump hands over nothing. [`outline.hthr`](../../lib/native/owning/outline.hthr) gives each value of a label a register, and a jump writes those before it leaves. The check runs on that as it is. That the outline is *right* isn't proved yet. It is part 5.
 
 #### The parts
 
@@ -1178,8 +1177,8 @@ round a loop, and two places that change names in every round all pass. `swap` i
 | --- | --- | --- | --- |
 | 1 ✓ | **Move the prototype** as it is | `references_right` and `never_restless` in `lib`, with all programs and all refusals | new files only |
 | 2 ✓ | **What the outline needs from the small language** | `last = None`, handed to a label, has a meaning, and the theorems hold again | `owning/` |
-| 3, but for `op.hthr` | **The types and the operations** | the library checks. A program with `get` and `put` computes | `value.hthr`, **`op.hthr`**, and short lines in 19 files |
-| 4 | **The outline of real code** | the programs of §3 that need no slices, as the compiler's code, pass or are refused with the reason | `owning/` |
+| 3 ✓ | **The types and the operations** | the library checks. A program with `get` and `put` computes | `value.hthr`, **`op.hthr`**, and short lines in 19 files |
+| 4 ✓ | **The outline of real code** | the programs of §3 that need no slices, as the compiler's code, pass or are refused with the reason | `owning/` |
 | 5 | **The outline is right** | theorem: when a program returns, its outline does too, with the same places | `owning/` |
 | 6 | **Down to addresses** | theorem: the code with loads and stores returns the same, and memory holds what the owners are. For the optimizer it hands on three facts with each load and store: from which others its address is `apart`, that it is a cell of the present memory, and whether it goes through an `&`, so that nothing changes there while the `&` is used ([§8](#8-optimizer-and-machine)) | `owning/`, `value.hthr`, **`op.hthr`** for the second and last time |
 | 7 | **Loads and stores in machine code** | their bytes do that | `machine/`, by its thread |
@@ -1201,7 +1200,7 @@ Parts 1 and 2 disturb nobody. After 3, the reader can start on 8 while I do 4 to
 | `alike`, `reads` | the same | 630 | as they are. Part 5 uses `alike` |
 | `programs`, `slices`, `compare` | `examples/` | 1,120 | as they are. Part 4 adds the same programs as real code |
 | `places` (one folder up) | `paths`, `things`, `op`, `proofs/things_right`, `proofs/op_right`. Ranges stay as `windows` | 970 | 880 new lines, and 120 for `windows` |
-| `outline` | `outline` | 180 | written again for typed code |
+| `outline` | `outline` | 180 | written again for typed code, 840 lines |
 | `append_in_place` | stays, until part 9 replaces it | 280 | |
 
 `entry.hthr` imports `check` and `outline`, and a build loads no proof, as with the optimizer's rules. All files of the folder check in 6 seconds from nothing.
@@ -1224,7 +1223,7 @@ the program on values  →  its outline on values  →  its outline on the machi
 
 #### Part 3: what exactly comes into `op.hthr`
 
-**What is in, and what isn't.** The types are in `value.hthr`, with the lines that the other files need for them. The operations, their laws and an example are in `owning/`. The constructor in `op.hthr` is missing, with a dozen more lines in seven files of other threads and a small theorem in `read.hthr`. One of these files, `optimize/straight.hthr`, is newer than the count below.
+**It is in.** The types are in `value.hthr` and the constructor in `op.hthr`. The operations, their laws and the examples are in `owning/`. The other files needed 67 lines in 18 files, and a small theorem in `read.hthr`. One of them, `optimize/straight.hthr`, is newer than the count below.
 
 **A place in the compiler's language is the same thing as in the rules:** the same path of cell numbers, from the same file, [`paths.hthr`](../../lib/native/owning/paths.hthr). So "with the same places" in part 5 is an equation, and nothing has to be translated.
 All owners together are one node, and owner `j` is its cell `j`. Going to a place is then one plain recursion, and [`things.hthr`](../../lib/native/owning/things.hthr) has no case for "which owner". The old `places.hthr` is gone. What it said about ranges is in [`windows.hthr`](../../examples/compiler-sketch/windows.hthr), for the new places.
@@ -1256,6 +1255,19 @@ times as many. `Width` has to stay in `value.hthr`: the reader asks for it by it
 - **A place is one cell**: one word or one reference. A struct is lent as its fields. So `step` has the size of an element in bytes and also in cells: field `b` of `xs[i]`, for `struct { a, b, c: u64 }`, is the cell `3·i + 1`, `24·i + 8` bytes in.
 - **`nowhere`,** and `place` means `Option<Place>`, as the reader asked. **`look`,** from part 2, and `share` to make one.
 
+#### Part 4: how real code becomes an outline
+
+[`outline.hthr`](../../lib/native/owning/outline.hthr) is 840 lines, and [its programs](../../lib/native/owning/examples/outlined.hthr) are the ones of §3 that need neither slices nor new nodes. All of them are in the compiler's `Code`: `append`, `longest`, `next`, a loop over an iterator, two results of `next` at once, `last = Some(x)`, a `return` out of a loop, and `sum(&x, &x)`. Together they check in half a second.
+
+- **The value number `n` is in the register `n`.** So a refusal that names a register names a value. Only jumps and calls use registers behind those, for copies.
+- **`owners` has no register.** The small language has one tree, always the newest. The compiler's code has a new value after each write, and could still use an old one. So the outline knows at each point which values are the newest, and refuses the others (`old_owners`).
+- **A call is one step there and at least four here:** `lend`, a `named` for each lent thing, the call, `take_back`, and `out_of` for each reference that comes back. The outline puts them together. If one is missing or names other places, it says which value is wrong. That was the part I feared most, and it took 200 lines.
+- **A routine that returns in several ways,** such as `next`, returns in one there, with one more number that says which. The results of the other ways are 0.
+- **A routine that gives no owners back has changed nothing.** The outline checks that too. So after `sum(&x, &x)` the caller goes on with the owners that it had.
+- **What a routine needs only because something points into it has to be a parameter of the caller,** and not a place inside of one, such as the list behind `it.at`. The small language can take such a reference only to a whole owner. `along_whole` shows the refusal.
+
+**One operation came with it: `named(j)`,** what the routine calls the lent thing number `j`. Before, `into` was meant for that. But with `f(&x, &x)` it gives both parameters the same name, and the routine has two owners. `into` stays for a place that goes along without being lent itself, such as an `Option<&mut A>` as a parameter. The outline doesn't have that yet, and refuses it.
+
 #### The order with the other branches
 
 1. **Machine code's `Ty::thing` is on `master`,** so nothing is left to wait for. I repeated the trial there, and part 3 still takes 74 lines in the same 18 files.
@@ -1270,7 +1282,7 @@ times as many. `Width` has to stay in `value.hthr`: the reader asks for it by it
 | --- | --- | --- | --- |
 | 1, 2 | – | – | – |
 | 3 | looks at the new table. Merges | the same | the same |
-| 4, 5 | may start on 8. Around a call it writes `lend`, `into`, the call, `take_back`, `out_of`, always in this order, since the outline makes one call of the five. If one is missing, the check refuses | – | – |
+| 4, 5 | may start on 8. Around a call it writes `lend`, `named`, the call, `take_back`, `out_of`, always in this order, since the outline makes one call of the five. If one is missing, the check refuses | – | – |
 | 6 | – | one line in `in_order` for each of the two. The laws `load` after `store` as rules, when it likes. The theorem that code which passes `newest` ([§8](#8-optimizer-and-machine)) still does afterwards | agrees to the two operations. `memory` is one area with a version |
 | 7 | – | – | `load` and `store` at an address, with the fact that the bytes are ours and outside of the frame. Addresses that wait until they are used, so that `step` costs no instruction of its own |
 | 8 | `&mut` parameters, `&mut` of a field or element. For each type in memory, the theorem that says what lies where | – | – |
@@ -1285,7 +1297,7 @@ My estimates have been too low by half or more nearly every time. So here are tw
 | 1 | 0 new, 19,700 moved | 100 | imports and names |
 | 2 | 150 | 400, and it was 10 | two cases in about ten proofs. It was two |
 | 3 | 200 | 400, and it was 1,100 | I had counted what the other files need, and not that the sketch's 970 lines had to be written again for the places of the rules |
-| 4 | 300 | 700 | half of it is calls, with several ways to return |
+| 4 | 300 | 700, and it was 840, and 330 for the programs | half of it is calls, with several ways to return |
 | 5 | 1,000 | 2,500 | calls again: what is lent, seen from both sides |
 | 6 | 1,200 | 3,000 | words become bytes, and a cell gets a size |
 
