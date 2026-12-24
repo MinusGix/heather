@@ -189,6 +189,83 @@ namespace Native {
             some: 0 < len(ts)
         }
 
+        // ## Shifts
+        fn All_below(P: Nat → Sort, n: Nat) → Sort {
+            match n {
+                Zero => Unit,
+                Succ(n) with (before) => Pair<P(n), before>
+            }
+        }
+
+        theorem below_all(P: Nat → Sort, n: Nat): All_below(P, n) → ∀ c: Nat, c < n → P(c) {
+            match n {
+                Zero => λ _ c less => false_elim(by omega),
+                Succ(n) with (ih) => λ h c less => match lt_or_ge(c, n) {
+                    Inl(lower) => ih(h.snd, c, lower),
+                    Inr(past) => eq_subst_l(P, (by omega: c = n), h.fst)
+                }
+            }
+        }
+
+        // Two bytes, since it takes shifts of 16 bits to do it.
+        fn ByteShift(k: Shift, c: Nat) → Sort { ∀ u: Nat → Bits(16), Pair<Bits::lane(part_gives(16, shift_bytes(k, c), u), 8, 0) = shifted(k, Bits::lane(u(0), 8, 0), c), Bits::lane(part_gives(16, shift_bytes(k, c), u), 8, 1) = shifted(k, Bits::lane(u(0), 8, 1), c)> }
+
+        theorem bytes_left: ∀ c: Nat, c < 8 → ByteShift(Shift::left, c) { below_all(_, 8, (λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), ())) }
+
+        theorem bytes_right: ∀ c: Nat, c < 8 → ByteShift(Shift::right, c) { below_all(_, 8, (λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), ())) }
+
+        theorem bytes_signed: ∀ c: Nat, c < 8 → ByteShift(Shift::signed_right, c) { below_all(_, 8, (λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), λ u => (by bv_decide, by bv_decide), ())) }
+
+        fn Shifts(k: Shift, c: Nat, w: Width, ts: List<Step>) → Sort { Pair<CanDo(1, ts), LanesDo(ts, bits(w), λ u => shifted(k, u(0), c))> }
+
+        theorem byte_shift_right(k: Shift, c: Nat, can_: recipe_ok(1, shift_bytes(k, c))(0) = true, some: 0 < len(shift_bytes(k, c)), all: all_in_parts(2 * 8, shift_bytes(k, c)) = true, h: ByteShift(k, c)): Shifts(k, c, Width::w8, shift_bytes(k, c)) {
+            (CanDo::mk(can_, some), by_halves(8, 1, _, Refl(), can_, all, _, λ u v e => cong_fn(λ(x: Bits(8)) => shifted(k, x, c), e(0)), λ u j small => match j {
+                Zero => (h(u)).fst,
+                Succ(j) => match j {
+                    Zero => (h(u)).snd,
+                    Succ(_) => false_elim(by omega)
+                }
+            }))
+        }
+
+        theorem wide_shift_right(k: Shift, c: Nat, l: Size16Up, less: c < Size16Up::bits(l), fits: c < 256, real: two_real(shifts(k, l, c)) = true): Pair<CanDo(1, [shift_by(k, l, c, Input::given(0))]), LanesDo([shift_by(k, l, c, Input::given(0))], Size16Up::bits(l), λ u => shifted(k, u(0), c))> {
+            (CanDo::mk(both_hold(_, _, both_hold(_, _, real, Refl()), Refl()), by omega), λ u j small => shifts_lane(k, l, c, less, fits, u(0), u(0), j, small))
+        }
+
+        theorem way_some<A>(b: Bool, { x, y: A }, e: way(b, Some(x), None) = Some(y)): Pair<b = true, x = y> {
+            match b generalizing (e) {
+                true => (Refl(), Option::some_inj(_, _, e)),
+                false => Option::none_ne_some(_, e, _)
+            }
+        }
+
+        theorem shift_recipe_right(k: Shift, c: Nat, w: Width, ts: List<Step>, e: shift_recipe(k, c, w) = Some(ts)): Shifts(k, c, w, ts) {
+            let known := way_some(_, e);
+            have there_: shift_there(k, w) = true := (both_true(_, _, known.fst)).fst;
+            have less: c < bits(w) := le_of_leb(_, _, (both_true(_, _, known.fst)).snd);
+            eq_subst_r(Shifts(k, c, w), known.snd, match w generalizing (there_, less) {
+                w8 => match k generalizing (there_) {
+                    left => byte_shift_right(Shift::left, c, Refl(), by omega, Refl(), bytes_left(c, less)),
+                    right => byte_shift_right(Shift::right, c, Refl(), by omega, Refl(), bytes_right(c, less)),
+                    signed_right => byte_shift_right(Shift::signed_right, c, Refl(), by omega, Refl(), bytes_signed(c, less)),
+                    rotate_right => impossible_ft(there_)
+                },
+                w16 => match k generalizing (there_) {
+                    rotate_right => impossible_ft(there_),
+                    _ => wide_shift_right(_, c, Size16Up::b16, less, by omega, Refl())
+                },
+                w32 => match k generalizing (there_) {
+                    rotate_right => impossible_ft(there_),
+                    _ => wide_shift_right(_, c, Size16Up::b32, less, by omega, Refl())
+                },
+                w64 => match k generalizing (there_) {
+                    left => wide_shift_right(_, c, Size16Up::b64, less, by omega, Refl()),
+                    right => wide_shift_right(_, c, Size16Up::b64, less, by omega, Refl()),
+                    _ => impossible_ft(there_)
+                }
+            })
+        }
+
         theorem each_recipe_can(k: Arith, w: Width): CanDo(2, each_recipe(k, w)) {
             match k {
                 _ => match w {
@@ -216,6 +293,13 @@ namespace Native {
                 have small: j < 128 / w := lt_of_lt_of_le(_, p, _, there, room);
                 chain(InLanes::both(f, h, g, room)(j, there), cong_fn(λ v => Some(v), chain(Lanes::zip(w, f, u(0), u(1), j, small), flip(does_(u, j, small)))))
             }
+        }
+
+        // One value is given.
+        theorem recipe_shows_one({ own: Rights }, { fr: Frame(own) }, { have_: Nat → Registers }, { d, count: Nat }, { ts: List<Step> }, { s: Mach }, { w: Nat }, { n, p: Nat }, r: Follows(own, fr, have_, d, count, ts, s), { x: Lanes<Bits(w), n> }, h: Shows(n, w, p, count, x, have_(0), s), room: p <= 128 / w, f: Bits(w) → Bits(w), does_: LanesDo(ts, w, λ u => f(u(0)))):
+            Shows(n, w, p, count, Lanes::each(f, x), recipe_place(d, count, ts), run_all(recipe_code(have_, d, count, ts)(0))(s))
+        {
+            λ q less => InLanes::same(r.gives(q, less), λ j there => chain(nth_map_some(x.items, f, mul(q, p) + j, _, h(q, less)(j, there)), cong_fn(λ v => Some(v), flip(does_(_, j, lt_of_lt_of_le(_, p, _, there, room))))))
         }
 
         section({ own: Rights }, { fr: Frame(own) }, { have_: Nat → Registers }, { d, count: Nat }, { ts: List<Step> }, { s: Mach }, { w: Nat }, { n, p: Nat }, r: Follows(own, fr, have_, d, count, ts, s), { x, y: Lanes<Bits(w), n> }, h: Shows(n, w, p, count, x, have_(0), s), g: Shows(n, w, p, count, y, have_(1), s), room: p <= 128 / w) {

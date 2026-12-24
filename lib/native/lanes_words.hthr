@@ -53,6 +53,14 @@ namespace Native {
             }
         }
 
+        // ## Shifts
+        // The word comes last, so that they are functions on a lane.
+        fn shifted_left({ n: Nat }, k: Nat, x: BitVec(n)) → BitVec(n) { BitVec::shift_left(x, k) }
+
+        fn shifted_right({ n: Nat }, k: Nat, x: BitVec(n)) → BitVec(n) { BitVec::shift_right(x, k) }
+
+        fn signed_shifted_right({ n: Nat }, k: Nat, x: BitVec(n)) → BitVec(n) { BitVec::arithmetic_shift_right(x, k) }
+
         // ## Longer words
         // `x.resize(m)` and `x.sresize(m)`, with the word last, so that they are functions on a lane.
         fn resized({ n: Nat }, m: Nat, x: BitVec(n)) → BitVec(m) { BitVec::resize(x, m) }

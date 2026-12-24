@@ -84,6 +84,8 @@ namespace Native {
         store_lanes(w: Width),
         // A lane of each side becomes one that is twice as wide, the first one low.
         pair_lanes(w: Width),
+        // Each lane shifted by the same number of bits, which is known.
+        shift_lanes(k: Shift, by_: Nat, w: Width),
         // Lane `i` as a word.
         lane_at(i: Nat, w: Width),
         // Lanes from as many words.
@@ -156,6 +158,7 @@ namespace Native {
             lane_bits(_) => [Ty::lanes(n, LaneTy::bit)],
             store_lanes(w) => [Ty::buffer(w), Ty::word(Width::w64), Ty::lanes(n, LaneTy::word(w))],
             pair_lanes(w) => [Ty::lanes(n, LaneTy::word(w)), Ty::lanes(n, LaneTy::word(w))],
+            shift_lanes(_, _, w) => [Ty::lanes(n, LaneTy::word(w))],
             lane_at(_, w) => [Ty::lanes(n, LaneTy::word(w))],
             gather_lanes(w) => replicate(n, Ty::word(w))
         }
@@ -174,6 +177,7 @@ namespace Native {
             lane_bits(w) => Ty::word(w),
             store_lanes(w) => Ty::buffer(w),
             pair_lanes(w) => Ty::lanes(n, LaneTy::word(wider(w))),
+            shift_lanes(_, _, w) => Ty::lanes(n, LaneTy::word(w)),
             lane_at(_, w) => Ty::word(w),
             gather_lanes(w) => Ty::lanes(n, LaneTy::word(w))
         }
@@ -279,6 +283,16 @@ namespace Native {
         }
     }
 
+    // The same by a number that is known.
+    fn shifted({ n: Nat }, k: Shift, a: BitVec(n), c: Nat) → BitVec(n) {
+        match k {
+            left => BitVec::shift_left(a, c),
+            right => BitVec::shift_right(a, c),
+            signed_right => BitVec::arithmetic_shift_right(a, c),
+            rotate_right => BitVec::rotr(a, c)
+        }
+    }
+
     fn divide_of({ n: Nat }, k: Divide, x, y: BitVec(n)) → BitVec(n) {
         match k {
             quotient => BitVec::udiv(x, y),
@@ -354,6 +368,7 @@ namespace Native {
             lane_bits(_) => |v| Lanes::bits(v.fst),
             store_lanes(_) => |v| stored(v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst.items),
             pair_lanes(w) => |v| Lanes::both(pair_of(bits(wider(w))), v.fst, v.snd.fst),
+            shift_lanes(k, c, _) => |v| Lanes::each(|a| shifted(k, a, c), v.fst),
             lane_at(i, _) => |v| word_at(v.fst.items, i),
             gather_lanes(w) => |v| Lanes::mk(listed_words(w, n)(v), len_listed_words(w, n)(v))
         }

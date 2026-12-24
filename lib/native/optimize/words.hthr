@@ -147,6 +147,15 @@ namespace Native {
                 }
             }
 
+            fn shift_sign(k: Shift) → Text() {
+                match k {
+                    left => b" << ",
+                    right => b" >> ",
+                    signed_right => b" >>s ",
+                    rotate_right => b" >>> "
+                }
+            }
+
             fn logic_sign(k: Logic) → Text() {
                 match k {
                     and => b" && ",
@@ -168,6 +177,7 @@ namespace Native {
                     lane_bits(_) => called(b"Lanes::bits", xs),
                     store_lanes(_) => called(b"Lanes::store", xs),
                     pair_lanes(_) => called(b"pairs", xs),
+                    shift_lanes(k, c, _) => append(nth_text(xs, 0), append(shift_sign(k), number_shown(c))),
                     lane_at(i, _) => append(nth_text(xs, 0), append(b".lane(", append(number_shown(i), b")"))),
                     gather_lanes(_) => called(b"lanes", xs)
                 }
@@ -182,12 +192,7 @@ namespace Native {
                     arith(k, _) => between(arith_sign(k), xs),
                     unary(k, _) => called(unary_name(k), xs),
                     compare(k, _) => between(compare_sign(k), xs),
-                    shift(k, _) => between(match k {
-                        left => b" << ",
-                        right => b" >> ",
-                        signed_right => b" >>s ",
-                        rotate_right => b" >>> "
-                    }, xs),
+                    shift(k, _) => between(shift_sign(k), xs),
                     divide(k, _) => between(match k {
                         quotient => b" / ",
                         remainder => b" % ",

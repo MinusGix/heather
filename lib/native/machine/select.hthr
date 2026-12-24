@@ -439,6 +439,13 @@ namespace Native {
         Chosen::mk(and_then(and_then(Spread::has_wider(w), Spread::whole(m, w)), and_then(and_then(is_lanes(at_(0)), Spread::low_registers(a, count, n)), and_then(is_lanes(at_(1)), Spread::low_registers(b, count, n)))), Spread::pairs_code(w, a, b, n, count), Desc::lanes(Spread::from_(n), wider(w)), n + 2 * (2 * count), Nil)
     }
 
+    fn choose_shift(m: Nat, k: Shift, c: Nat, w: Width, at_: Nat → Desc, n: Nat) → Chosen {
+        match Spread::shift_recipe(k, c, w) {
+            None => just(false, Desc::gone, n),
+            Some(ts) => choose_recipe(m, w, 1, ts, at_, n)
+        }
+    }
+
     fn choose_lane_at(m: Nat, i: Nat, w: Width, at_: Nat → Desc, n: Nat) → Chosen {
         let a := registers_of(at_(0));
         Chosen::mk(and_then(and_then(Spread::whole(m, w), leb(Succ(i), m)), and_then(is_lanes(at_(0)), Spread::low_registers(a, registers_for(m, w), n))), Spread::lane_code(w, i, a, n), Desc::word(Arg::at_(Spread::lane_place(w, i, n))), n + 4, Nil)
@@ -507,6 +514,7 @@ namespace Native {
             load_lanes(w) => choose_load(m, w, at_, n),
             store_lanes(w) => choose_store(can, touch, m, w, at_, now, n),
             pair_lanes(w) => choose_pairs(m, w, at_, n),
+            shift_lanes(k, c, w) => choose_shift(m, k, c, w, at_, n),
             lane_at(i, w) => choose_lane_at(m, i, w, at_, n),
             gather_lanes(w) => choose_gather(m, w, at_, n),
             fold_lanes(k, w) => choose_fold(m, k, w, at_, n),

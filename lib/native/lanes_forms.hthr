@@ -16,7 +16,7 @@ import self::table;
 import self::value;
 import self::op;
 import self::code;
-import self::lanes_words::{ Native::Form::all_asked, Native::Form::at_most, Native::Form::at_most_twice, Native::Form::complement_is, Native::Form::is_one, Native::Form::neg_is, Native::Form::one_or_zero, Native::Form::resized, Native::Form::resized_by, Native::Form::resized_is, Native::Form::sign_at, Native::Form::signed_is, Native::Form::signed_resized, Native::Form::top_bit, Native::Form::turned_over };
+import self::lanes_words::{ Native::Form::all_asked, Native::Form::at_most, Native::Form::at_most_twice, Native::Form::complement_is, Native::Form::is_one, Native::Form::neg_is, Native::Form::one_or_zero, Native::Form::resized, Native::Form::resized_by, Native::Form::resized_is, Native::Form::shifted_left, Native::Form::shifted_right, Native::Form::signed_shifted_right, Native::Form::sign_at, Native::Form::signed_is, Native::Form::signed_resized, Native::Form::top_bit, Native::Form::turned_over };
 import self::read;
 
 namespace Native {
@@ -61,6 +61,13 @@ namespace Native {
             theorem equal(x, y: Lanes<BitVec(bits(w)), n>): Computes(Op::lanes(n, LaneOp::compare_lanes(Compare::equal, w)), (x, (y, ())), Lanes::both(BitVec::eq_bit, x, y)) { ((), Refl()) }
 
             theorem signed_less(x, y: Lanes<BitVec(bits(w)), n>): Computes(Op::lanes(n, LaneOp::compare_lanes(Compare::signed_below, w)), (x, (y, ())), Lanes::both(BitVec::signed_lt_bit, x, y)) { ((), Refl()) }
+
+            // All lanes by the same number of bits. Any other shift is done lane by lane, and so is the last one on 64 bits.
+            theorem shift_left(k: Nat, x: Lanes<BitVec(bits(w)), n>, h: leb(Succ(k), bits(w)) == true): Computes(Op::lanes(n, LaneOp::shift_lanes(Shift::left, k, w)), (x, ()), Lanes::each(shifted_left(k), x)) { ((), Refl()) }
+
+            theorem shift_right(k: Nat, x: Lanes<BitVec(bits(w)), n>, h: leb(Succ(k), bits(w)) == true): Computes(Op::lanes(n, LaneOp::shift_lanes(Shift::right, k, w)), (x, ()), Lanes::each(shifted_right(k), x)) { ((), Refl()) }
+
+            theorem signed_shift_right(k: Nat, x: Lanes<BitVec(bits(w)), n>, h: leb(Succ(k), bits(w)) == true, short: leb(bits(w), 32) == true): Computes(Op::lanes(n, LaneOp::shift_lanes(Shift::signed_right, k, w)), (x, ()), Lanes::each(signed_shifted_right(k), x)) { ((), Refl()) }
 
             // Without a sign there is none, and the top bits are turned over first.
             theorem less(x, y: Lanes<BitVec(bits(w)), n>): Lanes::both(BitVec::unsigned_lt_bit, x, y) == Lanes::both(BitVec::signed_lt_bit, Lanes::both(BitVec::bxor, x, Lanes::all(n, top_bit(w))), Lanes::both(BitVec::bxor, y, Lanes::all(n, top_bit(w)))) {
@@ -185,6 +192,12 @@ namespace Native {
     register native Form::lanes::less;
 
     register native Form::lanes::not_more;
+
+    register native Form::lanes::shift_left;
+
+    register native Form::lanes::shift_right;
+
+    register native Form::lanes::signed_shift_right;
 
     register native Form::lanes::complement;
 

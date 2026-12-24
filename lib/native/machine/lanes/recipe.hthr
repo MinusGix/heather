@@ -101,6 +101,33 @@ namespace Native {
             }
         }
 
+        // SSE2 shifts lanes of 16, 32 and 64 bits. Of two bytes each comes to where there is room, and then back.
+        // There is no shift of 64 bits that looks at the sign.
+        fn shift_bytes(k: Shift, c: Nat) → List<Step> {
+            let by_ := λ(k: Shift)(c: Nat) => shift_by(k, Size16Up::b16, c);
+            match k {
+                left => [by_(Shift::left)(8 + c)(Input::given(0)), by_(Shift::right)(8)(Input::from_step(0)), by_(Shift::right)(8)(Input::given(0)), by_(Shift::left)(8 + c)(Input::from_step(2)), with_two(PackedOp::por, Size::b64, Input::from_step(1), Input::from_step(3))],
+                _ => [by_(Shift::left)(8)(Input::given(0)), by_(k)(c)(Input::from_step(0)), by_(Shift::right)(8)(Input::from_step(1)), by_(k)(8 + c)(Input::given(0)), by_(Shift::left)(8)(Input::from_step(3)), with_two(PackedOp::por, Size::b64, Input::from_step(2), Input::from_step(4))]
+            }
+        }
+
+        fn shift_there(k: Shift, w: Width) → Bool {
+            match k {
+                signed_right => leb(bits(w), 32),
+                rotate_right => false,
+                _ => true
+            }
+        }
+
+        fn shift_recipe(k: Shift, c: Nat, w: Width) → Option<List<Step>> {
+            way(and_then(shift_there(k, w), leb(Succ(c), bits(w))), Some(match w {
+                w8 => shift_bytes(k, c),
+                w16 => [shift_by(k, Size16Up::b16, c, Input::given(0))],
+                w32 => [shift_by(k, Size16Up::b32, c, Input::given(0))],
+                w64 => [shift_by(k, Size16Up::b64, c, Input::given(0))]
+            }), None)
+        }
+
         // ## When it is right
         // SSE2 has the instructions, and a step only takes what is there: one of `takes` values, or what an
         // earlier step made.
