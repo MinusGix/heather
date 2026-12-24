@@ -343,14 +343,75 @@ which a Heather function can't do. A reader in Heather would work on a descripti
 that description and prove that it means the source, and that is the reader's own problem again. The tactic isn't
 trusted: a mistake in it gives a proof that the kernel refuses.
 
-**Three things keep it linear.** The first is the kernel's comparison of structs (§6). Then, every value, scope and proof that the reader makes is a closed function of its context, and the kernel
-infers the type of a closed term once. And a value that has been computed is found again by what it is, so a `let` that the elaborator
-copied to each use is computed once.
+**Everything is read once.** This is the reader's one rule about what runs, and it is the same for loops, calls, matches and changes of a type:
 
-**What it reads.** The parameters and results that are there at run time are words of 8, 16, 32 or 64 bits, `Bool`, lists of such words, and
-structs of these. Proofs, types, and a `Nat` that is only there for the proofs can be anywhere, and aren't passed.
+> Before something would have to run, look whether the same expression has already run. If it has, use its values.
+> If it hasn't, run it, hold *all* that it gives back, and note the expression.
 
-- *Results* can also be a choice between constructors, such as `Option`. Each constructor is a way for the routine to return.
+Why is that needed at all? The elaborator has no `let`. It writes the value of a `let` out at each use, and a struct is taken apart by asking for one
+field after the other. So the source below has its loop once, and the term that the reader gets has it four times:
+
+```heather
+fn fill_first(xs: List<u8>, n: u64, room: n.toNat() <= len(xs), v: u8) → Pair<u8, Buffer(u8, n.toNat())> {
+    let mut to = Buffer::mk(xs, room);
+    for i in n { to[i] := v; }
+    if 0 < n { (to[0], to) } else { (v, to) }
+}
+```
+
+| The reader is at | What has to run there | What it does | Noted after it |
+| --- | --- | --- | --- |
+| the loop, where `to` gets its value | the loop. Nothing is noted for it | makes the loop, as a block that hands over the buffer. The proof in the `Buffer` has no register | the loop is the buffer in `v3` |
+| `0 < n` | | a comparison, and the branch | |
+| `to[0]`, that is `at(items(the loop), 0, …)` | the loop | **finds it**: `items` of it is `v3`. One load | |
+| `to`, as part of the result | the loop | **finds it** | |
+| `to` in the other arm | the loop | **finds it** | |
+
+```text
+block L { … repeat … store8 … L(buffer) } L(v3):
+v5 = below64 0 n
+if v5 { v7 = load8 v3 0 ; return0(v7, v3) } else { return0(v, v3) }
+```
+
+*What counts as the same expression?* Equal terms, compared as they are written before anything in them is opened, with the variables standing for the same values.
+Heather's functions have no effects, so equal terms are equal values, wherever they are. **That is also why a store in between does no harm:** the changed buffer is another term,
+and what was read from the old one keeps its own. A second copy of a loop would be wrong for buffers and not only slow, because it would start from a buffer that the first has changed.
+A new value is known until the end of the arm or the round of the loop that it is made in, which is where its register is known too.
+
+*Everything that a value needs is there when it is needed.* The last thing in a function doesn't have to be held, so `f(x)` at the end stays a call that returns, and a match goes straight to
+its arms. Anywhere else a value goes into registers, one for each part that is there at run time.
+
+*What we decided against:*
+
+- **A case for each form**, such as "a loop with two results". That is how it began, and each new form (a `Buffer`, a call in a loop, a store in one arm) was read twice again.
+- **A later pass that joins equal loops.** It would have to prove that two loops do the same, which the reader knows without a proof. And with stores in them the code is already wrong.
+- **A `let` in the language's terms.** That would be the cleanest source for this, but it changes the kernel.
+- **Leaving it to the caller to name things.** Then whether code is good, or compiles at all, depends on how the source is written.
+
+[once.hthr](../../lib/native/examples/once.hthr) and [choices.hthr](../../lib/native/examples/choices.hthr) have theorems about how many loops, calls, branches and stores there are in the code.
+
+**A choice is held as a number and its fields.** `Option<u64>` that a loop changes, or that is matched on twice, has to be somewhere:
+
+```heather
+let mut last: Option<u64> = None;
+for i in n { if xs[i] == 0 { last := Some(i); } }
+```
+
+It is a bit that says whether it is `Some`, and a register for the `u64`, which holds 0 for `None`. With more than two constructors the bit is a byte, and constructors share registers of the same type,
+so that `square(u64)` and `box(u64, u64)` need two and not three. A match on it asks for the constructor and goes to that arm with the fields.
+That is the same `read_split` as for a match on a loop or a call, so nothing else had to learn about choices. *We decided against* holding every choice this way. When the only thing that is done with one is a match, right where it
+is made, each constructor is a label and there is no number to make and test. And against always waiting for the match: a buffer can change before that
+(`found_before` in the examples).
+
+**What keeps it linear.** The kernel's comparison of structs (§6). Every value, scope and proof that the reader makes is a closed function of its context, and the kernel
+infers the type of a closed term once. And no proof goes deeper with each operation. Functions of more than about 55 operations were refused before, because the values in scope were a chain, and to use
+the first one a proof went through all the later ones. A balanced tree of scopes has a depth of 9 for 500 values. 500 operations in a row are read, and 500 `let`s.
+Beyond that the elaborator's own limit of 4,000 levels is reached, and the message says so. `heather build` stops earlier, at about 100 operations in one function: the kernel runs the *compiler* for its proof, and that takes about a million steps for each.
+
+**What it reads.** What is there at run time is words of 8, 16, 32 or 64 bits, `Bool`, lists of such words, and
+structs and choices of these, inside each other. They can be parameters, results, fields, or what a loop changes. Proofs, types, and a `Nat` that is only there for the proofs can be anywhere, and aren't passed.
+
+- *Results:* if the result is a choice between constructors, such as `Option`, each constructor is a way for the routine to return.
 - *Control:* tests, matches on structs and on choices, arms that get a proof of how the test came out, arms that nothing reaches, the library's `Loop`, loops inside
   each other with exits from several at once, and `decreases`. The test that `if` and `while` make (`Decide`) is one of these.
 - *Calls:* a function without a loop of its own is read in place. One with `register native` is called.
@@ -365,14 +426,15 @@ structs of these. Proofs, types, and a `Nat` that is only there for the proofs c
   that no processor gives, is an example. `for` is another: `counts_by_word` turns a count to a number that a word holds into
   one with a word, and `each_counts` turns a loop over a list into one over its places. Rust knows neither.
 
-**What it refuses**, at the expression in the source, with a [test](../../crates/k1-cli/tests/native_read.rs) for the most common reasons:
+**What it refuses.** The message is at the expression in the source, also if that is in a loop or in another function of the file. There is a [test](../../crates/k1-cli/tests/native_read.rs) for each of these:
 
 | Expression | Reason |
 | --- | --- |
 | A result that no register or buffer holds, such as a `Nat`, a function or a 24-bit word | the code would leave it out, and the theorem would say nothing about it |
 | A match on a `Nat`, or a `Nat` as an index without a word for it | no word holds it |
 | A list taken apart one item at a time, or built that way | it is a buffer. Use a loop over its places |
-| A choice as a parameter, or in a loop's state | nothing stores which constructor it is |
+| A match on a type with values of its own type in it, such as a tree | there is no form for it in registers. That needs memory, and so ownership (§13) |
+| A match on a disjunction | it is a proof. Test a word or a `Bool` |
 | A call of a function that is a parameter | the code to call isn't known |
 | A call of a function that calls itself | read it on its own first |
 
@@ -392,13 +454,22 @@ that the theorem covers the whole result.
 of steps is steadier. Before recursion was added, it was 15,000 to 16,000 for each operation and 39,000 to 41,000 for each test, at all three sizes. At 100 tests, checking the
 source function costs more than reading it.
 
-**Everything is read once.** Code that has run is remembered under the expression that the source has for it. When the reader finds the same expression again, it takes the value
-instead of the code. So a loop that gives back a buffer and an index is one loop, and so is one whose result is a `Buffer` with its proof. The rule is the same for loops,
-calls and matches. It isn't only for speed: a second copy of a loop would start from a buffer that the first has already changed.
-[once.hthr](../../lib/native/examples/once.hthr) has theorems about how many loops, calls, branches and stores there are in the code.
+```text
+range.hthr:10:25: error: `read` can't make code for `n`: no word holds this number, and there is no form for it. Compute with words, and use `toNat` for what is said about them (in `width`, used by `both`)
+        let y: u64 = if by == 2 { 1 } else { 2 };
+                        ^^
+```
+
+Terms don't say where they were written, and keeping that for every term would cost all checks something. So after a refusal, the function is elaborated once more, and the reader looks for the expression that becomes the refused term
+([blame.rs](../../crates/elab-v2-arena/src/blame.rs)).
+
+**How often, in real code?** Reading each of the 3,675 functions of `lib/std` that have no type parameters ([survey.rs](../../crates/k1-bench/examples/survey.rs)) says what is missing most. Before choices could be held, they were
+the most common reason that isn't about specifications, with 401 functions. Now nearly all that is refused is there for proofs: results in `Nat`, lists taken apart one by one, matches on numbers, and trees.
 
 **What it doesn't do yet:**
 
+- A match whose arms are given something else that depends on what is matched on
+  ([issue](../../issues/native-reader-dependent-arms.md)). 11 functions of `lib/std` do that.
 - Two functions that call each other. Nobody has tried it.
 - Leave two loops at once with a value from the inner one, unless the source names the `Loop`s
   ([shapes.hthr](../../lib/native/examples/shapes.hthr)). `while` and `for` can't say it.
