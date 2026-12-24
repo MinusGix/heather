@@ -1,0 +1,439 @@
+// The bill is right: no run of the code takes longer.
+//
+// The proof goes through the code, and through a run of it beside that. The bill for a way
+// through is at least the time of every run that takes this way, if what one says of the loops
+// is so. A loop is the only place where something has to be counted: by `rounds_bound` it makes
+// as many rounds as are left at the start, each at most as dear as the dearest that goes on.
+import self::bill;
+import self::loops;
+import self::time;
+import std::core;
+import std::core::loop;
+import std::num;
+import std::num::facts;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+
+namespace Native {
+    // ## What the entries for the loops are worth
+    fn amount(a: Option<ℕ>) → ℕ {
+        match a {
+            None => 0,
+            Some(n) => n,
+        }
+    }
+
+    theorem amount_sum(a, b: Option<ℕ>): amount(sum_of(a, b)) = amount(a) + amount(b) {
+        match a {
+            None => Refl(),
+            Some(m) => match b {
+                None => (by omega: m = m + 0),
+                Some(_) => Refl(),
+            },
+        }
+    }
+
+    theorem amount_rounds(n, once: ℕ, loops: Option<ℕ>): amount(rounds_worth(n, once, loops)) = (amount(loops) + once) * n {
+        match loops {
+            None => match once {
+                0 => Refl(),
+                _ + 1 => Refl(),
+            },
+            Some(_) => Refl(),
+        }
+    }
+
+    theorem amount_loop(n, once: ℕ, inner, last: Option<ℕ>): amount(sum_of(rounds_worth(n, once, inner), last)) = (amount(inner) + once) * n + amount(last) {
+        rw(amount_sum, amount_rounds);
+        Refl()
+    }
+
+    theorem rounds_mono(n, once, once2: ℕ, loops, loops2: Option<ℕ>, h: amount(loops) <= amount(loops2), g: once <= once2): amount(rounds_worth(n, once, loops)) <= amount(rounds_worth(n, once2, loops2)) {
+        rw(amount_rounds, amount_rounds);
+        mul_le_mono_r(n, _, _, add_le_mono(_, _, _, _, h, g))
+    }
+
+    theorem total_amount(once: ℕ, loops: Option<ℕ>): total(once, loops) = amount(loops) + once {
+        match loops {
+            None => Refl(),
+            Some(_) => Refl(),
+        }
+    }
+
+    fn loops_amount(outs: Ways(), ts: Scope(), c: Code(outs, ts), K: Sort(1), m: Said(outs, ts, c)(K)) → Loops(outs, ts, c) → ℕ { λ x => amount(worth(outs, ts, c)(K, m, x)) }
+
+    // `more` gives something that is worth at least as much as both.
+    fn Dearer<L>(w: L → ℕ, more: L → L → L) → Sort { ∀ x, y: L, w(x) <= w(more(x, y)) ∧ w(y) <= w(more(x, y)) }
+
+    theorem sum_mono(a, b, c, d: Option<ℕ>, h: amount(a) <= amount(c), g: amount(b) <= amount(d)): amount(sum_of(a, b)) <= amount(sum_of(c, d)) {
+        rw(amount_sum, amount_sum);
+        add_le_mono(_, _, _, _, h, g)
+    }
+
+    theorem dearer_right(outs: Ways(), ts: Scope(), c: Code(outs, ts)): ∀ K: Sort(1), ∀ m: Said(outs, ts, c)(K), Dearer(loops_amount(outs, ts, c, K, m), dearer_loops(outs, ts, c)) {
+        match c {
+            jump(_, _, _, _, _) => λ K m x y => ⟨le_refl(_), le_refl(_)⟩,
+            set(_, _, _, _, _) with (rest) => rest,
+            branch(outs, ts, _, a, b) with (yes, no) => λ K m x y => {
+                let one := yes(_, m, x.fst, y.fst);
+                let two := no(K, others(outs, ts, a)(_, m), x.snd, y.snd);
+                ⟨sum_mono(_, _, _, _, one.left, two.left), sum_mono(_, _, _, _, one.right, two.right)⟩
+            },
+            block(outs, ts, us, a, b) with (first, then) => λ K m x y => {
+                let one := first(_, m, x.fst, y.fst);
+                let two := then(K, others(_, _, a)(_, m), x.snd, y.snd);
+                ⟨sum_mono(_, _, _, _, one.left, two.left), sum_mono(_, _, _, _, one.right, two.right)⟩
+            },
+            repeat(_, _, _, _, _) with (body) => λ K m x y => {
+                let one := body(K, m.snd, x.fst.loops, y.fst.loops);
+                let two := body(K, m.snd, x.snd, y.snd);
+                let n = m.fst.most();
+                let first := rounds_mono(n, _, _, _, _, one.left, le_max_l(x.fst.once, y.fst.once));
+                let second := rounds_mono(n, _, _, _, _, one.right, le_max_r(x.fst.once, y.fst.once));
+                ⟨sum_mono(_, _, _, _, first, two.left), sum_mono(_, _, _, _, second, two.right)⟩
+            },
+            call(_, _, _, _, _) => λ K m x y => match x {
+                true => ⟨le_refl(_), match y {
+                    true => le_refl(_),
+                    false => (by omega: 0 <= m.fst),
+                }⟩,
+                false => match y {
+                    true => ⟨(by omega: 0 <= m.fst), le_refl(_)⟩,
+                    false => ⟨le_refl(_), le_refl(_)⟩,
+                },
+            },
+        }
+    }
+
+    // ## At most
+    fn AtMost<L>(w: L → ℕ, t: ℕ, most: Option<Bill<L>>) → Sort {
+        match most {
+            None => Empty,
+            Some(x) => t <= w(x.loops) + x.once,
+        }
+    }
+
+    theorem at_most_left<L>(w: L → ℕ, { more: L → L → L }, grows: Dearer(w, more), t: ℕ, a, b: Option<Bill<L>>, h: AtMost(w, t, a)): AtMost(w, t, dearer(more, a, b)) {
+        match a generalizing (h) {
+            None => match h {},
+            Some(x) => match b {
+                None => h,
+                Some(y) => {
+                    have now: t <= w(x.loops) + x.once := h;
+                    le_trans(_, _, _, now, add_le_mono(_, _, _, _, (grows(x.loops, y.loops)).left, le_max_l(_, _)))
+                },
+            },
+        }
+    }
+
+    theorem at_most_right<L>(w: L → ℕ, { more: L → L → L }, grows: Dearer(w, more), t: ℕ, a, b: Option<Bill<L>>, h: AtMost(w, t, b)): AtMost(w, t, dearer(more, a, b)) {
+        match b generalizing (h) {
+            None => match h {},
+            Some(y) => match a {
+                None => h,
+                Some(x) => {
+                    have now: t <= w(y.loops) + y.once := h;
+                    le_trans(_, _, _, now, add_le_mono(_, _, _, _, (grows(x.loops, y.loops)).right, le_max_r(_, _)))
+                },
+            },
+        }
+    }
+
+    theorem at_most_both<L, M>(w: Pair<L, M> → ℕ, u: L → ℕ, v: M → ℕ, adds: ∀ x: L, ∀ y: M, w((x, y)) = u(x) + v(y), s, t: ℕ, a: Option<Bill<L>>, b: Option<Bill<M>>, g: AtMost(u, s, a), h: AtMost(v, t, b)): AtMost(w, s + t, both_bills(a, b)) {
+        match a generalizing (g) {
+            None => match g {},
+            Some(x) => match b generalizing (h) {
+                None => match h {},
+                Some(y) => {
+                    have one: s <= u(x.loops) + x.once := g;
+                    have two: t <= v(y.loops) + y.once := h;
+                    let sum := adds(x.loops, y.loops);
+                    (by omega: s + t <= w((x.loops, y.loops)) + (x.once + y.once))
+                },
+            },
+        }
+    }
+
+    theorem at_most_first<L, M>(w: Pair<L, M> → ℕ, u: L → ℕ, v: M → ℕ, adds: ∀ x: L, ∀ y: M, w((x, y)) = u(x) + v(y), nothing: M, t: ℕ, a: Option<Bill<L>>, h: AtMost(u, t, a)): AtMost(w, t, both_bills(a, Some(Bill { once: 0, loops: nothing }))) {
+        match a generalizing (h) {
+            None => match h {},
+            Some(x) => {
+                have now: t <= u(x.loops) + x.once := h;
+                let sum := adds(x.loops, nothing);
+                (by omega: t <= w((x.loops, nothing)) + (x.once + 0))
+            },
+        }
+    }
+
+    theorem at_most_second<L, M>(w: Pair<L, M> → ℕ, u: L → ℕ, v: M → ℕ, adds: ∀ x: L, ∀ y: M, w((x, y)) = u(x) + v(y), nothing: L, t: ℕ, b: Option<Bill<M>>, h: AtMost(v, t, b)): AtMost(w, t, both_bills(Some(Bill { once: 0, loops: nothing }), b)) {
+        match b generalizing (h) {
+            None => match h {},
+            Some(y) => {
+                have now: t <= v(y.loops) + y.once := h;
+                let sum := adds(nothing, y.loops);
+                (by omega: t <= w((nothing, y.loops)) + (0 + y.once))
+            },
+        }
+    }
+
+    theorem at_most_on_top<L>(w: L → ℕ, n, t: ℕ, a: Option<Bill<L>>, h: AtMost(w, t, a)): AtMost(w, n + t, on_top(n, a)) {
+        match a generalizing (h) {
+            None => match h {},
+            Some(x) => {
+                have now: t <= w(x.loops) + x.once := h;
+                (by omega: n + t <= w(x.loops) + (n + x.once))
+            },
+        }
+    }
+
+    // Which way control went.
+    fn way(outs: Ways()) → Left(outs) → ℕ {
+        match outs {
+            Nil => λ _ => 0,
+            Cons(us, rest) with (ih) => λ(x: Or<Vals(us), Left(rest)>) => match x {
+                Inl(_) => 0,
+                Inr(y) => Succ(ih(y)),
+            },
+        }
+    }
+
+    theorem way_leave(outs: Ways(), us: List<Ty>, l: In<List<Ty>>(outs, us)): ∀ v: Vals(us), way(outs)(leave(outs, us, l)(v)) = label(l) {
+        match l {
+            here(_, _) => λ v => Refl(),
+            there(_, _, _, _) with (ih) => λ v => cong(λ n => Succ(n), _, _, ih(v)),
+        }
+    }
+
+    // ## Step by step
+    // `again` is a bound for a round that goes on, and `Fits` says of a round that leaves with `r`
+    // how long it takes.
+    theorem rounds_bound<S, R>(
+        { round: S → Or<S, R> → Sort }, cost: ∀ s: S, ∀ x: Or<S, R>, round(s, x) → ℕ, holds: S → Sort, left: S → ℕ, Q: R → Sort, again: ℕ, Fits: R → ℕ → Sort,
+        each: ∀ s: S, ∀ x: Or<S, R>, ∀ h: round(s, x), holds(s) → (match x {
+            Inl(t) => (holds(t) ∧ left(t) < left(s)) ∧ cost(s, x, h) <= again,
+            Inr(y) => Q(y) ∧ Fits(y, cost(s, x, h))
+        }),
+        { s: S }, { r: R }, h: Rounds<S, R>(round, s, r)
+    ): holds(s) → ∀ most: ℕ, left(s) <= most → Q(r) ∧ (∃ last: ℕ, Fits(r, last) ∧ rounds_time(cost, h) <= again * most + last)
+    {
+        match h {
+            last(s, r, h) => λ start most few => {
+                let ⟨so, fits⟩ := each(s, Inr(r), h, start);
+                ⟨so, ⟨cost(s, Inr(r), h), ⟨fits, le_add_r(_, _)⟩⟩⟩
+            },
+            next(s, t, r, h, rest) with (ih) => λ start most few => {
+                let ⟨⟨kept, fewer⟩, cheap⟩ := each(s, Inl(t), h, start);
+                let ⟨so, ⟨last, ⟨fits, later⟩⟩⟩ := ih(kept, left(t), le_refl(_));
+                let more := mul_le_mono_l(again, Succ(left(t)), most, by omega);
+                let step := mul_succ(again, left(t));
+                ⟨so, ⟨last, ⟨fits, (by omega: cost(s, Inl(t), h) + rounds_time(cost, rest) <= again * most + last)⟩⟩⟩
+            },
+        }
+    }
+
+    // The most that a bill can be, if there is one.
+    fn paid<L>(w: L → ℕ, a: Option<Bill<L>>) → ℕ {
+        match a {
+            None => 0,
+            Some(x) => w(x.loops) + x.once,
+        }
+    }
+
+    theorem at_most_paid<L>(w: L → ℕ, t: ℕ, a: Option<Bill<L>>, h: AtMost(w, t, a)): t <= paid(w, a) {
+        match a generalizing (h) {
+            None => match h {},
+            Some(_) => h,
+        }
+    }
+
+    theorem at_most_around<L>(
+        w: L → ℕ, u: Pair<Bill<L>, L> → ℕ, nothing: L, n, t, last: ℕ, adds: ∀ x: Bill<L>, ∀ y: L, u((x, y)) = (w(x.loops) + x.once) * n + w(y),
+        again, out: Option<Bill<L>>, fits: AtMost(w, last, out), all: t <= paid(w, again) * n + last
+    ): AtMost(u, t, around(nothing, again, out))
+    {
+        match out generalizing (fits) {
+            None => match fits {},
+            Some(y) => {
+                have now: last <= w(y.loops) + y.once := fits;
+                match again generalizing (all) {
+                    None => {
+                        have all: t <= 0 * n + last := all;
+                        have none: 0 * n = 0 := Refl();
+                        let sum := adds(Bill { once: 0, loops: nothing }, y.loops);
+                        (by omega: t <= u((Bill { once: 0, loops: nothing }, y.loops)) + y.once)
+                    },
+                    Some(x) => {
+                        have all: t <= (w(x.loops) + x.once) * n + last := all;
+                        let sum := adds(x, y.loops);
+                        (by omega: t <= u((x, y.loops)) + y.once)
+                    },
+                }
+            },
+        }
+    }
+
+    theorem taken_bound<L>(
+        w: L → ℕ, { more: L → L → L }, grows: Dearer(w, more), c: Bool, { yes, no: Sort }, a: yes → ℕ, b: no → ℕ, So: Sort, one, two: Option<Bill<L>>,
+        f: c = true → ∀ h: yes, So ∧ AtMost(w, a(h), one), g: c = false → ∀ h: no, So ∧ AtMost(w, b(h), two)
+    ): ∀ h: Taken(c, yes, no), So ∧ AtMost(w, taken_time(c, a, b, h), dearer(more, one, two))
+    {
+        match c {
+            true => λ h => {
+                let ⟨so, cheap⟩ := f(Refl(), h);
+                ⟨so, at_most_left(w, grows, _, one, two, cheap)⟩
+            },
+            false => λ h => {
+                let ⟨so, cheap⟩ := g(Refl(), h);
+                ⟨so, at_most_right(w, grows, _, one, two, cheap)⟩
+            },
+        }
+    }
+
+    theorem after_bound<A, B>(
+        outs: Ways(), us: List<Ty>, w: Pair<A, B> → ℕ, u: A → ℕ, v: B → ℕ, { more: Pair<A, B> → Pair<A, B> → Pair<A, B> }, grows: Dearer(w, more), adds: ∀ x: A, ∀ y: B, w((x, y)) = u(x) + v(y), nothing: B,
+        x: Or<Vals(us), Left(outs)>, { then: Vals(us) → Sort }, { r: Left(outs) }, cost: ∀ v: Vals(us), then(v) → ℕ, Q: Left(outs) → Sort, t: ℕ, first: ℕ → Option<Bill<A>>, rest: Option<Bill<B>>,
+        cheap: AtMost(u, t, first(way(Cons(us, outs))(x))), so: match x {
+            Inl(z) => ∀ h: then(z), Q(r) ∧ AtMost(v, cost(z, h), rest),
+            Inr(y) => Q(y)
+        }
+    ): ∀ h: After(x, then, r), Q(r) ∧ AtMost(w, t + after_time(x, cost, h), dearer(more, both_bills(first(Succ(way(outs)(r))), Some(Bill { once: 0, loops: nothing })), both_bills(first(0), rest)))
+    {
+        match x generalizing (cheap, so) {
+            Inl(z) => λ h => {
+                let ⟨done, later⟩ := so(h);
+                ⟨done, at_most_right(w, grows, _, _, _, at_most_both(w, u, v, adds, t, cost(z, h), first(0), rest, cheap, later))⟩
+            },
+            Inr(y) => λ h => {
+                have cheap: AtMost(u, t + 0, first(Succ(way(outs)(y)))) := {
+                    rw((by omega: t + 0 = t));
+                    cheap
+                };
+                along(
+                    λ(r: Left(outs)) => Q(r) ∧ AtMost(w, t + 0, dearer(more, both_bills(first(Succ(way(outs)(r))), Some(Bill { once: 0, loops: nothing })), both_bills(first(0), rest))), h,
+                    ⟨so, at_most_left(w, grows, _, _, _, at_most_first(w, u, v, adds, nothing, t + 0, _, cheap))⟩
+                )
+            },
+        }
+    }
+
+    theorem at_most_here(outs: Ways(), us: List<Ty>, l: In<List<Ty>>(outs, us), v: Vals(us)): AtMost(λ(_: Unit) => 0, 0, match same(label(l), way(outs)(leave(outs, us, l)(v))) {
+        true => Some(Bill { once: 0, loops: () }),
+        false => None,
+    }) {
+        rw(way_leave, same_self);
+        le_refl(0)
+    }
+
+    // ## The whole code
+    theorem ensured(p: Prices, D: Does(), clock: Clock(D), outs: Ways(), ts: Scope(), c: Code(outs, ts)):
+        ∀ K: Sort(1), ∀ m: Said(outs, ts, c)(K), ∀ e: Env(ts), ∀ Q: Left(outs) → Sort, ∀ r: Left(outs), ∀ h: Goes(D, outs, ts, c)(e, r), Ensures(D, clock, outs, ts, c)(K, m, e, Q) →
+        Q(r) ∧ AtMost(loops_amount(outs, ts, c, K, m), time(p, D, clock, outs, ts, c)(e, r, h), dearest(p, outs, ts, c)(way(outs)(r)))
+    {
+        match c {
+            jump(outs, ts, us, l, xs) => λ K m e Q r h so => along(λ r => Q(r) ∧ AtMost(λ _ => 0, 0, match same(label(l), way(outs)(r)) {
+                true => Some(Bill { once: 0, loops: () }),
+                false => None,
+            }), h, ⟨so, at_most_here(outs, us, l, _)⟩),
+            set(outs, ts, o, xs, c) with (rest) => λ K m e Q r h so => {
+                let ⟨then, cheap⟩ := rest(K, m, _, Q, r, h.snd, given_holds(o, _, so, h.fst));
+                ⟨then, at_most_on_top(loops_amount(_, _, c, K, m), p.op(o), _, _, cheap)⟩
+            },
+            branch(outs, ts, c, a, b) with (yes, no) => λ K m e Q r h so => {
+                let c_yes = loops_amount(outs, ts, a, Said(outs, ts, b)(K), m);
+                let c_no = loops_amount(outs, ts, b, K, others(outs, ts, a)(_, m));
+                let ⟨done, cheap⟩ := taken_bound(
+                    loops_amount(outs, ts, branch(outs, ts, c, a, b), K, m), dearer_right(outs, ts, branch(outs, ts, c, a, b))(K, m), look(e, c), _, _, Q(r), _, _,
+                    λ is h => {
+                        let ⟨done, cheap⟩ := yes(_, m, e, Q, r, h, so.left(is));
+                        ⟨done, at_most_first(_, c_yes, c_no, λ x y => amount_sum(_, _), no_loops(outs, ts, b), _, _, cheap)⟩
+                    },
+                    λ is h => {
+                        let ⟨done, cheap⟩ := no(K, _, e, Q, r, h, so.right(is));
+                        ⟨done, at_most_second(_, c_yes, c_no, λ x y => amount_sum(_, _), no_loops(outs, ts, a), _, _, cheap)⟩
+                    }, h
+                );
+                ⟨done, at_most_on_top(_, p.test, _, _, cheap)⟩
+            },
+            block(outs, ts, us, a, b) with (first, then) => λ K m e Q r h so => {
+                let ⟨on, cheap⟩ := first(_, m, e, _, h.witness, h.proof.fst, so);
+                let whole = block(outs, ts, us, a, b);
+                after_bound(
+                    outs, us, loops_amount(outs, ts, whole, K, m), loops_amount(_, _, a, _, m), loops_amount(_, _, b, K, others(_, _, a)(_, m)), dearer_right(outs, ts, whole)(K, m), λ x y => amount_sum(_, _), no_loops(_, _, b),
+                    h.witness, λ v => time(p, D, clock, outs, Table::push_all(us)(ts), b)(push_vals(us)(ts, e, v), r), Q, _, dearest(p, Cons(us, outs), ts, a), dearest(p, outs, _, b)(way(outs)(r)),
+                    cheap, match h.witness generalizing (on) {
+                        Inl(_) => λ g => then(K, _, _, Q, r, g, on),
+                        Inr(_) => on,
+                    }
+                )(h.proof.snd)
+            },
+            repeat(outs, ts, us, start, b) with (body) => λ K m e Q r h so => {
+                let ⟨first, each⟩ := so;
+                let ⟨holds, few⟩ := m.fst.starts(_, first);
+                let inner = Table::push_all(us)(ts);
+                let round = λ(s: Vals(us)) => push_vals(us)(ts, e, s);
+                let price = dearest(p, Cons(us, outs), inner, b);
+                let worth_of = loops_amount(Cons(us, outs), inner, b, K, m.snd);
+                let Q_round = λ(s: Vals(us)) => Advances(outs, us, m.fst, s, Q);
+                have shown: ∀ s: Vals(us), m.fst.Holds()(s) → Ensures(D, clock, Cons(us, outs), inner, b)(K, m.snd, round(s), Q_round(s)) := λ s => m.fst.round(s, _, every(us)(_, each)(s));
+                let ⟨done, ⟨last, ⟨fits, all⟩⟩⟩ := rounds_bound(
+                    λ s x => time(p, D, clock, Cons(us, outs), inner, b)(round(s), x), m.fst.Holds(), m.fst.left(), Q, paid(worth_of, price(0)), λ y t => AtMost(worth_of, t, price(Succ(way(outs)(y)))),
+                    λ s x => match x {
+                        Inl(t) => λ g now => {
+                            let ⟨on, cheap⟩ := body(K, m.snd, round(s), Q_round(s), Inl(t), g, shown(s, now));
+                            ⟨m.fst.goes_on(s, t, on), at_most_paid(worth_of, _, price(0), cheap)⟩
+                        },
+                        Inr(y) => λ g now => body(K, m.snd, round(s), Q_round(s), Inr(y), g, shown(s, now)),
+                    }, h
+                )(holds, m.fst.most(), few);
+                ⟨done, at_most_around(worth_of, _, no_loops(_, _, b), m.fst.most(), _, last, λ x y => amount_loop(_, _, _, _), price(0), _, fits, all)⟩
+            },
+            call(outs, ts, f, xs, ls) => λ K m e Q r h so => {
+                let ⟨cheap, done⟩ := so(h.witness, h.proof.fst);
+                ⟨along(Q, h.proof.snd, done), (by omega: clock(f, read(f.params, e)(xs), h.witness, h.proof.fst) <= m.fst + 0)⟩
+            },
+        }
+    }
+
+    // ## Whichever way it ends
+    theorem way_below(outs: Ways()): ∀ x: Left(outs), way(outs)(x) < len(outs) {
+        match outs {
+            Nil => λ x => match x {},
+            Cons(us, rest) with (ih) => λ(x: Or<Vals(us), Left(rest)>) => match x {
+                Inl(_) => (by omega: 0 < Succ(len(rest))),
+                Inr(y) => {
+                    let below := ih(y);
+                    (by omega: Succ(way(rest)(y)) < Succ(len(rest)))
+                },
+            },
+        }
+    }
+
+    theorem at_most_dearest<L>(w: L → ℕ, { more: L → L → L }, grows: Dearer(w, more), price: ℕ → Option<Bill<L>>, t, k, ways: ℕ, h: AtMost(w, t, price(k)), below: k < ways): AtMost(w, t, dearest_of(more, price, ways)) {
+        match ways generalizing (below) {
+            0 => match (by omega: Empty) {},
+            n + 1 with (ih) => if last: k = n {
+                rw(last) in h;
+                at_most_left(w, grows, t, price(n), _, h)
+            } else {
+                at_most_right(w, grows, t, price(n), _, ih(by omega))
+            },
+        }
+    }
+
+    // Whoever says of each loop how it makes progress, gets a bound from the code.
+    theorem within(p: Prices, { D: Does() }, clock: Clock(D), { outs: Ways() }, { ts: Scope() }, { c: Code(outs, ts) }, { e: Env(ts) }, { r: Left(outs) }, h: Goes(D, outs, ts, c)(e, r), m: Said(outs, ts, c)(End), so: Ensures(D, clock, outs, ts, c)(End, m, e, λ _ => Unit)):
+        time(p, D, clock, outs, ts, c)(e, r, h) <= dearest_way(p, outs, ts, c)(m)
+    {
+        have all: AtMost(loops_amount(outs, ts, c, End, m), time(p, D, clock, outs, ts, c)(e, r, h), dearest_of(dearer_loops(outs, ts, c), dearest(p, outs, ts, c), len(outs))) := at_most_dearest(loops_amount(outs, ts, c, End, m), dearer_right(outs, ts, c)(End, m), dearest(p, outs, ts, c), _, way(outs)(r), _, (ensured(p, D, clock, outs, ts, c)(End, m, e, _, r, h, so)).right, way_below(outs)(r));
+        match dearest_of(dearer_loops(outs, ts, c), dearest(p, outs, ts, c), len(outs)) generalizing (all) {
+            None => match all {},
+            Some(x) => {
+                rw(total_amount);
+                all
+            },
+        }
+    }
+}
