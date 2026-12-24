@@ -22,13 +22,15 @@ Status: built 2026-12-24, in [lib/std/cost](../../lib/std/cost/README.md). What 
 
 ## One example, from beginning to end
 
-This is about computational complexity: "binary search asks at most `log₂ n + 1` questions". Everything here is in [binary_search.hthr](../../lib/std/cost/binary_search.hthr), and proved.
+This is about computational complexity: "binary search asks at most `log₂ n + 1` questions". The search from step 3 on, its example and its theorem are in [binary_search.hthr](../../lib/std/cost/binary_search.hthr). The plain search of step 1 is only here, to compare.
 
 **1. The program that everybody would write.** `search(xs, key)` says where `key` belongs in a sorted list. `low` is where the part begins that is left, and `size` is how long it is.
 The proofs that each place is inside are left out here:
 
 ```heather
-fn search_from(xs: List<ℕ>, key, low, size: ℕ) → ℕ {
+fn search(xs: List<ℕ>, key: ℕ) → ℕ { search_from(xs, key, 0, len(xs)) }
+
+fn search_from(xs: List<ℕ>, key, low, size: ℕ) → ℕ decreases size {
     match size {
         0 => low,
         more + 1 => {
@@ -40,7 +42,15 @@ fn search_from(xs: List<ℕ>, key, low, size: ℕ) → ℕ {
 }
 ```
 
-**2. Why one can't just count its comparisons.** One would like to write `cost(search) <= …`. But a function in Heather is what it returns, and nothing else. A search that asks each question twice returns the same, so it is *equal* to this one, and `cost` would have to give both the same number (§1 below has the proof).
+**2. Why one can't just count its comparisons.** One would like to write `cost(search) <= …`. But a function in Heather is what it computes, and nothing else. Take a search that asks each question twice:
+
+```heather
+let first = xs[middle] < key;
+let second = xs[middle] < key;
+if second { … } else { … }
+```
+
+A `let` leaves no trace, so this search is *equal* to the one above, by `Refl()`, and `cost` would have to give both the same number (§1 below has the proof).
 The number of questions has to be something that the program *does*, so that one can see it from outside.
 
 **3. The one change.** `xs[middle] < key` is asked of somebody, who is handed in:
@@ -61,6 +71,7 @@ if before.call((xs[middle], key)) { … } else { … }
 A program hands in the first. Whoever wants to know how many questions there were hands in the second:
 
 ```heather
+let less = λ(p: Pair<ℕ, ℕ>) => leb(p.fst + 1, p.snd);      // `leb` is `<=` with the answer `true` or `false`
 let mut before = Counting { does: Plain { does: less }, calls: 0 };
 let place = search(&mut before, [2, 3, 5, 7, 11, 13, 17, 19], 11);
 place             // 4
@@ -76,7 +87,7 @@ before.calls      // 3
 | 11 | is 11 before 11? | no | 3 |
 | nothing | | it belongs at place 4 | 3 |
 
-**6. The theorem for every list.** `n.log2() + 1` is the number of binary digits of `n`, `width(n)`. For the counter it says
+**6. The theorem for every list.** `width(n)` is the number of binary digits of `n`. That is `n.log2() + 1`, except that 0 has none. For the counter it says
 
 ```heather
 before.calls <= width(len(xs))        // 8 numbers: at most 4. A million: at most 20
@@ -88,11 +99,11 @@ It is proved for *everything* that can be handed in, with a price for each quest
 theorem search_cost(meter: Meter(spent, λ _ => price), …): {
     let was = before;
     let _ = search(&mut before, xs, key);
-    spent(before) <= spent(was) + width(len(xs)) * price
+    spent(before) <= spent(was) + K.of_nat(width(len(xs))) * price
 }
 ```
 
-With a counter, `spent` is `calls` and the price is 1. With a clock, `spent` is the time, and the price is the longest that a question takes.
+`K` is what one pays with, such as whole numbers or fractions of a second, and `K.of_nat` turns a natural number into one of those. With a counter, `spent` is `calls` and the price is 1. With a clock, `spent` is the time, and the price is the longest that a question takes.
 
 **7. The proof,** in one sentence: a question costs at most `price`, then at most half is left, and half of a number has one binary digit less.
 
@@ -428,6 +439,6 @@ fn sort(xs: List<ℕ>) → List<ℕ> {
 - (a) Both, and the plain one is made like this. All that is proved about `merge_sort` holds for it. *Recommended,* for the few functions where the number of calls matters.
 - (b) Only the plain one, with the lent form in a file for proofs. Then nobody can lend a comparison of their own, such as one that reads a file.
 
-**192. Should Heather make the rule of a function that calls itself?** "Probably" (Minus, 2026-12-24). The previous toolchain had it as `f::induct` and `induct f(x)`, with [a design](../tactics/functional-induction-design.md). For `merge` it says: "to show something of every call, show it of each way through the body, and assume it of the calls inside". By hand it is a quarter of `merge_sort.hthr`.
+**192. Should Heather make the rule of a function that calls itself?** "Probably" (Minus, 2026-12-24). The previous toolchain had it as `f::induct` and `induct f(x)`, with [a design](../tactics/functional-induction-design.md). For `merge` it says: "to show something of every call, show it of each way through the body, and assume it of the calls inside". By hand it is about 50 lines of `merge_sort.hthr`, an eighth.
 
 **193.** `n.log2_up()` stays, until `⌊x⌋`, `⌈x⌉` and `⌈log₂ n⌉` can come together with the reals (agreed, 2026-12-24).

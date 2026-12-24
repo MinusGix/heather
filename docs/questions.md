@@ -11,7 +11,7 @@ goes on with the recommendation, since it can be undone later. Look there only f
 
 This is about computational complexity: "binary search asks at most `log₂ n + 1` questions". [One example, from beginning to end](library/cost-design.md#one-example-from-beginning-to-end) goes through it in nine steps. In short:
 
-- A function in Heather is what it returns. A search that asks everything twice returns the same, so it is *equal* to a good one, and there can be no `cost(search)`.
+- A function in Heather is what it computes. A search that asks everything twice and uses one of the answers is *equal* to a good one, by `Refl()`, and there can be no `cost(search)`.
 - So the search doesn't compare by itself. It asks somebody who is handed in, and that one can count:
 
 ```heather
