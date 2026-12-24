@@ -28,6 +28,10 @@ theorem at_most_below(a, b, c: Nat, h: a <= b, g: b < c): a < c { by omega }
 // A place `d` before `y` can't be close after both starts.
 theorem one_near(d, q: Bits(64), h: blt(Bits::toNat(d + q), Bits::toNat(d)) == true): blt(Bits::toNat(q), Bits::toNat(bv(0, 64) - d)) == false { by bv_decide }
 
+theorem one_away(a, x: Bits(64), h: blt(Bits::toNat(x - a), 1) == true): x == a { by bv_decide }
+
+theorem nothing_away(a: Bits(64)): bv(0, 64) == a - a { by bv_decide }
+
 theorem by_way(a, x, y: Bits(64)): a - x == (y - x) + (a - y) { by bv_decide }
 
 theorem way_back(x, y: Bits(64)): x - y == bv(0, 64) - (y - x) { by bv_decide }
@@ -46,6 +50,11 @@ namespace Range {
     fn Apart(r, s: Range) → Sort { (a: Linear) → Has(r, a) → Has(s, a) → Empty }
 
     fn Inside(r, s: Range) → Sort { (a: Linear) → Has(r, a) → Has(s, a) }
+
+    // A range of one byte has no other address.
+    theorem only(a, x: Linear, h: Has(Range::mk(a, 1), x)): x == a { one_away(a, x, leb_true(_, _, h)) }
+
+    theorem itself(a: Linear): Has(Range::mk(a, 1), a) { eq_subst_r(|x: Linear| Lt(Bits::toNat(x), 1), nothing_away(a), le_of_leb(1, 1, Refl())) }
 
     theorem at(la: Linear, n, j: Nat, h: Lt(j, n)): Has(Range::mk(la, n), la + bv(j, 64)) {
         have is: (la + bv(j, 64)) - la == bv(j, 64) = chain(map_eq(|x: Linear| x - la, _, _, BitVec::add_comm(la, bv(j, 64))), BitVec::add_sub_cancel(bv(j, 64), la));

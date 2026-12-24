@@ -19,6 +19,7 @@ import x86::Thread::Placed;
 import x86::Thread::Program;
 import x86::Thread::Programs::Memchr;
 import x86::Thread::Programs::Memcpy;
+import x86::Thread::Programs::MulRow;
 import x86::Thread::Programs::Popcount;
 import x86::Thread::Programs::Call;
 import x86::Thread::Programs::Sum;
@@ -53,3 +54,6 @@ theorem SumPlusOne::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Right
 
 // The thread may use BMI1, and its processor has it.
 theorem Popcount::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights }, sub: Rights::Within(Rights::using(own, Popcount::features), all), { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { t: Nat }, { v: View }, at: Stands(n, cfg, all, run, calm, t, v), p: Program(Rights::using(own, Popcount::features), v.rip, Popcount::code), given: Called(own, v)): Arrives(n, cfg, all, run, calm, Eventually::Keeping(Rights::using(own, Popcount::features), v.mem, Popcount::Done(v)), t) { Eventually::on_machine(n := n, cfg := cfg, own := Rights::using(own, Popcount::features), all := all, sub, run := run, calm := calm, Q := Popcount::Done(v), t := t, v := v, at, Popcount::works(own := own, base := v.rip, p, v, given, Refl())) }
+
+// BMI2 for MULX, and ADX.
+theorem MulRow::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights }, sub: Rights::Within(Rights::using(own, MulRow::features), all), { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { t: Nat }, { v: View }, at: Stands(n, cfg, all, run, calm, t, v), p: Program(Rights::using(own, MulRow::features), v.rip, MulRow::code), given: MulRow::Given(own, v)): Arrives(n, cfg, all, run, calm, Eventually::Keeping(Rights::using(own, MulRow::features), v.mem, MulRow::Done(v)), t) { Eventually::on_machine(n := n, cfg := cfg, own := Rights::using(own, MulRow::features), all := all, sub, run := run, calm := calm, Q := MulRow::Done(v), t := t, v := v, at, MulRow::works(own := own, base := v.rip, p, v, given, Refl())) }
