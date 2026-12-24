@@ -1,0 +1,150 @@
+// Where the last text on the stack ends. Linux doesn't say, and a program that gets its arguments
+// as one buffer has to know how long that is. So this looks for the zero byte of each text.
+//
+//   R9    how many texts are left. The first ones are left for last
+//   RAX   goes along one text
+//   R8    behind the last byte so far
+//   RCX   zero
+import std::core;
+import std::core::loop;
+import std::data::list::list;
+import std::num::nat;
+import std::num::nat::{ sub };
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Config::Feature;
+import x86::Init::Basic;
+import x86::State::Regs;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Thread::Act;
+import x86::Thread::Asm;
+import x86::Thread::Calls;
+import x86::Thread::Compare;
+import x86::Thread::Encoded;
+import x86::Thread::Ends::{ Views };
+import x86::Thread::Linux;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Placed;
+import x86::Thread::Program;
+import x86::Thread::Ranges;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Tree;
+import x86::Thread::View;
+import x86::Thread::View::{ View };
+import self::stack;
+import self::target;
+
+namespace LastText {
+    // A word on the stack, `8 * index + d` bytes from its top.
+    fn place(index: Gpr, d: Bits(64)) → Address { Address(seg = Seg::ss, origin = AddrOrigin::regs(Some(Gpr::rsp), Some(Index(reg = index, scale = Scale::x8))), disp = d, addressSize = Size16Up::b64) }
+
+    fn top → Address { Address(seg = Seg::ss, origin = AddrOrigin::regs(Some(Gpr::rsp), None), disp = bv(0, 64), addressSize = Size16Up::b64) }
+
+    fn before(base: Gpr) → Address { Address(seg = Seg::ds, origin = AddrOrigin::regs(Some(base), None), disp = Asm::back(1), addressSize = Size16Up::b64) }
+
+    fn dec(dst: Gpr) → Instr { Instr::arithmetic(Arithmetic::unary(UnaryOp::dec, Size::b64, Ndd::inPlace(RmwDest::reg(Reg::low(Size::b64, dst))), FlagEffect::set)) }
+
+    fn code → Code {
+        [
+            asm([0x31, 0xC9], Asm::alu(AluOp::xor, Size::b32, Gpr::rcx, Gpr::rcx)),
+            asm([0x4C, 0x8B, 0x0C, 0x24], Asm::load(Size::b64, Gpr::r9, top)),
+            asm([0x4E, 0x8D, 0x44, 0xCC, 0x08], Instr::move(Move::lea(Size16Up::b64, Gpr::r8, place(Gpr::r9, bv(8, 64))))),
+            // 11: the next text.
+            asm([0x4A, 0x8B, 0x04, 0xCC], Asm::load(Size::b64, Gpr::rax, place(Gpr::r9, bv(0, 64)))),
+            // 15: its next byte.
+            asm([0x48, 0xFF, 0xC0], Asm::inc(Size::b64, Gpr::rax)),
+            asm([0x38, 0x48, 0xFF], Asm::cmpMem(Size::b8, before(Gpr::rax), Gpr::rcx)),
+            asm([0x75, 0xF8], Asm::jcc(Cond::notEqual, Asm::back(8))),
+            asm([0x49, 0x39, 0xC0], Asm::cmp(Size::b64, Gpr::r8, Gpr::rax)),
+            asm([0x73, 0x03], Asm::jcc(Cond::aboveOrEqual, bv(3, 64))),
+            asm([0x49, 0x89, 0xC0], Asm::mov(Size::b64, Gpr::r8, Gpr::rax)),
+            // 31
+            asm([0x49, 0xFF, 0xC9], dec(Gpr::r9)),
+            asm([0x75, 0xE7], Asm::jcc(Cond::notEqual, Asm::back(25)))
+        ]
+    }
+
+    fn features → List<Feature> { Cons(Feature::syscall, Native::Target::features(Native::Target::usual)) }
+
+    theorem right: Code::RightWith(features, code) { Code::encoded(features, code, Refl()) }
+
+    // The thread is at byte `k` of the code, with these words in the four registers.
+    fn sight(v: View, base: Linear, k: Nat, a, c, e, n: Bits(64), f: Flags) → View { v with { gpr = v.gpr with { rax = a, rcx = c, r8 = e, r9 = n }, flags = f, rip = base + bv(k, 64) } }
+
+    // Behind the addresses.
+    fn end_of_list(sp: Linear, n: Bits(64)) → Bits(64) { (sp + Act::scaled(n, Scale::x8)) + bv(8, 64) }
+
+    theorem sight_at(v: View, base: Linear, k: Nat, a, e, n: Bits(64), { c, d: Bits(64) }, { f: Flags }, same: c = d): sight(v, base, k, a, c, e, n, f) = sight(v, base, k, a, d, e, n, f) { map_eq(λ(c: Bits(64)) => sight(v, base, k, a, c, e, n, f), _, _, same) }
+
+    theorem first({ own: Rights }, { base: Linear }, p: Program(own, base, code), v: View, start: v.rip = base, count: Rights::Reads(own, Range::mk(v.gpr.rsp, 8))): Eventually(own, λ w => Sigma(λ(f: Flags) => w = sight(v, base, 11, v.gpr.rax, bv(0, 64), end_of_list(v.gpr.rsp, Bytewise::word(v.mem, 64, 8, v.gpr.rsp)), Bytewise::word(v.mem, 64, 8, v.gpr.rsp), f)), v) {
+        Program::run(own := own, base := base, lines := code, p, [11], _, 0, v, chain(start, flip(Linear::plus_zero(base))), λ us => (Rights::reading(v.gpr.rsp, 8, count), (_, sight_at(v, base, _, _, _, _, Bits::cleared(v.gpr.rcx)))))
+    }
+
+    // On its way along a text, with `k` bytes left before the zero.
+    record Along(own: Rights, v: View, base: Linear, e, n: Bits(64), end: Linear, k: Nat, w: View) {
+        p: Linear,
+        flags: Flags,
+        t: List<Byte>,
+        long: List::length(t) = k,
+        text: Native::Reads_text(v.mem, p, t),
+        reads: Rights::Reads(own, Range::mk(p, Succ(k))),
+        ends: p + bv(Succ(k), 64) = end,
+        at_: w = sight(v, base, 15, p, bv(0, 64), e, n, flags)
+    }
+
+    fn Behind(v: View, base: Linear, e, n: Bits(64), end: Linear) → Views { λ w => Sigma(λ(f: Flags) => w = sight(v, base, 23, end, bv(0, 64), e, n, f)) }
+
+    fn next(p: Linear) → Linear { UnaryOp::apply(Act::low(Size::b64, p), UnaryOp::inc) }
+
+    theorem next_is(p: Linear): next(p) = p + bv(1, 64) { by bv_decide }
+
+    fn seen(p: Linear) → Linear { Act::moved(next(p), (before(Gpr::rax)).disp) }
+
+    theorem seen_is(p: Linear): seen(p) = p { by bv_decide }
+
+    theorem byte_seen(m: Bytewise, p: Linear): Bytewise::word(m, 8, 1, seen(p)) = m(p) { chain(Bytewise::one_byte(m, seen(p)), map_eq(m, _, _, seen_is(p))) }
+
+    theorem at_byte(v: View, base: Linear, k: Nat, e, n: Bits(64), { p, q: Linear }, f: Flags, same: p = q): sight(v, base, k, p, bv(0, 64), e, n, f) = sight(v, base, k, q, bv(0, 64), e, n, f) { map_eq(λ(p: Linear) => sight(v, base, k, p, bv(0, 64), e, n, f), _, _, same) }
+
+    theorem first_of(p, q: Linear, k: Nat, own: Rights, reads: Rights::Reads(own, Range::mk(p, Succ(k))), same: q = p, a: Linear, at: Range::Has(Range::mk(q, 1), a)): Rights::Readable(own, a) { reads(a, Range::part(p, Succ(k), 0, 1, by omega, a, eq_subst_r(λ(q: Linear) => Range::Has(Range::mk(q, 1), a), chain(same, flip(Linear::plus_zero(p))), at))) }
+
+    theorem one_shorter({ n, k: Nat }, h: Succ(n) = Succ(k)): n = k { by omega }
+
+    theorem no_items({ n: Nat }, h: Succ(n) = 0): Empty { by omega }
+
+    theorem turn({ own: Rights }, { base: Linear }, pr: Program(own, base, code), v: View, e, n: Bits(64), end: Linear, k: Nat, p: Linear, f: Flags, t: List<Byte>, long: List::length(t) = k, text: Native::Reads_text(v.mem, p, t), reads: Rights::Reads(own, Range::mk(p, Succ(k))), ends: p + bv(Succ(k), 64) = end): Eventually(own, Eventually::Around(Along(own, v, base, e, n, end), Behind(v, base, e, n, end), k), sight(v, base, 15, p, bv(0, 64), e, n, f)) {
+        Program::run(own := own, base := base, lines := code, pr, [15, 23], Eventually::Around(Along(own, v, base, e, n, end), Behind(v, base, e, n, end), k), 15, sight(v, base, 15, p, bv(0, 64), e, n, f), Refl(), λ us => {
+            have byte := byte_seen(v.mem, p);
+            (Rights::reading(seen(p), 1, λ a at => first_of(p, seen(p), k, own, reads, seen_is(p), a, at)), (λ more => match t generalizing (long, text) {
+                Nil => false_elim(Compare::unequal(_, _, Compare::negated(_, _, more), chain(byte, text))),
+                Cons(b, t) => match k generalizing (long, reads, ends) {
+                    Zero => false_elim(no_items(long)),
+                    Succ(k) => Eventually::Around::turned(k, std::core::loop::below_next(k), Along(p = _, flags = _, t = t, long = one_shorter(long), text = eq_subst_r(λ(q: Linear) => Native::Reads_text(v.mem, q, t), flip(next_is(p)), text.snd), reads = eq_subst_r(λ(q: Linear) => Rights::Reads(own, Range::mk(q, Succ(k))), flip(next_is(p)), λ a at => reads(a, Range::part(p, Succ(Succ(k)), 1, Succ(k), le_refl(_), a, at))), ends = chain(map_eq(λ(q: Linear) => q + bv(Succ(k), 64), _, _, next_is(p)), chain(Linear::step(p, Succ(k)), ends)), at_ = Refl()))
+                }
+            }, λ over => {
+                have zero: v.mem(p) = bv(0, 8) := chain(flip(byte), Compare::equal(_, _, Compare::negated(_, _, over)));
+                match t generalizing (long, text) {
+                    Cons(b, t) => false_elim(text.fst.snd(chain(flip(text.fst.fst), zero))),
+                    Nil => match k generalizing (long, ends, reads) {
+                        Succ(k) => false_elim(no_items(flip(long))),
+                        Zero => Eventually::Around::left((_, at_byte(v, base, 23, e, n, _, chain(next_is(p), ends))))
+                    }
+                }
+            }))
+        })
+    }
+
+    // From the start of a text to behind its zero.
+    theorem along_text({ own: Rights }, { base: Linear }, pr: Program(own, base, code), v: View, e, n: Bits(64), p: Linear, f: Flags, t: List<Byte>, text: Native::Reads_text(v.mem, p, t), reads: Rights::Reads(own, Range::mk(p, Succ(List::length(t))))): Eventually(own, Behind(v, base, e, n, p + bv(Succ(List::length(t)), 64)), sight(v, base, 15, p, bv(0, 64), e, n, f)) {
+        let end := p + bv(Succ(List::length(t)), 64);
+        let Inv := Along(own, v, base, e, n, end);
+        let Q := Behind(v, base, e, n, end);
+        Eventually::loop(own := own, Inv, Q := Q, λ k w h => Eventually::along(own := own, Q := Eventually::Around(Inv, Q, k), flip(h.at_), turn(pr, v, e, n, end, k, h.p, h.flags, h.t, h.long, h.text, h.reads, h.ends)), List::length(t), _, Along(p = p, flags = f, t = t, long = Refl(), text = text, reads = reads, ends = Refl(), at_ = Refl()))
+    }
+}
