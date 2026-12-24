@@ -57,9 +57,36 @@ namespace Native {
     // `k` up to `i`, and `i` is below `n`.
     theorem sort_time: sort_native.time_le(operations, λ xs n _ => (13 * n.toNat() + 8) * n.toNat() + 1) { sort_native.time_counted(Refl()) }
 
+    // The end can be computed from the arguments.
+    fn up_to_half(n: u64) → u64 {
+        let mut sum: u64 = 0;
+        let mut i: u64 = 0;
+        while i < n / 2 {
+            sum := sum + i;
+            i := i + 1;
+        }
+        sum
+    }
+
+    fn up_to_half::native → Native(up_to_half) { by read }
+
+    theorem up_to_half_time: up_to_half::native.time_le(operations, λ n => 4 * (n.toNat() / 2) + 2) { up_to_half::native.time_counted(Refl()) }
+
+    fn up_to_product(n, m: u64) → u64 {
+        let mut sum: u64 = 0;
+        for i in n * m {
+            sum := sum + i;
+        }
+        sum
+    }
+
+    fn up_to_product::native → Native(up_to_product) { by read }
+
+    theorem up_to_product_time: up_to_product::native.time_le(operations, λ n m => 3 * (n.toNat() * m.toNat()) + 2) { up_to_product::native.time_counted(Refl()) }
+
     // ## Why the bounds are numbers
     // "There is a `c` with time at most `c`" is true of insertion sort, and of every program on
-    // `u64` that ends: `n` is at most 2⁶⁴. So `O(1)` says nothing here, and `O(n²)` doesn't either.
+    // words that always ends: `n` is at most 2⁶⁴. So `O(1)` says nothing here, and `O(n²)` doesn't either.
     // Only the number does.
     theorem sort_grows(m, n: ℕ, h: m <= n): (13 * m + 8) * m + 1 <= (13 * n + 8) * n + 1 { add_le_mono_r(1, _, _, mul_le_mono(_, _, _, _, (by omega: 13 * m + 8 <= 13 * n + 8), h)) }
 

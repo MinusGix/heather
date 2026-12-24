@@ -94,13 +94,14 @@ namespace Native {
     }
 
     // ## Numbers that are known at the start
-    // They are made of the arguments, by their places: `n`, `100`, `n + m`. Unlike the numbers
+    // They are made of the arguments, by their places: `n`, `100`, `n + m`, `n / 2`. Unlike the numbers
     // themselves, for any `n`, they can be compared.
     inductive Top {
         literal(k: ℕ),
         argument(n: ℕ),
         plus_top(a: Top, b: Top),
-        times_top(a: Top, b: Top)
+        times_top(a: Top, b: Top),
+        over_top(a: Top, d: ℕ)
     }
 
     fn Top::worth(t: Top, args: ℕ → ℕ) → ℕ {
@@ -109,6 +110,7 @@ namespace Native {
             argument(n) => args(n),
             plus_top(_, _) with (a, b) => a + b,
             times_top(_, _) with (a, b) => a * b,
+            over_top(_, d) with (a) => a / d,
         }
     }
 
@@ -130,6 +132,10 @@ namespace Native {
                 times_top(x, y) => f(x) && g(y),
                 _ => false,
             },
+            over_top(_, j) with (f) => λ b => match b {
+                over_top(x, k) => f(x) && same(j, k),
+                _ => false,
+            },
         }
     }
 
@@ -140,12 +146,14 @@ namespace Native {
                 argument(_) => λ no => impossible_ft(no),
                 plus_top(_, _) => λ no => impossible_ft(no),
                 times_top(_, _) => λ no => impossible_ft(no),
+                over_top(_, _) => λ no => impossible_ft(no),
             },
             argument(m) => λ b => match b {
                 literal(_) => λ no => impossible_ft(no),
                 argument(n) => λ h => mapped(λ n => argument(n), same_sound(m, n, h)),
                 plus_top(_, _) => λ no => impossible_ft(no),
                 times_top(_, _) => λ no => impossible_ft(no),
+                over_top(_, _) => λ no => impossible_ft(no),
             },
             plus_top(c, d) with (f, g) => λ b => match b {
                 literal(_) => λ no => impossible_ft(no),
@@ -156,6 +164,7 @@ namespace Native {
                     Refl()
                 },
                 times_top(_, _) => λ no => impossible_ft(no),
+                over_top(_, _) => λ no => impossible_ft(no),
             },
             times_top(c, d) with (f, g) => λ b => match b {
                 literal(_) => λ no => impossible_ft(no),
@@ -164,6 +173,18 @@ namespace Native {
                 times_top(x, y) => λ h => {
                     let both := Bool::and_true_split(_, _, h);
                     rw(f(x, both.left), g(y, both.right));
+                    Refl()
+                },
+                over_top(_, _) => λ no => impossible_ft(no),
+            },
+            over_top(c, j) with (f) => λ b => match b {
+                literal(_) => λ no => impossible_ft(no),
+                argument(_) => λ no => impossible_ft(no),
+                plus_top(_, _) => λ no => impossible_ft(no),
+                times_top(_, _) => λ no => impossible_ft(no),
+                over_top(x, k) => λ h => {
+                    let both := Bool::and_true_split(_, _, h);
+                    rw(f(x, both.left), same_sound(j, k, both.right));
                     Refl()
                 },
             },

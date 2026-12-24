@@ -13,6 +13,7 @@ import std::core;
 import std::core::loop;
 import std::num;
 import std::num::facts;
+import std::number::division;
 import std::word;
 import std::data::bitvec::facts;
 import native::table;
@@ -140,12 +141,30 @@ namespace Native {
 
     // `x / 0` is a large number, so the divisor has to be known.
     fn most_over(most: Option<Top>, divisor: Option<ℕ>) → Option<Top> {
-        match divisor {
+        match most {
             None => None,
-            Some(d) => match d {
-                0 => None,
-                _ + 1 => most,
+            Some(t) => match divisor {
+                None => None,
+                Some(d) => match d {
+                    0 => None,
+                    e + 1 => Some(over_top(t, Succ(e))),
+                },
             },
+        }
+    }
+
+    // `x >> k` is `x / 2 ^ k`. For a `k` that no word has bits for, `2 ^ k` isn't computed.
+    fn most_by_places(most: Option<Top>, k: ℕ, few: Bool) → Option<Top> {
+        match few {
+            true => most_over(most, Some(2 ^ k)),
+            false => most,
+        }
+    }
+
+    fn most_shifted(most: Option<Top>, places: Option<ℕ>) → Option<Top> {
+        match places {
+            None => most,
+            Some(k) => most_by_places(most, k, leb(k, 63)),
         }
     }
 
@@ -168,7 +187,7 @@ namespace Native {
                 _ => only_most(None),
             },
             shift(k, _) => λ xs => match k {
-                right => only_most((note_at(notes, xs.fst.n)).most),
+                right => only_most(most_shifted((note_at(notes, xs.fst.n)).most, (note_at(notes, xs.snd.fst.n)).known)),
                 _ => only_most(None),
             },
             divide(k, _) => λ xs => match k {
@@ -388,13 +407,27 @@ namespace Native {
         }
     }
 
-    theorem most_over_is(most: Option<Top>, divisor: Option<ℕ>, u: Top): most_over(most, divisor) = Some(u) → most = Some(u) ∧ (∃ d: ℕ, divisor = Some(Succ(d))) {
-        match divisor {
+    theorem most_over_is(most: Option<Top>, divisor: Option<ℕ>, u: Top): most_over(most, divisor) = Some(u) → ∃ t: Top, ∃ d: ℕ, most = Some(t) ∧ divisor = Some(Succ(d)) ∧ u = over_top(t, Succ(d)) {
+        match most {
             None => λ no => Option::none_ne_some(u, no, _),
-            Some(d) => match d {
-                0 => λ no => Option::none_ne_some(u, no, _),
-                k + 1 => λ is => ⟨is, ⟨k, Refl()⟩⟩,
+            Some(t) => match divisor {
+                None => λ no => Option::none_ne_some(u, no, _),
+                Some(d) => match d {
+                    0 => λ no => Option::none_ne_some(u, no, _),
+                    e + 1 => λ is => ⟨t, ⟨e, ⟨Refl(), ⟨Refl(), flip(Option::some_inj(_, _, is))⟩⟩⟩⟩,
+                },
             },
+        }
+    }
+
+    // `q` is at most `x / d` if `d` of it are at most `x`.
+    theorem part_at_most(args: ℕ → ℕ, most: Option<Top>, d, q, x: ℕ, parts: d * q <= x, h: ∀ t: Top, most = Some(t) → x <= t.worth(args)): ∀ u: Top, most_over(most, Some(d)) = Some(u) → q <= u.worth(args) {
+        λ u is => {
+            let ⟨t, ⟨e, ⟨some, ⟨known, over⟩⟩⟩⟩ := most_over_is(_, _, u, is);
+            have same: d = Succ(e) := Option::some_inj(_, _, known);
+            have pos: 0 < d := by omega;
+            rw(over, -same);
+            le_div_of_mul_le(t.worth(args), d, q, pos, le_trans(_, _, _, parts, h(t, some)))
         }
     }
 
@@ -402,17 +435,39 @@ namespace Native {
         Holds(seen(args, e), only_most(most_over((note_at(notes, x.n)).most, (note_at(notes, y.n)).known)), (look(e, x) / look(e, y)).toNat())
     {
         only_most_holds(_, _, λ u is => {
-            let ⟨most, ⟨d, known⟩⟩ := most_over_is(_, _, u, is);
+            let ⟨t, ⟨d, ⟨most, ⟨known, over⟩⟩⟩⟩ := most_over_is(_, _, u, is);
             have some: (look(e, y)).toNat() = Succ(d) := (note_holds(e, h, y)).known(_, known);
-            have fits: (look(e, x)).toNat() <= u.worth(args) := (note_holds(e, h, x)).most(u, most);
+            have fits: (look(e, x)).toNat() <= t.worth(args) := (note_holds(e, h, x)).most(t, most);
             match Word::udiv_known(bits(w), look(e, x), look(e, y)) {
                 Inl(no) => {
                     rw(some) in no;
                     false_elim(below_zero(d, no))
                 },
-                Inr(yes) => le_trans(_, _, _, yes.left, fits),
+                Inr(yes) => {
+                    have parts: (look(e, x) / look(e, y)).toNat() * (look(e, y)).toNat() <= (look(e, x)).toNat() := yes.right.left;
+                    rw(some, mul_comm) in parts;
+                    rw(over);
+                    le_div_of_mul_le(t.worth(args), Succ(d), _, (by omega: 0 < Succ(d)), le_trans(_, _, _, parts, fits))
+                },
             }
         })
+    }
+
+    theorem most_by_places_right(args: ℕ → ℕ, most: Option<Top>, k: ℕ, few: Bool, q, x: ℕ, less: q <= x, parts: 2 ^ k * q <= x, h: ∀ t: Top, most = Some(t) → x <= t.worth(args)): ∀ u: Top, most_by_places(most, k, few) = Some(u) → q <= u.worth(args) {
+        match few {
+            true => part_at_most(args, most, 2 ^ k, q, x, parts, h),
+            false => λ u is => le_trans(_, _, _, less, h(u, is)),
+        }
+    }
+
+    theorem most_shifted_right(args: ℕ → ℕ, most: Option<Top>, places: Option<ℕ>, k, q, x: ℕ, known: ∀ j: ℕ, places = Some(j) → k = j, less: q <= x, parts: 2 ^ k * q <= x, h: ∀ t: Top, most = Some(t) → x <= t.worth(args)): ∀ u: Top, most_shifted(most, places) = Some(u) → q <= u.worth(args) {
+        match places {
+            None => λ u is => le_trans(_, _, _, less, h(u, is)),
+            Some(j) => {
+                rw(known(j, Refl())) in parts;
+                most_by_places_right(args, most, j, leb(j, 63), q, x, less, parts, h)
+            },
+        }
     }
 
     theorem note_of_holds({ ts: Scope() }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts() }, e: Env(ts), h: Noted(ts, args, notes, facts, e), o: Op): ∀ xs: Places(ts, takes(o)), Holds(seen(args, e), note_of(notes, facts, o, xs), as_number(gives(o))(compute(o)(read(takes(o), e)(xs)))) {
@@ -445,7 +500,10 @@ namespace Native {
             },
             shift(k, w) => λ xs => match k {
                 left => nothing_known(_),
-                right => no_more(e, h, xs.fst, _, (Word::shift_right_known(bits(w), look(e, xs.fst), _)).left),
+                right => {
+                    let known := Word::shift_right_known(bits(w), look(e, xs.fst), (look(e, xs.snd.fst)).toNat());
+                    only_most_holds(_, _, most_shifted_right(args, _, _, (look(e, xs.snd.fst)).toNat(), _, _, (note_holds(e, h, xs.snd.fst)).known, known.left, known.right.left, (note_holds(e, h, xs.fst)).most))
+                },
                 signed_right => nothing_known(_),
                 rotate_right => nothing_known(_),
             },
