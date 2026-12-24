@@ -1,11 +1,11 @@
 ---
 title: Heather's lexer as a runtime fn, compiled natively, matching the Rust lexer on lib/
-status: open
+status: closed
 labels: [native,self-hosting]
 area: heather-in-heather
 milestone: [self-lexer]
 created: 2026-10-31
-updated: 2026-11-10
+updated: 2026-12-24
 ---
 
 Round R7 of `docs/native/compiler-milestones-proposal.md` (§5, §7), milestone `self-lexer`: Heather's lexer, in
@@ -42,3 +42,4 @@ Heather, compiled natively. This is the first half of what
   Whether `self-lexer`'s done-when moves to the linked form is decision 3 of
   that note's §9.
 - 2026-11-10: The scanner exists as certified Heather linked into Rust ([[self-lexer-linked]], [[heather-lexer-evaluated]]); `heather-lex` as a process would reuse `lexer_scan.hthr` unchanged, since its step takes one byte and carries everything else in the state word.
+- 2026-12-24: Closed: merged into [[self-lexer-linked]]. The separate program is the first step in the new text

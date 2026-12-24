@@ -1,6 +1,6 @@
 ---
 title: Call the same generic ring buffer from Rust with two element types
-reviewed: 2026-12-17
+reviewed: 2026-12-23
 milestone: nh-ownership
 ---
 ## Done when
@@ -13,4 +13,4 @@ The Rust test starts halfway through a four-slot buffer. Pushing 11, 22, 33 and 
 Adding another type still takes a separate proof that the Rust call matches the Heather function.
 
 ## Handoff
-`poly_ring_push_u64_and_i64_execute` in `crates/linked/tests/poly_linkage.rs` exercises both exports of `poly_ring_push` from `lib/native/data/poly_containers_native.hthr`. See [[owned-poly-records-and-containers]], [[owned-poly-template-checking]] and [[owned-fn-source-pin]].
+This was done in the previous toolchain and went away with it on 2026-12-21. The files are in the tag `legacy-final-2026-12`: `poly_ring_push_u64_and_i64_execute` in `crates/linked/tests/poly_linkage.rs`, and `lib/native/data/poly_containers_native.hthr`. In the new compiler, one generic routine at several types is part F of the [design](../docs/native/compiler-design.md).

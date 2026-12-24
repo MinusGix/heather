@@ -11,7 +11,7 @@ Each section in Part 2 is marked:
 - **Open**: needs a decision or an experiment first.
 
 Status on 2026-12-23: the machine model and `bv_decide` are done. The path from a Heather function
-to bytes exists, with one theorem over all of it, for functions that don't call others, count bits, or use tables of constants (§10).
+to bytes exists, with one theorem over all of it, except for tables of constants and more than six words of arguments (§10).
 `sum`, `memchr`, `memcmp`, `memcpy`, `lower_bound` and tests of division run as machine code. The optimizer isn't started.
 
 ---
@@ -800,6 +800,26 @@ assigned, in three parts:
 Counting on `rdx` to be free is how the plan went wrong at first: it moved a word to a register whose own word had just been copied to `rax`, which the division was about to use up.
 The test refused it. That is what the test is for.
 
+### Counting bits
+
+The base processors have `bsf` and `bsr`, which find the lowest and the highest one of a word. They have nothing that counts ones. So each of these
+operations becomes a fixed sequence of simpler ones, on the word made 64 bits long. For `x.clz()` with 32 bits:
+
+```
+w1 := x, made longer      w2 := bsr w1, or 63 if w1 is 0      w3 := w2 xor 31
+```
+
+If the highest one is bit `r`, there are `31 - r` zeros above it, and that is `r xor 31`. For the word 0 the answer has to be 32, and `63 xor 31` is 32. No jump is needed for that, because `bsr` leaves its
+destination alone when the word is 0. The model has this as a fact. AMD's manual says so, and Intel's newer ones too, [according to LLVM](https://lists.llvm.org/pipermail/llvm-commits/Week-of-Mon-20250120/1549914.html), which relies on it.
+We always scan 64 bits, since a scan of 32 bits that are 0 clears the upper half on some older processors and not on others. `x.ctz()` is `bsf`, with 32 over a word 0.
+
+`x.popcount()` is the usual twelve instructions: every pair of bits becomes the number of its ones, then every half byte, then every byte, and a product adds up the eight bytes.
+With `popcnt` it would be one, on a [newer target](#the-target).
+
+*What is general here.* A sequence is data: a list of operations whose words are numbered from 0, which is the input. One theorem, `sequence_right`, says that a routine that runs it gets what the
+list says, wherever its words are. So the next operation without an instruction of its own costs a list and a proof about numbers, and nothing about routines or processors. For the ones these proofs are:
+`bv_decide` for each byte of the word, all 256 values of a byte by evaluation, and a sum of eight small numbers.
+
 ### A program that is refused
 
 ```heather
@@ -869,12 +889,11 @@ doesn't choose it yet. A call that comes last could also become a jump, so that 
 
 `compile` says `ok = false` for these. For everything else, a plan that doesn't pass is a mistake in the allocator, not in the
 program, and [doesn't matter](#every-test-that-can-still-say-no) for whether it compiles. Of the 69 routines in
-[examples](../../lib/native/examples), 62 compile. The other 7 are three that count bits, `crc32` and `table`
+[examples](../../lib/native/examples), 65 compile. The other 4 are `crc32` and `table`
 (tables of constants), and `sort` and `planned`, where the reader reads an old buffer.
 
 | Missing | What it needs |
 | --- | --- |
-| counting bits, leading and trailing zeros | instructions of newer processors, or longer code for older ones (§19) |
 | tables of constants | bytes after the code, an area that can be read, and an address relative to the instruction |
 | more than six words of arguments, or more than eight of results | places in the caller's frame |
 | a function that changes a buffer *and* gives back something else, when it is called | the reader must make one call for both. Today it makes one for each, and the second one wants the old buffer. This is the same change as one loop for all results |
@@ -885,7 +904,7 @@ The aim is that a program is refused only for something that its author can see.
 
 | The test | Who sees it | What it needs |
 | --- | --- | --- |
-| an operation has no instructions yet: counting bits, tables | nobody should | the instructions |
+| an operation has no instructions yet: tables | nobody should | the instructions |
 | a value of an old buffer is used, or one buffer is given twice to a call that changes it | the author, in the source | ownership (§13). Then a theorem: a program that keeps to it never has a `gone` description |
 | at most 6 words of arguments, 8 of results | nobody should | places in the caller's frame |
 | code and frames below 2 GiB, and fewer than 2³² ways to return | the author | stays, as a condition on sizes |
@@ -934,8 +953,8 @@ x86-64-v1**. That is what every 64-bit processor of AMD and Intel has, from the 
 | Level | Processors since about | Adds, as far as we would use it |
 | --- | --- | --- |
 | x86-64-v1 | 2003 | the base |
-| x86-64-v2 | 2008 (Intel), 2011 (AMD) | `popcnt` for counting bits |
-| x86-64-v3 | 2013 (Intel), 2015 (AMD) | `lzcnt` and `tzcnt` for zeros, shifts by any register, 256-bit vectors |
+| x86-64-v2 | 2008 (Intel), 2011 (AMD) | `popcnt` for counting bits, in place of [12 instructions](#counting-bits) |
+| x86-64-v3 | 2013 (Intel), 2015 (AMD) | `lzcnt` and `tzcnt` for zeros, which also give the width for zero, shifts by any register, 256-bit vectors |
 | x86-64-v4 | 2017 (Intel), 2022 (AMD) | 512-bit vectors, on some processors only |
 
 That nothing needs more than the target isn't a promise but a test: `well_encoded` asks for each line whether its bytes are ones that a processor with the base and no single
@@ -1303,6 +1322,11 @@ compiler it means:
 - **The theorem about `main` speaks of every moment**, counted in system calls. So it covers programs that never end or are killed. It names the assumptions
   about Linux that it uses.
 - **A loop without a reason to end is a `Run`**: a coinductive list of states.
+
+### Memory
+
+**Proposed:** [Memory: who gives it, and what happens when there is none left](memory-design.md). `v.push(x)` says nothing about memory, and the compiled program is right or stops because it needs more than there is.
+`h.attempt(…)` is the one place that asks. [`memory.hthr`](../../examples/compiler-sketch/memory.hthr) proves it for a small machine.
 
 ### Calls
 

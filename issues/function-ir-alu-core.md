@@ -1,10 +1,10 @@
 ---
 title: Grow FunctionIR from Add into a useful fixed-width ALU core
-status: open
+status: closed
 labels: [compiler,function-ir,semantics,bitvec,x86]
 area: heather-in-heather
 created: 2026-08-31
-updated: 2026-11-09
+updated: 2026-12-24
 ---
 
 After the Add-DAG lowering path is executable, extend the official pure
@@ -86,3 +86,4 @@ narrow value. A zero-extend (and truncate) node with its equation would let
   it as never wide. Its x86 rule (`MOVZX`, or `AND` with a mask, at 64) is
   this issue's.
 - 2026-11-09: 2026-11-09: each instruction form added to the encoder costs a decoder round-trip induction today; combinators proved once are filed as [[codec-round-trips]] (docs/surveys/native-mathematics-survey.md §8).
+- 2026-12-24: Closed: done. Constants, bitwise operations, shifts and comparisons at 8 to 64 bits are read and compiled. lib/native/op.hthr; lib/native/examples/operations.hthr

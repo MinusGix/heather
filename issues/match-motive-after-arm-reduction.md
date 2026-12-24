@@ -1,11 +1,11 @@
 ---
 title: Infer an inner match's motive after the outer arm reduces the goal
-status: open
+status: closed
 labels: [elaborator,match,proof-ergonomics]
 area: language
 milestone: [none]
 created: 2026-11-26
-updated: 2026-11-26
+updated: 2026-12-24
 ---
 
 Motive inference abstracts a scrutinee that the goal reaches after
@@ -28,3 +28,7 @@ again before the inner match abstracts its scrutinee, as the first level
 does. Check whether `match h:` case splits ([[case-split-reaches-arguments-of-stuck-calls]])
 already cover these shapes; if they do, the fix is documentation in
 docs/proof-patterns.md.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[match-arm-equation-k1]]. Its case, a match inside an outer arm, is the fourth there

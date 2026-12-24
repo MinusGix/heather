@@ -1,10 +1,10 @@
 ---
 title: Make large proof composition retain source sharing in the frontend
-status: open
+status: closed
 labels: [frontend,elaboration,performance,proofs,compiler]
 area: language
 created: 2026-08-31
-updated: 2026-10-31
+updated: 2026-12-24
 milestone: [lang-proof-modularity]
 ---
 
@@ -49,3 +49,4 @@ directory/list spine.
 
 - 2026-09-06: Datum (2026-09-06): after the kernel round on [[function-ir-x86-proof-scaling]], the generated x86 module's FRONTEND time is 1.5 s / 6.1 s / 20.3 s at 5 / 20 / 50 nodes (kernel 7.0 / 24.8 / 46.6 s), i.e. superlinear where the kernel is now ~linear; the boundary items (artifact, refines, protected) carry 11.8 s of frontend at 50 nodes. This is the next wall for the 100-node rail.
 - 2026-10-31: 2026-10-31: Round P5 of docs/native/compiler-milestones-proposal.md (§6), milestone lang-proof-modularity, with [[let-fanout-diagnostic]]. Its done-when adds that 'split into stage theorems' retires from docs/proof-patterns.md.
+- 2026-12-24: Closed: done. A directly nested proof over a list of 200 checks as fast as one of 25. Measured 2026-12-24: `theorem t(): All2(dir())`, one nested constructor term with `by omega` at each entry, 25, 50, 100 and 200 entries: 0.22 to 0.25 s each

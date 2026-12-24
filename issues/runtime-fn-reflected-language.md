@@ -1,11 +1,11 @@
 ---
 title: The reflected language rt, its typed meaning, and the per-function pin by conversion
-status: open
+status: closed
 labels: [native,metaprogramming,compiler]
 area: heather-in-heather
 milestone: [nh-front]
 created: 2026-10-31
-updated: 2026-11-14
+updated: 2026-12-24
 ---
 
 Slice R5a of `docs/native/runtime-fn-setups-design.md` (§4, §12): the reflected
@@ -67,3 +67,4 @@ same values from the real bodies. What implementing changed from §4.1:
 - 2026-11-14: The span reflector's refusal of another computation called
   last rested on "no η for records", which is false; filed as
   [[reflect-tail-call-of-computation]].
+- 2026-12-24: Closed: this can't come up any more. The language rt of the old compiler. docs/native/compiler-design.md §6: one intermediate language takes its place

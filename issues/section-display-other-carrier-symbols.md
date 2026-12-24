@@ -1,11 +1,11 @@
 ---
 title: Diagnostics in a section spell another carrier's relation by name, not by its symbol
-status: open
+status: closed
 labels: [diagnostics,notation]
 area: language
 milestone: [math-classes]
 created: 2026-11-09
-updated: 2026-11-09
+updated: 2026-12-24
 ---
 
 Split from [[constraint-indices-from-carrier-designations]]. Since
@@ -32,3 +32,4 @@ numerals alone. Display can read the first from the callee's telescope, as
 ## Log
 
 - 2026-11-09: Filed as residue of [[constraint-indices-from-carrier-designations]].
+- 2026-12-24: Closed: done. Inside a section over `K`, a comparison on `Rat` is printed with `<=`. Tried on 2026-12-24 with the current checker: the hypothesis is shown as `a <= b`. crates/elab-v2-arena/src/print.rs

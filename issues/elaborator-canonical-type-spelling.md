@@ -1,10 +1,10 @@
 ---
 title: One canonical spelling for every type the kernel compares against itself
-status: open
+status: closed
 labels: [elaboration,inductives,representation,performance,design]
 area: language
 created: 2026-09-06
-updated: 2026-10-03
+updated: 2026-12-24
 ---
 
 Filed from the 2026-09-06 x86 kernel round. Exact first-difference excerpts
@@ -130,3 +130,4 @@ where the fallbacks are paid for.
   it. A canonical spelling would retire that workaround, which is a
   readability payoff in addition to the kernel-cost one this issue is about.
 - 2026-10-03: 2026-10-03: Two more slices by [[recursive-spine-codes]]: a `match code`'s motive is emitted through `annotation_type` (the largest row of the ir_v1+certgen_code workload, `transcribe` 67 misses → 1), and a recursive declaration's `D#shape` is spelled over its spine's payload/suffix names. The Wf guard's decode copy is now rescoped before comparison.
+- 2026-12-24: Closed: this can't come up any more. A type has one spelling now: a constant applied to its arguments. docs/kernel/k1-spec.md: inductive types are constants, so the three spellings cannot meet; how types are printed is crates/elab-v2-arena/src/plainer.rs

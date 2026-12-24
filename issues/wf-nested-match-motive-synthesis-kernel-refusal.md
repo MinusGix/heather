@@ -1,10 +1,10 @@
 ---
 title: Nested motive-less matches on tier-1 arm aliases: the elaborator accepts a term the kernel refuses
-status: open
+status: closed
 labels: [frontend,elaboration,kernel,robustness]
 area: language
 created: 2026-09-18
-updated: 2026-09-18
+updated: 2026-12-24
 ---
 
 Found closing [[utf8-encode-decode-strictness]] (2026-09-18). The first
@@ -78,3 +78,5 @@ with `strict_below`'s four `as` motives deleted.
 ## Log
 
 - 2026-11-05: gardener: cites a file it shares with [[cov-window-in-theorem-arms]] (`docs/language/recursion/list-course-of-values-design.md`); [[string-char-spec-types]] (`lib/std/text/utf8.hthr`).
+- 2026-12-24: Closed: done. A `match` inside a recursion by `decreases` needs no written result type. Programs checked 2026-12-24: nested `match` and `Succ(Succ(l))` arms in functions with `decreases`, and their equations `f_eq`
+- 2026-12-24: Closed: done. The proof of the issue checks without written result types. Program checked 2026-12-24: `strict_below` with three nested matches on `bytes` and a lemma at each leaf, by recursion on `n`

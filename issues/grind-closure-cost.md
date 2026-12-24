@@ -1,11 +1,11 @@
 ---
 title: Importing grind costs its closure in every hand-written module list
-status: open
+status: closed
 labels: [tactics,testing]
 area: tactics
 milestone: [tac-general]
 created: 2026-11-05
-updated: 2026-11-08
+updated: 2026-12-24
 ---
 
 Importing `grind` into a library module is cheap for `heather check` (images
@@ -80,3 +80,4 @@ grind_with([e])`.
   elaboration, [[tier2-constructor-value-cost]]. The conversions are still
   out pending Minus's call.
 - 2026-11-08: 2026-11-08: [[tactic-only-imports]] would make the closure the importer's cost and not its clients': grind's certificates cite only trans/sym/cong and six small lemmas.
+- 2026-12-24: Closed: this can't come up any more. It was about module lists typed by hand in Rust and an old tactic's imports; imports are resolved from the source now. crates/k1-modules/README.md (imports); crates/elab-v2-arena/src/tactics/ground.rs

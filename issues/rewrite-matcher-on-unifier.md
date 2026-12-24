@@ -1,10 +1,10 @@
 ---
 title: Rewrite's occurrence matcher onto the elaborator's unifier
-status: open
+status: closed
 labels: [unification,rewrite,elaboration]
 area: language
 created: 2026-11-03
-updated: 2026-11-03
+updated: 2026-12-24
 ---
 
 The rest of [[instance-conclusion-matched-first]]'s proposal
@@ -31,3 +31,7 @@ binder becomes an ordinary solved slot that a later occurrence meets
   counts occurrences per call before and after).
 - `match_spine` is deleted, or what is left of it states why the unifier
   cannot do it.
+
+## Log
+
+- 2026-12-24: Closed: done. rw finds the values of a law with the general solver. crates/elab-v2-arena/src/tactics/step.rs. Programs checked 2026-12-24: `rw(h)` with `h: ∀ x, F(x) = x`, and `rw(Condition::taken(h))`, whose two arms are found from the goal

@@ -1,11 +1,11 @@
 ---
 title: Comparing two separately built neutral DAGs is quadratic in syntactic equality
-status: open
+status: closed
 labels: [kernel,conversion,performance]
 area: kernel
 code: crates/kernel/src/syntax_eq.rs @ 91339c55
 created: 2026-11-20
-updated: 2026-11-20
+updated: 2026-12-24
 ---
 
 Found by the bench family `conv/shared-neutral-dag`
@@ -41,3 +41,4 @@ size i, so the walks sum to n².
 ## Log
 
 - 2026-11-20: found by the new bench family; not fixed (a kernel change).
+- 2026-12-24: Closed: done. The same program, two separate copies of 10 to 320 stuck matches that share their argument, checks in flat time. Run on 2026-12-24; docs/kernel/k1-fast-kernel-design.md §6 and §7

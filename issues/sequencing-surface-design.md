@@ -1,11 +1,11 @@
 ---
 title: Design one sequencing surface: binding over any carrier, local state and loops in pure code
-status: open
+status: closed
 labels: [design,frontend,syntax,ergonomics]
 area: language
 milestone: [lang-sequencing]
 created: 2026-10-31
-updated: 2026-11-01
+updated: 2026-12-24
 ---
 
 Round R1 of `docs/native/compiler-milestones-proposal.md` (§3, §7): the design round for `lang-sequencing`. Its output
@@ -30,3 +30,4 @@ Minus has decided the note, and [[binding-statements]] and [[pure-imperative-sta
 - 2026-10-31: 2026-10-31: Revised after Minus's PR comment (a Monad Heather cannot express should be fixed in Heather): the carrier protocol is now classes Bind<M>/Pure<M> over a type constructor, with the three missing pieces filed as R2a [[higher-kinded-classes]]. Probe P1 was too narrow: value-parameter inductives and λ A => Option<A> are already Type → Type values, and a record dictionary over M computes. Owner members stay as the fallback.
 - 2026-10-31: 2026-10-31: Minus asked for fundamental improvements beyond this round; filed from the memo (https://claude.ai/artifact/Y2Jo9y9Mgd52QdguvaL43s): [[parametric-type-families]] (Minus unsure; decision round first), [[certificates-as-terms]], [[elaborator-glued-evaluation]], [[dependent-match-compiler]], [[proof-scripts-as-tac-blocks]], [[measure-inference]], [[partial-functions-coinductive]]; in-place update logged on [[ownership-discipline-over-code]].
 - 2026-11-01: Layer 1 built as R2 ([[binding-statements]]); what building it changed is §13 of the note: lowered in the parser, the second class is Pointed, carrier from the first bound expression when it determines one.
+- 2026-12-24: Closed: done. The design was written and decided; what isn't built is in pure-imperative-statements. docs/language/sequencing-surface-design.md

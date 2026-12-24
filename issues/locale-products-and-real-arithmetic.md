@@ -4,7 +4,7 @@ status: open
 labels: [stdlib,mathematics,reals,locale-theory]
 area: mathematics
 created: 2026-11-10
-updated: 2026-11-10
+updated: 2026-12-24
 ---
 
 The product of two presented locales is presented on pairs of basic opens,
@@ -12,7 +12,7 @@ with each factor's axioms applied in one coordinate
 (docs/library/frame-locale-design.md §7 lists it as not done). With it, addition and
 multiplication of the real line are maps of locales `R × R → R`, given on
 generators and checked on `RealAxiom`'s two constructors through `Cover::hom`
-(lib/std/locale/presentation.hthr), as `RealLine::negation` is.
+(lib/std/topology/locale/presentation.hthr), as `RealLine::negation` is.
 
 ## Scope
 
@@ -30,3 +30,5 @@ generators and checked on `RealAxiom`'s two constructors through `Cover::hom`
 ## What it assumes from elsewhere
 
 - **[[localic-real-numbers]]** owns the line's presentation.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/locale-products-and-real-arithmetic.md`.

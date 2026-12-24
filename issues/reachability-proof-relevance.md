@@ -1,10 +1,10 @@
 ---
 title: Decide whether finite reachability should expose or squash its fuel
-status: open
+status: closed
 labels: [stdlib,logic,semantics,proofs,design]
 area: heather-in-heather
 created: 2026-08-26
-updated: 2026-11-09
+updated: 2026-12-23
 ---
 
 `Reaches(R, a, b)` currently exposes an existential fuel and its exact `Steps`
@@ -26,3 +26,4 @@ client proofs demonstrate a real distinction.
 ## Log
 
 - 2026-11-09: `Steps`/`Reaches` moved to lib/std/relation/transition.hthr as `StarN`/`Star` ([[transition-systems-and-simulations]]); the question stands for `Star`.
+- 2026-12-23: Closed: merged into [[relation-combinator-shape]]. Hiding the step count of Star is one paragraph of the joint issue

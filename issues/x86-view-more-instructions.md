@@ -4,7 +4,8 @@ status: open
 labels: [native,proofs]
 area: heather-in-heather
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-24
+milestone: [nc-way-down]
 ---
 
 `Act` (`lib/x86/Thread/Act.hthr`) says what an instruction does to one thread. These forms need

@@ -1,11 +1,11 @@
 ---
 title: A mutual group member as an index type is refused with a generic message
-status: open
+status: closed
 labels: [elaboration,inductives,diagnostics]
 area: language
 milestone: [none]
 created: 2026-11-25
-updated: 2026-11-25
+updated: 2026-12-24
 ---
 
 Found by [[reflected-languages-typed-by-construction]] (2026-11-25). A member of a mutual group cannot be an index type, and the refusal does not say so:
@@ -30,3 +30,7 @@ Two levels of fix:
 2. **The lift**: an index type is consumed by recursion on it (route 1's family by large elimination, or the `IWf` route at an open index); a group member's eliminator is the group's one `elim_IWf` at the member's index (`docs/inductives/mutual-inductive-design.md` §6). Whether a family can be built by recursion on one member, or must go through the `IWf` route with the member as an open index type, is the design question.
 
 A code universe whose records hold a list of shapes needs this for a typed field position (`Mem`) and falls back to a `Nat` position with a computed target (`Shapes::at`) without it.
+
+## Log
+
+- 2026-12-24: Closed: done. A member of a mutual group can index the other member. Program checked 2026-12-24: `mutual { inductive T {…} inductive F: T → Sort {…} }` with a constructor that has a `T` value in its result

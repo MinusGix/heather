@@ -1,10 +1,10 @@
 ---
 title: Where do requires binders live? Sketch the call-signature syntax options
-status: open
+status: closed
 labels: [frontend,syntax,design,ergonomics]
 area: language
 created: 2026-08-07
-updated: 2026-10-26
+updated: 2026-12-24
 ---
 
 From the adoption round's reading (2026-08-07): `fn sum<A> requires m: Monoid<A> (xs: List<A>) -> A` reads oddly — the requires clause sits BETWEEN the type parameters and the value parameters, and with several dictionaries the head of the declaration becomes a wall before the first real argument. The position is semantically motivated (solver parameters are moved to the front because later parameter TYPES may mention them — rare but legal, e.g. `p: m.op(x, y) = z`) but the surface need not mirror the elaboration order.
@@ -960,3 +960,4 @@ tests included.
   clause, named bundles (sections-design §7 records when to look again), the
   `_` carrier slot, `as m` naming, and the requires-removal decision.
 - 2026-11-05: gardener: cites a file it shares with [[generate-in-sections]] (`crates/syntax/src/parser.rs`); [[parallel-checking-and-caching]] (`crates/cache/tests/end_to_end.rs`); [[record-value-param-symbol]] (`crates/syntax/src/parser.rs`); [[type-owned-namespaces]] (`docs/language/sections-design.md`).
+- 2026-12-24: Closed: done. Decided and built: `<K: Ring>` for a class, a section for several declarations, a parameter for the rest. docs/style-guide.md, "Class bounds and instances"; crates/elab-v2-arena/src/bounds.rs. Named bundles of parameters are [[structs-for-repeated-arguments]] and [[implicit-logical-assumptions]]

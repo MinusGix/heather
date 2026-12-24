@@ -1,11 +1,11 @@
 ---
 title: omega's guard round splits a stuck Nat match in a guard
-status: open
+status: closed
 labels: [omega,tactics,proofs]
 area: tactics
 milestone: [tac-arith]
 created: 2026-10-30
-updated: 2026-10-30
+updated: 2026-12-24
 ---
 
 `omega`'s guard round ([[omega-reads-bool-guards]], design §17 of
@@ -39,3 +39,4 @@ probe and a control in `lib/_tests/std/tactic/omega_tests.hthr`.
 ## Log
 
 - 2026-11-05: gardener: cites a file it shares with [[frontend-roadmap]] (`docs/tactics/omega-measure-reduction-design.md`); [[lifted-obligation-refusal-reports-retry-error]] (`docs/tactics/omega-measure-reduction-design.md`); [[review-lint-redundant-motive-on-generated]] (`lib/_tests/std/tactic/omega_tests.hthr`).
+- 2026-12-24: Closed: merged into [[omega-closes-arbitrary-goal-by-contradiction]]. Same need: a guard that is a match on a Nat. ground does it today, omega doesn't.

@@ -1,10 +1,10 @@
 ---
 title: Prove compatibility when related inputs choose different branches
-status: open
+status: closed
 labels: [setoids,design,backlog]
 area: tactics
 created: 2026-09-05
-updated: 2026-09-05
+updated: 2026-12-24
 ---
 
 Equal branch choices are sufficient for compatibility, but unnecessary when the selected outputs are related. A failure to establish Boolean stability must not be presented as non-respectfulness.
@@ -21,3 +21,7 @@ Do not silently strengthen the function contract or collapse proof-relevant bran
 ## Scheduling
 
 Captured for a future concrete driver; not scheduled by this filing. See [[setoid-roadmap-and-resumption]].
+
+## Log
+
+- 2026-12-24: Closed: merged into [[setoid-auto-lifting]]. One case of the same feature: the inputs take different branches.

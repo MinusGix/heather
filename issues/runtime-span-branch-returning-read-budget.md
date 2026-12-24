@@ -1,11 +1,11 @@
 ---
 title: A span runtime fn whose branch arm returns a read is past the conversion budget
-status: open
+status: closed
 labels: [native,runtime-fn,performance]
 area: heather-in-heather
 milestone: [nh-front]
 created: 2026-11-12
-updated: 2026-11-12
+updated: 2026-12-24
 ---
 
 A `runtime fn` that writes a span, ends in a branch, and has an arm whose value is a read of the span is refused when its instance is built: the pin of the reflection to the function runs out of the conversion budget. Found writing the probes of `lib/_tests/native/runtime/rt_held_tests.hthr` (2026-11-12).
@@ -42,3 +42,7 @@ A function of a laid record that branches and returns a field in one arm reflect
 ## Done when
 
 `v1` and `v2` are accepted, or the refusal names what to write. Related: [[runtime-measured-reader-heavy-callee]], [[conversion-respelled-world-compares-reflection]], [[rt-file-read-before-store]] (the other thing a hand-written function over field accessors meets: a read bound before a store and used after it is refused).
+
+## Log
+
+- 2026-12-24: Closed: done. A branch with a store in one arm and a read as the other's result compiles. lib/native/examples/buffers.hthr; tried `if i < 4 { xs[i] := 1; 0 } else { xs[i] }`, (compile_native f_native).ok = true

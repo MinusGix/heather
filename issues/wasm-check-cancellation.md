@@ -1,10 +1,10 @@
 ---
 title: Stop a running check in the browser without losing the session
-status: open
+status: closed
 labels: [wasm,web]
 area: infrastructure
 created: 2026-12-09
-updated: 2026-12-09
+updated: 2026-12-23
 ---
 
 A check in the web module runs synchronously in a worker and cannot be
@@ -58,3 +58,4 @@ Start with the deadline, and make the page's watchdog a backstop.
   COOP/COEP (`docs/infrastructure/web-build-design.md` §6) for the flag to
   exist; and the deadline option, a per-check budget a page could offer as
   a setting, is still unwired.
+- 2026-12-23: Closed: merged into [[wasm-build]]. Part of bringing the page back

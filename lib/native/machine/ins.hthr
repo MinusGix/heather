@@ -71,6 +71,9 @@ namespace Native {
         save(d, l: Nat),
         alu(o: AluOp, size: Size, d: Nat, a: Arg),
         times(size: Size16Up, d, l: Nat),
+        // The number of the lowest or highest one in the word at `l`. If there is none, `d`
+        // stays as it is.
+        scan(from: Half, d, l: Nat),
         flip_bits(size: Size, d: Nat),
         negate(size: Size, d: Nat),
         // One if the test holds, and otherwise zero, in the low byte.
@@ -114,6 +117,10 @@ namespace Native {
 
     fn product_low(size: Size, x, y: Bits(Size::bits(size))) → Bits(Size::bits(size)) { Bits::slice(Sign::product(Sign::signed, x, y), 0, Size::bits(size)) }
 
+    fn is_zero(y: Bits(64)) → Bool { beq(Bits::toNat(y), 0) }
+
+    fn scanned(from: Half, x, y: Bits(64)) → Bits(64) { way(is_zero(y), x, Bits::ofNat(64, Half::firstSet(y, from))) }
+
     // First the upper half of the number in register 2, then the two results.
     fn raised(sign: Sign, wide: Bool, s: Mach) → Mach { over(s, long(wide), 2, upper(sign, wide, Act::low(long(wide), s.at(0)))) }
 
@@ -125,6 +132,7 @@ namespace Native {
             save(d, l) => Mach::set(s, d, s.at(l)),
             alu(o, size, d, a) => over(s, size, d, AluOp::apply(Act::low(size, s.at(d)), Act::low(size, arg_value(s, a)), o)),
             times(size, d, l) => over(s, Size16Up::size(size), d, product_low(Size16Up::size(size), Act::low(Size16Up::size(size), s.at(d)), Act::low(Size16Up::size(size), s.at(l)))),
+            scan(from, d, l) => Mach::set(s, d, scanned(from, s.at(d), s.at(l))),
             flip_bits(size, d) => over(s, size, d, BitVec::complement(Act::low(size, s.at(d)))),
             negate(size, d) => over(s, size, d, UnaryOp::apply(Act::low(size, s.at(d)), UnaryOp::neg)),
             flag(t, d) => over(s, Size::b8, d, Bits::ofBool(8, test_holds(t, s))),
@@ -187,6 +195,7 @@ namespace Native {
             save(d, l) => and_then(and_then(leb(15, d), in_frame(n, d)), is_reg(l)),
             alu(_, _, d, a) => and_then(is_reg(d), arg_ok(n, a)),
             times(_, d, l) => and_then(is_reg(d), in_frame(n, l)),
+            scan(_, d, l) => and_then(is_reg(d), in_frame(n, l)),
             flip_bits(_, d) => is_reg(d),
             negate(_, d) => is_reg(d),
             flag(t, d) => and_then(test_ok(n, t), is_reg(d)),
@@ -332,6 +341,7 @@ namespace Native {
             save(d, l) => [Instr::move(Move::mov(Size::b64, TwoOperands::mem(slot_address(d), RegImm::reg(at_reg(Size::b64, l)))))],
             alu(o, size, d, a) => [Instr::arithmetic(Arithmetic::alu(o, size, Ndd::inPlace(RmwOperands::reg(at_reg(size, d), arg_source(size, a))), FlagEffect::set))],
             times(size, d, l) => [Instr::arithmetic(Arithmetic::imul(size, Ndd::inPlace(reg(d)), place_operand(Size16Up::size(size), l), FlagEffect::set))],
+            scan(from, d, l) => [Instr::bitOps(BitOps::scan(from, Size16Up::b64, reg(d), place_operand(Size::b64, l)))],
             flip_bits(size, d) => [Instr::arithmetic(Arithmetic::not(size, Ndd::inPlace(RmwDest::reg(at_reg(size, d)))))],
             negate(size, d) => [Instr::arithmetic(Arithmetic::unary(UnaryOp::neg, size, Ndd::inPlace(RmwDest::reg(at_reg(size, d))), FlagEffect::set))],
             flag(t, d) => [compare_code(t), Instr::bitOps(BitOps::setcc(t.cond, RegMem::reg(at_reg(Size::b8, d))))],
@@ -371,6 +381,36 @@ namespace Native {
     }
 
     theorem times_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), size: Size16Up, d, l: Nat, below_: d < 15, in_: Within(f, l)): InsDoes(f, v, Instr::arithmetic(Arithmetic::imul(size, Ndd::inPlace(reg(d)), place_operand(Size16Up::size(size), l), FlagEffect::set)), ins_after(Ins::times(size, d, l), s)) { λ u => Does::bind(_, _, v, _, read_reg(h, Size16Up::size(size), d, below_, _, Does::bind(_, _, v, _, read_place(h, Size16Up::size(size), l, in_, _, Does::bind(_, _, v, _, ((), write_reg(holds_flags(h, _), Size16Up::size(size), d, below_, _, _, λ w g => g))))))) }
+
+    // The model says that a scan of zero keeps the register. Only a 32-bit one may change
+    // its upper half.
+    fn scan_write(u: Undefined, from: Half, d: Nat, x, y: Bits(64)) → Act(Unit) { if is_zero(y) { if u.free && beq(Size::b64, Size::b32) { Act::writeGpr(Size::b64, reg(d), x) } else { Act::pure(()) } } else { Act::writeGpr(Size::b64, reg(d), Bits::ofNat(64, Half::firstSet(y, from))) } }
+
+    theorem keep_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), b: Bool, d: Nat, x: Bits(64)): Does(own, if b && beq(Size::b64, Size::b32) { Act::writeGpr(Size::b64, reg(d), x) } else { Act::pure(()) }, v, λ _ w => Holds(own, f, s, w)) {
+        match b {
+            true => ((), h),
+            false => ((), h)
+        }
+    }
+
+    theorem set_same({ own: Rights }, { f: Frame(own) }, s: Mach, d: Nat, w: View, h: Holds(own, f, s, w)): Holds(own, f, Mach::set(s, d, s.at(d)), w) {
+        have same_: ((k: Nat) → (Mach::set(s, d, s.at(d))).at(k) = s.at(k)) := λ k => match bool_dec(same(d, k)) {
+            Inl(e) => chain(map_eq((Mach::set(s, d, s.at(d))).at, _, _, flip(same_sound(d, k, e))), chain(put_same(s.at, d, _), map_eq(s.at, _, _, same_sound(d, k, e)))),
+            Inr(e) => put_other(s.at, d, k, _, ne_of_same(d, k, e))
+        };
+        Holds::mk(λ k g => chain(h.regs(k, g), map_eq(λ(x: Bits(64)) => Some(x), _, _, flip(same_(k)))), h.sp, λ j g => chain(h.slots(j, g), flip(same_(15 + j))), h.mem, h.kept)
+    }
+
+    theorem scan_write_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), u: Undefined, from: Half, d: Nat, y: Bits(64), below_: d < 15): Does(own, scan_write(u, from, d, Act::low(Size::b64, s.at(d)), y), v, λ _ w => Holds(own, f, Mach::set(s, d, scanned(from, s.at(d), y)), w)) {
+        let x := s.at(d);
+        let found := Bits::ofNat(64, Half::firstSet(y, from));
+        match bool_dec(is_zero(y)) {
+            Inl(e) => eq_subst_l(λ(b: Bool) => Does(own, if b { if u.free && beq(Size::b64, Size::b32) { Act::writeGpr(Size::b64, reg(d), Act::low(Size::b64, x)) } else { Act::pure(()) } } else { Act::writeGpr(Size::b64, reg(d), found) }, v, λ _ w => Holds(own, f, Mach::set(s, d, way(b, x, found)), w)), e, Does::weaken(_, v, _, _, keep_does(h, u.free, d, _), λ _ w g => set_same(s, d, w, g))),
+            Inr(e) => eq_subst_l(λ(b: Bool) => Does(own, if b { if u.free && beq(Size::b64, Size::b32) { Act::writeGpr(Size::b64, reg(d), Act::low(Size::b64, x)) } else { Act::pure(()) } } else { Act::writeGpr(Size::b64, reg(d), found) }, v, λ _ w => Holds(own, f, Mach::set(s, d, way(b, x, found)), w)), e, write_reg(h, Size::b64, d, below_, _, _, λ w g => g))
+        }
+    }
+
+    theorem scan_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), from: Half, d, l: Nat, below_: d < 15, in_: Within(f, l)): InsDoes(f, v, Instr::bitOps(BitOps::scan(from, Size16Up::b64, reg(d), place_operand(Size::b64, l))), ins_after(Ins::scan(from, d, l), s)) { λ u => Does::bind(_, _, v, _, read_place(h, Size::b64, l, in_, _, Does::bind(_, _, v, _, read_reg(h, Size::b64, d, below_, _, Does::bind(scan_write(u, from, d, Act::low(Size::b64, s.at(d)), Act::low(Size::b64, s.at(l))), _, v, _, Does::weaken(_, v, _, _, scan_write_does(h, u, from, d, Act::low(Size::b64, s.at(l)), below_), λ _ w g => set_flags(g, _))))))) }
 
     theorem flip_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), size: Size, d: Nat, below_: d < 15): InsDoes(f, v, Instr::arithmetic(Arithmetic::not(size, Ndd::inPlace(RmwDest::reg(at_reg(size, d))))), ins_after(Ins::flip_bits(size, d), s)) { λ u => Does::bind(_, _, v, _, ((), Does::bind(_, _, v, _, Does::bind(_, _, v, _, read_reg(h, size, d, below_, _, Does::bind(_, _, v, _, write_reg(h, size, d, below_, _, _, λ w g => ((), ((), g))))))))) }
 

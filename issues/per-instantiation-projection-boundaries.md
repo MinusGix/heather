@@ -1,11 +1,12 @@
 ---
 title: Field reads still on the inline walk after per-instantiation projection names: dependent telescoped spines, non-local receivers, closed non-dependent records
-status: open
+status: closed
 labels: [elaboration,representation,performance]
 area: language
 created: 2026-09-10
-updated: 2026-09-14
+updated: 2026-12-24
 ---
+
 The three boundaries docs/inductives/per-instantiation-type-codes-design.md §13.9
 measured into place (2026-09-10), each leaving a family of field reads on
 `project_field`'s inline `fst(sndʲ v)` walk, where the kernel's `Fst`/`Snd`
@@ -71,3 +72,4 @@ with modest evaluator-step growth; the measurement table lives in
 [[call-run-checked-theorem-cost]]. No receiver-policy change follows from
 this bounded probe, and the larger native scaling workloads remain required.
 - 2026-11-05: gardener: cites a file it shares with [[relational-algebra-normalization]] (`docs/showcase/finite_set_client.hthr`); [[setoid-auto-lifting]] (`docs/showcase/finite_set_client.hthr`).
+- 2026-12-24: Closed: this can't come up any more. Reading a field is one kernel step and needs no name per type. docs/kernel/k1-spec.md: records have projections and η

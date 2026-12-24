@@ -1,5 +1,8 @@
 # Building library modules in dependency order
 
+> **History.** This describes the toolchain before 19 December 2026 (tag `legacy-final-2026-12`).
+> How modules are checked in order today is in [`crates/k1-modules/README.md`](../../crates/k1-modules/README.md).
+
 Status: built (§9, §11, §12), measured (§10).
 Issues: `issues/module-dag-build.md`, `issues/nominal-tags-from-declaration-identity.md`.
 Supersedes `docs/archive/library-world-design.md` §2 (the world).

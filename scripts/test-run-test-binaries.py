@@ -46,10 +46,10 @@ def run(scripts, width=2, times=None):
 class Runner(unittest.TestCase):
     def test_exit_status(self):
         self.assertEqual(run(dict(a=PASS, b=PASS))[:2], (dict(a="PASS", b="PASS"), 0))
-        states, code, out = run(dict(a=PASS, b=FAIL))
-        self.assertEqual((states, code), (dict(a="PASS", b="FAIL"), 101))
-        self.assertIn("FAIL: b", out)
-        self.assertEqual(sentinel.verdict(code, out)["failed_targets"], ["b"])
+        states, code, out = run({"a": PASS, "doc tests": FAIL})
+        self.assertEqual((states, code), ({"a": "PASS", "doc tests": "FAIL"}, 101))
+        self.assertIn("FAIL: doc tests", out)
+        self.assertEqual(sentinel.read_suite(code, out)["failed_targets"], ["doc tests"])
 
     def test_a_binary_without_results_is_never_a_pass(self):
         # Killed, exiting early with success, and failing with no failed test.

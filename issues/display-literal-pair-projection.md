@@ -1,10 +1,10 @@
 ---
 title: The display prints a projection of a literal pair raw
-status: open
+status: closed
 labels: [diagnostics,display]
 area: language
 created: 2026-11-02
-updated: 2026-11-02
+updated: 2026-12-24
 ---
 
 A checking note whose expected type holds `π₀(⟨a, b⟩)` reports that type
@@ -31,3 +31,7 @@ through `spelling::beta_head`); a projection chain that bottoms out at a
 literal pair (`spelling::project_value`) could be read the same way, in the
 reading flavours only. `Snd`/`SndAt` also fall through to `raw_tm` today,
 where `Fst` tries the field-read routes first.
+
+## Log
+
+- 2026-12-24: Closed: done. A field of a written pair is printed, and reads back. Tried on 2026-12-24 with the current checker: the goal says `((s, u): Pair<Nat, Nat>).fst`. The way that codata had indices is gone. crates/elab-v2-arena/src/print.rs

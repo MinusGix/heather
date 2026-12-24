@@ -1,10 +1,10 @@
 ---
 title: The frontend bench smoke compares a split's parse time with a different run's total, and fails under load
-status: open
+status: closed
 labels: [testing,performance]
 area: infrastructure
 created: 2026-11-14
-updated: 2026-11-14
+updated: 2026-12-24
 ---
 
 `every_family_builds_validates_and_runs_one_round`
@@ -33,3 +33,7 @@ frontend_bench_smoke`).
    comparison of two runs.
 
 Route 1 is the one that makes the assertion mean what it says.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. The bench and its comparison of two runs are deleted. crates/trace/src/lib.rs takes the phases and the total from one run; perf/README.md, What is measured
