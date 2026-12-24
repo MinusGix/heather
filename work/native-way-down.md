@@ -1,6 +1,6 @@
 ---
 title: Heather functions as proved machine code
-reviewed: 2026-12-23
+reviewed: 2026-12-24
 ---
 ## Done when
 Every function that `by read` accepts compiles to x86-64 bytes, with a theorem that calling the bytes gives what the function gives. A C program can link the result.
@@ -16,7 +16,7 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 - Refused: counting bits (3), tables of constants (2), and `sort` and `planned`, which the reader reads twice.
 - The reader also makes a call for each result, so a callee that changes a buffer and gives back a word can't be called.
 - More than six words of arguments, or eight of results.
-- No theorem yet that there is always a plan for the registers. All refusals of the examples have one of the reasons above.
+- No theorem yet that there is always a plan for the registers. All refusals of the examples have one of the reasons above. Section 10 of the design lists every test that can still refuse a program.
 - Words that live across a call always go to the stack, and a last call isn't a jump.
 - Nothing follows the processor model yet.
 - Object files are written in a session of their own.
@@ -25,11 +25,12 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 None is open. Questions 8 to 13 at the end of the [design](../docs/native/compiler-design.md) have their answers there.
 
 ## Resume
-One loop, and one call, for all results: `lib/native/read.hthr`, with the [issue](../issues/native-reader-one-loop-for-all-values.md). Done when `sort_native` and `planned_native` compile and `sum` has one loop. Then measure again.
+The slot plan that always passes, as a theorem: `assign` accepts it for all word code. Then tables of constants, counting bits, more than six words of arguments, and last calls as jumps.
+
+The reader has a session of its own (`claude/reader`). A change that reads every loop and call once is on `claude/fervent-gauss-9xhxga`, with [its issue](../issues/native-reader-one-loop-for-all-values.md).
 
 ## Handoff
 - `lib/native/machine/`: `select` and `selected` (words), `plan` (guess), `assign` (test and proof), `place` and `laid` (jumps), `encoded` (bytes), `called` (the frame and the return), `finished` (one routine).
 - Calls: `convention` (what a routine changes and keeps), `across` (what a call means to the caller), `callee` and `called_back` (that the call instruction does this), `parts` (a program and its stack), `program` (`compile`) and `compiled` (the theorem).
-- After the reader: the slot plan that always passes, as theorem. Then tables.
 - [[native-reader-one-loop-for-all-values]], [[x86-import-changes-number-operators]] and [[constructor-pattern-depends-on-loaded-modules]] came up on the way.
 - To see bytes or listings, write a definition and print it: `scripts/capped target/release/examples/print lib target/k1-cache FILE NAME,NAME` (`crates/k1-bench/examples/print.rs`).

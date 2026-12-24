@@ -93,8 +93,8 @@ namespace Native {
     fn summary_of(conv: Routine → Convention, sums: Routine → Summary, x: Part) → Summary {
         let e := edges(conv(x.f), x.f.params, x.f.ways);
         let seen := see(sums, x.code)(param_descs(e, x.f.params));
-        let back := listed(len(x.f.ways))(λ l => sent_to(seen.sent, l));
-        Summary::mk(numbers_in(seen.wrote, len(e.areas))(0), nth_list(back))
+        let back := listed(len(x.f.ways))(λ l => sent_to(seen, l));
+        Summary::mk(numbers_in(all_seen(seen), len(e.areas))(0), nth_list(back))
     }
 
     fn nothing_known → Summary { Summary::mk(Nil, λ _ => Nil) }
@@ -190,7 +190,7 @@ namespace Native {
     fn built_ok(conv: Routine → Convention, sums: Routine → Summary, plans: Part → Picked → Plan, x: Part) → Bool {
         let it := sums(x.f);
         let done := finish(conv, sums, plans, x);
-        and_then(done.ok, and_then(of_regs(conv(x.f)), and_then(all_may(changing(it.wrote), (pick_code(conv, sums, x)).wrote), and_then(same_backs(len(x.f.ways))(back_areas(sums, conv(x.f), x.f.params, x.f.ways, x.code), it.back), leb(Succ(8 * done.slots), pow(2, 31))))))
+        and_then(done.ok, and_then(of_regs(conv(x.f)), and_then(all_may(changing(it.wrote), all_marked((pick_code(conv, sums, x)).wrote)), and_then(same_backs(len(x.f.ways))(back_areas(sums, conv(x.f), x.f.params, x.f.ways, x.code), it.back), leb(Succ(8 * done.slots), pow(2, 31))))))
     }
 
     fn build(conv: Routine → Convention, sums: Routine → Summary, plans: Part → Picked → Plan, x: Part) → Built { Built::mk(built_ok(conv, sums, plans, x), x.f, finish(conv, sums, plans, x), calls_in(x.code)) }

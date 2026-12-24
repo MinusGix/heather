@@ -49,7 +49,7 @@ namespace Native {
                 let k := handed(A, us, _, to.base, n, low_(_), to.areas, _, s, x, c.snd);
                 let is_ := append((send(us)(place_descs(us, ds, now)(xs), to.base, to.areas, n)).code, [WordIns::moves((send(us)(place_descs(us, ds, now)(xs), to.base, to.areas, n)).moves)]);
                 let t := run_all(is_)(s);
-                run_words_ends(f, calls_of(A, D, sums), is_, Native::Flow::go(label_number(l)), _)(s, k.fine, (eq_subst_r(λ(r: Left(outs)) => AtLabel(A, outs)(r)(ways)(label_number(l))(t), g, at_leave(A, l, read(us, e)(xs), t)(ways, k.params)), (k.at_, k.mem)))
+                run_words_ends(f, calls_of(A, D, sums), is_, Native::Flow::go(label_number(l)), _)(s, k.fine, (eq_subst_r(λ(r: Left(outs)) => AtLabel(A, outs)(r)(ways)(label_number(l))(t), g, at_leave(A, l, read(us, e)(xs), t)(ways, k.params)), (k.at_, wrote_nothing(A, label_number(l), _, _, k.mem))))
             },
             set(outs, ts, o, xs, _) with (rest) => λ n ds now ways e r s ok low_ h g => {
                 let b := both_true(_, _, ok);
@@ -64,11 +64,12 @@ namespace Native {
                 let c := both_true(_, _, b.fst);
                 let m := after_params(us)(n);
                 let more := after_least(us)(n);
-                let areas := sent_to(see(sums, first)(ds).sent, 0);
+                let areas := sent_to(see(sums, first)(ds), 0);
                 let a := select_code(sums, may, first)(m, ds, now, with_way(Way::mk(n, areas), ways));
-                let later := bump_all(now, a.wrote);
+                let wrote := areas_in(mark_at(a.wrote)(0));
+                let later := bump_all(now, wrote);
                 let k := one(m, ds, now, with_way(Way::mk(n, areas), ways), e, g.witness, s, c.snd, with_low(ways, Way::mk(n, areas), n, m, more, more, low_), rel_later(h, now, Nil, Newer::mk(λ _ _ => Refl(), λ _ bad => impossible_ft(bad)), none_may(may), m, more, s, λ _ _ => Refl(), wrote_none(A, Nil, s.mem)), g.proof.fst);
-                block_right(word_machine(f, calls_of(A, D, sums)), A, us, outs, a.code, _, n, areas, a.wrote, _, ways, low_, s, r, _, g.witness, k, g.proof.snd, λ v q t there at_ mem => two(m, push_params(us, later)(ds, n, areas), later, ways, push_vals(us)(ts, e, v), r, t, b.snd, λ l => le_trans(_, _, _, low_(l), more), rel_params(A, m, later, t, us)(ts, ds, n, areas, e, v, rel_later(h, later, a.wrote, bump_all_newer(now, a.wrote), all_may_right(may, a.wrote, c.fst), m, more, t, at_, mem), there, le_refl(m)), q))
+                block_right(word_machine(f, calls_of(A, D, sums)), A, us, outs, a.code, _, n, areas, a.wrote, _, ways, low_, s, r, _, g.witness, k, g.proof.snd, λ v q t there at_ mem => two(m, push_params(us, later)(ds, n, areas), later, ways, push_vals(us)(ts, e, v), r, t, b.snd, λ l => le_trans(_, _, _, low_(l), more), rel_params(A, m, later, t, us)(ts, ds, n, areas, e, v, rel_later(h, later, wrote, bump_all_newer(now, wrote), all_may_right(may, wrote, c.fst), m, more, t, at_, mem), there, le_refl(m)), q))
             },
             repeat(outs, ts, us, begin_, body) with (again_) => λ n ds now ways e r s ok low_ h g => {
                 let b := both_true(_, _, ok);
@@ -78,7 +79,7 @@ namespace Native {
                 let m := after_params(us)(n);
                 let more := after_least(us)(n);
                 let areas := areas_of(us, ds)(begin_);
-                let wrote := (see(sums, body)(push_params(us, now)(ds, n, areas))).wrote;
+                let wrote := (exit_to(see(sums, body)(push_params(us, now)(ds, n, areas)))(0)).wrote;
                 let later := bump_all(now, wrote);
                 let a := select_code(sums, may, body)(m, push_params(us, later)(ds, n, areas), later, with_way(Way::mk(n, areas), ways));
                 let can := all_may_right(may, wrote, t.fst);
@@ -112,7 +113,7 @@ namespace Native {
                 let args := λ(i: Nat) => t.at(n + i);
                 have given: ParamsAt(A, us)(vs)(0)(areas)(Mach::mk(args, t.mem)) := params_moved(A, t, Mach::mk(args, t.mem), Refl(), us)(vs, n, 0, areas, λ j _ => map_eq(λ(j: Nat) => t.at(n + j), _, _, zero_first(j)), k.params);
                 have low_d: n <= c.d := le_trans(_, _, _, more, x.ran.le);
-                let Q := Lands(A, outs, r, ways, append(wrote, chain_.wrote), s);
+                let Q := Lands(A, outs, r, ways, marks_after(wrote, chain_.wrote), s);
                 run_words_ends(f, K, is_, Native::Flow::run(Step::call(c), chain_.code), Q)(s, k.fine, ⟨args, (λ _ _ => Refl(), (q.fst, ⟨vs, g.witness, MayCall::mk(g.proof.fst, given, λ ys m' l came u back => {
                     let done := back_right(A, D, sums, c, ls, ways, λ l => le_trans(_, _, _, low_(l), low_d), t, g.witness, ys, m', l, came, u, back, last.fst, last.snd);
                     let same_words := below_then(n, _, _, _, k.at_, λ k small => back.others(k, lt_of_lt_of_le(_, _, _, small, low_d)));

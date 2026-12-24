@@ -56,10 +56,7 @@ namespace Native {
     fn param_descs(x: Edges, params: List<Ty>) → Table<Desc> { push_params(params, Nil)(Table::empty(), x.first, x.areas) }
 
     // Where each way to return has its words, and the areas of the buffers it gives back.
-    fn ways_back(sums: Routine → Summary, x: Edges, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → Nat → Way { λ l => Way::mk(x.out, sent_to((see(sums, code)(param_descs(x, params))).sent, l)) }
-
-    // The buffers that the code changes.
-    fn changes(sums: Routine → Summary, x: Edges, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → List<Nat> { (see(sums, code)(param_descs(x, params))).wrote }
+    fn ways_back(sums: Routine → Summary, x: Edges, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → Nat → Way { λ l => Way::mk(x.out, sent_to(see(sums, code)(param_descs(x, params)), l)) }
 
     fn select_all(sums: Routine → Summary, may: Nat → Bool, x: Edges, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → Picked { select_code(sums, may, code)(x.out + most_words(ways), param_descs(x, params), Nil, ways_back(sums, x, params, ways, code)) }
 
