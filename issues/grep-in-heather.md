@@ -21,11 +21,14 @@ The first larger program. It needs nearly everything that is being built: argume
 | | |
 | --- | --- |
 | Patterns and what they mean | `lib/std/text/regex`: `Denotes`, derivatives, `Dfa`, a table that is checked against the pattern (`RegexTable::check`), the longest match, UTF-8. On lists of ℕ, and proved |
+| A search for a word in vector registers | `bench/programs/find_word`: 0.16 cycles a byte where `memmem` takes 0.41, proved to give the first place where the word stands |
 | A search for one byte in vector registers | `bench/programs/find_in_lanes`: 0.06 cycles a byte, proved to be the plain loop |
 | The loop of an automaton | `bench/programs/automaton`: as fast as gcc's, about 7 cycles a byte. Its table comes from C, and no theorem says which pattern it is for |
 | The compiler before K1 | had matchers with proofs, `lib/std/text/regex/matcher.hthr` and `native.hthr` in `legacy-final-2026-12`, with `docs/native/regex-benchmarks.md` against RE2 |
 
 **Missing in patterns:** `.`, `^`, `$`, `\d`, `\w`, `\b`, `[^a]`, `{2,5}`, and `-i`. A `.` stands for itself today.
+
+The design for patterns, steps 2 and 3, is [text-search-design.md](../docs/library/text-search-design.md), with the functions in [search.hthr](../examples/compiler-sketch/search.hthr).
 
 ## Steps
 

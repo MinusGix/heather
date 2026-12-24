@@ -29,6 +29,22 @@ Many proofs take what they get apart in their first step. In the regex files it 
 
 Only patterns that always fit: a pair, a structure, an `∃`, an `∧`. What has several cases stays a `match`. *Recommended.*
 
+#### 164. Are `^`, `$` and `\b` in the type `Regex`, or in one around it?
+
+`^` is the start of a line, `$` its end, and `\b` the edge of a word. They take no letter, and look at what stands beside them. So `\bcat\b` is in `the cat` and not in `concat`, although the letters `cat` are the same.
+What `Regex` means today is a set of words, and a word has no neighbours.
+
+```heather
+inductive Pattern { Plain(r: Regex), At(a: Anchor), Seq(a, b: Pattern), Alt(a, b: Pattern), Star(p: Pattern) }   // (a)
+inductive Regex { …, At(a: Anchor) }                                                                             // (b)
+```
+
+- (a) A type around it, for searching. A lexer keeps `Regex` and all that is proved about it. `Seq`, `Alt` and `Star` exist twice. *Recommended.*
+- (b) One type. "`Seq(a, b)` is a word of `a` and then one of `b`" then needs the neighbours in every theorem, also for a lexer.
+
+Read: [searching text for a pattern](library/text-search-design.md), sections 1 and 2.
+Waits: the proof that the derivatives are right for `^`, `$` and `\b`. The table and the vector registers go on.
+
 #### 111. May `attempt` change what it is lent?
 
 `h.attempt(λ => …)` is agreed: run a piece, and if there is no memory, get `None`. The piece only reads what is outside. The new form may change it:
@@ -196,6 +212,7 @@ A number mod `2^255 - 19` is too long for one word, so a program keeps it in fiv
 
 | | Question | Recommended | Waits |
 | --- | --- | --- | --- |
+| **165** | What is a letter when one searches a text that isn't ASCII? Does `b.r` find `bär`, and `\w+` all of `bär`? | `.` and `[^a]` are whole characters, so `b.r` finds it. `\d`, `\w` and `\b` know only ASCII, as `rg --no-unicode`. All of Unicode, as in plain `rg`, needs its tables and can come later. [More](library/text-search-design.md#6-questions) | |
 | **241** | May a theorem be used above the place where it is written? You decided yes on 13 December, for the old toolchain | Inside one file, for theorems. Circles between files later, if packages need them | |
 | **251** | In a pattern with braces, how does a field get another name? `P { a := x }` is written like `C(a := x)` and a call. `P { a: x }` would be like making one, `P { a: 3 }`. `P { a, .. }` works either way | `:=`, as it is now. The colon says a type nearly everywhere else | |
 | **250** | Do all maps get one class, so that a program can be written for any of them? It would have `get`, `insert`, `remove` and `to_map`, and the laws that say what they do | Yes, but after the tries. Until then every map has the same names and the same statements as `FinMap`, which [`TreeMap`](../lib/std/data/tree/tree_map.hthr) shows | |
