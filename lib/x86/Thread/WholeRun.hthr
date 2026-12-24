@@ -2,7 +2,10 @@
 //
 // Take a run in which the thread made some calls and has their answers. `Proceeds` asks for the lists
 // beforehand, so take the ones that this run gave: for each thing, the answers to the calls about it.
-// With these the program is known to make the calls that it made, and the next one too. This file is ours.
+// With these the program is known to make the calls that it made, and the next one too.
+//
+// The program needn't have an end. `yes` never stops, but with a list of answers it stops at the call after
+// the last one, and a run has only had finitely many answers at any time. This file is ours.
 import std::core::bool::{ impossible_ft };
 import std::core::loop::{ chain, flip };
 import std::data::bitvec;
@@ -271,7 +274,7 @@ namespace World {
     fn Follows(whose: Linux::Request → Nat, Stopped: (Nat → List<Linux::Reply>) → World → Sort, h: History, s: Sight) → Sort {
         let r := Linux::Sight::request(s);
         (more: Nat → List<Linux::Reply>) → more(whose(r)) = Nil → {
-            let lists := λ (i: Nat) => answers(whose, h, i) ++ more(i);
+            let lists := λ(i: Nat) => answers(whose, h, i) ++ more(i);
             Stopped(lists, ask(after(whose, start(lists), h), whose(r), r))
         }
     }
@@ -293,7 +296,7 @@ namespace World {
 
     theorem planned(whose: Linux::Request → Nat, plan: Plan, h: History, s: Sight, follows: Follows(whose, Within(plan), h, s)): Planned(whose, plan, h, s) {
         λ more none i => {
-            let lists := λ (i: Nat) => answers(whose, h, i) ++ more(i);
+            let lists := λ(i: Nat) => answers(whose, h, i) ++ more(i);
             eq_subst_r(λ(l: List<Linux::Request>) => Begins(l, plan(lists, i)), so_far(whose, lists, h, Linux::Sight::request(s), i), follows(more, none, i))
         }
     }
@@ -338,7 +341,7 @@ theorem calls_of_a_program(
         let talks := Proceeds::talks(start, program(lists(more)), Nil, Refl());
         let heeds := Linux::heeds_exactly(heeds);
         let Holds := World::Along(whose, start);
-        let now := Undisturbed::still(calm, heeds, Holds, λ _ _ holds => holds.fst, λ h u holds now => Undisturbed::next_along(calm, sound, uses, h, u, holds, now), Undisturbed::Now(said = (), view = v, at = at, talks = talks), made, along.fst);
+        let now := Undisturbed::still(calm, heeds, Holds, λ _ _ holds => holds.fst, λ h u holds now => Undisturbed::next_along(calm, sound, uses, h, u, holds, now), Undisturbed::Now(view = v, at = at, talks = talks), made, along.fst);
         (Undisturbed::next_along(calm, sound, uses, calls, u, along.fst, now)).next
     };
     // The next call is the same one, whatever answers would still come.
