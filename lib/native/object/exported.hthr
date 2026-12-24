@@ -137,7 +137,7 @@ namespace Native {
 
     // The code of a file, in memory from `base` on.
     struct FileThere(own: Rights, base: Linear, all: Contents) {
-        program: InMemory(own, base, file_layout(all), choose_plan((file_layout(all)).conv), routines(all)),
+        answers: AnswersTo(own, base, file_layout(all), routines(all)),
         low: (f: Routine) → (c: Code(f.ways, Table::of_list(f.params))) → program_of(routines(all))(f) = Some(c) → Low(after_bytes(base, (file_layout(all)).start(f)))
     }
 
@@ -145,11 +145,10 @@ namespace Native {
     theorem answers_all(own: Rights, base: Linear, all: Contents, h: FileThere(own, base, all), f: Routine, vs: Vals(f.params), r: Left(f.ways), goes: Returns(program_of(routines(all)))(f, vs, r)): Elf::WithStack(stack_below(file_layout(all), routines(all), f), λ words => Serves(own, file_layout(all), words, base, after_bytes(base, (file_layout(all)).start(f)), f, vs, r)) {
         let o := file_layout(all);
         let parts := routines(all);
-        let plans := choose_plan(o.conv);
         let K := λ(words: Nat) => Serves(own, o, words, base, after_bytes(base, o.start(f)), f, vs, r);
         match bool_dec(calls_end(callees(parts), len(parts))(f)) {
-            Inl(ends) => Elf::same_claim(λ(b: Bool) => Elf::WithStack(if b { Some(room_in(o, parts, len(parts))(f)) } else { None }, K), flip(ends), answers_there(own, base, o, plans, parts, h.program, f, ends, vs, r, goes)),
-            Inr(more) => Elf::same_claim(λ(b: Bool) => Elf::WithStack(if b { Some(room_in(o, parts, len(parts))(f)) } else { None }, K), flip(more), Elf::SomeStack::mk(room_in(o, parts, goes.witness)(f), serves_to(own, base, o, plans, parts, h.program, goes.witness)(f, vs, r, runs_next(program_of(parts), goes.witness)(f, vs, r, goes.proof))))
+            Inl(ends) => Elf::same_claim(λ(b: Bool) => Elf::WithStack(if b { Some(room_in(o, parts, len(parts))(f)) } else { None }, K), flip(ends), answers_there(own, base, o, parts, h.answers, f, ends, vs, r, goes)),
+            Inr(more) => Elf::same_claim(λ(b: Bool) => Elf::WithStack(if b { Some(room_in(o, parts, len(parts))(f)) } else { None }, K), flip(more), Elf::SomeStack::mk(room_in(o, parts, goes.witness)(f), h.answers(goes.witness, f, vs, r, runs_next(program_of(parts), goes.witness)(f, vs, r, goes.proof))))
         }
     }
 }

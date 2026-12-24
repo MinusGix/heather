@@ -1,26 +1,20 @@
 # prefix_sums: a total that is also stored in each round
 
-2026-12-24 04:50 UTC, commit 23cbfd8b1  
+2026-12-24 05:50 UTC, commit 9588fd5bc  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-The compiler needs the buffer and the total from one loop, and makes two loops. The second would need the buffer as it was. The reader's branch has repaired this.
+As fast as gcc -O2, with one loop for the buffer and the total.
 
 Cycles for one word: the best round, and the worst in brackets.
 
-| size | gcc -O2 | gcc -O3 -march=native | rustc -O |
-|--:|--:|--:|--:|
-| 4,096 | 0.95 (1.00) | 0.97 (1.00) | 0.96 (1.00) |
-| 131,072 | 0.97 (1.02) | 0.97 (1.18) | 0.97 (1.00) |
-| 4,194,304 | 1.17 (5.06) | 2.39 (5.15) | 1.19 (4.05) |
-| instructions | 5.02 | 5.02 | 2.44 |
-| bytes of code | 31 | 31 | 127 |
-
-The compiler refuses `prefix_sums`:
-
-```
-it needs a buffer as it was before it changed, in a loop or after a call
-```
+| size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
+|--:|--:|--:|--:|--:|
+| 4,096 | 1.01 (1.01) | 1.00 (1.00) | 1.00 (1.00) | 1.00 (1.00) |
+| 131,072 | 0.98 (0.98) | 0.98 (0.98) | 0.98 (0.98) | 0.98 (0.98) |
+| 4,194,304 | 1.08 (1.10) | 1.05 (1.11) | 1.09 (1.11) | 1.09 (1.11) |
+| instructions | 7.05 | 5.02 | 5.02 | 2.44 |
+| bytes of code | 79 | 31 | 31 | 127 |
 
 ## Heather
 
@@ -60,19 +54,33 @@ void prefix_sums(uint32_t *xs, size_t n) {
 In front of each instruction is how often it runs for one word. A dot stands for a few times in all, and nothing for never.
 
 ```
-gcc -O2
-       ·  test rsi,rsi
-       ·  je L2
-       ·  lea rdx,[rdi+rsi*4]
-       ·  xor eax,eax
-       ·  nop DWORD PTR [rax+rax*1+0x0]
-L1:
-    1.00  add eax,DWORD PTR [rdi]
-    1.00  add rdi,0x4
-    1.00  mov DWORD PTR [rdi-0x4],eax
-    1.00  cmp rdi,rdx
-    1.00  jne L1
-L2:
+Heather                                    gcc -O2
+L1:                                               ·  test rsi,rsi
+       ·  mov rax,0x0                             ·  je L2
+       ·  mov rcx,0x0                             ·  lea rdx,[rdi+rsi*4]
+L2:                                               ·  xor eax,eax
+    1.00  cmp rax,rdx                             ·  nop DWORD PTR [rax+rax*1+0x0]
+    1.00  jae L3                           L1:
+    1.00  mov r8d,DWORD PTR [rdi+rax*4]        1.00  add eax,DWORD PTR [rdi]
+    1.00  add ecx,r8d                          1.00  add rdi,0x4
+    1.00  mov DWORD PTR [rdi+rax*4],ecx        1.00  mov DWORD PTR [rdi-0x4],eax
+    1.00  add rax,0x1                          1.00  cmp rdi,rdx
+    1.00  jmp L2                               1.00  jne L1
+L3:                                        L2:
+       ·  mov rax,rdi                             ·  ret
+       ·  mov rdx,rsi                                nop
        ·  ret
+L4:
+       ·  mov rax,0x0
+       ·  cmp rdx,rsi
+       ·  setbe al
+       ·  ret
+a call starts here:
+       ·  call L4
+       ·  cmp eax,0x0
+       ·  jne L1
+          ud2
           nop
 ```
+
+`code` in bench/programs.toml is `daf98fd0715bf12c` for this machine code.

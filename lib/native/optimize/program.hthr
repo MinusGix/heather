@@ -1,0 +1,103 @@
+// The optimizer for a whole program: each routine is improved, and returns what it did.
+import std::core;
+import std::core::bool::{ impossible_ft };
+import std::num::nat;
+import std::data::list::list::{ map };
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::code::{ Native::Does };
+import native::program;
+import native::program::{ Native::Within };
+import native::native;
+import native::machine::parts;
+import self::pieces;
+import self::grow;
+import self::facts;
+import self::tools;
+import self::rounds;
+
+namespace Native {
+    namespace Optimize {
+        // How often a routine goes through the optimizer. A second time is allowed, and changed
+        // none of the examples.
+        fn usual_rounds → Nat { 1 }
+
+        fn improved_code(t: Tools(facts()), f: Routine) → Code(f.ways, Table::of_list(f.params)) → Code(f.ways, Table::of_list(f.params)) { improved(facts(), t, usual_rounds, f.ways, f.params) }
+
+        fn improved_part(t: Tools(facts()), x: Part) → Part { Part::mk(x.f, improved_code(t, x.f)(x.code)) }
+
+        // The program that the machine code is made from. The optimizer uses these rules.
+        fn improved_parts(rules: Rules(), parts: List<Part>) → List<Part> {
+            let t = usual_tools(rules);
+            map(parts, improved_part(t))
+        }
+
+        fn then_some<A, B>(f: A → B, x: Option<A>) → Option<B> {
+            match x {
+                None => None,
+                Some(x) => Some(f(x))
+            }
+        }
+
+        theorem moved_improved(t: Tools(facts()), name: Nat, a, b: List<Ty>, u, w: Ways(), p: Option<a == b>, q: Option<u == w>, c: Code(u, Table::of_list(a))): Native::moved(a, b, u, w, p, q, improved(facts(), t, usual_rounds, u, a)(c)) == then_some(improved(facts(), t, usual_rounds, w, b), Native::moved(a, b, u, w, p, q, c)) {
+            match p {
+                None => Refl(),
+                Some(p) => match q {
+                    None => Refl(),
+                    Some(q) => J(|b: List<Ty>, p: a == b| Native::moved(a, b, u, w, Some(p), Some(q), improved(facts(), t, usual_rounds, u, a)(c)) == then_some(improved(facts(), t, usual_rounds, w, b), Native::moved(a, b, u, w, Some(p), Some(q), c)), J(|w: Ways(), q: u == w| Native::moved(a, a, u, w, Some(Refl()), Some(q), improved(facts(), t, usual_rounds, u, a)(c)) == then_some(improved(facts(), t, usual_rounds, w, a), Native::moved(a, a, u, w, Some(Refl()), Some(q), c)), Refl(), q), p)
+                }
+            }
+        }
+
+        theorem the_code_improved(t: Tools(facts()), x: Part, f: Routine): the_code(improved_part(t, x), f) == then_some(improved_code(t, f), the_code(x, f)) {
+            have by_name: (z: Bool) → (match z {
+                false => None,
+                true => Native::moved(x.f.params, f.params, x.f.ways, f.ways, same_all(same_ty, x.f.params)(f.params), same_all(same_all(same_ty), x.f.ways)(f.ways), improved_code(t, x.f)(x.code))
+            }) == then_some(improved_code(t, f), match z {
+                false => None,
+                true => Native::moved(x.f.params, f.params, x.f.ways, f.ways, same_all(same_ty, x.f.params)(f.params), same_all(same_all(same_ty), x.f.ways)(f.ways), x.code)
+            }) := |z| match z {
+                false => Refl(),
+                true => moved_improved(t, f.name, x.f.params, f.params, x.f.ways, f.ways, _, _, x.code)
+            };
+            by_name(same(x.f.name, f.name))
+        }
+
+        theorem or_later_then<A, B>(f: A → B, x, y: Option<A>, z: Option<B>, h: z == then_some(f, y)): or_later(then_some(f, x), z) == then_some(f, or_later(x, y)) {
+            match x {
+                None => h,
+                Some(_) => Refl()
+            }
+        }
+
+        theorem program_improved(t: Tools(facts()), f: Routine, parts: List<Part>): program_of(map(parts, improved_part(t)))(f) == then_some(improved_code(t, f), program_of(parts)(f)) {
+            match parts {
+                Nil => Refl(),
+                Cons(x, parts) with (ih) => chain(mapped(|o: Option<Code(f.ways, Table::of_list(f.params))>| or_later(o, program_of(map(parts, improved_part(t)))(f)), the_code_improved(t, x, f)), or_later_then(improved_code(t, f), the_code(x, f), program_of(parts)(f), _, ih))
+            }
+        }
+
+        theorem once_improved(t: Tools(facts()), D: Does(), f: Routine, body: Option<Code(f.ways, Table::of_list(f.params))>, v: Vals(f.params), x: Left(f.ways)): RunsOnce(D, f, body, v, x) → RunsOnce(D, f, then_some(improved_code(t, f), body), v, x) {
+            match body {
+                None => |h| h,
+                Some(c) => improved_goes(facts(), t, D, usual_rounds, f.ways, f.params, v, x, c)
+            }
+        }
+
+        // With calls that go as deep as before, the improved routines return what the routines
+        // return.
+        theorem improved_runs(t: Tools(facts()), parts: List<Part>, depth: Nat): Native::Within(RunsTo(program_of(parts), depth), RunsTo(program_of(map(parts, improved_part(t))), depth)) {
+            let p = program_of(parts);
+            let q = program_of(map(parts, improved_part(t)));
+            match depth {
+                Zero => |f, v, x, h| h,
+                Succ(depth) with (ih) => |f, v, x, h| carry(|body: Option<Code(f.ways, Table::of_list(f.params))>| RunsOnce(RunsTo(q, depth), f, body, v, x), _, _, flip(program_improved(t, f, parts)), once_improved(t, RunsTo(q, depth), f, p(f), v, x, once_within(RunsTo(p, depth), RunsTo(q, depth), ih, f, p(f), v, x, h)))
+            }
+        }
+
+        theorem improved_returns(rules: Rules(), parts: List<Part>): Native::Within(Returns(program_of(parts)), Returns(program_of(improved_parts(rules, parts)))) { |f, v, x, h| ⟨h.witness, improved_runs(usual_tools(rules), parts, h.witness)(f, v, x, h.proof)⟩ }
+    }
+}
