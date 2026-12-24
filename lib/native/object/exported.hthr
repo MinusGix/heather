@@ -123,7 +123,7 @@ namespace Native {
 
     // All that a caller has to do with is in the facts.
     theorem serves_callers(own: Rights, all: Contents, f: Routine, facts: Facts, known: seen_by_callers(find(all, f)) = Some(facts), words: Nat, home, at_: Linear, vs: Vals(f.params), r: Left(f.ways), h: Serves_alone(own, file_layout(all), words, home, at_, f, vs, r)): Serves_alone(own, facts.layout(all.tables), words, home, at_, f, vs, r) {
-        let one := λ(x: Option<Placed>) => Layout::mk(λ f => convention_of(is_guard(x), f), λ _ => (facts_of(x)).summary, λ _ => (facts_of(x)).slots, λ _ => 0, all.tables, false);
+        let one := λ(x: Option<Placed>) => Layout::mk(λ f => conv_of(x, f), λ f => sum_of(x, f), λ _ => (facts_of(x)).slots, λ _ => 0, all.tables, false);
         have by_place: ((x: Option<Placed>) → seen_by_callers(x) = Some(facts) → Serves_alone(own, one(x), words, home, at_, f, vs, r) → Serves_alone(own, facts.layout(all.tables), words, home, at_, f, vs, r)) := λ x => match x {
             None => λ no _ => false_elim(none_is_some(_, no)),
             Some(x) => match x {

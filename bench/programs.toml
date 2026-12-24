@@ -44,6 +44,13 @@ forms = ["copy_bytes"]
 why = """Five instructions copy one byte, and gcc sees that the loop is `memcpy`. One `rep movsb` would do the same."""
 instructions = 5.13
 
+[copy]
+asks = "The library's own copy"
+item = "byte"
+forms = ["copy"]
+why = """One `rep movsb`, as in the C library, which gcc and rustc call."""
+instructions = 1.12
+
 [reverse]
 asks = "Two places that move towards each other"
 item = "word"
