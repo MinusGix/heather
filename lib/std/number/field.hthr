@@ -1,0 +1,54 @@
+// The numbers mod a prime are a field.
+export import self::units;
+
+// A field where an element is `0` or it isn't: everything but `0` has an inverse.
+class Field<A> extends CommRing<A> {
+    inv: ∀ x: A, ¬(x ≈ 0) → A,
+    mul_inv: ∀ x: A, ∀ h: ¬(x ≈ 0), x * inv(x, h) ≈ 1,
+    one_ne_zero: ¬((1: A) ≈ 0),
+}
+
+theorem Prime::one_ne_zero({ p: ℕ }, h: Prime(p)): ¬((1: Mod(p)) = 0) {
+    λ same => {
+        have rest: 1 % p = 0 % p := Mod::of_nat_inj(same);
+        have large: 2 <= p := h.large;
+        rw(mod_of_lt(1, p, by omega), mod_of_lt(0, p, by omega)) in rest;
+        by omega
+    }
+}
+
+// `let F := Mod::field(h);` gives it for a prime `p`.
+fn Mod::field({ p: ℕ }, h: Prime(p)) → Field<Mod(p)> {
+    let R: CommRing<Mod(p)> := Mod::comm_ring;
+    Field {
+        zero: R.zero,
+        one: R.one,
+        add: R.add,
+        neg: R.neg,
+        mul: R.mul,
+        same: R.same,
+        refl: R.refl,
+        symm: R.symm,
+        trans: R.trans,
+        of_nat: R.of_nat,
+        of_nat_zero: R.of_nat_zero,
+        of_nat_succ: R.of_nat_succ,
+        add_congr: R.add_congr,
+        add_assoc: R.add_assoc,
+        add_comm: R.add_comm,
+        zero_add: R.zero_add,
+        mul_congr: R.mul_congr,
+        mul_assoc: R.mul_assoc,
+        one_mul: R.one_mul,
+        mul_one: R.mul_one,
+        zero_mul: R.zero_mul,
+        mul_zero: R.mul_zero,
+        add_mul: R.add_mul,
+        mul_add: R.mul_add,
+        add_neg: R.add_neg,
+        mul_comm: R.mul_comm,
+        inv: λ x _ => x.inverse,
+        mul_inv: λ x other => Mod::mul_inverse(h.pos, h.invertible(other)),
+        one_ne_zero: h.one_ne_zero,
+    }
+}

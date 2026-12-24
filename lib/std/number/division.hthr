@@ -12,6 +12,10 @@ namespace Nat {
     // `mul` that `/`, `%` and `^` speak of. This says that they agree.
     theorem mul_eq(a, b: ℕ): a * b = mul(a, b) { by omega }
 
+    theorem times_comm(a, b: ℕ): a * b = b * a { by ring }
+
+    theorem times_assoc(a, b, c: ℕ): a * b * c = a * (b * c) { by ring }
+
     // A proof for `n` may use the claim for every smaller number.
     theorem strong_induction(P: ℕ → Sort, step: ∀ n: ℕ, (∀ m: ℕ, m < n → P(m)) → P(n), n: ℕ): P(n) {
         measure_induction(λ m => m, P, step, Succ(n), n, by omega)
@@ -70,6 +74,11 @@ namespace Nat {
             have more: 1 * n <= n * n := mul_le(by omega, le_refl(n));
             by omega
         })
+    }
+
+    theorem of_mod_eq({ a, n, r: ℕ }, h: a % n = r): ∃ k: ℕ, a = n * k + r {
+        have parts: n * (a / n) + a % n = a := div_add_mod(a, n);
+        ⟨a / n, by omega⟩
     }
 
     // Division with remainder.

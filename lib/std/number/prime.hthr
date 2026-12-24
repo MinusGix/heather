@@ -203,6 +203,14 @@ namespace Prime {
         })
     }
 
+    theorem coprime_below({ p, k: ℕ }, h: Prime(p), pos: 0 < k, small: k < p): Coprime(k, p) {
+        have apart: ¬Divides(p, k) := λ divides => {
+            have down: p <= k := Divides::le(divides, pos);
+            by omega
+        };
+        Coprime::symm(coprime(h, apart))
+    }
+
     // Euclid's lemma. A prime that doesn't divide `a` is coprime to it.
     theorem divides_mul({ p, a, b: ℕ }, h: Prime(p), g: Divides(p, a * b)): Divides(p, a) ∨ Divides(p, b) {
         match eq_dec(a % p, 0) {

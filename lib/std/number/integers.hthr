@@ -4,7 +4,7 @@
 // ones. So a fact about natural numbers is often easiest to see here: `OfNat(n)` is
 // `n` as a whole number. For `0 < n`, `a % n` is from `0` up to `n - 1`.
 export import std::num::int::ring;
-export import self::division;
+export import self::divides;
 
 theorem rounds_down: (-7: Int) / 2 = -4 ∧ (-7: Int) % 2 = 1 { ⟨Refl(), Refl()⟩ }
 
@@ -138,4 +138,20 @@ theorem Nat::factor_of_mod_eq({ a, b, n: ℕ }, h: a % n = b % n): ∃ k: Int, O
         _ = OfNat(b % n) := by rw(h),
         _ = OfNat(b) % OfNat(n) := by rw(Int::mod_of_nat(b, n)),
     })
+}
+
+// `Divides` is about natural numbers, and the other factor may be any whole number.
+theorem Divides::to_int({ d, n: ℕ }, h: Divides(d, n)): ∃ k: Int, OfNat(n) = OfNat(d) * k {
+    have ⟨k, hk⟩ := factor(h);
+    ⟨OfNat(k), {
+        rw(hk);
+        Int::of_nat_mul(d, k)
+    }⟩
+}
+
+theorem Divides::of_int({ d, n: ℕ }, k: Int, h: OfNat(n) = OfNat(d) * k): Divides(d, n) {
+    calc {
+        n % d = 0 % d := Nat::mod_eq(k, by ring(h)),
+        _ = 0 := zero(d),
+    }
 }
