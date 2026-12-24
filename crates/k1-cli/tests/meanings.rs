@@ -168,3 +168,32 @@ fn an_operator_has_one_meaning() {
         ("import a; import b; theorem t(): (1 + 2) = 5 { Refl() }", "imported modules give `+` two meanings, `a::K::op` and `b::K::op`"),
     ]);
 }
+
+/// An importer finds a declaration by its full name. A function could have the
+/// name of a field, and then a theorem about the field was one about the
+/// function: `bad(): 3 = 4 { four() }` checked in a file that imports this.
+#[test]
+fn no_two_declarations_have_one_name() {
+    let four = "struct P { x: Nat } fn P::x(p: P) → Nat { 3 } theorem four(): (P { x: 4 }).x = 4 { Refl() }";
+    wrong_projects("field-name", &[four], &[("import a; theorem bad(): 3 = 4 { four() }", "a.hthr:3:27: error: `P` has a field `x`, so nothing else can be called `P::x`")]);
+    // This checked alone, and then no file could import it.
+    let counting = "class Judge<J, A> { before: &mut J → A → Bool }
+        struct Good<J: Judge<Nat>>(spent: J → Nat) { each: ∀ j: J, spent(j) = spent(j) }
+        struct Counting<J> { judge: J, asked: Nat }
+        inst fn Counting::judge<J: Judge<Nat>>() → Judge<Counting<J>, Nat> {
+            Judge::mk(λ c x => { let answer = J.before(c.judge, x); (answer.fst, Counting { judge: answer.snd, asked: Succ(c.asked) }) })
+        }
+        theorem Counting::good<J: Judge<Nat>>(): Good::<Counting<J>>(λ c => c.asked) { Good { each: λ c => Refl() } }";
+    wrong_refusals("one-name", "import std::core; import std::num;\n", &[
+        (counting, ":5:27: error: `Counting` has a field `judge`, so nothing else can be called `Counting::judge`\n"),
+        ("struct P { x: Nat } namespace P { theorem x: 3 = 3 { Refl() } }", "`P` has a field `x`, so nothing else can be called `P::x`\n"),
+        ("coinductive P { x: Nat } fn P::x(n: Nat) → Nat { n }", "`P` has a field `x`, so nothing else can be called `P::x`\n"),
+        ("class B<A> { u: A } class T<A> extends B<A> { v: A } fn T::B(n: Nat) → Nat { n }", "`T` has a field `B`, so nothing else can be called `T::B`\n"),
+        ("fn P::x(n: Nat) → Nat { n } struct P { x: Nat }", ":2:36: error: `P::x` is already declared in this module, and `P` would have a part with that name\n"),
+        ("inductive T { A, B(t: T) } fn T::rec(t: T) → T { t }", "`T::rec` is the recursion that comes with `T`, so nothing else can have this name\n"),
+        ("struct P { mk: Nat }", ":2:12: error: every type has a `mk` of its own already. Choose another name than `mk`\n"),
+        ("inductive rec { A } inductive P { rec }", ":2:35: error: every type has a `rec` of its own already. Choose another name than `rec`\n"),
+    ]);
+    let renamed = counting.replace("fn Counting::judge<", "fn Counting::judges<");
+    wrong_projects("other-name", &[&renamed], &[("import a; theorem used<J: Judge<Nat>>(): Good::<Counting<J>>(λ c => c.asked) { Counting::good() }", "")]);
+}

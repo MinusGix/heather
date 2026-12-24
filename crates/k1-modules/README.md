@@ -49,6 +49,11 @@ functions can still use all of these inside. So does the default of an argument:
 importers elaborate it again, with the instances and operators that its own
 module knows and no others.
 
+No two declarations of a module have one full name, and the parts of a type
+count: with a field `x` in `P`, nothing else can be called `P::x`. Importers
+find a declaration by that name, so with two of them a theorem about one would
+be about the other.
+
 Elaborated declarations refer to global slots. Names never reach the wire
 format or the kernels. `crates/elab-v2-arena/src/names.rs` holds the rules.
 Declare `namespace Foo { ... }` to use `Foo::name`. Paths do not introduce
