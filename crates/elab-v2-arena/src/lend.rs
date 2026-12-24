@@ -839,6 +839,9 @@ impl<'a> Elab<'a, '_> {
                 self.gathered(E::NAT, goal, &within(&slots), d)?
             }
         };
+        // The arm `{ t := t + 1; }` is `t + 1`, which is checked with the arm's type.
+        let goal = self.a.zonk(goal)?;
+        if let [(_, _, value, ty)] = self.lets[start..] && (value, ty) == (x, goal) { self.lets.pop(); }
         let x = self.closed_block(start, x, goal)?;
         self.lets.truncate(start);
         self.guessed.truncate(guesses);

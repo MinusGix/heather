@@ -59,6 +59,8 @@ impl Elab<'_, '_> {
     /// The value `x: ty` of a block with its `let`s: `(λ x: ty. λ _: Unit. x)(x)(lets)`,
     /// where `lets` is `(λ _: T1. λ u: Unit. u)(v1)(…)` and ends with `triv`.
     /// So neither `x` nor any value is under a binder, and `ty` is written once.
+    /// If `x` is the last of them, as in `{ let y: T = v; y }` and in `(v: T)`, its
+    /// `let` is left out, and without others the block is `(λ y: T. y)(v)`.
     ///
     /// Why that matters: a value is written out at every use. In a row of `if`s,
     /// each has the one before it in its `let`s and in its result. Terms at two
@@ -70,9 +72,12 @@ impl Elab<'_, '_> {
         let mut end = self.lets.len();
         if end == start { return Ok(x) }
         let ty = self.a.zonk(ty)?;
-        // The arm `{ t := t + 1; }` is `t + 1`, checked as what it is anyway.
-        if self.lets[end - 1].2 == x && self.lets[end - 1].3 == ty { end -= 1; }
-        if end == start { return Ok(x) }
+        if (self.lets[end - 1].2, self.lets[end - 1].3) == (x, ty) { end -= 1; }
+        if end == start {
+            let same = self.a.put(Var(0))?;
+            let same = self.a.put(Lam(ty, same))?;
+            return self.a.put(App(same, x))
+        }
         let [unit, same, first] = [Unit(0), Var(0), Var(1)].map(|n| self.a.put(n));
         let (unit, mut lets) = (unit?, self.a.put(Triv(0))?);
         let rest = self.a.put(Lam(unit, same?))?;

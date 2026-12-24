@@ -23,7 +23,7 @@ fn pipeline_agrees_with_rust() {
 #[test]
 fn real_modules_elaborate_alike() {
     heather_k1::nesting::deep(|| {
-        let (entry, replay) = load("k1/entry.hthr", 23, (669, 157));
+        let (entry, replay) = load("k1/entry.hthr", 23, (670, 157));
         real_modules(&Rc::new(replay.runner), &entry);
     });
 }
@@ -626,7 +626,7 @@ fn core_in_order() {
 }
 
 fn check_core() {
-    let (m, replay) = load("k1/entry.hthr", 23, (669, 157));
+    let (m, replay) = load("k1/entry.hthr", 23, (670, 157));
     let vm = Rc::new(replay.runner);
     let id = |n| m.lookup(n).unwrap();
     let mut env = vm.eval(&Node::Const(id("empty_env"), vec![]).expr(), &Rc::default());

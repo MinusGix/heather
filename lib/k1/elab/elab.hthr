@@ -3,8 +3,18 @@ import self::inference;
 import self::projections;
 import self::rewrite;
 
-// Keep the initializer even for an unused binding, so the kernel checks
-// its annotation. Substitute uses as in the arena's immutable local block.
+// The value `x: u` of a block with one `let`, `v: t`. That is `(λ x: u. λ _: Unit. x)(x)(lets)`
+// with `(λ _: t. λ u: Unit. u)(v)(Triv)` for `lets`, or `(λ y: t. y)(v)` if `x` is `v`. Keep `v`
+// even if nothing uses it, so the kernel checks its annotation.
+fn block_term(t, v, u, x: Expr) → Expr {
+    let unit := EUnit(Lit(0));
+    match both(expr_eq(x, v), expr_eq(u, t)) {
+        true => App(Lam(t, Var(0)), v),
+        false => App(App(Lam(u, Lam(unit, Var(1))), x), App(App(Lam(t, Lam(unit, Var(0))), v), ETriv(Lit(0)))),
+    }
+}
+
+// Each use of the name is the value itself, as in the arena's immutable local block.
 fn lower_let(env: ElabEnv, s: LocalScope, n: List<Nat>, annotation: Option<Expr>, value, body: STerm, goal: Option<Expr>, go: TermStep) → Option<Expr> {
     match go(s, value, annotation) {
         None => None,
@@ -17,7 +27,13 @@ fn lower_let(env: ElabEnv, s: LocalScope, n: List<Nat>, annotation: Option<Expr>
                 let target = Option::map(goal, |u: Expr| shift(u, 1, 0));
                 match go(extend_scope(s, n, t), body, target) {
                     None => None,
-                    Some(b) => Some(App(Lam(t, shift(subst(b, v), 1, 0)), v)),
+                    Some(b) => {
+                        let x = subst(b, v);
+                        match goal {
+                            Some(u) => Some(block_term(t, v, u, x)),
+                            None => Option::map(term_type(env, s, x), |u: Expr| block_term(t, v, u, x)),
+                        }
+                    },
                 }
             },
         },

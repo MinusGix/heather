@@ -1243,12 +1243,12 @@ impl<'a> Printer<'a> {
     fn redex(&mut self, t: E, args: &[E], known: bool) -> (u8, String) {
         let mut head = t;
         while let App(f, _) = self.a.get(head) { head = f; }
+        // `(x: T)` is a `let` for its own value.
+        if let (Lam(ty, body), &[value]) = (self.a.get(head), args) && self.a.get(body) == Var(0) {
+            return (ATOM, format!("({}: {})", self.term(value, 0, true), self.term(ty, 0, false)))
+        }
         // A statement whose value nothing uses.
-        if let (Lam(ty, body), &[value]) = (self.a.get(head), args) && !self.mentions(body, 0) {
-            // `(x: T)` is a `let` for its own value.
-            if let Ok(own) = self.a.shift(value, 1) && self.same(own, body) {
-                return (ATOM, format!("({}: {})", self.term(value, 0, true), self.term(ty, 0, false)))
-            }
+        if let (Lam(_, body), &[value]) = (self.a.get(head), args) && !self.mentions(body, 0) {
             let value = self.term(value, 0, false);
             self.scope.push("_".into());
             let body = self.term(body, 0, known);
