@@ -1306,7 +1306,7 @@ impl<'a> Printer<'a> {
     /// `[A; n]` stands for `Array<A, n>`, whatever `Array` means here.
     fn array(&mut self, id: u32, args: &[E]) -> Option<(u8, String)> {
         let &[item, length] = args else { return None };
-        if self.full || !self.is(id, "std::data::vec::vector", "Array") { return None }
+        if self.full || !self.is(id, "std::data::vec::array", "Array") { return None }
         if self.m.spelling(id, "Array", self.scope.iter().any(|x| **x == *"Array")) != "Array" { return None }
         Some((ATOM, format!("[{}; {}]", self.term(item, 0, true), self.term(length, 0, true))))
     }

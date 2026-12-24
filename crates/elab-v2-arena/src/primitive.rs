@@ -115,7 +115,7 @@ impl Elab<'_, '_> {
             ("Not", _) => return Err("define Not in scope to use ¬".into()),
             ("AnonCtor", _) => return Err("`⟨…⟩` needs a type here that says what it builds".into()),
             ("Same", _) => return Err("define Same in scope to use ≈".into()),
-            ("Array", _) => return Err("`[A; n]` is an `Array<A, n>`. `import std::data::vec::vector;` has it".into()),
+            ("Array", _) => return Err("`[A; n]` is an `Array<A, n>`. `import std::data::vec::array;` has it".into()),
             ("Add" | "Mul" | "Le" | "Lt", [x, y]) => {
                 let i = match name { "Add" => 0, "Mul" => 1, "Le" => 2, _ => 3 };
                 if i >= 2 { return self.nat_operation(i, x.kind.value, y.kind.value, d) }

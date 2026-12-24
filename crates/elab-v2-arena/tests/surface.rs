@@ -138,7 +138,7 @@ fn generated_names_and_diagnostics() {
     .unwrap();
     for (expr, head, form) in [
         ("0 ++ 1", "std::data::list::list", "++"),
-        ("[Nat; 1]", "std::data::vec::vector", "[A; n]"),
+        ("[Nat; 1]", "std::data::vec::array", "[A; n]"),
         ("⟨0⟩", "one constructor", "⟨…⟩"),
         ("0 ≈ 1", "Same", "≈"),
         ("¬Empty", "Not", "¬"),

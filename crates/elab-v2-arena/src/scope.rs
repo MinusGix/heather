@@ -311,6 +311,16 @@ impl Elab<'_, '_> {
             }
         }
         s.picked[i] = None;
+        // `len(xs) = ?n` says itself what `n` is.
+        if x.tactic.is_some() && !fits && let Id(ty, a, b) = self.a.get(goal) && self.a.open_head(a) != self.a.open_head(b) {
+            let result = self.tried(|el| {
+                el.equate(a, b)?;
+                let proof = el.a.put(Refl(ty, a))?;
+                el.equate(x.hole, proof)?;
+                ensure(el.search(s)?, "type mismatch")
+            })?;
+            if result.is_ok() { return Ok(true) }
+        }
         let Some(tactic) = x.tactic.as_deref().filter(|_| unknown == 0 && !fits) else { return Ok(false) };
         let result = self.tried(|el| {
             let proof = el.run_default(x, goal, tactic).inspect_err(|e| {

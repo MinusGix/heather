@@ -3,14 +3,14 @@ import self::list_path;
 
 // The path through a byte vector always reads a value. Only exact codecs
 // preserve every byte on write-back, since padding may be canonicalized.
-fn Stored::codec_path<A>(s: Stored<A>) → Path<Array<BitVec(8), s.layout.size>, A> { Path::mk(λ v => Some(s.read(v.value)), λ v a => vector_of(s.write(a), s.layout.size, BitVec::zero())) }
+fn Stored::codec_path<A>(s: Stored<A>) → Path<[BitVec(8); s.layout.size], A> { Path::mk(λ v => Some(s.read(v.value)), λ v a => Array::padded(s.write(a), s.layout.size, BitVec::zero())) }
 
-theorem Stored::codec_entries<A>(s: Stored<A>, a: A): vector_of(s.write(a), s.layout.size, BitVec::zero()).value == s.write(a) { entries_vector_of(s.layout.size, BitVec::zero(), s.write(a), s.sized(a)) }
+theorem Stored::codec_entries<A>(s: Stored<A>, a: A): Array::padded(s.write(a), s.layout.size, BitVec::zero()).value == s.write(a) { Array::value_padded(s.layout.size, BitVec::zero(), s.write(a), s.sized(a)) }
 
-theorem Stored::codec_laws<A>(s: Stored<A>, exact: Stored::Exact(s)): PathLaws<Array<BitVec(8), s.layout.size>, A>(Stored::codec_path(s)) {
+theorem Stored::codec_laws<A>(s: Stored<A>, exact: Stored::Exact(s)): PathLaws<[BitVec(8); s.layout.size], A>(Stored::codec_path(s)) {
     PathLaws::mk(λ v c a h => cong_fn(|x: A| Some(x), path_trans(cong_fn(s.read, Stored::codec_entries(s, a)), s.round(a))), λ v c h => {
         let read := Option::some_inj(s.read(v.value), c, h);
-        path_trans(cong_fn(|x: A| vector_of(s.write(x), s.layout.size, BitVec::zero()), path_sym(read)), path_trans(cong_fn(|bs: List<BitVec(8)>| vector_of(bs, s.layout.size, BitVec::zero()), exact(v.value, vector_entries_len(s.layout.size, v))), vector_of_entries_exact(s.layout.size, BitVec::zero(), v)))
+        path_trans(cong_fn(|x: A| Array::padded(s.write(x), s.layout.size, BitVec::zero()), path_sym(read)), path_trans(cong_fn(|bs: List<BitVec(8)>| Array::padded(bs, s.layout.size, BitVec::zero()), exact(v.value, v.len_value)), v.padded_value(BitVec::zero())))
     }, λ v a b => Refl(), λ v a h => Option::none_ne_some(s.read(v.value), sym(Some(s.read(v.value)), None, h), Stored::codec_path(s).set(v, a) == v),)
 }
 
@@ -31,7 +31,7 @@ theorem Stored::path_get<A>(s: Stored<A>, at: Nat, bytes: List<BitVec(8)>, fits:
 theorem Stored::path_set<A>(s: Stored<A>, at: Nat, bytes: List<BitVec(8)>, fits: at + s.layout.size <= len(bytes), a: A): Stored::path(s, at).set(bytes, a) == Stored::put(s, bytes, at, a) {
     let n := s.layout.size;
     let w := Path::window_valid(at, n, bytes, fits);
-    path_trans(Path::then_set_at(Path::window<BitVec(8)>(at, n), Stored::codec_path(s), bytes, w.witness, w.proof, a), path_trans(List::put_run_fits(bytes, at, n, vector_of(s.write(a), n, BitVec::zero()), fits), cong_fn(put_window(bytes, at), Stored::codec_entries(s, a))))
+    path_trans(Path::then_set_at(Path::window<BitVec(8)>(at, n), Stored::codec_path(s), bytes, w.witness, w.proof, a), path_trans(List::put_run_fits(bytes, at, n, Array::padded(s.write(a), n, BitVec::zero()), fits), cong_fn(put_window(bytes, at), Stored::codec_entries(s, a))))
 }
 
 theorem Stored::path_valid<A>(s: Stored<A>, at: Nat, bytes: List<BitVec(8)>, fits: at + s.layout.size <= len(bytes)): Path::Valid(Stored::path(s, at), bytes) { ⟨Stored::get(s, bytes, at), Stored::path_get(s, at, bytes, fits)⟩ }

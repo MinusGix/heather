@@ -314,6 +314,9 @@ fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= len(xs)) → u64 {
   ([std::core::source](../lib/std/core/source.hthr)).
 - `Buffer(A, n)` is a list with room for `n` elements. Use it for a list that a loop writes to: the bound of `out[i]` is
   `i < n` in every round, whatever was stored before.
+- `[A; n]`, short for `Array<A, n>`, is a list of exactly `n` items ([array.hthr](../lib/std/data/vec/array.hthr)).
+  `Array::of([2, 3, 5])` makes one. It has `v[i]`, `v[i] := x`, `v.put(i, x)`, `v.push(x)` and `v.rev()`, and `v.value`
+  is the list. No call takes the length, since the type says it. `v.cast()` turns a `[A; n + 2]` into a `[A; 2 + n]`.
 
 **Your own type** gets these from an instance of a class in [operators.hthr](../lib/std/num/operators.hthr), such as
 `Operator::Add`, `Operator::Literal`, `Operator::Index`, `Operator::Position` for a type that counts something, and
