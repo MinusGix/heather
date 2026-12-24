@@ -41,6 +41,19 @@ theorem copied_at<A>(to, from: List<A>, k: Nat, there: k < len(to), some: k < le
     }
 }
 
+theorem copied_whole<A>(to, from: List<A>, same: len(to) = len(from)): copied(to, from) = from {
+    match to generalizing (from, same) {
+        Nil => match from generalizing (same) {
+            Nil => Refl(),
+            Cons(_, _) => false_elim(by omega)
+        },
+        Cons(_, to) with (rest) => match from generalizing (same) {
+            Nil => false_elim(by omega),
+            Cons(x, from) => map_eq(λ(t: List<A>) => Cons(x, t), _, _, rest(from, by omega))
+        }
+    }
+}
+
 // And what stayed.
 theorem copied_past<A>(to, from: List<A>, k: Nat, past: len(from) <= k): nth(copied(to, from), k) == nth(to, k) {
     match to generalizing (from, k, past) {

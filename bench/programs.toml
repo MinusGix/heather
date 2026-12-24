@@ -97,8 +97,8 @@ instructions = 10.03
 asks = "Eight values that change places, rotations, and too few registers"
 item = "byte"
 forms = ["sha256_block"]
-why = """There are more values than registers, so [six moves in a round](../../issues/native-moves-in-sha256-rounds.md) go to the stack and eight reads come back. A rotation is one instruction, as with gcc. The round itself is one loop. The constants come from the caller, and could be a table now."""
-instructions = 84.00
+why = """All words of a round are in registers, and the six that wait for the end are saved once before it. A rotation is one instruction, as with gcc. The round itself is one loop. The constants come from the caller, and could be a table now."""
+instructions = 70.23
 
 [lower_bound]
 asks = "Branches that nobody can predict"
@@ -118,8 +118,8 @@ instructions = 39.41
 asks = "Short inputs, and an answer with two shapes"
 item = "number"
 forms = ["parse_decimal"]
-why = """One loop with one load, and 14 instructions for a digit, where gcc has 16. The second part of the test for a number that is too large is behind a jump of its own, since only the largest numbers need it."""
-instructions = 169.59
+why = """One loop with one load, and 13 instructions for a digit, where gcc has 16. In the first cache the same code takes [31 to 49 cycles, depending on where it starts](../../issues/native-loop-placement.md). The second part of the test for a number that is too large is behind a jump of its own, since only the largest numbers need it."""
+instructions = 159.83
 
 [utf8_valid]
 asks = "Many tests in a row"

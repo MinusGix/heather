@@ -10,8 +10,9 @@ pub(super) enum Does {
     Op { op: Local, xs: Vec<usize>, e: Local },
     /// `toNat(x) == e`
     Holds { x: Local },
-    /// `e == f`
-    Same { ty: Local, e: Local, f: Local },
+    /// `e == f`. With `both`, `e` is a pair. The rule is found by its first part, and
+    /// the second is known from then on.
+    Same { ty: Local, e: Local, f: Local, both: bool },
 }
 
 struct Binder { ty: Local, kind: Kind }
@@ -96,7 +97,7 @@ impl Reader<'_, '_, '_> {
     /// A pattern alone, with as many parameters.
     pub(super) fn pattern(id: u32, count: usize, x: Local) -> Rule {
         let binders = (0..count).map(|_| Binder { ty: Local::NAT, kind: Kind::Plain }).collect();
-        Rule { id, head: id, binders, args: vec![x], does: Does::Same { ty: Local::NAT, e: x, f: x } }
+        Rule { id, head: id, binders, args: vec![x], does: Does::Same { ty: Local::NAT, e: x, f: x, both: false } }
     }
 
     /// An equation that isn't registered, since the reader says itself where it applies.
@@ -127,7 +128,10 @@ impl Reader<'_, '_, '_> {
             }
             N::Id(ty, a, b) => match word_of(&self.t, a) {
                 Some(x) => (Does::Holds { x }, b),
-                None => (Does::Same { ty, e: a, f: b }, a),
+                None => match self.t.pair(a) {
+                    Some([_, _, first, _]) => (Does::Same { ty, e: a, f: b, both: true }, first),
+                    None => (Does::Same { ty, e: a, f: b, both: false }, a),
+                },
             },
             _ => return Ok(None),
         };
@@ -165,7 +169,9 @@ impl Reader<'_, '_, '_> {
         if args.len() < rule.args.len() { return Ok(None) }
         let mut found = vec![None; rule.binders.len()];
         let mut later = vec![];
-        for (&pattern, arg) in rule.args.iter().zip(args) {
+        // Types come first and values last. The types in a value are the ones that its
+        // neighbours in the source are written with, as in `coming(from)` and `ended(from)`.
+        for (&pattern, arg) in rule.args.iter().zip(args).rev() {
             if !self.fit(pattern, arg, &mut found, &mut later)? { return Ok(None) }
         }
         for (pattern, arg) in later {
@@ -244,7 +250,7 @@ impl Reader<'_, '_, '_> {
                 // Open one name at a time, since the pattern may stop at any.
                 for _ in 0..16 {
                     if let (N::Global(h, _), args) = self.t.el.a.head_args(x) && h == g && args.len() == patterns.len() {
-                        for (p, a) in patterns.into_iter().zip(args) {
+                        for (p, a) in patterns.into_iter().zip(args).rev() {
                             if !self.fit(p, &self.t.src(a), found, later)? { return Ok(false) }
                         }
                         return Ok(true)
@@ -459,7 +465,7 @@ impl Reader<'_, '_, '_> {
         self.t.ctx.push(small);
         let small = self.t.var(0)?;
         let terms = reasons.iter().map(|why| self.reason(why, &line.scope, small)).collect::<Result<Vec<_>>>()?;
-        let Does::Same { ty, e, f } = rule.does else { unreachable!() };
+        let Does::Same { ty, e, f, .. } = rule.does else { unreachable!() };
         if rule.sums() {
             // The rule's own test takes a step for each number here. Only the kernel
             // knows a faster way.

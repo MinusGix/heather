@@ -42,7 +42,8 @@ impl Reader<'_, '_, '_> {
         let (Some(step), Some(same), Some(agrees)) = (find("#step"), find("_eq"), find("#agrees")) else { return Ok(None) };
         let ty = {
             let ty = module.db.borrow().decl_type(step).map_err(|_| "invalid step")?;
-            self.t.el.a.import(self.t.el.module, ty, 0, 0)?
+            let ls = self.t.el.a.levels.list(vec![0; self.t.el.module.arity(step).into()])?;
+            self.t.el.a.import(self.t.el.module, ty, ls, 0)?
         };
         Ok(Some(Unfolding { step, same, agrees, ty: self.t.copy(ty)? }))
     }
