@@ -143,7 +143,7 @@ than functions ([[let-before-a-matrix-computed-for-each-entry]]).
 | `Matrix::more_unknowns` in [unknowns.hthr](../../lib/std/linear/unknowns.hthr) | With fewer equations than unknowns, `A * x ≈ 0` has an answer with a 1 in it |
 | `Matrix::inverse_is_square` | If `A * B ≈ 1` and `B * A ≈ 1`, then `A` has as many rows as columns |
 
-A basis for the solutions of `A * x ≈ 0` is more work, and so are the rank and the determinant: `solve` doesn't return the steps that it took.
+A basis for the solutions of `A * x ≈ 0` is more work, and so is the rank: `solve` doesn't return the steps that it took.
 
 ## Spaces and the dimension
 
@@ -167,6 +167,26 @@ apart from 0 (`more_unknowns`), so `f * x = e * (A * x) = 0`, and `f` is no basi
 `a + b * x + c * x²` for some `a`, `b` and `c`. The kernel computes the matrix of `p(x) ↦ p(x + 1)` for the basis `1, x, x²`, and it is Pascal's triangle.
 
 `∑` works for vectors, since it only needs `+` and `0`. For that, it moved from `Semiring` to `AddCommMonoid`. `c * v` waits for [[matrix-symbols]].
+
+## The determinant
+
+The [fifth trial](matrices/5-determinant.hthr) has it over any commutative ring, so also for whole numbers and polynomials, without dividing:
+
+| Name | What it says |
+| --- | --- |
+| `det(A)` | By the first column: `A[0, 0] * det(…) - A[1, 0] * det(…) + …` |
+| `Alternating(D)` | `D` is linear in each row, and 0 if two neighbouring rows are equal. `det_alternating`: `det` is one |
+| `Alternating::is_det` | `D(A) ≈ det(A) * D(1)`: up to a number, there is no other |
+| `det_mul` | `det(A * B) ≈ det(A) * det(B)`. `A ↦ det(A * B)` is `Alternating`, and at the identity it is `det(B)` |
+| `det_dependent` | If a combination of the rows is 0 and one row counts once in it, the determinant is 0 |
+| `Matrix::inverse_of_det`, `Inverse::det_apart` | Over a field, `A` has an inverse exactly if `det(A)` isn't 0 |
+
+I took the three laws and not the sum over all permutations, since the laws are what one uses. The definition is opened in three proofs only: `det_congr`, `det_alternating` and `det_one`.
+
+- `det(Aᵀ) ≈ det(A)` is missing. By `is_det`, it is enough that `det` has the same laws for columns. Linear is an induction as for the rows. For two equal columns `p` and `p + 1`, `A` is `A * E`,
+  where `E` is the identity with row `p + 1` replaced by 0 and a 1 at `(p, p + 1)`. Then `det(A) ≈ det(A) * det(E)`, and `det(E)` is 0.
+- As a program, the definition takes `n!` steps. Elimination takes `n³`, and `is_det` is the way to prove that it computes the same.
+- Half of the file is about which row is where: 16 theorems only say which way an `if` goes ([[rw-takes-the-way-of-an-if]]).
 
 ## What is missing in the language
 

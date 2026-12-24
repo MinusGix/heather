@@ -31,3 +31,7 @@ And for `if i = i`, `rw(Condition::taken(Refl(i)))` is a lot of words for "of co
 ## Done when
 
 `t` is proved by `rw(apart); Refl()`, and `(if i = i { a } else { 0 }) = a` by `simp`.
+
+## Log
+
+- 2026-12-24: The determinant ([5-determinant.hthr](../docs/library/matrices/5-determinant.hthr)) has 22 uses of `Condition::taken` and `Condition::skipped`. 16 of its theorems, such as `insert_at` and `insert_other`, say nothing but which way one `if` goes, so that a proof can rewrite with it. With `rw(Matrix::insert, other)` they would go. After `if low: i < p { … }`, the ways of an `if i < p` in the goal are taken already, and that is the comfort one wants everywhere.
