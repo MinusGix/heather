@@ -110,8 +110,8 @@ Useful mechanics:
   has the details.
 - **Seven tests of the C-based owned kernels are ignored**: they need GCC
   14.2.0. On a machine that has it, run them with
-  `scripts/test -p heather-k1-owned -- --ignored`. They go away with the C
-  path (`issues/no-c-in-the-build.md`).
+  `scripts/test -p heather-k1-owned -p heather-k1-cli -- --ignored`. They go away
+  with the C path (`issues/no-c-in-the-build.md`), and GitHub's run has them too.
 - **The module cache**: `--cache` reuses a module when its source and the
   interfaces it read are unchanged. A change to what the elaborator produces
   needs a new key in `crates/k1-modules/src/lib.rs` (`K1DB/modules…`), or old
