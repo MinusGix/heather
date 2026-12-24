@@ -22,6 +22,8 @@ pub use defaults::default_tactic;
 mod omega;
 mod defaults;
 mod bounds;
+mod methods;
+mod pointwise;
 mod surface;
 mod text;
 mod primitive;
@@ -405,20 +407,6 @@ impl Module {
         })
     }
 
-    /// These words promise a check of ownership, and there is none yet.
-    fn refuse_ownership(ast: &s::Ast<'_>, id: s::DeclId) -> Result<()> {
-        let Some(word) = ast.syntax.iter().find_map(|item| match item {
-            s::Surface::Modifier(root, name) if *root == id => Some(name),
-            _ => None,
-        }) else { return Ok(()) };
-        let message = match ast[word.kind] {
-            "owned" => "`owned fn` is not supported: ownership is not checked yet. Write `fn`, which can use a value more than once",
-            "runtime" => "`runtime fn` is not supported: ownership is not checked yet. Write `fn`, which `heather build` can compile",
-            _ => return Ok(()),
-        };
-        Err(tactics::err(message).at(word.span))
-    }
-
     /// Replay checked dependencies with module-local unfoldings sealed.
     pub fn extend_import(&mut self, ast: &s::Ast<'_>, accept: impl FnMut(Checked))
         -> std::result::Result<(), Error>
@@ -503,7 +491,10 @@ impl Module {
         self.extend_with(ast, drop)
     }
     pub fn extend_with(&mut self, ast: &s::Ast<'_>, accept: impl FnMut(Checked)) -> std::result::Result<(), Error> {
-        self.extend_tree(&mut Cow::Borrowed(ast), accept)
+        let mut ast = Cow::Borrowed(ast);
+        if ast.has_sections() { ast.to_mut().splice_sections(); }
+        if let Some((span, message)) = ast.unread() { return Err(Error { span, message, .."unread form".into() }) }
+        self.extend_tree(&mut ast, accept)
     }
 
     fn extend_tree(&mut self, ast: &mut Cow<'_, s::Ast<'_>>, mut accept: impl FnMut(Checked)) -> std::result::Result<(), Error> {
@@ -722,8 +713,6 @@ impl Module {
             Item::LinkedDesignation(op, path) => return self.link(ast, *op, path),
             _ => {}
         }
-        let members = if let Item::Mutual(ids) = item { ids } else { std::slice::from_ref(&root) };
-        for &id in members { Self::refuse_ownership(ast, id)?; }
         let Scratch { arena, ctx, memo, children } = scratch;
         arena.reset();
         ctx.clear();
@@ -1048,6 +1037,10 @@ struct Elab<'a, 'b> {
     /// The next term to check is an argument, and what it leaves open can wait
     /// for the arguments after it.
     leaves: bool,
+    /// Where the context has the argument of an operator on functions.
+    points: Vec<usize>,
+    /// Operands that are no functions, found out for the operator around them.
+    values: heather_k1::hash::HashSet<Index>,
     /// Where the context has the variables of a loop as a round starts.
     starts: Vec<(usize, SymId)>,
     notes: Vec<info::RawNote>,
@@ -1093,6 +1086,8 @@ impl<'a, 'b> Elab<'a, 'b> {
             guessed: vec![],
             leaves: false,
             starts: vec![],
+            points: vec![],
+            values: heather_k1::hash::HashSet::default(),
         }
     }
 }
@@ -1500,6 +1495,16 @@ impl<'a> Elab<'a, '_> {
             X::Nat(n) if t != E::NAT => if let Some(x) = self.literal_of(self.ast[*n], t, d)? { return Ok(x) },
             X::Binary(..) | X::Unary(s::Unary::Not, _) if let Some((x, _)) = self.tested_bit(i, Some(t), d)? => return Ok(x),
             X::Binary(..) | X::Unary(s::Unary::Neg, _) | X::Call(..) if let Some(x) = self.numeric(i, t, d)? => return Ok(x),
+            &X::Unary(s::Unary::Neg, a) if matches!(self.a.get(self.a.solved(t)), Pi(..)) && self.awaits_type(a, d) => {
+                let x = self.check(a, t, d + 1)?;
+                return Ok(self.negation(x, t, d)?.0)
+            }
+            // The goal can say what a lambda beside an operator takes.
+            &X::Binary(op, a, b) if matches!(self.a.get(self.a.solved(t)), Pi(..)) && self.module.designated(&op).is_none()
+                && let Some((x, u)) = self.expected_pointwise(op, a, b, t, d)? => {
+                self.equate(u, t).map_err(|e| self.mismatch(e, t, u))?;
+                return Ok(x)
+            }
             &X::If { cond, capture, yes, no } => return self.conditional((cond, capture, yes, no), Some(t), d + 1).map(|r| r.0),
             X::Path(_) if let Some(name) = self.unbound_tactic(i)
                 && self.module.producers.contains_key(name) => return self.by_call(name, &[], t, d + 1),
@@ -1602,7 +1607,9 @@ impl<'a> Elab<'a, '_> {
                 || matches!(self.ast[*body].kind, X::By(_))
                 || matches!(&self.ast[*body].kind, X::Call(h, args) if args.is_empty()
                     && (self.unbound(*h, "Refl") || self.unbound(*h, "SRefl")))
-                || ps.iter().any(|p| matches!(self.ast[p.kind.ty].kind, X::Hole(None))) => {
+                || ps.iter().any(|p| matches!(self.ast[p.kind.ty].kind, X::Hole(None)))
+                // A name for a function type, as `Deriv(d, f, p)`.
+                || self.a.whnf(self.module, t, d).is_ok_and(|t| matches!(self.a.get(t), Pi(..))) => {
                 let start = self.ctx.len();
                 let mut goal = t;
                 for p in ps {
@@ -1967,6 +1974,7 @@ impl<'a> Elab<'a, '_> {
             X::Unary(s::Unary::Neg, a) => return self.negated(*a, None, d),
             &X::Binary(op @ (Binary::Add | Binary::Sub | Binary::Mul | Binary::Div | Binary::Rem | Binary::Lt | Binary::Le
                 | Binary::Gt | Binary::Ge), a, b) => return self.arithmetic(op, a, b, None, d),
+            &X::Binary(Binary::Compose, g, f) => return self.composed(g, f, d),
             X::Binary(Binary::Ne, a, b) => {
                 let (eq, sort) = self.identity(None, *a, *b, d)?;
                 let empty = self.a.put(Empty(0))?;

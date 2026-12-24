@@ -1,4 +1,4 @@
-// Finite sums in a ring. `K.sum(n, f)` is `f(0) + … + f(n - 1)`.
+// Finite sums in a ring. `∑ i < n, f(i)` is `f(0) + … + f(n - 1)`.
 //
 // What holds for any commutative operation is in big_operator.hthr, and
 // `monoid` says that `+` is one.

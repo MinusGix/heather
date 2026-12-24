@@ -787,7 +787,8 @@ fn find_local_binder(ast: &Ast<'_>, pos: u32, target: &str) -> Option<(Span, Spa
 
     fn find_in_pat(ast: &Ast<'_>, pat: PatId, target: &str, best: &mut Option<Span>) {
         match &ast[pat].kind {
-            Pattern::Wild | Pattern::Nat(_) => {}
+            Pattern::Wild | Pattern::Nat(_) | Pattern::Rest => {}
+            Pattern::Field(_, p) => find_in_pat(ast, *p, target, best),
             Pattern::Path(parts, args) => {
                 if args.is_none() && parts.len() == 1 && ast[parts[0].kind] == target {
                     *best = Some(parts[0].span);

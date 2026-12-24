@@ -86,7 +86,6 @@ fn project(entry: &str) -> Vec<u8> {
             ":= calc {",
             "= apply(",
             "designation - :=",
-            "register simp",
         ] {
             assert!(text.contains(form), "lost coverage of {form}");
         }

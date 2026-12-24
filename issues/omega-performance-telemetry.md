@@ -32,3 +32,4 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/omega-perf
 ## Log
 
 - 2026-12-24: A case for facts that have nothing to do with the goal: `scripts/perf why search_from_cost` (`lib/std/cost/binary_search.hthr`). Seven calls of `omega` take 60 to 80 ms each, together about 80% of the declaration's time, for goals such as `2 * (more / 2) <= Succ(more)`. Each has only 18k to 31k steps, so the time isn't in the steps that are counted.
+- 2026-12-24: `search_from_place` in the same file is a worse case: six calls of `omega` with 220 to 400 ms each, together 87% of its 2 s. The same goals alone take 3 to 13 ms. What I tried with one part of the context at a time: the induction hypothesis, a hypothesis about `nth(xs, i)`, `let half` and `let middle`, and an equation about `F.call(before, (xs[middle], key))`. None costs more than 35 ms alone, so it is the sum of them, or something about the arms of `match … generalizing`.

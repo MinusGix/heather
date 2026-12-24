@@ -1010,12 +1010,12 @@ fn linked_operators_use_dictionary_search() {
 #[test]
 fn registry_directives_require_checked_targets() {
     let mut m = Module::default();
-    for bad in ["register simp missing;", "designation + := Missing::add;",
+    for bad in ["register native missing;", "designation + := Missing::add;",
         "class D { x: Nat } designation + := D::missing;"] {
         assert!(m.extend(&parse_file(bad)).is_err());
     }
     assert!(m.registry_delta().is_empty());
-    m.extend(&parse_file("axiom rule1: Nat; register simp rule1;")).unwrap();
+    m.extend(&parse_file("axiom rule1: Nat; register native rule1;")).unwrap();
     let (delta, reads) = m.take_registry();
     assert!(reads.is_empty());
     assert_eq!(delta.entries[0].decl_id, m.lookup("rule1").unwrap());

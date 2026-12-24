@@ -43,7 +43,7 @@ Minus, 2026-12-23: no design yet. It gets a comparison of several ways first, on
 - Some tactics need more than a certificate that is checked.
 
 The comparison is [Tactics written in Heather](../docs/metaprogramming/tactics-in-heather-design.md) (2026-12-24, question 282). It proposes that the elaborator writes only a description of the type, as data, and that "all cases
-differ" and equality are one theorem and one function on descriptions. `examples/tactics-sketch/shapes.hthr` has both. Also found: [[generate-counts-as-an-axiom]].
+differ" and equality are one theorem and one function on descriptions. `examples/tactics-sketch/shapes.hthr` has both. Also found, and repaired: [[generate-counts-as-an-axiom]].
 
 Neighbours: [[derive-fintype-for-enums]], [[decidable-equality-for-own-types]].
 

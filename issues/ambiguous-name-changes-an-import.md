@@ -1,11 +1,36 @@
 ---
-title: A name that two imports share gives an internal error
-status: open
+title: An import whose proof narrows the universe of a class parameter gives an internal error
+status: closed
 labels: [modules,diagnostics,bug]
 area: language
 created: 2026-12-24
 updated: 2026-12-24
 ---
+
+**What it was** (found later the same day): the name that two imports share has nothing to do with it. Every error in a file that imports such a theorem was replaced by the internal error, and some correct files
+were refused too, such as one with a `generate`. Two small files are enough:
+
+```heather
+class One<A> { one: A }
+axiom small(T: Sort, x: T): x == x;
+theorem narrow<M: One>(x: M): x == x = small(M, x);
+```
+
+```heather
+import base;
+fn wrong → Nat { nonsense }
+```
+
+The parameter `M` could be in any universe, but the proof only fits the smallest, so the theorem is about that one. When a module can't be checked with only the imports it reads, all of them are elaborated again, and a theorem
+is then only stated. For `<M>`, `state` in `crates/k1-modules/src/lib.rs` writes down which universe the proof had chosen. It didn't know about `<M: One>`, where the universe stayed open and the comparison with
+the stored theorem failed.
+
+**Now** such a theorem keeps its proof when it is elaborated again, like every other theorem with a class parameter already did. To state them all without a proof, with the universes that are known, doesn't work: `Semiring::mul_fold` in
+`std::algebra::finite_fold` then came out with a smaller universe for its other parameter `I`. Why is not known.
+
+The test is `a_proof_that_narrows_a_bound_hides_no_error` in `crates/k1-modules/tests/project.rs`. Of the 446 modules in `lib/std` none had such a theorem: an importer with a mistake gets its own error for each.
+
+## As it was filed
 
 Two modules that a file imports both have a function `at`. Using it should say "`at` is ambiguous", and in small files it does. In this one it is an
 internal error, without a place in the source:
@@ -96,8 +121,8 @@ What makes the difference:
 | one `inst` parameter less, or no `h`, with a proof that fits | the same |
 | the theorem has another name | still the internal error |
 
-The message comes from `compare` in `crates/k1-modules/src/lib.rs`, which tests that an imported declaration is still the one that was checked. I don't know the cause. Two things need to come
-together, the name that is ambiguous and the proof of a theorem that the file doesn't use.
+The message comes from `compare` in `crates/k1-modules/src/lib.rs`, which tests that an imported declaration is still the one that was checked. The guess was that two things need to come
+together, the name that is ambiguous and the proof of a theorem that the file doesn't use. That was wrong: renaming `at` only took away the error that made everything load again.
 
 ## Done when
 
