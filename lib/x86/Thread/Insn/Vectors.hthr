@@ -15,9 +15,11 @@ import x86::Config::Quirk;
 import x86::Init::Basic;
 import x86::Insn::ExecUnit;
 import x86::Insn::ReadWrite;
+import x86::Insn::Simd::Crypto;
 import x86::Insn::Simd::SimdMove;
 import x86::Insn::Simd::VecMemory;
 import x86::Insn::Simd::VecOperand;
+import x86::Insn::Xsave::StateInstr;
 import x86::Machine::Memory;
 import x86::Machine::Prog;
 import x86::Sem::Access;
@@ -103,6 +105,7 @@ namespace VecAsk {
             alignment(x, s, a) => SimdMove::checkMoveAlignment(x, s, a),
             load(s, a) => VecMemory::loadVec(s, x, Shape::bits(s), a),
             scalar(s, x) => VecOperand::readScalar(s, x),
+            shaSource(x) => Crypto::readShaSource(x),
             general(sz, x) => GprMem::read(sz, x)
         }
     }
@@ -116,7 +119,8 @@ namespace VecTell {
             scalar(s, r) => VecOperand::writeScalar(s, r, x),
             store(s, a) => VecMemory::storeVec(s, x.fst, a, x.snd),
             general(sz, d) => GprMem::write(sz, d, x),
-            gpr(g) => Registers::setGpr(g, x)
+            gpr(g) => Registers::setGpr(g, x),
+            clearUpper => StateInstr::vzero(128)
         }
     }
 }
@@ -508,6 +512,35 @@ namespace Follows {
         }
     }
 
+    // AMD's processors read this operand from any address, and the others want a multiple of 16.
+    theorem read_sha(cx: Running, x: VecMem): Follows(cx, false, false, Crypto::readShaSource(x), |_| Act::readSource(VecAsk::sha, Span::vec(Length::v128), VecMem::source(x))) {
+        let does = Act::readSource(VecAsk::sha, Span::vec(Length::v128), VecMem::source(x));
+        have unaligned: Follows(cx, false, false, VecOperand::readUnaligned(128, x), |_| does) = match x {
+            reg(r) => read_vec(cx := cx, b := false, Span::vec(Length::v128), r),
+            mem(a) => then(cx := cx, a := false, b := false, c := false, Sem::pure(()), |_| VecMemory::loadUnmasked(Atomicity::ordinary, 128, a), Act::sseAligned(true, a), |_, _| Act::bind(Act::address(a), Act::loadSpan(Span::vec(Length::v128))), passes(cx := cx, b := false, Sem::pure(()), Act::multiple(16, a), multiple_view(16, a), |_, _, _, _| Refl()), |_| load_unmasked(cx, Atomicity::ordinary, Span::vec(Length::v128), a))
+        };
+        |v| quirk(cx := cx, a := false, b := false, Quirk::shaAcceptsMisaligned, |c| if c { VecOperand::readUnaligned(128, x) } else { VecOperand::readSource(VecAsk::sha, 128, VecMem::source(x)) }, |_| does, v, |c| match c {
+            true => unaligned(v),
+            false => read_source(cx, VecAsk::sha, Span::vec(Length::v128), VecMem::source(x))(v)
+        })
+    }
+
+    theorem clear_all({ cx: Running }, { b: Bool }, rs: List<VReg>): Follows(cx, b, b, Sem::forM(VecOperand::keepLowBits(128), rs), |_| Act::clearUpper(rs)) {
+        match rs {
+            Nil => pure(cx := cx, b := b, ()),
+            Cons(r, rest) => {
+                let w = Span::vec(Length::v128);
+                let keep = |x: Bits(128)| VecOperand::writeVec(Encoding::vex, r, x);
+                let set = |x: Bits(128)| Act::setVec(Encoding::vex, Length::v128, r, x);
+                let more = |_: Unit| Sem::forM(VecOperand::keepLowBits(128), rest);
+                then(cx := cx, a := b, b := b, c := b, VecOperand::readVec(128, r), |x| Sem::bind(keep(x), more), Act::part(w, r), |x, _| Act::bind(set(x), |_| Act::clearUpper(rest)), read_vec(cx := cx, b := b, w, r), |x| then(cx := cx, a := b, b := b, c := b, keep(x), more, set(x), |_, _| Act::clearUpper(rest), write_vec(cx := cx, b := b, Encoding::vex, Length::v128, r, x), |_| clear_all(cx := cx, b := b, rest)))
+            }
+        }
+    }
+
+    // A user's program runs in 64-bit mode, where VEX can name 16 registers.
+    theorem clear_upper({ cx: Running }, { b: Bool }): Follows(cx, b, b, StateInstr::vzero(128), |_| Act::clearUpper(VecTell::named)) { at_user(cx := cx, a := b, b := b, StateInstr::vzero(128), |_| Act::clearUpper(VecTell::named), |v, q, s, m, w, same, clean| clear_all(cx := cx, b := b, VecTell::named)(v)(Regs::asUser(q), s, m, w, same, clean)) }
+
     // ## The steps
     theorem vec_asked(cx: Running, a: VecAsk, x: VecAsk::In(a), stored: Bool, early: (stored && VecAsk::faults(a)) == false): Follows(cx, stored, stored, VecAsk::model(a, x), |_| Act::vecAsked(a, x)) {
         match stored generalizing (early) {
@@ -523,6 +556,7 @@ namespace Follows {
                 alignment(x, s, a) => move_alignment(cx := cx, b := false, x, s, a),
                 load(s, a) => load_vec(cx, s, x, a),
                 scalar(s, x) => read_scalar(cx, s, x),
+                shaSource(x) => read_sha(cx, x),
                 general(sz, x) => read_general(cx, sz, x)
             }
         }
@@ -537,7 +571,8 @@ namespace Follows {
                 scalar(s, r) => write_scalar(cx := cx, b := true, s, r, x),
                 store(_, _) => impossible_tf(early),
                 general(_, _) => impossible_tf(early),
-                gpr(g) => set_gpr(cx := cx, b := true, g, x)
+                gpr(g) => set_gpr(cx := cx, b := true, g, x),
+                clearUpper => clear_upper(cx := cx, b := true)
             },
             false => match t generalizing (x, early, late) {
                 lanes(s, r) => write_lanes(cx := cx, b := false, s, r, x),
@@ -545,7 +580,8 @@ namespace Follows {
                 scalar(s, r) => write_scalar(cx := cx, b := false, s, r, x),
                 store(_, _) => impossible_tf(late),
                 general(sz, d) => write_general(cx, sz, d, x),
-                gpr(g) => set_gpr(cx := cx, b := false, g, x)
+                gpr(g) => set_gpr(cx := cx, b := false, g, x),
+                clearUpper => clear_upper(cx := cx, b := false)
             }
         }
     }
@@ -566,7 +602,8 @@ namespace Follows {
                 scalar(s, r) => write_scalar(cx := cx, b := true, s, r, x)(v),
                 store(_, _) => impossible_tf(early),
                 general(_, _) => impossible_tf(early),
-                gpr(g) => set_gpr(cx := cx, b := true, g, x)(v)
+                gpr(g) => set_gpr(cx := cx, b := true, g, x)(v),
+                clearUpper => clear_upper(cx := cx, b := true)(v)
             },
             false => match t generalizing (x, early, keeps) {
                 lanes(s, r) => later(cx := cx, a := false, write_lanes(cx := cx, b := false, s, r, x))(v),
@@ -574,7 +611,8 @@ namespace Follows {
                 scalar(s, r) => later(cx := cx, a := false, write_scalar(cx := cx, b := false, s, r, x))(v),
                 store(s, a) => store_vec(cx, s, a, x.fst, x.snd, v, keeps(Refl())),
                 general(sz, d) => write_general(cx, sz, d, x)(v),
-                gpr(g) => later(cx := cx, a := false, set_gpr(cx := cx, b := false, g, x))(v)
+                gpr(g) => later(cx := cx, a := false, set_gpr(cx := cx, b := false, g, x))(v),
+                clearUpper => later(cx := cx, a := false, clear_upper(cx := cx, b := false))(v)
             }
         }
     }

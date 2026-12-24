@@ -45,6 +45,8 @@ namespace Recipe {
 
     fn scalar({ rest: List<Step> }, s: VecShape::Shape, x: VecSource, next: Bits(Size::bits(s.lane)) → Recipe(rest)) → Recipe(Cons(Step::ask(Ask::vector(VecAsk::scalar(s, x))), rest)) { Recipe::ask(Ask::vector(VecAsk::scalar(s, x)), rest, (), next) }
 
+    fn shaSource({ rest: List<Step> }, x: VecMem, next: Bits(128) → Recipe(rest)) → Recipe(Cons(Step::ask(Ask::vector(VecAsk::shaSource(x))), rest)) { Recipe::ask(Ask::vector(VecAsk::shaSource(x)), rest, (), next) }
+
     fn general({ rest: List<Step> }, sz: Size, x: GprMem, next: Bits(Size::bits(sz)) → Recipe(rest)) → Recipe(Cons(Step::ask(Ask::vector(VecAsk::general(sz, x))), rest)) { Recipe::ask(Ask::vector(VecAsk::general(sz, x)), rest, (), next) }
 
     fn lanes(s: VecShape::Shape, r: VReg, x: Bits(Shape::bits(s))) → Recipe([Step::tell(Tell::vector(VecTell::lanes(s, r)))]) { Recipe::last(Tell::vector(VecTell::lanes(s, r)), x) }
@@ -58,6 +60,8 @@ namespace Recipe {
     fn setGeneral(sz: Size, d: GprMem, x: Bits(Size::bits(sz))) → Recipe([Step::tell(Tell::vector(VecTell::general(sz, d)))]) { Recipe::last(Tell::vector(VecTell::general(sz, d)), x) }
 
     fn setGpr(g: Gpr, x: Bits(64)) → Recipe([Step::tell(Tell::vector(VecTell::gpr(g)))]) { Recipe::last(Tell::vector(VecTell::gpr(g)), x) }
+
+    fn clearUpper → Recipe([Step::tell(Tell::vector(VecTell::clearUpper))]) { Recipe::last(Tell::vector(VecTell::clearUpper), ()) }
 }
 
 namespace Shape {

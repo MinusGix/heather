@@ -321,6 +321,13 @@ namespace Eager {
 
     fn setVec(e: Encoding, l: Length, r: VReg, y: Bits(Length::bits(l))) → Eager(Unit) { setVecOf(Xmm::of(r), e, l, y) }
 
+    fn clearUpper(rs: List<VReg>) → Eager(Unit) {
+        match rs {
+            Nil => pure(()),
+            Cons(r, rest) => bind(part(Span::vec(Length::v128), r), |x| bind(setVec(Encoding::vex, Length::v128, r, x), |_| clearUpper(rest)))
+        }
+    }
+
     fn loadSpan(w: Span, la: Linear) → Eager(Bits(Span::bits(w))) {
         |s| match s {
             State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', vec', kept') => Result::mk(Bytewise::word(mem', Span::bits(w), Span::bits(w) / 8, la), State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', vec', kept'), if Span::loads(w) { [Need::reads(la, Span::bits(w) / 8)] } else { [Need::never] })
@@ -396,6 +403,7 @@ namespace Eager {
             alignment(x, s, a) => unmasked(s.masking, Atomicity::move, moveAligned(x, Shape::bytes(s), a)),
             load(s, a) => unmasked(s.masking, bv(0, Shape::bits(s)), bind(address(a), loadSpan(Span::vec(s.length)))),
             scalar(s, x) => readScalar(s, x),
+            shaSource(x) => readSource(VecAsk::sha, Span::vec(Length::v128), VecMem::source(x)),
             general(sz, x) => readGeneral(sz, x)
         }
     }
@@ -407,7 +415,8 @@ namespace Eager {
             scalar(s, r) => unmasked(s.masking, (), setVec(s.encoding, Length::v128, r, x)),
             store(s, a) => unmasked(s.masking, (), bind(address(a), |la| storeVec(s.length, la, x.snd))),
             general(sz, d) => writeGeneral(sz, d, x),
-            gpr(g) => setGpr(g, x)
+            gpr(g) => setGpr(g, x),
+            clearUpper => clearUpper(VecTell::named)
         }
     }
 
@@ -867,6 +876,13 @@ namespace Mirrors {
 
     theorem setVec(e: Encoding, l: Length, r: VReg, y: Bits(Length::bits(l))): Mirrors(_, Eager::setVec(e, l, r, y), Act::setVec(e, l, r, y)) { setVecOf(Xmm::of(r), e, l, y) }
 
+    theorem clearUpper(rs: List<VReg>): Mirrors(_, Eager::clearUpper(rs), Act::clearUpper(rs)) {
+        match rs {
+            Nil => pure(()),
+            Cons(r, rest) => bind(part(Span::vec(Length::v128), r), |x| bind(setVec(Encoding::vex, Length::v128, r, x), |_| clearUpper(rest)))
+        }
+    }
+
     theorem unmasked({ α: Sort }, z: Masking, a: α, { x: Eager(α) }, { y: Act(α) }, h: Mirrors(_, x, y)): Mirrors(_, Eager::unmasked(z, a, x), Act::unmasked(z, a, y)) {
         match z {
             none => h,
@@ -944,6 +960,7 @@ namespace Mirrors {
             alignment(x, s, a) => unmasked(s.masking, Atomicity::move, moveAligned(x, Shape::bytes(s), a)),
             load(s, a) => unmasked(s.masking, bv(0, Shape::bits(s)), bind(address(a), loadSpan(Span::vec(s.length)))),
             scalar(s, x) => readScalar(s, x),
+            shaSource(x) => readSource(VecAsk::sha, Span::vec(Length::v128), VecMem::source(x)),
             general(sz, x) => readGeneral(sz, x)
         }
     }
@@ -955,7 +972,8 @@ namespace Mirrors {
             scalar(s, r) => unmasked(s.masking, (), setVec(s.encoding, Length::v128, r, x)),
             store(s, a) => unmasked(s.masking, (), bind(address(a), |la| storeVec(s.length, la, x.snd))),
             general(sz, d) => writeGeneral(sz, d, x),
-            gpr(g) => setGpr(g, x)
+            gpr(g) => setGpr(g, x),
+            clearUpper => clearUpper(VecTell::named)
         }
     }
 

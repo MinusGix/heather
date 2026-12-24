@@ -30,6 +30,9 @@ inductive VecAsk {
     load(s: VecShape::Shape, a: Address),
     // An operand of one element.
     scalar(s: VecShape::Shape, x: VecSource),
+    // The second operand of a SHA instruction. Some processors take any address for it, and the view asks
+    // for a multiple of 16 on all of them.
+    shaSource(x: VecMem),
     // A general register or memory.
     general(sz: Size, x: GprMem)
 }
@@ -45,10 +48,14 @@ inductive VecTell {
     store(s: VecShape::Shape, a: Address),
     // A general register or memory. A narrow result clears the rest of the register.
     general(sz: Size, x: GprMem),
-    gpr(g: Gpr)
+    gpr(g: Gpr),
+    // Every register keeps only its low half.
+    clearUpper
 }
 
 namespace VecAsk {
+    fn sha → VecShape::Shape { Shape::whole(Encoding::legacy, Length::v128, Size::b64) }
+
     fn In(a: VecAsk) → Sort {
         match a {
             load(_, _) => Atomicity,
@@ -64,6 +71,7 @@ namespace VecAsk {
             alignment(_, _, _) => Atomicity,
             load(s, _) => Bits(Shape::bits(s)),
             scalar(s, _) => Bits(Size::bits(s.lane)),
+            shaSource(_) => Bits(128),
             general(sz, _) => Bits(Size::bits(sz))
         }
     }
@@ -86,7 +94,8 @@ namespace VecTell {
             scalar(_, _) => Bits(128),
             store(s, _) => Pair<Atomicity, Bits(Shape::bits(s))>,
             general(sz, _) => Bits(Size::bits(sz)),
-            gpr(_) => Bits(64)
+            gpr(_) => Bits(64),
+            clearUpper => Unit
         }
     }
 
@@ -105,4 +114,9 @@ namespace VecTell {
             _ => false
         }
     }
+}
+
+namespace VecTell {
+    // The registers that VEX can name.
+    fn named → List<VReg> { [bv(0, 5), bv(1, 5), bv(2, 5), bv(3, 5), bv(4, 5), bv(5, 5), bv(6, 5), bv(7, 5), bv(8, 5), bv(9, 5), bv(10, 5), bv(11, 5), bv(12, 5), bv(13, 5), bv(14, 5), bv(15, 5)] }
 }

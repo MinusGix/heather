@@ -202,6 +202,17 @@ namespace Blind {
         }
     }
 
+    theorem clearUpper(rs: List<VReg>): Blind<_>(Act::clearUpper(rs)) {
+        match rs {
+            Nil => pure(()),
+            Cons(r, rest) => {
+                let w = Span::vec(Length::v128);
+                let set = |x: Bits(128)| Act::setVec(Encoding::vex, Length::v128, r, x);
+                bind(Act::part(w, r), |x| Act::bind(set(x), |_| Act::clearUpper(rest)), part(w, r), |x| bind(set(x), |_| Act::clearUpper(rest), setVec(Encoding::vex, Length::v128, r, x), |_| clearUpper(rest)))
+            }
+        }
+    }
+
     theorem loadSpan(w: Span, la: Linear): Blind<_>(Act::loadSpan(w, la)) { |_, _| Refl() }
 
     theorem storeVec(l: Length, la: Linear, x: Bits(Length::bits(l))): Blind<_>(Act::storeVec(l, la, x)) { |_, _| Refl() }
@@ -270,6 +281,7 @@ namespace Blind {
             alignment(x, s, a) => unmasked(s.masking, Atomicity::move, Act::moveAligned(x, Shape::bytes(s), a), moveAligned(x, Shape::bytes(s), a)),
             load(s, a) => unmasked(s.masking, bv(0, Shape::bits(s)), Act::bind(Act::address(a), Act::loadSpan(Span::vec(s.length))), bind(Act::address(a), Act::loadSpan(Span::vec(s.length)), address(a), loadSpan(Span::vec(s.length)))),
             scalar(s, x) => readScalar(s, x),
+            shaSource(x) => readSource(VecAsk::sha, Span::vec(Length::v128), VecMem::source(x)),
             general(sz, x) => readGeneral(sz, x)
         }
     }
@@ -285,7 +297,8 @@ namespace Blind {
                 mem(a) => writeMem(sz, a, x),
                 anyRsp => never(())
             },
-            gpr(g) => setGpr(g, x)
+            gpr(g) => setGpr(g, x),
+            clearUpper => clearUpper(VecTell::named)
         }
     }
 

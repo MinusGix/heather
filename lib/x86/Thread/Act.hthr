@@ -329,6 +329,14 @@ namespace Act {
     // SSE keeps what is above its 128 bits, and AVX clears it.
     fn setVec(e: Encoding, l: Length, r: VReg, y: Bits(Length::bits(l))) → Act(Unit) { |v| setVecOf(Xmm::of(r), e, l, y, v) }
 
+    // The low half of the register stays, and the rest becomes zero.
+    fn clearUpper(rs: List<VReg>) → Act(Unit) {
+        match rs {
+            Nil => pure(()),
+            Cons(r, rest) => bind(part(Span::vec(Length::v128), r), |x| bind(setVec(Encoding::vex, Length::v128, r, x), |_| clearUpper(rest)))
+        }
+    }
+
     // The view has no mask registers.
     fn unmasked<α>(z: Masking, a: α, x: Act(α)) → Act(α) {
         match z {
@@ -404,6 +412,7 @@ namespace Act {
             alignment(x, s, a) => unmasked(s.masking, Atomicity::move, moveAligned(x, Shape::bytes(s), a)),
             load(s, a) => unmasked(s.masking, bv(0, Shape::bits(s)), bind(address(a), loadSpan(Span::vec(s.length)))),
             scalar(s, x) => readScalar(s, x),
+            shaSource(x) => readSource(VecAsk::sha, Span::vec(Length::v128), VecMem::source(x)),
             general(sz, x) => readGeneral(sz, x)
         }
     }
@@ -415,7 +424,8 @@ namespace Act {
             scalar(s, r) => unmasked(s.masking, (), setVec(s.encoding, Length::v128, r, x)),
             store(s, a) => unmasked(s.masking, (), bind(address(a), |la| storeVec(s.length, la, x.snd))),
             general(sz, d) => writeGeneral(sz, d, x),
-            gpr(g) => setGpr(g, x)
+            gpr(g) => setGpr(g, x),
+            clearUpper => clearUpper(VecTell::named)
         }
     }
 

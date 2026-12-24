@@ -359,7 +359,8 @@ namespace VecTell {
                 mem(_) => Touched::memory,
                 anyRsp => Touched::none
             },
-            gpr(g) => Touched::one(g, false)
+            gpr(g) => Touched::one(g, false),
+            clearUpper => Touched(regs = Nil, flags = false, mem = false, vecs = List::map(Bits::toNat, VecTell::named))
         }
     }
 }
@@ -688,6 +689,24 @@ namespace Keeps {
         }
     }
 
+    fn Among(t: Touched, rs: List<VReg>) → Sort {
+        match rs {
+            Nil => Unit,
+            Cons(r, rest) => Pair::<Vecs::among(t.vecs, Bits::toNat(r)) == true, Among(t, rest)>
+        }
+    }
+
+    theorem clearUpper({ t: Touched }, rs: List<VReg>, h: Among(t, rs)): Keeps(t, Act::clearUpper(rs)) {
+        match rs generalizing (h) {
+            Nil => pure(()),
+            Cons(r, rest) => {
+                let w = Span::vec(Length::v128);
+                let set = |x: Bits(128)| Act::setVec(Encoding::vex, Length::v128, r, x);
+                bind(Act::part(w, r), |x| Act::bind(set(x), |_| Act::clearUpper(rest)), part(w, r), |x| bind(set(x), |_| Act::clearUpper(rest), setVec(Encoding::vex, Length::v128, r, x, h.fst), |_| clearUpper(rest, h.snd)))
+            }
+        }
+    }
+
     theorem unmasked({ t: Touched }, { α: Sort }, z: Masking, a: α, x: Act(α), h: Keeps(t, x)): Keeps(t, Act::unmasked(z, a, x)) {
         match z {
             none => h,
@@ -759,6 +778,7 @@ namespace Keeps {
             alignment(x, s, a) => unmasked(s.masking, Atomicity::move, Act::moveAligned(x, Shape::bytes(s), a), moveAligned(x, Shape::bytes(s), a)),
             load(s, a) => unmasked(s.masking, bv(0, Shape::bits(s)), Act::bind(Act::address(a), Act::loadSpan(Span::vec(s.length))), bind(Act::address(a), Act::loadSpan(Span::vec(s.length)), address(a), loadSpan(Span::vec(s.length)))),
             scalar(s, x) => readScalar(s, x),
+            shaSource(x) => readSource(VecAsk::sha, Span::vec(Length::v128), VecMem::source(x)),
             general(sz, x) => readGeneral(sz, x)
         }
     }
@@ -774,7 +794,8 @@ namespace Keeps {
                 mem(a) => writeMem(sz, a, x, Refl()),
                 anyRsp => never(())
             },
-            gpr(g) => setGpr(g, x, Gprs::first(g, Nil))
+            gpr(g) => setGpr(g, x, Gprs::first(g, Nil)),
+            clearUpper => clearUpper(VecTell::named, (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ())))))))))))))))))
         }
     }
 

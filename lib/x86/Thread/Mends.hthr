@@ -179,6 +179,17 @@ namespace Unread {
         Unread(reads = reads(Xmm::of(r)), writes = writes(Xmm::of(r)))
     }
 
+    theorem clearUpper(rs: List<VReg>): Unread<_>(Act::clearUpper(rs)) {
+        match rs {
+            Nil => pure(()),
+            Cons(r, rest) => {
+                let w = Span::vec(Length::v128);
+                let set = |x: Bits(128)| Act::setVec(Encoding::vex, Length::v128, r, x);
+                bind(Act::part(w, r), |x| Act::bind(set(x), |_| Act::clearUpper(rest)), part(w, r), |x| bind(set(x), |_| Act::clearUpper(rest), setVec(Encoding::vex, Length::v128, r, x), |_| clearUpper(rest)))
+            }
+        }
+    }
+
     theorem unmasked({ α: Sort }, z: Masking, a: α, x: Act(α), h: Unread<_>(x)): Unread<_>(Act::unmasked(z, a, x)) {
         match z {
             none => h,
@@ -210,6 +221,7 @@ namespace Unread {
             whole(e, l, r) => setVec(e, l, r, x),
             scalar(s, r) => unmasked(s.masking, (), Act::setVec(s.encoding, Length::v128, r, x), setVec(s.encoding, Length::v128, r, x)),
             gpr(g) => setGpr(g, x),
+            clearUpper => clearUpper(VecTell::named),
             _ => impossible_tf(h)
         }
     }
