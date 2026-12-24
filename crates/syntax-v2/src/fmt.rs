@@ -1260,7 +1260,7 @@ fn space_between(source: &str, a: Token, b: Token) -> bool {
         (_, Question) => !matches!(a.kind, Ident | RParen | RBracket | Gt | LParen | LBracket | LAngle),
         (_, Comma | Semi | Colon | RParen | RBracket | RAngle | Scope)
         | (LParen | LBracket | LAngle | Scope | At | Not, _) | (LBrace, RBrace) => false,
-        (Ident, LParen) if matches!(&source[a.span], "with" | "generalizing" | "as") => true,
+        (Ident, LParen) if matches!(&source[a.span], "with" | "generalizing" | "as" | "decreases" | "decreasing") => true,
         (Ident | RParen | RBracket | Gt | Sort, LParen) => false,
         (Comma | Semi | Colon | Assign | Define | Arrow | FatArrow | LBrace, _) => true,
         (_, Arrow | FatArrow | RBrace) | (Gt, LBrace) => true,

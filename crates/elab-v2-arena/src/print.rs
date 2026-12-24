@@ -1952,7 +1952,8 @@ impl Itself {
     fn written(&self, a: &Arena, head: &str, args: &[E]) -> Option<(String, Vec<E>)> {
         let &(ref name, arity) = self.names.iter().find(|n| n.0 == head)?;
         let Some(first) = self.together else { return (args.len() == arity + 1).then(|| (name.clone(), args[..arity].to_vec())) };
-        let &[w, _] = args else { return None };
+        // Without a measure there is no proof.
+        let (&[w] | &[w, _]) = args else { return None };
         let (Global(ctor, _), given) = a.head_args(w) else { return None };
         let &(ref name, arity) = self.names.get(ctor.checked_sub(first)? as usize)?;
         (given.len() == arity).then(|| (name.clone(), given))

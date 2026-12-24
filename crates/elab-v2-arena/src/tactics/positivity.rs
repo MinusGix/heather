@@ -522,12 +522,10 @@ impl Elab<'_, '_> {
             Sign::NonPos | Sign::Apart => Goal::Le(x, s.zero),
         };
         let mut r = s.r.take().ok_or_else(|| err("positivity needs a ring, and this order has none"))?;
-        r.seen.clear();
+        r.start_over(false);
         let facts: Vec<_> = s.sums.iter().filter(|f| f.1 <= s.limit).map(|f| f.0.clone()).collect();
-        (r.unfold, r.atoms) = (false, vec![]);
         let result = self.sum(&s.o, &mut r, goal, &facts, d).and_then(|x| x.ok_or_else(|| err("no sum")));
-        r.seen.clear();
-        r.atoms.clear();
+        r.forget();
         s.r = Some(r);
         result
     }

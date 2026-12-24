@@ -20,8 +20,9 @@ fn odd(n: ℕ) → Bool {
 
 theorem even_four: even(4) = true { Refl() }
 
-theorem even_next(n: ℕ): even(Succ(n)) = odd(n) { even_eq(Succ(n)) }
+theorem even_next(n: ℕ): even(Succ(n)) = odd(n) { Refl() }
 
+// The equation says the same.
 theorem odd_next(n: ℕ): odd(Succ(n)) = even(n) { odd_eq(Succ(n)) }
 
 // So are theorems.
@@ -74,12 +75,13 @@ def bush: Rose = Node(1, RCons(Node(5, RNil), RCons(Node(6, RNil), RNil)));
 
 theorem bush_size: size(bush) = 3 { Refl() }
 
+theorem size_node(l: ℕ, k: Roses): size(Node(l, k)) = Succ(count(k)) { Refl() }
+
+theorem count_cons(h: Rose, t: Roses): count(RCons(h, t)) = size(h) + count(t) { Refl() }
+
 theorem size_pos(r: Rose): 0 < size(r) {
     match r {
-        Node(l, k) => {
-            have h := size_eq(Node(l, k));
-            by omega
-        }
+        Node(l, k) => by omega
     }
 }
 
@@ -201,8 +203,6 @@ theorem evens_short<A>(xs: List<A>): len(evens(xs)) ≤ len(xs) {
         Nil => by omega,
         Cons(x, r) => {
             have h := odds_short(r);
-            have e: evens(Cons(x, r)) = Cons(x, odds(r)) := evens_eq(Cons(x, r));
-            rw(e);
             by omega
         }
     }
@@ -213,8 +213,6 @@ theorem odds_short<A>(xs: List<A>): len(odds(xs)) ≤ len(xs) {
         Nil => by omega,
         Cons(x, r) => {
             have h := evens_short(r);
-            have e: odds(Cons(x, r)) = evens(r) := odds_eq(Cons(x, r));
-            rw(e);
             by omega
         }
     }

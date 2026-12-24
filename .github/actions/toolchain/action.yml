@@ -1,0 +1,12 @@
+name: Toolchain
+description: The newest stable Rust, and mold, which links everything (.cargo/config.toml)
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        (sudo apt-get update -q && sudo apt-get install -yq mold) > mold.log 2>&1 &
+        rustup toolchain install stable --profile minimal --component clippy
+        rustup default stable
+        wait $! || { cat mold.log; exit 1; }
+        rm mold.log
