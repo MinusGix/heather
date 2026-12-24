@@ -6,6 +6,7 @@
 import std::core;
 import std::num;
 import std::word;
+import std::data::bitvec::facts;
 import std::data::bitvec::ring;
 import std::data::bitvec::count;
 import std::data::bitvec::bits;
@@ -146,29 +147,13 @@ namespace Native {
                 }
             }
 
-            rule theorem and_and(w: Width, x, b, c: BitVec(bits(w)), kb: Constant(b), kc: Constant(c)): (x & b) & c == x & (b & c) {
-                match w generalizing (x, b, c) {
-                    _ => by bv_decide
-                }
-            }
+            rule theorem and_and(w: Width, x, b, c: BitVec(bits(w)), kb: Constant(b), kc: Constant(c)): (x & b) & c == x & (b & c) { BitVec::band_assoc(bits(w), x, b, c) }
 
-            rule theorem or_or(w: Width, x, b, c: BitVec(bits(w)), kb: Constant(b), kc: Constant(c)): (x | b) | c == x | (b | c) {
-                match w generalizing (x, b, c) {
-                    _ => by bv_decide
-                }
-            }
+            rule theorem or_or(w: Width, x, b, c: BitVec(bits(w)), kb: Constant(b), kc: Constant(c)): (x | b) | c == x | (b | c) { BitVec::bor_assoc(bits(w), x, b, c) }
 
-            rule theorem xor_xor(w: Width, x, b, c: BitVec(bits(w)), kb: Constant(b), kc: Constant(c)): (x ⊕ b) ⊕ c == x ⊕ (b ⊕ c) {
-                match w generalizing (x, b, c) {
-                    _ => by bv_decide
-                }
-            }
+            rule theorem xor_xor(w: Width, x, b, c: BitVec(bits(w)), kb: Constant(b), kc: Constant(c)): (x ⊕ b) ⊕ c == x ⊕ (b ⊕ c) { BitVec::bxor_assoc(bits(w), x, b, c) }
 
-            rule theorem xor_back(w: Width, x, y: BitVec(bits(w))): (x ⊕ y) ⊕ y == x {
-                match w generalizing (x, y) {
-                    _ => by bv_decide
-                }
-            }
+            rule theorem xor_back(w: Width, x, y: BitVec(bits(w))): (x ⊕ y) ⊕ y == x { chain(BitVec::bxor_assoc(bits(w), x, y, y), chain(mapped(BitVec::bxor(x), xor_self(w, y)), xor_zero(w, x))) }
 
             rule theorem and_or(w: Width, x, y: BitVec(bits(w))): x & (x | y) == x {
                 match w generalizing (x, y) {
@@ -210,28 +195,43 @@ namespace Native {
             rule theorem down_and_up(w: Width, x, k: BitVec(bits(w)), kk: Constant(k), h: BitVec::toNat(k) < bits(w)): (x >> BitVec::toNat(k)) << BitVec::toNat(k) == x & BitVec::complement((1 << BitVec::toNat(k)) - 1) { chain(BitVec::shift_right_shift_left(_, _, x), mapped(|m: BitVec(bits(w))| x & BitVec::complement(m), low_bits(bits(w), _, h))) }
 
             // ## Tests
+            // Two tests give the same if one holds where the other does. With this, a rule about `==` is
+            // proved for all widths at once. `bv_decide` would make a large proof for each width.
+            theorem same_answer({ n, m: Nat }, a, b: BitVec(n), c, d: BitVec(m), f: a == b → c == d, g: c == d → a == b): BitVec::eq_bit(a, b) == BitVec::eq_bit(c, d) {
+                let go: (p, q: Bool) → BitVec::eq_bit(a, b) == p → BitVec::eq_bit(c, d) == q → p == q = |p, q| match p {
+                    true => match q {
+                        true => |_, _| Refl(),
+                        false => |h, k| false_elim(BitVec::ne_of_eq_bit(m, c, d, k)(f(BitVec::eq_of_eq_bit(n, a, b, h))))
+                    },
+                    false => match q {
+                        true => |h, k| false_elim(BitVec::ne_of_eq_bit(n, a, b, h)(g(BitVec::eq_of_eq_bit(m, c, d, k)))),
+                        false => |_, _| Refl()
+                    }
+                };
+                go(_, _, Refl(), Refl())
+            }
+
+            theorem same_after({ n: Nat }, x, y, z: BitVec(n), h: x + z == y + z): x == y { chain(flip(BitVec::add_sub_cancel(x, z)), chain(mapped(|a: BitVec(n)| a - z, h), BitVec::add_sub_cancel(y, z))) }
+
+            theorem same_before({ n: Nat }, x, y, z: BitVec(n), h: z + x == z + y): x == y { same_after(x, y, z, chain(BitVec::add_comm(x, z), chain(h, BitVec::add_comm(z, y)))) }
+
             rule theorem equal_self(w: Width, x: BitVec(bits(w))): BitVec::eq_bit(x, x) == true {
                 match w generalizing (x) {
                     _ => by bv_decide
                 }
             }
 
-            rule theorem equal_shifted(w: Width, x, b, c: BitVec(bits(w)), kb: Constant(b), kc: Constant(c)): BitVec::eq_bit(x + b, x + c) == BitVec::eq_bit(b, c) {
-                match w generalizing (x, b, c) {
-                    _ => by bv_decide
-                }
-            }
+            rule theorem at_most_self(w: Width, x: BitVec(bits(w))): BitVec::unsigned_le_bit(x, x) == true { leb_true(_, _, le_refl(_)) }
 
-            rule theorem equal_next(w: Width, x, c: BitVec(bits(w)), kc: Constant(c)): BitVec::eq_bit(x + c, x) == BitVec::eq_bit(c, 0) {
-                match w generalizing (x, c) {
-                    _ => by bv_decide
-                }
-            }
+            rule theorem below_self(w: Width, x: BitVec(bits(w))): BitVec::unsigned_lt_bit(x, x) == false { reflected_false(_, leb_reflects(Succ(x.toNat()), x.toNat()), by omega) }
+
+            rule theorem equal_shifted(w: Width, x, b, c: BitVec(bits(w)), kb: Constant(b), kc: Constant(c)): BitVec::eq_bit(x + b, x + c) == BitVec::eq_bit(b, c) { same_answer(_, _, b, c, same_before(b, c, x), |h| mapped(|b: BitVec(bits(w))| x + b, h)) }
+
+            rule theorem equal_next(w: Width, x, c: BitVec(bits(w)), kc: Constant(c)): BitVec::eq_bit(x + c, x) == BitVec::eq_bit(c, 0) { same_answer(_, _, c, 0, |h| same_before(c, 0, x, chain(h, flip(BitVec::add_zero(x)))), |h| chain(mapped(|c: BitVec(bits(w))| x + c, h), BitVec::add_zero(x))) }
 
             rule theorem equal_before(w: Width, x, c: BitVec(bits(w)), kc: Constant(c)): BitVec::eq_bit(x - c, x) == BitVec::eq_bit(c, 0) {
-                match w generalizing (x, c) {
-                    _ => by bv_decide
-                }
+                let back = BitVec::sub_add_cancel(x, c);
+                same_answer(_, _, c, 0, |h| same_before(c, 0, x, chain(mapped(|a: BitVec(bits(w))| a + c, flip(h)), chain(back, flip(BitVec::add_zero(x))))), |h| chain(mapped(|c: BitVec(bits(w))| x - c, h), sub_zero(w, x)))
             }
 
             rule theorem below_differs(w: Width, x, y: BitVec(bits(w)), h: x < y): BitVec::eq_bit(x, y) == false {
@@ -240,29 +240,13 @@ namespace Native {
                 }
             }
 
-            rule theorem sub_is_zero(w: Width, x, y: BitVec(bits(w))): BitVec::eq_bit(x - y, 0) == BitVec::eq_bit(x, y) {
-                match w generalizing (x, y) {
-                    _ => by bv_decide
-                }
-            }
+            rule theorem sub_is_zero(w: Width, x, y: BitVec(bits(w))): BitVec::eq_bit(x - y, 0) == BitVec::eq_bit(x, y) { same_answer(_, _, x, y, |h| chain(flip(BitVec::sub_add_cancel(x, y)), chain(mapped(|a: BitVec(bits(w))| a + y, h), BitVec::zero_add(y))), |h| chain(mapped(|a: BitVec(bits(w))| a - y, chain(h, flip(BitVec::zero_add(y)))), BitVec::add_sub_cancel(0, y))) }
 
-            rule theorem xor_is_zero(w: Width, x, y: BitVec(bits(w))): BitVec::eq_bit(x ⊕ y, 0) == BitVec::eq_bit(x, y) {
-                match w generalizing (x, y) {
-                    _ => by bv_decide
-                }
-            }
+            rule theorem xor_is_zero(w: Width, x, y: BitVec(bits(w))): BitVec::eq_bit(x ⊕ y, 0) == BitVec::eq_bit(x, y) { same_answer(_, _, x, y, |h| chain(flip(xor_back(w, x, y)), chain(mapped(|a: BitVec(bits(w))| a ⊕ y, chain(h, flip(xor_self(w, y)))), xor_back(w, y, y))), |h| chain(mapped(|a: BitVec(bits(w))| a ⊕ y, h), xor_self(w, y))) }
 
-            rule theorem add_is(w: Width, x, b, c: BitVec(bits(w)), kb: Constant(b), kc: Constant(c)): BitVec::eq_bit(x + b, c) == BitVec::eq_bit(x, c - b) {
-                match w generalizing (x, b, c) {
-                    _ => by bv_decide
-                }
-            }
+            rule theorem add_is(w: Width, x, b, c: BitVec(bits(w)), kb: Constant(b), kc: Constant(c)): BitVec::eq_bit(x + b, c) == BitVec::eq_bit(x, c - b) { same_answer(_, _, x, c - b, |h| chain(flip(BitVec::add_sub_cancel(x, b)), mapped(|a: BitVec(bits(w))| a - b, h)), |h| chain(mapped(|a: BitVec(bits(w))| a + b, h), BitVec::sub_add_cancel(c, b))) }
 
-            rule theorem sub_is(w: Width, x, b, c: BitVec(bits(w)), kb: Constant(b), kc: Constant(c)): BitVec::eq_bit(x - b, c) == BitVec::eq_bit(x, c + b) {
-                match w generalizing (x, b, c) {
-                    _ => by bv_decide
-                }
-            }
+            rule theorem sub_is(w: Width, x, b, c: BitVec(bits(w)), kb: Constant(b), kc: Constant(c)): BitVec::eq_bit(x - b, c) == BitVec::eq_bit(x, c + b) { same_answer(_, _, x, c + b, |h| chain(flip(BitVec::sub_add_cancel(x, b)), mapped(|a: BitVec(bits(w))| a + b, h)), |h| chain(mapped(|a: BitVec(bits(w))| a - b, h), BitVec::add_sub_cancel(c, b))) }
 
             rule theorem below_one(w: Width, x: BitVec(bits(w))): BitVec::unsigned_lt_bit(x, 1) == BitVec::eq_bit(x, 0) {
                 match w generalizing (x) {
@@ -271,6 +255,12 @@ namespace Native {
             }
 
             rule theorem at_most_zero(w: Width, x: BitVec(bits(w))): BitVec::unsigned_le_bit(x, 0) == BitVec::eq_bit(x, 0) {
+                match w generalizing (x) {
+                    _ => by bv_decide
+                }
+            }
+
+            rule theorem one_at_most(w: Width, x: BitVec(bits(w))): BitVec::unsigned_le_bit(1, x) == Bool::not(BitVec::eq_bit(x, 0)) {
                 match w generalizing (x) {
                     _ => by bv_decide
                 }
@@ -293,6 +283,17 @@ namespace Native {
                     _ => by bv_decide
                 }
             }
+
+            // Steps that keep a value below another.
+            rule theorem next_at_most(w: Width, x, z: BitVec(bits(w)), h: x < z): BitVec::unsigned_le_bit(x + 1, z) == true { leb_true(_, _, next_low(bits(w), x, z, h)) }
+
+            rule theorem less_at_most(w: Width, x, c, z: BitVec(bits(w)), kc: Constant(c), h: c <= x, b: x <= z): BitVec::unsigned_le_bit(x - c, z) == true { leb_true(_, _, le_trans(_, _, _, less_low(bits(w), x, c, h), b)) }
+
+            rule theorem shifted_at_most(w: Width, x, z, k: BitVec(bits(w)), hk: BitVec::toNat(k) < bits(w), b: x <= z): BitVec::unsigned_le_bit(x >> BitVec::toNat(k), z) == true { leb_true(_, _, le_trans(_, _, _, shifted_low(bits(w), x, _), b)) }
+
+            // A place in the middle of two, as a binary search has it. It is below what the upper one
+            // is below.
+            rule theorem middle_at_most(w: Width, x, y, z, k: BitVec(bits(w)), hk: BitVec::toNat(k) < bits(w), h: x < y, b: y <= z): BitVec::unsigned_le_bit(x + ((y - x) >> BitVec::toNat(k)), z) == true { leb_true(_, _, le_trans(_, _, _, middle_low(bits(w), x, y, _, h), b)) }
 
             rule theorem signed_below(w: Width, x, y: BitVec(bits(w)), hx: x <= BitVec::all_ones() >> 1, hy: y <= BitVec::all_ones() >> 1): BitVec::signed_lt_bit(x, y) == BitVec::unsigned_lt_bit(x, y) {
                 match w generalizing (x, y, hx, hy) {

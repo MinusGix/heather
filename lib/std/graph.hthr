@@ -1,8 +1,8 @@
 // Finite directed graphs: paths, search, components, dominators, loops, and equations over
 // a graph. See `lib/std/graph/README.md`.
 //
-// `std::graph::shortest` and `std::graph::spanning` say what Dijkstra's and Kruskal's algorithms
-// compute. They bring those algorithms along, so they are imported on their own.
+// `std::graph::shortest` has Dijkstra's algorithm and brings a priority queue along, and
+// `std::graph::spanning` says what Kruskal's algorithm computes. They are imported on their own.
 export import std::graph::component;
 export import std::graph::dominator_tree;
 export import std::graph::live;

@@ -116,7 +116,11 @@ struct Reader<'e, 'a, 'b> {
 
 impl Elab<'_, '_> {
     pub(super) fn read(&mut self, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
-        ensure(args.is_empty(), "`read` takes no arguments")?;
+        let wanted = match args {
+            [] => None,
+            [one] if let X::Nat(n) = self.ast[one.kind.value].kind => self.ast[n].parse().ok(),
+            _ => return Err(err("`read` takes no arguments, or the number of a precondition that has to be tested")),
+        };
         self.resolve()?;
         self.a.fuel = crate::CERTIFICATE_GAS;
         let goal = self.a.zonk(goal)?;
@@ -129,7 +133,8 @@ impl Elab<'_, '_> {
         };
         ensure(native || guard, "`read` proves `Native(f)` for a function `f`, or `Guard(n)` for its native code")?;
         ensure(args.iter().all(|&x| self.a.is_closed(x)), "`read` needs a function that doesn't depend on anything local")?;
-        if guard { return self.guard([args[0], args[1], args[2]], d) }
+        if guard { return self.guard([args[0], args[1], args[2]], wanted, d) }
+        ensure(wanted.is_none(), "`read` takes the number of a precondition only for `Guard(n)`")?;
         self.reading(d, |reader| {
             let (a, f) = (reader.t.copy(args[0])?, reader.t.copy(args[1])?);
             reader.native(a, f)

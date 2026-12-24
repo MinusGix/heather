@@ -577,7 +577,7 @@ For the thread that owns `lib/native/machine`, for step 7. The issue is [linux-s
 The operation takes the first answer, and the calls made so far are a list too. A routine then *is* a function of all its arguments, and `Answers` can stay as it is.
 If no answer is left, the routine stops there. That is what makes the next point simple.
 
-*Answer from the machine code side (2026-12-24, nothing of it is built):* **a list without a register fits.** Three things make it so, and one changes:
+*Answer from the machine code side (2026-12-24). Built for `write`, as a routine whose code is given and not as an operation ([System calls](../native/compiler-design.md#system-calls)):* **a list without a register fits.** Three things make it so, and one changes:
 
 - *No words.* A type whose values take no words needs no place, so plans, slots and frames stay as they are. The state that the proofs carry gets one field for it, which every instruction but a system call leaves alone.
 - *Old values are refused.* Each thing is treated like a buffer, with a version. A call makes a new version, as a store does. Code that uses `out` as it was before the call is refused, as for an old buffer. So the last point of 6 comes with this.
@@ -617,6 +617,35 @@ The names are only a sketch, and it needn't be one inductive type if two are eas
 4. An answer is the word in RAX and, for a call that fills a buffer, the bytes of that buffer. `after` writes these bytes and nothing else, and needs that the thread may write there.
 5. Which thing a call belongs to is said by the code, and not found out from the number in RDI.
 
+**This is built** (2026-12-24), in [`Proceeds`](../../lib/x86/Thread/Proceeds.hthr). It is called `Proceeds`, since `Goes` is taken in `Machine/Moment`:
+
+```heather
+inductive Proceeds(own: Rights, whose: Linux::Request → Nat, Q: World → Views, Stopped: World → Sort): World → View → Sort(1) {
+    // It is there.
+    ends(o, v, holds: Q(o, v)),
+    // It gets to `K` by itself, and goes on from each view there.
+    runs(o, v, K: Views, gets: Eventually(own, K, v), next: (w: View) → K(w) → Proceeds(…, o, w)),
+    // It is at SYSCALL. If the thing has an answer left, it goes on with that one.
+    asks(o, v, i: Nat, asks: Linux::Asks(own, v), about: whose(request(v)) = i,
+        waits: o(i).answers = Nil → Stopped(World::ask(o, i, request(v))),
+        next: asks.known.call.returns = true → (a, rest) → o(i).answers = Cons(a, rest) → (u: Spoilt) → Proceeds(…, World::ask(o, i, request(v)), behind(v, asks.known.call, a, u))),
+}
+```
+
+A `World` gives each thing its answers that are left and what it was asked. Points 1 to 4 are as asked: `Eventually` goes in as it is, `Proceeds::then` joins two parts, `Proceeds::allow` weakens `Stopped`, and
+`Fills::lay` writes the answer's bytes into the buffer of the call. What is different:
+
+- **A thing for each request, once for the whole program** (point 5). The code still names the thing `i`, but `whose` says it too, and they have to agree. Without that, several lists don't become one history. The theorem below has a proof for
+  every choice of lists, and each proof could name another thing for the same call: "the first call is about 0 if the list of 0 is empty, and about 1 otherwise". Then no lists fit the run. The compiler can use one function for all programs. In
+  `Pass` it goes by the kind of call. By descriptor works too, since a request says which file it is about.
+- **`answered` and `waits` are one rule.** Code doesn't know if there is an answer, so its proof always has both parts.
+- **`Stopped` is about the world with this call in it**, and not about the view. So it says "all that was asked, the last call included, begins what `main` asks for", and the request needn't be read off the registers again.
+- **Only calls that come back need a `next`.** After `exit_group` there is nothing to prove.
+- **Bytes that an answer leaves out are 0**, and not what was in the buffer before. In a run nothing is left out: the answer has all bytes of the buffer, also after an error. But then `receive` in Heather needn't know the old buffer.
+
+A rule for each call makes this short: `Proceeds::writes`, `Proceeds::reads` and `Proceeds::exits` in [`SystemCalls`](../../lib/x86/Thread/SystemCalls.hthr) want the registers and the text, or the buffer, and nothing else. After `read`, `Linux::has_read`
+says that the first `n` bytes of the buffer are the text that `receive` gave.
+
 **3. A theorem for a run that isn't over.** `Answers` says what holds when a routine comes back, and `main` may never do that. For every `n`: the first `n` calls of the run are those that the meaning makes with the `n`
 answers that it got. `calls_so_far` in [`pretend.hthr`](../../lib/std/world/pretend.hthr) shows the lists for one small program.
 
@@ -625,21 +654,31 @@ answers that it got. `calls_so_far` in [`pretend.hthr`](../../lib/std/world/pret
 | | |
 | --- | --- |
 | [`SysCallRuns`](../../lib/x86/Thread/SysCallRuns.hthr) | `SYSCALL` on the full model: it ends in the kernel, with all registers but RCX and R11 and all memory as they were, or in a page fault on its own bytes |
-| [`Talks`](../../lib/x86/Thread/Talks.hthr) | **What to prove about a program.** `Talks(own, kernel, Says, Q, h, v)`: from the view `v`, after the calls `h`, it only asks for what `Says` allows, whatever it is answered, or gets to `Q` |
-| [`Conversation`](../../lib/x86/Thread/Conversation.hthr) | `calls_of_a_run`: at any time of any run, each call so far was allowed by the calls and answers before it, and the thread gets to the next one |
 | [`Linux`](../../lib/x86/Thread/Linux.hthr) | One table with a line for each call: its number, the bytes that Linux may fill, and whether it comes back |
-| [`Outside`](../../lib/x86/Thread/Outside.hthr) | The outside as a list of answers. `Program::Says(main)` is the rule "what `main` asks for next with these answers" |
+| [`Proceeds`](../../lib/x86/Thread/Proceeds.hthr) | **What to prove about a program**, as above: for lists of answers, with nothing about runs or the kernel in it |
+| [`SystemCalls`](../../lib/x86/Thread/SystemCalls.hthr) | A rule for each call: `writes`, `reads`, `exits` |
+| [`WholeRun`](../../lib/x86/Thread/WholeRun.hthr) | **What follows for a run.** `calls_of_a_program`: a program with `Proceeds` for all lists of answers does, at any time of any run, what `Stopped` says for the answers of this run, and gets to its next call. `calls_of_a_plan` is the same for a program with a plan: what it asks of each thing, and which thing comes last |
+| [`Outside`](../../lib/x86/Thread/Outside.hthr) | The standard output and input as lists of answers, for `main` in Heather. `calls_of_main`: all calls of a run, the next one included, are the first that `main` makes with these answers |
+| [`Talks`](../../lib/x86/Thread/Talks.hthr), [`Conversation`](../../lib/x86/Thread/Conversation.hthr) | The step in between, about calls and answers in one row. Nobody has to use it |
 | [`Hello`](../../lib/x86/Thread/Programs/Hello.hthr) | `out.send(b"Hello!\n")` as a whole program, from the function in Heather down to the calls on the full machine. The 33 bytes of code were written by hand, and make the same two calls on a real Linux |
 | [`WriteAll`](../../lib/x86/Thread/Programs/WriteAll.hthr) | `File::send_all` as a program: Linux may take a part of the text, be interrupted, or refuse, and what it asks next depends on that. [`SendAll`](../../lib/x86/Thread/SendAll.hthr) says for the function in Heather which calls it makes with which answers |
 | [`Yes`](../../lib/x86/Thread/Programs/Yes.hthr) | A program without an end, which writes `y` in a line again and again. However many calls a run has made, each was that one, and the next one comes |
+| [`Pass`](../../lib/x86/Thread/Programs/Pass.hthr) | A small `cat`: `read` into a buffer, `write` from it, and again. It has two things with answers of their own, and a buffer that Linux fills |
 
-The first `n` calls are a list of that length, so nothing depends on [question 150](../questions.md). A program with an end makes a last call that is never answered. A server gives a condition that holds again after each round,
-and each round makes at least one call.
+*How several lists become one history.* A run has calls and answers in one row. `whose` sorts them, so the answers that a thing gave are a list, and with these lists `Proceeds` follows the run up to the call that has no answer yet. There
+`Stopped` holds, for the lists of this run and for **any answers after them** of the other things. So what a thread asks for can't depend on an answer that nobody has given yet, and that is as much of the order between two things as the
+meaning of `main` has: `Pass` can't write what it hasn't read. Which of two calls came first when neither needs the other isn't said, with one exception: the end.
+Without more, a program that ends at once would fit too, since it has asked each thing for the first part of what `main` asks. So a plan names the thing that comes last, and when that is asked, everything else was asked completely. `Pass::not_at_once` is the test of it.
+
+`Proceeds` for the lists of a run, and not `Talks` for all answers at once: with a longer list the proof starts again at the first view, and nothing says that it takes the same way through the views in between.
+
+Nothing here depends on [question 150](../questions.md). A loop needs no condition that lasts for ever. The proof goes by the answers that are left, also for a program without an end: a loop that asks for something in each round soon has no answer left.
 
 *Assumed of the kernel* (`Heeds`, with the table in `Linux`): if a thread is back from a call, it shows its old view but for RAX, RCX, R11, the flags and the bytes that this call may fill. Nobody promises that it comes back.
 A call that Linux starts again by itself, as after a stop and `fg`, counts as one. The thread has no handlers for signals.
 
-*What the compiler has to give for this:* `Talks` for the code of `main`, with `Program::Says(main)`. `Talks::runs` takes what the compiler proves already, `Eventually` up to the next `SYSCALL`, and `Talks::then` puts pieces together.
+*What the compiler has to give for this:* `Proceeds` for the code of `main`, for all lists of answers. From it, `calls_of_a_plan` gives the calls of every run, or `calls_of_main` if the output is all that `main` is lent. `Proceeds::runs` takes what the compiler proves already, `Eventually` up to the next
+`SYSCALL`. `Proceeds::then` puts pieces together.
 
 **4. What each operation of the library becomes:**
 
@@ -656,7 +695,7 @@ A call that Linux starts again by itself, as after a stop and `fg`, counts as on
 | `Tell::tell(clock)` | `clock_gettime` (228) with `CLOCK_MONOTONIC` | It fills 16 bytes |
 | the answer of `run` | `exit_group` (231) | |
 
-**5. The start.** `calls_of_a_run` begins at a time where the thread shows a view (`Stands`), and its rights name `Feature::syscall`. That adds one condition to the start: the kernel has turned `SYSCALL` on (EFER.SCE, with a proper address in
+**5. The start.** `calls_of_a_program` begins at a time where the thread shows a view (`Stands`), and its rights name `Feature::syscall`. That adds one condition to the start: the kernel has turned `SYSCALL` on (EFER.SCE, with a proper address in
 LSTAR) and FRED off, which would send it elsewhere (`Switches::calls`). Nothing else is new. At the entry RSP points to the number of arguments, and their addresses follow. Each ends with a zero byte, and the first one is the name of the program, which `main` doesn't get.
 `input`, `out` and `errors` are the descriptors 0, 1 and 2. `disk` and `clock` need no register at all.
 A write to a pipe that nobody reads any more ends the process with SIGPIPE. For the theorem that is a run that isn't over. If the program should get an error instead, the start has to ignore that signal (`rt_sigaction`, 13).
@@ -669,4 +708,4 @@ A write to a pipe that nobody reads any more ends the process with SIGPIPE. For 
 - a piece that `read` gave is gone after the next `read`, as its buffer is used again. What a program keeps of it has to be a copy;
 - until ownership is there, a check that no old value of a file is used.
 
-**An order of work that shows something early:** `out.send(b"Hello!\n")` as a whole program, then `File::send_all`, which is a loop with short writes and signals, then `run` with `greet`, then `cat`. The first two are done for code written by hand.
+**An order of work that shows something early:** `out.send(b"Hello!\n")` as a whole program, then `File::send_all`, which is a loop with short writes and signals, then `run` with `greet`, then `cat`. The first two are done for code written by hand, and so is a `cat` without names of files.

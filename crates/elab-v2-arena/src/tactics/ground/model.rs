@@ -270,9 +270,7 @@ impl Ground<'_, '_, '_> {
                 let (h, args) = self.el.a.head_args(x);
                 let kind = if let N::Global(id, _) = h { self.known.get(&id).copied() } else { None };
                 let kind = match kind {
-                    Some(Known::Plus | Known::Add) => Some(Known::Plus),
-                    Some(Known::Times | Known::Product) => Some(Known::Times),
-                    Some(k @ (Known::Over | Known::Rest | Known::Minus)) => Some(k),
+                    Some(k @ (Known::Plus | Known::Times | Known::Over | Known::Rest | Known::Minus)) => Some(k),
                     _ => None,
                 };
                 if let (Some(kind), &[a, b]) = (kind, &args[..]) {

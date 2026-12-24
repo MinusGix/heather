@@ -11,6 +11,7 @@ import std::core::bool::{ impossible_ft };
 import std::core::loop::{ chain, flip };
 import std::num;
 import std::tactic::ground;
+import std::world::thing;
 import x86::Base::Bits;
 import x86::Base::Prelude;
 import x86::Base::Table;
@@ -104,14 +105,6 @@ namespace Linux {
 
     fn kernel(own: Rights) → Kernel { Kernel(knows = Known(own), answers = λ v w => (s: Service) → service(v.gpr.rax) = Some(s) → Returned(s, v, w)) }
 
-    // What the thread asks for, as a program means it.
-    inductive Request {
-        write(file: Bits(64), text: List<Byte>),
-        read(file: Bits(64), room: Nat),
-        exit(status: Bits(64)),
-        other(number: Bits(64), words: List<Bits(64)>),
-    }
-
     fn bytes(mem: Bytewise, start: Linear, size: Nat) → List<Byte> {
         match size generalizing (start) {
             Zero => Nil,
@@ -150,40 +143,5 @@ namespace Linux {
                 chain(map_eq(λ(x: Byte) => Cons(x, bytes(seen, start + bv(1, 64), List::length(t))), _, _, first), map_eq(Cons(b), _, _, more))
             }
         }
-    }
-
-    // Text that nobody changed is still there.
-    theorem text_stays({ own: Rights }, { mem, mem': Bytewise }, same: (la: Linear) → mem'(la) = mem(la), start: Linear, t: List<Byte>, h: Text(own, mem, start, t)): Text(own, mem', start, t) {
-        match t generalizing (start, h) {
-            Nil => (),
-            Cons(b, t) with (rest) => ((h.fst.fst, chain(same(start), h.fst.snd)), rest(start + bv(1, 64), h.snd))
-        }
-    }
-
-    // After a call that fills nothing, a register that Linux keeps has what it had.
-    theorem keeps({ s: Service }, { v, w: View }, back: Returned(s, v, w), g: Gpr, kept: (SysCall::spoils(g) || beq(g, Gpr::rax)) = false): Fills::word(w.gpr, g) = Fills::word(v.gpr, g) {
-        have both: (a, b: Bool) → ((a || b) = false) → (a = false) ∧ (b = false) := λ a b h => by ground(h);
-        have apart: (SysCall::spoils(g) = false) ∧ (beq(g, Gpr::rax) = false) := both(_, _, kept);
-        map_eq(λ(x: Option<Bits(64)>) => Option::getD(x, bv(0, 64)), _, _, back.gpr(g, apart.left, apart.right))
-    }
-
-    // A thread asks to write the text `t`.
-    theorem writes({ own: Rights }, { v: View }, { s: Sight }, sees: Sight::Of(own, v, s), t: List<Byte>, number: v.gpr.rax = bv(1, 64), size: Bits::toNat(v.gpr.rdx) = List::length(t), text: Text(own, v.mem, v.gpr.rsi, t)): Sight::request(s) = Request::write(v.gpr.rdi, t) {
-        have rax: Table::get(s.gpr, Gpr::rax) = bv(1, 64) := sees.gpr(Gpr::rax, _, Refl(), map_eq(λ(x: Bits(64)) => Some(x), _, _, number));
-        have rdi: Table::get(s.gpr, Gpr::rdi) = v.gpr.rdi := sees.gpr(Gpr::rdi, _, Refl(), Refl());
-        have rsi: Table::get(s.gpr, Gpr::rsi) = v.gpr.rsi := sees.gpr(Gpr::rsi, _, Refl(), Refl());
-        have rdx: Bits::toNat(Table::get(s.gpr, Gpr::rdx)) = List::length(t) := chain(map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, sees.gpr(Gpr::rdx, _, Refl(), Refl())), size);
-        have same: bytes(s.mem, v.gpr.rsi, List::length(t)) = t := text_bytes(sees.mem, v.gpr.rsi, t, text);
-        let word := Table::get(s.gpr);
-        calc {
-            Sight::request(s)
-                = Request::write(word(Gpr::rdi), bytes(s.mem, word(Gpr::rsi), Bits::toNat(word(Gpr::rdx)))) := map_eq(λ(x: Bits(64)) => asked(x, word, s.mem), _, _, rax),
-            _ = Request::write(v.gpr.rdi, t) := by rw(rdi, rsi, rdx, same),
-        }
-    }
-
-    theorem exits({ own: Rights }, { v: View }, { s: Sight }, sees: Sight::Of(own, v, s), number: v.gpr.rax = bv(231, 64)): Sight::request(s) = Request::exit(v.gpr.rdi) {
-        have rax: Table::get(s.gpr, Gpr::rax) = bv(231, 64) := sees.gpr(Gpr::rax, _, Refl(), map_eq(λ(x: Bits(64)) => Some(x), _, _, number));
-        chain(map_eq(λ(x: Bits(64)) => asked(x, Table::get(s.gpr), s.mem), _, _, rax), map_eq(Request::exit, _, _, sees.gpr(Gpr::rdi, _, Refl(), Refl())))
     }
 }

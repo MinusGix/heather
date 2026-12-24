@@ -38,7 +38,7 @@ A **function** computes it, and a theorem says that both are the same: `has_reac
 | [flow.hthr](flow.hthr) | What holds at a node, from what holds after it: `flow.solve(n)`, for any values with a join |
 | [live.hthr](live.hthr) | Live variables, as an example of that |
 | [weighted.hthr](weighted.hthr) | Edges with a cost, and `Distance(g, a, b, d)` |
-| [shortest.hthr](shortest.hthr) | Dijkstra's algorithm finds the distances. Not in `std::graph`, import it on its own |
+| [shortest.hthr](shortest.hthr) | `g.distances(s)`: the distance from `s` to every node that a path leads to, by Dijkstra's algorithm. Not in `std::graph`, import it on its own |
 | [spanning.hthr](spanning.hthr) | Kruskal's algorithm finds a spanning forest. Not in `std::graph` either |
 | [examples.hthr](examples.hthr) | A small program with two loops, and most of this computed for it. Tasks that wait for others |
 
@@ -71,8 +71,8 @@ head, and `g.loop(s, h)` doesn't see them. `g.component(a)` does. `Graph::nested
 
 ## What should be replaced later
 
-- **Dijkstra's algorithm** in `std::data::graph` has its own graph, with a list of edges for each node. It only needs `g.next(a)` and the weights, so it could
-  run on `Weighted<V>` for any type of nodes, and state its result as `Distance` from the start.
+- **Dijkstra's algorithm** finds distances and not the paths. It asks for `g.next(a)`, which looks at every node of the graph, where a list of edges for
+  each node would be read at once.
 - **Kruskal's algorithm** works on a sorted list of edges, and should keep that. Its theorems could speak of `Reaches`, `Spanning` and `Forest`. That no other spanning
   graph weighs less is still stated about lists. It needs a total weight that counts each undirected edge once.
 - **`std::order::fixpoint`** does what `solve.hthr` does, for finite types with a listed set of values. `Domain` covers that too.

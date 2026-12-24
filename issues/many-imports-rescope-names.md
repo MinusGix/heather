@@ -9,18 +9,15 @@ updated: 2026-12-24
 
 Checking one file that imports `lib/x86` (320 to 390 modules) takes 2 to 6 seconds even when
 every import is cached. Stack samples put most of that in `Names::rescope`
-(`crates/elab-v2-arena/src/names.rs`), called for every imported module from
-`lazy::Index::compile` and `replay_imports` in `crates/k1-modules`. Each call walks all names
-known so far, so the cost is modules times names.
-
-If a declaration fails, a second full pass follows for the message.
+(`crates/elab-v2-arena/src/names.rs`), called for every imported module. Each call walked all names
+known so far, so the cost was modules times names.
 
 Skipping the call for modules that are linked as terms, and need no name lookup, was tried on
 2026-12-22. It gained nothing measurable (2.0 s before and after): most modules have at least one
 declaration that is elaborated again.
 
-A better shape is to keep each name's meanings with the module that declared them, and decide at
-lookup whether the current module sees that one. Switching modules would then cost nothing.
+Since 2026-12-24 no import is elaborated again, so nothing switches modules any more, and nor does
+an error cost a second pass ([[loading-on-demand-misses-facts]]). What is left is the time for reading and parsing, in the log below.
 
 To reproduce: `scripts/capped target/release/heather check --root lib --cache target/k1-cache FILE`
 twice, where FILE imports `x86::Machine::Step`.
@@ -40,8 +37,5 @@ twice, where FILE imports `x86::Machine::Step`.
   a new hash of everything that a module offers (now taken from its receipt), and hashes of all instances of all classes (now of the classes that the module looks at).
   A check of one changed file with those imports went from 2.7 to 0.7 CPU seconds in "plan imports", and one where nothing changed from 0.19 to 0.09 seconds.
   What is left is about even: 0.9 CPU seconds in "read cache", 0.6 in "plan imports" and 0.5 in "parse".
-  - An error still costs a second pass over all imports, now the largest part by far. `heather run other::twice 2`, which is refused since `twice` is on `Nat`, takes 5.7 seconds,
-    against 1.7 for a function that compiles. It is `compile_full` in `Client::compile` and in `build_one`, which elaborates all imported files again to see
-    whether it was the loading on demand that failed. It still is, for four modules of the library: [[loading-on-demand-misses-facts]].
-    When that is repaired, its errors can be believed, and the second pass can go.
+  - An error cost a second pass over all imports, the largest part by far: `heather run other::twice 2` was refused after 5.7 seconds. It takes 0.85 now.
   - `with_client` parses all imported files a second time, 0.1 seconds. `Unit` borrows the text, so `Build` can't keep it.

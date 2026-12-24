@@ -1,6 +1,6 @@
 ---
 title: "`by grind` fails because of another theorem in the file"
-status: open
+status: closed
 labels: [tactics, grind, bug]
 area: tactics
 milestone: [none]
@@ -30,3 +30,7 @@ Where to start: `Elab::grind` in `crates/elab-v2-arena/src/tactics/grind.rs` col
 ## Done when
 
 A rule that can't be used is skipped, and `a` checks in this file.
+
+## Log
+
+- 2026-12-24: A rule that `grind` cannot use is left out. Tested in `crates/k1-cli/tests/products.rs`.

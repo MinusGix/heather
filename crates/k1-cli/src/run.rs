@@ -1,8 +1,8 @@
 //! `heather run` compiles one function, calls it and prints the answer.
 mod start;
 
-use super::{Workspace, build::{Export, native::{self, Made, Type}}, project};
-use start::{Answer, Argument};
+use super::{Workspace, build::{Export, native::{self, Argument, Compiled, Type}}, project};
+use start::Answer;
 
 pub fn run(function: &str, args: &[&str]) -> Result<(), String> {
     let refuse = |message: &str| message.to_owned();
@@ -24,8 +24,10 @@ pub fn run(function: &str, args: &[&str]) -> Result<(), String> {
         }
     };
     let workspace = Workspace::new(None, work.cache())?;
-    let made = native::make(&workspace, &work.roots, std::slice::from_ref(&export), false, false)?;
-    println!("{}", answer(function, &made, args)?);
+    let call = |compiled: &Compiled<'_>| passed(function, compiled, args);
+    let made = native::make(&workspace, &work.roots, std::slice::from_ref(&export), false, false, Some(&call))?;
+    let answer = start::start(&made.program.expect("there are arguments")).map_err(|e| format!("cannot run {function}: {e}"))?;
+    println!("{}", shown(function, &made.functions[0], answer)?);
     Ok(())
 }
 
@@ -59,22 +61,18 @@ impl Type {
     fn argument(self, text: &str) -> Option<Argument> {
         let word = |text: &str, bits: u32| text.trim().parse::<u64>().ok().filter(|n| bits == 64 || n >> bits == 0);
         Some(match self {
-            Self::Bit => Argument::Word(match text { "true" => 1, "false" => 0, _ => return None }),
+            Self::Bit => Argument::Bit(match text { "true" => true, "false" => false, _ => return None }),
             Self::Word(bits) => Argument::Word(word(text, bits)?),
-            Self::Buffer(bits) => {
-                let items = items(text).map(|item| word(item, bits)).collect::<Option<Vec<_>>>()?;
-                let bytes = items.iter().flat_map(|n| n.to_le_bytes()[..bits as usize / 8].to_vec()).collect();
-                Argument::Array { bytes, length: items.len() }
-            }
+            Self::Buffer(bits) => Argument::Buffer(items(text).map(|item| word(item, bits)).collect::<Option<_>>()?),
         })
     }
 
-    /// What the next registers of the result stand for.
+    /// What the next words of the result stand for.
     fn show(self, words: &mut impl Iterator<Item = u64>, answer: &Answer) -> Option<String> {
         let word = words.next()?;
         Some(match self {
             Self::Bit => (word & 1 == 1).to_string(),
-            // The rest of the register can be anything.
+            // The rest of the word can be anything.
             Self::Word(bits) => (word & u64::MAX >> (64 - bits)).to_string(),
             Self::Buffer(bits) => {
                 let items = answer.array(word, words.next()?, bits as usize / 8)?;
@@ -84,9 +82,11 @@ impl Type {
     }
 }
 
-/// Call the function, and write the result as Heather would.
-fn answer(function: &str, made: &Made<'_>, args: &[&str]) -> Result<String, String> {
-    let compiled = &made.functions[0];
+/// The registers that carry arguments. A buffer takes two.
+const REGISTERS: usize = 6;
+
+/// The arguments, as the function's type says.
+fn passed(function: &str, compiled: &Compiled<'_>, args: &[&str]) -> Result<Vec<Argument>, String> {
     if let Some(p) = compiled.params.iter().find(|p| !p.sure) {
         let what = if p.passed.is_empty() { format!("a proof, `{}`", p.text) } else { format!("`{}`, which has a proof in it", p.text) };
         return Err(format!("{function} needs {what}. The command line has no way to give one, and the code can't test it.\nWrite a function that takes the other arguments and calls it."))
@@ -94,16 +94,23 @@ fn answer(function: &str, made: &Made<'_>, args: &[&str]) -> Result<String, Stri
     let types: Vec<_> = compiled.params.iter().flat_map(|p| &p.passed).collect();
     let wants: Vec<_> = types.iter().map(|t| t.wants()).collect();
     count(function, &wants.iter().map(String::as_str).collect::<Vec<_>>(), args)?;
-    let passed = types.iter().zip(args).enumerate()
+    let words: usize = types.iter().map(|t| t.words()).sum();
+    if words > REGISTERS { return Err(format!("cannot run {function}: its arguments take {words} registers, and there are {REGISTERS}")) }
+    types.iter().zip(args).enumerate()
         .map(|(i, (ty, text))| ty.argument(text).ok_or_else(|| wrong(function, text, &wants[i], i, args.len())))
-        .collect::<Result<Vec<_>, _>>()?;
-    let answer = start::call(&made.code, compiled.answer.start, &passed).map_err(|e| format!("cannot run {function}: {e}"))?;
+        .collect()
+}
+
+/// The result, as Heather would write it.
+fn shown(function: &str, compiled: &Compiled<'_>, answer: Option<Answer>) -> Result<String, String> {
     let Some(answer) = answer else {
         let tested: Vec<_> = compiled.params.iter().filter(|p| p.passed.is_empty()).map(|p| format!("`{}`", p.text)).collect();
         return Err(format!("{function} stopped, because {} not hold for these arguments.", match &tested[..] { [one] => format!("{one} does"), all => format!("one of {} does", all.join(", ")) }))
     };
-    let (way, mut words) = answer.words(compiled.ways.len());
-    let shown = compiled.ways.get(way).and_then(|(name, types)| {
+    let mut words = answer.words();
+    // If there are several ways to return, the first word says which one it was.
+    let way = if compiled.ways.len() == 1 { Some(0) } else { words.next().and_then(|n| usize::try_from(n).ok()) };
+    let shown = way.and_then(|way| compiled.ways.get(way)).and_then(|(name, types)| {
         let values = types.iter().map(|ty| ty.show(&mut words, &answer)).collect::<Option<Vec<_>>>()?;
         Some(match (&name[..], &values[..]) {
             ("", [value]) => value.clone(),

@@ -108,12 +108,13 @@ namespace Native {
             }
         }
 
-        // A rule, and what it needs for each argument of its operation.
+        // A rule, its name, and what it needs for each argument of its operation.
         record Entry(p: Property) {
+            name: List<u8>,
             needs: List<Need>,
             rule: Rule(p)
         }
 
-        fn Equation::entry(e: Equation, p: Property) → Entry(p) { Entry::mk(needs_of(e.known, e.vars, takes(e.top), e.args), e.rule(p)) }
+        fn Equation::entry(e: Equation, p: Property) → Entry(p) { Entry::mk(e.name, needs_of(e.known, e.vars, takes(e.top), e.args), e.rule(p)) }
     }
 }

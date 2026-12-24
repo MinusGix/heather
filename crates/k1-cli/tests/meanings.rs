@@ -98,9 +98,8 @@ fn what_is_private_serves_its_own_module_only() {
 }
 
 /// A module has its own instances and those of its imports. `u` stays 7 beside
-/// a module with another instance, also when an importer has a mistake. Then
-/// all imports are loaded a second time, and `u` was 9 there: "import changed
-/// during replay" stood in the place of the mistake.
+/// a module with another instance, also when an importer has a mistake. That
+/// used to load all imports a second time, where `u` was 9.
 #[test]
 fn instances_come_from_the_imports_only() {
     wrong_projects("instances", &[
@@ -134,7 +133,7 @@ fn a_private_rule_serves_its_own_module_only() {
     wrong_projects("private-theorem", &[&rules("", "priv ")], &[(last, alone)]);
 }
 
-/// The default of an argument is elaborated again for importers.
+/// The default of an argument means the same for importers.
 #[test]
 fn a_default_means_what_it_meant_in_its_module() {
     let a = "class C<A> { c: A → Nat }

@@ -1,7 +1,8 @@
 // A whole program that asks Linux to write "Hello!\n" and then to end it. The code is bytes that the full
 // model decodes. This file is ours.
-import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::bool::{ impossible_tf };
 import std::core::loop::{ chain, flip };
+import std::data::list::list;
 import std::num;
 import std::world::linux::{ Send };
 import x86::Arith::Scalar;
@@ -25,17 +26,19 @@ import x86::Thread::Assumptions;
 import x86::Thread::Compare;
 import x86::Thread::Conversation;
 import x86::Thread::Encoded;
-import x86::Thread::Ends::{ Views };
 import x86::Thread::Features;
 import x86::Thread::Linux;
 import x86::Thread::Outside;
 import x86::Thread::Path;
 import x86::Thread::Placed;
+import x86::Thread::Proceeds;
 import x86::Thread::Program;
 import x86::Thread::Steps::{ Eventually };
 import x86::Thread::SysCall;
 import x86::Thread::SysCallRuns;
+import x86::Thread::SystemCalls;
 import x86::Thread::Talks;
+import x86::Thread::WholeRun;
 import x86::Thread::Theorem::{ Stands };
 import x86::Thread::Tree::{ Rights, Linear };
 import x86::Thread::View;
@@ -64,12 +67,16 @@ namespace Hello {
 
     theorem right: Code::RightWith(features, code) { Code::encoded(features, code, Refl()) }
 
-    // What it asks for after the calls `h`.
-    fn Says(h: History, s: Sight) → Sort {
-        match h {
-            Nil => Linux::Sight::request(s) = Linux::Request::write(bv(1, 64), text),
-            Cons(_, Nil) => Linux::Sight::request(s) = Linux::Request::exit(bv(0, 64)),
-            _ => Empty
+    // The same program in Heather.
+    fn main<F: Send>(out: &mut F) {
+        let _ := out.send(b"Hello!\n");
+    }
+
+    // It asks for the same, whatever the answers are.
+    theorem source(answers: List<Linux::Reply>): Program::asks(main, answers) = [Linux::Request::write(bv(1, 64), text), Linux::Request::exit(bv(0, 64))] {
+        match answers {
+            Nil => Refl(),
+            Cons(_, _) => Refl()
         }
     }
 
@@ -113,53 +120,40 @@ namespace Hello {
         }
     }
 
-    // After the answer to `write`, whatever it is, the program ends.
-    theorem ends({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), write: Answered, v: View, at: v.rip = base + bv(24, 64)): Talks(Rights::using(own, features), Linux::kernel(Rights::using(own, features)), Says, λ _ _ => Empty, [write], v) {
-        Talks::runs([write], v, Exits(base), to_exit(p, v, at), λ w e => {
-            have listed: Linux::service(w.gpr.rax) = Some(Linux::Service(number = 231, fills = Linux::Fills::nothing, returns = false)) := eq_subst_l(λ(x: Bits(64)) => Linux::service(x) = Some(Linux::Service(number = 231, fills = Linux::Fills::nothing, returns = false)), e.rax, Refl());
-            Talks::asks([write], w, calls_at(p, w, Inr(e.rip)), Linux::Known(call = _, listed = listed, room = λ _ none => impossible_ft(none)), λ s sees => chain(Linux::exits(sees, e.rax), map_eq(Linux::Request::exit, _, _, e.rdi)), λ w' _ _ answers _ _ => false_elim(impossible_ft((answers(_, listed)).returns)))
+    // From its first byte the program makes the calls of `main`, whatever the answers are.
+    theorem works({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), v: View, start: v.rip = base, given: Given(own, base, v.mem), answers: Nat → List<Linux::Reply>): Proceeds(Rights::using(own, features), Program::whose, λ _ _ => Empty, Program::Asked(main, answers), World::start(answers), v) {
+        let write := Linux::Request::write(bv(1, 64), text);
+        let exit := Linux::Request::exit(bv(0, 64));
+        let before := World::start(answers);
+        let after := World::ask(before, 0, write);
+        have first: (after(0)).asked = [write] := World::asks_one(before(0), write);
+        have both: (World::ask(after, 0, exit)(0)).asked = [write, exit] := chain(World::asks_one(after(0), exit), map_eq(λ(asked: List<Linux::Request>) => asked ++ [exit], _, _, first));
+        Proceeds::runs(before, v, Writes(v, base), to_write(p, v, start), λ w h => {
+            let writing: Linux::Writing(Rights::using(own, features), w, bv(1, 64), text) := Linux::Writing(here = calls_at(p, w, Inl(h.rip)), number = h.rax, file = h.rdi, size = map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, h.rdx), text = there(given, w, h));
+            Proceeds::writes(writing, λ _ => ⟨[exit], chain(source(answers(0)), map_eq(λ(asked: List<Linux::Request>) => asked ++ [exit], _, _, flip(first)))⟩, λ a rest is u => {
+                let w' := Linux::behind(w, Linux::Service::write, a, u);
+                have back: w'.rip = base + bv(24, 64) := chain(map_eq(λ(a: Linear) => a + bv(2, 64), _, _, h.rip), Linear::plus_plus(base, 22, 2));
+                Proceeds::runs(after, w', Exits(base), to_exit(p, w', back), λ w e => Proceeds::exits(Linux::Exiting(here = calls_at(p, w, Inr(e.rip)), number = e.rax, status = e.rdi), λ _ => ⟨Nil, chain(source(answers(0)), flip(chain(append_nil(_), both)))⟩))
+            })
         })
-    }
-
-    // From its first byte the program asks to write the text, and after any answer it asks to end.
-    theorem works({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), v: View, start: v.rip = base, given: Given(own, base, v.mem)): Talks(Rights::using(own, features), Linux::kernel(Rights::using(own, features)), Says, λ _ _ => Empty, Nil, v) {
-        Talks::runs(Nil, v, Writes(v, base), to_write(p, v, start), λ w h => {
-            have listed: Linux::service(w.gpr.rax) = Some(Linux::Service(number = 1, fills = Linux::Fills::nothing, returns = true)) := eq_subst_l(λ(x: Bits(64)) => Linux::service(x) = Some(Linux::Service(number = 1, fills = Linux::Fills::nothing, returns = true)), h.rax, Refl());
-            Talks::asks(Nil, w, calls_at(p, w, Inl(h.rip)), Linux::Known(call = _, listed = listed, room = λ _ none => impossible_ft(none)), λ s sees => chain(Linux::writes(sees, text, h.rax, map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, h.rdx), there(given, w, h)), map_eq(λ(x: Bits(64)) => Linux::Request::write(x, text), _, _, h.rdi)), λ w' s s' answers _ _ => ends(p, Answered(asked = s, answer = s'), w', chain((answers(_, listed)).rip, chain(map_eq(λ(a: Linear) => a + bv(2, 64), _, _, h.rip), Linear::plus_plus(base, 22, 2)))))
-        })
-    }
-
-    // The same program in Heather.
-    fn main<F: Send>(out: &mut F) {
-        let _ := out.send(b"Hello!\n");
-    }
-
-    // The machine code asks for what this one asks for.
-    theorem as_source(h: History, s: Sight, says: Says(h, s)): Program::Says(main, h, s) {
-        match h generalizing (says) {
-            Nil => map_eq(λ(r: Linux::Request) => Some(r), _, _, flip(says)),
-            Cons(write, before) => match before generalizing (says) {
-                Nil => map_eq(λ(r: Linux::Request) => Some(r), _, _, flip(says)),
-                Cons(_, _) => false_elim(says)
-            }
-        }
     }
 
     // A program that ends without a word isn't this one.
     theorem not_silent(s: Sight, silent: Linux::Sight::request(s) = Linux::Request::exit(bv(0, 64))): ¬Program::Says(main, Nil, s) {
-        let writes := λ(r: Option<Linux::Request>) => match r {
-            Some(r) => match r {
-                Linux::Request::write(_, _) => true,
-                _ => false
-            },
-            None => false
+        let is_write := λ(asked: List<Linux::Request>) => match asked {
+            Cons(Linux::Request::write(_, _), _) => true,
+            _ => false
         };
-        λ says => impossible_tf(chain(map_eq(writes, _, _, says), map_eq(λ(r: Linux::Request) => writes(Some(r)), _, _, silent)))
+        λ says => match says {
+            ⟨rest, all⟩ => {
+                rw(silent) in all;
+                impossible_tf(map_eq(is_write, _, _, all))
+            }
+        }
     }
 
-    // On the full machine, in every run where the thread is undisturbed and Linux does as assumed: whatever
-    // the calls so far, each was the one that `out.send(b"Hello!\n")` makes next, with the answers before
-    // it. And the thread gets to the next one.
+    // On the full machine, in every run where the thread is undisturbed and Linux does as assumed: its calls are
+    // those that `out.send(b"Hello!\n")` makes and then the end of the program, and it gets to each of them.
     theorem on_machine(
         { n: Nat }, { cfg: Config(n) }, { own: Rights },
         { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) },
@@ -170,9 +164,8 @@ namespace Hello {
         { calls: History }, { u: Nat },
         made: Made(n, cfg, Rights::using(own, features), run, calm, t, calls, u),
     ):
-        Pair<AsSaid(Program::Says(main), calls), AsksNext(n, cfg, Rights::using(own, features), run, calm, Program::Says(main), calls, u)>
+        AsksNext(n, cfg, Rights::using(own, features), run, calm, Program::Says(main), calls, u)
     {
-        let mine := Rights::using(own, features);
-        calls_of_a_run(cfg, mine, run, calm, Linux::kernel(mine), linux, Refl(), Program::Says(main), λ _ _ => Empty, λ _ _ no => false_elim(no), t, v, at, Talks::allow(as_source, works(p, v, Refl(), given)), calls, u, made)
+        calls_of_main(linux, Refl(), main, at, works(p, v, Refl(), given), made)
     }
 }

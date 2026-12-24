@@ -1,6 +1,6 @@
 ---
 title: An import can take away the test of a precondition in an object file
-status: open
+status: closed
 labels: [native,compiler,elaborator]
 area: heather-in-heather
 created: 2026-12-24
@@ -39,3 +39,5 @@ still lose a test in this way. The same import also changes `a < b` on words: [[
 - A test that can't be made with one instance is tried with the others for the same proposition, or a type's own `Decide` instance comes before the one
   from `Compare`.
 - `heather build` says why a precondition that has a `Decide` instance isn't tested.
+
+**Solved** on 2026-12-24, both points: [[build-finds-other-instances]] says how.

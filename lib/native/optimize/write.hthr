@@ -155,6 +155,17 @@ namespace Native {
 
         theorem jump_ends(D: Does(), os: Ways(), ts: Scope(), us: List<Ty>, l: In<List<Ty>>(os, us), ns: List<Nat>, e: Env(ts), Q: Left(os) → Sort, v: Vals(us), a: HeldAll(e.vals, us)(ns, v), k: Q(leave(os, us, l)(v))): Ends(D, os, ts, jump_at(os, ts, us, l, ns))(e, Q) { with_places_ends(D, os, ts, us, ns, _, e, Q, v, a, |_, q| ⟨leave(os, us, l)(v), (mapped(leave(os, us, l), q), k)⟩) }
 
+        // Whether this is label number `n`.
+        fn is_label(outs: Ways(), us: List<Ty>, l: In<List<Ty>>(outs, us)) → Nat → Bool {
+            match l {
+                here(_, _) => |n| same(n, 0),
+                there(_, _, _, _) with (ih) => |n| match n {
+                    Zero => false,
+                    Succ(n) => ih(n)
+                }
+            }
+        }
+
         // ## Tests
         fn branch_at(os: Ways(), ts: Scope(), n: Nat, yes, no: Code(os, ts)) → Code(os, ts) { with_places(os, ts, [Ty::bit], [n], |xs| Code::branch(os, ts, xs.fst, yes, no)) }
 

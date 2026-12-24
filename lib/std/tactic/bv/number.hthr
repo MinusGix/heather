@@ -127,7 +127,7 @@ namespace BvDecide {
 
     fn minus_of → Nat → Nat → Nat { sub }
 
-    fn times_of → Nat → Nat → Nat { mul }
+    fn times_of → Nat → Nat → Nat { |a, b: Nat| mul(a, b) }
 
     fn over_of → Nat → Nat → Nat { div }
 

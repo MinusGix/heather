@@ -81,7 +81,7 @@ namespace Native {
 
     struct BufShows(at_: Nat → Range, w: Width, b: Buf, xs: List<BitVec(bits(w))>, s: Mach) {
         size: arg_value(s, b.size) = BitVec::ofNat(len(xs)),
-        lies: Lies(w, s.mem, at_(b.area), arg_value(s, b.ptr), xs)
+        lies: Lies(w, s.mem.bytes, at_(b.area), arg_value(s, b.ptr), xs)
     }
 
     // ## Descriptions
@@ -113,11 +113,20 @@ namespace Native {
         }
     }
 
+    fn ThingShows(j: Lent, v: Thing, d: Desc, s: Mach) → Sort {
+        match d {
+            thing(k, _) => Pair<k = j, s.mem.world(Lent::number(k)) = v>,
+            gone => Unit,
+            _ => Empty
+        }
+    }
+
     fn Shows(area: Nat → Range, t: Ty) → Val(t) → Desc → Mach → Sort {
         match t {
             word(w) => λ v d s => WordShows(w, v, d, s),
             bit => λ v d s => BitShows(v, d, s),
-            buffer(w) => λ v d s => BufferShows(area, w, v, d, s)
+            buffer(w) => λ v d s => BufferShows(area, w, v, d, s),
+            thing(j) => λ v d s => ThingShows(j, v, d, s)
         }
     }
 
@@ -130,31 +139,36 @@ namespace Native {
     theorem shown_now(area: Nat → Range, n: Nat, t: Ty, v: Val(t), d: Desc, s: Mach, h: Stays(area, n, t, v, d, s)): Shows(area, t)(v)(d)(s) { h(s.at, λ k _ => Refl()) }
 
     // ## When memory changes
-    // Nothing changed but buffers that the routine may write to.
-    fn OnlyMay({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), m, m': Bytewise) → Sort { (a: Linear) → ((i: Nat) → may(i) = true → Range::Has(A.at_(i), a) → Empty) → m'(a) = m(a) }
+    // Nothing changed but buffers and things that the routine may change.
+    struct OnlyMay(own: Rights, f: Frame(own), may: Nat → Bool, A: Areas(own, f, may), m, m': Memory) {
+        bytes: (a: Linear) → ((i: Nat) → may(i) = true → Range::Has(A.at_(i), a) → Empty) → m'.bytes(a) = m.bytes(a),
+        things: (k: Lent) → may(Lent::area(k)) = false → m'.world(Lent::number(k)) = m.world(Lent::number(k))
+    }
 
     // Of the buffers with numbers below `next`, only those in `areas` changed. And nothing
     // changed but buffers that the routine may write to.
-    struct Wrote(own: Rights, f: Frame(own), may: Nat → Bool, A: Areas(own, f, may), who: Nat → Nat, next: Nat, areas: List<Nat>, m, m': Bytewise) {
-        others: (j: Nat) → j < next → within(j, areas) = false → Bytewise::Agree(m', m, A.at_(who(j))),
-        outside: OnlyMay(A, m, m')
+    struct Wrote(own: Rights, f: Frame(own), may: Nat → Bool, A: Areas(own, f, may), who: Nat → Nat, next: Nat, areas: List<Nat>, m, m': Memory) {
+        others: (j: Nat) → j < next → within(j, areas) = false → Bytewise::Agree(m'.bytes, m.bytes, A.at_(who(j))),
+        things: (k: Lent) → within(Lent::area(k), areas) = false → m'.world(Lent::number(k)) = m.world(Lent::number(k)),
+        outside: OnlyMay(own, f, may, A, m, m')
     }
 
     theorem lies_same(w: Width, m, m': Bytewise, r: Range, p: Bits(64), xs: List<BitVec(bits(w))>, h: Lies(w, m, r, p, xs), g: Bytewise::Agree(m', m, r)): Lies(w, m', r, p, xs) { Lies::mk(h.small, h.inside, λ i below => chain(Bytewise::same_word(m', m, bits(w), bytes_of(w), (element(w, p, i)).start, λ a in_ => g(a, h.inside(i, below, a, in_))), h.words(i, below))) }
 
     theorem in_stock({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), a: Linear, h: Range::Has(Range::mk(home_of(A), len(A.constants)), a)): Range::Has(A.at_(0), a) { eq_subst_l(λ(n: Nat) => Bits::toNat(BitVec::sub(a, home_of(A))) < n, A.full, h) }
 
-    theorem stocked_later({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, areas: List<Nat>, m, m': Bytewise, mem: Wrote(own, f, may, A, who, next, areas, m, m'), h: Stocked(A, m)): Stocked(A, m') { λ i small => chain(mem.outside(_, λ j on bad => A.fixed(_, in_stock(A, _, Range::at(home_of(A), _, i, small)), (A.writes(j, on)).fst(_, bad))), h(i, small)) }
+    theorem stocked_later({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, areas: List<Nat>, m, m': Memory, mem: Wrote(own, f, may, A, who, next, areas, m, m'), h: Stocked(A, m.bytes)): Stocked(A, m'.bytes) { λ i small => chain(mem.outside.bytes(_, λ j on bad => A.fixed(_, in_stock(A, _, Range::at(home_of(A), _, i, small)), (A.writes(j, on)).fst(_, bad))), h(i, small)) }
 
     // The area that a description is about didn't change.
-    fn Untouched(area: Nat → Range, d: Desc, m, m': Bytewise) → Sort {
+    fn Untouched(area: Nat → Range, d: Desc, m, m': Memory) → Sort {
         match d {
-            buffer(b) => Bytewise::Agree(m', m, area(b.area)),
+            buffer(b) => Bytewise::Agree(m'.bytes, m.bytes, area(b.area)),
+            thing(k, _) => m'.world(Lent::number(k)) = m.world(Lent::number(k)),
             _ => Unit
         }
     }
 
-    theorem shows_later(area: Nat → Range, t: Ty, v: Val(t), d: Desc, at_: Nat → Bits(64), m, m': Bytewise, h: Shows(area, t)(v)(d)(Mach::mk(at_, m)), g: Untouched(area, d, m, m')): Shows(area, t)(v)(d)(Mach::mk(at_, m')) {
+    theorem shows_later(area: Nat → Range, t: Ty, v: Val(t), d: Desc, at_: Nat → Bits(64), m, m': Memory, h: Shows(area, t)(v)(d)(Mach::mk(at_, m)), g: Untouched(area, d, m, m')): Shows(area, t)(v)(d)(Mach::mk(at_, m')) {
         match t generalizing (v, h) {
             word(w) => match d generalizing (h) {
                 word(a) => match a generalizing (h) {
@@ -173,11 +187,15 @@ namespace Native {
                 _ => h
             },
             buffer(w) => match d generalizing (h, g) {
-                buffer(b) => BufShows::mk(h.size, lies_same(w, m, m', area(b.area), _, v, h.lies, g)),
+                buffer(b) => BufShows::mk(h.size, lies_same(w, m.bytes, m'.bytes, area(b.area), _, v, h.lies, g)),
                 changed(a) => match a generalizing (h) {
                     at_(_) => h,
                     imm(_) => h
                 },
+                _ => h
+            },
+            thing(_) => match d generalizing (h, g) {
+                thing(_, _) => (h.fst, chain(g, h.snd)),
                 _ => h
             }
         }
@@ -257,29 +275,44 @@ namespace Native {
 
     theorem part_below(k, a, m, n: Nat, h: a < m, g: k + m <= n): k + a < n { by omega }
 
-    // A table that is among the constants, as a buffer.
-    theorem constant_lies({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), w: Width, xs: List<BitVec(bits(w))>, m: Bytewise, k: Nat, h: Stocked(A, m), at_: Part_of(table_bytes(w, xs), A.constants, k)): Lies(w, m, A.at_(0), constant_at(home_of(A), k), xs) {
-        let n := len(A.constants);
+    // A table that is among bytes in memory, as a buffer.
+    theorem table_lies(w: Width, xs: List<BitVec(bits(w))>, m: Bytewise, home: Linear, all: List<BitVec(8)>, few: len(all) < pow(2, 64), h: (i: Nat) → i < len(all) → m(constant_at(home, i)) = word_at(all, i), k: Nat, at_: Part_of(table_bytes(w, xs), all, k)): Lies(w, m, Range::mk(home, len(all)), constant_at(home, k), xs) {
+        let n := len(all);
         have size: len(table_bytes(w, xs)) = bytes_of(w) * len(xs) := table_size(w, xs);
         have fits: k + bytes_of(w) * len(xs) <= n := eq_subst_r(λ(a: Nat) => k + a <= n, size, at_.fits);
-        Lies::mk(part_small(k, _, n, _, fits, A.few), λ i below a in_ => in_stock(A, a, Range::part(home_of(A), n, k + bytes_of(w) * i, bytes_of(w), table_fits(k, _, _, _, n, element_below(w, i, len(xs), below), fits), a, eq_subst_r(λ(p: Linear) => Range::Has(Range::mk(p, bytes_of(w)), a), joined_offset(home_of(A), k, bytes_of(w) * i), in_))), λ i below => word_of_bytes(m, bits(w), bytes_of(w), _, word_at(xs, i), match w {
+        Lies::mk(part_small(k, _, n, _, fits, few), λ i below a in_ => Range::part(home, n, k + bytes_of(w) * i, bytes_of(w), table_fits(k, _, _, _, n, element_below(w, i, len(xs), below), fits), a, eq_subst_r(λ(p: Linear) => Range::Has(Range::mk(p, bytes_of(w)), a), joined_offset(home, k, bytes_of(w) * i), in_)), λ i below => word_of_bytes(m, bits(w), bytes_of(w), _, word_at(xs, i), match w {
             w8 => Refl(),
             w16 => Refl(),
             w32 => Refl(),
             w64 => Refl()
         }, λ j small => {
             have inside: bytes_of(w) * i + j < bytes_of(w) * len(xs) := byte_below(w, i, j, len(xs), below, small);
-            have goes: BitVec::add((element(w, constant_at(home_of(A), k), i)).start, BitVec::ofNat(j)) = constant_at(home_of(A), k + (bytes_of(w) * i + j)) := chain(joined_offset(constant_at(home_of(A), k), bytes_of(w) * i, j), joined_offset(home_of(A), k, bytes_of(w) * i + j));
+            have goes: BitVec::add((element(w, constant_at(home, k), i)).start, BitVec::ofNat(j)) = constant_at(home, k + (bytes_of(w) * i + j)) := chain(joined_offset(constant_at(home, k), bytes_of(w) * i, j), joined_offset(home, k, bytes_of(w) * i + j));
             chain(map_eq(m, _, _, goes), chain(h(k + (bytes_of(w) * i + j), part_below(k, _, _, n, inside, fits)), chain(at_.same_(bytes_of(w) * i + j, eq_subst_l(λ(a: Nat) => bytes_of(w) * i + j < a, size, inside)), table_byte(w, xs)(i, j, below, small))))
         }))
+    }
+
+    // The number of a buffer means something, and its version isn't later than the last one.
+    fn NotOld(next: Nat, now: Versions(), d: Desc) → Sort {
+        match d {
+            buffer(b) => Pair<b.version <= version_of(now, b.area), b.area < next>,
+            thing(k, version) => version <= version_of(now, Lent::area(k)),
+            _ => Unit
+        }
+    }
+
+    // The same for one that is among the constants.
+    theorem constant_lies({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), w: Width, xs: List<BitVec(bits(w))>, m: Bytewise, k: Nat, h: Stocked(A, m), at_: Part_of(table_bytes(w, xs), A.constants, k)): Lies(w, m, A.at_(0), constant_at(home_of(A), k), xs) {
+        let l := table_lies(w, xs, m, home_of(A), A.constants, A.few, h, k, at_);
+        Lies::mk(l.small, λ i below a in_ => in_stock(A, a, l.inside(i, below, a, in_)), l.words)
     }
 
     // ## Everything in scope
     struct Rel(own: Rights, f: Frame(own), may: Nat → Bool, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n: Nat, ts: Scope(), ds: Table<Desc>, now: Versions(), e: Env(ts), s: Mach) {
         size: ds.size = ts.size,
         shows: (k: Nat) → (v: Value) → Table::get(e.vals, k) = Some(v) → Stays(under(A, who), n, v.ty, v.val, desc_at(ds, now, k), s),
-        older: (k: Nat) → (b: Buf) → Table::get(ds, k) = Some(Desc::buffer(b)) → Pair<b.version <= version_of(now, b.area), b.area < next>,
-        stocked: Stocked(A, s.mem)
+        older: (k: Nat) → NotOld(next, now, or_gone(Table::get(ds, k))),
+        stocked: Stocked(A, s.mem.bytes)
     }
 
     // ## Versions
@@ -302,11 +335,11 @@ namespace Native {
         }
     }
 
-    theorem fresh_older(now, now': Versions(), areas: List<Nat>, h: Newer(now, now', areas), b: Buf, old: b.version <= version_of(now, b.area), fresh: same(b.version, version_of(now', b.area)) = true): Pair<within(b.area, areas) = false, same(b.version, version_of(now, b.area)) = true> {
+    theorem still_older(now, now': Versions(), areas: List<Nat>, h: Newer(now, now', areas), area, version: Nat, old: version <= version_of(now, area), fresh: same(version, version_of(now', area)) = true): Pair<within(area, areas) = false, same(version, version_of(now, area)) = true> {
         let v := same_sound(_, _, fresh);
-        match bool_dec(within(b.area, areas)) {
-            Inl(yes) => false_elim(too_new(_, _, _, h.more(b.area, yes), old, v)),
-            Inr(no) => (no, chain(map_eq(λ(k: Nat) => same(b.version, k), _, _, flip(h.same_(b.area, no))), fresh))
+        match bool_dec(within(area, areas)) {
+            Inl(yes) => false_elim(too_new(_, _, _, h.more(area, yes), old, v)),
+            Inr(no) => (no, chain(map_eq(λ(k: Nat) => same(version, k), _, _, flip(h.same_(area, no))), fresh))
         }
     }
 
@@ -331,33 +364,16 @@ namespace Native {
 
     theorem below_then(n: Nat, a, b, c: Nat → Bits(64), h: Below(n, a, b), g: Below(n, b, c)): Below(n, a, c) { λ k low => chain(g(k, low), h(k, low)) }
 
-    // The number of a buffer means something, and its version isn't later than the last one.
-    fn NotOld(next: Nat, now: Versions(), d: Desc) → Sort {
-        match d {
-            buffer(b) => Pair<b.version <= version_of(now, b.area), b.area < next>,
-            _ => Unit
-        }
-    }
-
     theorem gone_shows(area: Nat → Range, t: Ty, v: Val(t), s: Mach): Shows(area, t)(v)(Desc::gone)(s) {
         match t generalizing (v) {
             word(_) => (),
             bit => (),
-            buffer(_) => ()
+            buffer(_) => (),
+            thing(_) => ()
         }
     }
 
-    theorem not_old(next: Nat, now: Versions(), o: Option<Desc>, h: (b: Buf) → o = Some(Desc::buffer(b)) → Pair<b.version <= version_of(now, b.area), b.area < next>): NotOld(next, now, or_gone(o)) {
-        match o generalizing (h) {
-            None => (),
-            Some(d) => match d generalizing (h) {
-                buffer(b) => h(b, Refl()),
-                _ => ()
-            }
-        }
-    }
-
-    theorem size_shows(area: Nat → Range, t: Ty, v: Val(t), b: Buf, at_: Nat → Bits(64), m, m': Bytewise, h: Shows(area, t)(v)(Desc::buffer(b))(Mach::mk(at_, m))): Shows(area, t)(v)(Desc::changed(b.size))(Mach::mk(at_, m')) {
+    theorem size_shows(area: Nat → Range, t: Ty, v: Val(t), b: Buf, at_: Nat → Bits(64), m, m': Memory, h: Shows(area, t)(v)(Desc::buffer(b))(Mach::mk(at_, m))): Shows(area, t)(v)(Desc::changed(b.size))(Mach::mk(at_, m')) {
         match t generalizing (v, h) {
             word(_) => false_elim(h),
             bit => false_elim(h),
@@ -366,7 +382,8 @@ namespace Native {
                     at_(_) => h.size,
                     imm(_) => h.size
                 }
-            }
+            },
+            thing(_) => false_elim(h)
         }
     }
 
@@ -374,6 +391,13 @@ namespace Native {
         match c {
             true => h,
             false => λ at' k => size_shows(area, t, v, b, at', s.mem, s.mem, h(at', k))
+        }
+    }
+
+    theorem or_gone_shown(area: Nat → Range, n: Nat, t: Ty, v: Val(t), d: Desc, s: Mach, h: Stays(area, n, t, v, d, s), c: Bool): Stays(area, n, t, v, way(c, d, Desc::gone), s) {
+        match c {
+            true => h,
+            false => λ _ _ => gone_shows(area, t, v, _)
         }
     }
 
@@ -388,6 +412,7 @@ namespace Native {
     theorem shown_fresh(area: Nat → Range, n: Nat, t: Ty, v: Val(t), d: Desc, now: Versions(), s: Mach, h: Stays(area, n, t, v, d, s)): Stays(area, n, t, v, fresh_desc(now, d), s) {
         match d generalizing (h) {
             buffer(b) => or_changed_shown(area, n, t, v, b, s, h, same(b.version, version_of(now, b.area))),
+            thing(k, version) => or_gone_shown(area, n, t, v, _, s, h, same(version, version_of(now, Lent::area(k)))),
             _ => h
         }
     }
@@ -404,7 +429,7 @@ namespace Native {
         match d generalizing (old, h) {
             buffer(b) => match bool_dec(same(b.version, version_of(now', b.area))) {
                 Inl(yes) => {
-                    let g := fresh_older(now, now', areas, newer, b, old.fst, yes);
+                    let g := still_older(now, now', areas, newer, b.area, b.version, old.fst, yes);
                     let was: Stays(under(A, who), n, t, v, Desc::buffer(b), s) := eq_subst_r(λ(c: Bool) => Stays(under(A, who), n, t, v, way(c, Desc::buffer(b), Desc::changed(b.size)), s), g.snd, h);
                     eq_subst_l(λ(c: Bool) => Stays(under(A, who), m, t, v, way(c, Desc::buffer(b), Desc::changed(b.size)), s'), yes, λ at' k => shows_later(under(A, who), t, v, Desc::buffer(b), at', s.mem, s'.mem, was(at', below_then(n, s.at, s'.at, at', at_, below_less(n, m, _, _, le, k))), mem.others(b.area, old.snd, g.fst)))
                 },
@@ -416,18 +441,29 @@ namespace Native {
             asked(a) => λ at' k => shows_later(under(A, who), t, v, Desc::asked(a), at', s.mem, s'.mem, h(at', below_then(n, s.at, s'.at, at', at_, below_less(n, m, _, _, le, k))), ()),
             held(a) => λ at' k => shows_later(under(A, who), t, v, Desc::held(a), at', s.mem, s'.mem, h(at', below_then(n, s.at, s'.at, at', at_, below_less(n, m, _, _, le, k))), ()),
             changed(a) => λ at' k => shows_later(under(A, who), t, v, Desc::changed(a), at', s.mem, s'.mem, h(at', below_then(n, s.at, s'.at, at', at_, below_less(n, m, _, _, le, k))), ()),
+            thing(j, version) => match bool_dec(same(version, version_of(now', Lent::area(j)))) {
+                Inl(yes) => {
+                    let g := still_older(now, now', areas, newer, Lent::area(j), version, old, yes);
+                    have was: Stays(under(A, who), n, t, v, Desc::thing(j, version), s) := eq_subst_r(λ(c: Bool) => Stays(under(A, who), n, t, v, way(c, Desc::thing(j, version), Desc::gone), s), g.snd, h);
+                    eq_subst_l(λ(c: Bool) => Stays(under(A, who), m, t, v, way(c, Desc::thing(j, version), Desc::gone), s'), yes, λ at' k => shows_later(under(A, who), t, v, Desc::thing(j, version), at', s.mem, s'.mem, was(at', below_then(n, s.at, s'.at, at', at_, below_less(n, m, _, _, le, k))), mem.things(j, g.fst)))
+                },
+                Inr(no) => eq_subst_l(λ(c: Bool) => Stays(under(A, who), m, t, v, way(c, Desc::thing(j, version), Desc::gone), s'), no, λ at' k => gone_shows(under(A, who), t, v, _))
+            },
             gone => λ at' k => gone_shows(under(A, who), t, v, _)
         }
     }
 
-    theorem rel_older({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, { A: Areas(own, f, may) }, { who: Nat → Nat }, { next: Nat }, { n: Nat }, { ts: Scope() }, { ds: Table<Desc> }, { now: Versions() }, { e: Env(ts) }, { s: Mach }, h: Rel(own, f, may, A, who, next, n, ts, ds, now, e, s), k: Nat): NotOld(next, now, or_gone(Table::get(ds, k))) { not_old(next, now, Table::get(ds, k), λ b p => h.older(k, b, p)) }
+    theorem older_later(next, next': Nat, more: next <= next', now, now': Versions(), later: (i: Nat) → version_of(now, i) <= version_of(now', i), d: Desc, old: NotOld(next, now, d)): NotOld(next', now', d) {
+        match d generalizing (old) {
+            buffer(b) => (le_trans(_, _, _, old.fst, later(b.area)), lt_of_lt_of_le(_, _, _, old.snd, more)),
+            thing(k, _) => le_trans(_, _, _, old, later(Lent::area(k))),
+            _ => ()
+        }
+    }
 
     // Going on in another state, with some areas changed.
     theorem rel_later({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, { A: Areas(own, f, may) }, { who: Nat → Nat }, { next: Nat }, { n: Nat }, { ts: Scope() }, { ds: Table<Desc> }, { now: Versions() }, { e: Env(ts) }, { s: Mach }, h: Rel(own, f, may, A, who, next, n, ts, ds, now, e, s), now': Versions(), areas: List<Nat>, newer: Newer(now, now', areas), m: Nat, le: n <= m, s': Mach, at_: Below(n, s.at, s'.at), mem: Wrote(own, f, may, A, who, next, areas, s.mem, s'.mem)): Rel(own, f, may, A, who, next, m, ts, ds, now', e, s') {
-        Rel::mk(h.size, λ k v p => desc_later(A, who, next, now, now', areas, newer, n, m, le, v.ty, v.val, or_gone(Table::get(ds, k)), rel_older(h, k), s, s', at_, mem, h.shows(k, v, p)), λ k b p => {
-            let old := h.older(k, b, p);
-            (le_trans(_, _, _, old.fst, newer_le(now, now', areas, newer, b.area)), old.snd)
-        }, stocked_later(A, who, next, areas, s.mem, s'.mem, mem, h.stocked))
+        Rel::mk(h.size, λ k v p => desc_later(A, who, next, now, now', areas, newer, n, m, le, v.ty, v.val, or_gone(Table::get(ds, k)), h.older(k), s, s', at_, mem, h.shows(k, v, p)), λ k => older_later(next, next, le_refl(next), now, now', newer_le(now, now', areas, newer), _, h.older(k)), stocked_later(A, who, next, areas, s.mem, s'.mem, mem, h.stocked))
     }
 
     // The numbers below `next` mean the same as before.
@@ -438,9 +474,10 @@ namespace Native {
             word(_) => h,
             bit => h,
             buffer(w) => match d generalizing (old, h) {
-                buffer(b) => BufShows::mk(h.size, eq_subst_l(λ(r: Range) => Lies(w, s.mem, r, arg_value(s, b.ptr), v), same_(b.area, old.snd), h.lies)),
+                buffer(b) => BufShows::mk(h.size, eq_subst_l(λ(r: Range) => Lies(w, s.mem.bytes, r, arg_value(s, b.ptr), v), same_(b.area, old.snd), h.lies)),
                 _ => h
-            }
+            },
+            thing(_) => h
         }
     }
 
@@ -454,16 +491,28 @@ namespace Native {
     theorem fresh_not_old(next: Nat, now: Versions(), d: Desc, old: NotOld(next, now, d)): NotOld(next, now, fresh_desc(now, d)) {
         match d generalizing (old) {
             buffer(b) => either_not_old(next, now, b, old, same(b.version, version_of(now, b.area))),
+            thing(k, version) => match bool_dec(same(version, version_of(now, Lent::area(k)))) {
+                Inl(yes) => eq_subst_l(λ(c: Bool) => NotOld(next, now, way(c, Desc::thing(k, version), Desc::gone)), yes, old),
+                Inr(no) => eq_subst_l(λ(c: Bool) => NotOld(next, now, way(c, Desc::thing(k, version), Desc::gone)), no, ())
+            },
             _ => ()
         }
     }
 
     // There are more numbers now.
     theorem rel_renamed({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, { A: Areas(own, f, may) }, { who: Nat → Nat }, { next: Nat }, { n: Nat }, { ts: Scope() }, { ds: Table<Desc> }, { now: Versions() }, { e: Env(ts) }, { s: Mach }, h: Rel(own, f, may, A, who, next, n, ts, ds, now, e, s), who': Nat → Nat, next': Nat, more: next <= next', same_: Same_below(next, who, who')): Rel(own, f, may, A, who', next', n, ts, ds, now, e, s) {
-        Rel::mk(h.size, λ k v p at' below => shows_renamed(under(A, who), under(A, who'), v.ty, v.val, desc_at(ds, now, k), _, next, now, fresh_not_old(next, now, _, rel_older(h, k)), λ i small => map_eq(A.at_, _, _, same_(i, small)), h.shows(k, v, p)(at', below)), λ k b p => {
-            let old := h.older(k, b, p);
-            (old.fst, lt_of_lt_of_le(_, _, _, old.snd, more))
-        }, h.stocked)
+        Rel::mk(h.size, λ k v p at' below => shows_renamed(under(A, who), under(A, who'), v.ty, v.val, desc_at(ds, now, k), _, next, now, fresh_not_old(next, now, _, h.older(k)), λ i small => map_eq(A.at_, _, _, same_(i, small)), h.shows(k, v, p)(at', below)), λ k => older_later(next, next', more, now, now, λ i => le_refl(_), _, h.older(k)), h.stocked)
+    }
+
+    theorem old_pushed(next: Nat, now: Versions(), ds: Table<Desc>, d: Desc, old: NotOld(next, now, d), before: (k: Nat) → NotOld(next, now, or_gone(Table::get(ds, k))), k: Nat): NotOld(next, now, or_gone(Table::get(Table::push(ds, d), k))) {
+        have by_: ((o: Option<Desc>) → Table::get(Table::push(ds, d), k) = o → NotOld(next, now, or_gone(o))) := λ o => match o {
+            None => λ _ => (),
+            Some(x) => λ p => match split(k, ds.size, Table::get_below(Table::push(ds, d), k, x, p)) {
+                before(under) => eq_subst_r(λ(o: Option<Desc>) => NotOld(next, now, or_gone(o)), chain(flip(Table::get_older(ds, d, k, under)), p), before(k)),
+                last(at_end) => eq_subst_r(λ(d: Desc) => NotOld(next, now, d), Option::some_inj(_, _, chain(flip(chain(map_eq(λ(k: Nat) => Table::get(Table::push(ds, d), k), _, _, at_end), Table::get_newest(ds, d))), p)), old)
+            }
+        };
+        by_(_, Refl())
     }
 
     // One more value.
@@ -475,10 +524,7 @@ namespace Native {
                 let is_ := Option::some_inj(_, _, chain(flip(Table::get_newest(e.vals, Value::mk(t, v))), eq_subst_r(λ(k: Nat) => Table::get(Table::push(e.vals, Value::mk(t, v)), k) = Some(w), at_end, p)));
                 eq_subst_r(λ(w: Value) => Stays(under(A, who), n, w.ty, w.val, desc_at(Table::push(ds, d), now, k), s), is_, eq_subst_l(λ(o: Option<Desc>) => Stays(under(A, who), n, t, v, fresh_desc(now, or_gone(o)), s), chain(map_eq(λ(k: Nat) => Table::get(Table::push(ds, d), k), _, _, chain(at_end, flip(sizes))), Table::get_newest(ds, d)), shown_fresh(under(A, who), n, t, v, d, now, s, new)))
             }
-        }, λ k b p => match split(k, ds.size, Table::get_below(Table::push(ds, d), k, Desc::buffer(b), p)) {
-            before(under) => h.older(k, b, chain(flip(Table::get_older(ds, d, k, under)), p)),
-            last(at_end) => eq_subst_l(λ(d: Desc) => NotOld(next, now, d), Option::some_inj(_, _, chain(flip(p), chain(map_eq(λ(k: Nat) => Table::get(Table::push(ds, d), k), _, _, at_end), Table::get_newest(ds, d)))), old)
-        }, h.stocked)
+        }, λ k => old_pushed(next, now, ds, d, old, h.older, k), h.stocked)
     }
 
     // ## Operands

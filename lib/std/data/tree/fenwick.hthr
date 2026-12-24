@@ -30,15 +30,9 @@ import std::tactic::ground;
 
 // On words these are `j & (j + 1)` and `i | (i + 1)`.
 namespace FenwickTree {
-    // workaround: [[nat-times-sealed-in-refl]]. `2 * n` would do for `nat_twice(n)`.
-    fn start(j: ℕ) → ℕ decreases j { if j % 2 = 1 { nat_twice(start(j / 2)) } else { j } }
+    fn start(j: ℕ) → ℕ decreases j { if j % 2 = 1 { 2 * start(j / 2) } else { j } }
 
-    fn next(i: ℕ) → ℕ decreases i { if i % 2 = 1 { nat_twice(next(i / 2)) + 1 } else { i + 1 } }
-
-    theorem twice(n: ℕ): nat_twice(n) = 2 * n {
-        have sum: n + n = 2 * n := by omega;
-        sum
-    }
+    fn next(i: ℕ) → ℕ decreases i { if i % 2 = 1 { 2 * next(i / 2) + 1 } else { i + 1 } }
 
     theorem half_even(a: ℕ): (2 * a) / 2 = a ∧ ¬((2 * a) % 2 = 1) {
         let ⟨half, rest⟩ := Nat::div_mod_unique(n := 2 * a, d := 2, q := a, r := 0, by omega, by omega);
@@ -49,11 +43,11 @@ namespace FenwickTree {
 
     theorem start_even(a: ℕ): start(2 * a) = 2 * a { trans(_, _, _, start_eq(2 * a), Condition::skipped((half_even(a)).right)) }
 
-    theorem start_odd(a: ℕ): start(2 * a + 1) = 2 * start(a) { trans(_, _, _, start_eq(2 * a + 1), trans(_, _, _, Condition::taken((half_odd(a)).right), by rw((half_odd(a)).left, twice(start(a))))) }
+    theorem start_odd(a: ℕ): start(2 * a + 1) = 2 * start(a) { trans(_, _, _, start_eq(2 * a + 1), trans(_, _, _, Condition::taken((half_odd(a)).right), by rw((half_odd(a)).left))) }
 
     theorem next_even(b: ℕ): next(2 * b) = 2 * b + 1 { trans(_, _, _, next_eq(2 * b), Condition::skipped((half_even(b)).right)) }
 
-    theorem next_odd(b: ℕ): next(2 * b + 1) = 2 * next(b) + 1 { trans(_, _, _, next_eq(2 * b + 1), trans(_, _, _, Condition::taken((half_odd(b)).right), by rw((half_odd(b)).left, twice(next(b))))) }
+    theorem next_odd(b: ℕ): next(2 * b + 1) = 2 * next(b) + 1 { trans(_, _, _, next_eq(2 * b + 1), trans(_, _, _, Condition::taken((half_odd(b)).right), by rw((half_odd(b)).left))) }
 
     theorem even_or_odd(n: ℕ): (∃ a: ℕ, n = 2 * a) ∨ (∃ a: ℕ, n = 2 * a + 1) {
         let parts := Nat::div_add_mod(n, 2);

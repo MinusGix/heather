@@ -24,6 +24,13 @@ namespace Native {
         namespace Graph {
             fn known_bit(p: Property, G: Graph(p), n: Nat) → Option<Bool> { p.only(Ty::bit, known_of(p, Ty::bit, Table::get(G.classes, root(p, G, n)))) }
 
+            fn all_known_true(p: Property, G: Graph(p), ns: List<Nat>) → Bool {
+                match ns {
+                    Nil => true,
+                    Cons(n, _) with (ih) => Bool::and(is_true(known_bit(p, G, n)), ih)
+                }
+            }
+
             fn has_type(p: Property, u: Ty, c: Option<Class(p)>) → Bool {
                 match c {
                     None => false,
@@ -180,7 +187,8 @@ namespace Native {
             match t {
                 bit => |v| v,
                 word(_) => |_| false,
-                buffer(_) => |_| false
+                buffer(_) => |_| false,
+                thing(_) => |_| false
             }
         }
 

@@ -1,0 +1,223 @@
+// A part of a program by itself: the same code, with only the labels that it is left. That
+// works if it jumps to no other one, and does nothing but give its values.
+import std::core;
+import std::core::loop;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::move;
+import self::graph;
+import self::join;
+import self::write;
+
+namespace Native {
+    namespace Optimize {
+        // Of the labels `outs`, those that are left, as they are seen from `ps`.
+        fn LeftOver(ps, outs: Ways()) → Sort {
+            match outs {
+                Nil => Unit,
+                Cons(o, _) with (ih) => Pair<Option<In<List<Ty>>(ps, o)>, ih>
+            }
+        }
+
+        fn none_over(ps, outs: Ways()) → LeftOver(ps, outs) {
+            match outs {
+                Nil => (),
+                Cons(_, _) with (ih) => (None, ih)
+            }
+        }
+
+        fn over_at(ps, outs: Ways(), us: List<Ty>, l: In<List<Ty>>(outs, us)) → LeftOver(ps, outs) → Option<In<List<Ty>>(ps, us)> {
+            match l {
+                here(_, _) => |k| k.fst,
+                there(_, _, _, _) with (ih) => |k| ih(k.snd)
+            }
+        }
+
+        fn one_further_in(us, o: List<Ty>, ps: Ways(), l: Option<In<List<Ty>>(ps, o)>) → Option<In<List<Ty>>(Cons(us, ps), o)> {
+            match l {
+                None => None,
+                Some(l) => Some(In::there(ps, o, us, l))
+            }
+        }
+
+        fn over_inside(us: List<Ty>, ps, outs: Ways()) → LeftOver(ps, outs) → LeftOver(Cons(us, ps), outs) {
+            match outs {
+                Nil => |_| (),
+                Cons(o, _) with (ih) => |k| (one_further_in(us, o, ps, k.fst), ih(k.snd))
+            }
+        }
+
+        fn over_under(us: List<Ty>, ps, outs: Ways(), k: LeftOver(ps, outs)) → LeftOver(Cons(us, ps), Cons(us, outs)) { (Some(In::here(ps, us)), over_inside(us, ps, outs)(k)) }
+
+        // The way out `y` is `x`, by a label that is left.
+        fn SameWay(ps, outs: Ways()) → LeftOver(ps, outs) → Left(outs) → Left(ps) → Sort {
+            match outs {
+                Nil => |_, _, _| Unit,
+                Cons(o, _) with (ih) => |k, x, y| match x {
+                    Inl(v) => There(|l: In<List<Ty>>(ps, o)| leave(ps, o, l)(v) == y, k.fst),
+                    Inr(x) => ih(k.snd, x, y)
+                }
+            }
+        }
+
+        theorem over_leave(ps, outs: Ways(), us: List<Ty>, l: In<List<Ty>>(outs, us)): (k: LeftOver(ps, outs)) → (v: Vals(us)) → Perhaps(|m: In<List<Ty>>(ps, us)| SameWay(ps, outs)(k, leave(outs, us, l)(v), leave(ps, us, m)(v)), over_at(ps, outs, us, l)(k)) {
+            match l {
+                here(_, us) => |k, v| {
+                    let go: (o: Option<In<List<Ty>>(ps, us)>) → Perhaps(|m: In<List<Ty>>(ps, us)| There(|l: In<List<Ty>>(ps, us)| leave(ps, us, l)(v) == leave(ps, us, m)(v), o), o) = |o| match o {
+                        None => (),
+                        Some(_) => Refl()
+                    };
+                    go(k.fst)
+                },
+                there(_, _, _, _) with (ih) => |k, v| ih(k.snd, v)
+            }
+        }
+
+        theorem way_inside(us: List<Ty>, ps, outs: Ways()): (k: LeftOver(ps, outs)) → (x: Left(outs)) → (y: Left(Cons(us, ps))) → SameWay(Cons(us, ps), outs)(over_inside(us, ps, outs)(k), x, y) → Exists<Left(ps)>(|z| Pair<Inr(z) == y, SameWay(ps, outs)(k, x, z)>) {
+            match outs {
+                Nil => |_, x, _, _| false_elim(x),
+                Cons(o, _) with (ih) => |k, x, y| match x {
+                    Inl(v) => {
+                        let go: (l: Option<In<List<Ty>>(ps, o)>) → There(|l: In<List<Ty>>(Cons(us, ps), o)| leave(Cons(us, ps), o, l)(v) == y, one_further_in(us, o, ps, l)) → Exists<Left(ps)>(|z| Pair<Inr(z) == y, There(|l: In<List<Ty>>(ps, o)| leave(ps, o, l)(v) == z, l)>) = |l| match l {
+                            None => |a| false_elim(a),
+                            Some(l) => |a| ⟨leave(ps, o, l)(v), (a, Refl())⟩
+                        };
+                        go(k.fst)
+                    },
+                    Inr(x) => ih(k.snd, x, y)
+                }
+            }
+        }
+
+        // From inside a new label: to the label, or out.
+        fn WayUnder(us: List<Ty>, ps, outs: Ways(), k: LeftOver(ps, outs), x: Or<Vals(us), Left(outs)>, y: Left(Cons(us, ps))) → Sort {
+            match x {
+                Inl(v) => Inl(v) == y,
+                Inr(r) => Exists<Left(ps)>(|z| Pair<Inr(z) == y, SameWay(ps, outs)(k, r, z)>)
+            }
+        }
+
+        theorem way_under(us: List<Ty>, ps, outs: Ways(), k: LeftOver(ps, outs), x: Or<Vals(us), Left(outs)>, y: Left(Cons(us, ps)), a: SameWay(Cons(us, ps), Cons(us, outs))(over_under(us, ps, outs, k), x, y)): WayUnder(us, ps, outs, k, x, y) {
+            match x generalizing (a) {
+                Inl(v) => a,
+                Inr(r) => way_inside(us, ps, outs)(k, r, y, a)
+            }
+        }
+
+        fn changes(o: Op) → Bool {
+            match o {
+                store(_) => true,
+                _ => false
+            }
+        }
+
+        fn if_both<A, B, C>(f: A → B → C, a: Option<A>, b: Option<B>) → Option<C> {
+            match a {
+                None => None,
+                Some(a) => match b {
+                    None => None,
+                    Some(b) => Some(f(a, b))
+                }
+            }
+        }
+
+        theorem if_both_is<A, B, C>(P: A → Sort, Q: B → Sort, R: C → Sort, f: A → B → C, g: (a: A) → (b: B) → P(a) → Q(b) → R(f(a, b)), a: Option<A>, b: Option<B>, p: Perhaps(P, a), q: Perhaps(Q, b)): Perhaps(R, if_both(f, a, b)) {
+            match a generalizing (p) {
+                None => (),
+                Some(a) => match b generalizing (q) {
+                    None => (),
+                    Some(b) => g(a, b, p, q)
+                }
+            }
+        }
+
+        fn if_one<A, B>(f: A → B, a: Option<A>) → Option<B> {
+            match a {
+                None => None,
+                Some(a) => Some(f(a))
+            }
+        }
+
+        theorem if_one_is<A, B>(P: A → Sort, Q: B → Sort, f: A → B, g: (a: A) → P(a) → Q(f(a)), a: Option<A>, p: Perhaps(P, a)): Perhaps(Q, if_one(f, a)) {
+            match a generalizing (p) {
+                None => (),
+                Some(a) => g(a, p)
+            }
+        }
+
+        fn alone(outs: Ways(), us: Scope(), c: Code(outs, us)) → (ps: Ways()) → LeftOver(ps, outs) → Option<Code(ps, us)> {
+            match c {
+                jump(outs, us, vs, l, xs) => |ps, k| if_one(|l: In<List<Ty>>(ps, vs)| Code::jump(ps, us, vs, l, xs), over_at(ps, outs, vs, l)(k)),
+                set(_, us, o, xs, _) with (rest) => |ps, k| one_of(changes(o), None, if_one(|c: Code(ps, Table::push(us, gives(o)))| Code::set(ps, us, o, xs, c), rest(ps, k))),
+                branch(_, us, c, _, _) with (yes, no) => |ps, k| if_both(|a: Code(ps, us), b: Code(ps, us)| Code::branch(ps, us, c, a, b), yes(ps, k), no(ps, k)),
+                block(outs, us, vs, _, _) with (first, then) => |ps, k| if_both(|a: Code(Cons(vs, ps), us), b: Code(ps, Table::push_all(vs)(us))| Code::block(ps, us, vs, a, b), first(Cons(vs, ps), over_under(vs, ps, outs, k)), then(ps, k)),
+                repeat(outs, us, vs, start, _) with (body) => |ps, k| if_one(|a: Code(Cons(vs, ps), Table::push_all(vs)(us))| Code::repeat(ps, us, vs, start, a), body(Cons(vs, ps), over_under(vs, ps, outs, k))),
+                call(_, _, _, _, _) => |_, _| None
+            }
+        }
+
+        // It leaves as the whole does.
+        fn Follows(D: Does(), outs: Ways(), us: Scope(), old: Env(us) → Left(outs) → Sort, ps: Ways(), k: LeftOver(ps, outs)) → Code(ps, us) → Sort { |c| (d: Env(us)) → (x: Left(outs)) → old(d, x) → Exists<Left(ps)>(|y| Pair<Goes(D, ps, us, c)(d, y), SameWay(ps, outs)(k, x, y)>) }
+
+        theorem rounds_follow<S, R, Q>(a: S → Or<S, R> → Sort, b: S → Or<S, Q> → Sort, T: R → Q → Sort, one: (s, t: S) → a(s, Inl(t)) → b(s, Inl(t)), end: (s: S) → (r: R) → a(s, Inr(r)) → Exists<Q>(|q| Pair<b(s, Inr(q)), T(r, q)>), s: S, r: R, h: Rounds<S, R>(a, s, r)): Exists<Q>(|q| Pair<Rounds<S, Q>(b, s, q), T(r, q)>) {
+            match h {
+                last(s, r, h) => {
+                    let e = end(s, r, h);
+                    ⟨e.witness, (Rounds::last(s, e.witness, e.proof.fst), e.proof.snd)⟩
+                },
+                next(s, t, _, h, _) with (ih) => ⟨ih.witness, (Rounds::next(s, t, ih.witness, one(s, t, h), ih.proof.fst), ih.proof.snd)⟩
+            }
+        }
+
+        theorem alone_follows(D: Does(), outs: Ways(), us: Scope(), c: Code(outs, us)): (ps: Ways()) → (k: LeftOver(ps, outs)) → Perhaps(Follows(D, outs, us, Goes(D, outs, us, c), ps, k), alone(outs, us, c)(ps, k)) {
+            match c {
+                jump(outs, us, vs, l, xs) => |ps, k| {
+                    let P = |m: In<List<Ty>>(ps, vs)| (v: Vals(vs)) → SameWay(ps, outs)(k, leave(outs, vs, l)(v), leave(ps, vs, m)(v));
+                    let all: (o: Option<In<List<Ty>>(ps, vs)>) → ((v: Vals(vs)) → Perhaps(|m: In<List<Ty>>(ps, vs)| SameWay(ps, outs)(k, leave(outs, vs, l)(v), leave(ps, vs, m)(v)), o)) → Perhaps(P, o) = |o| match o {
+                        None => |_| (),
+                        Some(_) => |f| f
+                    };
+                    if_one_is(P, _, _, |m, f, d, x, q| ⟨leave(ps, vs, m)(read(vs, d)(xs)), (Refl(), carry(|x: Left(outs)| SameWay(ps, outs)(k, x, leave(ps, vs, m)(read(vs, d)(xs))), _, x, q, f(_)))⟩, _, all(_, |v| over_leave(ps, outs, vs, l)(k, v)))
+                },
+                set(outs, us, o, xs, rest) with (ih) => |ps, k| one_of_is(Perhaps(Follows(D, outs, us, Goes(D, outs, us, Code::set(outs, us, o, xs, rest)), ps, k)), changes(o), None, _, (), if_one_is(_, _, _, |_, f, d, x, q| {
+                    let r = f(_, x, q.snd);
+                    ⟨r.witness, ((q.fst, r.proof.fst), r.proof.snd)⟩
+                }, _, ih(ps, k))),
+                branch(outs, us, c, yes, no) with (a, b) => |ps, k| if_both_is(_, _, _, _, |y, n, f, g, d, x| {
+                    let go: (t: Bool) → Taken(t, Goes(D, outs, us, yes)(d, x), Goes(D, outs, us, no)(d, x)) → Exists<Left(ps)>(|z| Pair<Taken(t, Goes(D, ps, us, y)(d, z), Goes(D, ps, us, n)(d, z)), SameWay(ps, outs)(k, x, z)>) = |t| match t {
+                        true => f(d, x),
+                        false => g(d, x)
+                    };
+                    go(look(d, c))
+                }, _, _, a(ps, k), b(ps, k)),
+                block(outs, us, vs, first, then) with (a, b) => |ps, k| if_both_is(_, _, _, _, |c1, c2, f, g, d, x, q| {
+                    let go: (z: Or<Vals(vs), Left(outs)>) → Goes(D, Cons(vs, outs), us, first)(d, z) → After(z, |v| Goes(D, outs, _, then)(push_vals(vs)(us, d, v), x), x) → Exists<Left(ps)>(|y| Pair<Goes(D, ps, us, Code::block(ps, us, vs, c1, c2))(d, y), SameWay(ps, outs)(k, x, y)>) = |z| match z {
+                        Inl(v) => |i, j| {
+                            let r = f(d, Inl(v), i);
+                            let s = g(_, x, j);
+                            ⟨s.witness, (⟨Inl(v), (carry(Goes(D, Cons(vs, ps), us, c1)(d), r.witness, Inl(v), flip(way_under(vs, ps, outs, k, Inl(v), r.witness, r.proof.snd)), r.proof.fst), s.proof.fst)⟩, s.proof.snd)⟩
+                        },
+                        Inr(w) => |i, j| {
+                            let r = f(d, Inr(w), i);
+                            let s = way_under(vs, ps, outs, k, Inr(w), r.witness, r.proof.snd);
+                            ⟨s.witness, (⟨Inr(s.witness), (carry(Goes(D, Cons(vs, ps), us, c1)(d), r.witness, Inr(s.witness), flip(s.proof.fst), r.proof.fst), Refl())⟩, carry(|x: Left(outs)| SameWay(ps, outs)(k, x, s.witness), w, x, j, s.proof.snd))⟩
+                        }
+                    };
+                    go(q.witness, q.proof.fst, q.proof.snd)
+                }, _, _, a(Cons(vs, ps), over_under(vs, ps, outs, k)), b(ps, k)),
+                repeat(outs, us, vs, start, body) with (a) => |ps, k| if_one_is(_, _, _, |c1, f, d, x, q| rounds_follow::<Vals(vs), Left(outs), Left(ps)>(_, |s, z| Goes(D, Cons(vs, ps), _, c1)(push_vals(vs)(us, d, s), z), SameWay(ps, outs)(k), |s, t, i| {
+                    let r = f(_, Inl(t), i);
+                    carry(Goes(D, Cons(vs, ps), _, c1)(push_vals(vs)(us, d, s)), r.witness, Inl(t), flip(way_under(vs, ps, outs, k, Inl(t), r.witness, r.proof.snd)), r.proof.fst)
+                }, |s, w, i| {
+                    let r = f(_, Inr(w), i);
+                    let z = way_under(vs, ps, outs, k, Inr(w), r.witness, r.proof.snd);
+                    ⟨z.witness, (carry(Goes(D, Cons(vs, ps), _, c1)(push_vals(vs)(us, d, s)), r.witness, Inr(z.witness), flip(z.proof.fst), r.proof.fst), z.proof.snd)⟩
+                }, read(vs, d)(start), x, q), _, a(Cons(vs, ps), over_under(vs, ps, outs, k))),
+                call(_, _, _, _, _) => |_, _| ()
+            }
+        }
+    }
+}
