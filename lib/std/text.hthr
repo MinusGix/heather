@@ -6,6 +6,7 @@ export import self::text::regex::dfa;
 export import self::text::regex::table;
 export import self::text::regex::longest;
 export import self::text::decimal;
+export import self::text::edit_distance;
 export import self::text::utf8;
 export import self::text::utf8_check;
 export import self::text::regex::utf8;
