@@ -126,6 +126,10 @@ namespace Native {
                 let ok := both_true(_, _, fine.fst);
                 one_runs(f, v, la, _, Refl(), s, _, at_, h, there, λ v h => times_does(h, size, d, l, reg_ok(d, ok.fst), frame_ok(f, l, ok.snd)))
             },
+            scan(from, d, l) => {
+                let ok := both_true(_, _, fine.fst);
+                one_runs(f, v, la, _, Refl(), s, _, at_, h, there, λ v h => scan_does(h, from, d, l, reg_ok(d, ok.fst), frame_ok(f, l, ok.snd)))
+            },
             flip_bits(size, d) => one_runs(f, v, la, _, Refl(), s, _, at_, h, there, λ v h => flip_does(h, size, d, reg_ok(d, fine.fst))),
             negate(size, d) => one_runs(f, v, la, _, Refl(), s, _, at_, h, there, λ v h => negate_does(h, size, d, reg_ok(d, fine.fst))),
             flag(t, d) => {
