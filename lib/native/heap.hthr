@@ -67,3 +67,24 @@ register native heap_push::native;
 theorem calls_push(count: u64, v: VecAt, h: Pages(count), x: u64): VecAt::push(v, h, x) = heap_push(count, v, h, x) { Refl() }
 
 register native calls_push;
+
+// # Blocks
+// `a + b` words, or `None`. More than a word can count is more than there is. A block without places is nowhere.
+fn heap_block(count: u64, h: &mut Pages(count), a, b: u64) → Option<u64> {
+    let n := a + b;
+    if n < a { None } else if n = 0 { Some(0) } else { h.take(n) }
+}
+
+fn heap_block::native → Native(heap_block) { by read }
+
+register native heap_block::native;
+
+fn heap_drop(count: u64, h: &mut Pages(count), b, n: u64) {
+    if n != 0 {
+        h.give(b, n);
+    }
+}
+
+fn heap_drop::native → Native(heap_drop) { by read }
+
+register native heap_drop::native;
