@@ -1,0 +1,207 @@
+// The functions of an object file that test what they are called with.
+// docs/native/compiler-design.md, section 12, explains it.
+import std::core;
+import std::core::bool::{ impossible_ft };
+import std::core::loop;
+import std::num::nat;
+import std::num::nat::{ sub };
+import std::data::bitvec::core;
+import std::tactic::ground;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Thread::Fetch;
+import x86::Thread::Ranges;
+import x86::Thread::Tree;
+import native::value;
+import native::scope;
+import native::code;
+import native::program;
+import native::native;
+import native::guard;
+import native::machine::laid;
+import native::machine::convention;
+import native::machine::frame;
+import native::machine::place;
+import native::machine::routine;
+import native::machine::called;
+import native::machine::called_back;
+import native::machine::encoded;
+import native::machine::finished;
+import native::machine::target;
+import native::machine::parts;
+import native::machine::program;
+import native::machine::compiled;
+import native::machine::guarded;
+import self::format;
+import self::write;
+import self::linked;
+import self::exported;
+
+namespace Native {
+    // ## The code of a function with a guard
+    // First the call of the guard and the stop, then the function, and then the guard.
+    fn guard_convention(f: Routine) → Convention { looking(f.ways) }
+
+    fn compile_guard(parts: List<Part>) → Compiled { compile(Target::usual, guard_convention, parts) }
+
+    fn guard_start(c: Compiled) → Nat { guard_size + List::length(c.bytes) }
+
+    fn guarded_bytes(c, d: Compiled) → List<u8> { append(bytes_of_lines(guard_lines(guard_start(c))), append(c.bytes, d.bytes)) }
+
+    // The compiler tests this of the function `f` in `c` and its guard `g` in `d`.
+    fn guard_ok(c, d: Compiled, asking: List<Part>, f, g: Routine) → Bool { and_then(c.ok, and_then(same(c.layout.start(f), 0), and_then(d.ok, and_then(same(d.layout.start(g), 0), and_then(no_recursion(d, asking), and_then(well_encoded(Target::usual, guard_lines(guard_start(c))), and_then(leb(args_count(f), 6), same(len((d.layout.sums(g)).wrote), 0)))))))) }
+
+    // The guard uses the words that the function has for itself, and may need more.
+    fn guard_room(c, d: Compiled, asking: List<Part>, f, g: Routine) → Nat { sub(Succ(d.layout.slots(g)) + room(d, len(asking))(g), c.layout.slots(f)) }
+
+    fn larger_stack(words: Nat, stack: Option<Nat>) → Option<Nat> {
+        match stack {
+            None => None,
+            Some(more) => Some(words + sub(more, words))
+        }
+    }
+
+    // `parts` are the function's routine and what it calls, and `asking` the guard's.
+    fn guarded_code_for(parts: List<Part>, f: Routine, asking: List<Part>, g: Routine) → Option<CodeFor> {
+        let c := compile_native(Target::usual, parts);
+        let d := compile_guard(asking);
+        if guard_ok(c, d, asking, f, g) { Some(CodeFor::mk(larger_stack(guard_room(c, d, asking, f, g), stack_below(c, parts, f)), guarded_bytes(c, d))) } else { None }
+    }
+
+    struct GuardOk(c, d: Compiled, asking: List<Part>, f, g: Routine) {
+        ok: c.ok = true,
+        start_: c.layout.start(f) = 0,
+        guard: d.ok = true,
+        guard_start_: d.layout.start(g) = 0,
+        none: no_recursion(d, asking) = true,
+        encoded: well_encoded(Target::usual, guard_lines(guard_start(c))) = true,
+        fits: args_count(f) <= 6,
+        changes: (d.layout.sums(g)).wrote = Nil
+    }
+
+    theorem none_there(xs: List<Nat>, h: same(len(xs), 0) = true): xs = Nil {
+        match xs generalizing (h) {
+            Nil => Refl(),
+            Cons(_, _) => impossible_ft(h)
+        }
+    }
+
+    theorem guard_ok_right(c, d: Compiled, asking: List<Part>, f, g: Routine, h: guard_ok(c, d, asking, f, g) = true): GuardOk(c, d, asking, f, g) {
+        let a := both_true(_, _, h);
+        let b := both_true(_, _, a.snd);
+        let c := both_true(_, _, b.snd);
+        let d := both_true(_, _, c.snd);
+        let e := both_true(_, _, d.snd);
+        let k := both_true(_, _, e.snd);
+        let l := both_true(_, _, k.snd);
+        GuardOk::mk(a.fst, same_sound(_, _, b.fst), c.fst, same_sound(_, _, d.fst), e.fst, k.fst, le_of_leb(_, _, l.fst), none_there(_, l.snd))
+    }
+
+    theorem usual_regs(ways: Ways()): of_regs(system_v(ways)) = true {
+        match ways {
+            Nil => Refl(),
+            Cons(_, more) => match more {
+                Nil => Refl(),
+                Cons(_, _) => Refl()
+            }
+        }
+    }
+
+    // ## In memory
+    struct Pieces(own: Rights, base: Linear, c, d: Compiled) {
+        front: Lines(own, base, guard_lines(guard_start(c))),
+        code: Loaded(own, after_bytes(base, guard_size), c.bytes),
+        guard: Loaded(own, after_bytes(base, guard_start(c)), d.bytes),
+        end: Low(after_bytes(base, guard_size)),
+        low: Low(after_bytes(base, guard_start(c)))
+    }
+
+    theorem small_part(a, m, n, k: Nat, le: m <= n, h: a + n < k): a + m < k { by omega }
+
+    theorem pieces(own: Rights, base: Linear, c, d: Compiled, encoded: well_encoded(Target::usual, guard_lines(guard_start(c))) = true, h: Elf::Loaded(own, base, guarded_bytes(c, d))): Pieces(own, base, c, d) {
+        let front := bytes_of_lines(guard_lines(guard_start(c)));
+        have size: List::length(front) = guard_size := size_bytes(guard_lines(guard_start(c)));
+        let one := held_parts(own, front, append(c.bytes, d.bytes))(base, h.there);
+        let two := held_parts(own, c.bytes, d.bytes)(_, one.snd);
+        have all: len(guarded_bytes(c, d)) = guard_size + (List::length(c.bytes) + List::length(d.bytes)) := chain(flip(Elf::length_same(_)), chain(length_append(front, _), cong_args(λ(m, n: Nat) => m + n, size, length_append(c.bytes, d.bytes))));
+        have low: ((n: Nat) → n <= guard_size + (List::length(c.bytes) + List::length(d.bytes)) → Low(after_bytes(base, n))) := λ n le => {
+            have small: BitVec::toNat(base) + n < pow(2, 47) := small_part(_, n, _, _, eq_subst_l(λ(k: Nat) => n <= k, all, le), h.low);
+            eq_subst_l(λ(k: Nat) => k < pow(2, 47), Elf::place_number(base, n, small), small)
+        };
+        have code_at: after_bytes(base, List::length(front)) = after_bytes(base, guard_size) := map_eq(after_bytes(base), _, _, size);
+        have guard_at_: after_bytes(after_bytes(base, List::length(front)), List::length(c.bytes)) = after_bytes(base, guard_start(c)) := chain(map_eq(λ(a: Linear) => after_bytes(a, List::length(c.bytes)), _, _, code_at), after_two(base, guard_size, List::length(c.bytes)));
+        Pieces::mk(code_there(own, Target::usual, base, _, encoded, one.fst), Loaded::mk(eq_subst_r(λ(a: Linear) => Rights::Holds(own, a, c.bytes), code_at, two.fst), low_at(_, _, after_two(base, guard_size, List::length(c.bytes)), low(_, by omega))), Loaded::mk(eq_subst_r(λ(a: Linear) => Rights::Holds(own, a, d.bytes), guard_at_, two.snd), low_at(_, _, after_two(base, guard_start(c), List::length(d.bytes)), low(_, by omega))), low(_, by omega), low(_, by omega))
+    }
+
+    // ## The two answers
+    theorem enough_room(n, m, s, b: Nat, h: sub(n + m, s) <= b): n + m <= b + s { by omega }
+
+    theorem guarded_at(parts, asking: List<Part>, f: Routine, name: Nat, ok: GuardOk(compile_native(Target::usual, parts), compile_guard(asking), asking, f, guard_of(name, f)), own: Rights, base: Linear, p: Pieces(own, base, compile_native(Target::usual, parts), compile_guard(asking)), below: Nat, more: guard_room(compile_native(Target::usual, parts), compile_guard(asking), asking, f, guard_of(name, f)) <= below): Guarded(own, (compile_native(Target::usual, parts)).layout, below, base, f, (compile_guard(asking)).layout, name, room(compile_guard(asking), len(asking))(guard_of(name, f)), guard_start(compile_native(Target::usual, parts))) { Guarded::mk(ok.fits, Guards::mk(Looks::mk(Refl(), ok.changes), Refl(), Refl(), Refl(), usual_regs(f.ways)), enough_room(_, _, _, _, more), p.front, p.end, p.low) }
+
+    // What the guard's code says.
+    theorem guard_serves(parts, asking: List<Part>, f: Routine, name: Nat, ok: GuardOk(compile_native(Target::usual, parts), compile_guard(asking), asking, f, guard_of(name, f)), own: Rights, base: Linear, p: Pieces(own, base, compile_native(Target::usual, parts), compile_guard(asking)), vs: Vals(f.params), b: Bool, h: Returns(program_of(asking))(guard_of(name, f), vs, answered(b))): Serves(own, (compile_guard(asking)).layout, room(compile_guard(asking), len(asking))(guard_of(name, f)), after_bytes(base, guard_start(compile_native(Target::usual, parts))), guard_of(name, f), vs, answered(b)) { λ fr => Elf::serves_at(compile_guard(asking), guard_of(name, f), ok.guard_start_, own, _, p.guard, _, vs, answered(b), compiled_returns(Target::usual, guard_convention, choose_plan(guard_convention), asking, ok.guard, ok.none, guard_of(name, f), vs, answered(b), h), fr) }
+}
+
+namespace Elf {
+    // **Whoever calls `name` with arguments that fail a tested precondition stops the
+    // program**, before the function does anything. `stack` is as for `Exported`.
+    fn Refused(file, name: List<u8>, parts: List<Native::Part>, { A: Sort }, { f: A }, n: Native::NativeCode(A, f), tested: List<Bool>, stack: Option<Nat>) → Sort(1) { (own: Rights) → (address: List<u8> → Linear) → Linked(file, own, address) → Native::Fails(n.how)(tested, λ vs => WithStack(stack, λ words => Native::Stops(own, (Native::compile_native(Native::Target::usual, parts)).layout, words, address(name), n.routine, vs))) }
+
+    // What a function with a guard does for all arguments.
+    struct Guarded(file, name: List<u8>, parts: List<Native::Part>, A: Sort, f: A, n: Native::NativeCode(A, f), tested: List<Bool>, stack: Option<Nat>) {
+        serves: Exported(file, name, parts, n, stack),
+        stops: Refused(file, name, parts, n, tested, stack)
+    }
+
+    theorem when_guarded(ok: Bool, a, b: Native::CodeFor, h: (if ok { Some(a) } else { None }) = Some(b)): Pair<ok = true, a = b> { by ground(h) }
+
+    theorem sum_first(a, b: Nat): a <= a + sub(b, a) { by omega }
+
+    theorem sum_second(a, b: Nat): b <= a + sub(b, a) { by omega }
+
+    // Stack that is enough for the function and for the guard.
+    theorem with_larger({ K, L: Nat → Sort(1) }, least: Nat, each: (words, more: Nat) → words <= more → least <= more → K(words) → L(more), stack: Option<Nat>): WithStack(stack, K) → WithStack(Native::larger_stack(least, stack), L) {
+        match stack {
+            Some(words) => each(words, _, sum_second(least, words), sum_first(least, words)),
+            None => λ h => SomeStack::mk(least + sub(h.words, least), each(h.words, _, sum_second(least, h.words), sum_first(least, h.words), h.enough))
+        }
+    }
+
+    theorem always_more({ L: Nat → Sort(1) }, least: Nat, each: (more: Nat) → least <= more → L(more), stack: Option<Nat>): WithStack(Native::larger_stack(least, stack), L) {
+        match stack {
+            Some(words) => each(_, sum_first(least, words)),
+            None => SomeStack::mk(least, each(least, le_refl(least)))
+        }
+    }
+
+    // `parts` are the function's routine and the ones that it calls, and `asking` the guard's.
+    theorem guarded({ fs: List<Function> }, { file: List<u8> }, written: object(fs) = Some(file), { name, bytes: List<u8> }, in_: Mem(Function::mk(name, bytes), fs), parts: List<Native::Part>, { A: Sort }, { f: A }, n: Native::NativeCode(A, f), asking: List<Native::Part>, g: Native::GuardCode(A, f, n), { stack: Option<Nat> }, code: Native::guarded_code_for(parts, n.routine, asking, Native::guard_of(g.name, n.routine)) = Some(Native::CodeFor::mk(stack, bytes)), h: Native::LinkedCode(A, f, n, Native::program_of(parts)), found: Native::program_of(asking)(Native::guard_of(g.name, n.routine)) = Some(g.code), needs: g.needs(Native::program_of(asking))): Guarded(file, name, parts, A, f, n, g.tested, stack) {
+        let c := Native::compile_native(Native::Target::usual, parts);
+        let d := Native::compile_guard(asking);
+        let q := Native::guard_of(g.name, n.routine);
+        let least := Native::guard_room(c, d, asking, n.routine, q);
+        let w := when_guarded(Native::guard_ok(c, d, asking, n.routine, q), Native::CodeFor::mk(Native::larger_stack(least, Native::stack_below(c, parts, n.routine)), Native::guarded_bytes(c, d)), Native::CodeFor::mk(stack, bytes), code);
+        let ok := Native::guard_ok_right(c, d, asking, n.routine, q, w.fst);
+        have stack_is: Native::larger_stack(least, Native::stack_below(c, parts, n.routine)) = stack := map_eq(λ(x: Native::CodeFor) => x.stack, _, _, w.snd);
+        have bytes_are: Native::guarded_bytes(c, d) = bytes := map_eq(λ(x: Native::CodeFor) => x.bytes, _, _, w.snd);
+        have there: ((own: Rights) → (address: List<u8> → Linear) → Linked(file, own, address) → Native::Pieces(own, address(name), c, d)) := λ own address l => Native::pieces(own, address(name), c, d, ok.encoded, eq_subst_l(λ(b: List<u8>) => Loaded(own, address(name), b), bytes_are, function_there(written, l, Function::mk(name, bytes), in_)));
+        have says: ((own: Rights) → (base: Linear) → Native::Pieces(own, base, c, d) → (vs: Native::Vals(n.routine.params)) → Native::small_all(n.routine.params)(vs) → (b: Bool) → g.asks(vs) = b → Native::Serves(own, d.layout, Native::room(d, len(asking))(q), Native::after_bytes(base, Native::guard_start(c)), q, vs, Native::answered(b))) := λ own base p vs small b is_ => Native::guard_serves(parts, asking, n.routine, g.name, ok, own, base, p, vs, b, eq_subst_r(λ(b: Bool) => Native::Returns(Native::program_of(asking))(q, vs, Native::answered(b)), is_, g.right(Native::program_of(asking), found, needs, vs, small)));
+        Guarded::mk(λ own address l => {
+            let base := address(name);
+            let p := there(own, address, l);
+            Native::implements_two(n.how)(f, λ v r => Native::Returns(Native::program_of(parts))(n.routine, v, r), λ v _ => g.asks(v) = true, λ vs r => WithStack(stack, λ words => Native::Serves(own, c.layout, words, base, n.routine, vs, r)), λ vs r small goes yes => {
+                let K := λ(words: Nat) => Native::Serves(own, c.layout, words, base, n.routine, vs, r);
+                same_claim(λ(s: Option<Nat>) => WithStack(s, K), stack_is, with_larger(least, λ words more enough room answers => Native::guarded_serves(own, c.layout, more, base, n.routine, d.layout, g.name, _, _, Native::guarded_at(parts, asking, n.routine, g.name, ok, own, base, p, more, room), vs, r, says(own, base, p, vs, small, true, yes), serves_at(c, n.routine, ok.start_, own, _, p.code, more, vs, r, Native::more_room(c, words, more, enough, n.routine, vs, r, answers))), _, answers_all(parts, n.routine, ok.ok, vs, r, goes)))
+            }, Native::runs(n, Native::program_of(parts), h), g.yes)
+        }, λ own address l => {
+            let base := address(name);
+            let p := there(own, address, l);
+            Native::fails_each(n.how)(g.tested, λ v => g.asks(v) = false, λ vs => WithStack(stack, λ words => Native::Stops(own, c.layout, words, base, n.routine, vs)), λ vs small no => {
+                let K := λ(words: Nat) => Native::Stops(own, c.layout, words, base, n.routine, vs);
+                same_claim(λ(s: Option<Nat>) => WithStack(s, K), stack_is, always_more(least, λ more room => Native::guarded_stops(own, c.layout, more, base, n.routine, d.layout, g.name, _, _, Native::guarded_at(parts, asking, n.routine, g.name, ok, own, base, p, more, room), vs, says(own, base, p, vs, small, false, no)), _))
+            }, g.no)
+        })
+    }
+}

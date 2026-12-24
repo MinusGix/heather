@@ -1,0 +1,102 @@
+// Functions with preconditions, called by someone who has no proof of them. What can be
+// decided is tested before the function starts, by a routine that is compiled as well.
+// docs/native/compiler-design.md, section 12, explains it.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+import self::table;
+import self::value;
+import self::scope;
+import self::op;
+import self::code;
+import self::program;
+import self::read;
+import self::native;
+
+namespace Native {
+    theorem small_joined(us, ps: List<Ty>): (v: Vals(us)) → (w: Vals(ps)) → small_all(us)(v) → small_all(ps)(w) → small_all(append(us, ps))(joined(us, ps)(v, w)) {
+        match us {
+            Nil => |_, _, _, h| h,
+            Cons(_, _) with (ih) => |v, w, g, h| (g.fst, ih(v.snd, w, g.snd, h))
+        }
+    }
+
+    // `K` holds of the arguments whenever a precondition that is tested doesn't hold.
+    // `tested` has a bit for each precondition. The arguments after a failed one are
+    // plain values, since the types of the function don't have to make sense any more.
+    fn Fails.[u]({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways)) → List<Bool> → (Vals(ps) → Sort(u)) → Sort(u) {
+        match how {
+            takes(T, us, put, _, ps, _, _) with (rest) => |tested, K| (x: T) → small_all(us)(put(x)) → rest(x)(tested, |v| K(joined(us, ps)(put(x), v))),
+            knows(T, _, ps, _, _) with (rest) => |tested, K| match tested {
+                Nil => (x: T) → rest(x)(Nil, K),
+                Cons(b, tested) => match b {
+                    true => Pair<¬T → (v: Vals(ps)) → small_all(ps)(v) → K(v), (x: T) → rest(x)(tested, K)>,
+                    false => (x: T) → rest(x)(tested, K)
+                }
+            },
+            gives(_, _, _) => |_, _| Unit.[u]
+        }
+    }
+
+    theorem fails_each.[u, w]({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways)): (tested: List<Bool>) → (K: Vals(ps) → Sort(u)) → (L: Vals(ps) → Sort(w)) → ((v: Vals(ps)) → small_all(ps)(v) → K(v) → L(v)) → Fails(how)(tested, K) → Fails(how)(tested, L) {
+        match how {
+            takes(T, us, put, B, ps, ways, _) with (rest) => |tested, K, L, each, h, x, small| rest(x)(tested, |v| K(joined(us, ps)(put(x), v)), |v| L(joined(us, ps)(put(x), v)), |v, more| each(joined(us, ps)(put(x), v), small_joined(us, ps, put(x), v, small, more)), h(x, small)),
+            knows(T, B, ps, ways, _) with (rest) => |tested, K, L, each| match tested {
+                Nil => |h, x| rest(x)(Nil, K, L, each, h(x)),
+                Cons(b, tested) => match b {
+                    true => |h| (|no, v, small| each(v, small, h.fst(no, v, small)), |x| rest(x)(tested, K, L, each, h.snd(x))),
+                    false => |h, x| rest(x)(tested, K, L, each, h(x))
+                }
+            },
+            gives(R, ways, out) => |_, _, _, _, _| ()
+        }
+    }
+
+    // What holds of all calls, for a claim that follows from two others.
+    theorem implements_two.[u, w, z]({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways)): (f: A) → (K: Vals(ps) → Left(ways) → Sort(u)) → (L: Vals(ps) → Left(ways) → Sort(w)) → (M: Vals(ps) → Left(ways) → Sort(z)) → ((v: Vals(ps)) → (r: Left(ways)) → small_all(ps)(v) → K(v, r) → L(v, r) → M(v, r)) → Implements(how)(f, K) → Implements(how)(f, L) → Implements(how)(f, M) {
+        match how {
+            takes(T, us, put, B, ps, ways, _) with (rest) => |f, K, L, M, each, g, h, x, small| rest(x)(f(x), |v, r| K(joined(us, ps)(put(x), v), r), |v, r| L(joined(us, ps)(put(x), v), r), |v, r| M(joined(us, ps)(put(x), v), r), |v, r, more| each(joined(us, ps)(put(x), v), r, small_joined(us, ps, put(x), v, small, more)), g(x, small), h(x, small)),
+            knows(T, B, ps, ways, _) with (rest) => |f, K, L, M, each, g, h, x| rest(x)(f(x), K, L, M, each, g(x), h(x)),
+            gives(R, ways, out) => |f, K, L, M, each, g, h| each((), out(f), (), g, h)
+        }
+    }
+
+    // ## The guard
+    // A routine that takes what `f` takes, and answers yes or no.
+    fn guard_of(name: Nat, f: Routine) → Routine { Routine::mk(name, f.params, [[Ty::bit]]) }
+
+    fn answered(b: Bool) → Left([[Ty::bit]]) { Inl((b, ())) }
+
+    // Native code that says whether the preconditions of `f` hold. It is made from those
+    // that have a `Decide` instance, and `tested` says which these are.
+    struct GuardCode(A: Sort, f: A, n: NativeCode(A, f)) {
+        name: Nat,
+        asks: Vals(n.routine.params) → Bool,
+        code: Code([[Ty::bit]], Table::of_list(n.routine.params)),
+        needs: Program() → Sort,
+        right: (p: Program()) → p(guard_of(name, n.routine)) == Some(code) → needs(p) → (v: Vals(n.routine.params)) → small_all(n.routine.params)(v) → Returns(p)(guard_of(name, n.routine), v, answered(asks(v))),
+        tested: List<Bool>,
+        yes: Implements(n.how)(f, |v, _| asks(v) == true),
+        no: Fails(n.how)(tested, |v| asks(v) == false)
+    }
+
+    // How `read` puts the answer of several tests together.
+    theorem both_yes(a, b: Bool, p: a == true, q: b == true): Bool::and(a, b) == true { cong_args(Bool::and, p, q) }
+
+    theorem first_no(a, b: Bool, p: a == false): Bool::and(a, b) == false {
+        match a generalizing (p) {
+            true => impossible_tf(p),
+            false => Refl()
+        }
+    }
+
+    theorem later_no(a, b: Bool, q: b == false): Bool::and(a, b) == false {
+        match a {
+            true => q,
+            false => Refl()
+        }
+    }
+}
+
+// Native code that tests the preconditions of a function.
+fn Guard({ A: Sort }, { f: A }, n: Native(f)) → Sort(1) { Native::GuardCode(A, f, n) }
