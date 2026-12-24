@@ -120,8 +120,8 @@ namespace Native {
     fn file_code(all: Contents, es: List<Export>) → List<u8> { append(code_of(all), all_stubs(file_layout(all), es)(len(code_of(all)))) }
 
     // The size is that of the stubs, or of the function's code if it has none.
-    fn Export::function(e: Export, all: Contents, at_: Nat) → Elf::Function {
-        Elf::Function::mk(e.name, e.start(file_layout(all), at_), match e.size {
+    fn Export::function(e: Export, all: Contents, at_: Nat) → Elf::Named {
+        Elf::Named::mk(e.name, Elf::What::function, e.start(file_layout(all), at_), match e.size {
             Zero => match find(all, e.f) {
                 None => 0,
                 Some(x) => len(x.code)
@@ -130,20 +130,44 @@ namespace Native {
         })
     }
 
-    fn functions_from(all: Contents, es: List<Export>) → Nat → List<Elf::Function> {
+    fn functions_from(all: Contents, es: List<Export>) → Nat → List<Elf::Named> {
         match es {
             Nil => λ _ => Nil,
             Cons(e, _) with (rest) => λ at_ => Cons(e.function(all, at_), rest(at_ + e.size))
         }
     }
 
-    fn functions(all: Contents, es: List<Export>) → List<Elf::Function> { functions_from(all, es)(len(code_of(all))) }
+    fn functions(all: Contents, es: List<Export>) → List<Elf::Named> { functions_from(all, es)(len(code_of(all))) }
+
+    // The names for people: the tables, and each routine that has no name for other files.
+    fn named_there(fs: List<Elf::Named>, start: Nat) → Bool {
+        match fs {
+            Nil => false,
+            Cons(f, _) with (rest) => if same(f.start, start) { true } else { rest }
+        }
+    }
+
+    fn routine_names(fs: List<Elf::Named>, all: List<Placed>) → List<Elf::Named> {
+        match all {
+            Nil => Nil,
+            Cons(x, _) with (rest) => if named_there(fs, x.start) { rest } else { Cons(Elf::Named::mk(x.name, Elf::What::function, x.start, len(x.code)), rest) }
+        }
+    }
+
+    fn table_names(tables: List<u8>) → List<Elf::Named> {
+        match tables {
+            Nil => Nil,
+            Cons(_, _) => [Elf::Named::mk(b"tables", Elf::What::data, 0, len(tables))]
+        }
+    }
+
+    fn names_inside(all: Contents, es: List<Export>) → List<Elf::Named> { append(table_names(all.tables), routine_names(functions(all, es), all.placed)) }
 
     // What the compiler tests of a file as a whole. That each routine is right has a theorem
     // of its own.
     fn file_ok(all: Contents, es: List<Export>, file: List<u8>) → Bool {
         let o := file_layout(all);
-        and_then(laid_out(o, all.placed)(len(in_front(all.tables))), and_then(stubs_encoded(o, es)(len(code_of(all))), match Elf::object(file_code(all, es), functions(all, es)) {
+        and_then(laid_out(o, all.placed)(len(in_front(all.tables))), and_then(stubs_encoded(o, es)(len(code_of(all))), match Elf::object(file_code(all, es), names_inside(all, es), functions(all, es)) {
             None => false,
             Some(made) => same_line(made)(file)
         }))
@@ -152,7 +176,7 @@ namespace Native {
     struct FileMade(all: Contents, es: List<Export>, file: List<u8>) {
         fits: FileFits(all),
         encoded: stubs_encoded(file_layout(all), es)(len(code_of(all))) = true,
-        written: Elf::object(file_code(all, es), functions(all, es)) = Some(file)
+        written: Elf::object(file_code(all, es), names_inside(all, es), functions(all, es)) = Some(file)
     }
 
     theorem file_made(rules: Optimize::Rules(), all: Contents, es: List<Export>, file: List<u8>, all_made: AllMade(rules, file_layout(all), all.placed), ok: file_ok(all, es, file) = true): FileMade(all, es, file) {
@@ -183,7 +207,7 @@ namespace Native {
         there: Elf::Loaded(own, after_bytes(base, at_), bytes_of_lines(lines_with(o, g, at_, next)))
     }
 
-    struct ExportThere(own: Rights, base: Linear, all: Contents, e: Export, at_: Nat, fs: List<Elf::Function>) {
+    struct ExportThere(own: Rights, base: Linear, all: Contents, e: Export, at_: Nat, fs: List<Elf::Named>) {
         separate: With(own, base, file_layout(all), separate_guard(e.f, e.separate), at_, e.then(file_layout(all), at_)),
         asks: With(own, base, file_layout(all), asking_guard(e), at_ + size_with(separate_guard(e.f, e.separate)), (file_layout(all)).start(e.f)),
         named: Mem(e.function(all, at_), fs)

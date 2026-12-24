@@ -58,6 +58,8 @@ namespace Native {
     fn Facts::summary(x: Facts) → Summary { Summary::mk(x.wrote, nth_home(x.back)) }
 
     struct Placed {
+        // What a debugger calls it. Nothing depends on that.
+        name: List<u8>,
         part: Part,
         // Whether it only looks at the arguments of another routine, and leaves them where
         // they are.

@@ -139,9 +139,7 @@ pub(crate) fn triggers(module: &super::super::Module, id: u32, ty: &E) -> Result
     }
     let mut ids = vec![];
     constants(&rule.trigger, &mut ids);
-    // The field of a structure can lack a name, and comes with the structure.
-    let named = |i: u32| match module.observations.get(&i) { Some(&(family, _)) if module.declared_name(i).is_none() => family, _ => i };
-    Ok(ids.into_iter().map(|i| module.global_name(named(i))).collect())
+    Ok(ids.into_iter().map(|i| module.global_name(i)).collect())
 }
 
 struct Match { args: Vec<Option<E>>, levels: Vec<Option<L>> }
@@ -380,6 +378,16 @@ impl Problem<'_> {
         Ok(self.unknown(t.clone(), Some(reduced), None))
     }
 
+    /// `64 * n`, if reduction made `n + 63 * n` of it. Without this, the product
+    /// would come apart into 64 sums, which the search can't handle.
+    fn product(&self, n: &E, rest: &E) -> Result<Option<E>> {
+        let ElimNat(_, _, _, count) = &**rest else { return Ok(None) };
+        let NatLit(count) = **count else { return Ok(None) };
+        let times = |k| Const(self.signature.mul, vec![]).expr().apps([NatLit(k).expr(), n.clone()]);
+        let Some(whole) = count.checked_add(1) else { return Ok(None) };
+        Ok((unfolded(self.env, &times(count))?.as_ref() == Some(rest)).then(|| times(whole)))
+    }
+
     fn linear(&mut self, t: &E, d: usize) -> Result<Option<E>> {
         let binary = |id: u32, a: E, b: E| Const(id, vec![]).expr().apps([a, b]);
         if let Some((a, b)) = self.signature.pair(t, Some(self.signature.add)) {
@@ -406,8 +414,10 @@ impl Problem<'_> {
                 nat_sub(self.number(a, d + 1)?, self.number(b, d + 1)?),
             // An addition that reduction unfolded, and that is stuck on `n`.
             ElimNat(_, base, step, n) if matches!(&**step, Lam(_, x) if matches!(&**x, Lam(_, x)
-                if matches!(&**x, Succ(x) if matches!(**x, Var(0))))) =>
-                binary(self.signature.add, self.number(n, d + 1)?, self.number(base, d + 1)?),
+                if matches!(&**x, Succ(x) if matches!(**x, Var(0))))) => {
+                if let Some(whole) = self.product(n, base)? { return self.linear(&whole, d) }
+                binary(self.signature.add, self.number(n, d + 1)?, self.number(base, d + 1)?)
+            }
             _ => {
                 let plain = match super::super::omega::predecessors(t, self.env, &mut k::Fuel::new(SHORT)) {
                     Err(k::Error::Fuel | k::Error::Depth) => return Ok(None),
