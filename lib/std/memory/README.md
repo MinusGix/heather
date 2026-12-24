@@ -46,6 +46,41 @@ So where the entries are follows from which entries there are. Nothing remembers
 
 `Table::ext` and `HashMap::ext` say this: two tables with the same map are the same. So whatever an operation costs, it can only depend on the entries and the size.
 
+## The heap
+
+`import std::memory::heap;` is where compiled programs will get their blocks from. It is a program in Heather too, over a piece of memory that somebody hands to it. Nobody has to know it to use a `Vec`.
+
+```heather
+let mut h := Pages::new(words, room, region);   // 3 pages of 512 words, whatever is in them
+let a := h.take(3);       // Some(512)
+let b := h.take(3);       // Some(515)
+h.give(515, 3);           // with the size that it was asked for
+let c := h.take(3);       // Some(515) again
+let d := h.take(513);     // None: a block has at most a page
+```
+
+```
+page     0       1                 2
+         table   aaabbb...         .........
+                 blocks of 3       free: any size can have it
+```
+
+Sizes are rounded up to one of 17 classes, and a page has blocks of one class. When all of them are given back, the page is free for any class.
+
+| | |
+| --- | --- |
+| `take_right`, `give_right` | a new block has no word in common with the others, or the heap is full. Nobody else's block changes |
+| `new_right` | a new heap is right whatever its memory held |
+| `heap(count)` | it keeps the promises of `Heap`, which programs rely on |
+| `limit(count)`, `new_pages` | how many pages are always enough for a list of requests |
+| `take_same` | which block one gets depends only on what is in use |
+| `pages_less` | a program that never holds more doesn't need more pages. [One run says less](../../../docs/native/ran-out.md#a-box-that-nobody-uses) |
+
+[pages.hthr](heap/pages.hthr) is the whole program, some 150 lines, and says what it costs. [contract.hthr](heap/contract.hthr) has the promises, [state.hthr](heap/state.hthr) and [limit.hthr](heap/limit.hthr) keep them, and [examples.hthr](heap/examples.hthr) runs it.
+A whole program on it is `six_runs` in [memory.hthr](../../../examples/compiler-sketch/memory.hthr).
+
+**What it can't do yet:** blocks of more than a page ([question 121](../../../docs/native/memory-design.md#16-questions-for-minus)), and [finding a page quickly](../../../issues/heap-looks-at-every-page.md) when there are very many. It can't ask Linux for more memory either.
+
 ## What isn't proved
 
 - **How long a search is.** It goes on until it finds the key or a place where the key would have to be. With a good hash that is a few slots. Nothing here says how good the hash is.

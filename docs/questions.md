@@ -48,6 +48,7 @@ A yes takes the recommendation. The link has the reasons.
 | **202** | Should Dijkstra's and Kruskal's algorithms get the graphs of `lib/std/graph`? Today each has its own type, and [two files](../lib/std/graph/README.md#what-should-be-replaced-later) say what their results mean | Yes, by the thread that has maps and trees, which owns `lib/std/data/graph` | |
 | **245** | Number theory and costs are done, and finite sets are close. Which mathematics comes next? Polynomials and matrices, probability, or something else | Polynomials and matrices. Much builds on them: codes, linear programs, fast multiplication | Free sessions |
 | **120** | When does a hash table shrink? `HashMap` has room for 3, 6, 12, 24, … entries, and today it moves back as soon as the smaller table is enough. Then the same entries always give the same table, whatever was done before. The price: adding and removing one entry again and again, just at a border, moves all of them each time | As it is. A program that can't afford a move takes `Table`, which has a fixed size | |
+| **121** | A server has a fixed room of 1 MiB, and its hash table asks for 80 KiB. Is the room one piece of memory, or a number of pages? In one piece there can be holes: 20 pages are free, and no 20 in a row | A number of pages. For a large block, Linux moves free pages to addresses side by side, so there are no holes | Step 7 of the memory design |
 | **170** | How does a loop that copies bytes become `rep movsb`? It is 7 to 55 times as fast. The compiler can recognise the loop, or the library has a function `copy` that becomes this instruction | The function. A loop that looks a little different would lose the speed without a word. Recognising loops can come later, as a rule that reports what it missed | |
 | **171** | When do vectors come? They bring 1.5 to 6.5 times in `sum`, `dot`, `reverse`, `count_bits` and `matmul`, and are the most work of all | After the changes without vectors, which bring us from 4 times `gcc -O2` to 1.1 or 1.2 times | |
 | **281** | May every theorem stand after `by`, without `register tactic`? `by monoid` would use the theorem `monoid` and find its arguments | Yes | |
@@ -58,7 +59,7 @@ A yes takes the recommendation. The link has the reasons.
 
 Reasons: [60 to 69](infrastructure/issue-review-2026-12.md#questions-for-minus),
 [180](../issues/nat-times-sealed-in-refl.md), [181 and 182](../issues/divides-and-congruence-notation.md),
-[120](native/memory-design.md#16-questions-for-minus), [183](../issues/division-mod-a-prime.md), [184 to 186](native/field-arithmetic-design.md#questions), [270 to 272](native/arm-design.md#questions),
+[120 and 121](native/memory-design.md#16-questions-for-minus), [183](../issues/division-mod-a-prime.md), [184 to 186](native/field-arithmetic-design.md#questions), [270 to 272](native/arm-design.md#questions),
 [240](infrastructure/projects-and-packaging-design.md#6-decisions-for-minus),
 [241](../issues/declarations-in-any-order.md), [242](../issues/testing-architecture.md), [243](../issues/furnace-concurrent-jobs.md),
 [244](../issues/enabling-area-directions.md), [170 and 171](../bench/what-would-help.md), changes 4 and 3,
