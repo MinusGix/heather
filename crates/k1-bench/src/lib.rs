@@ -118,6 +118,8 @@ theorem t: below(from(0, {n})) == true {{ Refl() }}")) },
         join(n, " ", |_| "if b { let u = Succ(t); t := Succ(u); }".into()))) },
     Case { import: "std/core.hthr", ..case("ifs that change two", 10, |n| format!("fn f(b: Bool, x: Nat) → Nat {{ let mut t = x; let mut s = x; {} s }}",
         join(n, " ", |_| "if b { t := Succ(t); s := t; }".into()))) },
+    Case { import: "std/word.hthr", ..case("ifs that ask it", 10, |n| format!("fn f(x: u64) → u64 {{ let mut t = x; {} t }}",
+        join(n, " ", |i| format!("if t < {} {{ t := t * 3; }}", i + 1)))) },
     // `v` puts an arm one level deeper than the value before it.
     Case { import: "std/core/option.hthr", issue: Some(("block-values-under-binders", &[1, 2])), ..case("matches that change it", 3, |n| format!("fn f(o: Option<Nat>, x: Nat) → Nat {{ let mut t = x; {} t }}",
         join(n, " ", |_| "match o { Some(v) => { t := Succ(t); }, None => {} }".into()))) },

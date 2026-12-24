@@ -12,6 +12,8 @@ pub(super) enum Head {
     Any,
 }
 type Key = Vec<Head>;
+/// How large a term is as it is written, and how many different parts it has.
+type Size = (usize, usize);
 #[derive(Clone, Default)]
 struct Branch {
     edges: HashMap<Head, u32>,
@@ -116,35 +118,43 @@ impl Arena {
         Ok(about.peek().is_some() && about.all(|(_, &x)| self.open_head(x)))
     }
 
-    fn weight(&mut self, t: E) -> Result<usize> {
-        let mut todo = vec![t];
-        let mut size = 0;
-        while let Some(e) = todo.pop() {
-            self.tick(0)?;
-            size += 1;
-            if let App(f, a) | Pi(f, a) = self.get(e) {
-                todo.extend([f, a])
+    /// How large a term is, for the search to end: a need can only lead to a smaller
+    /// one of its kind. `parts` says what a term has besides its parts, and those.
+    /// A part that is there many times is counted as often, but looked at once. If
+    /// that is too many to count, the number of different parts tells terms apart.
+    fn size_by(&mut self, t: E, mut parts: impl FnMut(&mut Self, E) -> Result<(usize, Vec<E>)>) -> Result<Size> {
+        let mut sizes: HashMap<E, usize> = HashMap::default();
+        let mut todo = vec![(t, None)];
+        while let Some((e, seen)) = todo.pop() {
+            if sizes.contains_key(&e) { continue }
+            let (own, kids) = match seen {
+                Some(seen) => seen,
+                None => { self.tick(0)?; parts(self, e)? }
+            };
+            let mut size = own;
+            let mut missing = vec![];
+            for k in &kids {
+                match sizes.get(k) { Some(&n) => size = size.saturating_add(n), None => missing.push((*k, None)) }
             }
+            if missing.is_empty() { sizes.insert(e, size); continue }
+            todo.push((e, Some((own, kids))));
+            todo.extend(missing);
         }
-        Ok(size)
+        Ok((sizes[&t], sizes.len()))
+    }
+
+    fn weight(&mut self, t: E) -> Result<Size> {
+        self.size_by(t, |a, e| Ok((1, if let App(f, x) | Pi(f, x) = a.get(e) { vec![f, x] } else { vec![] })))
     }
 
     // An alias is as large as what it stands for, wherever it occurs.
-    fn unfolded_weight(&mut self, module: &Module, t: E) -> Result<usize> {
-        let mut todo = vec![t];
-        let mut size = 0;
-        while let Some(e) = todo.pop() {
-            let e = self.whnf(module, e, 0)?;
-            if let Pi(a, b) = self.get(e) {
-                size += 1;
-                todo.extend([a, b]);
-                continue
-            }
-            let (_, args) = self.head_args(e);
-            size += 1 + args.len();
-            todo.extend(args);
-        }
-        Ok(size)
+    fn unfolded_weight(&mut self, module: &Module, t: E) -> Result<Size> {
+        self.size_by(t, |a, e| {
+            let e = a.whnf(module, e, 0)?;
+            if let Pi(x, y) = a.get(e) { return Ok((1, vec![x, y])) }
+            let (_, args) = a.head_args(e);
+            Ok((1 + args.len(), args))
+        })
     }
 
     /// Take the first goal about a type that is known, or else the first one. In
@@ -342,7 +352,7 @@ impl<'a> Search<'a> {
         module: &Module,
         a: &mut Arena,
         ty: E,
-        path: &mut Vec<(Head, usize, E)>,
+        path: &mut Vec<(Head, Size, E)>,
         failed: &mut HashSet<Vec<u64>>,
         hit_cycle: &mut bool,
     ) -> Result<E> {
