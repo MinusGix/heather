@@ -1,0 +1,95 @@
+// Paths, and which nodes can be reached from which.
+//
+// `Path(g, a, via, b)` says that the nodes in `via`, one after the other, lead from
+// `a` to `b`. The last one is `b`, and the empty list stays at `a`.
+export import self::graph;
+import std::tactic::ground;
+
+fn Path<V: Compare>(g: Graph<V>, a: V, via: List<V>, b: V) → Sort {
+    match via generalizing (a) {
+        Nil => a = b,
+        Cons(x, _) with (rest) => g.edge(a, x) = true ∧ rest(x)
+    }
+}
+
+fn Reaches<V: Compare>(g: Graph<V>, a, b: V) → Sort { ∃ via: List<V>, Path(g, a, via, b) }
+
+namespace Path<V: Compare> {
+    theorem join(g: Graph<V>, a, b, c: V, xs, ys: List<V>): Path(g, a, xs, b) → Path(g, b, ys, c) → Path(g, a, append(xs, ys), c) {
+        match xs generalizing (a) {
+            Nil => λ p q => {
+                have same: a = b := p;
+                rw(same);
+                q
+            },
+            Cons(x, _) with (ih) => λ p q => ⟨p.left, ih(x, p.right, q)⟩
+        }
+    }
+
+    // A path through `append(xs, ys)` goes through `xs`, and then through `ys`.
+    theorem split(g: Graph<V>, a, c: V, xs, ys: List<V>): Path(g, a, append(xs, ys), c) → (∃ b: V, Path(g, a, xs, b) ∧ Path(g, b, ys, c)) {
+        match xs generalizing (a) {
+            Nil => λ p => ⟨a, Refl(), p⟩,
+            Cons(x, _) with (ih) => λ p => {
+                let ⟨b, first, second⟩ := ih(x, p.right);
+                ⟨b, ⟨p.left, first⟩, second⟩
+            }
+        }
+    }
+
+    // Every node after the first one is a node of the graph.
+    theorem inside(g: Graph<V>, a, b: V, via: List<V>): Path(g, a, via, b) → ∀ x: V, Mem(x, via) → g.nodes.has(x) = true {
+        match via generalizing (a) {
+            Nil => λ _ x none => match none {},
+            Cons(y, _) with (ih) => λ p x m => match m {
+                Inl(e) => {
+                    rw(e);
+                    (g.ends(p.left)).right
+                },
+                Inr(m) => ih(y, p.right, x, m),
+            }
+        }
+    }
+
+    // Turned around, the nodes come in the other order, and `a` is the last.
+    theorem reverse(g: Graph<V>, a, b: V, via: List<V>): Path(g, a, via, b) → Reaches(g.reverse(), b, a) {
+        match via generalizing (a) {
+            Nil => λ p => ⟨Nil, sym(_, _, p)⟩,
+            Cons(x, _) with (ih) => λ p => {
+                let ⟨back, rest⟩ := ih(x, p.right);
+                ⟨append(back, [a]), join(g.reverse(), b, x, a, back, [a], rest, ⟨trans(_, _, _, g.edge_reverse(x, a), p.left), Refl()⟩)⟩
+            }
+        }
+    }
+}
+
+namespace Reaches<V: Compare> {
+    theorem refl(g: Graph<V>, a: V): Reaches(g, a, a) { ⟨Nil, Refl()⟩ }
+
+    theorem edge({ g: Graph<V> }, { a, b: V }, h: g.edge(a, b) = true): Reaches(g, a, b) { ⟨[b], h, Refl()⟩ }
+
+    theorem trans({ g: Graph<V> }, { a, b, c: V }, h: Reaches(g, a, b), k: Reaches(g, b, c)): Reaches(g, a, c) {
+        let ⟨xs, p⟩ := h;
+        let ⟨ys, q⟩ := k;
+        ⟨append(xs, ys), Path::join(g, a, b, c, xs, ys, p, q)⟩
+    }
+
+    theorem reverse({ g: Graph<V> }, { a, b: V }, h: Reaches(g, a, b)): Reaches(g.reverse(), b, a) {
+        let ⟨via, p⟩ := h;
+        Path::reverse(g, a, b, via, p)
+    }
+
+    // A set that no edge leaves has everything that can be reached from it.
+    theorem closed({ g: Graph<V> }, { s: FinSet<V> }, out: ∀ a, b: V, s.has(a) = true → g.edge(a, b) = true → s.has(b) = true, { a, b: V }, start: s.has(a) = true, h: Reaches(g, a, b)): s.has(b) = true {
+        let ⟨via, p⟩ := h;
+        have all: (∀ via: List<V>, ∀ a: V, s.has(a) = true → Path(g, a, via, b) → s.has(b) = true) := λ via => match via {
+            Nil => λ a here p => {
+                have same: a = b := p;
+                rw(-same);
+                here
+            },
+            Cons(x, _) with (ih) => λ a here p => ih(x, out(a, x, here, p.left), p.right)
+        };
+        all(via, a, start, p)
+    }
+}
