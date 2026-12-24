@@ -113,13 +113,6 @@ namespace Semiring<K: Semiring> {
             },
         }
     }
-
-    theorem of_nat_pow(m, n: Nat): K.of_nat(m ^ n) ≈ K.of_nat(m) ^ n {
-        match n {
-            0 => of_nat_one,
-            k + 1 with (ih) => K.trans(of_nat_mul(m ^ k, m), K.mul_congr(ih, K.refl(K.of_nat(m)))),
-        }
-    }
 }
 
 namespace Ring<K: Ring> {
