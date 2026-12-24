@@ -84,3 +84,37 @@ library already had. The state is eight words in memory in their usual order, so
 that `SHA256RNDS2` wants and back. [`Quads`](../../lib/x86/Thread/Quads.hthr) keeps track of that: `Quad(x, a, b, c, d)` says
 that `x` has these four words, and there's a theorem for each instruction that moves them.
 
+## Floating point and MXCSR
+
+Single and double precision are covered, with SSE and VEX, for scalars and packed lanes: arithmetic, square root, FMA,
+minimum and maximum, comparisons, rounding, and conversions between floats, integers and general registers.
+
+MXCSR has settings (rounding mode, exception masks, and two that treat tiny numbers as zero) and six flags that say which
+exceptions were raised. **The view has the settings, in `kept.mxcsr`, and not the flags.** They always read as clear there. No
+instruction that's covered can see them, and [`FloatSteady`](../../lib/x86/Thread/FloatSteady.hthr) proves for each kind of
+operation that they make no difference to a result. So a program can't learn from the view which exceptions were raised, and
+STMXCSR and LDMXCSR aren't covered.
+
+**All six exceptions have to be masked:** `Mxcsr::masksAll(v.kept.mxcsr) == true`. Then no instruction can fault. Each asks for
+all six and not only for those that it can raise, so that they all ask for the same thing. A program starts with
+MXCSR = 0x1F80, and there the need is `Refl()` (`Mxcsr::usual_masks`). No covered instruction changes the settings, so a function takes
+this once, as an assumption about its caller.
+
+**The result is the model's own function** of the settings and the operands, folded like every vector result. So a theorem about
+a program holds for every rounding mode, and says which one through `v.kept.mxcsr`. What an instruction does with a lane
+has a name, such as `Lanewise::arith(op)`, and the instruction and the theorems about results use the same name. With the
+function written out twice, comparing two results would compute with floats.
+
+[`FloatValues`](../../lib/x86/Thread/FloatValues.hthr) says what a program needs to know: `lowest_value` for scalars, `packed_value`
+for lane `j`, and `Double::after_is` for one operation after another. [`MulAdd`](../../lib/x86/Thread/Programs/MulAdd.hthr) proves
+`a * b + c` for doubles with them.
+
+**Not covered:**
+
+| What | Why |
+| --- | --- |
+| HADDPS, HADDPD, HSUBPS, HSUBPD, DPPS and DPPD without VEX | the model lets the processor start them again if they raised a new flag, and the view doesn't have the flags |
+| The same with VEX, except VDPPS | they need one more step. They were left out so that the family stays together |
+| VDPPS | its result for NaNs is undefined in the model |
+| The estimates (RCPPS, RSQRTPS), half precision, AVX-NE-CONVERT | no program has asked for them |
+| LDMXCSR | it changes `kept`, which the theorems about whole functions treat as fixed |

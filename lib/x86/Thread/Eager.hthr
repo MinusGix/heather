@@ -18,6 +18,7 @@ import x86::Insn::ExecUnit;
 import x86::Insn::ReadWrite;
 import x86::Sem::Physical;
 import x86::State::Control;
+import x86::State::Mxcsr;
 import x86::State::Regs;
 import x86::Std::BitVec;
 import x86::Std::List;
@@ -25,8 +26,11 @@ import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Syntax::General;
 import x86::Syntax::Instr;
+import x86::Syntax::LaneSize;
 import x86::Syntax::Operand;
+import x86::Syntax::Simd;
 import x86::Syntax::VecShape;
+import x86::Thread::FloatSteps;
 import x86::Thread::LoadStore;
 import x86::Thread::Pieces;
 import x86::Thread::Made;
@@ -395,6 +399,28 @@ namespace Eager {
         }
     }
 
+    // ## Numbers
+    fn settings → Eager(Mxcsr) {
+        |s| match s {
+            State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', vec', kept') => Result::mk(kept'.mxcsr, State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', vec', kept'), [Need::holds(Mxcsr::masksAll(kept'.mxcsr))])
+        }
+    }
+
+    fn readFloat(r: FloatRead) → Eager(Bits(FloatRead::bits(r))) {
+        match r {
+            nowhere => pure(bv(0, 0)),
+            source(s, w, x) => readSource(s, w, x),
+            scalar(s, x) => readScalar(s, x)
+        }
+    }
+
+    fn float(a: FloatAsk, t: Words(a.widths)) → Eager(Bits(a.n)) { bind(readFloat(a.from), |y| bind(settings, |c| pure(FloatAsk::value(a, c, y, t)))) }
+
+    fn order(p: SsePrecision, e: Encoding, left: VReg, right: VecMem) → Eager(FloatOrder) {
+        let lane = Precision::lane(SsePrecision::precision(p));
+        bind(settings, |c| bind(part(Span::low(lane), left), |x| bind(readScalar(Shape::whole(e, Length::v128, lane), VecMem::source(right)), |y| pure(FloatOrder::seen(p, c, x, y)))))
+    }
+
     fn vecAsked(a: VecAsk, x: VecAsk::In(a)) → Eager(VecAsk::Out(a)) {
         match a generalizing (x) {
             part(w, r) => part(w, r),
@@ -404,7 +430,9 @@ namespace Eager {
             load(s, a) => unmasked(s.masking, bv(0, Shape::bits(s)), bind(address(a), loadSpan(Span::vec(s.length)))),
             scalar(s, x) => readScalar(s, x),
             shaSource(x) => readSource(VecAsk::sha, Span::vec(Length::v128), VecMem::source(x)),
-            general(sz, x) => readGeneral(sz, x)
+            general(sz, x) => readGeneral(sz, x),
+            float(a) => float(a, x),
+            order(_, p, e, left, right) => order(p, e, left, right)
         }
     }
 
@@ -413,6 +441,7 @@ namespace Eager {
             lanes(s, r) => unmasked(s.masking, (), setVec(s.encoding, s.length, r, x)),
             whole(e, l, r) => setVec(e, l, r, x),
             scalar(s, r) => unmasked(s.masking, (), setVec(s.encoding, Length::v128, r, x)),
+            half(s, r) => unmasked(s.masking, (), setVec(s.encoding, Length::v128, r, Bits::zext(128, x))),
             store(s, a) => unmasked(s.masking, (), bind(address(a), |la| storeVec(s.length, la, x.snd))),
             general(sz, d) => writeGeneral(sz, d, x),
             gpr(g) => setGpr(g, x),
@@ -952,6 +981,27 @@ namespace Mirrors {
         }
     }
 
+    theorem settings: Mirrors(_, Eager::settings, Act::settings) {
+        Mirrors(at = |s| match s {
+            State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept) => Refl()
+        })
+    }
+
+    theorem readFloat(r: FloatRead): Mirrors(_, Eager::readFloat(r), Act::readFloat(r)) {
+        match r {
+            nowhere => pure(bv(0, 0)),
+            source(s, w, x) => readSource(s, w, x),
+            scalar(s, x) => readScalar(s, x)
+        }
+    }
+
+    theorem float(a: FloatAsk, t: Words(a.widths)): Mirrors(_, Eager::float(a, t), Act::float(a, t)) { bind(readFloat(a.from), |y| bind(settings, |c| pure(FloatAsk::value(a, c, y, t)))) }
+
+    theorem order(p: SsePrecision, e: Encoding, left: VReg, right: VecMem): Mirrors(_, Eager::order(p, e, left, right), Act::order(p, e, left, right)) {
+        let lane = Precision::lane(SsePrecision::precision(p));
+        bind(settings, |c| bind(part(Span::low(lane), left), |x| bind(readScalar(Shape::whole(e, Length::v128, lane), VecMem::source(right)), |y| pure(FloatOrder::seen(p, c, x, y)))))
+    }
+
     theorem vecAsked(a: VecAsk, x: VecAsk::In(a)): Mirrors(_, Eager::vecAsked(a, x), Act::vecAsked(a, x)) {
         match a generalizing (x) {
             part(w, r) => part(w, r),
@@ -961,7 +1011,9 @@ namespace Mirrors {
             load(s, a) => unmasked(s.masking, bv(0, Shape::bits(s)), bind(address(a), loadSpan(Span::vec(s.length)))),
             scalar(s, x) => readScalar(s, x),
             shaSource(x) => readSource(VecAsk::sha, Span::vec(Length::v128), VecMem::source(x)),
-            general(sz, x) => readGeneral(sz, x)
+            general(sz, x) => readGeneral(sz, x),
+            float(a) => float(a, x),
+            order(_, p, e, left, right) => order(p, e, left, right)
         }
     }
 
@@ -970,6 +1022,7 @@ namespace Mirrors {
             lanes(s, r) => unmasked(s.masking, (), setVec(s.encoding, s.length, r, x)),
             whole(e, l, r) => setVec(e, l, r, x),
             scalar(s, r) => unmasked(s.masking, (), setVec(s.encoding, Length::v128, r, x)),
+            half(s, r) => unmasked(s.masking, (), setVec(s.encoding, Length::v128, r, Bits::zext(128, x))),
             store(s, a) => unmasked(s.masking, (), bind(address(a), |la| storeVec(s.length, la, x.snd))),
             general(sz, d) => writeGeneral(sz, d, x),
             gpr(g) => setGpr(g, x),

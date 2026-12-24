@@ -1,6 +1,7 @@
 // The steps of vector instructions, for `Recipe`. Each stands for one function of the model. This
 // file is ours.
 import std::num;
+import x86::Arith::Ieee;
 import x86::Base::Address;
 import x86::Base::Bits;
 import x86::Base::Prelude;
@@ -11,8 +12,12 @@ import x86::State::Regs;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Syntax::LaneSize;
 import x86::Syntax::Operand;
+import x86::Syntax::Simd;
 import x86::Syntax::VecShape;
+import x86::Thread::FloatSteps;
+import x86::Thread::Made;
 import x86::Thread::Spans;
 
 // Steps that give a value.
@@ -34,7 +39,11 @@ inductive VecAsk {
     // for a multiple of 16 on all of them.
     shaSource(x: VecMem),
     // A general register or memory.
-    general(sz: Size, x: GprMem)
+    general(sz: Size, x: GprMem),
+    // Lanes of numbers, and an operand that they read.
+    float(a: FloatAsk),
+    // How the lowest numbers of a register and of an operand compare.
+    order(kind: CompareKind, p: SsePrecision, e: Encoding, left: VReg, right: VecMem)
 }
 
 // Steps that change something.
@@ -45,6 +54,8 @@ inductive VecTell {
     whole(e: Encoding, l: Length, r: VReg),
     // A result in the lowest element, with what goes above it.
     scalar(s: VecShape::Shape, r: VReg),
+    // A result of 64 bits, with zeros above it.
+    half(s: VecShape::Shape, r: VReg),
     store(s: VecShape::Shape, a: Address),
     // A general register or memory. A narrow result clears the rest of the register.
     general(sz: Size, x: GprMem),
@@ -59,6 +70,7 @@ namespace VecAsk {
     fn In(a: VecAsk) → Sort {
         match a {
             load(_, _) => Atomicity,
+            float(a) => Words(a.widths),
             _ => Unit
         }
     }
@@ -72,7 +84,9 @@ namespace VecAsk {
             load(s, _) => Bits(Shape::bits(s)),
             scalar(s, _) => Bits(Size::bits(s.lane)),
             shaSource(_) => Bits(128),
-            general(sz, _) => Bits(Size::bits(sz))
+            general(sz, _) => Bits(Size::bits(sz)),
+            float(a) => Bits(a.n),
+            order(_, _, _, _, _) => FloatOrder
         }
     }
 
@@ -81,6 +95,7 @@ namespace VecAsk {
         match a {
             part(_, _) => false,
             alignment(_, _, _) => false,
+            float(a) => FloatRead::faults(a.from),
             _ => true
         }
     }
@@ -92,6 +107,7 @@ namespace VecTell {
             lanes(s, _) => Bits(Shape::bits(s)),
             whole(_, l, _) => Bits(Length::bits(l)),
             scalar(_, _) => Bits(128),
+            half(_, _) => Bits(64),
             store(s, _) => Pair<Atomicity, Bits(Shape::bits(s))>,
             general(sz, _) => Bits(Size::bits(sz)),
             gpr(_) => Bits(64),

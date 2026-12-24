@@ -2,6 +2,9 @@
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop::{ chain, flip };
 import std::num;
+import x86::Arith::FloatArith;
+import x86::Arith::FloatCompare;
+import x86::Arith::Ieee;
 import x86::Arith::Lanes;
 import x86::Base::Address;
 import x86::Base::Bits;
@@ -31,6 +34,7 @@ import x86::Sem::Sem;
 import x86::State::Control;
 import x86::State::Interrupt;
 import x86::State::Mode;
+import x86::State::Mxcsr;
 import x86::State::Regs;
 import x86::State::Translation;
 import x86::State::Virt;
@@ -38,18 +42,23 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
+import x86::Syntax::LaneSize;
 import x86::Syntax::Operand;
+import x86::Syntax::Simd;
 import x86::Syntax::VecShape;
 import x86::Thread::Act;
 import x86::Thread::AllLanes;
 import x86::Thread::Ends::{ Ends, Refused, Views };
 import x86::Thread::Features;
 import x86::Thread::Fills;
+import x86::Thread::FloatSteps;
 import x86::Thread::Follows;
 import x86::Thread::Insn::Common;
+import x86::Thread::Insn::Floats;
 import x86::Thread::LoadStore;
 import x86::Thread::Locate;
 import x86::Thread::Low;
+import x86::Thread::Made;
 import x86::Thread::Memory;
 import x86::Thread::Mends;
 import x86::Thread::Operands;
@@ -106,7 +115,9 @@ namespace VecAsk {
             load(s, a) => VecMemory::loadVec(s, x, Shape::bits(s), a),
             scalar(s, x) => VecOperand::readScalar(s, x),
             shaSource(x) => Crypto::readShaSource(x),
-            general(sz, x) => GprMem::read(sz, x)
+            general(sz, x) => GprMem::read(sz, x),
+            float(a) => FloatAsk::model(a, x),
+            order(kind, p, e, left, right) => FloatOrder::model(kind, p, e, left, right)
         }
     }
 }
@@ -117,6 +128,7 @@ namespace VecTell {
             lanes(s, r) => VecOperand::writeLanes(s, r, x),
             whole(e, _, r) => VecOperand::writeVec(e, r, x),
             scalar(s, r) => VecOperand::writeScalar(s, r, x),
+            half(s, r) => VecOperand::writeLanes(n := 64, s, r, x),
             store(s, a) => VecMemory::storeVec(s, x.fst, a, x.snd),
             general(sz, d) => GprMem::write(sz, d, x),
             gpr(g) => Registers::setGpr(g, x),
@@ -382,6 +394,23 @@ namespace Follows {
         }, s)
     }
 
+    // A result of 64 bits is padded with zeros.
+    theorem half_is(env: Env, e: Encoding, l: Length, lane: Size, r: VReg, x: Bits(64), p: Regs): VecOperand::writeLanes(n := 64, VecShape::Shape(encoding = e, length = l, lane = lane, masking = Masking::none), r, x)(env, p) == VecOperand::writeVec(e, r, Bits::zext(128, x))(env, p) {
+        let w = Size::bits(lane);
+        let old: Bits(64) = Bits::zext(64, Table::get(p.vec, r));
+        have count: w * (64 / w) == 64 = match lane {
+            _ => Refl()
+        };
+        map_eq(|y: Bits(64)| VecOperand::writeVec(e, r, Bits::zext(128, y))(env, p), Lanes::setLanes(old, List::map(|i| (i, Bits::lane(x, w, i)), List::range(64 / w))), _, Lanes::all(w, 64 / w, count, old, x))
+    }
+
+    theorem write_half({ cx: Running }, { b: Bool }, s: VecShape::Shape, r: VReg, x: Bits(64)): Follows(cx, b, b, VecOperand::writeLanes(n := 64, s, r, x), |_| Act::unmasked(s.masking, (), Act::setVec(s.encoding, Length::v128, r, Bits::zext(128, x)))) {
+        by_shape(P := |s: VecShape::Shape| Follows(cx, b, b, VecOperand::writeLanes(n := 64, s, r, x), |_| Act::unmasked(s.masking, (), Act::setVec(s.encoding, Length::v128, r, Bits::zext(128, x)))), |e, l, lane, z| match z {
+            none => |v| same_program(cx := cx, a := b, b := b, VecOperand::writeVec(e, r, Bits::zext(128, x)), VecOperand::writeLanes(n := 64, VecShape::Shape(encoding = e, length = l, lane = lane, masking = Masking::none), r, x), |_| Act::setVec(e, Length::v128, r, Bits::zext(128, x)), v, |p| half_is(cx.env, e, l, lane, r, x, p), write_vec(cx := cx, b := b, e, Length::v128, r, Bits::zext(128, x))(v)),
+            _ => never(cx := cx, a := b, b := b, _, ())
+        }, s)
+    }
+
     // ## Operands
     theorem load_vec(cx: Running, s: VecShape::Shape, atomicity: Atomicity, a: Address): Follows(cx, false, false, VecMemory::loadVec(s, atomicity, Shape::bits(s), a), |_| Act::unmasked(s.masking, bv(0, Shape::bits(s)), Act::bind(Act::address(a), Act::loadSpan(Span::vec(s.length))))) {
         by_shape(P := |s: VecShape::Shape| Follows(cx, false, false, VecMemory::loadVec(s, atomicity, Shape::bits(s), a), |_| Act::unmasked(s.masking, bv(0, Shape::bits(s)), Act::bind(Act::address(a), Act::loadSpan(Span::vec(s.length))))), |e, l, lane, z| match z {
@@ -541,12 +570,68 @@ namespace Follows {
     // A user's program runs in 64-bit mode, where VEX can name 16 registers.
     theorem clear_upper({ cx: Running }, { b: Bool }): Follows(cx, b, b, StateInstr::vzero(128), |_| Act::clearUpper(VecTell::named)) { at_user(cx := cx, a := b, b := b, StateInstr::vzero(128), |_| Act::clearUpper(VecTell::named), |v, q, s, m, w, same, clean| clear_all(cx := cx, b := b, VecTell::named)(v)(Regs::asUser(q), s, m, w, same, clean)) }
 
+    // ## Numbers
+    theorem float(cx: Running, a: FloatAsk, t: Words(a.widths), stored: Bool, early: (stored && FloatRead::faults(a.from)) == false): Follows(cx, stored, stored, FloatAsk::model(a, t), |_| Act::float(a, t)) {
+        let P = |a: FloatAsk| (t: Words(a.widths)) → (stored && FloatRead::faults(a.from)) == false → Follows(cx, stored, stored, FloatAsk::model(a, t), |_| Act::float(a, t));
+        by_parts(P := P, |from, rounding, lanes', widths, n, w, rest, each, wide, steady| match from generalizing (each, steady) {
+            nowhere => |t, _| {
+                let a = FloatAsk(from = FloatRead::nowhere, rounding = rounding, lanes = lanes', widths = widths, n = n, w = w, rest = rest, each = each, wide = wide, steady = steady);
+                lanes(cx := cx, b := stored, a, t, bv(0, 0), each(t, bv(0, 0)), |_, _| Refl())
+            },
+            source(s, w', x) => |t, early| {
+                let a = FloatAsk(from = FloatRead::source(s, w', x), rounding = rounding, lanes = lanes', widths = widths, n = n, w = w, rest = rest, each = each, wide = wide, steady = steady);
+                match stored generalizing (early) {
+                    true => impossible_tf(early),
+                    false => from_operand(cx, a, t, VecOperand::readSource(s, Span::bits(w'), x), x, Act::source_view(s, w', x), read_source(cx, s, w', x))
+                }
+            },
+            scalar(s, x) => |t, early| {
+                let a = FloatAsk(from = FloatRead::scalar(s, x), rounding = rounding, lanes = lanes', widths = widths, n = n, w = w, rest = rest, each = each, wide = wide, steady = steady);
+                match stored generalizing (early) {
+                    true => impossible_tf(early),
+                    false => from_operand(cx, a, t, VecOperand::readScalar(s, x), x, Act::scalar_view(s, x), read_scalar(cx, s, x))
+                }
+            }
+        }, a)(t, early)
+    }
+
+    // The lowest element of a register, and an operand of one element. The model reads MXCSR first.
+    theorem order(cx: Running, kind: CompareKind, p: SsePrecision, e: Encoding, left: VReg, right: VecMem): Follows(cx, false, false, FloatOrder::model(kind, p, e, left, right), |_| Act::order(p, e, left, right)) {
+        match p {
+            _ => {
+                let t = Precision::format(SsePrecision::precision(p));
+                let lane = Precision::lane(SsePrecision::precision(p));
+                let s = Shape::whole(e, Length::v128, lane);
+                let from = VecMem::source(right);
+                let second = |c: Mxcsr, x: Bits(Size::bits(lane))| Act::bind(Act::readScalar(s, from), |y| Act::pure(FloatOrder::seen(p, c, x, y)));
+                let does = |c: Mxcsr| Act::bind(Act::part(Span::low(lane), left), second(c));
+                |v| {
+                    let c = v.kept.mxcsr;
+                    let x = (Act::part(Span::low(lane), left)(v)).value;
+                    let y = (Act::readScalar(s, from)(v)).value;
+                    let wide = |y: Bits(Size::bits(lane))| Bits::zext(FloatFormat::width(t), y);
+                    let found = FloatOrder::seen_of(p, c, x, y, x, BitVec::ofNat_toNat(x));
+                    given(cx := cx, a := false, b := false, v, FloatOrder::model(kind, p, e, left, right), Act::settings, |c, _| does(c), Refl(), |met| |q, s', m', w, same, clean| {
+                        let m = q.mxcsr;
+                        have kept: Mxcsr::settings(m) == c = map_eq(|k: Kept| k.mxcsr, _, _, w.regs.kept);
+                        have ends: From(cx, false, false, v, FloatOrder::last(kind, t, m, x, wide(y)), |_| Act::pure(FloatOrder::seen(p, c, x, y))) = flags_only(cx := cx, b := false, v, FloatOrder::last(kind, t, m, x, wide(y)), FloatOrder::seen(p, c, x, y), |q, kept'| eq_subst_r(|o: FloatOrder| Flags::Only(cx.env, q, FloatOrder::last(kind, t, m, x, wide(y)), o), found, FloatOrder::last_is(cx.env, q, kind, t, m, c, x, wide(y), kept, chain(map_eq(Mxcsr::masksAll, _, _, kept'), met.fst))));
+                        let after = |x: Bits(Size::bits(lane))| Sem::bind(VecOperand::readScalar(s, from), |y| FloatOrder::last(kind, t, m, x, wide(y)));
+                        have next: From(cx, false, false, v, after(x), |_| second(c, x)) = then_read(cx := cx, a := false, b := false, v, VecOperand::readScalar(s, from), |y| FloatOrder::last(kind, t, m, x, wide(y)), Act::readScalar(s, from), |y| |_: Undefined| Act::pure(FloatOrder::seen(p, c, x, y)), Act::scalar_view(s, from, v), read_scalar(cx, s, from)(v), ends);
+                        have whole: From(cx, false, false, v, Sem::bind(VecOperand::readVec(Size::bits(lane), left), after), |_| does(c)) = then_read(cx := cx, a := false, b := false, v, VecOperand::readVec(Size::bits(lane), left), after, Act::part(Span::low(lane), left), |x| |_: Undefined| second(c, x), Act::part_view(Span::low(lane), left, v), read_vec(cx := cx, b := false, Span::low(lane), left)(v), next);
+                        whole(q, s', m', w, same, clean)
+                    })
+                }
+            }
+        }
+    }
+
     // ## The steps
     theorem vec_asked(cx: Running, a: VecAsk, x: VecAsk::In(a), stored: Bool, early: (stored && VecAsk::faults(a)) == false): Follows(cx, stored, stored, VecAsk::model(a, x), |_| Act::vecAsked(a, x)) {
         match stored generalizing (early) {
             true => match a generalizing (x, early) {
                 part(w, r) => read_vec(cx := cx, b := true, w, r),
                 alignment(x, s, a) => move_alignment(cx := cx, b := true, x, s, a),
+                float(a) => float(cx, a, x, true, early),
                 _ => impossible_tf(early)
             },
             false => match a generalizing (x, early) {
@@ -557,7 +642,9 @@ namespace Follows {
                 load(s, a) => load_vec(cx, s, x, a),
                 scalar(s, x) => read_scalar(cx, s, x),
                 shaSource(x) => read_sha(cx, x),
-                general(sz, x) => read_general(cx, sz, x)
+                general(sz, x) => read_general(cx, sz, x),
+                float(a) => float(cx, a, x, false, early),
+                order(kind, p, e, left, right) => order(cx, kind, p, e, left, right)
             }
         }
     }
@@ -569,6 +656,7 @@ namespace Follows {
                 lanes(s, r) => write_lanes(cx := cx, b := true, s, r, x),
                 whole(e, l, r) => write_vec(cx := cx, b := true, e, l, r, x),
                 scalar(s, r) => write_scalar(cx := cx, b := true, s, r, x),
+                half(s, r) => write_half(cx := cx, b := true, s, r, x),
                 store(_, _) => impossible_tf(early),
                 general(_, _) => impossible_tf(early),
                 gpr(g) => set_gpr(cx := cx, b := true, g, x),
@@ -578,6 +666,7 @@ namespace Follows {
                 lanes(s, r) => write_lanes(cx := cx, b := false, s, r, x),
                 whole(e, l, r) => write_vec(cx := cx, b := false, e, l, r, x),
                 scalar(s, r) => write_scalar(cx := cx, b := false, s, r, x),
+                half(s, r) => write_half(cx := cx, b := false, s, r, x),
                 store(_, _) => impossible_tf(late),
                 general(sz, d) => write_general(cx, sz, d, x),
                 gpr(g) => set_gpr(cx := cx, b := false, g, x),
@@ -600,6 +689,7 @@ namespace Follows {
                 lanes(s, r) => write_lanes(cx := cx, b := true, s, r, x)(v),
                 whole(e, l, r) => write_vec(cx := cx, b := true, e, l, r, x)(v),
                 scalar(s, r) => write_scalar(cx := cx, b := true, s, r, x)(v),
+                half(s, r) => write_half(cx := cx, b := true, s, r, x)(v),
                 store(_, _) => impossible_tf(early),
                 general(_, _) => impossible_tf(early),
                 gpr(g) => set_gpr(cx := cx, b := true, g, x)(v),
@@ -609,6 +699,7 @@ namespace Follows {
                 lanes(s, r) => later(cx := cx, a := false, write_lanes(cx := cx, b := false, s, r, x))(v),
                 whole(e, l, r) => later(cx := cx, a := false, write_vec(cx := cx, b := false, e, l, r, x))(v),
                 scalar(s, r) => later(cx := cx, a := false, write_scalar(cx := cx, b := false, s, r, x))(v),
+                half(s, r) => later(cx := cx, a := false, write_half(cx := cx, b := false, s, r, x))(v),
                 store(s, a) => store_vec(cx, s, a, x.fst, x.snd, v, keeps(Refl())),
                 general(sz, d) => write_general(cx, sz, d, x)(v),
                 gpr(g) => later(cx := cx, a := false, set_gpr(cx := cx, b := false, g, x))(v),
