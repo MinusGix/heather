@@ -953,8 +953,12 @@ This uses the rounds that may stand before a loop. The plan only guesses their n
 
 **Stepping along a line is built** (strength reduction, [steps.hthr](../../lib/native/optimize/steps.hthr)). If `k` goes up by a constant in each round, so does `k * 32 + j`. The plan finds such lines and has the loop
 carry them. Nothing says how they step: three rules bring constants to the outside, so the graph finds out that `(k + 1) * 32 + j` is `(k * 32 + j) + 32`, and that this is cheaper. It costs a register, so
-the plan does it only for a line that saves a product or two operations, in a loop with no other loop or call in it, and while at most eight values are kept. In the race's `matmul` there are more, so the line stays
-as it was. It would pay there too, if the machine stage saved a register around the loop and not in each round.
+the plan does it only for a line that saves a product or two operations, in a loop with no other loop or call in it, and while at most eleven values are kept, of
+15 registers. It was eight at first, since the machine stage saved a register in each round. Now it saves them once, before the outermost loop, so the inner loop of the race's `matmul` steps along its column: 10 instructions
+for a product and not 12, and 1.4 cycles and not 2.0. No other program of the race changes with it. *Later:* a test that asks the line and not the counter, `line < 1024` for `k < 32`. Then the counter can go, which by hand brings `matmul` to 1.2.
+
+*Pointers aren't needed for this.* An address takes a start and an index for free. The one exception is a stored word that the next round reads: there an index costs four cycles, but one `lea` in the round is as good as a pointer
+that the loop carries. So that is for the machine stage ([issue](../../issues/native-stored-word-read-next-round.md)).
 
 **What holds in every round is built** ([holding.hthr](../../lib/native/optimize/holding.hthr)). `lower_bound` has `hi <= n` as a test in its loop. It holds at the start, and each round keeps it, so it is gone from the new loop.
 Three steps do this:
