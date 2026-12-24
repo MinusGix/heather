@@ -59,7 +59,7 @@ namespace Utf8 {
 
     // If the table takes it, a character is written there.
     theorem step_text({ bs: List<u8> }, { b, c, d, e: u8 }, begins: Begins(bs, b, c, d, e), some: 0 < width(b, c, d, e), there: width(b, c, d, e).toNat() <= len(bs)): encode_char(char(read(b, c, d, e))) = take(bs, width(b, c, d, e).toNat()) {
-        trans(_, _, _, cong(write, _, _, word_char(read(b, c, d, e), read_scalar(b, c, d, e, some))), trans(_, _, _, write_read(b, c, d, e, some), begins_take(begins, _, width_small(b, c, d, e), there)))
+        cong(write, _, _, word_char(read(b, c, d, e), read_scalar(b, c, d, e, some))).trans(write_read(b, c, d, e, some).trans(begins_take(begins, _, width_small(b, c, d, e), there)))
     }
 
     // If a text begins there, the table takes its first character.
@@ -82,9 +82,9 @@ namespace Utf8 {
                 have is_own: own = take(bs, len(own)) := {
                     have front: take(append(own, encode_chars(r)), len(own)) = own := take_append_len(own, encode_chars(r));
                     rw(all, take_take(bs, m, len(own), by omega)) in front;
-                    sym(_, _, front)
+                    front
                 };
-                have starts: own = take([b, c, d, e], len(own)) := trans(_, _, _, is_own, sym(_, _, begins_take(begins, len(own), few, by omega)));
+                have starts: own = take([b, c, d, e], len(own)) := is_own.trans(begins_take(begins, len(own), few, by omega).symm);
                 have found: (width(b, c, d, e).toNat() = len(own) ∧ read(b, c, d, e) = word(x)) := read_write(word(x), word_scalar(x), b, c, d, e, starts);
                 let ⟨wide, _⟩ := found;
                 ⟨by omega, by omega⟩
@@ -102,7 +102,7 @@ namespace Utf8 {
     theorem byte_there(xs: List<u8>, n, i, j: u64, fits: n.toNat() <= len(xs), k: ℕ, at: j.toNat() = i.toNat() + k, h: j < n): Some(byte_at(xs, n, j, fits)) = nth(left(xs, n, i), k) {
         have there: nth(left(xs, n, i), k) = nth(xs, i.toNat() + k) := nth_window(xs, by omega);
         rw(there, -at);
-        if no: j < n { sym(_, _, (read_index(xs, j.toNat(), _)).found) } else { false_elim(no(h)) }
+        if no: j < n { (read_index(xs, j.toNat(), _)).found } else { false_elim(no(h)) }
     }
 
     theorem left_begins(xs: List<u8>, n, i: u64, fits: n.toNat() <= len(xs), h: i < n, { b: u8 }, is_b: nth(xs, i.toNat()) = Some(b)): Begins(left(xs, n, i), b, byte_at(xs, n, i + 1, fits), byte_at(xs, n, i + 2, fits), byte_at(xs, n, i + 3, fits)) {
@@ -134,7 +134,7 @@ namespace Utf8 {
             rest_is_text(cs, window(xs, i, m), whole)
         }, λ more => {
             let ⟨ds, last⟩ := more;
-            ⟨append(cs, ds), trans(_, _, _, encode_chars_append(cs, ds), {
+            ⟨append(cs, ds), encode_chars_append(cs, ds).trans({
                 rw(last);
                 parts
             })⟩
@@ -150,7 +150,7 @@ namespace Utf8 {
         have here: take(left(xs, n, i), w.toNat()) = window(xs, i.toNat(), i.toNat() + w.toNat()) := take_of_window(xs, by omega);
         have written: encode_char(_) = take(left(xs, n, i), w.toNat()) := step_text(left_begins(xs, n, i, fits, h, is_b), some, fit);
         rw(after);
-        (text_so_far(xs, i.toNat(), i.toNat() + w.toNat(), by omega, text)).mpr(⟨[_], trans(_, _, _, append_nil(_), trans(_, _, _, written, here))⟩)
+        (text_so_far(xs, i.toNat(), i.toNat() + w.toNat(), by omega, text)).mpr(⟨[_], append_nil(_).trans(written.trans(here))⟩)
     }
 
     // If not, no text goes on from there.
@@ -187,7 +187,7 @@ namespace Utf8 {
         }
     }
 
-    theorem starts_so_far(xs: List<u8>, n: u64): SoFar(xs, n, 0, true) { Inl(⟨by omega, ⟨Nil, sym(_, _, take_zero(xs))⟩, Refl()⟩) }
+    theorem starts_so_far(xs: List<u8>, n: u64): SoFar(xs, n, 0, true) { Inl(⟨by omega, ⟨Nil, take_zero(xs).symm⟩, Refl()⟩) }
 
     theorem at_the_end(xs: List<u8>, n, i: u64, good: Bool, stop: ¬(i < n), so_far: SoFar(xs, n, i, good)): good = true ↔ IsText(take(xs, n.toNat())) {
         match so_far {
@@ -199,7 +199,7 @@ namespace Utf8 {
             },
             Inr(over) => {
                 let ⟨_, none, bad⟩ := over;
-                ⟨λ is_good => impossible_ft(trans(_, _, _, sym(_, _, bad), is_good)), λ text => false_elim(none(text))⟩
+                ⟨λ is_good => impossible_ft(Eq::trans(bad, is_good)), λ text => false_elim(none(text))⟩
             },
         }
     }
@@ -237,7 +237,7 @@ namespace Utf8 {
         }
     }
 
-    theorem far_at_the_start(xs: List<u8>, n: u64): FarSoFar(xs, n, 0, n) { Inl(⟨by omega, ⟨Nil, sym(_, _, take_zero(xs))⟩, Refl()⟩) }
+    theorem far_at_the_start(xs: List<u8>, n: u64): FarSoFar(xs, n, 0, n) { Inl(⟨by omega, ⟨Nil, take_zero(xs).symm⟩, Refl()⟩) }
 
     theorem far_at_the_end(xs: List<u8>, n, i, end: u64, stop: ¬(i < n), so_far: FarSoFar(xs, n, i, end)): GoodUpTo(xs, n.toNat(), end.toNat()) {
         match so_far {

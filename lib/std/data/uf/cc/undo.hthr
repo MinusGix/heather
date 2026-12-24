@@ -67,7 +67,7 @@ namespace IncrementalCC {
     theorem history_batch<R>(ids: List<ℕ>, derive: CCCong → R, s: IncrementalCC<R>): cc_history(cc_batch(ids, derive, s)) = cc_history(s) {
         match ids generalizing (s) {
             Nil => Refl(),
-            Cons(i, rest) with (ih) => trans(_, _, _, ih(cc_visit(s, derive, i)), history_visit(s, derive, i)),
+            Cons(i, rest) with (ih) => ih(cc_visit(s, derive, i)).trans(history_visit(s, derive, i)),
         }
     }
 
@@ -76,7 +76,7 @@ namespace IncrementalCC {
             0 => Refl(),
             k + 1 with (ih) => match s.tables.pending {
                 Nil => Refl(),
-                Cons(_, _) => trans(_, _, _, ih(cc_round(s, derive)), history_batch(s.tables.pending, derive, _)),
+                Cons(_, _) => ih(cc_round(s, derive)).trans(history_batch(s.tables.pending, derive, _)),
             },
         }
     }
@@ -92,14 +92,14 @@ namespace IncrementalCC {
         match inside: both(uf_inside(s.uf(), a), uf_inside(s.uf(), b)) {
             true => {
                 let ⟨u, made_u, same⟩ := app_inside(s, a, b, inside);
-                have one: (u, s.uf().n) = (t, i) := Option::some_inj(_, _, trans(_, _, _, sym(_, _, made_u), made));
+                have one: (u, s.uf().n) = (t, i) := Option::some_inj(_, _, Eq::trans(made_u, made));
                 have first: u = t := cong(λ(p: Pair<IncrementalCC<R>, ℕ>) => p.fst, _, _, one);
                 rw(-first);
                 same
             },
             false => {
                 have none: cc_push_app(s, a, b) = None := by ground(cc_push_app, inside);
-                Option::none_ne_some(_, trans(_, _, _, sym(_, _, none), made), _)
+                Option::none_ne_some(_, Eq::trans(none, made), _)
             },
         }
     }
@@ -123,13 +123,13 @@ namespace CCRun {
         match run {
             Stop(s) => Refl(),
             Atom(s, t, _) with (ih) => ih,
-            App(s, u, t, a, b, i, made, _) with (ih) => trans(_, _, _, ih, IncrementalCC::history_app(made)),
-            Union(s, t, a, b, reason, _) with (ih) => trans(_, _, _, ih, IncrementalCC::history_union(s, a, b, reason)),
-            Close(s, t, derive, _) with (ih) => trans(_, _, _, ih, IncrementalCC::history_close(s, derive)),
+            App(s, u, t, a, b, i, made, _) with (ih) => ih.trans(IncrementalCC::history_app(made)),
+            Union(s, t, a, b, reason, _) with (ih) => ih.trans(IncrementalCC::history_union(s, a, b, reason)),
+            Close(s, t, derive, _) with (ih) => ih.trans(IncrementalCC::history_close(s, derive)),
             Watch(s, t, a, b, i, _) with (ih) => ih,
             Drain(s, t, _) with (ih) => ih,
-            Tried(s, u, t, _, _) with (tried, ih) => trans(_, _, _, ih, cong(λ x => cc_history(x), _, _, cc_undo_restore(s, u, tried))),
-            Kept(s, u, t, _, _) with (kept, ih) => trans(_, _, _, ih, IncrementalCC::history_commit(kept)),
+            Tried(s, u, t, _, _) with (tried, ih) => ih.trans(cong(λ x => cc_history(x), _, _, cc_undo_restore(s, u, tried))),
+            Kept(s, u, t, _, _) with (kept, ih) => ih.trans(IncrementalCC::history_commit(kept)),
         }
     }
 

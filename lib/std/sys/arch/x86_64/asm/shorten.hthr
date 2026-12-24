@@ -106,7 +106,7 @@ theorem Prog::shorten_unique(p: Prog, pick: Nat → Bool): Prog::names_unique(Pr
         Start => Refl(),
         At(q, n, i) with (ih) => match n {
             Zero => ih,
-            Succ(m) => chain(cong_fn(|b: Bool| Bool::and(b, Prog::names_unique(Prog::shorten(q, pick))), Prog::shorten_lacks(q, pick, Succ(m))), cong_fn(|b: Bool| Bool::and(Prog::lacks(q, Succ(m)), b), ih)),
+            Succ(m) => cong_fn(|b: Bool| Bool::and(b, Prog::names_unique(Prog::shorten(q, pick))), Prog::shorten_lacks(q, pick, Succ(m))).trans(cong_fn(|b: Bool| Bool::and(Prog::lacks(q, Succ(m)), b), ih)),
         },
     }
 }
@@ -196,4 +196,4 @@ theorem asm_back_more(p: Prog, k: Nat): asm_back(p, Succ(k)) == asm_back(asm_bac
 
 // A selected jump only needs the original bounds. Distances in the new
 // program follow from the two surrounding prefix boundaries.
-theorem Prog::selected_gaps(p: Prog, pick: Nat → Bool, q: Prog, n: Nat, i: Asm, t, k: Nat, within: asm_back(p, k) == At(q, n, i), short: asm_len(Asm::shorten(i, pick)) == 2): And::<GapBound(asm_target(p, t), prog_len(q) + asm_len(i), asm_target(Prog::shorten(p, pick), t), prog_len(Prog::shorten(q, pick)) + 2), GapBound(prog_len(q), asm_target(p, t), prog_len(Prog::shorten(q, pick)), asm_target(Prog::shorten(p, pick), t))> { ⟨J(|s: Nat, e: asm_len(Asm::shorten(i, pick)) == s| GapBound(asm_target(p, t), prog_len(q) + asm_len(i), asm_target(Prog::shorten(p, pick), t), prog_len(Prog::shorten(q, pick)) + s), Prog::gaps(p, pick, t, k, At(q, n, i), within).left, short), Prog::gaps(p, pick, t, Succ(k), q, chain(asm_back_more(p, k), cong_fn(|r: Prog| asm_back(r, 1), within))).right⟩ }
+theorem Prog::selected_gaps(p: Prog, pick: Nat → Bool, q: Prog, n: Nat, i: Asm, t, k: Nat, within: asm_back(p, k) == At(q, n, i), short: asm_len(Asm::shorten(i, pick)) == 2): And::<GapBound(asm_target(p, t), prog_len(q) + asm_len(i), asm_target(Prog::shorten(p, pick), t), prog_len(Prog::shorten(q, pick)) + 2), GapBound(prog_len(q), asm_target(p, t), prog_len(Prog::shorten(q, pick)), asm_target(Prog::shorten(p, pick), t))> { ⟨J(|s: Nat, e: asm_len(Asm::shorten(i, pick)) == s| GapBound(asm_target(p, t), prog_len(q) + asm_len(i), asm_target(Prog::shorten(p, pick), t), prog_len(Prog::shorten(q, pick)) + s), Prog::gaps(p, pick, t, k, At(q, n, i), within).left, short), Prog::gaps(p, pick, t, Succ(k), q, asm_back_more(p, k).trans(cong_fn(|r: Prog| asm_back(r, 1), within))).right⟩ }

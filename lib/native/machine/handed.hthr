@@ -53,8 +53,8 @@ namespace Native {
     // The size that the caller says is the number of bytes.
     theorem size_right(words: Nat → Bits(64), s: Span, n: Nat, count: words(s.at_ + 1) = BitVec::ofNat(n), small: bytes_of(s.width) * n < pow(2, 64)): BitVec::toNat(span_size(words, s)) = n * bytes_of(s.width) {
         let b := bytes_of(s.width);
-        have product: span_size(words, s) = BitVec::ofNat(n * b) := chain(map_eq(λ(x: Bits(64)) => BitVec::mul(x, BitVec::ofNat(b)), _, _, count), flip(BitVec::ofNat_mul(64, n, b)));
-        chain(map_eq(λ(x: Bits(64)) => BitVec::toNat(x), _, _, product), BitVec::toNat_ofNat(64, n * b, eq_subst_r(λ(m: Nat) => m < pow(2, 64), mul_comm(b, n), small)))
+        have product: span_size(words, s) = BitVec::ofNat(n * b) := map_eq(λ(x: Bits(64)) => BitVec::mul(x, BitVec::ofNat(b)), _, _, count).trans(BitVec::ofNat_mul(64, n, b).symm);
+        map_eq(λ(x: Bits(64)) => BitVec::toNat(x), _, _, product).trans(BitVec::toNat_ofNat(64, n * b, eq_subst_r(λ(m: Nat) => m < pow(2, 64), mul_comm(b, n), small)))
     }
 
     theorem lies_exactly(w: Width, m: Bytewise, r: Range, p: Bits(64), xs: List<BitVec(bits(w))>, h: Lies(w, m, r, p, xs)): Lies(w, m, Range::mk(p, len(xs) * bytes_of(w)), p, xs) { Lies::mk(h.small, λ i below => item_in(w, p, len(xs), i, below), h.words) }
@@ -65,9 +65,9 @@ namespace Native {
 
     theorem one_further(a, c, n, m: Nat, e: a = c + n): a + m = c + (n + m) { by omega }
 
-    theorem handed_at({ words: Nat → Bits(64) }, { c: Nat }, { s: Mach }, h: Handed(words, c, s), { a, n: Nat }, e: a = c + n): s.at(a) = words(n) { chain(map_eq(s.at, _, _, e), h(n)) }
+    theorem handed_at({ words: Nat → Bits(64) }, { c: Nat }, { s: Mach }, h: Handed(words, c, s), { a, n: Nat }, e: a = c + n): s.at(a) = words(n) { map_eq(s.at, _, _, e).trans(h(n)) }
 
-    theorem span_exact(at_: Nat → Range, w: Width, a, k, v: Nat, xs: List<BitVec(bits(w))>, { words: Nat → Bits(64) }, { c: Nat }, { s: Mach }, h: Handed(words, c, s), n: Nat, e: a = c + n, g: BufShows(at_, w, Buf::mk(Arg::at_(a), Arg::at_(a + 1), k, v), xs, s)): span_range(words, Span::mk(n, w)) = Range::mk(s.at(a), len(xs) * bytes_of(w)) { cong_args(Range::mk, flip(handed_at(h, e)), size_right(words, Span::mk(n, w), len(xs), chain(flip(handed_at(h, one_further(a, c, n, 1, e))), g.size), g.lies.small)) }
+    theorem span_exact(at_: Nat → Range, w: Width, a, k, v: Nat, xs: List<BitVec(bits(w))>, { words: Nat → Bits(64) }, { c: Nat }, { s: Mach }, h: Handed(words, c, s), n: Nat, e: a = c + n, g: BufShows(at_, w, Buf::mk(Arg::at_(a), Arg::at_(a + 1), k, v), xs, s)): span_range(words, Span::mk(n, w)) = Range::mk(s.at(a), len(xs) * bytes_of(w)) { cong_args(Range::mk, handed_at(h, e).symm, size_right(words, Span::mk(n, w), len(xs), handed_at(h, one_further(a, c, n, 1, e)).symm.trans(g.size), g.lies.small)) }
 
     // The caller has said of an area that has them all what it says of these bytes.
     theorem spans_inside({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), { words: Nat → Bits(64) }, { c: Nat }, { s: Mach }, h: Handed(words, c, s), us: List<Ty>): (vs: Vals(us)) → (a, n, k: Nat) → a = c + n → ParamsAt(A.at_, us)(vs)(a)(own_areas(us)(k))(s) → (i, m: Nat) → m = k + i → Range::Inside(span_ranges(words, spans(us)(n))(i), A.at_(m)) {
@@ -83,7 +83,7 @@ namespace Native {
                     λ vs a n k e g => ih(vs.snd, a + w, n + w, k, one_further(a, c, n, w, e), g.snd)
                 },
                 buffer(w) => λ vs a n k e g i m is_ => match i generalizing (is_) {
-                    Zero => eq_subst_l(λ(m: Nat) => Range::Inside(span_range(words, Span::mk(n, w)), A.at_(m)), chain(is_, no_step(k)), eq_subst_l(λ(r: Range) => Range::Inside(r, A.at_(k)), span_exact(A.at_, w, a, k, _, vs.fst, h, n, e, g.fst), bytes_inside(w, s.mem.bytes, A.at_(k), s.at(a), vs.fst, g.fst.lies))),
+                    Zero => eq_subst_l(λ(m: Nat) => Range::Inside(span_range(words, Span::mk(n, w)), A.at_(m)), is_.trans(no_step(k)), eq_subst_l(λ(r: Range) => Range::Inside(r, A.at_(k)), span_exact(A.at_, w, a, k, _, vs.fst, h, n, e, g.fst), bytes_inside(w, s.mem.bytes, A.at_(k), s.at(a), vs.fst, g.fst.lies))),
                     Succ(i) => ih(vs.snd, a + 2, n + 2, Succ(k), one_further(a, c, n, 2, e), g.snd, i, m, by omega)
                 }
             }
@@ -103,7 +103,7 @@ namespace Native {
                     let w := words_in(Ty::lanes(m, l));
                     λ vs a n k e r g => (g.fst, ih(vs.snd, a + w, n + w, k, one_further(a, c, n, w, e), r, g.snd))
                 },
-                buffer(w) => λ vs a n k e r g => (BufShows::mk(g.fst.size, eq_subst_l(λ(r: Range) => Lies(w, s.mem.bytes, r, s.at(a), vs.fst), chain(r(0, k, flip(no_step(k))), span_exact(A.at_, w, a, k, _, vs.fst, h, n, e, g.fst)), lies_exactly(w, s.mem.bytes, A.at_(k), s.at(a), vs.fst, g.fst.lies))), ih(vs.snd, a + 2, n + 2, Succ(k), one_further(a, c, n, 2, e), λ i m is_ => r(Succ(i), m, by omega), g.snd))
+                buffer(w) => λ vs a n k e r g => (BufShows::mk(g.fst.size, eq_subst_l(λ(r: Range) => Lies(w, s.mem.bytes, r, s.at(a), vs.fst), r(0, k, no_step(k)).trans(span_exact(A.at_, w, a, k, _, vs.fst, h, n, e, g.fst)), lies_exactly(w, s.mem.bytes, A.at_(k), s.at(a), vs.fst, g.fst.lies))), ih(vs.snd, a + 2, n + 2, Succ(k), one_further(a, c, n, 2, e), λ i m is_ => r(Succ(i), m, by omega), g.snd))
             }
         }
     }
@@ -182,7 +182,7 @@ namespace Native {
 
     theorem handed_words({ own: Rights }, f: Frame(own), o: Layout, g: Routine, regs: Nat → Bits(64), m: Bytewise): Handed(passed(f, o, g, regs, m), Succ(len((o.conv(g)).kept)), found_words(f, o, g, regs, m)) { λ i => map_eq((entered(f, regs, bare(m))).at, _, _, argument_inside(o.slots(g), o.conv(g), i)) }
 
-    theorem handed_inside({ own: Rights }, { f: Frame(own) }, { o: Layout }, { g: Routine }, { home, at_: Linear }, { vs: Vals(g.params) }, { to: Linear }, { regs: Nat → Bits(64) }, { x: View }, h: HandedOver(own, f, o, g, home, at_, vs, to, regs, x), i: Nat): Range::Inside(handed_ranges(f, o, g, regs, x.mem)(i), h.areas.at_(first_own + i)) { spans_inside(h.areas, handed_words(f, o, g, regs, x.mem), g.params)(vs, Succ(len((o.conv(g)).kept)), 0, first_own, flip(no_step(_)), h.given, i, first_own + i, Refl()) }
+    theorem handed_inside({ own: Rights }, { f: Frame(own) }, { o: Layout }, { g: Routine }, { home, at_: Linear }, { vs: Vals(g.params) }, { to: Linear }, { regs: Nat → Bits(64) }, { x: View }, h: HandedOver(own, f, o, g, home, at_, vs, to, regs, x), i: Nat): Range::Inside(handed_ranges(f, o, g, regs, x.mem)(i), h.areas.at_(first_own + i)) { spans_inside(h.areas, handed_words(f, o, g, regs, x.mem), g.params)(vs, Succ(len((o.conv(g)).kept)), 0, first_own, no_step(_), h.given, i, first_own + i, Refl()) }
 
     // The areas that the routine's theorem is about: the constants as they are, and of each
     // buffer only its own bytes. Nobody can write to the constants, so no buffer that
@@ -208,7 +208,7 @@ namespace Native {
 
     theorem exact_has({ own: Rights }, { f: Frame(own) }, { o: Layout }, { g: Routine }, { home, at_: Linear }, { vs: Vals(g.params) }, { to: Linear }, { regs: Nat → Bits(64) }, { x: View }, h: HandedOver(own, f, o, g, home, at_, vs, to, regs, x), apart: HandedSeparate(f, o, g, regs, x.mem)): HasConstants(own, f, changing((o.sums(g)).wrote), exact_areas(h, apart), o.constants, home) { HasConstants::mk(h.has.same_, h.has.home) }
 
-    theorem exact_given({ own: Rights }, { f: Frame(own) }, { o: Layout }, { g: Routine }, { home, at_: Linear }, { vs: Vals(g.params) }, { to: Linear }, { regs: Nat → Bits(64) }, { x: View }, h: HandedOver(own, f, o, g, home, at_, vs, to, regs, x), apart: HandedSeparate(f, o, g, regs, x.mem)): GivenInside(exact_areas(h, apart), o.slots(g), o.conv(g), g.params, vs, entered(f, regs, bare(x.mem))) { given_exactly(h.areas, exact_areas(h, apart), handed_words(f, o, g, regs, x.mem), g.params)(vs, Succ(len((o.conv(g)).kept)), 0, first_own, flip(no_step(_)), λ i m is_ => map_eq((exact_areas(h, apart)).at_, _, _, is_), h.given) }
+    theorem exact_given({ own: Rights }, { f: Frame(own) }, { o: Layout }, { g: Routine }, { home, at_: Linear }, { vs: Vals(g.params) }, { to: Linear }, { regs: Nat → Bits(64) }, { x: View }, h: HandedOver(own, f, o, g, home, at_, vs, to, regs, x), apart: HandedSeparate(f, o, g, regs, x.mem)): GivenInside(exact_areas(h, apart), o.slots(g), o.conv(g), g.params, vs, entered(f, regs, bare(x.mem))) { given_exactly(h.areas, exact_areas(h, apart), handed_words(f, o, g, regs, x.mem), g.params)(vs, Succ(len((o.conv(g)).kept)), 0, first_own, no_step(_), λ i m is_ => map_eq((exact_areas(h, apart)).at_, _, _, is_), h.given) }
 
     theorem exact_arrived({ own: Rights }, { f: Frame(own) }, { o: Layout }, { g: Routine }, { home, at_: Linear }, { vs: Vals(g.params) }, { to: Linear }, { regs: Nat → Bits(64) }, { x: View }, h: HandedOver(own, f, o, g, home, at_, vs, to, regs, x), apart: HandedSeparate(f, o, g, regs, x.mem)): Arrived(own, f, o.slots(g), changing((o.sums(g)).wrote), exact_areas(h, apart), at_, to, regs, x) {
         let a := h.arrived;
@@ -245,19 +245,19 @@ namespace Native {
 
     theorem count_words(n: Nat): (k: Nat) → after_params(words(n))(k) = k + n {
         match n {
-            Zero => λ k => flip(no_step(k)),
-            Succ(n) with (ih) => λ k => chain(ih(k + 1), one_more_size(k, n))
+            Zero => λ k => no_step(k),
+            Succ(n) with (ih) => λ k => ih(k + 1).trans(one_more_size(k, n))
         }
     }
 
-    theorem raw_count(n: Nat): args_count(raw(n)) = n { chain(count_words(n)(0), none_ahead(n)) }
+    theorem raw_count(n: Nat): args_count(raw(n)) = n { count_words(n)(0).trans(none_ahead(n)) }
 
     theorem word_after(c, i: Nat): c + 1 + i = c + Succ(i) { by omega }
 
     theorem raw_params(area: Nat → Range, s: Mach, n: Nat): (at_: Nat → Bits(64)) → (c: Nat) → (areas: List<Nat>) → ((i: Nat) → s.at(c + i) = at_(i)) → ParamsAt(area, words(n))(given_words(n)(at_))(c)(areas)(s) {
         match n {
             Zero => λ _ _ _ _ => (),
-            Succ(_) with (ih) => λ at_ c areas h => (chain(map_eq(s.at, _, _, flip(no_step(c))), h(0)), ih(λ i => at_(Succ(i)), c + 1, _, λ i => chain(map_eq(s.at, _, _, word_after(c, i)), h(Succ(i)))))
+            Succ(_) with (ih) => λ at_ c areas h => (Eq::trans(map_eq(s.at, _, _, no_step(c)), h(0)), ih(λ i => at_(Succ(i)), c + 1, _, λ i => map_eq(s.at, _, _, word_after(c, i)).trans(h(Succ(i)))))
         }
     }
 

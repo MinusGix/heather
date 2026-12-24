@@ -48,7 +48,7 @@ theorem Regex::move(P: List<Nat> → Sort, u, v: List<Nat>, h: u == v, d: P(u)):
 
 theorem Regex::empty_split(P, Q: List<Nat> → Sort): Iff<And<P(Nil), Q(Nil)>, Regex::Split(P, Q, Nil)> {
     ⟨λ h => Regex::Split::mk(Nil, Nil, Refl(), h.left, h.right), λ(h: Regex::Split(P, Q, Nil)) => {
-        let e = append_nil_parts(h.u, h.v, sym(Nil, append(h.u, h.v), h.joined));
+        let e = append_nil_parts(h.u, h.v, h.joined);
         ⟨Regex::move(P, h.u, Nil, e.fst, h.left), Regex::move(Q, h.v, Nil, e.snd, h.right)⟩
     }⟩
 }
@@ -81,8 +81,8 @@ fn Regex::parts(P, Q: List<Nat> → Sort, c: Nat, w: List<Nat>) → Sort { Or<Re
 
 theorem Regex::split_cons(P, Q: List<Nat> → Sort, c: Nat, w, u, v: List<Nat>): Cons(c, w) == append(u, v) → P(u) → Q(v) → Regex::parts(P, Q, c, w) {
     match u {
-        Nil => λ e p q => Inr(⟨p, Regex::move(Q, v, Cons(c, w), sym(Cons(c, w), v, e), q)⟩),
-        Cons(d, t) => λ e p q => Inl(Regex::Split::mk(t, v, cong_tail(Cons(c, w), Cons(d, append(t, v)), e), Regex::move(P, Cons(d, t), Cons(c, t), cong_fn(|j: Nat| Cons(j, t), sym(c, d, cong_head(Cons(c, w), Cons(d, append(t, v)), c, e))), p), q)),
+        Nil => λ e p q => Inr(⟨p, Regex::move(Q, v, Cons(c, w), e, q)⟩),
+        Cons(d, t) => λ e p q => Inl(Regex::Split::mk(t, v, cong_tail(Cons(c, w), Cons(d, append(t, v)), e), Regex::move(P, Cons(d, t), Cons(c, t), cong_fn(|j: Nat| Cons(j, t), cong_head(Cons(c, w), Cons(d, append(t, v)), c, e)), p), q)),
     }
 }
 
@@ -107,7 +107,7 @@ theorem Regex::star_step(P: List<Nat> → Sort, c: Nat, w: List<Nat>, ws: List<L
     }
 }
 
-theorem Regex::star_cons(P: List<Nat> → Sort, c: Nat, w: List<Nat>): Iff<Regex::Split(|u: List<Nat>| P(Cons(c, u)), Regex::Starred(P), w), Regex::Starred(P, Cons(c, w))> { ⟨λ(s: Regex::Split(|u: List<Nat>| P(Cons(c, u)), Regex::Starred(P), w)) => Regex::Starred::mk(Cons(Cons(c, s.u), s.right.pieces), cong_fn(Cons<Nat>(c), trans(w, append(s.u, s.v), append(s.u, List::flatten(s.right.pieces)), s.joined, cong_append_r(s.u, s.v, List::flatten(s.right.pieces), s.right.joined))), ⟨s.left, s.right.each⟩), λ d => Regex::star_step(P, c, w, d.pieces, d.joined, d.each)⟩ }
+theorem Regex::star_cons(P: List<Nat> → Sort, c: Nat, w: List<Nat>): Iff<Regex::Split(|u: List<Nat>| P(Cons(c, u)), Regex::Starred(P), w), Regex::Starred(P, Cons(c, w))> { ⟨λ(s: Regex::Split(|u: List<Nat>| P(Cons(c, u)), Regex::Starred(P), w)) => Regex::Starred::mk(Cons(Cons(c, s.u), s.right.pieces), cong_fn(Cons<Nat>(c), s.joined.trans(cong_append_r(s.u, s.v, List::flatten(s.right.pieces), s.right.joined))), ⟨s.left, s.right.each⟩), λ d => Regex::star_step(P, c, w, d.pieces, d.joined, d.each)⟩ }
 
 theorem Regex::split_congr(P, R, Q: List<Nat> → Sort, w: List<Nat>, eq: (u: List<Nat>) → Iff<P(u), R(u)>): Iff<Regex::Split(P, Q, w), Regex::Split(R, Q, w)> { ⟨λ s => Regex::Split::mk(s.u, s.v, s.joined, eq(s.u).mp(s.left), s.right), λ s => Regex::Split::mk(s.u, s.v, s.joined, eq(s.u).mpr(s.left), s.right)⟩ }
 
@@ -129,7 +129,7 @@ theorem Regex::range_branch(bit: Bool, w: List<Nat>): Iff<Regex::Denotes(Bool::s
     }
 }
 
-theorem Regex::range_step(lo, hi, c: Nat, w: List<Nat>): Iff<Regex::Denotes(Regex::deriv(Range(lo, hi), c), w), Regex::Letter(lo, hi, Cons(c, w))> { iff_trans(Regex::range_branch(Regex::in_range(lo, hi, c), w), ⟨λ h => Regex::Letter::mk(c, cong_fn(Cons<Nat>(c), h.left), h.right), λ(d: Regex::Letter(lo, hi, Cons(c, w))) => ⟨cong_tail(Cons(c, w), [d.c], d.single), trans(Regex::in_range(lo, hi, c), Regex::in_range(lo, hi, d.c), true, cong_fn(Regex::in_range(lo, hi), cong_head(Cons(c, w), [d.c], c, d.single)), d.inside)⟩⟩) }
+theorem Regex::range_step(lo, hi, c: Nat, w: List<Nat>): Iff<Regex::Denotes(Regex::deriv(Range(lo, hi), c), w), Regex::Letter(lo, hi, Cons(c, w))> { iff_trans(Regex::range_branch(Regex::in_range(lo, hi, c), w), ⟨λ h => Regex::Letter::mk(c, cong_fn(Cons<Nat>(c), h.left), h.right), λ(d: Regex::Letter(lo, hi, Cons(c, w))) => ⟨cong_tail(Cons(c, w), [d.c], d.single), cong_fn(Regex::in_range(lo, hi), cong_head(Cons(c, w), [d.c], c, d.single)).trans(d.inside)⟩⟩) }
 
 theorem Regex::deriv_iff(r: Regex, c: Nat, w: List<Nat>): Iff<Regex::Denotes(Regex::deriv(r, c), w), Regex::Denotes(r, Cons(c, w))> {
     match r generalizing (w) {

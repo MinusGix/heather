@@ -91,7 +91,7 @@ namespace Native {
                 Succ(n) with (ih) => |ns, v, g, G, h| match ns {
                     Nil => |a, _| false_elim(a),
                     Cons(m, ns) => |a, q| {
-                        let l = tell_tells(p, t, vals, again, k, deep())(m, Ty::bit, p.exactly(Ty::bit, true), true, p.exactly_right(Ty::bit, true), g, G, h, chain(a.fst, mapped(|b: Bool| Some(Value::mk(Ty::bit, b)), q.fst)));
+                        let l = tell_tells(p, t, vals, again, k, deep())(m, Ty::bit, p.exactly(Ty::bit, true), true, p.exactly_right(Ty::bit, true), g, G, h, a.fst.trans(mapped(|b: Bool| Some(Value::mk(Ty::bit, b)), q.fst)));
                         let r = ih(ns, v.snd, l.now, _, l.holds, all_grows(g, l.now, l.more, tests(n))(ns, v.snd, a.snd), q.snd);
                         Later::mk(r.now, grows_after(g, _, _, l.more, r.more), r.holds)
                     }

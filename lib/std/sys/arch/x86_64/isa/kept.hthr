@@ -128,12 +128,12 @@ theorem Kept::refl(registers: List<Gpr>, g: Gprs): Kept(registers, g, g) {
 theorem Kept::trans(registers: List<Gpr>, a, b, c: Gprs): Kept(registers, a, b) → Kept(registers, b, c) → Kept(registers, a, c) {
     match registers {
         Nil => |p: _, q: _| Triv,
-        Cons(r, rs) with (ih) => |p: _, q: _| ⟨chain(q.left, p.left), ih(p.right, q.right)⟩,
+        Cons(r, rs) with (ih) => |p: _, q: _| ⟨q.left.trans(p.left), ih(p.right, q.right)⟩,
     }
 }
 
 theorem write_spares(register, query: Gpr, value: BitVec(64), g: Gprs, h: Gpr::beq(register, query) == false): read_gpr(query, write_gpr(register, value, g)) == read_gpr(query, g) {
-    chain(read_gpr_write(register, query, value, g), cong_fn(|b: Bool| match b {
+    read_gpr_write(register, query, value, g).trans(cong_fn(|b: Bool| match b {
         false => read_gpr(query, g),
         true => value,
     }, h))
@@ -151,14 +151,14 @@ fn block_end(instructions: List<Instruction>, rip: BitVec(64)) → BitVec(64) {
 theorem block_projection<S, A>(step: Instruction → S → S, project: S → A, update: Instruction → A → A, single: (i: Instruction) → (s: S) → project(step(i, s)) == update(i, project(s)), instructions: List<Instruction>, s: S): project(execute_block_with(step, instructions, s)) == execute_block_with(update, instructions, project(s)) {
     match instructions generalizing (s) {
         Nil => Refl(),
-        Cons(i, t) with (ih) => chain(ih(step(i, s)), cong_fn(execute_block_with<A>(update, t), single(i, s))),
+        Cons(i, t) with (ih) => ih(step(i, s)).trans(cong_fn(execute_block_with<A>(update, t), single(i, s))),
     }
 }
 
 theorem block_unchanged<S, A>(step: Instruction → S → S, project: S → A, single: (i: Instruction) → (s: S) → project(step(i, s)) == project(s), instructions: List<Instruction>, s: S): project(execute_block_with(step, instructions, s)) == project(s) {
     match instructions generalizing (s) {
         Nil => Refl(),
-        Cons(i, t) with (ih) => chain(ih(step(i, s)), single(i, s)),
+        Cons(i, t) with (ih) => ih(step(i, s)).trans(single(i, s)),
     }
 }
 
@@ -175,7 +175,7 @@ theorem execute_block_leaves(step: Instruction → Gprs → Gprs, sound: SparesG
         Nil => λ h => Refl(),
         Cons(i, t) with (ih) => λ h => {
             let both = Bool::is_true_and(Instruction::leaves_gpr(i, r), leaves(t, r), h);
-            chain(ih(step(i, g), both.right), sound(i, g, r, both.left))
+            ih(step(i, g), both.right).trans(sound(i, g, r, both.left))
         },
     }
 }

@@ -139,7 +139,7 @@ theorem buf_saved_union<R>(u: BacktrackUnionFind<R>, a, b: Nat, reason: R): buf_
 theorem buf_saved_unions<R>(u: BacktrackUnionFind<R>, links: List<UfEdge<R>>): buf_unions(u, links).saved = u.saved {
     match links generalizing (u) {
         Nil => Refl(),
-        Cons(e, _) with (more) => trans(_, _, _, more(buf_union(u, e.a, e.b, e.reason)), buf_saved_union(u, e.a, e.b, e.reason)),
+        Cons(e, _) with (more) => more(buf_union(u, e.a, e.b, e.reason)).trans(buf_saved_union(u, e.a, e.b, e.reason)),
     }
 }
 

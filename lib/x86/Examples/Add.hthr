@@ -52,5 +52,5 @@ theorem adds(c: CpuModel, r: Regs): rax(after(c, r)) == Some(Table::get(r.gpr, G
     let a = Table::get(r.gpr, Gpr::rax);
     let b = Table::get(r.gpr, Gpr::rcx);
     let runs: rax(after(c, r)) == Some(widened(widened(a) + widened(b))) = Refl();
-    chain(runs, widened_sum(a, b))
+    runs.trans(widened_sum(a, b))
 }

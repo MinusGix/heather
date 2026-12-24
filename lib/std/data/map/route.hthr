@@ -53,7 +53,7 @@ namespace Nat {
             } else {
                 have half: of_bits(bits(n / 2)) = n / 2 := ih(n / 2, by omega);
                 rw(bits_eq(n), Condition::skipped(z));
-                trans(_, _, _, cong(λ h => h + h + (if same(n % 2, 1) { 1 } else { 0 }), _, _, half), halves(n))
+                cong(λ h => h + h + (if same(n % 2, 1) { 1 } else { 0 }), _, _, half).trans(halves(n))
             },
         }
     }

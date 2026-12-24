@@ -393,13 +393,13 @@ namespace Native {
 
     theorem word_at_right({ n: Nat }, xs: List<BitVec(n)>, i: Nat, h: i < len(xs)): word_at(xs, i) == at(xs, i, h) { cong(or_zero::<n>, nth(xs, i), Some(at(xs, i, h)), read_index(xs, i, h).found) }
 
-    theorem lanes_stored({ w, n: Nat }, xs: List<BitVec(w)>, i: Nat, x: Lanes<BitVec(w), n>, there: i + n <= len(xs)): len(stored(xs, i, x.items)) == len(xs) { len_stored(xs, i, x.items, carry(|m: Nat| i + m <= len(xs), n, _, flip(x.full), there)) }
+    theorem lanes_stored({ w, n: Nat }, xs: List<BitVec(w)>, i: Nat, x: Lanes<BitVec(w), n>, there: i + n <= len(xs)): len(stored(xs, i, x.items)) == len(xs) { len_stored(xs, i, x.items, carry(|m: Nat| i + m <= len(xs), n, _, x.full, there)) }
 
     // This is what the library loads.
     theorem neighbours_are({ w: Nat }, n: Nat, xs: List<BitVec(w)>, i: Nat, there: i + n <= len(xs)): neighbours(n, xs, i) == Lanes::load(xs, i, n, there) {
         Lanes::of_is(_, _, |j, less| {
             have inside: i + j < len(xs) := by omega;
-            chain(Lanes::nth_load(xs, i, n, there, j, less), chain((read_index(xs, i + j, inside)).found, cong(|x: BitVec(w)| Some(x), _, _, flip(word_at_right(xs, i + j, inside)))))
+            Eq::trans(Lanes::nth_load(xs, i, n, there, j, less), Eq::trans((read_index(xs, i + j, inside)).found, cong(|x: BitVec(w)| Some(x), _, _, word_at_right(xs, i + j, inside))))
         })
     }
 }

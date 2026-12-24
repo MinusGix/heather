@@ -230,10 +230,10 @@ namespace PriorityQueue<K: Compare, P: Compare> {
             rw(same);
             let ⟨s, has, small⟩ := h;
             match found: q.get(k) {
-                None => Option::none_ne_some(s, trans(_, _, _, sym(_, _, found), has), _),
+                None => Option::none_ne_some(s, found.trans(has), _),
                 Some(old) => {
                     have least: old <= r := {
-                        rw(Option::some_inj(old, s, trans(_, _, _, sym(_, _, found), has)));
+                        rw(Option::some_inj(old, s, found.trans(has)));
                         small
                     };
                     if le: old <= p {
@@ -245,7 +245,7 @@ namespace PriorityQueue<K: Compare, P: Compare> {
             }
         } else {
             let ⟨s, has, small⟩ := h;
-            ⟨s, trans(_, _, _, lower_other(q, p, same), has), small⟩
+            ⟨s, lower_other(q, p, same).trans(has), small⟩
         }
     }
 
@@ -254,11 +254,11 @@ namespace PriorityQueue<K: Compare, P: Compare> {
             rw(same) in h;
             rw(same);
             match found: q.get(k) {
-                None => Inr(⟨Refl(), sym(_, _, Option::some_inj(p, r, trans(_, _, _, sym(_, _, SummaryMap::get_insert_here(q.priorities, k, p)), h)))⟩),
-                Some(old) => if le: old <= p { Inl(trans(_, _, _, sym(_, _, found), h)) } else { Inr(⟨Refl(), sym(_, _, Option::some_inj(p, r, trans(_, _, _, sym(_, _, SummaryMap::get_insert_here(q.priorities, k, p)), h)))⟩) },
+                None => Inr(⟨Refl(), Option::some_inj(p, r, SummaryMap::get_insert_here(q.priorities, k, p).symm.trans(h))⟩),
+                Some(old) => if le: old <= p { Inl(found.trans(h)) } else { Inr(⟨Refl(), Option::some_inj(p, r, SummaryMap::get_insert_here(q.priorities, k, p).symm.trans(h))⟩) },
             }
         } else {
-            Inl(trans(_, _, _, sym(_, _, lower_other(q, p, same)), h))
+            Inl(lower_other(q, p, same).symm.trans(h))
         }
     }
 }

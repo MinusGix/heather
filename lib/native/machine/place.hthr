@@ -343,8 +343,8 @@ namespace Native {
 
     theorem past_size(la: Linear, ls: Code): past_lines(la, ls) = after_bytes(la, code_size(ls)) {
         match ls generalizing (la) {
-            Nil => flip(after_none(la)),
-            Cons(l, rest) => chain(past_size(past_line(la, l.bytes), rest), after_two(la, AsmLine::size(l), code_size(rest)))
+            Nil => after_none(la),
+            Cons(l, rest) => past_size(past_line(la, l.bytes), rest).trans(after_two(la, AsmLine::size(l), code_size(rest)))
         }
     }
 
@@ -353,7 +353,7 @@ namespace Native {
     theorem size_append(xs, ys: Code): code_size(append(xs, ys)) = code_size(xs) + code_size(ys) {
         match xs {
             Nil => Refl(),
-            Cons(l, _) with (ih) => chain(map_eq(λ(n: Nat) => AsmLine::size(l) + n, _, _, ih), add_assoc_r(_, _, _))
+            Cons(l, _) with (ih) => map_eq(λ(n: Nat) => AsmLine::size(l) + n, _, _, ih).trans(add_assoc_r(_, _, _))
         }
     }
 
@@ -369,7 +369,7 @@ namespace Native {
 
     theorem low_start(own: Rights, sound: Rights::Sound(own), la: Linear, ls: Code, h: Lines(own, la, ls), end: Low(after_bytes(la, code_size(ls)))): Low(la) {
         match ls generalizing (h, end) {
-            Nil => low_at(_, _, flip(after_none(la)), end),
+            Nil => low_at(_, _, after_none(la).symm, end),
             Cons(l, _) => match l generalizing (h, end) {
                 AsmLine::mk(bytes, _) => match bytes generalizing (h, end) {
                     Nil => false_elim(no_index(0, h.fst.fst.some)),
@@ -386,15 +386,15 @@ namespace Native {
         }
     }
 
-    theorem both_sums(xs, ys: Code, m, n: Nat, p: code_size(xs) = m, q: code_size(ys) = n): code_size(append(xs, ys)) = m + n { chain(size_append(xs, ys), cong_args(λ(a: Nat)(b: Nat) => a + b, p, q)) }
+    theorem both_sums(xs, ys: Code, m, n: Nat, p: code_size(xs) = m, q: code_size(ys) = n): code_size(append(xs, ys)) = m + n { size_append(xs, ys).trans(cong_args(λ(a: Nat)(b: Nat) => a + b, p, q)) }
 
     // The jump gets there.
-    theorem jump_there(base: Linear, k, n, to: Nat): BitVec::add(after_bytes(after_bytes(base, k), n), from_to(k, n, to)) = after_bytes(base, to) { chain(map_eq(λ(a: Linear) => BitVec::add(a, from_to(k, n, to)), _, _, after_two(base, k, n)), chain(BitVec::add_assoc(base, _, _), map_eq(λ(x: Bits(64)) => BitVec::add(base, x), _, _, chain(BitVec::add_comm(_, _), BitVec::sub_add_cancel(_, _))))) }
+    theorem jump_there(base: Linear, k, n, to: Nat): BitVec::add(after_bytes(after_bytes(base, k), n), from_to(k, n, to)) = after_bytes(base, to) { map_eq(λ(a: Linear) => BitVec::add(a, from_to(k, n, to)), _, _, after_two(base, k, n)).trans(BitVec::add_assoc(base, _, _).trans(map_eq(λ(x: Bits(64)) => BitVec::add(base, x), _, _, BitVec::add_comm(_, _).trans(BitVec::sub_add_cancel(_, _))))) }
 
     theorem plus_none(k: Nat): k = k + 0 { by omega }
 
     // The lines after the first `n` bytes.
-    theorem lines_after(own: Rights, base: Linear, k, n: Nat, xs, ls: Code, size: code_size(xs) = n, h: Lines(own, after_bytes(after_bytes(base, k), code_size(xs)), ls)): Lines(own, after_bytes(base, k + n), ls) { eq_subst_r(λ(a: Linear) => Lines(own, a, ls), chain(map_eq(after_bytes(after_bytes(base, k)), _, _, size), after_two(base, k, n)), h) }
+    theorem lines_after(own: Rights, base: Linear, k, n: Nat, xs, ls: Code, size: code_size(xs) = n, h: Lines(own, after_bytes(after_bytes(base, k), code_size(xs)), ls)): Lines(own, after_bytes(base, k + n), ls) { eq_subst_r(λ(a: Linear) => Lines(own, a, ls), map_eq(after_bytes(after_bytes(base, k)), _, _, size).trans(after_two(base, k, n)), h) }
 
     theorem first_line(own: Rights, la: Linear, l: AsmLine, ls: Code, h: Lines(own, la, Cons(l, ls))): Pair<Lines(own, la, [l]), Lines(own, past_line(la, l.bytes), ls)> { (((h.fst.fst, ()), (h.snd.fst, ())), (h.fst.snd, h.snd.snd)) }
 
@@ -425,8 +425,8 @@ namespace Native {
 
     theorem rows_sized<I, C>(z: Coding<I, C>, ins_right: (i: I) → (k: Nat) → code_size(z.lines(k, i)) = z.size.ins(i), test_right: (c: C) → code_size(z.test(c)) = z.size.test(c), rows: List<Row<I, C>>): (k: Nat) → (at_: Goto → Nat) → k + code_size(rows_lines(z, rows)(k, at_)) = (starts_of(z.size, rows)(k)).end {
         match rows {
-            Nil => λ k _ => flip(plus_none(k)),
-            Cons(r, more) with (ih) => λ k at_ => chain(map_eq(λ(n: Nat) => k + n, _, _, both_sums(_, _, _, _, piece_sized(z, ins_right, test_right, r.piece.ins, r.piece.last)(k, at_, next_of(more)), Refl())), chain(add_assoc_r(k, _, _), ih(_, at_)))
+            Nil => λ k _ => plus_none(k),
+            Cons(r, more) with (ih) => λ k at_ => map_eq(λ(n: Nat) => k + n, _, _, both_sums(_, _, _, _, piece_sized(z, ins_right, test_right, r.piece.ins, r.piece.last)(k, at_, next_of(more)), Refl())).trans(add_assoc_r(k, _, _).trans(ih(_, at_)))
         }
     }
 
@@ -473,8 +473,8 @@ namespace Native {
 
     theorem count_append<A>(xs, ys: List<A>): len(append(xs, ys)) = len(xs) + len(ys) {
         match xs {
-            Nil => flip(from_none_(len(ys))),
-            Cons(_, xs) with (ih) => chain(map_eq(λ(n: Nat) => Succ(n), _, _, ih), flip(next_number_l(len(xs), len(ys))))
+            Nil => from_none_(len(ys)),
+            Cons(_, xs) with (ih) => map_eq(λ(n: Nat) => Succ(n), _, _, ih).trans(next_number_l(len(xs), len(ys)))
         }
     }
 
@@ -489,8 +489,8 @@ namespace Native {
         match f {
             go(_) => λ _ _ => Refl(),
             run(_, _) with (ih) => ih,
-            branch(_, a, b) with (yes, no) => λ n to => chain(count_append(_, _), cong_args(λ(a: Nat)(b: Nat) => a + b, there_counted(leaves(a), _, _, yes(_, _)), there_counted(leaves(b), _, _, no(_, _)))),
-            block(_, b) with (first, then) => λ n to => chain(count_append(_, _), cong_args(λ(a: Nat)(b: Nat) => a + b, first(_, _), there_counted(leaves(b), _, _, then(_, _)))),
+            branch(_, a, b) with (yes, no) => λ n to => count_append(_, _).trans(cong_args(λ(a: Nat)(b: Nat) => a + b, there_counted(leaves(a), _, _, yes(_, _)), there_counted(leaves(b), _, _, no(_, _)))),
+            block(_, b) with (first, then) => λ n to => count_append(_, _).trans(cong_args(λ(a: Nat)(b: Nat) => a + b, first(_, _), there_counted(leaves(b), _, _, then(_, _)))),
             repeat(_) with (body) => λ n to => map_eq(λ(n: Nat) => Succ(n), _, _, body(_, _))
         }
     }
@@ -557,10 +557,10 @@ namespace Native {
         let ls := z.lines(k, i);
         let goal := λ(la: Linear) => Exists<Code>(λ ls => Pair<Pair<w.writes(i, la, ls), Pair<Lines(own, la, ls), Low(past_lines(la, ls))>>, Stands(own, base, coding(z), at_, spots, is_, e, past_lines(la, ls))>);
         let parts := lines_append(own, _, _, _, h.there);
-        have past: past_lines(after_bytes(base, k), ls) = after_bytes(base, j) := chain(past_size(_, _), chain(map_eq(after_bytes(after_bytes(base, k)), _, _, z.ins_right(i, k)), after_two(base, k, _)));
+        have past: past_lines(after_bytes(base, k), ls) = after_bytes(base, j) := past_size(_, _).trans(map_eq(after_bytes(after_bytes(base, k)), _, _, z.ins_right(i, k)).trans(after_two(base, k, _)));
         have there: Lines(own, after_bytes(base, j), piece_lines(coding(z), is_, e)(j, at_, h.next)) := lines_after(own, base, k, z.ins(i), _, _, z.ins_right(i, k), parts.snd);
         have follows: Member(after_bytes(base, j + piece_size((coding(z)).size, is_, e, h.next)), spots(h.next)) := eq_subst_r(λ(n: Nat) => Member(after_bytes(base, n), spots(h.next)), add_assoc_r(k, _, _), h.follows);
-        have end: after_bytes(after_bytes(base, j), code_size(piece_lines(coding(z), is_, e)(j, at_, h.next))) = after_bytes(base, j + piece_size((coding(z)).size, is_, e, h.next)) := chain(map_eq(after_bytes(after_bytes(base, j)), _, _, piece_sized(coding(z), z.ins_right, z.test_right, is_, e)(j, at_, h.next)), after_two(base, j, _));
+        have end: after_bytes(after_bytes(base, j), code_size(piece_lines(coding(z), is_, e)(j, at_, h.next))) = after_bytes(base, j + piece_size((coding(z)).size, is_, e, h.next)) := map_eq(after_bytes(after_bytes(base, j)), _, _, piece_sized(coding(z), z.ins_right, z.test_right, is_, e)(j, at_, h.next)).trans(after_two(base, j, _));
         have low: Low(after_bytes(base, j)) := low_start(own, g.sound, _, _, there, low_at(_, _, end, g.low(h.next, _, follows)));
         eq_subst_l(goal, h.here, ⟨ls, ((z.writes(i, k), (parts.fst, low_at(_, _, past, low))), Stands::mk(j, h.next, past, there, follows))⟩)
     }
@@ -607,7 +607,7 @@ namespace Native {
                 let y := target(leaves(a), n, to);
                 let x := target(leaves(b), j, to);
                 let parts := lines_append(own, _, _, _, h.there);
-                have past: past_lines(after_bytes(base, k), w.test(c)) = after_bytes(base, i) := chain(past_size(_, _), chain(map_eq(after_bytes(after_bytes(base, k)), _, _, z.test_right(c)), after_two(base, k, _)));
+                have past: past_lines(after_bytes(base, k), w.test(c)) = after_bytes(base, i) := past_size(_, _).trans(map_eq(after_bytes(after_bytes(base, k)), _, _, z.test_right(c)).trans(after_two(base, k, _)));
                 let p := fork_parts(own, base, at_, spots, i, w.cond(c), y, x, h.next, on_yes.fst, on_no.fst, lines_after(own, base, k, z.test(c), _, _, z.test_right(c), parts.snd), eq_subst_r(λ(n: Nat) => Member(after_bytes(base, n), spots(h.next)), add_assoc_r(k, _, _), h.follows));
                 let goal := λ(la: Linear) => Pair<Lines(own, la, w.test(c)), Exists<Linear>(λ x => Exists<Linear>(λ y => Pair<Pair<Low(x), Low(y)>, Pair<Or::<Forks(own, past_lines(la, w.test(c)), w.cond(c), x, y), Forks(own, past_lines(la, w.test(c)), opposite(w.cond(c)), y, x)>, Pair<Laid(own, w, a)(x, far), Laid(own, w, b)(y, far)>>>))>;
                 have forks: Or::<Forks(own, past_lines(after_bytes(base, k), w.test(c)), w.cond(c), p.a, p.b), Forks(own, past_lines(after_bytes(base, k), w.test(c)), opposite(w.cond(c)), p.b, p.a)> := eq_subst_l(λ(la: Linear) => Or::<Forks(own, la, w.cond(c), p.a, p.b), Forks(own, la, opposite(w.cond(c)), p.b, p.a)>, past, p.forks);
@@ -733,7 +733,7 @@ namespace Native {
                         true => λ _ => ⟨k, Refl()⟩,
                         false => λ h => {
                             let g := ih(_, h);
-                            Option::none_ne_some(g.witness, chain(flip(is_), g.proof), _)
+                            Option::none_ne_some(g.witness, is_.symm.trans(g.proof), _)
                         }
                     }
                 };
@@ -767,7 +767,7 @@ namespace Native {
                     all(n, a, by_(same(r.id, n)))
                 };
                 let rest := ih(k + size, all_later, ends, low, there);
-                have low_k: Low(after_bytes(base, k)) := low_start(own, sound, _, _, h, low_at(_, _, chain(after_two(base, k, _), map_eq(after_bytes(base), _, _, rows_sized(z, ins_right, test_right, Cons(r, more))(k, at_))), low));
+                have low_k: Low(after_bytes(base, k)) := low_start(own, sound, _, _, h, low_at(_, _, after_two(base, k, _).trans(map_eq(after_bytes(base), _, _, rows_sized(z, ins_right, test_right, Cons(r, more))(k, at_))), low));
                 have here: Member(after_bytes(base, k), spots(Goto::piece(r.id))) := all(r.id, after_bytes(base, k), eq_subst_l(λ(b: Bool) => Member(after_bytes(base, k), way(b, Cons(after_bytes(base, k), places_of(base, later, r.id)), places_of(base, later, r.id))), same_self(r.id), Member::head(_)));
                 (here, λ n a in_ => {
                     have in_later: (Member(a, places_of(base, later, n)) → Row_stands(own, base, z, at_, spots, Cons(r, more), n, a)) := λ in_ => {
@@ -857,14 +857,14 @@ namespace Native {
                 let goal := λ(b: Bool) => Or<has_row(rows, n) = true, has_row(way(b, left_out(rows, all), Cons(x, left_out(rows, all))), n) = true>;
                 have by_: ((y: Bool) → same(x.id, n) = y → way(y, true, has_row(all, n)) = true → (b: Bool) → has_row(rows, x.id) = b → goal(b)) := λ y is_y h b => match b {
                     true => λ is_b => match y generalizing (is_y, h) {
-                        true => Inl(eq_subst_l(λ(i: Nat) => has_row(rows, i) = true, flip(same_sound(_, _, is_y)), is_b)),
+                        true => Inl(eq_subst_l(λ(i: Nat) => has_row(rows, i) = true, same_sound(_, _, is_y), is_b)),
                         false => ih(h)
                     },
                     false => λ _ => match y generalizing (is_y, h) {
                         true => Inr(way_true(_, _, _, is_y)),
                         false => match ih(h) {
                             Inl(h) => Inl(h),
-                            Inr(h) => Inr(chain(map_eq(λ(b: Bool) => way(b, true, has_row(left_out(rows, all), n)), _, _, is_y), h))
+                            Inr(h) => Inr(map_eq(λ(b: Bool) => way(b, true, has_row(left_out(rows, all), n)), _, _, is_y).trans(h))
                         }
                     }
                 };
@@ -924,7 +924,7 @@ namespace Native {
         };
         have stands: ((n: Nat) → (p: Piece<I, C>) → nth(ps, n) = Some(p) → (a: Linear) → Member(a, spots(Goto::piece(n))) → Stands(own, base, coding(z), goes, spots, p.ins, p.last, a)) := λ n p is_ a in_ => {
             let r := stood.snd(n, a, in_);
-            have same_: r.row.piece = p := Option::some_inj(_, _, chain(flip(from_(r.row, r.in_)), chain(map_eq(λ(i: Nat) => nth(ps, i), _, _, r.is_), is_)));
+            have same_: r.row.piece = p := Option::some_inj(_, _, Eq::trans(from_(r.row, r.in_), map_eq(λ(i: Nat) => nth(ps, i), _, _, r.is_).trans(is_)));
             eq_subst_r(λ(p: Piece<I, C>) => Stands(own, base, coding(z), goes, spots, p.ins, p.last, a), same_, r.stands)
         };
         have lands: ((j: Nat) → (p: Piece<I, C>) → nth(c.more, j) = Some(p) → Jumps_there(base, goes, spots, Goto::piece(1 + j))) := λ j p is_ => {

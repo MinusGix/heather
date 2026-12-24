@@ -78,7 +78,7 @@ theorem sysv_clear_rsp(r: SysvReg, w: SysvWidth, g: Gprs): sysv_clear_arg(r, w, 
 theorem sysv_normalize_rsp(ns: List<SysvNarrow>, g: Gprs): sysv_normalize(ns, g).rsp == g.rsp {
     match ns generalizing (g) {
         Nil => Refl(),
-        Cons(n, rest) with (ih) => trans(sysv_normalize(rest, sysv_clear_arg(SysvNarrow::reg(n), SysvNarrow::width(n), g)).rsp, sysv_clear_arg(SysvNarrow::reg(n), SysvNarrow::width(n), g).rsp, g.rsp, ih(sysv_clear_arg(SysvNarrow::reg(n), SysvNarrow::width(n), g)), sysv_clear_rsp(SysvNarrow::reg(n), SysvNarrow::width(n), g)),
+        Cons(n, rest) with (ih) => ih(sysv_clear_arg(SysvNarrow::reg(n), SysvNarrow::width(n), g)).trans(sysv_clear_rsp(SysvNarrow::reg(n), SysvNarrow::width(n), g)),
     }
 }
 

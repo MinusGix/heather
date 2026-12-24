@@ -35,12 +35,12 @@ namespace Native {
 
             // The words of a buffer from place `k` on.
             theorem load(xs: List<BitVec(bits(w))>, i: BitVec(64), k: Nat, there: k + n <= len(xs), p: BitVec::toNat(i) == k): Computes(Op::lanes(n, LaneOp::load_lanes(w)), (xs, (i, ())), Lanes::load(xs, k, n, there)) {
-                (along(|k: Nat| k + n <= len(xs), flip(p), there), chain(mapped(|k: Nat| neighbours(n, xs, k), p), neighbours_are(n, xs, k, there)))
+                (along(|k: Nat| k + n <= len(xs), p.symm, there), mapped(|k: Nat| neighbours(n, xs, k), p).trans(neighbours_are(n, xs, k, there)))
             }
 
             // They take the places from `k` on.
             theorem store(xs: List<BitVec(bits(w))>, i: BitVec(64), x: Lanes<BitVec(bits(w)), n>, k: Nat, there: k + n <= len(xs), p: BitVec::toNat(i) == k): Computes(Op::lanes(n, LaneOp::store_lanes(w)), (xs, (i, (x, ()))), Lanes::put(xs, k, x, there)) {
-                (along(|k: Nat| k + n <= len(xs), flip(p), there), mapped(|k: Nat| stored(xs, k, x.items), p))
+                (along(|k: Nat| k + n <= len(xs), p.symm, there), mapped(|k: Nat| stored(xs, k, x.items), p))
             }
 
             // All lanes together, for the operations that may take them in any order.
@@ -61,24 +61,21 @@ namespace Native {
             // Without a sign there is none, and the top bits are turned over first.
             theorem less(x, y: Lanes<BitVec(bits(w)), n>): Lanes::both(BitVec::unsigned_lt_bit, x, y) == Lanes::both(BitVec::signed_lt_bit, Lanes::both(BitVec::bxor, x, Lanes::all(n, top_bit(w))), Lanes::both(BitVec::bxor, y, Lanes::all(n, top_bit(w)))) {
                 let turned := |a: BitVec(bits(w))| BitVec::bxor(a, top_bit(w));
-                chain(Lanes::apart::alike_two(_, |a, b| BitVec::signed_lt_bit(turned(a), turned(b)), turned_over(w), x, y),
-                    chain(Lanes::apart::two_of_two(BitVec::signed_lt_bit, |a, _| turned(a), |_, b| turned(b), x, y),
-                        cong_args(Lanes::both(BitVec::signed_lt_bit),
-                            chain(Lanes::apart::two_of_two(BitVec::bxor, |a, _| a, |_, _| top_bit(w), x, y), cong_args(Lanes::both(BitVec::bxor), Lanes::apart::first_of_two(x, y), Lanes::apart::known_of_two(top_bit(w), x, y))),
-                            chain(Lanes::apart::two_of_two(BitVec::bxor, |_, b| b, |_, _| top_bit(w), x, y), cong_args(Lanes::both(BitVec::bxor), Lanes::apart::second_of_two(x, y), Lanes::apart::known_of_two(top_bit(w), x, y))))))
+                Lanes::apart::alike_two(_, |a, b| BitVec::signed_lt_bit(turned(a), turned(b)), turned_over(w), x, y).trans(Lanes::apart::two_of_two(BitVec::signed_lt_bit, |a, _| turned(a), |_, b| turned(b), x, y).trans(cong_args(Lanes::both(BitVec::signed_lt_bit),
+                    Lanes::apart::two_of_two(BitVec::bxor, |a, _| a, |_, _| top_bit(w), x, y).trans(cong_args(Lanes::both(BitVec::bxor), Lanes::apart::first_of_two(x, y), Lanes::apart::known_of_two(top_bit(w), x, y))),
+                    Lanes::apart::two_of_two(BitVec::bxor, |_, b| b, |_, _| top_bit(w), x, y).trans(cong_args(Lanes::both(BitVec::bxor), Lanes::apart::second_of_two(x, y), Lanes::apart::known_of_two(top_bit(w), x, y))))))
             }
 
             theorem not_more(x, y: Lanes<BitVec(bits(w)), n>): Lanes::both(BitVec::unsigned_le_bit, x, y) == Lanes::each(Bool::not, Lanes::both(BitVec::unsigned_lt_bit, y, x)) {
-                chain(Lanes::apart::alike_two(_, |a, b| Bool::not(BitVec::unsigned_lt_bit(b, a)), at_most(w), x, y),
-                    chain(Lanes::apart::one_of_two(Bool::not, |a, b| BitVec::unsigned_lt_bit(b, a), x, y), cong(Lanes::each(Bool::not), _, _, Lanes::apart::swapped(BitVec::unsigned_lt_bit, y, x))))
+                Lanes::apart::alike_two(_, |a, b| Bool::not(BitVec::unsigned_lt_bit(b, a)), at_most(w), x, y).trans(Lanes::apart::one_of_two(Bool::not, |a, b| BitVec::unsigned_lt_bit(b, a), x, y).trans(cong(Lanes::each(Bool::not), _, _, Lanes::apart::swapped(BitVec::unsigned_lt_bit, y, x))))
             }
 
             theorem complement(x: Lanes<BitVec(bits(w)), n>): Lanes::each(BitVec::complement, x) == Lanes::both(BitVec::bxor, x, Lanes::all(n, BitVec::all_ones())) {
-                chain(Lanes::apart::alike_one(_, _, complement_is(w), x), Lanes::apart::with_known(BitVec::bxor, x, BitVec::all_ones()))
+                Lanes::apart::alike_one(_, _, complement_is(w), x).trans(Lanes::apart::with_known(BitVec::bxor, x, BitVec::all_ones()))
             }
 
             theorem neg(x: Lanes<BitVec(bits(w)), n>): Lanes::each(BitVec::neg, x) == Lanes::both(BitVec::sub, Lanes::all(n, BitVec::ofNat(0)), x) {
-                chain(Lanes::apart::alike_one(_, _, neg_is(w), x), Lanes::apart::known_with(BitVec::sub, BitVec::ofNat(0), x))
+                Lanes::apart::alike_one(_, _, neg_is(w), x).trans(Lanes::apart::known_with(BitVec::sub, BitVec::ofNat(0), x))
             }
         }
 

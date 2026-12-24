@@ -77,7 +77,7 @@ namespace Native {
     // A small distance is itself in an address.
     theorem small_far(k: Nat, small: k < 2147483648): signed_far(BitVec::ofNat(k)) = BitVec::ofNat(k) {
         have is_: BitVec::toNat(BitVec::ofNat(k, n := 32)) = k := BitVec::toNat_ofNat(32, k, lt_of_lt_of_le(_, _, _, small, le_of_leb(2147483648, 4294967296, Refl())));
-        chain(no_sign(_, eq_subst_l(λ(n: Nat) => leb(Succ(n), 2147483648) = true, is_, leb_true(_, _, small))), map_eq(λ(n: Nat) => BitVec::ofNat(n, n := 64), _, _, is_))
+        no_sign(_, eq_subst_l(λ(n: Nat) => leb(Succ(n), 2147483648) = true, is_, leb_true(_, _, small))).trans(map_eq(λ(n: Nat) => BitVec::ofNat(n, n := 64), _, _, is_))
     }
 
     // Operations on two values of 128 bits.
@@ -475,7 +475,7 @@ namespace Native {
 
     fn InsFine({ own: Rights }, f: Frame(own), i: Ins, s: Mach) → Sort { Pair<ins_ok(f.slots, i) = true, InsMem(f, i, s)> }
 
-    theorem both_hold(a, b: Bool, h: a = true, g: b = true): and_then(a, b) = true { chain(map_eq(λ(a: Bool) => and_then(a, b), _, _, h), g) }
+    theorem both_hold(a, b: Bool, h: a = true, g: b = true): and_then(a, b) = true { map_eq(λ(a: Bool) => and_then(a, b), _, _, h).trans(g) }
 
     theorem both_true(a, b: Bool, h: and_then(a, b) = true): Pair<a = true, b = true> {
         match a generalizing (h) {
@@ -721,7 +721,7 @@ namespace Native {
         let a := Act::low(sz, s.at(d));
         let b := Act::low(sz, s.at(l));
         let c := Arithmetic::productFlags(ChipResult::imul, a, b, Sign::overflows(Sign::signed, Size::bits(sz), Sign::product(Sign::signed, a, b)));
-        λ u => Does::bind(_, _, v, _, read_reg(h, Size16Up::size(size), d, below_, _, Does::bind(_, _, v, _, read_place(h, Size16Up::size(size), l, in_, _, Does::bind(_, _, v, _, ((), write_reg(holds_flags(h, Act::effected(u.flags, c, FlagEffect::set)(v.flags), λ was => chain(changed_up(u.flags, c, λ f => Refl())(v.flags), h.up(was))), Size16Up::size(size), d, below_, _, _, λ w g => g)))))))
+        λ u => Does::bind(_, _, v, _, read_reg(h, Size16Up::size(size), d, below_, _, Does::bind(_, _, v, _, read_place(h, Size16Up::size(size), l, in_, _, Does::bind(_, _, v, _, ((), write_reg(holds_flags(h, Act::effected(u.flags, c, FlagEffect::set)(v.flags), λ was => changed_up(u.flags, c, λ f => Refl())(v.flags).trans(h.up(was))), Size16Up::size(size), d, below_, _, _, λ w g => g)))))))
     }
 
     theorem times_by_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), size: Size16Up, d, l: Nat, k: Bits(32), below_: d < 15, from: l < 15): InsDoes(f, v, Instr::arithmetic(Arithmetic::imulImm(size, reg(d), RegMem::reg(at_reg(Size16Up::size(size), l)), Act::low(Size16Up::size(size), signed_far(k)), FlagEffect::set)), ins_after(Ins::times_by(size, d, l, k), s)) {
@@ -729,7 +729,7 @@ namespace Native {
         let a := Act::low(sz, s.at(l));
         let b := Act::low(sz, signed_far(k));
         let c := Arithmetic::productFlags(ChipResult::imul, a, b, Sign::overflows(Sign::signed, Size::bits(sz), Sign::product(Sign::signed, a, b)));
-        λ u => Does::bind(_, _, v, _, read_reg(h, Size16Up::size(size), l, from, _, Does::bind(_, _, v, _, ((), write_reg(holds_flags(h, Act::effected(u.flags, c, FlagEffect::set)(v.flags), λ was => chain(changed_up(u.flags, c, λ f => Refl())(v.flags), h.up(was))), Size16Up::size(size), d, below_, _, _, λ w g => g)))))
+        λ u => Does::bind(_, _, v, _, read_reg(h, Size16Up::size(size), l, from, _, Does::bind(_, _, v, _, ((), write_reg(holds_flags(h, Act::effected(u.flags, c, FlagEffect::set)(v.flags), λ was => changed_up(u.flags, c, λ f => Refl())(v.flags).trans(h.up(was))), Size16Up::size(size), d, below_, _, _, λ w g => g)))))
     }
 
     // The model says that a scan of zero keeps the register. Only a 32-bit one may change
@@ -745,10 +745,10 @@ namespace Native {
 
     theorem set_same({ own: Rights }, { f: Frame(own) }, s: Mach, d: Nat, w: View, h: Holds(own, f, s, w)): Holds(own, f, Mach::set(s, d, s.at(d)), w) {
         have same_: ((k: Nat) → (Mach::set(s, d, s.at(d))).at(k) = s.at(k)) := λ k => match bool_dec(same(d, k)) {
-            Inl(e) => chain(map_eq((Mach::set(s, d, s.at(d))).at, _, _, flip(same_sound(d, k, e))), chain(put_same(s.at, d, _), map_eq(s.at, _, _, same_sound(d, k, e)))),
+            Inl(e) => Eq::trans(map_eq((Mach::set(s, d, s.at(d))).at, _, _, same_sound(d, k, e)), put_same(s.at, d, _).trans(map_eq(s.at, _, _, same_sound(d, k, e)))),
             Inr(e) => put_other(s.at, d, k, _, ne_of_same(d, k, e))
         };
-        Holds::mk(λ k g => chain(h.regs(k, g), map_eq(λ(x: Bits(64)) => Some(x), _, _, flip(same_(k)))), h.sp, λ j g => chain(h.slots(j, g), flip(same_(15 + j))), h.mem, h.kept, row_same(h.row, λ p _ => same_(p)), h.up)
+        Holds::mk(λ k g => Eq::trans(h.regs(k, g), map_eq(λ(x: Bits(64)) => Some(x), _, _, same_(k))), h.sp, λ j g => Eq::trans(h.slots(j, g), same_(15 + j)), h.mem, h.kept, row_same(h.row, λ p _ => same_(p)), h.up)
     }
 
     theorem scan_write_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), u: Undefined, from: Half, d: Nat, y: Bits(64), below_: d < 15): Does(own, scan_write(u, from, d, Act::low(Size::b64, s.at(d)), y), v, λ _ w => Holds(own, f, Mach::set(s, d, scanned(from, s.at(d), y)), w)) {
@@ -921,7 +921,7 @@ namespace Native {
         div_ends(u, sign, size, a, b, quotient, remainder)
     }
 
-    theorem not_either(a, b: Bool, h: a = false, g: b = false): Bool::not(Bool::or(a, b)) = true { map_eq(Bool::not, _, _, chain(cong_args(Bool::or, h, g), Refl())) }
+    theorem not_either(a, b: Bool, h: a = false, g: b = false): Bool::not(Bool::or(a, b)) = true { map_eq(Bool::not, _, _, cong_args(Bool::or, h, g).trans(Refl())) }
 
     theorem zero_test(n: Nat, h: 0 < n): beq(n, 0) = false {
         match n generalizing (h) {

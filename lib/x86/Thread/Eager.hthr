@@ -711,9 +711,9 @@ namespace Mirrors {
             Outcome(value = b.value, view = b.view, needs = append(o.needs, b.needs))
         };
         have rest: (r: Result<α>) → Result::plain(Result::then(r, |a, s| f(a)(s))) == go(Result::plain(r)) = |r| match r {
-            Result::mk(a, s, ns) => chain(Result::plain_after(ns, f(a)(s)), map_eq(|b: Outcome<β>| Outcome(value = b.value, view = b.view, needs = append(ns, b.needs)), _, _, (k(a)).at(s)))
+            Result::mk(a, s, ns) => Result::plain_after(ns, f(a)(s)).trans(map_eq(|b: Outcome<β>| Outcome(value = b.value, view = b.view, needs = append(ns, b.needs)), _, _, (k(a)).at(s)))
         };
-        Mirrors(at = |s| chain(rest(x(s)), map_eq(go, _, _, h.at(s))))
+        Mirrors(at = |s| rest(x(s)).trans(map_eq(go, _, _, h.at(s))))
     }
 
     theorem flags: Mirrors(_, Eager::flags, Act::flags) {
@@ -927,7 +927,7 @@ namespace Mirrors {
             State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept) => match x {
                 Some(x) => {
                     let now = |z: Vecs| Outcome(value = (), view = State::view(State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept)) with { vec = z }, needs = Act::known(Length::known(l)));
-                    map_eq(now, _, _, chain(VecState::set_of(vec, x, Ymm::written(e, l, VecState::get(vec, x), y)), map_eq(|old: Ymm| Vecs::set(VecState::vecs(vec), x, Ymm::written(e, l, old, y)), _, _, VecState::get_of(vec, x))))
+                    map_eq(now, _, _, VecState::set_of(vec, x, Ymm::written(e, l, VecState::get(vec, x), y)).trans(map_eq(|old: Ymm| Vecs::set(VecState::vecs(vec), x, Ymm::written(e, l, old, y)), _, _, VecState::get_of(vec, x))))
                 },
                 None => Refl()
             }
@@ -1385,8 +1385,8 @@ namespace Mirrors {
             StringInstr::mk(op, sz, width) => match width {
                 b64 => match op {
                     movs(seg, t) => match Bool::decide(Act::flat(seg)) {
-                        Inl(e) => eq_subst_r(|b: Bool| Mirrors(_, if b { Eager::copyString(sz, t) } else { Eager::never(()) }, if b { Act::copyString(sz, t) } else { Act::never(()) }), flip(e), copyString(sz, t)),
-                        Inr(e) => eq_subst_r(|b: Bool| Mirrors(_, if b { Eager::copyString(sz, t) } else { Eager::never(()) }, if b { Act::copyString(sz, t) } else { Act::never(()) }), flip(e), never(()))
+                        Inl(e) => eq_subst_r(|b: Bool| Mirrors(_, if b { Eager::copyString(sz, t) } else { Eager::never(()) }, if b { Act::copyString(sz, t) } else { Act::never(()) }), e.symm, copyString(sz, t)),
+                        Inr(e) => eq_subst_r(|b: Bool| Mirrors(_, if b { Eager::copyString(sz, t) } else { Eager::never(()) }, if b { Act::copyString(sz, t) } else { Act::never(()) }), e.symm, never(()))
                     },
                     stos(t) => fillString(sz, t),
                     _ => never(())
