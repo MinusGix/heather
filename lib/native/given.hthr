@@ -146,6 +146,32 @@ namespace Native {
             }
         }
 
+        // What a debugger shows. No function in C has such a name, so tools don't mix them up.
+        fn label(c: Given) → List<u8> {
+            match c {
+                asks(k) => match k {
+                    LinuxCall::write(_) => b"Native::Given::write",
+                    LinuxCall::receive => b"Native::Given::read"
+                },
+                copy => b"Native::Given::copy"
+            }
+        }
+
+        fn listed(c: Option<Given>, rest: List<Given>) → List<Given> {
+            match c {
+                None => rest,
+                Some(c) => Cons(c, rest)
+            }
+        }
+
+        // Those with these numbers.
+        fn numbered(ns: List<Nat>) → List<Given> {
+            match ns {
+                Nil => Nil,
+                Cons(n, _) with (rest) => listed(named(n), rest)
+            }
+        }
+
         // All of them.
         fn all → List<Given> { [Given::asks(LinuxCall::write(Sink::output)), Given::asks(LinuxCall::write(Sink::errors)), Given::asks(LinuxCall::receive), Given::copy] }
 

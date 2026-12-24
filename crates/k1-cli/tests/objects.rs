@@ -647,6 +647,51 @@ fn arguments_on_the_stack_are_where_c_has_them() {
     }
 }
 
+/// The library's `copy_over` is a routine that the compiler doesn't make. The file has it once, after
+/// the tables. Lists of all lengths are copied, with other values around the call.
+const COPIES: &str = "import std::word;
+import std::data::list::copied;
+fn over(to, from: List<u8>) → List<u8> { copy_over(to, from) }
+fn small → List<u8> { [5, 6, 255] }
+fn twice(to, from: List<u8>, a, b: u8) → List<u8> {
+    let first := copy_over(to, small());
+    let c := a * b;
+    let mut out := copy_over(first, from);
+    if h: 0 < len(out) { out[0] := out[0] + c + a; }
+    out
+}
+";
+const COPIES_CALLER: &str = r#"
+#include <assert.h>
+#include <string.h>
+#include "copies.h"
+int main(void) {
+    static uint8_t from[300], to[300], want[300];
+    for (int n = 0; n < 40; n++) for (int m = 0; m < 40; m++) for (int both = 0; both < 2; both++) {
+        for (int i = 0; i < 300; i++) { from[i] = (uint8_t)(i * 7 + 1); to[i] = want[i] = (uint8_t)(i * 5 + 2); }
+        if (both) memcpy(want + 100, "\5\6\377", (size_t)(n < 3 ? n : 3));
+        memcpy(want + 100, from + 100, (size_t)(n < m ? n : m));
+        if (both && n) want[100] = (uint8_t)(want[100] + 77 * m + 77);
+        if (both) twice(to + 100, (uint64_t)n, from + 100, (uint64_t)m, 77, (uint8_t)m);
+        else over(to + 100, (uint64_t)n, from + 100, (uint64_t)m);
+        assert(!memcmp(to, want, 300));
+    }
+    return 0;
+}
+"#;
+
+#[test]
+fn a_copy_is_one_instruction() {
+    let at = Place::new("copies");
+    at.write("copies.hthr", COPIES);
+    at.write("caller.c", COPIES_CALLER);
+    at.ok(&["build", "copies.hthr", "--export", "over", "--export", "twice", "--obj", "copies.o", "--header", "copies.h", "--proof", "proof.hthr"]);
+    assert_eq!(at.symbols("copies.o").iter().filter(|name| *name == "t Native::Given::copy").count(), 1);
+    at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "-O2", "caller.c", "copies.o", "-o", "caller"]);
+    at.run("./caller", &[]);
+    at.ok(&["check", "proof.hthr"]);
+}
+
 /// What a function has is one of two buffers, or of a buffer and a table, or its own buffer
 /// after a call of itself. Tables are used by functions, by one that they call, and by a test
 /// of a precondition. The file has each table once.

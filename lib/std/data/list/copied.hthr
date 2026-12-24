@@ -4,6 +4,7 @@ import std::core;
 import std::core::loop::{ chain };
 import std::num::nat;
 import std::data::list::list;
+import std::word;
 
 // `to` with its first items from `from`, for as long as both have some. It stays as long as it was.
 fn copied<A>(to, from: List<A>) → List<A> {
@@ -53,3 +54,6 @@ theorem copied_past<A>(to, from: List<A>, k: Nat, past: len(from) <= k): nth(cop
         }
     }
 }
+
+// The same on bytes, for programs: `to` is changed in its place, by one instruction.
+fn copy_over(to, from: List<u8>) → List<u8> { copied(to, from) }

@@ -176,13 +176,20 @@ namespace Native {
         }
     }
 
-    fn names_inside(all: Contents, es: List<Export>) → List<Elf::Named> { append(table_names(all.tables), routine_names(functions(all, es), all.placed)) }
+    fn given_names(cs: List<Given>) → Nat → List<Elf::Named> {
+        match cs {
+            Nil => λ _ => Nil,
+            Cons(c, _) with (rest) => λ at_ => Cons(Elf::Named::mk(Given::label(c), Elf::What::function, at_, len(Given::bytes(c))), rest(at_ + len(Given::bytes(c))))
+        }
+    }
+
+    fn names_inside(all: Contents, es: List<Export>) → List<Elf::Named> { append(table_names(all.tables), append(given_names(all.given)(len(in_front(all.tables))), routine_names(functions(all, es), all.placed))) }
 
     // What the compiler tests of a file as a whole. That each routine is right has a theorem
     // of its own.
     fn file_ok(all: Contents, es: List<Export>, file: List<u8>) → Bool {
         let o := file_layout(all);
-        and_then(laid_out(o, all.placed)(len(in_front(all.tables))), and_then(stubs_encoded(o, es)(len(code_of(all))), match Elf::object(file_code(all, es), names_inside(all, es), functions(all, es)) {
+        and_then(laid_out(o, all.placed)(len(all.front)), and_then(stubs_encoded(o, es)(len(code_of(all))), match Elf::object(file_code(all, es), names_inside(all, es), functions(all, es)) {
             None => false,
             Some(made) => same_line(made)(file)
         }))
@@ -194,7 +201,7 @@ namespace Native {
         written: Elf::object(file_code(all, es), names_inside(all, es), functions(all, es)) = Some(file)
     }
 
-    theorem file_made(rules: Optimize::Rules(), all: Contents, es: List<Export>, file: List<u8>, all_made: AllMade(rules, file_layout(all), all.placed), ok: file_ok(all, es, file) = true): FileMade(all, es, file) {
+    theorem file_made(rules: Optimize::Rules(), all: Contents, es: List<Export>, file: List<u8>, all_made: AllMade(rules, all.given, file_layout(all), all.placed), ok: file_ok(all, es, file) = true): FileMade(all, es, file) {
         let a := both_true(_, _, ok);
         let b := both_true(_, _, a.snd);
         have written: ((made: Option<List<u8>>) → (match made {
@@ -477,7 +484,13 @@ namespace Native {
     theorem enough_room(n, m, s, b: Nat, h: sub(n + m, s) <= b): n + m <= b + s { by omega }
 
     // A guard's convention is the one of guards.
-    theorem as_guard(all: Contents, g: Routine, h: is_guard(find(all, g)) = true): (file_layout(all)).conv(g) = looking(args_count(g), g.ways) { map_eq(λ(b: Bool) => convention_of(b, g), _, _, h) }
+    theorem as_guard(all: Contents, g: Routine, h: is_guard(find(all, g)) = true): (file_layout(all)).conv(g) = looking(args_count(g), g.ways) {
+        have by_place: ((x: Option<Placed>) → is_guard(x) = true → conv_of(x, g) = looking(args_count(g), g.ways)) := λ x => match x {
+            None => λ no => impossible_ft(no),
+            Some(x) => λ h => map_eq(λ(b: Bool) => convention_of(b, g), _, _, h)
+        };
+        by_place(_, h)
+    }
 
     fn stub(o: Layout, base: Linear, g: Routine, at_, next: Nat) → Stub { Stub::mk(from_to(at_, 5, o.start(g)), after_bytes(base, o.start(g)), from_to(at_, stop_at, next), after_bytes(base, next)) }
 

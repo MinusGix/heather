@@ -16,7 +16,7 @@ const STEPS: u64 = 100_000_000;
 const QUESTIONS: &str = "the questions";
 
 /// The modules that the proof is written with.
-const LIBRARY: [&[&str]; 10] = [&["native", "native"], &["native", "forms"], &["native", "guard"], &["native", "machine", "names"], &["native", "object", "outcome"], &["native", "object", "placed"], &["native", "object", "exported"], &["native", "object", "guarded"], &["native", "executable", "runs"], &["native", "executable", "outcome"]];
+const LIBRARY: [&[&str]; 11] = [&["native", "native"], &["native", "forms"], &["native", "guard"], &["native", "copies"], &["native", "machine", "names"], &["native", "object", "outcome"], &["native", "object", "placed"], &["native", "object", "exported"], &["native", "object", "guarded"], &["native", "executable", "runs"], &["native", "executable", "outcome"]];
 
 /// What tells which facts would have helped the optimizer.
 const MISSING: &[&str] = &["native", "optimize", "missing"];
@@ -152,8 +152,9 @@ struct Routine {
     /// The export that needs it first, and what its refusal says before the reason.
     of: usize,
     trouble: &'static str,
-    /// Whether it uses tables of constants.
-    tables: bool,
+    /// Whether it uses what comes before the routines: a table of constants, or a routine that
+    /// the compiler doesn't make.
+    front: bool,
     /// Whether it only tests something for another one.
     guard: bool,
     start: usize,
@@ -180,6 +181,10 @@ struct Code {
     called: Vec<Called>,
     /// The tables of constants that they use, which are before them in the file.
     tables: Vec<u8>,
+    /// After the tables: the numbers of the routines whose code the compiler doesn't make, such as
+    /// `copy`, and the size of all of them.
+    given: Vec<u8>,
+    given_size: usize,
     /// Each one once, in the order of the file.
     routines: Vec<Routine>,
 }
@@ -346,11 +351,11 @@ impl Questions {
     /// call others or use a table, since the code for that depends on where it is.
     fn compile<'a>(&self, client: &Client<'_>, exports: &[Export<'a>], functions: &[Compiled<'a>], code: &mut Code, routines: Vec<Routine>) -> io::Result<()> {
         if routines.is_empty() { return Ok(()) }
-        let (mut declarations, start) = (format!("{RULES}{}", code.tables()), code.size());
+        let (mut declarations, start) = (format!("{RULES}{}", code.front()), code.size());
         for (i, f) in functions.iter().enumerate() { if routines.iter().any(|r| r.of == i) { declarations += &natives(f, code) } }
         for (i, r) in routines.iter().enumerate() {
             let before: Vec<_> = r.calls.iter().filter_map(|&c| Some(code.called(c)?.written("Nil"))).collect();
-            declarations += &format!("    fn outcome_{i} → Nat {{ Native::outcome(rules, tables, [{}], {}, {start}, {}) }}\n", before.join(", "), r.guard, r.part);
+            declarations += &format!("    fn outcome_{i} → Nat {{ Native::outcome(rules, tables, others, [{}], {}, {start}, {}) }}\n", before.join(", "), r.guard, r.part);
         }
         let mut trial = client.elaborate(&self.question(&declarations))?;
         let first = trial.len() - routines.len();
@@ -367,17 +372,19 @@ impl Questions {
         Ok(())
     }
 
-    /// The tables of constants of all routines. Where they are has to be known before there is
-    /// any code.
-    fn tables(&self, client: &Client<'_>, functions: &[Compiled<'_>], code: &Code, all: &mut [Routine]) -> io::Result<Vec<u8>> {
+    /// What comes before all routines. Its size has to be known before there is any code.
+    fn front(&self, client: &Client<'_>, functions: &[Compiled<'_>], code: &mut Code, all: &mut [Routine]) -> io::Result<()> {
         let natives: String = functions.iter().map(|f| natives(f, code)).collect();
         let parts: Vec<_> = all.iter().map(|r| r.part.as_str()).collect();
-        let mut trial = client.elaborate(&self.question(&format!("{natives}    fn tables → Nat {{ Native::tables_outcome([{}]) }}\n", parts.join(", "))))?;
+        let mut trial = client.elaborate(&self.question(&format!("{natives}    fn front → Nat {{ Native::front_outcome([{}]) }}\n", parts.join(", "))))?;
         let last = trial.len() - 1;
-        let mut tables = text(&mut trial, last).map_err(io::Error::other)?;
-        let uses = tables.drain(..all.len()).map(|b| b == 1);
-        for (r, uses) in all.iter_mut().zip(uses) { r.tables = uses }
-        Ok(tables)
+        let answer = text(&mut trial, last).map_err(io::Error::other)?;
+        let mut rest = &answer[..];
+        for r in all { r.front = byte(&mut rest) == Some(1) }
+        let given = listed(&mut rest).zip(number_in(&mut rest));
+        let (given, size) = given.ok_or_else(|| io::Error::other("the compiler gave no answer about the tables of constants"))?;
+        (code.given, code.given_size, code.tables) = (given, size as usize, rest.to_vec());
+        Ok(())
     }
 
     /// Compile the functions, the tests in front of them, and all that they call.
@@ -398,9 +405,9 @@ impl Questions {
             }
         }
         for r in &mut all { r.name = self.known(&r.name) }
-        code.tables = self.tables(client, functions, code, &mut all)?;
+        self.front(client, functions, code, &mut all)?;
         // One question for all others takes less time than one for each. They come first.
-        let (callers, others) = all.into_iter().partition(|r| r.tables || !r.calls.is_empty());
+        let (callers, others) = all.into_iter().partition(|r| r.front || !r.calls.is_empty());
         self.compile(client, exports, functions, code, others)?;
         for r in callers { self.compile(client, exports, functions, code, vec![r])? }
 
@@ -470,9 +477,13 @@ fn find<'a>(routines: &'a [Routine], part: &str, number: Option<u64>) -> Option<
 }
 
 impl Code {
-    /// So far. The first routine starts at a multiple of 16.
-    fn size(&self) -> usize { self.routines.last().map_or(self.tables.len().next_multiple_of(16), |r| r.start + r.code.len()) }
-    fn tables(&self) -> String { format!("    // The tables of constants, which come first in the code.\n    fn tables → List<u8> {{ {} }}\n\n", if self.tables.is_empty() { "Nil".into() } else { literal(&self.tables) }) }
+    /// So far. What comes after the tables starts at a multiple of 16.
+    fn size(&self) -> usize { self.routines.last().map_or(self.tables.len().next_multiple_of(16) + self.given_size, |r| r.start + r.code.len()) }
+    fn front(&self) -> String {
+        let tables = if self.tables.is_empty() { "Nil".into() } else { literal(&self.tables) };
+        let others = if self.given.is_empty() { "Nil".into() } else { format!("Native::Given::numbered({:?})", self.given) };
+        format!("    // The tables of constants, which come first in the code.\n    fn tables → List<u8> {{ {tables} }}\n\n    // Then come the routines that have code of their own.\n    fn others → List<Native::Given> {{ {others} }}\n\n")
+    }
     fn called(&self, c: usize) -> Option<&Routine> { find(&self.routines, &self.called[c].part(), self.called[c].number) }
     fn routine(&self, f: &Compiled<'_>) -> Option<&Routine> { find(&self.routines, &f.part(), f.number) }
 
@@ -774,18 +785,18 @@ fn short_literal(name: &str) -> String {
 /// The routines and the names of a file, for the last question and for the proof.
 fn definitions(functions: &[Compiled<'_>], code: &Code) -> String {
     let mut out: String = functions.iter().map(|f| natives(f, code)).collect();
-    out += &code.tables();
+    out += &code.front();
     out += "    // ## The routines\n    // Each one has the place where it starts, what others have to know of it, and its code.\n";
     for (k, r) in code.routines.iter().enumerate() { out += &format!("    // {}\n    fn routine_{k} → Native::Placed {{ {} }}\n\n", r.about, r.written(&literal(&r.code))) }
     let all: Vec<_> = (0..code.routines.len()).map(|k| format!("routine_{k}")).collect();
     let exports: Vec<_> = functions.iter().map(Compiled::exported).collect();
-    out + &format!("    fn all → Native::Contents {{ Native::Contents::mk(tables, [{}]) }}\n\n    // The functions that other files can call.\n    fn exports → List<Native::Export> {{ [{}] }}\n\n", all.join(", "), exports.join(", "))
+    out + &format!("    fn all → Native::Contents {{ Native::Contents::mk(tables, others, [{}]) }}\n\n    // The functions that other files can call.\n    fn exports → List<Native::Export> {{ [{}] }}\n\n", all.join(", "), exports.join(", "))
 }
 
 fn proof(head: &str, definitions: &str, functions: &[Compiled<'_>], code: &Code, object: &[u8], program: Option<&[u8]>) -> String {
     let mut out = format!("// `heather build` wrote this together with an object file. It says what that file is, and\n// `heather check` proves it again.\n{head}\nnamespace Proof {{\n{RULES}\n{definitions}    // The compiler makes this code.\n");
     let count = code.routines.len();
-    for k in 0..count { out += &format!("    theorem made_{k}: Native::made(rules, Native::file_layout(all), routine_{k}) = true {{ chain(Refl(), Refl()) }}\n\n") }
+    for k in 0..count { out += &format!("    theorem made_{k}: Native::made(rules, others, Native::file_layout(all), routine_{k}) = true {{ chain(Refl(), Refl()) }}\n\n") }
     let made: String = (0..count).map(|k| format!("(made_{k}, ")).collect();
     out += &format!("    // The object file.\n    fn file → List<u8> {{ {} }}\n\n    theorem file_right: Native::file_ok(all, exports, file) = true {{ chain(Refl(), Refl()) }}\n\n    theorem written: Native::FileMade(all, exports, file) {{ Native::file_made(rules, all, exports, file, {made}(){}, file_right) }}\n\n", literal(object), ")".repeat(count));
     out += "    fn program → Native::Program() { Native::program_of(Native::routines(all)) }\n";
