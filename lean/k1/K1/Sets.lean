@@ -1041,5 +1041,229 @@ theorem stream_final {S : Type u} {A : ZFSet.{4}} (out : S → ZFSet.{4}) (next 
       exact step
 
 end
+
+/-! Mutual indexed families. One label set `A` for the whole block: a label is a
+constructor with its plain fields. `B a` is the set of recursive positions of `a`,
+`o a` the member and indices it builds, `t a b` those of the child at `b`. -/
+noncomputable section
+
+private theorem ulift_of_sub.{u, v} {x : ZFSet.{max u v}} {y : ZFSet.{u}}
+    (h : ∀ z, z ∈' x → z ∈' ulift.{u,v} y) : ∃ w : ZFSet.{u}, x = ulift.{u,v} w := by
+  refine ⟨collect {e : ElemRep y // ulift.{u,v} (repVal y e) ∈' x} (fun e => repVal y e.1), ?_⟩
+  apply ext
+  intro z
+  rw [mem_ulift_iff]
+  constructor
+  · intro hz
+    obtain ⟨w, rfl, hw⟩ := mem_ulift_iff.mp (h z hz)
+    obtain ⟨e, rfl⟩ := mem_iff_exists_rep.mp hw
+    exact ⟨_, rfl, mem_collect.mpr ⟨⟨e, hz⟩, rfl⟩⟩
+  · rintro ⟨w, rfl, hw⟩
+    obtain ⟨e, rfl⟩ := mem_collect.mp hw
+    exact e.2
+
+private theorem sub_mem_ULevel {l : Nat} (hl : l ≤ 3) {x y : ZFSet.{4}} (hy : y ∈' ULevel l)
+    (h : ∀ z, z ∈' x → z ∈' y) : x ∈' ULevel l := by
+  have hcases : l = 0 ∨ l = 1 ∨ l = 2 ∨ l = 3 := by omega
+  rcases hcases with e | e | e | e <;> simp only [ULevel, e] at hy ⊢
+  · obtain ⟨y, rfl⟩ := mem_U0.mp hy; exact mem_U0.mpr (ulift_of_sub.{0,4} h)
+  · obtain ⟨y, rfl⟩ := mem_U1.mp hy; exact mem_U1.mpr (ulift_of_sub.{1,4} h)
+  · obtain ⟨y, rfl⟩ := mem_U2.mp hy; exact mem_U2.mpr (ulift_of_sub.{2,4} h)
+  · obtain ⟨y, rfl⟩ := mem_U3.mp hy; exact mem_U3.mpr (ulift_of_sub.{3,4} h)
+
+private theorem piSet_retype.{u} {A f : ZFSet.{u}} {B C : ZFSet.{u} → ZFSet.{u}}
+    (hf : f ∈' piSet A B) (h : ∀ a, a ∈' A → appSet f a ∈' C a) : f ∈' piSet A C := by
+  obtain ⟨g, _, rfl⟩ := mem_piSet.mp hf
+  exact lamSet_mem_piSet fun a ha => by simpa only [appSet_lamSet ha] using h a ha
+
+/-- A function knows its domain. So a typed β redex needs no premise about the λ's domain. -/
+theorem piSet_domain.{u} {A A' f : ZFSet.{u}} {B B' : ZFSet.{u} → ZFSet.{u}}
+    (h : f ∈' piSet A B) (h' : f ∈' piSet A' B') : A = A' := by
+  have sub {A A' : ZFSet.{u}} {g g' : ZFSet.{u} → ZFSet.{u}} (e : lamSet A g = lamSet A' g')
+      (a : ZFSet.{u}) (ha : a ∈' A) : a ∈' A' := by
+    obtain ⟨b, hb, eq⟩ := mem_lamSet.mp (e ▸ mem_lamSet.mpr ⟨a, ha, rfl⟩)
+    exact (pairSet_inj eq).1 ▸ hb
+  obtain ⟨g, _, rfl⟩ := mem_piSet.mp h
+  obtain ⟨g', _, e⟩ := mem_piSet.mp h'
+  exact ext fun a => ⟨sub e a, sub e.symm a⟩
+
+variable {A A' z x : ZFSet.{4}} {B o : ZFSet.{4} → ZFSet.{4}} {t : ZFSet.{4} → ZFSet.{4} → ZFSet.{4}}
+
+/-- A raw tree whose every node builds the index its parent asks for. -/
+private inductive Good (A : ZFSet.{4}) (B o : ZFSet.{4} → ZFSet.{4})
+    (t : ZFSet.{4} → ZFSet.{4} → ZFSet.{4}) : ZFSet.{4} → ZFSet.{4} → Prop where
+  | sup {a f : ZFSet.{4}} : a ∈' A → f ∈' piSet (B a) (fun _ => wSet A B) →
+      (∀ b, b ∈' B a → Good A B o t (t a b) (appSet f b)) → Good A B o t (o a) (pairSet a f)
+
+private theorem Good.raw (h : Good A B o t z x) : x ∈' wSet A B := by
+  cases h with | sup ha hf _ => exact w_sup ha hf
+
+def treeSet (A : ZFSet.{4}) (B o : ZFSet.{4} → ZFSet.{4})
+    (t : ZFSet.{4} → ZFSet.{4} → ZFSet.{4}) (z : ZFSet.{4}) : ZFSet.{4} :=
+  collect {e : ElemRep (wSet A B) // Good A B o t z (repVal _ e)} (fun e => repVal _ e.1)
+
+private theorem mem_treeSet : x ∈' treeSet A B o t z ↔ Good A B o t z x := by
+  refine mem_collect.trans ⟨fun ⟨e, h⟩ => h ▸ e.2, fun h => ?_⟩
+  exact ⟨⟨ofMem h.raw, by rwa [repVal_ofMem h.raw]⟩, (repVal_ofMem h.raw).symm⟩
+
+private theorem tree_kids {a f : ZFSet.{4}} (hf : f ∈' piSet (B a) (fun b => treeSet A B o t (t a b)))
+    (b : ZFSet.{4}) (hb : b ∈' B a) : Good A B o t (t a b) (appSet f b) :=
+  mem_treeSet.mp (appSet_mem (B := fun b => treeSet A B o t (t a b)) hf hb)
+
+/-- The constructor. -/
+theorem tree_sup {a f : ZFSet.{4}} (ha : a ∈' A)
+    (hf : f ∈' piSet (B a) (fun b => treeSet A B o t (t a b))) :
+    pairSet a f ∈' treeSet A B o t (o a) := by
+  have good := tree_kids hf
+  exact mem_treeSet.mpr (.sup ha (piSet_retype hf fun b hb => (good b hb).raw) good)
+
+/-- A tree determines its label, its children and its index. -/
+theorem tree_inv {a f : ZFSet.{4}} (h : pairSet a f ∈' treeSet A B o t z) :
+    a ∈' A ∧ z = o a ∧ f ∈' piSet (B a) (fun b => treeSet A B o t (t a b)) := by
+  generalize e : pairSet a f = x at h
+  cases mem_treeSet.mp h with
+  | sup ha hf kids =>
+    obtain ⟨rfl, rfl⟩ := pairSet_inj e
+    exact ⟨ha, rfl, piSet_retype hf fun b hb => mem_treeSet.mpr (kids b hb)⟩
+
+theorem tree_index_unique {z' : ZFSet.{4}} (h : x ∈' treeSet A B o t z)
+    (h' : x ∈' treeSet A B o t z') : z = z' := by
+  cases mem_treeSet.mp h with
+  | sup => exact (tree_inv h').2.1.symm
+
+/-- Dropping labels that no tree at `z` can reach changes nothing. A member's sort
+therefore bounds only the constructors it can reach, not the whole block. -/
+theorem tree_restrict {P : ZFSet.{4} → Prop} (sub : ∀ a, a ∈' A' → a ∈' A)
+    (closed : ∀ a, a ∈' A → P (o a) → a ∈' A' ∧ ∀ b, b ∈' B a → P (t a b)) (hz : P z) :
+    treeSet A B o t z = treeSet A' B o t z := by
+  apply ext
+  intro x
+  rw [mem_treeSet, mem_treeSet]
+  constructor
+  · intro h
+    induction h with
+    | sup ha hf _ ih =>
+      obtain ⟨ha', next⟩ := closed _ ha hz
+      have kids := fun b hb => ih b hb (next b hb)
+      exact .sup ha' (piSet_retype hf fun b hb => (kids b hb).raw) kids
+  · intro h
+    clear hz
+    induction h with
+    | sup ha hf _ ih => exact .sup (sub _ ha) (piSet_retype hf fun b hb => (ih b hb).raw) ih
+
+theorem treeSet_mem_ULevel {l : Nat} (hl : l ≤ 3) {P : ZFSet.{4} → Prop}
+    (sub : ∀ a, a ∈' A' → a ∈' A)
+    (closed : ∀ a, a ∈' A → P (o a) → a ∈' A' ∧ ∀ b, b ∈' B a → P (t a b)) (hz : P z)
+    (hA : A' ∈' ULevel l) (hB : ∀ a, a ∈' A' → B a ∈' ULevel l) :
+    treeSet A B o t z ∈' ULevel l := by
+  rw [tree_restrict sub closed hz]
+  refine sub_mem_ULevel hl (wSet_mem_ULevel hl hA hB) fun x hx => (mem_treeSet.mp hx).raw
+
+private theorem w_rec (s : ZFSet.{4} → ZFSet.{4} → ZFSet.{4} → ZFSet.{4}) :
+    ∃ go : ZFSet.{4} → ZFSet.{4}, ∀ a f, a ∈' A → f ∈' piSet (B a) (fun _ => wSet A B) →
+      go (pairSet a f) = s a f (lamSet (B a) fun b => go (appSet f b)) := by
+  let run : Tree A B → ZFSet.{4} := Tree.rec fun i k ih =>
+    s (repVal A i) (graph (B (repVal A i)) (fun j => code (k j))) (graph (B (repVal A i)) ih)
+  let go := fun t => if h : t ∈' wSet A B then run (mem_collect.mp h).choose else emptySet
+  have atCode (t : Tree A B) : go (code t) = run t := by
+    have h : code t ∈' wSet A B := mem_collect.mpr ⟨t, rfl⟩
+    unfold go
+    rw [dif_pos h]
+    exact congrArg run (code_inj (mem_collect.mp h).choose_spec.symm)
+  refine ⟨go, fun a f ha hf => ?_⟩
+  obtain ⟨⟨i, k⟩, e⟩ := mem_collect.mp (w_sup ha hf)
+  obtain ⟨rfl, rfl⟩ := pairSet_inj e
+  refine (atCode (.node i k)).trans (congrArg (s _ _) (lamSet_congr rfl ?_))
+  intro b hb
+  obtain ⟨j, rfl⟩ := mem_iff_exists_rep.mp hb
+  rw [graph_at, dif_pos hb]
+  exact (congrArg (fun x => run (k x)) (repVal_inj (repVal_ofMem hb))).trans (atCode (k j)).symm
+
+/-- The recursors of a block, with one motive over member, indices and tree.
+The equation is ι. `C` may live in any universe. -/
+theorem tree_rec (s : ZFSet.{4} → ZFSet.{4} → ZFSet.{4} → ZFSet.{4}) :
+    ∃ go : ZFSet.{4} → ZFSet.{4},
+      (∀ a f, a ∈' A → f ∈' piSet (B a) (fun b => treeSet A B o t (t a b)) →
+        go (pairSet a f) = s a f (lamSet (B a) fun b => go (appSet f b))) ∧
+      ∀ C : ZFSet.{4} → ZFSet.{4} → ZFSet.{4},
+        (∀ a f r, a ∈' A → f ∈' piSet (B a) (fun b => treeSet A B o t (t a b)) →
+          r ∈' piSet (B a) (fun b => C (t a b) (appSet f b)) → s a f r ∈' C (o a) (pairSet a f)) →
+        ∀ z x, x ∈' treeSet A B o t z → go x ∈' C z x := by
+  obtain ⟨go, eq⟩ := w_rec (A := A) (B := B) s
+  have raw {a f} (hf : f ∈' piSet (B a) (fun b => treeSet A B o t (t a b))) :
+      f ∈' piSet (B a) (fun _ => wSet A B) := 
+    piSet_retype hf fun b hb => (tree_kids hf b hb).raw
+  refine ⟨go, fun a f ha hf => eq a f ha (raw hf), fun C hs z x hx => ?_⟩
+  have h := mem_treeSet.mp hx
+  clear hx
+  induction h with
+  | sup ha hf kids ih =>
+    rw [eq _ _ ha hf]
+    exact hs _ _ _ ha (piSet_retype hf fun b hb => mem_treeSet.mpr (kids b hb))
+      (lamSet_mem_piSet ih)
+
+end
+
+/-! Indexed records of observations. At index `z` there is a plain part in `O z`, and
+one child for each `b` in `B z`, at index `t z b`. An element answers every finite depth. -/
+noncomputable section
+
+variable {O B : ZFSet.{4} → ZFSet.{4}} {t : ZFSet.{4} → ZFSet.{4} → ZFSet.{4}}
+
+private def depth (O B : ZFSet.{4} → ZFSet.{4}) (t : ZFSet.{4} → ZFSet.{4} → ZFSet.{4}) :
+    Nat → ZFSet.{4} → ZFSet.{4}
+  | 0, z => O z
+  | n+1, z => piSet (B z) fun b => depth O B t n (t z b)
+
+def recordSet (O B : ZFSet.{4} → ZFSet.{4}) (t : ZFSet.{4} → ZFSet.{4} → ZFSet.{4})
+    (z : ZFSet.{4}) := piSet natSet fun i => depth O B t (toNatSet i) z
+
+def childSet (x b : ZFSet.{4}) := lamSet natSet fun i => appSet (appSet x (succSet i)) b
+
+theorem recordSet_mem_ULevel {l : Nat} (hl : l ≤ 3) {P : ZFSet.{4} → Prop}
+    (small : ∀ z, P z → O z ∈' ULevel l ∧ B z ∈' ULevel l ∧ ∀ b, b ∈' B z → P (t z b))
+    {z : ZFSet.{4}} (hz : P z) : recordSet O B t z ∈' ULevel l := by
+  refine piSet_mem_ULevel hl (ULevel_sub (Nat.zero_le l) hl natSet_mem_U0) fun i _ => ?_
+  generalize toNatSet i = n
+  induction n generalizing z with
+  | zero => exact (small z hz).1
+  | succ n ih => exact piSet_mem_ULevel hl (small z hz).2.1 fun b hb => ih ((small z hz).2.2 b hb)
+
+/-- The projections. -/
+theorem record_observe {z x : ZFSet.{4}} (hx : x ∈' recordSet O B t z) :
+    appSet x (natOfNat 0) ∈' O z ∧
+    ∀ b, b ∈' B z → childSet x b ∈' recordSet O B t (t z b) := by
+  have at' n : appSet x (natOfNat n) ∈' depth O B t n z := by
+    simpa only [toNatSet_natOfNat] using appSet_mem hx (mem_natSet.mpr ⟨n, rfl⟩)
+  refine ⟨at' 0, fun b hb => lamSet_mem_piSet fun i hi => ?_⟩
+  obtain ⟨n, rfl⟩ := mem_natSet.mp hi
+  rw [toNatSet_natOfNat]
+  exact appSet_mem (at' (n+1)) hb
+
+/-- `Corec` and its computation rules. The states `S` may live in any universe. -/
+theorem record_corec (S : ZFSet.{4} → ZFSet.{4}) (out : ZFSet.{4} → ZFSet.{4} → ZFSet.{4})
+    (next : ZFSet.{4} → ZFSet.{4} → ZFSet.{4} → ZFSet.{4}) :
+    ∃ go : ZFSet.{4} → ZFSet.{4} → ZFSet.{4},
+      (∀ z w, appSet (go z w) (natOfNat 0) = out z w) ∧
+      (∀ z w b, b ∈' B z → childSet (go z w) b = go (t z b) (next z w b)) ∧
+      ((∀ z w, w ∈' S z → out z w ∈' O z ∧ ∀ b, b ∈' B z → next z w b ∈' S (t z b)) →
+        ∀ z w, w ∈' S z → go z w ∈' recordSet O B t z) := by
+  let run : Nat → ZFSet.{4} → ZFSet.{4} → ZFSet.{4} :=
+    Nat.rec out fun _ prev z w => lamSet (B z) fun b => prev (t z b) (next z w b)
+  let go := fun z w => lamSet natSet fun i => run (toNatSet i) z w
+  have atNat z w n : appSet (go z w) (natOfNat n) = run n z w := by
+    unfold go
+    rw [appSet_lamSet (mem_natSet.mpr ⟨n, rfl⟩), toNatSet_natOfNat]
+  refine ⟨go, fun z w => atNat z w 0, fun z w b hb => lamSet_congr rfl fun i hi => ?_,
+    fun h z w hw => lamSet_mem_piSet fun i _ => ?_⟩
+  · obtain ⟨n, rfl⟩ := mem_natSet.mp hi
+    rw [toNatSet_natOfNat]
+    exact (congrArg (appSet · b) (atNat z w (n+1))).trans (appSet_lamSet hb)
+  · generalize toNatSet i = n
+    induction n generalizing z w with
+    | zero => exact (h z w hw).1
+    | succ n ih => exact lamSet_mem_piSet fun b hb => ih _ _ ((h z w hw).2 b hb)
+
+end
 end ZFSet
 end K1.Model

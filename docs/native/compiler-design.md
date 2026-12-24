@@ -1255,10 +1255,10 @@ For Minus. Each works in the recommended way today.
 
 ## 13. Ownership
 
-**Agreed:** automatic as in Rust, with room for your own proofs, and the checker itself proved. The details
-are proposed: [Ownership for the new compiler](../language/ownership-k1-design.md) has the design, whole programs, a proved prototype with loops and calls
-([`owning.hthr`](../../examples/compiler-sketch/owning.hthr)), and the steps. It corrects one thing below: being the only name of a buffer isn't a fact about a value that one can
-prove, so only `Apart` is a proposition.
+**Agreed:** automatic as in Rust, with room for your own proofs, and the checker itself proved. References can be returned and stored. The details
+are proposed: [Ownership for the new compiler](../language/ownership-k1-design.md) has the design, the programs that decide it, a proved prototype
+([`references.hthr`](../../examples/compiler-sketch/references.hthr)), and the steps. It corrects one thing below: there is no fact `Unique(xs)`. A reference is a place, several names may mean
+the same one, and only `Apart` is a proposition.
 
 [A worked example](../language/outside-world-design.md#6-how-the-compiler-changes-things-in-place) follows one program through this step, and
 [`in_place.hthr`](../../examples/compiler-sketch/in_place.hthr) proves it for straight-line code.
