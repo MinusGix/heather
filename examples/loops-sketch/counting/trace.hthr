@@ -1,0 +1,65 @@
+// What a program asks on its way, as a list beside its result. A sketch for question 204, 24 December 2026.
+//
+// Heather would write `merge::trace` from the text of `merge`, as it writes `::loop` for a loop. Here it is by hand.
+// The kernel checks that the result is the program's (`trace_is`). Counting is then an ordinary `len`.
+import std::std;
+import std::finite::compare;
+import std::cost::merge_sort;
+
+struct Trace<Q, R> {
+    result: R,
+    asked: List<Q>
+}
+
+fn merge::trace<A, K: Compare>(key: A → K, xs, ys: List<A>) → Trace<K × K, List<A>> decreases len(xs) + len(ys) {
+    match (xs, ys) {
+        ([], _) => Trace { result: ys, asked: [] },
+        (_, []) => Trace { result: xs, asked: [] },
+        ([x, ..more], [y, ..rest]) => if key(x) <= key(y) {
+            let t := merge::trace(key, more, ys);
+            Trace { result: [x, ..t.result], asked: [(key(x), key(y)), ..t.asked] }
+        } else {
+            let t := merge::trace(key, xs, rest);
+            Trace { result: [y, ..t.result], asked: [(key(x), key(y)), ..t.asked] }
+        },
+    }
+}
+
+// One can look at it: 1 and 2, then 4 and 2, then 4 and 3.
+theorem look: merge::trace(λ(n: ℕ) => n, [1, 4], [2, 3]) = Trace { result: [1, 2, 3, 4], asked: [(1, 2), (4, 2), (4, 3)] } { Refl() }
+
+theorem merge::trace_is<A, K: Compare>(key: A → K, xs, ys: List<A>): (merge::trace(key, xs, ys)).result = merge(key, xs, ys) decreases len(xs) + len(ys) {
+    rw(merge::trace, merge);
+    match (xs, ys) {
+        ([], _) => Refl(),
+        ([_, .._], []) => Refl(),
+        ([x, ..more], [y, ..rest]) => if yes: key(x) <= key(y) { by ground(merge::trace_is(key, more, ys)) } else { by ground(merge::trace_is(key, xs, rest)) },
+    }
+}
+
+// It asks once for each element that it puts out, but for the last ones.
+theorem merge::asks_little<A, K: Compare>(key: A → K, xs, ys: List<A>): len((merge::trace(key, xs, ys)).asked) <= len(xs) + len(ys) decreases len(xs) + len(ys) {
+    rw(merge::trace);
+    match (xs, ys) {
+        ([], _) => by omega,
+        ([_, .._], []) => by omega,
+        ([x, ..more], [y, ..rest]) => if yes: key(x) <= key(y) { by ground(merge::asks_little(key, more, ys)) } else { by ground(merge::asks_little(key, [x, ..more], rest)) },
+    }
+}
+
+// A `merge` that looks at each pair twice is the same function, and its trace isn't the same.
+fn merge_twice::trace<A, K: Compare>(key: A → K, xs, ys: List<A>) → Trace<K × K, List<A>> decreases len(xs) + len(ys) {
+    match (xs, ys) {
+        ([], _) => Trace { result: ys, asked: [] },
+        (_, []) => Trace { result: xs, asked: [] },
+        ([x, ..more], [y, ..rest]) => if key(x) <= key(y) {
+            let t := merge_twice::trace(key, more, ys);
+            Trace { result: [x, ..t.result], asked: [(key(x), key(y)), (key(x), key(y)), ..t.asked] }
+        } else {
+            let t := merge_twice::trace(key, xs, rest);
+            Trace { result: [y, ..t.result], asked: [(key(x), key(y)), (key(x), key(y)), ..t.asked] }
+        },
+    }
+}
+
+theorem look_twice: (merge_twice::trace(λ(n: ℕ) => n, [1, 4], [2, 3])).asked = [(1, 2), (1, 2), (4, 2), (4, 2), (4, 3), (4, 3)] { Refl() }

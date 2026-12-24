@@ -1268,6 +1268,19 @@ fn main(out: &mut Output, disk: &mut StandardDisk, errors: &mut Errors) → u8 {
 }
 "#;
 
+/// Prints each argument on a line of its own.
+const SAYS: &str = r#"import std::std;
+import std::world::output;
+import std::world::text;
+
+fn main(args: List<Text>, out: &mut Output) {
+    for a in args {
+        let _ := out.write(a);
+        let _ := out.write(b"\n");
+    }
+}
+"#;
+
 #[test]
 fn a_program_shows_files_by_their_names() {
     let at = Place::new("shows");
@@ -1307,14 +1320,116 @@ fn a_program_shows_files_by_their_names() {
 }
 
 #[test]
+fn a_program_gets_its_arguments() {
+    let at = Place::new("arguments");
+    at.write("says.hthr", SAYS);
+    at.beside(&["build", "says.hthr", "--proof", "proof.hthr"]);
+    at.beside(&["check", "proof.hthr", "--deny-axioms"]);
+    let long = "x".repeat(100_000);
+    let many: Vec<_> = (0..3000).map(|i| i.to_string()).collect();
+    // The texts lie in any order for the program, and nobody says where the last one ends.
+    let cases: [&[&str]; 5] = [&[], &["a", "bc", "", "three words", "\u{e4}\n", ""], &["", "", ""], &[&long, "short"], &many.iter().map(String::as_str).collect::<Vec<_>>()];
+    for args in cases {
+        for clear in [false, true] {
+            let mut says = Command::new(at.0.join("says"));
+            if clear { says.env_clear(); }
+            let out = says.args(args).output().unwrap();
+            assert!(out.status.success() && out.stdout == args.iter().map(|a| format!("{a}\n")).collect::<String>().into_bytes(), "{} arguments: {}", args.len(), out.status);
+        }
+    }
+    // With all else that a program can get, in another order. Its own memory comes first in the call then.
+    let imports = SAYS.split("fn main").next().unwrap().trim_end();
+    at.write("all.hthr", &format!("{imports}
+import std::world::read;
+
+fn main<R: Read>(errors: &mut Errors, input: &mut R, args: List<Text>, out: &mut Output) → u8 {{
+    for a in args {{ let _ := errors.write(a); }}
+    for piece in &mut input {{ let _ := out.write(match piece {{ Ok(piece) => piece, Err(_) => b"" }}); }}
+    BitVec::ofNat(len(args))
+}}
+"));
+    at.beside(&["build", "all.hthr"]);
+    at.write("text", "from the input\n");
+    let out = Command::new(at.0.join("all")).args(["one", "two"]).stdin(fs::File::open(at.0.join("text")).unwrap()).output().unwrap();
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(2), &b"from the input\n"[..], &b"onetwo"[..]));
+}
+
+/// An `Err` that `main` returns is a line on the errors, and the status 1.
+#[test]
+fn a_program_says_what_went_wrong() {
+    let at = Place::new("fails");
+    let imports = "import std::std;\nimport std::word;\nimport std::world::error;\nimport std::world::output;\nimport std::world::text;\n\n";
+    at.write("says.hthr", &format!("{imports}fn main(out: &mut Output) → Result<Unit, Error> {{ out.write(b\"Hello!\\n\") }}\n"));
+    at.beside(&["build", "says.hthr", "--proof", "proof.hthr"]);
+    at.beside(&["check", "proof.hthr", "--deny-axioms"]);
+    let says = |out: Stdio| Command::new(at.0.join("says")).stdout(out).output().unwrap();
+    let out = says(Stdio::piped());
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(0), &b"Hello!\n"[..], &b""[..]));
+    let out = says(fs::OpenOptions::new().write(true).open("/dev/full").unwrap().into());
+    assert_eq!((out.status.code(), &*out.stderr), (Some(1), &b"no space left\n"[..]));
+    // The number of an error can be any word, and it is written without zeros in front. Here `main` has a status and `errors` too.
+    at.write("numbers.hthr", &format!("{imports}fn main(args: List<Text>, errors: &mut Errors) → Result<u8, Error> {{
+    let mut n: u64 := 0;
+    for a in args {{ n := n * 10 + (BitVec::ofNat(len(a)): u64); }}
+    if n = 7 {{ Ok(7) }} else {{ Err(Error {{ number: n - 1 }}) }}
+}}\n"));
+    at.beside(&["build", "numbers.hthr"]);
+    for (lengths, status, line) in [(&[7][..], 7, ""), (&[], 1, "error 18446744073709551615\n"), (&[1], 1, "impossible answer\n"), (&[3], 1, "no such file\n"), (&[8], 1, "error 7\n"), (&[1, 0, 0, 2], 1, "error 1001\n")] {
+        let out = Command::new(at.0.join("numbers")).args(lengths.iter().map(|&n| "x".repeat(n))).output().unwrap();
+        assert_eq!((out.status.code(), &*String::from_utf8_lossy(&out.stderr)), (Some(status), line));
+    }
+}
+
+/// `?` in a loop leaves it, and the program, with the error.
+#[test]
+fn a_program_leaves_a_loop_with_its_error() {
+    let at = Place::new("echo");
+    at.write("echo.hthr", r#"import std::std;
+import std::world::error;
+import std::world::output;
+import std::world::text;
+
+fn main(args: List<Text>, out: &mut Output) → Result<Unit, Error> {
+    for a in args {
+        out.write(a)?;
+        out.write(b"\n")?;
+    }
+    Ok(())
+}
+"#);
+    at.beside(&["build", "echo.hthr", "--proof", "proof.hthr"]);
+    at.beside(&["check", "proof.hthr", "--deny-axioms"]);
+    let echo = |out: Stdio| Command::new(at.0.join("echo")).args(["a", "", "b c"]).stdout(out).output().unwrap();
+    let out = echo(Stdio::piped());
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(0), &b"a\n\nb c\n"[..], &b""[..]));
+    // One line, and not one for each argument: after the first trouble nothing more is written.
+    let out = echo(fs::OpenOptions::new().write(true).open("/dev/full").unwrap().into());
+    assert_eq!((out.status.code(), &*out.stderr), (Some(1), &b"no space left\n"[..]));
+}
+
+/// A name that no `import` takes.
+#[test]
+fn a_file_can_be_called_like_a_word_of_the_language() {
+    let at = Place::new("names");
+    for name in ["by", "match", "two words"] {
+        at.write(&format!("{name}.hthr"), "import std::word;\nfn main() → u8 { 7 }\n");
+        at.beside(&["build", &format!("{name}.hthr")]);
+        assert_eq!(Command::new(at.0.join(name)).status().unwrap().code(), Some(7));
+    }
+    let (good, said) = at.heather(&["build", "by.hthr", "--proof", "p.hthr"]);
+    assert!(!good && said.contains("it needs a name that `import` takes"), "{said}");
+}
+
+#[test]
 fn a_main_that_no_program_can_start_is_refused_with_the_reason() {
     let at = Place::new("mains");
     let again = "fn again(out: &mut Output, n: u64) → Unit decreases n.toNat() { if n = 0 { () } else { let _ := out.send(b\".\"); again(&mut out, n - 1) } }\nfn again::native → Native(again) { by read }\nregister native again::native;\n";
     for (before, main, args, why) in [
-        ("", "fn main(n: u64) {}", &[][..], "a program has nothing to pass for `n: u64`. It can lend `input: &mut Input<File<StandardInput>>`, `disk: &mut StandardDisk`, `out: &mut Output` and `errors: &mut Errors`"),
+        ("", "fn main(n: u64) {}", &[][..], "a program has nothing to pass for `n: u64`. It has `args: List<Text>`, and it can lend `input: &mut Input<File<StandardInput>>`, `disk: &mut StandardDisk`, `out: &mut Output` and `errors: &mut Errors`"),
         ("", "fn main(a: &mut Output, b: &mut Output) { let _ := a.send(b\"a\"); }", &[], "it takes `&mut Output` twice"),
+        ("import std::world::text;\n", "fn main(a: List<Text>, b: List<Text>) {}", &[], "it takes a `List<Text>` twice"),
         ("import std::world::read;\n", "fn main<R: Read>(a: &mut R, b: &mut R) { let _ := a.next(); }", &[], "it takes `&mut Input<File<StandardInput>>` twice"),
-        ("", "fn main() → u64 { 42 }", &[], "it returns `u64`, and a program can only return its exit status, a `u8`"),
+        ("", "fn main() → u64 { 42 }", &[], "it returns `u64`. A program can return its exit status, a `u8`, or a `Result<Unit, Error>` or `Result<u8, Error>`"),
         (again, "fn main(out: &mut Output) { again(&mut out, 5) }", &[], "it calls itself, or a function that it calls does. So no number says how much stack is enough"),
         ("", "fn other(n: u64) → u64 { n }", &[], "f.hthr has no `fn main`"),
         // Not that there is no `main`.

@@ -667,7 +667,7 @@ It is the reader's file, so its session builds it. It should also write down the
 2. If several rules fit, the one with the most conditions is taken, since it knows more. `diagonal` is better than `upper triangular` that way only if its rule asks for more, so a library can also write `rule(before = mul_triangular) theorem …`.
 3. If neither decides, the last one that is declared is taken, and the report says so, with the names of both: that two rules fit equally well is for a person to settle.
 
-When both sides have a proved bound, that comes first (question 306).
+When both sides have a proved bound, that comes first (question 309).
 
 **Where it ends:** a rule isn't tried on the code that it gave itself, or `A * B * C` could be turned around forever. And a rule for a function needs `=`. For matrices this waits for [one type kept as it is in memory](../library/matrices-design.md#one-type-kept-as-it-is-in-memory).
 
@@ -1009,6 +1009,34 @@ In the race's `parse_decimal`, `total < K || total == K && d < 6` took 15 of 26 
 So a jump mostly wins a little, and more the more `b` costs. It loses a lot in the last row, where nobody can guess `a`, though the whole test is easy to guess. For a dear `b` such data gets slower with this rule: 5 cycles for a word here. An example is "a lower case letter, or in this
 table" on ordinary text. The program doesn't show it, so the programmer has to say it, with [`Native::unguessable`](#a-choice-in-place-of-a-jump) on `a`. Then both are computed. In the race, no program gets slower. With 1 in place of 3 no program of the five that test most would change either, so the race doesn't decide between the two.
 
+### One word against many numbers
+
+```rust
+if what == 0 { … } else if what == 1 { … } … else if what == 8 { … } else { … }
+```
+
+asks up to nine times. The optimizer asks `what < 5` first, and so on in each half, so at most four times ([cases.hthr](../../lib/native/examples/cases.hthr)).
+
+**The plan only adds questions.** `x < 5` is asked although the program never does, and *all* that follows is written for each answer. That is always right, and it is the theorem that splits a loop on a test (`split_on_ends`). In each half the graph knows how large `x` is, so every `x == 7` on the wrong side is `false` and its arm is gone. So nothing about trees had to be proved, or
+about chains, and the [plan](../../lib/native/optimize/planner.hthr) may be wrong without harm.
+
+What the plan looks at, from the inside out: which numbers a test asks a word for (`==`, `!=`, and any `&&` and `||` of these on the same word), and how large the part is that several numbers can reach, such as the last `else`. The rules:
+
+1. **Four tests in a row, each with a jump, become a tree.** The order of the source is lost by this. It can matter, if somebody wrote the most frequent case first. The compiler doesn't know that.
+2. **Six numbers or more in one test,** as in `b == 32 || b == 10 || …`, are computed without a jump. One question for each four of them comes first. It is mostly easy to guess: nearly all bytes of a text are on one side.
+3. **The part that several numbers can reach may be written again up to 8 operations in all.** Between 0, 1, 2, 3 there is no room for another number, so there the last `else` is written once. In `10, 20, 30, 40` it would be written five times.
+   If one test has a large side, that side gets a label, and the questions stand in front of the test.
+4. **At most 15 questions**, since the kernel goes through all of it for the proof.
+
+Cycles for a step of `interpreter` in the race, and for a byte of `json_scan`, with data in the first cache:
+
+| | in a row | a tree by hand | the compiler's tree | `gcc -O2` |
+| --- | --: | --: | --: | --: |
+| `interpreter`, ten cases | 10.3 | 7.8 | 7.5 | 7.2 |
+| `json_scan`, two tests for six and eight numbers | 6.5 | 5.0 | 4.6 | 2.9 |
+
+*Not done:* a large `else` between numbers that are far apart. It needs a label that the walk puts before the whole chain. The numbers 4, 6 and 4 were chosen from these two programs, and wait for the model of a processor.
+
 ### Labels
 
 In the intermediate language `a && b` is a block that gives back a bit, and a branch on it. The walk copies a small part behind a label to each jump that leads there. Where the jump
@@ -1236,11 +1264,11 @@ of a word, the tests that it is in and whose answer is known say what follows fo
 
 **A part of a test that is the same in each round** is tested once, before the loop. In `16 <= n && i <= n - 16` that is the first part.
 
-**What the first round is certain to do** is known before the loop. Whoever comes to a loop does the operations at the start of its body, up to the first test. So each of them is allowed for the values that the loop starts with, and the graph hears that before the loop, without any code (`told_by_first` in [walk.hthr](../../lib/native/optimize/walk.hthr)).
+**What the first round is certain to do** is known before the loop. Whoever comes to a loop does the operations at the start of its body, up to the first test. So each of them is allowed for the values that the loop starts with, and the graph hears that before the loop, without any code (`told_by_first` in [walk.hthr](../../lib/native/optimize/walk.hthr)). It hears it only where an operation with a condition would go before the loop, and only up to the last one of these. Each fact costs work wherever its values are used: when every loop had this, `json_scan` took [24% more steps](../../issues/optimizer-looks-ahead-into-every-loop.md) and didn't compile any more.
 The library's loops with lanes need this. They ask for `len(xs)` in each round, and a length is only allowed if a word holds it. Now it is asked for once, before the loop, and what is computed from it goes there too: `len(xs) - 16`, and the test `16 <= len(xs)`, on which the loop is split. So a list that is shorter than a block costs one comparison. *Only lengths are written
 before the loop by this.* A load from there would be right as well, but a store may come before it in the round.
 
-*What it costs:* a look through the body for each candidate that is known before the loop. In this look, loops inside don't try guesses of their own, so the work grows with the depth of the loops and doesn't double with each.
+*What it costs:* a look through the body for each candidate that is known before the loop. In this look, loops inside don't try guesses of their own, so the work grows with the depth of the loops and doesn't double with each. A guess is refuted by a jump to the next round that doesn't know it, and the look begins at the end of the body, where most of these are. For `json_scan` that took a quarter off the whole proof.
 
 *What it doesn't find:* a fact that no test in the loop says, and two facts of which each needs the other.
 
@@ -1866,8 +1894,10 @@ theorem pass_on_machine(…, did: started.Did(calls, u)): started.Next(World::Pl
 
 The second says: Linux started the file, whatever the arguments, and the program has made the calls `calls` by now. Then the next thing that it does is what the function says for the answers that it got.
 
-*An input has a page.* The bytes that come need a place, and `StandardInput` ([`input`](../../lib/std/world/input.hthr)) has one for 4096 of them. Each `receive` fills it anew, and the piece that it gives is the first part of it, so nothing is copied. Linux gives a program memory with unknown bytes in it, and what `main` does may not depend on them.
-So `heather build` puts a function in front of `main` that fills the page with zeros and makes the `Input`. The proof shows that this gives the same for whatever was there. *Example:* `main(input, out)` becomes `started(copy_over(page, zero_page), …)`, and `copy_over(page, zero_page) = zero_page`. The zeros are a table in the file, so it has 4096 bytes more than its code.
+*An input has a page.* The bytes that come need a place, and `StandardInput` ([`input`](../../lib/std/world/input.hthr)) has one for 4096 of them. Each `receive` fills it anew, and the piece that it gives is the first part of it, so nothing is copied. The page is a part of the program's own memory, and that is zeros when `main` begins: the file says so, Linux does it (`Linux::Begins`), and the theorem about the start hands it on (`Filled`).
+So `heather build` puts a function in front of `main` that only makes the `Input` from the page. A `cat` has 983 bytes.
+
+*That the memory is zeros* is also what a program with a heap needs. It can run out, and where that happens may depend on what is in its room. With zeros in it, it does one thing, and that is its `main` (`Standalone::Does`). Nothing is lost by this: a program that does the same for any memory does it for zeros, and what is proved of the file is as before.
 
 *A loop over what comes.* `for piece in &mut input { … }` is a loop over the list of all pieces that will come, and afterwards `input` is what is left. No program has that list. [`source_in_turns`](../../lib/native/forms.hthr) proves that asking for one piece at a time gives the same loop and the same input afterwards, and it is registered as a pair: `(the loop, the input afterwards) == one loop that gives both`. The reader computes both when it comes to the first.
 
@@ -1888,7 +1918,32 @@ In Heather these are `take(xs, n)` and `drop(xs, n)`, with a test in front unles
 
 *A text to its end.* Linux may take a part of a text, and a signal can come first. `File::send_all` deals with both and calls itself after each. [`sending`](../../lib/native/sending.hthr) proves that it is two loops, one inside the other, and the reader reads those in its place. So it needs no stack.
 
-**What is left.** Arguments, an output with a buffer, and room for more than one page ([in this order](../../issues/executables-without-a-linker.md)). A program that calls itself is refused, because no number says how much stack is enough for it. And the code around a call moves words that could stay where they are ([measured](../../issues/native-moves-around-given-calls.md)).
+Each output has one routine for this, `Output::write` and `Errors::write`, and every use calls it. Copied into `main` at each place, a program with arguments and an input took more steps than one proof may.
+
+*The arguments of a program.* `fn main(args: List<Text>, out: &mut Output)` gets them, and `for a in args { … }` goes over them. Linux has put them on the stack: how many texts there are, then the address of each, and somewhere behind that the texts, each with a zero byte after it. The first one is the name of the program.
+
+```
+RSP       +8           +16           +24
+2      →  "says"    →  "a"        →  0             says a
+```
+
+- **All of this is one ordinary buffer for the program,** with the address where it begins. [`arguments(from, stack)`](../../lib/native/arguments.hthr) is a function in Heather that says which list of texts these bytes are. The reader has equations for how many there are and for number `i`, so a loop over `args` counts, and `args[i]` is a part of the buffer. There is no new type and no new operation in the compiler, and nothing is copied.
+- **Linux doesn't say how long the buffer is.** So 36 bytes of machine code in front of `main` look for the end of each text and keep the furthest one ([`last_text`](../../lib/native/machine/last_text.hthr)). They go over the arguments once.
+- **The theorem speaks of the arguments that the program was started with:** `started.Next(World::Planned(whole.plan(main, command.args)), …)`. `main` is a function of any list of texts, and the program does what `main` says of `command.args`.
+- **That no argument has a zero byte in it is not told to `main`.** It is so for `command.args`, and `Linux::Begins` says it ([`Marked`](../../lib/x86/Thread/Start.hthr)). It also says that all texts end below address 2 ^ 47. Whoever needs one of these for a proof about a program has it there. In `main` it would be a proof as one more parameter, for something that hardly any program uses.
+
+*A program that may fail.* `main` can return `Result<Unit, Error>`, or `Result<u8, Error>` with a status. Then what Linux starts is `main` with one call after it:
+
+```heather
+let answer := main(&mut out);
+let status := errors.status_of(answer);      // 0, or a line on the errors and 1
+```
+
+- **`errors` is lent for this line,** also if `main` doesn't take it.
+- **The line is `why.text` and a newline,** as in every other program: `no space left`, or `error 104`. A program without memory of its own can't put such a text together, so [`tell`](../../lib/std/world/tell.hthr) sends it in pieces, and a number digit by digit. [`File::sends_error`](../../lib/std/world/tells.hthr) proves that what arrives is that line, or a beginning of it if there was trouble with the errors too. It holds for whatever keeps what it was sent, such as a file on a disk or the pretended Linux of the tests.
+- **It doesn't have the name of the program in front yet,** as in `cat: no space left` (question 158). For that a program without `args` has to look at the stack too.
+
+**What is left.** An output with a buffer, and room for more than one page ([in this order](../../issues/executables-without-a-linker.md)). A program that calls itself is refused, because no number says how much stack is enough for it. And the code around a call moves words that could stay where they are ([measured](../../issues/native-moves-around-given-calls.md)).
 
 ### What isn't compiled yet
 
@@ -2776,7 +2831,7 @@ Mine first where I have a preference.
 
 305. **How does a programmer say that nobody can guess a test?** *Built as recommended,* `if Native::unguessable(xs[m] < c) { … }`: see [a choice in place of a jump](#a-choice-in-place-of-a-jump). Minus agreed on 24 December 2026, and wants the compiler to find
     this out by itself as well, [from a model of the processor](../../issues/optimizer-infers-from-a-processor-model.md).
-306. **Two rules for a whole function fit. Which is taken?** For a diagonal matrix, the rules for triangular ones fit too. *Built like this once the reader has such rules* (agreed on 24 December 2026): the one with the most conditions, then what a library says with `before`, then the last one declared, and the report names both ([section 9](#rules-on-whole-functions)). The costs decide first as soon as both sides have a
+309. **Two rules for a whole function fit. Which is taken?** For a diagonal matrix, the rules for triangular ones fit too. *Built like this once the reader has such rules* (agreed on 24 December 2026): the one with the most conditions, then what a library says with `before`, then the last one declared, and the report names both ([section 9](#rules-on-whole-functions)). The costs decide first as soon as both sides have a
     proved bound: the cost of a round alone would choose the walk over the binary search.
 
 Settled on 2026-12-22: no new kind of `fn` for asking for code, loops nest, the encoder's proof is ported, e-graphs from the start,

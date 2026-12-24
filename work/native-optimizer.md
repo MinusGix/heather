@@ -35,7 +35,7 @@ On the test programs, compiled code does everything that `gcc -O2` does without 
 - Tests on one value inside each other are the most expensive thing to optimize. `utf8_valid` needs half of the steps that a build may use.
 
 ## Decision
-Questions 300 to 306 at the end of [the design](../docs/native/compiler-design.md#19-open-questions), each with a recommendation.
+Questions 300 to 305 and 309 at the end of [the design](../docs/native/compiler-design.md#19-open-questions), each with a recommendation.
 
 ## Resume
 Lanes in plain loops: the reader finds the loop, and `Lanes::Count`, the tests around it and the report are ready ([the border](../docs/native/vectors-in-the-source.md)). What would help short lists is a smaller block after the large one. [Rules on whole functions](../docs/native/compiler-design.md#rules-on-whole-functions) wait for the reader, with [an example that is proved](../examples/loops-sketch/known_sorted.hthr). Meanwhile: overwritten stores past labels and loops, and `copy_bytes` as `copy_over`. The processor model has another owner ([[optimizer-infers-from-a-processor-model]]).

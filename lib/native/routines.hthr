@@ -14,17 +14,8 @@ import self::native;
 import self::native::{ Native };
 import self::sending;
 
-// All of a text, in as many calls as Linux wants.
-fn output_all::native → Native(Output::write) { by read }
-
-fn errors_all::native → Native(Errors::write) { by read }
-
 // The number of the file with this name, or why there is none.
 fn number_of::native → Native(StandardDisk::number_of) { by read }
-
-register native output_all::native;
-
-register native errors_all::native;
 
 register native number_of::native;
 

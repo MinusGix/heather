@@ -1017,3 +1017,30 @@ One difference to GNU's `cat`: if the line on `errors` can't be written, ours st
 **What is still written by hand:** a name for a loop when it is halfway. `cat` starts with `fine := true`, and after a bad file the rest runs with `false`. So the induction is about `cat_from(fine, …)`, the loop from any `fine` on (16 lines).
 
 **The `cat` in machine code** (`lib/x86/Thread/Programs/Cat`) was written by hand for the old way: it remembers a trouble and goes on to the end. Its theorem speaks in those words, and [`Quietly.hthr`](../../lib/x86/Thread/Quietly.hthr) has them for it alone. Both go when the compiler makes `cat` from its source.
+
+### What a compiled program needs
+
+*Agreed with the thread of the compiler, 2026-12-24, and built.* `echo` with one argument on each line is a test in `crates/k1-cli/tests/objects.rs`:
+
+```heather
+fn main(args: List<Text>, out: &mut Output) → Result<Unit, Error> {
+    for a in args {
+        out.write(a)?;
+        out.write(b"\n")?;
+    }
+    Ok(())
+}
+```
+
+With `/dev/full` as its output it writes `no space left` once and ends with status 1.
+
+- **`Output::write` and `Errors::write` are one routine each** in the program, however often it writes. The single call to Linux is `Output::call`.
+- **An `Err` of `main` is a line on the errors and the status 1.** The line is `why.text`, sent in pieces by [`tell`](../../lib/std/world/tell.hthr), since a program without memory of its own can't put a text together. `File::sends_error` proves that what arrives is that line, or a beginning of it.
+
+What is left:
+
+| What | Who |
+| --- | --- |
+| **The name in front,** `cat: no space left` (question 158). `run` of `std::world::main` has it, and a compiled program not yet. The name is on the stack in front of the arguments | the compiler and this library |
+| **A loop that doesn't use the output** beside it [can't be left with `return`](../../issues/reader-leaves-a-loop-beside-an-output.md) | the reader |
+| **`print` for anything that can be shown,** as `out.print(n)` for a number | Minus: is it wanted? |

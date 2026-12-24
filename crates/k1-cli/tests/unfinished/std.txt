@@ -232,6 +232,7 @@ std::memory::examples::count_words_right
 std::memory::examples::finds
 std::memory::examples::grows
 std::memory::examples::more_after
+std::memory::examples::primes::ends::primes_or_out_of_memory
 std::memory::examples::primes::from_linux::all_or_refused
 std::memory::examples::primes::from_linux::either
 std::memory::examples::primes::in_room::always_enough
@@ -838,6 +839,14 @@ std::world::read::Read::all_eq
 std::world::read::copy_drains
 std::world::read::copy_next
 std::world::read::copy_tells
+std::world::tell::File::send_number::loop
+std::world::tell::File::send_number::loop_eq
+std::world::tells::Digits::value
+std::world::tells::File::sends_digit
+std::world::tells::File::sends_from
+std::world::tells::File::sends_number
+std::world::tells::File::words_are
+std::world::tells::digit_sent
 std::world::terminal::ask_until_eq
 std::world::terminal::says_hello
 std::world::text::Text::cut_append
