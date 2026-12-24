@@ -1,5 +1,5 @@
 // Two loops, one after the other. What the first keeps is where the second starts, and the proof says it in this order.
-// The program is the one of bench/programs/checksum/checksum.hthr.
+// The program is the one of bench/programs/checksum_by_hand/checksum_by_hand.hthr.
 import std::word;
 import std::data::lanes;
 

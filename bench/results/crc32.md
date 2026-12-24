@@ -1,6 +1,6 @@
 # crc32: a table of constants, and a load that waits for another
 
-2026-12-24 15:57 UTC, commit a3092a424  
+2026-12-24 16:43 UTC, commit 5bda407bb  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,11 +10,11 @@ Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 7.84 (7.84) | 7.85 (7.85) | 7.85 (7.85) | 7.85 (7.87) |
-| 524,288 | 7.93 (7.96) | 7.94 (7.95) | 7.93 (7.95) | 7.95 (7.99) |
-| 16,777,216 | 8.04 (8.09) | 8.07 (8.09) | 8.04 (8.09) | 8.02 (8.17) |
-| instructions | 9.04 | 9.03 | 9.03 | 6.55 |
-| bytes of code | 1097 | 51 | 51 | 132 |
+| 16,384 | 7.82 (7.87) | 7.85 (7.85) | 7.46 (7.84) | 7.79 (7.90) |
+| 524,288 | 7.89 (8.20) | 7.96 (7.99) | 7.93 (8.05) | 7.98 (8.25) |
+| 16,777,216 | 8.05 (8.53) | 8.07 (8.09) | 8.06 (8.25) | 8.14 (8.45) |
+| instructions | 9.03 | 9.03 | 9.03 | 6.55 |
+| bytes of code | 1091 | 51 | 51 | 132 |
 
 ## Heather, `crc32` is measured
 
@@ -450,7 +450,7 @@ L4:
           push rdi
           ficom WORD PTR [rdi+rdi*4+0x67]
           fldenv [rbx]
-          cs jp 402509 <crc32+0x6>
+          cs jp 402509 <crc32+0x49>
           mov bl,0xb8
           rex.WX (bad)
           (bad)
@@ -462,10 +462,9 @@ L4:
           or al,0xc3
           sbb ebx,edi
           add eax,0x2ef8d5a
-          sub eax,0xf9058d48
-          sti
-          (bad)
-          (bad)
+          .byte 0x2d
+a call starts here:
+       ·  lea rax,[rip+0xfffffffffffffbf9]
        ·  mov ecx,0x0
        ·  mov edx,0xffffffff
        ·  cmp rcx,rsi
@@ -484,10 +483,8 @@ L6:
        ·  not edx
        ·  mov rax,rdx
        ·  ret
-a call starts here:
-       ·  cld
-       ·  jmp <crc32.before+0x400>
-          nop DWORD PTR [rax+0x0]
+          cs nop WORD PTR [rax+rax*1+0x0]
+          nop DWORD PTR [rax]
 ```
 
-`instructions` in bench/programs.toml is 9.04 for this machine code.
+`instructions` in bench/programs.toml is 9.03 for this machine code.

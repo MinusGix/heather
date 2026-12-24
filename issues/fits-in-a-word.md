@@ -27,10 +27,10 @@ theorem checksum_adds(xs: List<u32>, fits: Fits<u64>(xs.len())): …   // propos
 
 - `omega` and `ground` see through it, in hypotheses and goals, on words as fast as with the limit written out. On words the two are the same by computing, so a proof of one is a proof of the other.
 - `omega` also knows what `+`, `-`, `*`, `/` and `%` are for any `N`, as long as the result fits.
-- As a precondition of a compiled program it is tested like the limit written out: `Fits<u8>(x.toNat())` is, and `Fits<u64>(len(xs))` isn't, since no word holds `2 ^ 64`.
+- As a precondition of a compiled program it is like the limit written out: `Fits<u8>(x.toNat())` is tested at each call, and `Fits<u64>(len(xs))` costs nothing, since a list in memory is never longer.
 - [words.hthr](../crates/k1-cli/tests/words.hthr) has an example of each.
 
-These say it: `checksum`, `sum`, `count_bits`, `merge` and `levenshtein` in `bench/`, `std::text::edit_row`, and an example. The compiled programs are the same, byte for byte.
+These say it: both versions of `checksum`, `sum`, `count_bits`, `merge` and `levenshtein` in `bench/`, `std::text::edit_row`, and an example. The compiled programs are the same, byte for byte.
 
 **The gap in `(BitVec::ofNat(n): u64).toNat() = n`** had another cause: [[omega-and-a-word-with-its-type]].
 
@@ -38,7 +38,7 @@ These say it: `checksum`, `sum`, `count_bits`, `merge` and `levenshtein` in `ben
 
 - **The other places**, with the spelling pass. In `lib/std/data/lanes` the new name changes which parameters a loop takes, and proofs write those out ([[loop-takes-every-parameter]]). `lib/native` belongs to others.
 - **A number becomes a word only with a proof.** `let n: u64 := ↑(xs.len())` isn't there. `BitVec::ofNat(len(xs))` still cuts off without a word.
-- **Lists in memory** could bring the proof along.
+- **Lists in memory** could bring the proof along. For the test at the border of a program that is so already.
 - **The old structures can go**: `lib/std/num/bounded.hthr` and `bounded_int.hthr`, with their `fits`. Nothing builds on them, but the examples in `lib/std/num.hthr` and tests in `crates/k1-corpus` name them.
 - `omega` and [equality of two `N`](omega-equality-in-any-kind-of-number.md).
 

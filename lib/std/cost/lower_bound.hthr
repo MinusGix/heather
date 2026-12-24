@@ -22,7 +22,7 @@ import self::operation;
 import self::run;
 import std::algebra;
 import std::core;
-import std::core::keeps;
+import std::loop;
 import std::core::loop;
 import std::data::bitvec::natural;
 import std::data::list::facts;

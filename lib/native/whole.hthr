@@ -33,44 +33,68 @@ import self::machine::parts;
 import self::machine::program;
 import self::machine::compiled;
 import self::machine::main;
+import self::machine::room;
 import self::optimize::program;
 
 namespace Native {
-    // The parts of a program, the name of its `main`, what that is lent, and whether it says the
-    // exit status. If `buffer` isn't 0, `main` first gets a buffer of so many bytes to work with.
+    // The parts of a program, the name of its `main`, its memory, what `main` is lent, and
+    // whether it says the exit status. If there is memory, `main` gets it first.
     struct Standalone {
         target: Target,
         rules: Optimize::Rules(),
         parts: List<Part>,
         name: Nat,
-        buffer: Nat,
+        room: Room,
         lent: List<Lent>,
         status: Bool
     }
 
+    fn room_stored(r: Room) → List<Elf::Stored> {
+        match r.count {
+            Zero => Nil,
+            Succ(_) => [Elf::Stored::mk(room_at, Elf::May::write, Nil, r.bytes)]
+        }
+    }
+
+    theorem only_zeros(n: Nat): Elf::with_zeros(Nil, n) = replicate(n, 0) {
+        match n {
+            Zero => Refl(),
+            Succ(_) => Refl()
+        }
+    }
+
+    theorem room_is(r: Room): map(map(room_stored(r), Elf::Stored::segment), Part::of) = room_part(r) {
+        match r {
+            Room::mk(w, count) => match count {
+                Zero => Refl(),
+                Succ(n) => map_eq(λ(bytes: List<u8>) => [x86::Thread::Image::Part { start: room_at, use: Use::write, bytes: bytes }], _, _, only_zeros((Room::mk(w, Succ(n))).bytes))
+            }
+        }
+    }
+
     namespace Standalone {
-        fn routine(self: Standalone) → Routine { main_routine(self.name, self.buffer, self.lent, self.status) }
+        fn routine(self: Standalone) → Routine { main_routine(self.name, self.room, self.lent, self.status) }
 
         fn compiled(self: Standalone) → Compiled { compile_native(self.target, self.rules, self.parts) }
 
         // The words of stack for the routines that it calls.
         fn below(self: Standalone) → Nat { room(self.compiled, levels(self.parts))(self.routine) }
 
-        fn file(self: Standalone) → Executable { main_program(self.compiled, self.below, self.buffer, self.routine, self.status) }
+        fn file(self: Standalone) → Executable { main_program(self.compiled, self.below, self.room, self.routine, self.status) }
 
         // What is tested, once for each program. Without recursion that is enough stack for
         // everything that it is ever asked to write.
-        fn ok(self: Standalone) → Bool { (self.compiled).ok && no_recursion(self.compiled, self.parts, self.routine) && main_ok(self.compiled, self.below, self.buffer, self.routine, self.status) && keeps_rest(self.lent, changing(((self.compiled).layout.sums(self.routine)).wrote)) }
+        fn ok(self: Standalone) → Bool { (self.compiled).ok && no_recursion(self.compiled, self.parts, self.routine) && main_ok(self.compiled, self.below, self.room, self.routine, self.status) && keeps_rest(self.lent, changing(((self.compiled).layout.sums(self.routine)).wrote)) }
 
         theorem all_of_it(a, b, c, d: Bool, h: (a && b && c && d) = true): Pair<a = true, Pair<b = true, Pair<c = true, d = true>>> { by ground(h) }
 
         // What a `main` in Heather says: the status, and how the things are afterwards.
         fn Main(self: Standalone) → Sort { World → Vals(back_types(self.status, self.lent)) }
 
-        // The routine does what `main` says, whatever is in its buffer at first.
+        // The routine does what `main` says, whatever is in its memory at first.
         struct Does(self: Standalone, main: self.Main) {
             there: IsPart(self.parts, self.routine),
-            returns: (o: World) → (xs: List<BitVec(8)>) → len(xs) = self.buffer → Returns(program_of(self.parts))(self.routine, main_given(self.buffer, self.lent, xs, o), Inl(main(o)))
+            returns: (o: World) → (xs: List<BitVec(bits(self.room.width))>) → len(xs) = self.room.count → Returns(program_of(self.parts))(self.routine, main_given(self.room, self.lent, xs, o), Inl(main(o)))
         }
 
         // It asks for what `main` asks for, and then for its end.
@@ -80,7 +104,7 @@ namespace Native {
         theorem works(self: Standalone, main: self.Main, does: self.Does(main), ok: self.ok = true, command: Command): self.file.Works(command, λ answers o => World::Within(self.plan(main), answers, World::all_asked(o))) {
             let t := all_of_it(_, _, _, _, ok);
             let conv := usual_convention;
-            main_works(self.target, conv, choose_plan(conv), Optimize::improved_parts(self.rules, self.parts), self.below, self.name, self.buffer, self.lent, self.status, t.snd.snd.fst, main, λ o xs long => native_answers(self.target, self.rules, self.parts, self.routine, does.there, self.below, t.fst, t.snd.fst, Refl(), _, _, does.returns(o, xs, long)), λ answers o => World::Within(self.plan(main), answers, World::all_asked(o)), λ answers => fits_main(self.lent, self.status, main, _, t.snd.snd.snd, answers), command)
+            main_works(self.target, conv, choose_plan(conv), Optimize::improved_parts(self.rules, self.parts), self.below, self.name, self.room, self.lent, self.status, t.snd.snd.fst, main, λ o xs long => native_answers(self.target, self.rules, self.parts, self.routine, does.there, self.below, t.fst, t.snd.fst, Refl(), _, _, does.returns(o, xs, long)), λ answers o => World::Within(self.plan(main), answers, World::all_asked(o)), λ answers => fits_main(self.lent, self.status, main, _, t.snd.snd.snd, answers), command)
         }
 
         // **On the full machine.** Linux started the file. Then its calls are those that `main`
@@ -88,13 +112,14 @@ namespace Native {
         theorem on_machine(self: Standalone, main: self.Main, does: self.Does(main), ok: self.ok = true, { n: Nat }, { cfg: Config(n) }, { command: Command }, started: Process(n, cfg, self.file, command), { calls: History }, { u: Nat }, did: started.Did(calls, u)): started.Next(World::Planned(self.plan(main)), calls, u) { started.follows_plan(Refl(), self.plan(main), self.works(main, does, ok, command), did) }
 
         // ## The bytes of the file
-        // One segment, right after the headers, and it is there to be run.
-        fn contents(self: Standalone) → Elf::Program { Elf::one_part(main_bytes(self.compiled, self.buffer, self.routine, self.status)) }
+        // One segment, right after the headers, and it is there to be run. If the program has
+        // memory, a second one says only how much. It takes no bytes in the file.
+        fn contents(self: Standalone) → Elf::Written { Elf::Written::mk(main_start(self.room), Cons(Elf::Stored::mk(main_start(self.room), Elf::May::run, main_bytes(self.compiled, self.room, self.routine, self.status), 0), room_stored(self.room))) }
 
-        fn elf(self: Standalone) → Option<List<u8>> { Elf::program_file(self.contents) }
+        fn elf(self: Standalone) → Option<List<u8>> { Elf::written_file(self.contents) }
 
         // By the rules of the format, these bytes say what the theorem above is about.
-        theorem is_file(self: Standalone, bytes: List<u8>, written: self.elf = Some(bytes)): Elf::Is(bytes, self.file.image) { Elf::Is(program = self.contents, says = Elf::program_reads(self.contents, bytes, written), same = Refl()) }
+        theorem is_file(self: Standalone, bytes: List<u8>, written: self.elf = Some(bytes)): Elf::Is(bytes, self.file.image) { Elf::Is(program = self.contents.program, says = Elf::written_reads(self.contents, bytes, written), same = map_eq(λ(ps: List<x86::Thread::Image::Part>) => Image { entry: main_start(self.room), parts: Cons(main_part(self.compiled, self.room, self.routine, self.status), ps) }, _, _, room_is(self.room))) }
 
         fn trouble(self: Standalone) → List<u8> {
             if ! (self.compiled).ok { Nil } else {

@@ -635,6 +635,7 @@ const LANES_CALLER: &str = r#"
 #include "lanes.h"
 #include <stdio.h>
 #include <stddef.h>
+#include <string.h>
 #include <sys/mman.h>
 #define CHECK(x) do { if (!(x)) { printf("%s at n = %d\n", #x, (int)n); return 1; } } while (0)
 
@@ -694,6 +695,19 @@ int main(void) {
         CHECK(any_far(as, 24, bs, 24) == far);
         for (uint64_t k = 0; k < 8; k++) sum16 += (uint16_t)(((uint32_t)as[k] * as[k] - 3) * (uint16_t)(factor + 1) + (uint16_t)~as[k]);
         CHECK(polynomial(as, 24, factor) == sum16);
+        /* What the stores leave, and nothing beyond it. */
+        uint32_t cross[64], was[64];
+        for (uint64_t k = 0; k < 64; k++) cross[k] = was[k] = (uint32_t)next_word();
+        crossed(cross, 64, n % 65);
+        for (uint64_t k = 0; k < 64; k++) CHECK(cross[k] == was[k < n % 65 / 8 * 8 ? k ^ 4 : k]);
+        uint16_t over[40], old[40];
+        for (uint64_t k = 0; k < 40; k++) over[k] = old[k] = (uint16_t)next_word();
+        over_one_another(over, 40, bs, 24, n % 21);
+        for (uint64_t k = 0; k < 16; k++) old[n % 21 + k] = bs[k];
+        old[n % 21 + 5] = 7;
+        for (uint64_t k = 0; k < 8; k++) old[n % 21 + 12 + k] = (uint16_t)(2 * (k == 1 ? 7 : bs[4 + k]));
+        old[n % 21 + 12] = (uint16_t)(old[n % 21 + 13] + 1);
+        CHECK(memcmp(over, old, sizeof over) == 0);
     }
     /* Two GiB that nobody writes to, but for the last page. */
     uint64_t n = 268435455, *far = mmap(NULL, 8 * (n + 513), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
@@ -707,7 +721,7 @@ int main(void) {
 #[test]
 fn lanes_give_what_c_gives_one_by_one() {
     let at = Place::new("lanes");
-    let exports = ["mixed", "products", "parity", "common_bits", "over_a_call", "two_gib_along", "small_letters", "less_or_seven", "less_with_sign", "any_far", "polynomial"].map(|name| ["--export", name]).concat();
+    let exports = ["mixed", "products", "parity", "common_bits", "over_a_call", "two_gib_along", "small_letters", "less_or_seven", "less_with_sign", "any_far", "polynomial", "crossed", "over_one_another"].map(|name| ["--export", name]).concat();
     at.ok(&[&["build", &format!("{ROOT}/lib/native/examples/lanes.hthr"), "--obj", "lanes.o", "--header", "lanes.h"], &exports[..]].concat());
     at.write("caller.c", LANES_CALLER);
     at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "-O2", "caller.c", "lanes.o", "-o", "caller"]);
@@ -980,6 +994,14 @@ int main(void) {
 }
 "#;
 
+/// The object file for `f` of this program. The names in it are the same for each `text`.
+fn object_of(test: &str, text: &str) -> Vec<u8> {
+    let at = Place::new(test);
+    at.write("one.hthr", text);
+    at.ok(&["build", "one.hthr", "--export", "f", "--obj", "one.o"]);
+    fs::read(at.0.join("one.o")).unwrap()
+}
+
 /// `lower_bound` of std::cost is written for any kind of number, any elements and any comparison
 /// that it is lent. On words that must not cost anything: the object files are equal, byte for byte.
 #[test]
@@ -990,11 +1012,11 @@ import std::cost::lower_bound;
 import std::cost::operation;
 struct Less { }
 instance Operation<Less, Pair<u32, u32>, Bool> { call := λ less p => (BitVec::unsigned_lt_bit(p.fst, p.snd), less) }
-fn place_of(xs: List<u32>, key: u32, n: u64, fits: n.toNat() <= len(xs)) → u64 { (lower_bound(Less::mk, xs, n, key, fits)).fst }
+fn f(xs: List<u32>, key: u32, n: u64, fits: n.toNat() <= len(xs)) → u64 { (lower_bound(Less::mk, xs, n, key, fits)).fst }
 "#;
     let words = r#"
 import std::word;
-fn place_of(xs: List<u32>, key: u32, n: u64, fits: n.toNat() <= len(xs)) → u64 {
+fn f(xs: List<u32>, key: u32, n: u64, fits: n.toNat() <= len(xs)) → u64 {
     let mut lo = 0;
     let mut hi = n;
     while lo < hi && hi <= n {
@@ -1004,13 +1026,16 @@ fn place_of(xs: List<u32>, key: u32, n: u64, fits: n.toNat() <= len(xs)) → u64
     lo
 }
 "#;
-    let built = |test: &str, text: &str| {
-        let at = Place::new(test);
-        at.write("search.hthr", text);
-        at.ok(&["build", "search.hthr", "--export", "place_of", "--obj", "search.o"]);
-        fs::read(at.0.join("search.o")).unwrap()
-    };
-    assert!(built("any-number", any) == built("words", words), "`lower_bound` at u64 has other code than the search written for u64");
+    assert!(object_of("any-number", any) == object_of("words", words), "`lower_bound` at u64 has other code than the search written for u64");
+}
+
+/// The compiler has rules about `n < 2 ^ 64`, and has to see that `Fits<u64>(n)` is that.
+#[test]
+fn a_limit_is_tested_the_same_with_and_without_its_name() {
+    let program = |list: &str, byte: &str| format!("import std::word;\nfn f(xs: List<u32>, x: u64, a: {list}, b: {byte}) → u64 {{ BitVec::ofNat(len(xs)) + x }}\n");
+    let named = program("Fits<u64>(len(xs))", "Fits<u8>(x.toNat())");
+    let written = program("len(xs) < 2 ^ 64", "x.toNat() < 2 ^ 8");
+    assert!(object_of("named-limit", &named) == object_of("written-limit", &written), "`Fits` has another test than the limit written out");
 }
 
 #[test]

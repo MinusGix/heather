@@ -30,8 +30,14 @@ namespace BitVec {
             toNat_sub: λ x y le => by omega,
             toNat_div: λ x y pos => toNat_udiv(x, y, pos),
             toNat_rem: λ x y => toNat_urem(x, y),
-            room: λ _ => 2 ^ w,
-            room_is: λ _ => Inr(⟨pow_two_pos(w), Refl()⟩),
+            Fits: λ n => n < 2 ^ w,
+            fits_is: λ n => ⟨λ h => Inr(h), λ h => match h {
+                Inl(none) => {
+                    have some: 0 < 2 ^ w := pow_two_pos(w);
+                    by omega
+                },
+                Inr(less) => less,
+            }⟩,
         }
     }
 }
@@ -43,22 +49,3 @@ inst fn Natural::word16 → Natural<u16> { BitVec::natural(16, by omega) }
 inst fn Natural::word32 → Natural<u32> { BitVec::natural(32, by omega) }
 
 inst fn Natural::word64 → Natural<u64> { BitVec::natural(64, by omega) }
-
-// So `omega` reads `Fits<u64>(n)` as `n < 2 ^ 64`, and doesn't look at the case without a limit.
-namespace Natural {
-    theorem byte_room(n: ℕ): u8.room(n) = 2 ^ 8 { Refl() }
-
-    theorem word16_room(n: ℕ): u16.room(n) = 2 ^ 16 { Refl() }
-
-    theorem word32_room(n: ℕ): u32.room(n) = 2 ^ 32 { Refl() }
-
-    theorem word64_room(n: ℕ): u64.room(n) = 2 ^ 64 { Refl() }
-}
-
-register omega Natural::byte_room;
-
-register omega Natural::word16_room;
-
-register omega Natural::word32_room;
-
-register omega Natural::word64_room;

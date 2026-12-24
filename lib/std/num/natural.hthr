@@ -21,7 +21,7 @@ import self::facts;
 import self::operators;
 import std::core;
 
-class Natural<N: Type> extends Operator::Add<N>, Operator::Sub<N>, Operator::Mul<N>, Operator::Div<N>, Operator::Rem<N> {
+class Natural<N: Type> extends Operator::Add<N>, Operator::Sub<N>, Operator::Mul<N>, Operator::Div<N>, Operator::Rem<N>: Sort(1) {
     toNat: N → ℕ,
     of as 2: ℕ → N,
     // The first number that is too large, or 0 if none is.
@@ -35,13 +35,22 @@ class Natural<N: Type> extends Operator::Add<N>, Operator::Sub<N>, Operator::Mul
     toNat_sub: ∀ x, y: N, toNat(y) <= toNat(x) → toNat(x - y) = toNat(x) - toNat(y),
     toNat_div: ∀ x, y: N, 0 < toNat(y) → toNat(x / y) = toNat(x) / toNat(y),
     toNat_rem: ∀ x, y: N, toNat(x % y) = toNat(x) % toNat(y),
-    // `n` fits if it is below this: the limit, or `n + 1` if there is none.
-    room: ℕ → ℕ,
-    room_is: ∀ n: ℕ, (limit = 0 ∧ room(n) = n + 1) ∨ (0 < limit ∧ room(n) = limit),
+    // Whether this kind has the number `n`.
+    Fits: ℕ → Sort,
+    fits_is: ∀ n: ℕ, Fits(n) ↔ limit = 0 ∨ n < limit,
 }
 
 // `Fits<u64>(n)` is `n < 2 ^ 64`, and `Fits<ℕ>(n)` always holds.
-fn Fits<N: Natural>(n: ℕ) → Sort { n < N.room(n) }
+fn Fits<N: Natural>(n: ℕ) → Sort { N.Fits(n) }
+
+// The first number that is too large: the limit, and without one a number above `n`. It is only for `omega`, which can
+// show that `n` is below something, and not that one of two claims holds.
+fn Natural::too_large(limit, n: ℕ) → ℕ {
+    match limit {
+        0 => Succ(n),
+        _ + 1 => limit,
+    }
+}
 
 namespace Natural<N: Natural> {
     // Numbers are compared as numbers in ℕ, and `xs[i]` is the element at that place.
@@ -55,7 +64,21 @@ namespace Natural<N: Natural> {
     // ## What `omega` knows
     theorem small_known: N.limit = 0 ∨ 256 <= N.limit { N.small }
 
-    theorem room_known(n: ℕ): (N.limit = 0 ∧ N.room(n) = n + 1) ∨ (0 < N.limit ∧ N.room(n) = N.limit) { N.room_is(n) }
+    theorem too_large_known(limit, n: ℕ): (limit = 0 ∧ Natural::too_large(limit, n) = n + 1) ∨ (0 < limit ∧ Natural::too_large(limit, n) = limit) {
+        match limit {
+            0 => Inl(⟨Refl(), by omega⟩),
+            _ + 1 => Inr(⟨by omega, Refl()⟩),
+        }
+    }
+
+    theorem fits_if(n: ℕ, h: n < Natural::too_large(N.limit, n)): N.Fits(n) {
+        (N.fits_is(n)).mpr(match too_large_known(N.limit, n) {
+            Inl(none) => Inl(none.left),
+            Inr(some) => Inr(by omega),
+        })
+    }
+
+    theorem fits_known(n: ℕ, h: N.Fits(n)): N.limit = 0 ∨ n < N.limit { (N.fits_is(n)).mp(h) }
 
     // What a remainder by the limit is.
     theorem unwrapped(n: ℕ): n % N.limit = n ∨ (0 < N.limit ∧ N.limit <= n) {
@@ -151,7 +174,11 @@ namespace Natural<N: Natural> {
     }
 }
 
-register omega Natural::room_known;
+register omega Natural::too_large_known;
+
+register omega Natural::fits_known;
+
+register omega Natural::fits_if;
 
 register omega Natural::small_known;
 
@@ -186,6 +213,6 @@ instance Natural<ℕ> {
     toNat_sub := λ _ _ _ => Refl(),
     toNat_div := λ _ _ _ => Refl(),
     toNat_rem := λ _ _ => Refl(),
-    room := λ n => n + 1,
-    room_is := λ _ => Inl(⟨Refl(), Refl()⟩),
+    Fits := λ _ => Unit,
+    fits_is := λ _ => ⟨λ _ => Inl(Refl()), λ _ => ()⟩,
 }
