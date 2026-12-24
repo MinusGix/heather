@@ -63,6 +63,24 @@ impl Module {
             .or_else(|| state.omega.as_ref().and_then(|o| of([o.add, o.mul, o.le, o.lt])))
     }
 
+    /// The operator that a function only gives a name to, as `mul` does with
+    /// `fn mul(a, b: Nat) → Nat { a * b }`. A term has the operator then, so that
+    /// `mul(a, b)` and `a * b` are one to whatever looks for terms.
+    pub(super) fn operator_named(&self, id: u32) -> Option<u32> {
+        use k1_arena::Tag as T;
+        let db = self.db.borrow();
+        let pair = |x, tag| db.view(x).filter(|n| n.tag == tag).and_then(|n| { let mut kids = n.children(); Some((kids.next()?, kids.next()?)) });
+        let mut body = (*self.definitions.get(id as usize)?)?;
+        for _ in 0..2 { body = pair(body, T::Lam)?.1; }
+        for i in 0..2 {
+            let (f, x) = pair(body, T::App)?;
+            if !db.view(x).is_some_and(|n| n.tag == T::Var && n.operands[0] == i) { return None }
+            body = f;
+        }
+        let op = db.view(body).filter(|n| n.tag == T::Const)?.operands[0];
+        self.arith_op(op).map(|_| op)
+    }
+
     pub(super) fn kernel_term(&self, t: &k::Expr, params: u16, ast: Option<&s::Ast<'_>>, names: Vec<String>) -> String {
         let mut a = Arena::default();
         a.reset();

@@ -17,6 +17,7 @@
 //! the search, so its proof is about numbers alone.
 use super::*;
 use heather_k1_omega::{NatArithLemmas, nat_sub};
+use super::super::omega::{NAMES, unfolded};
 
 /// A larger literal is an unknown number too. The search multiplies literals
 /// out, and only the order of large ones matters.
@@ -26,8 +27,6 @@ const CASES: usize = 512;
 /// Steps for reducing a term to arithmetic. Most terms that take more aren't.
 const SHORT: u64 = 50_000;
 const ROUNDS: usize = 256;
-/// How many definitions deep to look for arithmetic.
-const NAMES: usize = 8;
 /// Unknown `i` is `Const(FIRST - i)` while the problem is read.
 const FIRST: u32 = u32::MAX;
 /// Stands for the proof of a case while the case is read.
@@ -56,8 +55,6 @@ struct Rule {
 struct Signature {
     add: u32, mul: u32, le: u32, lt: u32,
     or: Option<u32>, and: Option<u32>,
-    /// The library's product, which is another function than `*`.
-    product: Option<u32>,
 }
 
 fn never(t: &E) -> bool { matches!(&**t, Empty(l) if *l == L::zero()) }
@@ -66,7 +63,7 @@ impl Signature {
     fn of(module: &super::super::Module) -> Option<Self> {
         let [add, mul, le, lt] = module.operations()?;
         let [or, and] = ["Or", "And"].map(|name| module.library("std::core::logic", name));
-        Some(Self { add, mul, le, lt, or, and, product: module.library("std::num::nat", "mul") })
+        Some(Self { add, mul, le, lt, or, and })
     }
 
     fn pair<'a>(&self, t: &'a E, id: Option<u32>) -> Option<(&'a E, &'a E)> {
@@ -92,7 +89,7 @@ impl Signature {
     }
 
     fn terms(&self, t: &E, out: &mut Vec<E>) {
-        if let Some((a, b)) = [Some(self.add), Some(self.mul), self.product].into_iter().find_map(|id| self.pair(t, id)) {
+        if let Some((a, b)) = [Some(self.add), Some(self.mul)].into_iter().find_map(|id| self.pair(t, id)) {
             self.terms(a, out);
             return self.terms(b, out)
         }
@@ -322,27 +319,14 @@ impl Problem<'_> {
         Ok(proof)
     }
 
-    /// What a definition says for these arguments.
-    fn unfolded(&self, t: &E) -> Result<Option<E>> {
-        let (head, args) = t.spine();
-        let Const(id, ls) = &**head else { return Ok(None) };
-        let k::Kind::Def(body) = &self.env.decl(*id)?.kind else { return Ok(None) };
-        let mut fuel = k::Fuel::new(GAS);
-        let mut t = fuel.levels(body, ls)?;
-        for (i, x) in args.iter().enumerate() {
-            let Lam(_, b) = &*t else { return Ok(Some(t.apps(args[i..].iter().cloned()))) };
-            t = fuel.sub(b, x)?;
-        }
-        Ok(Some(t))
-    }
-
     /// Whether this is arithmetic or a term that a theorem is about, maybe
-    /// after some more names.
+    /// after some more names. A product of unknowns is arithmetic too: what it
+    /// reduces to is of no use.
     fn about(&mut self, t: &E, d: usize) -> Result<bool> {
         let mut t = t.clone();
         for _ in 0..NAMES {
-            if self.linear(&t, d)?.is_some() || self.applied(Use::Term, &t, None)?.is_some() { return Ok(true) }
-            match self.unfolded(&t)? { Some(next) => t = next, None => return Ok(false) }
+            if self.signature.pair(&t, Some(self.signature.mul)).is_some() || self.linear(&t, d)?.is_some() || self.applied(Use::Term, &t, None)?.is_some() { return Ok(true) }
+            match unfolded(self.env, &t)? { Some(next) => t = next, None => return Ok(false) }
         }
         Ok(false)
     }
@@ -363,9 +347,11 @@ impl Problem<'_> {
         if self.unknowns.iter().any(|u| u.term == *t) || self.applied(Use::Term, t, None)?.is_some() {
             return Ok(self.unknown(t.clone(), None, None))
         }
+        // This would only take off one term after the other.
+        if self.signature.pair(t, Some(self.signature.mul)).is_some() { return Ok(self.unknown(t.clone(), None, None)) }
         // A name for something known, such as a measure. Reducing it all the
         // way would unfold what is known as well.
-        if let Some(t) = self.unfolded(t)? && self.about(&t, d)? { return self.number(&t, d + 1) }
+        if let Some(t) = unfolded(self.env, t)? && self.about(&t, d)? { return self.number(&t, d + 1) }
         let reduced = match self.env.whnf_in(self.universes, self.domains, t, SHORT) {
             Ok(x) => super::super::omega::predecessors(&x, self.env, &mut k::Fuel::new(GAS))?,
             Err(k::Error::Fuel | k::Error::Depth) => t.clone(),
@@ -382,6 +368,12 @@ impl Problem<'_> {
         }
         if let Some((a, b)) = self.signature.pair(t, Some(self.signature.mul)) {
             let (a, b) = (self.number(a, d + 1)?, self.number(b, d + 1)?);
+            // A large factor counts with its value, unless the other one is large too.
+            let factor = |t: &E| match **t {
+                Const(i, _) => self.unknowns.get((FIRST - i) as usize).and_then(|u| match u.literal.as_deref() { Some(&[n]) => Some(NatLit(n).expr()), _ => None }),
+                _ => None,
+            };
+            let (a, b) = match (factor(&a), factor(&b)) { (Some(a), None) => (a, b), (None, Some(b)) => (a, b), _ => (a, b) };
             let literal = |t: &E| matches!(**t, Zero | NatLit(_)) || self.valued(t).is_some();
             return Ok(if literal(&a) || literal(&b) { Some(binary(self.signature.mul, a, b)) } else { None })
         }
@@ -638,11 +630,6 @@ impl Elab<'_, '_> {
             let db = self.module.db.borrow();
             let ty = db.export(db.decl_type(id)?)?;
             rules.push(signature.rule(id, usize::from(self.module.arity(id)), &ty)?);
-        }
-        if let Some(mul) = signature.product && let Some(laws) = &self.state().omega {
-            let product = |id| Const(id, vec![]).expr().apps([var(1), var(0)]);
-            rules.push(Rule { id: laws.eval_mul(), kind: Use::Term, params: 2, levels: 0, trigger: product(mul),
-                claim: Id(Nat.expr(), product(signature.mul), product(mul)).expr() });
         }
         let domains = self.domains()?;
         // An equality of words is one of the numbers they hold.

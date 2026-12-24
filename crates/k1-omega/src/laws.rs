@@ -4,10 +4,10 @@
 use super::*;
 use k1::{Draft, Entry};
 
-/// Absolute IDs of closed monomorphic constants. Addition computes on
-/// its first argument and Lt x y computes to Le (S x) y. Multiplication
-/// and Le are propositionally equal to their recursive definitions.
-/// Use the installed laws for these operations instead of unfolding them.
+/// Absolute IDs of closed monomorphic constants. Addition and multiplication
+/// compute on their first argument and Lt x y computes to Le (S x) y. Le is
+/// propositionally equal to its recursive definition. Use the installed laws
+/// for it instead of unfolding it.
 ///
 /// The theorem arguments below are in application order. All letters
 /// denote Nat terms, equality is Id Nat, and false is Empty 0.
@@ -71,7 +71,7 @@ pub struct NatArithIds {
 pub struct NatArithLemmas {
     ids: NatArithIds,
     unique: u32,
-    product: (u32, Expr),
+    pub(super) within: Within,
     block: std::sync::Arc<[ExpectedDef]>,
 }
 
@@ -90,16 +90,48 @@ impl std::ops::Deref for NatArithLemmas {
     }
 }
 
+/// The laws that proofs use inside. There `mul` is a product that doesn't
+/// compute, so that the kernel never unfolds `1000 * x` to compare two sums.
+/// [NatArithLemmas::prove] carries the theorem over to the real one.
+#[derive(Clone, Debug)]
+pub(super) struct Within {
+    ids: NatArithIds,
+    /// That this product is the real one, as a function.
+    path: Expr,
+}
+
+impl std::ops::Deref for Within {
+    type Target = NatArithIds;
+
+    fn deref(&self) -> &Self::Target {
+        &self.ids
+    }
+}
+
 // Private replay lemmas occupy a checked contiguous block after lt.
 pub(super) enum Aux {
     EvalMul = 1, MulOne, MulZero, Distrib, Spread, Product, Scale, Pad,
 }
-impl NatArithLemmas {
-    /// The law that `x*y` is what recursion on `x` computes.
-    pub fn mul_value(&self) -> Result<u32> { self.lt.checked_add(Aux::EvalMul as u32).ok_or(Overflow) }
+impl Within {
     pub(super) fn aux(&self, law: Aux) -> Result<Expr> {
         Ok(c(self.lt.checked_add(law as u32).ok_or(Overflow)?))
     }
+
+    /// A proof of `ty` about this product, as one about the real `mul`. `ty` is
+    /// given two variables further in.
+    pub(super) fn carried(&self, ty: &Expr, mul: u32, proof: Expr) -> Result<Expr> {
+        let op = pi(n(), pi(n(), n()));
+        let family = replaced(ty, mul, &|d| v(d + 1), 0)?;
+        Ok(J(lam(op.clone(), lam(Id(op, c(self.mul), v(0)).expr(), family)), proof, self.path.clone()).expr())
+    }
+}
+
+/// `t` with another term for the constant `id`, given how deep it is.
+pub(super) fn replaced(t: &Expr, id: u32, new: &dyn Fn(u32) -> Expr, depth: u32) -> k1::Result<Expr> {
+    if matches!(&**t, Const(i, _) if *i == id) {
+        return Ok(new(depth));
+    }
+    Ok(t.map(&mut (), |_, e, d| replaced(e, id, new, depth + d), |_, l| Ok(l.clone()))?.expr())
 }
 
 fn universe() -> Expr {
@@ -204,14 +236,8 @@ impl Sealed {
         Ok(Self { raw, op, path: Snd(c(pkg)).expr() })
     }
     fn lift(&self, env: &mut Installer<'_>, law: u32) -> k1::Result<u32> {
-        fn replace(t: &Expr, raw: u32, depth: u32) -> k1::Result<Expr> {
-            if matches!(&**t, Const(id, _) if *id == raw) {
-                return Ok(v(depth));
-            }
-            Ok(t.map(&mut (), |_, e, d| replace(e, raw, depth + d), |_, l| Ok(l.clone()))?.expr())
-        }
         let ty = env.kernel.decl(self.raw)?.ty.clone();
-        let family = replace(&env.kernel.decl(law)?.ty, self.raw, 0)?;
+        let family = replaced(&env.kernel.decl(law)?.ty, self.raw, &v, 0)?;
         let target = k1::Fuel::new(10000).sub(&family, &c(self.op))?;
         let motive = lam(ty.clone(), lam(Id(ty, c(self.raw), v(0)).expr(),
             k1::Fuel::new(10000).shift(&family, 1, 0)?));
@@ -223,13 +249,6 @@ impl NatArithLemmas {
     /// ID of le_unique x y p q : Id (x <= y) p q.
     pub fn le_unique(&self) -> u32 { self.unique }
 
-    /// The recursive multiplication, and a proof that it equals `mul` as a
-    /// function. A law about the first carries over to the second along it.
-    pub fn product(&self) -> (u32, &Expr) { (self.product.0, &self.product.1) }
-
-    /// ID of `(x y: Nat): x * y == raw(x, y)`, with a transparent `raw`.
-    pub fn eval_mul(&self) -> u32 { self.lt + Aux::EvalMul as u32 }
-
     /// Append the checked, axiom-free block and return its read-only IDs.
     pub fn install(env: &mut Env) -> k1::Result<Self> {
         Self::append(Kernel::Checking(env), None)
@@ -237,8 +256,8 @@ impl NatArithLemmas {
 
     fn append(kernel: Kernel<'_>, decls: Option<&mut Vec<Decl>>) -> k1::Result<Self> {
         let mut dst = Installer { kernel, block: Vec::new(), decls };
-        let (ids, unique, product) = NatArithIds::build(&mut dst)?;
-        Ok(Self { ids, unique, product, block: dst.block.into() })
+        let (ids, unique, within) = NatArithIds::build(&mut dst)?;
+        Ok(Self { ids, unique, within, block: dst.block.into() })
     }
 
     /// Also return every installed definition in insertion order, including
@@ -269,7 +288,7 @@ impl NatArithLemmas {
 }
 
 impl NatArithIds {
-    fn build(env: &mut Installer<'_>) -> k1::Result<(Self, u32, (u32, Expr))> {
+    fn build(env: &mut Installer<'_>) -> k1::Result<(Self, u32, Within)> {
         let two = [n(), n()];
         let three = [n(), n(), n()];
         let add = def(env, &two, n(), rec(n(), v(0), s(v(0)), v(1)), true)?;
@@ -675,7 +694,7 @@ impl NatArithIds {
             }
         }
         let ids = Self {
-            mul: mult.op,
+            mul,
             le: order.op,
             add,
             lt,
@@ -687,8 +706,8 @@ impl NatArithIds {
             swap,
             add_succ,
             add_zero,
-            mul_cong: mult.lift(env, mul_cong)?,
-            mul_comm: mult.lift(env, mul_comm)?,
+            mul_cong,
+            mul_comm,
             nonneg: order.lift(env, nonneg)?,
             of_eq: order.lift(env, of_eq)?,
             sum: order.lift(env, sum)?,
@@ -698,6 +717,17 @@ impl NatArithIds {
             total: order.lift(env, total)?,
             antisymm: order.lift(env, antisymm)?,
         };
-        Ok((ids, order.lift(env, unique)?, (mult.raw, mult.path.clone())))
+        let sealed = Self {
+            mul: mult.op,
+            mul_cong: mult.lift(env, mul_cong)?,
+            mul_comm: mult.lift(env, mul_comm)?,
+            ..ids.clone()
+        };
+        // The path the other way, as a function on both products.
+        let ty = pi(n(), pi(n(), n()));
+        let back = J(lam(ty.clone(), lam(Id(ty.clone(), c(mul), v(0)).expr(), Id(ty.clone(), v(1), c(mul)).expr())),
+            Refl(ty.clone(), c(mul)).expr(), mult.path.clone()).expr();
+        let back = def(env, &[], Id(ty, c(mult.op), c(mul)).expr(), back, false)?;
+        Ok((ids, order.lift(env, unique)?, Within { ids: sealed, path: c(back) }))
     }
 }

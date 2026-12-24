@@ -114,7 +114,7 @@ type Result<T> = std::result::Result<T, OmegaError>;
 const MAX_REFUTATIONS: usize = 256;
 struct Work<'a> {
     largest: u64,
-    l: &'a NatArithLemmas,
+    l: &'a laws::Within,
     ctx: &'a [Expr],
     // Truncated differences d = a - b, each after those inside it.
     diffs: Vec<(Expr, Expr, Expr)>,
@@ -305,6 +305,45 @@ impl NatArithLemmas {
         self.prove_with_limit(ctx, goal, fuel, MAX_REFUTATIONS, u64::MAX)
     }
 
+    fn prove_with_limit(&self, ctx: &[Expr], goal: &Expr, fuel: u64, remaining: usize, largest: u64) -> Result<Decl> {
+        let sealed = |t: &Expr| laws::replaced(t, self.mul, &|_| c(self.within.mul), 0);
+        let inside = ctx.iter().map(sealed).collect::<k1::Result<Vec<_>>>()?;
+        let claim = sealed(goal)?;
+        let Decl::Def { mut body, .. } = self.within.prove_with_limit(&inside, &claim, fuel, remaining, largest)? else { unreachable!() };
+        let n = ctx.len();
+        for _ in 0..n {
+            let Lam(_, under) = &*body else { unreachable!() };
+            body = under.clone();
+        }
+        // Carry over what the proof uses, so that it mentions nothing else.
+        let mut used = vec![false; n];
+        mentions(&body, 0, &mut used);
+        let over: Vec<_> = (0..n).filter(|&j| used[n - 1 - j] && inside[j] != ctx[j]).collect();
+        if !over.is_empty() || claim != *goal {
+            let mut f = k1::Fuel::new(fuel.min(10_000_000));
+            let mut at: Vec<_> = (0..n).map(|j| v((over.len() + n - 1 - j) as u32)).collect();
+            for (l, &j) in over.iter().enumerate() { at[j] = v((over.len() - 1 - l) as u32) }
+            let mut proof = f.replace(&body, &at, 0, 0)?;
+            let mut ty = f.shift(goal, over.len(), 0)?;
+            for (l, &j) in over.iter().enumerate().rev() {
+                ty = pi(f.shift(&ctx[j], n - j + l, 0)?, ty);
+                proof = lam(f.shift(&inside[j], n - j + l, 0)?, proof);
+            }
+            let given = over.iter().map(|&j| v((n - 1 - j) as u32));
+            body = self.within.carried(&f.shift(&ty, 2, 0)?, self.mul, proof)?.apps(given);
+        }
+        Ok(Decl::Def { univ_params: 0, ty: bind(ctx, goal.clone(), pi), body: bind(ctx, body, lam), reducible: false })
+    }
+}
+
+/// Which of the variables outside of `t` are in it.
+fn mentions(t: &Expr, depth: u32, found: &mut [bool]) {
+    if t.loose_bvars() <= depth as u64 { return }
+    if let Var(i) = **t { found[(i - depth) as usize] = true; return }
+    let _ = t.map(&mut (), |_, x, d| { mentions(x, depth + d, found); Ok::<_, k1::Error>(x.clone()) }, |_, l| Ok(l.clone()));
+}
+
+impl laws::Within {
     fn prove_with_limit(
         &self,
         ctx: &[Expr],

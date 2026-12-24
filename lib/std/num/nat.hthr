@@ -76,14 +76,7 @@ fn same(n, m: Nat) → Bool {
 
 fn add(a, b: Nat) → Nat { a + b }
 
-// The arithmetic tactic seals its multiplication. Use a transparent
-// recursor so clients can compute products in the replayed environment.
-fn mul(a, b: Nat) → Nat {
-    match a {
-        Zero => 0,
-        Succ(k) with (ih) => b + ih
-    }
-}
+fn mul(a, b: Nat) → Nat { a * b }
 
 theorem mul_left_zero(x: Nat): mul(0, x) == 0 = Refl();
 

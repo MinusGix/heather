@@ -77,6 +77,7 @@ impl Elab<'_, '_> {
     }
 
     pub(super) fn global(&mut self, id: u32, levels: Option<Vec<u32>>) -> Result<(E, E)> {
+        let id = self.module.operator_named(id).unwrap_or(id);
         let n = self.module.arity(id);
         let ls = if let Some(ls) = levels {
             ensure(ls.len() == n as usize, "universe arity mismatch")?;
