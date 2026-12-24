@@ -1,9 +1,9 @@
 /* Runs the compiled heap, counts its instructions, and times it next to malloc.
  *
- *   heather build heap_for_c.hthr --export empty_heap --obj empty_heap.o --header empty_heap.h
- *   heather build heap_for_c.hthr --export take --obj take.o --header take.h
- *   heather build heap_for_c.hthr --export give --obj give.o --header give.h
- *   gcc -O2 -o heap heap_for_c.c empty_heap.o take.o give.o && ./heap
+ *   heather build heap_for_c.hthr --export empty_heap --export take --export give --obj heap.o --header heap.h
+ *   gcc -O2 -I. -o heap heap_for_c.c heap.o && ./heap
+ *
+ * `./heap check` only looks whether the blocks are the right ones.
  */
 #include <signal.h>
 #include <stdint.h>
@@ -15,9 +15,7 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
-#include "empty_heap.h"
-#include "take.h"
-#include "give.h"
+#include "heap.h"
 
 enum { COUNT = 32, WORDS = 512 * COUNT };
 static uint64_t mem[WORDS + 1];
@@ -61,13 +59,14 @@ static long steps(void (*f)(void)) {
 static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e9 + t.tv_nsec; }
 static void *hide(void *p) { __asm__ volatile("" : "+r"(p) : : "memory"); return p; }
 
-int main(void) {
+int main(int count, char **args) {
     new_heap();
     uint64_t a = get(3), b = get(3), c = get(4);
     back(b, 3);
     uint64_t d = get(3), e = get(513);
     int right = a == 512 && b == 515 && c == 1024 && d == 515 && e == 0;   /* `some_blocks_are` in examples.hthr */
     printf("the same blocks as in the checker: %s\n", right ? "yes" : "NO");
+    if (count > 1) return !right;
 
     long call = steps(nothing);
     memset(mem, 0x99, sizeof mem);

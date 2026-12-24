@@ -225,7 +225,8 @@ namespace Native {
                 size(_) => |a| sized(a.fst),
                 prefix(_) => |a| first_length(a.snd.fst),
                 suffix(_) => |a| rest_length(a.fst, a.snd.fst),
-                known => |_| Some(true)
+                known => |_| Some(true),
+                random => |a| a.fst
             }
         }
 
@@ -252,7 +253,8 @@ namespace Native {
                 size(_) => |a, v, i, f| sized_right(a.fst, _, i.fst.fst, i.fst.snd, f),
                 prefix(_) => |a, v, i, f| first_length_right(v.fst, a.snd.fst, _, i.snd.fst, f),
                 suffix(_) => |a, v, i, _| rest_length_right(v.fst, a.fst, a.snd.fst, _, i.fst.fst, i.fst.snd, i.snd.fst),
-                known => |_, _, _, _| Refl()
+                known => |_, _, _, _| Refl(),
+                random => |_, _, i, _| i.fst
             }
         }
 

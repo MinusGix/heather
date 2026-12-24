@@ -183,7 +183,8 @@ namespace Native {
                     size(_) => called(b"len", xs),
                     prefix(_) => called(b"take", xs),
                     suffix(_) => called(b"drop", xs),
-                    known => called(b"known", xs)
+                    known => called(b"known", xs),
+                    random => nth_text(xs, 0)
                 }
             }
 

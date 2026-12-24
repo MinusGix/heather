@@ -1,6 +1,5 @@
-// The heap of `std::memory::heap` as three functions that C can call. `heap_for_c.c` runs them
-// and counts. The compiler of `master` takes too many steps for the proof. With the change
-// in issues/optimizer-sums-with-constants.md it works.
+// The heap of `std::memory::heap` as three functions that C can call. `heap_for_c.c` runs them,
+// counts, and compares with malloc. `the_heap_runs_in_c` in crates/k1-cli/tests/objects.rs builds both.
 import std::word;
 import std::num;
 import std::memory::lists;
