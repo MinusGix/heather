@@ -226,11 +226,11 @@ std::linear::determinant::Alternating::by_first_column
 std::linear::determinant::Alternating::exchange
 std::linear::determinant::Alternating::unit_row
 std::linear::determinant::Matrix::corner_congr
+std::linear::determinant::Matrix::det_eliminate
+std::linear::determinant::Matrix::det_equal
+std::linear::determinant::Matrix::det_hilbert
 std::linear::determinant::Matrix::identity_corner
 std::linear::determinant::RowSum::corner
-std::linear::determinant::det_eliminate
-std::linear::determinant::det_equal
-std::linear::determinant::det_hilbert
 std::linear::inverse::Matrix::example_inverse_is
 std::linear::matrix::Matrix::example_three_steps
 std::linear::power::Matrix::example_hundredth
