@@ -436,6 +436,27 @@ namespace Native {
                 }
             }
 
+            // The questions that come before a test: `x < 5`, so the first operation is the 5 and the second one has `x`.
+            fn asked_word(xs: List<Early>) → Option<Nat> {
+                match xs {
+                    Cons(_, Cons(x, _)) => match x.args {
+                        Nil => None,
+                        Cons(n, _) => Some(n)
+                    },
+                    _ => None
+                }
+            }
+
+            fn as_tree_shown(names: List<Text()>) → Graph(facts()) → Plan → (to: Table<Nat>) → List<Hint> {
+                |G, plan, to| match asked_word(Plan::early(plan)) {
+                    None => Nil,
+                    Some(x) => {
+                        let n = len(Plan::splits(plan));
+                        [hint(Kind::step, 2, class_shown(names, G, 4)(op_shown, number_in(to, x)), joined([b" is compared by size first, ", one_of(leb(n, 1), b"with one number", joined([b"with ", number_shown(n), b" numbers in halves"])), b", so fewer `==` are left"]))]
+                    }
+                }
+            }
+
             fn mark(names: List<Text()>, G: Graph(facts()), ms: Marks(), outs: Ways(), us: Scope(), k, n: Nat, yes, no: Code(outs, us)) → List<Hint> {
                 let why = append(b" is still a jump, though the source says that nobody can guess it: ", why_jump(arm(outs, us, yes), arm(outs, us, no)));
                 one_of(Places::has(k, ms), match known_shown(G, n) {
@@ -454,7 +475,7 @@ namespace Native {
             // What was done to this routine, and which marks changed nothing, in the order of the code.
             fn done(t: Tools(facts()), names: List<Text()>, x: Part) → List<Hint> {
                 let w = worker(facts(), t, steps_deep());
-                let say = Say::mk(|G, s| append(uses(names, t.price, G, s), for_all(rev_fast(s.did), |d| for_all([answer(names, t.price, G, d), choice(names, G, d), wide(d)], |xs| xs))), |us, vs, _, plan, to, G, known, inner| around(names, t.price, w.make, us, vs, plan, to, G, known, inner), |G, ms, how, outs, us, k, n, yes, no| append(apart(names, t.price, G, how, n), mark(names, G, ms, outs, us, k, n, yes, no)));
+                let say = Say::mk(|G, s| append(uses(names, t.price, G, s), for_all(rev_fast(s.did), |d| for_all([answer(names, t.price, G, d), choice(names, G, d), wide(d)], |xs| xs))), |us, vs, _, plan, to, G, known, inner| around(names, t.price, w.make, us, vs, plan, to, G, known, inner), |G, ms, plan, outs, us, k, n, yes, no| append(apart(names, t.price, G, Plan::how(plan), n), mark(names, G, ms, outs, us, k, n, yes, no)), as_tree_shown(names));
                 once(those(same_answers(on_the_way(t, x, say)), is_news))
             }
 
@@ -493,7 +514,7 @@ namespace Native {
             // Every rule that was used on the way, also where another form was cheaper in the end, or to find
             // the answer of a test.
             fn rules_used(t: Tools(facts()), x: Part) → List<Text()> {
-                let say = Say::mk(|G, _| once(map(G.used, |u: Use| hint(Kind::step, 0, u.rule, Nil))), |_, _, _, _, _, _, _, inner| Entering::mk(Nil, Nil, inner.snd), |_, _, _, _, _, _, _, _, _| Nil);
+                let say = Say::mk(|G, _| once(map(G.used, |u: Use| hint(Kind::step, 0, u.rule, Nil))), |_, _, _, _, _, _, _, inner| Entering::mk(Nil, Nil, inner.snd), |_, _, _, _, _, _, _, _, _| Nil, |_, _, _| Nil);
                 map(once(on_the_way(t, x, say)), |h: Hint| h.what)
             }
 

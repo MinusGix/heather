@@ -1,6 +1,6 @@
 ---
 title: A function that calls itself last should jump to its start
-status: open
+status: closed
 labels: [native,perf,optimizer]
 area: heather-in-heather
 milestone: [nc-optimizer]
@@ -27,13 +27,7 @@ middle of eight places for the code:
 | and a jump, by hand | 9.3 | 22.9 | 25.5 |
 | `gcc -O2` | 7.5 | 20.9 | 24.0 |
 
-## What should happen
+## What was done
 
-- A call of the function itself with nothing to do after it is a jump to the start, with the new arguments in place of the old ones. The theorem is the one for a loop: `place` is what its
-  body says, once for each round.
-- `here + place(…)` can become the form with `sum`, since `+` on words may be regrouped. gcc does this. It's a second step.
-- The other half would come from the source: a loop around the first call is refused today, see [[loop-around-a-call-of-the-function-itself]].
-
-## Done when
-
-`place` with `sum` has one `call`.
+Both steps ([design](../docs/native/compiler-design.md#a-call-of-itself-at-the-end)). A last call is the next round of a loop, and `here + place(…)` carries a sum, for each operation on words that may be regrouped.
+`queens` is as it was in the source and has one `call`: 9.3 cycles for 8 rows, 22.8 for 10 and 25.1 for 12. The other half is [[loop-around-a-call-of-the-function-itself]].

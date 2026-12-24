@@ -98,7 +98,7 @@ namespace Native {
             }
 
             // **A loop is right if its body is.**
-            theorem repeat_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), us: List<Ty>, start_: Native::Places(ts, us), body: Code(Cons(us, outs), Table::push_all(us)(ts)), a: Right_for(A, Cons(us, outs), Table::push_all(us)(ts), body)): Right_for(A, outs, ts, Code::repeat(outs, ts, us, start_, body)) {
+            theorem repeat_at<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), us: List<Ty>, start_: Native::Places(ts, us), body: Code(Cons(us, outs), Table::push_all(us)(ts)), a: Right_for(A, Cons(us, outs), Table::push_all(us)(ts), body)): Right_at(A, outs, ts, Code::repeat(outs, ts, us, start_, body), repeat_here(C, ts.size, us, number_in(us, start_), changes(A.plans, Cons(us, outs), Table::push_all(us)(ts), body), place(C, A.plans, A.mine, Cons(us, outs), Table::push_all(us)(ts), body))) {
                 |ls, long, now, d, is, e, t, m, s, fits, gets| {
                     let now1 = at_value(ts.size, now);
                     let s1 = at_step(s, ts.size);
