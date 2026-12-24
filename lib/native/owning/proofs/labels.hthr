@@ -109,6 +109,28 @@ namespace Native {
             }
 
             theorem stayed_same(now, next: Now, who: Names(), bs: Contents(), size: Nat, ours: (v: Nat) → v < size → Places::has(next.ours, v) == true → Places::has(now.ours, v) == true): Stayed(now, next, who, who, bs, bs, size) { Stayed::mk(ours, |_, _, _, _, has_| (has_, Refl()), |_, _, _, _, has_| has_) }
+
+            // One step after another.
+            theorem stayed_both({ now, then, next: Now }, { who, names, names2: Names() }, { bs, after, after2: Contents() }, { size: Nat }, a: Stayed(now, then, who, names, bs, after, size), b: Stayed(then, next, names, names2, after, after2, size)): Stayed(now, next, who, names2, bs, after2, size) {
+                Stayed::mk(|v, low, mine| a.ours(v, low, b.ours(v, low, mine)), |c, v, low, mine, has_| {
+                    let one = a.on(c, v, low, b.ours(v, low, mine), has_);
+                    let two = b.on(c, v, low, mine, one.fst);
+                    (two.fst, two.snd.trans(one.snd))
+                }, |c, v, low, mine, has_| a.back(c, v, low, b.ours(v, low, mine), b.back(c, v, low, mine, has_)))
+            }
+
+            // A new number is none from before.
+            theorem not_new(size, v: Nat, { T: Sort }, is: Pair<v == size, T>, low: v < size): Empty { lt_irrefl(size, carry(|v: Nat| v < size, _, _, is.fst, low)) }
+
+            theorem still_ours(size: Nat, ours: List<Nat>, v: Nat, low: v < size, mine: Places::has(Cons(size, ours), v) == true): Pair<v == size → Empty, Places::has(ours, v) == true> {
+                have other: v == size → Empty = |is| lt_irrefl(size, carry(|v: Nat| v < size, _, _, is, low));
+                (other, (has_cons_else(size, ours, v, other)).symm.trans(mine))
+            }
+
+            theorem ours_without(ours: List<Nat>, v0, v: Nat, mine: Places::has(without(ours, [v0]), v) == true): Pair<v == v0 → Empty, Places::has(ours, v) == true> {
+                have other: v == v0 → Empty = |is| impossible_tf(mine.symm.trans((mapped(Places::has(without(ours, [v0])), is)).trans(without_here(ours, v0))));
+                (other, (without_else(ours, v0, v, other)).symm.trans(mine))
+            }
         }
     }
 }

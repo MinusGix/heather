@@ -19,6 +19,7 @@ import self::raw_runs;
 import self::ends;
 import self::in_step;
 import self::five_in_step;
+import self::labels;
 
 namespace Native {
     namespace Owning {
@@ -61,23 +62,29 @@ namespace Native {
             // `mid` is what the step knows after `v` was handed on, and `vals.size` is the number of the changed block.
             theorem write_ends<X>(C: Heap_code, D: Does(), K: In_code::<X>(C, D), { was: Contents() }, { given: List<Nat> }, { now: Now }, { vals, t: Table<Value> }, { m: X }, s: In_step(C, K.is_, was, given, now, vals, t, m), mid: Now, v: Nat, others: (u: Nat) → (u == v → Empty) → Same_for(now, mid, u), things_: mid.things == now.things, lent_: mid.lent == now.lent, less: (u: Nat) → Places::has(mid.ours, u) == true → Places::has(now.ours, u) == true, sizes: mid.size == now.size, heaps: mid.heap == now.heap, lost: (y: Value) → Table::get(vals, v) == Some(y) → Lost(mid, v, y),
                 start, size, at_i, at_x: Nat, slots: List<Option<u64>>, o: Ours(C, K.is_, was, given, now, vals, t, s.who, s.bs, v, start, size, slots), i, x: u64, index: Table::get(t, at_i) == Some(word_value(i)), word: Table::get(t, at_x) == Some(word_value(x)), low: BitVec::toNat(i) < len(slots), { then: Raw }, { Q: End() },
-                on: (u: Table<Value>) → (m2: X) → In_step(C, K.is_, was, given, now_with(mid, mid.size + len(C.moving), Outline::from_on(mid.size, len(C.moving)), Cons(vals.size, mid.ours), put_at(mid.places, vals.size, Where::block(start, size))), Table::push(vals, Value::mk(block_ty(Width::w64), replace(slots, BitVec::toNat(i), Some(x)))), u, m2) → Ends(D, then, u, Q)): Ends(D, call_then(set_word_routine(C), heap_and(C, now, [start, at_i, at_x]), C.moving, then), t, Q)
+                on: (u: Table<Value>) → (m2: X) → Grows(t, u) → (s2: In_step(C, K.is_, was, given, now_with(mid, mid.size + len(C.moving), Outline::from_on(mid.size, len(C.moving)), Cons(vals.size, mid.ours), put_at(mid.places, vals.size, Where::block(start, size))), Table::push(vals, Value::mk(block_ty(Width::w64), replace(slots, BitVec::toNat(i), Some(x)))), u, m2)) → Stayed(now, now_with(mid, mid.size + len(C.moving), Outline::from_on(mid.size, len(C.moving)), Cons(vals.size, mid.ours), put_at(mid.places, vals.size, Where::block(start, size))), s.who, s2.who, s.bs, s2.bs, vals.size) → Ends(D, then, u, Q)): Ends(D, call_then(set_word_routine(C), heap_and(C, now, [start, at_i, at_x]), C.moving, then), t, Q)
             {
                 let w = write_one(C, D, K, was, given, v, vals.size, s.who, s.bs, s.tidy, m, s.holds, o.at_, o.n, i, x, slots, o.lies, o.named, o.once, low);
                 let h = heap_after(C, K.is_, t, w.after, returns_long(C.moving, Refl(), w.does_));
                 let same_size = s.size.trans(sizes.symm);
                 let next = block_new(s, mid, v, others, things_, lent_, less, lost, o.at_, o.n, _, w.after, w.to, w.lies, w.named, w.from, Table::push_all(K.is_.moving(w.after))(t), h.grows, mid.size + len(C.moving), h.size.trans(mapped(|n: Nat| n + len(C.moving), same_size)), Outline::from_on(mid.size, len(C.moving)), carry(|n: Nat| vals_at(Table::push_all(K.is_.moving(w.after))(t), Outline::from_on(n, len(C.moving))) == Some(K.is_.moving(w.after)), _, _, same_size, h.heap), start, size, h.grows(_, _, o.begins), h.grows(_, _, o.places));
-                ends_call_then(D, set_word_routine(C), _, C.moving, _, _, heap_args(s, [start, at_i, at_x], _, vals_cons(o.begins, vals_cons(index, vals_cons(word, Refl())))), w.does_, on(_, w.after, next))
+                ends_call_then(D, set_word_routine(C), _, C.moving, _, _, heap_args(s, [start, at_i, at_x], _, vals_cons(o.begins, vals_cons(index, vals_cons(word, Refl())))), w.does_, on(_, w.after, h.grows, next, stayed_changed(_, s, v, w.after, w.to, w.from, |c, u, new_, below| not_new(vals.size, u, new_, below), |u, below, mine| {
+                    let m1 = still_ours(vals.size, mid.ours, u, below, mine);
+                    (|is| {
+                        let y = value_there(vals, v, carry(|u: Nat| u < vals.size, _, _, is, below));
+                        impossible_tf(m1.snd.symm.trans((mapped(Places::has(mid.ours), is)).trans((lost(y.witness, y.proof)).ours)))
+                    }, less(u, m1.snd))
+                })))
             }
 
             // # Giving back
             theorem give_ends<X>(C: Heap_code, D: Does(), K: In_code::<X>(C, D), { was: Contents() }, { given: List<Nat> }, { now: Now }, { vals, t: Table<Value> }, { m: X }, s: In_step(C, K.is_, was, given, now, vals, t, m), v, start, size: Nat, slots: List<Option<u64>>, o: Ours(C, K.is_, was, given, now, vals, t, s.who, s.bs, v, start, size, slots), lost: (y: Value) → Table::get(vals, v) == Some(y) → Lost(now_with(now, now.size, now.heap, without(now.ours, [v]), now.places), v, y), { then: Raw }, { Q: End() },
-                on: (u: Table<Value>) → (m2: X) → In_step(C, K.is_, was, given, now_with(now, now.size + len(C.moving), Outline::from_on(now.size, len(C.moving)), without(now.ours, [v]), now.places), vals, u, m2) → Ends(D, then, u, Q)): Ends(D, call_then(give_routine(C), heap_and(C, now, [start, size]), C.moving, then), t, Q)
+                on: (u: Table<Value>) → (m2: X) → Grows(t, u) → (s2: In_step(C, K.is_, was, given, now_with(now, now.size + len(C.moving), Outline::from_on(now.size, len(C.moving)), without(now.ours, [v]), now.places), vals, u, m2)) → Stayed(now, now_with(now, now.size + len(C.moving), Outline::from_on(now.size, len(C.moving)), without(now.ours, [v]), now.places), s.who, s2.who, s.bs, s2.bs, vals.size) → Ends(D, then, u, Q)): Ends(D, call_then(give_routine(C), heap_and(C, now, [start, size]), C.moving, then), t, Q)
             {
                 let w = give_one(C, D, K, was, given, v, s.who, s.bs, s.tidy, m, s.holds, o.at_, o.n, slots, o.lies, o.named, o.once);
                 let h = heap_after(C, K.is_, t, w.after, returns_long(C.moving, Refl(), w.does_));
                 let next = block_gone(s, v, lost, w.after, w.to, w.from, Table::push_all(K.is_.moving(w.after))(t), h.grows, now.size + len(C.moving), h.size.trans(mapped(|n: Nat| n + len(C.moving), s.size)), Outline::from_on(now.size, len(C.moving)), carry(|n: Nat| vals_at(Table::push_all(K.is_.moving(w.after))(t), Outline::from_on(n, len(C.moving))) == Some(K.is_.moving(w.after)), _, _, s.size, h.heap));
-                ends_call_then(D, give_routine(C), _, C.moving, _, _, heap_args(s, [start, size], _, vals_cons(o.begins, vals_cons(o.places, Refl()))), w.does_, on(_, w.after, next))
+                ends_call_then(D, give_routine(C), _, C.moving, _, _, heap_args(s, [start, size], _, vals_cons(o.begins, vals_cons(o.places, Refl()))), w.does_, on(_, w.after, h.grows, next, stayed_changed(_, s, v, w.after, w.to, w.from, |_, _, no, _| no, |u, _, mine| ours_without(now.ours, v, u, mine))))
             }
 
             // # Taking
@@ -123,7 +130,7 @@ namespace Native {
             // There is room, and `yes` goes on with the new block. Or there isn't, and `out` leaves with a heap that has all blocks as
             // they were.
             theorem take_ends<X>(C: Heap_code, D: Does(), K: In_code::<X>(C, D), { was: Contents() }, { given: List<Nat> }, { now: Now }, { vals, t: Table<Value> }, { m: X }, s: In_step(C, K.is_, was, given, now, vals, t, m), at_a, at_b: Nat, a, b: u64, first: Table::get(t, at_a) == Some(word_value(a)), second: Table::get(t, at_b) == Some(word_value(b)), { yes, out: Raw }, { Q: End() },
-                on: both_(a, b) < pow(2, 64) → (u: Table<Value>) → (m2: X) → In_step(C, K.is_, was, given, now_taken(C, now, vals.size), Table::push(vals, Value::mk(block_ty(Width::w64), unwritten(both_(a, b)))), u, m2) → Ends(D, yes, u, Q),
+                on: both_(a, b) < pow(2, 64) → (u: Table<Value>) → (m2: X) → Grows(t, u) → (s2: In_step(C, K.is_, was, given, now_taken(C, now, vals.size), Table::push(vals, Value::mk(block_ty(Width::w64), unwritten(both_(a, b)))), u, m2)) → Stayed(now, now_taken(C, now, vals.size), s.who, s2.who, s.bs, s2.bs, vals.size) → Ends(D, yes, u, Q),
                 off: (u: Table<Value>) → (m2: X) → (at_: u64) → Taken_vals(C, K.is_, t, u, m2, a + b, false, at_) → K.is_.Holds(m2, s.bs) → Or<pow(2, 64) <= both_(a, b), K.No(m2, both_(a, b))> → Ends(D, out, u, Q)): Ends(D, Raw::set(sum_, [at_a, at_b], call_then(take_routine(C), heap_and(C, now, [at_a, at_b]), Cons(Ty::bit, Cons(w64_, C.moving)), Raw::branch(now.size + 1, yes, out))), t, Q)
             {
                 let t1 = Table::push(t, word_value(a + b));
@@ -135,7 +142,7 @@ namespace Native {
                         let v = taken_vals(C, K.is_, t, w.after, a + b, true, w.at_, succ_inj(_, _, succ_inj(_, _, returns_long(Cons(Ty::bit, Cons(w64_, C.moving)), Refl(), w.does_))));
                         let u = Table::push_all(append([bit_value(true), word_value(w.at_)], K.is_.moving(w.after)))(t1);
                         let next = block_new(s, now, vals.size, |_, _| Same_for::mk(Refl(), |free| free, Refl(), Refl()), Refl(), Refl(), |_, is| is, |y, is| false_elim(older_one(vals, vals.size, some_there(is), Refl())), w.at_, a + b, _, w.after, w.to, w.lies, w.named, w.from, u, v.grows, now.size + 3 + len(C.moving), v.size.trans(mapped(|n: Nat| n + 3 + len(C.moving), s.size)), Outline::from_on(now.size + 3, len(C.moving)), carry(|n: Nat| vals_at(u, Outline::from_on(n + 3, len(C.moving))) == Some(K.is_.moving(w.after)), _, _, s.size, v.heap), now.size + 2, now.size, carry(|n: Nat| Table::get(u, n + 2) == Some(word_value(w.at_)), _, _, s.size, v.begins), carry(|n: Nat| Table::get(u, n) == Some(word_value(a + b)), _, _, s.size, v.sum));
-                        ends_call_then(D, take_routine(C), _, _, _, _, args, w.does_, ends_yes(D, now.size + 1, answer(u, true, v.answer), on(w.fits, u, w.after, next)))
+                        ends_call_then(D, take_routine(C), _, _, _, _, args, w.does_, ends_yes(D, now.size + 1, answer(u, true, v.answer), on(w.fits, u, w.after, v.grows, next, stayed_changed(_, s, vals.size, w.after, w.to, w.from, |c, u, new_, below| not_new(vals.size, u, new_, below), |u, below, mine| still_ours(vals.size, now.ours, u, below, mine)))))
                     },
                     Inr(no) => {
                         let v = taken_vals(C, K.is_, t, no.after, a + b, false, no.at_, succ_inj(_, _, succ_inj(_, _, returns_long(Cons(Ty::bit, Cons(w64_, C.moving)), Refl(), no.does_))));
