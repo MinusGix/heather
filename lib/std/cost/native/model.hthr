@@ -1,0 +1,340 @@
+// Machines that remember.
+//
+// With `Prices` (time.hthr) an operation costs the same every time. On a processor a load takes
+// longer if nobody has read there for a while, so its price depends on what came before.
+// A `CostModel` has a state for that. Each operation gets the state, and says what it costs and
+// what the next state is.
+//
+// It also has to know where in memory a load reads. The values don't say it: `xs` is a list, and
+// two lists with the same words are one value, but can lie in two places. So a run carries,
+// beside the values, the address of each buffer. At the start they can be anything:
+//
+//     xs, n                  xs is at 6400
+//     ys := suffix(xs, 3)    ys is at 6412: a part of a buffer is where the buffer is
+//     x := ys[i]             reads 4 bytes at 6412 + 4 * i
+//
+// What is claimed is `n.cost_le(m, λ xs n _ => …)`: from any state, and wherever the buffers are,
+// the function costs at most this. It has the form of `time_le`, and `Prices` are the case of a
+// machine that remembers nothing (`forgetful`).
+//
+// There are two ways to prove it:
+//
+// - `cost_by_prices`. If no state makes an operation dearer than `p` says, then a bound for `p`
+//   is one for the machine. The bound for `p` may be computed (counting.hthr). This is quick, and
+//   it counts each load as if it were far away.
+// - `cost_by`. One says for each loop what the rest of it costs at most, as a function of the
+//   state and the variables at the beginning of a round. `Costs` works out what has to be shown.
+//   [adding_up.hthr](adding_up.hthr) has both.
+import self::function;
+import self::loops::{ Native::Given };
+import self::time;
+import std::core;
+import std::core::loop;
+import std::num;
+import native::table;
+import native::value;
+import native::scope;
+import native::op::{ Native::Op, Native::takes };
+import native::code;
+import native::program;
+import native::read;
+import native::native;
+
+namespace Native {
+    // ## Where buffers are
+    // An address for each value, and 0 for one that isn't a buffer.
+    fn address(at: Table<ℕ>, n: ℕ) → ℕ { Option::unwrap_or(Table::get(at, n), 0) }
+
+    // That of the value in place `n` among the ones that an operation, a jump or a call gets.
+    fn addresses({ ts: Scope() }, at: Table<ℕ>, us: List<Ty>) → Places(ts, us) → ℕ → ℕ {
+        match us {
+            Nil => λ _ _ => 0,
+            Cons(_, _) with (rest) => λ xs n => match n {
+                0 => address(at, xs.fst.n),
+                m + 1 => rest(xs.snd, m),
+            },
+        }
+    }
+
+    fn push_addresses(us: List<Ty>) → Table<ℕ> → (ℕ → ℕ) → Table<ℕ> {
+        match us {
+            Nil => λ at _ => at,
+            Cons(_, _) with (rest) => λ at new => rest(Table::push(at, new(0)), λ n => new(Succ(n))),
+        }
+    }
+
+    fn bytes(w: Width) → ℕ {
+        match w {
+            w8 => 1,
+            w16 => 2,
+            w32 => 4,
+            w64 => 8,
+        }
+    }
+
+    // ## A machine
+    struct CostModel<S> {
+        // What an operation costs in this state, and the next state. It gets the addresses of its
+        // buffers and its values.
+        step: S → ∀ o: Op, (ℕ → ℕ) → Vals(takes(o)) → Pair<S, ℕ>,
+        // What it costs to go one way or another.
+        test: ℕ,
+        // Where the words of a constant are.
+        constant: Op → ℕ
+    }
+
+    // Where the result of an operation is, if it is a buffer.
+    fn CostModel::place<S>(m: CostModel<S>, o: Op, from: ℕ → ℕ) → Vals(takes(o)) → ℕ {
+        match o {
+            data(w, xs) => λ _ => m.constant(data(w, xs)),
+            store(_) => λ _ => from(0),
+            prefix(_) => λ _ => from(0),
+            suffix(w) => λ v => from(0) + bytes(w) * v.snd.fst.toNat(),
+            _ => λ _ => 0,
+        }
+    }
+
+    // How a run leaves: where the buffers are that it leaves with, the state, and all that was
+    // spent, together with what was spent before.
+    struct Spent<S> {
+        left: ℕ → ℕ,
+        state: S,
+        cost: ℕ
+    }
+
+    // The same for each call.
+    fn Calls(D: Does(), S: Sort) → Sort { ∀ f: Routine, ∀ v: Vals(f.params), ∀ x: Left(f.ways), D(f, v, x) → (ℕ → ℕ) → S → Spent<S> }
+
+    fn after_spent<S, V, R>(x: Or<V, R>, { then: V → Sort }, { r: R }, go: ∀ v: V, then(v) → (ℕ → ℕ) → S → ℕ → Spent<S>) → After(x, then, r) → Spent<S> → Spent<S> {
+        match x {
+            Inl(v) => λ h z => go(v, h, z.left, z.state, z.cost),
+            Inr(_) => λ _ z => z,
+        }
+    }
+
+    fn rounds_spent<S, V, R>({ round: V → Or<V, R> → Sort }, go: ∀ v: V, ∀ x: Or<V, R>, round(v, x) → (ℕ → ℕ) → S → ℕ → Spent<S>, { v: V }, { r: R }, h: Rounds<V, R>(round, v, r)) → (ℕ → ℕ) → S → ℕ → Spent<S> {
+        match h {
+            last(v, r, h) => go(v, Inr(r), h),
+            next(v, t, r, h, _) with (rest) => λ places s n => {
+                let z = go(v, Inl(t), h, places, s, n);
+                rest(z.left, z.state, z.cost)
+            },
+        }
+    }
+
+    fn taken_spent<A>(c: Bool, { yes, no: Sort }, a: yes → A, b: no → A) → Taken(c, yes, no) → A {
+        match c {
+            true => a,
+            false => b,
+        }
+    }
+
+    // What a run spends, on top of `n`.
+    fn spend<S>(m: CostModel<S>, D: Does(), calls: Calls(D, S), outs: Ways(), ts: Scope(), c: Code(outs, ts)) → ∀ e: Env(ts), ∀ r: Left(outs), Goes(D, outs, ts, c)(e, r) → Table<ℕ> → S → ℕ → Spent<S> {
+        match c {
+            jump(_, _, us, _, xs) => λ e r h places s n => Spent { left: addresses(places, us)(xs), state: s, cost: n },
+            set(_, _, o, xs, _) with (rest) => λ e r h places s n => {
+                let v = read(takes(o), e)(xs);
+                let from = addresses(places, takes(o))(xs);
+                let next = m.step(s, o, from, v);
+                rest(_, r, h.snd, Table::push(places, m.place(o, from, v)), next.fst, added(n, next.snd))
+            },
+            branch(_, _, c, _, _) with (yes, no) => λ e r h places s n => taken_spent(look(e, c), yes(e, r), no(e, r), h, places, s, added(n, m.test)),
+            block(_, ts, us, _, _) with (first, then) => λ e r h places s n => after_spent(h.witness, λ v g new => then(push_vals(us)(ts, e, v), r, g, push_addresses(us)(places, new)), h.proof.snd, first(e, h.witness, h.proof.fst, places, s, n)),
+            repeat(_, ts, us, start, _) with (body) => λ e r h places => rounds_spent(λ v x g new => body(push_vals(us)(ts, e, v), x, g, push_addresses(us)(places, new)), h, addresses(places, us)(start)),
+            call(_, _, f, xs, _) => λ e r h places s n => {
+                let z = calls(f, read(f.params, e)(xs), h.witness, h.proof.fst, addresses(places, f.params)(xs), s);
+                Spent { left: z.left, state: z.state, cost: added(n, z.cost) }
+            },
+        }
+    }
+
+    // ## What has to be shown
+    // `Q` is what has to hold at the end: of the way out, and of what the run leaves.
+    //
+    // For a loop one gives `left`, what the rest of it costs at most. What was spent before the loop
+    // and what is left at its start are its `total`. In each round, what was spent and what is left
+    // stay within that.
+    fn Costs<S>(m: CostModel<S>, D: Does(), calls: Calls(D, S), outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Env(ts) → Table<ℕ> → S → ℕ → (Left(outs) → Spent<S> → Sort) → Sort {
+        match c {
+            jump(outs, ts, us, l, xs) => λ e places s n Q => Q(leave(outs, us, l)(read(us, e)(xs)), Spent { left: addresses(places, us)(xs), state: s, cost: n }),
+            set(_, _, o, xs, _) with (rest) => λ e places s n Q => {
+                let v = read(takes(o), e)(xs);
+                let from = addresses(places, takes(o))(xs);
+                let next = m.step(s, o, from, v);
+                Given(o, v, rest(push(e, compute(o)(v)), Table::push(places, m.place(o, from, v)), next.fst, added(n, next.snd), Q))
+            },
+            branch(_, _, c, _, _) with (yes, no) => λ e places s n Q => (look(e, c) = true → yes(e, places, s, added(n, m.test), Q)) ∧ (look(e, c) = false → no(e, places, s, added(n, m.test), Q)),
+            block(_, ts, us, _, _) with (first, then) => λ e places s n Q => first(e, places, s, n, λ x z => match x {
+                Inl(v) => then(push_vals(us)(ts, e, v), push_addresses(us)(places, z.left), z.state, z.cost, Q),
+                Inr(y) => Q(y, z),
+            }),
+            repeat(outs, ts, us, start, _) with (body) => λ e places s n Q => ∃ left: (ℕ → ℕ) → S → Over(us, ℕ), {
+                let total = n + at(us)(left(addresses(places, us)(start), s))(read(us, e)(start));
+                ∀ new: ℕ → ℕ, ∀ t: S, ∀ k: ℕ, Every(us)(λ v => k + at(us)(left(new, t))(v) <= total → body(push_vals(us)(ts, e, v), push_addresses(us)(places, new), t, k, λ x z => match x {
+                    Inl(w) => z.cost + at(us)(left(z.left, z.state))(w) <= total,
+                    Inr(y) => Q(y, z),
+                }))
+            },
+            call(outs, _, f, xs, ls) => λ e places s n Q => ∀ x: Left(f.ways), ∀ h: D(f, read(f.params, e)(xs), x), {
+                let z = calls(f, read(f.params, e)(xs), x, h, addresses(places, f.params)(xs), s);
+                Q(route(outs, f.ways)(ls, x), Spent { left: z.left, state: z.state, cost: added(n, z.cost) })
+            },
+        }
+    }
+
+    // ## It is right
+    // In the last round nothing has to be left. `Good` is what a round has to keep.
+    theorem rounds_keep<S, V, R>(
+        { round: V → Or<V, R> → Sort }, go: ∀ v: V, ∀ x: Or<V, R>, round(v, x) → (ℕ → ℕ) → S → ℕ → Spent<S>, Good: V → (ℕ → ℕ) → S → ℕ → Sort, Q: R → Spent<S> → Sort,
+        on: ∀ v, w: V, ∀ h: round(v, Inl(w)), ∀ a: ℕ → ℕ, ∀ s: S, ∀ n: ℕ, Good(v, a, s, n) → Good(w, (go(v, Inl(w), h, a, s, n)).left, (go(v, Inl(w), h, a, s, n)).state, (go(v, Inl(w), h, a, s, n)).cost),
+        out: ∀ v: V, ∀ r: R, ∀ h: round(v, Inr(r)), ∀ a: ℕ → ℕ, ∀ s: S, ∀ n: ℕ, Good(v, a, s, n) → Q(r, go(v, Inr(r), h, a, s, n)), { v: V }, { r: R }, h: Rounds<V, R>(round, v, r)
+    ): ∀ a: ℕ → ℕ, ∀ s: S, ∀ n: ℕ, Good(v, a, s, n) → Q(r, rounds_spent(go, h)(a, s, n))
+    {
+        match h {
+            last(v, r, h) => λ a s n good => out(v, r, h, a, s, n, good),
+            next(v, w, r, h, _) with (rest) => λ a s n good => rest(_, _, _, on(v, w, h, a, s, n, good)),
+        }
+    }
+
+    theorem taken_costs<A>(c: Bool, { yes, no: Sort }, a: yes → A, b: no → A, P: A → Sort, f: c = true → ∀ h: yes, P(a(h)), g: c = false → ∀ h: no, P(b(h))): ∀ h: Taken(c, yes, no), P(taken_spent(c, a, b)(h)) {
+        match c {
+            true => f(Refl()),
+            false => g(Refl()),
+        }
+    }
+
+    theorem after_costs<S, V, R>(
+        x: Or<V, R>, { then: V → Sort }, { r: R }, go: ∀ v: V, then(v) → (ℕ → ℕ) → S → ℕ → Spent<S>, Next: V → Spent<S> → Sort, Q: R → Spent<S> → Sort, ok: ∀ v: V, ∀ g: then(v), ∀ z: Spent<S>, Next(v, z) → Q(r, go(v, g, z.left, z.state, z.cost))
+    ): ∀ h: After(x, then, r), ∀ z: Spent<S>, (match x {
+        Inl(v) => Next(v, z),
+        Inr(y) => Q(y, z),
+    }) → Q(r, after_spent(x, go)(h)(z))
+    {
+        match x {
+            Inl(v) => λ h z => ok(v, h, z),
+            Inr(y) => λ h z => along(λ r => Q(r, z), h),
+        }
+    }
+
+    theorem costs_right<S>(m: CostModel<S>, D: Does(), calls: Calls(D, S), outs: Ways(), ts: Scope(), c: Code(outs, ts)):
+        ∀ e: Env(ts), ∀ r: Left(outs), ∀ h: Goes(D, outs, ts, c)(e, r), ∀ places: Table<ℕ>, ∀ s: S, ∀ n: ℕ, ∀ Q: Left(outs) → Spent<S> → Sort,
+        Costs(m, D, calls, outs, ts, c)(e, places, s, n, Q) → Q(r, spend(m, D, calls, outs, ts, c)(e, r, h, places, s, n))
+    {
+        match c {
+            jump(outs, ts, us, l, xs) => λ e r h places s n Q so => along(λ r => Q(r, Spent { left: addresses(places, us)(xs), state: s, cost: n }), h, so),
+            set(_, _, o, xs, _) with (rest) => λ e r h places s n Q so => rest(_, r, h.snd, _, _, _, Q, given_holds(o, _, so, h.fst)),
+            branch(outs, ts, c, a, b) with (yes, no) => λ e r h places s n Q so => taken_costs(look(e, c), spend(m, D, calls, outs, ts, a)(e, r), spend(m, D, calls, outs, ts, b)(e, r), λ go => Q(r, go(places, s, added(n, m.test))), λ is g => yes(e, r, g, _, _, _, Q, so.left(is)), λ is g => no(e, r, g, _, _, _, Q, so.right(is)), h),
+            block(outs, ts, us, _, b) with (first, then) => λ e r h places s n Q so => after_costs(h.witness, _, λ v z => Costs(m, D, calls, outs, _, b)(push_vals(us)(ts, e, v), push_addresses(us)(places, z.left), z.state, z.cost, Q), Q, λ v g z => then(_, r, g, _, _, _, Q), h.proof.snd, _, first(e, h.witness, h.proof.fst, places, s, n, _, so)),
+            repeat(outs, ts, us, start, b) with (body) => λ e r h places s n Q so => {
+                let ⟨left, ok⟩ := so;
+                let total = n + at(us)(left(addresses(places, us)(start), s))(read(us, e)(start));
+                rounds_keep(
+                    _, λ v a s n => n + at(us)(left(a, s))(v) <= total, Q, λ v w g a s n good => body(_, Inl(w), g, _, s, n, _, every(us)(_, ok(a, s, n), v, good)),
+                    λ v r g a s n good => body(_, Inr(r), g, _, s, n, _, every(us)(_, ok(a, s, n), v, good)), h
+                )(_, s, n, le_refl(_))
+            },
+            call(outs, _, f, xs, ls) => λ e r h places s n Q so => {
+                let z = calls(f, read(f.params, e)(xs), h.witness, h.proof.fst, addresses(places, f.params)(xs), s);
+                along(λ r => Q(r, Spent { left: z.left, state: z.state, cost: added(n, z.cost) }), h.proof.snd, so(h.witness, h.proof.fst))
+            },
+        }
+    }
+
+    // ## With prices alone
+    // No state makes an operation dearer than `p` says.
+    struct Below<S>(m: CostModel<S>, p: Prices) {
+        op: ∀ s: S, ∀ o: Op, ∀ from: ℕ → ℕ, ∀ v: Vals(takes(o)), (m.step(s, o, from, v)).snd <= p.op(o),
+        test: m.test <= p.test
+    }
+
+    fn forgetful(p: Prices) → CostModel<Unit> { CostModel { step: λ _ o _ _ => ((), p.op(o)), test: p.test, constant: λ _ => 0 } }
+
+    theorem forgetful_below(p: Prices): Below(forgetful(p), p) { Below { op: λ _ o _ _ => le_refl(p.op(o)), test: le_refl(p.test) } }
+
+    // From any state, a call costs at most what the clock says.
+    fn Under<S>({ D: Does() }, calls: Calls(D, S), clock: Clock(D)) → Sort {
+        ∀ f: Routine, ∀ v: Vals(f.params), ∀ x: Left(f.ways), ∀ h: D(f, v, x), ∀ from: ℕ → ℕ, ∀ s: S, (calls(f, v, x, h, from, s)).cost <= clock(f, v, x, h)
+    }
+
+    theorem in_two({ x, y, n, a, b: ℕ }, h: x <= n + a, g: y <= x + b): y <= n + (a + b) { by omega }
+
+    theorem added_at_most(n, a, b: ℕ, h: a <= b): added(n, a) <= n + b {
+        rw(added_is);
+        add_le_mono(_, _, _, _, le_refl(n), h)
+    }
+
+    theorem rounds_by_prices<S, V, R>(
+        { round: V → Or<V, R> → Sort }, go: ∀ v: V, ∀ x: Or<V, R>, round(v, x) → (ℕ → ℕ) → S → ℕ → Spent<S>, price: ∀ v: V, ∀ x: Or<V, R>, round(v, x) → ℕ,
+        each: ∀ v: V, ∀ x: Or<V, R>, ∀ h: round(v, x), ∀ a: ℕ → ℕ, ∀ s: S, ∀ n: ℕ, (go(v, x, h, a, s, n)).cost <= n + price(v, x, h), { v: V }, { r: R }, h: Rounds<V, R>(round, v, r)
+    ): ∀ a: ℕ → ℕ, ∀ s: S, ∀ n: ℕ, (rounds_spent(go, h)(a, s, n)).cost <= n + rounds_time(price, h)
+    {
+        match h {
+            last(v, r, h) => each(v, Inr(r), h),
+            next(v, w, r, h, _) with (rest) => λ a s n => in_two(each(v, Inl(w), h, a, s, n), rest(_, _, _)),
+        }
+    }
+
+    theorem after_by_prices<S, V, R>(
+        x: Or<V, R>, { then: V → Sort }, { r: R }, go: ∀ v: V, then(v) → (ℕ → ℕ) → S → ℕ → Spent<S>, price: ∀ v: V, then(v) → ℕ, each: ∀ v: V, ∀ g: then(v), ∀ a: ℕ → ℕ, ∀ s: S, ∀ n: ℕ, (go(v, g, a, s, n)).cost <= n + price(v, g)
+    ): ∀ h: After(x, then, r), ∀ z: Spent<S>, (after_spent(x, go)(h)(z)).cost <= z.cost + after_time(x, price)(h)
+    {
+        match x {
+            Inl(v) => λ h z => each(v, h, _, _, _),
+            Inr(_) => λ h z => le_add_l(z.cost, 0),
+        }
+    }
+
+    theorem taken_by_prices<A>(c: Bool, { yes, no: Sort }, a: yes → A, b: no → A, cost: A → ℕ, u: yes → ℕ, v: no → ℕ, n: ℕ, f: ∀ h: yes, cost(a(h)) <= n + u(h), g: ∀ h: no, cost(b(h)) <= n + v(h)): ∀ h: Taken(c, yes, no), cost(taken_spent(c, a, b)(h)) <= n + taken_time(c, u, v)(h) {
+        match c {
+            true => f,
+            false => g,
+        }
+    }
+
+    theorem spend_by_prices<S>(m: CostModel<S>, p: Prices, below: Below(m, p), D: Does(), calls: Calls(D, S), clock: Clock(D), under: Under(calls, clock), outs: Ways(), ts: Scope(), c: Code(outs, ts)):
+        ∀ e: Env(ts), ∀ r: Left(outs), ∀ h: Goes(D, outs, ts, c)(e, r), ∀ places: Table<ℕ>, ∀ s: S, ∀ n: ℕ, (spend(m, D, calls, outs, ts, c)(e, r, h, places, s, n)).cost <= n + time(p, D, clock, outs, ts, c)(e, r, h)
+    {
+        match c {
+            jump(_, _, _, _, _) => λ e r h places s n => le_add_l(n, 0),
+            set(_, _, o, xs, _) with (rest) => λ e r h places s n => in_two(added_at_most(n, _, _, below.op(s, o, _, _)), rest(_, r, h.snd, _, _, _)),
+            branch(outs, ts, c, a, b) with (yes, no) => λ e r h places s n => {
+                let k = added(n, m.test);
+                have both: (taken_spent(look(e, c), spend(m, D, calls, outs, ts, a)(e, r), spend(m, D, calls, outs, ts, b)(e, r))(h)(places, s, k)).cost <= k + taken_time(look(e, c), time(p, D, clock, outs, ts, a)(e, r), time(p, D, clock, outs, ts, b)(e, r))(h) := taken_by_prices(look(e, c), _, _, λ(go: Table<ℕ> → S → ℕ → Spent<S>) => (go(places, s, k)).cost, _, _, k, λ g => yes(e, r, g, places, s, k), λ g => no(e, r, g, places, s, k), h);
+                in_two(added_at_most(n, _, _, below.test), both)
+            },
+            block(outs, ts, us, _, b) with (first, then) => λ e r h places s n => in_two(first(e, h.witness, h.proof.fst, places, s, n), after_by_prices(h.witness, _, _, λ v g a s n => then(_, r, g, push_addresses(us)(places, a), s, n), h.proof.snd, _)),
+            repeat(outs, ts, us, start, b) with (body) => λ e r h places s n => rounds_by_prices(_, _, λ v x g a s n => body(_, x, g, push_addresses(us)(places, a), s, n), h, _, s, n),
+            call(outs, _, f, xs, ls) => λ e r h places s n => added_at_most(n, _, _, under(f, _, h.witness, h.proof.fst, _, s)),
+        }
+    }
+
+    // ## For a function
+    // From any state, and wherever the arguments are, this code costs at most this much. If it calls
+    // others, they cost what the clock says.
+    fn Spends<S>(m: CostModel<S>, f: Routine, c: Body(f), v: Vals(f.params), most: ℕ) → Sort(1) {
+        ∀ D: Does(), ∀ calls: Calls(D, S), ∀ clock: Clock(D), Under(calls, clock) → ∀ r: Left(f.ways), ∀ h: Goes(D, f.ways, _, c)(start(f.params, v), r), ∀ from: ℕ → ℕ, ∀ s: S,
+            (spend(m, D, calls, f.ways, _, c)(start(f.params, v), r, h, push_addresses(f.params)(Table::empty(), from), s, 0)).cost <= most
+    }
+
+    fn NativeCode::code_cost_le<S>({ A: Sort }, { f: A }, n: NativeCode(A, f), m: CostModel<S>, c: Body(n.routine), most: Bound(n.how)) → Sort(1) { Each(n.how)(most, Spends(m, n.routine, c)) }
+
+    fn NativeCode::cost_le<S>({ A: Sort }, { f: A }, n: NativeCode(A, f), m: CostModel<S>, most: Bound(n.how)) → Sort(1) { n.code_cost_le(m, n.code, most) }
+
+    theorem NativeCode::code_cost_by_prices<S>({ A: Sort }, { f: A }, n: NativeCode(A, f), { m: CostModel<S> }, { p: Prices }, { c: Body(n.routine) }, { most: Bound(n.how) }, below: Below(m, p), h: n.code_time_le(p, c, most)): n.code_cost_le(m, c, most) {
+        each_from(n.how)(most, _, _, λ v b fits D calls clock under r h from s => le_trans(_, _, _, spend_by_prices(m, p, below, D, calls, clock, under, _, _, c)(_, r, h, _, s, 0), fits(D, clock, r, h)), h)
+    }
+
+    theorem NativeCode::cost_by_prices<S>({ A: Sort }, { f: A }, n: NativeCode(A, f), { m: CostModel<S> }, { p: Prices }, { most: Bound(n.how) }, below: Below(m, p), h: n.time_le(p, most)): n.cost_le(m, most) { n.code_cost_by_prices(below, h) }
+
+    // What one shows of the code for these arguments.
+    fn Shown<S>(m: CostModel<S>, f: Routine, c: Body(f), v: Vals(f.params), most: ℕ) → Sort(1) {
+        ∀ D: Does(), ∀ calls: Calls(D, S), ∀ clock: Clock(D), Under(calls, clock) → ∀ from: ℕ → ℕ, ∀ s: S, Costs(m, D, calls, f.ways, _, c)(start(f.params, v), push_addresses(f.params)(Table::empty(), from), s, 0, λ _ z => z.cost <= most)
+    }
+
+    theorem NativeCode::code_cost_by<S>({ A: Sort }, { f: A }, n: NativeCode(A, f), { m: CostModel<S> }, { c: Body(n.routine) }, { most: Bound(n.how) }, h: Each(n.how)(most, Shown(m, n.routine, c))): n.code_cost_le(m, c, most) {
+        each_from(n.how)(most, _, _, λ v b so D calls clock under r h from s => costs_right(m, D, calls, _, _, c)(_, r, h, _, s, 0, _, so(D, calls, clock, under, from, s)), h)
+    }
+
+    theorem NativeCode::cost_by<S>({ A: Sort }, { f: A }, n: NativeCode(A, f), { m: CostModel<S> }, { most: Bound(n.how) }, h: Each(n.how)(most, Shown(m, n.routine, n.code))): n.cost_le(m, most) { n.code_cost_by(h) }
+}

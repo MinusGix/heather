@@ -3,7 +3,7 @@
 use heather_k1::hash::HashMap;
 use heather_k1::{Error, Expr, LevelExpr, Result};
 use k1_arena::{Arena, ExprId, Tag};
-use std::{rc::Rc};
+use std::rc::Rc;
 
 // The elaborator can disable global interning. Share within each emitted
 // root regardless, using resolved indices (a local can occur at many depths).
@@ -12,6 +12,8 @@ struct Sharing {
     vars: Vec<ExprId>,
     atoms: HashMap<Expr, ExprId>,
     nodes: HashMap<(Tag, [ExprId; 4]), ExprId>,
+    opened: HashMap<(Expr, Vec<ExprId>), ExprId>,
+    once: HashMap<*const Term, ExprId>,
 }
 impl Sharing {
     fn make(&mut self, a: &mut Arena, tag: Tag, kids: &[ExprId]) -> Result<ExprId> {
@@ -31,11 +33,22 @@ pub struct T(Rc<Term>);
 enum Term {
     Local,
     Closed(Expr),
+    /// A term with variables, and what stands for them, the last one for `Var(0)`.
+    Open(Expr, Vec<T>),
     Bind(Tag, T, T, T),
     Make(Tag, Vec<T>),
+    /// A closed term that is used in many places.
+    Once(T),
 }
 pub fn atom(e: Expr) -> T {
     T(Rc::new(Term::Closed(e)))
+}
+pub fn open(e: Expr, args: &[T]) -> T {
+    if e.loose_bvars() == 0 { return atom(e) }
+    T(Rc::new(Term::Open(e, args.to_vec())))
+}
+pub fn once(x: T) -> T {
+    T(Rc::new(Term::Once(x)))
 }
 pub fn global(id: u32, levels: Vec<LevelExpr>) -> T {
     atom(heather_k1::Node::Const(id, levels).expr())
@@ -58,7 +71,7 @@ impl T {
         a.export(id)
     }
     pub fn emit_id(&self, a: &mut Arena) -> Result<ExprId> {
-        self.lower(a, &mut vec![], &mut 500_000, &mut Sharing::default())
+        self.lower(a, &mut vec![], &mut 2_000_000, &mut Sharing::default())
     }
     fn lower(&self, a: &mut Arena, ctx: &mut Vec<T>, budget: &mut usize,
         sharing: &mut Sharing) -> Result<ExprId> {
@@ -76,6 +89,24 @@ impl T {
                 if let Some(&id) = sharing.atoms.get(e) { return Ok(id) }
                 let id = a.import(e)?;
                 sharing.atoms.insert(e.clone(), id);
+                Ok(id)
+            }
+            Term::Open(e, args) => {
+                let args = args.iter().map(|x| x.lower(a, ctx, budget, sharing)).collect::<Result<Vec<_>>>()?;
+                let key = (e.clone(), args);
+                if let Some(&id) = sharing.opened.get(&key) { return Ok(id) }
+                let mut id = a.import(e)?;
+                for (i, &x) in key.1.iter().enumerate().rev() {
+                    let x = a.shift(x, i as u32, 0)?;
+                    id = a.subst(id, x)?;
+                }
+                sharing.opened.insert(key, id);
+                Ok(id)
+            }
+            Term::Once(x) => {
+                if let Some(&id) = sharing.once.get(&Rc::as_ptr(&self.0)) { return Ok(id) }
+                let id = x.lower(a, &mut vec![], budget, sharing)?;
+                sharing.once.insert(Rc::as_ptr(&self.0), id);
                 Ok(id)
             }
             Term::Bind(tag, x, ty, b) => {

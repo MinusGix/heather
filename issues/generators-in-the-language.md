@@ -18,8 +18,7 @@ generate injections(Token);
 `generate g(args);` ran an ordinary Heather function that returned declarations, and they were checked before any of them was published. The library had
 `injections`, `disjointness`, `congruences`, `ext`, `decidable`, `decidable_eq`, `iterators` and `laid`, and a program could add its own.
 
-Today `generate` knows two names, `decidable_eq` and `ext`, and both are written in Rust (`crates/k1-derive`). Any other gives "unknown generator", marked at the first
-line of the file instead of at the `generate`.
+Today `generate` knows two names, `decidable_eq` and `ext`, and both are written in Rust (`crates/k1-derive`). Any other is refused at the `generate`, with the names that there are.
 
 ## What should happen
 

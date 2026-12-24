@@ -78,6 +78,10 @@ const REFUSED: &[(&str, &[&str])] = &[
     ("import std::data::vec::array;\nstruct Array<A> { items: List<A> }\ntheorem t(a: Array<Nat>, v: std::data::vec::array::Array<Nat, 3>): v = v { ?g }",
         &["\n  a: Array<Nat>\n  v: std::data::vec::array::Array<Nat, 3>\n"]),
     ("fn f(v: [Nat; 3]) → Nat { 0 }", &["error: `[A; n]` is an `Array<A, n>`. `import std::data::vec::array;` has it\n"]),
+    // Nobody writes a proof that `omega` finds, so a goal doesn't show it either.
+    ("import std::data::vec::array;\nfn swap<A, n: ℕ>(v: [A; n], i, j: ℕ, h: i < n := by omega, g: j < n := by omega) → [A; n] { v.put(i, v[j]).put(j, v[i]) }
+        theorem t<A, n: ℕ>(v: [A; n + 2], h: (swap(v, 0, 1).cast(): [A; 2 + n]) = v.cast()): swap(v, 0, 1) = v { ?g }",
+        &["\ngoal: swap(v, 0, 1) == v\n", "\n  h: Array::cast::<A, n + 2, 2 + n>(swap(v, 0, 1)) == Array::cast(v)\n"]),
     // A name that nothing has, whatever it is given.
     ("fn f(xs: Lst<Nat, 3>) → Nat { 0 }", &[":4:10: error: unknown name `Lst`\n"]),
     // A chain of an order has no sums, so the message doesn't mention them.

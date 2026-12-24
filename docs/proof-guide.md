@@ -70,6 +70,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   field builds that field, so `∃ x: Nat, P(x) ∧ Q(x)` takes three values. `(a, b)`
   is for plain pairs.
 - `∀ x, y: Nat, P(x, y)` and `∃ x, y: Nat, P(x, y)` bind several names of one type.
+- `by decide` computes the answer of a question without variables, such as `7 < 100 ∧ ¬([1, 2] = [1, 3])`. It
+  uses the test that `if` uses, and says whether the claim is false or has no test.
 - `by bv_decide` proves claims about words of a known size and about single bits:
   arithmetic, masks, shifts, slices, carries, signed and unsigned comparisons. It uses
   the hypotheses in scope and shows values for a false claim. Put
@@ -218,6 +220,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   bit, and `by rw(…)` can run out of steps.
 - `"Hi"` is a `String` and `'é'` a `Char`, with `import std::text::string;`. `b"Hi\n"` is a list of
   bytes, `List<BitVec(8)>`, and `b'H'` one byte, with `import std::data::bitvec::core;`.
+- `generate decidable_eq(Color);` after a type of your own makes `a == b`, `if a = b` and `by decide` work for its
+  values ([examples](../crates/k1-cli/tests/equality.hthr)). A field can have any type that is compared like this. If the type has parameters, a function that compares its values asks for `<A: DecEq>`.
 - `designation & := Class::method;` lets an operator work on your own types. It
   accepts `+ - * / % & | ^ << >> < <= ! && ||` and a few more.
 

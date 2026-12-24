@@ -7,28 +7,30 @@
 //     4:      i = i + 1
 //         }
 //     5:  return s
+//
+// workaround: [[set-literal-as-first-argument]]. `[0, 1]` will do for `FinSet::of([0, 1])`, and `Code { … }` for `Code<ℕ, ℕ> { … }`.
 import self::live;
 import self::loop;
 import self::component;
 import self::dominator_tree;
 import self::ways;
 
-fn edges → FinSet<Pair<ℕ, ℕ>> { FinSet::of([(0, 1), (1, 2), (2, 3), (3, 3), (3, 4), (4, 1), (1, 5)]) }
+fn edges → FinSet<Pair<ℕ, ℕ>> { [(0, 1), (1, 2), (2, 3), (3, 3), (3, 4), (4, 1), (1, 5)] }
 
-fn graph → Graph<ℕ> { Graph::of(FinSet::of([0, 1, 2, 3, 4, 5]), λ a b => edges.has((a, b))) }
+fn graph → Graph<ℕ> { Graph::of(FinSet::of([0, 1, 2, 3, 4, 5]), λ a b => (a, b) ∈ edges) }
 
 // Which nodes can be reached. The proof is a computation, and what it means is
 // `Reaches`, a claim about paths.
-theorem from_three: graph.reach(3) = FinSet::of([1, 2, 3, 4, 5]) { Refl() }
+theorem from_three: graph.reach(3) = [1, 2, 3, 4, 5] { Refl() }
 
-theorem end_from_start: Reaches(graph, 0, 5) { (graph.has_reach(0, 5)).mp(Refl()) }
+theorem end_from_start: Reaches(graph, 0, 5) { graph.has_reach(0, 5).mp(Refl()) }
 
-theorem no_way_back: ¬Reaches(graph, 5, 0) { λ way => impossible_ft((graph.has_reach(5, 0)).mpr(way)) }
+theorem no_way_back: ¬Reaches(graph, 5, 0) { λ way => impossible_ft(graph.has_reach(5, 0).mpr(way)) }
 
 // The order in which a compiler looks at the nodes.
 theorem order: graph.reverse_postorder(0) = [0, 1, 5, 2, 3, 4] { Refl() }
 
-theorem has_cycles: ¬Acyclic(graph) { (Acyclic::test(g := graph)).reflects.right(Refl()) }
+theorem has_cycles: ¬Acyclic(graph) { Acyclic::test(g := graph).reflects.right(Refl()) }
 
 // Seen from far enough away, there are none: 0, then the circle, then 5.
 theorem parts: graph.condensed().topological_order() = [0, 1, 5] { Refl() }
@@ -36,14 +38,14 @@ theorem parts: graph.condensed().topological_order() = [0, 1, 5] { Refl() }
 // Every path to 2 or 4 or 5 goes through 1, and every path to 4 through 3 as well.
 theorem dominators: graph.dominator_tree(0) = FinMap::of([(1, 0), (2, 1), (3, 2), (4, 3), (5, 1)]) { Refl() }
 
-theorem circle: graph.component(3) = FinSet::of([1, 2, 3, 4]) { Refl() }
+theorem circle: graph.component(3) = [1, 2, 3, 4] { Refl() }
 
 // Two loops, the one of node 3 inside the one of node 1.
-theorem loop_heads: graph.heads(0) = FinSet::of([1, 3]) { Refl() }
+theorem loop_heads: graph.heads(0) = [1, 3] { Refl() }
 
-theorem outer: graph.loop(0, 1) = FinSet::of([1, 2, 3, 4]) { Refl() }
+theorem outer: graph.loop(0, 1) = [1, 2, 3, 4] { Refl() }
 
-theorem inner: graph.loop(0, 3) = FinSet::of([3]) { Refl() }
+theorem inner: graph.loop(0, 3) = [3] { Refl() }
 
 theorem depths: map([0, 1, 2, 3, 4, 5], graph.depth(0)) = [0, 1, 1, 2, 1, 0] { Refl() }
 
@@ -57,40 +59,40 @@ fn n → ℕ { 2 }
 fn s → ℕ { 3 }
 
 fn code → Code<ℕ, ℕ> {
-    Code {
+    Code<ℕ, ℕ> {
         graph: graph,
         reads: λ a => match a {
-            1 => FinSet::of([i, n]),
-            2 => FinSet::of([s, i]),
-            3 => FinSet::of([j, n]),
-            4 => FinSet::of([i]),
-            5 => FinSet::of([s]),
-            _ => FinSet::empty,
+            1 => [i, n],
+            2 => [s, i],
+            3 => [j, n],
+            4 => [i],
+            5 => [s],
+            _ => [],
         },
         writes: λ a => match a {
-            0 => FinSet::of([i]),
-            2 => FinSet::of([s, j]),
-            3 => FinSet::of([j]),
-            4 => FinSet::of([i]),
-            _ => FinSet::empty,
+            0 => [i],
+            2 => [s, j],
+            3 => [j],
+            4 => [i],
+            _ => [],
         },
     }
 }
 
 // Before node 2, `j` isn't live, because node 2 writes it and doesn't read it.
-theorem before_the_body: code.live().at(2) = FinSet::of([i, n, s]) { Refl() }
+theorem before_the_body: code.live().at(2) = [i, n, s] { Refl() }
 
-theorem in_the_inner_loop: code.live().at(3) = FinSet::of([i, j, n, s]) { Refl() }
+theorem in_the_inner_loop: code.live().at(3) = [i, j, n, s] { Refl() }
 
 // Nobody has set `n` and `s` before the start, so they are live there.
-theorem at_the_start: code.live().at(0) = FinSet::of([n, s]) { Refl() }
+theorem at_the_start: code.live().at(0) = [n, s] { Refl() }
 
-theorem at_the_end: code.live().at(5) = FinSet::of([s]) { Refl() }
+theorem at_the_end: code.live().at(5) = [s] { Refl() }
 
 // Tasks that wait for others: 4 has to be done before 0 and 1, and so on.
 fn tasks → Graph<ℕ> {
-    let before := FinSet::of([(4, 0), (4, 1), (0, 2), (1, 2), (3, 1)]);
-    Graph::of(FinSet::of([0, 1, 2, 3, 4]), λ a b => before.has((a, b)))
+    let before: FinSet<Pair<ℕ, ℕ>> := [(4, 0), (4, 1), (0, 2), (1, 2), (3, 1)];
+    Graph::of(FinSet::of([0, 1, 2, 3, 4]), λ a b => (a, b) ∈ before)
 }
 
 theorem one_after_the_other: tasks.topological_order() = [4, 3, 1, 0, 2] { Refl() }
@@ -99,15 +101,15 @@ theorem one_after_the_other: tasks.topological_order() = [4, 3, 1, 0, 2] { Refl(
 // and Kennedy, with 2 and 3 exchanged. Only node 6 dominates others. The first round of the
 // algorithm leaves 2 below 4, and the second one moves it up.
 fn entries → Graph<ℕ> {
-    let edges := FinSet::of([(6, 5), (6, 4), (5, 1), (4, 3), (4, 2), (1, 3), (3, 1), (3, 2), (2, 3)]);
-    Graph::of(FinSet::of([1, 2, 3, 4, 5, 6]), λ a b => edges.has((a, b)))
+    let edges: FinSet<Pair<ℕ, ℕ>> := [(6, 5), (6, 4), (5, 1), (4, 3), (4, 2), (1, 3), (3, 1), (3, 2), (2, 3)];
+    Graph::of(FinSet::of([1, 2, 3, 4, 5, 6]), λ a b => (a, b) ∈ edges)
 }
 
 theorem all_below_six: entries.dominator_tree(6) = FinMap::of([(1, 6), (2, 6), (3, 6), (4, 6), (5, 6)]) { Refl() }
 
-theorem no_heads: entries.heads(6) = FinSet::empty { Refl() }
+theorem no_heads: entries.heads(6) = [] { Refl() }
 
-theorem still_a_circle: entries.component(1) = FinSet::of([1, 2, 3]) { Refl() }
+theorem still_a_circle: entries.component(1) = [1, 2, 3] { Refl() }
 
 // Four towns with a road between each two. The road between `a` and `b` costs `a + b`.
 fn roads → Weighted<ℕ> {

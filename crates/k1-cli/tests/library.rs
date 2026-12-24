@@ -1,7 +1,7 @@
 //! The whole library, checked by the small kernel too, one that shares no code
 //! with the fast one (docs/trust-base.md).
 use heather_k1::{Decl, wire};
-use heather_k1_modules::{Build, build_files, files};
+use heather_k1_modules::{Build, Symbol, build_files, files};
 use std::{collections::{BTreeMap, BTreeSet}, fs, io::Write, path::{Path, PathBuf}, process::Command};
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
@@ -80,9 +80,12 @@ fn replay(name: &str, build: &Build, skip: &[&str], steps: u64) {
     let ids = text.split("\"unfinished\":[").nth(1).unwrap().split(']').next().unwrap();
     let skip: Vec<_> = skip.iter().map(|path| path.replace('/', "::")).collect();
     let skipped = |module: &str| skip.iter().any(|s| module.strip_prefix(s.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with("::")));
-    let all: BTreeSet<_> = linked.symbols.iter().map(|s| format!("{}::{}", s.module, s.name)).collect();
-    let unfinished: BTreeSet<_> = ids.split(", ").filter(|id| !id.is_empty()).map(|id| linked.symbols[id.parse::<usize>().unwrap()])
-        .filter(|s| !skipped(&s.module)).map(|s| format!("{}::{}", s.module, s.name)).collect();
+    // An instance without a name has a number, which changes with each declaration
+    // that is written above it. So all of a module stand on one line.
+    let named = |s: &Symbol| format!("{}::{}", s.module, if s.name.starts_with("$instance") { "$instance" } else { s.name.as_str() });
+    let all: BTreeSet<_> = linked.symbols.iter().map(named).collect();
+    let unfinished: BTreeSet<_> = ids.split(", ").filter(|id| !id.is_empty()).map(|id| &linked.symbols[id.parse::<usize>().unwrap()])
+        .filter(|s| !skipped(&s.module)).map(named).collect();
     let new: Vec<_> = unfinished.difference(&list.names).cloned().collect();
     let (absent, there): (Vec<_>, Vec<_>) = list.names.iter().partition(|name| !all.contains(*name));
     let done = there.iter().filter(|name| !unfinished.contains(**name)).count();
@@ -118,7 +121,7 @@ const RESULTS: &[(&str, &str, &str)] = &[
         round_real_correct round_quot_correct round_rat_correct fproject_correct op_add_projects op_mul_projects \
         op_fma_projects op_div_projects"),
     ("cost", "std::cost", "merge_sort_comparisons merge_sort_counted perm_merge_sort sorted_merge_sort stable_merge_sort \
-        merge_sort_is_sort search_questions search_finds push_all_copies count_to_flips \
+        merge_sort_is_sort search_questions search_finds search_needs search_is_halves push_all_copies count_to_flips \
         euclid_rounds UnionFind::find_in_log2_steps Recurrence::top_heavy Recurrence::balanced Recurrence::bottom_heavy \
         OrderedField::harmonic_le_log2 Int::square_not_n_log2 Loop::watched_result"),
     ("category", "std::category", "op_op recover_unit recover_forth interchange pullback_cancel_right inverse_unique \
@@ -172,10 +175,11 @@ fn mathematics_in_the_small_kernel() { check("mathematics", &MATHEMATICS, &[], A
 fn category_theory_in_the_small_kernel() { check("category", &["std/category"], &[], ALL_STEPS) }
 
 /// `std/cost/native` is about the code that the compiler makes, and
-/// `lib/native` isn't checked here either.
+/// `lib/native` isn't checked here either. The last three are imports, which the
+/// rest of `std` checks.
 #[test]
 fn costs_in_the_small_kernel() {
-    let others: Vec<_> = MATHEMATICS.into_iter().chain(["std/cost/native"]).collect();
+    let others: Vec<_> = MATHEMATICS.into_iter().chain(["std/cost/native", "std/data", "std/finite", "std/graph"]).collect();
     check("cost", &["std/cost"], &others, 20_000_000)
 }
 

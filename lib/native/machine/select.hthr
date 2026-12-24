@@ -36,11 +36,13 @@ import self::ins;
 import self::words;
 import self::sequence;
 import self::facts;
+import self::multiply;
 import self::high;
 import self::divide;
 import self::dividing;
 import self::constants;
 import self::names;
+import self::lanes::code;
 import self::ahead;
 
 namespace Native {
@@ -69,6 +71,8 @@ namespace Native {
         changed(size: Arg),
         // What a thing from outside is after this many changes.
         thing(k: Lent, version: Nat),
+        // Lanes in these registers. If they are bits, each takes this width and is all ones or all zeros.
+        lanes(r: Spread::Registers, lane: Width),
         // Nothing is known.
         gone
     }
@@ -201,6 +205,20 @@ namespace Native {
             buffer(b) => b.size,
             changed(a) => a,
             _ => zero_arg()
+        }
+    }
+
+    fn is_lanes(d: Desc) → Bool {
+        match d {
+            lanes(_, _) => true,
+            _ => false
+        }
+    }
+
+    fn registers_of(d: Desc) → Spread::Registers {
+        match d {
+            lanes(r, _) => r,
+            _ => Spread::from_(0)
         }
     }
 
@@ -347,6 +365,45 @@ namespace Native {
     // A longer word is the same word, if it is clear there already.
     fn must_clear(v, w: Width, d: Desc) → Bool { and_then(narrower(v, w), narrower(v, high_of(d))) }
 
+    // Where neighbours in a buffer are. If the place is known and one of the registers is too far for
+    // its address, the place goes to a register.
+    fn lanes_place(w: Width, p, i: Arg, count: Nat) → At {
+        let near := place_in(w, p, i);
+        way(Spread::reaches(near, count), near, At::mk(p, Some((i, scale_of(w))), BitVec::ofNat(0)))
+    }
+
+    // An operation on `m` lanes, from word `n` on.
+    fn choose_lanes(m: Nat, o: LaneOp, at_: Nat → Desc, n: Nat) → Chosen {
+        match o {
+            each_lane(k, w) => {
+                let a := registers_of(at_(0));
+                let b := registers_of(at_(1));
+                let count := registers_for(m, w);
+                match Spread::lane_op(k, w) {
+                    None => just(false, Desc::gone, n),
+                    Some(o) => Chosen::mk(and_then(Spread::whole(m, w), and_then(and_then(is_lanes(at_(0)), Spread::low_registers(a, count, n)), and_then(is_lanes(at_(1)), Spread::low_registers(b, count, n)))), Spread::both_code(o, a, b, n, count), Desc::lanes(Spread::from_(n), w), n + 2 * count, Nil)
+                }
+            },
+            every_lane(w) => Chosen::mk(and_then(Spread::whole(m, w), is_word(at_(0))), Spread::all_code(w, word_arg(at_(0)), n), Desc::lanes(Spread::Registers::mk(Spread::all_place(w, n), 0), w), Spread::all_place(w, n) + 2, Nil),
+            load_lanes(w) => {
+                let p := buf_of(at_(0)).ptr;
+                let i := word_arg(at_(1));
+                let count := registers_for(m, w);
+                let r := lanes_place(w, p, i, count);
+                Chosen::mk(and_then(Spread::whole(m, w), and_then(Spread::reaches(r, count), and_then(and_then(is_buffer(at_(0)), arg_below(p, n)), and_then(is_word(at_(1)), arg_below(i, n))))), Spread::load_code(r, n, count), Desc::lanes(Spread::from_(n), w), n + 2 * count, Nil)
+            },
+            fold_lanes(k, w) => {
+                let a := registers_of(at_(0));
+                let count := registers_for(m, w);
+                let t := Spread::halvings(count)(count);
+                match Spread::adds_up(k, w) {
+                    None => just(false, Desc::gone, n),
+                    Some(o) => Chosen::mk(and_then(Spread::whole(m, w), and_then(same(Spread::doubled(t), count), and_then(is_lanes(at_(0)), Spread::low_registers(a, count, n)))), Spread::together_code(o, w, t, a, n), Desc::word(Arg::at_(Spread::together_place(w, t, n))), Succ(Spread::together_place(w, t, n)), Nil)
+                }
+            }
+        }
+    }
+
     // The address `r` in a new word, and then `c`, which uses that word.
     fn there_first(r: At, n: Nat, c: Chosen) → Chosen { c with { code = Cons(WordIns::def(n, WordOp::address(r)), c.code) } }
 
@@ -356,6 +413,17 @@ namespace Native {
     fn load_from(ok: Bool, w: Width, r: At, n: Nat) → Chosen { word_is(ok, n, WordOp::load(size_of(w), r)) }
 
     fn store_to(ok: Bool, w: Width, r: At, x: Arg, d: Desc, n: Nat, ws: List<Nat>) → Chosen { Chosen::mk(ok, [WordIns::store(size_of(w), r, x)], d, n, ws) }
+
+    // A product. With some constants it is an address or two.
+    fn multiply_by(ok: Bool, w: Width, x, y: Arg, n: Nat, p: Option<Steps>) → Chosen {
+        match p {
+            None => word_is(ok, n, WordOp::times(work_up(w), x, y)),
+            Some(p) => match p.second {
+                None => word_is(ok, n, WordOp::address(with_multiple(x, p.first))),
+                Some(t) => there_first(with_multiple(x, p.first), n, word_is(ok, n + 1, WordOp::address(with_multiple(Arg::at_(n), t))))
+            }
+        }
+    }
 
     // `ahead` says whether an address is worked out before it is used (`self::ahead`). `can` says
     // through which buffers a store may go, and `touch` which numbers may mean the same one.
@@ -370,7 +438,7 @@ namespace Native {
             // It isn't computed from words. `with_constant` has it.
             data(_, _) => just(false, Desc::gone, n),
             arith(k, w) => match k {
-                times => word_is(two, n, WordOp::times(work_up(w), x, y)),
+                times => multiply_by(two, w, x, y, n, steps_of(y)),
                 _ => word_is(two, n, WordOp::alu(alu_of(k), work_size(w), x, y))
             },
             unary(k, w) => match k {
@@ -412,7 +480,8 @@ namespace Native {
             },
             size(_) => just(has_size(at_(0)), Desc::word(size_arg(at_(0))), n),
             prefix(_) => just(and_then(is_buffer(at_(0)), is_word(at_(1))), Desc::buffer(first_part(buf_of(at_(0)), y)), n),
-            suffix(w) => second_part(and_then(is_buffer(at_(0)), is_word(at_(1))), w, buf_of(at_(0)), y, n)
+            suffix(w) => second_part(and_then(is_buffer(at_(0)), is_word(at_(1))), w, buf_of(at_(0)), y, n),
+            lanes(m, o) => choose_lanes(m, o, at_, n)
         }
     }
 }
@@ -450,7 +519,11 @@ namespace Native {
             bit => Desc::held(Arg::at_(base)),
             owning(_) => Desc::gone,
             buffer(_) => Desc::buffer(Buf::mk(Arg::at_(base), Arg::at_(base + 1), first_area(areas), version_of(now, first_area(areas)))),
-            thing(k) => Desc::thing(k, version_of(now, Lent::area(k)))
+            thing(k) => Desc::thing(k, version_of(now, Lent::area(k))),
+            lanes(_, k) => match k {
+                word(w) => Desc::lanes(Spread::from_(base), w),
+                bit => Desc::gone
+            }
         }
     }
 
@@ -526,6 +599,14 @@ namespace Native {
                     thing(_) => {
                         let r := more(later, base + 0, n);
                         Sent::mk(and_then(is_thing(at_(0)), r.ok), r.code, r.moves, r.next)
+                    },
+                    lanes(m, k) => match k {
+                        word(w) => {
+                            let count := registers_for(m, w);
+                            let r := more(later, base + 2 * count, n);
+                            Sent::mk(and_then(is_lanes(at_(0)), r.ok), r.code, append(Spread::lane_moves(registers_of(at_(0)), base, count)(0), r.moves), r.next)
+                        },
+                        bit => Sent::mk(false, Nil, Nil, n)
                     }
                 }
             }
@@ -771,6 +852,19 @@ namespace Native {
         }
     }
 
+    // Every way to return has a label, and so far that is all that is seen. But a store counts
+    // too if the program ends before anything returns. So the label after all others, which
+    // no code goes to, hears of each store.
+    fn seen_ever(l: Nat, ws: List<Nat>) → Seen() {
+        match l {
+            Zero => [Some(Exit::mk(Nil, ws))],
+            Succ(_) with (rest) => Cons(None, rest)
+        }
+    }
+
+    // First `ws` change, and then comes the rest. `l` is the number of labels.
+    fn seen_changing(l: Nat, ws: List<Nat>, seen: Seen()) → Seen() { seen_either(seen_after(ws, seen))(seen_ever(l, ws)) }
+
     fn is_store(o: Op) → Bool {
         match o {
             store(_) => true,
@@ -853,7 +947,7 @@ namespace Native {
             set(outs, ts, o, xs, _) with (rest) => λ ds names k => {
                 let area := first_area(areas_of(takes(o), ds)(xs));
                 let r := rest(Table::push(ds, Desc::buffer(Buf::mk(zero_arg(), zero_arg(), area, 0))), names, k);
-                way(is_store(o), seen_after(contacts(names, area), r), r)
+                way(is_store(o), seen_changing(len(outs), contacts(names, area), r), r)
             },
             branch(outs, ts, c, _, _) with (left_, right_) => λ ds names k => seen_either(left_(ds, names, k))(right_(ds, names, k)),
             block(outs, ts, us, _, _) with (first, then) => λ ds names k => {
@@ -871,7 +965,7 @@ namespace Native {
             call(outs, ts, f, xs, ls) => λ ds names k => {
                 let areas := numbered(areas_of(f.params, ds)(xs));
                 let it := sums(f);
-                seen_after(all_contacts(names, areas, it.wrote), see_routes(names, k, areas, f.ways)(ls, it.back))
+                seen_changing(len(outs), all_contacts(names, areas, it.wrote), see_routes(names, k, areas, f.ways)(ls, it.back))
             }
         }
     }
@@ -911,6 +1005,14 @@ namespace Native {
     }
 
     fn may_through(few: Nat, may: Nat → Bool, names: Names(), b: Nat) → Bool { all_may(few, may, Cons(b, near_of(names, b))) }
+
+    // Tables of constants have the number 0, and nothing may change them. That is up to the
+    // author. The callers know of each other buffer that a routine changes (`agrees`).
+    fn not_table(a: Nat) → Bool { Bool::not(same(a, 0)) }
+
+    fn store_may(few: Nat, may: Nat → Bool, names: Names(), o: Op, d: Desc) → Bool { way(is_store(o), may_through(few, may, names, (buf_of(d)).area), true) }
+
+    fn needs(b: Bool, x: Picked) → Picked { Picked::mk(x.ok, and_then(b, x.fits), x.code, x.wrote) }
 
     fn all_within(xs, ys: List<Nat>) → Bool {
         match xs {
@@ -1014,6 +1116,12 @@ namespace Native {
         and_then(all_may_through(few, may, c.names, numbered(c.areas), wrote), all_apart(c.names, numbered(c.areas), wrote))
     }
 
+    // An author can see both of these: a table of constants that would change, and two buffers
+    // that may be the same.
+    fn call_apart(few: Nat, sums: Routine → Summary, c: Call) → Bool { call_fits(few, not_table, sums, c) }
+
+    fn call_may(few: Nat, may: Nat → Bool, sums: Routine → Summary, c: Call) → Bool { all_may_through(few, may, c.names, numbered(c.areas), (sums(c.f)).wrote) }
+
     // ## Tables of constants
     struct Constant {
         size: Nat,
@@ -1074,7 +1182,7 @@ namespace Native {
     fn select_code({ outs: Ways() }, { ts: Scope() }, sums: Routine → Summary, few: Nat, may: Nat → Bool, all: List<BitVec(8)>, c: Native::Code(outs, ts)) → Ahead → Nat → Nat → Names() → Table<Desc> → Versions() → (Nat → Way) → Picked {
         match c {
             jump(outs, ts, us, l, xs) => λ ahead n k names ds now ways => go_to(names, us, l, place_descs(us, ds, now)(xs), ways(label_number(l)), n),
-            set(outs, ts, o, xs, _) with (rest) => λ ahead n k names ds now ways => with_op(constant_of(o), choose_op(is_ahead(ahead, o, spot_of(o)(xs)), may_through(few, may, names), contacts(names), o, place_descs(takes(o), ds, now)(xs), now, n), all, n, ds, now, λ n ds now => rest(ahead, n, k, names, ds, now, ways)),
+            set(outs, ts, o, xs, _) with (rest) => λ ahead n k names ds now ways => needs(store_may(few, may, names, o, place_descs(takes(o), ds, now)(xs)(0)), with_op(constant_of(o), choose_op(is_ahead(ahead, o, spot_of(o)(xs)), may_through(few, not_table, names), contacts(names), o, place_descs(takes(o), ds, now)(xs), now, n), all, n, ds, now, λ n ds now => rest(ahead, n, k, names, ds, now, ways))),
             branch(outs, ts, c, _, _) with (left_, right_) => λ ahead n k names ds now ways => two_ways(desc_at(ds, now, c.n), left_(ahead, n, k, names, ds, now, ways), right_(ahead, n, k, names, ds, now, ways)),
             block(outs, ts, us, first, _) with (one, two) => λ ahead n k names ds now ways => {
                 let m := after_params(us)(n);
@@ -1109,8 +1217,8 @@ namespace Native {
                 let c := WordCall::mk(Call::mk(f, sent, names, k), n, x.next);
                 let from := x.next + results_from(f.ways);
                 let then := take_routes(names, k, numbered(sent), f.ways)(ls, 0, it.back, x.next, from, x.next + results_count(f), ways);
-                let ok := and_then(call_fits(few, may, sums, c.c), and_then(leb(len(f.ways), pow(2, 32)), then.ok));
-                hand_over(x, Picked::mk(ok, then.fits, Native::Flow::run(Step::call(c), then.code), marks_after(all_contacts(names, numbered(sent), it.wrote), then.wrote)))
+                let ok := and_then(call_apart(few, sums, c.c), and_then(leb(len(f.ways), pow(2, 32)), then.ok));
+                hand_over(x, Picked::mk(ok, and_then(call_may(few, may, sums, c.c), then.fits), Native::Flow::run(Step::call(c), then.code), marks_after(all_contacts(names, numbered(sent), it.wrote), then.wrote)))
             }
         }
     }

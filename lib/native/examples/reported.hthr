@@ -1,0 +1,37 @@
+import std::word;
+import std::data::list::buffer;
+import native::native::{ Native };
+import native::read;
+import native::forms;
+import native::machine::parts;
+import native::optimize::program;
+import native::optimize::standard;
+import native::optimize::report;
+import self::division;
+import self::loops;
+
+// What the compiler says that it did. `heather build --report` prints these lines, with the place
+// in the source and the names of its variables. Here `v4` is the value at place 4.
+
+namespace Native {
+    namespace Examples {
+        // The first rule brings a division, and the second replaces that one.
+        theorem below_second_steps: Optimize::Report::steps(usual_rules, [b"x"], part(below_second_native)) = [
+            b"`x / 1000000000` is `high_product((x >> 9), 38685626227668134) >> 12` by the rule `Native::Optimize::Reciprocal::high_rules`",
+            b"`x % 1000000000` is `x - (1000000000 * (x / 1000000000))` by the rule `Native::Optimize::Standard::rem_known`"
+        ]
+        { Refl() }
+
+        theorem scaled_steps: Optimize::Report::steps(usual_rules, [b"xs", b"n", b"a", b"b"], part(scaled_native)) = [
+            b"`b == 0` is computed once, before the loop",
+            b"`a / b` is computed once, before the loop",
+            b"there is a loop for each answer to `b == 0`"
+        ]
+        { Refl() }
+
+        // The product `k * 32` isn't mentioned, since nothing needs it any more.
+        theorem column_sum_steps_said: Optimize::Report::steps(usual_rules, [b"xs", b"j"], part(column_sum_native)) = [b"`(v5 * 32) + j` goes from one round to the next, with a sum in each"] { Refl() }
+
+        theorem four_products_steps: Optimize::Report::steps(usual_rules, [b"xs", b"ys"], part(four_products_native)) = [b"the loop has 4 rounds, which are written out"] { Refl() }
+    }
+}

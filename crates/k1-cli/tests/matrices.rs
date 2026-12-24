@@ -12,7 +12,7 @@ fn matrices_are_written_as_in_a_book() {
 
 /// The matrices of the library, from a file that imports them.
 const IMPORTED: &str = "import std::linear;
-theorem steps<K: Semiring>({ m, n, p, q, r: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>, C: Matrix<p, q, K>, D: Matrix<q, r, K>):
+theorem steps<K: Semiring>({ m, n, p, q, r: ℕ }, A: Matrix<K, m, n>, B: Matrix<K, n, p>, C: Matrix<K, p, q>, D: Matrix<K, q, r>):
     A * B * C * D ≈ A * (B * (C * D))
 {
     calc {
@@ -20,9 +20,9 @@ theorem steps<K: Semiring>({ m, n, p, q, r: ℕ }, A: Matrix<m, n, K>, B: Matrix
         ≈ A * (B * (C * D)) := Matrix::mul_assoc(_, _, _),
     }
 }
-theorem inside<K: Semiring>({ m, n: ℕ }, A: Matrix<m, n, K>, B, C: Matrix<n, n, K>, h: B ≈ C): A * B ≈ A * C { by rw(h) }
+theorem inside<K: Semiring>({ m, n: ℕ }, A: Matrix<K, m, n>, B, C: Matrix<K, n, n>, h: B ≈ C): A * B ≈ A * C { by rw(h) }
 // One step is the other way round.
-theorem both_ways<K: Semiring>({ m, n: ℕ }, A, B, C, D: Matrix<m, n, K>, h: A ≈ B, g: C ≈ B, e: C = D): A ≈ D {
+theorem both_ways<K: Semiring>({ m, n: ℕ }, A, B, C, D: Matrix<K, m, n>, h: A ≈ B, g: C ≈ B, e: C = D): A ≈ D {
     calc { A ≈ B := h, C ≈ B := g, C = D := e }
 }
 ";

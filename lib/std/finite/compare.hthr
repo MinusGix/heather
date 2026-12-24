@@ -1,6 +1,6 @@
 // Types whose values can be compared. `Order` says what `<` and `<=` mean, also
 // for the real numbers, where nothing decides them. `Compare` adds that one can
-// find out, so `if x <= y` and `if x = y` work for any `<A: Compare>`.
+// find out, so `if x < y`, `if x <= y` and `if x = y` work for any `<A: Compare>`.
 //
 // Finite sets, multisets and maps ask it of their elements and keys. A type gets
 // it from `Compare::of`, with a proof that says which of `x < y`, `x = y` and
@@ -19,14 +19,14 @@ class Compare<A: Order> {
 }
 
 namespace Compare<A: Compare> {
-    fn is_le(x, y: A) → Bool { (A.le_decide(x, y)).bit }
+    fn is_le(x, y: A) → Bool { A.le_decide(x, y).bit }
 
-    fn is_eq(x, y: A) → Bool { (A.eq_decide(x, y)).bit }
+    fn is_eq(x, y: A) → Bool { A.eq_decide(x, y).bit }
 
     // `if x <= y` and `if x = y` for any `A`. They compute what the two above say.
-    inst fn le_test({ x, y: A }) → Decide<x <= y> { Decide::mk((A.le_decide(x, y)).dec, is_le(x, y), (A.le_decide(x, y)).reflects) }
+    inst fn le_test({ x, y: A }) → Decide<x <= y> { Decide::mk(A.le_decide(x, y).dec, is_le(x, y), A.le_decide(x, y).reflects) }
 
-    inst fn eq_test({ x, y: A }) → Decide<x = y> { Decide::mk((A.eq_decide(x, y)).dec, is_eq(x, y), (A.eq_decide(x, y)).reflects) }
+    inst fn eq_test({ x, y: A }) → Decide<x = y> { Decide::mk(A.eq_decide(x, y).dec, is_eq(x, y), A.eq_decide(x, y).reflects) }
 
     theorem lt_of_not_le({ x, y: A }, h: ¬(x <= y)): y < x {
         match A.compare(x, y) {
@@ -37,9 +37,21 @@ namespace Compare<A: Compare> {
     }
 
     theorem le_or_lt(x, y: A): x <= y ∨ y < x {
-        match (A.le_decide(x, y)).dec {
+        match A.le_decide(x, y).dec {
             Inl(le) => Inl(le),
             Inr(no) => Inr(lt_of_not_le(no)),
+        }
+    }
+
+    // `if x < y` asks for `y <= x`.
+    inst fn lt_test({ x, y: A }) → Decide<x < y> {
+        Decide {
+            dec: match A.le_decide(y, x).dec {
+                Inl(back) => Inr(A.not_lt_of_le(back)),
+                Inr(no) => Inl(lt_of_not_le(no)),
+            },
+            bit: ! is_le(y, x),
+            reflects: ⟨λ yes => lt_of_not_le(A.le_decide(y, x).reflects.right(Bool::not_true_iff(_).mp(yes))), λ no => A.not_lt_of_le(A.le_decide(y, x).reflects.left(Bool::not_false_iff(_).mp(no)))⟩,
         }
     }
 
@@ -61,12 +73,12 @@ namespace Compare<A: Compare> {
 
     // What the tests say, as facts for `ground`: `by ground(A.eq_bit(x, y))` knows
     // in each branch of `if x = y` whether they are equal.
-    theorem eq_bit(x, y: A): (is_eq(x, y) = true → x = y) ∧ (is_eq(x, y) = false → ¬(x = y)) {
-        ⟨(A.eq_decide(x, y)).reflects.left, (A.eq_decide(x, y)).reflects.right⟩
+    theorem eq_bit(x, y: A): (is_eq(x, y) → x = y) ∧ (is_eq(x, y) = false → ¬(x = y)) {
+        ⟨A.eq_decide(x, y).reflects.left, A.eq_decide(x, y).reflects.right⟩
     }
 
-    theorem le_bit(x, y: A): (is_le(x, y) = true → x <= y) ∧ (is_le(x, y) = false → y < x) {
-        ⟨(A.le_decide(x, y)).reflects.left, λ e => lt_of_not_le((A.le_decide(x, y)).reflects.right(e))⟩
+    theorem le_bit(x, y: A): (is_le(x, y) → x <= y) ∧ (is_le(x, y) = false → y < x) {
+        ⟨A.le_decide(x, y).reflects.left, λ e => lt_of_not_le(A.le_decide(x, y).reflects.right(e))⟩
     }
 }
 
@@ -85,7 +97,7 @@ fn Decide::along<P, Q>(same: P ↔ Q, test: Decide<P>) → Decide<Q> {
 }
 
 theorem Decide::says<P>(inst test: Decide<P>): (if P { true } else { false }) = true ↔ P {
-    ⟨λ h => if p: P { p } else { impossible_ft(trans(_, _, _, sym(_, _, Condition::skipped(p)), h)) }, λ p => Condition::taken(p)⟩
+    ⟨λ h => if p: P { p } else { impossible_ft(chain(flip(Condition::skipped(p)), h)) }, λ p => Condition::taken(p)⟩
 }
 
 theorem Order::not_le_of_lt<A: Order>({ x, y: A }, h: x < y): ¬(y <= x) { λ back => A.not_lt_of_le(back, h) }

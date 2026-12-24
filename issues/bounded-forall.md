@@ -43,7 +43,10 @@ All of the above, also with `∈`. `crates/k1-cli/tests/ranges.hthr` has it in t
 **Decided: after `∃` it knows too** (Minus, 2026-12-24, question 415). A proposal for how: the body is read with `inside: i < n` in scope. If it uses the proof, the statement is `∃ i, ∃ inside: i < n, P`. If not, it stays
 `∃ i, i < n ∧ P`, so nothing in the library changes. The proof is `⟨i, inside, h⟩` for both, and goals show `∃ i < n, P` for both.
 
-What is left besides is the library, about 230 places in three spellings.
+What is left besides is the library, about 230 places in three spellings. `lib/std/finite` and `lib/std/graph` have it, in 53 places. Two shapes stay as they were there:
+
+- Two names at once, as in `∀ a, b: V, a ∈ s → g.edge(a, b) → b ∈ s`. `∀ a ∈ s, ∀ b: V, …` is another statement, since the proof of `a ∈ s` comes before `b` in it.
+- A bound from below, `∀ a: K, k <= a → …`. There is no `∀ a >= k, …`.
 
 ## Done when
 

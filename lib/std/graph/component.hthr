@@ -8,6 +8,7 @@
 // of `g` from one component to another. It has no cycles, so its topological order lists
 // the components, each one before those that it leads to.
 export import self::topological;
+import std::core::loop;
 import std::tactic::ground;
 
 fn Connected<V: Compare>(g: Graph<V>, a, b: V) → Sort { Reaches(g, a, b) ∧ Reaches(g, b, a) }
@@ -21,9 +22,9 @@ namespace Connected<V: Compare> {
 }
 
 namespace Graph<V: Compare> {
-    fn component(g: Graph<V>, a: V) → FinSet<V> { g.reach(a).filter(λ b => g.reach(b).has(a)) }
+    fn component(g: Graph<V>, a: V) → FinSet<V> { g.reach(a).filter(λ b => a ∈ g.reach(b)) }
 
-    theorem has_component(g: Graph<V>, a, b: V): g.component(a).has(b) = true ↔ Connected(g, a, b) {
+    theorem has_component(g: Graph<V>, a, b: V): b ∈ g.component(a) ↔ Connected(g, a, b) {
         rw(FinSet::has_filter(g.reach(a), λ b => g.reach(b).has(a), b));
         let there := g.has_reach(a, b);
         let back := g.has_reach(b, a);
@@ -32,35 +33,35 @@ namespace Graph<V: Compare> {
 
     theorem component_eq(g: Graph<V>, a, b: V): g.component(a) = g.component(b) ↔ Connected(g, a, b) {
         ⟨λ same => {
-            have here: g.component(a).has(b) = true := {
+            have here: b ∈ g.component(a) := {
                 rw(same);
-                (g.has_component(b, b)).mpr(Connected::refl(g, b))
+                g.has_component(b, b).mpr(Connected::refl(g, b))
             };
-            (g.has_component(a, b)).mp(here)
+            g.has_component(a, b).mp(here)
         }, λ h => FinSet::le_antisymm(
-            λ x m => (g.has_component(b, x)).mpr(Connected::trans(Connected::sym(h), (g.has_component(a, x)).mp(m))),
-            λ x m => (g.has_component(a, x)).mpr(Connected::trans(h, (g.has_component(b, x)).mp(m))),
+            λ x m => g.has_component(b, x).mpr(Connected::trans(Connected::sym(h), g.has_component(a, x).mp(m))),
+            λ x m => g.has_component(a, x).mpr(Connected::trans(h, g.has_component(b, x).mp(m))),
         )⟩
     }
 
     // Two components are the same, or they have no node in common.
-    theorem component_apart(g: Graph<V>, a, b: V): g.component(a) = g.component(b) ∨ g.component(a) & g.component(b) = FinSet::empty {
-        if h: g.component(a).has(b) = true { Inl((g.component_eq(a, b)).mpr((g.has_component(a, b)).mp(h))) } else {
+    theorem component_apart(g: Graph<V>, a, b: V): g.component(a) = g.component(b) ∨ g.component(a) ∩ g.component(b) = [] {
+        if h: b ∈ g.component(a) { Inl(g.component_eq(a, b).mpr(g.has_component(a, b).mp(h))) } else {
             Inr(FinSet::ext(λ x => {
                 rw(FinSet::has_inter(g.component(a), g.component(b), x));
-                if m: g.component(a).has(x) = true {
-                    if k: g.component(b).has(x) = true {
-                        match h((g.has_component(a, b)).mpr(Connected::trans((g.has_component(a, x)).mp(m), Connected::sym((g.has_component(b, x)).mp(k))))) {}
+                if m: x ∈ g.component(a) {
+                    if k: x ∈ g.component(b) {
+                        by ground(h, g.has_component(a, b).mpr(Connected::trans(g.has_component(a, x).mp(m), Connected::sym(g.has_component(b, x).mp(k)))))
                     } else { by ground(k) }
                 } else { by ground(m) }
             }))
         }
     }
 
-    fn root(g: Graph<V>, a: V) → V { (g.component(a)).first(a) }
+    fn root(g: Graph<V>, a: V) → V { g.component(a).first(a) }
 
     theorem to_root(g: Graph<V>, a: V): Connected(g, a, g.root(a)) {
-        (g.has_component(a, g.root(a))).mp(FinSet::has_first((g.has_component(a, a)).mpr(Connected::refl(g, a)), a))
+        g.has_component(a, g.root(a)).mp(FinSet::has_first(g.has_component(a, a).mpr(Connected::refl(g, a)), a))
     }
 
     theorem root_eq(g: Graph<V>, a, b: V): g.root(a) = g.root(b) ↔ Connected(g, a, b) {
@@ -71,40 +72,40 @@ namespace Graph<V: Compare> {
             };
             Connected::trans(half, Connected::sym(g.to_root(b)))
         }, λ h => {
-            have same: g.component(a) = g.component(b) := (g.component_eq(a, b)).mpr(h);
-            trans(_, _, _, cong(λ s => s.first(a), _, _, same), FinSet::first_eq((g.has_component(b, b)).mpr(Connected::refl(g, b)), a, b))
+            have same: g.component(a) = g.component(b) := g.component_eq(a, b).mpr(h);
+            chain(cong(λ s => s.first(a), _, _, same), FinSet::first_eq(g.has_component(b, b).mpr(Connected::refl(g, b)), a, b))
         }⟩
     }
 
     // Whether an edge leads from the component of `r` to the one of `t`.
-    fn joins(g: Graph<V>, r, t: V) → Bool { r != t && (g.component(r)).any(λ a => (g.component(t)).any(g.edge(a))) }
+    fn joins(g: Graph<V>, r, t: V) → Bool { r != t && g.component(r).any(λ a => g.component(t).any(g.edge(a))) }
 
     fn condensed(g: Graph<V>) → Graph<V> { of(g.nodes.image(g.root), g.joins) }
 
-    theorem joins_iff(g: Graph<V>, r, t: V): g.joins(r, t) = true ↔ ¬(r = t) ∧ (∃ a, b: V, Connected(g, r, a) ∧ g.edge(a, b) = true ∧ Connected(g, t, b)) {
-        let from := FinSet::any_iff(g.component(r), λ a => (g.component(t)).any(g.edge(a)));
+    theorem joins_iff(g: Graph<V>, r, t: V): g.joins(r, t) ↔ ¬(r = t) ∧ (∃ a, b: V, Connected(g, r, a) ∧ g.edge(a, b) ∧ Connected(g, t, b)) {
+        let from := FinSet::any_iff(g.component(r), λ a => g.component(t).any(g.edge(a)));
         ⟨λ h => {
             let ⟨a, m, next⟩ := from.mp(by ground(h));
-            let ⟨b, n, e⟩ := (FinSet::any_iff(g.component(t), g.edge(a))).mp(next);
-            ⟨λ same => by ground(h, V.eq_bit(r, t), same), a, b, (g.has_component(r, a)).mp(m), e, (g.has_component(t, b)).mp(n)⟩
+            let ⟨b, n, e⟩ := FinSet::any_iff(g.component(t), g.edge(a)).mp(next);
+            ⟨λ same => by ground(h, V.eq_bit(r, t), same), a, b, g.has_component(r, a).mp(m), e, g.has_component(t, b).mp(n)⟩
         }, λ h => {
             let ⟨other, a, b, m, e, n⟩ := h;
-            by ground(V.eq_bit(r, t), other, from.mpr(⟨a, (g.has_component(r, a)).mpr(m), (FinSet::any_iff(g.component(t), g.edge(a))).mpr(⟨b, (g.has_component(t, b)).mpr(n), e⟩)⟩))
+            by ground(V.eq_bit(r, t), other, from.mpr(⟨a, g.has_component(r, a).mpr(m), FinSet::any_iff(g.component(t), g.edge(a)).mpr(⟨b, g.has_component(t, b).mpr(n), e⟩)⟩))
         }⟩
     }
 
-    theorem joins_of_edge(g: Graph<V>, r, t: V, h: g.condensed().edge(r, t) = true): g.joins(r, t) = true {
-        have e: (of(g.nodes.image(g.root), g.joins)).edge(r, t) = true := h;
+    theorem joins_of_edge(g: Graph<V>, r, t: V, h: g.condensed().edge(r, t)): g.joins(r, t) {
+        have e: of(g.nodes.image(g.root), g.joins).edge(r, t) := h;
         rw(edge_of(g.nodes.image(g.root), g.joins, r, t)) in e;
         by ground(e)
     }
 
-    theorem edge_condensed(g: Graph<V>, r, t: V, h: g.condensed().edge(r, t) = true): Reaches(g, r, t) {
-        let ⟨_, a, b, m, e, n⟩ := (g.joins_iff(r, t)).mp(g.joins_of_edge(r, t, h));
+    theorem edge_condensed(g: Graph<V>, r, t: V, h: g.condensed().edge(r, t)): Reaches(g, r, t) {
+        let ⟨_, a, b, m, e, n⟩ := g.joins_iff(r, t).mp(g.joins_of_edge(r, t, h));
         Reaches::trans(m.left, Reaches::trans(Reaches::edge(e), n.right))
     }
 
-    theorem to_condensed(g: Graph<V>, { a, b: V }, h: g.edge(a, b) = true): Reaches(g.condensed(), g.root(a), g.root(b)) {
+    theorem to_condensed(g: Graph<V>, { a, b: V }, h: g.edge(a, b)): Reaches(g.condensed(), g.root(a), g.root(b)) {
         if same: g.root(a) = g.root(b) {
             rw(same);
             Reaches::refl(g.condensed(), g.root(b))
@@ -113,9 +114,9 @@ namespace Graph<V: Compare> {
                 rw(edge_of(g.nodes.image(g.root), g.joins, g.root(a), g.root(b)));
                 let ends := g.ends(h);
                 by ground(
-                    (FinSet::has_image(g.nodes, g.root, g.root(a))).mpr(⟨a, ends.left, Refl()⟩),
-                    (FinSet::has_image(g.nodes, g.root, g.root(b))).mpr(⟨b, ends.right, Refl()⟩),
-                    (g.joins_iff(g.root(a), g.root(b))).mpr(⟨same, a, b, Connected::sym(g.to_root(a)), h, Connected::sym(g.to_root(b))⟩),
+                    FinSet::has_image(g.nodes, g.root, g.root(a)).mpr(⟨a, ends.left, Refl()⟩),
+                    FinSet::has_image(g.nodes, g.root, g.root(b)).mpr(⟨b, ends.right, Refl()⟩),
+                    g.joins_iff(g.root(a), g.root(b)).mpr(⟨same, a, b, Connected::sym(g.to_root(a)), h, Connected::sym(g.to_root(b))⟩),
                 )
             })
         }
@@ -136,7 +137,7 @@ namespace Graph<V: Compare> {
         };
         ⟨λ h => {
             let ⟨via, p⟩ := h;
-            Reaches::trans((g.to_root(a)).left, Reaches::trans(down(via, _, _, p), (g.to_root(b)).right))
+            Reaches::trans(g.to_root(a).left, Reaches::trans(down(via, _, _, p), g.to_root(b).right))
         }, λ h => {
             let ⟨via, p⟩ := h;
             up(via, a, p)
@@ -145,13 +146,13 @@ namespace Graph<V: Compare> {
 
     theorem acyclic_condensed(g: Graph<V>): Acyclic(g.condensed()) {
         λ r t e back => {
-            let ends := (g.condensed()).ends(e);
-            let ⟨a, _, from⟩ := (FinSet::has_image(g.nodes, g.root, r)).mp(ends.left);
-            let ⟨b, _, to⟩ := (FinSet::has_image(g.nodes, g.root, t)).mp(ends.right);
-            have other: ¬(r = t) := ((g.joins_iff(r, t)).mp(g.joins_of_edge(r, t, e))).left;
+            let ends := g.condensed().ends(e);
+            let ⟨a, _, from⟩ := FinSet::has_image(g.nodes, g.root, r).mp(ends.left);
+            let ⟨b, _, to⟩ := FinSet::has_image(g.nodes, g.root, t).mp(ends.right);
+            have other: ¬(r = t) := g.joins_iff(r, t).mp(g.joins_of_edge(r, t, e)).left;
             rw(-from, -to) in back;
             have there: Reaches(g.condensed(), g.root(a), g.root(b)) := Reaches::edge(by rw(from, to, e));
-            have same: g.root(a) = g.root(b) := (g.root_eq(a, b)).mpr(⟨(g.reaches_condensed(a, b)).mp(there), (g.reaches_condensed(b, a)).mp(back)⟩);
+            have same: g.root(a) = g.root(b) := g.root_eq(a, b).mpr(⟨g.reaches_condensed(a, b).mp(there), g.reaches_condensed(b, a).mp(back)⟩);
             other(by rw(-from, -to, same))
         }
     }

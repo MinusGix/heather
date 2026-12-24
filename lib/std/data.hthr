@@ -10,6 +10,7 @@ export import self::data::list::pointwise;
 export import self::data::tree::tree;
 export import self::data::map::certified_lookup;
 export import self::data::list::list;
+export import self::data::list::equal;
 export import self::core::fintype_card;
 export import self::data::set::bitset;
 export import self::data::vec::ring_buffer;

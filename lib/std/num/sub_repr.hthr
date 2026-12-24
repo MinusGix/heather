@@ -1,3 +1,4 @@
+import std::core::equality;
 import std::core::logic;
 
 // Numeric aliases share the core constructors and projections.
@@ -47,6 +48,8 @@ theorem project_inj<M>(F: M → Sort, x, y: Restricted<M>(F)): x.value == y.valu
         },
     }
 }
+
+inst fn Restricted::dec_eq<M: DecEq>(implicit F: M → Sort) → DecEq<Restricted<M>(F)> { DecEq::along(project(F), project_inj(F)) }
 
 fn recover<P>(h: Squash(P), c: NumOr::<P, P → Empty>()) → P {
     match c {

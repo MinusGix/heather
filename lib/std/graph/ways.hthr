@@ -33,7 +33,7 @@ namespace Link {
 
     // The way leads from `x` to `y`, over edges in `f`.
     theorem way({ n: ℕ }, { f: List<Link<ℕ>> }, within: Within(f, FinSet::below(n)), { x, y: ℕ }, { path: List<UfStep<ℕ>> }, h: buf_explain(f.ways(n), x, y) = Some(path)):
-        Walk(path, x, y) ∧ (∀ s: UfStep<ℕ>, Mem(s, path) → Mem(s.edge.as_link(), f))
+        Walk(path, x, y) ∧ (∀ s ∈ path, s.edge.as_link() ∈ f)
     {
         let ⟨walk, given⟩ := UfImage::explain_right(ways_right(within), h);
         ⟨walk, λ s m => {
@@ -53,14 +53,14 @@ namespace Link {
             Walk::values(path, f.label, walk, λ s m => label_mem(given(s, m)))
         }, λ same => {
             have together: y < n ∧ uf_find(forest, x) = uf_find(forest, y) := Reaches::keeps(λ z => z < n ∧ uf_find(forest, x) = uf_find(forest, z), λ a b here step => {
-                let ⟨e, m, ends⟩ := (edge_graph(within, a, b)).mp(step);
+                let ⟨e, m, ends⟩ := edge_graph(within, a, b).mp(step);
                 let ⟨in_a, in_b, one⟩ := right.links(e.as_reason(), mem_map(e, f, Link::as_reason, m));
                 by ground(ends, in_a, in_b, one, here)
-            }, ⟨in_x, Refl()⟩, (reaches_graph(within, x, y)).mpr(same));
-            have size: forest.n = n := (UnionFind::made_forest(right.made)).left;
+            }, ⟨in_x, Refl()⟩, reaches_graph(within, x, y).mpr(same));
+            have size: forest.n = n := UnionFind::made_forest(right.made).left;
             have low_x: x < forest.n := by omega;
             have low_y: y < forest.n := by omega;
-            ⟨_, UfImage::explain_some((UnionFind::connected_iff(forest, low_x, low_y)).mpr(together.right))⟩
+            ⟨_, UfImage::explain_some(UnionFind::connected_iff(forest, low_x, low_y).mpr(together.right))⟩
         }⟩
     }
 }
@@ -73,5 +73,5 @@ theorem Weighted::way_iff({ n: ℕ }, g: Weighted<ℕ>, both: Weighted::Symmetri
         rw(-nodes);
         g.chosen_within()
     };
-    iff_trans(Link::way_iff(within, in_x, y), iff_sym(iff_trans((g.spanning_forest_spans(both)).connects(x, y), Link::reaches_graph(g.chosen_within(), x, y))))
+    iff_trans(Link::way_iff(within, in_x, y), iff_sym(iff_trans(g.spanning_forest_spans(both).connects(x, y), Link::reaches_graph(g.chosen_within(), x, y))))
 }
