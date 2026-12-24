@@ -23,9 +23,16 @@ namespace Native {
         more(size: Nat, first: Tree<A>, rest: Items<A>)
     }
 
+    fn on_side<B>(near: Bool, x, y: B) → B {
+        match near {
+            true => x,
+            false => y
+        }
+    }
+
     // `x` for a place `i` among the first `half`, and otherwise `far` of the distance from there,
     // if `d` is `i + 1 - half`. So one subtraction says both which it is and how far to go.
-    fn on_side<B>(d: Nat, x: B, far: Nat → B) → B {
+    fn by_distance<B>(d: Nat, x: B, far: Nat → B) → B {
         match d {
             Zero => x,
             Succ(j) => far(j)
@@ -42,7 +49,7 @@ namespace Native {
                 },
                 node(a, half, _, _) with (near, far) => |i| match i {
                     Zero => Some(a),
-                    Succ(i) => on_side(sub(Succ(i), half), near(i), far)
+                    Succ(i) => by_distance(sub(Succ(i), half), near(i), far)
                 }
             }
         }
@@ -55,7 +62,7 @@ namespace Native {
                 },
                 node(a, half, l, r) with (near, far) => |i| match i {
                     Zero => node(b, half, l, r),
-                    Succ(i) => on_side(sub(Succ(i), half), node(a, half, near(i), r), |j| node(a, half, l, far(j)))
+                    Succ(i) => by_distance(sub(Succ(i), half), node(a, half, near(i), r), |j| node(a, half, l, far(j)))
                 }
             }
         }
@@ -65,14 +72,14 @@ namespace Native {
         fn find<A>(s: Items<A>) → Nat → Option<A> {
             match s {
                 none => |_| None,
-                more(size, t, _) with (rest) => |i| on_side(sub(Succ(i), size), Tree::find(t)(i), rest)
+                more(size, t, _) with (rest) => |i| by_distance(sub(Succ(i), size), Tree::find(t)(i), rest)
             }
         }
 
         fn put<A>(s: Items<A>, b: A) → Nat → Items<A> {
             match s {
                 none => |_| none,
-                more(size, t, s) with (rest) => |i| on_side(sub(Succ(i), size), more(size, Tree::put(t, b)(i), s), |j| more(size, t, rest(j)))
+                more(size, t, s) with (rest) => |i| by_distance(sub(Succ(i), size), more(size, Tree::put(t, b)(i), s), |j| more(size, t, rest(j)))
             }
         }
 
@@ -117,11 +124,11 @@ namespace Native {
 
     theorem in_second(i, w, k: Nat, p: k + w == i, g: k < w): i < w + w { by omega }
 
-    theorem near_side<B>(i, n: Nat, h: i < n, x: B, far: Nat → B): on_side(sub(Succ(i), n), x, far) == x { mapped(|d: Nat| on_side(d, x, far), sub_zero_of_le(Succ(i), n, h)) }
+    theorem near_side<B>(i, n: Nat, h: i < n, x: B, far: Nat → B): by_distance(sub(Succ(i), n), x, far) == x { mapped(|d: Nat| by_distance(d, x, far), sub_zero_of_le(Succ(i), n, h)) }
 
     theorem one_past(i, n, d: Nat, h: n <= i, p: sub(i, n) == d): sub(Succ(i), n) == Succ(d) { by omega }
 
-    theorem far_side<B>(i, n: Nat, h: n <= i, x: B, far: Nat → B): on_side(sub(Succ(i), n), x, far) == far(sub(i, n)) { mapped(|d: Nat| on_side(d, x, far), one_past(i, n, _, h, Refl())) }
+    theorem far_side<B>(i, n: Nat, h: n <= i, x: B, far: Nat → B): by_distance(sub(Succ(i), n), x, far) == far(sub(i, n)) { mapped(|d: Nat| by_distance(d, x, far), one_past(i, n, _, h, Refl())) }
 
     theorem above_zero(n: Nat): 0 < Succ(n) { by omega }
 
@@ -165,7 +172,7 @@ namespace Native {
     // A new value for one that is there, and the others stay.
     fn Replaced<A>(was, now: Nat → Option<A>, i: Nat, b: A) → Sort { Pair<Has(was(i)) → now(i) == Some(b), (j: Nat) → (i == j → Empty) → now(j) == was(j)> }
 
-    theorem on_side_both<B, C>(d: Nat, f: B → C, x: B, far: Nat → B): f(on_side(d, x, far)) == on_side(d, f(x), |j| f(far(j))) {
+    theorem by_distance_both<B, C>(d: Nat, f: B → C, x: B, far: Nat → B): f(by_distance(d, x, far)) == by_distance(d, f(x), |j| f(far(j))) {
         match d {
             Zero => Refl(),
             Succ(_) => Refl()
@@ -179,9 +186,9 @@ namespace Native {
     theorem no_shift(i, j, n: Nat, h: n <= i, g: n <= j, no: i == j → Empty): sub(i, n) == sub(j, n) → Empty { |p| no(apart_after(i, j, n, _, _, sub_add_cancel(n, i, h), sub_add_cancel(n, j, g), p)) }
 
     // Two parts, one before the distance `n` and one from there on.
-    theorem replaced_side<A>(n, i: Nat, b: A, was1, now1, was2: Nat → Option<A>, now2: Nat → Nat → Option<A>, r1: Replaced(was1, now1, i, b), r2: Replaced(was2, now2(sub(i, n)), sub(i, n), b)): Replaced(|j| on_side(sub(Succ(j), n), was1(j), was2), |j| on_side(sub(Succ(i), n), on_side(sub(Succ(j), n), now1(j), was2), |k| on_side(sub(Succ(j), n), was1(j), now2(k))), i, b) {
+    theorem replaced_side<A>(n, i: Nat, b: A, was1, now1, was2: Nat → Option<A>, now2: Nat → Nat → Option<A>, r1: Replaced(was1, now1, i, b), r2: Replaced(was2, now2(sub(i, n)), sub(i, n), b)): Replaced(|j| by_distance(sub(Succ(j), n), was1(j), was2), |j| by_distance(sub(Succ(i), n), by_distance(sub(Succ(j), n), now1(j), was2), |k| by_distance(sub(Succ(j), n), was1(j), now2(k))), i, b) {
         match below_or_ge(i, n) {
-            Inl(h) => (|has| chain(near_side(i, n, h, _, _), chain(near_side(i, n, h, _, _), r1.fst(eq_subst_l(Has<A>, flip(near_side(i, n, h, was1(i), was2)), has)))), |j, no| chain(near_side(i, n, h, _, _), mapped(|x: Option<A>| on_side(sub(Succ(j), n), x, was2), r1.snd(j, no)))),
+            Inl(h) => (|has| chain(near_side(i, n, h, _, _), chain(near_side(i, n, h, _, _), r1.fst(eq_subst_l(Has<A>, flip(near_side(i, n, h, was1(i), was2)), has)))), |j, no| chain(near_side(i, n, h, _, _), mapped(|x: Option<A>| by_distance(sub(Succ(j), n), x, was2), r1.snd(j, no)))),
             Inr(h) => (|has| chain(far_side(i, n, h, _, _), chain(far_side(i, n, h, _, _), r2.fst(eq_subst_l(Has<A>, flip(far_side(i, n, h, was1(i), was2)), has)))), |j, no| chain(far_side(i, n, h, _, _), match below_or_ge(j, n) {
                 Inl(g) => chain(near_side(j, n, g, _, _), flip(near_side(j, n, g, _, _))),
                 Inr(g) => chain(far_side(j, n, g, _, _), chain(r2.snd(sub(j, n), no_shift(i, j, n, h, g, no)), flip(far_side(j, n, g, _, _))))
@@ -204,7 +211,7 @@ namespace Native {
         })
     }
 
-    theorem same_sides<B>(d: Nat, x: B): on_side(d, x, |_| x) == x {
+    theorem same_sides<B>(d: Nat, x: B): by_distance(d, x, |_| x) == x {
         match d {
             Zero => Refl(),
             Succ(_) => Refl()
@@ -229,7 +236,7 @@ namespace Native {
                     Succ(i) => {
                         let side = replaced_side(half, i, b, find(l), find(put(l, b)(i)), find(r), |k| find(put(r, b)(k)), near(i), far(sub(i, half)));
                         let at_ = |k: Nat, t: Tree<A>| find(t)(k);
-                        replaced_as(find(node(a, half, l, r)), _, find(put(node(a, half, l, r), b)(Succ(i))), Succ(i), b, replaced_below(a, b, i, _, _, side), |j| chain(on_side_both(sub(Succ(i), half), at_(j), node(a, half, put(l, b)(i), r), |k| node(a, half, l, put(r, b)(k))), match j {
+                        replaced_as(find(node(a, half, l, r)), _, find(put(node(a, half, l, r), b)(Succ(i))), Succ(i), b, replaced_below(a, b, i, _, _, side), |j| chain(by_distance_both(sub(Succ(i), half), at_(j), node(a, half, put(l, b)(i), r), |k| node(a, half, l, put(r, b)(k))), match j {
                             Zero => same_sides(sub(Succ(i), half), Some(a)),
                             Succ(_) => Refl()
                         }))
@@ -243,7 +250,7 @@ namespace Native {
         theorem put_right<A>(s: Items<A>, b: A): (i: Nat) → Replaced(find(s), find(put(s, b)(i)), i, b) {
             match s {
                 none => |i| (|has| false_elim(has), |j, _| Refl()),
-                more(n, t, s) with (rest) => |i| replaced_as(find(more(n, t, s)), _, find(put(more(n, t, s), b)(i)), i, b, replaced_side(n, i, b, Tree::find(t), Tree::find(Tree::put(t, b)(i)), find(s), |k| find(put(s, b)(k)), Tree::put_right(t, b)(i), rest(sub(i, n))), |j| on_side_both(sub(Succ(i), n), |s: Items<A>| find(s)(j), more(n, Tree::put(t, b)(i), s), |k| more(n, t, put(s, b)(k))))
+                more(n, t, s) with (rest) => |i| replaced_as(find(more(n, t, s)), _, find(put(more(n, t, s), b)(i)), i, b, replaced_side(n, i, b, Tree::find(t), Tree::find(Tree::put(t, b)(i)), find(s), |k| find(put(s, b)(k)), Tree::put_right(t, b)(i), rest(sub(i, n))), |j| by_distance_both(sub(Succ(i), n), |s: Items<A>| find(s)(j), more(n, Tree::put(t, b)(i), s), |k| more(n, t, put(s, b)(k))))
             }
         }
     }

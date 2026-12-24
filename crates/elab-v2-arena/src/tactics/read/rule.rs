@@ -191,12 +191,12 @@ impl Reader<'_, '_, '_> {
             self.t.ctx.push(ty);
         }
         let mut scope = self.t.empty_scope()?;
-        for i in 0..count {
+        for (i, &u) in us.iter().enumerate() {
             let x = self.t.var(count - 1 - i)?;
             let at = scope.size;
-            scope = self.grow(&scope, us[i], x)?;
+            scope = self.grow(&scope, u, x)?;
             let ty = self.t.shift(self.t.ctx[BEFORE + i], count - i)?;
-            self.hold(x, ty, &[(at, us[i])])?;
+            self.hold(x, ty, &[(at, u)])?;
         }
         // The conditions, and then the sides where these are true.
         let (mut env, mut bits, mut k) = (Src { x: triv, env: None, level: 0, of: None }, vec![], 0);

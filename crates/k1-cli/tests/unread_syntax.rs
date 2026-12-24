@@ -15,7 +15,7 @@ const REFUSED: &[(&str, &str)] = &[
     ("register def f: Nat = 3;", "`register def` is not supported. Write `def`\n"),
     ("evidence theorem t: 3 = 3 { Refl() }", "`evidence` is not supported before a declaration"),
     ("csimp theorem t: 3 = 3 { Refl() }", "`csimp` is not supported before a declaration"),
-    ("rule theorem t: 3 = 3 { Refl() }", "`rule` is not supported before a declaration"),
+    ("rule theorem t: 3 = 3 { Refl() }", "a `rule theorem` needs `import native::optimize::rules;`"),
     ("meta fn f(n: Nat) → Nat { n }", "`meta` is not supported before a declaration"),
     ("regex def f: Nat = 3;", "`regex` is not supported before a declaration"),
     ("native_regex def f: Nat = 3;", "`native_regex` is not supported before a declaration"),
