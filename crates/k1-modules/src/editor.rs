@@ -175,7 +175,7 @@ impl Checkpoint {
     fn module(&self) -> Module { self.module.lock().unwrap().copy() }
 }
 
-/// What a check found out about one root. The diagnostics are relative to it.
+/// What a check found out about one root.
 #[derive(Clone)]
 struct CachedRoot {
     token_hash: Hash,
@@ -187,7 +187,11 @@ struct CachedRoot {
     failed: bool,
     slot_delta: usize,
     loaded_changed: bool,
-    diagnostics: Vec<Diagnostic>,
+    /// Each with the root that it is in, which its place is relative to. The
+    /// reader of machine code finds errors in functions above.
+    diagnostics: Vec<(usize, Diagnostic)>,
+    /// Whether another root has a diagnostic in this one.
+    pointed_at: bool,
 }
 
 /// How far a check came. After an interrupted one, `roots` are only the first.
@@ -692,8 +696,10 @@ impl<'w> Walk<'w> {
                 return Ok(Outcome { state, diagnostics, checked: 0, stopped: true })
             };
             spent += began.elapsed();
-            diagnostics.extend(moved(&root.diagnostics, info.span.start));
+            diagnostics.extend(self.placed(&root.diagnostics));
+            let others: Vec<_> = root.diagnostics.iter().map(|d| d.0).filter(|&j| j < i).collect();
             state.roots.push(root);
+            for j in others { state.roots[j].pointed_at = true; }
             // Nothing after an edited proof can depend on it, as long as the
             // theorem says the same.
             if let Some(plan) = plan && plan.proof_only && i == plan.first
@@ -711,10 +717,17 @@ impl<'w> Walk<'w> {
         Ok(Outcome { state, diagnostics, checked, stopped: self.stop.asked() })
     }
 
+    fn placed(&self, diagnostics: &[(usize, Diagnostic)]) -> impl Iterator<Item = Diagnostic> {
+        diagnostics.iter().map(|(root, d)| {
+            let by = self.infos[*root].span.start;
+            Diagnostic { span: s::Span { start: d.span.start + by, end: d.span.end + by }, ..d.clone() }
+        })
+    }
+
     /// Take over what an earlier check found for these roots.
     fn keep(&self, roots: &mut Vec<CachedRoot>, diagnostics: &mut Vec<Diagnostic>, old: &FileState, which: std::ops::Range<usize>) {
         for i in which {
-            diagnostics.extend(moved(&old.roots[i].diagnostics, self.infos[i].span.start));
+            diagnostics.extend(self.placed(&old.roots[i].diagnostics));
             roots.push(old.roots[i].clone());
         }
     }
@@ -755,9 +768,13 @@ impl<'w> Walk<'w> {
             stmt_known, stmt_hash, slot_delta,
             failed: !found.is_empty(),
             loaded_changed: self.load.slots() != loaded.as_slice(),
-            diagnostics: found.into_iter().map(|d| Diagnostic {
-                span: s::Span { start: d.span.start.saturating_sub(info.span.start), end: d.span.end.saturating_sub(info.span.start) }, ..d
+            diagnostics: found.into_iter().map(|d| {
+                let inside = |j: &usize| { let at = self.infos[*j].span; at.start <= d.span.start && d.span.end <= at.end };
+                let root = Some(i).filter(inside).or_else(|| (0..i).find(inside)).unwrap_or(i);
+                let by = self.infos[root].span.start;
+                (root, Diagnostic { span: s::Span { start: d.span.start.saturating_sub(by), end: d.span.end.saturating_sub(by) }, ..d })
             }).collect(),
+            pointed_at: false,
         }))
     }
 
@@ -812,14 +829,10 @@ fn statement(m: &Module, batch: &[Checked]) -> (Option<(u16, Expr)>, Option<Hash
 
 fn unchanged(old: &CachedRoot, new: &RootInfo) -> bool {
     // An error can be at a place that depends on spaces.
-    old.token_hash == new.token_hash && (old.diagnostics.is_empty() || old.raw_hash == new.raw_hash)
+    old.token_hash == new.token_hash && (old.diagnostics.is_empty() && !old.pointed_at || old.raw_hash == new.raw_hash)
 }
 
 fn first_change(old: &[CachedRoot], new: &[RootInfo]) -> usize { old.iter().zip(new).take_while(|(old, new)| unchanged(old, new)).count() }
-
-fn moved(diagnostics: &[Diagnostic], by: u32) -> impl Iterator<Item = Diagnostic> {
-    diagnostics.iter().map(move |d| Diagnostic { span: s::Span { start: d.span.start + by, end: d.span.end + by }, ..d.clone() })
-}
 
 impl RootInfo {
     fn of(text: &str, ast: &s::Ast<'_>, root: s::DeclId) -> Self {

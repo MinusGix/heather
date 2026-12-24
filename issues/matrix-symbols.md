@@ -1,6 +1,6 @@
 ---
 title: Write A * B for different sizes, Aᵀ and A[i, j]
-status: open
+status: closed
 labels: [notation,elaborator]
 area: language
 milestone: [math-finite]
@@ -32,16 +32,12 @@ What one wants to write about matrices, and what there is today ([design](../doc
 
 ## Done
 
-2026-12-24: `fn Matrix::mul as *`, `fn Matrix::scale as *` and `fn Matrix::transpose as ᵀ` are possible
-([rules](../docs/language/class-notation-design.md), "Two types"). The function comes before the class for square matrices,
+2026-12-24: all four. `fn Matrix::mul as *`, `fn Matrix::scale as *` and `fn Matrix::transpose as ᵀ` are possible
+([rules](../docs/language/class-notation-design.md), "Two types"), and `A[i, j]` is `A[(i, j)]`. The function comes before the class for square matrices,
 so theorems about all sizes fit. The tests are in `crates/k1-cli/tests/matrices.hthr`, with `mul_assoc` for four sizes, `transpose_mul` and `scale_mul`.
 
-A goal shows an entry as `A.entry(i, j)`, which is what `A[(i, j)]` stands for. The proof that it is in range isn't in the term.
-
-## Open
-
-`A[i, j]` for `A[(i, j)]` is question 233 in [questions](../docs/questions.md). It is built on the branch `claude/matrix-entries`: seven lines in the parser and
-seven where goals are shown. With `A[i, j, k]` it says "unsupported expression", since a tuple has two parts. Close this issue with it.
+Left as it is: a goal shows an entry as `A.entry(i, j)`, which is what `A[i, j]` stands for. The proof that it is in range isn't in the term, and `A[i, j]` would need it.
+`A[i, j, k]` says "unsupported expression", since a tuple has two parts.
 
 ## Log
 

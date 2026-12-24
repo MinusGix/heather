@@ -863,7 +863,7 @@ fn a_check_shows_every_error() {
 
 #[test]
 fn a_hole_hides_no_error() {
-    let dir = Dir::new("hidden");
+    let dir = Dir::new("hole-beside-error");
     let (cache, root) = (format!("{ROOT}/target/k1-cache"), format!("{ROOT}/lib"));
     dir.write("main.hthr", "import std::num;
 theorem before(n: ℕ): n = n { have wrong: 1 = 2 := Refl(); ?rest }

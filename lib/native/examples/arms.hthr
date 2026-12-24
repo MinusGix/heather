@@ -43,3 +43,31 @@ fn first_width_native → Native(first_width) { by read }
 fn width_at_native → Native(width_at) { by read }
 
 fn load_before_native → Native(load_before) { by read }
+
+// Numbers below `lo`, and those that are above `hi` once their bits are mixed. Both parts of the
+// test lead to the same three operations. The second one costs something, so it has a jump of its
+// own, and isn't computed for a number below `lo`.
+fn mixed_outside(xs: List<u32>, n: u64, lo, hi: u32, fits: n.toNat() <= len(xs)) → u32 {
+    let mut t: u32 = 0;
+    for i in n {
+        if xs[i] < lo || hi < ((xs[i] ⊕ (xs[i] >> 7)) + 5) {
+            t := (t ⊕ xs[i]) * 31 + 7;
+        }
+    }
+    t
+}
+
+fn mixed_outside_native → Native(mixed_outside) { by read }
+
+// Here the second part is one comparison. A jump more could be guessed wrong, so both are computed.
+fn outside(xs: List<u32>, n: u64, lo, hi: u32, fits: n.toNat() <= len(xs)) → u32 {
+    let mut t: u32 = 0;
+    for i in n {
+        if xs[i] < lo || hi < xs[i] {
+            t := (t ⊕ xs[i]) * 31 + 7;
+        }
+    }
+    t
+}
+
+fn outside_native → Native(outside) { by read }

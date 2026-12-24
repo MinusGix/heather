@@ -86,6 +86,44 @@ namespace Places {
             })
         }
 
+        // # What still holds at the end of a loop
+        // `t` is the table at the start and `u` the one at the end, and `n` and `m` are the names of the
+        // registers in them. Only the names that a register has count. If neither of two names is an
+        // owner, what they have to do with each other can't have changed, and nothing compares it.
+        theorem still_less(k, old: Nat, n, m: Nat → Nat, t, u: Rows(), xs: List<Nat>, A: Good(k, t), B: Good(k, u), h: still(k, old, t.size, t, u, xs) == true, owners: (j: Nat) → j < k → Listed(xs, j), named: (x: Name) → Named(n, x) → (i: Nat) → number(k, name_there(n, x)) == Some(i) → Here(row_at(t, i)) → Listed(xs, i), same_: (x: Name) → Named(n, x) → name_there(m, x) == name_there(n, x), steady: (i, j: Nat) → i < old → j < old → k <= i → k <= j → Here(row_at(t, i)) → Here(row_at(t, j)) → Here(row_at(u, i)) → Here(row_at(u, j)) → pair_of(u, i, j) == pair_of(t, i, j), taken: (i: Nat) → i < old → k <= i → Here(row_at(t, i)) → Here(row_at(u, i)) → from_of(row_at(u, i)) == from_of(row_at(t, i))): Says_less(n, facts(k, t), renamed(m, facts(k, u))) {
+            let rows: (i: Nat) → Listed(xs, i) → Stayed(t.size, compares(k, old, i), row_at(t, i), row_at(u, i)) = |i, l| row_stayed(_, _, _, _)(still_row(k, old, t.size, t, u, xs)(h, i, l));
+            let owner_says: (i, j: Nat) → compares(k, old, i) == true → Listed(xs, i) → Here(row_at(t, i)) → Here(row_at(t, j)) → Allowed(pair_of(t, i, j), pair_of(u, i, j)) = |i, j, low, l, a, b| (rows(i, l)).says(low, j, here_below(t, j, b), a);
+            let which: (i: Nat) → Or<compares(k, old, i) == true, Pair<i < old, k <= i>> = |i| match below_or_ge(i, k) {
+                Inl(low) => Inl(or_left_(_, _, leb_true(_, _, low))),
+                Inr(over) => match below_or_ge(i, old) {
+                    Inl(low) => Inr((low, over)),
+                    Inr(late) => Inl(or_right_(_, _, leb_true(old, i, late)))
+                }
+            };
+            let F = facts(k, u);
+            Says_less::mk(|x, s| facts_use(k, t, _, _, |i, e, a| chain(mapped(F.use_, same_(x, s)), chain(read_use(k, u, _, i, e), (rows(i, named(x, s, i, e, used_here(_)(a)))).use_(a)))), |x, y, s, w| facts_know(k, t, _, _, _, |i, j, e, f, a, b| {
+                let l = named(x, s, i, e, a);
+                let g = named(y, w, j, f, b);
+                let c = (rows(i, l)).here_(a);
+                let d = (rows(j, g)).here_(b);
+                let there_ = chain(mapped(|x: Name| F.know(x, name_there(m, y)), same_(x, s)), chain(mapped(F.know(name_there(n, x)), same_(y, w)), read_pair(k, u, _, _, i, j, e, f, c, d)));
+                along(Mild(pair_of(t, i, j).to), flip(there_), mild_le(_, _, match which(i) {
+                    Inl(yes) => (owner_says(i, j, yes, l, a, b)).to,
+                    Inr(p) => match which(j) {
+                        Inl(yes) => along(|s: Know| le_know(s, pair_of(u, i, j).to) == true, pair_back(A, j, i, b, a), along(|s: Know| le_know(pair_of(t, j, i).back, s) == true, pair_back(B, j, i, d, c), (owner_says(j, i, yes, g, b, a)).back)),
+                        Inr(q) => along(|s: Says| le_know(pair_of(t, i, j).to, s.to) == true, flip(steady(i, j, p.fst, q.fst, p.snd, q.snd, a, b, c, d)), le_same(_))
+                    }
+                }))
+            }), |i, j| facts_split(k, t, i, j, _, |low, low2, a, b, no| and_true(_, _, and_true(_, _, leb_true(_, _, low), leb_true(_, _, low2)), and_true(_, _, and_true(_, _, here_there(_, (rows(i, owners(i, low))).here_(a)), here_there(_, (rows(j, owners(j, low2))).here_(b))), mapped(Bool::not, not_true(_, |yes| false_elim(impossible_tf(chain(flip((owner_says(i, j, or_left_(_, _, leb_true(_, _, low)), owners(i, low), a, b)).both(yes)), no)))))))), |x, z, s| facts_from(k, t, _, z, _, |i, e, a, w| {
+                let l = named(x, s, i, e, a);
+                let c = (rows(i, l)).here_(a);
+                chain(mapped(|x: Name| F.not_from(x, z), same_(x, s)), chain(read_from(k, u, _, i, e, z), and_true(_, _, here_there(_, c), match which(i) {
+                    Inl(yes) => (rows(i, l)).from(yes, a, z, w),
+                    Inr(p) => along(|xs: List<Source>| missing(xs, z) == true, flip(taken(i, p.fst, p.snd, a, c)), w)
+                })))
+            }))
+        }
+
         // # A register gets a new name
         struct New(n, after_: Nat → Nat, d, new: Nat) {
             at_: after_(d) == new,
