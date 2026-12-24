@@ -53,6 +53,8 @@ On the machine this is: two addresses in registers, the call, and a store. `lend
 
 The same `Code`, with other types. `owners` becomes `memory`, `place` becomes a word with an address, and these remain: additions, `load(w)` from an address, `store(w)` to one. Which addresses are good, and which are apart, comes along as facts. The theorem that joins the two is `references_right` of the prototype, for this language.
 
+**References aren't copied,** as in Rust. That is a rule of the check, and no operation knows about it. Using a `place` twice in this code is fine: that is lending it on.
+
 ## Who has to look at what
 
 **Reader.** `&mut` parameters turn into an `owners` and a `place` each. A list, or a record, in memory needs one description for each type: which `Thing` shows it. Then `xs[i]` with `xs` in memory is `item` and `get`.
