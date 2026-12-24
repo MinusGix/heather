@@ -22,8 +22,8 @@ theorem same<A>(xs: List<A>, i, j: ℕ, hi: i < len(xs), hj: j < len(xs), e: i =
 The goal is then `at(xs, j, …hi…) = at(xs, j, …hj…)`. It is worse where both print as `xs[i]`: a lemma `∀ i j, i <= j → le(xs[i], xs[j])` over a sorted list can't be used
 for a claim about `xs[i]` in another statement, and the message shows two proofs of ten lines each.
 
-`at_of_nth_eq(xs, xs, i, j, _, _, cong(nth(xs), i, j, e))` proves it. For binary search ([binary_search.hthr](../lib/std/cost/binary_search.hthr)) I said "the element at place `i`" as `nth(xs, i) = Some(x)`
-instead, which has no proof in it. That reads well too, but `xs[i]` is what one would write.
+`at_of_nth_eq(xs, xs, i, j, _, _, cong(nth(xs), i, j, e))` proves it. The first proof about binary search said "the element at place `i`" as `nth(xs, i) = Some(x)`
+instead, which has no proof in it. [Today's](../lib/std/cost/lower_bound.hthr) says `xs[i]`: its theorems take the proof that `i` is inside as an argument, so they are about any such proof (`Sorted::places`).
 
 ## Done when
 

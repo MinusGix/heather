@@ -1,7 +1,7 @@
 // Binary search as one would want to read it. The order comes from a class, so the program says `xs[m] < key`.
 //
-// lib/std/cost/lower_bound.hthr is the same search with an operation that is lent to it, so that its questions can be counted.
-// Here the program doesn't know that somebody counts. `Loop::round_count` can count the rounds from outside, and each round asks once.
+// The library has it for every kind of number, in lib/std/cost/lower_bound.hthr, with a theorem about how many rounds it makes. This
+// is the same on ℕ alone, so nothing here is about numbers that could be too large.
 import std::std;
 import std::loop;
 import std::finite::compare;
