@@ -1,11 +1,11 @@
 ---
 title: "Decide at a dependent function type: `decide` on a bare `(a: A) → p(a) = True` over a finite type"
-status: open
+status: closed
 labels: [classes,decide,elaborator]
 area: language
 milestone: [math-finite]
 created: 2026-11-11
-updated: 2026-11-11
+updated: 2026-12-24
 ---
 
 Found by [[finite-types-and-enumeration]] (2026-11-11).
@@ -39,3 +39,7 @@ which unfolds to the function type. So `decide` proves a goal written
 
 `theorem t(): (b: Bool) → (b || !b) = True { decide }` checks, and
 `Fintype::All` is either retired or kept as a documented alias.
+
+## Log
+
+- 2026-12-24: Closed: done. The theorem of its "done when" checks. Program checked 2026-12-24: `theorem t(): ∀ b: Bool, (b || !b) = true { by decide }`

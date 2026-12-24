@@ -1,11 +1,11 @@
 ---
 title: Invariant rules for loops and contracts for procedures, so imperative code is proved by rules
-status: open
+status: closed
 labels: [proofs,elaboration,native]
 area: language
 milestone: [lang-proof-modularity]
 created: 2026-10-31
-updated: 2026-12-04
+updated: 2026-12-24
 ---
 
 Round P4 of `docs/native/compiler-milestones-proposal.md` (§6.2, §7): proofs about imperative code through rules,
@@ -29,3 +29,4 @@ not unfolding.
 - 2026-11-14: a non-recursive function's branches get the same treatment, named by the arm (`f::True`, `f::False`): [[definition-branch-equations]].
 - 2026-11-15: the hand induction is retired by functional induction (`docs/tactics/functional-induction-design.md`): every recursive `fn` the branch equations read, `decreases` or structural, gets `f::induct`, and `induct f(x̄); all_goals { … }` applies it (`tally_gains` is `induct tally(start, acc); all_goals { bv_omega }`; `Sha256::zero_block` is an `induct` over the zeroing loop, replacing the `Sha256::zeroed` fold and its two theorems). The `for` half: `List::foldl_induct` and `List::foldl_invariant` in `list.hthr`. Left: `List::for_in_invariant`, `count_words`, procedure contracts; a structural function's principle from an importing module is [[function-induction-across-modules]].
 - 2026-12-04: The `owned fn` side of this: [[owned-loop-invariant-facts]] (an `invariant` clause on an owned `while` is refused) and the union-find proofs that state the invariant as premises of an `induct f::run(…)` instead ([[owned-behavioral-proof-ergonomics]]).
+- 2026-12-24: Closed: done. There is one rule for each kind of loop, stated about an invariant and one round. lib/std/core/loop.hthr, Loop::repeat_rule, Loop::count_rule, Loop::each_rule; docs/proof-guide.md, 'Recursion with a measure, and loops'

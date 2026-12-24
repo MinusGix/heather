@@ -1,10 +1,10 @@
 ---
 title: One driver for the module pass's parallel/discard/serial-replay sequence; ticketed pool joins
-status: open
+status: closed
 labels: [elaboration,parallelism,refactor,state-machine]
 area: infrastructure
 created: 2026-11-02
-updated: 2026-11-02
+updated: 2026-12-24
 ---
 
 Make the module pass's parallel → join → discard → serial-replay sequence one driver with an explicit state, and make pool joins drain only what their caller submitted.
@@ -32,3 +32,7 @@ No change to the width-independence contract or to what the caller sees.
 ## Related
 
 Filed together from the implicit-state-machines survey (`docs/elaborator/implicit-state-machines-survey.md`, 2026-11-02, ranked there): [[elab-field-lifetimes-explicit]], [[kernel-psi-bound-cache]], [[decl-attempt-lifecycle]], [[goal-slot-state-enum]], [[kernel-checker-mode-enum]].
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. The two copies of the pass and the shared queue of verdicts are gone. crates/k1-modules/src/lib.rs has one pass over a module; crates/k1-modules/src/together.rs gives each thread its own copy of the state, so none can take another's results

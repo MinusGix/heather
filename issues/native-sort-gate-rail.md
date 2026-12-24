@@ -1,10 +1,10 @@
 ---
 title: The native sort gate is killed at the suite's rail on a fresh box
-status: open
+status: closed
 labels: [native,testing,perf]
 area: infrastructure
 created: 2026-11-03
-updated: 2026-11-04
+updated: 2026-12-24
 ---
 
 `compiled_sort_runs_as_gnu_sort` (crates/cli/tests/native_tools.rs) was killed twice on a fresh cloud box on 2026-11-03, under both `scripts/test -p heather-cli --test native_tools` and `scripts/test --pr`. Both times it died silently while checking the certificate ("checking `sort_tool`'s compile and its 12893 bytes in …"), which is how a run at the CPU rail ends. The other twelve tools pass.
@@ -30,3 +30,4 @@ This issue stays open for the other half: make sort's and tac's certificates
 cheaper, then drop the override. Under the override `scripts/test -p
 heather-cli --test native_tools` passes 14/14.
 - 2026-11-05: gardener: cites a file it shares with [[native-tool-test-cold-certificate-rail]] (`crates/cli/tests/native_tools.rs`); [[runtime-fn-arena-lists]] (`crates/cli/tests/native_tools.rs`).
+- 2026-12-24: Closed: this can't come up any more. Checking sort's certificate of machine code took 26 minutes; that certificate is gone. docs/native/compiler-design.md §8 and §12: a compiled routine's theorem comes from proved passes, not from a certificate computed for each program; sort is planned in §16, part E

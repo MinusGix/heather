@@ -1,11 +1,11 @@
 ---
 title: Laid records that take parameters, arrays sized by a word, and little-endian accessors
-status: open
+status: closed
 labels: [native,runtime,layout]
 area: heather-in-heather
 milestone: [nh-library]
 created: 2026-11-24
-updated: 2026-11-24
+updated: 2026-12-24
 ---
 
 A `runtime fn` can hold a span of bytes with a run-time count (`Bytes(n)`)
@@ -66,3 +66,4 @@ records follow (the latter after [[loops-on-one-combinator]]'s round 4).
 
 - 2026-11-24: 2026-11-24: Reshaped by Minus's decision (docs/native/rung2-spans-design.md §3): no separate Span type; laid records take parameters, the carried ones counting elements, the variable array last at first, little-endian the default.
 - 2026-11-24: Straight-line half built (docs/native/layout-design.md §11, rung2-spans-design §3 "Built"). (1) Little-endian accessors: `Stored::u32_le()`/`u64_le()` have compiled reads, stores and checked element accessors with their laws and `Accessor` instances, so `laid`'s default order compiles; a word read from a default-order record is the word Rust's `to_le_bytes` lays out (`Pair64::swap`, `le_u64_read`). (2) `laid record T(p: u64, …)` publishes `T::stored(p…)`, `T::f_part(p…)` and numeral `T::f_at`; a field whose size depends on the parameters and is not last is refused with that reason; a parameter is a word or a `Nat`. (3) A parameter that reaches no array is erased: `Tagged::sum::bytes(own, length, d)`, `runs_held` at every `k`. (4) A parameter an array's count is the `toNat()` of is carried as the code's operand after the length word; new marks `Spans`/`Fills` (found by offset alone) and `rt_held_counted.hthr` (a verdict that checks the count operand is the variable after the length word, and the agreement carrying that variable's word), the field lemmas being the literal-count ones at an open count. Ledger: `PortLimbs::borrow_at` compiles, runs by `refl` at two counts and one, and `runs_held` holds at an open `n`; an index without a proof is refused with the found-proof message; the walk itself, `PortLimbs::port_pred_limbs`, is refused "waits for the loop combinator" until loops-on-one-combinator's round 4. Not taken yet, each refused by name: loops over such records, calls between their functions, a read span beside a carried count, a count computed from parameters.
+- 2026-12-24: Closed: merged into [[layout-first-order-description]]. Records with parameters are in the target, with Minus's decision

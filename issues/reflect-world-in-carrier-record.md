@@ -1,11 +1,11 @@
 ---
 title: Reflect a carrier record holding the world as its fields
-status: open
+status: closed
 labels: [native,effects,runtime]
 area: heather-in-heather
 milestone: [nh-effects]
 created: 2026-11-08
-updated: 2026-11-08
+updated: 2026-12-24
 ---
 
 A `runtime fn` that calls an interface-generic function at an `Io`-backed
@@ -36,3 +36,7 @@ and loop state (`docs/language/effects-capabilities-design.md` §5, §8.3).
 - **[[effect-interfaces-over-carriers]]** owns the surface. Assumed here:
   only that carriers are records with the world in one field.
 - **[[effects-uniqueness-surface]]** owns the reflector and its refusals.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[effects-uniqueness-surface]]. A file inside a record is step 3 of the target

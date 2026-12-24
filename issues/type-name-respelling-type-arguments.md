@@ -1,10 +1,10 @@
 ---
 title: Respell type names that take type arguments, and codata
-status: open
+status: closed
 labels: [diagnostics]
 area: heather-in-heather
 created: 2026-11-06
-updated: 2026-11-06
+updated: 2026-12-24
 ---
 
 [[type-name-display-respelling]] respells an instance by the name the
@@ -32,3 +32,7 @@ name is offered without being written.
 
 `List<u8>` under `def Bytes` and `CoTree<Nat>(none)` under `Partial` respell,
 with probes beside lib/_tests/std/bitvec/type_names_tests.hthr.
+
+## Log
+
+- 2026-12-24: Closed: done. A name for a type stays as it was written: with def Bytes: Type = List<u8> a goal lists b: Bytes, and a mismatch says found: Partial(Nat). crates/elab-v2-arena/src/print.rs; tried with ?goal and with a wrong type

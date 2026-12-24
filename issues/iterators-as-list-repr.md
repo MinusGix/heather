@@ -1,44 +1,37 @@
 ---
-title: Iterators are a runtime representation of List, not a spec type
+title: Run a chain of list functions as one loop
 status: open
 labels: [design,stdlib,runtime,compiler]
 area: heather-in-heather
 created: 2026-08-13
-updated: 2026-08-14
+updated: 2026-12-24
+milestone: [nc-optimizer]
 ---
 
-Decided in discussion (2026-08-13, the showcase critique): the language does
-NOT get a Rust-style iterator as a semantic object. A stateful
-`next(&mut self)` iterator is proof-hostile — no induction principle, state
-threading in every lemma, equality as bisimulation. Instead:
+**Decided (2026-08-13).** Heather gets no iterator that is an object with a
+changing state and a `next`. Such an object has no induction, every lemma
+carries its state, and equality becomes bisimulation. What programs and proofs
+talk about is `List`. An "iterator" is a way for the compiler to run a chain of
+list functions without building the lists between them. Infinite streams stay
+out until a program needs one: `Nat → A` with `take` covers the usual cases.
 
-- **The spec type is `List`.** Programs and proofs speak `List` and get its
-  equational theory; "lists of things behave nicely in proofs" is the whole
-  point.
-- **"Iterator" is a [[datarepr-separation]] story**: a lazy/cursor runtime
-  representation of a `List`-typed pipeline, with *certified fusion* — the
-  claim that a consumer–producer chain compiles to a loop with no
-  materialized list is a refinement certificate, not a trusted rewrite
-  (foldr/build fusion, certified). Under this reading "typical iterators are
-  always finite" is a theorem, not a restriction.
-- **Infinite streams stay out** until a real customer shows up: Rust's
-  infinite iterators are almost all `repeat`/`cycle`/`successors` + `take`,
-  and `Nat -> A` plus `take` expresses those with no coinduction.
+`for x in xs` works on lists today, and `lib/native` compiles functions on lists
+as loops over memory.
 
-The open half, and the reason this issue stays open rather than being a log
-entry on datarepr: **API naturality** (raised in the same discussion). Cost
-profiles differ per representation — random indexing is natural on a
-Vec-repr `List` and pathological on a lazy chain — so the surface may still
-want distinct *API faces* (a wrapper type or role, cheaply convertible,
-mathematically the same `List`) so that a signature is honest about what it
-is cheap to do, even though the math underneath is shared. Shape TBD: one
-`List` with repr-conditioned lint/costs, vs a zero-proof-cost wrapper pair.
+## What is open
 
-Also to check before committing further: the claim "iterators are unwieldy
-mathwise" deserves a literature pass (Agda/Coq treatments of colists and
-container morphisms) — noted in discussion as something to verify, not
-assume.
+1. **A chain as one loop.** `xs.filter(p).map(f).sum()` should become one loop with no
+   list in memory. `docs/native/compiler-design.md` (section 9, Loops) has the theorem
+   for it: a function that builds its result is related to a loop with the
+   partial result.
+2. **What the reader of a signature may expect.** Taking the element at `i` is
+   cheap on a buffer and slow on a chain, and both are a `List`. Either the
+   compiler says so where it happens, or there is a second type that converts
+   for free and offers only what is cheap. Not decided.
 
-## Log
+## Done when
 
-- 2026-08-14: docs/native/datarepr-design.md (§5.2) places iterators as ordinary reprs: pipeline ops are registry Impls, and certified fusion is a via-derived certificate for the fused Impl against the composed stagewise derived Impls — no new mechanism. API naturality stays this issue's open half.
+A chain of `filter`, `map` and a sum compiles to a loop without memory for lists, and
+the second question has an answer written down.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/iterators-as-list-repr.md`.

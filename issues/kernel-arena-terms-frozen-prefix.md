@@ -1,10 +1,10 @@
 ---
 title: Arena-indexed kernel terms over a frozen prefix: one representation for the allocation constant and parallel checking
-status: open
+status: closed
 labels: [kernel,representation,performance,parallelism,design,conversion,evaluator]
 area: kernel
 created: 2026-09-11
-updated: 2026-11-10
+updated: 2026-12-24
 ---
 
 Evaluate replacing the kernel's `Rc`-owned term trees with arena-indexed terms over a frozen prefix, so that (a) the value-domain and term allocation constant goes away at the representation level rather than one pool at a time, and (b) independent declarations of one module can be kernel-checked in parallel without atomic reference counts.
@@ -78,3 +78,4 @@ SURPRISE, filed not exploited: the type memo answers 1.3% of its lookups (163 k 
 - 2026-11-02: 2026-11-02: [[kernel-compact-level]] landed: a 16-byte canonical Level, Term 128 → 104 B, Type 72 → 56 B; cold calc_parser max RSS −10%, gate −6.8% (perf ab). The 8-byte step, which needs an interned join table, is [[kernel-level-eight-bytes]]. An arena would give it that table for free.
 - 2026-11-05: gardener: cites a file it shares with [[frontend-roadmap]] (`crates/elab/src/certgen.rs`); [[resolver-lookup-constant]] (`docs/surveys/data-oriented-survey.md`).
 - 2026-11-10: [[kernel-level-eight-bytes]] landed without an arena: a process-wide join table that the showcase and the x86 certificate leave empty, so an arena-scoped interner is no longer something this design would be buying.
+- 2026-12-24: Closed: done. Kernel terms are nodes in an arena, and the proofs of a module are checked on several threads. crates/k1-arena/src/arena.rs, crates/k1-modules/src/together.rs

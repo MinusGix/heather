@@ -1,11 +1,11 @@
 ---
 title: A runtime loop whose record state is read twice afterwards runs twice
-status: open
+status: closed
 thread: Rebuild loops on one combinator
 labels: [native,runtime-fn,sharing]
 area: heather-in-heather
 created: 2026-11-21
-updated: 2026-11-21
+updated: 2026-12-24
 ---
 
 A `runtime fn` whose loop has a record state and reads two or more of its
@@ -30,3 +30,7 @@ at different depths, so their indices to outer variables differ.
 The lifted loops this replaced did not pay it, since a repeated call of
 `f#run` is numbered once. Either fix the sharing (the issue above), or
 number `Iterate` up to a shift of its outer references.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[native-reader-one-loop-for-all-values]]. The same fault in the new reader

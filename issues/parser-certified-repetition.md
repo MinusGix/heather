@@ -1,10 +1,10 @@
 ---
 title: many and some carry no span contract, only a consumption bound
-status: open
+status: closed
 labels: [stdlib,parser,proofs,design]
 area: heather-in-heather
 created: 2026-09-18
-updated: 2026-09-18
+updated: 2026-12-24
 ---
 
 `many` and `some` carry a `Consumes` certificate — enough to justify the
@@ -40,3 +40,7 @@ workaround to keep.
 Note the hand-rolled run is *total* — an empty run is a run, so it returns a
 certificate rather than a `Reply`. A general `many_post` has the same
 character, and `some_post` is where failure re-enters.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[sequence-parser-source]]. many and some still say only that they go forward; it is on the target's list

@@ -1,10 +1,10 @@
 ---
 title: furnace run: take a shell command, and own the log
-status: open
+status: closed
 labels: [tooling,infrastructure,ergonomics]
 area: infrastructure
 created: 2026-09-16
-updated: 2026-09-16
+updated: 2026-12-24
 ---
 
 Two small things about invoking `furnace run`, both of which cost a round trip
@@ -38,3 +38,4 @@ The capability problems are [[furnace-concurrent-jobs]] and
 
 - 2026-09-16: Filed after losing one round trip to (1) and using the
   marker-echo workaround eight times for (2).
+- 2026-12-24: Closed: merged into [[furnace-concurrent-jobs]]. Same tool, same question whether it is still used

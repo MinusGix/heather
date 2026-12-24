@@ -1,9 +1,9 @@
 ---
 title: `omega` refuses a + b when `+` comes from another module's instance
-status: open
+status: closed
 labels: [tactics]
 created: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 In a module that imports `x86::Std::Nat`, `omega` refuses a sum of variables:
@@ -24,3 +24,7 @@ theorem above without that import.
 operator whose instance is known. It shouldn't unfold other definitions for this.
 
 Found on 2026-12-23. The version before the x86 proofs behaves the same.
+
+## Log
+
+- 2026-12-24: Closed: done. `omega` reads a sum through any instance that computes to the one of `Nat`. Tried on 2026-12-24 with the current checker: a sum over `x86::Std::Nat` is proved. crates/elab-v2-arena/src/omega.rs

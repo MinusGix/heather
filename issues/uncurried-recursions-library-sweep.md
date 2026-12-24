@@ -1,35 +1,45 @@
 ---
-title: Sweep the library's hand-curried recursions and written motives onto IH generalization
+title: Give recursive proofs their hypotheses as parameters, with generalizing
 status: open
 labels: [stdlib,cleanup,elaboration,proofs]
 area: language
 created: 2026-09-05
-updated: 2026-09-05
+updated: 2026-12-24
 ---
 
-Follow-on to [[ih-generalization]] (landed 2026-09-05,
-docs/tactics/ih-generalization-design.md). The landing round uncurried the six
-definitions the issue named — `Le`, `leb`, `sub` (lib/std/num/nat.hthr),
-`foldl`, `take`, `drop`, plus `List::nth` (lib/std/data/list.hthr) — and rewrote
-`le_succ_r`, `le_trans`, `le_antisym`, `le_total`, `le_dec`, `le_add` in the
-generalized style. What is left is mechanical and has no design content:
+Many proofs by recursion still take a hypothesis through a function, because an older checker couldn't carry it into the
+recursive case. The statement then has an arrow where a parameter belongs, and each case starts with a `λ`:
 
-- `lib/std/num/nat.hthr`: the remaining `Succ(k, ih) => λ m => match m { … ih(…) }`
-  lemmas (about a dozen, `grep -n 'Succ(.*, ih)'`), whose explicit ih binder
-  and `(m: Nat) →` statement exist only because the parameter could not vary.
-  Each becomes `theorem t(n, m: Nat): …` with `Succ(k) => match m { … t(k, …) }`.
-- `lib/certgen/ir_v1.hthr`: the four explicit motives the 2026-07-31 log of
-  [[ih-generalization]] lists (`step_mono`, `eval_mono_succ`, `le_add`'s
-  copy, `add_loop_runs`); `fuel_monotone` is the keystone customer.
-- `lib/certgen/certgen_code.hthr`: `sub(x)(y)` partial applications read as
-  `sub(x, y)` now (both check; the partial form is a leftover spelling).
+```heather
+theorem low(n: Nat, f: Nat → Nat): (∀ i: Nat, i < n → 0 < f(i)) → n <= total(n, f) {
+    match n {
+        0 => λ h => by omega,
+        Succ(k) with (ih) => λ h => { … }
+    }
+}
+```
 
-Not in scope: laws whose statement genuinely quantifies the varying argument
-(`foldl_append`'s `(z: B) →`) — [[std-list-l2-prime-laws]] found those are
-the statement, not a workaround, and they stay. Hypotheses that must reduce
-under an inner `match` stay behind an arrow too (design doc §5).
+`generalizing` says the same in the usual order. Callers can then leave `h` to the scope, and the message for a missing proof
+names it:
 
-## What it assumes from elsewhere
-- **[[ih-generalization]]** owns the mechanism. Assumed here: only that a
-  varying non-decreasing parameter is generalized when the `match` is in
-  checking position.
+```heather
+theorem low(n: Nat, f: Nat → Nat, h: ∀ i: Nat, i < n → 0 < f(i)): n <= total(n, f) {
+    match n generalizing (h) {
+        0 => by omega,
+        Succ(k) with (ih) => { … }
+    }
+}
+```
+
+`lib/` has both: about 840 uses of `generalizing`, and 378 cases with an `ih` followed by a `λ` (counted by a text search on
+2026-12-24, and some of those are right as they are). `lib/std/num/nat.hthr` is done. `range_nonneg` in
+`lib/std/num/rat.hthr` and much of `lib/std/tactic/sat/lrat.hthr` aren't.
+
+## Work
+
+Do a file when it is open for another reason, or together with the conversion to the style in
+`docs/library/program-and-proof-style.md`. Changing a statement changes its callers, from `low(n, f)(h)` to `low(n, f, h)`.
+
+Keep the arrow where the statement is about a function, as in a law of folds that holds for every start value.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/uncurried-recursions-library-sweep.md`.

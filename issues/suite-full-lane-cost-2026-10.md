@@ -1,10 +1,10 @@
 ---
 title: Where the full lane's time goes after B1, and the duplicated work cut from it (2026-10-21)
-status: open
+status: closed
 labels: [testing,performance,tooling]
 area: infrastructure
 created: 2026-10-21
-updated: 2026-10-30
+updated: 2026-12-24
 ---
 
 The full lane is what most pull requests wait on, on a 4-CPU cloud container
@@ -139,3 +139,4 @@ and summing module rows gives image replays per test. The runner's
 - 2026-10-30: The fresh-box profile's largest cost was the library gate run
   alone as a warmup and then again as a test; the runner now starts it first
   beside the targets that do not read its store ([[library-gate-warmup-runs-alone]]).
+- 2026-12-24: Closed: this can't come up any more. A reading of the old suite's cost, whose largest parts are deleted. scripts/run-test-binaries prints time, CPU and memory of each program in today's run; choosing tests is in testing-architecture; the library check left the suite's cost (perf/history.jsonl, std cold 3.4 s)

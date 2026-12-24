@@ -1,10 +1,10 @@
 ---
 title: rec_ga trusts its telescope tables at runtime: record the decision
-status: open
+status: closed
 labels: [kernel,design]
 area: kernel
 created: 2026-08-06
-updated: 2026-08-06
+updated: 2026-12-24
 code: crates/kernel/src/typing.rs @ HEAD
 ---
 
@@ -33,3 +33,4 @@ real check, not a note.
 ## Log
 
 - 2026-08-06: The [[branch-telescope-type-motive-level-slots]] round sharpened what a runtime check would even assert: the layer-c Typ_c bindings and the type-motive recursive calls are an order-preserving bijection in all 52 branches (layer-p bindings are external indices and carry no call, per docs/kernel/delam-extensions.md §16.5). That invariant is cheap to state and would make rec_ga reject a mis-shaped table structurally, without re-deriving well-formedness — if the tables ever go dynamic, it is the check to reach for first.
+- 2026-12-24: Closed: this can't come up any more. K1 has no recursion over code and no such table. docs/kernel/k1-spec.md §2

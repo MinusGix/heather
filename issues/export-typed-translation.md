@@ -1,11 +1,11 @@
 ---
 title: Typed exporter with eta-long irrelevant terms and no holes
-status: open
+status: closed
 labels: [translation,export]
 area: heather-in-lean-coq
 milestone: [export-fragment]
 created: 2026-10-20
-updated: 2026-10-23
+updated: 2026-12-24
 ---
 
 The prototype exporter (`crates/export`) is syntax-directed and prints
@@ -104,3 +104,4 @@ declarations need nothing from the target's unifier.
   canonical-element rule does not reach it. The typed pass's "through `Σ`s
   whose components need it" is the fix: write a variable at such a Σ as a pair
   of its singleton components' canonical elements and its other projections.
+- 2026-12-24: Closed: merged into [[heather-proof-export]]. Its results and what was left are in the one export issue

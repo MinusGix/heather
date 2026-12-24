@@ -1,10 +1,10 @@
 ---
 title: An if in a module without import bool reports decide_bit's type arguments
-status: open
+status: closed
 labels: [diagnostics,elaboration]
 area: language
 created: 2026-10-02
-updated: 2026-10-02
+updated: 2026-12-24
 ---
 
 Since [[native-frontend-decided-matches]], `Decide` lives in `bool` and an
@@ -19,3 +19,7 @@ Where: `if_resolution_error` (crates/elab/src/matching.rs) rewrites only
 resolution failures. An unbound or non-generic `decide`/`decide_bit` head at
 `MatchForm::If` should get the import message too. The old failure for a
 missing `logic` was just as indirect, so this predates the move.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[feature-implicit-module-dependencies]]. One more missing import with an odd message.

@@ -1,10 +1,10 @@
 ---
 title: Let a parameter default mention a type parameter (xs: List<A> := Nil<A>)
-status: open
+status: closed
 labels: [frontend,elaboration,defaults]
 area: language
 created: 2026-10-12
-updated: 2026-10-12
+updated: 2026-12-24
 ---
 
 A parameter default may mention the value parameters before it
@@ -40,3 +40,7 @@ call's solved type argument.
   default checker the call's earlier arguments in the committed world. An
   inferred type argument is among them today; one written as `f<…>(…)` is
   already applied in the head, and would have to be read off it.
+
+## Log
+
+- 2026-12-24: Closed: done. The program checks. Program checked 2026-12-24: `fn f<A>(x: A, xs: List<A> := Nil::<A>) → Nat`, and with plain `Nil`; crates/elab-v2-arena/src/defaults.rs

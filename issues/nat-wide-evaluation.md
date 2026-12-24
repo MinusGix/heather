@@ -1,11 +1,11 @@
 ---
 title: Evaluate Nat::pow and Nat::ldiv at binary64 sizes
-status: open
+status: closed
 labels: [nat,evaluation,floating-point]
 area: mathematics
 milestone: [math-float]
 created: 2026-10-26
-updated: 2026-12-11
+updated: 2026-12-24
 ---
 
 Two of `nat.hthr`'s workhorses stop evaluating near a thousand bits, which
@@ -59,3 +59,4 @@ exponential `ldiv`); fixing those makes the library respellings optional.
 - 2026-12-11: When this is fixed, rerun the two hardware checks that it cuts short, both of which resume and report what still has no answer: `scripts/float-conformance/run sweep` over the host and corpus vectors (then drop the `round_dyadic_win` detour in `gen_probes.py` so binary64 results go through `Float::add` and the rest, division and square root included, and regenerate `hardware_tests.hthr`), and `scripts/hol-import/run replay` with `CORPUS=fp,avx_fp` for the 374 floating-point observations and the four `idivq` ones the generated model has not been run on.
 - 2026-12-11: Two more kernel measurements at binary64 widths, from moving the float operations onto `round_at` ([[float-ops-evaluate-at-binary64]]). `Nat::width` (`width_fuel(n, n)`: fuel is the number itself, and the arm matches `n` and halves `Succ(k)`) costs 4 ms on a 128-bit numeral, 21 ms at 256 bits, 110 ms at 512, 950 ms at 1,024, with the step count only doubling each time, and on a 2,100-bit numeral it exhausts the 8 GiB `dev` rail: `theorem w(): Nat::width(N) = 2099 { refl }` for `N = (2^53 - 1) * 2^2045 + 1`. `Nat::shr(N, 2045)` takes 2.6 s and `Nat::pow(2, 2045)` 0.5 s (`pow_sq`: 3 ms). The float operations no longer meet such numbers (a far-apart sum keeps a sticky bit instead of a wide mantissa), so this blocks nothing there now, but any caller of `width` on a wide numeral does. Also done from the 2026-12-11 entry above: `gen_probes.py` no longer uses `round_dyadic_win`, the sweep of the binary64 add, sub, mul, fma and conversion vectors was rerun (32,288 agree, none without an answer), and `hardware_tests.hthr` is regenerated. Still waiting on division: binary64 `div` and `sqrt` vectors, and the `fp`/`avx_fp` replay.
 - 2026-12-11: `Nat::ldiv_step` and `Nat::isqrt_step` now compare with `Nat::leb` through `Nat::le_decb(n, m): n <= m ∨ ¬(n <= m)` (`leb_sound`/`leb_complete` on `is_true_dec`) instead of `Nat::le_dec`. `le_dec` recurses on its arguments in the fast evaluator, so `heather eval` did not finish `ldiv` or `isqrt` on 50-bit numbers; `leb` is a primitive there. After the change a 58-bit `ldiv_fuel` and a 109-bit `isqrt` take milliseconds in both evaluators, and a division of two 1,130-bit numbers for 70 quotient bits takes about 0.1 s in the kernel. This is what let float division, square root and literals move to the shift-based rounding ([[float-ops-evaluate-at-binary64]] step 3). Still open here: a full-width `ldiv` of a 1,075-bit numerator (the float fallback at binary64) runs out of fuel in a `refl`, and `le_dec` itself is unchanged, so any other definition that branches on it has the same trap in the fast evaluator.
+- 2026-12-24: Closed: done. pow(2, 20000), the width of 2^2045 and dividing 2^1050 by 10^300 all check by Refl() in about a second; omega on large literals is a tactics issue of its own. lib/std/num/nat.hthr (pow, pow_sq, ldiv, width, isqrt)

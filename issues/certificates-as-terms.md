@@ -1,10 +1,10 @@
 ---
 title: Tactics and lowerings build certificates as terms, never as re-elaborated source
-status: open
+status: closed
 labels: [design,tactics,elaboration,diagnostics]
 area: tactics
 created: 2026-10-31
-updated: 2026-10-31
+updated: 2026-12-24
 ---
 
 Item 3, part 1, of the fundamental-improvements memo of 2026-10-31 (Claude Doc, https://claude.ai/artifact/Y2Jo9y9Mgd52QdguvaL43s): generated proofs are built as elaborated terms,
@@ -34,3 +34,7 @@ it can fail where the term itself was fine:
 No tactic output is re-parsed, the audit's issues are closed or re-pointed,
 and a generated certificate that fails can only fail in the kernel, with a
 located term.
+
+## Log
+
+- 2026-12-24: Closed: done. No tactic prints source and reads it again: omega, ring, linarith, grind and rw all build kernel terms. crates/k1-omega/src/replay.rs, crates/k1-tactics/src/live.rs; a search for a call of the source parser in both crates and in crates/elab-v2-arena/src finds only number literals

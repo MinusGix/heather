@@ -1,10 +1,10 @@
 ---
 title: cargo fmt is not clean and not enforced: record the decision
-status: open
+status: closed
 labels: [meta,tooling]
 area: infrastructure
 created: 2026-08-06
-updated: 2026-08-06
+updated: 2026-12-24
 ---
 
 Noticed twice in one day by managed rounds (2026-08-06): `cargo fmt
@@ -23,3 +23,7 @@ is the only wrong option, because every round re-discovers it.
 
 The next time a formatting disagreement actually costs a review cycle, or
 before any CI gate is added.
+
+## Log
+
+- 2026-12-24: Closed: done. The decision is written down as a rule. CLAUDE.md §1: Never run cargo fmt, the Rust code is intentionally not formatted by rustfmt

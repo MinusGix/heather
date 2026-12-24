@@ -1,10 +1,10 @@
 ---
 title: The touched process: alike states run alike, and the converse
-status: open
+status: closed
 labels: [native,machine-model]
 area: heather-in-heather
 created: 2026-11-17
-updated: 2026-11-17
+updated: 2026-12-24
 ---
 
 A file on the system's stack now touches its stack room as it starts, and
@@ -33,3 +33,7 @@ permissions (`Alike`), simulates the source. Two things are owed.
    (each leaving a memory the rule allows) and then, by (1), a run of the
    alike state, which `Program::paid_run_produces` covers. Once it is stated
    the presumed section can leave.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[linux-syscall-trace-model]]. Part of the theorem about a process, for the old model

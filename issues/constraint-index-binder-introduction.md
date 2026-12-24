@@ -1,10 +1,10 @@
 ---
 title: Introduce named implicit class indices with local notation in constraints
-status: open
+status: closed
 labels: [frontend,traits,notation,ergonomics,design]
 area: language
 created: 2026-09-04
-updated: 2026-09-05
+updated: 2026-12-24
 ---
 
 Implement the agreed compact-header direction (implementation pending):
@@ -57,3 +57,4 @@ this adds control over their names and local notation.
 - 2026-09-04: User agreed that `index as symbol` declares an implicit index while a bare name remains a reference. Implementation and detailed collision/dependency probes remain open.
 - 2026-09-05: [[relational-showcase-notation]] exercises the existing compact symbol-only form `Mergeable(≈, ⊔)`. This issue remains specifically about introducing chosen identifier names alongside those symbols; the symbol-only form does not supply `same` and `merge` identifiers.
 - 2026-09-05: Expected-goal inference for symbolic index binders is now checked in [[relational-index-inference-from-goals]]. Introducing chosen identifier names alongside symbols remains the scope of this open issue.
+- 2026-12-24: Closed: merged into [[operation-indexed-classes]]. A symbol for the operation a class takes is a detail of that

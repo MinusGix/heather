@@ -1,12 +1,12 @@
 ---
 title: Learn a lemma's arm functions from the match a goal holds
-status: open
+status: closed
 labels: [elaboration, unifier, inference]
 area: language
 milestone: [lang-proof-modularity]
 code: crates/elab/src/unification.rs @ 7cda267
 created: 2026-11-14
-updated: 2026-11-14
+updated: 2026-12-24
 ---
 
 A lemma over a `match h:` whose arms are its implicits,
@@ -68,3 +68,4 @@ with the test's verdict `e` the only thing written.
 
 - 2026-11-14: rules 1–3 built (thread "Fix inference and printing around
   match"); the whole library re-elaborates unchanged.
+- 2026-12-24: Closed: done. The arms are found from the goal. Programs checked 2026-12-24: `chain(f_eq(n), Condition::taken(h))` for a function with `decreases`, and `taken_true(b, e)`; lib/std/core/loop.hthr has `chain`

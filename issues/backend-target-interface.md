@@ -1,40 +1,32 @@
 ---
-title: State the backend contract over a target record before a second backend exists
+title: Keep the compiler's last step apart from x86, so that ARM can be second
 status: open
 labels: [native,compiler,x86,arm64,design]
 area: heather-in-heather
-milestone: [hih-program-logic]
+milestone: [none]
 created: 2026-12-10
-updated: 2026-12-10
+updated: 2026-12-24
 ---
 
-The generated A64 model has the same shape as the x86-64 one: a decode and
-a step over an abstract storage record, with faults as results. Heather
-has one backend today. If the contract between the compiler's last
-intermediate form and the machine is stated over a *target* (a record
-holding the ISA's step, its encoder, its registers and calling convention,
-and the proofs relating them), then A64 is a second instance and the
-compiler's correctness theorem is proved once over the record. Designing
-that with one backend is far cheaper than extracting it from two.
+`lib/native` writes code for x86-64 only. ARM is in view, not immediate (Minus, 2026-12-10). It is
+much cheaper to keep the two apart now than to separate them later.
+
+Much of it is separate already. The way down works on a tree of instructions (`Flow<Ins, Test>`), and
+the calling convention is data (`Convention` in `lib/native/machine/routine.hthr`). But register
+numbers, two-operand instructions, the stack's shape and the 15 usable registers are x86's and
+appear in many files.
+
+## What should happen
+
+1. A list of what the proof in `lib/native/machine` uses from the processor: which facts about
+   steps, encodings, registers, the stack and calls.
+2. Those facts as the fields of one record, with x86-64 as the only instance, and nothing else
+   changed.
+3. A check on paper that ARM fits: instructions of fixed length, constants that don't fit in one,
+   the return address in a register, flags that are set only on request, and a register that is
+   always zero.
+
+Writing the ARM backend is not part of this. [[arm64-hol-observation-replay]] is about its model.
 CakeML's backend is organised this way.
 
-## Scope
-
-1. Write down what the x86-64 backend's correctness proof actually uses
-   from the machine: which facts about steps, encodings, registers, the
-   stack and calls.
-2. State those as the fields of a target record, with x86-64 as its only
-   instance, without changing what is proved.
-3. Check the record against the A64 model on paper: what does not fit
-   (fixed-width instructions and literal pools, the link register, flag
-   setting being optional per instruction, the zero register).
-
-## What it assumes from elsewhere
-
-- **[[isa-model-platform-assumption]]** owns the named assumption per ISA.
-  Assumed here: only that each ISA's assumption has the same form.
-
-## Out of scope
-
-Writing the A64 backend. Minus (2026-12-10): ARM is in view, not
-immediate.
+The text before the move to K1: `git show legacy-final-2026-12:issues/backend-target-interface.md`.

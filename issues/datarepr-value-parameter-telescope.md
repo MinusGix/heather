@@ -1,10 +1,10 @@
 ---
 title: Generic datareprs over a value-parameter telescope
-status: open
+status: closed
 labels: [datarepr]
 area: heather-in-heather
 created: 2026-11-08
-updated: 2026-11-08
+updated: 2026-12-24
 ---
 
 `datarepr N for SInt(64)` works since [[sint-native-lowering]]
@@ -22,3 +22,4 @@ and `Repr` answering an applied instance at any width (neutral too). The
 ## Log
 
 - 2026-11-08: 2026-11-08: deferred in i64 round 4: the runtime generator would only read a width off the family once a narrow SInt can be held (runtime-repr-narrow-words, itself waiting on function-ir-narrow-arithmetic at S4), so this moves with that issue rather than alone.
+- 2026-12-24: Closed: merged into [[datarepr-separation]]. One representation for a family is in the target

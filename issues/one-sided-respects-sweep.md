@@ -1,33 +1,33 @@
 ---
-title: Spell one-sided ≈ steps with le_of_same_of_le / le_of_le_of_same, not le_respects(…, same_refl(), …)
+title: Move one side of ≤ along ≈ with a one-sided lemma
 status: open
 labels: [stdlib,cleanup,reals]
 area: mathematics
 created: 2026-10-30
-updated: 2026-10-30
+updated: 2026-12-23
 ---
 
-`Rat::le_respects(hx, hy, h)` moves both sides of a `≤` along `≈`. Most
-uses move one: about 120 calls in `lib/` pass `X.same_refl()` for the side
-that stays, often with `Rat::same_sym` on the other because the image law
-points the other way:
+Moving one side of a `≤` or `<` along `≈` is often written with a lemma that
+moves both, and `same_refl` for the side that stays:
 
 ```heather
-Rat::le_respects(Rat::same_sym(a.rat_mul(c)), s.same_refl(), l)   // (a*c).rat() <= s
-Rat::le_of_same_of_le(a.rat_mul(c), l)                            // same, 2026-10-30
+rle_respects(x, y, z, z, h, same_refl(z), l)
 ```
 
-`Rat::le_of_same_of_le(x ≈ y, y <= z): x <= z` and
-`Rat::le_of_le_of_same(x <= y, y ≈ z): x <= z` landed with the interval
-round (2026-10-30, `rat.hthr`); `interval.hthr` uses them. Left:
+`lib/std/num/rat.hthr` has lemmas for one side: `le_of_same_of_le`,
+`le_of_le_of_same`, `lt_of_same_l` and `lt_of_same_r`. About 30 lines still use
+the long form, half of them in `rat.hthr` itself and the rest in
+`lib/std/float`, `lib/std/analysis` and `creal.hthr`.
 
-- the other ~110 `Rat` sites (`round.hthr` has 62 `le_respects` calls,
-  `error.hthr` and `window.hthr` 20 each, `creal_interval.hthr` 15);
-- the `<` pair (`lt_of_same_of_lt`, `lt_of_lt_of_same`) and the same four
-  at `CReal` (`creal.hthr`), with `CReal`'s sites;
-- whether a two-step `calc` reads better than either at a given site (a
-  chain of three or more steps does).
+For real numbers there is only the two-sided form (`cle_respects`,
+`clt_respects`).
 
-Mechanical, but each site is a judgment call between the lemma and a
-`calc`; do it by file, not by regex. [[push-cast-through-embeddings]] would
-remove the image-law half of many of these sites outright.
+## What is needed
+
+- The four one-sided lemmas for `CReal`.
+- Use them, or a `calc` where three or more steps follow each other. It is a
+  choice at each place, so go file by file.
+- Name the `<` pair like the `≤` pair (`lt_of_same_of_lt`,
+  `lt_of_lt_of_same`).
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/one-sided-respects-sweep.md`.

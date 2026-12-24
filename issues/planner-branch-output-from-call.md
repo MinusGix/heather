@@ -1,11 +1,11 @@
 ---
 title: The planner loses a branch's output where one arm's call makes it
-status: open
+status: closed
 labels: [native,ir,x86,planner]
 area: heather-in-heather
 milestone: [nh-library]
 created: 2026-11-12
-updated: 2026-11-12
+updated: 2026-12-24
 ---
 
 Found writing the probes of a call over views (`lib/_tests/native/function_ir/function_ir_lower_views_tests.hthr`, [[native-library-exports-design]] §3.1). A branch one of whose arms ends in a call, with the call's result as the branch's output:
@@ -24,3 +24,7 @@ The first changes no code for programs that lower today.
 ## Done when
 
 The branch above lowers as written, in `function_ir_lower_views_tests.hthr` or beside the planner's probes, and `scripts/linked --check` shows no generated file moved.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[function-ir-branch-arms-meet-by-placement]]. One of the programs that the old planner refused; kept as a test there

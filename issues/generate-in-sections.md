@@ -1,10 +1,10 @@
 ---
 title: Run generate inside a section and under assuming
-status: open
+status: closed
 labels: [metaprogramming,elaboration]
 area: tactics
 created: 2026-10-28
-updated: 2026-11-01
+updated: 2026-12-24
 ---
 
 `generate g(args);` is refused inside a `section` and under `assuming`
@@ -30,3 +30,4 @@ scope), so the refusal is the gap, not a design choice.
 - 2026-10-31: `tac-host-interface` is marked done in docs/roadmap.md (its "done when" is met), so this issue no longer serves it; it stays open in area `tactics` with no milestone.
 - 2026-11-01: Declaration prefixes (`P fn f`, [[declaration-prefix-generators]]) are refused in sections and under `assuming` for the same reason; lifting this lifts both.
 - 2026-11-05: gardener: cites a file it shares with [[record-value-param-symbol]] (`crates/syntax/src/parser.rs`); [[requires-placement-syntax]] (`crates/syntax/src/parser.rs`).
+- 2026-12-24: Closed: merged into [[generators-in-the-language]]. The same feature inside a section.
