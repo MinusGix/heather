@@ -133,6 +133,11 @@ forms = ["quicksort"]
 why = """The test of the loop in `partition` has three parts and is made with 0s and 1s, and a register goes to the stack and back in each round."""
 code = "9082bfb7db4a450a"
 
+[heapsort]
+asks = "Places that double in each round, so no test may wrap"
+item = "word"
+forms = ["heapsort"]
+
 [merge]
 asks = "Three buffers, and two places that move by turns"
 item = "word"
