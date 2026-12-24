@@ -1,5 +1,5 @@
 ---
-title: That a loop ends isn't found through three nested ifs, and larger bodies run out of memory
+title: That a loop ends isn't found through three nested ifs
 status: open
 labels: [elaborator,termination,omega,performance]
 area: language
@@ -34,19 +34,15 @@ fn skip(xs: List<u8>, n: u64, fits: n.toNat() <= len(xs), small: n < 1000) → u
 
 With two `if`s in place of three it checks. All decoders have loops of this kind: read something, test it, and go on or give up.
 
-Two larger ones don't get as far as the message:
-
-| Program | What happens | What helps |
-| --- | --- | --- |
-| [interpreter](../bench/programs/interpreter/interpreter.hthr) without its `decreases left.toNat()`. The test is `at < n && 0 < left`, and `left` goes down by one at the start of each round | 58 s, then "elaboration exceeded its limit (fuel)". Without two of its inner `if`s it needs more than 8 GiB | the `decreases`: 4 s. So the time goes into the first guess, `n - at`, which can't hold here |
-| a decoder for LZ4 with everything in one loop, with or without `decreases` | more than 8 GiB after 23 s | [a function for one part](../bench/programs/lz4/lz4.hthr), and a test `i < next.i` in the loop |
+A decoder for LZ4 with everything in one loop gets lost in the same place: "nothing shows that this loop ends: fuel", after 75 s. With `decreases n.toNat() - i.toNat()` it is "while decrease proof failed: fuel", after as long.
+[The one in the race](../bench/programs/lz4/lz4.hthr) has a function for one part, and a test `i < next.i` in the loop, which the program doesn't need.
 
 ## What should happen
 
-- **One goal for each way through the body**, and not one with all `if`s in it. On each way, all tests on it are known.
-- **Try the easiest guess first**: a word of the test that goes down by a constant before any `if`.
-- **Give up early.** A guess that isn't found in a fraction of the steps shouldn't use up what the next one needs.
+**One goal for each way through the body**, and not one goal with all `if`s in it. On each way, all tests on it are known, and `i` has one value.
 
 ## Done when
 
-`skip` checks, the interpreter checks without `decreases`, and LZ4 checks in one loop within a few seconds.
+`skip` checks, and LZ4 checks in one loop within a few seconds. For LZ4, put `part` of the race's program into the loop.
+
+A loop with two tests and many arms fails for another reason: [[loop-with-two-tests-and-many-arms]].
