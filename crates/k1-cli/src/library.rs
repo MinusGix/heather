@@ -1,5 +1,5 @@
 //! Where an installed Heather keeps its library.
-use std::{env, path::{Path, PathBuf}};
+use std::{env, fs, path::{Path, PathBuf}};
 
 /// Set this when the library is not where `heather` looks for it.
 pub const VARIABLE: &str = "HEATHER_LIB_DIR";
@@ -25,4 +25,16 @@ pub fn find() -> Result<PathBuf, String> {
     [installed.clone()].into_iter().chain(checkout).find(|dir| is_library(dir)).ok_or_else(|| format!(
         "Heather's library was not found\nIt belongs in {}, next to {}.\nIf it is somewhere else, set {VARIABLE} to the folder that contains `std`.",
         installed.display(), bin.display()))
+}
+
+/// Where the checked modules of the library are kept, for all projects of this
+/// user. Deleting the folder is safe. A project keeps them itself if this
+/// one can't be written to.
+pub fn cache() -> Option<PathBuf> {
+    let absolute = |name: &str| env::var_os(name).map(PathBuf::from).filter(|dir| dir.is_absolute());
+    let dir = absolute("XDG_CACHE_HOME").or_else(|| Some(absolute("HOME")?.join(".cache")))?.join("heather");
+    fs::create_dir_all(&dir).ok()?;
+    let probe = dir.join(format!("probe-{}", std::process::id()));
+    fs::write(&probe, "").and_then(|()| fs::remove_file(&probe)).ok()?;
+    Some(dir)
 }

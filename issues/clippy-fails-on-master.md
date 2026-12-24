@@ -1,6 +1,6 @@
 ---
 title: Clippy's four warnings keep GitHub's check of master red
-status: open
+status: closed
 labels: [k1,tooling,testing]
 area: infrastructure
 milestone: [none]
@@ -21,12 +21,8 @@ updated: 2026-12-24
 The changes for the first two are tried: clippy accepts them. The first two crates come before the third, so
 GitHub's log shows only those.
 
-To see what GitHub sees:
-
-```bash
-rustup toolchain install 1.100.0 --profile minimal --component clippy
-CARGO_TARGET_DIR=target/clippy cargo +1.100.0 clippy --keep-going --workspace --exclude heather-core-kernel --no-deps --all-targets -- -D warnings
-```
+To see what clippy says, `scripts/test --lints`. If GitHub's Rust is newer than yours, it gives the command that
+uses GitHub's.
 
 Until December 24 this also hid the tests, which came after clippy. They run first now.
 
@@ -40,3 +36,7 @@ GitHub's run of a commit on `master` is green.
   `claude/scripts`, and clippy of Rust 1.100 accepts everything with `-D warnings`. Clippy 1.97, which the cloud
   containers have, names nine of the eleven, so they would have been seen here. But nothing outside GitHub runs
   clippy: `scripts/test` doesn't. Close this when GitHub's run of the merged commit is green.
+- 2026-12-24: The eleven are on master (4f3481a5e). The editor (293e34c48) brought seven more, from a branch that is older. They are
+  repaired on `claude/zealous-cori-y69wag`, where `scripts/test` runs clippy too, so the next one shows before a push. The
+  cloud containers have Rust 1.97, which names six of these seven. Rust 1.100.1 names all.
+- 2026-12-24: Done. GitHub's runs of 9aab0e024, 8d2ecda64 and 4ca446c0e on `master` are green, and `scripts/test` runs clippy now.

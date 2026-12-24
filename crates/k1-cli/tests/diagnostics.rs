@@ -17,7 +17,7 @@ impl Dir {
 
     /// Output of a check run from this directory, and whether it passed.
     fn check(&self, args: &[&str]) -> (bool, String) {
-        let out = Command::new(binary()).current_dir(&self.0).arg("check").args(args).output().unwrap();
+        let out = Command::new(binary()).current_dir(&self.0).env("XDG_CACHE_HOME", self.0.join("home")).arg("check").args(args).output().unwrap();
         (out.status.success(), String::from_utf8([out.stdout, out.stderr].concat()).unwrap())
     }
 
@@ -192,6 +192,7 @@ fn a_call_can_leave_out_proofs_that_are_in_scope() {
         fn takes(n: Nat, h: 0 < n) → Nat { n }
         fn plus(n, m: Nat) → Nat { n + m }
         theorem both_sides(n: Nat, h, g: 0 < n): 0 < n + 1 { by omega }
+        theorem factor<K: OrderedField>({ c, e: K }, hc: 0 <= c, he: 0 < e): ∃ v: K, 0 < v ∧ c * v <= e { K.small_factor(c, e) }
         ";
     let (ok, text) = run(&format!("{numbers}section<K: OrderedField> {{
         theorem name({{ x: K }}, h: x < 0): 0 < -x {{ K.neg_pos }}
@@ -200,7 +201,7 @@ fn a_call_can_leave_out_proofs_that_are_in_scope() {
         // `a` starts at `x` too, but nothing goes on from `w`.
         theorem middle({{ x, y, z, w: K }}, a: x < w, h: x < y, g: y < z, b: x < z): x < z {{ K.lt_trans }}
         theorem all_of_it({{ x, y: K }}, h: 0 < x, near: ∀ z: K, 0 < z → z < y): x < y {{ near }}
-        theorem before_a_tactic({{ m, u: K }}, hm: 0 <= m, hu: 0 < u): ∃ v: K, m * v <= u {{ let ⟨v, pv, hv⟩ := K.small_factor(_, _); ⟨v, by linarith⟩ }}
+        theorem before_a_tactic({{ m, u: K }}, hm: 0 <= m, hu: 0 < u): ∃ v: K, m * v <= u {{ let ⟨v, pv, hv⟩ := factor(_, _); ⟨v, by linarith⟩ }}
         fn inverse(x: K, h: x < 0 ∨ 0 < x) → K {{ K.inv(x, _) }}
     }}
     // Any proof will do in a theorem.
@@ -219,7 +220,7 @@ fn a_call_can_leave_out_proofs_that_are_in_scope() {
             "error: `_` stands for a proof of `0 < y`, and nothing in scope proves it\n"),
         ("theorem t<K: OrderedField>({ x, y, z: K }, h: x < y, g: y <= z): x < z { K.lt_trans }", "and nothing in scope proves them together"),
         // `v` depends on which of the two it is.
-        ("theorem t<K: OrderedField>({ m, u: K }, hm: 0 <= m, hu: 0 < u, hw: 0 < m): ∃ v: K, m * v <= u { let ⟨v, pv, hv⟩ := K.small_factor(_, _); ⟨v, by linarith⟩ }",
+        ("theorem t<K: OrderedField>({ m, u: K }, hm: 0 <= m, hu: 0 < u, hw: 0 < m): ∃ v: K, m * v <= u { let ⟨v, pv, hv⟩ := factor(_, _); ⟨v, by linarith⟩ }",
             "both `hw` and `hu` fit `_`, and what follows depends on which it is"),
         // A tactic says more about a value that it can't find.
         ("fn twice(n: Nat) → Nat { n + n }
@@ -347,6 +348,13 @@ fn omega_and_holes_use_source_names() {
     };
     let text = run("import std::num;\ntheorem t(low, high: Nat, h: low <= high): high <= low = by omega;");
     assert!(text.starts_with("main.hthr:2:58: error: omega: counterexample to high <= low ["), "{text}");
+    // The numbers have to agree with every hypothesis, also with one of two cases.
+    let choices = |n: usize| ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"][..n].to_vec();
+    let sum = |n: usize, claim: &str| run(&format!("import std::core;\ntheorem t({}: Nat, {}): {} {claim} = by omega;", choices(n).join(", "),
+        choices(n).iter().map(|x| format!("h{x}: {x} == 0 ∨ {x} == 2")).collect::<Vec<_>>().join(", "), choices(n).join(" + ")));
+    assert!(sum(3, "!= 4").contains("omega: counterexample to a + b + c != 4 [a = 2, b = 2, c = 0]"), "{}", sum(3, "!= 4"));
+    // This is true, but takes too many cases.
+    assert!(sum(11, "!= 21").contains("error: omega: gave up after 512 cases"), "{}", sum(11, "!= 21"));
     let text = run("import std::num;\ntheorem t(low, high: Nat, h: low < high): low < high + 1 = ?goal;");
     assert!(text.ends_with("goal: low < high + 1\ncontext:\n  low: Nat\n  high: Nat\n  h: low < high\n"), "{text}");
     let text = run("import std::num;\ntheorem t: 2 * 3 == 6 = Refl();");
@@ -418,6 +426,8 @@ fn a_measure_says_why_it_was_refused() {
     }
     let text = run("import std::core;\naxiom P: Sort;\nfn f(i: Nat) → Nat decreases i { if P { f(i - 1) } else { 0 } }");
     assert!(text.contains("this proposition has no `Decide` instance, so it can't be tested: P"), "{text}");
+    let text = run(&format!("import std::core;\nfn f(i: Nat) → Nat decreases i {{ if {}i = 0 {{ f(i - 1) }} else {{ 0 }} }}", "i = 0 ∧ ".repeat(24)));
+    assert!(text.contains("no `Decide` instance was found for this proposition, since the search stops after 24 instances that need one another: i == 0"), "{text}");
     dir.write("bare.hthr", "fn f(i: Nat) → Nat decreases i { if 0 < i { f(i - 1) } else { 0 } }");
     let text = dir.check(&["bare.hthr", "--cache", "cache"]);
     assert!(!text.0 && text.1.contains("Add `import std::core;`"), "{}", text.1);
@@ -658,6 +668,7 @@ fn goals_print_as_source() {
         ("a, b, c: Nat", "a * (b + c) - 1 <= a - (b - c)"),
         ("b: Bool", "(if false { 1 } else { 2 }) == 1"),
         ("a, b: Nat", "mul(a, b) == a * b"),
+        ("f, g: Nat -> Nat", "f * g + 1 == g"),
         ("a, b: u8", "a + 1 == b * 2 - 3"),
         ("a, b: u64", "a & 255 == b >> 8"),
         ("n: u64", "n.toNat() < 9 -> n < 9"),

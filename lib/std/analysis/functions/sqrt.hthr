@@ -3,12 +3,12 @@ export import std::analysis::functions::derivative;
 import std::analysis::closed_interval;
 
 theorem square_onto<K: OrderedField + Archimedean + CauchyComplete>({ x: K }, h: 0 <= x): ∃ y: K, 0 <= y ∧ y * y ≈ x {
-    let square: HasDeriv<K>(λ t => t * t - x, λ t => t * 1 + t * 1 - 0) := HasDeriv::sub(HasDeriv::mul(HasDeriv::id, HasDeriv::id), HasDeriv::constant(x));
+    let square: HasDeriv<K>(λ t => t * t - x, λ t => t * 1 + t * 1 - 0) := HasDeriv::id.mul(HasDeriv::id).sub(HasDeriv::constant(x));
     let top := x + 1;
     let ⟨y, inside, zero⟩ := UnifCont::ivt(
         a = K.zero,
         b = top,
-        HasDeriv::continuous(square, _, _),
+        square.continuous(_, _),
         λ a b ha _ ab => by linarith(K.square_lt(ha.left, ab)),
         by linarith(K.zero_lt_one),
         by linarith,
@@ -42,7 +42,7 @@ namespace sqrt<K: OrderedField + Archimedean + CauchyComplete>({ x, y: K }) {
 
     theorem lt_iff(hx: 0 <= x, hy: 0 <= y): sqrt(x) < sqrt(y) ↔ x < y {
         ⟨λ h => by linarith(square(hx), square(hy), K.square_lt(nonneg(hx), h)), λ h => {
-            have grows: sqrt(x) <= sqrt(y) := (le_iff(hx, hy)).mpr(by linarith);
+            have grows: sqrt(x) <= sqrt(y) := le_iff(hx, hy).mpr(by linarith);
             have sum: 0 < sqrt(x) + sqrt(y) + 1 := by linarith(nonneg(hx), nonneg(hy), K.zero_lt_one);
             by linarith(K.pos_of_mul_pos(sum, (by linarith(square(hx), square(hy), grows): 0 < (sqrt(x) + sqrt(y) + 1) * (sqrt(y) - sqrt(x)))))
         }⟩
@@ -50,7 +50,7 @@ namespace sqrt<K: OrderedField + Archimedean + CauchyComplete>({ x, y: K }) {
 
     theorem pos(hx: 0 < x): 0 < sqrt(x) {
         have zero: sqrt<K>(0, K.le_refl(0)) ≈ 0 := unique(_, K.le_refl(0), by ring);
-        by linarith((lt_iff(K.le_refl(0), K.le_of_lt(hx))).mpr(hx), zero)
+        by linarith(lt_iff(K.le_refl(0), K.le_of_lt(hx)).mpr(hx), zero)
     }
 }
 
@@ -63,7 +63,7 @@ register positivity sqrt::nonneg;
 theorem root_change<K: OrderedField>({ x, y, h, r, c, s, t: K }, hr: 0 < r, hc: r * c ≈ 1, rs: r <= s, rt: r <= t, hs: s * s ≈ x, ht: t * t ≈ y, hxy: |y - x| <= h): |t - s| <= h * c {
     have sum: 0 < t + s := by linarith;
     have ⟨i, hi⟩ := (⟨1 / (t + s), by ring⟩: ∃ i: K, (t + s) * i ≈ 1);
-    Bound::weaken(Bound::mul(hxy, inverse_bound(hr, (by linarith: r <= t + s), hc, hi)), by ring(hs, ht, hi), K.le_refl(_))
+    hxy.mul(inverse_bound(hr, (by linarith: r <= t + s), hc, hi)).weaken(by ring(hs, ht, hi), K.le_refl(_))
 }
 
 // The error is `(t - s)^2 / (2 * s)`, where `i` is `1 / (2 * s)`.
@@ -79,11 +79,11 @@ theorem root_error<K: OrderedField>(
     hh: 0 <= h,
 ): |t - s - i * (y - x)| <= e * h
 {
-    have hcc: 0 <= c * c * c := K.mul_nonneg(K.square_nonneg(c), Bound::nonneg(bi));
+    have hcc: 0 <= c * c * c := K.mul_nonneg(K.square_nonneg(c), bi.nonneg);
     have less: h * (h * (c * c * c)) <= e * r * r * r * (h * (c * c * c)) := K.mul_le(small, K.mul_nonneg(hh, hcc));
     have size: e * r * r * r * (h * (c * c * c)) ≈ e * h := by ring(hc);
-    have error: |-((t - s) * (t - s) * i)| <= h * c * (h * c) * c := Bound::neg(Bound::mul(Bound::mul(change, change), bi));
-    Bound::weaken(error, by ring(hi, hs, ht), by linarith(less, size))
+    have error: |-((t - s) * (t - s) * i)| <= h * c * (h * c) * c := change.mul(change).mul(bi).neg;
+    error.weaken(by ring(hi, hs, ht), by linarith(less, size))
 }
 
 theorem le_double<K: OrderedField>({ r, s: K }, hr: 0 < r, h: r <= s): r <= 2 * s { by linarith }
@@ -97,13 +97,13 @@ namespace sqrt<K: OrderedField + Archimedean + CauchyComplete> {
             let r := sqrt(a, K.le_of_lt(ha));
             have hr: 0 < r := pos(ha);
             have ⟨c, hc⟩ := (⟨1 / r, by ring⟩: ∃ c: K, r * c ≈ 1);
-            ⟨e * r * r * r, by positivity, λ x y h hx hy hxy small => {
-                let px: 0 < x := K.lt_of_lt_of_le(ha, hx);
-                let py: 0 < y := K.lt_of_lt_of_le(ha, hy);
-                have rs: r <= sqrt(x, K.le_of_lt(px)) := (le_iff(_, _)).mpr(hx);
-                have rt: r <= sqrt(y, K.le_of_lt(py)) := (le_iff(_, _)).mpr(hy);
+            ⟨e * r * r * r, by positivity, λ x y h s small => {
+                let px: 0 < x := K.lt_of_lt_of_le(ha, s.dx);
+                let py: 0 < y := K.lt_of_lt_of_le(ha, s.dy);
+                have rs: r <= sqrt(x, K.le_of_lt(px)) := le_iff(_, _).mpr(s.dx);
+                have rt: r <= sqrt(y, K.le_of_lt(py)) := le_iff(_, _).mpr(s.dy);
                 let hi := K.mul_inv(2 * sqrt(x, K.le_of_lt(px)), Inr(K.mul_pos(K.two_pos, pos(px))));
-                root_error(root_change(hr, hc, rs, rt, square(_), square(_), hxy), small, hc, hi, inverse_bound(hr, le_double(hr, rs), hc, hi), square(_), square(_), Bound::nonneg(hxy))
+                root_error(root_change(hr, hc, rs, rt, square(_), square(_), s.near), small, hc, hi, inverse_bound(hr, le_double(hr, rs), hc, hi), square(_), square(_), s.nonneg)
             }⟩
         }
     }

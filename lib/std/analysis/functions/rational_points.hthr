@@ -143,7 +143,7 @@ theorem exp_sum::eq_real({ c: ℕ → CReal }, hc: SmallCoef(c), { x, y: CReal }
         have ⟨j, near⟩ := exp_sum::limit(hc, y)(e, he);
         ⟨j, λ n hn => near(count(n), le_trans(_, _, _, hn, more(n)))⟩
     };
-    SeqConverges::unique(SeqConverges::congr(sums, same, CReal::field.refl(_)), CReal::limit_at(x))
+    SeqConverges::unique(sums.congr(same, CReal::field.refl(_)), CReal::limit_at(x))
 }
 
 theorem Nat::le_twice(n: ℕ): n <= mul(n, 2) {

@@ -14,13 +14,13 @@ theorem Bound::rounded_product<K: OrderedField>({ a, r, t, u, c, b, v, e: K }, h
         λ pos => by linarith(K.mul_nonneg((by linarith: 0 <= c * u - (a - t * u)), pos), K.mul_nonneg((by linarith: 0 <= c * u + (a - t * u)), pos), K.mul_nonneg((by linarith: 0 <= b - c * r), hu)),
         λ neg => by linarith(K.mul_nonneg((by linarith: 0 <= c * u - (a - t * u)), (by linarith: 0 <= -r)), K.mul_nonneg((by linarith: 0 <= c * u + (a - t * u)), (by linarith: 0 <= -r)), K.mul_nonneg((by linarith: 0 <= b + c * r), hu)),
     );
-    have rounded: |(t * r - v) * u| <= 1 * u := Bound::mul(new, (by linarith: |u| <= u));
+    have rounded: |(t * r - v) * u| <= 1 * u := new.mul((by linarith: |u| <= u));
     have same: e * u ≈ b * u + u := by ring(total);
     by linarith(grown, rounded, same)
 }
 
 theorem Bound::rounded_start<K: OrderedField>({ a, w, u, v, e: K }, hu: 0 <= u, one: w * u ≈ 1, new: |a * w - v| <= 1, total: e ≈ 1): |a - v * u| <= e * u {
-    have scaled: |(a * w - v) * u| <= 1 * u := Bound::mul(new, (by linarith: |u| <= u));
+    have scaled: |(a * w - v) * u| <= 1 * u := new.mul((by linarith: |u| <= u));
     by linarith(scaled, (by ring(one): (a * w - v) * u ≈ a - v * u), (by ring(total): e * u ≈ u))
 }
 
@@ -32,7 +32,7 @@ theorem Bound::rounded_sum<K: OrderedField>({ a, b, s, t, u, c, d, e: K }, first
 }
 
 theorem Bound::rounded_last<K: OrderedField>({ a, t, u, c, d, e: K }, near: |a - t * u| <= c * u, small: |t| <= d, hu: 0 <= u, total: e ≈ d + c): |a| <= e * u {
-    have size: |t * u| <= d * u := Bound::mul(small, (by linarith: |u| <= u));
+    have size: |t * u| <= d * u := small.mul((by linarith: |u| <= u));
     have same: e * u ≈ d * u + c * u := by ring(total);
     by linarith(near, size, same)
 }
@@ -77,7 +77,7 @@ namespace RoundedSum({ s: Series }, { p: ℕ }) {
             sum: b.sum + b.term,
             off: Succ(abs_ceil(Rat::of_nat(b.off) * r)),
             total: b.total + b.off,
-            near_term: Bound::rounded_product(b = Rat::of_nat(abs_ceil(Rat::of_nat(b.off) * r)), e = Rat::of_nat(Succ(abs_ceil(Rat::of_nat(b.off) * r))), inv_pow2_nonneg(p), b.near_term, (Rat::abs_iff(_, _)).mpr(abs_le_abs_ceil(_)), Rat::floor_near(_), Rat::of_nat_succ(_)),
+            near_term: Bound::rounded_product(b = Rat::of_nat(abs_ceil(Rat::of_nat(b.off) * r)), e = Rat::of_nat(Succ(abs_ceil(Rat::of_nat(b.off) * r))), inv_pow2_nonneg(p), b.near_term, Rat::abs_iff(_, _).mpr(abs_le_abs_ceil(_)), Rat::floor_near(_), Rat::of_nat_succ(_)),
             near_sum: Bound::rounded_sum(c = Rat::of_nat(b.total), d = Rat::of_nat(b.off), e = Rat::of_nat(b.total + b.off), b.near_sum, b.near_term, ofInt_add(OfNat(b.total), OfNat(b.off))),
         }
     }
@@ -91,11 +91,11 @@ namespace RoundedSum({ s: Series }, { p: ℕ }) {
 
     theorem near(b: RoundedSum(s, p), late: s.start <= b.count): |series_real(s) - ofRat(b.sum * inv_pow2(p))| <= ofRat(Rat::of_nat(error(b)) * inv_pow2(p)) {
         let last := Rat::of_nat(abs_ceil(b.term) + b.off);
-        have term: rabs(series_term(s, b.count)) <= last * inv_pow2(p) := (Rat::abs_iff(_, _)).mp(Bound::rounded_last(e = last, b.near_term, (Rat::abs_iff(_, _)).mpr(abs_le_abs_ceil(b.term)), inv_pow2_nonneg(p), ofInt_add(OfNat(abs_ceil(b.term)), OfNat(b.off))));
+        have term: rabs(series_term(s, b.count)) <= last * inv_pow2(p) := Rat::abs_iff(_, _).mp(Bound::rounded_last(e = last, b.near_term, Rat::abs_iff(_, _).mpr(abs_le_abs_ceil(b.term)), inv_pow2_nonneg(p), ofInt_add(OfNat(abs_ceil(b.term)), OfNat(b.off))));
         have twice: Rat::of_nat(abs_ceil(b.term) + b.off + (abs_ceil(b.term) + b.off)) ≈ last + last := ofInt_add(OfNat(abs_ceil(b.term) + b.off), OfNat(abs_ceil(b.term) + b.off));
         have count: Rat::of_nat(error(b)) ≈ Rat::of_nat(abs_ceil(b.term) + b.off + (abs_ceil(b.term) + b.off)) + Rat::of_nat(b.total) := ofInt_add(OfNat(abs_ceil(b.term) + b.off + (abs_ceil(b.term) + b.off)), OfNat(b.total));
         have ⟨high, low⟩ := Bound::rounded_ends(e = Rat::of_nat(error(b)), b.near_sum, term, same_trans(_, _, _, count, radd_respects(_, _, _, _, twice, same_refl(_))));
-        CReal::near_of_between(Order::le_trans(ofRat::le(low), (CReal::le_iff(_, _)).mpr(series_below(s, b.count, late))), Order::le_trans((CReal::le_iff(_, _)).mpr(series_above(s, b.count, late)), ofRat::le(high)))
+        CReal::near_of_between(Order::le_trans(ofRat::le(low), CReal::le_iff(_, _).mpr(series_below(s, b.count, late))), Order::le_trans(CReal::le_iff(_, _).mpr(series_above(s, b.count, late)), ofRat::le(high)))
     }
 
     // Take terms until one is at most `1/2^p`, but at most `tries`.

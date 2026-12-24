@@ -40,18 +40,18 @@ namespace ofRat {
     }
 }
 
-theorem CReal::near(x: CReal, m, n: ℕ): |x.at(m) - x.at(n)| <= inv_pow2(m) + inv_pow2(n) { (Rat::abs_iff(_, _)).mpr(x.regular(m, n)) }
+theorem CReal::near(x: CReal, m, n: ℕ): |x.at(m) - x.at(n)| <= inv_pow2(m) + inv_pow2(n) { Rat::abs_iff(_, _).mpr(x.regular(m, n)) }
 
 // A rational bound of all approximations, up to their own error, is one of `x`.
 theorem CReal::le_rat({ x: CReal }, { q: Rat }, h: ∀ m: ℕ, x.at(m) <= q + inv_pow2(m)): x <= ofRat(q) {
-    (CReal::le_iff(_, _)).mpr(λ gap => {
+    CReal::le_iff(_, _).mpr(λ gap => {
         let m := gap.start + Succ(2 * gap.k);
         by linarith(h(m), gap.persists(m, by omega), Rat::small_pow2((by omega: 2 * gap.k < m)))
     })
 }
 
 theorem CReal::rat_le({ x: CReal }, { q: Rat }, h: ∀ m: ℕ, q - inv_pow2(m) <= x.at(m)): ofRat(q) <= x {
-    (CReal::le_iff(_, _)).mpr(λ gap => {
+    CReal::le_iff(_, _).mpr(λ gap => {
         let m := gap.start + Succ(2 * gap.k);
         by linarith(h(m), gap.persists(m, by omega), Rat::small_pow2((by omega: 2 * gap.k < m)))
     })
@@ -75,8 +75,8 @@ inst fn CReal::archimedean → Archimedean<CReal> {
 
 // The rational numbers lie dense among the real ones.
 theorem CReal::between({ x, y: CReal }, h: x < y): ∃ q: Rat, x < ofRat(q) ∧ ofRat(q) < y {
-    let ⟨q, low, high⟩ := point_between(x, y, (CReal::lt_iff(x, y)).mp(h));
-    ⟨q, (CReal::lt_iff(_, _)).mpr(low), (CReal::lt_iff(_, _)).mpr(high)⟩
+    let ⟨q, low, high⟩ := point_between(x, y, CReal::lt_iff(x, y).mp(h));
+    ⟨q, CReal::lt_iff(_, _).mpr(low), CReal::lt_iff(_, _).mpr(high)⟩
 }
 
 theorem CReal::pow2_pos(n: ℕ): 0 < ofRat(inv_pow2(n)) { CReal::field.lt_congr(ofRat::lt(inv_pow2_pos(n)), ofRat::zero, CReal::field.refl(_)) }
@@ -92,8 +92,8 @@ theorem CReal::near_iff(x, y: CReal, r: Rat): Near(x, y, r) ↔ |x - y| <= ofRat
     ⟨λ h => Bound::of_close(λ e he => {
         let ⟨d, pos, total⟩ := OrderedField::quarter(he);
         let ⟨n, small⟩ := CReal::small_pow2(pos);
-        have close: |ofRat(x.at(n)) - ofRat(y.at(n))| <= ofRat(r + (inv_pow2(n) + inv_pow2(n))) := ofRat::near((Rat::abs_iff(_, _)).mpr(h(n, n)));
+        have close: |ofRat(x.at(n)) - ofRat(y.at(n))| <= ofRat(r + (inv_pow2(n) + inv_pow2(n))) := ofRat::near(Rat::abs_iff(_, _).mpr(h(n, n)));
         let near := Bound::of_near(CReal::near_at(x, n), CReal::near_at(y, n), close, ofRat::add_two(r, inv_pow2(n), inv_pow2(n)));
-        Bound::weaken(near, CReal::field.refl(_), by linarith(total, small))
-    }), λ h m n => (Rat::abs_iff(_, _)).mp(ofRat::near_of(Bound::near(CReal::near_at(x, m), CReal::near_at(y, n), h, ofRat::add_two(r, inv_pow2(m), inv_pow2(n)))))⟩
+        near.weaken(CReal::field.refl(_), by linarith(total, small))
+    }), λ h m n => Rat::abs_iff(_, _).mp(ofRat::near_of(Bound::near(CReal::near_at(x, m), CReal::near_at(y, n), h, ofRat::add_two(r, inv_pow2(m), inv_pow2(n)))))⟩
 }

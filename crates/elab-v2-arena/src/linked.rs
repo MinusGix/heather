@@ -62,12 +62,32 @@ impl Module {
         let id = self.resolve_global(&target, "unknown register target")?;
         self.db.get_mut().decl_type(id).map_err(|_| "untyped register target")?;
         let head = self.global_name(id);
-        let table = ast[table.kind].to_owned();
-        if self.register_typed(&table, &head, id)? { return Ok(()) }
+        let name = ast[table.kind];
+        if self.register_typed(name, &head, id)? { return Ok(()) }
+        // A new table needs a reader first.
+        match name {
+            "native" => {}
+            "grind" => return Err(tactics::err(format!("`grind` can't use `{target}`. It takes an equation whose left side is a call of a definition")).at(table.span)),
+            _ => {
+                let laws: String = registry::LAWS.iter().map(|l| format!("`{l}`, ")).collect();
+                return Err(tactics::err(format!("`register {name}` is not supported: nothing reads it. There are {laws}`omega`, `grind`, `native` and `tactic`")).at(table.span))
+            }
+        }
         self.settled()?;
-        let payload_hash = sha::digest(head.as_bytes());
-        if table == "native" { self.registrations.native.push(id); }
-        self.delta.entries.push(RegistryRow { table, head, decl_id: id, priority: 0, payload_hash });
+        self.registrations.native.push(id);
+        self.delta.entries.push(RegistryRow { table: name.to_owned(), payload_hash: sha::digest(head.as_bytes()), head, decl_id: id, priority: 0 });
+        Ok(())
+    }
+
+    /// Remember that a `spec fn` is only for proofs, so that `read` makes no
+    /// code of it. An import brings its own rows.
+    pub(super) fn mark_spec(&mut self, ast: &s::Ast<'_>, root: s::DeclId) -> Result<()> {
+        let s::Item::Fn(h, ..) = &ast[root].kind.item else { return Ok(()) };
+        if self.importing || Self::modifier(ast, root) != Some("spec") { return Ok(()) }
+        let head = self.qualified(ast[h.name.kind]);
+        let decl_id = self.resolve_global(&head, "expected the `spec fn`")?;
+        self.registrations.spec.push(decl_id);
+        self.delta.entries.push(RegistryRow { table: "spec".into(), payload_hash: sha::digest(head.as_bytes()), head: head.into(), decl_id, priority: 0 });
         Ok(())
     }
 

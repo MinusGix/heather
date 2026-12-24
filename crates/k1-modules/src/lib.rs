@@ -9,9 +9,11 @@ use heather_k1::hash::{HashMap, HashSet};
 use heather_elab_v2_arena::{Access, BlockForm, Form, Module, Lends, default_tactic, derive_wire};
 use heather_k1::{self as k, Decl, Expr, Node, wire};
 use heather_syntax_v2::{self as s, Item};
-use std::{collections::{BTreeMap, BTreeSet}, fs, io::{self, Result}, path::Path, sync::OnceLock, time::Duration};
+use std::{collections::{BTreeMap, BTreeSet}, fs, io::{self, Result}, path::{Path, PathBuf}, sync::OnceLock, time::Duration};
 pub mod editor;
 pub mod files;
+mod folder;
+pub use folder::folder;
 mod nominal;
 mod lazy;
 mod symbol;
@@ -48,10 +50,12 @@ pub struct Declared {
 impl Declared {
     fn of(ast: &s::Ast<'_>) -> Self {
         let mut found = Self::default();
-        for decl in &ast.decls {
+        for (i, decl) in ast.decls.iter().enumerate() {
             match &decl.kind.item {
                 Item::Import(_) | Item::Namespace(..) | Item::Mutual(_) | Item::Register(..)
                 | Item::LinkedDesignation(..) => continue,
+                // `generate ext(P);` has the syntax of an axiom. The kernel checks what it makes.
+                Item::Axiom(..) if !matches!(derive_wire::request(ast, s::DeclId(i as u32)), Ok(None)) => {}
                 Item::Axiom(h, _) => found.axioms.push(ast[h.name.kind].to_owned()),
                 _ => {}
             }
@@ -71,6 +75,8 @@ pub struct Build {
     pub declared: BTreeMap<String, Declared>,
     /// How long each of `modules` took, whether checked or read from the cache.
     pub times: BTreeMap<String, Duration>,
+    /// Nobody deletes the results while they are in use.
+    _folders: Option<folder::Folders>,
 }
 
 #[derive(Debug)]
@@ -279,6 +285,7 @@ impl<'a> Unit<'a> {
         if let Some(e) = ast.errors.first() {
             return Err(refuse(e.span, e.describe(source)))
         }
+        if let Some((span, message)) = ast.unread() { return Err(refuse(span, message)) }
         let mut import_spans = Vec::new();
         let mut imports = Vec::new();
         let mut filters = Vec::new();
@@ -484,25 +491,34 @@ fn state(ast: &mut s::Ast<'_>, id: s::DeclId, known: Option<(u16, &Expr)>) {
     // telescope. Each remaining inferred sort can generalize at most one
     // parameter. Keep the proof for more complex constraints (e.g. two
     // binders unified by its body). Replay still compares the entire type.
+    let mut small = Vec::new();
     if let Some((univ_params, mut ty)) = known && let Item::Theorem(h, ..) | Item::Fn(h, ..) = &ast[id].kind.item {
         let mut arity = h.universes.len();
-        let mut small = Vec::new();
-        for p in &h.params {
+        for (i, p) in h.params.iter().enumerate() {
             let Node::Pi(domain, rest) = &**ty else { return };
             ty = rest;
+            // `M` in `<M: Monoid>` is a type too, and its universe can't be
+            // written beside the class. In `<n: Nat>` the domain is no sort.
+            if p.kind.generic && p.kind.mode == s::Mode::Annotated && matches!(&**domain, Node::Sort(_)) { return }
             if matches!(ast[p.kind.ty].kind, s::Expr::InferredSort) {
                 if matches!(&**domain, Node::Sort(l) if *l == k::LevelExpr::zero()) {
-                    small.push(p.kind.ty);
+                    small.push(i);
                 } else {
                     arity += 1;
                 }
             }
         }
         if usize::from(univ_params) != arity { return }
-        for i in small { ast.exprs[i.0 as usize].kind = s::Expr::Sort(None) }
     }
     let item = &mut ast.decls[id.0 as usize].kind.item;
     if let Item::Theorem(h, t, _) | Item::Fn(h, t, _) = item {
+        // The declarations of a namespace share the types of its parameters,
+        // so a type that changes here becomes one of its own.
+        for i in small {
+            let p = &mut h.params[i];
+            ast.exprs.push(s::Node { span: p.span, kind: s::Expr::Sort(None) });
+            p.kind.ty = s::ExprId(ast.exprs.len() as u32 - 1);
+        }
         let header = s::Header { name: h.name, universes: std::mem::take(&mut h.universes),
             params: std::mem::take(&mut h.params) };
         *item = Item::Axiom(header, *t);
@@ -897,14 +913,16 @@ fn canonical_hash(slots: &[Symbol],
     Ok(digest(&bytes))
 }
 
-/// Part of every key in the cache. It changes when the elaborator may
-/// produce something else for the same text.
-const KEY: &[u8] = b"K1DB/modules12/division-6";
+/// Part of every key in the cache: a hash of the checker's own sources, which
+/// `build.rs` computes. So a change to them never meets old results.
+const KEY: &[u8] = env!("CACHE_KEY").as_bytes();
 
 /// The files of a project. Each is parsed when it is first needed.
 struct Project<'a>(BTreeMap<String, File<'a>>);
 struct File<'a> {
     label: String,
+    /// In the library's folder, if that is another one.
+    library: bool,
     source: &'a str,
     imports: Vec<String>,
     unit: OnceLock<Unit<'a>>,
@@ -926,7 +944,7 @@ impl<'a> std::ops::Index<&str> for Project<'a> {
 impl<'a> FromIterator<(String, Unit<'a>)> for Project<'a> {
     fn from_iter<T: IntoIterator<Item = (String, Unit<'a>)>>(units: T) -> Self {
         Self(units.into_iter().map(|(name, unit)| {
-            (name, File { label: unit.label.clone(), source: unit.source, imports: unit.imports.clone(), unit: unit.into() })
+            (name, File { label: unit.label.clone(), library: false, source: unit.source, imports: unit.imports.clone(), unit: unit.into() })
         }).collect())
     }
 }
@@ -1209,10 +1227,10 @@ pub fn build(cache: &Path, sources: &[(&str, &str)]) -> Result<Build> {
     let mut project = Project(BTreeMap::new());
     for &(name, source) in sources {
         let imports = parse_unit(name, source)?.imports;
-        let file = File { label: name.to_owned(), source, imports, unit: OnceLock::new() };
+        let file = File { label: name.to_owned(), library: false, source, imports, unit: OnceLock::new() };
         if project.0.insert(name.into(), file).is_some() { return Err(invalid(("duplicate", name))) }
     }
-    build_project(cache, &project, true)
+    build_project(cache.into(), &project, true)
 }
 
 /// Build the reachable flat and nominal declarations with persistent K1DB segments.
@@ -1223,21 +1241,48 @@ pub fn build_file(cache: &Path, entry: &Path, root: Option<&Path>) -> Result<Bui
     build_files(cache, &files)
 }
 
+/// Where checked modules are kept. All projects can share those of the library.
+#[derive(Clone, Copy)]
+pub struct Caches<'a> { pub own: &'a Path, pub library: &'a Path }
+
+impl<'a> From<&'a Path> for Caches<'a> {
+    fn from(dir: &'a Path) -> Self { Self { own: dir, library: dir } }
+}
+impl<'a> From<&'a PathBuf> for Caches<'a> {
+    fn from(dir: &'a PathBuf) -> Self { dir.as_path().into() }
+}
+
+/// How many of these files a check may have to look at. Imports come first.
+pub fn unchecked(caches: Caches<'_>, files: &[files::Source]) -> usize {
+    let mut offers = HashMap::default();
+    for file in files {
+        let text = digest(file.text.as_bytes());
+        let imports: Option<Vec<_>> = file.imports.iter().map(|name| Some((name.as_str(), *offers.get(name.as_str())?))).collect();
+        let dir = folder::receipts(if file.library { caches.library } else { caches.own });
+        if let (Some(imports), Some(old)) = (imports, Receipt::read(&dir, &file.name))
+            && old.text == text && old.matches(receipt::stamp(&file.name, text, &imports))
+        {
+            offers.insert(file.name.as_str(), old.offer);
+        }
+    }
+    files.len() - offers.len()
+}
+
 /// Build a source snapshot that was already discovered.
-pub fn build_files(cache: &Path, files: &[files::Source]) -> Result<Build> {
-    build_project(cache, &project(files)?, true)
+pub fn build_files<'a>(caches: impl Into<Caches<'a>>, files: &[files::Source]) -> Result<Build> {
+    build_project(caches.into(), &project(files)?, true)
 }
 
 /// As `build_files`, but `modules` leaves out those that an earlier check
 /// found correct, unless a changed one needs their declarations.
-pub fn check_files(cache: &Path, files: &[files::Source]) -> Result<Build> {
-    build_project(cache, &project(files)?, false)
+pub fn check_files<'a>(caches: impl Into<Caches<'a>>, files: &[files::Source]) -> Result<Build> {
+    build_project(caches.into(), &project(files)?, false)
 }
 
 fn project(files: &[files::Source]) -> Result<Project<'_>> {
     let mut project = Project(BTreeMap::new());
     for file in files {
-        let entry = File { label: files::label(&file.path), source: &file.text, imports: file.imports.clone(), unit: OnceLock::new() };
+        let entry = File { label: files::label(&file.path), library: file.library, source: &file.text, imports: file.imports.clone(), unit: OnceLock::new() };
         if project.0.insert(file.name.clone(), entry).is_some() {
             return Err(invalid(("duplicate module", &file.path)))
         }
@@ -1245,7 +1290,7 @@ fn project(files: &[files::Source]) -> Result<Project<'_>> {
     Ok(project)
 }
 
-fn build_project(cache: &Path, project: &Project<'_>, all: bool) -> Result<Build> {
+fn build_project(caches: Caches<'_>, project: &Project<'_>, all: bool) -> Result<Build> {
     let mut pending = BTreeMap::new();
     let mut users: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     let mut ready = Vec::new();
@@ -1271,8 +1316,7 @@ fn build_project(cache: &Path, project: &Project<'_>, all: bool) -> Result<Build
     }
     let blocked: Vec<_> = pending.iter().filter(|(_, n)| **n > 0).collect();
     if !blocked.is_empty() { return Err(invalid(("import cycle blocks", blocked))) }
-    let dirs = ["segments", "receipts"].map(|dir| cache.join(dir));
-    dirs.iter().try_for_each(fs::create_dir_all)?;
+    let folders = folder::Folders::open(caches)?;
     // A text with a receipt was parsed before. All others are parsed first,
     // since no module is checked while one doesn't parse.
     let files: Vec<_> = project.0.iter().collect();
@@ -1280,7 +1324,7 @@ fn build_project(cache: &Path, project: &Project<'_>, all: bool) -> Result<Build
         let _job = trace::job("parse", || (*name).clone());
         let reading = trace::phase("read receipts");
         let text = digest(file.source.as_bytes());
-        let old = if all || trace::rechecks(name) { None } else { Receipt::read(&dirs[1], name) }.filter(|old| old.text == text);
+        let old = if all || trace::rechecks(name) { None } else { Receipt::read(&folders.of(file).receipts, name) }.filter(|old| old.text == text);
         drop(reading);
         if old.is_none() { file.parse()?; }
         Ok((name.as_str(), (text, old)))
@@ -1298,7 +1342,8 @@ fn build_project(cache: &Path, project: &Project<'_>, all: bool) -> Result<Build
         let first = result.batches.iter().flatten().find_map(|name| failed.iter().position(|(n, _)| n == name));
         return Err(failed.swap_remove(first.unwrap()).1)
     }
-    schedule::run(&mut result, project, &dirs, receipts)?;
+    schedule::run(&mut result, project, &folders, receipts)?;
+    result._folders = Some(folders);
     Ok(result)
 }
 

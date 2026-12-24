@@ -3,30 +3,34 @@ title: Object files with proved code that C can link
 reviewed: 2026-12-24
 ---
 ## Done when
-`heather build` gives a C program every function that the new compiler can compile, with a proof about the exact file, and no function goes through C any more.
+`heather build` gives a C program every function that the new compiler can compile, with a proof about the exact file, and nothing goes through C.
 
 ## Evidence
-- Functions that call others, and themselves, are linked into a C program too, and the header says how much stack each needs.
-- `heather build buffers.hthr --export sum --export memchr --obj found.o --header found.h` works for functions on machine words, `Bool` and buffers. The kernel checks the file before it is written, and `--proof` keeps the proof.
-- A test links `sum`, `memchr`, `memcmp` and `lower_bound` into C programs in three ways and compares them with plain C, also for empty buffers and for buffers that end at a page which can't be read. Another calls one function of each shape.
-- A function that can't be compiled is refused by name and with the reason. Nothing falls back to C.
+- `heather build buffers.hthr --export sum --export memchr --obj found.o --header found.h` works for functions on machine words, `Bool` and buffers, also for those that call others or themselves. The kernel checks the file before it is written, and `--proof` keeps the proof.
+- The C path is gone, with its crates, commands and tests. `heather run` uses the same code and checks the same proof before it starts anything.
+- Preconditions that code can decide are tested at each call, and so is that a buffer that changes has no byte in common with another one. If a test fails, the program stops before anything changed. The theorem covers this for all calls. The rest is listed as assumed.
+- A test links `sum`, `memchr`, `memcmp` and `lower_bound` into C programs in three ways and compares them with plain C, also for empty buffers and for buffers that end at a page which can't be read. Others call one function of each shape, and make each kind of test fail.
+- A function that can't be compiled is refused by name and with the reason. So is a `spec fn`, and a file with an axiom.
 - Small wrong files are refused, and a file with a symbol at the wrong place is proved to break the claim (`lib/native/examples/object.hthr`).
 
+- On d9fd3650b, which has master c7e452a7d: `scripts/test` gives 1120 passed, 0 failed, 17 ignored, and the lints pass. All of `lib/` checks from an empty cache with `--deny-axioms`.
+
 ## Remaining
-- Functions on `Nat` still go through C, and the output says so. [[no-c-in-the-build]] lists what each kind needs.
 - A file has only code: no tables of constants and no relocations.
 - A function has what it calls in its own code, so two that call the same one have a copy each.
 - A called function needs `register native` in Heather first, as the reader says.
-- A build of four functions takes 7 seconds, most of it for loading the compiler's proofs. The first one in a new project takes about a minute.
-- A `spec fn` that is called by an exported function isn't refused.
+- A build of five functions takes 7 seconds, most of it for loading the compiler's proofs. The first one of a user takes about a minute. `heather run` takes about 3.5 seconds.
+- The program that `heather run` starts has no theorem of its own: [[executables-without-a-linker]].
+- Heather can't call C yet: [[c-functions-are-axioms]].
 
 ## Decision
-Questions 20 to 24 at the end of [section 12 of the design](../docs/native/compiler-design.md#questions-about-object-files), each with a recommendation. The first asks how long C stays for functions on `Nat`.
+Questions 25, 26, 29 and 30 at the end of [section 12 of the design](../docs/native/compiler-design.md#questions-about-object-files), and 27 and 28 in [representations](../docs/native/representations-design.md#questions-for-minus), each with a recommendation. The answers to 20 to 24 are there too.
 
 ## Resume
 A table of constants as a second section: describe it in `Elf::read` first, then add it to `Linked`. One copy of a function that several others call needs relocations, or one theorem about the code of a whole file.
 
 ## Handoff
-- `lib/native/object/`: `format` (what a file means), `write`, `linked` (what is assumed about the linker), `exported` (the theorem), `outcome` (what the command asks the kernel). [What it rests on](../docs/trust-base.md#object-files).
+- `lib/native/object/`: `format` (what a file means), `write`, `linked` (what is assumed about the linker), `exported` (the claim), `guarded` (the tests in front of the code, and the theorem), `outcome` (what the command asks the kernel). [What it rests on](../docs/trust-base.md#object-files).
+- The tests: `lib/native/guard.hthr` finds those of the preconditions, `lib/native/clear.hthr` and `lib/native/machine/separate.hthr` are about buffers. `machine/guarded.hthr` proves what code with a guard does, and `machine/handed.hthr` says it for any buffers of a caller.
 - `crates/k1-cli/src/build/native.rs` is the command, and `crates/k1-cli/tests/objects.rs` the tests. `Client::elaborate` in `crates/k1-modules/src/lazy.rs` elaborates one source and evaluates it.
-- [[many-imports-rescope-names]] is the time, [[native-reader-long-functions]] the limit on one function, [[spec-fn-in-compiled-code]] and [[flat-tuple-expressions]] came up on the way.
+- [[many-imports-rescope-names]] is the time, [[native-reader-long-functions]] the limit on one function. [[recursion-with-a-proof-parameter-runs-out-of-steps]], [[certificates-bundled-with-a-binary]] and [[foreign-code-checked-properties]] came up on the way.

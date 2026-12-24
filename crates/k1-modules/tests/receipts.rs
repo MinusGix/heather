@@ -21,7 +21,7 @@ impl Project {
         check(&self.0.join(cache), &files).map_err(|e| e.to_string())
     }
 
-    fn check(&self, entry: &str) -> Build { self.run(check_files, "cache", entry).unwrap() }
+    fn check(&self, entry: &str) -> Build { self.run(|dir, files| check_files(dir, files), "cache", entry).unwrap() }
 }
 
 impl Drop for Project {
@@ -59,7 +59,7 @@ fn only_what_changed_is_opened() {
     assert_eq!((leaf.modules.len(), names(&leaf.checked)), (4, vec!["top"]));
 
     // A damaged receipt is as good as none.
-    for file in fs::read_dir(p.0.join("cache/receipts")).unwrap() {
+    for file in fs::read_dir(heather_k1_modules::folder(&p.0.join("cache")).join("receipts")).unwrap() {
         let path = file.unwrap().path();
         let mut bytes = fs::read(&path).unwrap();
         bytes[40] ^= 1;
@@ -125,7 +125,7 @@ fn receipts_change_no_answer() {
         // Mostly go back to the first text, so that most projects are correct.
         let text = if random(3) > 0 { 0 } else { random(texts.len()) };
         p.write(name, texts[text]);
-        match (p.run(check_files, "cache", "top"), p.run(build_files, "other", "top")) {
+        match (p.run(|dir, files| check_files(dir, files), "cache", "top"), p.run(|dir, files| build_files(dir, files), "other", "top")) {
             (Ok(short), Ok(full)) => {
                 assert_eq!(short.checked, full.checked);
                 assert_eq!(format!("{:?}", short.declared), format!("{:?}", full.declared));

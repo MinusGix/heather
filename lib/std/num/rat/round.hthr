@@ -44,7 +44,7 @@ theorem Rat::round_near(q: Rat, n: ℕ): |q - Rat::round(q, n)| <= inv_pow2(n) {
     have parts: ofInt(iquot(round_step(q, n))) * Rat::of_nat(den(q)) + ofInt(irem(round_step(q, n))) ≈ ofInt(q.num) * Rat::of_nat(pow(2, n)) :=
         same_trans(_, _, _, step_parts(whole, OfNat(den(q)), round_step(q, n), divmod_reconstruct(_, _)), ofInt_mul(_, _));
     have power: Rat::of_nat(pow(2, n)) * inv_pow2(n) ≈ 1 := scale_inv_pow2(n, 0);
-    round_bound(ofInt_lt(OfNat(0), OfNat(den(q)), (ofNat_lt_iff(0, den(q))).mp(by omega)), inv_pow2_pos(n), times_den(q), power, parts, low, high)
+    round_bound(ofInt_lt(OfNat(0), OfNat(den(q)), ofNat_lt_iff(0, den(q)).mp(by omega)), inv_pow2_pos(n), times_den(q), power, parts, low, high)
 }
 
 // The whole part `k` of `n / d` is at most `q`, if `q` is `n / d`. Here `i` is `1 / d`.

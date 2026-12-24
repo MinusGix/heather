@@ -182,8 +182,6 @@ register grind When::present_of_holds;
 
 register grind When::and_then_absent;
 
-register grind When::holds_of_present;
-
 register grind When::option_val;
 
 register grind When::option_none;

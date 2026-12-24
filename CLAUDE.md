@@ -92,7 +92,8 @@ Useful mechanics:
   passes them to `cargo test` and the run is focused.
   `scripts/test --isolate PACKAGE TARGET TEST` runs one integration test, and
   `scripts/test --checks` only what comes before the tests: the scripts' own
-  tests, the release build, the format and the check of `lib/`.
+  tests, the release build, the format, the check of `lib/` and clippy.
+  `scripts/test --lints` runs clippy alone, the same way as GitHub.
   A full run starts several test binaries at once, as far as free memory
   allows. `HEATHER_TEST_JOBS=2` leaves more of the machine to other work.
 - **Reading suite output**: check the exit status and the `== suite: N passed, … ==`
@@ -108,15 +109,11 @@ Useful mechanics:
   the full SHA, the UTC date, the count and what you ran. It is shown until the
   next full check. [How Heather is tested](docs/infrastructure/testing-architecture-design.md)
   has the details.
-- **Seven tests of the C-based owned kernels are ignored**: they need GCC
-  14.2.0. On a machine that has it, run them with
-  `scripts/test -p heather-k1-owned -p heather-k1-cli -- --ignored`. They go away
-  with the C path (`issues/no-c-in-the-build.md`), and GitHub's run has them too.
 - **The module cache**: `--cache` reuses a module when its source and the
-  interfaces it read are unchanged. A change to what the elaborator produces
-  needs a new key in `crates/k1-modules/src/lib.rs` (`K1DB/modules…`), or old
-  segments hide it. Two branches that choose the same key merge without a
-  conflict, so take a new one after merging both.
+  interfaces it read are unchanged. Each version of the checker has a folder of
+  its own there. Its name comes from the checker's sources, so nobody changes a
+  key by hand, and old results never hide a change
+  (`crates/k1-modules/README.md`).
 - **Unfinished proofs**: `?goal` prints the goal and the hypotheses in scope.
   Errors print as `path:line:column` with the source line.
 - **Cloud prebuild**: `scripts/session-start` may be prebuilding in the
@@ -167,7 +164,7 @@ specific situation gives a clear reason not to:
 - **`owned fn` and `runtime fn` do not exist in K1.** Ordinary functions are
   compiled. `heather build` uses the compiler in `lib/native`, which proves
   x86-64 bytes for functions on words and buffers
-  (`docs/native/compiler-design.md`). Functions on `Nat` still go through C. Whether `owned` comes back, as a check
-  on ordinary functions, is being designed. `runtime fn` doesn't.
+  (`docs/native/compiler-design.md`). It is the only compiler: no C is made, and a function on `Nat` is refused.
+  Whether `owned` comes back, as a check on ordinary functions, is being designed. `runtime fn` doesn't.
 - **Commits**: keep verified changes in narrowly scoped, descriptive commits
   so work is easy to review and resume.

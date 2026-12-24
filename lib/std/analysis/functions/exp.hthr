@@ -8,17 +8,17 @@ fn exp<K: OrderedField + Archimedean + CauchyComplete>(x: K) → K { exp_sum(λ 
 
 namespace exp<K: OrderedField + Archimedean + CauchyComplete> {
     theorem deriv: HasDeriv<K>(exp, exp) {
-        HasDeriv::congr(exp_sum::has_deriv(SmallCoef::ones), λ x => K.refl(_), λ x => exp_sum::congr(_, _, λ n => K.refl(_), K.refl(_)))
+        exp_sum::has_deriv(SmallCoef::ones).congr(λ x => K.refl(_), λ x => exp_sum::congr(_, _, λ n => K.refl(_), K.refl(_)))
     }
 
-    theorem congr({ x, y: K }, h: x ≈ y): exp(x) ≈ exp(y) { HasDeriv::respects(deriv, h) }
+    theorem congr({ x, y: K }, h: x ≈ y): exp(x) ≈ exp(y) { deriv.respects(h) }
 
     theorem zero: exp<K>(0) ≈ 1 { exp_sum::at_zero(SmallCoef::ones) }
 
     // `exp(t) * exp(x + y - t)` doesn't change with `t`.
     theorem add(x, y: K): exp(x + y) ≈ exp(x) * exp(y) {
-        let rest: HasDeriv(λ t => exp(x + y - t), λ t => exp(x + y - t) * (0 - 1)) := HasDeriv::chain(HasDeriv::sub(HasDeriv::constant(x + y), HasDeriv::id), deriv);
-        have same: exp<K>(0) * exp(x + y - 0) ≈ exp(x) * exp(x + y - x) := HasDeriv::constant_of_zero(HasDeriv::mul(deriv, rest), λ t => by ring, 0, x);
+        let rest: HasDeriv(λ t => exp(x + y - t), λ t => exp(x + y - t) * (0 - 1)) := HasDeriv::constant(x + y).sub(HasDeriv::id).chain(deriv);
+        have same: exp<K>(0) * exp(x + y - 0) ≈ exp(x) * exp(x + y - x) := deriv.mul(rest).constant_of_zero(λ t => by ring, 0, x);
         calc {
             exp(x + y) ≈ 1 * exp(x + y - 0) := by linarith(congr((by ring: x + y ≈ x + y - 0))),
             ≈ exp<K>(0) * exp(x + y - 0) := K.mul_congr(K.symm(zero), K.refl(_)),
@@ -37,9 +37,9 @@ namespace exp<K: OrderedField + Archimedean + CauchyComplete> {
 
     theorem nonneg(x: K): 0 <= exp(x) {
         calc {
-            0 <= exp(half(x)) * exp(half(x)) := K.square_nonneg(_),
-            ≈ exp(half(x) + half(x)) := K.symm(add(_, _)),
-            ≈ exp(x) := congr(K.half_add_half(x)),
+            0 <= exp(x / 2) * exp(x / 2) := K.square_nonneg(_),
+            ≈ exp(x / 2 + x / 2) := K.symm(add(_, _)),
+            ≈ exp(x) := congr(by ring),
         }
     }
 
@@ -52,18 +52,18 @@ namespace exp<K: OrderedField + Archimedean + CauchyComplete> {
 register positivity exp::pos;
 
 namespace exp<K: OrderedField + Archimedean + CauchyComplete> {
-    theorem le({ x, y: K }, h: x <= y): exp(x) <= exp(y) { HasDeriv::mono(deriv, h, λ t _ => nonneg(t)) }
+    theorem le({ x, y: K }, h: x <= y): exp(x) <= exp(y) { deriv.mono(h, λ t _ => nonneg(t)) }
 
     // Where `x` is positive, `exp` is at least `1`, so `exp(x) - x` grows. Where `x` is
     // negative, it falls.
     theorem add_one_le(x: K): x + 1 <= exp(x) {
-        let up: HasDeriv<K>(λ t => exp(t) - t, λ t => exp(t) - 1) := HasDeriv::sub(deriv, HasDeriv::id);
-        let down: HasDeriv<K>(λ t => t - exp(t), λ t => 1 - exp(t)) := HasDeriv::sub(HasDeriv::id, deriv);
+        let up: HasDeriv<K>(λ t => exp(t) - t, λ t => exp(t) - 1) := deriv.sub(HasDeriv::id);
+        let down: HasDeriv<K>(λ t => t - exp(t), λ t => 1 - exp(t)) := HasDeriv::id.sub(deriv);
         K.le_of_either(
             0,
             x,
-            λ h => by linarith(zero<K>, HasDeriv::mono(up, h, λ t ht => by linarith(zero<K>, le(ht.left)))),
-            λ h => by linarith(zero<K>, HasDeriv::mono(down, h, λ t ht => by linarith(zero<K>, le(ht.right)))),
+            λ h => by linarith(zero<K>, up.mono(h, λ t ht => by linarith(zero<K>, le(ht.left)))),
+            λ h => by linarith(zero<K>, down.mono(h, λ t ht => by linarith(zero<K>, le(ht.right)))),
         )
     }
 
@@ -81,11 +81,11 @@ namespace exp<K: OrderedField + Archimedean + CauchyComplete> {
     }
 
     theorem le_iff(x, y: K): exp(x) <= exp(y) ↔ x <= y {
-        ⟨λ h => K.le_of_not_lt(λ back => K.not_lt_of_le(h, (lt_iff(y, x)).mpr(back))), le⟩
+        ⟨λ h => K.le_of_not_lt(λ back => K.not_lt_of_le(h, lt_iff(y, x).mpr(back))), le⟩
     }
 
     theorem same_iff(x, y: K): exp(x) ≈ exp(y) ↔ x ≈ y {
-        ⟨λ h => K.le_antisymm((le_iff(x, y)).mp(by linarith), (le_iff(y, x)).mp(by linarith)), congr⟩
+        ⟨λ h => K.le_antisymm(le_iff(x, y).mp(by linarith), le_iff(y, x).mp(by linarith)), congr⟩
     }
 
     theorem mul_nat(n: ℕ, x: K): exp(K.of_nat(n) * x) ≈ exp(x) ^ n {
@@ -102,7 +102,7 @@ namespace exp<K: OrderedField + Archimedean + CauchyComplete> {
 
 // How fast it grows: `exp(1)` is at most `4`, and `exp(m)` at most `4^m`.
 theorem exp::one_le_four<K: OrderedField + Archimedean + CauchyComplete>: exp<K>(1) <= 4 {
-    have ⟨h, two⟩ := (⟨half(K.one), K.half_add_half(1)⟩: ∃ h: K, h + h ≈ 1);
+    have ⟨h, two⟩ := (⟨K.one / 2, by ring⟩: ∃ h: K, h + h ≈ 1);
     have small: exp(h) <= 2 := {
         have product: 0 <= exp(h) * (exp(-h) - (-h + 1)) := K.mul_nonneg(exp::nonneg(h), by linarith(exp::add_one_le(-h)));
         have share: exp(h) * h * 2 ≈ exp(h) := by ring(two);
@@ -118,5 +118,5 @@ theorem exp::le_pow<K: OrderedField + Archimedean + CauchyComplete>({ x: K }, { 
 }
 
 theorem exp::steady<K: OrderedField + Archimedean + CauchyComplete>({ x, y, e: K }, { m: ℕ }, hx: x <= K.of_nat(m), hy: y <= K.of_nat(m), h: |x - y| <= e): |exp(x) - exp(y)| <= 4 ^ m * e {
-    HasDeriv::steady(a = x - e, b = K.of_nat(m), deriv, K.pow_nonneg(by linarith(K.zero_lt_one), m), λ t ht => by linarith(le_pow(ht.right), exp::nonneg(t)), by linarith, by linarith, h)
+    exp::deriv.steady(a = x - e, b = K.of_nat(m), K.pow_nonneg(by linarith(K.zero_lt_one), m), λ t ht => by linarith(le_pow(ht.right), exp::nonneg(t)), by linarith, by linarith, h)
 }

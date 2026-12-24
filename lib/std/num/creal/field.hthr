@@ -108,44 +108,44 @@ theorem CReal::same_iff(x, y: CReal): x ≈ y ↔ RealSame(x, y) { CReal::operat
 theorem CReal::lt_iff(x, y: CReal): x < y ↔ cLt(x, y) { CReal::operations.lt_iff(x, y) }
 
 theorem CReal::le_iff(x, y: CReal): x <= y ↔ cLe(x, y) {
-    ⟨λ h back => CReal::field.not_lt_of_le(h, (CReal::lt_iff(y, x)).mpr(back)), λ h => CReal::field.le_of_not_lt(λ back => h((CReal::lt_iff(y, x)).mp(back)))⟩
+    ⟨λ h back => CReal::field.not_lt_of_le(h, CReal::lt_iff(y, x).mpr(back)), λ h => CReal::field.le_of_not_lt(λ back => h(CReal::lt_iff(y, x).mp(back)))⟩
 }
 
-theorem CReal::add_eq(x, y: CReal): x + y ≈ cadd(x, y) { (CReal::same_iff(_, _)).mpr(CReal::operations.add_eq(x, y)) }
+theorem CReal::add_eq(x, y: CReal): x + y ≈ cadd(x, y) { CReal::same_iff(_, _).mpr(CReal::operations.add_eq(x, y)) }
 
-theorem CReal::neg_eq(x: CReal): -x ≈ real_neg(x) { (CReal::same_iff(_, _)).mpr(CReal::operations.neg_eq(x)) }
+theorem CReal::neg_eq(x: CReal): -x ≈ real_neg(x) { CReal::same_iff(_, _).mpr(CReal::operations.neg_eq(x)) }
 
-theorem CReal::mul_eq(x, y: CReal): x * y ≈ cmul(x, y) { (CReal::same_iff(_, _)).mpr(CReal::operations.mul_eq(x, y)) }
+theorem CReal::mul_eq(x, y: CReal): x * y ≈ cmul(x, y) { CReal::same_iff(_, _).mpr(CReal::operations.mul_eq(x, y)) }
 
 // The rational numbers inside the real ones: the same sums, products and order.
 namespace ofRat {
-    theorem congr({ p, q: Rat }, h: p ≈ q): ofRat(p) ≈ ofRat(q) { (CReal::same_iff(_, _)).mpr(ofRat_respects(p, q, h)) }
+    theorem congr({ p, q: Rat }, h: p ≈ q): ofRat(p) ≈ ofRat(q) { CReal::same_iff(_, _).mpr(ofRat_respects(p, q, h)) }
 
-    theorem lt({ p, q: Rat }, h: p < q): ofRat(p) < ofRat(q) { (CReal::lt_iff(_, _)).mpr(ofRat_lt(p, q, h)) }
+    theorem lt({ p, q: Rat }, h: p < q): ofRat(p) < ofRat(q) { CReal::lt_iff(_, _).mpr(ofRat_lt(p, q, h)) }
 
-    theorem le({ p, q: Rat }, h: p <= q): ofRat(p) <= ofRat(q) { (CReal::le_iff(_, _)).mpr(ofRat_le(p, q, h)) }
+    theorem le({ p, q: Rat }, h: p <= q): ofRat(p) <= ofRat(q) { CReal::le_iff(_, _).mpr(ofRat_le(p, q, h)) }
 
-    theorem lt_of_lt({ p, q: Rat }, h: ofRat(p) < ofRat(q)): p < q { lt_of_ofRat_lt(p, q, (CReal::lt_iff(_, _)).mp(h)) }
+    theorem lt_of_lt({ p, q: Rat }, h: ofRat(p) < ofRat(q)): p < q { lt_of_ofRat_lt(p, q, CReal::lt_iff(_, _).mp(h)) }
 
-    theorem le_of_le({ p, q: Rat }, h: ofRat(p) <= ofRat(q)): p <= q { le_of_ofRat_le(p, q, (CReal::le_iff(_, _)).mp(h)) }
+    theorem le_of_le({ p, q: Rat }, h: ofRat(p) <= ofRat(q)): p <= q { le_of_ofRat_le(p, q, CReal::le_iff(_, _).mp(h)) }
 
     theorem add(p, q: Rat): ofRat(p + q) ≈ ofRat(p) + ofRat(q) {
         calc {
-            ofRat(p + q) ≈ cadd(ofRat(p), ofRat(q)) := (CReal::same_iff(_, _)).mpr(ofRat_add(p, q)),
+            ofRat(p + q) ≈ cadd(ofRat(p), ofRat(q)) := CReal::same_iff(_, _).mpr(ofRat_add(p, q)),
             ≈ ofRat(p) + ofRat(q) := CReal::field.symm(CReal::add_eq(_, _)),
         }
     }
 
     theorem mul(p, q: Rat): ofRat(p * q) ≈ ofRat(p) * ofRat(q) {
         calc {
-            ofRat(p * q) ≈ cmul(ofRat(p), ofRat(q)) := (CReal::same_iff(_, _)).mpr(ofRat_mul(p, q)),
+            ofRat(p * q) ≈ cmul(ofRat(p), ofRat(q)) := CReal::same_iff(_, _).mpr(ofRat_mul(p, q)),
             ≈ ofRat(p) * ofRat(q) := CReal::field.symm(CReal::mul_eq(_, _)),
         }
     }
 
     theorem neg(p: Rat): ofRat(-p) ≈ -ofRat(p) {
         calc {
-            ofRat(-p) ≈ real_neg(ofRat(p)) := (CReal::same_iff(_, _)).mpr(ofRat_neg(p)),
+            ofRat(-p) ≈ real_neg(ofRat(p)) := CReal::same_iff(_, _).mpr(ofRat_neg(p)),
             ≈ -ofRat(p) := CReal::field.symm(CReal::neg_eq(_)),
         }
     }
@@ -153,7 +153,7 @@ namespace ofRat {
     theorem sub(p, q: Rat): ofRat(p - q) ≈ ofRat(p) - ofRat(q) { by linarith(add(p, -q), neg(q)) }
 
     theorem of_nat(n: ℕ): ofRat(Rat::of_nat(n)) ≈ CReal::field.of_nat(n) {
-        CReal::field.symm((CReal::same_iff(_, _)).mpr(CReal::operations.of_nat_eq(n)))
+        CReal::field.symm(CReal::same_iff(_, _).mpr(CReal::operations.of_nat_eq(n)))
     }
 
     theorem zero: ofRat(0) ≈ 0 { by linarith(of_nat(0)) }

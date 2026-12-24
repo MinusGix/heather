@@ -8,7 +8,7 @@ fn UnifConverges<K: OrderedField>(d: K → Sort, fs: ℕ → K → K, f: K → K
 }
 
 theorem UnifConverges::at<K: OrderedField>({ d: K → Sort }, { fs: ℕ → K → K }, { f: K → K }, h: UnifConverges(d, fs, f), { x: K }, dx: d(x)): SeqConverges(λ n => fs(n, x), f(x)) {
-    λ e he => Eventually::map(h(e, he), λ n near => near(x, dx))
+    λ e he => h(e, he).map(λ n near => near(x, dx))
 }
 
 // If the derivatives converge too, their limit is the derivative of the limit.
@@ -28,15 +28,15 @@ theorem Deriv::of_limit<K: OrderedField + Archimedean>(
     λ e he => {
         let ⟨q, hq, total⟩ := K.quarter(he);
         let ⟨n, near⟩ := hp(q, hq);
-        Nearby::map(h(n, q, hq), λ x y r dx dy hxy line => {
+        h(n, q, hq).map(λ x y r s line => {
             have missed: |(f(y) - fs(n, y)) - (f(x) - fs(n, x))| <= (q + q) * r := Bound::of_close(λ u hu => {
-                let ⟨j, close⟩ := hf(half(u), K.half_pos(hu));
+                let ⟨j, close⟩ := hf(u / 2, by positivity);
                 let m := n + j;
-                have small: Bounded(d, λ z => ps(m, z) - ps(n, z), q + q) := ⟨by linarith, λ z dz => by linarith(near(m, by omega, z, dz), near(n, by omega, z, dz))⟩;
-                have steps: |(fs(m, y) - fs(n, y)) - (fs(m, x) - fs(n, x))| <= (q + q) * r := Deriv::lipschitz(cv, Deriv::sub(h(m), h(n)), small).right(x, y, r, dx, dy, hxy);
-                by linarith(steps, close(m, by omega, x, dx), close(m, by omega, y, dy), K.half_add_half(u))
+                have small: Bounded(d, ps(m) - ps(n), q + q) := ⟨by linarith, λ z dz => by linarith(near(m, by omega, z, dz), near(n, by omega, z, dz))⟩;
+                have steps: |(fs(m, y) - fs(n, y)) - (fs(m, x) - fs(n, x))| <= (q + q) * r := h(m).sub(h(n)).lipschitz(cv, small).right(x, y, r, s);
+                by linarith(steps, close(m, by omega, x, s.dx), close(m, by omega, y, s.dy))
             });
-            have slope: |(ps(n, x) - p(x)) * (y - x)| <= q * r := Bound::mul(near(n, by omega, x, dx), hxy);
+            have slope: |(ps(n, x) - p(x)) * (y - x)| <= q * r := near(n, by omega, x, s.dx).mul(s.near);
             by linarith(line, missed, slope, K.mul_congr(total, K.refl(r)))
         })
     }

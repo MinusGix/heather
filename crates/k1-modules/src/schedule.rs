@@ -5,9 +5,9 @@
 //! a long chain of imports is not left for the end. The outcome does not
 //! depend on timing: of several failing modules, the first in the order of
 //! `Build::batches` is reported.
-use super::{trace, Build, Crew, Hash, Module, Project, Segment, build_one, invalid, receipt::{self, Offer, Receipt}, render};
+use super::{trace, Build, Crew, Hash, Module, Project, Segment, build_one, folder::Folders, invalid, receipt::{self, Offer, Receipt}, render};
 use heather_k1::hash::HashMap;
-use std::{collections::{BTreeMap, BTreeSet}, io::Result, ops::Index, panic, path::PathBuf,
+use std::{collections::{BTreeMap, BTreeSet}, io::Result, ops::Index, panic,
     sync::{OnceLock, atomic::{AtomicUsize, Ordering}, mpsc}, thread, time::{Duration, Instant}};
 
 /// How many threads to use at once.
@@ -145,7 +145,7 @@ impl<'p> Graph<'p> {
 
 /// Check every module of `build.batches`, which lists imports first, except
 /// those with a receipt that nothing changed needs.
-pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, [dir, receipts_dir]: &[PathBuf; 2],
+pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, folders: &Folders,
     receipts: HashMap<&'p str, (Hash, Option<Receipt>)>) -> Result<()>
 {
     let mut graph = Graph::new(&build.batches, project, receipts);
@@ -172,12 +172,13 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, [dir, receipt
                     let job = trace::job("module", || name.to_owned());
                     let work = panic::AssertUnwindSafe(|| {
                         let declared = &project.0[name].parse()?.declared;
-                        let (segment, arena) = build_one(crew, name, project, done, dir, prefix)?;
+                        let folder = folders.of(&project.0[name]);
+                        let (segment, arena) = build_one(crew, name, project, done, &folder.segments, prefix)?;
                         let receipt = imports.map(|imports| {
                             let _phase = trace::phase("write receipts");
                             let offer = Offer::of(&segment, declared, &imports);
                             let receipt = Receipt::new(text, receipt::stamp(name, text, &imports), offer, declared.clone());
-                            receipt.write(receipts_dir, name).map(|()| receipt)
+                            receipt.write(&folder.receipts, name).map(|()| receipt)
                         }).transpose()?;
                         Ok((segment, arena, receipt))
                     });

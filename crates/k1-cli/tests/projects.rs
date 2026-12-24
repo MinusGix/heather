@@ -20,14 +20,23 @@ impl Home {
     fn bare(name: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("heather-projects-{}-{name}", std::process::id()));
         fs::create_dir_all(dir.join("opt/bin")).unwrap();
-        fs::copy(env!("CARGO_BIN_EXE_heather"), dir.join("opt/bin/heather")).unwrap();
+        // Not `fs::copy`: a process that another test starts meanwhile has our open
+        // file for a moment, and then the copy can't run, because it is "busy".
+        assert!(Command::new("cp").arg(env!("CARGO_BIN_EXE_heather")).arg(dir.join("opt/bin/heather")).status().unwrap().success());
         // The system can put its temporary folder behind a link.
         Self(dir.canonicalize().unwrap())
     }
 
     fn new(name: &str) -> Self {
         let home = Self::bare(name);
-        copy(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/std"), &home.0.join("opt/share/heather/lib/std"));
+        for part in ["std", "native", "x86"] {
+            copy(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib").join(part), &home.0.join("opt/share/heather/lib").join(part));
+        }
+        // Checking the compiler takes a minute, and other tests have done it.
+        let checked = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/k1-cache");
+        fs::create_dir_all(&checked).unwrap();
+        fs::create_dir(home.0.join("cache")).unwrap();
+        std::os::unix::fs::symlink(checked.canonicalize().unwrap(), home.0.join("cache/heather")).unwrap();
         home
     }
 
@@ -40,7 +49,7 @@ impl Home {
 
     fn heather(&self, dir: &str) -> Command {
         let mut command = Command::new(self.0.join("opt/bin/heather"));
-        command.current_dir(self.0.join(dir)).env_remove("HEATHER_LIB_DIR");
+        command.current_dir(self.0.join(dir)).env_remove("HEATHER_LIB_DIR").env("XDG_CACHE_HOME", self.0.join("cache"));
         command
     }
 
@@ -91,22 +100,29 @@ fn a_new_project_checks_runs_and_builds() {
     home.ok("hello", &["fmt", "--check"]);
 
     let first = home.ok("hello", &["check", "--deny-axioms"]);
-    assert!(first.starts_with("hello: checked 3 declarations in 1 file, and "), "{first}");
+    assert!(first.starts_with("hello: checked 4 declarations in 1 file, and "), "{first}");
     // Any folder of the project will do, and nothing is checked twice.
     let again = home.ok("hello/src", &["check", "--deny-axioms"]);
-    assert!(again.starts_with("hello: checked 3 declarations in 1 file, and ") && again.contains(" 0 misses"), "{again}");
+    assert!(again.starts_with("hello: checked 4 declarations in 1 file, and ") && again.contains(" 0 misses"), "{again}");
     assert_eq!(home.ok("hello/src", &["run", "main::sum", "10,20,12"]), "42\n");
 
-    home.edit("hello/src/main.hthr", "Nil => 0", "Nil => 1");
-    home.refuses("hello", &["check"], &["src/main.hthr:", "error: ", "theorem sums_to_42"]);
-    home.edit("hello/src/main.hthr", "Nil => 1", "Nil => 0");
-    home.edit("hello/src/main.hthr", "= sum(xs) + sum(ys)", "= sum(xs)");
-    home.refuses("hello", &["check"], &["src/main.hthr:", "omega: counterexample to "]);
-    home.edit("hello/src/main.hthr", "= sum(xs)", "= sum(xs) + sum(ys)");
+    let good = home.read("hello/src/main.hthr");
+    for (from, to, says) in [
+        ("so_far + x;", "so_far + x + 1;", "theorem sums_to_42"),
+        ("= total(xs) {", "= total(xs) + 1 {", "bv_decide: the goal can be false"),
+    ] {
+        home.edit("hello/src/main.hthr", from, to);
+        home.refuses("hello", &["check"], &["src/main.hthr:", "error: ", says]);
+        home.write("hello/src/main.hthr", &good);
+    }
     home.ok("hello", &["check"]);
 
-    home.ok("hello/src", &["build"]);
+    assert!(home.ok("hello/src", &["build"]).contains("Proved: "));
     assert_eq!(home.names("hello/target"), ["cache", "hello.h", "hello.o"]);
+    // The project keeps its own modules, and all projects share the library's.
+    let receipts = heather_k1_modules::folder(&home.0.join("hello/target/cache")).join("receipts");
+    let receipts = fs::read_dir(receipts).unwrap().count();
+    assert!(receipts <= 3, "{receipts}");
     // Everything went into `target`.
     assert_eq!(home.names("hello"), [".gitignore", "heather.toml", "src", "target"]);
     assert_eq!(home.names("hello/src"), ["main.hthr"]);
@@ -120,14 +136,14 @@ fn a_new_project_checks_runs_and_builds() {
 #[test]
 fn init_keeps_what_is_there() {
     let home = Home::new("init");
-    home.write("old/src/deep/facts.hthr", "fn three -> Nat { 3 }\n");
+    home.write("old/src/deep/facts.hthr", "import std::data::bitvec::core;\nfn three -> u64 { 3 }\n");
     home.write("old/.gitignore", "*.o");
     assert!(home.ok("old", &["init"]).contains("with the files that are in src"));
     assert_eq!(home.read("old/.gitignore"), "*.o\n/target\n");
     assert_eq!(home.names("old/src"), ["deep"]);
-    assert_eq!(home.read("old/src/deep/facts.hthr"), "fn three -> Nat { 3 }\n");
+    assert_eq!(home.read("old/src/deep/facts.hthr"), "import std::data::bitvec::core;\nfn three -> u64 { 3 }\n");
     assert!(home.ok("old", &["check"]).starts_with("old: checked 1 declaration in 1 file"));
-    assert_eq!(home.ok("old", &["run", "deep::facts::three"]), "3\n");
+    assert!(home.ok("old", &["run", "deep::facts::three"]).starts_with("3\n"));
     home.refuses("old", &["build"], &["lists no functions to build", "exports = [\"main::sum\"]"]);
     home.refuses("old", &["init"], &["is a project"]);
     home.refuses(".", &["new", "old"], &["already exists and is not empty", "`heather init`"]);
@@ -136,7 +152,7 @@ fn init_keeps_what_is_there() {
     fs::create_dir(home.0.join("My Stuff")).unwrap();
     home.ok("My Stuff", &["init"]);
     assert!(home.read("My Stuff/heather.toml").contains("name = \"My-Stuff\""));
-    assert!(home.ok("My Stuff", &["check"]).starts_with("My-Stuff: checked 3 declarations"));
+    assert!(home.ok("My Stuff", &["check"]).starts_with("My-Stuff: checked 4 declarations"));
 }
 
 #[test]
@@ -188,7 +204,7 @@ fn mistakes_in_the_manifest_are_shown_in_it() {
         (concat!("\"", env!("CARGO_PKG_VERSION"), "\""), "\"99.1\"", ["run"], ""),
         ("main::sum", "main::smu", ["build"], "Did you mean `main::sum`?"),
         ("main::sum", "mian::sum", ["build"], "Did you mean `main`?"),
-        ("main::sum", "main::sum_append", ["build"], "takes and gives only Nat, Bool and List<Nat>"),
+        ("main::sum", "main::sum_is_total", ["build"], "main.hthr has no `fn` of this name, and only a function has code"),
     ] {
         home.edit("hello/heather.toml", from, to);
         home.refuses("hello/src", &args, &[says]);
@@ -233,9 +249,9 @@ fn commands_know_where_they_are() {
     home.refuses(".", &["chekc"], &["Did you mean `heather check`?"]);
 
     // One file needs no project, and uses the library all the same.
-    home.write("one.hthr", "import std::num; fn five -> Nat { 2 + 3 }");
+    home.write("one.hthr", "import std::data::bitvec::core; fn five -> u64 { 2 + 3 }");
     home.ok(".", &["check", "one.hthr"]);
-    assert_eq!(home.ok(".", &["run", "one.hthr::five"]), "5\n");
+    assert!(home.ok(".", &["run", "one.hthr::five"]).starts_with("5\n"));
     // Another copy of the library, as when working on Heather itself.
     copy(&home.0.join("opt/share/heather/lib"), &home.0.join("heather/lib"));
     home.write("heather/lib/std/ours.hthr", "import std::num; fn six -> Nat { 6 }");
@@ -250,17 +266,49 @@ fn commands_know_where_they_are() {
 }
 
 #[test]
-fn run_explains_what_a_function_takes() {
+fn run_calls_the_compiled_function() {
     let home = Home::hello("run");
-    for (args, answer) in [(["main::sum", "[]"], "0\n"), (["main::sum", "[1, 2]"], "3\n")] {
-        assert_eq!(home.ok("hello", &[&["run"], &args[..]].concat()), answer);
+    home.write("hello/src/more.hthr", "import std::word;
+fn is_digit(c: u8) → Bool { c - b'0' < 10 }
+fn product(x, y: u32) → u32 { x * y }
+fn both(x, y: u64) → Pair<u64, u64> { (x + y, x - y) }
+fn next(x: u8, up: Bool) → Option<u8> { if up { Some(x + 1) } else { None } }
+fn at(xs: List<u64>, i: u64, h: i.toNat() < len(xs)) → u64 { xs[i] }
+fn known(xs: List<u64>, h: xs == [1]) → u64 { 1 }
+fn same(xs: List<u16>) → List<u16> { xs }
+fn seven() → u64 { 7 }
+");
+    // Nothing here needs a C compiler, or a folder where one could be.
+    let run = |args: &[&str]| {
+        let out = home.heather("hello").env("PATH", "").arg("run").args(args).output().unwrap();
+        String::from_utf8([out.stdout, out.stderr].concat()).unwrap()
+    };
+    for (args, answer) in [
+        (&["main::sum", "[]"][..], "0\n"),
+        (&["main::sum", "[1, 2]"], "3\n"),
+        (&["main::sum", "18446744073709551615,2"], "1\n"),
+        (&["more::is_digit", "57"], "true\n"),
+        (&["more::product", "70000", "70000"], "605032704\n"),
+        (&["more::both", "3", "5"], "(8, 18446744073709551614)\n"),
+        (&["more::next", "255", "true"], "Some(0)\n"),
+        (&["more::next", "255", "false"], "None\n"),
+        (&["more::same", "1,2,65535"], "[1, 2, 65535]\n"),
+        (&["more::seven"], "7\n"),
+        (&["more::at", "1,2", "1"], "2\n"),
+    ] {
+        assert_eq!(run(args), answer, "{args:?}");
     }
-    home.refuses("hello", &["run", "main::sum"], &["main::sum takes a list such as 10,20,12. You gave nothing."]);
-    home.refuses("hello", &["run", "main::sum", "ten"], &["`ten` is not a list such as 10,20,12"]);
-    home.refuses("hello", &["run", "main::sum", "18446744073709551615,1"], &["too big for 64 bits"]);
-    home.refuses("hello", &["run", "main::smu", "1"], &["Did you mean `main::sum`?"]);
-    home.write("hello/src/times.hthr", "import std::num; fn twice(n: Nat) -> Nat { n * 2 }");
-    home.refuses("hello", &["run", "times::twice", "4"], &["it uses `*`", "can't be compiled yet"]);
+    for (args, says) in [
+        (&["main::sum"][..], "main::sum takes a list such as 10,20,12. You gave nothing."),
+        (&["main::sum", "ten"], "`ten` is not a list such as 10,20,12"),
+        (&["more::product", "1", "4294967296"], "`4294967296` is not a number up to 4294967295, which more::product takes as argument 2."),
+        (&["main::smu", "1"], "Did you mean `main::sum`?"),
+        (&["main::total", "1"], "Use a loop"),
+        (&["more::at", "1,2", "2"], "more::at stopped, because `h: i.toNat() < len(xs)` does not hold for these arguments."),
+        (&["more::known", "1,2"], "more::known needs a proof, `h: xs == [1]`. The command line has no way to give one, and the code can't test it."),
+    ] {
+        home.refuses("hello", &[&["run"], args].concat(), &[says]);
+    }
 }
 
 #[test]
@@ -281,11 +329,11 @@ fn watch_checks_again_after_an_edit() {
     };
     let rounds = [
         round(),
-        { home.edit("hello/src/main.hthr", "Nil => 0", "Nil => 10"); round() },
-        { home.edit("hello/src/main.hthr", "Nil => 10", "Nil => 0"); round() },
+        { home.edit("hello/src/main.hthr", "so_far + x;", "so_far + x + 1;"); round() },
+        { home.edit("hello/src/main.hthr", "so_far + x + 1;", "so_far + x;"); round() },
     ];
     child.kill().unwrap();
     child.wait().unwrap();
-    let passed = rounds.each_ref().map(|r| r.as_ref().map(|text| text.contains("checked 3 declarations")));
+    let passed = rounds.each_ref().map(|r| r.as_ref().map(|text| text.contains("checked 4 declarations")));
     assert_eq!(passed, [Some(true), Some(false), Some(true)], "{rounds:?}");
 }

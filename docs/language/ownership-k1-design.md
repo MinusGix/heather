@@ -3,7 +3,7 @@
 Status: **proposed, 2026-12-24**, for part E of [the native compiler](../native/compiler-design.md#13-ownership). This is the second design. In the first, functions couldn't return
 references and data couldn't hold them. Minus rejected that as half a method, and this one starts from there.
 
-Minus has answered most of the questions (§12), but hasn't read this closely yet. The operations that it adds to the compiler's language are on [a page of their own](../native/place-operations.md).
+Minus has answered the questions (§12), but hasn't read this closely yet. The operations that it adds to the compiler's language are on [a page of their own](../native/place-operations.md).
 
 What is called *proved* is in [`references.hthr`](../../examples/compiler-sketch/references.hthr), without axioms, for a small language with references, loops and calls. What programs mean is in
 [`meaning.hthr`](../../examples/compiler-sketch/meaning.hthr), and ranges are in [`places.hthr`](../../examples/compiler-sketch/places.hthr). Nothing is built in the elaborator, so error messages and new words are proposals.
@@ -22,9 +22,9 @@ Updating a list gives a new list. The machine wants to write over the old one. T
 ## 2. What a reference is
 
 ```heather
-let r = &mut xs[3];
+let r := &mut xs[3];
 *r := 5;
-let n = *r + 1;
+let n := *r + 1;
 ```
 
 | | in a proof | on the machine |
@@ -43,11 +43,11 @@ A place is a path: a field, an element, what lies in a box, and so on inwards. P
 Here is one array `xs: Vec<u64>` with three names for parts of it:
 
 ```heather
-let a = &mut xs[0];
-let b = &mut xs[i];        // maybe the same element
+let a := &mut xs[0];
+let b := &mut xs[i];       // maybe the same element
 *a := 1;
 *b := 2;
-let n = *a;                // (1)
+let n := *a;               // (1)
 swap(a, b);                // (2)
 xs.push(7);
 *a := 3;                   // (3)
@@ -67,18 +67,25 @@ So there are two questions about names:
 
 **The rule is Rust's, with proofs.** Only one name for a piece of memory is in use at a time:
 
-- `let b = a;` gives the reference away. After it, `a` is gone.
-- Taking a new reference to something, reading it or writing it, ends the older references that may lie there. So `*a` at (1) is refused, unless `i ≠ 0` is known. With `if i != 0 { … }` around it, (1) and (2) are fine. In Rust they aren't.
+- Using a name ends every other name that may lead to the same memory, except the ones that it was taken from. So `*a` at (1) is refused, unless `i ≠ 0` is known. With `if i != 0 { … }` around it, (1) and (2) are fine. In Rust they aren't.
 - **Lending goes back by itself.** `f(a); f(a);` works without a word, and so does walking down with `r := &mut r.rest`. Whoever a reference was taken from can be used again, and that ends the reference.
+- `let b := a;` lends too, and so does putting `a` in a list. Using `a` again ends `b`, or the one in the list. Rust says instead that `a` is gone, so this accepts a little more. *Checked:* `gives_back`, and `used_in_between` is refused.
 
-This is stricter than it has to be, as (1) shows. Nothing would go wrong if both names stayed. The gain is that **two references that may be used are always apart,** wherever they come from, unless one was taken from the other. So nobody has to prove it for a list of references, and `clear_all` in §6 needs no condition. It can be relaxed later without breaking a program (question 91).
+So the sentence to rely on is: **two references are apart, or using one of them ends the other.** *Proved:* `one_at_a_time`, for any two variables that hold references, at every point of code that passes, and wherever the two come from: an operation, a loop, a call or a list.
+It asks nothing about which one was "taken from" the other. The check does write that down, but only to decide *which* of the two goes on. If it wrote nonsense there, the sentence would still be true.
+(Before, the sentence had an exception for "taken from", and what that means after a call one had to read in the check.)
 
-The prototype doesn't have this rule yet. It allows (1), and refuses (2) and (3). A check that refuses more stays right, so its theorem remains. What has to be proved in addition is the sentence in bold.
+For two references that may *both* be used there are also `references_apart` and, for two in one list, `two_stored`. So nobody has to prove it for a list, and `clear_all` in §6 needs no condition.
+
+*The new proof found a hole.* After `if c { a := &mut *b } else { b := &mut *a }` each of the two counted as taken from the other, so both could be used in turns. Nothing went wrong in memory, but the sentence was false. Now neither outlives the other (`both_from_each_other` is refused).
+
+The rule is stricter than it has to be, as (1) shows: nothing would go wrong if both names stayed. Minus would allow (1), on a condition, and is content with Rust's rule until then (question 91). **The condition for relaxing it later:** the check that allows it is covered by the same theorem, and what it allows can be said in one sentence. No guessing that works for some programs and fails for their neighbours.
+This stays easy to do. The rule is a layer of its own on top of the check for addresses, and the proof about addresses doesn't use it. Without the layer, (1) passes already. What would be missing is the sentence that replaces the bold one. Relaxing never breaks a program.
 
 ## 3. The programs that decide it
 
 Each one shows what you write, what it means, what the check knows, and what the machine does. The names in brackets are the tests in `references.hthr`.
-The prototype has lists of nodes and cells. It has no rule against copies (§2), no ranges, no `&T` and no types with several shapes, so some programs are marked **not in the prototype**.
+The prototype has lists of nodes and cells. It has no ranges, no `&T` and no types with several shapes, so some programs are marked **not in the prototype**.
 
 ### An iterator that gives out `&mut`
 
@@ -92,8 +99,8 @@ fn next(it: &mut Iter<A>) → Option<&mut A> {
     }
 }
 
-let a = it.next();
-let b = it.next();         // `it` is lent again, and `a` is still good
+let a := it.next();
+let b := it.next();        // `it` is lent again, and `a` is still good
 swap(a, b);
 ```
 
@@ -101,7 +108,7 @@ swap(a, b);
 - **The check:** `next` moves no node, and the check sees that in its code. So the second call can't spoil `a`. That `a` outlives the loan of `it` is nothing special: `a` is a place in the *list*, and not in `it`.
 - **The machine:** a load of `it.at`, a test for the end, an addition, and a store. `Option<&mut A>` is one address, or 0.
 
-*Checked:* `next`, `two_from_iter`, and the loop over it, `adds_one`. The `swap` at the end is refused in the prototype (`next_says_too_little`), since `next` has to say more for that. §6 shows what.
+*Checked:* `next`, the program above (`swaps_two_next`), three results at once, an iterator that lies in a list (`swaps_from_list`), one with a counter as a second field (`swaps_two_counted`), and the loop, `adds_one`. §6 shows why `a` and `b` are apart.
 
 **For a proof** this has to be better than places, since `for x in xs.iter_mut() { *x += 1 }` should be a `map`. It is: the library proves `for_each(xs, f) == map(xs, f)` once (`each_place` in `meaning.hthr`), and no later proof mentions a place.
 
@@ -109,7 +116,7 @@ swap(a, b);
 
 ```heather
 fn or_insert(m: &mut Map, k: u64, v: u64) → &mut u64 {
-    let mut r = &mut m.entries;
+    let mut r := &mut m.entries;
     while let Cons(e, rest) = r {
         if e.key == k { return &mut e.val; }       // out of the middle of the loop
         r := rest;
@@ -135,9 +142,9 @@ fn longest(a, b: &mut List<u8>) → &mut{a, b} List<u8> {
     if a.len() < b.len() { b } else { a }
 }
 
-let r = longest(&mut x, &mut y);
+let r := longest(&mut x, &mut y);
 r[0] := 5;
-let n = x.len();                    // allowed: a write to an element doesn't move anything
+let n := x.len();                   // allowed: a write to an element doesn't move anything
 x.push(1);
 r[0] := 6;                          // refused
 ```
@@ -154,7 +161,7 @@ The line `x.len()` ends `r` under the rule of §2, so `r[0] := 6` is refused alr
 
 ```heather
 fn append(xs: &mut List<u64>, x: u64) {
-    let mut r = &mut *xs;
+    let mut r := &mut *xs;
     while let Cons(_, rest) = r { r := rest; }
     *r := Cons(x, Nil);
 }
@@ -173,9 +180,9 @@ fn append(xs, x) = match xs { Nil => [x], Cons(y, rest) => Cons(y, append(rest, 
 ### Inserting at a cursor in the middle
 
 ```heather
-let mut r = &mut xs;
+let mut r := &mut xs;
 for _ in n { r := &mut r.rest; }
-let mut node = Cons(x, Nil);
+let mut node := Cons(x, Nil);
 swap(r, &mut node.rest);
 swap(r, &mut node);
 r.rest …                              // `r` is still good
@@ -186,20 +193,20 @@ r.rest …                              // `r` is still good
 ### A list of references
 
 ```heather
-let mut out: Vec<&mut u64> = [];
+let mut out: Vec<&mut u64> := [];
 for x in xs.iter_mut() { if big(*x) { out.push(x); } }
 for x in out { *x := 0; }
 ```
 
 **The check** has an entry for each owner: the places that are stored somewhere in it. When `x` goes into `out`, that entry gets everything that is known of `x`. `push` moves the blocks of `out`, and the stored places lie in `xs`, which is apart. So they stay good.
-*Checked:* `collects`, where `out` is a list of nodes that is built in the loop.
+*Checked:* `collects`, where `out` is a list of nodes that is built in the loop. Two elements of such a list can be used at once if their numbers differ (`two_from_list`).
 
 ### A row of a table
 
 ```heather
-let row = &mut rows[i];               // rows: Vec<Vec<u8>>
+let row := &mut rows[i];              // rows: Vec<Vec<u8>>
 row[j] := 5;
-let other = &mut rows[k];             // maybe the same row
+let other := &mut rows[k];            // maybe the same row
 swap(other, &mut fresh);
 row[j] := 6;                          // refused, unless k ≠ i
 ```
@@ -213,8 +220,8 @@ fn split(xs: &mut [A], n: u64) → (&mut{xs[..n]} [A], &mut{xs[n..]} [A])
 
 fn sort(xs: &mut [u8]) {
     if xs.len() < 2 { return; }
-    let p = partition(xs);
-    let (a, b) = xs.split(p);
+    let p := partition(xs);
+    let (a, b) := xs.split(p);
     sort(a);
     sort(b);
 }
@@ -230,8 +237,8 @@ fn sort(xs: &mut [u8]) {
 struct Parser { rest: &{input} [u8] }
 
 fn word(p: &mut Parser) → &{input} [u8] {
-    let n = letters(p.rest);
-    let w = p.rest.take(n);
+    let n := letters(p.rest);
+    let w := p.rest.take(n);
     p.rest := p.rest.drop(n);
     w
 }
@@ -252,8 +259,8 @@ struct Node { value: u64, prev, next: u32 }
 struct Ring { nodes: Vec<Node>, links: ∀ i < len(nodes). nodes[i].prev < len(nodes) ∧ nodes[i].next < len(nodes) }
 
 fn insert_after(self: &mut Ring, at: u32, x: u64) → u32 requires at < len(self.nodes) {
-    let new = len(self.nodes);
-    let after = self.nodes[at].next;
+    let new := len(self.nodes);
+    let after := self.nodes[at].next;
     self.nodes.push(Node { value: x, prev: at, next: after });
     self.nodes[after].prev := new;
     self.nodes[at].next := new;
@@ -261,7 +268,7 @@ fn insert_after(self: &mut Ring, at: u32, x: u64) → u32 requires at < len(self
 }
 
 fn unlink(self: &mut Ring, at: u32) requires at < len(self.nodes) {
-    let Node { prev, next, .. } = self.nodes[at];
+    let Node { prev, next, .. } := self.nodes[at];
     self.nodes[prev].next := next;
     self.nodes[next].prev := prev;
 }
@@ -273,7 +280,7 @@ fn unlink(self: &mut Ring, at: u32) requires at < len(self.nodes) {
 struct Node(pool) { value: u64, prev, next: &mut{pool} Node }
 
 fn insert_after(pool: &mut Pool, at: &mut{pool} Node, x: u64) → &mut{pool} Node {
-    let new = pool.add(Node { value: x, prev: at, next: at.next });      // `at` is stored, and used again below
+    let new := pool.add(Node { value: x, prev: at, next: at.next });     // `at` is stored, and used again below
     at.next.prev := new;                                                 // stored once,
     at.next := new;                                                      // twice,
     new                                                                  // and returned
@@ -296,7 +303,7 @@ fn unlink(at: &mut{pool} Node) {
 
 In Rust, numbers cost a test at each step, and that is a reason for wanting pointers there. Here they don't. So I now think that little is lost. The one real advantage on the right is the last line, and a type `Index(ring)` for numbers would have it too. The standard library's graphs work like the left side ([`graph.hthr`](../../lib/std/data/store/graph.hthr)).
 
-The prototype still accepts a ring of `&mut` (`goes_round`), and it is right to: going round and writing is safe as long as no node goes away. If copies are allowed one day, that part is proved.
+The prototype refuses the ring of `&mut` (`no_ring`). One can still write the addresses into memory, but then no name is left that one could go round with. An earlier version without the rule of §2 accepted it, and rightly so: going round and writing is safe as long as no node goes away.
 
 ## 5. How the check works
 
@@ -323,13 +330,15 @@ This is the example from above, step by step:
 
 ```text
                             a        r        what is known
-let r = &mut xs;            –        good
-let a = &mut r.first;       good     good     a: nothing about r.     r beside a, r beside r
+let r := &mut xs;           –        good
+let a := &mut r.first;      good     good     a: nothing about r.     r beside a, r beside r
 swap(r, &mut ys);           spoiled  good     r is changed. a isn't known to be beside r. r is.
 *a := 5;                    ✗ error
 ```
 
-The first line of the table is the rule against two names, and it isn't needed for the theorem of §7. It is one more question about two names: "was `y` taken from `x`?"
+The first line is the rule against two names, and the theorem of §7 doesn't need it. It asks one more question about two names: "was `y` taken from `x`?"
+
+**And where does it come from?** For each name the table also has the owners and names that its place may have come from. That is what a function says about its results, and it is why two calls of `next` give two places that are apart (§6).
 
 **Calls.** A function sees each thing that it is lent as an owner of its own. It knows nothing about where that lies. So a function is checked once, alone. Its signature has two tables: what it counts on at the start, and what is known at the end.
 For most functions both follow from the types, and the second is found from the body. You see it when you ask. An exported function should have it written down, so that a change in the body doesn't silently change what callers may do.
@@ -341,7 +350,7 @@ This is what lets a result be a place. The function says "somewhere in what you 
 **Loops.** Start with the table before the loop, go through the body, and compare. If something is known no longer, take it out and go through again:
 
 ```text
-let a = &mut xs.first;
+let a := &mut xs.first;
 loop { *a := 5;  swap(&mut xs, &mut ys); }
 
 round 1:  a is good at the start, and spoiled at the end   → take that out
@@ -356,7 +365,7 @@ Each time the table gets smaller, and it is finite. So this always ends. No gues
 
 ```text
 error: `a` may point to memory that has moved
-  2 |     let a = &mut xs[0];
+  2 |     let a := &mut xs[0];
   5 |     xs.push(7);
     |     ---------- this may move the elements of `xs`
   6 |     *a := 3;
@@ -364,11 +373,13 @@ error: `a` may point to memory that has moved
   help: take the reference again after the push
 ```
 
-There are six, and each names what to look at:
+There are eight, and each names what to look at:
 
 | In the prototype | Says | What helps |
 | --- | --- | --- |
 | `stale(a)` | `a` may be spoiled, and by what | use it earlier, or take it again |
+| `ended(a)` | another name for the same memory was used since, and which | use `a` first, or prove that the two are apart |
+| `closed(x)` | the function only has `x` because something points into it, and takes a reference to it | go through what points there, or take `x` as a parameter |
 | `overlap(a, b)` | one call is lent both, and they may be the same | a test, or a proof |
 | `asks(f)` | `f` counts on something that isn't known here, such as a stored reference that is still good | take the stored reference again |
 | `escapes(f)` | something that `f` is lent points to a thing that isn't lent | one shouldn't see it: such things go along by themselves |
@@ -397,8 +408,8 @@ What stands in the braces is a place, and so any expression for one: a parameter
 ```heather
 fn tail(xs: &mut [A]) → &mut{xs[1..]} [A]
 
-let first = &mut xs[0];
-let rest = tail(xs);
+let first := &mut xs[0];
+let rest := tail(xs);
 swap(first, &mut rest[0]);        // fine: `rest` lies in xs[1..], and 0 isn't there
 ```
 
@@ -417,13 +428,15 @@ fn next(it: &mut Iter<A>) → Option<&mut{it.at} A>
 "The result lies in what `it.at` pointed to when you called." That is the first half. The second is that `it` lets go of it: *the result is apart from what `it.at` points to now*. With both, two results are apart:
 
 ```text
-let a = it.next();     a is apart from it.at
-let b = it.next();     b lies in what it.at was before this call, so b is apart from a
+let a := it.next();    a is apart from it.at
+let b := it.next();    b lies in what it.at was before this call, so b is apart from a
 swap(a, b);            fine
 ```
 
-The second half doesn't have to be written. When `next` returns, both references may be used, so they are apart by the rule of §2. **The prototype has neither half.** It knows only which *owner* a result lies in, and that is the whole list for both. I tried to make it find the second half, and it can't: when `next` overwrites `it.at`, its table still counts the old value.
-So step 2 needs two things more: a name in the table for a field like `it.at`, so that writing to it replaces what was known, and results that say from which of these names they come.
+Neither half has to be written. The check finds both, with two things in its table:
+
+- **A field that is lent has a name of its own.** `next` gets `it.at` as one owner and the list as another. So `it.at := rest` replaces everything that was known of `it.at`, and the old value is forgotten. For the caller nothing changes: `it` may lie in a list, `its[i].next()`, and the check still knows that what two different cells hold is apart.
+- **A result says which names it comes from.** `a` comes from what `it.at` held, and so does the new `it.at`. The table of `next` says that these two are apart. The caller puts its own names there. On the second call, `b` comes from the new `it.at`, and `a` is apart from that.
 
 ### Everything else is a proposition
 
@@ -450,24 +463,27 @@ Could a later `r` lie inside a row that was just cleared? No: all of them could 
 
 ### A plain parameter: whichever fits
 
-This is an idea of Minus for question 45, as I understand it. A parameter without `&` or `move` leaves open how it is held:
+This is Minus's answer to question 45. A parameter without `&` or `move` leaves open how it is held:
 
 ```heather
 fn len(xs: List<u8>) → u64
 ```
 
-The compiler can make two versions of a function: one that **reads** `xs`, as if `&` stood there, and one that **takes** it, as if `move` stood there. Four functions show what happens:
+**When it applies.** A function is open in this way if it doesn't change the parameter and doesn't return a reference into it. That is Minus's condition, and I take it as the rule. In both versions the result is then the same kind of thing: something of its own.
+
+I had proposed more: the reading version could return a *view* into `xs`. But then `→ List<u8>` sometimes means a list and sometimes a view that a later `xs.push(1)` spoils, and the signature doesn't say which. So whoever wants a view writes `&`. Views can be added later without breaking a program, since they only make more programs pass.
+
+The compiler can make two versions of a function: one that **reads** `xs`, as if `&` stood there, and one that **takes** it, as if `move` stood there. Five functions show what happens:
 
 | | The reading version | The taking version |
 | --- | --- | --- |
 | `len(xs)` | goes through and counts | the same, and then `xs` is given back. That needs no code of its own: the caller can do it |
 | `append(xs, ys)`, which puts `ys` behind `xs` | none, if it pushes into `xs`. If its body builds a new list, there is one | pushes into `xs`, and returns it |
-| `pair(xs) = (xs, xs)` | returns two *views*, `(&{xs} List, &{xs} List)` | none: one list can't be given away twice |
+| `drop(xs, n)`, the rest of `xs` from `n` on | none: it would return a reference into `xs`. One writes `xs: &List<u8>` and `→ &{xs} List<u8>` for that | returns what is left, and gives the front back |
+| `pair(xs) = (xs, xs)` | none, for the same reason | none: one list can't be given away twice. Fine in a proof, and refused when it is compiled |
 | `map(xs, f)` | lends each element to `f` and builds a new list. It needs the reading version of `f` | gives each element to `f`, and can write the results into the same memory. If `f` only reads, the element is given back after it |
 
-**What is returned follows from this.** A part of something that was read is a view into it, `&{xs}`. A part of something that was taken is one's own. What is newly made is one's own in both.
-
-**The meaning is the same.** Both versions compute `f(xs)`, and a proof about `f` never asks which one runs. They differ in what they say about memory. Reading: `xs` is there as it was, and the result is new or lies in `xs`. Taking: all that `xs` owned is in the result or was given back.
+**The meaning is the same.** Both versions compute `f(xs)`, and a proof about `f` never asks which one runs. They differ in what they say about memory. Reading: `xs` is there as it was, and the result is new. Taking: all that `xs` owned is in the result or was given back.
 
 **It is found without searching.**
 
@@ -481,14 +497,12 @@ The compiler can make two versions of a function: one that **reads** `xs`, as if
 **When neither fits,** the message comes at the call:
 
 ```text
-error: `rest` needs a list of its own, and `xs` is still used
-  4 |     let rest = drop(xs, 1);
-    |                     ^^ if `drop` only reads `xs`, `rest` is a view into it
-  5 |     queue.push(move rest);
-    |                ---- this gives it away
-  6 |     log(xs);
-    |         -- and because of this, `drop` can't take `xs`
-  help: `drop(xs, 1).copy()`, or put line 6 before line 4
+error: `drop` takes `xs`, and `xs` is still used
+  4 |     let rest := drop(xs, 1);
+    |                      ^^ it returns a part of `xs`, so it can't just read it
+  5 |     log(xs);
+    |         -- used here
+  help: put line 5 before line 4, or give it a copy: `drop(xs.copy(), 1)`
 ```
 
 I worked this out on paper. Nothing of it is built or proved. The old compiler's text doesn't have it, as far as I found.
@@ -514,17 +528,68 @@ address of its place*. So names have nothing to do with each other, until someth
 **What the prototype taught**
 
 - **Returning and storing cost nothing extra.** They are the same case as a local reference: a place in what was lent. I had expected that to be the hard part.
-- **The hard part is calls,** about 1,400 of the 4,560 lines. After a call, memory consists of what the routine left and what it never saw, and one has to show that the two fit together. A routine sees only its own trees, so this is proved once.
+- **The hard part is calls,** about 1,600 of the 5,800 lines without the short table. After a call, memory consists of what the routine left and what it never saw, and one has to show that the two fit together. A routine sees only its own trees, so this is proved once.
 - **Loops were easy** (about 40 lines), because the table only shrinks.
 - **I expected fewer than 2,000 lines.** The reason isn't a rule that grew cases. No construct needs another one's proof. Memory as trees of blocks has eleven conditions, and the calls and the two built-in routines each show all of them. The formatter's wide layout does the rest.
 - **A first version refused `longest`.** The routine wasn't told that its unused registers hold no reference. That was one line in the check, and the proof took the change.
-- **Every test is needed.** I weakened the check in 23 ways, one at a time. Each time the proof failed.
+- **Every test is needed.** I weakened the check in 23 ways, one at a time, and in 22 more after later changes. Each time a proof failed. For the short table it was 21 ways: 17 stopped a proof, and the four in `store_ref` stopped an example.
+- **Two names for one field cost little.** `swap(it.next(), it.next())` and the rule of §2 were the last two gaps. The first took about 700 lines, nearly all for calls, and the second about 240, since it is a layer on top. That is 22% more in all, and no older proof had to be thought out again.
+- **The full table is too slow, and a short one is fast enough.** That is the next section.
+
+### A function with 100 names
+
+The first table is a full square: an entry for every two names, and every operation makes all of them again.
+
+**A number here was wrong.** I had written that one operation takes about 400,000 steps of the kernel with 11 names. That was measured on a variant that is gone. In straight code an operation takes some thousands (about 3,000 for a load and 14,000 for a call), because the kernel only works out the entries that somebody asks for. The trouble comes with a loop, which
+compares two whole tables and so asks for every entry, back through all operations before it. With 10 names that takes 5 million steps, and with 50 it isn't done after 2,000 million.
+
+**The short table** has a row for each name, with only the names that it *may have to do with*. What isn't in the row is apart:
+
+```text
+let r := &mut xs;                     r:  xs
+let a := &mut r[0];                   a:  r, xs
+let b := &mut r[1];                   b:  r, xs        (0 ≠ 1, so not a)
+let n := 5;                           n:  –
+```
+
+A new name writes its own row, and one entry in the row of each name that it has to do with. Using a name looks at its own row and at those names. Two rows that meet are merged. What two older names have to do with each other never changes, unless one is an owner. So a loop compares the owners' rows, and for the others only looks if they are still there.
+
+Measured with everything in the table worked out, in millions of kernel steps. 100 million are allowed for a function, and the machine here does 30 to 45 million in a second:
+
+| Names | 10 | 50 | 100 | 100, and then a loop |
+| --- | --- | --- | --- | --- |
+| numbers, one reference | 0.02 | 0.09 | 0.18 | 0.3 (5 ms) |
+| places in one array, all apart | 0.07 | 1.0 | 3.2 | 3.2 (73 ms) |
+| places in one array, nothing known, so each ends the one before | 0.08 | 1.7 | 6.9 | 7.0 (202 ms) |
+| each inside the one before | 0.12 | 3.6 | 16.1 | 13.9 (416 ms) |
+| places in one array, each stored in another owner | 0.6 | 5.6 | 16.6 | |
+
+So the goal of step 2, 100 names in a second, is reached with some room. One more operation on a finished table takes between 2,000 and 300,000 steps.
+
+**What still touches many entries,** and why:
+
+- *A name that has to do with many others.* It has as many entries as such names, and making, using or storing it goes through them. In the fourth line all 100 names have to do with each other, so there the short table is a square too. I see no way around that which keeps the facts.
+- *Storing into an owner* goes through the names that have to do with the owner, and those that have to do with what is stored.
+- *`far`, your own proofs that places are apart.* For 100 places in one array the list itself has 5,000 entries. A real program should say `i ≠ j` once for a range (step 6).
+
+**What is proved** about the short table, in `references.hthr`, namespace `Short`:
+
+- `short_right`: after every operation except storing a reference, it says no more than the rules of §5. So all that is proved for the rules holds for it.
+- `still_weaker`: the test at a loop is enough.
+- `one_or_apart`: the bold sentence of §2, for two names of the table.
+
+**What isn't:** *storing a reference* is only compared with the rules. Six examples are in the file, and 500 random programs agreed as well. Of seven mistakes that I put in on purpose, the random programs found six. The seventh only shows after a call or where two ways meet.
+*Calls and the meeting of two ways* aren't in the short table yet. A call is made of the same parts: uses, new names, and stores into owners. All of this belongs to step 2.
+
+It took about 1,700 lines of proof for 380 lines of table. The rules and their proofs didn't change, except for one more refusal that the comparison showed to be missing: `*r = x` where using `r` ends `x`, as in
+`let b := &mut a[i]; *a := b` (`stored_into_itself`). Memory stayed right there, but `b` was used after it had ended.
 
 **What is left out, or weaker than it sounds**
 
 - *Not there at all:* `&T`, ranges, `enum`s, owners that are local to a function, traits, threads, freeing, and running out of memory.
 - *Types.* A run on values that makes no sense, like reading a number where a reference is, has no meaning, so the theorem says nothing about it. One such condition was missing in the check and is there now: what a lent thing points to has to be lent too (`along_right`, and `list_not_lent` is refused). In
   Rust this is a lifetime bound. One won't have to write anything: what a lent thing points to goes along by itself. `it.next()` lends the list too.
+- *The short table* has no calls and no `if` yet, and storing a reference in it isn't proved (see above).
 - *`swap` of trees that hold references* is refused. The rule "what is stored in it points elsewhere and goes along unchanged" is missing.
 - *The run on the machine exists,* but I didn't prove that it is the only one. The machine does one thing at each step, except for which free block it takes.
 - Memory is blocks of words, not bytes.
@@ -540,6 +605,27 @@ The table goes along as facts. A load may move over a store if the two are known
 see the same values*, and nothing about ownership. Two stores of the same value aren't merged, because stores are in order. `claude/optimizer` marks such operations already (`in_order`).
 
 So the optimizer works *after* the check, and has to. "Through the pointer at `p`" names the same place before and after a `swap`, but not the same address. A rule that is right for places could therefore make a program that the check refuses.
+
+**What ownership looks like after the check.** The optimizer asked, since it needs a theorem that "code that uses each buffer once still does after me". No owner or place is left by then, only `memory`, and the question becomes whether an old one is ever read. That is a test on the code, with one number `m` for the present memory:
+
+```text
+newest(m, load(m', p))        m' is m
+newest(m, m2 := store(m', …)) m' is m, and from here on the present one is m2
+newest(m, a call)             it gets m, and gives back the present one
+newest(m, if … else …)        both sides start with m, and each hands on its own
+newest(m, a loop)             memory is one of its parameters, in the body too
+```
+
+Three theorems then fit together, each with its own thread:
+
+1. *The check:* what it hands on passes `newest`. In particular nothing of `take_back` is left except the new memory, as machine code asks.
+2. *The optimizer:* if code passes `newest`, so does the optimized code. It writes loads and stores only where the program has them, and may drop one. If it drops a store, the present memory is the one from before it.
+3. *Machine code:* for code that passes `newest`, one area that is written in place is enough.
+
+Buffers need the same sentence, with one number for each buffer. `newest` isn't built.
+
+**What a load or a store brings along.** Machine code also needs that the bytes are ours and outside the routine's own frame. "Ours" is point 2 of the theorem: a good name holds the address of a cell of what was lent, and memory of what was lent was there before the frame. So with each load and
+store the check hands on that its address is the one of a cell of the present memory. That a cell is a range of bytes which doesn't wrap around belongs to what memory *is* (§9). The prototype has words instead of bytes, so there it still has to be shown.
 
 This part is a design. The prototype proves only the two laws about places that it rests on: a load after a store to the same place (`get_put`), and over a store to another one (`get_over_put`).
 
@@ -576,7 +662,7 @@ c.fill();
 p.fill();
 ```
 
-**The check accepts it as written.** `spot` may move the table that it is lent, and it is lent only `self.customers`. So it spoils what lies there and nothing in the other four fields. Reading another table in between is fine. Reading `self.customers` itself while `c` is held would be safe too, and the prototype allows it, but the rule of §2 ends `c` there. The import doesn't do it. *Checked,* with lists for tables: `five_at_once`. A second `self.customers.spot(…)` before `c.fill()` spoils `c`
+**The check accepts it as written.** `spot` may move the table that it is lent, and it is lent only `self.customers`. So it spoils what lies there and nothing in the other four fields. Reading another table in between is fine. Reading `self.customers` itself before `c.fill()` ends `c` (`reads_too_early`). The import doesn't do it. *Checked,* with lists for tables: `five_at_once`. A second `self.customers.spot(…)` before `c.fill()` spoils `c`
 (`not_two_in_one`), and so does lending all of `self` to something that may move (`not_the_whole`).
 
 **The signature** has to say only where the place is:
@@ -707,7 +793,7 @@ Each step is useful if the next one never comes.
 | | Step | Strong when | Touches | Needs |
 | --- | --- | --- | --- | --- |
 | 1 | **The reader makes one loop** for all values | `sort` compiles, and no loop, call or `if` appears twice | reader's files | `claude/reader`. [Settled](../../issues/native-reader-one-loop-for-all-values.md) |
-| 2 | **Places in the compiler's language,** and the check for it, with a reason for each refusal | the programs of §3 without ranges, in the real language. The theorem and `never_stuck` for it. Five nested loops check quickly. References that go along with a call are tested to lie in what is lent. Two references that may be used are always apart, by a theorem. The table has names for fields, so `swap(it.next(), it.next())` passes. A function's own variables can own things and hold references: five free places at one time | new `lib/native/owning/`; [twelve operations and two types](../native/place-operations.md) in `op.hthr` | no objections from reader, optimizer and machine code |
+| 2 | **Places in the compiler's language,** and the check for it, with a reason for each refusal | the programs of §3 without ranges, in the real language. The theorem and `never_stuck` for it. Five nested loops check quickly. All of the prototype's theorems, for the short table (§7), which checks 100 names in half a second. Three parts of it are still to do: calls, two ways that meet, and the proof for storing a reference. A function's own variables can own things and hold references: five free places at one time | new `lib/native/owning/`; [twelve operations and two types](../native/place-operations.md) in `op.hthr` | no objections from reader, optimizer and machine code |
 | 3 | **`&T`, types with several shapes, `move`** | the parser, `Option<&mut A>` as one word, `entry` | `lib/native/owning/` | step 2 |
 | 4 | **Down to addresses:** the code after the check, and the table as facts | a load moves over a store only with `apart`. Then no second check, by a theorem | `lib/native/owning/`, then `optimize/` and `machine/` by their threads | steps 2 and 3, calls in machine code |
 | 5 | **The surface:** references in results and fields, `move`, messages with source lines, the `T → T` reading | the messages of §5 from the command line. `iter_mut` in a proof is a `map` | elaborator, `lend.rs` | the notation thread |
@@ -723,27 +809,17 @@ Step 2 should start by moving the prototype's `Path`, `Apart` and table over as 
 - **41.** (Functions can't return references.) Rejected, which is why there is a second design.
 - **42, 43.** With the memory design.
 - **44.** A missing fact is refused. No silent copy.
+- **45.** A plain parameter is whichever fits (§6), if the function neither changes it nor returns a reference into it. A function that fits neither way, like `both(xs) = sorted(xs) ++ reversed(xs)`, is fine in a proof and refused at the first call that is compiled.
 - **46.** `Vec<Vec<u8>>` is one owner: whoever owns `rows` owns the rows.
 - **90.** `&mut{a, b} T`, with any expression for a place in the braces (§6).
+- **91.** Rust's rule for copies, now. Two names for one place may be allowed later, on the condition in §2.
 - **93.** Traits on references are refused for now. Minus thinks about it, and nothing here depends on it.
 - **94.** "Moves nothing" is a property that one proves, and no word of the language (§6).
+- **95.** Step 2 may go into the compiler, once the reader, the optimizer and the machine code have no objections.
 
 **92** is part of a [larger question](../../issues/linked-views.md): simple and detailed views of one thing, linked by proofs. So for a loop with a reference both readings are there, as a function on what lies at the reference and with places, and the theorem that they agree is generated with them (`same_meaning` is that theorem for `append`). A proof takes
 the one that it likes.
 
-### Open
+These answers came to me through the session that coordinates the work, and in `docs/questions.md`.
 
-**45. When does one see a refusal?** Three answers, for this function:
-
-```heather
-fn both(xs: List<u64>) → List<u64> { sorted(xs) ++ reversed(xs) }        // both want to take `xs`
-```
-
-- (a) *When it is compiled.* A function for proofs may use `xs` as often as it likes. The price: a library can have a function that nobody can compile, and one finds out when one tries.
-- (b) *Always.* One knows at once. The price: every function that is only for proofs has to be marked `spec fn`, or obey rules that mean nothing there.
-- (c) *A plain parameter is whichever fits* (§6). Many functions that (b) refuses simply work, such as `pair`. A function that has no version at all, like `both`, is fine for proofs. The refusal comes at the first call that is compiled, and says why.
-
-*Recommended:* (c). It is (a) with fewer refusals. The editor can show for each function which versions it has, so one sees early that `both` has none. My one worry is speed that depends on the lines after a call: whether `map` can use the memory again changes when somebody adds `log(xs)` below. Nothing is copied, but a new list is made. Writing `map(move xs, f)` settles it, and then the `log` is refused.
-
-**91. May a `&mut` be copied?** Minus leans to Rust's rule, and the design now has it (§2): `let b = a;` gives the reference away, and lending on for a call works without a word. §4 has the program that needs copies, in full and both ways. *Recommended:* stay with this rule. I had recommended copies before. Two things changed my mind: a list of references needs no proof then, and links as numbers cost nothing here.
-What remains to look at is line (1) of the example in §2: it is safe, and refused.
+One worry about 45 remains. Whether `map(xs, f)` can use the memory again changes when somebody adds `log(xs)` further down. Nothing is copied, but a new list is made. `map(move xs, f)` settles it, and then the `log` is refused.

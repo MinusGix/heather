@@ -15,10 +15,10 @@ theorem of_nat_pow_two<K: OrderedField>(n: ℕ): K.of_nat(pow(2, n)) ≈ (2: K) 
 }
 
 // `x = 2^w * z / 2^a`
-theorem log_of_scaled<K: OrderedField + Archimedean + CauchyComplete>({ x, z: K }, { a, w: ℕ }, hx: 0 < x, hz: 0 < z, same: x * K.of_nat(pow(2, a)) ≈ z * K.of_nat(pow(2, w))): log(x) ≈ log(z) + (K.of_nat(w) * log(2) + -(K.of_nat(a) * log(2))) {
+theorem log_of_scaled<K: OrderedField + Archimedean + CauchyComplete>({ x, z: K }, { a, w: ℕ }, hx: 0 < x, hz: 0 < z, same: x * K.of_nat(pow(2, a)) ≈ z * K.of_nat(pow(2, w))): log(x) ≈ log(z) + (K.of_nat(w) * log<K>(2) + -(K.of_nat(a) * log<K>(2))) {
     have both: x * 2 ^ a ≈ z * 2 ^ w := by ring(same, of_nat_pow_two<K>(a), of_nat_pow_two<K>(w));
-    have left: log(x * 2 ^ a) ≈ log(x) + K.of_nat(a) * log(2) := K.trans(log::mul(hx, by positivity), K.add_congr(K.refl(_), log::pow(by positivity, a)));
-    have right: log(z * 2 ^ w) ≈ log(z) + K.of_nat(w) * log(2) := K.trans(log::mul(hz, by positivity), K.add_congr(K.refl(_), log::pow(by positivity, w)));
+    have left: log(x * 2 ^ a) ≈ log(x) + K.of_nat(a) * log<K>(2) := K.trans(log::mul(hx, by positivity), K.add_congr(K.refl(_), log::pow(by positivity, a)));
+    have right: log(z * 2 ^ w) ≈ log(z) + K.of_nat(w) * log<K>(2) := K.trans(log::mul(hz, by positivity), K.add_congr(K.refl(_), log::pow(by positivity, w)));
     by linarith(left, right, log::congr(by positivity, by positivity, both))
 }
 
@@ -53,7 +53,7 @@ theorem exp::log_sub<K: OrderedField + Archimedean + CauchyComplete>({ z, p: K }
 namespace Bound<K: OrderedField>({ l, p, s, e, u, d, y: K }) {
     theorem error(gap: d ≈ l - p, h: |l - p| <= e, he: 2 * e <= 1): |2 * d| <= 1 ∧ d * d <= e * e {
         have near: |d| <= e := by linarith(gap, h);
-        ⟨by linarith(near, he), (Bound::mul(near, near)).right⟩
+        ⟨by linarith(near, he), near.mul(near).right⟩
     }
 
     theorem squared(gap: d ≈ l - p, up: y <= 1 + d + 3 / 2 * (d * d), low: d + 1 <= y, hs: |y - s| <= u, small: d * d <= e * e, square: 4 * u ≈ e * e): |l - (p + s - (1 + 3 * u))| <= 4 * u { by linarith }
@@ -72,7 +72,7 @@ theorem log::next<K: OrderedField + Archimedean + CauchyComplete>({ z, p, s, e, 
 // `tries` of them don't tell, the proof of `0 < x` does.
 fn Approx::below({ x: CReal }, way: Approx(x), h: 0 < x, tries: ℕ) → ℕ → ∃ m: ℕ, ofRat(inv_pow2(m)) <= x {
     match tries {
-        0 => λ _ => ⟨(CReal::small_pow2(h)).witness, Order::le_of_lt((CReal::small_pow2(h)).proof)⟩,
+        0 => λ _ => ⟨CReal::small_pow2(h).witness, Order::le_of_lt(CReal::small_pow2(h).proof)⟩,
         t + 1 with (later) => λ m => match rle_dec(inv_pow2(m) + inv_pow2(m), way.at(m)) {
             Inl(above) => ⟨m, by linarith(way.near(m), ofRat::le(above), ofRat::add(inv_pow2(m), inv_pow2(m)))⟩,
             Inr(_) => later(m + 1),
@@ -103,7 +103,7 @@ theorem log::near_half<K: OrderedField + Archimedean + CauchyComplete>({ z, e, p
         by linarith(K.mul_nonneg((by linarith: 0 <= 2 * r - 3), (by linarith: 0 <= 2 * r + 3)), square)
     };
     have small: exp(-K.one) <= z := by linarith(K.mul_nonneg(K.sub_nonneg(large), exp::nonneg(-K.one)), exp::mul_neg(K.one));
-    have above: -1 <= log(z, hz) := (exp::le_iff(_, _)).mp(by linarith(small, exp_log(hz)));
+    have above: -1 <= log(z, hz) := exp::le_iff(_, _).mp(by linarith(small, exp_log(hz)));
     by linarith(above, le_sub_one(hz), half, hp)
 }
 
@@ -123,9 +123,9 @@ theorem CReal::half_or_less({ n: ℕ }, hn: 0 < n): 2 * ofRat(inv_pow2(n)) <= 1 
 // The next approximation of `log(z)`: `p + s - (1 + 3 * u)` with `s` near `z * exp(-p)`.
 fn log::next_digits({ z: CReal }, hz: 0 < z, way: ∀ p: Rat, Approx(z * exp(ofRat(p))), p: Rat, n: ℕ, hn: 0 < n, h: |log(z, hz) - ofRat(p)| <= ofRat(inv_pow2(n))) → ∃ r: Rat, |log(z, hz) - ofRat(r)| <= ofRat(inv_pow2(n + n)) {
     let k := Succ(Succ(n + n));
-    let s := (way(rneg(p))).at(k);
+    let s := way(rneg(p)).at(k);
     let u := inv_pow2(k);
-    ⟨p + s - (1 + (u + (u + u))), next_place(hz, CReal::half_or_less(hn), h, (way(rneg(p))).near(k), ofRat::neg(p), ofRat::step(p, s, u), CReal::halves_succ(Succ(n + n)), CReal::halves_succ(n + n), CReal::pow2_add(n, n))⟩
+    ⟨p + s - (1 + (u + (u + u))), next_place(hz, CReal::half_or_less(hn), h, way(rneg(p)).near(k), ofRat::neg(p), ofRat::step(p, s, u), CReal::halves_succ(Succ(n + n)), CReal::halves_succ(n + n), CReal::pow2_add(n, n))⟩
 }
 
 fn log::first({ z: CReal }, hz: 0 < z, low: 4 <= 9 * z, high: z <= 1) → ∃ p: Rat, |log(z, hz) - ofRat(p)| <= ofRat(inv_pow2(1)) {
@@ -165,7 +165,7 @@ theorem Approx::power_above({ y: CReal }, { q: Rat }, h: |y - ofRat(q)| <= 1, la
 }
 
 fn Approx::Scale::of({ x: CReal }, up: ℕ, y: Approx(x * CReal::field.of_nat(pow(2, up))), large: 32 <= x * CReal::field.of_nat(pow(2, up))) → Approx::Scale(x) {
-    let powers := power_above(Bound::wider(y.near(0), CReal::pow2_le_one(0)), large);
+    let powers := power_above(y.near(0).wider(CReal::pow2_le_one(0)), large);
     Approx::Scale { up: up, down: width(abs_ceil(y.at(0))), low: powers.left, high: powers.right }
 }
 
@@ -187,7 +187,7 @@ theorem CReal::pow_two(n: ℕ): CReal::field.of_nat(pow(2, n)) * ofRat(inv_pow2(
 }
 
 theorem log::two_near<K: OrderedField + Archimedean + CauchyComplete>({ e: K }, half: 2 * e ≈ 1): |log<K>(2) - e| <= e {
-    have above: 0 <= log<K>(2) := by linarith((log::le_iff(K.zero_lt_one, _)).mpr((by linarith: K.one <= 2)), log::one(K.zero_lt_one));
+    have above: 0 <= log<K>(2) := by linarith(log::le_iff(K.zero_lt_one, _).mpr((by linarith: K.one <= 2)), log::one(K.zero_lt_one));
     by linarith(above, le_sub_one((by positivity: K.zero < 2)), half)
 }
 

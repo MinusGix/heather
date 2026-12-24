@@ -4,41 +4,41 @@ import std::analysis::closed_interval;
 
 // If `f` starts at `0` or above and its derivative is nowhere negative on the right, `f` stays there.
 theorem HasDeriv::nonneg_right<K: OrderedField + Archimedean>({ f, p: K → K }, hf: HasDeriv(f, p), start: 0 <= f(0), hp: ∀ x: K, 0 <= x → 0 <= p(x), { x: K }, hx: 0 <= x): 0 <= f(x) {
-    K.le_trans(start, HasDeriv::mono(hf, hx, λ t ht => hp(t, ht.left)))
+    K.le_trans(start, hf.mono(hx, λ t ht => hp(t, ht.left)))
 }
 
 theorem HasDeriv::pow<K: OrderedField + Archimedean>(n: ℕ): HasDeriv<K>(λ x => x ^ Succ(n), λ x => K.of_nat(Succ(n)) * x ^ n) {
     match n {
-        0 => HasDeriv::congr(HasDeriv::id, λ x => by ring, λ x => by ring),
-        Succ(m) with (ih) => HasDeriv::congr(HasDeriv::mul(ih, HasDeriv::id), λ x => K.refl(_), λ x => by ring),
+        0 => HasDeriv::id.congr(λ x => by ring, λ x => by ring),
+        Succ(m) with (ih) => ih.mul(HasDeriv::id).congr(λ x => K.refl(_), λ x => by ring),
     }
 }
 
 // Each estimate gives the next one: the derivative of the difference is the difference before.
 theorem sin::le_self<K: OrderedField + Archimedean + CauchyComplete>({ x: K }, hx: 0 <= x): sin(x) <= x {
-    let gap: HasDeriv<K>(λ t => t - sin(t), λ t => 1 - cos(t)) := HasDeriv::sub(HasDeriv::id, sin::deriv);
-    by linarith(HasDeriv::nonneg_right(gap, by linarith(sin::zero<K>), λ t _ => by linarith(cos::bound(t)), hx))
+    let gap: HasDeriv<K>(λ t => t - sin(t), λ t => 1 - cos(t)) := HasDeriv::id.sub(sin::deriv);
+    by linarith(gap.nonneg_right(by linarith(sin::zero<K>), λ t _ => by linarith(cos::bound(t)), hx))
 }
 
 theorem cos::ge_square<K: OrderedField + Archimedean + CauchyComplete>({ x: K }, hx: 0 <= x): 1 - x ^ 2 / 2 <= cos(x) {
-    let gap: HasDeriv<K>(λ t => 2 * cos(t) + t ^ 2, λ t => 2 * -sin(t) + 2 * t ^ 1) := HasDeriv::add(HasDeriv::scale(2, cos::deriv), HasDeriv::pow(1));
-    have far: 2 <= 2 * cos(x) + x ^ 2 := by linarith(HasDeriv::nonneg_right(HasDeriv::sub(gap, HasDeriv::constant(2)), by linarith(cos::zero<K>), λ t ht => by linarith(sin::le_self(ht)), hx));
+    let gap: HasDeriv<K>(λ t => 2 * cos(t) + t ^ 2, λ t => 2 * -sin(t) + 2 * t ^ 1) := cos::deriv<K>.scale(2).add(HasDeriv::pow(1));
+    have far: 2 <= 2 * cos(x) + x ^ 2 := by linarith(gap.sub(HasDeriv::constant(2)).nonneg_right(by linarith(cos::zero<K>), λ t ht => by linarith(sin::le_self(ht)), hx));
     by linarith(far, (by ring: x ^ 2 / 2 * 2 ≈ x ^ 2))
 }
 
 theorem sin::ge_cube<K: OrderedField + Archimedean + CauchyComplete>({ x: K }, hx: 0 <= x): x - x ^ 3 / 6 <= sin(x) {
     let gap: HasDeriv<K>(λ t => 6 * sin(t) + t ^ 3 - 6 * t, λ t => 6 * cos(t) + 3 * t ^ 2 - 6 * 1) :=
-        HasDeriv::sub(HasDeriv::add(HasDeriv::scale(6, sin::deriv), HasDeriv::pow(2)), HasDeriv::scale(6, HasDeriv::id));
+        sin::deriv<K>.scale(6).add(HasDeriv::pow(2)).sub(HasDeriv::id<K>.scale(6));
     have grows: ∀ t: K, 0 <= t → 0 <= 6 * cos(t) + 3 * t ^ 2 - 6 * 1 := λ t ht => by linarith(cos::ge_square(ht), (by ring: t ^ 2 / 2 * 2 ≈ t ^ 2));
-    by linarith(HasDeriv::nonneg_right(gap, by linarith(sin::zero<K>), grows, hx), (by ring: x ^ 3 / 6 * 6 ≈ x ^ 3))
+    by linarith(gap.nonneg_right(by linarith(sin::zero<K>), grows, hx), (by ring: x ^ 3 / 6 * 6 ≈ x ^ 3))
 }
 
 theorem cos::le_fourth<K: OrderedField + Archimedean + CauchyComplete>({ x: K }, hx: 0 <= x): cos(x) <= 1 - x ^ 2 / 2 + x ^ 4 / 24 {
     let gap: HasDeriv<K>(λ t => t ^ 4 - 12 * t ^ 2 - 24 * cos(t), λ t => 4 * t ^ 3 - 12 * (2 * t ^ 1) - 24 * -sin(t)) :=
-        HasDeriv::sub(HasDeriv::sub(HasDeriv::pow(3), HasDeriv::scale(12, HasDeriv::pow(1))), HasDeriv::scale(24, cos::deriv));
+        HasDeriv::pow(3).sub(HasDeriv::pow<K>(1).scale(12)).sub(cos::deriv<K>.scale(24));
     have grows: ∀ t: K, 0 <= t → 0 <= 4 * t ^ 3 - 12 * (2 * t ^ 1) - 24 * -sin(t) := λ t ht => by linarith(sin::ge_cube(ht), (by ring: t ^ 3 / 6 * 6 ≈ t ^ 3));
     by linarith(
-        HasDeriv::nonneg_right(HasDeriv::sub(gap, HasDeriv::constant(-24)), by linarith(cos::zero<K>), λ t ht => by linarith(grows(t, ht)), hx),
+        gap.sub(HasDeriv::constant(-24)).nonneg_right(by linarith(cos::zero<K>), λ t ht => by linarith(grows(t, ht)), hx),
         (by ring: x ^ 2 / 2 * 2 ≈ x ^ 2),
         (by ring: x ^ 4 / 24 * 24 ≈ x ^ 4),
     )
@@ -52,8 +52,8 @@ theorem sin::pos_below_two<K: OrderedField + Archimedean + CauchyComplete>({ x: 
 namespace cos<K: OrderedField + Archimedean + CauchyComplete> {
     // `x` and `y` are `m - d` and `m + d`, and `cos(x) - cos(y)` is `2 * sin(m) * sin(d)`.
     theorem falls({ x, y: K }, hx: 0 <= x, h: x < y, hy: y <= 2): cos(y) < cos(x) {
-        have ⟨m, hm⟩ := (⟨half(x + y), K.half_add_half(x + y)⟩: ∃ m: K, m + m ≈ x + y);
-        have ⟨d, hd⟩ := (⟨half(y - x), K.half_add_half(y - x)⟩: ∃ d: K, d + d ≈ y - x);
+        have ⟨m, hm⟩ := (⟨(x + y) / 2, by ring⟩: ∃ m: K, m + m ≈ x + y);
+        have ⟨d, hd⟩ := (⟨(y - x) / 2, by ring⟩: ∃ d: K, d + d ≈ y - x);
         have product: 0 < sin(m) * sin(d) := K.mul_pos(sin::pos_below_two(by linarith, by linarith), sin::pos_below_two(by linarith, by linarith));
         by linarith(product, add(m, d), sub(m, d), congr((by linarith: m + d ≈ y)), congr((by linarith: m - d ≈ x)))
     }
@@ -69,7 +69,7 @@ namespace cos<K: OrderedField + Archimedean + CauchyComplete> {
         have low: -cos<K>(0) <= 0 := by linarith(zero<K>, K.zero_lt_one);
         have high: 0 <= -cos<K>(2) := by linarith(two_neg<K>);
         have grows: StrictMono<K>(Interval(0, 2), λ x => -cos(x)) := λ a b ha hb ab => by linarith(falls(ha.left, ab, hb.right));
-        have ⟨x, inside, none⟩ := UnifCont::ivt(HasDeriv::continuous(HasDeriv::neg(deriv), _, _), grows, by linarith(K.zero_lt_one), low, high);
+        have ⟨x, inside, none⟩ := UnifCont::ivt(deriv.neg.continuous(_, _), grows, by linarith(K.zero_lt_one), low, high);
         ⟨x, inside, by linarith(none)⟩
     }
 

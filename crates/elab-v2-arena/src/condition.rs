@@ -31,7 +31,7 @@ impl Condition {
 #[derive(Clone)]
 pub(super) struct Condition {
     /// The computed answer, and its type.
-    bit: E,
+    pub(super) bit: E,
     bool: E,
     shape: Shape,
     /// The proposition and its `Decide` dictionary. A plain `Bool` works
@@ -310,7 +310,9 @@ impl Elab<'_, '_> {
         let decision = self.algebra_instance(goal).map_err(|e| {
             if e.is_resource_error() { return e }
             let claim = self.format_local(claim, self.ctx.len());
-            tactics::err(format!("this proposition has no `Decide` instance, so it can't be tested: {claim}"))
+            let why = if e.message == instance::DEEP { format!("no `Decide` instance was found for this proposition, since {}", instance::DEEP) }
+                else { "this proposition has no `Decide` instance, so it can't be tested".to_owned() };
+            tactics::err(format!("{why}: {claim}"))
         })?;
         let (mut bit, bool) = self.project(decision, goal, "bit")?;
         let bool = self.a.whnf(self.module, bool, d)?;

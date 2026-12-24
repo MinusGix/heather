@@ -38,6 +38,7 @@ BRANCH = "claude/sentinel-status"
 
 SUITE = re.compile(r"^== suite: (\d+) passed, (\d+) failed, \d+ ignored ==$", re.M)
 STOPPED = re.compile(r"^== stopped at: (.+) ==$", re.M)
+LINTS = re.compile(r"^== lints: (passed|FAILED) ==$", re.M)
 DONE = re.compile(r"^\[done +\d+/\d+\] (.+): (PASS|FAIL|INCOMPLETE) \(")
 TEST = re.compile(r"^test (.+?)(?: - should panic(?: with .*)?)? \.\.\. (ok|FAILED|ignored)")
 # What cargo says about a test that an older commit doesn't have yet.
@@ -109,7 +110,9 @@ def read_suite(status, output):
                 failures += [dict(command=" ".join(args), test=name)
                              for name in (failed if done[2] == "FAIL" and failed else [None])]
             failed = []
-    counts = SUITE.findall(output)
+    counts, lints = SUITE.findall(output), LINTS.search(output)
+    if lints and lints[1] == "FAILED":
+        failures.append(dict(command="--lints", test="lints"))
     if stopped := STOPPED.search(output):
         failures, targets = [dict(command="--checks", test=stopped[1])], [stopped[1]]
     complete = len(counts) == 1 and not stopped
@@ -120,7 +123,7 @@ def read_suite(status, output):
         reason = " / ".join([f"stopped at {stopped[1]}" if stopped else f"no result (exit {status})", *errors])
     return dict(state=state, reason=reason, suite=SUITE.search(output)[0] if complete else None,
                 failed=int(counts[0][1]) if complete else len(failures) or None,
-                failed_targets=targets, failures=failures)
+                failed_targets=targets, failures=failures, lints=lints and lints[1])
 
 
 def fails(command, tests, output, status):
@@ -129,6 +132,10 @@ def fails(command, tests, output, status):
     if command == "--checks":
         stopped = STOPPED.search(output)
         return {t: False if status == 0 else True if stopped and stopped[1] == t else None for t in tests}
+    if command == "--lints":
+        # A commit whose scripts/test has no --lints can't say.
+        lints = LINTS.search(output)
+        return {t: lints[1] == "FAILED" if lints else None for t in tests}
     results = {m[1]: m[2] for m in map(TEST.match, output.splitlines()) if m}
     started = re.search(r"^ +(Running|Doc-tests) ", output, re.M)
     finished = re.search(r"^test result: ", output, re.M)
@@ -173,7 +180,7 @@ def search(record, before):
             if commit not in seen:
                 check_out(commit)
                 print(f"  {commit[:12]} scripts/test {command}", flush=True)
-                one_by_one = command != "--checks" and None not in tests
+                one_by_one = command not in ("--checks", "--lints") and None not in tests
                 name = re.sub(r"\W+", "-", command).strip("-")
                 status, output = run_tests([*command.split(), *(["--", "--exact", *tests] if one_by_one else [])],
                                            OUT / "search" / f"{name}-{commit[:12]}.log")
@@ -247,10 +254,10 @@ def run(commit, share):
     earlier = [r for old in (local(), published()[0]) if old for r in (old, old.get("last_failure"), old.get("last_green"))
                if r and r.get("suite") and SUITE.match(r["suite"]) and r["commit"] != commit]
     before = max(earlier, key=lambda r: r["date"], default=None)
-    greens = [r for r in earlier if " 0 failed" in r["suite"]]
+    greens = [r for r in earlier if " 0 failed" in r["suite"] and not r.get("failures")]
     green = max(greens, key=lambda r: r["date"], default=None)
     record = dict(commit=commit, date=now(), master=True, state="running", phase="suite", suite=None, failed=None,
-                  failed_targets=[], failures=[], reason=None,
+                  failed_targets=[], failures=[], lints=None, reason=None,
                   last_green=green and {k: green[k] for k in ("commit", "date", "suite")},
                   last_failure=None if before is green else
                   {k: v for k, v in before.items() if k not in ("last_green", "last_failure")})

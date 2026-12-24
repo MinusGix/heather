@@ -65,12 +65,12 @@ theorem same_circle(x: CReal): (sin(x) + cos(x)) ^ 2 ≈ 1 + sin(2 * x) { by lin
 theorem full_turn(x: CReal): sin(x + 2 * pi<CReal>) ≈ sin(x) { sin::period(x) }
 ```
 
-**Derivatives.** `HasDeriv(f, p)` says that `p` is the derivative of `f`.
+**Derivatives.** `HasDeriv(f, p)` says that `p` is the derivative of `f`. Sums, products and compositions follow from
+those of their parts.
 
 ```heather
-theorem bell: HasDeriv<CReal>(λ x => exp(x * x), λ x => exp(x * x) * (x * 1 + x * 1)) {
-    HasDeriv::chain(HasDeriv::mul(HasDeriv::id, HasDeriv::id), exp::deriv)
-}
+theorem bell: HasDeriv<CReal>(λ x => exp(-(x ^ 2)), λ x => exp(-(x ^ 2)) * -(2 * x ^ 1)) { HasDeriv::pow(1).neg.chain(exp::deriv) }
+theorem wave(k: CReal): HasDeriv(λ x => sin(k * x), λ x => cos(k * x) * (k * 1)) { HasDeriv::id.scale(k).chain(sin::deriv) }
 ```
 
 **Digits.** `approx::lt` computes both sides with more and more places, until they tell the numbers apart.

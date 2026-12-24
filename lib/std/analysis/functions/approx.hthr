@@ -48,7 +48,7 @@ namespace Halving<K: OrderedField>({ a, b, h, p, q, s, w, x, y: K }) {
 
     theorem scale(near: |x - y| <= w * s, hs: s ≈ a * p, one: w * p ≈ 1): |x - y| <= a {
         have same: w * s ≈ a := by ring(hs, one);
-        Bound::wider(near, K.le_of_same(same))
+        near.wider(K.le_of_same(same))
     }
 }
 
@@ -61,19 +61,19 @@ theorem CReal::same_of_none({ x, y: CReal }, h: |x - y| <= 0): x ≈ y { by lina
 namespace Approx {
     // The approximations are a real number themselves, whose operations a program can run.
     fn real({ x: CReal }, way: Approx(x)) → CReal {
-        CReal { at: way.at, regular: λ m n => (Rat::abs_iff(_, _)).mp(ofRat::near_of(Bound::ends(way.near(m), way.near(n), ofRat::add(_, _)))) }
+        CReal { at: way.at, regular: λ m n => Rat::abs_iff(_, _).mp(ofRat::near_of(way.near(m).ends(way.near(n), ofRat::add(_, _)))) }
     }
 
     theorem same({ x: CReal }, way: Approx(x)): x ≈ real(way) {
         have close: ∀ e: CReal, 0 < e → |x - real(way)| <= 0 + e := λ e he => {
             have ⟨n, small⟩ := CReal::small_pow2(he);
-            have near: |x - real(way)| <= ofRat(inv_pow2(n)) := Bound::via(way.near(n + 1), Bound::back(CReal::near_at(real(way), n + 1)), CReal::halves(n));
-            Bound::wider(near, by linarith(small))
+            have near: |x - real(way)| <= ofRat(inv_pow2(n)) := way.near(n + 1).via(Bound::back(CReal::near_at(real(way), n + 1)), CReal::halves(n));
+            near.wider(by linarith(small))
         };
         CReal::same_of_none(Bound::of_close(close))
     }
 
-    fn of_same({ x, y: CReal }, way: Approx(y), h: x ≈ y) → Approx(x) { Approx { at: way.at, near: λ n => Bound::same_left(way.near(n), h) } }
+    fn of_same({ x, y: CReal }, way: Approx(y), h: x ≈ y) → Approx(x) { Approx { at: way.at, near: λ n => way.near(n).same_left(h) } }
 
     fn of_real({ x: CReal }, y: CReal, h: x ≈ y) → Approx(x) { Approx { at: y.at, near: λ n => Bound::same_left(CReal::near_at(y, n), h) } }
 
@@ -100,7 +100,7 @@ namespace Approx {
 fn Approx::short({ x: CReal }, way: Approx(x)) → Approx(x) {
     Approx {
         at: λ n => Rat::round(way.at(n + 1), n + 1),
-        near: λ n => Bound::via(way.near(n + 1), ofRat::near(Rat::round_near(way.at(n + 1), n + 1)), CReal::halves(n)),
+        near: λ n => way.near(n + 1).via(ofRat::near(Rat::round_near(way.at(n + 1), n + 1)), CReal::halves(n)),
     }
 }
 
@@ -109,12 +109,12 @@ fn Approx::short({ x: CReal }, way: Approx(x)) → Approx(x) {
 fn Approx::through({ x: CReal }, { f: CReal → CReal }, way: Approx(x), at_rat: ∀ q: Rat, Approx(f(ofRat(q))), k: ℕ, steep: ∀ q: Rat, ∀ n: ℕ, |x - ofRat(q)| <= ofRat(inv_pow2(n + k)) → |f(x) - f(ofRat(q))| <= ofRat(inv_pow2(n))) → Approx(f(x)) {
     let input := short(way);
     Approx {
-        at: λ n => (at_rat(input.at(n + 1 + k))).at(n + 1),
-        near: λ n => Bound::via(steep(_, n + 1, input.near(n + 1 + k)), (at_rat(input.at(n + 1 + k))).near(n + 1), CReal::halves(n)),
+        at: λ n => at_rat(input.at(n + 1 + k)).at(n + 1),
+        near: λ n => steep(_, n + 1, input.near(n + 1 + k)).via(at_rat(input.at(n + 1 + k)).near(n + 1), CReal::halves(n)),
     }
 }
 
-fn Approx::of_digits({ x: CReal }, digits: ∀ n: ℕ, ∃ r: Rat, |x - ofRat(r)| <= ofRat(inv_pow2(n))) → Approx(x) { Approx { at: λ n => (digits(n)).witness, near: λ n => (digits(n)).proof } }
+fn Approx::of_digits({ x: CReal }, digits: ∀ n: ℕ, ∃ r: Rat, |x - ofRat(r)| <= ofRat(inv_pow2(n))) → Approx(x) { Approx { at: λ n => digits(n).witness, near: λ n => digits(n).proof } }
 
 // The sum of a series, computed with `extra` more places than wanted. If the errors of the
 // rounded terms were too large after all, the exact partial sum is the answer.
@@ -147,7 +147,7 @@ theorem CReal::pow_four(m: ℕ): 4 ^ m * ofRat(inv_pow2(m + m)) ≈ 1 {
 }
 
 theorem ofRat::le_ceil(q: Rat): ofRat(q) <= CReal::field.of_nat(abs_ceil(q)) {
-    by linarith(ofRat::le(((Rat::abs_iff(q, _)).mpr(abs_le_abs_ceil(q))).right), ofRat::of_nat(abs_ceil(q)))
+    by linarith(ofRat::le((Rat::abs_iff(q, _).mpr(abs_le_abs_ceil(q))).right), ofRat::of_nat(abs_ceil(q)))
 }
 
 theorem CReal::pow2_le_one(n: ℕ): ofRat(inv_pow2(n)) <= 1 { by linarith(ofRat::le(inv_pow2_le_one(n)), ofRat::one) }
@@ -158,7 +158,7 @@ namespace Approx {
 
     theorem below_size({ x, y: CReal }, way: Approx(x), h: |x - y| <= 1): y <= CReal::field.of_nat(size(way)) {
         let n := abs_ceil(way.at(0));
-        Bound::below(way.near(0), CReal::pow2_le_one(0), h, ofRat::le_ceil(way.at(0)), CReal::field.of_nat_succ(n), CReal::field.of_nat_succ(Succ(n)))
+        way.near(0).below(CReal::pow2_le_one(0), h, ofRat::le_ceil(way.at(0)), CReal::field.of_nat_succ(n), CReal::field.of_nat_succ(Succ(n)))
     }
 
     inst fn exp({ x: CReal }, inst wx: Approx(x)) → Approx(exp(x)) {
@@ -171,17 +171,17 @@ namespace Approx {
     }
 
     inst fn sin({ x: CReal }, inst wx: Approx(x)) → Approx(sin(x)) {
-        through(f = sin, wx, λ q => series(sin_series(q), extra_places(q), sin::at_rat(q)), 0, λ q n h => Bound::wider(sin::steady(h), ofRat::le(inv_pow2_antitone(n, n + 0, by omega))))
+        through(f = sin, wx, λ q => series(sin_series(q), extra_places(q), sin::at_rat(q)), 0, λ q n h => sin::steady(h).wider(ofRat::le(inv_pow2_antitone(n, n + 0, by omega))))
     }
 
     inst fn cos({ x: CReal }, inst wx: Approx(x)) → Approx(cos(x)) {
-        through(f = cos, wx, λ q => series(cos_series(q), extra_places(q), cos::at_rat(q)), 0, λ q n h => Bound::wider(cos::steady(h), ofRat::le(inv_pow2_antitone(n, n + 0, by omega))))
+        through(f = cos, wx, λ q => series(cos_series(q), extra_places(q), cos::at_rat(q)), 0, λ q n h => cos::steady(h).wider(ofRat::le(inv_pow2_antitone(n, n + 0, by omega))))
     }
 }
 
 theorem Rat::abs_near({ x, e: CReal }, { q: Rat }, hx: 0 <= x, h: |x - ofRat(q)| <= e): |x - ofRat(rabs(q))| <= e {
     match rabs_cases(q) {
-        Inl(up) => Bound::same_right(h, ofRat::congr(up.right)),
+        Inl(up) => h.same_right(ofRat::congr(up.right)),
         Inr(down) => Bound::no_sign(hx, h, ofRat::lt(down.left), ofRat::zero, CReal::field.trans(ofRat::congr(down.right), ofRat::neg(q))),
     }
 }
@@ -212,8 +212,8 @@ inst fn Approx::sqrt({ x: CReal }, { h: 0 <= x }, inst wx: Approx(x)) → Approx
         near: λ n => {
             let q := wx.at((n + 1) + (n + 1));
             have ⟨positive, low, high⟩ := ofRat::root_floor(q, n + 1);
-            have close: |x - ofRat(q)| <= ofRat(inv_pow2(n + 1)) * ofRat(inv_pow2(n + 1)) := Bound::congr(wx.near((n + 1) + (n + 1)), CReal::field.refl(_), CReal::pow2_add(n + 1, n + 1));
-            Bound::congr(sqrt::rounded(sqrt::nonneg(h), sqrt::square(h), positive, CReal::pow2_pos(n + 1), low, high, Rat::abs_near(h, close)), CReal::field.refl(_), CReal::halves(n))
+            have close: |x - ofRat(q)| <= ofRat(inv_pow2(n + 1)) * ofRat(inv_pow2(n + 1)) := wx.near((n + 1) + (n + 1)).congr(CReal::field.refl(_), CReal::pow2_add(n + 1, n + 1));
+            sqrt::rounded(sqrt::nonneg(h), sqrt::square(h), positive, CReal::pow2_pos(n + 1), low, high, Rat::abs_near(h, close)).congr(CReal::field.refl(_), CReal::halves(n))
         },
     }
 }
@@ -223,7 +223,7 @@ fn approx::below(x, y: CReal, inst wx: Approx(x), inst wy: Approx(y), n: ℕ) �
 
 theorem approx::lt_of_below({ x, y: CReal }, inst wx: Approx(x), inst wy: Approx(y), { n: ℕ }, check: below(x, y, n) = true): x < y {
     let e := inv_pow2(n);
-    Bound::apart(near(x, n), near(y, n), ofRat::lt(lt_of_bool(_, _, check)), ofRat::add(approx(x, n), e), ofRat::sub(approx(y, n), e))
+    near(x, n).apart(near(y, n), ofRat::lt(lt_of_bool(_, _, check)), ofRat::add(approx(x, n), e), ofRat::sub(approx(y, n), e))
 }
 
 // Looks for enough places: `n`, or `2 * n`, or `4 * n`, and so on.
@@ -279,6 +279,6 @@ fn Approx::steps({ x: CReal }, start: ∃ p: Rat, |x - ofRat(p)| <= ofRat(inv_po
 fn Approx::squaring({ x: CReal }, start: ∃ p: Rat, |x - ofRat(p)| <= ofRat(inv_pow2(1)), next: ∀ p: Rat, ∀ n: ℕ, 0 < n → |x - ofRat(p)| <= ofRat(inv_pow2(n)) → ∃ r: Rat, |x - ofRat(r)| <= ofRat(inv_pow2(n + n))) → Approx(x) {
     of_digits(λ n => {
         have ⟨p, near⟩ := steps(start, next, width(n));
-        ⟨p, Bound::wider(near, ofRat::le(inv_pow2_antitone(n, doubled(width(n)), doubled::reaches(n))))⟩
+        ⟨p, near.wider(ofRat::le(inv_pow2_antitone(n, doubled(width(n)), doubled::reaches(n))))⟩
     })
 }
