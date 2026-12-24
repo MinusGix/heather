@@ -105,7 +105,7 @@
 {"slug": "instance-shorthand-syntax", "group": "E", "decision": "keep", "reason": "`instance D<Nat> ⟨0⟩`: a small idea; `{ d := 0 }` is as short; I would close it", "lost": false, "minus": true}
 {"slug": "merged-constraint-class-identity", "group": "E", "decision": "rewrite", "reason": "the need is alive: two bounds with a shared parent give two different +, and the message can't say so", "lost": true, "minus": false}
 {"slug": "record-update-proves-the-rest", "group": "E", "decision": "new", "reason": "", "lost": true, "minus": false}
-{"slug": "constructor-fields-without-names", "group": "E", "decision": "new", "reason": "", "lost": true, "minus": false}
+{"slug": "unnamed-fields-and-big-records", "group": "E", "decision": "new", "reason": "", "lost": true, "minus": false}
 {"slug": "test-a-recursive-statement", "group": "E", "decision": "new", "reason": "", "lost": true, "minus": false}
 {"slug": "difference-in-a-type-mismatch", "group": "E", "decision": "new", "reason": "", "lost": true, "minus": false}
 {"slug": "tests-that-lose-their-fact", "group": "E", "decision": "new", "reason": "", "lost": false, "minus": false}

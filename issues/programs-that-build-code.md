@@ -15,7 +15,7 @@ None of it is there today. `code { 3 }` says
 
 and `meta fn` is accepted with the word ignored: it is an ordinary function.
 
-The quotes themselves were given up on purpose. The [cut list](../docs/kernel/k1-language-cut-list.md) settled with Minus on December 20 says of them: replace them with ordinary typed constructors of terms. Scopes inside quoted code, a second level of types and elaborating twice were the hardest part of the old checker. What is missing is the replacement: a Heather program can't hand a term to the checker today.
+The quotes themselves were given up on purpose. The [cut list](../docs/kernel/k1-language-cut-list.md) settled with Minus on December 20 says of them: replace them with ordinary typed constructors of terms. Scopes inside quoted code, a second level of types and elaborating twice were the hardest part of the old checker. What is missing is the replacement: a Heather program can hand a term to the checker only as a tactic without parameters (`register tactic`, a closed `Tac<Expr>`), and the terms it can build are few: names, application, functions and equations.
 
 ## What someone wants to do
 
