@@ -8,15 +8,10 @@ created: 2026-12-24
 updated: 2026-12-24
 ---
 
-A change to `examples/first-steps` or `scripts/run-test-binaries` starts no run on GitHub, though `scripts/test` tests both.
-
-**`.github/workflows/web.yml`** runs `scripts/test` on master when a file from a list changes. Missing from the list: `examples/**`,
-`book/**`, `docs/**`, `README.md`, `scripts/run-test-binaries`, `scripts/test-run-test-binaries.py`, `scripts/capped` and `web/worlds`' test, which is
-under `crates`. Leaving out the list, with an exception for `issues/` and `work/`, is simpler. The job
-`page` never runs: it waits for `crates/web/Cargo.toml`, which is gone ([[wasm-build]]). The file's name is about the page, too.
+GitHub's part is done: `.github/workflows/web.yml` has no list of files any more, and runs `scripts/test` after every push
+to `master` that changes more than `issues/` and `work/`.
 
 **`scripts/test`** doesn't run any more:
-- `scripts/test-sentinel.py`, whose 14 tests pass today;
 - the check that the editors' grammars know all words ([[tree-sitter-grammar-drift]]);
 - a check for library files that nothing imports;
 - `heather fmt --check` outside `lib`. 4 files of `examples/first-steps` need formatting, one in `book` and `web/worlds/propositions.hthr`, and
@@ -27,5 +22,8 @@ imports would never be checked.
 
 ## Done when
 
-An unformatted example, a new file in `lib/x86` that nothing imports, and a broken test for the nightly job each make a run fail, and a change to
-any file that `scripts/test` reads starts one.
+An unformatted example and a new file in `lib/x86` that nothing imports each make a run fail.
+
+## Log
+
+- 2026-12-24: Took out what is done: GitHub's list of files, and `scripts/test-sentinel.py`, which `scripts/test` runs first.

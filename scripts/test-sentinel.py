@@ -11,6 +11,8 @@ import unittest
 HERE = Path(__file__).resolve().parent
 # `results` has a line for each test, such as `add FAILED`, or one word: `broken`
 # for a commit that doesn't build, `library` for one that stops at the library check.
+# `lints passed` or `lints FAILED` is what clippy says. Without it, the commit's
+# scripts/test is from before it ran clippy.
 FAKE_TEST = r"""#!/bin/bash
 echo "$(git rev-parse HEAD) $*" >> "$RUNS"
 case $(cat results) in
@@ -18,10 +20,16 @@ case $(cat results) in
   library) echo 'error: bad proof'; echo '== stopped at: library check =='; exit 1 ;;
 esac
 if [[ ${1-} == --checks ]]; then exit; fi
+lints=$(sed -n 's/^lints //p' results)
+if [[ ${1-} == --lints ]]; then
+  [[ -n $lints ]] || { echo "error: unexpected argument '--lints' found"; exit 1; }
+  echo "== lints: $lints =="; [[ $lints == passed ]]; exit
+fi
 [[ -e crates/a/tests/t.rs ]] || { echo 'error: no test target named `t` in `a` package'; exit 101; }
 echo '     Running tests/t.rs (target/debug/deps/t-1)'
 failed=0 passed=0
 while read -r name result; do
+  if [[ $name == lints ]]; then continue; fi
   if [[ -n ${1-} && " $* " != *" $name "* ]]; then continue; fi
   # `alone` fails in a full run only.
   if [[ $name == alone && -n ${1-} ]]; then result=ok; fi
@@ -31,8 +39,9 @@ done < results
 echo "test result: x. $passed passed; $failed failed; 0 ignored;"
 if ((failed)); then echo "[done  1/1] crates/a/tests/t.rs: FAIL (exit=101, $failed failed, 1 s)"
 else echo '[done  1/1] crates/a/tests/t.rs: PASS (1 s)'; fi
+if [[ -n $lints && -z ${1-} ]]; then echo "== lints: $lints =="; else lints=; fi
 echo "== suite: $passed passed, $failed failed, 0 ignored =="
-((failed == 0))
+((failed == 0)) && [[ $lints != FAILED ]]
 """
 
 
@@ -123,6 +132,26 @@ class Master(unittest.TestCase):
         self.call("sentinel", "run", "--local")
         self.assertIn("All 2 tests passed on master", self.call("master-status"))
         self.assertNotIn("🔴", self.call("master-status"))
+
+    def test_a_lint_has_its_commit_and_hides_no_test(self):
+        green = self.commit("start", "add ok")
+        self.call("sentinel", "run", "--local")
+        self.assertIn("nobody knows about master: lints", self.call("master-status", "lints"))
+        self.commit("runs clippy", "add ok", "lints passed")
+        culprit = self.commit("adds a lint", "add ok", "lints FAILED")
+        self.commit("last", "add ok", "lints FAILED")
+        text = self.call("sentinel", "run", "--local", status=1)
+        record = self.record()
+        self.assertEqual((record["state"], record["failed"], record["lints"]), ("red", 0, "FAILED"))
+        self.assertEqual([(f["command"], f["since"]) for f in record["failures"]], [("--lints", culprit)])
+        self.assertEqual(record["last_green"]["commit"], green)
+        self.assertIn("All 1 tests passed on master", text)
+        self.assertIn(f"  scripts/test --lints; since {culprit[:12]} adds a lint", text)
+        self.assertIn("and on master too: lints", self.call("master-status", "lints"))
+
+        repaired = self.commit("repairs it", "add ok", "lints passed")
+        self.assertNotIn("CLIPPY", self.call("sentinel", "run", "--local"))
+        self.assertIn(f"not on master at {repaired[:12]}: lints", self.call("master-status", "lints"))
 
     def test_a_file_that_was_not_there_did_not_fail(self):
         test = self.repo / "crates/a/tests/t.rs"

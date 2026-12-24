@@ -122,7 +122,6 @@ fn project() -> Vec<u8> {
         "generate decidable_eq(",
         "generate ext(",
         "designation * :=",
-        "register simp",
         "decreases n",
         "= countdown_eq(",
     ] {

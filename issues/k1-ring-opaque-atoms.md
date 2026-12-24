@@ -31,5 +31,14 @@ What isn't `+`, `*`, `^` or a number should be an unknown, the same term twice b
 ## Log
 
 - 2026-12-24: Met again in `lib/std/finite/product.hthr`: `len(ys) + len(t) * len(ys) = Succ(len(t)) * len(ys)` is refused, and is proved for variables first (`List::len_pairs`).
+- 2026-12-24: Three more that `by ring` refuses on `Nat` with "ring expected a Nat polynomial", found with `lib/std/cost/merge_sort.hthr`:
+
+  ```heather
+  theorem a(n: ℕ, more: List<ℕ>): len(Cons(n, more)) * (2 * n) = 2 * n + len(more) * (2 * n) { by ring }
+  theorem b(n: ℕ, more: List<ℕ>): Succ(len(more)) * n = n + len(more) * n { by ring }
+  theorem c(m, n: ℕ): mul(m, n + 1) = m * n + m { by ring }
+  ```
+
+  Powers are [[powers-on-nat]]. Unknowns that differ only in how their parts are written are [[ring-compares-unknowns-by-spelling]].
 - 2026-12-24: `by ring(h)` works on `Int` once `std::num::int::ring` is imported, and on `Mod(n)`. That `ring` takes only letters on `Nat`
   led to lemmas in [lib/std/number](../lib/std/number/README.md) such as `times_comm` and `mul_next`, which only state a line of algebra.
