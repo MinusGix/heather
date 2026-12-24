@@ -1,62 +1,59 @@
 ---
-title: std/data: `View<A, out V>` concrete-to-idealized abstraction with pointwise setoid equality and future syntax
+title: Containers behind one interface, each with its mathematical view
 status: open
-labels: [library,classes,tactics,ergonomics,feature]
+labels: [library, classes, tactics, ergonomics, feature, lost-in-cutover]
 area: language
 created: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-24
 ---
 
-Rather than duplicating algorithms as separate abstract state machines and
-proving simulation diagrams (abstract → concrete refinement), most verified data
-structures are far cleaner when verified in the inverse direction: **concrete →
-idealized views** (`View<A, out V>`), paired with tactic-automated
-view-homomorphism laws.
+A proof about a program that uses a hash table should not care that it is a
+hash table. It should speak of a map, and hold for any other map. Two things
+give that: classes for the operations that containers share, and for each
+container its **view**, the plain mathematical thing it stands for.
 
-## Design principles
+Both exist in part, and nothing connects them any more.
 
-1. **Minimal class (built on `out` parameters, PR #956):**
-   ```heather
-   class View<A, out V> {
-       spec view(self x: A) → V;
-   }
-   ```
-   (Marked `spec` once [[spec-fn-compile-warning]] lands so views are never
-   accidentally compiled into runtime binaries.)
-2. **Strictly shallow on generic containers:** `RingBuffer<A>` views as
-   `List<A>` (not requiring `A: View` and keeping exact element types on reads).
-   Primitive values like `u64` view as `Nat` independently.
-3. **Canonical lossless mathematical carrier `V`:** `V` quotients *only*
-   internal representation (wraparound, tree shape, probing/tombstones, word
-   packing), never dropping multiplicity or order:
-   - `RingBuffer<A>`, `SortedVec<A>` → `List<A>` (propositional `=`)
-   - `MinHeap<A>` → `Multiset<A>` (`A → Nat`, setoid `≈`)
-   - `BitSet` → `Nat → Bool` (setoid `≈`)
-   - `SwissTable` → `u64 → Option<u64>` (setoid `≈`)
-   - `u64` → `Nat`, `SInt(64)` → `Int`
-4. **Pointwise setoid `≈` by default for function/map/set/bag views:** In
-   zero-axiom constructive Heather (no `funext`), map/set/multiset views use
-   pointwise setoid equivalence `≈` (`∀ k, f(k) = g(k)`), leaning on Heather's
-   existing setoid `rewrite`/`calc`/`simp_only` (and fixing any setoid gaps in
-   `cs_grind` rather than forcing sorted canonical lists).
-5. **Operational/resource state stays outside `View`:** Capacity (`cap`),
-   tombstone/empty budget (`empties`), and generation-history predicates
-   (`Stale`) remain on the concrete type / Layer-1 API classes; `View` captures
-   extensional functional behavior so `MapView`/`SeqView` can derive the full
-   algebraic law suite from 3–4 view-homomorphism equations (`set`, `remove`,
-   `clear`, `push`, `pop`).
-6. **Future surface syntax (deferred until dogfooded):** Dogfood `View` as a
-   plain library class (`.view()`) + `GrindRule`/`SimpSet` rules across
-   `RingBuffer`, `BitSet`, `MinHeap`, and `SwissTable` first; once idioms
-   settle, consider lightweight postfix syntax (e.g. `x@`) if it pays its way.
+- `lib/std/data/vec/view.hthr` has `View<A, V>` and the plain things to view
+  as: `MapModel`, `SetModel`, `BagModel` with put, delete and union.
+- `lib/std/data/store/collection_api.hthr` has 9 small classes, such as
+  `CollectionLen` and `SeqRead`. The old file had 23. Gone are the ones that
+  were worth most: `Map`, `OrderedMap`, `MinQueue`, `QueuePop`, `HandleAlloc`,
+  `SetInsertBounded`, and those for containers of fixed size.
+- The old classes marked the key and value types as results of the search
+  (`class Lookup<C, out K, out V>`). So `m[k]` knew its type from `m` alone.
+  The new ones are plain records that a caller passes by hand.
+
+## The design to keep
+
+1. A view goes from the concrete to the simple. No second abstract machine
+   with a simulation proof for each container.
+2. A view forgets only how things are stored. It keeps order and repeats:
+   a ring buffer is a list, a heap is a bag, a bit set is `Nat → Bool`, a hash
+   table is a function from keys to options.
+3. Maps, sets and bags are compared key by key (`≈`), because two functions
+   that agree everywhere are not `=`.
+4. Capacity, free slots and stale keys stay outside the view.
+5. Views are for proofs and are never compiled.
+
+## What is needed
+
+- The classes again, found by instance search, with `m[k]`, `for` and `x ∈ s`
+  using them.
+- For each operation of a container one equation, such as
+  `view(set(m, k, v)) ≈ put(view(m), k, v)`, that rewriting applies by itself.
+  The usual laws of a map then follow once, for all of them.
+- One class for finite maps over `NatMap`, the list of pairs, the trees and the
+  hash table. This is a class shape, so Minus decides.
 
 ## Done when
 
-- `View<A, out V>` (plus `MapView` / `SeqView` generic algebraic-law
-  derivations) lives in `lib/std/data/` and is dogfooded on at least
-  `RingBuffer`, `BitSet`, `MinHeap`, and `SwissTable`.
-- View-lifting `GrindRule`s / `SimpSet` rules rewrite `concrete_op(c).view()`
-  into `ideal_op(c.view())` automatically (including under setoid `≈`).
-- Any setoid-tactic friction encountered is fixed or filed cleanly, and the
-  syntax question (`x@` vs `.view()`) is evaluated with concrete before/after
-  usage.
+One client is written against the map class and checked for a tree and for the
+hash table, with no lemma about either in its proof.
+
+Old files: `git show legacy-final-2026-12:lib/std/data/collection_api.hthr`
+and `…/view.hthr`. Design: `docs/library/data-structures-api-design.md`. The
+laws of each container are [[search-trees-and-maps-laws]] and
+[[heaps-sequences-and-range-trees-laws]].
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/view-class-and-syntax.md`.

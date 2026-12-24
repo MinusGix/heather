@@ -1,10 +1,10 @@
 ---
 title: Sweep the library's hand-curried recursions and written motives onto IH generalization
-status: open
+status: closed
 labels: [stdlib,cleanup,elaboration,proofs]
 area: language
 created: 2026-09-05
-updated: 2026-09-05
+updated: 2026-12-24
 ---
 
 Follow-on to [[ih-generalization]] (landed 2026-09-05,
@@ -33,3 +33,7 @@ under an inner `match` stay behind an arrow too (design doc §5).
 - **[[ih-generalization]]** owns the mechanism. Assumed here: only that a
   varying non-decreasing parameter is generalized when the `match` is in
   checking position.
+
+## Log
+
+- 2026-12-24: Closed: done. The listed files are gone and the library uses generalizing; no λ-after-ih form is left in nat, int or list. lib/std/num/nat.hthr; lib/std/data/list/list.hthr
