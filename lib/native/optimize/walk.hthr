@@ -363,26 +363,44 @@ namespace Native {
         // them, so each is allowed for the values that the loop starts with. The graph hears of that before the
         // loop, and no code is written. So a length can be computed once before the loop, or a division.
         namespace Graph {
-            fn leading(p: Property, t: Tools(p), w: Worker(p), outs: Ways(), us: Scope(), c: Code(outs, us)) → Table<Nat> → Graph(p) → Graph(p) {
+            // How many of the first operations there are up to the last one with a condition.
+            fn conditions_until(outs: Ways(), us: Scope(), c: Code(outs, us)) → Nat {
                 match c {
-                    set(_, us, o, xs, _) with (rest) => |to, G| {
-                        let m = made_allowed(p, t, w, o, args(takes(o), us, to)(xs), G);
-                        rest(Table::push(to, m.n), m.graph)
+                    set(_, _, o, _, _) with (rest) => match rest {
+                        Zero => one_of(has_condition(o), 1, 0),
+                        Succ(n) => Succ(Succ(n))
                     },
-                    _ => |_, G| G
+                    _ => 0
+                }
+            }
+
+            // The first `n` operations.
+            fn leading(p: Property, t: Tools(p), w: Worker(p), outs: Ways(), us: Scope(), c: Code(outs, us)) → (n: Nat) → Table<Nat> → Graph(p) → Graph(p) {
+                match c {
+                    set(_, us, o, xs, _) with (rest) => |n, to, G| match n {
+                        Zero => G,
+                        Succ(n) => {
+                            let m = made_allowed(p, t, w, o, args(takes(o), us, to)(xs), G);
+                            rest(n, Table::push(to, m.n), m.graph)
+                        }
+                    },
+                    _ => |_, _, G| G
                 }
             }
         }
 
-        theorem leading_keeps(p: Property, t: Tools(p), w: Worker(p), vals: Table<Value>, works: Works(p, vals, w), D: Does(), outs: Ways(), us: Scope(), c: Code(outs, us)): (d: Env(us)) → (z: Left(outs)) → Goes(D, outs, us, c)(d, z) → (to: Table<Nat>) → (g: Table<Value>) → (G: Graph(p)) → Holds(p, g, vals, G) → Named(to, g, d.vals) → Later(p, g, vals, Graph::leading(p, t, w, outs, us, c)(to, G)) {
+        theorem leading_keeps(p: Property, t: Tools(p), w: Worker(p), vals: Table<Value>, works: Works(p, vals, w), D: Does(), outs: Ways(), us: Scope(), c: Code(outs, us)): (d: Env(us)) → (z: Left(outs)) → Goes(D, outs, us, c)(d, z) → (n: Nat) → (to: Table<Nat>) → (g: Table<Value>) → (G: Graph(p)) → Holds(p, g, vals, G) → Named(to, g, d.vals) → Later(p, g, vals, Graph::leading(p, t, w, outs, us, c)(n, to, G)) {
             match c {
-                set(_, us, o, xs, _) with (ih) => |d, z, was, to, g, G, h, a| {
-                    let vs = read(takes(o), d)(xs);
-                    let i = made_allowed_is(p, t, w, vals, works, o, args(takes(o), us, to)(xs), vs, g, G, h, args_are(takes(o), us, to, g, d, a)(xs), was.fst);
-                    let l = ih(push(d, compute(o)(vs)), z, was.snd, Table::push(to, (Graph::made_allowed(p, t, w, o, args(takes(o), us, to)(xs), G)).n), i.later.now, _, i.later.holds, named_push(to, i.later.now, d.vals, named_now(to, g, _, d.vals, a, i.later.more), _, _, i.here));
-                    Later::mk(l.now, grows_after(g, _, _, i.later.more, l.more), l.holds)
+                set(_, us, o, xs, _) with (ih) => |d, z, was, n, to, g, G, h, a| match n {
+                    Zero => later_self(p, g, vals, G, h),
+                    Succ(n) => {
+                        let vs = read(takes(o), d)(xs);
+                        let i = made_allowed_is(p, t, w, vals, works, o, args(takes(o), us, to)(xs), vs, g, G, h, args_are(takes(o), us, to, g, d, a)(xs), was.fst);
+                        let l = ih(push(d, compute(o)(vs)), z, was.snd, n, Table::push(to, (Graph::made_allowed(p, t, w, o, args(takes(o), us, to)(xs), G)).n), i.later.now, _, i.later.holds, named_push(to, i.later.now, d.vals, named_now(to, g, _, d.vals, a, i.later.more), _, _, i.here));
+                        Later::mk(l.now, grows_after(g, _, _, i.later.more, l.more), l.holds)
+                    }
                 },
-                _ => |_, _, _, _, g, G, h, _| later_self(p, g, vals, G, h)
+                _ => |_, _, _, _, _, g, G, h, _| later_self(p, g, vals, G, h)
             }
         }
 
@@ -397,7 +415,7 @@ namespace Native {
         fn told_by_first(p: Property, t: Tools(p), w: Worker(p), outs: Ways(), us: Scope(), vs: List<Ty>, start: Places(us, vs), body: Code(Cons(vs, outs), Table::push_all(vs)(us)), needed: Bool, then: Walk(p, outs)) → Walk(p, outs) {
             match needed {
                 false => then,
-                true => |to, os, L, ts, G| then(to, os, L, ts, Graph::leading(p, t, w, _, _, body)(Table::push_all(args(vs, us, to)(start))(to), G))
+                true => |to, os, L, ts, G| then(to, os, L, ts, Graph::leading(p, t, w, _, _, body)(Graph::conditions_until(_, _, body), Table::push_all(args(vs, us, to)(start))(to), G))
             }
         }
 
@@ -407,10 +425,10 @@ namespace Native {
                 true => |to, os, L, ts, e, G, g, d, x, Q, h, named, was, exits| {
                     let v = read(vs, d)(start);
                     let all = named_all(g, vs)(args(vs, us, to)(start), to, us, d, v, named, args_are(vs, us, to, g, d, named)(start));
-                    let lead = |z: Left(Cons(vs, outs)), did: Goes(D, Cons(vs, outs), _, body)(push_vals(vs)(us, d, v), z)| leading_keeps(p, t, w, e.vals, works(e.vals), D, _, _, body)(push_vals(vs)(us, d, v), z, did, _, g, G, h, all);
+                    let lead = |z: Left(Cons(vs, outs)), did: Goes(D, Cons(vs, outs), _, body)(push_vals(vs)(us, d, v), z)| leading_keeps(p, t, w, e.vals, works(e.vals), D, _, _, body)(push_vals(vs)(us, d, v), z, did, Graph::conditions_until(_, _, body), _, g, G, h, all);
                     let round = OldRound(outs, us, vs, Goes(D, Cons(vs, outs), _, body), d);
                     let rounds = Rounds::<Vals(vs), Left(outs)>(round);
-                    let go: Or<round(v, Inr(x)), Exists<Vals(vs)>(|s| Pair<round(v, Inl(s)), rounds(s, x)>)> → Later(p, g, e.vals, Graph::leading(p, t, w, _, _, body)(Table::push_all(args(vs, us, to)(start))(to), G)) = |o| match o {
+                    let go: Or<round(v, Inr(x)), Exists<Vals(vs)>(|s| Pair<round(v, Inl(s)), rounds(s, x)>)> → Later(p, g, e.vals, Graph::leading(p, t, w, _, _, body)(Graph::conditions_until(_, _, body), Table::push_all(args(vs, us, to)(start))(to), G)) = |o| match o {
                         Inl(only) => lead(Inr(x), only),
                         Inr(more) => lead(Inl(more.witness), more.proof.fst)
                     };

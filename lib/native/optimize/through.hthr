@@ -445,7 +445,7 @@ namespace Native {
                         let k = here.loops;
                         let ns = args(vs, us, to)(start);
                         // What the first round is certain to ask is known before the loop.
-                        let G = one_of(some_condition(Plan::early(plan)), Graph::leading(facts(), t, w, _, _, body)(Table::push_all(ns)(to), G), G);
+                        let G = one_of(some_condition(Plan::early(plan)), Graph::leading(facts(), t, w, _, _, body)(Graph::conditions_until(_, _, body), Table::push_all(ns)(to), G), G);
                         let F = known_there(t, w, outs, us, vs, ns, body, plan, to, G);
                         let A = Graph::incoming(facts(), vs)(bound_in(here.path, to.size), G);
                         let B = F.place(A.ns, A.graph);
