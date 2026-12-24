@@ -127,6 +127,8 @@ functions that heather.toml lists to target/<name>.o, with a C header:
   --report --json    All about each function, for a script, and nothing else
   --root <dir>       Import root (default: as for `heather check`)
   --cache <dir>      Keep checked modules here (default: as for `heather check`)
+  --timings          Print where the time went
+  --profile <file>   Write every phase and module with its time, as JSON
 
 Functions on machine words, Bool and lists of words, such as u64 and List<u8>,
 get machine code that is proved to do what they say. If one can't be compiled

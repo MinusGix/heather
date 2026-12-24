@@ -43,12 +43,16 @@ pub fn run(flags: &[&str]) -> Result<(), String> {
     let flags: Vec<_> = flags.iter().map(|&f| if f.starts_with("--report=") { "--report" } else { f }).collect();
     let args = Args::parse(
         &flags,
-        &["--report", "--json"],
+        &["--report", "--json", "--timings"],
         &[
-            "--export", "--obj", "--header", "--out", "--proof", "--root", "--cache",
+            "--export", "--obj", "--header", "--out", "--proof", "--root", "--cache", "--profile",
         ],
     )
     .map_err(|e| help::hint("build", &e))?;
+    super::check::measured(&args, || all(&args, named))
+}
+
+fn all(args: &Args, named: Option<&str>) -> Result<(), String> {
     let report = match (args.has("--report"), args.has("--json"), named) {
         (false, true, _) => return Err(help::hint("build", "--json prints the report, so it needs --report")),
         (_, true, Some(_)) => return Err(help::hint("build", "--json has all functions, so --report takes no name with it")),
@@ -103,7 +107,7 @@ To call functions from C, name them in {}:\n\n[build]\nexports = [\"main::sum\"]
         return Ok(())
     }
     let path = args.one()?;
-    let work = project::work(&args)?;
+    let work = project::work(args)?;
     let (roots, workspace) = (&work[0].roots, Workspace::new(args.get("--cache").map(Path::new), work[0].cache())?);
     if args.exports.is_empty() {
         let source = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;

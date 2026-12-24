@@ -109,7 +109,7 @@ pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_
             status: {},
         }}
     }}\n\n", shape.starts(&format!("{}::main", questions.modules[0])).0, natives(&function, &code), parts.join(", "), shape.room(), names.join(", "), shape.status);
-        let mut trial = client.elaborate(&questions.question(&format!("{definitions}    fn outcome → Nat {{ whole.outcome }}\n")))?;
+        let mut trial = ask(client, "compile the program", &questions.question(&format!("{definitions}    fn outcome → Nat {{ whole.outcome }}\n")))?;
         let last = trial.len() - 1;
         let file = match &text(&mut trial, last).map_err(|e| refuse(&e))?[..] {
             [1, file @ ..] if !file.is_empty() => file.to_vec(),
@@ -123,7 +123,7 @@ pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_
             _ => return Err(refuse("the compiler gave no answer")),
         };
         let proof = proof(&questions.head, &definitions, &function, &shape, &code, &file);
-        client.elaborate(&proof).map_err(|e| {
+        ask(client, "check the proof", &proof).map_err(|e| {
             let e = e.to_string();
             if e.contains("ran out of steps") { refuse(&too_long("this one")) }
             else { io::Error::other(format!("the kernel doesn't accept the proof about this program, which is a mistake in Heather:\n{e}")) }
@@ -156,7 +156,7 @@ impl Questions {
         let shape = Shape { lent, status };
         let (before, path) = shape.starts(&path);
         let said = |e: io::Error| e.to_string().replace(&format!("{module}::"), "");
-        let mut trial = client.elaborate(&self.question(&format!("{before}    fn code → Native({path}) {{ by read }}\n"))).map_err(|e| refuse(&said(e)))?;
+        let mut trial = ask(client, "read the function", &self.question(&format!("{before}    fn code → Native({path}) {{ by read }}\n"))).map_err(|e| refuse(&said(e)))?;
         let last = trial.len() - 1;
         let calls = code.callees(&mut trial, last, NEEDS).ok_or_else(|| refuse("the reader's answer isn't code"))?;
         let number = trial.body(last).and_then(number);
