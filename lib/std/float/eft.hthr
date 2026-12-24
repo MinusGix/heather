@@ -328,7 +328,10 @@ theorem scale_on_grid(c: Nat, n: Int): OnGrid(c, dscale(n, Succ(c))) {
     }
 }
 
-theorem grid_cast(c: Nat, a, b: Int, e: a == b, h: OnGrid(c, a)): OnGrid(c, b) = by rw_then(-e, h);
+theorem grid_cast(c: Nat, a, b: Int, e: a == b, h: OnGrid(c, a)): OnGrid(c, b) {
+    rw(-e);
+    h
+}
 
 theorem on_grid_neg(c: Nat, z: Int, m: OnGrid(c, z)): OnGrid(c, int_neg(z)) {
     let n = m.witness;
@@ -916,7 +919,10 @@ theorem eft_split_grid(F: Format, x: Rat, u, v: Nat, ex: rSame(x, fgrid(F, OfNat
     EftSplit::mk(a.witness, b.witness, same_trans(x, radd(U, V), radd(p, q), s, radd_respects(U, p, V, q, same_sym(p, U, val_of_H(F, a.witness, OfNat(u), a.proof)), same_sym(q, V, val_of_H(F, b.witness, OfNat(v), b.proof)))))
 }
 
-theorem val_grid_congr(F: Format, a, b: Int, e: a == b): rSame(fgrid(F, a), fgrid(F, b)) = by rw_then(-e, same_refl(fgrid(F, a)));
+theorem val_grid_congr(F: Format, a, b: Int, e: a == b): rSame(fgrid(F, a), fgrid(F, b)) {
+    rw(-e);
+    same_refl(fgrid(F, a))
+}
 
 theorem eft_split_pos(F: Format, x: Rat, k, c: Nat, fit: div(k, ftop(F)) < ftop(F), ex: rSame(x, fgrid(F, OfNat(mul(k, pow(2, Succ(c)))))), range: rLe(x, fval(F, max_finite(F)))): EftSplit(F, x) {
     let t = ftop(F);
@@ -1040,7 +1046,10 @@ theorem eft_flip_bounds(F: Format, x, s: Int, h: eft_bounds(F, x, s)): eft_bound
     }
 }
 
-theorem eft_bound_cast(F: Format, x, y, s: Int, e: x == y, h: eft_bounds(F, x, s)): eft_bounds(F, y, s) = by rw_then(-e, h);
+theorem eft_bound_cast(F: Format, x, y, s: Int, e: x == y, h: eft_bounds(F, x, s)): eft_bounds(F, y, s) {
+    rw(-e);
+    h
+}
 
 theorem eft_bound_exact(F: Format, x, s: Int, r: HRep(F, x), h: eft_bounds(F, x, s)): s == x = ile_antisym(s, x, h(x, r).right(ile_refl(x)), h(x, r).left(ile_refl(x)));
 

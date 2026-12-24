@@ -12,10 +12,12 @@ namespace Dfa {
         }
     }
     theorem choose_yes(b: Bool, yes, no: Nat, h: b == True): choose(b, yes, no) == yes {
-        by rewrite(h, Refl(yes))
+        rw(h);
+        Refl(yes)
     }
     theorem choose_no(b: Bool, yes, no: Nat, h: b == False): choose(b, yes, no) == no {
-        by rw_then(h, Refl(no))
+        rw(h);
+        Refl(no)
     }
     fn next_best<S>(d: Dfa<S>, s: S, c, n, best: Nat) -> Nat {
         choose(d.accept(d.step(s, c)), n + 2, best)

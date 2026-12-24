@@ -667,7 +667,7 @@ can cost more than a dozen simple inspections.
 
 For T1–T3 we alternated three warm runs of each version using the same
 release binary, tactic profiling, one kernel worker and the selective
-check in the [research map](../research-tree-map.md). Each row sums the
+check in the research map (removed on 2026-12-23). Each row sums the
 three SwissTable validity declarations, excluding the shared helper.
 Times are medians in seconds, with the range for total time.
 
@@ -807,7 +807,7 @@ The net increase is 215 requests (1.75%). The earlier constructors
 already spent 329 requests on the field proofs now made inside
 `witness()`. These counts exclude the shared `key_at_write` theorem.
 
-Use the [research map](../research-tree-map.md) for measured baselines.
+Use the research map (removed on 2026-12-23) for measured baselines.
 Prefer request budgets on small tests and profile the real proofs too.
 Negative controls should cover missing read evidence, unrelated writes,
 ambiguous sources, reversed implications and decisions for another index.

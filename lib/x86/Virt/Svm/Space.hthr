@@ -30,7 +30,7 @@ namespace Vmcb {
     }
 
     // NW, CD, PG, CR3, PSE, PAE, PGE, LME, LMA and NXE are the same. APM 2 15.16.
-    fn samePaging(v, old: Vmcb) → Bool { List::all(A = Pair<Nat, Bits(64)>, [(Save::cr0, Masks::bitsAt([29, 30, 31])), (Save::cr3, Masks::everyBit), (Save::cr4, Masks::bitsAt([4, 5, 7])), (Save::efer, Masks::bitsAt([8, 10, 11]))], |x| beq((Vmcb::word(v, x.fst) ^ Vmcb::word(old, x.fst)) & x.snd, bv(0, 64))) }
+    fn samePaging(v, old: Vmcb) → Bool { List::all(A = Pair<Nat, Bits(64)>, [(Save::cr0, Masks::bitsAt([29, 30, 31])), (Save::cr3, Masks::everyBit), (Save::cr4, Masks::bitsAt([4, 5, 7])), (Save::efer, Masks::bitsAt([8, 10, 11]))], |x| beq((Vmcb::word(v, x.fst) ⊕ Vmcb::word(old, x.fst)) & x.snd, bv(0, 64))) }
 
     // What TLB control asks for, or `none` for a reserved value. APM 2 15.16.1.
     fn flushes(v: Vmcb) → Option<List<TlbFlush>> {

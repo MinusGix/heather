@@ -2,7 +2,7 @@ use super::*;
 
 // Builtin names and their argument counts.
 const ARITIES: &[(&str, usize)] = &[
-    ("Type", 0), ("Unit", 0), ("Triv", 0), ("Empty", 0), ("False", 0), ("SEmpty", 0), ("Nat", 0), ("Zero", 0),
+    ("Type", 0), ("Unit", 0), ("Triv", 0), ("Empty", 0), ("False", 0), ("SEmpty", 0), ("Nat", 0), ("ℕ", 0), ("Zero", 0),
     ("Succ", 1), ("Squash", 1), ("Squash::mk", 1), ("UnsquashEmpty", 1), ("Pi", 1), ("Sigma", 1),
     ("Add", 2), ("Mul", 2), ("Le", 2), ("Lt", 2), ("ElimEmpty", 2), ("ElimSEmpty", 2),
     ("J", 3), ("j", 3), ("ElimSquash", 3), ("Id", 3), ("SEq", 3),
@@ -140,7 +140,7 @@ impl Elab<'_, '_> {
                 }
                 return Ok((values.pop().unwrap(), E::NAT));
             }
-            ("Nat", []) => (Nat, Sort(0)),
+            ("Nat" | "ℕ", []) => (Nat, Sort(0)),
             ("Zero", []) => (Zero, Nat),
             ("Succ", [a]) => {
                 let n = self.a.put(Nat)?;

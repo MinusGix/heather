@@ -3,7 +3,7 @@
 > **History.** These were the priorities for the compiler before the K1 cutover. The current order of
 > work is in [The native compiler](compiler-design.md#16-order-of-work).
 
-**16 December 2026** · [Architecture](architecture.md) · [Research map](../research-tree-map.md)
+**16 December 2026** · [Architecture](architecture.md)
 
 **Goal** — prove that a call to the public System V symbol returns the
 Heather source result and performs only the permitted writes.
@@ -241,4 +241,4 @@ concurrent compiler processes.
   **H** is one compiler workload alongside the scanner, solvers and arena demos.
 - **Integration** uses `scripts/linked`, `scripts/linked --check` and the
   [relevant tests](../../CLAUDE.md) on the combined tree. Update the
-  [research map](../research-tree-map.md) with the exact claim and limits.
+  research map (removed on 2026-12-23) with the exact claim and limits.

@@ -1,5 +1,8 @@
 # Carrier-directed numerals: design record
 
+This is about the previous toolchain. In K1, [numerals for any class](class-notation-design.md) replaced the
+class `Numeral<A>` below: a class says `as 2` beside its function from `Nat`.
+
 ## Decision
 
 A written numeral is one syntax form, `ExprKind::Num(n)`. It is never an

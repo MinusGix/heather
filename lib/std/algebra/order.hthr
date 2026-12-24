@@ -76,6 +76,10 @@ namespace Order<K: Order> {
     instance Trans<K>(K.same, K.le, K.le) { rel_chain := λ x y z same h => K.le_congr(h, K.symm(same), K.refl(z)) }
 }
 
+register rw Order::lt_congr;
+
+register rw Order::le_congr;
+
 class Max<A: Order> {
     max: A → A → A,
     le_max_left: ∀ x, y: A, x <= max(x, y),

@@ -4,7 +4,7 @@
 > section citations. Both SHA-256/SHA-512 and the lexer scanner (`scan_token` /
 > `scan_tokens`) are now linked in `crates/linked/generated/`; for current
 > state see [`docs/native/architecture.md`](../native/architecture.md) and
-> [`docs/research-tree-map.md`](../research-tree-map.md).
+> `docs/research-tree-map.md` (removed on 2026-12-23).
 
 Status: **a roadmap, 2026-11-10**, written at Minus's request: where native
 compilation has to get for (1) Heather's lexer, written in Heather, linked

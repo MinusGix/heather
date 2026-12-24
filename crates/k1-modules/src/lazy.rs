@@ -5,7 +5,7 @@
 //! The tokens of the source tell most of what it uses. For the rest, the
 //! elaborator says what a declaration asked for, and just that one is redone.
 use super::*;
-use heather_elab_v2_arena::Imports;
+use heather_elab_v2_arena::{Imports, registry::LAWS};
 use std::sync::Arc;
 
 struct Source<'a> {
@@ -173,13 +173,16 @@ impl<'a> Index<'a> {
         let mut tactics = HashMap::<_, Vec<_>>::default();
         let mut rules = HashMap::<_, Vec<_>>::default();
         for row in view.table("tactic").iter().chain(view.table("GrindRule"))
-            .chain(view.table("grind").iter().filter(|r| r.grind_rule().is_some())).chain(view.table("native")).chain(view.table("omega")) {
+            .chain(view.table("grind").iter().filter(|r| r.grind_rule().is_some())).chain(view.table("native")).chain(view.table("omega"))
+            .chain(LAWS.iter().flat_map(|t| view.table(t))) {
             let target = if let Some((_, name)) = row.tactic() {
                 tactics.entry(name.rsplit("::").next().unwrap()).or_default().push(row);
                 name
             } else if let Some(rule) = row.grind_rule() {
                 rules.entry(rule.trigger).or_default().push(row);
                 rule.lemma
+            } else if let Some((name, _)) = row.law() {
+                name
             } else if row.table == "native" {
                 row.head.as_str()
             } else if let Some((_, name)) = row.fact() {
@@ -294,6 +297,10 @@ impl<'a> Index<'a> {
         let live = !registered.entries.is_empty();
         // `read` takes whatever is registered for native code.
         if uses("read") { registered.entries.extend(view.table("native").iter().cloned()); }
+        if uses(":rw") || uses(":rw_in") {
+            registered.entries.extend(view.table("rw").iter().cloned());
+            wanted.extend(self.named("Setoid::same_of_eq"));
+        }
         wanted.extend(registered.entries.iter().map(|r| r.decl_id as usize));
         let arithmetic = ast.exprs.iter().any(|e| matches!(e.kind,
             s::Expr::Binary(s::Binary::Add | s::Binary::Mul | s::Binary::Lt | s::Binary::Le
@@ -359,6 +366,7 @@ impl<'a> Index<'a> {
                     lends: form.lends.clone().filter(|_| main),
                     instance: form.instance,
                     tactics: if main || left == 1 { form.tactics.clone() } else { vec![] },
+                    notation: form.notation.clone().filter(|_| main),
                 };
                 let anonymous = sig.name.starts_with('$').then(|| format!("$instance{slot}"));
                 let bytes = if sig.reducible() || live && sig.proof.is_some() { seg.body_bytes(local)? } else { seg.signature_bytes(local) };

@@ -23,7 +23,7 @@ fn bor_8(x, y: u8) → u8 { x | y }
 
 fn bor_8_native → Native(bor_8) { by read }
 
-fn bxor_16(x, y: u16) → u16 { x ^ y }
+fn bxor_16(x, y: u16) → u16 { x ⊕ y }
 
 fn bxor_16_native → Native(bxor_16) { by read }
 

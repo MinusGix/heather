@@ -364,7 +364,10 @@ theorem mem_map_inv<A, B>(xs: List<A>, f: A → B, b: B): Mem(b, map(xs, f)) →
     }
 }
 
-theorem mem_move<A>(x, y: A, xs: List<A>, e: x == y, m: Mem(x, xs)): Mem(y, xs) = by rw_then(-e, m);
+theorem mem_move<A>(x, y: A, xs: List<A>, e: x == y, m: Mem(x, xs)): Mem(y, xs) {
+    rw(-e);
+    m
+}
 
 theorem nodup_map<A, B>(xs: List<A>, f: A → B, inj: (a: A) → (b: A) → f(a) == f(b) → a == b): NoDup(xs) → NoDup(map(xs, f)) {
     match xs {
@@ -1012,9 +1015,15 @@ theorem take_len<A>(xs: List<A>): take(xs, len(xs)) == xs {
     }
 }
 
-theorem mem_take<A>(xs: List<A>, a: A, n: Nat, m: Mem(a, take(xs, n))): Mem(a, xs) = by rw_then(-take_append_drop(xs, n), mem_append_iff(take(xs, n), drop(xs, n), a).mpr(Inl(m)));
+theorem mem_take<A>(xs: List<A>, a: A, n: Nat, m: Mem(a, take(xs, n))): Mem(a, xs) {
+    rw(-take_append_drop(xs, n));
+    mem_append_iff(take(xs, n), drop(xs, n), a).mpr(Inl(m))
+}
 
-theorem mem_drop<A>(xs: List<A>, a: A, n: Nat, m: Mem(a, drop(xs, n))): Mem(a, xs) = by rw_then(-take_append_drop(xs, n), mem_append_iff(take(xs, n), drop(xs, n), a).mpr(Inr(m)));
+theorem mem_drop<A>(xs: List<A>, a: A, n: Nat, m: Mem(a, drop(xs, n))): Mem(a, xs) {
+    rw(-take_append_drop(xs, n));
+    mem_append_iff(take(xs, n), drop(xs, n), a).mpr(Inr(m))
+}
 
 fn list_tail<A>(xs: List<A>) → List<A> {
     match xs {

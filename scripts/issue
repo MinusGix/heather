@@ -20,7 +20,7 @@ STATUSES = ["open", "blocked", "closed"]
 
 # `milestone: [none]` spells "intentionally unplaced": a decision that the
 # issue serves no milestone, as opposed to nobody having placed it yet
-# (docs/agent-policy.md §7). It stands alone in the list.
+# (issues/tracker-gardener.md). It stands alone in the list.
 UNPLACED = "none"
 
 # The areas and milestones an issue's `area:`/`milestone:` may name, and their
@@ -653,9 +653,9 @@ def cmd_check(_args):
 
 # ---------------------------------------------------------------- garden
 #
-# The deterministic half of the tracker gardener (docs/agent-policy.md §7,
-# [[tracker-gardener]]). It reports; `--apply` performs only what §7 lets the
-# gardener do on its own (links, a single-fit area), and every proposal
+# The deterministic half of the tracker gardener ([[tracker-gardener]]).
+# It reports; `--apply` performs only what needs no decision
+# (links, a single-fit area), and every proposal
 # (closing, milestones, `wanted`) is left to a person or a thread.
 
 WIKI = re.compile(r"\[\[([^\]]+)\]\]")

@@ -21,6 +21,7 @@ fn contracts() {
 }
 
 #[test]
+#[ignore = "needs GCC 14.2.0; goes with the C path"]
 fn differential() {
     let mut code = String::from(
         "int main(int argc, char **argv){
@@ -122,6 +123,7 @@ fn differential() {
 }
 
 #[test]
+#[ignore = "needs GCC 14.2.0; goes with the C path"]
 fn tamper() {
     let (m, mut cert) = AxpyInplace.compile().unwrap();
     let mut c = m.implementation.into_bytes();

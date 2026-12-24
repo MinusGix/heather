@@ -65,7 +65,10 @@ started) or **discuss**.
 | The library's own classes declare their operators, and no class names are built into the elaborator | with the pilot | [[operators-for-any-class]] |
 | `[a] ++ xs` | open | [[list-literal-left-of-append]] |
 | `⟨a, b⟩` for a witness or a conjunction, as a value and as a pattern | done | [[k1-anonymous-constructor-literals]] |
-| `x ^ n`, `∑ i < n, f(i)`, `x / 2`, `2` and `\|x\|` for any class | open | [[k1-math-notation]] |
+| `x ^ n`, `∑ i < n, f(i)`, `2` and `\|x\| <= e` for any class, declared as in `fn pow as ^(…)` | done, see [the design](../language/class-notation-design.md). The library is converted in one later round | [[k1-math-notation]] |
+| `⊕` for exclusive or, and `^` only for powers | done | [[bitvec-xor-complement-symbols]] |
+| `ℕ` as a second way to write `Nat` | done. Goals print `Nat` | [[k1-math-notation]] |
+| `x / y` and `x⁻¹` for any field | building | [[k1-math-notation]] |
 | `(a, b)` for `Pair<A, B>` | open | [[k1-anonymous-constructor-literals]] |
 | `∃ x, P(x)` without writing the type | open | [[proposition-operators]] |
 
@@ -75,13 +78,14 @@ started) or **discuss**.
 |---|---|---|
 | `calc` with a tactic as a step, over any relation, mixing `=`, `≈`, `<=` and `<` | done | [[k1-calc-step-tactics]] |
 | `ring` over `≈`, for any class with the laws, using equations | done | [[ring-for-any-class]] |
-| `apply f; give a; b`, in proofs and programs | done, and hardly used | [[k1-open-goals]] |
-| Named goals filled later, and tactics over every goal | open, lost in the move to K1 | [[k1-open-goals]] |
+| `apply f(…); rest`, and goals by name: `f(?h); ?h := p;` | done, see [the design](../language/working-on-goals-design.md) | [[k1-open-goals]] |
+| One tactic in every case, `match x { _ => t }`, with every failure listed | done | [[k1-open-goals]] |
+| `induct f(x)`, one goal for each branch of `f` | later, with verified programs. Refused until then | [[k1-open-goals]] |
 | A tactic for bounds: `\|x\| <= a` and `\|y\| <= b` give `\|x * y\| <= a * b` | open | [[k1-math-notation]] |
 | `linarith` for any ordered ring, using what is in scope and `linarith(h, g)` | done | [[ring-for-any-class]] |
-| A smaller tactic for a plain `Order`, without `+` | open | [[ring-for-any-class]] |
+| `linarith` for a plain `Order`, without `+` | done | [[ring-for-any-class]] |
 | Theorems that find their arguments and proofs in scope | done, see [the design](../language/proofs-from-scope-design.md); used in `derivative.hthr` | [[proofs-from-the-context]] |
-| `rw` in goals that are not equations, and along `≈` | open | [[rewrite-on-any-goal]] |
+| `rw(h); p` in any goal, and along `≈` with `register rw` | done, and the library is converted in one later round | [[rewrite-on-any-goal]] |
 | Goals print in the spelling we write | after the formatter pass | [[one-spelling-pass]] |
 
 ### Classes and arguments
@@ -129,11 +133,11 @@ The verdict: a lot better, and still clearly work to do. What came out of it:
 | `MkThing` goes everywhere in one move, and structs stop generating it | done 2026-12-23, [[constructors-without-mk]]. `scripts/drop-mk` brings a branch along |
 | One indentation level for a namespace with parameters | done: `namespace Bound<K: OrderedRing> { … }` |
 | `x⁻¹` and `a / b` find the proof that the number is apart from zero, in statements too. The previous library did, in `field_division.hthr` | agreed, [[k1-math-notation]] |
-| `x ^ n`, `∑`, `e / 2` | agreed, [[k1-math-notation]] |
+| `x ^ n`, `∑`, `e / 2` | the first two done, [[k1-math-notation]] |
 | Most of these proofs should be one tactic: `linarith` and an order tactic for any `Order` | `linarith` done, the order tactic is open: [[ring-for-any-class]] |
 | `calc` over `<=`, `<` and `≈` of a class. It only needs eight instances of `Trans`, such as `instance Trans<K>(K.lt, K.le, K.lt) { rel_chain := K.lt_of_lt_of_le }` | done |
 | `hx.add(hy)` on a `Bound` and a `Nearby` | agreed, [[method-calls-on-propositions]] |
-| `m + 1` as a pattern | agreed, not started |
+| `m + 1` as a pattern | done |
 | A theorem that joins `Bound(x, e)` to `\|x\|` | agreed. `Bound` itself can stay |
 | Files about `Rat` in `lib/std/num/rat/` | begun, with `rat/field.hthr` |
 | The part of `Semiring` that is only about `+`, and the order apart from the ring | done, [parts share one `≈`](algebra-hierarchy-design.md#parts-share-one-) |

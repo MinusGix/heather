@@ -171,7 +171,7 @@ fields. A pair is `(a, b)`. `⟨p, q⟩` builds a proof of `P ∧ Q` or `P ↔ Q
 `And::mk(p, q)`. A record equals its fields put back together, so
 `(p.fst, p.snd) == p` is `Refl()` and needs no `match`.
 
-**Transport with `rw`.** `by rw(h)` and `by rw_then(-h, p)` say what
+**Transport with `rw`.** `by rw(h)` and `rw(-h); p` say what
 `J(|y, _| …, p, h)` says without the motive. For now, keep the `J` in a
 library file that has no other tactic
 ([[unknown-tactic-reported-as-fuel]]).

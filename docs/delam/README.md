@@ -1,5 +1,9 @@
 # DeLaM reading guide
 
+> **Before K1.** Heather's kernel followed DeLaM until 2026-12-21. K1 has no layers and no boxes, for
+> [these reasons](../kernel/minimal-core-redesign.md). The chapters stay for the record and for the Coq
+> formalization. The kernel of today is described in [its specification](../kernel/k1-spec.md).
+
 DeLaM (Dependent Layered Modal Type Theory) is the type-theory target for the
 Heather kernel. These chapters build the theory in two passes, and **only the
 second pass is the system we implement**:
