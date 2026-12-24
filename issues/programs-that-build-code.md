@@ -1,7 +1,7 @@
 ---
-title: Decide how Heather programs build and inspect Heather code
+title: Let Heather programs build and inspect Heather code
 status: open
-labels: [metaprogramming, design, lost-in-cutover, ask-minus]
+labels: [metaprogramming, design, lost-in-cutover]
 area: language
 created: 2026-12-24
 updated: 2026-12-24
@@ -13,7 +13,9 @@ None of it is there today. `code { 3 }` says
 
     unknown name `code`
 
-and `meta fn` is accepted with the word ignored: it is an ordinary function. The cut list for the new kernel dropped it on purpose: scopes inside quoted code, a second level of types and elaborating twice were the hardest part of the old checker ([k1-language-cut-list.md](../docs/kernel/k1-language-cut-list.md)). It proposed ordinary data instead.
+and `meta fn` is accepted with the word ignored: it is an ordinary function.
+
+The quotes themselves were given up on purpose. The [cut list](../docs/kernel/k1-language-cut-list.md) settled with Minus on December 20 says of them: replace them with ordinary typed constructors of terms. Scopes inside quoted code, a second level of types and elaborating twice were the hardest part of the old checker. What is missing is the replacement: a Heather program can't hand a term to the checker today.
 
 ## What someone wants to do
 
@@ -32,11 +34,11 @@ What the old one taught, if quotes come back in any form:
 - A type mismatch in generated code was found only by the kernel, with no place. Generated code needs places from the start.
 - Taking code apart has to see through `Squash` like through anything else.
 
-Until this is decided, `meta fn` should be refused by name.
+Until then, `meta fn` should be refused by name ([[partial-fn-means-fn]]).
 
 ## Done when
 
-Minus has decided whether programs can build programs in Heather, and in which form. If yes, `decidable_eq` is written that way as the test.
+A Heather program takes an inductive type as data and builds its `decidable_eq` as a `Term`, and the checker accepts the result with places for its errors.
 
 ## From merged issues
 

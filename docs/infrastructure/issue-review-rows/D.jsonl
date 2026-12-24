@@ -60,8 +60,7 @@
 {"slug": "decreases-on-theorems", "group": "D", "decision": "new", "reason": "Strong induction as a proof that calls itself; refused with \"not supported yet\"", "lost": true, "minus": false}
 {"slug": "statement-ifs-in-a-row-run-out-of-fuel", "group": "D", "decision": "new", "reason": "Eight in a row work, twelve do not; the work doubles with each", "lost": false, "minus": false}
 {"slug": "unnamed-fields-and-big-records", "group": "D", "decision": "new", "reason": "`Rect(Nat, Nat)` is refused as \"duplicate or excessive fields\"", "lost": true, "minus": false}
-{"slug": "patterns-by-field-name", "group": "D", "decision": "new", "reason": "Gone, and `Cons(tail := t, ..)` silently takes the head", "lost": true, "minus": false}
-{"slug": "programs-that-build-code", "group": "D", "decision": "new", "reason": "Quotes, `match code` and `meta fn` are gone, and nothing takes their place yet", "lost": true, "minus": true}
+{"slug": "programs-that-build-code", "group": "D", "decision": "new", "reason": "Quotes were dropped on purpose; their replacement, terms as data, does not exist yet", "lost": true, "minus": false}
 {"slug": "match-arm-equation-k1", "group": "D", "decision": "rewrite", "reason": "The most used lost form: 386 old files; five programs that are refused today", "lost": true, "minus": false}
 {"slug": "match-eqbind-generalizes-passed-hypotheses", "group": "D", "decision": "rewrite", "reason": "The arms do not change what is known unless `generalizing` is written, 836 times in std", "lost": true, "minus": false}
 {"slug": "fn-recursion-means-the-function", "group": "D", "decision": "rewrite", "reason": "A recursive call can silently mean a library function of the same name", "lost": true, "minus": false}
@@ -119,3 +118,7 @@
 {"slug": "proofs-in-definitions-as-theorems", "group": "D", "decision": "keep", "reason": "Written for today on 2026-12-23", "lost": false, "minus": false}
 {"slug": "proofs-with-tactics-start-twice", "group": "D", "decision": "keep", "reason": "Written for today on 2026-12-23", "lost": false, "minus": false}
 {"slug": "qualified-recursive-call", "group": "D", "decision": "keep", "reason": "Tried again: same message", "lost": false, "minus": false}
+{"slug": "one-arm-for-several-cases", "group": "D", "decision": "new", "reason": "A wish that came up beside the lost patterns; neither checker had it", "lost": false, "minus": false}
+{"slug": "self-on-a-later-parameter", "group": "D", "decision": "new", "reason": "About 30 old files used it; today the word is dropped without a message", "lost": true, "minus": false}
+{"slug": "proofs-from-the-context", "group": "D", "decision": "rewrite", "reason": "One gap found: a test without a name is not used for an argument that is left out", "lost": true, "minus": false}
+{"slug": "patterns-by-field-name", "group": "D", "decision": "new", "reason": "Filed twice by mistake: close as merged into named-and-partial-patterns", "lost": false, "minus": false}

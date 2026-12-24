@@ -23,6 +23,8 @@ the first arm still has `h: 0 < n`, so `omega` can't see that it is impossible:
 
 It works after `match n generalizing (h) { … }`. That word is a tax: the standard library writes `generalizing` more than 800 times, and a reader has to learn it before the first proof about a list. The old checker did this without being asked.
 
+The [cut list](../docs/kernel/k1-language-cut-list.md) of December 20 wanted to drop the word `generalizing`, since the old library had no use of it. The new library needs it, because the arms no longer do this by themselves.
+
 ## What should happen
 
 An arm sees every hypothesis that mentions the value with the value replaced, as the goal already is. The word stays for naming more, or goes.

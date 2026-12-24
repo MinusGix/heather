@@ -27,7 +27,7 @@ That works, and it is short for a small function. Where it hurts: the right side
 
 ## What should happen
 
-Either the theorems come back, made when they are first named, or `rw(mx, h)` unfolds `mx` and takes the branch that `h` decides, so that nobody has to name one. The second needs no new names. `by ground` proves some of these already, but it can't be used to rewrite.
+Either the theorems come back, made when they are first named, or `rw(mx, h)` unfolds `mx` and takes the branch that `h` decides, so that nobody has to name one. The second needs no new names. `by ground` proves `mx(a, b) + 1 = b + 1` already. It doesn't for a function with `decreases`, and it can't be used to rewrite.
 
 The old rules worth keeping: a test on `P` is stated with `P` and `¬P`, not with `= true`; at most sixteen branches; what a `let` above the `if` says goes into the statement. 14 files of the old library used them.
 

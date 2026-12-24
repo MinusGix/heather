@@ -25,6 +25,11 @@ It is refused in `crates/elab-v2-arena/src/lib.rs`, on purpose for now: a functi
 
 The planned `induct f(x)` will cover the case where the proof follows the function exactly. This one is for the rest: a proof with its own order.
 
+## Also refused
+
+- `fn f(mut xs: List<Nat>, n: Nat) → Nat decreases n { … }`: "mut parameter with decreases is not supported yet". `let mut a := xs;` in the body works.
+- `depth 3` after a measure is read and ignored. It meant how many calls deep the compiled code may go. It should be an error now ([[forms-that-are-read-and-ignored]]).
+
 ## Done when
 
 `hf_le` checks, and a theorem that calls itself on something that isn't smaller is refused with the condition that failed.
