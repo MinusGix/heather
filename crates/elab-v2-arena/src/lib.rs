@@ -1727,7 +1727,7 @@ impl<'a> Elab<'a, '_> {
                 }
                 let compared = if open { self.match_sides(scope, x, y) } else if self.module.explaining { self.equate(x, y) } else { Ok(()) };
                 if compared.is_err_and(|e| e.message == "type mismatch") {
-                    return Err(self.unequal(t, x, y, d));
+                    return Err(self.unequal("Refl()", t, x, y, d));
                 }
                 // K1 decides endpoint conversion, including transparent global unfolding.
                 // Either end will do. The other may be a long computation, which K1

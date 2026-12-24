@@ -528,7 +528,7 @@ impl Elab<'_, '_> {
     /// `K.half_pos` where `0 < half(x)` is expected: give a theorem the
     /// arguments that it still takes. Tells whether there were any.
     pub(super) fn with_rest(&mut self, i: Index, goal: E, (x, ty): (E, E), d: usize) -> Result<(E, E)> {
-        if self.open_holes || !matches!(self.ast[i].kind, X::Path(_) | X::Project(..) | X::Call(..)) { return Ok((x, ty)) }
+        if self.open_holes || !matches!(self.ast[i].kind, X::Path(_) | X::Generic(..) | X::Project(..) | X::Call(..)) { return Ok((x, ty)) }
         if !matches!(self.a.get(self.a.solved(ty)), Pi(..)) { return Ok((x, ty)) }
         if !self.leaves_out(x) { return Ok((x, ty)) }
         let written = self.a.solved(goal);
@@ -583,6 +583,7 @@ impl Elab<'_, '_> {
         if let Some((i, why)) = why {
             let x = &open[i];
             (*self.ctx, self.lets) = (x.ctx.clone(), x.lets.clone());
+            if let Some(e) = self.says_why(x)? { return Ok(e) }
             let (ty, name) = (self.format_local(x.ty, x.ctx.len()), self.head_text(x.source));
             let tactic = x.tactic.as_deref().unwrap_or("");
             return Ok(tactics::err(format!("`{name}` needs `{ty}`. Nothing in scope proves it, nor does `by {tactic}`:\n{why}")).at(self.ast[x.source].span))
@@ -598,6 +599,7 @@ impl Elab<'_, '_> {
         }
         let x = &open[first.unwrap_or(0)];
         (*self.ctx, self.lets) = (x.ctx.clone(), x.lets.clone());
+        if let Some(e) = self.says_why(x)? { return Ok(e) }
         let span = self.ast[x.source].span;
         let written = matches!(self.ast[x.source].kind, X::Hole(_));
         if first.is_none() {
@@ -642,6 +644,16 @@ impl Elab<'_, '_> {
             text += &format!("\n  {}: {ty}", k.name.map_or("_", |name| self.ast[name]));
         }
         Ok(tactics::err(text).at(span))
+    }
+
+    /// What a parameter such as `h: OrSay(P, why)` says itself.
+    fn says_why(&mut self, x: &Unfilled) -> Result<Option<Box<Error>>> {
+        let Some((_, why)) = self.or_say(x.ty)? else { return Ok(None) };
+        let Some(text) = self.said(why) else { return Ok(None) };
+        let name = self.head_text(x.source);
+        let mut e = tactics::err("type mismatch");
+        e.shown = Some(format!("`{name}` refuses this: {text}").into());
+        Ok(Some(e.at(self.ast[x.source].span)))
     }
 
     /// Several proofs that one call lacks, if they have nothing to do with each

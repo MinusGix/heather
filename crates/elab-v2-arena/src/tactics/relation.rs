@@ -207,7 +207,7 @@ impl Elab<'_, '_> {
     }
 
     /// The relation and the two sides of `x ≈ y` or `x = y`.
-    pub(super) fn sides(&mut self, goal: Local) -> Result<Option<(Local, Local, Local)>> {
+    pub(crate) fn sides(&mut self, goal: Local) -> Result<Option<(Local, Local, Local)>> {
         Ok(match self.a.get(goal) {
             S::Id(ty, x, y) => {
                 let (once, twice) = (self.a.shift(ty, 1)?, self.a.shift(ty, 2)?);
@@ -514,7 +514,7 @@ impl Elab<'_, '_> {
             for (i, &n) in powers.iter().enumerate() {
                 for _ in 0..n {
                     let atom = self.format_local(r.reading.unknowns[i], self.ctx.len());
-                    factors.push(if atom.contains(' ') { format!("({atom})") } else { atom });
+                    factors.push(super::say::beside(atom));
                 }
             }
             text += &factors.join(" * ");

@@ -19,6 +19,8 @@ use heather_k1::hash::HashMap;
 use k::LevelExpr as L;
 use std::sync::Arc;
 
+const LIST: &str = "std::data::list::core";
+
 /// An exponent such as `x ^ 1000` stays whole. Up to here it is written out.
 const COUNTED: u64 = 64;
 
@@ -87,6 +89,50 @@ pub(super) struct Reading {
 }
 
 impl Elab<'_, '_> {
+    /// For `Reads<M>(?xs, a * b)`, a class about a list and a thing like its entries:
+    /// the list, if nothing says what is in it, and the type of an entry.
+    pub(crate) fn open_list(&mut self, goal: E) -> Result<Option<(E, E)>> {
+        let (Global(id, ls), args) = self.a.head_args(goal) else { return Ok(None) };
+        let [ref given @ .., list, _] = args[..] else { return Ok(None) };
+        if !self.a.open_head(list) || !self.module.families.get(&id).is_some_and(|f| f.class) { return Ok(None) }
+        let ty = self.a.fields(self.module, id, ls, given)?;
+        let Pi(of, rest) = self.a.get(ty) else { return Ok(None) };
+        let Pi(one, _) = self.a.get(rest) else { return Ok(None) };
+        let (Global(list_type, _), &[element]) = (self.a.head_of(of), &self.a.head_args(of).1[..]) else { return Ok(None) };
+        if self.module.library(LIST, "List") != Some(list_type) || self.a.shift(element, 1)? != one { return Ok(None) }
+        Ok(Some((self.a.zonk(list)?, of)))
+    }
+
+    /// Read the terms of these goals, which are about one list, and put in the
+    /// list what no instance reads.
+    pub(crate) fn collect_unknowns(&mut self, list: E, of: E, goals: &[(E, E)]) -> Result<()> {
+        let (mut readings, mut done): (Vec<(E, Reading)>, _) = (vec![], vec![]);
+        let mut unknowns = vec![];
+        for &(_, goal) in goals {
+            let goal = self.a.zonk(goal)?;
+            let App(rest, x) = self.a.get(goal) else { return Err("instance arity".into()) };
+            let App(class, _) = self.a.get(rest) else { return Err("instance arity".into()) };
+            if self.a.unsolved(x)? > 0 { return Err(err(format!("nothing says what `{}` should read", self.format_local(goal, self.ctx.len())))) }
+            let i = match readings.iter().position(|r| r.0 == class) {
+                Some(i) => i,
+                None => { readings.push((class, self.ways_to_read(class)?)); readings.len() - 1 }
+            };
+            let r = &mut readings[i].1;
+            r.unknowns = std::mem::take(&mut unknowns);
+            done.push((i, self.read_term(r, x, 0)?));
+            unknowns = std::mem::take(&mut r.unknowns);
+        }
+        let (Global(_, ls), args) = self.a.head_args(of) else { return Err("instance arity".into()) };
+        let make = |name| self.module.library(LIST, name).ok_or("reading a term needs the library's `List`");
+        let (nil, cons) = (self.a.put(Global(make("Nil")?, ls))?, self.a.put(Global(make("Cons")?, ls))?);
+        let (nil, cons) = (self.a.apply(nil, &args)?, self.a.apply(cons, &args)?);
+        let mut entries = nil;
+        for x in unknowns.into_iter().rev() { entries = self.a.apply(cons, &[x, entries])?; }
+        let mut found = vec![(list, entries)];
+        for (&(hole, _), (i, done)) in goals.iter().zip(done) { found.push((hole, self.instance_of(&readings[i].1, done, entries)?)); }
+        self.a.fill(self.module, &found)
+    }
+
     /// How a class reads terms. It is given up to its list and the term.
     pub(super) fn ways_to_read(&mut self, class: E) -> Result<Reading> {
         let (Global(id, ls), given) = self.a.head_args(class) else { return Err(err("expected a class")) };
