@@ -20,6 +20,7 @@ import self::all;
 import self::answers;
 import self::bits;
 import self::logic;
+import self::pairs;
 import self::together;
 
 namespace Native {
@@ -153,12 +154,12 @@ namespace Native {
             }
         }
 
-        theorem folded_right({ own: Rights }, f: Frame(own), k: Arith, w: Width, { o: VecTwo }, adds: Adds(k, w, o), t: Nat, a: Registers, d, m, count: Nat, low: Low(a, count, d), s: Mach, x: Lanes<Bits(bits(w)), m>, h: Shows(m, bits(w), lanes_in(w), count, x, a, s), is_: doubled(t) = count, all: mul(count, lanes_in(w)) = m): Together(own, f, w, d, Succ(together_place(w, t, d)), together_place(w, t, d), together_code(o, w, t, a, d), Lanes::together(arith_of(k), unit_of(k), x), s) {
+        theorem folded_right({ own: Rights }, f: Frame(own), k: Arith, w: Width, { o: VecTwo }, adds: Adds(k, w, o), more, t: Nat, a: Registers, d, m, count: Nat, low: Low(a, count, d), s: Mach, x: Lanes<Bits(bits(w)), m>, h: Shows(m, bits(w), lanes_in(w), count, x, a, s), is_: doubled_from(Succ(more), t) = count, all: mul(count, lanes_in(w)) = m): Together(own, f, w, d, Succ(together_place(w, more, t, d)), together_place(w, more, t, d), together_code(o, w, more, t, a, d), Lanes::together(arith_of(k), unit_of(k), x), s) {
             let p := doubled(steps(w));
             let op := λ(a, b: Bits(bits(w))) => arith_of(k, a, b);
-            have size: lanes_of(p, t) = m := Eq::trans(lanes_are(p, t), cong_args(λ(a, b: Nat) => mul(a, b), is_, as_steps(w)).trans(all));
-            have here: Shows(m, bits(w), p, doubled(t), x, a, s) := eq_subst_l(λ(p: Nat) => Shows(m, bits(w), p, doubled(t), x, a, s), as_steps(w), eq_subst_l(λ(c: Nat) => Shows(m, bits(w), lanes_in(w), c, x, a, s), is_, h));
-            eq_subst_r(λ(u: Bits(bits(w))) => Together(own, f, w, d, Succ(together_place(w, t, d)), together_place(w, t, d), together_code(o, w, t, a, d), Lanes::together(op, u, x), s), adds.unit, J(λ(m: Nat, _: lanes_of(p, t) = m) => (x: Lanes<Bits(bits(w)), m>) → Shows(m, bits(w), p, doubled(t), x, a, s) → Together(own, f, w, d, Succ(together_place(w, t, d)), together_place(w, t, d), together_code(o, w, t, a, d), Lanes::together(op, adds.laws.laws.monoid.unit, x), s), λ x h => together_code_right(f, k, w, adds.by_, adds.laws, t, a, d, eq_subst_l(λ(c: Nat) => Low(a, c, d), is_, low), s, x, h), size)(x, here))
+            have size: doubled_from(mul(Succ(more), p), t) = m := chain(flip(lanes_are(Succ(more), p, t)), chain(cong_args(λ(a, b: Nat) => mul(a, b), is_, as_steps(w)), all));
+            have here: Shows(m, bits(w), p, doubled_from(Succ(more), t), x, a, s) := eq_subst_l(λ(p: Nat) => Shows(m, bits(w), p, doubled_from(Succ(more), t), x, a, s), as_steps(w), eq_subst_l(λ(c: Nat) => Shows(m, bits(w), lanes_in(w), c, x, a, s), is_, h));
+            eq_subst_r(λ(u: Bits(bits(w))) => Together(own, f, w, d, Succ(together_place(w, more, t, d)), together_place(w, more, t, d), together_code(o, w, more, t, a, d), Lanes::together(op, u, x), s), adds.unit, J(λ(m: Nat, _: doubled_from(mul(Succ(more), p), t) = m) => (x: Lanes<Bits(bits(w)), m>) → Shows(m, bits(w), p, doubled_from(Succ(more), t), x, a, s) → Together(own, f, w, d, Succ(together_place(w, more, t, d)), together_place(w, more, t, d), together_code(o, w, more, t, a, d), Lanes::together(op, adds.laws.laws.monoid.unit, x), s), λ x h => together_code_right(f, k, w, adds.by_, adds.laws, more, t, a, d, eq_subst_l(λ(c: Nat) => Low(a, c, d), is_, low), s, x, h), size)(x, here))
         }
 
         // ## Every one of them
@@ -208,6 +209,19 @@ namespace Native {
                     let low := buffer_known(next, now, at_(0), to.fst, olds(0));
                     stored_right(A, who, next, n, now, _, w, b, touch(b.area), word_arg(at_(1)), registers_of(at_(2)), v.fst, BitVec::toNat(v.snd.fst), m, v.snd.snd.fst, s, buffer_right(A, who, next, n, w, v.fst, at_(0), s, h.fst, to.fst), cong_fn(λ(x: Bits(64)) => BitVec::toNat(x), word_right(A, who, next, n, Width::w64, _, _, s, h.snd.fst, i.fst)), fine, bytes_in(w), whole_right(m, w, near.fst), near.snd, shown(A, who, n, m, w, v.snd.snd.fst, at_(2), s, h.snd.snd.fst, x.fst), low, stores.allowed(_, low, free.fst), λ j below free => stores.others(_, j, low, below, free), free.snd)
                 },
+                pair_lanes(w) => {
+                    let t := both_true(_, _, ok);
+                    let can := both_true(_, _, t.fst);
+                    let u := both_true(_, _, t.snd);
+                    let a := both_true(_, _, u.fst);
+                    let b := both_true(_, _, u.snd);
+                    let low_a := low_right(_, _, _, a.snd);
+                    let low_b := low_right(_, _, _, b.snd);
+                    let count := registers_for(m, w);
+                    let x := Lanes::both(pair_of(bits(wider(w))), v.fst, v.snd.fst);
+                    let twice := twice_as_many(w, can.fst, m, whole_right(m, w, can.snd));
+                    new_lanes(A, who, next, n, now, _, m, wider(w), _, s, pairs_code_made(f, w, _, _, n, count, s, low_a, low_b), eq_subst_l(λ(c: Nat) => Shows(m, bits(wider(w)), lanes_in(wider(w)), c, x, from_(n), run_all(pairs_code(w, registers_of(at_(0)), registers_of(at_(1)), n, count))(s)), twice, pairs_code_shows(w, can.fst, _, _, n, count, shown(A, who, n, m, w, v.fst, at_(0), s, h.fst, a.fst), shown(A, who, n, m, w, v.snd.fst, at_(1), s, h.snd.fst, b.fst), low_a, low_b)), eq_subst_l(λ(c: Nat) => Low(from_(n), c, n + 2 * (2 * count)), twice, low_from(n, 2 * count, _, le_refl(_))))
+                },
                 fold_lanes(k, w) => match e: adds_up(k, w) generalizing (ok) {
                     None => impossible_ft(ok),
                     Some(o) => {
@@ -215,8 +229,9 @@ namespace Native {
                         let u := both_true(_, _, t.snd);
                         let a := both_true(_, _, u.snd);
                         let count := registers_for(m, w);
-                        let r := folded_right(f, k, w, adds(k, w, o, e), halvings(count)(count), _, n, m, count, low_right(_, _, _, a.snd), s, v.fst, shown(A, who, n, m, w, v.fst, at_(0), s, h.fst, a.fst), same_sound(_, _, u.fst), whole_right(m, w, t.fst));
-                        ChosenRight::mk(ran(A, who, next, r.made), λ at' below => Eq::trans(cong_fn(low_part(w), below(_, by omega)), r.word), ())
+                        let c := halvings(count)(count);
+                        let r := folded_right(f, k, w, adds(k, w, o, e), std::num::nat::sub(c.fst, 1), c.snd, _, n, m, count, low_right(_, _, _, a.snd), s, v.fst, shown(A, who, n, m, w, v.fst, at_(0), s, h.fst, a.fst), same_sound(_, _, u.fst), whole_right(m, w, t.fst));
+                        ChosenRight::mk(ran(A, who, next, r.made), λ at' below => chain(cong_fn(low_part(w), below(_, by omega)), r.word), ())
                     }
                 },
                 compare_lanes(k, w) => match e: compare_op(k, w) generalizing (ok) {

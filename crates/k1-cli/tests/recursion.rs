@@ -8,6 +8,13 @@ fn a_function_calls_itself_wherever_that_ends() {
     assert!(ok, "{text}");
 }
 
+/// Ackermann's function, and others that need an order of the library.
+#[test]
+fn something_else_than_a_number_gets_smaller() {
+    let (ok, text) = check("descent", &[include_str!("descent.hthr").to_owned()]).remove(0);
+    assert!(ok, "{text}");
+}
+
 const LIBRARY: &str = "import std::core; import std::num; import std::data;\n";
 const NOT_SHOWN: &str = "is the function that is being declared here, and nothing shows that the recursion ends.";
 
@@ -41,6 +48,42 @@ fn recursion_that_may_not_end_is_refused() {
             ":2:53: error: duplicate arm or unreachable pattern\n"),
         ("fn f(n: ℕ) → ℕ { let z := 1; match n { 0 => 0, k + 1 => f(k) + missing } }",
             ":2:64: error: unknown name `missing`\n"),
+    ]);
+}
+
+#[test]
+fn an_order_has_to_go_down() {
+    wrong_refusals("descent-refused", LIBRARY, &[
+        ("fn f(m, n: ℕ) → ℕ decreases (m, n) { if 0 < n { f(m + 1, n - 1) } else { 0 } }",
+            "decreases proof failed for `f`: omega: counterexample to m + 1 < m [m = 0, n = 1]. The first part of a pair has to get smaller, \
+                or stay the same while the second one gets smaller\n"),
+        ("fn f(m, n: ℕ) → ℕ decreases (m, n) { if 0 < n { f(m, n) } else { 0 } }",
+            "decreases proof failed for `f`: omega: counterexample to n < n [n = 1]\n"),
+        ("fn f(b: Bool) → ℕ decreases b { if b { f(false) } else { 0 } }",
+            "this can't be what gets smaller: nothing says which values of `Bool` are smaller. An instance of `Descent` from"),
+        ("fn f(n: ℕ, b: Bool) → ℕ decreases (n, b) { if b { f(n, false) } else { 0 } }",
+            "this can't be what gets smaller: nothing says which values of `Nat × Bool` are smaller."),
+        ("fn f(n: ℕ) → ℕ decreases ℕ { if 0 < n { f(n - 1) } else { 0 } }",
+            ":2:26: error: this can't be what gets smaller: `Nat` is a type, and a value has to get smaller. Write the one that does at each call, as in `decreases n`\n"),
+        ("fn f(n, m: ℕ) → ℕ decreases (n, ℕ) { if 0 < n { f(n - 1, m) } else { 0 } }",
+            ":2:33: error: this can't be what gets smaller: `Nat` is a type"),
+        ("fn f(n: ℕ) → ℕ decreases missing { if 0 < n { f(n - 1) } else { 0 } }",
+            "this can't be what gets smaller: unknown name `missing`\n"),
+        ("import std::data::list::work;\nfn f(todo: List<ℕ>) → ℕ decreases Work::mk(todo) { match todo { Nil => 0, Cons(n, rest) => f(rest) } }",
+            "a proof of `Work::less(Work::mk(rest), Work::mk(Cons(n, rest)))` has to be in scope, as from `have`\n"),
+        ("fn f(m, n: ℕ) → ℕ decreases (m, n) { if 0 < n { g(m, n - 1) } else { 0 } }\nfn g(m, n: ℕ) → ℕ decreases n { if 0 < n { f(m, n - 1) } else { 0 } }",
+            "`f` and `g` call each other, so what gets smaller has to be of one type for all of them\n"),
+        ("fn f(n, m: ℕ) → ℕ { if n < m { f(n + 1, m + 1) } else { 0 } }",
+            "`n + m`, `(n, m)` and `(m, n)`. If another number does, write it after the type, as in `decreases n + m`\n"),
+        ("fn Nat::ack(m, n: ℕ) → ℕ { match m { Zero => n + 1, Succ(k) => match n { Zero => k.ack(1), Succ(j) => k.ack(m.ack(j)) } } }",
+            "A pair gets smaller at each call, compared from left to right. Write it after the type: `decreases (m, n)`\n"),
+    ]);
+    // Without the library's order there is only `<`.
+    wrong_refusals("descent-not-there", "", &[
+        ("fn f(m, n: Nat) → Nat decreases (m, n) { f(m, n) }",
+            "this can't be what gets smaller: a pair of numbers is compared from left to right with an order of the library. Add `import std::core;`\n"),
+        ("inductive Two { A, B }\nfn f(x: Two) → Nat decreases x { f(x) }",
+            "this can't be what gets smaller: its type is `Two`, and only numbers have an order here. The library has orders for other types. Add `import std::core;`\n"),
     ]);
 }
 
@@ -79,6 +122,13 @@ fn a_measure_that_was_found_is_there_for_others() {
 #[test]
 fn neighbours_call_each_other() {
     let (ok, text) = check("together", &[include_str!("together.hthr").to_owned()]).remove(0);
+    assert!(ok, "{text}");
+}
+
+/// They compute on `Succ(k)` as one function does, if each call is on a part.
+#[test]
+fn neighbours_compute_on_parts() {
+    let (ok, text) = check("together-parts", &[include_str!("together_parts.hthr").to_owned()]).remove(0);
     assert!(ok, "{text}");
 }
 

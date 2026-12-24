@@ -135,15 +135,15 @@ fn Path::then_set<S, A, B>(p: Path<S, A>, q: Path<A, B>, s: S, o: Option<A>, b: 
     }
 }
 
-fn Path::then<S, A, B>(p: Path<S, A>, q: Path<A, B>) → Path<S, B> { Path::mk<S, B>(get = |s: S| Option::and_then(p.get(s), q.get), set = |s: S| |b: B| Path::then_set(p, q, s, p.get(s), b),) }
+fn Path::then<S, A, B>(p: Path<S, A>, q: Path<A, B>) → Path<S, B> { Path::mk<S, B>(get = |s: S| Option::bind(p.get(s), q.get), set = |s: S| |b: B| Path::then_set(p, q, s, p.get(s), b),) }
 
 // Through an outer part that reads `a`, the composed path is the inner one
 // at `a`.
-theorem Path::then_get_at<S, A, B>(p: Path<S, A>, q: Path<A, B>, s: S, a: A, at: p.get(s) == Some(a)): Path::then(p, q).get(s) == q.get(a) { cong_fn(|o: Option<A>| Option::and_then(o, q.get), at) }
+theorem Path::then_get_at<S, A, B>(p: Path<S, A>, q: Path<A, B>, s: S, a: A, at: p.get(s) == Some(a)): Path::then(p, q).get(s) == q.get(a) { cong_fn(|o: Option<A>| Option::bind(o, q.get), at) }
 
 theorem Path::then_set_at<S, A, B>(p: Path<S, A>, q: Path<A, B>, s: S, a: A, at: p.get(s) == Some(a), b: B): Path::then(p, q).set(s, b) == p.set(s, q.set(a, b)) { cong_fn(|o: Option<A>| Path::then_set(p, q, s, o, b), at) }
 
-theorem Path::then_get_none<S, A, B>(p: Path<S, A>, q: Path<A, B>, s: S, none: p.get(s) == None): Path::then(p, q).get(s) == None { cong_fn(|o: Option<A>| Option::and_then(o, q.get), none) }
+theorem Path::then_get_none<S, A, B>(p: Path<S, A>, q: Path<A, B>, s: S, none: p.get(s) == None): Path::then(p, q).get(s) == None { cong_fn(|o: Option<A>| Option::bind(o, q.get), none) }
 
 theorem Path::then_set_none<S, A, B>(p: Path<S, A>, q: Path<A, B>, s: S, none: p.get(s) == None, b: B): Path::then(p, q).set(s, b) == s { cong_fn(|o: Option<A>| Path::then_set(p, q, s, o, b), none) }
 
@@ -335,7 +335,7 @@ theorem Apart::respects<S, A, B>({ p, p2: Path<S, A> }, { q, q2: Path<S, B> }, a
 // parts apart inside one part.) Nothing about the steps' laws is used.
 theorem Apart::then_read<S, A, B, C, D>({ p: Path<S, A> }, { q: Path<S, B> }, apart: PathApart<S, A, B>(p, q), r: Path<A, C>, t: Path<B, D>, s: S, v: D): (o: Option<B>) → q.get(s) == o → Path::then(p, r).get(Path::then(q, t).set(s, v)) == Path::then(p, r).get(s) {
     λ o => match o {
-        Some(b) => λ e => path_trans(cong_fn(|u: S| Path::then(p, r).get(u), Path::then_set_at(q, t, s, b, e, v)), cong_fn(|x: Option<A>| Option::and_then(x, r.get), apart.left_after_right(s, t.set(b, v)))),
+        Some(b) => λ e => path_trans(cong_fn(|u: S| Path::then(p, r).get(u), Path::then_set_at(q, t, s, b, e, v)), cong_fn(|x: Option<A>| Option::bind(x, r.get), apart.left_after_right(s, t.set(b, v)))),
         None => λ e => cong_fn(|u: S| Path::then(p, r).get(u), Path::then_set_none(q, t, s, e, v)),
     }
 }
@@ -379,8 +379,8 @@ theorem Apart::then_both<S, A, B, C, D>({ p: Path<S, A> }, { q: Path<S, B> }, ap
 // Regrouping a composition
 theorem Path::then_assoc_get<S, A, B, C>(p: Path<S, A>, q: Path<A, B>, r: Path<B, C>, s: S): (o: Option<A>) → p.get(s) == o → Path::then(Path::then(p, q), r).get(s) == Path::then(p, Path::then(q, r)).get(s) {
     λ o => match o {
-        Some(_) => λ e => path_trans(cong_fn(|x: Option<A>| Option::and_then(Option::and_then(x, q.get), r.get), e), path_sym(cong_fn(|x: Option<A>| Option::and_then(x, Path::then(q, r).get), e))),
-        None => λ e => path_trans(cong_fn(|x: Option<A>| Option::and_then(Option::and_then(x, q.get), r.get), e), path_sym(cong_fn(|x: Option<A>| Option::and_then(x, Path::then(q, r).get), e))),
+        Some(_) => λ e => path_trans(cong_fn(|x: Option<A>| Option::bind(Option::bind(x, q.get), r.get), e), path_sym(cong_fn(|x: Option<A>| Option::bind(x, Path::then(q, r).get), e))),
+        None => λ e => path_trans(cong_fn(|x: Option<A>| Option::bind(Option::bind(x, q.get), r.get), e), path_sym(cong_fn(|x: Option<A>| Option::bind(x, Path::then(q, r).get), e))),
     }
 }
 
@@ -482,8 +482,8 @@ theorem Path::guard_valid_inner<S, V>(ok: S → Bool, p: Path<S, V>, s: S, valid
 // A composition after a guard is the guarded composition.
 theorem Path::guard_then_get<S, A, B>(ok: S → Bool, p: Path<S, A>, q: Path<A, B>, s: S): (c: Bool) → ok(s) == c → Path::then(Path::guard(ok, p), q).get(s) == Path::guard(ok, Path::then(p, q)).get(s) {
     λ c => match c {
-        true => λ on => path_trans(cong_fn(|o: Option<A>| Option::and_then(o, q.get), Path::guard_get_on(ok, p, s, on)), path_sym(Path::guard_get_on(ok, Path::then(p, q), s, on))),
-        false => λ off => path_trans(cong_fn(|o: Option<A>| Option::and_then(o, q.get), Path::guard_get_off(ok, p, s, off)), path_sym(Path::guard_get_off(ok, Path::then(p, q), s, off))),
+        true => λ on => path_trans(cong_fn(|o: Option<A>| Option::bind(o, q.get), Path::guard_get_on(ok, p, s, on)), path_sym(Path::guard_get_on(ok, Path::then(p, q), s, on))),
+        false => λ off => path_trans(cong_fn(|o: Option<A>| Option::bind(o, q.get), Path::guard_get_off(ok, p, s, off)), path_sym(Path::guard_get_off(ok, Path::then(p, q), s, off))),
     }
 }
 

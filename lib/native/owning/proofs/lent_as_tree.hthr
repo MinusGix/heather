@@ -1,16 +1,6 @@
 // A call, in the trees: what the routine sees of what it is lent, and what the caller has afterwards.
-import std::core;
-import std::core::bool::{ impossible_ft, impossible_tf };
-import std::num::nat;
-import std::num::nat::{ same };
-import std::data::bitvec::core;
-import std::data::list::list;
-import native::owning::rules;
-import native::owning::things;
 import native::owning::things::{ Native::Owning::put };
 import native::owning::op;
-import self::rules_right;
-import self::things_right;
 import self::seen_as_tree;
 
 namespace Native {
@@ -44,7 +34,7 @@ namespace Native {
             }
         }
 
-        theorem map_then(f: Places::Path() → Place(), o: Option<Thing>, i: Nat): Option::and_then(Option::map(o, renamed(f)), |t| go(t, i)) == Option::map(Option::and_then(o, |t| go(t, i)), renamed(f)) {
+        theorem map_then(f: Places::Path() → Place(), o: Option<Thing>, i: Nat): Option::bind(Option::map(o, renamed(f)), |t| go(t, i)) == Option::map(Option::bind(o, |t| go(t, i)), renamed(f)) {
             match o {
                 None => Refl(),
                 Some(t) => go_renamed(f, t, i)
@@ -54,7 +44,7 @@ namespace Native {
         theorem find_renamed(f: Places::Path() → Place(), rest: Places::Path(), t: Thing): find(rest)(renamed(f, t)) == Option::map(find(rest)(t), renamed(f)) {
             match rest {
                 Nil => Refl(),
-                Cons(i, rest) with (ih) => Places::mapped(|o: Option<Thing>| Option::and_then(o, |t| go(t, i)), ih).trans(map_then(f, find(rest)(t), i))
+                Cons(i, rest) with (ih) => chain(Places::mapped(|o: Option<Thing>| Option::bind(o, |t| go(t, i)), ih), map_then(f, find(rest)(t), i))
             }
         }
 
@@ -124,7 +114,7 @@ namespace Native {
             match rest {
                 Nil => |t, h, x, e| Places::along(GoesAlong(f), Option::some_inj(_, _, e), h),
                 Cons(i, rest) with (ih) => |t, h, x, e| {
-                    let on: (m: Option<Thing>) → find(rest)(t) == m → Option::and_then(m, |t| go(t, i)) == Some(x) → GoesAlong(f, x) = |m| match m {
+                    let on: (m: Option<Thing>) → find(rest)(t) == m → Option::bind(m, |t| go(t, i)) == Some(x) → GoesAlong(f, x) = |m| match m {
                         None => |_, e| Option::none_ne_some(x, e, _),
                         Some(y) => |at_, e| along_go(f, y, ih(t, h, y, at_), i, x, e)
                     };
@@ -191,8 +181,8 @@ namespace Native {
                 Nil => |j, _| Places::mapped(|n: Nat| Places::inner(n, S, q), first_sum(j)),
                 Cons(p, ps) with (ih) => |j, h| {
                     let ⟨at, e⟩ = h.fst;
-                    have here: Option::and_then(p.at, |at| Option::map(Places::strip(at, q), |further| append(further, [j]))) == Option::map(Places::strip(at, q), |further| append(further, [j])) := Places::mapped(|a: Place()| Option::and_then(a, |at| Option::map(Places::strip(at, q), |further| append(further, [j]))), e.fst);
-                    Eq::trans(Places::mapped(|n: Nat| Places::inner(n, S, q), next_sum(j, len(ps))), Eq::trans(ih(Succ(j), h.snd), Eq::trans(Places::mapped(or_place(inward_from(ps)(Succ(j), q)), Eq::trans(one_inner(S, j, at, q, e.snd), Places::mapped(|a: Place()| or_place(a, Places::inner(j, S, q)), here))), or_place_twice(_, _, _).symm)))
+                    have here: Option::bind(p.at, |at| Option::map(Places::strip(at, q), |further| append(further, [j]))) == Option::map(Places::strip(at, q), |further| append(further, [j])) := Places::mapped(|a: Place()| Option::bind(a, |at| Option::map(Places::strip(at, q), |further| append(further, [j]))), e.fst);
+                    chain(Places::mapped(|n: Nat| Places::inner(n, S, q), next_sum(j, len(ps))), chain(ih(Succ(j), h.snd), chain(Places::mapped(or_place(inward_from(ps)(Succ(j), q)), chain(one_inner(S, j, at, q, e.snd), Places::mapped(|a: Place()| or_place(a, Places::inner(j, S, q)), flip(here)))), flip(or_place_twice(_, _, _)))))
                 }
             }
         }
@@ -246,7 +236,7 @@ namespace Native {
         theorem no_way(o: Thing, c, rest: Places::Path(), h: find(c)(o) == None<Thing>): find(append(rest, c))(o) == None<Thing> {
             match rest {
                 Nil => h,
-                Cons(i, _) with (ih) => Places::mapped(|x: Option<Thing>| Option::and_then(x, |t| go(t, i)), ih)
+                Cons(i, _) with (ih) => Places::mapped(|x: Option<Thing>| Option::bind(x, |t| go(t, i)), ih)
             }
         }
 
@@ -433,9 +423,9 @@ namespace Native {
         theorem still_there({ p: Loan }, { ps: List<Loan> }, f: Places::Path() → Place(), now: Thing, j: Nat, o: Thing, all_: All_there(Cons(p, ps), o), apart: Writes_apart(Cons(p, ps))): All_there(ps, one_back(f, now, p, j, o)) {
             |i, l, q, e, at_, w| {
                 let was = all_(Succ(i), l, q, e, at_, w);
-                let on: (b: Bool) → p.reads == b → Option::IsSome(find(q)(one_back(f, now, p, j, o))) = |b| match b {
-                    true => |r| Places::along(|o: Thing| Option::IsSome(find(q)(o)), read_back(f, now, p, j, o, r), was),
-                    false => |r| {
+                match r: p.reads {
+                    true => Places::along(|o: Thing| Option::IsSome(find(q)(o)), flip(read_back(f, now, p, j, o, r)), was),
+                    false => {
                         let on: (a: Place()) → p.at == a → Option::IsSome(find(q)(one_back(f, now, p, j, o))) = |a| match a {
                             None => |a| Places::along(|o: Thing| Option::IsSome(find(q)(o)), Places::side_false(p.reads, _, _, r).trans(Places::mapped(|a: Place()| with_thing(o, a, renamed(f, there(now, Some([j])))), a)), was),
                             Some(c) => |a| {
@@ -446,8 +436,7 @@ namespace Native {
                         };
                         on(_, Refl())
                     }
-                };
-                on(_, Refl())
+                }
             }
         }
 
@@ -458,9 +447,9 @@ namespace Native {
                 Cons(p, ps) with (ih) => |k, o, all_, apart, out| {
                     have rest := ih(Succ(k), one_back(f, now, p, k, o), still_there(f, now, k, o, all_, apart), apart_later(apart), |j, l, c, e| out(Succ(j), l, c, e));
                     let here: cell_if(find(q)(one_back(f, now, p, k, o))) == cell_if(find(q)(o)) = {
-                        let on: (b: Bool) → p.reads == b → cell_if(find(q)(one_back(f, now, p, k, o))) == cell_if(find(q)(o)) = |b| match b {
-                            true => |r| Places::mapped(|o: Thing| cell_if(find(q)(o)), read_back(f, now, p, k, o, r)),
-                            false => |r| {
+                        match r: p.reads {
+                            true => Places::mapped(|o: Thing| cell_if(find(q)(o)), read_back(f, now, p, k, o, r)),
+                            false => {
                                 let on: (a: Place()) → p.at == a → cell_if(find(q)(one_back(f, now, p, k, o))) == cell_if(find(q)(o)) = |a| match a {
                                     None => |a| Places::mapped(|o: Thing| cell_if(find(q)(o)), Places::side_false(p.reads, _, _, r).trans(Places::mapped(|a: Place()| with_thing(o, a, renamed(f, there(now, Some([k])))), a))),
                                     Some(c) => |a| {
@@ -470,8 +459,7 @@ namespace Native {
                                 };
                                 on(_, Refl())
                             }
-                        };
-                        on(_, Refl())
+                        }
                     };
                     rest.trans(here)
                 }
@@ -530,9 +518,9 @@ namespace Native {
 
         // In and out again, a cell is the same.
         theorem in_and_out(S: Nat → Places::Cell, ps: List<Loan>, h: Spots(S, ps)(0), t: Thing, all_: GoesAlong(inward(ps), t), rest: Places::Path()): recell(Names_out(S), recell(Names_in(S, ps), cell_if(find(rest)(t)))) == cell_if(find(rest)(t)) {
-            let on: (m: Option<Thing>) → find(rest)(t) == m → recell(Names_out(S), recell(Names_in(S, ps), cell_if(m))) == cell_if(m) = |m| match m {
-                None => |_| Refl(),
-                Some(x) => |e| {
+            match e: find(rest)(t) {
+                None => Refl(),
+                Some(x) => {
                     have at_ := along_find(inward(ps), rest)(t, all_, x, e);
                     match x generalizing (at_) {
                         ref(_, p) => match p generalizing (at_) {
@@ -549,8 +537,7 @@ namespace Native {
                         _ => Refl()
                     }
                 }
-            };
-            on(_, Refl())
+            }
         }
 
         // What `take_back` asks for, for one thing.

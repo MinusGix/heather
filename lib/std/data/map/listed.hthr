@@ -39,7 +39,7 @@ struct Leads<K: Compare, V>(way: K → Option<List<Bool>>, t: Trie<Pair<K, V>>) 
 
 namespace Trie<K: Compare, V: Type> {
     // What is at the end of a way, if it leads here.
-    fn along(t: Trie<Pair<K, V>>, way: Option<List<Bool>>) → Option<V> { way.and_then(λ p => t.get(p).map(λ e => e.snd)) }
+    fn along(t: Trie<Pair<K, V>>, way: Option<List<Bool>>) → Option<V> { way.bind(λ p => t.get(p).map(λ e => e.snd)) }
 
     // Unless a way ends at the node, it goes on in one of the branches.
     theorem along_node(o: Option<Pair<K, V>>, l, r: Trie<Pair<K, V>>, way: Option<List<Bool>>, other: Option<V>, on: way = Some(Nil) → o = None):

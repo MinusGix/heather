@@ -17,7 +17,7 @@ import std::data::list::buffer;
 namespace EditRow {
     fn smaller(a, b: u32) → u32 { if a < b { a } else { b } }
 
-    fn distance(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small: len(row) < pow(2, 64)) → u32 {
+    fn distance(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small: Fits<u64>(len(row))) → u32 {
         let mut r: Buffer(u32, Succ(len(ys))) = Buffer::mk(row, room);
         let mut k: u64 = 0;
         while k.toNat() < len(ys) {

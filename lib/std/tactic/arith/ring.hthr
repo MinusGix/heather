@@ -520,6 +520,77 @@ namespace RingExpr<K: CommRing>({ xs: List<K> }) {
     }
 }
 
+// ## How a term is read
+//
+// `expr` says what `x` is made of, and the entries of `xs` are its unknown parts.
+// Each instance reads one operation, the last one that fits comes first, and
+// `by ring` collects what none of them reads in `xs`. To teach `ring` an operation
+// of your own, declare an instance for it, as `crates/k1-cli/tests/ring.hthr` does.
+class RingExpr::Reads<K: CommRing>(xs: List<K>, x: K) {
+    expr: RingExpr,
+    means: RingExpr::value(expr, xs) ≈ x,
+}
+
+namespace RingExpr<K: CommRing>({ xs: List<K> }) {
+    // What an expression means. Where that is a term by computing, `ring` writes no proof.
+    inst fn reads_value({ e: RingExpr }) → Reads<K>(xs, value(e, xs)) { Reads::mk(e, K.refl(_)) }
+
+    inst fn reads_unknown({ i: Nat }) → Reads<K>(xs, atom(i, xs)) { Reads::mk(RAtom(i), K.refl(_)) }
+
+    inst fn reads_zero → Reads<K>(xs, 0) { Reads::mk(RConst(OfNat(0)), K.refl(0)) }
+
+    inst fn reads_one → Reads<K>(xs, 1) { Reads::mk(RConst(OfNat(1)), K.refl(1)) }
+
+    inst fn reads_add({ x, y: K }, inst a: Reads<K>(xs, x), inst b: Reads<K>(xs, y)) → Reads<K>(xs, x + y) { Reads::mk(RAdd(a.expr, b.expr), K.add_congr(a.means, b.means)) }
+
+    inst fn reads_mul({ x, y: K }, inst a: Reads<K>(xs, x), inst b: Reads<K>(xs, y)) → Reads<K>(xs, x * y) { Reads::mk(RMul(a.expr, b.expr), K.mul_congr(a.means, b.means)) }
+
+    inst fn reads_neg({ x: K }, inst a: Reads<K>(xs, x)) → Reads<K>(xs, -x) { Reads::mk(RNeg(a.expr), K.neg_congr(a.means)) }
+
+    // Numbers, and numbers with an unknown in them.
+    inst fn reads_of_int({ c: Int }) → Reads<K>(xs, K.of_int(c)) { Reads::mk(RConst(c), K.refl(_)) }
+
+    inst fn reads_of_nat_add({ m, n: Nat }, inst a: Reads<K>(xs, K.of_nat(m)), inst b: Reads<K>(xs, K.of_nat(n))) → Reads<K>(xs, K.of_nat(m + n)) {
+        Reads::mk(RAdd(a.expr, b.expr), K.trans(K.add_congr(a.means, b.means), K.symm(K.of_nat_add(m, n))))
+    }
+
+    inst fn reads_of_nat_mul({ m, n: Nat }, inst a: Reads<K>(xs, K.of_nat(m)), inst b: Reads<K>(xs, K.of_nat(n))) → Reads<K>(xs, K.of_nat(m * n)) {
+        Reads::mk(RMul(a.expr, b.expr), K.trans(K.mul_congr(a.means, b.means), K.symm(K.of_nat_mul(m, n))))
+    }
+
+    inst fn reads_of_nat_succ({ n: Nat }, inst a: Reads<K>(xs, K.of_nat(n))) → Reads<K>(xs, K.of_nat(Succ(n))) {
+        Reads::mk(RAdd(a.expr, RConst(OfNat(1))), K.trans(K.add_congr(a.means, K.refl(1)), K.symm(K.of_nat_succ(n))))
+    }
+
+    inst fn reads_of_nat({ n: Nat }) → Reads<K>(xs, K.of_nat(n)) { Reads::mk(RConst(OfNat(n)), K.count_eq(n)) }
+
+    // An exponent is written out as far as it is known.
+    inst fn reads_pow_mul({ x: K }, { m, n: Nat }, inst a: Reads<K>(xs, (x ^ n) ^ m)) → Reads<K>(xs, x ^ (m * n)) { Reads::mk(a.expr, K.trans(a.means, K.symm(K.pow_mul(x, m, n)))) }
+
+    inst fn reads_pow_add({ x: K }, { m, n: Nat }, inst a: Reads<K>(xs, x ^ m), inst b: Reads<K>(xs, x ^ n)) → Reads<K>(xs, x ^ (m + n)) {
+        Reads::mk(RMul(a.expr, b.expr), K.trans(K.mul_congr(a.means, b.means), K.symm(K.pow_add(x, m, n))))
+    }
+
+    inst fn reads_pow_succ({ x: K }, { n: Nat }, inst a: Reads<K>(xs, x ^ n), inst b: Reads<K>(xs, x)) → Reads<K>(xs, x ^ Succ(n)) { Reads::mk(RMul(a.expr, b.expr), K.mul_congr(a.means, b.means)) }
+
+    inst fn reads_pow_zero({ x: K }) → Reads<K>(xs, x ^ 0) { Reads::mk(RConst(OfNat(1)), K.refl(1)) }
+
+    // From the terms to what was read, and back. The expressions `d` and `e` are what
+    // `a` and `b` compute to. So a kernel compares expressions, and not their values.
+    theorem read_same({ x, y: K }, a: Reads<K>(xs, x), b: Reads<K>(xs, y), d, e: RingExpr, ha: a.expr = d, hb: b.expr = e, h: x ≈ y): value(d, xs) ≈ value(e, xs) {
+        rw(-ha, -hb);
+        K.trans(a.means, K.trans(h, K.symm(b.means)))
+    }
+
+    theorem same_of_reads({ x, y: K }, a: Reads<K>(xs, x), b: Reads<K>(xs, y), d, e: RingExpr, ha: a.expr = d, hb: b.expr = e, h: value(d, xs) ≈ value(e, xs)): x ≈ y {
+        have back: value(a.expr, xs) ≈ value(b.expr, xs) := {
+            rw(ha, hb);
+            h
+        };
+        K.trans(K.symm(a.means), K.trans(back, b.means))
+    }
+}
+
 // # Natural numbers
 // ℕ has no `-`, so it is no ring. But an expression without `-` has the same value in
 // `Int`, and a number is known by its value there.
@@ -639,16 +710,6 @@ namespace NatExpr {
         }
     }
 
-    // The kernel would compute `1000003 * k` in a million steps to compare it with its
-    // expression. These give the two parts, so it only compares terms that are written alike.
-    theorem add_is(xs: List<Nat>, a, b: NatExpr, x, y: Nat, p: x = value(a, xs), q: y = value(b, xs)): x + y = value(NAdd(a, b), xs) { by rw(p, q) }
-
-    theorem mul_is(xs: List<Nat>, a, b: NatExpr, x, y: Nat, p: x = value(a, xs), q: y = value(b, xs)): x * y = value(NMul(a, b), xs) { by rw(p, q) }
-
-    theorem same_of_values(x, y, a, b: Nat, p: x = a, q: y = b, h: a = b): x = y { p.trans(h.trans(q.symm)) }
-
-    theorem values_of_same(x, y, a, b: Nat, p: x = a, q: y = b, h: x = y): a = b { Eq::trans(p, h.trans(q)) }
-
     // `by ring` on ℕ. The two lists stand for the same atoms.
     theorem same_of_int(xs: List<Nat>, a, b: NatExpr, h: int_value(a, xs) = int_value(b, xs)): value(a, xs) = value(b, xs) {
         ofnat_inj(_, _, Eq::trans(value_to_int(a, xs), h.trans(value_to_int(b, xs))))
@@ -657,5 +718,60 @@ namespace NatExpr {
     theorem int_of_same(xs: List<Nat>, a, b: NatExpr, h: value(a, xs) = value(b, xs)): int_value(a, xs) = int_value(b, xs) {
         rw(value_to_int(a, xs), value_to_int(b, xs), h);
         Refl()
+    }
+
+    // ## How a number is read
+    class Reads(xs: List<Nat>, x: Nat) {
+        expr: NatExpr,
+        means: value(expr, xs) = x,
+    }
+
+    inst fn reads_value({ xs: List<Nat> }, { e: NatExpr }) → Reads(xs, value(e, xs)) { Reads::mk(e, Refl()) }
+
+    inst fn reads_unknown({ xs: List<Nat> }, { i: Nat }) → Reads(xs, atom(i, xs)) { Reads::mk(NAtom(i), Refl()) }
+
+    inst fn reads_add({ xs: List<Nat> }, { x, y: Nat }, inst a: Reads(xs, x), inst b: Reads(xs, y)) → Reads(xs, x + y) {
+        have parts: value(a.expr, xs) + value(b.expr, xs) = x + y := by rw(a.means, b.means);
+        Reads::mk(NAdd(a.expr, b.expr), parts)
+    }
+
+    inst fn reads_mul({ xs: List<Nat> }, { x, y: Nat }, inst a: Reads(xs, x), inst b: Reads(xs, y)) → Reads(xs, x * y) {
+        have parts: value(a.expr, xs) * value(b.expr, xs) = x * y := by rw(a.means, b.means);
+        Reads::mk(NMul(a.expr, b.expr), parts)
+    }
+
+    inst fn reads_succ({ xs: List<Nat> }, { x: Nat }, inst a: Reads(xs, x)) → Reads(xs, Succ(x)) {
+        have parts: 1 + value(a.expr, xs) = Succ(x) := by rw(a.means);
+        Reads::mk(NAdd(NConst(1), a.expr), parts)
+    }
+
+    inst fn reads_pow_mul({ xs: List<Nat> }, { x, m, n: Nat }, inst a: Reads(xs, (x ^ m) ^ n)) → Reads(xs, x ^ (m * n)) { Reads::mk(a.expr, trans(_, _, _, a.means, sym(_, _, pow_mul(x, m, n)))) }
+
+    inst fn reads_pow_add({ xs: List<Nat> }, { x, m, n: Nat }, inst a: Reads(xs, x ^ m), inst b: Reads(xs, x ^ n)) → Reads(xs, x ^ (m + n)) {
+        have parts: value(a.expr, xs) * value(b.expr, xs) = x ^ m * x ^ n := by rw(a.means, b.means);
+        Reads::mk(NMul(a.expr, b.expr), trans(_, _, _, parts, sym(_, _, pow_add(x, m, n))))
+    }
+
+    inst fn reads_pow_succ({ xs: List<Nat> }, { x, n: Nat }, inst a: Reads(xs, x ^ n), inst b: Reads(xs, x)) → Reads(xs, x ^ Succ(n)) {
+        have parts: value(a.expr, xs) * value(b.expr, xs) = x ^ n * x := by rw(a.means, b.means);
+        Reads::mk(NMul(a.expr, b.expr), parts)
+    }
+
+    inst fn reads_pow_zero({ xs: List<Nat> }, { x: Nat }) → Reads(xs, x ^ 0) { Reads::mk(NConst(1), Refl()) }
+
+    inst fn reads_number({ xs: List<Nat> }, { n: Nat }) → Reads(xs, n) { Reads::mk(NConst(n), Refl()) }
+
+    // From the numbers to what was read, and back.
+    theorem read_same(xs: List<Nat>, x, y: Nat, a: Reads(xs, x), b: Reads(xs, y), d, e: NatExpr, ha: a.expr = d, hb: b.expr = e, h: x = y): value(d, xs) = value(e, xs) {
+        rw(-ha, -hb);
+        trans(_, _, _, a.means, trans(_, _, _, h, sym(_, _, b.means)))
+    }
+
+    theorem same_of_reads(xs: List<Nat>, x, y: Nat, a: Reads(xs, x), b: Reads(xs, y), d, e: NatExpr, ha: a.expr = d, hb: b.expr = e, h: value(d, xs) = value(e, xs)): x = y {
+        have back: value(a.expr, xs) = value(b.expr, xs) := {
+            rw(ha, hb);
+            h
+        };
+        trans(_, _, _, sym(_, _, a.means), trans(_, _, _, back, b.means))
     }
 }

@@ -1,27 +1,6 @@
 // One operation of the compiler's code, and its outline: they do the same, with the same places.
-import std::core;
-import std::core::bool::{ impossible_ft, impossible_tf };
-import std::num::nat;
-import std::num::nat::{ same };
-import std::data::bitvec::core;
-import std::data::bitvec::resize;
-import std::data::list::list;
-import native::table;
-import native::value;
-import native::scope;
-import native::op;
 import native::read;
-import native::owning::rules;
-import native::owning::table;
-import native::owning::check;
-import native::owning::things;
 import native::owning::things::{ Native::Owning::put };
-import native::owning::op;
-import native::owning::outline;
-import self::rules_right;
-import self::things_right;
-import self::seen_as_tree;
-import self::shown;
 import self::words_drawn;
 
 namespace Native {

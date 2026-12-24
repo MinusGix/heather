@@ -56,6 +56,6 @@ theorem byte_load_preserves<M>(op: ByteLoad, value: BitVec(8), s: MachineState<M
 
 theorem word_load_preserves<M>(op: WordLoad, value: BitVec(64), s: MachineState<M>, reg: Gpr, distinct: Gpr::beq(op.destination, reg) == false): read_gpr(reg, word_load_after(op, value, s).gprs) == read_gpr(reg, s.gprs) { load_preserves(op.destination, reg, value, s.gprs, distinct) }
 
-theorem half_pair(lo, hi: Option<BitVec(8)>, a, b: BitVec(8), p: lo == Some(a), q: hi == Some(b)): Option::and_then(lo, |x: BitVec(8)| Option::map(hi, |y: BitVec(8)| BitVec::concat(x, y))) == Some(BitVec::concat(a, b)) { by rw(p, q) }
+theorem half_pair(lo, hi: Option<BitVec(8)>, a, b: BitVec(8), p: lo == Some(a), q: hi == Some(b)): Option::bind(lo, |x: BitVec(8)| Option::map(hi, |y: BitVec(8)| BitVec::concat(x, y))) == Some(BitVec::concat(a, b)) { by rw(p, q) }
 
 theorem half_of_two<M>(access: ByteReadAccess<M>, m: M, addr: BitVec(64), a, b: BitVec(8), lo: access.read(m, addr) == Some(a), hi: access.read(m, advance_rip(addr, 1)) == Some(b)): read_half(access, m, addr) == Some(BitVec::concat(a, b)) { half_pair(access.read(m, addr), access.read(m, advance_rip(addr, 1)), a, b, lo, hi) }

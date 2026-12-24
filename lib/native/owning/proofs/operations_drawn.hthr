@@ -1,35 +1,5 @@
 // Every operation of the compiler's code and its outline: they do the same, with the same places.
-import std::core;
-import std::core::bool::{ impossible_ft, impossible_tf };
-import std::num::nat;
-import std::num::nat::{ same };
-import std::data::bitvec::core;
-import std::data::list::list;
-import std::tactic::ground;
-import native::table;
-import native::value;
-import native::scope;
-import native::op;
-import native::code;
-import native::owning::rules;
-import native::owning::table;
-import native::owning::check;
-import native::owning::things;
-import native::owning::op;
-import native::owning::outline;
-import self::rules_right;
-import self::things_right;
-import self::seen_as_tree;
-import self::shown;
-import self::words_drawn;
-import self::steps_drawn;
-import self::copies_drawn;
-import self::arrives;
-import self::jumps_drawn;
-import self::scopes_drawn;
 import self::labels_drawn;
-import self::places_drawn;
-import self::lent_as_tree;
 
 namespace Native {
     namespace Owning {
@@ -155,9 +125,9 @@ namespace Native {
                 }
             }
 
-            // Operations that this theorem covers: all but `swap`, which is a call in the outline, and `into`, which
-            // the outline refuses to use.
-            fn Covered_op(o: Native::Op) → Sort {
+            // Operations that this theorem covers: all but `swap`, which is a call in the outline (`swap_right`), and
+            // `into`, which the outline refuses to use.
+            fn Covered_here(o: Native::Op) → Sort {
                 match o {
                     owning(o) => match o {
                         swap => Empty,
@@ -240,7 +210,7 @@ namespace Native {
             }
 
             // The operations on places. `far_` is what the reader has proved right behind this one.
-            theorem place_step_right({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), o: Op, far: List<Nat>, covers: Covered_op(Native::Op::owning(o)), ns: List<Nat>, vs: Vals(takes(o)), args: Args(g, takes(o))(ns, vs), fine: Fine(o)(vs), x: Next(g, h, size, Value::mk(gives(o), compute(o)(vs))), far_: (p: Place()) → Ref_at(h, size, p) → Far_all(size, h, p, far), step_: Step, e: place_step(o, a, size, far, ns) == Stepped::ok(step_)): Follows(L, a, size, h, s, step_) {
+            theorem place_step_right({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), o: Op, far: List<Nat>, covers: Covered_here(Native::Op::owning(o)), ns: List<Nat>, vs: Vals(takes(o)), args: Args(g, takes(o))(ns, vs), fine: Fine(o)(vs), x: Next(g, h, size, Value::mk(gives(o), compute(o)(vs))), far_: (p: Place()) → Ref_at(h, size, p) → Far_all(size, h, p, far), step_: Step, e: place_step(o, a, size, far, ns) == Stepped::ok(step_)): Follows(L, a, size, h, s, step_) {
                 let to = |t: Step| Follows(L, a, size, h, s, t);
                 match o generalizing (covers, vs, args, fine, x, e) {
                     nowhere(r) => Places::along(to, (went_on(None, _, _, e)).same_, nowhere_right(S, sh, r, x)),
@@ -329,7 +299,7 @@ namespace Native {
                 Places::along(|t: Step| Follows(L, a, size, h, s, t), E.same_, word_step(S, sh, o, t, u, ns, vs, args, ok.fst, x))
             }
 
-            theorem step_right({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), o: Native::Op, far: List<Nat>, covers: Covered_op(o), ns: List<Nat>, vs: Vals(Native::takes(o)), args: Args(g, Native::takes(o))(ns, vs), fine: Native::Fine(o)(vs), x: Next(g, h, size, Value::mk(Native::gives(o), Native::compute(o)(vs))), far_: (p: Place()) → Ref_at(h, size, p) → Far_all(size, h, p, far), step: Step, e: step_of(o, a, size, far, ns) == Stepped::ok(step)): Follows(L, a, size, h, s, step) {
+            theorem step_right({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), o: Native::Op, far: List<Nat>, covers: Covered_here(o), ns: List<Nat>, vs: Vals(Native::takes(o)), args: Args(g, Native::takes(o))(ns, vs), fine: Native::Fine(o)(vs), x: Next(g, h, size, Value::mk(Native::gives(o), Native::compute(o)(vs))), far_: (p: Place()) → Ref_at(h, size, p) → Far_all(size, h, p, far), step: Step, e: step_of(o, a, size, far, ns) == Stepped::ok(step)): Follows(L, a, size, h, s, step) {
                 match o generalizing (covers, vs, args, fine, x, e) {
                     owning(o) => place_step_right(S, sh, o, far, covers, ns, vs, args, fine, x, far_, step, e),
                     _ => words_right(S, sh, _, by ground, by ground, ns, vs, args, x, step, e)

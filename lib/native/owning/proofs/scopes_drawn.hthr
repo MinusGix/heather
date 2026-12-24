@@ -1,23 +1,4 @@
 // Several values that come into scope at once: those of a label, and the parameters of a routine.
-import std::core;
-import std::core::bool::{ impossible_ft, impossible_tf };
-import std::num::nat;
-import std::num::nat::{ same };
-import std::data::list::list;
-import native::table;
-import native::value;
-import native::scope;
-import native::owning::rules;
-import native::owning::things;
-import native::owning::op;
-import native::owning::outline;
-import self::rules_right;
-import self::things_right;
-import self::seen_as_tree;
-import self::shown;
-import self::words_drawn;
-import self::steps_drawn;
-import self::copies_drawn;
 import self::arrives;
 
 namespace Native {

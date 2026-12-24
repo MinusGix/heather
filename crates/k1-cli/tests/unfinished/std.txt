@@ -479,6 +479,7 @@ std::memory::store::store::Store::counts_removed
 std::memory::store::store::Store::get_right
 std::memory::store::store::Store::room_says
 std::memory::store::table::Rows::pour::loop_eq
+std::memory::store::table::Rows::remove_there
 std::memory::store::table::not_home
 # std::memory::vec: a list on the blocks of the heap, for the same reason as std::memory::heap
 std::memory::vec::examples::after::loop_eq
@@ -607,7 +608,9 @@ std::tactic::ground::tests::numbers_multiply
 # std::text: UTF-8, literals and the edit distance: sums of words are counted in unary (issues/small-kernel-opens-structures-first.md)
 std::text::edit_distance::List::distance_after
 std::text::edit_row::EditRow::distance
+std::text::edit_row::EditRow::distance::loop
 std::text::edit_row::EditRow::distance::loop2_eq
+std::text::edit_row::EditRow::distance::loop3
 std::text::edit_row::EditRow::distance::loop3_eq
 std::text::edit_row::EditRow::distance::loop_eq
 std::text::edit_row::EditRow::entry_is

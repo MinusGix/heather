@@ -1,0 +1,41 @@
+// Who says that `x < y` can be tested? The signature, and never the body (question 428).
+//
+// `Decidable(R)` is one notion for every relation: for any two values one can find out whether `R` holds. Lean has the same, and
+// writes `[DecidableLT α]`. Today one writes `inst _: Decidable<A>(A.lt)`. It should read `<A: Order + Decidable(<)>`.
+import std::std;
+import std::finite::compare;
+import std::tactic::ground;
+
+// `Decidable(R)`: for any two values one can find out whether `R` holds. One notion, for every relation.
+class Decidable<A>(R: A → A → Sort) {
+    test: ∀ x, y: A, Decide<R(x, y)>
+}
+
+inst fn Decidable::lt<A: Order>(inst d: Decidable<A>(A.lt), { x, y: A }) → Decide<x < y> { d.test(x, y) }
+
+inst fn Decidable::of_compare<A: Compare> → Decidable<A>(A.lt) { Decidable { test: λ x y => (Compare::lt_test<A>(): Decide<x < y>) } }
+
+inst fn Decidable::nat_lt → Decidable<ℕ>(λ x y => x < y) { Decidable { test: λ x y => (Compare::lt_test<ℕ>(): Decide<x < y>) } }
+
+// 1. It tests, and says so.
+fn larger<A: Order>(inst _: Decidable<A>(A.lt), x, y: A) → A { if x < y { y } else { x } }
+
+// 2. It only speaks of the order. Nothing has to be decided, so it is there for ℝ as well.
+fn Rising<A: Order>(xs: List<A>) → Sort { Pairwise(xs, A.le) }
+
+// 3. A theorem about 1 asks for the same.
+theorem larger_is_above<A: Order>(inst _: Decidable<A>(A.lt), x, y: A): x <= larger(x, y) {
+    if less: x < y { A.le_of_lt(less) } else { A.le_refl(x) }
+}
+
+// 4. Whoever calls it with numbers sees none of that.
+theorem seven: larger(3, (7: ℕ)) = 7 { Refl() }
+
+// 5. All tests of an order in one word, as today.
+fn largest<A: Compare>(x: A, xs: List<A>) → A {
+    let mut best := x;
+    for y in xs {
+        best := larger(best, y);
+    }
+    best
+}

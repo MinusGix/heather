@@ -1,45 +1,5 @@
 // The outline is right: it does what the code does, with the same places.
-import std::core;
-import std::core::bool::{ impossible_ft, impossible_tf };
-import std::num::nat;
-import std::num::nat::{ same };
-import std::data::bitvec::core;
-import std::data::list::list;
-import std::tactic::ground;
-import native::table;
-import native::value;
-import native::scope;
-import native::op;
-import native::code;
-import native::given;
-import native::program;
-import native::read;
-import native::owning::rules;
-import native::owning::table;
-import native::owning::check;
-import native::owning::things;
-import native::owning::op;
-import native::owning::outline;
-import self::rules_right;
-import self::things_right;
-import self::seen_as_tree;
-import self::shown;
-import self::words_drawn;
-import self::steps_drawn;
-import self::copies_drawn;
-import self::arrives;
-import self::jumps_drawn;
-import self::scopes_drawn;
-import self::labels_drawn;
-import self::allowed;
-import self::routines_drawn;
-import self::places_drawn;
-import self::lent_as_tree;
-import self::control_drawn;
-import self::going_in;
-import self::calls_drawn;
-import self::coming_back;
-import self::operations_drawn;
+import self::swap_drawn;
 
 namespace Native {
     namespace Owning {
@@ -59,27 +19,24 @@ namespace Native {
                     let ns = numbers(Native::takes(o))(xs);
                     let vs = Native::read(Native::takes(o), e)(xs);
                     let f = push(e, Native::compute(o)(vs));
-                    let on: (m: Stepped) → step_of(o, a, ts.size, far_from(ts.size, outs, _, next), ns) == m → (match m {
-                        no(w) => Drawn::no(w),
-                        ok(s) => and_drawn(draw(Z.hows, outs, _, next)(ls, At::mk(s.now, Table::push(a.is_, s.is_))), |c, ends| Drawn::ok(one_after(append(s.code, [c])), ends))
-                    }) == Drawn::ok(code, ends) → Reaches(L, code, ls, ends, held(e), s, outs, r) = |m| match m {
-                        no(_) => |_, d| impossible_ft(Places::mapped(is_drawn, d)),
-                        ok(step) => |m, d| {
+                    match m: step_of(o, a, ts.size, far_from(ts.size, outs, _, next), ns) {
+                        no(_) => impossible_ft(Places::mapped(is_drawn, d)),
+                        ok(step) => {
                             let A = and_then(_, _, _, _, d);
                             let x = pushed_next(e, Native::compute(o)(vs));
-                            let F = step_right(Z.speaks, sh, o, _, covers, ns, vs, read_args(e, Native::takes(o))(xs), goes.fst, x, |p, here| far_right(Z.does_, ts.size, p, held(f), outs, Table::push(ts, Native::gives(o)), next)(same_low(ts.size), f, r, |_, _| Refl(), here, goes.snd), step, m);
-                            let fine = allowed_then(L, Z.at_calls, step.code, A.code)(s, F.t, Places::along(|c: Places::Code| Allowed(L, Z.at_calls, c)(s), (same_code(A.then)).fst, allowed), F.runs);
+                            let allowed = Places::along(|c: Places::Code| Allowed(L, Z.at_calls, c)(s), flip((same_code(A.then)).fst), allowed);
+                            let F = any_step_right(Z, sh, o, _, covers, ns, vs, read_args(e, Native::takes(o))(xs), goes.fst, x, |p, here| far_right(Z.does_, ts.size, p, held(f), outs, Table::push(ts, Native::gives(o)), next)(same_low(ts.size), f, r, |_, _| Refl(), here, goes.snd), step, m, A.code, allowed);
+                            let fine = allowed_then(L, Z.at_calls, step.code, A.code)(s, F.t, allowed, F.runs);
                             let R = rest(ls, _, A.code, A.inner, labels_wider(label_at(ls), ts.size, ts.size + 1, le_up(le_refl(ts.size)), outs)(0, fit), A.first, f, F.t, r, F.shown, fine, goes.snd);
                             reaches_as(A.then, Reaches::mk(R.x, R.t, through_then(L, step.code, A.code)(s, F.t, R.t, R.x, F.runs, R.runs), arrives_before(x.older, s, F.t, F.kept, label_at(ls), Places::at_or(A.inner, None), R.x, R.t, outs)(0, fit, r, R.arrives)))
                         }
-                    };
-                    on(_, Refl(), d)
+                    }
                 }
             }
 
             theorem three_lists(a, b: List<Places::Code>, c, d: Places::Code): append(a, append(b, [c, d])) == append(append(a, append(b, [c])), [d]) { append_assoc(a, append(b, [c]), [d]).trans(Places::mapped(append(a), append_assoc(b, [c], [d]))) }
 
-            theorem call_follows(Z: Setting, outs: Ways(), ts: Scope(), f: Native::Routine, xs: Native::Places(ts, f.params), to: Routes(outs, f.ways)): Follows_code(Z, outs, ts, Code::call(outs, ts, f, xs, to)) {
+            theorem call_follows(Z: Setting, outs: Ways(), ts: Scope(), f: Native::Routine, xs: Native::Places(ts, f.params), to: Routes(outs, f.ways), known: Z.known(f)): Follows_code(Z, outs, ts, Code::call(outs, ts, f, xs, to)) {
                 |ls, a, code, ends, fit, d, e, s, r, sh, allowed, goes| {
                     let L = Z.language;
                     let us = f.params;
@@ -88,15 +45,9 @@ namespace Native {
                     let vs = Native::read(us, e)(xs);
                     let args_ = read_args(e, us)(xs);
                     let ⟨back_, did⟩ = goes;
-                    let on: (m: Option<Lended>) → lended(a, first_owners(us)(ns)) == m → (match m {
-                        None => Drawn::no(Not::unpaired(size)),
-                        Some(K) => unless(first_not(no_places(a, K.refs), args(a, K.refs, us)(0, ns)), match all_lent(a, K.ways, K.refs)(Z.hows(f.name), size + len(us)) {
-                            no(w) => Drawn::no(w),
-                            ok(l) => and_drawn(ways_on(ls, K, f.ways)(routes(outs, f.ways)(to), 0, Succ(Succ(size + len(us) + len(K.refs))), size + len(us) + len(K.refs)), |c, ends| Drawn::ok(one_after(append(passed(us)(size, ns), append(l.code, [Places::Code::call(call_of(f, l.regs, size, size + len(us) + len(K.refs))), c]))), ends))
-                        })
-                    }) == Drawn::ok(code, ends) → Reaches(L, code, ls, ends, held(e), s, outs, r) = |m| match m {
-                        None => |_, d| impossible_ft(Places::mapped(is_drawn, d)),
-                        Some(K) => |K_, d| {
+                    match K_: lended(a, first_owners(us)(ns)) {
+                        None => impossible_ft(Places::mapped(is_drawn, d)),
+                        Some(K) => {
                             let U = said(_, _, _, _, d);
                             let ok = both_none(_, _, U.none);
                             let k = known_lent(sh, us, vs, K, _, _, given_back_right(us, held(e))(ns, vs, args_), Refl())(K_);
@@ -110,8 +61,8 @@ namespace Native {
                                     let A = and_then(_, _, _, _, d);
                                     let the_call = Places::Code::call(call_of(f, l.regs, size, free));
                                     let front = append(passed(us)(size, ns), append(l.code, [the_call]));
-                                    let fine = each_allowed(L, Z.at_calls, _)(s, Places::along(|c: Places::Code| Allowed(L, Z.at_calls, c)(s), (same_code(A.then)).fst.symm, allowed));
-                                    let C = call_runs(Z, sh, f, K, ns, vs, args_, k, ok.fst, ok.snd, l, l_, [A.code], fine, back_, did.fst);
+                                    let fine = each_allowed(L, Z.at_calls, _)(s, Places::along(|c: Places::Code| Allowed(L, Z.at_calls, c)(s), flip((same_code(A.then)).fst), allowed));
+                                    let C = call_runs(Z, sh, f, known, K, ns, vs, args_, k, ok.fst, ok.snd, l, l_, [A.code], fine, back_, did.fst);
                                     let fine2 = Places::along(|cs: List<Places::Code>| All_allowed(L, Z.at_calls, cs)(s), three_lists(passed(us)(size, ns), l.code, the_call, A.code), fine);
                                     let last = (allowed_on(L, Z.at_calls, front, [A.code])(s, C.t, fine2, C.runs)).fst;
                                     let zero: (n: Nat) → n + 0 == n = |n| first_sum(n);
@@ -122,32 +73,32 @@ namespace Native {
                             };
                             on(_, Refl(), U.code)
                         }
-                    };
-                    on(_, Refl(), d)
+                    }
                 }
             }
 
             // # All code
-            fn Covered_code(outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Sort {
+            // `known` are the routines that may be called.
+            fn Covered_code(known: Native::Routine → Sort, outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Sort {
                 match c {
                     jump(_, _, _, _, _) => Unit,
                     set(_, _, o, _, _) with (rest) => Pair<Covered_op(o), rest>,
                     branch(_, _, _, _, _) with (yes, no) => Pair<yes, no>,
                     block(_, _, _, _, _) with (first, then) => Pair<first, then>,
                     repeat(_, _, _, _, _) with (body) => body,
-                    call(_, _, _, _, _) => Unit
+                    call(_, _, f, _, _) => known(f)
                 }
             }
 
             // **The outline of code does what the code does.**
-            theorem code_follows(Z: Setting, outs: Ways(), ts: Scope(), c: Code(outs, ts)): Covered_code(outs, ts, c) → Follows_code(Z, outs, ts, c) {
+            theorem code_follows(Z: Setting, outs: Ways(), ts: Scope(), c: Code(outs, ts)): Covered_code(Z.known, outs, ts, c) → Follows_code(Z, outs, ts, c) {
                 match c {
                     jump(outs, ts, us, l, xs) => |_| jump_follows(Z, outs, ts, us, l, xs),
                     set(outs, ts, o, xs, next) with (rest) => |h| set_follows(Z, outs, ts, o, xs, next, h.fst, rest(h.snd)),
                     branch(outs, ts, c, x, y) with (yes, no) => |h| branch_follows(Z, outs, ts, c, x, y, yes(h.fst), no(h.snd)),
                     block(outs, ts, us, x, y) with (first, then) => |h| block_follows(Z, outs, ts, us, x, y, first(h.fst), then(h.snd)),
                     repeat(outs, ts, us, start_, x) with (body) => |h| repeat_follows(Z, outs, ts, us, start_, x, body(h)),
-                    call(outs, ts, f, xs, to) => |_| call_follows(Z, outs, ts, f, xs, to)
+                    call(outs, ts, f, xs, to) => |h| call_follows(Z, outs, ts, f, xs, to, h)
                 }
             }
 
@@ -158,7 +109,7 @@ namespace Native {
                 left: Left_by(Succ(total(outs)), first_owners(us)(from_on(0, len(us))), start_values(us, vs), t, outs)(0, 1, r)
             }
 
-            theorem routine_right(Z: Setting, f: Native::Routine, c: Code(f.ways, Table::of_list(f.params)), covers: Covered_code(f.ways, Table::of_list(f.params), c), code: Places::Code, ends: List<Option<Met>>, d: routine(Z.hows, f, c) == Drawn::ok(code, ends), vs: Vals(f.params), s: Places::State, b: Begins(f.params, vs, s), allowed: Allowed(Z.language, Z.at_calls, code)(s), r: Left(f.ways), goes: Native::Goes(Z.does_, f.ways, Table::of_list(f.params), c)(start(f.params, vs), r)): Returns_so(Z.language, code, f.params, vs, s, f.ways, r) {
+            theorem routine_right(Z: Setting, f: Native::Routine, c: Code(f.ways, Table::of_list(f.params)), covers: Covered_code(Z.known, f.ways, Table::of_list(f.params), c), code: Places::Code, ends: List<Option<Met>>, d: routine(Z.hows, f, c) == Drawn::ok(code, ends), vs: Vals(f.params), s: Places::State, b: Begins(f.params, vs, s), allowed: Allowed(Z.language, Z.at_calls, code)(s), r: Left(f.ways), goes: Native::Goes(Z.does_, f.ways, Table::of_list(f.params), c)(start(f.params, vs), r)): Returns_so(Z.language, code, f.params, vs, s, f.ways, r) {
                 let L = Z.language;
                 let G = Z.hows;
                 let us = f.params;
@@ -195,26 +146,33 @@ namespace Native {
                 }
             }
 
-            fn one_before(n: Nat) → Nat {
-                match n {
-                    Zero => 0,
-                    Succ(n) => n
+            fn own_of(r: Places::Routine) → Nat {
+                match r.body {
+                    code(own, _) => own,
+                    _ => 0
                 }
             }
+
+            // The routine is in the program, with this many things lent.
+            fn Is_there(P: Nat → Places::Routine, hows: Nat → List<Places::Way>, name: Nat) → Sort { Pair<(P(Succ(Succ(name)))).count == len(hows(name)), (P(Succ(Succ(name)))).empty == false> }
 
             // What the check makes sure of at a call, `d` calls deep: the lent places are apart, and in the routine
-            // all is allowed too.
+            // all is allowed too. Routine 1 is the exchange. At 0 nothing can be called.
             fn Fine_calls(P: Nat → Places::Routine, hows: Nat → List<Places::Way>, d: Nat) → Places::Call → Places::State → Sort {
                 match d {
-                    Zero => |c, s| Lent_apart(hows(one_before(one_before(c.routine))), c, s),
-                    Succ(d) with (deeper) => |c, s| Pair<Lent_apart(hows(one_before(one_before(c.routine))), c, s), Allowed(Places::Meaning(P, d), deeper, body_of(P(c.routine)))(Places::with_own(Places::count(c), 0, Places::enter(c, s)))>
+                    Zero => |_, _| Unit,
+                    Succ(d) with (deeper) => |c, s| Pair<c.routine == 1 → Places::Lends(c, s) → Swap_apart(c, s), (name: Nat) → c.routine == Succ(Succ(name)) → Is_there(P, hows, name) → Pair<Lent_apart(hows(name), c, s), Places::Lends(c, s) → Allowed(Places::Meaning(P, d), deeper, body_of(P(c.routine)))(Places::with_own(Places::count(c), own_of(P(c.routine)), Places::enter(c, s)))>>
                 }
             }
 
-            // Each routine of the program has an outline, and that is in `P`. The program asks nothing from outside.
+            // The program has code for this routine.
+            fn Has(p: Program(), f: Native::Routine) → Sort { Option::IsSome(p(f)) }
+
+            // Each routine of the program has an outline, and that is in `P`. It calls only routines of the program,
+            // and so no system calls.
             struct Outlined_program(p: Program(), P: Nat → Places::Routine, hows: Nat → List<Places::Way>) {
-                each: (f: Native::Routine) → (c: Code(f.ways, Table::of_list(f.params))) → p(f) == Some(c) → Pair<Covered_code(f.ways, Table::of_list(f.params), c), Exists<Places::Code>(|b| Exists<List<Option<Met>>>(|ends| Pair<routine(hows, f, c) == Drawn::ok(b, ends), P(Succ(Succ(f.name))) == Places::Routine::mk(len(hows(f.name)), false, Places::Body::code(0, b))>))>,
-                none: (f: Native::Routine) → (v: Vals(f.params)) → (x: Left(f.ways)) → p(f) == None → Gives(f, given(f), v, x) → Empty
+                swaps: P(1) == Places::Routine::mk(2, false, Places::Body::swap),
+                each: (f: Native::Routine) → (c: Code(f.ways, Table::of_list(f.params))) → p(f) == Some(c) → Pair<Covered_code(Has(p), f.ways, Table::of_list(f.params), c), Exists<Places::Code>(|b| Exists<List<Option<Met>>>(|ends| Pair<routine(hows, f, c) == Drawn::ok(b, ends), P(Succ(Succ(f.name))) == Places::Routine::mk(len(hows(f.name)), false, Places::Body::code(0, b))>))>
             }
 
             theorem meaning_speaks(P: Nat → Places::Routine, d: Nat): Speaks(Places::Meaning(P, d)) {
@@ -262,35 +220,46 @@ namespace Native {
                 Begins::mk(B.words, own_places_on(s.tree, _, same_, us)(0, vs, B.places), |o, e, c| same_(c).trans(B.owners(o, e, c)))
             }
 
-            fn Answers(p: Program(), P: Nat → Places::Routine, hows: Nat → List<Places::Way>, d: Nat) → Sort { (f: Native::Routine) → (vs: Vals(f.params)) → (r: Left(f.ways)) → RunsTo(p, d)(f, vs, r) → (c: Places::Call) → (s: Places::State) → c.routine == Succ(Succ(f.name)) → c.slices == Nil<Nat> → Places::Lends(c, s) → Fine_calls(P, hows, d)(c, s) → Begins(f.params, vs, Places::enter(c, s)) → Exists<Places::State>(|v| Pair<(Places::Meaning(P, d)).call(c)(s)(Places::leave(c, s, Places::without_own(Places::count(c), v))), Left_by(Succ(total(f.ways)), first_owners(f.params)(from_on(0, len(f.params))), start_values(f.params, vs), v, f.ways)(0, 1, r)>) }
+            fn Answers(p: Program(), P: Nat → Places::Routine, hows: Nat → List<Places::Way>, d: Nat) → Sort { (f: Native::Routine) → Has(p, f) → (vs: Vals(f.params)) → (r: Left(f.ways)) → RunsTo(p, d)(f, vs, r) → (c: Places::Call) → (s: Places::State) → c.routine == Succ(Succ(f.name)) → c.slices == Nil<Nat> → Places::Lends(c, s) → Fine_calls(P, hows, Succ(d))(c, s) → Begins(f.params, vs, Places::enter(c, s)) → Exists<Places::State>(|v| Pair<(Places::Meaning(P, Succ(d))).call(c)(s)(Places::leave(c, s, Places::without_own(Places::count(c), v))), Left_by(Succ(total(f.ways)), first_owners(f.params)(from_on(0, len(f.params))), start_values(f.params, vs), v, f.ways)(0, 1, r)>) }
 
-            fn setting(p: Program(), P: Nat → Places::Routine, hows: Nat → List<Places::Way>, d: Nat, answers: Answers(p, P, hows, d)) → Setting {
-                Setting::mk(hows, RunsTo(p, d), Places::Meaning(P, d), meaning_speaks(P, d), Fine_calls(P, hows, d), |name, c, s, e, h| {
-                    let to = |h: Lent_apart(hows(one_before(one_before(c.routine))), c, s)| Places::along(|n: Nat| Lent_apart(hows(one_before(one_before(n))), c, s), e, h);
-                    match d generalizing (h) {
-                        Zero => to(h),
-                        Succ(_) => to(h.fst)
+            // A routine that has code has an outline in `P`.
+            theorem outline_there(p: Program(), P: Nat → Places::Routine, hows: Nat → List<Places::Way>, O: Outlined_program(p, P, hows), f: Native::Routine): Has(p, f) → Is_there(P, hows, f.name) {
+                let on: (b: Option<Code(f.ways, Table::of_list(f.params))>) → p(f) == b → Option::IsSome(b) → Is_there(P, hows, f.name) = |b| match b {
+                    None => |_, no| false_elim(no),
+                    Some(code) => |some_, _| {
+                        let ⟨_, ⟨_, two⟩⟩ = (O.each(f, code, some_)).snd;
+                        (Places::mapped(|r: Places::Routine| r.count, two.snd), Places::mapped(|r: Places::Routine| r.empty, two.snd))
                     }
-                }, answers)
+                };
+                on(_, Refl())
+            }
+
+            // The outline runs one call deeper than the code, because an exchange is a call there.
+            fn setting(p: Program(), P: Nat → Places::Routine, hows: Nat → List<Places::Way>, O: Outlined_program(p, P, hows), d: Nat, answers: Answers(p, P, hows, d)) → Setting {
+                Setting::mk(hows, RunsTo(p, d), Places::Meaning(P, Succ(d)), meaning_speaks(P, Succ(d)), Fine_calls(P, hows, Succ(d)), Has(p), |f, has, c, s, e, h| (h.snd(f.name, e, outline_there(p, P, hows, O, f, has))).fst, |c, s, e, lends, h| (h.fst(e, lends), |both| {
+                    let t = Places::leave(c, s, Places::State::mk((Places::enter(c, s)).regs, |z| (Places::enter(c, s)).tree(Places::crossed(z))));
+                    Places::along(|r: Places::Routine| Pair<Places::Sent(r.empty, c, s), Exists<Places::State>(|u| Pair<Places::Routine_does(Places::Meaning(P, d), r)(Places::enter(c, s))(u), t == Places::leave(c, s, u)>)>, flip(chain(Places::mapped(P, e), O.swaps)), (lends, ⟨_, ((both, Refl()), Refl())⟩))
+                }), answers)
             }
 
             // Each call that the program makes, the outline makes too.
             theorem program_answers(p: Program(), P: Nat → Places::Routine, hows: Nat → List<Places::Way>, O: Outlined_program(p, P, hows), d: Nat): Answers(p, P, hows, d) {
                 match d {
-                    Zero => |_, _, _, no, _, _, _, _, _, _, _| false_elim(no),
-                    Succ(d) with (ih) => |f, vs, r, runs, c, s, is_, slices, lends, fine, B| {
-                        let L = Places::Meaning(P, d);
-                        let on: (b: Option<Code(f.ways, Table::of_list(f.params))>) → p(f) == b → RunsOnce(RunsTo(p, d), f, b, vs, r) → Exists<Places::State>(|v| Pair<(Places::Meaning(P, Succ(d))).call(c)(s)(Places::leave(c, s, Places::without_own(Places::count(c), v))), Left_by(Succ(total(f.ways)), first_owners(f.params)(from_on(0, len(f.params))), start_values(f.params, vs), v, f.ways)(0, 1, r)>) = |b| match b {
-                            None => |none_, h| false_elim(O.none(f, vs, r, none_, h)),
+                    Zero => |_, _, _, _, no, _, _, _, _, _, _, _| false_elim(no),
+                    Succ(d) with (ih) => |f, has, vs, r, runs, c, s, is_, slices, lends, fine, B| {
+                        let L = Places::Meaning(P, Succ(d));
+                        let on: (b: Option<Code(f.ways, Table::of_list(f.params))>) → p(f) == b → RunsOnce(RunsTo(p, d), f, b, vs, r) → Exists<Places::State>(|v| Pair<(Places::Meaning(P, Succ(Succ(d)))).call(c)(s)(Places::leave(c, s, Places::without_own(Places::count(c), v))), Left_by(Succ(total(f.ways)), first_owners(f.params)(from_on(0, len(f.params))), start_values(f.params, vs), v, f.ways)(0, 1, r)>) = |b| match b {
+                            None => |none_, _| false_elim(Places::along(Option::IsSome, none_, has)),
                             Some(code) => |some_, goes| {
                                 let E = O.each(f, code, some_);
                                 let ⟨b, ⟨ends, two⟩⟩ = E.snd;
-                                have here: P(c.routine) == Places::Routine::mk(len(hows(f.name)), false, Places::Body::code(0, b)) := Places::mapped(P, is_).trans(two.snd);
-                                have many: Places::count(c) == len(hows(f.name)) := fine.fst.many.trans(Places::mapped(|n: Nat| len(hows(one_before(one_before(n)))), is_));
+                                have here: P(c.routine) == Places::Routine::mk(len(hows(f.name)), false, Places::Body::code(0, b)) := chain(Places::mapped(P, is_), two.snd);
+                                let known = fine.snd(f.name, is_, outline_there(p, P, hows, O, f, has));
+                                have many: Places::count(c) == len(hows(f.name)) := known.fst.many;
                                 let s0 = Places::with_own(Places::count(c), 0, Places::enter(c, s));
-                                let allowed: Allowed(L, Fine_calls(P, hows, d), b)(s0) = Places::along(|r: Places::Routine| Allowed(L, Fine_calls(P, hows, d), body_of(r))(s0), here, fine.snd);
-                                let R = routine_right(setting(p, P, hows, d, ih), f, code, E.fst, b, ends, two.fst, vs, s0, begins_own(f.params, vs, Places::count(c), _, B), allowed, r, goes);
-                                let does_: (Places::Meaning(P, Succ(d))).call(c)(s)(Places::leave(c, s, Places::without_own(Places::count(c), R.t))) = Places::along(|r: Places::Routine| Pair<Places::Sent(r.empty, c, s), Exists<Places::State>(|u| Pair<Places::Routine_does(L, r)(Places::enter(c, s))(u), Places::leave(c, s, Places::without_own(Places::count(c), R.t)) == Places::leave(c, s, u)>)>, here.trans(Places::mapped(|n: Nat| Places::Routine::mk(n, false, Places::Body::code(0, b)), many.symm)).symm, (lends, ⟨Places::without_own(Places::count(c), R.t), (⟨R.t, (R.runs, Refl())⟩, Refl())⟩));
+                                let allowed: Allowed(L, Fine_calls(P, hows, Succ(d)), b)(s0) = Places::along(|r: Places::Routine| Allowed(L, Fine_calls(P, hows, Succ(d)), body_of(r))(Places::with_own(Places::count(c), own_of(r), Places::enter(c, s))), here, known.snd(lends));
+                                let R = routine_right(setting(p, P, hows, O, d, ih), f, code, E.fst, b, ends, two.fst, vs, s0, begins_own(f.params, vs, Places::count(c), _, B), allowed, r, goes);
+                                let does_: (Places::Meaning(P, Succ(Succ(d)))).call(c)(s)(Places::leave(c, s, Places::without_own(Places::count(c), R.t))) = Places::along(|r: Places::Routine| Pair<Places::Sent(r.empty, c, s), Exists<Places::State>(|u| Pair<Places::Routine_does(L, r)(Places::enter(c, s))(u), Places::leave(c, s, Places::without_own(Places::count(c), R.t)) == Places::leave(c, s, u)>)>, flip(chain(here, Places::mapped(|n: Nat| Places::Routine::mk(n, false, Places::Body::code(0, b)), flip(many)))), (lends, ⟨Places::without_own(Places::count(c), R.t), (⟨R.t, (R.runs, Refl())⟩, Refl())⟩));
                                 ⟨R.t, (does_, R.left)⟩
                             }
                         };

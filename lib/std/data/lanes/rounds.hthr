@@ -74,12 +74,12 @@ theorem one_by_one_on<S, B>({ n, m: Nat }, one: (i: Nat) → S → i < m → S, 
 
 // # What a round can do
 // The variables of a loop are a pair of the kernel, `Sigma`.
-theorem one_by_one_both<S, S'>(n: Nat, one: (j: Nat) → j < n → S → S, one': (j: Nat) → j < n → S' → S', s: Sigma(λ(_: S) => S')): @one_by_one(Sigma(λ(_: S) => S'), n, λ j less s => (one(j, less, s.fst), one'(j, less, s.snd)), s) = (one_by_one(n, one, s.fst), one_by_one(n, one', s.snd)) {
+theorem one_by_one_both<S, S'>(n: Nat, one: (j: Nat) → j < n → S → S, one': (j: Nat) → j < n → S' → S', s: S × S'): @one_by_one(S × S', n, λ j less s => (one(j, less, s.fst), one'(j, less, s.snd)), s) = (one_by_one(n, one, s.fst), one_by_one(n, one', s.snd)) {
     match n generalizing (one, one') {
         Zero => Refl(),
         Succ(n) with (before) => {
             let so_far := before(λ j less => one(j, earlier(less)), λ j less => one'(j, earlier(less)));
-            cong_fn(λ(s: Sigma(λ(_: S) => S')) => ((one(n, below_next(n), s.fst), one'(n, below_next(n), s.snd)): Sigma(λ(_: S) => S')), so_far)
+            cong_fn(λ(s: S × S') => ((one(n, below_next(n), s.fst), one'(n, below_next(n), s.snd)): S × S'), so_far)
         }
     }
 }
@@ -101,9 +101,9 @@ theorem one_by_one_add<A>({ op: A → A → A }, laws: CommMonoid<A>(op), { n: N
 namespace Rounds({ n, m: Nat }) {
     // Two things in one loop that don't look at each other.
     theorem both<S, S', T, T'>({ one: (i: Nat) → S → i < m → S }, { round: (i: Nat) → i + n <= m → T → T }, { finish: T → S }, { one': (i: Nat) → S' → i < m → S' }, { round': (i: Nat) → i + n <= m → T' → T' }, { finish': T' → S' }, p: Rounds(n, m, one, round, finish), q: Rounds(n, m, one', round', finish')):
-        @Rounds(Sigma(λ(_: S) => S'), Sigma(λ(_: T) => T'), n, m, λ i s h => (one(i, s.fst, h), one'(i, s.snd, h)), λ i there t => (round(i, there, t.fst), round'(i, there, t.snd)), λ t => (finish(t.fst), finish'(t.snd)))
+        @Rounds(S × S', T × T', n, m, λ i s h => (one(i, s.fst, h), one'(i, s.snd, h)), λ i there t => (round(i, there, t.fst), round'(i, there, t.snd)), λ t => (finish(t.fst), finish'(t.snd)))
     {
-        λ i there t => binary(λ a b => ((a, b): Sigma(λ(_: S) => S')), _, _, _, _, p(i, there, t.fst), q(i, there, t.snd)).trans(one_by_one_both(n, λ j less s => one(i + j, s, Lanes::in_block(there, less)), λ j less s => one'(i + j, s, Lanes::in_block(there, less)), (finish(t.fst), finish'(t.snd))).symm)
+        λ i there t => chain(binary(λ a b => ((a, b): S × S'), _, _, _, _, p(i, there, t.fst), q(i, there, t.snd)), flip(one_by_one_both(n, λ j less s => one(i + j, s, Lanes::in_block(there, less)), λ j less s => one'(i + j, s, Lanes::in_block(there, less)), (finish(t.fst), finish'(t.snd)))))
     }
 
     // `total := op(total, value(i))`, with `t` totals side by side. `gather` makes them out of `n` values.
@@ -146,7 +146,7 @@ namespace Lanes {
     }
 
     // Goes on by `n` places as long as `go` says yes for all of them.
-    fn rounds_while<T>(n, m: Nat, some: 0 < n, fits: m < pow(2, 64), go: (i: u64) → There(m, i) = true → Bool, round: (i: Nat) → i + n <= m → T → T, from: u64, start: T) → Sigma(λ(_: u64) => T) {
+    fn rounds_while<T>(n, m: Nat, some: 0 < n, fits: m < pow(2, 64), go: (i: u64) → There(m, i) = true → Bool, round: (i: Nat) → i + n <= m → T → T, from: u64, start: T) → u64 × T {
         let mut i = from;
         let mut wide = start;
         while i.toNat() + n <= m && ! any(stops(n, m, fits, go, i, by omega)) decreases m - i.toNat() {
@@ -169,8 +169,8 @@ namespace Loop {
     }
 
     // The blocks, and then the other places. `from(i, s)` is what the plain loop gives if it starts there.
-    theorem blocks_same<S, T>(n, m: Nat, some: 0 < n, fits: m < pow(2, 64), { one: (i: Nat) → S → i < m → S }, { round: (i: Nat) → i + n <= m → T → T }, { finish: T → S }, right: Rounds(n, m, one, round, finish), t: Sigma(λ(_: T) => u64)):
-        Loop::run(Loop::count(m, one), (t.snd.toNat(), finish(t.fst))) = Loop::run(Loop::count(m, one), ((Loop::run(Lanes::rounds::loop(n, m, some, fits, round), t)).snd.toNat(), finish((Loop::run(Lanes::rounds::loop(n, m, some, fits, round), t)).fst)))
+    theorem blocks_same<S, T>(n, m: Nat, some: 0 < n, fits: m < pow(2, 64), { one: (i: Nat) → S → i < m → S }, { round: (i: Nat) → i + n <= m → T → T }, { finish: T → S }, right: Rounds(n, m, one, round, finish), t: (wide: T, i: u64)):
+        Loop::run(Loop::count(m, one), (t.i.toNat(), finish(t.wide))) = Loop::run(Loop::count(m, one), ((Loop::run(Lanes::rounds::loop(n, m, some, fits, round), t)).i.toNat(), finish((Loop::run(Lanes::rounds::loop(n, m, some, fits, round), t)).wide)))
     {
         let from := λ(i: Nat)(s: S) => Loop::run(Loop::count(m, one), (i, s));
         Loop::keeps_value(Lanes::rounds::loop(n, m, some, fits, round), Refl(), λ t => from(t.snd.toNat(), finish(t.fst)), λ t more => {
@@ -213,7 +213,7 @@ namespace Loop {
         Loop::keeps_value(Lanes::rounds_while::loop(n, m, some, fits, go, round), Refl(), λ p => from(p.fst, finish(p.snd)), λ p more => {
             let i := p.fst;
             have there: i.toNat() + n <= m := Condition::yes(Nat::le_decide(), Condition::also_left(_, _, more));
-            have none: Lanes::any(Lanes::stops(n, m, fits, go, i, there)) = false := data_flip_yes(_, Condition::also_right(_, _, more));
+            have none: Lanes::any(Lanes::stops(n, m, fits, go, i, there)) = false := chain(cong_fn(λ h => Lanes::any(Lanes::stops(n, m, fits, go, i, h)), le_unique(_, _, there, _)), data_flip_yes(_, Condition::also_right(_, _, more)));
             have block: from(i, finish(p.snd)) = from(i + BitVec::ofNat(n), one_by_one(n, λ j less v => one(i.toNat() + j, v, Lanes::in_block(there, less)), finish(p.snd))) := one_by_one_rule(n, _, λ j v => from(i, finish(p.snd)) = from(i + BitVec::ofNat(j), v), λ j less v so_far => {
                 let k := i + BitVec::ofNat(j);
                 have place: k.toNat() = i.toNat() + j := by omega;
@@ -264,8 +264,8 @@ namespace Widened({ n, m: Nat }) {
         change(λ i h _ => value(i, h), block = λ i there _ => block(i, there), λ _ => gives, out)
     }
 
-    fn both<S, S'>({ one: (i: Nat) → S → i < m → S }, { one': (i: Nat) → S' → i < m → S' }, { s: S }, { s': S' }, p: Widened(n, m, one, s), q: Widened(n, m, one', s')) → @Widened(Sigma(λ(_: S) => S'), n, m, λ i s h => (one(i, s.fst, h), one'(i, s.snd, h)), (s, s')) {
-        Widened::mk(Sigma(λ(_: p.State) => q.State), λ i there t => (p.round(i, there, t.fst), q.round(i, there, t.snd)), λ t => (p.finish(t.fst), q.finish(t.snd)), Rounds::both(p.right, q.right), (p.start, q.start), binary(λ a b => ((a, b): Sigma(λ(_: S) => S')), _, _, _, _, p.begins, q.begins))
+    fn both<S, S'>({ one: (i: Nat) → S → i < m → S }, { one': (i: Nat) → S' → i < m → S' }, { s: S }, { s': S' }, p: Widened(n, m, one, s), q: Widened(n, m, one', s')) → @Widened(S × S', n, m, λ i s h => (one(i, s.fst, h), one'(i, s.snd, h)), (s, s')) {
+        Widened::mk(p.State × q.State, λ i there t => (p.round(i, there, t.fst), q.round(i, there, t.snd)), λ t => (p.finish(t.fst), q.finish(t.snd)), Rounds::both(p.right, q.right), (p.start, q.start), binary(λ a b => ((a, b): S × S'), _, _, _, _, p.begins, q.begins))
     }
 }
 

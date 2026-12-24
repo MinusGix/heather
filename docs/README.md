@@ -31,6 +31,7 @@ Compiler:
 - [How a value is kept in machine words](native/representations-design.md): a proposal for libraries that choose another way, such as a null pointer for `None`.
 - [Compilation in Heather](compilation-vision.md): the settled principles of native compilation.
 - [Arithmetic mod a large prime](native/field-arithmetic-design.md): a proposal for `2^255 - 19` and `2^130 - 5` on limbs. The multiplication is proved.
+- [A model of the processor](native/processor-model-design.md): how the compiler can know whether a jump or a choice is faster, what a theorem about cycles would say, how far the model is from the processor, and where it is wrong.
 - [ARM](native/arm-design.md): a proposal for where the model of the processor comes from, what of the compiler stays the same, and how to test without an ARM machine. One page.
 - [Adopting Rattle's x86 model](native/rattle-x86-model-design.md) says why the compiler is proved against that machine model, and the order of work.
 - [The x86 model in `lib/x86`](native/rattle-x86-port.md) lists what is translated, every difference from upstream, and how it is compared with Rattle's Lean model.
@@ -49,6 +50,7 @@ Language:
 - [Ownership for the new compiler](language/ownership-k1-design.md): what a reference is, which ones may still be used, what one writes, the proof, and what we take from the old checker.
 - [Operations on places](native/place-operations.md): what references add to the compiler's language. One page, for whoever works on the reader, the optimizer or machine code.
 - [Running out of memory](native/ran-out.md), as a second way to return: what comes back, what a caller does, the two theorems, and what it costs. One page, for the same readers.
+- [From `Vec` to memory](native/push-to-memory.md): `Vec` as library code on owned blocks, what the compiler has to know of a block, and what the reader, memory and ownership each do for it.
 - [Memory](native/memory-design.md): who gives it, what happens when there is none left, what new memory holds, who gives it back, and why that needs no effects. [One program](native/program-memory.md) goes all the way, from a growing list to the file that Linux starts.
 
 Proofs, library and tests:

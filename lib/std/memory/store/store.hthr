@@ -17,6 +17,7 @@ import self::table;
 import self::means;
 import self::moving;
 import self::sizes;
+import self::sizes::{ Fits };
 
 // What `set` answers. After `done`, the key has the value, and `old` is what it had before.
 inductive Reply {

@@ -8,7 +8,7 @@ struct ByteReadAccess<M> {
     read: M → BitVec(64) → Option<BitVec(8)>,
 }
 
-fn read_half<M>(access: ByteReadAccess<M>, memory: M, address: BitVec(64)) → Option<BitVec(16)> { Option::and_then(access.read(memory, address), |lo: BitVec(8)| Option::map(access.read(memory, advance_rip(address, 1)), |hi: BitVec(8)| BitVec::concat(lo, hi))) }
+fn read_half<M>(access: ByteReadAccess<M>, memory: M, address: BitVec(64)) → Option<BitVec(16)> { Option::bind(access.read(memory, address), |lo: BitVec(8)| Option::map(access.read(memory, advance_rip(address, 1)), |hi: BitVec(8)| BitVec::concat(lo, hi))) }
 
 fn load_le32(a, b, c, d: BitVec(8)) → BitVec(32) { BitVec::concat(BitVec::concat(a, b), BitVec::concat(c, d)) }
 
