@@ -106,6 +106,7 @@ std::data::bitvec::bounds::U32::MOD_pow
 std::data::bitvec::bounds::U64::MAX_succ
 std::data::bitvec::bounds::U64::MOD_modulus
 std::data::bitvec::bounds::U64::MOD_pow
+std::data::bitvec::byte::BitVec::is_digit_iff
 std::data::bitvec::polynomial::Poly2::example_57_13
 std::data::hash::robin_hood::rh_backshift
 std::data::hash::robin_hood::rh_full
@@ -736,6 +737,8 @@ std::tactic::ext::ext_defer
 std::tactic::ground::tests::large_constants
 std::tactic::ground::tests::numbers_multiply
 # std::text: UTF-8, literals and the edit distance: sums of words are counted in unary (issues/small-kernel-opens-structures-first.md)
+std::text::decimal::decimal_digits_are
+std::text::decimal::digit_is
 std::text::edit_distance::List::distance_after
 std::text::edit_row::EditRow::distance
 std::text::edit_row::EditRow::distance::loop2_eq
@@ -833,6 +836,7 @@ std::world::number::before_newline_digits
 std::world::number::number_empty
 std::world::number::number_maybe
 std::world::number::number_of_decimal
+std::world::number::number_of_digits
 std::world::number::number_seven
 std::world::output::$instance
 std::world::output::Thing::fewer
