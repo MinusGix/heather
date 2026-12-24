@@ -32,24 +32,13 @@ Of the 117.9 million steps of `json_scan`, about 43 million go to looking things
 2. **A lookup with fewer steps.** `Tree::find` in [table.hthr](../lib/native/table.hthr) subtracts at each level. Halving is a fast operation (`BitVec::digit`), so a tree that goes by the bits of the number would need no `sub`. That helps every program, also the plan of the registers. A part of this is done (da89861e5): one subtraction in place of two, and the same lookup is free the second time. `json_scan` went from 106.5 to 98.3.
 3. **`string_end` as a routine of its own**, like `word_end` today: not enough alone, 104.8 million at 2ca81742c. And it is the workaround that [[optimizer-chooses-what-is-a-routine]] wants to be rid of. The race's program has it now, since 1 alone isn't enough either.
 
-## A patch for the first
+## The first one, measured alone
 
-[look-ahead.patch](../bench/what-if/look-ahead.patch) asks first whether the start of a loop's body asks for a length or divides at all. If not, the graph stays as it is. It is 30 lines with its proof, and applies with `git apply`. Nobody but the optimizer's session should put it in, since that one is changing the same files.
+A patch of 30 lines that asked first whether the start of a loop's body asks for a length or divides at all took `json_scan` from 87.8 to 75.6 million steps at b949e8730, `automaton` from 8.3 to 6.4, and `insertion_sort` from 11.3 to 9.3. In the middle of the race's programs it was 0.95 times as many steps, with the same code. What is in the optimizer now goes further: see the log.
 
-| Million steps, the largest proof | without | with the patch |
-| --- | --: | --: |
-| `json_scan` | 119.8 | 100.5 |
-| `json_scan`, and `string_end` is a routine | 104.8 | **89.8** |
-| `hash_probe` | 9.0 | 6.8 |
-| `automaton` | 9.3 | 7.0 |
-| `insertion_sort` | 12.6 | 10.2 |
-| `utf8_valid` | 64.2 | 56.8 |
+The six rules that came with 21a5020ce cost nothing in `insertion_sort` and `automaton`: leaving one of them out saves no steps, and without `fewer_at_most` `insertion_sort` takes 4.5 million more.
 
-In the middle of the race's programs it takes 0.94 times as many steps, and none takes more. 34 of 37 get the same code to the byte. In `hash_probe` and `automaton` two endings swap places, and `interpreter` has a `je` in place of a `jbe`.
-
-Of what is left, 1.8 million came with bcc47aa54 (a short loop lies in one line of 64 bytes). The six new rules themselves cost nothing in `insertion_sort` and `automaton`: leaving one of them out saves no steps, and without `fewer_at_most` `insertion_sort` takes 4.5 million more.
-
-`heather build --report --json` has `steps` for each function now, and `--report` names those above 75 million.
+`heather build --report --json` has `steps` for each function, and `--report` names those above 75 million.
 
 ## Done when
 

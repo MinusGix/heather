@@ -1,7 +1,7 @@
 # crc32: a table of constants, and a load that waits for another
 
-2026-12-24 22:50 UTC, commit ccc7f31ea  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-24 22:33 UTC, commit 4b5743dd6  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 As fast as gcc, since each byte waits for the load before it. The table is computed in the source, stands in front of the code, and is found once, before the loop. **This was written for older machine code, with 10.03 instructions.**
@@ -10,9 +10,9 @@ Cycles for one byte: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 7.83 (7.75–7.88) | 7.68 (7.59–7.98) | 8.01 (7.80–8.05) | 8.02 (7.89–8.04) |
-| 524,288 | 8.05 (7.81–8.10) | 7.85 (7.44–8.11) | 8.10 (7.99–8.11) | 8.14 (7.89–8.15) |
-| 16,777,216 | 8.18 (8.13–8.20) | 8.21 (8.04–8.23) | 8.22 (8.18–8.28) | 8.26 (8.21–8.28) |
+| 16,384 | 7.91 (7.49–8.01) | 7.92 (7.79–8.00) | 8.00 (7.92–8.00) | 7.92 (7.88–7.99) |
+| 524,288 | 8.09 (8.09–8.10) | 8.10 (8.07–8.12) | 8.07 (8.02–8.11) | 8.01 (7.64–8.13) |
+| 16,777,216 | 8.18 (8.05–8.23) | 8.24 (8.21–8.30) | 8.27 (8.22–8.31) | 8.26 (8.22–8.27) |
 | instructions | 9.03 | 9.03 | 9.03 | 6.55 |
 | bytes of code | 1091 | 51 | 51 | 132 |
 

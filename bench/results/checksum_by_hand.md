@@ -1,7 +1,7 @@
 # checksum_by_hand: does the library's loop cost anything?
 
-2026-12-24 22:50 UTC, commit ccc7f31ea  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-24 22:33 UTC, commit 4b5743dd6  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 No. This is `checksum` with its two loops written in the program, and the code of the loops is the same. `checksum` only has a precondition more, [which is tested and always holds](../../issues/native-precondition-that-always-holds.md).
@@ -10,9 +10,9 @@ Cycles for one word: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 0.13 (0.13–0.13) | 0.99 (0.98–1.02) | 0.15 (0.14–0.15) | 0.17 (0.16–0.18) |
-| 131,072 | 0.17 (0.17–0.18) | 0.98 (0.95–1.00) | 0.12 (0.12–0.13) | 0.17 (0.17–0.17) |
-| 4,194,304 | 0.52 (0.51–0.53) | 1.12 (1.11–1.21) | 0.52 (0.51–0.53) | 0.52 (0.51–0.52) |
+| 4,096 | 0.13 (0.12–0.13) | 0.98 (0.97–0.99) | 0.15 (0.14–0.15) | 0.18 (0.17–0.18) |
+| 131,072 | 0.17 (0.17–0.17) | 0.98 (0.97–1.00) | 0.12 (0.12–0.13) | 0.17 (0.17–0.17) |
+| 4,194,304 | 0.48 (0.47–0.49) | 1.23 (1.18–1.28) | 0.47 (0.45–0.50) | 0.54 (0.50–0.54) |
 | instructions | 0.79 | 4.02 | 0.61 | 0.95 |
 | bytes of code | 222 | 35 | 246 | 116 |
 

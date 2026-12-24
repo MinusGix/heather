@@ -16,7 +16,7 @@ register native length::native;
 ```
 
 One has to write them when a program gets larger, since the kernel runs the compiler for the proof, and that may take 100 million steps. This is the message for [json_scan](../bench/programs/json_scan/json_scan.hthr)
-without them. Since 54044eeb5 it's the message with them too ([[optimizer-looks-ahead-into-every-loop]]):
+without them, when it was new:
 
 > cannot compile json_scan: the kernel has to run the compiler for the proof, and this one takes more than the 100 million steps that one proof may take. … Split the function into shorter ones
 
@@ -29,7 +29,19 @@ But a routine costs a call, and a call saves and fetches registers. That can mat
 | `json_scan` with two routines | 6.6 | 10.4 |
 | with one, the least that compiles | 6.5 | 10.2 |
 
-In `lz4` three of the four are called for each part of about nine bytes. In `json_scan` it makes no difference. Nobody who writes the program can know which it will be.
+Since then [proofs take fewer steps](optimizer-looks-ahead-into-every-loop.md). At 3b0f692c9, in the first cache and as the middle of eight places:
+
+| | the largest proof, in million steps | cycles for a byte |
+| --- | --: | --: |
+| `lz4` with one routine | 49 | 3.6 |
+| **with none**, as in the race now | 56 | 3.1 |
+| `json_scan` with two | 50 | 4.7 |
+| **with one**, as in the race now | 58 | 4.7 |
+| with none | 95 | 4.4 |
+| `radix_sort` with one | 31 | 16.7 |
+| with none | more than 100 | |
+
+Of the first four routines in `lz4`, three were called for each part of about nine bytes. In `json_scan` it made no difference. Nobody who writes the program can know which it will be.
 
 ## What should happen
 

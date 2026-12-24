@@ -1,7 +1,7 @@
 # sum_in_lanes: words that get longer on the way
 
-2026-12-24 22:50 UTC, commit ccc7f31ea  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-24 22:33 UTC, commit 4b5743dd6  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 `sum` with the library's loop for `Lanes<u64, 8>`, in a line, and a line of proof. Eight words are read in a round, and each half of a register becomes two words of 64 bits. gcc and rustc have the plain loop: rustc makes nearly the same code from it, gcc does so at `-O3`. With AVX2 gcc's is a tenth faster. A round tests again whether there are eight words at all, which is 2 of its 19 instructions. **This was written for older machine code, with 2.38 instructions.**
@@ -10,9 +10,9 @@ Cycles for one word: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 0.38 (0.37–0.38) | 1.02 (0.96–1.02) | 0.40 (0.38–0.40) | 0.38 (0.38–0.38) |
-| 131,072 | 0.36 (0.35–0.36) | 1.00 (0.98–1.00) | 0.36 (0.33–0.38) | 0.35 (0.35–0.35) |
-| 4,194,304 | 0.62 (0.53–0.68) | 1.08 (1.08–1.09) | 0.52 (0.52–0.53) | 0.56 (0.55–0.59) |
+| 4,096 | 0.37 (0.36–0.37) | 1.02 (1.02–1.02) | 0.40 (0.38–0.40) | 0.37 (0.36–0.38) |
+| 131,072 | 0.35 (0.35–0.36) | 1.00 (0.99–1.00) | 0.37 (0.36–0.38) | 0.35 (0.33–0.35) |
+| 4,194,304 | 0.76 (0.65–0.86) | 1.22 (1.16–1.49) | 0.62 (0.56–0.64) | 0.86 (0.65–0.87) |
 | instructions | 2.01 | 5.02 | 1.23 | 2.32 |
 | bytes of code | 268 | 35 | 297 | 119 |
 

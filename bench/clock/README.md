@@ -61,6 +61,9 @@ Never correct a number for one program of the race.
 
 - **A jump that is never taken** costs nothing in the model. In quicksort, where the other jumps are hard to guess, it costs 0.9 cycles each time. [How that was found](../../docs/native/processor-model-design.md#a-second-example-why-quicksort-is-slower-than-gccs)
 - `merge` is 1.2 to 1.5 times too slow in the model, for all three languages, and `utf8_valid` of ours 1.3 times. The jumps of both are nearly all learned by heart, and the model learns them less well than the processor.
+- **Small inputs that the processor learns by heart**, in programs with many jumps. `json_scan` with its smallest text is 1.9 times too slow in the model, and 1.2 times with the next larger one. It is the same for gcc's code (2.1 and 1.2). `queens` was 1.5 and 1.1.
+- **A long row of jumps.** Our `interpreter` had ten tests one after the other, and the model made it 1.5 times too slow for all sizes, since the fitted number above charges 2 cycles for each way that wasn't seen lately. Other values of that number, and longer memories (32 to 128 ways), were no better for all programs together. With the tests as a tree it is 1.2 times.
+- **Where the code lies.** The same bytes, 16 bytes further on, can take up to 1.4 times as long (`interpreter`: 9.5 to 13.0 cycles). The race takes the middle of four places, and the model knows nothing of it.
 
 ## What it leaves out
 
