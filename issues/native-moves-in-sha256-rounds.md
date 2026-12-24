@@ -1,6 +1,6 @@
 ---
 title: Four words that wait for the end of SHA-256's loop are saved in each round
-status: open
+status: closed
 labels: [k1,native,registers,performance]
 area: heather-in-heather
 milestone: [none]
@@ -26,5 +26,7 @@ By hand, with the four saved once before the loop and fetched after it ([bench/w
 [[native-registers-saved-in-loops]] did this for two other words of the same loop. So the plan gives a slot to some of the words that wait, but not to all that a round needs the registers of.
 
 The rest of the distance to gcc is mostly copies between registers, since the eight values change places in each round. Unrolling two or more rounds would save those, which is the optimizer's part.
+
+**Done (2026-12-24).** The optimizer puts the code after a loop into the branch that leaves it, and the plan counted what that code reads as used in the loop. So nothing seemed to wait. Now only what is read on a way that comes round again counts. All values of the hash are in registers, too. An operation whose first operand is needed later goes over the second one if it can, which saved four copies more. It is 70.2 instructions for a byte, and 12.8 cycles with 256 bytes where `gcc -O2` takes 11.0.
 
 **Done when** no round of `sha256_block` saves a word that only waits for the end.

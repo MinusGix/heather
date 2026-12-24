@@ -9,7 +9,7 @@ import std::word;
 
 // Why Linux could not do something. It says so with a number.
 struct Error {
-    number: Nat,
+    number: u64,
 }
 
 namespace Error {
@@ -34,11 +34,11 @@ inductive Answer<A> {
 }
 
 // How it says that in a register: the numbers from -4095 to -1 are errors, and 4 is a signal.
-fn Answer::of(rax: u64) → Answer<Nat> {
-    let number := (-rax).toNat();
+fn Answer::of(rax: u64) → Answer<u64> {
+    let number := -rax;
     if 1 <= number && number <= 4095 {
         if number = 4 { Answer::interrupted } else { Answer::failed(Error { number: number }) }
-    } else { Answer::did(rax.toNat()) }
+    } else { Answer::did(rax) }
 }
 
 theorem reads_registers: map([12, 0, -4, -28], λ(rax: u64) => Answer::of(rax)) = [Answer::did(12), Answer::did(0), Answer::interrupted, Answer::failed(Error::full)] { Refl() }

@@ -1,7 +1,7 @@
 # find_byte: a loop with two ways out
 
-2026-12-24 14:16 UTC, commit 53cc62933  
-Intel(R) Xeon(R) Processor @ 2.80GHz, family 6 model 85, 4 processors  
+2026-12-24 15:57 UTC, commit a3092a424  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 As fast as gcc, with two tests in a round, as the source has them. A loop over vectors would test 16 or 32 bytes at a time, and gcc doesn't write one either.
@@ -10,9 +10,9 @@ Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 0.99 (1.97) | 0.98 (1.97) | 0.93 (0.99) | 0.96 (0.99) |
-| 524,288 | 0.98 (2.02) | 0.98 (0.98) | 0.98 (1.91) | 0.98 (0.98) |
-| 16,777,216 | 1.13 (2.13) | 1.07 (1.14) | 1.10 (2.07) | 1.09 (1.16) |
+| 16,384 | 0.98 (0.99) | 0.99 (0.99) | 0.99 (0.99) | 0.97 (0.99) |
+| 524,288 | 0.98 (0.98) | 0.98 (0.98) | 0.98 (0.98) | 0.96 (0.98) |
+| 16,777,216 | 2.01 (2.08) | 2.00 (2.09) | 2.03 (2.14) | 2.00 (2.10) |
 | instructions | 6.04 | 5.01 | 5.01 | 5.01 |
 | bytes of code | 70 | 34 | 33 | 33 |
 

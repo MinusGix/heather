@@ -210,6 +210,18 @@ namespace Native {
         }
     }
 
+    fn any_may_change → List<Nat> { [0, 1, 2, 3, 4, 5, 6, 7, 8] }
+
+    fn holds_needed(hs: Know(), needs: Needs(), p: Nat) → Bool {
+        match hs {
+            Nil => false,
+            Cons(h, _) with (rest) => either(rest, match h.snd {
+                imm(_) => false,
+                at_(k) => and_then(same(h.fst, p), within(k, needs))
+            })
+        }
+    }
+
     // A slot that is free. The first `up` are for the arguments of calls.
     fn slot_for(up: Nat, hs: Know(), needs: Needs(), taken: List<Nat>) → Nat { free_slot(hs, needs, taken)(Succ(len(hs) + len(taken)))(15 + up) }
 
@@ -239,7 +251,9 @@ namespace Native {
             None => None,
             Some(p) => way(good(p), Some(p), None)
         };
-        match or_else(hinted, find_first(registers(), good)) {
+        // One that is empty is better than a second place of a word that is needed again.
+        let empty := λ(p: Nat) => and_then(good(p), Bool::not(holds_needed(hs, needs, p)));
+        match or_else(hinted, or_else(find_first(any_may_change(), empty), find_first(registers(), good))) {
             Some(p) => Moved::mk(Nil, hs, p),
             None => match last_used(hs, needs, taken) {
                 None => Moved::mk(Nil, hs, 0),
@@ -453,6 +467,39 @@ namespace Native {
         }
     }
 
+    fn can_turn(o: WordOp) → Bool {
+        match o {
+            alu(o, size, _, _) => turns(o, size),
+            times(size, _, _) => no_rest(Size16Up::size(size)),
+            _ => false
+        }
+    }
+
+    fn can_be_address(o: WordOp) → Bool {
+        match o {
+            alu(o, size, _, _) => whole_sum(o, size),
+            _ => false
+        }
+    }
+
+    // The first operand is needed later. Then the result can go over the second one, or a sum
+    // to a register of its own. Neither takes a copy.
+    fn no_copy(up: Nat, o: WordOp, x, y: Arg, s: Set_, later: Needs(), hint: Option<Nat>) → Option<Ready> {
+        match y {
+            imm(_) => None,
+            at_(q) => match place_for(s.hs, x) {
+                None => None,
+                Some(p) => {
+                    let xs := put_first(s.xs, Arg::at_(p));
+                    way(and_then(can_turn(o), and_then(is_reg(q), free(s.hs, later, q))), Some(Ready::mk(Nil, xs, q, s.hs)), way(and_then(can_be_address(o), and_then(is_reg(p), is_reg(q))), {
+                        let r := some_register(up, s.hs, later, Nil, hint);
+                        Some(Ready::mk(r.cs, xs, r.at_, r.hs))
+                    }, None))
+                }
+            }
+        }
+    }
+
     // `later` are the words that are needed after the operation.
     fn ready(up: Nat, o: WordOp, hs: Know(), later: Needs(), hint: Option<Nat>) → Ready {
         let ws := op_wants(o);
@@ -469,9 +516,12 @@ namespace Native {
             };
             match there {
                 Some(p) => Ready::mk(start, put_first(s.xs, Arg::at_(p)), p, s.hs),
-                None => {
-                    let m := bring(up, s.hs, x, needs, s.taken, hint);
-                    Ready::mk(append(start, m.cs), put_first(s.xs, Arg::at_(m.at_)), m.at_, m.hs)
+                None => match no_copy(up, o, x, nth_arg(s.xs)(1), s, later, hint) {
+                    Some(r) => r with { cs = append(start, r.cs) },
+                    None => {
+                        let m := bring(up, s.hs, x, needs, s.taken, hint);
+                        Ready::mk(append(start, m.cs), put_first(s.xs, Arg::at_(m.at_)), m.at_, m.hs)
+                    }
                 }
             }
         }, {
@@ -1043,14 +1093,35 @@ namespace Native {
         }
     }
 
-    // The words that code uses, and not only passes on. Some are in it several times.
-    fn reads(c: WordFlow()) → List<Nat> → List<Nat> {
+    // Labels in a part that can also go to `here`.
+    fn or_here(here: Bool, goal: Nat → Bool) → Nat → Bool {
+        λ l => match l {
+            Zero => here,
+            Succ(l) => goal(l)
+        }
+    }
+
+    // Can this code go to a label of these?
+    fn comes_to(c: WordFlow()) → (Nat → Bool) → Bool {
         match c {
-            go(_) => λ ks => ks,
-            run(i, _) with (rest) => λ ks => words_among(step_reads(i), rest(ks)),
-            branch(q, _, _) with (yes, no) => λ ks => words_among([q.left, q.right], yes(no(ks))),
-            block(_, _) with (first, then) => λ ks => first(then(ks)),
-            repeat(_) with (body) => body
+            go(l) => λ goal => goal(l),
+            run(_, _) with (rest) => rest,
+            branch(_, _, _) with (yes, no) => λ goal => either(yes(goal), no(goal)),
+            block(_, _) with (first, then) => λ goal => first(or_here(then(goal), goal)),
+            repeat(_) with (body) => λ goal => body(or_here(false, goal))
+        }
+    }
+
+    // The words that code uses, and not only passes on, on its way to a label of these. Some
+    // are in it several times. The code after a loop can stand in the loop, where it is left,
+    // and what is used there isn't used in a round.
+    fn reads(c: WordFlow()) → (Nat → Bool) → List<Nat> → List<Nat> {
+        match c {
+            go(_) => λ _ ks => ks,
+            run(i, next) with (rest) => λ goal ks => way(comes_to(next)(goal), words_among(step_reads(i), rest(goal)(ks)), ks),
+            branch(q, a, b) with (yes, no) => λ goal ks => way(either(comes_to(a)(goal), comes_to(b)(goal)), words_among([q.left, q.right], yes(goal)(no(goal)(ks))), ks),
+            block(_, b) with (first, then) => λ goal ks => first(or_here(comes_to(b)(goal), goal))(then(goal)(ks)),
+            repeat(a) with (body) => λ goal ks => way(comes_to(a)(or_here(false, goal)), body(or_here(true, goal))(ks), ks)
         }
     }
 
@@ -1059,7 +1130,7 @@ namespace Native {
     // before it starts. One of these is what the caller has in `rbx`. The words that the
     // loop uses, and that have to live through a call in it, get the registers that calls keep.
     fn in_loop(again: Needs(), a: Later, body: WordFlow(), hs: Know()) → Nat → Liking {
-        let used := reads(body)(Nil);
+        let used := reads(body)(or_here(true, λ _ => false))(Nil);
         let has_register := λ(k: Nat) => match place_for(hs, Arg::at_(k)) {
             None => false,
             Some(p) => is_reg(p)
@@ -1079,7 +1150,7 @@ namespace Native {
         let free_ones := those(a.keeps, λ p => free(hs, again, p));
         let more := larger(missing_, sub(len(living), len(free_ones)));
         let out := append(lost, last_ones(could, more));
-        let room := leb(missing_, len(could));
+        let room := leb(missing_, Succ(len(could)));
         λ k => way(within(k, out), Liking::slot, way(within(k, through), Liking::one_of(a.keeps), way(and_then(room, and_then(Bool::not(has_register(k)), within(k, used))), Liking::register, Liking::stay)))
     }
 

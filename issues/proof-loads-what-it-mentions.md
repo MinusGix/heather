@@ -37,4 +37,8 @@ declaration called `runs`. One of them came to be a constructor of `Talks`, and 
 **It needs the kernel.** An import that is there with its type and without its body was tried from outside, for the definitions of x86. The module is refused, since the types of other imports are only
 right when these definitions unfold: `bits(w)` in the type of a theorem has to compute. Nobody can say beforehand which ones. So the kernel would have to say which body it asks for, get it, and go on.
 
+**Where the time of a whole run goes** (`heather run hello.hthr --profile`, 824 modules, all in the cache, with another job on the machine, so only the shares mean something): finding the files 8%, reading and parsing all of them 9%, opening them 37%, and the three questions with the proof 46%.
+Half of the last part is loading, as above. The first three are the same for each program, and most of these modules are proofs that the compiler is right. They are parsed and planned since `open_files` needs the names of everything that can be asked about.
+A module whose receipt fits could be opened only when a name leads to it. That is a change in `crates/k1-modules`, for whoever has the loader.
+
 [[declarations-restart-for-imports]] is about imports that are asked for too late, and [[many-imports-rescope-names]] about opening the modules.

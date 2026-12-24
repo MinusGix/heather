@@ -1,0 +1,48 @@
+// How `heather build` gets bytes from the kernel, and how its proofs write them.
+import std::core;
+import std::num::nat;
+import std::data::bitvec::core;
+import std::word;
+import std::core::loop::{ map_eq };
+import std::core::logic;
+import std::data::list::list;
+import self::machine::encoded;
+
+namespace Native {
+    fn bytes_after(bytes: List<u8>) → Nat → Nat {
+        match bytes {
+            Nil => λ n => n,
+            Cons(b, _) with (rest) => λ n => rest(n * 256 + BitVec::toNat(b))
+        }
+    }
+
+    // The kernel gives them as one number, all at once. It starts with a 1, for bytes that
+    // begin with zeros. Each byte multiplies it by 256 and is added.
+    fn answer(bytes: List<u8>) → Nat { 1 * bytes_after(bytes)(1) }
+}
+
+namespace Elf {
+    // A list that is written in lines, for `heather build` and `heather run`. One long line would be a term
+    // that is nested as deeply as it has items, and there is a limit to that.
+    fn lines<A>(each: List<List<A>>) → List<A> {
+        match each {
+            Nil => Nil,
+            Cons(line, _) with (more) => append(line, more)
+        }
+    }
+
+    fn is_program(o: Option<List<u8>>, file: List<u8>) → Bool {
+        match o {
+            None => false,
+            Some(made) => Native::same_line(made)(file)
+        }
+    }
+
+    // These are the bytes of the program, if the kernel computes a yes.
+    theorem program_is(o: Option<List<u8>>, file: List<u8>, h: is_program(o, file) = true): o = Some(file) {
+        match o generalizing (h) {
+            None => impossible_ft(h),
+            Some(made) => map_eq(λ(xs: List<u8>) => Some(xs), _, _, Native::same_line_right(made)(file, h))
+        }
+    }
+}
