@@ -120,7 +120,8 @@ relation (`<=`) to a `trans` with its endpoints spelled.
 
 **No written motives and no transported matches.** A `match … as λ b => …`
 in a proof, or a `j(sym(e), λ o _ => <the function body again>, …)`, is the
-elaborator's work written by hand. The forms that replace them: `match h:`,
+elaborator's work written by hand. In the arm of a plain `match`, the goal and every fact that mentions
+the value say what they mean for that case. Other forms that replace a motive: `match h:`,
 `cases h`, `induct f(…)`, `simp_only(f, h₁, h₂)`, `subst`, `known`. Where
 none fits, that is the gap to file.
 
