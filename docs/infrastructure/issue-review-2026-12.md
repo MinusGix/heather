@@ -166,7 +166,7 @@ The first five are programs that check today and mean something else than they s
 
 | What happens | Issue |
 | --- | --- |
-| `match r { mk(h := x, w := y) => x }` gives the first field, which is `w`. The names are dropped. | [named-and-partial-patterns](../../issues/named-and-partial-patterns.md) |
+| `match r { mk(h := x, w := y) => x }` gives the first field, which is `w`. The names are dropped. Repaired on 2026-12-24. | [named-and-partial-patterns](../../issues/named-and-partial-patterns.md) |
 | `fn half(n) { … half(n - 2) … }` calls the library's `half`, not itself, wherever a call isn't seen as recursion. So `half(9) = 3` checks for a function that always gives 0. Repaired on 2026-12-24. | [fn-recursion-means-the-function](../../issues/fn-recursion-means-the-function.md) |
 | `codata Stream<A> { … }` declares a finite type, so one can prove that no stream exists. Refused since 2026-12-24. | [codata-means-inductive](../../issues/codata-means-inductive.md) |
 | `partial fn`, and even `nonsense fn`, means `fn`. `while c invariant (1 = 2)` isn't checked. | [forms-that-are-read-and-ignored](../../issues/forms-that-are-read-and-ignored.md) |

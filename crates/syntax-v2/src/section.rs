@@ -3,15 +3,19 @@
 //! that calls find out by themselves is left out where nothing mentions it.
 //! `namespace Bound<K: Ring> { … }` does that too, and is also a namespace.
 use crate::*;
+use crate::hash::HashSet;
 
 const HIDDEN: &str = "a statement that mentions every section parameter in braces or angle brackets that its body uses";
 const REPEATED: &str = "a name that the section doesn't already use for a parameter";
+const UNUSED: &str = "a parameter that something in the section mentions";
 const OTHER: &str = "only `fn`, `theorem` and `instance` inside a section with parameters";
 
 struct Sections {
     heads: Vec<(DeclId, Vec<Node<Param>>)>,
     /// Where each name is used, in order.
     used: Vec<(u32, SymId)>,
+    /// The parameters that some member has, by where they start.
+    kept: HashSet<u32>,
 }
 
 impl Sections {
@@ -37,20 +41,24 @@ impl Ast<'_> {
         }).collect();
         used.sort_unstable_by_key(|u| u.0);
         let roots = std::mem::take(&mut self.roots);
-        self.roots = self.flatten(roots, &[], &Sections { heads: sections, used });
+        self.roots = self.flatten(roots, &[], &mut Sections { heads: sections, used, kept: HashSet::default() });
     }
 
-    fn flatten(&mut self, ids: Vec<DeclId>, around: &[Node<Param>], sections: &Sections) -> Vec<DeclId> {
+    fn flatten(&mut self, ids: Vec<DeclId>, around: &[Node<Param>], sections: &mut Sections) -> Vec<DeclId> {
         let mut out = Vec::with_capacity(ids.len());
         for id in ids {
             let span = self[id].span;
             match &mut self.decls[id.0 as usize].kind.item {
                 Item::Namespace(name, children) => {
                     let (name, children) = (name.kind, std::mem::take(children));
-                    let own = sections.heads.iter().find(|s| s.0 == id).map_or(&[][..], |s| &s.1);
-                    self.check_names(around, own);
-                    let params = joined(around, own);
+                    let own = sections.heads.iter().find(|s| s.0 == id).map_or(vec![], |s| s.1.clone());
+                    self.check_names(around, &own);
+                    let params = joined(around, &own);
                     let members = self.flatten(children, &params, sections);
+                    // Nothing would look at its type.
+                    if let Some(p) = own.iter().find(|p| !sections.kept.contains(&p.kind.name.span.start)) {
+                        self.errors.push(Error { span: p.kind.name.span, expected: UNUSED, found: Kind::Ident });
+                    }
                     if self[name] == "section" {
                         out.extend(members);
                         continue
@@ -68,6 +76,7 @@ impl Ast<'_> {
                         self.errors.push(Error { span: name.span, expected: HIDDEN, found: Kind::Ident });
                     }
                     let kept: Vec<_> = around.iter().filter(|p| !unused.contains(&p.kind.name.kind)).cloned().collect();
+                    sections.kept.extend(kept.iter().map(|p| p.kind.name.span.start));
                     let params = joined(&kept, &own);
                     let (Item::Fn(h, ..) | Item::Theorem(h, ..)) = &mut self.decls[id.0 as usize].kind.item else { unreachable!() };
                     h.params = params;

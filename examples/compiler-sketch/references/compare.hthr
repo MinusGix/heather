@@ -107,30 +107,30 @@ namespace Places {
         }
 
         // Of two places in an array, one is stored into the other owner, and read again.
-        theorem agree_moved(): agree(2, [Op::lend(0, 0, Way::write), Op::lend(1, 1, Way::write), Op::step(2, 0, 5, Nil), Op::step(3, 0, 6, [Name::reg(2)]), Op::store_ref(1, 3), Op::load_ref(4, 1, Nil), Op::store_word(2, 0)]) == true { Refl() }
+        theorem agree_moved(): agree(2, [Op::lend(0, 0, Way::write), Op::lend(1, 1, Way::write), Op::step(2, 0, 5, one_cell(), Nil), Op::step(3, 0, 6, one_cell(), [Name::reg(2)]), Op::store_ref(1, 3), Op::load_ref(4, 1, Nil), Op::store_word(2, 0)]) == true { Refl() }
 
         // What was taken from the stored place has ended.
-        theorem agree_ended(): agree(2, [Op::lend(0, 0, Way::write), Op::lend(1, 1, Way::write), Op::step(2, 1, 0, Nil), Op::store_ref(0, 1)]) == true { Refl() }
+        theorem agree_ended(): agree(2, [Op::lend(0, 0, Way::write), Op::lend(1, 1, Way::write), Op::step(2, 1, 0, one_cell(), Nil), Op::store_ref(0, 1)]) == true { Refl() }
 
         // A second store into a whole owner. It has nothing to do with the first place any more.
         theorem agree_emptied(): agree(3, [Op::lend(0, 0, Way::write), Op::lend(1, 1, Way::write), Op::store_ref(0, 1), Op::lend(2, 2, Way::write), Op::store_ref(0, 2), Op::lend(3, 1, Way::write)]) == true { Refl() }
 
         // A place of an owner is stored in the same owner.
-        theorem agree_inside(): agree(1, [Op::lend(0, 0, Way::write), Op::step(1, 0, 5, Nil), Op::step(2, 0, 6, [Name::reg(1)]), Op::store_ref(1, 2), Op::lend(3, 0, Way::write)]) == true { Refl() }
+        theorem agree_inside(): agree(1, [Op::lend(0, 0, Way::write), Op::step(1, 0, 5, one_cell(), Nil), Op::step(2, 0, 6, one_cell(), [Name::reg(1)]), Op::store_ref(1, 2), Op::lend(3, 0, Way::write)]) == true { Refl() }
 
         // The place in owner 0 is read and also stored in owner 1.
         theorem agree_shared(): agree_owners(3, [Op::lend(0, 0, Way::write), Op::lend(1, 1, Way::write), Op::lend(2, 2, Way::write), Op::store_ref(0, 2), Op::load_ref(3, 0, Nil), Op::store_ref(1, 3)]) == true { Refl() }
 
         // A cursor that goes down a list, with a place kept behind it.
-        theorem agree_cursor(): agree(1, [Op::lend(0, 0, Way::write), Op::step(1, 0, 1, Nil), Op::load_ref(2, 1, Nil), Op::step(3, 2, 1, Nil), Op::load_ref(4, 3, [Name::reg(2)]), Op::full(5, 4), Op::store_word(2, 5), Op::same(6, 0, false)]) == true { Refl() }
+        theorem agree_cursor(): agree(1, [Op::lend(0, 0, Way::write), Op::step(1, 0, 1, one_cell(), Nil), Op::load_ref(2, 1, Nil), Op::step(3, 2, 1, one_cell(), Nil), Op::load_ref(4, 3, [Name::reg(2)]), Op::full(5, 4), Op::store_word(2, 5), Op::same(6, 0, false)]) == true { Refl() }
 
         // Two `&` to one owner, stored and read again, until the owner is written to.
-        theorem agree_readers(): agree(2, [Op::lend(0, 0, Way::read), Op::lend(1, 0, Way::read), Op::step(2, 1, 5, Nil), Op::lend(3, 1, Way::write), Op::store_ref(3, 0), Op::load_ref(4, 3, Nil), Op::load_word(5, 0), Op::load_word(6, 2)]) == true { Refl() }
+        theorem agree_readers(): agree(2, [Op::lend(0, 0, Way::read), Op::lend(1, 0, Way::read), Op::step(2, 1, 5, one_cell(), Nil), Op::lend(3, 1, Way::write), Op::store_ref(3, 0), Op::load_ref(4, 3, Nil), Op::load_word(5, 0), Op::load_word(6, 2)]) == true { Refl() }
 
-        theorem agree_spoiled(): agree(2, [Op::lend(0, 0, Way::read), Op::lend(1, 1, Way::write), Op::store_ref(1, 0), Op::lend(2, 0, Way::write), Op::step(3, 2, 5, Nil), Op::store_word(3, 4)]) == true { Refl() }
+        theorem agree_spoiled(): agree(2, [Op::lend(0, 0, Way::read), Op::lend(1, 1, Way::write), Op::store_ref(1, 0), Op::lend(2, 0, Way::write), Op::step(3, 2, 5, one_cell(), Nil), Op::store_word(3, 4)]) == true { Refl() }
 
         // An `&mut` gives out an `&`, and takes it back by writing.
-        theorem agree_loan(): agree(1, [Op::lend(0, 0, Way::write), Op::same(1, 0, true), Op::step(2, 1, 5, Nil), Op::load_word(3, 0), Op::step(4, 0, 6, Nil), Op::store_word(4, 3)]) == true { Refl() }
+        theorem agree_loan(): agree(1, [Op::lend(0, 0, Way::write), Op::same(1, 0, true), Op::step(2, 1, 5, one_cell(), Nil), Op::load_word(3, 0), Op::step(4, 0, 6, one_cell(), Nil), Op::store_word(4, 3)]) == true { Refl() }
 
         // ### Calls
         // A routine starts with the table `start`, does `body`, and is called behind `os`. Then `more`
@@ -156,61 +156,61 @@ namespace Places {
         }
 
         // fn field(r: &mut Node) → &mut Node { &mut (*r).next }
-        theorem agree_field(): agree_call(1, [Op::lend(0, 0, Way::write)], Call::mk(0, [0], Nil, [(1, 1)]), |_| true, |_| true, starts_with(1)(0), [Op::lend(0, 0, Way::write), Op::step(1, 0, 5, Nil)], [Op::store_word(1, 1)]) == true { Refl() }
+        theorem agree_field(): agree_call(1, [Op::lend(0, 0, Way::write)], Call::mk(0, [0], Nil, Nil, [(1, 1)]), |_| true, |_| true, starts_with(1)(0), [Op::lend(0, 0, Way::write), Op::step(1, 0, 5, one_cell(), Nil)], [Op::store_word(1, 1)]) == true { Refl() }
 
         // fn set(r: &mut &mut Node, x: &mut Node) { *r = x }
-        theorem agree_set(): agree_call(2, [Op::lend(0, 0, Way::write), Op::lend(1, 1, Way::write)], Call::mk(0, [0], [1], Nil), |_| true, |_| true, starts_with(1)(1), [Op::lend(1, 0, Way::write), Op::store_ref(1, 0)], [Op::load_ref(2, 0, Nil)]) == true { Refl() }
+        theorem agree_set(): agree_call(2, [Op::lend(0, 0, Way::write), Op::lend(1, 1, Way::write)], Call::mk(0, [0], Nil, [1], Nil), |_| true, |_| true, starts_with(1)(1), [Op::lend(1, 0, Way::write), Op::store_ref(1, 0)], [Op::load_ref(2, 0, Nil)]) == true { Refl() }
 
         // Two references change places.
         // fn exchange(a, b: &mut &mut Node) { let x = *a; let y = *b; *a = y; *b = x }
-        theorem agree_swap_two(): agree_call(4, [Op::lend(0, 2, Way::write), Op::lend(1, 0, Way::write), Op::store_ref(1, 0), Op::lend(2, 3, Way::write), Op::lend(3, 1, Way::write), Op::store_ref(3, 2), Op::lend(4, 0, Way::write), Op::lend(5, 1, Way::write)], Call::mk(0, [4, 5], Nil, Nil), |_| true, |_| true, starts_with(2)(0), [Op::lend(0, 0, Way::write), Op::lend(1, 1, Way::write), Op::load_ref(2, 0, Nil), Op::load_ref(3, 1, Nil), Op::store_ref(0, 3), Op::store_ref(1, 2)], [Op::lend(6, 0, Way::write), Op::load_ref(7, 6, Nil), Op::lend(8, 1, Way::write), Op::load_ref(9, 8, Nil), Op::store_word(7, 7)]) == true { Refl() }
+        theorem agree_swap_two(): agree_call(4, [Op::lend(0, 2, Way::write), Op::lend(1, 0, Way::write), Op::store_ref(1, 0), Op::lend(2, 3, Way::write), Op::lend(3, 1, Way::write), Op::store_ref(3, 2), Op::lend(4, 0, Way::write), Op::lend(5, 1, Way::write)], Call::mk(0, [4, 5], Nil, Nil, Nil), |_| true, |_| true, starts_with(2)(0), [Op::lend(0, 0, Way::write), Op::lend(1, 1, Way::write), Op::load_ref(2, 0, Nil), Op::load_ref(3, 1, Nil), Op::store_ref(0, 3), Op::store_ref(1, 2)], [Op::lend(6, 0, Way::write), Op::load_ref(7, 6, Nil), Op::lend(8, 1, Way::write), Op::load_ref(9, 8, Nil), Op::store_word(7, 7)]) == true { Refl() }
 
         // The routine may have moved what lies below the place, so the place below it is gone.
-        theorem agree_unsteady(): agree_call(1, [Op::lend(0, 0, Way::write), Op::step(1, 0, 5, Nil), Op::same(2, 0, false)], Call::mk(0, [0], Nil, Nil), |_| true, |_| false, starts_with(1)(0), [Op::lend(0, 0, Way::write), Op::store_word(0, 0)], Nil) == true { Refl() }
+        theorem agree_unsteady(): agree_call(1, [Op::lend(0, 0, Way::write), Op::step(1, 0, 5, one_cell(), Nil), Op::same(2, 0, false)], Call::mk(0, [0], Nil, Nil, Nil), |_| true, |_| false, starts_with(1)(0), [Op::lend(0, 0, Way::write), Op::store_word(0, 0)], Nil) == true { Refl() }
 
-        theorem agree_steady(): agree_call(1, [Op::lend(0, 0, Way::write), Op::step(1, 0, 5, Nil), Op::step(2, 1, 3, Nil)], Call::mk(0, [2], Nil, Nil), |_| true, |_| true, starts_with(1)(0), [Op::lend(0, 0, Way::write), Op::store_word(0, 0)], [Op::lend(3, 0, Way::write)]) == true { Refl() }
+        theorem agree_steady(): agree_call(1, [Op::lend(0, 0, Way::write), Op::step(1, 0, 5, one_cell(), Nil), Op::step(2, 1, 3, one_cell(), Nil)], Call::mk(0, [2], Nil, Nil, Nil), |_| true, |_| true, starts_with(1)(0), [Op::lend(0, 0, Way::write), Op::store_word(0, 0)], [Op::lend(3, 0, Way::write)]) == true { Refl() }
 
         // What is passed comes back, or a place below it.
-        theorem agree_passed_back(): agree_call(2, [Op::lend(0, 0, Way::write), Op::lend(1, 1, Way::write), Op::step(2, 1, 5, Nil)], Call::mk(0, [0], [2], [(3, 1), (4, 2)]), |_| true, |_| true, starts_with(1)(1), [Op::step(1, 0, 3, Nil), Op::lend(2, 0, Way::write)], [Op::store_ref(4, 3), Op::load_ref(5, 0, Nil)]) == true { Refl() }
+        theorem agree_passed_back(): agree_call(2, [Op::lend(0, 0, Way::write), Op::lend(1, 1, Way::write), Op::step(2, 1, 5, one_cell(), Nil)], Call::mk(0, [0], Nil, [2], [(3, 1), (4, 2)]), |_| true, |_| true, starts_with(1)(1), [Op::step(1, 0, 3, one_cell(), Nil), Op::lend(2, 0, Way::write)], [Op::store_ref(4, 3), Op::load_ref(5, 0, Nil)]) == true { Refl() }
 
         // Two elements of one array, apart from each other.
-        theorem agree_two_results(): agree_call(1, [Op::lend(0, 0, Way::write), Op::step(1, 0, 0, Nil)], Call::mk(0, [1], Nil, [(2, 1), (3, 2)]), |_| true, |_| true, starts_with(1)(0), [Op::lend(0, 0, Way::write), Op::step(1, 0, 5, Nil), Op::step(2, 0, 6, [Name::reg(1)])], [Op::store_word(2, 2), Op::store_word(3, 2)]) == true { Refl() }
+        theorem agree_two_results(): agree_call(1, [Op::lend(0, 0, Way::write), Op::step(1, 0, 0, one_cell(), Nil)], Call::mk(0, [1], Nil, Nil, [(2, 1), (3, 2)]), |_| true, |_| true, starts_with(1)(0), [Op::lend(0, 0, Way::write), Op::step(1, 0, 5, one_cell(), Nil), Op::step(2, 0, 6, one_cell(), [Name::reg(1)])], [Op::store_word(2, 2), Op::store_word(3, 2)]) == true { Refl() }
 
         // The place that is lent was read from an owner, and may lie in either of two.
-        theorem agree_below_two(): agree_call(3, [Op::lend(0, 0, Way::write), Op::lend(1, 1, Way::write), Op::store_ref(0, 1), Op::load_ref(2, 0, Nil), Op::lend(3, 2, Way::write)], Call::mk(0, [2], [3], [(4, 1)]), |_| true, |_| true, starts_with(1)(1), [Op::lend(1, 0, Way::write), Op::store_ref(1, 0)], [Op::load_ref(5, 4, Nil)]) == true { Refl() }
+        theorem agree_below_two(): agree_call(3, [Op::lend(0, 0, Way::write), Op::lend(1, 1, Way::write), Op::store_ref(0, 1), Op::load_ref(2, 0, Nil), Op::lend(3, 2, Way::write)], Call::mk(0, [2], Nil, [3], [(4, 1)]), |_| true, |_| true, starts_with(1)(1), [Op::lend(1, 0, Way::write), Op::store_ref(1, 0)], [Op::load_ref(5, 4, Nil)]) == true { Refl() }
 
         // One place is left in two owners.
-        theorem agree_stored_two(): agree_call(3, [Op::lend(0, 0, Way::write), Op::lend(1, 1, Way::write), Op::lend(2, 2, Way::write)], Call::mk(0, [0, 1], [2], Nil), |_| true, |_| true, starts_with(2)(1), [Op::lend(1, 0, Way::write), Op::store_ref(1, 0), Op::load_ref(2, 1, Nil), Op::lend(3, 1, Way::write), Op::store_ref(3, 2)], Nil) == true { Refl() }
+        theorem agree_stored_two(): agree_call(3, [Op::lend(0, 0, Way::write), Op::lend(1, 1, Way::write), Op::lend(2, 2, Way::write)], Call::mk(0, [0, 1], Nil, [2], Nil), |_| true, |_| true, starts_with(2)(1), [Op::lend(1, 0, Way::write), Op::store_ref(1, 0), Op::load_ref(2, 1, Nil), Op::lend(3, 1, Way::write), Op::store_ref(3, 2)], Nil) == true { Refl() }
 
         // The routine stores a place and then uses the one that it was taken from. What our owner
         // holds has ended.
-        theorem agree_ended_inside(): agree_call(2, [Op::lend(0, 0, Way::write), Op::lend(1, 1, Way::write)], Call::mk(0, [0], [1], Nil), |_| true, |_| true, starts_with(1)(1), [Op::lend(1, 0, Way::write), Op::same(2, 0, false), Op::store_ref(1, 2), Op::store_word(0, 0)], Nil) == true { Refl() }
+        theorem agree_ended_inside(): agree_call(2, [Op::lend(0, 0, Way::write), Op::lend(1, 1, Way::write)], Call::mk(0, [0], Nil, [1], Nil), |_| true, |_| true, starts_with(1)(1), [Op::lend(1, 0, Way::write), Op::same(2, 0, false), Op::store_ref(1, 2), Op::store_word(0, 0)], Nil) == true { Refl() }
 
         // A call uses what is passed, so a place below that ends.
-        theorem agree_passed_ends(): agree_call(2, [Op::lend(0, 0, Way::write), Op::lend(1, 1, Way::write), Op::step(2, 1, 5, Nil)], Call::mk(0, [0], [1], [(3, 0)]), |_| true, |_| true, starts_with(1)(1), Nil, Nil) == true { Refl() }
+        theorem agree_passed_ends(): agree_call(2, [Op::lend(0, 0, Way::write), Op::lend(1, 1, Way::write), Op::step(2, 1, 5, one_cell(), Nil)], Call::mk(0, [0], Nil, [1], [(3, 0)]), |_| true, |_| true, starts_with(1)(1), Nil, Nil) == true { Refl() }
 
         // A call uses the owners in which the lent place may lie, so what was read from them ends.
-        theorem agree_owner_ends(): agree_call(2, [Op::lend(0, 0, Way::write), Op::lend(1, 1, Way::write), Op::store_ref(0, 1), Op::lend(2, 0, Way::write), Op::load_ref(3, 2, Nil), Op::lend(4, 0, Way::write)], Call::mk(0, [4], Nil, Nil), |_| true, |_| true, starts_with(1)(0), [Op::lend(0, 0, Way::write)], Nil) == true { Refl() }
+        theorem agree_owner_ends(): agree_call(2, [Op::lend(0, 0, Way::write), Op::lend(1, 1, Way::write), Op::store_ref(0, 1), Op::lend(2, 0, Way::write), Op::load_ref(3, 2, Nil), Op::lend(4, 0, Way::write)], Call::mk(0, [4], Nil, Nil, Nil), |_| true, |_| true, starts_with(1)(0), [Op::lend(0, 0, Way::write)], Nil) == true { Refl() }
 
         // The result was read from an owner. Reading it again ends the result.
-        theorem agree_loaded_then(): agree_call(2, [Op::lend(0, 0, Way::write), Op::lend(1, 1, Way::write), Op::store_ref(0, 1), Op::lend(2, 0, Way::write)], Call::mk(0, [2], Nil, [(3, 1)]), |_| true, |_| true, starts_with(1)(0), [Op::lend(0, 0, Way::write), Op::load_ref(1, 0, Nil)], [Op::lend(4, 0, Way::write), Op::load_ref(5, 4, Nil)]) == true { Refl() }
+        theorem agree_loaded_then(): agree_call(2, [Op::lend(0, 0, Way::write), Op::lend(1, 1, Way::write), Op::store_ref(0, 1), Op::lend(2, 0, Way::write)], Call::mk(0, [2], Nil, Nil, [(3, 1)]), |_| true, |_| true, starts_with(1)(0), [Op::lend(0, 0, Way::write), Op::load_ref(1, 0, Nil)], [Op::lend(4, 0, Way::write), Op::load_ref(5, 4, Nil)]) == true { Refl() }
 
         // The routine stores `x`, and returns what it reads back. Using that leaves the owner alone.
-        theorem agree_read_back(): agree_call(2, [Op::lend(0, 0, Way::write), Op::lend(1, 1, Way::write)], Call::mk(0, [0], [1], [(2, 3)]), |_| true, |_| true, starts_with(1)(1), [Op::lend(1, 0, Way::write), Op::store_ref(1, 0), Op::lend(2, 0, Way::write), Op::load_ref(3, 2, Nil)], [Op::store_word(2, 2)]) == true { Refl() }
+        theorem agree_read_back(): agree_call(2, [Op::lend(0, 0, Way::write), Op::lend(1, 1, Way::write)], Call::mk(0, [0], Nil, [1], [(2, 3)]), |_| true, |_| true, starts_with(1)(1), [Op::lend(1, 0, Way::write), Op::store_ref(1, 0), Op::lend(2, 0, Way::write), Op::load_ref(3, 2, Nil)], [Op::store_word(2, 2)]) == true { Refl() }
 
         // It stores a place taken from `x`, and returns `x`. Using the owner leaves `x` alone.
-        theorem agree_parent_back(): agree_call(2, [Op::lend(0, 0, Way::write), Op::lend(1, 1, Way::write)], Call::mk(0, [0], [1], [(2, 0)]), |_| true, |_| true, starts_with(1)(1), [Op::lend(1, 0, Way::write), Op::same(2, 0, false), Op::store_ref(1, 2)], [Op::lend(3, 0, Way::write), Op::load_ref(4, 3, Nil), Op::store_word(4, 4)]) == true { Refl() }
+        theorem agree_parent_back(): agree_call(2, [Op::lend(0, 0, Way::write), Op::lend(1, 1, Way::write)], Call::mk(0, [0], Nil, [1], [(2, 0)]), |_| true, |_| true, starts_with(1)(1), [Op::lend(1, 0, Way::write), Op::same(2, 0, false), Op::store_ref(1, 2)], [Op::lend(3, 0, Way::write), Op::load_ref(4, 3, Nil), Op::store_word(4, 4)]) == true { Refl() }
 
         // The same with an owner that goes along, as the whole check wants it: `x` lies in the owner 1.
         // fn set(r: &mut &mut{ys} Node, x: &mut{ys} Node) { *r = x }
         theorem agree_along(): {
             let x = [Near::mk(1, Says::mk(Know::nothing, Know::apart, false, false, false))];
             let start = enter(2, start_rows(2), Use::none, true, true, Kind::writes, x, [Source::name(Name::reg(0))]);
-            agree_call(2, [Op::lend(0, 1, Way::write), Op::step(1, 0, 3, Nil), Op::lend(2, 0, Way::write), Op::lend(3, 1, Way::along)], Call::mk(0, [2, 3], [1], Nil), |j| same(j, 0), |_| true, start, [Op::lend(1, 0, Way::write), Op::store_ref(1, 0)], [Op::lend(4, 0, Way::write), Op::load_ref(5, 4, Nil), Op::store_word(5, 5)])
+            agree_call(2, [Op::lend(0, 1, Way::write), Op::step(1, 0, 3, one_cell(), Nil), Op::lend(2, 0, Way::write), Op::lend(3, 1, Way::along)], Call::mk(0, [2, 3], Nil, [1], Nil), |j| same(j, 0), |_| true, start, [Op::lend(1, 0, Way::write), Op::store_ref(1, 0)], [Op::lend(4, 0, Way::write), Op::load_ref(5, 4, Nil), Op::store_word(5, 5)])
         } == true { Refl() }
 
         // One owner is lent twice, both times for reading. The result may be either.
-        theorem agree_twice(): agree_call(1, [Op::lend(0, 0, Way::read), Op::lend(1, 0, Way::read)], Call::mk(0, [0, 1], Nil, [(2, 1)]), |_| true, |_| true, starts_with(2)(0), [Op::lend(0, 0, Way::read), Op::step(1, 0, 5, Nil)], [Op::load_word(3, 2), Op::load_word(4, 1)]) == true { Refl() }
+        theorem agree_twice(): agree_call(1, [Op::lend(0, 0, Way::read), Op::lend(1, 0, Way::read)], Call::mk(0, [0, 1], Nil, Nil, [(2, 1)]), |_| true, |_| true, starts_with(2)(0), [Op::lend(0, 0, Way::read), Op::step(1, 0, 5, one_cell(), Nil)], [Op::load_word(3, 2), Op::load_word(4, 1)]) == true { Refl() }
 
         // if c { yes } else { no }
         // Both ways make the same number of names, and each goes on as the same one in both.
@@ -223,10 +223,10 @@ namespace Places {
         }
 
         // let r = if c { &mut xs[5] } else { &mut ys[6] };
-        theorem agree_either(): agree_ways(2, [Op::lend(0, 0, Way::write), Op::lend(1, 1, Way::write)], [Op::step(2, 0, 5, Nil)], [Op::step(2, 1, 6, Nil)]) == true { Refl() }
+        theorem agree_either(): agree_ways(2, [Op::lend(0, 0, Way::write), Op::lend(1, 1, Way::write)], [Op::step(2, 0, 5, one_cell(), Nil)], [Op::step(2, 1, 6, one_cell(), Nil)]) == true { Refl() }
 
         // A place is stored in one way only.
-        theorem agree_one_way(): agree_ways(2, [Op::lend(0, 0, Way::write), Op::lend(1, 1, Way::write), Op::step(2, 1, 5, Nil)], [Op::store_ref(0, 2)], Nil) == true { Refl() }
+        theorem agree_one_way(): agree_ways(2, [Op::lend(0, 0, Way::write), Op::lend(1, 1, Way::write), Op::step(2, 1, 5, one_cell(), Nil)], [Op::store_ref(0, 2)], Nil) == true { Refl() }
 
         // Each way stores another place, and what is stored is read behind them.
         theorem agree_two_stores(): agree_ways(3, [Op::lend(0, 0, Way::write), Op::lend(1, 1, Way::write), Op::lend(2, 2, Way::write)], [Op::store_ref(0, 1), Op::load_ref(3, 0, Nil)], [Op::store_ref(0, 2), Op::load_ref(3, 0, Nil)]) == true { Refl() }
