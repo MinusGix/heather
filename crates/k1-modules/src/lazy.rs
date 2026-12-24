@@ -644,18 +644,42 @@ impl Client<'_> {
     /// Elaborate an edit against the pinned imports. Returns the number of
     /// imported slots in the checking arena. No segment is published.
     pub fn check(&self, source: &str) -> Result<usize> {
+        Ok(self.compile(source)?.0.touched.map_or(self.index.slots.len(), |t| t.len()))
+    }
+
+    /// The same, and keep what came out.
+    pub fn elaborate(&self, source: &str) -> Result<Elaborated<'_>> {
+        let (out, module) = self.compile(source)?;
+        Ok(Elaborated { output: out.output, module, imports: self.index.slots })
+    }
+
+    fn compile(&self, source: &str) -> Result<(Compiled, Module)> {
         let unit = Unit::parse_in(source, self.index.slots)?;
         if unit.imports != self.original.imports || unit.filters != self.original.filters {
             return Err(invalid("imports changed"))
         }
         let crew = Crew::new(1);
         let _busy = crew.at_work();
-        let (out, _) = if unit.derives.is_empty() && let Ok(result) = self.index.compile(&crew, &self.name, &unit) {
-            result
-        } else {
-            compile_full(&self.name, &unit, self.index.deps, self.index.slots, None, self.index.view, self.index.scope)?
-        };
-        Ok(out.touched.map_or(self.index.slots.len(), |t| t.len()))
+        if unit.derives.is_empty() && let Ok(result) = self.index.compile(&crew, &self.name, &unit) { return Ok(result) }
+        compile_full(&self.name, &unit, self.index.deps, self.index.slots, None, self.index.view, self.index.scope)
+    }
+}
+
+/// The declarations of a source that no segment has, to look at and compute with.
+pub struct Elaborated<'a> { output: Output, module: Module, imports: &'a [Symbol] }
+
+impl Elaborated<'_> {
+    /// The body of declaration `i`, if it is a definition.
+    pub fn body(&self, i: usize) -> Option<&Expr> {
+        match self.output.get(i)? { (Decl::Def { body, .. }, _) => Some(body), _ => None }
+    }
+
+    /// The imported declaration that a constant is.
+    pub fn import(&self, id: u32) -> Option<&Symbol> { self.imports.get(id as usize) }
+
+    /// What declaration `i` computes to, as far as its outermost constructor.
+    pub fn value(&mut self, i: usize, fuel: &mut k::Fuel) -> k::Result<Expr> {
+        self.module.evaluate((self.imports.len() + i) as u32, fuel)
     }
 }
 

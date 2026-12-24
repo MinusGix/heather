@@ -76,7 +76,7 @@ number, true or false, or a list of numbers such as 10,20,12.
     },
     Page {
         name: "build",
-        summary: "Compile functions to a C-callable object",
+        summary: "Compile functions to an object file for C",
         text: "heather build [options]
        heather build <file.hthr> --export <fn>... --obj <out.o> [options]
 
@@ -87,10 +87,21 @@ target/<name>.o, with a C header beside it:
   exports = [\"main::sum\"]
 
   --export <fn>      Function to export. Repeat for several
-  --obj <file>       Object file to write
+  --obj <file>       Object file to write, for Linux on x86-64
   --header <file>    Also write a C header
-  --emit-c <file>    Also write the generated C
+  --proof <file>     Also write the proof about the object file, as a module
+                     that `heather check` can check again
   --root <dir>       Import root (default: as for `heather check`)
+  --cache <dir>      Keep checked modules here (default: as for `heather check`)
+
+Functions on machine words, Bool and lists of words, such as u64 and List<u8>,
+get machine code that is proved to do what they say. If one can't be compiled
+yet, nothing is written, and the message says why.
+
+Functions on Nat still go through a C compiler, which nothing proves. The
+output says so. These options ask for that way:
+
+  --emit-c <file>    Also write the generated C
   --opt <level>      0, 1, 2 (default), 3 or s
   --target <triple>  Passed to a compiler that supports --target=
 

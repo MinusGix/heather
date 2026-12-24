@@ -16,7 +16,7 @@ mod nominal;
 mod lazy;
 mod symbol;
 pub use symbol::Symbol;
-pub use lazy::{Client, Statements};
+pub use lazy::{Client, Elaborated, Statements};
 pub use heather_elab_v2_arena::registry;
 mod registry_cache;
 use heather_elab_v2_arena::sha;
