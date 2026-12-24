@@ -8,7 +8,7 @@ use super::*;
 /// The library's names, by the module that declares them.
 const PLACES: Listed = &[
     ("native::table", &["Table::mk", "Tree::one", "Tree::node", "Items::none", "Items::more", "Table::empty", "Table::of_list", "Table::push_all"]),
-    ("native::value", &["Width::w8", "Width::w16", "Width::w32", "Width::w64", "Ty", "Ty::word", "Ty::bit", "Ty::buffer", "Ty::lanes", "LaneTy::word", "Val", "Value", "Value::mk", "Vals", "bits"]),
+    ("native::value", &["Width::w8", "Width::w16", "Width::w32", "Width::w64", "Ty", "Ty::word", "Ty::bit", "Ty::buffer", "Ty::lanes", "LaneTy::word", "LaneTy::bit", "Val", "Value", "Value::mk", "Vals", "bits"]),
     ("native::scope", &["Place", "Places", "Place::mk", "Env", "no_values", "push_vals"]),
     ("native::op", &["Op::word", "Op::flag", "Op::data", "gives"]),
     ("native::code", &["In::here", "In::there", "Left", "route", "Routine::mk", "Code::jump", "Code::set", "Code::branch", "Code::block",
@@ -24,6 +24,9 @@ const PLACES: Listed = &[
     ("native::forms", &["Form::word", "Form::flag", "Form::data", "Form::limit", "Form::widened"]),
     ("std::core::pair", &["Pair", "Pair::mk", "Pair::fst", "Pair::snd"]),
     ("std::data::lanes::core", &["Lanes", "Lanes::all", "Lanes::each", "Lanes::both", "Lanes::together"]),
+    ("std::data::lanes::apart", &["Lanes::apart::same_one", "Lanes::apart::first_of_two", "Lanes::apart::second_of_two", "Lanes::apart::known_of_one", "Lanes::apart::known_of_two",
+        "Lanes::apart::named_one", "Lanes::apart::named_two",
+        "Lanes::apart::one_of_one", "Lanes::apart::two_of_one", "Lanes::apart::one_of_two", "Lanes::apart::two_of_two"]),
 ];
 
 /// The names for a goal `Guard(…)`. Without them there is no such goal.
@@ -82,7 +85,13 @@ pub(super) struct Exp { pub head: Src, pub args: Vec<Src> }
 pub(super) struct Fun { pub f: Local, pub level: usize }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) enum Ty { Word(Width), Bit, Buffer(Width), Lanes(u64, Width) }
+pub(super) enum Ty { Word(Width), Bit, Buffer(Width), Lanes(u64, Width), Answers(u64) }
+
+impl Ty {
+    /// Lanes of words, or of the bits that comparing these gives.
+    pub fn has_lanes(self) -> bool { matches!(self, Self::Lanes(..) | Self::Answers(_)) }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum Width { W8, W16, W32, W64 }
 
@@ -515,6 +524,7 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
                 let lane = self.call("LaneTy::word", &[w])?;
                 self.call("Ty::lanes", &[n, lane])
             }
+            Ty::Answers(n) => { let (n, lane) = (self.number(n as usize)?, self.global("LaneTy::bit")?); self.call("Ty::lanes", &[n, lane]) }
         }
     }
 

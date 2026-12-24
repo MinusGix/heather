@@ -77,7 +77,7 @@ impl Reader<'_, '_, '_> {
         let count = shape.params.len();
         let types = shape.params.iter().enumerate().map(|(i, &ty)| (ty, count - i, &shape.uses[i])).chain(shape.ways.iter().map(|way| (shape.result, 0, way)));
         for (ty, by, places) in types {
-            if places.iter().any(|t| matches!(t, Ty::Lanes(..))) {
+            if places.iter().any(|t| t.has_lanes()) {
                 let ty = self.t.shift(ty, by)?;
                 return self.refuse(ty, "a function that is called can't take or give lanes yet. One that is only used by others needs no code of its own: it becomes a part of theirs")
             }

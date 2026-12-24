@@ -17,6 +17,7 @@ use std::rc::Rc;
 mod choice;
 mod forms;
 mod guard;
+mod lanes;
 mod native;
 mod rule;
 mod terms;
@@ -101,6 +102,8 @@ struct Reader<'e, 'a, 'b> {
     recursion: Option<native::Recursion>,
     /// How a choice of each type is held.
     choices_kept: HashMap<Local, Option<Rc<choice::Kept>>>,
+    /// The functions that are done to all lanes at once, when they are asked for.
+    lane_functions: Option<Rc<Vec<lanes::Done>>>,
     /// For messages: the function that `read` was called for, and what is read.
     root: Option<u32>,
     spot: Option<Rc<Spot>>,
@@ -162,7 +165,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let (boolean, list, word, to_nat) = (t.known("Bool")?, t.known("List")?, t.known("BitVec")?, t.known("BitVec::toNat")?);
         let (no_case, lanes) = (t.known("false_elim")?, t.id("Lanes"));
         let mut reader = Self { t, known: HashMap::default(), log: vec![], placed: vec![], rules: HashMap::default(), natives: HashMap::default(),
-            called: vec![], facts: vec![], recursion: None, choices_kept: HashMap::default(), root: None, spot: None, deep: 0, boolean, list, word, lanes, to_nat, no_case };
+            called: vec![], facts: vec![], recursion: None, choices_kept: HashMap::default(), lane_functions: None, root: None, spot: None, deep: 0, boolean, list, word, lanes, to_nat, no_case };
         reader.load()?;
         Ok(reader)
     }
@@ -241,6 +244,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             // They fill one vector register or more.
             match (self.machine(args[0])?, self.literal(args[1])?) {
                 (Some(Ty::Word(w)), Some(n)) if n > 0 && n % (128 / w.bits()) == 0 => Some(Ty::Lanes(n, w)),
+                (Some(Ty::Bit), Some(n)) if n > 0 => Some(Ty::Answers(n)),
                 _ => None,
             }
         } else { None })
@@ -472,7 +476,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         if e.args.iter().chain([&e.head]).any(|s| self.t.is_open(s)) { return Ok(None) }
         let Some(t) = self.machine(ty)? else { return Ok(None) };
         // Lanes come from a word or a buffer, which can be the constant.
-        if matches!(t, Ty::Lanes(..)) { return Ok(None) }
+        if t.has_lanes() { return Ok(None) }
         let x = self.t.whole(e)?;
         if !self.t.el.a.is_closed(x) { return Ok(None) }
         let x = if t == Ty::Bit { self.decided(x)?.unwrap_or(x) } else { x };
@@ -508,7 +512,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 let small = self.small_data()?;
                 ("Form::data", vec![self.t.width(w)?, x, small])
             }
-            Ty::Lanes(..) => return self.refuse(x, "this puts lanes together one by one, and there is no operation for that. Use `Lanes::all` for one word in every lane, or `Lanes::load` for words of a buffer"),
+            Ty::Lanes(..) | Ty::Answers(_) => return self.refuse(x, "this puts lanes together one by one, and there is no operation for that. Use `Lanes::all` for one word in every lane, or `Lanes::load` for words of a buffer"),
         };
         let op = match t { Ty::Bit => "Op::flag", Ty::Word(_) => "Op::word", _ => "Op::data" };
         let op = self.t.call(op, &args[..args.len().min(2)])?;
@@ -566,7 +570,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                     // `true`, or a list or word whose parts are written out.
                     let args = fields.iter().map(|f| self.t.term(f)).collect::<Result<Vec<_>>>()?;
                     let x = self.t.apply(x, &args)?;
-                    if self.t.el.a.is_closed(x) || matches!(t, Ty::Lanes(..)) { return self.constant_of(x, t, line) }
+                    if self.t.el.a.is_closed(x) || t.has_lanes() { return self.constant_of(x, t, line) }
                     return self.refuse(x, "this builds a buffer or word one piece at a time")
                 }
                 let N::Global(id, ls) = self.t.el.a.get(head) else {

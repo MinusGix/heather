@@ -1,0 +1,52 @@
+// What SSE2 does with lanes in another way than a program says it, for one word.
+//
+// `lanes_forms` has the same for all lanes. These are apart, since who imports it needn't see what
+// `bv_decide` brings along.
+import std::core;
+import std::data::bitvec::core;
+import std::num::operators;
+import std::tactic::bv_decide;
+import self::value;
+
+namespace Native {
+    namespace Form {
+        fn top_bit(w: Width) → BitVec(bits(w)) { BitVec::ofNat(pow(2, bits(w) - 1)) }
+
+        // SSE2 compares only with a sign. With the top bit of both sides turned over, that is the order without one.
+        theorem turned_over(w: Width, x, y: BitVec(bits(w))): BitVec::unsigned_lt_bit(x, y) == BitVec::signed_lt_bit(BitVec::bxor(x, top_bit(w)), BitVec::bxor(y, top_bit(w))) {
+            match w generalizing (x, y) {
+                w8 => by bv_decide,
+                w16 => by bv_decide,
+                w32 => by bv_decide,
+                w64 => by bv_decide
+            }
+        }
+
+        theorem at_most(w: Width, x, y: BitVec(bits(w))): BitVec::unsigned_le_bit(x, y) == Bool::not(BitVec::unsigned_lt_bit(y, x)) {
+            match w generalizing (x, y) {
+                w8 => by bv_decide,
+                w16 => by bv_decide,
+                w32 => by bv_decide,
+                w64 => by bv_decide
+            }
+        }
+
+        theorem complement_is(w: Width, x: BitVec(bits(w))): BitVec::complement(x) == BitVec::bxor(x, BitVec::all_ones()) {
+            match w generalizing (x) {
+                w8 => by bv_decide,
+                w16 => by bv_decide,
+                w32 => by bv_decide,
+                w64 => by bv_decide
+            }
+        }
+
+        theorem neg_is(w: Width, x: BitVec(bits(w))): BitVec::neg(x) == BitVec::sub(BitVec::ofNat(0), x) {
+            match w generalizing (x) {
+                w8 => by bv_decide,
+                w16 => by bv_decide,
+                w32 => by bv_decide,
+                w64 => by bv_decide
+            }
+        }
+    }
+}
