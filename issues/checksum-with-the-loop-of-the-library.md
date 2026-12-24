@@ -22,10 +22,12 @@ theorem checksum_is_the_loop(xs: List<u32>, fits: len(xs) < pow(2, 64)): checksu
 
 `Lanes::fold_list` with `Lanes::fold_list_same` is the same without `fits`.
 
+`checksum` in the race is this now, and the loop written by hand is next to it as [`checksum_by_hand`](../bench/programs/checksum_by_hand/checksum_by_hand.hthr).
+
 ## What the compiler lacks
 
-- `Lanes::each_by`: "`read` can't make code for `|x: u32| x`: no instruction does this with all lanes at once". It needs none: the lanes stay as they are.
-- `Lanes::fold_list`: it counts rounds with `len(xs) / 16` in ℕ. The reader can take `each_by` for it, since a list in memory has a length that fits.
+- *Done:* `Lanes::each_by` with a map that changes nothing. The lanes stay as they are.
+- `Lanes::fold_list`: it counts rounds with `len(xs) / 16` in ℕ, and isn't read. The reader can take `each_by` for it, since a list in memory has a length that fits.
 
 ## Where it should end
 
@@ -47,3 +49,7 @@ What still stands between this proof and one line for each round:
 ## Done when
 
 `checksum` is written with the library's loop and is as fast as now, and no proof in `lib/std/data/lanes` or `bench/` names an instance that Heather can find.
+
+## Log
+
+- 2026-12-24: checksum in the race is the one line with Lanes::each_by, and its proof is one line. It takes 1.05 instructions for a word, and the loop by hand 0.98. Left: the time next to the loop by hand measured with nothing else running, Lanes::fold_list, and the four small things in the proof by hand.
