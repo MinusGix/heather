@@ -5,9 +5,9 @@ import std::num::nat;
 import std::num::nat::{ same };
 import std::data::list::list;
 import native::table;
-import self::rules;
-import self::table;
-import self::check;
+import native::owning::rules;
+import native::owning::table;
+import native::owning::check;
 
 namespace Places {
     namespace Short {

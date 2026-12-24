@@ -6,10 +6,10 @@ import std::num::nat;
 import std::num::nat::{ same, leb, sub };
 import std::data::list::list;
 import native::table;
-import self::rules;
-import self::rules_right;
-import self::table;
-import self::check;
+import native::owning::rules;
+import native::owning::proofs::rules_right;
+import native::owning::table;
+import native::owning::check;
 import self::programs;
 
 namespace Places {

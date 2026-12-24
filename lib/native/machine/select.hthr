@@ -443,6 +443,7 @@ namespace Native {
         match t {
             word(_) => Desc::word(Arg::at_(base)),
             bit => Desc::held(Arg::at_(base)),
+            owning(_) => Desc::gone,
             buffer(_) => Desc::buffer(Buf::mk(Arg::at_(base), Arg::at_(base + 1), first_area(areas), version_of(now, first_area(areas)))),
             thing(k) => Desc::thing(k, version_of(now, Lent::area(k)))
         }
@@ -510,6 +511,7 @@ namespace Native {
                         let r := more(later, base + 1, x.next);
                         Sent::mk(and_then(is_bit(at_(0)), r.ok), append(x.code, r.code), Cons((base, x.arg), r.moves), r.next)
                     },
+                    owning(_) => Sent::mk(false, Nil, Nil, n),
                     buffer(_) => {
                         let b := buf_of(at_(0));
                         let r := more(later, base + 2, n);
