@@ -63,13 +63,7 @@ impl Reader<'_, '_, '_> {
         for table in ["native", "spec"] { self.t.el.module.reads.borrow_mut().record_table(table); }
         let ids = self.t.el.module.registrations.native.clone();
         for id in ids {
-            let ls = vec![0; self.t.el.module.arity(id).into()];
-            let ls = self.t.el.a.levels.list(ls)?;
-            let ty = self.t.el.module.db.borrow().decl_type(id).map_err(|_| "invalid rule")?;
-            let ty = self.t.el.a.import(self.t.el.module, ty, ls, 0)?;
-            let mut ty = self.t.copy(ty)?;
-            let mut domains = vec![];
-            while let N::Pi(a, b) = self.t.el.a.get(ty) { domains.push(a); ty = b; }
+            let (domains, ty) = self.statement(id)?;
             let opened = if matches!(self.t.el.a.get(ty), N::Id(..)) || !domains.is_empty() { ty } else { self.t.whnf(ty)? };
             let (head, args) = self.t.el.a.head_args(opened);
             let native = self.t.id("NativeCode");
@@ -86,6 +80,33 @@ impl Reader<'_, '_, '_> {
         // One operation is better than an equation that says how to do without.
         for rules in self.rules.values_mut() { rules.sort_by_key(|r| (matches!(r.does, Does::Same { .. }), r.id)); }
         Ok(())
+    }
+
+    /// What a theorem takes, and what it says about that.
+    fn statement(&mut self, id: u32) -> Result<(Vec<Local>, Local)> {
+        let ls = vec![0; self.t.el.module.arity(id).into()];
+        let ls = self.t.el.a.levels.list(ls)?;
+        let ty = self.t.el.module.db.borrow().decl_type(id).map_err(|_| "invalid rule")?;
+        let ty = self.t.el.a.import(self.t.el.module, ty, ls, 0)?;
+        let mut ty = self.t.copy(ty)?;
+        let mut domains = vec![];
+        while let N::Pi(a, b) = self.t.el.a.get(ty) { domains.push(a); ty = b; }
+        Ok((domains, ty))
+    }
+
+    /// A pattern alone, with as many parameters.
+    pub(super) fn pattern(id: u32, count: usize, x: Local) -> Rule {
+        let binders = (0..count).map(|_| Binder { ty: Local::NAT, kind: Kind::Plain }).collect();
+        Rule { id, head: id, binders, args: vec![x], does: Does::Same { ty: Local::NAT, e: x, f: x, both: false } }
+    }
+
+    /// An equation that isn't registered, since the reader says itself where it applies.
+    pub(super) fn named_rule(&mut self, name: &'static str) -> Result<Rc<Rule>> {
+        let id = self.t.id(name);
+        let (domains, ty) = self.statement(id)?;
+        let (head, args) = self.t.el.a.head_args(ty);
+        let Some((_, rule)) = self.rule(id, domains, head, &args)? else { return Err(err(format!("`read`: `{name}` isn't an equation"))) };
+        Ok(Rc::new(rule))
     }
 
     fn rule(&mut self, id: u32, domains: Vec<Local>, head: N, args: &[Local]) -> Result<Option<(u32, Rule)>> {
@@ -398,7 +419,11 @@ impl Reader<'_, '_, '_> {
         if id == self.t.id("Ty::bit") { return Ok(Ty::Bit) }
         if id == self.t.id("Ty::lanes") {
             let lane = self.t.whnf(args[1])?;
-            let (_, of) = self.t.el.a.head_args(lane);
+            let (head, of) = self.t.el.a.head_args(lane);
+            if matches!(head, N::Global(id, _) if id == self.t.id("LaneTy::bit")) {
+                let Some(n) = self.literal(args[0])? else { return Err(err("`read`: a rule's lanes aren't fixed")) };
+                return Ok(Ty::Answers(n))
+            }
             let w = match of[..] { [w] => { let w = self.t.call("bits", &[w])?; self.width(w)? } _ => None };
             let (Some(n), Some(w)) = (self.literal(args[0])?, w) else { return Err(err("`read`: a rule's lanes aren't fixed")) };
             return Ok(Ty::Lanes(n, w))

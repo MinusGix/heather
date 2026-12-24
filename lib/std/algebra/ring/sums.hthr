@@ -1,4 +1,4 @@
-// Finite sums in a ring. `∑ i < n, f(i)` is `f(0) + … + f(n - 1)`.
+// Finite sums. `∑ i < n, f(i)` is `f(0) + … + f(n - 1)`.
 //
 // What holds for any commutative operation is in big_operator.hthr, and
 // `monoid` says that `+` is one.
@@ -21,7 +21,7 @@ fn AddCommMonoid::monoid<K: AddCommMonoid> → CommMonoidRel<K>(K.same, K.add) {
     }
 }
 
-namespace Semiring<K: Semiring> {
+namespace AddCommMonoid<K: AddCommMonoid> {
     theorem sum_congr(n: Nat, { f, g: Nat → K }, h: ∀ i < n, f(i) ≈ g(i)): ∑ i < n, f(i) ≈ ∑ i < n, g(i) {
         range_cong(K.same, K.add, K.monoid.monoid, n, f, g, h)
     }
@@ -51,7 +51,9 @@ namespace Semiring<K: Semiring> {
     theorem sum_swap(m, n: Nat, f: Nat → Nat → K): ∑ i < m, K.sum(n, f(i)) ≈ ∑ j < n, ∑ i < m, f(i, j) {
         range_swap(K.same, K.add, K.monoid, m, n, f)
     }
+}
 
+namespace Semiring<K: Semiring> {
     theorem mul_sum(c: K, n: Nat, f: Nat → K): c * ∑ i < n, f(i) ≈ ∑ i < n, c * f(i) {
         match n {
             0 => K.mul_zero(c),
@@ -81,4 +83,4 @@ namespace Semiring<K: Semiring> {
     }
 }
 
-register rw Semiring::sum_congr;
+register rw AddCommMonoid::sum_congr;

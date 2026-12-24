@@ -37,4 +37,4 @@ Tracked in `docs/library/surface-plan.md`.
 
 ## Log
 
-- 2026-12-24: `m + 1` as `Succ(m)` also matters in types: `Matrix<m + 1, 2, K>` is refused where `Matrix<Succ(m), 2, K>` is expected, and `Matrix<1 + m, 2, K>` fits. With the change, all three are one type.
+- 2026-12-24: `m + 1` as `Succ(m)` also matters in types: `Matrix<K, m + 1, 2>` is refused where `Matrix<K, Succ(m), 2>` is expected, and `Matrix<K, 1 + m, 2>` fits. With the change, all three are one type.

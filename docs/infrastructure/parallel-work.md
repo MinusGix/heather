@@ -69,4 +69,5 @@ A library thread first finishes one file for Minus to read. The others are writt
 ## A branch is ready
 
 when current `master` is merged into it, the full `scripts/test` has run on that commit, and the message of the commit says so with the counts. If something fails, say
-whether master has it too, and how you know.
+whether master has it too, and how you know. Then run `scripts/try-merge`: it merges your commit into today's `claude/next` in a checkout of its own, checks `lib/`
+and runs the tests that branches break for each other. Say in your message which commit of `claude/next` that was.
