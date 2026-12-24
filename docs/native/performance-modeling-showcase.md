@@ -4,7 +4,7 @@ Last updated: **2026-12-14**. Companion design & planning docs:
 [`performance-models-design.md`](performance-models-design.md) (layered model architecture),
 [`optimizer-design.md`](optimizer-design.md) (plan-replayer architecture),
 [`perf-and-optimizer-next-areas.md`](perf-and-optimizer-next-areas.md) (prioritized next frontiers), and
-[`native-benchmarking.md`](native-benchmarking.md) (linked & kernel microbench harnesses).
+[`native-benchmarking.md`](../archive/native-benchmarking.md) (the harnesses of the compiler before K1).
 
 ---
 
