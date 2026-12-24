@@ -415,13 +415,26 @@ impl Ground<'_, '_, '_> {
 
     /// An equation whose left side is in `x`.
     pub(super) fn redex(&mut self, s: &State, x: Local) -> Result<Option<Equation>> {
+        let mut done = self.walks.start();
+        self.next_redex(s, x, &mut done)
+    }
+
+    /// The same, if nothing is to be found in the `done` terms, which grow by
+    /// what this walk finishes. They only hold for as long as `s` stays as it is.
+    pub(super) fn next_redex(&mut self, s: &State, x: Local, done: &mut Seen) -> Result<Option<Equation>> {
         // With the calls around each part in which it may have to stay, and
         // whether one of them is a theorem.
         let mut guards: Vec<(Local, usize)> = vec![];
         let mut todo = vec![(x, 0, false)];
-        let (mut seen, mut guarded) = (self.walks.start(), HashSet::default());
-        while let Some((x, around, theorem)) = todo.pop() {
-            if !if around == 0 { seen.insert(x) } else { guarded.insert((x, around)) } { continue }
+        // The terms that the walk is in, and what is left to do after each.
+        let mut within: Vec<(Local, usize)> = vec![];
+        let mut guarded = HashSet::default();
+        loop {
+            while let Some(&(x, rest)) = within.last() && rest == todo.len() { done.insert(x); within.pop(); }
+            let Some((x, around, theorem)) = todo.pop() else { break };
+            // What has no place for an equation has none under a guard either.
+            if done.contains(&x) || around != 0 && !guarded.insert((x, around)) { continue }
+            if around == 0 { within.push((x, todo.len())); }
             self.el.a.tick(0)?;
             if let Some(&i) = s.index.get(&x) {
                 let mut at = around;
@@ -463,13 +476,13 @@ impl Ground<'_, '_, '_> {
             if self.el.a.is_closed(x) && let Some(e) = self.number_of_word(x)? { return Ok(Some(e)) }
             if self.el.a.is_closed(x) && let Some(e) = self.digits(s, x)? { return Ok(Some(e)) }
             if !self.rules.is_empty() && self.el.a.is_closed(x) && let Some(e) = self.rule_at(s, x)? { return Ok(Some(e)) }
-            let mut within = around;
+            let mut inner = around;
             if self.is_guarded(x)? {
                 guards.push((x, around));
-                within = guards.len();
+                inner = guards.len();
             }
             let theorem = matches!(self.el.a.get(x), N::App(..)) && self.is_opaque(x);
-            todo.extend(self.el.a.get(x).children().map(|y| (y, within, theorem)));
+            todo.extend(self.el.a.get(x).children().map(|y| (y, inner, theorem)));
         }
         Ok(None)
     }
@@ -564,8 +577,9 @@ impl Ground<'_, '_, '_> {
 
     /// A rule can come to fit what was looked at before.
     fn renewed(&mut self, s: &mut State) -> Result<bool> {
+        let mut done = self.walks.start();
         for i in 0..s.facts.len() {
-            if self.redex(s, s.facts[i].prop)?.is_some() {
+            if self.next_redex(s, s.facts[i].prop, &mut done)?.is_some() {
                 let f = s.facts.remove(i);
                 s.queue.push_back(f);
                 return Ok(true);
@@ -573,8 +587,8 @@ impl Ground<'_, '_, '_> {
         }
         for i in 0..s.equations.len() {
             let Equation { ty, left, right, proof } = s.equations[i];
-            let mut fits = self.redex(s, right)?.is_some();
-            for x in self.el.a.get(left).children().collect::<Vec<_>>() { fits = fits || self.redex(s, x)?.is_some(); }
+            let mut fits = self.next_redex(s, right, &mut done)?.is_some();
+            for x in self.el.a.get(left).children().collect::<Vec<_>>() { fits = fits || self.next_redex(s, x, &mut done)?.is_some(); }
             fits = fits || self.rule_at(s, left)?.is_some_and(|e| e.right != right);
             if !fits { continue }
             s.equations.remove(i);
@@ -604,10 +618,10 @@ impl Ground<'_, '_, '_> {
 
     /// A fact in the form that it has once everything known is put in.
     pub(super) fn settled(&mut self, s: &State, mut prop: Local, mut proof: Local) -> Result<(Local, Local)> {
-        let mut opened = HashSet::default();
+        let (mut opened, mut done) = (HashSet::default(), self.walks.start());
         loop {
             prop = self.value(prop)?;
-            if let Some(e) = self.redex(s, prop)? {
+            if let Some(e) = self.next_redex(s, prop, &mut done)? {
                 let motive = self.motive(e.ty, e.left, e.left, prop)?;
                 proof = self.el.a.put(N::J(motive, proof, e.proof))?;
                 prop = self.swapped(prop, e.left, e.right)?;
@@ -1064,9 +1078,9 @@ impl Ground<'_, '_, '_> {
 
     /// A proof of a claim that is known up to the equations.
     pub(super) fn evident(&mut self, s: &State, claim: Local) -> Result<Option<Local>> {
-        let mut moves = vec![];
+        let (mut moves, mut done) = (vec![], self.walks.start());
         let mut goal = self.value(claim)?;
-        while let Some(e) = self.redex(s, goal)? {
+        while let Some(e) = self.next_redex(s, goal, &mut done)? {
             let back = self.turned(e.ty, e.left, e.proof)?;
             moves.push((self.motive(e.ty, e.left, e.right, goal)?, back));
             goal = self.swapped(goal, e.left, e.right)?;

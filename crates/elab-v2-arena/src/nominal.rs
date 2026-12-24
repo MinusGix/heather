@@ -823,6 +823,29 @@ impl Module {
     }
 }
 
+/// The type of a call as its arguments arrive. A part of it gets all of them at
+/// once when it is read. Putting each one into everything that follows would
+/// cost the square of their number.
+pub(super) struct Telescope {
+    rest: E,
+    given: Vec<E>,
+}
+impl Telescope {
+    pub(super) fn new(ty: E) -> Self { Self { rest: ty, given: vec![] } }
+    /// What [Arena::next_argument] gave, for [Elab::argument].
+    pub(super) fn after(&self, rest: E) -> Rest<'_> { Rest { rest, given: &self.given } }
+}
+/// What follows an argument in a function's type, under its binder. The
+/// arguments before it are still to be put in.
+#[derive(Clone, Copy)]
+pub(super) struct Rest<'a> {
+    pub(super) rest: E,
+    pub(super) given: &'a [E],
+}
+impl From<E> for Rest<'_> {
+    fn from(rest: E) -> Self { Self { rest, given: &[] } }
+}
+
 impl Arena {
     // Direct calls use an IH closed over the outer environment. Specialize
     // the parent in both Nat minors, leaving the final fold arguments alone.
@@ -939,10 +962,37 @@ impl Arena {
     pub(super) fn supply(&mut self, module: &Module, rest: E, arg: E) -> Result<E> {
         let after = self.sub(rest, arg)?;
         let arg = self.zonk(arg)?;
-        let Global(ctor, _) = self.head_of(arg) else { return Ok(after) };
-        if !module.built_by(ctor).is_some_and(|of| module.families[&of].eta) { return Ok(after) }
+        if !self.is_record(module, arg) { return Ok(after) }
         let after = self.zonk(after)?;
         self.given_fields(module, after, &mut HashMap::default(), 0)
+    }
+
+    /// The next argument's type, and what follows it.
+    pub(super) fn next_argument(&mut self, module: &Module, t: &mut Telescope, d: usize) -> Result<(E, E)> {
+        if !matches!(self.get(t.rest), Pi(..)) { self.whole(t)?; }
+        let (dom, rest) = self.function(module, t.rest, d)?;
+        Ok((if t.given.is_empty() { dom } else { self.instantiate(dom, &t.given)? }, rest))
+    }
+    /// [Self::supply] for a call: `rest` is what [Self::next_argument] gave.
+    pub(super) fn give(&mut self, module: &Module, t: &mut Telescope, rest: E, arg: E) -> Result<()> {
+        t.rest = rest;
+        t.given.push(arg);
+        let arg = self.zonk(arg)?;
+        if !self.is_record(module, arg) { return Ok(()) }
+        let after = self.whole(t)?;
+        let after = self.zonk(after)?;
+        t.rest = self.given_fields(module, after, &mut HashMap::default(), 0)?;
+        Ok(())
+    }
+    /// The type after the arguments so far.
+    pub(super) fn whole(&mut self, t: &mut Telescope) -> Result<E> {
+        if !t.given.is_empty() { t.rest = self.instantiate(t.rest, &t.given)?; }
+        t.given.clear();
+        Ok(t.rest)
+    }
+    fn is_record(&self, module: &Module, x: E) -> bool {
+        let Global(ctor, _) = self.head_of(x) else { return false };
+        module.built_by(ctor).is_some_and(|of| module.families[&of].eta)
     }
 
     /// The type that a goal unfolds to, to build a value of it. What the
@@ -2710,7 +2760,7 @@ impl Elab<'_, '_> {
             rest = self.a.whnf(self.module, rest, d)?;
             let Pi(dom, cod) = self.a.get(rest) else { return Err("missing field".into()) };
             let field = if i + 1 == fields && args.len() > fields { self.anonymous(&args[i..], dom, d + 1)? }
-                else { self.argument(args[i].kind.value, (dom, cod), d + 1)? };
+                else { self.argument(args[i].kind.value, (dom, cod.into()), d + 1)? };
             x = self.a.put(App(x, field))?;
             rest = self.a.supply(self.module, cod, field)?;
         }
@@ -2776,7 +2826,7 @@ impl Elab<'_, '_> {
                 if let Some(name) = parts.first().and_then(|a| a.kind.name) {
                     return Err(tactics::err(format!("`{}` is part of `{field}`", self.ast[name.kind])).at(name.span));
                 }
-                self.argument(value, (dom, cod), d + 1)?
+                self.argument(value, (dom, cod.into()), d + 1)?
             } else if !parts.is_empty() {
                 self.fill_fields(parts, dom, d + 1)?
             } else if f.class && i < f.parents.len() {

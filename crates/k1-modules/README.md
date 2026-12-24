@@ -146,8 +146,9 @@ unfold to. Other graphs retain aggregate interface dependencies
 and registry read stamps. A live tactic client with imported axioms also
 pins opaque proof hashes to prevent stale assumption audits.
 
-The `K1DB/modules10/elab53` cache key covers the linked slot order and spacing that affects
-generic arguments or bind arrows. Nominal interfaces include
+The cache key (`KEY` in `src/lib.rs`) covers the linked slot order and spacing that affects
+generic arguments or bind arrows. For the names that a module can see, it has one hash
+for each module they come from, and which generated helpers another import already had. Nominal interfaces include
 the declaration tokens without trivia, the canonical K1 block and generated
 signatures. Each constant has a slot. Families precede constructors and
 `Family::rec` slots. Coinductive families precede `Family::field` slots and
