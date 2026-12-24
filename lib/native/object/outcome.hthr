@@ -41,7 +41,7 @@ import self::guarded;
 namespace Native {
     // ## Why there is no code
     // Area 0 is the program's constants.
-    fn unfit(conv: Routine → Convention, sums: Routine → Summary, x: Part) → List<u8> { if within(0, all_seen(seen_of(conv, sums, x))) { b"it writes to a table of constants" } else { if leb(most_words(x.f.ways), 8) { b"it needs a buffer as it was before it changed, or calls a function that changes a buffer with two that may be the same" } else { b"its results take more than eight words" } } }
+    fn unfit(conv: Routine → Convention, sums: Routine → Summary, x: Part) → List<u8> { if within(0, all_seen(seen_of(conv, sums, x))) { b"it writes to a table of constants" } else { b"it needs a buffer as it was before it changed, or calls a function that changes a buffer with two that may be the same" } }
 
     // ## The answer as one number
     // It starts with 1, and each byte multiplies by 256 and is added, so the evaluator

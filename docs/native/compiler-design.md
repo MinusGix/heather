@@ -1516,7 +1516,7 @@ theorem fibonacci_room(depth: Nat): room(…, depth)(fibonacci) = 2 * depth
 **The caller's and the callee's view of one stack.** The callee has everything below its return address, down to what it needs. For the caller this is the room under its own slots. So `Frame`
 has a part `under`, which the routine never uses itself, and the callee gets a frame of its own inside it. The buffers of the callee are the caller's, with the rights that the caller has.
 
-#### Arguments on the stack
+#### Arguments and results on the stack
 
 C's convention has six registers for arguments, and a buffer takes two. So a function of four lists has two words more, and these go to the stack. This is what lies there during the call of a routine with `n` slots:
 
@@ -1538,6 +1538,17 @@ registers, or fewer.
 The plan has to know where the arguments are before it has chosen how many slots it needs, and they are above those slots. So it is made for a routine with very many slots, and afterwards the places above the ones in use move down (`lowered`). That is part of the guess, and the test sees only the result.
 
 Functions of 8 to 11 words that call each other in a loop, with arguments that go from stack to stack in another order, were compared with C for 20,000 random inputs each, compiled with and without optimization.
+
+**Results go the same way back.** Eight or nine words of them are in registers. The others are in the caller's first slots, where its arguments were:
+
+```heather
+struct Ten { a: u64, b: u64, …, j: u64 }
+fn spread(x, y: u64) → Ten { … }                      // the last two words go to slots n + 1 and n + 2
+fn gather(x, y: u64) → u64 { let t := spread(x, y); t.a + 2 * t.b + … + 10 * t.j }     // and are in slots 0 and 1 here
+```
+
+`over` is the larger one of both counts. Register 0 is on the way from slot to slot, and says which way the routine returned, so no result is in it then. C has no results of this kind. It can call `gather`, and `gather` calls `spread`.
+This was a reason to refuse a program until 24 December 2026.
 
 *What it costs.* The bytes of `fibonacci` are what one would write by hand, but for one thing: a word that lives across a call goes to the stack each time, where a register that the callee keeps would sometimes be better (`rbx`, say). In a loop the plan
 [takes such a register](#words-in-a-loop), and elsewhere not yet. A call that comes last could also become a jump, so that `add_up` over a list of a million bytes wouldn't need a million return addresses.
@@ -1680,7 +1691,6 @@ program, and [doesn't matter](#every-test-that-can-still-say-no) for whether it 
 | Missing | What it needs |
 | --- | --- |
 | changing a table of constants | a buffer in the frame |
-| more than eight words of results | places in the caller's frame, as for arguments. C can't receive them this way, so it is only for calls between our own routines |
 
 #### Every test that can still say no
 
@@ -1691,7 +1701,7 @@ The aim is that a program is refused only for something that its author can see.
 | a store to a table of constants | the author, in the source | buffers in the frame, and then a copy that the author asks for |
 | the table that an operation uses is among the program's, `find_bytes` | nobody | done: `constants_there` |
 | an item of an old buffer is used, or a call that changes a buffer gets two that may be the same. The length of an old buffer is fine, since it can't change | the author, in the source | ownership (§13). Then a theorem: a program that keeps to it never needs a description that is `changed` |
-| at most 8 words of results | nobody should | places in the caller's frame |
+| there are places for all arguments and results, `fits` | nobody | done: `needs_no_plan`. Those without a register are in the caller's first slots |
 | code and frames below 2 GiB, and fewer than 2³² ways to return | the author | stays, as a condition on sizes |
 | every routine that is called is given to `compile`, or is a system call | the author | stays |
 | the plan for the registers passes, `assign` | nobody | done: `needs_no_plan`, below |
@@ -1721,7 +1731,7 @@ out when a program is compiled.
 *A loop* needs what is true in every round, so `look_around` looks again until nothing new comes out. That a certain number of looks is enough would be a proof about counting. It isn't needed: if the looks run out,
 each buffer may be any of them. That is less than could be known, and it is right for every loop. `settle` does the same for the summaries of routines that call each other. Neither has happened.
 
-`has_code` puts the pieces together. For C's convention, with the one of each system call beside it, there are four things that can keep a routine from having code: its own code (`ok`), more than eight words of results, in it or in what it calls, and a frame of 2 GiB.
+`has_code` puts the pieces together. For C's convention, with the one of each system call beside it, there are two things that can keep a routine from having code: its own code (`ok`), and a frame of 2 GiB.
 
 **A plan can never fail**, because none is needed. `in_slots` makes code without any choice: each word has a slot of its own, an instruction takes its operands to the registers 0
 to 3, computes there, and puts the result back.
@@ -1736,12 +1746,11 @@ difference: there is no test of the code in it. Its proof is short because the i
 `finish_with` takes the plan if it passes, and this code otherwise. So the registers are no reason to refuse a routine, and that is a theorem (`needs_no_plan`):
 
 ```heather
-theorem needs_no_plan(p: Planned, params: List<Ty>, ways: Ways(), picked: Picked, chosen: picked.ok = true,
-    few: leb(most_words(ways), 8) = true, calls: calls_few(picked.code) = true):
+theorem needs_no_plan(p: Planned, params: List<Ty>, ways: Ways(), picked: Picked, chosen: picked.ok = true):
     (finish_with(usual_convention, p, system_v(…, ways), params, ways, picked)).ok = true
 ```
 
-It holds for every `p`, so also for a plan that comes from elsewhere and is nonsense. `few` and `calls` say that the routine and the ones that it calls have at most eight words of results.
+It holds for every `p`, so also for a plan that comes from elsewhere and is nonsense, and for any number of arguments and results.
 
 No example needs this code: all their plans pass. To test it, all of them were compiled with a plan that never passes. The same ones compile, `mix` has 157 bytes in place of
 14, and `sum`, `memchr`, `memcmp`, `memcpy`, `lower_bound` and `sort` gave the right results in 200,000 calls from C.
