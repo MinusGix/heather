@@ -44,6 +44,21 @@ theorem Setoid::same_of_eq<K: Setoid>({ x, y: K }, h: x = y): x ≈ y {
     K.refl(y)
 }
 
+// The equality of a type, as the `≈` that classes ask for.
+fn Setoid::eq<A> → Setoid<A> {
+    Setoid {
+        same: λ x y => x = y,
+        refl: λ x => Refl(),
+        symm: λ x y h => by rw(h),
+        trans: λ x y z h g => by rw(h, g),
+    }
+}
+
+// A type where `≈` is `=`.
+class Discrete<A: Setoid> {
+    eq_of_same: ∀ { x, y: A }, x ≈ y → x = y,
+}
+
 // The laws of `+` alone, for a type that has an equality.
 class AddCommMonoid<A: Setoid> extends Zero<A>, Add<A> {
     add_congr: ∀ { x, x2, y, y2: A }, x ≈ x2 → y ≈ y2 → x + y ≈ x2 + y2,

@@ -1,8 +1,34 @@
-// An order. `<` comes first and `x <= y` means that `y < x` is false. No law
-// decides between `x < y` and `y <= x`, so the real numbers have one too.
+// Orders, each with more laws than the one before:
+//
+//   Preorder        steps with `<=` can be put after each other
+//   PartialOrder    `x <= y` and `y <= x` give `x ≈ y`, as for sets with `⊆`
+//   Order           any two values can be compared, as far as that goes for real numbers
+//
+// These are about *the* order of a type, the one that `<=` means. A type has one. For any
+// other relation, such as `∣` on numbers or an order turned around, `std::order::order` has
+// the same classes with the relation as an argument: `Relation::Preorder<A>(r)`.
 export import std::algebra::ring;
 import std::core::relation::laws;
 
+class Preorder<A> {
+    le as <=: A → A → Sort,
+    le_refl: ∀ x: A, x <= x,
+    le_trans: ∀ { x, y, z: A }, x <= y → y <= z → x <= z,
+}
+
+class PartialOrder<A: Setoid> extends Preorder<A> {
+    le_of_same: ∀ { x, y: A }, x ≈ y → x <= y,
+    le_antisymm: ∀ { x, y: A }, x <= y → y <= x → x ≈ y,
+}
+
+// Where `≈` is `=`, two values that are below each other are equal.
+theorem PartialOrder::eq_of_le<K: PartialOrder + Discrete>({ x, y: K }, h: x <= y, g: y <= x): x = y { K.eq_of_same(K.le_antisymm(h, g)) }
+
+// A larger argument never gives a smaller value.
+fn Monotone<A: Preorder, B: Preorder>(f: A → B) → Sort { ∀ x, y: A, x <= y → f(x) <= f(y) }
+
+// `<` comes first, and `x <= y` means that `y < x` is false. No law decides between
+// `x < y` and `y <= x`, so the real numbers have an order too.
 class Order<A: Setoid> {
     lt as <: A → A → Sort,
     le as <=: A → A → Sort,
@@ -56,6 +82,15 @@ namespace Order<K: Order> {
             have down_never: ¬(y <= x) := λ h => K.not_lt_of_le(down(h), bad);
             up_never(K.le_of_not_lt(λ back => down_never(le_of_lt(back))))
         })
+    }
+
+    // So what is true in every partial order is true here.
+    instance PartialOrder<K> {
+        le := K.le,
+        le_refl := le_refl,
+        le_trans := λ x y z h g => le_trans(h, g),
+        le_of_same := λ x y h => le_of_same(h),
+        le_antisymm := λ x y h g => K.le_antisymm(h, g),
     }
 
     // The steps that `calc` can put after each other.

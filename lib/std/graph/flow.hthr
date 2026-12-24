@@ -9,41 +9,19 @@
 export import self::path;
 export import self::solve;
 export import std::finite::sum;
+export import std::order::semilattice;
 import std::core::condition;
 import std::tactic::ground;
 
-// Values with a smallest one, `bottom`, and a smallest one above any two, `join`.
-class Joined<L: Domain> {
-    bottom: L,
-    join: L → L → L,
-    bottom_le: ∀ x: L, bottom <= x,
-    le_join_left: ∀ x, y: L, x <= join(x, y),
-    le_join_right: ∀ x, y: L, y <= join(x, y),
-    join_le: ∀ { x, y, z: L }, x <= z → y <= z → join(x, y) <= z,
-    le_antisymm: ∀ { x, y: L }, x <= y → y <= x → x = y,
-}
-
-namespace FinSet<A: Compare> {
-    instance Joined<FinSet<A>> {
-        bottom := FinSet::empty,
-        join := FinSet::union,
-        bottom_le := FinSet::empty_le,
-        le_join_left := FinSet::le_union_left,
-        le_join_right := FinSet::le_union_right,
-        join_le := λ s t u h g => FinSet::union_le(h, g),
-        le_antisymm := λ s t h g => FinSet::le_antisymm(h, g),
-    }
-}
-
 // The join of `f(a)` for all `a` in a list.
-fn List::joined<A, L: Joined>(xs: List<A>, f: A → L) → L {
+fn List::joined<A, L: JoinSemilattice + OrderBottom>(xs: List<A>, f: A → L) → L {
     match xs {
         Nil => L.bottom,
         Cons(a, _) with (rest) => L.join(f(a), rest),
     }
 }
 
-namespace List<A, L: Joined> {
+namespace List<A, L: JoinSemilattice + OrderBottom> {
     theorem le_joined(xs: List<A>, f: A → L, a: A): Mem(a, xs) → f(a) <= xs.joined(f) {
         match xs {
             Nil => λ none => match none {},
@@ -76,11 +54,11 @@ theorem List::has_joined<A, B: Compare>(xs: List<A>, f: A → FinSet<B>, b: B): 
 }
 
 // A value at every node, where only the ones above `bottom` need to be written down.
-struct Table<V: Compare, L: Joined> {
+struct Table<V: Compare, L> {
     entries: FinMap<V, L>
 }
 
-namespace Table<V: Compare, L: Joined> {
+namespace Table<V: Compare, L: OrderBottom + DecideLe> {
     fn at(x: Table<V, L>, a: V) → L { (x.entries.get(a)).unwrap_or(L.bottom) }
 
     fn of(s: FinSet<V>, f: V → L) → Table<V, L> { Table { entries: FinMap::tabulate(s, f) } }
@@ -97,9 +75,10 @@ namespace Table<V: Compare, L: Joined> {
 
     fn le(x, y: Table<V, L>) → Sort { ∀ a: V, x.at(a) <= y.at(a) }
 
-    instance Operator::Order<Table<V, L>> {
-        le := Table::le,
-        lt := λ x y => Table::le(x, y) ∧ ¬Table::le(y, x),
+    instance Preorder<Table<V, L>> {
+        le := le,
+        le_refl := λ x a => L.le_refl(x.at(a)),
+        le_trans := λ x y z h g a => L.le_trans(h(a), g(a)),
     }
 
     theorem at_other({ x: Table<V, L> }, { a: V }, no: ¬(x.entries.keys().has(a) = true)): x.at(a) = L.bottom {
@@ -122,9 +101,7 @@ namespace Table<V: Compare, L: Joined> {
         }
     }
 
-    instance Domain<Table<V, L>> {
-        le_refl := λ x a => L.le_refl(x.at(a)),
-        le_trans := λ x y z h g a => L.le_trans(h(a), g(a)),
+    instance DecideLe<Table<V, L>> {
         le_decide := λ x y => Decide::of(match compare(x, y) {
             Inl(le) => Inl(le),
             Inr(some) => Inr(λ le => {
@@ -135,7 +112,7 @@ namespace Table<V: Compare, L: Joined> {
     }
 }
 
-theorem Table::same_le<V: Compare, L: Joined>(s: FinSet<V>, y: L, a: V): (Table::of(s, λ _ => y)).at(a) <= y {
+theorem Table::same_le<V: Compare, L: OrderBottom + DecideLe>(s: FinSet<V>, y: L, a: V): (Table::of(s, λ _ => y)).at(a) <= y {
     if here: s.has(a) = true {
         rw(Table::at_in(λ _ => y, here));
         L.le_refl(y)
@@ -147,7 +124,7 @@ theorem Table::same_le<V: Compare, L: Joined>(s: FinSet<V>, y: L, a: V): (Table:
 
 // If values below `top` can grow at most `room` times, then tables with such values
 // on `s` can grow at most as often as the rooms add up to.
-theorem Table::room_lt<V: Compare, L: Joined>(
+theorem Table::room_lt<V: Compare, L: PartialOrder + OrderBottom + DecideLe + Discrete>(
     s: FinSet<V>,
     { top: L },
     room: L → ℕ,
@@ -173,7 +150,7 @@ theorem Table::room_lt<V: Compare, L: Joined>(
                 within(b)
             };
             have each: (∀ b: V, Mem(b, s.elems) → room(y.at(b)) <= room(x.at(b))) := λ b m => if back: y.at(b) <= x.at(b) {
-                rw(L.le_antisymm(back, h(b)));
+                rw(L.eq_of_le(back, h(b)));
                 by omega
             } else {
                 have next: room(y.at(b)) < room(x.at(b)) := less(_, _, low(b, (List::has_iff_mem(_, b)).mpr(m)), h(b), back);
@@ -184,13 +161,13 @@ theorem Table::room_lt<V: Compare, L: Joined>(
     }
 }
 
-struct Flow<V: Compare, L: Joined> {
+struct Flow<V: Compare, L: Preorder> {
     graph: Graph<V>,
     pass: V → L → L,
     mono: ∀ a: V, Monotone(pass(a)),
 }
 
-namespace Flow<V: Compare, L: Joined> {
+namespace Flow<V: Compare, L: JoinSemilattice + OrderBottom + DecideLe + Discrete> {
     // What `x` says about the nodes after `a`, together.
     fn after(flow: Flow<V, L>, x: V → L, a: V) → L { (flow.graph.next(a)).elems.joined(x) }
 
@@ -228,7 +205,7 @@ namespace Flow<V: Compare, L: Joined> {
         }
     }
 
-    fn solve(flow: Flow<V, L>, n: ℕ) → Table<V, L> { Domain::solve(flow.step, n, Table::empty) }
+    fn solve(flow: Flow<V, L>, n: ℕ) → Table<V, L> { settle(flow.step, n, Table::empty) }
 
     // What is true of `bottom`, and stays true in a step, holds in the end.
     theorem solve_keeps(
@@ -240,7 +217,7 @@ namespace Flow<V: Compare, L: Joined> {
         a: V
     ): P(a, (flow.solve(n)).at(a))
     {
-        Domain::solve_keeps(flow.step, λ x => ∀ a: V, P(a, x.at(a)), λ x h a => if here: flow.graph.nodes.has(a) = true {
+        settle::keeps(flow.step, λ x => ∀ a: V, P(a, x.at(a)), λ x h a => if here: flow.graph.nodes.has(a) = true {
             rw(flow.step_in(x, here));
             step(x.at, h, a, here)
         } else {
@@ -276,12 +253,12 @@ namespace Flow<V: Compare, L: Joined> {
             rw(flow.step_out(_, here));
             L.bottom_le(_)
         };
-        let both := Domain::solve_fixed(flow.step_mono, solution, λ x => nodes.sum(λ a => room(x.at(a))), λ x y => Table::room_lt(nodes, room, less), n, Table::empty, λ a => L.bottom_le(_), λ a => L.bottom_le(_), enough);
+        let both := settle::fixed_below(flow.step_mono, solution, λ x => nodes.sum(λ a => room(x.at(a))), λ x y => Table::room_lt(nodes, room, less), n, Table::empty, λ a => L.bottom_le(_), λ a => L.bottom_le(_), enough);
         let low := both.left(a);
         let high := both.right(a);
         rw(flow.step_in(_, here)) in low;
         rw(flow.step_in(_, here)) in high;
-        L.le_antisymm(low, high)
+        L.eq_of_le(low, high)
     }
 
     // A table that comes from elsewhere, from a guess or a faster algorithm, is a

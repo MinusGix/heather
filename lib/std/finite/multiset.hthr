@@ -161,6 +161,20 @@ namespace Multiset<A: Compare> {
 
     theorem le_antisymm({ m, n: Multiset<A> }, h: m <= n, g: n <= m): m = n { ext(λ a => le_antisym(m.count(a), n.count(a), h(a), g(a))) }
 
+    instance Discrete<Multiset<A>> { eq_of_same := λ m n h => h }
+
+    instance PartialOrder<Multiset<A>> {
+        le := le,
+        le_refl := λ m a => le_refl(m.count(a)),
+        le_trans := λ m n k h g a => le_trans(m.count(a), n.count(a), k.count(a), h(a), g(a)),
+        le_of_same := λ m n h a => {
+            have same: m = n := h;
+            rw(same);
+            le_refl(n.count(a))
+        },
+        le_antisymm := λ m n h g => le_antisymm(h, g),
+    }
+
     theorem of_append(xs, ys: List<A>): of(xs ++ ys) = of(xs) + of(ys) {
         ext(λ a => {
             rw(count_add(of(xs), of(ys)), count_of(xs), count_of(ys), count_of(xs ++ ys));

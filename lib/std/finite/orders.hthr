@@ -7,16 +7,6 @@ import std::data::list::equal;
 import std::num::int::ring;
 import std::tactic::ground;
 
-// The equality of a type, as the `≈` that classes ask for.
-fn Setoid::eq<A> → Setoid<A> {
-    Setoid {
-        same: λ x y => x = y,
-        refl: λ x => Refl(),
-        symm: λ x y h => by rw(h),
-        trans: λ x y z h g => by rw(h, g),
-    }
-}
-
 // The order of `B` by a number, name or other value that tells its elements
 // apart. `exact` says that `≈` is `=` on `B`.
 fn Order::along<A: Compare, B: Setoid>(f: B → A, inj: ∀ x, y: B, f(x) = f(y) → x = y, exact: ∀ x, y: B, x ≈ y → x = y) → Order<B> {

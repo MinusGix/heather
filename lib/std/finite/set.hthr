@@ -154,6 +154,22 @@ namespace FinSet<A: Compare> {
 
     theorem le_antisymm({ s, t: FinSet<A> }, h: s <= t, g: t <= s): s = t { ext(λ a => by ground(h(a), g(a))) }
 
+    inst fn setoid → Setoid<FinSet<A>> { Setoid::eq }
+
+    instance Discrete<FinSet<A>> { eq_of_same := λ s t h => h }
+
+    instance PartialOrder<FinSet<A>> {
+        le := le,
+        le_refl := le_refl,
+        le_trans := λ s t u h g => le_trans(h, g),
+        le_of_same := λ s t h => {
+            have same: s = t := h;
+            rw(same);
+            le_refl(t)
+        },
+        le_antisymm := λ s t h g => le_antisymm(h, g),
+    }
+
     theorem le_union_left(s, t: FinSet<A>): s <= s | t { λ a h => by ground(has_union(s, t, a)) }
 
     theorem le_union_right(s, t: FinSet<A>): t <= s | t { λ a h => by ground(has_union(s, t, a)) }
