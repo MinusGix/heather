@@ -1,18 +1,18 @@
 # bubble_pass: a swap that happens half of the time
 
-2026-12-24 09:24 UTC, commit 1297548e1  
+2026-12-24 10:29 UTC, commit 99bbe3464 with changes  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-The stores are behind an `if`, as in C, and a round has two instructions more than gcc's: a move of the index on each way, and a jump over one of them. gcc addresses the words with a pointer, and then this processor hands a stored word to the next load without delay. **This was written for older machine code.**
+The stores are behind an `if`, as in C, and a round has two instructions more than gcc's: the next index is computed apart, and there is a jump over its move. That isn't what makes it slow. gcc addresses the words with a pointer, and then this processor hands a stored word to the next load without delay. With an index the load waits four cycles, and Rust's code does the same. [By hand, with two `lea`](../what-if/address/bubble_pass.s), it is 1.8 cycles.
 
 Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 4.93 (5.93) | 1.27 (1.27) | 1.26 (1.27) | 4.92 (5.80) |
-| 131,072 | 4.91 (5.88) | 1.16 (1.16) | 1.16 (1.17) | 4.90 (4.92) |
-| 2,097,152 | 5.19 (7.04) | 1.62 (2.20) | 1.60 (3.01) | 5.13 (5.48) |
+| 4,096 | 4.93 (4.94) | 1.26 (1.27) | 1.27 (1.27) | 4.72 (4.93) |
+| 131,072 | 4.90 (4.91) | 1.16 (1.21) | 1.16 (1.21) | 4.90 (4.91) |
+| 2,097,152 | 5.14 (6.96) | 1.91 (2.57) | 1.69 (2.18) | 5.23 (6.09) |
 | instructions | 10.95 | 8.93 | 8.93 | 8.47 |
 | bytes of code | 123 | 40 | 40 | 136 |
 
@@ -114,4 +114,4 @@ a call starts here:
           nop DWORD PTR [rax+rax*1+0x0]
 ```
 
-`code` in bench/programs.toml is `b884f82f8db38834` for this machine code.
+`instructions` in bench/programs.toml is 10.95 for this machine code.

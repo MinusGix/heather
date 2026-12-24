@@ -1,5 +1,5 @@
 ---
-title: Give recursive proofs their hypotheses as parameters, with generalizing
+title: Give recursive proofs their hypotheses as parameters
 status: open
 labels: [stdlib,cleanup,elaboration,proofs]
 area: language
@@ -19,21 +19,25 @@ theorem low(n: Nat, f: Nat → Nat): (∀ i: Nat, i < n → 0 < f(i)) → n <= t
 }
 ```
 
-`generalizing` says the same in the usual order. Callers can then leave `h` to the scope, and the message for a missing proof
-names it:
+An arm changes every fact about the value by itself, so `h` can be an ordinary parameter. Callers can then leave it to the
+scope, and the message for a missing proof names it:
 
 ```heather
-theorem low(n: Nat, f: Nat → Nat, h: ∀ i: Nat, i < n → 0 < f(i)): n <= total(n, f) {
-    match n generalizing (h) {
+theorem low(n: ℕ, f: ℕ → ℕ, h: ∀ i: ℕ, i < n → 0 < f(i)): n <= total(n, f) {
+    match n {
         0 => by omega,
-        Succ(k) with (ih) => { … }
+        k + 1 => {
+            have rest := low(k, f, λ i small => h(i, by omega));
+            have last := h(k, by omega);
+            by omega
+        }
     }
 }
 ```
 
-`lib/` has both: about 840 uses of `generalizing`, and 378 cases with an `ih` followed by a `λ` (counted by a text search on
-2026-12-24, and some of those are right as they are). `lib/std/num/nat.hthr` is done. `range_nonneg` in
-`lib/std/num/rat.hthr` and much of `lib/std/tactic/sat/lrat.hthr` aren't.
+`lib/` has 378 cases with an `ih` followed by a `λ` (counted by a text search on 2026-12-24, and some of those are right as they
+are). `lib/std/num/nat.hthr` is done. `range_nonneg` in `lib/std/num/rat.hthr` and much of `lib/std/tactic/sat/lrat.hthr` aren't.
+The 1,964 places that say `generalizing` are for [the spelling pass](../docs/library/spelling-pass.md).
 
 ## Work
 

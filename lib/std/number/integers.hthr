@@ -139,7 +139,7 @@ theorem Nat::factor_of_mod_eq({ a, b, n: ℕ }, h: a % n = b % n): ∃ k: Int, O
 }
 
 // `Divides` is about natural numbers, and the other factor may be any whole number.
-theorem Divides::to_int({ d, n: ℕ }, h: Divides(d, n)): ∃ k: Int, OfNat(n) = OfNat(d) * k {
+theorem Divides::to_int({ d, n: ℕ }, h: d ∣ n): ∃ k: Int, OfNat(n) = OfNat(d) * k {
     have ⟨k, hk⟩ := factor(h);
     ⟨OfNat(k), {
         rw(hk);
@@ -147,7 +147,7 @@ theorem Divides::to_int({ d, n: ℕ }, h: Divides(d, n)): ∃ k: Int, OfNat(n) =
     }⟩
 }
 
-theorem Divides::of_int({ d, n: ℕ }, k: Int, h: OfNat(n) = OfNat(d) * k): Divides(d, n) {
+theorem Divides::of_int({ d, n: ℕ }, k: Int, h: OfNat(n) = OfNat(d) * k): d ∣ n {
     calc {
         n % d = 0 % d := Nat::mod_eq(k, by ring(h)),
         _ = 0 := zero(d),

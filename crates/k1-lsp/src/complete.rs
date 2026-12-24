@@ -5,6 +5,7 @@
 //! 4. In-scope names, expected-type constructors/members, and auto-import
 //!    completions from unimported project and library modules (with
 //!    `additionalTextEdits` inserting `import <module>;`).
+//! 5. `\dvd` — a sign by its name (`signs.rs`)
 //!
 //! Deterministic `BTreeMap` ordering throughout; works even while a buffer has
 //! syntax errors by falling back to the last parsed declaration table and
@@ -76,6 +77,8 @@ pub fn complete(
     if let Some(mod_prefix) = import_line_prefix(before) {
         return complete_import_paths(mod_prefix, current_path, workspace_roots, library_dir);
     }
+
+    if let Some(signs) = crate::signs::complete(source, idx) { return signs }
 
     // Current-file declarations: prefer live parse, merge `last_good_decls` for half-typed buffers.
     let mut local_decls = collect_decls(source).to_vec();
@@ -363,8 +366,9 @@ fn starts_with_ci(word: &str, prefix: &str) -> bool {
     word.to_ascii_lowercase().starts_with(&prefix.to_ascii_lowercase())
 }
 
-fn is_ident_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_' || c == '\''
+/// `ᵀ` is an operator, as in `Aᵀ`.
+pub(crate) fn is_ident_char(c: char) -> bool {
+    c != 'ᵀ' && c.is_alphanumeric() || c == '_' || c == '\''
 }
 
 fn trailing_ident(before: &str) -> &str {

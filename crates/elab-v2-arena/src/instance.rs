@@ -583,6 +583,7 @@ impl<'a> Search<'a> {
         } else if let Some(mk) = memo_key && start.is_none() {
             failed.insert(mk);
         }
+        module.missing.no_instance(&key);
         Err(NONE.into())
     }
 }

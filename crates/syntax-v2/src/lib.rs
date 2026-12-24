@@ -304,7 +304,10 @@ pub enum Binary {
     Disj, Conj,
     /// `a || b` and `a && b`, of values.
     Or, And,
-    Eq, Ne, Lt, Le, Gt, Ge, Add, Sub, Mul, Div, Rem, Then, Compose,
+    Eq, Ne, Lt, Le, Gt, Ge,
+    /// `d ∣ n`: `d` divides `n`.
+    Divides,
+    Add, Sub, Mul, Div, Rem, Then, Compose,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -1,6 +1,6 @@
 ---
 title: heather check stops at the first error
-status: open
+status: closed
 labels: [diagnostics, cli, ergonomics, lost-in-cutover]
 area: infrastructure
 milestone: [none]
@@ -48,3 +48,10 @@ A set limit keeps a broken core file from printing thousands of lines.
 ## Done when
 
 The three theorems above give three errors in one run.
+
+## Log
+
+- 2026-12-24: Done: `heather check` takes the walk of the editor over each module that failed (`every_error` in `crates/k1-modules/src/editor.rs`), and
+  goes on with the modules that do not import it. The elaborator notices when something looks for a declaration that failed
+  (`crates/elab-v2-arena/src/missing.rs`), so what only uses it is one note. Every `?hole` of a proof is shown. A name with an error never
+  means an imported declaration instead. `a_check_shows_every_error` in `crates/k1-cli/tests/diagnostics.rs` tests all of it.
