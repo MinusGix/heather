@@ -33,3 +33,7 @@ An exact simulator is worth it only if the first two are not enough.
 Worth reusing: `git show legacy-final-2026-12:crates/cli/src/perf_obj.rs`, `perf_sim.rs` and
 `perf_fit.rs` beside it, `docs/native/performance-models-design.md`, and the tables in
 `profiles/llvm`, which are still on master.
+
+## From merged issues
+
+- [[owned-loop-overhead]]: A target for the byte loop that counts newlines: 7 instructions per byte (load, compare, jump, add, add, compare, jump), written as `for x in xs { if x == 10 { n := n + 1; } }`. What the old code added, and what to look for: a counter that only shows that the loop ends, a condition stored as 0 or 1 and tested again, a second bounds check, a narrowing after a load that is narrow already, a constant loaded in each round, a jump to the next instruction, and a table inside the loop.

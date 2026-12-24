@@ -10,7 +10,7 @@ updated: 2026-12-24
 
 A parser for nested brackets, a walk through a tree and quicksort call themselves, and not as the last step.
 The reader accepts such functions (`lib/native/examples/recursion.hthr`). The machine
-stage refuses every function with a call, so none of them runs.
+stage refuses a real call, to itself or to another routine, so none of them runs.
 
 ## What should happen
 

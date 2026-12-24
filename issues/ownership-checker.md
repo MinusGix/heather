@@ -22,7 +22,7 @@ fn first_then(xs: List<u8>, h: 0 < len(xs)) → Pair<List<u8>, List<u8>> {
 
 `by read` accepts this function. The machine stage then answers `ok = false`,
 with no name, no line and no reason. A buffer parameter also has to stay in one
-place, so nothing can grow, and a function that calls another isn't compiled.
+place, so nothing can grow, and a call of another compiled routine isn't compiled at all.
 
 ## What should happen
 
