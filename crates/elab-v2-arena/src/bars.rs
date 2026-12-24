@@ -180,7 +180,7 @@ impl Elab<'_, '_> {
         let result = (|| {
             let x = self.a.zonk(x)?;
             // What a tactic adds to the context is like a binder.
-            for i in first.base..depth { first.enter(Some(self.ctx[i].1)); }
+            for &(_, ty) in self.ctx.iter().take(depth).skip(first.base) { first.enter(Some(ty)); }
             let by = first.base.saturating_sub(depth) as u32;
             let there = self.a.shift(x, by)?;
             let y = self.with_first(there, &mut first)?;
