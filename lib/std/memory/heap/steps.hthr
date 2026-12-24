@@ -120,7 +120,7 @@ namespace Pages({ count: u64 }) {
 
     fn EmptyRun(s: Pages(count), live: Blocks(), p, k: Nat) → Type { ∀ i: Nat, i < k → p + i < count.toNat() ∧ table_pages(count.toNat()) <= p ∧ kind(live, p + i) = None }
 
-    theorem run_round(s, now: Pages(count), { live: Blocks() }, p, k, i: u64, empty: s.EmptyRun(live, p.toNat(), k.toNat()), low: i < k, so_far: s.RanTo(live, p.toNat(), i.toNat(), now)): s.RanTo(live, p.toNat(), Succ(i.toNat()), if low: p + i < count { Pages::mark(now, 16, 512 * (p + i), true, by omega, in_page_start(p + i, count, now.region.fits, low)) } else { now }) {
+    theorem run_round(s, now: Pages(count), { live: Blocks() }, p, k, i: u64, empty: s.EmptyRun(live, p.toNat(), k.toNat()), low: i < k, so_far: s.RanTo(live, p.toNat(), i.toNat(), now)): s.RanTo(live, p.toNat(), Succ(i.toNat()), Pages::mark_page(now, p + i)) {
         have ⟨room, behind, none⟩ := empty(i.toNat(), low);
         if h: p + i < count { s.run_step(now, p, i, room, behind, none, so_far) } else { false_elim(h((run_place(p, i, count, s.region.fits, room)).left)) }
     }

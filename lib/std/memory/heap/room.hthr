@@ -106,12 +106,17 @@ namespace Pages({ count: u64 }) {
         if k <= long { Some(p - long) } else { None }
     }
 
+    // Page `p` becomes a block.
+    fn mark_page(self: &mut Pages(count), p: u64) {
+        if low: p < count {
+            self.mark(16, 512 * p, true, by omega, in_page_start(p, count, self.region.fits, low));
+        }
+    }
+
     // Each of the `k` pages from `p` on becomes a block of its own, or stops being one.
     fn take_run(self: &mut Pages(count), p, k: u64) {
         for i in k {
-            if low: p + i < count {
-                self.mark(16, 512 * (p + i), true, by omega, in_page_start(p + i, count, self.region.fits, low));
-            }
+            self.mark_page(p + i);
         }
     }
 

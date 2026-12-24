@@ -65,11 +65,16 @@ theorem rows_and_tops_low(count: Nat, some: 1 <= count): (count + 63) / 64 <= co
     ⟨by omega, all⟩
 }
 
+theorem small_words(count, r, q: Nat, low: 1 <= count, small: count <= 42, row: r = 1, both: q = 2): (8 * count + 136 + 18 * q + r + 511) / 512 = 1 { by omega }
+
+theorem small_rows(count: Nat, low: 1 <= count, small: count <= 42): (count + 63) / 64 = 1 { by omega }
+
+theorem and_its_top(r: Nat, row: r = 1): r + (r + 63) / 64 = 2 { by omega }
+
 // Up to 42 pages, which are 168 KiB, the table fits in one.
 theorem small_table(count: Nat, some: 1 <= count, small: count <= 42): table_pages(count) = 1 {
-    have row: (count + 63) / 64 = 1 := by omega;
-    have is: (8 * count + 136 + 18 * (1 + 1) + 1 + 511) / 512 = 1 := by omega;
-    eq_subst_l(λ(r: Nat) => (8 * count + 136 + 18 * (r + (r + 63) / 64) + r + 511) / 512 = 1, row, is)
+    have row := small_rows(count, some, small);
+    small_words(count, (count + 63) / 64, rows_and_tops(count), some, small, row, and_its_top(_, row))
 }
 
 theorem words_low({ n, q, r: Nat }, some: 1 <= n, few: r <= n, all: q <= n + 1): 8 * n + 136 + 18 * q + r <= 512 * n { by omega }
