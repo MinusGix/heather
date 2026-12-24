@@ -164,8 +164,11 @@ namespace Native {
     theorem fits_usual(f: Routine, h: few_results(f) = true): fits(usual_convention(f), f) = true {
         let Fits := λ(f: Routine)(v: Convention) => leb(results_count(f), len(result_places(v, f.ways))) = true → fits(v, f) = true;
         usual_cases(Fits, λ f h => chain(way_true(_, _, _, leb_true(_, _, enough_places(args_count(f), f.ways))), h), λ c => match c {
-            Given::write(_) => λ _ => Refl(),
-            Given::receive => λ _ => Refl()
+            Given::asks(k) => match k {
+                LinuxCall::write(_) => λ _ => Refl(),
+                LinuxCall::receive => λ _ => Refl()
+            },
+            Given::copy => λ _ => Refl()
         }, f)(h)
     }
 
@@ -182,8 +185,11 @@ namespace Native {
     theorem usual_can_call(up, n, m: Nat, le: up <= m, f: Routine, over: (usual_convention(f)).over <= up, h: few_results(f) = true): can_call(up, n, m, usual_convention(f), f) = true {
         let Apart := λ(f: Routine)(v: Convention) => v.over <= up → and_then(places_apart(up, n, m, v.args), all_regs_(result_places(v, f.ways))) = true;
         both_hold(_, _, leb_true(_, _, over), both_hold(_, _, fits_usual(f, h), usual_cases(Apart, λ f over => both_hold(_, _, args_apart(up, n, m, le, args_count(f), f.ways, over), results_in_registers(args_count(f), f.ways)), λ c => match c {
-            Given::write(_) => λ _ => Refl(),
-            Given::receive => λ _ => Refl()
+            Given::asks(k) => match k {
+                LinuxCall::write(_) => λ _ => Refl(),
+                LinuxCall::receive => λ _ => Refl()
+            },
+            Given::copy => λ _ => Refl()
         }, f)(over)))
     }
 

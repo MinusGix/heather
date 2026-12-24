@@ -1190,7 +1190,7 @@ there. This isn't known across labels. A total of 32 bits that a loop hands on, 
 
 ### The direction flag
 
-String instructions such as `rep movsb` go down in memory if the flag DF is set. No instruction of ours sets it, and the frame remembers what it was at the call (`down`). So each step proves: if DF was clear at the call, it still is. A caller in C counts on that, and nothing is assumed about the caller. Where the `cld` stands that makes sure of it is [question 163](x86-instructions.md#who-makes-sure-that-the-direction-flag-is-clear).
+String instructions such as `rep movsb` go down in memory if the flag DF is set. No instruction of ours sets it, and the frame remembers what it was at the call (`down`). So each step proves: if DF was clear at the call, it still is. A caller in C counts on that, and nothing is assumed about the caller. Whoever writes a string instruction puts `cld` in front of it ([why there](x86-instructions.md#who-makes-sure-that-the-direction-flag-is-clear)).
 
 ### `sum`, through every stage
 
