@@ -47,36 +47,32 @@ register positivity OrderedField::inv_apart;
 register rw OrderedField::inv_congr;
 
 namespace OrderedField<K: OrderedField> {
-    theorem half_pos({ x: K }, h: 0 < x): 0 < half(x) { K.mul_pos(h, K.inv_pos(K.two_pos)) }
+    theorem half_pos({ x: K }, h: 0 < x): 0 < x / 2 { K.mul_pos(h, K.inv_pos(K.two_pos)) }
 
-    theorem half_add_half(x: K): half(x) + half(x) ≈ x { by ring(K.mul_inv(2, Inr(K.two_pos))) }
+    theorem half_add_half(x: K): x / 2 + x / 2 ≈ x { by ring(K.mul_inv(2, Inr(K.two_pos))) }
 
     theorem quarter({ x: K }, h: 0 < x): ∃ q: K, 0 < q ∧ q + q + q + q ≈ x {
-        ⟨half(half(x)), K.half_pos(K.half_pos(h)), by linarith(K.half_add_half(half(x)), K.half_add_half(x))⟩
+        ⟨x / 2 / 2, K.half_pos(by positivity), by linarith⟩
     }
 
     // However large `c` is, some positive `v` keeps `c * v` below `e`.
-    theorem small_factor({ c, e: K }, hc: 0 <= c, he: 0 < e): ∃ v: K, 0 < v ∧ c * v <= e {
-        have pos: 0 < c + 1 := K.add_one_pos(hc);
-        let v := e * K.inv(c + 1, Inr(pos));
-        have pv: 0 < v := K.mul_pos(he, K.inv_pos(pos));
-        have total: (c + 1) * v ≈ e := by ring(K.mul_inv(c + 1, Inr(pos)));
+    theorem small_factor(c, e: K, hc: 0 <= c := by positivity, he: 0 < e := by positivity): ∃ v: K, 0 < v ∧ c * v <= e {
+        let v := e / (c + 1);
+        have pv: 0 < v := by positivity;
+        have total: (c + 1) * v ≈ e := by ring;
         ⟨v, pv, by linarith⟩
     }
 
     theorem below_both({ x, y: K }, hx: 0 < x, hy: 0 < y): ∃ v: K, 0 < v ∧ v <= x ∧ v <= y {
-        have less: half(x) < x := by linarith(K.half_pos(hx), K.half_add_half(x));
+        have less: x / 2 < x := by linarith;
         match K.lt_split(less, y) {
-            Inl(low) => ⟨half(x), K.half_pos(hx), by linarith, by linarith⟩,
+            Inl(low) => ⟨x / 2, by linarith, by linarith, by linarith⟩,
             Inr(low) => ⟨y, hy, by linarith, by linarith⟩,
         }
     }
 
     // What holds with any `e` to spare holds.
     theorem le_of_close({ x, y: K }, h: ∀ e: K, 0 < e → x <= y + e): x <= y {
-        K.le_of_not_lt(λ gap => {
-            have pos: 0 < half(x - y) := K.half_pos(K.sub_pos(gap));
-            by linarith(h(_, pos), K.half_add_half(x - y))
-        })
+        K.le_of_not_lt(λ gap => by linarith(h((x - y) / 2, by linarith)))
     }
 }
