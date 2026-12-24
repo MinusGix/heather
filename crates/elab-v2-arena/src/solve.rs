@@ -1618,6 +1618,8 @@ impl Arena {
     /// The hole that keeps `x` from reducing.
     fn blocker(&mut self, module: &Module, x: ExprId, d: usize) -> Result<Option<MetaId>> {
         if let Some(m) = self.flex(x) { return Ok(Some(m)) }
+        // Each step down computes, which can take long for a word of 64 bits.
+        if self.unsolved(x)? == 0 { return Ok(None) }
         let (head, args) = self.head_args(x);
         let on = match head {
             Fst(p) | Snd(p) => Some(p),
@@ -2463,3 +2465,21 @@ mod scaling {
     }
 }
 
+/// Finding out what keeps a term from reducing computes it, which can take long.
+#[test]
+fn a_term_without_holes_is_not_searched_for_one() {
+    let mut a = Arena::default();
+    a.reset();
+    let (n, x) = (a.put(Nat).unwrap(), a.put(Var(0)).unwrap());
+    let motive = a.put(Lam(n, n)).unwrap();
+    let id = a.put(Lam(n, x)).unwrap();
+    let step = a.put(Lam(n, id)).unwrap();
+    // Each of these waits for the one inside it, and the last for a variable.
+    let stuck = (0..50).fold(x, |inner, _| {
+        let inner = a.put(App(id, inner)).unwrap();
+        a.put(ElimNat(motive, x, step, inner)).unwrap()
+    });
+    let before = a.levels.steps();
+    assert_eq!(a.blocker(&Module::default(), stuck, 0), Ok(None));
+    assert_eq!(a.levels.steps(), before);
+}
