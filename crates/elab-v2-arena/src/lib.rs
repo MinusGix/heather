@@ -292,6 +292,8 @@ pub struct Module {
     derivations: derive_wire::Prefix,
     tactics: Option<Box<omega::State>>,
     guesses: std::cell::RefCell<guess::Guesses>,
+    /// The classes that say how a term is read, taken apart.
+    ways: std::cell::RefCell<HashMap<u32, std::sync::Arc<tactics::reading::Ways>>>,
     intern: bool,
     auto_intern: bool,
     scratch: Option<Box<Scratch>>,
@@ -388,6 +390,7 @@ impl Module {
             producers: Default::default(),
             tactics: None,
             guesses: Default::default(),
+            ways: Default::default(),
             intern,
             auto_intern: false,
             // A de Bruijn index is syntax. Its type is still checked in

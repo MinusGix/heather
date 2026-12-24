@@ -51,12 +51,12 @@ fn project(bench: bool) {
                 )
             });
     }
-    assert_eq!(counts, (1201, 475));
+    assert_eq!(counts, (1229, 475));
     assert!(!decls.iter().any(|d| matches!(d, Decl::Axiom { .. })));
     let bytes = wire::encode(&decls).unwrap();
     let env = wire::replay(&bytes, wire::Limits::default()).unwrap();
     assert_eq!(env.len(), module.env().len());
-    assert_eq!(env.len(), 3086);
+    assert_eq!(env.len(), 3120);
     assert!((0..env.len() as u32).all(|i| !matches!(env.decl(i).unwrap().kind, Kind::Axiom)));
     eprintln!("{} globals {} bytes", env.len(), bytes.len());
     decisions(&module, &env, bench);

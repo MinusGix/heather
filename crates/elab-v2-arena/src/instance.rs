@@ -80,7 +80,7 @@ impl Trie {
 impl Module {
     /// What a search tries, in this order: what this module declares, and then
     /// the most special first. Of those, the youngest module and its last one.
-    fn candidates(&self, key: Key) -> Vec<&Entry> {
+    pub(super) fn candidates(&self, key: Key) -> Vec<&Entry> {
         let mut found: Vec<_> = self.instances.candidates(key).filter(|x| self.knows(x.0)).collect();
         if found.len() > 1 { found.sort_by_cached_key(|x| (!self.names.own(x.0), Reverse((x.2, x.3, self.names.age(self.names.origin(x.0).unwrap_or_default()))))); }
         found

@@ -72,6 +72,7 @@ impl Module {
             derivations: self.derivations.clone(),
             tactics: self.tactics.as_ref().map(|state| Box::new(state.copy())),
             guesses: self.guesses.clone(),
+            ways: self.ways.clone(),
             intern: self.intern,
             auto_intern: self.auto_intern,
             scratch: None,

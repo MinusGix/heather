@@ -409,14 +409,15 @@ later. It is not built, and gives a parse error, as does `|x| <= |y|`. There
 | `x ^ (m + n)`, `x ^ (m + 1)`, `x ^ mul(2, m)` | done | done |
 | `x ^ 5000 ≈ x ^ 4999 * x` | fails: "elaboration exceeded its limit" | not tried |
 | `(x ^ m) ^ n ≈ x ^ mul(m, n)`, `(x * y) ^ n` | to do | to do |
-| `K.of_nat(m * n)` with `Nat`'s own `*` | to do | to do |
+| `K.of_nat(m * n)` with `Nat`'s own `*` | done | done |
 | One step of a sum, `Succ(m)` | done | done |
 | The inverse law for each inverse | to do, with division | to do |
 | `\|x\| <= e` | not an equation | done |
 
-**How it works.** When `ring` meets `K.pow(x, m + n)`, it treats it as an unknown and adds the
-law `K.pow(x, m + n) ≈ K.pow(x, m) * K.pow(x, n)` to the equations that it may use, as if
-you had written `ring(K.pow_add(x, m, n))`. The kernel's part of `ring` didn't change.
+**How it works.** The instances of `RingExpr::Reads` in `std::tactic::arith::ring` say how a
+term is read, one for each operation. `x ^ (m + n)` is read as the product of `x ^ m` and
+`x ^ n`, because `RingExpr::reads_pow_add` says so and proves it. A file can declare more of
+them. The kernel's part of `ring` didn't change.
 
 **What is missing** needs a change to that part. `RingExpr` should get a power of its own,
 with exponents that are themselves sums of unknowns. That would cover the "to do" rows on

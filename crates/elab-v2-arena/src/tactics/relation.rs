@@ -6,11 +6,13 @@
 //! such expressions and finds how the given equations combine. The kernel runs
 //! the normalizer on both.
 //!
-//! ℕ has no `-`. An equation there is read as one about the same numbers in
-//! `Int`, and the library proves that this is enough.
+//! How a term is read is said by the instances of `RingExpr::Reads`. ℕ has no `-`,
+//! and has `NatExpr::Reads`. An equation there is read as one about the same numbers
+//! in `Int`, and the library proves that this is enough.
 use super::*;
 use crate::solve::Node as S;
 use heather_k1::hash::HashMap;
+use super::reading::{Done, Reading};
 use heather_k1_tactics::{Poly, combination};
 
 const HOME: &str = "std::tactic::arith::ring";
@@ -21,9 +23,9 @@ const HOMES: [&str; 4] = [HOME, "std::data::list::core", "std::num::int", NAT];
 /// The class of the rings that `ring` works for.
 const CLASS: (&str, &str) = ("std::algebra::ring::classes", "CommRing");
 const NAMES: &[&str] = &["RingExpr", "RingPoly", "RingExpr::norm", "RingExpr::same_of_norm", "RingExpr::same_with",
-    "RingExpr::zero_of_same", "RingExpr::zero_add_zero",
+    "RingExpr::zero_of_same", "RingExpr::zero_add_zero", "RingExpr::Reads", "RingExpr::read_same", "RingExpr::same_of_reads",
     "NatExpr", "NatExpr::to_ring", "NatExpr::all_to_int", "NatExpr::integers", "NatExpr::same_of_int", "NatExpr::int_of_same",
-    "NatExpr::value", "NatExpr::add_is", "NatExpr::mul_is", "NatExpr::same_of_values", "NatExpr::values_of_same"];
+    "NatExpr::Reads", "NatExpr::read_same", "NatExpr::same_of_reads"];
 const OF_INT: (&str, &str) = ("std::algebra::ring::integers", "Ring::of_int");
 
 /// A term and its type.
@@ -32,47 +34,46 @@ type Typed = (Local, Local);
 /// A ring, and what is known about the terms seen so far.
 pub(super) struct Reader {
     carrier: Local, ring: Typed, relation: Local,
+    /// The type of the carrier.
+    sort: Local,
     /// Whether the terms are natural numbers, and `carrier` is `Int`.
     natural: bool,
-    /// `+`, `*`, `-` of one argument, and the functions from `Int` and `Nat`.
-    operations: [Local; 5],
-    zero: Local, one: Local,
-    /// The powers of this ring, as a function.
-    pow: Local,
-    pub atoms: Vec<Local>,
-    /// Whether to look inside definitions for operations.
-    pub unfold: bool,
-    /// Whether to count `K.of_nat(n + 1)` as `K.of_nat(n) + 1`, when only the
-    /// polynomial matters. Otherwise it is an atom, and the equation is in `known`.
-    pub expand: bool,
-    /// Which of the operations a function is, for those seen so far.
-    pub seen: HashMap<Local, Option<usize>>,
-    /// What is known about atoms such as `K.of_nat(n + 1)` and `x⁻¹`: a proof and its type.
-    pub known: Vec<Typed>,
-    /// The sums and products of natural numbers, each with its expression.
-    parts: HashMap<Local, Part>,
-    /// Whether there is a number that the kernel shouldn't count up to.
-    large: bool,
+    /// How a term is read as an expression.
+    reading: Reading,
+    /// The constructors of the expressions, in the order of [PARTS] or [NATURAL_PARTS].
+    parts: Vec<u32>,
+    polys: HashMap<Local, Poly>,
 }
 
-/// A sum or product in ℕ: its expression, the law for it, and the two sides, each with its expression.
-#[derive(Clone, Copy)]
-struct Part { read: Local, law: &'static str, sides: [(Local, Local); 2] }
+const PARTS: &[&str] = &["RAtom", "RConst", "RAdd", "RMul", "RSub", "RNeg"];
+const NATURAL_PARTS: &[&str] = &["NAtom", "NConst", "NAdd", "NMul"];
 
-/// Up to here the kernel can take `n * k` apart into `k + … + k`.
-const COUNTED: u64 = 64;
+impl Reader {
+    pub(super) fn unfolds(&self) -> bool { self.reading.unfold }
 
-/// An expression as the library sees it, and the polynomial that it is.
-type Read = (Local, Poly);
+    /// Forget all that was read, so that its terms can be taken back.
+    pub(super) fn forget(&mut self) {
+        self.reading.forget();
+        self.polys.clear();
+    }
+
+    /// Read anew, and look inside of definitions or not.
+    pub(super) fn start_over(&mut self, unfold: bool) {
+        self.forget();
+        self.reading.unfold = unfold;
+    }
+}
+
+/// A term as an expression that the library knows, and the polynomial that it is.
+#[derive(Clone)]
+pub(super) struct Read { term: Local, done: Done, pub poly: Poly }
 
 impl crate::Module {
     /// What `ring` takes from the library, for a driver that loads on demand.
     pub fn ring_names() -> impl Iterator<Item = String> {
         NAMES.iter().map(|name| format!("{HOME}::{name}"))
-            .chain([CLASS, OF_INT, (OF_INT.0, "Semiring::of_nat_add"), (OF_INT.0, "Semiring::of_nat_mul"), (OF_INT.0, "Semiring::of_nat_one"),
-                (OF_INT.0, "Semiring::pow_zero"), (OF_INT.0, "Semiring::pow_succ"), (OF_INT.0, "Semiring::pow_add"), (OF_INT.0, "Semiring::pow_mul")]
-                .map(|(home, name)| format!("{home}::{name}")))
-            .chain(["std::data::list::core::List", "std::num::int::Int", "std::num::nat::pow_add"].map(str::to_owned))
+            .chain([CLASS, OF_INT].map(|(home, name)| format!("{home}::{name}")))
+            .chain(["std::data::list::core::List", "std::num::int::Int"].map(str::to_owned))
     }
 }
 
@@ -102,14 +103,13 @@ impl Elab<'_, '_> {
     /// A named value is a name first. What it stands for comes second, and
     /// that may be anything, so it gets only part of the steps.
     pub(super) fn unfolding<T>(&mut self, r: &mut Reader, f: impl FnOnce(&mut Self, &mut Reader) -> Result<T>) -> Option<T> {
-        r.unfold = true;
-        r.atoms.clear();
-        r.known.clear();
         let limit = (self.a.levels.fuel / 8).min(1 << 20);
         let kept = self.a.levels.fuel - limit;
         self.a.levels.fuel = limit;
+        r.start_over(true);
         let second = self.tried(|el| f(el, r));
         self.a.levels.fuel += kept;
+        r.forget();
         second.ok()?.ok()
     }
 
@@ -121,10 +121,9 @@ impl Elab<'_, '_> {
 
     pub(super) fn ring_term(&mut self, r: &mut Reader, left: Local, right: Local, args: &[Node<Arg>], d: usize)
         -> Result<std::result::Result<Local, Box<Error>>> {
-        let (mut a, p) = self.read_ring(r, left, d)?;
-        let (mut b, q) = self.read_ring(r, right, d)?;
+        let (a, b) = (self.read_ring(r, left, d)?, self.read_ring(r, right, d)?);
         let large = || err("ring failed: a coefficient is too large");
-        let goal = p.sub(&q).ok_or_else(large)?;
+        let goal = a.poly.sub(&b.poly).ok_or_else(large)?;
         // A given equation, as two expressions, a proof and a polynomial.
         let mut given = vec![];
         for arg in args {
@@ -140,41 +139,33 @@ impl Elab<'_, '_> {
                 let ty = self.format_local(ty, self.ctx.len());
                 return Err(err(format!("ring takes proofs of equations like the goal, and this proves `{ty}`")).at(arg.span))
             };
-            let ((x, p), (y, q)) = (self.read_ring(r, x, d)?, self.read_ring(r, y, d)?);
-            given.push((x, y, (h, ty), p.sub(&q).ok_or_else(large)?));
+            let (x, y) = (self.read_ring(r, x, d)?, self.read_ring(r, y, d)?);
+            let difference = x.poly.sub(&y.poly).ok_or_else(large)?;
+            given.push((x, y, h, difference));
         }
-        // Reading one can find more of them.
+        // `x * x⁻¹ ≈ 1` for each inverse. Reading one can find more of them.
         let mut next = 0;
-        while !goal.is_zero() && let Some(&(h, ty)) = r.known.get(next) {
+        while !goal.is_zero() && let Some(&x) = r.reading.unknowns.get(next) {
             next += 1;
+            let Some((h, ty)) = self.inverse_law(x)? else { continue };
             let Some((_, x, y)) = self.sides(ty)? else { return Err(err("ring laws arity")) };
-            let ((x, p), (y, q)) = (self.read_ring(r, x, d)?, self.read_ring(r, y, d)?);
-            given.push((x, y, (h, ty), p.sub(&q).ok_or_else(large)?));
+            let (x, y) = (self.read_ring(r, x, d)?, self.read_ring(r, y, d)?);
+            let difference = x.poly.sub(&y.poly).ok_or_else(large)?;
+            given.push((x, y, h, difference));
         }
         let atoms = self.ring_atoms(r)?;
-        let (naturals, mut xs) = ([a, b], atoms);
-        if r.large {
-            for (x, y, h, _) in &mut given {
-                let Some((_, s, t)) = self.sides(h.1)? else { return Err(err("ring laws arity")) };
-                h.0 = self.by_values("NatExpr::values_of_same", r, atoms, [(s, *x), (t, *y)], h.0)?;
-            }
-        }
-        if r.natural {
-            xs = self.ring_node("NatExpr::all_to_int", &[atoms])?;
-            for (x, y, h, _) in &mut given {
-                h.0 = self.ring_node("NatExpr::int_of_same", &[atoms, *x, *y, h.0])?;
-                for side in [x, y] { *side = self.ring_node("NatExpr::to_ring", &[*side])?; }
-            }
-            for side in [&mut a, &mut b] { *side = self.ring_node("NatExpr::to_ring", &[*side])?; }
-        }
+        let xs = if r.natural { self.ring_node("NatExpr::all_to_int", &[atoms])? } else { atoms };
         let mut proof = None;
         if !goal.is_zero() {
             let polys: Vec<_> = given.iter().map(|g| g.3.clone()).collect();
             let Some(factors) = combination(&goal, &polys) else { return Ok(Err(self.ring_stuck(r, &goal))) };
             for ((x, y, h, _), c) in given.into_iter().zip(factors) {
                 if c.is_zero() { continue }
+                let mut h = self.by_reading(r, "read_same", atoms, [&x, &y], h)?;
+                if r.natural { h = self.ring_node("NatExpr::int_of_same", &[atoms, x.done.data, y.done.data, h])?; }
+                let (x, y) = (self.in_ring(r, &x)?, self.in_ring(r, &y)?);
                 let c = self.ring_poly(&c)?;
-                let zero = self.ring_law(r, "RingExpr::zero_of_same", &[xs, c, x, y, h.0])?;
+                let zero = self.ring_law(r, "RingExpr::zero_of_same", &[xs, c, x, y, h])?;
                 let difference = self.ring_node("RSub", &[x, y])?;
                 let term = self.ring_node("RMul", &[c, difference])?;
                 proof = Some(match proof {
@@ -184,41 +175,35 @@ impl Elab<'_, '_> {
                 });
             }
         }
-        let left_side = left;
-        let left = if proof.is_some() { self.ring_node("RSub", &[a, b])? } else { a };
+        let (x, y) = (self.in_ring(r, &a)?, self.in_ring(r, &b)?);
+        let left = if proof.is_some() { self.ring_node("RSub", &[x, y])? } else { x };
         let normal = self.ring_node("RingExpr::norm", &[left])?;
         let ty = self.ring_node("RingPoly", &[])?;
         let refl = self.a.put(S::Refl(ty, normal))?;
-        let proof = match proof {
-            None => self.ring_law(r, "RingExpr::same_of_norm", &[xs, a, b, refl]),
-            Some((d, h)) => self.ring_law(r, "RingExpr::same_with", &[xs, a, b, d, h, refl]),
-        }?;
-        if !r.natural { return Ok(Ok(proof)) }
-        let proof = self.ring_node("NatExpr::same_of_int", &[atoms, naturals[0], naturals[1], proof])?;
-        if !r.large { return Ok(Ok(proof)) }
-        self.by_values("NatExpr::same_of_values", r, atoms, [(left_side, naturals[0]), (right, naturals[1])], proof).map(Ok)
-    }
-
-    /// Go from an equation of two terms to that of their values, or back.
-    fn by_values(&mut self, law: &str, r: &Reader, atoms: Local, sides: [(Local, Local); 2], h: Local) -> Result<Local> {
-        let mut args = sides.map(|s| s.0).to_vec();
-        for (_, e) in sides { args.push(self.ring_node("NatExpr::value", &[e, atoms])?); }
-        for (x, e) in sides { args.push(self.is_value(r, atoms, x, e, 0)?); }
-        args.push(h);
-        self.ring_node(law, &args)
-    }
-
-    /// A proof that `x` is the value of `e`, the expression it was read as.
-    fn is_value(&mut self, r: &Reader, atoms: Local, x: Local, e: Local, d: usize) -> Result<Local> {
-        self.a.tick(d)?;
-        let x = self.a.zonk(x)?;
-        let Some(part) = r.parts.get(&x).filter(|p| p.read == e) else {
-            let nat = self.a.put(S::Nat)?;
-            return self.a.put(S::Refl(nat, x))
+        let mut same = match proof {
+            None => self.ring_law(r, "RingExpr::same_of_norm", &[xs, x, y, refl])?,
+            Some((d, h)) => self.ring_law(r, "RingExpr::same_with", &[xs, x, y, d, h, refl])?,
         };
-        let [(x, a), (y, b)] = part.sides;
-        let (p, q) = (self.is_value(r, atoms, x, a, d + 1)?, self.is_value(r, atoms, y, b, d + 1)?);
-        self.ring_node(part.law, &[atoms, a, b, x, y, p, q])
+        if r.natural { same = self.ring_node("NatExpr::same_of_int", &[atoms, a.done.data, b.done.data, same])?; }
+        self.by_reading(r, "same_of_reads", atoms, [&a, &b], same).map(Ok)
+    }
+
+    /// What was read, as an expression in a ring.
+    fn in_ring(&mut self, r: &Reader, x: &Read) -> Result<Local> {
+        if r.natural { self.ring_node("NatExpr::to_ring", &[x.done.data]) } else { Ok(x.done.data) }
+    }
+
+    /// Go from an equation of two terms to that of what they were read as, or back.
+    fn by_reading(&mut self, r: &Reader, law: &str, atoms: Local, sides: [&Read; 2], h: Local) -> Result<Local> {
+        if sides.iter().all(|x| x.done.computes) { return Ok(h) }
+        let mut args = vec![atoms];
+        args.extend(sides.iter().map(|x| x.term));
+        for x in sides { args.push(self.instance_of(&r.reading, x.done, atoms)?); }
+        for x in sides { args.push(x.done.data); }
+        let ty = self.ring_node(if r.natural { "NatExpr" } else { "RingExpr" }, &[])?;
+        for x in sides { args.push(self.a.put(S::Refl(ty, x.done.data))?); }
+        args.push(h);
+        if r.natural { self.ring_node(&format!("NatExpr::{law}"), &args) } else { self.ring_law(r, &format!("RingExpr::{law}"), &args) }
     }
 
     /// The relation and the two sides of `x ≈ y` or `x = y`.
@@ -315,236 +300,57 @@ impl Elab<'_, '_> {
             let ring = self.global(id, None)?;
             (self.ring_node("Int", &[])?, ring)
         } else if let Some(found) = self.ring_of(relation)? { found } else { return Ok(None) };
-        let mut field = |name| -> Result<Local> {
-            let x = self.class_field(ring, name)?.0;
-            self.a.whnf(self.module, x, 0)
+        let level = self.carrier_level(carrier, 0)?;
+        let sort = self.a.put(S::Sort(level))?;
+        let class = if natural { self.ring_node("NatExpr::Reads", &[])? } else {
+            self.ring_call("RingExpr::Reads", &[(carrier, Some(sort)), (ring.0, Some(ring.1))])?
         };
-        let [add, mul, neg, zero, one] = [field("add")?, field("mul")?, field("neg")?, field("zero")?, field("one")?];
-        // This one takes a `Ring`, and `ring` is a `CommRing`.
-        let (f, ty) = self.law_at(OF_INT, carrier)?;
-        let S::Pi(class, _) = self.a.get(ty) else { return Err(err("ring laws arity")) };
-        let S::Global(wanted, _) = self.a.head_args(class).0 else { return Err(err("ring laws arity")) };
-        let part = self.a.inherited(self.module, ring.0, ring.1, |id, _| id == wanted)?.ok_or_else(|| err("expected a ring"))?.0;
-        let of_int = self.a.put(S::App(f, part))?;
-        let (pow, ty) = self.law_at((CLASS.0, "Semiring::pow"), carrier)?;
-        let S::Pi(class, _) = self.a.get(ty) else { return Err(err("ring laws arity")) };
-        let S::Global(wanted, _) = self.a.head_args(class).0 else { return Err(err("ring laws arity")) };
-        let part = self.a.inherited(self.module, ring.0, ring.1, |id, _| id == wanted)?.ok_or_else(|| err("expected a ring"))?.0;
-        let pow = self.a.put(S::App(pow, part))?;
-        let of_nat = self.class_field(ring, "of_nat")?.0;
-        let of_nat = self.a.whnf(self.module, of_nat, 0)?;
-        Ok(Some(Reader { carrier, ring, relation, natural, operations: [add, mul, neg, of_int, of_nat], zero, one, pow, atoms: vec![], unfold: false, expand: false,
-            seen: HashMap::default(), known: vec![], parts: HashMap::default(), large: false }))
+        let class = self.a.zonk(class)?;
+        let reading = self.ways_to_read(class)?;
+        let parts = if natural { NATURAL_PARTS } else { PARTS }.iter().map(|name| self.ring_id(name)).collect::<Result<_>>()?;
+        Ok(Some(Reader { carrier, ring, relation, sort, natural, reading, parts, polys: HashMap::default() }))
     }
 
     /// Read a term as a ring expression.
     pub(super) fn read_ring(&mut self, r: &mut Reader, x: Local, d: usize) -> Result<Read> {
+        let done = self.read_term(&mut r.reading, x, d)?;
+        let poly = self.poly_of(r, done.data, d)?;
+        Ok(Read { term: x, done, poly })
+    }
+
+    /// The polynomial that an expression is.
+    fn poly_of(&mut self, r: &mut Reader, x: Local, d: usize) -> Result<Poly> {
+        if let Some(p) = r.polys.get(&x) { return Ok(p.clone()) }
         self.a.tick(d)?;
-        if r.natural { return self.read_natural(r, x, d) }
-        let mut t = self.a.zonk(x)?;
-        loop {
-            t = self.a.beta(t)?;
-            let large = || err("ring failed: a coefficient is too large");
-            if let S::App(f, y) = self.a.get(t) {
-                if let S::App(op, x) = self.a.get(f) && let Some(i @ (0 | 1)) = self.ring_field(r, op)? {
-                    let (a, p) = self.read_ring(r, x, d + 1)?;
-                    let (b, q) = self.read_ring(r, y, d + 1)?;
-                    let (name, poly) = if i == 0 { ("RAdd", p.add(&q)) } else { ("RMul", p.mul(&q)) };
-                    return Ok((self.ring_node(name, &[a, b])?, poly.ok_or_else(large)?))
-                }
-                // A number as the exponent is a product, once definitions are read.
-                if let Some(x) = self.power_of(r, f)? && let Some(law) = self.power_law(r, x, y)? {
-                    return self.lawful(r, t, law, d)
-                }
-                match self.ring_field(r, f)? {
-                    Some(2) => {
-                        let (a, p) = self.read_ring(r, y, d + 1)?;
-                        return Ok((self.ring_node("RNeg", &[a])?, Poly::default().sub(&p).ok_or_else(large)?))
-                    }
-                    Some(3) if let Some(n) = self.integer(y)? => return Ok((self.ring_number(n)?, Poly::constant(n))),
-                    Some(4) => {
-                        let mut n = self.a.zonk(y)?;
-                        // `choose(0, 0)` is a number once it is computed.
-                        if r.unfold {
-                            let known = self.a.whnf(self.module, n, 0)?;
-                            if matches!(self.a.get(known), S::Lit(_) | S::Zero | S::Succ(_)) { n = known }
-                        }
-                        if let S::Lit(n) = self.a.get(n) && n > 1 { return Ok((self.ring_number(n.into())?, Poly::constant(n.into()))) }
-                        // `OfNat(1)` is the `1` of `Int` itself.
-                        for (n, number) in [(0, r.zero), (1, r.one)] {
-                            if self.same(t, number)? { return Ok((self.ring_number(n)?, Poly::constant(n))) }
-                        }
-                        return match self.number_law(r, n)? {
-                            Some(law) => self.lawful(r, t, law, d),
-                            None => self.ring_leaf(r, t),
-                        }
-                    }
-                    _ => {}
-                }
+        let strange = || err("ring: an instance has data that isn't written out");
+        let (S::Global(id, _), args) = self.a.head_args(x) else { return Err(strange()) };
+        let part = r.parts.iter().position(|&p| p == id).ok_or_else(strange)?;
+        let p = match (part, &args[..]) {
+            (0, &[i]) => match self.a.get(i) { S::Lit(i) => Poly::atom(i as usize), S::Zero => Poly::atom(0), _ => return Err(strange()) },
+            (1, &[n]) => Poly::constant(if r.natural { self.count(n)? } else { self.integer(n)? }.ok_or_else(strange)?),
+            (_, args) => {
+                let mut sides = vec![];
+                for &x in args { sides.push(self.poly_of(r, x, d + 1)?); }
+                match (part, &sides[..]) {
+                    (2, [p, q]) => p.add(q),
+                    (3, [p, q]) => p.mul(q),
+                    (4, [p, q]) => p.sub(q),
+                    (5, [p]) => Poly::default().sub(p),
+                    _ => return Err(strange()),
+                }.ok_or_else(|| err("ring failed: a coefficient is too large"))?
             }
-            if !r.unfold { break }
-            let mut next = self.a.unfold(self.module, t)?;
-            if next == t { next = self.recursion_step(t)? }
-            if next == t { next = self.field_step(t)? }
-            if next == t { break }
-            t = next;
-        }
-        for (n, number) in [(0, r.zero), (1, r.one)] {
-            if self.same(t, number)? { return Ok((self.ring_number(n)?, Poly::constant(n))) }
-        }
-        self.ring_leaf(r, x)
-    }
-
-    /// Read a natural number. What isn't a sum, a product or a number is an atom.
-    fn read_natural(&mut self, r: &mut Reader, x: Local, d: usize) -> Result<Read> {
-        let large = || err("ring failed: a coefficient is too large");
-        let mut t = self.a.zonk(x)?;
-        loop {
-            t = self.a.beta(t)?;
-            let number = match self.a.get(t) { S::Lit(n) => Some(n), S::Zero => Some(0), _ => None };
-            if let Some(n) = number { r.large |= n > COUNTED; return Ok((self.natural(n)?, Poly::constant(n.into()))) }
-            if let S::Succ(m) = self.a.get(t) {
-                let (one, (m, p)) = (self.natural(1)?, self.read_ring(r, m, d + 1)?);
-                return Ok((self.ring_node("NAdd", &[one, m])?, Poly::constant(1).add(&p).ok_or_else(large)?))
-            }
-            if let (S::Global(id, _), args) = self.a.head_args(t) && let [x, y] = args[..] {
-                let own = |name| self.module.library(NAT, name) == Some(id);
-                let name = match self.module.arith_op(id) {
-                    Some("+") => Some("NAdd"),
-                    Some("*") => Some("NMul"),
-                    _ if own("add") => Some("NAdd"),
-                    _ if own("mul") => Some("NMul"),
-                    _ => None,
-                };
-                if let Some(name) = name {
-                    let ((a, p), (b, q)) = (self.read_ring(r, x, d + 1)?, self.read_ring(r, y, d + 1)?);
-                    let poly = if name == "NAdd" { p.add(&q) } else { p.mul(&q) };
-                    let read = self.ring_node(name, &[a, b])?;
-                    let law = if name == "NAdd" { "NatExpr::add_is" } else { "NatExpr::mul_is" };
-                    r.parts.insert(t, Part { read, law, sides: [(x, a), (y, b)] });
-                    return Ok((read, poly.ok_or_else(large)?))
-                }
-                // A power of a number, or a large power, is soon a large number.
-                if own("pow") { r.large |= matches!(self.a.get(x), S::Lit(_)) || matches!(self.a.get(y), S::Lit(n) if n > COUNTED); }
-                if own("pow") && let Some(power) = self.natural_power(r, x, y, d)? { return Ok(power) }
-            }
-            if !r.unfold { return self.ring_leaf(r, x) }
-            let mut next = self.a.unfold(self.module, t)?;
-            if next == t { next = self.recursion_step(t)? }
-            if next == t {
-                let module = self.module;
-                let operation = |id| module.arith_op(id).is_some() || ["add", "mul", "pow"].iter().any(|name| module.library(NAT, name) == Some(id));
-                next = self.a.expose(module, t, &operation, d)?;
-            }
-            if next == t { return self.ring_leaf(r, x) }
-            t = next;
-        }
-    }
-
-    /// `x ^ n`, unless nothing is known about `n`. For a number it is `mul(x ^ (n - 1), x)`.
-    fn natural_power(&mut self, r: &mut Reader, x: Local, n: Local, d: usize) -> Result<Option<Read>> {
-        let (mut rest, mut times) = (self.a.zonk(n)?, 0);
-        while let S::Succ(m) = self.a.get(rest) { (rest, times) = (self.a.zonk(m)?, times + 1); }
-        let number = match self.a.get(rest) { S::Lit(n) => Some(n), S::Zero => Some(0), _ => None };
-        times = number.unwrap_or(0).saturating_add(times);
-        if times == 0 && number.is_none() {
-            let Some((0, args)) = self.nat_sum(rest) else { return Ok(None) };
-            let Some(id) = self.module.library(NAT, "pow_add") else { return Ok(None) };
-            let (mut law, mut ty) = self.global(id, None)?;
-            for y in [x, args[0], args[1]] {
-                let S::Pi(_, rest) = self.a.get(ty) else { return Err(err("ring laws arity")) };
-                (law, ty) = (self.a.put(S::App(law, y))?, self.a.sub(rest, y)?);
-            }
-            let t = self.ring_node("pow", &[x, rest])?;
-            return self.lawful(r, t, (law, ty), d).map(Some)
-        }
-        // A larger power is one unknown.
-        if times > 64 { return Ok(None) }
-        let (mut e, mut p) = if number.is_some() { (self.natural(1)?, Poly::constant(1)) } else {
-            let power = self.ring_node("pow", &[x, rest])?;
-            self.read_ring(r, power, d + 1)?
         };
-        let (base, q) = self.read_ring(r, x, d + 1)?;
-        for _ in 0..times {
-            let Some(next) = p.mul(&q) else { return Ok(None) };
-            (e, p) = (self.ring_node("NMul", &[e, base])?, next);
-        }
-        Ok(Some((e, p)))
+        r.polys.insert(x, p.clone());
+        Ok(p)
     }
 
-    fn natural(&mut self, n: u64) -> Result<Local> {
-        let n = self.a.put(S::Lit(n))?;
-        self.ring_node("NConst", &[n])
-    }
-
-    /// A term that a law of the ring says more about.
-    fn lawful(&mut self, r: &mut Reader, t: Local, law: Typed, d: usize) -> Result<Read> {
-        if r.expand {
-            let Some((_, _, y)) = self.sides(law.1)? else { return Err(err("ring laws arity")) };
-            return self.read_ring(r, y, d + 1)
-        }
-        let atoms = r.atoms.len();
-        let leaf = self.ring_leaf(r, t)?;
-        if r.atoms.len() > atoms { r.known.push(law); }
-        Ok(leaf)
-    }
-
-    /// The `x` of a function that takes `n` to `x ^ n` in this ring.
-    fn power_of(&mut self, r: &Reader, f: Local) -> Result<Option<Local>> {
-        let S::App(f, x) = self.a.get(f) else { return Ok(None) };
-        let (S::Global(id, _), S::Global(pow, _)) = (self.a.head_args(f).0, self.a.head_args(r.pow).0) else { return Ok(None) };
-        Ok((id == pow && self.same(f, r.pow)?).then_some(x))
-    }
-
-    /// What `x ^ n` is, by the shape of `n`, unless `n` is a number.
-    fn power_law(&mut self, r: &Reader, x: Local, n: Local) -> Result<Option<Typed>> {
-        let n = self.a.zonk(n)?;
-        let (law, mut args) = match self.a.get(n) {
-            S::Succ(m) => ("pow_succ", vec![m]),
-            S::Zero | S::Lit(0) => ("pow_zero", vec![]),
-            _ => match self.nat_sum(n) { Some((0, args)) => ("pow_add", args), Some((_, args)) => ("pow_mul", args), None => return Ok(None) },
-        };
-        args.insert(0, x);
-        self.semiring_law(r, law, &args).map(Some)
-    }
-
-    /// `m + n` (0) or `m * n` (1) in `Nat`.
-    fn nat_sum(&mut self, n: Local) -> Option<(usize, Vec<Local>)> {
-        let (S::Global(id, _), args) = self.a.head_args(n) else { return None };
-        let i = match self.module.arith_op(id)? { "+" => 0, "*" => 1, _ => return None };
-        Some((i, args.to_vec()))
-    }
-
-    /// What `K.of_nat(n)` is, by the shape of `n`.
-    fn number_law(&mut self, r: &Reader, n: Local) -> Result<Option<Typed>> {
-        let (law, args) = match self.a.get(n) {
-            S::Succ(m) => ("of_nat_succ", vec![m]),
-            S::Zero | S::Lit(0) => ("of_nat_zero", vec![]),
-            S::Lit(1) => ("of_nat_one", vec![]),
-            _ => match self.nat_sum(n) { Some((0, args)) => ("of_nat_add", args), Some((_, args)) => ("of_nat_mul", args), None => return Ok(None) },
-        };
-        self.semiring_law(r, law, &args).map(Some)
-    }
-
-    fn semiring_law(&mut self, r: &Reader, name: &str, args: &[Local]) -> Result<Typed> {
-        let (mut f, mut ty) = if matches!(name, "of_nat_succ" | "of_nat_zero") { self.class_field(r.ring, name)? } else {
-            let (f, ty) = self.law_at((OF_INT.0, &format!("Semiring::{name}")), r.carrier)?;
-            let S::Pi(class, rest) = self.a.get(ty) else { return Err(err("ring laws arity")) };
-            let S::Global(wanted, _) = self.a.head_args(class).0 else { return Err(err("ring laws arity")) };
-            let part = self.a.inherited(self.module, r.ring.0, r.ring.1, |id, _| id == wanted)?.ok_or_else(|| err("expected a ring"))?.0;
-            (self.a.put(S::App(f, part))?, self.a.sub(rest, part)?)
-        };
-        for &x in args {
-            ty = self.a.whnf(self.module, ty, 0)?;
-            let S::Pi(_, rest) = self.a.get(ty) else { return Err(err("ring laws arity")) };
-            f = self.a.put(S::App(f, x))?;
-            ty = self.a.sub(rest, x)?;
-        }
-        Ok((f, self.a.beta(ty)?))
+    fn count(&mut self, n: Local) -> Result<Option<i128>> {
+        let n = self.a.whnf(self.module, n, 0)?;
+        Ok(match self.a.get(n) { S::Lit(n) => Some(n.into()), S::Zero => Some(0), S::Succ(n) => self.count(n)?.map(|n| n + 1), _ => None })
     }
 
     /// A recursion on a number, such as `x^(n + 1)`, taken one step further.
-    fn recursion_step(&mut self, t: Local) -> Result<Local> {
+    pub(super) fn recursion_step(&mut self, t: Local) -> Result<Local> {
         let (S::ElimNat(motive, base, step, n), args) = self.a.head_args(t) else { return Ok(t) };
         let n = self.a.whnf(self.module, n, 0)?;
         let before = match self.a.get(n) {
@@ -563,7 +369,7 @@ impl Elab<'_, '_> {
     }
 
     /// A field of a record that a function makes, such as `mul(f, g).coeff(n)`.
-    fn field_step(&mut self, t: Local) -> Result<Local> {
+    pub(super) fn field_step(&mut self, t: Local) -> Result<Local> {
         let (S::Global(id, _), args) = self.a.head_args(t) else { return Ok(t) };
         let Some(&(family, _)) = self.module.observations.get(&id) else { return Ok(t) };
         let Some(f) = self.module.families.get(&family) else { return Ok(t) };
@@ -576,17 +382,6 @@ impl Elab<'_, '_> {
         let field = *parts.get(params + (id - family - 2) as usize).ok_or_else(|| err("ring: missing field"))?;
         let next = self.a.apply(field, &args[params + 1..])?;
         self.a.beta(next)
-    }
-
-    /// Which operation of the ring a function is.
-    fn ring_field(&mut self, r: &mut Reader, f: Local) -> Result<Option<usize>> {
-        if let Some(&found) = r.seen.get(&f) { return Ok(found) }
-        let mut found = None;
-        for (i, own) in r.operations.into_iter().enumerate() {
-            if self.same(f, own)? { found = Some(i); break }
-        }
-        r.seen.insert(f, found);
-        Ok(found)
     }
 
     /// For `x⁻¹`, the law of its class that `x * x⁻¹ ≈ 1`.
@@ -614,11 +409,11 @@ impl Elab<'_, '_> {
     /// The unknowns that are `n⁻¹` for a number `n` above zero.
     pub(super) fn numeral_inverses(&mut self, r: &mut Reader, d: usize) -> Result<Vec<(usize, i128)>> {
         let mut found = vec![];
-        for i in 0..r.atoms.len() {
-            let Some((_, ty)) = self.inverse_law(r.atoms[i])? else { continue };
+        for i in 0..r.reading.unknowns.len() {
+            let Some((_, ty)) = self.inverse_law(r.reading.unknowns[i])? else { continue };
             // `n * n⁻¹` is `n` times one unknown.
             let Some((_, x, _)) = self.sides(ty)? else { continue };
-            let p = self.read_ring(r, x, d)?.1;
+            let p = self.read_ring(r, x, d)?.poly;
             let mut terms = p.terms();
             if let (Some((n, powers)), None) = (terms.next(), terms.next()) && n > 0
                 && powers.iter().enumerate().all(|(j, &k)| k == u32::from(i == j)) { found.push((i, n)); }
@@ -626,27 +421,12 @@ impl Elab<'_, '_> {
         Ok(found)
     }
 
-    fn ring_leaf(&mut self, r: &mut Reader, x: Local) -> Result<Read> {
-        let mut found = None;
-        for (i, &y) in r.atoms.clone().iter().enumerate() {
-            if self.same(x, y)? { found = Some(i); break }
-        }
-        let i = if let Some(i) = found { i } else {
-            r.atoms.push(x);
-            if !r.expand && let Some(law) = self.inverse_law(x)? { r.known.push(law); }
-            r.atoms.len() - 1
-        };
-        let atom = if r.natural { let i = self.a.put(S::Lit(i as u64))?; self.ring_node("NAtom", &[i])? } else { self.ring_atom(i)? };
-        Ok((atom, Poly::atom(i)))
-    }
-
     /// The number that a constructor of `Int` was given.
     fn integer(&mut self, x: Local) -> Result<Option<i128>> {
         let x = self.a.whnf(self.module, x, 0)?;
         let (S::Global(id, _), args) = self.a.head_args(x) else { return Ok(None) };
         let [n] = args[..] else { return Ok(None) };
-        let n = self.a.whnf(self.module, n, 0)?;
-        let n = match self.a.get(n) { S::Lit(n) => i128::from(n), S::Zero => 0, _ => return Ok(None) };
+        let Some(n) = self.count(n)? else { return Ok(None) };
         Ok(if Some(id) == self.ring_id("OfNat").ok() { Some(n) }
             else if Some(id) == self.ring_id("NegSucc").ok() { Some(-n - 1) } else { None })
     }
@@ -692,7 +472,7 @@ impl Elab<'_, '_> {
         let level = self.carrier_level(carrier, 0)?;
         let sort = self.a.put(S::Sort(level))?;
         let mut list = self.ring_call("Nil", &[(carrier, Some(sort))])?;
-        for &x in r.atoms.iter().rev() {
+        for &x in r.reading.unknowns.iter().rev() {
             list = self.ring_call("Cons", &[(carrier, Some(sort)), (x, None), (list, None)])?;
         }
         Ok(list)
@@ -700,23 +480,24 @@ impl Elab<'_, '_> {
 
     /// A theorem about any commutative ring, used at this one.
     fn ring_law(&mut self, r: &Reader, name: &str, rest: &[Local]) -> Result<Local> {
-        let mut args = vec![(r.carrier, None), (r.ring.0, Some(r.ring.1))];
+        let mut args = vec![(r.carrier, Some(r.sort)), (r.ring.0, Some(r.ring.1))];
         args.extend(rest.iter().map(|&x| (x, None)));
         self.ring_call(name, &args)
     }
 
-    /// Call a library function. The types given for arguments fix its universes.
+    /// Call a library function. The types given for the first arguments fix its universes.
     fn ring_call(&mut self, name: &str, args: &[(Local, Option<Local>)]) -> Result<Local> {
         let id = self.ring_id(name)?;
-        let (mut f, mut ty) = self.global(id, None)?;
+        let (f, mut ty) = self.global(id, None)?;
         for &(x, given) in args {
+            let Some(given) = given else { break };
             ty = self.a.whnf(self.module, ty, 0)?;
             let S::Pi(dom, rest) = self.a.get(ty) else { return Err(err(format!("ring: `{name}` takes other arguments"))) };
-            if let Some(given) = given { self.a.attempt(self.module, dom, given, false)?; }
-            f = self.a.put(S::App(f, x))?;
+            self.a.attempt(self.module, dom, given, false)?;
             ty = self.a.sub(rest, x)?;
         }
-        Ok(f)
+        let args: Vec<_> = args.iter().map(|x| x.0).collect();
+        self.a.apply(f, &args)
     }
 
     fn ring_id(&self, name: &str) -> Result<u32> {
@@ -732,7 +513,7 @@ impl Elab<'_, '_> {
             if c.abs() != 1 || powers.iter().all(|&n| n == 0) { factors.push(c.abs().to_string()) }
             for (i, &n) in powers.iter().enumerate() {
                 for _ in 0..n {
-                    let atom = self.format_local(r.atoms[i], self.ctx.len());
+                    let atom = self.format_local(r.reading.unknowns[i], self.ctx.len());
                     factors.push(if atom.contains(' ') { format!("({atom})") } else { atom });
                 }
             }
