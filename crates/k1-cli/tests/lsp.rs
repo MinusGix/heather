@@ -546,7 +546,12 @@ theorem after_slow: 1 == 2 { Refl() }
 
     let mut client = LspClient::start(&["--timeout-secs", "0.15"]);
     client.open(&uri, src);
-    let diags = client.diagnostics(&uri);
+    let mut diags = client.diagnostics(&uri);
+    // The kernel can't be interrupted. On a busy machine it takes so long that the
+    // server starts its worker again, and first reports the slow one alone. A
+    // question is answered when the rest is checked too.
+    client.request(2, "textDocument/hover", at(&uri, 0, 4));
+    if client.notifications.iter().any(|m| m["method"] == "textDocument/publishDiagnostics") { diags = client.diagnostics(&uri); }
     assert_eq!(diags.len(), 2, "{diags:#?}");
     assert!(diags[0]["message"].as_str().unwrap().contains("time limit"), "{diags:#?}");
     assert!(diags[1]["message"].as_str().unwrap().contains("Refl()"), "{diags:#?}");
@@ -1301,7 +1306,7 @@ fn nothing_is_left_behind_unless_a_cache_is_named() {
         assert_eq!(fs::read_dir(&temp).unwrap().count(), usize::from(!named));
         client.shutdown();
         assert_eq!(fs::read_dir(&temp).unwrap().count(), 0);
-        assert_eq!(cache.join("segments").is_dir(), named);
+        assert_eq!(heather_k1_modules::folder(&cache).join("segments").is_dir(), named);
     }
     let _ = fs::remove_dir_all(&dir);
     let _ = fs::remove_dir_all(&temp);

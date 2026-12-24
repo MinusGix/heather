@@ -828,20 +828,22 @@ fn odd(i: u64, small: i.toNat() < 5) → u16 { odds()[i] }
 ```
 
 ```
-0:   lea   rax, [rip + 9]           the address of the table: byte 16
-7:   movzx eax, word [rax + 2*rdi]
-11:  ret
-12:  4 bytes to fill up
-16:  01 00  03 00  05 00  07 00  ff ff  and 6 bytes to fill up
+0:   01 00  03 00  05 00  07 00  ff ff  and 6 bytes to fill up
+16:  lea   rax, [rip - 23]          the address of the table: byte 0
+23:  movzx eax, word [rax + 2*rdi]
+27:  ret
 ```
 
-The tables of all routines of a program are one list of bytes after the code. Each starts at a multiple of 16, and two equal ones are there once. This is what the stages know:
+The tables of all routines of a program are one list of bytes in front of the code. Each starts at a multiple of 16, and two equal ones are there once. They come first so that
+everyone knows where they are before there is any code. After the code, a routine's bytes would depend on how long all others are, and one more function in a file would change every one that uses a table.
+
+This is what the stages know:
 
 - **Descriptions.** A table is a buffer like any other: a pointer, a length that is a constant, and an area. **Area 0 is for the program's constants**, and the buffers of the parameters count from 1. So loads from a table, tables as arguments of
   calls and tables as results all work, and there is no theorem about any of these.
 - **Nothing can write to area 0, because it is code.** The thread's rights say that no byte is both code and writable (`Rights::Sound`). So "the constants are still there" (`Stocked`) holds after every store and every call, by one short theorem, `stocked_later`.
 - **The address is a third kind of step**, `address(d, k)`, next to instructions and calls. It isn't a function of the words and the memory, since it depends on where the program lies, as calls do. In bytes it is a `lea` with the distance from the next instruction.
-  The lengths of all routines are known before any distance is, so there is nothing to go round in circles about.
+  The place of the table and the start of the routine are known beforehand, so there is nothing to go round in circles about.
 - **The bytes.** `constant_lies` says that if the bytes of a table are found among the constants, then the words read from there are the table's. `find_bytes` looks for them, `find_right` says what a found place means, and `constants_there` that every table of the program is found.
 
 Whoever calls the function promises two things more: that the thread may *read* these bytes, not only run them, and that memory has them. With Linux's loader both hold for everything in a program's code.
@@ -876,6 +878,35 @@ if ahead { a[j] := a[j - 1]; go on } else { stop }
 the code for `stop` comes after the store in the listing, but no way leads from one to the other. So for each label, the compiler keeps the areas that may have changed *on the
 way there* (`Marks`), or that no way leads there. Code after a block starts with what may have changed on the ways to it. `Lands` promises this of the label that the code gets to.
 
+### Buffers that may be the same
+
+```heather
+fn first_of(xs, ys: List<u8>, n: u64) → u8 {
+    let zs := if n == 0 { ys } else { xs };
+    if h: 0 < len(zs) { zs[0] } else { 0 }
+}
+```
+
+Which buffer `zs` is depends on `n`. In the bytes that is nothing special: a pointer and a length arrive in two registers, on one way from `xs` and on the other from `ys`. Only the compiler, which counts buffers to know
+what a store changes, has to say something new. So **each buffer that comes to a label gets a number of its own there**, with two lists ([names.hthr](../../lib/native/machine/names.hthr)):
+
+| At the label behind the `if` | Number | May be (`near`) | May be the same as these beside it (`twins`) |
+| --- | --- | --- | --- |
+| `xs` | 1 | | |
+| `ys` | 2 | | |
+| `zs` | 3 | 1, 2 | |
+
+- *A store* through `zs` makes old what may be the same buffer: 1, 2 and 3. A store through `xs` makes 1 and 3 old, and `ys` stays.
+- *A loop* is a label, too. In `(a, b) := (b, a)` the two buffers at the start of a round may each be either one from outside. They aren't twins, as each way there sends two different ones.
+  So a store to `a` in the loop leaves `b` as it is. Merge sort, which writes from one buffer to the other and swaps them, needs this.
+- *A call* gives new numbers to the buffers that come back. Which ones they may be is in the callee's summary, in the callee's numbers, and the caller puts its own in their place.
+- *Recursion* starts from nothing: a routine that nobody has looked at counts as one that never returns. Each round adds the ways to return that it finds, until nothing changes.
+
+*What is proved.* While the program runs, each number means one of the caller's buffers, and which one is a function that the proof carries and the compiler never sees. The lists only have to allow it (`names_fit`), and
+that is what each jump is tested for. If two numbers aren't in each other's lists, they mean different buffers, so a store to one leaves the other. `renamed.hthr` has the theorems.
+
+*What is lost.* The lists speak about each buffer, and not about which way was taken. After `let zs := if b { xs } else { ys }`, a store to `zs` makes `xs` old also where a second test of `b` would show that it can't be `xs`.
+
 ### Calls
 
 ```heather
@@ -892,9 +923,9 @@ The three languages needed nothing new for this. A call is an instruction, and w
 
 - **In words**, `w7, w8 := call f(w1, w2)`. Its meaning is an assumption `D` about routines, the same one that the reader's language has in `Goes(D, …)`. A routine that can
   return in several ways leaves the number of the way in a word more, and tests follow.
-- **Buffers across a call.** Before anything else, the compiler makes a *summary* of each routine: which of its buffers it writes to, and where each buffer that it gives back came from. The caller then knows
+- **Buffers across a call.** Before anything else, the compiler makes a *summary* of each routine: which of its buffers it writes to, and [which ones](#buffers-that-may-be-the-same) each buffer that it gives back may be. The caller then knows
   that the buffers written to have a new version, and that all others are as before. Two buffers in one call must be different ones if either is written to. For routines that call each other, the summaries are made in rounds, until they stay the same.
-  This needs no proof either: at the end each routine is tested against its summary.
+  This needs no proof either: the test of each routine's code looks at its summary, too.
 - **In places**, the arguments must be where the callee's convention wants them, and afterwards every place that it doesn't keep is forgotten, as division does with `rdx`. The plan moves words that are needed later to the stack before the call.
 - **In lines**, `call` with a distance. The lengths of all routines are known before their distances are, since a call always has 5 bytes.
 
@@ -905,7 +936,7 @@ its own slots and one word for the address to return to. `room` takes the larges
 theorem fibonacci_room(depth: Nat): room(…, depth)(fibonacci) = 2 * depth
 ```
 
-- **Without recursion**, `room` is one number for the program, and `native_answers` doesn't mention the depth. `no_recursion` is the test for it: looking one level deeper than there are routines finds nothing more.
+- **Without recursion**, `room` is one number for the program, and `native_answers` doesn't mention the depth. `no_recursion` is the test for it: neither the routine nor one that it gets to can come back to itself.
 - **With recursion** it grows with the depth, and the depth depends on the arguments. `compiled_right` says it for each depth. Whoever starts the program must give it that much stack, or show that the depth is small. A processor
   wouldn't tell us: it only stops at a page that isn't there.
 
@@ -949,7 +980,6 @@ program, and [doesn't matter](#every-test-that-can-still-say-no) for whether it 
 | Missing | What it needs |
 | --- | --- |
 | changing a table of constants | a buffer in the frame |
-| a buffer that is one of two, depending on a test, such as `if b { xs } else { ys }` as a result | a description with a list of areas in place of one. A store through it makes all of them old |
 | more than eight words of results | places in the caller's frame, as for arguments. C can't receive them this way, so it is only for calls between our own routines |
 | a function that changes a buffer *and* gives back something else, when it is called | the reader must make one call for both. Today it makes one for each, and the second one wants the old buffer. This is the same change as one loop for all results |
 
@@ -959,17 +989,16 @@ The aim is that a program is refused only for something that its author can see.
 
 | The test | Who sees it | What it needs |
 | --- | --- | --- |
-| a buffer is always the same one at a label, `gives_arg` | the author, in the source | descriptions with several areas, see above |
 | a store to a table of constants | the author, in the source | buffers in the frame, and then a copy that the author asks for |
 | the table that an operation uses is among the program's, `find_bytes` | nobody | done: `constants_there` |
-| an item of an old buffer is used, or one buffer is given twice to a call that changes it. The length of an old buffer is fine, since it can't change | the author, in the source | ownership (§13). Then a theorem: a program that keeps to it never needs a description that is `changed` |
+| an item of an old buffer is used, or a call that changes a buffer gets two that may be the same. The length of an old buffer is fine, since it can't change | the author, in the source | ownership (§13). Then a theorem: a program that keeps to it never needs a description that is `changed` |
 | at most 8 words of results | nobody should | places in the caller's frame |
 | code and frames below 2 GiB, and fewer than 2³² ways to return | the author | stays, as a condition on sizes |
 | every routine that is called is given to `compile` | the author | stays |
 | the plan for the registers passes, `assign` | nobody | done: `needs_no_plan`, below |
 | the moves into a label's words are in order, `sorted_out` | nobody should | a theorem about `send`, by recursion on the types |
-| what a round changes is within what `see` said before | nobody should | a theorem that `see` and `select_code` find the same areas, by recursion on the code |
-| the summaries of the routines have settled, `settle` | nobody should | each round adds an area or is the last, and there are only as many areas as buffers |
+| what goes to a label fits what is known there: which buffers it may be, and which have changed (`names_fit`) | nobody should | a theorem that `see`, which collects this, and `select_code` find the same, by recursion on the code |
+| the summaries of the routines have settled, `settle` | nobody should | each round adds to a list or is the last, and there are only as many entries as buffers |
 | each routine agrees with its summary | nobody should | follows from the two before |
 | the convention names places that may be used, `of_regs` and `has_places` | nobody should | one check of the convention itself |
 | each line has an encoding for the target, `well_encoded` | nobody should | the encoder's theorem for each form of instruction that we emit |
@@ -1269,7 +1298,7 @@ about 250 bytes: `lower_bound` (451 bytes, 19 million steps, half a second) is p
 | --- | --- | --- |
 | `Elf::read` | the format: a function that takes a file apart into sections and symbols, or refuses it | yes, it is the specification |
 | `Elf::Linked` | what a linker and a loader make of such a file | yes, an assumption about them |
-| `object` | writes the file from names and code | no, `object_reads` says what `Elf::read` finds in it |
+| `object` | writes the file from the code and the names, each with its place in it | no, `object_reads` says what `Elf::read` finds in it |
 | `Exported` | the claim about one function in the file | read it to know what you get |
 
 **The format is a reader, not a list of bytes.** `Elf::read` says what a file *means*, for any file that it accepts, and knows nothing of our writer. So the
@@ -1279,12 +1308,12 @@ relocations, or with a kind of section that isn't described, is refused. Accepti
 **What the linker is assumed to do**, in words: each section that the program has in memory gets an address, its bytes are there, all of it is in the lower half of the
 addresses, and a global symbol's address is the start of its section plus the symbol's value. The code section holds what the thread may run (`Rights::Holds`).
 
-**What the theorem says.** `Exported(file, name, parts, n, tested, stack, front)`: whoever links and loads this file and calls the address of `name` with any arguments in place gets one of two things.
+**What the theorem says.** `Exported(file, tables, name, n, facts, tested, stack)`: whoever links and loads this file and calls the address of `name` with any arguments in place gets one of two things.
 
 - The call returns the function's result, as in `Answers` (§10).
-- The call stops the program, because a tested precondition doesn't hold, or a buffer that changes has a byte in common with another one. `tested` says which preconditions are tested.
+- The call stops the program, because a tested precondition doesn't hold, or a buffer that changes has a byte in common with another one. `tested` says which preconditions are tested, and `facts` which buffers change and which ones come back.
 
-The function's own code comes after `front` bytes of tests, and its tables of constants are counted from there.
+`tables` are the bytes of the [tables of constants](#tables-of-constants), with which the code starts.
 
 The three facts that `Answers` asks for, that the bytes are there, that they are in the lower half, and that the call goes to their first byte, come from `Linked`. The others stay with the caller: the stack, the return address,
 and that the buffers are as long as the caller says.
@@ -1300,9 +1329,8 @@ memcpy:  call  separate      do to and from have a byte in common?
          ud2                 yes: the program stops here
 next:    call  small         is n <= len(to) and n <= len(from)?
          cmp   eax, 0
-         jne   copy
+         jne   copy          copy is the function's code
          ud2
-copy:    …
 ```
 
 | | Example | At a call from C |
@@ -1318,7 +1346,7 @@ copy:    …
 also at `NULL`. Two buffers that are only read may be the same memory.
 
 **The theorem covers them.** It has no hypothesis that the preconditions hold or that the buffers are separate. If a test fails, the program stops at the `ud2`, and nothing in the buffers has changed. If all of them succeed, the function has the proofs that it asked for.
-A function without anything to test has no extra code. `memcpy` grows from 47 bytes to 270.
+A function without anything to test has no extra code, and its name is at its code. `memcpy` has 47 bytes, 32 for the drawing above, and 191 for the two tests.
 
 **The tests take the same arguments as the function**, wherever they are. A test gives back each register that has an argument. Arguments beyond the sixth word stay on the stack, and the test
 reads them there. When it starts, two return addresses lie below them, its own and the function's:
@@ -1330,7 +1358,7 @@ reads them there. When it starts, two return addresses lie below them, its own a
 ```
 
 So its convention (`looking`) has these places one further away than C's, and says that it gives back what it finds there. Nothing else about it is special: the same compiler makes its code, and
-the same theorem says what a call of it does. A test that uses a table of constants is still refused.
+the same theorem says what a call of it does. A test may use tables of constants, which are the file's, as for any routine.
 
 **What isn't tested is an assumption about the caller, and is listed like an axiom**, in the output of `heather build` and in the header:
 
@@ -1343,36 +1371,53 @@ Assumed about the caller:
 
 A call from Heather has the proofs, so it needs no tests and goes to the function's own code.
 
-**A function that calls others** has them in its own code. `parts` is a program: the function first, then all that it calls, directly or not. The command finds
-them in the `needs` of the code (§7), and the whole program is what stands at the function's name. So no linker has to join calls, and the proof about one name
-needs no other. Two exported functions that call the same third one have a copy each. One copy needs either one theorem for the whole file, which is longer than
-one proof may be for more than a few functions, or relocations.
+**A file has each routine once.** Its code is one program: the exported functions, all that they call, directly or not, and the tests. The command finds what is called
+in the `needs` of the code (§7). If five functions call `mix`, or `mix` is exported, too, there is one `mix`. Functions that take the same buffers share one test for them. Calls inside of a
+file are finished when it is written, so no linker has to join them. The calls and the jumps in the drawing come last, 16 bytes for each test.
+
+**Each routine has a theorem of its own**, since the kernel can't evaluate a whole file in one proof. They fit together because the file says beforehand what it claims
+([placed.hthr](../../lib/native/object/placed.hthr)). For each routine it lists
+
+- where it starts,
+- its facts: the buffers that it changes, which ones each buffer that it gives back may be, and its words of stack,
+- its code, as literal bytes.
+
+The tables of constants of all routines come before the first one.
+
+`made(layout, x)` says that the compiler gives exactly these bytes and facts for `x`, if all others are as listed. Nothing has to be assumed about the order: a routine may call one that
+comes later, or itself. `file_there` takes one such proof for each routine and a cheap test that each starts where the one before it ends. It says that the file, wherever it is loaded, is a program in
+memory, which is all that the theorems of §10 ask for. So one more function in a file is one more theorem, and makes none of the others longer.
 
 `stack` is how many words the caller has to leave free below the function's own. It is a number that the kernel computed, or `None` for a function that calls itself, where the number depends on the
 arguments. Then the theorem says only that some number is enough. The header has it in bytes: `Uses 48 bytes of stack.`
 
-**What the kernel evaluates: all of it.** For each function the kernel checks that `compile` gives these literal bytes, and once that `object` gives this literal file. Measured in its steps:
+**What the kernel evaluates: all of it.** For each routine the kernel checks that the compiler gives these literal bytes, and once that `object` gives this literal file. Measured in its steps:
 
 | | code | steps |
 | --- | --- | --- |
-| `memcpy`, with 223 bytes of tests | 270 bytes | 10.6 million |
-| `sum`, which has nothing to test | 92 | 3.7 |
-| `memchr` | 154 | 5.4 |
-| `memcmp` | 205 | 7.1 |
-| `lower_bound` | 481 | 20 |
+| `sum` | 92 bytes | 3.7 million |
+| `memchr` | 124 | 4.4 |
+| `memcmp` | 158 | 5.4 |
+| `lower_bound` | 451 | 19 |
+| `memcpy` | 47 | 2.0 |
+| the test that two buffers are separate | 160 | 6.8 |
+| the test of `n <= len(to)` and `n <= len(from)` | 31 | 1.2 |
+| the file with all five and their tests | 1,806 | 1.5 |
 
 A theorem that evaluates a program may take 100 million steps, ten times as many as others. So there is room for about 2,500 bytes of code in one function. The reader's limit comes first
 for long chains of operations: [about 55 in a row](../../issues/native-reader-long-functions.md), or 1,000 bytes. A longer function is refused, with that reason. A file can have many functions, since each has its own theorem.
-A build of all five takes 7 seconds. Most of it is
+A build of all five takes 5.5 seconds. Most of it is
 [loading `lib/native`](../../issues/many-imports-rescope-names.md).
 
 So there is one kind of file, and none whose bytes were only computed by a program that nobody checked. When the compiled compiler
 runs (stage 3 below), that will be a second kind, and the output must say which one it is.
 
-**How the command does it.** First it asks the kernel for the bytes: `Native::outcome` gives the code or the reason why there is none, and `Elf::file_outcome` the file. Nothing rests on these answers.
+**How the command does it.** First it asks the kernel for the bytes: `Native::outcome` gives the code of a routine or the reason why there is none, and `Native::file_outcome` the file. Nothing rests on these answers.
+The first question of all is `Native::tables_outcome`, for the tables of constants. Then all routines that call nothing and use no table are in one question, since each question has to load what it mentions. The others
+come one by one and after what they call, because a call has the distance in it, and so has the address of a table.
 Then it writes a module with the literal bytes and the theorems above. The file is written only if the kernel accepts that module. `--proof <file>` keeps it, and `heather check` proves it again.
 
-**Tables, more routines and relocations** fit without a new start. A section is a name, a kind, flags and contents, and the writer takes a list of them. A table is one more section. A relocation is
+**More sections and relocations** fit without a new start. A section is a name, a kind, flags and contents, and the writer takes a list of them. Tables could have one of their own, which nobody may run. A relocation is
 one more section that `Elf::read` accepts, and one more sentence in `Linked`: which four bytes the linker changes, and to what. A static program has segments instead of sections. It shares the header and the numbers in it, and has its own reading.
 
 **There is one path.** What this compiler refuses is an error that names the function and the reason, and nothing is written. A function on `Nat` is refused with the advice to use `u64`. A function that is marked `spec fn`, or
@@ -1425,7 +1470,7 @@ For Minus. Each works in the recommended way today.
 25. **Where are the library's checked modules kept?** The first `heather run` or `heather build` checks this compiler's proofs, 41 seconds on four cores. They are kept in `~/.cache/heather` for all projects of a user. On
    2026-12-23 you agreed that each project keeps everything in its own `target/cache`, before the compiler was among it, and then each new project would start with that wait. *Recommended:* the library's modules in one
    place, a project's own in its `target/cache`. [Decision 1 of the projects](../infrastructure/projects-and-packaging-design.md#6-decisions-for-minus) has the reasons on both sides.
-26. **Does `heather run` check the proof about the bytes that it runs?** *Example:* `heather run main::sum 10,20,12` takes about 3.5 seconds, and most of that is loading the compiler and checking. *Recommended:* yes, and it does since 2026-12-24. Before,
+26. **Does `heather run` check the proof about the bytes that it runs?** *Example:* `heather run main::sum 10,20,12` takes about 1.8 seconds, and most of that is loading the compiler and checking. *Recommended:* yes, and it does since 2026-12-24. Before,
    the recommendation was no. Answer 23 speaks for it, and without C nothing else stands behind the answer on the screen. The other way is faster, and then the output has to say that nothing was checked.
 29. **What happens when a test at the entry fails?** *Example:* C calls `memcpy(to, 4, from, 4, 9)`. The program stops at a `ud2`, and the shell says "Illegal instruction". *Recommended:* leave it so. The C signature is the same as without
    tests, nobody can overlook it, and nothing was changed. The other way is one more way to return, which C has to look at and can forget. `memcpy` has no room for it: its result already takes both registers that C reads.

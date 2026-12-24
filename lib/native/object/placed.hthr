@@ -1,0 +1,215 @@
+// The routines of a file, each once, and where each one is. Every routine has a theorem of
+// its own about its bytes. It uses the places and the facts that the file states about the
+// others, so one more function in a file makes none of the other theorems longer. The tables
+// of constants come first of all, so where they are is known before any routine has its code.
+// docs/native/compiler-design.md, section 12, explains it.
+import std::core;
+import std::core::bool::{ impossible_ft };
+import std::core::loop;
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::list::list::{ map, map_option, nth_map };
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Thread::Fetch;
+import x86::Thread::Ranges;
+import x86::Thread::Tree;
+import native::table;
+import native::value;
+import native::scope;
+import native::code;
+import native::program;
+import native::native;
+import native::machine::convention;
+import native::machine::ins;
+import native::machine::laid;
+import native::machine::place;
+import native::machine::routine;
+import native::machine::x86;
+import native::machine::encoded;
+import native::machine::called_back;
+import native::machine::target;
+import native::machine::parts;
+import native::machine::program;
+import native::machine::compiled;
+import native::machine::guarded;
+import native::machine::names;
+import native::machine::constants;
+import self::format;
+import self::write;
+import self::linked;
+
+namespace Native {
+    // What others have to know of a routine's code.
+    struct Facts {
+        // The buffers that it changes, by their number among its buffers. The first one has
+        // number 1, since 0 is the file's tables.
+        wrote: List<Nat>,
+        // For each way to return, which of its buffers the returned ones can be parts of, or
+        // nothing if it never returns this way.
+        back: List<Option<Homes()>>,
+        // The words of stack for itself.
+        slots: Nat
+    }
+
+    fn Facts::summary(x: Facts) → Summary { Summary::mk(x.wrote, nth_home(x.back)) }
+
+    struct Placed {
+        part: Part,
+        // Whether it only looks at the arguments of another routine, and leaves them where
+        // they are.
+        guard: Bool,
+        // Where it starts, counted from the start of the code.
+        start: Nat,
+        facts: Facts,
+        code: List<u8>
+    }
+
+    // The code of a file: tables of constants, and then the routines.
+    struct Contents {
+        tables: List<u8>,
+        placed: List<Placed>
+    }
+
+    fn routines(all: Contents) → List<Part> { map(all.placed, λ x => x.part) }
+
+    fn find(all: Contents, f: Routine) → Option<Placed> { nth(all.placed, part_number(routines(all))(f)) }
+
+    // ## What the list says of each routine
+    fn is_guard(x: Option<Placed>) → Bool {
+        match x {
+            None => false,
+            Some(x) => x.guard
+        }
+    }
+
+    fn facts_of(x: Option<Placed>) → Facts {
+        match x {
+            None => Facts::mk(Nil, Nil, 0),
+            Some(x) => x.facts
+        }
+    }
+
+    fn start_of(x: Option<Placed>) → Nat {
+        match x {
+            None => 0,
+            Some(x) => x.start
+        }
+    }
+
+    fn convention_of(guard: Bool, f: Routine) → Convention {
+        match guard {
+            true => looking(args_count(f), f.ways),
+            false => usual_convention(f)
+        }
+    }
+
+    fn file_layout(all: Contents) → Layout { Layout::mk(λ f => convention_of(is_guard(find(all, f)), f), λ f => (facts_of(find(all, f))).summary, λ f => (facts_of(find(all, f))).slots, λ f => start_of(find(all, f)), all.tables) }
+
+    // ## The tests
+    // The compiler makes these bytes of the routine, and its own tests pass.
+    fn made(o: Layout, x: Placed) → Bool {
+        let f := x.part.f;
+        let m := build(o.conv, o.sums, o.constants, choose_plan(o.conv), x.part);
+        let lines := routine_lines(Site::mk(o.start(f), o.start), m.done, f.ways);
+        and_then(m.ok, and_then(same(o.slots(f), m.done.slots), and_then(well_encoded(Target::usual, lines), same_line(bytes_of_lines(lines))(x.code))))
+    }
+
+    fn codes(all: List<Placed>) → List<u8> {
+        match all {
+            Nil => Nil,
+            Cons(x, _) with (rest) => append(x.code, rest)
+        }
+    }
+
+    fn code_of(all: Contents) → List<u8> { append(in_front(all.tables), codes(all.placed)) }
+
+    // Each routine starts where the one before it ends.
+    fn laid_out(o: Layout, all: List<Placed>) → Nat → Bool {
+        match all {
+            Nil => λ _ => true,
+            Cons(x, _) with (rest) => λ at_ => and_then(same(o.start(x.part.f), at_), rest(at_ + len(x.code)))
+        }
+    }
+
+    // Each routine has a proof of its own.
+    fn AllMade(o: Layout, all: List<Placed>) → Sort {
+        match all {
+            Nil => Unit,
+            Cons(x, _) with (rest) => Pair<made(o, x) = true, rest>
+        }
+    }
+
+    // ## In memory
+    theorem first_low(a, n, top: Nat, h: a + n < top): a < top { by omega }
+
+    theorem low_first(own: Rights, la: Linear, xs: List<u8>, h: Elf::Loaded(own, la, xs)): Low(la) { first_low(_, len(xs), _, h.low) }
+
+    theorem low_end(la: Linear, code: List<u8>, h: BitVec::toNat(la) + len(code) < pow(2, 47)): Low(after_bytes(la, len(code))) { eq_subst_l(λ(k: Nat) => Lt(k, pow(2, 47)), Elf::place_number(la, len(code), h), h) }
+
+    struct PlacedAt(own: Rights, base: Linear, o: Layout, x: Placed) {
+        made_: made(o, x) = true,
+        there: Elf::Loaded(own, after_bytes(base, o.start(x.part.f)), x.code)
+    }
+
+    theorem placed_from(own: Rights, base: Linear, o: Layout, all: List<Placed>): (at_: Nat) → AllMade(o, all) → laid_out(o, all)(at_) = true → Elf::Loaded(own, after_bytes(base, at_), codes(all)) → (i: Nat) → (x: Placed) → nth(all, i) = Some(x) → PlacedAt(own, base, o, x) {
+        match all {
+            Nil => λ _ _ _ _ i x no => false_elim(none_is_some(_, no)),
+            Cons(y, all) with (ih) => λ at_ all_made laid there i x is_ => {
+                let ok := both_true(_, _, laid);
+                let two := Elf::loaded_parts(own, _, y.code, codes(all), there);
+                match i generalizing (is_) {
+                    Zero => eq_subst_r(λ(x: Placed) => PlacedAt(own, base, o, x), some_same(_, _, is_), PlacedAt::mk(all_made.fst, eq_subst_l(λ(n: Nat) => Elf::Loaded(own, after_bytes(base, n), y.code), same_sound(_, _, ok.fst), two.fst))),
+                    Succ(i) => ih(at_ + len(y.code), all_made.snd, ok.snd, eq_subst_r(λ(a: Linear) => Elf::Loaded(own, a, codes(all)), after_two(base, at_, len(y.code)), two.snd), i, x, is_)
+                }
+            }
+        }
+    }
+
+    // The routines come after the tables.
+    theorem codes_there(own: Rights, base: Linear, all: Contents, there: Elf::Loaded(own, base, code_of(all))): Elf::Loaded(own, after_bytes(base, len(in_front(all.tables))), codes(all.placed)) { (Elf::loaded_parts(own, base, in_front(all.tables), codes(all.placed), there)).snd }
+
+    struct FileFits(all: Contents) {
+        routines: AllMade(file_layout(all), all.placed),
+        laid: laid_out(file_layout(all), all.placed)(len(in_front(all.tables))) = true
+    }
+
+    theorem placed_at(own: Rights, base: Linear, all: Contents, ok: FileFits(all), there: Elf::Loaded(own, base, code_of(all)), i: Nat, x: Placed, is_: nth(all.placed, i) = Some(x)): PlacedAt(own, base, file_layout(all), x) { placed_from(own, base, file_layout(all), all.placed)(_, ok.routines, ok.laid, codes_there(own, base, all, there), i, x, is_) }
+
+    theorem routine_there(own: Rights, base: Linear, o: Layout, x: Placed, h: PlacedAt(own, base, o, x)): RoutineThere(own, base, o, choose_plan(o.conv), x.part) {
+        let f := x.part.f;
+        let m := build(o.conv, o.sums, o.constants, choose_plan(o.conv), x.part);
+        let lines := routine_lines(Site::mk(o.start(f), o.start), m.done, f.ways);
+        let a := both_true(_, _, h.made_);
+        let b := both_true(_, _, a.snd);
+        let c := both_true(_, _, b.snd);
+        have bytes: bytes_of_lines(lines) = x.code := same_line_right(_)(_, c.snd);
+        have size: len(x.code) = built_size(m) := chain(map_eq(λ(xs: List<u8>) => len(xs), _, _, flip(bytes)), chain(flip(Elf::length_same(bytes_of_lines(lines))), chain(size_bytes(lines), routine_sized(_, m.done, f.ways))));
+        have end: after_bytes(base, o.start(f) + built_size(m)) = after_bytes(after_bytes(base, o.start(f)), len(x.code)) := chain(flip(after_two(base, _, _)), map_eq(after_bytes(after_bytes(base, o.start(f))), _, _, flip(size)));
+        RoutineThere::mk(a.fst, same_sound(_, _, b.fst), RoutineAt::mk(code_there(own, Target::usual, _, lines, c.fst, eq_subst_l(λ(xs: List<u8>) => Rights::Holds(own, after_bytes(base, o.start(f)), xs), bytes, h.there.there)), low_at(_, _, end, low_end(_, _, h.there.low))))
+    }
+
+    struct Found(all: Contents, f: Routine, c: Code(f.ways, Table::of_list(f.params))) {
+        x: Placed,
+        is_: find(all, f) = Some(x),
+        part: x.part = Part::mk(f, c)
+    }
+
+    theorem found_is(all: Contents, f: Routine, c: Code(f.ways, Table::of_list(f.params)), found: program_of(routines(all))(f) = Some(c)): Found(all, f, c) {
+        have by_place: ((x: Option<Placed>) → find(all, f) = x → map_option(λ(x: Placed) => x.part)(x) = Some(Part::mk(f, c)) → Found(all, f, c)) := λ x => match x {
+            None => λ _ no => false_elim(none_is_some(_, no)),
+            Some(x) => λ is_ h => Found::mk(x, is_, some_same(_, _, h))
+        };
+        by_place(_, Refl(), chain(flip(nth_map(all.placed, λ x => x.part, _)), part_right(routines(all), f, c, found)))
+    }
+
+    // **The file's code is a program.** What is known of programs in memory holds of it.
+    theorem file_there(own: Rights, base: Linear, all: Contents, ok: FileFits(all), there: Elf::Loaded(own, base, code_of(all))): InMemory(own, base, file_layout(all), choose_plan((file_layout(all)).conv), routines(all)) {
+        λ f c found => {
+            let x := found_is(all, f, c, found);
+            eq_subst_r(λ(p: Part) => RoutineThere(own, base, file_layout(all), choose_plan((file_layout(all)).conv), p), x.part, routine_there(own, base, _, x.x, placed_at(own, base, all, ok, there, _, x.x, x.is_)))
+        }
+    }
+}

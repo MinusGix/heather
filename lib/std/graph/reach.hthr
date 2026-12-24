@@ -1,0 +1,69 @@
+// The set of nodes that can be reached from a node, `g.reach(a)`. So one can test
+// whether there is a path, although there can be infinitely many of them.
+//
+// It is the least `s` with `s = {a} ∪ {b | an edge from s leads to b}`.
+export import self::path;
+export import self::solve;
+import std::tactic::ground;
+
+namespace Graph<V: Compare> {
+    // The nodes that an edge from `s` leads to.
+    fn after(g: Graph<V>, s: FinSet<V>) → FinSet<V> { g.nodes.filter(λ b => s.any(λ a => g.edge(a, b))) }
+
+    theorem has_after(g: Graph<V>, s: FinSet<V>, b: V): g.after(s).has(b) = true ↔ (∃ a: V, s.has(a) = true ∧ g.edge(a, b) = true) {
+        let some := FinSet::any_iff(s, λ a => g.edge(a, b));
+        rw(FinSet::has_filter(g.nodes, λ b => s.any(λ a => g.edge(a, b)), b));
+        ⟨λ h => some.mp(by ground()), λ h => {
+            let ⟨a, m, e⟩ := h;
+            by ground(some.mpr(⟨a, m, e⟩), g.ends(e))
+        }⟩
+    }
+
+    theorem after_mono(g: Graph<V>, { s, t: FinSet<V> }, h: s <= t): g.after(s) <= g.after(t) {
+        λ b m => {
+            let ⟨a, there, e⟩ := (g.has_after(s, b)).mp(m);
+            (g.has_after(t, b)).mpr(⟨a, h(a, there), e⟩)
+        }
+    }
+
+    theorem after_le(g: Graph<V>, s: FinSet<V>): g.after(s) <= g.nodes {
+        λ b m => {
+            let ⟨a, _, e⟩ := (g.has_after(s, b)).mp(m);
+            (g.ends(e)).right
+        }
+    }
+
+    fn reach(g: Graph<V>, a: V) → FinSet<V> { FinSet::least(λ s => FinSet::single(a) | g.after(s), FinSet::single(a) | g.nodes) }
+
+    theorem reach_eq(g: Graph<V>, a: V): FinSet::single(a) | g.after(g.reach(a)) = g.reach(a) {
+        FinSet::least_eq(λ s t h => FinSet::union_mono(FinSet::le_refl(_), g.after_mono(h)), FinSet::union_mono(FinSet::le_refl(_), g.after_le(_)))
+    }
+
+    theorem has_reach(g: Graph<V>, a, b: V): g.reach(a).has(b) = true ↔ Reaches(g, a, b) {
+        have step: (∀ x: V, g.reach(a).has(x) = (FinSet::single(a).has(x) || g.after(g.reach(a)).has(x))) := λ x => {
+            have same: (FinSet::single(a) | g.after(g.reach(a))).has(x) = g.reach(a).has(x) := by rw(g.reach_eq(a));
+            by ground(same, FinSet::has_union(FinSet::single(a), g.after(g.reach(a)), x))
+        };
+        have sound: (∀ x: V, g.reach(a).has(x) = true → Reaches(g, a, x)) := FinSet::least_keeps(
+            λ s => FinSet::single(a) | g.after(s),
+            FinSet::single(a) | g.nodes,
+            λ s => ∀ x: V, s.has(x) = true → Reaches(g, a, x),
+            λ x none => impossible_ft(none),
+            λ s ih x m => if same: x = a {
+                rw(same);
+                Reaches::refl(g, a)
+            } else {
+                let ⟨y, there, e⟩ := (g.has_after(s, x)).mp(by ground(FinSet::has_union(FinSet::single(a), g.after(s), x), FinSet::has_single(a, x), same, m));
+                Reaches::trans(ih(y, there), Reaches::edge(e))
+            },
+        );
+        ⟨sound(b), λ h => Reaches::closed(
+            λ x y there e => by ground(step(y), (g.has_after(g.reach(a), y)).mpr(⟨x, there, e⟩)),
+            by ground(step(a), FinSet::has_single(a, a), V.eq_bit(a, a)),
+            h,
+        )⟩
+    }
+
+    // Whether `b` can be reached from `a`, as a test.
+    inst fn reaches_test({ g: Graph<V> }, { a, b: V }) → Decide<Reaches(g, a, b)> { Decide::along(g.has_reach(a, b), Decide::eq_dec) }
+}

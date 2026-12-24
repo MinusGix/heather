@@ -613,10 +613,9 @@ impl Elab<'_, '_> {
                     }
                 }
             } else {
-                let offset = (self.ctx.len() - i) as u32;
-                let ty = self.a.shift(self.ctx[i].1, offset)?;
+                let (value, ty) = self.at_position(i)?;
                 self.equate(ty, dom)?;
-                self.a.put(Var(offset - 1))?
+                value
             };
             values.push(value);
             if i < u64::BITS as usize && self.children[0].varied & (1 << i) != 0 {
@@ -624,6 +623,11 @@ impl Elab<'_, '_> {
             }
             // A field that is a function gives a smaller value at any arguments.
             let (head, applied) = self.a.head_args(value);
+            // A parameter that a match inside this one took apart.
+            if i != self.children[0].parameter && self.split_at(0, self.now_at(i)).is_some() {
+                let (now, _) = self.at_position(i)?;
+                if self.a.alike(now, value)? { continue }
+            }
             let Var(index) = head else {
                 // `Succ(k)`, written out where the part was split into it.
                 let field = if i == self.children[0].parameter { self.split_child(value)? } else { None };
@@ -634,7 +638,7 @@ impl Elab<'_, '_> {
             if i == self.children[0].parameter {
                 child = Some((pos, applied))
             } else {
-                ensure(applied.is_empty() && pos == i, "changed recursive parameter")?
+                ensure(applied.is_empty() && (pos == i || pos == self.now_at(i)), "changed recursive parameter")?
             }
         }
 
@@ -670,6 +674,20 @@ impl Elab<'_, '_> {
             ty = self.a.sub(cod,x)?;
         }
         Ok((term,ty))
+    }
+
+    /// Where a parameter is now, after the matches that moved it.
+    fn now_at(&self, mut pos: usize) -> usize {
+        for &(old, new) in &self.moved { if old == pos { pos = new } }
+        pos
+    }
+
+    /// What a parameter is now, with its type.
+    fn at_position(&mut self, pos: usize) -> Result<(E, E)> {
+        let pos = self.now_at(pos);
+        if self.split_at(0, pos).is_some() && let Some(k) = self.standing(0)?.iter().rev().find(|k| k.pos == pos) { return Ok((k.value, k.ty)) }
+        let offset = (self.ctx.len() - pos) as u32;
+        Ok((self.a.put(Var(offset - 1))?, self.a.shift(self.ctx[pos].1, offset)?))
     }
 
     fn split_child(&mut self, value: E) -> Result<Option<usize>> {

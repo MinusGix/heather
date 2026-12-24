@@ -44,7 +44,7 @@ fn applies((names, _): &Mentions, loaded: impl Fn(u32) -> bool) -> bool {
 const END: u32 = u32::MAX;
 
 impl Catalog {
-    fn new(slots: &[Symbol], scope: Option<&HashSet<Symbol>>, private: &[bool], view: &RegistryView) -> Self {
+    fn new(slots: &[Symbol], scope: Option<&Symbols>, private: &[bool], view: &RegistryView) -> Self {
         let ids: HashMap<_, _> = slots.iter().enumerate().map(|(i, &s)| (s, i as u32)).collect();
         let mut names = HashMap::default();
         let mut next = vec![END; slots.len()];
@@ -52,9 +52,7 @@ impl Catalog {
             if s.name.starts_with('#') { continue }
             next[i] = names.insert(s.text(), i as u32).unwrap_or(END);
         }
-        let mut open = vec![scope.is_none(); slots.len()];
-        for id in scope.into_iter().flatten().filter_map(|s| ids.get(s)) { open[*id as usize] = true; }
-        let access = open.into_iter().zip(private).map(|(open, &private)| access(open, private)).collect();
+        let access = slots.iter().zip(private).map(|(s, &private)| access(scope.is_none_or(|scope| scope.contains(s)), private)).collect();
         let instances = view.all_instances().iter().map(|(class, rows)|
             (class.clone(), rows.iter().map(|r| (r.heads.clone(), r.decl_id)).collect())).collect();
         let mut catalog = Self { ids, names, next, access, instances, facts: vec![] };
@@ -118,7 +116,7 @@ pub(super) struct Index<'a> {
     catalog: Arc<Catalog>,
     /// Instances, with their class and the types that they are for.
     instances: Vec<Mentions>,
-    scope: Option<&'a HashSet<Symbol>>,
+    scope: Option<&'a Symbols>,
 }
 
 /// What has to be there before the first declaration of a text, besides the
@@ -213,7 +211,7 @@ pub(super) struct Found<T> {
 
 impl<'a> Index<'a> {
     pub(super) fn new(deps: &'a [Import<'a>], slots: &'a [Symbol],
-        scope: Option<&'a HashSet<Symbol>>, view: &'a RegistryView) -> Result<Self>
+        scope: Option<&'a Symbols>, view: &'a RegistryView) -> Result<Self>
     {
         let mut rows = Vec::with_capacity(slots.len());
         for (part, dep) in deps.iter().enumerate() {
@@ -314,7 +312,10 @@ impl<'a> Index<'a> {
         let others = passes.split_off(1);
         let mut first = passes.pop().unwrap();
         let agreed = others.iter().all(|o| o.value.prints.iter().zip(&first.value.prints[o.value.first..]).all(|(a, b)| a == b));
-        if !agreed { first = self.within(name, unit, None, |first, m, load| pass::<()>(unit, first, m, load, None))?; }
+        if !agreed {
+            first = self.within(name, unit, None, |first, m, load| pass::<()>(unit, first, m, load, None))?;
+            first.restarts += 1;
+        }
         let mut touched: BTreeSet<_> = first.touched.into_iter().collect();
         for (other, mine) in others.into_iter().zip(1..).filter(|_| agreed) {
             for ((rows, owner), all) in other.value.roots.into_iter().zip(&owners).zip(&mut first.value.roots) {
@@ -384,6 +385,15 @@ impl<'a> Index<'a> {
         }
     }
 
+    /// Read what these mention on all cores, if there is much that nobody has
+    /// read. An error is left for whoever asks next.
+    fn read_ahead(&self, slots: &[usize], live: bool) {
+        let unread: Vec<_> = slots.iter().map(|&i| (self.deps[self.rows[i].part].segment, self.rows[i].local))
+            .filter(|(seg, i)| seg.declarations()[*i].opens(live) && !seg.has_read(*i)).collect();
+        if unread.len() < 64 { return }
+        schedule::map(&unread, |(seg, i)| seg.constants(*i, true).is_ok());
+    }
+
     /// Import the declaration that starts at a slot.
     fn import(&self, m: &mut Module, i: usize, live: bool, sources: &mut HashMap<usize, Source<'a>>) -> Result<()> {
         let r = self.rows[i];
@@ -417,7 +427,7 @@ impl<'a> Index<'a> {
                     notation: form.notation.clone().filter(|_| main),
                 };
                 let anonymous = sig.name.starts_with('$').then(|| format!("$instance{slot}"));
-                let bytes = if sig.reducible() || live && sig.proof.is_some() { seg.body_bytes(local)? } else { seg.signature_bytes(local) };
+                let bytes = if sig.opens(live) { seg.body_bytes(local)? } else { seg.signature_bytes(local) };
                 m.import_term(slot, anonymous.as_ref().unwrap_or(&sig.name), &form, |db| db.decode_local(bytes, &mut global)).map_err(invalid)
             }),
             None => {
@@ -464,14 +474,19 @@ impl Loaded<'_, '_> {
         let index = self.index;
         let mut pending = wanted.to_vec();
         let mut new = vec![];
+        let mut round = vec![];
         loop {
-            let Some(i) = pending.pop() else {
-                pending.extend(index.instances.iter().filter(|x| !self.slots[x.1 as usize] && applies(x, |i| self.slots[i as usize])).map(|x| x.1 as usize));
-                if pending.is_empty() { break }
+            let Some(i) = round.pop() else {
+                if pending.is_empty() {
+                    pending.extend(index.instances.iter().filter(|x| !self.slots[x.1 as usize] && applies(x, |i| self.slots[i as usize])).map(|x| x.1 as usize));
+                    if pending.is_empty() { break }
+                }
+                round = std::mem::take(&mut pending);
+                round.retain(|&i| !std::mem::replace(&mut self.slots[i], true));
+                new.extend(&round);
+                index.read_ahead(&round, self.live);
                 continue
             };
-            if std::mem::replace(&mut self.slots[i], true) { continue }
-            new.push(i);
             let r = index.rows[i];
             if index.slots[i].name.starts_with('#') { pending.extend(&index.helpers); continue }
             let dep = &index.deps[r.part];
@@ -493,8 +508,7 @@ impl Loaded<'_, '_> {
                 Ok(())
             };
             visit(false)?;
-            let sig = &seg.declarations()[r.local];
-            if sig.reducible() || self.live && sig.proof.is_some() { visit(true)?; }
+            if seg.declarations()[r.local].opens(self.live) { visit(true)?; }
         }
         new.sort_unstable();
         Ok(new)
@@ -571,8 +585,7 @@ impl Build {
         let seg = self.modules.get(name).ok_or_else(|| invalid("missing client"))?;
         let original = Unit::parse(&seg.source)?;
         if original.filters.iter().any(|f| f.export) { return Err(invalid("expected non-exporting client")) }
-        let project = seg.dependencies.iter()
-            .map(|module| Ok((module.clone(), Unit::parse(&self.modules[module].source)?))).collect::<Result<_>>()?;
+        let project = units(seg.dependencies.iter().map(|module| (module, &self.modules[module])))?;
         let (slots, deps) = import_plan(&seg.dependencies, &project, &self.modules)?;
         if slots != seg.slots[..seg.import_count()] { return Err(invalid("stale import plan")) }
         let index = Index::new(&deps, &slots, seg.scope.as_ref(), &seg.registry_view)?;
@@ -588,9 +601,14 @@ pub struct Statements<'a> {
 
 impl Build {
     pub fn statements(&self) -> Result<Statements<'_>> {
-        let project = self.modules.iter().map(|(name, seg)| Ok((name.clone(), Unit::parse(&seg.source)?))).collect::<Result<_>>()?;
-        Ok(Statements { build: self, project })
+        Ok(Statements { build: self, project: units(&self.modules)? })
     }
+}
+
+/// The texts of modules that were built, parsed again.
+fn units<'a>(modules: impl IntoIterator<Item = (&'a String, &'a Segment)>) -> Result<Project<'a>> {
+    let modules: Vec<_> = modules.into_iter().collect();
+    schedule::map(&modules, |(name, seg)| Ok(((*name).clone(), Unit::parse(&seg.source)?))).into_iter().collect()
 }
 
 impl Statements<'_> {
@@ -672,6 +690,10 @@ impl Client<'_> {
 pub struct Elaborated<'a> { output: Output, module: Module, imports: &'a [Symbol] }
 
 impl Elaborated<'_> {
+    /// How many declarations the source has.
+    #[allow(clippy::len_without_is_empty)]
+    pub fn len(&self) -> usize { self.output.len() }
+
     /// The body of declaration `i`, if it is a definition.
     pub fn body(&self, i: usize) -> Option<&Expr> {
         match self.output.get(i)? { (Decl::Def { body, .. }, _) => Some(body), _ => None }
@@ -693,23 +715,40 @@ impl Elaborated<'_> {
 mod tests {
     use super::*;
 
+    /// Walkers that wait for each other would wait forever.
     #[test]
     fn walkers_find_what_one_finds() {
+        let (done, end) = std::sync::mpsc::channel::<()>();
+        let work = std::thread::spawn(|| { let _done = done; compare_walkers() });
+        let waited = end.recv_timeout(std::time::Duration::from_secs(60));
+        assert_ne!(waited, Err(std::sync::mpsc::RecvTimeoutError::Timeout), "a walker waits for a statement that nobody publishes");
+        work.join().unwrap();
+    }
+
+    fn compare_walkers() {
         let dir = std::env::temp_dir().join(format!("k1-walkers-{}", std::process::id()));
         let base = "inductive Color { Red, Blue }
             theorem kept({ α: Type }, x: α): x == x { Refl() }
             class Plain<A> { some: A }
             fn swap(x: Color) -> Color { match x { Red => Blue, Blue => Red } }";
-        // The proofs of `narrow` and `bounded` say that `α` is small.
+        // The proof of `narrow` says that `α` is small. In `Shared`, both
+        // theorems have the same `α` in the syntax, and only one is narrow.
         let some = |i: usize| format!("
             fn color{i} -> Color {{ swap(swap(Red)) }}
             theorem any{i}<α>(x: α): x == x {{ Refl() }}
             theorem narrow{i}<α>(x: α): x == x {{ kept(x) }}
-            theorem bounded{i}<α: Plain>(x: α): x == x {{ kept(x) }}
             theorem law{i}: swap(color{i}) == Blue {{ Refl() }}
-            theorem used{i}: (color{i} == color{i}) {{ narrow{i}(color{i}) }}");
+            theorem used{i}: (color{i} == color{i}) {{ narrow{i}(color{i}) }}
+            namespace Shared{i}<α> {{
+                theorem narrow(x: α): x == x {{ kept(x) }}
+                theorem any(x: α): x == x {{ Refl() }}
+            }}");
         let good = format!("import base;{}", (0..40).map(some).collect::<String>());
         let bad = format!("{good} theorem wrong: swap(Red) == Red {{ Refl() }}");
+        // Here nobody waits for the proof, which says the same about `α`. So
+        // the walkers can disagree, and then one checks everything again.
+        let bounded = |i: usize| format!("{} theorem bounded{i}<α: Plain>(x: α): x == x {{ kept(x) }}", some(i));
+        let again = format!("import base;{}", (0..40).map(bounded).collect::<String>());
         let build = build(&dir, &[("base", base), ("client", &good)]).unwrap();
         build.with_client("client", |client| {
             let find = |crew: &Crew, source| {
@@ -718,12 +757,15 @@ mod tests {
             };
             let (one, mut many) = (Crew::new(1), Crew::new(8));
             many.eager = true;
-            let alone = find(&one, &good)?.0;
-            for _ in 0..20 {
-                let found = find(&many, &good)?.0;
-                assert_eq!((&found.output, &found.layout, &found.delta), (&alone.output, &alone.layout, &alone.delta));
-                assert_eq!((&found.reads, &found.touched), (&alone.reads, &alone.touched));
-                assert!(find(&many, &bad).is_err());
+            for source in [&good, &again] {
+                let alone = find(&one, source)?.0;
+                for _ in 0..20 {
+                    let found = find(&many, source)?.0;
+                    assert_eq!((&found.output, &found.layout, &found.delta), (&alone.output, &alone.layout, &alone.delta));
+                    assert_eq!((&found.reads, &found.touched), (&alone.reads, &alone.touched));
+                    assert!(source != &good || found.restarts == 0, "the walkers found different statements");
+                    assert!(find(&many, &bad).is_err());
+                }
             }
             assert!(find(&one, &bad).is_err());
             Ok(())

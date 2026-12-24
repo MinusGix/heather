@@ -236,6 +236,6 @@ namespace Native {
     }
 
     // **Looking for a table never fails**: each one that a routine of the program uses is
-    // among the constants that `compile` puts after the code.
+    // among the constants that `compile` puts in front of the code.
     theorem constants_there(parts: List<Part>, f: Routine, c: Native::Code(f.ways, Table::of_list(f.params)), found: program_of(parts)(f) = Some(c)): AllThere(all_constants(parts)(Nil), c) { (parts_there(parts)(Nil, Refl())).snd(part_number(parts)(f), Part::mk(f, c), part_right(parts, f, c, found)) }
 }

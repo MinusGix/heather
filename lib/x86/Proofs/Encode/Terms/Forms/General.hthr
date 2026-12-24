@@ -3,6 +3,7 @@
 // Mirrors the Lean file of the same name.
 // Translated from Rattle's X86/Proofs/Encode/Terms/Forms/General.antt (commit 3237c1496bb7) by
 // scripts/rattle-import. Change the script, not this file.
+// What says "By hand." isn't upstream's proof. It comes from the script's folder `by-hand`.
 import std::tactic::ground;
 import x86::Base::Bits;
 import x86::Base::Prelude;
@@ -230,26 +231,21 @@ namespace General {
 
     theorem decodes_move_bswap(size: Size16Up, dst: Gpr): Decodes(Instr::move(Move::bswap(size, dst))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::opcodeGpr, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()) }
 
+    // By hand.
+    theorem ifGpr({ sz: Size }, i: RegMem(sz) → Instr, forms: Gpr → List<Form>, src: RegMem(sz), h: (r: Gpr) → Good(i(RegMem::reg(Reg::low(sz, r))), forms(r))): Good(i(src), Move::ifGpr(forms, src)) {
+        match src generalizing (i, h) {
+            reg(low(_, r)) => h(r),
+            reg(_) => Good::nil,
+            mem(_) => Good::nil
+        }
+    }
+
     theorem decodes_move_cfcmovcc(cond: Cond, size: Size16Up, operands: CfcmovOperands(Size16Up::size(size))): Decodes(Instr::move(Move::cfcmovcc(cond, size, operands))) {
-        match (size, operands) {
-            (b16, toReg(dst, src)) => Tactic::joined(Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::cond, Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::promotedMove_load), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::of(Move::ifGpr(|r| Move::promotedMove(cond, Size16Up::b16, [Field::regGpr(r), Field::nf, Field::rmGpr(dst)]), sz = Size16Up::size(Size16Up::b16), src), match src {
-                reg(low(_, _)) => Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::cond, Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::promotedMove_copy), Refl()), Refl()), Refl(), Refl(), Refl()),
-                mem(_) => Good::nil
-            })),
-            (b16, toMem(_, _)) => Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::cond, Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::promotedMove_store), Refl()), Refl()), Refl(), Refl(), Refl()),
-            (b16, select(_, _, _)) => Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::cond, Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::promotedMove_select), Refl()), Refl()), Refl(), Refl(), Refl()),
-            (b32, toReg(dst, src)) => Tactic::joined(Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::cond, Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::promotedMove_load), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::of(Move::ifGpr(|r| Move::promotedMove(cond, Size16Up::b32, [Field::regGpr(r), Field::nf, Field::rmGpr(dst)]), sz = Size16Up::size(Size16Up::b32), src), match src {
-                reg(low(_, _)) => Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::cond, Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::promotedMove_copy), Refl()), Refl()), Refl(), Refl(), Refl()),
-                mem(_) => Good::nil
-            })),
-            (b32, toMem(_, _)) => Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::cond, Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::promotedMove_store), Refl()), Refl()), Refl(), Refl(), Refl()),
-            (b32, select(_, _, _)) => Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::cond, Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::promotedMove_select), Refl()), Refl()), Refl(), Refl(), Refl()),
-            (b64, toReg(dst, src)) => Tactic::joined(Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::cond, Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::promotedMove_load), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::of(Move::ifGpr(|r| Move::promotedMove(cond, Size16Up::b64, [Field::regGpr(r), Field::nf, Field::rmGpr(dst)]), sz = Size16Up::size(Size16Up::b64), src), match src {
-                reg(low(_, _)) => Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::cond, Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::promotedMove_copy), Refl()), Refl()), Refl(), Refl(), Refl()),
-                mem(_) => Good::nil
-            })),
-            (b64, toMem(_, _)) => Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::cond, Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::promotedMove_store), Refl()), Refl()), Refl(), Refl(), Refl()),
-            (b64, select(_, _, _)) => Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::cond, Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::promotedMove_select), Refl()), Refl()), Refl(), Refl(), Refl())
+        match operands {
+            toReg(dst, src) => Tactic::joined(Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::cond, Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::promotedMove_load), Refl()), Refl()), Refl(), Refl(), Refl()),
+                ifGpr(|x| Instr::move(Move::cfcmovcc(cond, size, CfcmovOperands::toReg(dst, x))), _, src, |_| Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::cond, Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::promotedMove_copy), Refl()), Refl()), Refl(), Refl(), Refl()))),
+            toMem(_, _) => Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::cond, Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::promotedMove_store), Refl()), Refl()), Refl(), Refl(), Refl()),
+            select(_, _, _) => Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::cond, Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::promotedMove_select), Refl()), Refl()), Refl(), Refl(), Refl())
         }
     }
 

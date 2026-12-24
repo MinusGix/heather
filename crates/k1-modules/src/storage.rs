@@ -37,8 +37,9 @@ pub struct Segment {
     pub(super) slots: Vec<Symbol>,
     /// What arithmetic its imports install. See `imports` in `lib.rs`.
     pub(super) phase: u8,
-    pub(super) hidden: HashSet<Symbol>,
-    pub(super) scope: Option<HashSet<Symbol>>,
+    pub(super) hidden: Symbols,
+    pub(super) scope: Option<Symbols>,
+    public: OnceLock<Symbols>,
     rows: Vec<Signature>,
     names: OnceLock<Hash>,
     pub(super) blocks: BTreeMap<usize, Decl>,
@@ -88,8 +89,8 @@ impl Segment {
     /// its own imports offer.
     pub(super) fn outline(&self) -> Vec<u8> {
         let mut bytes = self.interface.to_vec();
-        let symbols = |bytes: &mut Vec<u8>, found: &HashSet<Symbol>| {
-            let mut found: Vec<_> = found.iter().collect();
+        let symbols = |bytes: &mut Vec<u8>, found: &Symbols| {
+            let mut found = found.list();
             found.sort_unstable();
             bytes.extend((found.len() as u64).to_le_bytes());
             for sym in found {
@@ -109,6 +110,14 @@ impl Segment {
         }
         for name in &self.dependencies { field(&mut bytes, name.as_bytes()) }
         bytes
+    }
+    /// The names that an import can have from here.
+    pub(super) fn public(&self) -> &Symbols {
+        self.public.get_or_init(|| {
+            let mut all: Symbols = self.slots.iter().copied().collect();
+            all.remove(&self.hidden);
+            all
+        })
     }
     pub fn path(&self) -> &Path { &self.path }
     /// Path to the optional registry delta sidecar alongside this segment.
@@ -166,6 +175,9 @@ impl Segment {
         self.check_body(i, &bytes)?;
         Ok(b.bytes.get_or_init(|| bytes))
     }
+
+    /// Whether the body of a row was read already.
+    pub(super) fn has_read(&self, i: usize) -> bool { self.bodies[i].constants[1].get().is_some() }
 
     /// The constants that a row mentions, or with `body` those in its body.
     /// Generated rows of a block mention what the block does.
@@ -600,7 +612,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, context: Vec<
         }
         let phase = slots[..slots.len() - rows.len()].iter().map(|s| phase_of(&s.name)).max().unwrap_or(0);
         Ok((Segment { name: name.into(), private: unit.private.clone(), hydrated: 0, restarts: 0, source: unit.source.into(), path: path.clone(), registry_hash, file: Mutex::new(file), dependencies: dependencies.clone(),
-            imports: unit.imports.clone(), hidden: HashSet::default(), scope: None, slots, phase, rows, names: OnceLock::new(), blocks, interface: exported.finish(), signatures,
+            imports: unit.imports.clone(), hidden: Symbols::new(), scope: None, public: OnceLock::new(), slots, phase, rows, names: OnceLock::new(), blocks, interface: exported.finish(), signatures,
             bodies, registry_delta: delta, registry_reads, registry_view: RegistryView::default() }, layout))
     };
     let kept = if trace::rechecks(name) { Err(invalid("watched")) } else { File::open(&path).and_then(open) };
@@ -994,7 +1006,7 @@ pub fn prune_registry_sidecars(cache: &Path) -> Result<usize> {
     fn hex(s: &str) -> bool {
         s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
     }
-    let dir = cache.join("segments");
+    let dir = folder(cache).join("segments");
     for path in dir.ancestors().filter(|p| !p.as_os_str().is_empty()) {
         if !fs::symlink_metadata(path)?.is_dir() { return Err(invalid("expected cache directory")) }
     }
@@ -1038,10 +1050,10 @@ fn offline_registry_gc() {
     let segment = live.with_extension("").with_extension("k1s");
     let stale = segment.with_extension(format!("{}.k1r", "0".repeat(64)));
     let standalone = segment.with_extension("k1r");
-    let orphan = root.join("segments").join(format!("{0}.{0}.k1r", "a".repeat(64)));
+    let orphan = folder(&root).join("segments").join(format!("{0}.{0}.k1r", "a".repeat(64)));
     for p in [&stale, &standalone, &orphan] { fs::write(p, []).unwrap() }
     #[cfg(unix)] {
-        let link = root.join("segments/link");
+        let link = folder(&root).join("segments/link");
         std::os::unix::fs::symlink(&live, &link).unwrap();
         assert!(prune_registry_sidecars(&root).is_err());
         assert!(stale.exists());

@@ -1,4 +1,4 @@
-// The constants of a program, as bytes that lie after its code. A table is found by its
+// The constants of a program, as bytes that lie in front of its code. A table is found by its
 // bytes, so two equal ones are there once.
 // docs/native/compiler-design.md, section 10, explains it.
 import std::core;

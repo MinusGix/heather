@@ -87,7 +87,7 @@ namespace Native {
     theorem crc32_compiles: (compile_native(Target::usual, [part(crc_native)])).ok = true { Refl() }
 
     // ## One routine
-    theorem sum_alone: no_recursion(compile_native(Target::usual, sum_only), sum_only) = true { Refl() }
+    theorem sum_alone: no_recursion(compile_native(Target::usual, sum_only), sum_only, sum_native.routine) = true { Refl() }
 
     theorem sum_room: room(compile_native(Target::usual, sum_only), 1)(sum_native.routine) = 0 { Refl() }
 
@@ -98,7 +98,7 @@ namespace Native {
 
     theorem twice_compiles: (compile_native(Target::usual, twice_parts)).ok = true { Refl() }
 
-    theorem twice_ends: no_recursion(compile_native(Target::usual, twice_parts), twice_parts) = true { Refl() }
+    theorem twice_ends: no_recursion(compile_native(Target::usual, twice_parts), twice_parts, twice_native().routine) = true { Refl() }
 
     theorem twice_room: room(compile_native(Target::usual, twice_parts), 2)(twice_native().routine) = 1 { Refl() }
 

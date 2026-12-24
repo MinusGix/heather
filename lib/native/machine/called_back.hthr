@@ -79,15 +79,14 @@ namespace Native {
         slots: Routine → Nat,
         // Where each one starts, counted from the start of the program.
         start: Routine → Nat,
-        // The constants, and where the first one is, counted in the same way.
-        constants: List<BitVec(8)>,
-        data: Nat
+        // The constants, which come first of all.
+        constants: List<BitVec(8)>
     }
 
     // Area 0 has the constants of the program that starts at `base`.
-    struct HasConstants(own: Rights, f: Frame(own), may: Nat → Bool, A: Areas(own, f, may), o: Layout, base: Linear) {
-        same_: A.constants = o.constants,
-        home: home_of(A) = after_bytes(base, o.data)
+    struct HasConstants(own: Rights, f: Frame(own), may: Nat → Bool, A: Areas(own, f, may), all: List<BitVec(8)>, base: Linear) {
+        same_: A.constants = all,
+        home: home_of(A) = base
     }
 
     // The thread comes back to `to` with `r`.
@@ -95,7 +94,7 @@ namespace Native {
 
     // The program starts at `base`. A call of `g` at `at_` with these arguments comes back
     // with `r`, if there are this many words of stack below its slots.
-    fn Serves(own: Rights, o: Layout, below: Nat, base, at_: Linear, g: Routine, vs: Vals(g.params), r: Left(g.ways)) → Sort(1) { (f: Frame(own)) → f.slots = all_slots(o.slots(g), o.conv(g)) → below <= f.under → (A: Areas(own, f, changing((o.sums(g)).wrote))) → HasConstants(own, f, changing((o.sums(g)).wrote), A, o, base) → (to: Linear) → (regs: Nat → Bits(64)) → (x: View) → Arrived(own, f, o.slots(g), changing((o.sums(g)).wrote), A, at_, to, regs, x) → GivenInside(A, o.slots(g), o.conv(g), g.params, vs, entered(f, regs, x.mem)) → Comes(o, g, r, f, A, to, regs, x) }
+    fn Serves(own: Rights, o: Layout, below: Nat, base, at_: Linear, g: Routine, vs: Vals(g.params), r: Left(g.ways)) → Sort(1) { (f: Frame(own)) → f.slots = all_slots(o.slots(g), o.conv(g)) → below <= f.under → (A: Areas(own, f, changing((o.sums(g)).wrote))) → HasConstants(own, f, changing((o.sums(g)).wrote), A, o.constants, base) → (to: Linear) → (regs: Nat → Bits(64)) → (x: View) → Arrived(own, f, o.slots(g), changing((o.sums(g)).wrote), A, at_, to, regs, x) → GivenInside(A, o.slots(g), o.conv(g), g.params, vs, entered(f, regs, x.mem)) → Comes(o, g, r, f, A, to, regs, x) }
 
     // ## The instruction
     theorem call_does(own: Rights, v: View, pc, by_, to: Linear, goes: BitVec::add(pc, by_) = to, low: Low(to), room: Rights::Writes(own, Range::mk(View::down(v), 8)), u: Undefined): Does(own, Act::run(u, Asm::call(by_)), View::at(v, pc), λ _ w => w = View::called(v, pc, to)) { ((Rights::writing(View::down(v), 8, room), (low_at(_, _, goes, low), ())), map_eq(View::called(v, pc), _, _, goes)) }
@@ -325,7 +324,7 @@ namespace Native {
 
     // The routines that can be called are there, and return what `D` says, so the caller's
     // calls do what they mean.
-    theorem calls_run({ own: Rights }, f: Frame(own), { may: Nat → Bool }, A: Areas(own, f, may), mine: Nat, some: 0 < mine, D: native::code::Native::Does(), o: Layout, below: Routine → Nat, base: Linear, home: HasConstants(own, f, may, A, o, base), here: Nat, ready: (g: Routine) → (vs: Vals(g.params)) → (r: Left(g.ways)) → D(g, vs, r) → Callable(own, o, below(g), base, f.under, g, vs, r)): InProgram(own, f, o.conv, calls_of(A, mine, D, o.sums), after_bytes(base, here), Site::mk(here, o.start, o.data)) {
+    theorem calls_run({ own: Rights }, f: Frame(own), { may: Nat → Bool }, A: Areas(own, f, may), mine: Nat, some: 0 < mine, D: native::code::Native::Does(), o: Layout, below: Routine → Nat, base: Linear, home: HasConstants(own, f, may, A, o.constants, base), here: Nat, ready: (g: Routine) → (vs: Vals(g.params)) → (r: Left(g.ways)) → D(g, vs, r) → Callable(own, o, below(g), base, f.under, g, vs, r)): InProgram(own, f, o.conv, calls_of(A, mine, D, o.sums), after_bytes(base, here), Site::mk(here, o.start)) {
         InProgram::mk(λ c k s v Q can h at_ there low => {
             let g := c.f;
             let it := o.sums(g);
@@ -387,6 +386,6 @@ namespace Native {
                     }))
                 }
             }
-        }, base, Refl(), home.home)
+        }, map_eq(λ(a: Linear) => after_bytes(a, here), _, _, flip(home.home)))
     }
 }

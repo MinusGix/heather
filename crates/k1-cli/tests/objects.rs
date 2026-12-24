@@ -124,7 +124,7 @@ fn a_c_program_links_and_calls_proved_code() {
     // Anyone can check the proof again. It holds for these bytes only.
     assert!(at.ok(&["check", "--deny-axioms", "found.hthr"]).contains("found.hthr: checked "));
     let proof = at.read("found.hthr");
-    let (start, end) = (proof.find("fn file").unwrap(), proof.find("theorem written").unwrap());
+    let (start, end) = (proof.find("fn file").unwrap(), proof.find("theorem file_right").unwrap());
     let bytes: Vec<_> = proof[start..end].match_indices("\\x").map(|(i, _)| start + i + 2).collect();
     let object: Vec<_> = bytes.iter().map(|&i| u8::from_str_radix(&proof[i..i + 2], 16).unwrap()).collect();
     assert_eq!(object, fs::read(at.0.join("found.o")).unwrap());
@@ -133,7 +133,7 @@ fn a_c_program_links_and_calls_proved_code() {
     assert_eq!(&proof[byte..byte + 2], "00");
     at.write("wrong.hthr", &format!("{}01{}", &proof[..byte], &proof[byte + 2..]));
     let (good, said) = at.heather(&["check", "wrong.hthr"]);
-    assert!(!good && said.contains("theorem written: "), "{said}");
+    assert!(!good && said.contains("theorem file_right: "), "{said}");
 }
 
 /// One function for each form that a header can have.
@@ -262,6 +262,11 @@ fn copied(to, from: List<u32>, n: u64, room: n.toNat() <= len(to), fits: n.toNat
     for i in n { out[i] := from[i]; }
     out.items
 }
+fn doubled(to, from: List<u32>, n: u64, room: n.toNat() <= len(to), fits: n.toNat() <= len(from)) → List<u32> {
+    let mut out = Buffer::mk(to, room);
+    for i in n { out[i] := from[i] + from[i]; }
+    out.items
+}
 struct Digit { value: u64, small: value < 10 }
 fn digit(d: Digit, low: d.value < 5) → u64 { d.value }
 fn listed(xs: List<u8>, h: xs == [1, 2]) → u64 { 7 }
@@ -310,6 +315,11 @@ int main(void) {
     STOPS(copied(a, 8, (const uint32_t *)(const void *)((const char *)(a + 8) - 1), 7, 7));
     STOPS(copied(a, 16, a + 4, 1, 0));
     CHECK(a[0] == 8 && a[7] == 15 && a[8] == 8 && a[15] == 15);
+    /* The same test is there for a function with the same buffers. */
+    STOPS(doubled(a, 8, a + 7, 8, 8));
+    doubled(a, 1, a + 8, 1, 1);
+    CHECK(a[0] == 16);
+    a[0] = 8;
     /* No bytes, so none in common, wherever the pointer goes. */
     copied(a, 16, a + 4, 0, 0);
     copied(a, 16, NULL, 0, 0);
@@ -330,7 +340,7 @@ int main(void) {
 fn preconditions_are_tested_before_anything_else() {
     let at = Place::new("tested");
     at.write("tested.hthr", &format!("{IMPORTS}{TESTED}"));
-    let exports = ["joined", "halved", "fibonacci", "filled", "widened", "copied", "digit", "listed"].map(|name| ["--export", name]).concat();
+    let exports = ["joined", "halved", "fibonacci", "filled", "widened", "copied", "doubled", "digit", "listed"].map(|name| ["--export", name]).concat();
     let said = at.ok(&[&["build", "tested.hthr", "--obj", "tested.o", "--header", "tested.h"], &exports[..]].concat());
     for part in ["\n  joined: a: i.toNat() < len(xs); b: j.toNat() < len(ys)\n", "\n  digit: d: Digit, with a proof in it that isn't passed; low: d.value < 5\n", "xs_length is 0; h: xs == [1, 2]\n",
         "c: 3 <= len(ys); to has no byte in common with xs or ys\n"] {
@@ -343,7 +353,8 @@ fn preconditions_are_tested_before_anything_else() {
     }
 }
 
-/// Two files have native code of the same name, and a file calls both.
+/// Two files have native code of the same name, and a file calls both. Several functions
+/// call the same ones, and one of those is exported, too.
 const HELPER: &str = "
 fn mix(a, b: u64) → u64 { (a * b) ⊕ (a + b) }
 fn mix_native → Native(mix) { by read }
@@ -384,7 +395,7 @@ int main(void) {
 "#;
 
 #[test]
-fn functions_that_call_others_have_them_in_their_code() {
+fn a_file_has_each_function_once() {
     let at = Place::new("calls");
     at.write("helper.hthr", &format!("{IMPORTS}{HELPER}"));
     at.write("other.hthr", &format!("{IMPORTS}{OTHER}"));
@@ -392,9 +403,12 @@ fn functions_that_call_others_have_them_in_their_code() {
     at.write("caller.c", CALLS_CALLER);
     let library = format!("{ROOT}/lib");
     let built = Command::new(env!("CARGO_BIN_EXE_heather"))
-        .args(["build", "calls.hthr", "--export", "both", "--export", "four", "--export", "fibonacci", "--export", "far", "--obj", "calls.o", "--header", "calls.h", "--root", ".", "--cache", &format!("{ROOT}/target/k1-cache")])
+        .args(["build", "calls.hthr", "--export", "both", "--export", "four", "--export", "fibonacci", "--export", "far", "--obj", "calls.o", "--header", "calls.h", "--proof", "proof.hthr", "--root", ".", "--cache", &format!("{ROOT}/target/k1-cache")])
         .env("HEATHER_LIB_DIR", library).current_dir(&at.0).output().unwrap();
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let proof = at.read("proof.hthr");
+    let parts: Vec<_> = proof.split("Placed::mk(").skip(1).map(|rest| &rest[..rest.find(", ").unwrap()]).collect();
+    assert_eq!(parts, ["helper::mix_native", "other::mix_native", "calls::fibonacci_native", "both_native", "helper::twice_native", "four_native", "far_native"].map(|n| format!("Native::part({n})")));
     let header = at.read("calls.h");
     assert!(header.contains("Uses 48 bytes of stack") && header.contains("the stack that it uses depends on the arguments"), "{header}");
     at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "-O2", "caller.c", "calls.o", "-o", "caller"]);
@@ -484,13 +498,78 @@ fn arguments_on_the_stack_are_where_c_has_them() {
     }
 }
 
+/// What a function has is one of two buffers, or of a buffer and a table, or its own buffer
+/// after a call of itself. Tables are used by functions, by one that they call, and by a test
+/// of a precondition. The file has each table once.
+const CHOSEN: &str = r#"
+fn pick(xs, ys: List<u8>, n: u64) → List<u8> { if n == 0 { ys } else { xs } }
+fn first_of(xs, ys: List<u8>, n: u64) → u8 {
+    let zs := if n == 0 { ys } else { xs };
+    if h: 0 < len(zs) { zs[0] } else { 0 }
+}
+fn down(xs: List<u64>, n: u64) → List<u64> decreases n.toNat() {
+    if n == 0 { xs } else {
+        let mut ys := xs;
+        if h: 0 < len(ys) { ys[0] := ys[0] * 3 + n; }
+        down(ys, n - 1)
+    }
+}
+fn small → List<u8> { [5, 6, 255] }
+fn or_small(xs: List<u8>, b: Bool) → List<u8> { if b { small() } else { xs } }
+fn at(i: u64) → u8 { if h: i.toNat() < 3 { small()[i] } else { 0 } }
+fn at_native → Native(at) { by read }
+register native at_native;
+fn odds → List<u16> { [1, 3, 5, 7, 65535] }
+fn odd(i: u64, h: at(i) == 6) → u16 { if h: i.toNat() < 5 { odds()[i] } else { 0 } }
+"#;
+const CHOSEN_CALLER: &str = r#"
+#define _GNU_SOURCE
+#include "chosen.h"
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+int main(void) {
+    uint8_t p[3] = {1, 2, 3}, q[2] = {8, 9};
+    struct pick_result a = pick(p, 3, q, 2, 0), b = pick(p, 3, q, 2, 5);
+    if (a.items != q || a.length != 2 || b.items != p || b.length != 3) return 1;
+    if (first_of(p, 3, q, 2, 0) != 8 || first_of(p, 3, q, 2, 1) != 1 || first_of(p, 3, q, 0, 0) != 0) return 2;
+    uint64_t xs[2] = {7, 70}, want = 7;
+    for (uint64_t n = 9; n > 0; n--) want = want * 3 + n;
+    struct down_result d = down(xs, 2, 9);
+    if (d.items != xs || d.length != 2 || xs[0] != want || xs[1] != 70) return 3;
+    struct or_small_result s = or_small(p, 3, false), t = or_small(p, 3, true);
+    if (s.items != p || t.length != 3 || t.items[0] != 5 || t.items[2] != 255) return 4;
+    if (at(0) != 5 || at(2) != 255 || at(3) != 0 || odd(1) != 3) return 5;
+    pid_t child = fork();
+    if (child == 0) { odd(2); _exit(0); }
+    int status;
+    waitpid(child, &status, 0);
+    return !(WIFSIGNALED(status) && WTERMSIG(status) == SIGILL);
+}
+"#;
+
+#[test]
+fn buffers_and_tables_that_are_chosen_when_the_program_runs() {
+    let at = Place::new("chosen");
+    at.write("chosen.hthr", &format!("{IMPORTS}import std::data::list::buffer;\n{CHOSEN}"));
+    at.write("caller.c", CHOSEN_CALLER);
+    let exports = ["pick", "first_of", "down", "or_small", "at", "odd"].map(|name| ["--export", name]).concat();
+    at.ok(&[&["build", "chosen.hthr", "--obj", "chosen.o", "--header", "chosen.h"], &exports[..]].concat());
+    let count = fs::read(at.0.join("chosen.o")).unwrap().windows(3).filter(|w| *w == [5, 6, 255]).count();
+    assert_eq!(count, 1);
+    for level in ["-O0", "-O2"] {
+        at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", level, "caller.c", "chosen.o", "-o", "caller"]);
+        at.run("./caller", &[]);
+    }
+}
+
 /// Functions that have no object file, and what the message says. The first
 /// ones reach the compiler, and the others stop at the reader.
 const REFUSED: &[(&str, &str)] = &[
     ("fn small → List<u16> { [5, 6, 65535] }\nfn f(x: u16, i: u64, h: i.toNat() < 3) → u16 {\n    let mut ys = small();\n    ys[1] := x;\n    ys[i]\n}", "it writes to a table of constants"),
     ("fn small → List<u16> { [5, 6, 65535] }\nfn at(x: u16, i: u64, h: i.toNat() < 3) → u16 {\n    let mut ys = small();\n    ys[1] := x;\n    ys[i]\n}\nfn at_native → Native(at) { by read }\nregister native at_native;\nfn f(x: u64, h: x.toNat() < 3) → u16 { at(7, x, h) + 1 }", "it calls a function without machine code: it writes to a table of constants"),
-    ("fn small → List<u8> { [5, 6, 255] }\nfn at(i: u64) → u8 { if h: i.toNat() < 3 { small()[i] } else { 0 } }\nfn f(i: u64, h: at(i) == 6) → u64 { i }", "its preconditions can't be tested: the test uses a table of constants"),
-    ("fn f(xs, ys: List<u8>, n: u64) → List<u8> { if n == 0 { ys } else { xs } }", "one of two buffers, depending on a test"),
+    ("fn f(xs, ys: List<u8>, n: u64) → u8 {\n    let mut zs := if n == 0 { ys } else { xs };\n    if h: 0 < len(zs) { zs[0] := 7; }\n    if h: 0 < len(xs) { xs[0] } else { 0 }\n}", "it needs a buffer as it was before it changed"),
     ("fn f(x: u64) → Option<Pair<u64, u64>> { Some(Pair::mk(x, x)) }", "and C can receive two words in all"),
     ("fn f(x: BitVec(24)) → BitVec(24) { x }", "no register or buffer holds it"),
     ("fn f(x, y: u64) → u64 { LONG }", "it is too long"),

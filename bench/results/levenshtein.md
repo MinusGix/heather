@@ -1,7 +1,7 @@
 # levenshtein: choosing the least of three, and a row that is read and written
 
-2026-12-24 02:13 UTC, commit c6a199d86  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 04:50 UTC, commit 23cbfd8b1  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 The row has one word more than the string, and a test against `Succ(len(ys))` can't be read. After that comes a store right after a loop.
@@ -10,8 +10,8 @@ Cycles for one entry: the best round, and the worst in brackets.
 
 | size | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|
-| 128 | 5.93 (6.35) | 6.02 (6.20) | 2.39 (3.11) |
-| 1,024 | 6.29 (6.60) | 6.29 (7.00) | 2.87 (4.80) |
+| 128 | 6.43 (6.51) | 6.31 (6.44) | 3.13 (4.54) |
+| 1,024 | 6.87 (7.33) | 6.84 (7.14) | 3.32 (5.59) |
 | instructions | 15.49 | 15.39 | 15.94 |
 | bytes of code | 175 | 431 | 438 |
 
