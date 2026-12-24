@@ -99,7 +99,7 @@ namespace Sha256 {
 
     // The program in `std::crypto::sha2_lanes` has the state in the same two vectors. Its two rounds are
     // this one instruction.
-    fn holds(v: Bits(128), x: std::data::lanes::core::Lanes(4, Bits(32))) → Sort { Quad(v, x.lane(0), x.lane(1), x.lane(2), x.lane(3)) }
+    fn holds(v: Bits(128), x: std::data::lanes::core::Lanes<Bits(32), 4>) → Sort { Quad(v, x.lane(0), x.lane(1), x.lane(2), x.lane(3)) }
 
     fn with_sum(s: State, x: Bits(32)) → State { std::crypto::sha2_lanes::Sha2::round_with(std::crypto::sha2::Sha2::sha256(), s, x) }
 

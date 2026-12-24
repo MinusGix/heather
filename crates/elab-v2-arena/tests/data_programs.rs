@@ -457,7 +457,7 @@ fn an_instance_gives_operators_a_meaning() {
     accept(&format!("{bit}theorem a(x: Bit): (0 + x) == xor(off, x) {{ Refl() }} theorem b: (on + on) == off {{ Refl() }}"));
     let other = "class Meet<K> { meet as +: K -> K -> K }";
     accept(&format!("{bit}{other} instance Meet<Bit> {{ meet := xor }} fn a(x: Bit) -> Bit {{ x + x }}"));
-    refuse(&format!("{bit}{other} instance Meet<Bit> {{ meet := λ x y => x }} fn a(x: Bit) -> Bit {{ x + x }}"), "`+` has two meanings here");
+    refuse(&format!("{bit}{other} instance Meet<Bit> {{ meet := λ x y => x }} fn a(x: Bit) -> Bit {{ x + x }}"), "`+` has two meanings on `Bit`, one from this file and one from this file, and they aren't equal by computing");
     refuse(&format!("{bit}inductive Other {{ o }} fn a(x: Other) -> Other {{ x + x }}"), "no class gives `+` a meaning for `Other`");
     refuse(&format!("{bit}fn a(x: Bit) -> Sort {{ x ≈ x }}"), "no class gives");
 }

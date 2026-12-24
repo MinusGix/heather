@@ -420,10 +420,8 @@ namespace Scan {
                 have old := h.free(q);
                 rw(BitTree::has_remove(s.free, r, q));
                 if same: q = r {
-                    rw(Condition::taken(same));
                     ⟨λ no => impossible_ft(no), λ now => match now.right(Inl(same)) {}⟩
                 } else {
-                    rw(Condition::skipped(same));
                     ⟨λ yes => ⟨(old.mp(yes)).left, λ m => match m {
                         Inl(here) => same(here),
                         Inr(m) => (old.mp(yes)).right(m),

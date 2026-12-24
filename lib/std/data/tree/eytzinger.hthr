@@ -324,14 +324,8 @@ namespace List<A: Compare> {
             Nil => Refl(),
             Cons(a, t) with (ih) => if first: x <= a {
                 have later: x <= y := A.le_trans(first, sorted.fst(y, mem_append_r(y, t, _, Inl(Refl()))));
-                have all: (append([a, ..t], [y, ..ys])).first_at_least(x) = Some(a) := Condition::taken(first);
-                have part: ([a, ..t]).first_at_least(x) = Some(a) := Condition::taken(first);
-                trans(_, _, _, all, trans(_, _, _, sym(_, _, map_eq(λ found => found.or(Some(y)), _, _, part)), sym(_, _, Condition::taken(later))))
-            } else {
-                have all: (append([a, ..t], [y, ..ys])).first_at_least(x) = (append(t, [y, ..ys])).first_at_least(x) := Condition::skipped(first);
-                have part: ([a, ..t]).first_at_least(x) = t.first_at_least(x) := Condition::skipped(first);
-                trans(_, _, _, all, trans(_, _, _, ih(sorted.snd), sym(_, _, map_eq(λ found => if x <= y { found.or(Some(y)) } else { ys.first_at_least(x) }, _, _, part))))
-            },
+                sym(_, _, Condition::taken(later))
+            } else { ih(sorted.snd) },
         }
     }
 }

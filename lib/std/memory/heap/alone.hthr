@@ -56,4 +56,4 @@ instance({ count: u64 }) Moves<Alone(count)> {
 }
 
 // A heap in a region of its own.
-fn State::alone({ count: u64 }, words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count)) → State<Alone(count)>(count) { State::new(words, room, region, Alone::mk(), le_refl(_), Refl()) }
+fn State::alone<count: u64>(words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count)) → State<Alone(count), count> { State::new(words, room, region, Alone::mk(), le_refl(_), Refl()) }

@@ -576,6 +576,9 @@ namespace Native {
         match o {
             store(_) => store_effect(may, h, v),
             data(_, _) => Effect::mk(Some(Refused::no_place(v)), Nil, Nil),
+            // A part of a buffer is a second name for it. This sketch has no such thing.
+            prefix(_) => Effect::mk(Some(Refused::no_place(v)), Nil, Nil),
+            suffix(_) => Effect::mk(Some(Refused::no_place(v)), Nil, Nil),
             _ => Effect::mk(None, Nil, [Held::other])
         }
     }
@@ -1471,13 +1474,17 @@ namespace Native {
     inductive Kind(may: Nat → Bool, h: Held, v: Nat): Op → Sort {
         keeps(o: Op, none: effect(may, o, h, v) == no_effect(), plain: is_more(gives(o)) == false, real: is_data(o) == false): Kind(may, h, v, o),
         stores(w: Width): Kind(may, h, v, Op::store(w)),
-        constant(w: Width, xs: List<BitVec(bits(w))>): Kind(may, h, v, Op::data(w, xs))
+        constant(w: Width, xs: List<BitVec(bits(w))>): Kind(may, h, v, Op::data(w, xs)),
+        first(w: Width): Kind(may, h, v, Op::prefix(w)),
+        last(w: Width): Kind(may, h, v, Op::suffix(w))
     }
 
     theorem kind_of(may: Nat → Bool, h: Held, v: Nat, o: Op): Kind(may, h, v, o) {
         match o {
             store(w) => Kind::stores(w),
             data(w, xs) => Kind::constant(w, xs),
+            prefix(w) => Kind::first(w),
+            suffix(w) => Kind::last(w),
             _ => Kind::keeps(_, Refl(), Refl(), Refl())
         }
     }
@@ -1523,7 +1530,9 @@ namespace Native {
         match kind_of(may, h, n, o) generalizing (v, ok) {
             keeps(o, none, plain, real) => (real, carry(|x: Effect| Step(may, holds, at_, m, mem, gives(o), v, b, x), no_effect(), effect(may, o, h, n), flip(none), quiet_step(may, holds, at_, m, mem, gives(o), v, b, plain))),
             stores(wide) => (Refl(), store_step(w, wide, v, b, h, n, link)(ok)),
-            constant(_, _) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _))
+            constant(_, _) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
+            first(_) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
+            last(_) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _))
         }
     }
 

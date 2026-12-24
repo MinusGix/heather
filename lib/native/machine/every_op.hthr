@@ -42,6 +42,7 @@ import self::select;
 import self::shows;
 import self::names;
 import self::chosen;
+import self::part_of_buffer;
 import self::counted;
 
 namespace Native {
@@ -53,7 +54,7 @@ namespace Native {
     }
 
     // ## Every operation
-    theorem choose_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n: Nat, now: Versions(), o: Op, v: Vals(takes(o)), at_: Nat → Desc, s: Mach, h: ArgsShown(under(A, who), n, takes(o))(v)(at_)(s), olds: (i: Nat) → NotOld(next, now, at_(i)), can: Nat → Bool, touch: Nat → List<Nat>, stores: Stores(may, who, next, can, touch), fine: Fine(o)(v), ok: (choose_op(can, touch, o, at_, now, n)).ok = true): ChosenRight(own, f, may, A, who, next, n, now, choose_op(can, touch, o, at_, now, n), gives(o), compute(o)(v), s) {
+    theorem choose_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n: Nat, now: Versions(), o: Op, ahead: Bool, v: Vals(takes(o)), at_: Nat → Desc, s: Mach, h: ArgsShown(under(A, who), n, takes(o))(v)(at_)(s), olds: (i: Nat) → NotOld(next, now, at_(i)), can: Nat → Bool, touch: Nat → List<Nat>, stores: Stores(may, who, next, can, touch), fine: Fine(o)(v), ok: (choose_op(ahead, can, touch, o, at_, now, n)).ok = true): ChosenRight(own, f, may, A, who, next, n, now, choose_op(ahead, can, touch, o, at_, now, n), gives(o), compute(o)(v), s) {
         match o generalizing (v, h, fine, ok) {
             word(w, c) => no_code(A, who, next, n, now, true, _, _, _, s, λ _ _ => (widened_low(w, c), map_eq(λ(x: BitVec(bits(w))) => BitVec::resize(x, 64), _, _, widened_low(w, c))), ()),
             flag(b) => no_code(A, who, next, n, now, true, _, _, _, s, λ _ _ => Refl(), ()),
@@ -122,19 +123,28 @@ namespace Native {
                 set_bit(A, who, next, n, now, w, _, _, _, _, s, _, word_right(A, who, next, n, w, _, _, s, h.fst, b.fst), word_right(A, who, next, n, w, _, _, s, h.snd.fst, b.snd), fine)
             },
             load(w) => {
-                let b := both_true(_, _, ok);
+                let b := both_true(_, _, load_ok(ahead, _, w, place_in(w, (buf_of(at_(0))).ptr, word_arg(at_(1))), n, ok));
                 let r := load_right(A, who, next, w, buf_of(at_(0)), word_arg(at_(1)), v.fst, BitVec::toNat(v.snd.fst), s, buffer_right(A, who, next, n, w, v.fst, at_(0), s, h.fst, b.fst)(s.at, λ _ _ => Refl()), map_eq(λ(x: Bits(64)) => BitVec::toNat(x), _, _, word_right(A, who, next, n, Width::w64, _, _, s, h.snd.fst, b.snd)), fine);
-                new_word(A, who, next, n, now, _, _, w, _, s, r.fst, r.snd)
+                loads_right(A, who, next, n, now, ahead, _, w, _, _, s, r)
             },
             store(w) => {
-                let a := both_true(_, _, ok);
+                let a := both_true(_, _, store_ok(ahead, _, w, place_in(w, (buf_of(at_(0))).ptr, word_arg(at_(1))), word_arg(at_(2)), _, n, touch((buf_of(at_(0))).area), ok));
                 let b := both_true(_, _, a.fst);
                 let c := both_true(_, _, a.snd);
                 let d := both_true(_, _, b.snd);
                 let low := buffer_known(next, now, at_(0), b.fst, olds(0));
-                store_right(A, who, next, n, now, _, w, buf_of(at_(0)), touch((buf_of(at_(0))).area), word_arg(at_(1)), word_arg(at_(2)), v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst, s, buffer_right(A, who, next, n, w, v.fst, at_(0), s, h.fst, b.fst), map_eq(λ(x: Bits(64)) => BitVec::toNat(x), _, _, word_right(A, who, next, n, Width::w64, _, _, s, h.snd.fst, c.fst)), word_right(A, who, next, n, w, _, _, s, h.snd.snd.fst, c.snd), fine, low, stores.allowed(_, low, d.fst), λ j below free => stores.others(_, j, low, below, free), d.snd)
+                have k: ((at': Nat → Bits(64)) → Below(n, s.at, at') → BitVec::toNat(arg_value(Mach::mk(at', s.mem), word_arg(at_(1)))) = BitVec::toNat(v.snd.fst)) := λ at' below => map_eq(λ(x: Bits(64)) => BitVec::toNat(x), _, _, word_stays(A, who, next, n, Width::w64, _, _, s, h.snd.fst, c.fst)(at', below));
+                stores_right(A, who, next, n, now, ahead, _, w, buf_of(at_(0)), touch((buf_of(at_(0))).area), word_arg(at_(1)), word_arg(at_(2)), v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst, s, buffer_right(A, who, next, n, w, v.fst, at_(0), s, h.fst, b.fst), k, word_stays(A, who, next, n, w, _, _, s, h.snd.snd.fst, c.snd), fine, low, stores.allowed(_, low, d.fst), λ j below free => stores.others(_, j, low, below, free), d.snd)
             },
-            size(w) => no_code(A, who, next, n, now, _, _, Ty::word(Width::w64), _, s, size_right(A, who, next, n, w, v.fst, at_(0), s, h.fst, ok), ())
+            size(w) => no_code(A, who, next, n, now, _, _, Ty::word(Width::w64), _, s, size_right(A, who, next, n, w, v.fst, at_(0), s, h.fst, ok), ()),
+            prefix(w) => {
+                let b := both_true(_, _, ok);
+                no_code(A, who, next, n, now, _, _, Ty::buffer(w), _, s, prefix_right(A, who, next, n, now, w, v.fst, v.snd.fst, at_(0), at_(1), s, h.fst, h.snd.fst, olds(0), fine, b.fst, b.snd), as_old(next, now, at_(0), b.fst, olds(0)))
+            },
+            suffix(w) => {
+                let b := both_true(_, _, ok);
+                suffix_right(A, who, next, n, now, _, w, v.fst, v.snd.fst, at_(0), at_(1), s, h.fst, h.snd.fst, olds(0), fine, b.fst, b.snd)
+            }
         }
     }
 }

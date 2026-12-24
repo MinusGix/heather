@@ -221,7 +221,8 @@ impl Elab<'_, '_> {
     }
 
     /// The same for a type that has an instance, as `U.get(u)` with `instance Has<U>`.
-    /// The classes behind `+` and `xs[i]` count only if no other has the name.
+    /// The classes behind `+` and `xs[i]` count only if no other has the name, and
+    /// what they say has to be the same then.
     pub(super) fn instance_receiver(&mut self, carrier: E, field: &str) -> Result<Option<(E, E)>> {
         if let Some(d) = &self.module.names.demand { d.classes_with(field) }
         let kind = self.carrier_level(carrier, 0)?;
@@ -231,24 +232,35 @@ impl Elab<'_, '_> {
                 || self.module.method(Some(**id), &format!("{}::{field}", f.owner)).is_some()))
             .map(|(&id, f)| (f.owner.starts_with("Operator::"), id)).collect();
         classes.sort_unstable();
-        let mut found: Option<(u32, (E, E))> = None;
+        let mut found: Option<(u32, (E, E), Vec<u32>)> = None;
         for (operator, id) in classes {
-            if operator && found.is_some() { break }
             let mark = self.a.mark();
-            let Some(pair) = self.instance_for(id, carrier, kind)? else { self.a.rollback(mark); continue };
-            if let Some((other, _)) = found {
-                let (a, b) = (self.module.global_name(other), self.module.global_name(id));
+            let Some((pair, by)) = self.instance_for(id, carrier, kind)? else { self.a.rollback(mark); continue };
+            if let Some((other, own, theirs)) = &found {
+                if operator && (self.module.bring(&by, theirs) || self.same_field(*own, pair, field)?) { continue }
+                let (a, b) = (self.module.global_name(*other), self.module.global_name(id));
                 let of = self.format_local(carrier, self.ctx.len());
-                return Err(tactics::err(format!("`{field}` could be from `{a}` or from `{b}` here, since `{of}` has an instance of both. \
+                return Err(instance::two_meanings(format!("`{field}` could be from `{a}` or from `{b}` here, since `{of}` has an instance of both. \
                     In a function for any `A: {a}`, `A.{field}` is the one of `{a}`")))
             }
-            found = Some((id, pair));
+            found = Some((id, pair, by));
         }
         Ok(found.map(|f| f.1))
     }
 
+    fn same_field(&mut self, x: (E, E), y: (E, E), field: &str) -> Result<bool> {
+        let mut values = [E::NAT; 2];
+        for (value, (x, class)) in values.iter_mut().zip([x, y]) {
+            let Global(id, _) = self.a.head_of(class) else { return Ok(false) };
+            if !self.module.families[&id].projections.iter().any(|p| p == field) { return Ok(false) }
+            *value = self.project(x, class, field)?.0;
+        }
+        Ok(self.a.equal_within(self.module, values[0], values[1]))
+    }
+
     // An instance of a class at a type. It says what the other parameters are.
-    fn instance_for(&mut self, class: u32, carrier: E, kind: E) -> Result<Option<(E, E)>> {
+    #[allow(clippy::type_complexity)]
+    fn instance_for(&mut self, class: u32, carrier: E, kind: E) -> Result<Option<((E, E), Vec<u32>)>> {
         let ls = self.a.levels.fresh_args(self.module.arity(class))?;
         let mut goal = self.a.put(Global(class, ls))?;
         let ty = self.module.db.borrow().decl_type(class).map_err(|_| "invalid class")?;
@@ -265,8 +277,8 @@ impl Elab<'_, '_> {
             goal = self.a.put(App(goal, x))?;
             ty = self.a.sub(rest, x)?;
         }
-        match self.algebra_instance(goal) {
-            Ok(x) => Ok(Some((x, self.a.zonk(goal)?))),
+        match self.instance_from(goal) {
+            Ok((x, by)) => Ok(Some(((x, self.a.zonk(goal)?), by))),
             Err(e) if e.is_resource_error() => Err(e),
             Err(_) => Ok(None),
         }
