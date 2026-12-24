@@ -41,8 +41,7 @@ class PartialOrder<A: Setoid> extends Preorder<A> {
 }
 
 // What `Order` is today, with `<`.
-class LinearOrder<A: Setoid> { … }
-inst fn LinearOrder::partial<A: LinearOrder> → PartialOrder<A> { … }
+class LinearOrder<A: Setoid> extends PartialOrder<A> { … }
 
 class Join<A: PartialOrder> { join as ⊔: A → A → A, le_join_left: …, le_join_right: …, join_le: … }
 class Meet<A: PartialOrder> { meet as ⊓: A → A → A, … }
@@ -55,7 +54,8 @@ Then `solve` asks for `<L: Preorder>` and a test of `<=`, and `flow` for `<L: Jo
 theorem solve_le<L: Preorder>({ f: L → L }, mono: Monotone(f), …)
 ```
 
-- `LinearOrder` gives a `PartialOrder` by an instance and doesn't extend it. So the instances of today's `Order` stay as they are, and nobody has to prove `le_refl` for `Nat` again.
+- `LinearOrder` extends `PartialOrder`. An instance would have been less work, but bounds only share what a class extends
+  ([[bounds-in-another-order-give-two-orders]]).
 - `Monotone(f)` asks for two preorders.
 - The classes by relation stay for relations that aren't *the* order of a type, such as `∣` on `ℕ` or an order turned around. They move into a namespace, `Relation::Preorder<A>(r)`, and
   an instance leads there from `<=`.
@@ -63,12 +63,23 @@ theorem solve_le<L: Preorder>({ f: L → L }, mono: Monotone(f), …)
 
 `⊥` is also a name for `False`. If a class can't have it, `bottom` stays a word.
 
-## The order of work
+Minus agreed on 2026-12-24: "One hierarchy by type is good."
 
-1. `Preorder` and `PartialOrder` by type, the instance from today's `Order`, and instances for sets, multisets and tables.
-2. `Join`, `Meet`, `Bottom`, with `⊔` and `⊓` ([[append-and-other-operators-k1]]). `Domain` and `Joined` go.
-3. `lib/std/order` over these.
-4. `Order` is renamed to `LinearOrder`. That is a matter for `rename`, together with the other names.
+## How far it is
+
+- [x] `Preorder` and `PartialOrder` by type, in `lib/std/algebra/order.hthr`. `Order` extends `PartialOrder`. Sets and multisets are partial orders.
+- [x] `JoinSemilattice`, `MeetSemilattice`, `OrderBottom` and `OrderTop` in `lib/std/order/semilattice.hthr`. `Domain` and `Joined` are gone. The names are longer than
+  proposed above, because `Join` is a constructor in `lib/std/tactic/bv`.
+- [x] `settle` in `lib/std/order/fixpoint.hthr`, for every preorder that can be tested. `Fintype::settle_fixed` says how many steps are enough for a type with finitely many values.
+- [x] `lib/std/order/galois.hthr` over these classes.
+- [x] The classes by relation are `Relation::Preorder<A>(r)` and so on.
+- [ ] `⊔` and `⊓` for `join` and `meet` ([[append-and-other-operators-k1]]).
+- [ ] `calc` along `<=` in every preorder.
+- [ ] `lib/std/order/lattice.hthr`, lattices by relation. Nothing uses them. Two things in it have no counterpart: the order that a commutative operation with `x ⊓ x = x` makes, and the
+  componentwise order of pairs. `<=` on pairs already is the order of a dictionary, so the second one needs a type of its own or stays a relation.
+- [ ] `Order` becomes `LinearOrder`. `crates/elab-v2-arena/src/tactics/ordered.rs` knows the old name.
+
+`PartialOrder` also says that `x ≈ y` gives `x <= y`. That doesn't follow from the other laws.
 
 [[mathematical-order-hierarchy]] and [[lattice-structure-api]] decided on classes by relation, before the operators of a class existed.
 

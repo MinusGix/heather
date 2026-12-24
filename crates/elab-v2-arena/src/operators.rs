@@ -231,7 +231,7 @@ impl Elab<'_, '_> {
         let relation = relates(symbol);
         let (low, high) = if swap { (b, a) } else { (a, b) };
         if symbol == "<=" && let Some(x) = self.bars(low) { return self.within(x, high, d) }
-        if self.module.operations().is_none() && !self.has_algebra() && !self.has_declared() && matches!(symbol, "*" | "<" | "<=") {
+        if self.module.operations().is_none() && !self.has_declared() && matches!(symbol, "*" | "<" | "<=") {
             return Err(omega::MISSING_ARITHMETIC.into())
         }
         if relation && self.only_numbers(a) && self.only_numbers(b) && let Some(ty) = self.numbers_of(symbol)? {
@@ -276,7 +276,6 @@ impl Elab<'_, '_> {
                 let i = ["+", "*", "<=", "<"].iter().position(|s| *s == symbol).unwrap();
                 match self.module.operations() {
                     Some(ops) => Some(ops[i]),
-                    None if self.has_algebra() => None,
                     // Structural addition, recursive in the right argument.
                     None if symbol == "+" => {
                         let motive = self.a.put(Lam(E::NAT, E::NAT))?;
@@ -310,10 +309,6 @@ impl Elab<'_, '_> {
             }))
         };
         if let Some(x) = self.operator_at(class, method, carrier, &given, d)? { return Ok(x) }
-        let field = if matches!(method, "add" | "mul" | "le" | "lt" | "sub") { Some(method) } else { None };
-        if self.has_algebra() && let Some(field) = field && let Some((f, _)) = self.algebra_op(carrier, field)? {
-            return self.a.apply(f, &given)
-        }
         Err(self.no_operator(symbol, class, carrier))
     }
 
@@ -372,7 +367,8 @@ impl Elab<'_, '_> {
     }
 
     /// The size of a value of a recursive type: how many constructors with parts
-    /// of the same type it is made of. For a list that is its length.
+    /// of the same type it is made of. For a list that is its length. Types that
+    /// are defined together count as one.
     fn size(&mut self, i: Index, d: usize) -> Result<E> {
         const WHY: &str = "expected a recursive type";
         let (x, ty) = self.infer(i, d)?;
@@ -380,15 +376,20 @@ impl Elab<'_, '_> {
         let (Global(id, ls), params) = self.a.head_args(ty) else { return Err(WHY.into()) };
         let family = self.module.families.get(&id).ok_or(WHY)?;
         // A field that is a function has no end of parts.
-        ensure(family.recursive() && family.members == 1 && family.indices == 0 && !family.co
-            && family.ctors.iter().all(|c| c.children.iter().all(|c| c.2 == 0)), WHY)?;
+        ensure(family.recursive() && !family.co, WHY)?;
+        let members: Vec<_> = family.block().map(|id| (id, &self.module.families[&id])).collect();
+        ensure(members.iter().all(|(_, f)| f.indices == 0 && f.ctors.iter().all(|c| c.children.iter().all(|c| c.2 == 0))), WHY)?;
         let zero = self.a.levels.put(k::LevelExpr::zero())?;
         let rec = self.a.levels.rec(family.rec, ls, zero)?;
         let rec = self.a.put(rec)?;
         let mut size = self.a.apply(rec, &params)?;
-        let motive = self.a.put(Lam(ty, E::NAT))?;
-        size = self.a.put(App(size, motive))?;
-        for (k, shape) in family.ctors.iter().enumerate() {
+        for &(id, _) in &members {
+            let ty = self.a.put(Global(id, ls))?;
+            let ty = self.a.apply(ty, &params)?;
+            let motive = self.a.put(Lam(ty, E::NAT))?;
+            size = self.a.put(App(size, motive))?;
+        }
+        for (family, k, shape) in members.iter().flat_map(|&(_, f)| f.ctors.iter().enumerate().map(move |(k, c)| (f, k, c))) {
             let start = self.ctx.len();
             let fields = self.a.fields(self.module, family.first_ctor() + k as u32, ls, &params)?;
             self.push_fields(fields, shape.fields)?;
@@ -420,10 +421,6 @@ impl Elab<'_, '_> {
         if let Some(mut m) = self.meaning_of(declared::NEGATE, t, d)? {
             m.apply(self, &[x])?;
             return Ok((m.f, t))
-        }
-        if self.has_algebra() {
-            let (f, _) = self.algebra_op(t, "neg")?.ok_or("missing negation instance")?;
-            return Ok((self.a.put(App(f, x))?, t))
         }
         Err(self.no_operator("-", "Neg", t))
     }
@@ -469,11 +466,6 @@ impl Elab<'_, '_> {
         if let Some(m) = found {
             self.a.attempt(self.module, m.ty, t, true)?;
             return Ok(Some(m.f))
-        }
-        if self.has_algebra() && matches!(text, "0" | "1") && self.a.is_ground(t)
-            && let Some((v, ty)) = self.algebra_op(t, if text == "0" { "zero" } else { "one" })? {
-            self.a.attempt(self.module, ty, t, true)?;
-            return Ok(Some(v))
         }
         // A type variable is no number type unless a class says so.
         if matches!(self.a.get(head), Var(_)) && self.has_declared() {

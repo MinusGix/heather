@@ -93,17 +93,8 @@ impl Module {
         self.dry = !theorem && first.is_none();
         let (mut tried, mut reason) = (vec![], None);
         let mut attempt = |this: &mut Self, ast: &mut Cow<'_, s::Ast<'_>>, m: &Measure| {
-            let kept = (ast.exprs.len(), ast.symbols.len(), ast.syntax.len());
             let shown = m.shown(ast);
-            let tree = ast.to_mut();
-            let x = m.write(tree);
-            tree.syntax.push(s::Surface::Decreases(root, x));
-            let result = this.elaborated(ast, root, accept, scratch);
-            let tree = ast.to_mut();
-            tree.exprs.truncate(kept.0);
-            tree.symbols.truncate(kept.1);
-            tree.syntax.truncate(kept.2);
-            match result {
+            match with_written(ast, &[(root, m)], |ast| this.elaborated(ast, root, accept, scratch)) {
                 Err(e) if e.message.starts_with(decreases::NO_NUMBER) => Ok(false),
                 Err(e) if e.message.starts_with(decreases::NOT_SMALLER) => {
                     tried.push(shown);
@@ -151,9 +142,83 @@ impl Module {
         Err(e)
     }
 
+    /// The same for functions that call each other. Each of them can have
+    /// another number.
+    #[cold]
+    fn with_measures(
+        &mut self, ast: &mut Cow<'_, s::Ast<'_>>, root: s::DeclId, ids: &[s::DeclId],
+        accept: &mut impl FnMut(Checked), scratch: &mut Scratch,
+    ) -> Result<()> {
+        // The numbers that each member without `decreases` has.
+        let mut open = vec![];
+        for &id in ids {
+            if decreases::measure_for(ast, id).is_some() { continue }
+            let (Item::Fn(h, ..) | Item::Theorem(h, ..)) = &ast[id].kind.item else { return Err("expected a function".into()) };
+            let (name, at) = (ast[h.name.kind].to_owned(), h.name.span);
+            let params: Vec<_> = h.params.iter().filter(|p| !p.kind.generic && p.kind.mode != Mode::Inst).map(|p| p.kind.name).collect();
+            let mut numbers = vec![];
+            for p in params {
+                for m in [Measure::Length(p), Measure::Value(p)] {
+                    let known = with_written(ast, &[(id, &m)], |ast| self.is_number(ast, id, scratch))?;
+                    if known { numbers.push(m); break }
+                }
+            }
+            if numbers.is_empty() {
+                return Err(tactics::err(format!("`{name}` calls itself through the functions next to it, and no parameter of it is a number or has a size that could get smaller. \
+                    Write a number after the type, as in `decreases n`")).at(at))
+            }
+            let pairs = pairs(&numbers);
+            open.push((id, name, numbers, pairs));
+        }
+        // First the same choice for all, as they are often written alike.
+        let mut tries: Vec<Vec<&Measure>> = vec![];
+        let add = |tries: &mut Vec<_>, t: Vec<_>| if !tries.contains(&t) { tries.push(t) };
+        let most = open.iter().map(|o| o.2.len()).max().unwrap_or(0);
+        for k in 0..most { add(&mut tries, open.iter().map(|o| &o.2[k.min(o.2.len() - 1)]).collect()); }
+        let mut mixed = vec![vec![]];
+        for o in &open {
+            mixed = mixed.into_iter().flat_map(|t: Vec<&Measure>| o.2.iter().map(move |m| [&t[..], &[m]].concat())).take(MEASURES).collect();
+        }
+        for t in mixed { add(&mut tries, t); }
+        let most = open.iter().map(|o| o.3.len()).max().unwrap_or(0);
+        for k in 0..most { add(&mut tries, open.iter().map(|o| o.3.get(k).unwrap_or(&o.2[0])).collect()); }
+
+        let mut reason: Option<(Box<Error>, String)> = None;
+        for t in tries {
+            let chosen: Vec<_> = open.iter().map(|o| o.0).zip(t.iter().copied()).collect();
+            match with_written(ast, &chosen, |ast| self.elaborated(ast, root, accept, scratch)) {
+                Err(e) if e.message.starts_with(decreases::NOT_SMALLER) => {
+                    let shown = open.iter().zip(&t).map(|(o, m)| format!("`{}` for `{}`", m.shown(ast), o.1)).collect::<Vec<_>>().join(", ");
+                    reason.get_or_insert((e, shown));
+                }
+                result => return result,
+            }
+        }
+        let (mut e, shown) = reason.ok_or("no measure")?;
+        let names = open.iter().map(|o| format!("`{}`", o.1)).collect::<Vec<_>>().join(", ");
+        let why = e.message.trim_start_matches(decreases::NOT_SMALLER).trim_start_matches([':', ' ']);
+        e.message = format!("nothing shows that the recursion of {names} ends, which are defined together. Write a number that gets smaller at each call \
+            after the type of each, as in `decreases n`. With {shown} it fails {why}");
+        Err(e)
+    }
+
+    /// Whether the measure that is written for a member of a group is a number.
+    fn is_number(&mut self, ast: &s::Ast<'_>, id: s::DeclId, scratch: &mut Scratch) -> Result<bool> {
+        match self.reads_measure(ast, id, scratch) {
+            Ok(()) => Ok(true),
+            Err(e) if e.message.starts_with(decreases::NO_NUMBER) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
     /// Elaborate a declaration in each way in which its recursion can end.
     pub(super) fn elaborate(&mut self, ast: &mut Cow<'_, s::Ast<'_>>, root: s::DeclId, accept: &mut impl FnMut(Checked), scratch: &mut Scratch) -> Result<()> {
         if ast.needs_measure(root).is_some() { return self.with_measure(ast, root, accept, scratch, None) }
+        if let Item::Mutual(ids) = &ast[root].kind.item && ast.is_recursion(root) && ids.iter().any(|&id| decreases::measure_for(ast, id).is_none()) {
+            let ids = ids.clone();
+            if self.parameters_failed(ast, &ids)? { return Err("a parameter has an error".into()) }
+            return self.with_measures(ast, root, &ids, accept, scratch)
+        }
         self.elaborated(ast, root, accept, scratch).or_else(|e| {
             if !e.is_lost() || ast[root].kind.instance || decreases::measure_for(ast, root).is_some()
                 || !matches!(ast[root].kind.item, Item::Fn(..) | Item::Theorem(..)) { return Err(e) }
@@ -187,6 +252,22 @@ fn pairs(numbers: &[Measure]) -> Vec<Measure> {
     all
 }
 
+/// Do something while these measures are in the syntax, as if they were in the file.
+fn with_written<T>(ast: &mut Cow<'_, s::Ast<'_>>, chosen: &[(s::DeclId, &Measure)], run: impl FnOnce(&s::Ast<'_>) -> T) -> T {
+    let kept = (ast.exprs.len(), ast.symbols.len(), ast.syntax.len());
+    let tree = ast.to_mut();
+    for &(id, m) in chosen {
+        let x = m.write(tree);
+        tree.syntax.push(s::Surface::Decreases(id, x));
+    }
+    let result = run(ast);
+    let tree = ast.to_mut();
+    tree.exprs.truncate(kept.0);
+    tree.symbols.truncate(kept.1);
+    tree.syntax.truncate(kept.2);
+    result
+}
+
 /// At most this many measures of two parameters are tried.
 const MEASURES: usize = 18;
 
@@ -209,7 +290,7 @@ impl Error {
 }
 
 /// A number that can get smaller in a recursion.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 enum Measure {
     Value(s::Name),
     Length(s::Name),

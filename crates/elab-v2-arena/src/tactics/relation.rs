@@ -251,19 +251,23 @@ impl Elab<'_, '_> {
     /// the proof, like `<` on `Nat` at its first use. No class has it.
     pub(super) fn unpublished(&self, id: u32) -> bool { id as usize >= self.module.len() }
 
-    /// The ring whose `≈` this relation is.
-    fn ring_of(&mut self, relation: Local) -> Result<Option<(Local, Typed)>> {
+    /// The type whose values this relates.
+    pub(super) fn related_type(&mut self, relation: Local) -> Result<Option<Local>> {
         let (S::Global(own, ls), args) = self.a.head_args(relation) else {
-            let S::Lam(carrier, _) = self.a.get(relation) else { return Ok(None) };
-            return self.ring_on(carrier, relation)
+            return Ok(if let S::Lam(carrier, _) = self.a.get(relation) { Some(carrier) } else { None })
         };
         if self.unpublished(own) { return Ok(None) }
         let ty = self.a.fields(self.module, own, ls, &args)?;
         let ty = self.a.whnf(self.module, ty, 0)?;
-        let S::Pi(carrier, _) = self.a.get(ty) else { return Ok(None) };
+        Ok(if let S::Pi(carrier, _) = self.a.get(ty) { Some(carrier) } else { None })
+    }
+
+    /// The ring whose `≈` this relation is.
+    fn ring_of(&mut self, relation: Local) -> Result<Option<(Local, Typed)>> {
+        let Some(carrier) = self.related_type(relation)? else { return Ok(None) };
         if let Some(found) = self.ring_on(carrier, relation)? { return Ok(Some(found)) }
         // The `≈` of a named ring `R` is `R.same`, or that of a part of `R`.
-        let mut from = args.last().copied();
+        let mut from = if matches!(self.a.get(relation), S::Lam(..)) { None } else { self.a.head_args(relation).1.last().copied() };
         while let Some(x) = from {
             let ty = self.neutral_type(x, 0)?;
             let ty = self.a.whnf(self.module, ty, 0)?;

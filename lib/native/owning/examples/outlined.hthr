@@ -334,6 +334,10 @@ namespace Native {
             // Nothing can be written through an `&`, since such code has no types.
             theorem no_write_there(): alone([P(), O()], steps([share(0), let_(5), write(2, 3, 1)], Raw::jump(0, [4]))) == Verdict::untyped { Refl() }
 
+            // The list that the iterator leads to is lent for writing, though `next` never writes there. Two such things
+            // may be the same list, and then the code and its outline would give them back differently.
+            theorem along_not_written(): says([next(), Written::mk(Native::Routine::mk(1, [P(), P(), O()], [[O()]]), [Places::Way::write, Places::Way::write], Nil, Nil, steps(Cons(write_ref(0, 1, 2), lend2(3, 0, 1)), Raw::block([O()], Raw::block([P(), O()], Raw::call(next_is(), [5, 6, 4], [0, 1]), steps([after2(3, 8, 0, 1)], Raw::jump(1, [9]))), steps([after2(3, 7, 0, 1)], Raw::jump(0, [8])))))]) == Verdict::not(Outline::Not::unpaired(1)) { Refl() }
+
             // # What the outline refuses
             // These are mistakes of whoever makes the code, and no source leads there.
             theorem old_owners(): alone([P(), O()], steps([let_(5), write(0, 2, 1), read(0, 1)], Raw::jump(0, [3]))) == Verdict::not(Outline::Not::old(1)) { Refl() }
