@@ -263,7 +263,7 @@ theorem cat_tells<R: Read, D: Files<R>, O: Writes, E: Writes>(disk: D, names: Li
 
 theorem all_whole(files: List<Found>, texts: List<Text>, readable: Files::texts(files) = Ok(texts)):
     files.all(λ file => file.is_whole) = true
-    ∧ files.flat_map(λ file => file.text) = texts.flatten
+    ∧ files.flat_map(λ file => file.text) = texts.flatten()
     ∧ files.flat_map(complaint) = b""
 {
     match files generalizing (readable) {
@@ -292,11 +292,11 @@ theorem cat_joins<R: Read, D: Files<R>, O: Writes, E: Writes>(
     errors: E,
     texts: List<Text>,
     readable: Files::read_all(disk, names) = Ok(texts),
-    room: Takes(out, texts.flatten),
+    room: Takes(out, texts.flatten()),
 ): {
     let was := O.text(out);
     let answer := cat(&mut disk, names, &mut out, &mut errors);
-    answer = Ok(true) ∧ out.text = was ++ texts.flatten
+    answer = Ok(true) ∧ out.text = was ++ texts.flatten()
 } {
     let ⟨whole, shown, said⟩ := all_whole(_, texts, readable);
     have tells := cat_tells(disk, names, out, errors);
@@ -308,7 +308,7 @@ theorem cat_joins<R: Read, D: Files<R>, O: Writes, E: Writes>(
 }
 
 // The same for any output, also a buffer. Then nobody can say yet what has arrived, but `cat` is fine.
-theorem cat_works<R: Read, D: Files<R>, O: Write, E: Writes>(disk: D, names: List<Text>, out: O, errors: E, texts: List<Text>, readable: Files::read_all(disk, names) = Ok(texts), room: Takes(out, texts.flatten)): (cat(disk, names, out, errors)).fst = Ok(true) {
+theorem cat_works<R: Read, D: Files<R>, O: Write, E: Writes>(disk: D, names: List<Text>, out: O, errors: E, texts: List<Text>, readable: Files::read_all(disk, names) = Ok(texts), room: Takes(out, texts.flatten())): (cat(disk, names, out, errors)).fst = Ok(true) {
     let ⟨whole, shown, said⟩ := all_whole(_, texts, readable);
     have gives := cat_gives(disk, names, out, errors);
     rw(whole, shown, said) in gives;
@@ -382,13 +382,13 @@ theorem cat_on_linux<I: Receive, R: Receive, D: Open<R>, O: TakesPart, E: Write>
 }
 
 // And if they can be read and there is room for all, then the status is 0.
-theorem cat_on_linux_works<I: Receive, R: Receive, D: Open<R>, O: TakesPart, E: Writes>(args: List<Text>, input: I, out: O, errors: E, disk: D, texts: List<Text>, readable: Files::read_all(Folder { raw: disk }, args) = Ok(texts), room: Takes(File { raw: out }, texts.flatten)): (run(started(args), b"cat", File { raw: input }, File { raw: out }, errors, Folder { raw: disk })).fst = 0 {
+theorem cat_on_linux_works<I: Receive, R: Receive, D: Open<R>, O: TakesPart, E: Writes>(args: List<Text>, input: I, out: O, errors: E, disk: D, texts: List<Text>, readable: Files::read_all(Folder { raw: disk }, args) = Ok(texts), room: Takes(File { raw: out }, texts.flatten())): (run(started(args), b"cat", File { raw: input }, File { raw: out }, errors, Folder { raw: disk })).fst = 0 {
     let to := File { raw: out };
     let folder := Folder { raw: disk };
     let ⟨whole, shown, _⟩ := all_whole(_, texts, readable);
     have works := cat_works(folder, args, Buffered::new(to), errors, texts, readable, Buffered::takes(room));
     have fine: (main(args, Buffered::new(to), errors, folder)).fst = Ok(0) := by ground(main, works);
-    zero_if(started(args), b"cat", File { raw: input }, to, errors, folder, t = texts.flatten, λ said => {
+    zero_if(started(args), b"cat", File { raw: input }, to, errors, folder, t = texts.flatten(), λ said => {
         rw(-shown);
         (main_gives(args, Buffered::new(to), errors, folder, said)).right
     }, fine, room)

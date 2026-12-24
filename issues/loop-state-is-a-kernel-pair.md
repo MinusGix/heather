@@ -44,4 +44,4 @@ the error was "type mismatch" at the name of the theorem, without the two types,
 
 ## Done when
 
-`b` and `c` check. Best would be the names of the variables: `λ i ⟨a, b⟩ => a = i` ([[lambda-takes-a-pattern]]), or a state with fields `a` and `b`.
+`b` and `c` check. Best would be the names of the variables: `λ i ⟨a, b⟩ => a = i` (a `λ` takes a pattern since 2026-12-24), or a state with fields `a` and `b`.

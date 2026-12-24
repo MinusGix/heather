@@ -853,3 +853,79 @@ theorem denied_in_a_case(a, b, c: Nat, h: a = b ∨ ¬(b < c ∨ c = 7), k: ¬(a
 
 // What isn't about numbers doesn't stand in the way.
 theorem denied_other<P: Sort>(a, b: Nat, h: ¬(P ∧ a < b), k: a < b): a <= b { by omega }
+
+// # Values
+//
+// A value is left like a proof if nothing says what it is. So a function or a constructor
+// can stand before what it is given.
+struct Point {
+    x: ℕ,
+    y: ℕ
+}
+
+fn over(a, b: ℕ) → ℕ { a * 10 + b }
+
+fn next(n: ℕ) → Option<ℕ> {
+    apply Some;
+    n + 1
+}
+
+fn digits(n: ℕ) → ℕ {
+    apply over;
+    ?a := n;
+    ?b := 1;
+}
+
+fn mirrored(p: Point) → Point {
+    apply Point::mk;
+    ?y := p.x;
+    ?x := p.y;
+}
+
+fn both(n: ℕ) → Option<Point> {
+    apply Some;
+    apply Point::mk(n);
+    match n {
+        0 => 5,
+        k + 1 => k
+    }
+}
+
+// The goal is a function here, so one value is left and not two.
+fn after_three → ℕ → ℕ {
+    apply over;
+    3
+}
+
+theorem values_compute: next(2) = Some(3) ∧ digits(4) = 41 ∧ mirrored(Point { x: 1, y: 2 }) = Point { x: 2, y: 1 } ∧ both(3) = Some(Point { x: 3, y: 2 }) ∧ after_three(4) = 34 {
+    ⟨Refl(), Refl(), Refl(), Refl(), Refl()⟩
+}
+
+// The value can come from a proof below, or by its name before the proofs.
+theorem half_way(a, c: ℕ, h: ∀ k: ℕ, a <= k, g: ∀ k: ℕ, k <= c): a <= c {
+    apply std::num::nat::le_trans;
+    ?p := h(a + c);
+    ?q := g(a + c);
+}
+
+theorem square: ∃ n: ℕ, n * n = 49 {
+    apply Exists::mk;
+    ?witness := 7;
+    ?proof := Refl();
+}
+
+fn at(xs: List<ℕ>, i: ℕ, inside: i < len(xs)) → ℕ { i }
+
+// `h` would do for the first one. But a value below by its name goes first.
+fn second(xs: List<ℕ>, h: 0 < len(xs), more: 1 < len(xs)) → ℕ {
+    apply at(xs);
+    ?i := 1;
+}
+
+theorem second_is: second([5, 6], by decide, by decide) = 1 { Refl() }
+
+// A function's arguments can be given by their names, like those of a theorem.
+theorem by_their_names: over(b = 1, a = 2) = 21 { Refl() }
+
+// An imported theorem has the names of its parameters too.
+theorem from_afar(a, b, c: ℕ, h: a <= b, g: b <= c): a <= c { std::num::nat::le_trans(m = b, n = a, k = c, q = g, p = h) }

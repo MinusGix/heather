@@ -755,9 +755,10 @@ std::text::edit_row_is::EditRow::outer_round
 std::text::edit_row_is::kitten
 std::text::literal_escapes
 std::text::literal_escapes_len
+std::text::regex::core::Regex::parse_digits
 std::text::regex::utf8::Regex::spelled_small
-std::text::regex::utf8::Regex::spelling_iff
-std::text::regex::utf8::Regex::utf8_range_iff
+std::text::regex::utf8::Regex::spelling_same
+std::text::regex::utf8::Regex::utf8_range_same
 std::text::show::shown_in_hex
 std::text::utf8::Utf8::char
 std::text::utf8::Utf8::char_is
