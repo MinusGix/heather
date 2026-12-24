@@ -775,8 +775,9 @@ done:   mov  rax, rcx
 
 *Proved here:* wherever the code is loaded in the lower half of the addresses, each jump lands on the line that its label names.
 
-**5. Bytes.** Each line is tested to be one of the encodings that Rattle's encoder gives, and the encoder's theorem says that every
-processor with 64-bit mode reads it back as the same instruction.
+**5. Bytes.** The bytes of each line are what Rattle's encoder gives, and the encoder's theorem says that every
+processor with 64-bit mode reads them back as the same instruction. Only jumps, calls and the addresses of constants are written by hand, because their length may not depend on the distance.
+These are tested to be one of the encodings that the encoder allows.
 
 The bytes have run: `sum`, `memchr`, `memcmp` and `memcpy` were each called 200,000 times from C on random input, with the
 results compared to C and all kept registers compared. There was no difference. (One thing is left out above: the
@@ -1001,7 +1002,7 @@ The aim is that a program is refused only for something that its author can see.
 | the summaries of the routines have settled, `settle` | nobody should | each round adds to a list or is the last, and there are only as many entries as buffers |
 | each routine agrees with its summary | nobody should | follows from the two before |
 | the convention names places that may be used, `of_regs` and `has_places` | nobody should | one check of the convention itself |
-| each line has an encoding for the target, `well_encoded` | nobody should | the encoder's theorem for each form of instruction that we emit |
+| the encoder knows each instruction, and takes the bytes of our jumps for right, `well_encoded` | nobody should | for each form of instruction that we emit, a theorem that the encoder has bytes for it. That the bytes are right is proved (`encoded_routine`), except for jumps |
 
 Apart from the old buffers and the table of constants, none of these refuses any of the examples. But that is experience, and not a theorem.
 
@@ -1283,9 +1284,9 @@ it later, and the programs above don't notice.
 
 **Built** up to the bytes of one routine: `compile` (§10) returns them, and `ok = true` is checked by the kernel with `Refl()`, in
 [examples/machine.hthr](../../lib/native/examples/machine.hthr). That is stage 1 below, and it is cheap: evaluating `compile` for one of the four functions there takes
-between 2.0 and 5.3 million kernel steps, about a tenth of a second. The cost grows with the length of the code, at about 40,000 steps for a byte. Two
-thirds of it is encoding, where each instruction is encoded once for its bytes and again for the test. `encodePortablyDecodes` can replace the test. As one theorem may take 10 million steps, `Refl()` does for
-about 250 bytes: `lower_bound` (451 bytes, 19 million steps, half a second) is past that until its loop is there once. So there is no need for a test of a stage in place of running it.
+between 2.0 and 5.3 million kernel steps, about a tenth of a second. The cost grows with the length of the code, at about 40,000 steps for a byte. More
+than half of it is encoding, about 100,000 steps for each different instruction, and the kernel encodes each only once. As one theorem may take 10 million steps, `Refl()` does for
+about 250 bytes: `lower_bound` (451 bytes, 18 million steps, half a second) is past that until its loop is there once. So there is no need for a test of a stage in place of running it.
 
 ### The object file
 
@@ -1395,10 +1396,10 @@ arguments. Then the theorem says only that some number is enough. The header has
 | | code | steps |
 | --- | --- | --- |
 | `sum` | 92 bytes | 3.7 million |
-| `memchr` | 124 | 4.4 |
-| `memcmp` | 158 | 5.4 |
-| `lower_bound` | 451 | 19 |
-| `memcpy` | 47 | 2.0 |
+| `memchr` | 124 | 4.1 |
+| `memcmp` | 158 | 5.0 |
+| `lower_bound` | 451 | 18 |
+| `memcpy` | 47 | 2.1 |
 | the test that two buffers are separate | 160 | 6.8 |
 | the test of `n <= len(to)` and `n <= len(from)` | 31 | 1.2 |
 | the file with all five and their tests | 1,806 | 1.5 |

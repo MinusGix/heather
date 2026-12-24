@@ -222,6 +222,13 @@ namespace Native {
     // `r`. It needs `below` words of stack below the routine's own slots.
     fn Answers(c: Compiled, below: Nat, f: Routine, vs: Vals(f.params), r: Left(f.ways)) → Sort(1) { (own: Rights) → (base: Linear) → Rights::Sound(own) → Loaded(own, base, c.bytes) → Serves(own, c.layout, below, base, after_bytes(base, c.layout.start(f)), f, vs, r) }
 
+    theorem encoded_program(to: Routine → Nat, ms: List<Built>): (at_: Nat) → From_encoder(lines_from(to, ms)(at_)) {
+        match ms {
+            Nil => λ _ => (),
+            Cons(m, _) with (ih) => λ at_ => encoded_both(_, _, encoded_routine(_, m.done, m.f.ways), ih(_))
+        }
+    }
+
     // The compiler's program is in memory if its bytes are.
     theorem compiled_there(target: Target, conv: Routine → Convention, plans: Part → Picked → Planned, parts: List<Part>, ok: (compile_with(target, conv, plans, parts)).ok = true, own: Rights, base: Linear, sound: Rights::Sound(own), h: Loaded(own, base, (compile_with(target, conv, plans, parts)).bytes)): InMemory(own, base, (compile_with(target, conv, plans, parts)).layout, plans, parts) {
         let sums := sums_from(parts, summaries(conv, parts));
@@ -233,7 +240,7 @@ namespace Native {
         let both := both_true(_, _, ok);
         let lines := lines_from(o.start, ms)(at_);
         let two := held_parts(own, first, bytes_of_lines(lines))(base, h.there);
-        have there: Lines(own, after_bytes(base, at_), lines) := code_there(own, target, _, _, both.snd, two.snd);
+        have there: Lines(own, after_bytes(base, at_), lines) := code_there(own, target, _, _, encoded_program(o.start, ms)(at_), both.snd, two.snd);
         have low: Low(after_bytes(base, at_ + code_size(lines))) := low_at(_, _, map_eq(after_bytes(base), _, _, flip(chain(length_append(first, _), map_eq(λ(n: Nat) => at_ + n, _, _, size_bytes(lines))))), h.low);
         λ f c found => {
             have nth_: nth(ms, part_number(parts)(f)) = Some(build(conv, sums, all, plans, Part::mk(f, c))) := nth_map_some(parts, build(conv, sums, all, plans), part_number(parts)(f), Part::mk(f, c), part_right(parts, f, c, found));

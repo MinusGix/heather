@@ -33,7 +33,7 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 None is open. Questions 8 to 13 at the end of the [design](../docs/native/compiler-design.md) have their answers there.
 
 ## Resume
-The tests that should be theorems, and then last calls as jumps: a program that is refused is worse than a slow one. A loop that swaps two buffers and gives both back compiles only with `claude/reader`, since the reader here reads it twice. With both branches together, five such programs compile, and `found_before_compiles` in the examples needs more kernel steps than a proof may take.
+The tests that should be theorems, and then last calls as jumps: a program that is refused is worse than a slow one. A loop that swaps two buffers and gives both back compiles only with `claude/reader`, since the reader here reads it twice. With both branches together, five such programs compile, and all of `lib/native` checks.
 
 The reader has a session of its own (`claude/reader`). A change that reads every loop and call once is on `claude/fervent-gauss-9xhxga`, with [its issue](../issues/native-reader-one-loop-for-all-values.md).
 
