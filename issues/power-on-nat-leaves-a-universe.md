@@ -40,7 +40,8 @@ Checking `b` says "unsolved universe" at `even` in `a.hthr`. The hole is never s
 
 Importing `std::algebra::ring::naturals`, which has the instance, avoids it. `lib/std/number/integers.hthr` does, and that is right there anyway.
 
-The printed text of such a statement can't be read back either. `native_reads_back` in `crates/k1-modules/tests/read_back.rs` found one in `lib/native/machine/handed.hthr`, which imported `std::data::bitvec::ring` without needing it.
+The printed text of such a statement can't be read back either. `native_reads_back` in `crates/k1-modules/tests/read_back.rs` found one in `lib/native/machine/handed.hthr`, which imported `std::data::bitvec::ring` without needing it. `std_reads_back` found nine in `lib/std/analysis/functions/approx.hthr` and
+`approx/log.hthr`, which import the instance now for this reason only.
 
 ## Done when
 

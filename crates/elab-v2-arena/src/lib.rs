@@ -1511,6 +1511,7 @@ impl<'a> Elab<'a, '_> {
             X::Path(path) if let [name] = path.as_slice() && self.equations.contains(&name.kind)
                 && let Some(x) = self.settled_equation(name.kind, t, d)? => return Ok(x),
             X::Nat(n) if t != E::NAT => if let Some(x) = self.literal_of(self.ast[*n], t, d)? { return Ok(x) },
+            X::Str(s) if self.ast[*s].starts_with("b\"") => if let Some(x) = self.bytes_of(self.ast[*s], t, d)? { return Ok(x) },
             X::Binary(..) | X::Unary(s::Unary::Not, _) if let Some((x, _)) = self.tested_bit(i, Some(t), d)? => return Ok(x),
             X::Binary(..) | X::Unary(s::Unary::Neg, _) | X::Call(..) if let Some(x) = self.numeric(i, t, d)? => return Ok(x),
             &X::Unary(s::Unary::Neg, a) if matches!(self.a.get(self.a.solved(t)), Pi(..)) && self.awaits_type(a, d) => {

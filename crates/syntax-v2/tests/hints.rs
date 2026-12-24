@@ -13,7 +13,6 @@ fn legacy_boundaries_and_recovery() {
         ("fn f(g, h: T := known) -> T { h }", ":=", Define, "single explicit declaration parameter"),
         ("record BitVec(n: Nat) { bits: }", "}", RBrace, "expression"),
         ("struct Point { x = Nat }", "=", Assign, ":"),
-        ("theorem t: T { have h := p; h }", ":=", Define, "typed `have`"),
         ("theorem t: T { calc { x ] }", "]", RBracket, "a proof after this step of `calc`"),
     ] {
         let err = parse_decl(bad).unwrap_err();
@@ -38,6 +37,7 @@ fn hints_leave_legal_prefixes_and_unrelated_errors_alone() {
         "fn f(α: List<Nat>) -> List<Nat> { α }",
         "fn f({a, b: Nat}, x, y: Nat) -> Nat { a }",
         "theorem t(x: Nat): x = x { have h: x = x := Refl(); h }",
+        "theorem t(p: T): T { have h := p; h }",
         "theorem t(x: Nat): (x = x) = Refl();",
         "namespace M { theorem t: T { by omega } }",
         "fn record(implicit A: Sort, x: A) -> List(A) { List::singleton(x) }",

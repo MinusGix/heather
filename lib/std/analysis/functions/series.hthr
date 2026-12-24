@@ -1,0 +1,189 @@
+// Sums of `c(n) * x^n / n!`, where all `c(n)` are between `-1` and `1`. The exponential
+// function, the sine and the cosine are such sums.
+export import std::analysis::functions::derivative;
+import std::analysis::calculus::taylor;
+import std::algebra::ring::integers;
+
+// `x^n / n!`
+fn exp_term<K: OrderedField>(n: ℕ, x: K) → K { inv_factorial<K>(n) * x ^ n }
+
+namespace exp_term<K: OrderedField>({ x, r: K }) {
+    theorem step(n: ℕ): exp_term(Succ(n), x) * K.of_nat(Succ(n)) ≈ exp_term(n, x) * x {
+        by ring(K.mul_inv(K.of_nat(Succ(n)), Inr(K.of_nat_succ_pos(n))))
+    }
+
+    theorem factorial_pos(n: ℕ): 0 < inv_factorial<K>(n) {
+        match n {
+            0 => K.zero_lt_one,
+            m + 1 with (ih) => K.mul_pos(ih, K.inv_pos(K.of_nat_succ_pos(m))),
+        }
+    }
+
+    theorem bound(h: |x| <= r, n: ℕ): |exp_term(n, x)| <= exp_term(n, r) {
+        Bound::mul(Bound::of_nonneg(K.le_of_lt(factorial_pos(n))), h.pow(n))
+    }
+
+    theorem nonneg(hr: 0 <= r, n: ℕ): 0 <= exp_term(n, r) { bound(Bound::of_nonneg(hr), n).nonneg }
+
+    // Once `n` is twice as large as `r`, every term is at most half of the one before.
+    theorem halves(hr: 0 <= r, n: ℕ, h: r + r <= K.of_nat(Succ(n))): exp_term(Succ(n), r) + exp_term(Succ(n), r) <= exp_term(n, r) {
+        let pos: 0 < K.of_nat(Succ(n)) := K.of_nat_succ_pos(n);
+        let i := K.inv(K.of_nat(Succ(n)), Inr(pos));
+        have share: (r + r) * i <= 1 := K.le_congr(K.mul_le(h, K.le_of_lt(K.inv_pos(pos))), K.refl(_), K.mul_inv(_, _));
+        K.le_congr(K.mul_le(share, nonneg(hr, n)), by ring, by ring)
+    }
+}
+
+theorem exp_term::deriv<K: OrderedField>({ r: K }, hr: 0 <= r, n: ℕ): Deriv(Interval(-r, r), exp_term(Succ(n)), exp_term(n)) {
+    have inside: Bounded(Interval(-r, r), λ x => x - 0, r) := ⟨hr, λ x hx => by linarith⟩;
+    have same: ∀ n: ℕ, ∀ x: K, taylor_term(0, n, x) ≈ exp_term(n, x) := λ n x =>
+    (K.mul_congr(K.refl(_), K.pow_congr(by ring, n)): inv_factorial<K>(n) * (x - 0) ^ n ≈ inv_factorial<K>(n) * x ^ n);
+    taylor_term::deriv(inside, n).congr(λ x _ => same(Succ(n), x), λ x _ => same(n, x))
+}
+
+// All coefficients are between `-1` and `1`.
+fn SmallCoef<K: OrderedField>(c: ℕ → K) → Sort { ∀ n: ℕ, |c(n)| <= 1 }
+
+fn exp_coef<K: OrderedField>(n: ℕ) → K { 1 }
+
+theorem exp_coef::small<K: OrderedField>: SmallCoef<K>(exp_coef) { λ n => (by linarith(K.zero_lt_one): |K.one| <= 1) }
+
+// The first `n` terms.
+fn partial_sum<K: OrderedField>(c: ℕ → K, n: ℕ, x: K) → K { ∑ i < n, c(i) * exp_term(i, x) }
+
+namespace partial_sum<K: OrderedField>({ c: ℕ → K }, { r: K }) {
+    theorem next(n: ℕ, x: K): partial_sum(c, Succ(n), x) ≈ partial_sum(c, n, x) + c(n) * exp_term(n, x) { K.refl(_) }
+
+    theorem first(x: K): partial_sum(c, 1, x) ≈ c(0) { (by ring: 0 + c(0) * (1 * 1) ≈ c(0)) }
+
+    // From `n` on, the terms add up to less than twice the first one.
+    theorem tail({ x: K }, hc: SmallCoef(c), h: |x| <= r, { n, m: ℕ }, start: r + r <= K.of_nat(Succ(n)), hm: n <= m):
+        |partial_sum(c, m, x) - partial_sum(c, n, x)| <= 2 * exp_term(n, r) - 2 * exp_term(m, r)
+    {
+        Eventually::by_steps(λ m => |partial_sum(c, m, x) - partial_sum(c, n, x)| <= 2 * exp_term(n, r) - 2 * exp_term(m, r), hm, by linarith, λ i hi before => {
+            have new: |c(i) * exp_term(i, x)| <= 1 * exp_term(i, r) := hc(i).mul(exp_term::bound(h, i));
+            have half: exp_term(Succ(i), r) + exp_term(Succ(i), r) <= exp_term(i, r) :=
+                exp_term::halves(h.nonneg, i, K.le_trans(start, K.of_nat_le(by omega)));
+            by linarith(before, new, half, next(i, x))
+        })
+    }
+}
+
+namespace partial_sum<K: OrderedField>({ c, d: ℕ → K }) {
+    theorem congr(same: ∀ n: ℕ, c(n) ≈ d(n), { x, y: K }, h: x ≈ y, n: ℕ): partial_sum(c, n, x) ≈ partial_sum(d, n, y) {
+        match n {
+            0 => K.refl(_),
+            Succ(m) with (ih) => K.add_congr(ih, K.mul_congr(same(m), K.mul_congr(K.refl(_), K.pow_congr(h, m)))),
+        }
+    }
+
+    theorem neg(opposite: ∀ n: ℕ, c(n) ≈ -d(n), x: K, n: ℕ): partial_sum(c, n, x) ≈ -partial_sum(d, n, x) {
+        match n {
+            0 => (by ring: K.zero ≈ -K.zero),
+            Succ(m) with (ih) => by ring(ih, opposite(m), next(c = c, m, x), next(c = d, m, x)),
+        }
+    }
+
+    theorem bound(hc: SmallCoef(c), { x, y: K }, h: |x| <= y, n: ℕ): |partial_sum(c, n, x)| <= partial_sum(exp_coef, n, y) {
+        match n {
+            0 => by linarith,
+            Succ(m) with (ih) => ih.add(hc(m).mul(exp_term::bound(h, m))),
+        }
+    }
+}
+
+// A place from which on the terms are small, and at least halve each time.
+theorem exp_term::small<K: OrderedField + Archimedean>({ r, e: K }, hr: 0 <= r, he: 0 < e): ∃ n: ℕ, r + r <= K.of_nat(Succ(n)) ∧ 2 * exp_term(n, r) <= e {
+    let ⟨n, big⟩ := K.below_nat(r + r);
+    let w := 2 * exp_term(n, r);
+    have powers: ∀ k: ℕ, 2 * exp_term(k + n, r) <= (K.one / 2) ^ k * w := λ k => match k {
+        0 => by linarith,
+        Succ(j) with (ih) => {
+            have step: exp_term(Succ(j + n), r) + exp_term(Succ(j + n), r) <= exp_term(j + n, r) := exp_term::halves(hr, j + n, K.le_of_lt(K.lt_of_lt_of_le(big, K.of_nat_le(by omega))));
+            by linarith(step, ih)
+        },
+    };
+    let ⟨k, small⟩ := K.small_power(K.one / 2, e, w, by positivity, by linarith(K.zero_lt_one));
+    ⟨k + n, by linarith(big, K.of_nat_le((by omega: n <= Succ(k + n)))), by linarith(powers(k), small)⟩
+}
+
+theorem partial_sum::cauchy<K: OrderedField + Archimedean>({ c: ℕ → K }, hc: SmallCoef(c), x: K): CauchySeq(λ n => partial_sum(c, n, x)) {
+    have h: |x| <= x ^ 2 + 1 := Bound::square_add_one(x);
+    λ e he => {
+        let ⟨n, start, small⟩ := exp_term::small(h.nonneg, (by positivity: 0 < e / 2));
+        have near: ∀ i: ℕ, n <= i → |partial_sum(c, i, x) - partial_sum(c, n, x)| <= e / 2 := λ i hi =>
+            by linarith(partial_sum::tail(hc, h, start, hi), exp_term::nonneg(h.nonneg, i), small);
+        ⟨n, λ i j hi hj => by linarith(near(i, hi), near(j, hj))⟩
+    }
+}
+
+// The sum of all terms. The function comes from a theorem, so a kernel that compares
+// two values of it looks at their arguments and not at the limits.
+theorem exp_sum_exists<K: OrderedField + Archimedean + CauchyComplete>(c: ℕ → K, hc: SmallCoef(c)): ∃ f: K → K, ∀ x: K, SeqConverges(λ n => partial_sum(c, n, x), f(x)) {
+    ⟨λ x => K.cauchy_limit(partial_sum::cauchy(hc, x)).witness, λ x => K.cauchy_limit(partial_sum::cauchy(hc, x)).proof⟩
+}
+
+fn exp_sum<K: OrderedField + Archimedean + CauchyComplete>(c: ℕ → K, hc: SmallCoef(c), x: K) → K { exp_sum_exists(c, hc).witness(x) }
+
+namespace exp_sum<K: OrderedField + Archimedean + CauchyComplete>({ c: ℕ → K }, hc: SmallCoef(c)) {
+    theorem limit(x: K): SeqConverges(λ n => partial_sum(c, n, x), exp_sum(c, hc, x)) { exp_sum_exists(c, hc).proof(x) }
+
+    // What the first `n` terms miss is less than twice the next one.
+    theorem close({ x, r: K }, h: |x| <= r, { n: ℕ }, start: r + r <= K.of_nat(Succ(n))): |partial_sum(c, n, x) - exp_sum(c, hc, x)| <= 2 * exp_term(n, r) {
+        Bound::of_close(λ e he => {
+            let ⟨j, near⟩ := limit(hc, x)(e, he);
+            let m := n + j;
+            by linarith(near(m, by omega), partial_sum::tail(hc, h, start, (by omega: n <= m)), exp_term::nonneg(h.nonneg, m))
+        })
+    }
+
+    theorem even({ r: K }, hr: 0 <= r): UnifConverges(Interval(-r, r), partial_sum(c), exp_sum(c, hc)) {
+        λ e he => {
+            let ⟨n, start, small⟩ := exp_term::small(hr, he);
+            ⟨n, λ m hm x hx => {
+                have more: r + r <= K.of_nat(Succ(m)) := K.le_trans(start, K.of_nat_le(by omega));
+                by linarith(close(hc, hx, more), partial_sum::tail(hc, hx, start, hm), small)
+            }⟩
+        }
+    }
+
+    // The derivative moves all coefficients one place down.
+    theorem deriv({ r: K }, hr: 0 <= r): Deriv(Interval(-r, r), exp_sum(c, hc), exp_sum(λ n => c(Succ(n)), λ n => hc(Succ(n)))) {
+        let lower: ℕ → K := λ n => c(Succ(n));
+        have terms: ∀ n: ℕ, Deriv(Interval(-r, r), partial_sum(c, Succ(n)), partial_sum(lower, n)) := λ n => match n {
+            0 => Deriv::constant(c(0)).congr(λ x _ => K.symm(partial_sum::first(x)), λ x _ => K.refl(0)),
+            Succ(m) with (ih) => ih.add(exp_term::deriv(hr, m).scale(c(Succ(m)))),
+        };
+        have later: UnifConverges(Interval(-r, r), λ n => partial_sum(c, Succ(n)), exp_sum(c, hc)) := λ e he => {
+            let ⟨n, near⟩ := even(hc, hr)(e, he);
+            ⟨n, λ m hm => near(Succ(m), by omega)⟩
+        };
+        Deriv::of_limit(Interval::convex(_, _), terms, later, even(λ n => hc(Succ(n)), hr))
+    }
+
+    theorem at_zero: exp_sum(c, hc, 0) ≈ c(0) {
+        have none: exp_term<K>(1, 0) ≈ 0 := (by ring: inv_factorial<K>(1) * 0 ^ 1 ≈ 0);
+        by linarith(close(x = 0, r = 0, n = 1, hc, by linarith, by linarith(K.of_nat_nonneg(2))), none, partial_sum::first(c = c, 0))
+    }
+
+    theorem bound({ x, r: K }, h: |x| <= r): |exp_sum(c, hc, x)| <= exp_sum(exp_coef, exp_coef::small, r) {
+        let ones := limit(exp_coef::small<K>, r);
+        have low: -exp_sum(c, hc, x) <= exp_sum(exp_coef, exp_coef::small, r) := SeqConverges::le(limit(hc, x).neg, ones, λ n => by linarith(partial_sum::bound(hc, h, n)));
+        have high: exp_sum(c, hc, x) <= exp_sum(exp_coef, exp_coef::small, r) := limit(hc, x).le(ones, λ n => partial_sum::bound(hc, h, n).right);
+        by linarith(low, high)
+    }
+
+    theorem has_deriv: HasDeriv(exp_sum(c, hc), exp_sum(λ n => c(Succ(n)), λ n => hc(Succ(n)))) {
+        HasDeriv { on: λ r hr => deriv(hc, hr), bound: λ r hr => ⟨_, bound(hc, Bound::of_nonneg(hr)).nonneg, λ x hx => bound(λ n => hc(Succ(n)), hx)⟩ }
+    }
+}
+
+namespace exp_sum<K: OrderedField + Archimedean + CauchyComplete>({ c, d: ℕ → K }, hc: SmallCoef(c), hd: SmallCoef(d)) {
+    theorem congr(same: ∀ n: ℕ, c(n) ≈ d(n), { x, y: K }, h: x ≈ y): exp_sum(c, hc, x) ≈ exp_sum(d, hd, y) {
+        limit(hc, x).unique(limit(hd, y).congr(λ n => K.symm(partial_sum::congr(same, h, n)), K.refl(_)))
+    }
+
+    theorem neg(opposite: ∀ n: ℕ, c(n) ≈ -d(n), x: K): exp_sum(c, hc, x) ≈ -exp_sum(d, hd, x) {
+        limit(hc, x).unique(SeqConverges::congr(limit(hd, x).neg, λ n => K.symm(partial_sum::neg(opposite, x, n)), K.refl(_)))
+    }
+}

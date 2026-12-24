@@ -118,6 +118,50 @@ theorem stays(n: ℕ, Q: Bool → Sort, q: ∀ m: ℕ, Q(zero(m)), R: ∀ b: Boo
     }
 }
 
+// `have` needs no type where the proof says it. Then the fact is in scope like any other.
+theorem in_a_fact_without_a_type(n: ℕ, P: Bool → Sort, all: ∀ k: ℕ, P(zero(k)) → 3 = 4, x: P(true), y: P(false)): 3 = 4 {
+    have h := all(n);
+    match zero(n) {
+        true => h(x),
+        false => h(y)
+    }
+}
+
+// The goal takes the pair apart in the type of a proof, and not only in a function.
+theorem in_the_parts<R>(next: R → Pair<Option<ℕ>, R>, from: R, P: Pair<R, R> → Sort, h: ∀ r: R, P((r, from))): P(match next(from) {
+    (None, after) => (after, from),
+    (Some(_), after) => (after, from)
+}) {
+    match next(from) {
+        (None, after) => h(after),
+        (Some(_), after) => h(after)
+    }
+}
+
+// The goal has the function under the name of its class, and the value under its own.
+class Next<R> {
+    next: R → Option<R>
+}
+
+fn below(n: ℕ) → Option<ℕ> { if n = 0 { None } else { Some(n - 1) } }
+
+instance Next<ℕ> { next := below }
+
+fn ends<R: Next>(r: R) → Bool {
+    match R.next(r) {
+        None => true,
+        Some(_) => false
+    }
+}
+
+theorem by_its_own_name(n: ℕ, P: Bool → Sort, x: P(true), y: P(false)): P(ends(n)) {
+    rw(ends);
+    match below(n) {
+        None => x,
+        Some(_) => y
+    }
+}
+
 // ## The equation of an arm
 
 theorem pick(c: Bool, P, Q: Sort, yes: c = true → P, no: c = false → Q): P ∨ Q {
@@ -260,6 +304,36 @@ theorem le_most_l(a, b: ℕ): a <= most(a, b) { if h: a <= b { h } else { by ome
 theorem le_most_r(a, b: ℕ): b <= most(a, b) { if h: a <= b { by omega } else { by omega } }
 
 theorem most_le(a, b, c: ℕ, h: a <= c, g: b <= c): most(a, b) <= c { if a <= b { g } else { h } }
+
+// The test is in the arm that the pair chooses, once the pair is known.
+fn at_most(got: Pair<Option<ℕ>, ℕ>, k: ℕ) → ℕ {
+    match got {
+        (None, _) => 0,
+        (Some(v), _) => if v <= k { v } else { k }
+    }
+}
+
+theorem at_most_le(f: ℕ → Pair<Option<ℕ>, ℕ>, k: ℕ): at_most(f(k), k) <= k {
+    match f(k) {
+        (None, _) => by omega,
+        (Some(v), _) => if h: v <= k { h } else { le_refl(k) }
+    }
+}
+
+// A call stays as it is written if the choice is in its argument.
+fn size(xs: List<ℕ>) → ℕ {
+    match xs {
+        Nil => 0,
+        Cons(_, _) with (n) => n + 1
+    }
+}
+
+theorem size_of_either(xs: List<ℕ>, k: ℕ, same: ∀ xs: List<ℕ>, size(xs) = 3): size(if k = 0 { Nil } else { xs }) = 3 {
+    if k = 0 { same(Nil) } else {
+        rw(same(xs));
+        Refl()
+    }
+}
 
 // ## Without a type from outside
 

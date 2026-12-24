@@ -12,17 +12,9 @@ export import std::data::list::words;
 export import std::data::list::facts;
 export import std::tactic::ground;
 
-// What `if h: P { yes(h) } else { no }` is, whichever way the test goes. For a test
-// that is a `Bool` there is a rule of its own. These rules should be in
-// `std::core::condition`: [[rules-for-an-if-that-uses-its-test]].
-theorem Condition::if_rule<P, A>({ d: Decide<P> }, { yes: P → A }, { no: A }, Q: A → Sort, taken: ∀ h: P, Q(yes(h)), skipped: ¬P → Q(no)): Q(Condition::choose(d, yes, no)) {
-    have at: (∀ bit: Bool, ∀ e: d.bit = bit, Q(Condition::choose_bit(d, yes, no, bit, e))) := λ bit => match bit {
-        false => λ e => skipped(Condition::no(d, e)),
-        true => λ e => taken(Condition::yes(d, e))
-    };
-    at(d.bit, Refl())
-}
-
+// What `if h: b { yes(h) } else { no }` is, whichever way the test goes. For a test
+// that is a proposition, `Condition::if_rule` in `std::core::loop` says it. These
+// rules should be there too: [[rules-for-an-if-that-uses-its-test]].
 theorem Bool::if_rule<A>(b: Bool): ∀ yes: b = true → A, ∀ no: A, ∀ Q: A → Sort, (∀ h: b = true, Q(yes(h))) → (b = false → Q(no)) → Q(if h: b { yes(h) } else { no }) {
     match b {
         false => λ _ _ _ _ skipped => skipped(Refl()),

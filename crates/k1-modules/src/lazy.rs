@@ -387,15 +387,14 @@ impl<'a> Index<'a> {
         let mut restarts = 0;
         loop {
             let mut loaded = Loaded { index: self, sources: HashMap::default(), slots: vec![false; self.slots.len()], live, grind: needs.grind, facts, restart: None };
-            let (first, mut m) = if let Some(Fork { module, slots, next }) = fork.take() {
+            let (begun, first, mut m) = if let Some(Fork { module, slots, next }) = fork.take() {
                 loaded.slots = slots;
-                (next, module)
+                (Ok(()), next, module)
             } else {
                 let mut m = Module::with_interning(true);
-                loaded.begin(&mut m, name, &wanted, &links, registered.clone())?;
-                (0, m)
+                (loaded.begin(&mut m, name, &wanted, &links, registered.clone()), 0, m)
             };
-            let result = run(first, &mut m, &mut loaded);
+            let result = begun.and_then(|()| run(first, &mut m, &mut loaded));
             let touched = (0..self.slots.len()).filter(|&i| loaded.slots[i]).collect();
             if let Some(more) = loaded.restart {
                 wanted = [touched, more].concat();
@@ -437,7 +436,8 @@ impl<'a> Index<'a> {
             Some(Shape::Terms(form, measured)) => locals.into_iter().enumerate().try_for_each(|(j, local)| {
                 let sig = &seg.declarations()[local];
                 let left = r.width - j;
-                let main = if *measured { left == 2 } else { left == 1 };
+                // After a function with a measure come `f#agrees` and `f_eq`.
+                let main = if *measured { left == 3 } else { left == 1 };
                 let slot = slot + j as u32;
                 let form = Form {
                     params: if main || left == 1 { form.params.clone() } else { vec![] },
@@ -520,14 +520,17 @@ impl Loaded<'_, '_> {
             if index.slots[i].name.starts_with('#') { pending.extend(&index.helpers); continue }
             let dep = &index.deps[r.part];
             if i == r.first && !dep.unit.forms.contains_key(&r.root) {
-                // This is elaborated again, so its operators need their meaning.
+                // This is elaborated again, so its operators need their meaning,
+                // and its loops and measures the theorems about them.
                 let source = dep.unit.ast();
                 let span = source[leaf(&source, source.roots[r.root]).1].span;
-                let view = &dep.segment.registry_view;
-                for row in written(dep.unit.source, &source, span).into_iter().flat_map(Module::declared_rows).flat_map(|op| view.designations(op)) {
+                let (view, tokens) = (&dep.segment.registry_view, written(dep.unit.source, &source, span));
+                for row in tokens.iter().copied().flat_map(Module::declared_rows).flat_map(|op| view.designations(op)) {
                     pending.push(index.class_of(row)?);
                 }
                 pending.extend(index.links(dep, &source, r.root)?.into_iter().map(|l| l.1));
+                let forms = ["decreases", "while", "for", "mut"].iter().any(|t| tokens.contains(t));
+                if forms { pending.extend(Module::condition_names(|t| tokens.contains(t)).flat_map(|name| index.named(name))); }
             }
             if i == r.first { pending.extend(r.first + 1..r.first + r.width); } else { pending.push(r.first); }
             let seg = index.deps[r.part].segment;
@@ -544,6 +547,17 @@ impl Loaded<'_, '_> {
         }
         new.sort_unstable();
         Ok(new)
+    }
+
+    /// Import a declaration. One that is elaborated from its source again can
+    /// need more than it mentions, and then everything begins again with that.
+    fn bring(&mut self, m: &mut Module, i: usize) -> Result<()> {
+        let result = self.index.import(m, i, self.live, &mut self.sources);
+        if result.is_err() {
+            let wanted: Vec<_> = m.take_wanted().into_iter().map(|i| i as usize).collect();
+            self.restart = Some(self.close(&wanted)?).filter(|new| !new.is_empty());
+        }
+        result
     }
 
     fn rules(&self, slots: &[usize]) -> impl Iterator<Item = &RegistryRow> {
@@ -570,7 +584,7 @@ impl Loaded<'_, '_> {
             first += dep.rows.len() as u32;
         }
         m.expect(name, runs, index.slots.len(), index.catalog.clone());
-        for i in all { if i == index.rows[i].first { index.import(m, i, self.live, &mut self.sources)?; } }
+        for i in all { if i == index.rows[i].first { self.bring(m, i)?; } }
         for &(row, class) in links { m.import_designation(row, class as u32).map_err(invalid)?; }
         m.begin();
         m.import_registrations(&RegistryView::merge(&[&registered])).map_err(invalid)
@@ -597,7 +611,7 @@ impl Load for Loaded<'_, '_> {
             self.restart = Some(new);
             return Err(invalid("begin again"))
         }
-        for i in new { if i == index.rows[i].first { index.import(m, i, self.live, &mut self.sources)?; } }
+        for i in new { if i == index.rows[i].first { self.bring(m, i)?; } }
         Ok(true)
     }
 }

@@ -37,6 +37,11 @@ With `Option` as the result, the wrong term reaches the kernel, which refuses it
 a lookup, `theorem t(x: Nat, no: slot_at(nothing(2))(1) = Some(x)): Empty { by ground(slot_at, nothing) }`, where both functions are written as in
 [memory.hthr](../examples/compiler-sketch/memory.hthr) (`never_written` there goes around it). Nothing false is accepted.
 
+A `match` whose arms are functions because of a proof in the pattern does the same. In [copy.hthr](../examples/world/copy.hthr),
+`fill_whole` splits on `out.close.finish`, a `Finished<W>(all)` whose `complete(w, whole)` has a proof about `w`. After its `have all`,
+`let came := Input::reads(from); by ground(fill, came, all, copy_drains(input, writer(draft)), out.close.kept, Arrived)` gives a
+term that the kernel refuses. The proof there goes around it with `rw(fill, …)` and a `match`.
+
 A list as the first argument gives the refusal even when the goal is a hypothesis (met in `lib/std/graph/spanning.hthr`, `UEdge::bridge`):
 
 ```heather

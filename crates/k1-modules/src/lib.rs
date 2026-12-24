@@ -200,8 +200,8 @@ impl Filter {
 /// How to import a root from its checked declarations. With default arguments
 /// it has no shape, and is elaborated again.
 enum Shape {
-    /// The form is that of the last one, and with the flag also of the one
-    /// before it: a function with a measure, and its equation.
+    /// The form is that of the last one, and with the flag also of the third
+    /// from the end: a function with a measure, and its equation.
     Terms(Form, bool),
     Block(BlockForm),
 }
@@ -1238,7 +1238,7 @@ fn build_one(crew: &Crew, name: &str, project: &Project<'_>, done: &impl Finishe
                 restarts = 1;
             }
             // The profile should tell when a module takes twice the time.
-            let _again = (restarts != 0).then(|| trace::phase("start over with all imports"));
+            let _again = (restarts != 0).then(|| trace::phase_of("start over with all imports", name));
             let (output, m) = compile_full(name, unit, &deps, slots, prefix, view, scope.as_ref())?;
             Ok((Compiled { restarts, ..output }, m))
         })?;

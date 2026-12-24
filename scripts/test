@@ -119,6 +119,12 @@ if [[ $scope == full || $scope == checks ]]; then
   library=
   cat "$library_log"
   if (( library_status != 0 )); then exit "$library_status"; fi
+  # Imports are loaded on demand. If that misses something, the module is
+  # checked again with all of them, and an editor shows an error that isn't there.
+  if grep 'start over with all imports' "$library_log"; then
+    echo "These modules are correct, but loading on demand missed something that they need."
+    exit 1
+  fi
   step=
   if [[ $scope == checks ]]; then
     cat "$lint_log"
