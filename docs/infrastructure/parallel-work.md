@@ -37,8 +37,8 @@ A small change in another area is fine if you say so in the commit. For a large 
 
 ## Order
 
-Object files, the kernel review and the ownership design are in. `claude/next` holds what is being tested together before it goes to
-`master`: the third step of the notation, and calls in machine code.
+Object files, the kernel review, the scripts, the third step of the notation, and the designs of ownership and memory are in.
+`claude/next` holds what is being tested together before it goes to `master`: calls in machine code.
 
 1. The cache key from the sources, then reader, optimizer, and object files without C.
 2. The editor, then repairs to language features that the change of kernels lost.

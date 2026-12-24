@@ -1,5 +1,8 @@
 # Semantic module images
 
+> **History.** This describes the toolchain before 19 December 2026 (tag `legacy-final-2026-12`).
+> Checked modules are kept as [`crates/k1-modules/README.md`](../../crates/k1-modules/README.md) says.
+
 Status: accepted design, Stage 3 in-memory boundary implemented; persistent
 format and loader integration remain Stage 4. Owner:
 `issues/semantic-module-images.md`.
