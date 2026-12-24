@@ -1,6 +1,6 @@
 ---
 title: Keep the count of a shift in rcx during a loop
-status: open
+status: closed
 labels: [native,perf,registers,machine-code]
 area: heather-in-heather
 milestone: [nc-way-down]
@@ -34,13 +34,7 @@ movzx r14d,r14b                    movzx r14d,r14b
 The moves wait for nothing. They cost because only six instructions come in in a cycle. The [model of the processor](../docs/native/processor-model-design.md) says 15.97 cycles for the
 code by hand, and it takes 16.0.
 
-## What should happen
+## What was done
 
-When the plan gives out registers, a word that is the count of a shift asks for `rcx`, as an argument of a call asks for the register of that argument. If two want it in the same loop, the one that
-is used more often gets it. The same goes for `rax` and `rdx` around `div` and `mul`.
-
-`shrx` takes the count from any register, but only [newer processors](native-processor-levels.md) have it.
-
-## Done when
-
-No loop of `radix_sort` moves a word out of `rcx`.
+For the plan, a shift by a word is like a call that uses up `rcx` alone. All other words that live in the loop stay out of it, and the count asks for it. If a second count is needed in the same loop, neither gets it, since one move for each shift is cheaper than three.
+`radix_sort` takes 106 instructions for a word, and 16.6 cycles at 4,096 words, where gcc took 17.4 in the same run. `rax` and `rdx` around `div` and `mul` [go the same way](../docs/native/compiler-design.md#words-in-a-loop).

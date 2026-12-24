@@ -238,7 +238,7 @@ namespace Native {
                     None => give_back(C, without(h.ours, to.keeps))(h, jump_with(to.heap, up + l, ns))
                 }) == Out::ok(c) → Ends(D, c, t, Q) = |o| match o {
                     Some(v) => |_, no| out_no(no, _),
-                    None => |all_, is| give_back_ends(C, D, K, was, given, vals, Q, without(h.ours, to.keeps))(h, now, like, jump_with(to.heap, up + l, ns), c, is, t, m, s, |after, all, g1, g2, like2, c2, is2, u, m2, grows, s2, stayed| jump_ends(D, s2, to.heap, fits.heap, grows, like2.heap, up + l, ns, new, there, c2, |ys, heap| lands(|v, in_| all_kept(to.keeps, h.ours, v, all_, in_), all, u, m2, s2, g2, stayed, ys, heap), is2))
+                    None => |all_, is| give_back_ends(C, D, K, was, given, vals, Q, without(h.ours, to.keeps))(h, now, like, jump_with(to.heap, up + l, ns), c, is, t, m, s, |after, all, g1, g2, like2, c2, is2, u, m2, grows, s2, stayed, _| jump_ends(D, s2, to.heap, fits.heap, grows, like2.heap, up + l, ns, new, there, c2, |ys, heap| lands(|v, in_| all_kept(to.keeps, h.ours, v, all_, in_), all, u, m2, s2, g2, stayed, ys, heap), is2))
                 };
                 by_side(first_gone(to.keeps, h.ours), Refl(), is)
             }
