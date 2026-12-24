@@ -108,7 +108,7 @@ namespace Room<M: Mover, count: u64> {
                     None => {
                         rw(Room::gather);
                         let k := whole_pages(n);
-                        if yes: k <= r.pages.count_free() && r.pages.count_away() + k <= M.most { Room::send_out_long(Room::mk(r.pages, (M.place(r.mover, k)).snd), (M.place(r.mover, k)).fst, k) } else { Refl() }
+                        if yes: k <= r.pages.count_free() && k <= M.most && r.pages.count_away() <= M.most - k { Room::send_out_long(Room::mk(r.pages, (M.place(r.mover, k)).snd), (M.place(r.mover, k)).fst, k) } else { Refl() }
                     }
                 }
             } else { Refl() }

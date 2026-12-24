@@ -283,6 +283,10 @@ theorem whole_enough(n: Nat): n <= 512 * whole(n) {
 
 theorem FarBlock::still({ s, after: Places }, { x: Nat }, { n: u64 }, f: FarBlock(s, x, n), begin: after.begin = s.begin, held: after.held(x) = s.held(x)): FarBlock(after, x, n) { FarBlock::mk(f.large, f.place, eq_subst_l(λ(b: Nat) => b <= x, begin, f.behind), trans(_, _, _, held, f.held)) }
 
+theorem together({ away, k, most: u64 }, { a, w: Nat }, low: k <= most, rest: away <= most - k, is: away.toNat() = a, size: k.toNat() = w): a + w <= most.toNat() { by omega }
+
+theorem apart({ away, k, most: u64 }, { a, w: Nat }, fits: a + w <= most.toNat(), is: away.toNat() = a, size: k.toNat() = w): k <= most ∧ away <= most - k { ⟨by omega, by omega⟩ }
+
 fn gathered<M: Moves, count: u64>(s: Room<M, count>, k: u64) → Room<M, count> { Room::send_out(Room::mk(s.pages, (M.place(s.mover, k)).snd), (M.place(s.mover, k)).fst, k) }
 
 theorem total_more({ a, b, c, x, y, k: Nat }, moved: a = b, placed: b = c + k, was: c = x, marks: y = x + k): a = y { by omega }
@@ -393,24 +397,18 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
         }
     }
 
-    theorem sums_fit(w: Whole(count, room, live, mine, far), k: u64, few: k.toNat() <= unused(room.pages, live)): (room.pages.count_away() + k).toNat() = how_many_away(room.pages) + k.toNat() {
-        have fits: (512 * count).toNat() = 512 * count.toNat() := room.pages.region.fits;
-        have rows: (rows(count)).toNat() <= count.toNat() := rows_low(_, _, room.pages.region.some, room.pages.region.rows_is());
-        plus(_, k, 512 * count, _, _, room.pages.count_away_is(), Refl(), count_fits(at_most(room.pages.away, _), rows, le_trans(_, _, _, few, at_most(is_free(table_pages(count.toNat()), over(room.pages, live)), count.toNat())), fits))
-    }
-
     fn answer_far(w: Whole(count, room, live, mine, far), n: u64, large: 512 < n.toNat()) → Answered(count, room, live, mine, far, n, (Room::gather(room, whole_pages(n))).fst, (Room::gather(room, whole_pages(n))).snd) {
         let k := whole_pages(n);
         have size: k.toNat() = whole(n.toNat()) := size_of_pages(n, large);
         have free: (room.pages.count_free()).toNat() = unused(room.pages, live) := room.pages.count_free_is(w.tidy.fits.right);
         have some: k <= room.pages.count_free() → whole(n.toNat()) <= unused(room.pages, live) := λ less => le_of_both(less, size, free);
-        have few: k <= room.pages.count_free() → (room.pages.count_away() + k).toNat() = how_many_away(room.pages) + whole(n.toNat()) := λ less => trans(_, _, _, w.sums_fit(k, eq_subst_r(λ(m: Nat) => m <= unused(room.pages, live), sym(_, _, size), some(less))), cong(λ(m: Nat) => how_many_away(room.pages) + m, _, _, size));
-        if both: k <= room.pages.count_free() && room.pages.count_away() + k <= M.most { w.took_far(n, large, some(both.left), eq_subst_r(λ(m: Nat) => m <= (M.most).toNat(), few(both.left), both.right)) } else {
+        have away: (room.pages.count_away()).toNat() = how_many_away(room.pages) := room.pages.count_away_is();
+        if both: k <= room.pages.count_free() && k <= M.most && room.pages.count_away() <= M.most - k { w.took_far(n, large, some(both.left.left), together(both.left.right, both.right, away, size)) } else {
             ⟨Refl(), Inr(⟨large, match le_dec(k.toNat(), (room.pages.count_free()).toNat()) {
                 Inr(no) => Inl(less_of_both(no, size, free)),
                 Inl(less) => Inr(match lt_or_ge((M.most).toNat(), how_many_away(room.pages) + whole(n.toNat())) {
                     Inl(over) => over,
-                    Inr(under) => false_elim(both(⟨less, eq_subst_l(λ(m: Nat) => m <= (M.most).toNat(), few(less), under)⟩))
+                    Inr(under) => false_elim(both(⟨⟨less, (apart(under, away, size)).left⟩, (apart(under, away, size)).right⟩))
                 })
             }⟩)⟩
         }
