@@ -42,21 +42,18 @@ import x86::Thread::View;
 import x86::Thread::View::{ View };
 
 namespace Hello {
+    // It calls write(1, text, 7), and exit_group(0) at 24. The text comes after the code, 16 bytes behind
+    // the instruction that takes its address.
     fn code → Code {
         [
-            // write(1, text, 7)
             asm([0xB8, 0x01, 0x00, 0x00, 0x00], Asm::movImm(Size::b32, Gpr::rax, 1)),
-                asm([0xBF, 0x01, 0x00, 0x00, 0x00], Asm::movImm(Size::b32, Gpr::rdi, 1)),
-                // The text comes after the code, 16 bytes behind this instruction.
-                asm([0x48, 0x8D, 0x35, 0x10, 0x00, 0x00, 0x00], Instr::move(Move::lea(Size16Up::b64, Gpr::rsi, Address(seg = Seg::ds, origin = AddrOrigin::rip, disp = bv(16, 64), addressSize = Size16Up::b64)))),
-                asm([0xBA, 0x07, 0x00, 0x00, 0x00], Asm::movImm(Size::b32, Gpr::rdx, 7)),
-                // 22
-                asm([0x0F, 0x05], SysCall::instr),
-                // 24: exit_group(0)
-                asm([0xB8, 0xE7, 0x00, 0x00, 0x00], Asm::movImm(Size::b32, Gpr::rax, 231)),
-                asm([0x31, 0xFF], Asm::alu(AluOp::xor, Size::b32, Gpr::rdi, Gpr::rdi)),
-                // 31
-                asm([0x0F, 0x05], SysCall::instr)
+            asm([0xBF, 0x01, 0x00, 0x00, 0x00], Asm::movImm(Size::b32, Gpr::rdi, 1)),
+            asm([0x48, 0x8D, 0x35, 0x10, 0x00, 0x00, 0x00], Instr::move(Move::lea(Size16Up::b64, Gpr::rsi, Address(seg = Seg::ds, origin = AddrOrigin::rip, disp = bv(16, 64), addressSize = Size16Up::b64)))),
+            asm([0xBA, 0x07, 0x00, 0x00, 0x00], Asm::movImm(Size::b32, Gpr::rdx, 7)),
+            asm([0x0F, 0x05], SysCall::instr), // at 22
+            asm([0xB8, 0xE7, 0x00, 0x00, 0x00], Asm::movImm(Size::b32, Gpr::rax, 231)),
+            asm([0x31, 0xFF], Asm::alu(AluOp::xor, Size::b32, Gpr::rdi, Gpr::rdi)),
+            asm([0x0F, 0x05], SysCall::instr) // at 31
         ]
     }
 
