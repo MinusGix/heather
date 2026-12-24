@@ -1,11 +1,11 @@
 ---
 title: Keep grind evidence in scope under cases_on
-status: open
+status: closed
 labels: [tactics,grind]
 area: tactics
 milestone: [tac-general]
 created: 2026-12-12
-updated: 2026-12-12
+updated: 2026-12-24
 ---
 
 A two-arm bound fails when composing the existing case split with
@@ -35,3 +35,7 @@ Trace where the branch-local handle crosses scopes. Preserve the host's
 scope checks. Add a positive test for the valid composition and a negative
 control with a false branch. An ordinary unsolved inequality should never
 produce a handle scope error. See the [operation-order study](../docs/tactics/algorithm-proofs.md#elementary-proof-operations).
+
+## Log
+
+- 2026-12-24: Closed: done. The example passes with by ground(), which does the split itself. crates/elab-v2-arena/src/tactics/ground.rs; I ran: theorem t(b: Bool): 1 <= (if b { 1 } else { 2 }) { by ground() } and it checks

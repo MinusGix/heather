@@ -1,11 +1,11 @@
 ---
 title: The bytes level lowered to x86 under Site::Meets, proved once
-status: open
+status: closed
 labels: [native,function-ir,x86,memory,ownership]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-11-25
-updated: 2026-11-25
+updated: 2026-12-24
 ---
 
 Stage 2 of `docs/language/ownership-design.md` §17.5, second part: the bytes level (`lib/native/bytes_level/`, [[bytes-level-language]]) lowered to x86 under the contract stated once (`Site::Meets`, `Injected`; [[x86-memory-contract]]), with its theorem proved once for every program, beside FunctionIR's lowering and not through it.
@@ -53,3 +53,4 @@ Stage 2 of `docs/language/ownership-design.md` §17.5, second part: the bytes le
   **Filed:** [[bytes-level-lowering-routines]] (one valuation per scope exists for a checked run; the routine by `function_runs_by`; a call by `call_step_by` with the callee's routine theorem at one fuel less; the done clause), [[bytes-level-lowering-loops]] (`Site::loop_iterates` on fuel), [[bytes-level-lowering-world]] (`Sys`, `Exit`, going and exited, in `Site::Performs` form), [[bytes-level-copy-and-halfwords]].
 - 2026-11-25: Verified, round 1 (tree at 53eacf2; the only later commit is an issue log line): `scripts/linked --check` every export unchanged; `HEATHER_PR_NATIVE=all scripts/test --pr`: `== suite: 4139 passed, 0 failed, 3 ignored ==`; `scripts/fmt --check` clean on the language and its probes. The issue stays open: items 4 to 7 are [[bytes-level-lowering-routines]], [[bytes-level-lowering-loops]], [[bytes-level-lowering-world]].
 - 2026-11-26: After [[bytes-level-lowering-world]] (closed) and [[byte-writes-empty-range]], only the typed copy and the two-byte accesses remain ([[bytes-level-copy-and-halfwords]]). Recursion's out-of-room outcome is its own issue. Left open for those.
+- 2026-12-24: Closed: done. Loads and stores of a buffer are compiled by one theorem for every program; calls are another issue. lib/native/machine/compiled.hthr, compiled_right; lib/native/examples/machine.hthr, memcpy_compiles; calls: x86-calls-stack-frames

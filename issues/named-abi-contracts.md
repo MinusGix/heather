@@ -1,63 +1,49 @@
 ---
-title: Name ABI contracts and make unspecified behavior explicit
+title: Say which rules of the C calling convention an exported function keeps
 status: open
 labels: [compiler,abi,semantics,proofs]
 area: heather-in-heather
 created: 2026-09-07
-updated: 2026-09-07
-milestone: [nh-library]
+updated: 2026-12-24
+milestone: [nc-way-down]
 ---
 
-## Scope
+A compiled function and the C code that calls it must agree on more than where the arguments go. The
+compiler's `Convention` (`lib/native/machine/routine.hthr`) names three things: the registers for
+arguments, those for results, and those that keep their values. A theorem about an exported function
+should also say which of the other System V rules C may rely on.
 
-Make calling conventions reusable named Heather contracts, usable by certified
-Heather code and explicitly assumed foreign boundaries. Begin with the current
-internal convention and a precisely labeled System V AMD64 integer-signature
-subset. A name selects a specification; it is not evidence that a body follows
-it, and an incomplete subset must not advertise full System V ABI conformance.
+## What a convention has to say
 
-## Acceptance
+For each item: the function keeps to it, the caller must provide it, or it isn't covered.
 
-- Parameterize contracts by target/platform and supported signature/layout.
-  Identify the normative ABI source and revision for external conventions.
-- Represent preconditions, argument/result placement, preserved state,
-  permitted clobbers, stack rules, and normal-return obligations. Distinguish
-  guaranteed, explicitly unspecified, and unsupported/unmodeled behavior.
-- Interpret permitted clobbers relationally: callers cannot rely on an old
-  scratch value. Do not equate unspecified state with zero, invalid memory, or
-  permission to violate an unrelated preservation guarantee.
-- Audit state beyond integer registers (including direction/control state,
-  vector/floating-point state), narrow-value excess bits, stack arguments and
-  red-zone rules against the selected source. For each item, encode it, state
-  an explicit environment assumption, or restrict the profile. Missing model
-  coverage must not silently become an ABI permission to clobber.
-- Keep ABI mechanics separate from function results, memory effects, and
-  termination. Compose the named convention with a function-specific contract;
-  the ABI alone does not specify what a C function writes through a pointer.
-- Distinguish a checked implementation witness from an explicit foreign
-  assumption. A foreign caller theorem must retain the assumption; symbol
-  resolution or an ABI label cannot discharge it or introduce a global axiom.
-- Include ABI identity and relevant parameters in interface/artifact matching;
-  diagnose incompatible conventions and unsupported signatures. Preserve the
-  distinction between function-call conventions and syscall conventions.
-- Demonstrate equivalent ABI use by an internal certified body and a conditional
-  foreign-call specification. Reject reliance on an unspecified scratch value
-  and failure to preserve required state.
+- the stack is aligned to 16 bytes at a call
+- the 128 bytes below the stack pointer, which a leaf function may use
+- the direction flag is clear
+- the rounding mode and the masks of MXCSR and x87 are kept ([[x86-mxcsr-entry-assumption]])
+- the upper bits of an argument narrower than 64 bits can be anything
+- arguments beyond the sixth are on the stack, large results go to memory that the caller gives
+- vector registers are not kept
 
-## Source to pin during implementation
+## Rules
 
-The maintained System V AMD64 psABI sources and PDF build are published at
-https://gitlab.com/x86-psABIs/x86-64-ABI . Record a concrete revision and relevant
-sections when implementing the profile; a moving branch link is not its identity.
-Names and library API spelling remain design choices.
+- A name for a convention is not evidence. A convention that covers only part of System V says so in
+  its name.
+- What a register holds after a call is "anything", not zero.
+- A convention says nothing about what the function computes or which memory it changes. That is the
+  function's own theorem.
+- For a foreign function the convention is an assumption, and stays visible in every theorem that
+  uses it.
+- The rules for system calls are a different convention.
+- The version of the ABI document is recorded (https://gitlab.com/x86-psABIs/x86-64-ABI).
 
-## What it assumes from elsewhere
+## Done when
 
-- [[x86-calls-stack-frames]] owns concrete CALL/RET behavior.
-- [[x86-call-memory-footprints]] owns frame and protected-memory obligations.
-- [[runtime-extern-c-abi]] owns actual foreign import/export adapters and C tests.
-- [[runtime-compile-opt-in]] owns runtime eligibility and marker syntax.
+The convention for exported functions covers the list above, and a function that breaks one of the
+rules is refused.
 
-## Log
+The text before the move to K1: `git show legacy-final-2026-12:issues/named-abi-contracts.md`.
 
-- 2026-09-07: The call-frame customer introduces the explicitly named NativeIntegerCallContract for the existing internal profile, with effect-based memory preservation and no scratch-register/flags preservation promise. Full ABI policy selection, SysV coverage and foreign-conformance assumptions remain owned here; the internal record does not claim complete SysV conformance.
+## From merged issues
+
+- [[open-component-refinement]]: To read before the design: CompCertO (Koenig and Shao, PLDI 2021, docs/papers/compcerto-koenig-shao-pldi2021.pdf). There a convention is a relation between the caller's state and the callee's, and two of them compose. Three questions: is our convention such a relation, can the steps of the compiler be composed in the same way, and is the boundary to Linux's system calls the same kind of thing?

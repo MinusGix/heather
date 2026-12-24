@@ -1,10 +1,10 @@
 ---
 title: Returning for-loop writes a semantic image the cache rejects (duplicate designed access path)
-status: open
+status: closed
 labels: [cache,loops]
 area: infrastructure
 created: 2026-12-01
-updated: 2026-12-01
+updated: 2026-12-24
 ---
 
 A module whose only function has a `for` loop that `return`s from inside it
@@ -45,3 +45,4 @@ Found while writing `lib/_tests/lang/return_tuples_tests.hthr`
 ## Log
 
 - 2026-12-01: Same refusal, another trigger: a prefix generator (`owned fn`, or a generator that publishes nothing) over a function whose `while`/`for` is lifted (`f#run`), no `return` needed — logged on [[module-image-rejected-on-replay]] (2026-12-01). Likely the same repeated designation of the lifted loop's names.
+- 2026-12-24: Closed: this can't come up any more. The stored list of access paths doesn't exist; stored modules read back. crates/k1-store/tests/fuzz.rs, seeded_round_trips; crates/k1-modules/tests/project.rs, tactic_cache_rejects_corrupt_counts. A second run over lib/std has no miss

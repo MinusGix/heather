@@ -1,10 +1,10 @@
 ---
 title: The stack's startup touch as a loop, not unrolled
-status: open
+status: closed
 labels: [native,machine-model]
 area: heather-in-heather
 created: 2026-11-17
-updated: 2026-11-17
+updated: 2026-12-24
 ---
 
 The entry code that touches a program's stack room
@@ -25,3 +25,7 @@ Unrolled was the first form because every touch is then straight-line code
 at an address the list gives, which is the shape the block lemmas already
 prove. Raising the file's length limit is a separate matter and would only
 move the bound.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[linux-syscall-trace-model]]. A detail of how a program gets its stack

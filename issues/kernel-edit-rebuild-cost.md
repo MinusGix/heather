@@ -1,27 +1,35 @@
 ---
-title: A one-line kernel edit rebuilds the test binaries for forty seconds
+title: How long does a one-line Rust edit take to rebuild?
 status: open
 labels: [performance,build,tooling,kernel]
 area: infrastructure
 created: 2026-11-11
-updated: 2026-11-11
+updated: 2026-12-24
+milestone: [none]
 ---
 
-A one-line kernel edit rebuilds the test binaries in 42 s (`crates/kernel/src/subst.rs`, one comment line added inside a function, `cargo test --workspace --no-run`, four-core cloud box, 2026-11-11; 61 s when [[performance-overview-2026-11-11]] measured it). [[elaborator-crate-compile-per-edit]] took the elaborator's edit from 123 s to 14 to 31 s and left the kernel as it was, because what fixed the elaborator does not carry over.
+After an edit in `crates/k1-arena/src/check.rs` or `crates/elab-v2-arena/src/solve.rs`, how long until `target/release/heather`
+runs again, and until the tests are built? This decides how many ideas one tries in an hour. It hasn't been measured since
+the move to K1. The old crates took 42 s for the kernel's tests and 15 s for the elaborator after a one-line
+edit on four cores.
 
-## What is known
+## To do
 
-- The kernel is compiled twice per edit, as a library and as its unit tests, at opt-level 3; the overview measured 30 s for each.
-- `cargo build -p heather-elab-lib` after an edit in `conv.rs` that keeps the line's length is 5.5 s, so the kernel's own units are not the cost. Whether an edit that adds a line is much dearer, as it was in the elaborator (the shared unit of generic code is regenerated and thin-local LTO redoes every unit that inlines from it), has not been measured for the kernel.
-- The kernel cannot simply lose the pass: with `lto = "off"` for the whole dev profile a cold showcase check is 20% slower, and 3% slower when only the elaborator loses it, so about 17 points are the kernel's cross-module inlining. Compiled as one codegen unit the kernel keeps its speed without the pass, and then every kernel edit is 45 s; as 4 or 16 units it is 15% and 21% slower.
-- `scripts/codegen-units --crate heather_kernel`: `rec` 4.4 MB in 31 functions, `subst` 3.7 MB, drop glue 1.7 MB.
-
-## Directions
-
-1. Measure first: `cargo rustc -p heather-kernel-lib -- -Z time-passes` (`RUSTC_BOOTSTRAP=1` on stable) after an edit that adds a line, and count the objects rewritten, as `scripts/codegen-units` lists them.
-2. If the pass's fan-out is the cost: `#[inline]` on the small functions the hot paths call across modules, then the pass off for the kernel as well (`scripts/rustc-wrapper`), measured against the showcase check.
-3. The unit tests' second compile: kernel unit tests at a lower opt-level, or fewer of them in the library crate.
+- Measure three edits in each of the two crates: another letter in a string, one more line, a changed
+  signature. For each, `cargo build --release -p heather-k1-cli` and the build of all tests.
+- If one more line costs much more than another letter, it's the shared unit: rustc puts all
+  `Vec<T>` methods of a crate into one unit, and an edit that moves later lines changes it.
+  `scripts/codegen-units` lists the units, and `cargo rustc -- -Z time-passes` the time (`RUSTC_BOOTSTRAP=1`).
+- What helped before: the pass that optimizes across units turned off for the elaborator but not for the kernel, which lost
+  20% of its speed without it. `scripts/rustc-wrapper` does this for named crates, so look whether it names today's.
+- Unit tests inside a crate compile it a second time. Tests in `tests/` don't.
 
 ## Done when
 
-A one-line kernel edit rebuilds the test binaries in under twenty seconds with the showcase check no slower, or the measurement shows why not.
+The numbers are here, and an edit that adds a line builds `heather` again in under ten seconds or it's known why not.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/kernel-edit-rebuild-cost.md`.
+
+## From merged issues
+
+- [[elaborator-edit-recompiles-shared-vec-unit]]: In the old elaborator the unit of Vec methods was 8.2 MB with 1,330 functions. A few shapes such as .iter().map(closure).collect::<Vec<_>>() may be most of it: nm -S -C on the object file, grouped by element and closure, tells.

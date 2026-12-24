@@ -1,10 +1,10 @@
 ---
 title: Settle the slope bands the first cloud baselines leave
-status: open
+status: closed
 labels: [performance,benchmarking]
 area: infrastructure
 created: 2026-10-29
-updated: 2026-10-29
+updated: 2026-12-24
 ---
 
 On 2026-10-29 the kernel and frontend baselines were re-recorded on the
@@ -43,3 +43,4 @@ their bands, or each family left outside has a written reason.
 ## Log
 
 - 2026-11-05: gardener: cites a file it shares with [[parallel-checking-and-caching]] (`docs/infrastructure/frontend-benchmarking.md`); [[prelude-clone-cost-grew]] (`docs/infrastructure/frontend-benchmarking.md`).
+- 2026-12-24: Closed: this can't come up any more. There are no stored bands to settle. perf/README.md, What is measured and Seconds or instructions: slopes count steps, which don't depend on the machine; crates/k1-bench/src/lib.rs

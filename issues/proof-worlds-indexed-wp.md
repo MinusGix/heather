@@ -1,11 +1,11 @@
 ---
 title: Indexed Bind (IxBind) and footprint framing for within Wp
-status: open
+status: closed
 labels: [language,native,proofs,design]
 area: heather-in-heather
 milestone: [hih-pl-wp]
 created: 2026-11-24
-updated: 2026-11-24
+updated: 2026-12-24
 ---
 
 Follow-up to [[proof-worlds-native-wp]] targeting `lib/std/os/linux/linux_x86_64_wp.hthr`
@@ -33,5 +33,6 @@ an indexed bind and automatic framing of untouched registers and memory slices.
    register/memory footprint and lift `Wp(P, Q)` to `Wp(P ∧ R, Q ∧ R)` whenever
    `Disjoint(Modifies, Reads(R))` is discharged by `omega` or `evidence theorem`.
 
+## Log
 
-
+- 2026-12-24: Closed: merged into [[proof-worlds]]. Further uses of the same block, listed there

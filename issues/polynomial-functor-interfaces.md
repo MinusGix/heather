@@ -4,7 +4,8 @@ status: open
 labels: [semantics,effects,design,research]
 area: interaction-trees
 created: 2026-09-24
-updated: 2026-09-24
+updated: 2026-12-24
+milestone: [none]
 ---
 
 Investigate **polynomial functors** as the shared vocabulary for program
@@ -13,9 +14,9 @@ wired together.
 
 ## Why
 
-- Heather's branching data is already containers (`W`, `Wf`), and
-  `docs/itrees/interaction-trees-fit.md` §2 recommends container events
-  (`Cmd`, `Resp`). Polynomial functors are the algebra of containers:
+- An interaction tree's events are a container already: `Events` in
+  `lib/std/codata/itree/core.hthr` has a type of commands `Cmd` and a type of
+  answers `Resp` for each (`docs/itrees/interaction-trees-fit.md` §2). Polynomial functors are the algebra of containers:
   composition, parallel product ⊗, and **dependent lenses** (morphisms of
   interfaces, forward on commands and backward on responses). Those are the
   subevent inclusion `E -< F`, handler composition, and plausibly a syscall
@@ -36,17 +37,12 @@ wired together.
 ## Acceptance (an investigation)
 
 A note answering: (1) which constructions are writable over today's
-`Type<l>`/Σ/Π at one level (a lens should be); (2) whether
+`Sort`, structs and functions at one level (a lens should be); (2) whether
 [[linux-syscall-trace-model]]'s events and [[named-abi-contracts]]'
-conventions are naturally polynomials and lenses; (3) whether Aberlé's
-dependent-polynomial specifications could state the loop certificates'
-pre/postconditions more compositionally than the current records.
+conventions are naturally polynomials and lenses, and also the classes `Read` and
+`Write` of `docs/language/outside-world-design.md`; (3) whether Aberlé's
+dependent-polynomial specifications could state the
+pre- and postconditions of compiled code more compositionally than the relations
+in `lib/native`.
 
-## What it assumes from elsewhere
-
-- **[[interaction-trees-container-model]]** owns the event container.
-  Assumed here: only its `Cmd`/`Resp` shape.
-
-## Log
-
-- 2026-11-05: gardener: cites a file it shares with [[cost-aware-semantics]] (`docs/itrees/interaction-trees-fit.md`).
+The text before the move to K1: `git show legacy-final-2026-12:issues/polynomial-functor-interfaces.md`.

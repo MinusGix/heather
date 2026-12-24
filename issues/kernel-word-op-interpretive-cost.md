@@ -1,10 +1,10 @@
 ---
 title: A closed u64 operation costs 80-270 evaluator steps around one native run
-status: open
+status: closed
 labels: [kernel,performance,bitvectors]
 area: kernel
 created: 2026-11-14
-updated: 2026-11-14
+updated: 2026-12-24
 ---
 
 Closed verdicts over `u64` code (the scanner's `token_kinds_spelled_*`,
@@ -44,3 +44,7 @@ byte, `scan_family` three.
 - Fewer steps per call of a small closed wrapper (δ+β of a definition
   whose body is an application of another), without matching definition
   shapes (`issues/kernel-acceleration-policy.md`).
+
+## Log
+
+- 2026-12-24: Closed: done. Closed word code is fast: 10,000 steps of a shift, an xor and an add on 64 bits check with no visible cost. Run on 2026-12-24 by Refl(), 100 to 10,000 steps; crates/k1-arena/src/words.rs

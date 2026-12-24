@@ -4,7 +4,7 @@ status: open
 labels: [mathematics,analysis,showcase]
 area: mathematics
 created: 2026-10-27
-updated: 2026-10-27
+updated: 2026-12-24
 ---
 
 The showcase of `docs/library/analysis-foundations-design.md` §9: expansions at
@@ -20,4 +20,6 @@ Scope:
 
 ## What it assumes from elsewhere
 - **[[certified-expansions]]** and **[[power-series-evaluation]]**.
-- **[[interval-log-and-reduction]]**: `log` with its laws.
+- **[[real-functions-and-derivatives]]**: `log` with its laws.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/harmonic-and-stirling-asymptotics.md`.

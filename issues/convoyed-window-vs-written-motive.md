@@ -1,10 +1,10 @@
 ---
 title: A written motive that names the scrutinee meets the convoyed window as a bare NotConvertible
-status: open
+status: closed
 labels: [frontend,elaboration,diagnostics,design]
 area: language
 created: 2026-08-17
-updated: 2026-09-18
+updated: 2026-12-24
 ---
 
 Filed off [[recursion-at-deeper-subterms]] (closed 2026-08-17,
@@ -73,3 +73,4 @@ decide between a diagnostic, a refusal at the motive, and doing nothing.
   owned by [[cov-window-in-theorem-arms]] (a hypothesis mentioning the
   scrutinee), not by the written motive. What this issue owns is the message:
   "not chain-shaped" about a `List` is option 1's diagnostic gap made concrete.
+- 2026-12-24: Closed: done. Cannot happen in this form: recursion on a deeper part goes through patterns. Program checked 2026-12-24: `Succ(Succ(l)) => half(l) + 1` checks; a second `match` on `k` is refused, which fn-recursion-means-the-function owns

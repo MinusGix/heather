@@ -1,11 +1,11 @@
 ---
 title: "partial(E) fn: spell E's commands the same in a loop's pass and in a body over its calls"
-status: open
+status: closed
 labels: [sequencing,coinduction]
 area: language
 milestone: [lang-sequencing,nh-effects]
 created: 2026-11-06
-updated: 2026-11-06
+updated: 2026-12-24
 ---
 
 Since [[partial-fn-tail-iter]], a `partial(E) fn` has two shapes
@@ -34,3 +34,7 @@ The same `partial(E) fn` source, with `CoTree::trigger(E, c)`, elaborates
 whether or not it has a bound call, and a probe in
 `lib/_tests/std/itree/partial_fn_tests.hthr` proves a bound-call body with
 an `E` command safe.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[partial-functions-coinductive]]. A detail of the surface of partial fn, which is gone

@@ -1,10 +1,10 @@
 ---
 title: Comparing two lazily unrolled Nat recursions on a literal at a stuck argument descends the literal
-status: open
+status: closed
 labels: [kernel,conversion,perf]
 area: kernel
 created: 2026-09-18
-updated: 2026-09-18
+updated: 2026-12-24
 ---
 
 Found closing [[utf8-decode-conversion-blowup]] (2026-09-18).
@@ -78,3 +78,7 @@ above; `theorem bad(q: BitVec(5), r: BitVec(6), t: List<BitVec(8)>):
 decode(Cons(lead2_byte(q), Cons(cont_byte(r), t))) = push_char(decode_seq(C1,
 lead2_byte(q), Cons(cont_byte(r), t)), decode(t)) { refl }` is the two-byte
 row, also `OutOfFuel` before and after the fix above.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[kernel-conversion-completeness]]. True comparisons of this shape check now; a wrong one still ends at the nesting limit, which is the example there

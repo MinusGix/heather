@@ -1,10 +1,10 @@
 ---
 title: The value domain costs a 1.5-3x constant where there is no sharing to win
-status: open
+status: closed
 labels: [kernel,conversion,performance]
 area: kernel
 created: 2026-07-31
-updated: 2026-11-10
+updated: 2026-12-24
 ---
 
 Stage 2b of [[nbe-conversion-round]] killed the exponential (the acceptance
@@ -246,3 +246,4 @@ and should re-read this at the same time — conversion no longer calls
   operations, (4) `TmC::value`'s re-wrap, and `Work::Elim` carrying its
   elimination by value.
 - 2026-11-10: Two fixed costs of an `Eval`, found in a whole-run instruction profile once the gate's own constants were down. (1) `ValueArena::new` made ten `typed_arena::Arena`s, each allocating its first chunk at once, and most queries touch two or three: a region is now made at its first allocation (`value::Region`). Whole cold showcase 47,449 M instructions to 47,323 M. (2) Every `Eval` grew its own frame stack from empty: the arena lends one (`lend_frames`/`return_frames`, emptied on return, the larger capacity kept), so a thread's queries share an allocation. No count column moves.
+- 2026-12-24: Closed: this can't come up any more. The value domain that this measured is gone; the new one holds values in one arena for a declaration. crates/k1-arena/src/value.rs, docs/kernel/k1-fast-kernel-design.md §6 and §3

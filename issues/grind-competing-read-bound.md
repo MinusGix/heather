@@ -1,52 +1,31 @@
 ---
-title: Preserve a proven read’s bound in grind_using when another witness is in scope
+title: Two proofs of the same bound stop a proof
 status: open
 labels: [tactics,grind,proofs]
 area: tactics
-milestone: [lang-proof-modularity]
+milestone: [tac-general]
 created: 2026-12-12
-updated: 2026-12-12
+updated: 2026-12-24
 ---
 
-Adding a local proof of the index bound can break a successful `grind_using`
-proof about a list read. The failing call reports that the tactic returned an
-argument of type `at(s, i) = c` where `at(s, i) = ?17` was expected.
-
-## Reproducer
-
-Save this as `grind_bound.hthr` and run
-`heather check --limits dev --cache --kernel-workers 1 --deny-axioms grind_bound.hthr`.
+Reading a list takes a proof that the index is in range. Two proofs of the same bound give two different reads, as far as the checker is concerned:
 
 ```heather
-import logic; import nat; import option; import list; import tactics;
-
-theorem at_is_nth(s: List<Nat>, i: Nat, h: i < s.len()):
-    s.at(i, h := h) = s.nth(i).unwrap_or(0) {
-    rewrite(s.at_nth(i, h), refl)
-}
-
-theorem competing_bound(s: List<Nat>, i, c: Nat, h: i + 1 <= s.len(),
-    hit: s.at(i, h := omega) = c): s.nth(i).unwrap_or(0) = c {
-    let lt: i < s.len() = omega;
-    by grind_using(["at_is_nth"], [])
-}
+theorem t(xs: List<Nat>, i, c: Nat, h, g: i < len(xs), hit: at(xs, i, h) = c): at(xs, i, g) = c { hit }
 ```
 
-Removing only `let lt` makes the proof check. Both outcomes were reproduced
-with the release CLI. The failure also occurs with a word index in the
-original `memchr8::run` proof in `examples/owned-native/dropin.hthr`.
+    error: type mismatch
+      expected: at(xs, i, g) == c
+         found: at(xs, i, h) == c
 
-## Why the proof argument matters
+`by ground()` fails as well, also on `f(h) = f(g)`. This comes up when a second proof of the bound appears in scope, for example from an `omega` a few
+lines up, and then a proof that worked stops working. The kernel can't treat the two as equal in general. But they are equal, by a theorem that
+the library has (`le_unique` in `lib/std/num/nat.hthr`). For a bound in bars, `∥i < n∥`, the kernel does treat them as equal.
 
-`List::at` takes an ordinary proof of its bound. Another witness of the
-same proposition may produce a read that the kernel distinguishes from
-the original. Check which witness the matcher captures from `hit` and
-which one is used when reconstructing the equality. The example now
-uses an implicit bound in `at_is_nth` and infers it from the branch's
-read by transitivity.
+Wanted: `ground` (and `rw`, when only such a proof differs) uses `le_unique` by itself for `<=` and `<`, and in general the theorem
+"any two proofs of `P` are equal" for each `P` that has a test. The message shows that only the proofs differ, since the two lines look the same
+when proofs are hidden.
 
-## Done when
+A better way out where it fits: a read that needs no proof, `nth(xs, i) = Some(c)`. `by ground(at_nth)` changes from one to the other.
 
-Both versions above check under `--deny-axioms` and a regression test covers
-the competing bound. Preserve the kernel's treatment of ordinary proof
-arguments. See [[owned-behavioral-proof-ergonomics]] for the loop proof.
+The text before the move to K1: `git show legacy-final-2026-12:issues/grind-competing-read-bound.md`.

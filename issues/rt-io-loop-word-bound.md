@@ -1,11 +1,11 @@
 ---
 title: A loop's lowering hands on the words it used
-status: open
+status: closed
 labels: [native,effects,runtime]
 area: heather-in-heather
 milestone: [nh-effects]
 created: 2026-11-12
-updated: 2026-11-12
+updated: 2026-12-24
 ---
 
 `ELoop::lower` (`lib/native/runtime/rt_io_loop.hthr`) lowers a `While`'s
@@ -28,3 +28,7 @@ publishes the lowered `Source` needs the high-water mark.
 
 The step that turns a lowered computation into a `Source` sizes the file
 so that every lowered program's words fit, with a probe of a loop.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. How the old lowering counted its word slots. docs/native/compiler-design.md §6: values are numbered in one table

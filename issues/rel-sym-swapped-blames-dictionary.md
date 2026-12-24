@@ -1,10 +1,10 @@
 ---
 title: A swapped rel_sym at an ordered field is reported as the wrong dictionary's assoc, at the statement
-status: open
+status: closed
 labels: [elab,diagnostics]
 area: language
 created: 2026-11-01
-updated: 2026-11-01
+updated: 2026-12-24
 ---
 
 Found while writing `difference::OrderedField::geometric_le` (issues/finite-difference-calculus.md).
@@ -35,3 +35,7 @@ mismatch is likely re-searching the `∏`'s `MonoidRel` dictionary and
 reporting the last failed candidate.
 
 Want: the mismatch reported at the `rel_sym` argument, with the two sides.
+
+## Log
+
+- 2026-12-24: Closed: done. A wrong use of symmetry is reported at the call, with both sides. Tried on 2026-12-24 with the current checker: `K.symm(h)` the wrong way round prints `expected: b ≈ a` and `found: a ≈ b`, at the call

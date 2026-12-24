@@ -1,10 +1,10 @@
 ---
 title: native_linked: four cold SHA-256 certificates at once exceed a 15 GiB box
-status: open
+status: closed
 labels: [native,testing,performance]
 area: heather-in-heather
 created: 2026-12-02
-updated: 2026-12-02
+updated: 2026-12-24
 ---
 
 `crates/cli/tests/native_linked.rs` (`linked_exports_are_what_the_compiler_emits`) failed in a plain `scripts/test` on a 15 GiB box with nothing else running (2026-12-02). One `compile-x86` child, `Sha256::finish`, was killed by the cgroup OOM killer, so the failure carries an empty stderr. The same target passes when run alone.
@@ -28,3 +28,7 @@ Options:
 - lower the certificate's peak (see [[native-certificate-whole-program-evaluations]]).
 
 Done when a plain `scripts/test` on a 15 GiB box passes `native_linked` without a rerun.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. The four large compiler processes are gone; running tests are now counted by memory. docs/native/compiler-design.md §12 (bytes proved inside lib/native, no separate compiler process); scripts/run-test-binaries starts a program only if its last peak fits

@@ -1,11 +1,11 @@
 ---
 title: Opt-in interface definitions: clients reason through equations, not the body
-status: open
+status: closed
 labels: [frontend,elaboration,proofs,performance]
 area: language
 milestone: [lang-proof-modularity]
 created: 2026-10-31
-updated: 2026-11-02
+updated: 2026-12-24
 ---
 
 Round P2 of `docs/native/compiler-milestones-proposal.md` (§6.3, §7): opt-in interface definitions.
@@ -35,3 +35,4 @@ The migrated module checks with fewer conversion steps, and one rule in `docs/pr
 
   Early cutoff does not use the boundary yet (design §8): filed `interface-body-early-cutoff`.
 - 2026-11-05: gardener: cites a file it shares with [[interface-body-early-cutoff]] (`docs/language/interface-definitions-design.md`).
+- 2026-12-24: Closed: done. `interface fn` hides its body from other modules. crates/k1-modules/tests/project.rs, `private_and_interface_diamond`: importers use the theorem `spec`; the equation is a theorem by `Refl()` in the module that owns the function

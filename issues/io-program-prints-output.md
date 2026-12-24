@@ -1,11 +1,11 @@
 ---
 title: A runtime fn main writes its answer to stdout
-status: open
+status: closed
 labels: [native,effects,runtime]
 area: heather-in-heather
 milestone: [nh-effects]
 created: 2026-11-16
-updated: 2026-11-16
+updated: 2026-12-24
 ---
 
 `runtime fn main(mut io: Io, …)` programs (docs/native/io-programs-design.md)
@@ -20,3 +20,7 @@ when it fails, as `tr_upper` does, so a program can also print.
 - Its native gate checks stdout and the `/dev/full` exit, as tr's does.
 - Prerequisite for [[io-program-demo-mains]] (sort writes its buffer back).
   Byte literals (separate thread) make fixed messages cheap to spell.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[effects-uniqueness-surface]]. Printing is the first thing the target asks for

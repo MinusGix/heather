@@ -1,11 +1,11 @@
 ---
 title: Design question: the three runtime languages each rebuild loops, calls and linking
-status: open
+status: closed
 labels: [native,runtime,design]
 area: heather-in-heather
 milestone: [hih-native-heather]
 created: 2026-11-12
-updated: 2026-11-12
+updated: 2026-12-24
 ---
 
 The runtime language is three reflected languages, each with its own terms, meaning, lowering, loop form, reflector and class:
@@ -25,3 +25,7 @@ What argues against: the pure layer's theorem is unconditional and its meaning i
 ## Done when
 
 A design note says which, with the loop as its worked example, or this is closed with the reason the three stay.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. Its question is answered: there is one language with one loop and one call. docs/native/compiler-design.md §6 and §17

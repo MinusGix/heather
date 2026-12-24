@@ -1,43 +1,46 @@
 ---
-title: Design collection literal spread and tail syntax
+title: "List patterns, and [1, 2] at a type of one's own"
 status: open
-labels: [frontend,syntax,ergonomics]
+labels: [frontend, syntax, ergonomics, lost-in-cutover]
 area: language
 created: 2026-08-30
-updated: 2026-08-31
+updated: 2026-12-24
+milestone: [none]
 ---
 
-Finite `[…]` construction deliberately has no open-tail form, leaving
-`Cons(head, tail)` as the honest spelling for recursive list code. A spread
-form such as `[a, b, ..tail]` could improve concatenative construction, but
-its meaning is container-dependent: a list tail is natural, a fixed vector
-changes the result length, and sets/maps have different ordering and duplicate
-rules.
+Square brackets always make a `List`, and only `[]`, `Nil` and `Cons` take one apart:
 
-Design the feature only alongside concrete consumers. Decide whether spread
-is one final tail or may occur among elements, evaluation order, vector length
-arithmetic, and how an eventual [[collection-literal-protocol]] exposes the
-operation.
+```heather
+import std::core; import std::num; import std::data;
+fn a(xs: List<Nat>) → Nat { match xs { [x] => x, _ => 0 } }
+fn b(xs: List<Nat>) → Nat { match xs { [] => 0, [x, ..rest] => x } }
+```
 
-## Acceptance
+```
+error: this pattern takes a type with one constructor apart, and `List<Nat>` isn't one
+```
 
-- Grammar and evaluation order are explicit.
-- List and fixed-vector typing/lowering are specified independently.
-- The result length of vector spreads is available to dependent typing.
-- Diagnostics distinguish an element from a spread operand.
-- Recursive `Cons(head, tail)` remains supported and is not linted merely for
-  avoiding spread syntax.
+`struct Bag<A> { items: List<A> }  def c: Bag<Nat> = [1, 2];` is a plain "type mismatch".
 
-## What it assumes from elsewhere
+What works: `[1, 2, ..xs]` as an expression, which computes to `Cons(1, Cons(2, xs))`. The old checker had
+the patterns too, and a class through which a library type could take `[…]`.
 
-- **[[list-literal-syntax]]** owns finite bracket construction.
-- **[[collection-literal-protocol]]** owns user-defined collection opt-in;
-  spread must not silently invent a second incompatible protocol.
+## Wanted
 
-## Log
+- `[x]`, `[x, y]` and `[x, ..rest]` as patterns of a list, nested too: `[[a, ..r], ..rest]`. They mean the same
+  as `Cons` and `Nil`.
+- `[..xs, 4]` as an expression is `xs ++ [4]`. Only useful with [[append-and-other-operators-k1]], so do it
+  after that. As a pattern it stays refused.
+- `[…]` at a type of one's own, such as a set, a map or a small vector, through a class with one function from a
+  list. The length must be known to the class, for a type with a fixed size
+  ([[methods-on-the-vector-type]]).
+- A message that names the type: "`Bag<Nat>` has no list literal".
 
-- 2026-08-30: Filed from the generic collection-literal follow-up review.
-- 2026-08-31: The base protocol landed as `CollectionLiteral<C>(n)`. Spread is
-  deliberately a separate optional class layered on it: literal-capable does
-  not imply spread-capable, and this issue owns the operation/evaluation-order
-  design rather than adding a required field to the base dictionary.
+One lesson of the old design is worth keeping: a dictionary for each literal made long tables slow. Look up the
+class once for each literal, and never for each element.
+
+## Done when
+
+`a` and `b` check, and a `Bag` can be written as `[1, 2]` after one instance.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/collection-literal-spread.md`.

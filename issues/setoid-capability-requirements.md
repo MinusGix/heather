@@ -1,10 +1,10 @@
 ---
 title: Keep computation and theorem requirements minimal in relational interfaces
-status: open
+status: closed
 labels: [setoids,design,backlog]
 area: tactics
 created: 2026-09-05
-updated: 2026-09-05
+updated: 2026-12-24
 ---
 
 The recent clients expose two costs of oversized constraints: selected-element functions must pin an unused union, and computational functions carrying a whole FiniteSets dictionary can make concrete compatibility proofs exhaust conversion fuel.
@@ -22,3 +22,7 @@ Customers: `move_selected`, `image_selected`, and `augment`. Related: [[relation
 ## Scheduling
 
 Captured for a future concrete driver; not scheduled by this filing. See [[setoid-roadmap-and-resumption]].
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. It was about the size of the old FiniteSets class, which is gone; classes extend smaller ones now. lib/std/data/set/dec.hthr, lib/std/data/set/transfer.hthr; docs/language/class-notation-design.md

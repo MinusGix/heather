@@ -228,7 +228,7 @@ If it is somewhere else, set HEATHER_LIB_DIR to the folder that contains `std`.
 - **Few functions can be compiled.** `run` and `build` go through C. A function can
   take and give `Nat`, `Bool` and `List<Nat>`. One that uses `*`, or most uses of
   `decreases`, is refused with a message that says so
-  ([issue](../../issues/c-backend-multiplication-and-memory.md)). Checking has no
+  ([the C path goes away](../../issues/no-c-in-the-build.md)). Checking has no
   such limit.
 - **A function in `target/hello.o` has little memory.** If it recurses on a large
   number it stops the program, where `heather run` gives it more memory and prints

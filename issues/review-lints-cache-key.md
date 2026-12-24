@@ -1,10 +1,10 @@
 ---
 title: Key on-disk semantic module images on review_lints (or skip replay under --review)
-status: open
+status: closed
 labels: [cache,lint,tooling]
 area: infrastructure
 created: 2026-12-08
-updated: 2026-12-08
+updated: 2026-12-24
 ---
 
 `HotKey` and `SharedDeltaKey` in `crates/cli/src/semantic.rs` include `review_lints: bool`, but the on-disk `ModuleCacheKey` (`crates/cache/src/module_image.rs`) does not.
@@ -26,3 +26,4 @@ Running `heather check --cache --review <file>` after a warm non-`--review` cach
 ## Log
 
 - 2026-12-08: Added `SemanticSession::with_force_fresh` (`crates/cli/src/semantic.rs`) and wired `crates/cli/src/main.rs` to force-elaborate the target module under `--review` (while keeping cached image replay for all imported dependencies), alongside the `!opts.review` client-side filter for review-only warnings. Target-file `--cache --review` and `--cache --review --fix` now always run review probes on the target file even over a warm non-`--review` cache. (Imported dependency review warnings still reflect whatever mode cached them until `.hmi` keys or headers carry `review_lints`.)
+- 2026-12-24: Closed: merged into [[module-interface-schema-hardening]]. There are no lints to hide; the rule is that every setting is in the key

@@ -1,44 +1,37 @@
 ---
-title: Automatically prove parametricity of supported functions
+title: "Theorems for free: prove what follows from a function's type"
 status: open
 labels: [metaprogramming,relations,proofs,design]
 area: tactics
 created: 2026-09-04
-updated: 2026-11-08
+updated: 2026-12-24
 ---
 
-Treat parametricity as a property that a certifying program can automatically
-prove for a particular definition. Heather's intensional code access prevents
-assuming unrestricted parametricity of all well-typed programs; it does not
-prevent deriving strong per-function relational theorems.
+A function that is written for every type can't look inside its values, and theorems follow from that alone. For
+`fn f<A>(xs: List<A>) → List<A>` it follows that `f(map(xs, g)) = map(f(xs), g)`. The same holds for a program written against an interface: it
+treats the world only through that interface. Wanted: a generator that proves such a theorem for a given function.
 
-## Acceptance
+The old kernel let programs look at code, so this could hold only function by function. K1 can't look at code. The
+theorem is still not in the language, so it has to be proved for each function, but fewer functions are refused.
 
-- Generate relational interpretations and kernel-checked proof terms for a
-  useful supported fragment, beginning with polymorphic list operations.
-- Quantify over admissible relations and expose constraints explicitly. A
-  single instance of respectfulness is not the full parametricity theorem.
-- Handle opaque constants via supplied relational certificates; record code
-  observers as explicit boundaries needing their own rules or obligations.
-- Demonstrate reuse of one parametricity theorem for setoid compatibility and
-  correspondence between implementations, including higher-order arguments.
-- Exercise one dependent signature with the dependent transport owner. Account
-  for universes, contextual/modal levels, and proof-relevant witnesses rather
-  than importing a pure-type-system translation unchanged.
-- Show a positive automatic example and a code-inspection example for which
-  the proposed general relational statement cannot be automatically justified.
+## Three uses, in this order
 
-## What it assumes from elsewhere
+1. A program against `Stdout<C>` is proved at a plain list of outputs, and the theorem moves to the real world. Minus asked for this
+   on 2026-11-08 (`docs/language/effects-locality-design.md`, section 5.6). The shape is narrow: one type `C`, classes about it, state
+   passed through, loops.
+2. What a program can touch follows from the interfaces that it takes.
+3. Laws of `map`, `filter` and sorting for every element type, and respecting `≈` ([[setoid-auto-lifting]]), which is a special case.
 
-- **[[relational-transfer-core]]** owns relational interpretations of functions.
-- **[[setoid-auto-lifting]]** owns compositional certificate generation.
-- **[[dependent-relational-transport]]** owns dependent relation requirements.
+## Shape
 
-Reference: `docs/papers/proofs-for-free-bernardy-jansson-paterson-2012.pdf`; its
-pure-type-system result is background, not a theorem about Heather.
+`Parametric(f)` says: for types `A`, `B` and any relation between them that the class operations keep, related inputs give related
+outputs. `Respectful` in `lib/std/core/relation/props.hthr` is the piece for functions. The proof follows the body of `f`. A function
+with an assumption or an instance made elsewhere is refused, and the message names it.
 
-## Log
+Background: `docs/papers/proofs-for-free-bernardy-jansson-paterson-2012.pdf`.
 
-- 2026-09-04: Filed from the setoid and general transfer design discussion.
-- 2026-09-24: Two leads (2026-09-24). (1) Beyond per-function certificates there is a *layer* question: code at layers c/p cannot observe code (□ and the recursors are layer m), so free theorems plausibly hold for every layer-p definition as a metatheorem, with only layer-m definitions needing per-function certificates. If true, it would tell the generator which definitions need no evidence at all; it is a ch. 07-style argument, not a generator feature. (2) Altenkirch, Chamoun, Kaposi, Shulman, *Internal Parametricity, without an Interval*, POPL 2024 (`docs/papers/2307.06448.pdf`): parametricity as a small MLTT extension. Background for what an internal statement would look like, not a proposal to adopt it.
-- 2026-11-08: - 2026-11-08: First concrete customer filed: [[carrier-parametricity]] (effect interfaces over an abstract carrier; Minus wants the free theorem provable in the language, docs/language/effects-locality-design.md §5.6).
+The text before the move to K1: `git show legacy-final-2026-12:issues/certified-parametricity.md`.
+
+## From merged issues
+
+- [[carrier-parametricity]]: The first example is `greet`: its list of system calls at `Io`, read off its plain run. For a loop the results agree up to silent steps (`Eutt`).

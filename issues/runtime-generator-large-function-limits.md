@@ -1,11 +1,11 @@
 ---
 title: Past a hundred comparisons a runtime fn meets its generator's limits
-status: open
+status: closed
 labels: [native,runtime-fn,performance]
 area: heather-in-heather
 milestone: [nh-front]
 created: 2026-11-10
-updated: 2026-11-10
+updated: 2026-12-24
 ---
 
 With the emission's cost down
@@ -44,3 +44,7 @@ Three things, probably separate:
 Each of the three is attributed, and a 200-leaf tree and a 100-arm chain
 either compile or are refused by a limit that is written down with its
 reason.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[limits-flag]]. The same chain of comparisons now meets the parser's limit
