@@ -1,7 +1,7 @@
 # lower_bound: branches that nobody can predict
 
-2026-12-24 05:50 UTC, commit 9588fd5bc  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-24 07:06 UTC, commit 74d79f5b5 with changes  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 One loop with one load and one division by 2, which is a shift. It has a test more than gcc's: the source asks in each round whether `hi <= n`, and nothing says yet that this holds in every round.
@@ -10,9 +10,9 @@ Cycles for one search: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 206.87 (208.66) | 211.40 (214.62) | 212.47 (213.09) | 204.74 (206.63) |
-| 131,072 | 352.74 (359.87) | 357.53 (358.47) | 355.84 (359.23) | 352.60 (357.76) |
-| 4,194,304 | 1132.70 (1587.94) | 1136.72 (1144.14) | 1083.23 (1182.51) | 1157.13 (1179.00) |
+| 4,096 | 200.35 (216.87) | 214.39 (238.97) | 212.24 (240.51) | 207.66 (218.45) |
+| 131,072 | 359.76 (385.27) | 361.56 (407.17) | 357.81 (411.32) | 356.09 (371.63) |
+| 4,194,304 | 1384.44 (1601.12) | 1344.21 (1517.32) | 1273.42 (1510.21) | 1294.56 (1460.01) |
 | instructions | 156.91 | 100.91 | 100.91 | 120.91 |
 | bytes of code | 107 | 46 | 46 | 72 |
 

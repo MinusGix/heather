@@ -164,7 +164,7 @@ impl crate::Arena {
         self.tick(depth as usize)?;
         // Equal terms need not be one node.
         let own = self.shift(part, depth)?;
-        let y = if self.bound(x) == self.bound(own) && self.alike_with_universes(x, own)? { self.put(S::Var(depth))? } else {
+        let y = if self.bound(x) == self.bound(own) && self.alike(x, own)? { self.put(S::Var(depth))? } else {
             let node = match self.get(x) {
                 S::Var(i) if i >= depth => S::Var(i + 1),
                 node => node.map(|y, binds| self.replaced(y, part, depth + binds, memo))?,
@@ -768,7 +768,7 @@ impl Elab<'_, '_> {
         let x = self.a.zonk(x)?;
         let x = self.a.beta(x)?;
         let from = self.a.shift(walk.rule.from, (self.ctx.len() - walk.base) as u32)?;
-        if same.by_rule && self.a.alike_with_universes(x, from)? {
+        if same.by_rule && self.a.alike(x, from)? {
             let by = (self.ctx.len() - walk.base) as u32;
             return Ok(Some((self.a.shift(walk.rule.to, by)?, self.a.shift(walk.rule.proof, by)?)))
         }
@@ -797,7 +797,7 @@ impl Elab<'_, '_> {
         let lasts = x.index() < walk.old_terms;
         if lasts && let Some(&found) = walk.parts.get(&(x, by)) { return Ok(found) }
         let from = self.a.shift(walk.rule.from, by as u32)?;
-        let mut found = self.a.alike_with_universes(x, from)?;
+        let mut found = self.a.alike(x, from)?;
         if !found {
             let mut parts = vec![];
             self.a.get(x).map(|y, binds| { parts.push((y, binds as usize)); Ok(y) })?;
