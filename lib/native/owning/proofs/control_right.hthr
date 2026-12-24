@@ -80,11 +80,12 @@ namespace Native {
             }
 
             // # One after another
-            theorem block_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), us: List<Ty>, first: Code(Cons(us, outs), ts), then: Code(outs, Table::push_all(us)(ts)), a: Right_for(A, Cons(us, outs), ts, first), b: Right_for(A, outs, Table::push_all(us)(ts), then)): Right_for(A, outs, ts, Code::block(outs, ts, us, first, then)) {
+            theorem block_at<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), us: List<Ty>, first: Code(Cons(us, outs), ts), then: Code(outs, Table::push_all(us)(ts)), a: Right_for(A, Cons(us, outs), ts, first), b: Right_for(A, outs, Table::push_all(us)(ts), then)): Right_at(A, outs, ts, Code::block(outs, ts, us, first, then), block_here(C, ts.size, us, older_than(ts.size, uses_up(A.plans, Cons(us, outs), ts, first)), changes(A.plans, Cons(us, outs), ts, first), |v| mentions(v, outs, Table::push_all(us)(ts), then), place(C, A.plans, A.mine, Cons(us, outs), ts, first), place(C, A.plans, A.mine, outs, Table::push_all(us)(ts), then))) {
                 |ls, long, now, d, is, e, t, m, s, fits, gets| {
                     let used = older_than(ts.size, uses_up(A.plans, Cons(us, outs), ts, first));
-                    let keeps = without(now.ours, used);
-                    let heap = heap_for(changes(A.plans, Cons(us, outs), ts, first), now);
+                    let over_ = done(ls, |v| mentions(v, outs, Table::push_all(us)(ts), then), now, now.ours);
+                    let keeps = without(without(now.ours, used), over_);
+                    let heap = heap_for(Bool::or(changes(A.plans, Cons(us, outs), ts, first), is_some_(over_)), now);
                     let l = Label::mk(keeps, heap);
                     let two = both_went(_, _, _, d, is);
                     let q = Code::block(outs, ts, us, first, then);
@@ -96,7 +97,7 @@ namespace Native {
                     let asks = Asks(A.does_, A.asks, outs, ts, q)(e);
                     let Q = Good_end(A, now, t, s.who, s.bs, ls, outs, goes, asks);
                     let size = env_size(e);
-                    have fits1: Labels_fit(Cons(l, ls), e.vals, t) = more_labels(l, ls, e.vals, t, Label_fits::mk(|v, in_| s.ours_old(v, (without_in(now.ours, used, v, in_)).fst), |h, is| ⟨_, (mapped(vals_at(t), own_heap(_, now, h, is))).trans(s.heap)⟩), fits);
+                    have fits1: Labels_fit(Cons(l, ls), e.vals, t) = more_labels(l, ls, e.vals, t, Label_fits::mk(|v, in_| s.ours_old(v, (without_in(now.ours, used, v, (without_in(without(now.ours, used), over_, v, in_)).fst)).fst), |h, is| ⟨_, (mapped(vals_at(t), own_heap(_, now, h, is))).trans(s.heap)⟩), fits);
                     have gets1: Gets_there(Cons(us, outs), goes1, asks1) = match gets {
                         Inl(left) => Inl(⟨left.proof.witness, left.proof.proof.fst⟩),
                         Inr(out) => match out.proof.proof.snd {

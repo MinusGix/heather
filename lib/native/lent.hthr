@@ -79,15 +79,12 @@ namespace Native {
     }
 
     // ## At the start of a program
-    // The input before it has a page. Linux gives a program memory with unknown bytes in it, and what
-    // `main` does may not depend on them. So the page is filled with zeros first.
+    // The input before it has a page. The memory of a program is zeros when it starts (`Filled` in machine/main).
     struct Unread {
         thing: Thing,
     }
 
     fn zero_page → List<u8> { replicate(4096, 0) }
-
-    theorem zeros_over(page: List<u8>, long: len(page) = 4096): copy_over(page, zero_page) = zero_page { copied_whole(page, zero_page, long.trans(len_replicate(4096, _).symm)) }
 
     theorem page_small(page: List<u8>, long: len(page) = 4096): len(page) < pow(2, 64) { by omega }
 
