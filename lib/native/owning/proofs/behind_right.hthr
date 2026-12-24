@@ -84,7 +84,7 @@ namespace Places {
             match js {
                 Nil => |h| false_elim(h),
                 Cons(x, js) with (ih) => |h| all_listed_numbers(holders(k, near_of(row_at(t, x))))(holders_all(k, t, js), i, match h {
-                    Inl(e) => Inl(holder(k, i, low, _, along(|j: Nat| is_apart(pair_of(t, j, i).back) == false, e, no))),
+                    Inl(e) => Inl(holder(k, i, low, _, along(|j: Nat| is_apart(pair_of(t, j, i).back) == false, e.symm, no))),
                     Inr(h) => Inr(ih(h))
                 })
             }
@@ -205,7 +205,7 @@ namespace Places {
                 Cons(j, js) with (ih) => blinded_past(ih, blinded_each(blind_all(t, js), near_of(row_at(t, j))), |n, h| {
                     let ⟨i, in_, no⟩ = h;
                     match in_ {
-                        Inl(e) => Inr(along(|i: Nat| is_apart(pair_of(t, i, n).back) == false, e, no)),
+                        Inl(e) => Inr(along(|i: Nat| is_apart(pair_of(t, i, n).back) == false, e.symm, no)),
                         Inr(in_) => Inl(⟨i, (in_, no)⟩)
                     }
                 })

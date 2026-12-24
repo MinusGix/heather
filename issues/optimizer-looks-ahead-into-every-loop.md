@@ -29,7 +29,7 @@ Of the 117.9 million steps of `json_scan`, about 43 million go to looking things
 ## What could cut it
 
 1. **Look ahead only for what can be used before the loop**: a length, a division, and what these are computed from. Tried, and it works. See below.
-2. **A lookup with fewer steps.** `Tree::find` in [table.hthr](../lib/native/table.hthr) subtracts at each level. Halving is a fast operation (`BitVec::digit`), so a tree that goes by the bits of the number would need no `sub`. That helps every program, also the plan of the registers. Not tried.
+2. **A lookup with fewer steps.** `Tree::find` in [table.hthr](../lib/native/table.hthr) subtracts at each level. Halving is a fast operation (`BitVec::digit`), so a tree that goes by the bits of the number would need no `sub`. That helps every program, also the plan of the registers. A part of this is done (da89861e5): one subtraction in place of two, and the same lookup is free the second time. `json_scan` went from 106.5 to 98.3.
 3. **`string_end` as a routine of its own**, like `word_end` today: not enough alone, 104.8 million at 2ca81742c. And it is the workaround that [[optimizer-chooses-what-is-a-routine]] wants to be rid of. The race's program has it now, since 1 alone isn't enough either.
 
 ## A patch for the first
