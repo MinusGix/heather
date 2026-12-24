@@ -131,7 +131,7 @@ In words: *`world` is the disk among the variables. If each round reads one thin
 
 ### What a loop doesn't change
 
-[`changes disk, out;`](../../issues/theorems-say-what-changes.md) says in a theorem that everything else is as before. Does a loop need it too?
+Often one also wants to know that something is as before. [No word is needed for it](../../issues/theorems-say-what-changes.md), at a loop as little as in a theorem:
 
 - **What the loop never assigns** needs nothing. It isn't part of the state, so it is the same in the goal before and after. `n` and `x` in the walk of union-find are such.
 - **What it assigns only in some rounds** needs a sentence, because it depends on what happened. In `cat`, `errors` stays as it was *if all went well*. That is one more thing that the loop keeps (checked, `cat_is_quiet`):
@@ -141,7 +141,7 @@ have kept := Loop::each_keeps(cat::loop<R, D, O, E>, Refl(), λ _ now => now.snd
 // with names:  apply Loop::keeps(λ _ now => now.fine → now.errors = errors);
 ```
 
-This is the line that `changes` in `cat_joins` will need. It doesn't follow from `cat_tells`, which speaks about the *text* of `errors`: two values with the same text needn't be the same.
+It says more than `cat_tells`, which speaks about the *text* of `errors`: two values with the same text needn't be the same. Most callers only need the text.
 
 ### `Loop::finds`
 

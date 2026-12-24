@@ -169,7 +169,7 @@ namespace Cat {
                     Proceeds::mono(λ o w round => (s2, round), file_round(c, left(files, names)(s2), name, s1, left_none(files, names, s2, s1.count, le_refl(Succ(s1.count))), w.gpr.r10, marked, o1, w, rip1, Refl(), held1(same), only1(same), m.stand.opened(f, w.gpr.r10, is, h.fresh, h.only), owes1))
                 },
                 none(is, rip1, same) => {
-                    let why := Error::mk(Bits::toNat(w.gpr.r9));
+                    let why := Error::mk(w.gpr.r9);
                     let s2 := s1.told(name, Some(why));
                     have owes1: World::Owes(plan, answers, o1, (Left::from(files, name, Err(why), s1, left(files, names))).things) := eq_subst_r(λ(got: Result<Bits(64), Error>) => World::Owes(plan, answers, o1, (Left::from(files, name, got, s1, left(files, names))).things), is, h.owes);
                     Proceeds::mono(λ o w round => (s2, round), tells_round(c, left(files, names)(s2), name, s1, marked, o1, w, rip1, Mid(same = held1(same), only = only1(same), stand = m.stand.unopened(f, why, is, h.only), owes = owes1)))
