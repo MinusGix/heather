@@ -66,6 +66,13 @@ namespace Nat {
         }
     }
 
+    theorem two_pow_width_le(n: ℕ): 2 ^ width(n) <= 2 * n + 1 {
+        match n {
+            0 => by omega,
+            m + 1 => le_trans(_, _, _, pow_width_le(Succ(m), by omega), by omega),
+        }
+    }
+
     // `n` has at most `k` binary digits if and only if it is below `2 ^ k`.
     theorem width_le({ n, k: ℕ }): width(n) <= k ↔ n < 2 ^ k {
         ⟨λ few => {
@@ -75,7 +82,7 @@ namespace Nat {
         }, λ below => {
             apply le_of_not_lt;
             λ many => {
-                let close := pow_width_le(n, width_pos.mp(by omega));
+                let close := two_pow_width_le(n);
                 let grown := two_pow_mono(many);
                 let double := two_pow_succ(k);
                 by omega
@@ -125,10 +132,8 @@ namespace Nat {
 
     theorem log2_lt({ n: ℕ }, pos: 0 < n): n.log2() < n { lt_of_lt_of_le(_, _, _, lt_two_pow(_), two_pow_log2_le(pos)) }
 
-    theorem two_pow_log2_up_le({ n: ℕ }, pos: 0 < n): 2 ^ n.log2_up() <= 2 * n {
-        let low := two_pow_log2_le(pos);
-        let double := two_pow_succ(n.log2());
-        let grown := two_pow_mono(log2_up_le_succ_log2(n));
+    theorem two_pow_log2_up_le(n: ℕ): 2 ^ n.log2_up() <= 2 * n + 1 {
+        have close: 2 ^ n.log2_up() <= 2 * pred(n) + 1 := two_pow_width_le(pred(n));
         by omega
     }
 
