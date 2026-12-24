@@ -268,4 +268,33 @@ namespace Native {
         have places: has_places(v, params, ways) = true := both_hold(_, _, leb_true(_, _, enough_places(words, ways)), both_hold(_, _, few, first_free(words, ways)));
         both_hold(_, _, places, both_hold(_, _, chosen, either_last(_, _, both_hold(_, _, takes, both_hold(_, _, gives, calls_made(up, n, m, by omega, picked.code)(le_refl(_), calls))))))
     }
+
+    // ## What `system_v` says
+    theorem given_from(k, m: Nat): (i: Nat) → i + m <= k → all_given(k, places_from(m)(15 + i)) = true {
+        match m {
+            Zero => λ _ _ => Refl(),
+            Succ(m) with (ih) => λ i h => both_hold(_, _, leb_true(_, _, (by omega: Succ(15 + i) <= 15 + k)), ih(Succ(i), by omega))
+        }
+    }
+
+    theorem whole_run(k: Nat): 0 + k <= k { by omega }
+
+    theorem usual_regs(words: Nat, ways: Ways()): of_regs(system_v(words, ways)) = true {
+        let k := sub(words, 6);
+        let reg := λ(p: Nat)(h: is_reg(p) = true) => reg_in(k, p, h);
+        have args: all_given(k, (system_v(words, ways)).args) = true := both_hold(_, _, reg(4, Refl()), both_hold(_, _, reg(3, Refl()), both_hold(_, _, reg(2, Refl()), both_hold(_, _, reg(1, Refl()), both_hold(_, _, reg(5, Refl()), both_hold(_, _, reg(6, Refl()), given_from(k, k)(0, whole_run(k))))))));
+        both_hold(_, _, args, match ways {
+            Nil => Refl(),
+            Cons(_, more) => match more {
+                Nil => Refl(),
+                Cons(_, _) => Refl()
+            }
+        })
+    }
+
+    // **What can keep a routine from having code.** The four conditions are all: nothing in the
+    // program itself is in the way (`picked.ok`), it and the routines that it calls have at
+    // most eight words of results, and its frame is below 2 GiB. The code always fits what
+    // the callers were told (`always_fits`).
+    theorem has_code(sums: Routine → Summary, all: List<BitVec(8)>, plans: Part → Picked → Planned, x: Part, chosen: (pick_code(usual_convention, sums, all, x)).ok = true, few: leb(most_words(x.f.ways), len((usual_convention(x.f)).results)) = true, calls: calls_few((pick_code(usual_convention, sums, all, x)).code) = true, small: leb(Succ(8 * all_slots((finish(usual_convention, sums, all, plans, x)).slots, usual_convention(x.f))), pow(2, 31)) = true): built_ok(usual_convention, sums, all, plans, x) = true { both_hold(_, _, needs_no_plan(plans(x, pick_code(usual_convention, sums, all, x)), x.f.params, x.f.ways, _, chosen, few, calls), both_hold(_, _, usual_regs(args_count(x.f), x.f.ways), small)) }
 }

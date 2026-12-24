@@ -48,11 +48,11 @@ namespace PriorityQueue<K: Compare, P: Compare> {
             Some(o) => if same: (p, a) = (o, k) {
                 have key: a = k := cong(λ e => e.snd, (p, a), (o, k), same);
                 ⟨λ there => {
-                    rw(same, TreeMap::get_remove_here(line, (o, k))) in there;
+                    rw(same, SummaryMap::get_remove_here(line, (o, k))) in there;
                     Option::none_ne_some(Triv, there, _)
                 }, λ both => match both.left(key) {}⟩
             } else {
-                rw(TreeMap::get_remove_other(line, same));
+                rw(SummaryMap::get_remove_other(line, same));
                 ⟨λ there => {
                     have found: priorities.get(a) = Some(p) := (h(a, p)).mp(there);
                     ⟨λ key => {
@@ -68,10 +68,10 @@ namespace PriorityQueue<K: Compare, P: Compare> {
         λ a p => {
             let left := get_leave(h, k, Refl(), a, p);
             if same: a = k {
-                rw(same, TreeMap::get_remove_here(priorities, k));
+                rw(same, SummaryMap::get_remove_here(priorities, k));
                 ⟨λ there => match ((get_leave(h, k, Refl(), k, p)).mp(there)).left(Refl()) {}, λ none => Option::none_ne_some(p, none, _)⟩
             } else {
-                rw(TreeMap::get_remove_other(priorities, same));
+                rw(SummaryMap::get_remove_other(priorities, same));
                 ⟨λ there => (left.mp(there)).right, λ found => left.mpr(⟨same, found⟩)⟩
             }
         }
@@ -85,18 +85,18 @@ namespace PriorityQueue<K: Compare, P: Compare> {
             if place: (r, a) = (p, k) {
                 have key: a = k := cong(λ e => e.snd, (r, a), (p, k), place);
                 have rank: r = p := cong(λ e => e.fst, (r, a), (p, k), place);
-                rw(key, rank, TreeMap::get_insert_here(rest, (p, k), Triv), TreeMap::get_insert_here(priorities, k, p));
+                rw(key, rank, SummaryMap::get_insert_here(rest, (p, k), Triv), SummaryMap::get_insert_here(priorities, k, p));
                 ⟨λ _ => Refl(), λ _ => Refl()⟩
             } else {
                 let left := get_leave(h, k, Refl(), a, r);
-                rw(TreeMap::get_insert_other(rest, Triv, place));
+                rw(SummaryMap::get_insert_other(rest, Triv, place));
                 if same: a = k {
                     ⟨λ there => match (left.mp(there)).left(same) {}, λ found => {
-                        rw(same, TreeMap::get_insert_here(priorities, k, p)) in found;
+                        rw(same, SummaryMap::get_insert_here(priorities, k, p)) in found;
                         match place(by rw(same, Option::some_inj(p, r, found))) {}
                     }⟩
                 } else {
-                    rw(TreeMap::get_insert_other(priorities, p, same));
+                    rw(SummaryMap::get_insert_other(priorities, p, same));
                     ⟨λ there => (left.mp(there)).right, λ found => left.mpr(⟨same, found⟩)⟩
                 }
             }
@@ -133,13 +133,13 @@ namespace PriorityQueue<K: Compare, P: Compare> {
 namespace PriorityQueue<K: Compare, P: Compare> {
     theorem get_empty(k: K): (empty<K, P>).get(k) = None { Refl() }
 
-    theorem get_insert(q: PriorityQueue<K, P>, k: K, p: P, a: K): q.insert(k, p).get(a) = (if a = k { Some(p) } else { q.get(a) }) { TreeMap::get_insert(q.priorities, k, p, a) }
+    theorem get_insert(q: PriorityQueue<K, P>, k: K, p: P, a: K): q.insert(k, p).get(a) = (if a = k { Some(p) } else { q.get(a) }) { SummaryMap::get_insert(q.priorities, k, p, a) }
 
-    theorem get_remove(q: PriorityQueue<K, P>, k, a: K): q.remove(k).get(a) = (if a = k { None } else { q.get(a) }) { TreeMap::get_remove(q.priorities, k, a) }
+    theorem get_remove(q: PriorityQueue<K, P>, k, a: K): q.remove(k).get(a) = (if a = k { None } else { q.get(a) }) { SummaryMap::get_remove(q.priorities, k, a) }
 
-    theorem to_map_insert(q: PriorityQueue<K, P>, k: K, p: P): q.insert(k, p).to_map() = q.to_map().insert(k, p) { TreeMap::to_map_insert(q.priorities, k, p) }
+    theorem to_map_insert(q: PriorityQueue<K, P>, k: K, p: P): q.insert(k, p).to_map() = q.to_map().insert(k, p) { SummaryMap::to_map_insert(q.priorities, k, p) }
 
-    theorem to_map_remove(q: PriorityQueue<K, P>, k: K): q.remove(k).to_map() = q.to_map().remove(k) { TreeMap::to_map_remove(q.priorities, k) }
+    theorem to_map_remove(q: PriorityQueue<K, P>, k: K): q.remove(k).to_map() = q.to_map().remove(k) { SummaryMap::to_map_remove(q.priorities, k) }
 }
 
 fn Option::is_dec<A>(o: Option<A>, x: A, dec: ∀ a: A, a = x ∨ ¬(a = x)) → o = Some(x) ∨ ¬(o = Some(x)) {
@@ -168,11 +168,11 @@ namespace PriorityQueue<K: Compare, P: Compare> {
     }
 
     // The queue has the key with this priority,
-    theorem get_first({ q: PriorityQueue<K, P> }, { p: P }, { k: K }, first: q.first() = Some((p, k))): q.get(k) = Some(p) { (agreed(q)(k, p)).mp(TreeMap::get_first(line_first(first))) }
+    theorem get_first({ q: PriorityQueue<K, P> }, { p: P }, { k: K }, first: q.first() = Some((p, k))): q.get(k) = Some(p) { (agreed(q)(k, p)).mp(SummaryMap::get_first(line_first(first))) }
 
     // and no key has a smaller one.
     theorem first_least({ q: PriorityQueue<K, P> }, { p: P }, { k: K }, first: q.first() = Some((p, k)), { a: K }, { r: P }, found: q.get(a) = Some(r)): p <= r {
-        have before: (p, k) <= (r, a) := TreeMap::first_least(line_first(first), (agreed(q)(a, r)).mpr(found));
+        have before: (p, k) <= (r, a) := SummaryMap::first_least(line_first(first), (agreed(q)(a, r)).mpr(found));
         if le: p <= r { le } else { match before(Inl(P.lt_of_not_le(le))) {} }
     }
 
@@ -182,7 +182,7 @@ namespace PriorityQueue<K: Compare, P: Compare> {
             Inr(⟨p, found⟩) => {
                 have there: q.line.get((p, a)) = Some(Triv) := (agreed(q)(a, p)).mpr(found);
                 have nobody: q.line.first() = None := Option::of_map_none(none);
-                rw(TreeMap::first_none(nobody, (p, a))) in there;
+                rw(SummaryMap::first_none(nobody, (p, a))) in there;
                 Option::none_ne_some(Triv, there, _)
             },
         }

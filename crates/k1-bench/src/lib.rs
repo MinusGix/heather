@@ -69,6 +69,7 @@ pub const CASES: &[Case] = &[
     case("sum of numbers", 10, |n| format!("fn sum(x: Nat) → Nat {{ {} }}", join(n, " + ", |_| "x".into()))),
     Case { import: "std/algebra/ordered_ring.hthr", ..case("rw inside a sum", 4, |n| format!("theorem swap<K: OrderedRing>({{ x, y, z: K }}, h: x ≈ y, p: y{0} <= z): x{0} <= z {{ rw(h); p }}", " + z * z".repeat(n))) },
     Case { import: "std/algebra/ordered_ring.hthr", ..case("signs in a sum", 4, |n| format!("theorem small<K: OrderedRing>({{ e: K }}, h: 0 < e): 0 < {} {{ by positivity }}", join(n, " + ", |i| format!("e * (e + {i})")))) },
+    Case { import: "std/algebra/field.hthr", ..case("signs of quotients", 4, |n| format!("theorem small<F: OrderedField>({{ e: F }}, h: 0 < e): 0 < e{} {{ by positivity }}", " / 2".repeat(n))) },
     case("rw", 4, |n| format!("axiom a(n: Nat): Nat;\ntheorem t({}): a(0) == a({n}) {{ by rw({}) }}",
         join(n, ", ", |i| format!("h{i}: a({i}) == a({})", i + 1)), join(n, ", ", |i| format!("h{i}")))),
     case("simp", 4, |n| format!("axiom a(n: Nat): Nat;\ntheorem t({}): a(0) == a({n}) {{ by simp({}) }}",
@@ -86,6 +87,9 @@ pub const CASES: &[Case] = &[
         join(n, ", ", |i| format!("f{i}: same(m, {i}) == true → {i} < {}", i + 1)), join(n, ", ", |i| format!("f{i} = |s| a.f{i}(by ground(s))")))) },
     case("ring", 2, |n| format!("theorem t({}: Nat): {} == {} {{ by ring }}",
         join(n + 1, ", ", |i| format!("x{i}")), join(n + 1, " + ", |i| format!("x{i}")), join(n + 1, " + ", |i| format!("x{}", n - i)))),
+    // In the second sum each unknown comes before all the others.
+    Case { import: "std/tactic/arith/ring.hthr", ..case("ring, many unknowns", 4, |n| format!("theorem t<K: CommRing>({}: K): {} ≈ {} {{ by ring }}",
+        join(n, ", ", |i| format!("x{i}")), join(n, " + ", |i| format!("x{i}")), join(n, " + ", |i| format!("x{}", n - 1 - i)))) },
     Case { import: "std/order.hthr", ..case("calc", 4, |n| format!("axiom a(n: Nat): Nat;\ntheorem t({}): a(0) == a({n}) {{ calc {{ {} }} }}",
         join(n, ", ", |i| format!("h{i}: a({i}) == a({})", i + 1)),
         join(n, ", ", |i| match i { 0 => "a(0) == a(1) := h0".into(), _ => format!("== a({}) := h{i}", i + 1) }))) },
