@@ -11,7 +11,7 @@ fn is_digit(c: u8) → Bool { b'0' <= c && c <= b'9' }
 fn before_newline(line: Text) → Text {
     match line {
         Nil => b"",
-        Cons(c, rest) => if c == Text::newline { b"" } else { Cons(c, before_newline(rest)) },
+        Cons(c, rest) => if c == Text::newline() { b"" } else { Cons(c, before_newline(rest)) },
     }
 }
 
@@ -35,7 +35,7 @@ theorem digit_is(d: Nat, small: d < 10): is_digit(digit(d)) = true {
 theorem before_newline_digits(ds: Text): all_bit(ds, is_digit) = true → before_newline(ds ++ b"\n") = ds {
     match ds {
         Nil => λ _ => Refl(),
-        Cons(c, rest) => λ h => by ground(before_newline_digits(rest), h, is_digit, all_bit, before_newline, Text::newline, same_sound(c.toNat(), 10)),
+        Cons(c, rest) => λ h => by ground(before_newline_digits(rest), h, is_digit, all_bit, before_newline, Text::newline(), same_sound(c.toNat(), 10)),
     }
 }
 

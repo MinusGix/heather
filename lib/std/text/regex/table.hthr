@@ -113,9 +113,9 @@ namespace RegexTable {
         }
     }
 
-    fn row_is_right(T: RegexTable, row: Row) → Bool { row.accept == row.expr.nullable && row.expr.is_cut_by(T.cuts) && List::all([0, ..T.cuts], T.leads_right(row)) }
+    fn row_is_right(T: RegexTable, row: Row) → Bool { row.accept == row.expr.nullable() && row.expr.is_cut_by(T.cuts) && List::all([0, ..T.cuts], T.leads_right(row)) }
 
-    fn check(T: RegexTable, r: Regex) → Bool { T.is_for(0, r.simplify) && T.rows.all(T.row_is_right) }
+    fn check(T: RegexTable, r: Regex) → Bool { T.is_for(0, r.simplify()) && T.rows.all(T.row_is_right) }
 
     theorem is_for_iff({ T: RegexTable }, { s: ℕ }, { r: Regex }): T.is_for(s, r) ↔ ∃ row: Row, nth(T.rows, s) = Some(row) ∧ row.expr = r {
         rw(is_for);
@@ -145,7 +145,7 @@ namespace RegexTable {
             None => ⟨λ h => impossible(h), λ h => match h {}⟩,
             Some(row) => {
                 have right := List::all_iff.mp(right, row, nth_mem(T.rows, s, row, there));
-                have same: row.accept = row.expr.nullable := by ground(right, row_is_right);
+                have same: row.accept = row.expr.nullable() := by ground(right, row_is_right);
                 rw(same);
                 row.expr.nullable_iff
             },
@@ -181,9 +181,9 @@ namespace RegexTable {
         }
     }
 
-    theorem check_accepts({ T: RegexTable }, { r: Regex }, ok: T.check(r), w: List<ℕ>): T.dfa.run(w) ↔ r.Denotes(w) {
+    theorem check_accepts({ T: RegexTable }, { r: Regex }, ok: T.check(r), w: List<ℕ>): T.dfa().run(w) ↔ r.Denotes(w) {
         have ⟨first, rows⟩ := Bool::and_true_iff(_, _).mp(ok);
-        T.dfa.residual(T.Accepts, end_iff(rows), step_iff(rows), w, 0).trans(accepts_iff(first, w)).trans(r.simplify_same(w))
+        T.dfa().residual(T.Accepts, end_iff(rows), step_iff(rows), w, 0).trans(accepts_iff(first, w)).trans(r.simplify_same(w))
     }
 }
 
@@ -236,8 +236,8 @@ namespace Regex {
     fn table(r: Regex, fuel: ℕ) → RegexTable {
         let cuts := r.with_cuts([]);
         let samples := samples(cuts);
-        let states := states(samples, fuel)([r.simplify], 0);
-        RegexTable { cuts: cuts, rows: map(states, λ r => RegexTable::Row { expr: r, accept: r.nullable, next: map(samples, λ p => r.deriv_simp(p).place(states)) }) }
+        let states := states(samples, fuel)([r.simplify()], 0);
+        RegexTable { cuts: cuts, rows: map(states, λ r => RegexTable::Row { expr: r, accept: r.nullable(), next: map(samples, λ p => r.deriv_simp(p).place(states)) }) }
     }
 
     theorem table_of_eps: Eps.table(2).check(Eps) { Refl() }

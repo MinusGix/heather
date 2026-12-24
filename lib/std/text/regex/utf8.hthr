@@ -50,7 +50,7 @@ namespace Regex {
 
     theorem spelled_same({ P, Q: Char → Sort }, h: ∀ c: Char, P(c) ↔ Q(c)): Spelled(P) ≈ Spelled(Q) { λ _ => ⟨λ ⟨c, is, p⟩ => ⟨c, is, h(c).mp(p)⟩, λ ⟨c, is, q⟩ => ⟨c, is, h(c).mpr(q)⟩⟩ }
 
-    theorem spelling_same(n: ℕ): spelling(n).Denotes ≈ Spelled(λ c => c.code = n) {
+    theorem spelling_same(n: ℕ): spelling(n).Denotes() ≈ Spelled(λ c => c.code = n) {
         rw(spelling);
         if h: scalar(n) {
             let char := Char { code: n, valid: h };
@@ -74,7 +74,7 @@ namespace Regex {
         }
     }
 
-    theorem each_from_same(lo, n: ℕ): each_from(lo, n).Denotes ≈ Spelled(λ c => lo <= c.code ∧ c.code < lo + n) {
+    theorem each_from_same(lo, n: ℕ): each_from(lo, n).Denotes() ≈ Spelled(λ c => lo <= c.code ∧ c.code < lo + n) {
         match n {
             0 => λ _ => ⟨λ d => match d {}, λ ⟨_, _, low, high⟩ => by omega⟩,
             Succ(k) with (ih) => λ w => alt_same(spelling(lo + k), each_from(lo, k), w).trans(iff_or_congr(spelling_same(lo + k, w), ih(w))).trans(⟨λ h => match h {
@@ -86,7 +86,7 @@ namespace Regex {
 
     fn utf8_range(lo, hi: ℕ) → Regex { if hi < 128 { Range(lo, hi) } else { each_from(lo, hi + 1 - lo) } }
 
-    theorem utf8_range_same(lo, hi: ℕ): utf8_range(lo, hi).Denotes ≈ Spelled(λ c => lo <= c.code ∧ c.code <= hi) {
+    theorem utf8_range_same(lo, hi: ℕ): utf8_range(lo, hi).Denotes() ≈ Spelled(λ c => lo <= c.code ∧ c.code <= hi) {
         rw(utf8_range);
         if small: hi < 128 {
             λ _ => ⟨λ ⟨n, one, low, high⟩ => {
@@ -102,9 +102,9 @@ namespace Regex {
     fn utf8(r: Regex) → Regex {
         match r {
             Range(lo, hi) => utf8_range(lo, hi),
-            Seq(a, b) => Seq(a.utf8, b.utf8),
-            Alt(a, b) => Alt(a.utf8, b.utf8),
-            Star(s) => Star(s.utf8),
+            Seq(a, b) => Seq(a.utf8(), b.utf8()),
+            Alt(a, b) => Alt(a.utf8(), b.utf8()),
+            Star(s) => Star(s.utf8()),
             _ => r,
         }
     }
@@ -118,7 +118,7 @@ namespace Regex {
     }
 
     // What `r.utf8` matches are the characters that `r` matches, as bytes.
-    theorem utf8_same(r: Regex): r.utf8.Denotes ≈ r.Denotes.through(λ(c: Char) => c.code).image(spelled) {
+    theorem utf8_same(r: Regex): r.utf8().Denotes() ≈ r.Denotes().through(λ(c: Char) => c.code).image(spelled) {
         match r {
             NoMatch => λ _ => ⟨λ h => match h {}, λ ⟨_, _, h⟩ => match h {}⟩,
             Eps => λ _ => ⟨λ h => ⟨[], h, Refl()⟩, λ ⟨cs, is, none⟩ => match cs {
@@ -134,14 +134,14 @@ namespace Regex {
 
     // `r.utf8` matches exactly the bytes that decode to a string that `r` matches. So bytes
     // that aren't UTF-8 are never matched.
-    theorem utf8_iff(r: Regex, bs: List<u8>): r.utf8.Denotes(byte_codes(bs)) ↔ ∃ s: String, Utf8::decode(bs) = Some(s) ∧ r.Denotes(codes(s)) {
+    theorem utf8_iff(r: Regex, bs: List<u8>): r.utf8().Denotes(byte_codes(bs)) ↔ ∃ s: String, Utf8::decode(bs) = Some(s) ∧ r.Denotes(codes(s)) {
         r.utf8_same(byte_codes(bs)).trans(⟨λ ⟨cs, is, d⟩ => {
             let s := String { chars: cs };
             ⟨s, Utf8::decode_iff(bs, s).mpr((List::map_injective(λ x y => BitVec::toNat_inj(x, y), bs, _, is)).symm), d⟩
         }, λ ⟨s, decoded, d⟩ => ⟨s.chars, by rw(-Utf8::encode_decode(decoded)), d⟩⟩)
     }
 
-    theorem utf8_string(r: Regex, s: String): r.utf8.Denotes(byte_codes(Utf8::encode(s))) ↔ r.Denotes(codes(s)) {
+    theorem utf8_string(r: Regex, s: String): r.utf8().Denotes(byte_codes(Utf8::encode(s))) ↔ r.Denotes(codes(s)) {
         r.utf8_iff(Utf8::encode(s)).trans(⟨λ ⟨t, decoded, d⟩ => {
             have same: t = s := Utf8::encode_injective(t, s, Utf8::encode_decode(decoded));
             rw(-same);

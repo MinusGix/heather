@@ -11,16 +11,16 @@ import std::world::text;
 // The pattern speaks of the numbers of a line's bytes.
 fn codes(line: Text) → List<ℕ> { Regex::byte_codes(line) }
 
-fn any_bytes → Regex { Regex::Star(Regex::Range(0, 255)) }
+fn any_bytes() → Regex { Regex::Star(Regex::Range(0, 255)) }
 
-fn anywhere(r: Regex) → Regex { Regex::Seq(any_bytes, Regex::Seq(r, any_bytes)) }
+fn anywhere(r: Regex) → Regex { Regex::Seq(any_bytes(), Regex::Seq(r, any_bytes())) }
 
-fn grep(r: Regex, text: Text) → List<Text> { filter(text.lines, λ line => anywhere(r).matches(codes(line))) }
+fn grep(r: Regex, text: Text) → List<Text> { filter(text.lines(), λ line => anywhere(r).matches(codes(line))) }
 
 // The pattern is somewhere in the line.
 fn Within(r: Regex, line: Text) → Sort { ∃ before, found, after: List<ℕ>, codes(line) = before ++ (found ++ after) ∧ r.Denotes(found) }
 
-theorem any_bytes_fit({ w: List<ℕ> }, small: ∀ c ∈ w, c <= 255): any_bytes.Denotes(w) { Language::many_letters(w).mpr(λ c m => ⟨by omega, small(c, m)⟩) }
+theorem any_bytes_fit({ w: List<ℕ> }, small: ∀ c ∈ w, c <= 255): any_bytes().Denotes(w) { Language::many_letters(w).mpr(λ c m => ⟨by omega, small(c, m)⟩) }
 
 theorem codes_small(line: Text): ∀ c ∈ codes(line), c <= 255 {
     List::each_map.mpr(λ b _ => {
@@ -38,7 +38,7 @@ theorem anywhere_iff(r: Regex, line: Text): anywhere(r).Denotes(codes(line)) ↔
 }
 
 // What is printed are the lines that have the pattern in them.
-theorem grep_iff(r: Regex, text, line: Text): line ∈ grep(r, text) ↔ line ∈ text.lines ∧ Within(r, line) {
+theorem grep_iff(r: Regex, text, line: Text): line ∈ grep(r, text) ↔ line ∈ text.lines() ∧ Within(r, line) {
     Mem::filter.trans(iff_and_congr(Iff::refl, (anywhere(r)).matches_iff(codes(line)).trans(anywhere_iff(r, line))))
 }
 

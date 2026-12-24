@@ -6,16 +6,16 @@ import std::data::list::language;
 namespace Regex {
     fn Denotes(r: Regex) → Language(ℕ) {
         match r {
-            NoMatch => Language::none,
-            Eps => Language::nil,
+            NoMatch => Language::none(),
+            Eps => Language::nil(),
             Range(lo, hi) => Language::letter(λ c => lo <= c ∧ c <= hi),
-            Seq(a, b) => a.Denotes.then(b.Denotes),
-            Alt(a, b) => a.Denotes.or(b.Denotes),
-            Star(s) => s.Denotes.many,
+            Seq(a, b) => a.Denotes().then(b.Denotes()),
+            Alt(a, b) => a.Denotes().or(b.Denotes()),
+            Star(s) => s.Denotes().many(),
         }
     }
 
-    theorem nullable_iff(r: Regex): r.nullable ↔ r.Denotes([]) {
+    theorem nullable_iff(r: Regex): r.nullable() ↔ r.Denotes([]) {
         match r {
             NoMatch => by ground,
             Eps => ⟨λ _ => Refl(), λ _ => Refl()⟩,
@@ -26,11 +26,11 @@ namespace Regex {
         }
     }
 
-    theorem deriv_range({ lo, hi, c: ℕ }): Range(lo, hi).deriv(c).Denotes ≈ Language::nil.when(lo <= c ∧ c <= hi) { λ _ => ⟨λ h => by ground(h, deriv, Denotes), λ h => by ground(h, deriv, Denotes)⟩ }
+    theorem deriv_range({ lo, hi, c: ℕ }): Range(lo, hi).deriv(c).Denotes() ≈ Language::nil().when(lo <= c ∧ c <= hi) { λ _ => ⟨λ h => by ground(h, deriv, Denotes), λ h => by ground(h, deriv, Denotes)⟩ }
 
-    theorem deriv_seq({ a, b: Regex }, { c: ℕ }): Seq(a, b).deriv(c).Denotes ≈ a.deriv(c).Denotes.then(b.Denotes).or(b.deriv(c).Denotes.when(a.Denotes([]))) {
+    theorem deriv_seq({ a, b: Regex }, { c: ℕ }): Seq(a, b).deriv(c).Denotes() ≈ a.deriv(c).Denotes().then(b.Denotes()).or(b.deriv(c).Denotes().when(a.Denotes([]))) {
         rw(deriv);
-        if empty: a.nullable { λ _ => iff_or_congr(Iff::refl, ⟨λ h => ⟨a.nullable_iff.mp(empty), h⟩, λ h => h.right⟩) } else {
+        if empty: a.nullable() { λ _ => iff_or_congr(Iff::refl, ⟨λ h => ⟨a.nullable_iff.mp(empty), h⟩, λ h => h.right⟩) } else {
             λ _ => ⟨Inl, λ h => match h {
                 Inl(h) => h,
                 Inr(⟨h, _⟩) => impossible((a.nullable_iff.mpr(h)).symm.trans(empty)),
@@ -39,7 +39,7 @@ namespace Regex {
     }
 
     // The derivative stands for how the words that begin with `c` go on.
-    theorem deriv_same(r: Regex, c: ℕ): r.deriv(c).Denotes ≈ r.Denotes.after(c) {
+    theorem deriv_same(r: Regex, c: ℕ): r.deriv(c).Denotes() ≈ r.Denotes().after(c) {
         match r {
             NoMatch => λ _ => Iff::refl,
             Eps => λ _ => by ground,

@@ -23,8 +23,8 @@ namespace Regex {
             NoMatch => false,
             Eps => true,
             Range(_, _) => false,
-            Seq(a, b) => a.nullable && b.nullable,
-            Alt(a, b) => a.nullable || b.nullable,
+            Seq(a, b) => a.nullable() && b.nullable(),
+            Alt(a, b) => a.nullable() || b.nullable(),
             Star(_) => true,
         }
     }
@@ -35,13 +35,13 @@ namespace Regex {
             NoMatch => NoMatch,
             Eps => NoMatch,
             Range(lo, hi) => if lo <= c && c <= hi { Eps } else { NoMatch },
-            Seq(a, b) => if a.nullable { Alt(Seq(a.deriv(c), b), b.deriv(c)) } else { Seq(a.deriv(c), b) },
+            Seq(a, b) => if a.nullable() { Alt(Seq(a.deriv(c), b), b.deriv(c)) } else { Seq(a.deriv(c), b) },
             Alt(a, b) => Alt(a.deriv(c), b.deriv(c)),
             Star(s) => Seq(s.deriv(c), Star(s)),
         }
     }
 
-    fn matches(r: Regex, w: List<ℕ>) → Bool { foldl(w, deriv, r).nullable }
+    fn matches(r: Regex, w: List<ℕ>) → Bool { foldl(w, deriv, r).nullable() }
 }
 
 // # The spelling
@@ -78,13 +78,13 @@ namespace Regex {
     }
 
     namespace Open {
-        fn new → Open { Open { branches: [], parts: [] } }
+        fn new() → Open { Open { branches: [], parts: [] } }
 
         fn then(o: Open, r: Regex) → Open { Open { branches: o.branches, parts: [r, ..o.parts] } }
 
         fn next_branch(o: Open) → Open { Open { branches: [in_a_row(o.parts), ..o.branches], parts: [] } }
 
-        fn closed(o: Open) → Regex { any_of(o.next_branch.branches) }
+        fn closed(o: Open) → Regex { any_of(o.next_branch().branches) }
 
         // `*`, `+` and `?` change the part before them. There has to be one.
         fn change(o: Open, f: Regex → Regex) → Option<Open> {
@@ -113,18 +113,18 @@ namespace Regex {
     fn read(cs: List<ℕ>, now: Open, outside: List<Open>) → Option<Regex> decreases len(cs) {
         match cs {
             [] => match outside {
-                [] => Some(now.closed),
+                [] => Some(now.closed()),
                 [_, .._] => None,
             },
             [c, ..rest] => if c == '('.code {
-                read(rest, Open::new, [now, ..outside])
+                read(rest, Open::new(), [now, ..outside])
             } else if c == ')'.code {
                 match outside {
                     [] => None,
-                    [before, ..outside] => read(rest, before.then(now.closed), outside),
+                    [before, ..outside] => read(rest, before.then(now.closed()), outside),
                 }
             } else if c == '|'.code {
-                read(rest, now.next_branch, outside)
+                read(rest, now.next_branch(), outside)
             } else if c == '*'.code {
                 read(rest, now.change(Star)?, outside)
             } else if c == '+'.code {
@@ -159,7 +159,7 @@ namespace Regex {
         }
     }
 
-    fn parse_codes(cs: List<ℕ>) → Option<Regex> { read(cs, Open::new, []) }
+    fn parse_codes(cs: List<ℕ>) → Option<Regex> { read(cs, Open::new(), []) }
 
     fn parse(s: String) → Option<Regex> { parse_codes(codes(s)) }
 
