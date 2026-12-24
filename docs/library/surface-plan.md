@@ -77,7 +77,7 @@ started) or **discuss**.
 | `P ∧ Q`, `P ∨ Q` and `P ↔ Q` as propositions | done | [[proposition-operators]] |
 | `P ↔ Q` and `Iff<P, Q>` are one type, with `.mp` and `.mpr` | done | [[proposition-operators]] |
 | The library's own classes declare their operators, and no class names are built into the elaborator | with the pilot | [[operators-for-any-class]] |
-| `[a] ++ xs` | open | [[list-literal-left-of-append]] |
+| `[a] ++ xs`, and `[a] + m` for a multiset `m` | done | [[list-literal-left-of-append]] |
 | `⟨a, b⟩` for a witness or a conjunction, as a value and as a pattern | done | [[k1-anonymous-constructor-literals]] |
 | `x ^ n`, `∑ i < n, f(i)`, `2` and `\|x\| <= e` for any class, declared as in `fn pow as ^(…)` | done, see [the design](../language/class-notation-design.md). Used all through `std/algebra` and `std/analysis` | [[k1-math-notation]] |
 | `⊕` for exclusive or, and `^` only for powers | done | [[bitvec-xor-complement-symbols]] |

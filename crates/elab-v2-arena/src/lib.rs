@@ -1277,7 +1277,7 @@ impl<'a> Elab<'a, '_> {
             X::Call(h, args) if args.is_empty() && self.unbound(*h, "Refl") => self.a.fresh(self.ctx, t)?,
             // Not one that a later argument's type mentions: that would be solved
             // for it. The type of the whole call is compared with the goal.
-            _ if self.is_open_number(i, t, d)? && !self.a.arguments_need(rest.rest, d)? => self.a.fresh(self.ctx, t)?,
+            _ if self.is_open_literal(i, t, d)? && !self.a.arguments_need(rest.rest, d)? => self.a.fresh(self.ctx, t)?,
             // `Some(0)` still has a number that waits for its type.
             _ => match self.while_waiting(true, |el| el.first_tried(|el| { el.leaves = true; el.check(i, t, d) }))? {
                 Ok(x) => return Ok(x),
@@ -1313,12 +1313,13 @@ impl<'a> Elab<'a, '_> {
         if matches!(self.ast[i].kind, X::Hole(None)) || self.a.unsolved(t)? != 0 { self.argument(i, (t, rest.into()), d) } else { self.check(i, t, d) }
     }
 
-    /// Whether this is a number of a type that something else has to tell.
-    /// It is one of `Nat` if nothing does.
-    fn is_open_number(&mut self, i: Index, t: E, d: usize) -> Result<bool> {
+    /// Whether this is a number, or `[a, b]`, of a type that something else has
+    /// to tell. It is one of `Nat`, or a list, if nothing does.
+    fn is_open_literal(&mut self, i: Index, t: E, d: usize) -> Result<bool> {
         // Looking for a name imports it, so that comes last.
         let others = |el: &Self| el.has_declared() || el.module.library(operators::HOME, "Operator::Literal").is_some();
-        if !self.only_numbers(i) || !others(self) { return Ok(false) }
+        let open = if self.only_numbers(i) { others(self) } else { self.only_listed(i) && self.others_from_lists() };
+        if !open { return Ok(false) }
         let t = self.a.whnf(self.module, t, d)?;
         Ok(self.a.open_head(t))
     }
@@ -1524,7 +1525,7 @@ impl<'a> Elab<'a, '_> {
                     (X::Hole(_), _) => 5,
                     (X::Lambda(ps, _), _) if self.awaits_domain(ps, ty, d)? => 3,
                     _ if self.a.unsolved(ty)? == 0 => 0,
-                    _ if self.is_open_number(source, ty, d)? => 2,
+                    _ if self.is_open_literal(source, ty, d)? => 2,
                     _ => 1,
                 };
                 best = best.min((rank, i));
@@ -2034,7 +2035,7 @@ impl<'a> Elab<'a, '_> {
         let (a, x, l) = if let Some(i) = carrier {
             let (a, l) = self.ty(i, d)?;
             (a, self.check(x, a, d)?, l)
-        } else if (self.only_numbers(x) && !self.only_numbers(y) || self.only_listed(x) && !self.only_listed(y)) && let Ok((y, a)) = self.tried(|el| el.infer(y, d))? {
+        } else if self.second_tells(x, y) && let Ok((y, a)) = self.tried(|el| el.infer(y, d))? {
             let x = self.check(x, a, d)?;
             let level = self.carrier_level(a, d)?;
             return Ok((self.a.put(Id(a, x, y))?, self.a.put(Sort(level))?));
