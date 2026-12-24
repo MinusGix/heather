@@ -83,7 +83,7 @@ impl Module {
     /// code of it. An import brings its own rows.
     pub(super) fn mark_spec(&mut self, ast: &s::Ast<'_>, root: s::DeclId) -> Result<()> {
         let s::Item::Fn(h, ..) = &ast[root].kind.item else { return Ok(()) };
-        if self.importing || Self::modifier(ast, root) != Some("spec") { return Ok(()) }
+        if Self::modifier(ast, root) != Some("spec") { return Ok(()) }
         let head = self.qualified(ast[h.name.kind]);
         let decl_id = self.resolve_global(&head, "expected the `spec fn`")?;
         self.registrations.spec.push(decl_id);

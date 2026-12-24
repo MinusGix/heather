@@ -154,7 +154,7 @@ fn algebra_bounds() {
 
 #[test]
 fn lazy_bound_signature_and_registry() {
-    use heather_elab_v2_arena::{Access, Form, Imports, RegistryDelta};
+    use heather_elab_v2_arena::{Access, BlockForm, Form, Imports, RegistryDelta};
     // The class takes the first three slots, then the instance.
     struct Offer;
     impl Imports for Offer {
@@ -174,17 +174,17 @@ fn lazy_bound_signature_and_registry() {
     assert_eq!(registry.instances.len(), 1);
     assert_eq!(registry.instances[0].class_sym, "Default");
 
-    // Mirror K1DB's compact import path. The class is replayed from source.
-    // The function has its original header labels. The instance comes later.
+    // Import them as a module does. The class and the function have what their
+    // syntax says, and the instance comes later.
     let mut client = Module::default();
     client.expect("client", vec![(0, "base".into())], 5, std::sync::Arc::new(Offer));
-    client.import_source(0, "base", |_| Access::Open, &mut parse_file(base), drop).unwrap();
+    let ast = parse_file(base);
+    client.import_block(0, &BlockForm::of(&ast, "", ast.roots[0]), &rows[0], |_| None, &mut Ok).unwrap();
     let ast = parse_file(function);
     let heather_syntax_v2::Item::Fn(h, ..) = &ast[ast.roots[0]].kind.item else { panic!() };
     let params: Vec<_> = h.params.iter().map(|p| (p.kind.mode, ast[p.kind.name.kind].into())).collect();
     let term = |client: &mut Module, slot, name: &str, d: &Decl, form: Form| {
-        let Decl::Def { univ_params, ty, body, .. } = d else { panic!() };
-        client.import_term(slot, name, &form, |db| Ok((*univ_params, k1_arena::check::Decl::Def(db.import(ty)?, db.import(body)?)))).unwrap();
+        client.import_term(slot, name, &form, None, &wire::encode(std::slice::from_ref(d)).unwrap(), &mut Ok).unwrap();
     };
     term(&mut client, 4, "fallback", &rows[2], Form { params, generic: 1, ..Form::default() });
     client.begin();

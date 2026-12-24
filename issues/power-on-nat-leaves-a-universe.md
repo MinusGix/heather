@@ -36,7 +36,7 @@ import self::a;
 theorem wrong: 0 = 1 { ?g }
 ```
 
-Checking `b` says "unsolved universe" at `even` in `a.hthr`. The hole is never shown: any error in `b` becomes this one, since the module is then elaborated again with all its imports (`compile_full` in `crates/k1-modules/src/lib.rs`), and that is where the open universe is refused. It can also fail for a `b` without an error, when the first way of loading its imports doesn't do. Checking `rsa.hthr`, `order.hthr` and `field.hthr` of `lib/std/number` with an empty cache failed so, before they imported the instance.
+Until 2026-12-24, checking `b` said "unsolved universe" at `even` in `a.hthr` and never showed the hole, since after any error the imports were elaborated again. They no longer are ([[loading-on-demand-misses-facts]]), so `b` shows its hole, and `even(1)` can be used. Before that, checking `rsa.hthr`, `order.hthr` and `field.hthr` of `lib/std/number` with an empty cache failed so, before they imported the instance.
 
 Importing `std::algebra::ring::naturals`, which has the instance, avoids it. `lib/std/number/integers.hthr` does, and that is right there anyway.
 

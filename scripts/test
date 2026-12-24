@@ -119,6 +119,11 @@ if [[ $scope == full || $scope == checks ]]; then
   library=
   cat "$library_log"
   if (( library_status != 0 )); then exit "$library_status"; fi
+  # See `Segment::restarts` in crates/k1-modules.
+  if grep 'start over' "$library_log"; then
+    echo 'A module was elaborated twice, because it needed an import that has to be there from the start.'
+    exit 1
+  fi
   step=
   if [[ $scope == checks ]]; then
     cat "$lint_log"

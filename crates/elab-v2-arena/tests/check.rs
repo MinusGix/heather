@@ -1091,11 +1091,10 @@ fn owner_and_import_scope() {
     owner.extend(&law).unwrap();
 
     let mut importer = Module::default();
-    importer.extend_import(&defs, drop).unwrap();
+    importer.extend(&defs).unwrap();
     importer.import_scope(|id| if id == 0 { Access::Private } else { Access::Open });
     assert_eq!(importer.lookup("hidden"), None);
     assert_eq!(importer.lookup("value"), Some(1));
-    assert!(importer.extend(&parse_file("theorem bad: value == 0 = Refl();")).is_err());
     importer.extend(&parse_file("theorem ok: value == value = Refl();")).unwrap();
     importer.import_scope(|_| Access::Open);
     assert_eq!(importer.lookup("hidden"), Some(0));

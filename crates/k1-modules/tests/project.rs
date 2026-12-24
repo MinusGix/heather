@@ -166,7 +166,7 @@ fn k1db_rows_and_wrong_source_recovery() {
     let bytes = fs::read(path).unwrap();
     let db = heather_k1_store::Segment::open(&bytes).unwrap();
     assert_eq!(db.len(), 3);
-    assert_eq!(db.get(0).unwrap().interface().unwrap().len(), 32);
+    assert_eq!(db.get(0).unwrap().interface().unwrap().len(), 36);
     assert!(db.get(1).unwrap().body().unwrap().is_empty());
     assert!(!db.get(2).unwrap().body().unwrap().is_empty());
 
@@ -681,9 +681,9 @@ fn tactic_cache_rejects_corrupt_counts() {
         let mut header = rows[0].interface.to_vec();
         match case {
             0 => {
-                // After the key and first offset comes the producer width.
-                assert_eq!(header[36], 59);
-                header[36] -= 1;
+                // After the key, a count and the first offset comes the producer width.
+                assert_eq!(header[40], 59);
+                header[40] -= 1;
                 rows[0].interface = &header;
             }
             1 => { rows.remove(2); }
@@ -1157,7 +1157,7 @@ fn inline_arithmetic_and_specialized_universes_replay() {
 }
 
 #[test]
-fn transferred_prefix_matches_replay_from_disk() {
+fn an_import_from_disk_gives_the_same_bytes() {
     let cache = Cache::new();
     let sources = [
         ("a", "axiom small(T: Sort, x: T): x == x;
@@ -1616,16 +1616,41 @@ fn facts_about_a_field_are_loaded() {
     b.verify_project_k1(FUEL).unwrap();
 }
 
-// A declaration with a default argument is elaborated from its source, so it
-// can't come late. One restart has to be enough for it.
+// A default can mention what its importer doesn't see, or names otherwise.
 #[test]
-fn late_defaults_restart_once() {
+fn defaults_come_from_their_own_module() {
     let cache = Cache::new();
-    let base = "struct Key { n: Nat } fn Key::plus(k: Key, by: Nat := 0) -> Nat { k.n }";
-    let app = "import base; fn first -> Nat { 1 } fn get(k: Key) -> Nat { k.plus() }";
+    let base = "priv fn start -> Nat { 0 }
+        struct Key { n: Nat }
+        fn Key::plus(k: Key, by: Nat := start) -> Nat { by }
+        class Size<A> { size: A -> Nat }
+        fn sized<A: Size>(x: A, n: Nat := A.size(x)) -> Nat { n }
+        theorem same(k: Key, n: Nat := k.n): n == n { Refl() }
+        struct Pair2 { a: Nat, b: Nat := a }";
+    let app = "import base; fn start -> Nat { 1 }
+        instance Size<Key> { size := |k: Key| k.n }
+        fn get(k: Key) -> Nat { k.plus() }
+        theorem zero(k: Key): get(k) == k.plus() = Refl();
+        theorem own(k: Key): sized(k) == k.n = Refl();
+        theorem field(k: Key): k.n == k.n { same(k) }
+        fn pair -> Pair2 { Pair2 { a: 2 } }
+        theorem second: pair.b == 2 = Refl();";
     build(&cache.0, &[("base", base)]).unwrap();
     let b = build(&cache.0, &[("base", base), ("app", app)]).unwrap();
-    assert_eq!(b.modules["app"].restarts, 1);
+    assert_eq!(b.modules["app"].restarts, 0);
+    b.verify_project_k1(FUEL).unwrap();
+}
+
+// After a function with a measure come its equations, which are called alike.
+#[test]
+fn measured_functions_keep_their_parameters() {
+    let cache = Cache::new();
+    let base = "fn count<A>(x: A, n: Nat) -> Nat decreases n { match n { Zero => 0, Succ(k) => count(x, k) } }";
+    let app = "import base; theorem none<A>(x: A): count(x, 0) == 0 = Refl();
+        theorem step<A>(x: A, k: Nat): count(x, Succ(k)) == count(x, k) = count_eq(x, Succ(k));";
+    build(&cache.0, &[("base", base)]).unwrap();
+    let b = build(&cache.0, &[("base", base), ("app", app)]).unwrap();
+    assert_eq!(b.modules["app"].restarts, 0);
     b.verify_project_k1(FUEL).unwrap();
 }
 
