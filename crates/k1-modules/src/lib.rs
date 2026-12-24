@@ -875,9 +875,9 @@ fn canonical_hash(slots: &[Symbol],
     Ok(digest(&bytes))
 }
 
-/// Part of every key in the cache. It changes when the elaborator may
-/// produce something else for the same text.
-const KEY: &[u8] = b"K1DB/modules11/goals-speed-1";
+/// Part of every key in the cache: a hash of the checker's own sources, which
+/// `build.rs` computes. So a change to them never meets old results.
+const KEY: &[u8] = env!("CACHE_KEY").as_bytes();
 
 /// The files of a project. Each is parsed when it is first needed.
 struct Project<'a>(BTreeMap<String, File<'a>>);

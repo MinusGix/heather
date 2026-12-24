@@ -1,7 +1,7 @@
 # Why checking the library costs what it does
 
 What makes `lib/std`, `lib/x86` and `lib/native` expensive to check, apart from
-slow code in the checker, and five proposals. Nothing here is built. The
+slow code in the checker, and five proposals. Only the fifth is built. The
 question behind each one was whether the work should exist at all.
 
 Measured on 2026-12-24 at `a21021ce8`, on a cloud machine with four cores and no
@@ -18,9 +18,9 @@ cache, and vary by about 10%. What was sped up before is in
 | 2 | Replace a few dozen proofs by general lemmas | native −62% kernel steps, −25% CPU time; x86 −13% elaborator steps, −14% CPU time | already written, as a [patch](structural-costs-proofs.patch) |
 | 3 | `ground`: try without unfolding first, and don't multiply independent cases | not built. `ground` is 26% of x86 | a change to the tactic |
 | 4 | Let `omega` know signs, sizes and extension of words | not built. It shortens the lemmas of 2 and avoids proofs per bit | lemmas in `std` |
-| 5 | Compute the cache key from the sources | no time. Rules out a kind of mistake | a build script, later a list of tactics for each result |
+| 5 | Compute the cache key from the sources | no time. Rules out a kind of mistake | **built** |
 
-I'd start with 2 and 5, then 1. Proposals 1 and 2 were not measured together. I
+I'd start with 2, then 1. Proposals 1 and 2 were not measured together. I
 expect most of both gains to add up, since they concern different work.
 
 ## Where the time goes
@@ -242,17 +242,14 @@ much more work, and only shifts and carries would gain.
 
 ## 5. The cache key
 
-**What would it cost to compute it?** Almost nothing while running or building. The
-sources that decide a result are the crates `k1`, `k1-arena`, `k1-omega`, `k1-derive`,
-`k1-tactics`, `sat`, `syntax-v2`, `elab-v2-arena` and `k1-modules`, 2.3 MB. A build script
-hashes them in about 7 ms.
+**Built.** `crates/k1-modules/README.md` says what it covers. Hashing 5 MB of sources takes
+0.16 s when building, and nothing when checking.
 
 The price is that every change to them empties the cache, even one that alters no
 result. In the history that I have, 122 commits touch these crates, and 40 of them
-change the key by hand. So it would be emptied three times as often. Refilling it takes about
+changed the key by hand. So it is emptied about three times as often. Refilling it takes about
 45 s for std, x86 and native on four cores. That seems a fair price for never again
-seeing old results hide a mistake. Hashing the sources without comments and
-blank lines would avoid some of it.
+seeing old results hide a mistake.
 
 **Could it be finer?** Yes, but it helps less than it seems:
 
@@ -270,8 +267,8 @@ where none is written.
 
 But only 16 of the 122 commits touch nothing but tactics. The other 106 change
 the elaborator, the kernel, the parser or the modules, and those decide every
-result. And a tactic that a list forgets brings back the old mistake. So I'd do
-the simple key now, and the finer one only if tactics are what people change most.
+result. And a tactic that a list forgets brings back the old mistake. So
+only the simple key is built. The finer one would pay off if tactics were what people change most.
 
 ## Tried, and not worth it
 
@@ -297,5 +294,4 @@ have no good proposal for it.
     *Yes, but only after 81*, so that the gain is measured on what is left.
 83. **Words.** Should the new facts and lemmas go into `std/data/bitvec` now, or wait
     for the spelling pass over `lib/`? *I'd wait, and keep them in native until then.*
-84. **Cache key.** Is it fine that any change to the crates above empties the cache,
-    about 45 s each time? *I'd say yes.*
+84. **Cache key.** Decided: any change to the checker's sources empties the cache.
