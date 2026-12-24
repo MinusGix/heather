@@ -80,7 +80,7 @@ namespace Native {
     }
 
     // Then the jump, which changes only where the thread is.
-    theorem jumps(own: Rights, sound: Rights::Sound(own), v: View, la, by_, yes: Linear, c: Cond, at_: v.rip = la, there: Lines(own, la, lines_of([Asm::jcc(c, by_)])), goes: BitVec::add(past_lines(la, lines_of([Asm::jcc(c, by_)])), by_) = yes, low: Low(yes), { Q: Views }, next: Eventually(own, Q, View::at(v, way(Cond::holds(v.flags, c), yes, past_lines(la, lines_of([Asm::jcc(c, by_)])))))): Eventually(own, Q, v) {
+    theorem jumps(own: Rights, sound: Rights::Sound(own), v: View, la, by_, yes: Linear, c: Cond, at_: v.rip = la, there: Lines(own, la, lines_of([Asm::jcc(c, by_)])), goes: past_lines(la, lines_of([Asm::jcc(c, by_)])) + by_ = yes, low: Low(yes), { Q: Views }, next: Eventually(own, Q, View::at(v, way(Cond::holds(v.flags, c), yes, past_lines(la, lines_of([Asm::jcc(c, by_)])))))): Eventually(own, Q, v) {
         let line := line_of(Asm::jcc(c, by_));
         let pc := past_line(v.rip, line.bytes);
         have after: pc = past_lines(la, [line]) := map_eq(λ(a: Linear) => past_line(a, line.bytes), _, _, at_);
@@ -94,7 +94,7 @@ namespace Native {
     }
 
     // Both. The thread is behind them, or at `yes` if the register is too small.
-    theorem compare_and_jump(own: Rights, sound: Rights::Sound(own), v: View, la: Linear, g: Pair<Gpr, Nat>, x: Bits(64), one: (g.fst = Gpr::rdi) ∨ (g.fst = Gpr::rdx), is_: Gprs::get(v.gpr, g.fst) = Some(x), by_, yes: Linear, at_: v.rip = la, there: Lines(own, la, lines_of([Asm::cmpImm(Size::b64, g.fst, g.snd)])), then: Lines(own, past_lines(la, lines_of([Asm::cmpImm(Size::b64, g.fst, g.snd)])), lines_of([Asm::jcc(Cond::below, by_)])), goes: BitVec::add(past_lines(past_lines(la, lines_of([Asm::cmpImm(Size::b64, g.fst, g.snd)])), lines_of([Asm::jcc(Cond::below, by_)])), by_) = yes, low: Low(yes)): Eventually(own, λ w => Pair<OnlyFlags(v, w), w.rip = way(blt(Bits::toNat(x), Bits::toNat(BitVec::ofNat(g.snd, n := 64))), yes, past_lines(past_lines(la, lines_of([Asm::cmpImm(Size::b64, g.fst, g.snd)])), lines_of([Asm::jcc(Cond::below, by_)])))>, v) {
+    theorem compare_and_jump(own: Rights, sound: Rights::Sound(own), v: View, la: Linear, g: Pair<Gpr, Nat>, x: Bits(64), one: (g.fst = Gpr::rdi) ∨ (g.fst = Gpr::rdx), is_: Gprs::get(v.gpr, g.fst) = Some(x), by_, yes: Linear, at_: v.rip = la, there: Lines(own, la, lines_of([Asm::cmpImm(Size::b64, g.fst, g.snd)])), then: Lines(own, past_lines(la, lines_of([Asm::cmpImm(Size::b64, g.fst, g.snd)])), lines_of([Asm::jcc(Cond::below, by_)])), goes: past_lines(past_lines(la, lines_of([Asm::cmpImm(Size::b64, g.fst, g.snd)])), lines_of([Asm::jcc(Cond::below, by_)])) + by_ = yes, low: Low(yes)): Eventually(own, λ w => Pair<OnlyFlags(v, w), w.rip = way(blt(Bits::toNat(x), Bits::toNat(BitVec::ofNat(g.snd, n := 64))), yes, past_lines(past_lines(la, lines_of([Asm::cmpImm(Size::b64, g.fst, g.snd)])), lines_of([Asm::jcc(Cond::below, by_)])))>, v) {
         let next := past_lines(la, lines_of([Asm::cmpImm(Size::b64, g.fst, g.snd)]));
         let behind := past_lines(next, lines_of([Asm::jcc(Cond::below, by_)]));
         Eventually::then(compares(own, sound, v, la, g.fst, x, one, is_, g.snd, at_, there), λ w h => jumps(own, sound, w, next, by_, yes, Cond::below, h.rip, then, goes, low, Eventually::now(_, (OnlyFlags::mk(h.same.regs, h.same.mem, h.same.kept, h.same.vec, h.same.up), map_eq(λ(b: Bool) => way(b, yes, behind), _, _, h.below)))))

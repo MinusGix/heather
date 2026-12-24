@@ -86,6 +86,14 @@ A *fast kernel* checks everything that you write. A *small kernel* is written to
 | **290** | The compiler will do a loop over bytes 32 at a time where it can prove that this is the same. Where it can't, as in a hash, the output has a line: `hash: one word at a time: there is no instance of CommMonoid<u64>(mixed)`. Is that enough, or should one be able to say in the source that a loop must be fast? | The line is enough. Whoever needs it writes `Lanes::fold_list(32, …)`, which always goes 32 at a time. So the language gets no new word | |
 | **302** | A `rule theorem` is a theorem that the optimizer may use: `x - (x & y) == x & (x ⊕ y)`. If a file has such rules, does everybody who imports it get them? Then an import can change which code is made, and never what it returns | Yes. The other way is a list in `heather.toml`, which people would forget | |
 
+**A model of the processor** says about how long code takes, so that the compiler can choose. It says why a binary search should do without a jump (52 cycles in place of 214), and a merge of two lists shouldn't (11 in place of 3). [The page](native/processor-model-design.md) has both examples from start to end.
+
+| | Question | Recommended | Waits |
+| --- | --- | --- | --- |
+| **306** | Which processor does the compiler choose for? They differ: a choice without a jump takes one cycle on some, and two on others | Intel's Golden Cove, since it is the one that we can measure. Always the same, wherever one compiles, and a project can name another. Never the machine that compiles, or the same source would give other code on another computer | The optimizer's first use of the model |
+| **307** | How does the compiler know how often a jump is guessed wrong? It doesn't see the data | From the loop: 50 of 100 if each round halves what is left, and 10 otherwise. `Native::unguessable` stays for whoever knows better. Counting it in a real run only comes later, if these aren't enough | The same |
+| **308** | How sure must the model be, before the compiler does something unusual? It is off by 18% on average | A fifth faster in the model. The report says about how many cycles both ways take, and what would change the decision: "faster without a jump if more than 40 of 100 guesses are wrong" | The same |
+
 ### How much work a program does
 
 A theorem can say how long a compiled program takes at most, such as `(13 * n + 8) * n + 1` operations for insertion sort. For loops that count up, Heather finds the number by itself. The number belongs to the compiled code, so it changes with the compiler.
@@ -180,7 +188,7 @@ A number mod `2^255 - 19` is too long for one word, so a program keeps it in fiv
 | **69** | May four small syntax ideas be closed? They are `x \|> f`, `Result<T, enum EOF \| Unexpected(Char)>`, `type WellFormed(d: D) = …` and `instance Default<Nat> ⟨0⟩` | Yes | |
 | **419** | `f(a = b)` gives the parameter `a` a value. A proposition as an argument is `f((a = b))`. Is that fine? | Yes. The message says so when one forgets it | |
 | **420** | Does `let { a, b } := x` come back? It takes the fields `a` and `b` out of `x`. The parser knows more forms that are [refused today](../issues/unread-syntax-to-restore.md) | This one yes. The others go from the parser, unless somebody misses them | |
-| **428** | `if x < y` needs a way to find out. On ℝ there is none, so `<A: Order>` alone isn't enough, and one writes `<A: Compare>`. Minus: "I don't like assuming decidability if we don't have to. But also want to make so things can casually compile if they can." | *A function asks for what its body tests, by itself.* One writes `fn larger<A: Order>(x, y: A) → A { if x < y { y } else { x } }`. Heather adds "`<` can be tested on `A`", shows it in the signature and in the docs, and whoever calls it with a type where nothing decides it gets the error there. A function that tests nothing assumes nothing. By hand, `<A: Order + TestLt>` [works today](../examples/compiler-sketch/asks_for_a_test.hthr). `Compare` can stay as a short name for all tests of an order | |
+| **428** | `if x < y` needs a way to find out, and on ℝ there is none. How does a function say that it needs one? Minus: "I don't like assuming decidability if we don't have to", and "I don't like it depending on body casually" | The signature says it, with one notion for every relation: `fn larger<A: Order + Decidable(<)>(x, y: A) → A`. `Compare` is the short word for all tests of an order. Whoever forgets it is told which word to add, and the editor adds it. [Five cases](../examples/compiler-sketch/asks_for_a_test.hthr), which check with a longer spelling. `DecidableRel` and the tests in `Compare` become this one notion | How `Decidable(<)` is written |
 
 ### Tools and tests
 

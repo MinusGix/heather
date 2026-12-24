@@ -31,6 +31,7 @@ Compiler:
 - [How a value is kept in machine words](native/representations-design.md): a proposal for libraries that choose another way, such as a null pointer for `None`.
 - [Compilation in Heather](compilation-vision.md): the settled principles of native compilation.
 - [Arithmetic mod a large prime](native/field-arithmetic-design.md): a proposal for `2^255 - 19` and `2^130 - 5` on limbs. The multiplication is proved.
+- [A model of the processor](native/processor-model-design.md): how the compiler can know whether a jump or a choice is faster, what a theorem about cycles would say, how far the model is from the processor, and where it is wrong.
 - [ARM](native/arm-design.md): a proposal for where the model of the processor comes from, what of the compiler stays the same, and how to test without an ARM machine. One page.
 - [Adopting Rattle's x86 model](native/rattle-x86-model-design.md) says why the compiler is proved against that machine model, and the order of work.
 - [The x86 model in `lib/x86`](native/rattle-x86-port.md) lists what is translated, every difference from upstream, and how it is compared with Rattle's Lean model.

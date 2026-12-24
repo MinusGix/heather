@@ -1216,8 +1216,7 @@ useful in itself: its exception is exactly the test to put in front of the fast 
 e-graph can be proved optimal for the model, with one known limit: when forms share parts, finding the
 optimum is hard, and we settle for good.
 
-**The earlier processor model comes back (agreed).** [It](performance-models-design.md) described ports, latencies and dependencies
-for real processors, and it was good. It returns as one such model as soon as part D gives it instructions to look at (§16).
+**The earlier processor model comes back (agreed).** [The new one](processor-model-design.md) is built, and compared with the programs of the race. The optimizer doesn't ask it yet.
 
 ## 10. Registers, stack and instructions
 
@@ -2023,8 +2022,8 @@ A command that compiles has to print `Target::assumed`, one line that names the 
 
 ### The processor model
 
-Nothing here is guided by a model yet. The choices are fixed ones that are good on every processor since 2013 or so. [The tables from
-LLVM](../../profiles/llvm) and [the earlier model](performance-models-design.md) are ready to use, and there are three places for them:
+Nothing here is guided by a model yet. The choices are fixed ones that are good on every processor since 2013 or so. [The model](processor-model-design.md) and [the tables from
+LLVM](../../profiles/llvm) are ready to use, and there are three places for them:
 
 1. **Between equal forms of one operation.** Each is a pair of instructions and a small proof, such as `lea`, `add` or `imul` for a multiplication by 5.
    The model names the cheaper one. Such a choice sees a few instructions, so latency and size are enough.
@@ -2604,7 +2603,7 @@ and measure against.
 | Register choice as a suggestion that is tested | [register allocation](native-register-allocation-design.md) |
 | Success as part of the claim | [proving the compiler](proving-the-compiler-design.md) |
 | The ownership rules, the invariant, and the bugs found | [ownership design](../language/ownership-design.md) |
-| The processor cost model | [performance models](performance-models-design.md) |
+| The processor cost model | [a model of the processor](processor-model-design.md) |
 | Separation of a type from its layout | [data representations](datarepr-design.md) |
 
 | Leave behind | Why |

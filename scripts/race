@@ -12,7 +12,7 @@
 
 bench/README.md says how to read the results, and how to add a program.
 """
-import argparse, concurrent.futures as futures, datetime, fcntl, hashlib, json, math, os, re, shutil, subprocess, sys, time, tomllib
+import argparse, concurrent.futures as futures, datetime, fcntl, hashlib, json, math, os, re, shutil, statistics, subprocess, sys, time, tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -165,7 +165,7 @@ def count(exe, symbol, at):
         elif name and (m := re.match(r"\s*([0-9a-f]+):\s+(.*?)\s*(#.*)?$", line)): functions[name].append((int(m[1], 16), re.sub(r"\s+", " ", m[2])))
     # `run` and what the driver does aren't the program's.
     ran = {f: sum(times.get(a, 0) for a, _ in code) for f, code in functions.items()}
-    own = {f: n for f, n in ran.items() if n and f not in ("main", "run", "stopped", "count") and not f.startswith("__restore")}
+    own = {f: n for f, n in ran.items() if n and f not in ("main", "run", "stopped", "stopping", "count") and not f.startswith("__restore")}
     found = {"items": int(items), "all": sum(own.values()) + int(elsewhere), "others": {f: n for f, n in own.items() if f not in parts(symbol)},
              "start": hex(functions[symbol][0][0])[2:],
              "listing": [(hex(a)[2:], text, times.get(a, 0)) for part in parts(symbol) for a, text in functions.get(part, [])]}
@@ -180,7 +180,7 @@ def timed(exe, cpu, ms):
     for line in sh("taskset", "-c", cpu, exe, "time", ms).splitlines():
         w = line.split()
         chain = (int(w[11]) + int(w[12])) / 2 / 4096
-        found.append((int(w[1]), int(w[7]) / int(w[3]) / chain, int(w[9]) / int(w[3]) / chain))
+        found.append((int(w[1]), int(w[7]) / int(w[3]) / chain, int(w[9]) / int(w[3]) / chain, int(w[3])))
     return found
 
 
@@ -244,9 +244,13 @@ def main():
         found[p] = {"form": built[p][1], "refused": {f: forms[f]["said"] for f in chosen[p]["forms"] if not forms[f]["ok"]}, "versions": {}}
         for v in built[p][0]:
             c, t = counts[p, v], times[p, v]
-            sizes = [{"size": r[0][0], "cycles": min(x[1] for x in r), "worst": max(x[1] for x in r), "half": min(x[2] for x in r)} for r in zip(*t)]
+            sizes = [{"size": r[0][0], "items": r[0][3], "cycles": min(x[1] for x in r), "worst": max(x[1] for x in r), "half": min(x[2] for x in r)} for r in zip(*t)]
             found[p]["versions"][v] = {"instructions": c["all"] / c["items"], "bytes": code_size(built[p][0][v]), "sizes": sizes, "counts": c}
     show(found)
+    # For `scripts/clock`, which compares its model with this run.
+    last = OUT / "last.json"
+    before = json.loads(last.read_text())["programs"] if last.exists() else {}
+    last.write_text(json.dumps({"programs": {p: found.get(p) or before[p] for p in programs if p in found or p in before}}))
     if not args.programs and not also: write(programs, found)
 
 
@@ -336,25 +340,30 @@ def write(programs, found):
              "processor": f"{cpu['model name']}, family {cpu['cpu family']} model {cpu['model']}, {JOBS} processors",
              "compilers": f"{sh('gcc', '--version').splitlines()[0]}, {sh('rustc', '--version').strip()}"}
     compiled = {p: f for p, f in found.items() if "heather" in f["versions"]}
-    slower = {p: speed(f, "heather") / speed(f, "gcc") for p, f in compiled.items()}
-    middle = 2 ** (sum(math.log2(r) for r in slower.values()) / len(slower)) if slower else 0
+    # Next to gcc -O2, and to all that gcc can do with this processor. The average is a geometric mean.
+    slower = {mark: {p: speed(f, "heather") / speed(f, mark) for p, f in compiled.items()} for mark in ("gcc", "gccv")}
+    middle = {mark: 2 ** (sum(map(math.log2, r.values())) / len(r)) if r else 0 for mark, r in slower.items()}
+    half = {mark: statistics.median(r.values()) if r else 0 for mark, r in slower.items()}
+    far = sum(not 0.5 < r < 2 for r in slower["gcc"].values())
     facts = f"{about['date']}, commit {about['commit']}  \n{about['processor']}  \n{about['compilers']}\n"
     rows = []
     for p, f in found.items():
         cells = [f"{speed(f, v):.2f}" if v in f["versions"] else "" for v in NAMES]
         reason = ("" if p in compiled else "**refused**: ") + programs[p].get("why", "nobody has looked into this one yet").split(". ")[0].rstrip(".")
-        rows.append(f"| [{p}]({p}.md) | {programs[p]['item']} | {' | '.join(cells)} | {'**%.1f**' % slower[p] if p in slower else ''} | {reason} |")
+        rows.append(f"| [{p}]({p}.md) | {programs[p]['item']} | {' | '.join(cells)} | {' | '.join('**%.1f**' % r[p] if p in r else '' for r in slower.values())} | {reason} |")
     (RESULTS / "README.md").write_text(f"""# Heather's compiler next to C and Rust
 
 Written by `scripts/race`. [How to read it](../README.md), and [what would help most](../what-would-help.md).
 
 {facts}
-{len(compiled)} of {len(found)} programs compile. In the middle, their code takes {middle:.1f} times as long as that of `gcc -O2`.
+{len(compiled)} of {len(found)} programs compile. In the middle, their code takes {half['gcc']:.1f} times as long as that of `gcc -O2`, and
+{half['gccv']:.1f} times as long as that of `gcc -O3 -march=native`, which uses vectors. On average it is {middle['gcc']:.2f} and {middle['gccv']:.2f}.
+A few programs move the average a lot: {far} are at least twice as fast or slow as `gcc -O2`.
 
 The numbers are cycles for one item, with data that fits in the first cache. A page for each program has the larger sizes and the machine code.
 
-| program | an item is a | Heather | gcc -O2 | gcc -O3 native | rustc -O | Heather ÷ gcc -O2 | why |
-|---|---|--:|--:|--:|--:|--:|---|
+| program | an item is a | Heather | gcc -O2 | gcc -O3 native | rustc -O | Heather ÷ gcc -O2 | ÷ gcc -O3 native | why |
+|---|---|--:|--:|--:|--:|--:|--:|---|
 """ + "\n".join(rows) + "\n")
     for p, f in found.items(): (RESULTS / f"{p}.md").write_text(page(p, programs[p], f, facts))
     last = json.loads((RESULTS / "results.json").read_text())["programs"] if (RESULTS / "results.json").exists() else {}
@@ -362,8 +371,8 @@ The numbers are cycles for one item, with data that fits in the first cache. A p
     kept = {p: {**f, "versions": {v: {k: x for k, x in r.items() if k != "counts"} for v, r in f["versions"].items()}} for p, f in found.items()}
     (RESULTS / "results.json").write_text(json.dumps({**about, "programs": kept}, indent=1, ensure_ascii=False) + "\n")
     history = RESULTS / "history.md"
-    if not history.exists(): history.write_text("# Each full run\n\n| date | commit | processor | programs that compile | Heather ÷ gcc -O2, in the middle | instructions for one item, where they changed |\n|---|---|---|--:|--:|---|\n")
-    with history.open("a") as out: out.write(f"| {about['date']} | {commit} | {about['processor']} | {len(compiled)} of {len(found)} | {middle:.2f} | {changed} |\n")
+    if not history.exists(): history.write_text("# Each full run\n\n| date | commit | processor | programs that compile | Heather ÷ gcc -O2, on average | ÷ gcc -O3 -march=native | instructions for one item, where they changed |\n|---|---|---|--:|--:|--:|---|\n")
+    with history.open("a") as out: out.write(f"| {about['date']} | {commit} | {about['processor']} | {len(compiled)} of {len(found)} | {middle['gcc']:.2f} | {middle['gccv']:.2f} | {changed} |\n")
     print(f"\nchanged since the last run: {changed}\nwrote {(RESULTS / 'README.md').relative_to(ROOT)}")
 
 
@@ -425,4 +434,4 @@ def listing(counts):
 def often(n): return "" if n == 0 else "·" if n < 0.005 else f"{n:.2f}"
 
 
-main()
+if __name__ == "__main__": main()
