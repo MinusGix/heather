@@ -339,7 +339,7 @@ Other things that exist twice are listed in [[classes-made-twice]].
 
 | Remark | What to do | State |
 |---|---|---|
-| How are errors done, as in Rust? | `Result` and `?`, also for `write` and `print`. "We don't want panics. Result. Println should give result too." | decided, [the design](../language/outside-world-design.md#16-a-write-says-whether-it-worked), [[question-mark-leaves-early]], [[defer-and-results-that-nobody-looks-at]] |
+| How are errors done, as in Rust? | `Result` and `?`, also for `write` and `print`. "We don't want panics. Result. Println should give result too." | `?` works, and `return`, `break` and `continue` ([proof guide](../proof-guide.md#leaving-early)). `write` and `print`: [the design](../language/outside-world-design.md#16-a-write-says-whether-it-worked), [[question-mark-leaves-early]], [[defer-and-results-that-nobody-looks-at]] |
 | `complain` asks for format strings | `f"cat: {name}: {why}\n"`, in the program and in the theorem | approved, [[format-strings]] |
 | `show` and `one` are questionable names | One function, `print_file`, that returns a `Result`. Then `cat` is a loop with one `match` | done |
 | `map(files, shown)` | `files.flat_map(λ file => file.text)`. For `map` alone, `files.map(shown)` comes with the list pass, [[names-into-namespaces]] | done |

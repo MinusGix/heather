@@ -127,7 +127,7 @@ fn local_and_dictionary_bind() {
 fn bad_bindings() {
     let mut m = Module::default();
     let e = m.extend(&parse_file("fn bad -> Nat { let x <- 1; x }")).unwrap_err();
-    assert!(e.message.contains("missing bind"), "{e:?}");
+    assert!(e.message.starts_with("`<-` needs `Nat::bind`, and there is none."), "{e:?}");
     m.extend(&parse_file(OPTION)).unwrap();
     for body in ["let x <- 1; pure(x)", "if let Some(y) = pure(1) { pure(y) } else { pure(y) }"] {
         let src = format!("fn bad -> Option<Nat> {{ {body} }}");

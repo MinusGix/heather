@@ -35,7 +35,9 @@ FUNCTIONS = {("std.List", "map"): "List::map", ("std.List", "foldr"): "List::fol
              ("std.List", "reverse"): "List::reverse", ("X86.Std.Nat", "log2"): "Nat::log2",
              ("X86.Std.Nat", "sqrt"): "Nat::sqrt", ("Prim.Native.Nat", "bit_xor"): "Nat::xor",
              ("X86.Std.Fin", "first"): "Fin::first", ("X86.Std.Fin", "succ"): "Fin::succ",
-             ("X86.Std.Empty", "«elim»"): "Bottom::elim"}
+             ("X86.Std.Empty", "«elim»"): "Bottom::elim", ("X86.Std.Option", "bind"): "Option::bind"}
+# Not translated from a module that is, since std has the same function.
+IN_LIBRARY = {("X86.Std.Option", "bind")}
 # The comment on what we wrote ourselves.
 OURS = "By hand."
 # Left out: a proof that needs functions to be equal when their values are.
@@ -289,7 +291,7 @@ class Closure:
             todo.append(world.source(module).by_name[name])
         while todo:
             d = todo.pop()
-            if d.module in BY_HAND or id(d) in self.edges or (d.module, d.name) in OMITTED:
+            if d.module in BY_HAND or id(d) in self.edges or (d.module, d.name) in OMITTED | IN_LIBRARY:
                 continue
             self.edges[id(d)] = refs = self.references(d)
             self.need.setdefault(d.module, []).append(d)
@@ -386,7 +388,7 @@ class Emitter:
             self.imports.add("x86::" + "::".join(d.module.split(".")[1:]))
 
     def reference(self, d, env, node):
-        if d.module in BY_HAND:
+        if d.module in BY_HAND or (d.module, d.name) in IN_LIBRARY:
             return self.outside(d.module, d.name, node)
         self.reach(d)
         space, name = self.path(d)

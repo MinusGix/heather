@@ -299,7 +299,7 @@ theorem same3_sound(a, b, c, x, y, z: Nat, h: same3(a, b, c, x, y, z) = True): (
     ⟨p, ⟨q, r⟩⟩
 }
 
-theorem pipe_bound(n, r: Nat, h: stage(n).and_then(λ m => stage(m)) = Some(r)): n <= 5 ∧ r = n + 2 {
+theorem pipe_bound(n, r: Nat, h: stage(n).bind(λ m => stage(m)) = Some(r)): n <= 5 ∧ r = n + 2 {
     invert h as m, small, m_small;
     ⟨small, refl⟩
 }
@@ -314,7 +314,7 @@ Each step is the link of the hand chain it replaces
   everything else implicit (so applying it unifies its premise with `h`'s
   statement): `and_parts`/`exists_parts` (a conjunction, an existential),
   `Bool::and_true_split`, `Bool::or_false_split`, `Bool::then_split` (both
-  parts), `Option::and_then_split`, `Option::map_split`, `Result::and_then_split` (in `reflect`),
+  parts), `Option::bind_split`, `Option::map_split`, `Result::bind_split` (in `reflect`),
   `List::any_bit_true_split`, `List::all_bit_false_split` (a witness, bound
   by `exists_elim`'s continuation so a later `subst` can replace it, then
   its facts), `Bool::not_true_split`/`not_false_split`,

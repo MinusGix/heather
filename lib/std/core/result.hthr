@@ -12,10 +12,26 @@ fn Result::map<A, B, E>(r: Result<A, E>, f: A → B) → Result<B, E> {
     }
 }
 
-fn Result::and_then<A, B, E>(r: Result<A, E>, f: A → Result<B, E>) → Result<B, E> {
+fn Result::bind<A, B, E>(r: Result<A, E>, f: A → Result<B, E>) → Result<B, E> {
     match r {
         Ok(value) => f(value),
         Err(error) => Err(error)
+    }
+}
+
+theorem Result::bind_ret_l<A, B, E>(a: A, f: A → Result<B, E>): Result::bind(Ok(a), f) = f(a) { Refl() }
+
+theorem Result::bind_ret_r<A, E>(r: Result<A, E>): Result::bind(r, λ a => Ok(a)) = r {
+    match r {
+        Ok(_) => Refl(),
+        Err(_) => Refl()
+    }
+}
+
+theorem Result::bind_assoc<A, B, C, E>(r: Result<A, E>, f: A → Result<B, E>, g: B → Result<C, E>): Result::bind(Result::bind(r, f), g) = Result::bind(r, λ a => Result::bind(f(a), g)) {
+    match r {
+        Ok(_) => Refl(),
+        Err(_) => Refl()
     }
 }
 
@@ -44,6 +60,6 @@ theorem Result::fold_ok<A, E, B>(value: A, success: A → B, failure: E → B): 
 
 theorem Result::fold_err<A, E, B>(error: E, success: A → B, failure: E → B): Result::fold(Err<A, E>(error), success, failure) = failure(error) { Refl() }
 
-inst fn bind_result<E>() → Bind(λ A => Result<A, E>) { Bind::mk(λ A B r f => Result::and_then(r, f)) }
+inst fn bind_result<E>() → Bind(λ A => Result<A, E>) { Bind::mk(λ A B r f => Result::bind(r, f)) }
 
 inst fn pointed_result<E>() → Pointed(λ A => Result<A, E>) { Pointed::mk(λ A x => Ok<A, E>(x)) }

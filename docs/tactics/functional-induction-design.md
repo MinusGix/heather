@@ -124,7 +124,7 @@ above it):
   `Bool::taken_true` does: `j(h, λ w q => M = M[w], refl)` where `M[w]` is
   the same `match` at `w` (the convoy's equation passed as `q`), which at
   `C(ȳ)` computes to the arm.
-- **Written as calls.** `o.and_then(λ v => k)` and `o.map(λ v => k)` on an
+- **Written as calls.** `o.bind(λ v => k)` and `o.map(λ v => k)` on an
   `Option` or a `Result`, a postfix `?` (which lowers to `Result`'s), and
   `b.guard(o)` on a `Bool` are read as the `match` the callee is, with the
   same cases (`Some`/`None`, `Ok`/`Err`, `True`/`False`) and an equation

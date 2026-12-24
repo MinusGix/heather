@@ -10,8 +10,7 @@ fn vars(n: usize, offset: usize) -> impl Iterator<Item = KE> {
 pub(super) struct Equation<'a> {
     pub env: &'a k::Env,
     pub universes: u16,
-    pub sup: Support,
-    pub lt: u32,
+    pub order: &'a Order,
     /// The universe of a result, and of a result for any arguments.
     pub level: KL,
     pub whole: KL,
@@ -29,31 +28,29 @@ pub(super) struct Equation<'a> {
 }
 
 impl Equation<'_> {
-    fn acc(&self, z: KE) -> KE {
-        kacc(self.sup.acc, self.lt, z)
-    }
-    fn intro(&self, z: KE, inv: KE) -> KE {
-        kc(self.sup.acc + 1).apps([Nat.expr(), kc(self.lt), z, inv])
-    }
+    fn of(&self) -> KE { self.order.of.clone() }
+    fn less(&self, x: KE, y: KE) -> KE { self.order.less(x, y) }
+    fn acc(&self, z: KE) -> KE { self.order.acc(z) }
+    fn intro(&self, z: KE, inv: KE) -> KE { self.order.intro(z, inv) }
     fn inv(&self, z: KE) -> Result<KE> {
-        Ok(Pi(Nat.expr(), Pi(kapp2(self.lt, kv(0), kshift(&z, 1)?), self.acc(kv(1))).expr()).expr())
+        Ok(Pi(self.of(), Pi(self.less(kv(0), kshift(&z, 1)?), self.acc(kv(1))).expr()).expr())
     }
     fn induction(&self, level: KL, motive: KE, minor: KE) -> Result<KE> {
         // In [z,inv,y,p] the induction hypothesis is P y (inv y p).
         let ih = Pi(
-            Nat.expr(),
-            Pi(kapp2(self.lt, kv(0), kv(2)), motive.apps([kv(1), kv(2).apps([kv(1), kv(0)])])).expr(),
+            self.of(),
+            Pi(self.less(kv(0), kv(2)), motive.apps([kv(1), kv(2).apps([kv(1), kv(0)])])).expr(),
         )
         .expr();
-        let step = kbind(&[Nat.expr(), self.inv(kv(0))?, ih], minor, true);
-        Ok(Const(self.sup.rec, vec![level]).expr().apps([Nat.expr(), kc(self.lt), motive, step]))
+        let step = kbind(&[self.of(), self.inv(kv(0))?, ih], minor, true);
+        Ok(self.order.rec(level, motive, step))
     }
     // Non-recursive dependent cases on an Acc witness at a fixed index.
     fn cases(&self) -> Result<KE> {
         let pred = Pi(self.acc(kv(1)), Sort(self.level.clone()).expr()).expr();
         let branch = Pi(self.inv(kv(2))?, kv(1).app(self.intro(kv(3), kv(0)))).expr();
         let motive = kbind(
-            &[Nat.expr(), self.acc(kv(0))],
+            &[self.of(), self.acc(kv(0))],
             kbind(&[pred.clone(), branch.clone()], kv(1).app(kv(2)), false),
             true,
         );
@@ -70,11 +67,11 @@ impl Equation<'_> {
         let y = kshift(self.measure, 1)?;
         let child = kv(n + 1).apps([y.clone(), kv(0)]);
         let run = independence.unwrap_or(&self.run);
-        let mut call = run.apps([y.clone(), child]).apps(vars(n, 1)).app(Refl(Nat.expr(), y.clone()).expr());
+        let mut call = run.apps([y.clone(), child]).apps(vars(n, 1)).app(Refl(self.of(), y.clone()).expr());
         if independence.is_some() {
-            call = call.app(kc(self.sup.nat_lt_wf).app(y))
+            call = call.app(self.order.ends(y))
         }
-        let lt = kapp2(self.lt, self.measure.clone(), kshift(self.measure, n + 1)?);
+        let lt = self.less(self.measure.clone(), kshift(self.measure, n + 1)?);
         Ok(kbind(self.doms, Lam(lt, call).expr(), true))
     }
 
@@ -85,15 +82,15 @@ impl Equation<'_> {
     pub fn build(&self) -> Result<[k::Decl; 2]> {
         let n = self.doms.len();
         let m = self.measure;
-        let refl = Refl(Nat.expr(), m.clone()).expr();
+        let refl = Refl(self.of(), m.clone()).expr();
         // The step on any callback that is the function gives `rhs`.
-        let mut walk = Walk { env: self.env, lt: self.lt, universes: self.universes, n, ret: self.ret,
+        let mut walk = Walk { env: self.env, order: self.order, universes: self.universes, n, ret: self.ret,
             function: self.function.clone(), fuel: k::Fuel::new(GAS) };
         let (rhs, lemma_proof) = walk.step(self.doms, self.rec, self.body)?;
         // Its type names the step, and is checked once for all its uses.
         let agrees = {
             let call = self.function.apps(vars(n, 1));
-            let less = kapp2(self.lt, m.clone(), kshift(m, n + 1)?);
+            let less = self.less(m.clone(), kshift(m, n + 1)?);
             let same = Id(kshift(self.ret, 1)?, kv(n + 1).apps(vars(n + 1, 0)), call).expr();
             kbind(self.doms, Pi(less, same).expr(), false)
         };
@@ -104,12 +101,12 @@ impl Equation<'_> {
         let cases = self.cases()?;
         // P z a = forall x (h : m x = z) (b : Acc (m x)),
         //   run z a x h = run (m x) b x refl.
-        let h = Id(Nat.expr(), m.clone(), kv(n + 1)).expr();
+        let h = Id(self.of(), m.clone(), kv(n + 1)).expr();
         let left = self.run.apps([kv(n + 3), kv(n + 2)]).apps(vars(n, 2)).app(kv(1));
         let right = self.run.apps([kshift(m, 2)?, kv(0)]).apps(vars(n, 2)).app(kshift(&refl, 2)?);
         let goal = Id(kshift(self.ret, 2)?, left, right).expr();
         let tail = Pi(self.acc(kshift(m, 1)?), goal.clone()).expr();
-        let motive = kbind(&[Nat.expr(), self.acc(kv(0))], kbind(self.doms, Pi(h, tail).expr(), false), true);
+        let motive = kbind(&[self.of(), self.acc(kv(0))], kbind(self.doms, Pi(h, tail).expr(), false), true);
 
         // [z,inv,ih,x...,h,b] -> specialize a to Intro z inv.
         let pred = Lam(
@@ -122,17 +119,17 @@ impl Equation<'_> {
         let y = kshift(m, 1)?;
         let mx = kshift(m, n + 3)?;
         let transport = Lam(
-            Nat.expr(),
-            Lam(Id(Nat.expr(), kshift(&mx, 1)?, kv(0)).expr(), kapp2(self.lt, kshift(&y, 2)?, kv(1))).expr(),
+            self.of(),
+            Lam(Id(self.of(), kshift(&mx, 1)?, kv(0)).expr(), self.less(kshift(&y, 2)?, kv(1))).expr(),
         )
         .expr();
         let p = J(transport, kv(0), kv(n + 2)).expr();
         let child = kv(2 * n + 4).apps([y.clone(), p.clone()]);
         let other = kv(n + 1).apps([y.clone(), kv(0)]);
         let apply =
-            |f: KE, a| f.apps([y.clone(), a]).apps(vars(n, 1)).app(Refl(Nat.expr(), y.clone()).expr());
+            |f: KE, a| f.apps([y.clone(), a]).apps(vars(n, 1)).app(Refl(self.of(), y.clone()).expr());
         let wrap = |body| -> Result<KE> {
-            let lt = kapp2(self.lt, m.clone(), kshift(m, n + 2)?);
+            let lt = self.less(m.clone(), kshift(m, n + 2)?);
             Ok(kbind(self.doms, Lam(lt, body).expr(), true))
         };
         // Both sides are the step on a callback that is the function. For the
@@ -140,7 +137,7 @@ impl Equation<'_> {
         let l = wrap(apply(self.run.clone(), child))?;
         let r = wrap(apply(self.run.clone(), other.clone()))?;
         let ih = apply(kv(2 * n + 3), p.clone());
-        let is_f = ih.app(kc(self.sup.nat_lt_wf).app(y.clone()));
+        let is_f = ih.app(self.order.ends(y.clone()));
         let (out, call) = (kshift(self.ret, 1)?, self.function.apps(vars(n, 1)));
         let from = apply(self.run.clone(), kv(2 * n + 4).apps([y.clone(), p.clone()]));
         let eq = Id(kshift(&out, 1)?, kshift(&from, 1)?, kv(0)).expr();
@@ -160,7 +157,7 @@ impl Equation<'_> {
         let compare = cases.apps([kshift(m, 2)?, kv(0), kshift(&pred, 1)?, kshift(&branch, 1)?]);
         let minor = kbind(
             self.doms,
-            kbind(&[Id(Nat.expr(), m.clone(), kv(n + 2)).expr(), self.acc(kshift(m, 1)?)], compare, true),
+            kbind(&[Id(self.of(), m.clone(), kv(n + 2)).expr(), self.acc(kshift(m, 1)?)], compare, true),
             true,
         );
         let independence = self.induction(self.whole.clone(), motive, minor)?;
@@ -175,7 +172,7 @@ impl Equation<'_> {
             replaced.apps(vars(n, 1)).apps([self.callback(None)?, self.callback(Some(&independence))?]),
         )
         .expr();
-        let proof = cases.apps([m.clone(), kc(self.sup.nat_lt_wf).app(m.clone()), pred, branch]);
+        let proof = cases.apps([m.clone(), self.order.ends(m.clone()), pred, branch]);
         let theorem = |ty, body| k::Decl::Def { univ_params: self.universes, ty, body, reducible: false };
         Ok([theorem(lemma, lemma_proof), theorem(kbind(self.doms, ty, false), kbind(self.doms, proof, true))])
     }

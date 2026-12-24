@@ -11,6 +11,7 @@ import self::table;
 import self::means;
 import self::moving;
 import self::sizes;
+import self::sizes::{ Fits };
 import self::store;
 
 // A table without entries, in memory that can hold anything.
