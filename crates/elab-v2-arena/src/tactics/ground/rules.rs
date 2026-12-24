@@ -31,6 +31,8 @@ impl Ground<'_, '_, '_> {
         let Some(rule) = rule else { return Ok(false) };
         // Without variables it is an equation or an implication.
         if rule.vars.is_empty() { return Ok(false) }
+        // `0 + x == x` computes, so it says nothing.
+        if rule.left == rule.right { return Ok(true) }
         self.rules.push(rule);
         // `f(x) == f(g(x))` only comes to an end from right to left.
         if self.repeats(self.rules.len() - 1)? && let Some(turned) = self.rule_from(f, !back)? {
