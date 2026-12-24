@@ -45,9 +45,9 @@ fn merge<A, F: Operation<Pair<A, A>, Bool>>(before: &mut F, xs, ys: List<A>) →
 
 fn merge_sort<A, F: Operation<Pair<A, A>, Bool>>(before: &mut F, xs: List<A>) → List<A> decreases len(xs) {
     if len(xs) < 2 { xs } else {
-        let half = len(xs) / 2;
-        let left = merge_sort(&mut before, take(xs, half));
-        let right = merge_sort(&mut before, drop(xs, half));
+        let half := len(xs) / 2;
+        let left := merge_sort(&mut before, take(xs, half));
+        let right := merge_sort(&mut before, drop(xs, half));
         merge(&mut before, left, right)
     }
 }
@@ -67,7 +67,7 @@ theorem merge_rule<A, F: Operation<Pair<A, A>, Bool>>(
     have all: ∀ n: ℕ, ∀ f: F, ∀ xs, ys: List<A>, len(xs) + len(ys) < n → Run(f, xs, ys, merge(f, xs, ys).fst, merge(f, xs, ys).snd) := λ n => match n {
         0 => λ f xs ys h => match (by omega: Empty) {},
         m + 1 with (ih) => λ f xs ys h => {
-            let good = λ(r: Pair<List<A>, F>) => Run(f, xs, ys, r.fst, r.snd);
+            let good := λ(r: Pair<List<A>, F>) => Run(f, xs, ys, r.fst, r.snd);
             apply along(good, merge_eq(f, xs, ys));
             match xs generalizing (h) {
                 Nil => no_left(f, ys),
@@ -97,8 +97,8 @@ theorem len_merge<A, F: Operation<Pair<A, A>, Bool>>(before: F, xs, ys: List<A>)
 }
 
 theorem merge_cost<A, F: Operation<Pair<A, A>, Bool>, K: OrderedRing>({ spent: F → K }, { price: K }, meter: Meter(spent, λ _ => price), nonneg: 0 <= price, before: F, xs, ys: List<A>): {
-    let was = before;
-    let _ = merge(&mut before, xs, ys);
+    let was := before;
+    let _ := merge(&mut before, xs, ys);
     spent(before) <= spent(was) + (K.of_nat(len(xs)) + K.of_nat(len(ys))) * price
 } {
     merge_rule(
@@ -122,7 +122,7 @@ theorem merge_sort_rule<A, F: Operation<Pair<A, A>, Bool>>(
     have all: ∀ n: ℕ, ∀ f: F, ∀ xs: List<A>, len(xs) < n → Run(f, xs, merge_sort(f, xs).fst, merge_sort(f, xs).snd) := λ n => match n {
         0 => λ f xs h => match (by omega: Empty) {},
         m + 1 with (ih) => λ f xs h => {
-            let good = λ(r: Pair<List<A>, F>) => Run(f, xs, r.fst, r.snd);
+            let good := λ(r: Pair<List<A>, F>) => Run(f, xs, r.fst, r.snd);
             either_case(len(xs) < 2, good, merge_sort_eq(f, xs), λ few => short(f, xs, few), λ many => {
                 let left := ih(f, take(xs, len(xs) / 2), by omega);
                 let right := ih(_, drop(xs, len(xs) / 2), by omega);
@@ -146,8 +146,8 @@ theorem len_merge_sort<A, F: Operation<Pair<A, A>, Bool>>(before: F, xs: List<A>
 }
 
 theorem merge_sort_cost<A, F: Operation<Pair<A, A>, Bool>, K: OrderedRing>({ spent: F → K }, { price: K }, meter: Meter(spent, λ _ => price), nonneg: 0 <= price, before: F, xs: List<A>): {
-    let was = before;
-    let _ = merge_sort(&mut before, xs);
+    let was := before;
+    let _ := merge_sort(&mut before, xs);
     spent(before) <= spent(was) + K.of_nat(len(xs)) * K.of_nat(len(xs).log2_up()) * price
 } {
     let cost := merge_sort_rule(
@@ -167,8 +167,8 @@ theorem merge_sort_cost<A, F: Operation<Pair<A, A>, Bool>, K: OrderedRing>({ spe
 
 // The same for an operation that counts, in natural numbers.
 theorem merge_sort_comparisons<A, F: Operation<Pair<A, A>, Bool>>(before: F, xs: List<A>): {
-    let mut counting = Counting { does: before, calls: 0 };
-    let _ = merge_sort(&mut counting, xs);
+    let mut counting := Counting { does: before, calls: 0 };
+    let _ := merge_sort(&mut counting, xs);
     counting.calls <= len(xs) * len(xs).log2_up()
 } {
     let cost := merge_sort_cost(Counting::meter::<Pair<A, A>, Bool, F, Int>(), by linarith, Counting { does: before, calls: 0 }, xs);
@@ -187,13 +187,13 @@ theorem merge_alike<A, F: Operation<Pair<A, A>, Bool>, G: Operation<Pair<A, A>, 
             Cons(_, _) => ⟨Refl(), same⟩,
         }),
         λ f last x y xs ys out yes ih g same => {
-            let good = λ(r: Pair<List<A>, G>) => Cons(y, out) = r.fst ∧ Alike::<Pair<A, A>, Bool, F, G>(last, r.snd);
+            let good := λ(r: Pair<List<A>, G>) => Cons(y, out) = r.fst ∧ Alike::<Pair<A, A>, Bool, F, G>(last, r.snd);
             let ⟨agree, after⟩ := Alike::next(same, (y, x));
             let ⟨rest, end⟩ := ih(_, after);
             along(good, merge_eq(g, Cons(x, xs), Cons(y, ys)), either_branch(G.call(g, (y, x)).fst, good, λ _ => ⟨cong(Cons(y), _, _, rest), end⟩, λ no => impossible_tf(chain(flip(yes), chain(agree, no)))))
         },
         λ f last x y xs ys out no ih g same => {
-            let good = λ(r: Pair<List<A>, G>) => Cons(x, out) = r.fst ∧ Alike::<Pair<A, A>, Bool, F, G>(last, r.snd);
+            let good := λ(r: Pair<List<A>, G>) => Cons(x, out) = r.fst ∧ Alike::<Pair<A, A>, Bool, F, G>(last, r.snd);
             let ⟨agree, after⟩ := Alike::next(same, (y, x));
             let ⟨rest, end⟩ := ih(_, after);
             along(good, merge_eq(g, Cons(x, xs), Cons(y, ys)), either_branch(G.call(g, (y, x)).fst, good, λ yes => impossible_ft(chain(flip(no), chain(agree, yes))), λ _ => ⟨cong(Cons(x), _, _, rest), end⟩))
@@ -220,13 +220,13 @@ theorem merge_sort_alike<A, F: Operation<Pair<A, A>, Bool>, G: Operation<Pair<A,
 
 // So counting changes nothing.
 theorem merge_sort_counted<A, F: Operation<Pair<A, A>, Bool>>(before: F, xs: List<A>): merge_sort(Counting { does: before, calls: 0 }, xs).fst = merge_sort(before, xs).fst {
-    (merge_sort_alike(Counting::alike(before, 0), xs)).left
+    merge_sort_alike(Counting::alike(before, 0), xs).left
 }
 
 // Whatever it is lent, `merge_sort` returns the elements that it got, in some order.
-theorem perm_merge<A, F: Operation<Pair<A, A>, Bool>>(before: F, xs, ys: List<A>): Perm(A, append(xs, ys), merge(before, xs, ys).fst) {
+theorem perm_merge<A, F: Operation<Pair<A, A>, Bool>>(before: F, xs, ys: List<A>): Perm(A, xs ++ ys, merge(before, xs, ys).fst) {
     merge_rule(
-        λ f xs ys out g => Perm(A, append(xs, ys), out),
+        λ f xs ys out g => Perm(A, xs ++ ys, out),
         λ f ys => perm_refl(ys),
         λ f xs => perm_eq(_, _, append_nil(xs)),
         λ f g x y xs ys out _ ih => perm_trans(_, _, _, perm_sym(_, _, perm_middle(y, Cons(x, xs), ys)), perm_cons(y, _, _, ih)),
@@ -289,7 +289,7 @@ theorem sorted_merge<A, F: Operation<Pair<A, A>, Bool>>({ le: A → A → Sort }
         },
         before, xs, ys
     );
-    (run(answers, hx, hy)).left
+    run(answers, hx, hy).left
 }
 
 theorem sorted_short<A>(xs: List<A>, le: A → A → Sort, few: len(xs) < 2): Pairwise(xs, le) {
@@ -315,12 +315,12 @@ theorem sorted_merge_sort<A, F: Operation<Pair<A, A>, Bool>>({ le: A → A → S
         },
         before, xs
     );
-    (run(answers)).left
+    run(answers).left
 }
 
 // Numbers, for example, with an operation that also counts.
 theorem sorted_numbers(xs: List<ℕ>): {
-    let before = Counting { does: Plain { does: λ(p: Pair<ℕ, ℕ>) => leb(Succ(p.fst), p.snd) }, calls: 0 };
+    let before := Counting { does: Plain { does: λ(p: Pair<ℕ, ℕ>) => leb(Succ(p.fst), p.snd) }, calls: 0 };
     Pairwise(merge_sort(before, xs).fst, λ x y => x <= y)
 } {
     sorted_merge_sort(Comparison::along(λ n => n), _, Counting::answers(Plain::answers(_), 0), xs)
@@ -330,16 +330,16 @@ theorem sorted_numbers(xs: List<ℕ>): {
 // before another, such as all people who are 30 years old. They come out in the order in
 // which they came in, because `merge` takes from the right list only if it has to.
 theorem stable_merge<A, F: Operation<Pair<A, A>, Bool>>({ le: A → A → Sort }, { less: Pair<A, A> → Bool }, order: Comparison(le, less), pick: A → Bool, equal: ∀ x, y: A, pick(x) = true → pick(y) = true → less((x, y)) = false, before: F, answers: Answers(before, less), xs, ys: List<A>, hx: Pairwise(xs, le)):
-    filter(merge(before, xs, ys).fst, pick) = append(filter(xs, pick), filter(ys, pick))
+    filter(merge(before, xs, ys).fst, pick) = filter(xs, pick) ++ filter(ys, pick)
 {
     merge_rule(
-        λ f xs ys out g => Answers(f, less) → Pairwise(xs, le) → filter(out, pick) = append(filter(xs, pick), filter(ys, pick)),
+        λ f xs ys out g => Answers(f, less) → Pairwise(xs, le) → filter(out, pick) = filter(xs, pick) ++ filter(ys, pick),
         λ f ys _ _ => Refl(),
         λ f xs _ _ => flip(append_nil(filter(xs, pick))),
         λ f g x y xs ys out yes ih holds hx => {
             let ⟨agree, after⟩ := Answers::next(holds, (y, x));
             have none: (pick(y) = true → filter(Cons(x, xs), pick) = Nil) := λ mine => filter_none(Cons(x, xs), pick, λ z m => {
-                let later := (sorted_cons(order, order.refl(x), hx)).fst(z, m);
+                let later := sorted_cons(order, order.refl(x), hx).fst(z, m);
                 by ground(equal(y, z, mine), order.yes(y, x, chain(flip(agree), yes)), order.no(y, z), order.trans(x, z, y, later))
             });
             append_filtered_right(y, filter(out, pick), filter(Cons(x, xs), pick), filter(ys, pick), pick(y), none, ih(after, hx))
@@ -367,13 +367,13 @@ theorem stable_merge_sort<A, F: Operation<Pair<A, A>, Bool>>({ le: A → A → S
         },
         before, xs
     );
-    (run(answers)).right
+    run(answers).right
 }
 
 // People with an age and a number, by age. Among those of 25 the second still comes before
 // the fourth, and among those of 30 the first before the third.
 theorem by_age: {
-    let before = Plain { does: λ(p: Pair<Pair<ℕ, ℕ>, Pair<ℕ, ℕ>>) => leb(Succ(p.fst.fst), p.snd.fst) };
+    let before := Plain { does: λ(p: Pair<Pair<ℕ, ℕ>, Pair<ℕ, ℕ>>) => leb(Succ(p.fst.fst), p.snd.fst) };
     merge_sort(before, [(30, 1), (25, 2), (30, 3), (25, 4)]).fst = [(25, 2), (25, 4), (30, 1), (30, 3)]
 } {
     Refl()
@@ -387,7 +387,7 @@ theorem merge_sort_is_sort<A: Compare, F: Operation<Pair<A, A>, Bool>>(before: F
 
 // Ten cards are sorted with 23 questions. The bound says at most 10 * 4 = 40.
 theorem ten_cards: {
-    let before = Plain { does: λ(p: Pair<ℕ, ℕ>) => leb(Succ(p.fst), p.snd) };
+    let before := Plain { does: λ(p: Pair<ℕ, ℕ>) => leb(Succ(p.fst), p.snd) };
     merge_sort(Counting { does: before, calls: 0 }, [5, 2, 8, 1, 9, 3, 7, 4, 6, 0]) = ([0, 1, 2, 3, 4, 5, 6, 7, 8, 9], Counting { does: before, calls: 23 })
 } {
     Refl()

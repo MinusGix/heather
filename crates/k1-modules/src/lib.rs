@@ -9,7 +9,7 @@ use heather_k1::hash::{HashMap, HashSet};
 use heather_elab_v2_arena::{Access, BlockForm, Form, Learned, LeftOut, Module, Lends, default_tactic, derive_wire};
 use heather_k1::{self as k, Decl, Expr, Node, wire};
 use heather_syntax_v2::{self as s, Item};
-use std::{collections::{BTreeMap, BTreeSet}, fs, io::{self, Result}, path::{Path, PathBuf}, sync::OnceLock, time::Duration};
+use std::{collections::{BTreeMap, BTreeSet}, fs, io::{self, Result}, path::{Path, PathBuf}, sync::{Arc, OnceLock}, time::Duration};
 pub mod editor;
 mod failures;
 pub use failures::{Failures, failures};
@@ -21,7 +21,7 @@ mod lazy;
 mod content;
 mod symbol;
 pub use symbol::Symbol;
-use symbol::{Names, Symbols};
+use symbol::{Names, Slots, Symbols};
 pub use lazy::{Client, Elaborated, Statements};
 pub use heather_elab_v2_arena::registry;
 mod registry_cache;
@@ -955,14 +955,19 @@ fn visibility_of(
 
 /// The modules behind these imports, each after those that it uses.
 fn import_order<'n>(imports: impl IntoIterator<Item = &'n String>, done: &impl Finished) -> Vec<String> {
-    let mut seen = BTreeSet::new();
+    let mut seen = HashSet::default();
     let mut order = Vec::new();
     for dep in imports {
         for module in done[dep.as_str()].dependencies.iter().chain([dep]) {
-            if seen.insert(module.clone()) { order.push(module.clone()) }
+            if seen.insert(module.as_str()) { order.push(module.clone()) }
         }
     }
     order
+}
+
+/// What each of these modules rests on.
+fn behind(deps: &[Import<'_>]) -> Arc<HashMap<String, Arc<[String]>>> {
+    Arc::new(deps.iter().map(|dep| (dep.segment.name.clone(), dep.segment.dependencies.clone())).collect())
 }
 
 fn import_plan<'a>(order: &[String], project: &'a Project<'_>, done: &'a impl Finished)
@@ -1112,15 +1117,26 @@ fn parse_unit<'a>(label: &str, source: &'a str) -> Result<Unit<'a>> {
     Ok(unit)
 }
 
+/// A build with the texts that it was made from.
+pub struct Opened<'a> { build: Build, project: Project<'a> }
+
+impl std::ops::Deref for Opened<'_> {
+    type Target = Build;
+    fn deref(&self) -> &Build { &self.build }
+}
+
 /// Build a complete source snapshot. Publish only after joining a batch.
-pub fn build(cache: &Path, sources: &[(&str, &str)]) -> Result<Build> {
+pub fn build(cache: &Path, sources: &[(&str, &str)]) -> Result<Build> { Ok(open(cache, sources)?.build) }
+
+/// The same, to ask questions with.
+pub fn open<'a>(cache: &Path, sources: &[(&str, &'a str)]) -> Result<Opened<'a>> {
     let mut project = Project(BTreeMap::new());
     for &(name, source) in sources {
         let imports = parse_unit(name, source)?.imports;
         let file = File { label: name.to_owned(), library: false, source, imports, refused: &[], unit: OnceLock::new() };
         if project.0.insert(name.into(), file).is_some() { return Err(invalid(("duplicate", name))) }
     }
-    build_project(cache.into(), &project, true, false)
+    Ok(Opened { build: build_project(cache.into(), &project, true, false)?, project })
 }
 
 /// Build the reachable flat and nominal declarations with persistent K1DB segments.
@@ -1162,8 +1178,12 @@ pub fn unchecked(caches: Caches<'_>, files: &[files::Source]) -> usize {
 
 /// Build a source snapshot that was already discovered. An error has every
 /// error of these files in it. See [failures].
-pub fn build_files<'a>(caches: impl Into<Caches<'a>>, files: &[files::Source]) -> Result<Build> {
-    build_project(caches.into(), &project(files)?, true, true)
+pub fn build_files<'a>(caches: impl Into<Caches<'a>>, files: &[files::Source]) -> Result<Build> { Ok(open_files(caches, files)?.build) }
+
+/// The same, to ask questions with.
+pub fn open_files<'a, 's>(caches: impl Into<Caches<'a>>, files: &'s [files::Source]) -> Result<Opened<'s>> {
+    let project = project(files)?;
+    Ok(Opened { build: build_project(caches.into(), &project, true, true)?, project })
 }
 
 /// As `build_files`, but `modules` leaves out those that an earlier check

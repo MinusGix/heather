@@ -149,7 +149,7 @@ inst fn Char::setoid → Setoid<Char> { Setoid::eq }
 
 inst fn Char::order → Order<Char> { Order::along(λ c => c.code, code_injective, λ _ _ h => h) }
 
-inst fn Char::comparable → Compare<Char> { Compare::along(λ c => c.code, code_injective, λ _ _ h => h) }
+inst fn Char::comparable → Compare<Char> { Compare::testing(Compare::along(λ c => c.code, code_injective, λ _ _ h => h), λ x y => char_decide) }
 
 inst fn Char::route → Route<Char> { Route::along(λ c => c.code, code_injective) }
 
@@ -157,7 +157,7 @@ inst fn String::setoid → Setoid<String> { Setoid::eq }
 
 inst fn String::order → Order<String> { Order::along(λ s => s.chars, chars_injective, λ _ _ h => h) }
 
-inst fn String::comparable → Compare<String> { Compare::along(λ s => s.chars, chars_injective, λ _ _ h => h) }
+inst fn String::comparable → Compare<String> { Compare::testing(Compare::along(λ s => s.chars, chars_injective, λ _ _ h => h), λ x y => string_decide) }
 
 inst fn String::route → Route<String> { Route::along(λ s => s.chars, chars_injective) }
 

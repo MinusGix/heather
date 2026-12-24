@@ -2677,15 +2677,15 @@ namespace Places {
 
         theorem kind_kept(a, b: Kind, h: le_kind(b, a) == true): a == kind_or(a, b) {
             match a generalizing (h) {
-                writes => Refl(),
-                reads => match b generalizing (h) {
-                    writes => impossible_ft(h),
+                reads => Refl(),
+                writes => match b generalizing (h) {
+                    reads => impossible_ft(h),
                     _ => Refl()
                 },
                 none => match b generalizing (h) {
                     none => Refl(),
-                    reads => impossible_ft(h),
-                    writes => impossible_ft(h)
+                    writes => impossible_ft(h),
+                    reads => impossible_ft(h)
                 }
             }
         }
@@ -2701,26 +2701,26 @@ namespace Places {
         theorem le_kind_left(a, b: Kind): le_kind(a, kind_or(a, b)) == true {
             match a {
                 none => Refl(),
-                reads => match b {
-                    writes => Refl(),
+                writes => match b {
+                    reads => Refl(),
                     _ => Refl()
                 },
-                writes => Refl()
+                reads => Refl()
             }
         }
 
         theorem le_kind_right(a, b: Kind): le_kind(b, kind_or(a, b)) == true {
             match b {
                 none => Refl(),
-                reads => match a {
-                    none => Refl(),
-                    reads => Refl(),
-                    writes => Refl()
-                },
                 writes => match a {
                     none => Refl(),
-                    reads => Refl(),
-                    writes => Refl()
+                    writes => Refl(),
+                    reads => Refl()
+                },
+                reads => match a {
+                    none => Refl(),
+                    writes => Refl(),
+                    reads => Refl()
                 }
             }
         }
@@ -2728,13 +2728,13 @@ namespace Places {
         theorem le_kind_more({ a, b: Kind }, c: Kind, h: le_kind(a, b) == true): le_kind(a, kind_or(b, c)) == true {
             match a generalizing (h) {
                 none => Refl(),
-                reads => match b generalizing (h) {
-                    none => impossible_ft(h),
-                    reads => le_kind_left(Kind::reads, c),
-                    writes => Refl()
-                },
                 writes => match b generalizing (h) {
-                    writes => Refl(),
+                    none => impossible_ft(h),
+                    writes => le_kind_left(Kind::writes, c),
+                    reads => Refl()
+                },
+                reads => match b generalizing (h) {
+                    reads => Refl(),
                     _ => impossible_ft(h)
                 }
             }

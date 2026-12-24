@@ -123,12 +123,12 @@ impl Module {
     /// Import replay must preserve tactic dispatch, including inline calls
     /// which can select a different arithmetic signature for the whole root.
     pub fn uses_tactics(ast: &s::Ast<'_>, span: Span) -> bool {
-        requested(ast, span).0
+        requested(ast, span).by
     }
 
     /// Order tactics temporarily override an installed omega signature.
     pub fn uses_order(ast: &s::Ast<'_>, span: Span) -> bool {
-        requested(ast, span).2
+        requested(ast, span).order
     }
 
     pub(super) fn operations(&self) -> Option<[u32; 4]> {
@@ -291,8 +291,8 @@ impl Module {
     /// and which. Otherwise it only starts over once it meets one.
     pub(super) fn begins_with_tactics(&self, ast: &s::Ast<'_>, root: s::DeclId) -> bool {
         if !matches!(ast[root].kind.item, Item::Theorem(..) | Item::Fn(..)) || self.operations().is_none() || decreases::measure_for(ast, root).is_some() { return false }
-        let (by, _, order) = requested(ast, ast[root].span);
-        by && !order
+        let requested = requested(ast, ast[root].span);
+        requested.copy && !requested.order
     }
 
     #[cold]
@@ -308,7 +308,7 @@ impl Module {
         let cold = self.operations().is_none() && original.message == MISSING_ARITHMETIC;
         // Only a function or a theorem can bring the arithmetic along.
         if cold && !matches!(ast[root].kind.item, Item::Theorem(..) | Item::Fn(..)) { return Err(original) }
-        let (by, omega, order) = requested(ast, ast[root].span);
+        let Requested { copy, omega, order, .. } = requested(ast, ast[root].span);
         let span = ast[root].span;
         let within = |at: Span| at.start >= span.start && at.end <= span.end;
         let loops = ast.syntax.iter().any(|item| match *item {
@@ -321,8 +321,8 @@ impl Module {
         let hole = cold && ast.exprs.iter().any(|n| matches!(n.kind, X::Hole(Some(_)))
             && n.span.start >= span.start && n.span.end <= span.end);
         let asked = self.asked.replace(false);
-        let (by,omega) = (by || loops || hole || asked,omega || loops || hole || asked);
-        if !by && original.message != hooks::SYNC { return Err(original) }
+        let (copy, omega) = (copy || loops || hole || asked, omega || loops || hole || asked);
+        if !copy && original.message != hooks::SYNC { return Err(original) }
         // `linarith` has its own order of `Nat`, which `omega` can't read. In a
         // proof about another type both mean the usual one.
         if order && self.has_orders() {
@@ -476,16 +476,30 @@ pub(super) fn replay(db: &mut k1_arena::Arena, d: &k::Decl, fuel: u64) -> k::Res
     })
 }
 
-/// Which tactics a declaration has, with those in proofs inside it: any, one
-/// that needs arithmetic, and one that needs an order.
-pub(super) fn requested(ast: &s::Ast<'_>, span: Span) -> (bool,bool,bool) {
-    let mut by = false;
-    let mut requested = (false,false);
+/// What the tactics that a declaration mentions need.
+#[derive(Default)]
+pub(super) struct Requested {
+    /// Whether there are any, besides those that only put goals up.
+    by: bool,
+    pub(super) omega: bool,
+    order: bool,
+    /// Whether one of them works on a copy of the checked prefix. That takes a while to make.
+    copy: bool,
+}
+
+/// Which tactics a declaration has, with those in proofs inside it.
+pub(super) fn requested(ast: &s::Ast<'_>, span: Span) -> Requested {
+    let mut found = Requested::default();
     let exprs = ast.exprs_of(span);
-    let mut need = |name: &str| match name {
-        "omega" | "cutsat" | "le_unique" | "ring" | "abel" | "ground" => requested.0 = true,
-        "linarith_chain" | "linarith" => requested.1 = true,
-        _ => {}
+    let mut need = |name: &str| {
+        if matches!(name, "defer" | "apply") { return }
+        found.by = true;
+        found.copy |= !matches!(name, "read" | "rule" | "rules");
+        match name {
+            "omega" | "cutsat" | "le_unique" | "ring" | "abel" | "ground" => found.omega = true,
+            "linarith_chain" | "linarith" => found.order = true,
+            _ => {}
+        }
     };
     exprs.iter().for_each(|n| {
         let mut i = match n.kind {
@@ -495,11 +509,7 @@ pub(super) fn requested(ast: &s::Ast<'_>, span: Span) -> (bool,bool,bool) {
                     && p.len() == 1
                     && tactics::is_tactic(ast[p[0].kind])
                 {
-                    let name = ast[p[0].kind];
-                    if !matches!(name, "defer" | "apply") {
-                        by = true;
-                        need(name);
-                    }
+                    need(ast[p[0].kind]);
                 }
                 return;
             }
@@ -508,19 +518,15 @@ pub(super) fn requested(ast: &s::Ast<'_>, span: Span) -> (bool,bool,bool) {
         if let X::Block(_,Some(b)) = ast[i].kind { i = b }
         if let X::Call(f,_) = ast[i].kind { i = f }
         if let X::Path(p) = &ast[i].kind && p.len()==1 {
-            let name = ast[p[0].kind];
-            if !matches!(name, "defer" | "apply") {
-                by = true;
-                need(name);
-            }
+            need(ast[p[0].kind]);
         } else {
-            by = true;
+            need("");
         }
     });
-    if requested.1 && exprs.iter().any(|n| matches!(&n.kind, X::Path(p) if p.last().is_some_and(|n| ast[n.kind] == "iLe"))) {
-        requested.0 = true;
+    if found.order && exprs.iter().any(|n| matches!(&n.kind, X::Path(p) if p.last().is_some_and(|n| ast[n.kind] == "iLe"))) {
+        found.omega = true;
     }
-    (by, requested.0, requested.1)
+    found
 }
 
 /// The terms that linear arithmetic can't read, as unknown numbers. Two of

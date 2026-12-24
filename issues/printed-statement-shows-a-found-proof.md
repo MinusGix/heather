@@ -29,3 +29,5 @@ So a message about such a statement would show that too. While a proof is being 
 ## Log
 
 - 2026-12-24: `A.at(0, 3)` for a matrix is such a statement too: `std_reads_back` failed for two examples in `lib/std/linear/matrix.hthr`, which now show the whole table with `A.rows` instead. With `Operator::Index` this doesn't happen, since `get` can leave the proof out of the term: `x[2]` for a vector is `x.entry(2, 0)`.
+
+[[printed-statement-leaves-out-a-type]] is the other statement that does not read back.

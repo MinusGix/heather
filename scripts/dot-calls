@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Write `List::len(xs)` as `xs.len()`, after `rename` has moved `len` to `List::len`.
+
+    RULES="len=List::len nth=List::get append=List::append"
+    cargo run --release -p heather-syntax-v2 --example rename -- --root lib $RULES
+    scripts/dot-calls $RULES -- lib             rewrite the .hthr files in there
+    scripts/dot-calls --check $RULES -- lib     only list what would change
+
+A rule is `old=Type::new`, as for `rename`. The first argument goes before the dot. `Type::append(a, b)`
+becomes `a ++ b`. In comments, where `rename` changes nothing, the old names are looked for.
+
+It reads text and knows no types. What it leaves as it is: a name that isn't called, `@Type::f(…)`,
+a first argument that says nothing about its type, such as `[]`, `Nil` or `_`, and a call with one
+argument of a function that takes more, since `xs.drop()` looks like the whole call. The declarations
+are looked for in `lib`. Afterwards run
+`heather fmt --write` and `heather check`, and compare with `scripts/same-terms`: the terms don't change.
+"""
+import os, re, sys
+
+OPEN, CLOSE = "([{⟨", ")]}⟩"
+STRING = re.compile(r"""b?"(?:[^"\\]|\\.)*"|(?<![\w'])b?'(?:[^'\\]|\\.[^']*)'""")
+# What may stand before and after `a ++ b` without parentheses: everything that binds less.
+BEFORE = re.compile(r"(?:^|[(\[{,;⟨→≈∧∨↔]|=>|:=|(?<![<>!])=|(?<!:):)\s*$")
+AFTER = re.compile(r"\s*(?:$|[)\]},;⟩→≈∧∨↔{]|:=|=)")
+
+
+def blanked(text):
+    """The text with strings and comments as spaces, and where the comments are."""
+    out, comments, i = [], [], 0
+    while i < len(text):
+        if text.startswith("//", i):
+            end = text.find("\n", i)
+            end = len(text) if end < 0 else end
+            comments.append((i, end))
+            out.append(" " * (end - i))
+            i = end
+        elif m := STRING.match(text, i):
+            out.append('"' + " " * (m.end() - i - 2) + '"')
+            i = m.end()
+        else:
+            out.append(text[i])
+            i += 1
+    return "".join(out), comments
+
+
+def closing(code, i):
+    """Where the bracket at `i` ends. `<` counts if it directly follows a name."""
+    depth = 0
+    while i < len(code):
+        c = code[i]
+        if c in OPEN or c == "<" and re.match(r"[\w'>:]", code[i - 1]): depth += 1
+        elif c in CLOSE or c == ">" and depth and code[i - 1] not in "-= ": depth -= 1
+        if depth == 0: return i
+        i += 1
+    return None
+
+
+def arguments(code, i):
+    """The end of the first argument in the brackets at `i`, and where the brackets end."""
+    end, j = closing(code, i), i + 1
+    first = end
+    while end and j < end:
+        if code[j] == ",": first = j; break
+        if code[j] in OPEN or code[j] == "<" and re.match(r"[\w'>:]", code[j - 1]):
+            j = closing(code, j)
+            if j is None or j > end: return None, None
+        j += 1
+    return first, end
+
+
+def places(text, code, comments, rules):
+    """Each call of a function in the rules: where it starts, its bracket and the new name."""
+    out, owners = [], {new.rsplit("::", 1)[0] for new in rules.values()}
+    regions = [(m.start(), closing(code, m.end() - 1) or len(code), m[1])
+               for m in re.finditer(r"(?m)^namespace ([\w:]+)[^\n{]*\{", code) if m[1] in owners]
+    bare = lambda n: re.compile(r"(?:(?<![\w'.:@])|(?<=\.\.))%s(?:(?<=\bfn %s)<[^()]*>)?\(" % (re.escape(n), re.escape(n)))
+    for old, new in rules.items():
+        owner, name = new.rsplit("::", 1)
+        out += [(m.start(), m.end() - 1, new) for m in re.finditer(r"(?<![\w':@])%s(?:(?<=\bfn %s)<[^()]*>)?\(" % (re.escape(new), re.escape(new)), code)]
+        for start, end, at in regions:
+            if at == owner: out += [(m.start(), m.end() - 1, new) for m in bare(name).finditer(code, start, end)]
+        for start, end in comments:
+            out += [(m.start(), m.end() - 1, new) for m in bare(old).finditer(text, start, end)]
+    return sorted(set(out), reverse=True)
+
+
+def takes_more(texts, rules):
+    """The functions in the rules that are declared with more than one parameter to write."""
+    out = set()
+    for text in texts:
+        code, _ = blanked(text)
+        for start, bracket, new in places(text, code, [], rules):
+            if not re.search(r"\bfn\s+$", code[max(0, start - 12):start]): continue
+            first, end = arguments(code, bracket)
+            while first is not None and first < end and re.match(r"\s*(?:\{|inst\b)", code[bracket + 1:]):
+                bracket = first
+                first, end = arguments(code[:bracket] + "(" + code[bracket + 1:], bracket)
+            if end and code[first + 1:end].strip(): out.add(new)
+    return out
+
+
+def is_chain(x):
+    """Whether a dot can follow: a name, a literal, brackets, and calls, fields and places of these."""
+    if m := re.match(r"@?[^\W\d][\w'!?]*(?:::[\w']+)*|\d+(?![\w.])|b?\"\s*\"", x): i = m.end()
+    elif x[:1] in ("(", "["): i = (closing(x, 0) or len(x)) + 1
+    else: return False
+    while i < len(x):
+        if m := re.match(r"\.[\w']+", x[i:]): i += m.end()
+        elif x[i] in "([" or x.startswith("::<", i) or x[i] == "<":
+            at = i + 2 if x[i] == ":" else i
+            end = closing(x, at)
+            if end is None or x[at] == "<" and x[end + 1:end + 2] != "(": return False
+            i = end + 1
+        else: return False
+    return i == len(x)
+
+
+def rewritten(text, rules, more):
+    """The text with each call changed, how many there were, and those that stay."""
+    changed, left = 0, []
+    code, comments = blanked(text)
+    # From right to left, so that what is inside of a call has changed before the call.
+    for start, bracket, new in places(text, code, comments, rules):
+        in_comment = next((c for c in comments if c[0] <= start < c[1]), None)
+        view = text[:in_comment[1]] if in_comment else code
+        if re.search(r"\b(?:fn|theorem|def)\s+$", view[max(0, start - 12):start]): continue
+        first, end = arguments(view, bracket)
+        if end is None: continue
+        x, seen = text[bracket + 1:first].strip(), view[bracket + 1:first].strip()
+        rest = text[first + 1:end].strip().rstrip(",") if first < end else ""
+        name = new.rsplit("::", 1)[1]
+        if not x or re.fullmatch(r"_|\[\s*\]|(?:Nil|None)(?:<.*>)?|\?\w*", seen) or re.match(r"\w+\s*:=|by\b|λ|\|", seen) or not rest and new in more:
+            left.append((text.count("\n", 0, start) + 1, text[start:end + 1]))
+            continue
+        if name == "append":
+            y = view[first + 1:end].strip().rstrip(",")
+            if arguments("(" + y + ")", 0)[0] != len(y) + 1:
+                left.append((text.count("\n", 0, start) + 1, text[start:end + 1]))
+                continue
+            both = f"{x if is_chain(seen) else f'({x})'} ++ {rest if is_chain(y) or joined(y) else f'({rest})'}"
+            # `a ++ b ++ c` is `a ++ (b ++ c)`.
+            alone = BEFORE.search(view[:start]) and AFTER.match(view[end + 1:])
+            call = both if alone else f"({both})"
+        else:
+            call = f"{x if is_chain(seen) else f'({x})'}.{name}({rest})"
+        text = text[:start] + call + text[end + 1:]
+        code = code[:start] + (" " * len(call) if in_comment else blanked(call)[0]) + code[end + 1:]
+        if in_comment: comments[comments.index(in_comment)] = (in_comment[0], in_comment[1] + len(call) - (end + 1 - start))
+        changed += 1
+    return text, changed, left
+
+
+def joined(y):
+    """Whether `y` is `a ++ b` of things that a dot can follow."""
+    parts, i, start = [], 0, 0
+    while i < len(y):
+        if y[i] in OPEN or y[i] == "<" and re.match(r"[\w'>:]", y[i - 1:i]):
+            i = closing(y, i)
+            if i is None: return False
+        elif y.startswith("++", i):
+            parts.append(y[start:i])
+            i += 1
+            start = i + 1
+        i += 1
+    return len(parts) > 0 and all(is_chain(p.strip()) for p in [*parts, y[start:]])
+
+
+def main():
+    args = sys.argv[1:]
+    check = "--check" in args
+    if "--" not in args: sys.exit(__doc__)
+    at = args.index("--")
+    rules = dict(r.split("=") for r in args[:at] if re.fullmatch(r"\w+=\w+(::\w+)+", r))
+    if len(rules) != at - check: sys.exit("a rule is `old=Type::new`, each an argument of its own")
+    files = [os.path.join(d, f) for p in args[at + 1:] for d, _, fs in (os.walk(p) if os.path.isdir(p) else [("", 0, [p])]) for f in fs]
+    texts, total = {f: open(f, encoding="utf-8").read() for f in sorted(files) if f.endswith(".hthr")}, 0
+    library = [os.path.join(d, f) for d, _, fs in os.walk(os.path.join(os.path.dirname(__file__), "../lib")) for f in fs if f.endswith(".hthr")]
+    more = takes_more([*texts.values(), *(open(f, encoding="utf-8").read() for f in library)], rules)
+    for path, old in texts.items():
+        new, changed, left = rewritten(old, rules, more)
+        for line, call in left: print(f"{path}:{line}: stays {' '.join(call.split())[:100]}")
+        if not changed: continue
+        total += changed
+        if check: print(f"{path}: {changed}")
+        else: open(path, "w", encoding="utf-8").write(new)
+    print(f"{total} calls", "would change" if check else "changed")
+
+
+if __name__ == "__main__": main()
