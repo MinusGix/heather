@@ -78,3 +78,17 @@ theorem List::take_put<A>(ws: List<A>, i: Nat, x: A, low: i < len(ws)): take(put
 theorem List::one_more<A>(ws, old: List<A>, i: Nat, x: A, low: i < len(ws), first: take(ws, i) = take(old, i), is: nth(old, i) = Some(x)): take(put_at(ws, i, x, low), i + 1) = take(old, i + 1) {
     trans(_, _, _, take_next(_, i, nth_put_at_same(ws, i, x, low)), trans(_, _, _, cong(λ(xs: List<A>) => append(xs, [x]), _, _, trans(_, _, _, List::take_put(ws, i, x, low), first)), sym(_, _, take_next(old, i, is))))
 }
+
+// Seen from the other side: a part is changed where the list is.
+theorem List::part_put<A>(xs: List<A>, b, m, i, k: Nat, x: A, room: b + m <= len(xs), low: i < len(List::part(xs, b, m)), at: k = b + i, there: k < len(xs)): List::part(put_at(xs, k, x, there), b, m) = put_at(List::part(xs, b, m), i, x, low) {
+    have long: len(List::part(xs, b, m)) = m := List::len_part(xs, b, m, room);
+    have size: len(put_at(List::part(xs, b, m), i, x, low)) = m := trans(_, _, _, length_replace(_, _, _), long);
+    trans(_, _, _, cong(λ(ys: List<A>) => List::part(ys, b, m), _, _, sym(_, _, List::put_there(xs, List::part(xs, b, m), b, m, i, k, x, Refl(), room, low, at, there))), trans(_, _, _, cong(λ(n: Nat) => List::part(put_window(xs, b, put_at(List::part(xs, b, m), i, x, low)), b, n), _, _, sym(_, _, size)), List::written_here(xs, _, b, by omega)))
+}
+
+theorem List::part_put_other<A>(xs: List<A>, b, m, k: Nat, x: A, there: k < len(xs), out: k < b ∨ b + m <= k): List::part(put_at(xs, k, x, there), b, m) = List::part(xs, b, m) {
+    List::same_part(xs, _, b, m, λ i from to => nth_put_at_other(xs, k, x, there, i, λ is => match out {
+        Inl(before) => by omega,
+        Inr(after) => by omega
+    }))
+}
