@@ -42,29 +42,32 @@ fn write_error<W: Write>(out: &mut W, why: Error) → Result<Unit, Error> {
 }
 
 // # The end of a program
-// One line that says what went wrong. If that can't be written either, there is nobody left to tell.
-fn Errors::line(self: &mut Errors, why: Error) {
+// One line that says what went wrong, and in which program: `cat: no space left`. If that can't be written either, there is
+// nobody left to tell.
+fn Errors::line(self: &mut Errors, name: Text, why: Error) {
+    let _ := self.write(name);
+    let _ := self.write(b": ");
     let _ := write_error(&mut self, why);
     let _ := self.write(b"\n");
 }
 
-// The exit status of a `main` that may fail.
-fn Errors::status(self: &mut Errors, answer: Result<u8, Error>) → u8 {
+// The exit status of a `main` that may fail. `name` is what the program was called by.
+fn Errors::status(self: &mut Errors, name: Text, answer: Result<u8, Error>) → u8 {
     match answer {
         Ok(status) => status,
         Err(why) => {
-            self.line(why);
+            self.line(name, why);
             1
         },
     }
 }
 
 // The same for one that has no status of its own.
-fn Errors::status_of(self: &mut Errors, answer: Result<Unit, Error>) → u8 {
+fn Errors::status_of(self: &mut Errors, name: Text, answer: Result<Unit, Error>) → u8 {
     match answer {
         Ok(_) => 0,
         Err(why) => {
-            self.line(why);
+            self.line(name, why);
             1
         },
     }

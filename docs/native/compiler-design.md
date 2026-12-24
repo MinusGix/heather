@@ -1977,19 +1977,19 @@ RSP       +8           +16           +24
 
 - **All of this is one ordinary buffer for the program,** with the address where it begins. [`arguments(from, stack)`](../../lib/native/arguments.hthr) is a function in Heather that says which list of texts these bytes are. The reader has equations for how many there are and for number `i`, so a loop over `args` counts, and `args[i]` is a part of the buffer. There is no new type and no new operation in the compiler, and nothing is copied.
 - **Linux doesn't say how long the buffer is.** So 36 bytes of machine code in front of `main` look for the end of each text and keep the furthest one ([`last_text`](../../lib/native/machine/last_text.hthr)). They go over the arguments once.
-- **The theorem speaks of the arguments that the program was started with:** `started.Next(World::Planned(whole.plan(main, command.args)), …)`. `main` is a function of any list of texts, and the program does what `main` says of `command.args`.
-- **That no argument has a zero byte in it is not told to `main`.** It is so for `command.args`, and `Linux::Begins` says it ([`Marked`](../../lib/x86/Thread/Start.hthr)). It also says that all texts end below address 2 ^ 47. Whoever needs one of these for a proof about a program has it there. In `main` it would be a proof as one more parameter, for something that hardly any program uses.
+- **The theorem speaks of what the program was started with:** `started.Next(World::Planned(whole.plan(main, command.words)), …)`. `command.words` has the name of the program first, and then its arguments. `main` is given the arguments, and its name stands in the line about an error.
+- **That no argument has a zero byte in it is not told to `main`.** It is so for `command.words`, and `Linux::Begins` says it ([`Marked`](../../lib/x86/Thread/Start.hthr)). It also says that all texts end below address 2 ^ 47. Whoever needs one of these for a proof about a program has it there. In `main` it would be a proof as one more parameter, for something that hardly any program uses.
 
 *A program that may fail.* `main` can return `Result<Unit, Error>`, or `Result<u8, Error>` with a status. Then what Linux starts is `main` with one call after it:
 
 ```heather
 let answer := main(&mut out);
-let status := errors.status_of(answer);      // 0, or a line on the errors and 1
+let status := errors.status_of(name, answer);      // 0, or a line on the errors and 1
 ```
 
 - **`errors` is lent for this line,** also if `main` doesn't take it.
-- **The line is `why.text` and a newline,** as in every other program: `no space left`, or `error 104`. A program without memory of its own can't put such a text together, so [`tell`](../../lib/std/world/tell.hthr) sends it in pieces, and a number digit by digit. [`writes_error`](../../lib/std/world/tells.hthr) proves that the output is given `why.text`, for any `W: Write`.
-- **It doesn't have the name of the program in front yet,** as in `cat: no space left` (question 158). For that a program without `args` has to look at the stack too.
+- **The line is the name, `why.text` and a newline,** as in every other program: `cat: no space left`, or `cat: error 104`. A program without memory of its own can't put such a text together, so [`tell`](../../lib/std/world/tell.hthr) sends it in pieces, and a number digit by digit. [`writes_error`](../../lib/std/world/tells.hthr) proves that the output is given `why.text`, for any `W: Write`.
+- **The name is the one that the program was called by,** `cat` or `./cat`. It is on the stack in front of the arguments. So a program that can fail looks at the stack too, also if `main` doesn't take `args`.
 
 **What is left.** An output with a buffer, texts that are joined, and room for more than one page ([in this order](../../issues/executables-without-a-linker.md)). A program that calls itself is refused, because no number says how much stack is enough for it. And the code around a call moves words that could stay where they are ([measured](../../issues/native-moves-around-given-calls.md)).
 
