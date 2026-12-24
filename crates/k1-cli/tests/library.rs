@@ -61,7 +61,8 @@ const RESULTS: &[(&str, &str, &str)] = &[
         p3109_encode_decode p3109_decode_encode series_enclose_auto_has round_signed_correct round_at_correct \
         round_real_correct round_quot_correct round_rat_correct fproject_correct op_add_projects op_mul_projects \
         op_fma_projects op_div_projects"),
-    ("cost", "std::cost", "merge_sort_comparisons merge_sort_counted perm_merge_sort sorted_merge_sort search_questions search_finds push_all_copies count_to_flips \
+    ("cost", "std::cost", "merge_sort_comparisons merge_sort_counted perm_merge_sort sorted_merge_sort stable_merge_sort \
+        merge_sort_is_sort search_questions search_finds push_all_copies count_to_flips \
         euclid_rounds UnionFind::find_in_log2_steps Recurrence::top_heavy Recurrence::balanced Recurrence::bottom_heavy \
         OrderedField::harmonic_le_log2 Int::square_not_n_log2 Loop::watched_result"),
     ("category", "std::category", "op_op recover_unit recover_forth interchange pullback_cancel_right inverse_unique \
@@ -103,7 +104,7 @@ fn category_theory_in_the_small_kernel() { check("category", &["std/category"], 
 /// functions with several `&mut` (issues/small-kernel-repeats-shared-terms.md).
 /// The others are examples that count in unary.
 #[test]
-fn costs_in_the_small_kernel() { check("cost", &["std/cost"], &[], 20_000_000, 32) }
+fn costs_in_the_small_kernel() { check("cost", &["std/cost"], &[], 20_000_000, 29) }
 
 #[test]
 fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEPS, 0) }
