@@ -301,7 +301,7 @@ Three that were meant to be good, [rsa](../../lib/std/number/rsa.hthr), [clock](
 | What does the theorem of RSA mean, is there a function? | `PublicKey`, `SecretKey`, `encrypt`, `decrypt` and `decrypt_encrypt` | done |
 | A theorem whose statement runs a program is nice | `let time := clock.now(); was <= time` in [clock.hthr](../../lib/std/world/clock.hthr#L59). It works today, with a block after the colon | done |
 | What is `Operator::Order`? | The class behind `<` and `<=`, without laws. `solve.hthr` says so now | done |
-| `Monotone(f)` should have a name | In [order.hthr](../../lib/std/algebra/order.hthr#L21), and used in `std/graph`. `Injective(f)` exists, and is written out in full at 7 places in 5 files | done for `Monotone` |
+| `Monotone(f)` should have a name | In [operators.hthr](../../lib/std/num/operators.hthr#L103), and used in `std/graph`. `Injective(f)` exists, and is written out in full at 7 places in 5 files | done for `Monotone` |
 | `have absurd: Empty`, and then a `match` without arms | `False` is a name for it. `false_elim(by omega)` is one step, and later `by omega` alone | `solve.hthr` done, [[omega-closes-any-goal]] |
 | An `if` with one branch closed and one open | All open, or none. 158 places in 101 files | next, [[formatter-keeps-line-breaks]] |
 | `seg_` in front of every name | `SegTree::len` and `t.len()`. `scripts/prefixes` finds 115 such files with 2,301 names | open, [[names-into-namespaces]] |

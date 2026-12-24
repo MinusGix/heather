@@ -16,10 +16,6 @@ class Order<A: Setoid> {
     le_antisymm: ∀ { x, y: A }, x <= y → y <= x → x ≈ y,
 }
 
-// A larger argument never gives a smaller value. It asks for no laws, only for a type
-// that has `<=`.
-fn Monotone<A: Operator::Order, B: Operator::Order>(f: A → B) → Sort { ∀ x, y: A, x <= y → f(x) <= f(y) }
-
 namespace Order<K: Order> {
     theorem le_refl(x: K): x <= x { K.le_of_not_lt(K.lt_irrefl(x)) }
 
