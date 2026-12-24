@@ -27,3 +27,8 @@ What isn't `+`, `*`, `^` or a number should be an unknown, the same term twice b
 
 - The audit counts `ring` 707 times in 71 files, 258 of them with equations, `ring(h)`. On `Nat`, `Int` and words `ring(h)` is refused: "`ring` can use equations for a type with a `CommRing` instance, and there is none here". `examples/first-steps/sums.hthr` needs a helper theorem and a `calc` for what was `ring(k.triangle_closed())`.
 - The old one also read maps between number types (`Rat::ofInt(a + b)`) and cleared denominators.
+
+## Log
+
+- 2026-12-24: `by ring(h)` works on `Int` once `std::num::int::ring` is imported, and on `Mod(n)`. That `ring` takes only letters on `Nat`
+  led to lemmas in [lib/std/number](../lib/std/number/README.md) such as `times_comm` and `mul_next`, which only state a line of algebra.

@@ -1,0 +1,82 @@
+// Coprime numbers, whose only common divisor is `1`.
+export import self::gcd;
+
+fn Coprime(a, b: ℕ) → Sort { gcd(a, b) = 1 }
+
+theorem nine_and_sixteen: Coprime(9, 16) { Refl() }
+
+namespace Coprime {
+    theorem one(a: ℕ): Coprime(a, 1) { gcd_one(a) }
+
+    theorem symm({ a, b: ℕ }, h: Coprime(a, b)): Coprime(b, a) {
+        have same: gcd(b, a) = gcd(a, b) := gcd_comm(b, a);
+        rw(h) in same;
+        same
+    }
+
+    theorem of_zero({ a: ℕ }, h: Coprime(a, 0)): a = 1 {
+        calc {
+            a = gcd(a, 0) := Refl(),
+            _ = 1 := h,
+        }
+    }
+
+    // Two numbers are coprime when every common divisor is `1`.
+    theorem of({ a, b: ℕ }, h: ∀ d: ℕ, Divides(d, a) → Divides(d, b) → d = 1): Coprime(a, b) {
+        have common: Divides(gcd(a, b), a) ∧ Divides(gcd(a, b), b) := gcd_divides(a, b);
+        h(gcd(a, b), common.left, common.right)
+    }
+
+    theorem common({ a, b, d: ℕ }, h: Coprime(a, b), left: Divides(d, a), right: Divides(d, b)): d = 1 {
+        have all: Divides(d, gcd(a, b)) := divides_gcd(left, right);
+        rw(h) in all;
+        have small: d <= 1 := Divides::le(all, by omega);
+        have pos: 0 < d := Divides::pos(all, by omega);
+        by omega
+    }
+
+    theorem bezout_one({ a, b: ℕ }, h: Coprime(a, b)): OfNat(a) * bezout(a, b).fst + OfNat(b) * bezout(a, b).snd = 1 {
+        rw(bezout_identity(a, b), h);
+        Refl()
+    }
+
+    // Euclid's lemma. `d` divides both `b * d` and `b * a`, so it divides
+    // `gcd(b * d, b * a) = b * gcd(d, a) = b`.
+    theorem divides_of_mul({ d, a, b: ℕ }, h: Coprime(d, a), g: Divides(d, a * b)): Divides(d, b) {
+        have swap: a * b = b * a := by ring;
+        rw(swap) in g;
+        have all: Divides(d, gcd(b * d, b * a)) := divides_gcd(Divides::mul_left(Divides::refl(d), b), g);
+        have same: b * 1 = b := by ring;
+        rw(gcd_mul(b, d, a), h, same) in all;
+        all
+    }
+
+    // Coprime numbers that both divide `n` divide it together.
+    theorem mul_divides({ a, b, n: ℕ }, h: Coprime(a, b), left: Divides(a, n), right: Divides(b, n)): Divides(a * b, n) {
+        have ⟨k, hk⟩ := Divides::factor(left);
+        rw(hk) in right;
+        rw(hk);
+        Divides::mul(Divides::refl(a), divides_of_mul(symm(h), right))
+    }
+
+    theorem of_divides({ a, b, c: ℕ }, h: Coprime(a, b), g: Divides(c, a)): Coprime(c, b) {
+        of(λ d left right => common(h, Divides::trans(left, g), right))
+    }
+
+    theorem mul({ a, b, n: ℕ }, h: Coprime(a, n), g: Coprime(b, n)): Coprime(a * b, n) {
+        of(λ d left right => {
+            have apart: Coprime(d, a) := of_divides(symm(h), right);
+            common(g, divides_of_mul(apart, left), right)
+        })
+    }
+
+    // A factor coprime to `n` can be cancelled mod `n`.
+    theorem mod_cancel({ n, r, x, y: ℕ }, h: Coprime(n, r), same: (x * r) % n = (y * r) % n): x % n = y % n {
+        have ⟨k, hk⟩ := Nat::factor_of_mod_eq(same);
+        rw(Int::of_nat_mul(x, r), Int::of_nat_mul(y, r)) in hk;
+        let u: Int := bezout(n, r).fst;
+        let v: Int := bezout(n, r).snd;
+        have parts: OfNat(x) = OfNat(y) + OfNat(n) * (u * (OfNat(x) - OfNat(y)) + v * k) := by ring(hk, bezout_one(h));
+        Nat::mod_eq(_, parts)
+    }
+}

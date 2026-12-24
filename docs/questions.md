@@ -19,6 +19,13 @@ A yes takes the recommendation. The link has the reasons.
 | **69** | May four small syntax ideas be closed? They are `x \|> f`, `Result<T, enum EOF \| Unexpected(Char)>`, `type WellFormed(d: D) = …` and `instance Default<Nat> ⟨0⟩` | Yes | |
 | **25** | Where are the library's checked modules kept? The first `heather build` checks the compiler's proofs, 41 seconds. With a cache in each project, each new project would wait that long | The library's in one place for all projects, a project's own in its `target/cache` | |
 | **26** | `heather run` lets the kernel compute the bytes and starts them. Should it also check the written proof about them, as `heather build` does? It would take twice as long | No | |
+| **180** | `ℕ` has two products: `a * b` doesn't compute under `Refl()`, and `mul(a, b)` does. Should there be one? `theorem t: 3 * 5 = 15 { Refl() }` would check | Yes. Large numbers are multiplied directly now, so the reason for two is gone | |
+| **181** | What is `Divides(d, n)`: `n % d = 0`, or `∃ k, n = d * k`? | The first, as now. It can be evaluated, and `Divides::factor(h)` gives the `k` | |
+| **182** | May one write `d ∣ n`, and `a ≡ b (mod n)` for `a % n = b % n`? | Yes, both | |
+| **183** | Numbers mod a prime are a field without an order, where `x⁻¹` needs `¬(x ≈ 0)`. Real numbers can't have that one, since nothing decides whether a real number is zero. Is `Field` the name for the first kind, next to `OrderedField`? | Yes, and `lib/std/algebra/field.hthr` is the place for both | |
+| **184** | Fast arithmetic mod `2^255 - 19`: are all limbs of a number the same size? | Yes, five of 51 bits. Ten of 26 and 25 bits in turn can come with vectors | The second multiplication |
+| **185** | Does a program hold such a number as a record of five words, or as a list with a proof of its length? | A record in programs, the list inside the proofs | The first compiled version |
+| **186** | Does it get a declaration of its own, `field def Fe25519 = 2^255 - 19 limbs 5 x 51;`? | No. A value `Layout { … }`, and a function that makes the program from it | |
 | **240** | Should `heather verify` check a whole project again with the small kernel, without a cache? | Yes | |
 | **241** | May a theorem be used above the place where it is written? You decided yes on 13 December, for the old toolchain | Inside one file, for theorems. Circles between files later, if packages need them | |
 | **242** | Should `scripts/test --changed` run only the crates that depend on a change? | Yes, and the full run stays the last check | |
@@ -26,6 +33,8 @@ A yes takes the recommendation. The link has the reasons.
 | **244** | Do the areas "language" and "infrastructure" get milestones? | Yes, two: *every error is reported and names what is missing*, and *after a change to one proof the answer comes in about a second* | |
 
 Reasons: [60 to 69](infrastructure/issue-review-2026-12.md#questions-for-minus),
+[180](../issues/nat-times-sealed-in-refl.md), [181 and 182](../issues/divides-and-congruence-notation.md),
+[183](../issues/division-mod-a-prime.md), [184 to 186](native/field-arithmetic-design.md#questions),
 [240](infrastructure/projects-and-packaging-design.md#6-decisions-for-minus),
 [241](../issues/declarations-in-any-order.md), [242](../issues/testing-architecture.md), [243](../issues/furnace-concurrent-jobs.md),
 [244](../issues/enabling-area-directions.md). 25 and 26 are in the compiler design on the branch `claude/object-files`.
@@ -78,7 +87,8 @@ In this order. The parts named are enough to object to the design.
 Files that show the style of new library code. The others will be written like them:
 
 - [gcd.hthr](https://github.com/MinusGix/heather/blob/claude/number-theory/lib/std/number/gcd.hthr) and
-  [chinese.hthr](https://github.com/MinusGix/heather/blob/claude/number-theory/lib/std/number/chinese.hthr): number theory
+  [chinese.hthr](https://github.com/MinusGix/heather/blob/claude/number-theory/lib/std/number/chinese.hthr): number theory, and
+  [its README](https://github.com/MinusGix/heather/blob/claude/number-theory/lib/std/number/README.md) with an example of each part
 - [sums.hthr](https://github.com/MinusGix/heather/blob/claude/costs/lib/std/cost/sums.hthr): how long programs take
 - [multiset.hthr](https://github.com/MinusGix/heather/blob/claude/finite/lib/std/finite/multiset.hthr): finite things
 
