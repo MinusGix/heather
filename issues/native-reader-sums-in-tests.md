@@ -1,6 +1,6 @@
 ---
 title: A test with a sum next to a length can't be read
-status: open
+status: closed
 labels: [k1,native,reader]
 area: heather-in-heather
 milestone: [none]
@@ -29,3 +29,9 @@ With a constant on the smaller side, `i + 2 < len` is `2 < len && i < len - 2`, 
 `i <= len`. If a sum can't be put into words, the message could show the user's `i.toNat() + 2`, and not the `match` that it stands for.
 
 **Done when** both functions are read, or the message names the sum and says what to write instead.
+
+## Closed
+
+Both are read, and so is any sum of numbers that words hold, on either side. The code never adds: `i + 2 < len` is `3 <= len && i <= len - 3`, and `i < len + 1` is one comparison. `Sum::compares` in
+[sums.hthr](../lib/native/sums.hthr) is the one theorem for all of them, and [examples/sums.hthr](../lib/native/examples/sums.hthr) has programs. `len(xs) - 1` is read as well.
+A number in a sum that no word holds is named as it is written. What is left is `2 * i + 1 < n`: [[native-reader-products-in-tests]].

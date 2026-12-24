@@ -317,15 +317,26 @@ fn helper_flags(rows: &[Row]) -> impl Iterator<Item = u16> {
     })
 }
 
+/// A declaration that the kernel accepts, and that is too deep to be stored.
+fn too_deep(unit: &Unit<'_>, rows: &[Row], i: usize) -> std::io::Error {
+    let ast = unit.ast();
+    // Shared helpers belong to no declaration of the source.
+    let mut left = rows[..i].iter().filter(|row| !row.0.starts_with('#')).count();
+    let root = unit.widths.iter().position(|&width| { let here = left < width; left = left.saturating_sub(width); here });
+    let message = format!("the term that `{}` was elaborated to nests more than {} levels deep, and none that is deeper can be stored. Split it into shorter ones",
+        rows[i].0, k::nesting::limit());
+    root.map_or_else(|| invalid(&message), |r| refuse(ast[leaf(&ast, ast.roots[r]).1].span, message.as_str()))
+}
+
 /// Kind, interface and body of a row.
 type Part = (u16, Vec<u8>, Vec<u8>);
 
 /// All rows after the header. Adds the constants in definitions and proofs to
 /// those that are `used`.
-fn encode(decls: Output, slots: &[Symbol], rows: &[Row], contents: &[Hash], used: &mut BTreeSet<u32>) -> Result<Vec<Part>> {
+fn encode(decls: Output, slots: &[Symbol], rows: &[Row], contents: &[Hash], used: &mut BTreeSet<u32>, unit: &Unit<'_>) -> Result<Vec<Part>> {
     if decls.len() != rows.len() || contents.len() != rows.len() { return Err(invalid("declaration count")) }
     let mut parts = Vec::with_capacity(decls.len());
-    for (((mut d, block), (_, tag, facts)), content) in decls.into_iter().zip(rows).zip(contents) {
+    for (i, (((mut d, block), (_, tag, facts)), content)) in decls.into_iter().zip(rows).zip(contents).enumerate() {
         if *tag == MODULE_OPAQUE && let Decl::Def { reducible, .. } = &mut d {
             *reducible = false;
         }
@@ -334,22 +345,25 @@ fn encode(decls: Output, slots: &[Symbol], rows: &[Row], contents: &[Hash], used
             Decl::Axiom { ty, univ_params } => (ty, *univ_params, None),
             _ => return Err(invalid("unsupported declaration")),
         };
+        let stored = if value.is_some() {
+            wire::encode(std::slice::from_ref(&d)).map_err(|e| match e {
+                k::Error::Wire | k::Error::Depth => too_deep(unit, rows, i),
+                e => invalid(e),
+            })?
+        } else { Vec::new() };
         let mut interface = Vec::with_capacity(128);
         interface.extend(facts);
         interface.extend(content);
-        let body = if let Some(body) = value {
+        if let Some(body) = value {
             let (hash, constants) = term_hash(body, slots, arity)?;
             interface.extend(hash);
             used.extend(constants);
-            wire::encode(std::slice::from_ref(&d)).map_err(invalid)?
-        } else {
-            Vec::new()
-        };
+        }
         let sig = Decl::Axiom { ty: ty.clone(), univ_params: arity };
         let mut envelope = vec![sig];
         envelope.extend(block);
         interface.extend(wire::encode(&envelope).map_err(invalid)?);
-        parts.push((u16::from(*tag), interface, body));
+        parts.push((u16::from(*tag), interface, stored));
     }
     Ok(parts)
 }
@@ -684,7 +698,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, context: Vec<
         Ok(known) => (known, None),
         Err(module) => (contents.own(&module, &all, &schema)?, Some(module)),
     };
-    let parts = encode(compiled.output, &all, &schema, &rows, &mut used)?;
+    let parts = encode(compiled.output, &all, &schema, &rows, &mut used, unit)?;
     used.retain(|&id| (id as usize) < slots.len());
     let hydrated = compiled.touched.as_ref().map_or(slots.len(), Vec::len);
     let restarts = compiled.restarts;
