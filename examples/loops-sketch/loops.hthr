@@ -1,124 +1,11 @@
-// Theorems that carry a fact through a loop, in the order of the program: what is true before each round is true at the end.
-// docs/tactics/proofs-that-follow-the-program-design.md compares them with other ways. The four programs beside this file use them.
-//
-//   each_keeps    `for x in xs`, said about the elements that are done
-//   each_reads    the same if a round reads something that the rounds before have changed
-//   each_adds     each round adds something to a text
-//   while_keeps   `while`
-//   Kept          what a loop keeps, as a value that functions build
+// What the programs beside this file need besides `Loop::keeps` and `Loop::reads` of std::core::keeps: an `if` in a program,
+// and what a loop keeps as a value that functions build.
+// docs/tactics/proofs-that-follow-the-program-design.md compares the ways to write such proofs.
 import std::world;
 import std::core::loop;
 import std::data::list::pointwise;
 import std::world::number;
 import std::tactic::ground;
-
-// Goes through the list. `step` gives something for each element, and may change the world.
-fn List::through<A, B, D>(xs: List<A>, world: D, step: D → A → Pair<B, D>) → Pair<List<B>, D> {
-    match xs {
-        Nil => (Nil, world),
-        Cons(x, rest) => {
-            let (b, world) := step(world, x);
-            let (bs, world) := through(rest, world, step);
-            (Cons(b, bs), world)
-        },
-    }
-}
-
-theorem joined_append(xs, ys: List<Text>): joined(xs ++ ys) = joined(xs) ++ joined(ys) {
-    match xs {
-        Nil => Refl(),
-        Cons(x, rest) with (ih) => by ground(ih, joined, append_assoc),
-    }
-}
-
-namespace Loop {
-    // # What stays true
-    // What is true before each round is true at the end.
-    theorem each_keeps<A, S>({ body: A → S → S }, l: Loop<Pair<List<A>, S>, S>, same: l = Loop::each(body), Keeps: List<A> → S → Sort, { xs: List<A> }, { s: S }, start: Keeps([], s), round: ∀ done: List<A>, ∀ x: A, ∀ now: S, Keeps(done, now) → Keeps(done ++ [x], body(x, now))): Keeps(xs, Loop::run(l, (xs, s))) {
-        have all: ∃ done: List<A>, done ++ [] = xs ∧ Keeps(done, Loop::run(l, (xs, s))) := Loop::each_rule(l, same,
-            λ rest now => ∃ done: List<A>, done ++ rest = xs ∧ Keeps(done, now),
-            λ x rest now before => {
-                let ⟨done, whole, so_far⟩ := before;
-                ⟨done ++ [x], trans(_, _, _, append_assoc(done, [x], rest), whole), round(done, x, now, so_far)⟩
-            }, xs, s, ⟨[], Refl(), start⟩);
-        let ⟨done, whole, end⟩ := all;
-        rw(append_nil(done)) in whole;
-        rw(whole) in end;
-        end
-    }
-
-    // The same for a loop whose rounds read something: what `step` gives for `x` in the world of that round.
-    // `read` is what the rounds so far have read.
-    theorem each_reads<A, B, D, S>({ body: A → S → S }, l: Loop<Pair<List<A>, S>, S>, same: l = Loop::each(body), world: S → D, step: D → A → Pair<B, D>, Keeps: List<B> → S → Sort, xs: List<A>, s: S, start: Keeps([], s), round: ∀ read: List<B>, ∀ x: A, ∀ now: S, Keeps(read, now) → {
-        let (b, after) := step(world(now), x);
-        let then := body(x, now);
-        world(then) = after ∧ Keeps(read ++ [b], then)
-    }): {
-        let (read, after) := xs.through(world(s), step);
-        let end := Loop::run(l, (xs, s));
-        world(end) = after ∧ Keeps(read, end)
-    } {
-        let whole := xs.through(world(s), step);
-        have end: (∃ read: List<B>, read ++ [] = whole.fst ∧ world(Loop::run(l, (xs, s))) = whole.snd ∧ Keeps(read, Loop::run(l, (xs, s)))) := Loop::each_rule(l, same,
-            λ rest now => ∃ read: List<B>, read ++ (rest.through(world(now), step)).fst = whole.fst ∧ (rest.through(world(now), step)).snd = whole.snd ∧ Keeps(read, now),
-            λ x rest now before => {
-                let ⟨read, all, last, so_far⟩ := before;
-                have ⟨after, more⟩ := round(read, x, now, so_far);
-                have rest_is: world(body(x, now)) = (step(world(now), x)).snd := after;
-                have all_is: (read ++ [(step(world(now), x)).fst]) ++ (rest.through(world(body(x, now)), step)).fst = whole.fst := {
-                    rw(rest_is, append_assoc(read, _, _));
-                    all
-                };
-                have last_is: (rest.through(world(body(x, now)), step)).snd = whole.snd := {
-                    rw(rest_is);
-                    last
-                };
-                ⟨read ++ [(step(world(now), x)).fst], all_is, last_is, more⟩
-            }, xs, s, ⟨[], Refl(), Refl(), start⟩);
-        let ⟨read, all, last, so_far⟩ := end;
-        rw(append_nil(read)) in all;
-        rw(all) in so_far;
-        ⟨last, so_far⟩
-    }
-
-    // If each round adds `adds(b)` to a text, for the `b` that it reads, the loop adds that for all of them.
-    theorem each_adds<A, B, D, S>({ body: A → S → S }, l: Loop<Pair<List<A>, S>, S>, same: l = Loop::each(body), world: S → D, step: D → A → Pair<B, D>, seen: S → Text, adds: B → Text, xs: List<A>, s: S, round: ∀ x: A, ∀ now: S, {
-        let (b, after) := step(world(now), x);
-        let then := body(x, now);
-        world(then) = after ∧ seen(then) = seen(now) ++ adds(b)
-    }): {
-        let (read, after) := xs.through(world(s), step);
-        let end := Loop::run(l, (xs, s));
-        world(end) = after ∧ seen(end) = seen(s) ++ joined(map(read, adds))
-    } {
-        apply each_reads(l, same, world, step, λ read now => seen(now) = seen(s) ++ joined(map(read, adds)), xs, s);
-        ?start := flip(append_nil(seen(s)));
-        ?round := λ read x now so_far => {
-            let ⟨after, more⟩ := round(x, now);
-            have all: seen(body(x, now)) = seen(s) ++ joined(map(read ++ [(step(world(now), x)).fst], adds)) := {
-                rw(map_append, joined_append, -append_assoc(seen(s), _, _), -so_far);
-                by ground(more, joined, append_nil)
-            };
-            ⟨after, all⟩
-        };
-    }
-
-    // After a `while`, what each round keeps is true, and the test isn't.
-    // workaround: `same` and `whole` are always `Refl()`. The rule can't find them by itself.
-    theorem while_keeps<S>(
-        { m: S → Nat }, { P: S → Sort }, { test: (s: S) → Decide<P(s)> }, { after: (s: S) → P(s) → S }, { less: (s: S) → (h: P(s)) → m(after(s, h)) < m(s) }, { result: S → S },
-        l: Loop<S, S>, same: l == Loop::repeat(m, P, test, after, less, result), whole: ∀ s: S, result(s) = s,
-        Keeps: S → Sort, s: S, start: Keeps(s), round: ∀ now: S, ∀ h: P(now), Keeps(now) → Keeps(after(now, h))
-    ): Keeps(Loop::run(l, s)) ∧ ¬P(Loop::run(l, s))
-    {
-        let good := λ(s: S) => Keeps(s) ∧ ¬P(s);
-        Loop::repeat_rule(l, same, Keeps, good, round, λ now over so_far => {
-            have both: good(now) := ⟨so_far, over⟩;
-            rw(-whole(now)) in both;
-            both
-        }, s, start)
-    }
-}
 
 // # One `if`
 // What holds in each branch holds for the `if`. `same` finds its parts: give `Refl()`.
@@ -160,11 +47,11 @@ namespace Kept {
     // What is seen at `seen` grows by `adds` of what each round reads.
     fn adds<A, B, D, S>({ body: A → S → S }, { world: S → D }, { step: D → A → Pair<B, D> }, { s: S }, seen: S → Text, adds: B → Text, each: ∀ x: A, ∀ now: S, seen(body(x, now)) = seen(now) ++ adds((step(world(now), x)).fst)) → Kept(body, world, step, s) {
         Kept {
-            says: λ read now => seen(now) = seen(s) ++ joined(map(read, adds)),
+            says: λ read now => seen(now) = seen(s) ++ (map(read, adds)).flatten,
             start: flip(append_nil(seen(s))),
             round: λ read x now so_far => {
-                rw(map_append, joined_append, -append_assoc(seen(s), _, _), -so_far);
-                by ground(each(x, now), joined, append_nil)
+                rw(map_append, List::flatten_append, -append_assoc(seen(s), _, _), -so_far);
+                by ground(each(x, now), List::flatten, append_nil)
             },
         }
     }
@@ -186,4 +73,7 @@ theorem Loop::each_keeping<A, B, D, S>({ body: A → S → S }, l: Loop<Pair<Lis
     let (read, after) := xs.through(world(s), step);
     let end := Loop::run(l, (xs, s));
     world(end) = after ∧ kept.says(read, end)
-} { Loop::each_reads(l, same, world, step, kept.says, xs, s, kept.start, λ read x now h => ⟨moves(x, now), kept.round(read, x, now, h)⟩) }
+} {
+    let whole := xs.through(world(s), step);
+    Loop::reads(l, same, world, step, kept.says, xs, s, Q = λ end => world(end) = whole.snd ∧ kept.says(whole.fst, end), start = kept.start, round = λ read x now h => ⟨moves(x, now), kept.round(read, x, now, h)⟩, end = λ end last says => ⟨last, says⟩)
+}

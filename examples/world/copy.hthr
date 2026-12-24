@@ -35,7 +35,8 @@ theorem copied: {
     let mut disk := Disk { files: [(b"notes", b"old")] };
     let mut from := b"new text";
     let trouble := copy_to(&mut from, &mut disk, b"notes");
-    trouble = None ∧ disk.held(b"notes") = [b"new text", b"old"]
+    trouble = None
+        ∧ disk.held(b"notes") = [b"new text", b"old"]
 } { ⟨Refl(), Refl()⟩ }
 
 // If nothing is said to be wrong, all of the text is in the draft.

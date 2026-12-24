@@ -151,6 +151,8 @@ impl Needs {
         if uses("ground") { Module::ground_names().for_each(&mut add); }
         if ast.exprs.iter().any(|e| matches!(e.kind, s::Expr::Nat(..))) { add("Operator::Literal"); }
         if ast.exprs.iter().any(|e| matches!(&e.kind, s::Expr::Tuple(xs) if xs.len() == 2)) { add("Pair::mk"); }
+        if ast.exprs.iter().any(|e| matches!(&e.kind, s::Expr::Format(..)))
+            || ast.syntax.iter().any(|s| matches!(s, s::Surface::Generate(_) | s::Surface::GeneratorCall(_))) && mentioned.contains("show") { Module::format_names().for_each(&mut add); }
         // `positivity` asks `linarith`.
         let signs = uses("positivity");
         if uses("ring") || uses("linarith") || signs { Module::ring_names().for_each(|name| add(&name)); }
