@@ -160,10 +160,12 @@ namespace Native {
 
     theorem no_code({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n: Nat, now: Versions(), ok: Bool, d: Desc, t: Ty, v: Val(t), s: Mach, h: Stays(under(A, who), n, t, v, d, s), old: NotOld(next, now, d)): ChosenRight(own, f, may, A, who, next, n, now, just(ok, d, n), t, v, s) { ChosenRight::mk(ran_nothing(A, who, next, n, s), h, old) }
 
-    theorem new_word({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n: Nat, now: Versions(), ok: Bool, o: WordOp, w: Width, v: BitVec(bits(w)), s: Mach, mem: OpMem(f, o, s), h: low_part(w, op_value(o, s)) = v): ChosenRight(own, f, may, A, who, next, n, now, word_is(ok, n, o), Ty::word(w), v, s) { ChosenRight::mk(ran_def(A, who, next, n, o, s, mem), λ at' below => {
+    theorem new_word({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n: Nat, now: Versions(), ok: Bool, o: WordOp, w: Width, v: BitVec(bits(w)), s: Mach, mem: OpMem(f, o, s), h: low_part(w, op_value(o, s)) = v): ChosenRight(own, f, may, A, who, next, n, now, word_is(ok, n, o), Ty::word(w), v, s) {
+        ChosenRight::mk(ran_def(A, who, next, n, o, s, mem), λ at' below => {
             let is_ := chain(below(n, by omega), put_same(s.at, n, _));
             (chain(map_eq(low_part(w), _, _, is_), h), eq_subst_l(λ(x: Bits(64)) => Clear_from(high_after(o), x), is_, clear_after(o, s)))
-        }, ()) }
+        }, ())
+    }
 
     // What an operand is worth.
     theorem word_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n: Nat, w: Width, v: BitVec(bits(w)), d: Desc, s: Mach, h: Stays(under(A, who), n, Ty::word(w), v, d, s), is_: is_word(d) = true): low_part(w, arg_value(s, word_arg(d))) = v {

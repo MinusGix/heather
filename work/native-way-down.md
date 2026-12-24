@@ -6,7 +6,7 @@ reviewed: 2026-12-24
 Every function that `by read` accepts compiles to x86-64 bytes, with a theorem that calling the bytes gives what the function gives. A C program can link the result.
 
 ## Evidence
-- `sum` over a list of bytes is 92 bytes of machine code, and `sum_right` says that calling them returns `sum(xs)`, wherever the code, the stack and the buffer are.
+- `sum` over a list of words is 46 bytes of machine code, the same loop as gcc's, and `sum_right` says that calling them returns `sum(xs)`, wherever the code, the stack and the buffer are.
 - `twice_right` says the same for a routine that calls another, and `fibonacci_room` how much stack a recursive one needs: two words for each level.
 - `needs_no_plan`: the choice of registers is never a reason to refuse a routine. If a plan doesn't pass, there is code that keeps each word in a slot of its own.
 - 67 of the 69 routines in `lib/native/examples` compile, among them all five with calls.
@@ -17,12 +17,13 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 - Words that only wait for the end of a loop are saved before it. `matmul_32` has no saves in its loops, and runs in 3.3 cycles for a product and not 4.1.
 - Counting ones and zeros needs no newer processor. The three operations were compared with C at each width, for 2 million inputs.
 - `sum`, `memchr`, `memcmp`, `memcpy`, binary search, division at every width and `twice` were each called 200,000 times from C, with the same answers and with all registers that C wants back unchanged. `fibonacci`, `side` and `add_up` ran for all small arguments.
-- For the byte loops the code takes 1.5 to 3 times as long as gcc `-O2` without vectors, and for binary search 5.6 times. Most of the difference is in the code that arrives: loops are there two or three times.
+- 16 of the 23 programs of [the race](../bench/results/README.md) compile, and 11 of them take at most 1.1 times as long as with gcc `-O2`. No program there is refused by this stage, except for `sha256_block`, which gets too long, and `add_big`, whose three words C can't receive.
+- The pieces of a routine may stand in any order (`order_right`), so a loop has one jump in each round. A word that is clear above isn't cleared again. `x / 10` on `u64` can be a product: `both_halves` and `tenth` gave the same as C for 2 million inputs.
 - On a5ec12041, which has the optimizer: `scripts/test` gives 1164 passed, 0 failed, 17 ignored.
 - `always_fits`: the look ahead at buffers and the translation never disagree, for programs with any loops and calls. `has_code` lists what can keep a routine from having code.
 
 ## Remaining
-- Refused: `sort` and `planned`, which the reader reads twice. Changing a table of constants.
+- Changing a table of constants.
 - The reader also makes a call for each result, so a callee that changes a buffer and gives back a word can't be called.
 - More than eight words of results.
 - Three tests on a program are still ours and should be theorems: that a store goes to a buffer that the callers know of, that the encoder has bytes for each line, and at most 8 words of results. Section 10 of the design lists every test that can refuse a program.
@@ -34,12 +35,12 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 None is open. Questions 8 to 13 at the end of the [design](../docs/native/compiler-design.md) have their answers there.
 
 ## Resume
-The tests that should be theorems, and then last calls as jumps: a program that is refused is worse than a slow one. A loop that swaps two buffers and gives both back compiles only with `claude/reader`, since the reader here reads it twice. With both branches together, five such programs compile, and all of `lib/native` checks.
+Last calls as jumps, `lea` for a copy and a sum, short forms of constants, and shared ends for returns. Then the operation for a system call, as in section 14 of [the outside world](../docs/language/outside-world-design.md), with `Goes` for what a program does that talks to it.
 
-The reader has a session of its own (`claude/reader`). A change that reads every loop and call once is on `claude/fervent-gauss-9xhxga`, with [its issue](../issues/native-reader-one-loop-for-all-values.md).
+The other threads are in [parallel work](../docs/infrastructure/parallel-work.md).
 
 ## Handoff
-- `lib/native/machine/`: `select` and `selected` (words), `sequence` and `counted` (counting bits), `plan` (guess), `assign` (test and proof), `slots` (code that needs no plan), `place` and `laid` (jumps), `encoded` (bytes), `called` (the frame and the return), `finished` (one routine), `no_plan` (`needs_no_plan`).
+- `lib/native/machine/`: `select` and `selected` (words), `sequence` and `counted` (counting bits), `plan` (guess), `assign` (test and proof), `slots` (code that needs no plan), `order` (which piece comes next, a guess), `place` and `laid` (jumps, for any order), `high` (which bits are clear), `divide` (division and long products), `encoded` (bytes), `called` (the frame and the return), `finished` (one routine), `no_plan` (`needs_no_plan`).
 - Buffers: `names` (which ones a number may mean), `renamed` (what that says about stores), `landed` (at labels).
 - Calls: `convention` (what a routine changes and keeps), `across` (what a call means to the caller), `callee` and `called_back` (that the call instruction does this), `parts` (a program and its stack), `program` (`compile`) `agrees` and `settled` (the look ahead is right), and `compiled` (the theorem).
 - [[native-reader-one-loop-for-all-values]], [[x86-import-changes-number-operators]] and [[constructor-pattern-depends-on-loaded-modules]] came up on the way.
