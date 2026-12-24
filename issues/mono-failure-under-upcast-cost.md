@@ -1,36 +1,34 @@
 ---
-title: A failing mono search at an ordered field costs gigabytes through upcast dictionaries
+title: "mono: larger inputs give larger results"
 status: open
-labels: [tactics,performance,traits]
+labels: [tactics, performance, traits, lost-in-cutover]
 area: tactics
 milestone: [tac-general]
 created: 2026-11-02
-updated: 2026-11-02
+updated: 2026-12-24
 ---
 
-Since the ordered-algebra layers ([[ordered-algebra-api]],
-docs/library/ordered-algebra-design.md), the product laws `mono` applies inside
-`section<A: OrderedField(…)>` are `OrderedSemiring`'s (`mul_le_mono_r`, …).
-`apply` fills their dictionary by upcasting the section's own, which builds
-the record literal `OrderedSemiring(#constraint0.rel_refl, …)`, and every
-subgoal the law leaves (`0 <= c`) then mentions that literal.
+`mono` proved that larger inputs give a larger result, one layer at a time: from `a <= b` and `0 <= c` it got
+`a * c + d <= b * c + d`, also through sums, `max`, powers, inverses and functions that a module had registered. The old library used it 96
+times, mostly for reals and floats. Today: ``unknown tactic `mono` ``.
 
-A successful search costs about what it did before. A failing one explores
-every alternative and its notes under that literal. For
-`a * c <= b * c` with nothing known about `c`, peak memory is about 2.8 GB at
-`OrderedField`, against 0.76 GB for the same goal at `OrderedSemiring`, where
-no upcast is needed. That pushed `lib/_tests/std/tactic/mono_tests.hthr` past
-the rail, so its two refusal probes now sit in an `OrderedSemiring` section.
+| Goal | Today |
+|---|---|
+| `x <= y ⊢ x + 1 <= y + 1` | `linarith` |
+| `a <= b, 0 <= c ⊢ a * c + d <= b * c + d` | `linarith` fails; `linarith(K.mul_le(h, g))` works |
+| `(∀ i, i < n → f(i) <= g(i)) ⊢ K.sum(n, f) <= K.sum(n, g)` | the theorem by name: `K.sum_le(n, h)` |
+| the last two together, or a power or an inverse around them | the theorems by hand, one inside the other |
 
-Wanted: a subgoal's projections of an upcast record are read as the
-original dictionary's fields (`OrderedSemiring(…).unit` is `#constraint0.unit`
-by one iota step), either where `Match` builds the premise types or where
-`mono` reads a leaf. Then the refusal probes can return to the `OrderedField`
-section, and a client's failing `mono` costs what it did.
+`rw` along `≈` does the same walk, with theorems from `register rw`. `mono` is that walk for `<=` and `<`, where an argument may turn the
+direction around (`-x`, `x⁻¹`). One engine and one kind of table could serve both.
 
-## Log
+What is known from the old one:
 
-- 2026-11-02: Filed from the ordered-algebra round. Probe: a scratch module
-  with `section<A: OrderedField(≈, <, <=, +, *)> { theorem t(a, b, c: A, h: a <= b): a * c <= b * c { by mono() } }`
-  needs more than 8 GiB of address space; at `OrderedSemiring` it fits in 1 GiB.
-- 2026-11-05: gardener: cites a file it shares with [[warm-replay-relocate-cost]] (`lib/_tests/std/tactic/mono_tests.hthr`).
+- Side conditions such as `0 <= c` go to a fact in scope, then to `positivity`.
+- A failing search has to be cheap. In an ordered field it needed 2.8 GB to say no, because each step carried the whole class along.
+- `mono_with(h)` added facts, and the message named the first part that has no rule.
+
+The proved parts are in `lib/std/tactic/core/mono.hthr` and `mono_laws.hthr`, and nothing uses them. Design:
+`docs/tactics/monotonicity-tactic-design.md`.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/mono-failure-under-upcast-cost.md`.

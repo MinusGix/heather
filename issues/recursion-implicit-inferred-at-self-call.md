@@ -21,7 +21,7 @@ At the call `e` is passed unchanged (it is implicit and not written), while
 `h` needs `e = x + 10`. The elaborator accepts `refl` there and the error
 the user sees is the kernel's: `the kernel rejected g: NotConvertible ...
 e and add(x, 10) are not`, i.e. an unrecorded kernel refusal
-([[unrecorded-kernel-refusals]]), at a program that is well-typed under the
+(`unrecorded-kernel-refusals`), at a program that is well-typed under the
 ordinary reading (the call infers `e := x + 10`).
 
 `generalize::varying_params` closes the varied set forward only (later

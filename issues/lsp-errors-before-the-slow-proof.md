@@ -3,6 +3,7 @@ title: heather lsp: errors above a slow proof come only after it
 status: open
 labels: [editor,lsp,performance]
 area: language
+milestone: [none]
 created: 2026-12-24
 updated: 2026-12-24
 ---

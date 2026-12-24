@@ -1,10 +1,10 @@
 ---
 title: Build library modules in dependency order, keyed by their import closures
-status: open
+status: closed
 labels: [testing,performance,images]
 area: infrastructure
 created: 2026-10-30
-updated: 2026-10-30
+updated: 2026-12-24
 ---
 
 The library gate's children followed one linear world order, because a
@@ -46,3 +46,4 @@ rises by about a third (design §10).
 - 2026-10-30: A replay that rechecked clean over its own canonical world is vouched for whole next time (design §13): one verdict keyed by build, world identities and image content, so the per-binding Merkle walk is skipped. Moved replays keep the per-binding path. Warm tactic-test module about a sixth faster; decode-bound modules unchanged.
 - 2026-10-30: Moved replays are vouched for whole too (design §13): the key adds the world the stored positions were counted in beside the one the image is moved into, which fixes the moved delta, so nothing about `relocate` is trusted beyond determinism. All three move sites key their replays. Warm `mono_tests` (release, cloud, by hand, 4 interleaved pairs): 4.51–4.69 s → 3.69–3.79 s; per-declaration questions 780 → 0, Merkle walk 0.84 s → 0. The composition moves are now timed as `image_relocate_ns`, and they are 2.3 s of the 3.7 s left ([[warm-replay-relocate-cost]]).
 - 2026-10-30: The gate builds and checks four wide (design §8). Memory was no longer the bound: since building ahead each build process holds one closure (largest just under 2 GB) and the summed peak stays under 3 GB at four jobs as at three. `heather check` tells its session the load (`SemanticSession::expect_load`), which drops a module's world once nothing left imports it and its delta once nothing left holds it; folder children's peaks drop by an eighth to a quarter, build processes are unchanged. Cold build step about a fifth shorter.
+- 2026-12-24: Closed: done. Modules are checked side by side in the order of their imports, each keyed by its imports. crates/k1-modules/src/schedule.rs and together.rs; crates/k1-modules/README.md, Several threads on one module; stamp in crates/k1-modules/src/receipt.rs

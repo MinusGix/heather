@@ -1,11 +1,11 @@
 ---
 title: Steps decider: apart after an open index, and semantic completeness
-status: open
+status: closed
 labels: [ownership,library]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-11-25
-updated: 2026-11-25
+updated: 2026-12-24
 ---
 
 `Steps::apart` (lib/lang/ownership/steps.hthr) compares only the first steps that differ. Two places are apart in more cases than it finds:
@@ -17,3 +17,7 @@ updated: 2026-11-25
 ## What it assumes from elsewhere
 
 - **[[ownership-steps]]** built the decider and its soundness.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[rt-several-written-spans]]. The same question: when are two places apart

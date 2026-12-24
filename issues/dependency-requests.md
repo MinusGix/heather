@@ -1,10 +1,10 @@
 ---
 title: Dependency requests in the tracker: degraded-by and slowed-by beside blocked-by
-status: open
+status: closed
 labels: [tooling,meta,tracker]
 area: infrastructure
 created: 2026-11-02
-updated: 2026-11-02
+updated: 2026-12-24
 ---
 
 `docs/agent-policy.md` §2 owns what a dependency request is and when one is
@@ -47,3 +47,7 @@ be computed from tracker state alone, with no thread judging it.
   here: only that a note's gaps list names issue slugs and stars are
   machine-readable. Until that lands, "wanted" is the label and milestones
   only.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. degraded-by and slowed-by were dropped on 2026-12-23. A blocked issue names the other one in blocked-by, which the tracker reads and checks. docs/agent-policy.md section 2; scripts/issue check reports an unknown name in blocked-by, scripts/issue show lists both directions

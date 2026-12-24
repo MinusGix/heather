@@ -1,10 +1,10 @@
 ---
 title: Deferred kernel gate over Arc terms: check independent proofs on a worker pool while the elaborator continues
-status: open
+status: closed
 labels: [kernel,elaboration,parallelism,performance,design,cli]
 area: infrastructure
 created: 2026-09-11
-updated: 2026-11-02
+updated: 2026-12-24
 ---
 
 Check independent declarations' proofs on a pool of kernel workers while the elaborator continues serially: a deferred kernel gate behind the existing `KernelGate` seam, over `Arc` kernel terms.
@@ -63,3 +63,4 @@ Verification: `furnace run -- scripts/test --fast` == suite: 2430 passed, 0 fail
 - 2026-09-11: 2026-09-11: the unreproduced allocation failure under the 6 GiB rail with eight workers is [[worker-rail-virtual-address-headroom]] (malloc arena address-space reservation suspected); the ELF test that dominates the CLI unit target and cannot use the gate is [[elf-mutation-test-shape]].
 - 2026-09-12: 2026-09-12: the image replay's recheck runs on the pool (docs/kernel/parallel-kernel-gate-design.md §5.3). replay_module_delta was one serial typing::check_global_ctx_extension call; now the kernel exposes the per-binding statement half (check_global_binding_statement) and Elaborator::recheck_extension checks statements in order and queues each definition body as a Deferred against its frozen prefix, joining before any metadata is installed; inline pools run the old call. Warm reused_callee build-x86 on furnace (release): the 30 module rows' image_recheck sum 4.66 s at W=1 → 2.06 s at W=8 (x86_64 1.16 → 0.51, x86_64_block 1.52 → 0.63); the residual is the serial statement checks. Width parity pinned by module_delta::tests::a_wide_replay_answers_as_the_serial_one_does (same verdicts for a good delta, a tampered body and a tampered statement at 1 and 8).
 - 2026-11-02: the implicit-state-machines survey filed [[module-pass-state-machine]] (one driver for parallel/discard/serial replay, ticketed joins) and [[elab-field-lifetimes-explicit]] (pool and replay as module-pass state, never restored by a declaration rollback).
+- 2026-12-24: Closed: done. Proofs of one module are checked on several threads, with the statements taken as written. crates/k1-modules/src/together.rs and crates/k1-modules/README.md, Several threads on one module: a theorem is taken as stated while another thread proves it, and one thread repeats the module if anything differs

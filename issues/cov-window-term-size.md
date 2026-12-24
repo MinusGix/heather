@@ -1,10 +1,10 @@
 ---
 title: A course-of-values window costs O(d²) nodes in its annotations; recorded before it matters
-status: open
+status: closed
 labels: [elaboration,performance,kernel]
 area: language
 created: 2026-08-17
-updated: 2026-09-18
+updated: 2026-12-24
 ---
 
 An accumulator issue in the sense
@@ -70,3 +70,7 @@ the tuple is smaller than the arm it sits in. The full suite showed no wall-cloc
   [[perf-tracking-consistent-environment]] states. If this is ever acted on,
   the protocol is `scripts/bench` against the recorded baseline, not a
   stopwatch on one run.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. There is no window of past values any more. crates/elab-v2-arena/README.md: recursion uses the kernel recursor. Patterns 20 deep take the same time as patterns 5 deep (measured 2026-12-24)

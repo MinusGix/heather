@@ -3,6 +3,7 @@ title: heather lsp: definitions of binders, exact references
 status: open
 labels: [editor,lsp]
 area: language
+milestone: [none]
 created: 2026-12-24
 updated: 2026-12-24
 ---

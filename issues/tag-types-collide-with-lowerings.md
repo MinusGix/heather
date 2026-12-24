@@ -1,10 +1,10 @@
 ---
 title: Tag types are built from the same formers as lowerings, so structural guards can mistake one for the other
-status: open
+status: closed
 labels: [elaboration,inductives,representation]
 area: language
 created: 2026-09-06
-updated: 2026-09-06
+updated: 2026-12-24
 ---
 
 Found by [[inductive-spelling-codes-nonrecursive]]'s round (2026-09-06). A
@@ -49,3 +49,7 @@ that shape.
 
 Triggered: the next guard that names anything below a whole declaration,
 or the first user library whose first declaration is fieldless.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. Two types with the same shape have different names in the kernel. docs/kernel/k1-spec.md: inductive types are constants, compared by name

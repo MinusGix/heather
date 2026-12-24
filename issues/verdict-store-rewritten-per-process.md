@@ -1,10 +1,10 @@
 ---
 title: Every process that records a verdict rewrites the whole verdict file, 64 MB in a seeded store
-status: open
+status: closed
 labels: [performance,testing,cache]
 area: infrastructure
 created: 2026-11-14
-updated: 2026-11-14
+updated: 2026-12-24
 ---
 
 The declaration-verdict store is one file (`entries-v1.tsv`, `crates/cache/src/store.rs`) holding a section per kernel, up to `MAX_KERNELS` of them ([[verdict-store-one-kernel]]). `Store::save_at` writes the whole file: it reads what is on disk, parses it, checks every other kernel's section against its checksum, unions its own, formats everything and renames the result into place. `Store::load` reads and parses the whole file to find one section.
@@ -33,3 +33,4 @@ A child of the gate's build step spends no measurable time in the verdict store 
 ## Log
 
 - 2026-11-14: Filed from the third round of the PR lane speed thread, with the numbers above.
+- 2026-12-24: Closed: this can't come up any more. There is no file of verdicts that every process rewrites. crates/k1-modules/src/storage.rs: each module has its own segment and receipt file, written once and renamed into place; a check is one process

@@ -1,10 +1,10 @@
 ---
 title: Exercise dependent parsing with a length-prefixed format
-status: open
+status: closed
 labels: [stdlib,parsing,proofs]
 area: heather-in-heather
 created: 2026-09-15
-updated: 2026-09-15
+updated: 2026-12-24
 ---
 
 ## Problem
@@ -20,3 +20,7 @@ Acceptance: executable format, open dependent guarantee, negative controls for f
 ## What it assumes from elsewhere
 
 [[parser-combinator-library]] supplies dependent bind and finite repetition. [[parser-certificate-ergonomics]] owns generic API improvements revealed by the client.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[sequence-parser-source]]. The length-prefixed format is one of the target's two programs

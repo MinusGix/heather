@@ -556,7 +556,7 @@ impl Load for Loaded<'_, '_> {
     }
 }
 
-/// A pinned dependency snapshot for repeated, non-publishing editor checks.
+/// The imports of a module, to elaborate other sources against. Nothing is published.
 /// Changing the import list or an export facade requires a new snapshot.
 pub struct Client<'a> {
     name: String,

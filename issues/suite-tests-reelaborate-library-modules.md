@@ -1,10 +1,10 @@
 ---
 title: Tests re-elaborate library modules from source: list in 109 tests, nat in 182, the x86 structured block in 14
-status: open
+status: closed
 labels: [performance,testing,tooling]
 area: infrastructure
 created: 2026-09-23
-updated: 2026-10-21
+updated: 2026-12-24
 ---
 
 Tests elaborate the same library modules from source over and over. The
@@ -58,3 +58,4 @@ one test; see [[fast-lane-heaviest-declarations]]).
 - 2026-10-11: Recurred with the wc command's library tests (C1–C4): ~545 s of a warm fast lane on a 4-CPU box was library modules re-elaborated per test. Converted through the read-loop fixture's `checker_with` (semantic image replay of each test's own module list); see [[suite-iteration-chokepoints-2026-10]].
 - 2026-10-21: Recurred through thread_local! bases: libtest runs each test on its own thread, so 33 binaries' 'once per worker' prefixes were rebuilt per test; now process-wide OnceLock and semantic_test_base memoizes per process ([[suite-full-lane-cost-2026-10]]).
 - 2026-11-05: gardener: cites a file it shares with [[parallel-checking-and-caching]] (`crates/elab/tests/support/mod.rs`); [[perf-profile-build-target]] (`crates/elab/tests/function_ir_x86.rs`); [[reprgen-recursive-child-via-embedding]] (`crates/elab/tests/support/mod.rs`).
+- 2026-12-24: Closed: done. Tests take checked library modules from one cache. scripts/test checks the library into target/k1-cache; crates/k1-cli/tests/diagnostics.rs uses it; heather_k1_bench::library loads a closure once for the kernel tests (crates/k1-bench/src/library.rs)

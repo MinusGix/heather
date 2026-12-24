@@ -1,10 +1,10 @@
 ---
 title: Make the slot allocator's verdict cheap enough to state by refl
-status: open
+status: closed
 labels: [native,x86,perf]
 area: heather-in-heather
 created: 2026-10-31
-updated: 2026-10-31
+updated: 2026-12-24
 ---
 
 `refused(tr_upper()) = []` by `refl` runs out of kernel fuel
@@ -21,3 +21,7 @@ likely cost; it moved here from [[native-region-spelling]].
 - Measure where the fuel goes (`--timings`, `scripts/timings`) and make the
   closure cheap enough for a test to state a mid-sized tool's verdict by
   `refl`, or say why the test should state it another way.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[native-certificate-whole-program-evaluations]]. One issue for the cost of compiling

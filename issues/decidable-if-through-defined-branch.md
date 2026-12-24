@@ -1,10 +1,10 @@
 ---
 title: "Dependent decidable if should convert through a definition using the same decision"
-status: open
+status: closed
 labels: [frontend,elaboration,conversion,stdlib,ergonomics]
 area: language
 created: 2026-08-20
-updated: 2026-08-20
+updated: 2026-12-24
 ---
 
 `std/int` defines `max(a, b)` as `if a <= b { b } else { a }`. Its direct
@@ -43,3 +43,4 @@ conversion.
 - 2026-08-20: Filed from the standard-library style pass; all six candidate
   rewrites were checked against the kernel, and only the three listed forms
   failed.
+- 2026-12-24: Closed: merged into [[match-arm-equation-k1]]. The bound of `max` by `if h: a <= b` is its third example

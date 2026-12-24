@@ -31,7 +31,7 @@ Options, from `docs/heather-coq-port-assessment.md` §4.2:
    heather-coq.
 
 Option 2 is the recommended first probe. The customer is
-[[heather-coq-port]]'s third rung (a relation with no universe), which is
+`heather-coq-port`'s third rung (a relation with no universe), which is
 `math-metatheory`'s "done when".
 
 ## Log

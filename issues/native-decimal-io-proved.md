@@ -1,11 +1,11 @@
 ---
 title: Prove the decimal procedures' sources print `decimal` for every word
-status: open
+status: closed
 labels: [native,proofs,stdlib]
 area: heather-in-heather
 milestone: []
 created: 2026-10-28
-updated: 2026-10-31
+updated: 2026-12-24
 ---
 
 [[native-decimal-io]] checks `put_decimal_padded` and `parse_decimal`
@@ -34,3 +34,4 @@ source; this would add that the source's numbers are the right digits.
 ## Log
 
 - 2026-10-31: 2026-10-31: hih-tools closed (docs/native/compiler-milestones-proposal.md §8). No milestone; still not scheduled.
+- 2026-12-24: Closed: merged into [[native-proven-formatting-api]]. Proving those two functions is the core of the new text

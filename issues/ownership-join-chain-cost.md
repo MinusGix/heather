@@ -1,11 +1,11 @@
 ---
 title: A chain of joins, each reading the last one's output, is quadratic to pin: the source's own let chain is the same term
-status: open
+status: closed
 labels: [ownership,kernel,elaborator]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-11-25
-updated: 2026-11-25
+updated: 2026-12-24
 ---
 
 From [[ownership-coded-values]] (its measurements, `lib/_tests/lang/ownership/coded_tests.hthr`). A join that binds its outputs (`docs/language/ownership-design.md` §20.3) is linear where the joins are independent, and a function that continues after its `if` pins by `refl`. One shape is not linear: a chain in which each join's test and arm read the previous join's output. Each output is `convoy(test, yes's, no's)`, the next join mentions it in its test and in an arm, so the term is substituted at each use and shared only where the kernel sees the same closure; the pin and the discharge are quadratic in the chain's length and ran out of fuel by 64 joins.
@@ -24,3 +24,4 @@ The chain's pin and discharge are linear at doubling lengths, or the cost is sho
 
 - 2026-11-25: Linked from docs/language/ownership-design.md §21.6: the joins of §21.2 read what follows once; this chain is what remains, and is the source's own cost.
 - 2026-11-25: The other join shape that is not linear is the source's, not this chain's: a join with an inner `return` is exponential in the source's own term, because the surface copies what follows into each arm (×2.2 per join at K = 1 to 6). The measurements are on [[bind-in-non-tail-match-arms]], the surface's unbuilt join point.
+- 2026-12-24: Closed: merged into [[limits-flag]]. Not about ownership: a chain of lets with if runs the elaborator out of fuel

@@ -11,8 +11,10 @@ document that this section links to.
 
 - [The principles](../PRINCIPLES.md): one language to machine bytes, optimization that carries its proof, a small kernel, an honest account of what a binary rests on, and independent checks.
 - [The trust base](trust-base.md): what you trust when Heather says "proved", in plain language. Update it whenever the kernels, their shortcuts or the build path change.
+- [Questions for Minus](questions.md): what waits for a decision, and what to read for it.
 - [Core queue](../work/README.md) for current requests, handoffs and decisions.
 - [Roadmap](roadmap.md): the areas, their priority, the milestones.
+- [Review of the issues, December 2026](infrastructure/issue-review-2026-12.md): what the change of kernels lost, and what to bring back first.
 - [Working side by side](infrastructure/parallel-work.md): which thread works where now, and in what order branches are merged.
 - [How agents work here](agent-policy.md): what to do alone, what to ask, and what to review.
 - [How Heather is tested](infrastructure/testing-architecture-design.md): the full run, the check of `master` and where its result is.
@@ -39,6 +41,7 @@ Language:
 - [Method calls, operators on functions, and bundles](language/calls-and-bundles-design.md): `hf.add(hg)`, `f * g`, and structs for arguments that travel together.
 - [Programs and the outside world](language/outside-world-design.md) says how programs read, write, wait and run forever: they are lent things with `&mut`, without effects or an `Io` value.
 - [Ownership for the new compiler](language/ownership-k1-design.md): what a reference is, which ones may still be used, what one writes, the proof, and what we take from the old checker.
+- [Operations on places](native/place-operations.md): what references add to the compiler's language. One page, for whoever works on the reader, the optimizer or machine code.
 - [Memory](native/memory-design.md): who gives it, what happens when there is none left, what new memory holds, who gives it back, and why that needs no effects.
 
 Proofs, library and tests:

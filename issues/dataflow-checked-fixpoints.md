@@ -1,47 +1,50 @@
 ---
-title: Dataflow over regions: checked post-fixpoints and Galois connections
+title: Let the optimizer know what holds in every round of a loop
 status: open
 labels: [lattice,native,analysis]
 area: mathematics
-milestone: [hih-passes,hih-native-heather]
+milestone: [nc-optimizer]
 created: 2026-11-09
-updated: 2026-11-10
+updated: 2026-12-24
 ---
 
-`lib/std/algebra/lattice.hthr` has semilattices but the library has no
-monotone maps, fixpoints or Galois connections. Liveness's loop sets are
-searched and checked closed (`Homes::closed`, `region_checked` in
-`native_alloc`) with a soundness proof for liveness alone; `Ix::hi`
-(`lib/lang/facts/in_bounds.hthr`) is half an interval analysis proved for
-itself; the segments' `known` facts are a third. Each new analysis that
-facts on demand wants (`InBounds`, `Unique`, `Writes`, constants across
-loops) would be another global proof. `docs/surveys/native-mathematics-survey.md`
-§5; survey rank 5.
+The optimizer in `lib/native/knowledge.hthr` carries what it knows through a
+program: a constant, how a value came about, which way a test went. A new kind of
+knowledge is a record with a few local proofs, and one theorem covers the walk
+through the code.
 
-## Scope
+At a loop it forgets. The values at the head of a loop count as fresh, about
+which nothing is known:
 
-- Monotone maps on a lattice; Park induction: a checked post-fixpoint
-  (`F(X) ⊑ X`, decided) bounds the least one, so solvers stay untrusted and
-  proofs never compute a fixpoint.
-- A framework over FunctionIR's region tree (structured: no CFG theory):
-  abstract values, a monotone transfer per node, checked loop-head
-  post-fixpoints, forward and backward; soundness once from local transfer
-  soundness against a concretisation (a Galois connection where one exists).
-- Liveness restated as the first backward instance; `Ix::hi` as the first
-  forward one.
+```
+repeat(…) => … body(…, fresh_all(w, vs)(ts, k))
+```
+
+So `i <= n`, which holds in every round, isn't known in the body by this route.
+
+## What is needed
+
+- **Knowledge at the head of a loop.** Something outside the proof guesses what
+  holds in every round. The check is that it holds at the start and that one
+  round keeps it. The soundness proof is done once, in the walk.
+- **Ranges and known bits of words** as the first kinds of knowledge that use
+  it. A range must survive wrap-around: Navas, Schachte, Søndergaard and Stuckey,
+  *Signedness-agnostic program analysis*, APLAS 2012. Known bits (each bit is 0,
+  1 or unknown): Vishwanathan et al., CGO 2022. Uses: the test of an index, a
+  shift by less than the width, a sum that can't overflow, an address with
+  zeros at the end.
+- **Which values are still needed**, the same thing backwards, for removing dead
+  code.
+
+The general theorems are in `lib/std/order/fixpoint.hthr` and `galois.hthr`
+([[galois-connections-and-checked-fixpoints]]). `docs/native/compiler-design.md`
+section 9 orders the sources of facts: context, analyses, theorems, `omega`.
+Before building ranges, check how much `omega` finds there already.
 
 ## Done when
 
-Liveness's soundness in `native_alloc`/`native_compile_structured` is the
-framework's theorem at the liveness instance, and a second analysis lands
-as an instance with only its local lemmas.
+First find an example where such a test stays. Then: a bounds test inside a loop, implied by the loop's own test and the start value,
+is gone from the machine code of an example in `lib/native/examples`, and the
+second kind of knowledge needed only its local proofs.
 
-## What it assumes from elsewhere
-
-- **[[facts-on-demand]]** owns how facts are requested. Assumed here: only
-  that analyses produce them.
-- **[[word-abstract-domains]]** supplies numeric domains.
-
-## Log
-
-- 2026-11-10: The general order theory (monotone maps, Galois connections, Park induction, Kleene iteration) is now owned by [[galois-connections-and-checked-fixpoints]] under `math-order-fixpoints`; this issue keeps the region framework and its liveness and `Ix::hi` instances.
+The text before the move to K1: `git show legacy-final-2026-12:issues/dataflow-checked-fixpoints.md`.

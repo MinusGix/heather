@@ -1,10 +1,10 @@
 ---
 title: Name resolution reads a name's entries up to four times, 1.1 M askings on the showcase
-status: open
+status: closed
 labels: [performance,elab]
 area: language
 created: 2026-11-11
-updated: 2026-11-11
+updated: 2026-12-24
 ---
 
 Name resolution is the largest named cost left in the elaborator's own code on a cold check. Left open by [[name-lookup-record-cost]]; listed in [[performance-overview-2026-11-11]].
@@ -24,3 +24,7 @@ Callgrind, width one, cold `heather check --cache docs/showcase/calc_parser.hthr
 ## Done when
 
 `key_of_kinds` is under half its current instruction count on the showcase, with identical `--timings` counter columns.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[many-imports-rescope-names]]. About the old lookup; the cost of names today is measured there
