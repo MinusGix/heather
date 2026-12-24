@@ -1,0 +1,309 @@
+// The model runs every recipe of `FloatRecipe`. This file is ours.
+import std::num;
+import x86::Arith::Convert;
+import x86::Arith::FloatArith;
+import x86::Arith::FloatCompare;
+import x86::Arith::Ieee;
+import x86::Arith::Lanes;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Init::Basic;
+import x86::Insn::ReadWrite;
+import x86::Insn::Simd::FloatEnv;
+import x86::Insn::Simd::SimdConvert;
+import x86::Insn::Simd::SimdFloat;
+import x86::Insn::Simd::SimdMath;
+import x86::Insn::Simd::VecOperand;
+import x86::Sem::Sem;
+import x86::State::Mxcsr;
+import x86::State::Regs;
+import x86::Std::BitVec;
+import x86::Std::Nat;
+import x86::Syntax::General;
+import x86::Syntax::LaneSize;
+import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::Syntax::VecShape;
+import x86::Thread::FloatRecipe;
+import x86::Thread::FloatSteady;
+import x86::Thread::FloatSteps;
+import x86::Thread::Insn::Floats;
+import x86::Thread::Insn::Recipes;
+import x86::Thread::Insn::Vectors;
+import x86::Thread::Made;
+import x86::Thread::Recipe;
+import x86::Thread::Spans;
+import x86::Thread::VecRecipe;
+import x86::Thread::VecSteps;
+
+// ## One lane after another
+namespace Lanewise {
+    theorem vector_runs(e: Encoding, l: Length, dst, left: VReg, right: VecMem, p: Precision, f: (p: Precision) → Nat → LaneFn(p), steady: (p: Precision, i: Nat, c: Mxcsr, old, x, y: Bits(FloatFormat::width(Precision::format(p)))) → f(p, i, Mxcsr::settings(c), old, x, y) == f(p, i, c, old, x, y)): Recipe::Runs(Operands::runEachLane(VecShape::Operands(shape = Shape::whole(e, l, Precision::lane(p)), dst = dst, left = left, right = VecMem::source(right)), Rounding::mxcsr, p, f(p)), Lanewise::choose(p, of(f, steady), None, Lanewise::vector(e, l, dst, left, right))) {
+        match p {
+            single => Refl(),
+            double => Refl(),
+            _ => ()
+        }
+    }
+
+    theorem lanes_runs(e: Encoding, l: Length, dst, left: VReg, right: VecMem, p: Precision, f: (p: Precision) → LaneFn(p), steady: (p: Precision, c: Mxcsr, old, x, y: Bits(FloatFormat::width(Precision::format(p)))) → f(p, Mxcsr::settings(c), old, x, y) == f(p, c, old, x, y)): Recipe::Runs(Operands::runLanes(VecShape::Operands(shape = Shape::whole(e, l, Precision::lane(p)), dst = dst, left = left, right = VecMem::source(right)), Rounding::mxcsr, p, f(p)), Lanewise::choose(p, of(|p, _| f(p), |p, _| steady(p)), None, Lanewise::vector(e, l, dst, left, right))) {
+        match p {
+            single => Refl(),
+            double => Refl(),
+            _ => ()
+        }
+    }
+
+    theorem element_runs(e: Encoding, dst, left: VReg, right: VecMem, upper: VecShape::Operands → VReg, p: Precision, f: (p: Precision) → LaneFn(p), steady: (p: Precision, c: Mxcsr, old, x, y: Bits(FloatFormat::width(Precision::format(p)))) → f(p, Mxcsr::settings(c), old, x, y) == f(p, c, old, x, y)): Recipe::Runs(Operands::runLowest(VecShape::Operands(shape = Shape::whole(e, Length::v128, Precision::lane(p)), dst = dst, left = left, right = VecMem::source(right)), Rounding::mxcsr, upper, p, f(p)), Lanewise::choose(p, of(|p, _| f(p), |p, _| steady(p)), None, Lanewise::element(e, dst, left, upper(VecShape::Operands(shape = Shape::whole(e, Length::v128, Precision::lane(p)), dst = dst, left = left, right = VecMem::source(right))), right))) {
+        match p {
+            single => Refl(),
+            double => Refl(),
+            _ => ()
+        }
+    }
+}
+
+theorem SimdFloat::recipe_runs(i: SimdFloat): Recipe::Runs(SimdFloat::run(i), SimdFloat::recipe(i)) {
+    match i {
+        scalar(op, p, v) => match v {
+            evex(_, _, _, _) => (),
+            _ => Lanewise::element_runs(_, _, _, _, |x| x.left, IeeePrecision::precision(p), |p| FloatOp::apply(p, op), |p| FloatOp::steady(p, op))
+        },
+        sqrtScalar(p, v) => match v {
+            evex(_, _, _, _) => (),
+            _ => Lanewise::element_runs(_, _, _, _, |x| x.left, IeeePrecision::precision(p), FloatArith::squareRoot, FloatArith::root_steady)
+        },
+        fmaScalar(op, order, p, v) => match v {
+            evex(_, _, _, _) => (),
+            _ => Lanewise::element_runs(_, _, _, _, |x| x.dst, IeeePrecision::precision(p), |p| FmaOrder::apply(op, p, order), |p| FmaOrder::steady(op, p, order))
+        },
+        cmpScalar(q, p, v) => match v {
+            evex(_, _, _, _) => (),
+            _ => Lanewise::element_runs(_, _, _, _, |x| x.left, SsePrecision::precision(p), FloatPredicate::apply(q), FloatPredicate::steady(q))
+        },
+        packed(op, p, v) => match v {
+            evex(_, _, _, _, _) => (),
+            _ => Lanewise::lanes_runs(_, _, _, _, _, p, |p| FloatOp::apply(p, op), |p| FloatOp::steady(p, op))
+        },
+        sqrtPacked(p, v) => match v {
+            evex(_, _, _, _) => (),
+            _ => Lanewise::lanes_runs(_, _, _, _, _, p, FloatArith::squareRoot, FloatArith::root_steady)
+        },
+        fmaPacked(op, order, p, v) => match v {
+            evex(_, _, _, _, _) => (),
+            _ => Lanewise::lanes_runs(_, _, _, _, _, p, |p| FmaOrder::apply(op, p, order), |p| FmaOrder::steady(op, p, order))
+        },
+        cmpPacked(q, p, v) => match v {
+            evex(_, _, _, _, _) => (),
+            _ => Lanewise::lanes_runs(_, _, _, _, _, SsePrecision::precision(p), FloatPredicate::apply(q), FloatPredicate::steady(q))
+        },
+        fmaAlternating(op, order, p, v) => match v {
+            evex(_, _, _, _, _) => (),
+            _ => Lanewise::vector_runs(_, _, _, _, _, IeeePrecision::precision(p), |p, i| FmaOrder::apply(AlternatingOp::inLane(i, op), p, order), |p, i| FmaOrder::steady(AlternatingOp::inLane(i, op), p, order))
+        },
+        addsub(p, v) => match v {
+            evex(_, _, _, _, _) => (),
+            _ => Lanewise::vector_runs(_, _, _, _, _, SsePrecision::precision(p), |p, i| FloatOp::apply(p, if beq(i % 2, 0) { FloatOp::sub } else { FloatOp::add }), |p, i| FloatOp::steady(p, if beq(i % 2, 0) { FloatOp::sub } else { FloatOp::add }))
+        },
+        comis(kind, p, left, right) => match right {
+            evex(_) => (),
+            _ => match p {
+                single => Refl(),
+                double => Refl(),
+                _ => ()
+            }
+        },
+        _ => ()
+    }
+}
+
+theorem SimdMath::round_scalar(g: RoundGrid, p: IeeePrecision, v: Scalar<FloatScalar>): Recipe::Runs(Scalar::run(v, IeeePrecision::precision(p), FloatUnaryOp::lane(FloatUnaryOp::round(g), IeeePrecision::precision(p), false)), SimdMath::recipe(SimdMath::unaryScalar(FloatUnaryOp::round(g), p, v))) {
+    match v {
+        evex(_, _, _, _) => (),
+        _ => Lanewise::element_runs(_, _, _, _, |x| x.left, IeeePrecision::precision(p), |p| FloatUnaryOp::lane(FloatUnaryOp::round(g), p, false), FloatUnaryOp::round_steady(g))
+    }
+}
+
+theorem SimdMath::round_packed(g: RoundGrid, p: Precision, v: Unary<FloatSource>): Recipe::Runs(Unary::run(v, p, FloatUnaryOp::lane(FloatUnaryOp::round(g), p, false)), SimdMath::recipe(SimdMath::unaryPacked(FloatUnaryOp::round(g), p, v))) {
+    match v {
+        evex(_, _, _, _) => (),
+        _ => Lanewise::lanes_runs(_, _, _, _, _, p, |p| FloatUnaryOp::lane(FloatUnaryOp::round(g), p, false), FloatUnaryOp::round_steady(g))
+    }
+}
+
+theorem SimdMath::recipe_runs(i: SimdMath): Recipe::Runs(SimdMath::run(i), SimdMath::recipe(i)) {
+    match i {
+        unaryScalar(op, p, v) => match op {
+            round(g) => SimdMath::round_scalar(g, p, v),
+            _ => ()
+        },
+        unaryPacked(op, p, v) => match op {
+            round(g) => match p {
+                half => SimdMath::round_packed(g, Precision::half, v),
+                single => SimdMath::round_packed(g, Precision::single, v),
+                double => SimdMath::round_packed(g, Precision::double, v),
+                bfloat16 => SimdMath::round_packed(g, Precision::bfloat16, v)
+            },
+            _ => ()
+        },
+        _ => ()
+    }
+}
+
+// ## Conversions
+// These theorems are for any conversion: with one that is known, the kernel would compute with the
+// conversion itself.
+namespace Conversion {
+    // Convert `count` lanes of `w` bits of a source and write the vector.
+    fn vector(e: Encoding, from, to: Length, w: Span, count, n: Nat, dst: VReg, right: VecMem, k: Conversion) → Sem(Unit) { Sem::bind(Conversion::lanesFrom(k, Rounding::mxcsr, List::range(count), VecOperand::readSource(Shape::whole(e, from, Conversion::source(k)), Span::bits(w)), VecMem::source(right), bv(0, n)), VecOperand::writeLanes(Shape::whole(e, to, Conversion::target(k)), dst)) }
+
+    theorem same_runs(e: Encoding, l: VexLength, dst: VReg, right: VecMem, k: Conversion, wide: beq(Size::bits(Conversion::target(k)), 16) == false): Recipe::Runs(match l {
+        v128 => vector(e, Length::v128, Length::v128, Span::vec(Length::v128), 4, 128, dst, right, k),
+        v256 => vector(e, Length::v256, Length::v256, Span::vec(Length::v256), 8, 256, dst, right, k)
+    }, Conversion::same(e, l, dst, right, k, wide)) {
+        match l {
+            _ => Refl()
+        }
+    }
+
+    theorem widened_runs(e: Encoding, l: VexLength, dst: VReg, right: VecMem, k: Conversion, wide: beq(Size::bits(Conversion::target(k)), 16) == false): Recipe::Runs(match l {
+        v128 => vector(e, Length::v128, Length::v128, Span::low(Size::b64), 2, 128, dst, right, k),
+        v256 => vector(e, Length::v256, Length::v256, Span::vec(Length::v128), 4, 256, dst, right, k)
+    }, Conversion::widened(e, l, dst, right, k, wide)) {
+        match l {
+            _ => Refl()
+        }
+    }
+
+    theorem narrowed_runs(e: Encoding, l: VexLength, dst: VReg, right: VecMem, k: Conversion, wide: beq(Size::bits(Conversion::target(k)), 16) == false): Recipe::Runs(match l {
+        v128 => vector(e, Length::v128, Length::v128, Span::vec(Length::v128), 2, 64, dst, right, k),
+        v256 => vector(e, Length::v256, Length::v256, Span::vec(Length::v256), 4, 128, dst, right, k)
+    }, Conversion::narrowed(e, l, dst, right, k, wide)) {
+        match l {
+            _ => Refl()
+        }
+    }
+
+    theorem lowest_runs(e: Encoding, dst, left: VReg, right: VecMem, k: Conversion, wide: beq(Size::bits(Conversion::target(k)), 16) == false): Recipe::Runs(Sem::bind(VecOperand::readVec(128, left), |rest| Sem::bind(Conversion::lanesFrom(k, Rounding::mxcsr, [0], VecOperand::readScalar(Shape::whole(e, Length::v128, Conversion::source(k))), VecMem::source(right), rest), VecOperand::writeScalar(Shape::whole(e, Length::v128, Conversion::target(k)), dst))), Conversion::lowest(e, dst, left, right, k, wide)) { Refl() }
+
+    theorem from_general(e: Encoding, sz: Size, dst, left: VReg, src: GprMem, k: Conversion, wide: beq(Size::bits(Conversion::target(k)), 16) == false): Recipe::Runs(SimdConvert::convertInteger(sz, k, e, Rounding::mxcsr, dst, left, src), Conversion::fromGeneral(e, sz, dst, left, src, k, wide)) { Refl() }
+
+    theorem to_general(e: Encoding, dst: Gpr, src: VecMem, k: Conversion, wide: beq(Size::bits(Conversion::target(k)), 16) == false): Recipe::Runs(Sem::bind(VecOperand::readScalar(Shape::whole(e, Length::v128, Conversion::source(k)), VecMem::source(src)), |x| Sem::bind(Conversion::lanes(k, Rounding::mxcsr, [0], x, bv(0, 64)), Registers::setGpr(dst))), Conversion::toGeneral(e, dst, src, k, wide)) { Refl() }
+}
+
+theorem Conversion::legacy_runs(dst: VReg, right: VecMem, k: Conversion): Recipe::Runs(Unary::convert(Unary::legacy(dst, right), k), Conversion::packed(Encoding::legacy, VexLength::v128, dst, right, k)) {
+    match k {
+        float(from, to) => match (from, to) {
+            (single, double) => Conversion::widened_runs(Encoding::legacy, VexLength::v128, dst, right, Conversion::float(IeeePrecision::single, IeeePrecision::double), Refl()),
+            (double, single) => Conversion::narrowed_runs(Encoding::legacy, VexLength::v128, dst, right, Conversion::float(IeeePrecision::double, IeeePrecision::single), Refl()),
+            _ => ()
+        },
+        fromInt(sign, from, to) => match (from, to) {
+            (b32, single) => Conversion::same_runs(Encoding::legacy, VexLength::v128, dst, right, Conversion::fromInt(sign, Size16Up::b32, IeeePrecision::single), Refl()),
+            (b32, double) => Conversion::widened_runs(Encoding::legacy, VexLength::v128, dst, right, Conversion::fromInt(sign, Size16Up::b32, IeeePrecision::double), Refl()),
+            _ => ()
+        },
+        toInt(fraction, from, sign, to) => match (from, to) {
+            (single, b32) => Conversion::same_runs(Encoding::legacy, VexLength::v128, dst, right, Conversion::toInt(fraction, IeeePrecision::single, sign, Size16Up::b32), Refl()),
+            (double, b32) => Conversion::narrowed_runs(Encoding::legacy, VexLength::v128, dst, right, Conversion::toInt(fraction, IeeePrecision::double, sign, Size16Up::b32), Refl()),
+            _ => ()
+        },
+        _ => ()
+    }
+}
+
+theorem Conversion::vex_runs(l: VexLength, dst: VReg, right: VecMem, k: Conversion): Recipe::Runs(Unary::convert(Unary::vex(l, dst, right), k), Conversion::packed(Encoding::vex, l, dst, right, k)) {
+    match l {
+        v128 => match k {
+            float(from, to) => match (from, to) {
+                (single, double) => Conversion::widened_runs(Encoding::vex, VexLength::v128, dst, right, Conversion::float(IeeePrecision::single, IeeePrecision::double), Refl()),
+                (double, single) => Conversion::narrowed_runs(Encoding::vex, VexLength::v128, dst, right, Conversion::float(IeeePrecision::double, IeeePrecision::single), Refl()),
+                _ => ()
+            },
+            fromInt(sign, from, to) => match (from, to) {
+                (b32, single) => Conversion::same_runs(Encoding::vex, VexLength::v128, dst, right, Conversion::fromInt(sign, Size16Up::b32, IeeePrecision::single), Refl()),
+                (b32, double) => Conversion::widened_runs(Encoding::vex, VexLength::v128, dst, right, Conversion::fromInt(sign, Size16Up::b32, IeeePrecision::double), Refl()),
+                _ => ()
+            },
+            toInt(fraction, from, sign, to) => match (from, to) {
+                (single, b32) => Conversion::same_runs(Encoding::vex, VexLength::v128, dst, right, Conversion::toInt(fraction, IeeePrecision::single, sign, Size16Up::b32), Refl()),
+                (double, b32) => Conversion::narrowed_runs(Encoding::vex, VexLength::v128, dst, right, Conversion::toInt(fraction, IeeePrecision::double, sign, Size16Up::b32), Refl()),
+                _ => ()
+            },
+            _ => ()
+        },
+        v256 => match k {
+            float(from, to) => match (from, to) {
+                (single, double) => Conversion::widened_runs(Encoding::vex, VexLength::v256, dst, right, Conversion::float(IeeePrecision::single, IeeePrecision::double), Refl()),
+                (double, single) => Conversion::narrowed_runs(Encoding::vex, VexLength::v256, dst, right, Conversion::float(IeeePrecision::double, IeeePrecision::single), Refl()),
+                _ => ()
+            },
+            fromInt(sign, from, to) => match (from, to) {
+                (b32, single) => Conversion::same_runs(Encoding::vex, VexLength::v256, dst, right, Conversion::fromInt(sign, Size16Up::b32, IeeePrecision::single), Refl()),
+                (b32, double) => Conversion::widened_runs(Encoding::vex, VexLength::v256, dst, right, Conversion::fromInt(sign, Size16Up::b32, IeeePrecision::double), Refl()),
+                _ => ()
+            },
+            toInt(fraction, from, sign, to) => match (from, to) {
+                (single, b32) => Conversion::same_runs(Encoding::vex, VexLength::v256, dst, right, Conversion::toInt(fraction, IeeePrecision::single, sign, Size16Up::b32), Refl()),
+                (double, b32) => Conversion::narrowed_runs(Encoding::vex, VexLength::v256, dst, right, Conversion::toInt(fraction, IeeePrecision::double, sign, Size16Up::b32), Refl()),
+                _ => ()
+            },
+            _ => ()
+        }
+    }
+}
+
+theorem SimdConvert::recipe_runs(i: SimdConvert): Recipe::Runs(SimdConvert::run(i), SimdConvert::recipe(i)) {
+    match i {
+        packed(k, v) => match v {
+            legacy(dst, right) => Conversion::legacy_runs(dst, right, k),
+            vex(l, dst, right) => Conversion::vex_runs(l, dst, right, k),
+            evex(_, _, _, _) => ()
+        },
+        scalar(from, to, v) => match v {
+            legacy(dst, right) => match (from, to) {
+                (single, double) => Conversion::lowest_runs(Encoding::legacy, dst, dst, right, Conversion::float(IeeePrecision::single, IeeePrecision::double), Refl()),
+                (double, single) => Conversion::lowest_runs(Encoding::legacy, dst, dst, right, Conversion::float(IeeePrecision::double, IeeePrecision::single), Refl()),
+                _ => ()
+            },
+            vex(dst, left, right) => match (from, to) {
+                (single, double) => Conversion::lowest_runs(Encoding::vex, dst, left, right, Conversion::float(IeeePrecision::single, IeeePrecision::double), Refl()),
+                (double, single) => Conversion::lowest_runs(Encoding::vex, dst, left, right, Conversion::float(IeeePrecision::double, IeeePrecision::single), Refl()),
+                _ => ()
+            },
+            evex(_, _, _, _) => ()
+        },
+        fromGpr(sign, size, p, v) => match v {
+            legacy(dst, src) => match p {
+                single => Conversion::from_general(Encoding::legacy, Size32Up::size(size), dst, dst, src, Conversion::fromInt(sign, Size32Up::embed(size), IeeePrecision::single), Refl()),
+                double => Conversion::from_general(Encoding::legacy, Size32Up::size(size), dst, dst, src, Conversion::fromInt(sign, Size32Up::embed(size), IeeePrecision::double), Refl()),
+                _ => ()
+            },
+            vex(dst, left, src) => match p {
+                single => Conversion::from_general(Encoding::vex, Size32Up::size(size), dst, left, src, Conversion::fromInt(sign, Size32Up::embed(size), IeeePrecision::single), Refl()),
+                double => Conversion::from_general(Encoding::vex, Size32Up::size(size), dst, left, src, Conversion::fromInt(sign, Size32Up::embed(size), IeeePrecision::double), Refl()),
+                _ => ()
+            },
+            evex(_, _, _, _) => ()
+        },
+        toGpr(fraction, p, sign, size, dst, src) => match src {
+            legacy(src) => match (p, size) {
+                (single, b32) => Conversion::to_general(Encoding::legacy, dst, src, Conversion::toInt(fraction, IeeePrecision::single, sign, Size16Up::b32), Refl()),
+                (single, b64) => Conversion::to_general(Encoding::legacy, dst, src, Conversion::toInt(fraction, IeeePrecision::single, sign, Size16Up::b64), Refl()),
+                (double, b32) => Conversion::to_general(Encoding::legacy, dst, src, Conversion::toInt(fraction, IeeePrecision::double, sign, Size16Up::b32), Refl()),
+                (double, b64) => Conversion::to_general(Encoding::legacy, dst, src, Conversion::toInt(fraction, IeeePrecision::double, sign, Size16Up::b64), Refl()),
+                _ => ()
+            },
+            vex(src) => match (p, size) {
+                (single, b32) => Conversion::to_general(Encoding::vex, dst, src, Conversion::toInt(fraction, IeeePrecision::single, sign, Size16Up::b32), Refl()),
+                (single, b64) => Conversion::to_general(Encoding::vex, dst, src, Conversion::toInt(fraction, IeeePrecision::single, sign, Size16Up::b64), Refl()),
+                (double, b32) => Conversion::to_general(Encoding::vex, dst, src, Conversion::toInt(fraction, IeeePrecision::double, sign, Size16Up::b32), Refl()),
+                (double, b64) => Conversion::to_general(Encoding::vex, dst, src, Conversion::toInt(fraction, IeeePrecision::double, sign, Size16Up::b64), Refl()),
+                _ => ()
+            },
+            evex(_) => ()
+        },
+        _ => ()
+    }
+}
