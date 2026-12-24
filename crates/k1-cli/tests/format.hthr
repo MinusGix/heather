@@ -4,15 +4,13 @@ import std::world;
 import std::tactic::ground;
 
 // A program and the theorem about it say the same words.
-fn complain<E: Write>(errors: &mut E, name: Text, why: Error) {
-    errors.write(f"cat: {name}: {why}\n");
-}
+fn complain<E: Write>(errors: &mut E, name: Text, why: Error) → Result<Unit, Error> { errors.write(f"cat: {name}: {why}\n") }
 
-theorem complain_adds<E: Writes>(errors: E, name: Text, why: Error):
-    E.text(complain(errors, name, why)) = E.text(errors) ++ f"cat: {name}: {why}\n"
-{
-    E.adds(errors, _)
-}
+theorem complain_tells<E: Writes>(errors: E, name: Text, why: Error): {
+    let was := errors.text;
+    let answer := complain(&mut errors, name, why);
+    Told(errors.text, was ++ f"cat: {name}: {why}\n", answer)
+} { E.adds(errors, _) }
 
 // It means its parts joined.
 theorem joined(name: Text, n: Nat, w: u8): f"cat: {name} {n}{w}" = b"cat: " ++ name ++ b" " ++ decimal(n) ++ decimal(w.toNat()) { Refl() }

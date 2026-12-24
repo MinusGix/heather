@@ -52,7 +52,7 @@ register native print_in_room::native;
 fn main_until(mem: List<u64>, long: len(mem) = 8192, out: &mut Output, errors: &mut Errors, limit: u64) → u8 {
     let mut h := new_room(mem, long);
     if print_in_room(16, &mut h, &mut out, limit) { 0 } else {
-        let _ := errors.write(b"out of memory\n");
+        let _ := errors.call(b"out of memory\n");
         71
     }
 }
@@ -63,7 +63,7 @@ fn main_on::native → Native(main_on) { by read }
 
 // What the last step makes of the answer.
 fn ended(r: Pair<Bool, Pair<Fixed(16), Output>>, errors: Errors) → Pair<u8, Pair<Output, Errors>> {
-    if r.fst { (0, (r.snd.snd, errors)) } else { (71, (r.snd.snd, (Errors::write(errors, b"out of memory\n")).snd)) }
+    if r.fst { (0, (r.snd.snd, errors)) } else { (71, (r.snd.snd, (Errors::call(errors, b"out of memory\n")).snd)) }
 }
 
 theorem main_until_is(mem: List<u64>, long: len(mem) = 8192, out: Output, errors: Errors, limit: u64): main_until(mem, long, out, errors, limit) = ended(print_primes_on(room(mem, long), out, limit), errors) { Refl() }
