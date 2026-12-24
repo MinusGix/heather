@@ -325,6 +325,7 @@ fn words() -> Module {
     for file in files::discover(&entry, Some(Path::new(ROOT)), fs::read_to_string(&entry).unwrap()).unwrap() {
         let mut ast = parse_file(&file.text);
         ast.roots.drain(..file.imports.len());
+        module.enter(&file.name);
         module.extend(&ast).unwrap_or_else(|e| panic!("{}: {}", file.name, e.message));
     }
     module

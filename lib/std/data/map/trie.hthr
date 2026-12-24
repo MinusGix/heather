@@ -1,0 +1,268 @@
+// A trie: a tree in which the way down spells the key.
+//
+// Every node has two branches, and a key is a path of bits: `false` goes left and
+// `true` goes right. Here `[]` leads to `a`, `[true]` to `b` and `[true, false]` to `c`:
+//
+//     a
+//      \ true
+//       b
+//      / false
+//     c
+//
+// A path decides where its value is, so nothing is ever turned or balanced. Two
+// tries can be put together branch by branch (`combine`), and a trie without idle
+// branches is the only one with its values (`ext`).
+import std::core;
+import std::core::condition;
+import std::data::list::list;
+import std::tactic::ground;
+
+inductive Trie<V> {
+    leaf,
+    node(here: Option<V>, left: Trie<V>, right: Trie<V>),
+}
+
+namespace Trie<V: Type> {
+    fn here(t: Trie<V>) → Option<V> {
+        match t {
+            leaf => None,
+            node(o, _, _) => o,
+        }
+    }
+
+    // The branch for a bit.
+    fn down(t: Trie<V>, b: Bool) → Trie<V> {
+        match t {
+            leaf => Trie::leaf,
+            node(_, l, r) => if b { r } else { l },
+        }
+    }
+
+    fn get(t: Trie<V>, p: List<Bool>) → Option<V> {
+        match p generalizing (t) {
+            Nil => t.here(),
+            Cons(b, _) with (rest) => rest(t.down(b)),
+        }
+    }
+
+    // How many values there are.
+    fn size(t: Trie<V>) → ℕ {
+        match t {
+            leaf => 0,
+            node(o, _, _) with (left, right) => (if o.is_some() { 1 } else { 0 }) + left + right,
+        }
+    }
+
+    // A node, or nothing if there is nothing in it.
+    fn branch(o: Option<V>, l, r: Trie<V>) → Trie<V> {
+        match o {
+            Some(v) => Trie::node(Some(v), l, r),
+            None => match l {
+                node(_, _, _) => Trie::node(None, l, r),
+                leaf => match r {
+                    node(_, _, _) => Trie::node(None, l, r),
+                    leaf => Trie::leaf,
+                },
+            },
+        }
+    }
+
+    // `u` in place of the branch for a bit.
+    fn with_down(t: Trie<V>, b: Bool, u: Trie<V>) → Trie<V> { branch(t.here(), if b { t.down(false) } else { u }, if b { u } else { t.down(true) }) }
+
+    // Put `o` at the end of the path: `Some(v)` stores `v`, and `None` clears it.
+    fn set(t: Trie<V>, p: List<Bool>, o: Option<V>) → Trie<V> {
+        match p generalizing (t) {
+            Nil => branch(o, t.down(false), t.down(true)),
+            Cons(b, _) with (rest) => t.with_down(b, rest(t.down(b))),
+        }
+    }
+}
+
+// What a lookup finds.
+namespace Trie<V: Type> {
+    theorem get_leaf(p: List<Bool>): (Trie::leaf<V>).get(p) = None {
+        match p {
+            Nil => Refl(),
+            Cons(_, _) with (ih) => ih,
+        }
+    }
+
+    theorem here_branch(o: Option<V>, l, r: Trie<V>): (branch(o, l, r)).here() = o { by ground(branch, here) }
+
+    theorem down_branch(o: Option<V>, l, r: Trie<V>, b: Bool): (branch(o, l, r)).down(b) = (if b { r } else { l }) { by ground(branch, down) }
+
+    theorem down_with_down(t: Trie<V>, b: Bool, u: Trie<V>): (t.with_down(b, u)).down(b) = u { by ground(with_down, down_branch) }
+
+    theorem down_with_other(t: Trie<V>, { b, c: Bool }, u: Trie<V>, h: ¬(c = b)): (t.with_down(b, u)).down(c) = t.down(c) { by ground(with_down, down_branch) }
+
+    theorem get_set(t: Trie<V>, p: List<Bool>, o: Option<V>): t.set(p, o).get(p) = o {
+        match p generalizing (t) {
+            Nil => here_branch(o, _, _),
+            Cons(b, s) with (ih) => trans(_, _, _, cong(λ x => Trie::get(x, s), _, _, down_with_down(t, b, _)), ih(t.down(b))),
+        }
+    }
+
+    theorem get_set_other(t: Trie<V>, { p: List<Bool> }, o: Option<V>, { q: List<Bool> }, h: ¬(q = p)): t.set(p, o).get(q) = t.get(q) {
+        match p generalizing (t, q, h) {
+            Nil => match q generalizing (h) {
+                Nil => match h(Refl()) {},
+                Cons(b, u) => cong(λ x => Trie::get(x, u), _, _, by ground(down_branch, down)),
+            },
+            Cons(c, s) with (ih) => match q generalizing (h) {
+                Nil => here_branch(t.here(), _, _),
+                Cons(b, u) => if e: b = c {
+                    rw(e);
+                    trans(_, _, _, cong(λ x => Trie::get(x, u), _, _, down_with_down(t, c, _)), ih(t.down(c), u, λ f => h(by rw(e, f))))
+                } else { cong(λ x => Trie::get(x, u), _, _, down_with_other(t, _, e)) },
+            },
+        }
+    }
+}
+
+// # Every value at once
+namespace Trie<V: Type> {
+    // Change each value, or drop it.
+    fn filter_map<W>(t: Trie<V>, f: V → Option<W>) → Trie<W> {
+        match t {
+            leaf => Trie::leaf,
+            node(o, _, _) with (left, right) => Trie::branch(o.and_then(f), left, right),
+        }
+    }
+
+    theorem get_filter_map<W>(t: Trie<V>, f: V → Option<W>, p: List<Bool>): t.filter_map(f).get(p) = t.get(p).and_then(f) {
+        match t generalizing (p) {
+            leaf => by ground(Trie::get_leaf<V>(p), Trie::get_leaf<W>(p)),
+            node(o, l, r) with (left, right) => match p {
+                Nil => Trie::here_branch(o.and_then(f), _, _),
+                Cons(b, q) => trans(_, _, _, cong(λ x => Trie::get(x, q), _, _, Trie::down_branch(_, _, _, b)), match b {
+                    false => left(q),
+                    true => right(q)
+                }),
+            },
+        }
+    }
+
+    // Two tries put together. Where both have a node, `at` says what is stored. A
+    // branch that only one of them has goes to `left` or `right` in one piece.
+    fn combine<W, X>(s: Trie<V>, t: Trie<W>, at: Option<V> → Option<W> → Option<X>, left: Trie<V> → Trie<X>, right: Trie<W> → Trie<X>) → Trie<X> {
+        match s generalizing (t) {
+            leaf => right(t),
+            node(a, l, r) with (lefts, rights) => match t {
+                leaf => left(Trie::node(a, l, r)),
+                node(b, m, n) => Trie::branch(at(a, b), lefts(m), rights(n)),
+            },
+        }
+    }
+
+    // `left` and `right` say what `at` says about a branch with nothing beside it.
+    theorem get_combine<W, X>(
+        s: Trie<V>, t: Trie<W>, at: Option<V> → Option<W> → Option<X>, left: Trie<V> → Trie<X>, right: Trie<W> → Trie<X>,
+        get_left: (s: Trie<V>) → (p: List<Bool>) → (left(s)).get(p) = at(s.get(p), None),
+        get_right: (t: Trie<W>) → (p: List<Bool>) → (right(t)).get(p) = at(None, t.get(p)),
+        p: List<Bool>
+    ): (s.combine(t, at, left, right)).get(p) = at(s.get(p), t.get(p))
+    {
+        match s generalizing (t, p) {
+            leaf => trans(_, _, _, get_right(t, p), by rw(Trie::get_leaf<V>(p))),
+            node(a, l, r) with (lefts, rights) => match t {
+                leaf => trans(_, _, _, get_left(Trie::node(a, l, r), p), by rw(Trie::get_leaf<W>(p))),
+                node(b, m, n) => match p {
+                    Nil => Trie::here_branch(at(a, b), _, _),
+                    Cons(c, q) => trans(_, _, _, cong(λ x => Trie::get(x, q), _, _, Trie::down_branch(_, _, _, c)), match c {
+                        false => lefts(m, q),
+                        true => rights(n, q)
+                    }),
+                },
+            },
+        }
+    }
+}
+
+// # Only one shape
+//
+// `branch` makes no idle nodes, and then every value has its place and there is
+// nothing else.
+namespace Trie<V: Type> {
+    fn Pruned(t: Trie<V>) → Sort {
+        match t {
+            leaf => Unit,
+            node(o, l, r) with (left, right) => (o = None → l = leaf → ¬(r = leaf)) ∧ left ∧ right,
+        }
+    }
+
+    // The proof can be found again, so a map doesn't have to keep it.
+    theorem pruned_recover({ t: Trie<V> }, h: ∥Pruned(t)∥): Pruned(t) {
+        match t generalizing (h) {
+            leaf => Triv,
+            node(o, l, r) with (left, right) => ⟨
+                λ a b c => Squash::recover_with(squash_map(h, λ p => p.left(a, b, c)), Inr(λ no => no)),
+                left(squash_map(h, λ p => p.right.left)),
+                right(squash_map(h, λ p => p.right.right))
+                ⟩,
+        }
+    }
+
+    theorem pruned_branch(o: Option<V>, { l, r: Trie<V> }, hl: Pruned(l), hr: Pruned(r)): Pruned(branch(o, l, r)) { by ground(branch, Pruned) }
+
+    theorem pruned_down({ t: Trie<V> }, h: Pruned(t), b: Bool): Pruned(t.down(b)) { by ground(down, Pruned) }
+
+    theorem pruned_set({ t: Trie<V> }, p: List<Bool>, o: Option<V>, h: Pruned(t)): Pruned(t.set(p, o)) {
+        match p generalizing (t, h) {
+            Nil => pruned_branch(o, pruned_down(h, false), pruned_down(h, true)),
+            Cons(b, _) with (ih) => match b {
+                false => pruned_branch(_, ih(_, pruned_down(h, false)), pruned_down(h, true)),
+                true => pruned_branch(_, pruned_down(h, false), ih(_, pruned_down(h, true))),
+            },
+        }
+    }
+
+    theorem leaf_of_none({ t: Trie<V> }, h: Pruned(t), none: ∀ p: List<Bool>, t.get(p) = None): t = leaf {
+        match t generalizing (h, none) {
+            leaf => Refl(),
+            node(o, l, r) with (left, right) => {
+                let ⟨busy, hl, hr⟩ := h;
+                match busy(none(Nil), left(hl, λ p => none(Cons(false, p))), right(hr, λ p => none(Cons(true, p)))) {}
+            },
+        }
+    }
+
+    // Two pruned tries with the same values are equal.
+    theorem ext({ s, t: Trie<V> }, hs: Pruned(s), ht: Pruned(t), same: ∀ p: List<Bool>, s.get(p) = t.get(p)): s = t {
+        match s generalizing (t, hs, ht, same) {
+            leaf => sym(_, _, leaf_of_none(ht, λ p => trans(_, _, _, sym(_, _, same(p)), get_leaf(p)))),
+            node(o, l, r) with (left, right) => match t generalizing (ht, same) {
+                leaf => leaf_of_none(hs, λ p => trans(_, _, _, same(p), get_leaf(p))),
+                node(b, m, n) => {
+                    have here: o = b := same(Nil);
+                    have lefts: l = m := left(m, hs.right.left, ht.right.left, λ p => same(Cons(false, p)));
+                    have rights: r = n := right(n, hs.right.right, ht.right.right, λ p => same(Cons(true, p)));
+                    by rw(here, lefts, rights)
+                },
+            },
+        }
+    }
+
+    theorem pruned_filter_map<W>({ t: Trie<V> }, f: V → Option<W>, h: Pruned(t)): Trie::Pruned(t.filter_map(f)) {
+        match t generalizing (h) {
+            leaf => Triv,
+            node(o, _, _) with (left, right) => Trie::pruned_branch(_, left(h.right.left), right(h.right.right)),
+        }
+    }
+
+    theorem pruned_combine<W, X>(
+        { s: Trie<V> }, { t: Trie<W> }, at: Option<V> → Option<W> → Option<X>, left: Trie<V> → Trie<X>, right: Trie<W> → Trie<X>,
+        pruned_left: ∀ s: Trie<V>, Pruned(s) → Trie::Pruned(left(s)),
+        pruned_right: ∀ t: Trie<W>, Trie::Pruned(t) → Trie::Pruned(right(t)),
+        hs: Pruned(s), ht: Trie::Pruned(t)
+    ): Trie::Pruned(s.combine(t, at, left, right))
+    {
+        match s generalizing (t, hs, ht) {
+            leaf => pruned_right(t, ht),
+            node(a, l, r) with (lefts, rights) => match t generalizing (ht) {
+                leaf => pruned_left(_, hs),
+                node(b, m, n) => Trie::pruned_branch(_, lefts(_, hs.right.left, ht.right.left), rights(_, hs.right.right, ht.right.right)),
+            },
+        }
+    }
+}

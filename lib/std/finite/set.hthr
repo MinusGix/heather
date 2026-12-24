@@ -91,7 +91,7 @@ namespace FinSet<A: Compare> {
     fn size(s: FinSet<A>) → Nat { len(s.elems) }
 }
 
-fn FinSet::filter<A: Compare>(s: FinSet<A>, p: A → Bool) → FinSet<A> { FinSet::of(filter(s.elems, p)) }
+fn FinSet::filter<A: Compare>(s: FinSet<A>, p: A → Bool) → FinSet<A> { FinSet::of(std::data::store::support::filter(s.elems, p)) }
 
 theorem FinSet::has_filter<A: Compare>(s: FinSet<A>, p: A → Bool, a: A): s.filter(p).has(a) = (s.has(a) && p(a)) {
     trans(_, _, _, FinSet::has_of(_, a), List::has_filter(s.elems, p, a))
