@@ -300,7 +300,7 @@ The function comes straight from those rules, so nothing here says again what `p
 - `load_code_shows`: `count` loads, 16 bytes apart, show `Lanes::load(xs, i, n)` for a buffer `xs` that lies in memory as the compiler says it does (`Lies`), whatever the width of its words.
 - `all_code_shows`: one word in every lane takes `movd` or `movq` and one shuffle. 8 and 16 bits are doubled first, with `punpcklbw` and `punpcklwd`. One register does for the whole value.
 - `together_code_shows`: `together` of a full register is `2 * log2 n` instructions, and the lowest lane is the result. Each step moves the upper half down and adds it to the lower one. It is one induction for every width of a word and every operation that `lane_op` has and that has the laws.
-- `compare_shows` and `none_shows` are for the fourth step. A comparison leaves all ones or all zeros in a lane (`Masks`), and `none` asks whether PMOVMSKB gives zero. SSE2 compares for equality and with a sign, for 8, 16 and 32 bits.
+- `compare_code_shows` and `none_shows` are for the fourth step. A comparison leaves all ones or all zeros in a lane (`Masks`), with one instruction for each register, and `none` asks whether PMOVMSKB gives zero. SSE2 compares for equality and with a sign, for 8, 16 and 32 bits.
 
 ### Types and operations
 
@@ -399,7 +399,7 @@ The first two steps are done, and the other lines are guesses. `Ty::thing`, a ty
 - **`sse2` belongs to the target** (`Target::features`). So the theorem about a compiled program asks that the system has switched SSE on, also for a program without vectors. System V passes floating-point numbers in these registers, so it is on wherever such a program can run.
 - **A list of copies can hold both kinds.** A copy that has a vector register on either side takes both halves, and any other takes one word. So labels, loops and calls needed nothing new.
 
-**For the third step,** `each` for the operations of `Arith`, `all`, `load` and `together` are proved from what they mean in the source to their word code, in `second_row.hthr`. What it still needs is the type in `value` and `op`, a description of a value of lanes in `Desc`, and the arms of `select` and `landed` that use these theorems. The word code of a comparison, comparisons without a sign, shifts by a constant and values wider than one register for `together` are open too.
+**For the third step,** `each` for the operations of `Arith`, `all`, `load` and `together` are proved from what they mean in the source to their word code, in `second_row.hthr`. What it still needs is the type in `value` and `op`, a description of a value of lanes in `Desc`, and the arms of `select` and `landed` that use these theorems. Comparisons without a sign, shifts by a constant, and `together` and `none` for values wider than one register are open too.
 
 ## Recommendation
 

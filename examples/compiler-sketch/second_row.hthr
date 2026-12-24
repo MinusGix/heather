@@ -272,10 +272,13 @@ namespace Native {
             λ j less => chain(h(j, less), cong_fn(λ v => Some(v), chain(Lanes::zip(w, f, a, b, j, by omega), flip(does_(a, b, j, by omega)))))
         }
 
+        theorem both_code_makes(o: VecTwo, a, b, d, count: Nat, s: Mach, first: a + 2 * count <= d, second: b + 2 * count <= d, q: Nat, less: q < count): both_at((run_all(both_code(o, a, b, d, count))(s)).at, d + 2 * q) = two_value(o, both_at(s.at, a + 2 * q), both_at(s.at, b + 2 * q)) {
+            made_at(code_fills(λ q => VecOp::vec_two(o, a + 2 * q, b + 2 * q), d, count, λ q less s t e => cong_args(two_value(o), same_both(e, by omega), same_both(e, by omega)), s), q, less)
+        }
+
         // **An operation on each lane,** with as many instructions as the value has registers.
         theorem both_code_shows({ o: VecTwo }, { w: Nat }, { f: Bits(w) → Bits(w) → Bits(w) }, does_: Lanewise(o, w, f), { n, p: Nat }, a, b, d, count: Nat, { x, y: Lanes<Bits(w), n> }, { s: Mach }, h: Shows(n, w, p, count, x, from_(a), s), g: Shows(n, w, p, count, y, from_(b), s), first: a + 2 * count <= d, second: b + 2 * count <= d, room: p <= 128 / w): Shows(n, w, p, count, Lanes::both(f, x, y), from_(d), run_all(both_code(o, a, b, d, count))(s)) {
-            let done := code_fills(λ q => VecOp::vec_two(o, a + 2 * q, b + 2 * q), d, count, λ q less s t e => cong_args(two_value(o), same_both(e, by omega), same_both(e, by omega)), s);
-            λ q less => InLanes::same(made_at(done, q, less), by_instruction(does_, InLanes::both(f, h(q, less), g(q, less), room), room))
+            λ q less => InLanes::same(both_code_makes(o, a, b, d, count, s, first, second, q, less), by_instruction(does_, InLanes::both(f, h(q, less), g(q, less), room), room))
         }
 
         // **From the source to word code.** `x + y` on `n` lanes, and the other operations that `lane_op`
@@ -640,6 +643,30 @@ namespace Native {
         // **A comparison on each lane.**
         theorem compare_shows(k: Compare, w: Width, { c: Pair<VecTwo, Bool> }, chosen: compare_op(k, w) = Some(c), { n, from, p: Nat }, { x, y: Lanes<Bits(bits(w)), n> }, { a, b: Bits(128) }, h: InLanes(x, from, p, a), g: InLanes(y, from, p, b), room: p <= 128 / bits(w)): Masks(bits(w), Lanes::both(λ x y => compare_of(k, x, y), x, y), from, p, compared(c, a, b)) {
             λ j less inside => chain(compare_op_right(k, w, c, chosen)(a, b, j, by omega), cong_fn(Packed::filled(bits(w)), flip(chain(Lanes::lane_both(λ x y => compare_of(k, x, y), x, y, from + j, inside), cong_args(λ x y => compare_of(k, x, y), lane_there_(h, j, less, inside), lane_there_(g, j, less, inside))))))
+        }
+
+        // The same for a value of several registers.
+        fn ShowsMasks(n, w, p, count: Nat, x: Lanes<Bool, n>, places: Nat → Nat, s: Mach) → Sort { ∀ q: Nat, q < count → Masks(w, x, mul(q, p), p, both_at(s.at, places(q))) }
+
+        fn compare_code(c: Pair<VecTwo, Bool>, a, b, d, count: Nat) → List<WordIns> {
+            match c.snd {
+                true => both_code(c.fst, b, a, d, count),
+                false => both_code(c.fst, a, b, d, count)
+            }
+        }
+
+        theorem compare_code_makes(c: Pair<VecTwo, Bool>, a, b, d, count: Nat, s: Mach, first: a + 2 * count <= d, second: b + 2 * count <= d, q: Nat, less: q < count): both_at((run_all(compare_code(c, a, b, d, count))(s)).at, d + 2 * q) = compared(c, both_at(s.at, a + 2 * q), both_at(s.at, b + 2 * q)) {
+            match c {
+                Pair::mk(o, swapped) => match swapped {
+                    true => both_code_makes(o, b, a, d, count, s, second, first, q, less),
+                    false => both_code_makes(o, a, b, d, count, s, first, second, q, less)
+                }
+            }
+        }
+
+        // **A comparison from the source to word code,** one instruction for each register.
+        theorem compare_code_shows(k: Compare, w: Width, { c: Pair<VecTwo, Bool> }, chosen: compare_op(k, w) = Some(c), { n, p: Nat }, a, b, d, count: Nat, { x, y: Lanes<Bits(bits(w)), n> }, { s: Mach }, h: Shows(n, bits(w), p, count, x, from_(a), s), g: Shows(n, bits(w), p, count, y, from_(b), s), first: a + 2 * count <= d, second: b + 2 * count <= d, room: p <= 128 / bits(w)): ShowsMasks(n, bits(w), p, count, Lanes::both(λ x y => compare_of(k, x, y), x, y), from_(d), run_all(compare_code(c, a, b, d, count))(s)) {
+            λ q less j small inside => chain(cong_fn(λ(z: Bits(128)) => Bits::lane(z, bits(w), j), compare_code_makes(c, a, b, d, count, s, first, second, q, less)), compare_shows(k, w, chosen, h(q, less), g(q, less), room)(j, small, inside))
         }
 
         // ## Does one lane pass?
