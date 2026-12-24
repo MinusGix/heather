@@ -206,11 +206,35 @@ impl Elab<'_, '_> {
     #[cold]
     pub(in super::super) fn rw_step(&mut self, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
         let (rest, rules) = args.split_last().unwrap();
-        self.with_rules(rules, rest.kind.value, goal, d)
+        self.with_rules(rules, Some(rest.kind.value), goal, d)
     }
 
-    fn with_rules(&mut self, rules: &[Node<Arg>], rest: Index, goal: Local, d: usize) -> Result<Local> {
-        let Some((first, rules)) = rules.split_first() else { return self.while_waiting(false, |el| el.check(rest, goal, d)) };
+    /// `by rw(h)` for `x ≈ y`: both sides have to be the same in the end.
+    pub(super) fn rw_similar(&mut self, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Option<Local>> {
+        let goal = self.a.beta(goal)?;
+        if matches!(self.a.get(goal), S::Id(..)) { return Ok(None) }
+        let Some((relation, ..)) = self.sides(goal)? else { return Ok(None) };
+        match self.setoid_of(relation) {
+            Ok(_) => self.with_rules(args, None, goal, d).map(Some),
+            Err(e) if e.is_resource_error() => Err(e),
+            Err(_) => Ok(None),
+        }
+    }
+
+    fn closed(&mut self, goal: Local) -> Result<Local> {
+        if let Some((relation, x, y)) = self.sides(goal)? && self.same(x, y)? {
+            let setoid = self.setoid_of(relation)?;
+            let refl = self.class_field(setoid, "refl")?.0;
+            return self.a.put(S::App(refl, x))
+        }
+        Err(err(format!("after `rw` this is left to prove. Write `rw(…);` and then its proof\n  {}", self.format_local(goal, self.ctx.len()))))
+    }
+
+    fn with_rules(&mut self, rules: &[Node<Arg>], rest: Option<Index>, goal: Local, d: usize) -> Result<Local> {
+        let Some((first, rules)) = rules.split_first() else {
+            let Some(rest) = rest else { return self.closed(goal) };
+            return self.while_waiting(false, |el| el.check(rest, goal, d))
+        };
         let (next, hole, proof) = self.restated(first, goal, None, d)?;
         let p = self.with_rules(rules, rest, next, d + 1)?;
         self.equate(hole, p)?;
