@@ -29,6 +29,11 @@ what it gave before. Then the same for `remove`, and that `to_list` is sorted.
 `map/nat_map.hthr` and `map/assoc.hthr` do have the lookup laws, and show the
 form that the others should take.
 
+The Swiss hash table lost its word functions too: eight control bytes in one `u64`,
+matched against a tag with a few operations, with a proof that every match is
+found (`git show legacy-final-2026-12:lib/std/data/swiss_swar.hthr`). Bring them back
+with the compiled table, [[compiled-data-structures]].
+
 The old versions also worked with any ordered key type, or with `u64`. Most
 new ones take a `Nat`.
 
