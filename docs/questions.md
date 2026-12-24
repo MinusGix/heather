@@ -1,6 +1,6 @@
 # Questions for Minus
 
-What waits for a decision, and what is worth reading for it. Newest state: 2026-12-24, 02:10 UTC.
+What waits for a decision, and what is worth reading for it.
 
 Answer by number, in any order: "61 yes, 65 delete them, 91 comments: …". Work goes on with the recommendation where that can be undone later.
 The column "Waits" says what can't.
