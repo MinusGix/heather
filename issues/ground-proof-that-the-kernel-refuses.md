@@ -16,14 +16,16 @@ have further: begin.offset < s.end.offset := Cursor::further(by ground(here, res
 `heather check` then says "K1 rejected declaration" and underlines the whole theorem. The facts are
 
 ```
-here: begin.rest == ([x, ..u] ++ v) ++ more
-rest: s.end.rest == v ++ more
-goal: len(s.end.rest) < len(begin.rest)
+here: begin.rest() == ([x, ..u] ++ v) ++ more
+rest: s.end.rest() == v ++ more
+goal: len(s.end.rest()) < len(begin.rest())
 ```
 
 A tactic may fail, and it may not give a proof that the kernel refuses. The message doesn't say that `ground` made it, so one looks for the mistake everywhere else: six other changes to this proof gave the same message.
 
 I tried to make it smaller. The same facts about plain lists, about a structure with a `rest`, and with one side taken out of an `∃` all check. So something else of `many_one` belongs to it.
+
+[[ground-gives-a-proof-that-the-kernel-refuses]] is another such proof, about an `if` whose branches use a proof. There is no `if` in the facts here, so I don't know whether it is the same mistake.
 
 ## Done when
 
