@@ -75,7 +75,7 @@ fn patterns_and_rest_updates() {
             }
         }
     ");
-    for spelling in ["extends Base, Limit(n) as bound", "snd := (a, b), .. } <-",
+    for spelling in ["extends Base, Limit(n) as bound", "{ fst, snd := (a, b), .. } =>",
                      "Child { x, y := Some(v), .. }", "C(.., y := v)", ".. := by solve()"] {
         assert!(out.contains(spelling), "{out}");
     }

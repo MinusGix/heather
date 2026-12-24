@@ -1,6 +1,6 @@
 ---
 title: Name the fields in a pattern, or leave some out
-status: open
+status: closed
 labels: [syntax, elaboration, lost-in-cutover]
 area: language
 milestone: [none]
@@ -51,3 +51,8 @@ The old rules: `docs/language/matching/named-patterns-by-field-design.md`.
 ## Done when
 
 `height(R(1, 2)) = 2` is proved by `Refl()`, and the three forms of the table check.
+
+## Log
+
+- 2026-12-24: The notation session put `C(h := x, ..)` in order by name. A field left out without `..`, an unknown one and one that comes twice are errors.
+- 2026-12-24: Closed. `C { a, b := x, .. }`, `P { a, .. }` with the name of a structure, and `let { a, .. } := p;` check, also below other patterns and in proofs. Another name for a field is written `h := x`, as in `C(h := x)`, and not `h: x`. `crates/k1-cli/tests/fields_by_name.hthr` proves which field each name gets, and `unread_syntax.rs` has the errors.
