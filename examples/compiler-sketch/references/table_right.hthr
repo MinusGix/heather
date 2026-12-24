@@ -2660,13 +2660,6 @@ namespace Places {
         // ## Two ways that meet
         // `t` is the table where the ways part, and `a` and `b` are the ones at their ends. A name of `t`
         // is left if both ways leave it.
-        fn called(gave: List<Pair<Nat, Nat>>, i: Nat) → Nat {
-            match gave {
-                Nil => i,
-                Cons(e, _) with (ih) => on_side(same(e.fst, i), e.snd, ih)
-            }
-        }
-
         // ### What stays along the way
         struct Steady(k: Nat, t, u: Rows()) {
             size: t.size <= u.size,

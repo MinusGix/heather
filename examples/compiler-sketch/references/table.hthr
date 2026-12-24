@@ -511,6 +511,14 @@ namespace Places {
             right: List<Pair<Nat, Nat>>
         }
 
+        // The name in a way of the name `i` behind it.
+        fn called(gave: List<Pair<Nat, Nat>>, i: Nat) → Nat {
+            match gave {
+                Nil => i,
+                Cons(e, _) with (ih) => on_side(same(e.fst, i), e.snd, ih)
+            }
+        }
+
         // A row at the end of one way, with the names of after.
         fn seen(n: Nat, gave: List<Pair<Nat, Nat>>, near: List<Near>) → List<Near> { append(each(|e: Pair<Nat, Nat>| Near::mk(e.fst, about(near, e.snd)), gave), cut(n, near)) }
 
