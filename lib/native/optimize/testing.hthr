@@ -71,15 +71,15 @@ namespace Native {
                     false => |q| side(false, q, ts, e, G, g, grows_self(g), h)
                 },
                 None => |_| need_finds(p, D, os, g, Q)(ts, e, G, n, _, _, (), h, y, |ts2, e2, G2, m, _, h2, z| {
-                    let told: (k: Bool) → v == k → Later(p, g, e2.vals, Graph::tell(p, t, w.again, deep())(n, Ty::bit, p.exactly(Ty::bit, k))(G2)) = |k, q| tell_tells(p, t, e2.vals, w.again, works(e2.vals).again, deep())(n, Ty::bit, p.exactly(Ty::bit, k), k, p.exactly_right(Ty::bit, k), g, G2, h2, chain(y, mapped(|b: Bool| Some(Value::mk(Ty::bit, b)), q)));
+                    let told: (k: Bool) → v == k → Later(p, g, e2.vals, Graph::tell(p, t, w.again, deep())(n, Ty::bit, p.exactly(Ty::bit, k))(G2)) = |k, q| tell_tells(p, t, e2.vals, w.again, works(e2.vals).again, deep())(n, Ty::bit, p.exactly(Ty::bit, k), k, p.exactly_right(Ty::bit, k), g, G2, h2, y.trans(mapped(|b: Bool| Some(Value::mk(Ty::bit, b)), q)));
                     let on: (k: Bool) → v == k → Ends(D, os, ts2, branch_at(os, ts2, m, yes(ts2, Graph::tell(p, t, w.again, deep())(n, Ty::bit, p.exactly(Ty::bit, true))(G2)), no(ts2, Graph::tell(p, t, w.again, deep())(n, Ty::bit, p.exactly(Ty::bit, false))(G2))))(e2, Q) = |k| match k {
                         true => |q| {
                             let l = told(true, q);
-                            branch_ends(D, os, ts2, m, _, _, e2, Q, true, chain(z, mapped(|b: Bool| Some(Value::mk(Ty::bit, b)), q)), side(true, q, ts2, e2, _, l.now, l.more, l.holds))
+                            branch_ends(D, os, ts2, m, _, _, e2, Q, true, z.trans(mapped(|b: Bool| Some(Value::mk(Ty::bit, b)), q)), side(true, q, ts2, e2, _, l.now, l.more, l.holds))
                         },
                         false => |q| {
                             let l = told(false, q);
-                            branch_ends(D, os, ts2, m, _, _, e2, Q, false, chain(z, mapped(|b: Bool| Some(Value::mk(Ty::bit, b)), q)), side(false, q, ts2, e2, _, l.now, l.more, l.holds))
+                            branch_ends(D, os, ts2, m, _, _, e2, Q, false, z.trans(mapped(|b: Bool| Some(Value::mk(Ty::bit, b)), q)), side(false, q, ts2, e2, _, l.now, l.more, l.holds))
                         }
                     };
                     on(v, Refl())
@@ -299,8 +299,8 @@ namespace Native {
                     }))(e, Q) = |q| match q {
                         one => |_| whole,
                         opposite(a) => |i| ih(_)(a, no, yes, g, i.witness, i.proof.fst, |k| match k {
-                            true => |r| side(false, chain(i.proof.snd, mapped(Bool::not, r))),
-                            false => |r| side(true, chain(i.proof.snd, mapped(Bool::not, r)))
+                            true => |r| side(false, i.proof.snd.trans(mapped(Bool::not, r))),
+                            false => |r| side(true, i.proof.snd.trans(mapped(Bool::not, r)))
                         }, ts, e, G, h),
                         both(a, b) => |i| {
                             let on: (c: Bool) → Ends(D, os, ts, (match c {
@@ -309,8 +309,8 @@ namespace Native {
                             }))(e, Q) = |c| match c {
                                 false => whole,
                                 true => ih(_)(a, _, _, g, i.x, i.first, |k| match k {
-                                    true => |r, ts2, e2, G2, g2, more, h2| ih(_)(b, yes, no, g2, i.y, more(b, _, i.second), |j, z| sides_later(p, D, os, g, g2, Q, j, yes, no, more, side(j, chain(i.is, chain(mapped(|x: Bool| Bool::and(x, i.y), r), z)))), ts2, e2, G2, h2),
-                                    false => |r| side(false, chain(i.is, mapped(|x: Bool| Bool::and(x, i.y), r)))
+                                    true => |r, ts2, e2, G2, g2, more, h2| ih(_)(b, yes, no, g2, i.y, more(b, _, i.second), |j, z| sides_later(p, D, os, g, g2, Q, j, yes, no, more, side(j, i.is.trans(mapped(|x: Bool| Bool::and(x, i.y), r).trans(z)))), ts2, e2, G2, h2),
+                                    false => |r| side(false, i.is.trans(mapped(|x: Bool| Bool::and(x, i.y), r)))
                                 }, ts, e, G, h)
                             };
                             on(_)
@@ -322,8 +322,8 @@ namespace Native {
                             }))(e, Q) = |c| match c {
                                 false => whole,
                                 true => ih(_)(a, _, _, g, i.x, i.first, |k| match k {
-                                    true => |r| side(true, chain(i.is, mapped(|x: Bool| Bool::or(x, i.y), r))),
-                                    false => |r, ts2, e2, G2, g2, more, h2| ih(_)(b, yes, no, g2, i.y, more(b, _, i.second), |j, z| sides_later(p, D, os, g, g2, Q, j, yes, no, more, side(j, chain(i.is, chain(mapped(|x: Bool| Bool::or(x, i.y), r), z)))), ts2, e2, G2, h2)
+                                    true => |r| side(true, i.is.trans(mapped(|x: Bool| Bool::or(x, i.y), r))),
+                                    false => |r, ts2, e2, G2, g2, more, h2| ih(_)(b, yes, no, g2, i.y, more(b, _, i.second), |j, z| sides_later(p, D, os, g, g2, Q, j, yes, no, more, side(j, i.is.trans(mapped(|x: Bool| Bool::or(x, i.y), r).trans(z)))), ts2, e2, G2, h2)
                                 }, ts, e, G, h)
                             };
                             on(_)

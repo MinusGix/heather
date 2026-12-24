@@ -40,18 +40,18 @@ namespace BitVec {
     theorem bit_at_shift_right_step(n: Nat, x: BitVec(n), i: Nat): bit_at(shift_right_one(x), i) == bit_at(x, Succ(i)) {
         match lt_or_ge(i, n) {
             Inl(p) => bit_at_shift_right_one(n, x, i, p),
-            Inr(q) => trans(bit_at(shift_right_one(x), i), false, bit_at(x, Succ(i)), bit_at_ge(n, shift_right_one(x), i, q), sym(bit_at(x, Succ(i)), false, bit_at_ge(n, x, Succ(i), le_succ_r(n, i, q)))),
+            Inr(q) => bit_at_ge(n, shift_right_one(x), i, q).trans(bit_at_ge(n, x, Succ(i), le_succ_r(n, i, q)).symm),
         }
     }
 
     theorem bit_at_shift_right(n: Nat, x: BitVec(n), k, i: Nat): bit_at(shift_right(x, k), i) == bit_at(x, k + i) {
         match k generalizing (i) {
             Zero => Refl(),
-            Succ(j) with (ih) => trans(bit_at(shift_right(x, Succ(j)), i), bit_at(shift_right(x, j), Succ(i)), bit_at(x, Succ(j) + i), bit_at_shift_right_step(n, shift_right(x, j), i), trans(bit_at(shift_right(x, j), Succ(i)), bit_at(x, j + Succ(i)), bit_at(x, Succ(j) + i), ih(Succ(i)), shift_read_cong(n, x, j + Succ(i), Succ(j) + i, shift_index_next(j, i)))),
+            Succ(j) with (ih) => bit_at_shift_right_step(n, shift_right(x, j), i).trans(ih(Succ(i)).trans(shift_read_cong(n, x, j + Succ(i), Succ(j) + i, shift_index_next(j, i)))),
         }
     }
 
-    theorem low_bit_shift_right(n: Nat, x: BitVec(n), k: Nat): bit_at(shift_right(x, k), 0) == bit_at(x, k) { trans(bit_at(shift_right(x, k), 0), bit_at(x, k + 0), bit_at(x, k), bit_at_shift_right(n, x, k, 0), shift_read_cong(n, x, k + 0, k, shift_index_end(k))) }
+    theorem low_bit_shift_right(n: Nat, x: BitVec(n), k: Nat): bit_at(shift_right(x, k), 0) == bit_at(x, k) { bit_at_shift_right(n, x, k, 0).trans(shift_read_cong(n, x, k + 0, k, shift_index_end(k))) }
 }
 
 // Reading one extra bit at the high end appends a zero.
@@ -99,19 +99,19 @@ namespace BitVec {
                 let q = ofNat(a, n := Succ(k));
                 let d = BCons(k, false, ofNat(v, n := k));
                 let h = cong_args(BCons(k), odd_bit_cons(v, false), map_eq(|u: Nat| ofNat(u, n := k), high_bits(a), v, high_bits_cons(v, false)));
-                trans(shift_left_one(ofNat(v, n := Succ(k))), d, ofNat(v + v, n := Succ(k)), map_eq(BCons(k, false), tabulate(k, |i: Nat| bit_at(ofNat(v, n := Succ(k)), i)), ofNat(v, n := k), init_ofNat(k, v)), trans(d, q, ofNat(v + v, n := Succ(k)), sym(q, d, h), map_eq(|u: Nat| ofNat(u, n := Succ(k)), a, v + v, shift_index_end(v + v))))
+                map_eq(BCons(k, false), tabulate(k, |i: Nat| bit_at(ofNat(v, n := Succ(k)), i)), ofNat(v, n := k), init_ofNat(k, v)).trans(Eq::trans(h, map_eq(|u: Nat| ofNat(u, n := Succ(k)), a, v + v, shift_index_end(v + v))))
             },
         }
     }
 
     theorem shift_left_eq_ofNat(n: Nat, x: BitVec(n), k: Nat): shift_left(x, k) == ofNat(doubled(toNat(x), k), n := n) {
         match k {
-            Zero => trans(x, ofNat(toNat(x), n := n), ofNat(doubled(toNat(x), 0), n := n), sym(ofNat(toNat(x), n := n), x, ofNat_toNat(x)), map_eq(|v: Nat| ofNat(v, n := n), toNat(x), doubled(toNat(x), 0), nflip(mul_left_one(toNat(x))))),
+            Zero => Eq::trans(ofNat_toNat(x), map_eq(|v: Nat| ofNat(v, n := n), toNat(x), doubled(toNat(x), 0), nflip(mul_left_one(toNat(x))))),
             Succ(j) with (ih) => {
                 let a = doubled(toNat(x), j);
                 let b = doubled(toNat(x), Succ(j));
                 let y = ofNat(a, n := n);
-                trans(shift_left(x, Succ(j)), shift_left_one(y), ofNat(b, n := n), map_eq(|v: BitVec(n)| shift_left_one(v), shift_left(x, j), y, ih), trans(shift_left_one(y), ofNat(a + a, n := n), ofNat(b, n := n), shift_left_one_ofNat(n, a), map_eq(|v: Nat| ofNat(v, n := n), a + a, b, nflip(doubled_succ(toNat(x), j)))))
+                map_eq(|v: BitVec(n)| shift_left_one(v), shift_left(x, j), y, ih).trans(shift_left_one_ofNat(n, a).trans(map_eq(|v: Nat| ofNat(v, n := n), a + a, b, nflip(doubled_succ(toNat(x), j)))))
             },
         }
     }
@@ -145,7 +145,7 @@ namespace BitVec {
     theorem bit_at_shift_left_add(n: Nat, x: BitVec(n), k, i: Nat): k + i < n → bit_at(shift_left(x, k), k + i) == bit_at(x, i) {
         match k {
             Zero => λ h => Refl(),
-            Succ(j) with (ih) => λ h => trans(bit_at(shift_left(x, Succ(j)), Succ(j) + i), bit_at(shift_left(x, j), j + i), bit_at(x, i), bit_at_shift_left_one(n, shift_left(x, j), j + i, h), ih(shift_offset(j, n, i, h))),
+            Succ(j) with (ih) => λ h => bit_at_shift_left_one(n, shift_left(x, j), j + i, h).trans(ih(shift_offset(j, n, i, h))),
         }
     }
 
@@ -157,7 +157,7 @@ namespace BitVec {
                     Zero => false,
                     Succ(u) => bit_at(shift_left(x, j), u)
                 }, 0, h),
-                Succ(u) => λ h p => trans(bit_at(shift_left(x, Succ(j)), Succ(u)), bit_at(shift_left(x, j), u), false, bit_at_shift_left_one(n, shift_left(x, j), u, h), ih(u, shift_offset(0, n, u, h), nat_lower_le(Succ(u), j, p))),
+                Succ(u) => λ h p => bit_at_shift_left_one(n, shift_left(x, j), u, h).trans(ih(u, shift_offset(0, n, u, h), nat_lower_le(Succ(u), j, p))),
             },
         }
     }

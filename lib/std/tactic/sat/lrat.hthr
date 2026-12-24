@@ -161,14 +161,14 @@ theorem agrees_set(a: NatMap<Bool>, v: Nat → Bool, ag: Agrees(a, v), i: Nat, b
 
 theorem xor_yes(x, y: Bool): xor(x, y) == true → x == neg(y) {
     match x {
-        false => |h: y == true| cong(neg, true, y, sym(y, true, h)),
-        true => |h: neg(y) == true| sym(neg(y), true, h),
+        false => |h: y == true| cong(neg, true, y, h),
+        true => |h: neg(y) == true| h,
     }
 }
 
 theorem xor_no(x, y: Bool): xor(x, y) == false → x == y {
     match x {
-        false => |h: y == false| sym(y, false, h),
+        false => |h: y == false| h,
         true => match y {
             false => |h: true == false| h,
             true => |h: false == false| Refl(),
@@ -325,7 +325,7 @@ theorem all_true_append(cs, ds: List<List<Nat>>, v: Nat → Bool): all_true(cert
             let a := clause_true(c, v);
             let b := all_true(t, v);
             let d := all_true(ds, v);
-            trans(both(a, all_true(cert_append(t, ds), v)), both(a, both(b, d)), both(both(a, b), d), cong(both(a), all_true(cert_append(t, ds), v), both(b, d), ih), both_assoc(a, b, d))
+            cong(both(a), all_true(cert_append(t, ds), v), both(b, d), ih).trans(both_assoc(a, b, d))
         },
     }
 }
@@ -337,7 +337,7 @@ theorem reaches_build(k: Nat, f: NatMap<List<Nat>>, chunk: List<List<Nat>>, g: N
         let x := all_true(chunk, v);
         let y := all_true(rest, v);
         let z := all_true(cert_append(chunk, rest), v);
-        let ok := trans(both(x, y), z, true, sym(z, both(x, y), all_true_append(chunk, rest, v)), all);
+        let ok := all_true_append(chunk, rest, v).symm.trans(all);
         r(v, J(|m: NatMap<List<Nat>>, e: formula_from(chunk, k, f) == m| Holds(m, v), holds_formula_from(chunk, v, k, f, hf, both_left(x, y, ok)), built), both_right(x, y, ok))
     }
 }
@@ -362,7 +362,7 @@ theorem cert_join_append(chunks: List<List<List<Nat>>>, rest: List<List<Nat>>): 
         Cons(c, t) with (ih) => {
             let a := cert_join(t, rest);
             let b := cert_join(t, Nil);
-            trans(cert_append(c, a), cert_append(c, cert_append(b, rest)), cert_append(cert_append(c, b), rest), cong(cert_append(c), a, cert_append(b, rest), ih), tactic_append_assoc(c, b, rest))
+            cong(cert_append(c), a, cert_append(b, rest), ih).trans(tactic_append_assoc(c, b, rest))
         },
     }
 }
@@ -393,7 +393,7 @@ theorem reaches_piece(f: NatMap<List<Nat>>, cs: List<List<Nat>>, n: Nat, chunks:
     let b := cert_join(chunks, Nil);
     let c := cert_append(tactic_take(cs, n), d);
     let split := cong(|l: List<List<Nat>>| cert_append(l, d), tactic_take(cs, n), b, took);
-    let whole := trans(a, cert_append(b, d), cs, cert_join_append(chunks, d), trans(cert_append(b, d), c, cs, sym(c, cert_append(b, d), split), take_drop(cs, n)));
+    let whole := cert_join_append(chunks, d).trans(Eq::trans(split, take_drop(cs, n)));
     J(|l: List<List<Nat>>, e: a == l| Reaches(f, l), r, whole)
 }
 
@@ -402,13 +402,13 @@ theorem reaches_drop(f: NatMap<List<Nat>>, chunk, rest: List<List<Nat>>, r: Reac
         let x := all_true(chunk, v);
         let y := all_true(rest, v);
         let z := all_true(cert_append(chunk, rest), v);
-        r(v, hf, both_right(x, y, trans(both(x, y), z, true, sym(z, both(x, y), all_true_append(chunk, rest, v)), all)))
+        r(v, hf, both_right(x, y, Eq::trans(all_true_append(chunk, rest, v), all)))
     }
 }
 
 theorem reaches_add(f: NatMap<List<Nat>>, steps: List<Step>, cs: List<List<Nat>>, ok: adds(f, steps) == true, r: Reaches(add_all(f, steps), cs)): Reaches(f, cs) { |v: Nat → Bool, hf: Holds(f, v), all: all_true(cs, v) == true| r(v, adds_sound(f, v, steps, hf, ok), all) }
 
-theorem reaches_add_at(f: NatMap<List<Nat>>, steps: List<Step>, g: NatMap<List<Nat>>, cs: List<List<Nat>>, ok: adds(f, steps) == true, eq: add_all(f, steps) == g, r: Reaches(g, cs)): Reaches(f, cs) { reaches_add(f, steps, cs, ok, J(|m: NatMap<List<Nat>>, e: g == m| Reaches(m, cs), r, sym(add_all(f, steps), g, eq))) }
+theorem reaches_add_at(f: NatMap<List<Nat>>, steps: List<Step>, g: NatMap<List<Nat>>, cs: List<List<Nat>>, ok: adds(f, steps) == true, eq: add_all(f, steps) == g, r: Reaches(g, cs)): Reaches(f, cs) { reaches_add(f, steps, cs, ok, J(|m: NatMap<List<Nat>>, e: g == m| Reaches(m, cs), r, eq.symm)) }
 
 fn keep_one(o: Option<List<Nat>>, k: Nat, acc: NatMap<List<Nat>>) → NatMap<List<Nat>> {
     match o {
@@ -539,13 +539,13 @@ theorem unset_no_conflict(k: Nat, h: Hinted): conflict_bit(add_unset(k, h)) == f
     }
 }
 
-theorem hinted_found_not_conflict(d: List<Nat>, a: NatMap<Bool>, k: Nat): hinted(d, a, Some(k)) == HConflict → Empty { |bad: hinted(d, a, Some(k)) == HConflict| impossible(trans(false, conflict_bit(hinted(d, a, Some(k))), true, sym(conflict_bit(hinted(d, a, Some(k))), false, unset_no_conflict(k, classify(d, a))), cong(conflict_bit, hinted(d, a, Some(k)), HConflict, bad))) }
+theorem hinted_found_not_conflict(d: List<Nat>, a: NatMap<Bool>, k: Nat): hinted(d, a, Some(k)) == HConflict → Empty { |bad: hinted(d, a, Some(k)) == HConflict| impossible(Eq::trans(unset_no_conflict(k, classify(d, a)), cong(conflict_bit, hinted(d, a, Some(k)), HConflict, bad))) }
 
 theorem hinted_conflict_sound(d: List<Nat>, a: NatMap<Bool>, v: Nat → Bool, ag: Agrees(a, v)): hinted(d, a, None) == HConflict → clause_true(d, v) == false { |eq: hinted(d, a, None) == HConflict| force_false(clause_true(d, v), |yes: clause_true(d, v) == true| impossible(J(|h: Hinted, e: classify(d, a) == h| explains(h, v) == true, classify_sound(d, a, v, ag, yes), eq))) }
 
 theorem extend_explains(k: Nat, h: Hinted, v: Nat → Bool, b: Bool, tail: b == true → explains(h, v) == true): either(b, lit_true(k, v)) == true → explains(add_unset(k, h), v) == true {
     match b generalizing (tail) {
-        false => |t: lit_true(k, v) == true| unset_sound(k, h, v, false, tail, J(|x: Bool, e: true == x| either(x, false) == true, Refl(), sym(lit_true(k, v), true, t))),
+        false => |t: lit_true(k, v) == true| unset_sound(k, h, v, false, tail, J(|x: Bool, e: true == x| either(x, false) == true, Refl(), t.symm)),
         true => |t: true == true| unset_sound(k, h, v, true, tail, or_rotate(true, lit_true(k, v), Refl())),
     }
 }

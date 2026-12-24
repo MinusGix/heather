@@ -7,13 +7,13 @@ fn eg_suffix_edges<Op, R>(g, b: EGraph<Op, R>) → List<EEdge<R>> { drop(b.edges
 
 fn eg_log_extension<Op, R>(g, b: EGraph<Op, R>) → Sort { b.edges == append(g.edges, eg_suffix_edges(g, b)) }
 
-theorem eg_history_suffix<Op, R>(g, b: EGraph<Op, R>, es: List<EEdge<R>>, h: b.edges == append(g.edges, es)): eg_suffix_edges(g, b) == es { trans(eg_suffix_edges(g, b), drop(append(g.edges, es), len(g.edges)), es, cong(|xs: List<EEdge<R>>| drop(xs, len(g.edges)), b.edges, append(g.edges, es), h), window_drop_prefix(g.edges, es)) }
+theorem eg_history_suffix<Op, R>(g, b: EGraph<Op, R>, es: List<EEdge<R>>, h: b.edges == append(g.edges, es)): eg_suffix_edges(g, b) == es { cong(|xs: List<EEdge<R>>| drop(xs, len(g.edges)), b.edges, append(g.edges, es), h).trans(window_drop_prefix(g.edges, es)) }
 
-theorem eg_history_extend<Op, R>(g, b: EGraph<Op, R>, es: List<EEdge<R>>, h: b.edges == append(g.edges, es)): eg_log_extension(g, b) { trans(b.edges, append(g.edges, es), append(g.edges, eg_suffix_edges(g, b)), h, cong(append(g.edges), es, eg_suffix_edges(g, b), data_sym(eg_suffix_edges(g, b), es, eg_history_suffix(g, b, es, h)))) }
+theorem eg_history_extend<Op, R>(g, b: EGraph<Op, R>, es: List<EEdge<R>>, h: b.edges == append(g.edges, es)): eg_log_extension(g, b) { h.trans(cong(append(g.edges), es, eg_suffix_edges(g, b), eg_history_suffix(g, b, es, h))) }
 
 theorem eg_history_merge_case<Op, R>(g: EGraph<Op, R>, b: Bool, cs: List<Nat>, e: EEdge<R>): eg_log_extension(g, choose(b, g, EGraph::mk(g.nodes, cs, append(g.edges, [e])))) {
     match b {
-        true => eg_history_extend(g, g, Nil, data_sym(append(g.edges, Nil), g.edges, append_nil(g.edges))),
+        true => eg_history_extend(g, g, Nil, append_nil(g.edges)),
         false => eg_history_extend(g, EGraph::mk(g.nodes, cs, append(g.edges, [e])), [e], Refl()),
     }
 }

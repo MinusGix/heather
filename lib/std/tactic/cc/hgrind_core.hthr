@@ -5,15 +5,15 @@ theorem hg_and_intro<P, Q>(p: P, q: Q): Pair<P, Q> { (p, q) }
 
 theorem hg_refl<A>(x: A): x == x = Refl();
 
-theorem hg_sym<A>(x, y: A, h: x == y): y == x { sym(x, y, h) }
+theorem hg_sym<A>(x, y: A, h: x == y): y == x { h }
 
-theorem hg_trans<A>(x, y, z: A, h: x == y, g: y == z): x == z { trans(x, y, z, h, g) }
+theorem hg_trans<A>(x, y, z: A, h: x == y, g: y == z): x == z { h.trans(g) }
 
 theorem hg_congr_arg<A, B>(f: A → B, a, b: A, h: a == b): f(a) == f(b) { cong(f, a, b, h) }
 
 theorem hg_congr_fun<A, B>(f, g: A → B, a: A, h: f == g): f(a) == g(a) { cong(|u: A → B| u(a), f, g, h) }
 
-theorem hg_congr<A, B>(f, g: A → B, a, b: A, hf: f == g, ha: a == b): f(a) == g(b) { trans(f(a), g(a), g(b), hg_congr_fun(f, g, a, hf), hg_congr_arg(g, a, b, ha)) }
+theorem hg_congr<A, B>(f, g: A → B, a, b: A, hf: f == g, ha: a == b): f(a) == g(b) { hg_congr_fun(f, g, a, hf).trans(hg_congr_arg(g, a, b, ha)) }
 
 theorem hg_congr_irrel<A, C>(Q: A → Sort, irrel: (x: A) → (u: Q(x)) → (v: Q(x)) → u == v, f: (a: A) → Q(a) → C, a, b: A, pa: Q(a), pb: Q(b), h: a == b): f(a, pa) == f(b, pb) { J(|y: A, e: a == y| (py: Q(y)) → f(a, pa) == f(y, py), |py: Q(a)| cong(f(a), pa, py, irrel(a, pa, py)), h)(pb) }
 
@@ -23,7 +23,7 @@ theorem hg_absurd<A>(a, b: A, eq: a == b, neq: a == b → Empty): Empty { neq(eq
 
 theorem hg_false_elim<G>(h: Empty): G { ElimEmpty(|e: Empty| G, h) }
 
-theorem hg_ne_symm<A>(a, b: A, h: a == b → Empty): b == a → Empty { |e: b == a| h(sym(b, a, e)) }
+theorem hg_ne_symm<A>(a, b: A, h: a == b → Empty): b == a → Empty { |e: b == a| h(e) }
 
 theorem hg_same_true(a, b: Nat, h: a == b): same(a, b) == true {
     rw(-h);
@@ -36,7 +36,7 @@ fn hg_empty_ty() → Sort { Empty }
 
 theorem hg_false_ty(h: Empty): Empty { h }
 
-theorem hg_pin_false<G>(h: true == false): G { impossible(sym(true, false, h)) }
+theorem hg_pin_false<G>(h: true == false): G { impossible(h) }
 
 theorem hg_not_true(b: Bool): neg(b) == true → b == false {
     match b {
@@ -52,7 +52,7 @@ theorem hg_not_false(b: Bool): neg(b) == false → b == true {
     }
 }
 
-theorem hg_ne_transport<A>(a, b, c, d: A, h: a == b → Empty, ha: a == c, hb: d == b): c == d → Empty { |e: c == d| h(trans(a, c, b, ha, trans(c, d, b, e, hb))) }
+theorem hg_ne_transport<A>(a, b, c, d: A, h: a == b → Empty, ha: a == c, hb: d == b): c == d → Empty { |e: c == d| h(ha.trans(e.trans(hb))) }
 
 theorem hg_and_left(a, b: Bool): both(a, b) == true → a == true {
     match a {
@@ -78,7 +78,7 @@ theorem hg_or_left(a, b: Bool): either(a, b) == false → a == false {
 theorem hg_or_right(a, b: Bool): either(a, b) == false → b == false {
     match a {
         false => |h: b == false| h,
-        true => |h: true == false| impossible(sym(true, false, h)),
+        true => |h: true == false| impossible(h),
     }
 }
 
@@ -497,7 +497,7 @@ theorem hg_bool_dec(b: Bool): Choice<b == true, b == false> {
 theorem hg_nat_eq_dec(a, b: Nat): Choice<a == b, a == b → Empty> {
     match hg_bool_dec(same(a, b)) {
         Left(h) => Left(same_sound(a, b, h)),
-        Right(h) => Right(|p: a == b| impossible(trans(false, same(a, b), true, sym(same(a, b), false, h), hg_same_true(a, b, p)))),
+        Right(h) => Right(|p: a == b| impossible(Eq::trans(h, hg_same_true(a, b, p)))),
     }
 }
 
@@ -1526,7 +1526,7 @@ theorem hg_sub_add_cancel_of_nle_succ(s, b: Nat): (leb(Succ(s), b) == true → E
             Zero => |h: true == true → Empty| hg_false_elim(h(Refl())),
             Succ(i) => |h: leb(Succ(i), j) == true → Empty| {
                 let d = minus(i, j);
-                trans(plus(d, Succ(j)), Succ(plus(d, j)), Succ(i), plusNext(d, j), cong(|x: Nat| Succ(x), plus(d, j), i, ih(i, h)))
+                plusNext(d, j).trans(cong(|x: Nat| Succ(x), plus(d, j), i, ih(i, h)))
             },
         },
     }

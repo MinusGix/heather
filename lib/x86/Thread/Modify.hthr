@@ -100,7 +100,7 @@ namespace Follows {
 
     theorem ready_needs({ own: Rights }, xs, ys: List<Need>, r, w, w': Need, e: ys == xs, e': w' == w, h: Meets(own, append(xs, [r, w]))): Meets(own, append(xs, append([w, r], append(ys, [w'])))) {
         let s = each_append(xs, [r, w], h);
-        have again: Meets(own, append(ys, [w'])) = each_join(ys, [w'], eq_subst_r(|zs: List<Need>| Each(Need::Met(own), zs), flip(e), s.fst), (eq_subst_r(Need::Met(own), flip(e'), s.snd.snd.fst), ()));
+        have again: Meets(own, append(ys, [w'])) = each_join(ys, [w'], eq_subst_r(|zs: List<Need>| Each(Need::Met(own), zs), e, s.fst), (eq_subst_r(Need::Met(own), e', s.snd.snd.fst), ()));
         each_join(xs, append([w, r], append(ys, [w'])), s.fst, (s.snd.snd.fst, (s.snd.fst, again)))
     }
 
@@ -123,8 +123,8 @@ namespace Follows {
         let old = Bytewise::word(v'.mem, Size::bits(sz), n, at);
         let long = Act::bind(Act::address(a), |la| Act::bind(Act::find(cx.frames, AccessKind::write, la, n), |_| does(la)));
         have next: From(cx, false, false, v', body(place(at)), |_| does(at)) = step(cx := cx, a := false, b := false, c := false, Access::load(Size::bits(sz), place(at)), late, Act::load(sz, at), |_, _| writable(sz, a), v', loaded(cx, sz, at)(v'), fault_late(cx, sz, a, v', flags(old), |u| g(u, old), h(old), keeps));
-        have h': From(cx, false, false, v, flagsFirstAt(n, Size::bits(sz), a, flags), |_| long) = at_operand_from(cx := cx, c := false, v, a, sz, AccessKind::write, body, does, |la, here| eq_subst_r(|la: Linear| From(cx, false, false, v', body(place(la)), |_| does(la)), flip(here), next));
-        covered_from(cx := cx, a := false, b := false, v, flagsFirstAt(n, Size::bits(sz), a, flags), |_| long, |_| Act::ready(RegMem::mem(a), f), |_| covers(long(v), Act::ready(RegMem::mem(a), f)(v), Refl(), chain(address_view(a, v'), same), |met| ready_needs((Act::address(a)(v)).needs, (Act::address(a)(v')).needs, Need::reads((Act::address(a)(v)).value, n), Need::writes((Act::address(a)(v)).value, n), Need::writes((Act::address(a)(v')).value, n), map_eq(|w: View| (Act::address(a)(w)).needs, _, _, same), map_eq(|w: View| Need::writes((Act::address(a)(w)).value, n), _, _, same), met)), h')
+        have h': From(cx, false, false, v, flagsFirstAt(n, Size::bits(sz), a, flags), |_| long) = at_operand_from(cx := cx, c := false, v, a, sz, AccessKind::write, body, does, |la, here| eq_subst_r(|la: Linear| From(cx, false, false, v', body(place(la)), |_| does(la)), here, next));
+        covered_from(cx := cx, a := false, b := false, v, flagsFirstAt(n, Size::bits(sz), a, flags), |_| long, |_| Act::ready(RegMem::mem(a), f), |_| covers(long(v), Act::ready(RegMem::mem(a), f)(v), Refl(), address_view(a, v').trans(same), |met| ready_needs((Act::address(a)(v)).needs, (Act::address(a)(v')).needs, Need::reads((Act::address(a)(v)).value, n), Need::writes((Act::address(a)(v)).value, n), Need::writes((Act::address(a)(v')).value, n), map_eq(|w: View| (Act::address(a)(w)).needs, _, _, same), map_eq(|w: View| Need::writes((Act::address(a)(w)).value, n), _, _, same), met)), h')
     }
 
     theorem when_so({ cx: Running }, { a, b: Bool }, c: Bool, code: Sem(Unit), y: Undefined → Act(Unit), v: View, does: From(cx, a, b, v, code, y), skips: From(cx, a, b, v, Sem::pure(()), y)): From(cx, a, b, v, Sem::when(c, code), y) {

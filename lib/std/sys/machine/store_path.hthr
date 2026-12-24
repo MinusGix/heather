@@ -88,7 +88,7 @@ namespace Store {
 
     // A key isn't apart from itself, as soon as it reads something and there is another value.
     theorem not_apart_self<V>(k: Key, s: SlotMap<V>, a, b: V, ne: a ≠ b, h: (key_path<V>(k)).get(s) = Some(a)): ¬PathApart<SlotMap<V>, V, V>(key_path<V>(k), key_path<V>(k)) {
-        λ apart => ne(Option::some_inj(a, b, trans(_, _, _, sym(_, _, h), trans(_, _, _, sym(_, _, apart.left_after_right(s, b)), key_laws(k).set_get(s, a, b, h)))))
+        λ apart => ne(Option::some_inj(a, b, Eq::trans(h, apart.left_after_right(s, b).symm.trans(key_laws(k).set_get(s, a, b, h)))))
     }
 
     // It is what `store_get` reads.

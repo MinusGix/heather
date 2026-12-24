@@ -110,7 +110,7 @@ theorem crossed({ a, b: Nat }, h: a <= b, g: b < a): Empty { by omega }
 
 theorem from_start(a, i: Nat): a <= a + i { by omega }
 
-theorem back(a, i: Nat): (a + i) - a = i { chain(map_eq(λ(n: Nat) => n - a, _, _, add_comm(a, i)), add_sub_cancel(i, a)) }
+theorem back(a, i: Nat): (a + i) - a = i { map_eq(λ(n: Nat) => n - a, _, _, add_comm(a, i)).trans(add_sub_cancel(i, a)) }
 
 theorem before_end({ a, start, n: Nat }, h: start <= a, g: a - start < n): a < start + n {
     have whole: start + (a - start) = a := le_add(start, a, h);
@@ -156,7 +156,7 @@ theorem Part::byte_at(p: Part, i: Nat): p.at(p.start + i) = List::get_opt(p.byte
     rw(Part::at);
     if from: ble(p.start, p.start + i) {
         map_eq(λ(i: Nat) => List::get_opt(p.bytes, i), _, _, back(p.start, i))
-    } else { impossible_tf(chain(flip(leb_true(_, _, from_start(p.start, i))), from)) }
+    } else { impossible_tf(Eq::trans(leb_true(_, _, from_start(p.start, i)), from)) }
 }
 
 theorem Parts::between(parts: List<Part>, from, a: Nat, x: Pair<Use, Byte>, ordered: Parts::ordered(parts, from) = true, h: Parts::at(parts, a) = Some(x)): from <= a ∧ a < 0x8000_0000_0000 {
@@ -214,8 +214,8 @@ theorem small_address({ a: Nat }, h: a < 0x8000_0000_0000): Bits::toNat(bv(a, 64
 theorem Image::byte_at(image: Image, ordered: image.ordered = true, p: Part, one: Mem(p, image.parts), i: Nat, b: Byte, h: List::get_opt(p.bytes, i) = Some(b)): image.at(bv(p.start, 64) + bv(i, 64)) = Some((p.use, b)) {
     have here := Parts::has(image.parts, 0, ordered, p, one, i, b, h);
     let ⟨_, before⟩ := Parts::between(image.parts, 0, _, _, ordered, here);
-    have sum: Bits::toNat(bv(p.start, 64) + bv(i, 64)) = p.start + i := chain(map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, flip(BitVec::ofNat_add(64, p.start, i))), small_address(before));
-    chain(map_eq(Parts::at(image.parts), _, _, sum), here)
+    have sum: Bits::toNat(bv(p.start, 64) + bv(i, 64)) = p.start + i := Eq::trans(map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, BitVec::ofNat_add(64, p.start, i)), small_address(before));
+    map_eq(Parts::at(image.parts), _, _, sum).trans(here)
 }
 
 // The stack isn't where a part of the file is.
@@ -293,8 +293,8 @@ theorem Rights::holds(own: Rights, la: Linear, bytes: List<Byte>, h: (i: Nat) �
     match bytes generalizing (la, h) {
         Nil => (),
         Cons(b, bytes) with (ih) => {
-            have first: own.code(la) = Some(b) := chain(map_eq(own.code, _, _, flip(Linear::plus_zero(la))), h(0, b, Refl()));
-            (first, ih(la + bv(1, 64), λ i c is => chain(map_eq(own.code, _, _, Linear::step(la, i)), h(Succ(i), c, is))))
+            have first: own.code(la) = Some(b) := Eq::trans(map_eq(own.code, _, _, Linear::plus_zero(la)), h(0, b, Refl()));
+            (first, ih(la + bv(1, 64), λ i c is => map_eq(own.code, _, _, Linear::step(la, i)).trans(h(Succ(i), c, is))))
         }
     }
 }
@@ -304,7 +304,7 @@ theorem Linux::Text::made(own: Rights, mem: Bytewise, la: Linear, bytes: List<By
         Nil => (),
         Cons(b, bytes) with (ih) => {
             let ⟨may, is⟩ := eq_subst_r(λ(a: Linear) => Rights::Readable(own, a) ∧ mem(a) = b, Linear::plus_zero(la), h(0, b, Refl()));
-            ((may, is), ih(la + bv(1, 64), λ i c is => eq_subst_r(λ(a: Linear) => Rights::Readable(own, a) ∧ mem(a) = c, flip(Linear::step(la, i)), h(Succ(i), c, is))))
+            ((may, is), ih(la + bv(1, 64), λ i c is => eq_subst_r(λ(a: Linear) => Rights::Readable(own, a) ∧ mem(a) = c, Linear::step(la, i), h(Succ(i), c, is))))
         }
     }
 }
@@ -317,7 +317,7 @@ theorem Image::runs(image: Image, stack: Stack, features: List<Feature>, ordered
         rw(run) in here;
         rw(Image::rights);
         match on: stack.covers(la) {
-            true => false_elim(none_some(chain(flip(apart(la, on)), here))),
+            true => false_elim(none_some(Eq::trans(apart(la, on), here))),
             false => {
                 rw(here);
                 Refl()

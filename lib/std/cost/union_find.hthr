@@ -292,7 +292,7 @@ namespace UnionFind {
             rw(-h);
             same_self(j)
         };
-        ⟨λ h => (h.fst, same_sound(_, _, trans(_, _, _, same_bit(h.fst), bit(_, h.snd)))), λ h => (h.fst, same_sound(_, _, trans(_, _, _, sym(_, _, same_bit(h.fst)), bit(_, h.snd))))⟩
+        ⟨λ h => (h.fst, same_sound(_, _, same_bit(h.fst).trans(bit(_, h.snd)))), λ h => (h.fst, same_sound(_, _, Eq::trans(same_bit(h.fst), bit(_, h.snd))))⟩
     }
 
     theorem compress_finds({ s: UnionFind }, { root: ℕ → ℕ }, forest: Forest(s, root), { i: ℕ }, inside: i < s.n): UFRoot(s, uf_find_compress(s, i).snd) {
@@ -304,7 +304,7 @@ namespace UnionFind {
         let top := compress_top(forest, inside);
         Forest {
             ranked: uf_compress_ranked(s, i, forest.ranked),
-            parents: trans(_, _, _, uf_compress_len(s.n, s.parent, i), forest.parents),
+            parents: uf_compress_len(s.n, s.parent, i).trans(forest.parents),
             ranks: forest.ranks,
             up: (uf_compress_den(s, i, root, forest.up)).fst,
             top: λ j h => forest.top(j, top(j).mp(h)),
@@ -342,12 +342,12 @@ namespace UnionFind {
                 rw(e, at_a) in stays;
                 apart(stays)
             };
-            ⟨not_a, (h.fst, trans(_, _, _, h.snd, elsewhere(i, not_a)))⟩
+            ⟨not_a, (h.fst, h.snd.trans(elsewhere(i, not_a)))⟩
         };
         let both := members_joined(root, apart, s.n);
         let size_a := forest.large(a, top_a);
         let size_b := forest.large(b, top_b);
-        let b_stays: joined(root, a, b, b) = b := trans(_, _, _, joined_other(root, λ e => apart(trans(_, _, _, sym(_, _, e), forest.top(b, top_b)))), forest.top(b, top_b));
+        let b_stays: joined(root, a, b, b) = b := joined_other(root, λ e => apart(Eq::trans(e, forest.top(b, top_b)))).trans(forest.top(b, top_b));
         let enough: 2 ^ uf_read(ranks, b) <= members(joined(root, a, b), b, s.n) := le_trans(_, _, _, small, by omega);
         have large: ∀ i: ℕ, UFRoot(s, i) → ¬(i = a) → 2 ^ uf_read(ranks, i) <= members(joined(root, a, b), i, s.n) := λ i h not_a => match eq_dec(i, b) {
             Inl(same) => {
@@ -400,13 +400,13 @@ namespace UnionFind {
                     (forest.ranked).snd(i, h)
                 },
             }),
-            parents: trans(_, _, _, len_update(s.parent, a, λ _ => b), forest.parents),
+            parents: len_update(s.parent, a, λ _ => b).trans(forest.parents),
             ranks: size,
-            up: uf_set_edges(s.parent, a, b, λ i j => joined(root, a, b, i) = joined(root, a, b, j), λ i => cong(λ r => if r = a { b } else { r }, _, _, forest.up(i)), trans(_, _, _, joined_moved(root, forest.top(a, top_a)), sym(_, _, b_stays))),
+            up: uf_set_edges(s.parent, a, b, λ i j => joined(root, a, b, i) = joined(root, a, b, j), λ i => cong(λ r => if r = a { b } else { r }, _, _, forest.up(i)), Eq::trans(joined_moved(root, forest.top(a, top_a)), b_stays)),
             top: λ i h => {
                 let ⟨not_a, was⟩ := old(i, h);
                 let same := forest.top(i, was);
-                trans(_, _, _, joined_other(root, λ e => not_a(trans(_, _, _, sym(_, _, same), e))), same)
+                Eq::trans(joined_other(root, λ e => not_a(Eq::trans(same, e))), same)
             },
             large: λ i h => large(i, (old(i, h)).right, (old(i, h)).left),
         }
@@ -424,7 +424,7 @@ namespace UnionFind {
                         let no_lower: ¬(uf_read(s.rank, a) < uf_read(s.rank, b)) := by omega;
                         apply along(good, Condition::skipped(no_lower));
                         let above = λ(ranks: List<ℕ>) => ∃ root: ℕ → ℕ, Forest(UnionFind::mk(s.n, uf_set(s.parent, b, a), ranks, Nat::pred(s.comps)), root);
-                        let flipped: ¬(b = a) := λ e => apart(sym(_, _, e));
+                        let flipped: ¬(b = a) := λ e => apart(e);
                         match eq_dec(uf_read(s.rank, a), uf_read(s.rank, b)) {
                             Inl(tie) => {
                                 let raised := uf_read_set(s.rank, a, Succ(uf_read(s.rank, a)), {
@@ -432,7 +432,7 @@ namespace UnionFind {
                                     top_a.fst
                                 });
                                 let doubled := Nat::two_pow_succ(uf_read(s.rank, a));
-                                along(above, Condition::taken(tie), ⟨joined(root, b, a), attach_keeps(forest, top_b, top_a, flipped, trans(_, _, _, len_update(s.rank, a, _), forest.ranks), λ i other => uf_read_other(s.rank, a, _, i, other), by omega, by omega, {
+                                along(above, Condition::taken(tie), ⟨joined(root, b, a), attach_keeps(forest, top_b, top_a, flipped, len_update(s.rank, a, _).trans(forest.ranks), λ i other => uf_read_other(s.rank, a, _, i, other), by omega, by omega, {
                                     rw(raised, doubled, tie);
                                     by omega
                                 })⟩)
@@ -459,12 +459,12 @@ namespace UnionFind {
             ranks: len_replicate(n, 0),
             up: λ i => if inside: i < n { cong(root, _, _, uf_new_root(n, i, inside)) } else {
                 rw(outside(i, by omega));
-                sym(_, _, zero)
+                zero
             },
-            top: λ i h => sym(_, _, h.snd),
+            top: λ i h => h.snd,
             large: λ i h => {
                 rw(uf_new_rank(n, i, h.fst));
-                members_pos(_, h.fst, sym(_, _, h.snd))
+                members_pos(_, h.fst, h.snd)
             },
         }
     }
@@ -592,7 +592,7 @@ namespace UnionFind {
             New(n) => ⟨Refl(), ⟨_, new_forest(n)⟩⟩,
             Union(_, s, _, a, b) with (ih) => {
                 let ⟨size, ⟨root, forest⟩⟩ := ih;
-                ⟨trans(_, _, _, union_size(s, a, b), size), union_keeps(forest, a, b)⟩
+                ⟨union_size(s, a, b).trans(size), union_keeps(forest, a, b)⟩
             },
             Compress(_, s, _, i, inside) with (ih) => {
                 let ⟨size, ⟨root, forest⟩⟩ := ih;

@@ -75,7 +75,7 @@ theorem Decodes::with_features(features: List<Feature>, bytes: List<Byte>, i: In
 theorem self_bytes(xs: List<Byte>): beq(xs, xs) == true {
     match xs {
         Nil => Refl(),
-        Cons(x, rest) => chain(map_eq(|b: Bool| b && beq(rest, rest), _, _, self_nat(BitVec::toNat(x))), self_bytes(rest))
+        Cons(x, rest) => map_eq(|b: Bool| b && beq(rest, rest), _, _, self_nat(BitVec::toNat(x))).trans(self_bytes(rest))
     }
 }
 
@@ -94,9 +94,9 @@ namespace Follows {
     fn translated(la: Linear) → Sem(PAddr) { Sem::lift(Physical::translate(la, Access::ofUser(AccessKind::execute))) }
 
     theorem locate_code_tree(env: Env, q: Regs, la: Linear, low: Low(la)): Access::locateCode(la)(env, Regs::asUser(q)) == translated(la)(env, Regs::asUser(q)) {
-        have half: InHalf(la, 1) = InHalf(first = low, last = eq_subst_r(|a: Linear| Low(a), flip(Linear::plus_zero(la)), low));
+        have half: InHalf(la, 1) = InHalf(first = low, last = eq_subst_r(|a: Linear| Low(a), Linear::plus_zero(la), low));
         let r = Regs::asUser(q);
-        chain(map_eq(|t: Prog<Pair<Linear, Regs>>| Prog::bind(t, |x| Sem::bind(Access::checkLass(Seg::cs, x.fst, 1, AccessKind::execute), |_| Access::translateLinear(x.fst, AccessKind::execute))(env, x.snd)), _, Prog::ret((la, r)), InHalf::address(env, q, Seg::cs, Refl(), la, 1, AccessKind::execute, half)), map_eq(|b: Bool| Sem::bind(Sem::raiseIf(b, Segmentation::fault(Seg::cs)), |_| Access::translateLinear(la, AccessKind::execute))(env, r), _, false, InHalf::no_lass(q, la, 1, AccessKind::execute, half)))
+        map_eq(|t: Prog<Pair<Linear, Regs>>| Prog::bind(t, |x| Sem::bind(Access::checkLass(Seg::cs, x.fst, 1, AccessKind::execute), |_| Access::translateLinear(x.fst, AccessKind::execute))(env, x.snd)), _, Prog::ret((la, r)), InHalf::address(env, q, Seg::cs, Refl(), la, 1, AccessKind::execute, half)).trans(map_eq(|b: Bool| Sem::bind(Sem::raiseIf(b, Segmentation::fault(Seg::cs)), |_| Access::translateLinear(la, AccessKind::execute))(env, r), _, false, InHalf::no_lass(q, la, 1, AccessKind::execute, half)))
     }
 
     theorem locate_code(cx: Running, la: Linear, may: Rights::Permits(cx.own, AccessKind::execute, la)): Follows(cx, false, false, Access::locateCode(la), |_| Act::pure(Frames::place(cx.frames, la))) {
@@ -110,13 +110,13 @@ namespace Follows {
             have ends: (l: PAddr) → l == place(la) → Done((l, user), s, m) = |l, e| (Undefined::some, Good(value = e, regs = w, mem = same, clean = clean));
             have faults: (e: Exception) → PageFault(cx.own, e) → Fault(e, s, m) = |e, h| Refused(la = h.la, kind = h.kind, cause = h.cause, what = h.what, may = h.may, again = clean(Refl()));
             have found: Prog::Runs(cx.own, place, Done, Fault, Prog::bind(look, |l| Prog::ret((l, user))), s, m) = Prog::runs_bind(own := cx.own, place := place, done := Done, fault := Fault, |l: PAddr| Prog::ret((l, user)), look, s, m, Prog::quiet_runs(own := cx.own, place := place, m := m, fault := PageFault(cx.own), done := |a: PAddr| a == place(la), done' := |l: PAddr, s: Regs, m: Bytewise| Done((l, user), s, m), fault' := Fault, s, ends, faults, look, quiet));
-            eq_subst_r(|t: Prog<Pair<PAddr, Regs>>| Prog::Runs(cx.own, place, Done, Fault, t, s, m), flip(locate_code_tree(cx.env, q, la, Low::of_nat(la, cx.low(AccessKind::execute, la, may)))), found)
+            eq_subst_r(|t: Prog<Pair<PAddr, Regs>>| Prog::Runs(cx.own, place, Done, Fault, t, s, m), locate_code_tree(cx.env, q, la, Low::of_nat(la, cx.low(AccessKind::execute, la, may))), found)
         })
     }
 
     theorem fetch_code(cx: Running, hs: Stored, coded: Coded(cx.own, hs)): Follows(cx, false, false, Access::fetchCode(Bytes::loc(Stored::at(Frames::place(cx.frames), hs))), |_| Act::pure(List::map(|x| x.snd, hs))) { |v, p, s, m, w, same, clean, _| (hs, ((Refl(), coded), (Undefined::some, Good(value = Refl(), regs = w, mem = same, clean = clean)))) }
 
-    theorem set_rip_from(cx: Running, la: Linear, v: View): From(cx, false, false, v, Sem::modifyRegs(|r| r with { rip = r.rip + bv(1, 64) }), |_| setRip(v.rip + bv(1, 64))) { |p, s, m, w, same, clean| eq_subst_r(|pc: Linear| Attains(cx, false, v, |_| setRip(v.rip + bv(1, 64)), Prog::ret(((), p with { rip = pc + bv(1, 64) })), s, m), flip(w.regs.rip), set_rip(cx, b := false, v.rip + bv(1, 64))(v)(p, s, m, w, same, clean)) }
+    theorem set_rip_from(cx: Running, la: Linear, v: View): From(cx, false, false, v, Sem::modifyRegs(|r| r with { rip = r.rip + bv(1, 64) }), |_| setRip(v.rip + bv(1, 64))) { |p, s, m, w, same, clean| eq_subst_r(|pc: Linear| Attains(cx, false, v, |_| setRip(v.rip + bv(1, 64)), Prog::ret(((), p with { rip = pc + bv(1, 64) })), s, m), w.regs.rip, set_rip(cx, b := false, v.rip + bv(1, 64))(v)(p, s, m, w, same, clean)) }
 
     fn onward(la: Linear, b: Byte, hs: Stored) → Stored { Cons((la, b), hs) }
 
@@ -145,8 +145,8 @@ namespace Follows {
         let last = |bytes: List<Byte>| Sem::pure(if beq(List::drop(1, bytes), List::map(|x| x.snd, block)) { Some((List::headD(bytes, bv(0, 8)), Cons((place(la), List::headD(bytes, bv(0, 8))), block))) } else { None });
         let rest = |bytes: List<Byte>| Sem::bind(Sem::modifyRegs(|r| r with { rip = r.rip + bv(1, 64) }), |_| last(bytes));
         let y = |bs: List<Byte>, u: Undefined| Act::bind(setRip(v.rip + bv(1, 64)), |_| Act::pure(answer(place, la, b, hs)));
-        have same: beq(values, List::map(|x: Pair<PAddr, Byte>| x.snd, block)) == true = chain(map_eq(|xs: List<Byte>| beq(values, xs), _, _, values_at(place, hs)), self_bytes(values));
-        have ends: Follows(cx, false, false, last(Cons(b, values)), |_| Act::pure(answer(place, la, b, hs))) = eq_subst_r(|c: Bool| Follows(cx, false, false, Sem::pure(if c { answer(place, la, b, hs) } else { None }), |_| Act::pure(answer(place, la, b, hs))), flip(same), pure(cx := cx, b := false, answer(place, la, b, hs)));
+        have same: beq(values, List::map(|x: Pair<PAddr, Byte>| x.snd, block)) == true = map_eq(|xs: List<Byte>| beq(values, xs), _, _, values_at(place, hs)).trans(self_bytes(values));
+        have ends: Follows(cx, false, false, last(Cons(b, values)), |_| Act::pure(answer(place, la, b, hs))) = eq_subst_r(|c: Bool| Follows(cx, false, false, Sem::pure(if c { answer(place, la, b, hs) } else { None }), |_| Act::pure(answer(place, la, b, hs))), same.symm, pure(cx := cx, b := false, answer(place, la, b, hs)));
         step(cx := cx, a := false, b := false, c := false, Access::fetchCode(Cons(place(la), Bytes::loc(block))), rest, Act::pure(Cons(b, values)), y, v, fetch_code(cx, onward(la, b, hs), (code, coded))(v), step(cx := cx, a := false, b := false, c := false, Sem::modifyRegs(|r| r with { rip = r.rip + bv(1, 64) }), |_| last(Cons(b, values)), setRip(v.rip + bv(1, 64)), |_, _| Act::pure(answer(place, la, b, hs)), v, set_rip_from(cx, la, v), ends(v with { rip = v.rip + bv(1, 64) })))
     }
 
@@ -161,7 +161,7 @@ namespace Follows {
             false => next_from(cx, v, v.rip, b, code, hs, coded)
         };
         have at: From(cx, false, false, v, Sem::bind(Access::locateCode(v.rip), rest), goal) = step(cx := cx, a := false, b := false, c := false, Access::locateCode(v.rip), rest, Act::pure(place(v.rip)), |_, u| goal(u), v, locate_code(cx, v.rip, (b, code))(v), either(Physical::aligned(place(v.rip), 8)));
-        |p, s, m, w, same, clean| eq_subst_r(|pc: Linear| Attains(cx, false, v, goal, Sem::bind(Access::locateCode(pc), rest)(cx.env, p), s, m), flip(w.regs.rip), at(p, s, m, w, same, clean))
+        |p, s, m, w, same, clean| eq_subst_r(|pc: Linear| Attains(cx, false, v, goal, Sem::bind(Access::locateCode(pc), rest)(cx.env, p), s, m), w.regs.rip, at(p, s, m, w, same, clean))
     }
 
     theorem held_coded(own: Rights, place: Placement, la: Linear, hs: Stored, coded: Coded(own, hs)): Coded(own, held(place, la, hs)) {
@@ -179,7 +179,7 @@ namespace Follows {
         match bytes generalizing (u, parse, v, code, seen, hs, coded) {
             Nil => match u generalizing (parse) {
                 ret(j) => {
-                    have there: v == v with { rip = v.rip + bv(0, 64) } = at_rip(v, v.rip + bv(0, 64), flip(Linear::plus_zero(v.rip)));
+                    have there: v == v with { rip = v.rip + bv(0, 64) } = at_rip(v, v.rip + bv(0, 64), Linear::plus_zero(v.rip));
                     covered_from(cx := cx, a := false, b := false, v, Sem::pure(Some(j)), |_| Act::pure(Some(j)), |_| fetched(i, 0), |_| covers(Act::pure(Some(j))(v), fetched(i, 0)(v), parse, there, |_| ()), pure(cx := cx, b := false, Some(j))(v))
                 },
                 _ => none_not_some(parse)

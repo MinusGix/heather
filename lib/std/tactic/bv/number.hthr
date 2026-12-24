@@ -22,7 +22,7 @@ namespace BvDecide {
 
     theorem wide_value(n, m: Nat, x: BitVec(n), fits: leb(n, m) == true): BitVec::toNat(wide(n, m, x)) == BitVec::toNat(x) { BitVec::resize_toNat(n, m, le_of_leb(n, m, fits), x) }
 
-    theorem wide_number(n, m, e: Nat, x: BitVec(n), h: e == BitVec::toNat(x), fits: leb(n, m) == true): e == BitVec::toNat(wide(n, m, x)) { trans(e, BitVec::toNat(x), BitVec::toNat(wide(n, m, x)), h, sym(BitVec::toNat(wide(n, m, x)), BitVec::toNat(x), wide_value(n, m, x, fits))) }
+    theorem wide_number(n, m, e: Nat, x: BitVec(n), h: e == BitVec::toNat(x), fits: leb(n, m) == true): e == BitVec::toNat(wide(n, m, x)) { h.trans(wide_value(n, m, x, fits).symm) }
 
     theorem limit_grows(n, m, v: Nat, h: v < bv_limit(n), fits: n <= m): v < bv_limit(m) { lt_of_lt_of_le(v, bv_limit(n), bv_limit(m), h, pow_le_pow_r(2, n, m, self_succ(1), fits)) }
 
@@ -39,7 +39,7 @@ namespace BvDecide {
         let u := wide_value(n1, m, x, leb_true(n1, m, le_of_lt(n1, m, le_of_leb(Succ(n1), m, p))));
         let v := wide_value(n2, m, y, leb_true(n2, m, le_of_lt(n2, m, le_of_leb(Succ(n2), m, q))));
         let sum := cong_args(add, u, v);
-        trans(a + b, BitVec::toNat(x) + BitVec::toNat(y), BitVec::toNat(BitVec::add(wide(n1, m, x), wide(n2, m, y))), cong_args(add, ha, hb), sym(BitVec::toNat(BitVec::add(wide(n1, m, x), wide(n2, m, y))), BitVec::toNat(x) + BitVec::toNat(y), nchain(BitVec::toNat_add_mod(wide(n1, m, x), wide(n2, m, y)), nchain(nunder(|t: Nat| mod(t, bv_limit(m)), sum), mod_of_lt(BitVec::toNat(x) + BitVec::toNat(y), bv_limit(m), sum_fits(m, n1, n2, x, y, le_of_leb(Succ(n1), m, p), le_of_leb(Succ(n2), m, q)))))))
+        cong_args(add, ha, hb).trans(nchain(BitVec::toNat_add_mod(wide(n1, m, x), wide(n2, m, y)), nchain(nunder(|t: Nat| mod(t, bv_limit(m)), sum), mod_of_lt(BitVec::toNat(x) + BitVec::toNat(y), bv_limit(m), sum_fits(m, n1, n2, x, y, le_of_leb(Succ(n1), m, p), le_of_leb(Succ(n2), m, q))))).symm)
     }
 
     theorem le_of_same(a, b: Nat, h: a == b): a <= b { by omega }
@@ -76,7 +76,7 @@ namespace BvDecide {
 
     theorem no_borrow(d, b, a, p: Nat, c: Bool, e: d + b + 0 == a + mul(p, of_bit(c)), h: c == false): d + b == a {
         match c generalizing (e, h) {
-            true => false_elim(clash(sym(true, false, h))),
+            true => false_elim(clash(h)),
             false => difference_plain(d, b, a, mul(p, 0), e, mul_zero(p))
         }
     }
@@ -84,7 +84,7 @@ namespace BvDecide {
     theorem difference_value(m: Nat, x, y: BitVec(m), b: Bool, r: NatReflects<BitVec::toNat(x) < BitVec::toNat(y)>(b)): sub(BitVec::toNat(x), BitVec::toNat(y)) == BitVec::toNat(select(b, BitVec::zero(), BitVec::sub(x, y))) {
         match b generalizing (r) {
             true => nchain(sub_zero_of_le(BitVec::toNat(x), BitVec::toNat(y), le_of_lt(BitVec::toNat(x), BitVec::toNat(y), r.yes(Refl()))), nflip(BitVec::toNat_zero(m))),
-            false => difference_when(BitVec::toNat(BitVec::sub(x, y)), BitVec::toNat(x), BitVec::toNat(y), no_borrow(BitVec::toNat(BitVec::sub(x, y)), BitVec::toNat(y), BitVec::toNat(x), bv_limit(m), BitVec::borrow_out(x, y, false), BitVec::toNat_sub_bits(x, y, false), trans(BitVec::borrow_out(x, y, false), BitVec::unsigned_lt_bit(x, y), false, sym(BitVec::unsigned_lt_bit(x, y), BitVec::borrow_out(x, y, false), less_is_borrow(m, x, y)), leb_false(Succ(BitVec::toNat(x)), BitVec::toNat(y), le_of_not_lt_lift(BitVec::toNat(x), BitVec::toNat(y), r.no(Refl()))))))
+            false => difference_when(BitVec::toNat(BitVec::sub(x, y)), BitVec::toNat(x), BitVec::toNat(y), no_borrow(BitVec::toNat(BitVec::sub(x, y)), BitVec::toNat(y), BitVec::toNat(x), bv_limit(m), BitVec::borrow_out(x, y, false), BitVec::toNat_sub_bits(x, y, false), Eq::trans(less_is_borrow(m, x, y), leb_false(Succ(BitVec::toNat(x)), BitVec::toNat(y), le_of_not_lt_lift(BitVec::toNat(x), BitVec::toNat(y), r.no(Refl()))))))
         }
     }
 
@@ -103,7 +103,7 @@ namespace BvDecide {
 
     theorem word_of_sum(n, a, b: Nat): BitVec::ofNat(a + b, n := n) == BitVec::add(BitVec::ofNat(a), BitVec::ofNat(b)) { BitVec::ofNat_add(n, a, b) }
 
-    theorem word_of_product(n, k, e: Nat): BitVec::ofNat(mul(bv_limit(k), e), n := n) == BitVec::shift_left(BitVec::ofNat(e), k) { trans(BitVec::ofNat(mul(bv_limit(k), e), n := n), BitVec::mul(BitVec::ofNat(bv_limit(k)), BitVec::ofNat(e)), BitVec::shift_left(BitVec::ofNat(e, n := n), k), BitVec::ofNat_mul(n, bv_limit(k), e), sym(BitVec::shift_left(BitVec::ofNat(e, n := n), k), BitVec::mul(BitVec::ofNat(bv_limit(k)), BitVec::ofNat(e)), trans(BitVec::shift_left(BitVec::ofNat(e, n := n), k), BitVec::ofNat(doubled(BitVec::toNat(BitVec::ofNat(e, n := n)), k)), BitVec::mul(BitVec::ofNat(bv_limit(k)), BitVec::ofNat(e)), BitVec::shift_left_eq_ofNat(n, BitVec::ofNat(e), k), trans(BitVec::ofNat(doubled(BitVec::toNat(BitVec::ofNat(e, n := n)), k), n := n), BitVec::mul(BitVec::ofNat(bv_limit(k)), BitVec::ofNat(BitVec::toNat(BitVec::ofNat(e, n := n)))), BitVec::mul(BitVec::ofNat(bv_limit(k)), BitVec::ofNat(e)), BitVec::ofNat_mul(n, bv_limit(k), BitVec::toNat(BitVec::ofNat(e, n := n))), map_eq(|v: BitVec(n)| BitVec::mul(BitVec::ofNat(bv_limit(k)), v), BitVec::ofNat(BitVec::toNat(BitVec::ofNat(e, n := n))), BitVec::ofNat(e), BitVec::ofNat_toNat(BitVec::ofNat(e, n := n))))))) }
+    theorem word_of_product(n, k, e: Nat): BitVec::ofNat(mul(bv_limit(k), e), n := n) == BitVec::shift_left(BitVec::ofNat(e), k) { BitVec::ofNat_mul(n, bv_limit(k), e).trans(BitVec::shift_left_eq_ofNat(n, BitVec::ofNat(e), k).trans(BitVec::ofNat_mul(n, bv_limit(k), BitVec::toNat(BitVec::ofNat(e, n := n))).trans(map_eq(|v: BitVec(n)| BitVec::mul(BitVec::ofNat(bv_limit(k)), v), BitVec::ofNat(BitVec::toNat(BitVec::ofNat(e, n := n))), BitVec::ofNat(e), BitVec::ofNat_toNat(BitVec::ofNat(e, n := n))))).symm) }
 
     // Any other factor is taken apart into sums and powers of two.
     theorem times_next(c, e: Nat): mul(Succ(c), e) == e + mul(c, e) { Refl() }
@@ -152,5 +152,5 @@ namespace BvDecide {
 
     fn same_number_bit(a, b: Nat) → Bool { same(a, b) }
 
-    theorem through(A: Sort, x, y, z: A, h: x == y, g: y == z): x == z { trans(x, y, z, h, g) }
+    theorem through(A: Sort, x, y, z: A, h: x == y, g: y == z): x == z { h.trans(g) }
 }

@@ -69,7 +69,7 @@ namespace Held {
 
     theorem singleton(s: Span, k: Nat, h: span_has(s, k) == true): span_set_has(span_set_of(s), k) == true { cong(|b: Bool| present(choose(b, Some(s), None<Span>)), span_has(s, k), true, h) }
 
-    theorem at_positive(t: Span, q: Share, pos: Positive(q.amount), k: Nat, inside: span_has(t, k) == true): Positive(at(t, q).at(k).amount) { J(|b: Bool, e: true == b| Positive(Access::pick(b, q).amount), pos, flip(singleton(t, k, inside))) }
+    theorem at_positive(t: Span, q: Share, pos: Positive(q.amount), k: Nat, inside: span_has(t, k) == true): Positive(at(t, q).at(k).amount) { J(|b: Bool, e: true == b| Positive(Access::pick(b, q).amount), pos, singleton(t, k, inside).symm) }
 
     theorem own_excludes(sp: Span, f: Held, composed: Valid(join(own(sp), f)), k: Nat, h: span_has(sp, k) == true): ¬Positive(f.at(k).amount) { Access::whole_excludes(span_set_of(sp), f, composed, k, singleton(sp, k, h)) }
 
@@ -78,7 +78,7 @@ namespace Held {
 
     fn Local<A>(f: Held, Q: List<A> → Sort) → Sort { Pi(|xs, ys: List<A>| len(xs) == len(ys) → Agree(f, xs, ys) → Q(xs) → Q(ys)) }
 
-    theorem path_keeps<A, V>({ p: Path<List<A>, V> }, { sp: Span }, pin: PathIn<A, V>(p, sp), f: Held, composed: Valid(join(own(sp), f)), Q: List<A> → Sort, local: Local(f, Q), xs: List<A>, v: V, holds: Q(xs)): Q(p.set(xs, v)) { local(xs, p.set(xs, v), flip(pin.shape(xs, v)), λ k pos => flip(pin.frame(xs, v, k, λ inside => own_excludes(sp, f, composed, k, inside, pos))), holds) }
+    theorem path_keeps<A, V>({ p: Path<List<A>, V> }, { sp: Span }, pin: PathIn<A, V>(p, sp), f: Held, composed: Valid(join(own(sp), f)), Q: List<A> → Sort, local: Local(f, Q), xs: List<A>, v: V, holds: Q(xs)): Q(p.set(xs, v)) { local(xs, p.set(xs, v), pin.shape(xs, v), λ k pos => pin.frame(xs, v, k, λ inside => own_excludes(sp, f, composed, k, inside, pos)), holds) }
 
     theorem path_keeps_sep<A, V>({ p: Path<List<A>, V> }, { sp: Span }, pin: PathIn<A, V>(p, sp), P: Held → Sort, r: Held, ok: Valid(r), h: Sep<Held>(Same, join, |g: Held| Same(g, own(sp)), P, r), Q: List<A> → Sort, local: Local(h.right, Q), xs: List<A>, v: V, holds: Q(xs)): Q(p.set(xs, v)) { path_keeps(pin, h.right, Access::frame_valid(span_set_of(sp), P, r, ok, h), Q, local, xs, v, holds) }
 

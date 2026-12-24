@@ -73,7 +73,7 @@ namespace Graph<V: Compare> {
             Connected::trans(half, Connected::sym(g.to_root(b)))
         }, λ h => {
             have same: g.component(a) = g.component(b) := g.component_eq(a, b).mpr(h);
-            chain(cong(λ s => s.first(a), _, _, same), FinSet::first_eq(g.has_component(b, b).mpr(Connected::refl(g, b)), a, b))
+            cong(λ s => s.first(a), _, _, same).trans(FinSet::first_eq(g.has_component(b, b).mpr(Connected::refl(g, b)), a, b))
         }⟩
     }
 

@@ -58,7 +58,7 @@ namespace BitVec {
     theorem drop_low_ofNat(k, m, v: Nat): drop_low(k, m, ofNat(v, n := k + m)) == ofNat(discard_digits(k, v), n := m) {
         match k generalizing (v) {
             Zero => Refl(),
-            Succ(j) with (ih) => trans(drop_low(j, m, ofNat(high_bits(v), n := j + m)), ofNat(discard_digits(j, high_bits(v)), n := m), ofNat(discard_digits(Succ(j), v), n := m), ih(high_bits(v)), map_eq(|x: Nat| ofNat(x, n := m), discard_digits(j, high_bits(v)), high_bits(discard_digits(j, v)), discard_digits_step(j, v))),
+            Succ(j) with (ih) => ih(high_bits(v)).trans(map_eq(|x: Nat| ofNat(x, n := m), discard_digits(j, high_bits(v)), high_bits(discard_digits(j, v)), discard_digits_step(j, v))),
         }
     }
 
@@ -69,5 +69,5 @@ namespace BitVec {
         }
     }
 
-    theorem drop_low_byte_ofNat(m, v: Nat): drop_low(8, m, ofNat(v, n := 8 + m)) == ofNat(shr(v, 8), n := m) { trans(drop_low(8, m, ofNat(v, n := 8 + m)), ofNat(discard_digits(8, v), n := m), ofNat(shr(v, 8), n := m), drop_low_ofNat(8, m, v), map_eq(|x: Nat| ofNat(x, n := m), discard_digits(8, v), shr(v, 8), discard_digits_shr(8, v))) }
+    theorem drop_low_byte_ofNat(m, v: Nat): drop_low(8, m, ofNat(v, n := 8 + m)) == ofNat(shr(v, 8), n := m) { drop_low_ofNat(8, m, v).trans(map_eq(|x: Nat| ofNat(x, n := m), discard_digits(8, v), shr(v, 8), discard_digits_shr(8, v))) }
 }

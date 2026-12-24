@@ -131,7 +131,7 @@ namespace Label {
             processor(k, e) => {
                 let ⟨same, event⟩ := Bool::and_true_split(_, _, h);
                 let it := leaves_event(event);
-                (it.fst, (chain(map_eq(λ(k: Fin(n)) => Label::processor(k, e), _, _, same_fin(same)), map_eq(Label::processor(j), _, _, it.snd.fst)), it.snd.snd))
+                (it.fst, (map_eq(λ(k: Fin(n)) => Label::processor(k, e), _, _, same_fin(same)).trans(map_eq(Label::processor(j), _, _, it.snd.fst)), it.snd.snd))
             },
             _ => impossible_ft(h)
         }
@@ -194,7 +194,7 @@ namespace BetweenCalls {
 
     theorem calls_not({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: BetweenCalls(n, isa, cfg, own, run), { t: Nat }, not: calm.calls(t) = false, h: Home(n), runs: calm.runs(t) = Some(h)): ¬LeavesUser(h.processor, run.label(t)) {
         rw(calls, runs) in not;
-        λ leaves => impossible_tf(chain(flip(not), Label::leaves_so(leaves)))
+        λ leaves => impossible_tf(not.symm.trans(Label::leaves_so(leaves)))
     }
 
     // Whoever stays with the thread makes no call.
@@ -261,12 +261,12 @@ namespace BetweenCalls {
     // On such a way everything stays there.
     theorem still_gone({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: BetweenCalls(n, isa, cfg, own, run), s, t: Nat, h: calm.still(s, t) = true): calm.gone(t) = calm.gone(s) {
         match t generalizing (h) {
-            Zero => map_eq(calm.gone, _, _, flip(same_nat(_, _, h))),
+            Zero => map_eq(calm.gone, _, _, same_nat(_, _, h)),
             Succ(t) with (before) => match calm.still_before(h) {
-                Inl(is) => map_eq(calm.gone, _, _, flip(is)),
+                Inl(is) => map_eq(calm.gone, _, _, is),
                 Inr(both) => {
                     have one: calm.gone(Succ(t)) = calm.gone(t) := eq_subst_l(λ(u: Nat) => calm.gone(u) = calm.gone(t), (by omega: Succ(t) = t + 1), calm.kept(t, calm.calls_not(both.right)));
-                    chain(one, before(both.left))
+                    one.trans(before(both.left))
                 }
             }
         }

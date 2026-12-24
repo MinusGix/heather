@@ -101,7 +101,7 @@ namespace Native {
                         let on: (r: Option<Places::Path()>) → Places::Stripped(c, q, r) → find(q)(put(c)(change(t, i, v), o)) == find(q)(o) = |r, s| match s {
                             // `q` begins at the same node, and goes on another way.
                             within(rest, is_) => {
-                                let some = |n: rest == Nil| no.left(Places::along(|q: Places::Path()| Places::Under(Cons(i, c), q), chain(flip(Places::mapped(|r: Places::Path()| append(r, c), n)), is_), Places::under_child(c, c, i, Places::under_self(c))));
+                                let some = |n: rest == Nil| no.left(Places::along(|q: Places::Path()| Places::Under(Cons(i, c), q), Places::mapped(|r: Places::Path()| append(r, c), n).symm.trans(is_), Places::under_child(c, c, i, Places::under_self(c))));
                                 rw(-is_);
                                 rw(find_further(rest, c, _, _, read_same(c)(change(t, i, v), o, t, e)));
                                 rw(find_further(rest, c, _, _, e));
@@ -181,8 +181,8 @@ namespace Native {
             match rest {
                 Nil => map_nothing(_),
                 Cons(i, rest) with (ih) => match rest generalizing (ih) {
-                    Nil => chain(Places::mapped(|p: Place()| Option::map(p, |c| Cons(i, c)), map_nothing(_)), map_one_more(_, i, Nil)),
-                    Cons(k, rest) => chain(Places::mapped(|p: Place()| Option::map(p, |c| Cons(i, c)), ih), map_one_more(_, i, Cons(k, rest)))
+                    Nil => Places::mapped(|p: Place()| Option::map(p, |c| Cons(i, c)), map_nothing(_)).trans(map_one_more(_, i, Nil)),
+                    Cons(k, rest) => Places::mapped(|p: Place()| Option::map(p, |c| Cons(i, c)), ih).trans(map_one_more(_, i, Cons(k, rest)))
                 }
             }
         }
@@ -211,7 +211,7 @@ namespace Native {
                     };
                     let either: (o: Place()) → inward_from(ps)(Succ(j), c) == o → or_place(o, Option::bind(p.at, |at| Option::map(Places::strip(at, c), |further| append(further, [j])))) == Some(r) → outward(all)(r) == Some(c) = |o| match o {
                         None => |_, h| last(_, Refl(), h),
-                        Some(_) => |e, h| after(chain(e, h))
+                        Some(_) => |e, h| after(e.trans(h))
                     };
                     either(_, Refl())
                 }

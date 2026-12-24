@@ -76,11 +76,11 @@ namespace BitVec {
     theorem ofNat_toNat({ n: Nat }, x: BitVec(n)): ofNat(toNat(x), n := n) == x {
         match x {
             BNil => Refl(),
-            BCons(k, b, t) with (ih) => cong_args(BCons(k), odd_bit_cons(toNat(t), b), trans(ofNat(high_bits(toNat(BCons(k, b, t))), n := k), ofNat(toNat(t), n := k), t, map_eq(|v: Nat| ofNat(v, n := k), high_bits(toNat(BCons(k, b, t))), toNat(t), high_bits_cons(toNat(t), b)), ih)),
+            BCons(k, b, t) with (ih) => cong_args(BCons(k), odd_bit_cons(toNat(t), b), map_eq(|v: Nat| ofNat(v, n := k), high_bits(toNat(BCons(k, b, t))), toNat(t), high_bits_cons(toNat(t), b)).trans(ih)),
         }
     }
 
-    theorem toNat_inj({ n: Nat }, x, y: BitVec(n), h: toNat(x) == toNat(y)): x == y = trans(x, ofNat(toNat(x), n := n), y, sym(ofNat(toNat(x), n := n), x, ofNat_toNat(x)), trans(ofNat(toNat(x), n := n), ofNat(toNat(y), n := n), y, map_eq(|v: Nat| ofNat(v, n := n), toNat(x), toNat(y), h), ofNat_toNat(y)));
+    theorem toNat_inj({ n: Nat }, x, y: BitVec(n), h: toNat(x) == toNat(y)): x == y = Eq::trans(ofNat_toNat(x), map_eq(|v: Nat| ofNat(v, n := n), toNat(x), toNat(y), h).trans(ofNat_toNat(y)));
 }
 
 theorem bv_ones_step(a, p, q: Nat, h: a + 1 == p, e: q == p + p): a + a + 1 + 1 == q = by omega;
