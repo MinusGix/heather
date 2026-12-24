@@ -303,7 +303,7 @@ The one by hand says for each loop what the rest of it costs at most, `to_read`,
 
 **What keeps it honest:**
 
-1. **Nothing costs 0 by accident.** `memory` goes through all operations by name, so it doesn't check any more when the compiler gets a new one, until somebody says what that one costs. A function that is called has to have a bound, or there is no theorem. In `Prices` one can write `_ => 0`, and then it is there to read.
+1. **Nothing costs 0 by accident.** `memory` goes through all operations by name, so it doesn't check any more when the compiler gets a new one, until somebody says what that one costs. That happened on the day it was written: the operations on places came, such as reading through an `&mut`, and with "nothing else costs anything" they would have been free. Now each access counts as far away, since a place isn't an address. A function that is called has to have a bound, or there is no theorem. In `Prices` one can write `_ => 0`, and then it is there to read.
 2. **An inferred number is a theorem,** and says "at most". A guess, such as what the optimizer goes by, says "about".
 3. **Each model says what it leaves out,** beside its definition. `operations` knows no caches, no page that has to be fetched, and nothing that runs at the same time. `memory` remembers one line, where a processor remembers many and fetches the next before it is asked for.
 4. **The model of a processor is measured** against the processor, with the programs of the race. A theorem about the model isn't one about the chip, and how far they are apart is written down.

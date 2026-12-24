@@ -528,6 +528,7 @@ namespace Native {
             suffix(_) => λ xs => nothing_known(_),
             known => λ xs => nothing_known(_),
             random => λ xs => note_holds(e, h, xs.fst),
+            owning(_) => λ xs => nothing_known(_),
         }
     }
 }

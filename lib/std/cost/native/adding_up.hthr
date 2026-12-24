@@ -36,6 +36,7 @@ import native::code;
 import native::forms;
 import native::native;
 import native::op::{ Native::Op, Native::takes };
+import native::owning::op;
 import native::program;
 import native::scope;
 import native::table;
@@ -65,41 +66,71 @@ namespace Native {
 
     fn line_of(w: Width, from: ℕ → ℕ, i: u64) → ℕ { (from(0) + bytes(w) * i.toNat()) / 64 }
 
-    // The line that an operation reads or writes. Every operation is here, so that a new one can't
-    // be free because nobody thought of it.
-    fn line_used(o: Op, from: ℕ → ℕ) → Vals(takes(o)) → Option<ℕ> {
+    // The memory that an operation uses. Through a `&mut` nobody knows which line it is: a run has
+    // the way from owner to owner there, and not an address. So each access is far away.
+    inductive Uses {
+        no_memory,
+        one_line(line: ℕ),
+        anywhere(times: ℕ)
+    }
+
+    // How often an operation on places loads or stores (docs/native/place-operations.md).
+    fn accesses(o: Owning::Op) → ℕ {
         match o {
-            load(w) => λ v => Some(line_of(w, from, v.snd.fst)),
-            store(w) => λ v => Some(line_of(w, from, v.snd.fst)),
-            word(_, _) => λ _ => None,
-            flag(_) => λ _ => None,
-            data(_, _) => λ _ => None,
-            arith(_, _) => λ _ => None,
-            unary(_, _) => λ _ => None,
-            compare(_, _) => λ _ => None,
-            shift(_, _) => λ _ => None,
-            divide(_, _) => λ _ => None,
-            high_product => λ _ => None,
-            logic(_) => λ _ => None,
-            invert => λ _ => None,
-            select(_) => λ _ => None,
-            resize(_, _) => λ _ => None,
-            signed_resize(_, _) => λ _ => None,
-            word_of_bit(_) => λ _ => None,
-            bit_of_word(_) => λ _ => None,
-            size(_) => λ _ => None,
-            prefix(_) => λ _ => None,
-            suffix(_) => λ _ => None,
-            known => λ _ => None,
-            random => λ _ => None,
+            full(_) => 1,
+            step(_, _, _, _, _) => 1,
+            get(_, _) => 1,
+            put(_) => 1,
+            swap => 4,
+            nowhere(_) => 0,
+            filled(_) => 0,
+            share => 0,
+            surely_apart(_, _) => 0,
+            lend(_) => 0,
+            named(_, _) => 0,
+            into(_, _) => 0,
+            take_back(_) => 0,
+            out_of(_, _) => 0,
+        }
+    }
+
+    // Every operation is here and above, so that a new one can't be free because nobody thought of
+    // it: this file doesn't check then.
+    fn uses(o: Op, from: ℕ → ℕ) → Vals(takes(o)) → Uses {
+        match o {
+            load(w) => λ v => one_line(line_of(w, from, v.snd.fst)),
+            store(w) => λ v => one_line(line_of(w, from, v.snd.fst)),
+            owning(p) => λ _ => anywhere(accesses(p)),
+            word(_, _) => λ _ => no_memory,
+            flag(_) => λ _ => no_memory,
+            data(_, _) => λ _ => no_memory,
+            arith(_, _) => λ _ => no_memory,
+            unary(_, _) => λ _ => no_memory,
+            compare(_, _) => λ _ => no_memory,
+            shift(_, _) => λ _ => no_memory,
+            divide(_, _) => λ _ => no_memory,
+            high_product => λ _ => no_memory,
+            logic(_) => λ _ => no_memory,
+            invert => λ _ => no_memory,
+            select(_) => λ _ => no_memory,
+            resize(_, _) => λ _ => no_memory,
+            signed_resize(_, _) => λ _ => no_memory,
+            word_of_bit(_) => λ _ => no_memory,
+            bit_of_word(_) => λ _ => no_memory,
+            size(_) => λ _ => no_memory,
+            prefix(_) => λ _ => no_memory,
+            suffix(_) => λ _ => no_memory,
+            known => λ _ => no_memory,
+            random => λ _ => no_memory,
         }
     }
 
     fn memory → CostModel<Option<ℕ>> {
         CostModel {
-            step: λ last o from v => match line_used(o, from, v) {
-                None => (last, 0),
-                Some(line) => touch(last, line),
+            step: λ last o from v => match uses(o, from, v) {
+                no_memory => (last, 0),
+                one_line(line) => touch(last, line),
+                anywhere(times) => (None, 200 * times),
             },
             test: 0,
             constant: λ _ => 0
@@ -113,6 +144,7 @@ namespace Native {
             op: λ o => match o {
                 load(_) => 200,
                 store(_) => 200,
+                owning(p) => 200 * accesses(p),
                 _ => 0,
             },
             test: 0,
@@ -137,6 +169,7 @@ namespace Native {
             op: λ last o from => match o {
                 load(_) => λ v => touch_below(_, _),
                 store(_) => λ v => touch_below(_, _),
+                owning(p) => λ _ => le_refl(200 * accesses(p)),
                 _ => λ _ => le_refl(0),
             },
             test: le_refl(0)
