@@ -1,5 +1,5 @@
 import K1.Thin
-import K1.Count
+import K1.Word
 import Std.Data.DHashMap
 import Std.Data.HashSet
 
@@ -41,6 +41,17 @@ structure Memo (D : Signature) where
   apart : HashSet (Ctx × Expr × Expr × Expr) := {}
   /-- What is known about functions on numbers. -/
   quick : DHashMap Nat fun i => Option (Count.Quick D i) := {}
+  /-- The word types, by their number. -/
+  words : HashMap Nat (Option { P // Word.Words D P }) := {}
+  /-- What is known about functions on words. The gate matters for `zip_with(Bool::and, x, y)`. -/
+  ops : DHashMap (Word.Parts × Nat × Option Expr) fun k => Option (Word.Op D k.1 k.2.1 k.2.2) := {}
+
+/-- Two equal terms with their type. -/
+structure Equal (D : Signature) (G : Ctx) where
+  type : Expr
+  left : Expr
+  right : Expr
+  same : Conv D G type left right
 
 /-- A failure keeps the memo. -/
 abbrev M (D : Signature) := ExceptT Stop (StateM (Memo D))
@@ -148,6 +159,8 @@ structure Tools (D : Signature) where
   typeOf : Expr → M D Expr
   quick : ∀ i, M D (Option (Count.Quick D i))
 
+instance : Inhabited (Tools D) := ⟨fun _ _ _ _ => default, fun _ _ _ => default, fun _ _ _ => default, fun _ _ _ => default, fun _ => default, fun _ => default⟩
+
 namespace Tools
 open Count (Law Two One Quick Fixed X Y call fixed_nat fixed_const)
 variable (t : Tools D) (c : D.Closed) (i : Nat)
@@ -249,7 +262,7 @@ def digit (f : One D (self i) R) : M D (Quick D i) := do
   let ⟨s⟩ ← t.law R (.App (self i) (.Succ X)) (.App K (.App (self i) X))
   let ⟨even⟩ ← t.law R (.App K (call P X F)) (call P X T)
   let ⟨odd⟩ ← t.law R (.App K (call P X T)) (call P (.Succ X) F)
-  return .one _ _ hR f fun _ => Count.digit c hR hB hP hK hT hF f tP tK tF z s even odd
+  return .digit R P T F hR hP f fun _ => Count.digit c hR hB hP hK hT hF f tP tK tF z s even odd
 omit hR
 
 /-- The first that works. -/
@@ -272,6 +285,171 @@ def recognize (h : InstanceOf D i []) : M D (Quick D i) := do
     let ⟨hR⟩ ← fixed R
     t.digit c i R hR fun _ => eq ▸ .direct (.const h)
   | _ => refuse "not a function on numbers"
+
+/-! ## Functions on words
+
+`Word.lean` has a theorem for each kind of function. -/
+
+section
+open Word (Parts Words Op)
+open Word.Words (K A B call4)
+variable {P : Parts}
+
+/-- Whether the definition `i` has the type `T`. -/
+def constant (i : Nat) (T : Expr) : M D (PLift (∀ G, HasType D G (.Const i []) T)) :=
+  if h : InstanceOf D i [] ∧ D.typeAt i [] = T then return ⟨fun _ => h.2 ▸ .direct (.const h.1)⟩ else refuse "another type"
+
+/-- An equation without variables. -/
+def always (T l r : Expr) : M D (PLift (∀ G, Conv D G T l r)) := do
+  let ⟨fT⟩ ← fixed T
+  let ⟨fl⟩ ← fixed l
+  let ⟨fr⟩ ← fixed r
+  let ⟨h⟩ ← t.same [] T l r
+  return ⟨fun _ => Word.anywhere c fT fl fr h⟩
+
+/-- For both bits. -/
+def each {p : Bool → Prop} (f : ∀ v, M D (PLift (p v))) : M D (PLift (∀ v, p v)) := do
+  let ⟨no⟩ ← f false
+  let ⟨yes⟩ ← f true
+  return ⟨fun | false => no | true => yes⟩
+
+/-- `ofNat` for the word type `w`: the first definition after it that has the right type. -/
+def findOf (w : Nat) : Option Nat :=
+  (List.range 300).map (w + 3 + ·) |>.find? fun o => D.arity o == some 0 && (D.bodyAt o []).isSome && Word.shape? (D.typeAt o []) == some (.of, w)
+
+/-- Recognize a chain of bits. -/
+def wordType (w : Nat) : M D { P // Words D P } := do
+  let .Pi .Nat (.Pi (.Const b []) _) := D.typeAt (w+2) [] | refuse "not a chain of bits"
+  let some o := findOf (D := D) w | refuse "no conversion from numbers"
+  let P : Parts := ⟨w, b, o⟩
+  let ⟨consTy⟩ ← constant (D := D) (w+2) (.Pi .Nat (.Pi P.B (.Pi (.App P.W (.Var 1)) (.App P.W (.Succ (.Var 2))))))
+  let ⟨ofTy⟩ ← constant (D := D) o (.Pi .Nat (.Pi .Nat (.App P.W (.Var 1))))
+  let .Pi .Nat (.Sort u) := D.typeAt w [] | refuse "not a family"
+  let ⟨family⟩ ← constant (D := D) w (.Pi .Nat (.Sort u))
+  let .Sort v := D.typeAt b [] | refuse "not a type"
+  let ⟨bitTy⟩ ← constant (D := D) b (.Sort v)
+  let ⟨bits⟩ ← each fun v => constant (D := D) (b + 1 + v.toNat) P.B
+  let ⟨empty⟩ ← t.same (.replicate 1 .Nat) (P.T 0) (P.of (.NatLit 0) (.Var 0)) P.nil
+  -- `cons x (O (d y)) (ofNat x (H (d y)))`
+  let .App (.App (.App _ _) odd) (.App _ rest) ← t.value unknown (.App P.W (.Succ X)) (P.of (.Succ X) Y) | refuse "not a chain"
+  let .App O (.App (.Const d []) _) ← t.value unknown P.B odd | refuse "not a bit of a half"
+  let .App H _ ← t.value unknown .Nat rest | refuse "not a half"
+  let some (.digit R C T F _ hC _ half) ← t.quick d | refuse "not a half"
+  if eq : T = P.bit true ∧ F = P.bit false then
+    let ⟨hO⟩ ← fixed O
+    let ⟨hH⟩ ← fixed H
+    let ⟨tO⟩ ← t.closed c O (.Pi R P.B)
+    let ⟨tH⟩ ← t.closed c H (.Pi R .Nat)
+    let ⟨l⟩ ← t.law (.App P.W (.Succ X)) (P.of (.Succ X) Y) (P.put X (.App O (.App (.Const d []) Y)) (P.of X (.App H (.App (.Const d []) Y))))
+    let ⟨o⟩ ← each fun v => t.same unknown _ _ (P.bit v)
+    let ⟨h⟩ ← each fun v => t.same unknown _ (.App H (call C X (P.bit v))) X
+    return ⟨P, {
+      closed := c, family := ⟨u, family⟩, bitTy := ⟨v, bitTy⟩, bits := fun G v => bits v G, consTy, ofTy
+      empty := fun G a => Count.at_known c [a] empty
+      first := Word.first_of c consTy ofTy hO hH hC tO tH (by simpa only [eq.1, eq.2] using half) l o h }⟩
+  else refuse "other bits"
+
+/-- A bit, if the term is one. -/
+def bit (P : Parts) (e : Expr) : M D Bool := do
+  match ← t.value (.replicate 3 .Nat) P.B e with
+  | .Const j [] => if j = P.b + 1 then return false else if j = P.b + 2 then return true else refuse "not a bit"
+  | _ => refuse "not a bit"
+
+variable (W : Words D P)
+include W
+
+def toNat (f : ∀ G, HasType D G (self i) (.Pi .Nat (.Pi (.App P.W (.Var 0)) .Nat))) : M D (Op D P i g) := do
+  let ⟨z⟩ ← t.always c .Nat (.App (.App (self i) (.NatLit 0)) P.nil) (.NatLit 0)
+  let .App (.App (.Const s []) _) _ ← t.opened (.replicate 3 .Nat) .Nat (.App (.App (self i) (.Succ K)) (P.put K (P.bit false) (P.of K A)))
+    | refuse "not a sum"
+  let some (.add ts sum) ← t.quick s | refuse "not a sum"
+  let ⟨s⟩ ← each fun v => t.same (.replicate 3 .Nat) _ _ (call (.Const s []) _ (.NatLit v.toNat))
+  return .toNat (W.toNat (fixed_const i []) f (fixed_const _ []) ts sum z s)
+
+def get (f : ∀ G, HasType D G (self i) (.Pi .Nat (.Pi (.App P.W (.Var 0)) (.Pi .Nat P.B)))) : M D (Op D P i g) := do
+  let ⟨z⟩ ← t.same _ _ _ _
+  let ⟨s0⟩ ← each fun _ => t.same _ _ _ _
+  let ⟨s⟩ ← each fun _ => t.same _ _ _ _
+  return .get (W.get (fixed_const i []) f z s0 s)
+
+/-- What a function of two words and a carry does to one bit of each: the bit it gives, and the next carry. -/
+def table (L : Expr) (i j v : Bool) : M D (Bool × Bool) := do
+  let .App (.App _ x) rest ← t.value (.replicate 3 .Nat) (.App P.W (.Succ K))
+      (call4 L (.Succ K) (P.put K (P.bit i) (P.of K A)) (P.put K (P.bit j) (P.of K B)) (P.bit v)) | refuse "not a chain"
+  let x ← bit t P x
+  let .App _ next := rest | return (x, false)
+  let some next ← attempt (bit t P next) | return (x, false)
+  return (x, next)
+
+def scan (L : Expr) (hL : Fixed L) (tL : ∀ G, HasType D G L (.Pi .Nat P.Scan)) : M D { out : Bool → Nat → Nat → Nat → Nat // ∀ G n a b v,
+    Conv D G (P.T n) (call4 L (.NatLit n) (P.num n a) (P.num n b) (P.bit v)) (P.num n (out v n a b)) } := do
+  let ⟨z⟩ ← each fun v => t.always c (P.T 0) (call4 L (.NatLit 0) P.nil P.nil (P.bit v)) P.nil
+  let mut rows := #[]
+  for i in [false, true] do for j in [false, true] do for v in [false, true] do rows := rows.push (← table (P := P) t L i j v)
+  let row (i j v : Bool) := rows.getD (4 * i.toNat + 2 * j.toNat + v.toNat) (false, false)
+  let ⟨s⟩ ← each fun _ => each fun _ => each fun _ => t.same _ _ _ _
+  return ⟨fun v n a b => Words.scanned (row · · · |>.1) (row · · · |>.2) n a b v, fun G n a b v => W.scan hL tL _ _ (fun _ v => z v _) s n a b v⟩
+
+/-- A function that has no carry, written as one that has. -/
+def carried (P : Parts) (body : Expr) : Expr := .Lam .Nat (.Lam (.App P.W (.Var 0)) (.Lam (.App P.W (.Var 1)) (.Lam P.B body)))
+
+def map : M D (Op D P i g) := do
+  let L := carried P (.App (.App (self i) (.Var 3)) (.Var 2))
+  let ⟨hL⟩ ← fixed L
+  let ⟨tL⟩ ← t.closed c L (.Pi .Nat P.Scan)
+  let ⟨link⟩ ← t.same (.replicate 3 .Nat) (.App P.W K) (.App (.App (self i) K) (P.of K A)) (call4 L K (P.of K A) (P.of K A) (P.bit false))
+  let ⟨_, gives⟩ ← scan t c W L hL tL
+  return .one _ (W.map (fixed_const i []) hL link gives)
+
+def zip : M D (Op D P i g) := do
+  let some g' := g | refuse "no gate"
+  let L := carried P (call4 (self i) (.Var 3) g' (.Var 2) (.Var 1))
+  let ⟨hg⟩ ← fixed g'
+  let ⟨hL⟩ ← fixed L
+  let ⟨tL⟩ ← t.closed c L (.Pi .Nat P.Scan)
+  let ⟨link⟩ ← t.same (.replicate 3 .Nat) (.App P.W K) (call4 (self i) K g' (P.of K A) (P.of K B)) (call4 L K (P.of K A) (P.of K B) (P.bit false))
+  let ⟨_, gives⟩ ← scan t c W L hL tL
+  return .zip _ fun f G n a b h => by cases h; exact W.zip (fixed_const i []) hg hL link gives G n a b
+
+def up (f : ∀ G, HasType D G (self i) (.Pi .Nat P.Map)) : M D (Op D P i g) := do
+  let ⟨z⟩ ← t.always c (P.T 0) (.App (.App (self i) (.NatLit 0)) P.nil) P.nil
+  let .App (.App _ x) rest ← t.value [.App P.W (.Succ (.Var 0)), .Nat] (.App P.W (.Succ (.Var 1))) (.App (.App (self i) (.Succ (.Var 1))) (.Var 0))
+    | refuse "not a chain"
+  let v ← bit t P x
+  let R := Expr.Lam .Nat (.Lam (.App P.W (.Succ (.Var 0))) rest)
+  let ⟨hR⟩ ← fixed R
+  let ⟨tR⟩ ← t.closed c R (.Pi .Nat (.Pi (.App P.W (.Succ (.Var 0))) (.App P.W (.Var 1))))
+  let ⟨s⟩ ← t.same _ _ _ _
+  let ⟨rz⟩ ← t.same _ _ _ _
+  let ⟨rs⟩ ← each fun _ => t.same _ _ _ _
+  return .one _ (W.up (v := v) (fixed_const i []) f hR tR z s rz rs)
+
+def down (f : ∀ G, HasType D G (self i) (.Pi .Nat P.Map)) : M D (Op D P i g) := do
+  let ⟨z⟩ ← t.always c (P.T 0) (.App (.App (self i) (.NatLit 0)) P.nil) P.nil
+  let top (v : Bool) : M D Bool := do
+    let .App (.App _ x) _ ← t.value [] (P.T' 0) (.App (.App (self i) (.Succ (.NatLit 0))) (P.put (.NatLit 0) (P.bit v) P.nil)) | refuse "not a chain"
+    bit t P x
+  let no ← top false
+  let yes ← top true
+  let ⟨one⟩ ← each fun v => t.always c (P.T' 0) (.App (.App (self i) (.Succ (.NatLit 0))) (P.put (.NatLit 0) (P.bit v) P.nil))
+    (P.put (.NatLit 0) (P.bit (cond v yes no)) P.nil)
+  let ⟨s⟩ ← each fun _ => each fun _ => t.same _ _ _ _
+  return .one _ (W.down (top := fun v => cond v yes no) (fixed_const i []) f z (fun G v => one v G) s)
+
+def operation (g : Option Expr) : M D (Op D P i g) := do
+  match Word.shape? (D.typeAt i []) with
+  | some (.toNat, _) => let ⟨f⟩ ← constant i _; toNat t c i W f
+  | some (.get, _) => let ⟨f⟩ ← constant i _; get t i W f
+  | some (.one, _) =>
+    let ⟨f⟩ ← constant i _
+    first [map t c i W, up t c i W f, down t c i W f]
+  | some (.zip, _) => zip t c i W
+  | some (.scan, _) =>
+    let ⟨f⟩ ← constant i _
+    let ⟨out, gives⟩ ← scan t c W (self i) (fixed_const i []) f
+    return .scan out gives
+  | _ => refuse "not a function on words"
+end
 
 end Tools
 
@@ -436,6 +614,14 @@ partial def force (G : Ctx) (T e : Expr) (h : HasType D G e T) : M D { t // Conv
   modify fun m => { m with forced := m.forced.insert (G, T, e) r }
   return r
 
+/-- A value that was found at another type. -/
+partial def retype (G : Ctx) {T e : Expr} (h : HasType D G e T) (r : { r : Expr × Expr // Conv D G r.1 e r.2 }) : M D { t // Conv D G T e t } := do
+  let ⟨(R, t), p⟩ := r
+  if eq : R = T then return ⟨t, eq ▸ p⟩
+  let ⟨_, q⟩ ← sameType G R T
+  let ⟨ht⟩ ← verify G t T
+  return ⟨t, .single h ht (.change q p)⟩
+
 partial def compute (G : Ctx) (T e : Expr) (h : HasType D G e T) : M D { t // Conv D G T e t } := do
   let next (e : Expr) (h : HasType D G e T) : M D { t // Conv D G T e t } := do
     let some ⟨t, s⟩ := contract D e | return ⟨e, .nil h⟩
@@ -451,11 +637,7 @@ partial def compute (G : Ctx) (T e : Expr) (h : HasType D G e T) : M D { t // Co
     let ⟨r, q⟩ ← next t ht
     return ⟨r, p.trans q⟩
   if (contract D e).isSome then return ← next e h
-  if let some ⟨(R, t), p⟩ ← counted G e then
-    if eq : R = T then return ⟨t, eq ▸ p⟩
-    let ⟨_, q⟩ ← sameType G R T
-    let ⟨ht⟩ ← verify G t T
-    return ⟨t, .single h ht (.change q p)⟩
+  if let some r ← counted G e then return ← retype G h r
   match e with
   | .App f a =>
     let ⟨.Pi A B, hf⟩ ← view G f | refuse "not a function"
@@ -500,15 +682,158 @@ partial def counted (G : Ctx) (e : Expr) : M D (Option { r : Expr × Expr // Con
   unless e.free = 0 do return none
   match e with
   | .App (.App (.Const i []) x) y =>
-    let some q ← quick i | return none
-    let some ⟨a, hx⟩ ← known G x | return none
-    let some ⟨b, hy⟩ ← known G y | return none
-    return q.at2 a b hx hy
+    match Word.shape? (D.typeAt i []) with
+    | some (s, w) => worded G _ i s w [x, y]
+    | none =>
+      let some q ← quick i | return none
+      let some ⟨a, hx⟩ ← known G x | return none
+      let some ⟨b, hy⟩ ← known G y | return none
+      return q.at2 a b hx hy
   | .App (.Const i []) x =>
     let some q ← quick i | return none
     let some ⟨a, hx⟩ ← known G x | return none
     return q.at1 a hx
+  | .App (.App (.App (.Const i []) x) y) z =>
+    let some (s, w) := Word.shape? (D.typeAt i []) | return none
+    worded G _ i s w [x, y, z]
+  | .App (.App (.App (.App (.Const i []) x) y) z) v =>
+    let some (s, w) := Word.shape? (D.typeAt i []) | return none
+    worded G _ i s w [x, y, z, v]
   | _ => return none
+
+/-- Work out a function on known words. -/
+partial def worded (G : Ctx) (e : Expr) (i : Nat) (s : Word.Shape) (w : Nat) (args : List Expr) :
+    M D (Option { r : Expr × Expr // Conv D G r.1 e r.2 }) := do
+  let some ⟨P, W⟩ ← words w | return none
+  let some ⟨n, hn⟩ ← known G (args.headD .Zero) | return none
+  if n > 16384 then return none
+  let f := Expr.App (.Const i []) (.NatLit n)
+  /- `t` is the call with known arguments, and `ps` says that they are the same as those of `e`. -/
+  let finish {T r : Expr} (t : Expr) (h : Conv D G T t r) (ps : List (Equal D G)) : M D (Option { r : Expr × Expr // Conv D G r.1 e r.2 }) := do
+    if eq : t = e then return some ⟨(T, r), eq ▸ h⟩
+    let ⟨F, hf⟩ ← infer G (.Const i [])
+    let c ← along G ⟨_, _, _, .nil (.direct hf)⟩ (⟨_, _, _, hn⟩ :: ps)
+    if eq : c.left = e ∧ c.right = t then
+      let p : Conv D G c.type e t := eq.1 ▸ eq.2 ▸ c.same
+      if eq : c.type = T then return some ⟨(T, r), (eq ▸ p).trans h⟩
+      let ⟨_, q⟩ ← sameType G T c.type
+      let ⟨ht⟩ ← verify G t c.type
+      let ⟨hr⟩ ← verify G r c.type
+      return some ⟨(c.type, r), p.trans (.single ht hr (.change q h))⟩
+    else return none
+  let op (g : Option Expr) : M D (Option (Word.Op D P i g)) := operation P W i g
+  match s, args with
+  | .of, [m, x] =>
+    if eq : P.o = i then
+      let some ⟨a, ha⟩ ← known G x | return none
+      if m = .NatLit n ∧ x = .NatLit a ∧ a < 2^n then return none
+      finish (T := P.T n) (r := P.num n (a % 2^n)) (.App f (.NatLit a)) (by subst eq; exact W.num_mod n a) [⟨_, _, _, ha⟩]
+    else return none
+  | .toNat, [_, x] =>
+    let some ⟨a, ha⟩ ← word G W n x | return none
+    let some (.toNat h) ← op none | return none
+    finish _ (h G n a) [⟨_, _, _, ha⟩]
+  | .one, [_, x] =>
+    let some ⟨a, ha⟩ ← word G W n x | return none
+    let some (.one _ h) ← op none | return none
+    finish _ (h G n a) [⟨_, _, _, ha⟩]
+  | .get, [_, x, j] =>
+    let some ⟨a, ha⟩ ← word G W n x | return none
+    let some ⟨j, hj⟩ ← known G j | return none
+    let some (.get h) ← op none | return none
+    finish _ (h G n a j) [⟨_, _, _, ha⟩, ⟨_, _, _, hj⟩]
+  | .zip, [_, g, x, y] =>
+    let some ⟨a, ha⟩ ← word G W n x | return none
+    let some ⟨b, hb⟩ ← word G W n y | return none
+    let some (.zip _ h) ← op (some g) | return none
+    let ⟨_, hg⟩ ← infer G g
+    finish _ (h g G n a b rfl) [⟨_, _, _, .nil (.direct hg)⟩, ⟨_, _, _, ha⟩, ⟨_, _, _, hb⟩]
+  | .scan, [_, x, y, v] =>
+    let some ⟨a, ha⟩ ← word G W n x | return none
+    let some ⟨b, hb⟩ ← word G W n y | return none
+    let some ⟨v, hv⟩ ← bit G P v | return none
+    let some (.scan _ h) ← op none | return none
+    finish _ (h G n a b v) [⟨_, _, _, ha⟩, ⟨_, _, _, hb⟩, ⟨_, _, _, hv⟩]
+  | _, _ => return none
+
+/-- Equal functions at equal arguments. -/
+partial def along (G : Ctx) (f : Equal D G) (ps : List (Equal D G)) : M D (Equal D G) := do
+  match ps with
+  | [] => return f
+  | ⟨C, x, y, p⟩ :: ps =>
+    let ⟨.Pi A B, g, h, q⟩ := f | refuse "not a function"
+    let ⟨p⟩ ← if eq : C = A then pure (f := M D) (PLift.up (eq ▸ p)) else do
+      let ⟨_, t⟩ ← sameType G C A
+      let ⟨hx⟩ ← verify G x A
+      let ⟨hy⟩ ← verify G y A
+      pure (PLift.up (.single hx hy (.change t p) : Conv D G A x y))
+    let ⟨hy⟩ ← verify G (.App h y) (B.subst [x])
+    along G ⟨_, _, _, .single (.direct (.app q.left p.left)) hy (.app q p)⟩ ps
+
+partial def bit (G : Ctx) (P : Word.Parts) (x : Expr) : M D (Option { v // Conv D G P.B x (P.bit v) }) := do
+  let some ⟨h⟩ ← attempt (verify G x P.B) | return none
+  let ⟨y, p⟩ ← whnf G P.B x h
+  if eq : y = P.bit false then return some ⟨false, eq ▸ p⟩
+  if eq : y = P.bit true then return some ⟨true, eq ▸ p⟩
+  return none
+
+/-- The number that a word of the width `n` stands for, if all its bits are known. -/
+partial def word {P : Word.Parts} (G : Ctx) (W : Word.Words D P) (n : Nat) (x : Expr) : M D (Option { a // Conv D G (P.T n) x (P.num n a) }) := do
+  let some ⟨h⟩ ← attempt (verify G x (P.T n)) | return none
+  let ⟨y, p⟩ ← force G _ x h
+  let a := match y with | .App _ (.NatLit a) => a | _ => 0
+  if eq : y = P.num n a then return some ⟨a, eq ▸ p⟩
+  let ⟨y, q⟩ ← whnf G _ y p.right
+  match n with
+  | 0 => if eq : y = P.nil then return some ⟨0, p.trans ((eq ▸ q).trans (W.empty G 0).symm)⟩ else return none
+  | n+1 =>
+    let (.App (.App (.App (.Const c []) _) b) r) := id y | return none
+    unless c = P.w + 2 do return none
+    let some ⟨v, hb⟩ ← bit G P b | return none
+    let some ⟨a, hr⟩ ← word G W n r | return none
+    let ⟨c⟩ ← sameTerm G (P.T (n+1)) y (P.put (.NatLit n) b r)
+    return some ⟨_, p.trans (q.trans (c.trans (W.join v hb hr)))⟩
+
+/-- The word type `w`, if it is a chain of bits with a conversion from numbers. -/
+partial def words (w : Nat) : M D (Option { P // Word.Words D P }) := do
+  if let some r := (← get).words.get? w then return r
+  modify fun m => { m with words := m.words.insert w none }
+  let some ⟨c⟩ := (← get).closed | return none
+  let r ← limited 10000 (tools.wordType c w)
+  modify fun m => { m with words := m.words.insert w r }
+  return r
+
+partial def operation (P : Word.Parts) (W : Word.Words D P) (i : Nat) (g : Option Expr) : M D (Option (Word.Op D P i g)) := do
+  if let some r := (← get).ops.get? (P, i, g) then return r
+  modify fun m => { m with ops := m.ops.insert (P, i, g) none }
+  let r ← limited 10000 (tools.operation W.closed i W g)
+  modify fun m => { m with ops := m.ops.insert (P, i, g) r }
+  return r
+
+/-- The first bit of a known word and the rest, or the empty word. -/
+partial def opened (G : Ctx) (e : Expr) : M D (Option { r : Expr × Expr // Conv D G r.1 e r.2 }) := do
+  let .App (.App (.Const o []) (.NatLit n)) (.NatLit a) := e | return none
+  let some (.of, w) := Word.shape? (D.typeAt o []) | return none
+  let some ⟨P, W⟩ ← words w | return none
+  if eq : P.o = o then
+    match n with
+    | 0 => return some ⟨(P.T 0, P.nil), by subst eq; exact W.empty G a⟩
+    | n+1 => return some ⟨(P.T (n+1), P.put (.NatLit n) (P.bit (Word.low a)) (P.num n (a / 2))), by subst eq; exact W.num_succ n a⟩
+  else return none
+
+/-- The checker, for the parts above that recognize functions. -/
+partial def tools : Tools D := {
+  same := sameTerm
+  verify := verify
+  value := fun G T e => do
+    let ⟨h⟩ ← verify G e T
+    return (← whnf G T e h).1
+  opened := fun G T e => do
+    let some ⟨e, _⟩ := unfold? D e | refuse "not a definition"
+    let ⟨h⟩ ← verify G e T
+    return (← force G T e h).1
+  typeOf := fun e => return (← infer [] e).1
+  quick := fun i => quick i }
 
 partial def known (G : Ctx) (e : Expr) : M D (Option { n // Conv D G .Nat e (.NatLit n) }) := do
   let some ⟨h⟩ ← attempt (verify G e .Nat) | return none
@@ -528,19 +853,7 @@ partial def quick (i : Nat) : M D (Option (Count.Quick D i)) := do
   let some ⟨c⟩ := (← get).closed | return none
   if h : InstanceOf D i [] then
     if Count.shape D i then
-      let t : Tools D := {
-        same := sameTerm
-        verify := verify
-        value := fun G T e => do
-          let ⟨h⟩ ← verify G e T
-          return (← whnf G T e h).1
-        opened := fun G T e => do
-          let some ⟨e, _⟩ := unfold? D e | refuse "not a definition"
-          let ⟨h⟩ ← verify G e T
-          return (← force G T e h).1
-        typeOf := fun e => return (← infer [] e).1
-        quick := fun i => quick i }
-      let r ← limited 10000 (t.recognize c i h)
+      let r ← limited 10000 (tools.recognize c i h)
       modify fun m => { m with quick := m.quick.insert i r }
       return r
   return none
@@ -554,7 +867,10 @@ partial def whnf (G : Ctx) (T e : Expr) (h : HasType D G e T) : M D { t // Conv 
       pure ⟨_, t.becomes c p⟩
     else do
       let ⟨t, p⟩ ← force G T e h
-      match unfold? D t with
+      if let some r ← opened G t then
+        let ⟨r, q⟩ ← retype G p.right r
+        pure ⟨r, p.trans q⟩
+      else match unfold? D t with
       | none => pure ⟨t, p⟩
       | some ⟨u, s⟩ => do
         let ⟨hu⟩ ← verify G u T
