@@ -1,0 +1,223 @@
+// Numbers in ℕ, kept in words: a binary search whose source is on ℕ, and the same search on `u64`.
+// A sketch for docs/native/numbers-in-words.md. The compiler does none of this, and nothing in `lib/` uses it.
+import std::core;
+import std::core::loop;
+import std::data::list::buffer;
+import std::data::bitvec::ring;
+import std::num;
+import std::word;
+import std::tactic::ground;
+
+// # The law
+// How a value of `S` is kept as an `R`. `Small` says which values can be kept: for those, `means` gets back what `put` has made.
+class InWords<S, R> {
+    put: S → R,
+    means: R → S,
+    Small: S → Sort,
+    small: ∀ r: R, Small(means(r)),
+    back: ∀ s: S, Small(s) → means(put(s)) = s,
+}
+
+theorem choose_bit_map<P, A, B>(d: Decide<P>, F: A → B, yes: P → A, no: A, bit: Bool): (e: d.bit == bit) → F(Condition::choose_bit(d, yes, no, bit, e)) = Condition::choose_bit(d, λ h => F(yes(h)), F(no), bit, e) {
+    match bit {
+        false => λ _ => Refl(),
+        true => λ _ => Refl(),
+    }
+}
+
+// # A `while` in words
+// `next` is one round on words, and has to be the same as keeping the round on `S`. `round` is the reason that it can be kept.
+fn While::in_words<S, R, Q, T>(inst w: InWords<S, R>, inst v: InWords<Q, T>, m: S → ℕ, P: S → Sort, test: ∀ s: S, Decide<P(s)>, after: ∀ s: S, P(s) → S, less: ∀ s: S, ∀ h: P(s), m(after(s, h)) < m(s), result: S → Q, round: ∀ s: S, w.Small(s) → ∀ h: P(s), w.Small(after(s, h)), next: ∀ r: R, P(w.means(r)) → R, same: ∀ r: R, ∀ h: P(w.means(r)), next(r, h) = w.put(after(w.means(r), h))) → Loop<R, T> {
+    Loop::repeat(λ r => m(w.means(r)), λ r => P(w.means(r)), λ r => test(w.means(r)), next,
+        λ r h => eq_subst_r(λ s => m(s) < m(w.means(r)), flip(chain(map_eq(w.means, _, _, same(r, h)), w.back(after(w.means(r), h), round(w.means(r), w.small(r), h)))), less(w.means(r), h)), λ r => v.put(result(w.means(r))))
+}
+
+// **The same loop,** if it begins with something small.
+theorem While::runs_in_words<S, R, Q, T>(inst w: InWords<S, R>, inst v: InWords<Q, T>, m: S → ℕ, P: S → Sort, test: ∀ s: S, Decide<P(s)>, after: ∀ s: S, P(s) → S, less: ∀ s: S, ∀ h: P(s), m(after(s, h)) < m(s), result: S → Q, round: ∀ s: S, w.Small(s) → ∀ h: P(s), w.Small(after(s, h)), next: ∀ r: R, P(w.means(r)) → R, same: ∀ r: R, ∀ h: P(w.means(r)), next(r, h) = w.put(after(w.means(r), h)), end: ∀ s: S, w.Small(s) → ¬P(s) → v.Small(result(s)), s: S, start: w.Small(s)): Loop::run(Loop::repeat(m, P, test, after, less, result), s) = v.means(Loop::run(While::in_words(w = w, v = v, m, P, test, after, less, result, round, next, same), w.put(s))) {
+    let l := Loop::repeat(m, P, test, after, less, result);
+    let raw := While::in_words(w = w, v = v, m, P, test, after, less, result, round, next, same);
+    have each: ∀ r: R, v.put(Loop::run(l, w.means(r))) = Loop::run(raw, r) := Loop::repeat_is(λ r => m(w.means(r)), λ r => P(w.means(r)), λ r => test(w.means(r)), next, _, λ r => v.put(result(w.means(r))), λ r => v.put(Loop::run(l, w.means(r))), λ r => {
+        let s := w.means(r);
+        have one: Loop::run(l, s) = Condition::choose(test(s), λ h => Loop::run(l, after(s, h)), result(s)) := Loop::repeat_unfold(m, P, test, after, less, result, l, Refl(), s);
+        have kept: ∀ h: P(s), after(s, h) = w.means(next(r, h)) := λ h => flip(chain(map_eq(w.means, _, _, same(r, h)), w.back(after(s, h), round(s, w.small(r), h))));
+        chain(map_eq(v.put, _, _, one), chain(choose_bit_map(test(s), v.put, λ h => Loop::run(l, after(s, h)), result(s), test(s).bit)(Refl()), Condition::choose_same(test(s), _, _, _, _, λ h => map_eq(λ s => v.put(Loop::run(l, s)), _, _, kept(h)), λ _ => Refl())))
+    });
+    have last: v.Small(Loop::run(l, s)) := Loop::repeat_rule(l, Refl(), w.Small, v.Small, λ s h small => round(s, small, h), λ s stop small => end(s, small, stop), s, start);
+    chain(flip(v.back(_, last)), map_eq(v.means, _, _, chain(map_eq(λ s => v.put(Loop::run(l, s)), _, _, flip(w.back(s, start))), each(w.put(s)))))
+}
+
+// # What is kept as what
+// The compiler would find these by the types of the loop's variables.
+inst fn number_in_word → InWords<ℕ, u64> {
+    InWords { put: λ n => BitVec::ofNat(n), means: λ x => x.toNat(), Small: λ n => n < 2 ^ 64, small: λ x => BitVec::toNat_lt_pow(x), back: λ n h => BitVec::toNat_ofNat(64, n, h) }
+}
+
+inst fn word_as_it_is({ w: ℕ }) → InWords<BitVec(w), BitVec(w)> { InWords { put: λ x => x, means: λ x => x, Small: λ _ => Unit, small: λ _ => (), back: λ _ _ => Refl() } }
+
+inst fn side_by_side<A, R, B, T>(inst a: InWords<A, R>, inst b: InWords<B, T>) → InWords<Sigma(λ(_: A) => B), Sigma(λ(_: R) => T)> {
+    InWords {
+        put: λ s => (a.put(s.fst), b.put(s.snd)), means: λ r => (a.means(r.fst), b.means(r.snd)), Small: λ s => Pair<a.Small(s.fst), b.Small(s.snd)>, small: λ r => (a.small(r.fst), b.small(r.snd)),
+        back: λ s => match s {
+            (x, y) => λ h => cong_args(λ(x: A)(y: B) => ((x, y): Sigma(λ(_: A) => B)), a.back(x, h.fst), b.back(y, h.snd))
+        }
+    }
+}
+
+// # Counting the zeros, on ℕ
+fn count(xs: List<u8>) → u64 {
+    let mut i := 0;
+    let mut zeros: u64 := 0;
+    while i < len(xs) {
+        if xs[i] = 0 {
+            zeros := zeros + 1;
+        }
+        i := i + 1;
+    }
+    zeros
+}
+
+// # One operation at a time
+theorem sum_put(m, n: ℕ): BitVec::ofNat(m + n, n := 64) == BitVec::add(BitVec::ofNat(m), BitVec::ofNat(n)) { BitVec::ofNat_add(64, m, n) }
+
+theorem number_put(x: u64, n: ℕ, p: x.toNat() == n): BitVec::ofNat(n, n := 64) == x { chain(map_eq(λ(n: ℕ) => BitVec::ofNat(n, n := 64), _, _, flip(p)), BitVec::ofNat_toNat(x)) }
+
+// The middle of any two words. The sum in between is never made, so nothing has to fit.
+fn middle(x, y: u64) → u64 { (x & y) + ((x ⊕ y) >> 1) }
+
+theorem bit_sums(a, b: Bool): of_bit(Bool::xor(a, b)) + (of_bit(Bool::and(a, b)) + of_bit(Bool::and(a, b))) = of_bit(a) + of_bit(b) {
+    match a {
+        false => match b {
+            false => Refl(),
+            true => Refl()
+        },
+        true => match b {
+            false => Refl(),
+            true => Refl()
+        }
+    }
+}
+
+theorem digits(s, d, t, u, k, m, a, b, y: ℕ, ih: s + (d + d) = t + u, bits: k + (m + m) = a + b, is: y = u + u + b): (s + s + k) + ((d + d + m) + (d + d + m)) = (t + t + a) + y { by omega }
+
+theorem sum_of_bits(n: ℕ, x, y: BitVec(n)): (BitVec::bxor(x, y)).toNat() + ((BitVec::band(x, y)).toNat() + (BitVec::band(x, y)).toNat()) = x.toNat() + y.toNat() {
+    match x generalizing (y) {
+        BNil => flip(BitVec::read_nil(y)),
+        BCons(k, b, t) with (ih) => {
+            let u := BitVec::tail_bits(y);
+            let a := BitVec::head_bit(y);
+            digits((BitVec::bxor(t, u)).toNat(), (BitVec::band(t, u)).toNat(), t.toNat(), u.toNat(), of_bit(Bool::xor(b, a)), of_bit(Bool::and(b, a)), of_bit(b), of_bit(a), y.toNat(), ih(u), bit_sums(b, a), BitVec::read_cons(k, y))
+        }
+    }
+}
+
+theorem middle_is(x, y: u64, m, n: ℕ, p: x.toNat() == m, q: y.toNat() == n): (middle(x, y)).toNat() == (m + n) / 2 {
+    have sum := sum_of_bits(64, x, y);
+    have half: ((x ⊕ y) >> 1).toNat() = (x ⊕ y).toNat() / 2 := by omega;
+    have all: ((x & y) + ((x ⊕ y) >> 1)).toNat() = (x & y).toNat() + (x ⊕ y).toNat() / 2 := by omega;
+    chain(all, by omega)
+}
+
+fn two → InWords<Sigma(λ(_: ℕ) => ℕ), Sigma(λ(_: u64) => u64)> { side_by_side(a = number_in_word, b = number_in_word) }
+
+// A pair of numbers has no form in registers, so it is made in each arm, as words.
+theorem in_the_arms(b: Bool, lo, hi: u64): (if b { (middle(lo, hi) + 1, hi) } else { (lo, middle(lo, hi)) }
+: Sigma(λ(_: u64) => u64)) = two.put(if b { ((lo.toNat() + hi.toNat()) / 2 + 1, hi.toNat()) } else { (lo.toNat(), (lo.toNat() + hi.toNat()) / 2) }) {
+    have mid := flip(number_put(middle(lo, hi), (lo.toNat() + hi.toNat()) / 2, middle_is(lo, hi, _, _, Refl(), Refl())));
+    have low := flip(BitVec::ofNat_toNat(lo));
+    have high := flip(BitVec::ofNat_toNat(hi));
+    match b {
+        true => cong_args(λ(x, y: u64) => ((x, y): Sigma(λ(_: u64) => u64)), chain(map_eq(λ(x: u64) => x + 1, _, _, mid), flip(sum_put(_, 1))), high),
+        false => cong_args(λ(x, y: u64) => ((x, y): Sigma(λ(_: u64) => u64)), low, mid)
+    }
+}
+
+// # Binary search on ℕ
+fn lower_bound(xs: List<u32>, c: u32) → ℕ {
+    let mut lo := 0;
+    let mut hi := len(xs);
+    while lo < hi && hi <= len(xs) {
+        let m := (lo + hi) / 2;
+        if xs[m] < c {
+            lo := m + 1;
+        } else {
+            hi := m;
+        }
+    }
+    lo
+}
+
+theorem in_both(b: Bool, lo, hi: ℕ, P: Sigma(λ(_: ℕ) => ℕ) → Sort, one: P(((lo + hi) / 2 + 1, hi)), other: P((lo, (lo + hi) / 2))): P(if b { ((lo + hi) / 2 + 1, hi) } else { (lo, (lo + hi) / 2) }) {
+    match b {
+        true => one,
+        false => other,
+    }
+}
+
+// The round of `lower_bound`, on ℕ.
+fn round(xs: List<u32>, c: u32, s: Sigma(λ(_: ℕ) => ℕ), h: s.fst < s.snd ∧ s.snd <= len(xs)) → Sigma(λ(_: ℕ) => ℕ) {
+    have more: s.fst < s.snd := h.left;
+    have low: s.snd <= len(xs) := h.right;
+    have inside: (s.fst + s.snd) / 2 < len(xs) := by omega;
+    if xs[(s.fst + s.snd) / 2] < c { ((s.fst + s.snd) / 2 + 1, s.snd) } else { (s.fst, (s.fst + s.snd) / 2) }
+}
+
+theorem round_less(xs: List<u32>, c: u32, s: Sigma(λ(_: ℕ) => ℕ), h: s.fst < s.snd ∧ s.snd <= len(xs)): (round(xs, c, s, h)).snd - (round(xs, c, s, h)).fst < s.snd - s.fst {
+    have more: s.fst < s.snd := h.left;
+    have one: s.snd - ((s.fst + s.snd) / 2 + 1) < s.snd - s.fst := by omega;
+    have other: (s.fst + s.snd) / 2 - s.fst < s.snd - s.fst := by omega;
+    in_both(_, s.fst, s.snd, λ t => t.snd - t.fst < s.snd - s.fst, one, other)
+}
+
+// Why its numbers fit. The reasons come from three places: the length of the list, what the loop tests, and what it keeps.
+theorem round_fits(xs: List<u32>, c: u32, fits: len(xs) < 2 ^ 64, s: Sigma(λ(_: ℕ) => ℕ), small: two.Small(s), h: s.fst < s.snd ∧ s.snd <= len(xs)): two.Small(round(xs, c, s, h)) {
+    have more: s.fst < s.snd := h.left;
+    have low: s.snd <= len(xs) := h.right;
+    have up: (s.fst + s.snd) / 2 + 1 < 2 ^ 64 := by omega;
+    have down: (s.fst + s.snd) / 2 < 2 ^ 64 := by omega;
+    in_both(_, s.fst, s.snd, two.Small, (up, small.snd), (small.fst, down))
+}
+
+// The round on words.
+fn round_in_words(xs: List<u32>, c: u32, r: Sigma(λ(_: u64) => u64), h: r.fst.toNat() < r.snd.toNat() ∧ r.snd.toNat() <= len(xs)) → Sigma(λ(_: u64) => u64) {
+    have more: r.fst.toNat() < r.snd.toNat() := h.left;
+    have low: r.snd.toNat() <= len(xs) := h.right;
+    have inside: (r.fst.toNat() + r.snd.toNat()) / 2 < len(xs) := by omega;
+    if xs[(r.fst.toNat() + r.snd.toNat()) / 2] < c { (middle(r.fst, r.snd) + 1, r.snd) } else { (r.fst, middle(r.fst, r.snd)) }
+}
+
+fn both(xs: List<u32>, s: Sigma(λ(_: ℕ) => ℕ)) → Decide<s.fst < s.snd ∧ s.snd <= len(xs)> { Decide::and_dec(p = Nat::le_decide(), q = Nat::le_decide()) }
+
+fn lower_bound_in_words(xs: List<u32>, c: u32, fits: len(xs) < 2 ^ 64) → u64 {
+    let end := Loop::run(While::in_words(w = two, v = two, λ s => s.snd - s.fst, λ s => s.fst < s.snd ∧ s.snd <= len(xs), both(xs), round(xs, c), round_less(xs, c), λ s => (s.fst, s.snd), round_fits(xs, c, fits), round_in_words(xs, c), λ r h => in_the_arms(_, r.fst, r.snd)), two.put((0, len(xs))));
+    end.fst
+}
+
+// **Both find the same place,** in every list that is shorter than 2⁶⁴.
+theorem same_place(xs: List<u32>, c: u32, fits: len(xs) < 2 ^ 64): lower_bound(xs, c) = (lower_bound_in_words(xs, c, fits)).toNat() {
+    have start: two.Small((0, len(xs))) := ((by omega: 0 < 2 ^ 64), fits);
+    cong(λ(s: Sigma(λ(_: ℕ) => ℕ)) => s.fst, _, _, While::runs_in_words(w = two, v = two, λ s => s.snd - s.fst, λ s => s.fst < s.snd ∧ s.snd <= len(xs), both(xs), round(xs, c), round_less(xs, c), λ s => (s.fst, s.snd), round_fits(xs, c, fits), round_in_words(xs, c), λ r h => in_the_arms(_, r.fst, r.snd), λ s small _ => small, (0, len(xs)), start))
+}
+
+// # What a function gives back
+// A place in `xs`, or its end. It is a `u64`, and the fact takes no memory.
+struct Place<A>(xs: List<A>) {
+    at: u64,
+    inside: at.toNat() <= len(xs),
+}
+
+// **It always fits,** and whoever gets it knows that without a theorem about the function that made it.
+theorem Place::fits<A>({ xs: List<A> }, p: Place(xs)): p.at.toNat() < 2 ^ 64 { by omega }
+
+fn Place::next<A>({ xs: List<A> }, p: Place(xs), more: p.at.toNat() < len(xs)) → Place(xs) { Place { at: p.at + 1, inside: by omega } }
+
+// If the list changes, it is no longer a place in it. Whoever goes on with it has to say why it still is.
+fn Place::after_push<A>({ xs: List<A> }, p: Place(xs), x: A) → Place(xs ++ [x]) {
+    have inside := p.inside;
+    have longer := len_append(xs, [x]);
+    Place { at: p.at, inside: by omega }
+}
+
+// # Where it isn't wanted
+// Runs of equal bytes, with one byte for the length. As a number the length is at most `len(xs)`, so it fits in a `u64` and all is well.
+// But the output has 8 bits for it, and says 44 for a run of 300. The program is *about* the limit: `if run = 255 { … }`.
+theorem run_of_300: (BitVec::ofNat(300): u8) = 44 { Refl() }

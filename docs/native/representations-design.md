@@ -131,11 +131,7 @@ while lo < hi && hi <= len(xs) {
 
 **The sum in between never has to fit.** The words compute `lo + (hi - lo) / 2`, and `middle_fits` says that this is `(lo + hi) / 2` whenever `lo <= hi`. So the library says once how the *middle* of two numbers is found, and the program says `(lo + hi) / 2`. This is what a representation can do beyond exchanging `+` for `+`: a larger piece of the program gets its own way.
 
-**What the reader has to learn for this:**
-
-1. A variable in ℕ becomes a word if each operation on it has its reason. The reasons are goals for `omega`, with the tests around the place and what the loop keeps. The words are found first, then the goals, and they are proved like any other.
-2. *What does the loop keep?* Here it stands in the test, `hi <= len(xs)`, because `xs[m]` needs it in the source already. Bounds such as this are the easy case. Another one is a variable that only goes down. For anything else the program has to say it.
-3. If a reason is missing, the message names the operation and what would do: "`lo + hi` may be too large for a word. It fits if `lo + hi < 2 ^ 64`, and nothing here says so".
+**Whether the compiler should do this,** and where, is a question of its own: [Numbers in ℕ, kept in words](numbers-in-words.md) has the rules, what would be refused, and what was tried.
 
 **A table in columns.** `Columns { xs: List<u64>, ys: List<u64> }` means a list of `Particle`, one after the other from both lists.
 
@@ -162,5 +158,4 @@ The numbers go on from [section 12 of the compiler's design](compiler-design.md#
     `Vec<Particle>` and `Columns` are two types, each with its one way. So the choice stands where one can see it, in the type of a variable, and never in a function.
 28. **Who may register one for a type that isn't theirs?** *Example:* two libraries both say how `Option<Handle>` is kept, and a program uses both. *Recommended:* only the module that declares one of the types in it, so here the module of `Handle`.
     A second one for the same type is an error.
-32. **What happens if a number in ℕ may be too large for a word?** *Example:* `total := total + xs[i]` in ℕ, where nothing says how large the numbers are. *Recommended:* the program is refused, with the operation and the fact that would do. It could also test when it runs and stop if
-    a number is too large. Then it does less than what its source says, and that should stand in the source: with `u64`, or with a test that one writes. Whoever wants numbers without a limit takes a type for them.
+32. **May a function use ℕ for its own places and counts, kept in words?** It has moved to [a page of its own](numbers-in-words.md). *Recommended:* not now, and if so, only with its five rules. A number without a reason is refused.
