@@ -39,7 +39,7 @@ fn powers(op: &str) -> (u8, u8, u8) {
         "|" => 6,
         "&" => 8,
         "<<" | ">>" => 9,
-        "+" | "-" => 10,
+        "+" | "-" | declared::DIAMOND => 10,
         "*" | "/" | "%" => 11,
         // `-x ^ 2` is `-(x ^ 2)`.
         "^" => return (12, PREFIX + 1, 12),
@@ -140,9 +140,18 @@ impl Elab<'_, '_> {
         let t = self.a.zonk(t).unwrap_or(t);
         let t = self.a.beta_inside(t, &mut HashMap::default(), 0).unwrap_or(t);
         let types = self.ctx.iter().take(known).map(|x| x.1).enumerate().collect();
+        let signs = self.signs_shown();
         let mut printer = Printer::new(self.module, self.a, Some(self.ast), names);
-        (printer.message, printer.types) = (true, types);
+        (printer.message, printer.types, printer.signs) = (true, types, signs);
         printer.show(t, length)
+    }
+
+    /// Where the context has the parameters that have a symbol.
+    fn signs_shown(&self) -> HashMap<usize, &'static str> {
+        self.signs.iter().filter_map(|&(sign, at)| {
+            let name = self.ctx.get(at)?.0?;
+            Some((self.ctx.len() - 1 - self.local(name)?.0, sign))
+        }).collect()
     }
 
     /// Two terms that differ. Where their texts don't, a hidden argument does,
@@ -233,6 +242,8 @@ pub(super) struct Printer<'a> {
     scope: Vec<String>,
     /// The types of those where they are known, by their place there.
     types: HashMap<usize, E>,
+    /// The symbols of parameters, by their place there.
+    signs: HashMap<usize, &'static str>,
     signatures: HashMap<u32, Rc<Signature>>,
     names: HashMap<u32, Option<Rc<str>>>,
     decide: Option<Option<u32>>,
@@ -247,14 +258,19 @@ pub(super) struct Printer<'a> {
     full: bool,
     /// For a message: `f * g` for `λ x => f(x) * g(x)`.
     message: bool,
+    /// For a text that says the same when it is read again.
+    statement: bool,
     /// The next term stands where nothing says that it is a proposition, so
     /// `p(a) = true` can't be written `p(a)`.
     in_full: bool,
+    /// What [Printer::matches_part] found for `at.fst` and `at.snd`, with the types of the
+    /// two and the place of `at`.
+    halves: Vec<(usize, usize, [E; 2], E)>,
 }
 
 impl<'a> Printer<'a> {
     pub(super) fn new(m: &'a Module, a: &'a mut Arena, ast: Option<&'a s::Ast<'a>>, scope: Vec<String>) -> Self {
-        Self { m, a, ast, scope, types: HashMap::default(), signatures: HashMap::default(), names: HashMap::default(), decide: None, shows: None, meanings: None, left: 0, deep: 0, max: 0, full: false, message: false, in_full: false }
+        Self { m, a, ast, scope, types: HashMap::default(), signs: HashMap::default(), signatures: HashMap::default(), names: HashMap::default(), decide: None, shows: None, meanings: None, left: 0, deep: 0, max: 0, full: false, message: false, statement: false, in_full: false, halves: vec![] }
     }
 
     /// The text of a term. If it is longer than `length`, leave out what is
@@ -279,7 +295,7 @@ impl<'a> Printer<'a> {
     /// `instance` says which of them stand for an instance.
     pub(super) fn statement(&mut self, mut t: E, instance: impl Fn(usize) -> bool) -> String {
         (self.a.levels.fuel, self.a.next_ask) = (FUEL, usize::MAX);
-        (self.left, self.max) = (usize::MAX, k::nesting::limit());
+        (self.left, self.max, self.statement) = (usize::MAX, k::nesting::limit(), true);
         let mut params = vec![];
         while let Pi(a, b) = self.a.get(t) && (self.a.get(b) != Empty(0) || !matches!(self.a.get(a), Id(..))) {
             let ty = self.term(a, 0, false);
@@ -546,7 +562,8 @@ impl<'a> Printer<'a> {
             return Some(self.term(body, power, false))
         }
         let h = self.bind(None, test, true);
-        let text = self.term(body, power, false);
+        // What finds it also finds it in bars.
+        let text = self.term(body, power, false).replace(&format!("Squash::mk({h})"), &h);
         let part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '\'' | '?');
         let (mut out, mut rest) = (String::new(), text.as_str());
         while let Some(at) = rest.find(&h) {
@@ -656,12 +673,16 @@ impl<'a> Printer<'a> {
             let text = self.form("Id", &[(carrier, false), (x, true), (y, true)]);
             return if op == "==" { (ATOM, text) } else { (ARROW, format!("{text} -> Empty")) };
         }
+        if self.both_float(x, y) {
+            let (x, ty) = (self.value(x, 0, true), self.term(carrier, 0, false));
+            return (COMPARE, format!("({x}: {ty}) {op} {}", self.value(y, COMPARE + 1, true)))
+        }
         // The left side gives the type, unless it is a number.
         let number = self.is_number(x);
         let (p, q) = (x, y);
         let (mut x, mut y) = (self.value(p, COMPARE + 1, number), self.value(q, COMPARE + 1, !number));
-        // `x == x` would hide what is different.
-        if x == y && !self.full && self.left > 0 && !self.same(p, q) {
+        // `x == x` would hide what is different, unless that is only a proof in bars.
+        if x == y && !self.full && self.left > 0 && !self.same(p, q) && !read_back::differing(self.m, self.a, p, q).is_empty() {
             self.full = true;
             (x, y) = (self.value(p, COMPARE + 1, number), self.value(q, COMPARE + 1, !number));
             self.full = false;
@@ -684,12 +705,20 @@ impl<'a> Printer<'a> {
             && let Some(n) = self.a.words(self.a.get(args[0])) && !matches!(n[..], [] | [1]) {
             return (ATOM, self.write(k1_arena::nat::decimal(&n)))
         }
+        if known && let Some(x) = self.raised(t) {
+            // `↑x` in it would be a step to another type than the shortest way has.
+            let inner = if self.raised(x).is_some() && let Some(ty) = self.float_type(x) {
+                format!("({}: {ty})", self.term(x, 0, true))
+            } else { self.term(x, ATOM, false) };
+            // `↑x ^ 2` is `(↑x) ^ 2`.
+            return (PREFIX + 1, format!("↑{inner}"))
+        }
         if let Some((op, args)) = self.operation(t).filter(|x| x.0 != declared::NUMERAL)
             && (known || !args.is_empty())
         {
             // A sign doesn't hide what type a number has.
             if known && let [x] = args[..] && op == "-" && self.is_number(x) { return (PREFIX, format!("-{}", self.term(x, PREFIX, true))) }
-            return self.infix(op, &args);
+            return self.infix(op, &args, known);
         }
         let (head, args) = self.a.head_args(t);
         match head {
@@ -749,6 +778,14 @@ impl<'a> Printer<'a> {
             _ => {
                 let mut head = t;
                 while let App(f, _) = self.a.get(head) { head = f; }
+                if !self.full && let Var(i) = self.a.get(head) && let Some(sign) = self.scope.len().checked_sub(i as usize + 1).and_then(|at| self.signs.get(&at).copied()) {
+                    if let [x] = args[..] && sign == declared::NEGATE { return (PREFIX, format!("-{}", self.term(x, PREFIX, true))) }
+                    if let [x, y] = args[..] {
+                        let (own, l, r) = powers(sign);
+                        let (x, y) = (self.term(x, l, true), self.term(y, r, true));
+                        return (own, format!("{x} {sign} {y}"))
+                    }
+                }
                 let head = self.term(head, ATOM, false);
                 // The proof that a measure goes down isn't written either.
                 let (head, args) = match self.a.itself.as_ref().filter(|_| !self.full).and_then(|own| own.written(self.a, &head, &args)) {
@@ -845,7 +882,9 @@ impl<'a> Printer<'a> {
 
     fn applied(&mut self, head: String, args: &[(E, bool)]) -> String {
         if args.is_empty() { return head }
-        let args: Vec<_> = args.iter().map(|&(x, known)| self.value(x, 0, known)).collect();
+        // Any proof in bars does as well as another. Whoever reads a statement again needs one that is found.
+        let hidden = |p: &Self, x| !p.full && !p.statement && !matches!(p.a.get(p.a.solved(x)), Meta(_)) && p.a.in_bars(p.m, x);
+        let args: Vec<_> = args.iter().map(|&(x, known)| if hidden(self, x) { "_".into() } else { self.value(x, 0, known) }).collect();
         format!("{head}({})", args.join(", "))
     }
 
@@ -1053,12 +1092,6 @@ impl<'a> Printer<'a> {
             if let Some(op) = found { return Some((op, vec![x, y])) }
         }
         if let [x] = args[..] && self.is(id, "std::core::bool", "Bool::not") && m.operator("!").is_none() { return Some(("!", vec![x])) }
-        // `x + y` of rationals computes to `radd(x, y)` where their field is known.
-        if args.len() <= 2 && let Some(name) = self.name(id) && let Some((op, n)) = match &*name {
-            "Rat::of_nat" => Some((declared::NUMERAL, 1)), "radd" => Some(("+", 2)), "rmul" => Some(("*", 2)), "rsub" => Some(("-", 2)), "rneg" => Some(("-", 1)),
-            "rLe" => Some(("<=", 2)), "rLt" => Some(("<", 2)), "rzero" => Some(("0", 0)), "rone" => Some(("1", 0)),
-            _ => None,
-        } && args.len() == n && m.is_taken("Rat::field") { return Some((op, args)) }
         if let [x, y] = args[..] && let Some(op) = [("div", "/", Binary::Div), ("mod", "%", Binary::Rem)].into_iter()
             .find(|x| self.is(id, "std::num::nat", x.0) && plain(x.2)) {
             return Some((op.1, vec![x, y]))
@@ -1069,7 +1102,12 @@ impl<'a> Printer<'a> {
                 "/" => Some(Binary::Div), "%" => Some(Binary::Rem), "<" => Some(Binary::Lt), "<=" => Some(Binary::Le),
                 _ => None,
             };
-            if kind.is_none_or(plain) && (kind.is_some() || m.operator(op).is_none()) { return Some((op, given)) }
+            // With everything shown, so is the proof that an inverse takes.
+            if kind.is_none_or(plain) && (kind.is_some() || m.operator(op).is_none()) && !(self.full && op == declared::INVERSE) {
+                if op == "+" && plain(Binary::Sub) && m.operator("-").is_none() && !self.subtracts(id)
+                    && let Some(("-", y)) = self.operation(given[1]) && let [y] = y[..] { return Some(("-", vec![given[0], y])) }
+                return Some((op, given))
+            }
         }
         let (class, field) = self.m.projection(id)?;
         let f = &m.families[&class];
@@ -1114,6 +1152,10 @@ impl<'a> Printer<'a> {
                 .chain(family.params.iter().map(|_| instance::Head::Any)).collect()).map(|x| x.0).filter(|&id| m.knows(id)).collect();
             for id in ids {
                 let Some((params, operands, term)) = self.method(id, class, field) else { continue };
+                // `rem := imod` leaves the operands out.
+                let taken = match symbol { "neg" | "count" | "[]" => operands, _ => operands.max(2) };
+                let Some(term) = self.with_operands(term, taken - operands) else { continue };
+                let operands = taken;
                 let (Global(head, _), args) = self.a.head_args(term) else { continue };
                 // One that only passes its operands on would be found everywhere.
                 if args.is_empty() { continue }
@@ -1121,19 +1163,83 @@ impl<'a> Printer<'a> {
                 found.entry(head).or_default().push(Meaning { symbol, params, operands, term });
             }
         }
+        // `x + y` of rationals computes to `radd(x, y)`, as the instance of their field says.
+        let mut classes: Vec<_> = m.families.iter().filter(|(_, f)| f.class).map(|(&id, f)| (id, f.params.len())).collect();
+        classes.sort_unstable();
+        for (class, params) in classes {
+            let mut ids: Vec<_> = m.instances.candidates(std::iter::once(instance::Head::Global(class))
+                .chain((0..params).map(|_| instance::Head::Any)).collect()).map(|x| x.0).filter(|&id| m.knows(id)).collect();
+            ids.sort_unstable();
+            for id in ids { self.declared_meanings(id, &mut found); }
+        }
         let found = Rc::new(found);
         self.meanings = Some(found.clone());
         found
     }
 
+    /// What an instance has for the operators that its class, or one that the
+    /// class extends, declares.
+    fn declared_meanings(&mut self, id: u32, found: &mut HashMap<u32, Vec<Meaning>>) {
+        let m = self.m;
+        let Some((params, body)) = self.instance_body(id) else { return };
+        let numbers = self.has_every_number(id);
+        let mut todo = vec![body];
+        while let Some(x) = todo.pop() {
+            let (Global(ctor, _), fields) = self.a.head_args(x) else { continue };
+            let Some(family) = m.built_by(ctor).and_then(|id| m.families.get(&id)).filter(|f| f.class) else { continue };
+            let Some(fields) = fields.get(family.params.len()..) else { continue };
+            todo.extend(fields);
+            for (op, field) in &family.operators {
+                let (Some((symbol, taken)), Some(&(mut term))) = (declared::shown(op), fields.get(*field)) else { continue };
+                if matches!(symbol, "0" | "1" | declared::NUMERAL) && !numbers { continue }
+                let mut operands = 0;
+                while let Lam(_, inner) = self.a.get(term) { term = inner; operands += 1; }
+                let Some(term) = self.with_operands(term, taken.saturating_sub(operands)) else { continue };
+                let (Global(head, _), args) = self.a.head_args(term) else { continue };
+                // The function has these operands last, and no others.
+                if operands > taken || args.len() < taken || m.projection(head).is_some() || m.arith_op(head).is_some()
+                    || !args[args.len() - taken..].iter().zip((0..taken as u32).rev()).all(|(&x, i)| self.a.get(x) == Var(i)) { continue }
+                found.entry(head).or_default().push(Meaning { symbol, params, operands: taken, term });
+            }
+        }
+    }
+
+    /// `f(x, y)`, for the `f` of an instance that leaves this many operands out.
+    fn with_operands(&mut self, f: E, count: usize) -> Option<E> {
+        let mut f = self.a.shift(f, count as u32).ok()?;
+        for i in (0..count as u32).rev() { f = self.a.put(Var(i)).and_then(|x| self.a.put(App(f, x))).ok()?; }
+        Some(f)
+    }
+
+    /// Whether numerals of any size stand for values of the type that this
+    /// instance is for. For words they don't, and a multiset has only `0`.
+    fn has_every_number(&mut self, id: u32) -> bool {
+        let m = self.m;
+        let Some(signature) = self.signature(id) else { return false };
+        let (Global(class, _), args) = self.a.head_args(signature.result) else { return false };
+        let Some(Global(carrier, _)) = args.first().map(|&t| self.a.head_of(t)) else { return false };
+        if !m.gives_operators(class).contains(&declared::NUMERAL) { return false }
+        let Some(literal) = m.library(operators::HOME, "Operator::Literal") else { return true };
+        let Some(limit) = m.families[&literal].projections.iter().position(|p| p == "limit") else { return true };
+        let ids: Vec<_> = m.candidates(vec![instance::Head::Global(literal), instance::Head::Global(carrier)]).iter().map(|x| x.0).collect();
+        // `None`, or `Some(most)`.
+        !ids.into_iter().any(|id| self.method(id, literal, limit).is_some_and(|(_, _, limit)| self.a.head_args(limit).1.len() == 2))
+    }
+
+    /// The body of an instance, and how many parameters it is under.
+    fn instance_body(&mut self, id: u32) -> Option<(usize, E)> {
+        let &body = self.m.definitions.get(id as usize)?.as_ref()?;
+        let ls = self.a.levels.list(vec![0; self.m.arity(id) as usize]).ok()?;
+        let mut body = self.a.import(self.m, body, ls, 0).ok()?;
+        let mut params = 0;
+        while let Lam(_, inner) = self.a.get(body) { body = inner; params += 1; }
+        Some((params, body))
+    }
+
     // The body of a method in an instance, under all its parameters.
     fn method(&mut self, id: u32, class: u32, field: usize) -> Option<(usize, usize, E)> {
         let m = self.m;
-        let &body = m.definitions.get(id as usize)?.as_ref()?;
-        let ls = self.a.levels.list(vec![0; m.arity(id) as usize]).ok()?;
-        let mut body = self.a.import(m, body, ls, 0).ok()?;
-        let mut params = 0;
-        while let Lam(_, inner) = self.a.get(body) { body = inner; params += 1; }
+        let (params, body) = self.instance_body(id)?;
         let (Global(ctor, _), fields) = self.a.head_args(body) else { return None };
         if m.built_by(ctor) != Some(class) { return None }
         let mut body = *fields.get(m.families[&class].params.len() + field)?;
@@ -1142,17 +1248,66 @@ impl<'a> Printer<'a> {
         Some((params, operands, body))
     }
 
+    /// `at` from the halves that were found: `p` for `p.fst` and `p.snd`, and `(i, j)`
+    /// for others if that is one of the `pairs` to write. False if they don't fit.
+    fn join_halves(&mut self, found: &mut [Option<E>], pairs: bool) -> bool {
+        let halves = std::mem::take(&mut self.halves);
+        for &(at, half, types, x) in &halves {
+            let other = halves.iter().find(|h| h.0 == at && h.1 != half).map(|h| h.3);
+            let whole = |el: &Self, x| match el.a.head_args(x) {
+                (Global(id, _), of) if let [_, _, p] = of[..] && let Some((family, half)) = el.m.projection(id)
+                    && Some(family) == el.m.library(PAIR, "Pair") => Some((p, half)),
+                _ => None,
+            };
+            let place = match (whole(self, x), other.map(|y| whole(self, y))) {
+                (Some((p, own)), None) if own == half => Some(p),
+                (Some((p, own)), Some(Some((q, _)))) if own == half && p == q => Some(p),
+                _ => None,
+            };
+            let place = match (place, other, self.m.library(PAIR, "Pair")) {
+                (Some(p), ..) => p,
+                (None, Some(y), Some(pair)) if pairs && types.iter().all(|&ty| self.a.is_closed(ty)) => {
+                    let given = if half == 0 { [types[0], types[1], x, y] } else { [types[0], types[1], y, x] };
+                    let ctor = self.m.families[&pair].first_ctor();
+                    let Ok(p) = self.a.put(Global(ctor, 0)).and_then(|f| self.a.apply(f, &given)) else { return false };
+                    p
+                }
+                _ => return false,
+            };
+            match found[at] {
+                Some(old) if !self.same(old, place) => return false,
+                _ => found[at] = Some(place),
+            }
+        }
+        true
+    }
+
     /// The symbol that an instance gives to this call, with its operands.
     fn meant(&mut self, t: E) -> Option<(&'static str, Vec<E>)> {
         let Global(id, _) = self.a.head_of(t) else { return None };
         let meanings = self.meanings();
         for x in meanings.get(&id)? {
             let mut found = vec![None; x.params + x.operands];
-            if !self.matches(x.term, t, &mut found) { continue }
-            let Some(given) = found.split_off(x.params).into_iter().collect() else { continue };
+            self.halves.clear();
+            if !self.matches_part(x.term, t, &mut found) { continue }
+            // Without the proof, nothing says that `xs[i]` could be written here.
+            let pairs = x.symbol == "[]" && x.operands == 3 && self.mentions(x.term, 0);
+            if !self.join_halves(&mut found, pairs) { continue }
+            let mut given = found.split_off(x.params);
+            // `xs[i]` can have a proof that is made of the one that the instance gets.
+            if x.symbol == "[]" && given.last() == Some(&None) { given.pop(); }
+            let Some(given) = given.into_iter().collect() else { continue };
             return Some((x.symbol, given))
         }
         None
+    }
+
+    /// Whether the type that this function gives has its own subtraction.
+    fn subtracts(&mut self, id: u32) -> bool {
+        let Some(ty) = self.signature(id).map(|s| self.a.head_of(s.result)) else { return false };
+        let meanings = self.meanings();
+        meanings.iter().any(|(&f, all)| all.iter().any(|x| x.symbol == "-" && x.operands == 2)
+            && self.signature(f).is_some_and(|s| self.a.head_of(s.result) == ty))
     }
 
     // `i`, for the number that `i` counts as.
@@ -1292,8 +1447,8 @@ impl<'a> Printer<'a> {
     /// `xs[i]`, if reading that gives the same term.
     fn element(&mut self, t: E) -> Option<(u8, String)> {
         let ("[]", given) = self.meant(t)? else { return None };
-        let [xs, i, proof] = given[..] else { return None };
-        if self.full || self.is_later(proof) || self.has_other_items(t, xs) { return None }
+        let [xs, i, ref proof @ ..] = given[..] else { return None };
+        if self.full || proof.iter().any(|&p| self.is_later(p)) || self.has_other_items(t, xs) { return None }
         let i = self.position(i).unwrap_or(i);
         let xs = self.term(xs, ATOM, false);
         // `A[i, j]` is `A[(i, j)]`.
@@ -1346,11 +1501,62 @@ impl<'a> Printer<'a> {
     /// Whether this is only a number, so that its text doesn't tell its type.
     fn is_number(&mut self, x: E) -> bool {
         matches!(self.a.get(x), Lit(_) | Big(_)) || self.word(x).is_some() || match self.operation(x) {
-            Some((declared::NUMERAL, args)) => matches!(self.a.get(args[0]), Lit(2..) | Big(_)),
-            Some(("-", args)) if let [x] = args[..] => self.is_number(x),
+            Some((declared::NUMERAL, args)) => !matches!(self.a.get(args[0]), Lit(0 | 1)),
+            Some(("+" | "-" | "*" | "/" | "%", args)) => args.iter().all(|&x| self.is_number(x)),
             Some((_, args)) => args.is_empty(),
-            None => false,
+            None => self.raised(x).is_some() || self.base(x).is_some_and(|x| self.is_number(x)),
         }
+    }
+
+    /// The `x` of `x ^ n`.
+    fn base(&mut self, t: E) -> Option<E> {
+        let (Global(id, _), args) = self.a.head_args(t) else { return None };
+        (self.m.symbol_of(id) == Some("^") && args.len() == self.signature(id)?.domains.len()).then(|| args[args.len() - 2])
+    }
+
+    /// The type of a number that is written without it.
+    fn float_type(&mut self, x: E) -> Option<String> {
+        if let Some(x) = self.base(x) { return self.float_type(x) }
+        let Some(ty) = self.type_of(x) else {
+            // The operands have the same type.
+            return self.operation(x)?.1.into_iter().find_map(|x| self.float_type(x))
+        };
+        Some(self.term(ty, 0, false))
+    }
+
+    /// Whether two sides are numbers, and one has a `↑`, so that nothing says what type they have.
+    fn both_float(&mut self, x: E, y: E) -> bool {
+        !self.full && self.is_number(x) && self.is_number(y) && (self.floats(x) || self.floats(y))
+    }
+
+    fn floats(&mut self, x: E) -> bool {
+        self.raised(x).is_some() || self.base(x).is_some_and(|x| self.floats(x)) || self.operation(x).is_some_and(|(_, args)| args.iter().any(|&x| self.floats(x)))
+    }
+
+    /// The `x` of `↑x`, from one step or from the shortest way of several.
+    fn raised(&mut self, t: E) -> Option<E> {
+        if self.full { return None }
+        // A number is written without it.
+        let number = |el: &Self, x| el.a.words(el.a.get(x)).is_some();
+        if let Some((declared::NUMERAL, args)) = self.operation(t) { return args.first().copied().filter(|&x| !number(self, x)) }
+        let (mut found, mut at, mut way) = (None, t, vec![]);
+        while let (Global(id, _), args) = self.a.head_args(at)
+            && (self.m.symbol_of(id) == Some(cast::UP) || self.m.whole_number() == Some(id)) {
+            let modes = self.m.modes.get(&id).map_or(&[][..], Vec::as_slice);
+            let slot = (0..args.len()).find(|&i| !modes.get(i).is_some_and(|p| matches!(p.mode, Mode::Implicit | Mode::Inst)))?;
+            if slot + 1 != args.len() || number(self, args[slot]) { break }
+            way.insert(0, id);
+            let (from, to) = self.m.step_of(id).ok()?;
+            // A function to every type of a class is for those that no other goes to.
+            if to == cast::Kind::Any && !args.first().is_some_and(|&t| matches!(self.a.head_of(t), Var(_))) { break }
+            let (_, to) = self.m.step_of(*way.last()?).ok()?;
+            // One step is always the way. Of several, only the shortest, and a
+            // `Nat` could have a way of its own.
+            if way.len() > 1 && (from == cast::Kind::Nat || self.m.ways(from, to) != [way.clone()]) { break }
+            at = args[slot];
+            found = Some(at);
+        }
+        found
     }
 
     // The number of a word that could be written as one.
@@ -1363,7 +1569,7 @@ impl<'a> Printer<'a> {
         (fits && self.m.library(operators::HOME, "Operator::Literal").is_some()).then(|| k1_arena::nat::decimal(&n))
     }
 
-    fn infix(&mut self, op: &str, args: &[E]) -> (u8, String) {
+    fn infix(&mut self, op: &str, args: &[E], known: bool) -> (u8, String) {
         match *args {
             // The proof that it has an inverse goes without saying.
             [x, _] if op == declared::INVERSE => (ATOM, format!("{}⁻¹", self.term(x, ATOM, false))),
@@ -1379,6 +1585,13 @@ impl<'a> Printer<'a> {
                 let count = matches!(op, "<<" | ">>");
                 let number = !count && self.is_number(x);
                 let y = if count { self.position(y).unwrap_or(y) } else { y };
+                if !count && self.both_float(x, y) {
+                    // Where a module links an operator to a class, only an operand tells the type.
+                    if !matches!(op, "<" | "<=" | "≈" | "∣") && self.m.operator(op).is_none() { return (own, format!("{} {op} {}", self.term(x, l, known), self.term(y, r, true))) }
+                    if let Some(ty) = self.float_type(x) {
+                        return (own, format!("({}: {ty}) {op} {}", self.term(x, 0, true), self.term(y, r, true)))
+                    }
+                }
                 let (x, y) = (self.term(x, l, number), self.term(y, r, !number));
                 (own, format!("{x} {op} {y}"))
             }
@@ -1628,16 +1841,22 @@ impl<'a> Printer<'a> {
         }
     }
 
+    /// Whether brackets mean this type: it is `List`, and its constructors go by their names.
+    fn is_list(&mut self, family: u32) -> bool {
+        let f = &self.m.families[&family];
+        f.owner == "List" && ["Nil", "Cons"].iter().all(|own| f.named_constructor(own)
+            .is_some_and(|id| self.m.spelling(id, own, false) == *own))
+    }
+
     fn list(&mut self, id: u32, args: &[E], known: bool) -> Option<(u8, String)> {
-        let f = &self.m.families[&self.m.built_by(id)?];
-        if f.owner != "List" || f.named_constructor("Cons") != Some(id) { return None }
-        let name = self.name(id)?;
-        if self.m.spelling(id, &name, false) != "Cons" { return None }
+        let family = self.m.built_by(id)?;
+        if !self.is_list(family) { return None }
+        // Alone it doesn't tell its type, as `Nil<A>` does.
+        if let [_] = args { return known.then(|| (ATOM, "[]".into())) }
         let [_, first, mut rest] = args[..] else { return None };
         let mut items = vec![first];
         while let Some([x, tail]) = self.constructed(rest, "List", "Cons").as_deref() { items.push(*x); rest = *tail; }
         let closed = self.constructed(rest, "List", "Nil").is_some();
-        if items.len() == 1 && !closed { return None }
         let mut parts = vec![];
         for (i, x) in items.into_iter().enumerate() {
             if self.left == 0 || self.max <= 16 && i == 8 { parts.push("…".into()); break }
@@ -1694,7 +1913,7 @@ impl<'a> Printer<'a> {
             && let Some((&base, params)) = of.split_last() && args.iter().enumerate().all(|(i, &x)| self.kept(family, params, i, x).is_some_and(|x| self.same(x, base)))
         {
             let scrutinee = self.term(base, 1, false);
-            let (pattern, body) = self.arm(head, &f.ctors[0], known);
+            let (pattern, body) = self.arm(head, &f.ctors[0], false, known);
             return (0, format!("match {scrutinee} {{ {pattern} => {body} }}"));
         }
         let head = self.lambda(head, false);
@@ -1702,11 +1921,11 @@ impl<'a> Printer<'a> {
     }
 
     /// Pattern and body of an arm, from the function that stands for it.
-    fn arm(&mut self, minor: E, shape: &nominal::Shape, known: bool) -> (String, String) {
-        self.case(minor, &shape.name, shape.fields, shape.children.len(), &shape.labels, known)
+    fn arm(&mut self, minor: E, shape: &nominal::Shape, list: bool, known: bool) -> (String, String) {
+        self.case(minor, (&shape.name, list), shape.fields, shape.children.len(), &shape.labels, known)
     }
 
-    fn case(&mut self, mut body: E, name: &str, fields: usize, results: usize, labels: &[String], known: bool) -> (String, String) {
+    fn case(&mut self, mut body: E, (name, list): (&str, bool), fields: usize, results: usize, labels: &[String], known: bool) -> (String, String) {
         let start = self.scope.len();
         let mut binders = vec![];
         while binders.len() < fields + results && let Lam(ty, inner) = self.a.get(body) {
@@ -1735,8 +1954,12 @@ impl<'a> Printer<'a> {
                 else { labels.get(i).filter(|l| *l != "_").cloned() };
             names.push(self.bind(hint.or(label), ty, used));
         }
-        let mut pattern = self.write(name);
-        if fields != 0 { pattern += &format!("({})", names[..fields].join(", ")) }
+        let mut pattern = match &names[..fields] {
+            [] if list => "[]".into(),
+            [x, rest] if list => format!("[{x}, ..{rest}]"),
+            [] => self.write(name),
+            fields => self.write(name) + &format!("({})", fields.join(", ")),
+        };
         if names[fields..].iter().any(|n| n != "_") { pattern += &format!(" with ({})", names[fields..].join(", ")) }
         let body = self.value(body, 0, known);
         self.scope.truncate(start);
@@ -1773,12 +1996,13 @@ impl<'a> Printer<'a> {
         {
             return (10, format!("{} + {}", self.term(base, 10, true), self.term(x, 11, true)));
         }
-        let arms = vec![(self.write("0"), self.value(base, 0, known)), self.case(step, "Succ", 1, 1, &[], known)];
+        let arms = vec![(self.write("0"), self.value(base, 0, known)), self.case(step, ("Succ", false), 1, 1, &[], known)];
         self.chosen(x, motive, 0, arms, &[])
     }
 
     fn recursor(&mut self, id: u32, args: &[E], known: bool) -> Option<(u8, String)> {
-        let f = self.m.families.get(self.m.recursors.get(&id)?)?;
+        let family = *self.m.recursors.get(&id)?;
+        let f = self.m.families.get(&family)?;
         if f.co || f.members != 1 { return None }
         let motive = f.params.len();
         let scrutinee = motive + 1 + f.ctors.len() + f.indices;
@@ -1789,7 +2013,8 @@ impl<'a> Printer<'a> {
             let arms = if first { [minors[0], minors[1]] } else { [minors[1], minors[0]] };
             if let Some(found) = self.conditional(x, args[motive], arms, rest, known) { return Some(found) }
         }
-        let arms = minors.iter().zip(&f.ctors).map(|(&minor, shape)| self.arm(minor, shape, known)).collect();
+        let list = self.is_list(family);
+        let arms = minors.iter().zip(&f.ctors).map(|(&minor, shape)| self.arm(minor, shape, list, known)).collect();
         Some(self.chosen(x, args[motive], f.indices, arms, rest))
     }
 
@@ -1879,12 +2104,31 @@ impl<'a> Printer<'a> {
     }
 
     fn matches(&mut self, pattern: E, t: E, found: &mut [Option<E>]) -> bool {
+        self.halves.clear();
+        self.matches_part(pattern, t, found) && self.join_halves(found, false)
+    }
+
+    /// `Squash::recover` up to its proof.
+    fn is_recovered(&self, f: E) -> bool {
+        matches!(self.a.head_args(f), (Global(id, _), args) if args.len() == 2 && Some(id) == self.m.library("std::core::bool", "Squash::recover"))
+    }
+
+    fn matches_part(&mut self, pattern: E, t: E, found: &mut [Option<E>]) -> bool {
         match (self.a.get(pattern), self.a.get(t)) {
             (Var(i), _) => {
                 let i = found.len() - 1 - i as usize;
                 match found[i] {
                     Some(old) => self.same(old, t),
                     None => { found[i] = Some(t); true }
+                }
+            }
+            // Half of a place in a matrix.
+            (App(f, x), _) if let Var(i) = self.a.get(x) && let (Global(id, _), of) = self.a.head_args(f) && let [a, b] = of[..]
+                && let Some((family, half)) = self.m.projection(id) && Some(family) == self.m.library(PAIR, "Pair") => {
+                let at = found.len() - 1 - i as usize;
+                match self.halves.iter().find(|h| (h.0, h.1) == (at, half)) {
+                    Some(&(.., old)) => self.same(old, t),
+                    None => { self.halves.push((at, half, [a, b], t)); true }
                 }
             }
             // The place of an index, whatever says what it counts.
@@ -1895,8 +2139,16 @@ impl<'a> Printer<'a> {
                 found[i] = Some(t);
                 true
             }
-            (App(f, x), App(g, y)) => self.matches(f, g, found) && self.matches(x, y, found),
-            (Succ(x), Succ(y)) => self.matches(x, y, found),
+            // Any proof in bars is as good as another, and so is one that comes out of them.
+            (App(f, x), App(g, y)) if self.a.call_takes_bars(self.m, f) => {
+                let recovered = self.is_recovered(f) && self.is_recovered(g);
+                if !recovered && !self.matches_part(f, g, found) { return false }
+                let before = found.to_vec();
+                if !self.matches_part(x, y, found) { found.copy_from_slice(&before); }
+                true
+            }
+            (App(f, x), App(g, y)) => self.matches_part(f, g, found) && self.matches_part(x, y, found),
+            (Succ(x), Succ(y)) => self.matches_part(x, y, found),
             (Global(i, _), Global(j, _)) => i == j,
             (x, y) => self.a.is_closed(pattern) && x == y,
         }

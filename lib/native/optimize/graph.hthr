@@ -256,7 +256,7 @@ namespace Native {
             }
         }
 
-        theorem empty_holds(p: Property, vals: Table<Value>): Holds(p, Table::empty(), vals, Graph::empty(p)) { Holds::mk(Refl(), |n, c, q| Option::none_ne_some(c, q)(_)) }
+        theorem empty_holds(p: Property, vals: Table<Value>): Holds(p, Table::empty(), vals, Graph::empty(p)) { Holds::mk(Refl(), |n, c, q| nothing_there(n, c, q, _)) }
 
         theorem edited_holds(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n: Nat, f: Class(p) → Class(p), good: (c: Class(p)) → ClassIs(p, g, vals, n, c) → ClassIs(p, g, vals, n, f(c)), o: Option<Class(p)>): Table::get(G.classes, n) == o → Holds(p, g, vals, Graph::edited(p, G, n, o, f)) {
             match o {

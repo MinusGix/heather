@@ -10,7 +10,7 @@ struct Dyadic {
 
 fn dscale(m: Int, n: Nat) → Int { imul(m, OfNat(pow(2, n))) }
 
-fn drat(d: Dyadic) → Rat { Rat::mk(dscale(d.mant, pos_part(d.exp)), Nat::pred(pow(2, neg_part(d.exp)))) }
+fn drat as ↑(d: Dyadic) → Rat { Rat::mk(dscale(d.mant, pos_part(d.exp)), Nat::pred(pow(2, neg_part(d.exp)))) }
 
 fn dSame(a, b: Dyadic) → Sort { rSame(drat(a), drat(b)) }
 
@@ -18,7 +18,7 @@ fn dLe(a, b: Dyadic) → Sort { rLe(drat(a), drat(b)) }
 
 fn dLt(a, b: Dyadic) → Sort { rLt(drat(a), drat(b)) }
 
-fn dofInt(n: Int) → Dyadic { Dyadic::mk(n, OfNat(0)) }
+fn dofInt as ↑(n: Int) → Dyadic { Dyadic::mk(n, OfNat(0)) }
 
 fn dzero() → Dyadic { dofInt(OfNat(0)) }
 

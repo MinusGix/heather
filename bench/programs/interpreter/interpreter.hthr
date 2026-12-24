@@ -7,6 +7,7 @@ fn interpreter(code: List<u32>, registers: List<u64>, n, steps: u64, fits: n.toN
     let mut r = Buffer::mk(registers, all);
     let mut at: u64 = 0;
     let mut left = steps;
+    // workaround: [[loop-with-two-tests-and-many-arms]]. Without the `decreases`, Heather looks for it too long.
     while at < n && 0 < left decreases left.toNat() {
         let i = code[at];
         let what: u8 = i.resize(8);

@@ -1,0 +1,364 @@
+// **`Step_right`: the new program does what the old one does, or it runs out.**
+import self::starting;
+
+namespace Native {
+    namespace Owning {
+        namespace InHeap {
+            // # The start of a routine
+            theorem sent_in_blocks(good: Bool, us: List<Ty>): (takes: List<Bool>) → (blocks: List<Option<Nat>>) → (c: Nat) → Places::has(sent_blocks(good, us)(takes, blocks), c) == true → Places::has(there_are(blocks), c) == true {
+                match us {
+                    Nil => |_, _, _, no| impossible_tf(no.symm),
+                    Cons(u, us) with (ih) => |takes, blocks, c, in_| {
+                        let takes2 = Places::Short::tail(takes);
+                        match e: is_block(u) {
+                            false => ih(takes2, blocks, c, (mapped(|xs: List<Nat>| Places::has(xs, c), sent_plain(good, u, us, takes, blocks, e))).symm.trans(in_)),
+                            true => match blocks generalizing (in_) {
+                                Nil => impossible_tf(in_.symm.trans(mapped(|b: Bool| Places::has(on_side(b, Nil, sent_blocks(good, us)(takes2, Nil)), c), e))),
+                                Cons(b, blocks) => {
+                                    have in2: Places::has(also_at(good, Places::at_or(takes, false)(0), b, sent_blocks(good, us)(takes2, blocks)), c) == true = (mapped(|xs: List<Nat>| Places::has(xs, c), sent_block(good, u, us, takes, b, blocks, e))).symm.trans(in_);
+                                    match b generalizing (in2) {
+                                        None => ih(takes2, blocks, c, in2),
+                                        Some(at_) => match in_also(same_bit(good, Places::at_or(takes, false)(0)), at_, sent_blocks(good, us)(takes2, blocks), c, in2) {
+                                            Inl(here) => (mapped(Places::has(Cons(at_, there_are(blocks))), here.snd)).trans(has_cons_here(at_, there_are(blocks))),
+                                            Inr(later) => also_in(true, at_, there_are(blocks), c, ih(takes2, blocks, c, later))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            fn nothing → Table<Value> { Table::empty() }
+
+            theorem start_size(a, b, c: Nat): 0 + a + b + c == a + b + c { by omega }
+
+            theorem start_in_step<X>(C: Heap_code, H: Heap_is::<X>(C), was: Contents(), m: X, holds: H.Holds(m, was), takes: List<Bool>, zs, new: List<Value>, blocks: List<Option<Nat>>, k: Kept(was, zs, new, blocks), apart: Sent_apart(sent_blocks(true, types(zs))(takes, blocks), sent_blocks(false, types(zs))(takes, blocks))): In_step_with(C, H, was, sent_blocks(true, types(zs))(takes, blocks), at_start(C, types(zs), takes), Table::push_all(zs)(nothing), Table::push_all(append(H.steady, append(H.moving(m), new)))(nothing), m, new_names(zs)(masked(zs)(takes, blocks), 0), was) {
+                let given = sent_blocks(true, types(zs))(takes, blocks);
+                let bl = masked(zs)(takes, blocks);
+                let who = new_names(zs)(bl, 0);
+                let mv = H.moving(m);
+                let first = len(C.steady);
+                let heap = len(C.moving);
+                let now0 = Now::mk(first + heap, Outline::from_on(first, heap), Nil, Nil, |_| Where::here(0), Nil, Nil, 0);
+                let t1 = Table::push_all(H.steady)(nothing);
+                let t2 = Table::push_all(mv)(t1);
+                let t3 = Table::push_all(new)(t2);
+                let t = Table::push_all(append(H.steady, append(mv, new)))(nothing);
+                have t_is: t3 == t = ((push_append(H.steady, append(mv, new))(nothing)).trans(push_append(mv, new)(t1))).symm;
+                have long1: len(H.steady) == first = (types_long(H.steady)).symm.trans(mapped(|us: List<Ty>| len(us), H.steady_types));
+                have size1: t1.size == first = (size_all(H.steady)(nothing)).trans(long1);
+                have size2: t2.size == first + heap = (size_all(mv)(t1)).trans((mapped(|n: Nat| n + len(mv), size1)).trans(mapped(|n: Nat| first + n, moving_long(H, m))));
+                have eq: there_are(bl) == given = masked_sent(k)(takes);
+                have in_given: (c: Nat) → Places::has(there_are(bl), c) == Places::has(given, c) = |c| mapped(|xs: List<Nat>| Places::has(xs, c), eq);
+                let g23 = grows_all(new)(t2);
+                let steady_ = vals_grow(g23, _)(_, vals_grow(grows_all(mv)(t1), _)(_, (mapped(|n: Nat| vals_at(t1, Outline::from_on(0, n)), long1)).symm.trans(newest_all(H.steady)(nothing))));
+                let heap_ = vals_grow(g23, _)(_, (mapped(|n: Nat| vals_at(t2, Outline::from_on(n, heap)), size1)).symm.trans((mapped(|n: Nat| vals_at(t2, Outline::from_on(t1.size, n)), moving_long(H, m))).symm.trans(newest_all(mv)(t1))));
+                have tidy: Tidy(was, given, who, was) = Tidy::mk(|c, no, _| (match e: who(c) {
+                    None => Refl(),
+                    Some(v) => impossible_tf((names_in(zs)(bl, 0, c, v, e)).symm.trans((in_given(c)).trans(no)))
+                }, Refl()), |c, named| match e: who(c) {
+                    None => false_elim(named(e)),
+                    Some(v) => kept_lies(k, c)(sent_in_blocks(true, types(zs))(takes, blocks, c, (in_given(c)).symm.trans(names_in(zs)(bl, 0, c, v, e))))
+                }, |c, there| match e: Places::has(given, c) {
+                    true => Inl(masked_named(k)(takes, 0, c, (in_given(c)).trans(e))),
+                    false => Inr((Refl(), there))
+                });
+                have start: Coming(C, H, was, given, now0, nothing, t3, m, who, was, zs, new, bl) = Coming::mk(holds, tidy, (size_all(new)(t2)).trans(mapped(|n: Nat| n + len(new), size2)), steady_, heap_, from_on_long(_, _), (mapped(|n: Nat| vals_at(t3, Outline::from_on(n, len(new))), size2)).symm.trans(newest_all(new)(t2)),
+                    |v, x, no| nothing_there::<Value>(v, x, no, _), |c, v, has_| Inr(has_), |c, v, is| is, carry(|xs: List<Nat>| NoDup(xs), given, there_are(bl), eq.symm, apart.fst), |k, n, no| Option::none_ne_some(n, no, _), |v, no| impossible_tf(no.symm), |v, no| impossible_tf(no.symm));
+                carry(|t: Table<Value>| In_step_with(C, H, was, given, at_start(C, types(zs), takes), Table::push_all(zs)(nothing), t, m, who, was), _, _, t_is, come_in_right(k)(takes, now0, nothing, start, |c, in_| not_so(_, |both| impossible_tf(in_.symm.trans(apart.snd(c, both))))))
+            }
+
+            // # Code that the step doesn't change
+            theorem set_changes(o: Native::Op, rest: Bool): may_change(o, rest) == false → Pair<rest == false, (v: Vals(native::op::Native::takes(o))) → (n: Nat) → asks_here(o)(v)(n) → Empty> {
+                match o {
+                    owning(o) => match o {
+                        take_block(_) => |no| impossible_tf(no),
+                        write_block(_) => |no| impossible_tf(no),
+                        _ => |is| (is, |_, _, no| no)
+                    },
+                    _ => |is| (is, |_, _, no| no)
+                }
+            }
+
+            theorem no_plan(o: Option<List<Bool>>): Option::is_some(o) == false → o == None {
+                match o {
+                    None => |_| Refl(),
+                    Some(_) => |no| impossible_tf(no)
+                }
+            }
+
+            // It calls only routines that are as they were, so it does the same.
+            theorem still_goes(D0, D: Does(), plans: Plans(), same_: (f: Native::Routine) → plans(f.name) == None → (v: Vals(f.params)) → (x: Left(f.ways)) → D0(f, v, x) → D(f, v, x), outs: Ways(), ts: Scope(), c: Code(outs, ts)): changes(plans, outs, ts, c) == false → (e: Env(ts)) → (r: Left(outs)) → Native::Goes(D0, outs, ts, c)(e, r) → Native::Goes(D, outs, ts, c)(e, r) {
+                match c {
+                    jump(_, _, _, _, _) => |_, e, r, h| h,
+                    set(outs, ts, o, xs, _) with (rest) => |no, e, r, h| (h.fst, rest((set_changes(o, _)(no)).fst, _, r, h.snd)),
+                    branch(outs, ts, c, _, _) with (yes, no) => |none, e, r| {
+                        let b = both_false(_, _, none);
+                        taken_maps(_, _, _, _, _, _, Refl(), yes(b.fst, e, r), no(b.snd, e, r))
+                    },
+                    block(outs, ts, us, _, _) with (first, then) => |none, e, r, h| {
+                        let b = both_false(_, _, none);
+                        ⟨h.witness, (first(b.fst, e, h.witness, h.proof.fst), after_same(h.witness, _, _, r, |v| then(b.snd, push_vals(us)(ts, e, v), r))(h.proof.snd))⟩
+                    },
+                    repeat(outs, ts, us, begin_, _) with (body) => |none, e, r, h| {
+                        let b = both_false(_, _, none);
+                        rounds_same(_, _, |s, x| body(b.snd, push_vals(us)(ts, e, s), x), _, r, h)
+                    },
+                    call(outs, ts, f, xs, ls) => |none, e, r, h| ⟨h.witness, (same_(f, no_plan(_)(none), _, h.witness, h.proof.fst), h.proof.snd)⟩
+                }
+            }
+
+            theorem taken_none(b: Bool, { p, q: Sort }, f: p → Empty, g: q → Empty): Taken(b, p, q) → Empty {
+                match b {
+                    true => f,
+                    false => g
+                }
+            }
+
+            theorem never_asks(D: Does(), C: Comes(), plans: Plans(), quiet: (f: Native::Routine) → plans(f.name) == None → (v: Vals(f.params)) → (n: Nat) → (w: Outside()) → C(f, v, n, w) → Empty, outs: Ways(), ts: Scope(), c: Code(outs, ts)): changes(plans, outs, ts, c) == false → (e: Env(ts)) → (n: Nat) → (w: Outside()) → Asks(D, C, outs, ts, c)(e, n, w) → Empty {
+                match c {
+                    jump(_, _, _, _, _) => |_, _, _, _, no| no,
+                    set(outs, ts, o, xs, _) with (rest) => |no, e, n, w, a| {
+                        let b = set_changes(o, _)(no);
+                        match a {
+                            Inl(here) => b.snd(_, n, here.fst),
+                            Inr(later) => rest(b.fst, _, n, w, later.snd)
+                        }
+                    },
+                    branch(outs, ts, c, _, _) with (yes, no) => |none, e, n, w| {
+                        let b = both_false(_, _, none);
+                        taken_none(Native::look(e, c), yes(b.fst, e, n, w), no(b.snd, e, n, w))
+                    },
+                    block(outs, ts, us, _, _) with (first, then) => |none, e, n, w, a| {
+                        let b = both_false(_, _, none);
+                        match a {
+                            Inl(in_) => first(b.fst, e, n, w, in_),
+                            Inr(later) => then(b.snd, push_vals(us)(ts, e, later.witness), n, w, later.proof.snd)
+                        }
+                    },
+                    repeat(outs, ts, us, _, _) with (body) => |none, e, n, w, a| {
+                        let b = both_false(_, _, none);
+                        body(b.snd, push_vals(us)(ts, e, a.witness), n, w, a.proof.snd)
+                    },
+                    call(_, _, f, _, _) => |none, e, n, w, a| quiet(f, no_plan(_)(none), _, n, a.witness, a.proof.fst)
+                }
+            }
+
+            // # Routines without a plan, for calls that go so deep
+            struct Same_there(p, q: Program(), plans: Plans(), depth: Nat) {
+                same_: (f: Native::Routine) → plans(f.name) == None → (v: Vals(f.params)) → (x: Left(f.ways)) → RunsTo(p, depth)(f, v, x) → Returns(q)(f, v, x),
+                quiet: (f: Native::Routine) → plans(f.name) == None → (v: Vals(f.params)) → (n: Nat) → (w: Outside()) → Asks_to(p, depth)(f, v, n, w) → Empty
+            }
+
+            // What the step made of the code `c`, for a routine with this plan.
+            theorem made_plain({ C: Heap_code }, { q: Program() }, { plans: Plans() }, { f: Native::Routine }, { c: Code(f.ways, Table::of_list(f.params)) }, plan: Option<List<Bool>>, none: plan == None): New_code(C, q, plans, f, c, plan) → Pair<q(f) == Some(c), changes(plans, f.ways, Table::of_list(f.params), c) == false> {
+                match plan {
+                    None => |h| h,
+                    Some(_) => |_| Option::none_ne_some(_, none.symm, _)
+                }
+            }
+
+            theorem given_runs(p, q: Program(), f: Native::Routine, q_none: q(f) == None, v: Vals(f.params), x: Left(f.ways), h: Gives(f, given(f), v, x)): Returns(q)(f, v, x) { ⟨1, carry(|b: Option<Code(f.ways, Table::of_list(f.params))>| RunsOnce(RunsTo(q, 0), f, b, v, x), _, _, q_none.symm, h)⟩ }
+
+            theorem gives_some(f: Native::Routine, d: Option<Vals(f.params) → Left(f.ways)>, v: Vals(f.params), x: Left(f.ways)): Gives(f, d, v, x) → Option::IsSome(d) {
+                match d {
+                    None => |no| false_elim(no),
+                    Some(_) => |_| ()
+                }
+            }
+
+            theorem same_there(C: Heap_code, p, q: Program(), plans: Plans(), step_: Step_of(C, p, q, plans), depth: Nat): Same_there(p, q, plans, depth) {
+                match depth {
+                    Zero => Same_there::mk(|_, _, _, _, no| false_elim(no), |_, _, _, _, _, no| no),
+                    Succ(d) with (ih) => Same_there::mk(|f, none, v, x| {
+                        have by_side: (b: Option<Code(f.ways, Table::of_list(f.params))>) → p(f) == b → RunsOnce(RunsTo(p, d), f, b, v, x) → Returns(q)(f, v, x) = |b| match b {
+                            None => |is, h| given_runs(p, q, f, (step_.outside_(f, is, gives_some(f, given(f), v, x, h))).snd, v, x, h),
+                            Some(c) => |is, h| {
+                                let made = made_plain(plans(f.name), none)(step_.code_(f, c, is));
+                                returns_right(q, f, c, made.fst, v, x, still_goes(RunsTo(p, d), Returns(q), plans, ih.same_, f.ways, Table::of_list(f.params), c)(made.snd, start(f.params, v), x, h))
+                            }
+                        };
+                        by_side(p(f), Refl())
+                    }, |f, none, v, n, w| {
+                        have by_side: (b: Option<Code(f.ways, Table::of_list(f.params))>) → p(f) == b → Asks_once(RunsTo(p, d), Asks_to(p, d), f, b, v, n, w) → Empty = |b| match b {
+                            None => |_, no| no,
+                            Some(c) => |is, h| never_asks(RunsTo(p, d), Asks_to(p, d), plans, ih.quiet, f.ways, Table::of_list(f.params), c)((made_plain(plans(f.name), none)(step_.code_(f, c, is))).snd, start(f.params, v), n, w, h)
+                        };
+                        by_side(p(f), Refl())
+                    })
+                }
+            }
+
+            // # A list of values as the arguments of a routine
+            theorem typed_vals(vs: List<Value>): Exists<Vals(types(vs))>(|v| listed(types(vs))(v) == vs) {
+                match vs {
+                    Nil => ⟨(), Refl()⟩,
+                    Cons(z, vs) with (ih) => match z {
+                        mk(u, x) => ⟨(x, ih.witness), mapped(|vs: List<Value>| Cons(Value::mk(u, x), vs), ih.proof)⟩
+                    }
+                }
+            }
+
+            theorem vals_of(us: List<Ty>, vs: List<Value>, is: types(vs) == us): Exists<Vals(us)>(|v| listed(us)(v) == vs) { carry(|us: List<Ty>| Exists<Vals(us)>(|v| listed(us)(v) == vs), _, _, is, typed_vals(vs)) }
+
+            theorem kept_types({ bs: Contents() }, { zs, new: List<Value> }, { blocks: List<Option<Nat>> }, k: Kept(bs, zs, new, blocks)): types(new) == flat(types(zs)) {
+                match k {
+                    none => Refl(),
+                    same_value(z, old, new, _, plain, _) with (ih) => (mapped(|us: List<Ty>| Cons(z.ty, us), ih)).trans((mapped(|b: Bool| on_side(b, append([w64_, w64_], flat(types(old))), Cons(z.ty, flat(types(old)))), plain)).symm),
+                    block(_, _, _, _, _, _, _, _, _, _) with (ih) => mapped(|us: List<Ty>| Cons(w64_, Cons(w64_, us)), ih),
+                    no_places(_, _, _, _, _) with (ih) => mapped(|us: List<Ty>| Cons(w64_, Cons(w64_, us)), ih)
+                }
+            }
+
+            theorem types_append(xs, ys: List<Value>): types(append(xs, ys)) == append(types(xs), types(ys)) {
+                match xs {
+                    Nil => Refl(),
+                    Cons(x, _) with (ih) => mapped(|us: List<Ty>| Cons(x.ty, us), ih)
+                }
+            }
+
+            // # The labels of a routine are its ways
+            fn top → Label { Label::mk(Nil, None) }
+
+            theorem top_label(ways: Ways()): (l: Nat) → label_at(map(ways, |_| top()), l) == top() {
+                match ways {
+                    Nil => |_| Refl(),
+                    Cons(_, _) with (ih) => |l| match l {
+                        Zero => Refl(),
+                        Succ(l) => ih(l)
+                    }
+                }
+            }
+
+            theorem top_long(ways: Ways()): len(map(ways, |_| top())) == len(ways) {
+                match ways {
+                    Nil => Refl(),
+                    Cons(_, _) with (ih) => mapped(|n: Nat| Succ(n), ih)
+                }
+            }
+
+            theorem top_fits(vals, t: Table<Value>): Label_fits(top(), vals, t) { Label_fits::mk(|v, no| impossible_tf(no.symm), |h, no| Option::none_ne_some(h, no, _)) }
+
+            // # What the step did
+            struct Made(C: Heap_code, q: Program(), plans: Plans(), f: Native::Routine, takes: List<Bool>, c: Code(f.ways, Table::of_list(f.params))) {
+                raw: Raw,
+                placed: place(C, plans, things_of(f.params), f.ways, Table::of_list(f.params), c)(map(f.ways, |_| top()), at_start(C, f.params, takes)) == Out::ok(raw),
+                code_: Code((routine_with(C, f)).ways, Table::of_list((routine_with(C, f)).params)),
+                typed_: typed(raw)((routine_with(C, f)).ways, Table::of_list((routine_with(C, f)).params)) == Some(code_),
+                found: q(routine_with(C, f)) == Some(code_)
+            }
+
+            theorem code_in_ok(o: Out, r: Raw): code_in(o) == Some(r) → o == Out::ok(r) {
+                match o {
+                    no(_) => |no| Option::none_ne_some(r, no, _),
+                    ok(_) => |is| mapped(|r: Raw| Out::ok(r), Option::some_inj(_, _, is))
+                }
+            }
+
+            theorem side_ok(b: Bool, o: Out, w: Refused, r: Raw): on_side(b, o, Out::no(w)) == Out::ok(r) → o == Out::ok(r) {
+                match b {
+                    true => |is| is,
+                    false => |no| out_no(no, _)
+                }
+            }
+
+            theorem made({ C: Heap_code }, { q: Program() }, { plans: Plans() }, { f: Native::Routine }, { c: Code(f.ways, Table::of_list(f.params)) }, plan: Option<List<Bool>>, takes: List<Bool>, some: plan == Some(takes)): New_code(C, q, plans, f, c, plan) → Made(C, q, plans, f, takes, c) {
+                match plan {
+                    None => |_| Option::none_ne_some(takes, some, _),
+                    Some(ts) => |h| {
+                        let h2 = carry(|ts: List<Bool>| New_code(C, q, plans, f, c, Some(ts)), _, _, Option::some_inj(_, _, some), h);
+                        let r = Option::bind_split(_, _, _, h2.proof.fst);
+                        Made::mk(r.witness, side_ok(_, _, _, _)(code_in_ok(_, _)(r.proof.left)), h2.witness, r.proof.right, h2.proof.snd)
+                    }
+                }
+            }
+
+            // # One routine
+            // The new routine does what the code without types does.
+            theorem new_does<X>(C: Heap_code, q: Program(), plans: Plans(), H: Heap_is::<X>(C), f: Native::Routine, takes: List<Bool>, c: Code(f.ways, Table::of_list(f.params)), d: Made(C, q, plans, f, takes, c), m: X, new: List<Value>, types_: types(new) == flat(f.params), k: Nat, ys: List<Value>, goes: Raw_goes(Returns(q), d.raw)(Table::push_all(append(H.steady, append(H.moving(m), new)))(nothing), k, ys)): Does_so(Returns(q), routine_with(C, f), append(H.steady, append(H.moving(m), new)), k, ys) {
+                let g = routine_with(C, f);
+                let vs = append(H.steady, append(H.moving(m), new));
+                have all_types: types(vs) == g.params = (types_append(H.steady, append(H.moving(m), new))).trans((mapped(|us: List<Ty>| append(us, types(append(H.moving(m), new))), H.steady_types)).trans(mapped(|us: List<Ty>| append(C.steady, us), (types_append(H.moving(m), new)).trans((mapped(|us: List<Ty>| append(us, types(new)), H.moving_types(m))).trans(mapped(|us: List<Ty>| append(C.moving, us), types_))))));
+                let v = vals_of(g.params, vs, all_types);
+                have env: Table::push_all(vs)(nothing) == (start(g.params, v.witness)).vals = (mapped(|vs: List<Value>| Table::push_all(vs)(nothing), v.proof.symm)).trans((pushed_vals(g.params)(Table::empty(), no_values(), v.witness)).symm);
+                let r = typed_goes(Returns(q), d.raw)(g.ways, Table::of_list(g.params), d.code_, d.typed_, start(g.params, v.witness), k, ys, carry(|t: Table<Value>| Raw_goes(Returns(q), d.raw)(t, k, ys), _, _, env, goes));
+                ⟨v.witness, ⟨r.witness, ((v.proof, r.proof.fst), returns_right(q, g, d.code_, d.found, v.witness, r.witness, r.proof.snd))⟩⟩
+            }
+
+            theorem routine_right<X>(C: Heap_code, p, q: Program(), plans: Plans(), K: In_code::<X>(C, Returns(q)), step_: Step_of(C, p, q, plans), depth: Nat, calls: Calls_right(C, Returns(q), K, RunsTo(p, depth), Asks_to(p, depth), plans), f: Native::Routine, takes: List<Bool>, c: Code(f.ways, Table::of_list(f.params)), d: Made(C, q, plans, f, takes, c), v: Vals(f.params), gets: Gets_there(f.ways, Native::Goes(RunsTo(p, depth), f.ways, Table::of_list(f.params), c)(start(f.params, v)), Asks(RunsTo(p, depth), Asks_to(p, depth), f.ways, Table::of_list(f.params), c)(start(f.params, v))), m: X, was: Contents(), holds: K.is_.Holds(m, was), new: List<Value>, blocks: List<Option<Nat>>, k: Kept(was, listed(f.params)(v), new, blocks), apart: Sent_apart(sent_blocks(true, f.params)(takes, blocks), sent_blocks(false, f.params)(takes, blocks))):
+                Or<Exists<Left(f.ways)>(|x| Pair<Native::Goes(RunsTo(p, depth), f.ways, Table::of_list(f.params), c)(start(f.params, v), x), Came_back(C, Returns(q), K.is_, f, m, was, sent_blocks(true, f.params)(takes, blocks), new, x)>), Ran_out(C, Returns(q), K, Asks(RunsTo(p, depth), Asks_to(p, depth), f.ways, Table::of_list(f.params), c)(start(f.params, v)), f, m, was, sent_blocks(true, f.params)(takes, blocks), new)>
+            {
+                let H = K.is_;
+                let us = f.params;
+                let ts = Table::of_list(us);
+                let zs = listed(us)(v);
+                let e = start(us, v);
+                let sent = sent_blocks(true, us)(takes, blocks);
+                let there = same_there(C, p, q, plans, step_, depth);
+                let A = Around::mk(K, was, sent, RunsTo(p, depth), Asks_to(p, depth), runs_one_way(p, depth), runs_few(p, depth), plans, calls, there.same_, there.quiet, things_of(us));
+                let t = Table::push_all(append(H.steady, append(H.moving(m), new)))(nothing);
+                have ty: types(zs) == us = types_listed(us)(v);
+                let who = new_names(zs)(masked(zs)(takes, blocks), 0);
+                let s0 = start_in_step(C, H, was, m, holds, takes, zs, new, blocks, k, carry(|us: List<Ty>| Sent_apart(sent_blocks(true, us)(takes, blocks), sent_blocks(false, us)(takes, blocks)), _, _, ty.symm, apart));
+                let s1 = carry(|us: List<Ty>| In_step_with(C, H, was, sent_blocks(true, us)(takes, blocks), at_start(C, us, takes), Table::push_all(zs)(nothing), t, m, who, was), _, _, ty, s0);
+                let s = (carry(|vals: Table<Value>| In_step_with(C, H, was, sent, at_start(C, us, takes), vals, t, m, who, was), _, _, (pushed_vals(us)(Table::empty(), no_values(), v)).symm, s1)).s;
+                let ls = map(f.ways, |_| top());
+                have fits: Labels_fit(ls, e.vals, t) = |l| carry(|to: Label| Label_fits(to, e.vals, t), _, _, (top_label(f.ways)(l)).symm, top_fits(e.vals, t));
+                let run = all_right(A, f.ways, ts, c)(ls, top_long(f.ways), at_start(C, us, takes), d.raw, d.placed, e, t, m, s, fits, gets);
+                have does_: Does_so(Returns(q), routine_with(C, f), append(H.steady, append(H.moving(m), new)), run.k, run.ys) = new_does(C, q, plans, H, f, takes, c, d, m, new, (kept_types(k)).trans(mapped(flat, ty)), run.k, run.ys, run.goes);
+                match run.is_ {
+                    Inl(left) => {
+                        let x = left.witness;
+                        let eq = left.proof.snd.proof.fst;
+                        let h = carry(|to: Label| Handed(C, H, was, sent, at_start(C, us, takes), t, s.who, s.bs, to, left.proof.snd.witness, run.ys), _, _, top_label(f.ways)(run.k), left.proof.snd.proof.snd);
+                        have way: run.k == (returned(f.ways)(x)).fst = (mapped(|r: Pair<Nat, List<Value>>| r.fst, eq)).symm;
+                        have with_: (returned(f.ways)(x)).snd == left.proof.snd.witness = mapped(|r: Pair<Nat, List<Value>>| r.snd, eq);
+                        have rest: Rest_stays(was, h.after, sent, there_are(h.blocks)) = Rest_stays::mk(|c, no, there| {
+                            let x = h.theirs(c, no, there);
+                            (x.fst.snd, x.snd)
+                        }, |c, there| match h.no_more(c, there) {
+                            Inl(named) => match n: h.names(c) {
+                                None => false_elim(named(n)),
+                                Some(v) => impossible_tf((h.from(c, v, n)).fst.symm)
+                            },
+                            Inr(x) => x
+                        });
+                        let did = carry(|ys: List<Value>| Does_so(Returns(q), routine_with(C, f), append(H.steady, append(H.moving(m), new)), (returned(f.ways)(x)).fst, ys), _, _, h.heap, carry(|k: Nat| Does_so(Returns(q), routine_with(C, f), append(H.steady, append(H.moving(m), new)), k, run.ys), _, _, way, does_));
+                        Inl(⟨x, (left.proof.fst, Came_back::mk(h.m, h.after, h.holds, h.new, h.blocks, did, carry(|zs: List<Value>| Kept(h.after, zs, h.new, h.blocks), _, _, with_.symm, h.kept), h.apart, rest))⟩)
+                    },
+                    Inr(out) => {
+                        let o = out.snd.proof.proof.snd;
+                        let did = carry(|ys: List<Value>| Does_so(Returns(q), routine_with(C, f), append(H.steady, append(H.moving(m), new)), len(f.ways), ys), _, _, o.is_, carry(|k: Nat| Does_so(Returns(q), routine_with(C, f), append(H.steady, append(H.moving(m), new)), k, run.ys), _, _, out.fst.trans(top_long(f.ways)), does_));
+                        Inr(Ran_out::mk(out.snd.witness, out.snd.proof.witness, out.snd.proof.proof.fst, o.m, o.why, o.after, o.holds, o.things, o.then, did, o.stays))
+                    }
+                }
+            }
+
+            // # Any depth
+            theorem calls_right<X>(C: Heap_code, p, q: Program(), plans: Plans(), K: In_code::<X>(C, Returns(q)), step_: Step_of(C, p, q, plans), depth: Nat): Calls_right(C, Returns(q), K, RunsTo(p, depth), Asks_to(p, depth), plans) {
+                match depth {
+                    Zero => |f, takes, _, v, gets, _, _, _, _, _, _, _| match gets {
+                        Inl(no) => false_elim(no.proof),
+                        Inr(no) => false_elim(no.proof.proof.snd)
+                    },
+                    Succ(d) with (calls) => |f, takes, plan, v, gets, m, was, holds, new, blocks, k, apart| {
+                        let sent = sent_blocks(true, f.params)(takes, blocks);
+                        have by_side: (b: Option<Code(f.ways, Table::of_list(f.params))>) → p(f) == b → Or<Exists<Left(f.ways)>(|x| RunsOnce(RunsTo(p, d), f, b, v, x)), Exists<Nat>(|n| Exists<Outside()>(|w| Pair<pow(2, 64) <= n, Asks_once(RunsTo(p, d), Asks_to(p, d), f, b, v, n, w)>))> → Or<Exists<Left(f.ways)>(|x| Pair<RunsOnce(RunsTo(p, d), f, b, v, x), Came_back(C, Returns(q), K.is_, f, m, was, sent, new, x)>), Ran_out(C, Returns(q), K, Asks_once(RunsTo(p, d), Asks_to(p, d), f, b, v), f, m, was, sent, new)> = |b| match b {
+                            None => |is, gets| match gets {
+                                Inl(x) => Option::none_ne_some(takes, (step_.outside_(f, is, gives_some(f, given(f), v, x.witness, x.proof))).fst.symm.trans(plan), _),
+                                Inr(no) => false_elim(no.proof.proof.snd)
+                            },
+                            Some(c) => |is, gets| routine_right(C, p, q, plans, K, step_, d, calls, f, takes, c, made(plans(f.name), takes, plan)(step_.code_(f, c, is)), v, gets, m, was, holds, new, blocks, k, apart)
+                        };
+                        by_side(p(f), Refl(), gets)
+                    }
+                }
+            }
+
+            // **The new program does what the old one does, or it runs out.**
+            theorem step_right<X>(C: Heap_code, p, q: Program(), plans: Plans(), K: In_code::<X>(C, Returns(q)), step_: Step_of(C, p, q, plans)): Step_right(C, p, q, plans, K, step_) { |depth, f, takes, plan, v, gets, m, was, holds, new, blocks, k, apart| calls_right(C, p, q, plans, K, step_, depth)(f, takes, plan, v, gets, m, was, holds, new, blocks, k, apart) }
+        }
+    }
+}

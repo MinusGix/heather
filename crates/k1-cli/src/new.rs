@@ -10,8 +10,8 @@ import std::tactic::bv_decide;
 // What it means to add up a list. Like everything on u64, it wraps around at 2^64.
 fn total(xs: List<u64>) → u64 {
     match xs {
-        Nil => 0,
-        Cons(x, rest) => x + total(rest),
+        [] => 0,
+        [x, ..rest] => x + total(rest),
     }
 }
 

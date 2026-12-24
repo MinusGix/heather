@@ -5,131 +5,88 @@ Status: counting questions and rounds is built, in [lib/std/cost](../../lib/std/
 ## In short
 
 - **What a function returns says nothing about its work.** So its cost can't be a function of the function. This is a theorem, see §1.
-- **What is counted is lent.** A sort is given the comparison, `merge_sort(&mut before, xs)`, and calls it. A program lends one that only compares. A theorem
-  lends one that also counts. It is the same `merge_sort` both times.
-- **Loops are counted from outside.** A `while` in `f` is a value, `f::loop`. How many rounds it makes and what they cost are functions of that value, so the program stays as it is.
+- **A program isn't written for being counted.** It says `if xs[m] < key`. What is counted stands beside it.
+- **A loop is counted from outside.** A `while` in `f` is a value, `f::loop`. How many rounds it makes and what they cost are functions of that value.
+- **A function that calls itself has a second one beside it.** `merge_sort::comparisons` has the branches of `merge_sort`, and gives a number in place of the list. Today a person writes it. [Heather should](counting-design.md).
 - **No effects, no second kind of function, and no change to the language.**
-- **What this can't see:** work that is neither lent nor in a loop. So it isn't the running time. That comes from the compiler's own language ([below](#is-that-the-real-complexity)), for ordinary functions with nothing handed in.
+- **What this can't see:** work that nobody counts. So it isn't the running time. That comes from the compiler's own language ([below](#is-that-the-real-complexity)), for ordinary functions too.
 
 | Proved about the function that one runs | |
 | --- | --- |
-| [merge sort](../../lib/std/cost/merge_sort.hthr) | the result is sorted, has the same elements, and takes at most `n * ⌈log₂ n⌉` comparisons |
-| [binary search](../../lib/std/cost/binary_search.hthr) | what is in the list is found, with at most `log₂ n + 1` comparisons |
-| [a growing vector](../../lib/std/cost/growing_vector.hthr) | `n` pushes copy fewer than `2 * n` elements |
+| [merge sort](../../lib/std/cost/merge_sort.hthr) | the result is sorted, has the same elements, equal keys keep their order, and it compares at most `n * ⌈log₂ n⌉` times |
+| [binary search](../../lib/std/cost/lower_bound.hthr) | it finds the place in at most `log₂ n + 1` rounds, with one comparison each, and [no method needs fewer](../../lib/std/cost/methods.hthr) |
+| [a growing vector](../../lib/std/cost/growing_vector.hthr) | `n` pushes copy at most `2 * n` elements |
 | [a binary counter](../../lib/std/cost/binary_counter.hthr) | counting to `n` flips fewer than `2 * n` bits |
 | [Euclid's algorithm](../../lib/std/cost/euclid.hthr) | at most as many rounds as the two numbers have binary digits together |
 | [union-find](../../lib/std/cost/union_find.hthr) | `find` climbs at most `log₂ n` steps |
 
 ## One example, from beginning to end
 
-This is about computational complexity: "binary search asks at most `log₂ n + 1` questions". The search from step 3 on, its example and its theorem are in [binary_search.hthr](../../lib/std/cost/binary_search.hthr). The plain search of step 1 is only here, to compare.
+This is about computational complexity: "binary search makes at most `log₂ n + 1` comparisons". All of it is in [lower_bound.hthr](../../lib/std/cost/lower_bound.hthr), for any kind of number. Here the places are counted in ℕ.
 
-**1. The program that everybody would write.** `search(xs, key)` says where `key` belongs in a sorted list. `low` is where the part begins that is left, and `size` is how long it is.
-The proofs that each place is inside are left out here:
+**1. The program that everybody would write.** It gives the first place in a sorted list whose element isn't below `key`:
 
 ```heather
-fn search(xs: List<ℕ>, key: ℕ) → ℕ { search_from(xs, key, 0, len(xs)) }
-
-fn search_from(xs: List<ℕ>, key, low, size: ℕ) → ℕ decreases size {
-    match size {
-        0 => low,
-        more + 1 => {
-            let half = more / 2;
-            let middle = low + half;
-            if xs[middle] < key { search_from(xs, key, middle + 1, more - half) } else { search_from(xs, key, low, half) }
-        },
+fn lower_bound<A: Compare>(xs: List<A>, key: A) → ℕ {
+    let mut lo := 0;
+    let mut hi := len(xs);
+    while lo < hi && hi <= len(xs) {
+        let m := lo + (hi - lo) / 2;
+        if xs[m] < key { lo := m + 1; } else { hi := m; }
     }
+    lo
 }
 ```
 
-**2. Why one can't just count its comparisons.** One would like to write `cost(search) <= …`. But a function in Heather is what it computes, and nothing else. Take a search that asks each question twice:
+The test says `hi <= len(xs)` only until Heather finds for itself what a loop keeps ([question 429](../tactics/proofs-that-follow-the-program-design.md#10-questions)). [plain_search.hthr](../../examples/loops-sketch/plain_search.hthr) is this program on ℕ alone.
+
+**2. Why one can't write `cost(lower_bound)`.** A function in Heather is what it computes, and nothing else. Take a search that compares twice:
 
 ```heather
-let first = xs[middle] < key;
-let second = xs[middle] < key;
+let first := xs[m] < key;
+let second := xs[m] < key;
 if second { … } else { … }
 ```
 
 A `let` leaves no trace, so this search is *equal* to the one above, by `Refl()`, and `cost` would have to give both the same number (§1 below has the proof).
-The number of questions has to be something that the program *does*, so that one can see it from outside.
 
-**3. The one change.** `xs[middle] < key` is asked of somebody, who is handed in:
+**3. The loop is a value.** `lower_bound::loop(xs, key)` has the step from one pair `(lo, hi)` to the next. Two loops can compute the same and be different values. So one can ask a loop how it works, and `Loop::round_count` does.
+For 11 among the first eight primes it is 3:
 
-```heather
-if before.call((xs[middle], key)) { … } else { … }
-```
-
-`before: &mut F` is lent to the search. `before.call((a, b))` answers whether `a` goes before `b`, and may change `before`. Rust's `sort_by(|a, b| …)` is the same idea. `F` is any type that can answer, an `Operation`.
-
-**4. Who is handed in.** There are two for everyday use:
-
-| | What it holds | What a call does |
+| Left | Compares 11 with | Goes on |
 | --- | --- | --- |
-| `Plain { does: f }` | a function | answers `f(a, b)`, and stays as it is |
-| `Counting { does: other, calls: 0 }` | another operation, and a number | passes the question on to `other`, and adds 1 to the number |
+| 2 3 5 7 11 13 17 19 | 11, not below | on the left |
+| 2 3 5 7 | 5, below | on the right |
+| 7 | 7, below | on the right |
+| nothing | | the place is 4, after 3 rounds |
 
-A program hands in the first. Whoever wants to know how many questions there were hands in the second:
-
-```heather
-let less = λ(p: Pair<ℕ, ℕ>) => leb(p.fst + 1, p.snd);      // `leb` is `<=` with the answer `true` or `false`
-let mut before = Counting { does: Plain { does: less }, calls: 0 };
-let place = search(&mut before, [2, 3, 5, 7, 11, 13, 17, 19], 11);
-place             // 4
-before.calls      // 3
-```
-
-**5. What happens.** The search asks, and the counter goes up. The search knows nothing of it:
-
-| Left | Question | Answer | `before.calls` |
-| --- | --- | --- | ---: |
-| 2 3 5 7 11 13 17 19 | is 7 before 11? | yes | 1 |
-| 11 13 17 19 | is 13 before 11? | no | 2 |
-| 11 | is 11 before 11? | no | 3 |
-| nothing | | it belongs at place 4 | 3 |
-
-**6. The theorem for every list.** `width(n)` is the number of binary digits of `n`. That is `n.log2() + 1`, except that 0 has none. For the counter it says
+**4. The theorem for every list.** `width(n)` is the number of binary digits of `n`. That is `n.log2() + 1`, except that 0 has none.
 
 ```heather
-before.calls <= width(len(xs))        // 8 numbers: at most 4. A million: at most 20
+theorem lower_bound_rounds(xs: List<A>, key: A): Loop::round_count(lower_bound::loop(xs, key), (0, len(xs))) <= width(len(xs))
 ```
 
-It is proved for *everything* that can be handed in, with a price for each question. `spent` reads off how much it has used so far, and `meter` is the proof that one call uses at most `price`:
+Eight numbers take at most 4 rounds, and a million at most 20.
 
-```heather
-theorem search_cost(meter: Meter(spent, λ _ => price), …): {
-    let was = before;
-    let _ = search(&mut before, xs, key);
-    spent(before) <= spent(was) + K.of_nat(width(len(xs))) * price
-}
-```
+**5. The proof,** in one sentence: a round leaves at most half, and half of a number has one binary digit less.
 
-`K` is what one pays with, such as whole numbers or fractions of a second, and `K.of_nat` turns a natural number into one of those. With a counter, `spent` is `calls` and the price is 1. With a clock, `spent` is the time, and the price is the longest that a question takes.
+**6. That it is right** is a theorem of its own about the same program, `lower_bound_finds`: before the place all are smaller than `key`, and from there on none is.
 
-**7. The proof,** in one sentence: a question costs at most `price`, then at most half is left, and half of a number has one binary digit less.
+**7. What it can't see.** That a round compares once is something that one reads in the program. If a round also copied the list, the number of rounds wouldn't show it. What the machine does is a question for the compiler's own language (§6).
 
-**8. Why this is about the program that one runs.** It is one function, `search`, for both. It can't find out what it was handed, so it asks the same questions. For merge sort that is a theorem too: with a counter around it, it returns the same list (`merge_sort_counted`).
-
-**9. What it can't see.** Only what is handed in is counted. If the search also copied the list each time, `calls` wouldn't show it. Rounds of a `while` can be counted without handing in anything (§3), and what the machine does needs the compiler's own language (§6).
-
-**The other ways, for this example:**
-
-| | One would write | The weak point |
-| --- | --- | --- |
-| §4, a second function | `search::cost(xs, key)`, made by Heather from the text of `search`. The program in step 1 stays as it is | the theorem is about `search::cost`. That it counts what `search` does is a matter of trust in whoever makes it. As a tool that writes step 3 from step 1, with a proof that they belong together, it would be good to have |
-| §5, steps in the type | `fn search(…) → Steps<ℕ>`, and `step(1);` before each question | whoever calls it has `Steps` in the type too, so there are two versions of everything |
-| §6, count the machine's work | `Cost(model, code(search), …) <= 9 * width(n) + 4`, say | the numbers change with every compiler. It sees everything, and isn't built |
+**A function that calls itself** has no loop to ask. For merge sort see §4.
 
 ## Is that the real complexity?
 
 Minus, 2026-12-24: "you need a really rather generic implementation to measure it properly. The idea however is neat. And, fundamentally is this the 'real' complexity or something else? [...] Should we instead define it via IR? [...] It works but seems hard to apply to real code."
 
-**It isn't the running time.** The search above shows it. It works on a `List`, and `xs[middle]` in a linked list has to walk there from the front. So it asks 20 questions about a million elements, and as written it would take between one and nineteen million steps. The theorem is true and says nothing about that.
+**It isn't the running time.** The search above shows it. It works on a `List`, and `xs[m]` in a linked list has to walk there from the front. So it makes 20 comparisons in a million elements, and as written it would take between one and nineteen million steps. The theorem is true and says nothing about that.
 
 Three different things are called complexity:
 
 | | What it is | Good for |
 | --- | --- | --- |
-| **Questions asked** | how often a method uses what it was handed | "no sort can do with fewer than `log₂(n!)` comparisons", or how often a program reads from a disk |
+| **Questions asked** | how often a method compares, copies or reads | "no sort can do with fewer than `log₂(n!)` comparisons", or how often a program reads from a disk |
 | **Operations done** | what the compiled program does: each operation, test and jump, with a price | what a textbook means by "it runs in `O(log n)`", with the constant |
 | **Nanoseconds** | what a processor takes, with its caches and its guesses | measured, in the [race](../../bench/README.md). A theorem can only be about a model of a processor |
 
@@ -242,7 +199,7 @@ Until then one [asks for the number with arguments of one's own](../../lib/std/c
 **What it can't do.** A function that isn't compiled has no running time. That is most of the library today: everything on ℕ and on linked lists. I think that is honest, because whether `xs[i]` is one step depends on how `xs` is kept. For such functions there are only the rounds of their loops and the calls of what they are handed. Functions that call themselves
 need a recurrence, which can be made from the code as in §4, and there with a proof.
 
-**What becomes of `lib/std/cost`?** Rounds, sums, recurrences and growth are needed either way. `Operation` stays for claims of the first kind, and for programs that are handed something anyway, such as a sort with the caller's own comparison. No other code is rewritten to have one. A plain `sort(xs)` is then simply a plain sort.
+**What becomes of `lib/std/cost`?** Rounds, sums, recurrences and growth are needed either way. No code is written differently to be counted. A plain `sort(xs)` is simply a plain sort.
 
 ## Several cost models
 
@@ -347,12 +304,12 @@ Its time is inferred as `3 * n + 1`, for the code as it is read, and after today
 - *True and misleading:* **on words everything is O(1).** `n` is below 2⁶⁴, so insertion sort never takes more than `(13 * 2 ^ 64 + 8) * 2 ^ 64 + 1`. That is a constant, and [`sort_constant`](../../lib/std/cost/native/examples.hthr) proves it. "There is a `c`" is true of each program on words that always ends, with any growth one likes.
 - *When the compiler changes:* `gauss` goes from `O(n)` to `O(1)`, and nobody touched the method.
 
-**Candidate 2: operations that are lent.** This is what [§2](#2-lending-what-is-counted) has. The program doesn't compare, it asks what it is lent.
+**Candidate 2: what the program does as it is written,** its rounds and its comparisons, as in [§3](#3-loops-counted-from-outside) and [§4](#4-a-function-beside-the-program).
 
-- *What the theorem says:* [`search`](../../lib/std/cost/binary_search.hthr) asks at most `log₂ n + 1` times, for lists of any length, any type and anything that compares. A sum that is lent its `+` calls it `n` times. The formula is another program, and has another theorem.
-- *What a person writes:* one more parameter, and the proof of the recurrence. For `search` that is about 50 lines.
-- *True and misleading:* **what isn't lent isn't counted.** `search` takes a `List`, and in a linked list `xs[middle]` walks past `middle` elements. So it asks 20 questions about a million elements, and walks past a million of them or more. The theorem is right, and silent about it. If reading matters, one lends reading too.
-- *When the compiler changes:* nothing. It doesn't know what it was lent, so it can't replace `n` calls with a formula.
+- *What the theorem says:* [`lower_bound`](../../lib/std/cost/lower_bound.hthr) makes at most `log₂ n + 1` rounds, for lists of any length and of anything that can be compared. The loop in `gauss` makes `n` rounds. The formula is another program, and has another theorem.
+- *What a person writes:* the proof of the recurrence. For `lower_bound` that is 20 lines.
+- *True and misleading:* **what isn't counted isn't mentioned.** `lower_bound` takes a `List`, and in a linked list `xs[m]` walks past `m` elements. So it compares 20 times in a million elements, and walks past a million of them or more. The theorem is right, and silent about it.
+- *When the compiler changes:* nothing.
 
 **Candidate 3: methods as values.** A small language with two words, *done* and *ask*, in [methods.hthr](../../lib/std/cost/methods.hthr):
 
@@ -364,14 +321,14 @@ inductive Method<Q, A, R> {
 ```
 
 - *What the theorem says:* what no other can say, something about **every** method. `search_needs`: whoever finds the place of each key among `n` elements needs `log₂ n + 1` questions for some key, rounded down. So nobody finds a better way than binary search.
-- *What a person writes:* the method a second time, as a value (10 lines), and that the program is this method (40 lines).
-- *True and misleading:* **the method may not be the program.** "They return the same" isn't enough, by the trap of [§1](#1-the-problem). But for a program with a lent operation it is enough: `search_is_halves` says that they are equal for *everything* that one lends, so also for what writes down each question. And the questions are chosen: a hash table asks another one, and is faster.
+- *What a person writes:* the method a second time, as a value (10 lines), and that the program is this method (50 lines).
+- *True and misleading:* **the method may not be the program.** "They return the same" isn't enough, by the trap of [§1](#1-the-problem). `lower_bound_is_halves` says more: the same place, and exactly one round for each question. And the questions are chosen: a hash table asks another one, and is faster.
 - *When the compiler changes:* nothing.
 
 **Recommended (question 194): separate them,** and don't derive one from the other.
 
 - *The guard* is `time_le`, about compiled code. It is one line for most loops, and says the number. If the optimizer finds a formula, it gets better, and should.
-- *The method* is counted with lent operations. That is built, no compiler is in it, and it holds for lists of any length.
+- *The method* is counted as it is written, by its rounds and comparisons. That is built, no compiler is in it, and it holds for lists of any length.
 - *Methods as values* only where one wants to say that nothing better exists.
 - `BigO` of a computed number is a short way to read it, and never the only thing that is claimed.
 
@@ -391,7 +348,7 @@ Each has a recommendation, and `operations` does it that way today, where it can
 - *(a)* ℕ gets no price at all. *Recommended.* Today a function on ℕ isn't compiled. If it is one day, `+` on ℕ is a loop over words, and has a theorem about its time like every function that is called.
 - *(b)* A price of 1. It would be the first operation that costs less than it does.
 
-With lent operations one can choose: `Meter(spent, price)` has a price that may look at the numbers.
+A count that stands beside the program can choose: `Loop::work` has a price that may look at the numbers.
 
 **197. What do `n` words of new memory cost?** A table with a million places, for ten entries: is that ten steps or a million?
 
@@ -417,84 +374,67 @@ After the optimizer there may be no call left, and the time is another one. Work
 
 ### One program for every kind of number
 
-[`lower_bound`](../../lib/std/cost/lower_bound.hthr) is binary search, written once for any kind of number `N`. It finds the first place in a sorted list whose element doesn't go before `key`:
+[`lower_bound`](../../lib/std/cost/lower_bound.hthr) is written once for any kind of number `N`:
 
 ```heather
-fn lower_bound<N: Natural, A, F: Operation<Pair<A, A>, Bool>>(before: &mut F, xs: List<A>, n: N, key: A, fits: n.toNat() <= len(xs)) → N {
-    let mut lo: N = 0;
-    let mut hi = n;
+fn lower_bound<N: Natural, A: Compare>(xs: List<A>, key: A) → N {
+    let n: N := N.of(len(xs));
+    let mut lo: N := 0;
+    let mut hi := n;
     while lo < hi && hi <= n {
-        let m = lo + (hi - lo) / 2;
-        if before.call((xs[m], key)) { lo := m + 1; } else { hi := m; }
-    }
-    lo
-}
-```
-
-All three things come out of it:
-
-| Lend it | With `N` | What one gets |
-| --- | --- | --- |
-| the comparison of two words | `u64` | [the same object file](../../crates/k1-cli/tests/objects.rs) as from the search written for `u64`, byte for byte, and [the same bound](../../lib/std/cost/native/lower_bound.hthr) on its time, `9 * (log₂ n + 1) + 3` |
-| a comparison that counts | ℕ | at most `log₂ n + 1` questions for each `n`, so it is `O(log n)`, and here that says something. The same theorem at `u64` says "at most 64" |
-| anything that compares | any `N` | one proof that it finds the place |
-
-**What a kind of number is.** `Natural<N>` ([natural.hthr](../../lib/std/num/natural.hthr)) has the operations, `toNat` and one more number, `limit`: 2⁶⁴ for `u64`, and 0 for ℕ. A word is the remainder by its limit, and `n % 0` is `n`. So one law is true of both:
-`(x + y).toNat() = (x.toNat() + y.toNat()) % N.limit`. `omega` knows this, and works with an `N` as with a word. `Fits<N>(n)` says that `N` has the number `n`.
-
-**What it costs:**
-
-- *The program* has a longer first line, and `0` has to say that it is an `N`.
-- *The proof* has one theorem more, `middle`: what is true of `lo + (hi - lo) / 2` as a number in ℕ. All that follows is about ℕ, and doesn't know that there are words. Without `middle` it works too, but `omega` then takes three times as long as with words, since each fact has the case "or there is a limit".
-- *The caller* on words needs an operation that remembers nothing, four lines. A function can't be lent to compiled code yet.
-- *Compiling* takes no longer: 4.4 seconds and 3.7.
-
-**Where it wouldn't help.** `checksum` adds up words and *wants* them to wrap. A hash or a random number is about 64 bits, and means nothing in ℕ. Such a program has one kind of number.
-
-What a kind of number must have showed on the way: the numbers up to 255. In a word of one bit, 2 is 0, and then the middle of 0 and 1 is outside of the list.
-
-**Minus read it on 2026-12-24,** and it isn't the way to write algorithms: "`F: Operation<A...>`.... blink blink, what is this? (I'm concerned about how we're writing algorithms because we want to ensure things are elegant in code and able to be reasoned about rather than an arcane embedding)". And: "Why is le and less two functions, why aren't they typeclasses, is less just le but decidable why not decidable typeclass".
-
-It should read like this, and [does so already](../../examples/loops-sketch/plain_search.hthr):
-
-```heather
-fn lower_bound<A: Compare>(xs: List<A>, key: A) → ℕ {
-    let mut lo := 0;
-    let mut hi := len(xs);
-    while lo < hi {                               // today also `&& hi <= len(xs)`, see below
-        let m := (lo + hi) / 2;
+        let m := lo + (hi - lo) / 2;
         if xs[m] < key { lo := m + 1; } else { hi := m; }
     }
     lo
 }
 ```
 
-What is in the way, one thing for each oddity of the file:
+| `N` | What one gets |
+| --- | --- |
+| `u64` | [the same object file](../../crates/k1-cli/tests/objects.rs) as from the search written for `u64`, byte for byte, and [a bound](../../lib/std/cost/native/lower_bound.hthr) on its time |
+| ℕ | at most `log₂ n + 1` rounds for each `n`, so it is `O(log n)`, and here that says something. The same theorem at `u64` says "at most 64" |
+| any | one proof that it finds the place |
 
-| In the file | Why it is there | What would take it away |
-| --- | --- | --- |
-| `F: Operation<…>`, `before.call(…)` | so that questions can be counted. A program should not know that somebody counts | `Loop::round_count` counts the rounds from outside, and each round asks once. For recursive programs such as a sort: a second version that counts, made by Heather and tied to the first by a theorem |
-| `le` and `less` as arguments, `Comparison` | the order isn't that of the type, and `less` has to run while `le` is for proofs | the class `Compare`: an order in which one can find out. Another order, such as people by age, is a key: `λ p => p.age` |
-| `N: Natural` and `n` beside `xs` | so that the machine counts with words, and ℕ gives the growth | nothing has to: it is one way to say it. `n` beside `xs` can go, with `xs.len()` as an `N` where it fits |
-| `hi <= n` in the test | `omega` has no other way to know it | a loop that says what it keeps |
-| `nth(xs, i) = Some(x)` in place of `xs[i]` | `xs[i]` has the proof of `i < len(xs)` inside, and two such proofs count as different | [[any-two-proofs-in-bars]] |
-| `now.snd.fst`, `either_branch` | the state of a loop has no names, and a goal shows the `if` of the program with other proofs in it | tuples with names, and how goals are shown |
+**What a kind of number is.** `Natural<N>` ([natural.hthr](../../lib/std/num/natural.hthr)) has the operations, `toNat` and one more number, `limit`: 2⁶⁴ for `u64`, and 0 for ℕ. A word is the remainder by its limit, and `n % 0` is `n`. So one law is true of both:
+`(x + y).toNat() = (x.toNat() + y.toNat()) % N.limit`. `omega` knows this, and works with an `N` as with a word. `Fits<N>(n)` says that `N` has the number `n`.
 
-**What stays, after a second look** (Minus, the same day):
+**What it costs:**
 
-- **`Natural` is good:** "being generic over numbers is fine! […] effectively a possibly bounded natural type is neat. Whether to use it literally everywhere is a more complex question". So an algorithm that is used on words *and* where its growth matters takes an `N: Natural`, as this search does. Others say `ℕ` or `u64`.
-- **ℕ that the compiler keeps in a word** is the other way, "but that is also troublesome". The trouble is in the numbers in between: `lo` and `hi` are at most `len(xs)`, but `lo + hi` need not fit in a word. If it is built, a program never becomes slower in silence: it is refused, with the sum that may not fit.
-  Minus, later that day: "Feels a bit magic but also is neat and something that is valuable. Though we ideally avoid overrelying on it". So it is planned small: for the variables inside a
-  function, and only counts and places; signatures and fields say their type; the report shows what was done and why; and the library doesn't rely on it.
-- **`Operation` is a good class with an odd name,** and it doesn't belong into a search. It is what Rust calls `FnMut`: something that one can call, and that may remember something. `Callable<X, Y>` says that.
+- *The program* has `N` in its first line, and `0` and the length have to say that they are an `N`.
+- *The proof* has one theorem more, `middle`: what is true of `lo + (hi - lo) / 2` as a number in ℕ. All that follows is about ℕ, and doesn't know that there are words. Without `middle` it works too, but `omega` then takes three times as long as with words, since each fact has the case "or there is a limit".
+- *The theorem* asks for `Fits<N>(len(xs))`. The program doesn't: with `u8` and 300 elements it searches the first 44, and the theorem says nothing.
+- *In the model that counts operations* a round takes 10 at `u64`, and 9 if it is written for `u32`: `x < y` of `Compare` is "not `y <= x`". The optimizer turns the comparison around, so the machine code is the same.
 
-**203. Which programs should be written like this?** *Answered on 2026-12-24: where it helps, and not everywhere. See above. What follows is the question as it was.*
+**Where it wouldn't help.** `checksum` adds up words and *wants* them to wrap. A hash or a random number is about 64 bits, and means nothing in ℕ. Such a program has one kind of number.
 
-- *(a)* Those that count places or rounds: searches, heaps, union-find, hash tables and vectors. *Recommended.* Binary search exists twice today, on ℕ for the proof and on words for the code, and nothing says that the two do the same.
-- *(b)* Everything that works on numbers. Then arithmetic on words has a parameter that is always `u64`.
-- *(c)* None but this one. ℕ for theorems, words for code.
+What a kind of number must have showed on the way: the numbers up to 255. In a word of one bit, 2 is 0, and then the middle of 0 and 1 is outside of the list.
 
-With (a), the next step is small: [binary_search.hthr](../../lib/std/cost/binary_search.hthr) and [the search in the compiler's examples](../../lib/native/examples/buffers.hthr) go, and this one takes their place.
+**Minus, 2026-12-24,** about the first version, whose comparison was lent to it: "`F: Operation<A...>`.... blink blink, what is this? (I'm concerned about how we're writing algorithms because we want to ensure things are elegant in code and able to be reasoned about rather than an arcane embedding)". And about `N`: "being generic
+over numbers is fine! [...] Though not everything needs to be generic over the number type [...] effectively a possibly bounded natural type is neat". That version is gone (§2). What was in the way then, and what still is:
+
+| Then | Now |
+| --- | --- |
+| `F: Operation<…>`, `before.call(…)` | gone. Rounds are counted from outside |
+| `le` and `less` as arguments | gone. The class `Compare` is an order in which one can find out |
+| `n` beside `xs`, with a proof that it is right | gone. `N.of(len(xs))` is never more than `len(xs)`, whatever the limit, and `omega` knows it |
+| `nth(xs, i) = Some(x)` in place of `xs[i]` | gone. A theorem about `xs[m]` takes the proof that `m` is inside as an argument, so it is about any such proof |
+| `now.snd.fst` | gone. The state of a loop has the names of its variables, `now.lo` and `now.hi` |
+| `either_branch(_, λ then => …, …)` | gone. `if less: _ { … } else { … }` takes the next test from the goal, so the proof has the shape of the program |
+| `hi <= n` in the test | still there. Heather is to find what a loop keeps ([question 429](../tactics/proofs-that-follow-the-program-design.md#10-questions)), and then it goes |
+
+This is the round of the loop in the proof that the place is right:
+
+```heather
+?round := λ now more known => {
+    let mid := middle(now.lo, now.hi, more.left);
+    if less: _ { known.above(sorted, mid, less) } else { known.below(sorted, mid, less) }
+};
+```
+
+**203. Which programs are written like this?** Answered: where it helps, and not everywhere. An algorithm that is used on words and whose growth matters gets `N`. Others say ℕ or `u64`.
+
+**The other way,** ℕ in the source that the compiler keeps in a word, "is also troublesome" (Minus, the same day). The trouble is in the numbers in between: `lo` and `hi` are at most `len(xs)`, but `lo + hi` need not fit. [Which numbers of this search can be too large](../native/representations-design.md#ℕ-in-the-source-a-word-in-the-machine-what-binary-search-shows), and what proves that they aren't, stands there.
+Minus, later that day: "Feels a bit magic but also is neat and something that is valuable. Though we ideally avoid overrelying on it". It waits. If it is built, then small: for the variables inside a function, and only counts and places. Signatures and fields say their type, the report shows what was done and why, and the library doesn't rely on it.
 
 ## 1. The problem
 
@@ -508,128 +448,40 @@ theorem same: once = twice { Refl() }
 `twice` does twice the work. But as functions the two are equal, and Heather sees that by looking. So `cost(once) = cost(twice)`, whatever `cost` is. The memory design met
 the same trap ([§4 there](../native/memory-design.md#4-traps)): two equal functions can need different amounts of room.
 
-There are four ways out. One can make the work part of what the function does (§2), describe it with a second function (§4), put it into the result's type (§5),
+There are four ways out. One can make the work part of what the function does (§2), ask a loop (§3) or describe it with a second function (§4), put it into the result's type (§5),
 or ask the code and not the function (§6). I followed merge sort, binary search and the growing vector through each.
 
-## 2. Lending what is counted
+## 2. Lending what is counted: tried, and given up
 
-If `slow` is lent, a call may change it:
-
-```heather
-fn once<F: Operation<ℕ, ℕ>>(slow: &mut F, x: ℕ) → ℕ { let y = slow.call(x); y + y }
-fn twice<F: Operation<ℕ, ℕ>>(slow: &mut F, x: ℕ) → ℕ { let y = slow.call(x); let z = slow.call(x); y + z }
-```
-
-Now they are different functions. If one lends them a counter, it says 1 after the first and 2 after the second. An `Operation` is anything that takes an `X`, gives a `Y` and
-may remember that it did. There are two everyday ones, and a program can have its own:
+The first version of this library handed the comparison to the program, as something that may remember its calls:
 
 ```heather
-class Operation<F, X, Y> { call: &mut F → X → Y }
-
-struct Plain<X, Y> { does: X → Y }              // calls the function, and stays as it is
-struct Counting<F> { does: F, calls: ℕ }        // hands the call on to `does`, and adds 1
-```
-
-### Merge sort, all the way
-
-This is the program. `before.call((y, x))` asks whether `y` goes before `x`:
-
-```heather
-fn merge<A, F: Operation<Pair<A, A>, Bool>>(before: &mut F, xs, ys: List<A>) → List<A> decreases len(xs) + len(ys) {
-    match xs {
-        Nil => ys,
-        Cons(x, more) => match ys {
-            Nil => xs,
-            Cons(y, rest) => if before.call((y, x)) { Cons(y, merge(&mut before, xs, rest)) } else { Cons(x, merge(&mut before, more, ys)) },
-        },
-    }
+fn merge<A, F: Operation<Pair<A, A>, Bool>>(before: &mut F, xs, ys: List<A>) → List<A> {
+    …   if before.call((y, x)) { Cons(y, merge(&mut before, xs, rest)) } else { Cons(x, merge(&mut before, more, ys)) }
 }
 ```
 
-**1. It runs.** `merge_sort(Counting { does: Plain { … }, calls: 0 }, [5, 2, 8, 1, 9, 3, 7, 4, 6, 0])` computes to the sorted list, and a counter at 23. The kernel does that, by `Refl()`.
+A program lent a function, and a theorem lent a counter. It is one `merge` both times, and it can't find out what it was handed. That is a real advantage, and it isn't worth its price:
 
-**2. One says what a call costs.** A `Meter(spent, price)` says how to read off an operation what it has cost so far, and that a call with `x` adds at most `price(x)`:
+- **Everybody who reads the program pays,** for a question that only a theorem asks. Minus, 2026-12-24: "the program shouldn't need to know that, its distorting how we write code in the typical case for another desirable language feature".
+- **The proofs pay more.** An operation that remembers has a state, so each theorem was about two of them, before and after. "It answers like this order" and "these two can't be told apart" needed definitions and theorems of their own.
+- **Only what is lent was counted,** so it saw no more than the way of §4.
 
-```heather
-struct Meter<X, Y, F: Operation<X, Y>, K: OrderedRing>(spent: F → K, price: X → K) {
-    each: ∀ f: F, ∀ x: X, spent(F.call(f, x).snd) <= spent(f) + price(x)
-}
-```
+| Lines, with all proofs | lent | now |
+| --- | ---: | ---: |
+| merge sort | 394 | 255 |
+| binary search, twice before, on ℕ and for any `N` | 427 | 171 |
+| the vector | 158 | 109 |
+| the counter | 171 | 117 |
+| no method is better than binary search, now for any `N` | 233 | 256 |
+| the class, with its counter and what they promise | 150 | 49, for the class alone |
 
-For a counter, `spent` is the number of calls and `price` is 1. Costs can be in any ordered ring `K`, so a price can also be 2.5 nanoseconds.
+The same is proved as before. Two sentences changed: the vector copies "at most" and not "fewer than" `2 * n`, and the counter's bound is an equation now.
 
-**3. The theorem is about every operation that can be lent,** so also about the one that the program uses:
-
-```heather
-theorem merge_sort_cost<A, F: Operation<Pair<A, A>, Bool>, K: OrderedRing>(…, meter: Meter(spent, λ _ => price), …, before: F, xs: List<A>): {
-    let was = before;
-    let _ = merge_sort(&mut before, xs);
-    spent(before) <= spent(was) + K.of_nat(len(xs)) * K.of_nat(len(xs).log2_up()) * price
-}
-```
-
-**4. In whole numbers,** for a counter that starts at 0, this is the sentence that one wants to read: `counting.calls <= len(xs) * len(xs).log2_up()`. For ten cards that is 40, and it was 23.
-
-**5. Counting changes nothing.** `merge_sort(Counting { does: before, calls: 0 }, xs).fst = merge_sort(before, xs).fst`, for every `before` (`merge_sort_counted`). More generally, two operations are `Alike` if
-they answer every list of questions in the same way. Then they sort to the same list, and are alike afterwards.
-
-"In the same way, in every state" would be too much to ask. The state of a `Plain` is its function, so that would say that all functions are equal. The first version of this theorem asked for
-it, and said nothing about `Plain`.
-
-**6. The result is right.** Here the operation has to promise something about its answers. `Answers(before, less)` says that it answers every list of questions `xs` with `map(xs, less)`, whatever it remembers. `Comparison(le, less)` says
-that `less` compares by the order `le`:
-
-```heather
-theorem sorted_merge_sort<A, F: Operation<Pair<A, A>, Bool>>({ le: A → A → Sort }, { less: Pair<A, A> → Bool }, order: Comparison(le, less), before: F, answers: Answers(before, less), xs: List<A>):
-    Pairwise(merge_sort(before, xs).fst, le)
-
-theorem perm_merge_sort<A, F: Operation<Pair<A, A>, Bool>>(before: F, xs: List<A>): Perm(A, xs, merge_sort(before, xs).fst)
-```
-
-The second has no assumption at all. Also an operation that answers at random gets its own elements back. `le` needn't be the order of the numbers. `Comparison::along(age)` sorts people by age, where two may be equally old. Those keep the
-order in which they came (`stable_merge_sort`).
-
-For whatever can be compared (`Compare` in [std::finite](../../lib/std/finite/README.md)) this determines the result: `merge_sort(before, xs).fst = xs.sort()` (`merge_sort_is_sort`). `sort` there is insertion sort, which is made for proofs.
-`merge_sort` gives the same list with `n * ⌈log₂ n⌉` comparisons.
-
-The proofs are short once one has a rule that says "to show something of every run of `merge`, show it of each of the four ways that a run goes on". Then the length, the cost, the same elements, the order and the equal ones are five uses of one rule.
-Today that rule is written by hand, about 30 lines for `merge` and 20 for `merge_sort`. Heather could make it from the function (question 192).
-
-### Binary search, and the vector
-
-*Binary search* has the same type of operation, one call in each round, and halves what is left. `log₂ n + 1` comes out of the induction at once.
-If the list is sorted and the operation answers like its order, the result is the place where `key` belongs: all before it goes before `key`, and nothing from there on does (`search_place`). So a `key` that is in the list is found (`search_finds`).
-
-*The vector* is lent the copying of one element. `push` makes room if the buffer is full, and `larger` copies:
-
-```heather
-fn push<A, F: Operation<A, A>>(copy: &mut F, v: &mut Vec<A>, x: A) {
-    make_room(&mut copy, &mut v, x);
-    v.buffer := replace(v.buffer, v.size, x);
-    v.size := v.size + 1;
-}
-```
-
-| push | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | together |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| copies | 0 | 1 | 2 | 0 | 4 | 0 | 0 | 0 | 8 | 15 |
-| places | 1 | 2 | 4 | 4 | 8 | 8 | 8 | 8 | 16 | |
-
-One push can copy everything. Together they don't, and the proof is a potential: `saved(v) = 2 * size - places` is what earlier pushes paid ahead. Each push pays 2, and that covers its copies and what it adds to `saved`.
-[amortized.hthr](../../lib/std/cost/amortized.hthr) has the lemma that turns such a step into a bound on a loop.
-
-### What it can't do
-
-- **Only what is lent is counted.** `merge_sort` also takes lists apart with `take` and `drop`. That is `n` steps on each level, and the theorem doesn't mention them. The same is true of reading `xs[middle]` in a list. So a theorem says
-  "at most so many comparisons", and never "so much work". Whoever reads the program has to see that nothing else in it is expensive.
-- **Operations of the language aren't lent.** `a % b` in Euclid's algorithm is no call of anything. There one counts rounds (§3).
-- **Today a program can hide a call.** `let mut spare = f; spare.call(x)` calls a copy, and the caller's counter stays at 0. With Rust's rule, which the
-  [ownership design](../language/ownership-k1-design.md) has now, `spare` is the same place as `f`, so the call counts. Until that is checked, it's something to look for.
-- **The parameter shows.** A sort that is lent its comparison is what Rust's `sort_by` is. For a sum that is lent its addition, it's a high price for a theorem. I'd do it for what is expensive in the program at hand: comparisons, copies, reads of a disk.
+**The class stays, for what it is good for:** a program whose *user* wants to lend it something that remembers, such as a source of random numbers or a cache. It is called [`Callable`](../../lib/std/core/callable.hthr), and in Rust `FnMut`.
 
 ## 3. Loops, counted from outside
 
-Euclid's algorithm lends nothing:
 
 ```heather
 fn euclid(a, b: ℕ) → ℕ {
@@ -648,7 +500,7 @@ But the loop is a value, `euclid::loop: Loop<S, R>`. It has the step from one st
 
 ```heather
 fn Loop::round_count<S, R>(l: Loop<S, R>, s: S) → ℕ
-fn Loop::work<S, R, K: OrderedRing>(l: Loop<S, R>, price: S → K, s: S) → K        // `price(s)` for each round, added up
+fn Loop::work<S, R, K: Semiring>(l: Loop<S, R>, price: S → K, s: S) → K           // `price(s)` for each round, added up
 ```
 
 Both are written with `Loop::watched(l, watch)`, which makes the same rounds as `l` and lets somebody watch. `Loop::watched_result` proves that the result stays the same.
@@ -658,35 +510,75 @@ and an invariant. What stands behind `decreases` is always a bound already (`Loo
 
 *Limits:* only loops, no functions that call themselves. And a loop inside a loop has its rounds in the price of the outer one, which one has to write.
 
-**Lending and loops belong together.** The first counts what a program calls, wherever it does so. The second counts rounds, whatever they do. Four of the six programs above are lent an operation, and Euclid's is a loop.
+**A price for each round** is how the vector is counted. One push can copy everything:
 
-**The sixth, union-find, was in the library already,** and shows a third way for functions with a budget. `uf_walk(n, parents, i)` climbs until it is at the root, or until its budget of `n` steps is used up. The file writes the number of steps as a function next to it. That alone would be §4 by hand.
-But `walk_enough` connects the two: a walk with a budget of only `log₂ n` finds the same root. That is a theorem about `uf_walk` itself.
+| push | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | together |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| copies | 0 | 1 | 2 | 0 | 4 | 0 | 0 | 0 | 8 | 15 |
+| places | 1 | 2 | 4 | 4 | 8 | 8 | 8 | 8 | 16 | |
 
-## 4. A second function for the cost
-
-Isabelle's `time_fun` makes this from the source of `merge_sort`, and a person writes the theorem about it:
+`push_all` has a loop, and `push::copies(v)` says what the push in one round copies. `Loop::work` adds them up:
 
 ```heather
-fn merge_sort::cost(xs) → ℕ {
-    if len(xs) < 2 { 0 } else {
-        let half = len(xs) / 2;
-        cost(take(xs, half)) + cost(drop(xs, half)) + merge::cost(merge_sort(take(xs, half)), merge_sort(drop(xs, half)))
+fn push_all::copies<A>(v: Vec<A>, xs: List<A>) → ℕ { Loop::work(push_all::loop, λ now => push::copies(now.snd), (xs, v)) }
+```
+
+The proof is a potential: `saved(v) = 2 * size - places` is what earlier pushes paid ahead. Each push pays 2, and that covers its copies and what it adds to `saved`. [amortized.hthr](../../lib/std/cost/amortized.hthr) has the lemma that turns such a step into a bound on a loop.
+
+**Union-find was in the library already,** and shows a third way for functions with a budget. `uf_walk(n, parents, i)` climbs until it is at the root, or until its budget of `n` steps is used up. The file writes the number of steps as a function next to it. That alone would be §4.
+But `walk_enough` connects the two: a walk with a budget of only `log₂ n` finds the same root. That is a theorem about `uf_walk` itself.
+
+## 4. A function beside the program
+
+Merge sort calls itself, so there is no loop to ask. Beside `merge` stands a function with the same branches, which gives a number in place of the list:
+
+```heather
+fn merge<A, K: Compare>(key: A → K, xs, ys: List<A>) → List<A> decreases len(xs) + len(ys) {
+    match (xs, ys) {
+        (Nil, _) => ys,
+        (_, Nil) => xs,
+        (Cons(x, more), Cons(y, rest)) => if key(x) <= key(y) { [x, ..merge(key, more, ys)] } else { [y, ..merge(key, xs, rest)] },
+    }
+}
+
+fn merge::comparisons<A, K: Compare>(key: A → K, xs, ys: List<A>) → ℕ decreases len(xs) + len(ys) {
+    match (xs, ys) {
+        (Nil, _) => 0,
+        (_, Nil) => 0,
+        (Cons(x, more), Cons(y, rest)) => 1 + if key(x) <= key(y) { merge::comparisons(key, more, ys) } else { merge::comparisons(key, xs, rest) },
     }
 }
 ```
 
-| | |
-| --- | --- |
-| Merge sort, binary search | Good. The cost is a recurrence as in a book, and the program needs no extra parameter |
-| The vector | `push::cost(v, x)` is 0 or `size`. Summing over a loop needs the potential as before |
-| What it counts | Whatever the generator is told: comparisons, `%`, each call. So it could also count what §2 can't |
+**The proof follows the program.** A theorem can call itself on smaller lists like the function does, and `if first: key(x) <= key(y)` in a proof takes the step of the program's `if`. This is all of "merging `a` and `b` elements compares at most `a + b` times":
 
-*Against it:* the theorem is about `merge_sort::cost`, and nothing that the kernel checks connects that to `merge_sort`. If the generator forgets a call, all proofs go on working. §1 says why no theorem can make the connection: there
-is none between a function and its work. One has to believe the generator, or read what it made.
+```heather
+theorem merge_comparisons<A, K: Compare>(key: A → K, xs, ys: List<A>): merge::comparisons(key, xs, ys) <= len(xs) + len(ys) decreases len(xs) + len(ys) {
+    rw(merge::comparisons);
+    match (xs, ys) {
+        (Nil, _) => by omega,
+        (Cons(x, more), Nil) => by omega,
+        (Cons(x, more), Cons(y, rest)) => if first: key(x) <= key(y) {
+            have ih := merge_comparisons(key, more, [y, ..rest]);
+            by omega
+        } else {
+            have ih := merge_comparisons(key, [x, ..more], rest);
+            by omega
+        },
+    }
+}
+```
 
-*What I would take from it:* a generator that writes the lent form. From `sort(xs)` with `<` in it, it makes `sort_with(&mut less, xs)`, and the proof that lending `Plain` gives `sort(xs)` back. Then the kernel checks that the two belong together.
-That can come later, and everything in `lib/std/cost` stays as it is.
+The length, the same elements, the order and the equal keys are proved in the same shape. `merge_sort_comparisons` puts it together: at most `n * ⌈log₂ n⌉`. Ten cards take 23, where the bound says 40.
+
+**Sorting goes by a key,** such as `λ p => p.age`. Two people of the same age are no reason for another kind of order, and that they keep their order is easy to say: those with the key `k` come out as they went in.
+
+### What ties the number to the program
+
+**No theorem can.** §1 says why: there is none between a function and its work. If somebody forgets a comparison in `merge::comparisons`, or changes `merge`, all proofs go on working. This was the reason for lending: a lent counter sees each call that the program makes, so there nobody can forget one. That is what we gave up for programs that read plainly.
+
+What ties the two here is that they have the same text, and a person has to see to it. **Heather should write the second function** from the first, each time the file is checked. [Counting in a function that calls itself](counting-design.md) compares four ways, with everything written out, and recommends that one ([question 204](../questions.md),
+[issue](../../issues/count-a-program-from-its-text.md)).
 
 ## 5. A type of steps
 
@@ -703,7 +595,7 @@ fn merge(before, xs, ys) → Steps<List<A>> {
 
 | | |
 | --- | --- |
-| Merge sort, binary search | One `step(1)` before each question. The bound is the same recurrence as in §2 |
+| Merge sort, binary search | One `step(1)` before each question. The bound is the same recurrence as in §4 |
 | The vector | `step(1)` for each element in `larger`. Then `push` and everything that pushes have the type `Steps<…>` too. The potential is the same |
 | What it counts | What the author marks |
 
@@ -712,12 +604,12 @@ It is the cleanest of the four on paper. The cost is part of the program, and th
 *Against it:* every function that calls a function with steps has steps itself. `map` needs a second version, and so does everything in the library that one wants to use. That is the second kind of function that Minus decided against, and that the
 [memory design](../native/memory-design.md#why-still-not) found too expensive. And `step(1)` stands where the author put it. Forget one, and the theorem is about fewer steps than there are.
 
-**What it does better:** a function that is handed another function has the cost of its argument in the type. In §2 one lends the argument, which says the same in more words.
+**What it does better:** a function that is handed another function has the cost of its argument in the type. In §4 the second function would need a second argument, for the cost of the first.
 
-**Its two views exist here without a new kernel rule.** `Plain` is the view without cost and `Counting` the one with it, for one program. That behaviour doesn't depend on cost is a theorem for each function, like `merge_sort_counted`, and not one rule for all.
+**Its two views exist here without a new kernel rule.** `merge_sort` is the view without cost and [`merge_sort::counted`](../../examples/loops-sketch/counting/written.hthr) the one with it. That behaviour doesn't depend on cost is a theorem for each function ([§4](#what-ties-the-number-to-the-program)), and not one rule for all.
 I see no reason here to change the decision against effects.
 
-That answers the three points of [cost-aware-semantics](../../issues/cost-aware-semantics.md): the two views need no new rule, a cost theorem speaks of every operation that can be lent and every input, and merge sort is the worked example.
+That answers the three points of [cost-aware-semantics](../../issues/cost-aware-semantics.md): the two views need no new rule, a cost theorem speaks of every input and every order, and merge sort is the worked example.
 
 ## 6. Counting in the compiled code
 
@@ -739,7 +631,7 @@ Cost(model, code(euclid), (a, b))  <=  43 * rounds + 1        with  rounds <= 12
 *Against it as the only way:* the number changes with each version of the compiler, a proof is about code that nobody wrote, and it is far from "at most `n * ⌈log₂ n⌉` comparisons". And [the model of a processor](../native/performance-models-design.md) gives cycles
 that depend on what came before, so there is no fixed price for an operation. Universal theorems need the simple models.
 
-**It joins with §2 and §3 and doesn't replace them.** The number of rounds and calls depends on the algorithm, and is proved about the source. What one round costs depends on the compiler, and there a program can add it up. Together they give `time <= a * calls + b`.
+**It joins with §3 and §4 and doesn't replace them.** The number of rounds and calls depends on the algorithm, and is proved about the source. What one round costs depends on the compiler, and there a program can add it up. Together they give `time <= a * calls + b`.
 
 ## 7. Work, room and time
 
@@ -748,13 +640,13 @@ Three designs look at the same programs. This is how the growing vector looks in
 | | Work | Room | Time |
 | --- | --- | --- | --- |
 | What is counted | copies | words asked for and given back | cycles |
-| Where it is | in the source: `copy` is lent | in the code before it is optimized | in the code after it |
+| Where it is | beside the source: `push::copies` | in the code before it is optimized | in the code after it |
 | The theorem | `calls < 2 * n` | `needs(fill(n)) <= 3 * n + 1`, in the sketch of the [memory design](../native/memory-design.md#6-how-much-is-enough) | later |
 | The proof | a potential | an invariant: after `i` pushes the vector has at most `2 * i + 2` places, and at most `3 * i + 1` were held at one time | one price for each call and each round |
 
 They fit, for three reasons:
 
-- **The heap is lent too,** as `h: &mut H`, and theorems there hold for every heap as they do here for every operation. A program that asks its heap by hand can be measured with a `Meter`, where `spent(h)` is the number of words that it gave.
+- **The heap is lent,** as `h: &mut H`, and theorems there hold for every heap. That is no trick for counting: a program really has a heap, and asks it for memory. How many words it gave is something that a heap can say.
 - **Prices are numbers in any ordered ring.** A price can be a number of cycles that the third design has proved for the routine behind `call`.
 - **The mathematics is shared:** sums, recurrences and growth don't know what is counted. Potentials fit whatever adds up, such as all that an arena gives.
 
@@ -763,7 +655,7 @@ They fit, for three reasons:
 
 ## 8. The mathematics
 
-All of it is in `lib/std/cost` and doesn't depend on §2. It holds in any ordered ring, and harmonic sums need a field.
+All of it is in `lib/std/cost` and doesn't depend on how one counts. It holds in any ordered ring, and harmonic sums need a field.
 
 | File | |
 | --- | --- |
@@ -784,8 +676,7 @@ All of it is in `lib/std/cost` and doesn't depend on §2. It holds in any ordere
 | `cost(f)` for a function `f` | §1: false for `once` and `twice` |
 | A counter in a hidden global place | Then a function's value depends on something that it doesn't mention |
 | Counting every step of the kernel's evaluation | It says how long a proof takes to check, and nothing about compiled code |
-| A class only for comparisons | It was the first version. The vector needs copies and the counter needs flips, so it became `Operation` |
-| Bounds in ℕ throughout | `omega` doesn't multiply two unknowns, and a potential needs subtraction |
+| Lending the program what is counted | §2: it was built, and it makes programs and proofs worse |
 | One theorem `Refl()` for each `n` | Good as an example, and no bound for every `n` |
 
 ## What is left
@@ -793,8 +684,8 @@ All of it is in `lib/std/cost` and doesn't depend on §2. It holds in any ordere
 - **What the vector holds.** That it holds what was pushed is shown by an example, and not proved.
 - **Long sequences in a union-find.** Each `find` climbs at most `log₂ n` steps. Because `find` shortens the way for later ones, many of them need far fewer together. That proof is long and isn't here.
 - **Compiled programs.** [What isn't there yet](#how-it-is-made): loops that count down or in other steps, machine code, and a model of a processor.
-- **The rules of functions that call themselves** are written by hand (question 192).
-- **More of the small kernel.** 39 of the proofs take it more than 20 million steps, mostly because of [one known cost](../../issues/small-kernel-repeats-shared-terms.md). Those rest on the fast kernel alone.
+- **[Functions that count](#4-a-function-beside-the-program)** are written by hand.
+- **More of the small kernel.** 23 of the proofs take it more than 20 million steps, and 16 of those are examples. Those rest on the fast kernel alone.
 
 ## Questions for Minus
 
@@ -802,10 +693,12 @@ All of it is in `lib/std/cost` and doesn't depend on §2. It holds in any ordere
 
 **194 to 199** are answered: a guard and the complexity of a method are [two things](#a-guard-and-the-complexity-of-a-method), and there are [five decisions](#decisions-for-the-abstract-model) about what the abstract model counts.
 
-**203** is new: [which programs are written for every kind of number](#one-program-for-every-kind-of-number).
+**203** is answered: a program is written [for every kind of number](#one-program-for-every-kind-of-number) where it helps, and not everywhere.
 
-191 is gone with it: a plain `sort(xs)` needs nothing handed in.
+**204** is new: should Heather write [the function that counts](counting-design.md)?
 
-**192. Should Heather make the rule of a function that calls itself?** "Probably" (Minus, 2026-12-24). The previous toolchain had it as `f::induct` and `induct f(x)`, with [a design](../tactics/functional-induction-design.md). For `merge` it says: "to show something of every call, show it of each way through the body, and assume it of the calls inside". By hand it is about 50 lines of `merge_sort.hthr`, an eighth.
+191 is gone: a plain `sort(xs)` needs nothing handed in.
+
+**192. Should Heather make the rule of a function that calls itself?** "Probably" (Minus, 2026-12-24). The previous toolchain had it as `f::induct` and `induct f(x)`, with [a design](../tactics/functional-induction-design.md). For `merge` it says: "to show something of every call, show it of each way through the body, and assume it of the calls inside". Since a theorem can call itself where the function does, `merge_sort.hthr` needs no such rule any more. The program's branches are written out again in each proof, and that is what `induct` would save.
 
 **193.** `n.log2_up()` stays, until `⌊x⌋`, `⌈x⌉` and `⌈log₂ n⌉` can come together with the reals (agreed, 2026-12-24).

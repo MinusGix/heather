@@ -87,7 +87,7 @@ namespace Native {
         }
     }
 
-    theorem small_none: Small(no_values()) { |n, v, p| Option::none_ne_some(v, p)(_) }
+    theorem small_none: Small(no_values()) { |n, v, p| Option::none_ne_some(v, (Table::get_empty::<Value>(n)).symm.trans(p))(_) }
 
     theorem small_start(us: List<Ty>, v: Vals(us), h: small_all(us)(v)): Small(start(us, v)) { small_push_all(us)(Table::empty(), no_values(), v, small_none(), h) }
 
@@ -198,6 +198,24 @@ namespace Native {
     // A buffer that Linux filled is as long as before.
     theorem small_received(v: Vals(LinuxCall::params(LinuxCall::receive))): small_all(LinuxCall::params(LinuxCall::receive))(v) → small_left(LinuxCall::ways(LinuxCall::receive))(LinuxCall::does(LinuxCall::receive)(v)) { |h| ((), ((), (along(|n: Nat| n < pow(2, 64), Linux::in_buffer_length(_, len(v.snd.fst)), h.snd.fst), ()))) }
 
+    // Asked or not, the buffer is as long as before.
+    theorem small_fetched(v: Vals(LinuxCall::params(LinuxCall::fetch))): small_all(LinuxCall::params(LinuxCall::fetch))(v) → small_left(LinuxCall::ways(LinuxCall::fetch))(LinuxCall::does(LinuxCall::fetch)(v)) {
+        |h| match LinuxCall::allowed(LinuxCall::fetch)(v) {
+            true => ((), ((), (along(|n: Nat| n < pow(2, 64), Linux::in_buffer_length(_, len(v.snd.snd.fst)), h.snd.snd.fst), ()))),
+            false => ((), ((), (h.snd.snd.fst, ())))
+        }
+    }
+
+    theorem small_word(k: LinuxCall, asked: Bool, a, b: Left([[Ty::word(Width::w64), Ty::thing(Lent::disk)]]), x: small_left([[Ty::word(Width::w64), Ty::thing(Lent::disk)]])(a), y: small_left([[Ty::word(Width::w64), Ty::thing(Lent::disk)]])(b)): small_left([[Ty::word(Width::w64), Ty::thing(Lent::disk)]])(match asked {
+        true => a,
+        false => b
+    }) {
+        match asked {
+            true => x,
+            false => y
+        }
+    }
+
     // The answer of a system call is a word, and a copy is as long as before.
     theorem small_gives(f: Routine, v: Vals(f.params), x: Left(f.ways), d: Option<Vals(f.params) → Left(f.ways)>, h: small_all(f.params)(v)): given(f) == d → Gives(f, d, v, x) → small_left(f.ways)(x) {
         match d {
@@ -205,7 +223,10 @@ namespace Native {
             Some(d) => |is, p| along(small_left(f.ways), p, given_each(|f, d| (v: Vals(f.params)) → small_all(f.params)(v) → small_left(f.ways)(d(v)), |c| match c {
                 Given::asks(k) => match k {
                     LinuxCall::write(_) => |_, _| ((), ((), ())),
-                    LinuxCall::receive => |v| small_received(v)
+                    LinuxCall::receive => |v| small_received(v),
+                    LinuxCall::open => |v, _| small_word(LinuxCall::open, LinuxCall::allowed(LinuxCall::open)(v), _, _, ((), ((), ())), ((), ((), ()))),
+                    LinuxCall::fetch => |v| small_fetched(v),
+                    LinuxCall::close => |v, _| small_word(LinuxCall::close, LinuxCall::allowed(LinuxCall::close)(v), _, _, ((), ((), ())), ((), ((), ())))
                 },
                 Given::copy => |v, h| (along(|n: Nat| n < pow(2, 64), copied_length(v.fst, v.snd.fst).symm, h.fst), ())
             }, f, d, is, v, h))
@@ -487,15 +508,8 @@ namespace Native {
         }
     }
 
-    theorem ty_below(b: Bool, v: Option<Value>): ty_of(if_below(b, v)) == if_below(b, ty_of(v)) {
-        match b {
-            true => Refl(),
-            false => Refl()
-        }
-    }
-
     theorem alike_full(ts: Scope(), items: Items<Value>, w: Alike_items(ts.items)(items), h: Full(ts.size, ts.items)): Full(ts.size, items) { |i, low| has_of_ty(_, _)(alike_items_find(ts.items)(items, w, i), h(i, low)) }
 
     // Values for a scope.
-    fn valued(ts: Scope(), items: Items<Value>, w: Alike_items(ts.items)(items)) → Env(ts) { Env::mk(Table::mk(ts.size, items, squash_map(ts.full, alike_full(ts, items, w))), Squash::mk(Fits::mk(Refl(), |n| ty_below(_, _).trans(mapped(if_below(leb(Succ(n), ts.size)), alike_items_find(ts.items)(items, w, sub(ts.size, Succ(n)))))))) }
+    fn valued(ts: Scope(), items: Items<Value>, w: Alike_items(ts.items)(items)) → Env(ts) { Env::mk(Table::mk(ts.size, items, squash_map(ts.full, alike_full(ts, items, w))), Squash::mk(Fits::mk(Refl(), |n| same_distance(sub(ts.size, n), None, Items::find(items), None, Items::find(ts.items), Refl(), alike_items_find(ts.items)(items, w))))) }
 }

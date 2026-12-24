@@ -362,12 +362,12 @@ pub(super) struct Arena {
     eager: bool,
     /// Inside such a comparison.
     pub(super) nested: bool,
+    /// Comparing two proofs in bars, to fill their holes.
+    pub(super) within_bars: bool,
     /// Keep an equation that a hole blocks until the hole is filled.
     patient: bool,
     /// Do so in the next attempt before trying anything else.
     pub(super) expectant: bool,
-    /// Whether the declaration has a `let`.
-    pub(super) has_lets: bool,
     /// The function that is being defined by a measure, and how many arguments
     /// it takes besides the proof that the measure goes down.
     pub(super) itself: Option<super::print::Itself>,
@@ -562,6 +562,8 @@ impl Arena {
         }
         Ok(x.index().checked_sub(base).map_or(x, |i| kept[i].unwrap()))
     }
+    /// Which of the first 63 variables are free. The top bit is for the rest.
+    pub(super) fn free_bits(&self, x: ExprId) -> u64 { self.about[x.index()].free }
     /// Whether what a term is depends on an unsolved variable.
     pub(super) fn open_head(&self, mut x: ExprId) -> bool {
         loop {
@@ -585,7 +587,6 @@ impl Arena {
         self.questions.clear();
         self.misfits.clear();
         self.stated = 0;
-        self.has_lets = false;
         self.itself = None;
         // A declaration's cost must not depend on the ones before it.
         self.shared.clear();
@@ -626,12 +627,10 @@ impl Arena {
     }
     /// How many equations wait for a hole.
     pub(super) fn open_count(&self) -> usize { self.waiting.len() - self.retired.len() }
-    /// A proof can mention a universe that nothing in it determines, such as
-    /// that of a type it only passes on. Any will do then, but one in the
-    /// claim itself has to be known.
-    pub(super) fn settle_proof(&mut self, claim: ExprId) -> Result<()> {
-        if self.levels.finish().is_ok() { return Ok(()) }
-        let (mut todo, mut seen) = (vec![self.zonk(claim)?], HashSet::default());
+    /// Whether every universe in a term is known.
+    pub(super) fn knows_levels(&mut self, x: ExprId) -> Result<bool> {
+        if self.levels.finish().is_ok() { return Ok(true) }
+        let (mut todo, mut seen) = (vec![self.zonk(x)?], HashSet::default());
         while let Some(x) = todo.pop() {
             if !seen.insert(x) { continue }
             self.tick(0)?;
@@ -646,9 +645,16 @@ impl Arena {
                 }
                 _ => true,
             };
-            if !known { return Ok(()) }
+            if !known { return Ok(false) }
             todo.extend(node.children());
         }
+        Ok(true)
+    }
+    /// A proof can mention a universe that nothing in it determines, such as
+    /// that of a type it only passes on. Any will do then, but one in the
+    /// claim itself has to be known.
+    pub(super) fn settle_proof(&mut self, claim: ExprId) -> Result<()> {
+        if self.levels.finish().is_ok() || !self.knows_levels(claim)? { return Ok(()) }
         self.levels.settle_all()
     }
     pub fn finish(&self) -> Result<()> {
@@ -1937,6 +1943,9 @@ impl Arena {
         let (a, wait_a) = self.settle(module, a, d)?;
         let (b, wait_b) = self.settle(module, b, d)?;
         if self.alike(a, b)? { return Ok(None) }
+        if !self.within_bars && (self.in_bars(module, a) || self.in_bars(module, b)) {
+            return self.compare_proofs(module, a, b, d, defer).map(|()| None)
+        }
         // The other side may be the function that the instance will name, so
         // don't unfold it before the instance is found.
         let differ = |x: Node, y: Node| !matches!((x, y), (Global(i, _), Global(j, _)) if i == j);
@@ -2057,6 +2066,11 @@ impl Arena {
                 self.compare(module, a, b, d + 1, defer)?;
                 self.beneath(a, |s| s.compare(module, x, y, d + 1, defer))?;
                 Ok(None)
+            }
+            (App(f, x), App(g, y)) => {
+                self.compare(module, f, g, d + 1, defer)?;
+                let (head, before) = self.head_args(f);
+                self.compare_argument(module, head, before.len(), (x, y), d, defer).map(|()| None)
             }
             (x, y) if x.tag() == y.tag() && x.children().len() != 0 => {
                 for (a, b) in x.children().zip(y.children()) { self.compare(module, a, b, d + 1, defer)?; }

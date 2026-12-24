@@ -12,7 +12,7 @@ mod convert;
 mod replay;
 #[path = "wire.rs"]
 mod wire;
-pub use replay::{replay, replay_with_interning};
+pub use replay::{replay, replay_doubting, replay_with_interning};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(transparent)]
@@ -38,7 +38,8 @@ tags!(Var, Const, Sort, Pi, Lam, App, Sigma, Pair, Fst, Snd, Unit, Triv, Empty,
 use Tag::*;
 
 impl Tag {
-    fn arity(self) -> usize {
+    /// How many terms a node with this tag has as its parts.
+    pub fn arity(self) -> usize {
         match self {
             Var | Const | Sort | Unit | Triv | Empty | SEmpty | Nat | Zero | NatLit | NatBig => 0,
             Fst | Snd | Squash | UnsquashEmpty | Succ => 1,
@@ -62,9 +63,16 @@ impl Tag {
 pub struct Node {
     pub tag: Tag,
     pub loose_bvars: u32,
+    /// The variables from outside that the term mentions, as bits. The top bit
+    /// stands for all from 63 on, so below a binder one of those can set a bit
+    /// farther in too. No bit is missing.
+    free: u64,
     pub operands: [u32; 4],
 }
 impl Node {
+    /// The innermost variable that an open term mentions, or one farther in if
+    /// it mentions any from 63 on.
+    fn innermost(&self) -> u32 { self.free.trailing_zeros() }
     pub fn children(&self) -> impl Iterator<Item = ExprId> + '_ {
         self.operands[..self.tag.arity()]
             .iter()
@@ -74,7 +82,7 @@ impl Node {
 }
 type Row = [u32; 4];
 const _: () = {
-    assert!(size_of::<Node>() == 24);
+    assert!(size_of::<Node>() == 32);
     assert!(size_of::<ExprId>() == 4);
     assert!(size_of::<LevelId>() == 4);
     assert!(size_of::<Row>() == 16);
@@ -117,6 +125,11 @@ mod slots;
 mod rewind;
 pub use rewind::Checkpoint;
 
+/// What was worked out again: types, and calls, some of which nobody had computed.
+/// An unfinished call took more steps than its limit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Doubts { pub types: u64, pub calls: u64, pub computed: u64, pub unfinished: u64 }
+
 #[derive(Default)]
 pub struct Arena {
     nodes: Vec<Node>,
@@ -127,6 +140,8 @@ pub struct Arena {
     kinds: HashMap<u32, check::Kind>,
     /// Steps taken since the arena was made. They don't depend on the machine.
     pub steps: u64,
+    /// For tests: work out again what is remembered, and count it. See `recheck.rs`.
+    pub doubts: Option<Doubts>,
     // Definitions whose equations were checked. See `fast.rs`.
     fast: HashMap<u32, check::Op>,
     // Data types that are chains of bits. See `words.rs`.
@@ -169,6 +184,7 @@ impl Arena {
             rows: Default::default(),
             kinds: self.kinds.clone(),
             steps: self.steps,
+            doubts: self.doubts,
             fast: self.fast.clone(),
             words: self.words.clone(),
             checkpoint: None,
@@ -283,11 +299,13 @@ impl Arena {
         &self.args[start as usize..][..len as usize]
     }
     fn push(&mut self, tag: Tag, mut a: Row, args: &[u32]) -> Result<ExprId> {
-        let mut loose = if tag == Var { a[0] + 1 } else { 0 };
+        const FAR: u64 = 1 << 63;
+        let (mut loose, mut free) = if tag == Var { (a[0] + 1, 1 << a[0].min(63)) } else { (0, 0) };
         let children = &a[..tag.arity()];
         for (i, &x) in children.iter().enumerate() {
             let child = self.nodes.get(x as usize).ok_or(Error::InvalidBlock)?;
             loose = loose.max(child.loose_bvars.saturating_sub(tag.binds(i)));
+            free |= child.free >> tag.binds(i) | child.free & FAR;
         }
         let hash = if self.skip_hashes && self.intern.is_none() {
             0
@@ -333,6 +351,7 @@ impl Arena {
         self.nodes.push(Node {
             tag,
             loose_bvars: loose,
+            free,
             operands: a,
         });
         if !self.skip_hashes {

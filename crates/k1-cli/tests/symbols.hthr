@@ -1,0 +1,56 @@
+// A symbol for an operation that is a parameter: `op as ⋄: A → A → A`.
+import std::core;
+import std::num;
+import std::data::list::list;
+
+class Semi<A>(op as ⋄: A → A → A) {
+    assoc: (x, y, z: A) → (x ⋄ y) ⋄ z = x ⋄ (y ⋄ z)
+}
+
+theorem four<A>({ op as ⋄: A → A → A }, laws: Semi<A>(op), a, b, c, d: A): a ⋄ b ⋄ c ⋄ d = a ⋄ (b ⋄ (c ⋄ d)) {
+    rw(laws.assoc(_, _, _));
+    laws.assoc(_, _, _)
+}
+
+// It is a call of the parameter, and binds like `+`.
+theorem is_a_call<A>(op as ⋄: A → A → A, x, y, z: A): x ⋄ y ⋄ z = op(op(x, y), z) { Refl() }
+
+// The two values can have two types, and the result a third.
+theorem of_two_types<A, B>(act as ⋄: A → B → B, one: A, h: (y: B) → one ⋄ y = y, y: B): one ⋄ (one ⋄ y) = y { h(_).trans(h(_)) }
+
+fn all<A>(op as ⋄: A → A → A, unit: A, xs: List<A>) → A {
+    match xs {
+        Nil => unit,
+        Cons(x, rest) => x ⋄ all(op, unit, rest),
+    }
+}
+
+theorem all_sums: all(add, 0, [1, 2, 3]) = 6 { Refl() }
+
+inductive Tree<A>(op as ⋄: A → A → A) {
+    Leaf(x: A),
+    Node(x, y, sum: A, h: sum = x ⋄ y)
+}
+
+namespace Twice<A>({ op as ⋄: A → A → A }, laws: Semi<A>(op)) {
+    // The body and the statement mention `op` only by its symbol.
+    fn twice(x: A) → A { x ⋄ x }
+
+    theorem twice_twice(x: A): twice(laws, twice(laws, x)) = x ⋄ (x ⋄ (x ⋄ x)) { laws.assoc(_, _, _) }
+}
+
+// The innermost one counts.
+namespace Outer<A>(op as ⋄: A → A → A) {
+    theorem inner(other as ⋄: A → A → A, x, y: A): x ⋄ y = other(x, y) ∧ op(x, y) = op(x, y) { ⟨Refl(), Refl()⟩ }
+}
+
+// An operator is meant for the type of the parameter, and stays what it was for others.
+theorem sums<A>(add as +: A → A → A, comm: (x, y: A) → x + y = y + x, a, b, c: A, n: Nat, h: n + 1 = 2): a + b + c = c + (a + b) ∧ n = 1 {
+    ⟨comm(_, _), by omega⟩
+}
+
+theorem order<A>(R as <=: A → A → Sort, trans: (x, y, z: A) → x <= y → y <= z → x <= z, a, b, c: A, h: a <= b, g: b <= c): a <= c { trans(a, b, c, h, g) }
+
+theorem twice_negative<A>(n as -: A → A, h: (x: A) → -(-x) = x, a: A): -(-(-a)) = -a { h(_) }
+
+theorem related<A>(rel as ≈: A → A → Sort, op as ⋄: A → A → A, cong: (x, x', y, y': A) → x ≈ x' → y ≈ y' → x ⋄ y ≈ x' ⋄ y', a, b: A, h: a ≈ b): a ⋄ a ≈ b ⋄ b { cong(_, _, _, _, h, h) }

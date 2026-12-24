@@ -1,6 +1,6 @@
 ---
 title: "↑n: the step to a larger number type"
-status: open
+status: closed
 labels: [design, elaboration, numerals, tactics, lost-in-cutover]
 area: language
 created: 2026-10-30
@@ -56,3 +56,5 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/casting-st
 - 2026-12-24: A second use, from the [design for matrices](../docs/library/matrices-design.md): `↑A` from `Matrix<K, m + n, 2>` to `Matrix<K, n + m, 2>`, where `omega` proves the sizes equal. The value is `Matrix { entry: A.entry }`, so an entry of `↑A` computes to the entry of `A`, which it doesn't after `rw(add_comm(n, m)); A`. Question 235 asks Minus.
 - 2026-12-24: Minus finds `Mod::of_nat` ugly in `lib/std/number/rsa.hthr`. Question 411 in the surface plan: may `↑a` go to `Mod(n)` too? It loses something, but in a semiring `↑n` is `K.of_nat(n)` already.
 - 2026-12-24: Minus agreed to question 411: `↑a` works for `Mod(n)`, as for every semiring. It is the one step that loses something, and in a class `↑n` meant `K.of_nat(n)` already.
+- 2026-12-24: Built, as [section 18 of the design](../docs/language/casting-design.md) says: `crates/elab-v2-arena/src/cast.rs`, with tests in `crates/k1-cli/tests/casts.hthr` and `casts.rs`. `lib/std/number` uses it for `Mod(n)`. The class `Cast` is gone. Goals print it, and with it the operators of every type that has an instance, so `Mod::mul(x, y)` is shown as `x * y`.
+- Left for the [spelling pass](../docs/library/spelling-pass.md): `K.of_nat(n)`, `OfNat(n)` and `ofInt(i)` in the rest of `lib/`. Tactics that look through the steps: [[cast-carrier-reader]].

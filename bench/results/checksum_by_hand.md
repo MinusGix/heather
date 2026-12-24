@@ -1,18 +1,18 @@
 # checksum_by_hand: does the library's loop cost anything?
 
-2026-12-24 18:23 UTC, commit c1fe25bd7  
+2026-12-24 20:02 UTC, commit fdc6c4a4b  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 `checksum` with its two loops written in the program. There the length is known before the loop, which saves one instruction in a round and no time. **This was written for older machine code, with 0.98 instructions.**
 
-Cycles for one word: the best round, and the worst in brackets.
+Cycles for one word: the middle of four places for the code, and from the best to the worst place in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 0.15 (0.15) | 1.01 (1.03) | 0.15 (0.15) | 0.18 (0.18) |
-| 131,072 | 0.17 (0.17) | 1.00 (1.00) | 0.12 (0.13) | 0.17 (0.17) |
-| 4,194,304 | 0.56 (0.59) | 1.21 (2.82) | 0.46 (0.53) | 0.54 (0.56) |
+| 4,096 | 0.15 (0.15–0.15) | 1.02 (0.99–1.02) | 0.15 (0.15–0.15) | 0.17 (0.16–0.18) |
+| 131,072 | 0.17 (0.17–0.17) | 0.99 (0.97–1.00) | 0.13 (0.12–0.13) | 0.17 (0.17–0.17) |
+| 4,194,304 | 0.47 (0.47–0.56) | 1.25 (1.20–1.27) | 0.49 (0.46–0.51) | 0.51 (0.46–0.56) |
 | instructions | 0.91 | 4.02 | 0.61 | 0.95 |
 | bytes of code | 190 | 35 | 246 | 116 |
 

@@ -3,7 +3,7 @@ export import std::num::rat;
 export import std::algebra::field;
 import std::core::relation::props;
 
-fn Rat::of_nat(n: Nat) → Rat { ofInt(OfNat(n)) }
+fn Rat::of_nat as ↑(n: Nat) → Rat { ofInt(OfNat(n)) }
 
 theorem Rat::of_nat_succ(n: Nat): rSame(Rat::of_nat(Succ(n)), radd(Rat::of_nat(n), rone())) {
     same_trans(_, _, _, ofInt_add(OfNat(1), OfNat(n)), radd_comm(rone(), Rat::of_nat(n)))

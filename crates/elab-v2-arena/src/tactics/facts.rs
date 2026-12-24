@@ -57,6 +57,12 @@ struct Signature {
     or: Option<u32>, and: Option<u32>,
 }
 
+/// A term with nothing in the place of each proof in bars.
+fn without_proofs(t: &E) -> E {
+    if let MkSquash(..) = **t { return Zero.expr() }
+    t.map(&mut (), |_, x, _| Ok(without_proofs(x)), |_, l| Ok(l.clone())).map_or_else(|_| t.clone(), |t| t.expr())
+}
+
 fn never(t: &E) -> bool { matches!(&**t, Empty(l) if *l == L::zero()) }
 
 impl Signature {
@@ -113,6 +119,11 @@ impl Signature {
         let mut terms = vec![];
         if self.numbers(&body, &mut terms) {
             if let Some(t) = terms.into_iter().find(|t| matches!(**t, App(..)) && covers(t, params, params)) {
+                // Any proof can stand in bars, so what is in there determines nothing.
+                let bare = without_proofs(&t);
+                if !covers(&bare, params, params) {
+                    return Err(err("`omega` can't tell when to use this theorem: a proof that it takes only occurs in bars, where any other proof can stand. Take it in bars too, as `h: ∥i < n∥`"))
+                }
                 return Ok(Rule { id, kind: Use::Term, params, levels, trigger: t, claim: body })
             }
             if let Some(t) = doms.pop() && covers(&t, params - 1, params - 1) {

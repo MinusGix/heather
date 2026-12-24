@@ -1,0 +1,150 @@
+// A function that calls itself, as a value whose calls one can see, like `f::loop` for a loop. Heather would write `gcd::calls`,
+// `merge::calls` and `merge_sort::calls`. Here they are written by hand.
+// The second of the ways in docs/library/counting-design.md.
+import std::std;
+import std::finite::compare;
+import std::cost::log2;
+import std::cost::euclid;
+import std::cost::merge_sort;
+import std::number::gcd;
+
+// What one call does: it ends with a result, or calls the function for something smaller and goes on with the answer.
+inductive Calls<S, R>(size: S → ℕ, s: S) {
+    done(result: R),
+    call(t: S, less: size(t) < size(s), then: R → Calls<S, R>(size, s)),
+}
+
+namespace Calls<S, R> {
+    // What comes out if `f` answers the calls.
+    fn result({ size: S → ℕ }, { s: S }, c: Calls<S, R>(size, s), f: S → R) → R {
+        match c {
+            done(r) => r,
+            call(t, _, _) with (then) => then(f(t)),
+        }
+    }
+
+    // `each(t)` for each call that is made, added up.
+    fn total({ size: S → ℕ }, { s: S }, c: Calls<S, R>(size, s), f: S → R, each: S → ℕ) → ℕ {
+        match c {
+            done(_) => 0,
+            call(t, _, _) with (then) => each(t) + then(f(t)),
+        }
+    }
+}
+
+// A function that calls itself, as a value.
+struct Recursion<S, R> {
+    size: S → ℕ,
+    calls: ∀ s: S, Calls<S, R>(size, s)
+}
+
+// `price(t)` for each call down to a depth of `n`, added up. The size of `s` is deep enough, since each call is smaller.
+fn Recursion::work_down<S, R>(r: Recursion<S, R>, f: S → R, price: S → ℕ, n: ℕ) → S → ℕ {
+    match n {
+        0 => λ _ => 0,
+        _ + 1 with (deeper) => λ s => price(s) + Calls::total(r.calls(s), f, deeper),
+    }
+}
+
+fn Recursion::work<S, R>(r: Recursion<S, R>, f: S → R, price: S → ℕ, s: S) → ℕ { Recursion::work_down(r, f, price, r.size(s) + 1, s) }
+
+// Each call that is made has the property `I`.
+fn Calls::Each<S, R>({ size: S → ℕ }, { s: S }, c: Calls<S, R>(size, s), f: S → R, I: S → Sort) → Sort {
+    match c {
+        done(_) => 0 = 0,
+        call(t, _, _) with (then) => I(t) ∧ then(f(t)),
+    }
+}
+
+theorem Calls::total_le<S, R>({ size: S → ℕ }, { s: S }, c: Calls<S, R>(size, s), f: S → R, I: S → Sort, { each, most: S → ℕ }, le: ∀ t: S, I(t) → each(t) <= most(t)): Calls::Each(c, f, I) → Calls::total(c, f, each) <= Calls::total(c, f, most) {
+    match c {
+        done(_) => λ _ => le_refl(0),
+        call(t, _, _) with (then) => λ known => {
+            have one := le(t, known.left);
+            have rest := then(f(t), known.right);
+            by omega
+        },
+    }
+}
+
+// The recurrence: if `most` pays for a call and for those that it makes, it pays for everything.
+theorem Recursion::work_le<S, R>(r: Recursion<S, R>, f: S → R, price, most: S → ℕ, I: S → Sort,
+    step: ∀ s: S, I(s) → price(s) + Calls::total(r.calls(s), f, most) <= most(s) ∧ Calls::Each(r.calls(s), f, I),
+    s: S, start: I(s)): Recursion::work(r, f, price, s) <= most(s)
+{
+    have all: ∀ n: ℕ, ∀ s: S, I(s) → Recursion::work_down(r, f, price, n, s) <= most(s) := λ n => match n {
+        0 => λ s _ => by omega,
+        k + 1 with (deeper) => λ s known => {
+            let ⟨pays, each⟩ := step(s, known);
+            have rest := Calls::total_le(r.calls(s), f, I, deeper, each);
+            by omega
+        },
+    };
+    all(r.size(s) + 1, s, start)
+}
+
+// ## gcd, from std::number::gcd
+fn gcd::calls → Recursion<(a: ℕ, b: ℕ), ℕ> {
+    Recursion {
+        size: λ now => now.b,
+        calls: λ now => if done: now.b = 0 { Calls::done(now.a) } else { Calls::call((a: now.b, b: now.a % now.b), mod_lt(now.a, now.b, by omega), λ answer => Calls::done(answer)) }
+    }
+}
+
+theorem gcd::calls_eq(a, b: ℕ): gcd(a, b) = Calls::result(gcd::calls.calls((a, b)), λ now => gcd(now.a, now.b)) {
+    rw(gcd, gcd::calls);
+    if _ { Refl() } else { Refl() }
+}
+
+// How often `gcd` is called, with the first time.
+theorem gcd_calls(a, b: ℕ, h: b <= a): Recursion::work(gcd::calls, λ now => gcd(now.a, now.b), λ _ => 1, (a, b)) <= width(a) + width(b) + 1 {
+    apply Recursion::work_le(gcd::calls, _, _, λ now => width(now.a) + width(now.b) + 1, λ now => now.b <= now.a);
+    ?start := h;
+    ?step := λ now known => {
+        rw(gcd::calls);
+        if none: _ { ⟨by omega, Refl()⟩ } else {
+            have shorter := width_mod_lt(now.a, now.b, by omega, known);
+            have rest := mod_lt(now.a, now.b, by omega);
+            ⟨by omega, ⟨by omega, Refl()⟩⟩
+        }
+    };
+}
+
+theorem gcd_calls_example: Recursion::work(gcd::calls, λ now => gcd(now.a, now.b), λ _ => 1, (1071, 462)) = 4 { Refl() }
+
+// ## merge sort
+fn merge::calls<A, K: Compare>(key: A → K) → Recursion<(xs: List<A>, ys: List<A>), List<A>> {
+    Recursion {
+        size: λ now => len(now.xs) + len(now.ys),
+        calls: λ now => match now {
+            (Nil, ys) => Calls::done(ys),
+            (Cons(x, more), Nil) => Calls::done([x, ..more]),
+            (Cons(x, more), Cons(y, rest)) => if key(x) <= key(y) { Calls::call((more, [y, ..rest]), by omega, λ out => Calls::done([x, ..out])) } else { Calls::call(([x, ..more], rest), by omega, λ out => Calls::done([y, ..out])) },
+        }
+    }
+}
+
+fn merge_sort::calls<A, K: Compare>(key: A → K) → Recursion<List<A>, List<A>> {
+    Recursion {
+        size: λ xs => len(xs),
+        calls: λ xs => if few: len(xs) < 2 { Calls::done(xs) } else {
+            let half := len(xs) / 2;
+            Calls::call(take(xs, half), (by omega: len(take(xs, half)) < len(xs)), λ left => Calls::call(drop(xs, half), (by omega: len(drop(xs, half)) < len(xs)), λ right => Calls::done(merge(key, left, right))))
+        }
+    }
+}
+
+theorem merge_sort_calls<A, K: Compare>(key: A → K, xs: List<A>): Recursion::work(merge_sort::calls(key), λ xs => merge_sort(key, xs), λ xs => if len(xs) < 2 { 0 } else { len(xs) }, xs) <= len(xs) * len(xs).log2_up() {
+    apply Recursion::work_le(merge_sort::calls(key), _, _, λ xs => len(xs) * len(xs).log2_up(), λ _ => 0 = 0);
+    ?start := Refl();
+    ?step := λ xs _ => {
+        rw(merge_sort::calls);
+        if few: _ { ⟨by omega, Refl()⟩ } else {
+            let a := len(take(xs, len(xs) / 2));
+            let b := len(drop(xs, len(xs) / 2));
+            have level := Nat::halves_log2_up(n = len(xs), a = a, b = b, by omega, by omega, by omega, by omega);
+            have both_halves: len(xs) + (a * a.log2_up() + (b * b.log2_up() + 0)) <= len(xs) * len(xs).log2_up() := by omega;
+            ⟨both_halves, ⟨Refl(), ⟨Refl(), Refl()⟩⟩⟩
+        }
+    };
+}

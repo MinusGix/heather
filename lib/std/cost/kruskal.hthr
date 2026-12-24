@@ -3,13 +3,12 @@
 // `g.spanning_forest()` asks for the labels of both ends of each edge, and a label is found by going through all edges that
 // were chosen before. A union-find knows the same (`Follows`), and answers in a few steps:
 //
-//     sorting `m` edges              at most `m * ⌈log₂ m⌉` questions which of two costs less
+//     sorting `m` edges              at most `m * ⌈log₂ m⌉` comparisons of two costs
 //     are the ends connected?        at most `m * 4 * log₂ n` steps towards a root
 //
 // It chooses the same edges, so all theorems about `g.chosen()` are about this program too.
 import self::log2;
 import self::merge_sort;
-import self::operation;
 import self::union_find;
 import std::core::condition;
 import std::data::uf::classes;
@@ -92,45 +91,38 @@ namespace Link {
 }
 
 // The edges, the cheapest first, and then each one whose ends aren't connected yet.
-fn Weighted::choose<F: Operation<Pair<Link<ℕ>, Link<ℕ>>, Bool>>(g: Weighted<ℕ>, n: ℕ, cheaper: &mut F) → Chosen {
-    let sorted := merge_sort(&mut cheaper, map(g.graph.edges.elems, g.link));
-    sorted.take_joining(uf_new(n), Nil)
-}
+fn Weighted::choose(g: Weighted<ℕ>, n: ℕ) → Chosen { g.links().take_joining(uf_new(n), Nil) }
+
+// How often sorting them compares two costs.
+fn Weighted::comparisons(g: Weighted<ℕ>) → ℕ { merge_sort::comparisons(λ e => e.cost, map(g.graph.edges.elems, g.link)) }
 
 theorem Weighted::choose_cost({ n: ℕ }, g: Weighted<ℕ>, nodes: g.graph.nodes = FinSet::below(n)): {
     let m := g.graph.edges.size();
-    let mut cheaper := Counting { does: Link::cheaper(), calls: 0 };
-    let found := g.choose(n, &mut cheaper);
-    found.kept = g.chosen() ∧ cheaper.calls <= m * m.log2_up() ∧ found.steps <= m * (4 * n.log2())
+    let found := g.choose(n);
+    found.kept = g.chosen() ∧ g.comparisons() <= m * m.log2_up() ∧ found.steps <= m * (4 * n.log2())
 } {
     let edges := map(g.graph.edges.elems, g.link);
-    let before: Counting<Plain<Pair<Link<ℕ>, Link<ℕ>>, Bool>> := Counting { does: Link::cheaper(), calls: 0 };
-    let sorted := merge_sort(before, edges).fst;
-    have links: sorted = g.links() := merge_sort_counted(Link::cheaper(), edges);
-    have within: (∀ e ∈ sorted, e.a < n ∧ e.b < n) := λ e m => {
-        rw(links) in m;
+    have within: ∀ e ∈ g.links(), e.a < n ∧ e.b < n := λ e m => {
         have ends := g.graph.ends((g.mem_links(e).mp(m)).left);
         rw(nodes) in ends;
         by ground(FinSet::has_below(n, e.a), FinSet::has_below(n, e.b), ends)
     };
-    let ⟨kept, few⟩ := Link::take_joining_is(sorted, within, uf_new(n), Nil, UnionFind::Made::New(n), UnionFind::follows_new(n));
+    let ⟨kept, few⟩ := Link::take_joining_is(g.links(), within, uf_new(n), Nil, UnionFind::Made::New(n), UnionFind::follows_new(n));
     have size: len(edges) = g.graph.edges.size() := len_map(g.graph.edges.elems, g.link);
-    have as_many: len(sorted) = g.graph.edges.size() := perm_len(_, _, perm_merge_sort(before, edges)).symm.trans(size);
-    have questions := merge_sort_comparisons(Link::cheaper(), edges);
-    rw(size) in questions;
+    have as_many: len(g.links()) = g.graph.edges.size() := len_merge_sort(λ e => e.cost, edges).trans(size);
+    have sorting := merge_sort_comparisons(λ e => e.cost, edges);
+    rw(size) in sorting;
     rw(as_many) in few;
-    ⟨kept.trans(cong(λ es => es.take_new(Nil), _, _, links)), questions, few⟩
+    ⟨kept, sorting, few⟩
 }
 
 // Four towns with a road between each two, which costs the sum of their numbers. Each road is there in both directions, so
-// these are 12 edges. Sorting them takes 26 questions, where the bound says 12 * 4, and the union-find takes 15 steps, not 12 * 8.
+// these are 12 edges. Sorting them takes 26 comparisons, where the bound says 12 * 4, and the union-find takes 15 steps, not 12 * 8.
 fn towns → Weighted<ℕ> { Weighted { graph: Graph::of(FinSet::below(4), λ a b => a != b), weight: λ a b => a + b } }
 
-// `::<ℕ>` is there because of issues/type-in-a-statement-is-open-in-its-proof.md.
 theorem towns_cost: {
-    let mut cheaper := Counting { does: Link::cheaper::<ℕ>(), calls: 0 };
-    let found := towns.choose(4, &mut cheaper);
-    cheaper.calls = 26 ∧ found.steps = 15 ∧ found.kept.cost() = 6
+    let found := towns.choose(4);
+    towns.comparisons() = 26 ∧ found.steps = 15 ∧ found.kept.cost() = 6
 } {
     ⟨Refl(), Refl(), Refl()⟩
 }

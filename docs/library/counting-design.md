@@ -1,0 +1,235 @@
+# Counting in a function that calls itself
+
+Status: on paper, with every way written out by hand in [examples/loops-sketch/counting](../../examples/loops-sketch/counting/written.hthr). All of it checks. Nothing in the library has changed. [Question 204](../questions.md) asks for a decision.
+
+## In short
+
+- **The program:** merge sort says `if key(x) <= key(y)`, and nothing about counting. It should stay that way.
+- **What is wrong today:** beside it stands the same program a second time, with a number in place of the list. If somebody changes `merge`, the number silently speaks of another program.
+- **A `Compare` that counts, given from outside, can't work.** That is a theorem with the proof `Refl()`.
+- **Recommended: Heather writes the second function,** from the program, each time it is checked. A person writes one line, and the bound:
+
+```heather
+count K.le in merge_sort as comparisons;
+
+theorem merge_sort_comparisons<A, K: Compare>(key: A → K, xs: List<A>): merge_sort::comparisons(key, xs) <= len(xs) * len(xs).log2_up() { … }
+```
+
+- If `merge` then compares more often, its count grows, and the proof of the bound fails.
+
+## 1. The program, and what goes wrong
+
+```heather
+fn merge<A, K: Compare>(key: A → K, xs, ys: List<A>) → List<A> decreases len(xs) + len(ys) {
+    match (xs, ys) {
+        (Nil, _) => ys,
+        (_, Nil) => xs,
+        (Cons(x, more), Cons(y, rest)) => if key(x) <= key(y) { [x, ..merge(key, more, ys)] } else { [y, ..merge(key, xs, rest)] },
+    }
+}
+
+fn merge_sort<A, K: Compare>(key: A → K, xs: List<A>) → List<A> decreases len(xs) {
+    if len(xs) < 2 { xs } else {
+        let half := len(xs) / 2;
+        merge(key, merge_sort(key, take(xs, half)), merge_sort(key, drop(xs, half)))
+    }
+}
+```
+
+[merge_sort.hthr](../../lib/std/cost/merge_sort.hthr) has `merge::comparisons` and `merge_sort::comparisons` below that, 14 lines with the same branches, written by a person.
+
+**I tried what happens if `merge` changes.** This one compares each pair twice, and uses both answers:
+
+```heather
+let first := if key(x) <= key(y) { true } else { false };
+let second := if key(x) <= key(y) { true } else { false };
+if both(first, second) { … } else { … }
+```
+
+All 255 lines of the file still check, also "at most `n * ⌈log₂ n⌉` comparisons". For this program that is wrong.
+
+For loops we don't have this problem to the same degree. `lower_bound::loop` *is* the loop of the program, and `Loop::round_count` counts its rounds. If somebody changes the loop so that it makes more rounds, there are more.
+
+**The second program** on this page is Euclid's algorithm, as it is in [the library](../../lib/std/number/gcd.hthr). Nobody thought of counting there:
+
+```heather
+fn gcd(a, b: ℕ) → ℕ decreases b {
+    if b = 0 { a } else { gcd(b, a % b) }
+}
+```
+
+## 2. First way: a `Compare` that counts, from outside
+
+The idea is good: `merge` already gets its order from outside. So hand it one that counts.
+
+**It can't work,** because an order in Heather is a function, and a function has no way to say how often it was asked. `merge_twice` looks at each pair a second time:
+
+```heather
+theorem no_count<A, K: Compare>(count: ((A → K) → List<A> → List<A> → List<A>) → ℕ): count(merge) = count(merge_twice) { Refl() }
+```
+
+It holds for every `Compare`, however clever, and for every way to look at `merge` from outside. Heather sees that the two are the same function ([from_outside.hthr](../../examples/loops-sketch/counting/from_outside.hthr)). The same goes for insertion sort: `merge_sort(λ x => x, xs) = xs.sort()` is
+a theorem, and insertion sort compares about `n² / 2` times at worst.
+
+**What made `Operation` work** was the `&mut` in `before.call((y, x))`: each question gives back a changed `before`. That can't be hidden. If the order may change with each question, then `merge` has to hand it on from one to the next, and says so in each line.
+That is what Minus read as "an arcane embedding". Heather could write *that* version from the plain one, and then we are at the third way, with more than we need.
+
+## 3. Second way: the calls as a value, like `::loop`
+
+A round of a loop is a value: "done, with this result" or "go on, with this state". So one can count rounds. The same works for a function that calls itself. What one call does is
+
+```heather
+inductive Calls<S, R>(size: S → ℕ, s: S) {
+    done(result: R),
+    call(t: S, less: size(t) < size(s), then: R → Calls<S, R>(size, s)),
+}
+```
+
+*Done,* or *call yourself for `t`, and go on with the answer*. Heather would write `gcd::calls` and `merge_sort::calls` from the program, as it writes `lower_bound::loop`:
+
+```heather
+fn gcd::calls → Recursion<(a: ℕ, b: ℕ), ℕ> {
+    Recursion {
+        size: λ now => now.b,
+        calls: λ now => if none: now.b = 0 { done(now.a) } else { call((now.b, now.a % now.b), …, λ answer => done(answer)) }
+    }
+}
+```
+
+`Recursion::work(calls, f, price, s)` adds up a price for every call that `s` leads to. And there is one theorem for all such functions, which is the recurrence of the textbooks: if `most(s)` pays for a call and for the calls that it makes, it pays for everything.
+
+| | Statement | Proof |
+| --- | --- | --- |
+| `gcd` | `Recursion::work(gcd::calls, …, λ _ => 1, (a, b)) <= width(a) + width(b) + 1` | One says the bound and shows one step. No induction, 12 lines |
+| `merge_sort` | `Recursion::work(merge_sort::calls(key), …, λ xs => if len(xs) < 2 { 0 } else { len(xs) }, xs) <= n * ⌈log₂ n⌉` | One step: `n + a * ⌈log₂ a⌉ + b * ⌈log₂ b⌉ <= n * ⌈log₂ n⌉` for the halves `a` and `b`, 14 lines |
+
+All of it is in [calls.hthr](../../examples/loops-sketch/counting/calls.hthr), with 60 lines that would go into the library.
+
+**It is beautiful for `gcd`, and misses the point for `merge_sort`.** It counts calls, and we asked for comparisons. What a call does itself is the `price`, and a person writes it: "a call merges `len(xs)` elements". If `merge` compares twice, nobody notices, as today.
+The statement is also hard to read: it says how one counts, and not what.
+
+## 4. Third way: Heather writes the count from the program
+
+This is what a person writes today, but Heather writes it:
+
+```heather
+count K.le in merge_sort as comparisons;
+count % in gcd as divisions;
+```
+
+**In the program:** nothing. The line stands beside the theorem about it, also in another file and for a program of somebody else, such as `gcd`.
+
+**What Heather makes of it** is an ordinary function, which one can look at and compute with:
+
+```heather
+fn gcd::divisions(a, b: ℕ) → ℕ decreases b {
+    if b = 0 { 0 } else { 1 + gcd::divisions(b, a % b) }
+}
+```
+
+For merge sort these are the 14 lines that are in the file now. Heather leaves out what is 0. `merge_sort` calls `merge`, so `merge::comparisons` comes with it.
+
+**In the statement** one sees what is counted, and in which program:
+
+```heather
+theorem gcd_divisions(a, b: ℕ, h: b <= a): gcd::divisions(a, b) <= width(a) + width(b)
+```
+
+**The proof** follows the program, as all other proofs about it do. This is the whole proof, in [written.hthr](../../examples/loops-sketch/counting/written.hthr):
+
+```heather
+rw(gcd::divisions);
+if none: b = 0 { by omega } else {
+    have smaller := mod_lt(a, b, by omega);
+    have ih := gcd_divisions(b, a % b, by omega);
+    have shorter := width_mod_lt(a, b, by omega, h);
+    by omega
+}
+```
+
+The proofs in `merge_sort.hthr` stay as they are, word for word.
+
+**If the program changes,** the count changes with it. With the `merge` that compares twice, the last branch would be `2 + …`. I tried that too: `merge_comparisons` fails with a counterexample from `omega`, at the bound that isn't true any more, and the example with ten cards says that it isn't 23.
+
+### The rules
+
+This is all that one has to believe. The kernel doesn't check it, because there is nothing that it could compare the count with (§2):
+
+| In the program | It counts |
+| --- | --- |
+| a variable, a number, a constructor | nothing |
+| `f(a, b)` | what `a` and `b` count, then `f::comparisons(a, b)` if `f` can get to what is counted, and 1 if `f` is what is counted |
+| `let x := a; b` | `a` once, however often `x` is used, and then `b` |
+| `if c { a } else { b }`, `match` | `c`, and the branch that is taken. In `p && q` it counts `q` only if `p` holds |
+| `while`, `for` | `Loop::work`, with what a round counts as the price |
+| a call of the function itself | its own count |
+| proofs, types, and what stands behind `decreases` | nothing |
+
+- **It counts what stands in the program,** before anything is opened. `x < y` on a `Compare` asks for `y <= x` inside, but in the program it is one `<`. Whoever wants both signs says `count K.le, K.lt in …`.
+- **`K` is the one of `merge_sort`.** `len(xs) < 2` compares numbers, and isn't counted. If `merge_sort` calls `merge` with its own `K`, it is counted there too, and otherwise not.
+- **A function that is handed on,** as in `xs.map(f)`: if `f` can get to what is counted, `List::map` needs a count that takes the one of `f`. That comes later. Until then Heather refuses with this reason, and never says a number that is too small.
+
+It gives loops something, too. "Each round of `lower_bound` compares once" is a sentence in a comment today. With `count K.lt in lower_bound as comparisons;` it is part of what is counted.
+
+### What builds it
+
+`decreases` already leaves the body of each such function where others can read it, as `gcd#step`, with the call of itself as a variable. [`by read`](../native/compiler-design.md#7-reading-a-function) starts from it when it makes machine code, and works for functions of other files. The count goes the same way through the same body, and is simpler: it makes
+an ordinary function, and has nothing to prove but that it ends. That proof is the one of the program, since it makes the same calls.
+
+It belongs into the elaborator, so it isn't mine to build. [The issue](../../issues/count-a-program-from-its-text.md) has the order: first `merge_sort` and `gcd`, then loops, then functions that are handed on.
+
+**How to test it,** without trusting the same rules twice: the old way of §2 counts by itself, since each question goes through it. For ten programs, written by hand with a lent counter, both have to give the same number for lists of ten elements.
+
+## 5. A fourth way, for another question
+
+One can write merge sort with no order in its type. Then it can't compare, and has to ask:
+
+```heather
+fn merge_sort::asking<A, K>(key: A → K, xs: List<A>) → Method<K × K, Bool, List<A>>
+```
+
+A `Method` is *done* or *ask, and go on with the answer* ([methods.hthr](../../lib/std/cost/methods.hthr)). The theorem `merge_sort_is` says that for every order it gives what `merge_sort` gives, and that it asks as often as `merge_sort::comparisons` says ([asking.hthr](../../examples/loops-sketch/counting/asking.hthr)).
+
+**This is as much as a theorem can say about a count.** The method can't cheat, since each comparison has to be asked for. So the list *can* be sorted with that many questions, for every order, and the count isn't too small for all programs with this result. It still doesn't say that *this* program asks no more often.
+
+**It isn't a way to count:** it is the program a second time, 17 lines, and 49 more to prove that it does the same. And `gcd` can't be written like this. If somebody else answers what `a % b` is, nothing says that the answer is smaller than `b`, so nothing says that it ends.
+
+**What it is good for** is the other direction: "no method needs fewer". For binary search that is proved. For sorting, `log₂(n!)` would be a statement about all values of the type `Method<K × K, Bool, List<A>>`.
+
+## 6. Side by side
+
+| | From outside | Calls as a value | **Heather writes the count** | A method that asks |
+| --- | --- | --- | --- | --- |
+| The program stays as it is | yes | yes | **yes** | it is written again |
+| A person writes | | a price for each call | **one line** | the program again, and that it is the same |
+| Counts comparisons | impossible | no, calls | **yes** | yes |
+| `gcd` | impossible | yes | **yes** | no |
+| The statement | | hard to read | **`merge_sort::comparisons(key, xs) <= …`** | `m.questions(at_most) <= …` |
+| `merge` compares twice | | nobody notices | **the bound fails** | nobody notices |
+| One has to believe | | that Heather reads the calls right, and the price | **the seven rules** | nothing |
+| Has to be built | | in the elaborator, and 60 lines in the library | **in the elaborator** | nothing |
+
+## 7. Recommendation
+
+1. **Build the third way,** `count … in … as …`. Until then `merge_sort.hthr` keeps its two functions, with a comment that they are copied by hand.
+2. **Don't build the second.** Where a proof wants a recurrence, [recurrence.hthr](../../lib/std/cost/recurrence.hthr) has the theorems, and `merge_sort::comparisons` fits into them.
+3. **Keep the fourth** for "nothing better exists".
+
+**How it fits with the rest:** the complexity of a method is counted in the program as it is written, by this. What a compiled program costs is counted in its machine code, by `time_le`. Neither is derived from the other.
+
+## 8. How others do it
+
+- **Isabelle** has the third way. [`time_fun f`](https://isabelle.in.tum.de/library/HOL/HOL-Library/Time_Manual.html) reads the definition of `f` and defines `T_f`, which counts the calls of functions. The functions that `f` uses have to be timed before. For `map` it makes a `T_map` that takes the time of the function it is given. The user can't choose what is counted.
+- **Lean's cslib** counts in the program: [`TimeM`](https://shreyas4991.github.io/Algolean/docs/Cslib/Algorithms/Lean/TimeM.html) is a result with a number, and the program says `tick`. Its documentation says that the number isn't checked, and that the user has to see to it that the ticks are right. This is our problem from §1, inside of the program.
+  In [the discussion about it](https://leanprover-community.github.io/archive/stream/513188-CSLib/topic/Proposal.20on.20Time.20Complexity.html) others proposed a monad of questions, which is the fourth way.
+- **Danner, Licata and others** [get the recurrence from the program](https://www.seas.upenn.edu/~jwc/assets/icfp20.pdf), by a translation that gives the cost beside the value. They prove on paper that it bounds what a program does. For us that would be a theorem about the elaborator.
+
+## Questions
+
+**204.** Should Heather write the function that counts? *Recommended: yes, the third way.*
+
+And how should the line read? The words are open. Three that would work:
+
+- `count K.le in merge_sort as comparisons;` *Recommended.* It says what, where and under which name.
+- `fn merge_sort::comparisons { by count(K.le) }`, like `fn mix::native → Native(mix) { by read }`. No new word, but it is the name that says which program is meant.
+- No line, and `(count K.le in merge_sort(key, xs)) <= …` in the statement. Then the function has no name that a proof could open.

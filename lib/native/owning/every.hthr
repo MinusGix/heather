@@ -69,13 +69,7 @@ namespace Every {
         }))
     }
 
-    theorem same_found<A>(t: Native::Table<A>, b: A, i: Nat): Native::Table::get(same(t, b), i) == instead(b, Native::Table::get(t, i)) {
-        let below: (c: Bool) → (o: Option<A>) → Native::if_below(c, instead(b, o)) == instead(b, Native::if_below(c, o)) = |c, _| match c {
-            true => Refl(),
-            false => Refl()
-        };
-        Native::mapped(Native::if_below(leb(Succ(i), t.size)), items_found(t.items, b)(sub(t.size, Succ(i)))).trans(below(_, _))
-    }
+    theorem same_found<A>(t: Native::Table<A>, b: A, i: Nat): Native::Table::get(same(t, b), i) == instead(b, Native::Table::get(t, i)) { both_sides(sub(t.size, i), instead(b), Refl(), items_found(t.items, b)) }
 
     // # All values
     fn over_tree<A, B>(f: A → B → B, t: Native::Tree<A>) → B → B {
@@ -140,14 +134,7 @@ namespace Every {
         }
     }
 
-    theorem below_is<A>(c: Bool, o: Option<A>, a: A): Native::if_below(c, o) == Some(a) → o == Some(a) {
-        match c {
-            true => |e| e,
-            false => |e| Option::none_ne_some(a, e, _)
-        }
-    }
-
-    theorem met<A, B>(P: B → Sort, f: A → B → B, keep: (a: A) → (b: B) → P(b) → P(f(a)(b)), a: A, met: (b: B) → P(f(a)(b)), t: Native::Table<A>, i: Nat, h: Native::Table::get(t, i) == Some(a), b: B): P(over(f, t, b)) { met_items(P, f, keep, a, met, t.items)(_, below_is(_, _, a)(h), b) }
+    theorem met<A, B>(P: B → Sort, f: A → B → B, keep: (a: A) → (b: B) → P(b) → P(f(a)(b)), a: A, met: (b: B) → P(f(a)(b)), t: Native::Table<A>, i: Nat, h: Native::Table::get(t, i) == Some(a), b: B): P(over(f, t, b)) { on_a_side(P(over(f, t, b)), a, sub(t.size, i), |e| Option::none_ne_some(a, e, _), |j, e| met_items(P, f, keep, a, met, t.items)(j, e, b))(h) }
 
     theorem kept<A, B>(P: B → Sort, f: A → B → B, keep: (a: A) → (b: B) → P(b) → P(f(a)(b)), t: Native::Table<A>, b: B, h: P(b)): P(over(f, t, b)) { kept_items(P, f, keep, t.items)(b, h) }
 }

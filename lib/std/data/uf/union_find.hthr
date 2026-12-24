@@ -115,7 +115,7 @@ fn UFEdges(ps: List<Nat>, r: Nat → Nat → Sort) → Sort { (i: Nat) → r(i, 
 
 fn UFParents<A>(ps: List<Nat>, den: Nat → A) → Sort { UFEdges(ps, |i, j: Nat| den(i) == den(j)) }
 
-theorem uf_read_set(ps: List<Nat>, i, v: Nat, h: i < len(ps)): uf_read(uf_set(ps, i, v), i) == v { cong_fn(|o: Option<Nat>| Option::unwrap_or(o, 0), nth_update_here(ps, i, |x: Nat| v, list_at(ps, i, h), at_nth(ps, i, h))) }
+theorem uf_read_set(ps: List<Nat>, i, v: Nat, h: i < len(ps)): uf_read(uf_set(ps, i, v), i) == v { cong_fn(|o: Option<Nat>| Option::unwrap_or(o, 0), nth_update_here(ps, i, |x: Nat| v, at(ps, i, h), at_nth(ps, i, h))) }
 
 theorem uf_read_other(ps: List<Nat>, i, v, j: Nat, h: j == i → Empty): uf_read(uf_set(ps, i, v), j) == uf_read(ps, j) { cong_fn(|o: Option<Nat>| Option::unwrap_or(o, 0), nth_update_other(ps, i, |x: Nat| v, j, h)) }
 

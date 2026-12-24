@@ -80,7 +80,7 @@ namespace Places {
                 Inr(over) => match below_or_ge(i, t.size) {
                     Inr(past) => Inr(mapped(|o: Option<Row>| row_of(o, i), Native::Table::get_above(Native::Table::put(t, n, r), i, past).trans(Native::Table::get_above(t, i, past).symm))),
                     // Then the newest is replaced.
-                    Inl(there_) => along(|q: Row| Or<q == r, q == row_at(t, i)>, mapped(|j: Nat| row_of(Native::if_below(leb(Succ(i), t.size), Native::Items::find(Native::Items::put(t.items, r)(j))(sub(t.size, Succ(i)))), i), last_sub(t.size, n, i, there_, over)), low_(t.size - 1, last_less(t.size, i, there_)))
+                    Inl(there_) => along(|q: Row| Or<q == r, q == row_at(t, i)>, mapped(|j: Nat| row_of(Native::by_distance(sub(t.size, i), None, Native::Items::find(Native::Items::put(t.items, r)(j))), i), last_sub(t.size, n, i, there_, over)), low_(t.size - 1, last_less(t.size, i, there_)))
                 }
             }
         }
