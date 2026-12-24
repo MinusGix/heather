@@ -980,7 +980,7 @@ fn aggregate_imports_when() {
     let c = Cache::new();
     let b = std_project(&c, "aggregate", "import std::core::when;");
     assert_eq!(b.modules.len(), 19);
-    assert_eq!(b.modules.values().map(|m| m.registry_delta.instances.len()).sum::<usize>(), 50);
+    assert_eq!(b.modules.values().map(|m| m.registry_delta.instances.len()).sum::<usize>(), 51);
     assert_eq!(b.modules["std::core::when"].registry_delta.entries.len(), 10);
 }
 

@@ -76,7 +76,7 @@ fn project() {
             ("std::core::world", 60, 13),
             ("std::data::list::core", 1, 0),
             ("std::data::store::support", 24, 10),
-            ("std::num::nat", 473, 386),
+            ("std::num::nat", 475, 386),
             ("std::num::sub_repr", 16, 7)
         ]
     );
