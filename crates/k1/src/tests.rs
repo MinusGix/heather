@@ -1390,6 +1390,95 @@ fn equal_hashes_prove_nothing_false() {
     }
 }
 
+/// Two terms that differ in one place, for each place that is easy to forget.
+/// The hash on top is forged, so the comparison has to find the place itself.
+#[test]
+fn a_difference_in_one_place_is_found() {
+    let mut env = Env::default();
+    add(&mut env, axiom(pi(nat(), pi(nat(), pi(nat(), ty()))))); // 0: a type about three numbers
+    add(&mut env, Decl::Axiom { univ_params: 1, ty: Sort(L::param(0).succ().unwrap()).expr() }); // 1: a type in each universe
+    let p = |x: Expr, y: Expr, z: Expr| con(0).apps([x, y, z]);
+    let id = |x: Expr, y: Expr| Id(nat(), x, y).expr();
+    let level = |l: L| Const(1, vec![l]).expr();
+    let into = |x: Expr, y: Expr| def(pi(x.clone(), y), lam(x, var(0)));
+    let three = |t: Expr| (0..3).fold(t, |t, _| pi(nat(), t));
+    let count = |motive: Expr, n: Expr| ElimNat(motive, nat(), lam(nat(), lam(ty(), var(0))), n).expr();
+    // Each is a pair of types. No function goes from one to the other by itself.
+    let types: Vec<(&str, Expr, Expr)> = vec![
+        ("a universe", pi(nat(), level(z())), pi(nat(), level(L::constant(1)))),
+        ("a universe below a sort", pi(level(z()), Sort(z()).expr()), pi(level(z()), Sort(L::constant(1)).expr())),
+        ("a variable under three binders", three(p(var(2), var(1), var(0))), three(p(var(2), var(2), var(0)))),
+        ("a variable under three binders and a sum", three(Sigma(nat(), p(var(3), var(1), var(0))).expr()), three(Sigma(nat(), p(var(2), var(1), var(0))).expr())),
+        ("the third part of an equation", three(id(var(2), var(1))), three(id(var(2), var(0)))),
+        ("the second part of an equation", three(id(var(2), var(1))), three(id(var(0), var(1)))),
+        ("a type in bars", three(Squash(p(var(0), var(1), var(2))).expr()), three(Squash(p(var(0), var(1), var(1))).expr())),
+    ];
+    for (what, x, y) in &types {
+        assert_eq!(env.checker(9, GAS).same(&forge(x), &forge(y)), Ok(false), "{what}");
+        assert_eq!(env.checker(9, GAS).same(&forge(x), &forge(&copy(x))), Ok(true), "{what}");
+        for (x, y) in [(x, y), (y, x)] {
+            assert_eq!(env.check_decl(&into(x.clone(), y.clone()), GAS).err(), Some(Error::Mismatch), "{what}");
+            assert!(env.check_decl(&into(x.clone(), copy(x)), GAS).is_ok(), "{what}");
+        }
+    }
+    // Written differently, but equal by the other rules: a no isn't the last word.
+    let computes = App(lam(nat(), nat()), zero()).expr();
+    let proof = |n: u64| MkSquash(nat(), lit(n)).expr();
+    let about = |x: Expr| Id(Squash(nat()).expr(), x.clone(), x).expr();
+    let equal: Vec<(&str, Expr, Expr)> = vec![
+        ("the type of a λ", lam(nat(), succ(var(0))), lam(computes.clone(), succ(var(0)))),
+        ("the motive of a recursor", count(lam(nat(), ty()), lit(2)), count(lam(computes, ty()), lit(2))),
+        ("a proof in bars", about(proof(1)), about(proof(2))),
+    ];
+    for (what, x, y) in &equal {
+        assert_eq!(env.checker(9, GAS).same(&forge(x), &forge(y)), Ok(false), "{what}");
+        assert_eq!(env.def_eq(0, x, y, GAS), Ok(true), "{what}");
+    }
+    // The type of a λ and a motive can also make the term another one.
+    let open = |motive: Expr| lam(nat(), count(motive, var(0)));
+    let wrong = [("the type of a λ", lam(nat(), zero()), lam(ty(), zero())),
+        ("the motive of a recursor", open(lam(nat(), ty())), open(lam(nat(), Sort(L::constant(1)).expr())))];
+    for (what, x, y) in &wrong {
+        assert_eq!(env.checker(9, GAS).same(&forge(x), &forge(y)), Ok(false), "{what}");
+        assert_ne!(env.def_eq(0, x, y, GAS), Ok(true), "{what}");
+    }
+}
+
+/// The same term with a hash that all of them have.
+fn forge(e: &Expr) -> Expr { Expr::forged(e.map(&mut (), |_, x, _| Ok(copy(x)), |_, l| Ok(l.clone())).unwrap(), 0) }
+/// The same term, sharing nothing.
+fn copy(e: &Expr) -> Expr { e.map(&mut (), |_, x, _| Ok(copy(x)), |_, l| Ok(l.clone())).unwrap().expr() }
+
+/// Up to 4,096 parts are compared by their spelling. One more, and the kernel
+/// goes the ordinary way, with the same answers.
+#[test]
+fn a_term_over_the_limit_goes_the_old_way() {
+    let env = Env::default();
+    // All types, so that each part has one: 4095 parts, and `more` on top.
+    fn types(depth: usize, at: &mut usize, odd: usize) -> Expr {
+        if depth == 0 {
+            *at += 1;
+            return if *at == odd { Unit(z()).expr() } else { nat() };
+        }
+        let left = types(depth - 1, at, odd);
+        pi(left, types(depth - 1, at, odd))
+    }
+    let tree = |more: usize, odd: usize| (0..more).fold(types(11, &mut 0, odd), |t, _| Squash(t).expr());
+    fn parts(e: &Expr) -> usize { let mut n = 1; e.map(&mut n, |n, x, _| { *n += parts(x); Ok(x.clone()) }, |_, l| Ok(l.clone())).unwrap(); n }
+    for more in [0, 1, 2, 3] {
+        let size = 4095 + more;
+        assert_eq!(parts(&tree(more, 0)), size);
+        let by_spelling = env.checker(0, GAS).same(&tree(more, 0), &tree(more, 0));
+        assert_eq!(by_spelling, Ok(size <= 4096), "{size}");
+        assert_eq!(env.def_eq(0, &tree(more, 0), &tree(more, 0), GAS), Ok(true), "{size}");
+        // One leaf is another type: the first, some in between, and the last.
+        for odd in [1, 2, 1000, 1024, 1025, 2047, 2048] {
+            assert_eq!(env.checker(0, GAS).same(&forge(&tree(more, 0)), &forge(&tree(more, odd))), Ok(false), "{size} {odd}");
+            assert_eq!(env.def_eq(0, &tree(more, 0), &tree(more, odd), GAS), Ok(false), "{size} {odd}");
+        }
+    }
+}
+
 /// Equal spellings are equal only where they mean the same: the same variables,
 /// and universes. And a term is typed before it is compared.
 #[test]
