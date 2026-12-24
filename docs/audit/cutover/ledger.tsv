@@ -1,18 +1,18 @@
 old_path	lines	area	new_path	status	class	finding	note
-crates/cache/Cargo.toml	37	09-performance	none	unread			
-crates/cache/build.rs	108	09-performance	none	unread			
-crates/cache/src/decl_cache.rs	2986	09-performance	none	unread			
-crates/cache/src/decl_cache/edit_runs.rs	127	09-performance	none	unread			
-crates/cache/src/decl_cache/exact_edit.rs	492	09-performance	none	unread			
-crates/cache/src/decl_cache/generator_tests.rs	194	09-performance	none	unread			
-crates/cache/src/decl_cache/identity.rs	170	09-performance	none	unread			
-crates/cache/src/decl_cache/module_records.rs	706	09-performance	none	unread			
-crates/cache/src/decl_cache/retained.rs	274	09-performance	none	unread			
-crates/cache/src/lib.rs	923	09-performance	none	unread			
-crates/cache/src/merkle.rs	2423	09-performance	none	unread			
-crates/cache/src/module_image.rs	1646	09-performance	none	unread			
-crates/cache/src/sha256.rs	399	09-performance	none	unread			
-crates/cache/src/store.rs	1128	09-performance	none	unread			
+crates/cache/Cargo.toml	37	09-performance	crates/k1-store/Cargo.toml	compared	D	P-12	Retired cache crate; replaced by zero-dep #![forbid(unsafe_code)] k1-store + k1-modules
+crates/cache/build.rs	108	09-performance	crates/k1-modules/src/lib.rs	compared	C	P-03	Auto SHA-256 build fingerprint replaced by manual KEY constant K1DB/modules10/elab57
+crates/cache/src/decl_cache.rs	2986	09-performance	crates/k1-modules/src/storage.rs	compared	A	P-01,P-02,P-08	Module-only cache in K1; no decl-level replay, no --only, no ResidentProof
+crates/cache/src/decl_cache/edit_runs.rs	127	09-performance	none	compared	A	P-01	Compact span-shifted run patches for intra-module edits; no K1 equivalent
+crates/cache/src/decl_cache/exact_edit.rs	492	09-performance	none	compared	A	P-01	Sparse exact-edit snapshots (HTHEDT); no K1 equivalent
+crates/cache/src/decl_cache/generator_tests.rs	194	09-performance	none	compared	A	P-01	Generator read-tracking incremental replay tests; K1 derives recompile module
+crates/cache/src/decl_cache/identity.rs	170	09-performance	none	compared	A	P-01	Positional replay identity validation for proof checkpoints; no K1 equivalent
+crates/cache/src/decl_cache/module_records.rs	706	09-performance	none	compared	A	P-01	Per-module indexed declaration store + cumulative .patch.hscc; no K1 equivalent
+crates/cache/src/decl_cache/retained.rs	274	09-performance	none	compared	A	P-01,P-08	ResidentProof open_original and retained suffix recheck_opaque; no K1 equivalent
+crates/cache/src/lib.rs	923	09-performance	crates/k1-modules/src/lib.rs	compared	D	P-01,P-04,P-08	Shared/XDG/readonly cache dropped per Decision 1 (D); no verdict store or daemon worlds (A)
+crates/cache/src/merkle.rs	2423	09-performance	crates/k1-modules/src/lib.rs	compared	C	P-01	Per-module canonical wire+SHA-256 hash replaces cross-module Merkle DAG
+crates/cache/src/module_image.rs	1646	09-performance	crates/k1-modules/src/storage.rs	compared	C	P-03,P-05	Replaced by K1DB .k1s/.k1r segments; lost AcceptStale and 4 GiB automatic retention sweep
+crates/cache/src/sha256.rs	399	09-performance	crates/elab-v2-arena/src/sha.rs	compared	D	P-12	Portable scalar SHA-256 ported; unsafe x86 SHA-NI dropped per forbid(unsafe_code)
+crates/cache/src/store.rs	1128	09-performance	crates/k1-modules/src/storage.rs	compared	C	P-01,P-03,P-05	Multi-kernel v4 TSV store + journal replaced by .k1s/.k1t; lost multi-kernel retention
 crates/cache/tests/end_to_end.rs	1444	05-tests	none	unread			
 crates/cache/tests/merkle.rs	770	05-tests	none	unread			
 crates/cache/tests/module_images.rs	533	05-tests	none	unread			
@@ -184,18 +184,18 @@ crates/elab-lib/Cargo.toml	53	01-language	crates/elab-v2-arena/Cargo.toml	compar
 crates/elab-unit/Cargo.toml	52	01-language	crates/elab-v2-arena/Cargo.toml	compared		-	Split unit-test wrapper retired with legacy crates/elab
 crates/elab/CLAUDE.md	20	01-language	crates/elab-v2-arena/README.md	compared		-	Legacy crate working notes retired
 crates/elab/Cargo.toml	116	01-language	crates/elab-v2-arena/Cargo.toml	compared		-	Replaced by zero-dep heather-elab-v2-arena
-crates/elab/benches/baseline.tsv	560	09-performance	none	unread			
-crates/elab/benches/frontend/fixtures/corpus.rs	266	09-performance	none	unread			
-crates/elab/benches/frontend/fixtures/forded.rs	309	09-performance	none	unread			
-crates/elab/benches/frontend/fixtures/indexed.rs	73	09-performance	none	unread			
-crates/elab/benches/frontend/fixtures/intricate.rs	523	09-performance	none	unread			
-crates/elab/benches/frontend/fixtures/meta.rs	61	09-performance	none	unread			
-crates/elab/benches/frontend/fixtures/mod.rs	259	09-performance	none	unread			
-crates/elab/benches/frontend/fixtures/rewriting.rs	388	09-performance	none	unread			
-crates/elab/benches/frontend/fixtures/scale.rs	323	09-performance	none	unread			
-crates/elab/benches/frontend/fixtures/survey.rs	143	09-performance	none	unread			
-crates/elab/benches/frontend/harness.rs	836	09-performance	none	unread			
-crates/elab/benches/frontend/main.rs	308	09-performance	none	unread			
+crates/elab/benches/baseline.tsv	560	09-performance	crates/k1-corpus/tests/growth.tsv	compared	D	P-12	Legacy frontend baseline archived; replaced by growth.tsv
+crates/elab/benches/frontend/fixtures/corpus.rs	266	09-performance	crates/k1-bench/src/lib.rs	compared	D	P-12	Legacy frontend bench fixture archived; replaced by k1-bench + scripts/perf
+crates/elab/benches/frontend/fixtures/forded.rs	309	09-performance	crates/k1-bench/src/lib.rs	compared	D	P-12	Legacy frontend bench fixture archived; replaced by k1-bench + scripts/perf
+crates/elab/benches/frontend/fixtures/indexed.rs	73	09-performance	crates/k1-bench/src/lib.rs	compared	D	P-12	Legacy frontend bench fixture archived; replaced by k1-bench + scripts/perf
+crates/elab/benches/frontend/fixtures/intricate.rs	523	09-performance	crates/k1-bench/src/lib.rs	compared	D	P-12	Legacy frontend bench fixture archived; replaced by k1-bench + scripts/perf
+crates/elab/benches/frontend/fixtures/meta.rs	61	09-performance	crates/k1-bench/src/lib.rs	compared	D	P-12	Legacy frontend bench fixture archived; replaced by k1-bench + scripts/perf
+crates/elab/benches/frontend/fixtures/mod.rs	259	09-performance	crates/k1-bench/src/lib.rs	compared	D	P-12	Legacy frontend bench fixture archived; replaced by k1-bench + scripts/perf
+crates/elab/benches/frontend/fixtures/rewriting.rs	388	09-performance	crates/k1-bench/src/lib.rs	compared	D	P-12	Legacy frontend bench fixture archived; replaced by k1-bench + scripts/perf
+crates/elab/benches/frontend/fixtures/scale.rs	323	09-performance	crates/k1-bench/src/lib.rs	compared	D	P-12	Legacy frontend bench fixture archived; replaced by k1-bench + scripts/perf
+crates/elab/benches/frontend/fixtures/survey.rs	143	09-performance	crates/k1-bench/src/lib.rs	compared	D	P-12	Legacy frontend bench fixture archived; replaced by k1-bench + scripts/perf
+crates/elab/benches/frontend/harness.rs	836	09-performance	crates/k1-bench/src/main.rs	compared	C	P-11	Replaced by k1-bench + growth.rs step-count gate; no cargo bench target
+crates/elab/benches/frontend/main.rs	308	09-performance	crates/k1-bench/src/main.rs	compared	C	P-11	Replaced by k1-bench binary driven by scripts/perf
 crates/elab/src/access.rs	316	01-language	none	compared	D	L-29	datarepr/impl access spellings dropped (k1-language-cut-list.md:43)
 crates/elab/src/alpha.rs	538	01-language	none	compared		-	Surface alpha-renaming unneeded in de Bruijn arena elaborator
 crates/elab/src/app_unify.rs	1447	01-language	crates/elab-v2-arena/src/surface.rs	compared		-	Head/spine application & expected-type solving ported
@@ -222,8 +222,8 @@ crates/elab/src/datarepr.rs	2793	01-language	none	compared	D	L-29	Dropped (k1-la
 crates/elab/src/decl_record.rs	992	01-language	crates/k1-modules/src/storage.rs	compared		-	Replaced by K1DB segments + lazy hydration
 crates/elab/src/declarations.rs	3437	01-language	crates/elab-v2-arena/src/lib.rs	compared	C	L-28,L-31,L-32	Core decls ported; lacks def x = e;, return tuples, unfolding, modifier refusals
 crates/elab/src/defaults.rs	377	01-language	crates/elab-v2-arena/src/defaults.rs	compared	C	L-18	Dependent defaults + by tactic ported; lacks := infer syntax
-crates/elab/src/demand.rs	895	09-performance	none	unread			
-crates/elab/src/demand_index.rs	2131	09-performance	none	unread			
+crates/elab/src/demand.rs	895	09-performance	crates/k1-modules/src/lazy.rs	compared	C	P-06	Lazy import hydration present; intra-file demand-driven elaboration & forward refs missing
+crates/elab/src/demand_index.rs	2131	09-performance	crates/k1-modules/src/lazy.rs	compared	C	P-06	Lazy import Catalog present; static AST head index & cyclic SCC fixpoint missing
 crates/elab/src/diagnostics.rs	196	03-messages	crates/elab-v2-arena/src/lib.rs	compared	C	M-01,M-02,M-06,M-07,M-08,M-09	Flat Error + single-hole report_goal + 3-line diagnostic; lost Warning/LintFix/KernelSite/Resolution trace/multi-goal/gutter
 crates/elab/src/dispatch.rs	18	01-language	crates/elab-v2-arena/src/operators.rs	compared	C	L-04,L-19	Dispatch split across surface/operators/declared/linked
 crates/elab/src/dispatch/carrier.rs	244	01-language	crates/elab-v2-arena/src/operators.rs	compared		-	Carrier identification ported via head_of/families
@@ -280,12 +280,12 @@ crates/elab/src/measure_inference.rs	174	01-language	none	compared	A	L-22	Automa
 crates/elab/src/measure_lex.rs	1085	01-language	none	compared	B	L-22	Lexicographic decreases (m, n) absent (documented in k1-decreases-acc-design.md:62)
 crates/elab/src/metaprograms.rs	157	02-tactics	none	compared	D	T-20	DeLaM layer-m meta fn slot metaprograms dropped permanently (minimal-core-redesign.md:22,29,57-59)
 crates/elab/src/mismatch_notes.rs	747	03-messages	crates/elab-v2-arena/src/tactics.rs	compared	C	M-06	mismatch/unequal/format_both present; lost differing_middle, slot_clash_note, check_sides, opaque_stuck_note, fuel_note, kept_field
-crates/elab/src/module_delta.rs	2123	09-performance	none	unread			
-crates/elab/src/module_image.rs	5285	09-performance	none	unread			
-crates/elab/src/module_pass.rs	4271	09-performance	none	unread			
-crates/elab/src/module_pass/opaque.rs	300	09-performance	none	unread			
-crates/elab/src/module_pass/opaque/image.rs	351	09-performance	none	unread			
-crates/elab/src/module_relocate.rs	880	09-performance	none	unread			
+crates/elab/src/module_delta.rs	2123	09-performance	crates/k1-modules/src/storage.rs	compared	A	P-01,P-02	Module segments/registry deltas present; ItemSlice intra-module replay & --only SlicePlan missing
+crates/elab/src/module_image.rs	5285	09-performance	crates/k1-store/src/lib.rs	compared	C	P-01	Replaced by K1DB + wire + .k1r codec; no DeclRecord/ItemSlice encoding
+crates/elab/src/module_pass.rs	4271	09-performance	crates/k1-modules/src/lib.rs	compared	C	P-01,P-02,P-06	Source-order acyclic passes with lazy imports; no cyclic SCCs, DemandTargets::Items, ProofPrefix
+crates/elab/src/module_pass/opaque.rs	300	09-performance	none	compared	A	P-01	Check-only single-theorem proof continuation (recheck_opaque); no K1 equivalent
+crates/elab/src/module_pass/opaque/image.rs	351	09-performance	none	compared	A	P-01	Serialized static demand index (.demand) for proof checkpoints; no K1 equivalent
+crates/elab/src/module_relocate.rs	880	09-performance	crates/k1-modules/src/storage.rs	compared	C	P-01	K1 relocate/rebase relocates segment Const IDs; no full WorldRecord relocation
 crates/elab/src/mutual_family.rs	765	01-language	crates/elab-v2-arena/src/nominal.rs	compared		-	Native K1 multi-member IndBlock replaces K0 indexed-sum mutual encoding
 crates/elab/src/mutual_rec.rs	1695	01-language	none	compared	A	L-23	Mutual structural recursion for fn/theorem absent
 crates/elab/src/name_lookup.rs	1166	01-language	crates/elab-v2-arena/src/names.rs	compared	C	L-31	Namespace/qualified/ambiguity lookup ported; import as & pkg silently ignored
@@ -294,11 +294,11 @@ crates/elab/src/omega.rs	1300	02-tactics	crates/k1-omega/src/solver.rs	compared	
 crates/elab/src/omega_cert.rs	9391	02-tactics	crates/elab-v2-arena/src/omega.rs	compared	C	T-09	Nat + 15 Word::* BitVec register-omega facts present; missing omega(h...), omega_only, general Int, Bool guards
 crates/elab/src/omega_term.rs	581	02-tactics	crates/k1-omega/src/replay.rs	compared		T-09	Replaced cleanly by direct K1 kernel term emission in k1-omega/src/replay.rs
 crates/elab/src/oracle.rs	1406	02-tactics	crates/elab-v2-arena/src/solve.rs	compared		-	Replaced cleanly by arena-native WHNF/defeq/unfold with O(1) rollback
-crates/elab/src/parallel_theorems.rs	2239	09-performance	none	unread			
+crates/elab/src/parallel_theorems.rs	2239	09-performance	crates/k1-modules/src/together.rs	compared	C	P-07	Replaced by together.rs; lacks worker-count control and skips 6 common module shapes
 crates/elab/src/partial.rs	609	01-language	none	compared	E	L-25	partial fn / partial(E) fn silently elaborates as total fn
 crates/elab/src/path_calls.rs	331	01-language	crates/elab-v2-arena/src/lend.rs	compared	C	L-06,L-28	&mut lending ported cleanly in lend.rs; lacks slice lending & move/copy
 crates/elab/src/patterns.rs	1620	01-language	crates/elab-v2-arena/src/nominal.rs	compared	E	L-10	Deep/Nat/tuple/_ ported; NamedPattern silently swaps fields positionally, Rest/List broken
-crates/elab/src/pool.rs	673	09-performance	none	unread			
+crates/elab/src/pool.rs	673	09-performance	crates/k1-modules/src/together.rs	compared	C	P-07	No deferred kernel-gate pipeline or --kernel-workers control
 crates/elab/src/prelude.hthr	85	01-language	crates/elab-v2-arena/src/linked.rs	compared	C	L-08	Explicit import std::core replaces implicit prelude
 crates/elab/src/provenance.rs	281	03-messages	crates/k1-modules/src/lib.rs	compared	C	M-05	Degraded from per-decl transitive shortest-path graph to flat file-wide Item::Axiom AST list
 crates/elab/src/quote.rs	1586	01-language	none	compared	D	L-29	meta fn / code { } / $ splices dropped (k1-language-cut-list.md:57)
@@ -332,7 +332,7 @@ crates/elab/src/solution_check.rs	272	02-tactics	crates/elab-v2-arena/src/solve.
 crates/elab/src/spelling.rs	414	03-messages	none	compared	D	M-12	DeLaM checked-spelling @-reader superseded by K1 nominal kernel (typo gaps tracked in M-12)
 crates/elab/src/spine.rs	595	01-language	crates/elab-v2-arena/src/lib.rs	compared		-	Replaced by arena mark/rollback + stack truncation
 crates/elab/src/statements.rs	1577	01-language	crates/elab-v2-arena/src/block.rs	compared	E	L-11,L-16,L-24	let/have/let (a,b)/mut ported; let { a, b } := e silently drops bindings
-crates/elab/src/stats.rs	1267	09-performance	none	unread			
+crates/elab/src/stats.rs	1267	09-performance	crates/trace/src/lib.rs	compared	C	P-09	Replaced by crates/trace; lost per-scope VmHWM peak_growth_kb, crash-safe .open.tsv, HEATHER_TIMINGS_DIR
 crates/elab/src/subst_local.rs	792	01-language	none	compared	C	L-17	subst(h, e) local equation elimination absent
 crates/elab/src/sum_layout.rs	232	01-language	none	compared		-	K0 binary + sum tree unneeded with native K1 IndBlock
 crates/elab/src/surface.rs	1175	01-language	crates/elab-v2-arena/src/surface.rs	compared	C	L-05	Surface AST walks ported; ArgSlot (dot placeholder) lowering absent
@@ -625,21 +625,21 @@ crates/kernel-lib/Cargo.toml	35	06-kernel-trust	crates/k1/Cargo.toml	compared	D	
 crates/kernel/CLAUDE.md	15	06-kernel-trust	none	compared	A	K-05,K-06	Legacy kernel guide (bounded Debug rule & SkipVerification notes not carried over)
 crates/kernel/Cargo.toml	31	06-kernel-trust	crates/k1/Cargo.toml	compared	D	K-06,K-10	Replaced by zero-dep k1 + k1-arena crates
 crates/kernel/DESIGN.md	1421	06-kernel-trust	docs/kernel/k1-spec.md	compared	D	K-10	DeLaM v0 kernel design replaced by k1-spec/k1-metatheory/trust-base
-crates/kernel/benches/baseline.tsv	681	09-performance	none	unread			
-crates/kernel/benches/kernel/fixtures/code.rs	193	09-performance	none	unread			
-crates/kernel/benches/kernel/fixtures/conv.rs	304	09-performance	none	unread			
-crates/kernel/benches/kernel/fixtures/delta.rs	562	09-performance	none	unread			
-crates/kernel/benches/kernel/fixtures/level.rs	128	09-performance	none	unread			
-crates/kernel/benches/kernel/fixtures/mod.rs	48	09-performance	none	unread			
-crates/kernel/benches/kernel/fixtures/nat.rs	217	09-performance	none	unread			
-crates/kernel/benches/kernel/fixtures/runs.rs	193	09-performance	none	unread			
-crates/kernel/benches/kernel/fixtures/simulate.rs	136	09-performance	none	unread			
-crates/kernel/benches/kernel/fixtures/subst.rs	120	09-performance	none	unread			
-crates/kernel/benches/kernel/fixtures/terms.rs	156	09-performance	none	unread			
-crates/kernel/benches/kernel/fixtures/wf.rs	352	09-performance	none	unread			
-crates/kernel/benches/kernel/harness.rs	677	09-performance	none	unread			
-crates/kernel/benches/kernel/main.rs	369	09-performance	none	unread			
-crates/kernel/benches/kernel/stack.rs	255	09-performance	none	unread			
+crates/kernel/benches/baseline.tsv	681	09-performance	crates/k1-corpus/tests/growth.tsv	compared	D	P-12	Legacy kernel baseline archived; replaced by growth.tsv
+crates/kernel/benches/kernel/fixtures/code.rs	193	09-performance	crates/k1-bench/src/lib.rs	compared	D	P-12	Legacy kernel bench fixture archived; replaced by k1-bench
+crates/kernel/benches/kernel/fixtures/conv.rs	304	09-performance	crates/k1-bench/src/lib.rs	compared	D	P-12	Legacy kernel bench fixture archived; replaced by k1-bench
+crates/kernel/benches/kernel/fixtures/delta.rs	562	09-performance	crates/k1-bench/src/lib.rs	compared	D	P-12	Legacy kernel bench fixture archived; replaced by k1-bench
+crates/kernel/benches/kernel/fixtures/level.rs	128	09-performance	crates/k1-bench/src/lib.rs	compared	D	P-12	Legacy kernel bench fixture archived; replaced by k1-bench
+crates/kernel/benches/kernel/fixtures/mod.rs	48	09-performance	crates/k1-bench/src/lib.rs	compared	D	P-12	Legacy kernel bench fixture archived; replaced by k1-bench
+crates/kernel/benches/kernel/fixtures/nat.rs	217	09-performance	crates/k1-bench/src/lib.rs	compared	D	P-12	Legacy kernel bench fixture archived; replaced by k1-bench
+crates/kernel/benches/kernel/fixtures/runs.rs	193	09-performance	crates/k1-bench/src/lib.rs	compared	D	P-12	Legacy kernel bench fixture archived; replaced by k1-bench
+crates/kernel/benches/kernel/fixtures/simulate.rs	136	09-performance	crates/k1-bench/src/lib.rs	compared	D	P-12	Legacy kernel bench fixture archived; replaced by k1-bench
+crates/kernel/benches/kernel/fixtures/subst.rs	120	09-performance	crates/k1-bench/src/lib.rs	compared	D	P-12	Legacy kernel bench fixture archived; replaced by k1-bench
+crates/kernel/benches/kernel/fixtures/terms.rs	156	09-performance	crates/k1-bench/src/lib.rs	compared	D	P-12	Legacy kernel bench fixture archived; replaced by k1-bench
+crates/kernel/benches/kernel/fixtures/wf.rs	352	09-performance	crates/k1-bench/src/lib.rs	compared	D	P-12	Legacy kernel bench fixture archived; replaced by k1-bench
+crates/kernel/benches/kernel/harness.rs	677	09-performance	crates/k1-bench/src/main.rs	compared	C	P-11	Replaced by k1-bench + growth.rs
+crates/kernel/benches/kernel/main.rs	369	09-performance	crates/k1-bench/src/main.rs	compared	C	P-11	Replaced by k1-bench binary
+crates/kernel/benches/kernel/stack.rs	255	09-performance	none	compared	C	P-11	Subprocess stack-depth & bytes/frame bisection benchmark; no K1 equivalent
 crates/kernel/src/bounds.rs	1495	06-kernel-trust	crates/k1/src/expr.rs	compared	D	K-10	Replaced by loose_bvars on Expr/Node
 crates/kernel/src/checks.rs	183	06-kernel-trust	none	compared	C	K-06	Debug SkipVerification self-checks gone; replaced externally by differential/damage tests
 crates/kernel/src/conv.rs	5309	06-kernel-trust	crates/k1/src/check.rs	compared	D	K-10	DeLaM conversion replaced by K1 equal/rigid and k1-arena judge
@@ -715,14 +715,14 @@ crates/kernel/tests/wf.rs	956	05-tests	none	unread
 crates/kernel/tests/wf_codes.rs	372	05-tests	none	unread			
 crates/linked/CLAUDE.md	67	10-native-programs	none	unread			
 crates/linked/Cargo.toml	35	10-native-programs	none	unread			
-crates/linked/benches/baseline.tsv	148	09-performance	none	unread			
-crates/linked/benches/native/callgrind.rs	222	09-performance	none	unread			
-crates/linked/benches/native/compile.rs	79	09-performance	none	unread			
-crates/linked/benches/native/data_structures.rs	2929	09-performance	none	unread			
-crates/linked/benches/native/main.rs	362	09-performance	none	unread			
-crates/linked/benches/native/mirror.rs	401	09-performance	none	unread			
-crates/linked/benches/native/report.rs	472	09-performance	none	unread			
-crates/linked/benches/native/textbook.rs	60	09-performance	none	unread			
+crates/linked/benches/baseline.tsv	148	09-performance	crates/k1-owned/examples/bench.rs	compared	C	P-10	Native emitted-code benchmark suite; K1 has ungated k1-owned/k1-codegen examples only
+crates/linked/benches/native/callgrind.rs	222	09-performance	crates/k1-owned/examples/bench.rs	compared	C	P-10	Native emitted-code benchmark suite; K1 has ungated k1-owned/k1-codegen examples only
+crates/linked/benches/native/compile.rs	79	09-performance	crates/k1-owned/examples/bench.rs	compared	C	P-10	Native emitted-code benchmark suite; K1 has ungated k1-owned/k1-codegen examples only
+crates/linked/benches/native/data_structures.rs	2929	09-performance	crates/k1-owned/examples/bench.rs	compared	C	P-10	Native emitted-code benchmark suite; K1 has ungated k1-owned/k1-codegen examples only
+crates/linked/benches/native/main.rs	362	09-performance	crates/k1-owned/examples/bench.rs	compared	C	P-10	Native emitted-code benchmark suite; K1 has ungated k1-owned/k1-codegen examples only
+crates/linked/benches/native/mirror.rs	401	09-performance	crates/k1-owned/examples/bench.rs	compared	C	P-10	Native emitted-code benchmark suite; K1 has ungated k1-owned/k1-codegen examples only
+crates/linked/benches/native/report.rs	472	09-performance	crates/k1-owned/examples/bench.rs	compared	C	P-10	Native emitted-code benchmark suite; K1 has ungated k1-owned/k1-codegen examples only
+crates/linked/benches/native/textbook.rs	60	09-performance	crates/k1-owned/examples/bench.rs	compared	C	P-10	Native emitted-code benchmark suite; K1 has ungated k1-owned/k1-codegen examples only
 crates/linked/generated/CONSTANTS.tsv	10	10-native-programs	none	unread			
 crates/linked/generated/EXPORTS.tsv	44	10-native-programs	none	unread			
 crates/linked/generated/OWNED.tsv	95	10-native-programs	none	unread			
@@ -2826,78 +2826,78 @@ lib/std/text/regex/utf8.hthr	807	04-library	lib/std/text/regex/utf8.hthr	unread
 lib/std/text/regex/utf8_string.hthr	355	04-library	lib/std/text/regex/utf8_string.hthr	unread			
 lib/std/text/string.hthr	96	04-library	lib/std/text/string.hthr	unread			
 lib/std/text/utf8.hthr	1197	04-library	lib/std/text/utf8.hthr	unread			
-perf/CLAUDE.md	42	09-performance	none	unread			
-perf/README.md	722	09-performance	perf/README.md	unread			
-perf/bench/cases.tsv	43	09-performance	none	unread			
-perf/bench/cdcl-replay.md	167	09-performance	none	unread			
-perf/bench/cdcl-size	138	09-performance	none	unread			
-perf/bench/fixtures/cdcl_replay.hthr	86	09-performance	none	unread			
-perf/bench/fixtures/closed_sum_conversion.hthr	37	09-performance	none	unread			
-perf/bench/fixtures/found_per_copy.hthr	27	09-performance	none	unread			
-perf/bench/fixtures/native_demands.hthr	27	09-performance	none	unread			
-perf/bench/fixtures/native_plan_suffixes.hthr	28	09-performance	none	unread			
-perf/bench/fixtures/native_world.hthr	7	09-performance	none	unread			
-perf/bench/fixtures/reduce_literal.hthr	21	09-performance	none	unread			
-perf/bench/fixtures/runtime_array_loop.hthr	71	09-performance	none	unread			
-perf/bench/kernels/bench.c	193	09-performance	none	unread			
-perf/bench/kernels/cloud-guards.tsv	36	09-performance	none	unread			
-perf/bench/kernels/cloud-recurrence.tsv	79	09-performance	none	unread			
-perf/bench/kernels/cloud-selection.tsv	75	09-performance	none	unread			
-perf/bench/kernels/cloud-stos.tsv	93	09-performance	none	unread			
-perf/bench/kernels/cloud.tsv	93	09-performance	none	unread			
-perf/bench/kernels/kernels.h	17	09-performance	none	unread			
-perf/bench/kernels/reference.c	109	09-performance	none	unread			
-perf/bench/kernels/report.py	159	09-performance	none	unread			
-perf/bench/kernels/run.sh	60	09-performance	none	unread			
-perf/bench/measure.h	42	09-performance	none	unread			
-perf/bench/pack/bench.cpp	93	09-performance	none	unread			
-perf/bench/pack/corpus.py	135	09-performance	none	unread			
-perf/bench/pack/epyc.csv	37	09-performance	none	unread			
-perf/bench/regex/bench.cpp	74	09-performance	none	unread			
-perf/bench/regex/epyc-rebar.csv	11	09-performance	none	unread			
-perf/bench/regex/epyc.csv	96	09-performance	none	unread			
-perf/bench/regex/fast.hthr	30	09-performance	none	unread			
-perf/bench/regex/grep.cpp	107	09-performance	none	unread			
-perf/bench/regex/layout.py	21	09-performance	none	unread			
-perf/bench/regex/matchers.h	47	09-performance	none	unread			
-perf/bench/regex/rebar/definitions/lines.toml	23	09-performance	none	unread			
-perf/bench/regex/rebar/engines.toml	29	09-performance	none	unread			
-perf/bench/regex/routes.hthr	21	09-performance	none	unread			
-perf/bench/regex/source.py	25	09-performance	none	unread			
-perf/bench/regex/xeon-stop.csv	121	09-performance	none	unread			
-perf/bench/results.tsv	33	09-performance	none	unread			
-perf/bench/targets.md	251	09-performance	none	unread			
-perf/fixtures/bv_omega/bv_decimal_line.hthr	306	09-performance	none	unread			
-perf/fixtures/bv_omega/stage.sh	10	09-performance	none	unread			
-perf/fixtures/matched_type_normal_form/README.md	17	09-performance	none	unread			
-perf/fixtures/matched_type_normal_form/t_cp1.hthr	21	09-performance	none	unread			
-perf/fixtures/matched_type_normal_form/t_cp9.hthr	25	09-performance	none	unread			
-perf/fixtures/matched_type_normal_form/t_qt1.hthr	26	09-performance	none	unread			
-perf/fixtures/matched_type_normal_form/t_qt2.hthr	23	09-performance	none	unread			
-perf/fixtures/matched_type_normal_form/t_qt3.hthr	28	09-performance	none	unread			
-perf/fixtures/matched_type_normal_form/t_qt4.hthr	33	09-performance	none	unread			
-perf/fixtures/matched_type_normal_form/t_qt5.hthr	27	09-performance	none	unread			
-perf/fixtures/native_sizes/run.sh	24	09-performance	none	unread			
-perf/fixtures/omega_div_mod/README.md	5	09-performance	none	unread			
-perf/fixtures/omega_div_mod/dd.hthr	6	09-performance	none	unread			
-perf/fixtures/omega_div_mod/dg.hthr	8	09-performance	none	unread			
-perf/snapshots/2026-09-17T182332Z-local.json	7076	09-performance	none	unread			
-perf/snapshots/2026-09-17T184149Z-local.json	5372	09-performance	none	unread			
-perf/snapshots/2026-09-17T191518Z-local.json	5380	09-performance	none	unread			
-perf/snapshots/2026-09-17T193124Z-local.json	5380	09-performance	none	unread			
-perf/snapshots/2026-09-17T195048Z-furnace.json	16681	09-performance	none	unread			
-perf/snapshots/2026-09-17T204430Z-local.json	5189	09-performance	none	unread			
-perf/snapshots/2026-09-17T211854Z-local.json	16599	09-performance	none	unread			
-perf/snapshots/2026-09-17T222341Z-local.json	5189	09-performance	none	unread			
-perf/snapshots/2026-09-18T112411Z-local.json	11963	09-performance	none	unread			
-perf/snapshots/2026-09-18T120848Z-local.json	11978	09-performance	none	unread			
-perf/snapshots/2026-09-23T003909Z-local.json	12478	09-performance	none	unread			
-perf/snapshots/2026-09-23T140408Z-local.json	17532	09-performance	none	unread			
-perf/snapshots/2026-09-23T165032Z-local.json	26499	09-performance	none	unread			
-perf/snapshots/2026-09-23T165816Z-local.json	31440	09-performance	none	unread			
-perf/snapshots/2026-09-23T200057Z-local.json	31593	09-performance	none	unread			
-perf/snapshots/2026-09-27T162748Z-local.json	23724	09-performance	none	unread			
-perf/snapshots/2026-11-11T093145Z-cloud.json	58794	09-performance	none	unread			
+perf/CLAUDE.md	42	09-performance	perf/README.md	compared	D	P-12	Archived; perf instructions now in perf/README.md and CLAUDE.md
+perf/README.md	722	09-performance	perf/README.md	compared	C	P-11	Rewritten for K1 scripts/perf; archived legacy bench-modules (20-stage edit gate) and bench-probes
+perf/bench/cases.tsv	43	09-performance	none	compared	C	P-11	Legacy 39-case isolated slow-decl probe table; partially replaced by scripts/perf diff + why
+perf/bench/cdcl-replay.md	167	09-performance	none	compared	D	P-12	Legacy perf fixture/data archived on legacy-final-2026-12
+perf/bench/cdcl-size	138	09-performance	none	compared	D	P-12	Legacy perf fixture/data archived on legacy-final-2026-12
+perf/bench/fixtures/cdcl_replay.hthr	86	09-performance	none	compared	D	P-12	Legacy perf fixture/data archived on legacy-final-2026-12
+perf/bench/fixtures/closed_sum_conversion.hthr	37	09-performance	none	compared	D	P-12	Legacy perf fixture/data archived on legacy-final-2026-12
+perf/bench/fixtures/found_per_copy.hthr	27	09-performance	none	compared	D	P-12	Legacy perf fixture/data archived on legacy-final-2026-12
+perf/bench/fixtures/native_demands.hthr	27	09-performance	none	compared	D	P-12	Legacy perf fixture/data archived on legacy-final-2026-12
+perf/bench/fixtures/native_plan_suffixes.hthr	28	09-performance	none	compared	D	P-12	Legacy perf fixture/data archived on legacy-final-2026-12
+perf/bench/fixtures/native_world.hthr	7	09-performance	none	compared	D	P-12	Legacy perf fixture/data archived on legacy-final-2026-12
+perf/bench/fixtures/reduce_literal.hthr	21	09-performance	none	compared	D	P-12	Legacy perf fixture/data archived on legacy-final-2026-12
+perf/bench/fixtures/runtime_array_loop.hthr	71	09-performance	none	compared	D	P-12	Legacy perf fixture/data archived on legacy-final-2026-12
+perf/bench/kernels/bench.c	193	09-performance	crates/k1-owned/examples/bench.rs	compared	C	P-10	Native C/C++ runtime benchmark harness; K1 lacks integrated/pack/regex/x86 runtime benchmarks
+perf/bench/kernels/cloud-guards.tsv	36	09-performance	none	compared	D	P-12	Legacy perf fixture/data archived on legacy-final-2026-12
+perf/bench/kernels/cloud-recurrence.tsv	79	09-performance	none	compared	D	P-12	Legacy perf fixture/data archived on legacy-final-2026-12
+perf/bench/kernels/cloud-selection.tsv	75	09-performance	none	compared	D	P-12	Legacy perf fixture/data archived on legacy-final-2026-12
+perf/bench/kernels/cloud-stos.tsv	93	09-performance	none	compared	D	P-12	Legacy perf fixture/data archived on legacy-final-2026-12
+perf/bench/kernels/cloud.tsv	93	09-performance	none	compared	D	P-12	Legacy perf fixture/data archived on legacy-final-2026-12
+perf/bench/kernels/kernels.h	17	09-performance	crates/k1-owned/examples/bench.rs	compared	C	P-10	Native C/C++ runtime benchmark harness; K1 lacks integrated/pack/regex/x86 runtime benchmarks
+perf/bench/kernels/reference.c	109	09-performance	crates/k1-owned/examples/bench.rs	compared	C	P-10	Native C/C++ runtime benchmark harness; K1 lacks integrated/pack/regex/x86 runtime benchmarks
+perf/bench/kernels/report.py	159	09-performance	crates/k1-owned/examples/bench.rs	compared	C	P-10	Native C/C++ runtime benchmark harness; K1 lacks integrated/pack/regex/x86 runtime benchmarks
+perf/bench/kernels/run.sh	60	09-performance	crates/k1-owned/examples/bench.rs	compared	C	P-10	Native C/C++ runtime benchmark harness; K1 lacks integrated/pack/regex/x86 runtime benchmarks
+perf/bench/measure.h	42	09-performance	crates/k1-owned/examples/bench.rs	compared	C	P-10	Native C/C++ runtime benchmark harness; K1 lacks integrated/pack/regex/x86 runtime benchmarks
+perf/bench/pack/bench.cpp	93	09-performance	crates/k1-owned/examples/bench.rs	compared	C	P-10	Native C/C++ runtime benchmark harness; K1 lacks integrated/pack/regex/x86 runtime benchmarks
+perf/bench/pack/corpus.py	135	09-performance	crates/k1-owned/examples/bench.rs	compared	C	P-10	Native C/C++ runtime benchmark harness; K1 lacks integrated/pack/regex/x86 runtime benchmarks
+perf/bench/pack/epyc.csv	37	09-performance	none	compared	D	P-12	Legacy perf fixture/data archived on legacy-final-2026-12
+perf/bench/regex/bench.cpp	74	09-performance	crates/k1-owned/examples/bench.rs	compared	C	P-10	Native C/C++ runtime benchmark harness; K1 lacks integrated/pack/regex/x86 runtime benchmarks
+perf/bench/regex/epyc-rebar.csv	11	09-performance	none	compared	D	P-12	Legacy perf fixture/data archived on legacy-final-2026-12
+perf/bench/regex/epyc.csv	96	09-performance	none	compared	D	P-12	Legacy perf fixture/data archived on legacy-final-2026-12
+perf/bench/regex/fast.hthr	30	09-performance	crates/k1-owned/examples/bench.rs	compared	C	P-10	Native C/C++ runtime benchmark harness; K1 lacks integrated/pack/regex/x86 runtime benchmarks
+perf/bench/regex/grep.cpp	107	09-performance	crates/k1-owned/examples/bench.rs	compared	C	P-10	Native C/C++ runtime benchmark harness; K1 lacks integrated/pack/regex/x86 runtime benchmarks
+perf/bench/regex/layout.py	21	09-performance	crates/k1-owned/examples/bench.rs	compared	C	P-10	Native C/C++ runtime benchmark harness; K1 lacks integrated/pack/regex/x86 runtime benchmarks
+perf/bench/regex/matchers.h	47	09-performance	crates/k1-owned/examples/bench.rs	compared	C	P-10	Native C/C++ runtime benchmark harness; K1 lacks integrated/pack/regex/x86 runtime benchmarks
+perf/bench/regex/rebar/definitions/lines.toml	23	09-performance	crates/k1-owned/examples/bench.rs	compared	C	P-10	Native C/C++ runtime benchmark harness; K1 lacks integrated/pack/regex/x86 runtime benchmarks
+perf/bench/regex/rebar/engines.toml	29	09-performance	crates/k1-owned/examples/bench.rs	compared	C	P-10	Native C/C++ runtime benchmark harness; K1 lacks integrated/pack/regex/x86 runtime benchmarks
+perf/bench/regex/routes.hthr	21	09-performance	crates/k1-owned/examples/bench.rs	compared	C	P-10	Native C/C++ runtime benchmark harness; K1 lacks integrated/pack/regex/x86 runtime benchmarks
+perf/bench/regex/source.py	25	09-performance	crates/k1-owned/examples/bench.rs	compared	C	P-10	Native C/C++ runtime benchmark harness; K1 lacks integrated/pack/regex/x86 runtime benchmarks
+perf/bench/regex/xeon-stop.csv	121	09-performance	none	compared	D	P-12	Legacy perf fixture/data archived on legacy-final-2026-12
+perf/bench/results.tsv	33	09-performance	none	compared	D	P-12	Legacy perf fixture/data archived on legacy-final-2026-12
+perf/bench/targets.md	251	09-performance	none	compared	D	P-12	Legacy perf fixture/data archived on legacy-final-2026-12
+perf/fixtures/bv_omega/bv_decimal_line.hthr	306	09-performance	none	compared	D	P-12	Legacy perf fixture/data archived on legacy-final-2026-12
+perf/fixtures/bv_omega/stage.sh	10	09-performance	none	compared	D	P-12	Legacy perf fixture/data archived on legacy-final-2026-12
+perf/fixtures/matched_type_normal_form/README.md	17	09-performance	none	compared	D	P-12	Legacy perf fixture/data archived on legacy-final-2026-12
+perf/fixtures/matched_type_normal_form/t_cp1.hthr	21	09-performance	none	compared	D	P-12	Legacy perf fixture/data archived on legacy-final-2026-12
+perf/fixtures/matched_type_normal_form/t_cp9.hthr	25	09-performance	none	compared	D	P-12	Legacy perf fixture/data archived on legacy-final-2026-12
+perf/fixtures/matched_type_normal_form/t_qt1.hthr	26	09-performance	none	compared	D	P-12	Legacy perf fixture/data archived on legacy-final-2026-12
+perf/fixtures/matched_type_normal_form/t_qt2.hthr	23	09-performance	none	compared	D	P-12	Legacy perf fixture/data archived on legacy-final-2026-12
+perf/fixtures/matched_type_normal_form/t_qt3.hthr	28	09-performance	none	compared	D	P-12	Legacy perf fixture/data archived on legacy-final-2026-12
+perf/fixtures/matched_type_normal_form/t_qt4.hthr	33	09-performance	none	compared	D	P-12	Legacy perf fixture/data archived on legacy-final-2026-12
+perf/fixtures/matched_type_normal_form/t_qt5.hthr	27	09-performance	none	compared	D	P-12	Legacy perf fixture/data archived on legacy-final-2026-12
+perf/fixtures/native_sizes/run.sh	24	09-performance	none	compared	D	P-12	Legacy perf fixture/data archived on legacy-final-2026-12
+perf/fixtures/omega_div_mod/README.md	5	09-performance	none	compared	D	P-12	Legacy perf fixture/data archived on legacy-final-2026-12
+perf/fixtures/omega_div_mod/dd.hthr	6	09-performance	none	compared	D	P-12	Legacy perf fixture/data archived on legacy-final-2026-12
+perf/fixtures/omega_div_mod/dg.hthr	8	09-performance	none	compared	D	P-12	Legacy perf fixture/data archived on legacy-final-2026-12
+perf/snapshots/2026-09-17T182332Z-local.json	7076	09-performance	perf/history.jsonl	compared	D	P-12	Legacy perf snapshot archived on legacy-final-2026-12; replaced by perf/history.jsonl
+perf/snapshots/2026-09-17T184149Z-local.json	5372	09-performance	perf/history.jsonl	compared	D	P-12	Legacy perf snapshot archived on legacy-final-2026-12; replaced by perf/history.jsonl
+perf/snapshots/2026-09-17T191518Z-local.json	5380	09-performance	perf/history.jsonl	compared	D	P-12	Legacy perf snapshot archived on legacy-final-2026-12; replaced by perf/history.jsonl
+perf/snapshots/2026-09-17T193124Z-local.json	5380	09-performance	perf/history.jsonl	compared	D	P-12	Legacy perf snapshot archived on legacy-final-2026-12; replaced by perf/history.jsonl
+perf/snapshots/2026-09-17T195048Z-furnace.json	16681	09-performance	perf/history.jsonl	compared	D	P-12	Legacy perf snapshot archived on legacy-final-2026-12; replaced by perf/history.jsonl
+perf/snapshots/2026-09-17T204430Z-local.json	5189	09-performance	perf/history.jsonl	compared	D	P-12	Legacy perf snapshot archived on legacy-final-2026-12; replaced by perf/history.jsonl
+perf/snapshots/2026-09-17T211854Z-local.json	16599	09-performance	perf/history.jsonl	compared	D	P-12	Legacy perf snapshot archived on legacy-final-2026-12; replaced by perf/history.jsonl
+perf/snapshots/2026-09-17T222341Z-local.json	5189	09-performance	perf/history.jsonl	compared	D	P-12	Legacy perf snapshot archived on legacy-final-2026-12; replaced by perf/history.jsonl
+perf/snapshots/2026-09-18T112411Z-local.json	11963	09-performance	perf/history.jsonl	compared	D	P-12	Legacy perf snapshot archived on legacy-final-2026-12; replaced by perf/history.jsonl
+perf/snapshots/2026-09-18T120848Z-local.json	11978	09-performance	perf/history.jsonl	compared	D	P-12	Legacy perf snapshot archived on legacy-final-2026-12; replaced by perf/history.jsonl
+perf/snapshots/2026-09-23T003909Z-local.json	12478	09-performance	perf/history.jsonl	compared	D	P-12	Legacy perf snapshot archived on legacy-final-2026-12; replaced by perf/history.jsonl
+perf/snapshots/2026-09-23T140408Z-local.json	17532	09-performance	perf/history.jsonl	compared	D	P-12	Legacy perf snapshot archived on legacy-final-2026-12; replaced by perf/history.jsonl
+perf/snapshots/2026-09-23T165032Z-local.json	26499	09-performance	perf/history.jsonl	compared	D	P-12	Legacy perf snapshot archived on legacy-final-2026-12; replaced by perf/history.jsonl
+perf/snapshots/2026-09-23T165816Z-local.json	31440	09-performance	perf/history.jsonl	compared	D	P-12	Legacy perf snapshot archived on legacy-final-2026-12; replaced by perf/history.jsonl
+perf/snapshots/2026-09-23T200057Z-local.json	31593	09-performance	perf/history.jsonl	compared	D	P-12	Legacy perf snapshot archived on legacy-final-2026-12; replaced by perf/history.jsonl
+perf/snapshots/2026-09-27T162748Z-local.json	23724	09-performance	perf/history.jsonl	compared	D	P-12	Legacy perf snapshot archived on legacy-final-2026-12; replaced by perf/history.jsonl
+perf/snapshots/2026-11-11T093145Z-cloud.json	58794	09-performance	perf/history.jsonl	compared	D	P-12	Legacy perf snapshot archived on legacy-final-2026-12; replaced by perf/history.jsonl
 scripts/__pycache__/lrat-probescpython-313.pyc	143	11-docs-examples-scripts-ci	scripts/__pycache__/lrat-probescpython-313.pyc	unread			
 scripts/affected-targets.mjs	374	11-docs-examples-scripts-ci	scripts/affected-targets.mjs	unread			
 scripts/affected-targets.test.mjs	145	11-docs-examples-scripts-ci	scripts/affected-targets.test.mjs	unread			

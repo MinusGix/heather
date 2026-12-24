@@ -30,8 +30,8 @@ Not found on `origin`:
 | 6 | Kernel & trust | 55 | 64,309 | `06-kernel-trust.md` | **done** (55/55) | **done** (0 removed, 2 reclass, 8 conf) |
 | 7 | Commands | 52 | 58,652 | `07-commands.md` | **done** (52/52) | **done** (0 removed, 8 reclass, 11 conf) |
 | 8 | Editors & web | 56 | 11,785 | `08-editors-web.md` | **done** (56/56) | **done** (0 removed, 7 reclass, 12 conf) |
-| 9 | Performance | 132 | 342,093 | `09-performance.md` | pending | pending |
+| 9 | Performance | 132 | 342,093 | `09-performance.md` | **done** (132/132) | **done** (0 removed, 2 reclass, 10 conf) |
 | 10 | Native programs | 228 | 41,100 | `10-native-programs.md` | pending | pending |
 | 11 | Docs, examples, scripts & CI | 93 | 23,305 | `11-docs-examples-scripts-ci.md` | pending | pending |
-| 12 | Since the cutover | (git log) | — | `12-since-cutover.md` | pending | pending |
+| 12 | Since the cutover | (git log) | — | `12-since-cutover.md` | **done** | **done** (1 removed, 3 reclass, 6 conf) |
 | **Total** | | **3,014** | **1,827,653** | | | |
