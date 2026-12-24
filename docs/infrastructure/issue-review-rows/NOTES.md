@@ -73,3 +73,9 @@ Overlaps, C's stay the owners: x86-calls-stack-frames / native-procedure-contrac
 - docs/research-tree-map.md is deleted: remove links in roadmap, issues, work.
 - Compilation through C goes away: issues/no-c-in-the-build.md. My texts that recommend that route need a change: roadmap (`hih-self` milestones text, "through C first"; "heather build compiles through C"), work/compiler-self-host, work/kernel-self-check. Tell the readers (c-backend issues, codegen issues).
 - The proof guide is written anew: issues/proof-guide-rewrite.md. Its first step tries every form of the old guide in K1: put the readers' results (A, D, E, F, G notes) there.
+
+## G final (67 of 67)
+Order of losses: real-completeness-interfaces, real-functions-and-derivatives, floating-point-formalization, float-error-sharper-model, carrier-respects-as-rewrite-evidence (rw along ≈ at Rat), interval-log-and-reduction, interval-evaluation-budget, exp-box-narrowing, float-conformance-vectors, float-kahan-bound, float-double-rounding/stochastic/veltkamp, apartness-structures, formal-power-series, k1-math-notation (E).
+Questions: CReal instances first (yes); which float theorems first (correct rounding, then error model); a class for a field without order (yes, with division: integers-mod-n).
+Least sure: nat-wide-evaluation, float-ops-evaluate-at-binary64, restate-generic-analysis-with-numerals, localic-real-numbers (done); real-number-foundation (merged).
+Check: F has an issue for omega with division; k1-math-notation gets the two deferred texts; link one-algebra-hierarchy ↔ real-completeness-interfaces.

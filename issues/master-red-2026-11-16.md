@@ -127,3 +127,4 @@ cold cost, and no merge is blamed.
 
 - 2026-11-17: same target failed again at be464226 with the same shape; see [[master-red-2026-11-17]].
 - 2026-12-24: Closed: this can't come up any more. Both failing tests, native_linked and native_utf8, are deleted. docs/native/compiler-design.md §12 replaces the compared assembly; UTF-8 programs are issues for the new compiler; the nightly job is in issues/sentinel-seed-follows-master.md
+- 2026-12-24: Closed: this can't come up any more. Both failing tests, native_linked and native_utf8, are deleted. docs/native/compiler-design.md §12 replaces the compared assembly, and §16, part G has the programs; the nightly job is in issues/sentinel-seed-follows-master.md

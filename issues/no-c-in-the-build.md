@@ -25,3 +25,4 @@ A C compiler is still useful in tests, as a caller of our object files and to co
 ## From merged issues
 
 - [[c-backend-multiplication-and-memory]]: Until heather run stops using C, a first project meets two limits: a function that uses * is refused (tested in crates/k1-cli/tests/projects.rs), and a built object has 4096 slots, so a recursive triangle(80) stops with SIGILL. What replaces heather run has to do both.
+- [[k1-owned-kernels-gcc-pin]]: With GCC 16.2.0 only sum compiles and the other 15 kernels fail with 'unsupported .text encoding'. Ubuntu's GCC 14.2.0 failed on all, because it puts endbr64 at the start of each function; since 2026-12-23 they are compiled with -fcf-protection=none.

@@ -74,3 +74,4 @@ relocation-audit line is a separate sentinel-tooling error.
 
 - 2026-11-21: filed by the nightly sentinel.
 - 2026-12-24: Closed: this can't come up any more. It tested which motives the old elaborator had to write into int.hthr. docs/kernel/k1-spec.md: the terms of K1 have no such annotation to omit; lib/std/num is checked by scripts/test
+- 2026-12-24: Closed: this can't come up any more. It failed because the old elaborator gave an extra warning on int.hthr; that warning is gone. crates/elab-v2-arena/src/lib.rs replaced the old elaborator and has no warning about redundant motives; crates/elab-v2-arena/tests has its own tests; the nightly job is in issues/sentinel-seed-follows-master.md

@@ -28,3 +28,4 @@ planning is reported as one (not as zero modules built), and a test holds
 ## Log
 
 - 2026-12-24: Closed: this can't come up any more. Modules that import each other are refused, and there is no separate planner. crates/k1-modules/README.md; tried: import cycle: a -> b -> a. crates/k1-modules/src/schedule.rs: the library is checked by threads of one process
+- 2026-12-24: Closed: this can't come up any more. Modules that import each other are refused, and there is no separate planner. crates/k1-modules/src/files.rs reports import cycle: a -> b -> a (tried); crates/k1-modules/src/schedule.rs orders the modules

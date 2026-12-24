@@ -35,3 +35,4 @@ Keep the dependency identity and opened-proof checks intact.
 ## Log
 
 - 2026-12-24: Closed: this can't come up any more. It needed two modules that import each other, which is refused now. crates/k1-modules/README.md: an import cycle is an error; crates/k1-modules/src/receipt.rs uses a stored module whole or checks it whole
+- 2026-12-24: Closed: this can't come up any more. It needed two modules that import each other, which is refused now. crates/k1-modules/src/files.rs reports the import cycle (tried); crates/k1-modules/src/receipt.rs uses a stored module whole or checks it whole
