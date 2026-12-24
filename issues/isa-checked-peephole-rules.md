@@ -1,44 +1,35 @@
 ---
-title: Peephole and selection rules found by search and checked against the ISA model
+title: Search for shorter instruction sequences, with proofs
 status: open
-labels: [native,compiler,x86,tactics]
+labels: [native, compiler, x86, tactics, lost-in-cutover]
 area: heather-in-heather
-milestone: [hih-passes]
+milestone: [nc-optimizer]
 created: 2026-12-10
-updated: 2026-12-10
+updated: 2026-12-24
 ---
 
-The generated ISA models are executable functions over bit vectors, and
-Heather has `bv_decide` with certified SAT. So a rule "this instruction
-sequence may replace that one" does not need a hand proof: an untrusted
-search proposes it and the kernel checks it against the model for every
-input. Peephole rules and instruction-selection tables become data that
-carries its proof. [[rotate-idiom-pass]] is the same idea one level up, in
-FunctionIR.
+Someone who works on the compiler wants to know: can these three instructions be two? The previous
+toolchain could search for it. `heather superopt-obj` took an expression on words, tried all short
+sequences, and wrote the best one as a theorem proved by `bv_decide`. `heather mine-rules-obj`
+collected expressions that the optimizer couldn't improve and ran the search on them. Both are gone.
 
-## Scope
+It fits the new design well. A rule in the optimizer is an ordinary theorem
+(`docs/native/compiler-design.md` §9), so it doesn't matter where it comes from.
 
-1. **The statement of a rule.** Two instruction sequences, and the set of
-   locations the rest of the function observes afterwards. The rule holds
-   when both sequences, run by the generated step from any state, agree on
-   that set, for every value of the undefined-flag parameter and every
-   processor-choice record ([[isa-model-platform-assumption]] item 2).
-2. **Ignoring what is not used** (Minus, 2026-12-10). Most useful rules
-   are false as full-state equalities: `LEA` for `ADD` differs in flags,
-   `XOR r, r` for `MOV r, 0` writes flags, a 32-bit form clears the upper
-   half. The observed set is how a rule says "flags are dead here" or
-   "only the low 32 bits are read", and the pass discharges it from
-   liveness it already computes. A rule can also carry a precondition on
-   the incoming state ("the upper half is already zero").
-3. **Checking.** `bv_decide` over the unfolded step for the two sequences.
-   What needs measuring first: whether the generated definitions unfold to
-   a goal it accepts, or a per-instruction effect lemma is needed in
-   between (the step-lemma layer of [[isa-model-platform-assumption]]).
-4. **Where rules come from.** Any untrusted source: enumeration over short
-   sequences, an existing compiler's patterns, a person. Nothing about the
-   source is trusted.
+## What should happen
 
-## Out of scope
+1. A search over short expressions in the compiler's operations (`lib/native/op.hthr`), which gives
+   rules as theorems.
+2. The same over instructions. There a rule names what is looked at afterwards, because most useful
+   ones are false otherwise: `LEA` and `ADD` differ in the flags, a 32-bit form clears the upper half
+   (Minus, 2026-12-10). A rule may also assume something about the values before.
+3. A cost for each choice, from tables of the processor's timings (`profiles/llvm`).
 
-Rules that change memory access patterns or timing; those need the memory
-model and the leakage contract ([[native-constant-time]]).
+First to find out: whether `bv_decide` takes the steps of `lib/x86/Thread` as they are.
+
+Rules that change which memory is touched, or how long secret code takes, are not part of this.
+
+Worth reusing: `git show legacy-final-2026-12:crates/cli/src/perf_superopt.rs` and
+`perf_mine_rules.rs` beside it.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/isa-checked-peephole-rules.md`.

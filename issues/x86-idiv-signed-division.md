@@ -1,48 +1,46 @@
 ---
-title: Compile SInt::div/rem to IDIV with guards
+title: "Signed words: i64 and its operators"
 status: open
-labels: [native,x86,runtime-fn]
+labels: [native, x86, runtime-fn, lost-in-cutover]
 area: heather-in-heather
-milestone: [nh-front]
+milestone: [nc-numbers]
 created: 2026-11-08
-updated: 2026-11-20
+updated: 2026-12-24
 ---
 
-`SInt::div`/`rem` on an i64 should compile to `CQO; IDIV r64` (REX.W 99,
-REX.W F7 /7), guarded at a zero divisor and at `MIN / -1`, checked end to
-end against C. The flags side is done ([[x86-undefined-flags]], round 5 of
-docs/native/runtime-fn-setups-design.md §16.13): IDIV can leave all six flags
-undefined (`DefinedFlags::none()`), and `Exception::DivideError` exists with
-`Instruction::faults(gprs)` wired into `Execute`. What remains:
+Signed words exist and can hardly be used. Someone writes a function on 64-bit signed numbers:
 
-- **The model.** CQO writes RDX with RAX's sign. IDIV divides RDX:RAX by
-  r/m64: RAX the quotient and RDX the remainder (truncating, `BitVec::sdiv`
-  and `srem` at a sign-extended dividend); `faults(gprs)` is a zero divisor
-  or a quotient outside i64, which is closed and computable from the 128-bit
-  dividend (`Int` arithmetic), so the model stays exact rather than refusing
-  a non-sign-extended RDX.
-- **Admission.** `block_reads` admits no instruction that `may_fault()`,
-  and it sees only the mask, not values, so a block holding IDIV is refused
-  today. Needed: a value-level route beside it, where the lowering proves
-  `faults(gprs) = False` at the IDIV from its own guard (the block lemma takes
-  the instruction's fault freedom as a hypothesis over the state it runs
-  from, as `Lowered`'s keeps proofs already reason about register values).
-- **rt and FunctionIR.** `rt` has no division (signed or unsigned), and
-  FunctionIR no division node ([[runtime-signed-extend-divide]]). The
-  meaning at the two faulting points is whatever `BitVec::sdiv`/`srem` say,
-  so the guard is part of the lowering: either a branch (a region with an
-  else arm), or branch-free by substituting divisor 1 at both points (at
-  `MIN / -1`, dividing by 1 gives `MIN`, which is `sdiv`'s answer; at zero,
-  the result is then patched to `sdiv`'s zero-divisor value).
-- **The C check.** A showcase function using `/` and `%` on `i64`,
-  compared with C's on the same inputs, including both guarded points (C's
-  own behaviour is undefined there; the comparison is against Heather's
-  meaning).
+```
+import std::num;
+import std::data::bitvec::sint;
 
-The remaining instructions that leave flags undefined (MUL, IMUL, BSF)
-come by the same mask and need no further model change.
+fn half(a: SInt(64)) → SInt(64) { a / SInt::ofNat(2) }
+```
 
-## Log
+and gets
 
-- 2026-11-19: Unsigned division landed by another route (2026-11-19): `/` and `%` on a word reflect to the operation rows `UDiv`/`URem` (function_ir_operation, rt `Apply`), and a divisor the file knows compiles as a multiply by its reciprocal (function_ir_operation_x86, theorem in bitvec_reciprocal); no DIV. MUL r/m64 and IMUL r64, r/m64 are in the model with all six flags undefined. What this issue still owns: DIV/IDIV themselves (a divisor that is a word), which a row can offer once the model's blocks take a guarded faulting instruction.
-- 2026-11-20: Unsigned DIV r/m64 is in the model (`DivR`, `div_faults`: the divisor at most RDX, checked on the CPU) and blocks admit it by the value-level route above: `block_flags` checks only the flags, and `canonical_block_executes_guarded` takes `NoFaults` (one premise per may-fault instruction at the state it meets); `div_fits_cleared` is the premise after `XOR EDX, EDX` at a nonzero divisor. The guard is not in the code: per docs/native/partial-operations-design.md (Minus, no junk values) the divide takes a proof of its requirement and that proof reaches the block. IDIV comes the same way with `MIN / -1` in its requirement.
+```
+error: `/` has no meaning on `SInt(64)`. Give it one with an instance of `Operator::Div` from `std::num::operators`
+```
+
+The same happens for `+`, `-`, `*`, `%`, `<` and `-a`. The names `i8` to `i64` are gone too. The previous library
+had both. The functions behind them are still there (`SInt::add`, `SInt::lt_bit`, … in
+`lib/std/data/bitvec/sint.hthr`), and so is `BitVec::sdiv`.
+
+The compiler's side is done: `by read` takes `SInt::add` and `BitVec::sdiv`, and division, signed
+and unsigned, at every width was compared with C 200,000 times (`docs/native/compiler-design.md`
+§10).
+
+## What should happen
+
+- `i8`, `i16`, `i32`, `i64` as names, and the operators and the order on `SInt(n)`, with negative
+  numerals.
+- The laws that `omega` and `bv_decide` need for goals with these operators.
+- What `/` gives for a zero divisor and for the smallest number divided by −1 is said where `/` is
+  defined. The processor traps on both, so the compiler needs a test or a proof there.
+
+## Done when
+
+`half` checks, is read by the compiler, and gives the same answers as C's `/` on `int64_t`.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/x86-idiv-signed-division.md`.

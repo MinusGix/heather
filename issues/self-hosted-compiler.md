@@ -1,30 +1,36 @@
 ---
-title: Compile the native compiler natively and run it in write-elf's place
+title: The compiler compiles itself
 status: open
 labels: [native,self-hosting,performance]
 area: heather-in-heather
-milestone: [self-compiler]
+milestone: [nc-itself]
 created: 2026-10-31
-updated: 2026-10-31
+updated: 2026-12-24
 ---
 
-Round R11 of `docs/native/compiler-milestones-proposal.md` (§5, §7), milestone `self-compiler`: the native compiler,
-compiled natively. This is the second half of what
-[[self-hosting-first-component]] filed.
+The compiler in `lib/native` is an ordinary Heather function, and the kernel runs it: each compiled
+routine is a theorem that `compile` gives these bytes. That works for small routines only. A theorem
+gets 10 million steps, and compiling takes about 40,000 for each byte of machine code, so the limit is
+near 250 bytes. `lower_bound`, a search in a sorted table, is 451 bytes and already too much.
 
-## Scope
+The way out is that the compiler compiles itself (`docs/native/compiler-design.md` §12):
 
-- Compile `Source::compile`, the allocation check and the encoder (all Heather, `lib/native/native_compile*.hthr`, `native_alloc.hthr`) as `runtime fn`s.
-- `write-elf` runs that binary where it now evaluates the compile on its fork (`evaluate_numbers`, `crates/cli/src/native/elf.rs`). The kernel's check of the emission is unchanged, so a bug is a refusal and not a wrong certificate.
+1. The kernel runs the compiler on small routines. This is today.
+2. The compiler compiles its own passes, piece by piece.
+3. The compiled compiler runs, and its theorem says that what it writes is right. Nothing has to be
+   evaluated in the kernel any more.
+
+Until then, compiling in parts, with one theorem for each, would move the limit
+([[native-function-emission-in-parts]]).
+
+What the compiler needs before it can compile itself: calls ([[x86-calls-stack-frames]]), trees and
+lists in memory, tables, and memory that it can ask for.
+
+The other half is `lib/k1`, Heather's checker in Heather. Running it as a native program that checks
+itself is the milestone `self-compiler` (`docs/kernel/k1-self-hosting-plan.md`).
 
 ## Done when
 
-`write-elf` builds the regression corpus through it, and `scripts/perf ab` shows the fork's read-back counters gone.
+The compiled compiler compiles `lib/native/examples` and gives the same bytes as the evaluated one.
 
-## What it assumes from elsewhere
-
-- **[[native-compiled-procedures]]** and **[[native-heap-arena]]**: the compiler is code with procedures and lists.
-
-## Log
-
-- 2026-11-05: gardener: cites a file it shares with [[kernel-failed-conversion-cost]] (`crates/cli/src/native/elf.rs`); [[native-procedures-write-elf-capacity]] (`crates/cli/src/native/elf.rs`).
+The text before the move to K1: `git show legacy-final-2026-12:issues/self-hosted-compiler.md`.

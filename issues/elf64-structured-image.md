@@ -1,34 +1,56 @@
 ---
-title: Represent ELF64 headers and images with structured records
+title: Write compiled code to an object file that C and Rust can link
 status: open
-labels: [compiler,elf]
+labels: [compiler, elf, lost-in-cutover]
 area: heather-in-heather
 created: 2026-09-07
-updated: 2026-09-07
+updated: 2026-12-24
+milestone: [nc-way-down]
 ---
 
-## Scope
+Someone who has compiled a Heather function wants a file that a C or Rust program can link:
 
-Replace the large literal header array in `lib/std/os/linux/elf64.hthr` with explicit ELF
-header, program-header, and image records plus wire encoders. Keep both the inline and owned-stack call executable profiles and their exact
-emitted-byte certificates.
+```
+fn sum(xs: List<u8>) → u64 { let mut total := 0; for x in xs { total := total + x.as_u64(); } total }
+fn sum_native → Native(sum) { by read }
+```
 
-## Acceptance
+Today `Native::compile_native(sum_native)` gives the bytes, with a theorem about them, and that is
+where it stops. Nothing writes them to a file. The previous toolchain wrote assembly for about a
+hundred functions that were linked into its own program (`crates/linked/generated`), and whole ELF
+files.
 
-- Express field widths, ordering, little-endian encoding, wire sizes, offsets,
-  and alignment explicitly. Host-language record layout is not the wire format.
-- Make the producer and logical model use structured fields, while continuing
-  to certify the actual serialized bytes before publication.
-- Preserve current executable bytes and behavior for both inline and nested-call
-  examples; retain malformed-header controls, size/entry constraints, and the
-  separate RW/NX stack segment of the call profile.
-- Document which ELF features remain unsupported. No section table or object-file
-  pipeline is required merely to make the representation structured.
+## What should happen
 
-## What it assumes from elsewhere
+One command writes an object file with the bytes, a symbol for each exported function, and a C
+header. `docs/native/compiler-design.md` §4 says what the theorem about an exported function is,
+§12 the order of work.
 
-- [[x86-static-elf-executable]] owns the initial supported ELF profile.
-- [[elf64-typed-flags]] owns typed flags and their wire values.
-- [[binary-encoding-trait]] owns reusable wire-encoding contracts. Explicit
-  per-record encoders can land first; this refactor must not wait for generic
-  metaprogram synthesis in [[derive-binary-encoding]].
+- **The file's layout is data.** Headers, segments, sections and symbols are records with one
+  encoder. `lib/std/sys/os/linux/elf64/core.hthr` has the ELF header as one literal list of bytes
+  and refuses files over 65,535 bytes.
+- **Flags have types.** Read, write and execute permissions, segment kinds and the header's machine
+  flags are different types with explicit numbers. A segment that can be both written and executed
+  is refused.
+- **Several functions in one file.** Placement is deterministic. Two symbols with one name, a
+  missing symbol, an overlap or a jump that is too far are refused with a message.
+- **Functions that share callees** have the shared code once, also when neither calls the other.
+- **What the caller has to give** is written beside each function: valid and separate areas of
+  memory, their lengths, and how much stack. The stack comes from the depth of the calls and not
+  from the function's place in the file.
+- **The bytes in the file are the ones in the theorem.** The command checks this when it writes.
+
+Relocations against other files and shared libraries can wait.
+
+## Done when
+
+A C program and a Rust program call `sum` from such a file, and `readelf` and `objdump` accept it.
+
+## Worth reusing
+
+- `git show legacy-final-2026-12:docs/native/native-library-exports-design.md`: the contract, and
+  why several entries are labels in one program.
+- `git show legacy-final-2026-12:crates/cli/src/linked.rs`: it writes the Rust declarations, and a
+  safe wrapper whose comment lists the theorem's assumptions.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/elf64-structured-image.md`.

@@ -1,0 +1,33 @@
+{"slug": "static-linux-programs", "group": "C", "decision": "new", "reason": "", "lost": true, "minus": false}
+{"slug": "machine-code-speed-tools", "group": "C", "decision": "new", "reason": "", "lost": true, "minus": false}
+{"slug": "elf64-structured-image", "group": "C", "decision": "rewrite", "reason": "The need is an object file; today the compiler ends with bytes in a theorem", "lost": true, "minus": false}
+{"slug": "linux-syscall-trace-model", "group": "C", "decision": "rewrite", "reason": "The old model of Linux still checks, but on the x86 model that is to be removed", "lost": true, "minus": false}
+{"slug": "x86-calls-stack-frames", "group": "C", "decision": "rewrite", "reason": "The new compiler refuses every call; the old one had them", "lost": true, "minus": false}
+{"slug": "arm64-hol-observation-replay", "group": "C", "decision": "rewrite", "reason": "The ARM model no longer loads and was never compared with a processor", "lost": true, "minus": false}
+{"slug": "backend-target-interface", "group": "C", "decision": "rewrite", "reason": "Same need, for the way down in lib/native", "lost": false, "minus": false}
+{"slug": "wasm-codegen-backend", "group": "C", "decision": "rewrite", "reason": "Still a direction; the text named the old compiler", "lost": false, "minus": false}
+{"slug": "cost-aware-semantics", "group": "C", "decision": "rewrite", "reason": "Still an open question; shortened and tied to today's machine views", "lost": false, "minus": false}
+{"slug": "execution-environment-differences", "group": "C", "decision": "rewrite", "reason": "Alive; the scripts are new and the measurements are kept", "lost": false, "minus": false}
+{"slug": "field-arithmetic-language", "group": "C", "decision": "rewrite", "reason": "Alive; now a small language on top of the one compiler", "lost": false, "minus": false}
+{"slug": "foreign-binary-contracts", "group": "C", "decision": "rewrite", "reason": "lift-obj and audit-obj are gone; the new x86 model is a better base", "lost": true, "minus": false}
+{"slug": "generated-isa-unreached-definitions", "group": "C", "decision": "rewrite", "reason": "The question now applies to lib/x86", "lost": false, "minus": false}
+{"slug": "isa-model-compiled-emulator", "group": "C", "decision": "rewrite", "reason": "Same idea for lib/x86's interpreter", "lost": false, "minus": false}
+{"slug": "jit-against-isa-model", "group": "C", "decision": "rewrite", "reason": "Alive and far off; lib/x86 now covers the processor's side", "lost": false, "minus": false}
+{"slug": "isa-checked-peephole-rules", "group": "C", "decision": "rewrite", "reason": "superopt-obj and mine-rules-obj are gone; rules are theorems now", "lost": true, "minus": false}
+{"slug": "lexical-grammar-as-data", "group": "C", "decision": "rewrite", "reason": "The old table of tokens is gone, and three places repeat them", "lost": true, "minus": false}
+{"slug": "heather-lexer-evaluated", "group": "C", "decision": "rewrite", "reason": "The old proved lexer is gone; lib/k1's covers only its own tokens", "lost": true, "minus": false}
+{"slug": "self-lexer-linked", "group": "C", "decision": "rewrite", "reason": "It worked behind a switch before the move; no part of it is left", "lost": true, "minus": false}
+{"slug": "self-hosted-compiler", "group": "C", "decision": "rewrite", "reason": "Now about lib/native, and the way past the limit of 250 bytes", "lost": false, "minus": false}
+{"slug": "named-abi-contracts", "group": "C", "decision": "rewrite", "reason": "The compiler's Convention has only registers so far", "lost": false, "minus": false}
+{"slug": "native-constant-time", "group": "C", "decision": "rewrite", "reason": "Alive; stated for the new machine views. The old first statement is gone", "lost": true, "minus": false}
+{"slug": "native-secret-erasure", "group": "C", "decision": "rewrite", "reason": "Alive; stated for the new compiler", "lost": false, "minus": false}
+{"slug": "native-proven-formatting-api", "group": "C", "decision": "rewrite", "reason": "The compiled number routines are gone; the specification is left", "lost": true, "minus": false}
+{"slug": "native-vector-instructions", "group": "C", "decision": "rewrite", "reason": "The model has them now; the proofs' view and the compiler don't", "lost": false, "minus": false}
+{"slug": "numeral-linked", "group": "C", "decision": "rewrite", "reason": "Alive; the old crate that it named is gone", "lost": false, "minus": false}
+{"slug": "regex-dfa-compiler", "group": "C", "decision": "rewrite", "reason": "The one-line declaration and the compiled matchers are gone", "lost": true, "minus": false}
+{"slug": "sha2-compress-native", "group": "C", "decision": "rewrite", "reason": "It was compiled, proved and linked; only the specification is left", "lost": true, "minus": false}
+{"slug": "sha2-specification", "group": "C", "decision": "rewrite", "reason": "The specification is ported, its published examples are not", "lost": true, "minus": false}
+{"slug": "x86-idiv-signed-division", "group": "C", "decision": "rewrite", "reason": "Compiling signed division is done; i64 and its operators are lost", "lost": true, "minus": false}
+{"slug": "x86-mxcsr-entry-assumption", "group": "C", "decision": "rewrite", "reason": "Agreed by Minus; now for the state of lib/x86", "lost": false, "minus": false}
+{"slug": "x86-narrow-and-rotate-forms", "group": "C", "decision": "rewrite", "reason": "The old compiler had both for 32-bit words; the rest of the issue is done", "lost": true, "minus": false}
+{"slug": "x86-wide-multiply-and-carry", "group": "C", "decision": "rewrite", "reason": "The model has the instructions; the compiler has no such operation", "lost": false, "minus": false}
