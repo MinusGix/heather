@@ -17,7 +17,7 @@ until there are none. A file that can't be mended like this stays as it was. It 
 `lib/`, once for each branch that is open then, and is deleted afterwards
 (docs/library/spelling-pass.md).
 """
-import argparse, collections, importlib.machinery, importlib.util, os, pathlib, re, subprocess, sys, tempfile
+import argparse, collections, concurrent.futures, importlib.machinery, importlib.util, os, pathlib, re, subprocess, sys, tempfile
 
 sys.dont_write_bytecode = True
 HERE = pathlib.Path(__file__).resolve().parent
@@ -156,6 +156,7 @@ def main():
     args.add_argument("paths", nargs="+", type=pathlib.Path)
     args.add_argument("--root", type=pathlib.Path, default=pathlib.Path("lib"))
     args.add_argument("--cache", default="target/k1-cache")
+    args.add_argument("--heather", default="target/release/heather", help="the checker")
     args = args.parse_args()
     root = args.root.resolve()
     files = sorted({f.resolve() for p in args.paths for f in (p.rglob("*.hthr") if p.is_dir() else [p])})
@@ -169,19 +170,30 @@ def main():
     with tempfile.TemporaryDirectory() as scratch:
         copies = {f: pathlib.Path(scratch, f"f{i}.hthr") for i, f in enumerate(tops)}
         origin = {str(c): f for f, c in copies.items()}
+
+        def check(files):
+            run = subprocess.run([HERE / "capped", args.heather, "check", "--root", root, "--cache", args.cache, *(copies[f] for f in files)],
+                                 capture_output=True, text=True, env={**os.environ, "MEMORY_GIB": "16", "CPU_SECONDS": "3000"})
+            return run.returncode, run.stdout + run.stderr
+
         n = 0
         while todo:
             n += 1
             for f in todo:
                 parent = "::".join(f.parent.relative_to(root).parts)
                 copies[f].write_text(re.sub(r"(?m)^((?:export )?import )self::", rf"\g<1>{parent}::" if parent else r"\1", now[f][0]), encoding="utf-8")
-            run = subprocess.run([HERE / "capped", "target/release/heather", "check", "--root", root, "--cache", args.cache, *(copies[f] for f in sorted(todo))],
-                                 capture_output=True, text=True, env={**os.environ, "MEMORY_GIB": "24", "CPU_SECONDS": "3000"})
-            errors = collections.defaultdict(list)
-            for m in re.finditer(r"(?m)^(\S+\.hthr):(\d+):(\d+): error", run.stdout + run.stderr):
-                if m[1] not in origin: sys.exit("the library has to check before: " + m[0])
-                errors[origin[m[1]]].append((int(m[2]), int(m[3])))
-            if run.returncode and not errors: sys.exit((run.stdout + run.stderr)[-3000:])
+            errors, unseen, order = collections.defaultdict(list), set(), sorted(todo)
+            # The first run fills the cache. A run shows 100 errors at most, so each takes a few files.
+            batches = [order] if n == 1 else [order[i:i + 20] for i in range(0, len(order), 20)]
+            with concurrent.futures.ThreadPoolExecutor(4) as pool: runs = list(pool.map(check, batches))
+            for batch, (failed, text) in zip(batches, runs):
+                found = collections.defaultdict(list)
+                for m in re.finditer(r"(?m)^(\S+\.hthr):(\d+):(\d+): error", text):
+                    if m[1] not in origin: sys.exit("the library has to check before: " + m[0])
+                    found[origin[m[1]]].append((int(m[2]), int(m[3])))
+                if failed and not found: sys.exit(text[-3000:])
+                if "of which these are the first" in text: unseen.update(set(batch) - set(found))
+                errors.update(found)
             for f, places in errors.items():
                 text, calls = now[f]
                 starts = [0] + [m.end() for m in re.finditer("\n", text)]
@@ -200,7 +212,7 @@ def main():
                 for s in change: s.level += 1
                 if not change: given_up.append(f)
                 now[f] = render(old[f], tops[f])
-            todo = set(errors) - set(given_up)
+            todo = (set(errors) | unseen) - set(given_up)
             print(f"round {n}: {sum(map(len, errors.values()))} errors in {len(errors)} files", flush=True)
     for f in given_up: del tops[f], now[f]
     for f in tops: f.write_text(now[f][0], encoding="utf-8")

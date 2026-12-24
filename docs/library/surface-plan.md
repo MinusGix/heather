@@ -344,9 +344,9 @@ Other things that exist twice are listed in [[classes-made-twice]].
 | `map(files, shown)` | `files.map(shown)` | with the list pass, [[names-into-namespaces]] |
 | `joined` by receiver? | It joins a list of texts. With `map` in front of it, it is `files.flat_map(shown)`. The library has five such functions under four names (`joined` twice, `concat` twice, `list_concat_monoid`): one is enough, `xss.flatten()` | with the list pass |
 | `drained(Input::new(file))` | `drained` is what is left of a file after reading all of it, and `contents` what came out. Nobody asks for one alone, so they become one value: `Found { name, text, trouble }`. Then there is no `Pair<Text, Result<R, Error>>`, no `.fst`, and `shown`, `trouble` and `well` are gone | today |
-| Statements with `∧` on one long line | Each part on its own line, with the `∧` in front. A formatter rule: if a statement with `∧` breaks, it breaks at every `∧` of the outermost level | [[formatter-keeps-line-breaks]] |
+| Statements with `∧` on one long line | Each part on its own line, with the `∧` in front. A formatter rule: if a statement with `∧` breaks, it breaks at every `∧` of the outermost level | in the [style guide](../style-guide.md), and for the formatter [[formatter-keeps-line-breaks]] |
 | Some of it should be abstractions | `Found` and `disk.found(names)` carry it. What `cat` does is then three lines | today |
-| `fn main` and `start` on one line | A signature breaks by what the parameters are, and then the body has lines of its own, too | [[formatter-keeps-line-breaks]] |
+| `fn main` and `start` on one line | A signature breaks by what the parameters are, and then the body has lines of its own, too | in the [style guide](../style-guide.md), and for the formatter [[formatter-keeps-line-breaks]] |
 | Proofs should be more programmatic, to be read naturally | They go along the program, loop by loop, in the names of the source | a design with several ways, [[proofs-that-follow-the-program]] |
 
 `fn start` goes away when `main` gets its things by the names of its parameters (question 152).
