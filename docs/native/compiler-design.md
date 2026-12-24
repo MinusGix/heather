@@ -1152,10 +1152,10 @@ For Minus. Each works in the recommended way today.
 
 ## 13. Ownership
 
-**Agreed:** automatic as in Rust, with room for your own proofs, and the checker itself proved. The details
-are proposed: [Ownership for the new compiler](../language/ownership-k1-design.md) has the design, whole programs, a proved prototype with loops and calls
-([`owning.hthr`](../../examples/compiler-sketch/owning.hthr)), and the steps. It corrects one thing below: being the only name of a buffer isn't a fact about a value that one can
-prove, so only `Apart` is a proposition.
+**Agreed:** automatic as in Rust, with room for your own proofs, and the checker itself proved. References can be returned and stored. The details
+are proposed: [Ownership for the new compiler](../language/ownership-k1-design.md) has the design, the programs that decide it, a proved prototype
+([`references.hthr`](../../examples/compiler-sketch/references.hthr)), and the steps. It corrects one thing below: there is no fact `Unique(xs)`. A reference is a place, several names may mean
+the same one, and only `Apart` is a proposition.
 
 [A worked example](../language/outside-world-design.md#6-how-the-compiler-changes-things-in-place) follows one program through this step, and
 [`in_place.hthr`](../../examples/compiler-sketch/in_place.hthr) proves it for straight-line code.
@@ -1202,6 +1202,11 @@ compiler it means:
 - **The theorem about `main` speaks of every moment**, counted in system calls. So it covers programs that never end or are killed. It names the assumptions
   about Linux that it uses.
 - **A loop without a reason to end is a `Run`**: a coinductive list of states.
+
+### Memory
+
+**Proposed:** [Memory: who gives it, and what happens when there is none left](memory-design.md). `v.push(x)` says nothing about memory, and the compiled program is right or stops because it needs more than there is.
+`h.attempt(…)` is the one place that asks. [`memory.hthr`](../../examples/compiler-sketch/memory.hthr) proves it for a small machine.
 
 ### Calls
 
