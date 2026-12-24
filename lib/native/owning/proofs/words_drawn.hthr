@@ -70,6 +70,23 @@ namespace Native {
             }
         }
 
+        theorem lanes_back({ w: Nat }, n: Nat, x: Lanes<BitVec(w), n>, xs: List<BitVec(w)>, same_: xs == x.items): neighbours(n, xs, 0) == x {
+            Lanes::of_is(_, x, |j, less| {
+                have many: len(xs) == n := chain(cong(len::<BitVec(w)>, _, _, same_), x.full);
+                have inside: 0 + j < len(xs) := by omega;
+                chain(cong(|ys: List<BitVec(w)>| nth(ys, j), _, _, flip(same_)), chain(cong(|k: Nat| nth(xs, k), j, 0 + j, by omega), chain((read_index(xs, 0 + j, inside)).found, cong(|y: BitVec(w)| Some(y), _, _, flip(word_at_right(xs, 0 + j, inside))))))
+            })
+        }
+
+        // A bit is the digit 0 or 1.
+        theorem answers_back(n: Nat, x: Lanes<Bool, n>, xs: List<BitVec(1)>, same_: xs == map(x.items, |b| on_side(b, 1, 0))): Lanes::each(|b| BitVec::eq_bit(b, 1), neighbours(n, xs, 0)) == x {
+            have back: map(map(x.items, |b: Bool| (on_side(b, 1, 0): BitVec(1))), |b: BitVec(1)| BitVec::eq_bit(b, 1)) == x.items := chain(map_map(x.items, _, _), chain(map_ext(_, _, |b: Bool| b, |b| match b {
+                _ => Refl()
+            }), map_id(x.items)));
+            let digits_ := Lanes::each(|b: Bool| (on_side(b, 1, 0): BitVec(1)), x);
+            chain(cong(|y: Lanes<BitVec(1), n>| Lanes::each(|b| BitVec::eq_bit(b, 1), y), _, _, lanes_back(n, digits_, xs, same_)), flip(Lanes::same_items(x, flip(back), _)))
+        }
+
         theorem value_back(t: Ty, h: Numeric(t), v: Val(t)): valued(t)(number(t)(v)) == v {
             match t generalizing (h, v) {
                 word(w) => BitVec::ofNat_toNat(v),
@@ -77,6 +94,10 @@ namespace Native {
                     _ => Refl()
                 },
                 buffer(w) => digits_back(bits(w), v)(_, le_refl(_)),
+                lanes(n, k) => match k generalizing (v) {
+                    word(w) => lanes_back(n, v, _, digits_back(bits(w), v.items)(_, le_refl(_))),
+                    bit => answers_back(n, v, _, digits_back(1, _)(_, le_refl(_)))
+                },
                 thing(_) => false_elim(h),
                 owning(_) => false_elim(h)
             }

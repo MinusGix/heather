@@ -81,6 +81,7 @@ namespace Native {
                     bit => |b, c| c == Places::Cell::num(number(Ty::bit)(b)),
                     buffer(w) => |xs, c| c == Places::Cell::num(digits(bits(w))(xs)),
                     thing(_) => |_, _| Unit,
+                    lanes(n, k) => |x, c| c == Places::Cell::num(number(Ty::lanes(n, k))(x)),
                     owning(k) => match k {
                         place => |p, c| c == as_cell(p),
                         look => |p, c| c == as_cell(p),
