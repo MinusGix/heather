@@ -770,18 +770,18 @@ fn ring_and_omega_share_one_arithmetic() {
 }
 
 #[test]
-fn rewrite_continuations_replay() {
+fn rewritten_goals_replay() {
     let src = r#"
-        theorem weak(x,y: Nat, p: x == y, h: x <= y): x <= x = by { rw_then((p, 1), h) };
-        theorem strict(x,y: Nat, p: x == y, h: x < y): y < y = by rewrite(-p, h);
+        theorem weak(x,y: Nat, p: x == y, h: y <= y): x <= x { rw(p); h }
+        theorem strict(x,y: Nat, p: x == y, h: x < x): y < y { rw(-p); h }
         theorem path(x,y,z,w: Nat, p: x == y, q: z == y, h: z == w):
-            x == w = by { rw_then(p, -q, h) };
+            x == w { rw(p, -q); h }
         theorem pred(P: Nat -> Sort, x,y,z: Nat, p: x == y, q: z == y, h: P(z)):
-            P(x) = by { rewrite(p, -q, h) };
+            P(x) { rw(p, -q); h }
         theorem stmt(P: Nat -> Sort, x,y: Nat, p: x == y, h: P(y)):
-            P(x) = by { rewrite p; h };
+            P(x) { rw(p); h }
     "#;
-    for prefix in ["","theorem warm: 0 <= 1 = by omega;"] {
+    for prefix in ["theorem warm: 0 <= 1 = by omega;","theorem warm: 0 <= 1 = by linarith;"] {
         let mut m = Module::default();
         let mut decls = vec![];
         m.extend_with(&parse_file(prefix),|d|decls.push(d)).unwrap();
@@ -794,22 +794,23 @@ fn rewrite_continuations_replay() {
 
 #[test]
 fn rewrite_errors_locate_steps_and_body_without_publication() {
-    let mut m = Module::default();
+    let mut m = elaborate("theorem warm: 0 <= 1 = by omega;").unwrap();
+    let before = m.len();
     for (call,span,msg) in [
-        ("rw_then(p, (-p, 3), h)","(-p, 3)","rewrite step 2"),
-        ("rewrite(p, 7, h)","7","expected equality"),
-        ("rw_then(p, p)","p","endpoint mismatch"),
-        ("rewrite(p, missing)","missing","unknown name"),
+        ("rw(p, h); p","h","rw takes proofs of"),
+        ("rw(p, 7); h","7","rw takes proofs of"),
+        ("rw(p); p","p","type mismatch"),
+        ("rw(p); missing","missing","unknown name"),
     ] {
-        let src = format!("theorem bad(x,y: Nat, p: x == y, h: y < y): x < y = by {{ {call} }};");
+        let src = format!("theorem bad(x,y: Nat, p: x == y, h: y < y): x < y {{ {call} }}");
         let e = m.extend_with(&parse_file(&src),|_|panic!("published failed rewrite")).unwrap_err();
         assert_eq!(&src.as_str()[e.span],span,"{e:?}");
         assert_eq!(e.span.start as usize,src.rfind(span).unwrap());
         assert!(e.message.contains(msg),"{e:?}");
-        assert_eq!(m.len(),0);
+        assert_eq!(m.len(),before);
         assert!(m.lookup("bad").is_none());
     }
-    m.extend(&parse_file("theorem bad(x,y: Nat, p: x == y, h: y < y): x < y = by rw_then(p,h);")).unwrap();
+    m.extend(&parse_file("theorem bad(x,y: Nat, p: x == y, h: y < y): x < y { rw(p); h }")).unwrap();
 }
 
 #[test]
@@ -869,7 +870,7 @@ fn late_kernel_failure_discards_the_entire_installation() {
 
 #[test]
 fn ordinary_rewrite_does_not_bootstrap_order() {
-    let m = elaborate("theorem eq(x,y: Nat, p: x == y): x == y = by rewrite(p,Refl(y));").unwrap();
+    let m = elaborate("theorem eq(x,y: Nat, p: x == y): x == y { rw(p); Refl(y) }").unwrap();
     assert_eq!(m.len(), 1);
 }
 
@@ -952,7 +953,8 @@ fn rewrite_substitutes_local_proofs_under_binders() {
     let ast = parse_file("
         theorem transport(x, y, z: Nat, p: x == y, q: y == z): x + 0 == z {
             let h: x + 0 == x := by omega;
-            by rewrite(h, p, q)
+            rw(h, p);
+            q
         }
     ");
     assert!(ast.errors.is_empty(), "{:?}", ast.errors);
@@ -990,16 +992,17 @@ fn rewrite_checks_inline_rule_dropped_by_conversion() {
     ").unwrap();
     let before = m.len();
     let src = "
-        theorem retry(n: Nat): Pi(|x: Nat| ident(x) == x) {
+        theorem retry(n, x: Nat): ident(x) == x {
             let z: Nat := n;
-            by rewrite(law(z, Refl()), same)
+            rw(law(z, Refl()));
+            same(x)
         }
     ";
     let ast = parse_file(src);
     assert!(ast.errors.is_empty(), "{:?}", ast.errors);
     let error = m.extend_with(&ast, |_| panic!("published invalid rule")).unwrap_err();
-    assert_eq!(error.message, "tactic kernel: Mismatch");
-    assert_eq!(&src[error.span], "law(z, Refl())");
+    assert!(format!("{error:?}").contains("`Refl()` proves an equality only when both sides compute to the same value"), "{error:?}");
+    assert_eq!(&src[error.span], "Refl()");
     assert_eq!(m.len(), before);
     assert_eq!(m.lookup("retry"), None);
     m.extend(&parse_file(&src.replace("law(z, Refl())", "good"))).unwrap();

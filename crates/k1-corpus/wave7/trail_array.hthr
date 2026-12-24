@@ -23,7 +23,10 @@ theorem pop_step<A>(x: A, t: List<A>, v: A): list_drop_last(snoc(Cons(x, t), v))
         Cons(y, u) => Refl(),
     }
 }
-theorem pop_trans<A>(a, b, c: List<A>, p: a == b, q: b == c): a == c = by rewrite(p, q);
+theorem pop_trans<A>(a, b, c: List<A>, p: a == b, q: b == c): a == c {
+    rw(p);
+    q
+}
 theorem undo_push<A>(xs: List<A>, v: A): list_drop_last(snoc(xs, v)) == xs {
     match xs {
         Nil => Refl(),

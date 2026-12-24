@@ -80,7 +80,10 @@ fn K0SubPremise(env: K0Env, v: K0Expr, extra, n: Nat, ctx: K0Ctx, q: K0Judge) â†
 
 theorem k0_sa_eq_of_eq(v: K0Expr, cut: Nat, a, b: K0Expr, eq: a == b): k0_subst_at(a, v, cut) == k0_subst_at(b, v, cut) { under(|z: K0Expr| k0_subst_at(z, v, cut), eq) }
 
-theorem lookupCast(env: K0Env, ctx: K0Ctx, n: Nat, e, t, f, u: K0Expr, he: e == f, ht: t == u, h: K0Valid(n, env, ctx, JHasType(f, u))): K0Valid(n, env, ctx, JHasType(e, t)) = by rw_then(he, ht, h);
+theorem lookupCast(env: K0Env, ctx: K0Ctx, n: Nat, e, t, f, u: K0Expr, he: e == f, ht: t == u, h: K0Valid(n, env, ctx, JHasType(f, u))): K0Valid(n, env, ctx, JHasType(e, t)) {
+    rw(he, ht);
+    h
+}
 
 theorem moreLookup(m: Nat): Succ(m) <= m + 1 + (m + 1) = omega();
 
@@ -561,7 +564,10 @@ theorem k0_ctx_conv_var(env: K0Env, closed: K0EnvClosed(env), ctx: K0Ctx, a, b: 
 
 theorem castTyping(env: K0Env, ctx: K0Ctx, a, b, x, y: K0Expr, ha: a == x, hb: b == y, h: K0HasType(env, ctx, a, b)): K0HasType(env, ctx, x, y) { Derivation::mk(h.witness, lookupCast(env, ctx, h.witness, x, y, a, b, flip(ha), flip(hb), h.proof)) }
 
-theorem castTypeEq(env: K0Env, ctx: K0Ctx, a, b, x, y: K0Expr, ha: a == x, hb: b == y, h: K0DefEqTy(env, ctx, a, b)): K0DefEqTy(env, ctx, x, y) = by rw_then(-hb, -ha, h);
+theorem castTypeEq(env: K0Env, ctx: K0Ctx, a, b, x, y: K0Expr, ha: a == x, hb: b == y, h: K0DefEqTy(env, ctx, a, b)): K0DefEqTy(env, ctx, x, y) {
+    rw(-hb, -ha);
+    h
+}
 
 theorem k0_ctx_conv_has_type(env: K0Env, closed: K0EnvClosed(env), ctx: K0Ctx, a, b, e, ty: K0Expr, wf: K0CtxWF(env, k0_ctx_push(ctx, b)), eq: K0DefEqTy(env, ctx, a, b), h: K0HasType(env, k0_ctx_push(ctx, a), e, ty)): K0HasType(env, k0_ctx_push(ctx, b), e, ty) {
     let dst = k0_ctx_push(ctx, b);

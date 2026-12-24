@@ -39,7 +39,7 @@ CLAUDE.md says when each one applies.
 - `library/program-and-proof-style.md`: how definitions, data and proofs about programs should read.
 - `testing-generated-terms.md`: the axes a test of generated terms varies.
 - `test-value-audit.md`: when a claim is a Rust test and when a theorem.
-- `agent-policy.md`: what a thread may decide and what it asks.
+- `agent-policy.md`: how agents work here: what to do alone, what to ask, and what to review.
 
 ## Folders
 

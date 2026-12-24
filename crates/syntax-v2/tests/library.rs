@@ -87,15 +87,15 @@ fn proof_statements_and_equations() {
         theorem t(by: Nat): f(by) = g(λ n => n + by, squash({ p })) {
             cases checked as left(x), right;
             suffices h: x = x by omega;
-            induct up(i, n);
+            induct up { A => p, B => q };
             all_goals { ? }
         }
-        theorem u: P { ?goal on _: a = b := proof; }
+        theorem u: P { ?goal }
         theorem v: P { ⟨| ⟨found |⟩⟩ }
         theorem w: f(x) = g(x) unfolding F::f { p }
     ");
     for spelling in ["cases checked as left(x), right;", "suffices h: x == x by omega;",
-                     "induct up(i, n);", "all_goals {", "on _: a == b := proof;",
+                     "induct up {", "all_goals {", "?goal",
                      "⟨| ⟨found |⟩⟩", "unfolding F::f"] {
         assert!(out.contains(spelling), "{out}");
     }

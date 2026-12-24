@@ -1,13 +1,17 @@
 import support;
 theorem layout_congr<A, B>(f, g: A -> B, a, b: A, hf: f == g, ha: a == b): f(a) == g(b) {
-    by rw_then(hf, ha, Refl(g(b)))
+    rw(hf, ha);
+    Refl(g(b))
 }
 theorem layout_cong<A, B>(f: A -> B, a, b: A, ha: a == b): f(a) == f(b) {
-    by rewrite(ha, Refl(f(b)))
+    rw(ha);
+    Refl(f(b))
 }
 theorem layout_nat_eq_hyp(a2, b2, a, b: Nat, ea: a2 == a, eb: b2 == b, h: a == b): Nat::same(a2, b2) == True {
-    by rewrite(ea, eb, h, Nat::same_self(b))
+    rw(ea, eb, h);
+    Nat::same_self(b)
 }
 theorem layout_bool_and(p, q: Bool, hp: p == True, hq: q == True): Bool::and(p, q) == True {
-    by rewrite(hp, hq, Refl(True))
+    rw(hp, hq);
+    Refl(True)
 }

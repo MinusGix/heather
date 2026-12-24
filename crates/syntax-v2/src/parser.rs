@@ -73,6 +73,10 @@ struct Parser<'s, const ANGLES: bool> {
     angles: Vec<usize>,
     // Actions written inside the expression being read, in the order they run.
     lifts: Vec<Lift>,
+    /// Each `?name` so far, and whether a proof for it followed.
+    goals: Vec<(Name, ExprId, bool)>,
+    /// The first of them in this block.
+    block_goals: usize,
     // The left operand of the next expression, where the source leaves it out.
     given: Option<ExprId>,
     // What `_` is in a step of a calculation: the end of the step above.
@@ -143,7 +147,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             tokens, ..Ast::default()
         };
         Self { source, ast, frames: Vec::new(), angles: Vec::new(), given: None, end_above: false, leading: None, ascii: [None; 128], recent: [None; 128], intern: HashMap::with_capacity_and_hasher(items, Default::default()),
-            pos: TokId(0), depth: 0, no_gt_end: 0, namespaces: 0, last_close: None, lifts: Vec::new() }
+            pos: TokId(0), depth: 0, no_gt_end: 0, namespaces: 0, last_close: None, lifts: Vec::new(), goals: Vec::new(), block_goals: 0 }
     }
 
     fn items(&mut self, namespace: bool) -> Vec<DeclId> {
@@ -665,6 +669,8 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
 
     fn declaration(&mut self, imports: bool) -> Parsed<DeclId> {
         self.lifts.clear();
+        self.goals.clear();
+        self.block_goals = 0;
         let id = self.any_declaration(imports)?;
         // Every body takes the actions inside it, so these have none.
         match self.lifts.first() {
@@ -1340,18 +1346,66 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         Ok(id)
     }
 
+    /// `apply f(x);` in a block. The rest of the block proves the one goal that
+    /// `f(x)` leaves, or each of them has a proof by its name, as in `?h := p;`.
+    /// This reads to the end of the block.
     fn apply(&mut self, start: u32) -> Parsed<ExprId> {
-        let at = self.start();
-        let path = self.path()?;
-        let f = self.push(at, Expr::Path(path));
-        self.need(Semi, "; after apply target")?;
-        let mut args = Vec::new();
-        while self.keyword("give") {
-            args.push(self.expr()?);
-            self.need(Semi, "; after give argument")?;
+        let head = self.head(self.ast[TokId(self.pos.0-1)].span, ":apply");
+        let value = self.expr()?;
+        self.need(Semi, "; after apply")?;
+        let mut args = vec![self.node(self.ast[value].span.start, Arg { name: None, value })];
+        let mut fills = Vec::new();
+        while let Some((fill, proof)) = self.fill(0)? {
+            // One that is not written above belongs to a parameter of `f`.
+            if !self.put_goal(fill.name, proof)? {
+                args.push(Node { span: fill.name.span, kind: Arg { name: Some(fill.name), value: proof } });
+            }
+            fills.push(fill);
         }
-        args.push(self.type_expr()?);
-        Ok(self.call(start, f, &args))
+        if !self.eat(RBrace) {
+            if args.len() > 1 { return self.error("another `?name := …;` or }. After `apply`, either every goal has a proof by its name, or the rest of the block proves the only one"); }
+            let value = self.nested(|p| p.statements(p.start()))?;
+            args.push(self.node(self.ast[value].span.start, Arg { name: None, value }));
+        }
+        let id = self.push(start, Expr::Call(head, args));
+        self.ast.syntax.push(Surface::Fills(id, fills));
+        Ok(id)
+    }
+
+    /// `?name := proof;` or `?name: T := proof;`, with the proof as it is checked.
+    fn fill(&mut self, at: usize) -> Parsed<Option<(Fill, ExprId)>> {
+        if self.kind() != Question || self.ast[TokId(self.pos.0+1)].kind != Ident
+            || !matches!(self.ast[TokId(self.pos.0+2)].kind, Define | Colon) { return Ok(None) }
+        self.bump();
+        let name = self.name()?;
+        let colon = self.ast[self.pos].span;
+        let ty = if self.eat(Colon) { Some(self.nested(|p| p.pratt(Context::Binding))?) } else { None };
+        self.need(Define, "`:=`")?;
+        let value = self.type_expr()?;
+        self.need(Semi, ";")?;
+        let proof = match ty { Some(ty) => self.ascription(self.ast[value].span.start, colon, value, ty), None => value };
+        Ok(Some((Fill { at, name, ty, value }, proof)))
+    }
+
+    /// Put a proof where `?name` is written above it in this block. The
+    /// statement and all names in scope are those of that place. `false` if
+    /// there is no such place.
+    fn put_goal(&mut self, name: Name, proof: ExprId) -> Parsed<bool> {
+        let same: Vec<_> = (self.block_goals..self.goals.len()).filter(|&i| self.goals[i].0.kind == name.kind).collect();
+        let open: Vec<_> = same.iter().copied().filter(|&i| !self.goals[i].2).collect();
+        let fail = |why| error_at(Token { span: name.span, kind: Ident }, why);
+        match open[..] {
+            [] if same.is_empty() => Ok(false),
+            [] => fail("a goal that has no proof yet"),
+            [i] => {
+                let (name, at, _) = self.goals[i];
+                self.goals[i].2 = true;
+                self.ast.exprs[at.0 as usize].kind = Expr::Group(proof);
+                self.ast.syntax.push(Surface::Goal(at, name));
+                Ok(true)
+            }
+            _ => fail("a name that only one goal above has"),
+        }
     }
 
     fn view_type(&mut self, start: u32, span: Span, origin: ExprId) -> Parsed<ExprId> {
@@ -1586,14 +1640,6 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 }
                 self.push(start, Expr::Sort(None))
             }
-            // Only adjacent words start this form. Keep apply(x) and
-            // the bare name apply available as ordinary expressions.
-            Ident if self.ast[TokId(self.pos.0+1)].kind == Ident
-                && matches!(self.ast[TokId(self.pos.0+2)].kind, Scope | Semi)
-                && self.keyword("apply") =>
-            {
-                self.apply(start)?
-            }
             Ident if self.ast[TokId(self.pos.0+1)].kind == LBrace && self.word() == "calc"
                 && !Self::record_fields(&self.ast.tokens[self.pos.0 as usize+1..])
                 && (context == Context::Statement || matches!(self.ast[TokId(self.pos.0-1)].kind,
@@ -1622,20 +1668,18 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 self.push(start, Expr::Lambda(params, body))
             }
             Ident if self.ast[TokId(self.pos.0+1)].kind == Ident && self.keyword("induct") => {
-                let span = self.ast[TokId(self.pos.0-1)].span;
+                let word = self.ast[TokId(self.pos.0-1)];
                 let target = self.expr()?;
-                if self.kind() == Semi && context == Context::Statement {
-                    let f = self.head(span, "induct");
-                    let id = self.call(start, f, &[target]);
-                    self.ast.syntax.push(Surface::Induction(id));
-                    id
-                } else {
-                    self.need(LBrace, "{ after induction target")?;
-                    let arms = self.list(RBrace, Self::arm)?;
-                    let id = self.push(start, Expr::Match(target, vec![], None, arms));
-                    self.ast.syntax.push(Surface::Induction(id));
-                    id
+                // One goal for each branch of `f` is another thing, which
+                // doesn't exist yet. This would only look at the value.
+                if !matches!(self.ast[target].kind, Expr::Path(_)) {
+                    return error_at(word, "`match f(x) { … }`, since there is no induction along a function yet and only a variable can follow `induct`")
                 }
+                self.need(LBrace, "{ after induction target")?;
+                let arms = self.list(RBrace, Self::arm)?;
+                let id = self.push(start, Expr::Match(target, vec![], None, arms));
+                self.ast.syntax.push(Surface::Induction(id));
+                id
             }
             Ident if self.ast[TokId(self.pos.0+1)].kind == LBrace
                 && (self.word() == "all_goals" || self.word() == "code" && context == Context::Statement)
@@ -2115,7 +2159,11 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 if self.kind() == RBrace {
                     self.ast.syntax.push(Surface::QuestionHole(ExprId(self.ast.exprs.len() as u32)));
                     Expr::Hole(None)
-                } else { Expr::Hole(Some(self.name()?)) }
+                } else {
+                    let name = self.name()?;
+                    self.goals.push((name, ExprId(self.ast.exprs.len() as u32), false));
+                    Expr::Hole(Some(name))
+                }
             }
             At => {
                 self.bump();
@@ -2387,7 +2435,10 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
     fn block_body(&mut self) -> Parsed<ExprId> {
         let open = self.start();
         self.need(LBrace, "{")?;
-        self.statements(open)
+        let outer = std::mem::replace(&mut self.block_goals, self.goals.len());
+        let result = self.statements(open);
+        self.block_goals = outer;
+        result
     }
 
     fn binding_pattern(&mut self) -> Parsed<PatId> {
@@ -2629,21 +2680,23 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
     fn statements_after(&mut self, open: u32, mut stmts: Vec<StmtId>) -> Parsed<ExprId> {
         let base = self.lifts.len();
         let mut tail = None;
-        let mut obligations = Vec::new();
+        let mut fills: Vec<Fill> = Vec::new();
+        // How many goals were written before the last statement.
+        let mut before = self.goals.len();
         while !self.eat(RBrace) {
             let start = self.start();
+            if let Some((fill, proof)) = self.fill(stmts.len())? {
+                if !self.put_goal(fill.name, proof)? {
+                    return error_at(Token { span: fill.name.span, kind: Ident }, "the name of a `?goal` above in this block")
+                }
+                fills.push(fill);
+                continue
+            }
+            before = self.goals.len();
             let kind = match self.kind() {
                 _ if let Some(stmt) = self.surface_statement()? => stmt,
-                // A statement rewrite scopes over the remaining proof.
-                // Parenthesized rewrite(p, ..., body) is already a call.
-                Ident if self.ast[TokId(self.pos.0+1)].kind == Ident && self.keyword("rewrite") => {
-                    let f = self.head(self.ast[TokId(self.pos.0-1)].span, "rewrite");
-                    let mut args = vec![self.expr()?];
-                    while self.eat(Comma) { args.push(self.expr()?); }
-                    self.need(Semi, "; after rewrite")?;
-                    if self.kind() == RBrace { return self.error("proof after rewrite"); }
-                    args.push(self.nested(|p| p.statements(p.start()))?);
-                    tail = Some(self.call(start, f, &args));
+                Ident if self.ast[TokId(self.pos.0+1)].kind == Ident && self.keyword("apply") => {
+                    tail = Some(self.apply(start)?);
                     break;
                 }
                 k if matches!(k, Let | Const | Var) || (k == Ident
@@ -2712,25 +2765,34 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                         tail = Some(e);
                         break;
                     }
-                    if self.word() == "on" {
-                        tail = Some(e);
-                        while self.keyword("on") {
-                            let decreasing = self.keyword("decreasing");
-                            let name = if !decreasing && self.kind() == Hole {
-                                let name = self.symbol();
-                                self.need(Colon, ": after anonymous obligation")?;
-                                let ty = self.type_expr()?;
-                                self.ast.syntax.push(Surface::ObligationType(name, ty));
-                                name
-                            } else {
-                                if !decreasing { self.need(Question, "? or decreasing")?; }
-                                self.name()?
-                            };
-                            self.need(Define, ":=")?;
-                            obligations.push((decreasing, name, self.expr()?));
-                            self.need(Semi, "; after obligation")?;
-                        }
-                        self.need(RBrace, "}")?;
+                    // `rw(h) in p;` changes a hypothesis: `p` is the new one below.
+                    if self.word() == "in" && let Expr::Call(f, args) = &self.ast[e].kind
+                        && matches!(&self.ast[*f].kind, Expr::Path(p) if p.len() == 1 && self.ast[p[0].kind] == "rw")
+                    {
+                        let mut args: Vec<_> = args.iter().map(|a| a.kind.value).collect();
+                        let word = self.ast[*f].span;
+                        self.bump();
+                        if self.kind() != Ident { return self.error("name of a hypothesis"); }
+                        let name = self.symbol();
+                        args.push(self.push(name.span.start, Expr::Path(vec![name])));
+                        let f = self.head(word, ":rw_in");
+                        let value = self.call(start, f, &args);
+                        self.need(Semi, "; after rw")?;
+                        stmts.push(StmtId(self.ast.stmts.len() as u32));
+                        self.ast.stmts.push(self.node(start, Stmt::Bind { binding: Binding::Have, name, ty: None, value }));
+                        continue
+                    }
+                    // `rw(h); rest` scopes over the remaining proof.
+                    if self.kind() == Semi && let Expr::Call(f, args) = &self.ast[e].kind
+                        && matches!(&self.ast[*f].kind, Expr::Path(p) if p.len() == 1 && self.ast[p[0].kind] == "rw")
+                    {
+                        let mut args: Vec<_> = args.iter().map(|a| a.kind.value).collect();
+                        let word = self.ast[*f].span;
+                        self.bump();
+                        if self.kind() == RBrace { return self.error("proof after rw"); }
+                        let f = self.head(word, ":rw");
+                        args.push(self.nested(|p| p.statements(p.start()))?);
+                        tail = Some(self.call(start, f, &args));
                         break;
                     }
                     let op = matches!(self.kind(), Plus | Minus | Star | Slash).then(|| self.symbol());
@@ -2763,9 +2825,16 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
             tail = Some(rest);
             break;
         }
+        // `f(?h); ?h := p;` at the end of a block is the value `f(?h)`, also
+        // while the proof is still missing.
+        if tail.is_none() && (fills.last().is_some_and(|f| f.at == stmts.len()) || self.goals.len() > before)
+            && let Some(&last) = stmts.last() && let Stmt::Eval(e) = self.ast[last].kind {
+            stmts.pop();
+            tail = Some(e);
+        }
         let tail = tail.map(|x| self.run_first(base, x));
         let id = self.push(open, Expr::Block(stmts, tail));
-        if !obligations.is_empty() { self.ast.syntax.push(Surface::Obligations(id, obligations)); }
+        if !fills.is_empty() { self.ast.syntax.push(Surface::Fills(id, fills)); }
         Ok(id)
     }
 }

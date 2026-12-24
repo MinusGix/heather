@@ -54,12 +54,6 @@ impl<A: Visit, B: Visit> Visit for (A, B) {
     }
 }
 
-visit!((bool, Name, ExprId), |self, ast, out| {
-    self.0.visit(ast, out);
-    self.1.visit(ast, out);
-    self.2.visit(ast, out);
-});
-
 macro_rules! leaves {
     ($($ty:ty),*) => { $(visit!($ty, |self, _ast, out| out.push(format!("{self:?}")));)* };
 }
@@ -94,6 +88,7 @@ visit!(Field, |self, ast, out| {
 });
 fields!(Arg, name, value);
 fields!(Arm, pat, ih, body);
+fields!(Fill, name, ty, value);
 
 macro_rules! variants {
     ($ty:ident, $($variant:ident $(($($arg:ident),+))? $({$($field:ident),+})?),+ $(,)?) => {
@@ -122,13 +117,13 @@ variants!(Stmt, Bind {binding, name, ty, value}, Assign(l, r), Return(e), While(
 variants!(Pattern, Wild, Nat(n), Path(p, args), Tuple(ps));
 variants!(Surface, GeneratorCall(d), Cases(s, p), LoopInvariant(s, e), CompoundAssign(s, n),
     OpenRange(e, b), ListPattern(p, t), BracedPattern(p), NamedPattern(p, n), RestPattern(p),
-    Suffices(s, n, e), ObligationType(n, e), Injection(e, b), RecordPattern(s, ps, b),
+    Suffices(s, n, e), Injection(e, b), RecordPattern(s, ps, b),
     RestUpdate(e), HaveParts(e), WithinUntyped(e, n), QuestionHole(e), Method(n, ps, e), MetaTarget(d, e),
     CodeBlock(e), CodeMatch(e), CodeBind(s), ArgumentMode(e), View(e), AllGoals(e),
     Move(n), Receiver(n), GeneratorPrefix(d, e), ImportAlias(d, n), Extends(d, ps),
     Depth(d, e), Unfolding(d, p), InferredDef(d), NamedResult(e, ps), Character(e), DotHole(e), BorrowMut(e), ImplicitUnit(d), Record(d),
     Induction(e), PrefixCapture(e), DataRepr(d), WithinFor(e, n, t), Require(s, n),
-    Invert(s, ns), RecordBind(s, ns), Decreasing(e, n), Obligations(e, os), Codata(d),
+    Invert(s, ns), RecordBind(s, ns), Decreasing(e, n), Goal(e, n), Fills(e, fs), Codata(d),
     Generate(d), Varies(d, n), Splice(e, b), Index(e), Range(e, n, c), LoopMeasure(s, e),
     Modifier(d, n), Tactics(d), Class(d, fs), Instance(d), Section(d, ps), Definition(d),
     Designation(d, n), Decreases(d, e), BindingMatch(e), Action(v, x), RunFirst(s, last), EquationMatch(e, n), Calculation(e),

@@ -20,7 +20,8 @@ namespace Char {
     }
 }
 theorem cong_code(a, b: Char, p: a == b): a.code == b.code {
-    by rewrite(p, Refl(b.code))
+    rw(p);
+    Refl(b.code)
 }
 theorem scalar_bound(code: Nat, p: Scalar(code)): code < 1114112 {
     p.bound

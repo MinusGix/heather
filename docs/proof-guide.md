@@ -26,6 +26,7 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   `¬(x < y)` and names such as `Bound(x, e)`, which it also proves. It doesn't multiply facts, so give it
   the products: `by linarith(K.square_nonneg(x - y))` proves
   `x * y + x * y <= x * x + y * y`. If it fails, it lists the facts it had.
+  In a class with only an `Order` it looks for a chain of facts, as in `a <= b`, `b ≈ c`, `c < d`.
 - `2 * x`, `x ^ 2`, `∑ i < n, f(i)`, `∏ i <= n, f(i)` and `|x| <= e` work in every class that has them.
   A numeral takes its type from the other operand or from what is expected, and an exponent is always
   a `Nat`. Where only numbers are written and a class is in scope, say which: `(0: K) < 2`.
@@ -62,8 +63,20 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   it. Import `native::native` and `native::forms`. Their helpers are under `Native::`, so your own
   names stay free. See
   [what it reads and what it refuses](native/compiler-design.md#7-reading-a-function).
-- `by rw(h, k)` rewrites the goal with equations. What a type is called doesn't matter: a fact
+- `rw(h); p` changes `a` to `b` everywhere in the goal, where `h: a = b` or `h: a ≈ b`, and `p`
+  proves what is left. `rw(-h)` goes from `b` to `a`, and `rw(h, g)` does one after the other.
+  `rw(h) in p;` changes the hypothesis `p`. Along `≈` it goes through whatever a theorem says
+  respects `≈`: `+`, `*`, `-`, `^`, `∑`, `<`, `<=`, `|x| <= e`, `SeqConverges` and others. Add your own with
+  `register rw name;`. If `ring` or `linarith` proves the goal, use that.
+- `by rw(h, k)` proves an equation with equations. What a type is called doesn't matter: a fact
   about `Byte` also rewrites `Bits(8)`.
+- `apply f(…); rest` ends the call early, and `rest` proves the one thing it still needs. If it needs
+  more, prove them by name: `apply f; ?up := …; ?down := …;`. The names are those of the parameters.
+  `apply f;` alone prints what `f` needs.
+- `f(x, ?long); ?long := …;` puts a proof after the call that uses it. The proof sees what is in scope
+  at the call. `?long: T := …;` also says what it proves.
+- `match x { _ => by omega }` runs the same proof in every case, and `match (a, b) { _ => … }` in every
+  combination. If some fail, the message lists them.
 - `calc { a = b := p, <= c := by omega, }` chains statements. A step takes any
   proof, and the next one continues from its right end. `=`, `≈`, `<=` and `<`
   mix, and so does your own relation, `Prefix(_, c) := q`, once it has an

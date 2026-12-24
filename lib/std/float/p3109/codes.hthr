@@ -607,7 +607,10 @@ theorem code_decode_pos(F: Format, L: P3109Layout(F), s: Signedness, f: Finite(F
     }
 }
 
-theorem code_same_cast(F: Format, x, y, z: Float(F), e: x == y, h: SameDatum(F, y, z)): SameDatum(F, x, z) = by rw_then(e, h);
+theorem code_same_cast(F: Format, x, y, z: Float(F), e: x == y, h: SameDatum(F, y, z)): SameDatum(F, x, z) {
+    rw(e);
+    h
+}
 
 theorem code_num_pos(k, b: Nat): 0 < b + Succ(k) = by omega;
 

@@ -300,13 +300,13 @@ impl Elab<'_, '_> {
                         let family = self.module.families.get(&id).ok_or("unknown receiver")?;
                         if family.projections.iter().any(|s| s == field) {
                             ensure(!decorated, "expected global")?;
-                            return self.field_call((v, ty), field, args, types, d);
+                            return self.field_call((v, ty), field, args, types, whole, d);
                         }
                         if !family.parents.is_empty()
                             && let Some((parent, ty)) = self.a.inherited(self.module, v, ty,
                                 |_, f| f.projections.iter().any(|s| s == field))? {
                             ensure(!decorated, "expected global")?;
-                            return self.field_call((parent, ty), field, args, types, d);
+                            return self.field_call((parent, ty), field, args, types, whole, d);
                         }
                         family.owner.as_str()
                     }
@@ -738,6 +738,7 @@ impl Elab<'_, '_> {
                 && args.peek().is_none()
                 && value.is_none()
                 && tactic.is_none()
+                && supplied.is_empty()
             {
                 break;
             }
@@ -755,6 +756,9 @@ impl Elab<'_, '_> {
                 if late { self.leave(arg.kind.value, (a, left.after(b)), d)? } else { self.argument(arg.kind.value, (a, left.after(b)), d)? }
             } else if let Some(tactic) = tactic {
                 self.proved_later(at, (a, left.after(b)), tactic.into())?
+            } else if value.is_none() {
+                // A later one is given by its name.
+                self.proof_from_scope(at, (a, left.after(b)), modes.get(i).and_then(Parameter::label))?
             } else {
                 let default = self.a.import(self.module, value.ok_or("missing argument")?, ls, d)?;
                 self.a.apply(default, &prefix)?
@@ -824,27 +828,45 @@ impl Elab<'_, '_> {
         Ok(x)
     }
 
-    /// `x.field(args)`, where the field can have arguments in braces.
-    fn field_call(&mut self, (x, ty): (E, E), field: &str, args: &[s::Node<s::Arg>], types: &[s::Node<s::Arg>], d: usize) -> Result<(E, E)> {
+    /// `x.field(args)`, where the field can have arguments in braces, and names
+    /// for some of them.
+    fn field_call(&mut self, (x, ty): (E, E), field: &str, args: &[s::Node<s::Arg>], types: &[s::Node<s::Arg>], at: Index, d: usize) -> Result<(E, E)> {
         let (mut f, mut t) = self.project(x, ty, field)?;
         let Global(id, _) = self.a.head_of(ty) else { unreachable!() };
         let family = &self.module.families[&id];
-        let hidden = family.hidden.iter().find(|h| family.projections[h.0] == field);
-        let Some((_, hidden)) = hidden.filter(|_| !args.is_empty()) else { return self.positional(f, t, args, types, d) };
+        let hidden = family.hidden.iter().find(|h| family.projections[h.0] == field).map_or(&[][..], |h| &h.1);
+        let mut named: Vec<_> = args.iter().filter(|a| a.kind.name.is_some()).collect();
+        if args.is_empty() || hidden.is_empty() && named.is_empty() { return self.positional(f, t, args, types, d) }
         ensure(types.is_empty(), "unexpected type arguments")?;
-        let mut args = args.iter();
-        for &hidden in hidden {
+        let called = family.called.iter().find(|h| family.projections[h.0] == field).map_or(&[][..], |h| &h.1);
+        for a in &named {
+            if !called.iter().any(|c| c == self.ast[a.kind.name.unwrap().kind]) { return Err("unknown named argument".into()) }
+        }
+        let mut args = args.iter().filter(|a| a.kind.name.is_none());
+        for i in 0.. {
+            if i >= hidden.len() && named.is_empty() { break }
             let head = self.a.whnf(self.module, t, d)?;
             let Pi(a, b) = self.a.get(head) else { return Err("expected function".into()) };
-            let v = if hidden { self.implicit(a)? } else {
-                let Some(arg) = args.next() else { return Ok((f, t)) };
-                ensure(arg.kind.name.is_none(), "unexpected named argument")?;
-                self.argument(arg.kind.value, (a, b.into()), d)?
-            };
+            let own = named.iter().position(|a| called.get(i).is_some_and(|c| c == self.ast[a.kind.name.unwrap().kind]));
+            let v = if let Some(j) = own { self.argument(named.remove(j).kind.value, (a, b.into()), d)? }
+                else if hidden.get(i) == Some(&true) { self.implicit(a)? }
+                else if let Some(arg) = args.next() { self.argument(arg.kind.value, (a, b.into()), d)? }
+                else if named.is_empty() { return Ok((f, t)) }
+                else { self.proof_from_scope(at, (a, b.into()), called.get(i).map(String::as_str))? };
             f = self.a.put(App(f, v))?;
             t = self.a.sub(b, v)?;
         }
-        self.positional(f, t, args.as_slice(), &[], d)
+        let rest: Vec<_> = args.cloned().collect();
+        self.positional(f, t, &rest, &[], d)
+    }
+
+    /// An argument that a call leaves out, although it gives a later one.
+    fn proof_from_scope(&mut self, at: Index, (a, rest): (E, Rest<'_>), name: Option<&str>) -> Result<E> {
+        let hole = self.implicit(a)?;
+        let proof = self.proving && !self.gives_data(rest);
+        self.leave_open(at, a, hole, proof, None);
+        if let Some(left) = self.unfilled.last_mut().filter(|l| l.hole == hole) { left.name = name.filter(|n| !n.is_empty()).map(str::to_owned); }
+        Ok(hole)
     }
 
     pub(super) fn positional(
