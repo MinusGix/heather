@@ -40,6 +40,30 @@ The operators can be fields of `Operator` classes, as `|` is in `Operator::Bits`
 
 `s.Has(a)` can unfold to `s.has(a) = true`, as `SwissTable::Has` does, so that `ground` decides it as now. `a ∉ s` is `¬(a ∈ s)`, and `ground` should take `s.has(a) = false` for it.
 
+## What is there (2026-12-24)
+
+The language has all of it. `crates/k1-cli/tests/sets.hthr` declares a set and uses every sign, also with the `FinSet` of the library:
+
+```heather
+namespace Set<A> {
+    fn Has as ∈(s: Set<A>, a: A) → Sort { s.holds(a) }
+    fn union as ∪(s, t: Set<A>) → Set<A> { Set { holds: λ a => a ∈ s ∨ a ∈ t } }
+    fn Within as ⊆(s, t: Set<A>) → Sort { ∀ a: A, a ∈ s → a ∈ t }
+    instance Operator::FromList<Set<A>, A> { from_list := of }
+    theorem union_comm(s, t: Set<A>): s ∪ t ⊆ t ∪ s { … }
+}
+theorem both: [1, 2] ∪ [2, 3] = ([1, 2]: Set<ℕ>) ∪ [2, 3] { Refl() }
+```
+
+- A function carries the sign, as for `A * B` and `Aᵀ`, and there is no class for it. So the sign is only another way to write the call, and a theorem about one is about the other.
+  The set comes first, so that `a ∈ s` is `s.Has(a)`. `a ∉ s` is `¬(a ∈ s)`.
+- `∑ x ∈ s, f(x)` is `s.sum(λ x => f(x))`. Lists, multisets and sets have a `sum`, so it works for them now. Only `FinMap` doesn't fit, since its `f` takes a key and a value.
+- For `[1, 2]` there is the class `Operator::FromList`, in `std::data::list::core`. A goal shows `Set::of([1, 2])`, since `[1, 2]` alone would read as a list.
+
+What is left is `lib/std/finite` itself: which functions get the signs, an instance of `Decide<a ∈ s>`, and an instance of `FromList`.
+
+Not there, and nobody asked for it yet: `∀ x ∈ s, P(x)` and `∃ x ∈ s, P(x)`, `∅` (it is `[]`), and `∈` on lists, where `Mem(x, xs)` takes the value first.
+
 ## Done when
 
 The files in `lib/std/finite` and `lib/std/graph` use the notation, and `docs/proof-guide.md` lists it.

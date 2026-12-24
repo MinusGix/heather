@@ -1,0 +1,90 @@
+import std::data::list::list;
+import std::finite;
+
+// A set is what it says about each value.
+struct Set<A> {
+    holds: A → Sort
+}
+
+namespace Set<A> {
+    fn Has as ∈(s: Set<A>, a: A) → Sort { s.holds(a) }
+
+    fn union as ∪(s, t: Set<A>) → Set<A> { Set { holds: λ a => a ∈ s ∨ a ∈ t } }
+
+    fn inter as ∩(s, t: Set<A>) → Set<A> { Set { holds: λ a => a ∈ s ∧ a ∈ t } }
+
+    fn diff as ∖(s, t: Set<A>) → Set<A> { Set { holds: λ a => a ∈ s ∧ a ∉ t } }
+
+    fn Within as ⊆(s, t: Set<A>) → Sort { ∀ a: A, a ∈ s → a ∈ t }
+
+    fn of(xs: List<A>) → Set<A> { Set { holds: λ a => Mem(a, xs) } }
+
+    instance Operator::FromList<Set<A>, A> { from_list := of }
+
+    // The sign is the call, on both sides of a statement.
+    theorem sign_is_call(s: Set<A>, a: A): (a ∈ s) = s.Has(a) { Refl() }
+
+    theorem union_comm(s, t: Set<A>): s ∪ t ⊆ t ∪ s {
+        λ a h => match h {
+            Inl(x) => Inr(x),
+            Inr(y) => Inl(y)
+        }
+    }
+
+    theorem inter_left(s, t: Set<A>): s ∩ t ⊆ s { λ a h => h.left }
+
+    // `∩` and `∖` bind tighter than `∪`, and `⊆` weaker than all of them.
+    theorem powers(s, t, u: Set<A>): s ∪ t ∩ u ∖ s = s ∪ ((t ∩ u) ∖ s) { Refl() }
+
+    theorem not_in(s, t: Set<A>, a: A, h: a ∈ s ∖ t): a ∉ t { h.right }
+
+    theorem chain(s, t, u: Set<A>, h: s ⊆ t, g: t ⊆ u): s ⊆ u { λ a x => g(a, h(a, x)) }
+}
+
+// `[…]` is a set where one is expected.
+fn small() → Set<ℕ> { [1, 2, 3] }
+
+fn none() → Set<ℕ> { [] }
+
+theorem one: 1 ∈ small() { Inl(Refl()) }
+
+theorem beside(s: Set<ℕ>): [1, 2] ∪ s = Set::of([1, 2]) ∪ s { Refl() }
+
+theorem after(s: Set<ℕ>): s ∪ [1, 2] = s ∪ Set::of([1, 2]) { Refl() }
+
+theorem both: [1, 2] ∪ [2, 3] = ([1, 2]: Set<ℕ>) ∪ [2, 3] { Refl() }
+
+theorem argument: Set::Within([1], [1]) { λ a h => h }
+
+theorem inside: [[1], []] = Cons(Cons(1, Nil), Cons(Nil, Nil)) { Refl() }
+
+// It is still a list where nothing says anything else.
+theorem still_a_list: len([1, 2]) = 2 { Refl() }
+
+// `∑ x ∈ s, f(x)` is the `sum` that belongs to `s`.
+theorem over_list(xs: List<ℕ>, f: ℕ → ℕ): ∑ x ∈ xs, f(x) + 1 = xs.sum(λ x => f(x) + 1) { Refl() }
+
+theorem over_set(s: FinSet<ℕ>): ∑ x ∈ s, x * 2 = s.sum(λ x => x * 2) { Refl() }
+
+theorem of_sums(xs, ys: List<ℕ>): ∑ x ∈ xs, ∑ y ∈ ys, x * y = xs.sum(λ x => ys.sum(λ y => x * y)) { Refl() }
+
+theorem computed: ∑ x ∈ [1, 2, 3], x = 6 { Refl() }
+
+// `if a ∈ s` finds its test by itself.
+fn FinSet::Holds as ∈<A: Compare>(s: FinSet<A>, a: A) → Sort { s.has(a) = true }
+
+inst fn FinSet::holds_test<A: Compare>({ s: FinSet<A> }, { a: A }) → Decide<a ∈ s> {
+    Decide::of(match h: s.has(a) {
+        true => Inl(h),
+        false => Inr(λ g => by ground)
+    })
+}
+
+fn count(s: FinSet<ℕ>) → ℕ { if 2 ∈ s && 3 ∉ s { 1 } else { 0 } }
+
+theorem counted(s: FinSet<ℕ>, h: 2 ∈ s, g: 3 ∉ s): count(s) = 1 { if 2 ∈ s && 3 ∉ s { Refl() } else { by ground } }
+
+// Operators can stand in angle brackets.
+fn power_test(x, y: ℕ) → Decide<x ^ 2 = y> { Decide::of(eq_dec(x ^ 2, y)) }
+
+fn all_test(p: Decide<∀ x: ℕ, x ^ 2 = x>) → Bool { p.bit }

@@ -171,6 +171,13 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
 - With `hf: Deriv(d, f, p)`, `hf.add(hg)` is `Deriv::add(hf, hg)`, also when `Deriv` only stands
   for a `∀` or an `∧`. The value before the dot fills the first parameter that is about `Deriv`.
   Leave `()` out when there is nothing in it: `hf.neg`.
+- `a ∈ s`, `a ∉ s`, `s ∪ t`, `s ∩ t`, `s ∖ t` and `s ⊆ t` are calls of the functions that the type of `s` declares for them, such as
+  `fn Has as ∈(s: Set<A>, a: A) → Sort`. The set comes first, so `a ∈ s` is `s.Has(a)`, and `rw`, `ground` and theorems see that call. `∩` and `∖`
+  bind tighter than `∪`. `if a ∈ s { … }` needs an instance of `Decide<a ∈ s>`.
+- `∑ x ∈ s, f(x)` is `s.sum(λ x => f(x))`, for every type that has a `sum`, and `∏ x ∈ s, f(x)` is `s.prod(…)`.
+- `[1, 2]` is a list, and a set where a set is expected: in `let s: Set<ℕ> := [1, 2];`, as an argument, and beside another set, as in `s ∪ [1, 2]`. An
+  instance of `Operator::FromList<Set<A>, A>` says how the type is made from a list. Goals show the function that made it. Where nothing says which is meant, as in
+  `[1, 2] ⊆ [1]`, write `([1, 2]: Set<ℕ>)`.
 - `d ∣ n` says that `d` divides `n`, on `ℕ`, `Int` and any type with an instance of `Divisibility`. The sign is
   U+2223, not the `|` of the keyboard. In an editor that uses `heather lsp`, type `\dvd`. It binds like `=` and `<`:
   `d ∣ a + b` is `d ∣ (a + b)`. On `ℕ` it computes, so `7 ∣ 1001 { Refl() }` checks and

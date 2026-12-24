@@ -175,6 +175,10 @@ pub enum Surface {
     Index(ExprId),
     /// `∑ i < n, f`, or `∑ i <= n, f` if the flag is set.
     Range(ExprId, Name, bool),
+    /// `∑ x ∈ s, f`, which is the call `s.sum(λ x => f)`.
+    Over(ExprId, Name),
+    /// `a ∉ s`, which is the call `¬(a ∈ s)`.
+    NotIn(ExprId),
     LoopMeasure(StmtId, ExprId),
     Modifier(DeclId, Name),
     Tactics(DeclId),

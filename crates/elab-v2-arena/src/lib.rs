@@ -39,6 +39,7 @@ mod declared;
 mod guess;
 mod operators;
 mod notation;
+mod sets;
 mod two_types;
 mod registrations;
 mod hydration;
@@ -1572,6 +1573,7 @@ impl<'a> Elab<'a, '_> {
             X::Nat(n) if t != E::NAT => if let Some(x) = self.literal_of(self.ast[*n], t, d)? { return Ok(x) },
             X::Str(s) if self.ast[*s].starts_with("b\"") => if let Some(x) = self.bytes_of(self.ast[*s], t, d)? { return Ok(x) },
             X::Binary(..) | X::Unary(s::Unary::Not, _) if let Some((x, _)) = self.tested_bit(i, Some(t), d)? => return Ok(x),
+            X::Path(_) | X::Call(..) if let Some(x) = self.from_listed(i, t, d)? => return Ok(x),
             X::Binary(..) | X::Unary(s::Unary::Neg, _) | X::Call(..) if let Some(x) = self.numeric(i, t, d)? => return Ok(x),
             &X::Unary(s::Unary::Neg, a) if matches!(self.a.get(self.a.solved(t)), Pi(..)) && self.awaits_type(a, d) => {
                 let x = self.check(a, t, d + 1)?;
@@ -1985,7 +1987,7 @@ impl<'a> Elab<'a, '_> {
         let (a, x, l) = if let Some(i) = carrier {
             let (a, l) = self.ty(i, d)?;
             (a, self.check(x, a, d)?, l)
-        } else if self.only_numbers(x) && !self.only_numbers(y) && let Ok((y, a)) = self.tried(|el| el.infer(y, d))? {
+        } else if (self.only_numbers(x) && !self.only_numbers(y) || self.only_listed(x) && !self.only_listed(y)) && let Ok((y, a)) = self.tried(|el| el.infer(y, d))? {
             let x = self.check(x, a, d)?;
             let level = self.carrier_level(a, d)?;
             return Ok((self.a.put(Id(a, x, y))?, self.a.put(Sort(level))?));

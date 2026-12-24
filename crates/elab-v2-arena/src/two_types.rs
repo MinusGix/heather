@@ -18,12 +18,13 @@ pub(super) const TIMES: &str = "*";
 #[derive(Clone, Copy, PartialEq)]
 enum About { Anything, Nat, Named(u32) }
 
-/// A function that is written `*`, and what its two values are about.
-pub(super) struct Times { id: u32, about: [About; 2] }
+/// A function that is written with a sign, and what its two values are about.
+pub(super) struct Times { pub(super) id: u32, about: [About; 2] }
 
-/// A value with its type, or numbers whose type isn't known yet.
+/// A value with its type, or an expression that the type of the parameter
+/// decides about, such as a number.
 #[derive(Clone, Copy)]
-enum Factor { Value(E, E), Numbers(Index) }
+pub(super) enum Factor { Value(E, E), Open(Index) }
 
 impl Module {
     /// What the values are about that a function takes.
@@ -47,14 +48,20 @@ impl Module {
         found
     }
 
-    /// Why a function can't be written `*`.
-    pub(super) fn refuses_times(&self, id: u32) -> Option<String> {
-        if self.about(id).iter().any(|a| matches!(a, About::Named(_))) { return None }
+    /// Why a function can't be written with this sign.
+    pub(super) fn refuses_sign(&self, symbol: &str, id: u32) -> Option<String> {
+        let about = self.about(id);
+        if symbol != TIMES {
+            if matches!(about[..], [About::Named(_), _]) { return None }
+            return Some(format!("a function is written `{symbol}` for the type that its first value names, and this one names none{}",
+                if symbol == sets::MEMBER { ". The set comes first: `a ∈ s` is a call with `s` and then `a`" } else { "" }))
+        }
+        if about.iter().any(|a| matches!(a, About::Named(_))) { return None }
         Some("a function is written `*` for the types that its two values name, and this one names none. An instance of a class gives `*` its meaning for two values of one type".into())
     }
 
-    fn times(&self) -> Vec<Times> {
-        self.notations.iter().filter(|n| n.0 == TIMES && self.knows(n.1))
+    pub(super) fn with_sign(&self, symbol: &str) -> Vec<Times> {
+        self.notations.iter().filter(|n| n.0 == symbol && self.knows(n.1))
             .filter_map(|n| Some(Times { id: n.1, about: self.about(n.1).try_into().ok()? })).collect()
     }
 }
@@ -66,7 +73,7 @@ impl Elab<'_, '_> {
     /// `a * b`, by the function for the types of `a` and `b`. Without one, these
     /// are the operands of an operator that is about one type.
     pub(super) fn factors(&mut self, a: Index, b: Index, expected: Option<E>, d: usize) -> Result<Product> {
-        let mut found = self.module.times();
+        let mut found = self.module.with_sign(TIMES);
         let numbers = [a, b].map(|x| self.only_numbers(x));
         if found.is_empty() || numbers == [true, true] { return self.operands(a, b, expected, d).map(Err) }
         let at = usize::from(numbers[0]);
@@ -77,7 +84,7 @@ impl Elab<'_, '_> {
         if !found.is_empty() {
             if numbers[1 - at] {
                 found.retain(|f| f.about[1 - at] == About::Anything);
-                if let [f] = &found[..] { return self.multiplied(f.id, order(at, Factor::Value(x, t), Factor::Numbers(second)), [a, b], d).map(Ok) }
+                if let [f] = &found[..] { return self.multiplied(f.id, order(at, Factor::Value(x, t), Factor::Open(second)), [a, b], None, d).map(Ok) }
             } else {
                 match self.tried(|el| el.infer(second, d))? {
                     Ok(y) => other = Some(y),
@@ -93,7 +100,7 @@ impl Elab<'_, '_> {
             found.retain(|f| Some(named(f)) == most);
             match found[..] {
                 [] => {}
-                [Times { id, .. }] => return self.multiplied(id, order(at, Factor::Value(x, t), Factor::Value(y, u)), [a, b], d).map(Ok),
+                [Times { id, .. }] => return self.multiplied(id, order(at, Factor::Value(x, t), Factor::Value(y, u)), [a, b], None, d).map(Ok),
                 [Times { id: f, .. }, Times { id: g, .. }, ..] =>
                     return Err(tactics::err(format!("`*` has two meanings here, `{}` and `{}`", self.module.global_name(f), self.module.global_name(g)))),
             }
@@ -103,7 +110,7 @@ impl Elab<'_, '_> {
     }
 
     /// Keep the functions whose parameter `at` can be about `ty`.
-    fn keep_fitting(&mut self, found: &mut Vec<Times>, at: usize, ty: E, d: usize) -> Result<()> {
+    pub(super) fn keep_fitting(&mut self, found: &mut Vec<Times>, at: usize, ty: E, d: usize) -> Result<()> {
         let names: Vec<_> = found.iter().filter_map(|f| match f.about[at] { About::Named(id) => Some(id), _ => None }).collect();
         let nat = self.is_nat(ty, d)?;
         let head = if nat || names.is_empty() { None } else {
@@ -114,12 +121,13 @@ impl Elab<'_, '_> {
         Ok(())
     }
 
-    /// The function at two values. What they are says what its other arguments are.
-    fn multiplied(&mut self, id: u32, factors: [Factor; 2], at: [Index; 2], d: usize) -> Result<(E, E)> {
+    /// The function at two values. What they are says what its other arguments
+    /// are, or what is expected does.
+    pub(super) fn multiplied(&mut self, id: u32, factors: [Factor; 2], at: [Index; 2], expected: Option<E>, d: usize) -> Result<(E, E)> {
         let modes: Vec<_> = self.module.modes.get(&id).map_or(&[][..], Vec::as_slice).iter().map(|p| p.mode).collect();
         let (mut f, mut ty) = self.global(id, None)?;
         let mut factors = factors.into_iter().zip(at);
-        let mut numbers = None;
+        let mut open = vec![];
         for mode in modes {
             let pi = self.a.whnf(self.module, ty, d)?;
             let Pi(dom, rest) = self.a.get(pi) else { return Err("a function with two values".into()) };
@@ -131,9 +139,9 @@ impl Elab<'_, '_> {
                         self.a.attempt(self.module, dom, u, true).map_err(|e| self.mismatch(e, dom, u).at(self.ast[i].span))?;
                         x
                     }
-                    (Factor::Numbers(i), _) => {
+                    (Factor::Open(i), _) => {
                         let x = self.a.fresh(self.ctx, dom)?;
-                        numbers = Some((i, x, dom));
+                        open.push((i, x, dom));
                         x
                     }
                 }
@@ -141,7 +149,8 @@ impl Elab<'_, '_> {
             f = self.a.put(App(f, x))?;
             ty = self.a.sub(rest, x)?;
         }
-        if let Some((i, hole, dom)) = numbers {
+        if let Some(t) = expected { self.a.attempt(self.module, t, ty, true).map_err(|e| self.mismatch(e, t, ty))?; }
+        for (i, hole, dom) in open {
             let dom = self.a.zonk(dom)?;
             let x = self.check(i, dom, d)?;
             self.a.attempt(self.module, hole, x, true)?;

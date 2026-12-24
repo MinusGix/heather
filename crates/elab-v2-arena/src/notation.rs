@@ -5,6 +5,7 @@
 //! fn sum as ∑(n: Nat, f: Nat → K) → K { … }
 //! fn Bound as |_| <=(x, e: K) → Sort { … }
 //! fn append as ++<A>(xs, ys: List<A>) → List<A> { … }
+//! fn union as ∪<A: Compare>(s, t: FinSet<A>) → FinSet<A> { … }
 //! ```
 //!
 //! `x ^ n` is then `pow(x, n)`, and there is no second operation. Several
@@ -24,11 +25,11 @@ pub(super) const JOINED: &str = "++";
 pub(super) const CONCAT: &str = "Concat";
 /// `Aᵀ`. The parser makes it a call, as for `xs ++ ys`.
 pub(super) const TRANSPOSED: &str = "ᵀ";
-const SYMBOLS: [&str; 7] = [POWER, "∑", "∏", WITHIN, JOINED, TRANSPOSED, two_types::TIMES];
+const SYMBOLS: [&str; 12] = [POWER, "∑", "∏", WITHIN, JOINED, TRANSPOSED, two_types::TIMES, sets::MEMBER, "∪", "∩", "∖", sets::WITHIN];
 
 /// Something written with one of the symbols that isn't an operator elsewhere.
 #[derive(Clone, Copy)]
-pub(super) enum Written { Power(Index, Index), Repeated { op: s::Name, bound: Index, closed: bool, body: Index }, Bars }
+pub(super) enum Written { Power(Index, Index), Repeated { op: s::Name, bound: Index, closed: bool, body: Index }, Sets(&'static str, Index, Index), Bars }
 
 impl Module {
     /// Note the symbol that a function was declared with.
@@ -40,11 +41,11 @@ impl Module {
         let given = h.params.iter().filter(|p| !p.kind.generic && p.kind.mode == Mode::Explicit).count();
         let refuse = |e: String| Err(tactics::err(e).at(op.span));
         let Some(symbol) = SYMBOLS.into_iter().find(|s| *s == ast[op.kind]) else {
-            return refuse(format!("a function can't be written as `{}`. A class can declare operators such as `+`, and a function `^`, `∑`, `∏`, `++`, `ᵀ`, `|_| <=`, or `*` for two types", ast[op.kind]))
+            return refuse(format!("a function can't be written as `{}`. A class can declare operators such as `+`, and a function `^`, `∑`, `∏`, `++`, `ᵀ`, `|_| <=`, `∈`, `∪`, `∩`, `∖`, `⊆`, or `*` for two types", ast[op.kind]))
         };
         let (takes, values) = if symbol == TRANSPOSED { (1, "one value") } else { (2, "two values") };
         if given != takes { return refuse(format!("`{symbol}` takes {values}, and this function takes {given}")) }
-        if symbol == two_types::TIMES && let Some(why) = self.refuses_times(id) { return refuse(why) }
+        if (symbol == two_types::TIMES || sets::SIGNS.contains(&symbol)) && let Some(why) = self.refuses_sign(symbol, id) { return refuse(why) }
         self.notations.push((symbol, id));
         let name = self.global_name(id);
         self.delta.designations.push(registry::DesignationRow { op: format!("{}{symbol}", declared::DECLARED), class_sym: name.clone(), method_sym: name });
@@ -88,6 +89,7 @@ impl Elab<'_, '_> {
         match (self.name(*h)?, args.as_slice()) {
             (POWER, [x, n]) => Some(Written::Power(x.kind.value, n.kind.value)),
             (BARS, [_]) => Some(Written::Bars),
+            (name, [a, b]) if let Some(sign) = sets::SIGNS.into_iter().find(|s| *s == name) => Some(Written::Sets(sign, a.kind.value, b.kind.value)),
             ("∑" | "∏", [bound, body]) => self.ast.syntax.iter().find_map(|s| match s {
                 s::Surface::Range(x, op, closed) if *x == i =>
                     Some(Written::Repeated { op: *op, bound: bound.kind.value, closed: *closed, body: body.kind.value }),
@@ -101,6 +103,7 @@ impl Elab<'_, '_> {
         match w {
             Written::Power(x, n) => self.power(x, n, expected, d),
             Written::Repeated { op, bound, closed, body } => self.repeated(op, bound, closed, body, expected, d),
+            Written::Sets(sign, a, b) => self.of_sets(sign, a, b, expected, d).map_err(|e| e.at(self.ast[i].span)),
             Written::Bars => Err(tactics::err("`|x|` alone has no meaning here. `|x| <= e` says that `-e <= x` and `x <= e`").at(self.ast[i].span)),
         }
     }

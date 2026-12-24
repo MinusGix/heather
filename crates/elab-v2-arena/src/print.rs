@@ -44,6 +44,8 @@ fn powers(op: &str) -> (u8, u8, u8) {
         // `-x ^ 2` is `-(x ^ 2)`.
         "^" => return (12, PREFIX + 1, 12),
         "⊕" => 7,
+        "∪" => 10,
+        "∩" | "∖" => 11,
         "≫" | "∘" => return (12, PREFIX, PREFIX),
         // `a ++ b ++ c` is `a ++ (b ++ c)`.
         "++" => return (10, 11, 10),
@@ -593,7 +595,9 @@ impl<'a> Printer<'a> {
             }
             Global(id, ls) => {
                 if let Some(found) = self.record(id, &args).or_else(|| self.list(id, &args, known)) { return found }
-                if let [p] = args[..] && self.is(id, "std::core::logic", "Not") { 
+                if let [p] = args[..] && self.is(id, "std::core::logic", "Not") {
+                    if !self.full && let (Global(f, _), given) = self.a.head_args(p) && self.m.symbol_of(f) == Some(sets::MEMBER)
+                        && let Some((own, text)) = self.notation(sets::MEMBER, f, &given, false) { return (own, text.replacen(" ∈ ", " ∉ ", 1)) }
                     let text = self.term(p, COMPARE + 1, false);
                     // `¬¬P` needs no brackets.
                     let inner = text.strip_prefix("(¬").and_then(|x| x.strip_suffix(')')).filter(|_| matches!(self.a.head_of(p), Global(i, _) if i == id));
@@ -616,6 +620,7 @@ impl<'a> Printer<'a> {
                     return (0, format!("∃ {name}: {ty_text}, {body}"))
                 }
                 if !self.full && let Some(symbol) = self.m.symbol_of(id) && let Some(found) = self.notation(symbol, id, &args, known) { return found }
+                if let Some(found) = self.summed(id, &args, known) { return found }
                 (ATOM, self.call(id, ls, &args, known))
             }
             Lam(..) => self.redex(t, &args, known),
@@ -627,6 +632,27 @@ impl<'a> Printer<'a> {
                 (ATOM, self.applied(head, &args.iter().map(|&x| (x, true)).collect::<Vec<_>>()))
             }
         }
+    }
+
+    /// `∑ x ∈ s, f(x)`, for the `sum` that belongs to the type of `s`.
+    fn summed(&mut self, id: u32, args: &[E], known: bool) -> Option<(u8, String)> {
+        let &[.., s, f] = args else { return None };
+        let Lam(ty, body) = self.a.get(f) else { return None };
+        let name = self.name(id)?;
+        let (owner, method) = name.rsplit_once("::")?;
+        let symbol = match method { "sum" => "∑", "prod" => "∏", _ => return None };
+        let signature = self.signature(id)?;
+        if self.full || args.len() != signature.domains.len() { return None }
+        let Global(of, _) = self.a.head_of(signature.domains[args.len() - 2]) else { return None };
+        if self.m.declared_name(of) != Some(owner) { return None }
+        // Everything else has to follow from these two.
+        if !matches!(self.shown(id, args, known), Shown::Some(parts) if parts.len() == 2) { return None }
+        let from = self.term(s, COMPARE + 1, false);
+        let used = self.mentions(body, 0);
+        let name = self.bind(self.hint(f), ty, used);
+        let body = self.term(body, COMPARE + 1, false);
+        self.scope.pop();
+        Some((NOT, format!("{symbol} {name} ∈ {from}, {body}")))
     }
 
     /// A call of a function that was declared with a symbol.
@@ -655,6 +681,16 @@ impl<'a> Printer<'a> {
                 // The matrix in `2 * A` tells what type the 2 has.
                 let [p, q] = [x, y].map(|x| self.is_number(x));
                 let (x, y) = (self.term(x, l, p), self.term(y, r, q));
+                (own, format!("{x} {symbol} {y}"))
+            }
+            // The set is the first value, and says what the other one is.
+            sets::MEMBER => {
+                let (x, y) = (self.term(y, COMPARE + 1, true), self.term(x, COMPARE + 1, false));
+                (COMPARE, format!("{x} ∈ {y}"))
+            }
+            "∪" | "∩" | "∖" | sets::WITHIN => {
+                let (own, l, r) = powers(symbol);
+                let (x, y) = (self.term(x, l, false), self.term(y, r, true));
                 (own, format!("{x} {symbol} {y}"))
             }
             notation::WITHIN => {

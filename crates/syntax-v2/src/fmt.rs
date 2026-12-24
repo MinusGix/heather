@@ -62,7 +62,7 @@ impl<'a> From<&'a [Surface]> for Annotations<'a> {
                 Goal(id, _) | Decreasing(id, _) | Induction(id) | CodeBlock(id) |
                 CodeMatch(id) | Injection(id, _) | RestUpdate(id) | HaveParts(id) | WithinUntyped(id, _) |
                 QuestionHole(id) | OpenRange(id, _) | ArgumentMode(id) | AllGoals(id) |
-                View(id) | NamedResult(id, _) | Index(id) | Splice(id, _) | Range(id, _, _) => {
+                View(id) | NamedResult(id, _) | Index(id) | Splice(id, _) | Range(id, _, _) | Over(id, _) | NotIn(id) => {
                     a.extra.insert(id, entry);
                 }
                 Varies(id, n) => { a.varies.insert(id, n); }
@@ -696,6 +696,16 @@ impl<'a> Printer<'a> {
                         Surface::Splice(_, true) => todo.extend([S("${"), first, S("}")]),
                         Surface::Splice(_, false) => todo.extend([S("$"), first]),
                         Surface::Index(_) => todo.extend([first, S("["), E(args[1].kind.value), S("]")]),
+                        Surface::Over(_, op) => {
+                            let Project(from, _) = &self.ast[*f].kind else { unreachable!() };
+                            let Lambda(params, body) = &self.ast[args[0].kind.value].kind else { unreachable!() };
+                            self.name(*op); self.text(" "); self.name(params[0].kind.name);
+                            todo.extend([S(" ∈ "), E(*from), S(", "), E(*body)]);
+                        }
+                        Surface::NotIn(_) => {
+                            let Call(_, ends) = &self.ast[args[0].kind.value].kind else { unreachable!() };
+                            todo.extend([E(ends[0].kind.value), S(" ∉ "), E(ends[1].kind.value)]);
+                        }
                         Surface::Range(_, op, closed) => {
                             let Lambda(params, body) = &self.ast[args[1].kind.value].kind else { unreachable!() };
                             self.name(*op); self.text(" "); self.name(params[0].kind.name);
@@ -718,7 +728,7 @@ impl<'a> Printer<'a> {
                 }
                 Call(f, args) if let Path(path) = &self.ast[*f].kind
                     && let [op] = path.as_slice()
-                    && matches!(self.ast[op.kind], "|-" | "~" | "↑" | ".." | "∙" | "⊓" | "⊔" | "⁻¹" | "ᵀ" | "<-" | "<<" | ">>" | "|" | "&" | "⊕" | "^") =>
+                    && matches!(self.ast[op.kind], "|-" | "~" | "↑" | ".." | "∙" | "⊓" | "⊔" | "⁻¹" | "ᵀ" | "<-" | "<<" | ">>" | "|" | "&" | "⊕" | "^" | "∈" | "∪" | "∩" | "∖" | "⊆") =>
                 {
                     let op = self.ast[op.kind];
                     let x = E(args[0].kind.value);
