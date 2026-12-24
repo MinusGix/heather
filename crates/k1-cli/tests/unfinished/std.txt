@@ -232,6 +232,7 @@ std::memory::examples::count_words_right
 std::memory::examples::finds
 std::memory::examples::grows
 std::memory::examples::more_after
+std::memory::examples::primes::ends::primes_or_out_of_memory
 std::memory::examples::primes::from_linux::all_or_refused
 std::memory::examples::primes::from_linux::either
 std::memory::examples::primes::in_room::always_enough
