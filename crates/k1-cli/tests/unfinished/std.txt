@@ -746,8 +746,6 @@ std::tactic::ground::tests::numbers_multiply
 std::text::edit_distance::List::distance_after
 std::text::edit_row::EditRow::distance
 std::text::edit_row::EditRow::distance::loop2_eq
-std::text::edit_row::EditRow::distance::loop3
-std::text::edit_row::EditRow::distance::loop2_eq
 std::text::edit_row::EditRow::distance::loop3_eq
 std::text::edit_row::EditRow::distance::loop_eq
 std::text::edit_row::EditRow::entry_is
