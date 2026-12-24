@@ -956,7 +956,11 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
 
     /// A proof that takes no case distinction and at most a choice of sides.
     fn obvious(&mut self, s: &State, goal: Local) -> Result<Option<Local>> {
+        // `¬p` is a name for `p → Void`, and that is one for `Empty`. The facts are written without.
+        let goal = self.value(goal)?;
+        let goal = self.exposed_within(goal)?;
         if let Some(proof) = self.evident(s, goal)? { return Ok(Some(proof)) }
+        if let N::Pi(p, q) = self.el.a.get(goal) && matches!(self.el.a.get(q), N::Empty(0)) { return self.refuted(s, p) }
         for (ctor, params, field) in self.alternatives(goal)? {
             if let Some(x) = self.obvious(s, field)? {
                 let c = self.constructor(ctor, goal)?;
@@ -983,6 +987,41 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         let c = self.constructor(ctor, goal)?;
         let c = self.el.a.apply(c, &params)?;
         self.el.a.apply(c, &made).map(Some)
+    }
+
+    /// A function from `claim` to `Empty`, where one can be made from what is known
+    /// about the parts of the claim.
+    fn refuted(&mut self, s: &State, claim: Local) -> Result<Option<Local>> {
+        let empty = self.el.a.put(N::Empty(0))?;
+        // From `¬p`, a proof of `p` makes the contradiction.
+        if let N::Pi(p, q) = self.el.a.get(claim) {
+            if q != empty { return Ok(None) }
+            let Some(x) = self.obvious(s, p)? else { return Ok(None) };
+            let h = self.variable(claim)?;
+            let bad = self.el.a.put(N::App(h, x))?;
+            return self.lambda(claim, h, bad).map(Some);
+        }
+        let h = self.variable(claim)?;
+        if let Some(parts) = self.parts_of(claim, h)? {
+            for Fact { prop, proof } in parts {
+                let not = self.el.a.put(N::Pi(prop, empty))?;
+                let Some(f) = self.obvious(s, not)? else { continue };
+                let bad = self.el.a.put(N::App(f, proof))?;
+                return self.lambda(claim, h, bad).map(Some);
+            }
+            return Ok(None)
+        }
+        let cases = self.alternatives(claim)?;
+        if cases.is_empty() { return Ok(None) }
+        let mut minors = vec![];
+        for (_, _, field) in cases {
+            let not = self.el.a.put(N::Pi(field, empty))?;
+            let Some(f) = self.obvious(s, not)? else { return Ok(None) };
+            minors.push(f);
+        }
+        let shape = self.shape(claim)?;
+        let motive = self.el.a.put(N::Lam(claim, empty))?;
+        self.recursor(&shape, 0, motive, &minors).map(Some)
     }
 
     /// The goal and the facts are in their final form.

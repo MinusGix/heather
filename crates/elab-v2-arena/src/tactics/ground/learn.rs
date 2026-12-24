@@ -675,22 +675,7 @@ impl Ground<'_, '_, '_> {
             N::Pi(p, _) if let N::Id(ty, x, y) = self.el.a.get(p) && x != y && matches!(self.compare(ty, x, y)?, Compared::Different) => return Ok(None),
             _ => {}
         }
-        if let Some((ctor, params, fields)) = self.structure(prop)? {
-            let family = self.el.module.built_by(ctor).unwrap();
-            if self.el.module.families[&family].eta {
-                let N::Global(_, levels) = self.el.a.head_of(prop) else { unreachable!() };
-                let mut ty = self.constructor_type(ctor, prop, &params)?;
-                for i in 0..fields {
-                    let N::Pi(field, rest) = self.el.a.get(ty) else { return Err(err("ground: field type")) };
-                    let g = self.el.a.put(N::Global(family + 2 + i as u32, levels))?;
-                    let g = self.el.a.apply(g, &params)?;
-                    let x = self.el.a.put(N::App(g, proof))?;
-                    s.queue.push_back(Fact { prop: field, proof: x });
-                    ty = self.el.a.sub(rest, x)?;
-                }
-                return Ok(None);
-            }
-        }
+        if let Some(parts) = self.parts_of(prop, proof)? { s.queue.extend(parts); return Ok(None) }
         if self.inductive(prop).is_some_and(|s| s.constructors == 0) {
             let shape = self.shape(prop)?;
             let empty = self.el.a.put(N::Empty(0))?;
@@ -701,6 +686,25 @@ impl Ground<'_, '_, '_> {
         if let Some(bad) = self.misfit(prop, proof)? { return Ok(Some(bad)) }
         if !s.facts.iter().any(|f| f.prop == prop) { s.facts.push(Fact { prop, proof }) }
         Ok(None)
+    }
+
+    /// What a structure of claims says, field by field.
+    pub(super) fn parts_of(&mut self, prop: Local, proof: Local) -> Result<Option<Vec<Fact>>> {
+        let Some((ctor, params, fields)) = self.structure(prop)? else { return Ok(None) };
+        let family = self.el.module.built_by(ctor).unwrap();
+        if !self.el.module.families[&family].eta { return Ok(None) }
+        let N::Global(_, levels) = self.el.a.head_of(prop) else { unreachable!() };
+        let mut ty = self.constructor_type(ctor, prop, &params)?;
+        let mut parts = vec![];
+        for i in 0..fields {
+            let N::Pi(field, rest) = self.el.a.get(ty) else { return Err(err("ground: field type")) };
+            let g = self.el.a.put(N::Global(family + 2 + i as u32, levels))?;
+            let g = self.el.a.apply(g, &params)?;
+            let x = self.el.a.put(N::App(g, proof))?;
+            parts.push(Fact { prop: field, proof: x });
+            ty = self.el.a.sub(rest, x)?;
+        }
+        Ok(Some(parts))
     }
 
     /// Empty, from a value of an indexed type whose index no constructor has,

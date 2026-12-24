@@ -43,7 +43,8 @@ the value of usually means that its name isn't listed.
 3. **Learn** (`learn.rs`). Each fact is evaluated, rewritten and taken apart. An
    equation between constructors gives one for each field, or a contradiction. `(a && b)
    == true` gives both halves. A test `beq(a, b) == true` gives `a == b` if its type
-   has a `LawfulEq`. An implication is used once its condition is known.
+   has a `LawfulEq`. An implication is used once its condition is known. The condition can be made of `∧`, `∨`
+   and `¬`: `¬(p ∧ q)` is known if `¬p` or `¬q` is.
 4. **Rewrite** (`rules.rs`). Equations replace their left side everywhere. Listed rules
    are matched up to evaluation.
 5. **Arithmetic** (`numbers.rs`). Claims about numbers go to `omega`, the ones closest

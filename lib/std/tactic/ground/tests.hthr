@@ -230,3 +230,18 @@ theorem known_both({ x, y, z, p, q: ℕ }, e: y = z, h: x = x ∧ y = z → p = 
 theorem known_one({ x, y, p, q: ℕ }, h: x = 3 ∨ (x = x ∧ y = y) → p = q): p = q { by ground(h) }
 
 theorem known_other({ a, b: Bool }, { x, y: ℕ }, h: (a = true ↔ x = y ∨ (x = x ∧ b = true)), known: b = true): a = true { by ground(h, known) }
+
+// So may an `¬` in it: from `¬p` or `¬q` follows `¬(p ∧ q)`, and from both `¬(p ∨ q)`.
+theorem known_and_not(P, Q, U: Sort, h: P ∧ ¬Q → U, p: P, n: ¬Q): U { by ground(h, p, n) }
+
+theorem known_difference(a, s, t: Bool, h: a = true ↔ s = true ∧ ¬(t = true)): a = (s && ! t) { by ground(h) }
+
+theorem known_not_both(P, Q, U: Sort, h: ¬(P ∧ Q) → U, n: ¬Q): U { by ground(h, n) }
+
+theorem known_neither(P, Q, R, U: Sort, h: ¬((P ∧ Q) ∨ R) → U, n: ¬P, r: ¬R): U { by ground(h, n, r) }
+
+theorem known_not_not(P, U: Sort, h: ¬¬P → U, p: P): U { by ground(h, p) }
+
+theorem known_not_less(m, n: ℕ, U: Sort, h: m = m ∧ ¬(m < n) → U, l: n <= m): U { by ground(h, l) }
+
+theorem known_not_both_numbers(m, n: ℕ, U: Sort, h: ¬(m = 3 ∧ n = 4) → U, l: n < 4): U { by ground(h, l) }
