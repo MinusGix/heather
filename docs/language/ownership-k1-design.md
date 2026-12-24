@@ -1268,6 +1268,28 @@ times as many. `Width` has to stay in `value.hthr`: the reader asks for it by it
 
 **One operation came with it: `named(j)`,** what the routine calls the lent thing number `j`. Before, `into` was meant for that. But with `f(&x, &x)` it gives both parameters the same name, and the routine has two owners. `into` stays for a place that goes along without being lent itself, such as an `Option<&mut A>` as a parameter. The outline doesn't have that yet, and refuses it.
 
+#### Part 5: the statement, and its first piece
+
+The whole theorem is proved for the smallest piece of the language: words, `get` and `put` of a word, and a jump out of the routine. So it holds for `fn increase(x: &mut u64) → u64 { *x := *x + 1; *x }`, and [`followed.hthr`](../../lib/native/owning/examples/followed.hthr) uses it on the run that makes 42 out of 41.
+
+> If the code of a routine leaves in some way with some values, then its outline returns too. Register 0 says which way it was, the results are in the registers behind it, and at each place the tree has what the owners have there. (`routine_first`)
+
+Inside of the code it says the same of labels (`draws_first`), and that every register from before the label is as it was. What a register shows depends on what the outline knows of the value (`Right`, in [`shown.hthr`](../../lib/native/owning/proofs/shown.hthr)):
+
+| The outline says | The register has |
+| --- | --- |
+| `good` | the number, or the place, with 0 for `None` |
+| `own(j)` | the same, and it is the place of the owner `j` |
+| `named(j, x)`, `seen(…)` | nothing. The *value* is what `named` and `lend` make of those before it |
+| `back(refs)` | the place in our names, while the value is in the names of the routine |
+
+This is where I expected the statement to break, since a call is one step there and five here. So the last three lines are in it from the start, though the first piece doesn't use them.
+
+**It found a mistake in the outline.** `put` looked at the place that is written to, and not at the value that goes there. So a place that was still in the names of another routine could be stored, and the outline took it for one of ours. No example had noticed (`stores_abroad` does now).
+
+**The size.** The first piece took 2,350 lines, though most of it isn't about the first piece: copying at a jump, labels, scopes, and the start and end of a routine are done for the whole language. Left are the other operations (about 300), `block`, `branch` and `repeat` (about 300), and calls (about 800). That makes 3,700, and my limit was 3,000.
+The other way would be that the check reads `Code` directly. Then this part goes away, but the 19,700 lines about the small language would have to be proved again for a language with types, scopes and labels that take values. Everything about names in them speaks of registers that can be written again, which `Code` doesn't have. So I would go on.
+
 #### The order with the other branches
 
 1. **Machine code's `Ty::thing` is on `master`,** so nothing is left to wait for. I repeated the trial there, and part 3 still takes 74 lines in the same 18 files.
@@ -1298,7 +1320,7 @@ My estimates have been too low by half or more nearly every time. So here are tw
 | 2 | 150 | 400, and it was 10 | two cases in about ten proofs. It was two |
 | 3 | 200 | 400, and it was 1,100 | I had counted what the other files need, and not that the sketch's 970 lines had to be written again for the places of the rules |
 | 4 | 300 | 700, and it was 840, and 330 for the programs | half of it is calls, with several ways to return |
-| 5 | 1,000 | 2,500 | calls again: what is lent, seen from both sides |
+| 5 | 1,000 | 2,500, and now 3,700 | calls again: what is lent, seen from both sides |
 | 6 | 1,200 | 3,000 | words become bytes, and a cell gets a size |
 
 **Parts 5 and 6 are what I am least sure of.** If 5 passes 3,000 lines, something is wrong, and I stop and say so. The likely reason would be that a call in the outline is one thing and in the code five, and then a call should become one construct in the code too.

@@ -1,0 +1,265 @@
+// Word code for values of lanes: which instructions do an operation on `n` words side by side. A value takes
+// as many registers of 128 bits as it needs, and these are neighbouring words of the word code. The files
+// next to this one prove what the code here computes.
+// docs/native/vectors-in-the-source.md explains it.
+import std::num::nat::{ mul, sub };
+import native::machine::facts;
+
+namespace Native {
+    namespace Spread {
+        // ## Where the registers of a value are
+        // Register `q` is the words `first + step * q` and the next one. The step is 2 for neighbours. It is 0 if
+        // one register does for the whole value, since the same word is in every lane.
+        struct Registers {
+            first: Nat,
+            step: Nat
+        }
+
+        fn register(r: Registers, q: Nat) → Nat { r.first + r.step * q }
+
+        fn from_(d: Nat) → Registers { Registers::mk(d, 2) }
+
+        // Whether `count` registers lie before word `d`.
+        fn low_registers(r: Registers, count, d: Nat) → Bool { leb(register(r, sub(count, 1)) + 2, d) }
+
+        // Whether registers of 128 bits are full with these lanes.
+        fn whole(n: Nat, w: Width) → Bool { same(mul(registers_for(n, w), lanes_in(w)), n) }
+
+        // The words that hold them, each to its own from `base` on.
+        fn lane_moves(r: Registers, base, count: Nat) → Nat → List<Pair<Nat, Arg>> {
+            match count {
+                Zero => λ _ => Nil,
+                Succ(_) with (more) => λ q => Cons((base + 2 * q, Arg::at_(register(r, q))), Cons((base + 2 * q + 1, Arg::at_(register(r, q) + 1)), more(Succ(q))))
+            }
+        }
+
+        // The ones from register `m` on.
+        fn rest_of(r: Registers, m: Nat) → Registers { Registers::mk(register(r, m), r.step) }
+
+        // ## One instruction for each register
+        // Register `q` of the value goes to the words `d + 2 * q` and the next one.
+        fn for_each(make: Nat → VecOp, d, count: Nat) → Nat → List<WordIns> {
+            match count {
+                Zero => λ _ => Nil,
+                Succ(_) with (more) => λ q => Cons(WordIns::vector(VecIns::vec_def(d + 2 * q, make(q))), more(Succ(q)))
+            }
+        }
+
+        fn code_for(make: Nat → VecOp, d, count: Nat) → List<WordIns> { for_each(make, d, count)(0) }
+
+        fn both_code(o: VecTwo, a, b: Registers, d, count: Nat) → List<WordIns> { code_for(λ q => VecOp::vec_two(o, register(a, q), register(b, q)), d, count) }
+
+        // ## An operation on each lane
+        // The instruction for lanes of this width, if SSE2 has one.
+        fn lane_op(k: Arith, w: Width) → Option<VecTwo> {
+            match k {
+                plus => Some(VecTwo::two_lanes(PackedOp::padd, size_of(w))),
+                minus => Some(VecTwo::two_lanes(PackedOp::psub, size_of(w))),
+                times => match w {
+                    w16 => Some(VecTwo::two_lanes(PackedOp::pmull, Size::b16)),
+                    _ => None
+                },
+                both => Some(VecTwo::two_lanes(PackedOp::pand, Size::b64)),
+                either => Some(VecTwo::two_lanes(PackedOp::por, Size::b64)),
+                differ => Some(VecTwo::two_lanes(PackedOp::pxor, Size::b64))
+            }
+        }
+
+        // The same for an operation that can take the lanes in any order.
+        fn adds_up(k: Arith, w: Width) → Option<VecTwo> {
+            match k {
+                minus => None,
+                _ => lane_op(k, w)
+            }
+        }
+
+        // SSE2 shifts lanes of 16, 32 and 64 bits by a constant, without rotations, and without the shift with a
+        // sign for 64 bits. The encoder refuses the others.
+        fn shifts(k: Shift, l: Size16Up, by_: Nat) → VecTwo { VecTwo::two_shifted(shift_op(k), l, BitVec::ofNat(by_)) }
+
+        // The instruction, and whether it takes its operands the other way round. There is none for 64 bits.
+        fn compare_op(k: Compare, w: Width) → Option<Pair<VecTwo, Bool>> {
+            match w {
+                w64 => None,
+                _ => match k {
+                    equal => Some((VecTwo::two_equal(size_of(w)), false)),
+                    signed_below => Some((VecTwo::two_greater(size_of(w)), true)),
+                    _ => None
+                }
+            }
+        }
+
+        fn compare_code(c: Pair<VecTwo, Bool>, a, b: Registers, d, count: Nat) → List<WordIns> {
+            match c.snd {
+                true => both_code(c.fst, b, a, d, count),
+                false => both_code(c.fst, a, b, d, count)
+            }
+        }
+
+        // ## Neighbours in memory
+        // 16 bytes for each register.
+        fn distance(r: At, q: Nat) → Bits(64) { BitVec::add(signed_far(r.far), BitVec::ofNat(16 * q)) }
+
+        fn further(r: At, q: Nat) → At { At::mk(r.base, r.index, Bits::zext(32, distance(r, q))) }
+
+        // Can the processor add the distances of the first `count` registers to an address?
+        fn reaches(r: At, count: Nat) → Bool {
+            match count {
+                Zero => true,
+                Succ(q) with (before) => and_then(short(Size::b64, distance(r, q)), before)
+            }
+        }
+
+        fn load_code(r: At, d, count: Nat) → List<WordIns> { code_for(λ q => VecOp::vec_load(further(r, q)), d, count) }
+
+        // ## The same word in every lane
+        // One register does for the whole value. The words from `d` on are free. PSHUFD repeats 32 or 64 bits,
+        // so 8 and 16 bits are doubled first.
+        fn all_code(w: Width, x: Arg, d: Nat) → List<WordIns> {
+            let first := WordIns::vector(VecIns::vec_def(d, VecOp::vec_from(x)));
+            match w {
+                w8 => [first, WordIns::vector(VecIns::vec_def(d + 2, VecOp::vec_two(VecTwo::two_mixed(Half::low, Lane::b8), d, d))), WordIns::vector(VecIns::vec_def(d + 4, VecOp::vec_two(VecTwo::two_mixed(Half::low, Lane::b16), d + 2, d + 2))), WordIns::vector(VecIns::vec_def(d + 6, VecOp::vec_shuffle(d + 4, 0)))],
+                w16 => [first, WordIns::vector(VecIns::vec_def(d + 2, VecOp::vec_two(VecTwo::two_mixed(Half::low, Lane::b16), d, d))), WordIns::vector(VecIns::vec_def(d + 4, VecOp::vec_shuffle(d + 2, 0)))],
+                w32 => [first, WordIns::vector(VecIns::vec_def(d + 2, VecOp::vec_shuffle(d, 0)))],
+                w64 => [first, WordIns::vector(VecIns::vec_def(d + 2, VecOp::vec_shuffle(d, 68)))]
+            }
+        }
+
+        fn all_place(w: Width, d: Nat) → Nat {
+            match w {
+                w8 => d + 6,
+                w16 => d + 4,
+                _ => d + 2
+            }
+        }
+
+        // ## All lanes together
+        // `2 ^ t`.
+        fn doubled(t: Nat) → Nat {
+            match t {
+                Zero => 1,
+                Succ(_) with (half) => half + half
+            }
+        }
+
+        // The `t` for a value of so many registers, if there is one.
+        fn halvings(count: Nat) → Nat → Nat {
+            match count {
+                Zero => λ _ => 0,
+                Succ(t) with (less) => λ all => way(leb(doubled(Succ(t)), all), Succ(t), less(all))
+            }
+        }
+
+        // A value of `2 ^ t` registers: the upper half of them goes onto the lower one, until one is left.
+        fn wide_code(o: VecTwo, t: Nat) → Registers → Nat → List<WordIns> {
+            match t {
+                Zero => λ _ _ => Nil,
+                Succ(t) with (rest) => λ a d => append(both_code(o, a, rest_of(a, doubled(t)), d, doubled(t)), rest(from_(d))(d + 2 * doubled(t)))
+            }
+        }
+
+        // The register that is left, and the first free word after it.
+        fn wide_end(t: Nat) → Registers → Nat → Nat {
+            match t {
+                Zero => λ a _ => a.first,
+                Succ(t) with (rest) => λ _ d => rest(from_(d))(d + 2 * doubled(t))
+            }
+        }
+
+        fn wide_next(t: Nat) → Nat → Nat {
+            match t {
+                Zero => λ d => d,
+                Succ(t) with (rest) => λ d => rest(d + 2 * doubled(t))
+            }
+        }
+
+        // The part of a register from bit `c` on comes down to its start. What is above it can be anything.
+        fn comes_down(c: Size, x: Nat) → VecOp {
+            match c {
+                b64 => VecOp::vec_shuffle(x, 238),
+                b32 => VecOp::vec_shuffle(x, 85),
+                b16 => VecOp::vec_two(VecTwo::two_shifted(ShiftOp::shr, Size16Up::b32, BitVec::ofNat(16)), x, x),
+                b8 => VecOp::vec_two(VecTwo::two_shifted(ShiftOp::shr, Size16Up::b16, BitVec::ofNat(8)), x, x)
+            }
+        }
+
+        // One register: its upper half goes onto the lower one, until one lane is left. `parts(t)` is how long
+        // half of `2 ^ (t + 1)` lanes is. The register is in the words `x` and the next one, and the words from
+        // `d` on are free.
+        fn fold_code(o: VecTwo, parts: Nat → Size, t: Nat) → Nat → Nat → List<WordIns> {
+            match t {
+                Zero => λ _ _ => Nil,
+                Succ(t) with (rest) => λ x d => Cons(WordIns::vector(VecIns::vec_def(d, comes_down(parts(t), x))), Cons(WordIns::vector(VecIns::vec_def(d + 2, VecOp::vec_two(o, x, d))), rest(d + 2)(d + 4)))
+            }
+        }
+
+        // Where the last lane is, and the first free word after it.
+        fn fold_place(t: Nat) → Nat → Nat → Nat {
+            match t {
+                Zero => λ x _ => x,
+                Succ(_) with (rest) => λ _ d => rest(d + 2)(d + 4)
+            }
+        }
+
+        fn fold_next(t: Nat) → Nat → Nat {
+            match t {
+                Zero => λ d => d,
+                Succ(_) with (rest) => λ d => rest(d + 4)
+            }
+        }
+
+        // Two lanes, taken as one.
+        fn next_size(c: Size) → Size {
+            match c {
+                b8 => Size::b16,
+                b16 => Size::b32,
+                _ => Size::b64
+            }
+        }
+
+        fn parts_of(w: Width, t: Nat) → Size {
+            match t {
+                Zero => size_of(w),
+                Succ(_) with (half) => next_size(half)
+            }
+        }
+
+        // A register has `2 ^ steps(w)` lanes of this width.
+        fn steps(w: Width) → Nat {
+            match w {
+                w8 => 4,
+                w16 => 3,
+                w32 => 2,
+                w64 => 1
+            }
+        }
+
+        // The value in the registers `a`, `doubled(t)` of them, as one word.
+        fn together_code(o: VecTwo, w: Width, t: Nat, a: Registers, d: Nat) → List<WordIns> {
+            let x := wide_end(t)(a)(d);
+            let e := wide_next(t)(d);
+            append(wide_code(o, t)(a)(d), append(fold_code(o, parts_of(w), steps(w))(x)(e), [WordIns::vector(VecIns::vec_to(fold_next(steps(w))(e), fold_place(steps(w))(x)(e)))]))
+        }
+
+        // Where that word is.
+        fn together_place(w: Width, t, d: Nat) → Nat { fold_next(steps(w))(wide_next(t)(d)) }
+
+        // ## Does one lane pass?
+        // The registers go on top of each other.
+        fn joined_to → VecTwo { VecTwo::two_lanes(PackedOp::por, Size::b64) }
+
+        fn join_code(a: Registers, count: Nat) → Nat → Nat → Nat → List<WordIns> {
+            match count {
+                Zero => λ _ _ _ => Nil,
+                Succ(_) with (rest) => λ q acc d => Cons(WordIns::vector(VecIns::vec_def(d, VecOp::vec_two(joined_to(), acc, register(a, q)))), rest(Succ(q))(d)(d + 2))
+            }
+        }
+
+        fn join_place(count: Nat) → Nat → Nat → Nat {
+            match count {
+                Zero => λ acc _ => acc,
+                Succ(_) with (rest) => λ _ d => rest(d)(d + 2)
+            }
+        }
+    }
+}

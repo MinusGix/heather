@@ -1,0 +1,96 @@
+# copy: the library's own copy
+
+2026-12-24 14:16 UTC, commit 53cc62933  
+Intel(R) Xeon(R) Processor @ 2.80GHz, family 6 model 85, 4 processors  
+gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
+
+One `rep movsb`, as in the C library, which gcc and rustc call.
+
+Cycles for one byte: the best round, and the worst in brackets.
+
+| size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
+|--:|--:|--:|--:|--:|
+| 16,384 | 0.02 (0.02) | 0.03 (0.03) | 0.03 (0.03) | 0.03 (0.03) |
+| 524,288 | 0.08 (0.08) | 0.07 (0.09) | 0.08 (0.09) | 0.07 (0.09) |
+| 16,777,216 | 0.37 (0.48) | 0.41 (0.54) | 0.35 (0.51) | 0.41 (0.45) |
+| instructions | 1.12 | 0.12 | 0.12 | 0.12 |
+| bytes of code | 128 | 5 | 5 | 12 |
+
+## Heather
+
+```heather
+// The library's copy of one list of bytes over another.
+import std::word;
+import std::data::list::copied;
+
+fn copy(to, from: List<u8>) → List<u8> { copy_over(to, from) }
+
+// What both have comes from `from`, and what is past its end stays as it was.
+theorem copy_copies(to, from: List<u8>, k: Nat, there: k < len(to), some: k < len(from)): nth(copy(to, from), k) == nth(from, k) { copied_at(to, from, k, there, some) }
+
+theorem copy_keeps(to, from: List<u8>, k: Nat, past: len(from) <= k): nth(copy(to, from), k) == nth(to, k) { copied_past(to, from, k, past) }
+```
+
+## C
+
+```c
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+void copy(uint8_t *restrict to, const uint8_t *restrict from, size_t n) { memcpy(to, from, n); }
+```
+
+## Machine code
+
+In front of each instruction is how often it runs for one byte. A dot stands for a few times in all, and nothing for never.
+
+```
+Heather                                                   gcc -O2
+L1:                                                              ·  jmp <_init+0x38>
+       ·  mov rax,rdi                                               cs nop WORD PTR [rax+rax*1+0x0]
+       ·  cmp rcx,rdx                                               nop
+       ·  cmova rcx,rdx                                          ·  in .plt
+       ·  cld                                                 0.11  in __memcpy_evex_unaligned_erms
+    1.00  rep movs BYTE PTR es:[rdi],BYTE PTR ds:[rsi]
+       ·  ret
+L2:
+       ·  mov rax,rdx
+       ·  mov rdx,rsi
+       ·  mov rsi,rax
+       ·  call L1
+       ·  ret
+L3:
+       ·  call L2
+       ·  ret
+L4:
+       ·  cmp rsi,0x0
+       ·  je L6
+       ·  cmp rcx,0x0
+       ·  je L6
+       ·  mov rax,rdx
+       ·  sub rax,rdi
+       ·  cmp rsi,rax
+       ·  ja L5
+       ·  mov rax,rdi
+       ·  sub rax,rdx
+       ·  cmp rcx,rax
+       ·  jbe L6
+          mov eax,0x0
+          jmp L7
+L5:
+          mov eax,0x0
+          jmp L7
+L6:
+       ·  mov eax,0x1
+L7:
+       ·  ret
+a call starts here:
+       ·  cld
+       ·  call L4
+       ·  cmp eax,0x0
+       ·  jne L3
+          ud2
+```
+
+`instructions` in bench/programs.toml is 1.12 for this machine code.

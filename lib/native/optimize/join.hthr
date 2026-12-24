@@ -327,7 +327,8 @@ namespace Native {
                 bit => |v| Some(Node::mk(Op::flag(v), Nil)),
                 owning(_) => |_| None,
                 buffer(_) => |_| None,
-                thing(_) => |_| None
+                thing(_) => |_| None,
+                lanes(_, _) => |_| None
             }
         }
 
@@ -337,7 +338,8 @@ namespace Native {
                 bit => |v| NodeIs::mk((), (), (), Refl()),
                 owning(_) => |_| (),
                 buffer(_) => |_| (),
-                thing(_) => |_| ()
+                thing(_) => |_| (),
+                lanes(_, _) => |_| ()
             }
         }
 
