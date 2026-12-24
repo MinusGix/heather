@@ -2,8 +2,8 @@
 
 A design for `lib/std/linear`. The [first file](../../lib/std/linear/matrix.hthr) is there. What isn't in the library yet stands in four trials in
 [matrices/](matrices), and all of it passes `check --deny-axioms`. **Checked** means that the library or a trial contains it, or, for something that is refused, that I
-tried it. **Planned** means that nobody has. The trials go when the library has what they show. A [fifth one](matrices/5-after.hthr) is only about how the file reads,
-and isn't checked yet ([why](surface-plan.md#minuss-reading-of-matrixhthr-2026-12-24)).
+tried it. **Planned** means that nobody has. The trials go when the library has what they show. A [fifth one](matrices/5-after.hthr) is only about how the file reads
+([why](surface-plan.md#minuss-reading-of-matrixhthr-2026-12-24)).
 
 ## What one writes
 
@@ -12,13 +12,13 @@ fn A → Matrix<Int, 2, 3> { Matrix::of([[1, 2, 3], [4, 5, 6]]) }
 
 fn B → Matrix<Int, 3, 2> { Matrix::of([[1, 2], [3, 4], [5, 6]]) }
 
-theorem example: (A * B).rows = [[22, 28], [49, 64]] { Refl() }
+theorem example: (A * B).rows() = [[22, 28], [49, 64]] { Refl() }
 
 theorem mul_assoc<K: Semiring>({ m, n, p, q: ℕ }, A: Matrix<K, m, n>, B: Matrix<K, n, p>, C: Matrix<K, p, q>): (A * B) * C ≈ A * (B * C)
 
 theorem transpose_mul<K: CommSemiring>({ m, n, p: ℕ }, A: Matrix<K, m, n>, B: Matrix<K, n, p>): (A * B)ᵀ ≈ Bᵀ * Aᵀ
 
-theorem dot_transpose<K: CommSemiring>({ m, n: ℕ }, A: Matrix<K, m, n>, x: Vector<K, n>, y: Vector<K, m>): dot(A * x, y) ≈ dot(x, Aᵀ * y)
+theorem Matrix::dot_transpose<K: CommSemiring>({ m, n: ℕ }, A: Matrix<K, m, n>, x: Vector<K, n>, y: Vector<K, m>): (A * x).dot(y) ≈ x.dot(Aᵀ * y)
 ```
 
 All of this is checked. The first three trials still write `A.mul(B)` and `A.transpose`, since they are older than the symbols
@@ -65,7 +65,7 @@ to show each time that places are different. Only `Rows` does that, once, in `se
 
 What we lose is that nothing stops `A.entry(7, 9)`. That is what `A[i, j]` is for: it demands `i < m ∧ j < n`, and leaves the proof out of the term. One writes that,
 and `entry` is for definitions, and for the few places where the bound isn't known, like `∀ j: ℕ, j < n → A.entry(p, j) ≈ 0` ([[bounded-forall]]).
-So a sum is written `∑ k < n, A[i, k] * B[k, j]`, and `dot(x, y)` is `∑ i < n, x[i] * y[i]`.
+So a sum is written `∑ k < n, A[i, k] * B[k, j]`, and `x.dot(y)` is `∑ i < n, x[i] * y[i]`.
 
 **This is open again.** Minus, 2026-12-24: "We should perhaps make so Matrix requires proofs you're in bound. I heavily dislike junk values, the proofs can be inferred in context 98% of the times". The three rows of the table are weaknesses of our tools, more than reasons.
 A new trial is to do `mul_assoc`, `beside_assoc`, `solve` and the determinant with
@@ -80,7 +80,7 @@ If the proofs don't get longer and checking doesn't get slower, the library chan
 ## Vectors
 
 A vector is a matrix with one column: `Vector<K, n>` is `Matrix<K, n, 1>`, and `x[i]` is its entry (checked). Then `A * x` is the product that we have,
-`(A * B) * x ≈ A * (B * x)` needs no proof of its own, and `dot(A * x, y) ≈ dot(x, Aᵀ * y)` follows from the theorem about `(A * x)ᵀ` and from `mul_assoc`. Several right
+`(A * B) * x ≈ A * (B * x)` needs no proof of its own, and `(A * x).dot(y) ≈ x.dot(Aᵀ * y)` follows from the theorem about `(A * x)ᵀ` and from `mul_assoc`. Several right
 sides at once are `A * X ≈ B`, and the inverse is one of these.
 
 The price is `A.row(i)` for a row, since `A[i]` with one number is only there for vectors.
@@ -109,7 +109,7 @@ Blocks need nothing more. `A.beside(B)` has the size `m × (n + p)`, and `(A.bes
 | `A ≈ B` | `Setoid` |
 | `A + B` and its laws | `AddCommMonoid` |
 | `(A * B) * C`, `1 * A`, `A * (B + C)` | `Semiring`, so also `ℕ`, as for counting paths |
-| `(A * B)ᵀ`, `dot(A * x, y)` | `CommSemiring`, a semiring with `a * b ≈ b * a`. It is new: `CommRing` would leave out `ℕ`. Every `CommRing` has an instance (checked) |
+| `(A * B)ᵀ`, `(A * x).dot(y)` | `CommSemiring`, a semiring with `a * b ≈ b * a`. It is new: `CommRing` would leave out `ℕ`. Every `CommRing` has an instance (checked) |
 | `-A` | `Ring` |
 | elimination | `CommRing + DecidableField`: each number is 0, or the program finds its inverse |
 
@@ -122,17 +122,17 @@ Matrices of size `n × n` are a `Semiring` themselves (checked), so `A + B`, `A 
 ```heather
 inductive Solved<K: CommRing, m: ℕ, n: ℕ>(A: Matrix<K, m, n>, b: Vector<K, m>) {
     solution(x: Vector<K, n>, right: A * x ≈ b),
-    none(y: Vector<K, m>, gone: Aᵀ * y ≈ 0, one: dot(b, y) ≈ 1),
+    none(y: Vector<K, m>, gone: Aᵀ * y ≈ 0, one: b.dot(y) ≈ 1),
 }
 
 fn solve<K: CommRing + DecidableField>({ m, n: ℕ }, A: Matrix<K, m, n>, b: Vector<K, m>) → Solved<K, m, n>(A, b)
 ```
 
-The second case says why there is no solution: `y[i]` times equation `i`, all added up, is `0 = 1`. If `A * x ≈ b`, then `1 ≈ dot(b, y) ≈ dot(A * x, y) ≈ dot(x, Aᵀ * y) ≈ 0`
-(`none_is_right`, with `dot_transpose`).
+The second case says why there is no solution: `y[i]` times equation `i`, all added up, is `0 = 1`. If `A * x ≈ b`, then `1 ≈ b.dot(y) ≈ (A * x).dot(y) ≈ x.dot(Aᵀ * y) ≈ 0`
+(`none_is_right`, with `Matrix::dot_transpose`).
 
 The recursion is on the columns. A row `p` whose first number isn't 0 is subtracted from all rows, `c(i)` times from row `i` (`take_row`), and the other columns are a system with one unknown
-less. Its `x` gets the first unknown from row `p`. Its `y` goes back to the rows of `A` by one theorem, `dot_put_back`, which serves the first column, the others and `b`.
+less. Its `x` gets the first unknown from row `p`. Its `y` goes back to the rows of `A` by one theorem, `Matrix::dot_put_back`, which serves the first column, the others and `b`.
 
 **What the numbers have to do.** `solve` asks one question: is `x` 0, and if not, what is its inverse? That is the class `DecidableField` in
 [field.hthr](../../lib/std/algebra/field.hthr). It also asks how to write a number as short as possible, which is where a fraction is reduced. The rational numbers and the numbers mod a prime have it. The real numbers can't, since nothing decides whether one is 0.

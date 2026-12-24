@@ -165,7 +165,8 @@ is the whole list, in three parts.
 
 - Before: [matrix.hthr](../../lib/std/linear/matrix.hthr), as Minus read it.
 - After: [5-after.hthr](matrices/5-after.hthr), the whole file as it would look by these rules. What is open is in
-  [questions 400 and 404](../questions.md#400-and-404-how-library-code-is-written). It is a trial. Nothing in `lib/` has changed, and it is **not checked yet**.
+  [questions 400 and 404](../questions.md#400-and-404-how-library-code-is-written). It is a trial, and it checks. `lib/std/linear` has the order of the parameters, `x.dot(y)`,
+  `A.rows()` and the comments now, and no `K.add_assoc(_, _, _)`. The names of the list functions are left ([[names-into-namespaces]]).
 
 Three pieces of it:
 

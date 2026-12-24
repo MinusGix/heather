@@ -6,25 +6,25 @@ import std::core;
 import std::data::list::tabulate;
 import std::number::division;
 
-// A matrix is a function, so it computes an entry each time that somebody asks. `A.kept` has computed all of them, writes them as short as
+// A matrix is a function, so it computes an entry each time that somebody asks. `A.kept()` has computed all of them, writes them as short as
 // possible, and looks them up.
 fn Matrix::kept<K: Semiring + Short>({ m, n: ℕ }, A: Matrix<K, m, n>) → Matrix<K, m, n> {
-    Matrix::from_rows(List::tabulate(m, λ i => List::tabulate(n, λ j => (K.short(A.entry(i, j))).witness)))
+    Matrix::from_rows(List::tabulate(m, λ i => List::tabulate(n, λ j => K.short(A.entry(i, j)).witness)))
 }
 
-theorem Matrix::kept_same<K: Semiring + Short>({ m, n: ℕ }, A: Matrix<K, m, n>): A.kept ≈ A {
-    let entry: ℕ → ℕ → K := λ i j => (K.short(A.entry(i, j))).witness;
+theorem Matrix::kept_same<K: Semiring + Short>({ m, n: ℕ }, A: Matrix<K, m, n>): A.kept() ≈ A {
+    let entry: ℕ → ℕ → K := λ i j => K.short(A.entry(i, j)).witness;
     λ i j row column => {
         rw(Matrix::kept, Matrix::from_rows, List::nth_tabulate(m, λ i => List::tabulate(n, entry(i)), i, row));
         rw(or_pad, List::nth_tabulate(n, entry(i), j, column));
-        (K.short(A[i, j])).proof
+        K.short(A[i, j]).proof
     }
 }
 
 // `A ^ k` asks for the entries of `A ^ (k - 1)` again and again. `A.fast_pow(k)` computes each matrix once, and it needs only a few for each
 // binary digit of `k`.
 fn Matrix::fast_pow<K: Semiring + Short>({ n: ℕ }, A: Matrix<K, n, n>, k: ℕ) → Matrix<K, n, n> decreases k {
-    if k = 0 { 1 } else { (fast_pow((A * A).kept, k / 2) * A ^ (k % 2)).kept }
+    if k = 0 { 1 } else { (fast_pow((A * A).kept(), k / 2) * A ^ (k % 2)).kept() }
 }
 
 theorem Matrix::pow_fast<K: Semiring + Short>({ n: ℕ }, A: Matrix<K, n, n>, k: ℕ): A ^ k ≈ A.fast_pow(k) {
@@ -34,9 +34,9 @@ theorem Matrix::pow_fast<K: Semiring + Short>({ n: ℕ }, A: Matrix<K, n, n>, k:
         rw(Matrix::fast_pow_eq(A, k));
         if none: k = 0 {
             rw(none);
-            (Matrix::setoid).refl(_)
+            Matrix::setoid.refl
         } else {
-            have half: (A * A).kept ^ (k / 2) ≈ (A * A).kept.fast_pow(k / 2) := smaller(k / 2, by omega, (A * A).kept);
+            have half: (A * A).kept() ^ (k / 2) ≈ (A * A).kept().fast_pow(k / 2) := smaller(k / 2, by omega, (A * A).kept());
             rw(Matrix::kept_same, -half, Matrix::kept_same);
             calc {
                 A ^ k ≈ A ^ (k / 2 * 2 + k % 2) := by rw(div_mul_add_mod(k, 2)),
@@ -66,6 +66,6 @@ theorem Matrix::pow_fixed<K: Semiring>({ n, p: ℕ }, A: Matrix<K, n, n>, X: Mat
 // `F ^ k` has Fibonacci's numbers `k + 1`, `k` and `k - 1`.
 fn Matrix::example_fibonacci → Matrix<ℕ, 2, 2> { Matrix::of([[1, 1], [1, 0]]) }
 
-theorem Matrix::example_hundredth: (Matrix::example_fibonacci.fast_pow(100)).rows
+theorem Matrix::example_hundredth: Matrix::example_fibonacci.fast_pow(100).rows()
     = [[573147844013817084101, 354224848179261915075], [354224848179261915075, 218922995834555169026]]
 { Refl() }

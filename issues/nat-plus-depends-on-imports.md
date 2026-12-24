@@ -48,3 +48,4 @@ on the right number is the one to keep.
 - 2026-12-24: Met in `lib/std/data/heap/min_heap.hthr` (`take_succ` says `Succ(n)`) and in `leftist.hthr`, which stores `Succ(t.rank())`.
   Tried on every row of the table with the `heather` of `claude/blissful-goodall-qb1x8u`. Not tried on `master`, but `rat_step` in
   `lib/std/num/rat.hthr` proves `n + 1 == Succ(n)` with `omega`.
+- 2026-12-24: In `Matrix::semiring` of [matrix.hthr](../lib/std/linear/matrix.hthr): `K.of_nat(c + 1)` was wanted, and `K.of_nat_succ(c)` proves it only for `K.of_nat(Succ(c))`. The smallest form is `theorem t(f: ℕ → ℕ, c: ℕ, h: f(Succ(c)) = 0): f(c + 1) = 0 { h }`, refused with `import std::num;`.

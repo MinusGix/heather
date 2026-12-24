@@ -1,5 +1,8 @@
 // Trial 5: lib/std/linear/matrix.hthr as it would look with the answers of 24 December 2026 to
-// docs/library/surface-plan.md. Whether `entry` asks for proofs is still open (question 404 in docs/questions.md). It isn't part of the library, and it goes when matrix.hthr looks like this. **Not checked yet.**
+// docs/library/surface-plan.md. Whether `entry` asks for proofs is still open (question 404 in docs/questions.md). It isn't part of the library, and it goes when matrix.hthr looks like this. It passes `check --deny-axioms`.
+//
+// matrix.hthr has the order `Matrix<K, m, n>`, `x.dot(y)`, `A.rows()` and the comments now. What is left are the lists: `xs.len()`,
+// `rows.get(i).unwrap_or([])` and `rows.all(…)`.
 //
 // What it doesn't have, because the language can't do it yet, is in docs/library/surface-plan.md, "Minus's reading of
 // matrix.hthr".
@@ -34,7 +37,7 @@ fn List::width<A>(rows: List<List<A>>) → ℕ { rows.get(0).unwrap_or([]).len()
 //
 //     A * B * C ≈ A * (B * C)
 //     (A * B)ᵀ ≈ Bᵀ * Aᵀ
-//     dot(A * x, y) ≈ dot(x, Aᵀ * y)
+//     (A * x).dot(y) ≈ x.dot(Aᵀ * y)
 //
 // **`A ≈ B` says that all entries are the same**, and that is what one means by the same matrix. Don't write
 // `A = B`. A matrix is a function of two numbers, which also has values outside of the matrix. Two matrices with the
@@ -97,7 +100,7 @@ theorem Vector::ext<K: Setoid>({ n: ℕ }, { x, y: Vector<K, n> }, same: ∀ i: 
     }
 }
 
-fn dot<K: Semiring>({ n: ℕ }, x, y: Vector<K, n>) → K { ∑ i < n, x[i] * y[i] }
+fn Matrix::dot<K: Semiring>({ n: ℕ }, x, y: Vector<K, n>) → K { ∑ i < n, x[i] * y[i] }
 
 // # Rows, columns and the transpose
 
@@ -129,9 +132,9 @@ fn Matrix::mul as *<K: Semiring>({ m, n, p: ℕ }, A: Matrix<K, m, n>, B: Matrix
     Matrix { entry: λ i j => ∑ k < n, A.entry(i, k) * B.entry(k, j) }
 }
 
-theorem Matrix::mul_at<K: Semiring>({ m, n, p: ℕ }, A: Matrix<K, m, n>, B: Matrix<K, n, p>, i, j: ℕ, row: i < m, column: j < p): (A * B)[i, j] = dot(A.row(i), B.column(j)) { Refl() }
+theorem Matrix::mul_at<K: Semiring>({ m, n, p: ℕ }, A: Matrix<K, m, n>, B: Matrix<K, n, p>, i, j: ℕ, row: i < m, column: j < p): (A * B)[i, j] = (A.row(i)).dot(B.column(j)) { Refl() }
 
-theorem Matrix::apply_at<K: Semiring>({ m, n: ℕ }, A: Matrix<K, m, n>, x: Vector<K, n>, i: ℕ, inside: i < m): (A * x)[i] = dot(A.row(i), x) { Refl() }
+theorem Matrix::apply_at<K: Semiring>({ m, n: ℕ }, A: Matrix<K, m, n>, x: Vector<K, n>, i: ℕ, inside: i < m): (A * x)[i] = (A.row(i)).dot(x) { Refl() }
 
 // Each proof looks at one entry, `λ i j _ _ =>`, and there it is a theorem about sums.
 namespace Matrix<K: Semiring>({ m, n, p: ℕ }) {
@@ -180,7 +183,7 @@ theorem Matrix::transpose_mul<K: CommSemiring>({ m, n, p: ℕ }, A: Matrix<K, m,
 }
 
 // Both sides are the one entry of `xᵀ * Aᵀ * y`.
-theorem dot_transpose<K: CommSemiring>({ m, n: ℕ }, A: Matrix<K, m, n>, x: Vector<K, n>, y: Vector<K, m>): dot(A * x, y) ≈ dot(x, Aᵀ * y) {
+theorem Matrix::dot_transpose<K: CommSemiring>({ m, n: ℕ }, A: Matrix<K, m, n>, x: Vector<K, n>, y: Vector<K, m>): (A * x).dot(y) ≈ x.dot(Aᵀ * y) {
     have same: (A * x)ᵀ * y ≈ xᵀ * (Aᵀ * y) := by rw(Matrix::transpose_mul, Matrix::mul_assoc);
     same(0, 0, by omega, by omega)
 }
@@ -239,7 +242,7 @@ inst fn Matrix::semiring<K: Semiring, n: ℕ> → Semiring<Matrix<K, n, n>> {
         of_nat: λ c => Matrix { entry: λ i j => if i = j { K.of_nat(c) } else { 0 } },
         of_nat_zero: λ i j _ _ => if same: i = j { K.of_nat_zero } else { K.refl(0) },
         of_nat_succ: λ c i j _ _ => {
-            have entry: (if i = j { K.of_nat(c + 1) } else { 0 }) ≈ (if i = j { K.of_nat(c) } else { 0 }) + (if i = j { 1 } else { 0 }) := if same: i = j {
+            have entry: (if i = j { K.of_nat(Succ(c)) } else { 0 }) ≈ (if i = j { K.of_nat(c) } else { 0 }) + (if i = j { 1 } else { 0 }) := if same: i = j {
                 K.of_nat_succ(c)
             } else {
                 K.symm(K.zero_add(0))

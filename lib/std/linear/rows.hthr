@@ -1,7 +1,7 @@
-// A matrix in memory: one list, row after row. A program works on `Rows`, and `R.matrix` is the matrix that it means. So
+// A matrix in memory: one list, row after row. A program works on `Rows`, and `R.matrix()` is the matrix that it means. So
 // one says what a program does with the matrices of matrix.hthr, as in bench/programs/matmul:
 //
-//     (matmul_32(to, a, b)).matrix ≈ a.matrix * b.matrix
+//     matmul_32(to, a, b).matrix() ≈ a.matrix() * b.matrix()
 export import self::matrix;
 import std::core;
 import std::core::loop;
@@ -20,13 +20,13 @@ struct Rows<K, m: ℕ, n: ℕ> {
 }
 
 // What a program has written.
-fn Rows::of<m: ℕ, n: ℕ, K>({ size: ℕ }, out: Buffer(K, size), room: m * n <= size) → Rows<K, m, n> { Rows { items: out.items, full: le_trans(_, _, _, room, out.room) } }
+fn Rows::of<K, m: ℕ, n: ℕ>({ size: ℕ }, out: Buffer(K, size), room: m * n <= size) → Rows<K, m, n> { Rows { items: out.items, full: le_trans(_, _, _, room, out.room) } }
 
-fn Rows::matrix<m: ℕ, n: ℕ, K: Semiring>(R: Rows<K, m, n>) → Matrix<K, m, n> { Matrix { entry: λ i j => or_pad(nth(R.items, i * n + j), 0) } }
+fn Rows::matrix<K: Semiring, m: ℕ, n: ℕ>(R: Rows<K, m, n>) → Matrix<K, m, n> { Matrix { entry: λ i j => or_pad(nth(R.items, i * n + j), 0) } }
 
 // `p` is how the program finds the place.
-theorem Rows::item_is_entry<m: ℕ, n: ℕ, K: Semiring>(R: Rows<K, m, n>, p, i, j: ℕ, { inside: p < len(R.items) }, place: p = i * n + j): at(R.items, p, inside) = R.matrix.entry(i, j) {
-    rw(Rows::matrix, flip(place), (read_index(R.items, p, inside)).found);
+theorem Rows::item_is_entry<K: Semiring, m: ℕ, n: ℕ>(R: Rows<K, m, n>, p, i, j: ℕ, { inside: p < len(R.items) }, place: p = i * n + j): at(R.items, p, inside) = R.matrix().entry(i, j) {
+    rw(Rows::matrix, flip(place), read_index(R.items, p, inside).found);
     Refl()
 }
 
@@ -71,7 +71,7 @@ theorem Rows::fill_rule<K: Semiring>({ w, size, M, N: ℕ }, { m, n: BitVec(w) }
     want: Matrix<K, M, N>, places: ∀ i, j: BitVec(w), i < m → j < n → place(i, j) = i.toNat() * N + j.toNat(),
     values: ∀ i, j: BitVec(w), ∀ low: i < m, ∀ left: j < n, value(i, j, low, left) ≈ want.entry(i.toNat(), j.toNat()), out: Buffer(K, size),
     rows: m.toNat() = M := by omega, columns: n.toNat() = N := by omega, room: M * N <= size := by omega):
-    (Rows::of(Loop::run(l, (0, out)), room)).matrix ≈ want
+    Rows::of(Loop::run(l, (0, out)), room).matrix() ≈ want
 {
     // Everything before the place `p` is written.
     let Done: ℕ → Buffer(K, size) → Sort := λ p out => ∀ k, l: ℕ, l < N → k * N + l < p → or_pad(nth(out.items, k * N + l), 0) ≈ want.entry(k, l);

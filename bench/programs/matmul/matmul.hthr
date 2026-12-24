@@ -30,17 +30,17 @@ theorem place_32(i, j: u64, low: i < 32, left: j < 32): (i * 32 + j).toNat() = i
 
 // The inner loop adds up one entry of the product.
 theorem matmul_32::entry(a, b: Rows<u32, 32, 32>, i, j: u64, low: i < 32, left: j < 32):
-    Loop::run(matmul_32::loop3(a, b, a.full, b.full, i, low, j, left), (0, 0)) = (a.matrix * b.matrix).entry(i.toNat(), j.toNat())
+    Loop::run(matmul_32::loop3(a, b, a.full, b.full, i, low, j, left), (0, 0)) = (a.matrix() * b.matrix()).entry(i.toNat(), j.toNat())
 {
-    Loop::word_rule(matmul_32::loop3(a, b, a.full, b.full, i, low, j, left), Refl(), λ n total => total = ∑ k < n, a.matrix.entry(i.toNat(), k) * b.matrix.entry(k, j.toNat()), λ k total inside before => {
+    Loop::word_rule(matmul_32::loop3(a, b, a.full, b.full, i, low, j, left), Refl(), λ n total => total = ∑ k < n, a.matrix().entry(i.toNat(), k) * b.matrix().entry(k, j.toNat()), λ k total inside before => {
         rw(before, a.item_is_entry((i * 32 + k).toNat(), i.toNat(), k.toNat(), place_32(i, k, low, inside)), b.item_is_entry((k * 32 + j).toNat(), k.toNat(), j.toNat(), place_32(k, j, inside, left)));
         Refl()
     }, 0, Refl())
 }
 
 // What the program computes, for the ring of the 32-bit words.
-theorem matmul_32::right(to, a, b: Rows<u32, 32, 32>): (matmul_32(to, a, b)).matrix ≈ a.matrix * b.matrix {
-    have filled := Rows::fill_rule(matmul_32::loop(a, b, a.full, b.full), Refl(), a.matrix * b.matrix, place_32, matmul_32::entry(a, b), Buffer::mk(to.items, to.full));
+theorem matmul_32::right(to, a, b: Rows<u32, 32, 32>): matmul_32(to, a, b).matrix() ≈ a.matrix() * b.matrix() {
+    have filled := Rows::fill_rule(matmul_32::loop(a, b, a.full, b.full), Refl(), a.matrix() * b.matrix(), place_32, matmul_32::entry(a, b), Buffer::mk(to.items, to.full));
     filled
 }
 

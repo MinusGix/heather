@@ -16,7 +16,7 @@ theorem len_gather<A>(n: ℕ, f: ℕ → List<A>): len(gather(n, f)) = ∑ i < n
     match n {
         0 => Refl(),
         m + 1 with (before) => calc {
-            len(gather(m, f) ++ f(m)) = len(gather(m, f)) + len(f(m)) := len_append(_, _),
+            len(gather(m, f) ++ f(m)) = len(gather(m, f)) + len(f(m)) := len_append,
             = (∑ i < m, len(f(i))) + len(f(m)) := by rw(before),
         },
     }
@@ -45,7 +45,7 @@ theorem len_ways(n: ℕ, road: ℕ → ℕ → Bool, k, i: ℕ, from: i < n): �
             let last: ℕ → List<List<ℕ>> := λ l => if road(l, j) { map(ways(n, road, k, i, l), λ way => way ++ [j]) } else { [] };
             have each: (∀ l: ℕ, l < n → len(last(l)) = A.entry(i, l) * (if road(l, j) { 1 } else { 0 })) := λ l inside => if there: road(l, j) {
                 calc {
-                    len(map(ways(n, road, k, i, l), λ way => way ++ [j])) = len(ways(n, road, k, i, l)) := len_map(_, _),
+                    len(map(ways(n, road, k, i, l), λ way => way ++ [j])) = len(ways(n, road, k, i, l)) := len_map,
                     = A[i, l] := before(l, inside),
                     = A[i, l] * 1 := by omega,
                 }
@@ -61,4 +61,4 @@ theorem len_ways(n: ℕ, road: ℕ → ℕ → Bool, k, i: ℕ, from: i < n): �
 }
 
 // The two ways from 0 to 1 in the example of matrix.hthr. Now one sees which they are.
-theorem example_ways: ways(3, λ i j => same((Matrix::example_roads).entry(i, j), 1), 3, 0, 1) = [[0, 1, 0, 1], [0, 2, 0, 1]] { Refl() }
+theorem example_ways: ways(3, λ i j => same(Matrix::example_roads.entry(i, j), 1), 3, 0, 1) = [[0, 1, 0, 1], [0, 2, 0, 1]] { Refl() }
