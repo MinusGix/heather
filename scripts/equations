@@ -157,8 +157,11 @@ def main():
     args.add_argument("--root", type=pathlib.Path, default=pathlib.Path("lib"))
     args.add_argument("--cache", default="target/k1-cache")
     args.add_argument("--heather", default="target/release/heather", help="the checker")
+    args.add_argument("--seconds", type=int, default=20, help="how long a file may take")
     args = args.parse_args()
     root = args.root.resolve()
+    if "theorem Eq::trans<" not in (root / "std/core/logic.hthr").read_text(encoding="utf-8"):
+        sys.exit("`std::core::logic` has to declare `Eq::symm` and `Eq::trans` first")
     files = sorted({f.resolve() for p in args.paths for f in (p.rglob("*.hthr") if p.is_dir() else [p])})
     old = {f: f.read_text(encoding="utf-8") for f in files}
     tops = {f: t for f, text in old.items() if (t := sites(text))}
@@ -171,22 +174,34 @@ def main():
         copies = {f: pathlib.Path(scratch, f"f{i}.hthr") for i, f in enumerate(tops)}
         origin = {str(c): f for f, c in copies.items()}
 
-        def check(files):
-            run = subprocess.run([HERE / "capped", args.heather, "check", "--root", root, "--cache", args.cache, *(copies[f] for f in files)],
+        def heather(files, seconds=None):
+            run = subprocess.run([HERE / "capped", args.heather, "check", "--root", root, "--cache", args.cache, *files], timeout=seconds,
                                  capture_output=True, text=True, env={**os.environ, "MEMORY_GIB": "16", "CPU_SECONDS": "3000"})
             return run.returncode, run.stdout + run.stderr
 
+        def check(batch):
+            """What the checker says of some files. A new form can make a comparison endless, so there is
+            a limit, and then each file is tried alone."""
+            try: return [(batch, *heather([copies[f] for f in batch], 60 + args.seconds * len(batch)))]
+            except subprocess.TimeoutExpired: pass
+            if len(batch) == 1: return [(batch, None, "")]
+            return [result for f in batch for result in check([f])]
+
+        # The library as it was has to check, and fills the cache.
+        failed, text = heather(args.paths)
+        if failed: sys.exit("the library has to check before:\n" + text[-3000:])
         n = 0
         while todo:
             n += 1
             for f in todo:
                 parent = "::".join(f.parent.relative_to(root).parts)
                 copies[f].write_text(re.sub(r"(?m)^((?:export )?import )self::", rf"\g<1>{parent}::" if parent else r"\1", now[f][0]), encoding="utf-8")
-            errors, unseen, order = collections.defaultdict(list), set(), sorted(todo)
-            # The first run fills the cache. A run shows 100 errors at most, so each takes a few files.
-            batches = [order] if n == 1 else [order[i:i + 20] for i in range(0, len(order), 20)]
-            with concurrent.futures.ThreadPoolExecutor(4) as pool: runs = list(pool.map(check, batches))
-            for batch, (failed, text) in zip(batches, runs):
+            errors, unseen, slow, order = collections.defaultdict(list), set(), set(), sorted(todo)
+            # A run shows 100 errors at most, so each takes a few files.
+            batches = [order[i:i + 20] for i in range(0, len(order), 20)]
+            with concurrent.futures.ThreadPoolExecutor(4) as pool: runs = [result for some in pool.map(check, batches) for result in some]
+            for batch, failed, text in runs:
+                if failed is None: slow.update(batch)
                 found = collections.defaultdict(list)
                 for m in re.finditer(r"(?m)^(\S+\.hthr):(\d+):(\d+): error", text):
                     if m[1] not in origin: sys.exit("the library has to check before: " + m[0])
@@ -194,6 +209,12 @@ def main():
                 if failed and not found: sys.exit(text[-3000:])
                 if "of which these are the first" in text: unseen.update(set(batch) - set(found))
                 errors.update(found)
+            for f in slow:
+                # Nothing says which call it is, so all of them get the form that asks for the least.
+                change = [c[2] for c in now[f][1] if c[2].level < c[2].forms() - 1]
+                for s in change: s.level = s.forms() - 1
+                if not change: given_up.append(f)
+                now[f] = render(old[f], tops[f])
             for f, places in errors.items():
                 text, calls = now[f]
                 starts = [0] + [m.end() for m in re.finditer("\n", text)]
@@ -212,8 +233,8 @@ def main():
                 for s in change: s.level += 1
                 if not change: given_up.append(f)
                 now[f] = render(old[f], tops[f])
-            todo = (set(errors) | unseen) - set(given_up)
-            print(f"round {n}: {sum(map(len, errors.values()))} errors in {len(errors)} files", flush=True)
+            todo = (set(errors) | unseen | slow) - set(given_up)
+            print(f"round {n}: {sum(map(len, errors.values()))} errors in {len(errors)} files, {len(slow)} took too long", flush=True)
     for f in given_up: del tops[f], now[f]
     for f in tops: f.write_text(now[f][0], encoding="utf-8")
     levels = collections.Counter((s.name in SYMM, s.level) for f in tops for _, _, s in now[f][1])
