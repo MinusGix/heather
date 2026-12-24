@@ -28,6 +28,8 @@ const ROWS: &[Row] = &[
     ("shift", |e, n, _, _| format!("({e} << {})", n % 3 + 1), 2),
     ("plus_and_times", |e, n, _, _| format!("(({e} + {n}) * {})", n + 2), 4),
     ("plus_and_shift", |e, n, _, _| format!("(({e} + {n}) * 4)"), 4),
+    // A range says that the shift gives 0. So a number is known only after the sum was built.
+    ("found_late", |e, n, y, _| format!("({n} + ({e} + (({y} & 31) >> 6)))"), 2),
     // Numbers with variables between them, so they have to go to the outside to meet.
     ("place", |e, n, y, _| format!("({e} + {y} * 8 + {n})"), 26),
     ("pairs", |e, n, y, _| format!("({e} + ({y} + {n}))"), 18),

@@ -1,6 +1,6 @@
 # merge: three buffers, and two places that move by turns
 
-2026-12-24 11:13 UTC, commit 50e2567f4  
+2026-12-24 12:44 UTC, commit 0c63c1adf with changes  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 2.62 (2.95) | 2.99 (3.16) | 2.06 (2.08) | 2.70 (2.80) |
-| 131,072 | 11.16 (12.72) | 10.49 (12.40) | 9.43 (9.64) | 11.53 (11.89) |
-| 2,097,152 | 12.46 (14.27) | 11.41 (14.21) | 10.53 (11.00) | 12.80 (12.99) |
+| 4,096 | 2.67 (2.70) | 3.02 (3.02) | 2.06 (2.09) | 2.70 (2.83) |
+| 131,072 | 10.91 (11.16) | 10.29 (10.65) | 9.26 (9.70) | 11.67 (11.93) |
+| 2,097,152 | 12.24 (14.89) | 11.20 (11.43) | 10.57 (10.67) | 12.46 (12.76) |
 | instructions | 12.86 | 12.58 | 11.61 | 13.12 |
 | bytes of code | 720 | 193 | 217 | 581 |
 

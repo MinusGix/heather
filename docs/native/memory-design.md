@@ -236,15 +236,15 @@ The first three heaps are models. The real one is a program in Heather. It hands
 - *An `attempt` in the middle of a program,* and with it the theorem that joins the two files.
 - References, vectors in vectors, recursion, and threads. Nothing was compiled.
 
-**As machine code.** `Pages::new`, `take` and `give` of the real heap become machine code with a proof about its bytes, once the optimizer has [a change of 20 lines](../../issues/optimizer-sums-with-constants.md). The compiler of `master` still says that the proof takes too many steps. [heap_for_c.hthr](../../examples/compiler-sketch/heap_for_c.hthr), built with that change on 2026-12-24 and [run from C](../../examples/compiler-sketch/heap_for_c.c), gives the same blocks as in the checker. For blocks of 3 words:
+**As machine code.** `heather build` compiles `Pages::new`, `take` and `give` of the real heap, with a proof about their bytes. [heap_for_c.hthr](../../examples/compiler-sketch/heap_for_c.hthr), [run from C](../../examples/compiler-sketch/heap_for_c.c), gives the same blocks as in the checker, and `the_heap_runs_in_c` tests that. For blocks of 3 words:
 
 | | Instructions |
 | --- | --- |
-| `take`, with an open page | 179 |
+| `take`, with an open page | 178 |
 | `give` | 128 |
-| both, measured | 34 to 40 ns, where `malloc` and `free` of glibc take 10 to 17 |
+| both, measured | 22 ns, where `malloc` and `free` of glibc take 9 |
 
-So it is two to four times as slow, on a machine that was doing other work too. Most of it is reading and writing the table again for each block. Making an empty heap of 32 pages takes 27,000 instructions, since each bit is written alone.
+So it is two to three times as slow. Most of it is reading and writing the table again for each block. Making an empty heap of 32 pages takes 27,000 instructions, since each bit is written alone.
 
 **It fits the ownership prototype.** There, memory is numbered blocks of words too, a block is in use or not, and there is always a free one. `new_block` says what our heap's *yes* means in those words: the block wasn't in use, now it is, and no word outside of it has changed. What changes for them is only that the answer can be *no*, and that a new block isn't full of zeros.
 

@@ -241,6 +241,10 @@ namespace Native {
         // `x & 255` is `x`, since the source proves that `x < 256`.
         theorem low_byte_is_free: (before(work, low_byte_native), after(work, low_byte_native)) == ((3, 0), (0, 0)) { Refl() }
 
+        // One shift, the test and one addition. `b >> 9 >> 6` is known to be 0 after the test, which
+        // `b >> 15` alone wouldn't tell, and the numbers become one.
+        theorem free_bit_less: (before(work, free_bit_native), after(work, free_bit_native)) == ((7, 0), (3, 0)) { Refl() }
+
         // The write is at a place that the source proves to be another one, so nothing is read
         // again after it.
         theorem kept_loads_once: (before(loads, kept_native), after(loads, kept_native)) == ((2, 0), (1, 0)) { Refl() }

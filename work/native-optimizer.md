@@ -10,7 +10,7 @@ On the test programs, compiled code does everything that `gcc -O2` does without 
 - `sum`, `memchr` and `memcmp` take the same time as with `gcc -O2`. The table is in [section 9 of the design](../docs/native/compiler-design.md#next-to-gcc).
 - `lib/native/examples/optimized.hthr` states how many operations are left of each example. `rules.hthr` beside it has a rule of a user, and wrong ones that are refused.
 - In [the race](../bench/results/README.md) all 24 programs compile, with the reader that reads everything once, and take 1.3 times as long as with `gcc -O2` in the middle. It was 14 of 23 and four times before.
-- The work grows in proportion to the program, up to 200 operations in a row.
+- The work grows in proportion to the program, up to 200 operations in a row, and also where rules turn a row's operations into each other. A test counts it for 20 kinds of row. The heap's `take`, `give` and `Pages::new` compile.
 - `heather build --missing-facts` says which facts would have helped.
 - Checked in full on 5d9edc4bb, with master db6b9db4a: 1186 tests passed and none failed, and all of `lib/` from an empty cache with `--deny-axioms`.
 
@@ -22,6 +22,7 @@ On the test programs, compiled code does everything that `gcc -O2` does without 
 - Two equal loops, one after the other, don't become one (`parse_decimal`).
 - A loop keeps its counter when all that is left for it is the test. `matmul` would gain a sixth if the test asked the place in the column.
 - A choice before the walk forgets what the test said ([[optimizer-choice-forgets-the-test]]).
+- `x * 10 + (y - 48)` again and again takes four times the steps that it took before sums had one spelling, for a tenth less code.
 - For machine code: constants in stores ([[native-store-a-constant]]), and the moves in a round of SHA-256 ([[native-moves-in-sha256-rounds]]).
 - `a || b` with a dear `b` gets slower where nobody can guess `a`, but `a || b` is easy to guess, unless the source says `Native::unguessable(a)`.
 - Nothing says that a mark had no effect, since an arm has a load.
