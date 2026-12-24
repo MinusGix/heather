@@ -1,29 +1,73 @@
+// Galois connections: `l(a) <= b` says the same as `a <= u(b)`.
+//
+// So `l(a)` is the smallest `b` with `a <= u(b)`. When programs are analysed, `A` has the
+// sets of states and `B` has what the analysis can say about them. `u(b)` is all states of
+// which `b` is true, and `l(a)` is the best that can be said about `a`.
 import self::fixpoint;
 
-fn Galois<A, B>(LA: A → A → Sort, LB: B → B → Sort, l: A → B, u: B → A) → Sort { (a: A) → (b: B) → Iff<LB(l(a), b), LA(a, u(b))> }
+fn Galois<A: Preorder, B: Preorder>(l: A → B, u: B → A) → Sort { ∀ a: A, ∀ b: B, l(a) <= b ↔ a <= u(b) }
 
-theorem Galois::unit<A, B>(SA, LA: A → A → Sort, SB, LB: B → B → Sort, da: PartialOrderRel<A>(SA, LA), db: PartialOrderRel<B>(SB, LB), l: A → B, u: B → A, g: (x: A) → (y: B) → Iff<LB(l(x), y), LA(x, u(y))>, a: A): LA(a, u(l(a))) { g(a, l(a)).mp(db.le_preorder.rel_refl(l(a))) }
+namespace Galois<A: Preorder, B: Preorder>({ l: A → B }, { u: B → A }) {
+    theorem unit(g: Galois(l, u), a: A): a <= u(l(a)) { g(a, l(a)).mp(B.le_refl(l(a))) }
 
-theorem Galois::counit<A, B>(SA, LA: A → A → Sort, SB, LB: B → B → Sort, da: PartialOrderRel<A>(SA, LA), db: PartialOrderRel<B>(SB, LB), l: A → B, u: B → A, g: (x: A) → (y: B) → Iff<LB(l(x), y), LA(x, u(y))>, b: B): LB(l(u(b)), b) { g(u(b), b).mpr(da.le_preorder.rel_refl(u(b))) }
+    theorem counit(g: Galois(l, u), b: B): l(u(b)) <= b { g(u(b), b).mpr(A.le_refl(u(b))) }
 
-theorem Galois::lower_mono<A, B>(SA, LA: A → A → Sort, SB, LB: B → B → Sort, da: PartialOrderRel<A>(SA, LA), db: PartialOrderRel<B>(SB, LB), l: A → B, u: B → A, g: (x: A) → (y: B) → Iff<LB(l(x), y), LA(x, u(y))>, a, a2: A, h: LA(a, a2)): LB(l(a), l(a2)) { g(a, l(a2)).mpr(da.le_preorder.rel_trans(a, a2, u(l(a2)), h, Galois::unit(SA, LA, SB, LB, da, db, l, u, g, a2))) }
+    theorem lower_mono(g: Galois(l, u)): Monotone(l) { λ a a2 h => g(a, l(a2)).mpr(A.le_trans(h, g.unit(a2))) }
 
-theorem Galois::upper_mono<A, B>(SA, LA: A → A → Sort, SB, LB: B → B → Sort, da: PartialOrderRel<A>(SA, LA), db: PartialOrderRel<B>(SB, LB), l: A → B, u: B → A, g: (x: A) → (y: B) → Iff<LB(l(x), y), LA(x, u(y))>, b, b2: B, h: LB(b, b2)): LA(u(b), u(b2)) { g(u(b), b2).mp(db.le_preorder.rel_trans(l(u(b)), b, b2, Galois::counit(SA, LA, SB, LB, da, db, l, u, g, b), h)) }
+    theorem upper_mono(g: Galois(l, u)): Monotone(u) { λ b b2 h => g(u(b), b2).mp(B.le_trans(g.counit(b), h)) }
 
-// `u ∘ l` is a closure: above the identity (`unit`), monotone, idempotent.
-theorem Galois::closure_mono<A, B>(SA, LA: A → A → Sort, SB, LB: B → B → Sort, da: PartialOrderRel<A>(SA, LA), db: PartialOrderRel<B>(SB, LB), l: A → B, u: B → A, g: (x: A) → (y: B) → Iff<LB(l(x), y), LA(x, u(y))>, a, a2: A, h: LA(a, a2)): LA(u(l(a)), u(l(a2))) { Galois::upper_mono(SA, LA, SB, LB, da, db, l, u, g, l(a), l(a2), Galois::lower_mono(SA, LA, SB, LB, da, db, l, u, g, a, a2, h)) }
+    // `u ∘ l` only goes up, keeps the order, and does nothing the second time.
+    theorem closure_mono(g: Galois(l, u), { a, a2: A }, h: a <= a2): u(l(a)) <= u(l(a2)) { Galois::upper_mono(g)(l(a), l(a2), Galois::lower_mono(g)(a, a2, h)) }
+}
 
-theorem Galois::closure_idem<A, B>(SA, LA: A → A → Sort, SB, LB: B → B → Sort, da: PartialOrderRel<A>(SA, LA), db: PartialOrderRel<B>(SB, LB), l: A → B, u: B → A, g: (x: A) → (y: B) → Iff<LB(l(x), y), LA(x, u(y))>, a: A): SA(u(l(u(l(a)))), u(l(a))) { da.le_antisymm(u(l(u(l(a)))), u(l(a)), Galois::upper_mono(SA, LA, SB, LB, da, db, l, u, g, l(u(l(a))), l(a), Galois::counit(SA, LA, SB, LB, da, db, l, u, g, l(a))), Galois::unit(SA, LA, SB, LB, da, db, l, u, g, u(l(a)))) }
+theorem Galois::closure_twice<A: PartialOrder, B: Preorder>({ l: A → B }, { u: B → A }, g: Galois(l, u), a: A): u(l(u(l(a)))) ≈ u(l(a)) {
+    A.le_antisymm(Galois::upper_mono(g)(l(u(l(a))), l(a), g.counit(l(a))), g.unit(u(l(a))))
+}
 
-// `l ∘ u ∘ l` is `l`, and `u ∘ l ∘ u` is `u`.
-theorem Galois::lower_upper_lower<A, B>(SA, LA: A → A → Sort, SB, LB: B → B → Sort, da: PartialOrderRel<A>(SA, LA), db: PartialOrderRel<B>(SB, LB), l: A → B, u: B → A, g: (x: A) → (y: B) → Iff<LB(l(x), y), LA(x, u(y))>, a: A): SB(l(u(l(a))), l(a)) { db.le_antisymm(l(u(l(a))), l(a), Galois::counit(SA, LA, SB, LB, da, db, l, u, g, l(a)), Galois::lower_mono(SA, LA, SB, LB, da, db, l, u, g, a, u(l(a)), Galois::unit(SA, LA, SB, LB, da, db, l, u, g, a))) }
+theorem Galois::lower_upper_lower<A: Preorder, B: PartialOrder>({ l: A → B }, { u: B → A }, g: Galois(l, u), a: A): l(u(l(a))) ≈ l(a) {
+    B.le_antisymm(g.counit(l(a)), Galois::lower_mono(g)(a, u(l(a)), g.unit(a)))
+}
 
-theorem Galois::upper_lower_upper<A, B>(SA, LA: A → A → Sort, SB, LB: B → B → Sort, da: PartialOrderRel<A>(SA, LA), db: PartialOrderRel<B>(SB, LB), l: A → B, u: B → A, g: (x: A) → (y: B) → Iff<LB(l(x), y), LA(x, u(y))>, b: B): SA(u(l(u(b))), u(b)) { da.le_antisymm(u(l(u(b))), u(b), Galois::upper_mono(SA, LA, SB, LB, da, db, l, u, g, l(u(b)), b, Galois::counit(SA, LA, SB, LB, da, db, l, u, g, b)), Galois::unit(SA, LA, SB, LB, da, db, l, u, g, u(b))) }
+theorem Galois::upper_lower_upper<A: PartialOrder, B: Preorder>({ l: A → B }, { u: B → A }, g: Galois(l, u), b: B): u(l(u(b))) ≈ u(b) {
+    A.le_antisymm(Galois::upper_mono(g)(l(u(b)), b, g.counit(b)), g.unit(u(b)))
+}
 
-// An abstract pre-fixpoint covers every concrete iterate when the
-// concrete start is covered and the abstract step overapproximates f.
-theorem Galois::concretisation_sound<A, B>(SA, LA: A → A → Sort, SB, LB: B → B → Sort, da: PartialOrderRel<A>(SA, LA), db: PartialOrderRel<B>(SB, LB), gamma: B → A, gamma_mono: (b, b2: B) → LB(b, b2) → LA(gamma(b), gamma(b2)), f: A → A, mono: (x, y: A) → LA(x, y) → LA(f(x), f(y)), fs: B → B, local: (b: B) → LA(f(gamma(b)), gamma(fs(b))), b: B, pre: LB(fs(b), b), x: A, above: LA(x, gamma(b)), n: Nat): LA(Nat::iterate(n, f, x), gamma(b)) { PartialOrderRel::iterate_le_prefix(SA, LA, da, f, mono, x, gamma(b), above, da.le_preorder.rel_trans(f(gamma(b)), gamma(fs(b)), gamma(b), local(b), gamma_mono(fs(b), b, pre)), n) }
+// # An analysis is right
+// The program goes from `x` to `f(x)`, and the analysis from `b` to `step(b)`. If each step
+// of the analysis covers the step of the program, and `b` doesn't grow any more, then `b` is
+// true after any number of steps. This only needs to know what `b` means.
+theorem Galois::meaning_sound<A: Preorder, B: Preorder>(
+    { u: B → A },
+    meaning: Monotone(u),
+    { f: A → A },
+    mono: Monotone(f),
+    { step: B → B },
+    covers: ∀ b: B, f(u(b)) <= u(step(b)),
+    { b: B },
+    stable: step(b) <= b,
+    { x: A },
+    start: x <= u(b),
+    n: ℕ,
+): Nat::iterate(n, f, x) <= u(b)
+{
+    Monotone::iterate_le(mono, start, A.le_trans(covers(b), meaning(step(b), b, stable)), n)
+}
 
-// With a connection, local soundness is `l(f(u(b))) ≤ fs(b)`, and the
-// conclusion is on the abstract side.
-theorem Galois::analysis_sound<A, B>(SA, LA: A → A → Sort, SB, LB: B → B → Sort, da: PartialOrderRel<A>(SA, LA), db: PartialOrderRel<B>(SB, LB), l: A → B, u: B → A, g: (x: A) → (y: B) → Iff<LB(l(x), y), LA(x, u(y))>, f: A → A, mono: (x, y: A) → LA(x, y) → LA(f(x), f(y)), fs: B → B, local: (b: B) → LB(l(f(u(b))), fs(b)), b: B, pre: LB(fs(b), b), x: A, above: LB(l(x), b), n: Nat): LB(l(Nat::iterate(n, f, x)), b) { g(Nat::iterate(n, f, x), b).mpr(Galois::concretisation_sound(SA, LA, SB, LB, da, db, u, λ b1 b2 h => Galois::upper_mono(SA, LA, SB, LB, da, db, l, u, g, b1, b2, h), f, mono, fs, λ b1 => g(f(u(b1)), fs(b1)).mp(local(b1)), b, pre, x, g(x, b).mp(above), n)) }
+// The same with a best answer `l(a)`, and everything said on the side of the analysis.
+theorem Galois::analysis_sound<A: Preorder, B: Preorder>(
+    { l: A → B },
+    { u: B → A },
+    g: Galois(l, u),
+    { f: A → A },
+    mono: Monotone(f),
+    { step: B → B },
+    covers: ∀ b: B, l(f(u(b))) <= step(b),
+    { b: B },
+    stable: step(b) <= b,
+    { x: A },
+    start: l(x) <= b,
+    n: ℕ,
+): l(Nat::iterate(n, f, x)) <= b
+{
+    g(Nat::iterate(n, f, x), b).mpr(Galois::meaning_sound(Galois::upper_mono(g), mono, λ b => g(f(u(b)), step(b)).mp(covers(b)), stable, g(x, b).mp(start), n))
+}

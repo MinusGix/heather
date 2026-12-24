@@ -1,4 +1,5 @@
 import std::data::list::list;
+import std::data::list::sum;
 import std::data::set::bitset;
 
 struct SlotKey {
@@ -40,9 +41,7 @@ fn occupancy<A>(e: SlotEntry<A>) → Nat {
     }
 }
 
-fn count_occ<A>(xs: List<SlotEntry<A>>) → Nat { sum_map(xs, occupancy<A>) }
-
-theorem count_occ_eq_sum_map<A>(xs: List<SlotEntry<A>>): count_occ(xs) == sum_map(xs, occupancy<A>) { Refl() }
+fn count_occ<A>(xs: List<SlotEntry<A>>) → Nat { xs.sum(occupancy<A>) }
 
 theorem clear_zero<A>(x: SlotEntry<A>, n: Nat): occupancy(clear_entry(x)) + n == n {
     match x {
@@ -190,9 +189,9 @@ theorem count_add_one(a, b: Nat, h: a + 0 == b + 1): a == b + 1 { by omega }
 
 theorem count_drop_one(a, b: Nat, h: a + 1 == b + 0): a + 1 == b { by omega }
 
-theorem count_occ_update_vac_to_occ<A>(xs: List<SlotEntry<A>>, i, g, j: Nat, v: A, h: nth(xs, i) == Some(Vacant<A>(g))): count_occ(update(xs, i, |e: SlotEntry<A>| Occupied(j, v))) == count_occ(xs) + 1 { count_add_one(count_occ(update(xs, i, |e: SlotEntry<A>| Occupied(j, v))), count_occ(xs), sum_map_update_nth(xs, occupancy<A>, i, |e: SlotEntry<A>| Occupied(j, v), Vacant(g), h)) }
+theorem count_occ_update_vac_to_occ<A>(xs: List<SlotEntry<A>>, i, g, j: Nat, v: A, h: nth(xs, i) == Some(Vacant<A>(g))): count_occ(update(xs, i, |e: SlotEntry<A>| Occupied(j, v))) == count_occ(xs) + 1 { count_add_one(count_occ(update(xs, i, |e: SlotEntry<A>| Occupied(j, v))), count_occ(xs), List::sum_update(xs, occupancy<A>, i, λ _ => Occupied(j, v), h)) }
 
-theorem count_occ_update_occ_to_vac<A>(xs: List<SlotEntry<A>>, i, g, j: Nat, v: A, h: nth(xs, i) == Some(Occupied(g, v))): count_occ(update(xs, i, |e: SlotEntry<A>| Vacant<A>(j))) + 1 == count_occ(xs) { count_drop_one(count_occ(update(xs, i, |e: SlotEntry<A>| Vacant<A>(j))), count_occ(xs), sum_map_update_nth(xs, occupancy<A>, i, |e: SlotEntry<A>| Vacant<A>(j), Occupied(g, v), h)) }
+theorem count_occ_update_occ_to_vac<A>(xs: List<SlotEntry<A>>, i, g, j: Nat, v: A, h: nth(xs, i) == Some(Occupied(g, v))): count_occ(update(xs, i, |e: SlotEntry<A>| Vacant<A>(j))) + 1 == count_occ(xs) { count_drop_one(count_occ(update(xs, i, |e: SlotEntry<A>| Vacant<A>(j))), count_occ(xs), List::sum_update(xs, occupancy<A>, i, λ _ => Vacant<A>(j), h)) }
 
 theorem nth_snoc_other<A>(xs: List<A>, x: A, i: Nat, ne: (i == len(xs)) → Empty): nth(append(xs, [x]), i) == nth(xs, i) { list_nth_snoc_other(xs, x, i, ne) }
 

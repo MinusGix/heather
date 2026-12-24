@@ -231,7 +231,7 @@ impl Elab<'_, '_> {
         let relation = relates(symbol);
         let (low, high) = if swap { (b, a) } else { (a, b) };
         if symbol == "<=" && let Some(x) = self.bars(low) { return self.within(x, high, d) }
-        if self.module.operations().is_none() && !self.has_algebra() && !self.has_declared() && matches!(symbol, "*" | "<" | "<=") {
+        if self.module.operations().is_none() && !self.has_declared() && matches!(symbol, "*" | "<" | "<=") {
             return Err(omega::MISSING_ARITHMETIC.into())
         }
         if relation && self.only_numbers(a) && self.only_numbers(b) && let Some(ty) = self.numbers_of(symbol)? {
@@ -276,7 +276,6 @@ impl Elab<'_, '_> {
                 let i = ["+", "*", "<=", "<"].iter().position(|s| *s == symbol).unwrap();
                 match self.module.operations() {
                     Some(ops) => Some(ops[i]),
-                    None if self.has_algebra() => None,
                     // Structural addition, recursive in the right argument.
                     None if symbol == "+" => {
                         let motive = self.a.put(Lam(E::NAT, E::NAT))?;
@@ -310,10 +309,6 @@ impl Elab<'_, '_> {
             }))
         };
         if let Some(x) = self.operator_at(class, method, carrier, &given, d)? { return Ok(x) }
-        let field = if matches!(method, "add" | "mul" | "le" | "lt" | "sub") { Some(method) } else { None };
-        if self.has_algebra() && let Some(field) = field && let Some((f, _)) = self.algebra_op(carrier, field)? {
-            return self.a.apply(f, &given)
-        }
         Err(self.no_operator(symbol, class, carrier))
     }
 
@@ -427,10 +422,6 @@ impl Elab<'_, '_> {
             m.apply(self, &[x])?;
             return Ok((m.f, t))
         }
-        if self.has_algebra() {
-            let (f, _) = self.algebra_op(t, "neg")?.ok_or("missing negation instance")?;
-            return Ok((self.a.put(App(f, x))?, t))
-        }
         Err(self.no_operator("-", "Neg", t))
     }
 
@@ -475,11 +466,6 @@ impl Elab<'_, '_> {
         if let Some(m) = found {
             self.a.attempt(self.module, m.ty, t, true)?;
             return Ok(Some(m.f))
-        }
-        if self.has_algebra() && matches!(text, "0" | "1") && self.a.is_ground(t)
-            && let Some((v, ty)) = self.algebra_op(t, if text == "0" { "zero" } else { "one" })? {
-            self.a.attempt(self.module, ty, t, true)?;
-            return Ok(Some(v))
         }
         // A type variable is no number type unless a class says so.
         if matches!(self.a.get(head), Var(_)) && self.has_declared() {

@@ -667,7 +667,10 @@ impl Module {
             self.presumed.set(false);
             self.asked.set(false);
             self.plan = None;
-            let expansion = self.expand_bounds(ast, root);
+            let expansion = match self.expand_bounds(ast, root) {
+                Ok(expansion) => expansion,
+                Err(e) => { self.scope.truncate(start); return Err(e) }
+            };
             let first = self.count as u32;
             let outer = trace::watched();
             let mut timed = trace::declaration(|| self.title(ast, root));

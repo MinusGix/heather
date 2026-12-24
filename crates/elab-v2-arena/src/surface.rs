@@ -17,20 +17,8 @@ impl Module {
         if self.scope.is_empty() { Cow::Borrowed(name) } else { Cow::Owned(format!("{}{name}", self.scope)) }
     }
 
-    // Native equality dictionaries take just a carrier. Keep the existing
-    // relation-indexed classes for calls with explicit operations and relation.
-    pub(super) fn call_head(&self, name: &str, types: usize, args: usize) -> Option<u32> {
-        let ordinary = self.lookup(name);
-        if types == 1 && args == 0
-            && matches!(name, "AddSemigroup" | "AddMonoid" | "AddCommMonoid" | "AddGroup"
-                | "AddCommGroup" | "Semiring" | "CommSemiring" | "Ring" | "CommRing"
-                | "OrderedAddCommGroup" | "OrderedCommRing")
-            && ordinary.is_none_or(|id| self.families.get(&id).is_some_and(|f| f.params.len() > 1))
-            && let Some(id) = self.lookup(&format!("Algebra::{name}"))
-        {
-            return Some(id);
-        }
-        ordinary.or_else(|| {
+    pub(super) fn call_head(&self, name: &str) -> Option<u32> {
+        self.lookup(name).or_else(|| {
             // Compatibility is one-way. In particular, never capture the
             // primitive proposition False in a lowercase Bool environment.
             let ctor = match name { "true" => "True", "false" => "False", _ => return None };
@@ -447,7 +435,7 @@ impl Elab<'_, '_> {
                     return self.recursive_call(h, header, args, types, d);
                 } else if lexical.is_none() && self.is_own(p) {
                     return Err(self.itself(&name, self.module.lookup(&name)).at(head_span));
-                } else if let Some(mut id) = match self.module.call_head(&name, types.len(), args.len()).or_else(|| self.owned_constructor(p)) {
+                } else if let Some(mut id) = match self.module.call_head(&name).or_else(|| self.owned_constructor(p)) {
                     None => self.module.called_by(&name).map_err(|e| e.at(head_span))?,
                     id => id,
                 } {
