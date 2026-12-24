@@ -65,26 +65,6 @@ namespace Path<V: Compare> {
 }
 
 // Paths without detours.
-theorem List::nodup_later<A>(xs, ys: List<A>): NoDup(append(xs, ys)) → NoDup(ys) {
-    match xs {
-        Nil => λ h => h,
-        Cons(_, _) with (ih) => λ h => ih(h.snd)
-    }
-}
-
-theorem List::nodup_apart<A>(xs, ys: List<A>, x: A): NoDup(append(xs, ys)) → Mem(x, xs) → ¬Mem(x, ys) {
-    match xs {
-        Nil => λ _ none => match none {},
-        Cons(z, t) with (ih) => λ h m there => match m {
-            Inl(e) => h.fst({
-                rw(-e);
-                mem_append_r(x, t, ys, there)
-            }),
-            Inr(m) => ih(h.snd, m, there),
-        }
-    }
-}
-
 namespace Path<V: Compare> {
     // A path through `x` is one to `x` and one from there on.
     theorem part_at(g: Graph<V>, a, b, x: V, via: List<V>): Path(g, a, via, b) → Mem(x, via) → (∃ xs, ys: List<V>, via = append(xs, [x, ..ys]) ∧ Path(g, a, append(xs, [x]), x) ∧ Path(g, x, ys, b)) {
@@ -144,18 +124,23 @@ namespace Reaches<V: Compare> {
         Path::reverse(g, a, b, via, p)
     }
 
-    // A set that no edge leaves has everything that can be reached from it.
-    theorem closed({ g: Graph<V> }, { s: FinSet<V> }, out: ∀ a, b: V, s.has(a) = true → g.edge(a, b) = true → s.has(b) = true, { a, b: V }, start: s.has(a) = true, h: Reaches(g, a, b)): s.has(b) = true {
+    // What goes along edges goes along paths.
+    theorem keeps({ g: Graph<V> }, P: V → Sort, step: ∀ a, b: V, P(a) → g.edge(a, b) = true → P(b), { a, b: V }, start: P(a), h: Reaches(g, a, b)): P(b) {
         let ⟨via, p⟩ := h;
-        have all: (∀ via: List<V>, ∀ a: V, s.has(a) = true → Path(g, a, via, b) → s.has(b) = true) := λ via => match via {
+        have all: (∀ via: List<V>, ∀ a: V, P(a) → Path(g, a, via, b) → P(b)) := λ via => match via {
             Nil => λ a here p => {
                 have same: a = b := p;
                 rw(-same);
                 here
             },
-            Cons(x, _) with (ih) => λ a here p => ih(x, out(a, x, here, p.left), p.right)
+            Cons(x, _) with (ih) => λ a here p => ih(x, step(a, x, here, p.left), p.right)
         };
         all(via, a, start, p)
+    }
+
+    // A set that no edge leaves has everything that can be reached from it.
+    theorem closed({ g: Graph<V> }, { s: FinSet<V> }, out: ∀ a, b: V, s.has(a) = true → g.edge(a, b) = true → s.has(b) = true, { a, b: V }, start: s.has(a) = true, h: Reaches(g, a, b)): s.has(b) = true {
+        keeps(λ a => s.has(a) = true, out, start, h)
     }
 }
 

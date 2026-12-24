@@ -5,8 +5,9 @@
 // smallest node of it, the same one for the whole component.
 //
 // `g.condensed()` has one node for each component, its root. Its paths are the paths
-// of `g` from one component to another, and none leads back.
-export import self::reach;
+// of `g` from one component to another. It has no cycles, so its topological order lists
+// the components, each one before those that it leads to.
+export import self::topological;
 import std::tactic::ground;
 
 fn Connected<V: Compare>(g: Graph<V>, a, b: V) → Sort { Reaches(g, a, b) ∧ Reaches(g, b, a) }
@@ -92,12 +93,15 @@ namespace Graph<V: Compare> {
         }⟩
     }
 
-    theorem edge_condensed(g: Graph<V>, r, t: V): g.condensed().edge(r, t) = true → Reaches(g, r, t) {
-        rw(edge_of(g.nodes.image(g.root), g.joins, r, t));
-        λ h => {
-            let ⟨_, a, b, m, e, n⟩ := (g.joins_iff(r, t)).mp(by ground(h));
-            Reaches::trans(m.left, Reaches::trans(Reaches::edge(e), n.right))
-        }
+    theorem joins_of_edge(g: Graph<V>, r, t: V, h: g.condensed().edge(r, t) = true): g.joins(r, t) = true {
+        have e: (of(g.nodes.image(g.root), g.joins)).edge(r, t) = true := h;
+        rw(edge_of(g.nodes.image(g.root), g.joins, r, t)) in e;
+        by ground(e)
+    }
+
+    theorem edge_condensed(g: Graph<V>, r, t: V, h: g.condensed().edge(r, t) = true): Reaches(g, r, t) {
+        let ⟨_, a, b, m, e, n⟩ := (g.joins_iff(r, t)).mp(g.joins_of_edge(r, t, h));
+        Reaches::trans(m.left, Reaches::trans(Reaches::edge(e), n.right))
     }
 
     theorem to_condensed(g: Graph<V>, { a, b: V }, h: g.edge(a, b) = true): Reaches(g.condensed(), g.root(a), g.root(b)) {
@@ -139,8 +143,16 @@ namespace Graph<V: Compare> {
         }⟩
     }
 
-    // No way leads back from another component.
-    theorem condensed_apart(g: Graph<V>, { a, b: V }, there: Reaches(g.condensed(), g.root(a), g.root(b)), back: Reaches(g.condensed(), g.root(b), g.root(a))): g.root(a) = g.root(b) {
-        (g.root_eq(a, b)).mpr(⟨(g.reaches_condensed(a, b)).mp(there), (g.reaches_condensed(b, a)).mp(back)⟩)
+    theorem acyclic_condensed(g: Graph<V>): Acyclic(g.condensed()) {
+        λ r t e back => {
+            let ends := (g.condensed()).ends(e);
+            let ⟨a, _, from⟩ := (FinSet::has_image(g.nodes, g.root, r)).mp(ends.left);
+            let ⟨b, _, to⟩ := (FinSet::has_image(g.nodes, g.root, t)).mp(ends.right);
+            have other: ¬(r = t) := ((g.joins_iff(r, t)).mp(g.joins_of_edge(r, t, e))).left;
+            rw(-from, -to) in back;
+            have there: Reaches(g.condensed(), g.root(a), g.root(b)) := Reaches::edge(by rw(from, to, e));
+            have same: g.root(a) = g.root(b) := (g.root_eq(a, b)).mpr(⟨(g.reaches_condensed(a, b)).mp(there), (g.reaches_condensed(b, a)).mp(back)⟩);
+            other(by rw(-from, -to, same))
+        }
     }
 }
