@@ -136,13 +136,13 @@ namespace Native {
     }
 
     // For a routine that comes after `before`, in a file with these tables
-    // and these routines that the compiler doesn't make: a one, the buffers that it changes, those
+    // and these routines that the compiler doesn't make, and these entrances: a one, the buffers that it changes, those
     // that each way to return gives back, the pairs of buffers that callers may not mix up
     // with the words that their test takes, its words of stack, and its code. Or a zero and the reason why there is none.
-    fn outcome(rules: Optimize::Rules(), tables: List<u8>, given: List<Given>, before: List<Placed>, guard: Bool, start: Nat, x: Part) → Nat {
+    fn outcome(rules: Optimize::Rules(), tables: List<u8>, given: List<Given>, doors: List<Entrance>, before: List<Placed>, guard: Bool, start: Nat, x: Part) → Nat {
         let better := Optimize::improved_part(Optimize::usual_tools(rules), x);
-        let trial := λ(facts: Facts) => file_layout(Contents::mk(tables, given, append(before, [Placed::mk(Nil, x, guard, start, facts, Nil)])));
-        let own := own_summary((trial(Facts::mk(Nil, Nil, 0))).conv, (file_layout(Contents::mk(tables, given, before))).sums, better);
+        let trial := λ(facts: Facts) => file_layout(Contents::mk(tables, given, append(before, [Placed::mk(Nil, x, guard, start, facts, Nil)]), doors));
+        let own := own_summary((trial(Facts::mk(Nil, Nil, 0))).conv, (file_layout(Contents::mk(tables, given, before, doors))).sums, better);
         let facts := Facts::mk(own.wrote, listed(len(x.f.ways))(own.back), 0);
         let o := trial(facts);
         let m := build(o.conv, o.sums, o.constants, choose_plan(o.conv), better);
