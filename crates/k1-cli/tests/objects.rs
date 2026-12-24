@@ -67,9 +67,18 @@ static uint8_t *room(uint64_t n) {
     if (p == MAP_FAILED || mprotect(p + 4096, 4096, PROT_NONE)) return NULL;
     return p + 4096 - n;
 }
+/* Nobody may call a C function while the direction flag is set. Ours clear it, and leave it so. */
+static uint8_t careless(const uint8_t *xs, uint64_t n, uint64_t *flags) {
+    uint64_t total;
+    __asm__ volatile("leaq -128(%%rsp), %%rsp\n\tstd\n\tcall *%[f]\n\tpushfq\n\tpopq %[flags]\n\tcld\n\tleaq 128(%%rsp), %%rsp"
+        : "=a"(total), [flags] "=&r"(*flags), "+D"(xs), "+S"(n) : [f] "r"(sum)
+        : "rcx", "rdx", "r8", "r9", "r10", "r11", "memory", "cc",
+          "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15");
+    return (uint8_t)total;
+}
 
 int main(void) {
-    uint64_t n = 0;
+    uint64_t n = 0, flags;
     CHECK(sum(NULL, 0) == 0);
     CHECK(memchr(NULL, 0, 0, 7).way == memchr_None);
     CHECK(memcmp(NULL, 0, NULL, 0, 0) == memcmp_same);
@@ -92,6 +101,7 @@ int main(void) {
             total += xs[i];
         }
         CHECK(sum(xs, n) == total);
+        CHECK(careless(xs, n, &flags) == total && !(flags & 0x400));
 
         for (at = 0; at < count && xs[at] != c; at++) {}
         struct memchr_result found = memchr(xs, n, count, c), same = wide(xs, n, count, 0xabcdef0123456700u | c);
@@ -146,7 +156,9 @@ fn a_c_program_links_and_calls_proved_code() {
     let names = at.symbols("found.o");
     let (shared, inside): (Vec<_>, Vec<_>) = names.iter().partition(|name| name.starts_with('T'));
     assert_eq!(shared, ["T lower_bound", "T memchr", "T memcmp", "T sum"]);
-    let known: Vec<_> = ["lower_bound", "memchr", "memcmp"].iter().flat_map(|f| ["", "::preconditions"].map(|part| format!("t native::examples::buffers::{f}{part}"))).collect();
+    // What C calls is the start of each function. The rest, and the tests, have names for people.
+    let known: Vec<_> = ["lower_bound", "lower_bound::preconditions", "memchr", "memchr::preconditions", "memcmp", "memcmp::preconditions", "sum"]
+        .iter().map(|f| format!("t native::examples::buffers::{f}")).collect();
     assert_eq!(inside, known.iter().collect::<Vec<_>>());
 
     // Anyone can check the proof again. It holds for these bytes only.
@@ -556,7 +568,7 @@ fn a_file_has_each_function_once() {
     let parts: Vec<_> = proof.split("Placed::mk(").skip(1).map(|rest| rest.split(", ").nth(1).unwrap()).collect();
     assert_eq!(parts, ["helper::mix_native", "other::mix_native", "calls::fibonacci_native", "both_native", "helper::twice_native", "four_native", "far_native"].map(|n| format!("Native::part({n})")));
     // A debugger can name the others, too.
-    assert_eq!(at.symbols("calls.o"), ["T both", "T far", "T fibonacci", "T four", "t helper::mix", "t helper::twice", "t other::stir"]);
+    assert_eq!(at.symbols("calls.o"), ["T both", "T far", "T fibonacci", "T four", "t calls::both", "t calls::far", "t calls::fibonacci", "t calls::four", "t helper::mix", "t helper::twice", "t other::stir"]);
     let header = at.read("calls.h");
     assert!(header.contains("Uses 48 bytes of stack") && header.contains("the stack that it uses depends on the arguments"), "{header}");
     at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "-O2", "caller.c", "calls.o", "-o", "caller"]);

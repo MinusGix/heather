@@ -70,13 +70,13 @@ theorem read_is(there, key, val, h, k: u64, home: ¬(h = 0)): value_for(there, k
     }
 }
 
-namespace Marked<P: Compare + Home, V>({ n: Nat }) {
-    theorem write_nothing(s: Marked<Pair<P, V>>(n), i: Nat, old: Option<V>, p: P, v: V, past: ¬(i < n)): Marked::write(s, i, old, p, v) = s { Bool::if_skipped(Condition::off(past)) }
+namespace Marked<P: Compare + Home, V, n: Nat> {
+    theorem write_nothing(s: Marked<Pair<P, V>, n>, i: Nat, old: Option<V>, p: P, v: V, past: ¬(i < n)): Marked::write(s, i, old, p, v) = s { Bool::if_skipped(Condition::off(past)) }
 
-    theorem list_stored(s: Marked<Pair<P, V>>(n), i: Nat, p: P, v: V, h: i < n, w: V): (Marked::write(s, i, Some(w), p, v)).list() = replace(s.list(), i, Some((p, v))) { trans(_, _, _, cong(Marked::list, _, _, s.write_stores(i, p, v, h, w)), s.list_set(i, (p, v), h)) }
+    theorem list_stored(s: Marked<Pair<P, V>, n>, i: Nat, p: P, v: V, h: i < n, w: V): (Marked::write(s, i, Some(w), p, v)).list() = replace(s.list(), i, Some((p, v))) { trans(_, _, _, cong(Marked::list, _, _, s.write_stores(i, p, v, h, w)), s.list_set(i, (p, v), h)) }
 
     // What `remove_at` does if there is an entry.
-    theorem remove_closes(s: Marked<Pair<P, V>>(n), i: Nat, w: V): (Marked::remove_at(s, i, Some(w))).list() = s.list().change_from(i, λ t => t.close_here(Entry::home, i)) {
+    theorem remove_closes(s: Marked<Pair<P, V>, n>, i: Nat, w: V): (Marked::remove_at(s, i, Some(w))).list() = s.list().change_from(i, λ t => t.close_here(Entry::home, i)) {
         have here: i = i := Refl();
         have size: len(s.list()) = n := s.list_len();
         have taken: (Marked::take(s, i)).snd.list() = replace(s.list(), i, None) := s.list_take(i);
@@ -96,37 +96,37 @@ namespace Marked<P: Compare + Home, V>({ n: Nat }) {
 
 // # The two tables side by side
 namespace Rows({ n: u64 }) {
-    fn Shows(r: Rows(n), { homes, room: Nat }, t: Table<u64, u64>(homes, room)) → Sort { r.slots() = t.slots.list() }
+    fn Shows(r: Rows(n), { homes, room: Nat }, t: Table<u64, u64, homes, room>) → Sort { r.slots() = t.slots.list() }
 }
 
 namespace Rows({ n: u64 }, { homes, room: Nat }) {
-    theorem same_size(r: Rows(n), t: Table<u64, u64>(homes, room), same: r.Shows(t)): n.toNat() = homes + room { trans(_, _, _, sym(_, _, r.has_slots()), trans(_, _, _, cong(len, _, _, same), t.slots.list_len())) }
+    theorem same_size(r: Rows(n), t: Table<u64, u64, homes, room>, same: r.Shows(t)): n.toNat() = homes + room { trans(_, _, _, sym(_, _, r.has_slots()), trans(_, _, _, cong(len, _, _, same), t.slots.list_len())) }
 
-    theorem past_too(r: Rows(n), t: Table<u64, u64>(homes, room), same: r.Shows(t), i: u64, past: ¬(i < n)): homes + room <= i.toNat() {
+    theorem past_too(r: Rows(n), t: Table<u64, u64, homes, room>, same: r.Shows(t), i: u64, past: ¬(i < n)): homes + room <= i.toNat() {
         have size: n.toNat() = homes + room := r.same_size(t, same);
         rw(-size);
         not_below(past)
     }
 
-    theorem inside_too(r: Rows(n), t: Table<u64, u64>(homes, room), same: r.Shows(t), i: u64, low: i < n): i.toNat() < homes + room { eq_subst_l(λ(m: Nat) => i.toNat() < m, sym(_, _, r.same_size(t, same)), low) }
+    theorem inside_too(r: Rows(n), t: Table<u64, u64, homes, room>, same: r.Shows(t), i: u64, low: i < n): i.toNat() < homes + room { eq_subst_l(λ(m: Nat) => i.toNat() < m, sym(_, _, r.same_size(t, same)), low) }
 
     // What the other table has in a slot.
-    theorem same_slot(r: Rows(n), t: Table<u64, u64>(homes, room), same: r.Shows(t), i: u64, a, b, c: i < n): t.slots.get(i.toNat()) = entry(r.home(i, a), r.key(i, b), r.value(i, c)) { trans(_, _, _, t.slots.list_get(i.toNat()), trans(_, _, _, cong(λ xs => List::slot(xs, i.toNat()), _, _, sym(_, _, same)), r.slot_at(i, a, b, c))) }
+    theorem same_slot(r: Rows(n), t: Table<u64, u64, homes, room>, same: r.Shows(t), i: u64, a, b, c: i < n): t.slots.get(i.toNat()) = entry(r.home(i, a), r.key(i, b), r.value(i, c)) { trans(_, _, _, t.slots.list_get(i.toNat()), trans(_, _, _, cong(λ xs => List::slot(xs, i.toNat()), _, _, sym(_, _, same)), r.slot_at(i, a, b, c))) }
 
-    theorem same_before(r: Rows(n), t: Table<u64, u64>(homes, room), same: r.Shows(t), i, h, k: u64, low: i < n, home: ¬(h = 0)): r.before(i, h, k, low) = t.slots.get(i.toNat()).comes_before((h.toNat() - 1, k)) {
+    theorem same_before(r: Rows(n), t: Table<u64, u64, homes, room>, same: r.Shows(t), i, h, k: u64, low: i < n, home: ¬(h = 0)): r.before(i, h, k, low) = t.slots.get(i.toNat()).comes_before((h.toNat() - 1, k)) {
         rw(r.same_slot(t, same, i, low, low, low));
         before_is(r.home(i, low), r.key(i, low), r.value(i, low), h, k, home)
     }
 
-    theorem before_again(r: Rows(n), t: Table<u64, u64>(homes, room), same: r.Shows(t), i, h, k: u64, home: ¬(h = 0), a, b: i < n): r.before(i, h, k, a) = r.before(i, h, k, b) { trans(_, _, _, r.same_before(t, same, i, h, k, a, home), sym(_, _, r.same_before(t, same, i, h, k, b, home))) }
+    theorem before_again(r: Rows(n), t: Table<u64, u64, homes, room>, same: r.Shows(t), i, h, k: u64, home: ¬(h = 0), a, b: i < n): r.before(i, h, k, a) = r.before(i, h, k, b) { trans(_, _, _, r.same_before(t, same, i, h, k, a, home), sym(_, _, r.same_before(t, same, i, h, k, b, home))) }
 
-    theorem seek_goes(r: Rows(n), t: Table<u64, u64>(homes, room), same: r.Shows(t), i, h, k: u64, home: ¬(h = 0), all: Nat, so_far: i.toNat() + t.slots.to_go((h.toNat() - 1, k), i.toNat()) = all, low: i < n, on: r.before(i, h, k, low) = true): (i + 1).toNat() + t.slots.to_go((h.toNat() - 1, k), (i + 1).toNat()) = all {
+    theorem seek_goes(r: Rows(n), t: Table<u64, u64, homes, room>, same: r.Shows(t), i, h, k: u64, home: ¬(h = 0), all: Nat, so_far: i.toNat() + t.slots.to_go((h.toNat() - 1, k), i.toNat()) = all, low: i < n, on: r.before(i, h, k, low) = true): (i + 1).toNat() + t.slots.to_go((h.toNat() - 1, k), (i + 1).toNat()) = all {
         have before: t.slots.get(i.toNat()).comes_before((h.toNat() - 1, k)) = true := trans(_, _, _, sym(_, _, r.same_before(t, same, i, h, k, low, home)), on);
         rw(one_on(low));
         still_going(Refl(), t.slots.goes_on((h.toNat() - 1, k), i.toNat(), before), so_far)
     }
 
-    theorem seek_ends(r: Rows(n), t: Table<u64, u64>(homes, room), same: r.Shows(t), i, h, k: u64, home: ¬(h = 0), all: Nat, so_far: i.toNat() + t.slots.to_go((h.toNat() - 1, k), i.toNat()) = all, b: Bool, then: b = true → Bool, stop: ¬(Condition::also(b, then) = true), says: i < n → b = true, is: ∀ on: b = true, ∀ low: i < n, r.before(i, h, k, low) = then(on)): i.toNat() = all {
+    theorem seek_ends(r: Rows(n), t: Table<u64, u64, homes, room>, same: r.Shows(t), i, h, k: u64, home: ¬(h = 0), all: Nat, so_far: i.toNat() + t.slots.to_go((h.toNat() - 1, k), i.toNat()) = all, b: Bool, then: b = true → Bool, stop: ¬(Condition::also(b, then) = true), says: i < n → b = true, is: ∀ on: b = true, ∀ low: i < n, r.before(i, h, k, low) = then(on)): i.toNat() = all {
         at_the_end(t.slots.ends((h.toNat() - 1, k), i.toNat(), λ goes => {
             have low: i < n := eq_subst_l(λ(m: Nat) => i.toNat() < m, r.same_size(t, same), goes.left);
             have ⟨on, off⟩ := Condition::second_fails(b, then, stop, says(low));
@@ -135,7 +135,7 @@ namespace Rows({ n: u64 }, { homes, room: Nat }) {
     }
 
     // The search ends at the same slot.
-    theorem same_seek(r: Rows(n), t: Table<u64, u64>(homes, room), same: r.Shows(t), h, k: u64, home: ¬(h = 0)): (r.seek(h, k)).toNat() = t.slots.seek((h.toNat() - 1, k)) {
+    theorem same_seek(r: Rows(n), t: Table<u64, u64, homes, room>, same: r.Shows(t), h, k: u64, home: ¬(h = 0)): (r.seek(h, k)).toNat() = t.slots.seek((h.toNat() - 1, k)) {
         let p: Pair<Nat, u64> := (h.toNat() - 1, k);
         let all := h.toNat() - 1 + t.slots.to_go(p, h.toNat() - 1);
         trans(_, _, _, Loop::repeat_rule(
@@ -149,7 +149,7 @@ namespace Rows({ n: u64 }, { homes, room: Nat }) {
     }
 
     // What is read there, and what is there after a change.
-    theorem same_read(r: Rows(n), t: Table<u64, u64>(homes, room), same: r.Shows(t), i, h, k: u64, home: ¬(h = 0)): r.read(i, h, k) = t.slots.read(i.toNat(), (h.toNat() - 1, k)) {
+    theorem same_read(r: Rows(n), t: Table<u64, u64, homes, room>, same: r.Shows(t), i, h, k: u64, home: ¬(h = 0)): r.read(i, h, k) = t.slots.read(i.toNat(), (h.toNat() - 1, k)) {
         Condition::if_rule(
             λ o => o = t.slots.read(i.toNat(), (h.toNat() - 1, k)),
             λ low => {
@@ -163,12 +163,12 @@ namespace Rows({ n: u64 }, { homes, room: Nat }) {
         )
     }
 
-    theorem same_shift(r: Rows(n), t: Table<u64, u64>(homes, room), same: r.Shows(t), i, h, k, v: u64, home: ¬(h = 0)): (Rows::shift_in(r, i, h, k, v)).slots() = (Marked::shift_in(t.slots, i.toNat(), ((h.toNat() - 1, k), v))).list() {
+    theorem same_shift(r: Rows(n), t: Table<u64, u64, homes, room>, same: r.Shows(t), i, h, k, v: u64, home: ¬(h = 0)): (Rows::shift_in(r, i, h, k, v)).slots() = (Marked::shift_in(t.slots, i.toNat(), ((h.toNat() - 1, k), v))).list() {
         rw(r.shift_in_is(i, h, k, v), entry_some(h, k, v, home), same, Marked::list_shift_in(homes + room, i.toNat(), t.slots, ((h.toNat() - 1, k), v), le_add_r(i.toNat(), homes + room)));
         Refl()
     }
 
-    theorem same_write_known(r: Rows(n), t: Table<u64, u64>(homes, room), same: r.Shows(t), i, h, k, v: u64, home: ¬(h = 0), w: u64): (Rows::write(r, i, Some(w), h, k, v)).slots() = (Marked::write(t.slots, i.toNat(), Some(w), (h.toNat() - 1, k), v)).list() {
+    theorem same_write_known(r: Rows(n), t: Table<u64, u64, homes, room>, same: r.Shows(t), i, h, k, v: u64, home: ¬(h = 0), w: u64): (Rows::write(r, i, Some(w), h, k, v)).slots() = (Marked::write(t.slots, i.toNat(), Some(w), (h.toNat() - 1, k), v)).list() {
         let p: Pair<Nat, u64> := (h.toNat() - 1, k);
         match below_or_not(i, n) {
             Inl(low) => {
@@ -184,16 +184,16 @@ namespace Rows({ n: u64 }, { homes, room: Nat }) {
         }
     }
 
-    theorem same_write_new(r: Rows(n), t: Table<u64, u64>(homes, room), same: r.Shows(t), i, h, k, v: u64, home: ¬(h = 0)): (Rows::write(r, i, None, h, k, v)).slots() = (Marked::write(t.slots, i.toNat(), None, (h.toNat() - 1, k), v)).list() { trans(_, _, _, r.same_shift(t, same, i, h, k, v, home), sym(_, _, cong(Marked::list, _, _, t.slots.write_shifts(i.toNat(), (h.toNat() - 1, k), v)))) }
+    theorem same_write_new(r: Rows(n), t: Table<u64, u64, homes, room>, same: r.Shows(t), i, h, k, v: u64, home: ¬(h = 0)): (Rows::write(r, i, None, h, k, v)).slots() = (Marked::write(t.slots, i.toNat(), None, (h.toNat() - 1, k), v)).list() { trans(_, _, _, r.same_shift(t, same, i, h, k, v, home), sym(_, _, cong(Marked::list, _, _, t.slots.write_shifts(i.toNat(), (h.toNat() - 1, k), v)))) }
 
-    theorem same_write(r: Rows(n), t: Table<u64, u64>(homes, room), same: r.Shows(t), i, h, k, v: u64, home: ¬(h = 0), old: Option<u64>): (Rows::write(r, i, old, h, k, v)).slots() = (Marked::write(t.slots, i.toNat(), old, (h.toNat() - 1, k), v)).list() {
+    theorem same_write(r: Rows(n), t: Table<u64, u64, homes, room>, same: r.Shows(t), i, h, k, v: u64, home: ¬(h = 0), old: Option<u64>): (Rows::write(r, i, old, h, k, v)).slots() = (Marked::write(t.slots, i.toNat(), old, (h.toNat() - 1, k), v)).list() {
         match old {
             None => r.same_write_new(t, same, i, h, k, v, home),
             Some(w) => r.same_write_known(t, same, i, h, k, v, home, w)
         }
     }
 
-    theorem same_remove(r: Rows(n), t: Table<u64, u64>(homes, room), same: r.Shows(t), i: u64, old: Option<u64>): (Rows::remove_at(r, i, old)).slots() = (Marked::remove_at(t.slots, i.toNat(), old)).list() {
+    theorem same_remove(r: Rows(n), t: Table<u64, u64, homes, room>, same: r.Shows(t), i: u64, old: Option<u64>): (Rows::remove_at(r, i, old)).slots() = (Marked::remove_at(t.slots, i.toNat(), old)).list() {
         match old {
             None => same,
             Some(w) => match below_or_not(i, n) {
@@ -224,18 +224,18 @@ theorem one_less({ a, b: Nat }, k: u64, is: a = b + 1): (a - 1, k) = (b, k) {
 theorem place_is(homes, k: u64, some: 0 < homes.toNat()): ((home_of(homes, k)).toNat() - 1, k) = place(homes.toNat(), k) { one_less(k, home_of_is(homes, k, some)) }
 
 namespace Rows({ n: u64 }, { homes: u64 }, { room: Nat }) {
-    theorem same_place(r: Rows(n), t: Table<u64, u64>(homes.toNat(), room), same: r.Shows(t), k: u64): (r.seek(home_of(homes, k), k)).toNat() = t.slots.seek(place(homes.toNat(), k)) {
+    theorem same_place(r: Rows(n), t: Table<u64, u64, homes.toNat(), room>, same: r.Shows(t), k: u64): (r.seek(home_of(homes, k), k)).toNat() = t.slots.seek(place(homes.toNat(), k)) {
         have some: 0 < homes.toNat() := t.known().some_home;
         trans(_, _, _, r.same_seek(t, same, home_of(homes, k), k, home_of_some(homes, k, some)), cong(λ p => t.slots.seek(p), _, _, place_is(homes, k, some)))
     }
 
-    theorem same_get(r: Rows(n), t: Table<u64, u64>(homes.toNat(), room), same: r.Shows(t), k: u64): r.get(homes, k) = t.get(k) {
+    theorem same_get(r: Rows(n), t: Table<u64, u64, homes.toNat(), room>, same: r.Shows(t), k: u64): r.get(homes, k) = t.get(k) {
         have some: 0 < homes.toNat() := t.known().some_home;
         have found: r.get(homes, k) = t.slots.read((r.seek(home_of(homes, k), k)).toNat(), ((home_of(homes, k)).toNat() - 1, k)) := r.same_read(t, same, _, home_of(homes, k), k, home_of_some(homes, k, some));
         trans(_, _, _, found, trans(_, _, _, cong(λ i => t.slots.read(i, ((home_of(homes, k)).toNat() - 1, k)), _, _, r.same_place(t, same, k)), cong(λ p => t.slots.read(t.slots.seek(place(homes.toNat(), k)), p), _, _, place_is(homes, k, some))))
     }
 
-    theorem same_set(r: Rows(n), t: Table<u64, u64>(homes.toNat(), room), same: r.Shows(t), k, v: u64, fits: (if t.get(k).is_some() { t.count } else { t.count + 1 }) <= room): (Rows::set(r, homes, k, v)).snd.Shows((Table::put(t, k, v, fits)).snd) {
+    theorem same_set(r: Rows(n), t: Table<u64, u64, homes.toNat(), room>, same: r.Shows(t), k, v: u64, fits: (if t.get(k).is_some() { t.count } else { t.count + 1 }) <= room): (Rows::set(r, homes, k, v)).snd.Shows((Table::put(t, k, v, fits)).snd) {
         have some: 0 < homes.toNat() := t.known().some_home;
         let i := r.seek(home_of(homes, k), k);
         let p := place(homes.toNat(), k);
@@ -244,7 +244,7 @@ namespace Rows({ n: u64 }, { homes: u64 }, { room: Nat }) {
         trans(_, _, _, wrote, place)
     }
 
-    theorem same_removed(r: Rows(n), t: Table<u64, u64>(homes.toNat(), room), same: r.Shows(t), k: u64): (Rows::remove(r, homes, k)).snd.Shows((Table::remove(t, k)).snd) {
+    theorem same_removed(r: Rows(n), t: Table<u64, u64, homes.toNat(), room>, same: r.Shows(t), k: u64): (Rows::remove(r, homes, k)).snd.Shows((Table::remove(t, k)).snd) {
         let i := r.seek(home_of(homes, k), k);
         have wrote: (Rows::remove(r, homes, k)).snd.slots() = (Marked::remove_at(t.slots, i.toNat(), r.get(homes, k))).list() := r.same_remove(t, same, i, r.get(homes, k));
         have place: (Marked::remove_at(t.slots, i.toNat(), r.get(homes, k))).list() = (Marked::remove_at(t.slots, t.slots.seek(place(homes.toNat(), k)), t.get(k))).list() := same_two(λ i old => (Marked::remove_at(t.slots, i, old)).list(), r.same_place(t, same, k), r.same_get(t, same, k));
@@ -255,7 +255,7 @@ namespace Rows({ n: u64 }, { homes: u64 }, { room: Nat }) {
 // # The same as a map
 // These rows are a table for the entries of `m`, with room for `room` of them.
 struct Holds(n, homes: u64, room: Nat, r: Rows(n), m: FinMap<u64, u64>) {
-    table: Table<u64, u64>(homes.toNat(), room),
+    table: Table<u64, u64, homes.toNat(), room>,
     shows: r.Shows(table),
     means: table.map() = m
 }

@@ -11,7 +11,7 @@ updated: 2026-12-24
 | | Its value | `n` is |
 | --- | --- | --- |
 | `Buffer(A, n)` in [lib/std/data/list/buffer.hthr](../lib/std/data/list/buffer.hthr) | a list with **at least** `n` items | how far one may write, as in `to[i]` with `i < n` |
-| `Buffer<A>(n)` in [lib/std/memory/buffer.hthr](../lib/std/memory/buffer.hthr) | a list with **at most** `n` items | the room that it has |
+| `Buffer<A, n>` in [lib/std/memory/buffer.hthr](../lib/std/memory/buffer.hthr) | a list with **at most** `n` items | the room that it has |
 
 The first is for a program that is lent memory by its caller. The second holds its own memory. It is the one of the [memory design](../docs/native/memory-design.md#7-what-new-memory-holds), which Minus agreed to (question 116).
 

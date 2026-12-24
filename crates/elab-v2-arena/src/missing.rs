@@ -33,7 +33,7 @@ impl Missing {
         found
     }
 
-    /// Nothing gives an instance for this. One that is missing could have.
+    /// Nothing gives an instance for this, or two do. One that is missing could have.
     pub fn no_instance(&self, key: &[Head]) {
         if let Some((_, text)) = self.instances.iter().find(|(known, _)| fit(known, key)) { self.meet(text) }
     }

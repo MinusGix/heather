@@ -108,7 +108,7 @@ namespace Sha256 {
 
     fn four_on(abef, cdgh, x: Bits(128)) → Bits(128) { twice(abef, two_on(abef, cdgh, x), upper(x)) }
 
-    theorem four_rounds_in_lanes(state: Sha2Halves(32), { abef, cdgh, x: Bits(128) }, first: holds(abef, state.abef), second: holds(cdgh, state.cdgh), adds: std::data::lanes::core::Lanes(4, Bits(32)), h: holds(x, adds)):
+    theorem four_rounds_in_lanes(state: Sha2Halves(32), { abef, cdgh, x: Bits(128) }, first: holds(abef, state.abef), second: holds(cdgh, state.cdgh), adds: std::data::lanes::core::Lanes<Bits(32), 4>, h: holds(x, adds)):
         And::<holds(four_on(abef, cdgh, x), (Sha2::four_rounds(spec, state, adds)).abef), holds(two_on(abef, cdgh, x), (Sha2::four_rounds(spec, state, adds)).cdgh)>
     {
         let two := Sha2Halves::mk(Sha2::two_rounds(spec, state, adds.lane(0), adds.lane(1)), state.abef);
@@ -117,13 +117,13 @@ namespace Sha256 {
     }
 
     // PADDD adds lane by lane.
-    theorem sum_holds({ v, w: Bits(128) }, { x, y: std::data::lanes::core::Lanes(4, Bits(32)) }, p: holds(v, x), q: holds(w, y)): holds(sum(v, w), std::data::lanes::core::Lanes::both(BitVec::add, x, y)) {
+    theorem sum_holds({ v, w: Bits(128) }, { x, y: std::data::lanes::core::Lanes<Bits(32), 4> }, p: holds(v, x), q: holds(w, y)): holds(sum(v, w), std::data::lanes::core::Lanes::both(BitVec::add, x, y)) {
         let s := Quad::sum(old := v, p, q);
         have is: ∀ j: Nat, ∀ less: j < 4, x.lane(j, less) + y.lane(j, less) == (std::data::lanes::core::Lanes::both(BitVec::add, x, y)).lane(j, less) := λ j less => flip(std::data::lanes::core::Lanes::lane_both(BitVec::add, x, y, j, less));
         Quad(first = chain(s.first, is(0, _)), second = chain(s.second, is(1, _)), third = chain(s.third, is(2, _)), fourth = chain(s.fourth, is(3, _)))
     }
 
-    theorem turned_in_registers({ t: Sha2Turn(32) }, { abef, cdgh, a, b, c, d, k: Bits(128) }, { constants: std::data::lanes::core::Lanes(4, Bits(32)) }, h: InRegisters(t, abef, cdgh, a, b, c, d), known: holds(k, constants)):
+    theorem turned_in_registers({ t: Sha2Turn(32) }, { abef, cdgh, a, b, c, d, k: Bits(128) }, { constants: std::data::lanes::core::Lanes<Bits(32), 4> }, h: InRegisters(t, abef, cdgh, a, b, c, d), known: holds(k, constants)):
         InRegisters(Sha2::turn(spec, t, constants), four_on(abef, cdgh, sum(k, a)), two_on(abef, cdgh, sum(k, a)), b, c, d, next_words(a, b, c, d, upper(sum(k, a))))
     {
         have adds: holds(sum(k, a), std::data::lanes::core::Lanes::both(BitVec::add, constants, t.a)) := sum_holds(known, h.words0);
@@ -135,7 +135,7 @@ namespace Sha256 {
     theorem added_up({ x, y: Sha2Halves(32) }, { a, b, a', b': Bits(128) }, first: holds(a, x.abef), second: holds(b, x.cdgh), first': holds(a', y.abef), second': holds(b', y.cdgh)):
         And::<holds(sum(a', a), (Sha2::add_halves(x, y)).abef), holds(sum(b', b), (Sha2::add_halves(x, y)).cdgh)>
     {
-        have other: ∀ v, w: Bits(128), ∀ x, y: std::data::lanes::core::Lanes(4, Bits(32)), holds(v, x) → holds(w, y) → holds(sum(w, v), std::data::lanes::core::Lanes::both(BitVec::add, x, y)) := λ v w x y p q => {
+        have other: ∀ v, w: Bits(128), ∀ x, y: std::data::lanes::core::Lanes<Bits(32), 4>, holds(v, x) → holds(w, y) → holds(sum(w, v), std::data::lanes::core::Lanes::both(BitVec::add, x, y)) := λ v w x y p q => {
             have turned: ∀ j: Nat, ∀ less: j < 4, (std::data::lanes::core::Lanes::both(BitVec::add, y, x)).lane(j, less) == (std::data::lanes::core::Lanes::both(BitVec::add, x, y)).lane(j, less) :=
                 λ j less => chain(std::data::lanes::core::Lanes::lane_both(BitVec::add, y, x, j, less), chain(BitVec::add_comm(_, _), flip(std::data::lanes::core::Lanes::lane_both(BitVec::add, x, y, j, less))));
             let s := sum_holds(q, p);

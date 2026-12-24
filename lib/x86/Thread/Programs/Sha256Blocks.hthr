@@ -267,7 +267,7 @@ namespace Sha256Blocks {
 
     // ## Four rounds
     // The constants for the rounds from `4 * n` on, at their place in the table.
-    fn known(n: Nat, there: n < 16) → Lanes(4, Bits(32)) { Lanes::load(Sha2::constants(Sha256::spec), 4 * n, 4, (by omega: 4 * n + 4 <= 64)) }
+    fn known(n: Nat, there: n < 16) → Lanes<Bits(32), 4> { Lanes::load(Sha2::constants(Sha256::spec), 4 * n, 4, (by omega: 4 * n + 4 <= 64)) }
 
     theorem known_there({ own: Rights }, v: View, g: Given(own, v), n: Nat, there: n < 16, a: Linear, at: a == constants(v) + bv(16 * n, 64)): Sha256::holds(Sha256::load(v.mem, a), known(n, there)) {
         have lane: ∀ j: Nat, ∀ less: j < 4, Bits::lane(Sha256::load(v.mem, a), 32, j) == (known(n, there)).lane(j, less) := λ j less => {
@@ -297,7 +297,7 @@ namespace Sha256Blocks {
     }
 
     // After the last round, the state before the block is added: that is `compress`.
-    theorem compressed(state: Sha2Halves(32), block: Lanes(16, Bits(32)), n: Nat, now: Sha2Turn(32), all: 4 * n = 64, h: Sha2::Turned(Sha256::spec, block.items, state.state(), 4 * n, now)): (Sha2::add_halves(state, now.state)).state() = Sha2::compress(Sha256::spec, state.state(), block.items) {
+    theorem compressed(state: Sha2Halves(32), block: Lanes<Bits(32), 16>, n: Nat, now: Sha2Turn(32), all: 4 * n = 64, h: Sha2::Turned(Sha256::spec, block.items, state.state(), 4 * n, now)): (Sha2::add_halves(state, now.state)).state() = Sha2::compress(Sha256::spec, state.state(), block.items) {
         chain(Sha2::add_halves_is(state, now.state), cong_fn(Sha2State::plus(state.state()), (Sha2::Turned::counted(h, all)).state))
     }
 
