@@ -1,18 +1,18 @@
 # parse_decimal: short inputs, and an answer with two shapes
 
-2026-12-24 18:23 UTC, commit c1fe25bd7  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 20:42 UTC, commit 54044eeb5 with changes  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 One loop with one load, and 13 instructions for a digit, where gcc has 16. In the first cache the same code takes [31 to 49 cycles, depending on where it starts](../../issues/native-loop-placement.md). The second part of the test for a number that is too large is behind a jump of its own, since only the largest numbers need it. That puts two jumps in the way of each digit, and gcc's code has one. With more than 300 numbers, the processor can't remember all of them any more, and [ours gets slow first](../../issues/optimizer-infers-from-a-processor-model.md#two-findings-from-the-race-for-the-optimizer).
 
-Cycles for one number: the best round, and the worst in brackets.
+Cycles for one number: the middle of four places for the code, and from the best to the worst place in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 600 | 47.35 (48.00) | 33.38 (33.59) | 33.42 (33.63) | 23.31 (24.57) |
-| 20,000 | 65.70 (65.73) | 58.23 (59.20) | 57.67 (58.32) | 50.53 (51.25) |
-| 600,000 | 72.56 (73.45) | 68.12 (69.08) | 67.35 (71.71) | 59.71 (62.16) |
+| 600 | 44.84 (38.80–52.64) | 33.20 (29.97–33.31) | 32.91 (32.60–33.49) | 24.91 (23.49–25.71) |
+| 20,000 | 63.36 (59.57–71.84) | 56.65 (56.15–57.48) | 56.69 (50.64–57.32) | 50.25 (50.14–52.08) |
+| 600,000 | 70.13 (65.05–77.14) | 63.96 (61.68–66.21) | 63.85 (62.48–65.10) | 58.30 (57.06–59.58) |
 | instructions | 158.83 | 176.17 | 176.17 | 141.14 |
 | bytes of code | 165 | 113 | 113 | 78 |
 

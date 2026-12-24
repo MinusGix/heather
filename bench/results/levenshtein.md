@@ -1,17 +1,17 @@
 # levenshtein: choosing the least of three, and a row that is read and written
 
-2026-12-24 18:23 UTC, commit c1fe25bd7  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 20:42 UTC, commit 54044eeb5 with changes  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 Faster than gcc -O2, with one loop and no saves in it. Both find the least of three without a jump. gcc does it with `cmovbe`, which takes a cycle longer than our `cmovb`, and each entry waits for the one before.
 
-Cycles for one entry: the best round, and the worst in brackets.
+Cycles for one entry: the middle of four places for the code, and from the best to the worst place in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 128 | 4.58 (4.65) | 6.48 (6.58) | 6.59 (6.59) | 3.52 (3.55) |
-| 1,024 | 4.81 (5.05) | 7.05 (7.07) | 7.03 (7.06) | 3.94 (4.01) |
+| 128 | 4.61 (4.61–4.64) | 6.57 (6.32–6.58) | 6.57 (6.51–6.58) | 3.25 (2.99–3.53) |
+| 1,024 | 4.89 (4.76–5.02) | 6.97 (6.89–7.00) | 7.01 (7.01–7.05) | 3.47 (3.33–3.76) |
 | instructions | 18.58 | 15.49 | 15.39 | 15.94 |
 | bytes of code | 649 | 175 | 431 | 438 |
 
@@ -26,7 +26,7 @@ import std::text::edit_row;
 
 fn smaller(a, b: u32) → u32 { if a < b { a } else { b } }
 
-fn levenshtein(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small: len(row) < pow(2, 64)) → u32 {
+fn levenshtein(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small: Fits<u64>(len(row))) → u32 {
     let mut r: Buffer(u32, Succ(len(ys))) = Buffer::mk(row, room);
     let mut k: u64 = 0;
     while k.toNat() < len(ys) {
@@ -55,7 +55,7 @@ fn levenshtein(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small
 }
 
 // It is the library's `EditRow::distance`. `EditRow::distance_is` proves that this is the least number of edits.
-theorem levenshtein_is(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small: len(row) < pow(2, 64)): levenshtein(row, xs, ys, room, small) = EditRow::distance(row, xs, ys, room, small) { Refl() }
+theorem levenshtein_is(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small: Fits<u64>(len(row))): levenshtein(row, xs, ys, room, small) = EditRow::distance(row, xs, ys, room, small) { Refl() }
 ```
 
 ## C

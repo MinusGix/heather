@@ -1,18 +1,18 @@
 # count_bits: an instruction that not every processor has
 
-2026-12-24 18:23 UTC, commit c1fe25bd7  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 20:42 UTC, commit 54044eeb5 with changes  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 Each word is counted with masks and a multiplication, in place. gcc calls a function that does the same, since not every processor has `popcnt`. With that instruction it would take 1.2 cycles for a word. **This was written for older machine code, with 25.02 instructions.**
 
-Cycles for one word: the best round, and the worst in brackets.
+Cycles for one word: the middle of four places for the code, and from the best to the worst place in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 2,048 | 4.06 (4.06) | 4.70 (4.71) | 0.31 (0.31) | 2.18 (2.24) |
-| 65,536 | 4.01 (4.02) | 4.66 (4.67) | 0.29 (0.29) | 2.20 (2.20) |
-| 2,097,152 | 16.54 (21.26) | 14.68 (19.37) | 0.93 (1.05) | 3.39 (7.30) |
+| 2,048 | 4.01 (4.00–4.05) | 4.65 (4.33–4.71) | 0.30 (0.29–0.31) | 2.17 (2.13–2.24) |
+| 65,536 | 4.00 (3.97–4.01) | 4.65 (4.63–4.67) | 0.29 (0.28–0.29) | 2.18 (2.12–2.20) |
+| 2,097,152 | 14.83 (13.75–15.13) | 12.62 (10.56–13.73) | 1.03 (1.03–1.05) | 2.95 (2.64–3.19) |
 | instructions | 24.02 | 28.05 | 1.34 | 8.83 |
 | bytes of code | 132 | 74 | 193 | 386 |
 
@@ -33,7 +33,7 @@ fn count_bits(xs: List<u64>) → u64 {
 }
 
 // The answer is how many bits are set in all the words, if that fits in a word.
-theorem count_bits_adds(xs: List<u64>, fits: xs.sum(BitVec::count_ones) < 2 ^ 64): count_bits(xs).toNat() == xs.sum(BitVec::count_ones) {
+theorem count_bits_adds(xs: List<u64>, fits: Fits<u64>(xs.sum(BitVec::count_ones))): count_bits(xs).toNat() == xs.sum(BitVec::count_ones) {
     apply Loop::each_rule(count_bits::loop, Refl(), λ rest total => rest.sum(BitVec::count_ones) + total.toNat() == xs.sum(BitVec::count_ones), start = by omega);
     ?keeps := λ x rest total before => {
         have here: x.popcount().toNat() == x.count_ones() := BitVec::popcount_toNat(x);

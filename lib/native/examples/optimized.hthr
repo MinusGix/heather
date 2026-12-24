@@ -12,6 +12,7 @@ import self::choosing;
 import self::crc32;
 import self::division;
 import self::guessing;
+import self::cases;
 import self::loops;
 import self::many;
 import self::proved;
@@ -310,6 +311,53 @@ namespace Native {
         theorem count_below_tests: (before(compares, count_below::native), after(compares, count_below::native)) == ((0, 4), (0, 2)) { Refl() }
 
         theorem every_sixteenth_tests: (before(compares, every_sixteenth::native), after(compares, every_sixteenth::native)) == ((0, 2), (1, 1)) { Refl() }
+
+        // ## One word against many numbers
+        fn larger(a, b: Nat) → Nat { if leb(a, b) { b } else { a } }
+
+        // The jumps on tests that one way through the code can meet.
+        fn most_tests(outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Nat {
+            match c {
+                set(_, _, _, _, _) with (rest) => rest,
+                branch(_, _, _, _, _) with (yes, no) => larger(yes, no) + 1,
+                block(_, _, _, _, _) with (first, rest) => first + rest,
+                repeat(_, _, _, _, _) with (body) => body,
+                _ => 0
+            }
+        }
+
+        fn tests_before({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Nat { most_tests(_, _, n.code) }
+
+        fn tests_after({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Nat { most_tests(_, _, Optimize::improved_code(Optimize::usual_tools(usual_rules), n.routine)(n.code)) }
+
+        theorem calculate_tests: (tests_before(calculate::native), tests_after(calculate::native)) == (9, 4) { Refl() }
+
+        theorem three_tests: (tests_before(three::native), tests_after(three::native)) == (3, 2) { Refl() }
+
+        fn is_equal(o: Op) → Bool {
+            match o {
+                compare(k, _) => match k {
+                    equal => true,
+                    _ => false
+                },
+                _ => false
+            }
+        }
+
+        // The `==` that one way through the code can meet.
+        fn most_equal(outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Nat {
+            match c {
+                set(_, _, o, _, _) with (rest) => if is_equal(o) { rest + 1 } else { rest },
+                branch(_, _, _, _, _) with (yes, no) => larger(yes, no),
+                block(_, _, _, _, _) with (first, rest) => first + rest,
+                repeat(_, _, _, _, _) with (body) => body,
+                _ => 0
+            }
+        }
+
+        theorem word_end_equal: (most_equal(_, _, (word_end::native).code), most_equal(_, _, Optimize::improved_code(Optimize::usual_tools(usual_rules), (word_end::native).routine)((word_end::native).code))) == (8, 4) { chain(Refl(), Refl()) }
+
+        theorem sparse_tests: tests_after(sparse::native) == 4 { Refl() }
 
         // ## Bits that change places
         theorem turned_less: (before(work, turned::native), after(work, turned::native)) == ((3, 0), (1, 0)) { Refl() }

@@ -1,20 +1,20 @@
 # add_big: a carry from one word to the next
 
-2026-12-24 18:23 UTC, commit c1fe25bd7  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 20:42 UTC, commit 54044eeb5 with changes  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 As fast as gcc, and the carry comes without a jump. gcc has four instructions fewer, and that costs nothing here, since each word waits for the carry of the last. This is the second form, with a buffer for the sum. The first gives back three words, and C can receive two.
 
-Cycles for one word: the best round, and the worst in brackets.
+Cycles for one word: the middle of four places for the code, and from the best to the worst place in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 1,024 | 4.10 (4.11) | 4.10 (4.10) | 4.09 (4.10) | 3.59 (3.60) |
-| 65,536 | 3.92 (4.03) | 4.00 (4.04) | 4.00 (4.01) | 3.53 (3.62) |
-| 1,048,576 | 4.57 (4.68) | 5.65 (18.32) | 5.59 (18.04) | 3.96 (4.00) |
+| 1,024 | 3.99 (3.88–4.07) | 3.91 (3.69–4.09) | 3.97 (3.80–4.09) | 3.55 (3.38–3.59) |
+| 65,536 | 4.00 (3.69–4.06) | 3.88 (3.78–3.96) | 3.87 (3.59–4.00) | 3.42 (3.02–3.50) |
+| 1,048,576 | 4.43 (4.24–4.56) | 4.13 (4.01–4.41) | 4.22 (4.19–4.24) | 3.65 (3.50–3.72) |
 | instructions | 16.29 | 12.02 | 12.02 | 5.05 |
-| bytes of code | 494 | 67 | 67 | 91 |
+| bytes of code | 530 | 67 | 67 | 91 |
 
 The compiler refuses `add_big`:
 
@@ -84,32 +84,68 @@ uint64_t add_big(uint64_t *restrict xs, const uint64_t *restrict ys, size_t n) {
 In front of each instruction is how often it runs for one word. A dot stands for a few times in all, and nothing for never.
 
 ```
-Heather                                    gcc -O2
-L1:                                               ·  test rdx,rdx
-       ·  sub rsp,0x8                             ·  je L2
-       ·  mov eax,0x0                             ·  xor r8d,r8d
-       ·  mov r9d,0x0                             ·  xor eax,eax
-       ·  mov QWORD PTR [rsp],r15                 ·  nop WORD PTR [rax+rax*1+0x0]
-       ·  cmp rax,rcx                      L1:
-       ·  jae L3                               1.00  mov rcx,QWORD PTR [rsi+r8*8]
-L2:                                            1.00  xor r9d,r9d
-    1.00  mov r10,QWORD PTR [rdx+rax*8]        1.00  add rcx,QWORD PTR [rdi+r8*8]
-    1.00  mov r11,QWORD PTR [r8+rax*8]         1.00  setb r9b
-    1.00  add r10,r11                          1.00  add rcx,rax
-    1.00  add r9,r10                           1.00  setb al
-    1.00  mov QWORD PTR [rdi+rax*8],r9         1.00  mov QWORD PTR [rdi+r8*8],rcx
-    1.00  mov r15d,0x0                         1.00  add r8,0x1
-    1.00  cmp r10,r11                          1.00  movzx eax,al
-    1.00  setb r15b                            1.00  or rax,r9
-    1.00  mov r11d,0x0                         1.00  cmp rdx,r8
-    1.00  cmp r9,r10                           1.00  jne L1
-    1.00  setb r11b                               ·  ret
-    1.00  or r15,r11                                 nop DWORD PTR [rax+0x0]
-    1.00  add rax,0x1                      L2:
-    1.00  mov r9,r15                                 xor eax,eax
-    1.00  cmp rax,rcx                                ret
-    1.00  jb L2                                      cs nop WORD PTR [rax+rax*1+0x0]
-L3:                                                  nop DWORD PTR [rax]
+Heather                                      gcc -O2
+          int3                                      ·  test rdx,rdx
+          int3                                      ·  je L2
+          int3                                      ·  xor r8d,r8d
+          int3                                      ·  xor eax,eax
+          int3                                      ·  nop WORD PTR [rax+rax*1+0x0]
+          int3                               L1:
+          int3                                   1.00  mov rcx,QWORD PTR [rsi+r8*8]
+          int3                                   1.00  xor r9d,r9d
+          int3                                   1.00  add rcx,QWORD PTR [rdi+r8*8]
+          int3                                   1.00  setb r9b
+          int3                                   1.00  add rcx,rax
+          int3                                   1.00  setb al
+          int3                                   1.00  mov QWORD PTR [rdi+r8*8],rcx
+          int3                                   1.00  add r8,0x1
+          int3                                   1.00  movzx eax,al
+          int3                                   1.00  or rax,r9
+          int3                                   1.00  cmp rdx,r8
+          int3                                   1.00  jne L1
+          int3                                      ·  ret
+          int3                                         nop DWORD PTR [rax+0x0]
+          int3                               L2:
+          int3                                         xor eax,eax
+          int3                                         ret
+          int3                                         cs nop WORD PTR [rax+rax*1+0x0]
+          int3                                         nop DWORD PTR [rax]
+          int3
+          int3
+          int3
+          int3
+          int3
+          int3
+          int3
+          int3
+          int3
+          int3
+          int3
+L1:
+       ·  sub rsp,0x8
+       ·  mov eax,0x0
+       ·  mov r9d,0x0
+       ·  mov QWORD PTR [rsp],r15
+       ·  cmp rax,rcx
+       ·  jae L3
+L2:
+    1.00  mov r10,QWORD PTR [rdx+rax*8]
+    1.00  mov r11,QWORD PTR [r8+rax*8]
+    1.00  add r10,r11
+    1.00  add r9,r10
+    1.00  mov QWORD PTR [rdi+rax*8],r9
+    1.00  mov r15d,0x0
+    1.00  cmp r10,r11
+    1.00  setb r15b
+    1.00  mov r11d,0x0
+    1.00  cmp r9,r10
+    1.00  setb r11b
+    1.00  or r15,r11
+    1.00  add rax,0x1
+    1.00  mov r9,r15
+    1.00  cmp rax,rcx
+    1.00  jb L2
+L3:
        ·  cmp rax,rcx
        ·  ja L4
        ·  mov QWORD PTR [rdi+rax*8],r9
@@ -229,7 +265,8 @@ L17:
        ·  cmp eax,0x0
        ·  jne L1
           ud2
-          xchg ax,ax
+          cs nop WORD PTR [rax+rax*1+0x0]
+          nop DWORD PTR [rax+0x0]
 ```
 
 `instructions` in bench/programs.toml is 16.29 for this machine code.

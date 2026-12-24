@@ -667,7 +667,7 @@ It is the reader's file, so its session builds it. It should also write down the
 2. If several rules fit, the one with the most conditions is taken, since it knows more. `diagonal` is better than `upper triangular` that way only if its rule asks for more, so a library can also write `rule(before = mul_triangular) theorem …`.
 3. If neither decides, the last one that is declared is taken, and the report says so, with the names of both: that two rules fit equally well is for a person to settle.
 
-When both sides have a proved bound, that comes first (question 306).
+When both sides have a proved bound, that comes first (question 309).
 
 **Where it ends:** a rule isn't tried on the code that it gave itself, or `A * B * C` could be turned around forever. And a rule for a function needs `=`. For matrices this waits for [one type kept as it is in memory](../library/matrices-design.md#one-type-kept-as-it-is-in-memory).
 
@@ -1009,6 +1009,34 @@ In the race's `parse_decimal`, `total < K || total == K && d < 6` took 15 of 26 
 So a jump mostly wins a little, and more the more `b` costs. It loses a lot in the last row, where nobody can guess `a`, though the whole test is easy to guess. For a dear `b` such data gets slower with this rule: 5 cycles for a word here. An example is "a lower case letter, or in this
 table" on ordinary text. The program doesn't show it, so the programmer has to say it, with [`Native::unguessable`](#a-choice-in-place-of-a-jump) on `a`. Then both are computed. In the race, no program gets slower. With 1 in place of 3 no program of the five that test most would change either, so the race doesn't decide between the two.
 
+### One word against many numbers
+
+```rust
+if what == 0 { … } else if what == 1 { … } … else if what == 8 { … } else { … }
+```
+
+asks up to nine times. The optimizer asks `what < 5` first, and so on in each half, so at most four times ([cases.hthr](../../lib/native/examples/cases.hthr)).
+
+**The plan only adds questions.** `x < 5` is asked although the program never does, and *all* that follows is written for each answer. That is always right, and it is the theorem that splits a loop on a test (`split_on_ends`). In each half the graph knows how large `x` is, so every `x == 7` on the wrong side is `false` and its arm is gone. So nothing about trees had to be proved, or
+about chains, and the [plan](../../lib/native/optimize/planner.hthr) may be wrong without harm.
+
+What the plan looks at, from the inside out: which numbers a test asks a word for (`==`, `!=`, and any `&&` and `||` of these on the same word), and how large the part is that several numbers can reach, such as the last `else`. The rules:
+
+1. **Four tests in a row, each with a jump, become a tree.** The order of the source is lost by this. It can matter, if somebody wrote the most frequent case first. The compiler doesn't know that.
+2. **Six numbers or more in one test,** as in `b == 32 || b == 10 || …`, are computed without a jump. One question for each four of them comes first. It is mostly easy to guess: nearly all bytes of a text are on one side.
+3. **The part that several numbers can reach may be written again up to 8 operations in all.** Between 0, 1, 2, 3 there is no room for another number, so there the last `else` is written once. In `10, 20, 30, 40` it would be written five times.
+   If one test has a large side, that side gets a label, and the questions stand in front of the test.
+4. **At most 15 questions**, since the kernel goes through all of it for the proof.
+
+Cycles for a step of `interpreter` in the race, and for a byte of `json_scan`, with data in the first cache:
+
+| | in a row | a tree by hand | the compiler's tree | `gcc -O2` |
+| --- | --: | --: | --: | --: |
+| `interpreter`, ten cases | 10.3 | 7.8 | 7.5 | 7.2 |
+| `json_scan`, two tests for six and eight numbers | 6.5 | 5.0 | 4.6 | 2.9 |
+
+*Not done:* a large `else` between numbers that are far apart. It needs a label that the walk puts before the whole chain. The numbers 4, 6 and 4 were chosen from these two programs, and wait for the model of a processor.
+
 ### Labels
 
 In the intermediate language `a && b` is a block that gives back a bit, and a branch on it. The walk copies a small part behind a label to each jump that leads there. Where the jump
@@ -1202,11 +1230,11 @@ of a word, the tests that it is in and whose answer is known say what follows fo
 
 **A part of a test that is the same in each round** is tested once, before the loop. In `16 <= n && i <= n - 16` that is the first part.
 
-**What the first round is certain to do** is known before the loop. Whoever comes to a loop does the operations at the start of its body, up to the first test. So each of them is allowed for the values that the loop starts with, and the graph hears that before the loop, without any code (`told_by_first` in [walk.hthr](../../lib/native/optimize/walk.hthr)).
+**What the first round is certain to do** is known before the loop. Whoever comes to a loop does the operations at the start of its body, up to the first test. So each of them is allowed for the values that the loop starts with, and the graph hears that before the loop, without any code (`told_by_first` in [walk.hthr](../../lib/native/optimize/walk.hthr)). It hears it only where an operation with a condition would go before the loop, since each fact costs work wherever its values are used.
 The library's loops with lanes need this. They ask for `len(xs)` in each round, and a length is only allowed if a word holds it. Now it is asked for once, before the loop, and what is computed from it goes there too: `len(xs) - 16`, and the test `16 <= len(xs)`, on which the loop is split. So a list that is shorter than a block costs one comparison. *Only lengths are written
 before the loop by this.* A load from there would be right as well, but a store may come before it in the round.
 
-*What it costs:* a look through the body for each candidate that is known before the loop. In this look, loops inside don't try guesses of their own, so the work grows with the depth of the loops and doesn't double with each.
+*What it costs:* a look through the body for each candidate that is known before the loop. In this look, loops inside don't try guesses of their own, so the work grows with the depth of the loops and doesn't double with each. A guess is refuted by a jump to the next round that doesn't know it, and the look begins at the end of the body, where most of these are. For `json_scan` that took a quarter off the whole proof.
 
 *What it doesn't find:* a fact that no test in the loop says, and two facts of which each needs the other.
 
@@ -2718,7 +2746,7 @@ Mine first where I have a preference.
 
 305. **How does a programmer say that nobody can guess a test?** *Built as recommended,* `if Native::unguessable(xs[m] < c) { … }`: see [a choice in place of a jump](#a-choice-in-place-of-a-jump). Minus agreed on 24 December 2026, and wants the compiler to find
     this out by itself as well, [from a model of the processor](../../issues/optimizer-infers-from-a-processor-model.md).
-306. **Two rules for a whole function fit. Which is taken?** For a diagonal matrix, the rules for triangular ones fit too. *Built like this once the reader has such rules* (agreed on 24 December 2026): the one with the most conditions, then what a library says with `before`, then the last one declared, and the report names both ([section 9](#rules-on-whole-functions)). The costs decide first as soon as both sides have a
+309. **Two rules for a whole function fit. Which is taken?** For a diagonal matrix, the rules for triangular ones fit too. *Built like this once the reader has such rules* (agreed on 24 December 2026): the one with the most conditions, then what a library says with `before`, then the last one declared, and the report names both ([section 9](#rules-on-whole-functions)). The costs decide first as soon as both sides have a
     proved bound: the cost of a round alone would choose the walk over the binary search.
 
 Settled on 2026-12-22: no new kind of `fn` for asking for code, loops nest, the encoder's proof is ported, e-graphs from the start,

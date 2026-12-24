@@ -1,18 +1,18 @@
 # sum: one loop and one running total
 
-2026-12-24 18:23 UTC, commit c1fe25bd7  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 20:42 UTC, commit 54044eeb5 with changes  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 The same loop as gcc's, instruction for instruction. gcc's vectors bring another 2.5 times.
 
-Cycles for one word: the best round, and the worst in brackets.
+Cycles for one word: the middle of four places for the code, and from the best to the worst place in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 0.99 (1.02) | 1.02 (1.02) | 0.40 (0.40) | 0.38 (0.38) |
-| 131,072 | 1.00 (1.02) | 1.00 (1.00) | 0.37 (0.38) | 0.35 (0.35) |
-| 4,194,304 | 1.21 (1.22) | 1.17 (1.24) | 0.53 (0.66) | 0.85 (0.88) |
+| 4,096 | 1.00 (0.94–1.02) | 1.01 (0.98–1.02) | 0.39 (0.37–0.40) | 0.37 (0.36–0.38) |
+| 131,072 | 1.00 (1.00–1.00) | 1.00 (0.98–1.00) | 0.37 (0.34–0.38) | 0.35 (0.35–0.35) |
+| 4,194,304 | 1.09 (1.07–1.12) | 1.07 (1.02–1.08) | 0.52 (0.49–0.52) | 0.54 (0.53–0.55) |
 | instructions | 5.02 | 5.02 | 1.23 | 2.32 |
 | bytes of code | 42 | 35 | 297 | 119 |
 
@@ -32,7 +32,7 @@ fn sum(xs: List<u32>) → u64 {
 }
 
 // The answer is the sum of the numbers, if that fits in a word.
-theorem sum_adds(xs: List<u32>, fits: xs.sum(BitVec::toNat) < 2 ^ 64): sum(xs).toNat() == xs.sum(BitVec::toNat) {
+theorem sum_adds(xs: List<u32>, fits: Fits<u64>(xs.sum(BitVec::toNat))): sum(xs).toNat() == xs.sum(BitVec::toNat) {
     apply Loop::each_rule(sum::loop, Refl(), λ rest total => rest.sum(BitVec::toNat) + total.toNat() == xs.sum(BitVec::toNat), start = by omega);
     ?keeps := λ x rest total before => {
         have next: (total + x.resize(64)).toNat() == total.toNat() + x.toNat() := by omega;

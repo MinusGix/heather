@@ -1,20 +1,20 @@
 # xor_into: two buffers, and a store in each round
 
-2026-12-24 18:23 UTC, commit c1fe25bd7  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 20:42 UTC, commit 54044eeb5 with changes  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-64 bytes in a round, with the library's loop for writing. gcc has one byte in a round at `-O2`. With `-O3` and AVX2 it is faster by a half while everything is in the cache, and rustc is as fast as Heather. That the two buffers have nothing in common is tested at the start, where C and Rust trust the caller. **This was written for older machine code, with 0.51 instructions.**
+64 bytes in a round, with the library's loop for writing. gcc has one byte in a round at `-O2`. With `-O3` and AVX2 it is faster by a half while everything is in the cache, and rustc is as fast as Heather. That the two buffers have nothing in common is tested at the start, where C and Rust trust the caller. **This was written for older machine code, with 0.49 instructions.**
 
-Cycles for one byte: the best round, and the worst in brackets.
+Cycles for one byte: the middle of four places for the code, and from the best to the worst place in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 0.06 (0.06) | 1.13 (1.13) | 0.04 (0.04) | 0.06 (0.06) |
-| 524,288 | 0.09 (0.09) | 1.12 (1.12) | 0.07 (0.07) | 0.09 (0.09) |
-| 16,777,216 | 0.24 (0.27) | 2.22 (2.60) | 0.25 (0.28) | 0.25 (0.28) |
-| instructions | 0.49 | 5.02 | 0.24 | 0.39 |
-| bytes of code | 330 | 33 | 447 | 147 |
+| 16,384 | 0.05 (0.05–0.05) | 1.11 (1.09–1.12) | 0.04 (0.04–0.04) | 0.06 (0.06–0.06) |
+| 524,288 | 0.09 (0.09–0.09) | 1.12 (1.12–1.13) | 0.07 (0.07–0.07) | 0.09 (0.08–0.09) |
+| 16,777,216 | 0.27 (0.26–0.27) | 1.99 (1.89–2.16) | 0.27 (0.26–0.27) | 0.27 (0.26–0.27) |
+| instructions | 0.46 | 5.02 | 0.24 | 0.39 |
+| bytes of code | 326 | 33 | 447 | 147 |
 
 ## Heather
 
@@ -62,13 +62,13 @@ In front of each instruction is how often it runs for one byte. A dot stands for
 ```
 Heather                                               gcc -O2
 L1:                                                          ·  test rdx,rdx
-       ·  lea rax,[r8-0x40]                                  ·  je L2
-       ·  mov ecx,0x0                                        ·  xor eax,eax
-       ·  cmp r8,0x40                                        ·  nop WORD PTR [rax+rax*1+0x0]
-       ·  jb L4                                       L1:
-L2:                                                       1.00  movzx ecx,BYTE PTR [rsi+rax*1]
-    0.02  cmp rcx,rax                                     1.00  xor BYTE PTR [rdi+rax*1],cl
-    0.02  ja L3                                           1.00  add rax,0x1
+       ·  cmp r8,0x40                                        ·  je L2
+       ·  jb L4                                              ·  xor eax,eax
+       ·  lea rax,[r8-0x40]                                  ·  nop WORD PTR [rax+rax*1+0x0]
+       ·  mov ecx,0x0                                 L1:
+       ·  cmp rcx,rax                                     1.00  movzx ecx,BYTE PTR [rsi+rax*1]
+       ·  ja L3                                           1.00  xor BYTE PTR [rdi+rax*1],cl
+L2:                                                       1.00  add rax,0x1
     0.02  movdqu xmm0,XMMWORD PTR [rdi+rcx*1]             1.00  cmp rdx,rax
     0.02  movdqu xmm1,XMMWORD PTR [rdi+rcx*1+0x10]        1.00  jne L1
     0.02  movdqu xmm2,XMMWORD PTR [rdi+rcx*1+0x20]    L2:
@@ -86,15 +86,14 @@ L2:                                                       1.00  movzx ecx,BYTE P
     0.02  movdqu XMMWORD PTR [rdi+rcx*1+0x20],xmm2
     0.02  movdqu XMMWORD PTR [rdi+rcx*1+0x30],xmm3
     0.02  add rcx,0x40
-    0.02  cmp r8,0x40
-    0.02  jae L2
-          jmp L4
+    0.02  cmp rcx,rax
+    0.02  jbe L2
 L3:
        ·  mov rax,rcx
        ·  mov rcx,rdi
        ·  jmp L5
 L4:
-          mov rax,rcx
+          mov eax,0x0
           mov rcx,rdi
 L5:
        ·  cmp rax,r8
@@ -152,7 +151,7 @@ L13:
        ·  cmp eax,0x0
        ·  jne L1
           ud2
-          nop WORD PTR [rax+rax*1+0x0]
+          cs nop WORD PTR [rax+rax*1+0x0]
 ```
 
-`instructions` in bench/programs.toml is 0.49 for this machine code.
+`instructions` in bench/programs.toml is 0.46 for this machine code.

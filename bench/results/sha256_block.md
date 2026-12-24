@@ -1,20 +1,20 @@
 # sha256_block: eight values that change places, rotations, and too few registers
 
-2026-12-24 18:23 UTC, commit c1fe25bd7  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 20:42 UTC, commit 54044eeb5 with changes  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 All words of a round are in registers, and the six that wait for the end are saved once before it. A rotation is one instruction, as with gcc. The round itself is one loop. The constants come from the caller, and could be a table now.
 
-Cycles for one byte: the best round, and the worst in brackets.
+Cycles for one byte: the middle of four places for the code, and from the best to the worst place in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 256 | 13.16 (13.25) | 11.48 (11.49) | 11.83 (11.83) | 12.71 (12.72) |
-| 8,192 | 13.67 (13.85) | 11.35 (11.90) | 12.00 (12.19) | 13.18 (13.35) |
-| 262,144 | 13.97 (14.08) | 12.10 (12.29) | 12.35 (12.43) | 13.85 (14.03) |
-| instructions | 70.19 | 61.50 | 50.38 | 62.38 |
-| bytes of code | 1112 | 568 | 527 | 493 |
+| 256 | 13.23 (12.24–13.53) | 11.47 (11.18–12.91) | 11.83 (11.82–11.96) | 12.56 (12.40–12.60) |
+| 8,192 | 13.82 (13.73–14.04) | 11.64 (11.61–14.28) | 12.04 (11.96–12.31) | 13.03 (12.79–13.19) |
+| 262,144 | 14.03 (13.94–14.40) | 12.32 (11.90–16.31) | 12.37 (12.29–15.61) | 13.59 (13.13–13.75) |
+| instructions | 70.19 | 61.50 | 50.19 | 62.38 |
+| bytes of code | 1112 | 568 | 479 | 493 |
 
 ## Heather
 
