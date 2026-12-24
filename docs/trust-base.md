@@ -222,7 +222,8 @@ the same thing depends on how you built it.
 
 | Build | What connects the proof to the machine code |
 | --- | --- |
-| `heather build` | **Nothing proved.** You trust Heather's C generator, your C compiler and the linker. |
+| `heather build`, functions on machine words and buffers | A kernel-checked proof about the exact object file. [What it rests on](#object-files). |
+| `heather build`, functions on `Nat` | **Nothing proved**, and the output says so. You trust Heather's C generator, your C compiler and the linker. |
 | `heather build --owned` | A kernel-checked proof about the exact bytes, for 16 built-in functions only. |
 
 The `--owned` proofs still rest on these:
@@ -240,9 +241,31 @@ The previous toolchain had a proved optimizing compiler. It's archived under the
 [plan to rebuild it](native/compiler-design.md) replaces the hand-written instruction
 meanings with [Rattle's model of the processor](native/rattle-x86-port.md).
 
+### Object files
+
+`heather build` runs a compiler that is written and proved in Heather, and the kernel checks each file that it
+writes. The theorem (`Elf::Exported` in [`lib/native/object`](../lib/native/object/exported.hthr)) says: whoever
+links and loads this file, and calls the address of the name with the arguments in place, gets what the Heather
+function returns. It uses no axioms. It rests on what the [next section](#proofs-about-machine-code-in-libx86thread) says about the
+processor and the system, and on these:
+
+- **The linker and the loader follow the format** (`Elf::Linked`). Our description of it is
+  [`Elf::read`](../lib/native/object/format.hthr). They put the code section in memory unchanged, in the lower half of the
+  addresses, where the program may run it, and a symbol's address is where its section starts plus the symbol's value.
+  Nothing is assumed about a file that `Elf::read` refuses. That these assumptions *can* hold for every file that we
+  write is proved (`can_be_linked`). That your linker meets them is not. Four of them were tried.
+- **The caller follows the C convention of Linux**, and meets the function's preconditions, which C can't check:
+  buffers that are as long as it says, a buffer that is changed and overlaps no other, and what the header lists.
+- **The header fits the code.** It is written by Rust code that nobody proved, and tested with C programs.
+- **The command says what it did.** Rust code states the theorem and writes the bytes that it names. With
+  `--proof` you can read the theorem, check it again, and compare its bytes with the file.
+
+A test links the four functions `sum`, `memchr`, `memcmp` and `lower_bound` into C programs in three ways and compares their answers with
+plain C. It is there to check these assumptions.
+
 ### Proofs about machine code in `lib/x86/Thread`
 
-These are for the compiler that's being built. `heather build` doesn't use them yet.
+The compiler's theorem is built on these.
 They prove what given bytes do on Rattle's full model, in every run that meets the
 assumptions. They use no axioms. They rest on:
 
@@ -268,7 +291,7 @@ run meets all of them. [In detail](native/compiler-design.md#11-the-machine-unde
 
 ## Known gaps, most important first
 
-1. Ordinary compiled programs have no proof connecting them to their source.
+1. Compiled functions on `Nat`, and whole programs, have no proof connecting them to their source. Functions on machine words do.
 2. Data types aren't covered by the consistency proof.
 3. Neither Rust kernel is proved to follow the rules.
 4. Nothing shows you the exact statement the kernel checked.

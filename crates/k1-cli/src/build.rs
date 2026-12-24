@@ -217,10 +217,11 @@ fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], ou
     }
     let checked = workspace.build(&files)?;
     let mut uses = Vec::new();
-    for Export { entry, name, .. } in exports {
+    for Export { entry, name, refuse, .. } in exports {
         let entry = entry.canonicalize().map_err(|e| format!("{}: {e}", entry.display()))?;
-        let module = files.iter().find(|f| f.path == entry).ok_or("expected entry file")?.name.as_str();
-        uses.push(Uses::of(&checked, module, name))
+        let file = files.iter().find(|f| f.path == entry).ok_or("expected entry file")?;
+        if native::is_spec(&file.text, name) { return Err(refuse(&format!("cannot compile {name}: it is a `spec fn`, which is only for proofs"))) }
+        uses.push(Uses::of(&checked, &file.name, name))
     }
     let find = |holds: fn(&Uses) -> bool| uses.iter().position(|u| u.as_ref().is_some_and(holds));
     let numbers = find(|u| u.numbers);

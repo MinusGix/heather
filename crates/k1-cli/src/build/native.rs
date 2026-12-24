@@ -5,6 +5,7 @@
 use super::*;
 use heather_k1::{Decl, Fuel};
 use heather_k1_modules::{Build, Elaborated};
+use heather_syntax_v2::{Ast, DeclId, Item, Surface, parse_file};
 
 /// What the compiler assumes about the processor.
 const TARGET: &str = "Compiling for x86-64 (x86-64-v1), which every 64-bit x86 processor since 2003 can run.";
@@ -208,10 +209,8 @@ fn shape(trial: &Elaborated<'_>, body: &Expr) -> Option<Shape> {
     }
 }
 
-/// The signature of a function as its source has it, and its parameters: each
-/// name, and what was written for it.
-fn source_of(source: &str, name: &str) -> Option<(String, Vec<(String, String)>)> {
-    use heather_syntax_v2::{Ast, DeclId, Item, parse_file};
+/// The declaration of a function. Its name includes its namespaces.
+fn function(ast: &Ast<'_>, name: &str) -> Option<DeclId> {
     fn find(ast: &Ast<'_>, ids: &[DeclId], scope: &str, name: &str) -> Option<DeclId> {
         ids.iter().find_map(|&id| match &ast[id].kind.item {
             Item::Namespace(n, inner) => find(ast, inner, &format!("{scope}{}::", &ast[n.kind]), name),
@@ -223,8 +222,21 @@ fn source_of(source: &str, name: &str) -> Option<(String, Vec<(String, String)>)
             _ => None,
         })
     }
+    find(ast, &ast.roots, "", name)
+}
+
+/// Whether a function is a `spec fn`. One that is called by another function
+/// isn't found: issues/spec-fn-in-compiled-code.md.
+pub(super) fn is_spec(source: &str, name: &str) -> bool {
     let ast = parse_file(source);
-    let id = find(&ast, &ast.roots, "", name)?;
+    function(&ast, name).is_some_and(|id| ast.syntax.iter().any(|s| matches!(s, Surface::Modifier(of, word) if *of == id && ast[word.kind] == "spec")))
+}
+
+/// The signature of a function as its source has it, and its parameters: each
+/// name, and what was written for it.
+fn source_of(source: &str, name: &str) -> Option<(String, Vec<(String, String)>)> {
+    let ast = parse_file(source);
+    let id = function(&ast, name)?;
     let Item::Fn(h, _, body) = &ast[id].kind.item else { return None };
     let signature = source.get(ast[id].span.start as usize..ast[*body].span.start as usize)?;
     let params = h.params.iter().map(|p| {
