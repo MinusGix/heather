@@ -174,7 +174,7 @@ fn other_forms_read_back() {
     shows("dependent", "(n: Nat): (match n as (|m: Nat| m == m) { 0 => Refl(0), Succ(m) => Refl(Succ(m)) }) == Refl()");
     shows("bytes", r#"(x: List<BitVec(8)>): b"ab\n\"" ++ x == b"\\x""#);
     shows("conditions", "(n: Nat, m: Nat, x: Bool): (if n != m && !(x || n <= m) { 1 } else if x { 2 } else { 3 }) == 0");
-    shows("changed", "(x: Counter): x with { log = Cons(1, x.log) } == x");
+    shows("changed", "(x: Counter): x with { log = [1, ..x.log] } == x");
     shows("changed_type", "(x: Nat × Nat): (x.fst, true) == (x.fst, false)");
     shows("functions", ": (|n: Nat, m: Nat| n - m - (n - 1)) == (|n, m| n * (m + 1) * 2)");
     shows("words", "(x: u64, y: u64, n: Nat): x + y * 3 - x / y % 7 == (x & y | x ⊕ 12) << n >> y");
@@ -182,7 +182,7 @@ fn other_forms_read_back() {
     shows("word_orders", "(x: u32, y: u32, h: x < y, h1: 5 <= x, h2: 7 < y): (if x < y && !(y <= 9) { x } else { 1 }) == y");
     shows("of_numbers", "(n: Nat, m: Nat): n / 3 + n % m == 2");
     shows("element", "(x: List<u8>, n: Nat, h: n < len(x), h1: x[n] == 7): x[n] + x[n] == x[n]");
-    shows("element_of_word", "(x: List<List<Nat>>, y: u64, h: y.toNat() < len(x), n: Nat, h1: n < len(x[y])): x[y] == Nil");
+    shows("element_of_word", "(x: List<List<Nat>>, y: u64, h: y.toNat() < len(x), n: Nat, h1: n < len(x[y])): x[y] == []");
     // Any proof does, so it isn't shown.
     shows("element_by_name", "(x: List<Nat>, n: Nat, h: n < len(x)): x[n] == 7");
     shows("element_twice", "(x: List<Nat>, n: Nat, h: n < len(x), h1: n < len(x)): x[n] == x[n]");

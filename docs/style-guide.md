@@ -117,7 +117,8 @@ missing, and where each piece stands.
   about: `xs.window(1, 3)`.
 - A lemma stands in the file of what it is about, not where it was first needed.
 - An operation that is a parameter is written `⋄`: `op as ⋄: A → A → A`
-  ([[symbol-on-a-parameter]], not built yet).
+  ([[symbol-on-a-parameter]]).
+- Write `↑n` for the step to a larger number type, not `OfNat(n)`, `ofInt(i)`, `K.of_nat(n)` or `Mod::of_nat(n)`.
 - A comment is for a reader who doesn't know the file. Say what a theorem means in
   the world, and what it doesn't say, such as that RSA gives the message back, and
   not that nobody else can read it.

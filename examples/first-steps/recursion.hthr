@@ -16,13 +16,13 @@ theorem tally_stop(i, s: Nat, h: ¬(0 < i)): tally(i, s) == s {
 }
 
 // The measure can be about a type parameter's data.
-fn count<A>(xs: List<A>) → Nat { match xs { Nil => 0, Cons(_, rest) with (n) => n + 1 } }
+fn count<A>(xs: List<A>) → Nat { match xs { [] => 0, [_, ..rest] with (n) => n + 1 } }
 fn in_pairs<A>(xs: List<A>) → List<Pair<A, A>> decreases count(xs) {
-    match xs { Cons(a, Cons(b, rest)) => Cons((a, b), in_pairs(rest)), _ => Nil }
+    match xs { [a, b, ..rest] => [(a, b), ..in_pairs(rest)], _ => [] }
 }
 theorem in_pairs_two<A>(a, b: A, rest: List<A>):
-    in_pairs(Cons(a, Cons(b, rest))) == Cons((a, b), in_pairs(rest)) {
-    in_pairs_eq(Cons(a, Cons(b, rest)))
+    in_pairs([a, b, ..rest]) == [(a, b), ..in_pairs(rest)] {
+    in_pairs_eq([a, b, ..rest])
 }
 // A call can be at another type.
 fn doubled<A>(n: Nat, a: A) → Nat decreases n {

@@ -1,7 +1,5 @@
 // Order embeddings preserve and reflect comparisons. The operations and map
 // are parameters so the laws can be applied at their original types.
-class Cast<A, B>(map: A → B) {}
-
 struct OrderedRingHom<A, B>(map: A → B, same_a: A → A → Sort, lt_a: A → A → Sort, le_a: A → A → Sort, add_a: A → A → A, mul_a: A → A → A, neg_a: A → A, zero_a: A, one_a: A, same_b: B → B → Sort, lt_b: B → B → Sort, le_b: B → B → Sort, add_b: B → B → B, mul_b: B → B → B, neg_b: B → B, zero_b: B, one_b: B) {
     map_respects: ∀ x, y: A, same_a(x, y) → same_b(map(x), map(y)),
     map_zero: same_b(map(zero_a), zero_b),
