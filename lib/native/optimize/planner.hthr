@@ -85,6 +85,7 @@ namespace Native {
                 unary(_, _) => true,
                 shift(_, _) => true,
                 divide(_, _) => true,
+                high_product => true,
                 resize(_, _) => true,
                 signed_resize(_, _) => true,
                 flag(_) => true,
@@ -446,6 +447,7 @@ namespace Native {
                     unary(_, _) => ih + 1,
                     shift(_, _) => ih + 1,
                     divide(_, _) => ih + 1,
+                    high_product => ih + 1,
                     data(_, _) => ih + 1,
                     _ => ih
                 }

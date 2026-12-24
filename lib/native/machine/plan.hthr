@@ -386,9 +386,8 @@ namespace Native {
         }
     }
 
-    // The number goes to register 0, and what it is divided by stays out of registers 0
-    // and 2.
-    fn ready_to_divide(up: Nat, x, y: Arg, hs: Know(), later: Needs()) → Ready {
+    // One operand goes to register 0, and the other one stays out of registers 0 and 2.
+    fn ready_to_pair(up: Nat, x, y: Arg, hs: Know(), later: Needs()) → Ready {
         let needs := arg_needs([x, y], later);
         let by_ := match find_first(places(hs, y), λ p => Bool::not(within(p, [0, 2]))) {
             Some(p) => Moved::mk(Nil, hs, p),
@@ -709,7 +708,7 @@ namespace Native {
                 def(_, o) => op_args(o),
                 moves(ms) => map(ms, λ m => m.snd),
                 store(_, a, v) => Cons(v, at_args(a)),
-                divide(_, _, _, _, x, y) => [x, y]
+                pair(_, _, _, x, y) => [x, y]
             }
         }
     }
@@ -835,12 +834,12 @@ namespace Native {
                                 })
                             })
                         },
-                        divide(rest, _, _, d, x, y) => {
+                        pair(_, rest, d, x, y) => {
                             let later := without(r.needs, d);
                             before(r, arg_needs([x, y], later), 2, λ ends => {
                                 let m := r.given_(ends);
                                 Made_::mk(λ k => or_else(m.hints(k), way(owns(x, k), Some(0), None)), λ hs => {
-                                    let z := ready_to_divide(up, x, y, hs, later);
+                                    let z := ready_to_pair(up, x, y, hs, later);
                                     Plan::run(z.cs, z.xs, 0, m.plan(only(Cons((way(rest, 2, 0), Arg::at_(d)), renewed(dropped(z.hs, way(rest, 0, 2)), d, way(rest, 2, 0))), r.needs)))
                                 })
                             })

@@ -12,7 +12,7 @@
 asks = "One loop and one running total"
 item = "word"
 forms = ["sum"]
-why = """The same loop as gcc's, with two instructions more: a jump back, and one that clears the upper half of a word that is clear already. gcc's vectors bring another 2.5 times."""
+why = """The same loop as gcc's, instruction for instruction. gcc's vectors bring another 2.5 times."""
 code = "a196f17f4facb8f9"
 
 [dot]
@@ -116,7 +116,7 @@ code = "56f515446b33d209"
 asks = "A swap that happens half of the time"
 item = "word"
 forms = ["bubble_pass", "bubble_pass_always"]
-why = """The stores are behind an `if`, as in C, and a round has three instructions more than gcc's: two moves of the index, and a jump back. gcc addresses the words with a pointer, and then this processor hands a stored word to the next load without delay."""
+why = """The stores are behind an `if`, as in C, and a round has two instructions more than gcc's: a move of the index on each way, and a jump over one of them. gcc addresses the words with a pointer, and then this processor hands a stored word to the next load without delay."""
 code = "57592f557274b730"
 
 [insertion_sort]

@@ -261,7 +261,7 @@ namespace Native {
         }
     }
 
-    fn division(k: Divide, wide: Bool, d: Nat, x, y: Arg) → WordIns { WordIns::divide(takes_rest(k), sign_of(k), wide, d, x, y) }
+    fn division(k: Divide, wide: Bool, d: Nat, x, y: Arg) → WordIns { WordIns::pair(Paired::divide(sign_of(k), wide), takes_rest(k), d, x, y) }
 
     // Narrow words are made longer first.
     fn short_division(ok: Bool, k: Divide, from: Size32Down, x, y: Arg, n: Nat) → Chosen { Chosen::mk(ok, [WordIns::def(n, WordOp::extend(sign_of(k), from, x)), WordIns::def(n + 1, WordOp::extend(sign_of(k), from, y)), division(k, false, n + 1 + 1, Arg::at_(n), Arg::at_(n + 1))], Desc::word(Arg::at_(n + 1 + 1)), n + 1 + 1 + 1, Nil) }
@@ -328,6 +328,7 @@ namespace Native {
             compare(k, w) => just(two, Desc::asked(Ask::mk(cond_of(k), size_of(w), x, y)), n),
             shift(k, w) => word_is(two, n, shift_for(k, w, x, y)),
             divide(k, w) => divide_words(two, k, w, x, y, n),
+            high_product => Chosen::mk(two, [WordIns::pair(Paired::product, true, n, x, y)], Desc::word(Arg::at_(n)), n + 1, Nil),
             logic(k) => two_bits(k, at_(0), at_(1), n),
             invert => just(is_bit(at_(0)), invert_desc(at_(0)), n),
             known => just(true, Desc::known(true), n),

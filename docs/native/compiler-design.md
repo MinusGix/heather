@@ -1015,17 +1015,36 @@ results compared to C and all kept registers compared. There was no difference.
 `lower_bound` (a search in a sorted table) and division at every width, signed and unsigned, ran 200,000 times too, without a difference. Two routines there divide four
 and seven times and use all of the results at the end, so that words have to go to the stack.
 
-### Division, an instruction that takes registers of its own
+### Division, and the high half of a product
 
-On the processor, `div` divides the number in `rdx:rax`, and puts the quotient in `rax` and the remainder in `rdx`. In the word code that is hidden: `w9 := w6 divided by w7`. It appears when places are
-assigned, in three parts:
+On the processor, `div` divides the number in `rdx:rax`, and puts the quotient in `rax` and the remainder in `rdx`. `mul` multiplies `rax` by a word, and puts the low half of the product in `rax` and the high half in
+`rdx`. Both have one operand in `rax`, and both give two results, one in each of these registers. So they are one instruction here, `pair`, and [`Paired`](../../lib/native/machine/divide.hthr) says which one:
+
+| | the result in `rax` | the result in `rdx` | needs |
+| --- | --- | --- | --- |
+| `divide(sign, wide)` | the quotient | the remainder | the divisor isn't zero, and it isn't the smallest number divided by -1 |
+| `product` | the low half | the high half | nothing |
+
+In the word code the registers are hidden: `w9 := the second result of w6 and w7`. They appear when places are assigned, and everything there is proved once for both:
 
 - *The meaning.* `quotient_right` and `remainder_right` say that the processor gives the `udiv`, `sdiv`, `urem` and `srem` of the
-  language. The upper half is set in the same step, to zeros or to copies of the sign, and `quotient_fits` shows that the processor doesn't stop with an error. For that
-  it needs what the source has proved: the divisor isn't zero, and it isn't the smallest number divided by -1.
+  language. The upper half of the dividend is set in the same step, to zeros or to copies of the sign, and `quotient_fits` shows that the processor doesn't stop with an error. `upper_half` says that the upper
+  half of the product is its quotient by 2⁶⁴, which is how the operation `high_product` is defined.
 - *The places.* `assign` asks for the first operand in `rax`, and then **forgets** what was in the register that the result isn't in (`dropped`). If a word was only there and is needed later, a later test
   fails. So the plan must have moved it away before, and this needs no rule of its own.
-- *Narrow words.* 8 and 16 bits are made 32 bits long first, and the low part of the result is proved right.
+- *Narrow words.* For a division, 8 and 16 bits are made 32 bits long first, and the low part of the result is proved right. A narrow product needs no high half: it fits in a longer word.
+
+With `high_product`, `x / 10` on `u64` is four instructions and no division:
+
+```
+movabs rcx, 0xcccccccccccccccd
+mov    rax, rdi
+mul    rcx
+shr    rdx, 3
+```
+
+A program can also ask for it by name: `Native::high_half(x, y)`. When it wants both halves, as arithmetic on long numbers does, that is an `imul` and a `mul` today, although `mul` gives both. One operation
+with two results would save the `imul`.
 
 Counting on `rdx` to be free is how the plan went wrong at first: it moved a word to a register whose own word had just been copied to `rax`, which the division was about to use up.
 The test refused it. That is what the test is for.
@@ -1346,28 +1365,16 @@ The model is never part of a proof about the result.
 
 ### What the optimizer should send
 
-Time stamp ticks for a byte, over 4,096 bytes that are in the cache. Each is the best of 300 runs, and came out the same (±0.02) in at least three of
-six repetitions, on one Xeon of a cloud machine. gcc is version 13 with `-O2` and without vectors.
-
-| | ours | gcc | why |
-| --- | --- | --- | --- |
-| `sum` | 1.44 | 0.63 | the loop is there twice. With one of them, written by hand, 0.72 |
-| `memchr` | 1.60 | 0.64 | the test is made twice, and turned into a 0 or 1 and back |
-| `memcmp` | 1.91 | 0.64 | the same |
-| `memcpy` | 0.64 | 0.43 | |
-| `lower_bound`, 4,096 entries, random keys, ticks for a call | 800 | 144 | the loop is there three times, and `/ 2` is a real `div` in each round |
-
-By hand, `sum` with one loop and without the two copies of the index takes 0.64, the same as gcc. A loop with its test at the bottom made no
-difference on this processor. **So instruction choice and registers are close to what we want, and the rest is in the code that arrives.** In order of what it brings:
+This list was written before the optimizer, from the code that the reader gave. The optimizer follows it now, and [the race](../../bench/results/README.md) has today's times.
 
 | Please send | Instead of | Because |
 | --- | --- | --- |
-| one loop that gives back all its values | one for each value | half of the time in `sum`, and `sort` can't be compiled otherwise |
+| one loop that gives back all its values | one for each value | half of the time in `sum` |
 | a branch in a branch for `a && b` | a block that gives back a bit, and a branch on it | a bit that crosses a label costs three instructions and a second test |
 | nothing that isn't used, loops and parameters included | dead operations | this stage doesn't look for them. An unused parameter holds a register |
 | the new index computed **last** in a round | first | then it takes the place of the old one. Otherwise the old one is still needed, which costs two copies in each round |
-| constants at their use | one value at the start | a constant in an instruction is free. As a value that crosses a loop it holds a register |
-| shifts for division by powers of two, and multiplication by a reciprocal for other constants | `divide` | 17 to 102 cycles in the tables, against 1 to 4 |
+| constants at their use | one value at the start | a constant in an instruction is free. As a value that crosses a loop it holds a register. One that needs more than 31 bits is the exception: it is an instruction of its own |
+| shifts for division by powers of two, and multiplication by a reciprocal for other constants, with `high_product` for `u64` | `divide` | 17 to 102 cycles in the tables, against 1 to 5 |
 
 **What it must not undo, and needn't do:**
 
@@ -1388,8 +1395,9 @@ processors in the tables, and the counts are what this stage makes of the operat
 | add, subtract, and, or, xor, negate, invert, shift by a constant | 1 | |
 | compare | 1 with the branch or choice that uses it, 3 when kept as a value | |
 | `size`, `resize` to a smaller width, a constant, a bit that is known | 0 | |
-| `resize` to a larger width | 1 | |
+| `resize` to a larger width | 0 or 1 | nothing if the bits above are [clear already](#clearing-what-is-clear): after a load, an operation on 32 bits, or a shift to the right |
 | multiply | 1, with a latency of 3 or 4 | |
+| `high_product` | 1 to 3, with a latency of 3 or 4 | takes `rax` and `rdx`, so often a move before it and one after |
 | shift by a variable | 2 | the count must be in `rcx` |
 | load | 1, with a latency of 4 or 5 | |
 | store | 1 | |
@@ -1913,8 +1921,8 @@ Mine first where I have a preference.
 
 **From the optimizer** (§9). None of these holds anything up: the recommendation is what is built, or nothing is.
 
-300. **Do we add an operation for the high half of a product?** `x / 10` on `u32` is a multiplication and a shift today, and on `u64` it stays a `div`, which takes several times as long: the product needs 128 bits. *Recommended:* yes,
-    `Op::high_product(w64)`. The proofs in [reciprocal.hthr](../../lib/native/optimize/reciprocal.hthr) hold for any width, and `mul` gives that half anyway. It needs one case in the machine stage.
+300. **Do we add an operation for the high half of a product?** *Built as recommended,* on the side of the operations and the machine stage: [`Op::high_product`](#division-and-the-high-half-of-a-product), always on `u64`, since a shorter product fits in a
+    longer word. *Still open, for the optimizer:* the rule that turns `x / 10` on `u64` into it. The proofs in [reciprocal.hthr](../../lib/native/optimize/reciprocal.hthr) hold for any width.
 301. **How does a fact that is proved in the source reach the optimizer?** *Built as recommended,* on the side of the operations and the optimizer: `known(b)`, whose condition is that `b` is `true`, and which is no code ([section 9](#finding-facts)).
     A program says `if proved(h) { x & 255 } else { 0 }`. *Still open, for the reader:* that hypotheses count by themselves, as in `fn low(x: u64, h: x < 256) → u64 { x & 255 }`. *Recommended:* the reader adds a `known` for each hypothesis in
     scope that it can read as a test. The proofs that places are apart, from the [operations on places](place-operations.md), can come in the same way.

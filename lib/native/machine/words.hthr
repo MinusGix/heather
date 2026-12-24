@@ -70,8 +70,8 @@ namespace Native {
         // Several words at once get the values that the others had before.
         moves(ms: List<Pair<Nat, Arg>>),
         store(size: Size, r: At, x: Arg),
-        // `d` gets the quotient or the remainder of the low halves, or of whole words.
-        divide(rest: Bool, sign: Sign, wide: Bool, d: Nat, x, y: Arg)
+        // `d` gets the first or the second result, for the low halves or for whole words.
+        pair(k: Paired, second: Bool, d: Nat, x, y: Arg)
     }
 
     // ## What they compute
@@ -132,7 +132,7 @@ namespace Native {
 
     fn moved_to(ms: List<Pair<Nat, Arg>>, s: Mach, k: Nat) → Bits(64) { arg_or(move_for(ms, k), s, k) }
 
-    fn part_of({ n: Nat }, rest: Bool, sign: Sign, x, y: BitVec(n)) → BitVec(n) { way(rest, remainder_of(sign, x, y), quotient_of(sign, x, y)) }
+    fn one_result(k: Paired, second: Bool, x, y: Bits(half_bits(k))) → Bits(half_bits(k)) { way(second, second_result(k)(x, y), first_result(k)(x, y)) }
 
     // As a whole word, with zeros above a half.
     fn grown(wide: Bool, x: Bits(long_bits(wide))) → Bits(64) { Act::merged(long(wide), BitVec::ofNat(0), x) }
@@ -142,7 +142,7 @@ namespace Native {
             def(d, o) => Mach::set(s, d, op_value(o, s)),
             moves(ms) => Mach::mk(moved_to(ms, s), s.mem),
             store(size, r, x) => Mach::mk(s.at, Bytewise::write(s.mem, Size::bytes(size), at_address(s, r), Act::low(size, arg_value(s, x)))),
-            divide(rest, sign, wide, d, x, y) => Mach::set(s, d, grown(wide, part_of(rest, sign, Act::low(long(wide), arg_value(s, x)), Act::low(long(wide), arg_value(s, y)))))
+            pair(k, second, d, x, y) => Mach::set(s, d, grown(is_wide(k), one_result(k, second, Act::low(long(is_wide(k)), arg_value(s, x)), Act::low(long(is_wide(k)), arg_value(s, y)))))
         }
     }
 
@@ -151,7 +151,7 @@ namespace Native {
             def(_, o) => OpMem(f, o, s),
             moves(_) => Unit,
             store(size, r, _) => CanWrite(f, Range::mk(at_address(s, r), Size::bytes(size))),
-            divide(_, sign, wide, _, x, y) => CanDivide(sign, Act::low(long(wide), arg_value(s, x)), Act::low(long(wide), arg_value(s, y)))
+            pair(k, _, _, x, y) => Possible(k)(Act::low(long(is_wide(k)), arg_value(s, x)), Act::low(long(is_wide(k)), arg_value(s, y)))
         }
     }
 

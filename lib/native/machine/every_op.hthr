@@ -91,6 +91,12 @@ namespace Native {
                 let b := both_true(is_word(at_(0)), is_word(at_(1)), chain(flip(divide_words_ok(_, k, w, _, _, n)), ok));
                 division_right(A, who, next, n, now, _, k, w, _, _, _, _, s, word_right(A, who, next, n, w, _, _, s, h.fst, b.fst), λ at' below => word_stays(A, who, next, n, w, _, _, s, h.snd.fst, b.snd)(at', below), fine)
             },
+            high_product => {
+                let b := both_true(_, _, ok);
+                let p := word_right(A, who, next, n, Width::w64, _, _, s, h.fst, b.fst);
+                let q := word_right(A, who, next, n, Width::w64, _, _, s, h.snd.fst, b.snd);
+                pair_chosen(A, who, next, n, now, _, Paired::product, true, Width::w64, _, _, _, s, (), chain(product_value(_, _), cong_args(λ(x: Bits(64))(y: Bits(64)) => high_half(x, y), p, q)))
+            },
             logic(k) => {
                 let b := both_true(_, _, ok);
                 two_bits_right(A, who, next, n, now, k, at_(0), at_(1), v.fst, v.snd.fst, s, h.fst, h.snd.fst, b.fst, b.snd)
