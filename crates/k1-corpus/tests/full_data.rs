@@ -24,7 +24,7 @@ fn project(bench: bool) {
             || name.starts_with("std::data::")
             || matches!(name, "std::core::fin" | "std::core::fintype" | "std::core::fintype_card" | "std::core::perm")
     };
-    assert_eq!(sources.iter().filter(|s| is_owned(&s.name)).count(), 20);
+    assert_eq!(sources.iter().filter(|s| is_owned(&s.name)).count(), 21);
     let mut counts = (0, 0);
     for file in sources {
         let mut ast = parse_file(&file.text);
