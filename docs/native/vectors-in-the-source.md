@@ -47,6 +47,27 @@ So does a loop that writes, `out[i] := xs[i] + ys[i]`, with `Lanes::write_same`.
 **All three rest on one idea.** `value(i)` is what the plain loop has at place `i`, and `block(i)` holds the `n` values from there on. `Gives(n, m, value, block)` says that they agree.
 There is one rule for each operation, and they fit together like the program: `Gives::each(λ x => x == c, Gives::load(n, len(xs), xs))` is all of the proof about `xs[i] == c`. One, two or more lists make no difference.
 
+**The compiler's equation** is in [`lanes/word.hthr`](../../lib/std/data/lanes/word.hthr). It has the plain loop on the left. On the right is a loop that counts with a `u64`, since no register holds a `Nat`:
+
+```heather
+theorem Loop::each_in_lanes<A, B>(n: Nat, some: 0 < n, { op: B → B → B }, inst laws: CommMonoid<B>(op), { f: A → B }, xs: List<A>, start: B, fits: len(xs) < pow(2, 64)):
+    Loop::run(Loop::each(λ x total => op(total, f(x))), (xs, start)) = Lanes::each_by(n, some, op, laws.laws.monoid.unit, f, xs, start, fits)
+```
+
+Whoever uses it leaves out `op` and `f`. Heather finds both in the loop, and then the laws of `op`:
+
+| The new total | `op` | What is added |
+| --- | --- | --- |
+| `total + x.resize(64)` | `+` | `x.resize(64)` |
+| `total + x.popcount()` | `+` | `x.popcount()` |
+| `total + k * x`, where `k` is a parameter | `+` | `k * x` |
+| `h ⊕ x`, `found \| (x & mask)`, `BitVec::umax(most, x)` | `⊕`, `\|`, `umax` | `x`, `x & mask`, `x` |
+| `mixed(h, x)` | `mixed` | ``error: there is no instance of `CommMonoid<u64>(mixed)` `` |
+
+`Loop::count_in_lanes` is the same for `for i in m`, as in `Words::dot`. What it adds is any `value(i)`, and nobody has to say what `n` of them look like: a block is `Lanes::of(n, λ j => value(i + j))`.
+Four equations take it apart. `of_both` and `of_each` turn an operation on values into one on lanes, `of_all` is for a value that doesn't change, and `of_load` reads neighbours in a list at once.
+`Loop::each_in_groups` adds up neighbours first.
+
 ## Three ways to get there
 
 **a. Lanes in the source.** The user writes `Bytes::sum_by(32, xs)`, or `Lanes::fold_list(32, …)` with another operation, or a loop over `Lanes` of their own.
@@ -159,7 +180,7 @@ The function in `lib/std` is the meaning, and whoever calls it writes nothing sp
 | --- | --- | --- | --- |
 | counting bits | `x.popcount()` | nothing: it is one operation of the compiler, with a sequence for each target | 12 instructions. With x86-64-v2 it would be one, and on ARM four |
 | SHA-256 | `Sha2::digest(…)` | in the compiler, that two rounds are `sha256rnds2` | the function with its state in two `Lanes(4, u32)`, two rounds at a time, [is in the library](../../lib/std/crypto/sha2_lanes.hthr), with the theorem that it is the same for every message. That its two rounds are the instruction [is proved too](../../lib/x86/Thread/ShaRounds.hthr). It is worth [278 against 1,861 MB/s](../../issues/sha2-compress-native.md) in Rust |
-| AES | a function that doesn't exist yet | first the function, from the standard. Then as for SHA-256 | the instructions are in the view |
+| AES | `Gcm::aes_encrypt(…)` | in the compiler, that a round is `aesenc`, and that a product in GCM is six `pclmulqdq` | [AES](../../lib/std/crypto/aes.hthr) and [GCM](../../lib/std/crypto/gcm.hthr) are in the library as the standards write them, with the theorem that decrypting gives the message back. They say what the result is, and aren't meant to run. [One block of AES](../../lib/x86/Thread/Programs/AesBlock.hthr) and [the hash of GCM](../../lib/x86/Thread/Programs/GhashBlocks.hthr) are proved from their bytes |
 
 - **These belong to no level.** Not even x86-64-v4 includes SHA or AES. They are asked for by name, as in `--cpu x86-64-v3+sha+aes`. Without them the plain function is compiled, and the output says so.
 - **ARM has a pair of instructions for four rounds, and x86 has one for two.** So ARM gets a second function in the library, with the same meaning.
@@ -169,10 +190,10 @@ The function in `lib/std` is the meaning, and whoever calls it writes nothing sp
 
 **Lanes as an ordinary type, and the compiler finds them in plain loops through the library's theorems.** No new kind of `fn`: this replaces the `simd fn` of the [vision](../compilation-vision.md). In this order:
 
-1. *Done:* the type, its operations and the three loops in the library, and SHA-256.
+1. *Done:* the type, its operations and the three loops in the library, SHA-256, AES and GCM.
 2. The operations in the compiler, for the default processor, with `sum` and `memchr` written as in **a**.
 3. The equations in the reader, for sums, searches and loops that write, and the lines in the output.
-4. Newer processors, then the instructions for SHA-256.
+4. Newer processors, then the instructions for SHA-256 and AES.
 
 A routine from its bytes (**c**) stays for what no loop over lanes says, such as `copy` with `rep movsb` ([question 170](../questions.md)). When all this comes is [question 171](../questions.md).
 
