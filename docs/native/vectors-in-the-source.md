@@ -297,6 +297,7 @@ The function comes straight from those rules, so nothing here says again what `p
 - `for_each_fills`: a list with one instruction for each register gives each its value, and leaves the words before it and the memory alone. It is one theorem for any operation and any number of registers.
 - `both_code_shows`: so "this on each lane" is `count` instructions, and the result shows `Lanes::both(f, x, y)`.
 - `load_code_reads`: neighbours in memory are `count` loads, 16 bytes apart.
+- `down_right` and `halves_added`: to add up a register, its upper half is moved down and added to it, until one lane is left. A move and an operation do each step, for any width of a lane.
 
 ### Types and operations
 

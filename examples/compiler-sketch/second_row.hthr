@@ -4,27 +4,37 @@
 //
 // `docs/native/vectors-in-the-source.md` has the whole design.
 import std::core;
+import std::core::loop;
 import std::core::loop::{ chain, flip };
+import std::data::bitvec::bits;
 import std::data::lanes::core;
+import std::data::lanes::halves;
 import std::num;
 import std::num::nat::{ mul };
+import std::tactic;
 import x86::Arith::Lanes;
 import x86::Arith::Packed;
+import x86::Arith::Shuffle;
 import x86::Base::Bits;
 import x86::Base::Prelude;
 import x86::Base::Size;
-import x86::Std::BitVec;
 import x86::State::Regs;
+import x86::Std::BitVec;
+import x86::Syntax::General;
 import x86::Syntax::Instr;
 import x86::Syntax::Simd;
+import x86::Thread::Bytes;
+import x86::Thread::LaneBits;
 import x86::Thread::LaneRegs;
 import x86::Thread::Tree;
+import x86::Thread::TwoWords;
+import native::machine::chosen;
 import native::machine::frame;
 import native::machine::ins;
 import native::machine::row;
+import native::machine::shows;
 import native::machine::wide;
 import native::machine::words;
-import native::machine::chosen;
 
 namespace Native {
     namespace SecondRow {
@@ -128,6 +138,64 @@ namespace Native {
                 cong_args(λ(m: Memory)(a: Linear) => Bytewise::word(m.bytes, 128, 16, a), e.mem, place)
             }, s);
             made_at(done, q, less)
+        }
+
+        // ## Adding up
+        // The part of a value from bit `c` on comes down to its start. What is above it can be anything.
+        fn comes_down(c: Size, x: Nat) → VecOp {
+            match c {
+                b64 => VecOp::vec_shuffle(x, 238),
+                b32 => VecOp::vec_shuffle(x, 85),
+                b16 => VecOp::vec_two(VecTwo::two_shifted(ShiftOp::shr, Size16Up::b32, BitVec::ofNat(16)), x, x),
+                b8 => VecOp::vec_two(VecTwo::two_shifted(ShiftOp::shr, Size16Up::b16, BitVec::ofNat(8)), x, x)
+            }
+        }
+
+        fn Down(c: Nat, y, x: Bits(128)) → Sort { Bits::zext(c, y) = Bits::zext(c, x >> c) }
+
+        theorem down64(x: Bits(128)): Down(64, ShuffleOp::apply(BitVec::ofNat(238), x, ShuffleOp::pshufd), x) { by bv_decide }
+
+        theorem down32(x: Bits(128)): Down(32, ShuffleOp::apply(BitVec::ofNat(85), x, ShuffleOp::pshufd), x) { by bv_decide }
+
+        theorem down16(x: Bits(128)): Down(16, two_value(VecTwo::two_shifted(ShiftOp::shr, Size16Up::b32, BitVec::ofNat(16)), x, x), x) { by bv_decide }
+
+        theorem down8(x: Bits(128)): Down(8, two_value(VecTwo::two_shifted(ShiftOp::shr, Size16Up::b16, BitVec::ofNat(8)), x, x), x) { by bv_decide }
+
+        // Stated for any number: with `238` in it, the kernel would compute the shuffle.
+        theorem shuffled(x, which: Nat, s: Mach): vec_value(VecOp::vec_shuffle(x, which), s) = ShuffleOp::apply(BitVec::ofNat(which), both_at(s.at, x), ShuffleOp::pshufd) { Refl() }
+
+        theorem two_there(o: VecTwo, x, y: Nat, s: Mach): vec_value(VecOp::vec_two(o, x, y), s) = two_value(o, both_at(s.at, x), both_at(s.at, y)) { Refl() }
+
+        theorem down_by(c: Nat, { o, o': VecOp }, { x, v: Bits(128) }, s: Mach, e: o = o', there: vec_value(o', s) = v, h: Down(c, v, x)): Down(c, vec_value(o, s), x) {
+            eq_subst_l(λ(o: VecOp) => Down(c, vec_value(o, s), x), e, eq_subst_l(λ(v: Bits(128)) => Down(c, v, x), there, h))
+        }
+
+        theorem down_right(c: Size, x: Nat, s: Mach): Down(Size::bits(c), vec_value(comes_down(c, x), s), both_at(s.at, x)) {
+            match c {
+                b64 => down_by(64, s, Refl(), shuffled(x, 238, s), down64(both_at(s.at, x))),
+                b32 => down_by(32, s, Refl(), shuffled(x, 85, s), down32(both_at(s.at, x))),
+                b16 => down_by(16, s, Refl(), two_there(VecTwo::two_shifted(ShiftOp::shr, Size16Up::b32, BitVec::ofNat(16)), x, x, s), down16(both_at(s.at, x))),
+                b8 => down_by(8, s, Refl(), two_there(VecTwo::two_shifted(ShiftOp::shr, Size16Up::b16, BitVec::ofNat(8)), x, x, s), down8(both_at(s.at, x)))
+            }
+        }
+
+        // Two registers with the same low `c` bits have the same lanes there.
+        theorem low_lane(c, w, j: Nat, a, b: Bits(128), e: Bits::zext(c, a) = Bits::zext(c, b), inside: w * j + w <= c): Bits::lane(a, w, j) = Bits::lane(b, w, j) {
+            BitVec::ext_bit_at(w, _, _, λ i less => {
+                have low: w * j + i < c := by omega;
+                chain(Lanes::lane_bit(a, w, j, i, less), chain(flip(Bits::zext_bit(c, a, w * j + i, low)), chain(cong_fn(λ(v: Bits(c)) => Bits::bit(v, w * j + i), e), chain(Bits::zext_bit(c, b, w * j + i, low), flip(Lanes::lane_bit(b, w, j, i, less))))))
+            })
+        }
+
+        theorem lane_ends(w, j, n: Nat, less: j < n): w * j + w <= w * n {
+            let k := mul(w, j);
+            have one: mul(w, Succ(j)) = k + w := chain(mul_succ(w, j), (by omega: w + k = k + w));
+            eq_subst_r(λ(q: Nat) => q <= mul(w, n), one, mul_le_mono_l(w, Succ(j), n, less))
+        }
+
+        theorem halves_added({ n, w, c: Nat }, f: Bits(w) → Bits(w) → Bits(w), { x: Lanes(n + n, Bits(w)) }, { a, y: Bits(128) }, h: InLanes(x, 0, n + n, a), down: Down(c, y, a), e: c = w * n, room: n <= 128 / w): InLanes(Lanes::halved(f, x), 0, n, Lanes::zipLanes(w, f, a, y)) {
+            have high: InLanes(x, 0 + n, n, y) := InLanes::moved(n, n, h, by omega, λ j less => chain(low_lane(c, w, j, y, a >> c, down, eq_subst_l(λ(c: Nat) => w * j + w <= c, e, lane_ends(w, j, n, less))), Bits::lane_down(a, w, c, n, j, e)));
+            InLanes::halved(f, InLanes::fewer(n, h, by omega), eq_subst_r(λ q => InLanes(x, q, n, y), (by omega: n = 0 + n), high), room)
         }
     }
 }
