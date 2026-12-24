@@ -623,7 +623,14 @@ namespace Strings {
     // it doesn't do so twice.
     inductive Halts(cx: Running, op: StringOp, sz: Size, v: View, end: Linear, first: Nat, r: Regs, m: Bytewise) {
         finished(regs: Working(cx, partway(op, sz, v with { rip = end }, total(op, v), v.mem), r), all: Halfway(op, sz, v, total(op, v), m)),
-        paused(d: Nat, low: Le(first, d), high: Le(d, total(op, v)), regs: Working(cx, partway(op, sz, v, d, m), r), half: Halfway(op, sz, v, d, m), new: d == first → Pair<cx.env.start.systemFlags.rf == false, r.systemFlags.rf == true>)
+        paused(d: Nat, low: Le(first, d), high: Le(d, total(op, v)), regs: Working(cx, partway(op, sz, v, d, m), r), half: Halfway(op, sz, v, d, m), counts: times(op) == Times::counted, new: d == first → Pair<cx.env.start.systemFlags.rf == false, r.systemFlags.rf == true>)
+    }
+
+    theorem halts_user({ cx: Running }, { op: StringOp }, { sz: Size }, { v: View }, { end: Linear }, { first: Nat }, { r: Regs }, { m: Bytewise }, h: Halts(cx, op, sz, v, end, first, r, m)): r == Regs::asUser(r) {
+        match h {
+            finished(regs, _) => regs.regs.user.switches,
+            paused(_, _, _, regs, _, _, _) => regs.regs.user.switches
+        }
     }
 
     theorem same_count({ cx: Running }, { op: StringOp }, { sz: Size }, { v: View }, { first: Nat }, { end: Linear }, { d: Nat }, { q: Regs }, run: Runs(cx, op, sz, v, first), counts: times(op) == Times::counted, now: Now(cx, op, sz, v, end, d, q), e: d == first): sameCount(q, cx.env.start) == true {
@@ -631,7 +638,7 @@ namespace Strings {
         eq_subst_r(|x: Nat| beq(count(q), x) == true, same, self_nat(count(q)))
     }
 
-    theorem halted({ cx: Running }, { op: StringOp }, { sz: Size }, { v: View }, { first: Nat }, { end: Linear }, { d: Nat }, { q, s: Regs }, { m: Bytewise }, run: Runs(cx, op, sz, v, first), counts: times(op) == Times::counted, low: Le(first, d), high: Le(d, total(op, v)), now: Now(cx, op, sz, v, end, d, q), way: Progress(cx, op, sz, v, first, d, s, m), before: Flags, still: d == first → cx.env.start.systemFlags.rf == false): Reaches(cx, |_, r, _, m| Halts(cx, op, sz, v, end, first, r, m), StringInstr::suspend(wide(op, sz), before), Regs::asUser(q), s, m) { suspended(cx := cx, done := |_, r, _, m| Halts(cx, op, sz, v, end, first, r, m), op, covered_by(cx.own, op, sz, v, run.ready), sz, run.began.user, before, |rf, sets| Halts::paused(d, low, high, turned(m, now, cx.env.start.rip, run.began.rip, rf), way.half, |e| (still(e), sets(same_count(run, counts, now, e))))) }
+    theorem halted({ cx: Running }, { op: StringOp }, { sz: Size }, { v: View }, { first: Nat }, { end: Linear }, { d: Nat }, { q, s: Regs }, { m: Bytewise }, run: Runs(cx, op, sz, v, first), counts: times(op) == Times::counted, low: Le(first, d), high: Le(d, total(op, v)), now: Now(cx, op, sz, v, end, d, q), way: Progress(cx, op, sz, v, first, d, s, m), before: Flags, still: d == first → cx.env.start.systemFlags.rf == false): Reaches(cx, |_, r, _, m| Halts(cx, op, sz, v, end, first, r, m), StringInstr::suspend(wide(op, sz), before), Regs::asUser(q), s, m) { suspended(cx := cx, done := |_, r, _, m| Halts(cx, op, sz, v, end, first, r, m), op, covered_by(cx.own, op, sz, v, run.ready), sz, run.began.user, before, |rf, sets| Halts::paused(d, low, high, turned(m, now, cx.env.start.rip, run.began.rip, rf), way.half, counts, |e| (still(e), sets(same_count(run, counts, now, e))))) }
 
     theorem between(a, b, c: Nat, h: a <= b, g: b <= c, e: c == a): c == b { by omega }
 
@@ -660,10 +667,7 @@ namespace Strings {
         have whole: first + n == total(op, v) = chain(map_eq(|x: Nat| first + x, _, _, left), le_add(first, _, run.fits));
         let last = Sem::bind(Sem::regs, |r| Sem::when(Regs::stepsInstructions(r), Sem::modifyRegs(|r| r with { interruptShadow = InterruptShadow::none })));
         have quiet: (r, s: Regs, m: Bytewise) → Halts(cx, op, sz, v, end, first, r, m) → Reaches(cx, done, last, r, s, m) = |r, s, m, h| {
-            have user: r == Regs::asUser(r) = match h {
-                finished(regs, _) => regs.regs.user.switches,
-                paused(_, _, _, regs, _, _) => regs.regs.user.switches
-            };
+            have user: r == Regs::asUser(r) = halts_user(h);
             eq_subst_r(|p: Regs| Reaches(cx, done, last, p, s, m), flip(user), eq_subst_r(|p: Regs| Halts(cx, op, sz, v, end, first, p, m), user, h))
         };
         let some = |b: Bool| Sem::bind(Sem::anyUpTo(if b { n - 1 } else { 0 }), |more| Sem::bind(StringInstr::iterate(w, more), |_| last));
