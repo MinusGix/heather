@@ -66,7 +66,7 @@ fn project() {
             ("std::core::condition", 34, 19),
             ("std::core::erased", 2, 1),
             ("std::core::logic", 67, 50),
-            ("std::core::loop", 116, 76),
+            ("std::core::loop", 117, 77),
             ("std::core::option", 29, 16),
             ("std::core::option_result", 3, 2),
             ("std::core::pair", 3, 1),

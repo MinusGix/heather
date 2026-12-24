@@ -135,7 +135,7 @@ theorem testedLastRelease {f T} (h : HasType bare loops.raw f T) (d : LoopTest T
 theorem loop_last_release {f} (h : HasType bare loops.raw f kGoal) : LastRelease f :=
   testedLastRelease h loopTest_goal
 
-theorem no_last_release_iff_exclusion {D : Signature} (ng : ∀ i, D.arity i = none) :
+theorem no_last_release_iff_exclusion {D : Signature} [Bare D] (ng : ∀ i, D.arity i = none) :
     (∀ f, HasType bare loops.raw f kGoal → ¬ LastRelease f) ↔
       (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) := by
   rw [← no_loopBreak_iff_exclusion ng, no_loopBreak_iff]
@@ -368,7 +368,7 @@ theorem testedDescent (exclude : ∀ f T, ¬ Obstruction f T) {f T}
             exact small _ _ (by right; simp only [natDepth,Expr.J.sizeOf_spec]; constructor <;> omega) bt
               (pathBranch pt j mt c test a.frozen rel)
 
-theorem exclude_of_no_obstruction {D : Signature} (ng : ∀ i, D.arity i = none)
+theorem exclude_of_no_obstruction {D : Signature} [Bare D] (ng : ∀ i, D.arity i = none)
     (exclude : ∀ f T, ¬ Obstruction f T) :
     (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) :=
   (no_last_release_iff_exclusion ng).mp fun _ h _ => testedDescent exclude h loopTest_goal
@@ -894,6 +894,7 @@ No Nat elimination, pair projection, squash or unpack redex survives. -/
 theorem Obstruction.critical {f T} (o : Obstruction f T) : Critical f := by
   obtain ⟨h,d,_,small,⟨_,s⟩|⟨_,frame⟩⟩ := o
   · cases s with
+    | rule => contradiction
     | delta _ e => contradiction
     | beta | appFn => exact criticalApp h d small
     | fst | fstArg => exact criticalFst h d small
@@ -1379,7 +1380,7 @@ theorem Obstruction.frozenFailure {f T g} (o : Obstruction f T) (r : Release f g
         have nv := (frozenNeutral r.frozen k).2
         exact .path (inputFailure r k pt (least nv)) (stuck.2 nv) no
 
-theorem exclude_of_no_critical {D : Signature} (ng : ∀ i, D.arity i = none)
+theorem exclude_of_no_critical {D : Signature} [Bare D] (ng : ∀ i, D.arity i = none)
     (exclude : ∀ f T, Obstruction f T → Critical f →
       (∀ g, Release f g → ReleaseBoundary f g T) → False) :
     (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) :=
@@ -1396,7 +1397,7 @@ theorem TypedSpine.frozen {p A} (spine : TypedSpine p A) : Frozen (erase oneLoop
 
 /-- Separate the remaining ordinary contractions from failures at the
 immediate input of a frozen frame. -/
-theorem exclude_of_no_input_failure {D : Signature} (ng : ∀ i, D.arity i = none)
+theorem exclude_of_no_input_failure {D : Signature} [Bare D] (ng : ∀ i, D.arity i = none)
     (ordinary : ∀ f T g, Obstruction f T → Critical f → Step bare f g → False)
     (frozen : ∀ f T g, Obstruction f T → Critical f → ReleaseBoundary f g T →
       FrozenFailure f g → False) :
@@ -1421,7 +1422,7 @@ theorem Obstruction.slot {f T g} (o : Obstruction f T) (r : Release f g) :
 
 /-- A sufficient local replacement problem for all frozen frames.
 The replacement need not be the branch or even lie on the trace. -/
-theorem exclude_of_slot_repair {D : Signature} (ng : ∀ i, D.arity i = none)
+theorem exclude_of_slot_repair {D : Signature} [Bare D] (ng : ∀ i, D.arity i = none)
     (ordinary : ∀ f T g, Obstruction f T → Critical f → Step bare f g → False)
     (repair : ∀ f T g m b S V Q, Obstruction f T → Critical f → FrozenFailure f g →
       Demand f g T (.J m b (.Var 0)) b S Q →
@@ -1670,7 +1671,7 @@ theorem FrozenFailure.input {f g} (h : FrozenFailure f g) :
       simp only [Expr.App.sizeOf_spec,Expr.Fst.sizeOf_spec,Expr.Snd.sizeOf_spec,
         Expr.J.sizeOf_spec,natDepth] <;> omega
 
-theorem exclude_of_local_gaps {D : Signature} (ng : ∀ i, D.arity i = none)
+theorem exclude_of_local_gaps {D : Signature} [Bare D] (ng : ∀ i, D.arity i = none)
     (ordinary : ∀ f T g, Obstruction f T → Critical f → Step bare f g → False)
     (frames : ∀ f T g p q U, Obstruction f T → Critical f → FrozenFailure f g →
       sizeOf p < sizeOf f → natDepth p ≤ natDepth f → InputFailure p q U → NoFrameGap p q U)
@@ -1808,7 +1809,7 @@ theorem InputFailure.noAppCover {f g A B a} (h : InputFailure f g (.Pi A B))
 
 /-- After covering tested demands, only ordinary steps, applications
 without a usable sample and unrelated outer J endpoints remain. -/
-theorem exclude_of_demand_cover {D : Signature} (ng : ∀ i, D.arity i = none)
+theorem exclude_of_demand_cover {D : Signature} [Bare D] (ng : ∀ i, D.arity i = none)
     (ordinary : ∀ f T g, Obstruction f T → Critical f → Step bare f g → False)
     (cover : ∀ f T g p q U probe, Obstruction f T → FrozenFailure f g →
       InputFailure p q U → FocusTest probe U → DemandCover p q U)
@@ -1831,7 +1832,7 @@ theorem exclude_of_demand_cover {D : Signature} (ng : ∀ i, D.arity i = none)
 
 /-- It suffices to cover the remaining ordinary and frozen cases by
 routes. Neither premise requires preservation of typing by reduction. -/
-theorem exclude_of_routes {D : Signature} (ng : ∀ i, D.arity i = none)
+theorem exclude_of_routes {D : Signature} [Bare D] (ng : ∀ i, D.arity i = none)
     (ordinary : ∀ f T g, Obstruction f T → Critical f → Step bare f g → LoopRoute .root f)
     (frozen : ∀ f T g, Obstruction f T → Critical f → ReleaseBoundary f g T →
       FrozenFailure f g → LoopRoute .root f) :
@@ -2155,7 +2156,7 @@ theorem Obstruction.demandGap {f T g} (o : Obstruction f T) (r : Release f g) :
     (fun _ depth lt wt _ => small _ _ (.inr ⟨depth,lt⟩) wt o.2.1)
   exact Demand.rejectGap small clear r k o.1 (.root h o.2.1)
 
-theorem exclude_of_demand_gaps {D : Signature} (ng : ∀ i, D.arity i = none)
+theorem exclude_of_demand_gaps {D : Signature} [Bare D] (ng : ∀ i, D.arity i = none)
     (ordinary : ∀ f T g, Obstruction f T → Critical f → Step bare f g → False)
     (gaps : ∀ f T g, Obstruction f T → FrozenFailure f g → ¬ DemandGap f g T) :
     (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) := by
@@ -2517,6 +2518,7 @@ theorem MissingFiber.slot {f i B z} (h : MissingFiber f i B) (read : ReadsArgume
 private theorem stepLarger {a z} (s : Step bare a z) : sizeOf (Expr.Var 0) < sizeOf a := by
   have pos (x : Expr) : 0 < sizeOf x := by cases x <;> simp <;> omega
   induction s with
+  | rule => contradiction
   | delta _ e => contradiction
   | _ => simp <;> omega
 
@@ -3033,6 +3035,7 @@ theorem app {i p a} (r : ProbeRun true i (.App p a)) :
   | step s u ih =>
     subst_vars
     cases s with
+    | rule => contradiction
     | beta => exact ⟨_,_,.done (by intro _ l; cases l),u⟩
     | appFn t =>
       obtain ⟨_,_,w,v⟩ := ih rfl rfl
@@ -3117,6 +3120,7 @@ theorem SplitRun.freshLambda {i p} (r : SplitRun i (fresh p)) :
     unfold fresh at s
     generalize l : p.shift 1 0 = g at s
     cases s with
+    | rule => contradiction
     | beta =>
       cases p <;> try contradiction
       exact ⟨_,_,.done (by intro _ t; cases t),run.after (freshContract _ _)⟩
@@ -3255,6 +3259,7 @@ theorem SplitRun.app {i p a} (r : SplitRun i (.App p a)) :
     subst_vars
     have run : SplitRun _ (.App p a) := ⟨.step s u,v⟩
     cases s with
+    | rule => contradiction
     | beta => exact .inr ⟨_,_,.done (by intro _ t; cases t),run.beta⟩
     | appFn t =>
       have next := run.after (.appFn t)
@@ -3475,6 +3480,7 @@ private theorem freshReturn {f i p A G B q} (small : MinimalTest f) (clear : ¬ 
   unfold fresh at s
   generalize e : p.shift 1 0 = z at s
   cases s with
+  | rule => contradiction
   | beta =>
     cases p <;> try contradiction
     exact body rfl
@@ -3553,6 +3559,7 @@ theorem MinimalTest.ordinary {f p q} (small : MinimalTest f) (clear : ¬ Forcing
     (step : Step bare p q) :
     ∀ {i T}, Within f i p → HasType bare loops.raw p T → FocusTest i T → False := by
   induction step with
+  | rule => contradiction
   | delta _ e => contradiction
   | @beta C b a =>
     intro i T r h t
@@ -3653,7 +3660,7 @@ theorem no_last_release_of_forcing_gaps
     ∀ f, HasType bare loops.raw f kGoal → ¬ LastRelease f :=
   fun _ h _ => testedDescent (fun f T o => o.forcingGap (clear f T o o.critical)) h loopTest_goal
 
-theorem exclude_of_forcing_gaps {D : Signature} (ng : ∀ i, D.arity i = none)
+theorem exclude_of_forcing_gaps {D : Signature} [Bare D] (ng : ∀ i, D.arity i = none)
     (clear : ∀ f T, Obstruction f T → Critical f → ¬ ForcingGap f) :
     (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) :=
   (no_last_release_iff_exclusion ng).mp (no_last_release_of_forcing_gaps clear)
@@ -3816,6 +3823,7 @@ theorem ErasedTime.application {n i p a} (r : ErasedTime n i (.App p a)) :
     rcases progress with ⟨_,s⟩|fr
     · obtain ⟨_,l,v⟩ := r.advance (.inl s)
       cases s with
+      | rule => contradiction
       | beta => exact .inr ⟨_,_,_,.done (by intro _ t; cases t),l,v⟩
       | appFn t =>
         rcases ih _ l v with ⟨_,_,w,h⟩|⟨_,_,_,w,u,h⟩
@@ -3838,6 +3846,7 @@ theorem ErasedTime.freshBody {n i p} (r : ErasedTime n i (fresh p)) :
     · unfold fresh at s
       generalize e : p.shift 1 0 = z at s
       cases s with
+      | rule => contradiction
       | beta =>
         cases p <;> try contradiction
         obtain ⟨_,l,v⟩ := r.advance (.inl (freshContract _ _))
@@ -4083,6 +4092,7 @@ theorem beta {b c x y : Expr} (h : Ahead b c) (a : Ahead x y) :
 theorem step {p q z} (s : Step bare p q) (h : Ahead p z) :
     Ahead q z ∨ ∃ w, Step bare z w ∧ Ahead q w := by
   induction s generalizing z with
+  | rule => contradiction
   | delta _ e => contradiction
   | beta =>
     cases h with
@@ -4675,6 +4685,7 @@ theorem typed {G p T} (h : HasType bare G p T) :
     have t := c w
     rw [shiftNatStep] at t
     exact .elimNat (a w) (b w) t (d w)
+  · intros; exact (Bare.struct (by assumption)).elim
 end Weakening
 
 theorem weakenBare {G p T} (h : HasType bare G p T) (A : Expr) :
@@ -5208,7 +5219,7 @@ theorem direct {G p T} (h : Direct bare G p T) :
     have t := c w
     rw [nat] at t
     exact .elimNat (a w) (b w) t (d w)
-
+  · intros; exact (Bare.struct (by assumption)).elim
 
 private theorem identity (p : Expr) (d : Nat) : inst Expr.Var p d = p := by
   unfold inst
@@ -5575,6 +5586,7 @@ private theorem appRun {f a A B R j} (ih : SmallerRuns M n)
     (by
       intro x y t
       cases t with
+      | rule => contradiction
       | beta => exact .inl (by intro _ r; cases r)
       | appFn r => exact .inr ⟨_,r,rfl⟩) f rfl with ⟨_,a0,rfl⟩|⟨_,_,_,_,l,k,u,stop,s,v⟩
   · rcases out with bad|⟨mode,_,rel⟩
@@ -5593,6 +5605,7 @@ private theorem appRun {f a A B R j} (ih : SmallerRuns M n)
         exact (sub (by simp; omega) a0 mode r ⟨_,_,ft,.pi x i e⟩ (Live.cod live)
           (fun h => safe (h.lift Visit.app))).elim
   cases s with
+  | rule => contradiction
   | appFn r => exact (stop _ r).elim
   | beta =>
     obtain ⟨j',S,c,_⟩ := typed ft
@@ -6067,7 +6080,7 @@ theorem no_last_release_of_timed_gaps
   obtain ⟨_,_,w,a⟩ := testedDoublePath h loopTest_goal
   exact ProbeRun.descent (.before w (.finish a)) h loopTest_goal clear
 
-theorem exclude_of_timed_gaps {D : Signature} (ng : ∀ i, D.arity i = none)
+theorem exclude_of_timed_gaps {D : Signature} [Bare D] (ng : ∀ i, D.arity i = none)
     (clear : ∀ n i p, ShortestRun n i p → ¬ TimedGap n i p) :
     (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) :=
   (no_last_release_iff_exclusion ng).mp (no_last_release_of_timed_gaps clear)
@@ -6102,7 +6115,7 @@ theorem Obstruction.timedGap {f T i p S} (o : Obstruction f T) (site : Projected
   obtain ⟨n,u⟩ := (o.splitRun site).erased.timed
   exact ⟨n,u,fun no => ErasedTime.descent u h t fun _ _ _ l v gap => no ⟨_,_,_,l,v,gap⟩⟩
 
-theorem exclude_of_joint_gaps {D : Signature} (ng : ∀ i, D.arity i = none)
+theorem exclude_of_joint_gaps {D : Signature} [Bare D] (ng : ∀ i, D.arity i = none)
     (clear : ∀ f T n i p, Obstruction f T → Critical f → ForcingGap f →
       ShortestRun n i p → ¬ TimedGap n i p) :
     (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) := by

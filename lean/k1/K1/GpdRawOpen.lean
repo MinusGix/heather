@@ -183,7 +183,7 @@ theorem loop_j_motive {m b p} (h : HasType bare loops.raw (.J m b p) kGoal) :
 /-- One operational obligation covers both remaining cases. The term
 whose trace is tested is the original candidate, with no typing required
 of the final frozen expression. -/
-theorem no_frozen_trace_iff_exclusion {D : Signature} (ng : ∀ i, D.arity i = none) :
+theorem no_frozen_trace_iff_exclusion {D : Signature} [Bare D] (ng : ∀ i, D.arity i = none) :
     (∀ f g, HasType bare loops.raw f kGoal → Whnf bare f g → ¬ Frozen (erase oneLoop) g) ↔
       (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) := by
   rw [← no_loopBreak_iff_exclusion ng, no_loopBreak_iff]
@@ -3547,7 +3547,8 @@ private theorem QuietFrame.next {t u v} (f : QuietFrame t u) (q : Quiet t) (s : 
     ∃ r, QuietFrame r v ∧ Quiet r := by
   have step {r} (l : Step bare t r) : Quiet r := fun _ w => q _ (.more l w)
   cases f <;> cases s <;>
-    first | exact False.elim (q _ (.done (by intro _ c; cases c)) (by constructor))
+    first | contradiction
+          | exact False.elim (q _ (.done (by intro _ c; cases c)) (by constructor))
           | exact ⟨_,by constructor,step (by assumption)⟩
 
 private theorem QuietFrame.stop {t u z} (f : QuietFrame t u) (q : Quiet t) (w : Whnf bare u z) :
@@ -3576,6 +3577,7 @@ private theorem quietStep {ρ f t g} (e : QuietEnv ρ) (s : Step bare t g)
     first | exact .inr ⟨by rw [Raw.inst_var]; apply e,.inl ⟨_,rfl⟩⟩
           | injection eq
   case delta.Const => rename_i h _ _ _ _ _; cases h.1
+  case rule.App => contradiction
   case appFn.App =>
     rename_i st ih x a ex ea
     exact (ih (f := x) ex st).lift .app (fun l => ⟨_,.appFn l⟩)

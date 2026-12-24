@@ -57,7 +57,7 @@ pub(super) fn constant(e: &E) -> Option<u32> {
 pub(super) fn is_tactic(name: &str) -> bool {
     matches!(name, "decide" | "bv_decide" | "grind" | "abel" | "ring" | "linarith" | "linarith_chain" | "expose" | "unfold_eq" | "ext_pi" | "ext_sigma"
         | "omega" | "positivity" | "le_unique" | "cutsat" | "rw" | "simp" | "finite_cases" | "rewrite_exact"
-        | "ground" | "frame" | "chain_eq" | "congr_args" | "nat_ring" | "defer" | "apply" | "read")
+        | "ground" | "frame" | "chain_eq" | "congr_args" | "nat_ring" | "defer" | "apply" | "read" | "rule" | "rules")
 }
 
 pub(super) const SYNC: &str = "tactic needs a synchronized kernel context";
@@ -74,7 +74,11 @@ impl Elab<'_, '_> {
         result
     }
     fn call_tactic(&mut self, name: &str, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
-        self.with_filled(&[goal], |el| el.run_tactic(name, args, goal, d))
+        // `defer` and `apply` put new goals up, and `ground` reads what it's given.
+        if self.arms.is_empty() || matches!(name, "defer" | "apply" | "ground" | "read") {
+            return self.with_filled(&[goal], |el| el.run_tactic(name, args, goal, d))
+        }
+        self.in_arms(goal, |el| el.claims_around(d), |el, goal| el.with_filled(&[goal], |el| el.run_tactic(name, args, goal, d)), d)
     }
     fn run_tactic(&mut self, name: &str, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
         if let Some(producer) = self.module.producers.get(name) {
@@ -90,6 +94,8 @@ impl Elab<'_, '_> {
             "bv_decide" => return self.bv_decide(args, goal, d),
             "ground" => return self.ground(args, goal, d),
             "read" => return self.read(args, goal, d),
+            "rule" => return self.optimizer_rules(args, d),
+            "rules" => return self.every_rule(args, d),
             "positivity" => {
                 if let Some(a) = args.first() { return Err(err("positivity takes no arguments. It uses what is in scope").at(a.span)) }
                 return self.positivity(goal, d)
@@ -111,6 +117,20 @@ impl Elab<'_, '_> {
             let proof = el.tactic(name, goal, args, d)?;
             el.a.proof(el.module, &proof, &mut Default::default(), d)
         })
+    }
+
+    /// The claims in the context, and those of [Self::claims_in_scope].
+    fn claims_around(&mut self, d: usize) -> Result<Vec<(Local, Local)>> {
+        let mut facts = self.claims_in_scope(d)?;
+        let n = self.ctx.len();
+        for i in 0..n {
+            let by = (n - i) as u32;
+            let ty = self.a.shift(self.ctx[i].1, by)?;
+            if self.a.unsolved(ty)? != 0 { continue }
+            let ty = self.a.zonk(ty)?;
+            if self.is_claim(ty, d)? { facts.push((self.a.put(super::solve::Node::Var(by - 1))?, ty)) }
+        }
+        Ok(facts)
     }
 
     /// The names that `let` and `have` gave to proofs about numbers, with what they prove.
@@ -174,7 +194,7 @@ impl Elab<'_, '_> {
         // Ask the owning module to synchronize at a declaration boundary,
         // before elaborating any part of the arithmetic telescope.
         let res = self.by_call(name, args, goal, d);
-        if matches!(name, "defer" | "apply" | "read") {
+        if matches!(name, "defer" | "apply" | "read" | "rule" | "rules") {
             res.map_err(|e| e.at(self.ast[call].span))
         } else {
             res

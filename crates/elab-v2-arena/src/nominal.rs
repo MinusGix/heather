@@ -1301,7 +1301,7 @@ impl Elab<'_, '_> {
 
     // Only the field's own constructors compete with bare binders once
     // the carrier is known. IHs bypass this test entirely.
-    fn field_constructor(&mut self, mut ty: E, name: &str, d: usize) -> Result<bool> {
+    pub(super) fn field_constructor(&mut self, mut ty: E, name: &str, d: usize) -> Result<bool> {
         let builtin = matches!(name, "Zero" | "Succ");
         if self.a.get(ty) == Nat { return Ok(builtin) }
         ty = self.a.whnf(self.module, ty, d)?;
@@ -1318,8 +1318,10 @@ impl Elab<'_, '_> {
             Var(_) => Ok(false),
             Pi(..) | Sigma(..) | Sort(_) | Unit(_) | Empty(_) | Id(..) | SEq(..) | Squash(_) => Ok(false),
             // A meta or stuck computation may later expose this
-            // constructor. Counting it as a binder would lose a test.
-            _ if builtin || self.module.families.values().any(owns_ctor) =>
+            // constructor. Counting it as a binder would lose a test. A type
+            // that this module can't name doesn't count: it is loaded because
+            // of another one, and then this source is read for that one again.
+            _ if builtin || self.module.families.iter().any(|(&id, family)| owns_ctor(family) && self.module.denotes(&family.owner, id)) =>
                 Err("ambiguous constructor pattern: specify the field type or rename the binder".into()),
             _ => Ok(false),
         }
@@ -1386,7 +1388,8 @@ impl Elab<'_, '_> {
             let h = &ast[name.kind];
             if annotation.is_some() { return Err(tactics::err(format!("`match {h}: …` can't have a type after `as`. Leave out `as`, or `{h}: `")).at(name.span)) }
         }
-        if let X::Tuple(xs) = &self.ast[scrutinee].kind && xs.len() > 1
+        let apart = self.proving && ast.takes_apart(i);
+        if !apart && let X::Tuple(xs) = &self.ast[scrutinee].kind && xs.len() > 1
             && (arms.iter().any(|a| matches!(self.ast[a.kind.pat].kind, Pattern::Tuple(_)))
                 || matches!(&arms[..], [a] if matches!(self.ast[a.kind.pat].kind, Pattern::Wild)))
         {
@@ -1398,6 +1401,7 @@ impl Elab<'_, '_> {
             return self.several(scrutinee, &values, (None, false), arms, expected, d);
         }
         let (x, ty) = self.infer(scrutinee, d)?;
+        if apart && let Some(found) = self.named_parts((x, ty), &arms[0].kind, expected, d)? { return Ok(found) }
         let ty = self.a.whnf(self.module, ty, d)?;
         let name = equation.map(|n| n.kind);
         let expected = if name.is_some() { Some(self.match_goal(expected)?) } else { expected };
@@ -3180,7 +3184,7 @@ impl Arena {
         Ok(None)
     }
 
-    fn projection(&mut self, module: &Module, x: E, ty: E, name: &str) -> Result<(E, E)> {
+    pub(super) fn projection(&mut self, module: &Module, x: E, ty: E, name: &str) -> Result<(E, E)> {
         let (Global(id, ls), args) = self.head_args(ty) else {
             return Err("expected struct".into());
         };

@@ -6,7 +6,7 @@
 use super::*;
 
 /// The library's names, by the module that declares them.
-const PLACES: &[(&str, &[&str])] = &[
+const PLACES: Listed = &[
     ("native::table", &["Table::mk", "Tree::one", "Tree::node", "Items::none", "Items::more", "Table::empty", "Table::of_list", "Table::push_all"]),
     ("native::value", &["Width::w8", "Width::w16", "Width::w32", "Width::w64", "Ty", "Ty::word", "Ty::bit", "Ty::buffer", "Val", "Value", "Value::mk", "Vals", "bits"]),
     ("native::scope", &["Place", "Places", "Place::mk", "Env", "no_values", "push_vals"]),
@@ -23,7 +23,7 @@ const PLACES: &[(&str, &[&str])] = &[
 ];
 
 /// The names for a goal `Guard(…)`. Without them there is no such goal.
-const GUARD: &[(&str, &[&str])] = &[
+const GUARD: Listed = &[
     ("native::guard", &["GuardCode", "GuardCode::mk", "both_yes", "first_no", "later_no"]),
     ("std::core::bool", &["Bool::and", "decide_bit_of", "decide_bit_of_not"]),
     ("std::core::logic", &["Exists", "Exists::mk"]),
@@ -35,18 +35,23 @@ const BASICS: &[&str] = &["Bool", "List", "BitVec", "BitVec::toNat", "false_elim
 /// The full name of one of them. The compiler's own library has its names in
 /// `Native`, where they aren't in the way of a file that imports it.
 fn full(module: &str, name: &str) -> String {
-    let scope = if module.starts_with("native::") { "Native::" } else { "" };
+    let scope = if module.starts_with("native::optimize::") { "Native::Optimize::" } else if module.starts_with("native::") { "Native::" } else { "" };
     format!("{module}::{scope}{name}")
 }
 
 impl crate::Module {
     /// The names that `read` looks up in any use, to load them from the start.
-    pub fn read_names() -> impl Iterator<Item = String> {
-        // Constructors and fields come with their type.
-        PLACES.iter().chain(GUARD).flat_map(|&(module, names)| names.iter().flat_map(move |name| {
-            [Some(*name), name.rsplit_once("::").map(|n| n.0)].into_iter().flatten().map(move |name| full(module, name))
-        })).chain(BASICS.iter().map(|&name| name.to_owned()))
-    }
+    pub fn read_names() -> impl Iterator<Item = String> { names(PLACES).chain(names(GUARD)).chain(BASICS.iter().map(|&name| name.to_owned())) }
+}
+
+/// Library names by the module that declares them.
+pub(super) type Listed = &'static [(&'static str, &'static [&'static str])];
+
+pub(super) fn names(places: Listed) -> impl Iterator<Item = String> {
+    // Constructors and fields come with their type.
+    places.iter().flat_map(|&(module, names)| names.iter().flat_map(move |name| {
+        [Some(*name), name.rsplit_once("::").map(|n| n.0)].into_iter().flatten().map(move |name| full(module, name))
+    }))
 }
 
 /// A source term, and what the variables of its enclosing binders stand for.
@@ -106,27 +111,35 @@ pub(super) struct Terms<'e, 'a, 'b> {
 
 impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
     pub fn new(el: &'e mut Elab<'a, 'b>, d: usize) -> Result<Self> {
+        let mut t = Self { el, d, ctx: vec![], parameters: (0, 0), nodes: HashMap::default(), copies: HashMap::default(), shifts: HashMap::default(), dropped: HashMap::default(), globals: HashMap::default(), lists: HashMap::default() };
+        // A file may do without the module of `Guard`, and then has no such goal.
+        t.also(&GUARD[..1]);
+        let missing = [PLACES, &GUARD[1..]].map(|places| t.also(places));
+        if let Some(name) = missing.into_iter().flatten().next() { return Err(err(format!("`read` needs `import native::forms;` (there is no `{name}`)"))) }
+        Ok(t)
+    }
+
+    /// Look up more names, and say which is missing.
+    pub fn also(&mut self, places: Listed) -> Option<String> {
         // Ask for everything before giving up. A compact import loads what was
         // missing and tries again.
-        let (mut globals, mut missing) = (HashMap::default(), None);
-        for &(module, names) in PLACES.iter().chain(GUARD) {
+        let mut missing = None;
+        for &(module, names) in places {
             for &name in names {
-                let found = el.module.lookup(&full(module, name)).or_else(|| {
+                let found = self.el.module.lookup(&full(module, name)).or_else(|| {
                     let (owner, part) = name.rsplit_once("::")?;
-                    let owner = el.module.lookup(&full(module, owner))?;
-                    let family = el.module.families.get(&owner)?;
+                    let owner = self.el.module.lookup(&full(module, owner))?;
+                    let family = self.el.module.families.get(&owner)?;
                     family.named_constructor(part)
                         .or_else(|| family.projections.iter().position(|p| p.rsplit("::").next() == Some(part)).map(|i| owner + 2 + i as u32))
                 });
                 match found {
-                    Some(id) => { globals.insert(name, id); }
-                    None if module == GUARD[0].0 => {}
+                    Some(id) => { self.globals.insert(name, id); }
                     None => { missing.get_or_insert_with(|| full(module, name)); }
                 }
             }
         }
-        if let Some(name) = missing { return Err(err(format!("`read` needs `import native::forms;` (there is no `{name}`)"))) }
-        Ok(Self { el, d, ctx: vec![], parameters: (0, 0), nodes: HashMap::default(), copies: HashMap::default(), shifts: HashMap::default(), dropped: HashMap::default(), globals, lists: HashMap::default() })
+        missing
     }
 
     // Terms. Equal ones have equal ids.
@@ -610,9 +623,9 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
         let mut trees = s.trees.clone();
         let new = if let [.., b, a] = trees[..] && a.size == b.size {
             trees.truncate(trees.len() - 2);
-            let (near, far) = (self.at(a.value)?, self.at(b.value)?);
-            let tree = self.call("Tree::node", &[value, held, near, far])?;
-            Tree { size: 2 * a.size + 1, ty: self.call("Tree::node", &[elem, ty, a.ty, b.ty])?, value: self.name(tree)? }
+            let (near, far, half) = (self.at(a.value)?, self.at(b.value)?, self.number(a.size)?);
+            let tree = self.call("Tree::node", &[value, held, half, near, far])?;
+            Tree { size: 2 * a.size + 1, ty: self.call("Tree::node", &[elem, ty, half, a.ty, b.ty])?, value: self.name(tree)? }
         } else {
             let tree = self.call("Tree::one", &[value, held])?;
             Tree { size: 1, ty: self.call("Tree::one", &[elem, ty])?, value: self.name(tree)? }
