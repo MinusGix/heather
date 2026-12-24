@@ -1,6 +1,7 @@
 import std::data::map::certified_lookup;
 
-fn Mem<A>(x: A, xs: List<A>) → Sort {
+// `x ∈ xs`.
+fn Mem as ∈<A>(x: A, xs: List<A>) → Sort {
     match xs {
         Nil => Empty,
         Cons(y, t) with (ih) => Or<x == y, ih>

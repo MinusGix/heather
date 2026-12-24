@@ -184,10 +184,11 @@ fn mono_class_rules_signs(h: MonoHost, args: List<Nat>, k: Nat, es: List<MonoEnt
 }
 
 fn mono_carrier(es: List<MonoEntry>, rel: OpKey) → Option<Mono> {
+    let all := es;
     match es {
         Nil => None,
         Cons(e, t) with (ih) => match e {
-            MonoOrder(le, lt, rf, w, p) => choose(either(mono_key_same(KGlobal(le), rel), mono_key_same(KGlobal(lt), rel)), Some(Mono::mk(KGlobal(le), KGlobal(lt), rf, w, mono_rules_laws(le, es), mono_rules_signs(le, es), p)), ih),
+            MonoOrder(le, lt, rf, w, p) => choose(either(mono_key_same(KGlobal(le), rel), mono_key_same(KGlobal(lt), rel)), Some(Mono::mk(KGlobal(le), KGlobal(lt), rf, w, mono_rules_laws(le, all), mono_rules_signs(le, all), p)), ih),
             MonoRules(_, _, _) => ih,
             MonoClass(_, _, _, _, _, _) => ih,
             MonoClassRules(_, _, _) => ih,
@@ -197,6 +198,7 @@ fn mono_carrier(es: List<MonoEntry>, rel: OpKey) → Option<Mono> {
 }
 
 fn mono_dictionary(h: MonoHost, es: List<MonoEntry>, d: MonoCall, rel: OpKey) → Option<Mono> {
+    let all := es;
     match es {
         Nil => None,
         Cons(e, t) with (ih) => match e {
@@ -208,7 +210,7 @@ fn mono_dictionary(h: MonoHost, es: List<MonoEntry>, d: MonoCall, rel: OpKey) �
                     None => ih,
                     Some(l) => match mono_index_key(h, d.args, lt) {
                         None => ih,
-                        Some(s) => choose(either(mono_key_same(l, rel), mono_key_same(s, rel)), Some(Mono::mk(l, s, rf, w, mono_class_rules_laws(h, d.args, id, es), mono_class_rules_signs(h, d.args, id, es), Some(p))), ih),
+                        Some(s) => choose(either(mono_key_same(l, rel), mono_key_same(s, rel)), Some(Mono::mk(l, s, rf, w, mono_class_rules_laws(h, d.args, id, all), mono_class_rules_signs(h, d.args, id, all), Some(p))), ih),
                     },
                 },
             },
