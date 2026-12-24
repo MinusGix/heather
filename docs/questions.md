@@ -185,6 +185,13 @@ A number mod `2^255 - 19` is too long for one word, so a program keeps it in fiv
 | **69** | May four small syntax ideas be closed? They are `x \|> f`, `Result<T, enum EOF \| Unexpected(Char)>`, `type WellFormed(d: D) = …` and `instance Default<Nat> ⟨0⟩` | Yes | |
 | **419** | `f(a = b)` gives the parameter `a` a value. A proposition as an argument is `f((a = b))`. Is that fine? | Yes. The message says so when one forgets it | |
 | **420** | Does `let { a, b } := x` come back? It takes the fields `a` and `b` out of `x`. The parser knows more forms that are [refused today](../issues/unread-syntax-to-restore.md) | This one yes. The others go from the parser, unless somebody misses them | |
+| **421** | [Proofs that follow the program](tactics/proofs-that-follow-the-program-design.md): is `follow f;` a step that opens `f` up to its first loop, and does nothing else? | Yes. The loops are for theorems | the proofs about programs |
+| **422** | May one name, `Loop::keeps`, do for all kinds of loops? | Yes, as soon as `apply` finds the loop in the goal | |
+| **423** | Does the state of a loop get the names of the source, `now.out` for `now.snd.fst`? | Yes, with the pair of today underneath | |
+| **424** | May a proof say "the next test in the goal", `if less: _ { … } else { … }`? | Yes | |
+| **425** | Does `ground` leave a function closed if it is given a theorem about it? | Yes, after a run over the library | |
+| **426** | Is `while … keeps` in a program only for what the program needs to run? | Yes, as a rule of style. What a theorem says belongs beside the program | |
+| **427** | Do we want `ghost` values, which a program carries only for its proof? | Not now | |
 
 ### Tools and tests
 

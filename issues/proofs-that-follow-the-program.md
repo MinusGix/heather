@@ -103,6 +103,12 @@ So the block with `for` and `keeps` is out, and the same comes from three ordina
 
 [The sketch of the whole file](../docs/library/cat-after.hthr) leaves its proofs open until this is designed.
 
+## The design
+
+[Proofs that follow the program](../docs/tactics/proofs-that-follow-the-program-design.md), 2026-12-24: four ways on the four programs, what goals and messages look like, what to build in which order, and questions 421 to 427.
+All four proofs exist, written by hand in this shape and checked: [examples/loops-sketch](../examples/loops-sketch/loops.hthr). They needed no new language, and show which five gaps make them noisy.
+The theorem that covers `cat`, where a file depends on the disk after the files before it, is `Loop::each_reads`.
+
 ## What to compare
 
 - The three things above, and how far one gets with them alone.
