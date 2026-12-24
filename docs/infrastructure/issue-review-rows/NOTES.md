@@ -106,3 +106,9 @@ To do: code-variable-analysis-api text → generators-in-the-language (B); 3,200
 Losses: ownership-checker, pure-imperative-statements, effects-uniqueness-surface/io-program-whole-theorem, arena-handles-push-and-new-vec, owned-packed-records-followups, rt-several-written-spans, loop-invariant-in-source-k1, owned-table-after-routine, runtime-fn-recursion, owned-div-rem-and-stack-arrays, layout-first-order-description/datarepr-separation, runtime-erased-field-answers, return-tuple-follow-ups, owned-behavioral-proof-ergonomics/ownership-soundness-oracle.
 Questions: loop invariant spelling `keeps`; no returned views for now; push may stop the run, try_push beside it; Erased means never at run time (yes); datarepr after records, choices, Vec.
 Least sure: paths-as-steps-retire-workarounds, loop-invariant-rules, loops-on-one-combinator, runtime-generator-link-cost, holds-bytes-enum-payload.
+
+## B final (75 of 75, 1 new)
+Losses: bytes-level-passes, bytes-level-out-of-room (+runtime-fn-recursion), generators-in-the-language, decidable-equality-for-own-types (new), optimizer-rules-as-theorems, function-ir-divide-rows-remaining, bytes-level-copy-and-halfwords, bytes-level-branchless-select, verified-lowering-instruction-coverage, native-differential-harness, facts-on-demand, compile-typeclass-design, bytes-level-language, function-ir-values-in-kept-registers, rotate-idiom-pass.
+Questions: generators as Heather functions that return Tac of declarations; Compiled(f) holds bytes and code; order of optimizations; "every program gets a plan" before calls.
+Least sure: intrinsic-certification-style, wp-callee-from-lowered-function, function-ir-store-marks-per-function (done); proof-carrying-function-analysis (merged into facts-on-demand; ownership may be the better home), native-assembler-builder.
+For the report: compiler-design.md §9 says the word `rule` doesn't exist in K1; the parser takes it and nothing reads it.

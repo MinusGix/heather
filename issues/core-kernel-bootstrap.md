@@ -12,7 +12,7 @@ A small checker that was itself proved correct in Heather and compiled to a prog
 
 There are two parts:
 
-- **K0**, a kernel of about 2,600 lines in Rust with a twin in Lean (`crates/core-kernel`). The Lean one is proved sound for its rules. Both are here, but nothing sends them the library any more: `heather export-k0` and the tests that swept the library are gone. `crates/k1-k0-check` compares K0 with today's kernels in 43 small tests.
+- **K0**, a kernel of about 2,600 lines in Rust with a twin in Lean (`crates/core-kernel`). The Lean one is proved sound for its rules. Both are here, but nothing sends them the library any more: `heather export-k0` and the tests that swept the library are gone. `crates/k1-k0-check` compares K0 with today's kernels in 43 small tests. It translates definitions without data types, and K0 has no data types declared by name. The old command wrote them out as encodings (`git show legacy-final-2026-12:crates/cli/src/export_k0.rs`, 1,937 lines).
 - **K0.5**, the same checker written in Heather and proved down to its machine code: if the program reads a certificate and exits with 0, the certificate is well typed. Its algorithm is here (`lib/c0`, 21 files), and nearly all proofs about it aren't.
 
 ## What it reached

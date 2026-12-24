@@ -23,7 +23,7 @@ coinductive Stream(A: Sort) { head: A, tail: Stream(A) }
 fn nats(n: Nat) → Stream(Nat) { corec Stream n { head => |n: Nat| n, tail => |n: Nat| n + 1 } }
 ```
 
-This is enough for the kernel (`docs/kernel/k1-spec.md`). The rest is the elaborator's work.
+For a type with one shape, such as `Stream`, the rest is the elaborator's work. A type with several shapes also needs something from the kernel, or an encoding: [[coinductive-tree-types]].
 
 ## What the old one could do and today's can't
 

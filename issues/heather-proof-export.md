@@ -17,6 +17,10 @@ What it reached: Lean's kernel accepted 3,833 of 3,921 bindings of the library, 
 - K1 declares data types by name, as Lean and Rocq do. The old exporter spent much of its work on turning encoded trees back into inductive types.
 - There are no code layers. `heather replay` already reads a library as a list of closed declarations for the small kernel, and an exporter can start from the same list.
 
+## What to reuse
+
+About 3,300 lines in `crates/export/src`: `share.rs` for the table of nodes, `wf.rs` for recursion. Five preludes, among them `HxKernel.lean`, which hands terms straight to Lean's kernel. `tests/library_sweep.rs` and `library_wide.rs` say what was exported and what was refused.
+
 ## Decided
 
 Lean first, then Rocq. Exported names carry their module. An export needn't match Heather feature for feature (Minus, 2026-10-21).

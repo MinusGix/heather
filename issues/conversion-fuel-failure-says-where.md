@@ -30,7 +30,7 @@ Names and counts only, no terms: one of those terms was gigabytes as text.
 
 ## A related case
 
-A term that the elaborator or a tactic *built* can be refused by the kernel. The message then says "K1 rejected declaration" with no reason and no place inside the term. When a refusal happens, compare once more and record the first two parts that differ. That needn't touch the path that decides.
+A term that the elaborator or a tactic *built* can be refused by the kernel. The message then says "K1 rejected declaration" with no reason and no place inside the term. When a refusal happens, compare once more and record the first two parts that differ. That needn't touch the path that decides. The old kernel did it so: `locate_refusal` ran the check again and returned the innermost part that failed, with the type it had and the type it needed (`git show legacy-final-2026-12:crates/kernel/src/typing.rs`). `Error` in `crates/k1/src/lib.rs` has ten cases and no place.
 
 ## Done when
 
