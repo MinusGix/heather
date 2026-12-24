@@ -29,6 +29,7 @@ Compiler:
 
 - [The native compiler](native/compiler-design.md) is the main reference for compilation to x86-64: the design in short, a section for each piece, the order of work and the open questions.
 - [Compilation in Heather](compilation-vision.md): the settled principles of native compilation.
+- [Arithmetic mod a large prime](native/field-arithmetic-design.md): a proposal for `2^255 - 19` and `2^130 - 5` on limbs. The multiplication is proved.
 - [Adopting Rattle's x86 model](native/rattle-x86-model-design.md) says why the compiler is proved against that machine model, and the order of work.
 - [The x86 model in `lib/x86`](native/rattle-x86-port.md) lists what is translated, every difference from upstream, and how it is compared with Rattle's Lean model.
 
@@ -86,7 +87,7 @@ same is true of older documents that this page doesn't list.
 | `itrees/` | Interaction trees and coinductive itrees |
 | `library/` | Library design: algebra, the separation algebra (`separation-algebra-design.md`), orders, division, reals (`creal.md`), float, strings, the parser, lib layout and style |
 | `showcase/` | Example programs in the old language, which nothing checks now, and the prose around them: subtypes, setoids, relational contexts, the calculator |
-| `infrastructure/` | How Heather is tested, who works where, projects and packaging, and a reference for Codex Cloud. The rest is about the previous toolchain: caches and module images, building modules in order, `--only`, instrumentation, the web page (`web-build-design.md`), the design of its command line (`cli-design.md`) |
+| `infrastructure/` | How Heather is tested, who works where, why checking the library costs what it does (`structural-costs.md`), projects and packaging, and a reference for Codex Cloud. The rest is about the previous toolchain: caches and module images, building modules in order, `--only`, instrumentation, the web page (`web-build-design.md`), the design of its command line (`cli-design.md`) |
 | `surveys/` | Paper and outside-system surveys, and whole-library assessments |
 | `delam/` | The type theory before K1 (`delam/README.md` says which chapters matter) |
 | `papers/` | The papers the docs and issues read, with an index |
