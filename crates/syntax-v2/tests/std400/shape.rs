@@ -7,6 +7,7 @@ pub fn snapshot(ast: &Ast<'_>) -> Vec<String> {
     ast.roots.visit(ast, &mut out);
     out.push(ast.defaults.len().to_string());
     ast.selections.visit(ast, &mut out);
+    ast.equations.visit(ast, &mut out);
     ast.syntax.visit(ast, &mut out);
     out
 }
@@ -126,5 +127,5 @@ variants!(Surface, GeneratorCall(d), Cases(s, p), LoopInvariant(s, e), CompoundA
     Invert(s, ns), RecordBind(s, ns), Decreasing(e, n), Goal(e, n), Fills(e, fs), Codata(d),
     Generate(d), Varies(d, n), Splice(e, b), Index(e), Range(e, n, c), LoopMeasure(s, e),
     Modifier(d, n), Tactics(d), Class(d, fs), Instance(d), Section(d, ps), Definition(d),
-    Designation(d, n), Decreases(d, e), BindingMatch(e), Action(v, x), RunFirst(s, last), EquationMatch(e, n), Calculation(e),
+    Designation(d, n), Decreases(d, e), BindingMatch(e), Action(v, x), RunFirst(s, last), Calculation(e),
     Within(e), Qualifier(n, p), Signature(n), Alias(x, y), Output(n), SpecField(n));

@@ -149,9 +149,9 @@ namespace List<A> {
     // To empty a place that is empty changes nothing.
     theorem already_empty(at: Nat → Option<A>, i: Nat, empty: at(i) = None, j: Nat): at(j) = if j = i { None } else { at(j) } {
         if e: j = i {
-            rw(Condition::taken(e), e);
+            rw(e);
             empty
-        } else { sym(_, _, Condition::skipped(e)) }
+        } else { Refl() }
     }
 
     // Slot `i` of a list of slots. Past the end nothing is written.

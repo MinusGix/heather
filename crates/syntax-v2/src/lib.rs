@@ -67,6 +67,8 @@ pub struct Ast<'s> {
     pub defaults: Vec<(ExprId, ExprId)>,
     /// Selective imports retain the module path in Item::Import.
     pub selections: Vec<(DeclId, Vec<Name>)>,
+    /// The names of the equations in `match h: x`, by the `match`, in order.
+    pub equations: Vec<(ExprId, Name)>,
     /// Sparse syntax annotations for forms without a dedicated core variant.
     pub syntax: Vec<Surface>,
     pub stmts: Vec<Node<Stmt>>,
@@ -77,6 +79,11 @@ pub struct Ast<'s> {
 }
 
 impl Ast<'_> {
+    /// `h` in `match h: x { … }` or `if let h: p = x`.
+    pub fn equation(&self, id: ExprId) -> Option<Name> {
+        self.equations.binary_search_by_key(&id.0, |e| e.0.0).ok().map(|i| self.equations[i].1)
+    }
+
     /// Whether another declaration beside this constructor's type has the same
     /// name. Such a constructor is published as `Type::name` alone, and one
     /// that no other declaration competes with also by its bare name. `mk`
@@ -180,7 +187,6 @@ pub enum Surface {
     /// The call that runs such an action before the expression around it, and
     /// whether the action is a statement `<- value;` of its own.
     RunFirst(ExprId, bool),
-    EquationMatch(ExprId, Name),
     Calculation(ExprId),
     Within(ExprId),
     Qualifier(Name, Path),

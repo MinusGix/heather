@@ -8,7 +8,7 @@ fn clean(source: &str) -> Ast<'_> {
 
 #[test]
 fn optional_headers_and_motives() {
-    let src = "inductive B { F, T } axiom x: B; fn f -> B { match x : |y: B| B { F => T, T => F } }";
+    let src = "inductive B { F, T } axiom x: B; fn f -> B { match x as |y: B| B { F => T, T => F } }";
     let ast = clean(src);
     let Item::Fn(h, ..) = &ast[ast.roots[2]].kind.item else { panic!() };
     assert!(h.params.is_empty());
@@ -17,7 +17,7 @@ fn optional_headers_and_motives() {
         _ => None,
     }).unwrap();
     assert_eq!(&src[ast[m].span],"|y: B| B");
-    assert!(!parse_file("fn f -> Nat { match x : }").errors.is_empty());
+    assert!(!parse_file("fn f -> Nat { match x as }").errors.is_empty());
 }
 
 const MODULE: &str = include_str!("module.htr");
