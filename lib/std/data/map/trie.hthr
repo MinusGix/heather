@@ -183,6 +183,18 @@ namespace Trie<V: Type> {
         }
     }
 
+    // The proof can be found again, so a map doesn't have to keep it.
+    theorem pruned_recover({ t: Trie<V> }, h: ∥Pruned(t)∥): Pruned(t) {
+        match t generalizing (h) {
+            leaf => Triv,
+            node(o, l, r) with (left, right) => ⟨
+                λ a b c => Squash::recover_with(squash_map(h, λ p => p.left(a, b, c)), Inr(λ no => no)),
+                left(squash_map(h, λ p => p.right.left)),
+                right(squash_map(h, λ p => p.right.right))
+                ⟩,
+        }
+    }
+
     theorem pruned_branch(o: Option<V>, { l, r: Trie<V> }, hl: Pruned(l), hr: Pruned(r)): Pruned(branch(o, l, r)) { by ground(branch, Pruned) }
 
     theorem pruned_down({ t: Trie<V> }, h: Pruned(t), b: Bool): Pruned(t.down(b)) { by ground(down, Pruned) }

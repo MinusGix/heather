@@ -1,0 +1,91 @@
+// The entries of a trie as a list, and that a lookup in the list finds what the trie
+// has. A node comes before its branches, and the left branch before the right one.
+export import self::placed;
+import std::core::condition;
+import std::finite::entries;
+import std::tactic::ground;
+
+// The values of `t`, and `rest` after them.
+fn Trie::onto<A>(t: Trie<A>, rest: List<A>) → List<A> {
+    match t generalizing (rest) {
+        leaf => rest,
+        node(o, _, _) with (left, right) => match o {
+            None => left(right(rest)),
+            Some(v) => Cons(v, left(right(rest))),
+        },
+    }
+}
+
+// The way that is left below a branch, or `None` if the way doesn't go there.
+fn Option::step(way: Option<List<Bool>>, b: Bool) → Option<List<Bool>> {
+    match way {
+        None => None,
+        Some(p) => match p {
+            Nil => None,
+            Cons(c, q) => if c = b { Some(q) } else { None },
+        },
+    }
+}
+
+theorem Option::of_step({ way: Option<List<Bool>> }, { b: Bool }, { p: List<Bool> }, h: way.step(b) = Some(p)): way = Some(Cons(b, p)) { by ground(Option::step, h) }
+
+namespace Trie<K: Compare, V: Type> {
+    // What is at the end of a way, if it leads here.
+    fn along(t: Trie<Pair<K, V>>, way: Option<List<Bool>>) → Option<V> { way.and_then(λ p => t.get(p).map(λ e => e.snd)) }
+
+    // Unless a way ends at the node, it goes on in one of the branches.
+    theorem along_node(o: Option<Pair<K, V>>, l, r: Trie<Pair<K, V>>, way: Option<List<Bool>>, other: Option<V>, on: way = Some(Nil) → o = None):
+        along(l, way.step(false)).or(along(r, way.step(true)).or(other)) = along(node(o, l, r), way).or(other)
+    {
+        match way generalizing (on) {
+            None => Refl(),
+            Some(p) => match p generalizing (on) {
+                Nil => by rw(on(Refl())),
+                Cons(b, _) => match b {
+                    false => Refl(),
+                    true => Refl(),
+                },
+            },
+        }
+    }
+
+    // `way(k)` is the path that is left for the key `k` at some place in a trie, or
+    // `None` for a key that belongs elsewhere.
+    theorem lookup_onto(
+        t: Trie<Pair<K, V>>, rest: List<Pair<K, V>>, way: K → Option<List<Bool>>,
+        placed: ∀ p: List<Bool>, ∀ e: Pair<K, V>, t.get(p) = Some(e) → way(e.fst) = Some(p),
+        apart: ∀ j, k: K, ∀ p: List<Bool>, way(j) = Some(p) → way(k) = Some(p) → j = k,
+        a: K
+    ): (t.onto(rest)).lookup(a) = along(t, way(a)).or(rest.lookup(a))
+    {
+        match t generalizing (rest, way, placed, apart) {
+            leaf => by ground(along, Trie::get_leaf<Pair<K, V>>),
+            node(o, l, r) with (left, right) => {
+                have lefts: (∀ rest: List<Pair<K, V>>, (l.onto(rest)).lookup(a) = along(l, way(a).step(false)).or(rest.lookup(a))) := λ rest => left(
+                    rest, λ k => way(k).step(false),
+                    λ p e h => by ground(Option::step, placed(Cons(false, p), e, h)),
+                    λ j k p hj hk => apart(j, k, Cons(false, p), Option::of_step(hj), Option::of_step(hk))
+                );
+                have rights: (∀ rest: List<Pair<K, V>>, (r.onto(rest)).lookup(a) = along(r, way(a).step(true)).or(rest.lookup(a))) := λ rest => right(
+                    rest, λ k => way(k).step(true),
+                    λ p e h => by ground(Option::step, placed(Cons(true, p), e, h)),
+                    λ j k p hj hk => apart(j, k, Cons(true, p), Option::of_step(hj), Option::of_step(hk))
+                );
+                have below: (l.onto(r.onto(rest))).lookup(a) = along(l, way(a).step(false)).or(along(r, way(a).step(true)).or(rest.lookup(a))) := by rw(lefts(r.onto(rest)), rights(rest));
+                match o generalizing (placed) {
+                    None => trans(_, _, _, below, along_node(None, l, r, way(a), _, λ _ => Refl())),
+                    Some(e) => {
+                        have here: way(e.fst) = Some(Nil) := placed(Nil, e, Refl());
+                        if same: a = e.fst {
+                            rw(same);
+                            by ground(along, here)
+                        } else {
+                            have away: (way(a) = Some(Nil) → Some(e) = None) := λ h => match same(apart(a, e.fst, Nil, h, here)) {};
+                            trans(_, _, _, Condition::skipped(same), trans(_, _, _, below, along_node(Some(e), l, r, way(a), _, away)))
+                        }
+                    },
+                }
+            },
+        }
+    }
+}
