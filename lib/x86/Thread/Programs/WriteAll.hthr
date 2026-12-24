@@ -81,10 +81,13 @@ namespace WriteAll {
         let _ := File::send_all(&mut out, text);
     }
 
-    // The calls of the program in Heather, from any point on.
-    fn still(answers: List<Linux::Reply>, r: List<Byte>) → List<Linux::Request> { SendAll::calls(answers, r) ++ [Linux::Request::exit(bv(0, 64))] }
+    // What it asks for in all: the calls of `send_all`, and its end.
+    fn plan → World::Plan { World::writes(main) }
 
-    theorem source(answers: List<Linux::Reply>): Program::asks(main, answers) = still(answers, text) { map_eq(λ(asked: List<Linux::Request>) => asked ++ [Linux::Request::exit(bv(0, 64))], _, _, SendAll::asks(answers, text, Nil)) }
+    // If it still has to write `r`, and these are the answers that are left, it owes the calls for that.
+    fn Owes(answers: About → List<Linux::Reply>, o: World, left: List<Linux::Reply>, r: List<Byte>) → Sort { World::Owes(plan, answers, o, World::to_output(SendAll::calls(bv(1, 64), left, r))) }
+
+    theorem owes_all(answers: About → List<Linux::Reply>): Owes(answers, World::start(answers), answers(About::output), text) { eq_subst_r(λ(left: List<Linux::Request>) => World::Owes(plan, answers, World::start(answers), World::to_output(left)), SendAll::asks(bv(1, 64), answers(About::output), text, Nil), World::Owes::begins(plan, answers)) }
 
     // `r` is left to be written, and there is some. `start` and `size` say where it is.
     record Left(own: Rights, r: List<Byte>, to: Bits(64), start: Linear, size: Bits(64), mem: Bytewise) {
@@ -182,57 +185,45 @@ namespace WriteAll {
         }
     }
 
-    // What the program asks for in all is what it asked for so far, and then what `send_all` asks for to write
-    // `r`, with the answers that are left.
-    fn So(answers: Nat → List<Linux::Reply>, o: World, left: List<Linux::Reply>, r: List<Byte>) → Sort { Program::asks(main, answers(0)) = (o(0)).asked ++ still(left, r) }
-
     // If something is left, writing it is the next call.
-    theorem writes_next(answers: Nat → List<Linux::Reply>, o: World, r: List<Byte>, so: So(answers, o, Nil, r), some: ¬(r = Nil)): Program::Asked(main, answers, World::ask(o, 0, Linux::Request::write(bv(1, 64), r))) {
-        match r generalizing (so, some) {
+    theorem writes_next(answers: About → List<Linux::Reply>, o: World, r: List<Byte>, owes: Owes(answers, o, Nil, r), some: ¬(r = Nil)): World::Within(plan, answers, World::all_asked(World::ask(o, About::output, Linux::Request::write(bv(1, 64), r)))) {
+        match r generalizing (owes, some) {
             Nil => false_elim(some(Refl())),
-            Cons(b, t) => {
-                let write := Linux::Request::write(bv(1, 64), Cons(b, t));
-                let exit := Linux::Request::exit(bv(0, 64));
-                ⟨[exit], chain(so, chain(flip(append_assoc((o(0)).asked, [write], [exit])), map_eq(λ(asked: List<Linux::Request>) => asked ++ [exit], _, _, flip(World::asks_one(o(0), write)))))⟩
-            }
+            Cons(_, _) => (owes.asks(About::output, _, _, World::next_to_output(_, Nil), Refl())).waits
         }
     }
 
     // And with an answer to it, the rest is as before.
-    theorem goes_on(answers: Nat → List<Linux::Reply>, o: World, a: Linux::Reply, left: List<Linux::Reply>, r: List<Byte>, so: So(answers, o, Cons(a, left), r), some: ¬(r = Nil)): So(answers, World::ask(o, 0, Linux::Request::write(bv(1, 64), r)), left, SendAll::left(a.word, r)) {
-        match r generalizing (so, some) {
+    theorem goes_on(answers: About → List<Linux::Reply>, o: World, a: Linux::Reply, left: List<Linux::Reply>, r: List<Byte>, owes: Owes(answers, o, Cons(a, left), r), some: ¬(r = Nil)): Owes(answers, World::ask(o, About::output, Linux::Request::write(bv(1, 64), r)), left, SendAll::left(a.word, r)) {
+        match r generalizing (owes, some) {
             Nil => false_elim(some(Refl())),
-            Cons(b, t) => {
-                let write := Linux::Request::write(bv(1, 64), Cons(b, t));
-                let later := still(left, SendAll::left(a.word, Cons(b, t)));
-                chain(so, chain(flip(append_assoc((o(0)).asked, [write], later)), map_eq(λ(asked: List<Linux::Request>) => asked ++ later, _, _, flip(World::asks_one(o(0), write)))))
-            }
+            Cons(_, _) => owes.asks(About::output, _, _, World::next_to_output(_, _), Refl())
         }
     }
 
     // If nothing is left, the program ends.
-    theorem exits_next(answers: Nat → List<Linux::Reply>, o: World, left: List<Linux::Reply>, so: So(answers, o, left, Nil)): Program::Asked(main, answers, World::ask(o, 0, Linux::Request::exit(bv(0, 64)))) {
-        let exit := Linux::Request::exit(bv(0, 64));
-        have last: still(left, Nil) = [exit] := map_eq(λ(asked: List<Linux::Request>) => asked ++ [exit], _, _, SendAll::no_calls(left));
-        ⟨Nil, chain(so, chain(map_eq(λ(later: List<Linux::Request>) => (o(0)).asked ++ later, _, _, last), chain(flip(World::asks_one(o(0), exit)), flip(append_nil(_)))))⟩
+    theorem exits_next(answers: About → List<Linux::Reply>, o: World, left: List<Linux::Reply>, owes: Owes(answers, o, left, Nil)): World::Within(plan, answers, World::all_asked(World::ask(o, About::process, Linux::Request::exit(bv(0, 64))))) {
+        have owes: World::Owes(plan, answers, o, World::to_output(Nil)) := eq_subst_r(λ(left: List<Linux::Request>) => World::Owes(plan, answers, o, World::to_output(left)), SendAll::no_calls(bv(1, 64), left), owes);
+        owes.ends(_, World::last_to_output)
     }
 
     // From a SYSCALL on, whatever the answers are.
-    theorem round({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), answers: Nat → List<Linux::Reply>, left: List<Linux::Reply>, o: World, is: (o(0)).answers = left, r: List<Byte>, so: So(answers, o, left, r), w: View, a: Asking(own, base, r, w)): Proceeds(Rights::using(own, features), Program::whose, λ _ _ => Empty, Program::Asked(main, answers), o, w) {
+    theorem round({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), answers: About → List<Linux::Reply>, left: List<Linux::Reply>, o: World, numbers: o.numbers = Numbers::start, is: (o.thing(About::output)).answers = left, r: List<Byte>, owes: Owes(answers, o, left, r), w: View, a: Asking(own, base, r, w)): Proceeds(Rights::using(own, features), λ _ _ => Empty, λ o => World::Within(plan, answers, World::all_asked(o)), o, w) {
         have writing: (r: List<Byte>, w: View) → Asking(own, base, r, w) → Linux::Writing(Rights::using(own, features), w, bv(1, 64), r) := λ r w a => Linux::Writing(here = call_at(p, w, Inl(a.rip)), number = a.rax, file = a.left.output, size = chain(a.left.sized, SendAll::len_is(r)), text = a.left.there);
-        match left generalizing (o, is, r, so, w, a) {
-            Nil => Proceeds::writes(writing(r, w, a), λ _ => writes_next(answers, o, r, so, a.left.some), λ _ _ some _ => false_elim(nil_cons(chain(flip(is), some)))),
-            Cons(answer, left) with (later) => Proceeds::writes(writing(r, w, a), λ none => false_elim(nil_cons(chain(flip(none), is))), λ x _ got u => {
+        have about: (o: World) → (o.numbers = Numbers::start) → (r: List<Byte>) → (o.numbers.about(Linux::Request::write(bv(1, 64), r)) = About::output) := λ o same r => map_eq(λ(n: Numbers) => n.about(Linux::Request::write(bv(1, 64), r)), _, _, same);
+        match left generalizing (o, numbers, is, r, owes, w, a) {
+            Nil => Proceeds::writes(writing(r, w, a), about(o, numbers, r), λ _ => writes_next(answers, o, r, owes, a.left.some), λ _ _ some _ => false_elim(nil_cons(chain(flip(is), some)))),
+            Cons(answer, left) with (later) => Proceeds::writes(writing(r, w, a), about(o, numbers, r), λ none => false_elim(nil_cons(chain(flip(none), is))), λ x _ got u => {
                 let write := Linux::Request::write(bv(1, 64), r);
-                let after := World::ask(o, 0, write);
+                let after := World::ask(o, About::output, write);
                 let w' := Linux::behind(w, Linux::Service::write, x, u);
                 let r' := SendAll::left(x.word, r);
                 have same: answer = x := (cons_inj(_, _, _, _, chain(flip(is), got))).fst;
-                have so: So(answers, after, left, r') := goes_on(answers, o, x, left, r, eq_subst_r(λ(x: Linux::Reply) => So(answers, o, Cons(x, left), r), same, so), a.left.some);
+                have owes: Owes(answers, after, left, r') := goes_on(answers, o, x, left, r, eq_subst_r(λ(x: Linux::Reply) => Owes(answers, o, Cons(x, left), r), same, owes), a.left.some);
                 have rip: w'.rip = base + bv(24, 64) := chain(map_eq(λ(a: Linear) => a + bv(2, 64), _, _, a.rip), Linear::plus_plus(base, 22, 2));
                 Proceeds::runs(after, w', Next(own, base, r'), on(p, r, w', rip, a.left), λ w next => match next {
-                    again(at, l) => Proceeds::runs(after, w, Asking(own, base, r'), to_ask(p, r', w, at, l), later(after, World::takes_one(o(0), write, answer, left, is), r', so)),
-                    ends(e, none) => Proceeds::exits(Linux::Exiting(here = call_at(p, w, Inr(e.rip)), number = e.rax, status = e.rdi), λ _ => exits_next(answers, after, left, eq_subst_r(λ(r: List<Byte>) => So(answers, after, left, r), none, so)))
+                    again(at, l) => Proceeds::runs(after, w, Asking(own, base, r'), to_ask(p, r', w, at, l), later(after, numbers, World::takes_one(o.thing(About::output), write, answer, left, is), r', owes)),
+                    ends(e, none) => Proceeds::exits(Linux::Exiting(here = call_at(p, w, Inr(e.rip)), number = e.rax, status = e.rdi), λ _ => exits_next(answers, after, left, eq_subst_r(λ(r: List<Byte>) => Owes(answers, after, left, r), none, owes)))
                 })
             })
         }
@@ -252,12 +243,12 @@ namespace WriteAll {
     // thread gets to the next one. So all of the text is written, unless Linux says that it can't be.
     //
     // Signals could come for ever, so nothing says that the program ends.
-    theorem on_machine({ n: Nat }, { cfg: Config(n) }, { command: Command }, hello: Process(n, cfg, program, command), { calls: History }, { u: Nat }, did: hello.Did(calls, u)): hello.Next(Program::Says(main), calls, u) {
-        hello.follows_main(Refl(), main, λ stack v begins answers => {
+    theorem on_machine({ n: Nat }, { cfg: Config(n) }, { command: Command }, hello: Process(n, cfg, program, command), { calls: History }, { u: Nat }, did: hello.Did(calls, u)): hello.Next(World::Planned(plan), calls, u) {
+        hello.follows_plan(Refl(), plan, λ stack v begins answers => {
             let own := program.rights(stack);
             let start := World::start(answers);
             have p: Program(Rights::using(own, features), v.rip, code) := begins.code(Refl(), code, right, text, Inl(Refl()));
-            Proceeds::runs(start, v, Asking(own, v.rip, text), first(p, v, Refl(), begins.after_code(Refl(), code, text, Inl(Refl()))), round(p, answers, answers(0), start, Refl(), text, source(answers(0))))
+            Proceeds::runs(start, v, Asking(own, v.rip, text), first(p, v, Refl(), begins.after_code(Refl(), code, text, Inl(Refl()))), round(p, answers, answers(About::output), start, Refl(), Refl(), text, owes_all(answers)))
         }, did)
     }
 }

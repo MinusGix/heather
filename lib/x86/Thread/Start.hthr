@@ -110,6 +110,9 @@ record Process(n: Nat, cfg: Config(n), program: Executable, command: Command) {
     view: View,
     stands: Stands(n, cfg, program.rights(stack), run, calm, time, view),
     begins: Linux::Begins(program, command, stack, view),
+    // The first three files are open from the start, as a shell does it. And whenever Linux opens a file, the
+    // number that it gives has no other file. open(2).
+    numbers: (calls: History) → (u: Nat) → Made(n, cfg, program.rights(stack), run, calm, time, calls, u) → World::Fresh(calls),
 }
 
 namespace Process {
@@ -123,19 +126,19 @@ namespace Process {
 // # From the start on
 // Whatever Linux answers, the machine code goes from its first instruction to calls that fit to what `Stopped`
 // says, for every place of the stack and everything that a register can hold.
-fn Executable::Works(program: Executable, command: Command, whose: Linux::Request → Nat, Stopped: (Nat → List<Linux::Reply>) → World → Sort) → Sort(1) {
-    (stack: Stack) → (v: View) → Linux::Begins(program, command, stack, v) → (answers: Nat → List<Linux::Reply>) → Proceeds(program.rights(stack), whose, λ _ _ => Empty, Stopped(answers), World::start(answers), v)
+fn Executable::Works(program: Executable, command: Command, Stopped: (About → List<Linux::Reply>) → World → Sort) → Sort(1) {
+    (stack: Stack) → (v: View) → Linux::Begins(program, command, stack, v) → (answers: About → List<Linux::Reply>) → Proceeds(program.rights(stack), λ _ _ => Empty, Stopped(answers), World::start(answers), v)
 }
 
 // **Linux started the program. Then its next call, after any number of calls, is as `Stopped` says, and it gets
 // there.**
-theorem Process::follows({ n: Nat }, { cfg: Config(n) }, { program: Executable }, { command: Command }, p: Process(n, cfg, program, command), uses: List::contains(program.features, Feature::syscall) = true, { whose: Linux::Request → Nat }, { Stopped: (Nat → List<Linux::Reply>) → World → Sort }, works: program.Works(command, whose, Stopped), { calls: History }, { u: Nat }, did: p.Did(calls, u)): p.Next(World::Follows(whose, Stopped), calls, u) {
-    calls_of_a_program(cfg, program.rights(p.stack), p.run, p.calm, p.linux, uses, whose, Stopped, p.time, p.view, p.stands, works(p.stack, p.view, p.begins), calls, u, did)
+theorem Process::follows({ n: Nat }, { cfg: Config(n) }, { program: Executable }, { command: Command }, p: Process(n, cfg, program, command), uses: List::contains(program.features, Feature::syscall) = true, { Stopped: (About → List<Linux::Reply>) → World → Sort }, works: program.Works(command, Stopped), { calls: History }, { u: Nat }, did: p.Did(calls, u)): p.Next(World::Follows(Stopped), calls, u) {
+    calls_of_a_program(cfg, program.rights(p.stack), p.run, p.calm, p.linux, uses, Stopped, p.time, p.view, p.stands, works(p.stack, p.view, p.begins), calls, p.numbers(calls, u, did), u, did)
 }
 
 // The same for a program that is described by what it asks each thing for.
-theorem Process::follows_plan({ n: Nat }, { cfg: Config(n) }, { program: Executable }, { command: Command }, p: Process(n, cfg, program, command), uses: List::contains(program.features, Feature::syscall) = true, { whose: Linux::Request → Nat }, plan: World::Plan, works: program.Works(command, whose, λ answers o => World::Within(plan, answers, World::all_asked(o))), { calls: History }, { u: Nat }, did: p.Did(calls, u)): p.Next(World::Planned(whose, plan), calls, u) {
-    AsksNext::allow(World::planned(whose, plan, calls), p.follows(uses, works, did))
+theorem Process::follows_plan({ n: Nat }, { cfg: Config(n) }, { program: Executable }, { command: Command }, p: Process(n, cfg, program, command), uses: List::contains(program.features, Feature::syscall) = true, plan: World::Plan, works: program.Works(command, λ answers o => World::Within(plan, answers, World::all_asked(o))), { calls: History }, { u: Nat }, did: p.Did(calls, u)): p.Next(World::Planned(plan), calls, u) {
+    AsksNext::allow(World::planned(plan, calls, p.numbers(calls, u, did)), p.follows(uses, works, did))
 }
 
 // The code is in memory where the program starts, if a part of the file begins with it.
