@@ -18,5 +18,6 @@ import x86::Theory::Theorems;
 import x86::Thread::Programs::Hello;
 import x86::Thread::Programs::Machine;
 import x86::Thread::Programs::Wrong;
+import x86::Thread::Programs::Yes;
 import x86::Thread::Touches;
 import x86::Virt::Vmx::Start;

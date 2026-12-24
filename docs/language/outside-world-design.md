@@ -589,7 +589,8 @@ answers that it got. `calls_so_far` in [`pretend.hthr`](../../lib/std/world/pret
 | [`Conversation`](../../lib/x86/Thread/Conversation.hthr) | `calls_of_a_run`: at any time of any run, each call so far was allowed by the calls and answers before it, and the thread gets to the next one |
 | [`Linux`](../../lib/x86/Thread/Linux.hthr) | One table with a line for each call: its number, the bytes that Linux may fill, and whether it comes back |
 | [`Outside`](../../lib/x86/Thread/Outside.hthr) | The outside as a list of answers. `Program::Says(main)` is the rule "what `main` asks for next with these answers" |
-| [`Hello`](../../lib/x86/Thread/Programs/Hello.hthr) | `out.send(b"Hello!\n")` as a whole program, from the function in Heather down to the calls on the full machine. The 33 bytes of code were written by hand |
+| [`Hello`](../../lib/x86/Thread/Programs/Hello.hthr) | `out.send(b"Hello!\n")` as a whole program, from the function in Heather down to the calls on the full machine. The 33 bytes of code were written by hand, and make the same two calls on a real Linux |
+| [`Yes`](../../lib/x86/Thread/Programs/Yes.hthr) | A program without an end, which writes `y` in a line again and again. However many calls a run has made, each was that one, and the next one comes |
 
 The first `n` calls are a list of that length, so nothing depends on [question 150](../questions.md). A program with an end makes a last call that is never answered. A server gives a condition that holds again after each round,
 and each round makes at least one call.

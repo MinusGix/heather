@@ -10,6 +10,7 @@
 import std::core::bool::{ impossible_ft };
 import std::core::loop::{ chain, flip };
 import std::num;
+import std::tactic::ground;
 import x86::Base::Bits;
 import x86::Base::Prelude;
 import x86::Base::Table;
@@ -149,6 +150,21 @@ namespace Linux {
                 chain(map_eq(λ(x: Byte) => Cons(x, bytes(seen, start + bv(1, 64), List::length(t))), _, _, first), map_eq(Cons(b), _, _, more))
             }
         }
+    }
+
+    // Text that nobody changed is still there.
+    theorem text_stays({ own: Rights }, { mem, mem': Bytewise }, same: (la: Linear) → mem'(la) = mem(la), start: Linear, t: List<Byte>, h: Text(own, mem, start, t)): Text(own, mem', start, t) {
+        match t generalizing (start, h) {
+            Nil => (),
+            Cons(b, t) with (rest) => ((h.fst.fst, chain(same(start), h.fst.snd)), rest(start + bv(1, 64), h.snd))
+        }
+    }
+
+    // After a call that fills nothing, a register that Linux keeps has what it had.
+    theorem keeps({ s: Service }, { v, w: View }, back: Returned(s, v, w), g: Gpr, kept: (SysCall::spoils(g) || beq(g, Gpr::rax)) = false): Fills::word(w.gpr, g) = Fills::word(v.gpr, g) {
+        have both: (a, b: Bool) → ((a || b) = false) → (a = false) ∧ (b = false) := λ a b h => by ground(h);
+        have apart: (SysCall::spoils(g) = false) ∧ (beq(g, Gpr::rax) = false) := both(_, _, kept);
+        map_eq(λ(x: Option<Bits(64)>) => Option::getD(x, bv(0, 64)), _, _, back.gpr(g, apart.left, apart.right))
     }
 
     // A thread asks to write the text `t`.
