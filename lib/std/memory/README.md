@@ -42,6 +42,8 @@ A program that is written for any `M: Memory` ([memory.hthr](memory.hthr)) doesn
 
 How a `Vec` lies there, and what `push` does, is in [vec](vec): `Lies::push` in [right.hthr](vec/right.hthr) is the theorem, for any of them. [The primes](examples/primes.hthr) are a program with such a list. In a room of 16 pages it always has enough ([in_room](examples/primes/in_room.hthr)). With Linux it prints all of them, or the beginning, and then Linux refused ([from_linux](examples/primes/from_linux.hthr)).
 
+A program with more than one list needs to know that the others are still there when one grows. [among.hthr](vec/among.hthr) says it: `Now::push`, `Now::give_back`, and `Pushed::other` for another list.
+
 The rest is how the tables are proved. [layout.hthr](layout.hthr) says on lists where each entry goes, [probing.hthr](probing.hthr) goes over the slots and does what the lists say, and [moving.hthr](moving.hthr) moves a table into one of another size.
 
 ## Where an entry goes
