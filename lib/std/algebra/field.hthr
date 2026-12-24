@@ -47,7 +47,6 @@ register positivity OrderedField::inv_apart;
 register rw OrderedField::inv_congr;
 
 namespace OrderedField<K: OrderedField> {
-
     theorem half_pos({ x: K }, h: 0 < x): 0 < half(x) { K.mul_pos(h, K.inv_pos(K.two_pos)) }
 
     theorem half_add_half(x: K): half(x) + half(x) ≈ x { by ring(K.mul_inv(2, Inr(K.two_pos))) }

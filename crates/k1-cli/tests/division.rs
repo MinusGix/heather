@@ -61,6 +61,8 @@ fn a_proof_that_decides_a_value_is_written() {
 /// What a class can say about its operator.
 #[test]
 fn a_class_names_the_tactic_for_its_operator() {
+    let part = "class Halves<A> { size: A → Nat, part as ⁻¹(x: A, h: 0 < size(x) := by omega): A }";
+    wrong_refusals("bare", "", &[(part, "needs the arithmetic library. Add `import std::num;`")]);
     wrong_refusals("class", "import std::num;\n", &[
         ("class Halves<A> { part as ⁻¹(x: A, n: Nat, h: 0 < n := by nothing): A }", "unknown tactic `nothing`"),
         ("class Halves<A> { part as ⁻¹(x: A, n: Nat, h: 0 < n := by omega): A }", "this field takes a different number of values than the operator"),
