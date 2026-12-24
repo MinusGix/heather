@@ -9,6 +9,8 @@ fn Text → Sort { List<u8> }
 fn Begins(a, b: Text) → Sort { ∃ rest: Text, b = a ++ rest }
 
 namespace Begins {
+    theorem none(t: Text): Begins(b"", t) { ⟨t, Refl()⟩ }
+
     theorem all(t: Text): Begins(t, t) { ⟨b"", flip(append_nil(t))⟩ }
 
     theorem more({ a, b: Text }, h: Begins(a, b), t: Text): Begins(a, b ++ t) {
@@ -20,4 +22,30 @@ namespace Begins {
         let ⟨rest, same⟩ := h;
         ⟨rest, by rw(same, append_assoc(t, a, rest))⟩
     }
+}
+
+fn joined(pieces: List<Text>) → Text {
+    match pieces {
+        Nil => b"",
+        Cons(t, rest) => t ++ joined(rest),
+    }
+}
+
+theorem each_adds_on<A, S>(body: A → S → S, seen: S → Text, adds: A → Text, round: ∀ a: A, ∀ s: S, seen(body(a, s)) = seen(s) ++ adds(a), xs: List<A>, s: S): seen(Loop::run(Loop::each(body), (xs, s))) = seen(s) ++ joined(map(xs, adds)) {
+    match xs {
+        Nil => {
+            rw(Loop::each_done(body, s), append_nil(seen(s)));
+            Refl()
+        },
+        Cons(a, rest) => {
+            rw(Loop::each_unfold(body, _, Refl(), a, rest, s), each_adds_on(body, seen, adds, round, rest, body(a, s)), round(a, s), append_assoc(seen(s), adds(a), joined(map(rest, adds))));
+            Refl()
+        },
+    }
+}
+
+// A loop adds what its rounds add. `seen` is where one sees it.
+theorem each_adds<A, S>({ body: A → S → S }, loop: Loop<Pair<List<A>, S>, S>, same: loop = Loop::each(body), seen: S → Text, adds: A → Text, round: ∀ a: A, ∀ s: S, seen(body(a, s)) = seen(s) ++ adds(a), xs: List<A>, s: S): seen(Loop::run(loop, (xs, s))) = seen(s) ++ joined(map(xs, adds)) {
+    rw(same);
+    each_adds_on(body, seen, adds, round, xs, s)
 }

@@ -128,6 +128,13 @@ fn Arrived(text, all: Text, trouble: Option<Error>) → Sort {
     }
 }
 
+theorem Arrived::after({ text, all: Text }, { trouble: Option<Error> }, h: Arrived(text, all, trouble), t: Text): Arrived(t ++ text, t ++ all, trouble) {
+    match trouble generalizing (h) {
+        None => by rw(h),
+        Some(_) => Begins::after(h, t),
+    }
+}
+
 class Attempts<W: Attempt> {
     text: W → Text,
     arrives: ∀ w: W, ∀ t: Text, {
@@ -154,9 +161,8 @@ namespace Careful {
             Careful::mk(inner, None, text, kept) => {
                 let mut w := inner;
                 let trouble := w.attempt(t);
-                have so_far: inner.text = text := kept;
                 have now: Arrived(w.text, text ++ t, trouble) := {
-                    rw(-so_far);
+                    rw(-kept);
                     W.arrives(inner, t)
                 };
                 self := Careful { inner: w, trouble: trouble, text: text ++ t, kept: now };
