@@ -341,17 +341,27 @@ namespace Growing {
         self.put(0, k + 1);
     }
 
+    fn add_pages(self: &mut Growing, count: u64, few: count <= most_pages, low: 512 * count <= most_words - self.long) → Bool {
+        let start := self.long;
+        if self.grow(count, few, low) {
+            self.set_up(self.pieces(), start, count);
+            true
+        } else { false }
+    }
+
     // One piece more, of `count` pages.
     fn add(self: &mut Growing, count: u64) → Bool {
-        let start := self.long;
         if few: count <= most_pages {
-            if low: 512 * count <= most_words - self.long {
-                if self.grow(count, few, low) {
-                    self.set_up(self.pieces(), start, count);
-                    true
-                } else { false }
-            } else { false }
+            if low: 512 * count <= most_words - self.long { self.add_pages(count, few, low) } else { false }
         } else { false }
+    }
+
+    fn try_size(self: &mut Growing, size: &mut u64, done: &mut Bool, least: u64) {
+        if self.add(size) {
+            done := true;
+        } else {
+            size := larger(size >> 1, least);
+        }
     }
 
     // One more, as large as all so far, or half of that, and so on. It has at least `least` pages.
@@ -360,7 +370,7 @@ namespace Growing {
         let mut done := false;
         for i in tries {
             if !done && least < size {
-                if self.add(size) { done := true; } else { size := larger(size >> 1, least); }
+                self.try_size(&mut size, &mut done, least);
             }
         }
         if done { true } else { self.add(least) }
