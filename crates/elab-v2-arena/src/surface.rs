@@ -489,10 +489,11 @@ impl Elab<'_, '_> {
                 }
             }
             let mut left_out = self.left_out((id, t), args, d)?;
+            let mut left = Telescope::new(t);
             for param in modes {
                 let mut mode = param.mode;
                 if left_out > 0 && mode == Mode::Explicit { (mode, left_out) = (Mode::Implicit, left_out - 1) }
-                let (a, b) = self.a.function(self.module, t, d)?;
+                let (a, b) = self.a.next_argument(self.module, &mut left, d)?;
                 let arg = match mode {
                     Mode::Implicit => {
                         let x = self.implicit(a)?;
@@ -501,17 +502,18 @@ impl Elab<'_, '_> {
                     }
                     Mode::Inst => self.defer(a)?,
                     _ => {
-                        let Some(arg) = inputs.next() else { return Ok((x, t)) };
+                        let Some(arg) = inputs.next() else { return Ok((x, self.a.whole(&mut left)?)) };
                         match failed.take() {
                             Some(e) => self.postpone(arg.kind.value, a, e)?,
-                            None if aim.is_some() => self.leave(arg.kind.value, (a, b), d)?,
-                            None => self.argument(arg.kind.value, (a, b), d)?,
+                            None if aim.is_some() => self.leave(arg.kind.value, (a, left.after(b)), d)?,
+                            None => self.argument(arg.kind.value, (a, left.after(b)), d)?,
                         }
                     }
                 };
                 x = self.a.put(App(x, arg))?;
-                t = self.a.supply(self.module, b, arg)?;
+                self.a.give(self.module, &mut left, b, arg)?;
             }
+            t = self.a.whole(&mut left)?;
             if inputs.len() == 0 { self.aim_at(t, aim)?; }
             return self.positional(x, t, inputs.as_slice(), &[], d);
         }
@@ -674,7 +676,7 @@ impl Elab<'_, '_> {
 
     fn arrange(
         &mut self,
-        (mut x, mut t): (E, E),
+        (mut x, t): (E, E),
         mut receiver: Option<(E, E)>,
         (types, args): (&[s::Node<s::Arg>], &[s::Node<s::Arg>]),
         defaults: Option<&[defaults::DefaultArg]>,
@@ -713,6 +715,7 @@ impl Elab<'_, '_> {
             }
         }
         let mut prefix = vec![];
+        let mut left = Telescope::new(t);
         let mut args = args.iter().filter(|a| a.kind.name.is_none()).peekable();
         for i in 0.. {
             let mode = modes.get(i).map_or(Mode::Explicit, |p| p.mode);
@@ -739,9 +742,9 @@ impl Elab<'_, '_> {
             {
                 break;
             }
-            let (a, b) = self.a.function(self.module, t, d)?;
+            let (a, b) = self.a.next_argument(self.module, &mut left, d)?;
             let arg = if let Some(input) = input {
-                if late { self.leave(input, (a, b), d)? } else { self.argument(input, (a, b), d)? }
+                if late { self.leave(input, (a, left.after(b)), d)? } else { self.argument(input, (a, left.after(b)), d)? }
             } else if mode == Mode::Inst {
                 self.defer(a)?
             } else if mode == Mode::Implicit {
@@ -750,12 +753,12 @@ impl Elab<'_, '_> {
                 self.equate(ty, a)?;
                 v
             } else if let Some(arg) = args.next() {
-                if late { self.leave(arg.kind.value, (a, b), d)? } else { self.argument(arg.kind.value, (a, b), d)? }
+                if late { self.leave(arg.kind.value, (a, left.after(b)), d)? } else { self.argument(arg.kind.value, (a, left.after(b)), d)? }
             } else if let Some(tactic) = tactic {
-                self.proved_later(at, (a, b), tactic.into())?
+                self.proved_later(at, (a, left.after(b)), tactic.into())?
             } else if value.is_none() {
                 // A later one is given by its name.
-                self.proof_from_scope(at, (a, b), modes.get(i).and_then(Parameter::label))?
+                self.proof_from_scope(at, (a, left.after(b)), modes.get(i).and_then(Parameter::label))?
             } else {
                 let default = self.a.import(self.module, value.ok_or("missing argument")?, ls, d)?;
                 self.a.apply(default, &prefix)?
@@ -764,10 +767,10 @@ impl Elab<'_, '_> {
                 prefix.push(arg)
             }
             x = self.a.put(App(x, arg))?;
-            t = self.a.supply(self.module, b, arg)?;
+            self.a.give(self.module, &mut left, b, arg)?;
         }
         ensure(supplied.is_empty(), "unreachable named argument")?;
-        Ok((x, t))
+        Ok((x, self.a.whole(&mut left)?))
     }
 
     // A saturated positional constructor can take its uniform prefix
@@ -847,12 +850,12 @@ impl Elab<'_, '_> {
             let head = self.a.whnf(self.module, t, d)?;
             let Pi(a, b) = self.a.get(head) else { return Err("expected function".into()) };
             let own = named.iter().position(|a| called.get(i).is_some_and(|c| c.name == self.ast[a.kind.name.unwrap().kind]));
-            let v = if let Some(j) = own { self.argument(named.remove(j).kind.value, (a, b), d)? }
+            let v = if let Some(j) = own { self.argument(named.remove(j).kind.value, (a, b.into()), d)? }
                 else if hidden.get(i) == Some(&true) { self.implicit(a)? }
-                else if let Some(arg) = args.next() { self.argument(arg.kind.value, (a, b), d)? }
-                else if let Some(tactic) = called.get(i).and_then(|c| c.tactic.as_deref()) { self.proved_later(at, (a, b), tactic.into())? }
+                else if let Some(arg) = args.next() { self.argument(arg.kind.value, (a, b.into()), d)? }
+                else if let Some(tactic) = called.get(i).and_then(|c| c.tactic.as_deref()) { self.proved_later(at, (a, b.into()), tactic.into())? }
                 else if named.is_empty() { return Ok((f, t)) }
-                else { self.proof_from_scope(at, (a, b), called.get(i).map(|c| &*c.name))? };
+                else { self.proof_from_scope(at, (a, b.into()), called.get(i).map(|c| &*c.name))? };
             f = self.a.put(App(f, v))?;
             t = self.a.sub(b, v)?;
         }
@@ -861,9 +864,9 @@ impl Elab<'_, '_> {
     }
 
     /// An argument that a call leaves out, although it gives a later one.
-    pub(super) fn proof_from_scope(&mut self, at: Index, (a, b): (E, E), name: Option<&str>) -> Result<E> {
+    pub(super) fn proof_from_scope(&mut self, at: Index, (a, rest): (E, Rest<'_>), name: Option<&str>) -> Result<E> {
         let hole = self.implicit(a)?;
-        let proof = self.proving && !self.gives_data(b);
+        let proof = self.proving && !self.gives_data(rest);
         self.leave_open(at, a, hole, proof, None);
         if let Some(left) = self.unfilled.last_mut().filter(|l| l.hole == hole) { left.name = name.filter(|n| !n.is_empty()).map(str::to_owned); }
         Ok(hole)
@@ -872,18 +875,19 @@ impl Elab<'_, '_> {
     pub(super) fn positional(
         &mut self,
         mut x: E,
-        mut t: E,
+        t: E,
         args: &[s::Node<s::Arg>],
         types: &[s::Node<s::Arg>],
         d: usize,
     ) -> Result<(E, E)> {
+        let mut left = Telescope::new(t);
         for arg in types.iter().chain(args) {
             ensure(arg.kind.name.is_none(), "unexpected named argument")?;
-            let (a, b) = self.a.function(self.module, t, d)?;
-            let v = self.argument(arg.kind.value, (a, b), d)?;
+            let (a, b) = self.a.next_argument(self.module, &mut left, d)?;
+            let v = self.argument(arg.kind.value, (a, left.after(b)), d)?;
             x = self.a.put(App(x, v))?;
-            t = self.a.supply(self.module, b, v)?;
+            self.a.give(self.module, &mut left, b, v)?;
         }
-        Ok((x, t))
+        Ok((x, self.a.whole(&mut left)?))
     }
 }

@@ -2,7 +2,17 @@
 //! nonnegative integral multipliers of the original inequalities.
 use super::*;
 use std::collections::BTreeSet;
-type Map = BTreeMap<u32, i128>;
+/// Numbers other than zero, in the order of what they belong to. Rows are
+/// short, and adding two walks both anyway.
+#[derive(Clone, Default, PartialEq)]
+pub(super) struct Map(Vec<(u32, i128)>);
+impl Map {
+    fn one(i: u32, k: i128) -> Self { Self(vec![(i, k)]) }
+    fn at(&self, i: u32) -> i128 { self.0.binary_search_by_key(&i, |x| x.0).map_or(0, |n| self.0[n].1) }
+    fn len(&self) -> usize { self.0.len() }
+    fn is_empty(&self) -> bool { self.0.is_empty() }
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = (u32, i128)> { self.0.iter().copied() }
+}
 #[derive(Clone, Default)]
 struct Linear {
     coeff: Map,
@@ -35,29 +45,35 @@ fn plus(x: i128, y: i128) -> Result<i128> {
 fn times(x: i128, y: i128) -> Result<i128> {
     x.checked_mul(y).ok_or(Overflow)
 }
-fn merge(dst: &mut Map, src: &Map, k: i128) -> Result<()> {
-    for (&i, &x) in src {
-        let y = plus(*dst.get(&i).unwrap_or(&0), times(x, k)?)?;
-        if y == 0 {
-            dst.remove(&i);
-        } else {
-            dst.insert(i, y);
-        }
+/// `x * a + y * b`
+fn combine(a: &Map, x: i128, b: &Map, y: i128) -> Result<Map> {
+    let mut out = Vec::with_capacity(a.len() + b.len());
+    let (mut left, mut right) = (a.iter().peekable(), b.iter().peekable());
+    loop {
+        let (i, k) = match (left.peek().copied(), right.peek().copied()) {
+            (None, None) => return Ok(Map(out)),
+            (Some((i, k)), Some((j, w))) if i == j => { (left.next(), right.next()); (i, plus(times(k, x)?, times(w, y)?)?) }
+            (Some((i, k)), other) if other.is_none_or(|(j, _)| i < j) => { left.next(); (i, times(k, x)?) }
+            (_, Some((j, w))) => { right.next(); (j, times(w, y)?) }
+            (Some(_), None) => unreachable!(),
+        };
+        if k != 0 { out.push((i, k)) }
     }
-    Ok(())
 }
 impl Linear {
-    fn accumulate(&mut self, other: &Self, k: i128) -> Result<()> {
-        self.constant = plus(self.constant, times(other.constant, k)?)?;
-        merge(&mut self.coeff, &other.coeff, k)
+    fn combine(a: &Self, x: i128, b: &Self, y: i128) -> Result<Self> {
+        let constant = plus(times(a.constant, x)?, times(b.constant, y)?)?;
+        Ok(Self { coeff: combine(&a.coeff, x, &b.coeff, y)?, constant })
+    }
+    fn times(self, k: i128) -> Result<Self> {
+        if k == 1 { return Ok(self) }
+        Self::combine(&self, k, &Self::default(), 0)
     }
     fn opposes(&self, other: &Self) -> bool {
         self.constant.checked_neg() == Some(other.constant) && self.coeff.len() == other.coeff.len()
-            && self.coeff.iter().zip(&other.coeff).all(|((i, a), (j, b))| i == j && a.checked_neg() == Some(*b))
+            && self.coeff.iter().zip(other.coeff.iter()).all(|((i, a), (j, b))| i == j && a.checked_neg() == Some(b))
     }
-    fn at(&self, i: u32) -> i128 {
-        self.coeff.get(&i).copied().unwrap_or(0)
-    }
+    fn at(&self, i: u32) -> i128 { self.coeff.at(i) }
 }
 fn gcd(mut a: i128, mut b: i128) -> i128 {
     while b != 0 {
@@ -76,7 +92,7 @@ impl Work<'_> {
         match &**e {
             Var(i) => {
                 vars.insert(*i);
-                out.coeff.insert(*i, 1);
+                out.coeff = Map::one(*i, 1);
             }
             Zero => {}
             NatLit(k) => out.constant = (*k).into(),
@@ -90,14 +106,13 @@ impl Work<'_> {
                 let y = self.extract(b, vars, depth + 1)?;
                 self.f.charge(x.coeff.len() + y.coeff.len())?;
                 if id == self.l.add {
-                    out = x;
-                    out.accumulate(&y, 1)?;
+                    out = Linear::combine(&x, 1, &y, 1)?;
                 } else if id != self.l.mul {
                     return Err(Unsupported);
                 } else if x.coeff.is_empty() {
-                    out.accumulate(&y, x.constant)?;
+                    out = y.times(x.constant)?;
                 } else if y.coeff.is_empty() {
-                    out.accumulate(&x, y.constant)?;
+                    out = x.times(y.constant)?;
                 } else {
                     return Err(Nonlinear);
                 }
@@ -117,11 +132,12 @@ impl Work<'_> {
         let mut inputs = bs.to_vec();
         let mut rows = Vec::new();
         for b in bs {
-            let mut lin = self.extract(&b.a, &mut vars, 0)?;
-            lin.accumulate(&self.extract(&b.b, &mut vars, 0)?, -1)?;
+            let low = self.extract(&b.a, &mut vars, 0)?;
+            let high = self.extract(&b.b, &mut vars, 0)?;
+            let lin = Linear::combine(&low, 1, &high, -1)?;
             rows.push(Row {
                 lin,
-                weights: Map::from([(rows.len() as u32, 1)]),
+                weights: Map::one(rows.len() as u32, 1),
             });
         }
         // Only explicitly introduced difference witnesses are local Nats.
@@ -139,9 +155,9 @@ impl Work<'_> {
             rows.push(Row {
                 lin: Linear {
                     constant: 0,
-                    coeff: Map::from([(i, -1)]),
+                    coeff: Map::one(i, -1),
                 },
-                weights: Map::from([(inputs.len() as u32, 1)]),
+                weights: Map::one(inputs.len() as u32, 1),
             });
             inputs.push(Bound {
                 a: z(),
@@ -200,12 +216,8 @@ impl Work<'_> {
                     let a = p.lin.at(i);
                     let b = q.lin.at(i).checked_neg().ok_or(Overflow)?;
                     let d = gcd(a, b);
-                    let mut lin = Linear::default();
-                    let mut weights = Map::new();
-                    for (r, k) in [(p, b / d), (q, a / d)] {
-                        lin.accumulate(&r.lin, k)?;
-                        merge(&mut weights, &r.weights, k)?;
-                    }
+                    let lin = Linear::combine(&p.lin, b / d, &q.lin, a / d)?;
+                    let weights = combine(&p.weights, b / d, &q.weights, a / d)?;
                     if lin.coeff.is_empty() {
                         if lin.constant > 0 {
                             return self.contradiction(&inputs, &weights, lin.constant);
@@ -229,14 +241,14 @@ impl Work<'_> {
         }
         // Choose the least integral lower bound in reverse elimination order.
         // Recheck upper bounds too: a rational solution need not be a Nat model.
-        let mut model = Map::new();
+        let mut model: BTreeMap<u32, i128> = BTreeMap::new();
         for (i, rows) in history.into_iter().rev() {
             let mut lower = 0;
             let mut upper = i128::MAX;
             for r in rows {
                 self.f.charge(1 + r.coeff.len())?;
                 let mut rest = r.constant;
-                for (&j, &k) in &r.coeff {
+                for (j, k) in r.coeff.iter() {
                     if i != j {
                         rest = plus(rest, times(k, model[&j])?)?;
                     }
@@ -312,7 +324,7 @@ impl Work<'_> {
             if inputs.cuts.len() >= MAX_CUTS {
                 return Err(Fuel);
             }
-            row.weights = Map::from([((inputs.given.len() + inputs.cuts.len()) as u32, 1)]);
+            row.weights = Map::one((inputs.given.len() + inputs.cuts.len()) as u32, 1);
             inputs.cuts.push(cut);
         }
         rows.push(row);
@@ -323,11 +335,11 @@ impl Work<'_> {
     fn contradiction(&mut self, inputs: &Inputs, weights: &Map, gap: i128) -> Result<Expr> {
         let given = inputs.given.len() as u32;
         // A cut only builds on earlier ones.
-        let mut used: BTreeSet<u32> = weights.keys().copied().filter(|&i| i >= given).collect();
+        let mut used: BTreeSet<u32> = weights.iter().map(|x| x.0).filter(|&i| i >= given).collect();
         let mut next = used.last().copied();
         while let Some(i) = next {
             self.f.tick()?;
-            used.extend(inputs.cuts[(i - given) as usize].weights.keys().filter(|&&i| i >= given));
+            used.extend(inputs.cuts[(i - given) as usize].weights.iter().map(|x| x.0).filter(|&i| i >= given));
             next = used.range(..i).next_back().copied();
         }
         if used.len() > MAX_PROVED_CUTS {
@@ -362,12 +374,12 @@ impl Work<'_> {
         if cut.lin.constant != 0 {
             append(cut.lin.constant, None)?;
         }
-        for (&i, &k) in &cut.lin.coeff {
+        for (i, k) in cut.lin.coeff.iter() {
             append(k, Some(i))?;
         }
         let (bounds, mut weights) = select(inputs, proved, &cut.weights);
         let mut shifted = self.under(&bounds)?;
-        weights.insert(shifted.len() as u32, cut.factor);
+        weights.0.push((shifted.len() as u32, cut.factor));
         shifted.push(Bound {
             a: s(self.f.shift(&b, 1, 0)?),
             b: self.f.shift(&a, 1, 0)?,
@@ -382,7 +394,7 @@ impl Work<'_> {
 
 fn round(row: &mut Row) -> Result<Option<Rounded>> {
     let mut g = 0;
-    for &k in row.lin.coeff.values() {
+    for (_, k) in row.lin.coeff.iter() {
         g = gcd(g, k.checked_abs().ok_or(Overflow)?);
     }
     if g <= 1 || row.lin.constant.rem_euclid(g) == 0 {
@@ -390,14 +402,12 @@ fn round(row: &mut Row) -> Result<Option<Rounded>> {
     }
     let gap = row.lin.constant.rem_euclid(g);
     row.lin.constant = plus(row.lin.constant.div_euclid(g), 1)?;
-    for k in row.lin.coeff.values_mut() {
-        *k /= g;
-    }
+    for (_, k) in &mut row.lin.coeff.0 { *k /= g; }
     Ok(Some(Rounded { lin: row.lin.clone(), weights: row.weights.clone(), factor: g, gap }))
 }
 
 /// The bounds that `weights` use, and the weights counted from the first.
 fn select(inputs: &Inputs, proved: &BTreeMap<u32, Bound>, weights: &Map) -> (Vec<Bound>, Map) {
-    let given = |i: &u32| inputs.given.get(*i as usize).unwrap_or_else(|| &proved[i]).clone();
-    (weights.keys().map(given).collect(), weights.values().enumerate().map(|(i, &k)| (i as u32, k)).collect())
+    let given = |i: u32| inputs.given.get(i as usize).unwrap_or_else(|| &proved[&i]).clone();
+    (weights.iter().map(|x| given(x.0)).collect(), Map(weights.iter().enumerate().map(|(i, x)| (i as u32, x.1)).collect()))
 }

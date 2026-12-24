@@ -259,8 +259,8 @@ impl Elab<'_, '_> {
             if !self.pending.is_empty() { self.resolve_known()?; }
             let claim = self.a.zonk(claim)?;
             let proof = match arg.tactic.as_deref() {
-                None => self.proof_from_scope(at, (claim, rest), Some(&arg.name))?,
-                Some(tactic) if self.a.unsolved(claim)? > 0 => self.proved_later(at, (claim, rest), tactic.into())?,
+                None => self.proof_from_scope(at, (claim, rest.into()), Some(&arg.name))?,
+                Some(tactic) if self.a.unsolved(claim)? > 0 => self.proved_later(at, (claim, rest.into()), tactic.into())?,
                 Some(tactic) => {
                     self.module.asked.set(true);
                     self.by_call(tactic, &[], claim, d).map_err(|e| if e.is_resource_error() { e } else { e.at(self.ast[at].span) })?

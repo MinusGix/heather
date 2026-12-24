@@ -10,6 +10,9 @@ use k1_arena::{ExprId as K, Tag, check::FieldDecl};
 use nominal::{Member, Shape};
 use std::{cell::RefCell, collections::BTreeSet, sync::Arc};
 
+/// Something that was asked for is still to come, and then this starts again.
+pub(super) const VACANT: &str = "an import isn't loaded yet";
+
 /// Everything a module can import, by slot.
 pub trait Imports: Send + Sync {
     /// The slots that a name could mean here, apart from private ones. The
@@ -200,7 +203,7 @@ impl Module {
 
     /// Call this before publishing. Something that is still vacant could give
     /// the declaration another meaning.
-    pub(super) fn settled(&self) -> Result<()> { ensure(!self.lacks_import(), "an import isn't loaded yet") }
+    pub(super) fn settled(&self) -> Result<()> { ensure(!self.lacks_import(), VACANT) }
 
     /// Whether the declaration asked for an import, so that it begins again.
     pub(super) fn lacks_import(&self) -> bool { self.names.demand.as_ref().is_some_and(|d| !d.wanted.borrow().is_empty()) }
