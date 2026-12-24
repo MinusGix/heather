@@ -19,6 +19,8 @@ Heather there is, and Heather is in no training data: the message is what they l
 | `live tactic: Mismatch` from a tactic in Heather | everything ([[host-elaboration-interface]]) |
 | `omega: unsupported goal or hypothesis (expected linear Nat arithmetic)` for a goal about lists | the part that isn't arithmetic, and a tactic that fits |
 
+`by decide` says "false or unsupported goal" without telling which: [[decide-uses-decide-instances]].
+
 ## What a failure says
 
 1. The goal in the user's names, and the case, if there are several: "in the case `ys = []`".
