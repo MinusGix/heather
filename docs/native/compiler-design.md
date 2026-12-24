@@ -426,6 +426,42 @@ structs and choices of these, inside each other. They can be parameters, results
   that no processor gives, is an example. `for` is another: `counts_by_word` turns a count to a number that a word holds into
   one with a word, and `each_counts` turns a loop over a list into one over its places. Rust knows neither.
 
+**What the source proves is said in the code.** A proof has no register, so nothing of it was left for the optimizer. But often it is the reason why shorter code is right. Here is a function that adds two bytes, and
+looks at the length of a buffer:
+
+```heather
+fn low_sum(xs: List<u64>, n, x: u64, small: x < 256, room: n.toNat() <= len(xs), some: 0 < n) → u64 {
+    if h: 0 < len(xs) { xs[0] + (x & 255) } else { 0 }
+}
+```
+
+| The reader is at | What it does |
+| --- | --- |
+| `small: x < 256` | reads `Native::proved(small)`, as if the source had it: a comparison, and `known` of the bit. `known` is an operation that computes nothing. Its condition is that the bit is `true`, which `small` proves |
+| `room: n <= len(xs)` | tries the same, and finds that this needs a length that the code hasn't asked for. So it takes the attempt back, and `room` waits |
+| `some: 0 < n` | `known(0 < n)` |
+| `0 < len(xs)` | asks for the length. Now `room` can be said: `known(n <= len(xs))`. Then the comparison and the branch |
+| `x & 255` | an operation. The optimizer knows `x < 256` from the first row and leaves `x` |
+
+The rule: **every proof that comes into scope and can be tested is said once, as soon as the code has computed everything in it but the tests.** It comes into scope as a parameter, as a `have`, as a
+field of a struct, of an arm or of what a loop changes, and also as what a function that is read in place asks for. `known` is no instruction, and a comparison that only `known` uses is dropped with it.
+So a fact that nobody needs leaves nothing in the machine code.
+
+*Why facts wait:* almost every function on buffers has a hypothesis such as `room`, so that its accesses are allowed. If the code never asks how long the buffer is, no test can depend on the answer.
+Said right away, `room` alone made the compiler take 13% more steps for a function with one loop, for nothing. The same holds for a sum that is only in a hypothesis: `known(a + b < 511)` helps where the code adds `a` and `b`, and it is said there.
+
+*What isn't said:*
+
+- `∀ y, y < x → y < 256`, or a bound `x.toNat() < m` for a number `m` that no word holds. No operation can ask it. That is no reason to refuse the function, since it is right without it.
+- `P ∨ Q`. Nothing follows from it for `P` or for `Q`. Every test in the library carries a proof of `P ∨ ¬P`, and that would be written into every loop.
+- What a test on the way has given already.
+
+*What we decided against:* leaving it to the source, with `if Native::proved(h) { … } else { … }`. That worked, but whether code is good would depend on whether someone thought of it. Saying every fact right away, see above.
+And looking only at the function's own hypotheses and not at those of functions that are read in place. That would save the reader half of its time and the compiler less than 1% of its steps, mostly, but whether
+a helper has a name shouldn't matter for the code.
+
+[proved.hthr](../../lib/native/examples/proved.hthr) has six functions that use this, and [optimized.hthr](../../lib/native/examples/optimized.hthr) says what is left of them.
+
 **A test with a sum in it.** `i.toNat() + 2 < len(xs)` is about numbers, and no word may be large enough for `i + 2`. If the code added first, a large `i` would wrap around
 and pass the test. So the reader never adds. It takes away, and tests before that:
 

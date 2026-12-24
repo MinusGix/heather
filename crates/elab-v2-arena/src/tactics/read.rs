@@ -15,12 +15,14 @@ use heather_k1::{hash::HashMap, nesting};
 use std::rc::Rc;
 
 mod choice;
+mod facts;
 mod forms;
 mod guard;
 mod native;
 mod rule;
 mod terms;
 mod view;
+use facts::{Asking, Facts};
 use forms::{Reason, Rule, Same};
 use terms::{Exp, Fun, Scope, Spot, Src, Terms, Ty, Width};
 use view::{Callee, Cases, Run, View};
@@ -97,6 +99,8 @@ struct Reader<'e, 'a, 'b> {
     called: Vec<u32>,
     /// Tests that are known to come out this way, with the proof.
     facts: Vec<(Fun, bool, Fun)>,
+    /// Whether a hypothesis is being read, which may only take operations.
+    asking: Asking,
     /// The function being read, if it calls itself.
     recursion: Option<native::Recursion>,
     /// How a choice of each type is held.
@@ -165,7 +169,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let (boolean, list, word, to_nat) = (t.known("Bool")?, t.known("List")?, t.known("BitVec")?, t.known("BitVec::toNat")?);
         let no_case = t.known("false_elim")?;
         let mut reader = Self { t, known: HashMap::default(), log: vec![], placed: vec![], rules: HashMap::default(), natives: HashMap::default(),
-            called: vec![], facts: vec![], recursion: None, choices_kept: HashMap::default(), root: None, spot: None, deep: 0, boolean, list, word, to_nat, no_case };
+            called: vec![], facts: vec![], asking: Asking::No, recursion: None, choices_kept: HashMap::default(), root: None, spot: None, deep: 0, boolean, list, word, to_nat, no_case };
         reader.load()?;
         Ok(reader)
     }
@@ -542,6 +546,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     fn set(&mut self, op: Local, xs: Vec<Place>, x: Local, gives: Ty, why: (Reason, Option<Same>), line: &mut Line) -> Result<Held> {
         if let Some(held) = self.look(x)? { return Ok(held) }
         if line.scope.size >= MOST { return self.refuse(x, TOO_LONG) }
+        if self.asking != Asking::No { self.may_ask(op, &xs, x, line)?; }
         let value = self.t.name(x)?;
         let before = line.scope.clone();
         line.scope = self.grow(&line.scope, gives, x)?;
@@ -549,6 +554,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let key = self.key(x)?;
         let held = Held { term: key, at: vec![(line.scope.size - 1, gives)] };
         self.note(key, held.clone());
+        self.say_waiting(key, line)?;
         Ok(held)
     }
 
@@ -589,6 +595,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 let called = matches!(self.t.el.a.head_args(x), (N::Var(_), args) if !args.is_empty());
                 self.refuse(x, if called { "the function that is called here isn't known" } else { "this is not there at run time" })
             }
+            View::Run(..) | View::Never(..) if self.asking != Asking::No && !matches!(view, View::Run(_, Run::Same(..))) => Err(err("this takes more than operations")),
             other => {
                 // Something with control flow of its own. From here on it is known
                 // by the way it was written, for each use of it that comes later.
@@ -614,6 +621,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                             self.note(key.unwrap(), held.clone());
                             return Ok(held)
                         }
+                        if self.asking != Asking::No { return Err(err("this takes more than operations")) }
                         self.forget(mark);
                         steps = inside(line);
                         view = self.view(e, &mut steps)?;
@@ -817,6 +825,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     fn tail_now(&mut self, e: Exp, ty: Local, scope: Scope, dest: &Dest) -> Result<Read> {
         let mark = self.log.len();
         let mut line = Line { scope, steps: vec![], outs: dest.outs.clone() };
+        self.say_facts(&mut line)?;
         let view = match (self.machine(ty)?.is_some()).then(|| self.constant(&e, ty, &mut line)).transpose()?.flatten() {
             Some(held) => View::Held(held),
             None => self.view(e, &mut line)?,
@@ -1170,6 +1179,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let mut at = vec![];
         for (x, t) in self.parts(s1, state)? { at.push((scope.size, t)); scope = self.grow(&scope, t, x)?; }
         self.hold(state, s1, &at)?;
+        self.has_facts(state, s1, &mut scope)?;
         let done = self.inner(dest, std::slice::from_ref(&us))?;
         let (r1, m) = (self.t.shift(r, 1)?, self.t.at(measure)?);
         let pass = self.t.call("Pass", &[s1, r1, m, state])?;
@@ -1242,6 +1252,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 let mut at = vec![];
                 for (x, t) in self.parts(a, x)? { at.push((scope.size, t)); scope = self.grow(&scope, t, x)?; }
                 if !at.is_empty() { self.hold(x, a, &at)?; }
+                self.has_facts(x, a, &mut scope)?;
             }
             let (on, on_ty) = (self.t.shift(on, domains.len())?, self.t.shift(on_ty, domains.len())?);
             let fact = self.t.put(N::Id(on_ty, on, made))?;

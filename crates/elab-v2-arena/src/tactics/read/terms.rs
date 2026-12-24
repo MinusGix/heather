@@ -10,7 +10,7 @@ const PLACES: Listed = &[
     ("native::table", &["Table::mk", "Tree::one", "Tree::node", "Items::none", "Items::more", "Table::empty", "Table::of_list", "Table::push_all"]),
     ("native::value", &["Width::w8", "Width::w16", "Width::w32", "Width::w64", "Ty", "Ty::word", "Ty::bit", "Ty::buffer", "Val", "Value", "Value::mk", "Vals", "bits"]),
     ("native::scope", &["Place", "Places", "Place::mk", "Env", "no_values", "push_vals"]),
-    ("native::op", &["Op::word", "Op::flag", "Op::data", "gives"]),
+    ("native::op", &["Op::word", "Op::flag", "Op::data", "Op::compare", "Op::logic", "Op::invert", "Op::known", "Logic::or", "gives"]),
     ("native::code", &["In::here", "In::there", "Left", "route", "Routine::mk", "Code::jump", "Code::set", "Code::branch", "Code::block",
         "Code::repeat", "Code::call", "Routine::params", "Routine::ways", "After"]),
     ("native::program", &["turn", "Program", "Returns", "smaller_below"]),
@@ -21,7 +21,7 @@ const PLACES: Listed = &[
     ("native::native", &["NativeCode", "NativeCode::mk", "LinkedCode", "LinkedCode::found", "LinkedCode::needs", "Passing", "Passing::takes", "Passing::knows", "Passing::gives", "Implements", "native_right"]),
     ("native::sums", &["Sum", "Sum::word", "Sum::number", "Sum::plus", "Sum::times", "Sum::timed", "Sum::can_test", "Sum::direct", "Sum::total"]),
     ("std::num::nat", &["add", "sub"]),
-    ("native::forms", &["Form::word", "Form::flag", "Form::data", "Form::limit", "Form::widened"]),
+    ("native::forms", &["Form::word", "Form::flag", "Form::data", "Form::limit", "Form::widened", "proved"]),
     ("std::core::pair", &["Pair", "Pair::mk", "Pair::fst", "Pair::snd"]),
 ];
 
@@ -101,7 +101,7 @@ struct Tree { size: usize, ty: Local, whole: Local, value: Fun, alike: Fun }
 /// scope has the one before it in it, or the last one would nest as deep as the
 /// code is long. They share their trees.
 #[derive(Clone)]
-pub(super) struct Scope { pub size: usize, trees: Vec<Tree>, pub ts: Local, pub env: Fun }
+pub(super) struct Scope { pub size: usize, trees: Vec<Tree>, pub ts: Local, pub env: Fun, pub facts: Facts }
 
 pub(super) struct Terms<'e, 'a, 'b> {
     pub el: &'e mut Elab<'a, 'b>,
@@ -664,7 +664,7 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
         let ty = self.global("Ty")?;
         let ts = self.call("Table::empty", &[ty])?;
         let env = self.global("no_values")?;
-        Ok(Scope { size: 0, trees: vec![], ts, env: Fun { f: env, level: 0 } })
+        Ok(Scope { size: 0, trees: vec![], ts, env: Fun { f: env, level: 0 }, facts: Facts::default() })
     }
 
     /// The scope with one more value.
@@ -708,6 +708,6 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
         let size = self.number(count)?;
         let ts = self.call("filled", &[elem, size, types, whole])?;
         let env = self.call("valued", &[ts, values, alike])?;
-        Ok(Scope { size: count, trees, ts, env: self.name(env)? })
+        Ok(Scope { size: count, trees, ts, env: self.name(env)?, facts: s.facts.clone() })
     }
 }

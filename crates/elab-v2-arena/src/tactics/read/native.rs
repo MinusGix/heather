@@ -162,6 +162,7 @@ impl Reader<'_, '_, '_> {
                 values.push(x);
             }
             if !at.is_empty() { self.hold(x, ty, &at)?; }
+            self.has_facts(x, ty, &mut scope)?;
         }
         self.nothing_lost(&shape)?;
         let dest = self.results(&shape)?;

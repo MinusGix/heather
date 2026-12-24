@@ -171,9 +171,14 @@ impl Reader<'_, '_, '_> {
         // A choice that is only matched on, right away, needs no tag.
         if self.runs(ty)? && !(self.kept(ty)?.is_some() && self.matched_next(later)?) {
             let held = self.value(&Exp { head: arg.clone(), args: vec![] }, ty, line)?;
-            return self.held(held.term)
+            let x = self.held(held.term)?;
+            self.has_facts(x, ty, &mut line.scope)?;
+            self.say_facts(line)?;
+            return Ok(x)
         }
         let x = self.t.term(arg)?;
+        self.has_facts(x, ty, &mut line.scope)?;
+        self.say_facts(line)?;
         let key = self.key(x)?;
         self.held(key)
     }
