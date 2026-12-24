@@ -77,15 +77,7 @@ fn reciprocal(d, w: ℕ) → Pair<ℕ, ℕ> {
 theorem Reciprocal::shrink_good(d, limit, m, k: ℕ, h: Reciprocal(d, limit, m, k)): Reciprocal(d, limit, shrink(d, limit, m, k).fst, shrink(d, limit, m, k).snd) {
     match k generalizing (h) {
         0 => h,
-        j + 1 => if good: Reciprocal(d, limit, m / 2, j) {
-            have step: shrink(d, limit, m, Succ(j)) = shrink(d, limit, m / 2, j) := Condition::taken(good);
-            rw(step);
-            shrink_good(d, limit, m / 2, j, good)
-        } else {
-            have stop: shrink(d, limit, m, Succ(j)) = (m, Succ(j)) := Condition::skipped(good);
-            rw(stop);
-            h
-        },
+        j + 1 => if good: Reciprocal(d, limit, m / 2, j) { shrink_good(d, limit, m / 2, j, good) } else { h },
     }
 }
 
@@ -105,18 +97,12 @@ theorem div_by_constant(d: ℕ, pos: 0 < d, { w, n: ℕ }, small: n < 2 ^ w): n 
 theorem Reciprocal::shrink_le(d, limit, m, k: ℕ): (shrink(d, limit, m, k)).fst <= m {
     match k {
         0 => le_refl(m),
-        j + 1 => if good: Reciprocal(d, limit, m / 2, j) {
-            have step: shrink(d, limit, m, Succ(j)) = shrink(d, limit, m / 2, j) := Condition::taken(good);
-            rw(step);
+        j + 1 => if Reciprocal(d, limit, m / 2, j) {
             calc {
                 shrink(d, limit, m / 2, j).fst <= m / 2 := shrink_le(d, limit, m / 2, j),
                 _ <= m := div_le(m, 2),
             }
-        } else {
-            have stop: shrink(d, limit, m, Succ(j)) = (m, Succ(j)) := Condition::skipped(good);
-            rw(stop);
-            le_refl(m)
-        },
+        } else { le_refl(m) },
     }
 }
 

@@ -104,6 +104,21 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   - `?3` is something the elaborator still has to find.
 - `match` on an argument is induction. Call the theorem on the smaller value. A part
   of a part is smaller too: `Cons(a, Cons(b, rest))` may recurse on `rest`.
+- In an arm of `match x { … }`, `x` is what the arm says it is, in the goal and in everything in scope
+  that mentions it. With `h: 0 < n`, the first arm of `match n { 0 => …, k + 1 => … }` has `h: 0 < 0`.
+  `match f(n) { true => …, false => … }` does the same for `f(n)`, as far as it is written that way. Three
+  rules go with it:
+  - `match h: f(n) { … }` gives each arm `h: f(n) = true` or `h: f(n) = false`. Use it for a lemma that
+    isn't in scope. A fact in scope says `true` already, and takes `h` too. `if let h: Some(x) = o { … } else { … }`
+    has `h: o = None` in the `else`.
+  - A call in the goal that computes by the value takes its step: in the `true` arm of `match p(k)`,
+    `count(Succ(k), p)` is `count(k, p) + 1`. The same goes for `if`, so
+    `theorem le_max(a, b: ℕ): a <= max(a, b) { if h: a <= b { h } else { by omega } }` needs no lemma about
+    `max`. A lemma that says what the call does finds nothing to rewrite afterwards. Leave it out.
+  - With `k + 1 with (ih)`, `ih` takes the facts about `n` as arguments: `ih(by omega)`. A call of the
+    theorem itself, `t(k, by omega)`, reads better.
+- `generalizing (acc)` after the value is only for `with (ih)`, and for something that doesn't mention the
+  value, so that `ih` holds for any `acc`. For a fact about the value it does nothing.
 - `P ∧ Q`, `P ∨ Q` and `P ↔ Q` are `And<P, Q>`, `Or<P, Q>` and `Iff<P, Q>`. With
   `h: P ↔ Q`, `h.mp` goes from left to right and `h.mpr` back. `&&` and `||` are
   for `Bool`.

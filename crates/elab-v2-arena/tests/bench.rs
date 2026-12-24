@@ -16,11 +16,11 @@ fn sources(n: usize) -> (String, String) {
             let decision = |x: &str, y: &str| format!(
                 "(R: Sort(0)) -> (({x} == {y}) -> R) -> ((({x} == {y}) -> Empty) -> R) -> R");
             let goal = |x: &str| format!("(y: E{i}) -> {}", decision(x, "y"));
-            source.push_str(&format!("fn eq{i}(x: E{i}) -> {} {{ match x : |r: E{i}| {} {{",
+            source.push_str(&format!("fn eq{i}(x: E{i}) -> {} {{ match x as |r: E{i}| {} {{",
                 goal("x"), goal("r")));
             let ctors = [format!("A{i}"), format!("B{i}")];
             for a in &ctors {
-                source.push_str(&format!("{a} => |y: E{i}| match y : |s: E{i}| {} {{",
+                source.push_str(&format!("{a} => |y: E{i}| match y as |s: E{i}| {} {{",
                     decision(a, "s")));
                 for b in &ctors {
                     source.push_str(&format!(
@@ -29,7 +29,7 @@ fn sources(n: usize) -> (String, String) {
                         source.push_str("yes(Refl()),");
                     } else {
                         source.push_str(&format!(
-                            "no(|p: {a} == {b}| J(|z: E{i}, h: {a} == z| match z : |w: E{i}| Sort(0) {{ {a} => Unit, {b} => Empty }}, Triv, p)),"));
+                            "no(|p: {a} == {b}| J(|z: E{i}, h: {a} == z| match z as |w: E{i}| Sort(0) {{ {a} => Unit, {b} => Empty }}, Triv, p)),"));
                     }
                 }
                 source.push_str("},");
@@ -43,9 +43,9 @@ fn sources(n: usize) -> (String, String) {
         typed.push_str(&format!("generate ext(P{i});\n"));
         source.push_str(&format!(r#"
         theorem ext{i}(a: P{i}): (b: P{i}) -> (a.x == b.x) -> (a.y == b.y) -> a == b {{
-            match a : |r: P{i}| (s: P{i}) -> (r.x == s.x) -> (r.y == s.y) -> r == s {{
+            match a as |r: P{i}| (s: P{i}) -> (r.x == s.x) -> (r.y == s.y) -> r == s {{
                 P::mk{i}(x, y) => |b: P{i}|
-                    match b : |s: P{i}| (x == s.x) -> (y == s.y) -> P::mk{i}(x,y) == s {{
+                    match b as |s: P{i}| (x == s.x) -> (y == s.y) -> P::mk{i}(x,y) == s {{
                         P::mk{i}(u, v) => |p: x == u, q: y == v|
                             J(|z: Nat, h: y == z| P::mk{i}(x,y) == P::mk{i}(u,z),
                               J(|w: Nat, g: x == w| P::mk{i}(x,y) == P::mk{i}(w,y), Refl(), p), q)

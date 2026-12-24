@@ -55,7 +55,7 @@ const REFUSED: &[(&str, &str)] = &[
     // Patterns.
     ("struct P { a: Nat, b: Nat } fn f(p: P) → Nat { match p { P::mk { b, a } => a } }", "a pattern can't have braces. Write `C(a := x, b := y)`, or `C(a := x, ..)` for some of the fields\n"),
     ("struct P { a: Nat, b: Nat } fn f(p: P) → Nat { match p { [a, b, ..rest] => a } }", "a list pattern is not supported. Write `Nil` or `Cons(x, rest)`\n"),
-    ("fn f(n: Nat) → Nat { match h: n as λ x => Nat { _ => 3 } }", "`match h: …` is not supported: an arm doesn't get this equation\n"),
+    ("fn f(n: Nat) → Nat { match h: n as λ x => Nat { _ => 3 } }", "`match h: …` can't have a type after `as`. Leave out `as`, or `h: `\n"),
     // Expressions.
     ("fn twice(f: Nat → Nat, x: Nat) → Nat { f(f(x)) } fn g(x: Nat) → Nat { twice(Succ(·), x) }", "`·` is not supported. Write `λ x => …`, or `_` for a value that can be found\n"),
     ("fn f(n: Nat) → Nat { n decreasing nosuch }", "`decreasing nosuch` is not supported. Leave it out: `omega` looks for the proof in scope\n"),

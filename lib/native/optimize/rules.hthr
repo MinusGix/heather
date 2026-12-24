@@ -393,9 +393,9 @@ namespace Native {
                 none => |_, _, _, _| Inl(Refusal::odd),
                 var (_, _, _, _) => |_, _, _, _| Inl(Refusal::no_operation),
                 op(o, ts, xs, rest) => match rest {
-                    none => |n, when, new, right| match takes(o) {
-                        Nil => Inl(Refusal::no_operation),
-                        Cons(_, _) => match first_missing(Places::merge(mentions(new))(mentions(when)), mentions(xs)) {
+                    none => |n, when, new, right| match is_nil(takes(o)) {
+                        true => Inl(Refusal::no_operation),
+                        false => match first_missing(Places::merge(mentions(new))(mentions(when)), mentions(xs)) {
                             Some(k) => Inl(Refusal::loose(k)),
                             None => Inr(Equation::plain(known, vars, o, xs, n, when, new, right))
                         }

@@ -11,7 +11,6 @@ import x86::Base::Prelude;
 import x86::Std::List;
 import native::table;
 import native::value;
-import native::op;
 import native::code;
 import native::program;
 import native::native;
@@ -30,6 +29,8 @@ import native::machine::place;
 import native::machine::laid;
 import native::machine::x86;
 import native::machine::separate;
+import native::machine::names;
+import native::machine::ins;
 import self::write;
 import self::placed;
 import self::exported;
@@ -37,43 +38,8 @@ import self::guarded;
 
 namespace Native {
     // ## Why there is no code
-    fn unsupported(o: Op) → Option<List<u8>> {
-        match o {
-            data(_, _) => Some(b"it has a table of constants"),
-            _ => None
-        }
-    }
-
-    fn first_of<A>(x, y: Option<A>) → Option<A> {
-        match x {
-            None => y,
-            Some(a) => Some(a)
-        }
-    }
-
-    // The first thing in the program that the compiler has no code for.
-    fn missing({ outs: Ways() }, { ts: Scope() }, c: Code(outs, ts)) → Option<List<u8>> {
-        match c {
-            jump(_, _, _, _, _) => None,
-            set(_, _, o, _, _) with (rest) => first_of(unsupported(o), rest),
-            branch(_, _, _, _, _) with (yes, no) => first_of(yes, no),
-            block(_, _, _, _, _) with (first, then) => first_of(first, then),
-            repeat(_, _, _, _, _) with (body) => body,
-            call(_, _, _, _, _) => None
-        }
-    }
-
-    // Why this routine has no code, if the reason is in the routine alone.
-    fn unfit(x: Part) → Option<List<u8>> {
-        match missing(x.code) {
-            Some(why) => Some(why),
-            None => if leb(after_params(x.f.params)(0), 6) {
-                if leb(most_words(x.f.ways), 8) { None } else { Some(b"its results take more than eight words") }
-            } else { Some(b"its arguments take more than six words, and a buffer takes two") }
-        }
-    }
-
-    fn refusal(x: Part) → List<u8> { if_there(unfit(x), b"it needs a buffer as it was before it changed, in a loop or after a call") }
+    // Area 0 is the program's constants.
+    fn unfit(conv: Routine → Convention, sums: Routine → Summary, x: Part) → List<u8> { if within(0, all_seen(seen_of(conv, sums, x))) { b"it writes to a table of constants" } else { if leb(most_words(x.f.ways), 8) { b"it needs a buffer as it was before it changed, or calls a function that changes a buffer with two that may be the same" } else { b"its results take more than eight words" } } }
 
     // ## The answer as one number
     // It starts with 1, and each byte multiplies by 256 and is added, so the evaluator
@@ -90,12 +56,42 @@ namespace Native {
     // How many there are, and then the numbers.
     fn listed_bytes(xs: List<Nat>) → List<u8> { Cons(as_byte(len(xs)), map(xs, as_byte)) }
 
-    fn all_listed(xs: List<List<Nat>>) → List<u8> {
-        match xs {
+    fn homes_bytes(a: Homes()) → List<u8> {
+        match a {
             Nil => Nil,
-            Cons(x, _) with (rest) => append(listed_bytes(x), rest)
+            Cons(x, _) with (rest) => append(listed_bytes(x.near), append(listed_bytes(x.twins), rest))
         }
     }
+
+    // For each way to return a zero if it is never used, or a one and the buffers that come
+    // back.
+    fn back_bytes(xs: List<Option<Homes()>>) → List<u8> {
+        match xs {
+            Nil => Nil,
+            Cons(x, _) with (rest) => match x {
+                None => Cons(as_byte(0), rest),
+                Some(a) => Cons(as_byte(1), Cons(as_byte(len(a)), append(homes_bytes(a), rest)))
+            }
+        }
+    }
+
+    // ## The tables
+    fn uses_table({ outs: Ways() }, { ts: Scope() }, c: Code(outs, ts)) → Bool {
+        match c {
+            jump(_, _, _, _, _) => false,
+            set(_, _, o, _, _) with (rest) => match constant_of(o) {
+                None => rest,
+                Some(_) => true
+            },
+            branch(_, _, _, _, _) with (one, two) => if one { true } else { two },
+            block(_, _, _, _, _) with (one, two) => if one { true } else { two },
+            repeat(_, _, _, _, _) with (round) => round,
+            call(_, _, _, _, _) => false
+        }
+    }
+
+    // For each routine whether it uses any, and then those of all routines, each once.
+    fn tables_outcome(parts: List<Part>) → Nat { 1 * as_number(append(map(parts, λ x => as_byte(if uses_table(x.code) { 1 } else { 0 })), all_constants(parts)(Nil)))(1) }
 
     // ## One routine
     // The routines before it have their facts already. If it calls itself, its own come from
@@ -117,27 +113,35 @@ namespace Native {
         }
     }
 
-    fn own_summary(conv: Routine → Convention, sums: Routine → Summary, x: Part) → Summary { settle_own(conv, sums, x, way(any_calls([x]), all_buffers([x]), 0))(summary_of(conv, with_own(sums, x, nothing_known), x)) }
+    fn own_summary(conv: Routine → Convention, sums: Routine → Summary, x: Part) → Summary { settle_own(conv, sums, x, way(any_calls([x]), all_rounds([x]), 0))(summary_of(conv, with_own(sums, x, nothing_known), x)) }
 
-    fn pair_places(ps: List<Pair<Span, Span>>) → List<Nat> {
+    fn pair_bytes(ps: List<Pair<Span, Span>>) → List<Nat> {
         match ps {
             Nil => Nil,
             Cons(p, _) with (rest) => Cons(p.fst.at_, Cons(bytes_of(p.fst.width), Cons(p.snd.at_, Cons(bytes_of(p.snd.width), rest))))
         }
     }
 
-    // For a routine that comes after `before`: a one, the buffers that it changes, those
-    // that each way to return gives back, the pairs of buffers that callers may not mix up,
-    // its words of stack, and its code. Or a zero and the reason why there is none.
-    fn outcome(rules: Optimize::Rules(), before: List<Placed>, guard: Bool, start: Nat, x: Part) → Nat {
+    // What the test of a routine's buffers depends on. There is nothing if it needs none.
+    fn mixed(f: Routine, ps: List<Pair<Span, Span>>) → List<Nat> {
+        match ps {
+            Nil => Nil,
+            Cons(_, _) => Cons(guard_words(f), pair_bytes(ps))
+        }
+    }
+
+    // For a routine that comes after `before`, in a file with these tables: a one, the buffers that it changes, those
+    // that each way to return gives back, the pairs of buffers that callers may not mix up
+    // with the words that their test takes, its words of stack, and its code. Or a zero and the reason why there is none.
+    fn outcome(rules: Optimize::Rules(), tables: List<u8>, before: List<Placed>, guard: Bool, start: Nat, x: Part) → Nat {
         let better := Optimize::improved_part(Optimize::usual_tools(rules), x);
-        let trial := λ(facts: Facts) => file_layout(append(before, [Placed::mk(x, guard, start, facts, Nil)]));
-        let own := own_summary((trial(Facts::mk(Nil, Nil, 0))).conv, (file_layout(before)).sums, better);
+        let trial := λ(facts: Facts) => file_layout(Contents::mk(tables, append(before, [Placed::mk(x, guard, start, facts, Nil)])));
+        let own := own_summary((trial(Facts::mk(Nil, Nil, 0))).conv, (file_layout(Contents::mk(tables, before))).sums, better);
         let facts := Facts::mk(own.wrote, listed(len(x.f.ways))(own.back), 0);
         let o := trial(facts);
-        let m := build(o.conv, o.sums, choose_plan(o.conv), better);
+        let m := build(o.conv, o.sums, o.constants, choose_plan(o.conv), better);
         let lines := routine_lines(Site::mk(start, o.start), m.done, x.f.ways);
-        1 * as_number(if and_then(m.ok, well_encoded(Target::usual, lines)) { Cons(as_byte(1), append(listed_bytes(facts.wrote), Cons(as_byte(len(facts.back)), append(all_listed(facts.back), append(listed_bytes(pair_places(mixable(o, x.f))), append(Elf::number_bytes(8)(m.done.slots), bytes_of_lines(lines))))))) } else { Cons(as_byte(0), refusal(x)) })(1)
+        1 * as_number(if and_then(m.ok, well_encoded(Target::usual, lines)) { Cons(as_byte(1), append(listed_bytes(facts.wrote), Cons(as_byte(len(facts.back)), append(back_bytes(facts.back), append(listed_bytes(mixed(x.f, mixable(o, x.f))), append(Elf::number_bytes(8)(m.done.slots), bytes_of_lines(lines))))))) } else { Cons(as_byte(0), unfit(o.conv, o.sums, better)) })(1)
     }
 
     // ## The whole file
@@ -148,7 +152,7 @@ namespace Native {
         }
     }
 
-    fn each_export(all: List<Placed>, es: List<Export>) → Nat → List<u8> {
+    fn each_export(all: Contents, es: List<Export>) → Nat → List<u8> {
         match es {
             Nil => λ _ => Nil,
             Cons(e, _) with (rest) => λ at_ => append(Elf::number_bytes(8)(e.start(file_layout(all), at_)), append(stack_bytes(export_stack(all, facts_of(find(all, e.f)), e)), rest(at_ + e.size)))
@@ -157,12 +161,12 @@ namespace Native {
 
     // For each function that other files can call: where it starts, whether the stack that it
     // needs is always the same, and its words for the tests and for the functions that it calls.
-    fn exports_outcome(all: List<Placed>, es: List<Export>) → Nat { 1 * as_number(each_export(all, es)(len(code_of(all))))(1) }
+    fn exports_outcome(all: Contents, es: List<Export>) → Nat { 1 * as_number(each_export(all, es)(len(code_of(all))))(1) }
 
-    fn code_outcome(all: List<Placed>, es: List<Export>) → Nat { 1 * as_number(file_code(all, es))(1) }
+    fn code_outcome(all: Contents, es: List<Export>) → Nat { 1 * as_number(file_code(all, es))(1) }
 
     // Nothing if `object` refuses the functions.
-    fn file_outcome(all: List<Placed>, es: List<Export>) → Nat { 1 * as_number(if_there(Elf::object(file_code(all, es), functions(all, es)), Nil))(1) }
+    fn file_outcome(all: Contents, es: List<Export>) → Nat { 1 * as_number(if_there(Elf::object(file_code(all, es), functions(all, es)), Nil))(1) }
 }
 
 namespace Elf {

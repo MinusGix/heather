@@ -16,7 +16,7 @@ const STEPS: u64 = 100_000_000;
 const QUESTIONS: &str = "the questions";
 
 /// The modules that the proof is written with.
-const LIBRARY: [&[&str]; 7] = [&["native", "native"], &["native", "forms"], &["native", "guard"], &["native", "object", "outcome"], &["native", "object", "placed"], &["native", "object", "exported"], &["native", "object", "guarded"]];
+const LIBRARY: [&[&str]; 8] = [&["native", "native"], &["native", "forms"], &["native", "guard"], &["native", "machine", "names"], &["native", "object", "outcome"], &["native", "object", "placed"], &["native", "object", "exported"], &["native", "object", "guarded"]];
 
 /// What tells which facts would have helped the optimizer.
 const MISSING: &[&str] = &["native", "optimize", "missing"];
@@ -66,7 +66,7 @@ struct Guard { tested: Vec<bool>, calls: Vec<usize> }
 pub(crate) struct Answer {
     /// Where callers find it in the code.
     pub start: usize,
-    /// The buffers that it changes.
+    /// The buffers that it changes. The first one has number 1.
     wrote: Vec<u8>,
     /// The words of stack that the functions that it calls and the tests need, if that is
     /// always the same.
@@ -98,18 +98,25 @@ struct Routine {
     /// The export that needs it first, and what its refusal says before the reason.
     of: usize,
     trouble: &'static str,
+    /// Whether it uses tables of constants.
+    tables: bool,
     /// Whether it only tests something for another one.
     guard: bool,
     start: usize,
-    /// The buffers that it changes, and for each way to return the ones that come back.
+    /// The buffers that it changes, and for each way to return the ones that come back, if it
+    /// ever returns this way.
     wrote: Vec<u8>,
-    back: Vec<Vec<u8>>,
-    /// The pairs of buffers that callers may not mix up.
+    back: Vec<Option<Vec<Maybe>>>,
+    /// The pairs of buffers that callers may not mix up, and how many words their test takes.
     pairs: Vec<u8>,
     /// The words of stack for itself.
     slots: u64,
     code: Vec<u8>,
 }
+
+/// What is known of a buffer that comes back: it is one of the first ones, and can have bytes
+/// in common with the second ones.
+struct Maybe { near: Vec<u8>, twins: Vec<u8> }
 
 const CALLS: &str = "it calls a function without machine code: ";
 
@@ -117,6 +124,8 @@ const CALLS: &str = "it calls a function without machine code: ";
 #[derive(Default)]
 struct Code {
     called: Vec<Called>,
+    /// The tables of constants that they use, which are before them in the file.
+    tables: Vec<u8>,
     /// Each one once, in the order of the file.
     routines: Vec<Routine>,
 }
@@ -245,14 +254,14 @@ impl Questions {
     }
 
     /// Let the kernel compile some routines, and put them at the end. Only the first may
-    /// call others, since the code of a call depends on where it is.
+    /// call others or use a table, since the code for that depends on where it is.
     fn compile<'a>(&self, client: &Client<'_>, exports: &[Export<'a>], functions: &[Compiled<'a>], code: &mut Code, routines: Vec<Routine>) -> io::Result<()> {
         if routines.is_empty() { return Ok(()) }
-        let (mut declarations, start) = (RULES.to_owned(), code.size());
+        let (mut declarations, start) = (format!("{RULES}{}", code.tables()), code.size());
         for (i, f) in functions.iter().enumerate() { if routines.iter().any(|r| r.of == i) { declarations += &natives(f, code) } }
         for (i, r) in routines.iter().enumerate() {
             let before: Vec<_> = r.calls.iter().filter_map(|&c| Some(code.called(c)?.written("Nil"))).collect();
-            declarations += &format!("    fn outcome_{i} → Nat {{ Native::outcome(rules, [{}], {}, {start}, {}) }}\n", before.join(", "), r.guard, r.part);
+            declarations += &format!("    fn outcome_{i} → Nat {{ Native::outcome(rules, tables, [{}], {}, {start}, {}) }}\n", before.join(", "), r.guard, r.part);
         }
         let mut trial = client.elaborate(&self.question(&declarations))?;
         let first = trial.len() - routines.len();
@@ -267,6 +276,19 @@ impl Questions {
             code.routines.push(routine);
         }
         Ok(())
+    }
+
+    /// The tables of constants of all routines. Where they are has to be known before there is
+    /// any code.
+    fn tables(&self, client: &Client<'_>, functions: &[Compiled<'_>], code: &Code, all: &mut [Routine]) -> io::Result<Vec<u8>> {
+        let natives: String = functions.iter().map(|f| natives(f, code)).collect();
+        let parts: Vec<_> = all.iter().map(|r| r.part.as_str()).collect();
+        let mut trial = client.elaborate(&self.question(&format!("{natives}    fn tables → Nat {{ Native::tables_outcome([{}]) }}\n", parts.join(", "))))?;
+        let last = trial.len() - 1;
+        let mut tables = text(&mut trial, last).map_err(io::Error::other)?;
+        let uses = tables.drain(..all.len()).map(|b| b == 1);
+        for (r, uses) in all.iter_mut().zip(uses) { r.tables = uses }
+        Ok(tables)
     }
 
     /// Compile the functions, the tests in front of them, and all that they call.
@@ -286,8 +308,9 @@ impl Questions {
                 })
             }
         }
-        // One question for all that call nothing takes less time than one for each.
-        let (callers, others) = all.into_iter().partition(|r| !r.calls.is_empty());
+        code.tables = self.tables(client, functions, code, &mut all)?;
+        // One question for all others takes less time than one for each. They come first.
+        let (callers, others) = all.into_iter().partition(|r| r.tables || !r.calls.is_empty());
         self.compile(client, exports, functions, code, others)?;
         for r in callers { self.compile(client, exports, functions, code, vec![r])? }
 
@@ -321,7 +344,8 @@ fn natives(f: &Compiled<'_>, code: &Code) -> String {
 impl Routine {
     /// What others have to know of it, as the proof writes it.
     fn facts(&self) -> String {
-        let back: Vec<_> = self.back.iter().map(|b| format!("{b:?}")).collect();
+        let one = |b: &Maybe| format!("Native::Maybe::mk({:?}, {:?})", b.near, b.twins);
+        let back: Vec<_> = self.back.iter().map(|way| way.as_ref().map_or("None".into(), |all| format!("Some([{}])", all.iter().map(one).collect::<Vec<_>>().join(", ")))).collect();
         format!("Native::Facts::mk({:?}, [{}], {})", self.wrote, back.join(", "), self.slots)
     }
     /// The whole routine, as the proof writes it.
@@ -330,7 +354,10 @@ impl Routine {
     /// Take apart what `Native::outcome` says after the first byte.
     fn fill(&mut self, mut bytes: &[u8]) -> Option<()> {
         self.wrote = listed(&mut bytes)?;
-        self.back = (0..byte(&mut bytes)?).map(|_| listed(&mut bytes)).collect::<Option<_>>()?;
+        self.back = (0..byte(&mut bytes)?).map(|_| {
+            if byte(&mut bytes)? == 0 { return Some(None) }
+            (0..byte(&mut bytes)?).map(|_| Some(Maybe { near: listed(&mut bytes)?, twins: listed(&mut bytes)? })).collect::<Option<_>>().map(Some)
+        }).collect::<Option<_>>()?;
         self.pairs = listed(&mut bytes)?;
         self.slots = number_in(&mut bytes)?;
         self.code = bytes.to_vec();
@@ -353,7 +380,9 @@ fn find<'a>(routines: &'a [Routine], part: &str, number: Option<u64>) -> Option<
 }
 
 impl Code {
-    fn size(&self) -> usize { self.routines.last().map_or(0, |r| r.start + r.code.len()) }
+    /// So far. The first routine starts at a multiple of 16.
+    fn size(&self) -> usize { self.routines.last().map_or(self.tables.len().next_multiple_of(16), |r| r.start + r.code.len()) }
+    fn tables(&self) -> String { format!("    // The tables of constants, which come first in the code.\n    fn tables → List<u8> {{ {} }}\n\n", if self.tables.is_empty() { "Nil".into() } else { literal(&self.tables) }) }
     fn called(&self, c: usize) -> Option<&Routine> { find(&self.routines, &self.called[c].part(), self.called[c].number) }
     fn routine(&self, f: &Compiled<'_>) -> Option<&Routine> { find(&self.routines, &f.part(), f.number) }
 
@@ -628,6 +657,7 @@ fn literal(bytes: &[u8]) -> String {
 /// The routines and the names of a file, for the last question and for the proof.
 fn definitions(functions: &[Compiled<'_>], code: &Code) -> String {
     let mut out: String = functions.iter().map(|f| natives(f, code)).collect();
+    out += &code.tables();
     out += "    // ## The routines\n    // Each one has the place where it starts, what others have to know of it, and its code.\n";
     for (k, r) in code.routines.iter().enumerate() { out += &format!("    // {}\n    fn routine_{k} → Native::Placed {{ {} }}\n\n", r.about, r.written(&literal(&r.code))) }
     let all: Vec<_> = (0..code.routines.len()).map(|k| format!("routine_{k}")).collect();
@@ -635,7 +665,7 @@ fn definitions(functions: &[Compiled<'_>], code: &Code) -> String {
         let asks = if f.guard.is_some() { format!("Some({}_tests.name)", f.name) } else { "None".into() };
         format!("Native::Export::mk(b\"{0}\", {0}_native.routine, {1}, {asks})", f.name, f.separate.map_or("None".into(), |k| format!("Some({k})")))
     }).collect();
-    out + &format!("    fn all → List<Native::Placed> {{ [{}] }}\n\n    // The functions that other files can call.\n    fn exports → List<Native::Export> {{ [{}] }}\n\n", all.join(", "), exports.join(", "))
+    out + &format!("    fn all → Native::Contents {{ Native::Contents::mk(tables, [{}]) }}\n\n    // The functions that other files can call.\n    fn exports → List<Native::Export> {{ [{}] }}\n\n", all.join(", "), exports.join(", "))
 }
 
 fn proof(head: &str, definitions: &str, functions: &[Compiled<'_>], code: &Code, object: &[u8]) -> String {
@@ -660,7 +690,7 @@ fn proof(head: &str, definitions: &str, functions: &[Compiled<'_>], code: &Code,
             Some(guard) => ("    // If a precondition that is tested doesn't hold, the call stops the program. The list says which are.\n",
                 format!("{:?}", guard.tested), format!("exported_tested(written, {name}_native, {name}_tests, {right}, {link}, Refl(), {})", linked(&guard.calls))),
         };
-        out += &format!("\n    // Whoever links and loads the file and calls `{name}` gets what `{}` returns.\n{note}    theorem {name}_exported: Elf::Exported(file, b\"{name}\", {name}_native, {facts}, {tested}, {stack}) {{ Elf::{by} }}\n", f.path);
+        out += &format!("\n    // Whoever links and loads the file and calls `{name}` gets what `{}` returns.\n{note}    theorem {name}_exported: Elf::Exported(file, tables, b\"{name}\", {name}_native, {facts}, {tested}, {stack}) {{ Elf::{by} }}\n", f.path);
     }
     out + "}\n"
 }
@@ -772,7 +802,7 @@ impl Compiled<'_> {
                     Type::Bit => { assumed.push(format!("{name} is 0 or 1")); args.push(format!("uint64_t {name}")) }
                     Type::Word(_) => args.push(format!("{} {name}", t.c())),
                     Type::Buffer(_) => {
-                        let writes = self.answer.wrote.contains(&(buffers.len() as u8));
+                        let writes = self.answer.wrote.contains(&(buffers.len() as u8 + 1));
                         let length = c_name(&format!("{name}_length"), i, &mut taken);
                         assumed.push(format!("{name} points to {length} items that can be read{}, or {length} is 0", if writes { " and written" } else { "" }));
                         args.push(format!("{}{}{name}", if writes { "" } else { "const " }, t.c()));

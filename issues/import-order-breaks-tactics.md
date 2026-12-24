@@ -1,10 +1,10 @@
 ---
 title: Importing two files in the other order makes a tactic fail in the library
-status: open
+status: closed
 labels: [elaborator,tactics,modules]
 area: language
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-24
 ---
 
 Two files with the same two imports, in another order. This one checks:
@@ -24,7 +24,20 @@ The message comes from `crates/elab-v2-arena/src/tactics.rs:49`. It names a line
 is fine, and that both files reach. So the order in which files are elaborated decides whether
 `ring` works there.
 
-I don't know the cause. A guess is that some file on the way through `Assumptions` leaves the kernel's
-context behind the elaborator's, and that `arithmetic.hthr` is the next one to run a tactic.
+## Cause
 
-`lib/x86/Thread/Programs/Machine.hthr` avoids it by its order of imports, and says so there.
+Tactics work on a copy of everything that was checked, in the small kernel. Definitions are copied
+as they are, and types were checked again there. That kernel shares nothing between equal terms, so
+`Machine::Step`, the relation of all steps of the x86 machine, took more than its budget. Making the
+copy failed, the reason was dropped, and every later tactic of the run reported the wrong thing. The
+order of the imports decided only whether `Machine::Step` came first.
+
+## Fix
+
+A type that takes too long is now entered into the copy with its names and their types, as theorems
+are. A tactic can still speak about it, and can't compute with it. The finished declaration is
+checked as before. The test is `a_type_too_large_for_the_copy_stops_no_tactic` in
+`crates/elab-v2-arena/tests/tactics.rs`.
+
+The budget is still spent once for each run that needs such a copy, about half a second. Checking
+these types there faster would take sharing in `crates/k1`.

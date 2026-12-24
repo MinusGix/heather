@@ -80,6 +80,16 @@ The two laws that you will want are proved for `get` and `put`: a load after a s
 **Machine code.** Your areas have versions, and reading an old version is refused. `memory` is the same idea with one area for all that is lent.
 *What do you need to know about an address to show that a store is allowed: is "it is one of these cells, and all of them are ours" enough?*
 
+**The answer: no objection** (2026-12-24). It would be enough, if a cell is a range of bytes that doesn't wrap around, and "ours" means that the thread may write each byte and that none is in the routine's own frame.
+[The machine code's section](compiler-design.md#what-a-store-through-a-reference-will-need) says why. `memory` takes no register: it is one area with a version, and a call that writes makes the caller's version old, as for buffers.
+The four operations that only rename cost nothing. Two things have to come out of the check:
+
+- `take_back` uses the owners from *before* the call, and machine code refuses an old version. So after the check only the new `memory` may be left of it.
+- Each load and store comes with the fact that its bytes are ours and outside the frame.
+
+`part` and `item` become part of the load if the address is a word, plus another times 1, 2, 4 or 8, plus a constant. That needs a description that waits until it is used, as comparisons have. It is work for machine code, and not for these operations.
+Elements of other sizes cost a multiplication.
+
 ## What will come later, so that nobody is surprised
 
 | | What it adds | Step |

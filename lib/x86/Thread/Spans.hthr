@@ -1,0 +1,88 @@
+// What an instruction reads from a vector register, and what a write makes of the register. This file
+// is ours.
+import std::num;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::Nat;
+import x86::Syntax::Operand;
+import x86::Syntax::VecShape;
+import x86::Thread::Vecs;
+
+// The part of a register that an instruction reads: a whole vector, or the lowest element of a size.
+inductive Span {
+    vec(l: Length),
+    low(sz: Size)
+}
+
+namespace Span {
+    fn bits(w: Span) → Nat {
+        match w {
+            vec(l) => Length::bits(l),
+            low(sz) => Size::bits(sz)
+        }
+    }
+}
+
+namespace Length {
+    // Whether the view has all of a vector of this length.
+    fn known(l: Length) → Bool {
+        match l {
+            v512 => false,
+            _ => true
+        }
+    }
+}
+
+namespace Span {
+    fn known(w: Span) → Bool {
+        match w {
+            vec(l) => Length::known(l),
+            low(_) => true
+        }
+    }
+
+    // No vector instruction loads a single byte this way.
+    fn loads(w: Span) → Bool {
+        match w {
+            low(sz) => match sz {
+                b8 => false,
+                _ => true
+            },
+            vec(_) => true
+        }
+    }
+}
+
+namespace Ymm {
+    // What an instruction reads. The bits from 256 on are not known, and stand here as zeros.
+    fn part(w: Span, y: Ymm) → Bits(Span::bits(w)) {
+        match w {
+            vec(l) => match l {
+                v128 => low(y),
+                v256 => bits(y),
+                v512 => Bits::zext(512, bits(y))
+            },
+            low(sz) => Bits::zext(Size::bits(sz), low(y))
+        }
+    }
+
+    // What a write leaves above its 128 bits: SSE keeps it, and AVX clears it.
+    fn rest(e: Encoding, y: Ymm) → Bits(128) {
+        match e {
+            legacy => high(y),
+            _ => bv(0, 128)
+        }
+    }
+
+    // The register after a write of a vector.
+    fn written(e: Encoding, l: Length, y: Ymm, x: Bits(Length::bits(l))) → Ymm {
+        match l generalizing (x) {
+            v128 => halves(x, rest(e, y)),
+            v256 => whole(x),
+            v512 => y
+        }
+    }
+}

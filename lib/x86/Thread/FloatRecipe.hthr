@@ -1,0 +1,399 @@
+// The recipes of floating-point instructions. `Lanewise` is what an instruction does with a lane, as the
+// model has it, and `Lanewise::vector` and `Lanewise::element` make the recipe. The forms of AVX-512 and
+// half precision have none. This file is ours.
+import std::core::loop::{ chain, flip };
+import std::num;
+import x86::Arith::Convert;
+import x86::Arith::FloatArith;
+import x86::Arith::FloatCompare;
+import x86::Arith::FloatLane;
+import x86::Arith::Ieee;
+import x86::Arith::Lanes;
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Init::Basic;
+import x86::Insn::Simd::SimdMath;
+import x86::State::Mxcsr;
+import x86::State::Regs;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+import x86::Syntax::General;
+import x86::Syntax::LaneSize;
+import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::Syntax::VecShape;
+import x86::Thread::FloatSteady;
+import x86::Thread::FloatSteps;
+import x86::Thread::Made;
+import x86::Thread::Recipe;
+import x86::Thread::Spans;
+import x86::Thread::VecRecipe;
+import x86::Thread::VecSteps;
+import x86::Thread::View;
+
+namespace Recipe {
+    fn float({ rest: List<Step> }, a: FloatAsk, x: Words(a.widths), next: Bits(a.n) → Recipe(rest)) → Recipe(Cons(Step::ask(Ask::vector(VecAsk::float(a))), rest)) { Recipe::ask(Ask::vector(VecAsk::float(a)), rest, x, next) }
+
+    fn order({ rest: List<Step> }, kind: CompareKind, p: SsePrecision, e: Encoding, left: VReg, right: VecMem, next: FloatOrder → Recipe(rest)) → Recipe(Cons(Step::ask(Ask::vector(VecAsk::order(kind, p, e, left, right))), rest)) { Recipe::ask(Ask::vector(VecAsk::order(kind, p, e, left, right)), rest, (), next) }
+
+    fn setHalf(s: VecShape::Shape, r: VReg, x: Bits(64)) → Recipe([Step::tell(Tell::vector(VecTell::half(s, r)))]) { Recipe::last(Tell::vector(VecTell::half(s, r)), x) }
+}
+
+// What an instruction does with lane `i` of `w` bits: a function of MXCSR, the old destination and the
+// two operands. The exceptions that were raised before make no difference.
+record Lanewise(w: Nat) {
+    at: Nat → Mxcsr → (old, left, right: Bits(w)) → FloatResult(w),
+    steady: (i: Nat, c: Mxcsr, old, x, y: Bits(w)) → at(i, Mxcsr::settings(c), old, x, y) == at(i, c, old, x, y)
+}
+
+namespace FloatAsk {
+    // Every lane of a vector. The words are the old destination and the left operand.
+    fn packed(sz: Size, wide: beq(Size::bits(sz), 16) == false, f: Lanewise(Size::bits(sz)), e: Encoding, l: Length, right: VecMem) → FloatAsk {
+        let w = Size::bits(sz);
+        let n = Length::bits(l);
+        let s = Shape::whole(e, l, sz);
+        FloatAsk(from = FloatRead::source(s, Span::vec(l), VecMem::source(right)), rounding = Rounding::mxcsr, lanes = Shape::lanes(s), widths = [n, n], n = n, w = w, rest = |t| t.snd.fst, each = |t, y, c, i| f.at(i, c, Bits::lane(t.fst, w, i), Bits::lane(t.snd.fst, w, i), Bits::lane(y, w, i)), wide = wide, steady = |t, y, c, i| f.steady(i, c, Bits::lane(t.fst, w, i), Bits::lane(t.snd.fst, w, i), Bits::lane(y, w, i)))
+    }
+
+    // The lowest lane. The last word has the other lanes of the result.
+    fn lowest(sz: Size, wide: beq(Size::bits(sz), 16) == false, f: Lanewise(Size::bits(sz)), e: Encoding, right: VecMem) → FloatAsk {
+        let w = Size::bits(sz);
+        FloatAsk(from = FloatRead::scalar(Shape::whole(e, Length::v128, sz), VecMem::source(right)), rounding = Rounding::mxcsr, lanes = [0], widths = [w, w, 128], n = 128, w = w, rest = |t| t.snd.snd.fst, each = |t, y, c, _| f.at(0, c, t.fst, t.snd.fst, Bits::zext(w, y)), wide = wide, steady = |t, y, c, _| f.steady(0, c, t.fst, t.snd.fst, Bits::zext(w, y)))
+    }
+
+    // `count` lanes that `k` converts, of an operand that the step reads itself.
+    fn converted(k: Conversion, wide: beq(Size::bits(Conversion::target(k)), 16) == false, count: Nat, from: FloatRead, n: Nat) → FloatAsk {
+        let m = Size::bits(Conversion::target(k));
+        let w = Size::bits(Conversion::source(k));
+        FloatAsk(from = from, rounding = Conversion::reporting(Rounding::mxcsr, k), lanes = List::range(count), widths = Nil, n = n, w = m, rest = |_| bv(0, n), each = |_, y, c, i| Conversion::apply(c, m, Bits::lane(y, w, i), k), wide = wide, steady = |_, y, c, i| Conversion::steady(k, c, m, Bits::lane(y, w, i)))
+    }
+
+    // The lowest lane of an operand, with the other lanes of the result.
+    fn convertedLowest(k: Conversion, wide: beq(Size::bits(Conversion::target(k)), 16) == false, from: FloatRead) → FloatAsk {
+        let m = Size::bits(Conversion::target(k));
+        let w = Size::bits(Conversion::source(k));
+        FloatAsk(from = from, rounding = Conversion::reporting(Rounding::mxcsr, k), lanes = [0], widths = [128], n = 128, w = m, rest = |t| t.fst, each = |_, y, c, i| Conversion::apply(c, m, Bits::lane(y, w, i), k), wide = wide, steady = |_, y, c, i| Conversion::steady(k, c, m, Bits::lane(y, w, i)))
+    }
+
+    // One number of `h` bits that was read before. `rest` makes the other bits of the result.
+    fn convertedWord(k: Conversion, wide: beq(Size::bits(Conversion::target(k)), 16) == false, h: Nat, others: List<Nat>, n: Nat, rest: Words(others) → Bits(n)) → FloatAsk {
+        let m = Size::bits(Conversion::target(k));
+        let w = Size::bits(Conversion::source(k));
+        FloatAsk(from = FloatRead::nowhere, rounding = Conversion::reporting(Rounding::mxcsr, k), lanes = [0], widths = Cons(h, others), n = n, w = m, rest = |t| rest(t.snd), each = |t, _, c, i| Conversion::apply(c, m, Bits::lane(t.fst, w, i), k), wide = wide, steady = |t, _, c, i| Conversion::steady(k, c, m, Bits::lane(t.fst, w, i)))
+    }
+}
+
+namespace Lanewise {
+    // One for both precisions. Half precision has no recipe.
+    fn Family → Sort { (p: SsePrecision) → Lanewise(Size::bits(Precision::lane(SsePrecision::precision(p)))) }
+
+    fn of(f: (p: Precision) → Nat → LaneFn(p), steady: (p: Precision, i: Nat, c: Mxcsr, old, x, y: Bits(FloatFormat::width(Precision::format(p)))) → f(p, i, Mxcsr::settings(c), old, x, y) == f(p, i, c, old, x, y)) → Family {
+        |p| match p {
+            single => Lanewise(at = f(Precision::single), steady = steady(Precision::single)),
+            double => Lanewise(at = f(Precision::double), steady = steady(Precision::double))
+        }
+    }
+
+    // Each has a name, which the recipes and the theorems about results share. A proof that compares a
+    // result with what a theorem says of it then compares names and operands. If they were written in
+    // two ways, it would have to compute with floats.
+    fn arith(op: FloatOp) → Family { of(|p, _| FloatOp::apply(p, op), |p, _| FloatOp::steady(p, op)) }
+
+    fn root → Family { of(|p, _| FloatArith::squareRoot(p), |p, _| FloatArith::root_steady(p)) }
+
+    fn fma(op: FmaOp, order: FmaOrder) → Family { of(|p, _| FmaOrder::apply(op, p, order), |p, _| FmaOrder::steady(op, p, order)) }
+
+    fn alternating(op: AlternatingOp, order: FmaOrder) → Family { of(|p, i| FmaOrder::apply(AlternatingOp::inLane(i, op), p, order), |p, i| FmaOrder::steady(AlternatingOp::inLane(i, op), p, order)) }
+
+    fn addsub → Family { of(|p, i| FloatOp::apply(p, if beq(i % 2, 0) { FloatOp::sub } else { FloatOp::add }), |p, i| FloatOp::steady(p, if beq(i % 2, 0) { FloatOp::sub } else { FloatOp::add })) }
+
+    fn compare(q: FloatPredicate) → Family { of(|p, _| FloatPredicate::apply(q, p), |p, _| FloatPredicate::steady(q, p)) }
+
+    fn round(g: RoundGrid) → Family { of(|p, _| FloatUnaryOp::lane(FloatUnaryOp::round(g), p, false), |p, _| FloatUnaryOp::round_steady(g, p)) }
+
+    fn choose({ α: Sort }, p: Precision, f: Family, none: α, make: (sz: Size) → beq(Size::bits(sz), 16) == false → Lanewise(Size::bits(sz)) → α) → α {
+        match p {
+            single => make(Size::b32, Refl(), f(SsePrecision::single)),
+            double => make(Size::b64, Refl(), f(SsePrecision::double)),
+            _ => none
+        }
+    }
+
+    fn vector(e: Encoding, l: Length, dst, left: VReg, right: VecMem, sz: Size, wide: beq(Size::bits(sz), 16) == false, f: Lanewise(Size::bits(sz))) → Option<Described> { Recipe::told(Recipe::part(Span::vec(l), dst, |old| Recipe::part(Span::vec(l), left, |x| Recipe::float(FloatAsk::packed(sz, wide, f, e, l, right), (old, (x, ())), |x| Recipe::lanes(Shape::whole(e, l, sz), dst, x))))) }
+
+    fn element(e: Encoding, dst, left, upper: VReg, right: VecMem, sz: Size, wide: beq(Size::bits(sz), 16) == false, f: Lanewise(Size::bits(sz))) → Option<Described> { Recipe::told(Recipe::part(Span::low(sz), dst, |old| Recipe::part(Span::low(sz), left, |x| Recipe::part(Span::vec(Length::v128), upper, |rest| Recipe::float(FloatAsk::lowest(sz, wide, f, e, right), (old, (x, (rest, ()))), |x| Recipe::setScalar(Shape::whole(e, Length::v128, sz), dst, x)))))) }
+}
+
+namespace Packed {
+    fn lanewise<Last>(v: Packed<Last>, p: Precision, f: Lanewise::Family) → Option<Described> {
+        match v {
+            legacy(dst, right) => Lanewise::choose(p, f, None, Lanewise::vector(Encoding::legacy, Length::v128, dst, dst, right)),
+            vex(l, dst, left, right) => Lanewise::choose(p, f, None, Lanewise::vector(Encoding::vex, VexLength::length(l), dst, left, right)),
+            evex(_, _, _, _, _) => None
+        }
+    }
+}
+
+namespace Unary {
+    fn lanewise<Last>(v: Unary<Last>, p: Precision, f: Lanewise::Family) → Option<Described> {
+        match v {
+            legacy(dst, right) => Lanewise::choose(p, f, None, Lanewise::vector(Encoding::legacy, Length::v128, dst, dst, right)),
+            vex(l, dst, right) => Lanewise::choose(p, f, None, Lanewise::vector(Encoding::vex, VexLength::length(l), dst, dst, right)),
+            evex(_, _, _, _) => None
+        }
+    }
+}
+
+namespace Scalar {
+    // `upper` gives the register that the other lanes come from: of the destination and the left one.
+    fn lanewise<Last>(v: Scalar<Last>, upper: (dst, left: VReg) → VReg, p: Precision, f: Lanewise::Family) → Option<Described> {
+        match v {
+            legacy(dst, right) => Lanewise::choose(p, f, None, Lanewise::element(Encoding::legacy, dst, dst, upper(dst, dst), right)),
+            vex(dst, left, right) => Lanewise::choose(p, f, None, Lanewise::element(Encoding::vex, dst, left, upper(dst, left), right)),
+            evex(_, _, _, _) => None
+        }
+    }
+}
+
+// ## Arithmetic and comparisons
+namespace SimdFloat {
+    fn comparison(kind: CompareKind, p: Precision, e: Encoding, left: VReg, right: VecMem) → Option<Described> {
+        match p {
+            single => Recipe::told(Recipe::order(kind, SsePrecision::single, e, left, right, |o| Recipe::setFlags(FloatOrder::flags(o)))),
+            double => Recipe::told(Recipe::order(kind, SsePrecision::double, e, left, right, |o| Recipe::setFlags(FloatOrder::flags(o)))),
+            _ => None
+        }
+    }
+
+    fn recipe(i: SimdFloat) → Option<Described> {
+        match i {
+            scalar(op, p, v) => Scalar::lanewise(v, |_, left| left, IeeePrecision::precision(p), Lanewise::arith(op)),
+            packed(op, p, v) => Packed::lanewise(v, p, Lanewise::arith(op)),
+            sqrtScalar(p, v) => Scalar::lanewise(v, |_, left| left, IeeePrecision::precision(p), Lanewise::root),
+            sqrtPacked(p, v) => Unary::lanewise(v, p, Lanewise::root),
+            fmaScalar(op, order, p, v) => Scalar::lanewise(v, |dst, _| dst, IeeePrecision::precision(p), Lanewise::fma(op, order)),
+            fmaPacked(op, order, p, v) => Packed::lanewise(v, p, Lanewise::fma(op, order)),
+            fmaAlternating(op, order, p, v) => Packed::lanewise(v, IeeePrecision::precision(p), Lanewise::alternating(op, order)),
+            addsub(p, v) => Packed::lanewise(v, SsePrecision::precision(p), Lanewise::addsub),
+            cmpScalar(q, p, v) => Scalar::lanewise(v, |_, left| left, SsePrecision::precision(p), Lanewise::compare(q)),
+            cmpPacked(q, p, v) => Packed::lanewise(v, SsePrecision::precision(p), Lanewise::compare(q)),
+            comis(kind, p, left, legacy(right)) => comparison(kind, p, Encoding::legacy, left, right),
+            comis(kind, p, left, vex(right)) => comparison(kind, p, Encoding::vex, left, right),
+            _ => None
+        }
+    }
+}
+
+// ## Conversions
+namespace Conversion {
+    // Between numbers of 32 bits.
+    fn same(e: Encoding, l: VexLength, dst: VReg, right: VecMem, k: Conversion, wide: beq(Size::bits(Conversion::target(k)), 16) == false) → Option<Described> {
+        match l {
+            v128 => Recipe::told(Recipe::float(FloatAsk::converted(k, wide, 4, FloatRead::source(Shape::whole(e, Length::v128, Conversion::source(k)), Span::vec(Length::v128), VecMem::source(right)), 128), (), |x| Recipe::lanes(Shape::whole(e, Length::v128, Conversion::target(k)), dst, x))),
+            v256 => Recipe::told(Recipe::float(FloatAsk::converted(k, wide, 8, FloatRead::source(Shape::whole(e, Length::v256, Conversion::source(k)), Span::vec(Length::v256), VecMem::source(right)), 256), (), |x| Recipe::lanes(Shape::whole(e, Length::v256, Conversion::target(k)), dst, x))),
+        }
+    }
+
+    // From 32 bits to 64: half a vector is read.
+    fn widened(e: Encoding, l: VexLength, dst: VReg, right: VecMem, k: Conversion, wide: beq(Size::bits(Conversion::target(k)), 16) == false) → Option<Described> {
+        match l {
+            v128 => Recipe::told(Recipe::float(FloatAsk::converted(k, wide, 2, FloatRead::source(Shape::whole(e, Length::v128, Conversion::source(k)), Span::low(Size::b64), VecMem::source(right)), 128), (), |x| Recipe::lanes(Shape::whole(e, Length::v128, Conversion::target(k)), dst, x))),
+            v256 => Recipe::told(Recipe::float(FloatAsk::converted(k, wide, 4, FloatRead::source(Shape::whole(e, Length::v256, Conversion::source(k)), Span::vec(Length::v128), VecMem::source(right)), 256), (), |x| Recipe::lanes(Shape::whole(e, Length::v256, Conversion::target(k)), dst, x))),
+        }
+    }
+
+    // From 64 bits to 32: the result is half a vector, and the rest becomes zero.
+    fn narrowed(e: Encoding, l: VexLength, dst: VReg, right: VecMem, k: Conversion, wide: beq(Size::bits(Conversion::target(k)), 16) == false) → Option<Described> {
+        match l {
+            v128 => Recipe::told(Recipe::float(FloatAsk::converted(k, wide, 2, FloatRead::source(Shape::whole(e, Length::v128, Conversion::source(k)), Span::vec(Length::v128), VecMem::source(right)), 64), (), |x| Recipe::setHalf(Shape::whole(e, Length::v128, Conversion::target(k)), dst, x))),
+            v256 => Recipe::told(Recipe::float(FloatAsk::converted(k, wide, 4, FloatRead::source(Shape::whole(e, Length::v256, Conversion::source(k)), Span::vec(Length::v256), VecMem::source(right)), 128), (), |x| Recipe::lanes(Shape::whole(e, Length::v128, Conversion::target(k)), dst, x))),
+        }
+    }
+
+    // The conversions of whole vectors that SSE and AVX have.
+    fn packed(e: Encoding, l: VexLength, dst: VReg, right: VecMem, k: Conversion) → Option<Described> {
+        match k {
+            float(single, double) => widened(e, l, dst, right, Conversion::float(IeeePrecision::single, IeeePrecision::double), Refl()),
+            float(double, single) => narrowed(e, l, dst, right, Conversion::float(IeeePrecision::double, IeeePrecision::single), Refl()),
+            fromInt(sign, b32, single) => same(e, l, dst, right, Conversion::fromInt(sign, Size16Up::b32, IeeePrecision::single), Refl()),
+            fromInt(sign, b32, double) => widened(e, l, dst, right, Conversion::fromInt(sign, Size16Up::b32, IeeePrecision::double), Refl()),
+            toInt(fraction, single, sign, b32) => same(e, l, dst, right, Conversion::toInt(fraction, IeeePrecision::single, sign, Size16Up::b32), Refl()),
+            toInt(fraction, double, sign, b32) => narrowed(e, l, dst, right, Conversion::toInt(fraction, IeeePrecision::double, sign, Size16Up::b32), Refl()),
+            _ => None
+        }
+    }
+
+    // The lowest number of a vector or of memory. The rest comes from `left`.
+    fn lowest(e: Encoding, dst, left: VReg, right: VecMem, k: Conversion, wide: beq(Size::bits(Conversion::target(k)), 16) == false) → Option<Described> { Recipe::told(Recipe::part(Span::vec(Length::v128), left, |rest| Recipe::float(FloatAsk::convertedLowest(k, wide, FloatRead::scalar(Shape::whole(e, Length::v128, Conversion::source(k)), VecMem::source(right))), (rest, ()), |x| Recipe::setScalar(Shape::whole(e, Length::v128, Conversion::target(k)), dst, x)))) }
+
+    fn fromGeneral(e: Encoding, sz: Size, dst, left: VReg, src: GprMem, k: Conversion, wide: beq(Size::bits(Conversion::target(k)), 16) == false) → Option<Described> { Recipe::told(Recipe::general(sz, src, |x| Recipe::part(Span::vec(Length::v128), left, |rest| Recipe::float(FloatAsk::convertedWord(k, wide, Size::bits(sz), [128], 128, |t| t.fst), (x, (rest, ())), |x| Recipe::whole(e, Length::v128, dst, x))))) }
+
+    fn toGeneral(e: Encoding, dst: Gpr, src: VecMem, k: Conversion, wide: beq(Size::bits(Conversion::target(k)), 16) == false) → Option<Described> { Recipe::told(Recipe::scalar(Shape::whole(e, Length::v128, Conversion::source(k)), VecMem::source(src), |x| Recipe::float(FloatAsk::convertedWord(k, wide, Size::bits(Conversion::source(k)), Nil, 64, |_| bv(0, 64)), (x, ()), |x| Recipe::setGpr(dst, x)))) }
+}
+
+namespace SimdConvert {
+    fn between(e: Encoding, dst, left: VReg, right: VecMem, from, to: IeeePrecision) → Option<Described> {
+        match (from, to) {
+            (single, double) => Conversion::lowest(e, dst, left, right, Conversion::float(IeeePrecision::single, IeeePrecision::double), Refl()),
+            (double, single) => Conversion::lowest(e, dst, left, right, Conversion::float(IeeePrecision::double, IeeePrecision::single), Refl()),
+            _ => None
+        }
+    }
+
+    fn fromInteger(e: Encoding, sign: Sign, size: Size32Up, p: IeeePrecision, dst, left: VReg, src: GprMem) → Option<Described> {
+        match p {
+            single => Conversion::fromGeneral(e, Size32Up::size(size), dst, left, src, Conversion::fromInt(sign, Size32Up::embed(size), IeeePrecision::single), Refl()),
+            double => Conversion::fromGeneral(e, Size32Up::size(size), dst, left, src, Conversion::fromInt(sign, Size32Up::embed(size), IeeePrecision::double), Refl()),
+            _ => None
+        }
+    }
+
+    fn toInteger(e: Encoding, fraction: Fraction, p: IeeePrecision, sign: Sign, size: Size32Up, dst: Gpr, src: VecMem) → Option<Described> {
+        match (p, size) {
+            (single, b32) => Conversion::toGeneral(e, dst, src, Conversion::toInt(fraction, IeeePrecision::single, sign, Size16Up::b32), Refl()),
+            (single, b64) => Conversion::toGeneral(e, dst, src, Conversion::toInt(fraction, IeeePrecision::single, sign, Size16Up::b64), Refl()),
+            (double, b32) => Conversion::toGeneral(e, dst, src, Conversion::toInt(fraction, IeeePrecision::double, sign, Size16Up::b32), Refl()),
+            (double, b64) => Conversion::toGeneral(e, dst, src, Conversion::toInt(fraction, IeeePrecision::double, sign, Size16Up::b64), Refl()),
+            _ => None
+        }
+    }
+
+    fn recipe(i: SimdConvert) → Option<Described> {
+        match i {
+            packed(k, legacy(dst, right)) => Conversion::packed(Encoding::legacy, VexLength::v128, dst, right, k),
+            packed(k, vex(l, dst, right)) => Conversion::packed(Encoding::vex, l, dst, right, k),
+            scalar(from, to, legacy(dst, right)) => between(Encoding::legacy, dst, dst, right, from, to),
+            scalar(from, to, vex(dst, left, right)) => between(Encoding::vex, dst, left, right, from, to),
+            fromGpr(sign, size, p, legacy(dst, src)) => fromInteger(Encoding::legacy, sign, size, p, dst, dst, src),
+            fromGpr(sign, size, p, vex(dst, left, src)) => fromInteger(Encoding::vex, sign, size, p, dst, left, src),
+            toGpr(fraction, p, sign, size, dst, legacy(src)) => toInteger(Encoding::legacy, fraction, p, sign, size, dst, src),
+            toGpr(fraction, p, sign, size, dst, vex(src)) => toInteger(Encoding::vex, fraction, p, sign, size, dst, src),
+            _ => None
+        }
+    }
+}
+
+// ROUNDSS and the like. The estimates have no recipe: the manual leaves their value open.
+namespace SimdMath {
+    fn recipe(i: SimdMath) → Option<Described> {
+        match i {
+            unaryScalar(round(g), p, v) => Scalar::lanewise(v, |_, left| left, IeeePrecision::precision(p), Lanewise::round(g)),
+            unaryPacked(round(g), p, v) => Unary::lanewise(v, p, Lanewise::round(g)),
+            _ => None
+        }
+    }
+}
+
+// ## The steps are in an order that the general theorems allow
+theorem Packed::lanewise_fits<Last>(v: Packed<Last>, p: Precision, f: Lanewise::Family): Described::fit(Packed::lanewise(v, p, f)) == true {
+    match v {
+        evex(_, _, _, _, _) => Refl(),
+        _ => match p {
+            _ => Refl()
+        }
+    }
+}
+
+theorem Unary::lanewise_fits<Last>(v: Unary<Last>, p: Precision, f: Lanewise::Family): Described::fit(Unary::lanewise(v, p, f)) == true {
+    match v {
+        evex(_, _, _, _) => Refl(),
+        _ => match p {
+            _ => Refl()
+        }
+    }
+}
+
+theorem Scalar::lanewise_fits<Last>(v: Scalar<Last>, upper: (dst, left: VReg) → VReg, p: Precision, f: Lanewise::Family): Described::fit(Scalar::lanewise(v, upper, p, f)) == true {
+    match v {
+        evex(_, _, _, _) => Refl(),
+        _ => match p {
+            _ => Refl()
+        }
+    }
+}
+
+theorem SimdFloat::recipe_fits(i: SimdFloat): Described::fit(SimdFloat::recipe(i)) == true {
+    match i {
+        scalar(_, _, v) => Scalar::lanewise_fits(v, _, _, _),
+        packed(_, _, v) => Packed::lanewise_fits(v, _, _),
+        sqrtScalar(_, v) => Scalar::lanewise_fits(v, _, _, _),
+        sqrtPacked(_, v) => Unary::lanewise_fits(v, _, _),
+        fmaScalar(_, _, _, v) => Scalar::lanewise_fits(v, _, _, _),
+        fmaPacked(_, _, _, v) => Packed::lanewise_fits(v, _, _),
+        fmaAlternating(_, _, _, v) => Packed::lanewise_fits(v, _, _),
+        addsub(_, v) => Packed::lanewise_fits(v, _, _),
+        cmpScalar(_, _, v) => Scalar::lanewise_fits(v, _, _, _),
+        cmpPacked(_, _, v) => Packed::lanewise_fits(v, _, _),
+        comis(_, p, _, right) => match right {
+            evex(_) => Refl(),
+            _ => match p {
+                _ => Refl()
+            }
+        },
+        _ => Refl()
+    }
+}
+
+theorem SimdMath::recipe_fits(i: SimdMath): Described::fit(SimdMath::recipe(i)) == true {
+    match i {
+        unaryScalar(op, _, v) => match op {
+            round(_) => Scalar::lanewise_fits(v, _, _, _),
+            _ => Refl()
+        },
+        unaryPacked(op, _, v) => match op {
+            round(_) => Unary::lanewise_fits(v, _, _),
+            _ => Refl()
+        },
+        _ => Refl()
+    }
+}
+
+theorem Conversion::packed_fits(e: Encoding, l: VexLength, dst: VReg, right: VecMem, k: Conversion): Described::fit(Conversion::packed(e, l, dst, right, k)) == true {
+    match l {
+        _ => match k {
+            float(from, to) => match (from, to) {
+                _ => Refl()
+            },
+            fromInt(_, from, to) => match (from, to) {
+                _ => Refl()
+            },
+            toInt(_, from, _, to) => match (from, to) {
+                _ => Refl()
+            },
+            _ => Refl()
+        }
+    }
+}
+
+theorem SimdConvert::recipe_fits(i: SimdConvert): Described::fit(SimdConvert::recipe(i)) == true {
+    match i {
+        packed(k, v) => match v {
+            legacy(dst, right) => Conversion::packed_fits(Encoding::legacy, VexLength::v128, dst, right, k),
+            vex(l, dst, right) => Conversion::packed_fits(Encoding::vex, l, dst, right, k),
+            evex(_, _, _, _) => Refl()
+        },
+        scalar(from, to, v) => match v {
+            evex(_, _, _, _) => Refl(),
+            _ => match (from, to) {
+                _ => Refl()
+            }
+        },
+        fromGpr(_, _, p, v) => match v {
+            evex(_, _, _, _) => Refl(),
+            _ => match p {
+                _ => Refl()
+            }
+        },
+        toGpr(_, p, _, size, _, src) => match src {
+            evex(_) => Refl(),
+            _ => match (p, size) {
+                _ => Refl()
+            }
+        },
+        _ => Refl()
+    }
+}

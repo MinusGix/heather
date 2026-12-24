@@ -17,7 +17,7 @@ reviewed: 2026-12-24
 - On cbb78ec7d, which has master 056263f41: `scripts/test` gives 1147 passed, 0 failed, 17 ignored, and the lints pass. All of `lib/` checks from an empty cache with `--deny-axioms`.
 
 ## Remaining
-- A file has only code: no tables of constants and no relocations.
+- A file has one section, the code, with the tables of constants in front of it. There are no relocations.
 - Only exported functions have names in the file. A debugger shows no name for the other routines.
 - A called function needs `register native` in Heather first, as the reader says.
 - A build of five functions takes 5.5 seconds, and `heather run` 1.8. Most of it is for loading the compiler's proofs: [[proof-loads-what-it-mentions]]. The first one of a user takes about a minute.
@@ -28,7 +28,7 @@ reviewed: 2026-12-24
 Questions 25, 26, 29 and 30 at the end of [section 12 of the design](../docs/native/compiler-design.md#questions-about-object-files), and 27 and 28 in [representations](../docs/native/representations-design.md#questions-for-minus), each with a recommendation. The answers to 20 to 24 are there too.
 
 ## Resume
-A table of constants as a second section: describe it in `Elf::read` first, then add it to `Linked`.
+Tables of constants in a section that nobody may run: describe it in `Elf::read` first, then add it to `Linked`.
 
 ## Handoff
 - `lib/native/object/`: `format` (what a file means), `write`, `linked` (what is assumed about the linker), `placed` (the routines of a file, each once, and that they are a program in memory), `exported` (the claim), `guarded` (the tests in front of the code, and the theorem), `outcome` (what the command asks the kernel). [What it rests on](../docs/trust-base.md#object-files).

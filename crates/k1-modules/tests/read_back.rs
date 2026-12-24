@@ -135,6 +135,7 @@ axiom words(x, y: u64, k: Nat): x + y * 3 - x / y % 7 == (x & y | x ⊕ 12) << k
 axiom word_first(x: u8, n: Nat, y: BitVec(n)): (3 == x) -> 0 - x == -x -> y + 0 == y;
 axiom word_orders(x, y: u32): x < y -> 5 <= x -> y > 7 -> (if x < y && !(y <= 9) { x } else { 1 }) == y;
 axiom of_numbers(n, m: Nat): n / 3 + n % m == 2;
+axiom powers_of_two(n: Nat): 2 ^ (2 * n) == 2 ^ n * 2 ^ n;
 axiom element(xs: List<u8>, i: Nat, h: i < len(xs)): xs[i] == 7 -> xs[i] + xs[i] == xs[i];
 axiom element_of_word(xs: List<List<Nat>>, i: u64, h: i.toNat() < len(xs), j: Nat): j < len(xs[i]) -> xs[i] == Nil;
 axiom element_by_name(xs: List<Nat>, i: Nat, h: i < len(xs)): at(xs, i, h) == 7;

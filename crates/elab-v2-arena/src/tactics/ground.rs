@@ -95,6 +95,8 @@ fn own_bit(x: Local) -> u128 { 1 << ((x.index() as u64).wrapping_mul(0x9e37_79b9
 struct Ground<'e, 'a, 'b> {
     el: &'e mut Elab<'a, 'b>,
     d: usize,
+    /// How many calls of [Ground::value] are inside each other now.
+    inside: usize,
     /// The variables of the context, then those of branches.
     context: Vec<Local>,
     variables: Vec<Local>,
@@ -189,6 +191,7 @@ impl Elab<'_, '_> {
     pub(super) fn ground(&mut self, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
         // The call gets another try once its goal is known.
         if self.a.unsolved(goal)? != 0 { self.resolve_known()?; }
+        let outer = self.waiting_instances();
         let given = self.ground_arguments(args, d)?;
         if given.at.is_some() {
             let (proof, ty) = self.rewritten(given, d)?;
@@ -208,7 +211,7 @@ impl Elab<'_, '_> {
             }
             return Err(self.report_goal("ground: the goal isn't known in full", goal))
         }
-        self.resolve()?;
+        self.resolve_rules(&outer)?;
         // The branch of a `match` comes as a motive applied to a constructor,
         // whose type can mention what the facts replace.
         let goal = self.a.beta(goal)?;
@@ -350,7 +353,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         let truth = [el.a.put(N::Global(no, 0))?, el.a.put(N::Global(yes, 0))?];
         let boolean = el.a.put(N::Global(boolean, 0))?;
         Ok(Self {
-            el, d, context: vec![], variables: vec![], holes: vec![], places: Table::default(), fixed: HashMap::default(), atoms: Table::default(), focus: vec![], listed, names: known.iter().map(|(id, k)| (*k, *id)).collect(), known, theorems: Default::default(), walks: Walks::default(), rules: vec![], offers: vec![], loose: false, loose_levels: vec![], unequal: vec![], kept: HashSet::default(), trying: vec![], unused: vec![], copies: Table::default(),
+            el, d, inside: 0, context: vec![], variables: vec![], holes: vec![], places: Table::default(), fixed: HashMap::default(), atoms: Table::default(), focus: vec![], listed, names: known.iter().map(|(id, k)| (*k, *id)).collect(), known, theorems: Default::default(), walks: Walks::default(), rules: vec![], offers: vec![], loose: false, loose_levels: vec![], unequal: vec![], kept: HashSet::default(), trying: vec![], unused: vec![], copies: Table::default(),
             universes: HashMap::default(), lists: HashMap::default(), known_lists: HashMap::default(), bodies: HashMap::default(), starts: HashMap::default(), masks: Table::default(), rooted: Table::default(),
             values: Table::default(), small: HashMap::default(), folds: HashMap::default(), sizes: Table::default(),
             open: Table::default(), claims: Table::default(), lawful: HashMap::default(),
