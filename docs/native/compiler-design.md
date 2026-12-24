@@ -1632,6 +1632,26 @@ In the inner loop of a matrix product, nothing is saved any more. With the chang
 
 All this is only in the plan, so no proof knows of it. A bad choice costs time and can't make the code wrong.
 
+### A stored word that the next round reads
+
+An Intel processor can hand a stored word to the load that reads it next, without the cache. It does so at once only if neither address has an index. Otherwise the load waits four cycles. One pass of bubble sort is such a loop: it stores the larger word at `i + 1`, and the next round reads it as `i`.
+
+So the address is worked out first, for this load and this store:
+
+```
+lea  rcx, [rdi+4*rax]      in place of   mov  ecx, [rdi+4*rax]
+mov  ecx, [rcx]
+```
+
+[`ahead.hthr`](../../lib/native/machine/ahead.hthr) finds these pairs before the code is chosen. It looks for a load at an index that is a parameter of the loop, and a store into the same buffer at an index that a jump back passes for that parameter. A store gives its buffer a new number, and so does a label,
+so it follows the numbers back to the start of the round. In `levenshtein`, `row[j + 1] := …` and `ys[j]` look like a pair, and aren't one, since they are two buffers.
+
+A `lea` costs an instruction. In a round of more than 20 instructions the word has arrived anyway, so nothing is changed there. `heapsort` has such a pair and stays as it was.
+
+`choose_right` holds for both ways, whatever `ahead.hthr` says. So a wrong guess costs time and nothing else.
+
+`bubble_pass` takes 1.67 cycles for a word and not 4.93. gcc's code takes 1.27, and rustc's 4.93. No other program of the race changes.
+
 ### What a store through a reference will need
 
 The ownership design adds [operations on places](place-operations.md) and asks what machine code has to know of an address before a store to it is allowed. "It is one of these cells, and all of them are ours" is enough, if *cell* and *ours* say this:
