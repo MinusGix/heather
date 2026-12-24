@@ -120,7 +120,7 @@ impl Reader<'_, '_, '_> {
     }
 
     /// The narrowest words that fill whole registers with so many answers.
-    fn full_answers(count: u64) -> Option<Width> { [Width::W8, Width::W16, Width::W32, Width::W64].into_iter().find(|w| (count * w.bits() as u64).is_multiple_of(128)) }
+    fn full_answers(count: u64) -> Option<Width> { [Width::W8, Width::W16, Width::W32, Width::W64].into_iter().find(|w| (count * w.bits()).is_multiple_of(128)) }
 
     /// What the body of `f` comes to.
     fn last_of(&mut self, f: Local, count: usize, inputs: &[Local]) -> Result<Option<Last>> {
