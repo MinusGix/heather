@@ -243,7 +243,7 @@ def main():
         if failed: sys.exit("the library has to check before:\n" + text[-3000:])
 
         # First the shortest form for every call, and the next one where there is an error.
-        n, todo, tried = 0, set(tops), collections.Counter()
+        n, todo, tried, alike = 0, set(tops), collections.Counter(), {}
         while todo:
             n += 1
             errors, slow, unseen = errors_in(todo)
@@ -256,7 +256,7 @@ def main():
             for f, places in errors.items():
                 text, calls = now[f]
                 change = set()
-                for at, _ in places:
+                for at, _ in places if f not in alike else ():
                     start, end = max(text.rfind("\n\n", 0, at), 0), text.find("\n\n", at)
                     here = [c for c in calls if start <= c[0] and (end < 0 or c[0] < end) and c[2].level < c[2].forms() - 1]
                     tried[f, start] += 1
@@ -266,7 +266,11 @@ def main():
                     pick = here if tried[f, start] > 1 else around[:1] or after[:1] or before[-1:]
                     change.update(c[2] for c in pick)
                 for s in change: s.level += 1
-                if not change and f not in unseen:
+                if not change and f not in unseen and alike.get(f, 0) < 2:
+                    # A function and the theorems about it may have to use the same form.
+                    alike[f] = alike.get(f, 0) + 1
+                    for _, _, s in calls: s.level = min(alike[f], s.forms() - 1)
+                elif not change and f not in unseen:
                     given_up.append(f)
                     at, message = places[0]
                     reasons[f] = f"{text.count(chr(10), 0, at) + 1}: {message}"
@@ -277,7 +281,7 @@ def main():
         # An error isn't always at the call that causes it. So each call with a longer form is tried again
         # by itself, one of a declaration at a time.
         left = collections.defaultdict(list)
-        for f in set(tops) - set(given_up):
+        for f in set(tops) - set(given_up) - set(alike):
             for _, _, s in now[f][1]:
                 for level in range(s.least, s.level):
                     if not s.forced: left[f, old[f].count("\n\n", 0, s.start)].append((s, level))
