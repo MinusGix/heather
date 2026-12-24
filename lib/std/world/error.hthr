@@ -1,0 +1,12 @@
+// Why Linux could not do something. It says so with a number.
+import self::text;
+
+struct Error {
+    number: Nat,
+}
+
+namespace Error {
+    fn missing → Error { Error { number: 2 } }
+
+    fn full → Error { Error { number: 28 } }
+}

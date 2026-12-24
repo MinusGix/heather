@@ -1,0 +1,23 @@
+// Text is a list of bytes, as files hold it. A literal is `b"Hi\n"`. Whether the bytes
+// are letters is a question for `std::text::utf8`.
+export import std::word;
+export import std::data::list::list;
+
+fn Text → Sort { List<u8> }
+
+// `a` is a beginning of `b`. It may be all of it.
+fn Begins(a, b: Text) → Sort { ∃ rest: Text, b = a ++ rest }
+
+namespace Begins {
+    theorem all(t: Text): Begins(t, t) { ⟨b"", flip(append_nil(t))⟩ }
+
+    theorem more({ a, b: Text }, h: Begins(a, b), t: Text): Begins(a, b ++ t) {
+        let ⟨rest, same⟩ := h;
+        ⟨rest ++ t, by rw(same, append_assoc(a, rest, t))⟩
+    }
+
+    theorem after({ a, b: Text }, h: Begins(a, b), t: Text): Begins(t ++ a, t ++ b) {
+        let ⟨rest, same⟩ := h;
+        ⟨rest, by rw(same, append_assoc(t, a, rest))⟩
+    }
+}
