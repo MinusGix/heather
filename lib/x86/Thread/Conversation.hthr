@@ -4,8 +4,6 @@
 //
 // `Undisturbed` (Thread/Assumptions) says what the machine must respect, and `Heeds` what the kernel does
 // with a call. The theorem for a whole program is in Thread/WholeRun. This file is ours.
-import std::core::bool::{ impossible_ft, impossible_tf };
-import std::core::loop::{ chain, flip };
 import std::num;
 import x86::Base::Lts;
 import x86::Base::Prelude;
@@ -25,7 +23,7 @@ import x86::State::Segment;
 import x86::Std::Fin::{ Fin };
 import x86::Std::List;
 import x86::Thread::Assumptions;
-import x86::Thread::Ends::{ Refused, Views };
+import x86::Thread::Ends::{ Views };
 import x86::Thread::Features;
 import x86::Thread::Machine::Arith;
 import x86::Thread::Machine::Journey;

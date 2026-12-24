@@ -1,9 +1,9 @@
 // What a program written in Heather asks Linux for. The outside is a value here: the answers that it will
 // give, and what it was asked so far. So the program is an ordinary function of the answers. This file is ours.
-import std::core::loop::{ chain, flip };
 import std::data::list::list;
 import std::num;
-import std::world::linux::{ Answer, Send };
+import std::world::error::{ Error };
+import std::world::linux::{ Answer, Receive, Received::Less, Send };
 import x86::Base::Bits;
 import x86::Base::Lts;
 import x86::Config::Config;
@@ -18,6 +18,7 @@ import x86::Thread::Conversation;
 import x86::Thread::Linux;
 import x86::Thread::Proceeds;
 import x86::Thread::Replies;
+import x86::Thread::SystemCalls;
 import x86::Thread::Talks;
 import x86::Thread::Theorem;
 import x86::Thread::Tree;
@@ -63,6 +64,64 @@ instance Send<Out> {
     send := Out::send,
     signals := λ out => List::length(out.thing.answers),
     less := Out::fewer
+}
+
+// Its standard input.
+struct In {
+    thing: Thing,
+}
+
+namespace In {
+    fn number → Bits(64) { bv(0, 64) }
+
+    // It reads into a buffer of this size.
+    fn room → Nat { 4096 }
+
+    // What it gives for an answer of Linux: a number, and what is in the buffer now.
+    fn given(got: Answer<Nat>, a: Linux::Reply) → Answer<List<Byte>> {
+        match got {
+            Answer::did(n) => if n <= room { Answer::did(a.text(n)) } else { Answer::failed(Error::impossible) },
+            Answer::interrupted => Answer::interrupted,
+            Answer::failed(why) => Answer::failed(why)
+        }
+    }
+
+    fn answer(a: Linux::Reply) → Answer<List<Byte>> { given(Answer::of(a.word), a) }
+
+    fn receive(self: &mut In) → Answer<List<Byte>> { answer(self.thing.ask(Linux::Request::read(number, room))) }
+
+    fn left(input: In) → Nat { List::length(input.thing.answers) }
+
+    // The answers end. If there is none left, that is the end of the input.
+    theorem fewer(input: In): Received::Less(left, input, receive(input)) {
+        match input {
+            In::mk(thing) => match thing {
+                Thing::mk(answers, asked) => match answers {
+                    Nil => (),
+                    Cons(a, rest) => {
+                        let from := In { thing: Thing { answers: Cons(a, rest), asked: asked } };
+                        let after := (receive(from)).snd;
+                        have any: (answer: Answer<List<Byte>>) → Received::Less(left, from, (answer, after)) := λ answer => match answer {
+                            Answer::interrupted => le_refl(Succ(List::length(rest))),
+                            Answer::did(t) => match t {
+                                Nil => (),
+                                Cons(_, _) => le_refl(Succ(List::length(rest)))
+                            },
+                            Answer::failed(_) => ()
+                        };
+                        any(answer(a))
+                    }
+                }
+            }
+        }
+    }
+}
+
+instance Receive<In> {
+    receive := In::receive,
+    close := λ _ => (),
+    left := In::left,
+    less := In::fewer
 }
 
 namespace Program {

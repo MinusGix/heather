@@ -1,6 +1,6 @@
 // A whole program that asks Linux to write "Hello!\n" and then to end it. The code is bytes that the full
 // model decodes. This file is ours.
-import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::bool::{ impossible_tf };
 import std::core::loop::{ chain, flip };
 import std::data::list::list;
 import std::num;
@@ -26,7 +26,6 @@ import x86::Thread::Assumptions;
 import x86::Thread::Compare;
 import x86::Thread::Conversation;
 import x86::Thread::Encoded;
-import x86::Thread::Ends::{ Views };
 import x86::Thread::Features;
 import x86::Thread::Linux;
 import x86::Thread::Outside;

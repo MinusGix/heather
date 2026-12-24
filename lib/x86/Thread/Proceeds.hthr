@@ -6,7 +6,6 @@
 // is too short stops the proof at a call, and by then it has said what the calls so far are.
 //
 // `WholeRun` makes a theorem about a whole run out of the proofs for all lists. This file is ours.
-import std::core::loop::{ chain, flip };
 import std::data::list::list;
 import std::num;
 import x86::Base::Bits;

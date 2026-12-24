@@ -6,7 +6,6 @@
 //
 // The program needn't have an end. `yes` never stops, but with a list of answers it stops at the call after
 // the last one, and a run has only had finitely many answers at any time. This file is ours.
-import std::core::bool::{ impossible_ft };
 import std::core::loop::{ chain, flip };
 import std::data::bitvec;
 import std::data::list::equal;
@@ -39,7 +38,6 @@ import x86::Thread::Proceeds;
 import x86::Thread::Replies;
 import x86::Thread::Shows;
 import x86::Thread::Single;
-import x86::Thread::Steps::{ Eventually };
 import x86::Thread::SysCall;
 import x86::Thread::Talks;
 import x86::Thread::Theorem;
@@ -109,6 +107,24 @@ namespace World {
             Thing::mk(answers, asked) => match answers generalizing (h) {
                 Nil => none_some(map_eq(λ(l: List<Linux::Reply>) => List::get_opt(l, 0), _, _, h)),
                 Cons(_, _) => (cons_inj(_, _, _, _, h)).snd
+            }
+        }
+    }
+
+    theorem gives_one(t: Thing, r: Linux::Request, a: Linux::Reply, rest: List<Linux::Reply>, h: t.answers = Cons(a, rest)): (Thing::ask(t, r)).fst = a {
+        match t generalizing (h) {
+            Thing::mk(answers, asked) => match answers generalizing (h) {
+                Nil => none_some(map_eq(λ(l: List<Linux::Reply>) => List::get_opt(l, 0), _, _, h)),
+                Cons(_, _) => (cons_inj(_, _, _, _, h)).fst
+            }
+        }
+    }
+
+    theorem gives_none(t: Thing, r: Linux::Request, h: t.answers = Nil): (Thing::ask(t, r)).fst = Linux::Reply { word: bv(0, 64), bytes: Nil } {
+        match t generalizing (h) {
+            Thing::mk(answers, asked) => match answers generalizing (h) {
+                Nil => Refl(),
+                Cons(_, _) => none_some(map_eq(λ(l: List<Linux::Reply>) => List::get_opt(l, 0), _, _, flip(h)))
             }
         }
     }

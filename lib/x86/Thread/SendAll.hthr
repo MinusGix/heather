@@ -9,7 +9,7 @@ import std::data::list::list;
 import std::num;
 import std::tactic::ground;
 import std::world::error::{ Error };
-import std::world::linux::{ Answer, File, Send, index_sub_is, insist_is, settled };
+import std::world::linux::{ Answer, File, index_sub_is, insist_is, settled };
 import x86::Base::Bits;
 import x86::Std::BitVec;
 import x86::Std::List;
@@ -199,13 +199,17 @@ namespace SendAll {
         fits(Bits::toNat(x), t, some, whole)
     }
 
+    theorem is_four(x: Bits(64), four: Bits::toNat(BitVec::neg(x)) = 4): x = BitVec::neg(bv(4, 64)) {
+        have word: BitVec::neg(x) = bv(4, 64) := BitVec::toNat_inj(BitVec::neg(x), bv(4, 64), four);
+        chain(flip(BitVec::neg_neg(x)), map_eq(λ(y: Bits(64)) => BitVec::neg(y), _, _, word))
+    }
+
     // After an answer that is as large as the text, or is 0, there is nothing left to do.
     theorem gives_up(x: Bits(64), t: List<Byte>, real: ¬(x = BitVec::neg(bv(4, 64))), h: (Bits::toNat(x) = 0) ∨ (len(t) <= Bits::toNat(x))): left(x, t) = Nil {
         let k := Bits::toNat(BitVec::neg(x));
         have each: (error: Bool) → rest(if error { if k = 4 { Answer::interrupted } else { Answer::failed(Error { number: k }) } } else { Answer::did(Bits::toNat(x)) }, t) = Nil := λ error => match error {
             true => if four: k = 4 {
-                have word: BitVec::neg(x) = bv(4, 64) := BitVec::toNat_inj(BitVec::neg(x), bv(4, 64), four);
-                false_elim(real(chain(flip(BitVec::neg_neg(x)), map_eq(λ(y: Bits(64)) => BitVec::neg(y), _, _, word))))
+                false_elim(real(is_four(x, four)))
             } else { Refl() },
             false => fits_not(Bits::toNat(x), t, h)
         };
