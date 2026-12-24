@@ -3,6 +3,7 @@
 export import self::compare;
 import std::core;
 import std::data::bitvec::ring;
+import std::data::list::equal;
 import std::num::int::ring;
 import std::tactic::ground;
 
@@ -57,6 +58,13 @@ fn Compare::along<A: Compare, B: Setoid>(f: B → A, inj: ∀ x, y: B, f(x) = f(
     }
 }
 
+// The same with another test for `=`. A type that had one before its order needs this: `if x = y`
+// has to mean one thing, whether or not the order is imported, and the compiler has machine code
+// for some of these tests.
+fn Compare::testing<A: Order>(by: Compare<A>, test: ∀ x, y: A, Decide<x = y>) → Compare<A> {
+    Compare { le_decide: by.le_decide, eq_decide: test, compare: by.compare }
+}
+
 // The order that a decided `lt` makes: `x <= y` when `y` is not below `x`.
 fn Order::of_lt<B: Setoid>(
     lt: B → B → Sort,
@@ -105,16 +113,7 @@ theorem Bool::rank_injective(a, b: Bool): Bool::rank(a) = Bool::rank(b) → a = 
 
 inst fn Bool::order → Order<Bool> { Order::along(Bool::rank, Bool::rank_injective, λ _ _ h => h) }
 
-// Only `<=` goes by the number. `=` is the plain comparison of the core, because the compiler
-// has machine code for that: with this order in scope it still tests a precondition `b = true`.
-inst fn Bool::compare → Compare<Bool> {
-    let ranked := Compare::along(Bool::rank, Bool::rank_injective, λ _ _ h => h);
-    Compare {
-        le_decide: ranked.le_decide,
-        eq_decide: λ x y => Decide::eq_dec,
-        compare: ranked.compare,
-    }
-}
+inst fn Bool::compare → Compare<Bool> { Compare::testing(Compare::along(Bool::rank, Bool::rank_injective, λ _ _ h => h), λ x y => Decide::eq_dec) }
 
 inst fn Int::compare → Compare<Int> {
     Compare::of(λ a b => match ile_dec(b, a) {
@@ -128,7 +127,7 @@ inst fn Int::compare → Compare<Int> {
 
 inst fn BitVec::order({ n: Nat }) → Order<BitVec(n)> { Order::along(BitVec::toNat, BitVec::toNat_inj, λ _ _ h => h) }
 
-inst fn BitVec::compare({ n: Nat }) → Compare<BitVec(n)> { Compare::along(BitVec::toNat, BitVec::toNat_inj, λ _ _ h => h) }
+inst fn BitVec::compare({ n: Nat }) → Compare<BitVec(n)> { Compare::testing(Compare::along(BitVec::toNat, BitVec::toNat_inj, λ _ _ h => h), λ x y => BitVec::eq_decide) }
 
 // Pairs: by the first part, and by the second one where the first parts are equal.
 namespace Pair<A: Compare, B: Compare> {
@@ -232,5 +231,8 @@ namespace List<A: Compare> {
 
     inst fn order → Order<List<A>> { Order::of_lt(Lt, lt_irrefl, lt_trans, compare, λ _ _ h => h) }
 
-    inst fn comparable → Compare<List<A>> { Compare::of(compare) }
+    // `if xs = ys` is the usual one, with the test of `A`.
+    fn tests → DecEq<A> { DecEq { eq_dec: λ x y => (A.eq_decide(x, y)).dec, eq_bit: A.is_eq, eq_reflects: λ x y => (A.eq_decide(x, y)).reflects } }
+
+    inst fn comparable → Compare<List<A>> { Compare::testing(Compare::of(compare), λ xs ys => @list_decide(A, tests, xs, ys)) }
 }
