@@ -16,6 +16,6 @@ A program can start with room for two items, push enough to grow twice and read 
 Step 4 waits for references in the new compiler (assumptions 1, 3 and 6 in §14 of the design). The compiler takes `take`, `give` and `Pages::new` of the heap, and a test runs them from C (`the_heap_runs_in_c`).
 
 ## Handoff
-On 2026-12-24 the heap with `Shelves` and the server on it, with master e75d0cda6, passed the full `scripts/test`: 1207 passed, 0 failed, 17 ignored (commit 2a13656aa). 413 of the proofs rest on the fast kernel alone ([[small-kernel-opens-numbers-under-succ]]). The machine's side of the two calls to Linux is asked for in [[heap-asks-linux-to-move-pages]].
+On 2026-12-24 the heap with `Shelves` and the server on it, with master e75d0cda6, passed the full `scripts/test`: 1207 passed, 0 failed, 17 ignored (commit 2a13656aa). Many of its proofs rest on the fast kernel alone ([[small-kernel-opens-numbers-under-succ]]). The machine's side of the two calls to Linux is asked for in [[heap-asks-linux-to-move-pages]].
 
 [Running out of memory](../docs/native/ran-out.md) says how a routine comes back with "ran out", and asks machine code one question. See `docs/native/native-heap-arena-design.md` for the reasons behind the old arena, and [[arena-handles-push-and-new-vec]]. Bring the same operations back to the growable map.
