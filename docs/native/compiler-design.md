@@ -1665,7 +1665,7 @@ it later, and the programs above don't notice.
 [examples/machine.hthr](../../lib/native/examples/machine.hthr). That is stage 1 below, and it is cheap: evaluating `compile` for one of the four functions there takes
 between 2.0 and 5.3 million kernel steps, about a tenth of a second. The cost grows with the length of the code, at about 40,000 steps for a byte. More
 than half of it is encoding, about 100,000 steps for each different instruction, and the kernel encodes each only once. As one theorem may take 10 million steps, `Refl()` does for
-about 250 bytes: `lower_bound` (451 bytes, 18 million steps, half a second) is past that until its loop is there once. So there is no need for a test of a stage in place of running it.
+about 250 bytes. All examples but `divided_often` are below that. So there is no need for a test of a stage in place of running it.
 
 ### The object file
 
