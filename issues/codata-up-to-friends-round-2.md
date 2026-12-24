@@ -39,7 +39,6 @@ The library works around it. A `CoTree` (`lib/std/codata/coitree/core.hthr`) pac
 - The old design is `docs/inductives/codata-elaborator-design.md` (§5.4 to §5.6). The carrier for friends is a well-founded tree over seeds, existing trees and calls of friends, with a predicate that every node sits at the index that its parent wrote.
 - Left open there: a friend at the top of a body, friends that call other friends, class arguments of friends (wanted for power series over a ring), and a child at another instance of the family (wanted by a direct recursive `bind`).
 - Where a self-call sat under `trans`, the old library often did without friends: it stated the hypothesis for the relation that the step lands in (`docs/itrees/coitree-design.md` §7.9).
-
 - `Eutt::trans` must not be allowed around a self-call. With it, `spin ≈ CTau(CRet(0))` would prove itself, and that is false. Transitivity with `Bisim` on either side and the congruence of `bind` are fine.
 
 ## Done when

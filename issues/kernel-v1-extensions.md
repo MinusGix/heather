@@ -1,10 +1,10 @@
 ---
 title: Extend the kernel with Id and a small fixed former set
-status: open
+status: closed
 labels: [kernel,delam,design]
 area: kernel
 created: 2026-07-23
-updated: 2026-10-23
+updated: 2026-12-24
 ---
 
 DeLaM's object language is deliberately minimal: Nat, Π, universes, plus the
@@ -164,3 +164,4 @@ unaffected.
 - 2026-07-26: Refinement to the W-types entry's funext claim (item 5): 'plain W + Id (+ funext...) yields indexed W-types and hence Acc' overstates what funext is for. Acc IS now built by the standard indexed-container reduction (docs/inductives/acc-via-w.md, crates/kernel/tests/acc.rs) with Psi EMPTY -- no funext, no new axiom. Defining Acc, introducing it, recursing over it and computing with it are all definitional; funext is needed only for the direction nothing yet needs, proving Acc(a) a proposition (and so that wfrec does not depend on which accessibility proof it is given). The axiom is therefore not a cost of reaching tier 2; it is a cost of reasoning ABOUT tier-2 proofs. Same correction applies to docs/inductives/branching-inductives-choice.md §1's 'funext arrives as an axiom anyway for tier 2', which was one of the points weighed in the route A/C decision -- it did not change that outcome (route C was chosen on beta-on-open-children, which W fails regardless) but the ledger should be accurate.
 - 2026-10-23: Funext earmark: an interval type with paths (Arend's HoTT-I) is one of the few funext routes the no-UIP decision leaves open; its trade-off is on record in [[interval-paths-for-funext]] (docs/surveys/arend-survey.md §2).
 - 2026-11-05: gardener: cites a file it shares with [[metatheory-lemma-sweep]] (`docs/kernel/metatheory-ch07-extensions.md`); [[nested-inductives-container-fields]] (`docs/kernel/wf-former-design.md`).
+- 2026-12-24: Closed: done. K1 has Id, pairs, declared data types and universes. docs/kernel/k1-spec.md §2 and §3

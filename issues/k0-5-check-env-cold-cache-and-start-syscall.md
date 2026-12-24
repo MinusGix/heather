@@ -1,11 +1,11 @@
 ---
 title: K0.5 polish: cold-cache dev-limit cost on k0_5_check_env_sound, _start syscall trace, and c0 lint cleanup
-status: open
+status: closed
 labels: [kernel,perf,native]
 area: kernel
 milestone: [none]
 created: 2026-12-10
-updated: 2026-12-17
+updated: 2026-12-24
 ---
 
 Follow-up to [[core-kernel-bootstrap]] after closing Horizon 1 (`a6f8b0549`).
@@ -19,3 +19,4 @@ Follow-up to [[core-kernel-bootstrap]] after closing Horizon 1 (`a6f8b0549`).
 ## Log
 
 - 2026-12-17: What `k0_5_start_strict_sound` leaves between itself and the emitted file (Rust emitter bytes, legacy `.k0b` modes, the level bound as a premise) is filed as [[k0-5-file-trust-boundary]]; `hdom` stays owned here.
+- 2026-12-24: Closed: merged into [[core-kernel-bootstrap]]. About files that are gone; the theorem is described there
