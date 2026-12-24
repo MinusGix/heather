@@ -1,5 +1,5 @@
 ---
-title: A `_` is solved wrongly, and only the kernel notices, without a place
+title: A comparison that waits for a `_` is never made, so only the kernel refuses a wrong proof
 status: open
 labels: [elaborator, diagnostics]
 area: language
@@ -7,20 +7,59 @@ created: 2026-12-24
 updated: 2026-12-24
 ---
 
-In `lib/native/owning/proofs/things_go_on.hthr`, `goes_since` has an arm for `repeat` that calls `first_since` with five arguments written out: `outs`, `ts`, the code, the function `used` and the step. With `_` for these five
+The elaborator takes `on(7, 0) == 0` as a proof of `on(5, m) == 0`:
 
 ```heather
-repeat(outs, ts, us, start_, body_) with (body) => first_since(k, a, C, D, _, _, _, _, _, |ls, now, d, is, e, h, r, go| { … }),
+import std::core;
+
+theorem lets_it_through(on: Nat → Nat → Nat, first: (s: Nat → Nat) → (s(0) == 0 → Unit) → s == s, fives: (m: Nat) → on(5, m) == 0 → Unit): (|_: Nat| on(7, 0)) == (|_: Nat| on(7, 0)) {
+    first(_, |is| fives(_, is))
+}
 ```
 
-each part elaborates, and then the kernel refuses the whole theorem:
-
 ```
-things_go_on.hthr:219:13: error: type mismatch
-            theorem goes_since(C: Heap_code, …): Goes_since(C, G, mine, D, k, a, outs, ts, c) {
-            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+error: type mismatch
+theorem lets_it_through(on: Nat → Nat → Nat, …
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ```
 
-The arms for `set`, `branch`, `block` and `call` have the same call with the same five `_` and are fine.
+This error is from the kernel. It has no place, it doesn't say what the two types are, and nothing in it speaks of a `_`. **Nothing wrong gets proved.** But in a long proof one has to search for the arm by hand.
 
-**What is wrong:** either the elaborator should find the same terms as I wrote, or it should refuse its own solution where it is made. And the message says neither which arm it is nor what the two types are. I found the arm by replacing the others with holes, one after another. See also [the place of such an error](default-kernel-failure-reported-at-declaration.md).
+**What happens,** as far as one can see from outside:
+
+1. `is` has the type `?s(0) == 0`, and `fives` wants `on(5, ?m) == 0`. Neither `_` is known yet, so the comparison has to wait.
+2. The type of the theorem then says that `?s` is `|_| on(7, 0)`.
+3. Now `on(7, 0)` and `on(5, ?m)` could be compared, and they differ. That isn't done, and that `?m` is still open isn't reported either.
+
+**The two neighbours are right,** so it needs both `_`:
+
+| | |
+| --- | --- |
+| `first(\|_\| on(7, 0), \|is\| fives(_, is))` | refused at `is`: expected `on(5, ?0) == 0`, found `on(7, 0) == 0` |
+| `first(_, \|is\| fives(0, is))` | refused at `first(…)` |
+
+**What it should do:** make each comparison that waited once its `_` are known, and give the error of the first neighbour.
+
+## The same order also refuses a right proof
+
+```heather
+struct Two {
+    a: Nat,
+    b: Nat
+}
+
+theorem refused(on: Two → Nat, Q: Nat → Sort, first: (s: Two → Nat) → ((p: Two) → s(p) == 0 → Unit) → s == s, fact: (p: Two) → on(p) == 0 → Q(p.b)): (|p: Two| on(Two::mk(0, p.b))) == (|p: Two| on(Two::mk(0, p.b))) {
+    first(_, |p, is| {
+        have q: Q(p.b) = fact(_, is);
+        ()
+    })
+}
+```
+
+`fact(_, is)` gives `Q(?p.b)`, and `Q(p.b)` is wanted. The elaborator guesses `?p := p`, since the fields agree. It has to be `Two::mk(0, p.b)`, which has the same field. The type of the theorem says so, but it is looked at only after the arguments. With `|p| on(Two::mk(0, p.b))` in place of the first `_` it checks.
+
+**What would help:** compare the type that is wanted with that of the call *before* its arguments are read, if that settles a `_`.
+
+## Where it came from
+
+`goes_since` in `lib/native/owning/proofs/things_go_on.hthr` has five arms that call `first_since`. In the one for `repeat` the step has to be written out, because of the second case. With `_` there, only the kernel noticed, because of the first. See also [the place of an error from the kernel](default-kernel-failure-reported-at-declaration.md).
