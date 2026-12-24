@@ -300,6 +300,8 @@ pub struct Module {
     generating: Option<u32>,
     tactics: Option<Box<omega::State>>,
     guesses: std::cell::RefCell<guess::Guesses>,
+    /// The classes that say how a term is read, taken apart.
+    ways: std::cell::RefCell<HashMap<u32, std::sync::Arc<tactics::reading::Ways>>>,
     intern: bool,
     auto_intern: bool,
     scratch: Option<Box<Scratch>>,
@@ -398,6 +400,7 @@ impl Module {
             producers: Default::default(),
             tactics: None,
             guesses: Default::default(),
+            ways: Default::default(),
             intern,
             auto_intern: false,
             // A de Bruijn index is syntax. Its type is still checked in
@@ -1782,7 +1785,7 @@ impl<'a> Elab<'a, '_> {
                 }
                 let compared = if open { self.match_sides(scope, x, y) } else if self.module.explaining { self.equate(x, y) } else { Ok(()) };
                 if compared.is_err_and(|e| e.message == "type mismatch") {
-                    return Err(self.unequal(t, x, y, d));
+                    return Err(self.unequal("Refl()", t, x, y, d));
                 }
                 // K1 decides endpoint conversion, including transparent global unfolding.
                 // Either end will do. The other may be a long computation, which K1

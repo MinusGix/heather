@@ -1,6 +1,7 @@
 // Programs on machine words, and what they compute. Checked by
 // `words_are_written_like_numbers`.
 import std::word;
+import std::tactic::ground;
 import std::data::list::buffer;
 
 // Arithmetic wraps, and so does going below 0.
@@ -194,4 +195,45 @@ namespace Bounds {
     }
 
     theorem loop(xs: List<u8>): sum(xs) = sum'(xs) { Refl() }
+}
+
+// Any kind of number: ℕ and the words are a `Natural`, and `Fits<N>(n)` says that `N` has the number `n`.
+namespace Kinds {
+    // On words it is the limit written out, also without a tactic.
+    theorem limit(n: ℕ, h: Fits<u64>(n)): n < 2 ^ 64 { h }
+
+    theorem within(n: ℕ, h: n < 2 ^ 64): Fits<u64>(n) { h }
+
+    theorem kept(n: ℕ, h: Fits<u64>(n)): let x: u64 := BitVec::ofNat(n); x.toNat() = n { by omega }
+
+    theorem wider(n: ℕ, h: Fits<u32>(n)): Fits<u64>(n) { by omega }
+
+    theorem fewer(m, n: ℕ, h: Fits<u64>(n), le: m <= n): Fits<u64>(m) { by ground }
+
+    theorem in_a_byte: Fits<u8>(200) ∧ ¬Fits<u8>(300) { ⟨by omega, by omega⟩ }
+
+    theorem always(n: ℕ): Fits<ℕ>(n) { by omega }
+
+    // The same for every kind.
+    theorem fits_itself<N: Natural>(x: N): Fits<N>(x.toNat()) { by omega }
+
+    theorem less_fits<N: Natural>(m, n: ℕ, h: Fits<N>(n), le: m <= n): Fits<N>(m) { by omega }
+
+    theorem whole<N: Natural>(n: ℕ, h: Fits<N>(n)): (N.of(n)).toNat() = n { by omega }
+
+    theorem sum<N: Natural>(x, y: N, h: Fits<N>(x.toNat() + y.toNat())): (x + y).toNat() = x.toNat() + y.toNat() { by omega }
+
+    // What is at most some number of the kind fits too.
+    theorem next<N: Natural>(x, y: N, h: x < y): x + 1 <= y { by omega }
+
+    theorem between<N: Natural>(x, y: N, h: x < y): x + (y - x) / 2 < y { by omega }
+
+    theorem twice<N: Natural>(x: N, h: x < 100): (2 * x).toNat() = 2 * x.toNat() { by omega }
+
+    theorem digit<N: Natural>(x: N): x % 10 < 10 { by omega }
+
+    // Every kind has the numbers up to 255. A larger one that is written in the program wraps if it has to.
+    fn three_hundred<N: Natural>() → N { 300 }
+
+    theorem wrapped: three_hundred<ℕ>() = 300 ∧ three_hundred<u16>() = 300 ∧ three_hundred<u8>() = 44 { ⟨Refl(), Refl(), Refl()⟩ }
 }

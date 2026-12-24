@@ -41,7 +41,7 @@ theorem t(n: ℕ): f(n) = 0 { Loop::keeps(f::loop(n), λ now => P(now), (0, n), 
 
 #[test]
 fn names_are_checked_and_shown() {
-    let sources: Vec<_> = REFUSED.iter().map(|(text, _)| format!("import std::core;\nimport std::core::keeps;\nimport std::num;\n{text}\n")).collect();
+    let sources: Vec<_> = REFUSED.iter().map(|(text, _)| format!("import std::core;\nimport std::loop;\nimport std::num;\n{text}\n")).collect();
     for ((source, reasons), (ok, text)) in REFUSED.iter().zip(check("refused_names", &sources)) {
         assert!(!ok, "accepted: {source}");
         for reason in *reasons { assert!(text.contains(reason), "{source}\nexpected {reason:?} in\n{text}"); }

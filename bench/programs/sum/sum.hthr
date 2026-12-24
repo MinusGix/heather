@@ -11,7 +11,7 @@ fn sum(xs: List<u32>) → u64 {
 }
 
 // The answer is the sum of the numbers, if that fits in a word.
-theorem sum_adds(xs: List<u32>, fits: xs.sum(BitVec::toNat) < 2 ^ 64): sum(xs).toNat() == xs.sum(BitVec::toNat) {
+theorem sum_adds(xs: List<u32>, fits: Fits<u64>(xs.sum(BitVec::toNat))): sum(xs).toNat() == xs.sum(BitVec::toNat) {
     apply Loop::each_rule(sum::loop, Refl(), λ rest total => rest.sum(BitVec::toNat) + total.toNat() == xs.sum(BitVec::toNat), start = by omega);
     ?keeps := λ x rest total before => {
         have next: (total + x.resize(64)).toNat() == total.toNat() + x.toNat() := by omega;

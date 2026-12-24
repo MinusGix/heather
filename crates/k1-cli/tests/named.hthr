@@ -1,6 +1,6 @@
 // Tuples whose parts have names. Underneath, each of them is the pair of the same parts.
 import std::core;
-import std::core::keeps;
+import std::loop;
 import std::num;
 import std::data::list::list;
 import std::tactic::ground;

@@ -8,7 +8,7 @@ fn next(o: Option<u64>) → Option<u64> {
     Some(x + 1)
 }
 
-fn next_native → Native(next) { by read }
+fn next::native → Native(next) { by read }
 
 fn twice(a: Result<u64, u8>, b: Result<u64, u8>, limit: u64) → Result<u64, u8> {
     let x := a?;
@@ -19,7 +19,7 @@ fn twice(a: Result<u64, u8>, b: Result<u64, u8>, limit: u64) → Result<u64, u8>
     Ok(x + y)
 }
 
-fn twice_native → Native(twice) { by read }
+fn twice::native → Native(twice) { by read }
 
 // The loop ends with the function.
 fn find(xs: List<u8>, n: u64, c: u8, fits: n.toNat() = len(xs)) → Option<u64> {
@@ -33,7 +33,7 @@ fn find(xs: List<u8>, n: u64, c: u8, fits: n.toNat() = len(xs)) → Option<u64> 
     None
 }
 
-fn find_native → Native(find) { by read }
+fn find::native → Native(find) { by read }
 
 // `break` goes on after the loop, and `continue` with the next number.
 fn sum_until(n, stop: u64) → u64 {
@@ -50,7 +50,7 @@ fn sum_until(n, stop: u64) → u64 {
     sum
 }
 
-fn sum_until_native → Native(sum_until) { by read }
+fn sum_until::native → Native(sum_until) { by read }
 
 fn steps(n, limit: u64) → Option<u64> {
     let mut left := n;
@@ -65,4 +65,4 @@ fn steps(n, limit: u64) → Option<u64> {
     Some(count)
 }
 
-fn steps_native → Native(steps) { by read }
+fn steps::native → Native(steps) { by read }
