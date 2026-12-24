@@ -1,0 +1,30 @@
+// Merge two sorted lists into a third.
+import std::word;
+import std::data::list::buffer;
+
+// What is left of `xs`, from place `i` on. `j` words of the other list are out already.
+fn copy_rest(k: Nat, out: &mut Buffer(u32, k), xs, ys: List<u32>, i, j: u64, room: len(xs) + len(ys) <= k, small: k < pow(2, 64)) → Unit {
+    let mut i = i;
+    while i.toNat() < len(xs) && j.toNat() <= len(ys) {
+        out[i + j] := xs[i];
+        i := i + 1;
+    }
+}
+
+fn merge(to, xs, ys: List<u32>, room: len(xs) + len(ys) <= len(to), small: len(to) < pow(2, 64)) → List<u32> {
+    let mut out = Buffer::mk(to, room);
+    let mut i: u64 = 0;
+    let mut j: u64 = 0;
+    while i.toNat() < len(xs) && j.toNat() < len(ys) {
+        if xs[i] <= ys[j] {
+            out[i + j] := xs[i];
+            i := i + 1;
+        } else {
+            out[i + j] := ys[j];
+            j := j + 1;
+        }
+    }
+    copy_rest(len(xs) + len(ys), &mut out, xs, ys, i, j, by omega, by omega);
+    copy_rest(len(xs) + len(ys), &mut out, ys, xs, j, i, by omega, by omega);
+    out.items
+}

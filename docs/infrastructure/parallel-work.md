@@ -15,7 +15,7 @@ others keeps this up to date, merges tested branches into `master` and pushes it
 | **Ownership** | its design, `examples/compiler-sketch/` | ownership, memory model | Designs, prototypes and now `lib/native/owning/`, on `claude/owning`. New operations in `op.hthr` only when reader, optimizer and machine code have no objections |
 | **The outside world** | `lib/std/world/`, and its [design](../language/outside-world-design.md) | files and terminal | Nobody else changes them |
 | **The processor's view** | `lib/x86/Thread/Act.hthr`, `Eager.hthr`, `Touches.hthr`, `Insn/` | more instructions | the same. Machine code only uses them |
-| **Measuring compiled code** | `bench/` | race against C and Rust | It changes nothing in `lib/native`, and tells the thread whose part is slow |
+| **Measuring compiled code** | `bench/` | nobody at the moment. The race is on `master`: `scripts/race` | It changes nothing in `lib/native`, and tells the thread whose part is slow |
 | **Kernels** | `crates/k1`, `crates/k1-arena`, `lean/` | kernel review, now proving that data types keep the logic consistent | Nobody else changes them |
 | **Tactics for numbers and words** | `crates/k1-omega`, `ground` | speed | Others file an issue |
 | **New mathematics** | `lib/std/cost/`; `lib/std/finite/` and `lib/std/graph/`. `lib/std/number/` is on `master` | costs; finite things and graphs | One folder or two for each thread, all of it new. What is missing in existing files goes on a list, and small additions there are fine |
@@ -54,7 +54,7 @@ When a thread finishes, the next one in this list starts that isn't waiting for 
 
 | | Work | Waits for |
 | --- | --- | --- |
-| 145 | ARM: the model, and the view of one thread | nothing. Given to the thread of the race, for when that is done |
+| 145 | ARM: the view of one thread. The [design](../native/arm-design.md) is written, by the thread of the race | questions 270 and 271 in [questions.md](../questions.md) |
 | 146 | Several threads: whoever holds a lock can reason as if alone | step 4 of [ownership](../language/ownership-k1-design.md#12-the-order-of-work-and-the-questions) |
 | 149 | Tactics written in Heather | the comparison of designs, on `claude/tactic-design` by the thread of the editor |
 
