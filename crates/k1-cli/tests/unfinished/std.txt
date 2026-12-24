@@ -843,6 +843,7 @@ std::world::tell::File::send_number::loop
 std::world::tell::File::send_number::loop_eq
 std::world::tells::Digits::value
 std::world::tells::File::sends_digit
+std::world::tells::File::sends_error
 std::world::tells::File::sends_from
 std::world::tells::File::sends_number
 std::world::tells::File::words_are
