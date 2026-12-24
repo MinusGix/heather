@@ -241,7 +241,7 @@ namespace Native {
                         taken_to(Native::look(e, c), yes(ls, now, two.first, two.one, e, h, r), no(ls, now, two.second, two.two, e, h, r))
                     }),
                     block(outs, ts, us, first_, then_) with (first, then) => first_since(k, a, C, D, _, _, _, _, _, |ls, now, d, is, e, h, r, go| {
-                        let used = older_than(ts.size, uses_up(G, Cons(us, outs), ts, first_));
+                        let used = older_than(ts.size, way_used(used_on_ways(G, Cons(us, outs), ts, first_), 0));
                         let l = between(ls, used, changes(G, Cons(us, outs), ts, first_), |v| mentions(v, outs, Table::push_all(us)(ts), then_), now);
                         let two = both_went(_, _, _, d, is);
                         then_since(k, a, D, outs, ts, us, then_, l, ls, e, r, |v, one, went| then(ls, _, two.second, two.two, push_vals(us)(ts, e, v), behind_since(k, a, C, l.keeps, l.heap, us, ts, e, spends(now, used, ts.size), v, one.kept, one.come_), r, went), go.witness, first(Cons(l, ls), now, two.first, two.one, e, h, go.witness, go.proof.fst), go.proof.snd)

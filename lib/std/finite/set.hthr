@@ -29,7 +29,7 @@ namespace FinSet<A: Compare> {
 
     fn has as ∈(s: FinSet<A>, a: A) → Bool { s.elems.has(a) }
 
-    instance Operator::FromList<FinSet<A>, A> { from_list := of }
+    instance Operator::FromList<FinSet<A>, A> { from_list := λ xs _ => of(xs) }
 
     theorem has_of(xs: List<A>, a: A): of(xs).has(a) = xs.has(a) { List::has_distinct(xs, a) }
 

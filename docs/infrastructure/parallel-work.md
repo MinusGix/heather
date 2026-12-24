@@ -40,27 +40,26 @@ A small change in another area is fine if you say so in the commit. For a large 
 
 ## Order
 
-`master` moves to a commit of `claude/next` when the full suite on it is green. Whoever merges checks all of `lib/` on the merged state first, since two branches often fail only together. In the round of 24 December, 20:00 UTC:
+`master` moves to a commit of `claude/next` when the full suite on it is green. Whoever merges checks all of `lib/` on the merged state first, since two branches often fail only together. `master` is at 799c60b21 since 24 December, 22:22 UTC, with 1,339 tests passed. It has, among others:
 
-- **For everyone:** `h.symm` and `h.trans(g)` in the library, tuples with names, `apply` and `if _` in proofs, ℤ, ℚ and ℝ as signs, `if a < b` for every type with a `Compare`. The checker no longer depends on which thread proves a theorem.
-- **Compiler:** the class `Memory` with three memories, the step for owned blocks with the first pieces of its proof, a program's proof in one piece for each routine, short loops in one line of 64 bytes, and names from the source in the report.
-- **The race:** seven larger programs, and four addresses for each measurement.
+- **For everyone:** `[]` and `[x, ..rest]` as patterns, `h.symm` and `h.trans(g)`, tuples with names, `apply` and `if _` in proofs, `op as ⋄`, ℤ, ℚ and ℝ as signs, `h.left` for a proof in bars, the names `Iff::refl`, `Mem::append`, `text.lines`. The regex files are the model for how a file reads.
+- **Compiler:** `Step_right` and `Prints_a_beginning` for programs with owned blocks, and a first function with one as machine code. The fast kernel remembers types and calls (100, 104). Tests of one word as a tree, last calls as rounds.
 
-Next in line, each when its session says that it is ready. The first five follow the pass for `h.symm` at the moment ([how](../library/spelling-pass.md)):
+Next in line, each when its session says that it is ready:
 
-1. `write` with a `Result`, then `cat` (files session). The files for the compiler are in.
-2. Arguments of a program, and one law for how a value is kept (object files).
-3. Vector registers with a product of two short words, and `Lanes::both_by` (instructions session).
-4. One `Matrix` and one `Vector` on `Array`, written as `[[3, 2], [1, 4]]` (numbers session).
-5. The regex files and the sketch of `grep` in the new style (editor session, [notes](../../work/library-style.md)). Then the library, folder by folder.
-6. `Decidable(<)`, then the rest of the spelling pass over `lib/` by a script that can run twice (notation).
-7. `rw` along `↔`, and then the trial for `Index(xs)` (issue session).
-8. `claude/reader`, after it has merged `claude/next`.
-9. `json_scan` below the limit again, by one of [two ways](../../issues/optimizer-looks-ahead-into-every-loop.md): `claude/next` waits for it. Questions 100 and 104 are in.
+1. One way to start a program, with arguments, files by name, `write` with a `Result`, and its ending when memory runs out: object files joins `claude/outside-world` with its own work. Arguments and the ending are on `claude/style-d71c8c`.
+2. The memory that asks Linux, compiled (memory session), joined with 1.
+3. `hgrep` in the source, and computed texts such as `f"cat: {name}: {why}\n"` (files session).
+4. `claude/reader`. After it nothing else that changes `tactics/read`, until `Slots<u64, n>` is read as a block.
+5. Patterns that run, on bytes, with a search by vector registers in front (instructions session). Lanes of any width are on `claude/style-d71c8c`.
+6. One `Matrix` and one `Vector` on `Array`, written as `[[3, 2], [1, 4]]` (numbers session).
+7. `apply` with values (430) and a pattern in a `λ` (431), then `List::map` and the library folder by folder (editor session, [notes](../../work/library-style.md)).
+8. `Decidable(<)`, then the rest of the spelling pass over `lib/` by a script that can run twice (notation).
+9. `rw` along `↔`, and then the trial for `Index(xs)` (issue session).
 
 **The first larger program is a [grep](../../issues/grep-in-heather.md)** that can stand beside ripgrep. The files session makes the first step after `cat`, and the session for x86 instructions makes the patterns run.
 
-What the others do now: ownership has proved that a program with `Vec`s does the same once its blocks lie in a heap (`Step_right`), and goes on with the output and the way into `heather build`. The race session looks for what makes `json_scan` too dear to prove, which holds up `claude/next`. The optimizer turns tests on one word into a tree, machine code makes the last call a jump, the memory session compiles the memory that asks Linux, the graph session lets Heather find what a loop keeps, and the speed session makes a new name in a basic module cheap. The reader brings `claude/reader` up to date and compares its machine code with today's.
+What the others do now: ownership turns any compiled function with blocks into one with a heap, by one theorem. Machine code and the optimizer go on with what the seven larger programs of the race need. The graph session lets Heather find what a loop keeps, and the speed session makes a new name in a basic module cheap. The kernels session finishes the Lean checker over `x86` and `native`.
 
 ## What starts next
 

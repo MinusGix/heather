@@ -150,7 +150,7 @@ namespace BigO<K: OrderedRing>({ f, g, h: ℕ → K }) {
             bound: λ n le => {
                 let late := n - self.start;
                 have parts: self.start + late = n := by omega;
-                let split := K.sum_append(self.start, late, f);
+                have split: ∑ i < self.start + late, f(i) ≈ (∑ i < self.start, f(i)) + ∑ i < late, f(self.start + i) := K.sum_append(self.start, late, _);
                 rw(parts) in split;
                 have least: 1 <= g(n) := K.le_trans(one, grows(self.start, n, by omega));
                 have some: 0 <= g(n) := by linarith(least);

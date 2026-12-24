@@ -402,15 +402,6 @@ namespace Native {
         }
     }
 
-    fn shifted({ n: Nat }, k: Shift, a: BitVec(n), c: Nat) → BitVec(n) {
-        match k {
-            left => BitVec::shift_left(a, c),
-            right => BitVec::shift_right(a, c),
-            signed_right => BitVec::arithmetic_shift_right(a, c),
-            rotate_right => BitVec::rotr(a, c)
-        }
-    }
-
     // The model rotates by `c % n`, and takes at most `n` for each of the two shifts.
     theorem rotated({ n: Nat }, a: Bits(n), c: Nat, h: c < n): ShiftOp::apply(a, c, ShiftOp::ror) = BitVec::rotr(a, c) {
         let turned := λ(k: Nat)(m: Nat) => BitVec::bor(BitVec::shift_right(a, k), BitVec::shift_left(a, m));

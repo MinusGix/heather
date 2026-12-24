@@ -9,6 +9,7 @@
 // The type says the length, so nobody writes it at a call. `v[i]` needs `i < n`, and `omega` proves that at the place
 // where it is written. The list of the items is `v.value`. A `Vec` is the list that grows.
 import std::data::list::list;
+import std::data::list::words;
 import std::num::operators;
 
 // The proof of the length is squashed, so two arrays with the same items are equal.
@@ -99,8 +100,20 @@ namespace Array<A, n: ℕ> {
     // The item at `i`, or `other` behind the end.
     fn get_or(v: [A; n], i: ℕ, other: A) → A { or_pad(nth(v.value, i), other) }
 
-    // `x` in place of the item at `i`. Behind the end, nothing changes.
+    // `x` in place of the item at `i`. `heather build` makes one store of it, and one load of `at`.
+    fn set(v: [A; n], i: ℕ, x: A, h: ∥i < n∥ := by omega) → [A; n] {
+        have here: ∥i < len(v.value)∥ := squash_map(h, λ h => v.inside(h));
+        of(put_at(v.value, i, x, here), len_put_at(v.value, i, x, here).trans(v.len_value))
+    }
+
+    // The same without a proof that `i` is inside. Behind the end, nothing changes.
     fn put(v: [A; n], i: ℕ, x: A) → [A; n] { of(update(v.value, i, λ _ => x), len_update(v.value, i, λ _ => x).trans(v.len_value)) }
+}
+
+// `[1, 2, 3]` where a `[A; 3]` is expected.
+instance<A, n: ℕ> Operator::FromList<[A; n], A> {
+    fits := λ xs => len(xs) = n,
+    from_list := λ xs size => Array::of(xs, size)
 }
 
 // `v[i]` and `v[i] := x`, for a number or a word `i`.
@@ -111,7 +124,7 @@ instance<A, n: ℕ, I: Operator::Position> Operator::Index<[A; n], I, A> {
 
 instance<A, n: ℕ, I: Operator::Position> Operator::Store<[A; n], I, A> {
     room := λ v i => I.position(i) < n,
-    put := λ v i x h => v.put(I.position(i), x)
+    put := λ v i x h => v.set(I.position(i), x, h)
 }
 
 namespace Array<A, n: ℕ> {
@@ -139,6 +152,8 @@ namespace Array<A, n: ℕ> {
     }
 
     theorem at_push_before(v: [A; n], x: A, i: ℕ, h: i < n): v.push(x)[i] = v[i] { at_of_nth_eq(append(v.value, [x]), v.value, i, i, v.push(x).inside(by omega), v.inside(h), nth_append_lt(v.value, [x], i, v.inside(h))) }
+
+    theorem set_is_put(v: [A; n], i: ℕ, x: A, h: i < n): v.set(i, x, h) = v.put(i, x) { value_inj(v.set(i, x, h), v.put(i, x), Refl()) }
 
     // Writing twice
     theorem put_past(v: [A; n], i: ℕ, x: A, h: n <= i): v.put(i, x) = v { value_inj(v.put(i, x), v, update_past(v.value, i, λ _ => x, le_cast(n, len(v.value), i, i, v.len_value, Refl(), h))) }

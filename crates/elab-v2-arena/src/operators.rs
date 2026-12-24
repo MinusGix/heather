@@ -540,7 +540,20 @@ impl Elab<'_, '_> {
         let (found, _) = self.access("Index", ["within", "get"], value, xs, i, d)?;
         let proof = self.inside(found.bound, i, d)?;
         let x = self.a.put(App(found.run, proof))?;
-        Ok((self.a.beta(x)?, found.item))
+        let mut x = self.a.beta(x)?;
+        // `A[i, j]` is about `i`, `j` and a proof for each, and not about the
+        // pair that they came in, or about the proof of both.
+        if matches!(self.ast[i].kind, X::Tuple(_)) {
+            let (head, args) = self.a.head_args(x);
+            let args = args.iter().map(|&y| {
+                if y == value.0 { return Ok(y) }
+                let y = if self.a.in_bars(self.module, y) { self.a.whnf(self.module, y, d)? } else { y };
+                self.a.plain(self.module, y, d)
+            }).collect::<Result<Vec<_>>>()?;
+            let head = self.a.put(head)?;
+            x = self.a.apply(head, &args)?;
+        }
+        Ok((x, found.item))
     }
 
     /// The new value of `xs` after `xs[i] := v`, for `v` of the type it takes.

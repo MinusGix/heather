@@ -23,7 +23,7 @@ theorem proof(n: ℕ, P: ∥n < 3∥ → Sort, p, q: ∥n < 3∥, h: P(p)): P(q)
 
 `Refl()` is fine since the kernel compares the two sides there. In the second theorem the elaborator never asks it.
 
-This is the main friction of a matrix that asks for proofs ([trial 6](../docs/library/matrices/6-no-junk.hthr)). Each lemma about an entry makes its own proof of the
+This is the main friction of a matrix that asks for proofs (a trial (`6-no-junk.hthr` of 3142422f9)). Each lemma about an entry makes its own proof of the
 same bound, and each of these places needs `K.trans(K.same_of_eq(Refl()), h)` in place of `h`. `ring` too takes `f(k, p)` and `f(k, q)` for two different numbers.
 
 ## What I tried
@@ -88,3 +88,12 @@ a proof in bars that has no name.
 
 What still has bare proofs: the body of a loop, as in `Loop::count(m, λ i s h => …)`. A theorem that compares two loops
 needs `le_unique` for its `h: i < m`: [[loop-body-takes-its-proof-in-bars]].
+
+## With the matrices of the library (2026-12-24)
+
+`lib/std/linear` uses it throughout: `same_row`, `same_column`, `same_place` and three more helpers are gone, and so are all their uses in the determinant. Four things came up and are repaired, with tests in `bars.hthr`:
+
+- A proof whose universe isn't settled yet, as `squash_map(p, …)` or `⟨row, column⟩`, counted as "undecided", and nobody asked again. If two finished proofs differ, that says nothing about a universe, so they are equal.
+- `rw(p = i)` refused `f(p, h)` if `h` was made from a fact about `p`, such as `inside: p + 1 < n`. It looked into the proof for what "would have to change too". Along `≈` it changed nothing, and didn't say so.
+- A proof in bars about something else, as `h: ∥0 < n∥` in `f(p, h)`, stays as it is.
+- A statement with a `have` in it, `{ have low := …; f(p, low) } = …`, was refused by the kernel after `rw`.
