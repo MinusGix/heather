@@ -68,16 +68,14 @@ namespace Heap<A: Compare> {
             leaf => λ k => sym(_, _, Multiset::empty_add(k.items())),
             node(a, x, b) with (_, into_b) => λ k => match k {
                 leaf => trans(_, _, _, sym(_, _, Multiset::empty_add(_)), Multiset::add_comm(_, _)),
-                node(c, y, d) with (_, into_d) => if le: x <= y {
+                node(c, y, d) with (_, into_d) => if x <= y {
                     let k := node(c, y, d);
-                    rw(merge_le(le, a, b, c, d));
                     calc {
                         Multiset::single(x) + (b.merge(k).items() + a.items()) = Multiset::single(x) + (a.items() + (b.items() + k.items())) := by rw(into_b(k), Multiset::add_comm(b.items() + k.items(), a.items())),
                         = (Multiset::single(x) + (a.items() + b.items())) + k.items() := by rw(Multiset::add_assoc(Multiset::single(x), a.items() + b.items(), k.items()), Multiset::add_assoc(a.items(), b.items(), k.items())),
                     }
                 } else {
                     let h := node(a, x, b);
-                    rw(merge_gt(le, a, b, c, d));
                     calc {
                         Multiset::single(y) + (h.merge(d).items() + c.items()) = Multiset::single(y) + ((h.items() + d.items()) + c.items()) := by rw(into_d),
                         = h.items() + (Multiset::single(y) + (c.items() + d.items())) := by rw(
@@ -117,13 +115,11 @@ namespace Heap<A: Compare> {
                     let ⟨xa, xb, oa, ob⟩ := hh;
                     let ⟨yc, yd, oc, od⟩ := hk;
                     if le: x <= y {
-                        rw(merge_le(le, a, b, c, d));
                         ⟨{
                             rw(items_merge(b, node(c, y, d)));
                             below_add(xb, below_top(le, hk))
                         }, xa, into_b(node(c, y, d), ob, hk), oa⟩
                     } else {
-                        rw(merge_gt(le, a, b, c, d));
                         ⟨{
                             rw(items_merge(node(a, x, b), d));
                             below_add(below_top(A.le_of_lt(A.lt_of_not_le(le)), hh), yd)
@@ -224,11 +220,10 @@ namespace Tree<K: Compare, V> {
                 let ⟨below, _, in_left, in_right⟩ := h;
                 let both := l.map().merge(r.map());
                 if same: a = k {
-                    rw(insert_here(same, l, r, v, w), -same);
+                    rw(-same);
                     sym(_, _, FinMap::insert_insert(both, a, v, w))
                 } else {
                     if le: a <= k {
-                        rw(insert_left(same, le, l, r, v, w));
                         calc {
                             l.insert(a, w).map().merge(r.map()).insert(k, v) = l.map().insert(a, w).merge(r.map()).insert(k, v) := by rw(left(in_left)),
                             = both.insert(a, w).insert(k, v) := by rw(FinMap::insert_merge(l.map(), r.map(), a, w)),
@@ -236,7 +231,6 @@ namespace Tree<K: Compare, V> {
                         }
                     } else {
                         have new: l.map().get(a) = None := below(a, K.le_of_lt(K.lt_of_not_le(le)));
-                        rw(insert_right(same, le, l, r, v, w));
                         calc {
                             l.map().merge(r.insert(a, w).map()).insert(k, v) = l.map().merge(r.map().insert(a, w)).insert(k, v) := by rw(right(in_right)),
                             = both.insert(a, w).insert(k, v) := by rw(FinMap::merge_insert(r.map(), new, w)),
@@ -255,11 +249,10 @@ namespace Tree<K: Compare, V> {
             node(l, k, v, r) with (left, right) => λ h => {
                 let ⟨below, above, in_left, in_right⟩ := h;
                 if same: a = k {
-                    rw(insert_here(same, l, r, v, w), same);
+                    rw(same);
                     h
                 } else {
                     if le: a <= k {
-                        rw(insert_left(same, le, l, r, v, w));
                         ⟨λ b up => {
                             have other: ¬(b = a) := λ e => {
                                 rw(e) in up;
@@ -269,7 +262,6 @@ namespace Tree<K: Compare, V> {
                             trans(_, _, _, Condition::skipped(other), below(b, up))
                         }, above, left(in_left), in_right⟩
                     } else {
-                        rw(insert_right(same, le, l, r, v, w));
                         ⟨below, λ b down => {
                             have other: ¬(b = a) := λ e => {
                                 rw(e) in down;
