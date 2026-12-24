@@ -1679,6 +1679,8 @@ impl Arena {
         }
         Ok(())
     }
+    /// A function that an instance is about, so that [Self::names_function] may guess it.
+    pub(super) fn is_asked(&mut self, hole: ExprId) { if let Some(m) = self.flex(hole) { self.slots[m.0 as usize].asked = true; } }
     /// The class of an instance that is still to be found.
     pub(super) fn asked_about(&mut self, class: ExprId) -> Result<()> {
         let class = self.zonk(class)?;
@@ -1690,30 +1692,88 @@ impl Arena {
     /// If `?op(t, ?f(x))` is `xor(t, count(x))`, take `xor` for `?op` and `count(x)` for `?f(x)`. This is a
     /// guess, and only for a function that a class is about. Without it, the first instance for the
     /// type would say what the function is.
+    ///
+    /// The function takes what it can't see, and if it takes more, the last ones of the others. So with
+    /// `x` out of sight, `?f(?a)` is `resize(x, 64)` for `?f = λ a. resize(a, 64)`.
     fn names_function(&mut self, module: &Module, call: ExprId, value: ExprId, d: usize) -> Result<bool> {
         let Some(m) = self.flex(call) else { return Ok(false) };
-        let Slot { asked: true, scope, .. } = self.slots[m.0 as usize] else { return Ok(false) };
-        let (mut f, mut g) = (self.zonk(call)?, self.beta(value)?);
+        let Slot { asked: true, scope, ty, .. } = self.slots[m.0 as usize] else { return Ok(false) };
+        let (call, value) = (self.zonk(call)?, self.beta(value)?);
         // The first arguments of a hole are what it can see where it was made.
-        let given = self.head_args(f).1.len().saturating_sub(scope);
-        let mut args = vec![];
-        for _ in 0..given {
-            let (App(h, x), App(k, y)) = (self.get(f), self.get(g)) else { return Ok(false) };
-            args.push((x, y));
-            (f, g) = (h, k);
-        }
-        if given == 0 { return Ok(false) }
+        let (hole, mut sees) = self.head_args(call);
+        let takes = sees.split_off(scope.min(sees.len()));
+        let (Global(id, ls), args) = self.head_args(value) else { return Ok(false) };
+        if takes.is_empty() || args.len() < takes.len() { return Ok(false) }
+        let mut given = vec![];
+        for &arg in &args { given.push(!self.sees(&sees, arg)?); }
+        let hidden = given.iter().filter(|&&x| x).count();
+        if hidden > takes.len() { return Ok(false) }
+        let mut more = takes.len() - hidden;
+        for x in given.iter_mut().rev() { if !*x && more > 0 { *x = true; more -= 1; } }
         let mark = self.mark();
-        let agree = self.assign(module, f, g).and_then(|done| {
-            ensure(done, "non-pattern")?;
-            args.into_iter().rev().try_for_each(|(x, y)| self.compare(module, x, y, d + 1, false))
-        });
-        match agree {
-            Ok(()) => { module.presumed.set(true); return Ok(true) }
+        let made = (|| -> Result<bool> {
+            // The type of the hole, and with it those of what it takes.
+            let mut t = ty;
+            for &x in &sees { let u = self.whnf(module, t, d)?; let Pi(_, b) = self.get(u) else { return Ok(false) }; t = self.sub(b, x)?; }
+            let decl = module.db.borrow().decl_type(id).map_err(|_| "invalid function")?;
+            let mut u = self.import(module, decl, ls, 0)?;
+            let (mut same, mut domains) = (vec![], vec![]);
+            let k = takes.len() as u32;
+            let mut body = self.put(Global(id, ls))?;
+            for (&arg, &is) in args.iter().zip(&given) {
+                let v = self.whnf(module, u, d)?;
+                let Pi(a, b) = self.get(v) else { return Ok(false) };
+                u = self.sub(b, arg)?;
+                body = if is {
+                    // `resize(x, n)` has a type that depends on `n`.
+                    if self.depends_on(b, 0, d)? { return Ok(false) }
+                    let at = domains.len();
+                    let v = self.whnf(module, t, d)?;
+                    let Pi(dom, rest) = self.get(v) else { return Ok(false) };
+                    t = self.sub(rest, takes[at])?;
+                    same.push((dom, a));
+                    same.push((takes[at], arg));
+                    domains.push(self.shift(dom, at as u32)?);
+                    let x = self.put(Var(k - 1 - at as u32))?;
+                    self.put(App(body, x))?
+                } else { let x = self.shift(arg, k)?; self.put(App(body, x))? };
+            }
+            same.push((t, u));
+            // `λ a. count(a)` is `count`.
+            let last = given.iter().rev().take_while(|&&x| x).count();
+            let f = if last >= takes.len() {
+                let mut f = value;
+                for _ in 0..takes.len() { let App(g, _) = self.get(f) else { return Ok(false) }; f = g; }
+                f
+            } else {
+                for dom in domains.into_iter().rev() { body = self.put(Lam(dom, body))?; }
+                body
+            };
+            let hole = self.put(hole)?;
+            let hole = self.apply(hole, &sees)?;
+            ensure(self.assign(module, hole, f)?, "non-pattern")?;
+            for (x, y) in same { self.compare(module, x, y, d + 1, false)?; }
+            Ok(true)
+        })();
+        match made {
+            Ok(true) => { module.presumed.set(true); return Ok(true) }
             Err(e) if e.is_resource_error() => return Err(e),
-            Err(_) => self.rollback(mark),
+            _ => self.rollback(mark),
         }
         Ok(false)
+    }
+    /// Whether every variable in `x` is one of `vars`.
+    fn sees(&mut self, vars: &[ExprId], x: ExprId) -> Result<bool> {
+        let (mut todo, mut seen) = (vec![(x, 0)], HashSet::default());
+        while let Some((x, depth)) = todo.pop() {
+            if self.loose(x) <= depth || !seen.insert((x, depth)) { continue }
+            self.tick(0)?;
+            match self.get(x) {
+                Var(i) if i >= depth => if !vars.iter().any(|&v| self.get(v) == Var(i - depth)) { return Ok(false) },
+                node => { node.map(|y, under| -> Result<ExprId> { todo.push((y, depth + under)); Ok(y) })?; }
+            }
+        }
+        Ok(true)
     }
     /// Fill holes such as `?k` in `?k(x) = read(x, y)`, where `x` is a variable
     /// that `?k` can also see. This takes `λ x. read(x, y)`. It is a guess, since

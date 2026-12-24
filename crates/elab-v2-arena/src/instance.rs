@@ -144,14 +144,14 @@ impl Arena {
     }
 
     fn weight(&mut self, t: E) -> Result<Size> {
-        self.size_by(t, |a, e| Ok((1, if let App(f, x) | Pi(f, x) = a.get(e) { vec![f, x] } else { vec![] })))
+        self.size_by(t, |a, e| Ok((1, if let App(f, x) | Pi(f, x) | Lam(f, x) = a.get(e) { vec![f, x] } else { vec![] })))
     }
 
     // An alias is as large as what it stands for, wherever it occurs.
     fn unfolded_weight(&mut self, module: &Module, t: E) -> Result<Size> {
         self.size_by(t, |a, e| {
             let e = a.whnf(module, e, 0)?;
-            if let Pi(x, y) = a.get(e) { return Ok((1, vec![x, y])) }
+            if let Pi(x, y) | Lam(x, y) = a.get(e) { return Ok((1, vec![x, y])) }
             let (_, args) = a.head_args(e);
             Ok((1 + args.len(), args))
         })
@@ -556,7 +556,7 @@ impl<'a> Search<'a> {
                     let arg = a.fresh(self.ctx, dom)?;
                     if *mode == Mode::Inst {
                         subgoals.push_back((arg, dom))
-                    }
+                    } else if matches!(a.get(dom), Pi(..)) { a.is_asked(arg); }
                     x = a.put(App(x, arg))?;
                     t = a.sub(cod, arg)?;
                 }

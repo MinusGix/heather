@@ -1,0 +1,132 @@
+// The parts of a loop with lanes, found as instances. Whoever writes the loop says nothing about it.
+//
+// `total := total + k * xs[i]` is an `add` of `k * xs[i]`, that is a `*` on each lane, `k` is the same
+// in all of them, and `xs[i]` is a load. Each of these is one rule, and the search puts them together.
+import std::data::lanes;
+
+// A plain body, and how it is done `n` places at a time.
+class Round<S>(n, m: Nat, one: (i: Nat) → S → i < m → S, s: S) {
+    body: Widened(n, m, one, s)
+}
+
+// A value at each place, and how `n` of them are made at once.
+class Block<A>(n, m: Nat, value: (i: Nat) → i < m → A) {
+    block: (i: Nat) → i + n <= m → Lanes(n, A),
+    gives: Gives(n, m, value, block)
+}
+
+inst fn block_all<A>({ n, m: Nat }, { x: A }) → Block(n, m, λ _ _ => x) { Block::mk(_, Gives::all(n, m, x)) }
+
+// If `m` places are there, `n` in a row are.
+theorem many_of(n, m, k: Nat, one: ∀ i: Nat, i < m → i < k, i: Nat, there: i + n <= m): i + n <= k {
+    match m {
+        Zero => by omega,
+        Succ(m) => {
+            have last: m < k := one(m, by omega);
+            by omega
+        }
+    }
+}
+
+inst fn block_load<A>({ n, m: Nat }, { xs: List<A> }, { one: ∀ i: Nat, i < m → i < len(xs) }) → Block(n, m, λ i h => at(xs, i, one(i, h))) { Block::mk(_, Gives::load(n, m, xs, one = one, many = λ i there => many_of(n, m, len(xs), one, i, there))) }
+
+inst fn block_each<A, B>({ n, m: Nat }, { f: A → B }, { x: (i: Nat) → i < m → A }, inst v: Block(n, m, x)) → Block(n, m, λ i h => f(x(i, h))) { Block::mk(_, Gives::each(f, v.gives)) }
+
+inst fn block_both<A, B, C>({ n, m: Nat }, { f: A → B → C }, { x: (i: Nat) → i < m → A }, { y: (i: Nat) → i < m → B }, inst v: Block(n, m, x), inst w: Block(n, m, y)) → Block(n, m, λ i h => f(x(i, h), y(i, h))) { Block::mk(_, Gives::both(f, v.gives, w.gives)) }
+
+inst fn round_add<A>({ n, m: Nat }, { op: A → A → A }, inst laws: CommMonoid<A>(op), { value: (i: Nat) → i < m → A }, inst v: Block(n, m, value), { s: A }) → Round(n, m, λ i total h => op(total, value(i, h)), s) { Round::mk(Widened::add(v.gives, s)) }
+
+inst fn round_write<A>({ n, m: Nat }, { value: (i: Nat) → i < m → A }, inst v: Block(n, m, value), { out: Buffer(A, m) }) → Round(n, m, λ i out h => Buffer::set(m, out, i, value(i, h), h), out) { Round::mk(Widened::write(v.gives, out)) }
+
+inst fn round_both<S, S'>({ n, m: Nat }, { one: (i: Nat) → S → i < m → S }, { one': (i: Nat) → S' → i < m → S' }, { s: S }, { s': S' }, inst p: Round(n, m, one, s), inst q: Round(n, m, one', s')) → @Round(Sigma(λ(_: S) => S'), n, m, λ i s h => (one(i, s.fst, h), one'(i, s.snd, h)), (s, s')) { Round::mk(Widened::both(p.body, q.body)) }
+
+theorem count_rounds<S>(n, m: Nat, some: 0 < n, fits: m < pow(2, 64), { one: (i: Nat) → S → i < m → S }, { s: S }, inst r: Round(n, m, one, s)): Loop::run(Loop::count(m, one), (0, s)) = r.body.run(some, fits) { Loop::count_widened(some, fits, r.body) }
+
+theorem each_rounds<A, S>(n: Nat, some: 0 < n, { step: A → S → S }, xs: List<A>, fits: len(xs) < pow(2, 64), { s: S }, inst r: Round(n, len(xs), λ i s h => step(at(xs, i, h), s), s)): Loop::run(Loop::each(step), (xs, s)) = r.body.run(some, fits) { Loop::each_widened(some, xs, fits, r.body) }
+
+// ## Loops as somebody would write them
+fn plain(xs: List<u64>) → u64 {
+    let mut total = 0;
+    for x in xs {
+        total := total + x;
+    }
+    total
+}
+
+theorem plain_found(xs: List<u64>, fits: len(xs) < pow(2, 64)): ∃ fast: u64, plain(xs) = fast { ⟨_, each_rounds(4, by omega, xs, fits)⟩ }
+
+fn wider(xs: List<u32>) → u64 {
+    let mut total = 0;
+    for x in xs {
+        total := total + x.resize(64);
+    }
+    total
+}
+
+theorem wider_found(xs: List<u32>, fits: len(xs) < pow(2, 64)): ∃ fast: u64, wider(xs) = fast { ⟨_, each_rounds(4, by omega, xs, fits)⟩ }
+
+fn ones(xs: List<u64>) → u64 {
+    let mut total = 0;
+    for x in xs {
+        total := total + x.popcount();
+    }
+    total
+}
+
+theorem ones_found(xs: List<u64>, fits: len(xs) < pow(2, 64)): ∃ fast: u64, ones(xs) = fast { ⟨_, each_rounds(4, by omega, xs, fits)⟩ }
+
+fn scaled(k: u64, xs: List<u64>) → u64 {
+    let mut total = 0;
+    for x in xs {
+        total := total + k * x;
+    }
+    total
+}
+
+theorem scaled_found(k: u64, xs: List<u64>, fits: len(xs) < pow(2, 64)): ∃ fast: u64, scaled(k, xs) = fast { ⟨_, each_rounds(4, by omega, xs, fits)⟩ }
+
+fn marked(xs: List<u64>, mask: u64) → u64 {
+    let mut found = 0;
+    for x in xs {
+        found := found | (x & mask);
+    }
+    found
+}
+
+theorem marked_found(xs: List<u64>, mask: u64, fits: len(xs) < pow(2, 64)): ∃ fast: u64, marked(xs, mask) = fast { ⟨_, each_rounds(4, by omega, xs, fits)⟩ }
+
+// Two totals in one loop.
+fn moments(xs: List<u64>) → u64 {
+    let mut total = 0;
+    let mut squares = 0;
+    for x in xs {
+        total := total + x;
+        squares := squares + x * x;
+    }
+    squares - total
+}
+
+theorem moments_found(xs: List<u64>, fits: len(xs) < pow(2, 64)): ∃ fast: Sigma(λ(_: u64) => u64), Loop::run(moments::loop, (xs, (0, 0))) = fast { ⟨_, each_rounds(4, by omega, xs, fits)⟩ }
+
+// A copy with a checksum.
+fn copied(m: Nat, xs: List<u8>, out: Buffer(u8, m), p: m <= len(xs)) → Pair<Buffer(u8, m), u8> {
+    let mut out = out;
+    let mut check = 0;
+    for i in m {
+        out[i] := xs[i];
+        check := check ⊕ xs[i];
+    }
+    (out, check)
+}
+
+theorem copied_found(m: Nat, xs: List<u8>, out: Buffer(u8, m), p: m <= len(xs), fits: m < pow(2, 64)): ∃ fast: Sigma(λ(_: Buffer(u8, m)) => u8), Loop::run(copied::loop(m, xs, out, p), (0, (out, 0))) = fast { ⟨_, count_rounds(16, m, by omega, fits)⟩ }
+
+fn dot(m: Nat, xs, ys: List<u32>, p: m <= len(xs), q: m <= len(ys)) → u32 {
+    let mut total = 0;
+    for i in m {
+        total := total + xs[i] * ys[i];
+    }
+    total
+}
+
+theorem dot_found(m: Nat, xs, ys: List<u32>, p: m <= len(xs), q: m <= len(ys), fits: m < pow(2, 64)): ∃ fast: u32, dot(m, xs, ys, p, q) = fast { ⟨_, count_rounds(8, m, by omega, fits)⟩ }
