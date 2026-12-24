@@ -14,7 +14,7 @@ cache, and vary by about 10%. What was sped up before is in
 
 | | Proposal | Measured gain | What it needs |
 |---|---|---|---|
-| 1 | Don't check imports again, and load definitions only when they are opened | x86 −17% CPU time, std −12%, native −12% | a decision about trust, a small change in the fast kernel, one in the loader |
+| 1 | Don't check imports again, and load definitions only when they are opened | x86 −17% CPU time, std −12%, native −12% | a small change in the fast kernel, one in the loader |
 | 2 | Replace a few dozen proofs by general lemmas | native −35% kernel steps, −25% CPU time; x86 −14% elaborator steps, −14% CPU time | **built** |
 | 3 | `ground`: try without unfolding first, and don't multiply independent cases | not built. `ground` is 26% of x86 | a change to the tactic |
 | 4 | Let `omega` know signs, sizes and extension of words | not built. It shortens the lemmas of 2 and avoids proofs per bit | lemmas in `std` |
@@ -139,10 +139,32 @@ before, and to say "I need the body of this one". `heather replay` and the small
 kernel stay as they are and still check everything. `docs/trust-base.md` has to say that
 definitions, like theorems, are trusted from the cache.
 
-A middle way keeps the check: one kernel for each process that checks every
-import once. For x86 the checks took 13 s in all while other programs ran, and 0.2 s
-if each declaration counts once. But threads would have to
-share it, which is a larger change to the kernel.
+### Check once and share
+
+A middle way keeps the check: each process checks an import once, and all modules share the
+result. I tried that too, on 2026-12-24, against trusting the cache without a look:
+
+| Kernel time for imports, CPU seconds | Today | Shared | Trusted |
+|---|---:|---:|---:|
+| std | 0.83 | 0.38 | 0.22 |
+| x86 | 9.5 | 2.8 | 2.1 |
+| native | 4.0 | 1.0 | 0.5 |
+
+These are medians of six runs from an empty cache, timed inside the program. The machine was busy: the
+same build took between 73 and 93 s for x86. In quieter rounds the total fell from 70.6 to 66.1 s for
+x86 and from 31.4 to 29.5 s for native. An earlier version that shared only terms went from 73.2 to 66.1 s
+for x86. For std the total stayed within the noise. The cache was the same, byte for byte.
+
+**So the cache needn't be trusted for this.** Checking each import once costs about 1% of the whole check.
+In x86 only 9,009 of 376,649 terms are different, and checking those takes 0.2 s.
+
+**Of the 17%** for x86, 12 were for not checking again. Sharing gets those except for about 1, though the
+whole of it came out smaller in these rounds, at 6 to 10%. The other 5 are definitions that are loaded
+and never opened. That is a matter of the loader and
+has nothing to do with trust, but it only works once imports aren't checked again.
+
+The request to the kernel is in `issues/kernel-takes-over-what-it-checked.md`. The loader follows once
+that is there.
 
 ## 2. General lemmas instead of large proofs
 
@@ -287,8 +309,8 @@ have no good proposal for it.
 ## What was decided
 
 80. **Imports.** Yes, a module may take definitions from the cache without checking them
-    again, but as a stopgap. First comes the middle way of proposal 1: each process checks
-    an import once, and all modules share it.
+    again, but as a stopgap. It isn't needed: checking each import once in a process costs nearly
+    as little, see proposal 1. It waits for the kernel.
 81. **General lemmas.** Done, see proposal 2.
 82. **`ground`.** Its search may change. It is measured on what is left after 81.
 83. **Words.** The new facts go into `omega`, and the lemmas into `std/data/bitvec` right away.
