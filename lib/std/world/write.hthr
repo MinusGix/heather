@@ -207,6 +207,13 @@ inductive Finished<W: Attempts>(all: Text) {
     failed(w: W, why: Error, some: Begins(w.text, all)),
 }
 
+fn Finished::of<W: Attempts>({ all: Text }, w: W, trouble: Option<Error>, h: Arrived(w.text, all, trouble)) → Finished<W>(all) {
+    match trouble generalizing (h) {
+        None => Finished::complete(w, h),
+        Some(why) => Finished::failed(w, why, h),
+    }
+}
+
 fn Careful::finish<W: Attempts>(self: Careful<W>) → Finished<W>(self.text) {
     match self {
         Careful::mk(inner, None, text, kept) => Finished::complete(inner, kept),

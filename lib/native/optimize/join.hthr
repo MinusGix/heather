@@ -144,7 +144,7 @@ namespace Native {
                 }
             }
 
-            fn noted(p: Property, G: Graph(p), n: Nat, f: Node) → Graph(p) { Graph::mk(G.classes, Shelf::add(G.shelf, n)(key_of(f.op, f.args))) }
+            fn noted(p: Property, G: Graph(p), n: Nat, f: Node) → Graph(p) { Graph::mk(G.classes, Shelf::add(G.shelf, n)(key_of(f.op, f.args)), G.used) }
 
             // A new class, for the operation `o` on these classes. It gets the next number.
             fn enter(p: Property, G: Graph(p), price: Op → Nat, o: Op, ns: List<Nat>, known: p.About(gives(o))) → Graph(p) {
@@ -190,7 +190,7 @@ namespace Native {
         theorem enter_holds(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), price: Op → Nat, o: Op, ns: List<Nat>, known: p.About(gives(o)), vs: Vals(takes(o)), a: HeldAll(g, takes(o))(ns, vs), fine: Fine(o)(vs), is: p.Is(gives(o), known, compute(o)(vs))): Holds(p, Table::push(g, Value::mk(gives(o), compute(o)(vs))), vals, Graph::enter(p, G, price, o, ns, known)) {
             let w = Value::mk(gives(o), compute(o)(vs));
             let i: NodeIs(Table::push(g, w), Node::mk(o, ns), w) = NodeIs::mk(vs, all_grows(g, _, grows_push(g, w), takes(o))(ns, vs, a), fine, Refl());
-            used_by_holds(p, _, vals, G.classes.size, ns)(_, shelf_holds(p, _, vals, _, push_holds(p, g, vals, G, h, _, w, ClassIs::mk(compute(o)(vs), get_next(g, w), is, (i, ()), way_is(p, _, G, price, Node::mk(o, ns), w, i), (), (), Earlier::mk(i, held_below(g, takes(o))(ns, vs, a)))), _))
+            used_by_holds(p, _, vals, G.classes.size, ns)(_, aside_holds(p, _, vals, _, push_holds(p, g, vals, G, h, _, w, ClassIs::mk(compute(o)(vs), get_next(g, w), is, (i, ()), way_is(p, _, G, price, Node::mk(o, ns), w, i), (), (), Earlier::mk(i, held_below(g, takes(o))(ns, vs, a)))), _, _))
         }
 
         theorem fresh_holds(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), t: Ty, known: p.About(t), m: Nat, v: Val(t), is: p.Is(t, known, v), at_: Table::get(vals, m) == Some(Value::mk(t, v))): Holds(p, Table::push(g, Value::mk(t, v)), vals, Graph::fresh(p, G, t, known, m)) { push_holds(p, g, vals, G, h, _, Value::mk(t, v), ClassIs::mk(v, get_next(g, Value::mk(t, v)), is, (), (), (), at_, ())) }
@@ -372,10 +372,10 @@ namespace Native {
         }
 
         theorem write_holds(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n: Nat, f: Node, w: Value, x: Table::get(g, n) == Some(w), i: NodeIs(g, f, w)): Holds(p, g, vals, Graph::write(p, G, n, f)) {
-            shelf_holds(p, g, vals, _, edit_holds(p, g, vals, G, h, n, Graph::with_literal(p, f), |c, j| {
+            aside_holds(p, g, vals, _, edit_holds(p, g, vals, G, h, n, Graph::with_literal(p, f), |c, j| {
                 let i = carry(NodeIs(g, f), w, _, Option::some_inj(_, _, chain(flip(x), j.here)), i);
                 ClassIs::mk(j.v, j.here, j.known, (i, j.forms), i, j.head, j.held, j.ready)
-            }), _)
+            }), _, _)
         }
 
         theorem worked_out_is(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n: Nat, w: Value, x: Table::get(g, n) == Some(w), o: Option<Class(p)>): Table::get(G.classes, n) == o → MaybeIs(g, Graph::worked_out(p, o), w) {

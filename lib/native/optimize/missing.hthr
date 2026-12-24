@@ -228,11 +228,29 @@ namespace Native {
             // How an operation is written: alone, or as part of another one.
             fn Style → Sort { Op → List<Text()> → Text() }
 
-            // A class, down to this many operations. `names` are the parameters.
+            // The buffer that stores were made to, or the class itself.
+            fn before_stores(G: Graph(facts()), most: Nat) → Nat → Nat {
+                match most {
+                    Zero => |n| n,
+                    Succ(_) with (ih) => |n| match Table::get(G.classes, Graph::root(facts(), G, n)) {
+                        None => n,
+                        Some(c) => match c.first {
+                            None => n,
+                            Some(f) => match f.op {
+                                store(_) => ih(Graph::head_or(n, f.args)),
+                                _ => n
+                            }
+                        }
+                    }
+                }
+            }
+
+            // A class, down to this many operations. `names` are the parameters. A buffer has its name,
+            // whatever was stored in it.
             fn class_shown(names: List<Text()>, G: Graph(facts()), depth: Nat) → Style() → Nat → Text() {
                 match depth {
                     Zero => |_, _| b"_",
-                    Succ(_) with (inner) => |style, n| match Table::get(G.classes, Graph::root(facts(), G, n)) {
+                    Succ(_) with (inner) => |style, n| match Table::get(G.classes, Graph::root(facts(), G, before_stores(G, 100)(n))) {
                         None => b"_",
                         Some(c) => or_text(constant_shown(c.ty, (facts()).only(c.ty, c.known)), match c.first {
                             Some(f) => style(f.op, map(f.args, inner(part_shown))),
@@ -353,27 +371,49 @@ namespace Native {
 
             // `made` are the classes since the last test or label. They are asked about when all
             // of that stretch is known.
-            fn in_code(names: List<Text()>, t: Tools(facts()), w: Worker(facts()), outs: Ways(), us: Scope(), c: Code(outs, us)) → Table<Nat> → Graph(facts()) → List<Nat> → List<Text()> {
+            // Such a stretch: what it computes, which values it uses for that, and which its last test or
+            // jump needs.
+            struct Stretch {
+                made: List<Nat>,
+                used: List<Nat>,
+                last: List<Nat>
+            }
+
+            // What there is to say about a stretch, and about a loop: `found` could be before it, `plan`
+            // says what becomes of it, and `inner` has the graph at the start of a round. It gives the
+            // lines, and the graph for the body.
+            struct Say {
+                stretch: Graph(facts()) → Stretch → Option<Nat> → List<Text()>,
+                around: (us: Scope()) → (vs: List<Ty>) → (found: List<Early>) → Plan → (to: Table<Nat>) → Graph(facts()) → (inner: Pair<Table<Nat>, Graph(facts())>) → Pair<List<Text()>, Graph(facts())>
+            }
+
+            fn no_stretch → Stretch() { Stretch::mk(Nil, Nil, Nil) }
+
+            fn Stretch::ending(s: Stretch, ns: List<Nat>) → Stretch() { s with { last = ns } }
+
+            fn in_code(say: Say, t: Tools(facts()), w: Worker(facts()), outs: Ways(), us: Scope(), c: Code(outs, us)) → Plan → Table<Nat> → Graph(facts()) → Stretch() → List<Text()> {
                 match c {
-                    jump(_, _, _, _, _) => |_, G, made| about(names, t, G, made),
-                    set(_, us, o, xs, _) with (rest) => |to, G, made| {
+                    jump(_, us, vs, _, xs) => |_, to, G, s| say.stretch(G, s.ending(args(vs, us, to)(xs)), None),
+                    set(_, us, o, xs, _) with (rest) => |plan, to, G, s| {
                         let ns = args(takes(o), us, to)(xs);
                         let m = w.make(o, ns, G);
-                        rest(Table::push(to, m.n), Graph::allowed(facts(), t, w.again, o, ns, m.graph), Cons(m.n, made))
+                        rest(Plan::first(plan), Table::push(to, m.n), Graph::allowed(facts(), t, w.again, o, ns, m.graph), Stretch::mk(Cons(m.n, s.made), append(ns, s.used), Nil))
                     },
-                    branch(_, _, c, _, _) with (yes, no) => |to, G, made| {
-                        let side: Bool → Graph(facts()) = |b| Graph::tell(facts(), t, w.again, deep())(number_in(to, c.n), Ty::bit, (facts()).exactly(Ty::bit, b))(G);
-                        append(about(names, t, G, made), append(yes(to, side(true), Nil), no(to, side(false), Nil)))
+                    branch(_, _, c, _, _) with (yes, no) => |plan, to, G, s| {
+                        let n = number_in(to, c.n);
+                        let side: Bool → Graph(facts()) = |b| Graph::tell(facts(), t, w.again, deep())(n, Ty::bit, (facts()).exactly(Ty::bit, b))(G);
+                        append(say.stretch(G, s.ending([n]), Some(n)), append(yes(Plan::first(plan), to, side(true), no_stretch()), no(Plan::second(plan), to, side(false), no_stretch())))
                     },
-                    block(_, _, vs, _, _) with (first, then) => |to, G, made| {
+                    block(_, _, vs, _, _) with (first, then) => |plan, to, G, s| {
                         let inner = comes_in(vs, to, G);
-                        append(first(to, G, made), then(inner.fst, inner.snd, Nil))
+                        append(first(Plan::first(plan), to, G, s), then(Plan::second(plan), inner.fst, inner.snd, no_stretch()))
                     },
-                    repeat(_, us, vs, _, body) with (rest) => |to, G, made| {
+                    repeat(_, us, vs, start, body) with (rest) => |plan, to, G, s| {
                         let inner = comes_in(vs, to, G);
-                        append(about(names, t, G, made), append(stays(names, t, w.make, (same_each_round(_, us, vs, body)).found)(us, to, G), rest(inner.fst, inner.snd, Nil)))
+                        let a = say.around(us, vs, (same_each_round(_, us, vs, body)).found, plan, to, G, inner);
+                        append(say.stretch(G, s.ending(args(vs, us, to)(start)), None), append(a.fst, rest(Plan::first(plan), inner.fst, a.snd, no_stretch())))
                     },
-                    call(_, _, _, _, _) => |_, G, made| about(names, t, G, made)
+                    call(_, us, f, xs, _) => |_, to, G, s| say.stretch(G, s.ending(args(f.params, us, to)(xs)), None)
                 }
             }
 
@@ -408,11 +448,11 @@ namespace Native {
             // its parameters.
             fn lines(rules: Rules(), names: List<Text()>, x: Part) → List<Text()> {
                 let t = usual_tools(rules);
+                let w = worker(facts(), t, steps_deep());
                 let start = comes_in(x.f.params, Table::empty(), Graph::empty(facts()));
-                once(in_code(names, t, worker(facts(), t, steps_deep()), _, _, thinned(true, _, _, rounds_done(facts(), t, usual_rounds, x.f.ways, x.f.params)(x.code)))(start.fst, start.snd, Nil))
+                let say = Say::mk(|G, s, _| about(names, t, G, s.made), |us, _, found, _, to, G, inner| (stays(names, t, w.make, found)(us, to, G), inner.snd));
+                once(in_code(say, t, w, _, _, thinned(true, _, _, rounds_done(facts(), t, usual_rounds, x.f.ways, x.f.params)(x.code)))(Plan::simple, start.fst, start.snd, no_stretch()))
             }
-
-            fn report(rules: Rules(), names: List<Text()>, x: Part) → Text() { joined(map(lines(rules, names, x), |line| append(line, b"\n"))) }
         }
     }
 }
