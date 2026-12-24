@@ -10,6 +10,7 @@ export import self::analysis::closed_interval;
 export import self::analysis::real::log;
 export import self::analysis::real::log_law;
 export import self::analysis::calculus;
+export import self::analysis::functions;
 
 // Exercise completeness and uniqueness on a constant sequence.
 theorem CReal::const_cauchy(x: CReal): CReal::CauchySeq(λ _ => x) { λ k => ⟨0, λ m n hm hn => self_near(x, inv_pow2(k), inv_pow2_nonneg(k))⟩ }
