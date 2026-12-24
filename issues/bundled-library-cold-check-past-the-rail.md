@@ -1,10 +1,10 @@
 ---
 title: One inline-composed theorem made the bundled library's cold check pass the suite's rail, and nothing said so
-status: open
+status: closed
 labels: [native,performance,proofs,testing]
 area: heather-in-heather
 created: 2026-11-12
-updated: 2026-11-12
+updated: 2026-12-24
 ---
 
 `scripts/test --pr` stopped in its warm-up on 2026-11-12, before any test ran: `native::tests::the_bundled_library_checks` (the bundled proof library checked in one process of the test binary, under the suite's 6 GiB address-space rail) died with `memory allocation of … bytes failed` in the kernel's typing memo. The round had edited `crates/syntax`, so no image of the bundled library was this build's and the library was checked cold. The rounds before it had edited only `lib/`, and replayed.
@@ -26,3 +26,7 @@ One theorem. `function_ir_lower_calls::function_runs` (a compiled function's who
 - **The rail is on address space and the allocator reserves by the gibibyte**, so a process near the rail fails or passes by arena, not by use. Recorded here; not to be changed for this.
 
 Related: [[native-certificate-whole-program-evaluations]], [[runtime-generator-link-cost]].
+
+## Log
+
+- 2026-12-24: Closed: done. Its proof is deleted; what was left, seeing one declaration's growth, is built. perf/README.md: scripts/perf diff shows which modules and declarations moved since master, scripts/perf why explains one. That nobody is told by itself is perf-tracking-consistent-environment

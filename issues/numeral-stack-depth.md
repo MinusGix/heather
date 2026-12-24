@@ -1,10 +1,10 @@
 ---
 title: "~47 KB of stack per `Succ` level caps numerals at ~150"
-status: open
+status: closed
 labels: [elaboration, kernel, tooling]
 area: kernel
 created: 2026-07-27
-updated: 2026-07-28
+updated: 2026-12-24
 ---
 
 A numeral lowers to `Succ^n(Zero)` (`lib.rs`, `ExprKind::Num`), and something
@@ -78,3 +78,4 @@ spines arise from ordinary recursion too, not only from literals.
   latent limit, not a live breakage, and no test is near the bound.
 - 2026-07-28: MEASURED, by the new bench suite's stack probe ([[kernel-benchmarks]]; `scripts/bench --stack-only`, which bisects the deepest numeral that check_term survives on a thread of exactly 4 MiB). Kernel-only check walk over Succ^n Zero: 53.9 KiB/level in the dev profile (76 levels in 4 MiB) versus 2.9 KiB/level in release (1414 levels) -- an 18x frame-size difference. Two consequences for this issue. (1) The ~47 KB/level headline is a DEV-PROFILE figure, and it reproduces without the elaborator, so the fat frames are the kernel's own recursion compiled without optimization. (2) The limit binds where scripts/test runs (debug) and is ~18x weaker in a shipped checker, so "a table of constants in a generated IR" is a test-profile worry first. Whatever the fix, the probe is the before/after number, and it is baselined.
 - 2026-11-05: gardener: cites a file it shares with [[retire-braced-record-literal]] (`docs/language/surface-records.md`).
+- 2026-12-24: Closed: done. Numbers are a count and a rest; 2^65 as a literal and 2^65536 as a value check. Run on 2026-12-24; crates/k1-arena/src/nat.rs

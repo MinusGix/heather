@@ -1,10 +1,10 @@
 ---
 title: Define reusable explicit binary wire-encoding contracts
-status: open
+status: closed
 labels: [library,serialization,proofs]
 area: heather-in-heather
 created: 2026-09-07
-updated: 2026-09-07
+updated: 2026-12-24
 ---
 
 ## Scope
@@ -29,3 +29,7 @@ implicit promise that every Heather type has a meaningful binary layout.
 
 - [[elf64-structured-image]] owns the ELF schema and profile constraints.
 - [[derive-binary-encoding]] owns optional instance synthesis from record fields.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[codec-round-trips]]. The contract for writing records as bytes is the same need

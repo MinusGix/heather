@@ -1,11 +1,11 @@
 ---
 title: A found proof does not read a test over a word bound by let to a read of an array field
-status: open
+status: closed
 labels: [native,runtime-fn,tactics]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-11-25
-updated: 2026-11-25
+updated: 2026-12-24
 ---
 
 Met writing `Arena::push_fit` ([[bv-omega-fits-through-wrapping-sum]]): in a `runtime fn` of `Arena`, a call with found proofs over words bound by `let` to reads of the heap fails, even for a proof the code's own test gives.
@@ -26,3 +26,7 @@ The default runs in the caller's hygienic context (`Cx::hygienic`, `__caller_` n
 ## Wanted
 
 A test over a let-bound word reads as a fact about the word a tactic can name: either the fact is stated over the `let`'s name, or a read's found proof spells (its source was `bv_omega`, and a proof term's spelling as the tactic that wrote it is what a re-elaboration would do). Then `store_item` folds back into a `push_fit` that reads the header itself.
+
+## Log
+
+- 2026-12-24: Closed: done. A bound is found through a let that names a read. lib/native/examples/buffers.hthr; tried `let a = xs[i]; let b = a; if b == 3 { xs[i] }`

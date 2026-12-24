@@ -1,11 +1,11 @@
 ---
 title: Two writes of one register are not the one write: make the register file canonical
-status: open
+status: closed
 labels: [native,x86,proofs]
 area: heather-in-heather
 milestone: [nh-procedures]
 created: 2026-11-11
-updated: 2026-11-11
+updated: 2026-12-24
 ---
 
 `Gprs` is a function from registers to words and `write_gpr` wraps it in
@@ -81,3 +81,4 @@ register file is stated by conversion.
   `rbx_file`/`rbx_known_file` are deleted: `Held` after a write of RBX is
   `Held` before it by conversion, and a read of another register cites
   `read_gpr_other`. Left: `GprsAgree` in `function_ir_lower.hthr`.
+- 2026-12-24: Closed: done. The registers are a record now, and the frame's proofs go by register number. lib/x86/Thread/View.hthr and lib/native/machine/frame.hthr; slots are reached from the stack pointer, so no scratch register is written

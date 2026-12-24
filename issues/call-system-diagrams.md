@@ -1,39 +1,38 @@
 ---
-title: Carry call-system claims through simulation diagrams
+title: Compare two programs that make system calls, step by step
 status: open
 labels: [relation,semantics,itree]
 area: mathematics
-milestone: [hih-passes]
+milestone: [nc-programs]
 created: 2026-11-10
-updated: 2026-11-10
+updated: 2026-12-24
 ---
 
-`lib/std/itree/call_system.hthr` reads processes and trees as call systems
-(`CallSystem::Holds` over itree traces, runs and claims as two answer
-transformers, `CallSystem::determined`, `CallSystem::Refines`), and
-`lib/std/relation/labelled_transition.hthr` has trace-keeping diagrams
-for systems with plain labels. A compiler pass over a calling program
-(a `runtime fn` with `Io`, FunctionIR with `Invoke`) needs the two
-together: a diagram between call systems that keeps what a trace says.
+A program that asks the outside world for things ("write these bytes", "read up to
+512") can be described by what it does for every possible answer.
+`lib/std/codata/itree/call_system.hthr` has that: a `CallSystem`, `Holds` (every
+run of it satisfies a claim), `Refines`, and `refines_trans`.
 
-## Scope
+To prove that a compiled program does what the source says, one compares two
+such systems step by step. For systems without answers the library has the
+theorems (the diagrams that keep the trace, in
+`lib/std/core/relation/labelled.hthr`). For systems with calls and answers it has
+none.
 
-- A star diagram between call systems: silent steps as in
-  `transition.hthr`, stop states matched to stop states, returns and asks
-  read alike, and an answered call's resumptions matched (every target
-  resumption for a claim, some for a run).
-- `Holds` carried through it: a claim of the source's trace from a matched
-  state is one of the target's, so `Refines` composes with a pass.
-- The flat view: a call system's run as a labelled system over
-  `Option<Σ c, Resp(c)>`-style labels, so `TraceStarDiagram` applies where
-  the answer transformer is a relation.
+## What is needed
 
-## Done when
+- A diagram between two call systems: silent steps may take any number of
+  steps on the other side, an ending is matched by an ending, a call by the
+  same call, and then every answer leads to related states again.
+- The theorem that `Holds` goes from the source to the target through it, and so
+  `Refines`.
+- A way to see a call system as a labelled system (the label is the call with
+  its answer), so that the existing diagrams apply where that is enough.
 
-A pass proved as a call-system diagram turns `Sim(io, t, s)`-shaped claims
-of its source into claims of its target, with a probe at a small system.
+## When
 
-## What it assumes from elsewhere
+With the first compiled programs that make system calls
+([[static-linux-programs]]). Until then a small example with two hand-written
+systems is enough to test the statements.
 
-- **[[labelled-transition-systems]]** owns the call/answer layer and the
-  flat kit.
+The text before the move to K1: `git show legacy-final-2026-12:issues/call-system-diagrams.md`.

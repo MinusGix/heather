@@ -52,9 +52,9 @@ When a thread finishes, the next one in this list starts that isn't waiting for 
 | | Work | Waits for |
 | --- | --- | --- |
 | 145 | ARM: the model, and the view of one thread | calls in `lib/native/machine` |
-| 146 | Several threads: whoever holds a lock can reason as if alone | Minus's answers on the ownership design |
-| 147 | `exp`, `log`, `sin`, `cos` and `sqrt` on the reals again | the third step of the notation |
-| 148 | The lost proofs about trees, maps, heaps and union-find | the list of what was lost |
+| 146 | Several threads: whoever holds a lock can reason as if alone | the ownership design |
+| 147 | The reals as an ordered field, then `sqrt`, `exp`, `log`, `sin` and `cos` again | nothing, its brief is written |
+| 148 | The [lost proofs](issue-review-2026-12.md#the-library-cut-into-folders) about trees, maps, heaps and union-find | question 61 in [questions.md](../questions.md) |
 | 149 | Tactics written in Heather | the design waits for nothing, building it for the editor |
 
 A library thread first finishes one file for Minus to read. The others are written like it.

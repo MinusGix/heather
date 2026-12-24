@@ -1,37 +1,34 @@
 ---
-title: "Functional record update `r with { ... }` across changed value parameters"
+title: Update a record of facts when the state it speaks of has changed
 status: open
-labels: [surface-syntax,frontend,ergonomics]
+labels: [surface-syntax, frontend, ergonomics, lost-in-cutover]
 area: language
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-24
+milestone: [lang-proof-modularity]
 ---
 
-`s with { f = v, ... }` ([[record-update-syntax]],
-`docs/language/surface-records.md` §6.2) copies unwritten fields of `s` when
-rebuilding a record of the **same** type.
+A record of facts about a state, with the state as a parameter, is how invariants are written. After a step the state is new, most facts are as before, and one or two need a new proof:
 
-In invariant-preservation proofs (e.g. `InvAt(tys, strs, h0, act, vs0, ds0, s, e, m, obj_ref)` in `lib/lang/ownership/sound_*.hthr`), every state
-transition produces a record with the **same** constructor (`InvAt`) at new
-index arguments (`s1, e1, m1`), where 10–15 of the ~23 fields do not mention
-the changed indices at all (`act_h0`, `h_frame`, `h_kept`, `act_apart`,
-`h_lent_fits`, `m_na`, `m_nd`, `obj_plain_arg`, `obj_own_whole`, `cell_plain`,
-`cell_hold`). Today every transition must re-list all 23 fields by hand.
+```heather
+record Inv(n: Nat, s: Nat) { small: s <= 10, pos: 0 <= n, sum: s <= n + s }
+theorem step(n, s: Nat, i: Inv(n, s)): Inv(n + 1, s) { i with { pos = by omega, sum = by omega } }
+```
 
-## Wanted
+    type mismatch
+    expected: Inv(n + 1, s)
+       found: Inv(n, s)
 
-Allow `r with { f = v, ... }` in checking position against the same record at
-different type/value parameters `Rec(p1', ..., pk')` whenever every omitted
-field `g` of `r` already checks at the target's instantiated type for `g` (and
-refuse with the usual field-level mismatch on any omitted field whose type
-changed).
+`small` doesn't mention `n`, so it could be copied. Today every field has to be written: `Inv::mk(i.small, by omega, by omega)`. The old checker accepted this form. Its proofs about ownership had records with 23 such fields, of which a step left 10 to 15 alone.
 
-Related: [[record-update-syntax]], [[surface-records]],
-[[retire-braced-record-literal]].
+`i with { … }` works when the type stays the same.
+
+## What should happen
+
+When the expected type is the same record at other parameters, a field that isn't written is copied if its old type is also its new one. If it isn't, the message names the field and both types. With `i with { …, .. := by omega }` a tactic gives the fields that can't be copied.
 
 ## Done when
 
-In checking position at `R(x2)`, `r0 with { changed = pf }` (where `r0 : R(x1)`)
-copies every omitted field of `r0` whose type in `R(x1)` converts to its type
-in `R(x2)`, and rejects omitted fields whose types do not convert with a clear
-diagnostic naming the field.
+`step` checks, and leaving out `sum` gives a message about `sum`.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/record-update-indexed-records.md`.

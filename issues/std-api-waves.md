@@ -1,10 +1,10 @@
 ---
 title: "Meta: the std API waves for Nat, List and Int"
-status: open
+status: closed
 labels: [stdlib,meta,design]
 area: mathematics
 created: 2026-08-16
-updated: 2026-11-08
+updated: 2026-12-24
 ---
 
 Organizing issue for a deliberate **library** push rather than a feature push
@@ -155,3 +155,4 @@ The datum for the ranking function: the feature the library ranked was not the f
   not wait for either.
 - 2026-11-05: gardener: cites a file it shares with [[decidable-relations-and-comparison]] (`docs/language/classes/decide-class-design.md`); [[prelude-clone-cost-grew]] (`lib/std/core/logic.hthr`); [[traits]] (`lib/lang/list_algos.hthr`).
 - 2026-11-08: Stdlib awkwardness survey (docs/surveys/stdlib-math-awkwardness-survey.md §9): symmetric case splits want `Nat::wlog_le`/`Int::wlog_le` in the API; filed as [[wlog-symmetric-cases]].
+- 2026-12-24: Closed: done. All waves landed; the last two rows, permutations and folds, are in the library too. lib/std/core/perm.hthr, perm_iff_occurrences; lib/std/data/list/list.hthr, list_fold_fusion; lib/std/num/int.hthr

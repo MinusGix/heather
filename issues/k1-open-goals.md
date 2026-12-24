@@ -1,11 +1,11 @@
 ---
 title: Name a goal and fill it later
 status: open
-labels: [k1,elaborator,proofs]
+labels: [k1, elaborator, proofs, lost-in-cutover]
 area: language
 milestone: [none]
 created: 2026-12-22
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 - [x] `?name` as an argument, with its proof later in the block: `f(?h); ?h := p;`.

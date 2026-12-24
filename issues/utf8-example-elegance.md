@@ -1,10 +1,10 @@
 ---
 title: The UTF-8 example reads as logic, not plumbing
-status: open
+status: closed
 labels: [examples,tactics,library,language]
 area: tactics
 created: 2026-11-18
-updated: 2026-11-18
+updated: 2026-12-24
 ---
 
 After PR #787 (`examples/utf8/utf8_check.hthr`, 856 → 448 lines), Minus's
@@ -116,3 +116,4 @@ classify a lead byte separately).
   classification shared with the decoder (today the decoder's
   `class_of` and the table each test the lead byte), `↔` statements, and
   the result as `Result<(), Utf8Error { valid_up_to }>`.
+- 2026-12-24: Closed: merged into [[utf8-check-and-edit-distance]]. The example no longer checks and will be written anew there; the wishes for its text go along.

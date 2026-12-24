@@ -1,11 +1,11 @@
 ---
 title: The heather binary links the assembly it generates: a broken generated file cannot be regenerated
-status: open
+status: closed
 labels: [native,tooling,dx]
 area: heather-in-heather
 milestone: [self-lexer]
 created: 2026-11-12
-updated: 2026-11-12
+updated: 2026-12-24
 ---
 
 Since `HEATHER_LEXER=linked` (PR #551) the `heather` binary links `crates/linked` on x86-64 Linux, and `crates/linked/generated/*.s` is written by that binary (`scripts/linked`). A generated file that does not define the symbols `crates/linked/src` declares therefore stops the binary from linking, and the binary is what would regenerate it.
@@ -25,3 +25,7 @@ Recommended: 1 now, 2 when a second linked component the binary itself uses arri
 ## Done when
 
 A merge conflict in `crates/linked/generated/` has a written recovery that the failing command points at, or the binary that regenerates the files does not need them.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[self-hosted-compiler]]. The generated scanner is gone, but a compiler that builds itself meets this again

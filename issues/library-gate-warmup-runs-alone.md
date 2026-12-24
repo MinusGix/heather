@@ -1,10 +1,10 @@
 ---
 title: Run the library gate once, beside the targets that do not read its store
-status: open
+status: closed
 labels: [testing, performance, images]
 area: infrastructure
 created: 2026-10-30
-updated: 2026-10-30
+updated: 2026-12-24
 ---
 
 The 2026-10-30 fresh-box profile of an unfiltered `scripts/test` (master
@@ -88,3 +88,4 @@ reuse of an earlier one.
   (303 s), so the chain is the next lever.
 - 2026-10-30: The world chain is gone ([[module-dag-build]], `docs/infrastructure/module-dag-design.md`): images are keyed by import closures, so the children build independent modules in parallel; cold gate wall drops by about half, peak memory rises by about a third.
 - 2026-11-05: gardener: cites a file it shares with [[early-cutoff-registry-and-order-granularity]] (`docs/archive/library-world-design.md`).
+- 2026-12-24: Closed: done. The library is checked while the tests are built, on all cores. scripts/test starts the library check beside the cargo build; crates/k1-modules/src/schedule.rs; perf/history.jsonl: std cold in 3.4 s

@@ -1,10 +1,10 @@
 ---
 title: Decide denotational equivalence of differently shaped context programs
-status: open
+status: closed
 labels: [kernel,conversion,performance,representation,research]
 area: kernel
 created: 2026-09-01
-updated: 2026-09-01
+updated: 2026-12-24
 ---
 
 `ContextProgram<C>` is a straight-line program for a sequence of one-hole
@@ -55,3 +55,7 @@ synchronous folds and conversion both need to resume at the unmatched tails.
   producers, and structurally recognized consumers. This issue owns only
   completeness across different compressed spellings of the same context
   sequence.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. Repeated constructors as programs are gone: a number is a count and a rest, and two of them compare directly. crates/k1-arena/src/nat.rs, docs/kernel/k1-fast-kernel-design.md §4

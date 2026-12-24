@@ -1,10 +1,10 @@
 ---
 title: A match silently loses its motive when the goal's stuck head is slow to spell
-status: open
+status: closed
 labels: [elaborator,diagnostics]
 area: language
 created: 2026-11-10
-updated: 2026-11-10
+updated: 2026-12-24
 ---
 
 A `match` on a scrutinee that occurs in the goal gets its motive by
@@ -38,3 +38,7 @@ The motive is written out there now.
 A proof whose motive is lost to the spelling budget is told so at the
 `match`, with a test that reproduces it by a goal whose stuck head takes
 more than the budget to spell.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. The result type of a `match` is taken from the goal as a term, not written out and read again. crates/elab-v2-arena/src/nominal.rs; docs/elaborator/small-elaborator-design.md §5 has printing apart from this

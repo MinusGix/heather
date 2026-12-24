@@ -1,11 +1,11 @@
 ---
 title: Infer cong's function by anti-unification, in a goal-solver metaprogram
-status: open
+status: closed
 labels: [frontend,elaboration,metaprogramming,design]
 area: tactics
 milestone: [tac-general]
 created: 2026-07-27
-updated: 2026-10-27
+updated: 2026-12-24
 ---
 
 A general `cong` cannot have its function argument implicit today, so the
@@ -225,3 +225,4 @@ Decisions:
   wall. The successful site now dogfoods `cong(mul_one(a))`; the other four
   retain `cong_int` and their explicit contexts.
 - 2026-10-27: Customer filed 2026-10-27: [[monotonicity-tactic]] (gcongr) finds the shared pattern of an inequality's two sides by this anti-unification.
+- 2026-12-24: Closed: done. The function no longer has to be written: rw(h), grind and ground find it. crates/k1-tactics/src/rw.rs; I ran: f(a) = f(b) { by rw(h) } and f(a, c) = f(b, d) { by grind } from a = b, c = d, both check

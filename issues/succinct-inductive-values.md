@@ -1,10 +1,10 @@
 ---
 title: Represent repeated inductive construction as saturated shared programs
-status: open
+status: closed
 labels: [kernel, inductives, conversion, performance, representation]
 area: kernel
 created: 2026-08-28
-updated: 2026-09-09
+updated: 2026-12-24
 ---
 
 Large canonical inductive values need not be materialized as one native node
@@ -187,3 +187,4 @@ special-case generated constructor names.
   followed by the general Omega binary's kill. They reproduce without this
   working tree and are reopened under [[omega-div-mod-expansion]]; x86,
   BitVec, IR, certgen, and every kernel target passed in the same run.
+- 2026-12-24: Closed: done. Numbers are stored as a count and a rest, the use that had a customer; a list of 10,000 equal elements compares at once without it. Run on 2026-12-24: x + 2^64 against 2^64 - 1 + (1 + x), and size(rep(10000)); crates/k1-arena/src/nat.rs

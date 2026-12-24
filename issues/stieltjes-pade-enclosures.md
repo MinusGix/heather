@@ -4,7 +4,7 @@ status: open
 labels: [mathematics,analysis,reals,intervals]
 area: mathematics
 created: 2026-10-27
-updated: 2026-10-27
+updated: 2026-12-24
 ---
 
 `docs/library/analysis-foundations-design.md` §3.8: the first divergent series
@@ -26,7 +26,7 @@ Scope:
   missing;
 - the result as an instance of [[summation-methods]] on Stieltjes series
   (regular, and linear on the class), with an `Enclosed` leaf so that
-  `by intervals()` reads `E(1/10)`;
+  the interval tactic reads `E(1/10)` when it is back ([[interval-log-and-reduction]]);
 - probes: an enclosure of `E(1/10)` and `E(1)`, and the asymptotic
   reading (optimal truncation near `n ≈ 1/x` against the enclosure).
 
@@ -37,3 +37,5 @@ is [[borel-laplace-summation]]'s.
 - **[[formal-power-series]]**: definitions by ODE.
 - **[[summation-methods]]**: the interface.
 - **[[interval-creal-enclosures]]**: the enclosure checker.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/stieltjes-pade-enclosures.md`.

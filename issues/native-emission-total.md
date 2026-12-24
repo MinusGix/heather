@@ -1,12 +1,12 @@
 ---
 title: "Emission takes its checks' proofs and returns code, not an Option of it"
-status: open
+status: closed
 thread: Make compiler correctness proofs elegant
 labels: [native,design,proofs]
 area: heather-in-heather
 milestone: [hih-program-logic]
 created: 2026-11-17
-updated: 2026-11-17
+updated: 2026-12-24
 ---
 
 `Stmt::emits` returns `Option<Compiled>`, and it is `None` only where a
@@ -47,3 +47,4 @@ whole compile.
 ## Log
 
 - 2026-11-17: filed from Minus's review of `lib/native/native_compile*.hthr` (`docs/library/program-and-proof-style.md`).
+- 2026-12-24: Closed: merged into [[function-ir-branch-arms-meet-by-placement]]. The wish that emission can't fail is the theorem of that issue

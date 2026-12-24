@@ -1,10 +1,10 @@
 ---
 title: A one-command frame-pointer build and module-scoped perf attach
-status: open
+status: closed
 labels: [tooling,performance,kernel,elaboration]
 area: infrastructure
 created: 2026-09-06
-updated: 2026-09-06
+updated: 2026-12-24
 ---
 
 The 2026-09-06 x86 kernel round ([[function-ir-x86-proof-scaling]]) got its
@@ -53,3 +53,4 @@ attribution from two improvised pieces that are worth keeping as tooling:
 - 2026-09-06: Site columns landed (2026-09-06): each bucket's excerpt now opens with `site:` — the checker's own stack of term variants, innermost first (`Tc::diag_stack`, pushed by `tm_check`/`tm_infer`, popped by a frame guard) — then `term:` (the innermost compared term, budget-bounded `Debug`) and the elaborator frames of a backtrace (`kernel_check_term ← check_decl …`), which name the emission site behind the annotation. Per-gate state on `Tc`, not global or thread-local; compiled in only with `value-metrics`; the backtrace is captured once per bucket. On the five-node module the `Id`/`Id` row reads `site: Refl`, term `refl(…)`, frames `check_decl` — [[conv-miss-residual-rows]]'s first row, without a temporary patch.
 - 2026-09-06: 2026-09-06: `scripts/measure-x86-conv-miss` now also prints the emission walker's findings beside the sampler table (`mixed ALU emission slot …` lines, deduplicated by slot and depth; [[emission-spelling-chokepoint]]): a sampler row and a walker finding are the same disagreement seen from the two ends. The walk is enabled by the same `HEATHER_FUNCTION_IR_X86_VALUE_METRICS` switch and costs one frontend traversal per declaration, so the script's frontend number is not clean; kernel time is unaffected.
 - 2026-11-05: gardener: cites a file it shares with [[suite-tests-reelaborate-library-modules]] (`crates/elab/tests/function_ir_x86.rs`).
+- 2026-12-24: Closed: done. One command builds with frame pointers and shows the Rust functions. perf/README.md: scripts/perf functions NAME and scripts/perf functions --of FUNCTION, implemented in scripts/perf

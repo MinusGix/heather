@@ -1,10 +1,10 @@
 ---
 title: bv_omega costs several times the hand proofs it replaces
-status: open
+status: closed
 labels: [performance,proofs,bitvec,omega]
 area: tactics
 created: 2026-09-26
-updated: 2026-10-21
+updated: 2026-12-24
 ---
 
 `bv_omega` checks the word facts of `lib/decimal_line.hthr`, but it costs
@@ -374,3 +374,4 @@ theorem bv_place_step(s: BitVec(64), r, h, c, w, q, rest: Nat,
   certificate generation and execution, including fragmented input and
   failed reads/writes. Both ran in the normal lane.
 - 2026-10-21: lib/decimal_line.hthr was burned in B1 ([[native-burn-process-stack]]); the measurement fixture perf/fixtures/bv_omega/bv_decimal_line.hthr is standalone and still reproduces this.
+- 2026-12-24: Closed: merged into [[omega-performance-telemetry]]. bv_omega and its probe files are gone; its lessons and cases go into the cost issue.

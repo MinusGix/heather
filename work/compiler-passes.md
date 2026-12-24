@@ -1,19 +1,19 @@
 ---
 title: Try a different order of optimizations without editing Rust
-reviewed: 2026-12-17
-milestone: hih-passes
+reviewed: 2026-12-23
+milestone: nc-optimizer
 ---
 ## Done when
 You can swap two optimization passes in Heather and check both versions of the same program. If either version drops a check it still needs, Heather catches it.
 
 ## Evidence
-Heather checks the optimization steps for both solvers. One test deliberately breaks a loop and Heather points to the step that broke it. The command line tool still spells out each stage.
+The old optimizer is gone. In the new one, a pass is an ordinary Heather function whose result carries its proof, so a wrong pass doesn't check. `examples/compiler-sketch/sketch.hthr` has rules, facts and loops in that style. The real one is being built.
 
 ## Remaining
-Give the passes a common way to describe what changed. Try it on a loop that can skip a length check only when the caller has already checked the slice.
+Finish the optimizer's rules, facts and loops. Then try a different order on a loop that can skip a length check only when the caller has already checked the slice.
 
 ## Resume
-Run two legal orders through `crates/cli/src/owned/staged.rs` with a single replay driver. Keep an unconstrained caller as a negative control and corrupt a loop survivor.
+Another session works on the optimizer, so read its branch first. A piece that can be done beside it: in the sketch, swap two passes, compare the code they give for `sum`, and break one on purpose to see what the message says.
 
 ## Handoff
-See [[bytes-level-passes]], P and F in `docs/native/priorities.md`, `lib/native/bytes_level/bytes_level_replay.hthr` and `lib/native/bytes_level/bytes_level_specialize.hthr`.
+See [[bytes-level-passes]], §9 and part C of the [design](../docs/native/compiler-design.md) and `docs/native/optimizer-rules-design.md`. A caller without the length check stays as the example that must be refused.

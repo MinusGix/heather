@@ -1,11 +1,11 @@
 ---
 title: Ownership body meaning: a long-lived local sinks one deeper per binding
-status: open
+status: closed
 labels: [ownership,library,performance]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-11-25
-updated: 2026-11-25
+updated: 2026-12-24
 ---
 
 The body's environment (`lib/lang/ownership/body.hthr`, `Env`) holds the arguments by position and the locals newest-first (`Var { Arg(i), Loc(j) }`). A variable bound early and used late sinks one deeper with each binding after it, so the kernel's `Env::get` of it walks a list that grows with the body. An argument is reached in place; a local is not. This is filed, not fixed: the coordinating session decided not to build an indexed environment in the interfaces package (`docs/language/ownership-design.md` §22.2, "Variables are `Arg(i)` or `Loc(j)`").
@@ -48,3 +48,4 @@ The condition the decision set holds in the meantime: no theorem may reach the e
 
   Both indexed forms are linear up to the logarithm and cure this issue's row. The constant is the cost: a lookup level is a comparison, a halving and a subtraction on numerals (each O(1), about 40, 14 and 11 kernel steps), where a list cell is a few steps, so at a few hundred variables the indexed read costs more than the split's short walks to arguments and recent locals. An indexed environment also needs each read's atoms renumbered (a place's atoms name levels, and the decider reads indices from a `List<Ix>`), which added a further share on chain. What would change the answer: an indexed structure whose lookup step costs about one list cell, or bodies an order of magnitude longer.
 - 2026-11-25: Decided: `Arg`/`Loc` stays (the coordinating session's choice (b)); the two indexed prototypes are discarded, with nothing of them in the tree. **What would reopen this issue**: numeral arithmetic in the kernel becoming a few steps per comparison, halving and subtraction (then a lookup level costs about a list cell and an index wins at small sizes too); or real bodies in which a local outlives hundreds of bindings in straight-line code. Loops do not: a loop's state is its parameters, and the reflector passes anything long-lived into a loop as a parameter, which `Arg` reaches by position. So the split's blind spot is only a long straight-line body.
+- 2026-12-24: Closed: this can't come up any more. A lookup cost in the old checker's list of locals; values are numbered in a table now. docs/native/compiler-design.md §6: values are in a table

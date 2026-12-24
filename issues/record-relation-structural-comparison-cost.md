@@ -1,10 +1,10 @@
 ---
 title: Record-type relations compare structurally where a wrapper global compared by head: 6-24x kernel steps on calc_text's bodies
-status: open
+status: closed
 labels: [kernel,conversion,performance,records,representation]
 area: kernel
 created: 2026-09-24
-updated: 2026-09-24
+updated: 2026-12-24
 ---
 
 Replacing a spec-relation wrapper `fn GrammarSpec(…) -> Type { Grammar(…) }`
@@ -35,3 +35,7 @@ wrapper). The lever belongs to the kernel-side structural pass,
 [[elaborator-canonical-type-spelling]]: a record type former referenced by
 name, compared by head like a global, instead of its inline lowering. Not
 urgent at these sizes; it becomes urgent if a library relation takes this shape.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. Records are declared types now and compare by name, then argument by argument; two of 40 fields are refused at once. docs/kernel/k1-spec.md §3; run on 2026-12-24
