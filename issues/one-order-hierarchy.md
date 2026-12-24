@@ -41,8 +41,7 @@ class PartialOrder<A: Setoid> extends Preorder<A> {
 }
 
 // What `Order` is today, with `<`.
-class LinearOrder<A: Setoid> { … }
-inst fn LinearOrder::partial<A: LinearOrder> → PartialOrder<A> { … }
+class LinearOrder<A: Setoid> extends PartialOrder<A> { … }
 
 class Join<A: PartialOrder> { join as ⊔: A → A → A, le_join_left: …, le_join_right: …, join_le: … }
 class Meet<A: PartialOrder> { meet as ⊓: A → A → A, … }
@@ -55,7 +54,8 @@ Then `solve` asks for `<L: Preorder>` and a test of `<=`, and `flow` for `<L: Jo
 theorem solve_le<L: Preorder>({ f: L → L }, mono: Monotone(f), …)
 ```
 
-- `LinearOrder` gives a `PartialOrder` by an instance and doesn't extend it. So the instances of today's `Order` stay as they are, and nobody has to prove `le_refl` for `Nat` again.
+- `LinearOrder` extends `PartialOrder`. An instance would have been less work, but bounds only share what a class extends
+  ([[bounds-in-another-order-give-two-orders]]).
 - `Monotone(f)` asks for two preorders.
 - The classes by relation stay for relations that aren't *the* order of a type, such as `∣` on `ℕ` or an order turned around. They move into a namespace, `Relation::Preorder<A>(r)`, and
   an instance leads there from `<=`.
@@ -67,7 +67,7 @@ Minus agreed on 2026-12-24: "One hierarchy by type is good."
 
 ## How far it is
 
-- [x] `Preorder` and `PartialOrder` by type, in `lib/std/algebra/order.hthr`. Every `Order` gives a `PartialOrder`. Sets and multisets are partial orders.
+- [x] `Preorder` and `PartialOrder` by type, in `lib/std/algebra/order.hthr`. `Order` extends `PartialOrder`. Sets and multisets are partial orders.
 - [x] `JoinSemilattice`, `MeetSemilattice`, `OrderBottom` and `OrderTop` in `lib/std/order/semilattice.hthr`. `Domain` and `Joined` are gone. The names are longer than
   proposed above, because `Join` is a constructor in `lib/std/tactic/bv`.
 - [x] `settle` in `lib/std/order/fixpoint.hthr`, for every preorder that can be tested. `Fintype::settle_fixed` says how many steps are enough for a type with finitely many values.

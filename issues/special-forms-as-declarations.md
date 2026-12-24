@@ -54,3 +54,7 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/special-fo
 ## From merged issues
 
 - [[equality-orientation-ergonomics]]: Question 408 in `docs/questions.md`. A step further: where `b = a` is expected and `h: a = b` is given, the checker could turn it round by itself. Today that is a type mismatch, and `by grind` proves it. Only if the given direction does not fit and the other one does, and never silently inside `J`, where the direction means something.
+
+## Log
+
+- 2026-12-24: Minus agreed again on 2026-12-24 that only `h.symm` and `h.trans(g)` stay. How the eleven names of today get there is in [the spelling pass](../docs/library/spelling-pass.md#one-name-for-turning-and-joining-equations).

@@ -17,13 +17,16 @@ theorem b<L: DecideLe + JoinSemilattice>(x, y: L): …      // two
 In `b`, `DecideLe` comes first and needs a `Preorder`. No bound gives one, so the elaborator adds it. Then `JoinSemilattice` needs a `PartialOrder`, and it adds that too, with a `<=` of its own. `x <= y`
 now means one of them, and the laws of the other don't fit. The error would be a type mismatch between two things that look alike.
 
-This is from reading `with_needs` in `crates/elab-v2-arena/src/bounds.rs:124`, and hasn't been tried.
+## What was done
 
-## What to do
+Two things, on 2026-12-24:
 
-Before a need is added, look at the needs of the other bounds too. If one of them gives it, such as `PartialOrder` for `Preorder`, add that one.
+- **`with_needs`** in `crates/elab-v2-arena/src/bounds.rs` looks at all needs before it adds one. If one gives another, only the larger is added: `PartialOrder` and not `Preorder`. So the order
+  in which the bounds are written doesn't matter. `bounds_share_what_they_need_in_any_order` in `crates/elab-v2-arena/tests/data_programs.rs` tries five ways to write them.
+- **`Order` extends `PartialOrder`**, where an instance led from one to the other at first. Bounds only see what a class extends, so with an instance `<K: Compare + JoinSemilattice>` would have had two
+  `<=` still. The rule for the library: a class that has everything of another one *extends* it.
 
-If two bounds need classes where neither gives the other, and both extend a third, there is no right order. That should be an error that names both.
+Left open: two bounds that need classes where neither gives the other, but both have a `<=`. The nearest one wins without a word. That should be an error that names both.
 
 ## Done when
 

@@ -23,3 +23,7 @@ The same normal form would serve `AddCommMonoid`, and unions of finite sets, whe
 ## Done when
 
 `by ring` proves the theorem above for every `AddCommMonoid`, and `items_merge` uses it.
+
+## Log
+
+- 2026-12-24: The tactic that did this for the old classes, `abel` over `Algebra::AddCommMonoid`, was deleted on 2026-12-24 with those classes. The code is `git show 6657f5f9c:crates/elab-v2-arena/src/tactics/algebra.rs`, and the normal form it used is still in `crates/k1-tactics/src/abel.rs`.

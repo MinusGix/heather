@@ -69,6 +69,27 @@ which stay `==`. Two things came up:
   two is meant. There, change it and let the check decide: a statement where a `Bool`
   belongs is an error, and the other way round too.
 
+### One name for turning and joining equations
+
+Decided by Minus on 2026-12-24: `h.symm` and `h.trans(g)`, and no other names. Today there are eleven, with 13,689 uses in 617 files:
+
+| Today | Uses | Declared in |
+|---|---|---|
+| `flip(h)`, `chain(h, g)` | 3,565 and 5,693 | `std/core/loop.hthr`, and `chain` again in `std/crypto/sha2.hthr` |
+| `sym(a, b, h)`, `trans(a, b, c, h, g)` | 1,310 and 2,201 | `std/num/sub_repr.hthr` |
+| `path_sym`, `path_trans` | 155 and 320 | `std/sys/machine/path.hthr`, and with the points written in `std/category/groupoid.hthr` |
+| `int_flip`, `int_chain` | 165 and 242 | `std/num/int.hthr` |
+| `rel_symm`, `rel_comp_eq`, `data_sym` | 23, 4 and 11 | `std/core/relation/core.hthr`, `std/data/store/support.hthr` |
+
+`h.symm` for `=` isn't built ([[special-forms-as-declarations]]). It needs `Eq::symm` and `Eq::trans` in `std::core::logic`, with the points left out. Then there are two steps:
+
+1. **Every name becomes `Eq::symm(h)` or `Eq::trans(h, g)`.** That is safe: a call reads the goal as before. `rename` does `flip` and `chain`. For the others the script leaves out the points, which are the
+   first two or three arguments, and the declarations go. `same-terms` compares, since the terms unfold to the same.
+2. **`Eq::symm(h)` becomes `h.symm`,** where that checks. What is before the dot is read without the goal, so `f(_).symm` can fail where `Eq::symm(f(_))` works. So this needs the
+   checker: change all calls of a file, and put back the ones with an error. A `by …`, a `λ` or a `match` never goes before the dot.
+
+A name that a namespace declares for itself stays, such as `Eutt::trans`. `same_sym` and `same_trans` are about the `≈` of fractions, and go with [[rat-by-its-instance]].
+
 ### Not in the pass
 
 These change the terms, so the comparison has nothing to say about them, and each needs
