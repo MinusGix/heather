@@ -494,6 +494,37 @@ impl<'a> Printer<'a> {
 
     // Types and functions
 
+    /// `∀ i < n, P` and `∃ i < n, P`, also with `<=` and `∈`. In `body`, `Var(0)`
+    /// is the variable, or a proof of the test after it if it has one (`proof`).
+    fn each(&mut self, sign: &str, hint: Option<String>, ty: E, test: E, body: E, proof: bool) -> Option<String> {
+        // A function that gives a value isn't a statement about each `i`.
+        let mut end = body;
+        while let Pi(_, cod) = self.a.get(end) { end = cod; }
+        if self.full || matches!(self.a.get(end), Nat | Sort(_)) { return None }
+        let plain = self.test(test).unwrap_or(test);
+        let (op, x, bound) = if let (Global(f, _), args) = self.a.head_args(plain) && self.m.symbol_of(f) == Some(sets::MEMBER)
+            && let &[.., x, y] = &args[..] && self.signature(f)?.domains.len() == args.len()
+        {
+            if self.m.whole(f) == 0 { ("∈", y, x) } else { ("∈", x, y) }
+        } else {
+            let (op, args) = self.operation(test).filter(|(op, _)| matches!(*op, "<" | "<="))?;
+            // The number alone would say that the variable is a `ℕ`.
+            if self.a.get(ty) != Nat && self.is_number(args[1]) { return None }
+            (op, args[0], args[1])
+        };
+        if self.a.get(x) != Var(0) || self.mentions(bound, 0) { return None }
+        let start = self.scope.len();
+        let name = self.bind(hint, ty, true);
+        let bound = self.term(bound, COMPARE + 1, false);
+        let known = (proof && self.mentions(body, 0)).then(|| self.bind(None, test, true));
+        if proof && known.is_none() { self.scope.push("_".into()); }
+        let text = self.term(body, 0, false);
+        self.scope.truncate(start);
+        // Then the proof needs its name.
+        if let Some(h) = known && text.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == h) { return None }
+        Some(format!("{sign} {name} {op} {bound}, {text}"))
+    }
+
     fn arrow(&mut self, t: E, a: E, b: E) -> (u8, String) {
         if !self.mentions(b, 0) {
             if let (Id(carrier, x, y), Empty(0)) = (self.a.get(a), self.a.get(b)) { return self.equation(carrier, x, y, "!=") }
@@ -503,6 +534,7 @@ impl<'a> Printer<'a> {
             self.scope.pop();
             return (ARROW, format!("{left} -> {right}"));
         }
+        if let Pi(test, body) = self.a.get(b) && let Some(text) = self.each("∀", self.hint(t), a, test, body, true) { return (0, text) }
         let domain = self.term(a, 0, false);
         let name = self.bind(self.hint(t), a, true);
         let right = self.term(b, ARROW, false);
@@ -650,6 +682,8 @@ impl<'a> Printer<'a> {
                     return (own, format!("{p} {op} {q}"))
                 }
                 if let [ty, family] = args[..] && let Lam(_, body) = self.a.get(family) && self.is(id, "std::core::logic", "Exists") {
+                    if let (Global(and, _), parts) = self.a.head_args(body) && let [test, body] = parts[..] && self.m.library("std::core::logic", "And") == Some(and)
+                        && let Some(text) = self.each("∃", self.hint(family), ty, test, body, false) { return (0, text) }
                     let ty_text = self.term(ty, 0, false);
                     let used = self.mentions(body, 0);
                     let name = self.bind(self.hint(family), ty, used);

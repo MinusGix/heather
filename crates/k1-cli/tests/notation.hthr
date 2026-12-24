@@ -202,3 +202,14 @@ theorem list_total_one<K: CommRing>(x: K): list_total([x]) ≈ x {
     rw(list_total);
     K.zero_add(x)
 }
+
+struct Agree<K: OrderedField>(f, p: K → K, on: K → Sort := λ _ => Unit) {
+    at: ∀ x: K, on(x) → f(x) ≈ p(x)
+}
+
+// A struct with a default finds its type parameters as any other does.
+theorem Agree::whole<K: OrderedField>(f: K → K): Agree(f, f) { Agree { at: λ x _ => K.refl(f(x)) } }
+
+theorem Agree::part<K: OrderedField>(f: K → K): Agree(f, f, on = λ x => 0 < x) { Agree { at: λ x _ => K.refl(f(x)) } }
+
+theorem Agree::given<K: OrderedField>(f: K → K): Agree<K>(f, p = f) { Agree { at: λ x _ => K.refl(f(x)) } }

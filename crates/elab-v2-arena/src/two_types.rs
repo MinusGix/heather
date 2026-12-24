@@ -139,11 +139,28 @@ impl Elab<'_, '_> {
     /// The function at two values. What they are says what its other arguments
     /// are, or what is expected does.
     pub(super) fn multiplied(&mut self, id: u32, factors: [Factor; 2], at: [Index; 2], expected: Option<E>, d: usize) -> Result<(E, E)> {
+        let mut open = vec![];
+        let (f, ty) = self.applied_to(id, factors, at, |el, i, dom| {
+            let hole = el.a.fresh(el.ctx, dom)?;
+            open.push((i, hole, dom));
+            Ok(hole)
+        }, d)?;
+        if let Some(t) = expected { self.a.attempt(self.module, t, ty, true).map_err(|e| self.mismatch(e, t, ty))?; }
+        for (i, hole, dom) in open {
+            let dom = self.a.zonk(dom)?;
+            let x = self.check(i, dom, d)?;
+            self.a.attempt(self.module, hole, x, true)?;
+        }
+        Ok((self.a.zonk(f)?, self.a.zonk(ty)?))
+    }
+
+    /// The function at two values, where `open` says what stands for an expression
+    /// of a type for now.
+    pub(super) fn applied_to(&mut self, id: u32, factors: [Factor; 2], at: [Index; 2], mut open: impl FnMut(&mut Self, Index, E) -> Result<E>, d: usize) -> Result<(E, E)> {
         // Without hidden parameters, nothing is recorded.
         let modes = self.module.modes.get(&id).map_or(vec![Mode::Explicit; 2], |ps| ps.iter().map(|p| p.mode).collect());
         let (mut f, mut ty) = self.global(id, None)?;
         let mut factors = factors.into_iter().zip(at);
-        let mut open = vec![];
         for mode in modes {
             let pi = self.a.whnf(self.module, ty, d)?;
             let Pi(dom, rest) = self.a.get(pi) else { return Err("a function with two values".into()) };
@@ -155,23 +172,13 @@ impl Elab<'_, '_> {
                         self.a.attempt(self.module, dom, u, true).map_err(|e| self.mismatch(e, dom, u).at(self.ast[i].span))?;
                         x
                     }
-                    (Factor::Open(i), _) => {
-                        let x = self.a.fresh(self.ctx, dom)?;
-                        open.push((i, x, dom));
-                        x
-                    }
+                    (Factor::Open(i), _) => open(self, i, dom)?,
                 }
             };
             f = self.a.put(App(f, x))?;
             ty = self.a.sub(rest, x)?;
         }
-        if let Some(t) = expected { self.a.attempt(self.module, t, ty, true).map_err(|e| self.mismatch(e, t, ty))?; }
-        for (i, hole, dom) in open {
-            let dom = self.a.zonk(dom)?;
-            let x = self.check(i, dom, d)?;
-            self.a.attempt(self.module, hole, x, true)?;
-        }
-        Ok((self.a.zonk(f)?, self.a.zonk(ty)?))
+        Ok((f, ty))
     }
 }
 

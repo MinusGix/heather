@@ -158,6 +158,8 @@ impl Needs {
         for (op, class) in [("!", "Not"), ("&&", "And"), ("||", "Or"), ("<=", "Ord"), ("∧", "And"), ("∨", "Or"), ("↔", "Iff")] {
             if tokens.contains(op) { add(class); }
         }
+        // `∃ i < n, P` is `∃ i: _, i < n ∧ P`.
+        if ast.exprs.iter().any(|e| matches!(e.kind, s::Expr::Binary(s::Binary::Conj, ..))) { add("And"); }
         let known = |op: &&str| !view.designations(op).is_empty();
         let operators = tokens.iter().copied().filter(known).map(str::to_owned).collect();
         let declared = tokens.iter().flat_map(|token| Module::declared_rows(token)).filter(known).collect();

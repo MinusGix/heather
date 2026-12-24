@@ -169,6 +169,9 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
 - With `hf: Deriv(d, f, p)`, `hf.add(hg)` is `Deriv::add(hf, hg)`, also when `Deriv` only stands
   for a `∀` or an `∧`. The value before the dot fills the first parameter that is about `Deriv`.
   Leave `()` out when there is nothing in it: `hf.neg`.
+- `∀ i < n, P(i)` is `∀ i: ℕ, i < n → P(i)`, and `∃ i < n, P(i)` is `∃ i: ℕ, i < n ∧ P(i)`: the same terms, so a proof is `λ i inside => …` or `⟨i, inside, h⟩`. `<=` and
+  `∈` work too, as in `∀ x ∈ xs, P(x)`. The variable has the type of its bound, or of what is in the set. After `∀`, `P(i)` knows that `i` is inside, so `∀ i < len(xs), xs[i] = 0` finds
+  the proof for `xs[i]`. After `∃` it doesn't, since the second half of an `∧` can't use the first. Goals show both.
 - Where a proposition is expected, a test says that it is true: `h: g.edge(a, b)` is `h: g.edge(a, b) = true`, the same term, so `rw(h)` and `ground` work as before. Goals show it
   without `= true` too. The signs there are `∧`, `∨` and `¬`. `&&`, `||` and `!` are for tests, and refused in a statement.
 - `a ∈ s`, `a ∉ s`, `s ∪ t`, `s ∩ t`, `s ∖ t` and `s ⊆ t` are calls of the functions that the type of `s` declares for them, such as

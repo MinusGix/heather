@@ -107,7 +107,7 @@ pub(super) fn parts(ast: &s::Ast<'_>, i: Index, out: &mut Vec<Index>, stmts: &mu
             }
             out.extend(tail);
         }
-        X::Path(_) | X::Nat(_) | X::Str(_) | X::Hole(_) | X::InferredSort | X::Known(_) | X::Sort(_) => {}
+        X::Path(_) | X::Nat(_) | X::Str(_) | X::Hole(_) | X::InferredSort | X::Ranged(_) | X::Known(_) | X::Sort(_) => {}
     }
 }
 

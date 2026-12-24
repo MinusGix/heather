@@ -66,17 +66,12 @@ impl Elab<'_, '_> {
     }
 
     pub(super) fn of_sets(&mut self, sign: &'static str, a: Index, b: Index, expected: Option<E>, d: usize) -> Result<(E, E)> {
-        let mut found = self.module.with_sign(sign);
-        if found.is_empty() {
-            return Err(tactics::err(format!("`{sign}` has no meaning here: nothing that is imported declares it, as `fn name as {sign}(…)` would. `import std::finite;` has the one on finite sets")))
-        }
         if sign == MEMBER {
-            let (s, t) = self.typed(b, d)?;
-            self.keep_fitting_at(&mut found, two_types::Times::whole, t, d)?;
-            let f = self.only_meaning(sign, &found, t)?;
-            let order = |x, y| if f.whole() == 0 { [x, y] } else { [y, x] };
-            return self.multiplied(f.id, order(Factor::Value(s, t), Factor::Open(a)), if f.whole() == 0 { [b, a] } else { [a, b] }, None, d)
+            let (id, whole, s) = self.sign_of_member(b, d)?;
+            let order = |x, y| if whole == 0 { [x, y] } else { [y, x] };
+            return self.multiplied(id, order(s, Factor::Open(a)), if whole == 0 { [b, a] } else { [a, b] }, None, d)
         }
+        let mut found = self.meanings(sign)?;
         let at = [a, b];
         let open = at.map(|x| self.only_listed(x));
         if open == [true, true] {
@@ -95,6 +90,38 @@ impl Elab<'_, '_> {
         let mut values = at.map(Factor::Open);
         values[first] = Factor::Value(x, t);
         self.multiplied(id, values, at, None, d)
+    }
+
+    fn meanings(&self, sign: &str) -> Result<Vec<two_types::Times>> {
+        let found = self.module.with_sign(sign);
+        if found.is_empty() {
+            return Err(tactics::err(format!("`{sign}` has no meaning here: nothing that is imported declares it, as `fn name as {sign}(…)` would. `import std::finite;` has the one on finite sets")))
+        }
+        Ok(found)
+    }
+
+    /// The function that `x ∈ s` is a call of, which of its values `s` is, and `s`.
+    fn sign_of_member(&mut self, s: Index, d: usize) -> Result<(u32, usize, Factor)> {
+        let mut found = self.meanings(MEMBER)?;
+        let (x, t) = self.typed(s, d)?;
+        self.keep_fitting_at(&mut found, two_types::Times::whole, t, d)?;
+        let f = self.only_meaning(MEMBER, &found, t)?;
+        Ok((f.id, f.whole(), Factor::Value(x, t)))
+    }
+
+    /// What `i` is in `i < n` or in `i ∈ s`: a value like `n`, or one that `s` can have.
+    pub(super) fn ranged(&mut self, test: Index, d: usize) -> Result<E> {
+        let s = match &self.ast[test].kind {
+            X::Binary(_, _, n) => return Ok(self.typed(*n, d)?.1),
+            X::Call(_, args) => args[1].kind.value,
+            _ => return Err("the range of a bound variable".into()),
+        };
+        let (id, whole, value) = self.sign_of_member(s, d)?;
+        let mut of = None;
+        let values = if whole == 0 { [value, Factor::Open(s)] } else { [Factor::Open(s), value] };
+        // No type mentions the value itself, so anything can stand for it.
+        self.applied_to(id, values, [s, s], |_, _, dom| { of = Some(dom); Ok(E::NAT) }, d)?;
+        self.a.zonk(of.ok_or("a function with two values")?)
     }
 
     fn typed(&mut self, i: Index, d: usize) -> Result<(E, E)> {

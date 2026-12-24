@@ -2118,6 +2118,10 @@ impl<'a> Elab<'a, '_> {
             &X::Binary(op @ (Binary::Add | Binary::Sub | Binary::Mul | Binary::Div | Binary::Rem | Binary::Lt | Binary::Le
                 | Binary::Gt | Binary::Ge | Binary::Divides), a, b) => return self.arithmetic(op, a, b, None, d),
             &X::Binary(Binary::Compose, g, f) => return self.composed(g, f, d),
+            &X::Ranged(test) => {
+                let t = self.ranged(test, d)?;
+                (self.a.get(t), Sort(self.carrier_level(t, d)?))
+            }
             X::Binary(Binary::Ne, a, b) => {
                 let (eq, sort) = self.identity(None, *a, *b, d)?;
                 let empty = self.a.put(Empty(0))?;

@@ -62,7 +62,7 @@ impl<'a> From<&'a [Surface]> for Annotations<'a> {
                 Goal(id, _) | Decreasing(id, _) | Induction(id) | CodeBlock(id) |
                 CodeMatch(id) | Injection(id, _) | RestUpdate(id) | HaveParts(id) | WithinUntyped(id, _) |
                 QuestionHole(id) | OpenRange(id, _) | ArgumentMode(id) | AllGoals(id) |
-                View(id) | NamedResult(id, _) | Index(id) | Splice(id, _) | Range(id, _, _) | Over(id, _) | NotIn(id) => {
+                View(id) | NamedResult(id, _) | Index(id) | Splice(id, _) | Range(id, _, _) | Over(id, _) | Each(id, _) | NotIn(id) => {
                     a.extra.insert(id, entry);
                 }
                 Varies(id, n) => { a.varies.insert(id, n); }
@@ -620,6 +620,7 @@ impl<'a> Printer<'a> {
                 Hole(None) => self.text("_"),
                 Hole(Some(n)) => { self.text("?"); self.name(*n); }
                 InferredSort => self.text("Sort(_)"),
+                Ranged(_) => self.text("_"),
                 Known(_) => self.text("_"),
                 Sort(None) => self.text("Sort"),
                 Sort(Some(x)) => todo.extend([S("Sort("), E(*x), S(")")]),
@@ -653,7 +654,7 @@ impl<'a> Printer<'a> {
                 Try(x) => todo.extend([E(*x), S("?")]),
                 // Only desugared ∃ shares the domain ID with its lambda.
                 // Visiting both edges would double output at every nesting level.
-                Call(f, args) if let [arg] = args.as_slice()
+                Call(f, args) if !self.notes.extra.contains_key(&id) && let [arg] = args.as_slice()
                     && let Generic(head, types, false) = &self.ast[*f].kind
                     && let [domain] = types.as_slice()
                     && let Lambda(params, body) = &self.ast[arg.kind.value].kind
@@ -696,6 +697,18 @@ impl<'a> Printer<'a> {
                         Surface::Splice(_, true) => todo.extend([S("${"), first, S("}")]),
                         Surface::Splice(_, false) => todo.extend([S("$"), first]),
                         Surface::Index(_) => todo.extend([first, S("["), E(args[1].kind.value), S("]")]),
+                        Surface::Each(_, all) => {
+                            let Lambda(_, inner) = &self.ast[args[0].kind.value].kind else { unreachable!() };
+                            let (test, body) = match &self.ast[*inner].kind {
+                                Binary(_, test, body) => (*test, *body),
+                                Call(_, family) => {
+                                    let Lambda(params, body) = &self.ast[family[0].kind.value].kind else { unreachable!() };
+                                    (params[0].kind.ty, *body)
+                                }
+                                _ => unreachable!(),
+                            };
+                            todo.extend([S(if *all { "∀ " } else { "∃ " }), E(test), S(", "), E(body)]);
+                        }
                         Surface::Over(_, op) => {
                             let Project(from, _) = &self.ast[*f].kind else { unreachable!() };
                             let Lambda(params, body) = &self.ast[args[0].kind.value].kind else { unreachable!() };

@@ -293,6 +293,25 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
     }
 
     /// The variables of `∀ x, y: A, P`, up to the comma before `P`.
+    /// `i < n,`, `i <= n,` or `x ∈ s,` after `∀` or `∃`, as its name and the test.
+    fn ranged(&mut self) -> Parsed<Option<(Name, ExprId)>> {
+        let next = TokId(self.pos.0 + 1);
+        let member = &self.source[self.ast[next].span] == "∈";
+        if self.kind() != Ident || !(member || matches!(self.ast[next].kind, Lt | Le)) { return Ok(None) }
+        let name = self.name()?;
+        let sign = self.bump();
+        let x = self.push(name.span.start, Expr::Path(vec![name]));
+        let bound = self.expr()?;
+        let test = if member {
+            let f = self.head(sign.span, "∈");
+            self.call(name.span.start, f, &[x, bound])
+        } else {
+            self.push(name.span.start, Expr::Binary(if sign.kind == Le { Binary::Le } else { Binary::Lt }, x, bound))
+        };
+        self.need(Comma, ", after the range of the bound variable")?;
+        Ok(Some((name, test)))
+    }
+
     fn quantified(&mut self, colon: &'static str) -> Parsed<Vec<Node<Param>>> {
         let leading = self.leading.is_some_and(|t| t.0 + 1 == self.pos.0);
         if leading && self.eat(LBrace) {
@@ -306,6 +325,9 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
         }
         let mut names = vec![self.name()?];
         while self.eat(Comma) { names.push(self.name()?); }
+        if names.len() > 1 && (matches!(self.kind(), Lt | Le) || &self.source[self.ast[self.pos].span] == "∈") {
+            return self.error("`:`, or one name before the range, as in `∀ i < n, ∀ j < n, …`")
+        }
         self.need(Colon, colon)?;
         let ty = self.type_expr()?;
         let params = names.into_iter().map(|name| self.node(name.span.start, Param {
@@ -1081,6 +1103,8 @@ enum Frame {
     Range(Name, Name, ExprId, bool),
     /// The sign, the name, and what its values are from.
     Over(Name, Name, ExprId),
+    /// `∀ i < n,` or `∃ i < n,`: the sign, the name and `i < n`.
+    Each(Span, bool, Name, ExprId),
     Prefix(u32, Unary),
     Pull(ExprId),
     Action(u32),
@@ -1538,12 +1562,20 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
             }
             Invalid if &self.source[self.ast[self.pos].span] == "∀" => {
                 let span = self.bump().span;
+                if let Some((name, test)) = self.ranged()? {
+                    stack.push(Frame::Each(span, true, name, test));
+                    return Ok(Operand::More);
+                }
                 let params = self.quantified(": after universal binder")?;
                 stack.push(Frame::Binder(start, params, Some(self.head(span, "Pi"))));
                 return Ok(Operand::More);
             }
             Exists => {
                 let span = self.bump().span;
+                if let Some((name, test)) = self.ranged()? {
+                    stack.push(Frame::Each(span, false, name, test));
+                    return Ok(Operand::More);
+                }
                 for param in self.quantified(": after existential binder")? {
                     let ty = param.kind.ty;
                     let head = self.head(span, "Exists");
@@ -1806,6 +1838,26 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 let f = self.push_node(Node { span: self.ast[from].span, kind: Expr::Project(from, method) });
                 let id = self.call(op.span.start, f, &[body]);
                 self.ast.syntax.push(Surface::Over(id, op));
+                id
+            }
+            Frame::Each(at, all, name, test) => {
+                let inside = self.lifts.partition_point(|l| l.name.span.start < at.start);
+                let body = self.run_first(inside, lhs);
+                let ty = self.push_node(Node { span: self.ast[test].span, kind: Expr::Ranged(test) });
+                let param = |name: Name, ty| Node { span: name.span, kind: Param { generic: false, braced: false, mode: Mode::Explicit, name, ty } };
+                let (head, inner) = if all {
+                    let pi = self.head(at, "Pi");
+                    let known = self.intern_name(self.ast[test].span, "_");
+                    let family = self.push(at.start, Expr::Lambda(vec![param(known, test)], body));
+                    (pi, self.call(at.start, pi, &[family]))
+                } else {
+                    let head = self.head(at, "Exists");
+                    let arg = Node { span: self.ast[ty].span, kind: Arg { name: None, value: ty } };
+                    (self.push(at.start, Expr::Generic(head, vec![arg], false)), self.push(at.start, Expr::Binary(Binary::Conj, test, body)))
+                };
+                let family = self.push(at.start, Expr::Lambda(vec![param(name, ty)], inner));
+                let id = self.call(at.start, head, &[family]);
+                self.ast.syntax.push(Surface::Each(id, all));
                 id
             }
             Frame::Binder(at, params, pi) => {

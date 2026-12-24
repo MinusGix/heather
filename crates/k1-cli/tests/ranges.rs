@@ -1,0 +1,43 @@
+//! `∀ i < n, P`, `∃ i <= n, P` and `∀ x ∈ s, P`.
+mod programs;
+use programs::check;
+
+const IMPORTS: &str = "import std::data::list::annotate;\nimport std::algebra::bound;\nimport std::word;\n";
+
+#[test]
+fn a_bound_variable_can_have_a_range() {
+    let (ok, text) = check("ranges", &[include_str!("ranges.hthr").to_owned()]).remove(0);
+    assert!(ok, "{text}");
+}
+
+/// Only what the sign itself needs is there.
+#[test]
+fn it_loads_what_it_stands_for() {
+    let sources = ["theorem t(n: ℕ): ∃ i < n + 1, i = 0 { ⟨0, by omega, Refl()⟩ }", "theorem t(xs: List<ℕ>, h: ∃ x ∈ xs, x = 0): ∃ x ∈ xs, x = 0 { h }"];
+    for (source, (ok, text)) in sources.iter().zip(check("ranges_alone", &sources.map(|s| format!("import std::data::list::annotate;\n{s}\n")))) {
+        assert!(ok, "{source}\n{text}");
+    }
+}
+
+/// Each source, and everything its message has to say.
+const REFUSED: &[(&str, &[&str])] = &[
+    ("theorem t<K: OrderedField>(xs: List<K>, x: K, h: ∀ i < len(xs), ∃ j <= i, xs[i] ≈ x): ∀ y ∈ xs, ∃ e < x, e < y { ?goal }",
+        &["\ngoal: ∀ y ∈ xs, ∃ e < x, e < y\n", "\n  h: ∀ i < len(xs), ∃ j <= i, xs[i] ≈ x"]),
+    // A function that gives a value, a proof with a name, and a bound that doesn't say the type.
+    ("theorem t<K: OrderedField>(f: ∀ i: ℕ, i < 3 → ℕ, g: ∀ i: ℕ, ∀ h: i < 3, f(i, h) = 0, k: ∀ x: K, x < 3 → x < 4): 1 = 2 { ?goal }",
+        &["\n  f: (i: Nat) -> i < 3 -> Nat\n", "\n  g: (i: Nat) -> (h: i < 3) -> f(i, h) == 0\n", "\n  k: (x: K) -> x < 3 -> x < 4"]),
+    ("theorem t(n: ℕ): ∀ i, j < n, i = j { ?goal }", &["expected `:`, or one name before the range, as in `∀ i < n, ∀ j < n, …`, found `<`\n"]),
+    ("theorem t(n: ℕ): ∀ x ∈ n, x = x { ?goal }", &["`∈` has no meaning on `Nat`"]),
+    ("theorem t(b: Bool): ∀ x < b, x = x { ?goal }", &["no class gives `<` a meaning for `Bool`"]),
+    // The other half of an `∧` doesn't know the first, so `∃` can't tell that `i` is inside.
+    ("theorem t(xs: List<ℕ>): ∃ i < len(xs), xs[i] = 1 { ?goal }", &["i < len(xs)"]),
+];
+
+#[test]
+fn what_the_ranges_refuse_and_how_goals_show_them() {
+    let sources: Vec<_> = REFUSED.iter().map(|(text, _)| format!("{IMPORTS}{text}\n")).collect();
+    for ((source, reasons), (ok, text)) in REFUSED.iter().zip(check("refused_ranges", &sources)) {
+        assert!(!ok, "accepted: {source}");
+        for reason in *reasons { assert!(text.contains(reason), "{source}\nexpected {reason:?} in\n{text}"); }
+    }
+}
