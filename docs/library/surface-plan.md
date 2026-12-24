@@ -245,7 +245,7 @@ name means, and "try" needs types, so a script changes it and the check decides.
 | `cong(f, _, _, h)`, `cong_fn(f, h)` | 827 and 714 | one name, and `rw(h)` where that does it | `rename` | The same |
 | `inst fn` around a dictionary | 253 | `instance`, unless its name is used | `rename` | Yes, the style guide says so already |
 
-`Buffer<A>(n)`, `Lanes(n, A)` and `Matrix<K, m, n>` are three ways to give a type its size, and an older type named `Buffer` has a fourth, `Buffer(A, n)`. All become `Buffer<A, n>`, `Lanes<A, n>` and `Vector<A, n>` (Minus, 2026-12-24).
+`Buffer<A>(n)` and `Matrix<K, m, n>` are two ways to give a type its size, and an older type named `Buffer` has a third, `Buffer(A, n)`. All become `Buffer<A, n>` and `Vector<A, n>` (Minus, 2026-12-24). `Lanes<A, n>` is written this way already.
 
 The newer files have less of this, but not none. What the "files that show the style" have of it:
 
