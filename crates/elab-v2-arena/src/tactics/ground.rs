@@ -260,9 +260,13 @@ impl Elab<'_, '_> {
             if let Some(id) = self.function_named(value) { given.listed.insert(id); continue }
             let back = if let X::Unary(s::Unary::Neg, p) = self.ast[value].kind { value = p; true } else { false };
             let outer = std::mem::replace(&mut self.open_holes, true);
+            let known = self.a.hole_count();
             let fact = self.infer(value, d);
             self.open_holes = outer;
             let (proof, ty) = fact?;
+            // Only the fact's own holes stand for anything. Those from before
+            // belong to what is around this call, which still has to fill them.
+            if self.a.open_holes(ty)?.iter().any(|m| (m.index() as usize) < known) { return Err(err("ground: a fact isn't known in full")) }
             given.facts.push((proof, ty, back));
         }
         Ok(given)
@@ -417,6 +421,19 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         proof.map(|proof| self.abstracted(proof, &[])).transpose()
     }
 
+    /// A proof from the claims as they stand, with every call as an unknown.
+    /// Two of them often contradict each other, and opening the calls would
+    /// hide that behind many cases. A failure costs next to nothing.
+    fn unopened(&mut self, mut facts: Vec<Fact>, goal: Local) -> Result<Option<Local>> {
+        if let Some(f) = facts.iter().find(|f| f.prop == goal) { return Ok(Some(f.proof)) }
+        facts.retain(|f| self.is_number_claim(f.prop));
+        if facts.is_empty() { return Ok(None) }
+        let state = State { facts, equations: vec![], index: HashMap::default(), queue: VecDeque::new(), goal, depth: 0 };
+        let proof = self.arithmetic(&state)?;
+        self.doubts.clear();
+        Ok(proof)
+    }
+
     fn run(&mut self, goal: Local, facts: &[(Local, Local, bool)]) -> Result<Local> {
         if facts.is_empty() && let Some(proof) = self.run_alone(goal)? { return Ok(proof) }
         let mut queue = self.enter_context()?;
@@ -429,6 +446,8 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         }
         self.keep_rules()?;
         let goal = self.enter(goal)?;
+        let vars = self.context.clone();
+        if let Some(proof) = self.unopened(queue.iter().copied().collect(), goal)? { return self.abstracted(proof, &vars) }
         let atoms = self.stuck_parts(goal)?;
         self.focus.extend_from_slice(&atoms);
         let state = State { facts: vec![], equations: vec![], index: HashMap::default(), queue, goal, depth: 0 };
@@ -446,7 +465,6 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         let Some(proof) = proof else {
             return Err(err(format!("ground: {}", self.stuck.take().unwrap_or_else(|| "too many cases".into()))));
         };
-        let vars = self.context.clone();
         self.abstracted(proof, &vars)
     }
 

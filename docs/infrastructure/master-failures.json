@@ -1,8 +1,1 @@
-[
-  {
-    "commit": "c1607fbd8714c725237fbd9d665f9e3ef1ce735e",
-    "date": "2026-12-24T04:51:00Z",
-    "failed": 1,
-    "summary": "lsp_timeout_reports_slow_decl_and_continues, 9 of 25 runs beside 12 busy processes on 4 cores, and none alone (issues/lsp-timeout-test-on-a-busy-machine.md)"
-  }
-]
+[]
