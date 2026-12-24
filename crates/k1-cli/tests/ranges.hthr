@@ -40,3 +40,24 @@ struct Bounded<K: OrderedField>(f: ℕ → K, n: ℕ) {
     small: ∀ i < n, f(i) <= 1,
     reached: ∃ i < n, f(i) ≈ 1
 }
+
+// # What `∃` says when the rest uses that `i` is inside
+
+// Both are proved by `⟨i, inside, h⟩`, and taken apart the same way.
+theorem there_is_a_first(xs: List<ℕ>, h: 0 < len(xs)): ∃ i < len(xs), xs[i] = xs[0] { ⟨0, h, Refl()⟩ }
+
+theorem turned_round(xs: List<ℕ>, x: ℕ, h: ∃ i < len(xs), xs[i] = x): ∃ i < len(xs), x = xs[i] {
+    let ⟨i, inside, same⟩ := h;
+    ⟨i, inside, same.symm⟩
+}
+
+theorem not_empty(xs: List<ℕ>, h: ∃ i < len(xs), xs[i] = 7): 0 < len(xs) {
+    let ⟨i, inside, _⟩ := h;
+    by omega
+}
+
+theorem which_one_it_is(xs: List<ℕ>, x: ℕ): (∃ i < len(xs), xs[i] = x) = (∃ i: ℕ, ∃ inside: i < len(xs), xs[i] = x) { Refl() }
+theorem or_the_other(xs: List<ℕ>, n: ℕ): (∃ i < n, len(xs) = i) = (∃ i: ℕ, i < n ∧ len(xs) = i) { Refl() }
+
+// `_` finds a proof that has no name.
+theorem without_a_name(n: ℕ, f, g: (i: ℕ) → i < n → ℕ, h: ∀ i < n, f(i, _) = g(i, _)): ∀ i < n, g(i, _) = f(i, _) { λ i _ => h(i, _).symm }

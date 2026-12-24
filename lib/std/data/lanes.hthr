@@ -4,7 +4,7 @@
 // second, `…_by(n, …)`, takes `n` items in a round, and a theorem says that both give the same, for
 // every `n`. How the rounds work is in `lanes/fold`, `lanes/first` and `lanes/write`. `lanes/word` has
 // the rounds as a processor counts them, and says that they are what `for` stands for. `lanes/halves`
-// adds up at the end as a processor does, and `lanes/left` helps with a loop that is written by hand.
+// adds up at the end as a processor does, and `lanes/sum` helps with a loop that is written by hand.
 // docs/native/vectors-in-the-source.md says how a program gets from the first to the second.
 import std::core::condition;
 import std::data::bitvec::ring;
@@ -15,8 +15,8 @@ export import self::lanes::core;
 export import self::lanes::first;
 export import self::lanes::fold;
 export import self::lanes::halves;
-export import self::lanes::left;
 export import self::lanes::rounds;
+export import self::lanes::sum;
 export import self::lanes::word;
 export import self::lanes::write;
 

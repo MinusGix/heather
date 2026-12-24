@@ -520,6 +520,8 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             "∪" if min <= 10 => Some(("∪", 11)),
             "∩" if min <= 11 => Some(("∩", 12)),
             "∖" if min <= 11 => Some(("∖", 12)),
+            // `A × B × C` is `A × (B × C)`, as `(a, b, c)` is `(a, (b, c))`.
+            "×" if min <= 11 => Some(("×", 11)),
             "∈" if min <= 5 => Some(("∈", 6)),
             "∉" if min <= 5 => Some(("∉", 6)),
             "⊆" if min <= 5 => Some(("⊆", 6)),
@@ -1861,15 +1863,15 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 let body = self.run_first(inside, lhs);
                 let ty = self.push_node(Node { span: self.ast[test].span, kind: Expr::Ranged(test) });
                 let param = |name: Name, ty| Node { span: name.span, kind: Param { generic: false, braced: false, mode: Mode::Explicit, name, ty } };
+                let known = self.intern_name(self.ast[test].span, "_");
+                let family = self.push(at.start, Expr::Lambda(vec![param(known, test)], body));
                 let (head, inner) = if all {
                     let pi = self.head(at, "Pi");
-                    let known = self.intern_name(self.ast[test].span, "_");
-                    let family = self.push(at.start, Expr::Lambda(vec![param(known, test)], body));
                     (pi, self.call(at.start, pi, &[family]))
                 } else {
                     let head = self.head(at, "Exists");
                     let arg = Node { span: self.ast[ty].span, kind: Arg { name: None, value: ty } };
-                    (self.push(at.start, Expr::Generic(head, vec![arg], false)), self.push(at.start, Expr::Binary(Binary::Conj, test, body)))
+                    (self.push(at.start, Expr::Generic(head, vec![arg], false)), self.push(at.start, Expr::Within(family)))
                 };
                 let family = self.push(at.start, Expr::Lambda(vec![param(name, ty)], inner));
                 let id = self.call(at.start, head, &[family]);
@@ -2124,6 +2126,8 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 }
 
                 let min = match stack.last() {
+                    // `&mut A × B` lends the pair.
+                    Some(Frame::Borrow(_)) if &self.source[self.ast[self.pos].span] == "×" => 11,
                     Some(Frame::Prefix(..) | Frame::Pull(_) | Frame::Mode(_) | Frame::Borrow(_)) => 13,
                     Some(Frame::Range(..) | Frame::Over(..)) => 6,
                     Some(Frame::Not(_)) => 5,
@@ -2141,8 +2145,10 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                         || matches!(self.ast[lhs].kind, Expr::Call(..))
                         || matches!(self.ast[lhs].kind, Expr::Group(_))) => Eq,
                     Assign if !angle_depths.is_empty() => Eq,
-                    Assign if delimiters > 0 && context == Context::Statement => Assign,
-                    Assign if delimiters > 0 && context != Context::Value => Eq,
+                    // The name in `f(x = v)` was read before this, and `f(x + 1 = v)` has none.
+                    Assign if delimiters > 0 && (context != Context::Value || matches!(stack.last(), Some(Frame::Infix(..) | Frame::Call(..)))) => Eq,
+                    // The value of a `have` comes after a `:=`, and that was seen at the first `=`.
+                    Assign if equation && context == Context::Binding => Eq,
                     Assign if !equation && self.equality(context) => {
                         // A second top-level '=' introduces the legacy proof.
                         if context == Context::Statement { context = Context::Type; }

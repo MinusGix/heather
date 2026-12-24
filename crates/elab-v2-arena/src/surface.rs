@@ -615,7 +615,7 @@ impl Elab<'_, '_> {
         for arg in args {
             let i = if let Some(name) = arg.kind.name {
                 let i = header.params.iter().position(|p| p.kind.name.kind == name.kind)
-                    .ok_or("unexpected named argument")?;
+                    .ok_or_else(|| no_parameter(self.ast[name.kind]))?;
                 named_explicit |= matches!(header.params[i].kind.mode, Mode::Explicit | Mode::Mut);
                 i
             } else {
@@ -1013,7 +1013,7 @@ impl Elab<'_, '_> {
     ) -> Result<(E, E)> {
         let mut left = Telescope::new(t);
         for arg in types.iter().chain(args) {
-            ensure(arg.kind.name.is_none(), "unexpected named argument")?;
+            if let Some(name) = arg.kind.name { return Err(no_parameter(self.ast[name.kind])) }
             let (a, b) = self.a.next_argument(self.module, &mut left, d)?;
             let v = self.argument(arg.kind.value, (a, left.after(b)), d)?;
             x = self.a.put(App(x, v))?;
@@ -1023,6 +1023,9 @@ impl Elab<'_, '_> {
     }
 }
 
+/// What to say about `f(name = value)` where nothing has that name. It is easy
+/// to write that for a statement.
+#[cold]
 fn no_parameter(name: &str) -> Box<Error> {
     tactics::err(format!("there is no parameter `{name}` here. If this argument is an equation, write it in parentheses: `({name} = …)`"))
 }

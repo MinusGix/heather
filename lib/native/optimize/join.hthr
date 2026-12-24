@@ -61,6 +61,11 @@ namespace Native {
                 size(_) => true,
                 prefix(_) => true,
                 suffix(_) => true,
+                lanes(_, o) => match o {
+                    load_lanes(_) => true,
+                    store_lanes(_) => true,
+                    _ => false
+                },
                 _ => false
             }
         }

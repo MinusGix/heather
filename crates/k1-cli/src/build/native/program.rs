@@ -39,6 +39,8 @@ struct Shape { lent: Vec<Lent>, status: bool }
 impl Shape {
     /// A program has memory for the page of an input.
     fn page(&self) -> usize { if self.lent.contains(&Lent::Input) { PAGE } else { 0 } }
+    /// The same as Heather writes it.
+    fn room(&self) -> String { match self.page() { 0 => "Native::Room::none".into(), count => format!("Native::Room::mk(Native::Width::w8, {count})") } }
 
     /// What Linux starts. That is `main` itself, if it has no input. Else the input gets its page
     /// first, and the page is filled with zeros, so that nothing depends on what was there.
@@ -101,12 +103,12 @@ pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_
             target: Native::Target::usual,
             rules: rules,
             parts: [{}],
-            name: main_native.routine.name,
-            buffer: {},
+            name: main::native.routine.name,
+            room: {},
             lent: [{}],
             status: {},
         }}
-    }}\n\n", shape.starts(&format!("{}::main", questions.modules[0])).0, natives(&function, &code), parts.join(", "), shape.page(), names.join(", "), shape.status);
+    }}\n\n", shape.starts(&format!("{}::main", questions.modules[0])).0, natives(&function, &code), parts.join(", "), shape.room(), names.join(", "), shape.status);
         let mut trial = client.elaborate(&questions.question(&format!("{definitions}    fn outcome → Nat {{ whole.outcome }}\n")))?;
         let last = trial.len() - 1;
         let file = match &text(&mut trial, last).map_err(|e| refuse(&e))?[..] {
@@ -175,12 +177,12 @@ fn proof(head: &str, definitions: &str, main: &Compiled<'_>, shape: &Shape, code
     let back = format!("{back}(){}", ")".repeat(count));
     let page = shape.page() > 0;
     let call = |page: &str| if given.is_empty() { main.path.clone() } else if page.is_empty() { format!("{}({})", main.path, given.join(", ")) } else { format!("started({page}, {})", given.join(", ")) };
-    let runs = format!("Native::runs(main_native, program, Native::link(main_native, program, Refl(), {}))", linked(&main.calls));
+    let runs = format!("Native::runs(main::native, program, Native::link(main::native, program, Refl(), {}))", linked(&main.calls));
     let passed: Vec<_> = page.then(|| "xs, (Native::page_small(xs, long), ())".to_owned()).into_iter().chain(given.iter().map(|g| format!("{g}, ((), ())"))).collect();
     let runs = if passed.is_empty() { runs } else { format!("{runs}({})", passed.join(", ")) };
     // With zeros in the page it does the same, whatever was there.
     let returns = if page {
-        format!("λ o xs long => Native::along(λ(page: List<u8>) => Native::Returns(program)(whole.routine, Native::main_given(whole.buffer, whole.lent, xs, o), Inl({{
+        format!("λ o xs long => Native::along(λ(page: List<u8>) => Native::Returns(program)(whole.routine, Native::main_given(whole.room, whole.lent, xs, o), Inl({{
             let after := {};
             {back}
         }})), Native::zeros_over(xs, long), {})", call("page"), runs)

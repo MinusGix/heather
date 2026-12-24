@@ -140,16 +140,16 @@ theorem root_is({ k: ℕ }, parents: Buffer(u32, k), n, x: u64, fits: n.toNat() 
     let found := root(k, parents, n, x, fits);
     found.fst.toNat() = top(x.toNat()) ∧ Roots(n.toNat(), up(found.snd), top, depth)
 } {
-    apply Loop::repeat_rule(root::loop(k, parents, n, x, fits), Refl(),
-        λ s => Walk(k, n.toNat(), top, depth, x.toNat(), s.fst, s.snd.fst, s.snd.snd),
-        λ s => s.snd.fst.toNat() = top(x.toNat()) ∧ Roots(n.toNat(), up(s.fst), top, depth),
-        start = Walk { leads: leads, inside: inside, same: Refl(), enough: Inl(Roots::steps_small(depth, inside)) });
-    ?keeps := λ s h walk => {
+    apply Loop::keeps(root::loop(k, parents, n, x, fits),
+        λ now => Walk(k, n.toNat(), top, depth, x.toNat(), now.fst, now.snd.fst, now.snd.snd), _,
+        Q = λ end => end.snd.fst.toNat() = top(x.toNat()) ∧ Roots(n.toNat(), up(end.fst), top, depth));
+    ?start := Walk { leads: leads, inside: inside, same: Refl(), enough: Inl(Roots::steps_small(depth, inside)) };
+    ?round := λ s h walk => {
         apply Bool::either_with(_, Refl(), λ(t: Sigma(λ(_: Buffer(u32, k)) => Sigma(λ(_: u64) => u64))) => Walk(k, n.toNat(), top, depth, x.toNat(), t.fst, t.snd.fst, t.snd.snd));
         ?taken := λ e => walk.climbs(climbs(h.left, says(e)));
         ?skipped := λ e => walk.stays(stays(denies(e)));
     };
-    ?done := λ s stop walk => {
+    ?end := λ s stop walk => {
         have no: ¬(0 < s.snd.snd ∧ s.snd.fst < n) := stop;
         walk.ends(if more: 0 < s.snd.snd { false_elim(no(⟨more, walk.inside⟩)) } else { by omega })
     };

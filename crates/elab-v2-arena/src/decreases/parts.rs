@@ -467,10 +467,10 @@ impl Elab<'_, '_> {
                     let mut all = el.result_types(plan, f.ty, (indices, x))?;
                     let below = el.a.shift(result, inputs.len() as u32)?;
                     all.push(el.a.apply(below, inputs)?);
-                    el.tuple(&all, None)
+                    el.tuple_of(&all, None)
                 }, true)?);
             }
-            if types.is_empty() { Ok(unit) } else { el.tuple(&types, None) }
+            if types.is_empty() { Ok(unit) } else { el.tuple_of(&types, None) }
         })
     }
 
@@ -547,7 +547,7 @@ impl Elab<'_, '_> {
     }
 
     /// The type of a tuple, or its value if there are any `values`.
-    fn tuple(&mut self, types: &[E], values: Option<&[E]>) -> Result<E> {
+    fn tuple_of(&mut self, types: &[E], values: Option<&[E]>) -> Result<E> {
         let mut ty = *types.last().unwrap();
         let mut x = values.map(|v| *v.last().unwrap());
         for (i, &first) in types.iter().enumerate().rev().skip(1) {
@@ -588,7 +588,7 @@ impl Elab<'_, '_> {
             &mut |el, ty, indices, x| {
                 let mut types = el.result_types(plan, ty, (indices, x))?;
                 if deep { types.push(el.below_at(plan, ty, indices, x)?); }
-                el.tuple(&types, None)
+                el.tuple_of(&types, None)
             },
             &mut |el, ty, built| {
                 let at = (&built.indices[..], built.value);
@@ -610,9 +610,9 @@ impl Elab<'_, '_> {
                         all.push(el.a.shift(el.ctx[f.result].1, (el.ctx.len() - f.result) as u32)?);
                         results.push(el.variable_at(f.result)?);
                     }
-                    values.push(if all.is_empty() { nothing } else { el.tuple(&all, Some(&results))? });
+                    values.push(if all.is_empty() { nothing } else { el.tuple_of(&all, Some(&results))? });
                 }
-                el.tuple(&types, Some(&values))
+                el.tuple_of(&types, Some(&values))
             })?;
 
         let (mut arms, mut proofs) = (vec![], vec![]);

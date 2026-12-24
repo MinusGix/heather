@@ -31,7 +31,7 @@ only the buffer comes out, for:
 A single loop that returns `to.items` is read once. The [ownership design](../docs/language/ownership-k1-design.md) needs all of these read once, since a second copy starts from a
 buffer that the first has changed.
 
-**Done when** the four cases above are read once, `sort_native` and `planned_native` compile (`(compile_native(…)).ok = true` by `Refl()`), and
+**Done when** the four cases above are read once, `sort::native` and `planned::native` compile (`(compile_native(…)).ok = true` by `Refl()`), and
 `sum` has one loop.
 
 **Done** on 2026-12-24. The reader remembers what has run under the expression that the source has for it, for loops, calls and

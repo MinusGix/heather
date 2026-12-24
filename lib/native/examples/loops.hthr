@@ -15,7 +15,7 @@ fn fill_sum(xs: List<u64>, n, a, b: u64, fits: n.toNat() <= len(xs)) → u64 {
     s
 }
 
-fn fill_sum_native → Native(fill_sum) { by read }
+fn fill_sum::native → Native(fill_sum) { by read }
 
 // A table with rows of `w` words. Where a row starts is the same while going through it.
 fn table_sum(xs: List<u64>, h, w: u64) → u64 {
@@ -31,7 +31,7 @@ fn table_sum(xs: List<u64>, h, w: u64) → u64 {
     s
 }
 
-fn table_sum_native → Native(table_sum) { by read }
+fn table_sum::native → Native(table_sum) { by read }
 
 // Two entries change places, and then the first is read again: it doesn't have to be loaded.
 fn swapped(xs: List<u64>, n, i: u64, room: n.toNat() <= len(xs), fits: i.toNat() + 1 < n.toNat()) → Pair<u64, List<u64>> {
@@ -42,7 +42,7 @@ fn swapped(xs: List<u64>, n, i: u64, room: n.toNat() <= len(xs), fits: i.toNat()
     (b[i] + b[i + 1], b.items)
 }
 
-fn swapped_native → Native(swapped) { by read }
+fn swapped::native → Native(swapped) { by read }
 
 // A division by a word gives a constant for 0, so there is a test in each round. The answer is
 // always the same, so there is a loop for each of the two, and the division is before one of them.
@@ -54,7 +54,7 @@ fn scaled(xs: List<u64>, n, a, b: u64, fits: n.toNat() <= len(xs)) → u64 {
     s
 }
 
-fn scaled_native → Native(scaled) { by read }
+fn scaled::native → Native(scaled) { by read }
 
 // The same with more work in a round. That is too much to have it twice, so the test and the
 // division stay.
@@ -69,7 +69,7 @@ fn scaled_hashes(xs: List<u64>, n, a, b: u64, fits: n.toNat() <= len(xs)) → u6
     s
 }
 
-fn scaled_hashes_native → Native(scaled_hashes) { by read }
+fn scaled_hashes::native → Native(scaled_hashes) { by read }
 
 // `+ 0` goes away, and `* 8` is a shift.
 fn get(xs: List<u8>, i: u64, h: i.toNat() + 1 < len(xs)) → u64 {
@@ -79,7 +79,7 @@ fn get(xs: List<u8>, i: u64, h: i.toNat() + 1 < len(xs)) → u64 {
     (a + 0) * 8 + b + c
 }
 
-fn get_native → Native(get) { by read }
+fn get::native → Native(get) { by read }
 
 // Four rounds, which is known here. They stand one after the other.
 fn four_products(xs, ys: List<u64>, a: 4 <= len(xs), b: 4 <= len(ys)) → u64 {
@@ -90,7 +90,7 @@ fn four_products(xs, ys: List<u64>, a: 4 <= len(xs), b: 4 <= len(ys)) → u64 {
     s
 }
 
-fn four_products_native → Native(four_products) { by read }
+fn four_products::native → Native(four_products) { by read }
 
 // A column of a matrix with 32 columns. The loop carries `k * 32 + j`, which goes up by 32.
 fn column_sum(xs: List<u32>, j: u64, p: 1024 <= len(xs), left: j < 32) → u32 {
@@ -101,7 +101,7 @@ fn column_sum(xs: List<u32>, j: u64, p: 1024 <= len(xs), left: j < 32) → u32 {
     s
 }
 
-fn column_sum_native → Native(column_sum) { by read }
+fn column_sum::native → Native(column_sum) { by read }
 
 // The number that the digits at the start of a text stand for. A test that fails leaves the
 // loop at once, though the program works out the answer for `&&` first and then asks for it.
@@ -115,7 +115,7 @@ fn leading_number(xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)) → u64 {
     a
 }
 
-fn leading_number_native → Native(leading_number) { by read }
+fn leading_number::native → Native(leading_number) { by read }
 
 // How many bytes a character of UTF-8 has, or 0. Many tests of one value, inside each other:
 // what each of them says about it is passed on to the others only while it says something new.
@@ -133,7 +133,7 @@ fn character_width(b, c, d: u8) → u64 {
     }
 }
 
-fn character_width_native → Native(character_width) { by read }
+fn character_width::native → Native(character_width) { by read }
 
 // Two places come closer from both ends. `hi <= n` holds at the start, and each round keeps it.
 fn both_ends(xs: List<u64>, n: u64, fits: n.toNat() <= len(xs)) → u64 {
@@ -148,7 +148,7 @@ fn both_ends(xs: List<u64>, n: u64, fits: n.toNat() <= len(xs)) → u64 {
     s
 }
 
-fn both_ends_native → Native(both_ends) { by read }
+fn both_ends::native → Native(both_ends) { by read }
 
 // Here `hi <= n` holds at the start too, but a round doesn't keep it. So the test stays.
 fn wanders(xs: List<u64>, n: u64, fits: n.toNat() <= len(xs)) → u64 {
@@ -161,7 +161,7 @@ fn wanders(xs: List<u64>, n: u64, fits: n.toNat() <= len(xs)) → u64 {
     lo
 }
 
-fn wanders_native → Native(wanders) { by read }
+fn wanders::native → Native(wanders) { by read }
 
 // Every `step`-th byte becomes 1. The test `step < n - j` says that the next place is one, and
 // that `j + step` doesn't wrap around. It is `j < n - step`, and the right side of that is the
@@ -178,4 +178,4 @@ fn mark_every(xs: List<u8>, n, step: u64, fits: n.toNat() <= len(xs)) → List<u
     a.items
 }
 
-fn mark_every_native → Native(mark_every) { by read }
+fn mark_every::native → Native(mark_every) { by read }

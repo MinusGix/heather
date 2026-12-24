@@ -28,13 +28,13 @@ In the words of [the design for tactics](../metaprogramming/tactics-in-heather-d
 This is the goal of `cat_does`, printed by today's `rw(cat)`. The other two parts of it are left out:
 
 ```
-goal: O.text(Loop::run(cat::loop<R, D, O, E>, (names, (disk, (out, (errors, true))))).snd.fst) == O.text(out) ++ joined(map(…, shown)) ∧ …
+goal: O.text(Loop::run(cat::loop<R, D, O, E>, (names, (disk, (out, (errors, true))))).snd.fst) == O.text(out) ++ (map(…, shown)).flatten ∧ …
 ```
 
 It is all there: the loop, where it starts, and what the goal wants of its end. One can't read it, since `.snd.fst` is `out`, and `cat::loop` is a name that nobody wrote. After `follow` (sketch):
 
 ```
-goal: now.out.text = out.text ++ joined(map(files, shown)) ∧ now.errors.text = … ∧ now.fine = all_bit(files, well)
+goal: now.out.text = out.text ++ (map(files, shown)).flatten ∧ now.errors.text = … ∧ now.fine = all_bit(files, well)
 where now is the end of
     for name in names                    // cat.hthr:44
     from (disk: disk, out: out, errors: errors, fine: true)
@@ -85,20 +85,30 @@ The step can't repair the second by itself, and I take a rule from it: **a proof
 
 ## 3. The theorems
 
-**Checked**, in [`loops.hthr`](../../examples/loops-sketch/loops.hthr). First the plain one, for `for x in xs`. `done` is what the loop has been through:
+**Built**, in [`lib/std/loop.hthr`](../../lib/std/loop.hthr). One theorem is for all loops:
 
 ```heather
-theorem Loop::each_keeps(l, same, Keeps: List<A> → S → Sort,
-    start: Keeps([], s),
-    round: ∀ done: List<A>, ∀ x: A, ∀ now: S, Keeps(done, now) → Keeps(done ++ [x], body(x, now))
-): Keeps(xs, Loop::run(l, (xs, s)))
+Loop::keeps(length::loop, λ done out => out = len(done), (xs, 0), Q = λ out => out = len(xs), round = …)
 ```
 
-For `while` there is no `done`, and at the end the test is false: `Loop::while_keeps`.
+It takes the loop, what a round keeps, the state before the first round, and what one wants of the result. The loop decides what the claim is about, and what there is to prove. For `for x in xs` that is
+
+```heather
+start: Keeps([], s)
+round: ∀ done: List<A>, ∀ x: A, ∀ now: S, Keeps(done, now) → Keeps(done ++ [x], body(x, now))
+end:   ∀ now: S, Keeps(xs, now) → Q(now)
+```
+
+where `done` is what the loop has been through. For `for i in n` the claim gets the number of the round in its place, also if `n` is a word. For `while` it only gets the state, `round` also gets the test, and `end` that the test fails.
+
+- **How one name can do for all.** `Loop::Kind` is a class of loops, and its instance for `Loop::each(body)` says what `Claim`, `Start`, `Round` and `End` are there. A new kind of loop gets one instance, and no new theorem for users to learn. Nobody writes `same = Refl()` or a name such as `whole` any more, since the instance has the parts of the loop.
+- **Why `end` goes on to `Q`,** and doesn't stop at `Keeps(xs, …)`. So the theorem always ends in `Q(Loop::run(l, s))`, for a `while` too, whose test must have failed. That is the form in which `apply` will find `Q` in the goal (piece 2). Until then one writes `Q = …`.
+- **What is trivial needs no word.** `by ground` tries `start` and `end` if they are left out.
+- **What it costs.** A goal shows as `Pair<List<ℕ>, ℕ>.Round(λ done out => …)` until one writes its `λ`, because the checker doesn't open [a field of an instance that it knows](../../issues/goal-is-a-field-of-a-known-instance.md). `omega` stumbles over that as well. This is worth repairing before many proofs use the theorem.
 
 ### If a round depends on the rounds before
 
-What a file gives in `cat` depends on the disk, and each file that is opened leaves another disk. "A round adds `f(name)`" is false then, and with `each_keeps` one needs a lemma about `found(disk, done ++ [name])` for each function like `found`. I wrote it that way first, and it is no pleasure.
+What a file gives in `cat` depends on the disk, and each file that is opened leaves another disk. "A round adds `f(name)`" is false then, and with `Loop::keeps` one needs a lemma about `found(disk, done ++ [name])` for each function like `found`. I wrote it that way first, and it is no pleasure.
 
 What covers it is one function, which goes through a list while something changes:
 
@@ -111,23 +121,25 @@ let (files, after) := names.through(disk, reads);          // each file, read fr
 And the theorem speaks of what was *read*, and no longer of the names:
 
 ```heather
-theorem Loop::each_reads(l, same, world: S → D, step: D → A → Pair<B, D>, Keeps: List<B> → S → Sort, xs, s,
+theorem Loop::reads(l, same, world: S → D, step: D → A → Pair<B, D>, Keeps: List<B> → S → Sort, xs, s, Q,
     start: Keeps([], s),
     round: ∀ read: List<B>, ∀ x: A, ∀ now: S, Keeps(read, now) → {
         let (b, after) := step(world(now), x);
         let then := body(x, now);
         world(then) = after ∧ Keeps(read ++ [b], then)
+    },
+    end: ∀ now: S, {
+        let (read, after) := xs.through(world(s), step);
+        world(now) = after → Keeps(read, now) → Q(now)
     }
-): {
-    let (read, after) := xs.through(world(s), step);
-    let end := Loop::run(l, (xs, s));
-    world(end) = after ∧ Keeps(read, end)
-}
+): Q(Loop::run(l, (xs, s)))
 ```
 
 In words: *`world` is the disk among the variables. If each round reads one thing from it with `step`, then what is true of the things read so far is true at the end of all of them.* No lemma about `done ++ [name]` is left, only the laws of `map` and `++`.
 
-`Loop::each_adds` is the same for something that only grows. Its round says what *one* round adds, and has no `so_far`: `seen(then) = seen(now) ++ adds(b)`. For `cat` this is word for word what `one_does` says.
+It still takes `same`, always `Refl()`. A class could find the round too, but [`ground` reads its goal before the instance is there](../../issues/instance-that-determines-an-argument-comes-late.md).
+
+For something that only grows, `Kept::adds` (section 7) has a round without `so_far`: `seen(then) = seen(now) ++ adds(b)`. For `cat` this is word for word what `one_does` says. `each_adds` in [`std::world::text`](../../lib/std/world/text.hthr) does this for what doesn't depend on the rounds before.
 
 ### What a loop doesn't change
 
@@ -137,7 +149,7 @@ Often one also wants to know that something is as before. [No word is needed for
 - **What it assigns only in some rounds** needs a sentence, because it depends on what happened. In `cat`, `errors` stays as it was *if all went well*. That is one more thing that the loop keeps (checked, `cat_is_quiet`):
 
 ```heather
-have kept := Loop::each_keeps(cat::loop<R, D, O, E>, Refl(), λ _ now => now.snd.snd.snd = true → now.snd.snd.fst = errors, …);
+Loop::keeps(cat::loop<R, D, O, E>, λ _ now => now.snd.snd.snd = true → now.snd.snd.fst = errors, …, round = …)
 // with names:  apply Loop::keeps(λ _ now => now.fine → now.errors = errors);
 ```
 
@@ -172,20 +184,20 @@ and `Loop::rule` asks for what is true of it. When `return` works, `keeps` gets 
 
 ```heather
 {
-    let sums: CommMonoid<u32>(+) := BitVec::add_monoid;
-    let left := sums.left(xs);                                  // the sum of what comes from a place on
+    let all := ∑ x ∈ xs, x;
+    let left := λ(i: u64) => ∑ x ∈ drop(xs, i.toNat()), x;      // the sum of what comes from a place on
     follow checksum;
 
     // sixteen at a time
-    apply Loop::keeps(λ now => now.totals.sum() + left(now.i.toNat()) = sum(xs));
-    ?start := by ground(BitVec::zero_add, drop_zero);
-    ?round := λ now more so_far => by ground(so_far, sums.take_lanes, (now.i + 16).toNat() = now.i.toNat() + 16);
+    apply Loop::keeps(λ now => now.totals.sum() + left(now.i) = all);
+    ?start := Lanes::sum_start();
+    ?round := λ now more so_far => Lanes::sum_next(so_far);
     ?end := λ now over so_far => {
         // one at a time
-        apply Loop::keeps(λ now => now.total + left(now.i.toNat()) = sum(xs));
+        apply Loop::keeps(λ now => now.total + left(now.i) = all);
         ?start := so_far;
-        ?round := λ now more so_far => by ground(so_far, sums.take_one, (now.i + 1).toNat() = now.i.toNat() + 1);
-        ?end := λ now over so_far => by ground(so_far, sums.none_left(xs, now.i.toNat(), by omega), BitVec::add_zero);
+        ?round := λ now more so_far => List::sum_next(so_far);
+        ?end := λ now over so_far => List::sum_end(so_far);
     };
 }
 ```
@@ -237,23 +249,25 @@ Union-find. `Walk` says that the walk is still below the same top, and that the 
 
 ```heather
 {
-    have ⟨_, all⟩ := Loop::each_reads(cat::loop<R, D, O, E>, Refl(), λ now => now.fst, reads<R, D>, λ files now => match now {
-        (_, out_now, errors_now, fine) => out_now.text = out.text ++ joined(map(files, shown)) ∧ errors_now.text = errors.text ++ joined(map(files, complaint)) ∧ fine = all_bit(files, well)
-    }, names, (disk, (out, (errors, true))), start = ⟨flip(append_nil(O.text(out))), flip(append_nil(E.text(errors))), Refl()⟩, round = ?round);
+    apply Loop::reads(cat::loop<R, D, O, E>, Refl(), λ now => now.fst, reads<R, D>, λ files now => match now {
+        (_, out_now, errors_now, fine) => out_now.text = out.text ++ (map(files, shown)).flatten ∧ errors_now.text = errors.text ++ (map(files, complaint)).flatten ∧ fine = all_bit(files, well)
+    }, names, (disk, (out, (errors, true))));
+    ?start := ⟨flip(append_nil(O.text(out))), flip(append_nil(E.text(errors))), Refl()⟩;
     ?round := λ files name now so_far => match now {
         (disk, out_now, errors_now, fine) => {
             let ⟨shows, says, fine_is⟩ := so_far;
-            rw(map_append, map_append, joined_append, joined_append, all_bit_append, -append_assoc(O.text(out), _, _), -append_assoc(E.text(errors), _, _), -shows, -says, -fine_is);
-            by ground(one_does(disk, name, out_now, errors_now), reads, append_nil, joined, all_bit)
+            rw(map_append, map_append, List::flatten_append, List::flatten_append, all_bit_append, -append_assoc(O.text(out), _, _), -append_assoc(E.text(errors), _, _), -shows, -says, -fine_is);
+            by ground(one_does(disk, name, out_now, errors_now), reads, append_nil, List::flatten, all_bit)
         }
     };
-    all
+    ?end := λ now _ all => all;
 }
 ```
 
-The others are whole in [checksum.hthr](../../examples/loops-sketch/checksum.hthr) (25 lines), [search.hthr](../../examples/loops-sketch/search.hthr) (23) and [root.hthr](../../examples/loops-sketch/root.hthr) (13).
+The others are whole in [checksum.hthr](../../examples/loops-sketch/checksum.hthr) (16 lines), [search.hthr](../../examples/loops-sketch/search.hthr) (19) and [root.hthr](../../examples/loops-sketch/root.hthr) (13).
 
-- `checksum` shows what the direction does. [Today's proof](../../bench/programs/checksum/checksum.hthr) begins with the *second* loop, because the first has to say what the second will do with its result. Forwards, the first fact is called `by_sixteen`, and the second loop starts with it.
+- `checksum` shows what the direction does. The proof before it began with the *second* loop, because the first had to say what the second will do with its result. Forwards, the first fact is called `by_sixteen`, and the second loop starts with it. [The program in the race](../../bench/programs/checksum/checksum.hthr) has this proof now.
+- It also shows what the *facts* do. Minus about the older proof: "The proof feels overly complex and indirect, should take some lessons from the cat code. the `let laws: CommMonoid` ... why does that have to be defined at all, etc. Wonky." The laws, `flip`, `chain` and `rw(next)` were there because the library's facts were equations about `left`. Now they say what a round needs: [`sum_start`, `sum_next` and `sum_end`](../../lib/std/data/list/sum_loop.hthr) take `so_far` and give the same claim after the round. So **a fact for a loop should have the form of its `start`, `round` or `end`**, and the arithmetic in it (`next = i + 1`) should be a default.
 - `cat` got a little *longer* than [it is today](../../examples/world/cat.hthr): 11 lines for 10, and 829 characters for 625. It says forwards what it does, but the state is written as a tuple three times, and the laws of `++` are called by name.
   So the direction alone doesn't answer Minus. The names and the way in which `one_does` is used do.
 - In the two others, the `if` had to be a theorem that is told what to prove (`Bool::either`), and its test came back as `leb(Succ(…), …) = true`.
@@ -263,7 +277,7 @@ The others are whole in [checksum.hthr](../../examples/loops-sketch/checksum.hth
 | **One reads** | The same story as in A, with positions in place of names |
 | **If a step fails** | The right line, and a state that one has to decode |
 | **Underneath** | As in A |
-| **It costs** | Nothing in the checker. The theorems go into `lib/std/core/loop.hthr`, and what adds up over `++` gets its lemma |
+| **It costs** | Nothing in the checker. The theorems are in `lib/std/loop.hthr`, and what adds up over `++` gets its lemma |
 
 ### Way C: everything in the program
 
@@ -409,7 +423,8 @@ Each is useful without the ones after it.
 
 | | Piece | What it does | Touches |
 | --- | --- | --- | --- |
-| 1 | **The theorems** | `each_keeps`, `each_reads`, `each_adds`, `while_keeps` move to `lib/std/core/loop.hthr`, with `List::through`. New proofs go forwards | the library |
+| 1 | **The theorems.** Built | `Loop::keeps` for every loop, `Loop::reads` and `List::through`, in [`lib/std/loop.hthr`](../../lib/std/loop.hthr). New proofs go forwards | the library |
+| 1b | **A goal says what an instance says,** and not `….Round(…)`. [Issue](../../issues/goal-is-a-field-of-a-known-instance.md) | goals of `Loop::keeps`, and of every class that has a claim as a field | `goals.rs` |
 | 2 | **`apply` sees what the goal says about a value.** If a theorem ends in `Q(t)`, and `Q` is one of its parameters, `apply` takes `Q` from the goal by looking for `t` in it | `?end`, for loops and for every induction theorem. Without it one writes the goal down once more. [Issue](../../issues/apply-finds-what-the-goal-says-about-a-value.md) | `apply` |
 | 2b | **`apply` for a goal with an arrow.** Today it leaves no goals if what is to be proved is itself `A → B`. [Issue](../../issues/apply-leaves-no-goals-if-the-goal-has-an-arrow.md) | claims such as `now.fine → …` | `apply` |
 | 3 | **The next test in the goal,** `if on: _`, also in the parts of a pair | rounds with an `if` | `condition.rs`, which can find that test already |
@@ -448,7 +463,7 @@ What is left are four goals about one round, without `so_far` and without any la
 
 It needs no new language: a proof is a value, so functions make proofs, and their type says that they are right. The other places where I'd write such a function:
 
-- **For a new kind of loop.** `each_reads` is one: it is proved from `each_rule`, and the user never sees how. A loop that goes over two lists, or that doubles its step, gets a theorem in the same way.
+- **For a new kind of loop.** `Loop::reads` is one: it is proved from `each_rule`, and the user never sees how. A loop that goes over two lists, or that doubles its step, gets a theorem in the same way.
 - **For the parts of a large invariant.** `Walk` in union-find has four fields and three functions: `climbs`, `stays` and `ends`. The proof about the program calls them, and one can read it without knowing the fields.
 - **To compute a claim, and not only its proof.** `Kept::says` is computed from the parts. Nobody writes the long `∧`.
 
@@ -475,7 +490,7 @@ So I'd build `keeps` in programs as [its issue](../../issues/loop-invariant-in-s
 
 ## 9. What I'd do next
 
-1. The theorems into the library. `checksum` gets the proof in its new order, and `lower_bound` the proof that it finds the right place, which it doesn't have yet.
+1. The theorems are in the library. `checksum` gets the proof in its new order, and `lower_bound` the proof that it finds the right place, which it doesn't have yet.
 2. `apply` that takes the claim from the goal, and `if on: _`.
 3. Then the long proof about Kruskal on lists of words. It has more loops than these four programs together, and is the first large test. Its walk to the root is done with `root_is`.
 
@@ -484,7 +499,7 @@ So I'd build `keeps` in programs as [its issue](../../issues/loop-invariant-in-s
 Minus answered on 2026-12-24, "build it":
 
 - **421:** "Dunno. I like the current version. There may be a better notion, unsure." So `follow f;` is built as recommended, and nothing else should rest on its exact form. Whoever has used it in ten proofs writes down here what was in the way.
-- **422:** "Aim for one name yeah, there may be nuances that need distinct names but usually you should be abstracted over caring about that."
+- **422:** "Aim for one name yeah, there may be nuances that need distinct names but usually you should be abstracted over caring about that." Built with a class, see section 3.
 - **423, 424:** yes.
 - **425, 426, 427:** as recommended.
 
@@ -497,7 +512,7 @@ Minus answered on 2026-12-24, "build it":
 apply Loop::keeps(λ now => …);            // or Loop::while_keeps, Loop::each_keeps, Loop::count_keeps
 ```
 
-*Recommended: yes.* The loop in the goal says which it is. Until `apply` can do that, the three have their own names, as in the sketch. A distinct name stays only where the proof has to say something else, and then the name says what.
+*Recommended: yes.* The loop says which it is. A distinct name stays only where the proof has to say something else, and then the name says what.
 
 **423. Does the state of a loop become a tuple with names?** `now.out` in place of `now.snd.fst`, with the names of the source. *Recommended: yes*, with the pair of today underneath, so that the old rules and their dozens of uses stay as they are. If two variables have the same name, the later one gets it, as in the source.
 

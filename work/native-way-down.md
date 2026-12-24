@@ -41,7 +41,7 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 None is open. Questions 8 to 13 at the end of the [design](../docs/native/compiler-design.md) have their answers there.
 
 ## Resume
-In this order: last calls as jumps; short jumps (a list of guesses, and long ones if a guess is wrong, as with plans).
+In this order: code for owned data (`Owning::Op`), once its operations stand still; last calls as jumps; the moves around a call. [Short jumps](../issues/native-short-jumps.md) make the code 12% smaller and no faster, so they can wait. Before you believe a time of `scripts/race`, look at the number of instructions, and at [where the loop starts](../issues/native-loop-placement.md).
 
 The other threads are in [parallel work](../docs/infrastructure/parallel-work.md).
 

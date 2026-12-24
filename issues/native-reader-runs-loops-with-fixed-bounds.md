@@ -18,10 +18,10 @@ fn grid(x: u32) → u32 {
     for i in (64: u64) { for k in (64: u64) { total := total + x; } }
     total
 }
-fn grid_native → Native(grid) { by read }
+fn grid::native → Native(grid) { by read }
 ```
 
-`by read` takes 11 s here. With `for i in n { for k in n { … } }` it takes 13 ms. `scripts/perf why grid_native FILE`:
+`by read` takes 11 s here. With `for i in n { for k in n { … } }` it takes 13 ms. `scripts/perf why grid::native FILE`:
 
 | Loops | Time | Steps of the kernel |
 |---|---|---|
@@ -39,4 +39,4 @@ The elaborator takes the same 9 to 17 thousand steps for each. It is the kernel 
 
 ## Done when
 
-`grid_native` takes about as long as with `n`. Either the statement that is compared gets its bound as a variable (the reader proves it for every bound and puts the number in at the end), or the kernel compares the two loops before it runs them.
+`grid::native` takes about as long as with `n`. Either the statement that is compared gets its bound as a variable (the reader proves it for every bound and puts the number in at the end), or the kernel compares the two loops before it runs them.
