@@ -1,0 +1,95 @@
+// A program that comes to its end never asks for more than a word can count on the way.
+import std::core;
+import std::num::nat;
+import std::word;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::program;
+import native::given;
+import native::owning::op;
+import native::owning::memory;
+import native::owning::memory_says;
+
+namespace Native {
+    namespace Owning {
+        namespace InHeap {
+            // Routines that return don't ask for so much either.
+            fn Few(D: Does(), C: Comes()) → Sort { (f: Native::Routine) → (v: Vals(f.params)) → (x: Left(f.ways)) → (n: Nat) → (w: Outside()) → D(f, v, x) → C(f, v, n, w) → n < pow(2, 64) }
+
+            theorem op_few(o: Native::Op): (v: Vals(native::op::Native::takes(o))) → (n: Nat) → native::op::Native::Fine(o)(v) → asks_here(o)(v)(n) → n < pow(2, 64) {
+                match o {
+                    owning(o) => match o {
+                        take_block(_) => |v, n, fine, is| carry(|n: Nat| n < pow(2, 64), _, _, is, fine),
+                        _ => |_, _, _, no| false_elim(no)
+                    },
+                    _ => |_, _, _, no| false_elim(no)
+                }
+            }
+
+            theorem taken_few(b: Bool, { a, c, p, q: Sort }, { n: Nat }, f: a → p → n < pow(2, 64), g: c → q → n < pow(2, 64)): Taken(b, a, c) → Taken(b, p, q) → n < pow(2, 64) {
+                match b {
+                    true => f,
+                    false => g
+                }
+            }
+
+            // The round `v` is one of those that the loop goes through.
+            theorem round_goes<S, R>(round: S → Or<S, R> → Sort, one: (s: S) → (x, y: Or<S, R>) → round(s, x) → round(s, y) → x == y, { s, v: S }, some: Some_rounds::<S>(|s, t| round(s, Inl(t)), s, v)): (r: R) → Rounds::<S, R>(round, s, r) → Exists<Or<S, R>>(|x| round(v, x)) {
+                match some {
+                    none(s) => |r, h| match first_round(round, s, r, h) {
+                        Inl(last) => ⟨Inr(r), last⟩,
+                        Inr(next) => ⟨Inl(next.witness), next.proof.fst⟩
+                    },
+                    more(s, t, v, step, _) with (ih) => |r, h| match first_round(round, s, r, h) {
+                        Inl(last) => false_elim(Or::inl_ne_inr<S, R>(t, r)(one(s, Inl(t), Inr(r), step, last))),
+                        Inr(next) => ih(r, carry(|t: S| Rounds::<S, R>(round, t, r), _, _, Or::inl_inj<S, R>(next.witness, t, one(s, Inl(next.witness), Inl(t), next.proof.fst, step)), next.proof.snd))
+                    }
+                }
+            }
+
+            theorem code_few(D: Does(), C: Comes(), one: OneWay(D), few: Few(D, C), outs: Ways(), ts: Scope(), c: Code(outs, ts)): (e: Env(ts)) → (r: Left(outs)) → (n: Nat) → (w: Outside()) → Native::Goes(D, outs, ts, c)(e, r) → Asks(D, C, outs, ts, c)(e, n, w) → n < pow(2, 64) {
+                match c {
+                    jump(_, _, _, _, _) => |_, _, _, _, _, no| false_elim(no),
+                    set(outs, ts, o, xs, _) with (rest) => |e, r, n, w, h, a| match a {
+                        Inl(here) => op_few(o)(_, n, h.fst, here.fst),
+                        Inr(later) => rest(_, r, n, w, h.snd, later.snd)
+                    },
+                    branch(outs, ts, c, _, _) with (yes, no) => |e, r, n, w| taken_few(Native::look(e, c), yes(e, r, n, w), no(e, r, n, w)),
+                    block(outs, ts, us, first_, then_) with (first, then) => |e, r, n, w, h, a| match a {
+                        Inl(in_) => first(e, h.witness, n, w, h.proof.fst, in_),
+                        Inr(later) => {
+                            let v = later.witness;
+                            let is = one_way(D, one, Cons(us, outs), ts, first_)(e, h.witness, Inl(v), h.proof.fst, later.proof.fst);
+                            let on = carry(|x: Or::<Vals(us), Left(outs)>| After(x, |v| Native::Goes(D, outs, Table::push_all(us)(ts), then_)(push_vals(us)(ts, e, v), r), r), _, _, is, h.proof.snd);
+                            then(push_vals(us)(ts, e, v), r, n, w, on, later.proof.snd)
+                        }
+                    },
+                    repeat(outs, ts, us, _, body_) with (body) => |e, r, n, w, h, a| {
+                        let v = a.witness;
+                        let x = round_goes::<Vals(us), Left(outs)>(|s, x| Native::Goes(D, Cons(us, outs), Table::push_all(us)(ts), body_)(push_vals(us)(ts, e, s), x), |s| one_way(D, one, Cons(us, outs), Table::push_all(us)(ts), body_)(push_vals(us)(ts, e, s)), a.proof.fst)(r, h);
+                        body(push_vals(us)(ts, e, v), x.witness, n, w, x.proof, a.proof.snd)
+                    },
+                    call(_, _, f, _, _) => |e, r, n, w, h, a| few(f, _, h.witness, n, a.witness, h.proof.fst, a.proof.fst)
+                }
+            }
+
+            theorem runs_few(p: Program(), depth: Nat): Few(RunsTo(p, depth), Asks_to(p, depth)) {
+                match depth {
+                    Zero => |_, _, _, _, _, no, _| false_elim(no),
+                    Succ(d) with (ih) => |f, v, x, n, w| {
+                        have body: (b: Option<Code(f.ways, Table::of_list(f.params))>) → RunsOnce(RunsTo(p, d), f, b, v, x) → Asks_once(RunsTo(p, d), Asks_to(p, d), f, b, v, n, w) → n < pow(2, 64) = |b| match b {
+                            None => |_, no| false_elim(no),
+                            Some(c) => code_few(RunsTo(p, d), Asks_to(p, d), runs_one_way(p, d), ih, f.ways, Table::of_list(f.params), c)(start(f.params, v), x, n, w)
+                        };
+                        body(p(f))
+                    }
+                }
+            }
+
+            theorem not_both(n: Nat, few: n < pow(2, 64), many: pow(2, 64) <= n): Empty { by omega }
+        }
+    }
+}

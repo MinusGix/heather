@@ -1015,25 +1015,24 @@ fn object_of(test: &str, text: &str) -> Vec<u8> {
     fs::read(at.0.join("one.o")).unwrap()
 }
 
-/// `lower_bound` of std::cost is written for any kind of number, any elements and any comparison
-/// that it is lent. On words that must not cost anything: the object files are equal, byte for byte.
+/// `lower_bound` of std::cost is written for any kind of number, and for elements of any type that
+/// can be compared. On words that must not cost anything: the object files are equal, byte for byte.
 #[test]
 fn a_program_for_any_kind_of_number_is_as_good_as_one_for_words() {
     let any = r#"
 import std::word;
+import std::finite::orders;
 import std::cost::lower_bound;
-import std::cost::operation;
-struct Less { }
-instance Operation<Less, Pair<u32, u32>, Bool> { call := λ less p => (BitVec::unsigned_lt_bit(p.fst, p.snd), less) }
-fn f(xs: List<u32>, key: u32, n: u64, fits: n.toNat() <= len(xs)) → u64 { (lower_bound(Less::mk, xs, n, key, fits)).fst }
+fn f(xs: List<u32>, key: u32) → u64 { lower_bound(xs, key) }
 "#;
     let words = r#"
 import std::word;
-fn f(xs: List<u32>, key: u32, n: u64, fits: n.toNat() <= len(xs)) → u64 {
-    let mut lo = 0;
-    let mut hi = n;
+fn f(xs: List<u32>, key: u32) → u64 {
+    let n: u64 := BitVec::ofNat(len(xs));
+    let mut lo := 0;
+    let mut hi := n;
     while lo < hi && hi <= n {
-        let m = lo + (hi - lo) / 2;
+        let m := lo + (hi - lo) / 2;
         if xs[m] < key { lo := m + 1; } else { hi := m; }
     }
     lo

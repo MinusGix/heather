@@ -33,6 +33,8 @@ mod text;
 mod primitive;
 mod ask;
 mod calls;
+mod bars;
+mod cast;
 mod conversion;
 mod instance;
 mod recursion;
@@ -314,6 +316,7 @@ pub struct Module {
     nat: k1_arena::ExprId,
     vars: [k1_arena::ExprId; 8],
     arities: HashMap<u32, u16>,
+    bars: bars::Known,
     names: Names,
     /// The loops in functions, and their equations.
     loops: heather_k1::hash::HashSet<u32>,
@@ -413,6 +416,7 @@ impl Module {
             vars: std::array::from_fn(|i| db.var(i as u32).unwrap()),
             nat: db.make(k1_arena::Tag::Nat, &[]).unwrap(),
             arities: HashMap::default(),
+            bars: Default::default(),
             db: db.into(),
             names: Names::default(),
             loops: Default::default(),
@@ -1135,6 +1139,8 @@ struct Elab<'a, 'b> {
     splits: Vec<nominal::Split>,
     a: &'b mut Arena,
     lets: Vec<(Option<SymId>, usize, E, E)>,
+    /// While a tactic runs, the proofs in bars that it sees.
+    first: Option<bars::First>,
     pending: Vec<instance::Goal>,
     inferred: Vec<InferredType>,
     locals: Vec<usize>,
@@ -1170,6 +1176,8 @@ struct Elab<'a, 'b> {
     // The operators that the class being declared gives a meaning to, with the
     // context positions of their fields. Its later fields can use them.
     symbols: Vec<(String, usize)>,
+    /// The parameters written `op as ⋄`, or with an operator, by context position.
+    signs: Vec<(&'static str, usize)>,
     // What decides the types of names bound to numbers.
     guessed: Vec<guess::Guess>,
     /// The next term to check is an argument, and what it leaves open can wait
@@ -1194,6 +1202,7 @@ impl<'a, 'b> Elab<'a, 'b> {
             ast, module, a, ctx, children,
             splits: vec![],
             symbols: vec![],
+            signs: vec![],
             notes: vec![],
             block_end: 0,
             function: None,
@@ -1213,6 +1222,7 @@ impl<'a, 'b> Elab<'a, 'b> {
             guessing: false,
             aim: None,
             lets: vec![],
+            first: None,
             pending: vec![],
             inferred: vec![],
             locals: vec![],
@@ -1271,6 +1281,7 @@ impl<'a> Elab<'a, '_> {
                 self.locals.push(self.ctx.len())
             }
             self.ctx.push((name, a));
+            self.declare_sign_of(p.kind.name)?;
             level = self.a.levels.max(level, l)?;
         }
         Ok(level)
@@ -1734,6 +1745,7 @@ impl<'a> Elab<'a, '_> {
             X::Nat(n) if t != E::NAT => if let Some(x) = self.literal_of(self.ast[*n], t, d)? { return Ok(x) },
             X::Str(s) if self.ast[*s].starts_with("b\"") => if let Some(x) = self.bytes_of(self.ast[*s], t, d)? { return Ok(x) },
             X::Binary(..) | X::Unary(s::Unary::Not, _) if let Some((x, _)) = self.tested_bit(i, Some(t), d)? => return Ok(x),
+            X::Call(..) if let Some(x) = self.raised(i) => return self.cast(i, x, t, d),
             X::Path(_) | X::Call(..) if let Some(x) = self.made_from_list(i, t, d)? => return Ok(x),
             X::Binary(..) | X::Unary(s::Unary::Neg, _) | X::Call(..) if let Some(x) = self.numeric(i, t, d)? => return Ok(x),
             &X::Unary(s::Unary::Neg, a) if matches!(self.a.get(self.a.solved(t)), Pi(..)) && self.awaits_type(a, d) => {
@@ -1999,6 +2011,7 @@ impl<'a> Elab<'a, '_> {
             self.refuse_claim(i, goal)?;
             if let Some(x) = self.fitted(x, u, t, d)? { return Ok(x) }
             if let Some(x) = self.turned_to((x, u), t, d)? { return Ok(x) }
+            if let Some(x) = self.across_bars((x, u), t, d)? { return Ok(x) }
         }
         if !matches!(self.ast[i].kind, X::Path(_)) && let Refl(carrier, _) = self.a.get(x)
             && let Id(expected, _, _) = self.a.get(t)
@@ -2006,7 +2019,13 @@ impl<'a> Elab<'a, '_> {
         {
             self.equate(carrier, expected)?;
         } else {
-            comparison.map_err(|e| self.mismatch(e, t, u))?;
+            comparison.map_err(|e| {
+                let mut e = self.mismatch(e, t, u);
+                if e.message == "type mismatch" && self.module.tells_all() && let Some(way) = self.could_go_up(i, t, u) && let Some(shown) = &e.shown {
+                    e.shown = Some(format!("{shown}\n{way}").into());
+                }
+                e
+            })?;
         }
         Ok(x)
     }
@@ -2312,6 +2331,7 @@ impl<'a> Elab<'a, '_> {
                 }
             }
             X::Call(..) if let Some((symbol, a, b)) = self.bit_operator(i) => return self.bitwise(symbol, a, b, None, d),
+            X::Call(..) if self.raised(i).is_some() => return Err(self.nowhere(i)),
             X::Call(..) if let Some(w) = self.notated(i) => return self.notation(i, w, None, d),
             X::Call(h, args) if self.name(*h) == Some(PRODUCT) => return self.product([args[0].kind.value, args[1].kind.value], d),
             X::Call(..) if let Some((xs, at)) = self.element(i) => return self.indexed(xs, at, d),

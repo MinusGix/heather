@@ -83,7 +83,7 @@ namespace ClassValues<R, V> {
             rw(s.sized);
             s.classes.root_below(inside)
         };
-        ⟨list_at(s.values, _, low), s.get_inside(inside).trans(at_nth(s.values, _, low))⟩
+        ⟨at(s.values, _, low), s.get_inside(inside).trans(at_nth(s.values, _, low))⟩
     }
 
     // Equal numbers have one value.
@@ -110,7 +110,7 @@ namespace ClassValues<R, V> {
             s.classes.root_below(in_i)
         };
         rw(s.set(i, v).get_inside(in_j), -((s.classes.equal_iff(in_i, in_j)).mp(same)));
-        nth_update_here(s.values, s.classes.root(i), λ _ => v, list_at(s.values, _, low), at_nth(s.values, _, low))
+        nth_update_here(s.values, s.classes.root(i), λ _ => v, at(s.values, _, low), at_nth(s.values, _, low))
     }
 
     // and no other one.

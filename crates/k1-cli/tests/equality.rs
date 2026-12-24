@@ -8,6 +8,35 @@ fn own_types_are_compared() {
     assert!(ok, "{text}");
 }
 
+/// `f(k, p)` and `f(k, q)` are one term if `p` and `q` prove the same `∥P∥`.
+#[test]
+fn two_proofs_in_bars_are_one() {
+    let (ok, text) = check("bars", &[include_str!("bars.hthr").to_owned()]).remove(0);
+    assert!(ok, "{text}");
+}
+
+/// Nothing else is taken for the same: not a proof without bars, nor one of
+/// something else, nor a value.
+#[test]
+fn other_arguments_still_differ() {
+    wrong_refusals("bars-refused", "import std::num;\n", &[
+        ("theorem t(n: ℕ, P: n < 3 → Sort, p, q: n < 3, h: P(p)): P(q) { h }", "error: type mismatch\n"),
+        ("theorem t(n: ℕ, f: (k: ℕ) → ∥k < n∥ → ℕ, i, j: ℕ, p: ∥i < n∥, q: ∥j < n∥, h: f(i, p) = 0): f(j, q) = 0 { h }", "error: type mismatch\n"),
+        ("theorem t(P: ∥0 < 1∥ → Sort, p: ∥0 < 1∥, q: ∥0 < 2∥, h: P(p)): P(q) { h }", "error: type mismatch\n"),
+        // A term is shown without the proof, unless that has a name.
+        ("fn f(k, n: ℕ, h: ∥k < n∥) → ℕ { k + n } theorem t(k, n: ℕ, h: k + 1 < n): f(k, n, by omega) = 1 { by omega }", "counterexample to f(k, n, _) == 1"),
+        ("fn f(k, n: ℕ, h: ∥k < n∥) → ℕ { k + n } theorem t(k, n: ℕ, h: ∥k < n∥): f(k, n, h) = 1 { by omega }", "counterexample to f(k, n, h) == 1"),
+        ("import std::data; theorem t(xs: List<ℕ>, i: ℕ, h: i + 1 < len(xs)): xs[i] < 2 { by omega }", "counterexample to xs[i] < 2"),
+        // Only what can be tested gets out of its bars.
+        ("theorem t(P: Sort, h: ∥P∥): P { h }", "error: type mismatch\n"),
+        ("theorem t(P, Q: Sort, h: ∥P ∧ Q∥): P { h.left }", "expected: P\n   found: Squash(P)\n"),
+        ("theorem t(P: ℕ → Sort, h: ∥∃ i: ℕ, P(i)∥): ∥∃ i: ℕ, P(i)∥ { h.proof }", "the type of `proof` mentions the value that is in bars"),
+        ("fn f(k, n: ℕ, h: ∥k < n∥) → ℕ { if k < n { k } else { 0 } } theorem small(k, n: ℕ, h: k < n): f(k, n, h) <= n { by omega } register omega small;",
+            "Take it in bars too, as `h: ∥i < n∥`"),
+        ("theorem t(f: ℕ → ℕ → ℕ, k, p, q: ℕ, h: f(k, p) = 0): f(k, q) = 0 { by omega }", "error: omega: counterexample to f(k, q) == 0"),
+    ]);
+}
+
 /// The test is an ordinary function, so there is machine code for it.
 #[test]
 fn a_comparison_has_machine_code() {

@@ -97,6 +97,35 @@ And an operation is kept by another one if the square closes: `means(raw_push(r,
 
 **What to beware of:** a language of layouts that wants to describe everything. A description is worth having only for what comes up again and again, such as fields side by side, columns, a free value for `None`, or bits packed into a word. Each is a function in the library that gives a `KeptAs` with its proof. For all else one writes `means` by hand.
 
+### ℕ in the source, a word in the machine: what binary search shows
+
+*From the work on costs, 2026-12-24. The theorems are checked.* [`lower_bound`](../../lib/std/cost/lower_bound.hthr) is written for any kind of number `N`, and `N = ℕ` and `N = u64` are the same text. [methods.hthr](../../lib/std/cost/methods.hthr) proves that they do the same:
+
+```heather
+theorem lower_bound_as_in_nat<N: Natural, A: Compare>(xs: List<A>, key: A, fits: Fits<N>(len(xs))): (lower_bound(xs, key): N).toNat() = lower_bound(xs, key)
+```
+
+The only assumption is that the length fits. For a list in memory it always does. So here `u64` is a way to keep ℕ in which `means` is `toNat`, and the square closes for the whole program.
+
+**Which numbers could have been too large on the way?**
+
+| Number | At most | What shows it |
+| --- | --- | --- |
+| `lo`, `hi`, `m` | `len(xs)` | the test `lo < hi && hi <= n` |
+| `m + 1` | `hi` | `m < hi` |
+| `hi - lo` | `len(xs)` | and it isn't below 0, since `lo < hi`. In ℕ `3 - 5` is 0, and in `u64` it is almost 2⁶⁴ |
+| `lo + hi`, if one writes `(lo + hi) / 2` | `2 * len(xs)` | nothing. It fits only if the list has fewer than 2⁶³ elements, and the length alone says "below 2⁶⁴" |
+
+`omega` finds the first three where they stand, from the tests around them, without any help. For the last it gives a counterexample. With `len(xs) < 2 ^ 63` it finds that too, and no program on x86-64 can address so many bytes. So the compiler could know it for every list in memory.
+
+**What this suggests for programs on ℕ:** at each `+` and `*`, ask `omega` whether the result fits, with the facts that hold there. If it does, the operation on words is the one on ℕ. If it doesn't, the message can name the number: "`lo + hi` can be `2 * len(xs)`". Nobody has to say `u64`, and nothing wraps in silence.
+
+**Where it doesn't work by itself:**
+
+- *Sums of the user's numbers,* such as what the edges of a graph cost, or a checksum. No test in the program bounds them.
+- *Twice a length:* a vector that doubles its room asks for `2 * n` places. Whoever gives out memory refuses that before it is too large, and this has to be a fact for `omega`.
+- *What a loop keeps.* Today the test of the search repeats `hi <= n`, because nothing else tells `omega` ([issue](../../issues/loop-invariant-in-source-k1.md)). A program on ℕ needs that as much.
+
 ## In steps
 
 1. `Represented`, a table `register represented`, and the reader takes `put` for results. The header gets a pointer type if the library says so. Test: `find` from C.
