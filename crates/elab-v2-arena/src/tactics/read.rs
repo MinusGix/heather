@@ -173,12 +173,8 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             }
             spot = now.up.clone();
         }
-        for (i, (id, _)) in within.iter().take(8).enumerate() {
-            out.push_str([" (in `", ", used by `"][usize::from(i > 0)]);
-            out.push_str(&self.t.el.module.display_name(*id).unwrap_or_else(|| "?".into()));
-            out.push('`');
-        }
-        if !within.is_empty() { out.push(')'); }
+        let names: Vec<_> = within.iter().filter_map(|(id, _)| self.t.el.module.display_name(*id)).take(8).collect();
+        if !names.is_empty() { out.push_str(&format!(" (in `{}`)", names.join("`, used by `"))); }
         if within.is_empty() && let Some(id) = self.root { within.push((id, vec![])); }
         *self.t.el.module.blamed.borrow_mut() = Some(Blamed { message: out.clone(), within, made });
         Err(err(out))

@@ -1,0 +1,297 @@
+// Comparing sums of numbers that words hold. The sum itself can be too large
+// for a word: `i + 2 <= n` is `2 <= n && i <= n - 2`, and that one never wraps.
+import std::word;
+import native::table;
+
+namespace Native {
+    // Not a `List<u64>`, which is a buffer at run time.
+    inductive Words {
+        empty,
+        put(first: u64, rest: Words)
+    }
+
+    // A sum as it is written. Each word comes with the number that it holds.
+    inductive Sum {
+        word(x: u64, n: Nat, h: BitVec::toNat(x) == n),
+        number(n: Nat),
+        plus(a, b: Sum)
+    }
+
+    namespace Sum {
+        fn total(s: Sum) → Nat {
+            match s {
+                word(_, n, _) => n,
+                number(n) => n,
+                plus(_, _) with (a, b) => a + b
+            }
+        }
+
+        // The words of a sum, in front of others.
+        fn words(s: Sum) → Words → Words {
+            match s {
+                word(x, _, _) => |more| Words::put(x, more),
+                number(_) => |more| more,
+                plus(_, _) with (a, b) => |more| a(b(more))
+            }
+        }
+
+        // The rest of a sum: what is known when it is compiled.
+        fn fixed(s: Sum) → Nat {
+            match s {
+                word(_, _, _) => 0,
+                number(n) => n,
+                plus(_, _) with (a, b) => a + b
+            }
+        }
+
+        fn all(xs: Words) → Nat {
+            match xs {
+                empty => 0,
+                put(x, _) with (rest) => x.toNat() + rest
+            }
+        }
+
+        theorem plus_zero(n: Nat): n + 0 == n { by omega }
+
+        theorem in_two(a, b, c, d, k, more, l: Nat, h: k + a == c + l, g: l + b == d + more): k + (a + b) == (c + d) + more { by omega }
+
+        theorem all_words(s: Sum): (more: Words) → all(words(s)(more)) + fixed(s) == total(s) + all(more) {
+            match s {
+                word(x, n, h) => |more| chain(plus_zero(x.toNat() + all(more)), mapped(|k: Nat| k + all(more), h)),
+                number(n) => |more| add_comm(all(more), n),
+                plus(a, b) with (ha, hb) => |more| in_two(_, _, _, _, _, _, _, ha(words(b)(more)), hb(more))
+            }
+        }
+
+        // All of `xs` together is at most `y`.
+        fn within(xs: Words) → u64 → Bool {
+            match xs {
+                empty => |_| true,
+                put(x, more) with (rest) => |y| match more {
+                    empty => BitVec::unsigned_le_bit(x, y),
+                    put(_, _) => match BitVec::unsigned_le_bit(x, y) {
+                        true => rest(y - x),
+                        false => false
+                    }
+                }
+            }
+        }
+
+        // What is left of `xs` after `y`, for the words that come after it.
+        fn beyond(xs: Words) → u64 → (Words → Bool) → Bool {
+            match xs {
+                empty => |_, _| true,
+                put(x, more) with (rest) => |y, after| match BitVec::unsigned_le_bit(x, y) {
+                    true => rest(y - x, after),
+                    false => after(Words::put(x - y, more))
+                }
+            }
+        }
+
+        fn none(xs: Words) → Bool {
+            match xs {
+                empty => true,
+                put(x, _) with (rest) => match BitVec::eq_bit(x, 0) {
+                    true => rest,
+                    false => false
+                }
+            }
+        }
+
+        fn at_most(ys: Words) → Words → Bool {
+            match ys {
+                empty => none,
+                put(y, more) with (rest) => |xs| match more {
+                    empty => within(xs)(y),
+                    put(_, _) => beyond(xs)(y, rest)
+                }
+            }
+        }
+
+        theorem less(x, y: u64, h: leb(x.toNat(), y.toNat()) == true): x.toNat() + (y - x).toNat() == y.toNat() {
+            have small: x.toNat() <= y.toNat() := le_of_leb(_, _, h);
+            by omega
+        }
+
+        theorem more(x, y: u64, h: leb(x.toNat(), y.toNat()) == false): y.toNat() + (x - y).toNat() == x.toNat() {
+            have large: x.toNat() <= y.toNat() → Empty := not_le_of_leb(_, _, h);
+            by omega
+        }
+
+        // `m - n` for numbers, which is 0 if `n` is larger.
+        fn take_away(x, y: u64) → u64 {
+            match BitVec::unsigned_le_bit(y, x) {
+                true => x - y,
+                false => 0
+            }
+        }
+
+        theorem difference(x, y: u64, m, n: Nat, p: BitVec::toNat(x) == m, q: BitVec::toNat(y) == n): BitVec::toNat(take_away(x, y)) == sub(m, n) {
+            let on: (b: Bool) → BitVec::unsigned_le_bit(y, x) == b → BitVec::toNat(n := 64, match b {
+                true => x - y,
+                false => 0
+            }) == sub(m, n) = |b| match b {
+                true => |e| {
+                    have h: y.toNat() + (x - y).toNat() == x.toNat() := less(y, x, e);
+                    have is: (x - y).toNat() == sub(m, n) := by omega;
+                    is
+                },
+                false => |e| {
+                    have h: x.toNat() + (y - x).toNat() == y.toNat() := more(y, x, e);
+                    have is: 0 == sub(m, n) := by omega;
+                    is
+                }
+            };
+            on(_, Refl())
+        }
+
+        theorem moved(a, b, c, d: Nat, h: a + d == b + c): leb(a, c) == leb(b, d) {
+            match below_or_ge(c, a) {
+                Inl(low) => chain(leb_false(a, c, low), flip(leb_false(b, d, by omega))),
+                Inr(high) => chain(leb_true(a, c, high), flip(leb_true(b, d, by omega)))
+            }
+        }
+
+        theorem lt_of_leb_false(a, b: Nat, h: leb(a, b) == false): b < a {
+            match below_or_ge(b, a) {
+                Inl(low) => low,
+                Inr(high) => false_elim(not_le_of_leb(a, b, h)(high))
+            }
+        }
+
+        theorem not_zero(x: u64, h: BitVec::eq_bit(x, 0) == false): 0 < x.toNat() {
+            have other: x.toNat() == 0 → Empty := ne_of_same(x.toNat(), 0, h);
+            by omega
+        }
+
+        // `x` is taken away from both sides, or `y` is.
+        theorem taken_all(x, y: u64, m: Nat, e: leb(x.toNat(), y.toNat()) == true): leb(m, (y - x).toNat()) == leb(x.toNat() + m, y.toNat()) {
+            have h: x.toNat() + (y - x).toNat() == y.toNat() := less(x, y, e);
+            moved(m, x.toNat() + m, (y - x).toNat(), y.toNat(), by omega)
+        }
+
+        theorem taken(x, y: u64, m, n: Nat, e: leb(x.toNat(), y.toNat()) == true): leb(m, (y - x).toNat() + n) == leb(x.toNat() + m, y.toNat() + n) {
+            have h: x.toNat() + (y - x).toNat() == y.toNat() := less(x, y, e);
+            moved(m, x.toNat() + m, (y - x).toNat() + n, y.toNat() + n, by omega)
+        }
+
+        theorem left(x, y: u64, m, n: Nat, e: leb(x.toNat(), y.toNat()) == false): leb((x - y).toNat() + m, n) == leb(x.toNat() + m, y.toNat() + n) {
+            have h: y.toNat() + (x - y).toNat() == x.toNat() := more(x, y, e);
+            moved((x - y).toNat() + m, x.toNat() + m, n, y.toNat() + n, by omega)
+        }
+
+        theorem too_much(x, y: u64, m: Nat, e: leb(x.toNat(), y.toNat()) == false): leb(x.toNat() + m, y.toNat()) == false {
+            have h: y.toNat() < x.toNat() := lt_of_leb_false(_, _, e);
+            leb_false(x.toNat() + m, y.toNat(), by omega)
+        }
+
+        theorem lt_zero(x: u64, m: Nat, e: BitVec::eq_bit(x, 0) == false): leb(x.toNat() + m, 0) == false {
+            have h: 0 < x.toNat() := not_zero(x, e);
+            leb_false(x.toNat() + m, 0, by omega)
+        }
+
+        theorem within_is(xs: Words): (y: u64) → within(xs)(y) == leb(all(xs), y.toNat()) {
+            match xs {
+                empty => |y| Refl(),
+                put(x, more) with (ih) => |y| match more generalizing (ih) {
+                    empty => moved(x.toNat(), x.toNat() + 0, y.toNat(), y.toNat(), by omega),
+                    put(z, zs) => {
+                        let on: (b: Bool) → BitVec::unsigned_le_bit(x, y) == b → (match b {
+                            true => within(Words::put(z, zs))(y - x),
+                            false => false
+                        }) == leb(x.toNat() + all(Words::put(z, zs)), y.toNat()) = |b| match b {
+                            true => |e| chain(ih(y - x), taken_all(x, y, all(Words::put(z, zs)), e)),
+                            false => |e| flip(too_much(x, y, all(Words::put(z, zs)), e))
+                        };
+                        on(_, Refl())
+                    }
+                }
+            }
+        }
+
+        theorem beyond_is(xs: Words): (y: u64) → (after: Words → Bool) → (n: Nat) → ((zs: Words) → after(zs) == leb(all(zs), n)) → beyond(xs)(y, after) == leb(all(xs), y.toNat() + n) {
+            match xs {
+                empty => |y, after, n, h| Refl(),
+                put(x, more) with (ih) => |y, after, n, h| {
+                    let on: (b: Bool) → BitVec::unsigned_le_bit(x, y) == b → (match b {
+                        true => beyond(more)(y - x, after),
+                        false => after(Words::put(x - y, more))
+                    }) == leb(x.toNat() + all(more), y.toNat() + n) = |b| match b {
+                        true => |e| chain(ih(y - x, after, n, h), taken(x, y, all(more), n, e)),
+                        false => |e| chain(h(Words::put(x - y, more)), left(x, y, all(more), n, e))
+                    };
+                    on(_, Refl())
+                }
+            }
+        }
+
+        theorem none_is(xs: Words): none(xs) == leb(all(xs), 0) {
+            match xs {
+                empty => Refl(),
+                put(x, more) with (ih) => {
+                    let on: (b: Bool) → BitVec::eq_bit(x, 0) == b → (match b {
+                        true => none(more),
+                        false => false
+                    }) == leb(x.toNat() + all(more), 0) = |b| match b {
+                        true => |e| chain(ih, mapped(|k: Nat| leb(k + all(more), 0), flip(mapped(|x: u64| x.toNat(), BitVec::eq_of_eq_bit(64, x, 0, e))))),
+                        false => |e| flip(lt_zero(x, all(more), e))
+                    };
+                    on(_, Refl())
+                }
+            }
+        }
+
+        theorem at_most_is(ys: Words): (xs: Words) → at_most(ys)(xs) == leb(all(xs), all(ys)) {
+            match ys {
+                empty => none_is,
+                put(y, more) with (ih) => |xs| match more generalizing (ih) {
+                    empty => chain(within_is(xs, y), flip(mapped(leb(all(xs)), plus_zero(y.toNat())))),
+                    put(z, zs) => beyond_is(xs, y, at_most(Words::put(z, zs)), all(Words::put(z, zs)), ih)
+                }
+            }
+        }
+
+        fn with_number(k: Nat, xs: Words) → Words {
+            match k {
+                Zero => xs,
+                Succ(m) => Words::put(BitVec::ofNat(Succ(m), n := 64), xs)
+            }
+        }
+
+        theorem all_with(k: Nat, xs: Words, h: k < pow(2, 64)): all(with_number(k, xs)) == k + all(xs) {
+            match k generalizing (h) {
+                Zero => Refl(),
+                Succ(m) => mapped(|n: Nat| n + all(xs), BitVec::toNat_ofNat(64, Succ(m), h))
+            }
+        }
+
+        // The test that the reader makes for sums: `a` and the words of `s` against `b`
+        // and those of `t`. Here `a` and `b` are what is left of the constants.
+        fn test(s, t: Sum, a, b: Nat) → Bool { at_most(with_number(b, words(t)(Words::empty)))(with_number(a, words(s)(Words::empty))) }
+
+        theorem known_away(a, b, c, d, m, n: Nat, h: a + c == m + 0, g: b + d == n + 0): leb(sub(c, d) + a, sub(d, c) + b) == leb(m, n) { moved(_, _, _, _, by omega) }
+
+        theorem compares(s, t: Sum, a, b: Nat, p: sub(fixed(s), fixed(t)) == a, q: sub(fixed(t), fixed(s)) == b, h: leb(Succ(a), pow(2, 64)) == true, g: leb(Succ(b), pow(2, 64)) == true): leb(total(s), total(t)) == test(s, t, a, b) {
+            let all_s = chain(all_with(a, words(s)(Words::empty), le_of_leb(_, _, h)), mapped(|k: Nat| k + all(words(s)(Words::empty)), flip(p)));
+            let all_t = chain(all_with(b, words(t)(Words::empty), le_of_leb(_, _, g)), mapped(|k: Nat| k + all(words(t)(Words::empty)), flip(q)));
+            flip(chain(at_most_is(_, _), chain(cong_args(leb, all_s, all_t), known_away(_, _, _, _, _, _, all_words(s, Words::empty), all_words(t, Words::empty)))))
+        }
+
+        theorem same_both(m, n: Nat): same(m, n) == Bool::and(leb(m, n), leb(n, m)) {
+            match m generalizing (n) {
+                Zero => match n {
+                    Zero => Refl(),
+                    Succ(_) => Refl()
+                },
+                Succ(m) with (ih) => match n {
+                    Zero => Refl(),
+                    Succ(n) => ih(n)
+                }
+            }
+        }
+
+        theorem equals(s, t: Sum, a, b: Nat, p: sub(fixed(s), fixed(t)) == a, q: sub(fixed(t), fixed(s)) == b, h: leb(Succ(a), pow(2, 64)) == true, g: leb(Succ(b), pow(2, 64)) == true): same(total(s), total(t)) == Bool::and(test(s, t, a, b), test(t, s, b, a)) {
+            chain(same_both(total(s), total(t)), cong_args(Bool::and, compares(s, t, a, b, p, q, h, g), compares(t, s, b, a, q, p, g, h)))
+        }
+    }
+}

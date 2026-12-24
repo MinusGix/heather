@@ -308,6 +308,7 @@ impl Reader<'_, '_, '_> {
                 N::Zero | N::Succ(_) | N::Lit(_) | N::Big(_) => { let x = self.t.term(&head)?; return Ok(View::Number(x)) }
                 N::ElimNat(motive, zero, next, n) => {
                     let n = self.t.term(&self.t.child(&head, n))?;
+                    let written = n;
                     let n = self.t.whnf(n)?;
                     e.head = match self.t.el.a.get(n) {
                         N::Zero | N::Lit(0) => self.t.child(&head, zero),
@@ -318,6 +319,12 @@ impl Reader<'_, '_, '_> {
                             e.args.push(self.t.src(below));
                             e.args.push(self.t.src(m));
                             self.t.child(&head, next)
+                        }
+                        _ if self.is_one_less(head.x) => {
+                            let one = self.t.put(N::Lit(1))?;
+                            e.args.extend([self.t.src(one), self.t.src(written)]);
+                            let sub = self.t.global("sub")?;
+                            self.t.src(sub)
                         }
                         _ => return self.refuse(n, "this is a match on a number, which no word holds. Test a word instead"),
                     };
@@ -391,8 +398,18 @@ impl Reader<'_, '_, '_> {
             let args: Vec<_> = e.args.iter().rev().cloned().collect();
             let key = self.spelled(e)?;
             if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
+            // A sum has a rule of its own, after those for numbers in words.
+            let sums = rules.iter().any(|r| r.sums());
+            let numbers = rules.iter().any(|r| matches!(r.does, forms::Does::Holds { .. }));
+            let known = numbers && {
+                let mut m = self.t.term(&e.head)?;
+                for a in &args { let a = self.t.term(a)?; m = self.t.apply(m, &[a])?; }
+                self.is_known(m)?
+            };
             for rule in rules {
+                if known { break }
                 if let Some(found) = self.applies(&rule, &args)? {
+                    if sums && !rule.sums() && !self.has_words(&rule, &found)? { continue }
                     ensure(args.len() == rule.args.len(), "`read`: a rule for a function that gives a function")?;
                     return Ok(Some(match rule.does {
                         forms::Does::Op { .. } => View::Op(rule, found),

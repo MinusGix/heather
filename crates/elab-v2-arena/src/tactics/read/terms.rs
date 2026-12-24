@@ -19,6 +19,8 @@ const PLACES: &[(&str, &[&str])] = &[
         "read_if", "read_loop", "read_call", "read_same", "step_same", "with_small", "never", "read_never",
         "whole_one", "whole_node", "whole_none", "whole_more", "filled", "alike_one", "alike_node", "alike_none", "alike_more", "valued"]),
     ("native::native", &["NativeCode", "NativeCode::mk", "LinkedCode", "LinkedCode::found", "LinkedCode::needs", "Passing", "Passing::takes", "Passing::knows", "Passing::gives", "Implements", "native_right"]),
+    ("native::sums", &["Sum", "Sum::word", "Sum::number", "Sum::plus", "Sum::total"]),
+    ("std::num::nat", &["add", "sub"]),
     ("native::forms", &["Form::word", "Form::flag", "Form::data", "Form::limit", "Form::widened"]),
     ("std::core::pair", &["Pair", "Pair::mk", "Pair::fst", "Pair::snd"]),
 ];

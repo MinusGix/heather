@@ -24,6 +24,12 @@ enum Kind {
     Holds { x: usize, m: Local },
     /// The buffer fits in memory.
     Small { of: usize },
+    /// A sum, which the expression has the total of.
+    Sum,
+    /// What one of the two sums has more of constants than the other.
+    Rest,
+    /// This is so by working it out: `… == m` for one of those.
+    Known { m: Local },
     /// A test that has to come out as `want` before the code is run.
     Test { test: Local, want: Local },
 }
@@ -38,6 +44,10 @@ type Filled = (Vec<Local>, Vec<Reason>, HashMap<usize, (usize, Ty)>);
 
 /// A number, the word that holds it, and why.
 pub(super) struct Number { pub m: Local, pub x: Local, pub width: Width, pub at: usize, pub why: Reason }
+
+impl Rule {
+    pub fn sums(&self) -> bool { self.binders.iter().any(|b| matches!(b.kind, Kind::Sum)) }
+}
 
 impl Reader<'_, '_, '_> {
     pub(super) fn load(&mut self) -> Result<()> {
@@ -93,11 +103,13 @@ impl Reader<'_, '_, '_> {
             _ => return Ok(None),
         };
         let (N::Global(head, _), args) = self.t.el.a.head_args(e) else { return Ok(None) };
-        let mut binders = vec![];
+        let (mut binders, mut sums): (Vec<Binder>, _) = (vec![], false);
         for (i, &ty) in domains.iter().enumerate() {
             let place = |j: u32| i - 1 - j as usize;
             let kind = match self.t.el.a.head_args(ty) {
                 (N::Global(w, _), _) if Some(w) == self.t.el.module.built_by(self.t.id("Width::w8")) => Kind::Width,
+                (N::Global(s, _), _) if s == self.t.id("Sum") => { sums = true; Kind::Sum }
+                (N::Nat, _) if sums => Kind::Rest,
                 (N::Global(s, _), args) if s == self.t.id("small") => match self.t.el.a.get(args[1]) {
                     N::Var(j) => Kind::Small { of: place(j) },
                     _ => Kind::Plain,
@@ -105,6 +117,7 @@ impl Reader<'_, '_, '_> {
                 (N::Id(_, a, b), _) => match word_of(&self.t, a).map(|x| self.t.el.a.get(x)) {
                     Some(N::Var(j)) => Kind::Holds { x: place(j), m: b },
                     _ => match self.t.el.a.get(b) {
+                        N::Var(j) if sums && matches!(binders[place(j)].kind, Kind::Rest) => Kind::Known { m: b },
                         N::Global(c, _) if self.t.el.module.built_by(c) == Some(self.boolean) => Kind::Test { test: a, want: b },
                         _ => Kind::Plain,
                     },
@@ -132,6 +145,8 @@ impl Reader<'_, '_, '_> {
             let y = self.t.term(&arg)?;
             if self.t.el.a.attempt(self.t.el.module, x, y, false).is_err() { return Ok(None) }
         }
+        // The constants of a sum are known when it is taken apart.
+        if rule.sums() { return Ok(Some(found)) }
         for (i, b) in rule.binders.iter().enumerate() {
             if let (Kind::Test { test, want }, None) = (&b.kind, &found[i]) {
                 let env = self.filled(&found[..i]);
@@ -141,6 +156,17 @@ impl Reader<'_, '_, '_> {
             }
         }
         Ok(Some(found))
+    }
+
+    /// Whether each number that a rule is about is in a word already, or is known.
+    pub(super) fn has_words(&mut self, rule: &Rule, found: &Found) -> Result<bool> {
+        for (j, b) in rule.binders.iter().enumerate() {
+            let Kind::Holds { m, .. } = b.kind else { continue };
+            let env = self.filled(&found[..j]);
+            let m = self.t.term(&Src { x: m, ..env })?;
+            if self.parts_of_sum(m)?.is_some() { return Ok(false) }
+        }
+        Ok(true)
     }
 
     /// An environment with what was found so far. A gap can only be used by a
@@ -176,6 +202,7 @@ impl Reader<'_, '_, '_> {
             }
             _ => {
                 let (N::Global(g, _), patterns) = self.t.el.a.head_args(pattern) else { later.push((pattern, arg.clone())); return Ok(true) };
+                if g == self.t.id("Sum::total") { return self.fit(patterns[0], arg, found, later) }
                 if g == self.t.id("bits") && let N::Var(i) = self.t.el.a.get(patterns[0]) {
                     let i = count - 1 - i as usize;
                     if found[i].is_some() { later.push((pattern, arg.clone())); return Ok(true) }
@@ -229,8 +256,17 @@ impl Reader<'_, '_, '_> {
         let mut terms: Vec<Option<Local>> = vec![None; count];
         let mut whys: Vec<Option<Reason>> = vec![None; count];
         let mut places = HashMap::default();
+        // Those of the first sum, and those of the second.
+        let mut constants: Vec<u64> = vec![];
         for i in 0..count {
             if terms[i].is_some() { continue }
+            if let (Kind::Sum, Some(src)) = (&rule.binders[i].kind, &found[i]) {
+                let mut known = 0;
+                let (sum, m) = self.sum(src.x, &mut known, line)?;
+                constants.push(known);
+                (whys[i], terms[i]) = (Some(sum), Some(m));
+                continue
+            }
             let env = |me: &Self, terms: &[Option<Local>], n: usize| {
                 let mut env = me.t.src(Local::NAT);
                 for x in &terms[..n] { env = me.t.bind(&env, Local::NAT, x.unwrap_or(Local::NAT)); }
@@ -252,6 +288,15 @@ impl Reader<'_, '_, '_> {
                         whys[i] = Some(Reason::Small(places[&of].0, t, self.t.name(v)?));
                         terms[i] = Some(Local::NAT);
                         continue
+                    }
+                    Kind::Rest => {
+                        let n = constants[0].saturating_sub(constants[1]);
+                        constants.reverse();
+                        self.t.put(N::Lit(n))?
+                    }
+                    Kind::Known { m } => {
+                        let (nat, m) = (self.t.put(N::Nat)?, self.t.term(&Src { x: m, ..here })?);
+                        self.t.refl(nat, m)?
                     }
                     Kind::Test { want, .. } => {
                         let ty = self.t.global_id(self.boolean)?;
@@ -330,7 +375,7 @@ impl Reader<'_, '_, '_> {
     /// proof. This leaves a proof in the context that the buffers in scope fit,
     /// which the premises of the rule can need.
     pub(super) fn equation(&mut self, rule: &Rule, found: Found, line: &mut Line) -> Result<[Local; 4]> {
-        let (_, reasons, _) = self.fill(rule, found, line)?;
+        let (found, reasons, _) = self.fill(rule, found, line)?;
         let env = self.t.at(line.scope.env)?;
         let small = self.t.call("Small", &[line.scope.ts, env])?;
         self.t.ctx.push(small);
@@ -340,6 +385,16 @@ impl Reader<'_, '_, '_> {
         let env = self.with(&terms);
         let mut out = [ty, e, f, ty];
         for x in &mut out[..3] { *x = self.t.term(&Src { x: *x, ..env.clone() })?; }
+        if rule.sums() {
+            // The proofs in the sums aren't in the numbers.
+            out[1] = self.t.global_id(rule.head)?;
+            for &total in &rule.args {
+                let (_, sum) = self.t.el.a.head_args(total);
+                let N::Var(i) = self.t.el.a.get(sum[0]) else { return Err(err("`read`: a rule for sums has something else in it")) };
+                let m = self.t.shift(found[found.len() - 1 - i as usize], 1)?;
+                out[1] = self.t.apply(out[1], &[m])?;
+            }
+        }
         let proof = self.t.global_id(rule.id)?;
         out[3] = self.t.apply(proof, &terms)?;
         Ok(out)
@@ -352,6 +407,7 @@ impl Reader<'_, '_, '_> {
         let x = self.t.term(m)?;
         let mut x = x;
         for _ in 0..8 {
+            if self.is_one_less(x) { return Ok(Some(Width::W64)) }
             let (N::Global(id, _), args) = self.t.el.a.head_args(x) else { break };
             if id == self.to_nat { return self.width(args[0]) }
             if let Some(rules) = self.rules.get(&id)
@@ -365,6 +421,15 @@ impl Reader<'_, '_, '_> {
             x = self.t.copy(y)?;
         }
         Ok(None)
+    }
+
+    /// Whether this is how the elaborator writes `n - 1`: a match that gives 0 for 0,
+    /// and the number before any other.
+    pub(super) fn is_one_less(&self, x: Local) -> bool {
+        let N::ElimNat(_, zero, next, _) = self.t.el.a.get(x) else { return false };
+        let N::Lam(_, next) = self.t.el.a.get(next) else { return false };
+        let N::Lam(_, next) = self.t.el.a.get(next) else { return false };
+        matches!(self.t.el.a.get(zero), N::Zero | N::Lit(0)) && self.t.el.a.get(next) == N::Var(1)
     }
 
     /// Find or make a word that holds the number `m`.
@@ -404,8 +469,8 @@ impl Reader<'_, '_, '_> {
                 let held = self.constant_of(x, Ty::Word(w), line)?;
                 return Ok(Number { m, x, width: w, at: held.at[0].0, why: Reason::Is(self.t.name(why)?) })
             }
-            other => {
-                let x = self.view_term(&other)?;
+            _ => {
+                let x = self.t.term(m)?;
                 return self.refuse(x, "no word holds this number, and there is no form for it. Compute with words, and use `toNat` for what is said about them")
             }
         };
@@ -420,6 +485,47 @@ impl Reader<'_, '_, '_> {
         for y in [from, to, have.x, have.m] { args.push(Reason::Is(self.t.name(y)?)); }
         args.extend([have.why, Reason::Is(self.t.name(yes)?)]);
         Ok(Number { m: have.m, x, width: w, at: held.at[0].0, why: Reason::By(f, args.into()) })
+    }
+
+    /// `a` and `b`, if a number is written as `a + b` or `Succ(b)`, isn't a constant,
+    /// and no word holds it as it is.
+    fn parts_of_sum(&mut self, m: Local) -> Result<Option<[Local; 2]>> {
+        let plus = self.t.el.state().omega.as_ref().map(|laws| laws.add);
+        let (to_nat, rules) = (self.to_nat, &self.rules);
+        let stop = |id: u32| Some(id) == plus || id == to_nat || rules.get(&id).is_some_and(|rs| rs.iter().any(|r| matches!(r.does, Does::Holds { .. })));
+        let open = self.t.el.a.expose(self.t.el.module, m, &stop, self.t.d)?;
+        let open = self.t.copy(open)?;
+        let parts = match self.t.el.a.head_args(open) {
+            (N::Global(id, _), args) if Some(id) == plus && args.len() == 2 => [args[0], args[1]],
+            (N::Succ(m), _) => [self.t.put(N::Lit(1))?, m],
+            _ => return Ok(None),
+        };
+        Ok(if self.is_known(m)? { None } else { Some(parts) })
+    }
+
+    /// Whether a number is known now. Then it stays one number, however it is
+    /// worked out.
+    pub(super) fn is_known(&mut self, m: Local) -> Result<bool> { Ok(self.t.el.a.is_closed(m) && self.literal(m)?.is_some()) }
+
+    /// The sum that a number is written as, and the number. Its constants are added to
+    /// `known`.
+    fn sum(&mut self, m: Local, known: &mut u64, line: &mut Line) -> Result<(Reason, Local)> {
+        if let Some([a, b]) = self.parts_of_sum(m)? {
+            let ((a, m), (b, n)) = (self.sum(a, known, line)?, self.sum(b, known, line)?);
+            let f = self.t.global("Sum::plus")?;
+            let plus = self.t.global("add")?;
+            return Ok((Reason::By(f, vec![a, b].into()), self.t.apply(plus, &[m, n])?))
+        }
+        if let Some(n) = self.literal(m)? {
+            *known = match known.checked_add(n) { Some(k) => k, None => return self.refuse(m, "with the other constants here, this number doesn't fit in 64 bits") };
+            let (f, m) = (self.t.global("Sum::number")?, self.t.put(N::Lit(n))?);
+            return Ok((Reason::By(f, vec![Reason::Is(self.t.name(m)?)].into()), m))
+        }
+        let src = self.t.src(m);
+        let held = self.reading(&src, |me| me.number(&src, Some(Width::W64), line))?;
+        let f = self.t.global("Sum::word")?;
+        let (x, n) = (self.t.name(held.x)?, self.t.name(held.m)?);
+        Ok((Reason::By(f, vec![Reason::Is(x), Reason::Is(n), held.why].into()), held.m))
     }
 
     /// The word that a theorem ending in `toNat(x) == m` is about.

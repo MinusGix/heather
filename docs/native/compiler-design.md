@@ -426,6 +426,22 @@ structs and choices of these, inside each other. They can be parameters, results
   that no processor gives, is an example. `for` is another: `counts_by_word` turns a count to a number that a word holds into
   one with a word, and `each_counts` turns a loop over a list into one over its places. Rust knows neither.
 
+**A test with a sum in it.** `i.toNat() + 2 < len(xs)` is about numbers, and no word may be large enough for `i + 2`. If the code added first, a large `i` would wrap around
+and pass the test. So the reader never adds. It takes away, and tests before that:
+
+```text
+i.toNat() + 2 < len(xs)
+  Succ(i.toNat() + 2) <= len(xs)      what `<` means
+  the words [i], and 3  against  the words [len(xs)], and 0
+  3 <= len(xs)  &&  i <= len(xs) - 3
+```
+
+This goes on for any number of terms on both sides: the first on the left is taken from the first on the right, and what is left of the larger one is compared with the next. Constants are put together first, so
+`i < len(xs) + 1` is one comparison, `i <= len(xs)`. One theorem covers all of these, `Sum::compares` in [sums.hthr](../../lib/native/sums.hthr). In it `total(s)` stands for a sum, and the
+reader finds the `s` whose total is what the source says. *We decided against* a theorem for each form, such as `i + k < n`, since the next program has `i + j + k`,
+and against asking for a proof that the sum fits, which the source would have to give in each loop. `==` is read as `<=` in both directions, so it takes two tests.
+`len(xs) - 1`, which is 0 for an empty list, is a word of its own: a test, and then a subtraction. A product like `2 * i + 1 < n` can't be read yet ([issue](../../issues/native-reader-products-in-tests.md)).
+
 **What it refuses.** The message is at the expression in the source, also if that is in a loop or in another function of the file. There is a [test](../../crates/k1-cli/tests/native_read.rs) for each of these:
 
 | Expression | Reason |

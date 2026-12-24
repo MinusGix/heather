@@ -49,6 +49,8 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
     ("fn f(n: Nat, x: BitVec(8)) → BitVec(8) {\n    match n {\n        Zero => x,\n        Succ(_) => BitVec::add(x, x)\n    }\n}", "n", "match n {", "this is a match on a number, which no word holds"),
     ("fn f(xs: List<BitVec(8)>, i: Nat, h: i < len(xs)) → BitVec(8) { at(xs, i, h) }", "i", "at(xs, i, h)", "no word holds this number"),
     ("fn f(xs: List<u8>, i: Nat, h: i < len(xs)) → u8 { xs[i] }", "i", "xs[i]", "no word holds this number"),
+    ("fn f(xs: List<u8>, i: u64) → Bool { i.toNat() * 2 + 1 < len(xs) }", "i.toNat() * 2", "i.toNat() * 2", "no word holds this number"),
+    ("fn f(xs: List<u8>, i: u64, n: Nat) → Bool { i.toNat() + n < len(xs) }", "n", "i.toNat() + n < len(xs)", "no word holds this number"),
     ("fn f(n: Nat, x: u8) → u8 {\n    let mut t = 0;\n    for i in n { t := t + x; }\n    t\n}", "n", "for i in n", "no word holds this number"),
     ("inductive Tree {\n    leaf,\n    node(left: Tree, item: u8, right: Tree)\n}\n\nfn f(x: Tree) → u8 {\n    match x {\n        leaf => 0,\n        node(_, item, _) => item\n    }\n}", "x", "x {", "values of its type have others of the same type in them"),
     ("fn f(x: u8, h: x == 0 ∨ x == 1) → u8 {\n    match h {\n        Inl(_) => 5,\n        Inr(_) => 6\n    }\n}", "h", "h {", "a disjunction is a proof"),
