@@ -2,7 +2,7 @@
 //! about the whole program (`Standalone` in lib/native/whole.hthr).
 use super::*;
 
-const PROGRAM: [&[&str]; 2] = [&["native", "lent"], &["native", "whole"]];
+const PROGRAM: [&[&str]; 3] = [&["native", "lent"], &["native", "sending"], &["native", "whole"]];
 
 /// What a program can lend its `main`.
 #[derive(Clone, Copy, PartialEq)]
@@ -36,8 +36,11 @@ pub(crate) fn report() -> String {
 /// Whether only a program can pass something for this parameter.
 pub(super) fn only_here(param: &str) -> bool { Lent::of(param).is_some() }
 
-/// Whether a file has a `main`.
-pub(crate) fn there(source: &str) -> bool { function(&parse_file(source), "main").is_some() }
+/// Whether a file has a `main`. One that can't be read may have it where the error is, and `make` says what is wrong there.
+pub(crate) fn there(source: &str) -> bool {
+    let ast = parse_file(source);
+    !ast.errors.is_empty() || function(&ast, "main").is_some()
+}
 
 /// Compile `main` with all that it calls, and have the kernel check the proof about it.
 pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_>, keep_proof: bool) -> Result<Program, String> {

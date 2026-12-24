@@ -913,9 +913,9 @@ fn main(errors: &mut Errors, out: &mut Output) → u8 {
     greet(&mut out, true);
     greet(&mut errors, false);
     match out.send(b"end\n") {
-        Answer::did(_) => 200,
+        Answer::did(n) => if n == 4 { BitVec::resize(n + 196, 8) } else { 2 },
         Answer::interrupted => 1,
-        Answer::failed(_) => 2,
+        Answer::failed(why) => BitVec::resize(why.number, 8),
     }
 }
 "#;
@@ -931,7 +931,7 @@ fn a_main_becomes_a_program_without_a_linker() {
     assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(200), &b"...HELLO\nend\n"[..], &b"hello\n"[..]));
     // The answer of Linux decides, and here it says that there is no room.
     let full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
-    assert_eq!(start(full.into()).status.code(), Some(2));
+    assert_eq!(start(full.into()).status.code(), Some(28));
     // The proof is about these bytes, from the first instruction to the exit status.
     at.beside(&["check", "proof.hthr", "--deny-axioms"]);
     let proof = at.read("proof.hthr");
@@ -939,6 +939,40 @@ fn a_main_becomes_a_program_without_a_linker() {
     at.write("wrong.hthr", &proof.replacen("\\x7f\\x45", "\\x7f\\x46", 1));
     let (good, said) = at.heather(&["check", "wrong.hthr"]);
     assert!(!good, "{said}");
+}
+
+/// Parts of a buffer, and `send_all`, which is two loops.
+const SENDS: &str = r#"import std::std;
+import std::world::linux;
+import std::world::output;
+
+fn main(out: &mut Output, errors: &mut Errors) → u8 {
+    let t := b"Hello\n";
+    let n := errors.write(t);
+    let _ := errors.write(drop(t, (n - 3).toNat()));
+    let _ := errors.write(take(drop(t, (n - 5).toNat()), (n - 5).toNat()));
+    let _ := errors.write(drop(t, (n + 1).toNat()));
+    let _ := errors.write(take(t, (n + 1).toNat()));
+    match File::send_all(&mut out, b"TEXT") {
+        None => 0,
+        Some(why) => BitVec::resize(why.number, 8),
+    }
+}
+"#;
+
+#[test]
+fn a_text_is_sent_to_its_end_or_the_program_knows_why() {
+    let at = Place::new("sends");
+    let text: String = (0..60).map(|i| format!("line {i:02} of a longer text\n")).collect();
+    at.write("sends.hthr", &SENDS.replace("TEXT", &text.replace('\n', "\\n")));
+    at.beside(&["build", "sends.hthr"]);
+    let out = Command::new(at.0.join("sends")).output().unwrap();
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(0), text.as_bytes(), &b"Hello\nlo\neHello\n"[..]));
+    // The file may have one block of 512 or 1024 bytes. So Linux takes a part of the text. The program asks it to
+    // take the rest, and the answer to that is the error 27.
+    let cut = Command::new("sh").current_dir(&at.0).args(["-c", "trap '' XFSZ; ulimit -f 1; exec ./sends > cut 2> /dev/null"]).status().unwrap();
+    let there = at.read("cut");
+    assert!(cut.code() == Some(27) && [512, 1024].contains(&there.len()) && text.starts_with(&there), "{cut} {}", there.len());
 }
 
 #[test]
@@ -951,6 +985,8 @@ fn a_main_that_no_program_can_start_is_refused_with_the_reason() {
         ("", "fn main() → u64 { 42 }", &[], "it returns `u64`, and a program can only return its exit status, a `u8`"),
         (again, "fn main(out: &mut Output) { again(&mut out, 5) }", &[], "it calls itself, or a function that it calls does. So no number says how much stack is enough"),
         ("", "fn other(n: u64) → u64 { n }", &[], "f.hthr has no `fn main`"),
+        // Not that there is no `main`.
+        ("", "fn main() → u8 { 42 as u8 }", &[], "expected"),
         ("", "fn main() {}", &["--obj", "f.o"], "--obj is for an object file, and no function is exported"),
         ("", "fn f(n: u64) → u64 { n }", &["--export", "f", "--out", "f"], "--out is for a program"),
         ("", "fn f(out: &mut Output) { let _ := out.send(b\"a\"); }", &["--export", "f", "--obj", "f.o"], "only a program can lend it `out: &mut Output`"),

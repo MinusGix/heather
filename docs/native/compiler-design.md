@@ -1704,8 +1704,13 @@ The second says: Linux started the file, whatever the arguments, and the program
 *A part of a buffer.* `read` says how many bytes came, and the next `write` sends that many. For that there are two operations, `prefix` (the first `n`) and `suffix` (all but the first `n`). They make no new buffer: the part has the number and the version of the whole one, so a store
 into the whole one makes the part old. Both are allowed only if `n` is at most the length. So `prefix` is no instruction at all, since `n` is the new length, and `suffix` is an addition and a subtraction, with a shift before them if the items are wider than a byte ([`part_of_buffer`](../../lib/native/machine/part_of_buffer.hthr)).
 
-**What is left.** The reader makes the calls that write. It doesn't make those that read or that lend a buffer, so the code of `pass` is written by hand ([what it needs](../../issues/native-reader-calls-to-the-outside.md)). A program can test which answer it got, but not yet compute with the number
-in `did(n)`, since that is a `Nat`. A program that calls itself is refused, because no number says how much stack is enough for it. And the code around a call moves words that could stay where they are ([measured](../../issues/native-moves-around-given-calls.md)).
+In Heather these are `take(xs, n)` and `drop(xs, n)`, with a test in front unless it's known that `n` is at most the length. *Example:* the rest of a text after Linux took `n` bytes is `drop(t, n.toNat())`.
+
+*An answer is a word.* `Answer::did(n)` has the word that Linux gave, and so has `Error`. So a program can compute with both: `Answer::failed(why) => BitVec::resize(why.number, 8)` ends it with the number of the error.
+
+*A text to its end.* Linux may take a part of a text, and a signal can come first. `File::send_all` deals with both and calls itself after each. [`sending`](../../lib/native/sending.hthr) proves that it is two loops, one inside the other, and the reader reads those in its place. So it needs no stack.
+
+**What is left.** The reader makes the calls that write. It doesn't make those that read or that lend a buffer, so the code of `pass` is written by hand ([what it needs](../../issues/native-reader-calls-to-the-outside.md)). A program that calls itself is refused, because no number says how much stack is enough for it. And the code around a call moves words that could stay where they are ([measured](../../issues/native-moves-around-given-calls.md)).
 
 ### What isn't compiled yet
 

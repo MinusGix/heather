@@ -19,8 +19,7 @@ the format for a file with segments, a writer that is proved against it, what is
 
 1. The arguments of the command line, `args: List<Text>`. `Linux::Begins` says where they are, and `cat` reads them with code written by hand (`lib/x86/Thread/Programs/Cat`).
 2. Input and files. `lib/native/lent.hthr` gets one function for each system call. Reading changes a buffer, so its summary names that buffer beside the input. And a program needs memory to read into: room on the stack or a buffer in the file.
-3. The number in an answer. *Example:* `Answer::did(n) => n = 3` is refused, since `n` is a `Nat` and no word holds it. So a loop that writes the rest of a text, `send_all`, can't be read yet.
-4. Tables of constants are in the segment that may be run. They could have one that may only be read. The format already describes it.
-5. A program that calls itself is refused, as nobody knows how much stack it needs. A bound that follows from the arguments would do, or a test of the stack.
+3. Tables of constants are in the segment that may be run. They could have one that may only be read. The format already describes it.
+4. A program that calls itself is refused, as nobody knows how much stack it needs. A bound that follows from the arguments would do, or a test of the stack.
 
 **Done when** `cat` with arguments, written as an ordinary function, becomes a program this way.
