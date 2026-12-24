@@ -166,7 +166,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   `(0: A) < 1`, or it is about `Nat`.
 - With `instance Has<U>`, `U.get(u)` and `u.get` are the operation of the class, and `U.same(u)` its law,
   as with `A.get(a)` for `<A: Has>`. A theorem `Has::twice<A: Has>` is `U.twice(u)`. After the dot of a value, what `U` has
-  itself comes first. If two classes with an instance at `U` have a `get`, it is an error that names both.
+  itself comes first. If two classes with an instance at `U` have a `get`, it is an error that names both. Goals
+  show the operation in the same way.
 - `match h {}` proves anything from `h: Empty`.
 - State lemmas about words for any size `n`, and use them at 64, unless
   `by bv_decide` proves them there. With `n` left open,
