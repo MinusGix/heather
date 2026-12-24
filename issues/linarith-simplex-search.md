@@ -1,11 +1,11 @@
 ---
 title: Find linarith's combination by exact simplex instead of Fourier–Motzkin
-status: open
+status: closed
 labels: [tactics,arith,solver]
 area: tactics
 milestone: [tac-arith]
 created: 2026-10-28
-updated: 2026-10-28
+updated: 2026-12-24
 ---
 
 `linarith` finds its multipliers by Fourier–Motzkin elimination and gives up
@@ -36,3 +36,4 @@ No customer yet. The first `nlinarith` refusal at the row bound is one.
 ## Log
 
 - 2026-11-05: gardener: cites a file it shares with [[interval-variable-boxes]] (`docs/tactics/nonlinear-arithmetic-design.md`); [[sos-certificate-oracle]] (`docs/tactics/nonlinear-arithmetic-design.md`).
+- 2026-12-24: Closed: done. linarith finds its factors by exact simplex now, with no limit of 2048 rows. crates/k1-tactics/src/farkas.rs (contradiction)

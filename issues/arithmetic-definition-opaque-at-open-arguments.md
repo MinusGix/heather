@@ -1,10 +1,10 @@
 ---
 title: A one-line arithmetic definition: opaque to omega at open arguments, and out of fuel against its unfolding
-status: open
+status: closed
 labels: [tactics,omega,kernel]
 area: tactics
 created: 2026-11-24
-updated: 2026-11-24
+updated: 2026-12-24
 ---
 
 Found proving the word map's specification ([[runtime-hash-map-spec]]).
@@ -66,3 +66,4 @@ record η to unfolding a measured recursion at a literal.
   non-convertibility unfolds `%` at open arguments; no heuristic change made.
   Left open for item 1.
 - 2026-11-24: 2026-11-24: Item 3, narrowed after the whole-library gate (65ab503, 5de6efe): tried against every pair, the η attempt exhausted the budget in laid-record accessor checks (runtime_held_array_tests' Sums::nudge, Sha256::run, Sha256::close). It now runs only where a component of the pair, down its right-nested Σ, is stuck at the other side's head (directly or past newer heads, a record's projection), and on a fixed allowance (ETA_FUEL, 4096 steps, nested attempts included) whose exhaustion is not a verdict. Kernel lanes and the library gate are green with both.
+- 2026-12-24: Closed: done. omega opens a one-line definition at unknown arguments; the other two parts were about the old kernel's comparison. crates/k1-omega/src/lib.rs; I ran: fn dist(a, b: Nat) → Nat { (b + 4 - a) % 4 } theorem t(a, b: Nat): dist(a, b) < 4 { by omega } and it checks

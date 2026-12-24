@@ -114,8 +114,7 @@ and selection state lives in the URL hash, so a view can be bookmarked.
 
 Mutating commands (`new`, `close`, `reopen`, `log`) update `updated:`.
 
-**`garden`** is the deterministic half of the tracker gardener
-([[tracker-gardener]]). It lists landed-but-open
+**`garden`** checks the tracker by rules that need no judgment. It lists landed-but-open
 issues, unlinked issues, candidate links (open issues that cite a common
 file, skipping files more than `--max-sharers` open issues cite) and a
 single-fit `area:` for open issues with none (every `crates/`/`lib/` file it

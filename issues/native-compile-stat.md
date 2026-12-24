@@ -1,11 +1,11 @@
 ---
 title: Compile stat in the effectful source's compiler
-status: open
+status: closed
 labels: [native,x86,proofs]
 area: heather-in-heather
 milestone: [hih-pl-source]
 created: 2026-10-28
-updated: 2026-10-28
+updated: 2026-12-24
 ---
 
 `Prog::call` (`lib/native/native_compile.hthr`) compiles reads, writes,
@@ -30,3 +30,4 @@ needs stat, so it carries no milestone of that line.
 ## Log
 
 - 2026-11-05: gardener: cites a file it shares with [[native-compiled-code-shape]] (`lib/native/native_compile.hthr`); [[native-homes-read-in-place]] (`lib/native/native_compile.hthr`).
+- 2026-12-24: Closed: merged into [[linux-syscall-trace-model]]. One more system call for the same model

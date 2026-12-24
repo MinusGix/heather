@@ -1,10 +1,10 @@
 ---
 title: Make a written tier-2 constructor value cost what a call does
-status: open
+status: closed
 labels: [elaboration,inductives,performance]
 area: language
 created: 2026-11-06
-updated: 2026-11-06
+updated: 2026-12-24
 ---
 
 A tier-2 constructor applied in an expression (`Pure(a)`, `Ask(r, k)` at
@@ -44,3 +44,7 @@ them says so.
   here: only that the constructor's annotations shrink with it, which makes
   this smaller but not unnecessary (the probe's `Tac<Nat>` alone was ~8k
   steps against the constructor's ~20k).
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. A constructor written out is a call of a kernel constant. docs/kernel/k1-spec.md; constructors nested 200 deep take the same time as 25 (2026-12-24)

@@ -1,10 +1,10 @@
 ---
 title: Native word runs charge fuel per bit, so closed verdicts over word code run out early
-status: open
+status: closed
 labels: [kernel,performance,bitvectors]
 area: kernel
 created: 2026-11-14
-updated: 2026-11-14
+updated: 2026-12-24
 ---
 
 A closed verdict over word-level code ran out of fuel at a fraction of the
@@ -55,3 +55,7 @@ Time is unchanged: the charge had no time behind it.
 - Word code still costs 80–270 evaluator steps an operation in wrappers,
   δ-unfolds, β and type decoding; that is the real-time lever:
   [[kernel-word-op-interpretive-cost]].
+
+## Log
+
+- 2026-12-24: Closed: done. Fuel no longer ends word code early: 10,000 steps of a shift, an xor and an add check in one Refl(). Run on 2026-12-24; crates/k1-arena/src/words.rs, docs/kernel/k1-fast-kernel-design.md §9

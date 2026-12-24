@@ -2,6 +2,7 @@
 title: Files with hundreds of imports spend seconds sorting out names
 status: open
 labels: [performance,modules]
+area: infrastructure
 created: 2026-12-22
 updated: 2026-12-24
 ---
@@ -23,6 +24,10 @@ lookup whether the current module sees that one. Switching modules would then co
 
 To reproduce: `scripts/capped target/release/heather check --root lib --cache target/k1-cache FILE`
 twice, where FILE imports `x86::Machine::Step`.
+
+## From merged issues
+
+- [[name-resolution-reads-entries-four-times]]: In the old checker one name was looked up over a million times in one file, 6% of the run. If lookup shows up in a profile again, count first how many lookups repeat the same name in the same place.
 
 ## Log
 

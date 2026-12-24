@@ -1,11 +1,11 @@
 ---
 title: runtime fn: the reflector reads lets substituted, not as binders
-status: open
+status: closed
 labels: [runtime,tactics,sharing]
 area: heather-in-heather
 milestone: [hih-native-heather]
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-24
 ---
 
 `owned fn` declarations now keep each computational `let` as a kernel
@@ -26,3 +26,7 @@ prefix check in `elab_prefixed` goes (or becomes a generator opt-in). The
 same duplicated-read and run-twice hazards as
 [[owned-callees-not-in-program]] and [[owned-reflector-let-sharing]]
 apply to `runtime fn` until then.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. How the old translation saw a let; equal values now get one number. docs/native/compiler-design.md §6 and §7

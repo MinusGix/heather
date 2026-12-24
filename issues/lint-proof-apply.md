@@ -1,11 +1,11 @@
 ---
 title: "Lint deeply nested proof returns that have a clearer apply script"
-status: open
+status: closed
 labels: [tooling,lint,frontend,proofs,automation,ergonomics]
 area: language
 blocked-by: [lint-review-only-mode]
 created: 2026-08-22
-updated: 2026-08-22
+updated: 2026-12-24
 ---
 
 Once Heather has `apply`, some proof returns written inside-out as nested
@@ -63,3 +63,4 @@ advice rather than a correctness warning.
 - 2026-08-22: Unblocked on `apply`: automatic promotion and structured source
   provenance landed with [[surface-proof-automation]]. Review-only lint mode
   is now the sole blocker.
+- 2026-12-24: Closed: merged into [[lint-roadmap]]. A style hint that could join the `--review` list.

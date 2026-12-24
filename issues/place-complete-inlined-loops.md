@@ -1,11 +1,11 @@
 ---
 title: place_complete does not cover calls of inlined loop functions
-status: open
+status: closed
 labels: [ownership,placement,proof]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-24
 ---
 
 `place` inlines each call of a loop function into its caller's routine
@@ -31,3 +31,7 @@ What is proved and what is not:
 To close: prove that `Routine::inline` succeeds on every routine
 `Func::place_at` gives for a fragment loop function at any base past the
 caller's ids, then widen `calls_refused` back to `prim_or_past`.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. About the old placement proof and its inlined loop functions. docs/language/ownership-k1-design.md §8, 'The old work, part by part': placement and place_complete are dropped; a loop is a label (§2)

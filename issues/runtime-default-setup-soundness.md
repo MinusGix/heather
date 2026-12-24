@@ -1,11 +1,11 @@
 ---
 title: The default setup's judgment, lowering and soundness theorem, proved once
-status: open
+status: closed
 labels: [native,compiler,proofs]
 area: heather-in-heather
 milestone: [nh-front]
 created: 2026-10-31
-updated: 2026-11-10
+updated: 2026-12-24
 ---
 
 Slice R5b of `docs/native/runtime-fn-setups-design.md` (§2, §5–§7): the `Setup`
@@ -127,3 +127,4 @@ theorem over `function_ir_state`'s `run` (design §16.12 says how).
   per-program step left to trust. The export contract of
   [[native-library-exports-design]] should be stated against the conclusion
   this issue proves.
+- 2026-12-24: Closed: this can't come up any more. The theorem of the old translation; each reader result now comes with its own. lib/native/program.hthr, docs/native/compiler-design.md §7 and §8

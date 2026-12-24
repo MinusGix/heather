@@ -1,10 +1,10 @@
 ---
 title: Code payloads have no sharing: a tower-typed value inside a quote is spelled as its reduct
-status: open
+status: closed
 labels: [kernel,metaprogramming,design,performance]
 area: kernel
 created: 2026-09-22
-updated: 2026-09-22
+updated: 2026-12-24
 ---
 
 Filed from intro-by-type stage 2 (2026-09-22, `docs/elaborator/intro-by-type-design.md` §2.3). The checked spellings (`pair@`/`inl@`/`inr@`/`fst@`/`snd@`) fix the ≈3.5ⁿ reduct at the computing layers, but **not inside a `box`**: a quotation payload is written with the component forms, whose annotations spell a tower type's whnf. That was already true before stage 2, and stage 2 does not make it worse. It becomes a real cost once compilation and tactics put tower-typed values into code, which is the direction the project is heading.
@@ -24,3 +24,4 @@ What does a **code-native** sharing construct look like: one whose recursor bran
 ## Log
 
 - 2026-11-05: gardener: cites a file it shares with [[generators-in-the-language]] (`crates/kernel/src/rec.rs`); [[metatheory-lemma-sweep]] (`docs/kernel/ch05-06-lemma-audit.md`).
+- 2026-12-24: Closed: this can't come up any more. K1 has no quoted code inside terms. docs/kernel/k1-spec.md §2. Metaprograms are issues/generators-in-the-language.md

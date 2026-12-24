@@ -1,10 +1,10 @@
 ---
 title: Layer 1's two parent-synthesis directions do not cost the same downstream
-status: open
+status: closed
 labels: [elaboration,performance,traits]
 area: language
 created: 2026-08-08
-updated: 2026-08-08
+updated: 2026-12-24
 ---
 
 Found by the named-upcast round's acceptance measurement (2026-08-08,
@@ -33,3 +33,7 @@ one deliberate round when picked up.
   here: only that they emit differently-shaped globals.
 - **[[traits]]** owns the class layer. Nothing here questions the
   canonical-value discipline itself.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. Instances of a parent are read out of the child as a record field. crates/elab-v2-arena/README.md: instances are records with projections; crates/elab-v2-arena/src/instance.rs

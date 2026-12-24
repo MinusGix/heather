@@ -5,13 +5,13 @@ labels: [floating-point,mathematics,semantics]
 area: mathematics
 milestone: [math-float]
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-24
 ---
 
 IEEE 754 operations return a value and raise status flags. The float
-library's operations return the value. The generated x86-64 model computes
-both (`sq_f32_round_flags` returns `Pair<SqFlags, BitVec(32)>`, and the
-flags are OR-ed into MXCSR). This issue is about whether and how the library
+library's operations return the value. The x86 model computes
+both (`Ieee::round` in `lib/x86/Arith/Ieee.hthr` returns a `FloatResult`, the bits
+and the list of exceptions raised, and the instruction adds them to MXCSR). This issue is about whether and how the library
 says what the flags are.
 
 ## The flags, and what is underdefined about each
@@ -59,21 +59,21 @@ says what the flags are.
    each operation, a function from the exact real result and the rounded
    value to the flags, with tininess-before or -after a parameter of the
    target. Most of it follows from facts the library already proves:
-   inexact is `x ≠ r.val()`, overflow is `F.Over` or `F.Exceeds`.
+   inexact is that `x` differs from `fval(F, r)`, overflow is `Exceeds(F, x)`.
 2. **No second family of operations.** (Minus is unsure about one, and it
    is not needed.) Two things replace it. The flags of a rounding are a
    function of the exact value and the rounded result, so the specification
    is one function, `raised(F, tininess, x, r)`, and "the flags of
-   `a.add(b)`" is that function at `a.val() + b.val()` and `a.add(b)`,
+   `fadd(F, a, b, m)`" is that function at the exact sum and the result,
    joined with the operation's invalid and divide-by-zero conditions on its
-   operands' classes. And for computing them, the one rounding function of
-   [[float-ops-evaluate-at-binary64]] already knows whether it dropped a
+   operands' classes. And for computing them, the one rounding function
+   (`round_at`, `lib/std/float/round/at.hthr`) already knows whether it dropped a
    nonzero bit and whether the result was tiny: it returns those beside the
    value, the operations of today are its first projection, and a caller
    that wants the status takes the pair from the same call.
-3. **The bridge extends.** [[float-model-rounding-rounds-to]] proves the
+3. **The bridge extends.** [[float-ops-agree-with-sse-model]] proves the
    value half against the model; the flag half is the model's
-   `sq_f32_round_flags` against the flag function at
+   `Ieee::round` against the flag function at
    tininess-after-rounding.
 4. **The compiler's default contract ignores flags**, the same choice as
    `FENV_ACCESS OFF`: MXCSR's status bits are not part of what a compiled
@@ -87,10 +87,12 @@ says what the flags are.
 
 ## Order
 
-After [[float-ops-evaluate-at-binary64]] and
+After [[floating-point-formalization]] and
 [[float-ieee-interchange-encoding]]. Nothing is blocked on it: until a
 Heather program reads a flag, the default contract (item 4) is all that is
 needed, and it can be stated without the rest.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/float-exception-flags.md`.
 
 ## Log
 

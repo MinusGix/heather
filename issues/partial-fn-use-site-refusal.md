@@ -1,6 +1,6 @@
 ---
 title: Name the refusal when a partial fn's call is used as its result
-status: done
+status: closed
 labels: [diagnostics,sequencing]
 area: language
 milestone: [lang-sequencing]

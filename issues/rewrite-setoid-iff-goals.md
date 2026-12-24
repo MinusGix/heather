@@ -1,11 +1,11 @@
 ---
 title: Rewrite along a relation inside ↔ goals
-status: open
+status: closed
 labels: [setoids,relations,tactics,proofs]
 area: tactics
 milestone: [tac-general]
 created: 2026-10-26
-updated: 2026-10-26
+updated: 2026-12-24
 ---
 
 `rewrite(h, e)` along a relation ([[rewrite-setoid-relations]],
@@ -24,3 +24,7 @@ projections as kernel terms at a depth below the context.
 
 `↔` is rare in `Rat`/`CReal` today (`nat.hthr` and `int.hthr` use it); this
 waits for a customer.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[rewrite-every-instance]]. Same tactic, point 3: goals with ↔.

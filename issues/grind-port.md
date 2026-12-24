@@ -1,49 +1,53 @@
 ---
-title: A grind of our own, whose failures hand back the e-graph
+title: "One tactic to try first: ground, with rules that fire by themselves"
 status: open
-labels: [tooling,elaboration,metaprogramming,design]
+labels: [tooling, elaboration, metaprogramming, design, lost-in-cutover]
 area: tactics
 milestone: [tac-general]
 created: 2026-08-05
-updated: 2026-11-05
+updated: 2026-12-24
 ---
 
-From the 2026-08-05 riff under [[ai-facing-tooling]]: the plan to
-port/implement our own version of Lean's grind (congruence closure +
-e-matching + case splits), recorded with its design centerpiece. Not
-scheduled.
+There should be one tactic to try first on a goal that follows from what is in scope. Two compete today, and both miss a part of it.
 
-The centerpiece: **the stuck state is the interface, not the
-annotations**. When grind fails it holds a rich partial state — the
-equivalence classes it built, the instantiations it tried, the patterns
-that never fired, the splits it did not take. Every existing prover
-throws that away and prints "failed". Ours dumps it as structured data,
-because the asymmetry runs our way: a human glazes over at a 200-line
-e-graph summary; a model reads it and answers "it never learned
-append(xs, Nil) = xs — add that". The loop becomes run -> read stuck
-state -> add one hint -> rerun, each iteration mechanical and cheap.
-This is NOT AI-in-the-core-loop: the solver stays deterministic and
-certifying; the model sits at the hint interface where tedium was the
-only barrier. Throwing a dozen annotations at grind is tedious for a
-human and casual for a model — provided the used ones are reported back
-([[lemma-selection-and-search]] piece 3) so spray does not rot into the
-committed file.
+| Goal | `ground` | `grind` |
+|---|---|---|
+| `f(f(f(a))) = a, f(f(f(f(f(a))))) = a ⊢ f(a) = a` | works | works |
+| `Some(x) = Some(c) ⊢ x = c`, and a clash `None = Some(c)` | works | the first fails |
+| `P ∨ Q, P → Q ⊢ Q`, `P ∧ Q ⊢ Q ∧ P`, `a ≠ b ⊢ b ≠ a` | works | "constant pattern binding every parameter" |
+| `h: ∀ n, f(n) = 0 → g(n) = 0`, `f(k) = 0 ⊢ g(k) = 0` with `h` given | works | same error |
+| `h: ∀ n, P(n) → Q(n)`, `P(2) ⊢ Q(2)` with `h` given | fails | same error |
+| `tr: ∀ a b c, R(a, b) → R(b, c) → R(a, c)` over two steps | fails | same error |
+| `P(3) ⊢ ∃ n: Nat, P(n)` | fails | not tried |
+| `a < b ∨ b <= a` | fails | not tried |
 
-Certifying throughout: grind emits a term, the kernel checks it, the
-e-graph never enters the trusted story.
+`ground` has about 2,000 uses in `lib`, `grind` none. The old library had 13 files with `by grind`, 53 with `cs_grind` (tests, splits and
+invariants of programs) and 40 with smaller solvers built from it.
 
-## What it assumes from elsewhere
-- **[[lemma-selection-and-search]]** owns the hint-pool language and
-  used-subset reporting. Assumed here: only that a solver can receive a
-  pool and report usage.
-- **[[surface-proof-automation]]** owns the solver slot
-  (`on _: _ := solver(goal)`). Assumed here: only that grind is one
-  more solver behind that slot, not a new surface form.
+## Wanted
 
-## Log
+- **One name.** `ground` is the better base ("goals without quantifiers"), and that it learns what is left of `grind`: use a given or registered
+  rule at every place where its pattern fits, also when the rule proves `Q(n)` and not an equation, and find the middle term `b` of a chain.
+- Rules are registered (`register grind name;` has 11 uses for tests of the form `When`).
+- **When it's stuck, it says what it knows**: which values it found equal, which rules never fired and what each lacked,
+  which cases stayed open. "need `a = b` to join `f(a, k)` and `f(b, k)`" was a message of the old one. Today's `ground` prints the facts.
+- It reports which of the given rules it used, so that long lists can be shortened.
+- Costs stay in line with the number of facts. The old one ran out of memory on groups of six conclusions with many equations in scope.
 
-- 2026-08-06: Cross-ref (2026-08-06): [[parallel-checking-and-caching]]'s rung-2 trace format was sharpened to a goal-keyed decision tree with a deterministic reconstructor; the e-graph this issue hands back on failure should be (a serialization of) that same object, so grind's design inherits the three format rules recorded there.
-- 2026-11-02: Round 1 (`docs/tactics/grind-design.md`): `lib/std/tactic/grind.hthr`, written in Heather on the host interface. `grind()` / `grind_with([e, …])` prove an equation by congruence closure over the goal's equations and hints given at their instances; the proof is the explanation path (`trans`/`sym`/`cong`/`grind::congr`/`grind::congr_fun`), checked by the kernel at the `by`. Terms are read by a new host request `Spine` (every argument, with dependence; dependent arguments stay in the head); constructor values through `Ctors`' function. The failure is the graph: each side's class, every class with its members, what was read and what was not, and the one equation that would close it. Probes in `lib/_tests/std/tactic/grind_tests.hthr`, including the two hand-built steps of `Format::down_of_le`. Next rounds filed: [[grind-e-matching]] (with the used-hint report), [[grind-constructor-facts]], [[grind-splits-and-theories]].
-- 2026-11-02: Round 2 (e-matching, [[grind-e-matching]]) landed in PR #358: lemmas by name or as locals/hints instantiated by matching, and `grind_report`'s used-hint report through the new `Say` request.
-- 2026-11-02: 2026-11-02: premises round done (grind-lemma-premises, docs/tactics/grind-design.md §11): binders no side binds are proved at the instance by the graph, a local or non-equation hint (Defeq), or Synth; commit_chain branches now use grind_using (set_set_comm closes too, kept by hand to keep grind out of the memory model).
-- 2026-11-05: Round 3 (constructor facts, [[grind-constructor-facts]]) done: injectivity, disjointness, disequalities, non-equation goals, Succ, side reducts; grind may now be imported by any std module its own imports allow (Minus, 2026-11-05), int and memory included; in practice modules on hand-written closure lists wait on [[grind-closure-cost]].
+Proved engines in Heather that nothing uses: `lib/std/tactic/cc` (congruence closure, rule matching, conflict search) and
+`lib/std/tactic/sat/cdcl*.hthr`. Designs: `docs/tactics/ground-design.md`, `docs/tactics/grind-design.md`.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/grind-port.md`.
+
+## From merged issues
+
+- [[grind-near-match-new-terms]]: When a rule fits with a value that occurs nowhere yet, such as `ys := g(zs)`, the rule should still fire and bring that value in. And a rule that didn't fit in one round has to be tried again after new facts come in.
+- [[grind-reduct-fields]]: Values of a `codata` type: from `obs(CTau(t)) = OTau(u)` it should follow that `u` is `t` as the goal writes it, not as the kernel spells it after computing.
+- [[consumer-proof-resources]]: The proofs were about inserting into and removing from a hash table (SwissTable). Six conclusions from one set of equations overflowed the stack or asked for 4.8 GB, and it depended on which equations were in scope.
+- [[egraph-scaling-structures]]: For graphs with hundreds of nodes the proved graph library needs a table of signatures, the smaller class joined into the larger, and lookups that don't scan. Its soundness theorem allows this: each join is checked in the graph where it is made, so a faster search needs no new proof.
+- [[dependent-field-injectivity]]: A field whose type depends on an earlier one: from `Mk(a, p) = Mk(b, q)` with `Mk(n: Nat, p: n = n)` follows `a = b`, and then `p` and `q` are equal along that equation. The old checker gave only the first. `by ground` gives neither today.
+
+## From the audit of 2026-12-24
+
+- The audit counts `cs_grind` 429 times in 53 files, the 18 `solver_…` tactics 447 times in 40, `cdcl_cc` 92 times and `by grind` 129 times. `by ground` is used about 2,000 times today; `by grind` not once.
+- Proved parts that nothing uses: `lib/std/tactic/cc/{hgrind_core,dag_grind,egraph_conflict,forest_cc,incremental_grind}.hthr` and `lib/std/tactic/sat/{cdcl,lrat}.hthr`.

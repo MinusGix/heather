@@ -1,6 +1,6 @@
 ---
 title: Install Heather v0.1 and run your first program
-reviewed: 2026-12-17
+reviewed: 2026-12-23
 ---
 ## Done when
 Someone new to Heather can follow one page on a fresh Linux machine, check a proof, change the program and run the result. They can start their own file outside the Heather checkout and import the standard library.

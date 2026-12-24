@@ -1,11 +1,11 @@
 ---
 title: Trim System V shim prologue/epilogue for leaf linked owned fn exports
-status: open
+status: closed
 labels: [native,ownership,linked,perf]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-12-13
-updated: 2026-12-13
+updated: 2026-12-24
 ---
 
 Every `compile-owned --asm` export in `crates/linked/generated/*.s` currently
@@ -52,3 +52,7 @@ runtime.
 - Leaf `owned fn` exports in `crates/linked/generated/*.s` save only clobbered
   callee-saved registers and skip unused stack-floor setup / extra `call` hops,
   passing `crates/cli/tests/native_linked.rs` and `crates/linked` tests.
+
+## Log
+
+- 2026-12-24: Closed: done. Small routines no longer save registers that they don't use. docs/native/compiler-design.md §10: the six registers that the caller wants back are not touched, so nothing is saved; lib/native/machine/called.hthr has the frame

@@ -1,10 +1,10 @@
 ---
 title: Measure environment lookup depth; random-access-list Env if deep lookups show up
-status: open
+status: closed
 labels: [kernel,performance]
 area: kernel
 created: 2026-10-25
-updated: 2026-10-25
+updated: 2026-12-24
 ---
 
 `value::Env` (`crates/kernel/src/value.rs`) is a persistent singly linked
@@ -43,3 +43,4 @@ puller.
 ## Log
 
 - 2026-11-05: gardener: cites a file it shares with [[signature-rescope-multiplicity]] (`docs/surveys/segmap-survey.md`); [[type-value-memo-hit-rate]] (`crates/kernel/src/value.rs`).
+- 2026-12-24: Closed: done. A body with 200 and with 800 lets in a row checks in the same time, and the growth test watches this. crates/k1-corpus/tests/growth.tsv, "lets in a row" (200, 400 and 800); run on 2026-12-24

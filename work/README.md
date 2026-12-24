@@ -1,7 +1,7 @@
 # Core queue
 
 Start with `scripts/issue queue`. Pick up a named conversation with
-`scripts/issue resume function-ir`. A fresh chat can use the same name.
+`scripts/issue resume native-way-down`. A fresh chat can use the same name.
 The [agent policy](../docs/agent-policy.md#keeping-a-round-connected-to-use) explains how to choose work.
 
 ## How to keep it small

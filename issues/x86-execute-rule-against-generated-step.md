@@ -1,11 +1,11 @@
 ---
 title: Prove one Execute rule against the generated x86-64 step: ADD r64, r64
-status: open
+status: closed
 labels: [native,x86,semantics]
 area: heather-in-heather
 milestone: [hih-program-logic]
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-24
 ---
 
 [[isa-model-platform-assumption]] item 3 and [[hol-generated-isa-models]]
@@ -104,3 +104,7 @@ the table is volume, which is where the step-lemma layer of
 `add_rr_simulated` is proved in the library with the kernel cost of the
 proof recorded here, and the shape of `Agree` is settled with
 [[x86-64-machine-model]].
+
+## Log
+
+- 2026-12-24: Closed: done. The view of one thread is proved against the full model for each instruction it has. lib/x86/Thread/Act.hthr, the proofs in lib/x86/Thread/Insn, and lib/x86/Thread/Theorem.hthr

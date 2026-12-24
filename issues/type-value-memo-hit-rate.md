@@ -1,10 +1,10 @@
 ---
 title: The value domain's type memo answers 1.3% of its lookups on the certificate
-status: open
+status: closed
 labels: [kernel,conversion,performance,evaluator]
 area: kernel
 created: 2026-09-13
-updated: 2026-09-13
+updated: 2026-12-24
 ---
 
 Measured while taking the before column for
@@ -62,3 +62,4 @@ first of all.
 ## Log
 
 - 2026-11-05: gardener: cites a file it shares with [[dependency-policy]] (`docs/infrastructure/benchmarking.md`); [[env-lookup-depth]] (`crates/kernel/src/value.rs`); [[perf-tracking-consistent-environment]] (`docs/infrastructure/benchmarking.md`).
+- 2026-12-24: Closed: this can't come up any more. The table that this measured is gone. crates/k1-arena/src/value.rs, docs/kernel/k1-fast-kernel-design.md §6

@@ -1,11 +1,11 @@
 ---
 title: Generators re-evaluate a let-bound value at every use (no sharing)
-status: open
+status: closed
 labels: [performance,metaprogramming,elaboration]
 area: heather-in-heather
 milestone: [hih-passes]
 created: 2026-12-12
-updated: 2026-12-12
+updated: 2026-12-24
 ---
 
 A generator body (a function returning `Tac<List<Decl>>`, run when
@@ -61,3 +61,4 @@ quickest test.
 
 - 2026-12-12: `heather eval` shows the same behaviour, so this is not specific to generators. With the repro's `slow(200)` and eight uses, and about 4.3 s of module loading subtracted (measured as `eval '0'`), one evaluation takes about 0.8 s, the `let` form about 4 s and the argument form about 1.1 s. Measured once, with a test suite running alongside, so read these as ratios rather than times.
 - 2026-12-12: Related: [[elaborated-let-sharing-lost]] (closed 2026-12-01) fixed the *elaborated term*, so a `let` is one shared node. This issue is about *evaluation*: the evaluator still recomputes that shared node at each use, because it has no binder to memoise on. The fix probably belongs in the same place, sharing results by node identity during evaluation as the term already shares them.
+- 2026-12-24: Closed: merged into [[generators-in-the-language]]. The code layers that caused it are gone; the requirement is kept

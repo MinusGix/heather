@@ -1,11 +1,11 @@
 ---
 title: Make the owned-kernel tests independent of the installed GCC
-status: open
+status: closed
 labels: [k1,native,tests]
 area: heather-in-heather
 milestone: [none]
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-24
 ---
 
 `scripts/test` cannot pass on a machine whose GCC is not 14.2.0. With GCC
@@ -24,3 +24,7 @@ enough shows in the next run there. Machines with another GCC still fail.
 
 2026-12-23: Minus chose the visible skip. The seven tests that need GCC 14.2.0 are ignored, with that as the reason, and the
 kernels are deleted once the new compiler covers them ([[no-c-in-the-build]]).
+
+## Log
+
+- 2026-12-24: Closed: merged into [[no-c-in-the-build]]. The sixteen kernels go away with the C path

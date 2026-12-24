@@ -1,10 +1,10 @@
 ---
 title: omega/bv_omega respell atoms, re-running a solver default inside its own search
-status: open
+status: closed
 labels: [tactics,elab,perf]
 area: tactics
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-24
 ---
 
 `omega` / `bv_omega`, run as a solver default (`h: i < xs.len() := infer`,
@@ -29,3 +29,7 @@ met while they run; then the guard can go.
 
 `omega`/`bv_omega` build their atoms' hypotheses from kernel terms, and
 `two_at_lets` checks with `in_arithmetic_default` removed.
+
+## Log
+
+- 2026-12-24: Closed: done. Atoms are kernel terms now, so a default can't start again inside omega's own search. crates/k1-omega/src/solver.rs and crates/k1-omega/src/replay.rs work on kernel terms and never elaborate source

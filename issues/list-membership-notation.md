@@ -1,31 +1,37 @@
 ---
-title: "List membership notation"
+title: a ∈ xs for lists, sets and maps
 status: open
 labels: [frontend,syntax,notation,stdlib,lists,ergonomics]
 area: language
 created: 2026-08-20
-updated: 2026-08-20
+updated: 2026-12-24
+milestone: [none]
 ---
 
-Give `list::Mem(a, xs)` the ordinary relational spelling `a ∈ xs`, with
-`\mem` as the expected editor/input mnemonic for `∈` rather than as a second
-semantic operator. Negated membership should compose from the existing tight
-negation, `¬(a ∈ xs)`; a separate `∉` token can be considered only if real
-source pressure justifies it.
+"`a` is in the list" is a statement that every library about lists needs. `∈` isn't read at all:
 
-The relation is polymorphic in the element type, so this is also a useful test
-that a designated relation can recover its carrier from the list operand and
-does not need a global bare-name rewrite.
+```heather
+theorem t(xs: List<Nat>, h: 1 ∈ xs): 1 ∈ xs { h }
+```
 
-## Acceptance
+```
+error: expected comma or closing delimiter, found `∈`
+```
 
-- `a ∈ xs` elaborates to `list::Mem(a, xs)` at open element types.
-- Membership composes with `¬`, `∧`, `∨`, quantifiers, and equality at the
-  expected comparison precedence.
-- Importing another membership-like relation does not silently shadow this
-  notation; ordinary carrier resolution or an explicit qualification applies.
-- The standard list API uses the notation in public theorem statements.
+`Mem(1, xs)` in `lib/std/data/list/annotate.hthr` is the relation.
 
-## Log
+- `a ∈ xs` means the relation that the type on the right gives, by `as ∈` as other symbols do
+  ([[append-and-other-operators-k1]]). Lists first, then sets and maps ([[view-class-and-syntax]]).
+- The type of `a` comes from the list, so `1 ∈ xs` works for a list of words.
+- It binds like `=`. "Not in" is `¬(a ∈ xs)`, or `a ∉ xs` if it turns up often.
+- `∀ x ∈ xs, P(x)` and `∃ x ∈ xs, P(x)`, which is how it is mostly used.
+- `ground` and `simp` know `a ∈ Cons(b, xs) ↔ a = b ∨ a ∈ xs` and `a ∈ xs ++ ys`.
+- `if a ∈ xs`, where equality of the elements can be decided.
 
-- 2026-08-20: Filed from the standard-library surface review.
+`a ∣ b` for "divides" is refused in the same way and could come with it.
+
+## Done when
+
+The theorem above checks, and `lib/std/data/list` states its theorems with `∈`.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/list-membership-notation.md`.

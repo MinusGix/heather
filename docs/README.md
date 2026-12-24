@@ -11,8 +11,10 @@ document that this section links to.
 
 - [The principles](../PRINCIPLES.md): one language to machine bytes, optimization that carries its proof, a small kernel, an honest account of what a binary rests on, and independent checks.
 - [The trust base](trust-base.md): what you trust when Heather says "proved", in plain language. Update it whenever the kernels, their shortcuts or the build path change.
+- [Questions for Minus](questions.md): what waits for a decision, and what to read for it.
 - [Core queue](../work/README.md) for current requests, handoffs and decisions.
 - [Roadmap](roadmap.md): the areas, their priority, the milestones.
+- [Review of the issues, December 2026](infrastructure/issue-review-2026-12.md): what the change of kernels lost, and what to bring back first.
 - [Working side by side](infrastructure/parallel-work.md): which thread works where now, and in what order branches are merged.
 - [How agents work here](agent-policy.md): what to do alone, what to ask, and what to review.
 - [How Heather is tested](infrastructure/testing-architecture-design.md): the full run, the check of `master` and where its result is.
