@@ -10,10 +10,10 @@ fn matmul_32(to, a, b: Rows<32, 32, u32>) → Rows<32, 32, u32> {
     have p: 1024 <= len(a.items) := a.full;
     have q: 1024 <= len(b.items) := b.full;
     let mut out: Buffer(u32, 1024) := Buffer::mk(to.items, to.full);
-    for i in(32: u64) {
-        for j in(32: u64) {
+    for i in (32: u64) {
+        for j in (32: u64) {
             let mut total = 0;
-            for k in(32: u64) {
+            for k in (32: u64) {
                 total := total + a.items[i * 32 + k] * b.items[k * 32 + j];
             }
             out[i * 32 + j] := total;
@@ -47,7 +47,7 @@ theorem matmul_32::right(to, a, b: Rows<32, 32, u32>): (matmul_32(to, a, b)).mat
 // One entry of the product.
 fn row_by_column(a, b: List<u32>, i, j: u64, p: 1024 <= len(a), q: 1024 <= len(b), low: i < 32, left: j < 32) → u32 {
     let mut total = 0;
-    for k in(32: u64) {
+    for k in (32: u64) {
         total := total + a[i * 32 + k] * b[k * 32 + j];
     }
     total
