@@ -4,6 +4,7 @@
 // known, so the lemmas below are the ones that multiply, and short names.
 export import std::algebra::ring;
 export import std::algebra::order;
+import std::num::nat::{ sub };
 
 class OrderedRing<A> extends CommRing<A>, Order<A> {
     zero_lt_one: (0: A) < 1,
@@ -55,6 +56,18 @@ namespace OrderedRing<K: OrderedRing> {
     }
 
     theorem of_nat_succ_pos(n: Nat): 0 < K.of_nat(Succ(n)) { by linarith(K.of_nat_nonneg(n)) }
+
+    theorem of_nat_le({ m, n: Nat }, h: m <= n): K.of_nat(m) <= K.of_nat(n) {
+        have after: ∀ k: Nat, K.of_nat(m) <= K.of_nat(k + m) := λ k => match k {
+            0 => by linarith,
+            Succ(j) with (ih) => by linarith(ih, K.of_nat_succ(j + m)),
+        };
+        have split: n = sub(n, m) + m := by omega;
+        {
+            rw(split);
+            after(sub(n, m))
+        }
+    }
 
     theorem le_of_sums(n: Nat, { x, y, l, r: K }, h: l <= r, same: (K.of_nat(n) + 1) * (y - x) ≈ r - l): x <= y {
         K.le_of_not_lt(λ back => {
