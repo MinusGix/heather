@@ -1,20 +1,20 @@
 # lower_bound: branches that nobody can predict
 
-2026-12-24 02:13 UTC, commit c6a199d86  
+2026-12-24 03:29 UTC, commit aaa56536a  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-The loop is there three times, for a function that returns one word. Each round divides by 2 with `div`, makes its test with 0s and 1s, and loads and compares the middle twice.
+The loop is there three times, for a function that returns one word. Each round divides by 2 with `div`, makes its test with 0s and 1s, and loads and compares the middle twice. **This was written for older machine code.**
 
 Cycles for one search: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 1162.16 (1242.66) | 195.61 (210.39) | 210.11 (222.58) | 198.44 (251.86) |
-| 131,072 | 1704.14 (1813.92) | 347.95 (373.09) | 347.94 (405.16) | 336.35 (390.07) |
-| 4,194,304 | 3181.87 (3320.83) | 916.20 (1109.87) | 930.39 (1063.84) | 943.95 (1062.93) |
-| instructions | 980.16 | 100.91 | 100.91 | 120.91 |
-| bytes of code | 451 | 46 | 46 | 72 |
+| 4,096 | 394.89 (456.73) | 213.47 (234.64) | 213.86 (228.25) | 206.45 (248.79) |
+| 131,072 | 612.67 (700.00) | 389.80 (408.61) | 360.30 (407.93) | 348.06 (421.61) |
+| 4,194,304 | 1835.94 (2107.15) | 1359.83 (1489.64) | 1321.90 (1447.86) | 1346.70 (1497.86) |
+| instructions | 291.81 | 100.91 | 100.91 | 120.91 |
+| bytes of code | 132 | 46 | 46 | 72 |
 
 ## Heather
 
@@ -71,7 +71,7 @@ L1:                                                    nop DWORD PTR [rax+0x0]
    11.00  setbe r9b                             10.00  cmp DWORD PTR [rdi+rax*4],edx
    11.00  and r8d,r9d                           10.00  jb L3
    11.00  cmp r8b,0x0                            5.09  mov rsi,rax
-   11.00  je L5                              L2:
+   11.00  je L4                              L2:
    10.00  mov r8,rdx                            11.00  cmp rcx,rsi
    10.00  sub r8,rax                            11.00  jb L1
    10.00  mov r9,0x2                             1.00  mov rax,rcx
@@ -88,106 +88,17 @@ L1:                                                    nop DWORD PTR [rax+0x0]
    10.00  mov r8d,DWORD PTR [rdi+r9*4]
    10.00  cmp r8d,ecx
    10.00  jae L2
+    4.91  add r9,0x1
     4.91  mov rax,r9
-    4.91  add rax,0x1
+    4.91  jmp L3
 L2:
-   10.00  mov r8d,DWORD PTR [rdi+r9*4]
-   10.00  cmp r8d,ecx
-   10.00  jae L3
-    4.91  add r9,0x1
-    4.91  jmp L4
+    5.09  mov rdx,r9
 L3:
-    5.09  mov rdx,r9
-L4:
    10.00  jmp L1
-L5:
-    1.00  mov rdx,rsi
-    1.00  mov rax,0x0
-    1.00  mov rsi,rdx
-L6:
-   11.00  mov r8,0x0
-   11.00  cmp rax,rdx
-   11.00  setb r8b
-   11.00  mov r9,0x0
-   11.00  cmp rdx,rsi
-   11.00  setbe r9b
-   11.00  and r8d,r9d
-   11.00  cmp r8b,0x0
-   11.00  je L10
-   10.00  mov r8,rdx
-   10.00  sub r8,rax
-   10.00  mov r9,0x2
-   10.00  mov r10,rax
-   10.00  mov r11,rdx
-   10.00  mov rax,r8
-   10.00  mov rdx,0x0
-   10.00  div r9
-   10.00  mov r8,rax
-   10.00  mov rax,r10
-   10.00  mov rdx,r11
-   10.00  mov r9,rax
-   10.00  add r9,r8
-   10.00  mov r8d,DWORD PTR [rdi+r9*4]
-   10.00  cmp r8d,ecx
-   10.00  jae L7
-    4.91  mov rax,r9
-    4.91  add rax,0x1
-L7:
-   10.00  mov r8d,DWORD PTR [rdi+r9*4]
-   10.00  cmp r8d,ecx
-   10.00  jae L8
-    4.91  add r9,0x1
-    4.91  jmp L9
-L8:
-    5.09  mov rdx,r9
-L9:
-   10.00  jmp L6
-L10:
-    1.00  mov rdx,rsi
-    1.00  mov rax,0x0
-    1.00  mov rsi,rdx
-L11:
-   11.00  mov r8,0x0
-   11.00  cmp rax,rdx
-   11.00  setb r8b
-   11.00  mov r9,0x0
-   11.00  cmp rdx,rsi
-   11.00  setbe r9b
-   11.00  and r8d,r9d
-   11.00  cmp r8b,0x0
-   11.00  je L15
-   10.00  mov r8,rdx
-   10.00  sub r8,rax
-   10.00  mov r9,0x2
-   10.00  mov r10,rax
-   10.00  mov r11,rdx
-   10.00  mov rax,r8
-   10.00  mov rdx,0x0
-   10.00  div r9
-   10.00  mov r8,rax
-   10.00  mov rax,r10
-   10.00  mov rdx,r11
-   10.00  mov r9,rax
-   10.00  add r9,r8
-   10.00  mov r8d,DWORD PTR [rdi+r9*4]
-   10.00  cmp r8d,ecx
-   10.00  jae L12
-    4.91  mov rax,r9
-    4.91  add rax,0x1
-L12:
-   10.00  mov r8d,DWORD PTR [rdi+r9*4]
-   10.00  cmp r8d,ecx
-   10.00  jae L13
-    4.91  add r9,0x1
-    4.91  jmp L14
-L13:
-    5.09  mov rdx,r9
-L14:
-   10.00  jmp L11
-L15:
+L4:
     1.00  ret
           cs nop WORD PTR [rax+rax*1+0x0]
-          nop DWORD PTR [rax]
+          xchg ax,ax
 ```
 
-`code` in bench/programs.toml is `6c26b3c5c5d845ce` for this machine code.
+`code` in bench/programs.toml is `cf1e5c320b1c2117` for this machine code.

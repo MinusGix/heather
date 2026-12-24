@@ -1,6 +1,6 @@
 # levenshtein: choosing the least of three, and a row that is read and written
 
-2026-12-24 02:13 UTC, commit c6a199d86  
+2026-12-24 03:29 UTC, commit aaa56536a  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,15 +10,15 @@ Cycles for one entry: the best round, and the worst in brackets.
 
 | size | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|
-| 128 | 5.93 (6.35) | 6.02 (6.20) | 2.39 (3.11) |
-| 1,024 | 6.29 (6.60) | 6.29 (7.00) | 2.87 (4.80) |
+| 128 | 6.52 (6.61) | 6.40 (6.65) | 3.10 (3.16) |
+| 1,024 | 6.80 (7.23) | 7.15 (7.36) | 3.34 (3.37) |
 | instructions | 15.49 | 15.39 | 15.94 |
 | bytes of code | 175 | 431 | 438 |
 
 The compiler refuses `levenshtein`:
 
 ```
-`read` can't make code for `Succ(len(arg3))`: no word holds this number
+`read` can't make code for `Succ(len(arg3))`: no word holds this number (in `levenshtein`)
 ```
 
 ## Heather
