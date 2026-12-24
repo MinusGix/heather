@@ -10,6 +10,7 @@ import std::core::condition;
 import std::data::bitvec::ring;
 import std::word;
 import self::list::buffer;
+export import self::lanes::bits;
 export import self::lanes::core;
 export import self::lanes::first;
 export import self::lanes::fold;

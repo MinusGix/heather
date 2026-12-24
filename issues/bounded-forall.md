@@ -49,3 +49,7 @@ What is left is the library, about 230 places in three spellings. `lib/std/finit
 ## Done when
 
 The two lines above check, and `lib/std/algebra/ring/sums.hthr` states its theorems this way.
+
+## Log
+
+- 2026-12-24: From the matrices: about thirty premises in the [determinant](../docs/library/matrices/5-determinant.hthr) are written `∀ j: ℕ, j < n → A.entry(p, j) ≈ B.entry(p, j)`, and need `entry` only because the premise of an arrow isn't known to what follows. With `∀ j < n, A[p, j] ≈ B[p, j]` they are what one writes on paper. `∀ i, j < n, …` for two at once would be good too.

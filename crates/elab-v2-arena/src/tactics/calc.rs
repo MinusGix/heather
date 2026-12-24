@@ -114,21 +114,38 @@ impl Elab<'_, '_> {
         let Some([Node { kind: Arg { name: None, value }, .. }]) = args else {
             return Err(err("`trans` takes a proof of the next step, as in `h.trans(g)`").at(self.ast[at].span))
         };
-        let next = self.before_dot(*value, d)?;
-        let Some(second) = self.a_step(next, d)? else {
-            let text = self.format_local(next.1, self.ctx.len());
-            return Err(err(format!("`trans` takes a proof of the next step, and this proves {text}")).at(self.ast[*value].span))
-        };
-        let meets = self.tried(|el| {
-            el.a.attempt(el.module, first.to, second.from, false)?;
-            el.a.attempt(el.module, first.y, second.x, true)
+        let read = self.tried(|el| {
+            let next = el.before_dot(*value, d)?;
+            let Some(second) = el.a_step(next, d)? else {
+                let text = el.format_local(next.1, el.ctx.len());
+                return Err(err(format!("`trans` takes a proof of the next step, and this proves {text}")).at(el.ast[*value].span))
+            };
+            let meets = el.tried(|el| {
+                el.a.attempt(el.module, first.to, second.from, false)?;
+                el.a.attempt(el.module, first.y, second.x, true)
+            })?;
+            if meets.is_err() {
+                let [x, y] = el.format_both(first.y, second.x);
+                return Err(err(format!("the first step ends with `{x}`, and the next one begins with `{y}`")).at(el.ast[*value].span))
+            }
+            Ok(second)
         })?;
-        if meets.is_err() {
-            let [x, y] = self.format_both(first.y, second.x);
-            return Err(err(format!("the first step ends with `{x}`, and the next one begins with `{y}`")).at(self.ast[*value].span))
-        }
+        let second = match read {
+            Ok(second) => second,
+            Err(e) if first.equation => match self.tried(|el| el.next_equation(&first, *value, d))? { Ok(second) => second, Err(_) => return Err(e) },
+            Err(e) => return Err(e),
+        };
         let all = self.join(&mut laws, first, second)?;
         Ok(Some((all.proof, all.claim)))
+    }
+
+    /// The proof of an equation that begins where this one ends. What the
+    /// proof leaves open can be found from that, as in `h.trans(cong(f, g))`.
+    fn next_equation(&mut self, first: &Step, value: Index, d: usize) -> Result<Step> {
+        let end = self.a.fresh(self.ctx, first.to)?;
+        let claim = self.a.put(Id(first.to, first.y, end))?;
+        let proof = self.check(value, claim, d)?;
+        self.a_step((proof, claim), d)?.ok_or_else(|| "an equation".into())
     }
 
     /// `x: a = b` as a proof of `b = a`, where the whole equation `b = a` is

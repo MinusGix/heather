@@ -176,7 +176,8 @@ is the whole list, in three parts.
 
 - Before: [matrix.hthr](../../lib/std/linear/matrix.hthr), as Minus read it.
 - After: [5-after.hthr](matrices/5-after.hthr), the whole file as it would look by these rules. What is open is in
-  [one type for a matrix](matrices-design.md#one-type-kept-as-it-is-in-memory). It is a trial, from before that type was decided. Nothing in `lib/std/linear` has changed. It **can't be checked yet**, since three things in it aren't built: `∀ i < m`, a test as a statement, and `h.symm`.
+  [one type for a matrix](matrices-design.md#one-type-kept-as-it-is-in-memory). It is a trial, from before that type was decided. It **can't be checked yet**, since three things in it aren't built: `∀ i < m`, a test as a statement, and `h.symm`. `lib/std/linear` has the order of the parameters, `x.dot(y)`,
+  `A.rows()` and the comments now, and no `K.add_assoc(_, _, _)`. The names of the list functions are left ([[names-into-namespaces]]).
 
 Three pieces of it:
 

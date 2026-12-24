@@ -1,6 +1,8 @@
-"""Run with python3 scripts/issue-queue.test.py. All tracker fixtures are temporary."""
+"""Tests of scripts/issue, on trackers of their own. scripts/test runs them."""
 import json
 import runpy
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -116,6 +118,69 @@ Manual step.
         for order in ("now = [", 'now = "client"', 'later = ["helper"]'):
             self.order.write_text(order)
             self.assertIn("queue.toml", self.read()[1][0])
+
+
+class NamesTest(unittest.TestCase):
+    """An area or a milestone that doesn't exist."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        for d in ("scripts", "issues", "docs"):
+            (self.root / d).mkdir()
+        shutil.copy(Path(__file__).with_name("issue"), self.root / "scripts/issue")
+        (self.root / "docs/roadmap.md").write_text("""<!-- areas -->
+| rank | area | tier | name | direction |
+|---|---|---|---|---|
+| 1 | `language` | now | Language | d |
+| 2 | `kernel` | now | Kernel | d |
+<!-- /areas -->
+<!-- milestones -->
+| milestone | area | status | done when |
+|---|---|---|---|
+| `lang-order` | `language` | open | d |
+| `k-small` | `kernel` | open | d |
+<!-- /milestones -->
+""")
+
+    def run_issue(self, *args, code=0):
+        done = subprocess.run([self.root / "scripts/issue", *args], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        self.assertEqual(done.returncode, code, done)
+        return done.stdout + done.stderr
+
+    def new(self, name, *args, code=0):
+        return self.run_issue("new", name, "--title", name, *args, code=code)
+
+    def test_new_refuses_and_says_which_exist(self):
+        said = self.new("a", "--area", "native", code=1)
+        self.assertIn("unknown area 'native'. The areas are language, kernel", said)
+        said = self.new("a", "--area", "k-small", code=1)
+        self.assertIn("'k-small' is a milestone of the area kernel, and not an area", said)
+        said = self.new("a", "--area", "language", "--milestone", "lang-classes", code=1)
+        self.assertIn("unknown milestone 'lang-classes'. The milestones of language are lang-order", said)
+        self.assertNotIn("k-small", said)
+        self.new("a", "--area", "language", "--milestone", "none,lang-order", code=1)
+        self.assertEqual(list((self.root / "issues").iterdir()), [])
+        # A milestone can be in another area than the issue.
+        self.new("a", "--area", "language", "--milestone", "k-small")
+        self.new("b", "--area", "language", "--milestone", "none")
+        self.run_issue("tag", "b", "--area", "native", code=1)
+        self.run_issue("check")
+
+    def test_what_a_person_wrote(self):
+        self.new("a", "--area", "kernel")
+        self.new("b", "--area", "kernel")
+        path = self.root / "issues/a.md"
+        path.write_text(path.read_text().replace("area: kernel", "area: kernels") + "See [[nothing]].\n")
+        errors = ["error: a: [[nothing]] does not resolve", "error: a: unknown area 'kernels'. The areas are language, kernel"]
+        # The errors are the last lines, below what is only advice.
+        said = self.run_issue("check", code=1).splitlines()
+        self.assertEqual(said[-2:], errors)
+        self.assertIn("scripts/issue garden", said[0])
+        for command in (("log", "a", "more"), ("close", "a")):
+            self.assertEqual(self.run_issue(*command, code=1).splitlines()[-2:], errors)
+        self.run_issue("log", "b", "more")
 
 
 if __name__ == "__main__":
