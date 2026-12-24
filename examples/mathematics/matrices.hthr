@@ -9,8 +9,8 @@ import std::number::prime;
 // Three coffees and two cakes cost 17, one coffee and four cakes cost 19. What does each cost?
 fn orders → Matrix<ℚ, 2, 2> { [[3, 2], [1, 4]] }
 
-// `solve(A, b)` gives an `x` with a proof of `A * x ≈ b`, or a reason why there is none. Here it finds that a coffee costs 3 and a cake 4.
-theorem coffee_and_cake: solve(orders, [17, 19]).finds([3, 4]) { Refl() }
+// `A.solve(b)` gives an `x` with a proof of `A * x ≈ b`, or a reason why there is none. Here it finds that a coffee costs 3 and a cake 4.
+theorem coffee_and_cake: orders.solve([17, 19]).finds([3, 4]) { Refl() }
 
 // The same for any two bills. `solve` answers one question, and the inverse all of them: these prices fit the bills, and no others do.
 fn from_bills → Matrix<ℚ, 2, 2> { [[2 / 5, -1 / 5], [-1 / 10, 3 / 10]] }
@@ -24,7 +24,7 @@ theorem prices(bills, x: Vector<ℚ, 2>): orders * x ≈ bills ↔ x ≈ from_bi
 // `a + b * x + c * x²` shall be 1 at 1, 3 at 2 and 7 at 3. It is `1 - x + x²`.
 fn at_1_2_3 → Matrix<ℚ, 3, 3> { [[1, 1, 1], [1, 2, 4], [1, 3, 9]] }
 
-theorem parabola: solve(at_1_2_3, [1, 3, 7]).finds([1, -1, 1]) { Refl() }
+theorem parabola: at_1_2_3.solve([1, 3, 7]).finds([1, -1, 1]) { Refl() }
 
 // # A line close to four points
 //
@@ -34,10 +34,10 @@ fn line → Matrix<ℚ, 4, 2> { [[1, 0], [1, 1], [1, 2], [1, 3]] }
 fn heights → Vector<ℚ, 4> { [1, 2, 4, 4] }
 
 // The reason: the first equation, minus two times the second, plus the third, says that `0 = 1`. On a line, the height in the middle is halfway.
-theorem no_line: solve(line, heights).impossible_by([1, -2, 1, 0]) { Refl() }
+theorem no_line: line.solve(heights).impossible_by([1, -2, 1, 0]) { Refl() }
 
 // The line with the smallest squares of the distances is `11 / 10 + 11 / 10 * x`.
-theorem closest_line: solve(lineᵀ * line, lineᵀ * heights).finds([11 / 10, 11 / 10]) { Refl() }
+theorem closest_line: (lineᵀ * line).solve(lineᵀ * heights).finds([11 / 10, 11 / 10]) { Refl() }
 
 // # Burning propane
 //
@@ -95,13 +95,13 @@ fn buttons(n: ℕ) → Matrix<Mod(2), n * n, n * n> {
 fn all_on(n: ℕ) → Vector<Mod(2), n> { Vector::build(λ _ _ => 1) }
 
 // The four corners and the middle.
-theorem lights: solve(buttons(3), all_on(9)).finds([1, 0, 1, 0, 1, 0, 1, 0, 1]) { Refl() }
+theorem lights: buttons(3).solve(all_on(9)).finds([1, 0, 1, 0, 1, 0, 1, 0, 1]) { Refl() }
 
 // Is there only one way? The determinant isn't 0, so there is, and for every pattern of lights that are on. With 4 × 4 lights there are 16.
-theorem always_one_way: det(buttons(3)) ≈ 1 {
-    let found := find_det(buttons(3));
+theorem always_one_way: buttons(3).det() ≈ 1 {
+    let found := buttons(3).find_det();
     calc {
-        det(buttons(3)) ≈ found.witness := found.proof.symm,
+        buttons(3).det() ≈ found.witness := found.proof.symm,
         ≈ 1 := Refl(),
     }
 }

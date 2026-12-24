@@ -18,10 +18,10 @@ theorem four_at_once<K: Semiring>({ m, n, p, q, r: ℕ }, A: Matrix<K, m, n>, B:
 | [vector.hthr](vector.hthr), [apply.hthr](apply.hthr) | `Vector<K, n>` and `x.dot(y)`. `A * x`, and that it is the product with `x.column()` |
 | [power.hthr](power.hthr) | `A.fast_pow(k)`: `A ^ k` for a large `k`, computed. What one step doesn't change, no power changes |
 | [paths.hthr](paths.hthr) | The powers of a matrix count the ways through a graph |
-| [solve.hthr](solve.hthr) | `solve(A, b)` finds `x` with `A * x ≈ b`, or proves that there is none. An example with two unknowns and fractions is at the end |
+| [solve.hthr](solve.hthr) | `A.solve(b)` finds `x` with `A * x ≈ b`, or proves that there is none. An example with two unknowns and fractions is at the end |
 | [inverse.hthr](inverse.hthr) | `A.inverse`, or a proof that there is none. `Matrix::solution_iff`: with an inverse `B`, `A * x ≈ b ↔ x ≈ B * b` |
 | [unknowns.hthr](unknowns.hthr) | With more unknowns than equations, `A * x ≈ 0` has an answer apart from 0. So a matrix with an inverse is a square |
-| [determinant.hthr](determinant.hthr) | `det(A)`, `det(A * B) ≈ det(A) * det(B)`, and `A` has an inverse exactly if `det(A)` isn't 0. `find_det(A)` computes it with elimination |
+| [determinant.hthr](determinant.hthr) | `A.det()`, `(A * B).det() ≈ A.det() * B.det()`, and `A` has an inverse exactly if `A.det()` isn't 0. `A.find_det()` computes it with elimination |
 | [diagonal.hthr](diagonal.hthr) | `A.is_diagonal()`, and then `A * B ≈ A.scale_rows(B)` |
 | [short.hthr](short.hthr) | `A.short()`: the same numbers, written as short as possible. `solve` uses it for fractions |
 | [program.hthr](program.hthr) | Matrices in programs: `out[i, j] := x`, and the product `Matrix::mul_into(to, a, b)` with its proof. `import std::linear::program;` |
@@ -40,7 +40,7 @@ theorem four_at_once<K: Semiring>({ m, n, p, q, r: ℕ }, A: Matrix<K, m, n>, B:
 - `A * B` is the product for all sizes that fit, and `Aᵀ` the transpose. `A ^ k` is for square matrices.
 - `by decide` proves `A ≈ B` for matrices that are written down, and `if A ≈ B { … }` compares them. This works for numbers in `ℕ`, `Int`,
   `Rat` and `Mod(n)`.
-- `(solve(A, b)).finds(x)` is proved by `Refl()`. For numbers mod 7, `solve` needs `inst fn seven → DecidableField<Mod(7)> { Mod::decidable_field(prime) }`.
+- `A.solve(b).finds(x)` is proved by `Refl()`. For numbers mod 7, `solve` needs `inst fn seven → DecidableField<Mod(7)> { Mod::decidable_field(prime) }`.
 - For matrices of integers or fractions, name the matrices that a theorem is about, `Matrix::mul_assoc(A, B, C)`. With `_` it says "type mismatch"
   ([issue](../../../issues/holes-at-int-and-rat-are-refused.md)). For a variable `K`, `_` is fine.
 - To prove `A ≈ B`, start with `λ i j row column =>`, and use the theorems about sums: `K.sum_congr`, `K.sum_swap`, `K.mul_sum`,
