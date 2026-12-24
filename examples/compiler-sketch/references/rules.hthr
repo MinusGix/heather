@@ -17,6 +17,7 @@
 // What is proved, without axioms:
 // - `check_right`: what passes the check is right (`references_right`).
 // - `one_at_a_time`: two references are apart, or using one of them ends the other.
+// - `settles`: the check always ends with an answer, and never gives up on a loop.
 //
 // On the way there:
 // - `rules_right`, `built_in_right`: the rules are right, and so are the two built-in routines.

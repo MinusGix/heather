@@ -382,8 +382,7 @@ namespace Places {
 
         // `t` is what is known before the loop, and `h` what may be known at the start of its body.
         // Either it holds again at the end, or the next one to try is what both have in common. Each
-        // time less is known, so it ends. `tries` is more than enough, but that isn't proved: a loop
-        // that needs more is refused.
+        // time less is known, so it ends. `tries` is always enough (`never_restless` in `settles`).
         fn settle(k: Nat, wants: Nat → Bool, t: Known, body: Known → Found, tries: Nat) → Known → Found {
             match tries {
                 Zero => |_| Found::refused(Why::restless),
@@ -397,10 +396,26 @@ namespace Places {
             }
         }
 
-        fn tries(k: Nat, t: Known) → Nat {
-            let n = Succ(t.rows.size + len(t.now));
-            Succ(std::num::nat::mul(8, std::num::nat::mul(n, n)))
+        // What the rows can say that a round may take back. `n` names, and `s` sources from which a
+        // place may come.
+        fn row_most(n, s: Nat) → Nat { Succ(1 + (1 + (s + std::num::nat::mul(n, 7)))) }
+
+        fn rows_most(n, s: Nat) → Nat { std::num::nat::mul(n, row_most(n, s)) }
+
+        // The owners, and what the first `n` rows name.
+        fn all_sources(k: Nat, t: Rows(), n: Nat) → List<Source> {
+            match n {
+                Zero => match k {
+                    Zero => Nil,
+                    Succ(j) with (ih) => Cons(Source::own(j), ih)
+                },
+                Succ(i) with (ih) => append(from_of(row_at(t, i)), ih)
+            }
         }
+
+        // Each round takes something from the names of the registers, twice at most for each, or
+        // something from the rows.
+        fn tries(k: Nat, t: Known) → Nat { std::num::nat::mul(Succ(std::num::nat::mul(len(t.now), 2)), Succ(rows_most(t.rows.size + len(t.now), len(all_sources(k, t.rows, t.rows.size))))) }
 
         fn flow(G: Nat → Signature, k: Nat, firm, open: Nat → Bool, c: Code) → Known → Found {
             match c {

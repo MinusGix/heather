@@ -381,10 +381,12 @@ namespace Places {
         // names below `n` are there at both.
         fn allows(e, g: Near) → Bool { Bool::and(le_know(e.says.to, g.says.to), Bool::and(le_know(e.says.back, g.says.back), Bool::and(le_bit(g.says.up, e.says.up), Bool::and(le_bit(g.says.down, e.says.down), le_bit(g.says.both, e.says.both))))) }
 
+        // Both rows have the newest names first. A name without an entry is apart, so an entry that says
+        // no more than that asks for nothing.
         fn allows_first(g: Near, more: List<Near> → Bool, xs: List<Near>) → Bool {
             match xs {
-                Nil => false,
-                Cons(e, xs) with (ih) => on_side(leb(Succ(g.who), e.who), ih, on_side(same(e.who, g.who), on_side(allows(e, g), more(xs), false), false))
+                Nil => on_side(nothing_in(g), more(Nil), false),
+                Cons(e, xs) with (ih) => on_side(leb(Succ(g.who), e.who), ih, on_side(same(e.who, g.who), on_side(allows(e, g), more(xs), false), on_side(nothing_in(g), more(Cons(e, xs)), false)))
             }
         }
 
@@ -408,7 +410,7 @@ namespace Places {
                 gone(_) => true,
                 here(u, m, xs, from) => match b {
                     gone(_) => false,
-                    here(v, w, ys, more) => on_side(le_bit(u, v), on_side(le_bit(m, w), on_side(near, on_side(all_from(from, more), allows_all(n, ys)(xs), false), true), false), false)
+                    here(v, w, ys, more) => on_side(le_bit(u, v), on_side(le_bit(m, w), on_side(near, on_side(all_from(from, more), allows_all(n, tidy(ys))(tidy(xs)), false), true), false), false)
                 }
             }
         }
