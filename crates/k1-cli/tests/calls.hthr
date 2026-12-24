@@ -2,6 +2,7 @@
 // `docs/language/calls-and-bundles-design.md` explains them.
 import std::algebra::field;
 import std::core;
+import std::data::list::list;
 
 // `f` lies below `g`.
 fn Below<K: OrderedField>(f, g: K → K) → Sort { ∀ x: K, f(x) < g(x) }
@@ -168,3 +169,13 @@ fn went_well<E>(answer: Pair<Except<Unit, E>, Nat>) → Bool {
 }
 
 theorem went(n: Nat, v: Unit): went_well<Nat>((good(v), n)) = true { Refl() }
+
+// What a call leaves out here is `f`, and not `λ n => f(n)`. So `rw` finds `map(xs, f)`.
+theorem map_same({ f: Nat → Nat }, same: ∀ n: Nat, f(n) = n, xs: List<Nat>): map(xs, f) = xs {
+    match xs {
+        [] => Refl(),
+        [x, .._] with (ih) => cong_args(Cons, same(x), ih)
+    }
+}
+
+theorem map_then(f: Nat → Nat, same: ∀ n: Nat, f(n) = n, xs, ys: List<Nat>): map(xs, f) ++ ys = xs ++ ys { by rw(map_same(same, xs)) }

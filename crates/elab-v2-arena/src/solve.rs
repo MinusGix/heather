@@ -1136,6 +1136,12 @@ impl Arena {
             Err(e) if e.message == "scope escape" && !whole.is_empty() => { self.domains = domains; return Ok(false) }
             body => body?,
         };
+        // `f`, and not `λ x => f(x)`. A rewrite looks for what is written. With `g(a)` for
+        // `λ x => g(a, x)` too, two proofs in lib/native don't go through.
+        if domains.len() == self.slots[m.0 as usize].scope + 1 && let App(f, x) = self.get(body) && matches!(self.get(x), Var(0)) && let Var(i @ 1..) = self.get(f) {
+            body = self.put(Var(i - 1))?;
+            domains.pop();
+        }
         for &a in domains.iter().rev() {
             body = self.put(Lam(a, body))?;
         }
