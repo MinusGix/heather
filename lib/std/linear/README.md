@@ -6,7 +6,7 @@
 import std::linear;
 
 theorem four_at_once<K: Semiring>({ m, n, p, q, r: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>, C: Matrix<p, q, K>, D: Matrix<q, r, K>):
-    ((A.mul(B)).mul(C)).mul(D) ≈ (A.mul(B)).mul(C.mul(D))
+    A * B * C * D ≈ A * B * (C * D)
 {
     Matrix::mul_assoc(_, _, _)
 }
@@ -14,14 +14,14 @@ theorem four_at_once<K: Semiring>({ m, n, p, q, r: ℕ }, A: Matrix<m, n, K>, B:
 
 | File | What is there |
 | --- | --- |
-| [matrix.hthr](matrix.hthr) | `Matrix<m, n, K>` and `Vector<n, K>`, `mul`, `transpose`, `dot`, and that the matrices of size `n × n` are a semiring |
+| [matrix.hthr](matrix.hthr) | `Matrix<m, n, K>` and `Vector<n, K>`, `A * B`, `Aᵀ`, `dot`, and that the matrices of size `n × n` are a semiring |
 | [paths.hthr](paths.hthr) | The powers of a matrix count the ways through a graph |
 
 - Write `A ≈ B`, not `A = B`. It says that all entries are the same.
-- `A.at(i, j)` and `x[i]` ask for a position inside. In a sum, write `A.entry(i, k)`: there, nothing knows yet that `k < n`
-  ([issue](../../../issues/sum-body-knows-its-range.md)).
-- For square matrices, `A * B` and `A ^ k` work too. In all other cases the product is `A.mul(B)`, until `*` can stand for it
-  ([issue](../../../issues/matrix-symbols.md)).
+- `A.at(i, j)` and `x[i]` ask for a position inside. The body of `∑ k < n` knows that `k < n`, so they work there too.
+  `A.entry(i, k)` doesn't ask, and is what a goal shows.
+- `A * B` is the product for all sizes that fit, and `Aᵀ` the transpose. `A ^ k` is for square matrices.
+- `rw(h)` with `h: A ≈ B` works inside products. Each `Matrix::mul_assoc` in `by rw(…)` regroups one product.
 - To prove `A ≈ B`, start with `λ i j row column =>`, and use the theorems about sums: `K.sum_congr`, `K.sum_swap`, `K.mul_sum`,
   `K.sum_mul`, `K.sum_add` and `K.sum_single`. `rw(Matrix::at)` opens the entries where a step has to see an `if`.
 
