@@ -126,3 +126,24 @@ fn two(s: Stack) → Stack {
 }
 
 theorem pushed(s: Stack): two(s) = Cons(2, Cons(1, s)) { Refl() }
+
+// Which files a disk has is said by its instance alone. What a theorem says is known before
+// its proof is read, so `Refl()` finds it.
+class Opens<D, R> {
+    open: D → Option<R>
+}
+
+struct Disk {
+    texts: Nat
+}
+
+instance Opens<Disk, Nat> { open := λ disk => Some(disk.texts) }
+
+fn opened<R, D: Opens<R>>(disk: D) → Nat {
+    match D.open(disk) {
+        None => 0,
+        Some(_) => 1
+    }
+}
+
+theorem opens: opened(Disk(texts := 3)) = 1 { Refl() }
