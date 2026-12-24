@@ -244,12 +244,10 @@ namespace Places {
     theorem absurd_high(j: Nat, h: 2 <= j, low: j < 2): Empty { by omega }
 
     theorem other_high(j: Nat, h: 2 <= j): other(j) == j {
-        match j generalizing (h) {
-            Zero => false_elim(absurd_high(0, h, less_two(0, Refl()))),
-            Succ(j) => match j generalizing (h) {
-                Zero => false_elim(absurd_high(1, h, less_two(1, Refl()))),
-                Succ(_) => Refl()
-            }
+        match j {
+            0 => false_elim(by omega),
+            1 => false_elim(by omega),
+            _ + 2 => Refl()
         }
     }
 

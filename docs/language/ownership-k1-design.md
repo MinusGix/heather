@@ -734,7 +734,27 @@ I expected 800 to 1,500 lines for this. It took about 500, because the new step 
 
 *Checked:* `asks_between`, `looks_ahead`, `reads_behind`, `writes_behind_other` (an `&` to one of two slots, and a write behind the other). *Refused:* `writes_behind_reader`, `writes_far_behind` (two steps), `writes_behind_stored` (the `&` is stored itself), `next_ends_look`, `no_mut_from_look`.
 
-**Where this stops.** `as_with_copies` is about values that hold no references at all. And if an owner holds both an `&` and an `&mut`, the check takes both for an `&mut`, so a write behind that `&` doesn't end it. `still_the_same` speaks of an `&` that a variable holds.
+**A value that holds an `&`** can be copied too, and then both hold the same one. A function can't tell `&x` from `&y` if `y` is such a copy, and what the `&` leads to goes along both times (`as_with_a_copy`). The only condition is that nothing that is stored in `x` leads into `x` or `y` themselves. *Checked on one case:* `copy_of_one_with_an_and`.
+
+**An `&` stays when an iterator moves on:**
+
+```heather
+let a := it.next();
+let z := &*a;
+let b := it.next();   // `z` stays
+*b := 5;              // `b` is another element, so `z` still stays
+*a := 5;              // ends `z`
+```
+
+`it.next()` lends the list too, because what it gives out lies there. For the caller that looked like a write to the whole list, and `z` ended. But `next` only writes to the iterator. So the list goes along `unwritten`, and the check holds the body of `next` to it: no store there, and no call of something that may store there. Which way it is can be read off the code, like "moves nothing". A `next` that also marks each element has to say `along`, and then `z` ends as before.
+*Checked:* `reads_over_next`, `writes_the_next`, `marks_along`. *Refused:* `writes_the_same`, `marks_unwritten`, `unwritten_is_closed`.
+
+**An owner that holds both kinds,** like a `Vec<(&K, &mut V)>`, counts as holding `&`. Before, it counted as holding `&mut`, and that was a mistake: one could take out the `&K` and write through it. A loop had the same hole, if a variable was an `&mut` before it and an `&` in its body. Memory was never at risk, but an `&` promises more than that. Now an `&mut` may become an `&`, and nothing goes the other way.
+*Checked:* `reads_from_both`. *Refused:* `writes_from_both`, `written_behind_both`, `and_round_a_loop`.
+
+The price is that one can't write through the `&mut V` in such a list, and that is too strict. The table has one entry for all that an owner holds, so it can't tell the two fields apart. The types can: whatever lies at `.1` of an element is an `&mut V`. With types the entry gets one line for each field that holds references, as for a struct that a variable holds. That belongs to part 4 of [the move](#the-plan-for-the-move), which translates real code, with its types.
+
+**Where this stops.** `still_the_same` speaks of an `&` that a variable holds.
 
 **What is lent twice, and what the caller knows then.** After `f(&xs, &xs)` the function's own table says that its two parameters are apart, because it can't know better. The caller doesn't believe that part. So between two results of such a call nothing is known, and one may have to take them again.
 
@@ -848,13 +868,13 @@ fn keep(r: &mut &mut Node, x: &mut Node) { let y = &mut *x; *r = y; (*x).size = 
 
 Using `x` ends `y`, but `*r` still holds it, and the check called the owner of `*r` usable. Now the second kind is proved as well: an operation (`turn_right`) and a call (`call_turn_right`) end every name that the rules end. `one_at_a_time` follows for the whole check. Two more theorems are about the edge of a routine. It may count on a turn at its start only if the caller has it to give (`start_turn`), and promise one at its end only if it still has it (`finish_turn`).
 
-**Every test is needed.** I weakened the rules, the table and the check in 121 ways, one at a time. 108 of them stop a proof that needs the test. Five of the 121 are new and about slices, and all five are among the 108. Four about calls passed at first, and that is how I found the mistake above. Two more passed until `start_turn` and `finish_turn` were there.
+**Every test is needed.** I weakened the rules, the table and the check in 141 ways, one at a time, and ran all of them on the present version. 128 of them stop a proof that needs the test. The other 13 are only stopped by an example that must be refused, so no theorem says yet why they are there:
 
-The other 13 are only stopped by an example that must be refused, so no theorem says yet why they are there. I had claimed before that all are proved. For one of them that was wrong: the proof only stopped because it takes the test apart, and not because it needs it. Four of the 13 also stop `settles` in that way, and I don't count that. The 13 are:
-
-- *A thing that only goes along* can't be lent as `&mut` (`list_is_closed`). The theorem would be: a function changes such a thing only through references that were stored before.
+- *Three about a thing that only goes along* with a call. The function can't lend from it itself, neither to write nor to read (`list_is_closed`, `unwritten_is_closed`). The caller counts nothing in there as used, so its own `&mut` into it stays good. The theorem would be: a function touches only what the call counted as used.
 - *Reading ends an `&mut`* to the same place. That one is spare (§2).
-- *Eleven about which names are an `&`.* What is taken out of an `&` is one too, and so is a result that the signature calls one. If the check forgot that and let one write there, the write would end all other readers, so nothing would go wrong in memory. That one can't write is what the signature *promises*. In the real language the types say it. The tests around `holds_mut` were among them, and are gone with the finer rule of question 96. I haven't run all 121 again since then.
+- *Nine about which names are an `&`.* What is taken out of an `&` is one too, and so is a result that the signature calls one. If the check forgot that and let one write there, the write would end all other readers, so nothing would go wrong in memory. That one can't write is what the signature *promises*. In the real language the types say it. Two of the nine also stop `settles`, but only because that proof takes the test apart, so I don't count it.
+
+This run is worth its time. Four weakenings of the test for `swap` passed at first: nothing said why a signature for `swap` may promise that `*x` still has its turn. Now it is the same test as at the end of any function, and `swap_turn` proves it. Calls had the same gap once, and that is how I found the mistake above.
 
 **What only measuring found.** A row also says where its place may come from. That was a list, and each call put it behind itself, so it doubled with every call. Everything was proved and right, and after ten calls a loop didn't finish. Now it is a set, and `twenty_calls` in the examples watches it.
 
@@ -872,14 +892,15 @@ The limit is the sum of all that. It took 1,360 lines, more than I expected, bec
 - A name that a call doesn't pass was counted as good inside the routine.
 - At its end a routine couldn't leave a name out, even if its signature said that the caller doesn't get it. That refused good programs.
 
-**Sizes.** What a compiler runs is the table and the check, 1,740 lines. The rules, with the meaning of programs and the machine, are 1,720. The proofs are 16,150, of which 4,710 are for the rules, 6,080 for the table, 3,130 for the whole check, 1,470 for the loops, and 760 for the meaning of `&T`. The examples are 1,590. Plain parameters (§6) are apart from that: 630 lines with the examples, and 1,440 of proofs.
+**Sizes.** What a compiler runs is the table and the check, 1,770 lines. The rules, with the meaning of programs and the machine, are 1,760. The proofs are 16,500, of which 4,840 are for the rules, 6,080 for the table, 3,170 for the whole check, 1,470 for the loops, and 940 for the meaning of `&T`. The examples are 1,790. Plain parameters (§6) are apart from that: 630 lines with the examples, and 1,440 of proofs.
+
+The proofs could be a good deal shorter. They are nearly all plain terms, and three that I wrote again with the tactics of today shrank to between a quarter and two thirds. [The issue](../../issues/proof-shapes-of-the-ownership-sketch.md) has the shapes that come back most often, and the four small things that tactics still miss.
 
 **What is left out, or weaker than it sounds**
 
 - *Not there at all:* traits, threads, freeing, and running out of memory.
 - *A stored slice of a slice parameter.* In `fn f(xs: &mut [u64])` an iterator over `xs` that lies in memory can't be lent to a function (`in_memory_over_slice` is refused, with `escapes`). What the iterator points into has to go along, as a whole owner, and the check has no fact that says "this slice is all of what I was lent". The iterator as a value is fine there, so a `for` loop is. What helps is such a fact, which a slice loses when it is cut.
-- *An owner that holds both* an `&` and an `&mut` counts as holding an `&mut`. The real language knows more from the types.
-- *An `&` into a list ends when an iterator over it moves on,* if it was taken from what `it.next()` gave out (`reads_over_next`). One takes it again.
+- *An owner that holds both* an `&` and an `&mut` counts as holding `&`. So one can't write through the `&mut` in a `Vec<(&K, &mut V)>` until the types come in (above).
 - *Types.* A run on values that makes no sense, like reading a number where a reference is, has no meaning, so the theorem says nothing about it. One such condition was missing in the check and is there now: what a lent thing points to has to be lent too (`along_right`, and `list_not_lent` is refused). In
   Rust this is a lifetime bound. One won't have to write anything: what a lent thing points to goes along by itself. `it.next()` lends the list too.
 - *That nothing is refused needlessly* isn't proved. The rules and the table are compared on 29 examples, and earlier on about 1,000 random programs, without a difference.

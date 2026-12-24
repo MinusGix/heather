@@ -216,11 +216,11 @@ namespace Places {
         // if let Cons(value, rest) = p { it.at := rest; Some(value) } else { None }
         fn next_code() → Code { one_after([nowhere(4), lend(0, 0), load_ref(1, 0), full(2, 1), Code::branch(2, one_after([let_(3, 0), let_(5, 1), step(4, 1, 3), step_far(6, 1, 5, [Name::reg(4)]), store_ref(0, 6)]), Code::skip)]) }
 
-        fn next() → Program { routine(library0(), 2, [true, true], [Way::write, Way::along], iter_starts(), next_code()) }
+        fn next() → Program { routine(library0(), 2, [true, true], [Way::write, Way::unwritten], iter_starts(), next_code()) }
 
         // struct Iter { at: &mut List, left: u64 }. A struct goes in as its fields, each an owner:
         // 0 is `it.at`, 1 is `it.left`, and 2 the list.
-        fn next_counted() → Program { routine(library0(), 3, [true, true, true], [Way::write, Way::write, Way::along], begins(3, [(0, may_lie_in(2)), (1, may_lie_in(2))], Nil), one_after([lend(0, 1), load(1, 0), plus_one(1, 1), store(0, 1), next_code()])) }
+        fn next_counted() → Program { routine(library0(), 3, [true, true, true], [Way::write, Way::write, Way::unwritten], begins(3, [(0, may_lie_in(2)), (1, may_lie_in(2))], Nil), one_after([lend(0, 1), load(1, 0), plus_one(1, 1), store(0, 1), next_code()])) }
 
         fn library() → List<Program> { [Program::mk(fresh_sig(), Body::fresh(1)), Program::mk(swap_sig(), Body::swap), append_(), longest(), next(), next_counted()] }
 
@@ -655,9 +655,22 @@ namespace Places {
         theorem writes_under_stored(): reads_well(2, [let_(9, 5), lend(1, 0), look(2, 1), call(8, [1, 2], Nil, Nil), lend(3, 1), store(3, 9), Code::op(Op::load_ref(4, 1, Nil)), full(5, 4)]) == Answer::no(Why::ended(4)) { Refl() }
 
         // let a = it.next(); let z = &*a; let b = it.next(); *z;
-        // Nothing goes wrong here, but the call could write to all of the list, as far as one can see. `a`
-        // is still there, so one takes `&*a` again.
-        theorem reads_over_next(): passes(2, append(iter_start(), [next_call(2, 3), share(4, 3), next_call(5, 6), full(7, 4)])) == Answer::no(Why::ended(4)) { Refl() }
+        // `next` lends the list too, since what it gives out lies there. It writes nothing there, so `z` stays.
+        theorem reads_over_next(): passes(2, append(iter_start(), [next_call(2, 3), share(4, 3), next_call(5, 6), full(7, 4)])) == Answer::fine { Refl() }
+
+        // The same, and then `*b = 5; *z;`: `b` is another element.
+        theorem writes_the_next(): passes(2, append(iter_start(), [next_call(2, 3), share(9, 3), next_call(5, 6), set_some(6), full(7, 9)])) == Answer::fine { Refl() }
+
+        // `*a = 5` instead.
+        theorem writes_the_same(): passes(2, append(iter_start(), [next_call(2, 3), share(9, 3), next_call(5, 6), set_some(3), full(7, 9)])) == Answer::no(Why::stale(9)) { Refl() }
+
+        // A `next` that also counts in the element. It has to say so.
+        // fn next_and_mark(it) { let a = *it; *a = 5; … }
+        fn marks(way: Way) → Answer { verdict(library(), routine(library0(), 2, [true, true], [Way::write, way], iter_starts(), one_after([lend(0, 0), load_ref(1, 0), let_(3, 5), store(1, 3)]))) }
+
+        theorem marks_along(): marks(Way::along) == Answer::fine { Refl() }
+
+        theorem marks_unwritten(): marks(Way::unwritten) == Answer::no(Why::constant(reg(1))) { Refl() }
 
         // ## Refused
         // fn of_mine() → &mut u64 { let mut x = 5; &mut x }
@@ -708,6 +721,11 @@ namespace Places {
 
         // `next` may not touch the list itself, only what `it` points to.
         theorem list_is_closed(): answer(finds(library(), Signature::mk(2, [true, true], [Way::write, Way::along], iter_starts(), iter_starts(), false), lend(0, 1))) == Answer::no(Why::closed(1)) { Refl() }
+
+        // Nor if it says that it leaves the list as it is: not to write there, and not to read.
+        fn takes_the_list(way: Way) → Answer { answer(finds(library(), Signature::mk(2, [true, true], [Way::write, Way::unwritten], iter_starts(), iter_starts(), false), Code::op(Op::lend(0, 1, way)))) }
+
+        theorem unwritten_is_closed(): takes_the_list(Way::write) == Answer::no(Why::closed(1)) ∧ takes_the_list(Way::read) == Answer::no(Why::closed(1)) { ⟨Refl(), Refl()⟩ }
 
         // The same, but `rows[k]` gets another row in between, and `k` could be `i`. The fresh row
         // lies in owner 1.
@@ -845,6 +863,24 @@ namespace Places {
         // The `swap` for trees with nothing in them.
         theorem plain_swap_of_refs(): slots([along_(2, 2), swap_(0, 1)]) == Answer::no(Why::escapes(Call::mk(1, [0, 1], Nil, Nil, Nil))) { Refl() }
 
+        // # Both kinds in one owner
+        // let out = [&mut xs[0], &xs[1]];        `out` is the owner 0, and `xs` the owner 2.
+        fn both_kinds() → List<Code> { [let_(12, 5), let_(10, 0), let_(11, 1), lend(0, 0), insert(0), step(1, 0, 10), step_far(2, 0, 11, regs([1])), lend(4, 2), step(5, 4, 10), step_far(6, 4, 11, regs([5])), share(7, 6), store_ref(1, 5), store_ref(2, 7)] }
+
+        fn in_both(c: List<Code>) → Answer { check(swapping(), 3, plain(3, 1), one_after(append(both_kinds(), c))) }
+
+        // *out[0]; *out[1];
+        theorem reads_from_both(): in_both([lend(3, 0), step(8, 3, 10), load_ref(9, 8), step(8, 3, 11), load_ref(14, 8), load(13, 9), load(13, 14)]) == Answer::fine { Refl() }
+
+        // *out[1] = 5;
+        theorem writes_from_both(): in_both([lend(3, 0), step(8, 3, 11), load_ref(9, 8), store(9, 12)]) == Answer::no(Why::constant(reg(9))) { Refl() }
+
+        // xs[1] = 5; *out[1];
+        theorem written_behind_both(): in_both([lend(4, 2), step(4, 4, 11), store(4, 12), lend(3, 0), step(8, 3, 11), load_ref(9, 8), load(13, 9)]) == Answer::no(Why::ended(9)) { Refl() }
+
+        // let r = &mut xs[0]; loop { *r = 5; r = &*r; }
+        theorem and_round_a_loop(): in_both([same_(9, 5), loop_(one_after([store(9, 12), share(9, 9)]))]) == Answer::no(Why::constant(reg(9))) { Refl() }
+
         // # A method on `&mut self`, and the fields that it leaves alone
         // A struct goes in as its fields, each an owner. The method is written for all of them, and a call
         // lends those that its code touches. Nobody writes that down: `touched` reads it off the code.
@@ -878,7 +914,7 @@ namespace Places {
         }
 
         // The same code, with these owners only.
-        // Each constructor has an arm: issues/arm-of-recursion-sees-the-first-argument.md
+        // Each constructor has an arm: issues/match-with-ih-names-outer-value.md
         fn only_these(js: List<Nat>, c: Code) → Code {
             match c {
                 op(o) => match o {
