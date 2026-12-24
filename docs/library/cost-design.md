@@ -460,11 +460,11 @@ A program lent a function, and a theorem lent a counter. It is one `merge` both 
 | Lines, with all proofs | lent | now |
 | --- | ---: | ---: |
 | merge sort | 394 | 255 |
-| binary search, twice, on ℕ and for any `N` | 427 | 170 |
+| binary search, twice before, on ℕ and for any `N` | 427 | 176 |
 | the vector | 158 | 109 |
 | the counter | 171 | 117 |
-| what no method can do better | 233 | 242 |
-| the class, its counter and what they promise | 150 | none |
+| no method is better than binary search, now for any `N` | 233 | 265 |
+| the class, with its counter and what they promise | 150 | 49, for the class alone |
 
 The same is proved as before. Two sentences changed: the vector copies "at most" and not "fewer than" `2 * n`, and the counter's bound is an equation now.
 
@@ -565,9 +565,9 @@ The length, the same elements, the order and the equal keys are proved in the sa
 
 ### What ties the number to the program
 
-**No theorem can.** §1 says why: there is none between a function and its work. If somebody forgets a comparison in `merge::comparisons`, all proofs go on working. This was the reason for lending, and lending didn't have it either: a theorem about *a* program with a parameter doesn't say that it is the program that one runs without one.
+**No theorem can.** §1 says why: there is none between a function and its work. If somebody forgets a comparison in `merge::comparisons`, all proofs go on working. This was the reason for lending: a lent counter sees each call that the program makes, so there nobody can forget one. That is what we give up for programs that read plainly.
 
-What ties them is that they have the same text. A person can see that for ten lines. For more, Heather should write the second function.
+What ties the two here is that they have the same text. A person can see that for ten lines. For more, Heather should write the second function.
 
 **What Heather could write,** from the text of `merge_sort` and "count the comparisons of `K`". [counted.hthr](../../examples/loops-sketch/counted.hthr) has it by hand, and it checks:
 

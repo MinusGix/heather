@@ -5,7 +5,7 @@
 // each call changes it. `Callable<X, Y>` is for programs whose user may lend such a thing. In Rust it is
 // `FnMut(X) -> Y`.
 //
-//     numbers.map_with(&mut total, …)      // `total` remembers the sum so far
+//     numbers.map_with(&mut total)      // `total` remembers the sum so far
 //
 // It isn't for counting how often a program calls something. A program shouldn't have to know that it
 // is counted, and `std::cost` does it from outside.

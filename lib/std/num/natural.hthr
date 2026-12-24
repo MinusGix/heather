@@ -14,8 +14,9 @@
 //     (x + y).toNat() = (x.toNat() + y.toNat()) % N.limit
 //
 // Nobody wants to compute with remainders in a proof. `omega` knows that a sum is the ordinary
-// one if it is at most some number of the same kind, or if it `Fits`. That is enough for
-// `middle`, since the result is at most `hi`.
+// one if it is at most some number of the same kind. That is enough for `middle`, since the
+// result is at most `hi`. `Fits` helps too: on words `omega` reads it, and for an open `N` there
+// are the theorems `whole`, `fits_itself` and `fits_less` below.
 import self::nat;
 import self::facts;
 import self::operators;
