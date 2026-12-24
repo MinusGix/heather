@@ -82,6 +82,7 @@ fn load(relative: &str, expected_files: usize, expected: (usize, usize)) -> (Mod
         }
         let start = module.len();
         let mut batch = Vec::new();
+        module.enter(&file.name);
         module
             .extend_with(&ast, |d| batch.push(d))
             .unwrap_or_else(|e| {

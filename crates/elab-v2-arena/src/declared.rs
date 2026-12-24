@@ -85,11 +85,6 @@ impl Module {
     /// Whether a table row declares an operator with its class.
     pub fn declares(row: &registry::DesignationRow) -> bool { row.op.starts_with(DECLARED) }
 
-    /// Keep the classes that the source knows. See [Module::scope_operators].
-    pub fn scope_operator_classes(&mut self, known: impl Fn(u32) -> bool) {
-        self.hidden_classes = self.operator_classes.iter().copied().chain(self.notations.iter().map(|n| n.1)).filter(|&id| !known(id)).collect();
-    }
-
     fn declares_operators(&self) -> bool { !self.operator_classes.is_empty() }
 }
 
@@ -176,7 +171,7 @@ impl Elab<'_, '_> {
     // `x + y` on `Rat` is `radd(x, y)`, as if it had been written that way.
     fn declared_instance(&mut self, op: &str, carrier: E) -> Result<Declared> {
         let mut classes: Vec<_> = self.module.operator_classes.iter()
-            .filter(|id| !self.module.hidden_classes.contains(id))
+            .filter(|id| self.module.knows(**id))
             .filter_map(|id| {
                 let f = &self.module.families[id];
                 let (_, field) = f.operators.iter().find(|o| o.0 == op)?;

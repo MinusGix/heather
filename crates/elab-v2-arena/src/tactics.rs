@@ -603,7 +603,11 @@ impl Elab<'_, '_> {
                     _ => std::slice::from_ref(&first.kind.value),
                 };
                 for &x in xs {
-                    let id = if let X::Path(p) = &self.ast[x].kind { self.module.lookup(&p.iter().map(|n|self.ast[n.kind]).collect::<Vec<_>>().join("::")) } else { None }
+                    let id = if let X::Path(p) = &self.ast[x].kind {
+                        let name = p.iter().map(|n|self.ast[n.kind]).collect::<Vec<_>>().join("::");
+                        if self.is_own(p) { return Err(self.itself(&name, self.module.lookup(&name)).at(self.ast[x].span)) }
+                        self.module.lookup(&name)
+                    } else { None }
                         .filter(|&id|matches!(self.state().env.decl(id).map(|d|&d.kind),Ok(Kind::Def(_))))
                         .ok_or_else(||err("expected reducible definition").at(self.ast[x].span))?;
                     folds.push(id);

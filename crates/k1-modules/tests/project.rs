@@ -1630,16 +1630,19 @@ fn measures_and_loops_reach_importers_at_once() {
 }
 
 // A declaration with a default argument is elaborated from its source, so it
-// can't come late. One restart has to be enough for it.
+// can't come late. One restart has to be enough for it, and none if the text
+// names its type.
 #[test]
 fn late_defaults_restart_once() {
     let cache = Cache::new();
-    let base = "struct Key { n: Nat } fn Key::plus(k: Key, by: Nat := 0) -> Nat { k.n }";
-    let app = "import base; fn first -> Nat { 1 } fn get(k: Key) -> Nat { k.plus() }";
+    let base = "struct Key { n: Nat } fn Key::plus(k: Key, by: Nat := 0) -> Nat { k.n } fn some -> Key { ⟨3⟩ }";
     build(&cache.0, &[("base", base)]).unwrap();
-    let b = build(&cache.0, &[("base", base), ("app", app)]).unwrap();
-    assert_eq!(b.modules["app"].restarts, 1);
-    b.verify_project_k1(FUEL).unwrap();
+    for (get, restarts) in [("get -> Nat { some.plus() }", 1), ("get(k: Key) -> Nat { k.plus() }", 0)] {
+        let app = format!("import base; fn first -> Nat {{ 1 }} fn {get}");
+        let b = build(&cache.0, &[("base", base), ("app", &app)]).unwrap();
+        assert_eq!(b.modules["app"].restarts, restarts, "{get}");
+        b.verify_project_k1(FUEL).unwrap();
+    }
 }
 
 // The client can load either meaning of a name first. It still has to be told

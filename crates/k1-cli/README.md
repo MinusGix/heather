@@ -122,6 +122,7 @@ header to `target`. The first build or run checks `lib/native`, which takes abou
 - `--proof <file>` keeps the proof. It is a Heather module, and `heather check --root lib --deny-axioms <file>` checks it again.
 - [What the proof rests on](../../docs/trust-base.md#object-files) is short, and worth reading.
 - An export with the name of a C library function, such as `memchr`, replaces it in the whole program. Compile the callers with
-  `-fno-builtin`, or choose another name.
-- If one function can't be compiled, nothing is written, and the message names it and says why. A function on `Nat` is refused, since a `Nat` can be larger than any register: use `u64`. Not yet: tables of
-  constants, more than six words of arguments, results that C can't receive in two registers, and very long functions.
+  `-fno-builtin`, or choose another name. In a static program the C library calls the new one too, with its own arguments, and `memcmp` can then crash. So choose
+  another name there.
+- If one function can't be compiled, nothing is written, and the message names it and says why. A function on `Nat` is refused, since a `Nat` can be larger than any register: use `u64`. Not yet: changing a
+  table of constants, a buffer as it was before it changed, results that C can't receive in two registers, and very long functions.

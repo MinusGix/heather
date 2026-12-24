@@ -8,6 +8,7 @@ import native::examples::buffers;
 import native::examples::buffers::{ sum };
 import native::examples::division;
 import native::examples::calls;
+import native::examples::crc32;
 import native::examples::calls::{ twice };
 import native::examples::recursion;
 import native::machine::target;
@@ -24,6 +25,15 @@ fn both_firsts(xs: List<u8>, some: 0 < len(xs)) → u8 {
 }
 
 fn both_firsts_native → native::native::Native(both_firsts) { by read }
+
+// The length of `xs` is asked for after the store, and the store doesn't change it.
+fn first_and_length(xs: List<u64>, some: 0 < len(xs)) → u64 {
+    let mut ys = xs;
+    ys[0] := 1;
+    if h: 1 < len(xs) { ys[1] } else { ys[0] }
+}
+
+fn first_and_length_native → native::native::Native(first_and_length) { by read }
 
 fn first_or_clear(xs: &mut List<u8>, clear: Bool, some: 0 < len(xs)) → u8 {
     if clear {
@@ -50,6 +60,9 @@ namespace Native {
     // sum wants the first word of each, so it is refused.
     theorem both_firsts_refused: (compile_native(Target::usual, [part(both_firsts_native)])).ok = false { Refl() }
 
+    // The old length is still right.
+    theorem first_and_length_compiles: (compile_native(Target::usual, [part(first_and_length_native)])).ok = true { Refl() }
+
     // The arm that doesn't store still has the buffer that it was given.
     theorem first_or_clear_compiles: (compile_native(Target::usual, [part(first_or_clear_native)])).ok = true { Refl() }
 
@@ -67,6 +80,11 @@ namespace Native {
     theorem clz_64_compiles: (compile_native(Target::usual, [part(clz_64_native)])).ok = true { Refl() }
 
     theorem ctz_8_compiles: (compile_native(Target::usual, [part(ctz_8_native)])).ok = true { Refl() }
+
+    // A table of constants lies after the code.
+    theorem table_compiles: (compile_native(Target::usual, [part(table_native)])).ok = true { Refl() }
+
+    theorem crc32_compiles: (compile_native(Target::usual, [part(crc_native)])).ok = true { Refl() }
 
     // ## One routine
     theorem sum_alone: no_recursion(compile_native(Target::usual, sum_only), sum_only, sum_native.routine) = true { Refl() }
@@ -116,10 +134,20 @@ theorem sum_right(xs: List<u8>, small: len(xs) < pow(2, 64)): Native::Answers(Na
 // `twice` calls `mix`. There has to be one word of stack for that, the address to return to.
 theorem twice_right(a, b: u64): Native::Answers(Native::compile_native(Native::Target::usual, Native::twice_parts), 1, twice_native().routine, (a, (b, ())), Inl((twice(a, b), ()))) { Native::native_answers(Native::Target::usual, Native::twice_parts, twice_native(), 1, Native::twice_compiles, Native::twice_ends, Native::twice_room, (a, (b, ())), Inl((twice(a, b), ())), Native::twice_returns(a, ((), ()), b, ((), ()))) }
 
+// ## Arguments on the stack
+// Eleven words: a buffer takes two. The last five are on the stack.
+fn picked(xs, ys, zs: List<u8>, a, b, c, d: u64, i: u64, hx: i.toNat() < len(xs), hy: i.toNat() < len(ys), hz: i.toNat() < len(zs)) → u64 { if a < b { xs[i].resize(64) + ys[i].resize(64) * c } else { zs[i].resize(64) * d } }
+
+fn picked_native → native::native::Native(picked) { by read }
+
+namespace Native {
+    theorem picked_compiles: (compile_native(Target::usual, [part(picked_native())])).ok = true { Refl() }
+}
+
 // ## Without a plan
 namespace Native {
     // No plan ever passes here, so each word is in a slot of its own.
-    fn no_plan(x: Part, picked: Picked) → Plan { Plan::lost }
+    fn no_plan(x: Part, picked: Picked) → Planned { Planned::mk(0, Plan::lost) }
 
     theorem mix_needs_no_plan: (compile_with(Target::usual, usual_convention, no_plan, [part(mix_native())])).ok = true { Refl() }
 }

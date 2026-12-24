@@ -386,14 +386,28 @@ impl Ground<'_, '_, '_> {
         }
     }
 
+    /// `*`, and the law that says it is the library's `mul`.
+    fn product_law(&mut self) -> Result<(Local, Local)> {
+        let laws = self.el.module.tactics.as_ref().and_then(|t| t.omega.as_ref()).ok_or_else(|| err("ground: arithmetic is missing"))?;
+        let (times, value) = (laws.mul, laws.mul_value().map_err(|e| err(format!("ground: {e:?}")))?);
+        Ok((self.global(times)?, self.global(value)?))
+    }
+
+    /// `a * b` for two literals. `*` doesn't compute, and `mul` does.
+    pub(super) fn literal_product(&mut self, x: Local, a: Local, b: Local) -> Result<Option<Equation>> {
+        let (N::Lit(m), N::Lit(n)) = (self.el.a.get(a), self.el.a.get(b)) else { return Ok(None) };
+        let Some(k) = m.checked_mul(n) else { return Ok(None) };
+        let (_, value) = self.product_law()?;
+        let (nat, right) = (self.el.a.put(N::Nat)?, self.el.a.put(N::Lit(k))?);
+        Ok(Some(Equation { ty: nat, left: x, right, proof: self.el.a.apply(value, &[a, b])? }))
+    }
+
     /// The library's multiple `x` of `y` as one of `omega`'s own.
     fn multiple(&mut self, x: Local, y: Local) -> Result<Fact> {
         let factor = self.el.a.head_args(x).1[0];
         let product = self.operation(Known::Product, &[factor, y])?;
         let nat = self.el.a.put(N::Nat)?;
-        let laws = self.el.module.tactics.as_ref().and_then(|t| t.omega.as_ref()).ok_or_else(|| err("ground: arithmetic is missing"))?;
-        let (times, value) = (laws.mul, laws.mul_value().map_err(|e| err(format!("ground: {e:?}")))?);
-        let (times, value) = (self.global(times)?, self.global(value)?);
+        let (times, value) = self.product_law()?;
         Ok(Fact { prop: self.equal(nat, x, product)?, proof: self.call("Ground::product", &[times, value, factor, y])? })
     }
 

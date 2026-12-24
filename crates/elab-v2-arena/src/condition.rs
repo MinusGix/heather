@@ -66,7 +66,7 @@ impl Module {
         let classes = operators::OPERATORS.iter().map(|o| o.1).chain(["Literal", "Position", "Index", "Store", "Count"]);
         classes.map(|class| format!("Operator::{class}")).chain([
             "Bool", "And", "Or", "Exists", "Not", "sub", "div", "mod", "mul", "pow", "le_of_leb", "Nat::large_power", "Nat::power_gap",
-            "BitVec::toNat", "BitVec::ofNat", "Word::literal_value",
+            "BitVec::toNat", "BitVec::ofNat", "Word::literal_value", "iLe", "rSame",
         ].map(str::to_owned))
     }
 }

@@ -32,7 +32,7 @@ fn call_all<F: Operation<ℕ, ℕ>>(f: &mut F, n: &mut ℕ, xs: List<ℕ>) { for
 ```
 
 20 million steps aren't enough for one of its entries. Without `n` all of the file is replayed. I haven't looked at the term, so the cause is a guess. Seven such equations in `lib/std/cost`,
-for instance `push_all::loop_eq` and `merge#agrees`, and what rests on them, are most of the 32 that `costs_in_the_small_kernel` leaves unfinished.
+for instance `push_all::loop_eq` and `merge#agrees`, and what rests on them, are most of the 29 that `costs_in_the_small_kernel` leaves unfinished.
 
 The other large cost in this kernel is [[proofs-in-definitions-as-theorems]].
 

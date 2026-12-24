@@ -48,3 +48,16 @@ The other arm got shorter: `by ground(ih, first, top)` instead of three lines.
 ## Done when
 
 The example checks, and `above_place` needs one line for each arm.
+
+## Log
+
+- 2026-12-24: The other half, a fact that is there before the `if`. In a `match` it takes the step, and in an `if` only the goal does:
+
+  ```heather
+  import std::core;
+  import std::num;
+  fn small(n: ℕ) → ℕ { if n < 5 { 0 } else { n } }
+  theorem t(n, m: ℕ, h: small(n) = m): 0 = m ∨ n = m { if n < 5 { Inl(h) } else { Inr(h) } }
+  ```
+
+  `Inl(h)` is a type mismatch, because `h` still says `small(n) = m`. Found with the proofs about UTF-8, where `h` says what bytes a character has.
