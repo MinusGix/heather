@@ -1,0 +1,72 @@
+// The memory that asks Linux when it has no room left, in the code: what Linux has given, which is a thing from
+// outside, and how many words that is. Nothing of it stays the same, so it says no size.
+import std::word;
+import std::num;
+import std::memory::memory;
+import std::memory::memory::growing;
+import std::memory::memory::growing::right;
+import native::value;
+import native::outside;
+import native::program;
+import native::native::{ Native };
+import native::native::{ Linked };
+import native::native;
+import native::forms;
+import native::heap;
+import native::growing;
+import self::heap_routines;
+import self::memory;
+import self::memory_says;
+import self::heap_in_code;
+
+fn growing_block_take(h: &mut Growing, a, b: u64) → Option<u64> { block_take(&mut h, a, b) }
+
+fn growing_block_take::native → Native(growing_block_take) { by read }
+
+fn growing_block_give(h: &mut Growing, b, n: u64) {
+    block_give(&mut h, b, n);
+}
+
+fn growing_block_give::native → Native(growing_block_give) { by read }
+
+fn growing_word(h: Growing, b, i: u64) → u64 { h.word(b, i) }
+
+fn growing_word::native → Native(growing_word) { by read }
+
+fn growing_set_word(h: &mut Growing, b, i, x: u64) {
+    h.set_word(b, i, x);
+}
+
+fn growing_set_word::native → Native(growing_set_word) { by read }
+
+namespace Native {
+    namespace Owning {
+        namespace InHeap {
+            fn growing_code → Heap_code { Heap_code::mk(Nil, [Ty::thing(Lent::memory), w64_], growing_block_take::native.routine.name, growing_block_give::native.routine.name, growing_word::native.routine.name, growing_set_word::native.routine.name) }
+
+            // They have the types that the step expects.
+            theorem growing_take_is: take_routine(growing_code) = growing_block_take::native.routine { Refl() }
+
+            theorem growing_give_is: give_routine(growing_code) = growing_block_give::native.routine { Refl() }
+
+            theorem growing_word_is: word_routine(growing_code) = growing_word::native.routine { Refl() }
+
+            theorem growing_set_word_is: set_word_routine(growing_code) = growing_set_word::native.routine { Refl() }
+        }
+    }
+}
+
+fn growing_moving(h: Growing) → List<Native::Value> { [Native::Value::mk(Native::Ty::thing(Native::Lent::memory), h.space), Native::Owning::InHeap::word_value(h.long)] }
+
+// **They do in the code what the functions say.** The code needs nothing of the memory for that.
+fn growing_do(q: Native::Program(), take_: Linked(growing_block_take::native, q), give_: Linked(growing_block_give::native, q), word_: Linked(growing_word::native, q), set_: Linked(growing_set_word::native, q)) → RoutinesDo(Native::Owning::InHeap::growing_code, Native::Returns(q), Nil, growing_moving, λ(_: Growing) => Unit) {
+    RoutinesDo::mk(
+        λ h a b _ => ⟨(), ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(growing_block_take::native, q, take_)(h, ((), ((), ())))(a, ((), ()))(b, ((), ())))⟩⟩⟩,
+        λ h b n _ => ⟨(), ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(growing_block_give::native, q, give_)(h, ((), ((), ())))(b, ((), ()))(n, ((), ())))⟩⟩⟩,
+        λ h b i _ => ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(growing_word::native, q, word_)(h, ((), ((), ())))(b, ((), ()))(i, ((), ())))⟩⟩,
+        λ h b i x _ => ⟨(), ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(growing_set_word::native, q, set_)(h, ((), ((), ())))(b, ((), ()))(i, ((), ()))(x, ((), ())))⟩⟩⟩
+    )
+}
+
+// **The memory that asks Linux is a heap that the step may have.** `s` is the memory when the program began.
+fn growing_in_code(s: Growing, q: Native::Program(), take_: Linked(growing_block_take::native, q), give_: Linked(growing_block_give::native, q), word_: Linked(growing_word::native, q), set_: Linked(growing_set_word::native, q)) → Native::Owning::InHeap::In_code::<Growing>(Native::Owning::InHeap::growing_code, Native::Returns(q)) { remembers_in_code(s, Native::Owning::InHeap::growing_code, Native::Returns(q), Nil, growing_moving, λ(_: Growing) => Unit, growing_do(q, take_, give_, word_, set_)) }
