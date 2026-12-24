@@ -1,0 +1,277 @@
+// Batch after batch of a string instruction, with the registers after each. The instruction may stop
+// after any of them, and start again from there. This file is ours.
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::logic;
+import std::core::loop::{ chain, flip };
+import std::num;
+import std::num::nat::{ mul };
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Base::Table;
+import x86::Config::Choice::{ Choice };
+import x86::Config::Config;
+import x86::Init::Basic;
+import x86::Insn::General::StringInstr;
+import x86::Insn::ReadWrite;
+import x86::Machine::Memory;
+import x86::Machine::Prog;
+import x86::Machine::Request;
+import x86::Sem::Access;
+import x86::Sem::Physical;
+import x86::Sem::Progress;
+import x86::Sem::Registers;
+import x86::Sem::Sem;
+import x86::State::Control;
+import x86::State::Interrupt;
+import x86::State::Mode;
+import x86::State::Regs;
+import x86::State::Translation;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+import x86::Syntax::General;
+import x86::Syntax::Operand;
+import x86::Thread::Act;
+import x86::Thread::Arith;
+import x86::Thread::Batch;
+import x86::Thread::Ends::{ Ends, Refused, Stops, Views };
+import x86::Thread::Fills;
+import x86::Thread::Follows;
+import x86::Thread::Insn::Batches;
+import x86::Thread::Insn::Elements;
+import x86::Thread::Insn::Partway;
+import x86::Thread::Insn::Rows;
+import x86::Thread::Locate;
+import x86::Thread::Low;
+import x86::Thread::Machine::Lists;
+import x86::Thread::Memory;
+import x86::Thread::Moves;
+import x86::Thread::Operands;
+import x86::Thread::Pieces;
+import x86::Thread::Quiet;
+import x86::Thread::Ranges;
+import x86::Thread::Tree;
+import x86::Thread::Update;
+import x86::Thread::View;
+import x86::Thread::View::{ View };
+
+theorem at_most_word(c, d: Nat, h: c < pow(2, 64)): c - d < pow(2, 64) { at_most_below(c - d, c, _, sub_le(c, d), h) }
+
+namespace Strings {
+    // ## The registers after a batch
+    // The program is code that gives `a` and leaves the registers `q'`.
+    theorem known_then<α, β>(f: α → Sem(β), m: Sem(α), env: Env, q, q': Regs, a: α, { t: Prog<Pair<β, Regs>> }, is: m(env, Regs::asUser(q)) == Prog::ret((a, Regs::asUser(q'))), next: f(a)(env, Regs::asUser(q')) == t): Sem::bind(m, f)(env, Regs::asUser(q)) == t { chain(map_eq(|t: Prog<Pair<α, Regs>>| Prog::bind(t, |x| f(x.fst, env, x.snd)), _, _, is), next) }
+
+    fn set(q: Regs, g: Gpr, x: Bits(64)) → Regs { q with { gpr = Table::set(q.gpr, g, x) } }
+
+    theorem write_is(env: Env, q: Regs, g: Gpr, x: Bits(64)): ReadWrite::writeGpr(Size::b64, g, x)(env, Regs::asUser(q)) == Prog::ret(((), Regs::asUser(set(q, g, x)))) { map_eq(|x: Bits(64)| Prog::ret(((), Regs::asUser(set(q, g, x)))), _, _, same_width(x)) }
+
+    theorem step_is(op: StringOp, sz: Size, env: Env, q: Regs, up: q.flags.df == false, g: Gpr, k: Nat): StringInstr::step(wide(op, sz), g, k)(env, Regs::asUser(q)) == Prog::ret(((), Regs::asUser(set(q, g, at(q, sz, g, k))))) { known_then(|x| ReadWrite::writeGpr(Size::b64, g, x), StringInstr::pointer(wide(op, sz), g, k), env, q, q, at(q, sz, g, k), pointer_is(op, sz, env, q, up, g, k), write_is(env, q, g, at(q, sz, g, k))) }
+
+    // RSI and RDI after `k` elements.
+    fn advanced(op: StringOp, sz: Size, q: Regs, k: Nat) → Regs {
+        match op {
+            movs(_, _) => {
+                let q' = set(q, Gpr::rsi, at(q, sz, Gpr::rsi, k));
+                set(q', Gpr::rdi, at(q', sz, Gpr::rdi, k))
+            },
+            _ => set(q, Gpr::rdi, at(q, sz, Gpr::rdi, k))
+        }
+    }
+
+    // Copies and fills.
+    fn Covered(op: StringOp) → Sort {
+        match op {
+            movs(_, _) => Unit,
+            stos(_) => Unit,
+            _ => Empty
+        }
+    }
+
+    theorem advance_is(op: StringOp, covered: Covered(op), sz: Size, env: Env, q: Regs, up: q.flags.df == false, k: Nat): StringInstr::advance(wide(op, sz), k)(env, Regs::asUser(q)) == Prog::ret(((), Regs::asUser(advanced(op, sz, q, k)))) {
+        match op generalizing (covered) {
+            movs(seg, t) => {
+                let s = wide(StringOp::movs(seg, t), sz);
+                let q' = set(q, Gpr::rsi, at(q, sz, Gpr::rsi, k));
+                let last = set(q', Gpr::rdi, at(q', sz, Gpr::rdi, k));
+                known_then(|_| Sem::forM(|g| StringInstr::step(s, g, k), [Gpr::rdi]), StringInstr::step(s, Gpr::rsi, k), env, q, q', (), step_is(StringOp::movs(seg, t), sz, env, q, up, Gpr::rsi, k), known_then(|_| Sem::pure(()), StringInstr::step(s, Gpr::rdi, k), env, q', last, (), step_is(StringOp::movs(seg, t), sz, env, q', up, Gpr::rdi, k), Refl()))
+            },
+            stos(t) => {
+                let s = wide(StringOp::stos(t), sz);
+                known_then(|_| Sem::pure(()), StringInstr::step(s, Gpr::rdi, k), env, q, set(q, Gpr::rdi, at(q, sz, Gpr::rdi, k)), (), step_is(StringOp::stos(t), sz, env, q, up, Gpr::rdi, k), Refl())
+            },
+            lods(_, _) => false_elim(covered),
+            cmps(_, _) => false_elim(covered),
+            scas(_) => false_elim(covered)
+        }
+    }
+}
+
+// ## What code reaches
+// Every way to run `code` from the working registers `r`, the saved registers `s` and the memory `m`
+// ends where `done` holds, or at a page fault after which the instruction may start again.
+fn Reaches<α>(cx: Running, done: α → Regs → Regs → Bytewise → Sort, code: Sem(α), r, s: Regs, m: Bytewise) → Sort { Prog::Runs(cx.own, Frames::place(cx.frames), |p, s, m| done(p.fst, p.snd, s, m), |e, s, m| Refused(cx.own, cx.again, cx.env.start, e, s, m), code(cx.env, r), s, m) }
+
+namespace Reaches {
+    theorem refused({ cx: Running }, { e: Exception }, { s: Regs }, { m: Bytewise }, clean: Clean(cx, s, m), h: PageFault(cx.own, e)): Refused(cx.own, cx.again, cx.env.start, e, s, m) { Refused(la = h.la, kind = h.kind, cause = h.cause, what = h.what, may = h.may, again = clean) }
+
+    // Code whose result and registers are known.
+    theorem known<α, β>({ cx: Running }, { done: β → Regs → Regs → Bytewise → Sort }, f: α → Sem(β), code: Sem(α), { q, q', s: Regs }, { m: Bytewise }, a: α, is: code(cx.env, Regs::asUser(q)) == Prog::ret((a, Regs::asUser(q'))), next: Reaches(cx, done, f(a), Regs::asUser(q'), s, m)): Reaches(cx, done, Sem::bind(code, f), Regs::asUser(q), s, m) { eq_subst_r(|t: Prog<Pair<β, Regs>>| Prog::Runs(cx.own, Frames::place(cx.frames), |p, s, m| done(p.fst, p.snd, s, m), |e, s, m| Refused(cx.own, cx.again, cx.env.start, e, s, m), t, s, m), flip(Strings::known_then(f, code, cx.env, q, q', a, is, Refl())), next) }
+
+    // Code that only looks.
+    theorem look<α, β>({ cx: Running }, { mid: α → Sort }, { done: β → Regs → Regs → Bytewise → Sort }, f: α → Sem(β), code: Sem(α), { r, s: Regs }, { m: Bytewise }, clean: Clean(cx, s, m), first: Sees(cx, Seen::all(m), r, mid, code), next: (a: α) → mid(a) → Reaches(cx, done, f(a), r, s, m)): Reaches(cx, done, Sem::bind(code, f), r, s, m) {
+        Prog::runs_bind(|x| f(x.fst, cx.env, x.snd), code(cx.env, r), s, m, Prog::quiet_runs(own := cx.own, place := Frames::place(cx.frames), m := m, fault := PageFault(cx.own), done := |p| Pair<mid(p.fst), p.snd == r>, s, |p, h| eq_subst_r(|r: Regs| Reaches(cx, done, f(p.fst), r, s, m), flip(h.snd), next(p.fst, h.fst)), |_, h| refused(clean, h), code(cx.env, r), first))
+    }
+
+    // Code that writes a part of `want`.
+    theorem writes<α, β>({ cx: Running }, { see: Seen }, { want: Bytewise }, { mid: α → List<Linear> → Sort }, { done: β → Regs → Regs → Bytewise → Sort }, f: α → Sem(β), code: Sem(α), { r, s: Regs }, steady: (a: Linear) → see.sure(a) → see.mem(a) == want(a), clean: (m: Bytewise) → Torn(see.mem, want, m) → Clean(cx, s, m), first: Does(cx, see, want, r, mid, code, Nil), next: (a: α, wrote: List<Linear>, m: Bytewise) → mid(a, wrote) → Filling(see.mem, want, wrote, m) → Reaches(cx, done, f(a), r, s, m)): Reaches(cx, done, Sem::bind(code, f), r, s, see.mem) {
+        Prog::runs_bind(|x| f(x.fst, cx.env, x.snd), code(cx.env, r), s, see.mem, Prog::fills_runs(own := cx.own, place := Frames::place(cx.frames), see := see, want := want, fault := PageFault(cx.own), done := |p, wrote| Pair<mid(p.fst, wrote), p.snd == r>, steady, s, |p, wrote, m, h, filling| eq_subst_r(|r: Regs| Reaches(cx, done, f(p.fst), r, s, m), flip(h.snd), next(p.fst, wrote, m, h.fst, filling)), |_, m, h, torn| refused(clean(m, torn), h), code(cx.env, r), Nil, see.mem, Filling::start(see.mem, want), first))
+    }
+}
+
+namespace Strings {
+    // ## On the way
+    // The instruction at view `v` started with `first` elements done. Now `d` are done, and the saved
+    // registers are those after `at` elements.
+    record Progress(cx: Running, op: StringOp, sz: Size, v: View, first, d: Nat, s: Regs, m: Bytewise) {
+        at: Nat,
+        least: Le(first, at),
+        most: Le(at, d),
+        kept: Working(cx, partway(op, sz, v, at, m), s),
+        half: Halfway(op, sz, v, d, m)
+    }
+
+    // It may start again from anywhere on the way.
+    fn Resumes(cx: Running, op: StringOp, sz: Size, v: View, first: Nat) → Sort { (d: Nat, m: Bytewise) → Le(first, d) → Le(d, total(op, v)) → Halfway(op, sz, v, d, m) → cx.again(partway(op, sz, v, d, m)) }
+
+    theorem clean({ cx: Running }, { op: StringOp }, { sz: Size }, { v: View }, { first, d: Nat }, { s: Regs }, { m: Bytewise }, resumes: Resumes(cx, op, sz, v, first), fits: Le(d, total(op, v)), h: Progress(cx, op, sz, v, first, d, s, m)): Clean(cx, s, m) { Follows::ends_at(cx.again, cx.env.start, s, m, partway(op, sz, v, h.at, m), h.kept.switches, h.kept.regs, |_| Refl(), resumes(h.at, m, h.least, le_trans(h.at, d, _, h.most, fits), halfway_fewer(h.at, d, h.most, h.half))) }
+
+    // More is stored.
+    theorem progress_torn({ cx: Running }, { op: StringOp }, { sz: Size }, { v: View }, { first, d: Nat }, { s: Regs }, { m: Bytewise }, m': Bytewise, h: Progress(cx, op, sz, v, first, d, s, m), g: Torn(m, want(op, sz, v), m')): Progress(cx, op, sz, v, first, d, s, m') { Progress(at = h.at, least = h.least, most = h.most, kept = Follows::working_mem(cx, partway(op, sz, v, h.at, m), s, h.kept, m'), half = halfway_torn(m', h.half, g)) }
+}
+
+theorem since_first(first, d, c: Nat, h: first <= d, g: d <= c): c - first == (d - first) + (c - d) { rest_is(first, _, c, chain(chain(flip(add_assoc(first, d - first, c - d)), map_eq(|x: Nat| x + (c - d), _, _, le_add(first, d, h))), le_add(d, c, g))) }
+
+namespace Strings {
+    // What holds from the start of the instruction to its end.
+    record Runs(cx: Running, op: StringOp, sz: Size, v: View, first: Nat) {
+        apart: Frames::Apart(cx.own, cx.frames),
+        ready: Ready(cx.own, op, sz, v),
+        resumes: Resumes(cx, op, sz, v, first),
+        began: View::Registers(partway(op, sz, v, first, v.mem), cx.env.start),
+        fits: Le(first, total(op, v))
+    }
+
+    theorem covered_by(own: Rights, op: StringOp, sz: Size, v: View, h: Ready(own, op, sz, v)): Covered(op) {
+        match op generalizing (h) {
+            movs(_, _) => (),
+            stos(_) => (),
+            lods(_, _) => h.from,
+            cmps(_, _) => h.from,
+            scas(_) => h.from
+        }
+    }
+
+    // The working registers after `d` elements. The instruction pointer is past the instruction.
+    fn Now(cx: Running, op: StringOp, sz: Size, v: View, end: Linear, d: Nat, q: Regs) → Sort { Working(cx, partway(op, sz, v with { rip = end }, d, v.mem), Regs::asUser(q)) }
+
+    theorem reached({ cx: Running }, { op: StringOp }, { sz: Size }, { v: View }, { end: Linear }, { d: Nat }, { q: Regs }, up: v.flags.df == false, h: Now(cx, op, sz, v, end, d, q)): Reached(op, sz, v, d, q) {
+        Reached(rdi = h.regs.gpr(Gpr::rdi, _, Refl()), rsi = |some| chain(h.regs.gpr(Gpr::rsi, _, Refl()), map_eq(|b: Bool| if b { v.gpr.rsi + bv(d * Size::bytes(sz), 64) } else { v.gpr.rsi }, _, _, some)), rax = h.regs.gpr(Gpr::rax, _, Refl()), up = chain(map_eq(|f: Flags| f.df, _, _, h.regs.flags), up))
+    }
+
+    theorem counted(op: StringOp, sz: Size, h: StringInstr::repeats(wide(op, sz)) == true, covered: Covered(op)): times(op) == Times::counted {
+        match op generalizing (h, covered) {
+            movs(_, t) => match t generalizing (h) {
+                once => impossible_ft(h),
+                counted => Refl()
+            },
+            stos(t) => match t generalizing (h) {
+                once => impossible_ft(h),
+                counted => Refl()
+            },
+            lods(_, _) => false_elim(covered),
+            cmps(_, _) => false_elim(covered),
+            scas(_) => false_elim(covered)
+        }
+    }
+
+    // What RCX says.
+    theorem count_is(op: StringOp, sz: Size, v, v': View, d: Nat, m: Bytewise, q: Regs, counts: times(op) == Times::counted, same: v'.gpr == v.gpr, h: View::Registers(partway(op, sz, v', d, m), q)): count(q) == total(op, v) - d {
+        let c = Bits::toNat(v.gpr.rcx);
+        have now: Table::get(q.gpr, Gpr::rcx) == bv(c - d, 64) = chain(h.gpr(Gpr::rcx, _, Refl()), chain(map_eq(|g: Gprs| left(times(op), g.rcx, d), _, _, same), map_eq(|t: Times| left(t, v.gpr.rcx, d), _, _, counts)));
+        have all: total(op, v) == c = map_eq(|t: Times| Act::times(t, v.gpr.rcx), _, _, counts);
+        chain(map_eq(|x: Bits(64)| Bits::toNat(Bits::zext(64, x)), _, _, now), chain(map_eq(|x: Bits(64)| Bits::toNat(x), _, _, same_width(bv(c - d, 64))), chain(BitVec::toNat_ofNat(64, c - d, at_most_word(c, d, BitVec::toNat_lt_pow(v.gpr.rcx))), map_eq(|x: Nat| x - d, _, _, flip(all)))))
+    }
+
+    theorem since({ cx: Running }, { op: StringOp }, { sz: Size }, { v: View }, { first: Nat }, { end: Linear }, { d: Nat }, { q: Regs }, run: Runs(cx, op, sz, v, first), low: Le(first, d), high: Le(d, total(op, v)), h: Now(cx, op, sz, v, end, d, q), twice: StringInstr::repeats(wide(op, sz)) == true): Since(cx.env.start, q, d, total(op, v) - d) {
+        have counts: times(op) == Times::counted = counted(op, sz, twice, covered_by(cx.own, op, sz, v, run.ready));
+        Since(d0 = first, g = d - first, since = le_add(first, d, low), first = chain(count_is(op, sz, v, v, first, v.mem, cx.env.start, counts, Refl(), run.began), since_first(first, d, total(op, v), low, high)), now = count_is(op, sz, v, v with { rip = end }, d, v.mem, Regs::asUser(q), counts, Refl(), h.regs))
+    }
+}
+
+theorem still_fits(d, t, a, c: Nat, whole: d + (c - d) == c, h: t <= a, g: a <= c - d): d + t <= c { by omega }
+
+namespace Strings {
+    // One batch of elements. `t` of them are done then.
+    theorem batch<β>({ cx: Running }, { op: StringOp }, { sz: Size }, { v: View }, { first: Nat }, { end: Linear }, { d: Nat }, { q, s: Regs }, { m: Bytewise }, { done: β → Regs → Regs → Bytewise → Sort }, run: Runs(cx, op, sz, v, first), fits: Le(d, total(op, v)), now: Now(cx, op, sz, v, end, d, q), way: Progress(cx, op, sz, v, first, d, s, m), plan: StringBatch, within: Le(Succ(plan.ahead), total(op, v) - d), f: Nat → Sem(β), next: (t: Nat, m': Bytewise) → Le(d + t, total(op, v)) → Or::<Lt(0, t), Pair<plan.redo == true, cx.env.start.systemFlags.rf == false>> → Progress(cx, op, sz, v, first, d, s, m') → Halfway(op, sz, v, d + t, m') → Reaches(cx, done, f(t), Regs::asUser(q), s, m')): Reaches(cx, done, Sem::bind(StringInstr::elements(wide(op, sz), plan), f), Regs::asUser(q), s, m) {
+        let c = total(op, v);
+        let whole = le_add(d, c, fits);
+        have low: Le(first, d) = le_trans(first, way.at, d, way.least, way.most);
+        let r = reached(run.ready.up, now);
+        let see = sources(op, sz, v, m);
+        Reaches::writes(cx := cx, see := see, want := want(op, sz, v), mid := |t, wrote| Did(cx, q, sz, plan, t, wrote), f, StringInstr::elements(wide(op, sz), plan), steady(run.ready, way.half.torn), |m', torn| clean(run.resumes, fits, progress_torn(m', way, torn)), elements(cx := cx, see := see, want := want(op, sz, v), run.apart, op, sz, q, c - d, given(cx, op, sz, v, d, m, q, run.ready, r, c - d, whole, |twice| since(run, low, fits, now, twice)), row(cx, op, sz, v, d, m, q, run.ready, way.half.torn, r, c - d, whole), plan, within, Nil), |t, wrote, m', did, filling| next(t, m', still_fits(d, t, Succ(plan.ahead), c, whole, did.most, within), did.moved, progress_torn(m', way, filling.torn), halfway_more(d, t, way.half, filling, |k, l, j, l'| eq_subst_r(|a: Linear| Member<_>((a + bv(k * Size::bytes(sz), 64)) + bv(j, 64), wrote), r.rdi, did.written(k, l, j, l')))))
+    }
+}
+
+theorem in_rest(d, t, r, c: Nat, whole: d + r == c, h: d + t <= c): t <= r { by omega }
+
+theorem in_front(d, t, c: Nat, h: d + t <= c): d <= c { by omega }
+
+theorem less_twice(c, d, t: Nat, h: d + t <= c): (c - d) - t == c - (d + t) {
+    have whole: d + (c - d) == c = le_add(d, c, in_front(d, t, c, h));
+    have rest: t + ((c - d) - t) == c - d = le_add(t, c - d, in_rest(d, t, _, c, whole, h));
+    flip(rest_is(d + t, (c - d) - t, c, chain(add_assoc(d, t, (c - d) - t), chain(map_eq(|x: Nat| d + x, _, _, rest), whole))))
+}
+
+namespace Strings {
+    theorem further({ x: Bits(64) }, la: Linear, d, t, b: Nat, h: x == la + bv(d * b, 64)): x + bv(t * b, 64) == la + bv((d + t) * b, 64) { chain(map_eq(|x: Linear| x + bv(t * b, 64), _, _, h), chain(Linear::plus_plus(la, d * b, t * b), map_eq(|i: Nat| la + bv(i, 64), _, _, flip(add_mul_distr(d, t, b))))) }
+
+    // View `v` after `d` elements, where RCX is still `x`.
+    fn uncounted(op: StringOp, sz: Size, v: View, end: Linear, d: Nat, x: Bits(64)) → View { v with { gpr = after(op, sz, v.gpr, d) with { rcx = x }, rip = end } }
+
+    theorem advanced_now({ cx: Running }, { op: StringOp }, { sz: Size }, { v: View }, { end: Linear }, { d: Nat }, { q: Regs }, covered: Covered(op), t: Nat, h: Now(cx, op, sz, v, end, d, q)): Working(cx, uncounted(op, sz, v, end, d + t, left(times(op), v.gpr.rcx, d)), Regs::asUser(advanced(op, sz, q, t))) {
+        let b = Size::bytes(sz);
+        have rdi: at(q, sz, Gpr::rdi, t) == v.gpr.rdi + bv((d + t) * b, 64) = further(v.gpr.rdi, d, t, b, h.regs.gpr(Gpr::rdi, _, Refl()));
+        match op generalizing (covered, h) {
+            movs(seg, times) => {
+                let op = StringOp::movs(seg, times);
+                let w = partway(op, sz, v with { rip = end }, d, v.mem);
+                have rsi: at(q, sz, Gpr::rsi, t) == v.gpr.rsi + bv((d + t) * b, 64) = further(v.gpr.rsi, d, t, b, h.regs.gpr(Gpr::rsi, _, Refl()));
+                let both = Follows::working_gpr(cx := cx, v := w with { gpr = w.gpr with { rsi = at(q, sz, Gpr::rsi, t) } }, p := Regs::asUser(set(q, Gpr::rsi, at(q, sz, Gpr::rsi, t))), Follows::working_gpr(cx := cx, v := w, p := Regs::asUser(q), h, Gpr::rsi, at(q, sz, Gpr::rsi, t), Refl()), Gpr::rdi, at(q, sz, Gpr::rdi, t), Refl());
+                eq_subst_r(|x: Linear| Working(cx, w with { gpr = w.gpr with { rsi = x, rdi = v.gpr.rdi + bv((d + t) * b, 64) } }, Regs::asUser(advanced(op, sz, q, t))), rsi, eq_subst_r(|y: Linear| Working(cx, w with { gpr = w.gpr with { rsi = at(q, sz, Gpr::rsi, t), rdi = y } }, Regs::asUser(advanced(op, sz, q, t))), rdi, both))
+            },
+            stos(times) => {
+                let op = StringOp::stos(times);
+                let w = partway(op, sz, v with { rip = end }, d, v.mem);
+                eq_subst_r(|y: Linear| Working(cx, w with { gpr = w.gpr with { rdi = y } }, Regs::asUser(advanced(op, sz, q, t))), rdi, Follows::working_gpr(cx := cx, v := w, p := Regs::asUser(q), h, Gpr::rdi, at(q, sz, Gpr::rdi, t), Refl()))
+            },
+            lods(_, _) => false_elim(covered),
+            cmps(_, _) => false_elim(covered),
+            scas(_) => false_elim(covered)
+        }
+    }
+
+    // RCX counts them too.
+    fn onward(op: StringOp, sz: Size, q: Regs, t: Nat) → Regs { set(advanced(op, sz, q, t), Gpr::rcx, Bits::ofNat(64, count(q) - t)) }
+
+    theorem onward_now({ cx: Running }, { op: StringOp }, { sz: Size }, { v: View }, { end: Linear }, { d: Nat }, { q: Regs }, covered: Covered(op), counts: times(op) == Times::counted, t: Nat, fits: Le(d + t, total(op, v)), h: Now(cx, op, sz, v, end, d, q)): Now(cx, op, sz, v, end, d + t, onward(op, sz, q, t)) {
+        let c = Bits::toNat(v.gpr.rcx);
+        have all: total(op, v) == c = map_eq(|t: Times| Act::times(t, v.gpr.rcx), _, _, counts);
+        have now: count(q) - t == c - (d + t) = chain(map_eq(|x: Nat| x - t, _, _, chain(count_is(op, sz, v, v with { rip = end }, d, v.mem, Regs::asUser(q), counts, Refl(), h.regs), map_eq(|x: Nat| x - d, _, _, all))), less_twice(c, d, t, eq_subst_r(|x: Nat| Le(d + t, x), all, fits)));
+        have x: Bits::ofNat(64, count(q) - t) == left(times(op), v.gpr.rcx, d + t) = chain(map_eq(|x: Nat| Bits::ofNat(64, x), _, _, now), map_eq(|t': Times| left(t', v.gpr.rcx, d + t), _, _, flip(counts)));
+        eq_subst_r(|x: Bits(64)| Working(cx, uncounted(op, sz, v, end, d + t, x), Regs::asUser(onward(op, sz, q, t))), x, Follows::working_gpr(cx := cx, v := uncounted(op, sz, v, end, d + t, left(times(op), v.gpr.rcx, d)), p := Regs::asUser(advanced(op, sz, q, t)), advanced_now(covered, t, h), Gpr::rcx, Bits::ofNat(64, count(q) - t), Refl()))
+    }
+}

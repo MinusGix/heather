@@ -99,11 +99,11 @@ theorem from_there(la, x, r, y: Bits(64), h: la + x == (r + x) + y): la == r + y
     chain(flip(BitVec::add_sub_cancel(la, x)), chain(map_eq(|z: Bits(64)| z - x, _, _, chain(h, turned)), BitVec::add_sub_cancel(r + y, x)))
 }
 
-theorem less'(a, b, c, s: Nat, h: a + b == c, g: a + s == c): s == b { by omega }
+theorem rest_is'(a, b, c, s: Nat, h: a + b == c, g: a + s == c): s == b { by omega }
 
 theorem at_most_sum(a, b, c: Nat, h: a + b == c): a <= c { by omega }
 
-theorem less(a, b, c: Nat, h: a + b == c): c - a == b { less'(a, b, c, _, h, le_add(a, c, at_most_sum(a, b, c, h))) }
+theorem rest_is(a, b, c: Nat, h: a + b == c): c - a == b { rest_is'(a, b, c, _, h, le_add(a, c, at_most_sum(a, b, c, h))) }
 
 theorem short_sum(x, y: Nat, h: x <= 128, g: y <= 128): x + y < pow(2, 64) { by omega }
 
@@ -141,9 +141,9 @@ namespace Strings {
     // model takes for one that the instruction writes is one.
     theorem reaches_only(start, q: Regs, sz: Size, base, la, dst: Bits(64), d0, g, d, k, r, c: Nat, since: d0 + g == d, whole: d + (k + r) == c, first: count(start) == g + (k + r), now: count(q) == k + r, at: dst == base + bv((d + k) * Size::bytes(sz), 64), h: reaches(start, q, sz, k, la - dst) == true): Sigma(|i: Nat| Pair<Lt(i, c * Size::bytes(sz)), la == base + bv(i, 64)>) {
         let b = Size::bytes(sz);
-        have left: count(q) - k == r = less(k, r, count(q), flip(now));
-        have below: count(start) - (count(q) - k) == g + k = chain(map_eq(|x: Nat| count(start) - x, _, _, left), less(r, g + k, count(start), count_before(g, k, r, count(start), first)));
-        have rest: count(start) - (count(start) - (count(q) - k)) == r = chain(map_eq(|x: Nat| count(start) - x, _, _, below), less(g + k, r, count(start), chain(add_assoc(g, k, r), flip(first))));
+        have left: count(q) - k == r = rest_is(k, r, count(q), flip(now));
+        have below: count(start) - (count(q) - k) == g + k = chain(map_eq(|x: Nat| count(start) - x, _, _, left), rest_is(r, g + k, count(start), count_before(g, k, r, count(start), first)));
+        have rest: count(start) - (count(start) - (count(q) - k)) == r = chain(map_eq(|x: Nat| count(start) - x, _, _, below), rest_is(g + k, r, count(start), chain(add_assoc(g, k, r), flip(first))));
         have test: tested(sz, la - dst, g + k, r) == true = chain(chain(map_eq(|x: Nat| tested(sz, la - dst, x, r), _, _, flip(below)), map_eq(|x: Nat| tested(sz, la - dst, count(start) - (count(q) - k), x), _, _, flip(rest))), h);
         let x = min(128, (g + k) * b);
         let y = min(128, r * b);

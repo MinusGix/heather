@@ -191,11 +191,11 @@ namespace Strings {
     }
 
     // Each source is the word that was loaded, or is loaded again.
-    fn sources(w: Nat, again: Nat → Bool, i: Nat, xs: List<Pair<Loc, Bits(w)>>) → List<MoveSource(w)> { List::map(|x| if again(x.snd) { MoveSource::memory(x.fst.fst) } else { MoveSource::value(x.fst.snd) }, List::zipIdxFrom(xs, i)) }
+    fn loaded_from(w: Nat, again: Nat → Bool, i: Nat, xs: List<Pair<Loc, Bits(w)>>) → List<MoveSource(w)> { List::map(|x| if again(x.snd) { MoveSource::memory(x.fst.fst) } else { MoveSource::value(x.fst.snd) }, List::zipIdxFrom(xs, i)) }
 
     fn moved(w: Nat, xs: List<MoveSource(w)>, ls: List<Loc>) → List<DataMove(w)> { List::map(|x| DataMove(src = x.fst, dst = x.snd), List::zip(xs, ls)) }
 
-    theorem zipped({ cx: Running }, { see: Seen }, { q: Regs }, { sz: Size }, { word: Nat → Bits(Size::bits(sz)) }, again: Nat → Bool, i: Nat, xs: List<Pair<Loc, Bits(Size::bits(sz))>>, ls: List<Loc>, h: Indexed(|k, x| Loaded(cx, see, q, sz, word, k, x), i, xs), g: Indexed(|k, l| l == store(q, sz, cx, k), i, ls)): Pair<Indexed(Mine(cx, see, q, sz, word), i, moved(_, sources(_, again, i, xs), ls)), Le(List::length(moved(_, sources(_, again, i, xs), ls)), List::length(ls))> {
+    theorem zipped({ cx: Running }, { see: Seen }, { q: Regs }, { sz: Size }, { word: Nat → Bits(Size::bits(sz)) }, again: Nat → Bool, i: Nat, xs: List<Pair<Loc, Bits(Size::bits(sz))>>, ls: List<Loc>, h: Indexed(|k, x| Loaded(cx, see, q, sz, word, k, x), i, xs), g: Indexed(|k, l| l == store(q, sz, cx, k), i, ls)): Pair<Indexed(Mine(cx, see, q, sz, word), i, moved(_, loaded_from(_, again, i, xs), ls)), Le(List::length(moved(_, loaded_from(_, again, i, xs), ls)), List::length(ls))> {
         match xs generalizing (i, ls, h, g) {
             Nil => ((), zero_at_most(_)),
             Cons(x, rest) => match ls generalizing (g) {
@@ -212,7 +212,7 @@ namespace Strings {
         }
     }
 
-    theorem some_moved(w: Nat, again: Nat → Bool, xs: List<Pair<Loc, Bits(w)>>, ls: List<Loc>, h: Le(1, List::length(xs)), g: Le(1, List::length(ls))): Le(1, List::length(moved(w, sources(w, again, 0, xs), ls))) {
+    theorem some_moved(w: Nat, again: Nat → Bool, xs: List<Pair<Loc, Bits(w)>>, ls: List<Loc>, h: Le(1, List::length(xs)), g: Le(1, List::length(ls))): Le(1, List::length(moved(w, loaded_from(w, again, 0, xs), ls))) {
         match xs generalizing (h) {
             Nil => false_elim(no_index(0, h)),
             Cons(x, rest) => match ls generalizing (g) {
@@ -238,7 +238,7 @@ namespace Strings {
             let again = Address::overlap(List::flatMap(|x: Pair<Loc, Bits(Size::bits(sz))>| x.fst, loaded), List::flatten(targets));
             let from_memory = |i: Nat| again && (plan.redo || bne(i, 0));
             let z = zipped(from_memory, 0, loaded, targets, a.each, b.each);
-            Sees::pure(done := |ms| Batched(Mine(cx, see, q, sz, word), plan.ahead, ms), moved(_, sources(_, from_memory, 0, loaded), targets), Batched(each = z.fst, some = some_moved(_, from_memory, loaded, targets, a.some, b.some), most = le_trans(_, _, _, z.snd, b.most)))
+            Sees::pure(done := |ms| Batched(Mine(cx, see, q, sz, word), plan.ahead, ms), moved(_, loaded_from(_, from_memory, 0, loaded), targets), Batched(each = z.fst, some = some_moved(_, from_memory, loaded, targets, a.some, b.some), most = le_trans(_, _, _, z.snd, b.most)))
         }))
     }
 }
