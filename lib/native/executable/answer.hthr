@@ -119,6 +119,7 @@ namespace Elf {
             Cons(u, us) with (ih) => match u {
                 word(_) => λ vs at_ k n => chain(ih(vs.snd, at_, k, n + 1), next_word(n, _)),
                 bit => λ vs at_ k n => chain(ih(vs.snd, at_, k, n + 1), next_word(n, _)),
+                owning(_) => λ vs at_ k n => chain(ih(vs.snd, at_, k, n + 1), next_word(n, _)),
                 buffer(_) => λ vs at_ k n => chain(ih(vs.snd, at_, _, n + 2), word_after(n, _)),
                 thing(_) => λ vs at_ k n => chain(map_eq(Native::after_params(us), _, _, Native::no_step(n)), ih(vs.snd, at_, k, n))
             }

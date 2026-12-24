@@ -207,13 +207,22 @@ fn odd(i: u64, small: i.toNat() < 5) → u16 { odds()[i] }
 fn the_odds(n: u64) → List<u16> { odds() }
 fn odd_or(xs: List<u16>, some: 5 <= len(xs), b: Bool, i: u64, small: i.toNat() < 5) → u16 { if b { odds()[i] } else { xs[i] } }
 fn both_halves(x, y: u64) → Pair<u64, u64> { (x * y, Native::high_half(x, y)) }
-fn tenth(x: u64) → u64 { Native::high_half(x, 14757395258967641293) >> 3 }
+// Each constant takes another way: a word as its factor, one of 65 bits, and a shift first.
+fn tenth(x: u64) → u64 { x / 10 }
+fn seventh(x: u64) → u64 { x / 7 }
+fn fourteenth(x: u64) → u64 { x / 14 }
+fn after_seconds(x: u64) → u64 { x % 1000000000 }
+fn by_the_largest(x: u64) → u64 { x / 18446744073709551615 }
 "#;
 const SHAPES_CALLER: &str = r#"
 #define _DEFAULT_SOURCE
 #include "shapes.h"
 #include <stdio.h>
 #define CHECK(x) do { if (!(x)) { printf("%s\n", #x); return 1; } } while (0)
+
+static bool divided(uint64_t x) {
+    return tenth(x) == x / 10 && seventh(x) == x / 7 && fourteenth(x) == x / 14 && after_seconds(x) == x % 1000000000 && by_the_largest(x) == x / UINT64_MAX;
+}
 
 int main(void) {
     struct sort_of_result r = sort_of(0, 1);
@@ -257,7 +266,11 @@ int main(void) {
     for (int i = 0; i < 20000; i++) {
         struct both_halves_result p = both_halves(x, y);
         __extension__ unsigned __int128 all = (unsigned __int128)x * y;
-        CHECK(p.first == (uint64_t)all && p.second == (uint64_t)(all >> 64) && tenth(x) == x / 10);
+        CHECK(p.first == (uint64_t)all && p.second == (uint64_t)(all >> 64));
+        /* Words of all lengths, and the neighbours of multiples: there a factor that is too small shows. */
+        uint64_t z = x >> (i % 64);
+        CHECK(divided(z) && divided(z / 10 * 10 - 1) && divided(z / 7 * 7) && divided(z / 7 * 7 - 1) && divided(z / 14 * 14 - 1));
+        CHECK(divided(z / 1000000000 * 1000000000 - 1) && divided(~z));
         y = x;
         x ^= x << 13; x ^= x >> 7; x ^= x << 17;
     }
@@ -311,7 +324,7 @@ fn the_facts_that_would_have_helped_are_named() {
 fn the_header_fits_the_code() {
     let at = Place::new("shapes");
     at.write("shapes.hthr", &format!("{IMPORTS}{SHAPES}"));
-    let exports = ["sort_of", "halves", "same_bits", "six", "count_down", "taken", "copied", "odd", "the_odds", "odd_or", "both_halves", "tenth"].map(|name| ["--export", name]).concat();
+    let exports = ["sort_of", "halves", "same_bits", "six", "count_down", "taken", "copied", "odd", "the_odds", "odd_or", "both_halves", "tenth", "seventh", "fourteenth", "after_seconds", "by_the_largest"].map(|name| ["--export", name]).concat();
     at.ok(&[&["build", "shapes.hthr", "--obj", "shapes.o", "--header", "shapes.h"], &exports[..]].concat());
     let header = at.read("shapes.h");
     for part in ["enum { sort_of_nothing, sort_of_small, sort_of_flagged, sort_of_large };", " * Tested at the start. If one of these doesn't hold, the program stops there:\n *   - room: n.toNat() <= len(to)\n",
@@ -447,11 +460,11 @@ fn preconditions_are_tested_before_anything_else() {
     at.write("tested.hthr", &format!("{IMPORTS}{TESTED}"));
     let exports = ["joined", "halved", "fibonacci", "filled", "widened", "copied", "doubled", "digit", "listed", "entry", "known"].map(|name| ["--export", name]).concat();
     let said = at.ok(&[&["build", "tested.hthr", "--obj", "tested.o", "--header", "tested.h"], &exports[..]].concat());
-    for part in ["\n  joined: a: i.toNat() < len(xs); b: j.toNat() < len(ys)\n", "\n  digit: what is passed for d is of type Digit; low: d.value < 5\n", "xs_length is 0; h: xs == [1, 2] (not tested: `read` can't make code for `arg1`: this takes a buffer or word apart one piece at a time",
+    for part in ["\n  joined: a: i.toNat() < len(xs); b: j.toNat() < len(ys)\n", "\n  digit: what is passed for d is of type Digit; low: d.value < 5\n", "xs_length is 0; h: xs == [1, 2] (not tested: this proposition has no `Decide` instance",
         "c: 3 <= len(ys); to has no byte in common with xs or ys\n",
         "\n  entry: what is passed for R is of type Rows<2, 3, u32>; inside: i.toNat() < len(R.items)\n",
         // One proof of two isn't enough, and the output names the other.
-        "; what is passed for k is of type Known (not tested: the field `all`: `read` can't make code for `arg2`: this takes a buffer or word apart one piece at a time"] {
+        "; what is passed for k is of type Known (not tested: the field `all`: this proposition has no `Decide` instance"] {
         assert!(said.contains(part), "{part}\n{said}");
     }
     at.write("caller.c", TESTED_CALLER);
@@ -656,6 +669,51 @@ fn arguments_on_the_stack_are_where_c_has_them() {
         at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", level, "caller.c", "many.o", "-o", "caller"]);
         at.run("./caller", &[]);
     }
+}
+
+/// The library's `copy_over` is a routine that the compiler doesn't make. The file has it once, after
+/// the tables. Lists of all lengths are copied, with other values around the call.
+const COPIES: &str = "import std::word;
+import std::data::list::copied;
+fn over(to, from: List<u8>) → List<u8> { copy_over(to, from) }
+fn small → List<u8> { [5, 6, 255] }
+fn twice(to, from: List<u8>, a, b: u8) → List<u8> {
+    let first := copy_over(to, small());
+    let c := a * b;
+    let mut out := copy_over(first, from);
+    if h: 0 < len(out) { out[0] := out[0] + c + a; }
+    out
+}
+";
+const COPIES_CALLER: &str = r#"
+#include <assert.h>
+#include <string.h>
+#include "copies.h"
+int main(void) {
+    static uint8_t from[300], to[300], want[300];
+    for (int n = 0; n < 40; n++) for (int m = 0; m < 40; m++) for (int both = 0; both < 2; both++) {
+        for (int i = 0; i < 300; i++) { from[i] = (uint8_t)(i * 7 + 1); to[i] = want[i] = (uint8_t)(i * 5 + 2); }
+        if (both) memcpy(want + 100, "\5\6\377", (size_t)(n < 3 ? n : 3));
+        memcpy(want + 100, from + 100, (size_t)(n < m ? n : m));
+        if (both && n) want[100] = (uint8_t)(want[100] + 77 * m + 77);
+        if (both) twice(to + 100, (uint64_t)n, from + 100, (uint64_t)m, 77, (uint8_t)m);
+        else over(to + 100, (uint64_t)n, from + 100, (uint64_t)m);
+        assert(!memcmp(to, want, 300));
+    }
+    return 0;
+}
+"#;
+
+#[test]
+fn a_copy_is_one_instruction() {
+    let at = Place::new("copies");
+    at.write("copies.hthr", COPIES);
+    at.write("caller.c", COPIES_CALLER);
+    at.beside(&["build", "copies.hthr", "--export", "over", "--export", "twice", "--obj", "copies.o", "--header", "copies.h", "--proof", "proof.hthr"]);
+    assert_eq!(at.symbols("copies.o").iter().filter(|name| *name == "t Native::Given::copy").count(), 1);
+    at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "-O2", "caller.c", "copies.o", "-o", "caller"]);
+    at.run("./caller", &[]);
+    at.beside(&["check", "proof.hthr"]);
 }
 
 /// What a function has is one of two buffers, or of a buffer and a table, or its own buffer

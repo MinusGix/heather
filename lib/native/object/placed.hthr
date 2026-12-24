@@ -4,7 +4,7 @@
 // of constants come first of all, so where they are is known before any routine has its code.
 // docs/native/compiler-design.md, section 12, explains it.
 import std::core;
-import std::core::bool::{ impossible_ft };
+import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop;
 import std::num::nat;
 import std::data::bitvec::core;
@@ -36,6 +36,7 @@ import native::machine::program;
 import native::machine::given;
 import native::given;
 import native::machine::compiled;
+import native::machine::given_served;
 import native::compile;
 import native::machine::guarded;
 import native::machine::names;
@@ -72,11 +73,16 @@ namespace Native {
         code: List<u8>
     }
 
-    // The code of a file: tables of constants, and then the routines.
+    // The code of a file: tables of constants, the routines that aren't made by the compiler, and
+    // then its own. So where the first two are is known before there is any code.
     struct Contents {
         tables: List<u8>,
+        given: List<Given>,
         placed: List<Placed>
     }
+
+    // All that comes before the routines of the compiler.
+    fn Contents::front(all: Contents) → List<u8> { append(in_front(all.tables), given_bytes(all.given)) }
 
     fn routines(all: Contents) → List<Part> { map(all.placed, λ x => x.part) }
 
@@ -97,13 +103,6 @@ namespace Native {
         }
     }
 
-    fn start_of(x: Option<Placed>) → Nat {
-        match x {
-            None => 0,
-            Some(x) => x.start
-        }
-    }
-
     fn convention_of(guard: Bool, f: Routine) → Convention {
         match guard {
             true => looking(args_count(f), f.ways),
@@ -111,37 +110,92 @@ namespace Native {
         }
     }
 
-    fn file_layout(all: Contents) → Layout { Layout::mk(λ f => convention_of(is_guard(find(all, f)), f), λ f => (facts_of(find(all, f))).summary, λ f => (facts_of(find(all, f))).slots, λ f => start_of(find(all, f)), all.tables, false) }
+    // What isn't in the list can be one of the others.
+    fn conv_of(x: Option<Placed>, f: Routine) → Convention {
+        match x {
+            None => usual_convention(f),
+            Some(x) => convention_of(x.guard, f)
+        }
+    }
+
+    fn sum_of(x: Option<Placed>, f: Routine) → Summary {
+        match x {
+            None => of_stranger(f),
+            Some(x) => x.facts.summary
+        }
+    }
+
+    fn start_of(all: Contents, x: Option<Placed>, f: Routine) → Nat {
+        match x {
+            None => given_start(all.given)(len(in_front(all.tables)), f.name),
+            Some(x) => x.start
+        }
+    }
+
+    fn file_layout(all: Contents) → Layout { Layout::mk(λ f => conv_of(find(all, f), f), λ f => sum_of(find(all, f), f), λ f => (facts_of(find(all, f))).slots, λ f => start_of(all, find(all, f), f), all.tables, false) }
 
     // ## The tests
     // A function that C calls can't ask the outside world. What it would get doesn't depend on
     // the arguments alone.
-    fn asks_nothing(fs: List<Routine>) → Bool {
-        match calls_made_by(fs, Given::all) {
-            Nil => true,
-            Cons(_, _) => false
+    fn in_list(c: Given, cs: List<Given>) → Bool {
+        match cs {
+            Nil => false,
+            Cons(d, _) with (rest) => if same(Given::name(c), Given::name(d)) { true } else { rest }
         }
     }
 
-    theorem asks_none(fs: List<Routine>, h: asks_nothing(fs) = true, c: Given, in_: Member(Given::routine(c), fs)): Empty {
-        have none: ((cs: List<Given>) → Member(c, cs) → match cs {
+    fn all_quiet(cs, all: List<Given>) → Bool {
+        match all {
             Nil => true,
-            Cons(_, _) => false
-        } = true → Empty) := λ cs in_ => match in_ {
-            Member::head(_) => λ no => impossible_ft(no),
-            Member::tail(_, _, _) => λ no => impossible_ft(no)
-        };
-        none(_, call_kept(fs, c, named_in(c, fs, in_), Given::all, in_all(c)), h)
+            Cons(c, _) with (rest) => and_then(Bool::not(Given::asking(c)), and_then(in_list(c, cs), rest))
+        }
     }
+
+    // The file has what these calls need.
+    fn calls_quiet(cs: List<Given>, fs: List<Routine>) → Bool { all_quiet(cs, calls_made_by(fs, Given::all)) }
+
+    theorem in_list_right(c: Given, cs: List<Given>, h: in_list(c, cs) = true): Member(c, cs) {
+        match cs generalizing (h) {
+            Nil => impossible_ft(h),
+            Cons(d, cs) with (ih) => match bool_dec(same(Given::name(c), Given::name(d))) {
+                Inl(yes) => eq_subst_r(λ(d: Given) => Member(c, Cons(d, cs)), same_given(c, d, yes), Member::head(_)),
+                Inr(no) => Member::tail(_, _, ih(chain(flip(way_false(_, _, _, no)), h)))
+            }
+        }
+    }
+
+    struct Quiet(cs: List<Given>, c: Given) {
+        asks: Given::asking(c) = false,
+        there: Member(c, cs)
+    }
+
+    theorem not_true(b: Bool, h: Bool::not(b) = true): b = false {
+        match b generalizing (h) {
+            true => impossible_ft(h),
+            false => Refl()
+        }
+    }
+
+    theorem quiet_right(cs: List<Given>, c: Given, all: List<Given>, in_: Member(c, all)): all_quiet(cs, all) = true → Quiet(cs, c) {
+        match in_ {
+            Member::head(_) => λ h => {
+                let a := both_true(_, _, h);
+                Quiet::mk(not_true(_, a.fst), in_list_right(c, cs, (both_true(_, _, a.snd)).fst))
+            },
+            Member::tail(_, _, _) with (ih) => λ h => ih((both_true(_, _, (both_true(_, _, h)).snd)).snd)
+        }
+    }
+
+    theorem calls_right(cs: List<Given>, fs: List<Routine>, h: calls_quiet(cs, fs) = true, c: Given, in_: Member(Given::routine(c), fs)): Quiet(cs, c) { quiet_right(cs, c, _, call_kept(fs, c, named_in(c, fs, in_), Given::all, in_all(c)), h) }
 
     // The compiler makes these bytes of the routine, and its own tests pass. The optimizer uses
     // `rules`.
-    fn made(rules: Optimize::Rules(), o: Layout, x: Placed) → Bool {
+    fn made(rules: Optimize::Rules(), cs: List<Given>, o: Layout, x: Placed) → Bool {
         let f := x.part.f;
         let better := Optimize::improved_part(Optimize::usual_tools(rules), x.part);
         let m := build(o.conv, o.sums, o.constants, choose_plan(o.conv), better);
         let lines := routine_lines(Site::mk(o.start(f), o.start), m.done, f.ways);
-        and_then(m.ok, and_then((pick_code(o.conv, o.sums, o.constants, better)).fits, and_then(same(o.slots(f), m.done.slots), and_then(lines_give(Target::usual, lines)(x.code), and_then(Optimize::calls_no_more(Optimize::usual_tools(rules), x.part), asks_nothing(calls_in(better.code)))))))
+        and_then(m.ok, and_then((pick_code(o.conv, o.sums, o.constants, better)).fits, and_then(same(o.slots(f), m.done.slots), and_then(lines_give(Target::usual, lines)(x.code), and_then(Optimize::calls_no_more(Optimize::usual_tools(rules), x.part), calls_quiet(cs, calls_in(better.code)))))))
     }
 
     fn codes(all: List<Placed>) → List<u8> {
@@ -151,7 +205,7 @@ namespace Native {
         }
     }
 
-    fn code_of(all: Contents) → List<u8> { append(in_front(all.tables), codes(all.placed)) }
+    fn code_of(all: Contents) → List<u8> { append(all.front, codes(all.placed)) }
 
     // Each routine starts where the one before it ends.
     fn laid_out(o: Layout, all: List<Placed>) → Nat → Bool {
@@ -162,10 +216,10 @@ namespace Native {
     }
 
     // Each routine has a proof of its own.
-    fn AllMade(rules: Optimize::Rules(), o: Layout, all: List<Placed>) → Sort {
+    fn AllMade(rules: Optimize::Rules(), cs: List<Given>, o: Layout, all: List<Placed>) → Sort {
         match all {
             Nil => Unit,
-            Cons(x, _) with (rest) => Pair<made(rules, o, x) = true, rest>
+            Cons(x, _) with (rest) => Pair<made(rules, cs, o, x) = true, rest>
         }
     }
 
@@ -176,37 +230,39 @@ namespace Native {
 
     theorem low_end(la: Linear, code: List<u8>, h: BitVec::toNat(la) + len(code) < pow(2, 47)): Low(after_bytes(la, len(code))) { eq_subst_l(λ(k: Nat) => Lt(k, pow(2, 47)), Elf::place_number(la, len(code), h), h) }
 
-    struct PlacedAt(rules: Optimize::Rules(), own: Rights, base: Linear, o: Layout, x: Placed) {
-        made_: made(rules, o, x) = true,
+    struct PlacedAt(rules: Optimize::Rules(), cs: List<Given>, own: Rights, base: Linear, o: Layout, x: Placed) {
+        made_: made(rules, cs, o, x) = true,
         there: Elf::Loaded(own, after_bytes(base, o.start(x.part.f)), x.code)
     }
 
-    theorem placed_from(rules: Optimize::Rules(), own: Rights, base: Linear, o: Layout, all: List<Placed>): (at_: Nat) → AllMade(rules, o, all) → laid_out(o, all)(at_) = true → Elf::Loaded(own, after_bytes(base, at_), codes(all)) → (i: Nat) → (x: Placed) → nth(all, i) = Some(x) → PlacedAt(rules, own, base, o, x) {
+    theorem placed_from(rules: Optimize::Rules(), cs: List<Given>, own: Rights, base: Linear, o: Layout, all: List<Placed>): (at_: Nat) → AllMade(rules, cs, o, all) → laid_out(o, all)(at_) = true → Elf::Loaded(own, after_bytes(base, at_), codes(all)) → (i: Nat) → (x: Placed) → nth(all, i) = Some(x) → PlacedAt(rules, cs, own, base, o, x) {
         match all {
             Nil => λ _ _ _ _ i x no => false_elim(none_is_some(_, no)),
             Cons(y, all) with (ih) => λ at_ all_made laid there i x is_ => {
                 let ok := both_true(_, _, laid);
                 let two := Elf::loaded_parts(own, _, y.code, codes(all), there);
                 match i generalizing (is_) {
-                    Zero => eq_subst_r(λ(x: Placed) => PlacedAt(rules, own, base, o, x), some_same(_, _, is_), PlacedAt::mk(all_made.fst, eq_subst_l(λ(n: Nat) => Elf::Loaded(own, after_bytes(base, n), y.code), same_sound(_, _, ok.fst), two.fst))),
+                    Zero => eq_subst_r(λ(x: Placed) => PlacedAt(rules, cs, own, base, o, x), some_same(_, _, is_), PlacedAt::mk(all_made.fst, eq_subst_l(λ(n: Nat) => Elf::Loaded(own, after_bytes(base, n), y.code), same_sound(_, _, ok.fst), two.fst))),
                     Succ(i) => ih(at_ + len(y.code), all_made.snd, ok.snd, eq_subst_r(λ(a: Linear) => Elf::Loaded(own, a, codes(all)), after_two(base, at_, len(y.code)), two.snd), i, x, is_)
                 }
             }
         }
     }
 
-    // The routines come after the tables.
-    theorem codes_there(own: Rights, base: Linear, all: Contents, there: Elf::Loaded(own, base, code_of(all))): Elf::Loaded(own, after_bytes(base, len(in_front(all.tables))), codes(all.placed)) { (Elf::loaded_parts(own, base, in_front(all.tables), codes(all.placed), there)).snd }
+    // The routines come after the tables and what isn't made by the compiler.
+    theorem codes_there(own: Rights, base: Linear, all: Contents, there: Elf::Loaded(own, base, code_of(all))): Elf::Loaded(own, after_bytes(base, len(all.front)), codes(all.placed)) { (Elf::loaded_parts(own, base, all.front, codes(all.placed), there)).snd }
+
+    theorem front_there(own: Rights, base: Linear, all: Contents, there: Elf::Loaded(own, base, code_of(all))): Elf::Loaded(own, after_bytes(base, len(in_front(all.tables))), given_bytes(all.given)) { (Elf::loaded_parts(own, base, in_front(all.tables), given_bytes(all.given), (Elf::loaded_parts(own, base, all.front, codes(all.placed), there)).fst)).snd }
 
     struct FileFits(all: Contents) {
         rules: Optimize::Rules(),
-        routines: AllMade(rules, file_layout(all), all.placed),
-        laid: laid_out(file_layout(all), all.placed)(len(in_front(all.tables))) = true
+        routines: AllMade(rules, all.given, file_layout(all), all.placed),
+        laid: laid_out(file_layout(all), all.placed)(len(all.front)) = true
     }
 
-    theorem placed_at(own: Rights, base: Linear, all: Contents, ok: FileFits(all), there: Elf::Loaded(own, base, code_of(all)), i: Nat, x: Placed, is_: nth(all.placed, i) = Some(x)): PlacedAt(ok.rules, own, base, file_layout(all), x) { placed_from(ok.rules, own, base, file_layout(all), all.placed)(_, ok.routines, ok.laid, codes_there(own, base, all, there), i, x, is_) }
+    theorem placed_at(own: Rights, base: Linear, all: Contents, ok: FileFits(all), there: Elf::Loaded(own, base, code_of(all)), i: Nat, x: Placed, is_: nth(all.placed, i) = Some(x)): PlacedAt(ok.rules, all.given, own, base, file_layout(all), x) { placed_from(ok.rules, all.given, own, base, file_layout(all), all.placed)(_, ok.routines, ok.laid, codes_there(own, base, all, there), i, x, is_) }
 
-    theorem routine_there(rules: Optimize::Rules(), own: Rights, base: Linear, o: Layout, x: Placed, h: PlacedAt(rules, own, base, o, x)): RoutineThere(own, base, o, choose_plan(o.conv), Optimize::improved_part(Optimize::usual_tools(rules), x.part)) {
+    theorem routine_there(rules: Optimize::Rules(), cs: List<Given>, own: Rights, base: Linear, o: Layout, x: Placed, h: PlacedAt(rules, cs, own, base, o, x)): RoutineThere(own, base, o, choose_plan(o.conv), Optimize::improved_part(Optimize::usual_tools(rules), x.part)) {
         let f := x.part.f;
         let m := build(o.conv, o.sums, o.constants, choose_plan(o.conv), Optimize::improved_part(Optimize::usual_tools(rules), x.part));
         let lines := routine_lines(Site::mk(o.start(f), o.start), m.done, f.ways);
@@ -234,6 +290,39 @@ namespace Native {
         by_place(_, Refl(), chain(flip(nth_map(all.placed, λ x => x.part, _)), part_right(routines(all), f, c, found)))
     }
 
+    theorem no_part(parts: List<Part>, f: Routine, none: program_of(parts)(f) = None): nth(parts, part_number(parts)(f)) = None {
+        match parts generalizing (none) {
+            Nil => Refl(),
+            Cons(x, parts) with (ih) => {
+                have by_code: ((o: Option<Native::Code(f.ways, Table::of_list(f.params))>) → or_later(o, program_of(parts)(f)) = None → nth(Cons(x, parts), match o {
+                    None => Succ(part_number(parts)(f)),
+                    Some(_) => 0
+                }) = None) := λ o => match o {
+                    None => λ h => ih(h),
+                    Some(d) => λ h => false_elim(none_is_some(_, flip(h)))
+                };
+                by_code(_, none)
+            }
+        }
+    }
+
+    // What isn't in the program after the optimizer wasn't there before.
+    theorem before_none(t: Optimize::Tools(Optimize::facts()), parts: List<Part>, f: Routine, none: program_of(map(parts, Optimize::improved_part(t)))(f) = None): program_of(parts)(f) = None {
+        have by_code: ((x: Option<Code(f.ways, Table::of_list(f.params))>) → Optimize::then_some(Optimize::improved_code(t, f), x) = None → x = None) := λ x => match x {
+            None => λ _ => Refl(),
+            Some(_) => λ no => false_elim(none_is_some(_, flip(no)))
+        };
+        by_code(_, chain(flip(Optimize::program_improved(t, f, parts)), none))
+    }
+
+    theorem not_found(all: Contents, f: Routine, none: program_of(routines(all))(f) = None): find(all, f) = None {
+        have by_place: ((x: Option<Placed>) → map_option(λ(x: Placed) => x.part)(x) = None → x = None) := λ x => match x {
+            None => λ _ => Refl(),
+            Some(_) => λ no => false_elim(none_is_some(_, flip(no)))
+        };
+        by_place(_, chain(flip(nth_map(all.placed, λ x => x.part, _)), no_part(routines(all), f, none)))
+    }
+
     // **The file's code is a program.** What is known of programs in memory holds of it.
     theorem file_there(own: Rights, base: Linear, all: Contents, ok: FileFits(all), there: Elf::Loaded(own, base, code_of(all))): InMemory(own, base, file_layout(all), choose_plan((file_layout(all)).conv), Optimize::improved_parts(ok.rules, routines(all))) {
         let t := Optimize::usual_tools(ok.rules);
@@ -241,14 +330,19 @@ namespace Native {
         InMemory::mk(λ f c found => {
             let was := before_better(t, routines(all), f, c, found);
             let x := found_is(all, f, was.code, was.found);
-            eq_subst_r(λ(c: Code(f.ways, Table::of_list(f.params))) => here(Part::mk(f, c)), was.better, eq_subst_r(λ(p: Part) => here(Optimize::improved_part(t, p)), x.part, routine_there(ok.rules, own, base, _, x.x, placed_at(own, base, all, ok, there, _, x.x, x.is_))))
-        }, λ f c found g in_ _ => {
+            eq_subst_r(λ(c: Code(f.ways, Table::of_list(f.params))) => here(Part::mk(f, c)), was.better, eq_subst_r(λ(p: Part) => here(Optimize::improved_part(t, p)), x.part, routine_there(ok.rules, all.given, own, base, _, x.x, placed_at(own, base, all, ok, there, _, x.x, x.is_))))
+        }, λ f c found g in_ none => {
             let was := before_better(t, routines(all), f, c, found);
             let x := found_is(all, f, was.code, was.found);
+            let q := Given::routine(g);
+            let cs := all.given;
             let tests := both_true(_, _, (placed_at(own, base, all, ok, there, _, x.x, x.is_)).made_);
             let last := both_true(_, _, (both_true(_, _, (both_true(_, _, tests.snd)).snd)).snd);
-            have quiet: asks_nothing(calls_in(c)) = true := eq_subst_r(λ(c: Code(f.ways, Table::of_list(f.params))) => asks_nothing(calls_in(c)) = true, was.better, eq_subst_r(λ(p: Part) => asks_nothing(calls_in((Optimize::improved_part(t, p)).code)) = true, x.part, (both_true(_, _, last.snd)).snd));
-            match asks_none(_, quiet, g, in_) {}
+            have quiet: calls_quiet(cs, calls_in(c)) = true := eq_subst_r(λ(c: Code(f.ways, Table::of_list(f.params))) => calls_quiet(cs, calls_in(c)) = true, was.better, eq_subst_r(λ(p: Part) => calls_quiet(cs, calls_in((Optimize::improved_part(t, p)).code)) = true, x.part, (both_true(_, _, last.snd)).snd));
+            let right := calls_right(cs, _, quiet, g, in_);
+            let front := front_there(own, base, all, there);
+            have not_ours: find(all, q) = None := not_found(all, q, before_none(t, routines(all), q, none));
+            GivenThere::mk(front.offers, chain(map_eq(λ(x: Option<Placed>) => conv_of(x, q), _, _, not_ours), usual_given(g)), chain(map_eq(λ(x: Option<Placed>) => sum_of(x, q), _, _, not_ours), stranger_given(g)), map_eq(λ(x: Option<Placed>) => (facts_of(x)).slots, _, _, not_ours), λ asks => impossible_tf(chain(flip(asks), right.asks)), eq_subst_l(λ(n: Nat) => Rights::Holds(own, after_bytes(base, n), Given::bytes(g)), map_eq(λ(x: Option<Placed>) => start_of(all, x, q), _, _, not_ours), given_there(own, base, g, cs, right.there)(_, front.there)))
         })
     }
 

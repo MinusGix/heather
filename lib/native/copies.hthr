@@ -1,0 +1,32 @@
+// The code of the library's `copy_over`: a call of the routine that is one `rep movsb`.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+import std::data::list::list;
+import std::word;
+import std::data::list::copied;
+import self::table;
+import self::value;
+import self::scope;
+import self::op;
+import self::code;
+import self::given;
+import self::program;
+import self::native;
+
+namespace Native {
+    // The number of this routine. Those of other functions are the digests of their names, which
+    // are far larger, and the ones below 16 are for routines without code in this language.
+    fn copy_routine → Routine { Routine::mk(16, [Ty::buffer(Width::w8), Ty::buffer(Width::w8)], [[Ty::buffer(Width::w8)]]) }
+
+    fn copy_code → Code(copy_routine.ways, Table::of_list(copy_routine.params)) { Code::call(copy_routine.ways, Table::of_list(copy_routine.params), Given::routine(Given::copy), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), ())), (In::here(_, _), ())) }
+
+    fn copy_native → Native(copy_over) {
+        let bytes = |xs: List<u8>| (xs, ());
+        let one = [Ty::buffer(Width::w8)];
+        NativeCode::mk(Routine::mk(16, [Ty::buffer(Width::w8), Ty::buffer(Width::w8)], [[Ty::buffer(Width::w8)]]), Passing::takes(List<u8>, one, bytes, _, _, _, |_| Passing::takes(List<u8>, one, bytes, _, _, _, |_| Passing::gives(List<u8>, [one], |r| Inl((r, ()))))), copy_code, |p| Leaves(p, Given::copy),
+            |p, found, h| |to, _, from, _| returns_right(p, copy_routine, copy_code, found, (to, (from, ())), Inl((copied(to, from), ())), ⟨Inl((copied(to, from), ())), (given_returns(Given::copy, p, h, (to, (from, ()))), Refl())⟩))
+    }
+
+    register native copy_native;
+}

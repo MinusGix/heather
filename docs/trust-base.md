@@ -362,8 +362,8 @@ run meets all of them. [In detail](native/compiler-design.md#11-the-machine-unde
 4. Nothing shows you the exact statement the kernel checked. So nothing notices either if an import
    changes what a line of yours means.
 5. `--deny-axioms` reads the source instead of asking the kernel.
-6. The tests run the small kernel on `std` and `k1`, but not on `native` and `x86`,
-   and it leaves some proofs about words unfinished.
+6. The tests run the small kernel on `std` and `k1`, but not on `native`, `x86` and
+   `std/cost/native`, and it leaves some proofs about words unfinished.
 7. The two kernels share their universe-level code.
 
 8. `heather check --cache` believes what is in the cache, except for damage and changes.

@@ -179,6 +179,7 @@ namespace Native {
                 Some(_) => match t {
                     bit => (),
                     word(_) => i,
+                    owning(_) => i,
                     buffer(_) => i,
                     thing(_) => i
                 }
@@ -608,20 +609,21 @@ namespace Native {
                 }
             }
 
-            fn way_cost(c: Cheap) → Option<Nat> {
+            fn way_cost(c: Cheap) → Option<Cost> {
                 match c.form {
                     None => None,
                     Some(_) => Some(c.cost)
                 }
             }
 
-            // `new` costs at most as much as `old`, and `less` says how much less it has to be.
-            fn is_cheaper(less: Nat, new, old: Option<Nat>) → Bool {
+            // `new` is at most as much work as `old`, and `less` says how much less it has to be. The time
+            // doesn't count here: another order of a long sum often saves time, and each would get a class.
+            fn is_cheaper(less: Nat, new, old: Option<Cost>) → Bool {
                 match old {
                     None => true,
                     Some(m) => match new {
                         None => false,
-                        Some(n) => leb(n + less, m)
+                        Some(n) => leb(n.work + less, m.work)
                     }
                 }
             }

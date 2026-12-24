@@ -181,9 +181,9 @@ namespace Elf {
     }
 
     // ## A file with one function
-    theorem tables_first(tables, padding, codes, stubs: List<u8>): Native::Part_of(tables, append(append(append(tables, padding), codes), stubs), 0) {
-        have all: append(append(append(tables, padding), codes), stubs) = append(tables, append(padding, append(codes, stubs))) := chain(append_assoc(append(tables, padding), codes, stubs), append_assoc(tables, padding, append(codes, stubs)));
-        eq_subst_l(λ(bytes: List<u8>) => Native::Part_of(tables, bytes, 0), all, part_between(Nil, tables, append(padding, append(codes, stubs))))
+    theorem tables_first(tables, padding, others, codes, stubs: List<u8>): Native::Part_of(tables, append(append(append(append(tables, padding), others), codes), stubs), 0) {
+        have all: append(append(append(append(tables, padding), others), codes), stubs) = append(tables, append(padding, append(others, append(codes, stubs)))) := chain(append_assoc(append(append(tables, padding), others), codes, stubs), chain(append_assoc(append(tables, padding), others, append(codes, stubs)), append_assoc(tables, padding, append(others, append(codes, stubs)))));
+        eq_subst_l(λ(bytes: List<u8>) => Native::Part_of(tables, bytes, 0), all, part_between(Nil, tables, append(padding, append(others, append(codes, stubs)))))
     }
 
     // The function's name in the file.
