@@ -255,10 +255,12 @@ impl Reader<'_, '_, '_> {
                         }
                         return Ok(true)
                     }
-                    let y = if matches!(self.t.el.a.head_of(x), N::Global(..)) {
-                        let y = self.t.el.a.unfold(self.t.el.module, x)?;
-                        self.t.copy(y)?
-                    } else { x };
+                    let y = match self.t.el.a.head_of(x) {
+                        N::Global(..) => self.t.el.a.unfold(self.t.el.module, x)?,
+                        N::Lam(..) => self.t.el.a.beta(x)?,
+                        _ => x,
+                    };
+                    let y = self.t.copy(y)?;
                     let y = if y == x { self.t.whnf(x)? } else { y };
                     if y == x { break }
                     x = y;
@@ -269,6 +271,8 @@ impl Reader<'_, '_, '_> {
                     }
                     return Ok(true)
                 }
+                // A name can stand for the same as what is there, as `Text` does for `List<u8>`.
+                if patterns.is_empty() { later.push((pattern, arg.clone())); return Ok(true) }
                 Ok(false)
             }
         }

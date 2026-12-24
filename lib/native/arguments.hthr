@@ -1,0 +1,155 @@
+// The arguments of a program, `args: List<Text>`, as they lie in memory.
+//
+// Linux puts them on the stack: how many texts there are, then the address of each, and somewhere
+// behind that the texts, each with a zero byte after it. The name of the program is the first one.
+// A program gets all of this as one buffer, with the address where the buffer begins. `arguments`
+// says what that means, and the reader takes it apart: a loop over `args` counts, and each text is a
+// part of the buffer. Nothing is copied.
+import std::core;
+import std::core::loop;
+import std::data::bitvec::core;
+import std::data::list::buffer;
+import std::data::list::loop;
+import std::data::list::window;
+import std::data::list::list;
+import std::data::list::tabulate;
+import std::data::list::words;
+import std::num;
+import std::word;
+import std::loop;
+import std::tactic::bv_decide;
+import std::world::text;
+import self::forms;
+import self::native;
+import self::read;
+import self::value;
+
+namespace Arguments {
+    // A byte of the buffer, and 0 behind its end.
+    fn byte(stack: Text, i: u64) → u64 { if here: i.toNat() < len(stack) { BitVec::resize(at(stack, i.toNat(), here), 64) } else { 0 } }
+
+    // The word from byte `i` on, with its lowest byte first.
+    fn word(stack: Text, i: u64) → u64 { byte(stack, i) | (byte(stack, i + 1) << 8) | (byte(stack, i + 2) << 16) | (byte(stack, i + 3) << 24) | (byte(stack, i + 4) << 32) | (byte(stack, i + 5) << 40) | (byte(stack, i + 6) << 48) | (byte(stack, i + 7) << 56) }
+
+    // Up to the first zero byte.
+    fn marked(t: Text) → Text {
+        match t {
+            Nil => b"",
+            Cons(b, rest) => if b = 0 { b"" } else { Cons(b, marked(rest)) },
+        }
+    }
+
+    // How many bytes that are. This is what the machine does for it.
+    fn size(t: Text) → u64 {
+        let n: u64 := BitVec::ofNat(len(t));
+        let mut i := 0;
+        while i < n && byte(t, i) != 0 {
+            i := i + 1;
+        }
+        i
+    }
+
+    // Those before place `i` are no zeros.
+    struct Before(t: Text, i: u64) {
+        inside: i.toNat() <= len(t),
+        same: marked(t) = take(t, i.toNat()) ++ marked(drop(t, i.toNat())),
+    }
+
+    theorem marked_next(b: u8, rest: Text, other: b = 0 → Empty): marked(Cons(b, rest)) = Cons(b, marked(rest)) { if zero: b = 0 { false_elim(other(zero)) } else { Refl() } }
+
+    theorem one_further(t: Text, i: u64, before: Before(t, i), inside: i.toNat() < len(t), other: at(t, i.toNat(), inside) = 0 → Empty, next: (i + 1).toNat() = Succ(i.toNat())): Before(t, i + 1) {
+        let b := at(t, i.toNat(), inside);
+        let rest := drop(t, Succ(i.toNat()));
+        Before {
+            inside: by omega, same: {
+                have taken: take(t, Succ(i.toNat())) = take(t, i.toNat()) ++ [b] := chain(map_eq(λ(n: ℕ) => take(t, n), _, _, (by omega: Succ(i.toNat()) = i.toNat() + 1)), take_next(t, i.toNat(), (read_index(t, i.toNat(), inside)).found));
+                rw(next, taken);
+                calc {
+                    marked(t) = take(t, i.toNat()) ++ marked(drop(t, i.toNat())) := before.same,
+                    = take(t, i.toNat()) ++ marked(Cons(b, rest)) := map_eq(λ(rest: Text) => take(t, i.toNat()) ++ marked(rest), _, _, drop_here(t, i.toNat(), inside)),
+                    = take(t, i.toNat()) ++ Cons(b, marked(rest)) := by rw(marked_next(b, rest, other)),
+                    = (take(t, i.toNat()) ++ [b]) ++ marked(rest) := flip(append_assoc(take(t, i.toNat()), [b], marked(rest))),
+                }
+            }
+        }
+    }
+
+    // It stops at a zero or behind the last byte.
+    fn Stops(t: Text, i: u64) → Sort { Before(t, i) ∧ marked(drop(t, i.toNat())) = b"" }
+
+    theorem byte_is(t: Text, i: u64, inside: i.toNat() < len(t)): byte(t, i) = BitVec::resize(at(t, i.toNat(), inside), 64) {
+        rw(byte);
+        if here: i.toNat() < len(t) {
+            map_eq(λ(b: u8) => (BitVec::resize(b, 64): u64), _, _, at_of_nth(t, i.toNat(), _, at(t, i.toNat(), inside), (read_index(t, i.toNat(), inside)).found))
+        } else { false_elim(here(inside)) }
+    }
+
+    theorem zero_is(b: u8, h: (BitVec::resize(b, 64): u64) = 0): b = 0 { by bv_decide }
+
+    theorem zero_too(b: u8, h: b = 0): (BitVec::resize(b, 64): u64) = 0 { by bv_decide }
+
+    theorem marked_zero(b: u8, rest: Text, zero: b = 0): marked(Cons(b, rest)) = b"" { if z: b = 0 { Refl() } else { false_elim(z(zero)) } }
+
+    theorem at_end(t: Text, small: len(t) < 2 ^ 64, i: u64, so_far: Before(t, i), over: ¬(i < BitVec::ofNat(len(t)) ∧ byte(t, i) != 0)): Stops(t, i) {
+        ⟨so_far, if inside: i.toNat() < len(t) {
+            have zero: byte(t, i) = 0 := if z: byte(t, i) = 0 { z } else { false_elim(over(⟨by omega, z⟩)) };
+            have here: at(t, i.toNat(), inside) = 0 := zero_is(_, chain(flip(byte_is(t, i, inside)), zero));
+            chain(map_eq(marked, _, _, drop_here(t, i.toNat(), inside)), marked_zero(_, _, here))
+        } else { map_eq(marked, _, _, Native::Form::none_past(t, i.toNat(), by omega)) }⟩
+    }
+
+    theorem size_round(t: Text, small: len(t) < 2 ^ 64, i: u64, more: i < BitVec::ofNat(len(t)) ∧ byte(t, i) != 0, so_far: Before(t, i)): Before(t, i + 1) {
+        have inside: i.toNat() < len(t) := by omega;
+        have next: (i + 1).toNat() = Succ(i.toNat()) := by omega;
+        one_further(t, i, so_far, inside, λ zero => more.right(chain(byte_is(t, i, inside), zero_too(_, zero))), next)
+    }
+
+    theorem size_start(t: Text): Before(t, 0) {
+        Before {
+            inside: by omega, same: {
+                have zero: (0: u64).toNat() = 0 := Refl();
+                rw(zero, take_zero(t), drop_zero(t));
+                Refl()
+            }
+        }
+    }
+
+    theorem size_end(t: Text, small: len(t) < 2 ^ 64): Stops(t, size(t)) {
+        Loop::keeps(size::loop(t), λ i => Before(t, i), 0, Q = λ i => Stops(t, i), start = size_start(t), round = size_round(t, small), end = λ i over so_far => at_end(t, small, i, so_far, over))
+    }
+
+    theorem marked_is(t: Text, small: Native::small(Native::Ty::buffer(Native::Width::w8))(t)): marked(t) == take(t, (size(t)).toNat()) {
+        let ⟨before, last⟩ := size_end(t, small);
+        chain(before.same, chain(map_eq(λ(rest: Text) => take(t, (size(t)).toNat()) ++ rest, _, _, last), append_nil(_)))
+    }
+
+    // How many texts there are after the name of the program.
+    fn count(stack: Text) → u64 { word(stack, 0) - 1 }
+
+    // Number `i` of them. `from` is the address of the buffer.
+    fn text(from: u64, stack: Text, i: u64) → Text { marked(drop(stack, (word(stack, 8 * i + 16) - from).toNat())) }
+}
+
+fn arguments(from: u64, stack: Text) → List<Text> { List::tabulate((Arguments::count(stack)).toNat(), λ i => Arguments::text(from, stack, BitVec::ofNat(i))) }
+
+namespace Arguments {
+    theorem counted(from: u64, stack: Text): (count(stack)).toNat() == len(arguments(from, stack)) { flip(List::len_tabulate((count(stack)).toNat(), λ i => text(from, stack, BitVec::ofNat(i)))) }
+
+    // The same as a word.
+    theorem counted_word(from: u64, stack: Text): BitVec::ofNat(len(arguments(from, stack)), n := 64) == count(stack) { chain(map_eq(λ(n: ℕ) => BitVec::ofNat(n, n := 64), _, _, flip(counted(from, stack))), BitVec::ofNat_toNat(count(stack))) }
+
+    theorem each(from: u64, stack: Text, i: u64, n: ℕ, h: n < len(arguments(from, stack)), p: i.toNat() == n): at(arguments(from, stack), n, h) == text(from, stack, i) {
+        have all := counted(from, stack);
+        have inside: n < (count(stack)).toNat() := by omega;
+        have number: BitVec::ofNat(n) = i := chain(map_eq(λ(n: ℕ) => BitVec::ofNat(n, n := 64), _, _, flip(p)), BitVec::ofNat_toNat(i));
+        at_of_nth(_, _, h, _, chain(List::nth_tabulate((count(stack)).toNat(), λ i => text(from, stack, BitVec::ofNat(i)), n, inside), map_eq(λ i => Some(text(from, stack, i)), _, _, number)))
+    }
+}
+
+register native Arguments::marked_is;
+
+register native Arguments::counted;
+
+register native Arguments::counted_word;
+
+register native Arguments::each;
