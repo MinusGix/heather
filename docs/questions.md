@@ -64,6 +64,7 @@ A yes takes the recommendation. The link has the reasons.
 | **171** | When do vectors come? They bring 1.5 to 6.5 times in `sum`, `dot`, `reverse`, `count_bits` and `matmul`, and are the most work of all | After the changes without vectors, which bring us from 4 times `gcc -O2` to 1.1 or 1.2 times | |
 | **290** | The compiler will do a loop over bytes 32 at a time where it can prove that this is the same. Where it can't, as in a hash, the output has a line: `hash: one word at a time: there is no instance of CommMonoid<u64>(mixed)`. Is that enough, or should one be able to say in the source that a loop must be fast? | The line is enough. Whoever needs it writes `Lanes::fold_list(32, …)`, which always goes 32 at a time. So the language gets no new word | |
 | **302** | A `rule theorem` is a theorem that the optimizer may use: `x - (x & y) == x & (x ⊕ y)`. If a file has such rules, does everybody who imports it get them? Then an import can change which code is made, and never what it returns | Yes. The other way is a list in `heather.toml`, which people would forget | |
+| **305** | In a binary search the processor can't guess the `if`, and code without a jump would be four times as fast. In a merge it is four times as slow. The compiler can't see which it is. How does the programmer say it? | A mark that means nothing, and that only the optimizer reads: `if Native::unguessable(xs[m] < c) { … }`. Proofs stay as they are | |
 | **281** | May every theorem stand after `by`, without `register tactic`? `by monoid` would use the theorem `monoid` and find its arguments | Yes | |
 | **282** | What does a generator make? A description of the type as data, with ordinary functions and theorems on it, or new declarations such as `red_is_not_blue`? | Descriptions first. The other way only for what needs a name or a fast program | |
 | **283** | Does today's `Tac<Expr>` go away when requests with typed answers exist? No file in `lib` runs one | Yes, and nothing is added to it until then | |
@@ -81,7 +82,7 @@ Reasons: [60 to 69](infrastructure/issue-review-2026-12.md#questions-for-minus),
 [120 and 121](native/memory-design.md#16-questions-for-minus), [183](../issues/division-mod-a-prime.md), [184 to 186](native/field-arithmetic-design.md#questions), [270 to 272](native/arm-design.md#questions),
 [240](infrastructure/projects-and-packaging-design.md#6-decisions-for-minus),
 [241](../issues/declarations-in-any-order.md), [242](../issues/testing-architecture.md), [243](../issues/furnace-concurrent-jobs.md),
-[244](../issues/enabling-area-directions.md), [290](native/vectors-in-the-source.md#who-has-to-look-at-what), [300 to 304](native/compiler-design.md#19-open-questions), [170 and 171](../bench/what-would-help.md), changes 4 and 3,
+[244](../issues/enabling-area-directions.md), [290](native/vectors-in-the-source.md#who-has-to-look-at-what), [300 to 305](native/compiler-design.md#19-open-questions), [170 and 171](../bench/what-would-help.md), changes 4 and 3,
 [25, 26, 29 and 30](native/compiler-design.md#questions-about-object-files), [27 and 28](native/representations-design.md#questions-for-minus).
 
 ## Needs some thought

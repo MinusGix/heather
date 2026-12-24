@@ -1,20 +1,20 @@
 # merge: three buffers, and two places that move by turns
 
-2026-12-24 09:24 UTC, commit 1297548e1  
+2026-12-24 10:29 UTC, commit 99bbe3464 with changes  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-Faster than gcc -O2 here, with nearly the same instructions. Both choose the smaller word with a jump, and add up the place in the result in each round. **This was written for older machine code.**
+Faster than gcc -O2 here, with nearly the same instructions. Both choose the smaller word with a jump, and add up the place in the result in each round. That is right for this data: [by hand, without the jump](../what-if/steers/merge.s), it takes 10 cycles here, and no less than with it when the words don't fit in the cache.
 
 Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 2.57 (2.70) | 3.02 (3.02) | 2.08 (2.09) | 2.70 (2.80) |
-| 131,072 | 11.16 (11.18) | 10.42 (10.47) | 9.29 (9.76) | 11.74 (11.88) |
-| 2,097,152 | 12.27 (12.37) | 11.30 (11.35) | 10.47 (10.50) | 12.65 (13.61) |
+| 4,096 | 2.70 (2.70) | 3.02 (3.03) | 2.09 (2.09) | 2.78 (2.84) |
+| 131,072 | 11.16 (11.19) | 10.47 (13.03) | 9.28 (9.76) | 11.69 (11.77) |
+| 2,097,152 | 12.27 (12.46) | 11.29 (14.45) | 10.46 (10.53) | 12.72 (12.90) |
 | instructions | 12.91 | 12.58 | 11.61 | 13.12 |
-| bytes of code | 729 | 193 | 217 | 581 |
+| bytes of code | 717 | 193 | 217 | 581 |
 
 ## Heather
 
@@ -234,10 +234,10 @@ L17:
        ·  mov r15d,0x0
        ·  cmp rax,r13
        ·  setbe r15b
-       ·  mov r13d,0x0
+       ·  mov eax,0x0
        ·  cmp r10,r14
-       ·  setbe r13b
-       ·  and r15d,r13d
+       ·  setbe al
+       ·  and r15d,eax
        ·  or r11d,r15d
        ·  cmp r11b,0x0
        ·  je L18
@@ -247,22 +247,20 @@ L17:
        ·  mov r15,QWORD PTR [rsp+0x8]
        ·  jmp L20
 L18:
-          mov r10d,0x0
-          cmp rax,0x0
-          sete r10b
+          mov eax,0x0
+          cmp r10,0x0
+          sete al
           mov r13,QWORD PTR [rsp+0x18]
           mov r14,QWORD PTR [rsp+0x10]
           mov r15,QWORD PTR [rsp+0x8]
-          mov rax,r10
           jmp L20
 L19:
-          mov r10d,0x0
-          cmp rax,0x0
-          sete r10b
+          mov eax,0x0
+          cmp r10,0x0
+          sete al
           mov r13,QWORD PTR [rsp+0x18]
           mov r14,QWORD PTR [rsp+0x10]
           mov r15,QWORD PTR [rsp+0x8]
-          mov rax,r10
 L20:
        ·  add rsp,0x20
        ·  ret
@@ -276,7 +274,7 @@ L21:
        ·  cmp eax,0x0
        ·  jne L1
           ud2
-          nop DWORD PTR [rax+0x0]
+          nop DWORD PTR [rax]
 ```
 
-`code` in bench/programs.toml is `a0874732155f89b5` for this machine code.
+`instructions` in bench/programs.toml is 12.91 for this machine code.

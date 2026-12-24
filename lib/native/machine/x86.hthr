@@ -39,11 +39,12 @@ import native::machine::does::{ Native::Does };
 import self::does;
 import self::divide;
 import self::ins;
+import self::target;
 
 namespace Native {
     // ## Bytes
-    // The bytes are the same on every 64-bit processor.
-    fn encoded(i: Instr) → Option<List<Byte>> { Portable::encodePortably(Portable::baseline(Mode::long64, []), i) }
+    // The bytes are the same on every processor of the usual target.
+    fn encoded(i: Instr) → Option<List<Byte>> { Portable::encodePortably(Target::least(Target::usual), i) }
 
     fn or_none(o: Option<List<Byte>>) → List<Byte> {
         match o {
