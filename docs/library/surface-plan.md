@@ -165,7 +165,7 @@ is the whole list, in three parts.
 
 - Before: [matrix.hthr](../../lib/std/linear/matrix.hthr), as Minus read it.
 - After: [5-after.hthr](matrices/5-after.hthr), the whole file as it would look by these rules. What is open is in
-  [questions 400 and 404](../questions.md#400-and-404-how-library-code-is-written). It is a trial. Nothing in `lib/` has changed, and it is **not checked yet**.
+  [questions 400 and 404](../questions.md#400-and-404-how-library-code-is-written). It is a trial. Nothing in `lib/std/linear` has changed. It **can't be checked yet**, since three things in it aren't built: `∀ i < m`, a test as a statement, and `h.symm`.
 
 Three pieces of it:
 
@@ -187,7 +187,7 @@ fn of<K: Semiring>(rows: List<List<K>>, equal: all_long(rows, width(rows)) = tru
 // after, and `all_long` is gone
 struct Matrix<K, m: ℕ, n: ℕ> { entry: ℕ → ℕ → K }
 
-fn of<K: Semiring>(rows: List<List<K>>, equal: rows.all(λ row => row.len() == rows.width()) = true := by ground) → Matrix<K, rows.len(), rows.width()> {
+fn of<K: Semiring>(rows: List<List<K>>, equal: rows.all(λ row => row.len() == rows.width()) := by ground) → Matrix<K, rows.len(), rows.width()> {
     Matrix { entry: λ i j => rows.get(i).unwrap_or([]).get(j).unwrap_or(0) }
 }
 ```
@@ -198,7 +198,7 @@ theorem Matrix::mul_at<K: Semiring>({ m, n, p: ℕ }, A: Matrix<m, n, K>, B: Mat
     (A * B).at(i, j) = dot(A.row(i), B.column(j))
 
 // after
-theorem Matrix::mul_at<K: Semiring>({ m, n, p: ℕ }, A: Matrix<K, m, n>, B: Matrix<K, n, p>, i, j: ℕ, row: i < m, column: j < p): (A * B)[i, j] = dot(A.row(i), B.column(j))
+theorem Matrix::mul_at<K: Semiring>({ m, n, p: ℕ }, A: Matrix<K, m, n>, B: Matrix<K, n, p>, i, j: ℕ, row: i < m, column: j < p): (A * B)[i, j] = A.row(i).dot(B.column(j))
 ```
 
 ```heather
@@ -226,13 +226,14 @@ theorem Matrix::mul_at<K: Semiring>({ m, n, p: ℕ }, A: Matrix<K, m, n>, B: Mat
 ### The same in many files
 
 Counted in `lib/std`, 584 files, without comments. "By itself" says what could do it: `fmt` sees only the text, `rename` knows which declaration a
-name means, and "try" needs types, so a script changes it and the check decides.
+name means, and "try" needs types, so a script changes it and the check decides. After `rename`, [dot-calls](../../scripts/dot-calls) puts the first argument
+before the dot.
 
 | Written | How often | Should be | By itself | Works today? |
 |---|---|---|---|---|
 | `len(xs)` | 2,524 in 169 files | `xs.len()` | `rename` | Needs `len` in `namespace List`, and nothing in the language ([[names-into-namespaces]]) |
 | `map(xs, f)`, `filter`, `take`, `drop`, `rev`, `foldr` | 1,752 in 130 | `xs.map(f)`, … | `rename` | The same |
-| `nth(xs, i)` | 662 in 78 | `xs.get(i)`, question 404 | `rename` | The same |
+| `nth(xs, i)` | 662 in 78 | `xs.get(i)`, an `Option`. `xs[i]` where `i` is inside | `rename` | The same |
 | `or_pad(o, d)` | 48 in 16 | `o.unwrap_or(d)` | `rename` | Yes. `or_pad` is a second copy of `Option::unwrap_or` |
 | `append(xs, ys)` | 1,020 in 105 | `xs ++ ys` | `rename` | Yes, and it is the same term |
 | `same(a, b)` as a `Bool` | up to 964 in 151. Some are a local name | `a == b` | `rename` | Yes, and it is the same term: the instance that decides `a = b` on `ℕ` has `same(a, b)` as its answer ([condition.hthr](../../lib/std/core/condition.hthr#L8)) |
@@ -240,9 +241,10 @@ name means, and "try" needs types, so a script changes it and the check decides.
 | `s.has(a) = true`, `g.edge(a, b) = true` in a statement | about 840 of 1,970 `= true` | `a ∈ s`, and `g.edge(a, b)` | by a script, since it is the same term | Needs [[bool-as-proposition]], which sorts the rest |
 | `(f(x)).left` | 654 in 119 | `f(x).left` | `fmt` | Yes |
 | `K.add_assoc(_, _, _)` | about 700 with two or more `_` | `K.add_assoc` | try | Yes for theorems, where a proof is expected |
-| `sym(_, _, h)`, `flip(h)` | 1,103 and 229 | `h.symm`, or nothing (question 408) | `rename` | Both work, for one thing |
-| `trans(_, _, _, h, g)`, `chain(h, g)` | 1,920 and 566 | `h.trans(g)` | `rename` | The same |
-| `cong(f, _, _, h)`, `cong_fn(f, h)` | 827 and 714 | one name, and `rw(h)` where that does it | `rename` | The same |
+| `sym(_, _, h)`, `flip(h)` | 1,103 and 229 | `h.symm`, or nothing (question 408) | `rename` | No, see below |
+| `trans(_, _, _, h, g)`, `chain(h, g)` | 1,920 and 566 | `h.trans(g)` | `rename` | No, see below |
+| `cong(f, _, _, h)`, `cong_fn(f, h)` | 827 and 714 | one name, and `rw(h)` where that does it | `rename` | Both work, for one thing |
+| `fn empty → T` | 224 declared so, 402 as `fn empty() → T` | `fn empty() → T`, and `T::empty()` where it is used | `rename` finds the uses | Yes, and it is the same term |
 | `inst fn` around a dictionary | 253 | `instance`, unless its name is used | `rename` | Yes, the style guide says so already |
 
 `Buffer<A>(n)`, `Lanes(n, A)` and `Matrix<K, m, n>` are three ways to give a type its size, and an older type named `Buffer` has a fourth, `Buffer(A, n)`: question 400.
@@ -251,14 +253,16 @@ The newer files have less of this, but not none. What the "files that show the s
 
 | | `len(` | Other list functions | `(f(x)).y` | `sym(_, _`, `trans(_, _` |
 |---|---|---|---|---|
-| [merge_sort.hthr](../../lib/std/cost/merge_sort.hthr) | 49 | 32 | 3 | 1 |
-| [shortest.hthr](../../lib/std/graph/shortest.hthr) | | | 9 | 19 |
+| [merge_sort.hthr](../../lib/std/cost/merge_sort.hthr) | 49 | 28 | done | 1 |
+| [shortest.hthr](../../lib/std/graph/shortest.hthr) | | | done | 19 |
 | [paths.hthr](../../lib/std/linear/paths.hthr) | 11 | 3 | | 3 |
-| [multiset.hthr](../../lib/std/finite/multiset.hthr) | 4 | 8 | 1 | 3 |
-| [write.hthr](../../lib/std/world/write.hthr), [grep.hthr](../../examples/world/grep.hthr), [vec.hthr](../../lib/std/memory/vec.hthr) | 6 | 9 | 2 | |
+| [multiset.hthr](../../lib/std/finite/multiset.hthr) | 4 | 2 | done | 3 |
+| [write.hthr](../../lib/std/world/write.hthr), [grep.hthr](../../examples/world/grep.hthr), [vec.hthr](../../lib/std/memory/vec.hthr) | 6 | 7 | done | |
 | [gcd.hthr](../../lib/std/number/gcd.hthr), [derivative.hthr](../../lib/std/analysis/calculus/derivative.hthr), [Hello.hthr](../../lib/x86/Thread/Programs/Hello.hthr) | | | 10 | |
 
-`chinese.hthr`, `exp.hthr`, `sin_cos.hthr` and `growth.hthr` have next to nothing of it. `merge_sort.hthr` also has the old `let half = …`, without the colon, 15 times.
+`chinese.hthr`, `exp.hthr`, `sin_cos.hthr` and `growth.hthr` have next to nothing of it.
+
+"Done" is from 2026-12-24, with `let x := …`, `xs ++ ys` and `T::empty()` in the same files. `gcd.hthr` waits for the number theory, which is changing it.
 
 ### Needs something first
 
@@ -266,17 +270,19 @@ The newer files have less of this, but not none. What the "files that show the s
 |---|---|---|---|
 | `[] => …` and `[x, ..rest] => …` | `Nil =>`, `Cons(x, rest) =>` | 1,648 and 1,647 | [[list-patterns]]. `[x, ..rest]` builds a list already |
 | `∀ i < m, ∀ j < n, A[i, j] ≈ B[i, j]` | `∀ i, j: ℕ, ∀ row: i < m, ∀ column: j < n, …` | about 230, in three spellings | [[bounded-forall]] |
+| `h.symm` and `h.trans(g)`, for `=` and `≈` | `flip(h)`, `chain(h, g)`, `K.symm(h)`, `K.trans(h, g)` | about 4,270 for `=` | [[special-forms-as-declarations]]: a method on an equation |
 | `by omega` in a case that can't happen, whatever the goal is | `false_elim(by omega)`, `match (by omega: Empty) {}` | 29 and 39 | [[omega-closes-any-goal]] |
 | The side of an `if` that is known | `rw(Condition::skipped(apart))` | 141 | Needs a design. `rw(h)` with `h: i = k` means something else already |
 | `rows[i]` where nothing proves that `i` is inside | | | Nothing. `rows[i]` is the item and needs the proof, `rows.get(i)` is an `Option` |
-| Goals that say `xs.len()` | Goals say `len(xs)` | | The printer, in the commit that moves the names |
+| Goals that say `xs.len()` | Goals say `len(xs)` | | The printer, in the commit that moves the names ([[names-into-namespaces]]) |
 
 ### What comes next
 
 1. The answers to 400, 404 and 408. The others came on 2026-12-24 and are in the table of what is decided.
-2. A cloud session checks the trial.
+2. `∀ i < m`, a test as a statement, and `h.symm`. Then the trial can be checked.
 3. The repair of `lib/std/linear`, after `claude/matrices` is merged: that branch changes the same lines and has four more files in the same style.
-4. The other files that show the style, then lists as a whole with `rename`, a folder at a time.
+4. Lists as a whole: `rename`, then `scripts/dot-calls`. The names and the order are in [[names-into-namespaces]]. It changes about 270 files in `lib/std`, so it needs a moment
+   when few branches are open, best the one of the [spelling pass](spelling-pass.md).
 
 ## Order
 
