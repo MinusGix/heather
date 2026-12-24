@@ -1,35 +1,4 @@
 // **What the theorem says of three real programs,** with four pages of memory. Nothing is assumed any more.
-import std::std;
-import std::word;
-import std::num;
-import std::data::list::list;
-import std::core::fintype::{ NoDup };
-import std::memory::heap;
-import std::memory::heap::table;
-import std::memory::heap::state;
-import std::memory::heap::in_place;
-import std::memory::lists;
-import std::memory::memory;
-import std::memory::memory::fixed;
-import native::table;
-import native::value;
-import native::scope;
-import native::op;
-import native::code;
-import native::given;
-import native::native::{ Linked };
-import native::native;
-import native::program;
-import native::heap;
-import native::examples::primes::in_room;
-import native::owning::memory;
-import native::owning::memory_says;
-import native::owning::heap_in_code;
-import native::owning::fixed_code;
-import native::owning::examples::whole;
-import self::blocks;
-import self::blocks_print;
-import native::owning::proofs::step_right;
 import native::owning::proofs::prints_right;
 import self::blocks_met;
 

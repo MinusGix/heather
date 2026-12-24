@@ -1,0 +1,116 @@
+// Merge sort as a method that has to ask for each comparison, since its type has no order in it.
+// The fourth of the ways in docs/library/counting-design.md. `gcd` can't be written like this: if somebody else
+// answers what `a % b` is, nothing says that the answer is smaller than `b`, and so nothing says that it ends.
+import std::std;
+import std::data::list::facts;
+import std::finite::compare;
+import std::cost::log2;
+import std::cost::methods;
+import std::cost::merge_sort;
+
+namespace Method<Q, A, R> {
+    // First `m`, and then what `next` does with its result.
+    fn and_then<T>(m: Method<Q, A, R>, next: R → Method<Q, A, T>) → Method<Q, A, T> {
+        match m {
+            done(r) => next(r),
+            ask(q, _) with (then) => Method::ask(q, then),
+        }
+    }
+
+    theorem and_then_is<T>(m: Method<Q, A, R>, next: R → Method<Q, A, T>, says: Q → A): {
+        let after := next(m.result(says));
+        (m.and_then(next)).result(says) = after.result(says) ∧ (m.and_then(next)).questions(says) = m.questions(says) + after.questions(says)
+    } {
+        match m {
+            done(r) => ⟨Refl(), by omega⟩,
+            ask(q, _) with (then) => {
+                let ⟨same, adds⟩ := then(says(q));
+                ⟨same, by omega⟩
+            },
+        }
+    }
+
+    // The two together, if one knows the result of the first.
+    theorem and_then_from<T>({ m: Method<Q, A, R> }, { next: R → Method<Q, A, T> }, { says: Q → A }, { r: R }, { t: T }, { n, k: ℕ }, first: m.result(says) = r, asked: m.questions(says) = n, second: (next(r)).result(says) = t, more: (next(r)).questions(says) = k):
+        (m.and_then(next)).result(says) = t ∧ (m.and_then(next)).questions(says) = n + k
+    {
+        let ⟨same, adds⟩ := and_then_is(m, next, says);
+        rw(first) in same;
+        rw(first, asked, more) in adds;
+        ⟨same.trans(second), adds⟩
+    }
+}
+
+// Merge sort, which knows nothing of an order. It asks whether one key is at most another.
+fn merge::asking<A, K>(key: A → K, xs, ys: List<A>) → Method<K × K, Bool, List<A>> decreases len(xs) + len(ys) {
+    match (xs, ys) {
+        (Nil, _) => Method::done(ys),
+        (_, Nil) => Method::done(xs),
+        (Cons(x, more), Cons(y, rest)) => Method::ask((key(x), key(y)), λ yes => if yes {
+            (merge::asking(key, more, ys)).and_then(λ out => Method::done([x, ..out]))
+        } else {
+            (merge::asking(key, xs, rest)).and_then(λ out => Method::done([y, ..out]))
+        }),
+    }
+}
+
+fn merge_sort::asking<A, K>(key: A → K, xs: List<A>) → Method<K × K, Bool, List<A>> decreases len(xs) {
+    if len(xs) < 2 { Method::done(xs) } else {
+        let half := len(xs) / 2;
+        (merge_sort::asking(key, take(xs, half))).and_then(λ left => (merge_sort::asking(key, drop(xs, half))).and_then(λ right => merge::asking(key, left, right)))
+    }
+}
+
+fn at_most<K: Compare>(p: K × K) → Bool { if p.fst <= p.snd { true } else { false } }
+
+theorem merge_is<A, K: Compare>(key: A → K, xs, ys: List<A>):
+    (merge::asking(key, xs, ys)).result(at_most) = merge(key, xs, ys) ∧ (merge::asking(key, xs, ys)).questions(at_most) = merge::comparisons(key, xs, ys)
+    decreases len(xs) + len(ys)
+{
+    rw(merge, merge::comparisons);
+    match (xs, ys) {
+        (Nil, _) => {
+            rw(merge::asking);
+            ⟨Refl(), Refl()⟩
+        },
+        (Cons(x, more), Nil) => {
+            rw(merge::asking);
+            ⟨Refl(), Refl()⟩
+        },
+        (Cons(x, more), Cons(y, rest)) => {
+            let on_left := merge_is(key, more, [y, ..rest]);
+            let on_right := merge_is(key, [x, ..more], rest);
+            rw(merge::asking);
+            if first: key(x) <= key(y) {
+                let ⟨ih, count⟩ := on_left;
+                have yes: at_most((key(x), key(y))) = true := Condition::taken(first);
+                let ⟨same, adds⟩ := Method::and_then_is(merge::asking(key, more, [y, ..rest]), λ out => Method::done([x, ..out]), at_most);
+                rw(Method::result, Method::questions, yes);
+                have asked: Succ(((merge::asking(key, more, [y, ..rest])).and_then(λ out => Method::done([x, ..out]))).questions(at_most)) = 1 + merge::comparisons(key, more, [y, ..rest]) := by omega;
+                ⟨same.trans(cong(λ out => [x, ..out], _, _, ih)), asked⟩
+            } else {
+                let ⟨ih, count⟩ := on_right;
+                have no: at_most((key(x), key(y))) = false := Condition::skipped(first);
+                let ⟨same, adds⟩ := Method::and_then_is(merge::asking(key, [x, ..more], rest), λ out => Method::done([y, ..out]), at_most);
+                rw(Method::result, Method::questions, no);
+                have asked: Succ(((merge::asking(key, [x, ..more], rest)).and_then(λ out => Method::done([y, ..out]))).questions(at_most)) = 1 + merge::comparisons(key, [x, ..more], rest) := by omega;
+                ⟨same.trans(cong(λ out => [y, ..out], _, _, ih)), asked⟩
+            }
+        },
+    }
+}
+
+// Whatever the order is: this method gives what `merge_sort` gives, and asks as often as `merge_sort::comparisons` says.
+theorem merge_sort_is<A, K: Compare>(key: A → K, xs: List<A>): {
+    let m := merge_sort::asking(key, xs);
+    m.result(at_most) = merge_sort(key, xs) ∧ m.questions(at_most) = merge_sort::comparisons(key, xs)
+} decreases len(xs) {
+    rw(merge_sort::asking, merge_sort, merge_sort::comparisons);
+    if few: len(xs) < 2 { ⟨Refl(), Refl()⟩ } else {
+        let ⟨left, count_left⟩ := merge_sort_is(key, take(xs, len(xs) / 2));
+        let ⟨right, count_right⟩ := merge_sort_is(key, drop(xs, len(xs) / 2));
+        let ⟨merged, count_merge⟩ := merge_is(key, merge_sort(key, take(xs, len(xs) / 2)), merge_sort(key, drop(xs, len(xs) / 2)));
+        let ⟨result, asked⟩ := Method::and_then_from(left, count_left, Method::and_then_from(right, count_right, merged, count_merge).left, Method::and_then_from(right, count_right, merged, count_merge).right);
+        ⟨result, by omega⟩
+    }
+}

@@ -1,0 +1,20 @@
+// Can a `Compare` that is given from outside count how often `merge` compares? No, and here is the proof.
+// The first of the ways in docs/library/counting-design.md.
+import std::std;
+import std::finite::compare;
+import std::cost::merge_sort;
+
+// `merge` with a second look at each pair.
+fn merge_twice<A, K: Compare>(key: A → K, xs, ys: List<A>) → List<A> decreases len(xs) + len(ys) {
+    match (xs, ys) {
+        (Nil, _) => ys,
+        (_, Nil) => xs,
+        (Cons(x, more), Cons(y, rest)) => {
+            let first := if key(x) <= key(y) { true } else { false };
+            if key(x) <= key(y) { [x, ..merge_twice(key, more, ys)] } else { [y, ..merge_twice(key, xs, rest)] }
+        },
+    }
+}
+
+// For every `Compare` the two are the same function, so whatever `count` does with it, it says the same of both.
+theorem no_count<A, K: Compare>(count: ((A → K) → List<A> → List<A> → List<A>) → ℕ): count(merge) = count(merge_twice) { Refl() }
