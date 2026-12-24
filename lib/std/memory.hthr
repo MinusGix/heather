@@ -4,3 +4,4 @@
 export import self::memory::vec;
 export import self::memory::buffer;
 export import self::memory::slots;
+export import self::memory::marked;

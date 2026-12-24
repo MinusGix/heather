@@ -10,6 +10,7 @@
 // `s.look(i)` says what is known about slot `i`: `Some(x)`, or `None` if it wasn't
 // written. It is for proofs. A machine keeps `n` items and doesn't remember which of
 // them were written, so a program that wants to know keeps marks of its own.
+import std::core::condition;
 import self::lists;
 
 struct Slots<A>(n: Nat) {
@@ -63,6 +64,14 @@ theorem Slots::look_get<A>({ n: Nat }, s: Slots<A>(n), i: Nat, h: s.Written(i)):
 theorem Slots::written_below<A>({ n: Nat }, s: Slots<A>(n), i: Nat, h: s.Written(i)): i < n {
     have below: i < len(s.slots) := List::slot_below(s.slots, i, h);
     by omega
+}
+
+// Beyond the last slot there is nothing.
+theorem Slots::look_past<A>({ n: Nat }, s: Slots<A>(n), i: Nat, h: n <= i): s.look(i) = None {
+    Option::not_some(_, Condition::is_false(_, λ some => {
+        have below: i < n := s.written_below(i, Bool::is_true_of_eq(_, some));
+        by omega
+    }))
 }
 
 theorem Slots::look_take<A>({ n: Nat }, s: Slots<A>(n), i: Nat, h: s.Written(i), j: Nat): {

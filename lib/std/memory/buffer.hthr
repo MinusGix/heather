@@ -36,6 +36,9 @@ namespace Buffer<A>({ n: Nat }) {
 
 fn Buffer::new<A>(n: Nat) → Buffer<A>(n) { Buffer { items: Nil, fits: by omega } }
 
+// Full from the start, with `n` times `x`.
+fn Buffer::filled<A>(n: Nat, x: A) → Buffer<A>(n) { Buffer { items: replicate(n, x), fits: List::replicate_fits(n, x) } }
+
 // What `omega` knows about a buffer.
 theorem Buffer::len_at_most<A>({ n: Nat }, b: Buffer<A>(n)): b.len() <= n { b.fits }
 
