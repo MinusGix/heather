@@ -51,3 +51,8 @@ A file of 300 short theorems, by turns with `V: Type` and `V: Sort(u)`, didn't h
 ## Done when
 
 `namespace Tree` in `lib/std/finite/examples.hthr` and the namespaces in `map.hthr` and `sum.hthr` say `V` and `A` again, and a test of `together` has two theorems that share such a parameter.
+
+## Log
+
+- 2026-12-24: Again in `lib/std/data/uf/explain.hthr` (`claude/blissful-goodall-qb1x8u`), with `namespace UfImage<R>`: every check hung, and `R: Type` stopped it. The stack trace is the one
+  above: one worker in `Walker::statement`, the other gone. `CPU_SECONDS` in `scripts/capped` doesn't end such a check, since it uses no processor time, so a script needs `timeout`.
