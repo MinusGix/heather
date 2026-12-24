@@ -2013,7 +2013,8 @@ impl Arena {
             }
         }
         if self.eager && !self.trying && self.agree_by_arguments(module, a, b, d, defer)? { return Ok(None) }
-        let (a, b) = if early { (a, b) } else {
+        // The hole here can be one that was filled by another hole.
+        let (a, b) = if early { (self.zonk(a)?, self.zonk(b)?) } else {
             let Some((a, b)) = self.unlike(module, a, b, d)? else { return Ok(None) };
             (self.whnf(module, a, d)?, self.whnf(module, b, d)?)
         };

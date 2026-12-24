@@ -98,7 +98,7 @@ impl Elab<'_, '_> {
         let mut found = self.module.with_sign(TIMES);
         let numbers = [a, b].map(|x| self.only_numbers(x));
         if found.is_empty() || numbers == [true, true] { return self.operands(a, b, expected, d).map(Err) }
-        let at = usize::from(numbers[0]);
+        let at = usize::from(self.second_tells(a, b));
         let (first, second) = if at == 1 { (b, a) } else { (a, b) };
         let (x, t) = self.first_operand(first, expected, d)?;
         self.keep_fitting(&mut found, at, t, d)?;

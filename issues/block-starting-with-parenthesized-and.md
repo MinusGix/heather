@@ -1,6 +1,6 @@
 ---
 title: A block that begins with `(a = b ∧ c = d)` is misread
-status: open
+status: closed
 labels: [parser,diagnostics,bug]
 area: language
 milestone: [none]
@@ -31,3 +31,7 @@ So it happens where a block begins with a parenthesis and an `=` comes in it bef
 looks as if `(a = b ∧ c = d)` is read there as `a = (b ∧ c) = d` or as the start of an assignment.
 
 `Store::SetRight` in `lib/std/memory/store/growing.hthr` has parentheses around one more equation because of this.
+
+## Log
+
+- 2026-12-24: Done. After an operator, an `=` in parentheses is an equation, also in the body of a function. It was read as an assignment.

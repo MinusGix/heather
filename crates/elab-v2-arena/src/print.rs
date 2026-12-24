@@ -47,6 +47,8 @@ fn powers(op: &str) -> (u8, u8, u8) {
         "∪" => 10,
         "∩" | "∖" => 11,
         "≫" | "∘" => return (12, PREFIX, PREFIX),
+        // `A × B × C` is `A × (B × C)`.
+        "×" => return (11, 12, 11),
         // `a ++ b ++ c` is `a ++ (b ++ c)`.
         "++" => return (10, 11, 10),
         _ => return (COMPARE, COMPARE + 1, COMPARE + 1),
@@ -514,7 +516,7 @@ impl<'a> Printer<'a> {
         // A function that gives a value isn't a statement about each `i`.
         let mut end = body;
         while let Pi(_, cod) = self.a.get(end) { end = cod; }
-        if self.full || matches!(self.a.get(end), Nat | Sort(_)) { return None }
+        if self.full || matches!(self.a.get(end), Nat | Sort(_) | Var(_)) { return None }
         let plain = self.test(test).unwrap_or(test);
         let (op, x, bound) = if let (Global(f, _), args) = self.a.head_args(plain) && self.m.symbol_of(f) == Some(sets::MEMBER)
             && let &[.., x, y] = &args[..] && self.signature(f)?.domains.len() == args.len()
@@ -530,13 +532,32 @@ impl<'a> Printer<'a> {
         let start = self.scope.len();
         let name = self.bind(hint, ty, true);
         let bound = self.term(bound, COMPARE + 1, false);
-        let known = (proof && self.mentions(body, 0)).then(|| self.bind(None, test, true));
-        if proof && known.is_none() { self.scope.push("_".into()); }
-        let text = self.term(body, 0, false);
+        let text = if proof { self.knowing(test, body, 0) } else { Some(self.term(body, 0, false)) };
         self.scope.truncate(start);
-        // Then the proof needs its name.
-        if let Some(h) = known && text.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == h) { return None }
-        Some(format!("{sign} {name} {op} {bound}, {text}"))
+        Some(format!("{sign} {name} {op} {bound}, {}", text?))
+    }
+
+    /// `body`, where `Var(0)` is a proof of `test` that has no name in the
+    /// notation around it. As an argument it is `_`, which finds it again. There
+    /// is no text if it is written in another place.
+    fn knowing(&mut self, test: E, body: E, power: u8) -> Option<String> {
+        if !self.mentions(body, 0) {
+            self.scope.push("_".into());
+            return Some(self.term(body, power, false))
+        }
+        let h = self.bind(None, test, true);
+        let text = self.term(body, power, false);
+        let part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '\'' | '?');
+        let (mut out, mut rest) = (String::new(), text.as_str());
+        while let Some(at) = rest.find(&h) {
+            let (before, after) = (&rest[..at], &rest[at + h.len()..]);
+            let whole = !before.ends_with(part) && !after.starts_with(part) && !(before.is_empty() && out.ends_with(part));
+            if whole && !((before.ends_with('(') || before.ends_with(", ")) && (after.starts_with(')') || after.starts_with(','))) { return None }
+            out += before;
+            out += if whole { "_" } else { &h };
+            rest = after;
+        }
+        Some(out + rest)
     }
 
     fn arrow(&mut self, t: E, a: E, b: E) -> (u8, String) {
@@ -702,9 +723,18 @@ impl<'a> Printer<'a> {
                     let (p, q) = (self.term(p, l, false), self.term(q, r, false));
                     return (own, format!("{p} {op} {q}"))
                 }
+                if let [x, y] = args[..] && !self.full && self.m.library(PAIR, "Pair") == Some(id) {
+                    let (own, l, r) = powers(PRODUCT);
+                    let (x, y) = (self.term(x, l, false), self.term(y, r, false));
+                    return (own, format!("{x} × {y}"))
+                }
                 if let [ty, family] = args[..] && let Lam(_, body) = self.a.get(family) && self.is(id, "std::core::logic", "Exists") {
                     if let (Global(and, _), parts) = self.a.head_args(body) && let [test, body] = parts[..] && self.m.library("std::core::logic", "And") == Some(and)
                         && let Some(text) = self.each("∃", self.hint(family), ty, test, body, false) { return (0, text) }
+                    // `∃ inside: i < n, P` is the same if `P` uses the proof.
+                    if let (Global(inner, _), parts) = self.a.head_args(body) && inner == id && let [test, inside] = parts[..]
+                        && let Lam(_, body) = self.a.get(inside) && self.mentions(body, 0)
+                        && let Some(text) = self.each("∃", self.hint(family), ty, test, body, true) { return (0, text) }
                     let ty_text = self.term(ty, 0, false);
                     let used = self.mentions(body, 0);
                     let name = self.bind(self.hint(family), ty, used);
@@ -769,7 +799,7 @@ impl<'a> Printer<'a> {
                 let (x, y) = (self.term(x, l, known), self.term(y, r, true));
                 (own, format!("{x} ^ {y}"))
             }
-            notation::JOINED if let Some(text) = self.formatted(id, x, y) => text,
+            notation::JOINED if let Some(text) = self.formatted(id, args) => text,
             notation::JOINED => {
                 let (own, l, r) = powers(symbol);
                 let (x, y) = (self.term(x, l, known), self.term(y, r, known));
@@ -799,12 +829,18 @@ impl<'a> Printer<'a> {
             }
             _ => {
                 let Lam(_, body) = self.a.get(y) else { return None };
+                // Whether the terms get a proof of `i < n`.
+                let proof = if let Pi(_, inner) = self.a.get(*signature.domains.last()?) && let Pi(..) = self.a.get(inner) {
+                    let Lam(test, inner) = self.a.get(body) else { return None };
+                    Some((test, inner))
+                } else { None };
                 let bound = self.term(x, COMPARE + 1, true);
+                let start = self.scope.len();
                 let used = self.mentions(body, 0);
                 let name = self.bind(self.hint(y), E::NAT, used);
-                let body = self.term(body, COMPARE + 1, false);
-                self.scope.pop();
-                (NOT, format!("{symbol} {name} < {bound}, {body}"))
+                let body = if let Some((test, inner)) = proof { self.knowing(test, inner, COMPARE + 1) } else { Some(self.term(body, COMPARE + 1, false)) };
+                self.scope.truncate(start);
+                (NOT, format!("{symbol} {name} < {bound}, {}", body?))
             }
         })
     }
@@ -831,8 +867,8 @@ impl<'a> Printer<'a> {
                 let types: Vec<_> = args[..n].iter().map(|&x| self.term(x, 0, true)).collect();
                 let types = types.join(", ");
                 // Without `::` the parser takes only a list of plain types.
-                let plain = |c: char| c.is_alphanumeric() || "_:,.()[]<>".contains(c);
-                let open = if types.replace(" -> ", "").replace(", ", "").replace("; ", "").chars().all(plain) { "<" } else { "::<" };
+                let plain = |c: char| c.is_alphanumeric() || "_:,.()[]<>×".contains(c);
+                let open = if types.replace(" -> ", "").replace(", ", "").replace(" × ", "").replace("; ", "").chars().all(plain) { "<" } else { "::<" };
                 self.applied(format!("{name}{open}{types}>"), &rest.into_iter().map(|(i, known)| (args[i], known)).collect::<Vec<_>>())
             }
         }
@@ -1467,10 +1503,15 @@ impl<'a> Printer<'a> {
 
     /// `f"cat: {name}"` for `b"cat: " ++ name`. They are the same term. A text before the first
     /// words stays outside, as in `was ++ f"cat: {name}"`.
-    fn formatted(&mut self, join: u32, x: E, y: E) -> Option<(u8, String)> {
+    fn formatted(&mut self, join: u32, args: &[E]) -> Option<(u8, String)> {
         if self.full || self.max < 16 || self.m.show_class().is_none_or(|id| !self.m.knows(id)) { return None }
+        let &[item, x, y] = args else { return None };
+        // `Text` has `u8`. A list of `BitVec(8)` is equal to it, but another term.
+        let u8 = self.m.library("std::data::bitvec::core", "u8")?;
+        let of_text = |a: &Arena, item| matches!(a.get(item), Global(id, _) if id == u8);
+        if !of_text(&*self.a, item) { return None }
         let (mut pieces, mut rest) = (vec![x], y);
-        while let (Global(id, _), args) = self.a.head_args(rest) && id == join && let [_, x, y] = args[..] { pieces.push(x); rest = y; }
+        while let (Global(id, _), args) = self.a.head_args(rest) && id == join && let [item, x, y] = args[..] && of_text(&*self.a, item) { pieces.push(x); rest = y; }
         pieces.push(rest);
         enum Piece { Words(String), Value(E), Text(E) }
         let mut readable = false;
