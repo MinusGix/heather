@@ -100,6 +100,17 @@ fn has_zero(t: Text) → Bool {
     found
 }
 
+// The page with a name in it, and a zero behind it.
+fn with_name(page, name: Text, fits: len(name) < len(page)) → Text {
+    let mut named := copy_over(page, name);
+    have fits: len(name) < len(named) := {
+        rw(copy_over, copied_length(page, name));
+        fits
+    };
+    named[len(name)] := 0;
+    named
+}
+
 namespace StandardDisk {
     fn new(raw: LinuxDisk, page: Text) → StandardDisk { StandardDisk { raw: raw, page: page, busy: false } }
 
@@ -125,14 +136,8 @@ namespace StandardDisk {
         if has_zero(name) {
             return Err(Error::no_sense);
         }
-        if fits: len(name) < len(self.page) {
-            let mut page := copy_over(self.page, name);
-            have fits: len(name) < len(page) := {
-                rw(copy_over, copied_length(self.page, name));
-                fits
-            };
-            page[len(name)] := 0;
-            self.page := page;
+        if fits: len(name) < len(self.page) && len(name) < 4096 {
+            self.page := with_name(self.page, name, fits.left);
         } else {
             return Err(Error::long_name);
         }
@@ -205,4 +210,128 @@ instance Receive<OpenedFile> {
 instance Files<StandardDisk, Input<File<OpenedFile>>> {
     open := StandardDisk::open,
     close := StandardDisk::close,
+}
+
+// # The name that Linux reads
+fn any_zero(t: Text) → Bool {
+    match t {
+        Nil => false,
+        Cons(c, _) with (later) => c = 0 || later,
+    }
+}
+
+theorem has_zero_is(t: Text): has_zero(t) = any_zero(t) { by ground(has_zero, Loop::each_same(has_zero::loop, Refl(), λ rest found => found || any_zero(rest), λ c rest found => by ground(any_zero), t, false)) }
+
+theorem reads_name(page: Text): ∀ name: Text, ∀ most: Nat, len(name) < len(page) → len(name) < most → any_zero(name) = false → Linux::before_zero(replace(copied(page, name), len(name), 0), most) = name {
+    match page {
+        Nil => λ name _ fits => false_elim(below_zero(len(name), fits)),
+        Cons(_, page) with (later) => λ name most => match most {
+            Zero => λ _ short => false_elim(below_zero(len(name), short)),
+            Succ(most) => match name {
+                Nil => λ _ _ _ => Refl(),
+                Cons(c, name) => λ fits short clean => {
+                    have rest := later(name, most, by omega, by omega);
+                    if zero: c = 0 {
+                        by ground(any_zero, zero, clean)
+                    } else {
+                        have clean: any_zero(name) = false := by ground(any_zero, zero, clean);
+                        have other: ¬c.toNat() = 0 := by omega;
+                        by ground(Linux::before_zero, rest(clean), other)
+                    }
+                },
+            },
+        },
+    }
+}
+
+theorem named(page, name: Text, fits: len(name) < len(page), short: len(name) < 4096, clean: has_zero(name) = false): Linux::name_in(with_name(page, name, fits)) = name {
+    rw(has_zero_is) in clean;
+    reads_name(page, name, 4096, fits, short, clean)
+}
+
+theorem replicate_add<A>(m, n: Nat, x: A): replicate(m + n, x) = replicate(m, x) ++ replicate(n, x) {
+    match m {
+        Zero => by ground(replicate),
+        Succ(m) with (later) => {
+            have next: Succ(m) + n = Succ(m + n) := by omega;
+            rw(next);
+            map_eq(λ rest => Cons(x, rest), _, _, later)
+        },
+    }
+}
+
+theorem Thing::has_asked(thing: Thing, r: Linux::Request): (Thing::ask(thing, r)).snd.asked = thing.asked ++ [r] {
+    match thing {
+        Thing::mk(answers, _) => match answers {
+            Nil => Refl(),
+            Cons(_, _) => Refl(),
+        }
+    }
+}
+
+// It asked for this and nothing else, some number of times.
+fn StandardDisk::Only(before, after: StandardDisk, r: Linux::Request) → Sort { ∃ times: Nat, after.raw.thing.asked = before.raw.thing.asked ++ replicate(times, r) }
+
+fn StandardDisk::opens(disk: StandardDisk) → Linux::Request { Linux::Request::open(Linux::name_in(disk.page)) }
+
+fn StandardDisk::Opened(before: StandardDisk, got: Pair<Result<u64, Error>, StandardDisk>) → Sort { got.snd.page = before.page ∧ StandardDisk::Only(before, got.snd, before.opens) }
+
+// One call, whatever it answers.
+theorem StandardDisk::opened_by(before, after: StandardDisk, page: after.page = before.page, only: StandardDisk::Only(before, after, before.opens), answer: Answer<u64>): Insist(StandardDisk::Opened, before, (answer, after)) {
+    match answer {
+        Answer::did(_) => ⟨page, only⟩,
+        Answer::failed(_) => ⟨page, only⟩,
+        Answer::interrupted => λ last later => {
+            let ⟨n, first⟩ := only;
+            let ⟨page', k, more⟩ := later;
+            have same: after.opens = before.opens := map_eq(λ(page: Text) => Linux::Request::open(Linux::name_in(page)), _, _, page);
+            ⟨page'.trans(page), n + k, {
+                rw(more, first, same, replicate_add);
+                append_assoc(_, _, _)
+            }⟩
+        },
+    }
+}
+
+theorem StandardDisk::opened(disk: StandardDisk): StandardDisk::Opened(disk, insist(StandardDisk::left, StandardDisk::ask, StandardDisk::less, disk)) {
+    have one: ∀ disk: StandardDisk, Insist(StandardDisk::Opened, disk, StandardDisk::ask(disk)) := λ disk => {
+        rw(StandardDisk::ask, LinuxDisk::open);
+        if 4096 <= len(disk.page) {
+            StandardDisk::opened_by(disk, _, Refl(), ⟨1, Thing::has_asked(disk.raw.thing, disk.opens)⟩, _)
+        } else {
+            StandardDisk::opened_by(disk, _, Refl(), ⟨0, append_nil(disk.raw.thing.asked).symm⟩, _)
+        }
+    };
+    insist_rule(StandardDisk::left, StandardDisk::ask, StandardDisk::less, StandardDisk::Opened, one, disk)
+}
+
+theorem StandardDisk::numbers_name(disk: StandardDisk, name: Text): StandardDisk::Only(disk, (StandardDisk::number_of(disk, name)).snd, Linux::Request::open(name)) {
+    have none: StandardDisk::Only(disk, disk, Linux::Request::open(name)) := ⟨0, append_nil(disk.raw.thing.asked).symm⟩;
+    rw(StandardDisk::number_of);
+    if disk.busy { none } else {
+        if clean: has_zero(name) { none } else {
+            if fits: len(name) < len(disk.page) && len(name) < 4096 {
+                let asked := disk with { page = with_name(disk.page, name, fits.left) };
+                have ⟨_, only⟩ := StandardDisk::opened(asked);
+                have same: asked.opens = Linux::Request::open(name) := map_eq(Linux::Request::open, _, _, named(disk.page, name, fits.left, fits.right, clean));
+                rw(same) in only;
+                only
+            } else { none }
+        }
+    }
+}
+
+// **`disk.open(name)` asks Linux to open `name`, and for nothing else.** It asks again after a signal, and not at
+// all if it can't be the name of a file. This holds whatever Linux answers.
+theorem StandardDisk::opens_name(disk: StandardDisk, name: Text): {
+    let was := disk;
+    let _ := disk.open(name);
+    StandardDisk::Only(was, disk, Linux::Request::open(name))
+} {
+    have only := StandardDisk::numbers_name(disk, name);
+    rw(StandardDisk::open);
+    match StandardDisk::number_of(disk, name) generalizing (only) {
+        (Ok(_), _) => only,
+        (Err(_), _) => only,
+    }
 }
