@@ -28,3 +28,6 @@ cheap and nobody can predict them, so there is no hurry for those.
 Loops that copy ([[optimizer-loop-that-copies]], `rep movsb` is 7 to 55 times as fast as a byte at a time) and vectors come after these, since the model of the processor doesn't have them yet ([[x86-view-more-instructions]]).
 
 **Done when** `scripts/race` shows them in the compiler's own code. Then the file in `bench/what-if` can go.
+
+**A failure that isn't the compiler's is remembered.** `scripts/race` keeps each result in `target/race/forms`, also when `scripts/capped` could not set its limit. *Example:* with `MEMORY_GIB=14` in the shell,
+all 24 forms "compiled in the last run, and doesn't now", and so did every run after that without the variable. Until it only keeps what `heather build` itself said, delete the files there that mention `ulimit`.

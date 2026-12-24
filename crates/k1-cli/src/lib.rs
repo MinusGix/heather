@@ -126,13 +126,17 @@ fn dispatch(command: &str, rest: &[&str]) -> Result<(), String> {
             _ => Err(usage("`heather init` takes nothing: it works on this folder. `heather new <name>` makes a folder.".into())),
         },
         "run" => {
-            // All that follows the function belongs to it.
+            // All that follows the function or the file belongs to it.
             let mut at = 0;
             while let Some(option) = rest.get(at).filter(|a| a.starts_with('-')) { at += if *option == "--profile" { 2 } else { 1 } }
             let (options, call) = rest.split_at(at.min(rest.len()));
             let options = Args::parse(options, &["--timings"], &["--profile"]).map_err(usage)?;
-            let [function, args @ ..] = call else { return Err(usage("expected a function, as in `heather run main::sum 10,20,12`".into())) };
-            check::measured(&options, || run::run(function, args))
+            check::measured(&options, || match call {
+                [] => run::program(None),
+                [file] if file.ends_with(".hthr") => run::program(Some(file)),
+                [file, ..] if file.ends_with(".hthr") => Err("a program can't read its arguments yet".into()),
+                [function, args @ ..] => run::run(function, args),
+            })
         }
         "watch" => {
             let args = Args::parse(rest, CHECK.0, CHECK.1).map_err(usage)?;

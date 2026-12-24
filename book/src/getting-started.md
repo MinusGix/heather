@@ -122,11 +122,36 @@ Write the full path, such as `std::num::bounded::fits`, or choose one with
 `import std::num::bounded::{fits};`. Your own declarations take precedence
 over imported ones.
 
+## A program
+
+A file with a `fn main` is a program. This is [`hello.hthr`](../../examples/first-steps/hello.hthr):
+
+```heather
+import std::std;
+import std::world::output;
+
+fn main(out: &mut Output) {
+    let _ := out.send(b"Hello!\n");
+}
+```
+
+```console
+$ target/release/heather run examples/first-steps/hello.hthr
+Hello!
+```
+
+`send` says how it went, and this program doesn't look at the answer. `main` can also take
+`errors: &mut Errors` and an input, `fn main<R: Read>(input: &mut R, …)`, and return its exit status as a `u8`. `heather build hello.hthr` keeps
+the program as a file, `hello`.
+
+The compiler is written in Heather and proved correct, so the machine code does what the function says.
+The first time, Heather checks the compiler's own proofs. That takes a minute or
+so, and is kept in `~/.cache/heather` for all your projects.
+
 ## Calling a function from C
 
-`heather build` compiles functions to an object file with a C header. The
-compiler is written in Heather and proved correct, so the machine code does what
-the function says, for all arguments. `sum.hthr` adds up a list of `u64`:
+`heather build` also compiles functions to an object file with a C header, with a
+proof for all arguments. `sum.hthr` adds up a list of `u64`:
 
 ```console
 $ mkdir -p target/first-steps
@@ -136,8 +161,7 @@ $ target/first-steps/sum
 sum = 42
 ```
 
-The first time, Heather checks the compiler's own proofs. That takes a minute or
-so, and is kept in `~/.cache/heather` for all your projects. The
+The
 [CLI guide](../../crates/k1-cli/README.md#building-a-c-callable-object) describes
 the types an exported function can use, and what can't be compiled yet.
 
