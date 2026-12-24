@@ -105,7 +105,8 @@ Some imports can't come late: a declaration with default arguments, which is
 elaborated from source among the names before it, the generated arithmetic
 helpers, and `grind` rules, whose order matters. Then the driver begins the
 module again with everything that it had asked for. `Segment::restarts` counts
-these, and a full replay after a failed selection. No module of `std` needs one.
+these, a full replay after a failed selection, and a second check because two
+threads found different statements. No module of `std` needs one.
 Imported tactics audit original proofs for assumptions. Other checks keep
 proofs and module-local unfoldings opaque. The arena checks all published
 rows. Full project verification still replays the closed graph.

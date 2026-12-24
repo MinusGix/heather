@@ -18,7 +18,7 @@ others keeps this up to date, merges tested branches into `master` and pushes it
 | **Measuring compiled code** | `bench/` | nobody at the moment. The race is on `master`: `scripts/race` | It changes nothing in `lib/native`, and tells the thread whose part is slow |
 | **Kernels** | `crates/k1`, `crates/k1-arena`, `lean/` | kernel review, now proving that data types keep the logic consistent | Nobody else changes them |
 | **Tactics for numbers and words** | `crates/k1-omega`, `ground` | speed | Others file an issue |
-| **New mathematics** | `lib/std/finite/` and `lib/std/graph/`. `lib/std/number/` and `lib/std/cost/` are on `master` | finite things and graphs | One folder or two for each thread, all of it new. What is missing in existing files goes on a list, and small additions there are fine |
+| **New mathematics** | `lib/std/analysis/functions/` (sine, `exp` and so on). `lib/std/number/`, `cost/`, `finite/`, `graph/` and `memory/` are on `master` | number theory | One folder or two for each thread, all of it new. What is missing in existing files goes on a list, and small additions there are fine |
 | **Real functions** | `lib/std/num/creal.hthr`, `lib/std/analysis/real` and new files beside it | number theory, on `claude/real-functions` | Nobody else changes them |
 | **Maps and trees** | `lib/std/data/tree`, `map`, `heap`, `graph`, `uf` | issue cleanup, on `claude/maps` | the same. Each type carries the proof that it is well formed |
 | **Memory in the library** | `lib/std/memory/` | memory model | the same |
@@ -41,7 +41,7 @@ A small change in another area is fine if you say so in the commit. For a large 
 ## Order
 
 Object files, the kernel review, the scripts, the third step of the notation, and the designs of ownership and memory are in.
-`claude/next` holds what is being tested together before it goes to `master`. Nothing at the moment.
+`claude/next` holds what is being tested together before it goes to `master`: the last step of finite sets and graphs.
 
 1. The cache key from the sources, then reader and optimizer. Object files without C are on `master`.
 2. The editor (in), then repairs to language features that the change of kernels lost.

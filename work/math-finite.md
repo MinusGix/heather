@@ -18,4 +18,4 @@ Nothing outside these two folders uses them yet. Dijkstra's and Kruskal's algori
 Take the first structure in `lib/std/data` and state its laws with `Multiset` or `FinMap`. Where a proof gets long, look at the issues listed in [[finite-maps-and-multisets]] first.
 
 ## Handoff
-The READMEs of [finite](../lib/std/finite/README.md) and [graph](../lib/std/graph/README.md) say how to prove things, why equality is `=`, and which older files these replace. In a namespace of `lib/std/finite`, write `V: Type` and not only `V` while [[check-hangs-when-a-namespace-shares-a-type]] is open.
+The READMEs of [finite](../lib/std/finite/README.md) and [graph](../lib/std/graph/README.md) say how to prove things, why equality is `=`, and which older files these replace.

@@ -1017,6 +1017,23 @@ fn bounds_before_hidden_parameters_reach_importers() {
     assert_eq!(built.modules["app"].restarts, 0);
 }
 
+/// `narrow` is only for a small `α`, and says nothing about the `α` of `put`,
+/// which has the same place in the text. The real error comes through.
+#[test]
+fn a_narrow_theorem_leaves_its_namespace_alone() {
+    let c = Cache::new();
+    let base = "theorem kept({ α: Type }, x: α): x == x { Refl() }
+        struct Box<α> { value: α }
+        namespace Box<α> {
+            theorem narrow(b: Box<α>): b == b { kept(b) }
+            fn put(x: α) -> Box<α> { Box { value: x } }
+        }";
+    build(&c.0, &[("base", base)]).unwrap();
+    let app = "import base; theorem wrong(x: Nat): Box::put(x).value == Succ(x) { Refl() }";
+    let error = build(&c.0, &[("app", app), ("base", base)]).unwrap_err().to_string();
+    assert!(error.contains("both sides compute to the same value"), "{error}");
+}
+
 /// A class that needs another one brings it along, from the cache too.
 #[test]
 fn needs_of_a_class_reach_importers() {

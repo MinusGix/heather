@@ -160,8 +160,7 @@ inductive Tree<K, V> {
     node(left: Tree<K, V>, key: K, value: V, right: Tree<K, V>),
 }
 
-// workaround: [[check-hangs-when-a-namespace-shares-a-type]]. `V` alone would do.
-namespace Tree<K: Compare, V: Type> {
+namespace Tree<K: Compare, V> {
     fn map(t: Tree<K, V>) → FinMap<K, V> {
         match t {
             leaf => FinMap::empty,
