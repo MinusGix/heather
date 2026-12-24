@@ -34,11 +34,11 @@ Three proofs finish today and don't with the change: `Nat::hash_eq`, `Utf8::deco
 
 **Tests with the change.** Of the tests of `heather-k1`, `heather-k1-corpus` and `heather-k1-omega`, 112 pass and one fails, `growth`, because it got better:
 
-- No case of `growth.tsv` costs the small kernel more than before. `rw inside a sum` and `signs in a sum` take a fifth or a sixth, `ground, calls` and `statements in a loop` about a quarter.
+- No case of `growth.tsv` costs the small kernel more than before. `rw inside a sum` and `signs in a sum` take a fifth or a sixth, `ground, calls` and `statements in a loop` a quarter or a fifth.
 - `omega` now takes 3.2 times the steps for twice the size, so the test asks to take [[small-kernel-repeats-shared-terms]] out of that line.
 - `signs of quotients` took all of the 10 million steps at each size, so nobody saw how it grows. Now it finishes with 2.4 million, and twice the size takes 6.2 times the steps. The test allows 4.5.
 
-Of `library.rs`, mathematics, category theory, `k1`, `std/cost` and the shifts pass.
+All six tests of `library.rs` pass, with the limits as they are.
 
 <details><summary>The whole change</summary>
 
