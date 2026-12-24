@@ -6,7 +6,7 @@
 //! Cache integrity assumes local writers: checksums detect damage, not forgery.
 use heather_trace as trace;
 use heather_k1::hash::{HashMap, HashSet};
-use heather_elab_v2_arena::{Access, BlockForm, Form, Learned, LeftOut, Module, Lends, default_tactic, derive_wire};
+use heather_elab_v2_arena::{Called, Wrong, Access, BlockForm, Form, Learned, LeftOut, Module, Lends, default_tactic, derive_wire};
 use heather_k1::{self as k, Decl, Expr, Node, wire};
 use heather_syntax_v2::{self as s, Item};
 use std::{collections::{BTreeMap, BTreeSet}, fs, io::{self, Result}, path::{Path, PathBuf}, sync::{Arc, OnceLock}, time::Duration};
@@ -23,7 +23,7 @@ mod symbol;
 pub use symbol::Symbol;
 use symbol::{Names, Slots, Symbols};
 pub use lazy::{Client, Elaborated, Statements};
-pub use heather_elab_v2_arena::registry;
+pub use heather_elab_v2_arena::{registry, Warning};
 mod registry_cache;
 use heather_elab_v2_arena::sha;
 mod reference;
@@ -79,6 +79,8 @@ pub struct Build {
     pub checked: BTreeSet<String>,
     pub batches: Vec<Vec<String>>,
     pub declared: BTreeMap<String, Declared>,
+    /// What each file writes differently than agreed, in its order.
+    pub warnings: BTreeMap<String, Vec<Warning>>,
     /// How long each of `modules` took, whether checked or read from the cache.
     pub times: BTreeMap<String, Duration>,
     /// Nobody deletes the results while they are in use.
@@ -335,7 +337,7 @@ impl<'a> Unit<'a> {
         let form_of = |h: &s::Header, function: bool, lends, instance, private| {
             let plain = function && h.params.iter().all(|p| p.kind.mode == s::Mode::Explicit) && given(h).is_empty();
             let params = if plain { vec![] } else { h.params.iter().map(|p| (p.kind.mode, ast[p.kind.name.kind].to_owned())).collect() };
-            Form { params, generic: h.params.partition_point(|p| p.kind.generic), lends, instance, private, equation: None, notation: Module::notation_of(&ast, h) }
+            Form { params, generic: h.params.partition_point(|p| p.kind.generic), lends, instance, private, equation: None, notation: Module::notation_of(&ast, h), called: function.then(|| Called::of(&ast, h)) }
         };
         for &id in &ast.roots {
             let (scope, id) = leaf(&ast, id);
@@ -409,7 +411,7 @@ impl<'a> Unit<'a> {
                         .map(|&(end, tag, equation)| ((format!("{all}{end}"), tag, facts), Form { equation: equation.filter(|_| !theorem), ..shared.clone() })).collect();
                     made.extend(members.iter().map(|(name, tag, facts, form)| ((name.clone(), *tag, *facts), Form { equation: (!theorem).then_some(count), ..form.clone() })));
                     if !theorem {
-                        made.extend(members.iter().map(|(name, _, facts, form)| ((format!("{name}_eq"), 2, *facts), Form { lends: None, notation: None, ..form.clone() })));
+                        made.extend(members.iter().map(|(name, _, facts, form)| ((format!("{name}_eq"), 2, *facts), Form { lends: None, notation: None, called: None, ..form.clone() })));
                     }
                     let opaque = |name: &str| members.iter().any(|m| m.1 == MODULE_OPAQUE && name.strip_prefix(&*m.0).is_some_and(|end| end.is_empty() || end == "_eq"))
                         || tag == MODULE_OPAQUE && name.starts_with(&all);
@@ -679,6 +681,8 @@ struct Pass {
     /// What each root declares, apart from proofs of theorems. Empty for a
     /// pass that no other has to agree with.
     prints: Vec<Hash>,
+    /// What each root says differently than agreed.
+    warnings: Vec<Vec<Warning>>,
 }
 
 struct Compiled {
@@ -688,6 +692,7 @@ struct Compiled {
     output: Output,
     /// By row, for those that have any.
     learned: BTreeMap<usize, Learned>,
+    warnings: Vec<Warning>,
     layout: Vec<u8>,
     delta: RegistryDelta,
     reads: RegistryReads,
@@ -757,6 +762,7 @@ fn pass<T: Send>(unit: &Unit<'_>, first: usize, m: &mut Module, load: &mut dyn L
     let tactics = Module::uses_tactics(&ast, s::Span { start: 0, end: u32::MAX });
     let mut roots = Vec::with_capacity(unit.widths.len());
     roots.resize_with(first, Vec::new);
+    let mut warnings = vec![vec![]; first];
     for (i, root) in std::mem::take(&mut ast.roots).into_iter().enumerate().skip(first) {
         let turn = walker.map_or(Ok(Turn::Check), |w| w.turn(i))?;
         if turn == Turn::Leave { break }
@@ -780,6 +786,7 @@ fn pass<T: Send>(unit: &Unit<'_>, first: usize, m: &mut Module, load: &mut dyn L
             w.publish(i, (*univ_params, ty.clone()));
         }
         roots.push(rows);
+        warnings.push(m.take_warnings());
     }
     if unit.rows.iter().any(|row| row.0 == "bool_taut") && roots.len() == unit.widths.len() {
         attempt(m, load, |m| m.register_bool_taut().map_err(invalid))?;
@@ -789,7 +796,7 @@ fn pass<T: Send>(unit: &Unit<'_>, first: usize, m: &mut Module, load: &mut dyn L
         let _phase = trace::phase("compare walkers");
         roots[first..].iter().map(print).collect::<Result<_>>()?
     };
-    Ok(Pass { first, roots, delta, reads, prints })
+    Ok(Pass { first, roots, delta, reads, prints, warnings })
 }
 
 /// What a root declares, without how its theorem is proved.
@@ -832,7 +839,11 @@ fn assemble(unit: &Unit<'_>, pass: Pass, m: &Module, touched: Vec<usize>, restar
         let found = m.learned((first + i) as u32).map_err(rejected)?;
         if found != Learned::default() { learned.insert(i, found); }
     }
-    Ok(Compiled { output, layout, learned, delta: pass.delta, reads: pass.reads, touched, restarts })
+    // The parameters of a `namespace` are read again for each declaration in it.
+    let mut warnings: Vec<Warning> = pass.warnings.into_iter().flatten().collect();
+    warnings.sort_by_key(|w| (w.brackets.start, w.brackets.end, w.head.start));
+    warnings.dedup_by_key(|w| w.brackets);
+    Ok(Compiled { warnings, output, layout, learned, delta: pass.delta, reads: pass.reads, touched, restarts })
 }
 
 fn remap(term: &Expr, mut slot: impl FnMut(u32) -> k::Result<u32>) -> Result<Expr> {

@@ -354,6 +354,9 @@ impl<'a> Index<'a> {
             for ((rows, owner), all) in other.value.roots.into_iter().zip(&owners).zip(&mut first.value.roots) {
                 if *owner == mine { *all = rows }
             }
+            for ((said, owner), all) in other.value.warnings.into_iter().zip(&owners).zip(&mut first.value.warnings) {
+                if *owner == mine { *all = said }
+            }
             first.value.reads.classes.extend(other.value.reads.classes);
             first.value.reads.tables.extend(other.value.reads.tables);
             touched.extend(other.touched);
@@ -481,7 +484,7 @@ impl<'a> Index<'a> {
                 let equation = (*measured && main).then_some(2);
                 let slot = slot + j as u32;
                 let form = if main { Form { equation, ..form.clone() } } else if left == 1 {
-                    Form { lends: None, notation: None, ..form.clone() }
+                    Form { lends: None, notation: None, called: None, ..form.clone() }
                 } else {
                     // Only a loop has parameters there.
                     Form { private: form.private, params: learned.map_or_else(Vec::new, |l| l.params.clone()), ..Form::default() }

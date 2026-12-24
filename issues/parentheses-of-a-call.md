@@ -20,9 +20,23 @@ theorem b: 0 = 0 { zero() }          // should be `zero`
 
 The same goes for what stands after a dot, `xs.len` and `hf.neg()`. Only `h.symm()` on an equation is refused, with the reason.
 
-`lib/` has both spellings in many places, so an error has to wait until they are changed, by a script that knows which names are theorems. `Refl()` stays as it is, since it is a
-constructor and not a theorem.
+**`heather check` warns now** (2026-12-24), and so does the editor:
+
+```text
+warning: `nullable` is a function: write `r.nullable()`
+warning: `two_positive` is a theorem, and a proof isn't computed: write `two_positive`
+warning: `left` is a field: write `t.left`
+warning: `Scope` is a value and takes nothing: write `Scope`
+```
+
+- What the declaration says counts. `fn start() → ℕ` is called `start()`, and `fn origin → Point` is a value, so `origin`. Types are values too: `Scope`, not `Scope()`.
+- A function that still takes something isn't called, so nothing is said about `rows.all(T.row_is_right)`.
+- `Refl()` stays as it is, since it is a constructor and not a theorem. Both ways are fine for constructors.
+- Only the files that a check names have warnings, and it shows ten. They are kept with the results, so a file from the cache has them too.
+- Goals print the `()` of a function that is declared with one.
+
+`lib/` has 8,599 places: 799 calls without `()`, 411 theorems with one, and 7,389 values with one, most of them types in `lib/native` such as `Path()`. `scripts/respell` changes them ([the pass](../docs/library/spelling-pass.md)).
 
 ## Done when
 
-`heather check` refuses the wrong one of the two and says which is right, and `lib/` has one spelling.
+The pass is through, and the warning is an error. `Wrong` in `crates/elab-v2-arena/src/brackets.rs` has the four cases.

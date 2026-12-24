@@ -3,7 +3,7 @@
 
     cargo build --release -p heather-k1-cli
     cargo build --release -p heather-syntax-v2 --example respell
-    cargo build --release -p heather-k1-modules --example same_terms
+    cargo build --release -p heather-k1-modules --example same_terms --example brackets
     scripts/respell [--root lib] PATH...
 
 `crates/syntax-v2/examples/respell.rs` does the rewriting, by these rules:
@@ -26,8 +26,14 @@
     logic         And<P, Q>, Or<P, Q>, Iff<P, Q>    P ∧ Q, P ∨ Q, P ↔ Q
     pair          Pair<A, B>                    A × B
     generalizing  match n generalizing (h) {    match n {, in theorems
+    calls         xs.len, h.symm(), p.fst()     xs.len(), h.symm, p.fst
+    values        Scope(), where the            Scope
+                  declaration has no `()`
 
-This checks each file as it is then, and compares the terms with those from before. Where a declaration
+`calls` and `values` come first. They ask the checker which names are functions, theorems, fields or values: what
+`heather check` warns about is changed.
+
+The script checks each file as it is then, and compares the terms with those from before. Where a declaration
 has an error or is another term, it looks for the rule that causes it, and for the places where that rule
 has to be left out. A proof that gets much slower without
 `generalizing` keeps it. What was left out is listed at the end, and a file that can't be mended
@@ -87,6 +93,55 @@ def search(now):
     return out
 
 
+def capped(*command):
+    return subprocess.run([HERE / "capped", *command], capture_output=True, text=True, env={**os.environ, "MEMORY_GIB": "40", "CPU_SECONDS": "6000"})
+
+
+def calls(args, root, files, old, refused, heather):
+    """Add the `()` of functions, and take away that of others. Changes the files, and `old` with them."""
+    without = args.without.split(",")
+    todo = [i for i, f in enumerate(files) if f not in refused]
+    run = capped("target/release/examples/brackets", "--cache", args.cache, root, *(files[i] for i in todo))
+    if run.returncode: sys.exit(run.stderr[-3000:])
+    edits = collections.defaultdict(list)
+    for line in run.stdout.splitlines():
+        path, start, end, text, why = line.split("\t")
+        if ("values" if "` is a value and" in why else "calls") in without: continue
+        edits[pathlib.Path(path)].append((int(start), int(end), text))
+    changed = [i for i in todo if files[i] in edits]
+    places = [x for i in changed for x in edits[files[i]]]
+    print(f"calls: {len(changed)} files, {sum(x[2] == '()' for x in places)} times `()` added and {sum(x[2] == '' for x in places)} times taken away", flush=True)
+    if not changed: return
+    with tempfile.TemporaryDirectory() as before:
+        shutil.copytree(root, before, dirs_exist_ok=True)
+        for i in changed:
+            data = files[i].read_bytes()
+            for start, end, text in sorted(edits[files[i]], reverse=True): data = data[:start] + text.encode() + data[end:]
+            files[i].write_bytes(data)
+        def undo(i, reason):
+            files[i].write_text(old[i], encoding="utf-8")
+            print(f"calls, left out: {os.path.relpath(files[i])}: {reason[:200]}", flush=True)
+        # An error in one file hides those of its users.
+        while True:
+            failed, text = heather(args.paths)
+            wrong = {pathlib.Path(m[1]).resolve(): m[4] for m in ERROR.finditer(text)} if failed else {}
+            wrong = {i: wrong[files[i]] for i in changed if files[i] in wrong}
+            for i, reason in wrong.items(): undo(i, reason)
+            changed = [i for i in changed if i not in wrong]
+            if not wrong: break
+        if failed and any(pathlib.Path(m[1]).resolve().is_relative_to(root) for m in ERROR.finditer(text)): sys.exit("wrong after `calls`:\n" + text[-3000:])
+        def another(i):
+            f = files[i]
+            if not f.is_relative_to(root): return []
+            run = capped("target/release/examples/same_terms", "--cache", args.cache, before, pathlib.Path(before) / f.relative_to(root), root, f)
+            if run.returncode: sys.exit(f"{f}: {run.stderr[-2000:]}")
+            return [x for x in run.stdout.splitlines() if x[0] != "#"]
+        with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool: others = list(pool.map(another, changed))
+        for i, found in zip(changed, others):
+            if found: undo(i, f"another term, {found[0]}")
+    for i in changed: old[i] = files[i].read_text(encoding="utf-8")
+
+
 def main():
     args = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     args.add_argument("paths", nargs="+", type=pathlib.Path)
@@ -94,6 +149,7 @@ def main():
     args.add_argument("--cache", default="target/k1-cache")
     args.add_argument("--heather", default="target/release/heather", help="the checker")
     args.add_argument("--without", default="", help="rules to leave out everywhere, with commas")
+    args.add_argument("--only-calls", action="store_true", help="stop after the rules `calls` and `values`")
     args.add_argument("--seconds", type=int, default=15, help="how long a file may take")
     args.add_argument("--jobs", type=int, default=4, help="how many runs of the checker at once")
     args = args.parse_args()
@@ -115,6 +171,11 @@ def main():
     for i, f in enumerate(files):
         if f in refused: given_up[i] = "has errors already"
         elif any(f == root / name for name in SECOND_READER): given_up[i] = "the parser in lib/k1 reads it, and doesn't know the new forms"
+
+    if not {"calls", "values"} <= set(args.without.split(",")): calls(args, root, files, old, refused, heather)
+    if args.only_calls: return
+    new = list(old)
+    args.without = ",".join(r for r in args.without.split(",") if r not in ("calls", "values"))
 
     with tempfile.TemporaryDirectory() as scratch:
         scratch = pathlib.Path(scratch)

@@ -46,6 +46,8 @@ pub struct Segment {
     pub(super) blocks: BTreeMap<usize, Decl>,
     /// By row, for those that have any.
     pub(super) learned: BTreeMap<usize, Learned>,
+    /// What this file writes differently than agreed.
+    pub warnings: Vec<Warning>,
     interface: Hash,
     // Packed one-axiom envelopes for direct replay, independent of Signature.ty.
     signatures: Vec<u8>,
@@ -604,6 +606,22 @@ fn write_learned(header: &mut Vec<u8>, all: &BTreeMap<usize, Learned>, rows: &Ou
     Ok(())
 }
 
+pub(super) fn write_warnings(header: &mut Vec<u8>, all: &[Warning]) {
+    header.extend((all.len() as u32).to_le_bytes());
+    for w in all {
+        header.push(w.wrong as u8);
+        for span in [w.head, w.name, w.brackets] { header.extend([span.start, span.end].iter().flat_map(|n| n.to_le_bytes())); }
+    }
+}
+
+pub(super) fn read_warnings(data: &mut &[u8]) -> Result<Vec<Warning>> {
+    let span = |data: &mut &[u8]| Ok::<_, io::Error>(s::Span { start: number(data)?, end: number(data)? });
+    (0..number(data)?).map(|_| {
+        let wrong = Wrong::ALL.get(usize::from(take(data, 1)?[0])).copied().ok_or_else(|| invalid("warning"))?;
+        Ok(Warning { wrong, head: span(data)?, name: span(data)?, brackets: span(data)? })
+    }).collect()
+}
+
 fn read_learned(data: &mut &[u8]) -> Result<BTreeMap<usize, Learned>> {
     let mut all = BTreeMap::new();
     for _ in 0..number(data)? {
@@ -659,7 +677,7 @@ fn rebase(seg: &Segment, imports: &[Symbol], layout: Vec<u8>) -> Result<Compiled
         let sym = seg.symbol(*id).ok_or_else(|| invalid("registry slot"))?;
         *id = slots.iter().position(|s| s == sym).ok_or_else(|| invalid("removed slot"))? as u32;
     }
-    Ok(Compiled { output, layout, delta, reads: seg.registry_reads.clone(), touched: (0..imports.len()).collect(), learned, restarts: 0 })
+    Ok(Compiled { output, layout, warnings: seg.warnings.clone(), delta, reads: seg.registry_reads.clone(), touched: (0..imports.len()).collect(), learned, restarts: 0 })
 }
 
 pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, context: Vec<u8>,
@@ -694,6 +712,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, context: Vec<
             }
         }
         let learned = read_learned(&mut data)?;
+        let warnings = read_warnings(&mut data)?;
         let layout = data.to_vec();
         let (schema, slots) = expand(unit, data, name, &original)?;
         if db.len() != schema.len() + 1 { return Err(invalid("row count")) }
@@ -768,7 +787,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, context: Vec<
         }
         let phase = slots[..slots.len() - rows.len()].iter().map(|s| phase_of(&s.name)).max().unwrap_or(0);
         Ok((Segment { name: name.into(), private: unit.private.clone(), hydrated: 0, restarts: 0, source: unit.source.into(), path: path.clone(), registry_hash, file: Mutex::new(file), dependencies: dependencies.clone().into(),
-            imports: unit.imports.clone(), hidden: Symbols::new(), scope: None, public: OnceLock::new(), slots, phase, rows, names: OnceLock::new(), blocks, learned, interface: exported.finish(), signatures,
+            imports: unit.imports.clone(), hidden: Symbols::new(), scope: None, public: OnceLock::new(), slots, phase, rows, names: OnceLock::new(), blocks, learned, warnings, interface: exported.finish(), signatures,
             bodies, registry_delta: delta, registry_reads, registry_view: RegistryView::default() }, layout, used))
     };
     let kept = if trace::rechecks(name) { Err(invalid("watched")) } else { File::open(&path).and_then(open) };
@@ -799,6 +818,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, context: Vec<
     let (rows, mut used) = known.or_else(|module| contents.own(&module, &all, &schema))?;
     let mut learned = Vec::new();
     write_learned(&mut learned, &compiled.learned, &compiled.output)?;
+    write_warnings(&mut learned, &compiled.warnings);
     let parts = encode(compiled.output, &all, &schema, &rows, &mut used, unit)?;
     used.retain(|&id| (id as usize) < slots.len());
     let hydrated = compiled.touched.len();

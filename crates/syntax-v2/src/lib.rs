@@ -176,6 +176,8 @@ pub enum Surface {
     WithinUntyped(ExprId, Name),
     QuestionHole(ExprId),
     Method(Name, Vec<Node<Param>>, ExprId),
+    /// The name of a function that is declared with `()`.
+    Brackets(Name),
     /// A field written `f(x: A): B`, for `f: ∀ x: A, B`.
     Signature(Name),
     MetaTarget(DeclId, ExprId),

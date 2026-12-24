@@ -33,6 +33,8 @@ mod text;
 mod primitive;
 mod ask;
 mod calls;
+mod brackets;
+pub use brackets::{Called, Warning, Wrong};
 mod bars;
 mod cast;
 mod conversion;
@@ -324,6 +326,9 @@ pub struct Module {
     defaults: HashMap<u32, Vec<defaults::DefaultArg>>,
     /// The functions and fields that take something as `&mut`.
     lends: HashMap<u32, Lends>,
+    /// How to call each function that has a declaration in a source.
+    called: HashMap<u32, Called>,
+    warnings: std::cell::RefCell<Vec<Warning>>,
     /// The equation of each function that a measure defines.
     equations: HashMap<u32, u32>,
     // Sorted (first constructor, family) ranges for named calls.
@@ -423,6 +428,8 @@ impl Module {
             scope: String::new(),
             defaults: HashMap::default(),
             lends: HashMap::default(),
+            called: HashMap::default(),
+            warnings: Default::default(),
             equations: HashMap::default(),
             constructors: vec![],
             modes: HashMap::default(),
@@ -1035,6 +1042,7 @@ impl Module {
         self.declare_notation(ast, h, id)?;
         if !defaults.is_empty() { self.defaults.insert(id, defaults); }
         if let Some(lends) = lends { self.lends.insert(id, lends); }
+        if function { self.called.insert(id, Called::of(ast, h)); }
         accept(checked);
         Ok(())
     }
@@ -1617,6 +1625,7 @@ impl<'a> Elab<'a, '_> {
         let sizes = [self.ctx.len(), self.lets.len(), self.locals.len(), self.children.len(), self.loops.len(), self.choices.len(),
             self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len(), self.splits.len(), self.notes.len(), self.equations.len(), self.arms.len(), self.passed.len(), self.facts.len()];
         let written = self.module.written.borrow().as_ref().map_or(0, |w| w.len());
+        let warnings = self.module.warnings.borrow().len();
         let (span, steps) = (trace::span("attempt", None, String::new), self.a.levels.steps());
         let result = f(self);
         let undone = undo(&result);
@@ -1643,6 +1652,7 @@ impl<'a> Elab<'a, '_> {
             self.splits.truncate(sizes[13]);
             self.notes.truncate(sizes[14]);
             if let Some(w) = &mut *self.module.written.borrow_mut() { w.truncate(written); }
+            self.module.warnings.borrow_mut().truncate(warnings);
             self.equations.truncate(sizes[15]);
             self.arms.truncate(sizes[16]);
             self.passed.truncate(sizes[17]);

@@ -905,8 +905,13 @@ impl<'a> Printer<'a> {
             return format!("({}, {})", self.value(args[x], 0, first), self.value(args[y], 0, second))
         }
         let name = self.global(id) + &self.at_levels(id, ls, args.len(), known);
+        // A function that takes nothing is called too: `start()`, `empty<A>()`.
+        let end = match &shown {
+            Shown::Some(rest) | Shown::Angles(_, rest) if rest.is_empty() && self.m.called.get(&id) == Some(&Called::With(0)) => "()",
+            _ => "",
+        };
         match shown {
-            Shown::Some(shown) => self.applied(name, &shown.into_iter().map(|(i, known)| (args[i], known)).collect::<Vec<_>>()),
+            Shown::Some(shown) => self.applied(name + end, &shown.into_iter().map(|(i, known)| (args[i], known)).collect::<Vec<_>>()),
             Shown::All => self.applied(format!("@{name}"), &args.iter().map(|&x| (x, true)).collect::<Vec<_>>()),
             Shown::Angles(n, rest) => {
                 let types: Vec<_> = args[..n].iter().map(|&x| self.term(x, 0, true)).collect();
@@ -914,7 +919,7 @@ impl<'a> Printer<'a> {
                 // Without `::` the parser takes only a list of plain types.
                 let plain = |c: char| c.is_alphanumeric() || "_:,.()[]<>×".contains(c);
                 let open = if types.replace(" -> ", "").replace(", ", "").replace(" × ", "").replace("; ", "").chars().all(plain) { "<" } else { "::<" };
-                self.applied(format!("{name}{open}{types}>"), &rest.into_iter().map(|(i, known)| (args[i], known)).collect::<Vec<_>>())
+                self.applied(format!("{name}{open}{types}>{end}"), &rest.into_iter().map(|(i, known)| (args[i], known)).collect::<Vec<_>>())
             }
         }
     }

@@ -8,6 +8,9 @@ use std::{collections::BTreeMap, fs, path::Path, time::Instant};
 #[derive(Default)]
 struct Count { declarations: usize, files: usize }
 
+/// So many warnings are shown.
+const WARNINGS: usize = 10;
+
 fn number(n: usize, what: &str) -> String { format!("{n} {what}{}", if n == 1 { "" } else { "s" }) }
 
 pub fn run(args: &Args, out: Option<&str>) -> Result<(), String> { measured(args, || check(args, out)) }
@@ -47,6 +50,7 @@ fn check(args: &Args, out: Option<&str>) -> Result<(), String> {
     let (mut own, mut library) = (Count::default(), Count::default());
     let (mut hits, mut misses) = (0, 0);
     let mut failed = Failures::default();
+    let (mut warned, mut shown) = (0, Vec::new());
     let json = args.has("--json");
     // Within a project a file has one name, so its files are checked
     // together. Each list has imports before their users.
@@ -64,6 +68,8 @@ fn check(args: &Args, out: Option<&str>) -> Result<(), String> {
         trace::watch(&file.name, name)
     }
     for (work, files) in graphs {
+        // Only these have warnings, and not what they import.
+        let named: Vec<_> = work.files.iter().filter_map(|file| Path::new(file).canonicalize().ok()).collect();
         let path = &work.files[0];
         let kept = work.cache().filter(|_| cache.is_none()).map(|dir| Workspace::new(None, Some(dir))).transpose()?;
         let workspace = kept.as_ref().unwrap_or(&workspace);
@@ -96,6 +102,12 @@ fn check(args: &Args, out: Option<&str>) -> Result<(), String> {
                 count.declarations += declared.count;
                 count.files += 1;
                 axioms.extend(declared.axioms.iter().cloned());
+                let found = build.warnings.get(&file.name).map_or(&[][..], Vec::as_slice);
+                if !found.is_empty() && file.path.canonicalize().is_ok_and(|path| named.contains(&path)) {
+                    let label = file.path.to_string_lossy();
+                    warned += found.len();
+                    shown.extend(found.iter().take(WARNINGS - shown.len()).map(|w| files::warning(&label, &file.text, w)));
+                }
             }
         }
         if let Some(out) = out
@@ -112,6 +124,8 @@ fn check(args: &Args, out: Option<&str>) -> Result<(), String> {
             }
         }
     }
+    for warning in &shown { eprintln!("{warning}") }
+    if warned > shown.len() { eprintln!("and {} more of these warnings", warned - shown.len()) }
     if !failed.is_empty() { return Err(failed.report()) }
     let files = seen.len();
     let count = own.declarations + library.declarations;

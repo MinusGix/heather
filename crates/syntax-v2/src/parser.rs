@@ -831,6 +831,8 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                     self.list(RBracket, Self::name)?
                 } else { Vec::new() };
                 let params = self.params(true)?;
+                let before = |n: u32| self.pos.0.checked_sub(n).map(|i| self.ast[TokId(i)].kind);
+                if (before(2), before(1)) == (Some(LParen), Some(RParen)) { self.ast.syntax.push(Surface::Brackets(name)); }
                 let header = Header { name, universes, params };
                 if modifier.is_some_and(|m| self.ast[m.kind] == "meta") && self.eat(For) {
                     let at = self.start();

@@ -497,6 +497,7 @@ impl Module {
         self.register(&name, fn_id, modes);
         self.equations.insert(fn_id, fn_id + 2);
         if let Some(lends) = Lends::of(ast, &h.params, ret_expr) { self.lends.insert(fn_id, lends); }
+        self.called.insert(fn_id, crate::Called::of(ast, h));
         self.declare_notation(ast, h, fn_id)
     }
 
