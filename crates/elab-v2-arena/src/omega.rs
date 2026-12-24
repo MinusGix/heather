@@ -70,6 +70,7 @@ impl Module {
             producers: self.producers.clone(),
             late: self.late.clone(),
             derivations: self.derivations.clone(),
+            generating: self.generating,
             tactics: self.tactics.as_ref().map(|state| Box::new(state.copy())),
             guesses: self.guesses.clone(),
             intern: self.intern,

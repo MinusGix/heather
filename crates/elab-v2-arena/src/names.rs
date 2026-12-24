@@ -322,6 +322,7 @@ impl Module {
     }
 
     pub fn lookup(&self, name: &str) -> Option<u32> {
+        if let Some(target) = self.generating && let Some(id) = self.means_here(target, name) { return Some(id) }
         match self.search(name).0 {
             Found::One(id) => Some(id),
             Found::Many => None,

@@ -50,7 +50,7 @@ const REFUSED: &[(&str, &str)] = &[
     ("generate decidable_eq(G); struct G { x: ℕ }",
         "f5.hthr:7:1: error: there is no type `G` before this line\n"),
     ("generate equality(Color); fn wrong → ℕ { missing }",
-        ".hthr:7:1: error: there is no generator `equality`. There are `decidable_eq` and `ext`\n"),
+        ".hthr:7:1: error: there is no generator `equality`. There are `decidable_eq`, `show` and `ext`\n"),
     ("generate equality(Color); fn wrong → ℕ { missing }",
         ".hthr:7:42: error: unknown name `missing`\n"),
     // Without an instance for the parameter there is none for the tree.
