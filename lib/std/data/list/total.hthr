@@ -5,6 +5,7 @@
 import std::algebra::algebra;
 import std::core::loop::{ chain, flip };
 import std::num;
+import self::facts;
 import self::list;
 
 // `f(x, y)` for the two first items, for the two second ones and so on.
@@ -38,6 +39,21 @@ theorem nth_pairwise<A, B, C>(f: A → B → C, xs: List<A>, ys: List<B>, i: Nat
                 Succ(i) => λ p q => rest(ys, i, p, q)
             }
         }
+    }
+}
+
+// The totals of `n` groups of `g` items.
+fn group_totals<A>(op: A → A → A, unit: A, g, n: Nat, xs: List<A>) → List<A> {
+    match n generalizing (xs) {
+        Zero => Nil,
+        Succ(n) with (rest) => Cons(foldr(take(xs, g), op, unit), rest(drop(xs, g)))
+    }
+}
+
+theorem len_group_totals<A>(op: A → A → A, unit: A, g, n: Nat, xs: List<A>): len(group_totals(op, unit, g, n, xs)) = n {
+    match n generalizing (xs) {
+        Zero => Refl(),
+        Succ(n) with (rest) => cong_fn(λ k => Succ(k), rest(drop(xs, g)))
     }
 }
 
@@ -81,6 +97,23 @@ namespace CommMonoid<A>({ op: A → A → A }, laws: CommMonoid<A>(op)) {
             Cons(x, xs) with (rest) => match ys generalizing (h) {
                 Nil => false_elim(by omega),
                 Cons(y, ys) => chain(cong_fn(op(op(x, y)), rest(ys, by omega)), swap(laws, x, y, _, _))
+            }
+        }
+    }
+
+    // So have groups of neighbours.
+    theorem of_groups(g, n: Nat, xs: List<A>, full: len(xs) = n * g): total(laws, group_totals(op, laws.laws.monoid.unit, g, n, xs)) = total(laws, xs) {
+        match n generalizing (xs, full) {
+            Zero => {
+                have none: len(xs) = 0 := chain(full, by ring);
+                match xs generalizing (none) {
+                    Nil => Refl(),
+                    Cons(_, _) => false_elim(by omega)
+                }
+            },
+            Succ(n) with (rest) => {
+                have more: Succ(n) * g = g + n * g := by ring;
+                chain(cong_fn(op(total(laws, take(xs, g))), rest(drop(xs, g), by omega)), chain(flip(of_append(laws, take(xs, g), drop(xs, g))), cong_fn(total(laws), take_append_drop(xs, g))))
             }
         }
     }

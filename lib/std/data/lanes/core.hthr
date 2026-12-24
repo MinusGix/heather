@@ -42,6 +42,9 @@ theorem Lanes::nth_load<A>(xs: List<A>, i, n: Nat, there: i + n <= len(xs), j: N
     chain(nth_take(drop(xs, i), n, j, in_it), nth_from(xs, i, j))
 }
 
+// Every `g` neighbours are added up, as PSADBW does with eight bytes.
+fn Lanes::neighbours<A>(n, g: Nat, op: A → A → A, unit: A, x: Lanes(n * g, A)) → Lanes(n, A) { Lanes::mk(group_totals(op, unit, g, n, x.items), len_group_totals(op, unit, g, n, x.items)) }
+
 // Lane by lane, for the lanes that are read out again.
 theorem Lanes::lane_both<A, B, C>({ n: Nat }, f: A → B → C, x: Lanes(n, A), y: Lanes(n, B), j: Nat, less: j < n): (Lanes::both(f, x, y)).lane(j, less) = f(x.lane(j, less), y.lane(j, less)) {
     at_of_nth(_, j, _, _, nth_pairwise(f, _, _, j, at_nth(x.items, j, _), at_nth(y.items, j, _)))

@@ -99,3 +99,17 @@ fn Words::dot_by(n, m: Nat, xs, ys: List<u32>, p: m <= len(xs), q: m <= len(ys))
 theorem Words::dot_by_same(n, m: Nat, xs, ys: List<u32>, p: m <= len(xs), q: m <= len(ys)): Words::dot_by(n, m, xs, ys, p, q) = Words::dot(m, xs, ys, p, q) {
     Lanes::fold_same(n, m, BitVec::word_add(64), Gives::both(λ x y => x.resize(64) * y.resize(64), Gives::load(n, m, xs), Gives::load(n, m, ys)), 0)
 }
+
+// Bytes into 64 bits. With `n` totals of 64 bits a round takes `n * 8` bytes, and eight neighbours
+// are added up at once. x86-64 has PSADBW for that.
+fn Bytes::total(xs: List<u8>) → u64 {
+    let mut total = 0;
+    for x in xs {
+        total := total + x.resize(64);
+    }
+    total
+}
+
+fn Bytes::total_by(n: Nat, xs: List<u8>) → u64 { 0 + Lanes::fold_list_groups(n, 8, BitVec::word_add(64), 0, λ x => x.resize(64), xs) }
+
+theorem Bytes::total_by_same(n: Nat, xs: List<u8>): Bytes::total_by(n, xs) = Bytes::total(xs) { Lanes::fold_list_groups_same(n, 8, BitVec::word_add(64), λ x => x.resize(64), xs, 0) }
