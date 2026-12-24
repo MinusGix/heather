@@ -136,7 +136,7 @@ theorem perm_merge_sort<A, K: Compare>(key: A → K, xs: List<A>): Perm(A, xs, m
     rw(merge_sort);
     if few: len(xs) < 2 { perm_refl(xs) } else {
         let half := len(xs) / 2;
-        have halves := perm_eq(_, _, flip(take_append_drop(xs, half)));
+        have halves := perm_eq(_, _, take_append_drop(xs, half).symm);
         have sorted := perm_append(_, _, _, _, perm_merge_sort(key, take(xs, half)), perm_merge_sort(key, drop(xs, half)));
         perm_trans(_, _, _, halves, perm_trans(_, _, _, sorted, perm_merge(key, _, _)))
     }
@@ -206,7 +206,7 @@ theorem stable_merge<A, K: Compare>(key: A → K, k: K, xs, ys: List<A>, hx: InO
     rw(merge);
     match (xs, ys) {
         (Nil, _) => Refl(),
-        (Cons(x, more), Nil) => flip(append_nil(_)),
+        (Cons(x, more), Nil) => append_nil(_),
         (Cons(x, more), Cons(y, rest)) => if first: key(x) <= key(y) {
             have ih := stable_merge(key, k, more, [y, ..rest], hx.snd);
             append_filtered(x, _, _, _, K.is_eq(key(x), k), ih)
@@ -225,14 +225,14 @@ theorem stable_merge_sort<A, K: Compare>(key: A → K, k: K, xs: List<A>): with_
         have left := stable_merge_sort(key, k, take(xs, half));
         have right := stable_merge_sort(key, k, drop(xs, half));
         rw(stable_merge(key, k, _, _, sorted_merge_sort(key, take(xs, half))), left, right);
-        chain(flip(filter_append(take(xs, half), drop(xs, half), _)), cong(λ all => with_key(key, k, all), _, _, take_append_drop(xs, half)))
+        filter_append(take(xs, half), drop(xs, half), _).symm.trans(cong(λ all => with_key(key, k, all), _, _, take_append_drop(xs, half)))
     }
 }
 
 // ## Three examples
 // If the key is all there is, the result is the list that insertion sort gives (`std::finite::sorted`), which may compare
 // `n * n` times.
-theorem merge_sort_is_sort<A: Compare>(xs: List<A>): merge_sort(λ x => x, xs) = xs.sort() { flip(List::sort_unique(perm_merge_sort(λ x => x, xs), sorted_merge_sort(λ x => x, xs))) }
+theorem merge_sort_is_sort<A: Compare>(xs: List<A>): merge_sort(λ x => x, xs) = xs.sort() { List::sort_unique(perm_merge_sort(λ x => x, xs), sorted_merge_sort(λ x => x, xs)) }
 
 struct Person {
     age: ℕ,

@@ -66,7 +66,7 @@ theorem number_increment(bits: List<Bool>): number(increment(bits)) = number(bit
 theorem number_count_to(n: ℕ): number(count_to(n)) = n {
     match n {
         0 => Refl(),
-        m + 1 with (ih) => chain(number_increment(count_to(m)), by omega),
+        m + 1 with (ih) => Eq::trans(number_increment(count_to(m)), by omega),
     }
 }
 

@@ -94,7 +94,7 @@ struct Found<A: Compare>(xs: List<A>, key: A, from, to: ℕ) {
 theorem Sorted::places<A: Compare>({ xs: List<A> }, h: Sorted(xs), { i, j: ℕ }, first: i < len(xs), last: j < len(xs), le: i <= j): xs[i] <= xs[j] {
     if apart: i < j { pairwise_nth(xs, A.le, i, j, _, _, h, apart, at_nth(xs, i, _), at_nth(xs, j, _)) } else {
         have same: i = j := by omega;
-        have both: Some(xs[i]) = Some(xs[j]) := chain(flip(at_nth(xs, i, first)), chain(cong(λ k => nth(xs, k), _, _, same), at_nth(xs, j, last)));
+        have both: Some(xs[i]) = Some(xs[j]) := Eq::trans(at_nth(xs, i, first), cong(λ k => nth(xs, k), _, _, same).trans(at_nth(xs, j, last)));
         A.le_of_same(A.same_of_eq(lookup_some_injective(_, _, both)))
     }
 }

@@ -73,14 +73,14 @@ namespace Link {
                 if old: uf_connected(s, e.a, e.b) = true {
                     let ⟨kept, few⟩ := rest(s, f, made, same);
                     have there: f.label(e.a) = f.label(e.b) := same(e.a, e.b, in_a, in_b).mp(known.mp(old));
-                    ⟨chain(kept, flip(Condition::taken(there))), {
+                    ⟨Eq::trans(kept, Condition::taken(there)), {
                         rw(one_more);
                         by omega
                     }⟩
                 } else {
                     let ⟨kept, few⟩ := rest(_, _, UnionFind::Made::Union(n, s, made, e.a, e.b), UnionFind::follows_union(made, same, e, in_a, in_b));
                     have new: ¬(f.label(e.a) = f.label(e.b)) := λ h => old(known.mpr(same(e.a, e.b, in_a, in_b).mpr(h)));
-                    ⟨chain(kept, flip(Condition::skipped(new))), {
+                    ⟨Eq::trans(kept, Condition::skipped(new)), {
                         rw(one_more);
                         by omega
                     }⟩
@@ -109,7 +109,7 @@ theorem Weighted::choose_cost({ n: ℕ }, g: Weighted<ℕ>, nodes: g.graph.nodes
     };
     let ⟨kept, few⟩ := Link::take_joining_is(g.links(), within, uf_new(n), Nil, UnionFind::Made::New(n), UnionFind::follows_new(n));
     have size: len(edges) = g.graph.edges.size() := len_map(g.graph.edges.elems, g.link);
-    have as_many: len(g.links()) = g.graph.edges.size() := chain(len_merge_sort(λ e => e.cost, edges), size);
+    have as_many: len(g.links()) = g.graph.edges.size() := len_merge_sort(λ e => e.cost, edges).trans(size);
     have sorting := merge_sort_comparisons(λ e => e.cost, edges);
     rw(size) in sorting;
     rw(as_many) in few;

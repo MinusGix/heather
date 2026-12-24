@@ -93,7 +93,7 @@ theorem places_le(m: Method<ℕ, Bool, ℕ>): ∀ q, a, b: ℕ, (∀ k: ℕ, a <
                 Inl(more) => {
                     let ⟨one, _⟩ := h(a, le_refl(a), by omega);
                     let ⟨two, _⟩ := h(a + 1, by omega, more);
-                    have no: a = a + 1 := chain(flip(one), two);
+                    have no: a = a + 1 := Eq::trans(one, two);
                     by omega
                 },
             }
@@ -180,7 +180,7 @@ theorem halves_next<A: Compare>(xs: List<A>, key: A, { lo, hi, m, next: ℕ }, s
     let then := λ(before: Bool) => if before { halves(next, hi) } else { halves(lo, m) };
     have asks: halves(lo, hi) = Method::ask(m, then) := {
         rw(after, is);
-        chain(halves_eq(lo, hi), Condition::taken(some))
+        halves_eq(lo, hi).trans(Condition::taken(some))
     };
     have goes_on: ∀ answer: Bool, says(m) = answer → (halves(lo, hi)).result(says) = (then(answer)).result(says) ∧ (halves(lo, hi)).questions(says) = ((then(answer)).questions(says)) + 1 := λ answer known => {
         rw(asks, -known);
@@ -195,7 +195,7 @@ theorem halves_next<A: Compare>(xs: List<A>, key: A, { lo, hi, m, next: ℕ }, s
     })⟩
 }
 
-theorem halves_over({ lo, hi: ℕ }, none: hi <= lo): halves(lo, hi) = Method::done(lo) { chain(halves_eq(lo, hi), Condition::skipped((by omega: ¬(lo < hi)))) }
+theorem halves_over({ lo, hi: ℕ }, none: hi <= lo): halves(lo, hi) = Method::done(lo) { halves_eq(lo, hi).trans(Condition::skipped((by omega: ¬(lo < hi)))) }
 
 // The program returns the place that the method gives, and makes a round for each of its questions. This is so for every
 // kind of number that has the length of the list.
@@ -221,8 +221,8 @@ theorem lower_bound_is_halves<N: Natural, A: Compare>(xs: List<A>, key: A, fits:
             let mid := middle(lo, hi, more.left);
             have low: (lo + (hi - lo) / 2).toNat() <= len(xs) := le_trans(_, _, _, le_of_lt(_, _, mid.high), so_far.left);
             apply either_branch(_, λ(then: (lo: N, hi: N)) => then.hi.toNat() <= len(xs) ∧ (halves(then.lo.toNat(), then.hi.toNat())).result(says) = place);
-            ?yes := λ yes => ⟨so_far.left, chain(flip(((halves_next(xs, key, more.left, is, next, _)).left((A.lt_test()).reflects.left(yes))).left), so_far.right)⟩;
-            ?no := λ no => ⟨low, chain(flip(((halves_next(xs, key, more.left, is, next, _)).right((A.lt_test()).reflects.right(no))).left), so_far.right)⟩;
+            ?yes := λ yes => ⟨so_far.left, ((halves_next(xs, key, more.left, is, next, _)).left((A.lt_test()).reflects.left(yes))).left.symm.trans(so_far.right)⟩;
+            ?no := λ no => ⟨low, ((halves_next(xs, key, more.left, is, next, _)).right((A.lt_test()).reflects.right(no))).left.symm.trans(so_far.right)⟩;
         };
         ?end := λ now stop so_far => {
             have same := so_far.right;
@@ -244,8 +244,8 @@ theorem lower_bound_is_halves<N: Natural, A: Compare>(xs: List<A>, key: A, fits:
                 let mid := middle(lo, hi, more.left);
                 have low: (lo + (hi - lo) / 2).toNat() <= len(xs) := le_trans(_, _, _, le_of_lt(_, _, mid.high), inside);
                 apply either_branch(_, λ(then: (lo: N, hi: N)) => then.hi.toNat() <= len(xs) ∧ (halves(then.lo.toNat(), then.hi.toNat())).questions(says) + 1 = (halves(lo.toNat(), hi.toNat())).questions(says));
-                ?yes := λ yes => ⟨inside, flip(((halves_next(xs, key, more.left, is, next, _)).left((A.lt_test()).reflects.left(yes))).right)⟩;
-                ?no := λ no => ⟨low, flip(((halves_next(xs, key, more.left, is, next, _)).right((A.lt_test()).reflects.right(no))).right)⟩;
+                ?yes := λ yes => ⟨inside, ((halves_next(xs, key, more.left, is, next, _)).left((A.lt_test()).reflects.left(yes))).right⟩;
+                ?no := λ no => ⟨low, ((halves_next(xs, key, more.left, is, next, _)).right((A.lt_test()).reflects.right(no))).right⟩;
             };
             ?done := λ now stop inside => {
                 rw(whole) in stop;
@@ -253,7 +253,7 @@ theorem lower_bound_is_halves<N: Natural, A: Compare>(xs: List<A>, key: A, fits:
                 Refl()
             };
         };
-        chain(rounds, all)
+        rounds.trans(all)
     }⟩
 }
 
@@ -261,5 +261,5 @@ theorem lower_bound_is_halves<N: Natural, A: Compare>(xs: List<A>, key: A, fits:
 theorem lower_bound_as_in_nat<N: Natural, A: Compare>(xs: List<A>, key: A, fits: Fits<N>(len(xs))): (lower_bound(xs, key): N).toNat() = lower_bound(xs, key) {
     let ⟨in_n, _⟩ := lower_bound_is_halves<N, A>(xs, key, fits);
     let ⟨in_nat, _⟩ := lower_bound_is_halves<ℕ, A>(xs, key, ());
-    chain(in_n, flip(in_nat))
+    in_n.trans(in_nat.symm)
 }

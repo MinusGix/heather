@@ -105,7 +105,7 @@ namespace Natural<N: Natural> {
         }
     }
 
-    theorem same({ x, y: N }, h: x.toNat() = y.toNat()): x = y { chain(flip(N.of_toNat(x)), chain(cong_fn(N.of, h), N.of_toNat(y))) }
+    theorem same({ x, y: N }, h: x.toNat() = y.toNat()): x = y { N.of_toNat(x).symm.trans(cong_fn(N.of, h).trans(N.of_toNat(y))) }
 
     // A product and a quotient with a number that is written in the program, such as `x / 2`.
     theorem scaled_known(x: N, k: ℕ): (N.of(k) * x).toNat() = k * x.toNat() ∨ (0 < N.limit ∧ (N.limit <= k ∨ N.limit <= k * x.toNat())) {
@@ -196,9 +196,9 @@ instance Natural<ℕ> {
     limit := 0,
     small := Inl(Refl()),
     of_toNat := λ _ => Refl(),
-    toNat_of := λ n => flip(mod_zero(n)),
-    toNat_add := λ x y => flip(mod_zero(x + y)),
-    toNat_mul := λ x y => flip(mod_zero(x * y)),
+    toNat_of := λ n => mod_zero(n).symm,
+    toNat_add := λ x y => mod_zero(x + y).symm,
+    toNat_mul := λ x y => mod_zero(x * y).symm,
     toNat_sub := λ _ _ _ => Refl(),
     toNat_div := λ _ _ _ => Refl(),
     toNat_rem := λ _ _ => Refl(),
