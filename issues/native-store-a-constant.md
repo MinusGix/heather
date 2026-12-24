@@ -1,6 +1,6 @@
 ---
 title: A stored constant goes through a register
-status: open
+status: closed
 labels: [k1,native,machine-code,performance]
 area: heather-in-heather
 milestone: [none]
@@ -28,3 +28,7 @@ The same for a multiplication, `lea rcx,[rcx+rcx*4]` and `add rcx,rcx` for `* 10
 3 to 4% less for the larger sizes, and more for the smallest. So they aren't part of this.
 
 **Done when** the inner loop of `sieve` has four instructions.
+
+## Log
+
+- 2026-12-24: `Ins::store` takes a register or a constant. The plan asks for a register only if a 64-bit constant doesn't fit in 32 bits with its sign (`stored` in `machine/plan`). The inner loop of `sieve` has four instructions, and a byte takes 6.1 and not 7.5.

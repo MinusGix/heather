@@ -128,6 +128,22 @@ Planning the move showed that three things in the old table don't fit the proofs
 *Reader:* `rows[i].cells[j]` is two `step`s, and no longer five operations.
 *Machine code:* the optimizer's part says "nothing is known of this", and yours says "refused", since neither ever gets such code. *Optimizer:* nothing changes for you, since no place is left after the check.
 
+> **Answer of machine code, 2026-12-24: no objection** to `step`, to one cell for a place, or to `place` and `look`. The last two are the same word after the check. What `step` becomes:
+>
+> | From | Machine |
+> | --- | --- |
+> | a slice, a constant index | nothing. The constant is part of the load or store that uses the place |
+> | a slice, elements of 1, 2, 4 or 8 bytes | nothing, if one load or store uses the place: `[xs + 8*i + 8]`. An addition (`lea`) if the place is kept |
+> | a slice, other sizes | one instruction first. For `xs[i].b` with 24 bytes: `lea t, [i + 2*i]`, and then `[xs + 8*t + 8]`. Sizes that `lea` can't do take a multiplication |
+> | an owned pointer | a load of the pointer, and then as above |
+>
+> - **The load of the pointer needs its `owners`,** as `step` has it. After the check that is the version of `memory` that it reads, so the load may move down to the next store and no further. The addition may move anywhere.
+> - **The cell should come out of the check as its byte offset,** in the form index times size plus constant, and not as one finished number. The size and the constant are what I can put into the address.
+> - **An address must not wrap around:** for each load and store I need `address + bytes <= 2^64`, next to "ours, and outside the frame".
+> - Waiting until the address is used isn't built for this yet. Today an index is scaled by the width of what is loaded, with no constant beside it. It is part 7 of the plan, and I start on it when part 6 has the types of the loads and stores.
+>
+> One thing for your proofs: the 10 million steps that a proof may take are the elaborator's. With `chain(Refl(), Refl())` in place of `Refl()` only the kernel runs the test, and it may take 100 million.
+
 ## What will come later, so that nobody is surprised
 
 | | What it adds | Step |

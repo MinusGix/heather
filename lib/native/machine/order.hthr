@@ -8,6 +8,9 @@
 //                     b                   b               a jump to the second test)
 //                     jump to a           a? yes: b
 //
+// If the body has several arms, each one gets the test at its end, as long as that is very
+// short. So a round has one jump that is taken, whichever arm it goes through.
+//
 // Code in a loop from which no way leads back to its start comes after the loop.
 // docs/native/compiler-design.md, section 10, explains it.
 import std::core;
@@ -98,18 +101,23 @@ namespace Native {
         }
     }
 
+    // This piece only goes back to the start.
+    fn goes_back<I, C>(ps: List<Piece<I, C>>, head: Nat, id: Nat) → Bool {
+        match nth(ps, id) {
+            None => false,
+            Some(p) => match p.last {
+                on(to) => same_spot(to, Goto::piece(head)),
+                fork(_, _, _) => false
+            }
+        }
+    }
+
     // The last piece only goes back to the start.
     fn ends_with_jump<I, C>(ps: List<Piece<I, C>>, head: Nat, items: List<Item>) → Bool {
         match items {
             Nil => false,
             Cons(x, more) with (rest) => match more {
-                Nil => match nth(ps, x.id) {
-                    None => false,
-                    Some(p) => match p.last {
-                        on(to) => same_spot(to, Goto::piece(head)),
-                        fork(_, _, _) => false
-                    }
-                },
+                Nil => goes_back(ps, head, x.id),
                 Cons(_, _) => rest
             }
         }
@@ -129,6 +137,20 @@ namespace Native {
     // Up to this many are there twice, before the loop and at its end.
     fn copied_weight → Nat { 5 }
 
+    // Up to this many are there once more at the end of each arm.
+    fn repeated_weight → Nat { 2 }
+
+    // The test comes after each piece that goes to it. After the last one it is there already.
+    fn with_tests<I, C>(ps: List<Piece<I, C>>, head: Nat, test: List<Item>, items: List<Item>) → List<Item> {
+        match items {
+            Nil => Nil,
+            Cons(x, more) with (rest) => match more {
+                Nil => Cons(x, Nil),
+                Cons(_, _) => Cons(x, way(goes_back(ps, head, x.id), append(test, rest), rest))
+            }
+        }
+    }
+
     // The pieces of a loop that starts with `head`.
     fn loop_order<I, C>(ps: List<Piece<I, C>>, head: Nat, items: List<Item>) → List<Item> {
         let once := lead_to(ps, items)([head]);
@@ -141,8 +163,10 @@ namespace Native {
             Some(p) => match p.snd {
                 Nil => as_is,
                 Cons(_, _) => {
-                    let turned := append(p.snd, append(p.fst, after));
-                    way(leb(weight(ps, p.fst), copied_weight), append(p.fst, turned), turned)
+                    let long := weight(ps, p.fst);
+                    let arms := way(leb(long, repeated_weight), with_tests(ps, head, p.fst, p.snd), p.snd);
+                    let turned := append(arms, append(p.fst, after));
+                    way(leb(long, copied_weight), append(p.fst, turned), turned)
                 }
             }
         }, as_is)

@@ -355,9 +355,9 @@ namespace Native {
 
     theorem buffer_there(area: Nat → Range, w: Width, xs: List<BitVec(bits(w))>, b: Buf, base: Nat, u, t: Mach, h: BufShows(area, w, b, xs, u), mem: t.mem = u.mem, p: t.at(base) = arg_value(u, b.ptr), q: t.at(base + 1) = arg_value(u, b.size)): BufShows(area, w, Buf::mk(Arg::at_(base), Arg::at_(base + 1), b.area, 0), xs, t) { BufShows::mk(chain(q, h.size), eq_subst_l(λ(m: Memory) => Lies(w, m.bytes, area(b.area), t.at(base), xs), mem, eq_subst_l(λ(p: Bits(64)) => Lies(w, u.mem.bytes, area(b.area), p, xs), p, h.lies))) }
 
-    theorem thing_there(j: Lent, v: Thing, d: Desc, u, t: Mach, h: ThingShows(j, v, d, u), is_: is_thing(d) = true, mem: t.mem = u.mem): Pair<j = j, t.mem.world(Lent::number(j)) = v> {
+    theorem thing_there(j: Lent, v: Thing, d: Desc, u, t: Mach, h: ThingShows(j, v, d, u), is_: is_thing(d) = true, mem: t.mem = u.mem): Pair<j = j, t.mem.world.thing(Lent::about(j)) = v> {
         match d generalizing (h, is_) {
-            thing(_, _) => (Refl(), chain(map_eq(λ(m: Memory) => m.world(Lent::number(j)), _, _, mem), eq_subst_r(λ(k: Lent) => u.mem.world(Lent::number(k)) = v, h.fst, h.snd))),
+            thing(_, _) => (Refl(), chain(map_eq(λ(m: Memory) => m.world.thing(Lent::about(j)), _, _, mem), eq_subst_r(λ(k: Lent) => u.mem.world.thing(Lent::about(k)) = v, h.fst, h.snd))),
             _ => impossible_ft(is_)
         }
     }
@@ -748,7 +748,7 @@ namespace Native {
         match t generalizing (most) {
             word(w) => λ v g => chain(map_eq(low_part(w), _, _, first_there(a, b, end, 1, s, u, h, le_of_leb(1, 1, Refl()), most)), g),
             bit => λ v g => chain(first_there(a, b, end, 1, s, u, h, le_of_leb(1, 1, Refl()), most), g),
-            thing(j) => λ v g => (Refl(), chain(map_eq(λ(m: Memory) => m.world(Lent::number(j)), _, _, mem), g.snd)),
+            thing(j) => λ v g => (Refl(), chain(map_eq(λ(m: Memory) => m.world.thing(Lent::about(j)), _, _, mem), g.snd)),
             owning(_) => λ _ _ => (),
             buffer(w) => λ v g => buffer_there(area, w, v, Buf::mk(Arg::at_(a), Arg::at_(a + 1), first_area(areas), 0), b, s, u, g, mem, first_there(a, b, end, 2, s, u, h, le_of_leb(1, 2, Refl()), most), one_there(a, b, end, 2, 1, s, u, h, le_of_leb(2, 2, Refl()), most))
         }

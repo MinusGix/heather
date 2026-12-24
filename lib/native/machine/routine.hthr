@@ -92,7 +92,7 @@ namespace Native {
     // change, and those that it gives back.
     fn select_all(sums: Routine → Summary, may: Nat → Bool, told: Nat → Option<Homes()>, all: List<BitVec(8)>, x: Edges, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → Picked {
         let few := few_of(params);
-        let p := select_code(sums, few, may, all, code)(x.out + most_words(ways), few, Nil, param_descs(x, params), Nil, ways_back(x.out, few, told));
+        let p := select_code(sums, few, may, all, code)(no_access, x.out + most_words(ways), few, Nil, param_descs(x, params), Nil, ways_back(x.out, few, told));
         Picked::mk(p.ok, and_then(p.fits, as_told(len(ways))(told, mark_at(p.wrote))), p.code, p.wrote)
     }
 

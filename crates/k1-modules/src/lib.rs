@@ -9,7 +9,7 @@ use heather_k1::hash::{HashMap, HashSet};
 use heather_elab_v2_arena::{Access, BlockForm, Form, Learned, LeftOut, Module, Lends, default_tactic, derive_wire};
 use heather_k1::{self as k, Decl, Expr, Node, wire};
 use heather_syntax_v2::{self as s, Item};
-use std::{collections::{BTreeMap, BTreeSet}, fs, io::{self, Result}, path::{Path, PathBuf}, sync::OnceLock, time::Duration};
+use std::{collections::{BTreeMap, BTreeSet}, fs, io::{self, Result}, path::{Path, PathBuf}, sync::{Arc, OnceLock}, time::Duration};
 pub mod editor;
 mod failures;
 pub use failures::{Failures, failures};
@@ -963,6 +963,11 @@ fn import_order<'n>(imports: impl IntoIterator<Item = &'n String>, done: &impl F
         }
     }
     order
+}
+
+/// What each of these modules rests on.
+fn behind(deps: &[Import<'_>]) -> Arc<HashMap<String, Arc<[String]>>> {
+    Arc::new(deps.iter().map(|dep| (dep.segment.name.clone(), dep.segment.dependencies.clone())).collect())
 }
 
 fn import_plan<'a>(order: &[String], project: &'a Project<'_>, done: &'a impl Finished)

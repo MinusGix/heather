@@ -307,16 +307,11 @@ theorem Regex::ascii_bound(c, hi: Nat, h: c <= hi, p: hi < 128): c < 128 { by om
 
 theorem Regex::ascii_denotes(lo, hi: Nat, w: List<Nat>, h: hi < 128): Iff<Regex::Letter(lo, hi, w), Regex::Utf8In(lo, hi, w)> {
     ⟨λ d => {
-        let p = Bool::and_true_iff(leb(lo, d.c), leb(d.c, hi)).mp(d.inside);
-        let le = le_of_leb(d.c, hi, p.right);
-        let sm = Regex::ascii_bound(d.c, hi, le, h);
-        let a = Bool::and_true_iff(leb(lo, d.c), is_scalar(d.c)).mpr(⟨p.left, eq_true_of_is_true(is_scalar(d.c), Regex::ascii_scalar(d.c, sm))⟩);
-        Regex::In::mk(d.c, le, ⟨a, trans(w, [d.c], Regex::utf8_bytes(d.c), d.single, sym(Regex::utf8_bytes(d.c), [d.c], Regex::bytes_1(d.c, sm)))⟩)
-    }, λ d => {
-        let b = Bool::and_true_iff(leb(lo, d.c), is_scalar(d.c)).mp(d.point.left);
-        let p = Bool::and_true_iff(leb(lo, d.c), leb(d.c, hi)).mpr(⟨b.left, leb_true(d.c, hi, d.upper)⟩);
-        Regex::Letter::mk(d.c, trans(w, Regex::utf8_bytes(d.c), [d.c], d.point.right, Regex::bytes_1(d.c, Regex::ascii_bound(d.c, hi, d.upper, h))), p)
-    }⟩
+        have low: d.c <= hi := by ground(d.inside);
+        have small := Regex::ascii_bound(d.c, hi, low, h);
+        have scalar := eq_true_of_is_true(is_scalar(d.c), Regex::ascii_scalar(d.c, small));
+        Regex::In::mk(d.c, low, ⟨by ground(d.inside, scalar), by rw(d.single, Regex::bytes_1(d.c, small))⟩)
+    }, λ d => Regex::Letter::mk(d.c, by rw(d.point.right, Regex::bytes_1(d.c, Regex::ascii_bound(d.c, hi, d.upper, h))), by ground(d.point.left, d.upper))⟩
 }
 
 fn Regex::utf8_zone(lo, hi: Nat, dec: Or::<hi < 128, hi < 128 → Empty>) → Regex {

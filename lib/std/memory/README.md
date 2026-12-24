@@ -26,7 +26,7 @@ The last line is an equation of two tables, slot by slot. [examples.hthr](exampl
 | [buffer.hthr](buffer.hthr) | a list with at most `n` items | `b.push(x)` takes a proof that there is room, which `omega` finds after `if b.len() < n` |
 | [slots.hthr](slots.hthr) | `n` slots, each written or not | written in any order. Reading one takes a proof that it was written, since nobody remembers |
 | [marked.hthr](marked.hthr) | the same | with a mark for each slot, so a program can ask |
-| [table.hthr](table.hthr) | a finite map, `t.map()` | a hash table with a fixed size, `Table<K, V>(homes, room)`. It never moves |
+| [table.hthr](table.hthr) | a finite map, `t.map()` | a hash table with a fixed size, `Table<K, V, homes, room>`. It never moves |
 | [hash_map.hthr](hash_map.hthr) | a finite map, `m.map()` | a hash table that grows and shrinks |
 | [hash.hthr](hash.hthr) | | `Hash<K>`: a word for each key. No seed, so a program does the same each time |
 

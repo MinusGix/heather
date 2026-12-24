@@ -115,7 +115,7 @@ namespace Native {
 
     fn ThingShows(j: Lent, v: Thing, d: Desc, s: Mach) → Sort {
         match d {
-            thing(k, _) => Pair<k = j, s.mem.world(Lent::number(k)) = v>,
+            thing(k, _) => Pair<k = j, s.mem.world.thing(Lent::about(k)) = v>,
             gone => Unit,
             _ => Empty
         }
@@ -151,14 +151,15 @@ namespace Native {
     // Nothing changed but buffers and things that the routine may change.
     struct OnlyMay(own: Rights, f: Frame(own), may: Nat → Bool, A: Areas(own, f, may), m, m': Memory) {
         bytes: (a: Linear) → ((i: Nat) → may(i) = true → Range::Has(A.at_(i), a) → Empty) → m'.bytes(a) = m.bytes(a),
-        things: (k: Lent) → may(Lent::area(k)) = false → m'.world(Lent::number(k)) = m.world(Lent::number(k))
+        things: (k: Lent) → may(Lent::area(k)) = false → m'.world.thing(Lent::about(k)) = m.world.thing(Lent::about(k)),
+        others: (i: About) → Unlent(i) → m'.world.thing(i) = m.world.thing(i)
     }
 
     // Of the buffers with numbers below `next`, only those in `areas` changed. And nothing
     // changed but buffers that the routine may write to.
     struct Wrote(own: Rights, f: Frame(own), may: Nat → Bool, A: Areas(own, f, may), who: Nat → Nat, next: Nat, areas: List<Nat>, m, m': Memory) {
         others: (j: Nat) → j < next → within(j, areas) = false → Bytewise::Agree(m'.bytes, m.bytes, A.at_(who(j))),
-        things: (k: Lent) → within(Lent::area(k), areas) = false → m'.world(Lent::number(k)) = m.world(Lent::number(k)),
+        things: (k: Lent) → within(Lent::area(k), areas) = false → m'.world.thing(Lent::about(k)) = m.world.thing(Lent::about(k)),
         outside: OnlyMay(own, f, may, A, m, m')
     }
 
@@ -172,7 +173,7 @@ namespace Native {
     fn Untouched(area: Nat → Range, d: Desc, m, m': Memory) → Sort {
         match d {
             buffer(b) => Bytewise::Agree(m'.bytes, m.bytes, area(b.area)),
-            thing(k, _) => m'.world(Lent::number(k)) = m.world(Lent::number(k)),
+            thing(k, _) => m'.world.thing(Lent::about(k)) = m.world.thing(Lent::about(k)),
             _ => Unit
         }
     }

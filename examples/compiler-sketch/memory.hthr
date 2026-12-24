@@ -2024,17 +2024,17 @@ theorem new_block<S>(h: Heap<S>, s: S, b: Nat, found: List<u64>, after: S, free:
 // `std::memory::heap` is a program in Heather that hands out blocks of a piece of memory. It
 // keeps the promises above, so programs get the right answer on it too, or they need more
 // pages than it has.
-theorem region_right<M: Moves>({ count: u64 }, c: Code, others: Vecs(), oregs: List<Option<Place>>, s: State<M>(count), reads: Reads(s.block, others)(oregs)): Tried(heap(count), limit(count), c, others, s, attempt(heap(count), c, oregs, s)) { limit_right(heap(count), limit(count), c, others, oregs, s, reads) }
+theorem region_right<M: Moves, count: u64>(c: Code, others: Vecs(), oregs: List<Option<Place>>, s: State<M, count>, reads: Reads(s.block, others)(oregs)): Tried(heap(count), limit(count), c, others, s, attempt(heap(count), c, oregs, s)) { limit_right(heap(count), limit(count), c, others, oregs, s, reads) }
 
 // A server on it: each request has as much as the first, and all memory is back at the end.
-theorem region_served<M: Moves>({ count: u64 }, others: Vecs(), oregs: List<Option<Place>>, requests: List<Code>, s: State<M>(count), reads: Reads(s.block, others)(oregs)): FairTo(s.Little, others, requests)(serve(heap(count), oregs, requests)(s).fst) ∧ (∀ b: Nat, (serve(heap(count), oregs, requests)(s).snd).block(b) = s.block(b)) { limit_served(heap(count), limit(count), others, oregs, requests, s, reads) }
+theorem region_served<M: Moves, count: u64>(others: Vecs(), oregs: List<Option<Place>>, requests: List<Code>, s: State<M, count>, reads: Reads(s.block, others)(oregs)): FairTo(s.Little, others, requests)(serve(heap(count), oregs, requests)(s).fst) ∧ (∀ b: Nat, (serve(heap(count), oregs, requests)(s).snd).block(b) = s.block(b)) { limit_served(heap(count), limit(count), others, oregs, requests, s, reads) }
 
 // The pages that a program needs on a new heap, with those of the table.
 fn pages_needed(count: Nat, c: Code) → Nat { table_pages(count) + new_pages(λ _ => 0, in_pages(log_of(c, Nil))) }
 
 // They are enough, unless it asks for a block of more than a page and nobody can move as many
 // pages as the heap has.
-theorem region_enough<M: Moves>({ count: u64 }, words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count), mover: M, begin: 512 * count.toNat() <= (M.seen(mover)).begin, none: (M.seen(mover)).all = 0, c: Code, moves: count <= M.most ∨ large(log_of(c, Nil)) = false, enough: pages_needed(count.toNat(), c) <= count.toNat()): attempt(heap(count), c, Nil, State::new(words, room, region, mover, begin, none)).fst = Some(answer(c, Nil)) {
+theorem region_enough<M: Moves, count: u64>(words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count), mover: M, begin: 512 * count.toNat() <= (M.seen(mover)).begin, none: (M.seen(mover)).all = 0, c: Code, moves: count <= M.most ∨ large(log_of(c, Nil)) = false, enough: pages_needed(count.toNat(), c) <= count.toNat()): attempt(heap(count), c, Nil, State::new(words, room, region, mover, begin, none)).fst = Some(answer(c, Nil)) {
     match region_right(c, Nil, Nil, State::new(words, room, region, mover, begin, none), ()).right {
         Inl(right) => right,
         Inr(no) => match no.right {
@@ -2055,9 +2055,9 @@ theorem region_enough<M: Moves>({ count: u64 }, words: List<u64>, room: 512 * co
 theorem six_in_three_pages: pages_needed(3, fill(6)) = 3 { map_eq(λ(n: Nat) => n + 2, _, _, small_table(3, by omega, by omega)) }
 
 // So here it runs, on memory with something in it. With two pages there is no answer.
-fn three_pages(old: u64) → State<Alone(3)>(3) { State::alone(replicate(1536, old), by omega, Region::mk(by omega, by omega)) }
+fn three_pages(old: u64) → State<Alone(3), 3> { State::alone(replicate(1536, old), by omega, Region::mk(by omega, by omega)) }
 
-fn two_pages(old: u64) → State<Alone(2)>(2) { State::alone(replicate(1024, old), by omega, Region::mk(by omega, by omega)) }
+fn two_pages(old: u64) → State<Alone(2), 2> { State::alone(replicate(1024, old), by omega, Region::mk(by omega, by omega)) }
 
 theorem six_runs: attempt(heap(3), fill(6), Nil, three_pages(9)).fst = Some([7, 7, 7, 7, 7, 7]) { Refl() }
 
