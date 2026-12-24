@@ -62,6 +62,9 @@ pub(super) fn is_tactic(name: &str) -> bool {
 
 pub(super) const SYNC: &str = "tactic needs a synchronized kernel context";
 
+/// A named hole with what was around it.
+pub(super) struct Passed { name: s::SymId, i: Index, ty: Local, ctx: Vec<(Option<s::SymId>, Local)>, lets: Vec<(Option<s::SymId>, usize, Local, Local)> }
+
 impl Elab<'_, '_> {
     #[cold]
     pub(super) fn by_call(&mut self, name: &str, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
@@ -252,7 +255,28 @@ impl Elab<'_, '_> {
     #[cold]
     pub(super) fn hole(&mut self, name: Option<s::SymId>, expected: Local) -> Box<Error> {
         let name = name.map_or_else(|| "_".into(), |n| format!("?{}", self.ast[n].trim_start_matches('?')));
-        self.report_goal(&format!("unsolved hole `{name}`\ngoal"), expected)
+        self.report_goal(&format!("{}{name}`\ngoal", crate::HOLE), expected)
+    }
+
+    /// Report a named hole, or keep it and go on if all are wanted.
+    #[cold]
+    pub(super) fn pass_hole(&mut self, name: s::SymId, expected: Local, i: Index) -> Result<()> {
+        let e = self.hole(Some(name), expected).at(self.ast[i].span);
+        let Some(found) = &self.module.holes else { return Err(e) };
+        found.borrow_mut().push(*e);
+        self.passed.push(Passed { name, i, ty: expected, ctx: self.ctx.clone(), lets: self.lets.clone() });
+        Ok(())
+    }
+
+    /// In `K.le_trans(?low, g)` only what comes after `?low` tells what it is
+    /// between. So its goal is printed again when everything is there.
+    pub(super) fn describe_passed(&mut self) {
+        for Passed { name, i, ty, ctx, lets } in std::mem::take(&mut self.passed) {
+            let around = (std::mem::replace(self.ctx, ctx), std::mem::replace(&mut self.lets, lets));
+            let e = self.hole(Some(name), ty).at(self.ast[i].span);
+            (*self.ctx, self.lets) = around;
+            if let Some(found) = &self.module.holes { found.borrow_mut().push(*e) }
+        }
     }
 
     #[cold]

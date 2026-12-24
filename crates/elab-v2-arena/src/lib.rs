@@ -50,6 +50,7 @@ pub use info::{GoalAt, InfoItem, InfoKind, TypeAt, goal_at, member_at, type_at};
 pub use linked::OPERATOR_PRELUDE;
 pub use registry::{RegistryDelta, RegistryReads};
 mod levels;
+mod missing;
 mod names;
 pub use names::Access;
 use heather_trace as trace;
@@ -81,6 +82,9 @@ pub struct Error {
     /// Text for the reader in place of `message`, naming the terms involved.
     shown: Option<Box<str>>,
 }
+const HOLE: &str = "unsolved hole `";
+const HAS_HOLE: &str = "this declaration has a hole";
+
 // `message` is the stable reason. The shown text depends on local names.
 impl PartialEq for Error {
     fn eq(&self, other: &Self) -> bool {
@@ -89,6 +93,10 @@ impl PartialEq for Error {
 }
 impl Error {
     pub fn is_resource_error(&self) -> bool { self.resource }
+    /// Whether this is about a hole that someone wrote, such as `?goal`.
+    pub fn is_hole(&self) -> bool { self.message.starts_with(HOLE) }
+    /// Whether this says no more than that there was a hole. See [Module::list_holes].
+    pub fn is_from_hole(&self) -> bool { self.is_hole() || [HAS_HOLE, solve::UNSOLVED].contains(&&*self.message) }
 
     /// The cases that one proof fails in, as one error.
     fn each(by: &str, failed: Vec<(String, Box<Error>)>, of: usize, what: &str) -> Option<Box<Error>> {
@@ -326,6 +334,10 @@ pub struct Module {
     format_on_demand: bool,
     /// Whether an error left that out. See [Self::told_less].
     told_less: std::cell::Cell<bool>,
+    /// What isn't there because its declaration failed. See [Self::leave_out].
+    missing: missing::Missing,
+    /// The holes found so far, if someone wants all of them. See [Self::list_holes].
+    holes: Option<std::cell::RefCell<Vec<Error>>>,
     // Record on-demand editor info (goals, types, block scopes). Off by default.
     record_info: bool,
     info: std::cell::RefCell<Vec<InfoItem>>,
@@ -403,6 +415,8 @@ impl Module {
             explaining: false,
             format_on_demand: false,
             told_less: Default::default(),
+            missing: Default::default(),
+            holes: None,
             record_info: false,
             info: Default::default(),
             stop: None,
@@ -448,6 +462,20 @@ impl Module {
         let all = !self.on_demand() || self.format_on_demand;
         if !all { self.told_less.set(true) }
         all
+    }
+
+    /// Go on after a hole, as if a value was there, and keep what it says. A
+    /// declaration with a hole still fails.
+    pub fn list_holes(&mut self, on: bool) { self.holes = on.then(Default::default); }
+
+    /// The holes since the last call, each once.
+    pub fn take_holes(&mut self) -> Vec<Error> {
+        let mut found: Vec<Error> = vec![];
+        // A declaration can be tried in several ways. The last one knows most.
+        for e in self.holes.as_mut().map(|h| std::mem::take(h.get_mut())).unwrap_or_default().into_iter().rev() {
+            if !found.iter().any(|old| old.span == e.span) { found.push(e) }
+        }
+        found
     }
 
     pub fn set_recording_info(&mut self, on: bool) {
@@ -506,7 +534,7 @@ impl Module {
     pub fn extend_with(&mut self, ast: &s::Ast<'_>, accept: impl FnMut(Checked)) -> std::result::Result<(), Error> {
         let mut ast = Cow::Borrowed(ast);
         if ast.has_sections() { ast.to_mut().splice_sections(); }
-        if let Some((span, message)) = ast.unread() { return Err(Error { span, message, .."unread form".into() }) }
+        if let Some((span, message)) = ast.unread().into_iter().next() { return Err(Error { span, message, .."unread form".into() }) }
         self.extend_tree(&mut ast, accept)
     }
 
@@ -689,13 +717,17 @@ impl Module {
         &mut self, ast: &s::Ast<'_>, root: s::DeclId,
         accept: &mut impl FnMut(Checked), scratch: &mut Scratch, rejected: Box<Error>,
     ) -> Result<()> {
-        if rejected.message != "K1 rejected declaration" || rejected.resource || !self.tells_all() {
+        // Nothing asks the kernel about a declaration with a hole, so something
+        // else in it can be wrong too.
+        let hole = self.holes.is_some() && rejected.is_from_hole();
+        if !hole && (rejected.message != "K1 rejected declaration" || rejected.resource) || !self.tells_all() {
             return Err(rejected);
         }
         self.explaining = true;
         let again = self.item(ast, root, accept, scratch)
             .or_else(|e| self.retry_tactics(ast, root, accept, scratch, e));
         self.explaining = false;
+        if hole { return again.map_err(|found| if found.is_from_hole() { rejected } else { found }) }
         again.map_err(|found| match found.shown {
             Some(_) => Box::new(Error { message: rejected.message, ..*found }),
             None => rejected,
@@ -827,7 +859,9 @@ impl Module {
                     Err(e) => return Err(e),
                 })
             } else { None };
-            el.resolve()?;
+            let resolved = el.resolve();
+            el.describe_passed();
+            resolved?;
             el.all_filled()?;
             el.link_universes()?;
             if let (Some(parent), Some(term)) = (el.recursive_parent, body) {
@@ -883,7 +917,8 @@ impl Module {
             }
             Ok((ty, body, defaults, loops))
         })();
-        let (ty, body, defaults, loops) = match inputs {
+        let holes = self.holes.as_ref().is_some_and(|found| !found.borrow().is_empty());
+        let (ty, body, defaults, loops) = match if holes { Err(HAS_HOLE.into()) } else { inputs } {
             Ok(pair) => pair,
             Err(e) => {
                 self.db.get_mut().rewind(cp).expect("unpublished inputs");
@@ -1064,6 +1099,8 @@ struct Elab<'a, 'b> {
     /// The next term to check is an argument, and what it leaves open can wait
     /// for the arguments after it.
     leaves: bool,
+    /// Holes that were passed, to say more about them at the end.
+    passed: Vec<tactics::Passed>,
     /// Where the context has the argument of an operator on functions.
     points: Vec<usize>,
     /// Operands that are no functions, found out for the operator around them.
@@ -1115,6 +1152,7 @@ impl<'a, 'b> Elab<'a, 'b> {
             vars: vec![],
             guessed: vec![],
             leaves: false,
+            passed: vec![],
             starts: vec![],
             points: vec![],
             values: heather_k1::hash::HashSet::default(),
@@ -1380,7 +1418,7 @@ impl<'a> Elab<'a, '_> {
         // `f` can take entries off these, as well as add some.
         let kept = (self.pending.clone(), self.inferred.clone(), self.late.clone(), self.unfilled.clone(), self.guesses.clone());
         let sizes = [self.ctx.len(), self.lets.len(), self.locals.len(), self.children.len(), self.loops.len(), self.choices.len(),
-            self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len(), self.splits.len(), self.notes.len(), self.equations.len(), self.arms.len()];
+            self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len(), self.splits.len(), self.notes.len(), self.equations.len(), self.arms.len(), self.passed.len()];
         let written = self.module.written.borrow().as_ref().map_or(0, |w| w.len());
         let (span, steps) = (trace::span("attempt", None, String::new), self.a.levels.steps());
         let result = f(self);
@@ -1410,6 +1448,7 @@ impl<'a> Elab<'a, '_> {
             if let Some(w) = &mut *self.module.written.borrow_mut() { w.truncate(written); }
             self.equations.truncate(sizes[15]);
             self.arms.truncate(sizes[16]);
+            self.passed.truncate(sizes[17]);
             self.a.rollback(mark);
         }
         Ok(result)
@@ -1486,7 +1525,7 @@ impl<'a> Elab<'a, '_> {
                 continue;
             }
             ensure(depth == self.ctx.len(), "argument left open under a binder")?;
-            if let X::Hole(Some(name)) = self.ast[source].kind { return Err(self.hole(Some(name.kind), ty).at(self.ast[source].span)) }
+            if let X::Hole(Some(name)) = self.ast[source].kind { self.pass_hole(name.kind, ty, source)?; continue }
             if matches!(self.ast[source].kind, X::Hole(None)) {
                 let found = self.a.whnf(self.module, hole, d)?;
                 if self.a.open_head(found) { self.leave_open(source, ty, hole, proof, None); }
@@ -1548,7 +1587,8 @@ impl<'a> Elab<'a, '_> {
             X::Path(_) if let Some(name) = self.unbound_tactic(i)
                 && self.module.producers.contains_key(name) => return self.by_call(name, &[], t, d + 1),
             X::By(block) => return self.by(*block, t, d + 1),
-            X::Hole(name) => return Err(self.hole(name.map(|n| n.kind), t)),
+            X::Hole(None) => return Err(self.hole(None, t)),
+            &X::Hole(Some(name)) => { self.pass_hole(name.kind, t, i)?; return self.a.fresh(self.ctx, t) }
             // This call ran before its statement.
             X::Call(..) if self.ran.iter().any(|r| r.0 == i) => {}
             &X::Group(x) => {

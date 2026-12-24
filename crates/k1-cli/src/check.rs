@@ -1,5 +1,5 @@
 use heather_k1::hash::HashSet;
-use super::{Args, Workspace, check_output, files, ms, project::{self, Work}, publish_wire};
+use super::{Args, Failures, Workspace, check_output, files, ms, project::{self, Work}, publish_wire};
 use heather_k1::wire;
 use heather_trace as trace;
 use std::{collections::BTreeMap, fs, path::Path, time::Instant};
@@ -43,6 +43,7 @@ fn check(args: &Args, out: Option<&str>) -> Result<(), String> {
     let mut axioms = Vec::new();
     let (mut own, mut library) = (Count::default(), Count::default());
     let (mut hits, mut misses) = (0, 0);
+    let mut failed = Failures::default();
     let json = args.has("--json");
     // Within a project a file has one name, so its files are checked
     // together. Each list has imports before their users.
@@ -68,8 +69,13 @@ fn check(args: &Args, out: Option<&str>) -> Result<(), String> {
         }
         let building = trace::phase("build");
         // Only linking needs the declarations of files that did not change.
-        let build = if out.is_some() { workspace.build(&files)? } else { workspace.check(&files)? };
+        let build = workspace.check(&files, out.is_some())?;
         drop(building);
+        let build = match build {
+            Ok(build) => build,
+            // The files of the other projects are still checked.
+            Err(found) => { failed.join(found); continue }
+        };
         if args.has("--timings") {
             timings(&build)
         }
@@ -103,6 +109,7 @@ fn check(args: &Args, out: Option<&str>) -> Result<(), String> {
             }
         }
     }
+    if !failed.is_empty() { return Err(failed.report()) }
     let files = seen.len();
     let count = own.declarations + library.declarations;
     if json {
