@@ -120,7 +120,8 @@ fn a_new_project_checks_runs_and_builds() {
     assert!(home.ok("hello/src", &["build"]).contains("Proved: "));
     assert_eq!(home.names("hello/target"), ["cache", "hello.h", "hello.o"]);
     // The project keeps its own modules, and all projects share the library's.
-    let receipts = home.names("hello/target/cache/receipts").len();
+    let receipts = heather_k1_modules::folder(&home.0.join("hello/target/cache")).join("receipts");
+    let receipts = fs::read_dir(receipts).unwrap().count();
     assert!(receipts <= 3, "{receipts}");
     // Everything went into `target`.
     assert_eq!(home.names("hello"), [".gitignore", "heather.toml", "src", "target"]);

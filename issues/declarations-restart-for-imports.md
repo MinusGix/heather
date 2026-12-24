@@ -33,3 +33,7 @@ Ways out, the first being the simplest:
 - Load an import where it is needed and go on. The elaborator only has shared access to the module at that point.
 - Stop at the first request, so that a start that is lost costs less. It goes on today to collect more requests,
   so this needs measuring.
+
+On 2026-12-24, 1 of 24 caches of std, x86 and native, each filled from empty, differed from the others in its files. That run had loaded
+one import more. So comparing caches needs more than one run of each side. [[kernel-takes-over-what-it-checked]]
+would make an import cheaper, but not a start.
