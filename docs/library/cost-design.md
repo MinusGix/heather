@@ -291,6 +291,14 @@ All of it is in `lib/std/cost` and doesn't depend on §2. It holds in any ordere
 | Bounds in ℕ throughout | `omega` doesn't multiply two unknowns, and a potential needs subtraction |
 | One theorem `Refl()` for each `n` | Good as an example, and no bound for every `n` |
 
+## What is left
+
+- **That the results are right.** For merge sort only the length and "counting changes nothing" are proved, and not that the list is sorted. For the vector, that it holds what was pushed is shown by an example.
+- **Long sequences in a union-find.** Each `find` climbs at most `log₂ n` steps. Because `find` shortens the way for later ones, many of them need far fewer together. That proof is long and isn't here.
+- **Compiled programs** (§6). It waits for `Cost(model, code, values)`, and for a compiler that reads calls of something lent.
+- **The rules of functions that call themselves** are written by hand (question 192).
+- **More of the small kernel.** 32 of the proofs take it more than 20 million steps, mostly because of [one known cost](../../issues/small-kernel-repeats-shared-terms.md). Those rest on the fast kernel alone.
+
 ## Questions for Minus
 
 **190. Is lending what is counted, with loops counted from outside, the way for Heather?** The rest of the library would follow it, as in the three programs of §2.
