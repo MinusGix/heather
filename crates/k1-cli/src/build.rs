@@ -1,4 +1,4 @@
-mod native;
+pub(super) mod native;
 pub mod owned;
 
 use heather_k1::hash::HashSet;
@@ -150,7 +150,7 @@ To compile a function of a file that is in no project, see `heather build --help
         let made = |ending| files::label(&target.join(format!("{}.{ending}", project.name)));
         let (obj, header) = (made("o"), made("h"));
         let out = Output { obj: args.get("--obj").unwrap_or(&obj), header: Some(args.get("--header").unwrap_or(&header)), proof: args.get("--proof"), c: args.get("--emit-c"), opt, target: args.get("--target") };
-        return build(&Workspace::new(Some(args.get("--cache").map_or(target.join("cache"), PathBuf::from).as_path()))?, &roots, &exports, &out)
+        return build(&Workspace::new(args.get("--cache").map(Path::new), Some(target.join("cache")))?, &roots, &exports, &out)
     }
     let path = args.one()?;
     let obj = args.get("--obj").ok_or("missing --obj")?;
@@ -161,7 +161,7 @@ To compile a function of a file that is in no project, see `heather build --help
     let exports: Vec<_> = args.exports.iter()
         .map(|&name| Export { entry: path.into(), name, prefix: "", refuse: Box::new(move |message: &str| format!("{path}: {message}")) }).collect();
     let out = Output { obj, header: args.get("--header"), proof: args.get("--proof"), c: args.get("--emit-c"), opt, target: args.get("--target") };
-    build(&Workspace::new(args.get("--cache").map(PathBuf::from).or(work[0].cache()).as_deref())?, &work[0].roots, &exports, &out)
+    build(&Workspace::new(args.get("--cache").map(Path::new), work[0].cache())?, &work[0].roots, &exports, &out)
 }
 
 /// The files to write. The last three are for the way through C.
@@ -177,9 +177,20 @@ impl<'a> Output<'a> {
 /// The parts of a function's type that say which compiler can have it. The C
 /// generator knows `Nat`, `Bool` and `List<Nat>`, and the compiler in Heather
 /// machine words, `Bool` and buffers of words.
-struct Uses { numbers: bool, others: bool }
+pub(super) struct Uses { pub numbers: bool, others: bool }
 
 impl Uses {
+    /// Nothing for a function that isn't there.
+    pub(super) fn all(workspace: &Workspace, files: &[files::Source], exports: &[Export<'_>]) -> Result<Vec<Option<Self>>, String> {
+        let checked = workspace.build(files)?;
+        exports.iter().map(|Export { entry, name, refuse, .. }| {
+            let entry = entry.canonicalize().map_err(|e| format!("{}: {e}", entry.display()))?;
+            let file = files.iter().find(|f| f.path == entry).ok_or("expected entry file")?;
+            if native::is_spec(&file.text, name) { return Err(refuse(&format!("cannot compile {name}: it is a `spec fn`, which is only for proofs"))) }
+            Ok(Self::of(&checked, &file.name, name))
+        }).collect()
+    }
+
     fn of(build: &Build, module: &str, name: &str) -> Option<Self> {
         let symbol = build.resolve(module, name).ok()??;
         let owner = build.modules.get(&symbol.module)?;
@@ -211,18 +222,11 @@ fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], ou
     }
     let mut names = Vec::new();
     for Export { name, refuse, .. } in exports {
-        let short = name.rsplit("::").next().unwrap();
+        let short = native::short(name);
         if names.contains(&short) { return Err(refuse(&format!("two exports are called {short}, and C needs different names"))) }
         names.push(short)
     }
-    let checked = workspace.build(&files)?;
-    let mut uses = Vec::new();
-    for Export { entry, name, refuse, .. } in exports {
-        let entry = entry.canonicalize().map_err(|e| format!("{}: {e}", entry.display()))?;
-        let file = files.iter().find(|f| f.path == entry).ok_or("expected entry file")?;
-        if native::is_spec(&file.text, name) { return Err(refuse(&format!("cannot compile {name}: it is a `spec fn`, which is only for proofs"))) }
-        uses.push(Uses::of(&checked, &file.name, name))
-    }
+    let uses = Uses::all(workspace, &files, exports)?;
     let find = |holds: fn(&Uses) -> bool| uses.iter().position(|u| u.as_ref().is_some_and(holds));
     let numbers = find(|u| u.numbers);
     // A name that isn't there is refused on the way through C, too.
@@ -230,7 +234,7 @@ fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], ou
         for (Export { refuse, .. }, name) in exports.iter().zip(&names) {
             if let Some(why) = native::bad_name(name) { return Err(refuse(&format!("cannot compile {name}: {why}"))) }
         }
-        let made = native::build(workspace, roots, exports, &names, out.proof.is_some())?;
+        let made = native::build(workspace, roots, exports, out.proof.is_some())?;
         let mut staged = vec![Stage::write(out.obj, &made.object)?];
         for (path, text) in [(out.header, made.header), (out.proof, made.proof)] {
             if let Some(out) = path { staged.push(Stage::write(out, text.as_bytes())?) }

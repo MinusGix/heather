@@ -1138,9 +1138,8 @@ an object file with an exported C function, then a static program for Linux.
 
 For Minus. Each works in the recommended way today.
 
-20. **Does `heather build` still use C for functions on `Nat`?** The project that `heather new` makes has `sum(xs: List<Nat>) → Nat`, which has no machine code of its own. Today it goes through C, and the output says
-   "Nothing is proved about this object file". The other way is to refuse it now, and then a new project can't be built. *Recommended:* keep it until the new project uses machine words, with `heather run` too, and then
-   remove C at once. Nothing is added to the way through C meanwhile.
+20. **When does C go?** The project that `heather new` makes, `heather run` and `heather build` use machine words and this compiler. Only a function on `Nat`, such as `sum(xs: List<Nat>) → Nat`, still goes through C, and the
+   output says "nothing is proved". *Recommended:* remove it now, and refuse such a function with the advice to use `u64`. [What that takes](../../issues/no-c-in-the-build.md#what-deleting-it-takes).
 21. **Is the proof always written beside the object file?** The kernel checks it at each build. `--proof sum.hthr` keeps it, and anybody can run `heather check` on it. *Recommended:* only on request. It is larger than the
    object file and few will open it.
 22. **How does C see a function with several ways to return?** `memchr` returns `struct memchr_result { uint64_t way; uint64_t value; }`, and a comment says that 0 is `None` and 1 is `Some`. *Recommended:* keep the struct,
@@ -1149,6 +1148,11 @@ For Minus. Each works in the recommended way today.
    with a weaker claim, and then every user has to ask which kind they have.
 24. **Who checks a precondition when C calls?** `memchr(xs, n, c)` asks for `n <= len(xs)`. A call from C with a larger `n` reads past the buffer, and the theorem says nothing about it. The header has the condition in a comment.
    *Recommended:* leave it so. Someone who wants a test writes a Heather function that tests and returns `None`, and exports that one. Its proof covers every call.
+25. **Where are the library's checked modules kept?** The first `heather run` or `heather build` checks this compiler's proofs, 41 seconds on four cores. They are kept in `~/.cache/heather` for all projects of a user. On
+   2026-12-23 you agreed that each project keeps everything in its own `target/cache`, before the compiler was among it, and then each new project would start with that wait. *Recommended:* the library's modules in one
+   place, a project's own in its `target/cache`. [Decision 1 of the projects](../infrastructure/projects-and-packaging-design.md#6-decisions-for-minus) has the reasons on both sides.
+26. **Does `heather run` check the proof about the bytes that it runs?** `heather run main::sum 10,20,12` asks the kernel for the bytes, as `heather build` does, and starts them. It doesn't check the proof that these are
+   the right ones, which `heather build` writes down and checks. That would double its time. *Recommended:* leave it so. The answer is on the screen and nothing is kept.
 
 ## 13. Ownership
 

@@ -12,6 +12,8 @@ pub struct Source {
     pub text: String,
     pub name: String,
     pub imports: Vec<String>,
+    /// Whether it is part of the library, and not of what is checked.
+    pub library: bool,
 }
 
 struct Frame {
@@ -227,6 +229,7 @@ fn frame(roots: &Roots, path: PathBuf, text: String) -> Result<Frame, String> {
     let name = module_name(roots, &path);
     Ok(Frame {
         file: Source {
+            library: roots.in_library(&path),
             path,
             text,
             name,

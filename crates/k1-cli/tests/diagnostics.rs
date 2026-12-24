@@ -17,7 +17,7 @@ impl Dir {
 
     /// Output of a check run from this directory, and whether it passed.
     fn check(&self, args: &[&str]) -> (bool, String) {
-        let out = Command::new(binary()).current_dir(&self.0).arg("check").args(args).output().unwrap();
+        let out = Command::new(binary()).current_dir(&self.0).env("XDG_CACHE_HOME", self.0.join("home")).arg("check").args(args).output().unwrap();
         (out.status.success(), String::from_utf8([out.stdout, out.stderr].concat()).unwrap())
     }
 

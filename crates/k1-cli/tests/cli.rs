@@ -35,7 +35,7 @@ fn binary() -> std::path::PathBuf {
 }
 
 fn run(args: &[&str], success: bool) -> String {
-    let output = Command::new(binary()).args(args).output().unwrap();
+    let output = Command::new(binary()).env("XDG_CACHE_HOME", concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/cache-of-tests")).args(args).output().unwrap();
     assert_eq!(
         output.status.code(),
         Some(if success { 0 } else { 1 }),

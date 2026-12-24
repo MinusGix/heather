@@ -24,10 +24,15 @@ has the keys of `heather.toml`, a transcript, and the reasons.
 `std` and the other library folders are found from the program:
 `HEATHER_LIB_DIR`, then `../share/heather/lib` beside its `bin`, then `lib` in
 a folder above it, which is how a checkout works. `heather --version` prints the
-one in use. A project keeps its checked modules in `target/cache`.
+one in use. A project keeps its own checked modules in `target/cache`. Those of
+the library are in `$XDG_CACHE_HOME/heather` or `~/.cache/heather`, for all
+projects of a user. Deleting either folder is safe.
 
 `run` prints the answer of one function. An argument is a number, `true` or
-`false`, or a list such as `10,20,12`. `watch` takes what `check` takes, looks
+`false`, or a list such as `10,20,12`. A function on machine words is compiled as
+by `heather build`, but the proof about its bytes isn't checked. `src/run/start.rs`
+puts them in a small Linux program that calls the function, so no C compiler is
+needed. A function on `Nat` still needs one. `watch` takes what `check` takes, looks
 for changed files five times a second, and checks again after a change to a
 file under `src` or to `heather.toml`.
 
@@ -63,7 +68,7 @@ and `--watch NAME` adds what was done for one declaration of the input
 (see [perf/README.md](../../perf/README.md)).
 A wire output requires one entry and includes its imports. A denied
 axiom anywhere in the import graph prevents publication. Without `--cache`,
-each module is still checked in its own scope, in a temporary directory.
+the modules of a file in no project are kept in a temporary directory.
 
 Errors print as `path:line:column: error: message` with the source line.
 
@@ -105,7 +110,7 @@ int main(void) {
 ```
 
 In a project, `heather build` without a file compiles the functions in `exports` of `heather.toml`, and writes the object and the
-header to `target`. The first build in a new cache checks `lib/native`, which takes about a minute.
+header to `target`. The first build or run checks `lib/native`, which takes about a minute, once for all projects.
 
 - The output names the processors that the code is for: every 64-bit x86 processor, on Linux.
 - A list is passed as a pointer and a number of items. `NULL` is fine for an empty one. A `Bool` argument is a `uint64_t` that is 0 or 1.

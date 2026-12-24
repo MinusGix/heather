@@ -17,7 +17,7 @@ the tag `legacy-final-2026-12`: this file, and `crates/cli` with `src/project.rs
 hello/
   heather.toml      name, version of Heather, functions for C
   .gitignore        ignores target
-  src/main.hthr     a function and two theorems about it
+  src/main.hthr     a loop and two theorems about it
   target/           everything Heather writes. Delete it whenever you like
 ```
 
@@ -51,8 +51,7 @@ file, and finds the project by where the file is, not by where you are.
 
 A single file still needs no project: `heather check notes.hthr` and
 `heather run notes.hthr::double 4` work anywhere and can import `std`. Without a
-project there is no place for a cache, so each run checks the part of the library
-that the file imports, which is slower.
+project the file itself is checked at each run, and the library is not.
 
 ## 2. How things are found
 
@@ -85,8 +84,11 @@ alternative is that `std::list` means one of two files. A file named
 `c0` can't be imported from a project yet, because its files import each other
 without the `c0::`.
 
-**Checked modules** are kept in the project's `target/cache`. A module is checked
-again only if it or something it imports changed.
+**Checked modules** of a project are kept in its `target/cache`, and those of the
+library in `~/.cache/heather`, or `heather` in `$XDG_CACHE_HOME`, for all projects
+of a user. A module is checked again only if it or something it imports changed.
+Deleting either folder is safe. If there is no such place to write to, a project
+keeps the library's modules too.
 
 **Another version.** `heather = "0.1.2"` accepts that release only, and
 `heather = "0.1"` every 0.1 release. With any other Heather, every command in the
@@ -99,7 +101,7 @@ project is looked for. The checkout's scripts use them.
 
 ## 3. A trial
 
-Run on 2026-12-23 with a copy of the program in `/opt/heather/bin` and of `lib` in
+Run on 2026-12-24 with a copy of the program in `/opt/heather/bin` and of `lib` in
 `/opt/heather/share/heather/lib`, away from the checkout. Only the paths are
 shortened, and `…` marks lines left out. `crates/k1-cli/tests/projects.rs` repeats
 it.
@@ -118,53 +120,64 @@ Created hello. Next:
 The program and its proof are in src/main.hthr.
 $ cd hello
 $ cat src/main.hthr
-import std::core;
-import std::num;
+import std::word;
+import std::tactic::bv_decide;
 
-// Adds up a list. Try it: heather run main::sum 10,20,12
-fn sum(xs: List<Nat>) → Nat {
+// What it means to add up a list. Like everything on u64, it wraps around at 2^64.
+fn total(xs: List<u64>) → u64 {
     match xs {
         Nil => 0,
-        Cons(x, rest) => x + sum(rest),
+        Cons(x, rest) => x + total(rest),
     }
+}
+
+// A loop that does it. Try it: heather run main::sum 10,20,12
+fn sum(xs: List<u64>) → u64 {
+    let mut so_far = 0;
+    for x in xs {
+        so_far := so_far + x;
+    }
+    so_far
 }
 
 // Both sides compute to 42.
-theorem sums_to_42(): sum([10, 20, 12]) = 42 { Refl() }
+theorem sums_to_42: sum([10, 20, 12]) = 42 { Refl() }
 
-// For all lists: adding up two lists, one after the other, gives the sum of
-// their sums. In the second case, `omega` uses the theorem on the shorter list.
-theorem sum_append(xs, ys: List<Nat>): sum(append(xs, ys)) = sum(xs) + sum(ys) {
-    match xs {
-        Nil => by omega,
-        Cons(x, rest) => by omega,
-    }
+// For all lists, the loop is right. What stays true from round to round is that
+// `so_far` and the total of the rest make up the total of the whole list.
+theorem sum_is_total(xs: List<u64>): sum(xs) = total(xs) {
+    have at_the_end: sum(xs) + total(Nil) = total(xs) :=
+        Loop::each_rule(sum::loop, Refl(), λ rest so_far => so_far + total(rest) = total(xs),
+            λ x rest so_far before => by bv_decide, xs, 0, by bv_decide);
+    by bv_decide
 }
 $ heather check
-hello: checked 3 declarations in 1 file, and 2886 in 43 files of the library (903.73 ms)
-cache: 0 hits, 44 misses
+hello: checked 4 declarations in 1 file, and 3499 in 73 files of the library (1070.59 ms)
+cache: 0 hits, 74 misses
 $ heather check
-hello: checked 3 declarations in 1 file, and 2886 in 43 files of the library (11.08 ms)
-cache: 44 hits, 0 misses
+hello: checked 4 declarations in 1 file, and 3499 in 73 files of the library (12.94 ms)
+cache: 74 hits, 0 misses
 $ heather run main::sum 10,20,12
+Checking the compiler, which is a part of the library, before its first use. This takes a minute or more, once.
 42
+$ heather run main::sum 1,2
+3
 ```
 
-Now a mistake in the function (`x + 1 + sum(rest)`), and after putting that right,
-one in the theorem (`= sum(xs)` instead of `= sum(xs) + sum(ys)`):
+Now a mistake in the loop (`so_far + x + 1`), and after putting that right,
+one in the theorem (`= total(xs) + 1`):
 
 ```text
 $ heather check
-src/main.hthr:13:48: error: `Refl()` proves an equality only when both sides compute to the same value
-theorem sums_to_42(): sum([10, 20, 12]) = 42 { Refl() }
-                                               ^^^^^^
+src/main.hthr:22:46: error: `Refl()` proves an equality only when both sides compute to the same value
+theorem sums_to_42: sum([10, 20, 12]) = 42 { Refl() }
+                                             ^^^^^^
  goal: sum([10, 20, 12]) == 42
- left: 45
-right: 42
 $ heather check
-src/main.hthr:19:16: error: omega: counterexample to sum(append(Nil, ys)) == sum(Nil) [sum(append(Nil, ys)) = 1]
-        Nil => by omega,
-               ^^^^^^^^
+src/main.hthr:30:5: error: bv_decide: the goal can be false
+    by bv_decide
+    ^^^^^^^^^^^^
+…
 ```
 
 With both repaired, from another folder of the project, and called from C:
@@ -172,9 +185,12 @@ With both repaired, from another folder of the project, and called from C:
 ```text
 $ cd src
 $ heather check
-hello: checked 3 declarations in 1 file, and 2886 in 43 files of the library (11.44 ms)
-cache: 44 hits, 0 misses
+hello: checked 4 declarations in 1 file, and 3499 in 73 files of the library (17.82 ms)
+cache: 74 hits, 0 misses
 $ heather build
+Compiling for x86-64 (x86-64-v1), which every 64-bit x86 processor since 2003 can run.
+Proved: the function in the object file does what the one in Heather says, for all arguments. The header isn't proved, and
+docs/trust-base.md lists what is assumed about the linker and the caller.
 wrote ~/hello/target/hello.o, ~/hello/target/hello.h (export sum)
 $ cd ..
 $ cat main.c
@@ -225,14 +241,15 @@ If it is somewhere else, set HEATHER_LIB_DIR to the folder that contains `std`.
 
 ## 4. What it can't do yet
 
-- **Few functions can be compiled.** `run` and `build` go through C. A function can
-  take and give `Nat`, `Bool` and `List<Nat>`. One that uses `*`, or most uses of
-  `decreases`, is refused with a message that says so
-  ([issue](../../issues/c-backend-multiplication-and-memory.md)). Checking has no
-  such limit.
-- **A function in `target/hello.o` has little memory.** If it recurses on a large
-  number it stops the program, where `heather run` gives it more memory and prints
-  a reason (same issue). A loop over a list, such as `sum`, isn't affected.
+- **Not every function can be compiled.** The compiler in the library takes machine
+  words, `Bool` and lists of words, and no calls or recursion yet. It says what
+  stands in the way. Checking has no such limit.
+- **A function on `Nat` goes through C** and needs a C compiler, and the output says
+  so. It can't use `*`, and has little memory in `target/hello.o`
+  ([issue](../../issues/c-backend-multiplication-and-memory.md)). This way
+  [will be removed](../../issues/no-c-in-the-build.md).
+- **`run` takes about three seconds**, nearly all of them for reading the proof that
+  the compiler is right ([issue](../../issues/native-compiler-imports-its-proof.md)).
 - **The version means little until there are releases.** It is `0.0.1` in every
   build today, and nothing compares the program with the library beside it.
 - **No release is made.** `scripts/package-release` and `scripts/warm-release-cache`
@@ -252,7 +269,7 @@ If it is somewhere else, set HEATHER_LIB_DIR to the folder that contains `std`.
 | `[package] version` | **Later**, with dependencies. Nothing reads it before that |
 | `heather-toolchain`, a second file with the version | **Not wanted.** Two places can disagree, and the old code had an error for that |
 | `^0.1`, `>=0.1, <0.2`, `--ignore-toolchain` | **Not wanted.** `0.1` says the first two, and editing the line replaces the option |
-| A shared cache for all projects, a warmed cache in the release, `cache status`, `cache prune` | **Not needed now.** They existed because a first check took minutes. It takes about a second. See decision 1 |
+| A shared cache for all projects, a warmed cache in the release, `cache status`, `cache prune` | **Back** for the library's modules, since the proofs of the compiler take a minute. See decision 1. A warmed cache in the release would save that minute too, once there are releases |
 | `ok (cache)` and `ok (stdlib cache)` | The `cache:` line gives hits and misses |
 | `verify`, a check without a cache | **Wanted, in a stronger form.** See decision 4 |
 | `test`, for a `tests` folder | **Not wanted.** `theorem sums_to_42` is a test, and `check` runs it |
@@ -262,7 +279,8 @@ If it is somewhere else, set HEATHER_LIB_DIR to the folder that contains `std`.
 
 ## 6. Decisions for Minus
 
-**1 to 3 are decided: Minus agreed to them as built on 2026-12-23.** They replace
+**1 to 3 are decided: Minus agreed to them as built on 2026-12-23**, and 1 has a
+new part since. They replace
 the decisions of 2026-12-18, because the reasons for those have changed. The others
 are open. Each one is built as recommended unless it says otherwise.
 
@@ -275,6 +293,15 @@ are open. Each one is built as recommended unless it says otherwise.
    Everything in `target` means you can delete a project and nothing is left behind.
    *Recommendation: keep it this way until many projects or a much larger library
    make the first check slow again.*
+
+   **Changed on 2026-12-24, and open again.** `heather run` and `heather build` now
+   use the compiler in the library, and checking its proofs takes 41 seconds on four
+   cores and 68 megabytes. In each project's `target/cache` that would be the first
+   thing that a new project does. So the library's modules are in `~/.cache/heather`,
+   and a project keeps only its own, so two `src/main.hthr` still don't meet. The price
+   is a folder that stays when all projects are gone, and that grows when the library
+   changes. *Recommendation: keep the two places.* This is question 25 of
+   [the compiler's design](../native/compiler-design.md#questions-about-object-files).
 2. **How a version is written.** You decided on exact versions and ranges, in
    `heather.toml` or `heather-toolchain`. I kept `"0.1.2"` and `"0.1"`, in
    `heather.toml` only. *Recommendation: keep it. `heather-toolchain` can return if

@@ -124,8 +124,9 @@ over imported ones.
 
 ## Calling a function from C
 
-`heather build` compiles functions to an object file with a C header.
-`sum.hthr` declares a list and adds up its numbers:
+`heather build` compiles functions to an object file with a C header. The
+compiler is written in Heather and proved correct, so the machine code does what
+the function says, for all arguments. `sum.hthr` adds up a list of `u64`:
 
 ```console
 $ mkdir -p target/first-steps
@@ -135,8 +136,10 @@ $ target/first-steps/sum
 sum = 42
 ```
 
-The [CLI guide](../../crates/k1-cli/README.md#building-a-c-callable-object)
-describes the types an exported function can use and what happens on overflow.
+The first time, Heather checks the compiler's own proofs. That takes a minute or
+so, and is kept in `~/.cache/heather` for all your projects. The
+[CLI guide](../../crates/k1-cli/README.md#building-a-c-callable-object) describes
+the types an exported function can use, and what can't be compiled yet.
 
 ## Formatting and editor support
 
@@ -170,23 +173,26 @@ $ heather run main::sum 10,20,12
 42
 ```
 
-`src/main.hthr` has a function that adds up a list, and a theorem about it for
+`src/main.hthr` has a loop that adds up a list, and a theorem that it is right for
 all lists. Change either one, and `heather check` shows whether they still agree.
 It finds the project from any folder in it, checks every file under `src`, and
-keeps what it checked, so the next check is quick. `heather watch` checks again
+keeps what it checked, so the next check is quick. `heather run` compiles the
+function to machine code and calls it, and needs no other compiler. `heather watch` checks again
 whenever you save. `heather init` makes a project of a folder you already have.
 
 `heather build` compiles the functions that `heather.toml` lists, for C:
 
 ```console
 $ heather build
-Nothing is proved about this object file: sum works with Nat, which has no code of its own yet, so it went through C.
+Compiling for x86-64 (x86-64-v1), which every 64-bit x86 processor since 2003 can run.
+Proved: the function in the object file does what the one in Heather says, for all arguments. The header isn't proved, and
+docs/trust-base.md lists what is assumed about the linker and the caller.
 wrote target/hello.o, target/hello.h (export sum)
 ```
 
-A function on machine words, such as `u64` and `List<u8>`, gets machine code that is
-proved to do what the function says. `Nat` has no such code yet, so this one goes through a
-C compiler, and nothing is proved about the result.
-
-A function can be proved correct and still be one that Heather can't compile yet,
-such as one that uses `*`. `heather build` and `heather run` say so.
+Machine code needs values that a processor has: words such as `u64` and `u8`,
+`Bool`, and lists of words. A function on `Nat`, which has numbers of any size,
+still goes through a C compiler. `run` and `build` say so when that happens, and
+nothing is proved about the result. A function can be proved correct and still be
+one that Heather can't compile yet, such as one that calls itself on the rest of a
+list. The message then says what stands in the way.

@@ -4,7 +4,7 @@
 //! it. The C header is the one output that no proof is about.
 use super::*;
 use heather_k1::{Decl, Fuel};
-use heather_k1_modules::{Build, Elaborated};
+use heather_k1_modules::{Build, Client, Elaborated};
 use heather_syntax_v2::{Ast, DeclId, Item, Surface, parse_file};
 
 /// What the compiler assumes about the processor.
@@ -16,107 +16,145 @@ const STEPS: u64 = 100_000_000;
 const QUESTIONS: &str = "the questions";
 const PROOF: &str = "the proof";
 
-/// The modules that the proof is written with.
-const LIBRARY: [&[&str]; 4] = [&["native", "native"], &["native", "forms"], &["native", "object", "exported"], &["native", "object", "outcome"]];
+/// The modules that the proof is written with. Only the last is just for object files.
+const LIBRARY: [&[&str]; 4] = [&["native", "native"], &["native", "forms"], &["native", "object", "outcome"], &["native", "object", "exported"]];
 
 /// A value that fits in a register, or a buffer of them.
 #[derive(Clone, Copy, PartialEq)]
-enum Type { Bit, Word(u32), Buffer(u32) }
+pub(crate) enum Type { Bit, Word(u32), Buffer(u32) }
 
 /// A parameter in the source, and what a call passes for it. Proofs have nothing.
-struct Param { name: String, text: String, passed: Vec<Type> }
+pub(crate) struct Param { name: String, pub text: String, pub passed: Vec<Type> }
 
 /// A function with its code.
-struct Compiled<'a> {
+pub(crate) struct Compiled<'a> {
     name: &'a str,
     /// Its whole name, such as `main::sum`.
     path: String,
     /// The first line of its source.
     signature: String,
-    params: Vec<Param>,
+    pub params: Vec<Param>,
     /// The ways to return, each with the constructor's name if there are several.
-    ways: Vec<(String, Vec<Type>)>,
+    pub ways: Vec<(String, Vec<Type>)>,
     /// The buffers that it changes.
     wrote: Vec<u8>,
-    code: Vec<u8>,
+    pub code: Vec<u8>,
+}
+
+/// What the kernel is asked about: the files of some functions, and the
+/// compiler in the library.
+struct Questions {
+    files: Vec<files::Source>,
+    /// The module of each function.
+    modules: Vec<String>,
+    /// The imports that a question starts with.
+    head: String,
+}
+
+impl Questions {
+    fn new(roots: &files::Roots, exports: &[Export<'_>], library: &[&[&str]], keep_proof: bool) -> Result<Self, String> {
+        let modules = library.iter()
+            .map(|module| roots.locate(module).ok_or_else(|| format!("there is no module `{}`{}", module.join("::"), roots.no_module(module))))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut entries: Vec<&Path> = exports.iter().map(|e| e.entry.as_path()).collect();
+        entries.sort();
+        entries.dedup();
+        let own = entries.len();
+        entries.extend(modules.iter().map(PathBuf::as_path));
+        let mut files = files::discover_all(&entries, roots.clone())?;
+        // The proof imports these, so each needs a name that can be written. A file
+        // outside the import root has none, and nothing else imports it.
+        let mut own_names = Vec::new();
+        for entry in &entries[..own] {
+            let path = entry.canonicalize().map_err(|e| format!("{}: {e}", entry.display()))?;
+            let at = files.iter().position(|f| f.path == path).ok_or("expected entry file")?;
+            if !files[at].name.split("::").all(valid) {
+                let name = format!("file{at}");
+                if files.iter().any(|f| f.name == name) { return Err(format!("{}: rename this file, so that a module can import it", entry.display())) }
+                if keep_proof { return Err(format!("{}: --proof needs a file inside the import root, so that the proof can import it", entry.display())) }
+                files[at].name = name;
+            }
+            own_names.push((path, files[at].name.clone()));
+        }
+        let module = |entry: &Path| -> Result<String, String> {
+            let path = entry.canonicalize().map_err(|e| format!("{}: {e}", entry.display()))?;
+            Ok(own_names.iter().find(|f| f.0 == path).ok_or("expected entry file")?.1.clone())
+        };
+        let modules = exports.iter().map(|e| module(&e.entry)).collect::<Result<Vec<_>, _>>()?;
+        let mut imports: Vec<_> = library.iter().map(|m| m.join("::")).collect();
+        for (_, name) in own_names { if !imports.contains(&name) { imports.push(name) } }
+        let head = format!("import native::native::{{ Native }};\n{}", imports.iter().map(|m| format!("import {m};\n")).collect::<String>());
+        imports.insert(0, "native::native".into());
+        files.push(files::Source { path: QUESTIONS.into(), text: head.clone(), name: QUESTIONS.into(), imports, library: false });
+        Ok(Self { files, modules, head })
+    }
+
+    /// Ask with the compiler and the functions at hand.
+    fn ask<T>(&self, workspace: &Workspace, answer: impl FnOnce(&Client<'_>) -> io::Result<T>) -> Result<T, String> {
+        // Most of these files are the proof that the compiler is right.
+        if heather_k1_modules::unchecked(workspace.caches(), &self.files) > 100 {
+            eprintln!("Checking the compiler, which is a part of the library, before its first use. This takes a minute or more, once.");
+        }
+        workspace.build(&self.files)?.with_client(QUESTIONS, answer).map_err(|e| e.to_string())
+    }
+
+    /// Let the kernel work out what the bytes of a function are.
+    fn compile<'a>(&self, client: &Client<'_>, export: &Export<'a>, module: &str) -> io::Result<Compiled<'a>> {
+        let refuse = |why: &str| io::Error::other((export.refuse)(&format!("cannot compile {}: {why}", export.name)));
+        let path = format!("{module}::{}", export.name);
+        let source = format!("{}namespace Trial {{\n    fn code → Native({path}) {{ by read }}\n    fn outcome → Nat {{ Native::outcome(code) }}\n}}\n", self.head);
+        let file = self.files.iter().find(|f| f.name == *module).unwrap();
+        let (signature, params) = source_of(&file.text, export.name).ok_or_else(|| refuse(&format!("{} has no `fn` of this name, and only a function has code", files::label(&file.path))))?;
+        let mut trial = client.elaborate(&source).map_err(|e| refuse(&e.to_string()))?;
+        // issues/native-reader-long-functions.md
+        if trial.body(0).is_some_and(|body| wire::encode(&[Decl::Def { univ_params: 0, ty: Node::Nat.expr(), body: body.clone(), reducible: true }]).is_err()) {
+            return Err(refuse("it is too long: what the reader makes of it is nested more deeply than a proof may be.\nSplit the function into shorter ones"))
+        }
+        let bytes = text(&mut trial, 1).map_err(|e| refuse(&e))?;
+        let (wrote, code) = match &bytes[..] {
+            [1, n, rest @ ..] => rest.split_at(*n as usize),
+            [0, why @ ..] => return Err(refuse(&String::from_utf8_lossy(why))),
+            _ => return Err(refuse("the compiler gave no answer")),
+        };
+        let shape = trial.body(0).and_then(|body| shape(&trial, body)).filter(|shape| shape.passed.len() == params.len())
+            .ok_or_else(|| refuse("it isn't clear what a call passes"))?;
+        let params = params.into_iter().zip(shape.passed).map(|((name, text), passed)| Param { name, text, passed }).collect();
+        Ok(Compiled { name: short(export.name), path, signature, params, ways: shape.ways, wrote: wrote.to_vec(), code: code.to_vec() })
+    }
+}
+
+/// The name without its namespaces.
+pub(super) fn short(name: &str) -> &str { name.rsplit("::").next().unwrap() }
+
+/// Compile one function, to call it. The proof isn't checked, so this is as
+/// much as the kernel's word that the compiler gives these bytes.
+pub(crate) fn one<'a>(workspace: &Workspace, roots: &files::Roots, export: &Export<'a>) -> Result<Compiled<'a>, String> {
+    let questions = Questions::new(roots, std::slice::from_ref(export), &LIBRARY[..3], false)?;
+    questions.ask(workspace, |client| questions.compile(client, export, &questions.modules[0]))
 }
 
 /// Compile the functions and check the proof about the file. Returns the
 /// object file, the header and the proof.
-pub(super) fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], names: &[&str], keep_proof: bool) -> Result<Output, String> {
-    let library = LIBRARY.iter()
-        .map(|module| roots.locate(module).ok_or_else(|| format!("there is no module `{}`{}", module.join("::"), roots.no_module(module))))
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut entries: Vec<&Path> = exports.iter().map(|e| e.entry.as_path()).collect();
-    entries.sort();
-    entries.dedup();
-    let own = entries.len();
-    entries.extend(library.iter().map(PathBuf::as_path));
-    let mut files = files::discover_all(&entries, roots.clone())?;
-    // The proof imports these, so each needs a name that can be written. A file
-    // outside the import root has none, and nothing else imports it.
-    let mut own_names = Vec::new();
-    for entry in &entries[..own] {
-        let path = entry.canonicalize().map_err(|e| format!("{}: {e}", entry.display()))?;
-        let at = files.iter().position(|f| f.path == path).ok_or("expected entry file")?;
-        if !files[at].name.split("::").all(valid) {
-            let name = format!("file{at}");
-            if files.iter().any(|f| f.name == name) { return Err(format!("{}: rename this file, so that a module can import it", entry.display())) }
-            if keep_proof { return Err(format!("{}: --proof needs a file inside the import root, so that the proof can import it", entry.display())) }
-            files[at].name = name;
-        }
-        own_names.push((path, files[at].name.clone()));
-    }
-    let module = |entry: &Path| -> Result<String, String> {
-        let path = entry.canonicalize().map_err(|e| format!("{}: {e}", entry.display()))?;
-        Ok(own_names.iter().find(|f| f.0 == path).ok_or("expected entry file")?.1.clone())
-    };
-    let mut imports = LIBRARY.map(|m| m.join("::")).to_vec();
-    for (_, name) in &own_names { if !imports.contains(name) { imports.push(name.clone()) } }
-    let modules = exports.iter().map(|e| module(&e.entry)).collect::<Result<Vec<_>, _>>()?;
-    let head = format!("import native::native::{{ Native }};\n{}", imports.iter().map(|m| format!("import {m};\n")).collect::<String>());
-    imports.insert(0, "native::native".into());
-
-    // First let the kernel work out what the bytes are.
-    files.push(files::Source { path: QUESTIONS.into(), text: head.clone(), name: QUESTIONS.into(), imports });
-    let built = workspace.build(&files)?;
-    let (functions, object) = built.with_client(QUESTIONS, |client| {
+pub(super) fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], keep_proof: bool) -> Result<Output, String> {
+    let mut questions = Questions::new(roots, exports, &LIBRARY, keep_proof)?;
+    let (functions, object) = questions.ask(workspace, |client| {
         let mut functions = Vec::new();
-        for ((export, module), &name) in exports.iter().zip(&modules).zip(names) {
-            let refuse = |why: &str| io::Error::other((export.refuse)(&format!("cannot compile {}: {why}", export.name)));
-            let path = format!("{module}::{}", export.name);
-            let source = format!("{head}namespace Trial {{\n    fn code → Native({path}) {{ by read }}\n    fn outcome → Nat {{ Native::outcome(code) }}\n}}\n");
-            let mut trial = client.elaborate(&source).map_err(|e| refuse(&e.to_string()))?;
-            // issues/native-reader-long-functions.md
-            if trial.body(0).is_some_and(|body| wire::encode(&[Decl::Def { univ_params: 0, ty: Node::Nat.expr(), body: body.clone(), reducible: true }]).is_err()) {
-                return Err(refuse("it is too long: what the reader makes of it is nested more deeply than a proof may be.\nSplit the function into shorter ones"))
-            }
-            let bytes = text(&mut trial, 1).map_err(|e| refuse(&e))?;
-            let (wrote, code) = match &bytes[..] {
-                [1, n, rest @ ..] => rest.split_at(*n as usize),
-                [0, why @ ..] => return Err(refuse(&String::from_utf8_lossy(why))),
-                _ => return Err(refuse("the compiler gave no answer")),
-            };
-            let file = files.iter().find(|f| f.name == *module).unwrap();
-            let (signature, params) = source_of(&file.text, export.name).ok_or_else(|| refuse("its source has no signature"))?;
-            let shape = trial.body(0).and_then(|body| shape(&trial, body)).ok_or_else(|| refuse("it has no C type"))?;
-            if shape.passed.len() != params.len() { return Err(refuse("it has no C type")) }
-            let params = params.into_iter().zip(shape.passed).map(|((name, text), passed)| Param { name, text, passed }).collect();
-            let compiled = Compiled { name, path, signature, params, ways: shape.ways, wrote: wrote.to_vec(), code: code.to_vec() };
-            compiled.result().map_err(refuse_text(&refuse))?;
+        for (export, module) in exports.iter().zip(&questions.modules) {
+            let compiled = questions.compile(client, export, module)?;
+            compiled.result().map_err(|why| io::Error::other((export.refuse)(&format!("cannot compile {}: {why}", export.name))))?;
             functions.push(compiled);
         }
-        let source = format!("{head}namespace Trial {{\n    fn outcome → Nat {{ Elf::file_outcome({}) }}\n}}\n", list(&functions));
+        let source = format!("{}namespace Trial {{\n    fn outcome → Nat {{ Elf::file_outcome({}) }}\n}}\n", questions.head, list(&functions));
         let object = text(&mut client.elaborate(&source)?, 0).map_err(io::Error::other)?;
         if object.is_empty() { return Err(io::Error::other("an object file can't hold these functions: their names or sizes don't fit")) }
         Ok((functions, object))
-    }).map_err(|e| e.to_string())?;
+    })?;
 
     // Then have it check that they are, and what follows from that.
-    let proof = proof(&head, &functions, &object);
-    let last = files.last_mut().unwrap();
+    let proof = proof(&questions.head, &functions, &object);
+    let last = questions.files.last_mut().unwrap();
     (last.path, last.name, last.text) = (PROOF.into(), PROOF.into(), proof.clone());
-    let checked: Build = workspace.build(&files).map_err(|e| {
+    let checked: Build = workspace.build(&questions.files).map_err(|e| {
         match functions.iter().zip(exports).find(|(f, _)| e.contains(&format!("theorem {}_code", f.name))) {
             Some((f, export)) if e.contains("ran out of steps") => (export.refuse)(&format!("cannot compile {}: {}", export.name, too_long(&format!("this one with {} bytes of code", f.code.len())))),
             _ => format!("the kernel doesn't accept the proof about this file, which is a mistake in Heather:\n{e}"),
@@ -133,8 +171,6 @@ pub(super) fn report(names: &[&str]) -> String {
     let these = if names.len() == 1 { "the function in the object file does what the one in Heather says" } else { "the functions in the object file do what the ones in Heather say" };
     format!("{TARGET}\nProved: {these}, for all arguments. The header isn't proved, and\ndocs/trust-base.md lists what is assumed about the linker and the caller.")
 }
-
-fn refuse_text<'a>(refuse: &'a dyn Fn(&str) -> io::Error) -> impl Fn(String) -> io::Error + 'a { move |why| refuse(&why) }
 
 fn too_long(what: &str) -> String {
     format!("the kernel has to run the compiler for the proof, and {what} takes more than the {} million steps that one proof may take.\nSplit the function into shorter ones", STEPS / 1_000_000)

@@ -38,7 +38,8 @@ In a project, checks every file in src, or only the ones you name.
   --root <dir>       Directory that `import a::b;` starts from (default: src of
                      the file's project, or the file's own directory)
   --cache <dir>      Keep checked modules here and reuse them (default: the
-                     project's target/cache)
+                     project's target/cache, and ~/.cache/heather for those of
+                     the library)
   --wire-out <file>  Also write the checked declarations (one input only)
   --timings          Print where the time went, the slowest modules and the
                      longest chain of imports
@@ -69,8 +70,12 @@ the --root directory. Press Ctrl-C to stop.",
         text: "heather run <module::function> [<argument>...]
        heather run <file.hthr>::<function> [<argument>...]
 
-Compiles the function with the C compiler and calls it. An argument is a
-number, true or false, or a list of numbers such as 10,20,12.
+Compiles the function and calls it. An argument is a number, true or false, or
+a list of numbers such as 10,20,12.
+
+A function on machine words, Bool and lists of words, such as u64 and List<u8>,
+gets the same machine code as from `heather build`. One on Nat goes through a C
+compiler, and the output says so.
 
   heather run main::sum 10,20,12",
     },
