@@ -247,6 +247,17 @@ impl Ground<'_, '_, '_> {
             let Some(proof) = self.evident(s, claim)? else { return Ok(None) };
             fit.insert(x, proof);
         }
+        // What only a proof in bars mentions, such as another proof.
+        for k in 0..self.rules[i].vars.len() {
+            let x = self.rules[i].vars[k];
+            if fit.contains_key(&x) { continue }
+            let N::Meta(m) = self.el.a.get(x) else { continue };
+            let claim = self.filled(self.el.a.meta_type(m), fit)?;
+            if !self.claims(claim)? { continue }
+            let claim = self.value(claim)?;
+            let Some(proof) = self.evident(s, claim)? else { return Ok(None) };
+            fit.insert(x, proof);
+        }
         let right = self.filled(right, fit)?;
         let (ty, proof) = (self.filled(self.rules[i].ty, fit)?, self.filled(self.rules[i].proof, fit)?);
         let (right, ty, proof) = if !levels.is_empty() {
@@ -358,6 +369,11 @@ impl Ground<'_, '_, '_> {
         if std::mem::discriminant(&p) != std::mem::discriminant(&t) { return Ok(false) }
         let (a, b): (Vec<_>, Vec<_>) = (p.children().collect(), t.children().collect());
         if a.is_empty() { return Ok(false) }
+        // Any proof fits. If it is a variable, the rule can use this one.
+        if let N::App(f, proof) = p && self.el.a.call_takes_bars(self.el.module, f) {
+            if self.rules[i].vars.contains(&proof) && self.el.a.is_closed(b[1]) { fit.entry(proof).or_insert(b[1]); }
+            return self.fits(i, f, b[0], fit)
+        }
         for (a, b) in a.into_iter().zip(b) { if !self.fits(i, a, b, fit)? { return Ok(false) } }
         Ok(true)
     }

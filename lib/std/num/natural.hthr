@@ -14,8 +14,9 @@
 //     (x + y).toNat() = (x.toNat() + y.toNat()) % N.limit
 //
 // Nobody wants to compute with remainders in a proof. `omega` knows that a sum is the ordinary
-// one if it is at most some number of the same kind, or if it `Fits`. That is enough for
-// `middle`, since the result is at most `hi`.
+// one if it is at most some number of the same kind. That is enough for `middle`, since the
+// result is at most `hi`. `Fits` helps too: on words `omega` reads it, and for an open `N` there
+// are the theorems `whole`, `fits_itself` and `fits_less` below.
 import self::nat;
 import self::facts;
 import self::operators;
@@ -43,15 +44,6 @@ class Natural<N: Type> extends Operator::Add<N>, Operator::Sub<N>, Operator::Mul
 // `Fits<u64>(n)` is `n < 2 ^ 64`, and `Fits<ℕ>(n)` always holds.
 fn Fits<N: Natural>(n: ℕ) → Sort { N.Fits(n) }
 
-// The first number that is too large: the limit, and without one a number above `n`. It is only for `omega`, which can
-// show that `n` is below something, and not that one of two claims holds.
-fn Natural::too_large(limit, n: ℕ) → ℕ {
-    match limit {
-        0 => Succ(n),
-        _ + 1 => limit,
-    }
-}
-
 namespace Natural<N: Natural> {
     // Numbers are compared as numbers in ℕ, and `xs[i]` is the element at that place.
     instance Operator::Order<N> {
@@ -63,22 +55,6 @@ namespace Natural<N: Natural> {
 
     // ## What `omega` knows
     theorem small_known: N.limit = 0 ∨ 256 <= N.limit { N.small }
-
-    theorem too_large_known(limit, n: ℕ): (limit = 0 ∧ Natural::too_large(limit, n) = n + 1) ∨ (0 < limit ∧ Natural::too_large(limit, n) = limit) {
-        match limit {
-            0 => Inl(⟨Refl(), by omega⟩),
-            _ + 1 => Inr(⟨by omega, Refl()⟩),
-        }
-    }
-
-    theorem fits_if(n: ℕ, h: n < Natural::too_large(N.limit, n)): N.Fits(n) {
-        (N.fits_is(n)).mpr(match too_large_known(N.limit, n) {
-            Inl(none) => Inl(none.left),
-            Inr(some) => Inr(by omega),
-        })
-    }
-
-    theorem fits_known(n: ℕ, h: N.Fits(n)): N.limit = 0 ∨ n < N.limit { (N.fits_is(n)).mp(h) }
 
     // What a remainder by the limit is.
     theorem unwrapped(n: ℕ): n % N.limit = n ∨ (0 < N.limit ∧ N.limit <= n) {
@@ -172,13 +148,26 @@ namespace Natural<N: Natural> {
             },
         }
     }
+
+    // ## What fits
+    // On words `omega` knows this by itself, and on ℕ the proof of `Fits<ℕ>(n)` is `()`.
+    theorem whole({ n: ℕ }, h: Fits<N>(n)): (N.of(n)).toNat() = n {
+        match (N.of_known(n), (N.fits_is(n)).mp(h)) {
+            (Inl(same), _) => same,
+            (Inr(high), Inl(none)) => by omega,
+            (Inr(high), Inr(low)) => by omega,
+        }
+    }
+
+    theorem fits_itself(x: N): Fits<N>(x.toNat()) { (N.fits_is(_)).mpr(N.limit_known(x)) }
+
+    theorem fits_less({ m, n: ℕ }, h: Fits<N>(n), le: m <= n): Fits<N>(m) {
+        (N.fits_is(m)).mpr(match (N.fits_is(n)).mp(h) {
+            Inl(none) => Inl(none),
+            Inr(low) => Inr(by omega),
+        })
+    }
 }
-
-register omega Natural::too_large_known;
-
-register omega Natural::fits_known;
-
-register omega Natural::fits_if;
 
 register omega Natural::small_known;
 

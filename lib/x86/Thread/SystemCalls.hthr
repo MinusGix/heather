@@ -220,11 +220,11 @@ namespace Linux {
 
     fn Opening::asks({ own: Rights }, { v: View }, { name: List<Byte> }, h: Opening(own, v, name)) → Asks(own, v) {
         have listed: service(v.gpr.rax) = Some(Service::open) := eq_subst_l(λ(x: Bits(64)) => service(x) = Some(Service::open), h.number, Refl());
-        have may: Rights::Reads(own, Range(start = v.gpr.rsi, size = 1 + List::length(Linux::name(v.mem, v.gpr.rsi, longest)))) := λ a at => {
+        have may: Rights::Reads(own, Range(start = v.gpr.rsi, size = few(longest, List::length(Linux::name(v.mem, v.gpr.rsi, longest))))) := λ a at => {
             have few := firsts_few(name, longest);
             have size: List::length(Linux::name(v.mem, v.gpr.rsi, longest)) = List::length(seen(name)) := map_eq(λ(t: List<Byte>) => List::length(t), _, _, Opening::shows(h));
             have all: List::length(name ++ [bv(0, 8)]) = List::length(name) + 1 := one_longer(name, _);
-            have at: Bits::toNat(a - v.gpr.rsi) < 1 + List::length(Linux::name(v.mem, v.gpr.rsi, longest)) := at;
+            have at: Bits::toNat(a - v.gpr.rsi) < 1 + List::length(Linux::name(v.mem, v.gpr.rsi, longest)) := (few_within(longest, _, _, at)).left;
             rw(size) in at;
             text_reads(_, _, h.there, a, below_all(at, few, all))
         };
@@ -241,6 +241,60 @@ namespace Linux {
         have folder: Fills::word(v.gpr, Gpr::rdi) = Linux::here := h.folder;
         have how: Fills::word(v.gpr, Gpr::rdx) = to_read := h.how;
         have shows: Linux::name(v.mem, Fills::word(v.gpr, Gpr::rsi), longest) = seen(name) := Opening::shows(h);
+        rw(request, asked, number, one_look, folder, how, Look::text, shows);
+        opened(_, _, _, _, _)
+    }
+
+    // The name is at the beginning of a page, and the page has as many bytes as Linux looks at.
+    record OpeningPage(own: Rights, v: View, page: List<Byte>) {
+        here: SysCall::Here(own, v),
+        number: v.gpr.rax = bv(257, 64),
+        folder: v.gpr.rdi = Linux::here,
+        how: v.gpr.rdx = to_read,
+        there: Text(own, v.mem, v.gpr.rsi, page),
+        long: longest <= List::length(page),
+    }
+
+    theorem zero_or_not(b: Byte, rest: List<Byte>): (if beq(b, bv(0, 8)) { Nil } else { Cons(b, rest) }) = (if BitVec::toNat(b) = 0 { Nil } else { Cons(b, rest) }) {
+        match is: beq(b, bv(0, 8)) {
+            true => {
+                have zero: BitVec::toNat(b) = 0 := same_sound(_, _, is);
+                rw(zero);
+                Refl()
+            },
+            false => if zero: BitVec::toNat(b) = 0 {
+                have it: b = bv(0, 8) := BitVec::toNat_inj(b, bv(0, 8), zero);
+                have yes: beq(b, bv(0, 8)) = true := eq_subst_r(λ(b: Byte) => beq(b, bv(0, 8)) = true, it.symm, Refl());
+                impossible_ft(is.trans(yes))
+            } else { Refl() }
+        }
+    }
+
+    theorem page_name({ own: Rights }, { mem: Bytewise }, page: List<Byte>, start: Linear, most: Nat, there: Text(own, mem, start, page), long: most <= List::length(page)): name(mem, start, most) = before_zero(page, most) {
+        match most generalizing (page, start, there, long) {
+            Zero => Refl(),
+            Succ(most) with (later) => match page generalizing (there, long) {
+                Nil => false_elim(by omega),
+                Cons(b, page) => {
+                    have more: name(mem, start + bv(1, 64), most) = before_zero(page, most) := later(page, start + bv(1, 64), there.snd, by omega);
+                    rw(name, there.fst.snd, more);
+                    zero_or_not(b, before_zero(page, most))
+                }
+            }
+        }
+    }
+
+    fn OpeningPage::asks({ own: Rights }, { v: View }, { page: List<Byte> }, h: OpeningPage(own, v, page)) → Asks(own, v) {
+        have listed: service(v.gpr.rax) = Some(Service::open) := eq_subst_l(λ(x: Bits(64)) => service(x) = Some(Service::open), h.number, Refl());
+        have may: Rights::Reads(own, Range(start = v.gpr.rsi, size = few(longest, List::length(Linux::name(v.mem, v.gpr.rsi, longest))))) := λ a at => text_reads(_, _, h.there, a, lt_of_lt_of_le(_, _, _, (few_within(longest, _, _, at)).right, h.long));
+        Asks(here = h.here, known = Known(call = Service::open, listed = listed, room = λ _ none => impossible_ft(none), meant = ()), texts = (may, ()))
+    }
+
+    theorem OpeningPage::is({ own: Rights }, { v: View }, { page: List<Byte> }, h: OpeningPage(own, v, page)): request(v) = Request::open(name_in(page)) {
+        have number: Fills::word(v.gpr, Gpr::rax) = bv(257, 64) := h.number;
+        have folder: Fills::word(v.gpr, Gpr::rdi) = Linux::here := h.folder;
+        have how: Fills::word(v.gpr, Gpr::rdx) = to_read := h.how;
+        have shows: Linux::name(v.mem, Fills::word(v.gpr, Gpr::rsi), longest) = name_in(page) := page_name(page, v.gpr.rsi, longest, h.there, h.long);
         rw(request, asked, number, one_look, folder, how, Look::text, shows);
         opened(_, _, _, _, _)
     }

@@ -91,7 +91,7 @@ theorem give_round_right(h: Growing, ps: List<Piece>, held: Held(h.space.words, 
             have ⟨same, up⟩ := so_far;
             rw(same);
             have inside: i.toNat() < len(ps) := eq_subst_r(λ(m: Nat) => i.toNat() < m, size, low);
-            let p := list_at(ps, i.toNat(), inside);
+            let p := at(ps, i.toNat(), inside);
             have at: nth(ps, i.toNat()) = Some(p) := at_nth(ps, i.toNat(), inside);
             let j := k - 1 - i;
             let r := held.reads(h, ps, i.toNat(), p, at, j, from_newest(low, size));

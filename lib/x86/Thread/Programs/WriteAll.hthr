@@ -87,7 +87,7 @@ namespace WriteAll {
     // If it still has to write `r`, and these are the answers that are left, it owes the calls for that.
     fn Owes(answers: About → List<Linux::Reply>, o: World, left: List<Linux::Reply>, r: List<Byte>) → Sort { World::Owes(plan, answers, o, World::to_output(SendAll::calls(bv(1, 64), left, r))) }
 
-    theorem owes_all(answers: About → List<Linux::Reply>): Owes(answers, World::start(answers), answers(About::output), text) { eq_subst_r(λ(left: List<Linux::Request>) => World::Owes(plan, answers, World::start(answers), World::to_output(left)), SendAll::asks(bv(1, 64), answers(About::output), text, Nil), World::Owes::begins(plan, answers)) }
+    theorem owes_all(answers: About → List<Linux::Reply>): Owes(answers, World::start(About::apart, answers), answers(About::output), text) { eq_subst_r(λ(left: List<Linux::Request>) => World::Owes(plan, answers, World::start(About::apart, answers), World::to_output(left)), SendAll::asks(bv(1, 64), answers(About::output), text, Nil), World::Owes::begins(plan, answers)) }
 
     // `r` is left to be written, and there is some. `start` and `size` say where it is.
     record Left(own: Rights, r: List<Byte>, to: Bits(64), start: Linear, size: Bits(64), mem: Bytewise) {
@@ -208,9 +208,9 @@ namespace WriteAll {
     }
 
     // From a SYSCALL on, whatever the answers are.
-    theorem round({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), answers: About → List<Linux::Reply>, left: List<Linux::Reply>, o: World, numbers: o.numbers = Numbers::start, is: (o.thing(About::output)).answers = left, r: List<Byte>, owes: Owes(answers, o, left, r), w: View, a: Asking(own, base, r, w)): Proceeds(Rights::using(own, features), λ _ _ => Empty, λ o => World::Within(plan, answers, World::all_asked(o)), o, w) {
+    theorem round({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), answers: About → List<Linux::Reply>, left: List<Linux::Reply>, o: World, numbers: o.numbers = Numbers::start(About::apart), is: (o.thing(About::output)).answers = left, r: List<Byte>, owes: Owes(answers, o, left, r), w: View, a: Asking(own, base, r, w)): Proceeds(Rights::using(own, features), λ _ _ => Empty, λ o => World::Within(plan, answers, World::all_asked(o)), o, w) {
         have writing: (r: List<Byte>, w: View) → Asking(own, base, r, w) → Linux::Writing(Rights::using(own, features), w, bv(1, 64), r) := λ r w a => Linux::Writing(here = call_at(p, w, Inl(a.rip)), number = a.rax, file = a.left.output, size = a.left.sized.trans(SendAll::len_is(r)), text = a.left.there);
-        have about: (o: World) → (o.numbers = Numbers::start) → (r: List<Byte>) → (o.numbers.about(Linux::Request::write(bv(1, 64), r)) = About::output) := λ o same r => map_eq(λ(n: Numbers) => n.about(Linux::Request::write(bv(1, 64), r)), _, _, same);
+        have about: (o: World) → (o.numbers = Numbers::start(About::apart)) → (r: List<Byte>) → (o.numbers.about(Linux::Request::write(bv(1, 64), r)) = About::output) := λ o same r => map_eq(λ(n: Numbers) => n.about(Linux::Request::write(bv(1, 64), r)), _, _, same);
         match left generalizing (o, numbers, is, r, owes, w, a) {
             Nil => Proceeds::writes(writing(r, w, a), about(o, numbers, r), λ _ => writes_next(answers, o, r, owes, a.left.some), λ _ _ some _ => false_elim(nil_cons(Eq::trans(is, some)))),
             Cons(answer, left) with (later) => Proceeds::writes(writing(r, w, a), about(o, numbers, r), λ none => false_elim(nil_cons(Eq::trans(none, is))), λ x _ got u => {
@@ -246,7 +246,7 @@ namespace WriteAll {
     theorem on_machine({ n: Nat }, { cfg: Config(n) }, { command: Command }, hello: Process(n, cfg, program, command), { calls: History }, { u: Nat }, did: hello.Did(calls, u)): hello.Next(World::Planned(plan), calls, u) {
         hello.follows_plan(Refl(), plan, λ stack v begins answers => {
             let own := program.rights(stack);
-            let start := World::start(answers);
+            let start := World::start(About::apart, answers);
             have p: Program(Rights::using(own, features), v.rip, code) := begins.code(Refl(), code, right, text, Inl(Refl()));
             Proceeds::runs(start, v, Asking(own, v.rip, text), first(p, v, Refl(), begins.after_code(Refl(), code, text, Inl(Refl()))), round(p, answers, answers(About::output), start, Refl(), Refl(), text, owes_all(answers)))
         }, did)

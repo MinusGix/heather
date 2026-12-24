@@ -27,7 +27,11 @@ impl Rng {
 
 struct Both { small: Env, fast: Arena }
 impl Both {
-    fn new() -> Self { Both { small: Env::default(), fast: Arena::new(true) } }
+    fn new() -> Self {
+        let mut fast = Arena::new(true);
+        fast.doubts = Some(0);
+        Both { small: Env::default(), fast }
+    }
     /// Whether both take the declaration, or `None` if one hits a limit.
     #[track_caller]
     fn add(&mut self, d: &Decl) -> Option<Range<u32>> {

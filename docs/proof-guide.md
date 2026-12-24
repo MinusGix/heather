@@ -161,7 +161,7 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
     text around it doesn't say what it is.
   - `?3` is something the elaborator still has to find.
 - `match` on an argument is induction. Call the theorem on the smaller value. A part
-  of a part is smaller too: `Cons(a, Cons(b, rest))` may recurse on `rest`.
+  of a part is smaller too: `[a, b, ..rest]` may recurse on `rest`.
 - In an arm of `match x { … }`, `x` is what the arm says it is, in the goal and in everything in scope
   that mentions it. With `h: 0 < n`, the first arm of `match n { 0 => …, k + 1 => … }` has `h: 0 < 0`.
   `match f(n) { true => …, false => … }` does the same for `f(n)`, as far as it is written that way. Four
@@ -243,6 +243,11 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   `_` for one argument. If two hypotheses say different things and the choice shows later, it is
   an error that names both. A function takes the oldest proof of a statement, and wants the
   proof of an `∃` written. Data is never searched for.
+- `∥P∥` is `P` with its proof hidden: any two proofs of it are the same. A function that needs a proof takes it in
+  this form, as in `entry(k: ℕ, inside: ∥k < n∥)`. Then `entry(k, p)` and `entry(k, q)` are one term, for a
+  statement and for every tactic, and `rw` with `i = j` takes the proof along. A proof `h: k < n` can be given as it
+  is. `omega` and `ground` read `∥k < n∥` and prove it, and it does where `k < n` is wanted, since that can be tested.
+  Goals show such a proof as `_`. Take it in bars in a theorem about `entry(k, h)` too: then `_` finds it at each use.
 - `theorem f(n, d: Nat, pos: 0 < d := by omega)` runs `omega` at each call that leaves
   `pos` out, if nothing in scope proves it.
 - `class Order<A: Setoid> { … }` is a class that needs another one. `<K: Order>`
@@ -446,7 +451,7 @@ fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= len(xs)) → u64 {
 - `+ - * / %`, `-x`, `& | ⊕`, `<<`, `>>` and the comparisons work on words, without signs. `x + y` *is*
   `BitVec::add(x, y)`, so theorems about one are about the other. Arithmetic wraps, `x / 0` is the largest word, and
   `x % 0` is `x`. The count of a shift can be a number or a word.
-- **A number takes the type that is expected**, also inside `Some(0)`, `Cons(1, xs)` or `[1, 2]`. In `x + 1` it is the
+- **A number takes the type that is expected**, also inside `Some(0)`, `[1, ..xs]` or `[1, 2]`. In `x + 1` it is the
   type of `x`. After `let mut i = 0`, the first use of `i` that needs another type decides. With nothing to tell, it
   is a `Nat`. A number that doesn't fit is an error, and never cut off. In a call inside another generic call, write the
   type, as in `f(g((1: u8)))` ([issue](../issues/number-in-a-nested-generic-call-k1.md)).
@@ -454,8 +459,8 @@ fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= len(xs)) → u64 {
 - **`xs[i]`** takes a number or a word, reads, and with `xs[i] := v;` writes. `omega` finds that `i` is in range from
   the tests around it and the hypotheses. If it can't, the error shows values for which it isn't: `counterexample to
   i.toNat() < len(xs)`. In `a && xs[i] == 0`, the second part knows that `a` holds.
-  If a hypothesis `h` says exactly that `i` is in range, `h` is the proof, so `xs[i]` is `at(xs, i, h)`. Of several,
-  the first counts. An argument with `:= by omega` that a call leaves out is found in the same way.
+  Which proof it finds makes no difference: `xs[i]` in a program and `xs[i]` in a theorem about it are one term. Any
+  function has this if it takes its proof in bars, as `at(xs, i, h: ∥i < len(xs)∥)` does.
 - `omega` knows how words count: that `i < n` keeps `i + 1` from wrapping, what `/`, `%`, `&` and shifts bound, and that
   words with the same number are equal. It also uses what you proved before with `have h: i.toNat() < len(xs) := …;`.
 - `for i in n` counts from 0 to a number or a word. In the body it knows `i < n`. `for x in xs` goes over a list,

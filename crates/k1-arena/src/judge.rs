@@ -84,8 +84,11 @@ impl Checker<'_> {
         self.f.tick()?;
         let n = self.db.node(e);
         let cache = n.tag.arity() > 0;
-        let key = (e, if n.loose_bvars == 0 { self.vm.root(0) } else { self.vm.env() });
-        if cache && let Some(&t) = self.vm.inferred.get(&key) { return Ok(t); }
+        let key = (e, if n.loose_bvars == 0 { self.vm.root(0) } else { self.vm.env_from(n.innermost())? });
+        if cache && let Some(&t) = self.vm.inferred.get(&key) {
+            if self.db.doubts.is_some() { self.recheck(e, t); }
+            return Ok(t);
+        }
         self.f.enter()?;
         let t = self.infer_node(n)?;
         self.f.leave();
@@ -93,7 +96,7 @@ impl Checker<'_> {
         Ok(t)
     }
 
-    fn infer_node(&mut self, n: Node) -> Result<T> {
+    pub(super) fn infer_node(&mut self, n: Node) -> Result<T> {
         let [a, b, c, d] = n.operands.map(E);
         let env = self.vm.env();
         Ok(match n.tag {

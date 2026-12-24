@@ -260,7 +260,7 @@ theorem any_round_right(h: Growing, ps: List<Piece>, holds: Has_pieces(h, ps), n
             have ⟨alike, refuse⟩ := so_far;
             have inside: i.toNat() < len(ps) := eq_subst_r(λ(m: Nat) => i.toNat() < m, size, low);
             have held := alike.held(holds.some(i.toNat(), inside));
-            have at: nth(ps, i.toNat()) = Some(list_at(ps, i.toNat(), inside)) := at_nth(ps, i.toNat(), inside);
+            have at: nth(ps, i.toNat()) = Some(at(ps, i.toNat(), inside)) := at_nth(ps, i.toNat(), inside);
             have says := g.take_in_right(ps, held, i.toNat(), k - 1 - i, _, at, from_newest(low, size), n);
             rw(any_round, any_next);
             match did: (Growing::take_in(g, k - 1 - i, n)).fst {

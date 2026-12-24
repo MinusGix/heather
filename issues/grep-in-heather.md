@@ -1,0 +1,42 @@
+---
+title: A grep in Heather that can stand beside ripgrep
+status: open
+labels: [native, compiler, library, perf]
+area: heather-in-heather
+milestone: [native-compiler]
+created: 2026-12-24
+updated: 2026-12-24
+---
+
+Minus, 2026-12-24: "Small grep would be good though I'd target more full ripgrep, we can get regex working efficiently, use it as a strong target for making things fast and elegant."
+
+The first larger program. It needs nearly everything that is being built: arguments, files, errors as `Result`, memory that grows, tables, vector registers, and later directories and threads. And it has a program to be compared with, `rg`, with `rg -j1` until step 5.
+
+## What is proved about it
+
+[examples/compiler-sketch/grep.hthr](../examples/compiler-sketch/grep.hthr) has the slow and plain `grep(r, text)`, with both directions: what is printed is a line of the text with the pattern in it (`printed_has_it`), and no such line is left out (`nothing_is_missed`). The fast program prints the same lines as this one. Each step below only has to show that.
+
+## What there is
+
+| | |
+| --- | --- |
+| Patterns and what they mean | `lib/std/text/regex`: `Denotes`, derivatives, `Dfa`, a table that is checked against the pattern (`RegexTable::check`), the longest match, UTF-8. On lists of ℕ, and proved |
+| A search for one byte in vector registers | `bench/programs/find_in_lanes`: 0.06 cycles a byte, proved to be the plain loop |
+| The loop of an automaton | `bench/programs/automaton`: as fast as gcc's, about 7 cycles a byte. Its table comes from C, and no theorem says which pattern it is for |
+| The compiler before K1 | had matchers with proofs, `lib/std/text/regex/matcher.hthr` and `native.hthr` in `legacy-final-2026-12`, with `docs/native/regex-benchmarks.md` against RE2 |
+
+**Missing in patterns:** `.`, `^`, `$`, `\d`, `\w`, `\b`, `[^a]`, `{2,5}`, and `-i`. A `.` stands for itself today.
+
+## Steps
+
+1. **A word in a file:** `hgrep WORD FILE`. The first byte (or the rarest) by vector registers, then a comparison. No memory that grows is needed. After `cat`.
+2. **A pattern:** parsed when the program runs, made into a table of bytes, and walked. The table needs memory that grows. One theorem joins the walk on words to `Regex::Denotes`.
+3. **Fast:** search for a word that every match has with vector registers, and start the automaton only there. Several words at once. Rows of the table are only made when they are reached, since a pattern can have very many.
+4. **Many files:** directories, `.gitignore`, line numbers, colours, files that aren't text.
+5. **Several threads,** a file for each. This waits for threads in the language.
+
+What had to be written otherwise than one wanted, goes on a list as in [what-would-help.md](../bench/what-would-help.md), and the compiler gets better instead of the program worse.
+
+## Done when
+
+`hgrep` searches Heather's own repository with the patterns that people use, prints what `rg` prints, takes at most twice as long, and the theorem about the lines is for the bytes of the program.
