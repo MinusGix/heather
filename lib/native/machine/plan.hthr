@@ -42,14 +42,6 @@ namespace Native {
         count
     }
 
-    // The processor extends 32-bit constants with their sign.
-    fn short(size: Size, c: Bits(64)) → Bool {
-        match size {
-            b64 => BitVec::eq_bit(Bits::sext(64, Bits::zext(32, c)), c),
-            _ => true
-        }
-    }
-
     fn given_or_reg(size: Size, a: Arg) → Want {
         match a {
             at_(_) => Want::given,
@@ -59,7 +51,10 @@ namespace Native {
 
     fn op_wants(o: WordOp) → List<Want> {
         match o {
-            alu(_, size, _, y) => [Want::own, given_or_reg(size, y)],
+            alu(o, size, _, y) => match far_sum(o, size, y) {
+                None => [Want::own, given_or_reg(size, y)],
+                Some(_) => [Want::in_reg, Want::given]
+            },
             times(_, _, _) => [Want::own, Want::anywhere],
             scan(_, _, _) => [Want::own, Want::anywhere],
             flip_bits(_, _) => [Want::own],
@@ -324,6 +319,21 @@ namespace Native {
         }
     }
 
+    fn first_place(xs: List<Arg>) → List<Nat> {
+        match xs {
+            Cons(at_(p), _) => [p],
+            _ => Nil
+        }
+    }
+
+    // The place that is hoped for, and then the one of the first operand.
+    fn good_places(hint: Option<Nat>, xs: List<Arg>) → List<Nat> {
+        match hint {
+            None => first_place(xs),
+            Some(p) => Cons(p, first_place(xs))
+        }
+    }
+
     // `later` are the words that are needed after the operation.
     fn ready(up: Nat, o: WordOp, hs: Know(), later: Needs(), hint: Option<Nat>) → Ready {
         let ws := op_wants(o);
@@ -346,7 +356,9 @@ namespace Native {
                 }
             }
         }, {
-            let r := some_register(up, s.hs, later, Nil, hint);
+            // In place of the first operand, if it isn't needed any more and no place is better.
+            let good := λ(p: Nat) => and_then(is_reg(p), free(s.hs, later, p));
+            let r := some_register(up, s.hs, later, Nil, find_first(good_places(hint, s.xs), good));
             Ready::mk(append(start, r.cs), s.xs, r.at_, r.hs)
         })
     }
@@ -386,9 +398,8 @@ namespace Native {
         }
     }
 
-    // The number goes to register 0, and what it is divided by stays out of registers 0
-    // and 2.
-    fn ready_to_divide(up: Nat, x, y: Arg, hs: Know(), later: Needs()) → Ready {
+    // One operand goes to register 0, and the other one stays out of registers 0 and 2.
+    fn ready_to_pair(up: Nat, x, y: Arg, hs: Know(), later: Needs()) → Ready {
         let needs := arg_needs([x, y], later);
         let by_ := match find_first(places(hs, y), λ p => Bool::not(within(p, [0, 2]))) {
             Some(p) => Moved::mk(Nil, hs, p),
@@ -709,7 +720,7 @@ namespace Native {
                 def(_, o) => op_args(o),
                 moves(ms) => map(ms, λ m => m.snd),
                 store(_, a, v) => Cons(v, at_args(a)),
-                divide(_, _, _, _, x, y) => [x, y]
+                pair(_, _, _, x, y) => [x, y]
             }
         }
     }
@@ -835,12 +846,12 @@ namespace Native {
                                 })
                             })
                         },
-                        divide(rest, _, _, d, x, y) => {
+                        pair(_, rest, d, x, y) => {
                             let later := without(r.needs, d);
                             before(r, arg_needs([x, y], later), 2, λ ends => {
                                 let m := r.given_(ends);
                                 Made_::mk(λ k => or_else(m.hints(k), way(owns(x, k), Some(0), None)), λ hs => {
-                                    let z := ready_to_divide(up, x, y, hs, later);
+                                    let z := ready_to_pair(up, x, y, hs, later);
                                     Plan::run(z.cs, z.xs, 0, m.plan(only(Cons((way(rest, 2, 0), Arg::at_(d)), renewed(dropped(z.hs, way(rest, 0, 2)), d, way(rest, 2, 0))), r.needs)))
                                 })
                             })

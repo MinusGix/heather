@@ -30,7 +30,7 @@ impl Arena {
                 Fst(p) | Snd(p) => p,
                 _ => return Ok(false),
             };
-            if self.alike_with_universes(x, value)? { return Ok(true) }
+            if self.alike(x, value)? { return Ok(true) }
         }
     }
 }

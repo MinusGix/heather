@@ -2,6 +2,7 @@
 // value, what an operation's result is like, and other ways to compute it.
 // docs/native/compiler-design.md, section 9, explains them.
 import std::core;
+import std::core::bool::{ impossible_ft };
 import std::core::loop;
 import std::num::nat;
 import native::table;
@@ -18,6 +19,21 @@ namespace Native {
             match known {
                 None => Unit,
                 Some(w) => v == w
+            }
+        }
+
+        // Whether it is known to be true.
+        fn is_true(b: Option<Bool>) → Bool {
+            match b {
+                None => false,
+                Some(b) => b
+            }
+        }
+
+        theorem is_true_right(o: Option<Bool>, b: Bool): is_true(o) == true → Agrees(o, b) → b == true {
+            match o {
+                None => |q, _| impossible_ft(q),
+                Some(_) => |q, a| chain(a, q)
             }
         }
 
@@ -57,14 +73,16 @@ namespace Native {
 
         // What an operation's result is like, given what its arguments are like, and
         // what its arguments are like, given what its result is like. Also whether the
-        // arguments are such that the operation is allowed.
+        // arguments are such that the operation is allowed, and what they are like, given that it is.
         record Derivation(p: Property) {
             result: (o: Op) → Each(p, takes(o)) → p.About(gives(o)),
             result_right: (o: Op) → (k: Each(p, takes(o))) → (v: Vals(takes(o))) → EachIs(p, takes(o), k, v) → Fine(o)(v) → p.Is(gives(o), result(o, k), compute(o)(v)),
             tells: (o: Op) → Each(p, takes(o)) → p.About(gives(o)) → Each(p, takes(o)),
             tells_right: (o: Op) → (k: Each(p, takes(o))) → (r: p.About(gives(o))) → (v: Vals(takes(o))) → EachIs(p, takes(o), k, v) → p.Is(gives(o), r, compute(o)(v)) → EachIs(p, takes(o), tells(o, k, r), v),
             allows: (o: Op) → Each(p, takes(o)) → Bool,
-            allows_right: (o: Op) → (k: Each(p, takes(o))) → (v: Vals(takes(o))) → EachIs(p, takes(o), k, v) → allows(o, k) == true → Fine(o)(v)
+            allows_right: (o: Op) → (k: Each(p, takes(o))) → (v: Vals(takes(o))) → EachIs(p, takes(o), k, v) → allows(o, k) == true → Fine(o)(v),
+            needs: (o: Op) → Each(p, takes(o)) → Each(p, takes(o)),
+            needs_right: (o: Op) → (k: Each(p, takes(o))) → (v: Vals(takes(o))) → EachIs(p, takes(o), k, v) → Fine(o)(v) → EachIs(p, takes(o), needs(o, k), v)
         }
 
         // ## Rules

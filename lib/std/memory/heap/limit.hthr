@@ -1,0 +1,146 @@
+// When the heap over a given region refuses: only if the requests need more pages than are free.
+import std::word;
+import std::num;
+import std::memory::lists;
+import self::bits;
+import self::sums;
+import self::sizes;
+import self::table;
+import self::blocks;
+import self::numbers;
+import self::pages;
+import self::right;
+import self::setup;
+import self::contract;
+import self::state;
+import self::needs;
+
+theorem same_blocks({ live, after: Blocks() }, same: ∀ b: Nat, after(b) = live(b), count, first: Nat): free_pages(count, first, after) = free_pages(count, first, live) ∧ (∀ c: Nat, free_of(count, after, c) = free_of(count, live, c)) {
+    have at: (∀ p: Nat, kind(after, p) = kind(live, p) ∧ (∀ c: Nat, places(after, c, p) = places(live, c, p))) := λ p => same_page(live, after, p, λ x _ => same(x));
+    ⟨
+        sum_same(count, _, _, λ p _ => cong(λ(o: Option<Nat>) => one(leb(first, p) && o.is_none()), _, _, (at(p)).left)),
+        λ c => sum_same(count, _, _, λ p _ => places_same(c, p, (at(p)).left, (at(p)).right))
+        ⟩
+}
+
+theorem word_again(n: Nat, m: u64, is: n = m.toNat()): as_word(n) = m { trans(_, _, _, cong(as_word, _, _, is), BitVec::ofNat_toNat(m)) }
+
+namespace State({ count: u64 }) {
+    // The pages that nobody has.
+    fn free(s: State(count)) → Nat { free_pages(count.toNat(), table_pages(count.toNat()), s.live) }
+
+    // The blocks of class `c` that can be had without a new page.
+    fn spare(s: State(count), c: Nat) → Nat { free_of(count.toNat(), s.live, c) }
+
+    // Too little for `log`: it asks for more than a page at once, or for more pages than are free.
+    fn Little(s: State(count), log: List<Ask>) → Sort { large(log) = true ∨ s.free() < new_pages(s.spare, log) }
+
+    theorem gave_tally(s: State(count), { s0: State(count) }, { log: List<Ask> }, t: Tally(count.toNat(), table_pages(count.toNat()), s0.live, log, s.live), b: Nat, old: List<u64>, had: s.block(b) = Some(old)): Tally(count.toNat(), table_pages(count.toNat()), s0.live, Cons(Ask::gave(len(old)), log), (s.give(b, len(old))).live) {
+        have ⟨m, here, long⟩ := s.size_of_block(b, old, had);
+        have there: s.live((as_word(b)).toNat()) = Some(m) := trans(_, _, _, cong(s.live, _, _, s.place_word(b, m, here)), here);
+        have a: Added(count.toNat(), table_pages(count.toNat()), with (s.live, (as_word(b)).toNat(), None), s.live, (as_word(b)).toNat(), as_word(len(old))) := eq_subst_l(Added(count.toNat(), table_pages(count.toNat()), with (s.live, (as_word(b)).toNat(), None), s.live, (as_word(b)).toNat()), word_again(len(old), m, long), Added::given(s.right.lie, _, m, there));
+        have after: Tally(count.toNat(), table_pages(count.toNat()), s0.live, Cons(Ask::gave(len(old)), log), with (s.live, (as_word(b)).toNat(), None)) := t.gave(len(old), a);
+        eq_subst_l(λ(n: Nat) => Tally(count.toNat(), table_pages(count.toNat()), s0.live, Cons(Ask::gave(len(old)), log), (s.give(b, n)).live), long, s.given_is(b, m, λ after => Tally(count.toNat(), table_pages(count.toNat()), s0.live, Cons(Ask::gave(len(old)), log), after.live), λ _ => after, s.live(b), Refl(), here))
+    }
+
+    theorem wrote_tally(s: State(count), { s0: State(count) }, { log: List<Ask> }, t: Tally(count.toNat(), table_pages(count.toNat()), s0.live, log, s.live), b: Nat, old, xs: List<u64>, had: s.block(b) = Some(old), long: len(xs) = len(old)): Tally(count.toNat(), table_pages(count.toNat()), s0.live, log, (s.store(b, xs)).live) {
+        have ⟨m, here, size⟩ := s.size_of_block(b, old, had);
+        s.storing_is(b, xs, m, trans(_, _, _, long, size), λ after => Tally(count.toNat(), table_pages(count.toNat()), s0.live, log, after.live), λ _ _ => t, s.live(b), Refl(), here)
+    }
+
+    theorem tally({ s0: State(count) }, { log: List<Ask> }, { s: State(count) }, heard: Heard(heap(count), s0, log, s)): Tally(count.toNat(), table_pages(count.toNat()), s0.live, log, s.live) {
+        match heard {
+            begins => Tally::begins(_, _, _),
+            took(log, s, n, after, before, t) with (ih) => {
+                have ⟨b, added, last⟩ := t;
+                ih.took(n, added, λ none => nothing_open(last(none)))
+            },
+            gave(log, s, b, old, before, had) with (ih) => s.gave_tally(ih, b, old, had),
+            wrote(log, s, b, old, xs, before, had, long) with (ih) => s.wrote_tally(ih, b, old, xs, had, long)
+        }
+    }
+
+    theorem refused_little(s0: State(count), log: List<Ask>, s: State(count), heard: Heard(heap(count), s0, log, s), n: Nat, no: s.Refused(n)): s0.Little(Cons(Ask::took(n), log)) {
+        match no {
+            Inl(more) => Inl(cong(λ(b: Bool) => ! b || large(log), _, _, leb_false(n, 512, more))),
+            Inr(full) => Inr((tally(heard)).refused(n, full))
+        }
+    }
+
+    theorem little_longer(s: State(count), log, more: List<Ask>, little: s.Little(log)): s.Little(append(more, log)) {
+        match little {
+            Inl(is) => Inl(large_longer(log, more, is)),
+            Inr(less) => Inr(lt_of_lt_of_le(_, _, _, less, new_pages_longer(s.spare, log, more)))
+        }
+    }
+
+    // The table says how large each block is, and a program that has it knows that too.
+    theorem same_live(s, after: State(count), same: ∀ b: Nat, after.block(b) = s.block(b), b: Nat): after.live(b) = s.live(b) {
+        have at: (∀ o, p: Option<u64>, s.live(b) = o → after.live(b) = p → p = o) := λ o p => match (o, p) {
+            (None, None) => λ _ _ => Refl(),
+            (None, Some(m)) => λ no yes => none_or_some(trans(_, _, _, sym(_, _, trans(_, _, _, same(b), cong(s.held(b), _, _, no))), cong(after.held(b), _, _, yes))),
+            (Some(k), None) => λ yes no => none_or_some(trans(_, _, _, sym(_, _, trans(_, _, _, sym(_, _, same(b)), cong(after.held(b), _, _, no))), cong(s.held(b), _, _, yes))),
+            (Some(k), Some(m)) => λ there here => {
+                have now: after.block(b) = Some(List::part(after.pages.words, b, m.toNat())) := cong(after.held(b), _, _, here);
+                have ⟨m2, here2, long⟩ := after.size_of_block(b, _, now);
+                have ⟨k2, there2, too⟩ := s.size_of_block(b, _, trans(_, _, _, sym(_, _, same(b)), now));
+                have one: m = m2 := Option::some_inj(_, _, trans(_, _, _, sym(_, _, here), here2));
+                have two: k = k2 := Option::some_inj(_, _, trans(_, _, _, sym(_, _, there), there2));
+                have sizes: m2 = k2 := BitVec::toNat_inj(m2, k2, trans(_, _, _, sym(_, _, long), too));
+                cong(λ(n: u64) => Some(n), _, _, trans(_, _, _, one, trans(_, _, _, sizes, sym(_, _, two))))
+            }
+        };
+        at(_, _, Refl(), Refl())
+    }
+
+    theorem same_little(s, after: State(count), same: ∀ b: Nat, after.block(b) = s.block(b), log: List<Ask>, little: after.Little(log)): s.Little(log) {
+        have ⟨room, spare⟩ := same_blocks(s.same_live(after, same), count.toNat(), table_pages(count.toNat()));
+        match little {
+            Inl(is) => Inl(is),
+            Inr(less) => {
+                have needs: new_pages(after.spare, log) = new_pages(s.spare, log) := sum_same(17, _, _, λ c _ => cong(λ(n: Nat) => pages_for(c, most(log, c) - n), _, _, spare(c)));
+                Inr(eq_subst_r(λ(n: Nat) => n < new_pages(s.spare, log), room, eq_subst_r(λ(n: Nat) => after.free() < n, needs, less)))
+            }
+        }
+    }
+}
+
+// # A new heap
+theorem zero_less(n: Nat): 0 = 0 - n { by omega }
+
+theorem none_yet({ x, m, first: Nat }, is: x = m - first, before: m < first): 0 + x = Succ(m) - first { by omega }
+
+theorem one_behind({ x, m, first: Nat }, is: x = m - first, after: first <= m): 1 + x = Succ(m) - first { by omega }
+
+theorem with_table({ f, n, m, count, first: Nat }, less: f < n, free: f = count - first, needs: n = m): count < first + m { by omega }
+
+theorem pages_behind(first: Nat): ∀ n: Nat, sum(n, λ p => one(leb(first, p))) = n - first {
+    λ n => match n {
+        Zero => zero_less(first),
+        Succ(m) with (ih) => match lt_or_ge(m, first) {
+            Inl(before) => trans(_, _, _, cong(λ(b: Bool) => one(b) + sum(m, λ p => one(leb(first, p))), _, _, leb_false(first, m, before)), none_yet(ih, before)),
+            Inr(after) => trans(_, _, _, cong(λ(b: Bool) => one(b) + sum(m, λ p => one(leb(first, p))), _, _, leb_true(first, m, after)), one_behind(ih, after))
+        }
+    }
+}
+
+namespace State({ count: u64 }) {
+    // Its pages are free, but for those of the table.
+    theorem new_free(words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count)): (State::new(words, room, region)).free() = count.toNat() - table_pages(count.toNat()) { trans(_, _, _, sum_same(count.toNat(), _, _, λ p _ => cong(one, _, _, trans(_, _, _, cong(λ(o: Option<Nat>) => leb(table_pages(count.toNat()), p) && o.is_none(), _, _, nothing_kind(p)), Bool::and_true_r(_)))), pages_behind(table_pages(count.toNat()), count.toNat())) }
+
+    // And no class has a page.
+    theorem new_spare(words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count), c: Nat): (State::new(words, room, region)).spare(c) = 0 { sum_none(count.toNat(), _, λ p _ => place_no(λ _ => None, c, p, cong(λ(o: Option<Nat>) => is_class(o, c), _, _, nothing_kind(p)))) }
+
+    // So for a new heap the need is a number that one can compute: the pages for `log` and those
+    // of the table.
+    theorem new_little(words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count), log: List<Ask>, little: (State::new(words, room, region)).Little(log)): large(log) = true ∨ count.toNat() < table_pages(count.toNat()) + new_pages(λ _ => 0, log) {
+        let s := State::new(words, room, region);
+        have needs: new_pages(s.spare, log) = new_pages(λ _ => 0, log) := sum_same(17, _, _, λ c _ => cong(λ(n: Nat) => pages_for(c, most(log, c) - n), _, _, new_spare(words, room, region, c)));
+        match little {
+            Inl(is) => Inl(is),
+            Inr(less) => Inr(with_table(less, new_free(words, room, region), needs))
+        }
+    }
+}
+
+fn limit(count: u64) → Limit<State(count)>(heap(count)) { Limit::mk(State::Little, State::refused_little, State::little_longer, State::same_little) }
