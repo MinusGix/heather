@@ -693,8 +693,8 @@ impl Elab<'_, '_> {
         let node = self.a.get(x);
         match node {
             Lam(..) | Pi(..) | Sigma(..) => return Ok(x),
-            App(f, refl) if let App(f, b) = self.a.get(f) && matches!(self.a.get(refl), Refl(..)) && self.takes_apart(f) && self.a.alike(b, bit)? => return with(self, f, true),
-            App(f, b) if self.takes_apart(f) && self.a.alike(b, bit)? => return with(self, f, false),
+            App(f, refl) if let App(f, b) = self.a.get(f) && matches!(self.a.get(refl), Refl(..)) && self.splits_on(f) && self.a.alike(b, bit)? => return with(self, f, true),
+            App(f, b) if self.splits_on(f) && self.a.alike(b, bit)? => return with(self, f, false),
             _ => {}
         }
         let node = node.map(|child, _| self.replaced(child, bit, with, d + 1))?;
@@ -706,7 +706,7 @@ impl Elab<'_, '_> {
     }
 
     /// Whether the next argument is what this eliminator takes apart.
-    fn takes_apart(&self, f: E) -> bool {
+    fn splits_on(&self, f: E) -> bool {
         let (head, args) = self.a.head_args(f);
         matches!(head, Rec(id, _) if Arena::major(self.module, id) == Some(args.len()))
     }
