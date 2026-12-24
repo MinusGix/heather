@@ -1,0 +1,3 @@
+// Linear algebra. `lib/std/linear/README.md` shows what is here.
+export import self::linear::matrix;
+export import self::linear::paths;

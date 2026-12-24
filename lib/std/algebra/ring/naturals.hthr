@@ -29,3 +29,5 @@ inst fn Nat::semiring → Semiring<Nat> {
         mul_zero,
     }
 }
+
+instance CommSemiring<Nat> { mul_comm := mul_comm }

@@ -33,3 +33,7 @@ What one wants to write about matrices, and what there is today ([design](../doc
 ## Done when
 
 `(A * B) * C ≈ A * (B * C)` and `(A * B)ᵀ ≈ Bᵀ * Aᵀ` can be written like that for three sizes, and the goal shows them so.
+
+## Log
+
+- 2026-12-24: `lib/std/linear/matrix.hthr` is written, with `A.mul(B)`, `A.transpose` and `A.at(i, j)`. About goals: if a field of an instance is a function with a name, goals show that name, `Matrix::add(A, B)`. With `λ A B => …` in its place they show `A + B`. So `+` has a `λ` there, and `*` for square matrices shows as `Matrix::mul(A, B)`.

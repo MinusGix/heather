@@ -34,6 +34,11 @@ namespace Semiring<K: Semiring> {
         range_op(K.same, K.add, K.monoid, n, f, g)
     }
 
+    // Only the term at `p` isn't 0.
+    theorem sum_single(p: Nat, { n: Nat }, { f: Nat → K }, inside: p < n, others: ∀ i: Nat, i < n → ¬(i = p) → f(i) ≈ 0): ∑ i < n, f(i) ≈ f(p) {
+        range_single(K.same, K.add, K.monoid.monoid, n, f, p, inside, others)
+    }
+
     // The first term apart from the others.
     theorem sum_first(n: Nat, f: Nat → K): ∑ i < Succ(n), f(i) ≈ f(0) + ∑ i < n, f(Succ(i)) {
         range_succ_l(K.same, K.add, K.monoid.monoid, n, f)
