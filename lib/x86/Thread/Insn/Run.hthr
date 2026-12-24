@@ -65,7 +65,9 @@ import x86::Thread::Insn::Moves;
 import x86::Thread::Insn::Products;
 import x86::Thread::Insn::Shifts;
 import x86::Thread::Insn::Stacks;
+import x86::Thread::InstrRecipe;
 import x86::Thread::Recipe;
+import x86::Thread::Insn::InstrRecipes;
 import x86::Thread::Insn::Recipes;
 
 namespace Follows {
@@ -102,7 +104,7 @@ namespace Follows {
         }
     }
 
-    theorem run(cx: Running, i: Instr, v: View, keeps: Stays(cx, Instr::savesFlags(i), Instr::tears(i), |u| Act::run(u, i), v)): From(cx, false, true, v, Instr::exec(i), |u| Act::run(u, i)) {
+    theorem run(cx: Running, i: Instr, v: View, keeps: Stays(cx, Instr::savesFlags(i), Instr::tears(i), |u| Act::run(u, i), v)): From(cx, false, true, v, Instr::dispatch(i), |u| Act::run(u, i)) {
         match i generalizing (keeps) {
             move(i) => move(cx, i, v, keeps),
             stack(i) => stack(cx, i)(v),
@@ -112,7 +114,7 @@ namespace Follows {
             branch(i) => branch(cx, i)(v),
             exchange(i) => described(cx, Exchange::run(i), Exchange::recipe(i), Exchange::recipe_runs(i), Instr::recipe_fits(Instr::exchange(i)), v, keeps),
             flag(i) => described(cx, FlagInstr::run(i), FlagInstr::recipe(i), FlagInstr::recipe_runs(i), Instr::recipe_fits(Instr::flag(i)), v, keeps),
-            _ => never(cx := cx, a := false, b := true, Instr::exec(i), ())(v)
+            _ => dispatched(cx, Instr::unit(i), Instr::exec(i), Instr::recipe(i), Instr::recipe_runs(i), Instr::recipe_fits(i), v, keeps)
         }
     }
 }

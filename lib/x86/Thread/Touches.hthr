@@ -35,6 +35,8 @@ import x86::Thread::View;
 import x86::Thread::Act;
 import x86::Thread::Made;
 import x86::Thread::Recipe;
+import x86::Thread::InstrRecipe;
+import x86::Thread::VecRecipe;
 import x86::Thread::Spans;
 import x86::Thread::Vecs;
 import x86::Thread::VecSteps;
@@ -470,7 +472,7 @@ namespace Instr {
             },
             exchange(i) => Touched::described(Exchange::recipe(i)),
             flag(i) => Touched::described(FlagInstr::recipe(i)),
-            _ => Touched::none
+            _ => Touched::described(Instr::recipe(i))
         }
     }
 }
@@ -721,6 +723,11 @@ namespace Keeps {
         }
     }
 
+    theorem readPair({ t: Touched }, s: VecShape::Shape, left: VReg, right: VecSource): Keeps(t, Act::readPair(s, left, right)) {
+        let w = Span::vec(s.length);
+        bind(Act::part(w, left), |x| Act::bind(Act::readSource(s, w, right), |y| Act::pure((x, y))), part(w, left), |x| bind(Act::readSource(s, w, right), |y| Act::pure((x, y)), readSource(s, w, right), |y| pure((x, y))))
+    }
+
     theorem moveAligned({ t: Touched }, x: Alignment, n: Nat, a: Address): Keeps(t, Act::moveAligned(x, n, a)) {
         match x {
             aligned => bind(Act::multiple(n, a), |_| Act::pure(Atomicity::alignedMove), multiple(n, a), |_| pure(Atomicity::alignedMove)),
@@ -748,6 +755,7 @@ namespace Keeps {
         match a generalizing (x) {
             part(w, r) => part(w, r),
             source(s, w, x) => readSource(s, w, x),
+            pair(s, left, right) => readPair(s, left, right),
             alignment(x, s, a) => unmasked(s.masking, Atomicity::move, Act::moveAligned(x, Shape::bytes(s), a), moveAligned(x, Shape::bytes(s), a)),
             load(s, a) => unmasked(s.masking, bv(0, Shape::bits(s)), Act::bind(Act::address(a), Act::loadSpan(Span::vec(s.length))), bind(Act::address(a), Act::loadSpan(Span::vec(s.length)), address(a), loadSpan(Span::vec(s.length)))),
             scalar(s, x) => readScalar(s, x),
@@ -1102,7 +1110,7 @@ namespace Keeps {
             branch(_) => impossible_tf(h),
             exchange(i) => described(u, Exchange::recipe(i)),
             flag(i) => described(u, FlagInstr::recipe(i)),
-            _ => never(())
+            _ => dispatched(u, Instr::unit(i), Instr::recipe(i))
         }
     }
 }

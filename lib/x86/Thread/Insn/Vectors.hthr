@@ -99,6 +99,7 @@ namespace VecAsk {
         match a generalizing (x) {
             part(w, r) => VecOperand::readVec(Span::bits(w), r),
             source(s, w, x) => VecOperand::readSource(s, Span::bits(w), x),
+            pair(s, left, right) => VecOperand::readPair(s, left, right),
             alignment(x, s, a) => SimdMove::checkMoveAlignment(x, s, a),
             load(s, a) => VecMemory::loadVec(s, x, Shape::bits(s), a),
             scalar(s, x) => VecOperand::readScalar(s, x),
@@ -399,6 +400,12 @@ namespace Follows {
         }
     }
 
+    theorem read_pair(cx: Running, s: VecShape::Shape, left: VReg, right: VecSource): Follows(cx, false, false, VecOperand::readPair(s, left, right), |_| Act::readPair(s, left, right)) {
+        let w = Span::vec(s.length);
+        let n = Shape::bits(s);
+        then(cx := cx, a := false, b := false, c := false, VecOperand::readVec(n, left), |x| Sem::bind(VecOperand::readSource(s, n, right), |y| Sem::pure((x, y))), Act::part(w, left), |x, _| Act::bind(Act::readSource(s, w, right), |y| Act::pure((x, y))), read_vec(cx := cx, b := false, w, left), |x| then(cx := cx, a := false, b := false, c := false, VecOperand::readSource(s, n, right), |y| Sem::pure((x, y)), Act::readSource(s, w, right), |y, _| Act::pure((x, y)), read_source(cx, s, w, right), |y| pure(cx := cx, b := false, (x, y))))
+    }
+
     theorem read_scalar(cx: Running, s: VecShape::Shape, x: VecSource): Follows(cx, false, false, VecOperand::readScalar(s, x), |_| Act::readScalar(s, x)) {
         match x {
             reg(r) => read_vec(cx := cx, b := false, Span::low(s.lane), r),
@@ -500,6 +507,7 @@ namespace Follows {
             _ => never(cx := cx, a := b, b := b, _, ())
         }
     }
+
     // ## The steps
     theorem vec_asked(cx: Running, a: VecAsk, x: VecAsk::In(a), stored: Bool, early: (stored && VecAsk::faults(a)) == false): Follows(cx, stored, stored, VecAsk::model(a, x), |_| Act::vecAsked(a, x)) {
         match stored generalizing (early) {
@@ -511,6 +519,7 @@ namespace Follows {
             false => match a generalizing (x, early) {
                 part(w, r) => read_vec(cx := cx, b := false, w, r),
                 source(s, w, x) => read_source(cx, s, w, x),
+                pair(s, left, right) => read_pair(cx, s, left, right),
                 alignment(x, s, a) => move_alignment(cx := cx, b := false, x, s, a),
                 load(s, a) => load_vec(cx, s, x, a),
                 scalar(s, x) => read_scalar(cx, s, x),

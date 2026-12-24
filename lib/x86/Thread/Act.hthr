@@ -35,6 +35,8 @@ import x86::Thread::Spans;
 import x86::Thread::Vecs;
 import x86::Thread::VecSteps;
 import x86::Thread::Recipe;
+import x86::Thread::InstrRecipe;
+import x86::Thread::VecRecipe;
 import x86::Thread::Tree;
 import x86::Thread::View;
 
@@ -353,6 +355,8 @@ namespace Act {
         }
     }
 
+    fn readPair(s: VecShape::Shape, left: VReg, right: VecSource) → Act(Pair<Bits(Shape::bits(s)), Bits(Shape::bits(s))>) { bind(part(Span::vec(s.length), left), |x| bind(readSource(s, Span::vec(s.length), right), |y| pure((x, y)))) }
+
     fn moveAligned(x: Alignment, n: Nat, a: Address) → Act(Atomicity) {
         match x {
             aligned => bind(multiple(n, a), |_| pure(Atomicity::alignedMove)),
@@ -396,6 +400,7 @@ namespace Act {
         match a generalizing (x) {
             part(w, r) => part(w, r),
             source(s, w, x) => readSource(s, w, x),
+            pair(s, left, right) => readPair(s, left, right),
             alignment(x, s, a) => unmasked(s.masking, Atomicity::move, moveAligned(x, Shape::bytes(s), a)),
             load(s, a) => unmasked(s.masking, bv(0, Shape::bits(s)), bind(address(a), loadSpan(Span::vec(s.length)))),
             scalar(s, x) => readScalar(s, x),
@@ -447,7 +452,7 @@ namespace Act {
             count(c) => count(c),
             update(_, t) => update(t, x),
             bitAt(sz, a) => bind(readMem(sz, BitString::word(sz, x, a)), |w| pure(Bits::bit(w, BitString::place(sz, x)))),
-            made(_, _, f) => pure(Made::by(f, x)),
+            made(_, _, f) => pure(Made::by (f, x)),
             vector(a) => vecAsked(a, x)
         }
     }
@@ -639,7 +644,8 @@ namespace Act {
             branch(i) => branch(i),
             exchange(i) => described(u, Exchange::recipe(i)),
             flag(i) => described(u, FlagInstr::recipe(i)),
-            _ => never(())
+            // Families that are described by recipes only. One without a recipe is never done.
+            _ => dispatched(u, Instr::unit(i), Instr::recipe(i))
         }
     }
 }

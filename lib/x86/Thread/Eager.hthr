@@ -31,6 +31,8 @@ import x86::Thread::LoadStore;
 import x86::Thread::Pieces;
 import x86::Thread::Made;
 import x86::Thread::Recipe;
+import x86::Thread::InstrRecipe;
+import x86::Thread::VecRecipe;
 import x86::Thread::Spans;
 import x86::Thread::VecSteps;
 import x86::Config::Feature;
@@ -353,6 +355,8 @@ namespace Eager {
         }
     }
 
+    fn readPair(s: VecShape::Shape, left: VReg, right: VecSource) → Eager(Pair<Bits(Shape::bits(s)), Bits(Shape::bits(s))>) { bind(part(Span::vec(s.length), left), |x| bind(readSource(s, Span::vec(s.length), right), |y| pure((x, y)))) }
+
     fn moveAligned(x: Alignment, n: Nat, a: Address) → Eager(Atomicity) {
         match x {
             aligned => bind(multiple(n, a), |_| pure(Atomicity::alignedMove)),
@@ -388,6 +392,7 @@ namespace Eager {
         match a generalizing (x) {
             part(w, r) => part(w, r),
             source(s, w, x) => readSource(s, w, x),
+            pair(s, left, right) => readPair(s, left, right),
             alignment(x, s, a) => unmasked(s.masking, Atomicity::move, moveAligned(x, Shape::bytes(s), a)),
             load(s, a) => unmasked(s.masking, bv(0, Shape::bits(s)), bind(address(a), loadSpan(Span::vec(s.length)))),
             scalar(s, x) => readScalar(s, x),
@@ -608,7 +613,7 @@ namespace Eager {
             branch(i) => branch(i),
             exchange(i) => described(u, Exchange::recipe(i)),
             flag(i) => described(u, FlagInstr::recipe(i)),
-            _ => never(())
+            _ => dispatched(u, Instr::unit(i), Instr::recipe(i))
         }
     }
 
@@ -898,6 +903,8 @@ namespace Mirrors {
         }
     }
 
+    theorem readPair(s: VecShape::Shape, left: VReg, right: VecSource): Mirrors(_, Eager::readPair(s, left, right), Act::readPair(s, left, right)) { bind(part(Span::vec(s.length), left), |x| bind(readSource(s, Span::vec(s.length), right), |y| pure((x, y)))) }
+
     theorem moveAligned(x: Alignment, n: Nat, a: Address): Mirrors(_, Eager::moveAligned(x, n, a), Act::moveAligned(x, n, a)) {
         match x {
             aligned => bind(multiple(n, a), |_| pure(Atomicity::alignedMove)),
@@ -933,6 +940,7 @@ namespace Mirrors {
         match a generalizing (x) {
             part(w, r) => part(w, r),
             source(s, w, x) => readSource(s, w, x),
+            pair(s, left, right) => readPair(s, left, right),
             alignment(x, s, a) => unmasked(s.masking, Atomicity::move, moveAligned(x, Shape::bytes(s), a)),
             load(s, a) => unmasked(s.masking, bv(0, Shape::bits(s)), bind(address(a), loadSpan(Span::vec(s.length)))),
             scalar(s, x) => readScalar(s, x),
@@ -1268,7 +1276,7 @@ namespace Mirrors {
             branch(i) => branch(i),
             exchange(i) => described(u, Exchange::recipe(i)),
             flag(i) => described(u, FlagInstr::recipe(i)),
-            _ => never(())
+            _ => dispatched(u, Instr::unit(i), Instr::recipe(i))
         }
     }
 

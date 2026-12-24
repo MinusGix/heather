@@ -20,6 +20,8 @@ import x86::Thread::Again;
 import x86::Thread::LoadStore;
 import x86::Thread::Made;
 import x86::Thread::Recipe;
+import x86::Thread::InstrRecipe;
+import x86::Thread::VecRecipe;
 import x86::Thread::Spans;
 import x86::Thread::Vecs;
 import x86::Thread::VecSteps;
@@ -392,7 +394,9 @@ namespace Mends {
             },
             exchange(x) => described(Exchange::recipe(x), fits, tears),
             flag(x) => described(FlagInstr::recipe(x), fits, tears),
-            _ => impossible_ft(tears)
+            stack(_) => impossible_ft(tears),
+            branch(_) => impossible_ft(tears),
+            _ => dispatched(Instr::unit(i), Instr::recipe(i), fits, tears)
         }
     }
 }

@@ -36,6 +36,8 @@ import x86::Thread::View;
 import x86::Thread::Act;
 import x86::Thread::Made;
 import x86::Thread::Recipe;
+import x86::Thread::InstrRecipe;
+import x86::Thread::VecRecipe;
 import x86::Thread::Spans;
 import x86::Thread::Vecs;
 import x86::Thread::VecSteps;
@@ -239,6 +241,11 @@ namespace Blind {
         }
     }
 
+    theorem readPair(s: VecShape::Shape, left: VReg, right: VecSource): Blind<_>(Act::readPair(s, left, right)) {
+        let w = Span::vec(s.length);
+        bind(Act::part(w, left), |x| Act::bind(Act::readSource(s, w, right), |y| Act::pure((x, y))), part(w, left), |x| bind(Act::readSource(s, w, right), |y| Act::pure((x, y)), readSource(s, w, right), |y| pure((x, y))))
+    }
+
     theorem readScalar(s: VecShape::Shape, x: VecSource): Blind<_>(Act::readScalar(s, x)) {
         match x {
             reg(r) => part(Span::low(s.lane), r),
@@ -259,6 +266,7 @@ namespace Blind {
         match a generalizing (x) {
             part(w, r) => part(w, r),
             source(s, w, x) => readSource(s, w, x),
+            pair(s, left, right) => readPair(s, left, right),
             alignment(x, s, a) => unmasked(s.masking, Atomicity::move, Act::moveAligned(x, Shape::bytes(s), a), moveAligned(x, Shape::bytes(s), a)),
             load(s, a) => unmasked(s.masking, bv(0, Shape::bits(s)), Act::bind(Act::address(a), Act::loadSpan(Span::vec(s.length))), bind(Act::address(a), Act::loadSpan(Span::vec(s.length)), address(a), loadSpan(Span::vec(s.length)))),
             scalar(s, x) => readScalar(s, x),
@@ -635,7 +643,9 @@ namespace Again {
             },
             exchange(x) => described(Exchange::recipe(x), fits, saves),
             flag(x) => described(FlagInstr::recipe(x), fits, saves),
-            _ => impossible_ft(saves)
+            stack(_) => impossible_ft(saves),
+            branch(_) => impossible_ft(saves),
+            _ => dispatched(Instr::unit(i), Instr::recipe(i), fits, saves)
         }
     }
 }

@@ -265,6 +265,7 @@ namespace Follows {
             None => never(cx := cx, a := false, b := true, code, ())(v)
         }
     }
+
     // An instruction for which the kernel must have switched something on.
     theorem dispatched(cx: Running, x: ExecUnit, code: Sem(Unit), o: Option<Described>, h: Recipe::Runs(code, o), fits: Described::fit(o) == true, v: View, keeps: Stays(cx, Described::savesFlags(o), Described::tears(o), |u| Act::dispatched(u, x, o), v)): From(cx, false, true, v, Sem::bind(ExecUnit::enter(x), |_| code), |u| Act::dispatched(u, x, o)) { step(cx := cx, a := false, b := false, c := true, ExecUnit::enter(x), |_| code, Act::enter(x), |_, u| Act::described(u, o), v, enter(cx := cx, b := false, x)(v), described(cx, code, o, h, fits, (Act::enter(x)(v)).view, Stays(flags = keeps.flags, mem = keeps.mem))) }
 }

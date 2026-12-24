@@ -57,6 +57,7 @@ import x86::Thread::View::{ View };
 import x86::Thread::Insn::Common;
 import x86::Syntax::Instr;
 import x86::Thread::Again;
+import x86::Thread::InstrRecipe;
 import x86::Thread::Recipe;
 import x86::Thread::Insn::Recipes;
 

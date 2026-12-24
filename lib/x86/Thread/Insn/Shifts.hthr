@@ -61,6 +61,7 @@ import x86::Thread::Insn::Bits;
 import x86::Thread::Insn::ByCount;
 import x86::Thread::Insn::NoShift;
 import x86::Thread::Words;
+import x86::Thread::InstrRecipe;
 import x86::Thread::Recipe;
 import x86::Thread::Insn::Recipes;
 

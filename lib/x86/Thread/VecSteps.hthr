@@ -22,6 +22,8 @@ inductive VecAsk {
     // The right operand of an operation: a register, or memory. An SSE form needs an address that is a
     // multiple of 16.
     source(s: VecShape::Shape, w: Span, x: VecSource),
+    // Both operands of a comparison.
+    pair(s: VecShape::Shape, left: VReg, right: VecSource),
     // What a move asks of its address.
     alignment(x: Alignment, s: VecShape::Shape, a: Address),
     // The memory operand of a move, which needs no alignment.
@@ -58,6 +60,7 @@ namespace VecAsk {
         match a {
             part(w, _) => Bits(Span::bits(w)),
             source(_, w, _) => Bits(Span::bits(w)),
+            pair(s, _, _) => Pair<Bits(Shape::bits(s)), Bits(Shape::bits(s))>,
             alignment(_, _, _) => Atomicity,
             load(s, _) => Bits(Shape::bits(s)),
             scalar(s, _) => Bits(Size::bits(s.lane)),
