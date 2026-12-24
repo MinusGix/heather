@@ -970,7 +970,9 @@ impl Arena {
     /// A bound on the variables a term mentions, except through metavariables.
     pub fn bound(&self, x: ExprId) -> u32 { self.about[x.index()].loose }
     /// Whether a term mentions no variables, except through metavariables.
-    pub fn is_closed(&self, x: ExprId) -> bool { self.about[x.index()].loose == 0 }
+    pub fn is_closed(&self, x: ExprId) -> bool { self.loose(x) == 0 }
+    /// One more than the largest index of a variable that is free in `x`, or 0.
+    pub fn loose(&self, x: ExprId) -> u32 { self.about[x.index()].loose }
 
     pub fn depends_on(&mut self, x: ExprId, index: u32, d: usize) -> Result<bool> {
         self.finds(x, index, d, &mut HashSet::default())

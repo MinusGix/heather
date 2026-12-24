@@ -440,7 +440,23 @@ This goes on for any number of terms on both sides: the first on the left is tak
 `i < len(xs) + 1` is one comparison, `i <= len(xs)`. One theorem covers all of these, `Sum::compares` in [sums.hthr](../../lib/native/sums.hthr). In it `total(s)` stands for a sum, and the
 reader finds the `s` whose total is what the source says. *We decided against* a theorem for each form, such as `i + k < n`, since the next program has `i + j + k`,
 and against asking for a proof that the sum fits, which the source would have to give in each loop. `==` is read as `<=` in both directions, so it takes two tests.
-`len(xs) - 1`, which is 0 for an empty list, is a word of its own: a test, and then a subtraction. A product like `2 * i + 1 < n` can't be read yet ([issue](../../issues/native-reader-products-in-tests.md)).
+`len(xs) - 1`, which is 0 for an empty list, is a word of its own: a test, and then a subtraction. 
+**A test with a constant times an index.** A heap looks at the places `2 * i + 1` and `2 * i + 2`, so its loop goes on while `2 * i + 1 < n`. Here the product may not fit
+in a word either, so the code makes it only if it fits:
+
+```text
+2 * i.toNat() + 1 < len(xs)
+  2 taken times [i], and 2  against  the words [len(xs)], and 0
+  i <= 0x7fff_ffff_ffff_ffff                      2 * i fits. If it doesn't, the answer is no
+    && 2 <= len(xs)  &&  2 * i <= len(xs) - 2     the test for sums, with the word 2 * i in it
+```
+
+Why is the answer no when the product doesn't fit? It's then at least 2^64, and on the other side is only one word. The same holds the other way round, with `yes`. With several words on the
+other side, as in `i + 3 < 4 * len(xs)`, that isn't true: `i + 3` can be 2^64 too. Then the code cuts each word into its upper and its lower 32 bits. With factors of less than 2^32 together,
+the sum of the lower halves fits in a word, and so does that of the upper ones. It compares the upper sums, and the lower ones only if those are the same, as one compares two-digit numbers.
+[`Sum::compares`](../../lib/native/sums.hthr) is one theorem for all of these, and the halves are in [halves.hthr](../../lib/native/halves.hthr). A sum without a product gets the same code as before.
+*We decided against* dividing, `i <= (len(xs) - 2) / 2`, since that works only for one product, and against always using halves, since a test like the one above would take 20 instructions and not 8.
+A product of two words, `i * width + j < n`, is refused with that reason. It would need the upper half of a multiplication ([issue](../../issues/native-reader-product-of-two-words.md)).
 
 **What it refuses.** The message is at the expression in the source, also if that is in a loop or in another function of the file. There is a [test](../../crates/k1-cli/tests/native_read.rs) for each of these:
 
@@ -452,6 +468,7 @@ and against asking for a proof that the sum fits, which the source would have to
 | A match on a type with values of its own type in it, such as a tree | there is no form for it in registers. That needs memory, and so ownership (§13) |
 | A match on a disjunction | it is a proof. Test a word or a `Bool` |
 | A call of a function that is a parameter | the code to call isn't known |
+| A recursion on a large constant, such as `repeat(1000000)` | the code would have more than 4,000 steps in a row |
 | A call of a function that calls itself | read it on its own first |
 
 The first row was a real mistake in the reader, found by the test. Such a function was *accepted*, with a true theorem that

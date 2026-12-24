@@ -10,13 +10,13 @@ Every function on words, buffers, and structs and choices of them is read, with 
 - [once.hthr](../lib/native/examples/once.hthr) and [choices.hthr](../lib/native/examples/choices.hthr) have theorems about how many loops, calls, tests and stores there are. `sum` has one loop, `sort` two.
 - `sort` and `planned` compile. `sum` takes 0.68 ticks for a byte and took 1.43. gcc takes 0.60 to 0.64.
 - In the [race](../bench/results/README.md), 22 of 23 programs compile, and it was 14. In the middle they take about 2 times as long as with `gcc -O2`, and it was 4.
-- A test like `i + 2 < len(xs)` is read for any sum on either side, and never adds: [sums.hthr](../lib/native/sums.hthr), with one theorem.
+- A test like `i + 2 < len(xs)` or `2 * i + 1 < len(xs)` is read for any sum on either side, with constant factors, and nothing in it can wrap: [sums.hthr](../lib/native/sums.hthr), with one theorem. [Heapsort](../bench/programs/heapsort/heapsort.hthr) uses it.
 - A function can have 500 operations in a row, 500 `let`s, or 100 `if`s.
 - An `Option` or another choice can be a parameter, a field, what a loop changes, or matched on twice.
 - What stops reading in lib/std, by how often: `cargo run --release -p heather-k1-bench --example survey`, under `scripts/capped`. What is left there is nearly all for proofs.
 
 ## Remaining
-- Tests like `2 * i + 1 < n`, for a heap: [[native-reader-products-in-tests]].
+- Tests with a product of two words, `i * width + j < n`: [[native-reader-product-of-two-words]]. That needs the upper half of a multiplication as an operation.
 - `a && b` as two jumps, and a value only in the arm that uses it. It becomes a 0 or a 1 today, and then a second test asks which. The reader knows the two jumps, so it may be the place for this, and not the optimizer.
 - `heather build` stops at about 100 operations, because the kernel runs the compiler for its proof, and that takes a million steps for each.
 - An `if` with a `let` or two changes in it doubles the kernel's work: [[block-values-under-binders]].
@@ -26,7 +26,7 @@ Every function on words, buffers, and structs and choices of them is read, with 
 None is open.
 
 ## Resume
-Products in tests, with a heap sort for the race. Before that, settle with the optimizer who makes two jumps of `a && b`.
+Settle with the optimizer who makes two jumps of `a && b`. Then answer how a rule can ask for an instance, for vectors (`docs/native/vectors-in-the-source.md`).
 
 ## Handoff
 - [read.rs](../crates/elab-v2-arena/src/tactics/read.rs) makes code and proof together. `read/view.rs` says what an expression is (`View`, and `Run` for what has to run), `choice.rs` holds choices as a number and fields, `terms.rs` keeps scopes as balanced trees, `native.rs` does whole functions, calls and recursion, and `blame.rs` next to it finds the place in the source.

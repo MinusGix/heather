@@ -19,7 +19,7 @@ const PLACES: &[(&str, &[&str])] = &[
         "read_if", "read_loop", "read_call", "read_same", "step_same", "with_small", "never", "read_never",
         "whole_one", "whole_node", "whole_none", "whole_more", "filled", "alike_one", "alike_node", "alike_none", "alike_more", "valued"]),
     ("native::native", &["NativeCode", "NativeCode::mk", "LinkedCode", "LinkedCode::found", "LinkedCode::needs", "Passing", "Passing::takes", "Passing::knows", "Passing::gives", "Implements", "native_right"]),
-    ("native::sums", &["Sum", "Sum::word", "Sum::number", "Sum::plus", "Sum::total"]),
+    ("native::sums", &["Sum", "Sum::word", "Sum::number", "Sum::plus", "Sum::times", "Sum::timed", "Sum::can_test", "Sum::direct", "Sum::total"]),
     ("std::num::nat", &["add", "sub"]),
     ("native::forms", &["Form::word", "Form::flag", "Form::data", "Form::limit", "Form::widened"]),
     ("std::core::pair", &["Pair", "Pair::mk", "Pair::fst", "Pair::snd"]),
@@ -406,6 +406,15 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
         for _ in 0..i { e = e.up.as_ref().unwrap(); }
         let (x, level) = e.value;
         self.shift(x, self.ctx.len() - level)
+    }
+
+    /// Whether the outermost variable of a source term stands for something that isn't
+    /// closed. The others could, too.
+    pub fn is_open(&self, s: &Src) -> bool {
+        let Some(last) = self.el.a.loose(s.x).checked_sub(1) else { return false };
+        let mut e = s.env.as_ref();
+        for _ in 0..last { e = e.and_then(|e| e.up.as_ref()); }
+        e.is_none_or(|e| !self.el.a.is_closed(e.value.0))
     }
 
     /// A source term as a term of the present context.

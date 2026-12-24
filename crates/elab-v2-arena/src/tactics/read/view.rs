@@ -354,9 +354,41 @@ impl Reader<'_, '_, '_> {
     fn result(&mut self, arm: Local, at: usize, x: Local) -> Result<Src> {
         let (src, mut body, mut under) = (self.t.src(x), arm, 0);
         while let N::Lam(_, inner) = self.t.el.a.get(body) && under <= at { (body, under) = (inner, under + 1); }
-        if under <= at || self.t.el.a.depends_on(body, 0, self.t.d)? { return Ok(src) }
+        if under <= at || self.asks(body, 0)? { return Ok(src) }
         let named = self.t.var(0)?;
         Ok(self.t.bind(&src, named, x))
+    }
+
+    /// Whether `x` can ask for its variable `i` when it runs. A match can be handed what
+    /// is in scope around it, and that counts only if one of its arms uses it.
+    fn asks(&mut self, x: Local, i: u32) -> Result<bool> {
+        if !self.t.el.a.depends_on(x, i, self.t.d)? { return Ok(false) }
+        let (h, mut args) = self.t.el.a.head_args(x);
+        let arms = match h {
+            N::Lam(..) => vec![(self.t.put(h)?, 0)],
+            N::ElimNat(_, zero, next, n) if !self.t.el.a.depends_on(n, i, self.t.d)? => vec![(zero, 0), (next, 2)],
+            N::Global(id, _) if let Some(&family) = self.t.el.module.recursors.get(&id) => {
+                let params = self.t.el.module.modes.get(&family).map_or(0, Vec::len);
+                let shape = &self.t.el.module.families[&family];
+                let (first, ctors) = (params + 1, shape.constructor_count());
+                let count = first + ctors + shape.indices + 1;
+                if args.len() < count { return Ok(true) }
+                let arms = (0..ctors).map(|k| (args[first + k], shape.inputs_of(k))).collect();
+                if self.t.el.a.depends_on(args[count - 1], i, self.t.d)? { return Ok(true) }
+                args.drain(..count);
+                arms
+            }
+            _ => return Ok(true),
+        };
+        for (mut arm, inputs) in arms {
+            if self.t.el.a.depends_on(arm, i, self.t.d)? { return Ok(true) }
+            for k in 0..inputs + args.len() {
+                let N::Lam(_, body) = self.t.el.a.get(arm) else { return Ok(true) };
+                if k >= inputs && self.t.el.a.depends_on(args[k - inputs], i, self.t.d)? && self.asks(body, 0)? { return Ok(true) }
+                arm = body;
+            }
+        }
+        Ok(false)
     }
 
     /// The function being read, called from its own code.
@@ -528,11 +560,11 @@ impl Reader<'_, '_, '_> {
         // From here on, a message is about what is matched on.
         self.read_at(&on);
         let made = |ctor: u32| (ctor - shape.first_constructor()) as usize;
-        if let View::Held(held) = &view && family != self.boolean {
-            // The fields of a struct, or a constant that was named.
+        if let View::Held(held) = &view {
+            // The fields of a struct, or a constant that was named or is in a register.
             // What is held as a choice is asked, and not worked out again.
             let mut x = self.held(held.term)?;
-            if held.at.is_empty() || shape.eta { x = self.t.whnf(x)?; }
+            if family != self.boolean && (held.at.is_empty() || shape.eta) { x = self.t.whnf(x)?; }
             let (h, args) = self.t.el.a.head_args(x);
             if let N::Global(c, _) = h && self.t.el.module.built_by(c) == Some(family) {
                 let head = self.t.put(h)?;

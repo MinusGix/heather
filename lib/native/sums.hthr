@@ -2,6 +2,7 @@
 // for a word: `i + 2 <= n` is `2 <= n && i <= n - 2`, and that one never wraps.
 import std::word;
 import native::table;
+import native::halves;
 
 namespace Native {
     // Not a `List<u64>`, which is a buffer at run time.
@@ -14,7 +15,10 @@ namespace Native {
     inductive Sum {
         word(x: u64, n: Nat, h: BitVec::toNat(x) == n),
         number(n: Nat),
-        plus(a, b: Sum)
+        plus(a, b: Sum),
+        // `k` is known when this is compiled: `k * a`, and `a * k`.
+        times(k: Nat, a: Sum),
+        timed(a: Sum, k: Nat)
     }
 
     namespace Sum {
@@ -22,16 +26,20 @@ namespace Native {
             match s {
                 word(_, n, _) => n,
                 number(n) => n,
-                plus(_, _) with (a, b) => a + b
+                plus(_, _) with (a, b) => a + b,
+                times(k, _) with (a) => k * a,
+                timed(_, k) with (a) => a * k
             }
         }
 
-        // The words of a sum, in front of others.
-        fn words(s: Sum) → Words → Words {
+        // `k` times the words of a sum, in front of others.
+        fn terms(s: Sum) → Nat → Terms → Terms {
             match s {
-                word(x, _, _) => |more| Words::put(x, more),
-                number(_) => |more| more,
-                plus(_, _) with (a, b) => |more| a(b(more))
+                word(x, _, _) => |k, more| Terms::put(k, x, more),
+                number(_) => |_, more| more,
+                plus(_, _) with (a, b) => |k, more| a(k, b(k, more)),
+                times(j, _) with (a) => |k, more| a(mul(k, j), more),
+                timed(_, j) with (a) => |k, more| a(mul(k, j), more)
             }
         }
 
@@ -40,7 +48,9 @@ namespace Native {
             match s {
                 word(_, _, _) => 0,
                 number(n) => n,
-                plus(_, _) with (a, b) => a + b
+                plus(_, _) with (a, b) => a + b,
+                times(k, _) with (a) => mul(k, a),
+                timed(_, k) with (a) => mul(k, a)
             }
         }
 
@@ -53,13 +63,37 @@ namespace Native {
 
         theorem plus_zero(n: Nat): n + 0 == n { by omega }
 
-        theorem in_two(a, b, c, d, k, more, l: Nat, h: k + a == c + l, g: l + b == d + more): k + (a + b) == (c + d) + more { by omega }
+        theorem in_two(k, a, b, fa, fb, more, w, v: Nat, h: w + mul(k, fa) == mul(k, a) + v, g: v + mul(k, fb) == mul(k, b) + more): w + mul(k, fa + fb) == mul(k, a + b) + more {
+            have whole: mul(k, a + b) == mul(k, a) + mul(k, b) := mul_add_distr(k, a, b);
+            have constants: mul(k, fa + fb) == mul(k, fa) + mul(k, fb) := mul_add_distr(k, fa, fb);
+            by omega
+        }
 
-        theorem all_words(s: Sum): (more: Words) → all(words(s)(more)) + fixed(s) == total(s) + all(more) {
+        // `n` is `j * a`, in either order.
+        theorem in_product(k, j, a, f, more, w, n: Nat, is: n == mul(j, a), h: w + mul(mul(k, j), f) == mul(mul(k, j), a) + more): w + mul(k, mul(j, f)) == mul(k, n) + more {
+            have whole: mul(mul(k, j), a) == mul(k, mul(j, a)) := mul_assoc(k, j, a);
+            have constants: mul(mul(k, j), f) == mul(k, mul(j, f)) := mul_assoc(k, j, f);
+            have same_whole: mul(k, n) == mul(k, mul(j, a)) := mapped(mul(k), is);
+            by omega
+        }
+
+        theorem one_product(j, a: Nat): j * a == mul(j, a) { by omega }
+
+        theorem turned(j, a: Nat): a * j == mul(j, a) { chain(one_product(a, j), mul_comm(a, j)) }
+
+        theorem in_word(k, w, n, more: Nat, h: w == n): (mul(k, w) + more) + mul(k, 0) == mul(k, n) + more {
+            have none: mul(k, 0) == 0 := mul_zero(k);
+            have same: mul(k, w) == mul(k, n) := mapped(mul(k), h);
+            by omega
+        }
+
+        theorem all_terms(s: Sum): (k: Nat) → (more: Terms) → Terms::worth(terms(s)(k)(more)) + mul(k, fixed(s)) == mul(k, total(s)) + Terms::worth(more) {
             match s {
-                word(x, n, h) => |more| chain(plus_zero(x.toNat() + all(more)), mapped(|k: Nat| k + all(more), h)),
-                number(n) => |more| add_comm(all(more), n),
-                plus(a, b) with (ha, hb) => |more| in_two(_, _, _, _, _, _, _, ha(words(b)(more)), hb(more))
+                word(x, n, h) => |k, more| in_word(k, _, _, _, h),
+                number(n) => |k, more| add_comm(Terms::worth(more), mul(k, n)),
+                plus(a, b) with (ha, hb) => |k, more| in_two(k, _, _, _, _, _, _, _, ha(k, terms(b)(k)(more)), hb(k, more)),
+                times(j, a) with (ih) => |k, more| in_product(k, j, _, _, _, _, _, one_product(j, total(a)), ih(mul(k, j), more)),
+                timed(a, j) with (ih) => |k, more| in_product(k, j, _, _, _, _, _, turned(j, total(a)), ih(mul(k, j), more))
             }
         }
 
@@ -145,13 +179,6 @@ namespace Native {
             on(_, Refl())
         }
 
-        theorem moved(a, b, c, d: Nat, h: a + d == b + c): leb(a, c) == leb(b, d) {
-            match below_or_ge(c, a) {
-                Inl(low) => chain(leb_false(a, c, low), flip(leb_false(b, d, by omega))),
-                Inr(high) => chain(leb_true(a, c, high), flip(leb_true(b, d, by omega)))
-            }
-        }
-
         theorem lt_of_leb_false(a, b: Nat, h: leb(a, b) == false): b < a {
             match below_or_ge(b, a) {
                 Inl(low) => low,
@@ -167,17 +194,17 @@ namespace Native {
         // `x` is taken away from both sides, or `y` is.
         theorem taken_all(x, y: u64, m: Nat, e: leb(x.toNat(), y.toNat()) == true): leb(m, (y - x).toNat()) == leb(x.toNat() + m, y.toNat()) {
             have h: x.toNat() + (y - x).toNat() == y.toNat() := less(x, y, e);
-            moved(m, x.toNat() + m, (y - x).toNat(), y.toNat(), by omega)
+            Terms::moved(m, x.toNat() + m, (y - x).toNat(), y.toNat(), by omega)
         }
 
         theorem taken(x, y: u64, m, n: Nat, e: leb(x.toNat(), y.toNat()) == true): leb(m, (y - x).toNat() + n) == leb(x.toNat() + m, y.toNat() + n) {
             have h: x.toNat() + (y - x).toNat() == y.toNat() := less(x, y, e);
-            moved(m, x.toNat() + m, (y - x).toNat() + n, y.toNat() + n, by omega)
+            Terms::moved(m, x.toNat() + m, (y - x).toNat() + n, y.toNat() + n, by omega)
         }
 
         theorem left(x, y: u64, m, n: Nat, e: leb(x.toNat(), y.toNat()) == false): leb((x - y).toNat() + m, n) == leb(x.toNat() + m, y.toNat() + n) {
             have h: y.toNat() + (x - y).toNat() == x.toNat() := more(x, y, e);
-            moved((x - y).toNat() + m, x.toNat() + m, n, y.toNat() + n, by omega)
+            Terms::moved((x - y).toNat() + m, x.toNat() + m, n, y.toNat() + n, by omega)
         }
 
         theorem too_much(x, y: u64, m: Nat, e: leb(x.toNat(), y.toNat()) == false): leb(x.toNat() + m, y.toNat()) == false {
@@ -194,7 +221,7 @@ namespace Native {
             match xs {
                 empty => |y| Refl(),
                 put(x, more) with (ih) => |y| match more generalizing (ih) {
-                    empty => moved(x.toNat(), x.toNat() + 0, y.toNat(), y.toNat(), by omega),
+                    empty => Terms::moved(x.toNat(), x.toNat() + 0, y.toNat(), y.toNat(), by omega),
                     put(z, zs) => {
                         let on: (b: Bool) → BitVec::unsigned_le_bit(x, y) == b → (match b {
                             true => within(Words::put(z, zs))(y - x),
@@ -265,16 +292,298 @@ namespace Native {
             }
         }
 
-        // The test that the reader makes for sums: `a` and the words of `s` against `b`
-        // and those of `t`. Here `a` and `b` are what is left of the constants.
-        fn test(s, t: Sum, a, b: Nat) → Bool { at_most(with_number(b, words(t)(Words::empty)))(with_number(a, words(s)(Words::empty))) }
+        // The largest word that can be taken `k` times.
+        fn most(k: Nat) → u64 { BitVec::ofNat(div(18446744073709551615, k), n := 64) }
 
-        theorem known_away(a, b, c, d, m, n: Nat, h: a + c == m + 0, g: b + d == n + 0): leb(sub(c, d) + a, sub(d, c) + b) == leb(m, n) { moved(_, _, _, _, by omega) }
+        // The products are made, and `after` gets the words. If one doesn't fit, the
+        // answer is `large`.
+        fn made(ts: Terms) → Bool → (Words → Bool) → Bool {
+            match ts {
+                empty => |_, after| after(Words::empty),
+                put(k, x, _) with (rest) => |large, after| match k {
+                    Zero => rest(large, after),
+                    Succ(j) => match j {
+                        Zero => rest(large, |xs| after(Words::put(x, xs))),
+                        Succ(_) => match BitVec::unsigned_le_bit(x, most(k)) {
+                            true => rest(large, |xs| after(Words::put(BitVec::ofNat(k, n := 64) * x, xs))),
+                            false => large
+                        }
+                    }
+                }
+            }
+        }
 
-        theorem compares(s, t: Sum, a, b: Nat, p: sub(fixed(s), fixed(t)) == a, q: sub(fixed(t), fixed(s)) == b, h: leb(Succ(a), pow(2, 64)) == true, g: leb(Succ(b), pow(2, 64)) == true): leb(total(s), total(t)) == test(s, t, a, b) {
-            let all_s = chain(all_with(a, words(s)(Words::empty), le_of_leb(_, _, h)), mapped(|k: Nat| k + all(words(s)(Words::empty)), flip(p)));
-            let all_t = chain(all_with(b, words(t)(Words::empty), le_of_leb(_, _, g)), mapped(|k: Nat| k + all(words(t)(Words::empty)), flip(q)));
-            flip(chain(at_most_is(_, _), chain(cong_args(leb, all_s, all_t), known_away(_, _, _, _, _, _, all_words(s, Words::empty), all_words(t, Words::empty)))))
+        theorem most_is(k: Nat): (most(k)).toNat() == div(18446744073709551615, k) {
+            have small: div(18446744073709551615, k) <= 18446744073709551615 := div_le(18446744073709551615, k);
+            BitVec::toNat_ofNat(64, div(18446744073709551615, k), by omega)
+        }
+
+        theorem below_most(m, k, x: Nat, h: x <= div(m, k)): mul(k, x) <= m {
+            have up: mul(k, x) <= mul(k, div(m, k)) := mul_le_mono_l(k, _, _, h);
+            have turned: mul(k, div(m, k)) == mul(div(m, k), k) := mul_comm(k, div(m, k));
+            have block: mul(div(m, k), k) <= m := block_le(m, k);
+            by omega
+        }
+
+        theorem above_most(m, k, x: Nat, some: 0 < k, h: div(m, k) < x): m < mul(k, x) {
+            have up: mul(Succ(div(m, k)), k) <= mul(x, k) := mul_le_mono_r(k, _, _, h);
+            have turned: mul(k, x) == mul(x, k) := mul_comm(k, x);
+            have block: m < mul(Succ(div(m, k)), k) := block_lt(m, k, some);
+            by omega
+        }
+
+        theorem fits(k: Nat, x: u64, h: leb(x.toNat(), (most(k)).toNat()) == true): mul(k, x.toNat()) < pow(2, 64) {
+            have small: x.toNat() <= (most(k)).toNat() := le_of_leb(_, _, h);
+            have limit: (most(k)).toNat() == div(18446744073709551615, k) := most_is(k);
+            have is: mul(k, x.toNat()) <= 18446744073709551615 := below_most(_, k, x.toNat(), by omega);
+            by omega
+        }
+
+        theorem no_word(k: Nat, x: u64, some: 0 < k, h: leb(x.toNat(), (most(k)).toNat()) == false): pow(2, 64) <= mul(k, x.toNat()) {
+            have large: (most(k)).toNat() < x.toNat() := lt_of_leb_false(_, _, h);
+            have limit: (most(k)).toNat() == div(18446744073709551615, k) := most_is(k);
+            have is: 18446744073709551615 < mul(k, x.toNat()) := above_most(_, k, x.toNat(), some, by omega);
+            by omega
+        }
+
+        // No products.
+        fn plain(ts: Terms) → Bool {
+            match ts {
+                empty => true,
+                put(k, _, _) with (rest) => match k {
+                    Zero => rest,
+                    Succ(j) => match j {
+                        Zero => rest,
+                        Succ(_) => false
+                    }
+                }
+            }
+        }
+
+        theorem in_front(n, m: Nat): (n + 0) + m == n + m { by omega }
+
+        // `f` is the answer for each number, and doesn't change from `2 ^ 64` on, if there
+        // are products.
+        theorem made_is(ts: Terms): (large: Bool) → (after: Words → Bool) → (f: Nat → Bool) → ((xs: Words) → after(xs) == f(all(xs))) → Or::<plain(ts) == true, (n: Nat) → pow(2, 64) <= n → f(n) == large> → made(ts)(large)(after) == f(Terms::worth(ts)) {
+            match ts {
+                empty => |large, after, f, h, end| h(Words::empty),
+                put(k, x, rest) with (ih) => match k {
+                    Zero => |large, after, f, h, end| ih(large, after, f, h, end),
+                    Succ(j) => match j {
+                        Zero => |large, after, f, h, end| chain(ih(large, |xs| after(Words::put(x, xs)), |n| f(x.toNat() + n), |xs| h(Words::put(x, xs)), match end {
+                            Inl(no) => Or::Inl(no),
+                            Inr(stays) => Or::Inr(|n, big| stays(x.toNat() + n, by omega))
+                        }), mapped(f, flip(in_front(x.toNat(), Terms::worth(rest))))),
+                        Succ(i) => |large, after, f, h, end| {
+                            let stays: (n: Nat) → pow(2, 64) <= n → f(n) == large = match end {
+                                Inl(no) => impossible_tf(flip(no)),
+                                Inr(stays) => stays
+                            };
+                            let y = BitVec::ofNat(Succ(Succ(i)), n := 64) * x;
+                            let on: (b: Bool) → BitVec::unsigned_le_bit(x, most(Succ(Succ(i)))) == b → (match b {
+                                true => made(rest)(large)(|xs| after(Words::put(y, xs))),
+                                false => large
+                            }) == f(mul(Succ(Succ(i)), x.toNat()) + Terms::worth(rest)) = |b| match b {
+                                true => |e| chain(ih(large, |xs| after(Words::put(y, xs)), |n| f(y.toNat() + n), |xs| h(Words::put(y, xs)), Or::Inr(|n, big| stays(y.toNat() + n, by omega))), mapped(|n: Nat| f(n + Terms::worth(rest)), Terms::product_is(64, Succ(Succ(i)), x, fits(Succ(Succ(i)), x, e)))),
+                                false => |e| {
+                                    have big: pow(2, 64) <= mul(Succ(Succ(i)), x.toNat()) := no_word(Succ(Succ(i)), x, by omega, e);
+                                    flip(stays(mul(Succ(Succ(i)), x.toNat()) + Terms::worth(rest), by omega))
+                                }
+                            };
+                            on(_, Refl())
+                        }
+                    }
+                }
+            }
+        }
+
+        // Whether a side is just one word, or just a constant.
+        fn narrow(ts: Terms, c: Nat) → Bool {
+            match ts {
+                empty => true,
+                put(k, _, more) => match k {
+                    Zero => false,
+                    Succ(j) => match j {
+                        Zero => match more {
+                            empty => match c {
+                                Zero => true,
+                                Succ(_) => false
+                            },
+                            put(_, _, _) => false
+                        },
+                        Succ(_) => false
+                    }
+                }
+            }
+        }
+
+        theorem narrow_is(ts: Terms, c: Nat, h: c < pow(2, 64), e: narrow(ts, c) == true): Terms::worth(ts) + c < pow(2, 64) {
+            match ts generalizing (e) {
+                empty => h,
+                put(k, x, more) => match k generalizing (e) {
+                    Zero => impossible_tf(flip(e)),
+                    Succ(j) => match j generalizing (e) {
+                        Zero => match more generalizing (e) {
+                            empty => match c generalizing (e, h) {
+                                Zero => {
+                                    have small: x.toNat() < pow(2, 64) := BitVec::toNat_lt_pow(x);
+                                    by omega
+                                },
+                                Succ(_) => impossible_tf(flip(e))
+                            },
+                            put(_, _, _) => impossible_tf(flip(e))
+                        },
+                        Succ(_) => impossible_tf(flip(e))
+                    }
+                }
+            }
+        }
+
+        fn known_and(k: Nat, xs: Words, ys: Words, m: Nat) → Bool { at_most(with_number(m, ys))(with_number(k, xs)) }
+
+        theorem known_and_is(a: Nat, xs, ys: Words, b: Nat, h: a < pow(2, 64), g: b < pow(2, 64)): known_and(a, xs, ys, b) == leb(all(xs) + a, all(ys) + b) { chain(at_most_is(_, _), cong_args(leb, chain(all_with(a, xs, h), add_comm(a, all(xs))), chain(all_with(b, ys, g), add_comm(b, all(ys))))) }
+
+        // If a product doesn't fit in a word, it is larger than one word on the other side.
+        // So that can be the answer, and otherwise all products are words.
+        // These ask with `match`, which the reader decides. It would make code for `&&`.
+        fn left_products(l, r: Terms, b: Nat) → Bool {
+            match plain(r) {
+                true => match plain(l) {
+                    true => true,
+                    false => narrow(r, b)
+                },
+                false => false
+            }
+        }
+
+        fn right_products(l, r: Terms, a: Nat) → Bool {
+            match plain(l) {
+                true => narrow(l, sub(a, 1)),
+                false => false
+            }
+        }
+
+        fn compare(l, r: Terms, a, b: Nat) → Bool {
+            match left_products(l, r, b) {
+                true => made(l)(false)(|xs| made(r)(true)(|ys| known_and(a, xs, ys, b))),
+                false => match right_products(l, r, a) {
+                    true => made(r)(true)(|ys| made(l)(false)(|xs| known_and(a, xs, ys, b))),
+                    false => Terms::at_most(l, a, r, b)
+                }
+            }
+        }
+
+        // The halves need small factors.
+        fn can_compare(l, r: Terms, a, b: Nat) → Bool {
+            match left_products(l, r, b) {
+                true => true,
+                false => match right_products(l, r, a) {
+                    true => true,
+                    false => Bool::and(leb(Terms::weight(l), 4294967295), leb(Terms::weight(r), 4294967295))
+                }
+            }
+        }
+
+        theorem both(a, b: Bool, h: (match a {
+            true => b,
+            false => false
+        }) == true): And::<a == true, b == true> {
+            match a generalizing (h) {
+                true => And::mk(Refl(), h),
+                false => impossible_tf(flip(h))
+            }
+        }
+
+        theorem either(a, b: Bool, h: (match a {
+            true => true,
+            false => b
+        }) == true): Or::<a == true, b == true> {
+            match a generalizing (h) {
+                true => Or::Inl(Refl()),
+                false => Or::Inr(h)
+            }
+        }
+
+        theorem compares_left(l, r: Terms, a, b: Nat, h: a < pow(2, 64), g: b < pow(2, 64), e: left_products(l, r, b) == true): made(l)(false)(|xs| made(r)(true)(|ys| known_and(a, xs, ys, b))) == leb(Terms::worth(l) + a, Terms::worth(r) + b) {
+            let parts = both(_, _, e);
+            made_is(l)(false, _, |n| leb(n + a, Terms::worth(r) + b), |xs| made_is(r)(true, _, |n| leb(all(xs) + a, n + b), |ys| known_and_is(a, xs, ys, b, h, g), Or::Inl(parts.left)), match either(_, _, parts.right) {
+                Inl(no) => Or::Inl(no),
+                Inr(one) => Or::Inr(|n, big| {
+                    have small: Terms::worth(r) + b < pow(2, 64) := narrow_is(r, b, g, one);
+                    leb_false(n + a, Terms::worth(r) + b, by omega)
+                })
+            })
+        }
+
+        theorem compares_right(l, r: Terms, a, b: Nat, h: a < pow(2, 64), g: b < pow(2, 64), e: right_products(l, r, a) == true): made(r)(true)(|ys| made(l)(false)(|xs| known_and(a, xs, ys, b))) == leb(Terms::worth(l) + a, Terms::worth(r) + b) {
+            let parts = both(_, _, e);
+            made_is(r)(true, _, |n| leb(Terms::worth(l) + a, n + b), |ys| made_is(l)(false, _, |n| leb(n + a, all(ys) + b), |xs| known_and_is(a, xs, ys, b, h, g), Or::Inl(parts.left)), Or::Inr(|n, big| {
+                have less: sub(a, 1) < pow(2, 64) := by omega;
+                have small: Terms::worth(l) + sub(a, 1) < pow(2, 64) := narrow_is(l, sub(a, 1), less, parts.right);
+                leb_true(Terms::worth(l) + a, n + b, by omega)
+            }))
+        }
+
+        theorem compare_is(l, r: Terms, a, b: Nat, h: a < pow(2, 64), g: b < pow(2, 64), can: can_compare(l, r, a, b) == true): compare(l, r, a, b) == leb(Terms::worth(l) + a, Terms::worth(r) + b) {
+            let first: (c: Bool) → left_products(l, r, b) == c → (match c {
+                true => true,
+                false => match right_products(l, r, a) {
+                    true => true,
+                    false => Bool::and(leb(Terms::weight(l), 4294967295), leb(Terms::weight(r), 4294967295))
+                }
+            }) == true → (match c {
+                true => made(l)(false)(|xs| made(r)(true)(|ys| known_and(a, xs, ys, b))),
+                false => match right_products(l, r, a) {
+                    true => made(r)(true)(|ys| made(l)(false)(|xs| known_and(a, xs, ys, b))),
+                    false => Terms::at_most(l, a, r, b)
+                }
+            }) == leb(Terms::worth(l) + a, Terms::worth(r) + b) = |c| match c {
+                true => |e, _| compares_left(l, r, a, b, h, g, e),
+                false => |_| {
+                    let second: (c: Bool) → right_products(l, r, a) == c → (match c {
+                        true => true,
+                        false => Bool::and(leb(Terms::weight(l), 4294967295), leb(Terms::weight(r), 4294967295))
+                    }) == true → (match c {
+                        true => made(r)(true)(|ys| made(l)(false)(|xs| known_and(a, xs, ys, b))),
+                        false => Terms::at_most(l, a, r, b)
+                    }) == leb(Terms::worth(l) + a, Terms::worth(r) + b) = |c| match c {
+                        true => |e, _| compares_right(l, r, a, b, h, g, e),
+                        false => |_, light| {
+                            let both = Bool::and_true_split(_, _, light);
+                            Terms::at_most_is(l, a, r, b, h, g, le_of_leb(_, _, both.left), le_of_leb(_, _, both.right))
+                        }
+                    };
+                    second(_, Refl())
+                }
+            };
+            first(_, Refl(), can)
+        }
+
+        // The test that the reader makes for sums. Here `a` and `b` are what is left of
+        // the constants of `s` and `t`.
+        fn test(s, t: Sum, a, b: Nat) → Bool { compare(terms(s)(1)(Terms::empty), terms(t)(1)(Terms::empty), a, b) }
+
+        // Whether the products can be made first. Then the factors can be large.
+        fn direct(s, t: Sum, a, b: Nat) → Bool {
+            let l = terms(s)(1)(Terms::empty);
+            let r = terms(t)(1)(Terms::empty);
+            Bool::or(left_products(l, r, b), right_products(l, r, a))
+        }
+
+        fn can_test(s, t: Sum, a, b: Nat) → Bool { can_compare(terms(s)(1)(Terms::empty), terms(t)(1)(Terms::empty), a, b) }
+
+        theorem once(s: Sum): Terms::worth(terms(s)(1)(Terms::empty)) + fixed(s) == total(s) {
+            have known: mul(1, fixed(s)) == fixed(s) := mul_left_one(fixed(s));
+            have whole: mul(1, total(s)) == total(s) := mul_left_one(total(s));
+            have is: Terms::worth(terms(s)(1)(Terms::empty)) + mul(1, fixed(s)) == mul(1, total(s)) + 0 := all_terms(s)(1, Terms::empty);
+            by omega
+        }
+
+        theorem known_away(a, b, c, d, m, n: Nat, h: a + c == m, g: b + d == n): leb(a + sub(c, d), b + sub(d, c)) == leb(m, n) { Terms::moved(_, _, _, _, by omega) }
+
+        theorem compares(s, t: Sum, a, b: Nat, p: sub(fixed(s), fixed(t)) == a, q: sub(fixed(t), fixed(s)) == b, h: leb(Succ(a), pow(2, 64)) == true, g: leb(Succ(b), pow(2, 64)) == true, can: can_test(s, t, a, b) == true): leb(total(s), total(t)) == test(s, t, a, b) {
+            let sides = cong_args(leb, mapped(|n: Nat| Terms::worth(terms(s)(1)(Terms::empty)) + n, flip(p)), mapped(|n: Nat| Terms::worth(terms(t)(1)(Terms::empty)) + n, flip(q)));
+            flip(chain(compare_is(_, _, a, b, le_of_leb(_, _, h), le_of_leb(_, _, g), can), chain(sides, known_away(_, _, _, _, _, _, once(s), once(t)))))
         }
 
         theorem same_both(m, n: Nat): same(m, n) == Bool::and(leb(m, n), leb(n, m)) {
@@ -290,8 +599,8 @@ namespace Native {
             }
         }
 
-        theorem equals(s, t: Sum, a, b: Nat, p: sub(fixed(s), fixed(t)) == a, q: sub(fixed(t), fixed(s)) == b, h: leb(Succ(a), pow(2, 64)) == true, g: leb(Succ(b), pow(2, 64)) == true): same(total(s), total(t)) == Bool::and(test(s, t, a, b), test(t, s, b, a)) {
-            chain(same_both(total(s), total(t)), cong_args(Bool::and, compares(s, t, a, b, p, q, h, g), compares(t, s, b, a, q, p, g, h)))
+        theorem equals(s, t: Sum, a, b: Nat, p: sub(fixed(s), fixed(t)) == a, q: sub(fixed(t), fixed(s)) == b, h: leb(Succ(a), pow(2, 64)) == true, g: leb(Succ(b), pow(2, 64)) == true, can: can_test(s, t, a, b) == true, back: can_test(t, s, b, a) == true): same(total(s), total(t)) == Bool::and(test(s, t, a, b), test(t, s, b, a)) {
+            chain(same_both(total(s), total(t)), cong_args(Bool::and, compares(s, t, a, b, p, q, h, g, can), compares(t, s, b, a, q, p, g, h, back)))
         }
     }
 }

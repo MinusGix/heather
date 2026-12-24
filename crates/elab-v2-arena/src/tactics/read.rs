@@ -11,7 +11,7 @@
 //! with the source, once. docs/native/compiler-design.md, section 7, says more.
 use super::*;
 use crate::{blame::{Blamed, Form, Text}, ensure, solve::Node as N};
-use heather_k1::hash::HashMap;
+use heather_k1::{hash::HashMap, nesting};
 use std::rc::Rc;
 
 mod choice;
@@ -71,6 +71,11 @@ enum Step {
     Block { first: Read, us: Vec<Ty>, values: Fun, before: Scope },
 }
 
+/// How many values can be in scope, and how many can be read inside of each other.
+/// The kernel couldn't check code that is near this.
+const MOST: usize = 4000;
+const TOO_LONG: &str = "with this, the code has more than 4,000 steps in a row. If something recurs on a constant here, have it recur on a word, and it becomes a loop";
+
 /// Code that is being read from the start on.
 struct Line { scope: Scope, steps: Vec<Step>, outs: Rc<Vec<Vec<Ty>>> }
 
@@ -94,6 +99,8 @@ struct Reader<'e, 'a, 'b> {
     /// For messages: the function that `read` was called for, and what is read.
     root: Option<u32>,
     spot: Option<Rc<Spot>>,
+    /// How many values are being read, each for the one before it.
+    deep: usize,
     boolean: u32,
     list: u32,
     word: u32,
@@ -144,7 +151,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let (boolean, list, word, to_nat) = (t.known("Bool")?, t.known("List")?, t.known("BitVec")?, t.known("BitVec::toNat")?);
         let no_case = t.known("false_elim")?;
         let mut reader = Self { t, known: HashMap::default(), log: vec![], placed: vec![], rules: HashMap::default(), natives: HashMap::default(),
-            called: vec![], recursion: None, choices_kept: HashMap::default(), root: None, spot: None, boolean, list, word, to_nat, no_case };
+            called: vec![], recursion: None, choices_kept: HashMap::default(), root: None, spot: None, deep: 0, boolean, list, word, to_nat, no_case };
         reader.load()?;
         Ok(reader)
     }
@@ -168,7 +175,10 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     fn reading<T>(&mut self, e: &Src, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
         let before = self.spot.clone();
         self.read_at(e);
+        if self.deep == MOST.min(nesting::limit()) { let x = self.t.term(e)?; return self.refuse(x, TOO_LONG) }
+        self.deep += 1;
         let out = f(self)?;
+        self.deep -= 1;
         self.spot = before;
         Ok(out)
     }
@@ -439,12 +449,36 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         self.log.push((key, old));
     }
 
+    /// A value of a machine type that depends on nothing which is only known when the
+    /// program runs. Its variables can stand for constants.
     fn constant(&mut self, e: &Exp, ty: Local, line: &mut Line) -> Result<Option<Held>> {
-        if !e.args.iter().chain([&e.head]).all(|s| self.t.el.a.is_closed(s.x)) { return Ok(None) }
+        if e.args.iter().chain([&e.head]).any(|s| self.t.is_open(s)) { return Ok(None) }
         let Some(t) = self.machine(ty)? else { return Ok(None) };
         let x = self.t.whole(e)?;
+        if !self.t.el.a.is_closed(x) { return Ok(None) }
+        let x = if t == Ty::Bit { self.decided(x)?.unwrap_or(x) } else { x };
         if let Some(held) = self.look(x)? { return Ok(Some(held)) }
         self.constant_of(x, t, line).map(Some)
+    }
+
+    /// `true` or `false`, if matches alone decide a closed `Bool`. Then a match on it can
+    /// be decided too. This doesn't work out what a processor would, such as
+    /// `3000000000 < n`, which only the kernel does fast.
+    fn decided(&mut self, mut x: Local) -> Result<Option<Local>> {
+        let boolean = self.boolean;
+        loop {
+            let (module, rules) = (self.t.el.module, &self.rules);
+            let open = self.t.el.a.expose(module, x, &|id| rules.contains_key(&id) || module.recursors.get(&id) == Some(&boolean), self.t.d)?;
+            let open = self.t.copy(open)?;
+            let (N::Global(id, _), args) = self.t.el.a.head_args(open) else { return Ok(None) };
+            if module.built_by(id) == Some(boolean) { return Ok(Some(open)) }
+            if module.recursors.get(&id) != Some(&boolean) || args.len() < 4 { return Ok(None) }
+            // The motive, an arm for each constructor, and what is matched on.
+            let Some(on) = self.decided(args[3])? else { return Ok(None) };
+            let N::Global(on, _) = self.t.el.a.get(on) else { unreachable!() };
+            let arm = args[1 + (on - module.families[&boolean].first_constructor()) as usize];
+            x = self.t.apply(arm, &args[4..])?;
+        }
     }
 
     fn constant_of(&mut self, x: Local, t: Ty, line: &mut Line) -> Result<Held> {
@@ -476,6 +510,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
 
     fn set(&mut self, op: Local, xs: Vec<Place>, x: Local, gives: Ty, reason: Reason, line: &mut Line) -> Result<Held> {
         if let Some(held) = self.look(x)? { return Ok(held) }
+        if line.scope.size >= MOST { return self.refuse(x, TOO_LONG) }
         let value = self.t.name(x)?;
         let before = line.scope.clone();
         line.scope = self.grow(&line.scope, gives, x)?;

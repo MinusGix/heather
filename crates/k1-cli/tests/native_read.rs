@@ -49,7 +49,9 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
     ("fn f(n: Nat, x: BitVec(8)) → BitVec(8) {\n    match n {\n        Zero => x,\n        Succ(_) => BitVec::add(x, x)\n    }\n}", "n", "match n {", "this is a match on a number, which no word holds"),
     ("fn f(xs: List<BitVec(8)>, i: Nat, h: i < len(xs)) → BitVec(8) { at(xs, i, h) }", "i", "at(xs, i, h)", "no word holds this number"),
     ("fn f(xs: List<u8>, i: Nat, h: i < len(xs)) → u8 { xs[i] }", "i", "xs[i]", "no word holds this number"),
-    ("fn f(xs: List<u8>, i: u64) → Bool { i.toNat() * 2 + 1 < len(xs) }", "i.toNat() * 2", "i.toNat() * 2", "no word holds this number"),
+    ("fn f(xs: List<u8>, i: u64) → Bool { i.toNat() * len(xs) + 1 < 9 }", "i.toNat() * len(xs)", "i.toNat() * len(xs)", "a product of two numbers"),
+    ("fn f(xs: List<u8>, i: u64) → Bool { 5000000000 * i.toNat() + 1 < 2 * len(xs) }", "5000000000 * i.toNat()", "5000000000 * i.toNat()", "less than 2 ^ 32 together"),
+    ("fn f(xs: List<u8>, i: u64) → Bool { 5000000000 * (5000000000 * i.toNat()) < len(xs) }", "5000000000 * i.toNat()", "5000000000 * i.toNat()", "this factor doesn't fit in 64 bits"),
     ("fn f(xs: List<u8>, i: u64, n: Nat) → Bool { i.toNat() + n < len(xs) }", "n", "i.toNat() + n < len(xs)", "no word holds this number"),
     ("fn f(n: Nat, x: u8) → u8 {\n    let mut t = 0;\n    for i in n { t := t + x; }\n    t\n}", "n", "for i in n", "no word holds this number"),
     ("inductive Tree {\n    leaf,\n    node(left: Tree, item: u8, right: Tree)\n}\n\nfn f(x: Tree) → u8 {\n    match x {\n        leaf => 0,\n        node(_, item, _) => item\n    }\n}", "x", "x {", "values of its type have others of the same type in them"),
@@ -65,6 +67,7 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
 /// The same where the function has others in it, or loops.
 const REFUSED_WITHIN: &[(&str, &str, &str, &str)] = &[
     ("fn pick(xs: List<u8>, i: Nat, h: i < len(xs)) → u8 {\n    let y: u8 = 5;\n    y + xs[i]\n}\n\nfn f(xs: List<u8>, h: 7 < len(xs), i: u8) → u8 {\n    let mut t = i;\n    for j in i { t := t + pick(xs, len(xs) / 2, by omega); }\n    t\n}", "match xs { Nil => 0, Cons(_, _) with (ih) => Succ(ih) }", "y + xs[i]", "used by `pick`"),
+    ("fn all(n: Nat) → u8 → u8 {\n    match n {\n        Zero => |x| x,\n        Succ(_) with (rest) => |x| rest(x * x + 1)\n    }\n}\n\nfn f(x: u8) → u8 { all(1000000)(x) }", "x", "x", "more than 4,000 steps in a row"),
     ("struct Range {\n    from: u64,\n    to: u64\n}\n\nfn width(r: Range, n: Nat) → u64 {\n    if r.from < r.to { r.to - r.from } else {\n        let y: u64 = if n == 2 { 1 } else { 2 };\n        r.from * y\n    }\n}\n\nfn f(r: Range, n: Nat, x: u64) → u64 {\n    let once = width(r, n) + x;\n    once * once\n}", "n", "n == 2", "(in `width`, used by `f`)"),
     ("fn f(xs: List<u8>, n: u64, h: n.toNat() <= len(xs), g: u8 → u8) → u8 {\n    let mut t: u8 = 0;\n    for i in n {\n        let x = xs[i];\n        t := t + x;\n        if x < 10 {\n            t := t + g(x);\n        }\n    }\n    t\n}", "g(xs[v6.fst])", "g(x)", "the function that is called here isn't known"),
 ];

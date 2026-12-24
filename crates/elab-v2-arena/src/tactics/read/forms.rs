@@ -42,6 +42,10 @@ pub(super) type Found = Vec<Option<Src>>;
 /// The parameters of a rule, the reasons for them, and where its places are.
 type Filled = (Vec<Local>, Vec<Reason>, HashMap<usize, (usize, Ty)>);
 
+/// `a + b`, or `k * a` or `a * k` with a constant, in the order in which they are
+/// written. The number is the one of the function `*`.
+enum Parts { Plus([Local; 2]), Times(u32, Local, Local), Timed(u32, Local, Local) }
+
 /// A number, the word that holds it, and why.
 pub(super) struct Number { pub m: Local, pub x: Local, pub width: Width, pub at: usize, pub why: Reason }
 
@@ -262,7 +266,7 @@ impl Reader<'_, '_, '_> {
             if terms[i].is_some() { continue }
             if let (Kind::Sum, Some(src)) = (&rule.binders[i].kind, &found[i]) {
                 let mut known = 0;
-                let (sum, m) = self.sum(src.x, &mut known, line)?;
+                let (sum, m) = self.sum(src.x, 1, &mut known, line)?;
                 constants.push(known);
                 (whys[i], terms[i]) = (Some(sum), Some(m));
                 continue
@@ -382,6 +386,29 @@ impl Reader<'_, '_, '_> {
         let small = self.t.var(0)?;
         let terms = reasons.iter().map(|why| self.reason(why, &line.scope, small)).collect::<Result<Vec<_>>>()?;
         let Does::Same { ty, e, f } = rule.does else { unreachable!() };
+        if rule.sums() {
+            // The rule's own test takes a step for each number here. Only the kernel
+            // knows a faster way.
+            let mut heavy = None;
+            for (i, &sum) in terms[..rule.args.len()].iter().enumerate() {
+                if self.weight(sum, 1)? >= 1 << 32 && heavy.is_none() { heavy = Some(self.product_in(found[i]).unwrap_or(found[i])); }
+            }
+            let can = self.t.id("Sum::can_test");
+            for (i, b) in rule.binders.iter().enumerate() {
+                let Some(heavy) = heavy else { break };
+                let Kind::Test { test, want } = b.kind else { continue };
+                let (N::Global(id, _), args) = self.t.el.a.head_args(test) else { continue };
+                if id != can { continue }
+                let env = self.with(&terms[..i]);
+                let args = args.iter().map(|&x| self.t.term(&Src { x, ..env.clone() })).collect::<Result<Vec<_>>>()?;
+                let direct = self.t.call("Sum::direct", &args)?;
+                let direct = self.t.whnf(direct)?;
+                if self.t.el.a.get(direct) != self.t.el.a.get(want) {
+                    let heavy = self.t.shift(heavy, 1)?;
+                    return self.refuse(heavy, "with several terms on both sides of a test, the factors on each side have to be less than 2 ^ 32 together")
+                }
+            }
+        }
         let env = self.with(&terms);
         let mut out = [ty, e, f, ty];
         for x in &mut out[..3] { *x = self.t.term(&Src { x: *x, ..env.clone() })?; }
@@ -471,6 +498,9 @@ impl Reader<'_, '_, '_> {
             }
             _ => {
                 let x = self.t.term(m)?;
+                if self.product_in(x) == Some(x) {
+                    return self.refuse(x, "a product of two numbers that are only known when the program runs can be larger than every word. Multiply words, and use `toNat` for what is said about them")
+                }
                 return self.refuse(x, "no word holds this number, and there is no form for it. Compute with words, and use `toNat` for what is said about them")
             }
         };
@@ -487,17 +517,21 @@ impl Reader<'_, '_, '_> {
         Ok(Number { m: have.m, x, width: w, at: held.at[0].0, why: Reason::By(f, args.into()) })
     }
 
-    /// `a` and `b`, if a number is written as `a + b` or `Succ(b)`, isn't a constant,
-    /// and no word holds it as it is.
-    fn parts_of_sum(&mut self, m: Local) -> Result<Option<[Local; 2]>> {
-        let plus = self.t.el.state().omega.as_ref().map(|laws| laws.add);
+    /// How a number is written, if it is a sum, or a product with a constant. It isn't
+    /// a constant itself, and no word holds it as it is.
+    fn parts_of_sum(&mut self, m: Local) -> Result<Option<Parts>> {
+        let (plus, times) = self.t.el.state().omega.as_ref().map(|laws| (laws.add, laws.mul)).unzip();
         let (to_nat, rules) = (self.to_nat, &self.rules);
-        let stop = |id: u32| Some(id) == plus || id == to_nat || rules.get(&id).is_some_and(|rs| rs.iter().any(|r| matches!(r.does, Does::Holds { .. })));
+        let stop = |id: u32| Some(id) == plus || Some(id) == times || id == to_nat || rules.get(&id).is_some_and(|rs| rs.iter().any(|r| matches!(r.does, Does::Holds { .. })));
         let open = self.t.el.a.expose(self.t.el.module, m, &stop, self.t.d)?;
         let open = self.t.copy(open)?;
         let parts = match self.t.el.a.head_args(open) {
-            (N::Global(id, _), args) if Some(id) == plus && args.len() == 2 => [args[0], args[1]],
-            (N::Succ(m), _) => [self.t.put(N::Lit(1))?, m],
+            (N::Global(id, _), args) if Some(id) == plus && args.len() == 2 => Parts::Plus([args[0], args[1]]),
+            (N::Succ(m), _) => Parts::Plus([self.t.put(N::Lit(1))?, m]),
+            (N::Global(id, _), args) if Some(id) == times && args.len() == 2 => {
+                let [a, b] = args[..] else { unreachable!() };
+                if self.is_known(a)? { Parts::Times(id, a, b) } else if self.is_known(b)? { Parts::Timed(id, a, b) } else { return Ok(None) }
+            }
             _ => return Ok(None),
         };
         Ok(if self.is_known(m)? { None } else { Some(parts) })
@@ -507,17 +541,32 @@ impl Reader<'_, '_, '_> {
     /// worked out.
     pub(super) fn is_known(&mut self, m: Local) -> Result<bool> { Ok(self.t.el.a.is_closed(m) && self.literal(m)?.is_some()) }
 
-    /// The sum that a number is written as, and the number. Its constants are added to
-    /// `known`.
-    fn sum(&mut self, m: Local, known: &mut u64, line: &mut Line) -> Result<(Reason, Local)> {
-        if let Some([a, b]) = self.parts_of_sum(m)? {
-            let ((a, m), (b, n)) = (self.sum(a, known, line)?, self.sum(b, known, line)?);
-            let f = self.t.global("Sum::plus")?;
-            let plus = self.t.global("add")?;
-            return Ok((Reason::By(f, vec![a, b].into()), self.t.apply(plus, &[m, n])?))
+    /// The sum that a number is written as, and the number. Its constants, each `k`
+    /// times, are added to `known`.
+    fn sum(&mut self, m: Local, k: u64, known: &mut u64, line: &mut Line) -> Result<(Reason, Local)> {
+        match self.parts_of_sum(m)? {
+            Some(Parts::Plus([a, b])) => {
+                let ((a, m), (b, n)) = (self.sum(a, k, known, line)?, self.sum(b, k, known, line)?);
+                let f = self.t.global("Sum::plus")?;
+                let plus = self.t.global("add")?;
+                return Ok((Reason::By(f, vec![a, b].into()), self.t.apply(plus, &[m, n])?))
+            }
+            Some(parts @ (Parts::Times(times, j, a) | Parts::Timed(times, a, j))) => {
+                let Some(n) = self.literal(j)? else { unreachable!() };
+                let Some(k) = k.checked_mul(n) else { return self.refuse(m, "this factor doesn't fit in 64 bits") };
+                let (a, m) = self.sum(a, k, known, line)?;
+                let (times, j) = (self.t.global_id(times)?, self.t.put(N::Lit(n))?);
+                let why = Reason::Is(self.t.name(j)?);
+                return Ok(if matches!(parts, Parts::Times(..)) {
+                    (Reason::By(self.t.global("Sum::times")?, vec![why, a].into()), self.t.apply(times, &[j, m])?)
+                } else {
+                    (Reason::By(self.t.global("Sum::timed")?, vec![a, why].into()), self.t.apply(times, &[m, j])?)
+                })
+            }
+            None => {}
         }
         if let Some(n) = self.literal(m)? {
-            *known = match known.checked_add(n) { Some(k) => k, None => return self.refuse(m, "with the other constants here, this number doesn't fit in 64 bits") };
+            *known = match n.checked_mul(k).and_then(|n| known.checked_add(n)) { Some(k) => k, None => return self.refuse(m, "with the other constants here, this number doesn't fit in 64 bits") };
             let (f, m) = (self.t.global("Sum::number")?, self.t.put(N::Lit(n))?);
             return Ok((Reason::By(f, vec![Reason::Is(self.t.name(m)?)].into()), m))
         }
@@ -526,6 +575,25 @@ impl Reader<'_, '_, '_> {
         let f = self.t.global("Sum::word")?;
         let (x, n) = (self.t.name(held.x)?, self.t.name(held.m)?);
         Ok((Reason::By(f, vec![Reason::Is(x), Reason::Is(n), held.why].into()), held.m))
+    }
+
+    /// What the factors of the words in a sum come to, each `k` times.
+    fn weight(&mut self, sum: Local, k: u64) -> Result<u64> {
+        let (N::Global(id, _), args) = self.t.el.a.head_args(sum) else { return Err(err("`read`: a sum isn't written out")) };
+        Ok(if id == self.t.id("Sum::plus") {
+            self.weight(args[0], k)?.saturating_add(self.weight(args[1], k)?)
+        } else if id == self.t.id("Sum::times") || id == self.t.id("Sum::timed") {
+            let (j, a) = if id == self.t.id("Sum::times") { (args[0], args[1]) } else { (args[1], args[0]) };
+            let j = self.literal(j)?.unwrap_or(u64::MAX);
+            self.weight(a, k.saturating_mul(j))?
+        } else if id == self.t.id("Sum::word") { k } else { 0 })
+    }
+
+    /// The first product in a sum.
+    fn product_in(&mut self, m: Local) -> Option<Local> {
+        let times = self.t.el.state().omega.as_ref().map(|laws| laws.mul);
+        let (h, args) = self.t.el.a.head_args(m);
+        if matches!(h, N::Global(id, _) if Some(id) == times) { Some(m) } else { args.into_iter().find_map(|x| self.product_in(x)) }
     }
 
     /// The word that a theorem ending in `toNat(x) == m` is about.
