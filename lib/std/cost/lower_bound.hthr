@@ -143,7 +143,7 @@ theorem lower_bound_finds<N: Natural, A, F: Operation<Pair<A, A>, Bool>>(
         let ⟨agree, after⟩ := Answers::next(answers, _);
         let mid := middle(lo, hi, more.left);
         let here := at_nth(xs, (lo + (hi - lo) / 2).toNat(), _);
-        if yes: _ { ⟨after, Between::above(order, sorted, known, mid, here, chain(flip(agree), yes))⟩ } else { ⟨after, Between::below(order, sorted, known, mid, here, chain(flip(agree), yes))⟩ }
+        if yes: _ { ⟨after, Between::above(order, sorted, known, mid, here, agree.symm.trans(yes))⟩ } else { ⟨after, Between::below(order, sorted, known, mid, here, agree.symm.trans(yes))⟩ }
     };
     ?end := λ now over so_far => {
         let (asked, (lo, hi)) := now;

@@ -1998,7 +1998,7 @@ A routine without a short loop has no gap. If its loops can't all have a good pl
 [From `Vec` to memory](push-to-memory.md) gives the compiler one new thing, an owned block, and turns it into a buffer and words before any machine code is made. **No objection. For the first program nothing is missing here**: `take` and `give` are calls,
 `write` is a store, `read` a load, and `part` is a `suffix` and a `prefix`. An owner is one word in a register, like any other. If it is given away, nobody reads that word again, so the plan needn't know what an owner is.
 
-But the *form* of the code decides how fast it is. I looked at what the [primes](../../lib/native/examples/primes/on_heap.hthr) become today, where the same was written by hand:
+But the *form* of the code decides how fast it is. I looked at what the [primes](../../lib/std/memory/examples/primes/on_memory.hthr) become today, where the same was written by hand:
 
 | | Today | What it can be |
 | --- | --- | --- |
