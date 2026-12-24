@@ -1,37 +1,52 @@
 # The spelling pass over `lib/`
 
-A plan. Nothing of it has been run on `lib/`, apart from `std/algebra` and
-`std/analysis`, which are done. The decisions are in
-[the surface plan](surface-plan.md), and the issue is [[one-spelling-pass]].
+The tool is ready, [`scripts/respell`](../../scripts/respell), and tried on a copy of all of `lib/`. It has not been run on `lib/` itself, apart from
+`std/algebra` and `std/analysis`, which were done by hand. The decisions are in [the surface plan](surface-plan.md), and the issue is [[one-spelling-pass]].
 
-The short version: a script does the seven rewrites that can't change a term. Then
-`scripts/same-terms` shows that nothing changed, file by file. `lib/` has to be frozen
-for about an hour, if the script is finished before. Everything that takes judgement
-(`rw` in place of `J`, numerals, sums, powers) stays out of the pass and is done folder
+It does the rewrites that can't change what is said. `scripts/same-terms` then shows that nothing changed. What takes judgement (`rw` in place of `J`, numerals, sums, powers) stays out and is done folder
 by folder afterwards.
 
-## What was tried
+## How to run it
 
-On a copy of `lib/` from 2026-12-24, a script of 90 lines did rows 1 to 7 of the table
-below, on the text and without a parser. It took two and a half minutes for 1013 files.
-33 files didn't parse afterwards and a few more didn't check. Those were put back, and
-the others were compared:
+On a branch with changes in `lib/`, before it merges the pass, or on all of it:
 
-| Part | Files changed | Checks with `--deny-axioms` | Terms |
+```bash
+cargo build --release -p heather-k1-cli
+cargo build --release -p heather-syntax-v2 --example respell
+scripts/respell lib/std lib/k1 lib/native lib/x86        # or only the folders with changes
+scripts/respell --root lib/c0 --without logic lib/c0     # it has an `And` of its own
+target/release/heather fmt --write lib/std lib/k1 lib/native lib/x86 lib/c0
+```
+
+- The library has to check before. Every file is checked as it would be then. Where a declaration has an error, the script finds the rule and the places that cause it, and leaves those as they were.
+- A second run changes nothing. It works before `scripts/equations` or after it: on `std/data/list` and on `std/number` both orders gave the same files, byte for byte.
+- A proof that takes more than twice as long without `generalizing`, and more than 50 ms, keeps it. The script lists these. The times are measured, so one near the limit can fall on the other side in another run.
+
+## What it did to a copy
+
+On all of `lib/` of 16defa9fd, 4 cores with other work on them:
+
+| Part | Files changed | Time | What was left as it was |
 |---|---|---|---|
-| `std` | 311 of 408 | yes | the same, in all of its 17 top files |
-| `k1` | 21 of 23 | yes | the same |
-| `c0` | 14 of 25 | yes | the same |
-| `x86` | 414 of 511 | yes | the same |
-| `native` | 33 of 46 | yes | the same, in all of its 13 top files |
+| `std`, `k1`, `native`, `x86` | 1335 of 1581 | 33 minutes | 611 `generalizing`, 5 of them because they get slower, and 1 `==` |
+| `c0` | 25 of 25 | 1 minute | 45 `generalizing` |
 
-So the pass is possible with a script, and the errors of a script are found.
+Everything checks afterwards. The terms, for the top files that import the rest:
+
+| File | Declarations | Say something else | Other proof |
+|---|---|---|---|
+| `std/std`, `analysis`, `graph`, `cost` | 5501, 3908, 3879, 4127 | 0 | 0 |
+| `std/linear` | 3605 | 0 | 1 |
+| `x86/entry` | 26512 | 0 | 5 |
+| `native/whole` | 28526 | 3 | 15 |
+
+The three in `native` are definitions with an equation between two values of a type that computes to `Bool`. Without `= true` the term says `Bool` there, and before it said the longer name of the type. The kernel
+takes one for the other.
 
 ## Which rewrites
 
-How often each old form is in the library now, counted in the text without comments. The
-last column is what the trial left. Most of that is in the files that were put back, and
-the rest is work for the script.
+How often each old form was in the library on 2026-12-24, before the script, counted in the text without comments. The
+last column is what a first script of 90 lines left, without a parser.
 
 | # | From | To | `std` | `x86` | `native` | `k1` | `c0` | Left |
 |---|---|---|---|---|---|---|---|---|
@@ -50,10 +65,10 @@ itself now, so `match n generalizing (h) { … }` is `match n { … }`. The word
 doesn't mention the value, for a hypothesis named with `with (ih)`. `lib/` has it in 1,964 places. Taking it
 out of a copy everywhere, and putting it back where a file no longer checked, showed that nearly all of them can go.
 
-**Three more spellings** came in since: `Pair<A, B>` is `A × B` (decided on 2026-12-24, and [the sign is built](../../issues/product-type-sign.md)), `Divides(d, a)` is `d ∣ a`, and `mul(a, b)` on `ℕ` is `a * b`, the same term since `*`
-computes. `d ∣ a` is done in `lib/`. `mul(a, b)` is left for the pass, which has to add parentheses: `mul(a + b, c)` is `(a + b) * c`.
+**Three more** came in since. `Pair<A, B>` is `A × B` ([[product-type-sign]]). `f(x) = true` is `f(x)` where it is a claim. And `∀ i: ℕ, i < n → P` is `∀ i < n, P`, with `∃` alike. The script does all ten rows and these.
+Not in it: `mul(a, b)` on `ℕ` to `a * b`, `Rat` to `ℚ`, and `K.of_nat(n)` or `OfNat(n)` to `↑n`. For these one has to know what a name means at its place, so they go with the folders.
 
-8 and 9 are to be added to the script. `Or<A, B>` with data in it stays as it is, since
+`Or<A, B>` with data in it stays as it is, since
 `∨` is for propositions. `∀` is written for propositions. A function type stays
 `(x: A) → B`.
 
@@ -123,11 +138,9 @@ someone who reads the result:
 
 ## Which tool does what
 
-1. **`scripts/respell`**, to be written from the script of the trial. It works on text,
-   takes files or folders, and can be run twice. It is used once for `lib/`, once for each
-   branch that is open, and then deleted, like `scripts/k1-migrate.py`. A rewrite inside
-   the formatter would know more, but the formatter would keep code that is needed for one
-   day, and the trial shows that the text is enough where the result is checked.
+1. **`scripts/respell`** drives `crates/syntax-v2/examples/respell.rs`, which reads a file with
+   the parser and writes the new spelling into its text. It is used once for `lib/`, once for each
+   branch that is open, and then deleted.
 2. **`heather fmt --write`** afterwards, on the files that the script changed. What it
    writes doesn't change.
 3. **`scripts/same-terms OLD.k1 NEW.k1`** compares two files from `heather wire`,
@@ -160,21 +173,20 @@ suite. `library_round_trip` in `syntax-v2` checks that each file is still format
 
 ## How long `lib/` is frozen
 
-Before the freeze, without disturbing anyone, on a copy: write `scripts/respell`, run it
-until all files parse and compare equal, prepare the refusals in the parser, and change the
-examples, tests and documents that can be changed already. That is most of the work.
+Before the freeze, without disturbing anyone, on a copy: prepare the refusals in the parser, and change the
+examples, tests and documents that can be changed already. The script is done.
 
 During the freeze:
 
 | Step | Machine time, 4 cores |
 |---|---|
-| Merge `master`, run `respell` and `fmt` | 5 minutes |
+| Merge `master`, run `respell` and `fmt` | 35 minutes |
 | Check all of `lib/` from an empty cache | 5 to 10 |
 | Compare the terms | 10 |
 | The full suite | 15 |
 | Put back or repair single files, and check again | 10 to 20 |
 
-About an hour. If it takes more than three, stop: put back what is not finished, merge the
+About an hour and a half. If it takes more than three, stop: put back what is not finished, merge the
 rest, and freeze only those folders again. The old spelling is then refused in a later
 commit.
 
@@ -188,7 +200,7 @@ both changed a line they now made the same change. `scripts/drop-mk` did the sam
 
 1. Steps 3 to 5 of the notation and `claude/no-silent-syntax` are on `master`, since each of
    them changes the parser.
-2. `scripts/respell` on a branch of its own, tried on a copy.
+2. `scripts/respell` on a branch of its own, tried on a copy. Done.
 3. The coordinator names a time, and the machine-code, optimizer, reader and object-file
    branches merge or say that they will bring their files along.
 4. The freeze: one commit for the script's changes, a second one for files changed by hand,

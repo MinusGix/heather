@@ -28,6 +28,8 @@ The pass over `lib/` happens at a moment agreed with Minus.
 each, and how `scripts/same-terms` shows that no file says something else. A trial on a copy
 of `lib/` worked.
 
+- 2026-12-24: `scripts/respell` is ready. On a copy of all of `lib/` it changed 1360 files, and everything checks and says the same afterwards ([numbers](../docs/library/spelling-pass.md)). It hasn't been run on `lib/` itself.
+
 ## From the audit of 2026-12-24
 
 - The printer (`crates/elab-v2-arena/src/print.rs`) writes `Unit`, `Empty`, `==`, `->` and `|x| x`. A goal says `(p -> Empty) ∨ f == f` for `(p → ⊥) ∨ f = f`.

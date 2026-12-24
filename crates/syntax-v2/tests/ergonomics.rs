@@ -24,9 +24,9 @@ fn binding_and_pattern_round_trips() {
 #[test]
 fn an_update_can_stand_in_a_claim() {
     let claim = "v = v with { rip = f(v) }";
-    for src in [format!("theorem t(v: V): {claim} {{ p }}"), format!("theorem t(v: V): P {{ have h: {claim} := p; h }}"), format!("theorem t(v: V): P {{ have h: {claim} = p; h }}")] {
+    for src in [format!("theorem t(v: V): {claim} {{ p }}"), format!("theorem t(v: V): P {{ have h: {claim} := p; h }}"), "theorem t(v: V): P { have h: v == v with { rip = f(v) } = p; h }".to_owned()] {
         let printed = format_ast(&parse_decl(&src).unwrap_or_else(|e| panic!("{src}: {e:?}")));
-        assert!(printed.contains("with {"), "{printed}");
+        assert!(printed.contains("v == RecordUpdate(v, rip = f(v))"), "{printed}");
     }
 }
 
