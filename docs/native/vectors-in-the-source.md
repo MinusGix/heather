@@ -7,7 +7,7 @@ Status: **the library is there, the compiler is proposed, 2026-12-24, please obj
 ## In short
 
 - **A program stays a loop over single bytes.** The compiler does 32 of them at a time where it can. Its output has a line for each loop, and if one stays slow, the line says why.
-- **Underneath is an ordinary type.** `Lanes(32, u8)` is 32 bytes side by side, and an operation on them is the ordinary function on each. One can also write with it directly.
+- **Underneath is an ordinary type.** `Lanes<u8, 32>` is 32 bytes side by side, and an operation on them is the ordinary function on each. One can also write with it directly.
 - **One theorem joins the two, for every width.** It is proved: for sums, for searches and for loops that write.
 - **The program means the same everywhere.** 32 bytes are two registers on every x86-64 processor and on ARM, and one with AVX2.
 - **The default processor gets most of the speed.** 4,096 bytes take 178 to 220 ticks with two registers, 148 to 217 with AVX2, and 4,842 one at a time.
@@ -213,7 +213,7 @@ The function in `lib/std` is the meaning, and whoever calls it writes nothing sp
 | | A user writes | Somebody writes once | Today |
 | --- | --- | --- | --- |
 | counting bits | `x.popcount()` | nothing: it is one operation of the compiler, with a sequence for each target | 12 instructions. With x86-64-v2 it would be one, and on ARM four |
-| SHA-256 | `Sha2::digest(…)` | in the compiler, that two rounds are `sha256rnds2` | the function with its state in two `Lanes(4, u32)` and the next sixteen words in four more [is in the library](../../lib/std/crypto/sha2_lanes.hthr), with the theorem that it is the same for every message. That its two rounds and its next four words are the instructions [is proved too](../../lib/x86/Thread/ShaState.hthr), and so is [the whole loop by hand](../../lib/x86/Thread/Programs/Sha256Blocks.hthr), which the compiler should come to. It is worth [278 against 1,861 MB/s](../../issues/sha2-compress-native.md) in Rust |
+| SHA-256 | `Sha2::digest(…)` | in the compiler, that two rounds are `sha256rnds2` | the function with its state in two `Lanes<u32, 4>` and the next sixteen words in four more [is in the library](../../lib/std/crypto/sha2_lanes.hthr), with the theorem that it is the same for every message. That its two rounds and its next four words are the instructions [is proved too](../../lib/x86/Thread/ShaState.hthr), and so is [the whole loop by hand](../../lib/x86/Thread/Programs/Sha256Blocks.hthr), which the compiler should come to. It is worth [278 against 1,861 MB/s](../../issues/sha2-compress-native.md) in Rust |
 | AES | `Gcm::aes_encrypt(…)` | in the compiler, that a round is `aesenc`, and that a product in GCM is six `pclmulqdq` | [AES](../../lib/std/crypto/aes.hthr) and [GCM](../../lib/std/crypto/gcm.hthr) are in the library as the standards write them, with the theorem that decrypting gives the message back. They say what the result is, and aren't meant to run. [One block of AES](../../lib/x86/Thread/Programs/AesBlock.hthr) and [the hash of GCM](../../lib/x86/Thread/Programs/GhashBlocks.hthr) are proved from their bytes |
 
 - **These belong to no level.** Not even x86-64-v4 includes SHA or AES. They are asked for by name, as in `--cpu x86-64-v3+sha+aes`. Without them the plain function is compiled, and the output says so.

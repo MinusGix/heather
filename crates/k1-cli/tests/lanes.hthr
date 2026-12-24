@@ -96,7 +96,7 @@ theorem added_found(xs, ys: List<u32>, h: len(xs) = len(ys), out: Buffer(u32, le
 theorem masked_found(m: Nat, key: u32, out: Buffer(u32, m), fits: m < pow(2, 64)): ∃ fast: Buffer(u32, m), masked(m, key, out) = fast { ⟨_, Loop::change_in_lanes(4, m, by omega, out, λ i h x => x ⊕ key, fits)⟩ }
 
 // What a compiler makes of one block of it.
-theorem masked_block(m, i: Nat, key: u32, there: i + 4 <= m, now: Lanes(4, u32)): Lanes::change(4, m, λ i h x => x ⊕ key, i, there, now) = Lanes::both(BitVec::word_xor(32), now, Lanes::all(4, key)) {
+theorem masked_block(m, i: Nat, key: u32, there: i + 4 <= m, now: Lanes<u32, 4>): Lanes::change(4, m, λ i h x => x ⊕ key, i, there, now) = Lanes::both(BitVec::word_xor(32), now, Lanes::all(4, key)) {
     chain(Lanes::of_both(BitVec::word_xor(32), _, λ _ _ => key), eq_congr(cong_fn(Lanes::both(BitVec::word_xor(32)), Lanes::of_lanes(now)), Lanes::of_all(key)))
 }
 
