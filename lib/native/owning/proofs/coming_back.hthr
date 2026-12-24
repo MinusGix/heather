@@ -10,7 +10,8 @@ namespace Native {
                     owning(k) => match k {
                         place => |p| Option::map(p, Places::outer(S)),
                         look => |p| Option::map(p, Places::outer(S)),
-                        owners => |o| o
+                        owners => |o| o,
+                        block(_) => |o| o
                     },
                     _ => |v| v
                 }
@@ -56,7 +57,8 @@ namespace Native {
                             rw(h);
                             handed_ref(S, n, v)
                         },
-                        owners => ()
+                        owners => (),
+                        block(_) => ()
                     }
                 }
             }
@@ -117,7 +119,8 @@ namespace Native {
                             Inl(e) => false_elim(fine.fst(e)),
                             Inr(k) => k
                         },
-                        owners => ()
+                        owners => (),
+                        block(_) => ()
                     },
                     _ => h
                 }
@@ -205,7 +208,8 @@ namespace Native {
                         owning(k) => match k generalizing (v, h) {
                             place => ⟨ps, (at_, |some| Eq::trans(h, back_name(S, ps, ways, spots, v, some)))⟩,
                             look => ⟨ps, (at_, |some| Eq::trans(h, back_name(S, ps, ways, spots, v, some)))⟩,
-                            owners => ()
+                            owners => (),
+                            block(_) => ()
                         },
                         _ => h
                     }
@@ -344,6 +348,7 @@ namespace Native {
                     mk(t, v) => match t generalizing (v, no, h) {
                         owning(k) => match k generalizing (v, no, h) {
                             owners => (),
+                            block(_) => (),
                             _ => impossible_tf(no)
                         },
                         _ => h

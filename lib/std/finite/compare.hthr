@@ -1,6 +1,7 @@
 // Types whose values can be compared. `Order` says what `<` and `<=` mean, also
 // for the real numbers, where nothing decides them. `Compare` adds that one can
-// find out, so `if x < y`, `if x <= y` and `if x = y` work for any `<A: Compare>`.
+// find out, so `if x < y`, `if x <= y` and `if x = y` work for any `<A: Compare>`, and
+// for each type with an instance, also a type of one's own.
 //
 // Finite sets, multisets and maps ask it of their elements and keys. A type gets
 // it from `Compare::of`, with a proof that says which of `x < y`, `x = y` and

@@ -109,9 +109,11 @@ jobs:
             --jq '.jobs[] | select(.name != "result") | "\(.id) \(.conclusion) \(.name)"')
           while read -r id conclusion name; do
             echo "$name: $conclusion"
-            gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs" | sed 's/^[^ ]* //' > "$id.log"
+            # `gh api` prints no text that has colours in it.
+            curl -sSfL --retry 3 -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs" |
+              sed 's/^[^ ]* //' > "$id.log" || echo "$name: no log"
             grep -E '^(test .* \.\.\. FAILED|\[done .*(FAIL|INCOMPLETE)|== (stopped at|lints: FAILED|suite: INCOMPLETE).*)' "$id.log" || true
           done <<< "$jobs"
           cat ./*.log | awk '/^== suite: [0-9]+ passed/ { parts++; passed += $3; failed += $5; ignored += $7 }
-            END { printf "== suite: %d passed, %d failed, %d ignored, in %d parts of 5 ==\n", passed, failed, ignored, parts }'
+            END { printf "== suite: %d passed, %d failed, %d ignored, in %d parts of 5 ==\n", passed, failed, ignored, parts; exit parts != 5 }'
           if grep -qvE '^[0-9]+ success ' <<< "$jobs"; then exit 1; fi

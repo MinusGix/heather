@@ -425,6 +425,7 @@ over numbers is fine! [...] Though not everything needs to be generic over the n
 **203. Which programs are written like this?** Answered: where it helps, and not everywhere. An algorithm that is used on words and whose growth matters gets `N`. Others say ℕ or `u64`.
 
 **The other way,** ℕ in the source that the compiler keeps in a word, "is also troublesome" (Minus, the same day). The trouble is in the numbers in between: `lo` and `hi` are at most `len(xs)`, but `lo + hi` need not fit. [Which numbers of this search can be too large](../native/representations-design.md#ℕ-in-the-source-a-word-in-the-machine-what-binary-search-shows), and what proves that they aren't, stands there.
+Minus, later that day: "Feels a bit magic but also is neat and something that is valuable. Though we ideally avoid overrelying on it". It waits. If it is built, then small: for the variables inside a function, and only counts and places. Signatures and fields say their type, the report shows what was done and why, and the library doesn't rely on it.
 
 ## 1. The problem
 

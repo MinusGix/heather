@@ -164,7 +164,7 @@ namespace Native {
         theorem lanes_are(b, p, t: Nat): mul(doubled_from(b, t), p) = doubled_from(mul(b, p), t) {
             match t {
                 Zero => Refl(),
-                Succ(t) with (ih) => chain(add_mul_distr(doubled_from(b, t), doubled_from(b, t), p), eq_congr(cong_fn(λ(a, b: Nat) => a + b, ih), ih))
+                Succ(t) with (ih) => add_mul_distr(doubled_from(b, t), doubled_from(b, t), p).trans(eq_congr(cong_fn(λ(a, b: Nat) => a + b, ih), ih))
             }
         }
 
@@ -173,11 +173,11 @@ namespace Native {
             match count {
                 Zero => λ q all acc d _ low s h z there => {
                     have over: ¬(mul(q, p) < len(x.items)) := {
-                        have end_: mul(q, p) = n := chain(cong_fn(λ(q: Nat) => mul(q, p), (by omega: q = m)), whole);
+                        have end_: mul(q, p) = n := cong_fn(λ(q: Nat) => mul(q, p), (by omega: q = m)).trans(whole);
                         have full: len(x.items) = n := x.full;
                         by omega
                     };
-                    ⟨z, (there, flip(chain(cong_fn(λ(ys: List<Bits(w)>) => f(Lanes::together(f, laws.laws.monoid.unit, z), CommMonoid::total(laws, ys)), drop_all(x.items, mul(q, p), over)), laws.laws.monoid.unit_r(_))))⟩
+                    ⟨z, (there, cong_fn(λ(ys: List<Bits(w)>) => f(Lanes::together(f, laws.laws.monoid.unit, z), CommMonoid::total(laws, ys)), drop_all(x.items, mul(q, p), over)).trans(laws.laws.monoid.unit_r(_)))⟩
                 },
                 Succ(count) with (ih) => λ q all acc d free low s h z there => {
                     have inside: mul(q, p) + p <= len(x.items) := {
@@ -189,11 +189,11 @@ namespace Native {
                     let b := Lanes::load(x.items, mul(q, p), p, inside);
                     let v := vec_value(VecOp::vec_two(o, acc, register(a, q)), s);
                     let t := put_both(s, d, v);
-                    have next: InLanes(b, 0, p, both_at(s.at, register(a, q))) := λ j less => chain(cong_fn(nth(b.items), (by omega: 0 + j = j)), chain(Lanes::nth_load(x.items, mul(q, p), p, inside, j, less), h(q, by omega)(j, less)));
+                    have next: InLanes(b, 0, p, both_at(s.at, register(a, q))) := λ j less => cong_fn(nth(b.items), (by omega: 0 + j = j)).trans(Lanes::nth_load(x.items, mul(q, p), p, inside, j, less).trans(h(q, by omega)(j, less)));
                     have now: InLanes(Lanes::both(f, z, b), 0, p, both_at(t.at, d)) := InLanes::same(Wide::both_there(s, d, v), by_instruction(does_, InLanes::both(f, there, next, room), room));
                     have old: Shows(n, w, p, m, x, a, t) := λ i less => InLanes::same(eq_congr(cong_fn(TwoWords::joined, Wide::below_both(s, d, d, register(a, i), v, le_refl(d), one_less(_, _, low(i, less)))), Wide::below_both(s, d, d, Succ(register(a, i)), v, le_refl(d), low(i, less))), h(i, less));
                     let r := ih(Succ(q), by omega, d, d + 2, by omega, low_more(low, by omega), t, old, Lanes::both(f, z, b), now);
-                    ⟨r.witness, (r.proof.fst, chain(r.proof.snd, chain(cong_fn(λ(i: Nat) => f(Lanes::together(f, laws.laws.monoid.unit, Lanes::both(f, z, b)), CommMonoid::total(laws, drop(x.items, i))), (by omega: p + mul(q, p) = mul(q, p) + p)), Lanes::together_next(laws, z, x.items, mul(q, p), inside))))⟩
+                    ⟨r.witness, (r.proof.fst, r.proof.snd.trans(cong_fn(λ(i: Nat) => f(Lanes::together(f, laws.laws.monoid.unit, Lanes::both(f, z, b)), CommMonoid::total(laws, drop(x.items, i))), (by omega: p + mul(q, p) = mul(q, p) + p)).trans(Lanes::together_next(laws, z, x.items, mul(q, p), inside))))⟩
                 }
             }
         }
@@ -208,16 +208,16 @@ namespace Native {
                         by omega
                     };
                     let z := Lanes::load(x.items, 0, p, some);
-                    have there: InLanes(z, 0, p, both_at(s.at, register(a, 0))) := λ j less => chain(cong_fn(nth(z.items), (by omega: 0 + j = j)), chain(Lanes::nth_load(x.items, 0, p, some, j, less), h(0, by omega)(j, less)));
+                    have there: InLanes(z, 0, p, both_at(s.at, register(a, 0))) := λ j less => cong_fn(nth(z.items), (by omega: 0 + j = j)).trans(Lanes::nth_load(x.items, 0, p, some, j, less).trans(h(0, by omega)(j, less)));
                     let r := join_code_adds(does_, laws, room, a, x, Refl(), more)(1, (by omega: 1 + more = Succ(more)), register(a, 0), d, low(0, by omega), low, s, h, z, there);
-                    ⟨r.witness, (r.proof.fst, chain(r.proof.snd, chain(cong_fn(λ(i: Nat) => f(Lanes::together(f, laws.laws.monoid.unit, z), CommMonoid::total(laws, drop(x.items, i))), (by omega: p + 0 = 0 + p)), chain(Lanes::together_split(laws, x.items, 0, some), cong_fn(CommMonoid::total(laws), drop_zero(x.items))))))⟩
+                    ⟨r.witness, (r.proof.fst, r.proof.snd.trans(cong_fn(λ(i: Nat) => f(Lanes::together(f, laws.laws.monoid.unit, z), CommMonoid::total(laws, drop(x.items, i))), (by omega: p + 0 = 0 + p)).trans(Lanes::together_split(laws, x.items, 0, some).trans(cong_fn(CommMonoid::total(laws), drop_zero(x.items))))))⟩
                 },
                 Succ(t) with (ih) => λ a d low s x h => {
                     let m := doubled_from(Succ(more), t);
                     let b := rest_of(a, m);
                     let t1 := run_all(both_code(o, a, b, d, m))(s);
                     let r := ih(from_(d), d + 2 * m, low_from(d, m, _, le_refl(_)), t1, Lanes::halved(f, x), halved_code_shows(does_, a, d, m, h, lanes_are(Succ(more), p, t), low, room));
-                    ⟨r.witness, (eq_subst_l(λ(u: Mach) => InLanes(r.witness, 0, p, both_at(u.at, wide_end(more, t)(from_(d))(d + 2 * m))), run_append(both_code(o, a, b, d, m), wide_code(o, more, t)(from_(d))(d + 2 * m), s), r.proof.fst), chain(r.proof.snd, Lanes::together_halved(laws, x)))⟩
+                    ⟨r.witness, (eq_subst_l(λ(u: Mach) => InLanes(r.witness, 0, p, both_at(u.at, wide_end(more, t)(from_(d))(d + 2 * m))), run_append(both_code(o, a, b, d, m), wide_code(o, more, t)(from_(d))(d + 2 * m), s), r.proof.fst), r.proof.snd.trans(Lanes::together_halved(laws, x)))⟩
                 }
             }
         }
@@ -296,8 +296,8 @@ namespace Native {
             let there := fold_next(steps(w))(e);
             have last: Bits::lane(both_at(s2.at, place), bits(w), 0) = Lanes::together(λ a b => arith_of(k, a, b), laws.laws.monoid.unit, one.witness) := fold_code_shows(does_, laws, parts_of(w), steps(w))(parts_fit(w), u, e, wide_end_low(more, t)(a, d, low), s1, one.witness, one.proof.fst);
             let rest := append(fold_code(o, parts_of(w), steps(w))(u)(e), [WordIns::vector(VecIns::vec_to(there, place))]);
-            have end_: run_all(together_code(o, w, more, t, a, d))(s) = Mach::set(s2, there, s2.at(place)) := chain(run_append(wide_code(o, more, t)(a)(d), rest)(s), run_append(fold_code(o, parts_of(w), steps(w))(u)(e), [WordIns::vector(VecIns::vec_to(there, place))])(s1));
-            Together::mk(made_then(wide_code_made(f, o, real, more, t)(a, d, low, s), made_then(fold_code_made(f, o, real, parts_of(w), steps(w))(u, e, s1), made_word(f, there, VecIns::vec_to(there, place), _, s2, (), Refl()))), chain(cong_fn(λ(m: Mach) => low_part(w, m.at(there)), end_), chain(cong_fn(low_part(w), put_same(s2.at, there, _)), chain(low_lane_is(w, s2.at(place), s2.at(Succ(place))), chain(last, one.proof.snd)))))
+            have end_: run_all(together_code(o, w, more, t, a, d))(s) = Mach::set(s2, there, s2.at(place)) := run_append(wide_code(o, more, t)(a)(d), rest)(s).trans(run_append(fold_code(o, parts_of(w), steps(w))(u)(e), [WordIns::vector(VecIns::vec_to(there, place))])(s1));
+            Together::mk(made_then(wide_code_made(f, o, real, more, t)(a, d, low, s), made_then(fold_code_made(f, o, real, parts_of(w), steps(w))(u, e, s1), made_word(f, there, VecIns::vec_to(there, place), _, s2, (), Refl()))), cong_fn(λ(m: Mach) => low_part(w, m.at(there)), end_).trans(cong_fn(low_part(w), put_same(s2.at, there, _)).trans(low_lane_is(w, s2.at(place), s2.at(Succ(place))).trans(last.trans(one.proof.snd)))))
         }
 
         // Four words of 32 bits: PSHUFD, PADDD, PSHUFD, PADDD, and MOVQ.

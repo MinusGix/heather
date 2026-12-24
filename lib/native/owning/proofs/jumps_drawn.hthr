@@ -174,7 +174,7 @@ namespace Native {
                         Nil => false_elim(args),
                         Cons(x, xs) => {
                             match e: is_owners(u) {
-                                true => Given_back::one(x, _, chain(args.fst, Places::mapped(Some::<Value>, owners_value(u, vs.fst, e)))),
+                                true => Given_back::one(x, _, args.fst.trans(Places::mapped(Some::<Value>, owners_value(u, vs.fst, e)))),
                                 false => ih(xs, vs.snd, args.snd)
                             }
                         }

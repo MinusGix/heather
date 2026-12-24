@@ -1,0 +1,49 @@
+// Sort words by their bytes, from the lowest to the highest. Each pass counts how often every byte is
+// there, turns the counts into places, and moves the words to the other list.
+import std::word;
+import std::data::list::buffer;
+import native::native;
+import native::forms;
+
+fn byte_of(x: u32, shift: u32) → u8 { (x >> shift).resize(8) }
+
+fn pass(n: Nat, to: &mut Buffer(u32, n), from: Buffer(u32, n), places: &mut Buffer(u32, 256), shift: u32, m: u32, fits: m.toNat() <= n) → Unit {
+    for b in 256 {
+        places[b] := 0;
+    }
+    for i in m {
+        let b = byte_of(from[i], shift);
+        places[b] := places[b] + 1;
+    }
+    let mut sum: u32 = 0;
+    for b in 256 {
+        let count = places[b];
+        places[b] := sum;
+        sum := sum + count;
+    }
+    for i in m {
+        let x = from[i];
+        let b = byte_of(x, shift);
+        let at = places[b];
+        if at < m {
+            to[at] := x;
+        }
+        places[b] := at + 1;
+    }
+}
+
+// workaround: [[optimizer-chooses-what-is-a-routine]]. With all in one, the proof takes more steps than it may.
+fn pass::native → Native(pass) { by read }
+
+register native pass::native;
+
+fn radix_sort(xs, other, counts: List<u32>, n: u32, fits: n.toNat() <= len(xs), room: n.toNat() <= len(other), bytes: 256 <= len(counts)) → List<u32> {
+    let mut a: Buffer(u32, n.toNat()) = Buffer::mk(xs, fits);
+    let mut b: Buffer(u32, n.toNat()) = Buffer::mk(other, room);
+    let mut places = Buffer::mk(counts, bytes);
+    pass(n.toNat(), &mut b, a, &mut places, 0, n, by omega);
+    pass(n.toNat(), &mut a, b, &mut places, 8, n, by omega);
+    pass(n.toNat(), &mut b, a, &mut places, 16, n, by omega);
+    pass(n.toNat(), &mut a, b, &mut places, 24, n, by omega);
+    a.items
+}

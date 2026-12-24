@@ -44,6 +44,14 @@ In `plain` the goal of `?a` is `Good(a, b)`. In `parts` it is still `Good((if x 
 And in binary search, `if on: xs[m] < c` doesn't fit even without that: the proof that `m` is in range is found from other facts than in the program. The test should come from the goal, `if on: _`
 ([question 424](../docs/tactics/proofs-that-follow-the-program-design.md#10-questions)). `Bool::either` in [loops.hthr](../examples/loops-sketch/loops.hthr) does it by hand.
 
+## What is there since 2026-12-24
+
+- The goal has `low` where the program has it, so `some_pick` checks as it is (`named_facts` in `crates/elab-v2-arena/src/condition.rs`).
+- `if low: _ { … } else { … }` takes the test from the goal. `low` says it in the words of the program, `xs[m] < key`, and the goal has taken its step in each branch, also in the parts of a pair.
+- `omega` reads `¬(P ∧ Q)`, `¬(P ∨ Q)` and `¬¬P`, for what is known at the end of `while a && b`.
+
+**Left** are the rules in `lists.hthr` and `Condition::either` in `bits.hthr`, which could go now.
+
 ## Done when
 
 The goal has `low` where the program has it, and `some_pick` checks as it is. Then the rules in `lists.hthr` and `Condition::either` in `bits.hthr` can go, if nothing else needs them.

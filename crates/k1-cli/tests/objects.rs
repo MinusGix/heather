@@ -323,7 +323,7 @@ fn the_report_has_three_forms() {
     let build = ["build", "facts.hthr", "--export", "low", "--export", "sum_of", "--export", "mixed", "--export", "either", "--export", "half", "--obj", "facts.o"];
     let all = |name: &str| at.answer(&[&build[..], &[&format!("--report={name}")]].concat()).split_once(&format!("\n\n{name}\n")).unwrap().1.to_owned();
     // With the place of the expression and the name of the rule, which is a theorem.
-    let low = |value: &str, limit: u64| format!("`({value}) & {limit}` is `{value}` by the rule `Native::Optimize::Standard::and_low`, if this is known: `({value}) <= {limit}`. That would save about 1 cycle");
+    let low = |value: &str, limit: u64| format!("`({value}) & {limit}` is `{value}` by the rule `Native::Optimize::Standard::and_low`, if this is known: `({value}) <= {limit}`");
     let said = all("low");
     assert!(said.ends_with(&format!("  did\n    nothing\n\n  is left\n    no load, store, division or test\n\n  would help\n    {}27: {}\n", line("fn low"), low("x + y", 255))), "{said}");
     assert!(all("sum_of").ends_with("  would help\n    no fact that a rule asks for is missing\n"));
@@ -334,7 +334,7 @@ fn the_report_has_three_forms() {
     // The deepest loop first. An expression is written as in the source, and a name stands for its value.
     let mixed = all("mixed");
     let help: Vec<_> = mixed.split("would help\n").nth(1).unwrap().lines().take(2).collect();
-    assert!(help[0].contains(&format!("{}14: ", line("(i * k)"))) && help[0].ends_with("(i * k) <= 65535`. That would save about 1 cycle in each round"), "{mixed}");
+    assert!(help[0].contains(&format!("{}14: ", line("(i * k)"))) && help[0].ends_with("(i * k) <= 65535`"), "{mixed}");
     assert_eq!(help[1], format!("    {}10: {}", line("(both & 255)"), low("x + k", 255).replacen("(x + k) & 255", "both & 255", 1)));
     // Two loops have such an expression, so it names neither.
     let either = all("either");
@@ -344,7 +344,7 @@ fn the_report_has_three_forms() {
     let short = at.answer(&[&build[..], &["--report"]].concat());
     let row = short.lines().find(|l| l.starts_with("half ")).unwrap();
     assert!(row.contains(&format!("`(hi - lo) / 2` is `(hi - lo) >> 1` (line {})", line("(hi - lo) / 2").split(':').nth(1).unwrap())) && row.ends_with("2 tests"), "{short}");
-    assert!(short.contains("\nwould help most\n  ") && short.contains("\n    saves about 1 cycle in each round\n"), "{short}");
+    assert!(short.contains("\nwould help most\n  ") && short.contains("\n    saves about 2 cycles in each round\n"), "{short}");
 
     // Nothing but JSON, with the same lines.
     let json: serde_json::Value = serde_json::from_str(&at.answer(&[&build[..], &["--report", "--json"]].concat())).unwrap();
