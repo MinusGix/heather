@@ -52,29 +52,6 @@ A new trial does the same proofs with one kind of sum and with the bars. It is a
 
 For lists where nobody can know that an item is there, it is `rows.get(i).unwrap_or([])`.
 
-### 163. Where does compiled code clear the direction flag?
-
-`rep movsb` is the processor's instruction that copies many bytes. It copies upwards if a flag of the processor, the direction flag, is clear, and downwards if it's set. `cld` clears the flag and takes about 4 cycles.
-
-You agreed to clear it at the borders, and that is built. While building `copy`, the machine code session found another way:
-
-```text
-(a) at each border                    (b) where it's needed
-
-sum:                                  sum:
-    cld          ; C may call this        ...          ; no cld, copies nothing
-    ...
-copy:                                 copy:
-    cld                                   ...
-    ...                                   cld
-    rep movsb                             rep movsb
-```
-
-- **(a) At each border.** Each function that C may call begins with `cld`, also if it never copies. Inside, a theorem says that the flag stays clear.
-- **(b) Right before the instruction that needs it.** *Recommended.* Only code that copies pays for it, and `rep movsb` takes 30 cycles or more to start anyway. It assumes nothing about who calls. The theorem is that a function that was called with a clear flag returns with a clear one, as the calling rules ask.
-
-Both are proved, and the flag is as safe in either. Until you answer, compiled code does both.
-
 ### Needs some thought, and holds up little
 
 #### 111. May `attempt` change what it is lent?
