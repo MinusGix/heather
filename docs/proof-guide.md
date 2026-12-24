@@ -153,7 +153,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   filled in the same way, as in `VCons(_, 7, rest)`.
 - `record Regs extends User as user { … }` keeps a `user` field. `r.rip`,
   `r with { rip = v }` and `Regs { rip: v, … }` reach through it. An instance of a
-  class gives the fields of its parents the same way.
+  class gives the fields of its parents the same way. If a parent has an instance already,
+  leave all of its fields out: `Field { inv: …, mul_inv: …, one_ne_zero: … }` finds the ring.
 - With `<K: OrderedField>`, `K.le_of_close(h)` is the theorem `OrderedField::le_of_close`,
   written like the laws of the class.
 - With `hf: Deriv(d, f, p)`, `hf.add(hg)` is `Deriv::add(hf, hg)`, also when `Deriv` only stands

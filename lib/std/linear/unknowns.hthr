@@ -75,16 +75,16 @@ theorem Matrix::zero_of_left_inverse<K: Semiring>({ m, n, p: ℕ }, A: Matrix<m,
 }
 
 // Nothing but 0 becomes 0, so there can't be more columns than rows.
-theorem Matrix::left_inverse_size<K: CommRing + DecidableField>({ m, n: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, m, K>, left: B.mul(A) ≈ Matrix::identity, apart: ¬((1: K) ≈ 0)): n <= m {
+theorem Matrix::left_inverse_size<K: CommRing + DecidableField>({ m, n: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, m, K>, left: B.mul(A) ≈ Matrix::identity): n <= m {
     if more: m < n {
         have ⟨x, gone, j, inside, one⟩ := A.more_unknowns(more);
         have nothing: x ≈ 0 := Matrix::zero_of_left_inverse(A, B, left, x, gone);
-        false_elim(apart(K.trans(K.symm(one), nothing(j, 0, inside, by omega))))
+        false_elim(K.one_ne_zero(K.trans(K.symm(one), nothing(j, 0, inside, by omega))))
     } else { by omega }
 }
 
-theorem Matrix::inverse_is_square<K: CommRing + DecidableField>({ m, n: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, m, K>, left: B.mul(A) ≈ Matrix::identity, right: A.mul(B) ≈ Matrix::identity, apart: ¬((1: K) ≈ 0)): m = n {
-    have wide := A.left_inverse_size(B, left, apart);
-    have tall := B.left_inverse_size(A, right, apart);
+theorem Matrix::inverse_is_square<K: CommRing + DecidableField>({ m, n: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, m, K>, left: B.mul(A) ≈ Matrix::identity, right: A.mul(B) ≈ Matrix::identity): m = n {
+    have wide := A.left_inverse_size(B, left);
+    have tall := B.left_inverse_size(A, right);
     by omega
 }

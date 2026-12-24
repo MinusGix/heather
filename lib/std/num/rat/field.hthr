@@ -70,6 +70,7 @@ inst fn Rat::same_decidable → DecidableRel<Rat>(rSame) { DecidableRel::mk(same
 
 inst fn Rat::decidable_field → DecidableField<Rat> {
     DecidableField {
+        one_ne_zero: λ h => by linarith,
         inverse: λ x => match same_dec(x, rzero()) {
             Inl(zero) => Inl(zero),
             Inr(other) => Inr(⟨recip(x), mul_recip(x, other)⟩),

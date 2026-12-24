@@ -14,6 +14,7 @@ class Archimedean<A: OrderedField> {
 
 // A field in which a program can divide: it finds the inverse of a number, or that the number is 0. The real numbers aren't one.
 class DecidableField<K: CommRing> {
+    one_ne_zero: ¬((1: K) ≈ 0),
     inverse: ∀ x: K, x ≈ 0 ∨ ∃ y: K, x * y ≈ 1,
     // The same number, written as short as possible. A fraction is reduced here.
     short: ∀ x: K, ∃ y: K, y ≈ x,

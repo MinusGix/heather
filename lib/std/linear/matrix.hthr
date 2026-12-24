@@ -250,16 +250,6 @@ namespace Matrix<K: Semiring>({ m, n: ℕ }) {
 
 inst fn Matrix::semiring<n: ℕ, K: Semiring> → Semiring<Matrix<n, n, K>> {
     Semiring {
-        same: (Matrix::setoid<n, n, K>).same,
-        refl: (Matrix::setoid<n, n, K>).refl,
-        symm: (Matrix::setoid<n, n, K>).symm,
-        trans: (Matrix::setoid<n, n, K>).trans,
-        zero: (Matrix::sums<n, n, K>).zero,
-        add: (Matrix::sums<n, n, K>).add,
-        add_congr: (Matrix::sums<n, n, K>).add_congr,
-        add_assoc: (Matrix::sums<n, n, K>).add_assoc,
-        add_comm: (Matrix::sums<n, n, K>).add_comm,
-        zero_add: (Matrix::sums<n, n, K>).zero_add,
         one: Matrix::identity,
         mul: Matrix::mul,
         mul_congr: Matrix::mul_congr,
