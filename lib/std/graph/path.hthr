@@ -65,26 +65,6 @@ namespace Path<V: Compare> {
 }
 
 // Paths without detours.
-theorem List::nodup_later<A>(xs, ys: List<A>): NoDup(append(xs, ys)) → NoDup(ys) {
-    match xs {
-        Nil => λ h => h,
-        Cons(_, _) with (ih) => λ h => ih(h.snd)
-    }
-}
-
-theorem List::nodup_apart<A>(xs, ys: List<A>, x: A): NoDup(append(xs, ys)) → Mem(x, xs) → ¬Mem(x, ys) {
-    match xs {
-        Nil => λ _ none => match none {},
-        Cons(z, t) with (ih) => λ h m there => match m {
-            Inl(e) => h.fst({
-                rw(-e);
-                mem_append_r(x, t, ys, there)
-            }),
-            Inr(m) => ih(h.snd, m, there),
-        }
-    }
-}
-
 namespace Path<V: Compare> {
     // A path through `x` is one to `x` and one from there on.
     theorem part_at(g: Graph<V>, a, b, x: V, via: List<V>): Path(g, a, via, b) → Mem(x, via) → (∃ xs, ys: List<V>, via = append(xs, [x, ..ys]) ∧ Path(g, a, append(xs, [x]), x) ∧ Path(g, x, ys, b)) {
