@@ -8,8 +8,8 @@ import std::tactic::ground;
 namespace Mem {
     theorem append<A>({ xs, ys: List<A> }, { x: A }): x ∈ xs ++ ys ↔ x ∈ xs ∨ x ∈ ys {
         match xs {
-            [] => ⟨Inr, λ h => by ground(h)⟩,
-            [_, .._] with (ih) => ⟨λ h => by ground(h, ih.mp), λ h => by ground(h, ih.mpr)⟩,
+            [] => by ground,
+            [_, .._] with (ih) => by ground(ih),
         }
     }
 
@@ -21,7 +21,7 @@ namespace Mem {
     theorem filter<A>({ xs: List<A> }, { x: A }, { p: A → Bool }): x ∈ std::data::store::support::filter(xs, p) ↔ x ∈ xs ∧ p(x) {
         match xs {
             [] => ⟨λ h => match h {}, λ h => h.left⟩,
-            [_, .._] with (ih) => ⟨λ h => by ground(h, ih.mp, std::data::store::support::filter), λ h => by ground(h, ih.mpr, std::data::store::support::filter)⟩,
+            [_, .._] with (ih) => by ground(ih, std::data::store::support::filter),
         }
     }
 
@@ -90,7 +90,7 @@ namespace List {
 
     theorem any_iff<A>({ xs: List<A> }, { p: A → Bool }): xs.any(p) ↔ ∃ x ∈ xs, p(x) {
         match xs {
-            [] => ⟨λ h => by ground(h), λ h => by ground(h.proof)⟩,
+            [] => by ground,
             [_, .._] with (ih) => ⟨λ h => match Bool::or_true_iff(_, _).mp(h) {
                 Inl(h) => ⟨_, Inl(Refl()), h⟩,
                 Inr(h) => match ih.mp(h) {

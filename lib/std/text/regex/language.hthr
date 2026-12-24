@@ -18,7 +18,7 @@ namespace Regex {
 
     theorem nullable_iff(r: Regex): r.nullable ↔ r.Denotes([]) {
         match r {
-            NoMatch => ⟨λ h => by ground(h), λ h => by ground(h)⟩,
+            NoMatch => by ground,
             Eps => ⟨λ _ => Refl(), λ _ => Refl()⟩,
             Range(_, _) => ⟨λ h => by ground(h), λ h => by ground(h.proof)⟩,
             Seq(a, b) => ⟨λ h => ⟨[], [], Refl(), a.nullable_iff.mp(by ground(h)), b.nullable_iff.mp(by ground(h))⟩, λ h => {
@@ -44,7 +44,7 @@ namespace Regex {
     theorem deriv_iff(r: Regex, c: ℕ): ∀ w: List<ℕ>, r.deriv(c).Denotes(w) ↔ r.Denotes([c, ..w]) {
         match r {
             NoMatch => λ _ => Iff::refl,
-            Eps => λ _ => ⟨λ h => by ground(h), λ h => by ground(h)⟩,
+            Eps => λ _ => by ground,
             Range(_, _) => λ _ => ⟨λ h => ⟨c, by ground(h, deriv, Denotes), by ground(h, deriv, Denotes)⟩, λ h => {
                 let ⟨_, one, low, high⟩ := h;
                 by ground(one, low, high, deriv, Denotes)

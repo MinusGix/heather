@@ -46,7 +46,7 @@ namespace List {
     theorem append_is_empty<A>({ xs, ys: List<A> }): [] = xs ++ ys ↔ xs = [] ∧ ys = [] {
         match xs {
             [] => ⟨λ h => ⟨Refl(), h.symm⟩, λ h => h.right.symm⟩,
-            [_, .._] => ⟨λ h => by ground(h), λ h => by ground(h)⟩,
+            [_, .._] => by ground,
         }
     }
 

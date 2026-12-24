@@ -135,7 +135,7 @@ namespace Regex {
         rw(alt);
         if none: a = NoMatch {
             rw(none);
-            λ _ => ⟨Inr, λ h => by ground(h)⟩
+            λ _ => by ground
         } else if none: b = NoMatch {
             rw(none);
             λ _ => ⟨Inl, λ h => by ground(h)⟩
