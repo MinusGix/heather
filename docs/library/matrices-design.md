@@ -105,7 +105,7 @@ sides at once are `A * X ≈ B`, and the inverse is one of these.
 
 The price is `A.row(i)` for a row, since `A[i]` with one number is only there for vectors.
 
-**As a type of its own.** The sixth trial has both forms next to each other, and `solve` with both (the second one only in a scratch file):
+**As a type of its own.** Minus, 2026-12-24: "so Vector gets its own linear algebra focused type". The list of `n` items is called `Array<A, n>` from now on, so the name is free. The sixth trial has both forms next to each other, and `solve` with both (the second one only in a scratch file):
 
 ```heather
 struct Vector<K, n> { at: (i: ℕ) → ∥i < n∥ → K }           // its own
@@ -134,8 +134,8 @@ theorem Matrix::dot_transpose(A, x, y): (A * x).dot(y) ≈ x.dot(Aᵀ * y) {
 | What `h: x ≈ y` says about entry `i` | `h(i, row)` | `h(i, row, 0, by omega)` |
 | Goals | `x.at(i, row)` | `x.entry(i, row, 0, …)`, with a proof of `0 < 1` |
 
-I recommend the type of its own. The 28 lines are written once, and whoever uses vectors no longer meets the column 0. `Array<K, n>`, the list of `n` items (question 409), keeps no
-connection to it, except for `Vector::of`.
+I recommend the type of its own. The 28 lines are written once, and whoever uses vectors no longer meets the column 0. An `Array<K, n>` becomes
+a vector with `Vector::of`.
 
 ## Sizes
 

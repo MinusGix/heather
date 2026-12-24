@@ -22,7 +22,7 @@ and it points at the `2` of the second list, without saying what was expected. W
 `Vector::of(xs)` is a `Vector<K, len(xs)>`. The second side has to be a `Vector<ℕ, len([1, 2])>`. I think that `len(?xs)` and `len([1, 2])` are compared part by part before the second list is read, so `?xs` becomes `[1, 2]`,
 and then `2` isn't `1`. But two lists of one length needn't be the same list. For a function that computes, such a guess has to wait until the argument is there.
 
-The same for `Matrix::of([[1, 2]]) ≈ Matrix::of([[2, 4]])`, `=` in place of `≈`, and a function with two arguments of type `Matrix<ℕ, a, b>`. Everybody who tries matrices writes this in the first five minutes.
+The same for two matrices with one row, `Matrix::of([row]) ≈ Matrix::of([other])` with the lists written out, `=` in place of `≈`, and a function with two arguments of type `Matrix<ℕ, a, b>`. Everybody who tries matrices writes this in the first five minutes.
 
 **Workaround**: say the type of one side, `(Vector::of([1, 2]): Vector<ℕ, 2>)`, or give the vectors names.
 

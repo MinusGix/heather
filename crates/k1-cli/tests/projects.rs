@@ -280,6 +280,10 @@ fn seven() → u64 { 7 }
 fn second(xs: List<u8>, ys: List<u64>) → List<u64> { ys }
 fn primes() → List<u8> { [2, 3, 5] }
 fn many(xs, ys, zs: List<u8>, n: u64) → u64 { n }
+struct Digit { value: u64, small: value < 10 }
+fn next_digit(d: Digit) → u64 { d.value + 1 }
+struct Known { xs: List<u64>, one: xs == [1] }
+fn of_known(k: Known) → u64 { 1 }
 ");
     // Nothing here needs a C compiler, or a folder where one could be.
     let run = |args: &[&str]| {
@@ -301,6 +305,7 @@ fn many(xs, ys, zs: List<u8>, n: u64) → u64 { n }
         // This list is in the program, not among the arguments.
         (&["more::primes"], "[2, 3, 5]\n"),
         (&["more::at", "1,2", "1"], "2\n"),
+        (&["more::next_digit", "9"], "10\n"),
     ] {
         assert_eq!(run(args), answer, "{args:?}");
     }
@@ -314,10 +319,37 @@ fn many(xs, ys, zs: List<u8>, n: u64) → u64 { n }
         (&["main::smu", "1"], "Did you mean `main::sum`?"),
         (&["main::total", "1"], "Use a loop"),
         (&["more::at", "1,2", "2"], "more::at stopped, because `h: i.toNat() < len(xs)` does not hold for these arguments."),
+        (&["more::next_digit", "10"], "more::next_digit stopped, because `d: Digit` does not hold for these arguments."),
+        (&["more::of_known", "1"], "more::of_known takes `k: Known`, and the code can't test whether the arguments make one: the field `one`: "),
         (&["more::known", "1,2"], "more::known needs a proof, `h: xs == [1]`. The command line has no way to give one, and the code can't test it."),
     ] {
         home.refuses("hello", &[&["run"], args].concat(), &[says]);
     }
+}
+
+/// A run asks the compiler five questions, and each starts from what the ones before it have
+/// loaded. If this fails, a question loads again what is there, or a definition that the
+/// compiler computes with brings more along, such as a proof: see
+/// `issues/proof-loads-what-it-mentions.md`. A run's time goes to this more than to all else.
+#[test]
+fn run_loads_an_import_once() {
+    let home = Home::hello("loads");
+    let run = |args: &[&str]| -> (bool, u64, u64) {
+        let (ok, _) = home.output("hello", &[&["run", "--profile", "run.json"], args].concat());
+        let profile: serde_json::Value = serde_json::from_str(&home.read("hello/run.json")).unwrap();
+        let main = profile["jobs"].as_array().unwrap().iter().find(|job| job["kind"] == "main").unwrap();
+        let count = |name: &str, detail: &str| main["phases"].as_array().unwrap().iter()
+            .find(|p| p[0] == name && p[1] == detail).map_or(0, |p| p[2].as_u64().unwrap());
+        (ok, count("load imports", ""), count("kernel", "imports"))
+    };
+    let (ok, questions, all) = run(&["main::sum", "10,20,12"]);
+    assert!(ok && questions == 5, "{questions} questions");
+    assert!(all < 12_000, "{all} imports for the kernel");
+    // It is refused after the first question, which is about the function and not yet about x86. The question imports
+    // the module `runs`, and that should load no constructor called `runs`.
+    let (ok, questions, some) = run(&["main::sum", "ten"]);
+    assert!(!ok && questions == 1, "{questions} questions");
+    assert!(some < 2_000, "{some} imports for the kernel");
 }
 
 #[test]
