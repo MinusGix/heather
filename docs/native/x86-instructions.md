@@ -128,6 +128,7 @@ Each is proved from its bytes to the full machine, in [`Programs`](../../lib/x86
 | [`MemchrAvx`](../../lib/x86/Thread/Programs/MemchrAvx.hthr) | 32 bytes at a time, with two loops |
 | [`SumLanes`](../../lib/x86/Thread/Programs/SumLanes.hthr) | a plain `for` loop over 32-bit words, eight at a time with SSE2, by the library's theorem about lanes |
 | [`Sha256Rounds`](../../lib/x86/Thread/Programs/Sha256Rounds.hthr) | four rounds of SHA-256, against the library's specification |
+| [`Sha256Blocks`](../../lib/x86/Thread/Programs/Sha256Blocks.hthr) | SHA-256 of any number of blocks, from the bytes of the message, with a loop in a loop |
 | [`AesBlock`](../../lib/x86/Thread/Programs/AesBlock.hthr) | one block of AES in either direction, for keys of every size |
 | [`GhashBlocks`](../../lib/x86/Thread/Programs/GhashBlocks.hthr) | the hash of GCM over any number of blocks, with PCLMULQDQ |
 | [`RepMovs`](../../lib/x86/Thread/Programs/RepMovs.hthr), [`RepStos`](../../lib/x86/Thread/Programs/RepStos.hthr) | `memcpy` and `memset` in one repeated instruction |
