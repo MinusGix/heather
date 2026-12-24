@@ -804,12 +804,16 @@ mod tests {
             fn swap(x: Color) -> Color { match x { Red => Blue, Blue => Red } }";
         // The proof of `narrow` says that `α` is small. In `Shared`, both
         // theorems have the same `α` in the syntax, and only one is narrow.
+        // `named` and `turned` need the parameters of `leads`, whoever proves it.
         let some = |i: usize| format!("
             fn color{i} -> Color {{ swap(swap(Red)) }}
             theorem any{i}<α>(x: α): x == x {{ Refl() }}
             theorem narrow{i}<α>(x: α): x == x {{ kept(x) }}
             theorem law{i}: swap(color{i}) == Blue {{ Refl() }}
             theorem used{i}: (color{i} == color{i}) {{ narrow{i}(color{i}) }}
+            theorem leads{i}(a, b: Color, h: a == b): (b == Red) → (a == Red) {{ |r| h.trans(r) }}
+            theorem named{i}(x, y: Color, h: x == y): (y == Red) → (x == Red) {{ leads{i}(a = x, b = y, h = h) }}
+            theorem turned{i}(x, y: Color, h: y == x): (y == Red) → (x == Red) {{ leads{i}(_, _, h) }}
             namespace Shared{i}<α> {{
                 theorem narrow(x: α): x == x {{ kept(x) }}
                 theorem any(x: α): x == x {{ Refl() }}

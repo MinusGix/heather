@@ -1007,8 +1007,9 @@ impl Module {
             self.grind.publish(self.db.get_mut(), id, ty);
         }
         if let Decl::Def(_, body) = decl { self.unfolds(id, body); }
+        // An axiom can be a theorem that another thread proves.
         let modes: Vec<_> =
-            if instance || matches!(item, Item::Theorem(..)) || h.params.iter().any(|p| p.kind.mode != Mode::Explicit) {
+            if instance || matches!(item, Item::Theorem(..) | Item::Axiom(..)) || h.params.iter().any(|p| p.kind.mode != Mode::Explicit) {
                 h.params.iter().map(|p| Parameter::named(p.kind.mode.calling(), ast[p.kind.name.kind])).collect()
             } else {
                 vec![]
