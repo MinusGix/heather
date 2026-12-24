@@ -162,7 +162,10 @@ struct Routine {
     front: bool,
     /// Whether it only tests something for another one.
     guard: bool,
+    /// Where it starts, and how many bytes before that are left out, so that no short loop is in two lines of 64 bytes.
     start: usize,
+    unused: usize,
+    good_starts: Vec<u8>,
     /// The buffers that it changes, and for each way to return the ones that come back, if it
     /// ever returns this way.
     wrote: Vec<u8>,
@@ -379,7 +382,8 @@ impl Questions {
                 [1, rest @ ..] => routine.fill(rest),
                 _ => None,
             }.ok_or_else(|| refusal(&exports[routine.of], "the compiler gave no answer"))?;
-            routine.start = code.size();
+            (routine.unused, routine.start) = (bytes_until(&routine.good_starts, code.size()), code.size());
+            routine.start += routine.unused;
             code.routines.push(routine);
         }
         Ok(())
@@ -462,7 +466,7 @@ impl Routine {
         format!("Native::Facts::mk({:?}, [{}], {})", self.wrote, back.join(", "), self.slots)
     }
     /// The whole routine, as the proof writes it.
-    fn written(&self, code: &str) -> String { format!("Native::Placed::mk({}, {}, {}, {}, {}, {code})", short_literal(&self.name), self.part, self.guard, self.start, self.facts()) }
+    fn written(&self, code: &str) -> String { format!("Native::Placed::mk({}, {}, {}, {}, {}, {}, {code})", short_literal(&self.name), self.part, self.guard, self.unused, self.start, self.facts()) }
 
     /// Take apart what `Native::outcome` says after the first byte.
     fn fill(&mut self, mut bytes: &[u8]) -> Option<()> {
@@ -473,6 +477,7 @@ impl Routine {
         }).collect::<Option<_>>()?;
         self.pairs = listed(&mut bytes)?;
         self.slots = number_in(&mut bytes)?;
+        self.good_starts = listed(&mut bytes)?;
         self.code = bytes.to_vec();
         Some(())
     }
@@ -484,6 +489,9 @@ fn listed(bytes: &mut &[u8]) -> Option<Vec<u8>> {
     let n = byte(bytes)?;
     Some(bytes.split_off(..n as usize)?.to_vec())
 }
+
+/// `bytes_until` of `native::machine::starts`: how many bytes to leave out so that a routine starts at one of these places in a line of 64.
+fn bytes_until(good: &[u8], at: usize) -> usize { (0..64).find(|n| good.contains(&((at + n) as u8 % 64))).unwrap_or(0) }
 
 fn number_in(bytes: &mut &[u8]) -> Option<u64> { Some(u64::from_le_bytes(bytes.split_off(..8)?.try_into().ok()?)) }
 
