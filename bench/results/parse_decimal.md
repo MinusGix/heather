@@ -1,18 +1,18 @@
 # parse_decimal: short inputs, and an answer with two shapes
 
-2026-12-24 05:18 UTC, commit d72afa70e with changes  
+2026-12-24 05:50 UTC, commit 9588fd5bc  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-The loop is there twice. In each round the digit is loaded three or four times, and the test, which has five parts joined with `&&` and `||`, passes from one part to the next as a 0 or a 1. **This was written for older machine code.**
+The loop is there twice: once to see how far it gets, and once for the number. Two equal loops don't become one yet. The test for a number that is too large is made of 0s and 1s, and gcc joins it with the next one.
 
 Cycles for one number: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 600 | 84.43 (85.87) | 32.29 (33.00) | 32.20 (33.08) | 23.66 (24.00) |
-| 20,000 | 107.27 (108.32) | 56.87 (57.66) | 55.19 (57.37) | 51.75 (51.96) |
-| 600,000 | 110.90 (111.65) | 61.41 (62.16) | 60.09 (61.03) | 54.72 (55.37) |
+| 600 | 84.49 (84.93) | 32.31 (33.97) | 32.75 (33.41) | 23.66 (23.90) |
+| 20,000 | 107.38 (107.54) | 57.99 (58.12) | 57.37 (57.42) | 51.88 (52.10) |
+| 600,000 | 112.00 (113.13) | 61.88 (66.39) | 60.83 (63.02) | 56.08 (59.26) |
 | instructions | 605.08 | 176.17 | 176.17 | 141.14 |
 | bytes of code | 382 | 113 | 113 | 78 |
 

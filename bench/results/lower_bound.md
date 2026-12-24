@@ -1,18 +1,18 @@
 # lower_bound: branches that nobody can predict
 
-2026-12-24 05:18 UTC, commit d72afa70e with changes  
+2026-12-24 05:50 UTC, commit 9588fd5bc  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-The loop is there three times, for a function that returns one word. Each round divides by 2 with `div`, makes its test with 0s and 1s, and loads and compares the middle twice. **This was written for older machine code.**
+One loop with one load and one division by 2, which is a shift. It has a test more than gcc's: the source asks in each round whether `hi <= n`, and nothing says yet that this holds in every round.
 
 Cycles for one search: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 204.21 (205.19) | 207.78 (212.95) | 212.64 (213.46) | 205.17 (208.30) |
-| 131,072 | 352.61 (358.31) | 356.40 (358.70) | 355.67 (357.37) | 351.78 (360.96) |
-| 4,194,304 | 1181.75 (1617.56) | 1180.53 (1629.13) | 1149.36 (1253.27) | 1120.98 (1193.61) |
+| 4,096 | 206.87 (208.66) | 211.40 (214.62) | 212.47 (213.09) | 204.74 (206.63) |
+| 131,072 | 352.74 (359.87) | 357.53 (358.47) | 355.84 (359.23) | 352.60 (357.76) |
+| 4,194,304 | 1132.70 (1587.94) | 1136.72 (1144.14) | 1083.23 (1182.51) | 1157.13 (1179.00) |
 | instructions | 156.91 | 100.91 | 100.91 | 120.91 |
 | bytes of code | 107 | 46 | 46 | 72 |
 

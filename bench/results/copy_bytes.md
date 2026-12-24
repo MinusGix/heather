@@ -1,18 +1,18 @@
 # copy_bytes: is a loop recognised as a copy?
 
-2026-12-24 05:18 UTC, commit d72afa70e with changes  
+2026-12-24 05:50 UTC, commit 9588fd5bc  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-One byte goes over in each round, and gcc sees that the loop is `memcpy`. One `rep movsb` would do the same. **This was written for older machine code.**
+One byte goes over in each round, and gcc sees that the loop is `memcpy`. One `rep movsb` would do the same.
 
 Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
 | 16,384 | 0.82 (0.82) | 0.02 (0.02) | 0.02 (0.02) | 0.02 (0.02) |
-| 524,288 | 0.82 (0.82) | 0.07 (0.07) | 0.07 (0.07) | 0.07 (0.08) |
-| 16,777,216 | 0.83 (0.97) | 0.25 (0.25) | 0.23 (0.25) | 0.25 (0.25) |
+| 524,288 | 0.82 (0.82) | 0.07 (0.07) | 0.07 (0.07) | 0.07 (0.07) |
+| 16,777,216 | 1.27 (1.92) | 0.25 (0.25) | 0.25 (0.25) | 0.24 (0.25) |
 | instructions | 6.19 | 0.10 | 0.10 | 0.09 |
 | bytes of code | 238 | 17 | 17 | 12 |
 

@@ -1,18 +1,18 @@
 # dot: two lists in step, and a multiplication
 
-2026-12-24 05:18 UTC, commit d72afa70e with changes  
+2026-12-24 05:50 UTC, commit 9588fd5bc  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-The loop is there twice, and each round copies the index and clears two words that are clear already. With both repaired it takes 1.07 cycles. **This was written for older machine code.**
+One loop, as with gcc. Two of the ten instructions clear upper halves that are clear already, and gcc needs neither.
 
 Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 1.50 (1.50) | 0.98 (1.01) | 0.52 (0.52) | 0.70 (0.72) |
-| 65,536 | 1.47 (1.47) | 0.99 (1.01) | 0.48 (0.49) | 0.69 (0.70) |
-| 2,097,152 | 1.64 (1.75) | 1.32 (1.39) | 1.00 (1.03) | 1.01 (1.03) |
+| 4,096 | 1.50 (1.50) | 1.01 (1.01) | 0.50 (0.52) | 0.72 (0.72) |
+| 65,536 | 1.47 (1.47) | 1.01 (1.02) | 0.49 (0.49) | 0.69 (0.69) |
+| 2,097,152 | 1.75 (1.77) | 1.31 (1.33) | 1.00 (1.01) | 1.01 (1.18) |
 | instructions | 10.07 | 7.03 | 1.72 | 3.82 |
 | bytes of code | 102 | 55 | 373 | 159 |
 

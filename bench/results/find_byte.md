@@ -1,18 +1,18 @@
 # find_byte: a loop with two ways out
 
-2026-12-24 05:18 UTC, commit d72afa70e with changes  
+2026-12-24 05:50 UTC, commit 9588fd5bc  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-The loop is there twice, and each test is made twice: `i < n && …` becomes a 0 or a 1, and then a second test asks which. The byte before the answer needs 36 instructions, and gcc needs 5. **This was written for older machine code.**
+As fast as gcc, with one test for each part of `i < n && …`. A loop over vectors would test 16 or 32 bytes at a time, and gcc doesn't write one either.
 
 Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 0.99 (0.99) | 0.96 (0.99) | 0.93 (0.99) | 0.99 (0.99) |
-| 524,288 | 0.98 (0.98) | 0.98 (0.98) | 0.98 (0.98) | 0.95 (0.98) |
-| 16,777,216 | 0.98 (1.98) | 0.97 (1.05) | 0.96 (1.02) | 0.97 (1.01) |
+| 16,384 | 0.99 (0.99) | 0.99 (0.99) | 0.99 (0.99) | 0.98 (0.99) |
+| 524,288 | 0.98 (0.98) | 0.98 (0.98) | 0.98 (0.98) | 0.98 (0.98) |
+| 16,777,216 | 0.99 (2.16) | 1.90 (2.05) | 1.25 (2.10) | 1.77 (2.10) |
 | instructions | 7.03 | 5.01 | 5.01 | 5.01 |
 | bytes of code | 69 | 34 | 33 | 33 |
 

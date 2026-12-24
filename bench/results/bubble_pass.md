@@ -1,18 +1,18 @@
 # bubble_pass: a swap that happens half of the time
 
-2026-12-24 05:18 UTC, commit d72afa70e with changes  
+2026-12-24 05:50 UTC, commit 9588fd5bc  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-This is the form that stores both words in every round. The form with an `if` around the stores is refused. gcc addresses the words with a pointer, and then this processor hands a stored word to the next load without delay. **This was written for older machine code.**
+The stores are behind an `if`, as in C, and a round has three instructions more than gcc's: two moves of the index, and a jump back. gcc addresses the words with a pointer, and then this processor hands a stored word to the next load without delay.
 
 Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 4.92 (4.93) | 1.24 (1.27) | 1.25 (1.27) | 4.87 (4.93) |
-| 131,072 | 4.90 (4.91) | 1.16 (1.17) | 1.20 (1.21) | 4.79 (4.91) |
-| 2,097,152 | 4.97 (5.18) | 1.67 (1.86) | 1.64 (1.78) | 5.07 (5.17) |
+| 4,096 | 4.75 (4.93) | 1.25 (1.27) | 1.25 (1.27) | 4.86 (4.93) |
+| 131,072 | 4.84 (4.90) | 1.16 (1.17) | 1.14 (1.17) | 4.90 (4.91) |
+| 2,097,152 | 5.14 (5.63) | 1.74 (4.84) | 1.86 (3.79) | 5.39 (5.68) |
 | instructions | 11.97 | 8.93 | 8.93 | 8.47 |
 | bytes of code | 128 | 40 | 40 | 136 |
 

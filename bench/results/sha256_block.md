@@ -1,18 +1,18 @@
 # sha256_block: eight values that change places, rotations, and too few registers
 
-2026-12-24 05:18 UTC, commit d72afa70e with changes  
+2026-12-24 05:50 UTC, commit 9588fd5bc  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-Eight values change places in each round, and each gets a loop of its own, so the function becomes too long. The reader's branch has repaired this. The constants come from the caller, since tables are refused too.
+Eight values change places in each round, and each gets a loop of its own, so the function becomes too long.
 
 Cycles for one byte: the best round, and the worst in brackets.
 
 | size | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|
-| 256 | 11.23 (11.24) | 11.57 (11.58) | 12.33 (12.34) |
-| 8,192 | 11.41 (11.92) | 11.69 (11.77) | 12.70 (12.89) |
-| 262,144 | 11.75 (11.93) | 11.84 (11.86) | 13.21 (13.27) |
+| 256 | 11.23 (11.24) | 11.57 (11.58) | 12.18 (12.33) |
+| 8,192 | 11.35 (11.43) | 11.69 (11.75) | 12.66 (13.01) |
+| 262,144 | 11.75 (11.89) | 11.90 (12.49) | 13.16 (13.37) |
 | instructions | 61.50 | 50.19 | 62.38 |
 | bytes of code | 568 | 479 | 493 |
 
