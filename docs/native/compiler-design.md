@@ -788,10 +788,12 @@ sketch, with its list, ran out of steps at 80 operations. Five things keep it st
 - When classes are joined, some forms say the same as others. The old one goes away when the current one arrives, and a class that uses both is looked at once. Else patterns through several operations match each copy.
 - A test tells the graph something, and that tells it more. This stops where nothing is new.
 
-*Tests on one value inside each other* cost more than a straight line, since each new fact about the value looks at all its users again. `character_width` in [loops.hthr](../../lib/native/examples/loops.hthr) has 21
-operations and takes 9 million steps, and `utf8_valid` of the race takes about half of the 100 million that a build may use.
+*Tests inside each other* cost no more than others: rows of 4, 8, 16 and 32 tests on one value take 0.5, 1.0, 2.2 and 5.4 million steps. It was the square of their number before, and 58 million for the last one. All tests that
+are known to be false are in one class, the constant `false`, and two places went through all of them again for each new one. A fact is told now only to the ways to compute the class that it is about, and not to those of the constant that this
+turns out to be. And a class that is a constant already isn't looked at again, since a new fact says nothing more about it. [optimized.hthr](../../lib/native/examples/optimized.hthr) has a row of 24 tests that fails if this comes back.
+`utf8_valid` of the race, with 124 operations after the optimizer, takes 34 million steps, which is still much for its size.
 
-For small functions, the optimizer nearly pays for itself, because the stages after it have less to do: `memchr` takes the same steps with and without it, `memcmp` fewer, and `sum` and `crc32` a fifth more.
+For small functions, the optimizer pays for itself or nearly so, because the stages after it have less to do: `memchr`, `memcmp`, `sort` and `lower_bound` compile in fewer steps than without it, and `sum` and `crc32` take up to a fifth more.
 
 ### Tests
 
