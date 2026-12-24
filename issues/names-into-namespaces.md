@@ -86,3 +86,7 @@ Tracked in `docs/library/surface-plan.md`.
 ## Done when
 
 `f` above checks, and `lib/std/data/list` has its functions on `List`.
+
+## Log
+
+- 2026-12-24: `scripts/prefixes` finds files where most names share a prefix, such as `seg_` in `seg_tree.hthr`: 115 files in `lib/std` with 2,301 names. It suggests the type from the first parameters.

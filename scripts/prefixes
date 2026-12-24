@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""Find files whose functions share a prefix that should be a namespace.
+
+    seg_len, seg_join, seg_query, …      should be SegTree::len, SegTree::join, …
+
+    scripts/prefixes                lib/std
+    scripts/prefixes lib/x86 FILE   other directories and files
+    scripts/prefixes --least 4      from 4 names with one prefix on (default 6)
+
+It reads only the text. The type it suggests is the most frequent one of the first
+parameter, so it is a hint and not a name to take without looking.
+"""
+import argparse, collections, pathlib, re
+
+NAME = re.compile(r"^\s*(?:priv |pub |inst )*(?:fn|theorem) ([a-z]\w*_\w+)(?:\.\[[^\]]*\])?(?:<[^(]*?>)?(?:\((.*))?", re.M)
+ANY = re.compile(r"^\s*(?:priv |pub |inst )*(?:fn|theorem) \w", re.M)
+FIRST = re.compile(r"[({\s]*(?:implicit |inst |mut )?\w+(?:, \w+)*: (?:&mut |&)?([A-Z]\w*)")
+PLAIN = {"Nat", "Int", "Bool", "Sort", "Type", "List", "Option", "Pair"}
+
+
+def shared(path, least):
+    text = path.read_text(encoding="utf-8")
+    names = collections.defaultdict(list)
+    for name, given in NAME.findall(text):
+        first = FIRST.match(given)
+        names[name.split("_")[0]].append(first and first[1])
+    total = len(ANY.findall(text))
+    for prefix, types in names.items():
+        # A few names that begin alike are chance, such as `len_take` and `len_drop`.
+        if len(types) >= least and len(types) >= 0.4 * total:
+            types = collections.Counter(t for t in types if t and len(t) > 1 and t not in PLAIN).most_common(1)
+            yield types[0][0] if types else None, prefix, len(names[prefix]), total
+
+
+def main():
+    args = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    args.add_argument("paths", nargs="*", default=["lib/std"])
+    args.add_argument("--least", type=int, default=6)
+    args = args.parse_args()
+    found = []
+    for path in map(pathlib.Path, args.paths):
+        for file in sorted(path.rglob("*.hthr")) if path.is_dir() else [path]:
+            found += [(count, total, prefix, kind, file) for kind, prefix, count, total in shared(file, args.least)]
+    for count, total, prefix, kind, file in sorted(found, key=lambda f: (-f[0], str(f[4]))):
+        print(f"{count:4} of {total:4}  {prefix + '_':12} {kind or '?':18} {file}")
+    print(f"{sum(f[0] for f in found)} names in {len({f[4] for f in found})} files")
+
+
+if __name__ == "__main__":
+    main()
