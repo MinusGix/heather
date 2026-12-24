@@ -230,8 +230,8 @@ instructions = 16.34
 asks = "A function that calls itself in a loop"
 item = "queen"
 forms = ["queens"]
-why = """The second call is a loop with a sum in our code, as in gcc's. Two words that each round needs again are saved and fetched around the first call, though they never change."""
-instructions = 59.91
+why = """The second call is a loop with a sum in our code, as in gcc's. Before the first call, the words that it gets are moved into the registers for its arguments one by one, where gcc computes them there."""
+instructions = 57.98
 
 [radix_sort]
 asks = "Counting, places that come from the data, and two buffers that change roles"

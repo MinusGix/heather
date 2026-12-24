@@ -1233,6 +1233,21 @@ namespace Native {
         }
     }
 
+    fn has_register_among(hs: Know(), ps: List<Nat>, k: Nat) → Bool {
+        match find_first(places(hs, Arg::at_(k)), λ p => within(p, ps)) {
+            None => false,
+            Some(_) => true
+        }
+    }
+
+    // Whether the word gets a new value at the end of a round.
+    fn gets_value(ms: List<Pair<Nat, Arg>>, k: Nat) → Bool {
+        match ms {
+            Nil => false,
+            Cons(m, _) with (rest) => either(same(m.fst, k), rest)
+        }
+    }
+
     // **What happens in a loop costs more than what happens before it.** So if it needs more
     // registers than there are, the words that only wait for the end of the loop go to slots
     // before it starts. One of these is what the caller has in `rbx`. The words that the
@@ -1254,10 +1269,7 @@ namespace Native {
         // Two of them would get in each other's way, and then both are elsewhere.
         let counts := shift_counts(body);
         let count_here := λ(k: Nat) => and_then(within(k, counts), Bool::not(within(k, living)));
-        let kept_now := λ(k: Nat) => match find_first(places(hs, Arg::at_(k)), λ p => within(p, a.keeps)) {
-            None => false,
-            Some(_) => true
-        };
+        let kept_now := has_register_among(hs, a.keeps);
         // Those that a call in the loop would send away go first.
         let lost := way(calls, those(waits, λ k => and_then(has_register(k), Bool::not(within(or_zero(place_for(hs, Arg::at_(k))), a.keeps)))), Nil);
         let could := those(waits, λ k => and_then(has_register(k), Bool::not(within(k, lost))));
@@ -1270,7 +1282,13 @@ namespace Native {
         let enough := and_then(same(more, 0), leb(len(to_move) + len(lost), len(those(free_ones, λ p => within(p, any_may_change())))));
         let out := append(way(enough, Nil, lost), last_ones(could, more));
         let room := leb(missing_, len(could));
-        λ k => way(count_here(k), Liking::one_of([1]), way(within(k, out), Liking::slot, way(either(within(k, through), within(k, lost)), Liking::one_of(a.keeps), way(and_then(room, and_then(Bool::not(has_register(k)), within(k, used))), Liking::register, Liking::stay))))
+        // If there are still too few that calls keep, some of the words that are the same in all rounds go to slots.
+        // They are stored once, and each round only reads them.
+        let given_up := those(out, λ k => has_register_among(hs, a.keeps, k));
+        let left_over := sub(len(to_move), len(free_ones) + len(given_up));
+        let constant := those(through, λ k => Bool::not(either(gets_value(a.moved, k), count_here(k))));
+        let stored := last_ones(constant, left_over);
+        λ k => way(count_here(k), Liking::one_of([1]), way(either(within(k, out), within(k, stored)), Liking::slot, way(either(within(k, through), within(k, lost)), Liking::one_of(a.keeps), way(and_then(room, and_then(Bool::not(has_register(k)), within(k, used))), Liking::register, Liking::stay))))
     }
 
     fn plan_flow(up: Nat, conv: Routine → Convention, c: WordFlow()) → (Nat → Live) → Later {
