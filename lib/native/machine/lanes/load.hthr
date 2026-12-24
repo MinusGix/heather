@@ -41,22 +41,51 @@ namespace Native {
         }
 
         // ## The addresses
-        theorem further_is(s: Mach, r: At, q: Nat): at_address(s, further(r, q)) = BitVec::add(at_address(s, r), BitVec::ofNat(16 * q)) { flip(BitVec::add_assoc(BitVec::add(arg_value(s, r.base), index_at(s, r.index)), r.far, BitVec::ofNat(16 * q))) }
+        // A distance that the processor can add is the one that was meant.
+        theorem reaches_right(r: At, count: Nat): (q: Nat) → q < count → reaches(r, count) = true → signed_far((further(r, q)).far) = distance(r, q) {
+            match count {
+                Zero => λ q less _ => false_elim(by omega),
+                Succ(m) with (before) => λ q less ok => {
+                    let now := both_true(_, _, ok);
+                    match eq_dec(q, m) {
+                        Inl(last) => eq_subst_l(λ(q: Nat) => signed_far((further(r, q)).far) = distance(r, q), last, BitVec::eq_of_eq_bit(64, _, _, now.fst)),
+                        Inr(no) => before(q, by omega, now.snd)
+                    }
+                }
+            }
+        }
+
+        theorem further_is(s: Mach, r: At, q: Nat, near: signed_far((further(r, q)).far) = distance(r, q)): at_address(s, further(r, q)) = BitVec::add(at_address(s, r), BitVec::ofNat(16 * q)) {
+            let start := BitVec::add(arg_value(s, r.base), index_at(s, r.index));
+            chain(cong_fn(BitVec::add(start), near), flip(BitVec::add_assoc(start, signed_far(r.far), BitVec::ofNat(16 * q))))
+        }
+
+        theorem lanes_place_right(w: Width, p, i: Arg, count: Nat, s: Mach): at_address(s, lanes_place(w, p, i, count)) = word_place(w, arg_value(s, p), BitVec::toNat(arg_value(s, i))) {
+            let indexed := At::mk(p, Some((i, scale_of(w))), BitVec::ofNat(0));
+            have either: ∀ b: Bool, at_address(s, way(b, place_in(w, p, i), indexed)) = word_place(w, arg_value(s, p), BitVec::toNat(arg_value(s, i))) := λ b => match b {
+                true => place_right(w, p, i, s),
+                false => chain(BitVec::add_zero(_), cong_fn(BitVec::add(arg_value(s, p)), scaled_is(w, arg_value(s, i))))
+            };
+            either(reaches(place_in(w, p, i), count))
+        }
 
         // Where register `q` is loaded from.
-        theorem place_of(w: Width, p, i: Arg, k, q, parts: Nat, s: Mach, is_: BitVec::toNat(arg_value(s, i)) = k, whole: mul(bytes_of(w), parts) = 16): at_address(s, further(place_in(w, p, i), q)) = word_place(w, arg_value(s, p), k + mul(q, parts)) {
+        theorem place_of(w: Width, p, i: Arg, k, q, parts, count: Nat, s: Mach, is_: BitVec::toNat(arg_value(s, i)) = k, whole: mul(bytes_of(w), parts) = 16, less: q < count, near: reaches(lanes_place(w, p, i, count), count) = true): at_address(s, further(lanes_place(w, p, i, count), q)) = word_place(w, arg_value(s, p), k + mul(q, parts)) {
             let b := bytes_of(w);
+            let r := lanes_place(w, p, i, count);
             have far: mul(16, q) = mul(b, mul(q, parts)) := chain(cong_fn(λ a => mul(a, q), flip(whole)), chain(mul_assoc(b, parts, q), cong_fn(mul(b), mul_comm(parts, q))));
-            have first: at_address(s, place_in(w, p, i)) = word_place(w, arg_value(s, p), k) := chain(place_right(w, p, i, s), cong_fn(word_place(w, arg_value(s, p)), is_));
-            chain(further_is(s, place_in(w, p, i), q), chain(cong_fn(λ a => BitVec::add(a, BitVec::ofNat(16 * q)), first), chain(Linear::plus_plus(arg_value(s, p), mul(b, k), mul(16, q)), cong_fn(λ a => BitVec::add(arg_value(s, p), BitVec::ofNat(a)), chain(cong_fn(λ a => mul(b, k) + a, far), flip(mul_add_distr(b, k, mul(q, parts))))))))
+            have first: at_address(s, r) = word_place(w, arg_value(s, p), k) := chain(lanes_place_right(w, p, i, count, s), cong_fn(word_place(w, arg_value(s, p)), is_));
+            chain(further_is(s, r, q, reaches_right(r, count, q, less, near)), chain(cong_fn(λ a => BitVec::add(a, BitVec::ofNat(16 * q)), first), chain(Linear::plus_plus(arg_value(s, p), mul(b, k), mul(16, q)), cong_fn(λ a => BitVec::add(arg_value(s, p), BitVec::ofNat(a)), chain(cong_fn(λ a => mul(b, k) + a, far), flip(mul_add_distr(b, k, mul(q, parts))))))))
         }
 
         // It stays the same while the registers are filled.
-        theorem place_kept(w: Width, p, i: Arg, d, q: Nat, { s, t: Mach }, e: Before(d, s, t), low_p: arg_below(p, d) = true, low_i: arg_below(i, d) = true): at_address(t, further(place_in(w, p, i), q)) = at_address(s, further(place_in(w, p, i), q)) {
+        theorem place_kept(w: Width, p, i: Arg, d, q, count: Nat, { s, t: Mach }, e: Before(d, s, t), low_p: arg_below(p, d) = true, low_i: arg_below(i, d) = true, less: q < count, near: reaches(lanes_place(w, p, i, count), count) = true): at_address(t, further(lanes_place(w, p, i, count), q)) = at_address(s, further(lanes_place(w, p, i, count), q)) {
+            let r := lanes_place(w, p, i, count);
+            let one := reaches_right(r, count, q, less, near);
             have base: arg_value(t, p) = arg_value(s, p) := arg_kept(p, d, low_p, s, t.at, t.mem, e.words);
             have index: arg_value(t, i) = arg_value(s, i) := arg_kept(i, d, low_i, s, t.at, t.mem, e.words);
-            have here: at_address(t, place_in(w, p, i)) = at_address(s, place_in(w, p, i)) := chain(place_right(w, p, i, t), chain(cong_args(λ(x, y: Bits(64)) => (element(w, x, BitVec::toNat(y))).start, base, index), flip(place_right(w, p, i, s))));
-            chain(further_is(t, place_in(w, p, i), q), chain(cong_fn(λ a => BitVec::add(a, BitVec::ofNat(16 * q)), here), flip(further_is(s, place_in(w, p, i), q))))
+            have here: at_address(t, r) = at_address(s, r) := chain(lanes_place_right(w, p, i, count, t), chain(cong_args(λ(x, y: Bits(64)) => word_place(w, x, BitVec::toNat(y)), base, index), flip(lanes_place_right(w, p, i, count, s))));
+            chain(further_is(t, r, q, one), chain(cong_fn(λ a => BitVec::add(a, BitVec::ofNat(16 * q)), here), flip(further_is(s, r, q, one))))
         }
 
         // ## The code
@@ -73,15 +102,15 @@ namespace Native {
         }
 
         // **Loading `n` neighbours** is one instruction for each register. It may run, since the list has them.
-        theorem load_code_right({ own: Rights }, { f: Frame(own) }, { w: Width }, { r: Range }, { xs: List<BitVec(bits(w))> }, p, i: Arg, k, d, count, parts, n: Nat, s: Mach, lies: Lies(w, s.mem.bytes, r, arg_value(s, p), xs), can: CanRead(f, r), is_: BitVec::toNat(arg_value(s, i)) = k, whole: mul(bytes_of(w), parts) = 16, there: k + n <= len(xs), all: mul(count, parts) <= n, low_p: arg_below(p, d) = true, low_i: arg_below(i, d) = true): Loaded(own, f, w, xs, k, n, parts, count, d, there, load_code(place_in(w, p, i), d, count), s) {
-            let make := λ(q: Nat) => VecOp::vec_load(further(place_in(w, p, i), q));
-            have looks: ∀ q: Nat, q < count → Looks(d, make(q)) := λ q _ s t e => cong_args(λ(m: Memory)(a: Linear) => Bytewise::word(m.bytes, 128, 16, a), e.mem, place_kept(w, p, i, d, q, e, low_p, low_i));
+        theorem load_code_right({ own: Rights }, { f: Frame(own) }, { w: Width }, { r: Range }, { xs: List<BitVec(bits(w))> }, p, i: Arg, k, d, count, parts, n: Nat, s: Mach, lies: Lies(w, s.mem.bytes, r, arg_value(s, p), xs), can: CanRead(f, r), is_: BitVec::toNat(arg_value(s, i)) = k, whole: mul(bytes_of(w), parts) = 16, there: k + n <= len(xs), all: mul(count, parts) <= n, near: reaches(lanes_place(w, p, i, count), count) = true, low_p: arg_below(p, d) = true, low_i: arg_below(i, d) = true): Loaded(own, f, w, xs, k, n, parts, count, d, there, load_code(lanes_place(w, p, i, count), d, count), s) {
+            let make := λ(q: Nat) => VecOp::vec_load(further(lanes_place(w, p, i, count), q));
+            have looks: ∀ q: Nat, q < count → Looks(d, make(q)) := λ q less s t e => cong_args(λ(m: Memory)(a: Linear) => Bytewise::word(m.bytes, 128, 16, a), e.mem, place_kept(w, p, i, d, q, count, e, low_p, low_i, less, near));
             have fits: ∀ q: Nat, q < count → mul(q, parts) + parts <= n := λ q less => register_there(q, count, parts, n, all, less);
             Loaded::mk(code_made(f, make, d, count, looks, s, λ q less t e => {
-                have place: at_address(t, further(place_in(w, p, i), q)) = word_place(w, arg_value(s, p), k + mul(q, parts)) := chain(place_kept(w, p, i, d, q, e, low_p, low_i), place_of(w, p, i, k, q, parts, s, is_, whole));
+                have place: at_address(t, further(lanes_place(w, p, i, count), q)) = word_place(w, arg_value(s, p), k + mul(q, parts)) := chain(place_kept(w, p, i, d, q, count, e, low_p, low_i, less, near), place_of(w, p, i, k, q, parts, count, s, is_, whole, less, near));
                 have inside: k + mul(q, parts) + parts <= len(xs) := within_load(k, mul(q, parts), parts, n, len(xs), fits(q, less), there);
                 eq_subst_l(λ(a: Linear) => CanRead(f, Range::mk(a, 16)), place, read_part(f, _, r, part_of_buffer(lies, k + mul(q, parts), parts, whole, inside), can))
-            }), λ q less => InLanes::same(chain(made_at(code_fills(make, d, count, looks, s), q, less), cong_fn(Bytewise::word(s.mem.bytes, 128, 16), place_of(w, p, i, k, q, parts, s, is_, whole))), lies_in(lies, k, n, there, mul(q, parts), parts, fits(q, less), eq_subst_l(λ(a: Nat) => a <= 16, whole, le_refl(16)))))
+            }), λ q less => InLanes::same(chain(made_at(code_fills(make, d, count, looks, s), q, less), cong_fn(Bytewise::word(s.mem.bytes, 128, 16), place_of(w, p, i, k, q, parts, count, s, is_, whole, less, near))), lies_in(lies, k, n, there, mul(q, parts), parts, fits(q, less), eq_subst_l(λ(a: Nat) => a <= 16, whole, le_refl(16)))))
         }
     }
 }

@@ -370,6 +370,7 @@ namespace Native {
                     high_product => Some(Refl()),
                     _ => None
                 },
+                owning(_) => None,
                 known => match b {
                     known => Some(Refl()),
                     _ => None
@@ -416,6 +417,7 @@ namespace Native {
                 load(w) => 650 + width_number(w),
                 store(w) => 660 + width_number(w),
                 size(w) => 670 + width_number(w),
+                owning(_) => 614,
                 prefix(w) => 680 + width_number(w),
                 suffix(w) => 690 + width_number(w),
                 known => 611,

@@ -204,7 +204,7 @@ theorem lower_bound_time: lower_bound_native.time_le(operations, λ xs c n _ => 
 | `lower_bound` | `9 * (log2(n) + 1) + 3` | 9 | 9 |
 | insertion sort | `(13 * n + 8) * n + 1` | 9 | 0 |
 | [sieve](../../lib/std/cost/native/sieve.hthr), from the race | `(6 * n + 15) * n + 6` | 10 | 9 |
-| insertion sort, [after the optimizer](../../lib/std/cost/native/optimized.hthr) | `(9 * n + 8) * n + 1` | 24 | 0 |
+| insertion sort, after the optimizer (taken out for now, since [the elaborator runs out of steps](../../issues/insertion-sort-time-out-of-steps.md) with the newer optimizer. `git show 264e94398:lib/std/cost/native/optimized.hthr` has it) | `(9 * n + 8) * n + 1` | 24 | 0 |
 
 I wrote the sieve last, with everything else finished, to see what a new program costs. The proof took a few tries. The first one failed for a good reason: the sieve starts at 2, and `n - 2` on words is huge for `n = 1`. `matmul_32` went through at once with 333,921 operations. It isn't in the library, because [reading it takes 6 seconds](../../issues/native-reader-runs-loops-with-fixed-bounds.md).
 

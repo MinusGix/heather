@@ -98,7 +98,17 @@ namespace Native {
 
         // ## Neighbours in memory
         // 16 bytes for each register.
-        fn further(r: At, q: Nat) → At { At::mk(r.base, r.index, BitVec::add(r.far, BitVec::ofNat(16 * q))) }
+        fn distance(r: At, q: Nat) → Bits(64) { BitVec::add(signed_far(r.far), BitVec::ofNat(16 * q)) }
+
+        fn further(r: At, q: Nat) → At { At::mk(r.base, r.index, Bits::zext(32, distance(r, q))) }
+
+        // Can the processor add the distances of the first `count` registers to an address?
+        fn reaches(r: At, count: Nat) → Bool {
+            match count {
+                Zero => true,
+                Succ(q) with (before) => and_then(short(Size::b64, distance(r, q)), before)
+            }
+        }
 
         fn load_code(r: At, d, count: Nat) → List<WordIns> { code_for(λ q => VecOp::vec_load(further(r, q)), d, count) }
 

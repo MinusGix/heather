@@ -201,7 +201,18 @@ namespace Native {
     theorem place_right(w: Width, p, i: Arg, s: Mach): at_address(s, place_in(w, p, i)) = (element(w, arg_value(s, p), BitVec::toNat(arg_value(s, i)))).start {
         match i {
             at_(k) => chain(BitVec::add_zero(_), map_eq(λ(x: Bits(64)) => BitVec::add(arg_value(s, p), x), _, _, scaled_is(w, s.at(k)))),
-            imm(c) => cong_args(λ(x: Bits(64))(y: Bits(64)) => BitVec::add(x, y), BitVec::add_zero(_), scaled_is(w, c))
+            imm(c) => {
+                let a := arg_value(s, p);
+                let Right := λ(o: Option<Bits(32)>) => at_address(s, match o {
+                    None => At::mk(p, Some((Arg::imm(c), scale_of(w))), BitVec::ofNat(0)),
+                    Some(k) => At::mk(p, None, k)
+                }) = (element(w, a, BitVec::toNat(c))).start;
+                have each: ((o: Option<Bits(32)>) → near(Act::scaled(c, scale_of(w))) = o → Right(o)) := λ o => match o {
+                    None => λ _ => chain(BitVec::add_zero(_), map_eq(λ(x: Bits(64)) => BitVec::add(a, x), _, _, scaled_is(w, c))),
+                    Some(k) => λ is_ => cong_args(λ(x: Bits(64))(y: Bits(64)) => BitVec::add(x, y), BitVec::add_zero(_), chain(near_right(_, k, is_), scaled_is(w, c)))
+                };
+                each(_, Refl())
+            }
         }
     }
 

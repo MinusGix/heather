@@ -77,3 +77,8 @@ fn over_a_call(xs: List<u32>, x: u32, h: 4 <= len(xs)) → u32 {
 }
 
 fn over_a_call_native → Native(over_a_call) { by read }
+
+// The processor adds a distance of 32 bits to an address. Here the second register is 8 bytes too far for that.
+fn two_gib_along(xs: List<u64>, h: 268435455 + 4 <= len(xs)) → u64 { Lanes::together(λ x y => x + y, 0, Lanes::load(xs, 268435455, 4, h)) }
+
+fn two_gib_along_native → Native(two_gib_along) { by read }

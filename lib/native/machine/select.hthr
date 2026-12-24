@@ -252,11 +252,15 @@ namespace Native {
         }
     }
 
-    // Where the word at this place in a buffer is.
+    // Where the word at this place in a buffer is. A place that is too far for the address goes
+    // to a register, like one that isn't known.
     fn place_in(w: Width, p, i: Arg) → At {
         match i {
             at_(_) => At::mk(p, Some((i, scale_of(w))), BitVec::ofNat(0)),
-            imm(c) => At::mk(p, None, Act::scaled(c, scale_of(w)))
+            imm(c) => match near(Act::scaled(c, scale_of(w))) {
+                None => At::mk(p, Some((i, scale_of(w))), BitVec::ofNat(0)),
+                Some(k) => At::mk(p, None, k)
+            }
         }
     }
 
@@ -360,6 +364,13 @@ namespace Native {
     // A longer word is the same word, if it is clear there already.
     fn must_clear(v, w: Width, d: Desc) → Bool { and_then(narrower(v, w), narrower(v, high_of(d))) }
 
+    // Where neighbours in a buffer are. If the place is known and one of the registers is too far for
+    // its address, the place goes to a register.
+    fn lanes_place(w: Width, p, i: Arg, count: Nat) → At {
+        let near := place_in(w, p, i);
+        way(Spread::reaches(near, count), near, At::mk(p, Some((i, scale_of(w))), BitVec::ofNat(0)))
+    }
+
     // An operation on `m` lanes, from word `n` on.
     fn choose_lanes(m: Nat, o: LaneOp, at_: Nat → Desc, n: Nat) → Chosen {
         match o {
@@ -377,7 +388,8 @@ namespace Native {
                 let p := buf_of(at_(0)).ptr;
                 let i := word_arg(at_(1));
                 let count := registers_for(m, w);
-                Chosen::mk(and_then(Spread::whole(m, w), and_then(and_then(is_buffer(at_(0)), arg_below(p, n)), and_then(is_word(at_(1)), arg_below(i, n)))), Spread::load_code(place_in(w, p, i), n, count), Desc::lanes(Spread::from_(n), w), n + 2 * count, Nil)
+                let r := lanes_place(w, p, i, count);
+                Chosen::mk(and_then(Spread::whole(m, w), and_then(Spread::reaches(r, count), and_then(and_then(is_buffer(at_(0)), arg_below(p, n)), and_then(is_word(at_(1)), arg_below(i, n))))), Spread::load_code(r, n, count), Desc::lanes(Spread::from_(n), w), n + 2 * count, Nil)
             },
             fold_lanes(k, w) => {
                 let a := registers_of(at_(0));
@@ -428,6 +440,7 @@ namespace Native {
             high_product => Chosen::mk(two, [WordIns::pair(Paired::product, true, n, x, y)], Desc::word(Arg::at_(n)), n + 1, Nil),
             logic(k) => two_bits(k, at_(0), at_(1), n),
             invert => just(is_bit(at_(0)), invert_desc(at_(0)), n),
+            owning(_) => just(false, Desc::gone, n),
             known => just(true, Desc::known(true), n),
             random => just(is_bit(at_(0)), at_(0), n),
             select(w) => {

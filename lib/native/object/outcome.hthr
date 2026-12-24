@@ -40,8 +40,9 @@ import self::guarded;
 
 namespace Native {
     // ## Why there is no code
-    // Area 0 is the program's constants.
-    fn unfit(conv: Routine → Convention, sums: Routine → Summary, x: Part) → List<u8> { if within(0, all_seen(seen_of(conv, sums, x))) { b"it writes to a table of constants" } else { if leb(most_words(x.f.ways), 8) { b"it needs a buffer as it was before it changed, or calls a function that changes a buffer with two that may be the same" } else { b"its results take more than eight words" } } }
+    // `made` says that there are instructions, so the encoder has no bytes for one of them. The compiler
+    // should never write such an instruction. Area 0 is the program's constants.
+    fn unfit(made: Bool, conv: Routine → Convention, sums: Routine → Summary, x: Part) → List<u8> { if made { b"the compiler has no bytes for one of its instructions, which is a mistake in the compiler" } else if within(0, all_seen(seen_of(conv, sums, x))) { b"it writes to a table of constants" } else { b"it needs a buffer as it was before it changed, or calls a function that changes a buffer with two that may be the same" } }
 
     // ## The answer as one number
     // It starts with 1, and each byte multiplies by 256 and is added, so the evaluator
@@ -155,7 +156,7 @@ namespace Native {
         let o := trial(facts);
         let m := build(o.conv, o.sums, o.constants, choose_plan(o.conv), better);
         let lines := routine_lines(Site::mk(start, o.start), m.done, x.f.ways);
-        1 * as_number(if and_then(m.ok, well_encoded(Target::usual, lines)) { Cons(as_byte(1), append(listed_bytes(facts.wrote), Cons(as_byte(len(facts.back)), append(back_bytes(facts.back), append(listed_bytes(mixed(x.f, mixable(o, x.f))), append(Elf::number_bytes(8)(m.done.slots), bytes_of_lines(lines))))))) } else { Cons(as_byte(0), unfit(o.conv, o.sums, better)) })(1)
+        1 * as_number(if and_then(m.ok, well_encoded(Target::usual, lines)) { Cons(as_byte(1), append(listed_bytes(facts.wrote), Cons(as_byte(len(facts.back)), append(back_bytes(facts.back), append(listed_bytes(mixed(x.f, mixable(o, x.f))), append(Elf::number_bytes(8)(m.done.slots), bytes_of_lines(lines))))))) } else { Cons(as_byte(0), unfit(m.ok, o.conv, o.sums, better)) })(1)
     }
 
     // ## The whole file

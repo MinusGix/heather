@@ -115,15 +115,16 @@ namespace Native {
                 },
                 load_lanes(w) => {
                     let t := both_true(_, _, ok);
-                    let u := both_true(_, _, t.snd);
+                    let near := both_true(_, _, t.snd);
+                    let u := both_true(_, _, near.snd);
                     let a := both_true(_, _, u.fst);
                     let b := both_true(_, _, u.snd);
                     let d := buf_of(at_(0));
                     let k := BitVec::toNat(v.snd.fst);
                     let count := registers_for(m, w);
                     let lies := (buffer_right(A, who, next, n, w, v.fst, at_(0), s, h.fst, a.fst)(s.at, λ _ _ => Refl())).lies;
-                    let r := load_code_right(d.ptr, word_arg(at_(1)), k, n, count, lanes_in(w), m, s, lies, A.reads(who(d.area)), cong_fn(λ(x: Bits(64)) => BitVec::toNat(x), word_right(A, who, next, n, Width::w64, _, _, s, h.snd.fst, b.fst)), bytes_in(w), fine, le_of_eq_nat(_, _, whole_right(m, w, t.fst)), a.snd, b.snd);
-                    new_lanes(A, who, next, n, now, _, m, w, _, s, r.made, eq_subst_l(λ(x: Lanes<Bits(bits(w)), m>) => Shows(m, bits(w), lanes_in(w), count, x, from_(n), run_all(load_code(place_in(w, d.ptr, word_arg(at_(1))), n, count))(s)), neighbours_are(m, v.fst, k, fine), r.shows), low_from(n, count, _, le_refl(_)))
+                    let r := load_code_right(d.ptr, word_arg(at_(1)), k, n, count, lanes_in(w), m, s, lies, A.reads(who(d.area)), cong_fn(λ(x: Bits(64)) => BitVec::toNat(x), word_right(A, who, next, n, Width::w64, _, _, s, h.snd.fst, b.fst)), bytes_in(w), fine, le_of_eq_nat(_, _, whole_right(m, w, t.fst)), near.fst, a.snd, b.snd);
+                    new_lanes(A, who, next, n, now, _, m, w, _, s, r.made, eq_subst_l(λ(x: Lanes<Bits(bits(w)), m>) => Shows(m, bits(w), lanes_in(w), count, x, from_(n), run_all(load_code(lanes_place(w, d.ptr, word_arg(at_(1)), count), n, count))(s)), neighbours_are(m, v.fst, k, fine), r.shows), low_from(n, count, _, le_refl(_)))
                 },
                 fold_lanes(k, w) => match e: adds_up(k, w) generalizing (ok) {
                     None => impossible_ft(ok),

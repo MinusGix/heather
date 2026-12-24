@@ -12,6 +12,7 @@ import std::data::lanes::core::{ Lanes, Lanes::all, Lanes::both, Lanes::load, La
 import std::data::list::list;
 import std::data::list::words;
 import self::value;
+import self::owning::op;
 
 namespace Native {
     inductive Arith {
@@ -106,7 +107,9 @@ namespace Native {
         // either.
         random,
         // `n` lanes at once.
-        lanes(n: Nat, o: LaneOp)
+        lanes(n: Nat, o: LaneOp),
+        // Places and what they lead to. These have a file of their own.
+        owning(o: Owning::Op)
     }
 
     fn two(w: Width) → List<Ty> { [Ty::word(w), Ty::word(w)] }
@@ -150,6 +153,7 @@ namespace Native {
             load(w) => [Ty::buffer(w), Ty::word(Width::w64)],
             store(w) => [Ty::buffer(w), Ty::word(Width::w64), Ty::word(w)],
             size(w) => [Ty::buffer(w)],
+            owning(o) => Owning::takes(o),
             prefix(w) => [Ty::buffer(w), Ty::word(Width::w64)],
             suffix(w) => [Ty::buffer(w), Ty::word(Width::w64)],
             known => [Ty::bit],
@@ -179,6 +183,7 @@ namespace Native {
             load(w) => Ty::word(w),
             store(w) => Ty::buffer(w),
             size(_) => Ty::word(Width::w64),
+            owning(o) => Owning::gives(o),
             prefix(w) => Ty::buffer(w),
             suffix(w) => Ty::buffer(w),
             known => Ty::bit,
@@ -301,6 +306,7 @@ namespace Native {
             load(_) => |v| word_at(v.fst, BitVec::toNat(v.snd.fst)),
             store(_) => |v| replace(v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst),
             size(_) => |v| BitVec::ofNat(len(v.fst)),
+            owning(o) => Owning::compute(o),
             prefix(_) => |v| take(v.fst, BitVec::toNat(v.snd.fst)),
             suffix(_) => |v| drop(v.fst, BitVec::toNat(v.snd.fst)),
             known => |_| true,
@@ -347,6 +353,7 @@ namespace Native {
             data(_, xs) => |_| len(xs) < pow(2, 64),
             known => |v| v.fst == true,
             lanes(n, o) => Lanes_fine(n, o),
+            owning(o) => Owning::Fine(o),
             _ => |_| Unit
         }
     }
