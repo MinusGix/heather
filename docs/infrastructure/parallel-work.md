@@ -40,7 +40,7 @@ A small change in another area is fine if you say so in the commit. For a large 
 ## Order
 
 Object files, the kernel review, the scripts, the third step of the notation, and the designs of ownership and memory are in.
-`claude/next` holds what is being tested together before it goes to `master`. Nothing at the moment.
+`claude/next` holds what is being tested together before it goes to `master`: matches that know their case (question 60).
 
 1. Reader, then machine code and optimizer. Object files without C are on `master`, and so is the cache key from the sources.
 2. The editor (in), then repairs to language features that the change of kernels lost.

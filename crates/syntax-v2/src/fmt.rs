@@ -19,7 +19,6 @@ struct Annotations<'a> {
     bindings: HashSet<ExprId>,
     actions: HashMap<ExprId, ExprId>,
     first: HashMap<ExprId, bool>,
-    equations: HashMap<ExprId, Name>,
     calculations: HashSet<ExprId>,
     worlds: HashSet<ExprId>,
     qualifiers: HashMap<u32, &'a Path>,
@@ -39,7 +38,6 @@ impl<'a> From<&'a [Surface]> for Annotations<'a> {
                 GeneratorPrefix(id, e) => { a.prefixes.insert(id, e); }
                 Modifier(id, name) => { a.modifiers.insert(id, name); }
                 Decreases(id, e) => { a.decreases.insert(id, e); }
-                EquationMatch(id, n) => { a.equations.insert(id, n); }
                 Within(id) => { a.worlds.insert(id); }
                 Qualifier(n, ref path) => { a.qualifiers.insert(n.span.start, path); }
                 Calculation(id) => { a.calculations.insert(id); }
@@ -796,17 +794,13 @@ impl<'a> Printer<'a> {
                     if matches!(self.notes.extra.get(&id), Some(Surface::CodeMatch(_))) { self.text("code "); }
                     if bound.is_some() { self.text("<- "); }
                     let x = bound.as_ref().unwrap_or(x);
-                    let equation = self.notes.equations.get(&id).copied();
-                    if let Some(n) = equation { self.name(n); } else { self.expr(*x); }
+                    if let Some(n) = self.ast.equation(id) { self.name(n); self.text(": "); }
+                    self.expr(*x);
                     if !names.is_empty() {
                         self.text(" generalizing (");
                         self.list(names, ", ", |p, &n| p.name(n)); self.text(")");
                     }
-                    if let (Some(_), Some(m)) = (equation, motive) {
-                        self.text(": "); self.expr(*x); self.text(" as "); self.expr(*m);
-                    } else if let Some(m) = motive && matches!(self.notes.extra.get(&id), Some(Surface::CodeMatch(_))) {
-                        self.text(" as "); self.expr(*m);
-                    } else { self.annotation(*motive); }
+                    if let Some(m) = motive { self.text(" as "); self.expr(*m); }
                     self.text(" ");
                     self.braces(|p| for a in arms {
                         p.line(); p.pattern(a.kind.pat);
