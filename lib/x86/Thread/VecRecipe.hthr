@@ -2,6 +2,7 @@
 // `Operands::recipe` is all that they need: give it the function that the model uses. A form with a
 // mask, or of AVX-512, has a recipe too, but its first step asks for more than a view has. This file
 // is ours.
+import std::core::loop::{ chain };
 import std::num;
 import x86::Arith::Lanes;
 import x86::Arith::Packed;
@@ -81,6 +82,9 @@ namespace Operands {
         Recipe::told(Recipe::source(s', Span::vec(s'.length), v.right, |right| Recipe::part(w, v.dst, |old| Recipe::part(w, v.left, |left| Recipe::made(applied(f, Shape::bits(s), Shape::bits(s')), (old, (left, (right, ()))), |x| Recipe::lanes(s, v.dst, x))))))
     }
 }
+
+// What an instruction with this function makes, from the old destination and two operands.
+theorem Operands::applied_is({ n: Nat }, f: VecFn, old, left, right: Bits(n)): Made::by (Operands::applied(f, n, n), (old, (left, (right, ())))) == f(n, old, left, right) { chain(Made::is(Operands::applied(f, n, n), (old, (left, (right, ())))), map_eq(|x: Bits(n)| f(n, old, left, x), _, _, BitVec::ofNat_toNat(right))) }
 
 namespace OrMmx {
     // The view has no MMX registers.

@@ -25,4 +25,8 @@ namespace Made {
     fn by ({ widths: List<Nat> }, { n: Nat }, f: Words(widths) → Bits(n), x: Words(widths)) → Bits(n) { (same_as(widths, n, f)).fst(x) }
 
     theorem is({ widths: List<Nat> }, { n: Nat }, f: Words(widths) → Bits(n), x: Words(widths)): by (f, x) == f(x) { (same_as(widths, n, f)).snd(x) }
+
+    // For a function of one word. workaround: [[k1-projection-against-a-slice]]. `is` gives `f((x, ()))`, and the
+    // kernel computes the word in it instead of seeing that it is `x`.
+    theorem one({ k, n: Nat }, g: Bits(k) → Bits(n), x: Bits(k)): by (|x: Words([k])| g(x.fst), (x, ())) == g(x) { is(|x: Words([k])| g(x.fst), (x, ())) }
 }

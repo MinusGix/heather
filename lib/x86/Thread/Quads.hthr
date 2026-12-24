@@ -25,9 +25,6 @@ theorem added({ a, b, c, d: Bits(32) }, e: a == c, f: b == d): a + b == c + d { 
 
 theorem same_two(f: Bits(128) → Bits(128) → Bits(128), { a, b, c, d: Bits(128) }, e: a == c, g: b == d): f(a, b) == f(c, d) { by rw(e, g) }
 
-// What an instruction with this function makes, from the old destination and two operands.
-theorem Operands::applied_is({ n: Nat }, f: VecFn, old, left, right: Bits(n)): Made::by (Operands::applied(f, n, n), (old, (left, (right, ())))) == f(n, old, left, right) { chain(Made::is(Operands::applied(f, n, n), (old, (left, (right, ())))), map_eq(|x: Bits(n)| f(n, old, left, x), _, _, BitVec::ofNat_toNat(right))) }
-
 theorem Shuffle::groups({ n: Nat }, w, group: Nat, control: Byte, a, b: Bits(n), i: Nat, h: Lt(i, n / w)): Bits::lane(Shuffle::shuffleGroups(w, group, control, a, b), w, i) == Bits::lane(if blt(i % group, group / 2) { a } else { b }, w, ((i / group) * group) + Bits::field(control, ((group / 2) * i) % 8, group / 2)) { Lanes::of(n, w, |i| Bits::lane(if blt(i % group, group / 2) { a } else { b }, w, ((i / group) * group) + Bits::field(control, ((group / 2) * i) % 8, group / 2)), i, h) }
 
 theorem Shuffle::unpacked({ n: Nat }, half: Half, w: Nat, a, b: Bits(n), i: Nat, h: Lt(i, n / w)): Bits::lane(Shuffle::unpackBlock(half, w, a, b), w, i) == Bits::lane(if beq(i % 2, 0) { a } else { b }, w, ((Half::index(half) * (n / w)) + i) / 2) { Lanes::of(n, w, |i| Bits::lane(if beq(i % 2, 0) { a } else { b }, w, ((Half::index(half) * (n / w)) + i) / 2), i, h) }

@@ -153,21 +153,27 @@ namespace MemchrAvx {
     fn copies(v: View) → Bits(256) { Made::by (|x: Words([8])| Shuffle::replicate(256, x.fst), (Bits::zext(8, Made::by (|x: Words([32])| Bits::zext(128, x.fst), (Act::low(Size::b32, v.gpr.rsi), ()))), ())) }
 
     theorem copies_are(v: View, q: Nat, h: Lt(q, 32)): Bits::lane(copies(v), 8, q) == Memchr::byte(v) {
-        have wide: Bits::lane(copies(v), 8, q) == Bits::zext(8, Made::by (|x: Words([32])| Bits::zext(128, x.fst), (Act::low(Size::b32, v.gpr.rsi), ()))) = chain(map_eq(|x: Bits(256)| Bits::lane(x, 8, q), _, _, Made::is(|x: Words([8])| Shuffle::replicate(256, x.fst), _)), Lanes::copies(256, _, q, h));
-        chain(wide, chain(map_eq(|x: Bits(128)| Bits::zext(8, x), _, _, Made::is(|x: Words([32])| Bits::zext(128, x.fst), _)), low_of_low(v.gpr.rsi)))
+        let low = Act::low(Size::b32, v.gpr.rsi);
+        let moved = Made::by (|x: Words([32])| Bits::zext(128, x.fst), (low, ()));
+        have wide: Bits::lane(copies(v), 8, q) == Bits::zext(8, moved) = chain(map_eq(|x: Bits(256)| Bits::lane(x, 8, q), _, _, Made::one(|x: Bits(8)| Shuffle::replicate(256, x), _)), Lanes::copies(256, _, q, h));
+        have back: Bits::zext(8, moved) == Bits::zext(8, Bits::zext(128, low)) = map_eq(|x: Bits(128)| Bits::zext(8, x), _, _, Made::one(|x: Bits(32)| Bits::zext(128, x), low));
+        chain(wide, chain(back, low_of_low(v.gpr.rsi)))
     }
 
     fn block(v: View, i: Nat) → Bits(256) { Bytewise::word(v.mem, 256, 32, v.gpr.rdi + bv(i, 64)) }
 
-    // What VPCMPEQB and VPMOVMSKB make of them. `old` is what the destination had before.
-    fn mask(v: View, i: Nat, old: Bits(256)) → Bits(64) { Made::by (|x: Words([256])| Packed::signBits(8, x.fst), (Made::by (Operands::applied(|_, _| Lanes::zipLanes(8, |x, y| Packed::filled(8, IntPredicate::holds(x, y, IntPredicate::equal))), 256, 256), (old, (copies(v), (block(v, i), ())))), ())) }
+    // What VPCMPEQB makes of them, and VPMOVMSKB of that. `old` is what the destination had before.
+    fn marks(v: View, i: Nat, old: Bits(256)) → Bits(256) { Made::by (Operands::applied(|_, _| Lanes::zipLanes(8, |x, y| Packed::filled(8, IntPredicate::holds(x, y, IntPredicate::equal))), 256, 256), (old, (copies(v), (block(v, i), ())))) }
+
+    fn mask(v: View, i: Nat, old: Bits(256)) → Bits(64) { Made::by (|x: Words([256])| Packed::signBits(8, x.fst), (marks(v, i, old), ())) }
 
     // Bit `q` says whether byte `q` of the block is the one that is sought.
     theorem mask_is(v: View, i: Nat, old: Bits(256), q: Nat, h: Lt(q, 32)): Bits::bit(mask(v, i, old), q) == beq(Memchr::byte(v), v.mem(v.gpr.rdi + bv(i + q, 64))) {
-        have same: Lanes::zipLanes(8, |x, y| Packed::filled(8, IntPredicate::holds(x, y, IntPredicate::equal)), copies(v), Bits::zext(256, block(v, i))) == Lanes::zipLanes(8, |x, y| Packed::filled(8, IntPredicate::holds(x, y, IntPredicate::equal)), copies(v), block(v, i)) = map_eq(|b: Bits(256)| Lanes::zipLanes(8, |x, y| Packed::filled(8, IntPredicate::holds(x, y, IntPredicate::equal)), copies(v), b), _, _, BitVec::ofNat_toNat(block(v, i)));
-        have made: mask(v, i, old) == Packed::signBits(8, Lanes::zipLanes(8, |x, y| Packed::filled(8, IntPredicate::holds(x, y, IntPredicate::equal)), copies(v), block(v, i))) = chain(Made::is(|x: Words([256])| Packed::signBits(8, x.fst), _), map_eq(|x: Bits(256)| Packed::signBits(8, x), _, _, chain(Made::is(Operands::applied(|_, _| Lanes::zipLanes(8, |x, y| Packed::filled(8, IntPredicate::holds(x, y, IntPredicate::equal))), 256, 256), _), same)));
+        have lanes: marks(v, i, old) == Lanes::zipLanes(8, Packed::equal(8), copies(v), block(v, i)) = Operands::applied_is(|_, _| Lanes::zipLanes(8, Packed::equal(8)), old, copies(v), block(v, i));
+        have signs: mask(v, i, old) == Packed::signBits(8, marks(v, i, old)) = Made::one(|x: Bits(256)| Packed::signBits(8, x), marks(v, i, old));
+        have made: mask(v, i, old) == Packed::signBits(8, Lanes::zipLanes(8, Packed::equal(8), copies(v), block(v, i))) = chain(signs, map_eq(|x: Bits(256)| Packed::signBits(8, x), marks(v, i, old), Lanes::zipLanes(8, Packed::equal(8), copies(v), block(v, i)), lanes));
         have there: Bits::lane(block(v, i), 8, q) == v.mem(v.gpr.rdi + bv(i + q, 64)) = chain(Bytewise::word_lane(v.mem, 256, 32, v.gpr.rdi + bv(i, 64), Refl(), q, h), map_eq(v.mem, _, _, Linear::plus_plus(v.gpr.rdi, i, q)));
-        chain(map_eq(|x: Bits(64)| Bits::bit(x, q), _, _, made), chain(Packed::equal_lanes(Size::b8, copies(v), block(v, i), q, below64(q, h), h), both_are(copies_are(v, q, h), there)))
+        chain(map_eq(|x: Bits(64)| Bits::bit(x, q), _, _, made), chain(Packed::equal_lanes(w := 8, Packed::filled_top(Size::b8), copies(v), block(v, i), q, below64(q, h), h), both_are(copies_are(v, q, h), there)))
     }
 
     theorem low_mask_is(v: View, i: Nat, old: Bits(256), q: Nat, h: Lt(q, 32)): Bits::bit(Bits::zext(32, mask(v, i, old)), q) == beq(Memchr::byte(v), v.mem(v.gpr.rdi + bv(i + q, 64))) { chain(Bits::zext_bit(32, mask(v, i, old), q, h), mask_is(v, i, old, q, h)) }

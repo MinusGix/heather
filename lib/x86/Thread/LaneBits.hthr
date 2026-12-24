@@ -231,7 +231,11 @@ namespace Bits {
 }
 
 namespace Packed {
-    // What a comparison for equality and then `PMOVMSKB` say about each byte, and the same for wider
-    // lanes.
-    theorem equal_lanes({ n: Nat }, sz: Size, a, b: Bits(n), q: Nat, h: Lt(q, 64), g: Lt(q, n / Size::bits(sz))): Bits::bit(signBits(Size::bits(sz), Lanes::zipLanes(Size::bits(sz), |x, y| filled(Size::bits(sz), IntPredicate::holds(x, y, IntPredicate::equal)), a, b)), q) == beq(Bits::lane(a, Size::bits(sz), q), Bits::lane(b, Size::bits(sz), q)) { chain(signs_of(Size::bits(sz), _, q, h, g), chain(map_eq(|x: Bits(Size::bits(sz))| Bits::msb(x), _, _, Lanes::zip(Size::bits(sz), |x, y| filled(Size::bits(sz), IntPredicate::holds(x, y, IntPredicate::equal)), a, b, q, g)), filled_top(sz, _))) }
+    // What a comparison for equality puts in a lane.
+    fn equal(w: Nat, x, y: Bits(w)) → Bits(w) { filled(w, IntPredicate::holds(x, y, IntPredicate::equal)) }
+
+    // What that and then `PMOVMSKB` say about each byte, and the same for wider lanes. `top` is `filled_top` of
+    // a size. workaround: [[k1-projection-against-a-slice]]. The width is a number and the comparison has a name, so
+    // that nothing computes the lanes to compare them.
+    theorem equal_lanes({ n, w: Nat }, top: (b: Bool) → Bits::msb(filled(w, b)) == b, a, b: Bits(n), q: Nat, h: Lt(q, 64), g: Lt(q, n / w)): Bits::bit(signBits(w, Lanes::zipLanes(w, equal(w), a, b)), q) == beq(Bits::lane(a, w, q), Bits::lane(b, w, q)) { chain(signs_of(w, _, q, h, g), chain(map_eq(|x: Bits(w)| Bits::msb(x), _, _, Lanes::zip(w, equal(w), a, b, q, g)), top(_))) }
 }
