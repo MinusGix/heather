@@ -261,6 +261,9 @@ impl Module {
         }
     }
 
+    /// Whether this module would have declared the name, if that hadn't failed.
+    fn left_out(&self, name: &str) -> bool { !self.declared(name) && self.missing.has_name(name) }
+
     // Search enclosing namespaces from the inside out. An ambiguous inner
     // name must not fall through to an unrelated outer declaration.
     fn search(&self, name: &str) -> (Found, Cow<'_, str>) {
@@ -268,10 +271,11 @@ impl Module {
         while let Some(parent) = scope.strip_suffix("::") {
             let key = format!("{scope}{name}");
             let found = self.find(&key);
+            if self.left_out(&key) { return (Found::Absent, key.into()) }
             if !matches!(found, Found::Absent) { return (found, key.into()) }
             scope = parent.rfind("::").map_or("", |i| &parent[..i + 2]);
         }
-        (self.find(name), Cow::Owned(name.to_owned()))
+        (if self.left_out(name) { Found::Absent } else { self.find(name) }, Cow::Owned(name.to_owned()))
     }
 
     /// Whether a name will mean `own`, once that is declared. It is the full
@@ -355,6 +359,7 @@ impl Module {
     // Methods are declared under the type's name. With several types of that
     // name, use the ones declared beside this type.
     pub(super) fn method(&self, owner: Option<u32>, key: &str) -> Option<u32> {
+        if self.left_out(key) { return None }
         if let Some(home) = owner.and_then(|id| self.origin(id))
             && (!self.names.clashes.is_empty() || !self.names.hidden.is_empty())
             && let Some(id) = self.names.reachable(key).find(|&id| self.origin(id) == Some(home))

@@ -80,6 +80,11 @@ namespace Native {
 
     fn pass_program → Standalone { Standalone { target: Target::usual, rules: usual_rules, parts: [pass_part], name: 1000, buffer: 4096, lends: [Lent::input, Lent::output], depth: 1 } }
 
+    // ## It passes the tests of the compiler
+    // The kernel runs the compiler for this. With one `Refl()` the elaborator would do it first, and
+    // it may take a tenth of the steps.
+    theorem pass_ok: pass_program.ok = true { chain(Refl(), Refl()) }
+
     // ## The code does what `Pass::main` says
     fn input_of(t: Thing) → x86::Thread::Outside::In { x86::Thread::Outside::In { number: bv(0, 64), thing: t } }
 
@@ -228,4 +233,9 @@ namespace Native {
             eq_subst_r(λ(x: Left(pass_ways)) => Goes(pass_does, pass_ways, ts, Optimize::repeat_at(pass_ways, ts, pass_state, [0, 1, 2], pass_round))(e, x), r.proof.snd, r.proof.fst)
         })
     }
+
+    // **From `Pass::main` to the machine.** Linux started the file with whatever arguments, and gives
+    // whatever answers. Then the program makes the calls that `Pass::main` makes, with the answers of
+    // this run, and it gets to each of them. It ends when the function does.
+    theorem pass_on_machine({ n: Nat }, { cfg: Config(n) }, { command: Command }, started: Process(n, cfg, pass_program.file, command), { calls: History }, { u: Nat }, did: started.Did(calls, u)): started.Next(World::Planned(Pass::plan), calls, u) { pass_program.on_machine(leaves_both(Pass::main), pass_right, pass_ok, Pass::plan.asks, plans_both(Pass::main), started, did) }
 }

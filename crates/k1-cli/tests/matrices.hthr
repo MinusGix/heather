@@ -1,0 +1,95 @@
+// The symbols that `docs/library/matrices-design.md` needs. The check is in `matrices.rs`.
+import std::algebra::ring::sums;
+import std::algebra::big_operator;
+import std::num::operators;
+import std::num::int;
+import std::num::int::ring;
+import std::num;
+import std::core;
+
+struct Matrix<m: ℕ, n: ℕ, K> {
+    entry: ℕ → ℕ → K
+}
+
+instance<m: ℕ, n: ℕ, K> Operator::Index<Matrix<m, n, K>, Pair<ℕ, ℕ>, K> {
+    within := λ A p => p.fst < m ∧ p.snd < n,
+    get := λ A p _ => A.entry(p.fst, p.snd)
+}
+
+inst fn Matrix::setoid<m: ℕ, n: ℕ, K: Setoid> → Setoid<Matrix<m, n, K>> {
+    Setoid {
+        same: λ A B => ∀ i, j: ℕ, i < m → j < n → A.entry(i, j) ≈ B.entry(i, j),
+        refl: λ A i j _ _ => K.refl(_),
+        symm: λ A B h i j x y => K.symm(h(i, j, x, y)),
+        trans: λ A B C h g i j x y => K.trans(h(i, j, x, y), g(i, j, x, y)),
+    }
+}
+
+fn Matrix::transpose as ᵀ<K>({ m, n: ℕ }, A: Matrix<m, n, K>) → Matrix<n, m, K> { Matrix { entry: λ i j => A.entry(j, i) } }
+
+fn Matrix::mul as *<K: Semiring>({ m, n, p: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>) → Matrix<m, p, K> {
+    Matrix { entry: λ i j => ∑ k < n, A.entry(i, k) * B.entry(k, j) }
+}
+
+fn Matrix::scale as *<K: Semiring>({ m, n: ℕ }, c: K, A: Matrix<m, n, K>) → Matrix<m, n, K> {
+    Matrix { entry: λ i j => c * A.entry(i, j) }
+}
+
+theorem entry_of_product<K: Semiring>({ m, n, p: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>, i, j: ℕ, hi: i < m, hj: j < p):
+    (A * B)[(i, j)] = ∑ k < n, A[(i, k)] * B[(k, j)]
+{
+    Refl()
+}
+
+theorem entry_of_transpose<K>({ m, n: ℕ }, A: Matrix<m, n, K>, i, j: ℕ, hi: i < m, hj: j < n): Aᵀ[(j, i)] = A[(i, j)] { Refl() }
+
+theorem Matrix::mul_congr<K: Semiring>({ m, n, p: ℕ }, { A, A': Matrix<m, n, K> }, { B, B': Matrix<n, p, K> }, h: A ≈ A', g: B ≈ B'): A * B ≈ A' * B' {
+    λ i j x y => K.sum_congr(n, λ k z => K.mul_congr(h(i, k, x, z), g(k, j, z, y)))
+}
+
+register rw Matrix::mul_congr;
+
+theorem Matrix::mul_assoc<K: Semiring>({ m, n, p, q: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>, C: Matrix<p, q, K>): A * B * C ≈ A * (B * C) {
+    λ i j _ _ => calc {
+        ∑ l < p, (∑ k < n, A[(i, k)] * B[(k, l)]) * C[(l, j)]
+            ≈ ∑ l < p, ∑ k < n, A[(i, k)] * B[(k, l)] * C[(l, j)] := K.sum_congr(p, λ l _ => K.sum_mul(n, _, _)),
+        ≈ ∑ k < n, ∑ l < p, A[(i, k)] * B[(k, l)] * C[(l, j)] := K.sum_swap(p, n, _),
+        ≈ ∑ k < n, ∑ l < p, A[(i, k)] * (B[(k, l)] * C[(l, j)]) := K.sum_congr(n, λ k _ => K.sum_congr(p, λ l _ => K.mul_assoc(_, _, _))),
+        ≈ ∑ k < n, A[(i, k)] * ∑ l < p, B[(k, l)] * C[(l, j)] := K.sum_congr(n, λ k _ => K.symm(K.mul_sum(_, p, _))),
+    }
+}
+
+theorem Matrix::transpose_mul<K: CommRing>({ m, n, p: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>): (A * B)ᵀ ≈ Bᵀ * Aᵀ {
+    λ i j _ _ => K.sum_congr(n, λ k _ => K.mul_comm(_, _))
+}
+
+theorem Matrix::scale_mul<K: Semiring>({ m, n, p: ℕ }, c: K, A: Matrix<m, n, K>, B: Matrix<n, p, K>): c * A * B ≈ c * (A * B) {
+    λ i j _ _ => K.trans(K.sum_congr(n, λ k _ => K.mul_assoc(_, _, _)), K.symm(K.mul_sum(_, n, _)))
+}
+
+// Four sizes, and the step finds the ≈ of each.
+theorem four<K: Semiring>({ m, n, p, q, r: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>, C: Matrix<p, q, K>, D: Matrix<q, r, K>):
+    A * B * C * D ≈ A * (B * (C * D))
+{
+    rw(Matrix::mul_assoc, Matrix::mul_assoc)
+}
+
+theorem one_step<K: Semiring>({ m, n, p: ℕ }, A, B: Matrix<m, n, K>, C: Matrix<n, p, K>, h: A ≈ B): A * C ≈ B * C { rw(h) }
+
+theorem changed<K: Semiring>({ m, n, p: ℕ }, A, B: Matrix<m, n, K>, C: Matrix<n, p, K>, h: A ≈ B): A * C ≈ B * C { rw(h) }
+
+// Numbers in front of a matrix have the type of its entries.
+theorem negative({ m, n: ℕ }, A: Matrix<m, n, Int>): (-1) * A = Matrix::scale(-1, A) { Refl() }
+
+theorem in_front({ m, n: ℕ }, A: Matrix<m, n, Int>): 2 * A = Matrix::scale(2, A) { Refl() }
+
+// Everything else keeps its meaning.
+theorem numbers(a, b: ℕ): 2 * a * b = a * b * 2 { by ring }
+
+theorem elements<K: CommRing>(x, y: K): x * y * 2 ≈ 2 * (y * x) { by ring }
+
+fn example_a → Matrix<2, 3, Int> { Matrix { entry: λ i j => OfNat(3 * i + j + 1) } }
+
+fn example_b → Matrix<3, 2, Int> { Matrix { entry: λ i j => OfNat(2 * i + j + 1) } }
+
+theorem computed: ((example_a * example_b)[(0, 0)], (example_a * example_b)[(1, 1)]) = (22, 64) { Refl() }

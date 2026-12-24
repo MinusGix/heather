@@ -41,16 +41,18 @@ impl Places {
 }
 
 impl Ast<'_> {
-    /// The first form in the source that nobody reads, and what to say about
-    /// it. Ask this once per file, after `splice_sections`.
-    pub fn unread(&self) -> Option<(Span, String)> {
+    /// The forms in the source that nobody reads, and what to say about each.
+    /// Ask this once per file, after `splice_sections`.
+    pub fn unread(&self) -> Vec<(Span, String)> {
         // A declaration that wasn't parsed can leave notes without a node.
-        if !self.errors.is_empty() { return None }
+        if !self.errors.is_empty() { return vec![] }
         let places = Places::of(self);
         // `export import` has the same mark.
         let public = self.decls.iter().filter(|d| d.kind.public && !matches!(d.kind.item, Item::Import(_)))
             .map(|d| (d.span, "`pub` is not supported. Leave it out: every name is public, unless it has `priv`".into()));
-        self.syntax.iter().filter_map(|note| self.refusal(note, &places)).chain(public).min_by_key(|r| r.0.start)
+        let mut found: Vec<_> = self.syntax.iter().filter_map(|note| self.refusal(note, &places)).chain(public).collect();
+        found.sort_by_key(|r| r.0.start);
+        found
     }
 
     // A new variant needs a line here: who reads it, or what to write instead.

@@ -193,7 +193,7 @@ enum Shown {
     /// These, and whether the text around each one gives its type.
     Some(Vec<(usize, bool)>),
     /// The first few in angle brackets, then these.
-    Angles(usize, Vec<usize>),
+    Angles(usize, Vec<(usize, bool)>),
     /// All of them, as `@f(..)`.
     All,
 }
@@ -634,6 +634,10 @@ impl<'a> Printer<'a> {
         // Everything but the two values has to follow from them.
         let signature = self.signature(id)?;
         if args.len() != signature.domains.len() { return None }
+        if symbol == notation::TRANSPOSED {
+            let x = self.term(*args.last()?, ATOM, false);
+            return Some((ATOM, format!("{x}ᵀ")))
+        }
         let &[.., x, y] = args else { return None };
         Some(match symbol {
             "^" => {
@@ -642,9 +646,16 @@ impl<'a> Printer<'a> {
                 (own, format!("{x} ^ {y}"))
             }
             notation::JOINED => {
-                let (own, l, r) = powers("++");
+                let (own, l, r) = powers(symbol);
                 let (x, y) = (self.term(x, l, known), self.term(y, r, known));
-                (own, format!("{x} ++ {y}"))
+                (own, format!("{x} {symbol} {y}"))
+            }
+            two_types::TIMES => {
+                let (own, l, r) = powers(symbol);
+                // The matrix in `2 * A` tells what type the 2 has.
+                let [p, q] = [x, y].map(|x| self.is_number(x));
+                let (x, y) = (self.term(x, l, p), self.term(y, r, q));
+                (own, format!("{x} {symbol} {y}"))
             }
             notation::WITHIN => {
                 let (x, y) = (self.term(x, 0, false), self.term(y, COMPARE + 1, true));
@@ -686,7 +697,7 @@ impl<'a> Printer<'a> {
                 // Without `::` the parser takes only a list of plain types.
                 let plain = |c: char| c.is_alphanumeric() || "_:,.()[]<>".contains(c);
                 let open = if types.replace(" -> ", "").replace(", ", "").chars().all(plain) { "<" } else { "::<" };
-                self.applied(format!("{name}{open}{types}>"), &rest.into_iter().map(|i| (args[i], true)).collect::<Vec<_>>())
+                self.applied(format!("{name}{open}{types}>"), &rest.into_iter().map(|(i, known)| (args[i], known)).collect::<Vec<_>>())
             }
         }
     }
@@ -756,7 +767,7 @@ impl<'a> Printer<'a> {
             let types = signature.domains.iter().take(f.params.len()).take_while(|&&a| matches!(self.a.get(a), Sort(_))).count();
             let rest = |n| (n..args.len()).filter(|&i| mode(i) == Mode::Explicit);
             if types == 0 || args.len() < types { return Shown::Some(rest(0).map(|i| (i, true)).collect()) }
-            return Shown::Angles(types, rest(types).collect());
+            return Shown::Angles(types, rest(types).map(|i| (i, true)).collect());
         }
         let mut open: Vec<_> = (0..args.len()).filter(|&i| mode(i) == Mode::Implicit).collect();
         if known {
@@ -768,6 +779,8 @@ impl<'a> Printer<'a> {
             open.retain(|&i| !self.determines(result, (args.len() - 1 - i) as u32));
         }
         let mut shown = vec![];
+        // The last hidden argument that each shown one has to give.
+        let mut gives = vec![];
         for j in (0..args.len()).filter(|&j| mode(j) == Mode::Explicit) {
             let Some(&domain) = signature.domains.get(j) else { shown.push((j, true)); continue };
             let mentioned: Vec<_> = open.iter().copied().filter(|&i| i < j && self.mentions(domain, (j - 1 - i) as u32)).collect();
@@ -779,11 +792,14 @@ impl<'a> Printer<'a> {
                 continue
             }
             shown.push((j, mentioned.is_empty()));
+            gives.push((j, mentioned.last().copied()));
             open.retain(|i| !mentioned.contains(i) || !self.determines(domain, (j - 1 - i) as u32));
         }
         let Some(&last) = open.last() else { return Shown::Some(shown) };
         if (0..=last).any(|i| mode(i) == Mode::Explicit) { return Shown::All }
-        Shown::Angles(last + 1, shown.into_iter().map(|x| x.0).collect())
+        // What stands in the brackets no longer has to come from an argument.
+        for (j, known) in &mut shown { *known |= gives.iter().any(|(i, given)| i == j && given.is_none_or(|i| i <= last)); }
+        Shown::Angles(last + 1, shown)
     }
 
     /// Whether a term has its type from its own text, whatever it is.
@@ -835,6 +851,8 @@ impl<'a> Printer<'a> {
                 plain(kind).then_some(op)
             } else if self.is(id, "std::num::nat", "sub") && plain(Binary::Sub) && !matches!(self.a.get(y), Lit(1)) {
                 Some("-")
+            } else if self.is(id, "std::num::nat", "Divides") || self.is(id, "std::num::int", "iDivides") {
+                Some("∣")
             } else if self.is(id, "std::core::bool", "Bool::and") && plain(Binary::And) {
                 Some("&&")
             } else if self.is(id, "std::core::bool", "Bool::or") && plain(Binary::Or) {

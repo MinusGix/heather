@@ -38,7 +38,8 @@ limit. When a line gets very long, look for what makes it long.
 Agreed with Minus on 2026-12-22. The formatter does not make these changes yet
 ([[one-spelling-pass]]), so write new code this way.
 
-- A lambda is `λ x => e`.
+- A lambda is `λ x => e`. If its argument is `Unit`, it is `λ => e`.
+- "`d` divides `n`" is `d ∣ n`.
 - A theorem ends in a block: `theorem t(…): P { proof }`.
 - A statement says `a = b`. `a == b` is the test that gives a `Bool`.
 - `let` and `have` use `:=`, and so does assignment in a loop.

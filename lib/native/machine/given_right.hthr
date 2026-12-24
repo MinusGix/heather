@@ -121,8 +121,10 @@ namespace Native {
     }
 
     // ## In memory
-    // The program has the code of this call, and the layout says the truth about it.
+    // The program has the code of this call, and the layout says the truth about it. The thread
+    // may use what the target has.
     struct GivenThere(own: Rights, base: Linear, o: Layout, c: Given) {
+        offers: Target::Offered(Target::usual, own.features),
         conv: o.conv(Given::routine(c)) = Given::convention(c),
         sums: o.sums(Given::routine(c)) = Given::summary(c),
         slots: o.slots(Given::routine(c)) = 0,
@@ -137,7 +139,7 @@ namespace Native {
         ret: Lines(own, BitVec::add(past_lines(la, number_lines(Given::file(c), Given::call(c))), BitVec::ofNat(2)), lines_of([Asm::ret]))
     }
 
-    theorem parts_there(own: Rights, la: Linear, c: Given, h: Rights::Holds(own, la, Given::bytes(c))): Parts(own, la, c) {
+    theorem parts_there(own: Rights, offers: Target::Offered(Target::usual, own.features), la: Linear, c: Given, h: Rights::Holds(own, la, Given::bytes(c))): Parts(own, la, c) {
         let ns := number_lines(Given::file(c), Given::call(c));
         let ret := lines_of([Asm::ret]);
         have read: well_encoded(Target::usual, ns) = true := match c {
@@ -156,7 +158,7 @@ namespace Native {
         };
         let a := held_parts(own, bytes_of_lines(ns), append(SysCall::bytes, bytes_of_lines(ret)))(la, h);
         let b := held_parts(own, SysCall::bytes, bytes_of_lines(ret))(_, eq_subst_r(λ(a: Linear) => Rights::Holds(own, a, append(SysCall::bytes, bytes_of_lines(ret))), after_, a.snd));
-        Parts::mk(code_there(own, Target::usual, la, ns, encoded_lines(_), read, a.fst), b.fst, code_there(own, Target::usual, _, ret, encoded_lines(_), Refl(), b.snd))
+        Parts::mk(code_there(own, Target::usual, offers, la, ns, encoded_lines(_), read, a.fst), b.fst, code_there(own, Target::usual, offers, _, ret, encoded_lines(_), Refl(), b.snd))
     }
 
     // ## The text
@@ -357,10 +359,10 @@ namespace Native {
     }
 
     // Every call of this shape: two numbers, SYSCALL, and back to the caller.
-    theorem call_serves(own: Rights, c: Given, start: Nat, all: List<BitVec(8)>, words: Nat, base: Linear, there: Rights::Holds(own, after_bytes(base, start), Given::bytes(c)), vs: Vals(Given::params(c)), call: Linux::Service, k: Lent, facts: (f: Frame(own)) → (A: Areas(own, f, changing((Given::summary(c)).wrote))) → (regs: Nat → Bits(64)) → (o: World) → (x: View) → ((l: Nat) → l < 15 → reg_words(x.gpr)(l) = regs(l)) → GivenInside(A, 0, Given::convention(c), Given::params(c), vs, entered(f, regs, Memory::mk(x.mem, o))) → CallFacts(own, f, c, A, vs, x, o, call, k)): Serves(own, alone_layout(c, start, all), words, base, after_bytes(base, start), Given::routine(c), vs, Given::does(c)(vs)) {
+    theorem call_serves(own: Rights, offers: Target::Offered(Target::usual, own.features), c: Given, start: Nat, all: List<BitVec(8)>, words: Nat, base: Linear, there: Rights::Holds(own, after_bytes(base, start), Given::bytes(c)), vs: Vals(Given::params(c)), call: Linux::Service, k: Lent, facts: (f: Frame(own)) → (A: Areas(own, f, changing((Given::summary(c)).wrote))) → (regs: Nat → Bits(64)) → (o: World) → (x: View) → ((l: Nat) → l < 15 → reg_words(x.gpr)(l) = regs(l)) → GivenInside(A, 0, Given::convention(c), Given::params(c), vs, entered(f, regs, Memory::mk(x.mem, o))) → CallFacts(own, f, c, A, vs, x, o, call, k)): Serves(own, alone_layout(c, start, all), words, base, after_bytes(base, start), Given::routine(c), vs, Given::does(c)(vs)) {
         λ f may_ slots enough A home to regs o x arr given => {
             let la := after_bytes(base, start);
-            let code := parts_there(own, la, c, there);
+            let code := parts_there(own, offers, la, c, there);
             let there := past_lines(la, number_lines(Given::file(c), Given::call(c)));
             have reg: ((l: Nat) → l < 15 → reg_words(x.gpr)(l) = regs(l)) := λ l below => some_same(_, _, chain(flip(reg_words_right(x.gpr, l, below)), arr.regs(l, below)));
             have now: CallFacts(own, f, c, A, vs, x, o, call, k) := facts(f, A, regs, o, x, reg, given);
@@ -485,10 +487,10 @@ namespace Native {
         })
     }
 
-    theorem given_serves(own: Rights, c: Given, start: Nat, all: List<BitVec(8)>, words: Nat, base: Linear, there: Rights::Holds(own, after_bytes(base, start), Given::bytes(c)), vs: Vals(Given::params(c))): Serves(own, alone_layout(c, start, all), words, base, after_bytes(base, start), Given::routine(c), vs, Given::does(c)(vs)) {
+    theorem given_serves(own: Rights, offers: Target::Offered(Target::usual, own.features), c: Given, start: Nat, all: List<BitVec(8)>, words: Nat, base: Linear, there: Rights::Holds(own, after_bytes(base, start), Given::bytes(c)), vs: Vals(Given::params(c))): Serves(own, alone_layout(c, start, all), words, base, after_bytes(base, start), Given::routine(c), vs, Given::does(c)(vs)) {
         match c generalizing (there, vs) {
-            Given::write(k) => call_serves(own, Given::write(k), start, all, words, base, there, vs, Linux::Service::write, Sink::lent(k), λ f A regs o x reg given => write_facts(f, k, A, vs, regs, o, x, reg, given)),
-            Given::receive => call_serves(own, Given::receive, start, all, words, base, there, vs, Linux::Service::read, Lent::input, λ f A regs o x reg given => receive_facts(f, A, vs, regs, o, x, reg, given))
+            Given::write(k) => call_serves(own, offers, Given::write(k), start, all, words, base, there, vs, Linux::Service::write, Sink::lent(k), λ f A regs o x reg given => write_facts(f, k, A, vs, regs, o, x, reg, given)),
+            Given::receive => call_serves(own, offers, Given::receive, start, all, words, base, there, vs, Linux::Service::read, Lent::input, λ f A regs o x reg given => receive_facts(f, A, vs, regs, o, x, reg, given))
         }
     }
 
@@ -524,7 +526,7 @@ namespace Native {
         let f := Given::routine(c);
         let at_ := after_bytes(base, o.start(f));
         let Here := λ(v: Convention)(s: Summary)(n: Nat)(a: Bool) => Serves(own, Layout::mk(λ _ => v, λ _ => s, λ _ => n, λ _ => o.start(f), o.constants, a), words, base, at_, f, vs, Given::does(c)(vs));
-        have there: Here(Given::convention(c), Given::summary(c), 0, true) := given_serves(own, c, o.start(f), o.constants, words, base, h.there, vs);
+        have there: Here(Given::convention(c), Given::summary(c), 0, true) := given_serves(own, h.offers, c, o.start(f), o.constants, words, base, h.there, vs);
         have serves: Here(o.conv(f), o.sums(f), o.slots(f), o.asks) := J(λ(v: Convention) _ => Here(v, o.sums(f), o.slots(f), o.asks), J(λ(s: Summary) _ => Here(Given::convention(c), s, o.slots(f), o.asks), J(λ(n: Nat) _ => Here(Given::convention(c), Given::summary(c), n, o.asks), J(λ(a: Bool) _ => Here(Given::convention(c), Given::summary(c), 0, a), there, flip(h.asks)), flip(h.slots)), flip(h.sums)), flip(h.conv));
         CanCall::mk(serves, λ sound => given_low(own, sound, _, c, h.there), eq_subst_l(λ(v: Convention) => of_regs(v) = true, h.conv, given_regs(c)))
     }

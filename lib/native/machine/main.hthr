@@ -165,7 +165,10 @@ namespace Native {
     // What the program begins with: a call of the routine, and then `exit_group(0)`.
     fn end_code → List<AsmLine> { [asm([0xB8, 0xE7, 0x00, 0x00, 0x00], Asm::movImm(Size::b32, Gpr::rax, 231)), asm([0x31, 0xFF], Asm::alu(AluOp::xor, Size::b32, Gpr::rdi, Gpr::rdi)), asm([0x0F, 0x05], SysCall::instr)] }
 
-    theorem end_right: Code::RightWith([Feature::syscall], end_code) { Code::encoded([Feature::syscall], end_code, Refl()) }
+    // SYSCALL, and what the target has.
+    fn main_features → List<Feature> { Cons(Feature::syscall, Target::features(Target::usual)) }
+
+    theorem end_right: Code::RightWith(main_features, end_code) { Code::encoded(main_features, end_code, Refl()) }
 
     // The thread is at the first instruction, `la`. The compiled program starts at `base`, with
     // its constants. There is stack for the routine and for `below` words more.
@@ -420,7 +423,7 @@ namespace Native {
     fn main_program(c: Compiled, below, room: Nat, f: Routine) → Executable {
         Executable {
             image: Image { entry: main_start, parts: [x86::Thread::Image::Part { start: main_start, use: Use::run, bytes: main_bytes(c, room, f) }] },
-            features: [Feature::syscall],
+            features: main_features,
             room: 8 * main_words(c, below, f) + room
         }
     }
@@ -505,6 +508,8 @@ namespace Native {
 
     theorem more_room(k, n, m: Nat, h: k < n): k < n + m { by omega }
 
+    theorem target_first: Target::Offered(Target::usual, main_features) { λ f is_ => chain(map_eq(λ(b: Bool) => beq(f, Feature::syscall) || b, _, _, is_), or_true(_)) }
+
     theorem second_of(n, room: Nat): room <= n + room { by omega }
 
     theorem small_setup(n, room: Nat, h: n + room < pow(2, 31)): room < pow(2, 32) { by omega }
@@ -536,6 +541,7 @@ namespace Native {
         let c := compile_with(target, conv, plans, parts);
         let program := main_program(c, below, room, f);
         let own := program.rights(stack);
+        have offers: Target::Offered(Target::usual, own.features) := λ f is_ => target_first(f, is_);
         let la := bv(main_start, 64);
         let to := c.layout.start(f);
         let size := setup_size(room);
@@ -563,8 +569,8 @@ namespace Native {
         let all := all_constants(parts)(Nil);
         let gap := zeros(gap_after(len(all)));
         let after := append(bytes_of_lines(lines_from(c.layout.start, map(parts, build(conv, sums_from(parts, summaries(conv, parts)), all, plans)))(List::length(in_front(all)))), given_bytes(given_calls(parts)));
-        let loaded := Loaded::mk(there, low_at(_, _, after_two(la, front(room), List::length(c.bytes)), low_after(main_start, front(room) + List::length(c.bytes), ends_inside(_, _, _, _, _, _, fine.size, whole))));
-        let lines := lines_append(own, la, lines_of(setup(room)), [call_line(by_)], code_there(own, Target::usual, la, first, encoded_both(_, _, encoded_lines(setup(room)), (Inl(Refl()), ())), fine.call, one.fst));
+        let loaded := Loaded::mk(offers, there, low_at(_, _, after_two(la, front(room), List::length(c.bytes)), low_after(main_start, front(room) + List::length(c.bytes), ends_inside(_, _, _, _, _, _, fine.size, whole))));
+        let lines := lines_append(own, la, lines_of(setup(room)), [call_line(by_)], code_there(own, Target::usual, offers, la, first, encoded_both(_, _, encoded_lines(setup(room)), (Inl(Refl()), ())), fine.call, one.fst));
         have few: List::length(all) < pow(2, 64) := le_then(_, _, _, few_inside(_, _, _, List::length(all), List::length(gap), List::length(after), _, _, _, fine.size, whole, chain(length_append(append(all, gap), after), map_eq(λ(n: Nat) => n + List::length(after), _, _, length_append(all, gap)))), le_of_leb(Succ(pow(2, 31)), pow(2, 64), Refl()));
         let words := 8 * main_words(c, below, f);
         (loaded, StartCode::mk(sound, begins.entry, lines.fst, small_setup(_, _, fine.words), λ w ready => {

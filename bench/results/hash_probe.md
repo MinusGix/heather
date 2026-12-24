@@ -1,18 +1,18 @@
 # hash_probe: multiply, mask, and load from memory that isn't in the cache
 
-2026-12-24 09:24 UTC, commit 1297548e1  
+2026-12-24 10:29 UTC, commit 99bbe3464 with changes  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-One loop with one load. Unlike the C program, it also counts how often it has tried, since a table without a free place would keep it going forever. Most of the time goes into jumps that nobody can predict. **This was written for older machine code.**
+One loop with one load. Unlike the C program, it also counts how often it has tried, since a table without a free place would keep it going forever. Most of the time goes into jumps that nobody can predict.
 
 Cycles for one lookup: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 2,048 | 45.98 (46.22) | 43.24 (45.53) | 43.22 (43.49) | 46.07 (47.23) |
-| 65,536 | 52.65 (53.27) | 44.96 (51.00) | 44.38 (45.19) | 47.61 (48.69) |
-| 2,097,152 | 72.61 (74.93) | 60.01 (68.73) | 58.56 (64.33) | 65.66 (76.12) |
+| 2,048 | 46.05 (46.38) | 42.68 (43.16) | 43.18 (43.72) | 46.16 (46.88) |
+| 65,536 | 52.67 (53.23) | 44.85 (45.25) | 44.71 (45.24) | 47.88 (48.38) |
+| 2,097,152 | 72.21 (74.95) | 61.95 (76.24) | 60.78 (71.54) | 63.92 (64.41) |
 | instructions | 39.41 | 18.91 | 18.91 | 22.78 |
 | bytes of code | 147 | 62 | 61 | 78 |
 
@@ -106,4 +106,4 @@ a call starts here:
           nop DWORD PTR [rax]
 ```
 
-`code` in bench/programs.toml is `f18f3bb40d2c848e` for this machine code.
+`instructions` in bench/programs.toml is 39.41 for this machine code.
