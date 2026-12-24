@@ -4,7 +4,7 @@ status: open
 labels: [kernel,performance,sharing]
 area: kernel
 created: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 `crates/k1` infers the type of a subterm again each time it meets it, even when it is the same node in the same
@@ -53,3 +53,4 @@ kernel's documentation.
 
   Among the 11 that finish then are `Loop::each_unfold` and `StarT::trans`. Of the others, `Error::text` is a `match` on numbers up to 28, which goes one step at a time, and the closed computations compute with bytes. `each_append` in
   [text.hthr](../lib/std/world/text.hthr) is neither: a general statement with a proof of a few lines, unfinished after 50 million steps and with both changes. It is a good one to start with.
+- 2026-12-24: `std/data/lanes` and SHA-2 by four add 37 proofs that the small kernel doesn't finish in 5 million steps, all about loops over buffers, so the limit of `the_rest_of_std` went from 474 to 511. With their imports they are 47 unfinished and 17 that depend on those at 5 million (`heather replay --partial` of `std/data/lanes`).

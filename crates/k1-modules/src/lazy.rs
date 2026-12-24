@@ -324,6 +324,7 @@ impl<'a> Index<'a> {
         let mut first = passes.pop().unwrap();
         let agreed = others.iter().all(|o| o.value.prints.iter().zip(&first.value.prints[o.value.first..]).all(|(a, b)| a == b));
         if !agreed {
+            let _again = trace::phase_of("check again on one core", name);
             first = self.within(name, unit, None, |first, m, load| pass::<()>(unit, first, m, load, None))?;
             first.restarts += 1;
         }

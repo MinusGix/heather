@@ -170,6 +170,7 @@ namespace Native {
                         or => b" || ",
                         xor => b" != "
                     }, xs),
+                    high_product => called(b"high_product", xs),
                     invert => append(b"!", nth_text(xs, 0)),
                     select(_) => joined([b"if ", nth_text(xs, 0), b" { ", nth_text(xs, 1), b" } else { ", nth_text(xs, 2), b" }"]),
                     resize(_, w) => joined([nth_text(xs, 0), b".as_u", number_shown(bits(w)), b"()"]),
@@ -178,7 +179,8 @@ namespace Native {
                     bit_of_word(_) => called(b"bit_at", xs),
                     load(_) => joined([nth_text(xs, 0), b"[", nth_text(xs, 1), b"]"]),
                     store(_) => called(b"store", xs),
-                    size(_) => called(b"len", xs)
+                    size(_) => called(b"len", xs),
+                    known => called(b"known", xs)
                 }
             }
 
@@ -337,8 +339,9 @@ namespace Native {
                 match c {
                     jump(_, _, _, _, _) => |_, G, made| about(names, t, G, made),
                     set(_, us, o, xs, _) with (rest) => |to, G, made| {
-                        let m = w.make(o, args(takes(o), us, to)(xs), G);
-                        rest(Table::push(to, m.n), m.graph, Cons(m.n, made))
+                        let ns = args(takes(o), us, to)(xs);
+                        let m = w.make(o, ns, G);
+                        rest(Table::push(to, m.n), Graph::allowed(facts(), t, w.again, o, ns, m.graph), Cons(m.n, made))
                     },
                     branch(_, _, c, _, _) with (yes, no) => |to, G, made| {
                         let side: Bool → Graph(facts()) = |b| Graph::tell(facts(), t, w.again, deep())(number_in(to, c.n), Ty::bit, (facts()).exactly(Ty::bit, b))(G);
@@ -388,7 +391,7 @@ namespace Native {
             fn lines(rules: Rules(), names: List<Text()>, x: Part) → List<Text()> {
                 let t = usual_tools(rules);
                 let start = comes_in(x.f.params, Table::empty(), Graph::empty(facts()));
-                once(in_code(names, t, worker(facts(), t, steps_deep()), _, _, (improved_part(t, x)).code)(start.fst, start.snd, Nil))
+                once(in_code(names, t, worker(facts(), t, steps_deep()), _, _, thinned(true, _, _, rounds_done(facts(), t, usual_rounds, x.f.ways, x.f.params)(x.code)))(start.fst, start.snd, Nil))
             }
 
             fn report(rules: Rules(), names: List<Text()>, x: Part) → Text() { joined(map(lines(rules, names, x), |line| append(line, b"\n"))) }

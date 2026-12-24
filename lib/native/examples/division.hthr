@@ -40,3 +40,12 @@ fn weekday_native → Native(weekday) { by read }
 fn thousands(x: u16) → u16 { x / 1000 }
 
 fn thousands_native → Native(thousands) { by read }
+
+// The two halves of a product of 128 bits, and a quotient from the high one.
+fn both_halves(x, y: u64) → Pair<u64, u64> { (x * y, Native::high_half(x, y)) }
+
+fn both_halves_native → Native(both_halves) { by read }
+
+fn tenth(x: u64) → u64 { Native::high_half(x, 14757395258967641293) >> 3 }
+
+fn tenth_native → Native(tenth) { by read }

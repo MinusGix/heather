@@ -1,0 +1,37 @@
+// Tests that the source proves. They cost nothing, and the optimizer knows from them what
+// the theorem knows.
+import std::word;
+import std::data::list::buffer;
+import native::native;
+import native::forms;
+
+fn low_byte(x: u64, h: x < 256) → u64 { if Native::proved(h) { x & 255 } else { 0 } }
+
+fn low_byte_native → Native(low_byte) { by read }
+
+// The write at `i` doesn't touch place `j`, so what was read there before is still right.
+fn kept(xs: List<u64>, n, i, j: u64, room: n.toNat() <= len(xs), apart: i < j, fits: j < n) → Pair<u64, List<u64>> {
+    let mut ys = Buffer::mk(xs, room);
+    let before = ys[j];
+    if Native::proved(apart) {
+        ys[i] := 1;
+        (before + ys[j], ys.items)
+    } else {
+        (0, ys.items)
+    }
+}
+
+fn kept_native → Native(kept) { by read }
+
+// Work moves out of a loop only where it is allowed before it. The source proves that here.
+fn scaled_down(xs: List<u64>, n, a, b: u64, fits: n.toNat() <= len(xs), h: ¬(b == 0)) → u64 {
+    let mut s: u64 = 0;
+    if Native::proved(h) {
+        for i in n {
+            s := s * 31 + (xs[i] ⊕ BitVec::udiv(a, b)) * (xs[i] + i);
+        }
+    }
+    s
+}
+
+fn scaled_down_native → Native(scaled_down) { by read }

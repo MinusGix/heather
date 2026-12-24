@@ -81,11 +81,18 @@ namespace Native {
     theorem zero_not_two(e: 2 = 0): Empty { by omega }
 
     // The upper half, and the division.
-    theorem divide_runs({ own: Rights }, f: Frame(own), v: View, la: Linear, sign: Sign, wide: Bool, l: Nat, s: Mach, ok: ins_ok(f.slots, Ins::divide(sign, wide, l)) = true, can: CanDivide(sign, Act::low(long(wide), s.at(0)), Act::low(long(wide), s.at(l))), at_: v.rip = la, h: Holds(own, f, s, v), there: Lines(own, la, lines_of(ins_code(Ins::divide(sign, wide, l))))): Gets(own, frame_shown(f), v, past_lines(la, lines_of(ins_code(Ins::divide(sign, wide, l)))), ins_after(Ins::divide(sign, wide, l), s)) {
+    theorem divide_runs({ own: Rights }, f: Frame(own), v: View, la: Linear, sign: Sign, wide: Bool, l: Nat, s: Mach, ok: ins_ok(f.slots, Ins::pair(Paired::divide(sign, wide), l)) = true, can: CanDivide(sign, Act::low(long(wide), s.at(0)), Act::low(long(wide), s.at(l))), at_: v.rip = la, h: Holds(own, f, s, v), there: Lines(own, la, lines_of(ins_code(Ins::pair(Paired::divide(sign, wide), l))))): Gets(own, frame_shown(f), v, past_lines(la, lines_of(ins_code(Ins::pair(Paired::divide(sign, wide), l)))), ins_after(Ins::pair(Paired::divide(sign, wide), l), s)) {
         let two := first_line(own, la, _, _, there);
         let b := both_true(_, _, ok);
         let up := raised(sign, wide, s);
         Eventually::then(one_runs(f, v, la, _, raise_plain(sign, wide), s, up, at_, h, two.fst, λ v h => raise_does(h, sign, wide)), λ w g => one_runs(f, w, _, _, Refl(), up, _, g.snd, g.fst, two.snd, λ v h => div_does(h, sign, wide, l, frame_ok(f, l, b.fst), _, _, low_merged(wide, _, _), map_eq(Act::low(long(wide)), _, _, put_other(s.at, 2, 0, _, λ e => zero_not_two(e))), map_eq(Act::low(long(wide)), _, _, put_other(s.at, 2, l, _, λ e => ne_of_same(l, 2, Bool::not_true_split(_, b.snd))(flip(e)))), can)))
+    }
+
+    theorem pair_runs({ own: Rights }, f: Frame(own), v: View, la: Linear, k: Paired, l: Nat, s: Mach, ok: ins_ok(f.slots, Ins::pair(k, l)) = true, can: Possible(k)(Act::low(long(is_wide(k)), s.at(0)), Act::low(long(is_wide(k)), s.at(l))), at_: v.rip = la, h: Holds(own, f, s, v), there: Lines(own, la, lines_of(ins_code(Ins::pair(k, l))))): Gets(own, frame_shown(f), v, past_lines(la, lines_of(ins_code(Ins::pair(k, l)))), ins_after(Ins::pair(k, l), s)) {
+        match k generalizing (can, there) {
+            divide(sign, wide) => divide_runs(f, v, la, sign, wide, l, s, ok, can, at_, h, there),
+            product => one_runs(f, v, la, _, Refl(), s, _, at_, h, there, λ v h => mul_does(h, l, frame_ok(f, l, (both_true(_, _, ok)).fst)))
+        }
     }
 
     theorem load_plain(size: Size, d: Nat, a: Address): Instr::branches(load_code(size, d, a)) = false {
@@ -159,7 +166,7 @@ namespace Native {
                 let ok := both_true(_, _, fine.fst);
                 one_runs(f, v, la, _, Refl(), s, _, at_, h, there, λ v h => store_does(h, size, r, l, reg_ok(l, ok.fst), ref_is_ok(r, ok.snd), fine.snd))
             },
-            divide(sign, wide, l) => divide_runs(f, v, la, sign, wide, l, s, fine.fst, fine.snd, at_, h, there)
+            pair(k, l) => pair_runs(f, v, la, k, l, s, fine.fst, fine.snd, at_, h, there)
         }
     }
 
@@ -259,7 +266,7 @@ namespace Native {
 
     fn sizes({ own: Rights }, f: Frame(own), conv: Routine → Convention, K: Calls, base: Linear, at_: Site, program: InProgram(own, f, conv, K, base, at_)) → Sizes<PlaceStep(), Test, Mach>(own, base, machine(f, conv, K), written(f, conv, K, base, at_, program)) { Sizes::mk(code_of_step(at_), step_size, λ t => code_size(lines_of([compare_code(t)])), λ i k => ⟨k, (Refl(), Refl())⟩, step_sized(at_), λ t => Refl()) }
 
-    // The whole program for a flow: its lines, when it starts the program. `end` is
-    // where the code for each label is, counted from the start.
-    fn flow_lines(at_: Site, f: PlaceFlow()) → Placing() { place(step_size, λ t => code_size(lines_of([compare_code(t)])), code_of_step(at_), λ t => lines_of([compare_code(t)]), λ t => t.cond, f) }
+    fn step_sizing() → Sizing<PlaceStep(), Test> { Sizing::mk(step_size, λ t => code_size(lines_of([compare_code(t)]))) }
+
+    fn step_coding(at_: Site) → Coding<PlaceStep(), Test> { Coding::mk(step_sizing, code_of_step(at_), λ t => lines_of([compare_code(t)]), λ t => t.cond) }
 }
