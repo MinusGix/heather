@@ -15,7 +15,7 @@ fn header(item: &Item) -> Option<&s::Header> {
     }
 }
 
-fn push(ast: &mut s::Ast<'_>, span: Span, kind: X) -> Index {
+pub(super) fn push(ast: &mut s::Ast<'_>, span: Span, kind: X) -> Index {
     let id = s::ExprId(ast.exprs.len() as u32);
     ast.exprs.push(s::Node { span, kind });
     id

@@ -51,3 +51,19 @@ theorem transport<A, B>(f: A -> B, a, b: A, h: a == b): f(a) == f(b) = by rw(h);
 theorem reverse_eq<A>(a, b: A, h: a == b): b == a = by rw(h);
 theorem offset_step(n: Nat): n < n + 1 = by omega;
 theorem offset_refl(n: Nat): n == n = Refl();
+fn Bool::and(a, b: Bool) -> Bool {
+    match a {
+        False => False,
+        True => b,
+    }
+}
+class DecEq(A: Sort(0)) {
+    eq_bit: A -> A -> Bool,
+    eq_cases: Pi(|x: A, y: A| Pi(|R: Bool -> Sort(0)| (x == y -> R(True)) -> ((x == y -> Empty) -> R(False)) -> R(eq_bit(x, y)))),
+}
+fn DecEq::of(implicit A: Sort(0), test: A -> A -> Bool, cases: Pi(|x: A, y: A| Pi(|R: Bool -> Sort(0)| (x == y -> R(True)) -> ((x == y -> Empty) -> R(False)) -> R(test(x, y))))) -> DecEq(A) {
+    DecEq::mk(test, cases)
+}
+fn DecEq::cases(implicit A: Sort(0), inst d: DecEq(A), x: A, y: A, R: Bool -> Sort(0), yes: x == y -> R(True), no: (x == y -> Empty) -> R(False)) -> R(d.eq_bit(x, y)) {
+    d.eq_cases(x, y, R, yes, no)
+}

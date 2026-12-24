@@ -2210,9 +2210,10 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         let first = self.type_expr()?;
         if self.eat(Semi) {
             let len = self.expr()?;
-            self.need(RBracket, "] after vector length")?;
-            let f = self.head(open, "Vec");
-            return Ok(self.call(start, f, &[first, len]));
+            self.need(RBracket, "] after the length of an array")?;
+            let f = self.head(open, "Array");
+            let args = [first, len].map(|value| Node { span: self.ast[value].span, kind: Arg { name: None, value } });
+            return Ok(self.push(start, Expr::Generic(f, args.into(), false)));
         }
         let mut items = vec![first];
         let mut rest = None;

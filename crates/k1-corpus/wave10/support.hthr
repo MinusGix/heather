@@ -57,3 +57,19 @@ theorem zero_small: 0 < 2 = omega();
 theorem le_chain(a, b, c: Nat, p: a <= b, q: b <= c): a <= c = omega();
 theorem nonnegative(n: Nat): 0 <= n = omega();
 theorem le_sum(a, b: Nat): a <= a + b = omega();
+fn Bool::and(a, b: Bool) -> Bool {
+    match a {
+        False => False,
+        True => b,
+    }
+}
+class DecEq(A: Sort(0)) {
+    eq_bit: A -> A -> Bool,
+    eq_cases: Pi(|x: A, y: A| Pi(|R: Bool -> Sort(0)| (x == y -> R(True)) -> ((x == y -> Empty) -> R(False)) -> R(eq_bit(x, y)))),
+}
+fn DecEq::of(implicit A: Sort(0), test: A -> A -> Bool, cases: Pi(|x: A, y: A| Pi(|R: Bool -> Sort(0)| (x == y -> R(True)) -> ((x == y -> Empty) -> R(False)) -> R(test(x, y))))) -> DecEq(A) {
+    DecEq::mk(test, cases)
+}
+fn DecEq::cases(implicit A: Sort(0), inst d: DecEq(A), x: A, y: A, R: Bool -> Sort(0), yes: x == y -> R(True), no: (x == y -> Empty) -> R(False)) -> R(d.eq_bit(x, y)) {
+    d.eq_cases(x, y, R, yes, no)
+}

@@ -18,5 +18,5 @@ theorem cmp_self(a: Nat): cmp_u8(a, a) == BEq = by rw(same_self(a));
 theorem cmp_lt: cmp_u8(0, 255) == BLt = Refl();
 theorem cmp_gt: cmp_u8(255, 0) == BGt = Refl();
 fn choose_equal(c: ByteCmp) -> Nat {
-    ByteCmp::decidable_eq(c, BEq, Nat, |p: c == BEq| 1, |q: (c == BEq) -> Empty| 0)
+    DecEq::cases(c, BEq, |t: Bool| Nat, |p: c == BEq| 1, |q: (c == BEq) -> Empty| 0)
 }

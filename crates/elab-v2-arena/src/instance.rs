@@ -493,7 +493,7 @@ impl Elab<'_, '_> {
         Ok(())
     }
 }
-const NONE: &str = "no instance";
+pub(super) const NONE: &str = "no instance";
 /// How many instances may need one another in a row.
 const DEPTH: usize = 24;
 pub(super) const DEEP: &str = "the search stops after 24 instances that need one another";

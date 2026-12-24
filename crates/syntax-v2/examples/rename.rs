@@ -143,7 +143,7 @@ impl Source {
                 inner.extend(qualifier(ast, h.name).iter().map(|n| ast[n.kind].to_owned()));
                 if !decl.kind.instance || ast[h.name.kind] != "instance" {
                     let name = full(&inner, ast[h.name.kind]);
-                    if ast.syntax.iter().any(|s| matches!(s, Surface::Decreases(d, _) if *d == id)) {
+                    if ast.has_equation(id) {
                         add(format!("{name}_eq"), None, None);
                     }
                     add(name, Some(h.name.span), None);

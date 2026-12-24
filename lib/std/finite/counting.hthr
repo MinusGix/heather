@@ -1,5 +1,7 @@
 // How many elements finite sets have: inclusion and exclusion, inclusion of
 // sets, images, the pigeonhole principle, products and powers.
+//
+// workaround: [[set-literal-as-first-argument]]. `[x]` will do where this says `FinSet::of([x])` as the first argument.
 export import self::set;
 export import self::orders;
 import std::core::condition;
@@ -15,52 +17,52 @@ theorem List::nil_of_len<A>(xs: List<A>): len(xs) = 0 → xs = Nil {
 
 namespace FinSet<A: Compare> {
     // What both have is counted twice in `s.size() + t.size()`.
-    theorem size_union_inter(s, t: FinSet<A>): (s | t).size() + (s & t).size() = s.size() + t.size() {
-        have same: ((s | t).multiset() + (s & t).multiset()).size() = (s.multiset() + t.multiset()).size() := by rw(union_add_inter(s, t));
-        rw(Multiset::size_add((s | t).multiset(), (s & t).multiset()), Multiset::size_add(s.multiset(), t.multiset())) in same;
+    theorem size_union_inter(s, t: FinSet<A>): (s ∪ t).size() + (s ∩ t).size() = s.size() + t.size() {
+        have same: ((s ∪ t).multiset() + (s ∩ t).multiset()).size() = (s.multiset() + t.multiset()).size() := by rw(union_add_inter(s, t));
+        rw(Multiset::size_add((s ∪ t).multiset(), (s ∩ t).multiset()), Multiset::size_add(s.multiset(), t.multiset())) in same;
         same
     }
 
-    theorem size_union_le(s, t: FinSet<A>): (s | t).size() <= s.size() + t.size() {
+    theorem size_union_le(s, t: FinSet<A>): (s ∪ t).size() <= s.size() + t.size() {
         let both := size_union_inter(s, t);
         by omega
     }
 
-    theorem size_empty: (empty<A>).size() = 0 { Refl() }
+    theorem size_empty: FinSet::of<A>([]).size() = 0 { Refl() }
 
-    theorem size_single(x: A): single(x).size() = 1 { Refl() }
+    theorem size_single(x: A): FinSet::of([x]).size() = 1 { Refl() }
 
-    theorem size_union({ s, t: FinSet<A> }, apart: s & t = empty): (s | t).size() = s.size() + t.size() {
+    theorem size_union({ s, t: FinSet<A> }, apart: s ∩ t = []): (s ∪ t).size() = s.size() + t.size() {
         let both := size_union_inter(s, t);
         rw(apart) in both;
         by omega
     }
 
-    theorem size_insert({ x: A }, { s: FinSet<A> }, new: s.has(x) = false): (single(x) | s).size() = 1 + s.size() {
-        size_union(ext(λ a => by ground(has_inter(single(x), s, a), has_single(x, a), A.eq_bit(a, x), new)))
+    theorem size_insert({ x: A }, { s: FinSet<A> }, new: x ∉ s): ([x] ∪ s).size() = 1 + s.size() {
+        size_union(ext(λ a => by ground(has_inter(FinSet::of([x]), s, a), has_single(x, a), A.eq_bit(a, x), new)))
     }
 
-    theorem size_diff({ s, t: FinSet<A> }, h: s <= t): s.size() + (t - s).size() = t.size() {
-        have parts: s | (t - s) = t := ext(λ a => by ground(has_union(s, t - s, a), has_diff(t, s, a), h(a)));
-        have apart: s & (t - s) = empty := ext(λ a => by ground(has_inter(s, t - s, a), has_diff(t, s, a)));
-        have total: (s | (t - s)).size() = s.size() + (t - s).size() := size_union(apart);
+    theorem size_diff({ s, t: FinSet<A> }, h: s ⊆ t): s.size() + (t ∖ s).size() = t.size() {
+        have parts: s ∪ (t ∖ s) = t := ext(λ a => by ground(has_union(s, t ∖ s, a), has_diff(t, s, a), h(a)));
+        have apart: s ∩ (t ∖ s) = [] := ext(λ a => by ground(has_inter(s, t ∖ s, a), has_diff(t, s, a)));
+        have total: (s ∪ (t ∖ s)).size() = s.size() + (t ∖ s).size() := size_union(apart);
         rw(parts) in total;
         by omega
     }
 
-    theorem size_le({ s, t: FinSet<A> }, h: s <= t): s.size() <= t.size() {
+    theorem size_le({ s, t: FinSet<A> }, h: s ⊆ t): s.size() <= t.size() {
         let all := size_diff(h);
         by omega
     }
 
-    theorem empty_of_size({ s: FinSet<A> }, h: s.size() = 0): s = empty { eq_of_elems(List::nil_of_len(s.elems, h)) }
+    theorem empty_of_size({ s: FinSet<A> }, h: s.size() = 0): s = [] { eq_of_elems(List::nil_of_len(s.elems, h)) }
 
     // A subset that is as large is the whole set.
-    theorem eq_of_size({ s, t: FinSet<A> }, h: s <= t, size: t.size() <= s.size()): s = t {
+    theorem eq_of_size({ s, t: FinSet<A> }, h: s ⊆ t, size: t.size() <= s.size()): s = t {
         let all := size_diff(h);
-        have none: t - s = empty := empty_of_size(by omega);
+        have none: t ∖ s = [] := empty_of_size(by omega);
         ext(λ a => {
-            have out: (t - s).has(a) = false := {
+            have out: (t ∖ s).has(a) = false := {
                 rw(none);
                 Refl()
             };
@@ -68,7 +70,7 @@ namespace FinSet<A: Compare> {
         })
     }
 
-    theorem size_lt({ s, t: FinSet<A> }, h: s <= t, more: ¬(t <= s)): s.size() < t.size() {
+    theorem size_lt({ s, t: FinSet<A> }, h: s ⊆ t, more: ¬(t ⊆ s)): s.size() < t.size() {
         if small: s.size() < t.size() { small } else {
             have same: s = t := eq_of_size(h, by omega);
             match more({
@@ -82,11 +84,11 @@ namespace FinSet<A: Compare> {
 // Images, and the pigeonhole principle.
 namespace FinSet<A: Compare, B: Compare> {
     // `f` takes different elements of `s` to different values.
-    fn InjectiveOn(s: FinSet<A>, f: A → B) → Sort { ∀ a, b: A, s.has(a) = true → s.has(b) = true → f(a) = f(b) → a = b }
+    fn InjectiveOn(s: FinSet<A>, f: A → B) → Sort { ∀ a, b: A, a ∈ s → b ∈ s → f(a) = f(b) → a = b }
 
-    theorem has_image_of({ s: FinSet<A> }, { a: A }, h: s.has(a) = true, f: A → B): s.image(f).has(f(a)) = true { FinSet::has_image(s, f, f(a)).mpr(⟨a, h, Refl()⟩) }
+    theorem has_image_of({ s: FinSet<A> }, { a: A }, h: a ∈ s, f: A → B): f(a) ∈ s.image(f) { FinSet::has_image(s, f, f(a)).mpr(⟨a, h, Refl()⟩) }
 
-    theorem image_le({ s, t: FinSet<A> }, h: s <= t, f: A → B): s.image(f) <= t.image(f) {
+    theorem image_le({ s, t: FinSet<A> }, h: s ⊆ t, f: A → B): s.image(f) ⊆ t.image(f) {
         λ b m => {
             let ⟨a, m, e⟩ := FinSet::has_image(s, f, b).mp(m);
             rw(-e);
@@ -94,20 +96,20 @@ namespace FinSet<A: Compare, B: Compare> {
         }
     }
 
-    theorem image_union(s, t: FinSet<A>, f: A → B): (s | t).image(f) = s.image(f) | t.image(f) {
+    theorem image_union(s, t: FinSet<A>, f: A → B): (s ∪ t).image(f) = s.image(f) ∪ t.image(f) {
         FinSet::le_antisymm(λ b h => {
-            let ⟨a, m, e⟩ := FinSet::has_image(s | t, f, b).mp(h);
+            let ⟨a, m, e⟩ := FinSet::has_image(s ∪ t, f, b).mp(h);
             rw(-e, FinSet::has_union(s.image(f), t.image(f), f(a)));
-            if left: s.has(a) = true { by ground(has_image_of(left, f)) } else {
-                have right: t.has(a) = true := by ground(FinSet::has_union(s, t, a));
+            if left: a ∈ s { by ground(has_image_of(left, f)) } else {
+                have right: a ∈ t := by ground(FinSet::has_union(s, t, a));
                 by ground(has_image_of(right, f))
             }
         }, FinSet::union_le(image_le(FinSet::le_union_left(s, t), f), image_le(FinSet::le_union_right(s, t), f)))
     }
 
-    theorem image_insert(x: A, s: FinSet<A>, f: A → B): (FinSet::single(x) | s).image(f) = FinSet::single(f(x)) | s.image(f) { image_union(FinSet::single(x), s, f) }
+    theorem image_insert(x: A, s: FinSet<A>, f: A → B): ([x] ∪ s).image(f) = [f(x)] ∪ s.image(f) { image_union(FinSet::of([x]), s, f) }
 
-    theorem image_congr(s: FinSet<A>, { f, g: A → B }, h: ∀ a: A, s.has(a) = true → f(a) = g(a)): s.image(f) = s.image(g) {
+    theorem image_congr(s: FinSet<A>, { f, g: A → B }, h: ∀ a ∈ s, f(a) = g(a)): s.image(f) = s.image(g) {
         FinSet::le_antisymm(λ b m => {
             let ⟨a, inside, e⟩ := FinSet::has_image(s, f, b).mp(m);
             rw(-e, h(a, inside));
@@ -121,7 +123,7 @@ namespace FinSet<A: Compare, B: Compare> {
 
     theorem size_image_le(s: FinSet<A>, f: A → B): s.image(f).size() <= s.size() {
         FinSet::induct(λ s => s.image(f).size() <= s.size(), by omega, λ x s new ih => {
-            have step: (FinSet::single(f(x)) | s.image(f)).size() <= 1 + s.image(f).size() := FinSet::size_union_le(_, _);
+            have step: ([f(x)] ∪ s.image(f)).size() <= 1 + s.image(f).size() := FinSet::size_union_le(_, _);
             rw(image_insert(x, s, f), FinSet::size_insert(new));
             by omega
         }, s)
@@ -129,25 +131,25 @@ namespace FinSet<A: Compare, B: Compare> {
 
     theorem size_image(s: FinSet<A>, f: A → B): InjectiveOn(s, f) → s.image(f).size() = s.size() {
         FinSet::induct(λ s => InjectiveOn(s, f) → s.image(f).size() = s.size(), λ _ => Refl(), λ x s new ih inj => {
-            have here: (FinSet::single(x) | s).has(x) = true := by ground(FinSet::has_union(FinSet::single(x), s, x), FinSet::has_single(x, x), A.eq_bit(x, x));
-            have there: (∀ a: A, s.has(a) = true → (FinSet::single(x) | s).has(a) = true) := FinSet::le_union_right(FinSet::single(x), s);
-            have fresh: s.image(f).has(f(x)) = false := Condition::is_false(_, λ again => {
+            have here: x ∈ [x] ∪ s := by ground(FinSet::has_union(FinSet::of([x]), s, x), FinSet::has_single(x, x), A.eq_bit(x, x));
+            have there: (∀ a ∈ s, a ∈ [x] ∪ s) := FinSet::le_union_right(FinSet::of([x]), s);
+            have fresh: f(x) ∉ s.image(f) := λ again => {
                 let ⟨a, m, e⟩ := FinSet::has_image(s, f, f(x)).mp(again);
                 have same: a = x := inj(a, x, there(a, m), here, e);
                 rw(same) in m;
-                by ground()
-            });
+                new(m)
+            };
             rw(image_insert(x, s, f), FinSet::size_insert(new), FinSet::size_insert(fresh), ih(λ a b ha hb e => inj(a, b, there(a, ha), there(b, hb), e)));
             Refl()
         }, s)
     }
 
     // With more pigeons than holes, two pigeons share one.
-    theorem pigeonhole({ s: FinSet<A> }, { t: FinSet<B> }, f: A → B, into: ∀ a: A, s.has(a) = true → t.has(f(a)) = true, more: t.size() < s.size()):
-        ∃ a, b: A, s.has(a) = true ∧ s.has(b) = true ∧ ¬(a = b) ∧ f(a) = f(b)
+    theorem pigeonhole({ s: FinSet<A> }, { t: FinSet<B> }, f: A → B, into: ∀ a ∈ s, f(a) ∈ t, more: t.size() < s.size()):
+        ∃ a, b: A, a ∈ s ∧ b ∈ s ∧ ¬(a = b) ∧ f(a) = f(b)
     {
         let clash: A → A → Bool := λ a b => if a = b { false } else { if f(a) = f(b) { true } else { false } };
-        if found: s.any(λ a => s.any(clash(a))) = true {
+        if found: s.any(λ a => s.any(clash(a))) {
             let ⟨a, ha, h⟩ := FinSet::any_iff(s, λ a => s.any(clash(a))).mp(found);
             let ⟨b, hb, yes⟩ := FinSet::any_iff(s, clash(a)).mp(h);
             ⟨a, b, ha, hb, ⟨by ground(yes, A.eq_bit(a, b)), by ground(yes, A.eq_bit(a, b), B.eq_bit(f(a), f(b)))⟩⟩
@@ -155,19 +157,18 @@ namespace FinSet<A: Compare, B: Compare> {
             have inj: InjectiveOn(s, f) := λ a b ha hb e => match A.eq_decide(a, b).dec {
                 Inl(same) => same,
                 Inr(no) => {
-                    have yes: clash(a, b) = true := by ground(A.eq_bit(a, b), B.eq_bit(f(a), f(b)));
-                    match found(FinSet::any_iff(s, λ a => s.any(clash(a))).mpr(⟨a, ha, FinSet::any_iff(s, clash(a)).mpr(⟨b, hb, yes⟩)⟩)) {}
+                    have yes: clash(a, b) := by ground(A.eq_bit(a, b), B.eq_bit(f(a), f(b)));
+                    impossible_ft(chain(flip(found), FinSet::any_iff(s, λ a => s.any(clash(a))).mpr(⟨a, ha, FinSet::any_iff(s, clash(a)).mpr(⟨b, hb, yes⟩)⟩)))
                 },
             };
-            have inside: s.image(f) <= t := λ b m => {
+            have inside: s.image(f) ⊆ t := λ b m => {
                 let ⟨a, ha, e⟩ := FinSet::has_image(s, f, b).mp(m);
                 rw(-e);
                 into(a, ha)
             };
             have small: s.image(f).size() <= t.size() := FinSet::size_le(inside);
             have large: s.image(f).size() = s.size() := size_image(s, f, inj);
-            have absurd: Empty := by omega;
-            match absurd {}
+            false_elim(by omega)
         }
     }
 }

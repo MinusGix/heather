@@ -121,4 +121,6 @@ fn fin_value(implicit n: Nat, i: DataFin(n)) → Nat { fin_to_nat(n, i) }
 
 inst fn data_fin_decidable(implicit n: Nat) → DataDecEq<DataFin(n)> { fin_dec_eq(n) }
 
+inst fn data_fin_dec_eq(implicit n: Nat) → DecEq<DataFin(n)> { DecEq::mk(fin_eq_dec(n), fin_eq_bit(n), λ a b => ⟨fin_eq_bit_reflects(n, a, b).yes, fin_eq_bit_reflects(n, a, b).no⟩) }
+
 theorem fin_indices_three(): map(fin_all(3), fin_to_nat(3)) == [0, 1, 2] { Refl() }

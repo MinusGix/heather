@@ -32,11 +32,6 @@ struct State<M: Moves, count: u64> {
     whole: Whole(count, room, live, mine, far)
 }
 
-theorem behind_table(n, b: Nat, low: 512 * table_pages(n) <= b): table_size(n) <= b {
-    have all: 512 * ((table_size(n) + 511) / 512) <= b := low;
-    by omega
-}
-
 theorem if_here<A>({ c, b: Nat }, x, y: A, is: c = b): x = (if same(c, b) { x } else { y }) {
     rw(is);
     cong(λ(t: Bool) => if t { x } else { y }, _, _, sym(_, _, same_self(b)))
@@ -76,20 +71,14 @@ namespace State<M: Moves, count: u64> {
     // The pages are used up, or those that Linux moves for the heap.
     fn Refused(s: State<M, count>, n: Nat) → Sort { (n <= 512 ∧ Full(count.toNat(), table_pages(count.toNat()), s.known, as_word(n))) ∨ (512 < n ∧ (unused(s.room.pages, s.live) < whole(n) ∨ (M.most).toNat() < how_many_away(s.room.pages) + whole(n))) }
 
-    theorem near_inside(s: State<M, count>, b: Nat, n: u64, here: s.mine(b) = Some(n)): 512 * table_pages(count.toNat()) <= b ∧ b + n.toNat() <= 512 * count.toNat() {
-        let t := s.whole.tidy;
-        t.fits.inside(b, n, trans(_, _, _, over_at(s.room.pages, s.mine, b, t.not_away(b, n, here)), here))
-    }
+    theorem near_inside(s: State<M, count>, b: Nat, n: u64, here: s.mine(b) = Some(n)): 512 * table_pages(count.toNat()) <= b ∧ b + n.toNat() <= 512 * count.toNat() { s.whole.tidy.near_inside(b, n, here) }
 
     // A block that was there and still is holds the same.
-    theorem same_block(s, after: State<M, count>, b: Nat, kept: Kept(count, table_size(count.toNat()), s.room.pages, after.room.pages), blocks: after.mine(b) = s.mine(b) ∧ after.far(b) = s.far(b), words: (elsewhere(after.room)).words(b) = (elsewhere(s.room)).words(b)): after.block(b) = s.block(b) {
+    theorem same_block(s, after: State<M, count>, b: Nat, kept: Still(s.room.pages, after.room.pages, s.mine), blocks: after.mine(b) = s.mine(b) ∧ after.far(b) = s.far(b), words: (elsewhere(after.room)).words(b) = (elsewhere(s.room)).words(b)): after.block(b) = s.block(b) {
         have at: (∀ f, o: Option<u64>, s.mine(b) = o → after.holds(b, f, o) = s.holds(b, f, o)) := λ f o => match (f, o) {
             (Some(n), _) => λ _ => cong(λ(xs: List<u64>) => Some(take(xs, n.toNat())), _, _, words),
             (None, None) => λ _ => Refl(),
-            (None, Some(n)) => λ here => {
-                have ⟨low, _⟩ := s.near_inside(b, n, here);
-                cong(λ(xs: List<u64>) => Some(xs), _, _, List::same_part(s.room.pages.words, after.room.pages.words, b, n.toNat(), λ i from _ => kept.words(i, behind_table(count.toNat(), i, le_trans(_, _, _, low, from)))))
-            }
+            (None, Some(n)) => λ here => cong(λ(xs: List<u64>) => Some(xs), _, _, List::same_part(s.room.pages.words, after.room.pages.words, b, n.toNat(), kept(b, n, here)))
         };
         trans(_, _, _, trans(_, _, _, cong(λ(f: Option<u64>) => after.holds(b, f, after.mine(b)), _, _, blocks.right), cong(after.holds(b, s.far(b)), _, _, blocks.left)), at(s.far(b), s.mine(b), Refl()))
     }
@@ -269,14 +258,6 @@ namespace Pages({ count: u64 }) {
             Some(w) => BitVec::bit_at(w, k)
         }, _, _, List::written_other(s.words, xs, b, i, room, Inl(in_front(low, far))))
     }
-
-    // Where the table is the same, the marks are.
-    theorem same_away(s, after: Pages(count), front: ∀ i, k: Nat, i < table_size(count.toNat()) → after.has(i, k) = s.has(i, k), p: Nat): after.away(p) = s.away(p) {
-        match lt_or_ge(p, 64 * (rows(count)).toNat()) {
-            Inl(low) => cong(λ(b: Bool) => leb(Succ(p), 64 * (rows(count)).toNat()) && b, _, _, front(_, _, away_in_table(p, _, count.toNat(), s.region.rows_is(), low))),
-            Inr(past) => trans(_, _, _, after.away_past(p, past), sym(_, _, s.away_past(p, past)))
-        }
-    }
 }
 
 namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, far: Blocks() }) {
@@ -355,7 +336,7 @@ namespace State<M: Moves, count: u64> {
                 have w := s.far_wrote(b, xs, m, there, long);
                 match eq_dec(c, b) {
                     Inl(is) => trans(_, _, _, trans(_, _, _, cong(after.block, _, _, is), trans(_, _, _, after.block_far(b, m, there), cong(λ(xs: List<u64>) => Some(xs), _, _, trans(_, _, _, cong(after.first_words(b), _, _, sym(_, _, long)), w.now)))), if_here(_, _, is)),
-                    Inr(not) => trans(_, _, _, s.same_block(after, c, s.room.pages.kept_none(_), ⟨Refl(), Refl()⟩, w.size.besides.words(c, not)), if_other(_, _, not))
+                    Inr(not) => trans(_, _, _, s.same_block(after, c, λ _ _ _ _ _ _ => Refl(), ⟨Refl(), Refl()⟩, w.size.besides.words(c, not)), if_other(_, _, not))
                 }
             },
             Inr(here) => {

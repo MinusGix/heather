@@ -1,14 +1,14 @@
 ---
 title: "`f\"cat: {name}: {why}\\n\"`, a text with values in it"
 status: open
-labels: [syntax, library, ergonomics, ask-minus]
+labels: [syntax, library, ergonomics]
 area: language
 created: 2026-12-24
 updated: 2026-12-24
 milestone: [lang-sequencing]
 ---
 
-Minus, 2026-12-24, about `complain` in [cat.hthr](../examples/world/cat.hthr): "makes clear that a proper format string setup may be good, thoughts on that?" Question 156 in [questions.md](../docs/questions.md).
+Minus, 2026-12-24, about `complain` in [cat.hthr](../examples/world/cat.hthr): "makes clear that a proper format string setup may be good, thoughts on that?" **Approved** (question 156): "looks good. I like that you just write the expression you want rather than custom weird syntax."
 
 ```heather
 // today
@@ -18,8 +18,8 @@ errors.write(b": ");
 errors.write(why.text);
 errors.write(b"\n");
 
-// proposed
-errors.write(f"cat: {name}: {why}\n");
+// then
+errors.write(f"cat: {name}: {why}\n")?;
 ```
 
 ## Proposal

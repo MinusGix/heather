@@ -89,8 +89,8 @@ namespace Native {
         theorem all_code_made({ own: Rights }, f: Frame(own), w: Width, x: Arg, d: Nat, s: Mach): Made(own, f, d, all_code(w, x, d), all_place(w, d) + 2, s) {
             let first := made_one(f, d, d + 2, le_refl(_), VecOp::vec_from(x), s, ());
             match w {
-                w8 => made_then(first, made_then(made_one(f, d + 2, d + 4, by omega, _, _, ()), made_then(made_one(f, d + 4, d + 6, by omega, _, _, ()), made_one(f, d + 6, d + 6 + 2, le_refl(_), _, _, ())))),
-                w16 => made_then(first, made_then(made_one(f, d + 2, d + 4, by omega, _, _, ()), made_one(f, d + 4, d + 4 + 2, le_refl(_), _, _, ()))),
+                w8 => made_then(first, made_then(made_one(f, d + 2, d + 4, by omega, VecOp::vec_two(VecTwo::two_mixed(Half::low, Lane::b8), d, d), _, Refl()), made_then(made_one(f, d + 4, d + 6, by omega, VecOp::vec_two(VecTwo::two_mixed(Half::low, Lane::b16), d + 2, d + 2), _, Refl()), made_one(f, d + 6, d + 6 + 2, le_refl(_), _, _, ())))),
+                w16 => made_then(first, made_then(made_one(f, d + 2, d + 4, by omega, VecOp::vec_two(VecTwo::two_mixed(Half::low, Lane::b16), d, d), _, Refl()), made_one(f, d + 4, d + 4 + 2, le_refl(_), _, _, ()))),
                 w32 => made_then(first, made_one(f, d + 2, d + 2 + 2, le_refl(_), _, _, ())),
                 w64 => made_then(first, made_one(f, d + 2, d + 2 + 2, le_refl(_), _, _, ()))
             }

@@ -74,7 +74,14 @@ The language has all of it, as proposed here. `crates/k1-cli/tests/sets.hthr` de
 - `Operator::FromList` is in `std::data::list::core`. `[1, 2] ⊆ [1]` says that nothing tells what is meant, and asks for a type.
 - `if a ∈ s && b ∉ s` finds its test for a proposition with a `Decide` instance. For a test one writes `!(b ∈ s)`.
 
-What is left is `lib/std/finite` and `lib/std/graph`.
+`lib/std/finite` and `lib/std/graph` use it, and the signs replace `|`, `&`, `-`, `⊕` and `<=` on `FinSet`. The proofs stayed as they were, except where
+`s.has(a) = false` became `a ∉ s`, which is another statement, and in the second branch of an `if` ([[bool-as-proposition]]).
+
+- `<=` for sets is left in one place, an instance in `lib/std/graph/solve.hthr`. `Monotone(f)` and `Domain` ask for it, until there is one hierarchy of orders ([[one-order-hierarchy]]).
+- `s ⊕ t` is gone. Nothing used it.
+- Equations between tests keep `has`, as in `(s ∪ t).has(a) = (s.has(a) || t.has(a))`.
+
+What is left: `[x]` as the first argument of a call ([[set-literal-as-first-argument]]), and `[]` in an arm of a `match` ([[set-literal-in-a-match-arm]]).
 
 ## Done when
 

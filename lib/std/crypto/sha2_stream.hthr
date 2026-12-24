@@ -293,7 +293,7 @@ namespace Sha2 {
 
 // A k-byte register spells its most significant byte first.
 namespace Sha2 {
-    fn spelling(k: Nat, w: BitVec(byte_width(k))) → List<BitVec(8)> { vector_entries(k, BitVec::bytes_be(k, w)) }
+    fn spelling(k: Nat, w: BitVec(byte_width(k))) → List<BitVec(8)> { BitVec::bytes_be(k, w).value }
 
     // Keep doubled folded at the call site. Converting mul(bv_limit(8), y)
     // there can unfold 256 additions in the uncached checker.
@@ -331,7 +331,7 @@ namespace Sha2 {
     theorem len_spelled(k: Nat, ws: List<BitVec(byte_width(k))>): len(spelled(k, ws)) == mul(k, len(ws)) {
         match ws {
             Nil => nflip(mul_zero(k)),
-            Cons(w, t) with (ih) => nchain(len_append(spelling(k, w), spelled(k, t)), nchain(cong_args(add, vector_entries_len(k, BitVec::bytes_be(k, w)), ih), nflip(mul_succ(k, len(t))))),
+            Cons(w, t) with (ih) => nchain(len_append(spelling(k, w), spelled(k, t)), nchain(cong_args(add, BitVec::bytes_be(k, w).len_value, ih), nflip(mul_succ(k, len(t))))),
         }
     }
 
@@ -342,7 +342,7 @@ namespace Sha2 {
             Nil => Refl(),
             Cons(w, t) with (ih) => {
                 let parts := pieces(k, len(t), spelled(k, t));
-                let h := pieces_head(k, len(t), spelling(k, w), spelled(k, t), vector_entries_len(k, BitVec::bytes_be(k, w)));
+                let h := pieces_head(k, len(t), spelling(k, w), spelled(k, t), BitVec::bytes_be(k, w).len_value);
                 chain(cong_fn(|xs: List<List<BitVec(8)>>| map(xs, parse_piece(k)), h), cong_cons(parse_piece(k, spelling(k, w)), w, map(parts, parse_piece(k)), t, word_of_spelled(k, w), ih))
             },
         }
@@ -355,15 +355,15 @@ namespace Sha2 {
 }
 
 namespace Sha2 {
-    theorem word_of_bytes(k: Nat, v: Vector<BitVec(8)>(k)): parse_piece(k, vector_entries(k, v)) == BitVec::of_bytes_be(v) {
+    theorem word_of_bytes(k: Nat, v: [BitVec(8); k]): parse_piece(k, v.value) == BitVec::of_bytes_be(v) {
         let w := BitVec::of_bytes_be(v);
         let h := BitVec::bytes_be_of_bytes_be(k, v);
-        trans(parse_piece(k, vector_entries(k, v)), parse_piece(k, spelling(k, w)), w, map_eq(|xs: Vector<BitVec(8)>(k)| parse_piece(k, vector_entries(k, xs)), v, BitVec::bytes_be(k, w), sym(BitVec::bytes_be(k, w), v, h)), word_of_spelled(k, w))
+        trans(parse_piece(k, v.value), parse_piece(k, spelling(k, w)), w, map_eq(|xs: [BitVec(8); k]| parse_piece(k, xs.value), v, BitVec::bytes_be(k, w), sym(BitVec::bytes_be(k, w), v, h)), word_of_spelled(k, w))
     }
 
-    theorem spelling_update(k: Nat, w: BitVec(byte_width(k)), r: Nat, b: BitVec(8)): spelling(k, BitVec::with_byte_be(k, w, r, b)) == vector_entries(k, vector_update(k, BitVec::bytes_be(k, w), r, b)) {
-        let v := vector_update(k, BitVec::bytes_be(k, w), r, b);
-        map_eq(vector_entries<BitVec(8)>(k), BitVec::bytes_be(k, BitVec::of_bytes_be(v)), v, BitVec::bytes_be_of_bytes_be(k, v))
+    theorem spelling_update(k: Nat, w: BitVec(byte_width(k)), r: Nat, b: BitVec(8)): spelling(k, BitVec::with_byte_be(k, w, r, b)) == BitVec::bytes_be(k, w).put(r, b).value {
+        let v := BitVec::bytes_be(k, w).put(r, b);
+        map_eq(λ(x: [BitVec(8); k]) => x.value, BitVec::bytes_be(k, BitVec::of_bytes_be(v)), v, BitVec::bytes_be_of_bytes_be(k, v))
     }
 }
 
