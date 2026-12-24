@@ -442,7 +442,8 @@ namespace Native {
         }
     }
 
-    // Each goes to its own word, and none of these is below `base`.
+    // Each goes to its own word, and none of these is below `base`. `sent_sorted` proves it of
+    // what `send` gives.
     fn gives_arg(o: Option<Arg>, a: Arg) → Bool {
         match o {
             None => false,
@@ -822,8 +823,8 @@ namespace Native {
         }
     }
 
-    // Jump to a label, or go into a loop, with the parameters from `base` on.
-    fn hand_over(x: Sent, base: Nat, rest: Picked) → Picked { Picked::mk(and_then(and_then(x.ok, sorted_out(x.moves, x.moves, base)), rest.ok), run_words(append(x.code, [WordIns::moves(x.moves)]), rest.code), rest.wrote) }
+    // Jump to a label, or go into a loop, after the parameters are in their words.
+    fn hand_over(x: Sent, rest: Picked) → Picked { Picked::mk(and_then(x.ok, rest.ok), run_words(append(x.code, [WordIns::moves(x.moves)]), rest.code), rest.wrote) }
 
     // Only one of them if it is known which.
     fn two_ways(d: Desc, a, b: Picked) → Picked {
@@ -853,7 +854,7 @@ namespace Native {
     // of its own.
     fn go_to({ outs: Ways() }, names: Names(), us: List<Ty>, l: In<List<Ty>>(outs, us), at_: Nat → Desc, to: Way, n: Nat) → Picked {
         let sent := sent_areas(us)(at_);
-        hand_over(send(us)(at_, to.base, n), to.base, Picked::mk(names_fit(names, to.names, to.next, sent, sent)(0), Native::Flow::go(label_number(l)), mark_only(label_number(l))))
+        hand_over(send(us)(at_, to.base, n), Picked::mk(names_fit(names, to.names, to.next, sent, sent)(0), Native::Flow::go(label_number(l)), mark_only(label_number(l))))
     }
 
     // One way back from a call: the results go to its label.
@@ -1000,7 +1001,7 @@ namespace Native {
                 let wrote := only_below(k, wrote_of(exit_to(look.snd)(0)));
                 let later := bump_all(now, wrote);
                 let a := round(m, next, to, push_params(us, later)(ds, n, own), later, with_way(Way::mk(n, k, to), ways));
-                hand_over(send(us)(at_, n, m), n, Picked::mk(and_then(and_then(names_fit(names, to, k, sent, sent)(0), all_within(only_below(k, areas_in(mark_at(a.wrote)(0))), wrote)), a.ok), Native::Flow::repeat(a.code), marks_after(wrote, marks_below(k, marks_out(a.wrote)))))
+                hand_over(send(us)(at_, n, m), Picked::mk(and_then(and_then(names_fit(names, to, k, sent, sent)(0), all_within(only_below(k, areas_in(mark_at(a.wrote)(0))), wrote)), a.ok), Native::Flow::repeat(a.code), marks_after(wrote, marks_below(k, marks_out(a.wrote)))))
             },
             // The arguments get words of their own, and the results come after them.
             call(outs, ts, f, xs, ls) => λ n k names ds now ways => {
@@ -1013,7 +1014,7 @@ namespace Native {
                 let from := x.next + results_from(f.ways);
                 let then := take_routes(names, k, numbered(sent), f.ways)(ls, 0, it.back, x.next, from, x.next + results_count(f), ways);
                 let ok := and_then(call_fits(few, may, sums, c.c), and_then(leb(len(f.ways), pow(2, 32)), then.ok));
-                hand_over(x, n, Picked::mk(ok, Native::Flow::run(Step::call(c), then.code), marks_after(all_contacts(names, numbered(sent), it.wrote), then.wrote)))
+                hand_over(x, Picked::mk(ok, Native::Flow::run(Step::call(c), then.code), marks_after(all_contacts(names, numbered(sent), it.wrote), then.wrote)))
             }
         }
     }

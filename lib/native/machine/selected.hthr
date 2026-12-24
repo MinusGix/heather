@@ -131,7 +131,6 @@ namespace Native {
             },
             repeat(outs, ts, us, begin_, body) with (again_) => λ n k names ds now ways e r s who ok reach means first h g => {
                 let b := both_true(_, _, ok);
-                let c := both_true(_, _, b.fst);
                 let d := both_true(_, _, b.snd);
                 let t := both_true(_, _, d.fst);
                 let m := after_params(us)(n);
@@ -149,7 +148,7 @@ namespace Native {
                 let a := select_code(sums, few, may, A.constants, body)(m, next, to, push_params(us, later)(ds, n, own_), later, with_way(Way::mk(n, k, to), ways));
                 let vs := read(us, e)(begin_);
                 let same_ := rel_later(h, now, Nil, same_versions(now), m, more, s, λ _ _ => Refl(), wrote_none(A, who, k, Nil, s.mem));
-                let x := came_in(A, few, who, k, names, means, now, us, vs, at_, all_known(h, us)(begin_), Way::mk(n, k, to), m, Reaches::mk(more, first, le_refl(k), agree_with(k, names, homes)), s, args_shown(same_, us)(begin_), c.fst, c.snd, t.fst);
+                let x := came_in(A, few, who, k, names, means, now, us, vs, at_, all_known(h, us)(begin_), Way::mk(n, k, to), m, Reaches::mk(more, first, le_refl(k), agree_with(k, names, homes)), s, args_shown(same_, us)(begin_), b.fst, t.fst);
                 let all := again(word_machine(f, calls_of(A, few, D, sums)), A, few, who, k, us, outs, a.code, n, to, wrote, a.wrote, all_within_right(_, _, t.snd), ways, names, reach, s, _, λ v x u starts_ q => {
                     let h' := rel_renamed(rel_later(h, later, wrote, bump_all_newer(now, wrote), m, more, u, starts_.at_, starts_.mem), starts_.who_, next, more_k, starts_.same_);
                     again_(m, next, to, push_params(us, later)(ds, n, own_), later, with_way(Way::mk(n, k, to), ways), push_vals(us)(ts, e, v), x, u, starts_.who_, d.snd, with_reach(few, to, next, m, ways, Way::mk(n, k, to), reaches_own(few, names, k, n, first, homes, next, m, more_k, more), λ l => reaches_in(few, names, k, n, ways(l), reach(l), homes, next, m, more_k, more)), starts_.means, le_trans(_, _, _, first, more_k), rel_params(A, starts_.who_, next, m, later, u, us)(ts, ds, n, k, e, v, h', starts_.params, le_refl(m), le_refl(next)), q)
@@ -168,21 +167,20 @@ namespace Native {
                 let wrote := all_contacts(names, numbered(areas), (sums(callee)).wrote);
                 let chain_ := take_routes(names, k, numbered(areas), callee.ways)(ls, 0, (sums(callee)).back, c.d, c.d + results_from(callee.ways), c.d + results_count(callee), ways);
                 let b := both_true(_, _, ok);
-                let sends := both_true(_, _, b.fst);
                 let q := both_true(_, _, b.snd);
                 let last := both_true(_, _, q.snd);
                 let vs := read(us, e)(xs);
                 let same_ := rel_later(h, now, Nil, same_versions(now), m, more, s, λ _ _ => Refl(), wrote_none(A, who, k, Nil, s.mem));
                 let known := all_known(h, us)(xs);
-                let x := send_right(A, who, k, now, us)(vs, at_, n, m, s, known, args_shown(same_, us)(xs), sends.fst);
-                let j := handed(A, who, k, us, vs, n, m, more, areas, sent, s, x, sends.snd);
+                let x := send_right(A, who, k, now, us)(vs, at_, n, m, s, known, args_shown(same_, us)(xs), b.fst);
+                let j := handed(A, who, k, us, vs, n, m, more, areas, sent, s, x, sends_sorted(us, at_, n, m));
                 let is_ := append(sent.code, [WordIns::moves(sent.moves)]);
                 let t := run_all(is_)(s);
                 let args := λ(i: Nat) => t.at(n + i);
                 have given: ParamsAt(under(A, who), us)(vs)(0)(areas)(Mach::mk(args, t.mem)) := params_moved(under(A, who), t, Mach::mk(args, t.mem), Refl(), us)(vs, n, 0, areas, λ j _ => map_eq(λ(j: Nat) => t.at(n + j), _, _, zero_first(j)), j.params);
                 have low_d: n <= c.d := le_trans(_, _, _, more, x.ran.le);
                 let Q := Lands(A, few, who, k, outs, r, ways, marks_after(wrote, chain_.wrote), s);
-                run_words_ends(f, K, is_, Native::Flow::run(Step::call(c), chain_.code), Q)(s, j.fine, ⟨args, (λ _ _ => Refl(), (q.fst, ⟨vs, g.witness, MayCall::mk(who, means, first, sent_known(k, now, us)(at_, n, m, known, sends.fst), sent_len(us)(at_), g.proof.fst, given, stocked_later(A, who, k, Nil, s.mem, t.mem, j.mem, h.stocked), λ ys m' l came u back => {
+                run_words_ends(f, K, is_, Native::Flow::run(Step::call(c), chain_.code), Q)(s, j.fine, ⟨args, (λ _ _ => Refl(), (q.fst, ⟨vs, g.witness, MayCall::mk(who, means, first, sent_known(k, now, us)(at_, n, m, known, b.fst), sent_len(us)(at_), g.proof.fst, given, stocked_later(A, who, k, Nil, s.mem, t.mem, j.mem, h.stocked), λ ys m' l came u back => {
                     let done := back_right(A, few, who, D, sums, c, first, ls, ways, λ l => reaches_later(few, names, k, n, c.d, low_d, _, reach(l)), t, g.witness, ys, m', l, came, u, back, last.fst, last.snd);
                     let same_words := below_then(n, _, _, _, j.at_, λ k small => back.others(k, lt_of_lt_of_le(_, _, _, small, low_d)));
                     have mem: Wrote(own, f, may, A, who, k, wrote, s.mem, u.mem) := eq_subst_l(λ(m: Bytewise) => Wrote(own, f, may, A, who, k, wrote, s.mem, m), back.mem, wrote_again(A, who, k, wrote, _, _, _, wrote_more(A, who, k, Nil, wrote, _, _, λ _ bad => impossible_ft(bad), j.mem), came.mem));

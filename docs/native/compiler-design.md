@@ -1153,7 +1153,7 @@ The aim is that a program is refused only for something that its author can see.
 | code and frames below 2 GiB, and fewer than 2³² ways to return | the author | stays, as a condition on sizes |
 | every routine that is called is given to `compile` | the author | stays |
 | the plan for the registers passes, `assign` | nobody | done: `needs_no_plan`, below |
-| the moves into a label's words are in order, `sorted_out` | nobody should | a theorem about `send`, by recursion on the types |
+| the moves into a label's words are in order, `sorted_out` | nobody | done: `sent_sorted` |
 | what goes to a label fits what is known there: which buffers it may be, and which have changed (`names_fit`) | nobody should | a theorem that `see`, which collects this, and `select_code` find the same, by recursion on the code |
 | the summaries of the routines have settled, `settle` | nobody should | each round adds to a list or is the last, and there are only as many entries as buffers |
 | each routine agrees with its summary | nobody should | follows from the two before |

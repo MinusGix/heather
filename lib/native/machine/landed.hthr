@@ -289,6 +289,50 @@ namespace Native {
 
     theorem moved_below(all: List<Pair<Nat, Arg>>, base: Nat, u: Mach, h: sorted_out(all, all, base) = true): Below(base, u.at, moved_to(all, u)) { λ k low_ => map_eq(λ(o: Option<Arg>) => arg_or(o, u, k), _, _, not_moved(all, all, base, k, low_, h)) }
 
+    theorem at_most_more(n, m: Nat): n <= n + m { by omega }
+
+    // The values go to one word after another. So each goes to its own word, and none of these
+    // is below the first one.
+    theorem same_arg_self(a: Arg): same_arg(a, a) = true {
+        match a {
+            at_(l) => same_self(l),
+            imm(c) => same_self(BitVec::toNat(c))
+        }
+    }
+
+    // `ms` are the moves in `all` that go to words from `base` on.
+    fn From_word(all, ms: List<Pair<Nat, Arg>>, base: Nat) → Sort { (k: Nat) → base <= k → move_for(all, k) = move_for(ms, k) }
+
+    theorem before_it(base, k: Nat, le: base + 1 <= k, e: base = k): Empty { by omega }
+
+    theorem not_before(base, k: Nat, le: base + 1 <= k): same(base, k) = false { not_true(_, λ e => before_it(base, k, le, same_sound(_, _, e))) }
+
+    theorem next_word(all, ms: List<Pair<Nat, Arg>>, base: Nat, a: Arg, h: From_word(all, Cons((base, a), ms), base)): From_word(all, ms, base + 1) { λ k le => chain(h(k, le_trans(_, _, _, at_most_more(base, 1), le)), way_false(_, _, _, not_before(base, k, le))) }
+
+    theorem first_word(all, ms: List<Pair<Nat, Arg>>, low_, base: Nat, le: low_ <= base, a: Arg, h: From_word(all, Cons((base, a), ms), base)): and_then(leb(low_, base), gives_arg(move_for(all, base), a)) = true { both_hold(_, _, leb_true(_, _, le), chain(map_eq(λ(o: Option<Arg>) => gives_arg(o, a), _, _, chain(h(base, le_refl(base)), way_true(_, _, _, same_self(base)))), same_arg_self(a))) }
+
+    theorem two_more(base, k: Nat, le: base + 2 <= k): (base + 1) + 1 <= k { by omega }
+
+    theorem sent_sorted(us: List<Ty>): (all: List<Pair<Nat, Arg>>) → (at_: Nat → Desc) → (low_, base, n: Nat) → low_ <= base → From_word(all, (send(us)(at_, base, n)).moves, base) → sorted_out(all, (send(us)(at_, base, n)).moves, low_) = true {
+        match us {
+            Nil => λ _ _ _ _ _ _ _ => Refl(),
+            Cons(u, us) with (ih) => λ all at_ low_ base n le h => {
+                let later := λ(j: Nat) => at_(Succ(j));
+                have le': low_ <= base + 1 := le_trans(_, _, _, le, at_most_more(base, 1));
+                match u {
+                    word(_) => both_hold(_, _, first_word(all, _, low_, base, le, _, h), ih(all, later, low_, base + 1, n, le', next_word(all, _, base, _, h))),
+                    bit => both_hold(_, _, first_word(all, _, low_, base, le, _, h), ih(all, later, low_, base + 1, (settle(at_(0), n)).next, le', next_word(all, _, base, _, h))),
+                    buffer(_) => {
+                        let g := next_word(all, _, base, _, h);
+                        both_hold(_, _, first_word(all, _, low_, base, le, _, h), both_hold(_, _, first_word(all, _, low_, base + 1, le', _, g), ih(all, later, low_, base + 2, n, le_trans(_, _, _, le, at_most_more(base, 2)), λ k le => next_word(all, _, base + 1, _, g)(k, two_more(base, k, le)))))
+                    }
+                }
+            }
+        }
+    }
+
+    theorem sends_sorted(us: List<Ty>, at_: Nat → Desc, base, n: Nat): sorted_out((send(us)(at_, base, n)).moves, (send(us)(at_, base, n)).moves, base) = true { sent_sorted(us)(_, at_, base, base, n, le_refl(base), λ _ _ => Refl()) }
+
     struct SentRight(own: Rights, f: Frame(own), may: Nat → Bool, A: Areas(own, f, may), who: Nat → Nat, next: Nat, us: List<Ty>, vs: Vals(us), base: Nat, areas: List<Nat>, n: Nat, x: Sent, s: Mach) {
         ran: Ran(own, f, may, A, who, next, n, x.code, x.next, Nil, s),
         there: (t: Mach) → t.mem = run_all(x.code)(s).mem → Gave(x.moves, run_all(x.code)(s), t) → ParamsAt(under(A, who), us)(vs)(base)(areas)(t)
@@ -501,8 +545,6 @@ namespace Native {
         }
     }
 
-    theorem at_most_more(n, m: Nat): n <= n + m { by omega }
-
     // ## Loops
     // The state at the start of a round, seen from before the loop. The label's own numbers
     // mean something else in each round.
@@ -562,9 +604,9 @@ namespace Native {
         params: ParamsAt(under(A, who_), us)(vs)(w.base)(own_areas(us)(w.next))(run_all(is_)(s))
     }
 
-    theorem came_in({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), few: Nat, who: Nat → Nat, next: Nat, names: Names(), means: Means(few, names, next, who), now: Versions(), us: List<Ty>, vs: Vals(us), at_: Nat → Desc, known: (i: Nat) → NotOld(next, now, at_(i)), w: Way, n: Nat, reach: Reaches(few, names, next, n, w), s: Mach, shown: ArgsShown(under(A, who), n, us)(vs)(at_)(s), sends: (send(us)(at_, w.base, n)).ok = true, sorts: sorted_out((send(us)(at_, w.base, n)).moves, (send(us)(at_, w.base, n)).moves, w.base) = true, fit: names_fit(names, w.names, w.next, sent_areas(us)(at_), sent_areas(us)(at_))(0) = true): CameIn(own, f, may, A, few, who, next, us, vs, w, append((send(us)(at_, w.base, n)).code, [WordIns::moves((send(us)(at_, w.base, n)).moves)]), s) {
+    theorem came_in({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), few: Nat, who: Nat → Nat, next: Nat, names: Names(), means: Means(few, names, next, who), now: Versions(), us: List<Ty>, vs: Vals(us), at_: Nat → Desc, known: (i: Nat) → NotOld(next, now, at_(i)), w: Way, n: Nat, reach: Reaches(few, names, next, n, w), s: Mach, shown: ArgsShown(under(A, who), n, us)(vs)(at_)(s), sends: (send(us)(at_, w.base, n)).ok = true, fit: names_fit(names, w.names, w.next, sent_areas(us)(at_), sent_areas(us)(at_))(0) = true): CameIn(own, f, may, A, few, who, next, us, vs, w, append((send(us)(at_, w.base, n)).code, [WordIns::moves((send(us)(at_, w.base, n)).moves)]), s) {
         let sent := sent_areas(us)(at_);
-        let k := handed(A, who, next, us, vs, w.base, n, reach.base, sent, _, s, send_right(A, who, next, now, us)(vs, at_, w.base, n, s, known, shown, sends), sorts);
+        let k := handed(A, who, next, us, vs, w.base, n, reach.base, sent, _, s, send_right(A, who, next, now, us)(vs, at_, w.base, n, s, known, shown, sends), sends_sorted(us, at_, w.base, n));
         let new := renamed(who, w.next, sent);
         have m: Means(few, w.names, w.next + buffers_in(us), new) := eq_subst_r(λ(j: Nat) => Means(few, w.names, w.next + j, new), sent_len(us)(at_), renamed_means(few, names, next, who, means, w.names, w.next, sent, reach.first, reach.next, reach.agree, sent_known(next, now, us)(at_, w.base, n, known, sends), fits_fitting(names, w.names, w.next, sent, fit)));
         CameIn::mk(new, λ i low_ => renamed_old(who, w.next, sent, i, low_), m, k.fine, k.at_, k.mem, params_renamed(under(A, who), under(A, new), _, us)(vs, w.base, sent, w.next, λ j _ => map_eq(A.at_, _, _, renamed_new(who, w.next, sent, j)), k.params))
@@ -573,9 +615,8 @@ namespace Native {
     // Going to a label.
     theorem go_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), K: Calls, few: Nat, who: Nat → Nat, next: Nat, names: Names(), means: Means(few, names, next, who), now: Versions(), { outs: Ways() }, us: List<Ty>, l: In<List<Ty>>(outs, us), vs: Vals(us), at_: Nat → Desc, known: (i: Nat) → NotOld(next, now, at_(i)), ways: Nat → Way, n: Nat, reach: (l: Nat) → Reaches(few, names, next, n, ways(l)), s: Mach, shown: ArgsShown(under(A, who), n, us)(vs)(at_)(s), ok: (go_to(names, us, l, at_, ways(label_number(l)), n)).ok = true): Leaves(word_machine(f, K), A, few, who, next, (go_to(names, us, l, at_, ways(label_number(l)), n)).code, mark_only(label_number(l)), outs, leave(outs, us, l)(vs), ways, s) {
         let b := both_true(_, _, ok);
-        let c := both_true(_, _, b.fst);
         let w := ways(label_number(l));
-        let e := came_in(A, few, who, next, names, means, now, us, vs, at_, known, w, n, reach(label_number(l)), s, shown, c.fst, c.snd, b.snd);
+        let e := came_in(A, few, who, next, names, means, now, us, vs, at_, known, w, n, reach(label_number(l)), s, shown, b.fst, b.snd);
         run_words_ends(f, K, _, Native::Flow::go(label_number(l)), _)(s, e.fine, GotTo::mk(e.who_, e.same_, eq_subst_l(λ(us: List<Ty>) => Means(few, w.names, w.next + buffers_in(us), e.who_), label_way(l), e.means), at_leave(under(A, e.who_), l, vs, _)(ways, e.params), e.at_, wrote_nothing(A, who, next, label_number(l), _, _, e.mem)))
     }
 

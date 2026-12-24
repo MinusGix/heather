@@ -98,8 +98,6 @@ namespace Native {
         }
     }
 
-    theorem both_hold(a, b: Bool, h: a = true, g: b = true): and_then(a, b) = true { chain(map_eq(λ(a: Bool) => and_then(a, b), _, _, h), g) }
-
     // Setting a register leaves the slots as they are.
     theorem slots_stay(up: Nat, n, p: Nat, x: Bits(64), w, s: Mach, h: p < 15, g: InSlots(up, n, w, s)): InSlots(up, n, w, Mach::set(s, p, x)) { λ k small => chain(put_other(s.at, p, 15 + (up + k), x, reg_apart(up, p, k, h)), g(k, small)) }
 
@@ -568,10 +566,6 @@ namespace Native {
     }
 
     theorem apart_stays(up, n, m, p: Nat, x: Bits(64), w, s: Mach, h: usable(up, n, m, p) = true, g: InSlots(up, n, w, s)): InSlots(up, n, w, Mach::set(s, p, x)) { λ k small => chain(put_other(s.at, p, 15 + (up + k), x, word_apart(up, n, m, p, k, h, small)), g(k, small)) }
-
-    theorem way_true<A>(b: Bool, x, y: A, h: b = true): way(b, x, y) = x { map_eq(λ(b: Bool) => way(b, x, y), _, _, h) }
-
-    theorem way_false<A>(b: Bool, x, y: A, h: b = false): way(b, x, y) = y { map_eq(λ(b: Bool) => way(b, x, y), _, _, h) }
 
     // The words go to these places. On the way to a slot, a word is in register 0.
     fn bring(up: Nat, hs: Know()) → List<Ins> {
