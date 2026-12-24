@@ -47,6 +47,27 @@ fn mentions(t: &E, depth: u32) -> bool {
     found
 }
 
+/// `domains` with `Nat` for each that `terms` don't depend on. The kernel checks a
+/// scope before it computes in it, and pays for that with the same steps.
+pub(super) fn needed_scope(domains: &[E], terms: &[&E]) -> Vec<E> {
+    // `i` variables of `t` are bound in it, and the first `len` of `keep` are in scope.
+    fn mark(t: &E, i: usize, len: usize, keep: &mut [bool], seen: &mut std::collections::HashSet<(E, usize)>) {
+        if t.loose_bvars() <= i as u64 { return }
+        if let Var(x) = **t {
+            if let Some(level) = (len + i).checked_sub(x as usize + 1) { keep[level] = true }
+            return
+        }
+        if !seen.insert((t.clone(), i)) { return }
+        let _ = t.map(&mut (), |_, x, d| { mark(x, i + d as usize, len, keep, seen); Ok(x.clone()) }, |_, l| Ok(l.clone()));
+    }
+    let mut keep = vec![false; domains.len()];
+    for t in terms { mark(t, 0, domains.len(), &mut keep, &mut Default::default()) }
+    for level in (0..domains.len()).rev() {
+        if keep[level] { mark(&domains[level], 0, level, &mut keep, &mut Default::default()) }
+    }
+    domains.iter().zip(keep).map(|(t, keep)| if keep { t.clone() } else { Nat.expr() }).collect()
+}
+
 fn var(i: usize) -> E { Var(i as u32).expr() }
 pub(super) fn bind(dom: &[E], body: E, lambda: bool) -> E {
     let ctor = if lambda { Lam } else { Pi };
