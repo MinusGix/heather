@@ -1340,12 +1340,13 @@ fn a_program_gets_its_arguments() {
     // With all else that a program can get, in another order. Its own memory comes first in the call then.
     let imports = SAYS.split("fn main").next().unwrap().trim_end();
     at.write("all.hthr", &format!("{imports}
+import std::world::error;
 import std::world::read;
 
-fn main<R: Read>(errors: &mut Errors, input: &mut R, args: List<Text>, out: &mut Output) → u8 {{
-    for a in args {{ let _ := errors.write(a); }}
-    for piece in &mut input {{ let _ := out.write(match piece {{ Ok(piece) => piece, Err(_) => b"" }}); }}
-    BitVec::ofNat(len(args))
+fn main<R: Read>(errors: &mut Errors, input: &mut R, args: List<Text>, out: &mut Output) → Result<u8, Error> {{
+    for a in args {{ errors.write(a)?; }}
+    for piece in &mut input {{ out.write(piece?)?; }}
+    Ok(BitVec::ofNat(len(args)))
 }}
 "));
     at.beside(&["build", "all.hthr"]);
