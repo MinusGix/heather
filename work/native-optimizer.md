@@ -14,6 +14,7 @@ On the test programs, compiled code does everything that `gcc -O2` does without 
 - `heather build --report` says what was done to each function, with the rule, the place and the names of the source, and which facts would have helped ([[optimizer-says-what-it-did]]).
 - Checked in full on 5d9edc4bb, with master db6b9db4a: 1186 tests passed and none failed, and all of `lib/` from an empty cache with `--deny-axioms`.
 - One spelling for sums (4dc75db8f to 7ed45848e), merged with `claude/next` 553a992c1 and later: all of `lib/native` checks with `--deny-axioms`, 27,614 declarations. The race's 24 programs give C's answers. `objects`, `native_read`, `division`, `calls`, `words`, `race` and `optimizer_grows_in_line` pass, 31 tests. No full suite of its own.
+- Divisions of `u64` by constants, the cost as a time, and the report, merged with `claude/next` 8eb67b815: all of `lib/native` checks with `--deny-axioms`, 30,783 declarations. 39 tests of k1-cli and k1-bench pass, and one fails that fails on `claude/next` too ([[second-row-sketch-far-is-32-bits]]). No full suite of its own.
 
 ## Remaining
 - A fact that is proved in the source counts where the program says `proved(h)`. The reader could add `known` for each hypothesis by itself (question 301).
