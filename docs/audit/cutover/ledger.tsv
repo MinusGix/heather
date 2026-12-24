@@ -24,7 +24,7 @@ crates/cli/src/args/json.rs	48	07-commands	none	compared	C	C-01	Machine-readable
 crates/cli/src/args/mod.rs	1506	07-commands	crates/k1-cli/src/args.rs	compared	C	C-01	Lost --flag=value, attached short flags, flag typo hints, version alias, coded cli/* errors
 crates/cli/src/args/spec.rs	2837	07-commands	crates/k1-cli/src/help.rs	compared	C	C-01,C-10	Single-table CLI/env/switch/trace spec replaced by per-command arrays; 41/42 env vars & topics gone
 crates/cli/src/args/tests.rs	452	07-commands	crates/k1-cli/src/args.rs	compared	C	C-01	CLI arg parser tests retired with legacy parser
-crates/cli/src/audit_obj.rs	822	10-native-programs	none	unread			
+crates/cli/src/audit_obj.rs	822	10-native-programs	none	compared	A	N-04	heather audit-obj drop-in .o verifier/census; no drop decision
 crates/cli/src/cache_cmd.rs	410	07-commands	crates/k1-cli/src/gc.rs	compared	D	C-13	Shared cache status/prune dropped per Decision 1; gc prunes orphan .k1r sidecars only
 crates/cli/src/color.rs	353	07-commands	none	compared	C	C-04	ANSI terminal color + NO_COLOR/TERM=dumb layer lost
 crates/cli/src/config.rs	785	07-commands	none	compared	A	C-02	Workspace .heather/config.toml and ~/.heather/config.toml loader lost
@@ -40,29 +40,29 @@ crates/cli/src/export_k0.rs	1937	07-commands	crates/k1-cli/src/replay.rs	compare
 crates/cli/src/fix.rs	120	07-commands	none	compared	A	C-07	heather fix multi-pass LintFix autofixer with rollback lost
 crates/cli/src/fmt.rs	100	07-commands	crates/k1-cli/src/lib.rs	compared	C	C-14	heather fmt back with --write/--quiet/project mode, but defaults to stdout and fails on parse errors
 crates/cli/src/lib.rs	58	07-commands	crates/k1-cli/src/lib.rs	compared	C	C-01..C-19	Replaced by k1-cli crate root
-crates/cli/src/lift_obj.rs	1665	10-native-programs	none	unread			
+crates/cli/src/lift_obj.rs	1665	10-native-programs	none	compared	A	N-04	heather lift-obj ELF64 x86-64 decoder + assemble=bytes certgen; no drop decision
 crates/cli/src/limits.rs	378	07-commands	scripts/capped	compared	E	C-03	In-process --limits / HEATHER_LIMITS / setrlimit replaced by external scripts/capped
-crates/cli/src/linked.rs	2168	10-native-programs	none	unread			
+crates/cli/src/linked.rs	2168	10-native-programs	none	compared	A	N-05	EXPORTS.tsv/OWNED.tsv/CONSTANTS.tsv to Rust global_asm! wrapper generator removed
 crates/cli/src/loader.rs	1658	07-commands	crates/k1-modules/src/files.rs	compared	B	C-19	Replaced by k1-modules file loader; cyclic file imports refused (planned in projects doc)
 crates/cli/src/main.rs	3588	07-commands	crates/k1-cli/src/lib.rs	compared	C	C-01..C-19	CLI dispatcher replaced by k1-cli (12 commands vs 36 leaf commands)
-crates/cli/src/native.rs	2647	10-native-programs	none	unread			
-crates/cli/src/native/allocator.rs	555	10-native-programs	none	unread			
-crates/cli/src/native/answers.rs	656	10-native-programs	none	unread			
-crates/cli/src/native/elf.rs	1331	10-native-programs	none	unread			
-crates/cli/src/native/emission.rs	785	10-native-programs	none	unread			
-crates/cli/src/native/labels.rs	303	10-native-programs	none	unread			
-crates/cli/src/native/lowered.rs	360	10-native-programs	none	unread			
-crates/cli/src/native/parts.rs	279	10-native-programs	none	unread			
-crates/cli/src/native/routine.rs	1050	10-native-programs	none	unread			
-crates/cli/src/native/support.rs	470	10-native-programs	none	unread			
-crates/cli/src/native/verified.rs	2581	10-native-programs	none	unread			
-crates/cli/src/native/verified/emission.rs	103	10-native-programs	none	unread			
-crates/cli/src/native/verified/entry.rs	38	10-native-programs	none	unread			
-crates/cli/src/native/verified/indirect.rs	51	10-native-programs	none	unread			
-crates/cli/src/native/verified/levels.rs	85	10-native-programs	none	unread			
-crates/cli/src/native/verified/shared.rs	282	10-native-programs	none	unread			
-crates/cli/src/native/verified/spans.rs	137	10-native-programs	none	unread			
-crates/cli/src/native/verified/translation.rs	208	10-native-programs	none	unread			
+crates/cli/src/native.rs	2647	10-native-programs	lib/native/machine/compiled.hthr	compared	B	N-01,N-02,N-10	compile-x86/write-elf/reflect/warm-native retired; replaced by lib/native (in progress)
+crates/cli/src/native/allocator.rs	555	10-native-programs	lib/native/	compared	D	N-10	Legacy staged certgen/Rust allocator mirror dropped per compiler-design.md:1220-1225
+crates/cli/src/native/answers.rs	656	10-native-programs	lib/native/	compared	D	N-10	Legacy staged certgen/Rust allocator mirror dropped per compiler-design.md:1220-1225
+crates/cli/src/native/elf.rs	1331	10-native-programs	none	compared	B	N-02,N-10	write-elf static Linux ELF certgen/writer; static ELFs planned for Part G
+crates/cli/src/native/emission.rs	785	10-native-programs	lib/native/	compared	D	N-10	Legacy staged certgen/Rust allocator mirror dropped per compiler-design.md:1220-1225
+crates/cli/src/native/labels.rs	303	10-native-programs	lib/native/	compared	D	N-10	Legacy staged certgen/Rust allocator mirror dropped per compiler-design.md:1220-1225
+crates/cli/src/native/lowered.rs	360	10-native-programs	lib/native/	compared	D	N-10	Legacy staged certgen/Rust allocator mirror dropped per compiler-design.md:1220-1225
+crates/cli/src/native/parts.rs	279	10-native-programs	lib/native/	compared	D	N-10	Legacy staged certgen/Rust allocator mirror dropped per compiler-design.md:1220-1225
+crates/cli/src/native/routine.rs	1050	10-native-programs	lib/native/	compared	D	N-10	Legacy staged certgen/Rust allocator mirror dropped per compiler-design.md:1220-1225
+crates/cli/src/native/support.rs	470	10-native-programs	lib/native/	compared	D	N-10	Legacy staged certgen/Rust allocator mirror dropped per compiler-design.md:1220-1225
+crates/cli/src/native/verified.rs	2581	10-native-programs	lib/native/machine/compiled.hthr	compared	B	N-01,N-10	Whole-program FunctionIR->bytes certgen retired; replaced by proved lib/native compiler
+crates/cli/src/native/verified/emission.rs	103	10-native-programs	lib/native/	compared	D	N-10	Legacy staged certgen/Rust allocator mirror dropped per compiler-design.md:1220-1225
+crates/cli/src/native/verified/entry.rs	38	10-native-programs	lib/native/	compared	D	N-10	Legacy staged certgen/Rust allocator mirror dropped per compiler-design.md:1220-1225
+crates/cli/src/native/verified/indirect.rs	51	10-native-programs	lib/native/	compared	D	N-10	Legacy staged certgen/Rust allocator mirror dropped per compiler-design.md:1220-1225
+crates/cli/src/native/verified/levels.rs	85	10-native-programs	lib/native/	compared	D	N-10	Legacy staged certgen/Rust allocator mirror dropped per compiler-design.md:1220-1225
+crates/cli/src/native/verified/shared.rs	282	10-native-programs	lib/native/	compared	D	N-10	Legacy staged certgen/Rust allocator mirror dropped per compiler-design.md:1220-1225
+crates/cli/src/native/verified/spans.rs	137	10-native-programs	lib/native/	compared	D	N-10	Legacy staged certgen/Rust allocator mirror dropped per compiler-design.md:1220-1225
+crates/cli/src/native/verified/translation.rs	208	10-native-programs	lib/native/	compared	D	N-10	Legacy staged certgen/Rust allocator mirror dropped per compiler-design.md:1220-1225
 crates/cli/src/new_cmd.rs	328	07-commands	crates/k1-cli/src/new.rs	compared	D	C-13	Templates dropped per Decision 3; new lost --name and init lost optional <dir> (C)
 crates/cli/src/owned.rs	2528	07-commands	crates/k1-cli/src/build/owned.rs	compared	B	C-18	User owned fn CLI compilation replaced by 16 hardcoded k1-owned kernels while new native compiler builds
 crates/cli/src/owned/entry.rs	170	07-commands	none	compared	B	C-18	User owned fn entry lowering retired pending new native compiler
@@ -713,8 +713,8 @@ crates/kernel/tests/typing_differential.rs	798	05-tests	none	unread
 crates/kernel/tests/vec_fin.rs	664	05-tests	none	unread			
 crates/kernel/tests/wf.rs	956	05-tests	none	unread			
 crates/kernel/tests/wf_codes.rs	372	05-tests	none	unread			
-crates/linked/CLAUDE.md	67	10-native-programs	none	unread			
-crates/linked/Cargo.toml	35	10-native-programs	none	unread			
+crates/linked/CLAUDE.md	67	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/Cargo.toml	35	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
 crates/linked/benches/baseline.tsv	148	09-performance	crates/k1-owned/examples/bench.rs	compared	C	P-10	Native emitted-code benchmark suite; K1 has ungated k1-owned/k1-codegen examples only
 crates/linked/benches/native/callgrind.rs	222	09-performance	crates/k1-owned/examples/bench.rs	compared	C	P-10	Native emitted-code benchmark suite; K1 has ungated k1-owned/k1-codegen examples only
 crates/linked/benches/native/compile.rs	79	09-performance	crates/k1-owned/examples/bench.rs	compared	C	P-10	Native emitted-code benchmark suite; K1 has ungated k1-owned/k1-codegen examples only
@@ -723,122 +723,122 @@ crates/linked/benches/native/main.rs	362	09-performance	crates/k1-owned/examples
 crates/linked/benches/native/mirror.rs	401	09-performance	crates/k1-owned/examples/bench.rs	compared	C	P-10	Native emitted-code benchmark suite; K1 has ungated k1-owned/k1-codegen examples only
 crates/linked/benches/native/report.rs	472	09-performance	crates/k1-owned/examples/bench.rs	compared	C	P-10	Native emitted-code benchmark suite; K1 has ungated k1-owned/k1-codegen examples only
 crates/linked/benches/native/textbook.rs	60	09-performance	crates/k1-owned/examples/bench.rs	compared	C	P-10	Native emitted-code benchmark suite; K1 has ungated k1-owned/k1-codegen examples only
-crates/linked/generated/CONSTANTS.tsv	10	10-native-programs	none	unread			
-crates/linked/generated/EXPORTS.tsv	44	10-native-programs	none	unread			
-crates/linked/generated/OWNED.tsv	95	10-native-programs	none	unread			
-crates/linked/generated/abi_i64_axpy_sum.s	23	10-native-programs	none	unread			
-crates/linked/generated/abi_opt_nz_first.s	23	10-native-programs	none	unread			
-crates/linked/generated/abi_packed_read.s	21	10-native-programs	none	unread			
-crates/linked/generated/abi_ring_push.s	26	10-native-programs	none	unread			
-crates/linked/generated/abi_triple_stats.s	29	10-native-programs	none	unread			
-crates/linked/generated/bittree_insert.s	34	10-native-programs	none	unread			
-crates/linked/generated/bittree_next_ge.s	40	10-native-programs	none	unread			
-crates/linked/generated/bittree_prev_le.s	41	10-native-programs	none	unread			
-crates/linked/generated/bittree_remove.s	36	10-native-programs	none	unread			
-crates/linked/generated/cc_solve.s	687	10-native-programs	none	unread			
-crates/linked/generated/constants.rs	15	10-native-programs	none	unread			
-crates/linked/generated/copy_span.s	24	10-native-programs	none	unread			
-crates/linked/generated/copy_window.s	31	10-native-programs	none	unread			
-crates/linked/generated/count_newlines.s	29	10-native-programs	none	unread			
-crates/linked/generated/cutsat_solve.s	1136	10-native-programs	none	unread			
-crates/linked/generated/exports.rs	387	10-native-programs	none	unread			
-crates/linked/generated/eytzinger_has.s	31	10-native-programs	none	unread			
-crates/linked/generated/eytzinger_lower_bound.s	26	10-native-programs	none	unread			
-crates/linked/generated/fenwick_add.s	27	10-native-programs	none	unread			
-crates/linked/generated/fenwick_lower_bound.s	32	10-native-programs	none	unread			
-crates/linked/generated/fenwick_prefix_sum.s	26	10-native-programs	none	unread			
-crates/linked/generated/iheap_decrease_key.s	57	10-native-programs	none	unread			
-crates/linked/generated/iheap_insert.s	77	10-native-programs	none	unread			
-crates/linked/generated/iheap_pop_min.s	64	10-native-programs	none	unread			
-crates/linked/generated/kinds.rs	553	10-native-programs	none	unread			
-crates/linked/generated/lex_escape_step.s	60	10-native-programs	none	unread			
-crates/linked/generated/lex_numeral.s	108	10-native-programs	none	unread			
-crates/linked/generated/lex_slot.s	30	10-native-programs	none	unread			
-crates/linked/generated/list_raise_letters.s	30	10-native-programs	none	unread			
-crates/linked/generated/owned.rs	2786	10-native-programs	none	unread			
-crates/linked/generated/poly_eytz_lb_i64.s	28	10-native-programs	none	unread			
-crates/linked/generated/poly_eytz_lb_u32.s	27	10-native-programs	none	unread			
-crates/linked/generated/poly_eytz_lb_u64.s	26	10-native-programs	none	unread			
-crates/linked/generated/poly_iheap_decrease_key_i64.s	68	10-native-programs	none	unread			
-crates/linked/generated/poly_iheap_decrease_key_u64.s	67	10-native-programs	none	unread			
-crates/linked/generated/poly_iheap_insert_i64.s	96	10-native-programs	none	unread			
-crates/linked/generated/poly_iheap_insert_u64.s	95	10-native-programs	none	unread			
-crates/linked/generated/poly_iheap_pop_min_i64.s	88	10-native-programs	none	unread			
-crates/linked/generated/poly_iheap_pop_min_u64.s	87	10-native-programs	none	unread			
-crates/linked/generated/poly_opt_first_nz64.s	24	10-native-programs	none	unread			
-crates/linked/generated/poly_rh_get_i64_u64.s	45	10-native-programs	none	unread			
-crates/linked/generated/poly_rh_get_u64_i64.s	45	10-native-programs	none	unread			
-crates/linked/generated/poly_rh_insert_i64_u64.s	128	10-native-programs	none	unread			
-crates/linked/generated/poly_rh_insert_u64_i64.s	128	10-native-programs	none	unread			
-crates/linked/generated/poly_rh_remove_i64_u64.s	68	10-native-programs	none	unread			
-crates/linked/generated/poly_rh_remove_u64_i64.s	68	10-native-programs	none	unread			
-crates/linked/generated/poly_ring_push_i64.s	28	10-native-programs	none	unread			
-crates/linked/generated/poly_ring_push_u64.s	27	10-native-programs	none	unread			
-crates/linked/generated/poly_segtree_i64_query.s	31	10-native-programs	none	unread			
-crates/linked/generated/poly_segtree_i64_set.s	32	10-native-programs	none	unread			
-crates/linked/generated/poly_segtree_min_query.s	40	10-native-programs	none	unread			
-crates/linked/generated/poly_segtree_min_set.s	33	10-native-programs	none	unread			
-crates/linked/generated/poly_segtree_sum_query.s	30	10-native-programs	none	unread			
-crates/linked/generated/poly_segtree_sum_set.s	31	10-native-programs	none	unread			
-crates/linked/generated/poly_slot_add_i64.s	22	10-native-programs	none	unread			
-crates/linked/generated/poly_slot_read_u8_u64.s	21	10-native-programs	none	unread			
-crates/linked/generated/poly_slotmap_get_i64.s	30	10-native-programs	none	unread			
-crates/linked/generated/poly_slotmap_get_u64.s	29	10-native-programs	none	unread			
-crates/linked/generated/poly_slotmap_insert_i64.s	46	10-native-programs	none	unread			
-crates/linked/generated/poly_slotmap_insert_u64.s	45	10-native-programs	none	unread			
-crates/linked/generated/poly_slotmap_remove_i64.s	40	10-native-programs	none	unread			
-crates/linked/generated/poly_slotmap_remove_u64.s	39	10-native-programs	none	unread			
-crates/linked/generated/raise_span.s	30	10-native-programs	none	unread			
-crates/linked/generated/rh_get_or.s	34	10-native-programs	none	unread			
-crates/linked/generated/rh_insert.s	79	10-native-programs	none	unread			
-crates/linked/generated/rh_remove.s	58	10-native-programs	none	unread			
-crates/linked/generated/ring_buf_get_i64.s	27	10-native-programs	none	unread			
-crates/linked/generated/ring_buf_get_u64.s	26	10-native-programs	none	unread			
-crates/linked/generated/ring_buf_push_i64.s	34	10-native-programs	none	unread			
-crates/linked/generated/ring_buf_push_u64.s	33	10-native-programs	none	unread			
-crates/linked/generated/ring_peek_or.s	30	10-native-programs	none	unread			
-crates/linked/generated/ring_pop_or.s	32	10-native-programs	none	unread			
-crates/linked/generated/ring_push.s	32	10-native-programs	none	unread			
-crates/linked/generated/scan_token.s	879	10-native-programs	none	unread			
-crates/linked/generated/scan_tokens.s	1041	10-native-programs	none	unread			
-crates/linked/generated/segtree_min_query.s	33	10-native-programs	none	unread			
-crates/linked/generated/segtree_min_set.s	30	10-native-programs	none	unread			
-crates/linked/generated/segtree_sum_query.s	30	10-native-programs	none	unread			
-crates/linked/generated/segtree_sum_set.s	30	10-native-programs	none	unread			
-crates/linked/generated/sha256_compress.s	550	10-native-programs	none	unread			
-crates/linked/generated/sha256_finish.s	626	10-native-programs	none	unread			
-crates/linked/generated/sha256_init.s	133	10-native-programs	none	unread			
-crates/linked/generated/sha256_next.s	22	10-native-programs	none	unread			
-crates/linked/generated/sha256_t1.s	22	10-native-programs	none	unread			
-crates/linked/generated/sha256_t2.s	20	10-native-programs	none	unread			
-crates/linked/generated/sha256_update.s	644	10-native-programs	none	unread			
-crates/linked/generated/sha512_next.s	25	10-native-programs	none	unread			
-crates/linked/generated/sha512_t1.s	29	10-native-programs	none	unread			
-crates/linked/generated/sha512_t2.s	23	10-native-programs	none	unread			
-crates/linked/generated/slotmap_get_or.s	29	10-native-programs	none	unread			
-crates/linked/generated/slotmap_insert.s	41	10-native-programs	none	unread			
-crates/linked/generated/slotmap_remove.s	33	10-native-programs	none	unread			
-crates/linked/generated/snapshot_order.s	37	10-native-programs	none	unread			
-crates/linked/generated/sparse_has.s	22	10-native-programs	none	unread			
-crates/linked/generated/sparse_insert.s	25	10-native-programs	none	unread			
-crates/linked/generated/sparse_remove.s	26	10-native-programs	none	unread			
-crates/linked/generated/stree_has.s	37	10-native-programs	none	unread			
-crates/linked/generated/stree_lower_bound.s	34	10-native-programs	none	unread			
-crates/linked/generated/swiss_flat_get_or.s	52	10-native-programs	none	unread			
-crates/linked/generated/swiss_flat_insert.s	88	10-native-programs	none	unread			
-crates/linked/generated/swiss_flat_remove.s	62	10-native-programs	none	unread			
-crates/linked/generated/uf_find.s	24	10-native-programs	none	unread			
-crates/linked/generated/uf_union.s	34	10-native-programs	none	unread			
-crates/linked/generated/xor8_has.s	37	10-native-programs	none	unread			
-crates/linked/src/cc.rs	293	10-native-programs	none	unread			
-crates/linked/src/cutsat.rs	77	10-native-programs	none	unread			
-crates/linked/src/lib.rs	83	10-native-programs	none	unread			
-crates/linked/src/scanner.rs	291	10-native-programs	none	unread			
-crates/linked/src/sha256.rs	311	10-native-programs	none	unread			
-crates/linked/src/sha512.rs	106	10-native-programs	none	unread			
-crates/linked/src/snapshot.rs	48	10-native-programs	none	unread			
-crates/linked/src/spans.rs	102	10-native-programs	none	unread			
-crates/linked/src/union_find.rs	83	10-native-programs	none	unread			
+crates/linked/generated/CONSTANTS.tsv	10	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/EXPORTS.tsv	44	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/OWNED.tsv	95	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/abi_i64_axpy_sum.s	23	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/abi_opt_nz_first.s	23	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/abi_packed_read.s	21	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/abi_ring_push.s	26	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/abi_triple_stats.s	29	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/bittree_insert.s	34	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/bittree_next_ge.s	40	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/bittree_prev_le.s	41	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/bittree_remove.s	36	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/cc_solve.s	687	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/constants.rs	15	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/copy_span.s	24	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/copy_window.s	31	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/count_newlines.s	29	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/cutsat_solve.s	1136	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/exports.rs	387	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/eytzinger_has.s	31	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/eytzinger_lower_bound.s	26	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/fenwick_add.s	27	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/fenwick_lower_bound.s	32	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/fenwick_prefix_sum.s	26	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/iheap_decrease_key.s	57	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/iheap_insert.s	77	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/iheap_pop_min.s	64	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/kinds.rs	553	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/lex_escape_step.s	60	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/lex_numeral.s	108	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/lex_slot.s	30	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/list_raise_letters.s	30	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/owned.rs	2786	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/poly_eytz_lb_i64.s	28	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/poly_eytz_lb_u32.s	27	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/poly_eytz_lb_u64.s	26	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/poly_iheap_decrease_key_i64.s	68	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/poly_iheap_decrease_key_u64.s	67	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/poly_iheap_insert_i64.s	96	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/poly_iheap_insert_u64.s	95	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/poly_iheap_pop_min_i64.s	88	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/poly_iheap_pop_min_u64.s	87	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/poly_opt_first_nz64.s	24	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/poly_rh_get_i64_u64.s	45	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/poly_rh_get_u64_i64.s	45	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/poly_rh_insert_i64_u64.s	128	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/poly_rh_insert_u64_i64.s	128	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/poly_rh_remove_i64_u64.s	68	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/poly_rh_remove_u64_i64.s	68	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/poly_ring_push_i64.s	28	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/poly_ring_push_u64.s	27	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/poly_segtree_i64_query.s	31	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/poly_segtree_i64_set.s	32	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/poly_segtree_min_query.s	40	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/poly_segtree_min_set.s	33	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/poly_segtree_sum_query.s	30	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/poly_segtree_sum_set.s	31	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/poly_slot_add_i64.s	22	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/poly_slot_read_u8_u64.s	21	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/poly_slotmap_get_i64.s	30	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/poly_slotmap_get_u64.s	29	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/poly_slotmap_insert_i64.s	46	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/poly_slotmap_insert_u64.s	45	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/poly_slotmap_remove_i64.s	40	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/poly_slotmap_remove_u64.s	39	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/raise_span.s	30	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/rh_get_or.s	34	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/rh_insert.s	79	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/rh_remove.s	58	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/ring_buf_get_i64.s	27	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/ring_buf_get_u64.s	26	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/ring_buf_push_i64.s	34	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/ring_buf_push_u64.s	33	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/ring_peek_or.s	30	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/ring_pop_or.s	32	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/ring_push.s	32	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/scan_token.s	879	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/scan_tokens.s	1041	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/segtree_min_query.s	33	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/segtree_min_set.s	30	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/segtree_sum_query.s	30	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/segtree_sum_set.s	30	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/sha256_compress.s	550	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/sha256_finish.s	626	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/sha256_init.s	133	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/sha256_next.s	22	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/sha256_t1.s	22	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/sha256_t2.s	20	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/sha256_update.s	644	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/sha512_next.s	25	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/sha512_t1.s	29	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/sha512_t2.s	23	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/slotmap_get_or.s	29	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/slotmap_insert.s	41	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/slotmap_remove.s	33	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/snapshot_order.s	37	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/sparse_has.s	22	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/sparse_insert.s	25	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/sparse_remove.s	26	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/stree_has.s	37	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/stree_lower_bound.s	34	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/swiss_flat_get_or.s	52	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/swiss_flat_insert.s	88	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/swiss_flat_remove.s	62	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/uf_find.s	24	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/uf_union.s	34	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/generated/xor8_has.s	37	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/src/cc.rs	293	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/src/cutsat.rs	77	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/src/lib.rs	83	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/src/scanner.rs	291	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/src/sha256.rs	311	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/src/sha512.rs	106	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/src/snapshot.rs	48	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/src/spans.rs	102	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
+crates/linked/src/union_find.rs	83	10-native-programs	none	compared	A	N-05	Certified Heather x86-64 code linked into Rust (100 .s files, HEATHER_LEXER=linked) removed
 crates/linked/tests/abi_linkage.rs	96	05-tests	none	unread			
 crates/linked/tests/cc.rs	285	05-tests	none	unread			
 crates/linked/tests/cutsat.rs	134	05-tests	none	unread			
@@ -859,8 +859,8 @@ crates/lsp/src/main.rs	1478	08-editors-web	none	compared	A	E-01,E-02	JSON-RPC LS
 crates/lsp/tests/protocol.rs	1061	05-tests	none	unread			
 crates/numeral/Cargo.toml	13	01-language	crates/k1-arena/Cargo.toml	compared		-	Arbitrary-precision nat moved into k1-arena/src/nat.rs
 crates/numeral/src/lib.rs	272	01-language	crates/k1-arena/src/nat.rs	compared		-	Arbitrary-precision little-endian limbs ported cleanly
-crates/run/Cargo.toml	17	10-native-programs	none	unread			
-crates/run/src/lib.rs	2613	10-native-programs	none	unread			
+crates/run/Cargo.toml	17	10-native-programs	crates/k1-cli/src/run.rs	compared	E	N-06	Untrusted call-by-need evaluator crate removed; narrower C99 heather run
+crates/run/src/lib.rs	2613	10-native-programs	crates/k1-codegen/src/eval.rs	compared	E	N-06	Arena call-by-need evaluator + Prim ops + csimp removed; internal strict eval (FRAME_LIMIT=128)
 crates/run/tests/sealed.rs	112	05-tests	none	unread			
 crates/syntax/Cargo.toml	14	01-language	crates/syntax-v2/Cargo.toml	compared		-	Replaced by zero-dep heather-syntax-v2
 crates/syntax/src/ast.rs	1800	01-language	crates/syntax-v2/src/lib.rs	compared	C	L-01..L-32	Arena AST + 73 Surface variants (49 truly unconsumed in elab-v2-arena)
@@ -917,96 +917,96 @@ editors/zed/languages/heather/indents.scm	9	08-editors-web	editors/zed/languages
 editors/zed/languages/heather/outline.scm	17	08-editors-web	editors/zed/languages/heather/outline.scm	compared	C	E-10	Unchanged; omits K1 struct/coinductive/namespace
 editors/zed/languages/heather/textobjects.scm	16	08-editors-web	editors/zed/languages/heather/textobjects.scm	compared	C	E-10	Unchanged; omits K1 struct/coinductive
 editors/zed/src/lib.rs	27	08-editors-web	editors/zed/src/lib.rs	compared	C	E-09	Unchanged; searches for deleted heather-lsp
-examples/binary-search/README.md	135	10-native-programs	examples/binary-search/README.md	unread			
-examples/binary-search/main.c	53	10-native-programs	examples/binary-search/main.c	unread			
-examples/binary-search/search.hthr	102	10-native-programs	examples/binary-search/search.hthr	unread			
-examples/function-ir/readonly-loops.hthr	43	10-native-programs	examples/function-ir/readonly-loops.hthr	unread			
-examples/owned-native/README.md	413	10-native-programs	examples/owned-native/README.md	unread			
-examples/owned-native/arith.hthr	89	10-native-programs	examples/owned-native/arith.hthr	unread			
-examples/owned-native/bitcount.hthr	58	10-native-programs	examples/owned-native/bitcount.hthr	unread			
-examples/owned-native/borrowed.hthr	73	10-native-programs	examples/owned-native/borrowed.hthr	unread			
-examples/owned-native/crc.hthr	211	10-native-programs	examples/owned-native/crc.hthr	unread			
-examples/owned-native/dropin.hthr	225	10-native-programs	examples/owned-native/dropin.hthr	unread			
-examples/owned-native/erased.hthr	49	10-native-programs	examples/owned-native/erased.hthr	unread			
-examples/owned-native/filters.hthr	154	10-native-programs	examples/owned-native/filters.hthr	unread			
-examples/owned-native/fresh.hthr	27	10-native-programs	examples/owned-native/fresh.hthr	unread			
-examples/owned-native/guarded_results.hthr	104	10-native-programs	examples/owned-native/guarded_results.hthr	unread			
-examples/owned-native/indirect_arguments.hthr	80	10-native-programs	examples/owned-native/indirect_arguments.hthr	unread			
-examples/owned-native/kernels.hthr	487	10-native-programs	examples/owned-native/kernels.hthr	unread			
-examples/owned-native/levenshtein.hthr	60	10-native-programs	examples/owned-native/levenshtein.hthr	unread			
-examples/owned-native/levenshtein_bits.hthr	91	10-native-programs	examples/owned-native/levenshtein_bits.hthr	unread			
-examples/owned-native/levenshtein_optimal.hthr	123	10-native-programs	examples/owned-native/levenshtein_optimal.hthr	unread			
-examples/owned-native/levenshtein_proof.hthr	327	10-native-programs	examples/owned-native/levenshtein_proof.hthr	unread			
-examples/owned-native/levenshtein_row.hthr	40	10-native-programs	examples/owned-native/levenshtein_row.hthr	unread			
-examples/owned-native/levenshtein_spec.hthr	115	10-native-programs	examples/owned-native/levenshtein_spec.hthr	unread			
-examples/owned-native/levenshtein_specialize.hthr	94	10-native-programs	examples/owned-native/levenshtein_specialize.hthr	unread			
-examples/owned-native/levenshtein_test.c	183	10-native-programs	examples/owned-native/levenshtein_test.c	unread			
-examples/owned-native/matchers.hthr	93	10-native-programs	examples/owned-native/matchers.hthr	unread			
-examples/owned-native/mode1.hthr	49	10-native-programs	examples/owned-native/mode1.hthr	unread			
-examples/owned-native/mode1_loop.hthr	58	10-native-programs	examples/owned-native/mode1_loop.hthr	unread			
-examples/owned-native/nested.hthr	89	10-native-programs	examples/owned-native/nested.hthr	unread			
-examples/owned-native/own_optimizer.hthr	13	10-native-programs	examples/owned-native/own_optimizer.hthr	unread			
-examples/owned-native/own_ranges.hthr	77	10-native-programs	examples/owned-native/own_ranges.hthr	unread			
-examples/owned-native/own_word_rules.hthr	47	10-native-programs	examples/owned-native/own_word_rules.hthr	unread			
-examples/owned-native/records.hthr	102	10-native-programs	examples/owned-native/records.hthr	unread			
-examples/owned-native/refinement.hthr	78	10-native-programs	examples/owned-native/refinement.hthr	unread			
-examples/owned-native/shifts.hthr	47	10-native-programs	examples/owned-native/shifts.hthr	unread			
-examples/owned-native/stack_arguments.hthr	76	10-native-programs	examples/owned-native/stack_arguments.hthr	unread			
-examples/owned-native/stack_calls.hthr	46	10-native-programs	examples/owned-native/stack_calls.hthr	unread			
-examples/owned-native/swar_table.hthr	122	10-native-programs	examples/owned-native/swar_table.hthr	unread			
-examples/owned-native/word_scheduling.hthr	37	10-native-programs	examples/owned-native/word_scheduling.hthr	unread			
-examples/readme/lines.hthr	48	11-docs-examples-scripts-ci	examples/readme/lines.hthr	unread			
-examples/readme/sums.hthr	23	11-docs-examples-scripts-ci	examples/readme/sums.hthr	unread			
-examples/readme/words.hthr	35	11-docs-examples-scripts-ci	examples/readme/words.hthr	unread			
-examples/sort/README.md	153	10-native-programs	examples/sort/README.md	unread			
-examples/sort/main.c	34	10-native-programs	examples/sort/main.c	unread			
-examples/sort/sort.hthr	233	10-native-programs	examples/sort/sort.hthr	unread			
-examples/utf8/README.md	219	10-native-programs	examples/utf8/README.md	unread			
-examples/utf8/main.c	40	10-native-programs	examples/utf8/main.c	unread			
-examples/utf8/utf8_check.hthr	460	10-native-programs	examples/utf8/utf8_check.hthr	unread			
-examples/utf8/utf8check.hthr	78	10-native-programs	examples/utf8/utf8check.hthr	unread			
-examples/x86-native/README.md	386	10-native-programs	examples/x86-native/README.md	unread			
-examples/x86-native/bools.hthr	18	10-native-programs	examples/x86-native/bools.hthr	unread			
-examples/x86-native/branches.hthr	85	10-native-programs	examples/x86-native/branches.hthr	unread			
-examples/x86-native/calls.hthr	9	10-native-programs	examples/x86-native/calls.hthr	unread			
-examples/x86-native/composition.hthr	12	10-native-programs	examples/x86-native/composition.hthr	unread			
-examples/x86-native/empty_branch.hthr	13	10-native-programs	examples/x86-native/empty_branch.hthr	unread			
-examples/x86-native/enum_fields.hthr	39	10-native-programs	examples/x86-native/enum_fields.hthr	unread			
-examples/x86-native/enum_payload.hthr	32	10-native-programs	examples/x86-native/enum_payload.hthr	unread			
-examples/x86-native/enum_tag.hthr	35	10-native-programs	examples/x86-native/enum_tag.hthr	unread			
-examples/x86-native/levels.hthr	21	10-native-programs	examples/x86-native/levels.hthr	unread			
-examples/x86-native/loop_anywhere.hthr	45	10-native-programs	examples/x86-native/loop_anywhere.hthr	unread			
-examples/x86-native/loop_climb.hthr	24	10-native-programs	examples/x86-native/loop_climb.hthr	unread			
-examples/x86-native/loop_measure.hthr	19	10-native-programs	examples/x86-native/loop_measure.hthr	unread			
-examples/x86-native/loop_multiply.hthr	21	10-native-programs	examples/x86-native/loop_multiply.hthr	unread			
-examples/x86-native/loop_results.hthr	23	10-native-programs	examples/x86-native/loop_results.hthr	unread			
-examples/x86-native/loop_settle.hthr	23	10-native-programs	examples/x86-native/loop_settle.hthr	unread			
-examples/x86-native/loop_signed.hthr	20	10-native-programs	examples/x86-native/loop_signed.hthr	unread			
-examples/x86-native/loop_triangle.hthr	30	10-native-programs	examples/x86-native/loop_triangle.hthr	unread			
-examples/x86-native/main.c	33	10-native-programs	examples/x86-native/main.c	unread			
-examples/x86-native/multi_register.hthr	12	10-native-programs	examples/x86-native/multi_register.hthr	unread			
-examples/x86-native/multi_stack_save.hthr	15	10-native-programs	examples/x86-native/multi_stack_save.hthr	unread			
-examples/x86-native/narrow_bytes.hthr	32	10-native-programs	examples/x86-native/narrow_bytes.hthr	unread			
-examples/x86-native/narrow_fields.hthr	37	10-native-programs	examples/x86-native/narrow_fields.hthr	unread			
-examples/x86-native/narrow_widths.hthr	23	10-native-programs	examples/x86-native/narrow_widths.hthr	unread			
-examples/x86-native/narrow_words.hthr	24	10-native-programs	examples/x86-native/narrow_words.hthr	unread			
-examples/x86-native/own_learner.hthr	64	10-native-programs	examples/x86-native/own_learner.hthr	unread			
-examples/x86-native/own_rule.hthr	42	10-native-programs	examples/x86-native/own_rule.hthr	unread			
-examples/x86-native/recursion.hthr	58	10-native-programs	examples/x86-native/recursion.hthr	unread			
-examples/x86-native/reused_callee.hthr	9	10-native-programs	examples/x86-native/reused_callee.hthr	unread			
-examples/x86-native/rule_set.hthr	50	10-native-programs	examples/x86-native/rule_set.hthr	unread			
-examples/x86-native/sharing.hthr	14	10-native-programs	examples/x86-native/sharing.hthr	unread			
-examples/x86-native/shifts.hthr	20	10-native-programs	examples/x86-native/shifts.hthr	unread			
-examples/x86-native/shifts_past.hthr	14	10-native-programs	examples/x86-native/shifts_past.hthr	unread			
-examples/x86-native/shifts_signed.hthr	16	10-native-programs	examples/x86-native/shifts_signed.hthr	unread			
-examples/x86-native/stack_local.hthr	10	10-native-programs	examples/x86-native/stack_local.hthr	unread			
-examples/x86-native/stack_save.hthr	16	10-native-programs	examples/x86-native/stack_save.hthr	unread			
-examples/x86-native/stack_words.hthr	12	10-native-programs	examples/x86-native/stack_words.hthr	unread			
-examples/x86-native/three_words.hthr	43	10-native-programs	examples/x86-native/three_words.hthr	unread			
-examples/x86-native/two_words.hthr	39	10-native-programs	examples/x86-native/two_words.hthr	unread			
-examples/x86-native/wide_spans.hthr	43	10-native-programs	examples/x86-native/wide_spans.hthr	unread			
-examples/x86-native/wide_words.hthr	40	10-native-programs	examples/x86-native/wide_words.hthr	unread			
-examples/x86-native/word_mix.hthr	7	10-native-programs	examples/x86-native/word_mix.hthr	unread			
+examples/binary-search/README.md	135	10-native-programs	examples/binary-search/README.md	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/binary-search/main.c	53	10-native-programs	examples/binary-search/main.c	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/binary-search/search.hthr	102	10-native-programs	examples/binary-search/search.hthr	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/function-ir/readonly-loops.hthr	43	10-native-programs	examples/function-ir/readonly-loops.hthr	compared	A	N-07,N-10	Broken legacy function_ir example left on master
+examples/owned-native/README.md	413	10-native-programs	examples/owned-native/README.md	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/owned-native/arith.hthr	89	10-native-programs	examples/owned-native/arith.hthr	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/owned-native/bitcount.hthr	58	10-native-programs	examples/owned-native/bitcount.hthr	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/owned-native/borrowed.hthr	73	10-native-programs	examples/owned-native/borrowed.hthr	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/owned-native/crc.hthr	211	10-native-programs	examples/owned-native/crc.hthr	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/owned-native/dropin.hthr	225	10-native-programs	examples/owned-native/dropin.hthr	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/owned-native/erased.hthr	49	10-native-programs	examples/owned-native/erased.hthr	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/owned-native/filters.hthr	154	10-native-programs	examples/owned-native/filters.hthr	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/owned-native/fresh.hthr	27	10-native-programs	examples/owned-native/fresh.hthr	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/owned-native/guarded_results.hthr	104	10-native-programs	examples/owned-native/guarded_results.hthr	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/owned-native/indirect_arguments.hthr	80	10-native-programs	examples/owned-native/indirect_arguments.hthr	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/owned-native/kernels.hthr	487	10-native-programs	examples/owned-native/kernels.hthr	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/owned-native/levenshtein.hthr	60	10-native-programs	examples/owned-native/levenshtein.hthr	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/owned-native/levenshtein_bits.hthr	91	10-native-programs	examples/owned-native/levenshtein_bits.hthr	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/owned-native/levenshtein_optimal.hthr	123	10-native-programs	examples/owned-native/levenshtein_optimal.hthr	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/owned-native/levenshtein_proof.hthr	327	10-native-programs	examples/owned-native/levenshtein_proof.hthr	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/owned-native/levenshtein_row.hthr	40	10-native-programs	examples/owned-native/levenshtein_row.hthr	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/owned-native/levenshtein_spec.hthr	115	10-native-programs	examples/owned-native/levenshtein_spec.hthr	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/owned-native/levenshtein_specialize.hthr	94	10-native-programs	examples/owned-native/levenshtein_specialize.hthr	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/owned-native/levenshtein_test.c	183	10-native-programs	examples/owned-native/levenshtein_test.c	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/owned-native/matchers.hthr	93	10-native-programs	examples/owned-native/matchers.hthr	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/owned-native/mode1.hthr	49	10-native-programs	examples/owned-native/mode1.hthr	compared	A	N-04,N-07	Broken Mode 1 lift-obj drop-in example left on master
+examples/owned-native/mode1_loop.hthr	58	10-native-programs	examples/owned-native/mode1_loop.hthr	compared	A	N-04,N-07	Broken Mode 1 lift-obj drop-in example left on master
+examples/owned-native/nested.hthr	89	10-native-programs	examples/owned-native/nested.hthr	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/owned-native/own_optimizer.hthr	13	10-native-programs	examples/owned-native/own_optimizer.hthr	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/owned-native/own_ranges.hthr	77	10-native-programs	examples/owned-native/own_ranges.hthr	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/owned-native/own_word_rules.hthr	47	10-native-programs	examples/owned-native/own_word_rules.hthr	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/owned-native/records.hthr	102	10-native-programs	examples/owned-native/records.hthr	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/owned-native/refinement.hthr	78	10-native-programs	examples/owned-native/refinement.hthr	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/owned-native/shifts.hthr	47	10-native-programs	examples/owned-native/shifts.hthr	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/owned-native/stack_arguments.hthr	76	10-native-programs	examples/owned-native/stack_arguments.hthr	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/owned-native/stack_calls.hthr	46	10-native-programs	examples/owned-native/stack_calls.hthr	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/owned-native/swar_table.hthr	122	10-native-programs	examples/owned-native/swar_table.hthr	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/owned-native/word_scheduling.hthr	37	10-native-programs	examples/owned-native/word_scheduling.hthr	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/readme/lines.hthr	48	11-docs-examples-scripts-ci	examples/readme/lines.hthr	compared	A	D-07	Unchanged legacy readme example fails on K1; no dir README banner
+examples/readme/sums.hthr	23	11-docs-examples-scripts-ci	examples/first-steps/sums.hthr	compared	C	D-07	Legacy file fails on K1; ported to examples/first-steps/sums.hthr with ergonomic regression
+examples/readme/words.hthr	35	11-docs-examples-scripts-ci	examples/readme/words.hthr	compared	A	D-07	Unchanged legacy readme example fails on K1; no dir README banner
+examples/sort/README.md	153	10-native-programs	examples/sort/README.md	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/sort/main.c	34	10-native-programs	examples/sort/main.c	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/sort/sort.hthr	233	10-native-programs	examples/sort/sort.hthr	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/utf8/README.md	219	10-native-programs	examples/utf8/README.md	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/utf8/main.c	40	10-native-programs	examples/utf8/main.c	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/utf8/utf8_check.hthr	460	10-native-programs	examples/utf8/utf8_check.hthr	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/utf8/utf8check.hthr	78	10-native-programs	examples/utf8/utf8check.hthr	compared	A	N-07,N-08	Broken legacy native example left on master (underlying native compilation Class B/C)
+examples/x86-native/README.md	386	10-native-programs	examples/x86-native/README.md	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/bools.hthr	18	10-native-programs	examples/x86-native/bools.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/branches.hthr	85	10-native-programs	examples/x86-native/branches.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/calls.hthr	9	10-native-programs	examples/x86-native/calls.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/composition.hthr	12	10-native-programs	examples/x86-native/composition.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/empty_branch.hthr	13	10-native-programs	examples/x86-native/empty_branch.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/enum_fields.hthr	39	10-native-programs	examples/x86-native/enum_fields.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/enum_payload.hthr	32	10-native-programs	examples/x86-native/enum_payload.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/enum_tag.hthr	35	10-native-programs	examples/x86-native/enum_tag.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/levels.hthr	21	10-native-programs	examples/x86-native/levels.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/loop_anywhere.hthr	45	10-native-programs	examples/x86-native/loop_anywhere.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/loop_climb.hthr	24	10-native-programs	examples/x86-native/loop_climb.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/loop_measure.hthr	19	10-native-programs	examples/x86-native/loop_measure.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/loop_multiply.hthr	21	10-native-programs	examples/x86-native/loop_multiply.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/loop_results.hthr	23	10-native-programs	examples/x86-native/loop_results.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/loop_settle.hthr	23	10-native-programs	examples/x86-native/loop_settle.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/loop_signed.hthr	20	10-native-programs	examples/x86-native/loop_signed.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/loop_triangle.hthr	30	10-native-programs	examples/x86-native/loop_triangle.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/main.c	33	10-native-programs	examples/x86-native/main.c	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/multi_register.hthr	12	10-native-programs	examples/x86-native/multi_register.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/multi_stack_save.hthr	15	10-native-programs	examples/x86-native/multi_stack_save.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/narrow_bytes.hthr	32	10-native-programs	examples/x86-native/narrow_bytes.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/narrow_fields.hthr	37	10-native-programs	examples/x86-native/narrow_fields.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/narrow_widths.hthr	23	10-native-programs	examples/x86-native/narrow_widths.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/narrow_words.hthr	24	10-native-programs	examples/x86-native/narrow_words.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/own_learner.hthr	64	10-native-programs	examples/x86-native/own_learner.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/own_rule.hthr	42	10-native-programs	examples/x86-native/own_rule.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/recursion.hthr	58	10-native-programs	examples/x86-native/recursion.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/reused_callee.hthr	9	10-native-programs	examples/x86-native/reused_callee.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/rule_set.hthr	50	10-native-programs	examples/x86-native/rule_set.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/sharing.hthr	14	10-native-programs	examples/x86-native/sharing.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/shifts.hthr	20	10-native-programs	examples/x86-native/shifts.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/shifts_past.hthr	14	10-native-programs	examples/x86-native/shifts_past.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/shifts_signed.hthr	16	10-native-programs	examples/x86-native/shifts_signed.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/stack_local.hthr	10	10-native-programs	examples/x86-native/stack_local.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/stack_save.hthr	16	10-native-programs	examples/x86-native/stack_save.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/stack_words.hthr	12	10-native-programs	examples/x86-native/stack_words.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/three_words.hthr	43	10-native-programs	examples/x86-native/three_words.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/two_words.hthr	39	10-native-programs	examples/x86-native/two_words.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/wide_spans.hthr	43	10-native-programs	examples/x86-native/wide_spans.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/wide_words.hthr	40	10-native-programs	examples/x86-native/wide_words.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
+examples/x86-native/word_mix.hthr	7	10-native-programs	examples/x86-native/word_mix.hthr	compared	A	N-07,N-10	Broken legacy runtime fn example left on master (runtime fn itself dropped Class D)
 lib/_tests/kernel_model/kernel_reduction_tests.hthr	71	05-tests	none	unread			
 lib/_tests/kernel_model/kernel_runs_tests.hthr	92	05-tests	none	unread			
 lib/_tests/kernel_model/kernel_whnf_tests.hthr	44	05-tests	none	unread			
@@ -2898,96 +2898,96 @@ perf/snapshots/2026-09-23T165816Z-local.json	31440	09-performance	perf/history.j
 perf/snapshots/2026-09-23T200057Z-local.json	31593	09-performance	perf/history.jsonl	compared	D	P-12	Legacy perf snapshot archived on legacy-final-2026-12; replaced by perf/history.jsonl
 perf/snapshots/2026-09-27T162748Z-local.json	23724	09-performance	perf/history.jsonl	compared	D	P-12	Legacy perf snapshot archived on legacy-final-2026-12; replaced by perf/history.jsonl
 perf/snapshots/2026-11-11T093145Z-cloud.json	58794	09-performance	perf/history.jsonl	compared	D	P-12	Legacy perf snapshot archived on legacy-final-2026-12; replaced by perf/history.jsonl
-scripts/__pycache__/lrat-probescpython-313.pyc	143	11-docs-examples-scripts-ci	scripts/__pycache__/lrat-probescpython-313.pyc	unread			
-scripts/affected-targets.mjs	374	11-docs-examples-scripts-ci	scripts/affected-targets.mjs	unread			
-scripts/affected-targets.test.mjs	145	11-docs-examples-scripts-ci	scripts/affected-targets.test.mjs	unread			
-scripts/bench	34	11-docs-examples-scripts-ci	none	unread			
-scripts/bench-frontend	46	11-docs-examples-scripts-ci	none	unread			
-scripts/bench-modules	527	11-docs-examples-scripts-ci	none	unread			
-scripts/bench-native	80	11-docs-examples-scripts-ci	none	unread			
-scripts/bench-pack	42	11-docs-examples-scripts-ci	none	unread			
-scripts/bench-probes	725	11-docs-examples-scripts-ci	none	unread			
-scripts/bench-proofs	222	11-docs-examples-scripts-ci	none	unread			
-scripts/bench-regex	62	11-docs-examples-scripts-ci	none	unread			
-scripts/bench-remote	21	11-docs-examples-scripts-ci	none	unread			
-scripts/bytes-level-compare	306	11-docs-examples-scripts-ci	scripts/bytes-level-compare	unread			
-scripts/bytes-level-compare-defs.py	46	11-docs-examples-scripts-ci	scripts/bytes-level-compare-defs.py	unread			
-scripts/bytes-level-compare-diff.py	88	11-docs-examples-scripts-ci	scripts/bytes-level-compare-diff.py	unread			
-scripts/bytes-level-compare-test	42	11-docs-examples-scripts-ci	scripts/bytes-level-compare-test	unread			
-scripts/bytes-level-crosscheck	230	11-docs-examples-scripts-ci	scripts/bytes-level-crosscheck	unread			
-scripts/check-elab-test-families.mjs	196	11-docs-examples-scripts-ci	scripts/check-elab-test-families.mjs	unread			
-scripts/check-tree-sitter	59	11-docs-examples-scripts-ci	scripts/check-tree-sitter	unread			
-scripts/check-tree-sitter-inventory.js	49	11-docs-examples-scripts-ci	scripts/check-tree-sitter-inventory.js	unread			
-scripts/codegen-units	94	11-docs-examples-scripts-ci	scripts/codegen-units	unread			
-scripts/export-recheck	228	11-docs-examples-scripts-ci	scripts/export-recheck	unread			
-scripts/float-conformance/README.md	107	11-docs-examples-scripts-ci	scripts/float-conformance/README.md	unread			
-scripts/float-conformance/corpus_vectors.py	146	11-docs-examples-scripts-ci	scripts/float-conformance/corpus_vectors.py	unread			
-scripts/float-conformance/env_diff.py	53	11-docs-examples-scripts-ci	scripts/float-conformance/env_diff.py	unread			
-scripts/float-conformance/env_vectors.c	167	11-docs-examples-scripts-ci	scripts/float-conformance/env_vectors.c	unread			
-scripts/float-conformance/gen_probes.py	165	11-docs-examples-scripts-ci	scripts/float-conformance/gen_probes.py	unread			
-scripts/float-conformance/host_vectors.c	112	11-docs-examples-scripts-ci	scripts/float-conformance/host_vectors.c	unread			
-scripts/float-conformance/probes_header.txt	13	11-docs-examples-scripts-ci	scripts/float-conformance/probes_header.txt	unread			
-scripts/float-conformance/run	81	11-docs-examples-scripts-ci	scripts/float-conformance/run	unread			
-scripts/fmt	48	11-docs-examples-scripts-ci	scripts/fmt	unread			
-scripts/hol-import/README.md	112	11-docs-examples-scripts-ci	scripts/hol-import/README.md	unread			
-scripts/hol-import/census.py	38	11-docs-examples-scripts-ci	scripts/hol-import/census.py	unread			
-scripts/hol-import/compare_replay.py	48	11-docs-examples-scripts-ci	scripts/hol-import/compare_replay.py	unread			
-scripts/hol-import/export.sml	57	11-docs-examples-scripts-ci	scripts/hol-import/export.sml	unread			
-scripts/hol-import/gen_replay.py	38	11-docs-examples-scripts-ci	scripts/hol-import/gen_replay.py	unread			
-scripts/hol-import/heather/hol_prelude.hthr	108	11-docs-examples-scripts-ci	scripts/hol-import/heather/hol_prelude.hthr	unread			
-scripts/hol-import/heather/replay_harness.hthr	117	11-docs-examples-scripts-ci	scripts/hol-import/heather/replay_harness.hthr	unread			
-scripts/hol-import/hints.json	13	11-docs-examples-scripts-ci	scripts/hol-import/hints.json	unread			
-scripts/hol-import/hol2hthr.py	1109	11-docs-examples-scripts-ci	scripts/hol-import/hol2hthr.py	unread			
-scripts/hol-import/parse_cases.py	109	11-docs-examples-scripts-ci	scripts/hol-import/parse_cases.py	unread			
-scripts/hol-import/run	128	11-docs-examples-scripts-ci	scripts/hol-import/run	unread			
-scripts/hol-import/sexp.py	24	11-docs-examples-scripts-ci	scripts/hol-import/sexp.py	unread			
-scripts/import-llvm-sched	406	11-docs-examples-scripts-ci	scripts/import-llvm-sched	unread			
-scripts/issue	1016	11-docs-examples-scripts-ci	scripts/issue	unread			
-scripts/issue-queue.test.py	122	11-docs-examples-scripts-ci	scripts/issue-queue.test.py	unread			
-scripts/issue-web.html	1667	11-docs-examples-scripts-ci	scripts/issue-web.html	unread			
-scripts/issue-web.test.mjs	106	11-docs-examples-scripts-ci	scripts/issue-web.test.mjs	unread			
-scripts/k0-5-verify	49	11-docs-examples-scripts-ci	scripts/k0-5-verify	unread			
-scripts/k0-bytes-level-verify	53	11-docs-examples-scripts-ci	scripts/k0-bytes-level-verify	unread			
-scripts/k0-crosscheck	164	11-docs-examples-scripts-ci	scripts/k0-crosscheck	unread			
-scripts/k0-owned-concrete-verify	141	11-docs-examples-scripts-ci	scripts/k0-owned-concrete-verify	unread			
-scripts/k0-owned-optimized-verify	48	11-docs-examples-scripts-ci	scripts/k0-owned-optimized-verify	unread			
-scripts/k1-migrate.py	746	11-docs-examples-scripts-ci	scripts/k1-migrate.py	unread			
-scripts/lexer-probes	11	11-docs-examples-scripts-ci	scripts/lexer-probes	unread			
-scripts/lib-closures	510	11-docs-examples-scripts-ci	scripts/lib-closures	unread			
-scripts/lib-paths	96	11-docs-examples-scripts-ci	scripts/lib-paths	unread			
-scripts/linked	239	11-docs-examples-scripts-ci	scripts/linked	unread			
-scripts/linked-cache	19	11-docs-examples-scripts-ci	scripts/linked-cache	unread			
-scripts/lrat-probes	367	11-docs-examples-scripts-ci	scripts/lrat-probes	unread			
-scripts/master-status	158	11-docs-examples-scripts-ci	scripts/master-status	unread			
-scripts/measure-x86-conv-miss	18	11-docs-examples-scripts-ci	scripts/measure-x86-conv-miss	unread			
-scripts/owned-pin/README.md	55	11-docs-examples-scripts-ci	scripts/owned-pin/README.md	unread			
-scripts/owned-pin/cc.py	10	11-docs-examples-scripts-ci	scripts/owned-pin/cc.py	unread			
-scripts/owned-pin/cutsat.py	34	11-docs-examples-scripts-ci	scripts/owned-pin/cutsat.py	unread			
-scripts/owned-pin/generate.py	1030	11-docs-examples-scripts-ci	scripts/owned-pin/generate.py	unread			
-scripts/owned-pin/test_generate.py	113	11-docs-examples-scripts-ci	scripts/owned-pin/test_generate.py	unread			
-scripts/p3109-tables	73	11-docs-examples-scripts-ci	scripts/p3109-tables	unread			
-scripts/package-release	75	11-docs-examples-scripts-ci	scripts/package-release	unread			
-scripts/perf	1953	11-docs-examples-scripts-ci	scripts/perf	unread			
-scripts/perf-web.html	855	11-docs-examples-scripts-ci	none	unread			
-scripts/plan-digest	459	11-docs-examples-scripts-ci	scripts/plan-digest	unread			
-scripts/probe-whnf-sharing	401	11-docs-examples-scripts-ci	none	unread			
-scripts/relational-context-demo	7	11-docs-examples-scripts-ci	scripts/relational-context-demo	unread			
-scripts/run-test-targets.mjs	1565	11-docs-examples-scripts-ci	scripts/run-test-targets.mjs	unread			
-scripts/rustc-wrapper	28	11-docs-examples-scripts-ci	scripts/rustc-wrapper	unread			
-scripts/sentinel	759	11-docs-examples-scripts-ci	scripts/sentinel	unread			
-scripts/session-start	46	11-docs-examples-scripts-ci	scripts/session-start	unread			
-scripts/sha2-vectors	264	11-docs-examples-scripts-ci	scripts/sha2-vectors	unread			
-scripts/showcase	189	11-docs-examples-scripts-ci	scripts/showcase	unread			
-scripts/signature-census	263	11-docs-examples-scripts-ci	scripts/signature-census	unread			
-scripts/test	638	11-docs-examples-scripts-ci	scripts/test	unread			
-scripts/test-census	178	11-docs-examples-scripts-ci	scripts/test-census	unread			
-scripts/test-master-status.py	117	11-docs-examples-scripts-ci	scripts/test-master-status.py	unread			
-scripts/test-sentinel.py	227	11-docs-examples-scripts-ci	scripts/test-sentinel.py	unread			
-scripts/test-target-runner.test.mjs	735	11-docs-examples-scripts-ci	scripts/test-target-runner.test.mjs	unread			
-scripts/timings	359	11-docs-examples-scripts-ci	none	unread			
-scripts/warm-release-cache	89	11-docs-examples-scripts-ci	scripts/warm-release-cache	unread			
-scripts/web-build	103	11-docs-examples-scripts-ci	scripts/web-build	unread			
-scripts/zed-dev-extension	86	11-docs-examples-scripts-ci	scripts/zed-dev-extension	unread			
+scripts/__pycache__/lrat-probescpython-313.pyc	143	11-docs-examples-scripts-ci	scripts/__pycache__/lrat-probescpython-313.pyc	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/affected-targets.mjs	374	11-docs-examples-scripts-ci	scripts/affected-targets.mjs	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/affected-targets.test.mjs	145	11-docs-examples-scripts-ci	scripts/affected-targets.test.mjs	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/bench	34	11-docs-examples-scripts-ci	scripts/perf	compared	E	D-05	Deleted in 1d93ee12f ('One way to measure: scripts/perf')
+scripts/bench-frontend	46	11-docs-examples-scripts-ci	scripts/perf	compared	E	D-05	Deleted in 1d93ee12f ('One way to measure: scripts/perf')
+scripts/bench-modules	527	11-docs-examples-scripts-ci	scripts/perf	compared	E	D-05	Deleted in 1d93ee12f ('One way to measure: scripts/perf')
+scripts/bench-native	80	11-docs-examples-scripts-ci	none	compared	D	D-05	Deleted in 1d93ee12f ('One way to measure: scripts/perf')
+scripts/bench-pack	42	11-docs-examples-scripts-ci	none	compared	D	D-05	Deleted in 1d93ee12f ('One way to measure: scripts/perf')
+scripts/bench-probes	725	11-docs-examples-scripts-ci	scripts/perf	compared	E	D-05	Deleted in 1d93ee12f ('One way to measure: scripts/perf')
+scripts/bench-proofs	222	11-docs-examples-scripts-ci	scripts/perf	compared	E	D-05	Deleted in 1d93ee12f ('One way to measure: scripts/perf')
+scripts/bench-regex	62	11-docs-examples-scripts-ci	none	compared	D	D-05	Deleted in 1d93ee12f ('One way to measure: scripts/perf')
+scripts/bench-remote	21	11-docs-examples-scripts-ci	none	compared	D	D-05	Deleted in 1d93ee12f ('One way to measure: scripts/perf')
+scripts/bytes-level-compare	306	11-docs-examples-scripts-ci	scripts/bytes-level-compare	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/bytes-level-compare-defs.py	46	11-docs-examples-scripts-ci	scripts/bytes-level-compare-defs.py	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/bytes-level-compare-diff.py	88	11-docs-examples-scripts-ci	scripts/bytes-level-compare-diff.py	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/bytes-level-compare-test	42	11-docs-examples-scripts-ci	scripts/bytes-level-compare-test	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/bytes-level-crosscheck	230	11-docs-examples-scripts-ci	scripts/bytes-level-crosscheck	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/check-elab-test-families.mjs	196	11-docs-examples-scripts-ci	scripts/check-elab-test-families.mjs	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/check-tree-sitter	59	11-docs-examples-scripts-ci	scripts/check-tree-sitter	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/check-tree-sitter-inventory.js	49	11-docs-examples-scripts-ci	scripts/check-tree-sitter-inventory.js	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/codegen-units	94	11-docs-examples-scripts-ci	scripts/codegen-units	compared		-	Working on K1 (unchanged or updated post-cutover)
+scripts/export-recheck	228	11-docs-examples-scripts-ci	scripts/export-recheck	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/float-conformance/README.md	107	11-docs-examples-scripts-ci	scripts/float-conformance/README.md	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/float-conformance/corpus_vectors.py	146	11-docs-examples-scripts-ci	scripts/float-conformance/corpus_vectors.py	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/float-conformance/env_diff.py	53	11-docs-examples-scripts-ci	scripts/float-conformance/env_diff.py	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/float-conformance/env_vectors.c	167	11-docs-examples-scripts-ci	scripts/float-conformance/env_vectors.c	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/float-conformance/gen_probes.py	165	11-docs-examples-scripts-ci	scripts/float-conformance/gen_probes.py	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/float-conformance/host_vectors.c	112	11-docs-examples-scripts-ci	scripts/float-conformance/host_vectors.c	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/float-conformance/probes_header.txt	13	11-docs-examples-scripts-ci	scripts/float-conformance/probes_header.txt	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/float-conformance/run	81	11-docs-examples-scripts-ci	scripts/float-conformance/run	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/fmt	48	11-docs-examples-scripts-ci	scripts/fmt	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/hol-import/README.md	112	11-docs-examples-scripts-ci	scripts/hol-import/README.md	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/hol-import/census.py	38	11-docs-examples-scripts-ci	scripts/hol-import/census.py	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/hol-import/compare_replay.py	48	11-docs-examples-scripts-ci	scripts/hol-import/compare_replay.py	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/hol-import/export.sml	57	11-docs-examples-scripts-ci	scripts/hol-import/export.sml	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/hol-import/gen_replay.py	38	11-docs-examples-scripts-ci	scripts/hol-import/gen_replay.py	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/hol-import/heather/hol_prelude.hthr	108	11-docs-examples-scripts-ci	scripts/hol-import/heather/hol_prelude.hthr	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/hol-import/heather/replay_harness.hthr	117	11-docs-examples-scripts-ci	scripts/hol-import/heather/replay_harness.hthr	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/hol-import/hints.json	13	11-docs-examples-scripts-ci	scripts/hol-import/hints.json	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/hol-import/hol2hthr.py	1109	11-docs-examples-scripts-ci	scripts/hol-import/hol2hthr.py	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/hol-import/parse_cases.py	109	11-docs-examples-scripts-ci	scripts/hol-import/parse_cases.py	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/hol-import/run	128	11-docs-examples-scripts-ci	scripts/hol-import/run	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/hol-import/sexp.py	24	11-docs-examples-scripts-ci	scripts/hol-import/sexp.py	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/import-llvm-sched	406	11-docs-examples-scripts-ci	scripts/import-llvm-sched	compared	A	D-12	Offline LLVM TableGen extractor works, but cited heather obj perf/perf-fit consumers are gone
+scripts/issue	1016	11-docs-examples-scripts-ci	scripts/issue	compared		-	Working on K1 (unchanged or updated post-cutover)
+scripts/issue-queue.test.py	122	11-docs-examples-scripts-ci	scripts/issue-queue.test.py	compared		-	Working on K1 (unchanged or updated post-cutover)
+scripts/issue-web.html	1667	11-docs-examples-scripts-ci	scripts/issue-web.html	compared		-	Working on K1 (unchanged or updated post-cutover)
+scripts/issue-web.test.mjs	106	11-docs-examples-scripts-ci	scripts/issue-web.test.mjs	compared		-	Working on K1 (unchanged or updated post-cutover)
+scripts/k0-5-verify	49	11-docs-examples-scripts-ci	scripts/k0-5-verify	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/k0-bytes-level-verify	53	11-docs-examples-scripts-ci	scripts/k0-bytes-level-verify	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/k0-crosscheck	164	11-docs-examples-scripts-ci	scripts/k0-crosscheck	compared		-	Working on K1 (unchanged or updated post-cutover)
+scripts/k0-owned-concrete-verify	141	11-docs-examples-scripts-ci	scripts/k0-owned-concrete-verify	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/k0-owned-optimized-verify	48	11-docs-examples-scripts-ci	scripts/k0-owned-optimized-verify	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/k1-migrate.py	746	11-docs-examples-scripts-ci	scripts/k1-migrate.py	compared		-	Working on K1 (unchanged or updated post-cutover)
+scripts/lexer-probes	11	11-docs-examples-scripts-ci	scripts/lexer-probes	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/lib-closures	510	11-docs-examples-scripts-ci	scripts/lib-closures	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/lib-paths	96	11-docs-examples-scripts-ci	scripts/lib-paths	compared		-	Working on K1 (unchanged or updated post-cutover)
+scripts/linked	239	11-docs-examples-scripts-ci	scripts/linked	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/linked-cache	19	11-docs-examples-scripts-ci	scripts/linked-cache	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/lrat-probes	367	11-docs-examples-scripts-ci	scripts/lrat-probes	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/master-status	158	11-docs-examples-scripts-ci	scripts/master-status	compared		-	Working on K1 (unchanged or updated post-cutover)
+scripts/measure-x86-conv-miss	18	11-docs-examples-scripts-ci	scripts/measure-x86-conv-miss	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/owned-pin/README.md	55	11-docs-examples-scripts-ci	scripts/owned-pin/README.md	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/owned-pin/cc.py	10	11-docs-examples-scripts-ci	scripts/owned-pin/cc.py	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/owned-pin/cutsat.py	34	11-docs-examples-scripts-ci	scripts/owned-pin/cutsat.py	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/owned-pin/generate.py	1030	11-docs-examples-scripts-ci	scripts/owned-pin/generate.py	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/owned-pin/test_generate.py	113	11-docs-examples-scripts-ci	scripts/owned-pin/test_generate.py	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/p3109-tables	73	11-docs-examples-scripts-ci	scripts/p3109-tables	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/package-release	75	11-docs-examples-scripts-ci	scripts/package-release	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/perf	1953	11-docs-examples-scripts-ci	scripts/perf	compared		-	Working on K1 (unchanged or updated post-cutover)
+scripts/perf-web.html	855	11-docs-examples-scripts-ci	scripts/perf.html	compared	E	D-05	Deleted in 1d93ee12f ('One way to measure: scripts/perf')
+scripts/plan-digest	459	11-docs-examples-scripts-ci	scripts/plan-digest	compared		-	Working on K1 (unchanged or updated post-cutover)
+scripts/probe-whnf-sharing	401	11-docs-examples-scripts-ci	scripts/perf	compared	E	D-05	Deleted in 1d93ee12f ('One way to measure: scripts/perf')
+scripts/relational-context-demo	7	11-docs-examples-scripts-ci	scripts/relational-context-demo	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/run-test-targets.mjs	1565	11-docs-examples-scripts-ci	scripts/run-test-targets.mjs	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/rustc-wrapper	28	11-docs-examples-scripts-ci	scripts/rustc-wrapper	compared		-	Working on K1 (unchanged or updated post-cutover)
+scripts/sentinel	759	11-docs-examples-scripts-ci	scripts/sentinel	compared	A	D-01	Broken nightly sentinel (-p heather-cli, --limits, *.hmi); 0 green runs since 2026-12-19
+scripts/session-start	46	11-docs-examples-scripts-ci	scripts/session-start	compared		-	Working on K1 (unchanged or updated post-cutover)
+scripts/sha2-vectors	264	11-docs-examples-scripts-ci	scripts/sha2-vectors	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/showcase	189	11-docs-examples-scripts-ci	scripts/showcase	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/signature-census	263	11-docs-examples-scripts-ci	scripts/signature-census	compared		-	Working on K1 (unchanged or updated post-cutover)
+scripts/test	638	11-docs-examples-scripts-ci	scripts/test	compared	C	D-03	Rewritten 638L->100L; dropped 7 preflight checks, lanes, and fmt --check outside lib/
+scripts/test-census	178	11-docs-examples-scripts-ci	scripts/test-census	compared		-	Working on K1 (unchanged or updated post-cutover)
+scripts/test-master-status.py	117	11-docs-examples-scripts-ci	scripts/test-master-status.py	compared		-	Working on K1 (unchanged or updated post-cutover)
+scripts/test-sentinel.py	227	11-docs-examples-scripts-ci	scripts/test-sentinel.py	compared	A	D-01,D-03	Dropped from scripts/test; tests broken legacy sentinel behavior
+scripts/test-target-runner.test.mjs	735	11-docs-examples-scripts-ci	scripts/test-target-runner.test.mjs	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/timings	359	11-docs-examples-scripts-ci	scripts/perf	compared	E	D-05	Deleted in 1d93ee12f ('One way to measure: scripts/perf')
+scripts/warm-release-cache	89	11-docs-examples-scripts-ci	scripts/warm-release-cache	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/web-build	103	11-docs-examples-scripts-ci	scripts/web-build	compared	A	D-04	Broken or orphaned legacy script/helper still on master referencing deleted crates/flags/paths
+scripts/zed-dev-extension	86	11-docs-examples-scripts-ci	scripts/zed-dev-extension	compared	A	D-04,D-12	Builds Zed extension requiring deleted heather-lsp (design notes only on origin/claude/editor)
 web/.gitignore	2	08-editors-web	web/.gitignore	compared		-	Unchanged; valid
 web/README.md	30	08-editors-web	web/README.md	compared	A	E-07,E-08	Unchanged; references deleted crates/web and broken scripts/web-build
 web/build.mjs	86	08-editors-web	web/build.mjs	compared	A	E-07	Unchanged; requires deleted heather.wasm
