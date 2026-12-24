@@ -1,4 +1,4 @@
-import K1.Read
+import K1.Write
 
 /-! `check FILE [STEPS [PART PARTS]]` checks the declarations in a file from `heather check --wire-out`. With `PART PARTS`
 it takes only every `PARTS`th one, so that several processes can share the work.
@@ -17,7 +17,9 @@ def main (args : List String) : IO UInt32 := do
   let number (i default : Nat) := (rest[i]?.bind String.toNat?).getD default
   let budget : Budget := ⟨number 0 1000000⟩
   let (part, parts) := (number 1 0, number 2 1)
-  let ds ← IO.ofExcept (Read.file (← IO.FS.readBinFile path))
+  let data ← IO.FS.readBinFile path
+  let ds ← IO.ofExcept (Read.file data)
+  if (Write.file ds).data != data.data then throw <| .userError "written again, these declarations give another file"
   let mut dev : (d : Dev) × Tidy d.signature := ⟨#[], some ⟨closed_empty⟩⟩
   let mut count := 0
   let mut refused := 0

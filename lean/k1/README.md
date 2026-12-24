@@ -1,6 +1,6 @@
 # K1 in Lean 4
 
-Run these commands here with Lean 4.19.0 and Bash. All 62 modules
+Run these commands here with Lean 4.19.0 and Bash. All 63 modules
 use only Lean and Std. The audit lists all 1,678 explicitly named public theorems.
 
 ```sh
@@ -8,7 +8,7 @@ lake clean && lake build
 { echo 'import K1.Finite'
   echo 'import K1.Generated'
   echo 'import K1.Nominal'
-  echo 'import K1.Read'
+  echo 'import K1.Write'
   echo 'import K1.GpdSlot'
   echo 'import K1.GpdNat'
   echo 'import K1.RawConv'
@@ -29,7 +29,7 @@ lake clean && lake build
   awk '/^namespace / {ns=ns $2 "."}
        /^end / {sub($2 "\\.$","",ns)}
        /^theorem / {sub(/\.\{.*/, "", $2); n=ns $2; sub(/.*_root_\./, "", n); print "#print axioms " n}' \
-    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,Declare,Generated,Telescope,Family,Block,Values,Recursor,Admit,Structures,Records,Corec,Signatures,Natural,Once,Finite,Rename,Thin,Checker,Accept,Read,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot,GpdNat,Raw,RawSubst,RawSound,RawElim,RawObserve,RawConv,RawEntry,RawTrace,GpdRaw,GpdRawTest,GpdRawSound,GpdRawUniv,GpdRawUnivSound,GpdRawUnivConv,GpdRawTransport,GpdRawData,GpdRawInterp,GpdRawCoherence,GpdRawMain,RawOpen,RawOpenSound,RawOpenElim,RawOpenObserve,RawOpenConv,GpdRawOpen,GpdRawRelease}.lean
+    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,Declare,Generated,Telescope,Family,Block,Values,Recursor,Admit,Structures,Records,Corec,Signatures,Natural,Once,Finite,Rename,Thin,Checker,Accept,Read,Write,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot,GpdNat,Raw,RawSubst,RawSound,RawElim,RawObserve,RawConv,RawEntry,RawTrace,GpdRaw,GpdRawTest,GpdRawSound,GpdRawUniv,GpdRawUnivSound,GpdRawUnivConv,GpdRawTransport,GpdRawData,GpdRawInterp,GpdRawCoherence,GpdRawMain,RawOpen,RawOpenSound,RawOpenElim,RawOpenObserve,RawOpenConv,GpdRawOpen,GpdRawRelease}.lean
 } | lake env lean --stdin
 ```
 
@@ -55,7 +55,7 @@ import K1.GpdRawCoherence
 import K1.GpdRawMain
 import K1.GpdRawOpen
 import K1.GpdRawRelease
-import K1.Read
+import K1.Write
 import K1.Generated
 import K1.Finite
 open Lean
@@ -163,7 +163,7 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 On 2026-12-24 the consistency proof got [data types](#data-types), in ten new modules, and three more
 connect it with [what the kernel checks](#one-check-for-all-levels). A [checker that runs](#a-checker-that-runs) replaced
 the one for the core rules. Both audits above
-passed with Lean 4.19.0, over 16,045 declarations in 62 modules. `K1.Sets`, `K1.Model`, `K1.Rename`, `K1.Accept` and the new modules
+passed with Lean 4.19.0, over 16,379 declarations in 63 modules. `K1.Sets`, `K1.Model`, `K1.Rename`, `K1.Accept` and the new modules
 of the consistency proof use choice. The 1,138 public theorems and 8,409 declarations in the 36 Gpd*, Raw* and Nominal modules don't.
 
 Wave 12 adds 11 public GpdRaw theorems, including three previously
@@ -3827,7 +3827,9 @@ Large files need a large stack: `ulimit -s 1000000`.
 
 * That it finds an answer when there is one. A refusal can be a gap in the search.
 * That it ends. That's why there is a limit on steps.
-* That `Read.lean` reads the file correctly, and that the elaborator wrote what the source says.
+* That `Read.lean` reads the file correctly. But `Write.lean` writes what was read in the same format, and `check` stops unless that is the
+  same file, byte by byte. So nothing in the file is left out or exchanged. A mistake that both have in common would stay.
+* That the elaborator wrote what the source says.
 * You also trust Lean's kernel and its compiler, which makes the program from the proved functions.
 
 **How it works.** `Checker.lean` has typing and comparison, `Accept.lean` has declarations. A term computes only as far as
@@ -3844,7 +3846,8 @@ declaration. If one weren't closed, the checker would work as before, with long 
 **Compared with the small Rust kernel.** On 19,000 damaged declarations of `std/core` the two gave the same answer, except for 17 where the
 Rust kernel ran out of steps and this one refused.
 
-**On the library** (2026-12-24). `std/core` with its imports (2,040 declarations) is accepted in 3 seconds. All of `std` has 20,498 declarations:
+**On the library** (2026-12-24). `std/core` with its imports (2,003 declarations) is accepted in 3 seconds. The full test suite does that where Lean
+is installed (`crates/k1-cli/tests/lean_checker.rs`), and says so where it isn't. All of `std` has 20,498 declarations:
 
 | Steps for each | Accepted | Not finished | Refused | Rest only on accepted ones |
 | ---: | ---: | ---: | ---: | ---: |
