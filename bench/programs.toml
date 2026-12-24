@@ -139,7 +139,7 @@ instructions = 39.41
 asks = "Short inputs, and an answer with two shapes"
 item = "number"
 forms = ["parse_decimal"]
-why = """One loop with one load, and 13 instructions for a digit, where gcc has 16. In the first cache the same code takes [31 to 49 cycles, depending on where it starts](../../issues/native-loop-placement.md). The second part of the test for a number that is too large is behind a jump of its own, since only the largest numbers need it."""
+why = """One loop with one load, and 13 instructions for a digit, where gcc has 16. In the first cache the same code takes [31 to 49 cycles, depending on where it starts](../../issues/native-loop-placement.md). The second part of the test for a number that is too large is behind a jump of its own, since only the largest numbers need it. That puts two jumps in the way of each digit, and gcc's code has one. With more than 300 numbers, the processor can't remember all of them any more, and [ours gets slow first](../../issues/optimizer-infers-from-a-processor-model.md#two-findings-from-the-race-for-the-optimizer)."""
 instructions = 159.83
 
 [utf8_valid]
@@ -195,7 +195,7 @@ instructions = 350.11
 asks = "Three buffers, and two places that move by turns"
 item = "word"
 forms = ["merge"]
-why = """Faster than gcc -O2 here, with nearly the same instructions. Both choose the smaller word with a jump, and add up the place in the result in each round. That is right for this data: [by hand, without the jump](../what-if/steers/merge.s), it takes 10 cycles here, and no less than with it when the words don't fit in the cache."""
+why = """About as fast as gcc -O2, with nearly the same instructions. How well the processor learns the data decides here, from run to run. Both choose the smaller word with a jump, and add up the place in the result in each round. That is right for this data: [by hand, without the jump](../what-if/steers/merge.s), it takes 10 cycles here, and no less than with it when the words don't fit in the cache."""
 instructions = 12.91
 
 [sieve]

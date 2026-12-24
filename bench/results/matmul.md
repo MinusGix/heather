@@ -1,7 +1,7 @@
 # matmul: three loops, and places that are computed from two counters
 
-2026-12-24 17:58 UTC, commit 43e999a7d with changes  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-24 18:23 UTC, commit c1fe25bd7  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 All three loops are ours. The place in the column is stepped, and the place in the row is added up again in each round, since the loop keeps its counter: ten instructions for a product. gcc and Rust use vectors here even with -O2 and -O, since they know that there are 32 rounds. **This was written for older machine code, with 10.35 instructions.**
@@ -10,7 +10,7 @@ Cycles for one product: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 1,024 | 1.37 (1.99) | 0.77 (0.78) | 0.31 (0.33) | 0.66 (0.68) |
+| 1,024 | 1.40 (1.40) | 0.80 (0.81) | 0.25 (0.25) | 0.69 (0.69) |
 | instructions | 9.32 | 4.08 | 0.92 | 2.53 |
 | bytes of code | 570 | 151 | 131 | 2189 |
 

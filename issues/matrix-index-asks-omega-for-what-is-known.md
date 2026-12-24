@@ -1,6 +1,6 @@
 ---
 title: `A[i, j]` asks `omega` although a hypothesis says it, and theorems then fit only sizes that are variables
-status: open
+status: closed
 labels: [elaboration,matrices]
 area: language
 milestone: [math-finite]
@@ -64,3 +64,7 @@ and `both_parts` in `tactics.rs` becomes `pub(super)`. I tried it in a scratch b
 ## Done when
 
 The example checks, and an entry outside of a matrix still says which of the two bounds is wrong.
+
+## Log
+
+- 2026-12-24: Done, with the repair above. Goals write `A[i, j]` only for the proofs that this finds: the oldest hypothesis for each half. The example is in `crates/k1-cli/tests/matrices.hthr`.

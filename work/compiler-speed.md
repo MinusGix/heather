@@ -1,19 +1,19 @@
 ---
 title: Find out which optimizations actually make programs faster
-reviewed: 2026-12-23
+reviewed: 2026-12-24
 milestone: [nc-optimizer, nc-way-down]
 ---
 ## Done when
 When Heather chooses how to arrange instructions or use registers, you can see how much faster the program ran, how big it got and how much longer the proof took.
 
 ## Evidence
-The first measurements of the new compiler: byte loops take 1.5 to 3 times as long as `gcc -O2` without vectors, and binary search 5.6 times. Choices follow fixed rules, no processor model yet. The tables for one are in `profiles/llvm`.
+[The race](../bench/results/README.md) measures 30 programs next to C and Rust. In the middle ours take as long as `gcc -O2`'s, and 1.1 times as long as with `gcc -O3 -march=native`. [A model of the processor](../docs/native/processor-model-design.md) is built and compared with all of them. The compiler's choices still follow fixed rules.
 
 ## Remaining
-Connect the model, first for choosing between two forms of one operation. Compare the choices on a lookup, a scanner, a sort and an allocator. Include inputs large enough to stop fitting in the CPU cache.
+Connect the model, first for [a jump or a choice](../issues/optimizer-infers-from-a-processor-model.md). Compare the choices on a lookup, a scanner, a sort and an allocator. Include inputs large enough to stop fitting in the CPU cache.
 
 ## Resume
-Take one multiplication by a constant, which has several forms. Let the model name the cheaper one, load both as bytes from a C program and time them. `crates/k1-bench/examples/print.rs` prints the bytes.
+Take `lower_bound` and `merge` of the race. Make the steps of a round for a jump and for a choice, and ask `golden_cove.pays_from`. `scripts/race lower_bound merge` shows whether it was right.
 
 ## Handoff
-See "The processor model" in §10 of the [design](../docs/native/compiler-design.md), `docs/native/performance-models-design.md` and [bench/README.md](../bench/README.md), which has `scripts/race` for the timing. The model must never be part of a proof about the result. Record the processor, input sizes, build time, checking time, peak memory and code size separately. Keep a case where the model guesses wrong if one turns up.
+See "The processor model" in §10 of the [design](../docs/native/compiler-design.md), [the design of the model](../docs/native/processor-model-design.md), [bench/README.md](../bench/README.md) for `scripts/race`, and [bench/clock](../bench/clock/README.md) for `scripts/clock`, which says why a program is slow. The model must never be part of a proof about the result. Record the processor, input sizes, build time, checking time, peak memory and code size separately. The cases where the model guesses wrong are in its design.

@@ -39,6 +39,14 @@ fn what_is_left_is_shown() {
     ]);
 }
 
+/// A condition with `¬` in it isn't known because a part of it is.
+#[test]
+fn half_a_condition_is_not_enough() {
+    let goals = [("P ∧ ¬Q", "p: P"), ("P ∧ ¬Q", "n: ¬Q"), ("¬(P ∧ Q)", "p: P"), ("¬(P ∨ Q)", "n: ¬Q"), ("¬¬P", "q: Q"), ("¬(P ∧ ¬Q)", "p: P")]
+        .map(|(condition, known)| format!("theorem a(P, Q, U: Sort, h: {condition} → U, {known}): U {{ by ground() }}"));
+    refused("half", &goals.each_ref().map(|goal| (&**goal, &["ground: can't prove `U`"][..])));
+}
+
 #[test]
 fn a_rule_that_fits_nowhere_is_named() {
     refused("rules", &[
