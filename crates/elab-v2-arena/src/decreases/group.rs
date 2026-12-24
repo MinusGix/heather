@@ -60,6 +60,8 @@ pub(in crate) struct Group<'a> {
     pub result: u32,
     /// How much a rank counts for each member. Empty if every call has a smaller number.
     ranks: Vec<usize>,
+    /// The order of the measures, if they are no numbers.
+    by: Option<By>,
     /// The calls that keep the number, by caller and callee. They need ranks.
     level_calls: RefCell<Vec<(usize, usize)>>,
 }
@@ -99,7 +101,7 @@ impl Group<'_> {
             let x = self.ranked(a, ops, i, m.measure.ok_or(NO_MEASURE)?)?;
             arms.push(m.abstracted(a, x)?);
         }
-        self.choose(a, E::NAT, 0, &arms, w)
+        self.choose(a, self.by.map_or(E::NAT, |by| by.of), 0, &arms, w)
     }
 
     /// `x * members + rank`, with the operations `+` and `*`.
@@ -127,14 +129,14 @@ impl Group<'_> {
         a.apply(ctor, args)
     }
 
-    /// A callback for any member. If `here` is given, a number in the context,
-    /// then what it is called with is smaller than that.
-    fn callback(&self, a: &mut Arena, here: Option<(Order, E)>) -> Result<E> {
+    /// A callback for any member. If `here` is given, a measure in the
+    /// context, then what it is called with is smaller than that.
+    fn callback(&self, a: &mut Arena, here: Option<(Smaller, E)>) -> Result<E> {
         let w = a.put(S::Var(0))?;
         let out = self.result_at(a, w)?;
-        let Some((Order { lt, ops }, here)) = here else { return a.put(S::Pi(self.arguments, out)) };
+        let Some((Smaller { less: lt, ops }, here)) = here else { return a.put(S::Pi(self.arguments, out)) };
         let measure = self.measure_at(a, ops, w)?;
-        let (lt, here) = (a.put(S::Global(lt, 0))?, a.shift(here, 1)?);
+        let here = a.shift(here, 1)?;
         let less = a.apply(lt, &[measure, here])?;
         let out = a.shift(out, 1)?;
         let out = a.put(S::Pi(less, out))?;
@@ -154,9 +156,9 @@ impl Group<'_> {
     }
 }
 
-/// What makes a number smaller, and `+` and `*` for the ranks if they are there.
+/// What says that a measure is smaller, and `+` and `*` for the ranks if they are there.
 #[derive(Clone, Copy)]
-struct Order { lt: u32, ops: Option<[u32; 2]> }
+struct Smaller { less: E, ops: Option<[u32; 2]> }
 
 /// Some call isn't on a part of a parameter, and no measure is given.
 pub(in crate) const NO_MEASURE: &str = "these functions need a measure";
@@ -189,6 +191,11 @@ impl Elab<'_, '_> {
         let S::Pi(goal, _) = self.a.get(rest) else { return Err("expected a callback".into()) };
         let S::App(less, old) = self.a.get(goal) else { return Err("expected an order".into()) };
         let S::App(lt, _) = self.a.get(less) else { return Err("expected an order".into()) };
+        if group.by.is_some() {
+            let goal = self.a.zonk(goal)?;
+            let proof = self.goes_down(goal, group.by, d).map_err(failed)?;
+            return self.a.apply(f, &[w, proof])
+        }
         let new = self.a.instantiate(measure, args)?;
         // The numbers alone, which any message is about.
         let before = group.unranked(self.a, old);
@@ -438,14 +445,15 @@ impl Module {
         let ty = arena.import(self, ty, universes, 0)?;
         let S::Sort(level) = arena.get(ty) else { return Err("expected a type".into()) };
         let arguments = arena.put(S::Global(id, universes))?;
-        let mut group = Group { members: vec![], theorem, arguments, first_ctor, rec, universes, level, result: 0, ranks: ranks.to_vec(), level_calls: RefCell::default() };
+        let mut group = Group { members: vec![], theorem, arguments, first_ctor, rec, universes, level, result: 0, ranks: ranks.to_vec(), by: None, level_calls: RefCell::default() };
         for (ctor, (&(id, h, ret_expr, body), name)) in (first_ctor..).zip(headers.iter().zip(names)) {
             let measure = means.map(|_| measure_for(ast, id).ok_or(NO_MEASURE)).transpose()?;
-            let (member, result) = self.around(ast, id, |module| {
+            let (member, by, result) = self.around(ast, id, |module| {
                 ctx.clear();
                 let mut el = Elab::new(ast, module, arena, ctx, children);
                 let (ret, measure, lends) = el.measured_header(h, theorem, ret_expr, measure)?;
                 let result = el.carrier_level(ret, 0)?;
+                let (measure, by) = (measure.map(|m| m.0), measure.and_then(|m| m.1));
                 let (params, mut ty) = (el.ctx.clone(), ret);
                 // The constructor says at which universes the type of the arguments is.
                 let taken = el.module.db.borrow().decl_type(ctor).map_err(|_| "invalid constructor")?;
@@ -456,9 +464,17 @@ impl Module {
                     el.a.attempt(el.module, dom, given, false)?;
                     ty = el.a.put(S::Pi(dom, ty))?;
                 }
-                Ok((Member { header: h, name: name.clone(), ty, lends, root: id, body, params, ret, measure }, result))
+                Ok((Member { header: h, name: name.clone(), ty, lends, root: id, body, params, ret, measure }, by, result))
             })?;
-            if group.members.is_empty() { group.result = result }
+            if group.members.is_empty() { (group.result, group.by) = (result, by) }
+            let same = match (group.by, by) {
+                (None, None) => true,
+                (Some(a), Some(b)) => arena.attempt(self, a.of, b.of, false).is_ok() && arena.attempt(self, a.less, b.less, false).is_ok(),
+                _ => false,
+            };
+            if !same {
+                return Err(err_at(h.name.span, format!("{} call each other, so what gets smaller has to be of one type for all of them", listed(names.iter().map(String::as_str)))))
+            }
             arena.levels.unify(group.result, result).map_err(|_| err_at(h.name.span, format!(
                 "{} call each other, and what they give back is in different universes. That isn't supported yet", listed(names.iter().map(String::as_str)))))?;
             group.members.push(member);
@@ -466,7 +482,7 @@ impl Module {
 
         // Then the bodies, each with a callback for all of them.
         let ops = operations(self);
-        let order = means.map(|m| Order { lt: m.laws.lt, ops });
+        let order = means.map(|m| Ok::<_, Box<Error>>(Smaller { less: match group.by { Some(by) => by.less, None => arena.put(S::Global(m.laws.lt, 0))? }, ops })).transpose()?;
         arena.itself = Some(Itself { names: group.members.iter().map(|m| (ast[m.header.name.kind].to_owned(), m.params.len())).collect(), together: Some(first_ctor) });
         let (mut arms, mut bodies) = (vec![], vec![]);
         for (i, m) in group.members.iter().enumerate() {
@@ -477,7 +493,7 @@ impl Module {
                 ctx.extend(m.params.iter().copied());
                 let mut el = Elab::new(ast, module, arena, ctx, children);
                 el.locals.extend((0..m.header.params.len()).filter(|&j| m.header.params[j].kind.mode == Mode::Inst));
-                el.measured_body(Measured { header: m.header, measure: m.measure, group: Some(&group) }, callback, group.theorem, m.ret, m.body, m.lends.as_ref())
+                el.measured_body(Measured { header: m.header, measure: m.measure, by: group.by, group: Some(&group) }, callback, group.theorem, m.ret, m.body, m.lends.as_ref())
             })?;
             bodies.push(body);
             let arm = arena.put(S::Lam(callback, body))?;
@@ -537,7 +553,10 @@ impl Module {
         let whole = Definition { name: &shared, universes: univ_params, theorem, doms: vec![export(arena, group.arguments)?], ret: export(arena, ret)?,
             callback: export(arena, callback)?, body: export(arena, body)? };
         let declared = match (means, measure, on_parts) {
-            (Some(means), Some(measure), _) => whole.declare(self, means, &measure, at),
+            (Some(means), Some(measure), _) => {
+                let order = group.by.map(|by| by.order(|x| export(arena, x))).transpose()?.unwrap_or_else(|| Order::on_numbers(means));
+                whole.declare(self, &order, &measure, at)
+            }
             (_, _, Some((function, run, proofs))) => {
                 let right = arena.sub(body, function)?;
                 let left = arena.put(S::App(function, w))?;

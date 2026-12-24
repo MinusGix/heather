@@ -9,6 +9,9 @@ mod call;
 pub(super) use call::Measured;
 mod group;
 pub(super) use group::NO_MEASURE;
+mod order;
+pub(super) use order::By;
+use order::{Falling, Order};
 mod parts;
 mod equation;
 mod walk;
@@ -24,7 +27,7 @@ pub(super) struct Support {
 }
 
 /// How the error starts if a measure is no number.
-pub(super) const NO_NUMBER: &str = "decreases measure must have type Nat";
+pub(super) const NO_NUMBER: &str = "this can't be what gets smaller";
 /// The measure works, and nothing was to be declared.
 pub(super) const DRY: &str = "a measure was found";
 /// How the error starts if a measure isn't known to get smaller.
@@ -48,27 +51,30 @@ pub(super) fn loop_measure(ast: &s::Ast<'_>, id: s::StmtId) -> Option<Index> {
     })
 }
 
-pub(super) fn wrapper(sup: Support, lt: u32, ret_level_k: KL, doms_k: &[KE],
+/// The function by recursion along the proof that every way down from its measure
+/// ends, and that recursion alone.
+fn wrapper(order: &Order, ret_level_k: KL, doms_k: &[KE],
     ret_k: &KE, measure_k: &KE, step: KE) -> Result<(KE,KE)> {
     let k = doms_k.len();
-    // Construct public f using Acc::rec + nat_lt_wf(m(x)):
-    //   P(z, _) = (x_0: A_0, ..., x_{k-1}: A_{k-1}) -> Id(Nat, m(x), z) -> B(x)
-    let eq_mz = Id(Nat.expr(), measure_k.clone(), kv(k + 1)).expr();
+    let of = || order.of.clone();
+    // Construct public f using the recursion over ends(m(x)):
+    //   P(z, _) = (x_0: A_0, ..., x_{k-1}: A_{k-1}) -> Id(I, m(x), z) -> B(x)
+    let eq_mz = Id(of(), measure_k.clone(), kv(k + 1)).expr();
     let p_body = kbind(doms_k, Pi(eq_mz, kshift(ret_k, 1)?).expr(), false);
-    let acc_z = kacc(sup.acc, lt, kv(0));
-    let motive = Lam(Nat.expr(), Lam(acc_z, p_body).expr()).expr();
+    let acc_z = order.acc(kv(0));
+    let motive = Lam(of(), Lam(acc_z, p_body).expr()).expr();
 
     // Inside minor body: [z, inv, ih, x_0..x_{k-1}, h_eq] (len = k + 4)
     // Inside rec_arg:    [z, inv, ih, x_0..x_{k-1}, h_eq, y_0..y_{k-1}, h_lt] (len = 2k + 5)
     let m_x_in_rec_arg_dom = kshift(measure_k, k + 1)?;
-    let h_lt_dom = kapp2(lt, measure_k.clone(), m_x_in_rec_arg_dom);
+    let h_lt_dom = order.less(measure_k.clone(), m_x_in_rec_arg_dom);
     let m_y_in_rec_body = kshift(measure_k, 1)?;
     let m_x_in_rec_body = kshift(measure_k, k + 2)?;
     let j_motive = Lam(
-        Nat.expr(),
+        of(),
         Lam(
-            Id(Nat.expr(), kshift(&m_x_in_rec_body, 1)?, kv(0)).expr(),
-            kapp2(lt, kshift(&m_y_in_rec_body, 2)?, kv(1)),
+            Id(of(), kshift(&m_x_in_rec_body, 1)?, kv(0)).expr(),
+            order.less(kshift(&m_y_in_rec_body, 2)?, kv(1)),
         )
         .expr(),
     )
@@ -80,7 +86,7 @@ pub(super) fn wrapper(sup: Support, lt: u32, ret_level_k: KL, doms_k: &[KE],
     for i in 0..k {
         ih_args.push(kv(k - i));
     }
-    ih_args.push(Refl(Nat.expr(), m_y_in_rec_body).expr());
+    ih_args.push(Refl(of(), m_y_in_rec_body).expr());
     let rec_body = kv(2 * k + 2).apps(ih_args);
     let rec_arg = kbind(doms_k, Lam(h_lt_dom, rec_body).expr(), true);
 
@@ -90,29 +96,28 @@ pub(super) fn wrapper(sup: Support, lt: u32, ret_level_k: KL, doms_k: &[KE],
     }
     step_args.push(rec_arg);
     let minor_body = step.apps(step_args);
-    let eq_mx_z = Id(Nat.expr(), measure_k.clone(), kv(k + 2)).expr();
+    let eq_mx_z = Id(of(), measure_k.clone(), kv(k + 2)).expr();
     let minor_inner = kbind(doms_k, Lam(eq_mx_z, minor_body).expr(), true);
 
-    let inv_ty = Pi(Nat.expr(), Pi(kapp2(lt, kv(0), kv(1)), kacc(sup.acc, lt, kv(1))).expr()).expr();
+    let inv_ty = Pi(of(), Pi(order.less(kv(0), kv(1)), order.acc(kv(1))).expr()).expr();
     let ih_inner_p = kbind(
         doms_k,
-        Pi(Id(Nat.expr(), measure_k.clone(), kv(k + 1)).expr(), kshift(ret_k, 1)?).expr(),
+        Pi(Id(of(), measure_k.clone(), kv(k + 1)).expr(), kshift(ret_k, 1)?).expr(),
         false,
     );
-    let ih_ty = Pi(Nat.expr(), Pi(kapp2(lt, kv(0), kv(2)), ih_inner_p).expr()).expr();
-    let minor = Lam(Nat.expr(), Lam(inv_ty, Lam(ih_ty, minor_inner).expr()).expr()).expr();
+    let ih_ty = Pi(of(), Pi(order.less(kv(0), kv(2)), ih_inner_p).expr()).expr();
+    let minor = Lam(of(), Lam(inv_ty, Lam(ih_ty, minor_inner).expr()).expr()).expr();
 
     // Public f body under [x_0..x_{k-1}]:
-    let rec_const = Const(sup.rec, vec![ret_level_k]).expr();
-    let run = rec_const.apps([Nat.expr(), kc(lt), motive, minor]);
+    let run = order.rec(ret_level_k, motive, minor);
     let mut rec_args = vec![
         measure_k.clone(),
-        kc(sup.nat_lt_wf).app(measure_k.clone()),
+        order.ends(measure_k.clone()),
     ];
     for i in 0..k {
         rec_args.push(kv(k - 1 - i));
     }
-    rec_args.push(Refl(Nat.expr(), measure_k.clone()).expr());
+    rec_args.push(Refl(of(), measure_k.clone()).expr());
     let fn_body_k = run.apps(rec_args);
 
     Ok((fn_body_k,run))
@@ -356,7 +361,7 @@ fn own(id: u32, universes: u16) -> KE { Const(id, (0..universes).map(KL::param).
 impl Definition<'_> {
     /// Declare `f#step`, `f`, `f#agrees` and `f_eq`, or only `f` for a theorem.
     /// The view for tactics gets them too.
-    fn declare(&self, module: &mut Module, Means { laws, sup }: &Means, measure: &KE, at: Span) -> Result<Vec<k::Decl>> {
+    fn declare(&self, module: &mut Module, order: &Order, measure: &KE, at: Span) -> Result<Vec<k::Decl>> {
         let &Self { universes, ref doms, ref ret, ref callback, ref body, .. } = self;
         let env = &mut module.tactics.as_mut().unwrap().env;
         // The universes of a result, and of a result for any arguments.
@@ -367,7 +372,7 @@ impl Definition<'_> {
         let step = kbind(&step_doms, body.clone(), true);
         let ty = kbind(doms, ret.clone(), false);
         if self.theorem {
-            let (body, _) = wrapper(*sup, laws.lt, whole, doms, ret, measure, step)?;
+            let (body, _) = wrapper(order, whole, doms, ret, measure, step)?;
             return Ok(vec![k::Decl::Def { univ_params: universes, ty, body: kbind(doms, body, true), reducible: false }])
         }
         let step_ty = kbind(&step_doms, kshift(ret, 1)?, false);
@@ -380,12 +385,12 @@ impl Definition<'_> {
             added => added,
         }.map_err(|e| Error::kernel(e, "K1 rejected decreases step definition").at(at))?.start;
 
-        let (body, run) = wrapper(*sup, laws.lt, whole.clone(), doms, ret, measure, own(step_id, universes))?;
+        let (body, run) = wrapper(order, whole.clone(), doms, ret, measure, own(step_id, universes))?;
         let decl = k::Decl::Def { univ_params: universes, ty, body: kbind(doms, body, true), reducible: true };
         let id = env.add(&decl, GAS).map_err(|e| Error::kernel(e, "K1 rejected decreases wrapper definition").at(at))?.start;
 
         let equations = (|| -> Result<_> {
-            let equations = equation::Equation { env, universes, sup: *sup, lt: laws.lt, level, whole, doms, ret, measure,
+            let equations = equation::Equation { env, universes, order, level, whole, doms, ret, measure,
                 rec: callback, body: &self.body, run, step: own(step_id, universes), function: own(id, universes),
                 agrees: own(id + 1, universes) }.build()?;
             // The arena checks the proofs before anything is published.
@@ -437,11 +442,6 @@ fn modes(ast: &s::Ast<'_>, h: &s::Header, theorem: bool) -> Vec<Parameter> {
 }
 
 impl Module {
-    /// Whether this is the recursor of `Acc`, which functions with a measure use.
-    pub(super) fn recurses_along_proof(&self, id: u32) -> bool {
-        self.tactics.as_ref().and_then(|s| s.decreases).is_some_and(|d| d.rec == id)
-    }
-
     /// The name of a definition by a measure, if that and what comes with it are free.
     fn measured_name(&self, ast: &s::Ast<'_>, h: &s::Header, theorem: bool) -> Result<String> {
         ensure(!h.params.is_empty(), "decreases requires at least one parameter").map_err(|e| e.at(h.name.span))?;
@@ -624,12 +624,12 @@ impl Module {
 
         let mut el = Elab::new(ast, self, arena, ctx, children);
         let (ret, measure, lends) = el.measured_header(h, theorem, ret_expr, Some(measure_expr))?;
-        let measure = measure.ok_or(NO_MEASURE)?;
+        let (measure, by) = measure.ok_or(NO_MEASURE)?;
         let k = h.params.len();
 
         // In the body the function is a callback, which also takes a proof
         // that the measure goes down.
-        let lt = el.a.put(S::Global(means.laws.lt, 0))?;
+        let lt = match by { Some(by) => by.less, None => el.a.put(S::Global(means.laws.lt, 0))? };
         let here = el.a.shift(measure, k as u32)?;
         let less = el.a.apply(lt, &[measure, here])?;
         let out = el.a.shift(ret, 1)?;
@@ -639,7 +639,7 @@ impl Module {
             callback = el.a.put(S::Pi(dom, callback))?;
         }
         el.a.itself = Some(Itself { names: vec![(ast[h.name.kind].to_owned(), k)], together: None });
-        let body = el.measured_body(Measured { header: h, measure: Some(measure), group: None }, callback, theorem, ret, body_expr, lends.as_ref())?;
+        let body = el.measured_body(Measured { header: h, measure: Some(measure), by, group: None }, callback, theorem, ret, body_expr, lends.as_ref())?;
 
         let universes = el.a.levels.generalize()?;
         let mut found = std::mem::take(&mut el.loops);
@@ -664,6 +664,7 @@ impl Module {
             let mut export = |x| export(x, &mut names);
             [export(body)?, export(callback)?, export(ret)?, export(measure)?]
         };
+        let order = by.map(|by| by.order(|x| export(x, &mut Default::default()))).transpose()?.unwrap_or_else(|| Order::on_numbers(means));
         let doms = el.ctx[..k].iter().map(|c| c.1).collect::<Vec<_>>().into_iter()
             .map(|t| export(t, &mut Default::default())).collect::<Result<Vec<_>>>()?;
 
@@ -678,21 +679,21 @@ impl Module {
                 .map_err(|e| Error::kernel(e, "K1 rejected a loop").at(at))?;
         }
         let name = ast[h.name.kind];
-        decls.extend(Definition { name, universes, doms, ret, callback, body, theorem }.declare(self, means, &measure, at)?);
+        decls.extend(Definition { name, universes, doms, ret, callback, body, theorem }.declare(self, &order, &measure, at)?);
         let about = vec![(decls.len() - 1, (!theorem).then(|| format!("{name}_eq")), at)];
         Ok(Batch { decls, first, universes, loops, about })
     }
 }
 
 impl<'a> Elab<'a, '_> {
-    /// The parameters, the result and any measure, which has to be a number.
-    fn measured_header(&mut self, h: &'a s::Header, theorem: bool, ret_expr: Index, measure_expr: Option<Index>) -> Result<(E, Option<E>, Option<Lends>)> {
+    /// The parameters, the result and any measure.
+    fn measured_header(&mut self, h: &'a s::Header, theorem: bool, ret_expr: Index, measure_expr: Option<Index>) -> Result<(E, Option<Falling>, Option<Lends>)> {
         self.naming = Some((h.name.kind, "declaration"));
         let _ = self.header(h, !theorem)?;
         let mut ret = if theorem { self.claimed(ret_expr, &h.params)? } else { self.ty(ret_expr, 0)?.0 };
         let lends = if theorem { None } else { Lends::of(self.ast, &h.params, ret_expr) };
         if let Some(lends) = &lends { ret = self.returned(ret, lends.answers(), &self.lent_params(&h.params))?; }
-        let measure = measure_expr.map(|x| self.measure(x, 0).map_err(|e| {
+        let measure = measure_expr.map(|x| self.falling(x, 0).map_err(|e| {
             Box::new(Error {
                 span: if e.span.end == 0 { self.ast[x].span } else { e.span },
                 message: format!("{NO_NUMBER}: {}", e.message),
@@ -701,6 +702,7 @@ impl<'a> Elab<'a, '_> {
         })).transpose()?;
         self.resolve()?;
         self.all_filled()?;
+        let measure = match measure { Some((x, Some(by))) => Some((x, Some(self.closed_order(by)?))), measure => measure };
         Ok((ret, measure, lends))
     }
 

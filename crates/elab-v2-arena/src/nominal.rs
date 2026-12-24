@@ -1090,6 +1090,9 @@ impl Arena {
         self.given_fields(module, ty, &mut HashMap::default(), 0)
     }
 
+    /// `r.x` as what `x` was given, for each record in a term that shows its fields.
+    pub(super) fn fields_shown(&mut self, module: &Module, x: E) -> Result<E> { self.given_fields(module, x, &mut HashMap::default(), 0) }
+
     fn given_fields(&mut self, module: &Module, x: E, memo: &mut HashMap<E, E>, d: usize) -> Result<E> {
         if let Some(&y) = memo.get(&x) { return Ok(y) }
         self.tick(d)?;
