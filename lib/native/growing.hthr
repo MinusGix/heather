@@ -4,6 +4,8 @@
 // routine is called through its second entrance (`native/entrance`), and all that is written here is
 // this call.
 import std::core::loop;
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
 import std::word;
 import std::num;
 import std::data::bitvec::core;
@@ -13,8 +15,11 @@ import std::memory::heap;
 import std::memory::heap::table;
 import std::memory::memory;
 import std::memory::memory::growing;
+import std::memory::memory::growing::{ first_word };
 import std::memory::memory::growing::pieces;
 import std::memory::memory::growing::held;
+import std::num::eq_unique;
+import std::world::thing;
 import self::native::{ Native };
 import self::native;
 import self::forms;
@@ -29,23 +34,74 @@ import self::outside;
 import self::entrance;
 import self::program;
 
+fn first_word::native → Native(first_word) { by read }
+
+register native first_word::native;
+
+fn set_first::native → Native(set_first) { by read }
+
+register native set_first::native;
+
+fn piece_new::native → Native(piece_new) { by read }
+
+register native piece_new::native;
+
 fn piece_take::native → Native(piece_take) { by read }
 
 register native piece_take::native;
+
+fn piece_give::native → Native(piece_give) { by read }
+
+register native piece_give::native;
 
 theorem in_part({ s: Space }, { start, n: u64 }, there: Space::Has(s, start, n)): len(Space::part(s, start, n)) < pow(2, 64) {
     rw(Space::part_len(s, start, n, there));
     by omega
 }
 
-theorem whole_part({ ws: List<u64> }, { n, count: u64 }, long: len(ws) = n.toNat(), is: n = 512 * count): len(ws) = (512 * count).toNat() { trans(_, _, _, long, cong(λ(n: u64) => n.toNat(), _, _, is)) }
+// With `Refl()` for `is` these are `long` itself.
+fn one_word({ ws: List<u64> }, { n: u64 }, long: len(ws) = n.toNat(), is: n = 1) → len(ws) = (1: u64).toNat() { J(λ(m: u64) _ => len(ws) = m.toNat(), long, is) }
+
+fn whole_part({ ws: List<u64> }, { n, count: u64 }, long: len(ws) = n.toNat(), is: n = 512 * count) → len(ws) = (512 * count).toNat() { J(λ(m: u64) _ => len(ws) = m.toNat(), long, is) }
+
+// # On the memory
+// Each of these is one call: what the routine does, on `n` words from word `start` on.
+fn space_word(s: Space, start, n: u64, is: n = 1, there: Space::Has(s, start, n)) → u64 { s.see(start, n, there, λ ws long => first_word(ws, one_word(long, is))) }
+
+fn space_set(s: &mut Space, start, n, x: u64, is: n = 1, there: Space::Has(s, start, n)) {
+    s.on(start, n, there, λ ws long => set_first(ws, x, one_word(long, is)));
+}
+
+fn space_new(s: &mut Space, start, n, count: u64, region: Region(count), is: n = 512 * count, there: Space::Has(s, start, n)) {
+    s.on(start, n, there, λ ws long => piece_new(ws, count, region, whole_part(long, is)));
+}
 
 fn space_take(s: &mut Space, start, n, count, k: u64, region: Region(count), is: n = 512 * count, there: Space::Has(s, start, n)) → Option<u64> { s.on(start, n, there, λ ws long => piece_take(ws, count, k, region, whole_part(long, is))) }
 
-// Its types, as `read` has them.
+fn space_give(s: &mut Space, start, n, count, b, k: u64, region: Region(count), is: n = 512 * count, there: Space::Has(s, start, n)) {
+    s.on(start, n, there, λ ws long => piece_give(ws, count, b, k, region, whole_part(long, is)));
+}
+
+// ## Their types, as `read` has them
+fn space_word_types(s: Space, start, n: u64, is: n = 1, there: Space::Has(s, start, n)) → u64 { 0 }
+
+fn space_word_types::native → Native(space_word_types) { by read }
+
+fn space_set_types(s: &mut Space, start, n, x: u64, is: n = 1, there: Space::Has(s, start, n)) {}
+
+fn space_set_types::native → Native(space_set_types) { by read }
+
+fn space_new_types(s: &mut Space, start, n, count: u64, region: Region(count), is: n = 512 * count, there: Space::Has(s, start, n)) {}
+
+fn space_new_types::native → Native(space_new_types) { by read }
+
 fn space_take_types(s: &mut Space, start, n, count, k: u64, region: Region(count), is: n = 512 * count, there: Space::Has(s, start, n)) → Option<u64> { None }
 
 fn space_take_types::native → Native(space_take_types) { by read }
+
+fn space_give_types(s: &mut Space, start, n, count, b, k: u64, region: Region(count), is: n = 512 * count, there: Space::Has(s, start, n)) {}
+
+fn space_give_types::native → Native(space_give_types) { by read }
 
 namespace Native {
     // The entrance of the routine behind this code.
@@ -53,21 +109,11 @@ namespace Native {
 
     fn w → Ty { Ty::word(Width::w64) }
 
-    fn take_through → Entrance { through(piece_take::native, [w, w]) }
+    // One call of an entrance, and what comes back is the result.
+    theorem one_call(p: Program(), f: Routine, c: Code(f.ways, Table::of_list(f.params)), found: p(f) = Some(c), e: Entrance, none: p(Entrance::outside(e)) = None, no_call: native::given::Native::given(Entrance::outside(e)) = None, v: Vals(f.params), x: Left(f.ways), v': Vals(Entrance::params(e)), x': Left(ways_out(e.ways)), w: Vals(Cons(the_words, e.rest)), r: Left(e.ways), opens_: (D: Does()) → D(Entrance::inside(e), w, r) → Opens(D, Entrance::outside(e), v', x'), goes: (D: Does()) → D(Entrance::outside(e), v', x') → Goes(D, f.ways, Table::of_list(f.params), c)(start(f.params, v), x), runs: Returns(p)(Entrance::inside(e), w, r)): Returns(p)(f, v, x) { returns_right(p, f, c, found, v, x, goes(Returns(p), opened_returns(p, Entrance::outside(e), none, no_call, v', x', Entrance::inside(e), w, r, opens_, runs))) }
 
-    fn take_routine → Routine { Routine::mk(2000, space_take_types::native.routine.params, space_take_types::native.routine.ways) }
-
-    fn take_code → Code(take_routine.ways, Table::of_list(take_routine.params)) { Code::call(_, _, Entrance::outside(take_through), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), (Place::mk(2, Squash::mk(Refl())), (Place::mk(3, Squash::mk(Refl())), (Place::mk(4, Squash::mk(Refl())), ()))))), (In::here(Nil, _), ())) }
-
-    theorem take_inside(p: Program(), needs: LinkedCode(_, _, piece_take::native, p), ws: List<u64>, few: len(ws) < pow(2, 64), count, k: u64, region: Region(count), long: len(ws) = (512 * count).toNat()): Returns(p)(Entrance::inside(take_through), (ws, (count, (k, ()))), Inl((match (piece_take(ws, count, k, region, long)).fst {
-        None => false,
-        Some(_) => true
-    }, (match (piece_take(ws, count, k, region, long)).fst {
-        None => 0,
-        Some(b) => b
-    }, ((piece_take(ws, count, k, region, long)).snd, ()))))) { piece_take::native.right(p, needs.found, needs.needs)(ws, (few, ()), count, ((), ()), k, ((), ()), region, long) }
-
-    theorem take_opens(D: Does(), s: Space, start, n, count, k: u64, there: Space::Has(s, start, n), b: Bool, x: u64, ws: List<u64>, keeps: len(ws) = n.toNat(), h: D(Entrance::inside(take_through), (Space::part(s, start, n), (count, (k, ()))), Inl((b, (x, (ws, ())))))): Opens(D, Entrance::outside(take_through), (s, (start, (n, (count, (k, ()))))), Inl((b, (x, (Space::holding(s, start, ws), ()))))) { ⟨_, ThroughAs::mk(there, h, (keeps, ()), Refl())⟩ }
+    // What a program has to have for that: the routine, and no other routine with the name of its entrance.
+    fn Entered({ A: Sort }, { f: A }, n: NativeCode(A, f), rest: List<Ty>, p: Program()) → Sort { Pair<p(Entrance::outside(through(n, rest))) = None, LinkedCode(_, _, n, p)> }
 
     fn is_there(r: Option<u64>) → Bool {
         match r {
@@ -83,24 +129,376 @@ namespace Native {
         }
     }
 
-    theorem take_no_call: native::given::Native::given(Entrance::outside(take_through)) = None { Refl() }
+    theorem kept_long({ ws: List<u64> }, { n, count: u64 }, long: len(ws) = (512 * count).toNat(), is: n = 512 * count): len(ws) = n.toNat() { trans(_, _, _, long, cong(λ(n: u64) => n.toNat(), _, _, sym(_, _, is))) }
 
-    theorem take_goes(D: Does(), s: Space, at_, n, count, k: u64, b: Bool, x: u64, t: Space, h: D(Entrance::outside(take_through), (s, (at_, (n, (count, (k, ()))))), Inl((b, (x, (t, ())))))): Goes(D, take_routine.ways, Table::of_list(take_routine.params), take_code)(start(take_routine.params, (s, (at_, (n, (count, (k, ())))))), Inl((b, (x, (t, ()))))) { ⟨_, (h, Refl())⟩ }
+    fn space_word_routine → Routine { Routine::mk(2000, space_word_types::native.routine.params, space_word_types::native.routine.ways) }
 
-    theorem take_is(s: Space, at_, n, count, k: u64, region: Region(count), is: n = 512 * count, there: Space::Has(s, at_, n)): space_take(s, at_, n, count, k, region, is, there) = ((piece_take(Space::part(s, at_, n), count, k, region, whole_part(Space::part_len(s, at_, n, there), is))).fst, Space::holding(s, at_, (piece_take(Space::part(s, at_, n), count, k, region, whole_part(Space::part_len(s, at_, n, there), is))).snd)) { Refl() }
+    fn space_word_code → Code(space_word_routine.ways, Table::of_list(space_word_routine.params)) { Code::call(_, _, Entrance::outside(through(first_word::native, Nil)), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), (Place::mk(2, Squash::mk(Refl())), ()))), (In::here(Nil, _), ())) }
 
-    fn take_out(r: Pair<Option<u64>, Space>) → Left(take_routine.ways) { Inl((is_there(r.fst), (or_none(r.fst), (r.snd, ())))) }
-
-    theorem take_returns(p: Program(), none: p(Entrance::outside(take_through)) = None, needs: LinkedCode(_, _, piece_take::native, p), s: Space, at_, n, count, k: u64, region: Region(count), is: n = 512 * count, there: Space::Has(s, at_, n)): Returns(p)(Entrance::outside(take_through), (s, (at_, (n, (count, (k, ()))))), take_out(space_take(s, at_, n, count, k, region, is, there))) {
-        let ws := Space::part(s, at_, n);
-        let long := whole_part(Space::part_len(s, at_, n, there), is);
-        let got := piece_take(ws, count, k, region, long);
-        have keeps: len(got.snd) = n.toNat() := trans(_, _, _, piece_take_long(ws, count, k, region, long), cong(λ(n: u64) => n.toNat(), _, _, flip(is)));
-        let e := take_through;
-        have same_: Returns(p)(Entrance::outside(e), (s, (at_, (n, (count, (k, ()))))), Inl((is_there(got.fst), (or_none(got.fst), (Space::holding(s, at_, got.snd), ()))))) := opened_returns(p, Entrance::outside(e), none, take_no_call, _, _, Entrance::inside(e), (ws, (count, (k, ()))), Inl((is_there(got.fst), (or_none(got.fst), (got.snd, ())))), λ D h => take_opens(D, s, at_, n, count, k, there, is_there(got.fst), or_none(got.fst), got.snd, keeps, h), take_inside(p, needs, ws, in_part(there), count, k, region, long));
-        eq_subst_l(λ(r: Pair<Option<u64>, Space>) => Returns(p)(Entrance::outside(e), (s, (at_, (n, (count, (k, ()))))), take_out(r)), take_is(s, at_, n, count, k, region, is, there), same_)
+    fn space_word::native → Native(space_word) {
+        let e := through(first_word::native, Nil);
+        NativeCode::mk(space_word_routine, space_word_types::native.how, space_word_code, Entered(first_word::native, Nil), λ p found needs => λ s _ at_ _ n _ is there => {
+            let ws := Space::part(s, at_, n);
+            let part_long := Space::part_len(s, at_, n, there);
+            let long := one_word(part_long, is);
+            let x := first_word(ws, long);
+            one_call(p, space_word_routine, space_word_code, found, e, needs.fst, Refl(), (s, (at_, (n, ()))), _, (s, (at_, (n, ()))), Inl((x, ())), (ws, ()), Inl((x, ())), λ D h => ⟨_, ThroughAs::mk(there, h, (), Refl())⟩, λ D h => ⟨_, (h, Refl())⟩, first_word::native.right(p, needs.snd.found, needs.snd.needs)(ws, (in_part(there), ()), long))
+        })
     }
 
-    // The routine is this call.
-    fn space_take::native → Native(space_take) { NativeCode::mk(take_routine, space_take_types::native.how, take_code, λ p => Pair<p(Entrance::outside(take_through)) = None, LinkedCode(_, _, piece_take::native, p)>, λ p found needs => λ s _ at_ _ n _ count _ k _ region is there => returns_right(p, take_routine, take_code, found, _, _, take_goes(Returns(p), s, at_, n, count, k, _, _, _, take_returns(p, needs.fst, needs.snd, s, at_, n, count, k, region, is, there)))) }
+    fn space_set_routine → Routine { Routine::mk(2001, space_set_types::native.routine.params, space_set_types::native.routine.ways) }
+
+    fn space_set_code → Code(space_set_routine.ways, Table::of_list(space_set_routine.params)) { Code::call(_, _, Entrance::outside(through(set_first::native, [w])), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), (Place::mk(2, Squash::mk(Refl())), (Place::mk(3, Squash::mk(Refl())), ())))), (In::here(Nil, _), ())) }
+
+    fn space_set::native → Native(space_set) {
+        let e := through(set_first::native, [w]);
+        NativeCode::mk(space_set_routine, space_set_types::native.how, space_set_code, Entered(set_first::native, [w]), λ p found needs => λ s _ at_ _ n _ x _ is there => {
+            let ws := Space::part(s, at_, n);
+            let part_long := Space::part_len(s, at_, n, there);
+            let long := one_word(part_long, is);
+            let now := (set_first(ws, x, long)).snd;
+            have keeps: len(now) = n.toNat() := trans(_, _, _, length_replace(_, _, _), part_long);
+            one_call(p, space_set_routine, space_set_code, found, e, needs.fst, Refl(), (s, (at_, (n, (x, ())))), _, (s, (at_, (n, (x, ())))), Inl((Space::holding(s, at_, now), ())), (ws, (x, ())), Inl((now, ())), λ D h => ⟨_, ThroughAs::mk(there, h, (keeps, ()), Refl())⟩, λ D h => ⟨_, (h, Refl())⟩, set_first::native.right(p, needs.snd.found, needs.snd.needs)(ws, (in_part(there), ()), x, ((), ()), long))
+        })
+    }
+
+    fn space_new_routine → Routine { Routine::mk(2002, space_new_types::native.routine.params, space_new_types::native.routine.ways) }
+
+    fn space_new_code → Code(space_new_routine.ways, Table::of_list(space_new_routine.params)) { Code::call(_, _, Entrance::outside(through(piece_new::native, [w])), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), (Place::mk(2, Squash::mk(Refl())), (Place::mk(3, Squash::mk(Refl())), ())))), (In::here(Nil, _), ())) }
+
+    fn space_new::native → Native(space_new) {
+        let e := through(piece_new::native, [w]);
+        NativeCode::mk(space_new_routine, space_new_types::native.how, space_new_code, Entered(piece_new::native, [w]), λ p found needs => λ s _ at_ _ n _ count _ region is there => {
+            let ws := Space::part(s, at_, n);
+            let part_long := Space::part_len(s, at_, n, there);
+            let long := whole_part(part_long, is);
+            let now := (piece_new(ws, count, region, long)).snd;
+            have keeps: len(now) = n.toNat() := kept_long(piece_new_long(ws, count, region, long), is);
+            one_call(p, space_new_routine, space_new_code, found, e, needs.fst, Refl(), (s, (at_, (n, (count, ())))), _, (s, (at_, (n, (count, ())))), Inl((Space::holding(s, at_, now), ())), (ws, (count, ())), Inl((now, ())), λ D h => ⟨_, ThroughAs::mk(there, h, (keeps, ()), Refl())⟩, λ D h => ⟨_, (h, Refl())⟩, piece_new::native.right(p, needs.snd.found, needs.snd.needs)(ws, (in_part(there), ()), count, ((), ()), region, long))
+        })
+    }
+
+    fn space_take_routine → Routine { Routine::mk(2003, space_take_types::native.routine.params, space_take_types::native.routine.ways) }
+
+    fn space_take_code → Code(space_take_routine.ways, Table::of_list(space_take_routine.params)) { Code::call(_, _, Entrance::outside(through(piece_take::native, [w, w])), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), (Place::mk(2, Squash::mk(Refl())), (Place::mk(3, Squash::mk(Refl())), (Place::mk(4, Squash::mk(Refl())), ()))))), (In::here(Nil, _), ())) }
+
+    fn space_take::native → Native(space_take) {
+        let e := through(piece_take::native, [w, w]);
+        NativeCode::mk(space_take_routine, space_take_types::native.how, space_take_code, Entered(piece_take::native, [w, w]), λ p found needs => λ s _ at_ _ n _ count _ k _ region is there => {
+            let ws := Space::part(s, at_, n);
+            let part_long := Space::part_len(s, at_, n, there);
+            let long := whole_part(part_long, is);
+            let got := piece_take(ws, count, k, region, long);
+            have keeps: len(got.snd) = n.toNat() := kept_long(piece_take_long(ws, count, k, region, long), is);
+            one_call(p, space_take_routine, space_take_code, found, e, needs.fst, Refl(), (s, (at_, (n, (count, (k, ()))))), _, (s, (at_, (n, (count, (k, ()))))), Inl((is_there(got.fst), (or_none(got.fst), (Space::holding(s, at_, got.snd), ())))), (ws, (count, (k, ()))), Inl((is_there(got.fst), (or_none(got.fst), (got.snd, ())))), λ D h => ⟨_, ThroughAs::mk(there, h, (keeps, ()), Refl())⟩, λ D h => ⟨_, (h, Refl())⟩, piece_take::native.right(p, needs.snd.found, needs.snd.needs)(ws, (in_part(there), ()), count, ((), ()), k, ((), ()), region, long))
+        })
+    }
+
+    fn space_give_routine → Routine { Routine::mk(2004, space_give_types::native.routine.params, space_give_types::native.routine.ways) }
+
+    fn space_give_code → Code(space_give_routine.ways, Table::of_list(space_give_routine.params)) { Code::call(_, _, Entrance::outside(through(piece_give::native, [w, w, w])), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), (Place::mk(2, Squash::mk(Refl())), (Place::mk(3, Squash::mk(Refl())), (Place::mk(4, Squash::mk(Refl())), (Place::mk(5, Squash::mk(Refl())), ())))))), (In::here(Nil, _), ())) }
+
+    fn space_give::native → Native(space_give) {
+        let e := through(piece_give::native, [w, w, w]);
+        NativeCode::mk(space_give_routine, space_give_types::native.how, space_give_code, Entered(piece_give::native, [w, w, w]), λ p found needs => λ s _ at_ _ n _ count _ b _ k _ region is there => {
+            let ws := Space::part(s, at_, n);
+            let part_long := Space::part_len(s, at_, n, there);
+            let long := whole_part(part_long, is);
+            let now := (piece_give(ws, count, b, k, region, long)).snd;
+            have keeps: len(now) = n.toNat() := kept_long(piece_give_long(ws, count, b, k, region, long), is);
+            one_call(p, space_give_routine, space_give_code, found, e, needs.fst, Refl(), (s, (at_, (n, (count, (b, (k, ())))))), _, (s, (at_, (n, (count, (b, (k, ())))))), Inl((Space::holding(s, at_, now), ())), (ws, (count, (b, (k, ())))), Inl((now, ())), λ D h => ⟨_, ThroughAs::mk(there, h, (keeps, ()), Refl())⟩, λ D h => ⟨_, (h, Refl())⟩, piece_give::native.right(p, needs.snd.found, needs.snd.needs)(ws, (in_part(there), ()), count, ((), ()), b, ((), ()), k, ((), ()), region, long))
+        })
+    }
 }
+
+register native Native::space_word::native;
+
+register native Native::space_set::native;
+
+register native Native::space_new::native;
+
+register native Native::space_take::native;
+
+register native Native::space_give::native;
+
+// # The request to Linux
+fn space_ask(s: &mut Space, start, size: u64, next: Native::comes_next(s, start, size) = true) → u64 {
+    let got := Thing::ask(s.linux, Linux::Request::memory(start, size.toNat()));
+    s := Native::after_answer(s, start, size, got.fst, got.snd);
+    got.fst.word
+}
+
+fn space_ask_types(s: &mut Space, start, size: u64, next: Native::comes_next(s, start, size) = true) → u64 { 0 }
+
+fn space_ask_types::native → Native(space_ask_types) { by read }
+
+namespace Native {
+    fn asks_more → Given { Given::asks(LinuxCall::more) }
+
+    fn space_ask_routine → Routine { Routine::mk(2005, space_ask_types::native.routine.params, space_ask_types::native.routine.ways) }
+
+    fn space_ask_code → Code(space_ask_routine.ways, Table::of_list(space_ask_routine.params)) { Code::call(_, _, Given::routine(asks_more), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), (Place::mk(2, Squash::mk(Refl())), ()))), (In::here(Nil, _), ())) }
+
+    // The program may ask this, so there is an answer.
+    theorem may_ask_more(s: Space, start, size: u64, next: comes_next(s, start, size) = true): Given::does(asks_more)((s, (start, (size, ())))) = Some(Inl(((space_ask(s, start, size, next)).fst, ((space_ask(s, start, size, next)).snd, ())))) {
+        cong(λ(b: Bool) => match b {
+            true => Some(Inl(((space_ask(s, start, size, next)).fst, ((space_ask(s, start, size, next)).snd, ())))),
+            false => None
+        }, _, _, next)
+    }
+
+    fn space_ask::native → Native(space_ask) { NativeCode::mk(space_ask_routine, space_ask_types::native.how, space_ask_code, λ p => Leaves(p, asks_more), λ p found left => λ s _ start _ size _ next => returns_right(p, space_ask_routine, space_ask_code, found, (s, (start, (size, ()))), _, ⟨_, (given_returns(asks_more, p, left, (s, (start, (size, ()))), _, may_ask_more(s, start, size, next)), Refl())⟩)) }
+}
+
+register native Native::space_ask::native;
+
+// # The memory gets longer
+theorem next_start(long: u64, { all: Nat }, known: long.toNat() = all, small: long.toNat() <= Space::most): (Space::address(long)).toNat() = Space::first.toNat() + 8 * all {
+    rw(Space::address);
+    have low: long.toNat() <= 0x400_0000_0000 := small;
+    have first: Space::first.toNat() = 0x10_0000_0000 := Refl();
+    by omega
+}
+
+theorem next_words(count: u64, few: count <= most_pages): div((4096 * count).toNat(), 8) = (512 * count).toNat() ∧ (4096 * count).toNat() = 8 * div((4096 * count).toNat(), 8) {
+    have low: count.toNat() <= 0x2_0000_0000 := few;
+    ⟨by omega, by omega⟩
+}
+
+theorem next_room(count, long: u64, few: count <= most_pages, low: 512 * count <= most_words - long, small: long.toNat() <= Space::most): long.toNat() + (512 * count).toNat() <= Space::most { by omega }
+
+theorem comes_behind(h: Growing, count: u64, few: count <= most_pages, low: 512 * count <= most_words - h.long): Native::comes_next(h.space, Space::address(h.long), 4096 * count) = true {
+    let words := next_words(count, few);
+    have start := next_start(h.long, h.known, h.small);
+    have room: len(h.space.words) + div((4096 * count).toNat(), 8) <= Space::most := eq_subst_l(λ(n: Nat) => len(h.space.words) + n <= Space::most, words.left, eq_subst_r(λ(n: Nat) => n + (512 * count).toNat() <= Space::most, h.known, next_room(count, h.long, few, low, h.small)));
+    Bool::and_true_of(_, _, eq_subst_l(λ(n: Nat) => same(n, Space::first.toNat() + 8 * len(h.space.words)) = true, start, same_self(_)), Bool::and_true_of(_, _, eq_subst_r(λ(n: Nat) => same((4096 * count).toNat(), n) = true, words.right, same_self(_)), leb_true(_, _, room)))
+}
+
+// Both proofs in it say how long it is, and there is one proof of each.
+theorem same_growing(s, t: Space, same: s = t, long: u64, k: long.toNat() = len(s.words), m: long.toNat() <= Space::most, k': long.toNat() = len(t.words), m': long.toNat() <= Space::most): Growing::mk(s, long, k, m) = Growing::mk(t, long, k', m') { J(λ(t: Space) _ => ∀ k': long.toNat() = len(t.words), Growing::mk(s, long, k, m) = Growing::mk(t, long, k', m'), λ k' => trans(_, _, _, cong(λ(k: long.toNat() = len(s.words)) => Growing::mk(s, long, k, m), _, _, Nat::eq_unique(k, k')), cong(λ(m: long.toNat() <= Space::most) => Growing::mk(s, long, k', m), _, _, le_unique(_, _, m, m'))), same)(k') }
+
+struct Longer(h: Growing, count: u64, space: Space) {
+    known: (h.long + 512 * count).toNat() = len(space.words),
+    small: (h.long + 512 * count).toNat() <= Space::most
+}
+
+theorem longer_now(h: Growing, count: u64, few: count <= most_pages, low: 512 * count <= most_words - h.long, space: Space, new: List<u64>, is: space.words = append(h.space.words, new), size: len(new) = (512 * count).toNat()): Longer(h, count, space) { Longer::mk(grown_long(h.known, (longer(h.small, few, low)).left, ⟨new, is, size⟩), (longer(h.small, few, low)).right) }
+
+// What Linux gave has the length that was asked for.
+theorem asked_words(h: Growing, count: u64, few: count <= most_pages, low: 512 * count <= most_words - h.long, yes: (space_ask(h.space, Space::address(h.long), 4096 * count, comes_behind(h, count, few, low))).fst = Space::address(h.long)): Longer(h, count, (space_ask(h.space, Space::address(h.long), 4096 * count, comes_behind(h, count, few, low))).snd) {
+    let start := Space::address(h.long);
+    let a := (Thing::ask(h.space.linux, Linux::Request::memory(start, (4096 * count).toNat()))).fst;
+    let new := words_of(a.bytes, div((4096 * count).toNat(), 8));
+    have said: a.word = start := yes;
+    have equal: BitVec::eq_bit(a.word, start) = true := eq_subst_l(λ(x: u64) => BitVec::eq_bit(x, start) = true, said, same_self(start.toNat()));
+    have is: ((space_ask(h.space, start, 4096 * count, comes_behind(h, count, few, low))).snd).words = append(h.space.words, new) := cong(λ(b: Bool) => match b {
+        true => append(h.space.words, new),
+        false => h.space.words
+    }, _, _, equal);
+    longer_now(h, count, few, low, _, new, is, trans(_, _, _, words_of_len(a.bytes, _), (next_words(count, few)).left))
+}
+
+theorem not_same_word(a, b: u64, no: ¬(a = b)): BitVec::eq_bit(a, b) = false {
+    match is: BitVec::eq_bit(a, b) {
+        true => false_elim(no(BitVec::eq_of_eq_bit(64, a, b, is))),
+        false => Refl()
+    }
+}
+
+// Linux said no, so nothing has changed.
+theorem not_longer(h: Growing, count: u64, few: count <= most_pages, low: 512 * count <= most_words - h.long, no: ¬((space_ask(h.space, Space::address(h.long), 4096 * count, comes_behind(h, count, few, low))).fst = Space::address(h.long))): h.long.toNat() = len(((space_ask(h.space, Space::address(h.long), 4096 * count, comes_behind(h, count, few, low))).snd).words) {
+    let start := Space::address(h.long);
+    let a := (Thing::ask(h.space.linux, Linux::Request::memory(start, (4096 * count).toNat()))).fst;
+    let new := words_of(a.bytes, div((4096 * count).toNat(), 8));
+    have is: ((space_ask(h.space, start, 4096 * count, comes_behind(h, count, few, low))).snd).words = h.space.words := cong(λ(b: Bool) => match b {
+        true => append(h.space.words, new),
+        false => h.space.words
+    }, _, _, not_same_word(a.word, start, no));
+    trans(_, _, _, h.known, cong(λ(ws: List<u64>) => len(ws), _, _, sym(_, _, is)))
+}
+
+fn growing_grow(h: &mut Growing, count: u64, few: count <= most_pages, low: 512 * count <= most_words - h.long) → Bool {
+    let got := space_ask(h.space, Space::address(h.long), 4096 * count, comes_behind(h, count, few, low));
+    if yes: got.fst = Space::address(h.long) {
+        let now := asked_words(h, count, few, low, yes);
+        h := Growing::mk(got.snd, h.long + 512 * count, now.known, now.small);
+        true
+    } else {
+        h := Growing::mk(got.snd, h.long, not_longer(h, count, few, low, yes), h.small);
+        false
+    }
+}
+
+fn growing_grow::native → Native(growing_grow) { by read }
+
+// # That is what `grow` does
+theorem grown_yes(h: Growing, count: u64, few: count <= most_pages, low: 512 * count <= most_words - h.long, r: Bool, space: Space, says: Gives(h.space, h.long, count, r, space), is: r = true, t: Space, same: space = t, now: Longer(h, count, t)): Growing::grown(h, count, few, low, r, space, says) = (true, Growing::mk(t, h.long + 512 * count, now.known, now.small)) {
+    match r generalizing (says, is) {
+        true => cong(λ(g: Growing) => (true, g), _, _, same_growing(space, t, same, h.long + 512 * count, _, _, now.known, now.small)),
+        false => impossible_ft(is)
+    }
+}
+
+theorem grown_no(h: Growing, count: u64, few: count <= most_pages, low: 512 * count <= most_words - h.long, r: Bool, space: Space, says: Gives(h.space, h.long, count, r, space), is: r = false, t: Space, same: space = t, known: h.long.toNat() = len(t.words)): Growing::grown(h, count, few, low, r, space, says) = (false, Growing::mk(t, h.long, known, h.small)) {
+    match r generalizing (says, is) {
+        true => impossible_tf(is),
+        false => cong(λ(g: Growing) => (false, g), _, _, same_growing(space, t, same, h.long, _, _, known, h.small))
+    }
+}
+
+// Both ask the same, and make the same of the answer.
+theorem same_request(s: Space, at, pages: u64, few: pages <= most_pages, next: Native::comes_next(s, Space::address(at), 4096 * pages) = true, yes: (space_ask(s, Space::address(at), 4096 * pages, next)).fst = Space::address(at)): Space::grow(s, at, pages) = (true, (space_ask(s, Space::address(at), 4096 * pages, next)).snd) {
+    let a := (Thing::ask(s.linux, Space::request(at, pages))).fst;
+    have said: a.word = Space::address(at) := yes;
+    have equal: BitVec::eq_bit(a.word, Space::address(at)) = true := eq_subst_l(λ(x: u64) => BitVec::eq_bit(x, Space::address(at)) = true, said, same_self((Space::address(at)).toNat()));
+    let linux := (Thing::ask(s.linux, Space::request(at, pages))).snd;
+    let long := div((4096 * pages).toNat(), 8);
+    have after: Space { words: append(s.words, words_of(a.bytes, (512 * pages).toNat())), linux: linux } = (space_ask(s, Space::address(at), 4096 * pages, next)).snd := trans(_, _, _, cong(λ(n: Nat) => Space { words: append(s.words, words_of(a.bytes, n)), linux: linux }, _, _, sym(_, _, (next_words(pages, few)).left)), cong(λ(b: Bool) => Space { words: match b {
+        true => append(s.words, words_of(a.bytes, long)),
+        false => s.words
+    }, linux: linux }, _, _, sym(_, _, equal)));
+    rw(Space::grow);
+    if said: ((Thing::ask(s.linux, Space::request(at, pages))).fst).word = Space::address(at) { cong(λ(t: Space) => (true, t), _, _, after) } else { false_elim(said(yes)) }
+}
+
+theorem same_no(s: Space, at, pages: u64, few: pages <= most_pages, next: Native::comes_next(s, Space::address(at), 4096 * pages) = true, no: ¬((space_ask(s, Space::address(at), 4096 * pages, next)).fst = Space::address(at))): Space::grow(s, at, pages) = (false, (space_ask(s, Space::address(at), 4096 * pages, next)).snd) {
+    let a := (Thing::ask(s.linux, Space::request(at, pages))).fst;
+    have said: ¬(a.word = Space::address(at)) := no;
+    let linux := (Thing::ask(s.linux, Space::request(at, pages))).snd;
+    let long := div((4096 * pages).toNat(), 8);
+    have after: Space { words: s.words, linux: linux } = (space_ask(s, Space::address(at), 4096 * pages, next)).snd := cong(λ(b: Bool) => Space { words: match b {
+        true => append(s.words, words_of(a.bytes, long)),
+        false => s.words
+    }, linux: linux }, _, _, sym(_, _, not_same_word(a.word, Space::address(at), said)));
+    rw(Space::grow);
+    if said: ((Thing::ask(s.linux, Space::request(at, pages))).fst).word = Space::address(at) { false_elim(no(said)) } else { cong(λ(t: Space) => (false, t), _, _, after) }
+}
+
+theorem calls_grow(h: Growing, count: u64, few: count <= most_pages, low: 512 * count <= most_words - h.long): Growing::grow(h, count, few, low) = growing_grow(h, count, few, low) {
+    let next := comes_behind(h, count, few, low);
+    rw(growing_grow);
+    if yes: (space_ask(h.space, Space::address(h.long), 4096 * count, next)).fst = Space::address(h.long) {
+        have is := same_request(h.space, h.long, count, few, next, yes);
+        grown_yes(h, count, few, low, _, _, _, cong(λ(p: Pair<Bool, Space>) => p.fst, _, _, is), _, cong(λ(p: Pair<Bool, Space>) => p.snd, _, _, is), asked_words(h, count, few, low, _))
+    } else {
+        have is := same_no(h.space, h.long, count, few, next, yes);
+        grown_no(h, count, few, low, _, _, _, cong(λ(p: Pair<Bool, Space>) => p.fst, _, _, is), _, cong(λ(p: Pair<Bool, Space>) => p.snd, _, _, is), not_longer(h, count, few, low, _))
+    }
+}
+
+register native growing_grow::native;
+
+register native calls_grow;
+
+// # The memory that grows
+fn growing_at(h: Growing, i: u64) → u64 {
+    if low: i < h.long { space_word(h.space, i, 1, Refl(), h.one_there(low)) } else { 0 }
+}
+
+fn growing_at::native → Native(growing_at) { by read }
+
+theorem calls_at(h: Growing, i: u64): Growing::at(h, i) = growing_at(h, i) { Refl() }
+
+register native growing_at::native;
+
+register native calls_at;
+
+// The same with another memory of the same length.
+fn growing_with(h: Growing, space: Space, long: len(space.words) = len(h.space.words)) → Growing { Growing::mk(space, h.long, trans(_, _, _, h.known, sym(_, _, long)), h.small) }
+
+fn growing_put(h: &mut Growing, i, x: u64) {
+    if low: i < h.long {
+        h := growing_with(h, space_set(h.space, i, 1, x, Refl(), h.has(last_word(low))), Space::on_long(h.space, i, 1, h.has(last_word(low)), λ ws long => set_first(ws, x, long), λ ws long => set_first_long(ws, x, long)));
+    }
+}
+
+fn growing_put::native → Native(growing_put) { by read }
+
+theorem calls_put(h: Growing, i, x: u64): Growing::put(h, i, x) = growing_put(h, i, x) { Refl() }
+
+register native growing_put::native;
+
+register native calls_put;
+
+// # Pieces
+fn growing_on_piece(h: &mut Growing, start, count, n: u64, p: PieceThere(start, count, h.long)) → Option<u64> {
+    let done := space_take(h.space, start, 512 * count, count, n, p.region, Refl(), h.has(p.there));
+    h := growing_with(h, done.snd, Space::on_long(h.space, start, 512 * count, h.has(p.there), λ ws long => piece_take(ws, count, n, p.region, long), λ ws long => piece_take_long(ws, count, n, p.region, long)));
+    done.fst
+}
+
+theorem calls_on_piece(h: Growing, start, count, n: u64, p: PieceThere(start, count, h.long)): Growing::on_piece(h, start, count, n, p) = growing_on_piece(h, start, count, n, p) { Refl() }
+
+register native calls_on_piece;
+
+fn growing_give_piece(h: &mut Growing, start, count, b, n: u64, p: PieceThere(start, count, h.long)) { h := growing_with(h, space_give(h.space, start, 512 * count, count, b, n, p.region, Refl(), h.has(p.there)), Space::on_long(h.space, start, 512 * count, h.has(p.there), λ ws long => piece_give(ws, count, b, n, p.region, long), λ ws long => piece_give_long(ws, count, b, n, p.region, long))); }
+
+theorem calls_give_piece(h: Growing, start, count, b, n: u64, p: PieceThere(start, count, h.long)): Growing::give_piece(h, start, count, b, n, p) = growing_give_piece(h, start, count, b, n, p) { Refl() }
+
+register native calls_give_piece;
+
+fn growing_new_piece(h: &mut Growing, start, count: u64, p: PieceThere(start, count, h.long)) { h := growing_with(h, space_new(h.space, start, 512 * count, count, p.region, Refl(), h.has(p.there)), Space::on_long(h.space, start, 512 * count, h.has(p.there), λ ws long => piece_new(ws, count, p.region, long), λ ws long => piece_new_long(ws, count, p.region, long))); }
+
+theorem calls_new_piece(h: Growing, start, count: u64, p: PieceThere(start, count, h.long)): Growing::new_piece(h, start, count, p) = growing_new_piece(h, start, count, p) { Refl() }
+
+register native calls_new_piece;
+
+fn growing_take_in(h: &mut Growing, j, n: u64) → Option<u64> { h.take_in(j, n) }
+
+fn growing_take_in::native → Native(growing_take_in) { by read }
+
+register native growing_take_in::native;
+
+theorem calls_take_in(h: Growing, j, n: u64): Growing::take_in(h, j, n) = growing_take_in(h, j, n) { Refl() }
+
+register native calls_take_in;
+
+fn growing_take_any(h: &mut Growing, n: u64) → Option<u64> { h.take_any(n) }
+
+fn growing_take_any::native → Native(growing_take_any) { by read }
+
+fn growing_give(h: &mut Growing, b, n: u64) { h.give(b, n); }
+
+fn growing_give::native → Native(growing_give) { by read }
+
+register native growing_take_any::native;
+
+theorem calls_take_any(h: Growing, n: u64): Growing::take_any(h, n) = growing_take_any(h, n) { Refl() }
+
+register native calls_take_any;
+
+register native growing_give::native;
+
+theorem calls_growing_give(h: Growing, b, n: u64): Growing::give(h, b, n) = growing_give(h, b, n) { Refl() }
+
+register native calls_growing_give;
+
+fn growing_add(h: &mut Growing, count: u64) → Bool { h.add(count) }
+
+fn growing_add::native → Native(growing_add) { by read }
+
+register native growing_add::native;
+
+theorem calls_add(h: Growing, count: u64): Growing::add(h, count) = growing_add(h, count) { Refl() }
+
+register native calls_add;
+
+fn growing_take_new(h: &mut Growing, n, tries: u64) → Option<u64> { h.take_new(n, tries) }
+
+fn growing_take_new::native → Native(growing_take_new) { by read }
+
+register native growing_take_new::native;
+
+theorem calls_take_new(h: Growing, n, tries: u64): Growing::take_new(h, n, tries) = growing_take_new(h, n, tries) { Refl() }
+
+register native calls_take_new;
+
+fn growing_take(h: &mut Growing, n: u64) → Option<u64> { h.take(n) }
+
+fn growing_take::native → Native(growing_take) { by read }
+
+register native growing_take::native;
+
+theorem calls_growing_take(h: Growing, n: u64): Growing::take(h, n) = growing_take(h, n) { Refl() }
+
+register native calls_growing_take;
