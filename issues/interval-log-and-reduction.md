@@ -4,20 +4,37 @@ status: open
 labels: [reals, intervals, float, lost-in-cutover]
 area: mathematics
 created: 2026-10-27
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 Someone who needs `exp(1) < 3` or `log 2 > 0.69` in a proof wants to write one word and
-have the number computed. The previous library had `by intervals()` for it. Today it can be
-done by hand, and this checks:
+have the number computed. That works now:
 
+```heather
+import std::analysis::functions;
+
+theorem e: exp<CReal>(1) < 3 { approx::lt(Refl()) }
+theorem log_two: 69 / 100 < log<CReal>(2) { approx::lt(Refl()) }
 ```
-import std::float::elementary::real;
-theorem e_lt_3(): cLt(exp_rat(rone()), ofRat(ofInt(OfNat(3)))) {
-    enclosed_lt_of_search(exp_rat_enclosed(interval_mul, checked_mul, rone()),
-        real_enclosed(ofRat(ofInt(OfNat(3)))), 8, 16, 3, Refl())
-}
-```
+
+`approx(x, n)` ([approx.hthr](../lib/std/analysis/functions/approx.hthr)) finds a rational number
+within `1/2^n` of `x` from what `x` is made of: rational numbers, `+ - * /`, `exp`, `log`,
+`sin`, `cos`, `sqrt`, `pi`, `power`, `max` and `cabs`. Each has its theorem. `approx::lt`
+takes more and more places until the numbers are apart. This is without the tactic and the
+interval arithmetic of the previous library, whose list is below.
+
+How far it gets in one proof by `Refl()`:
+
+| Number | Binary places |
+| --- | --- |
+| `exp(1)`, `pi`, `sqrt(2)` | 1000 |
+| `log(3)` | 1000, if the proof of `0 < 3` has a name ([[default-argument-open-while-proving]]) |
+| `log(1000)` | 300 |
+| `exp(20)`, `sin(20)`, `exp(exp(exp(1)))` | 50 |
+| `exp(100)`, `sin(100)` | not 100. The argument should be reduced first, see below |
+
+What is missing for daily use: `<=` where both sides are equal, a relation with a variable in
+an interval, and a tactic that finds the inequality to compute inside a larger goal.
 
 ## What the previous library had and today's doesn't
 
@@ -37,10 +54,9 @@ theorem e_lt_3(): cLt(exp_rat(rone()), ofRat(ofInt(OfNat(3)))) {
 
 ## Never written
 
-- **`log` in the tactic.**
 - **Reduce the argument of `exp`:** `exp(a) = exp(a / 2^k)^(2^k)`. The series starts to
   converge only after `2·|a|` terms, and `exp(100)` has terms near `2^80`.
-- **Reduce `sin` and `cos` by multiples of π/2**, with an enclosure of π from Machin's
-  formula.
+- **Reduce `sin` and `cos` by multiples of `pi / 2`.** `pi` has digits, and `sin::period` is
+  proved.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/interval-log-and-reduction.md`.
