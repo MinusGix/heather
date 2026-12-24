@@ -495,6 +495,14 @@ namespace Native {
                 }
             }
 
+            // Any operation.
+            fn set_out(C: Heap_code, o: Native::Op, n: Nat, ns: List<Nat>, ls: List<Label>, mine: List<Lent>, now: Now, more: Now → Out) → Out {
+                match o {
+                    owning(o) => on_block(C, o, n, ns, ls, mine, now, more),
+                    _ => ordinary(o, n, ns, now, more)
+                }
+            }
+
             // ## Calls
             // The ways that a routine returns, each with a block of its own around the call. Those that are put around
             // later are further out, and so `up` gets smaller.
@@ -546,11 +554,7 @@ namespace Native {
                     },
                     set(_, ts, o, xs, _) with (rest) => |ls, now| {
                         let now = at_value(ts.size, now);
-                        let ns = number_in(native::op::Native::takes(o), xs);
-                        match o {
-                            owning(o) => on_block(C, o, ts.size, ns, ls, mine, now, rest(ls)),
-                            _ => ordinary(o, ts.size, ns, now, rest(ls))
-                        }
+                        set_out(C, o, ts.size, number_in(native::op::Native::takes(o), xs), ls, mine, now, rest(ls))
                     },
                     branch(_, ts, c, _, _) with (yes, no) => |ls, now| with_found(find_one(at_value(ts.size, now), c.n), |ns| both(yes(ls, now), no(ls, now), Raw::branch(Places::at_or(ns, 0)(0)))),
                     block(outs, ts, us, first_, _) with (first, then) => |ls, now| {

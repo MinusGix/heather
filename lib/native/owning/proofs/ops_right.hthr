@@ -1,0 +1,222 @@
+// Operations that have nothing to do with blocks, and what every operation has in common.
+import std::core;
+import std::core::bool::{ impossible_tf };
+import std::num::nat;
+import std::word;
+import std::data::list::list;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::program;
+import native::outside;
+import native::owning::op;
+import native::owning::written;
+import native::owning::memory;
+import native::owning::memory_says;
+import self::one_block;
+import self::raw_runs;
+import self::ends;
+import self::in_step;
+import self::five_in_step;
+import self::giving_back;
+import self::labels;
+import self::handing_on;
+import self::leaving;
+import self::coming;
+import self::arriving;
+import self::asks_right;
+import self::control_says;
+import self::five_ends;
+import self::control_right;
+import self::loops_right;
+
+namespace Native {
+    namespace Owning {
+        namespace InHeap {
+            // # Types without blocks and things
+            fn none_once(us: List<Ty>) → Bool {
+                match us {
+                    Nil => true,
+                    Cons(u, _) with (ih) => Bool::and(Bool::not(used_once(u)), ih)
+                }
+            }
+
+            fn is_block_op(o: Native::Op) → Bool {
+                match o {
+                    owning(o) => match o {
+                        take_block(_) => true,
+                        write_block(_) => true,
+                        read_block(_) => true,
+                        size_of_block(_) => true,
+                        part_of_block(_) => true,
+                        _ => false
+                    },
+                    _ => false
+                }
+            }
+
+            theorem ref_plain(r: Bool): used_once(ref_ty(r)) == false { match r { true => Refl(), false => Refl() } }
+
+            theorem none_cons(u: Ty, us: List<Ty>, one: used_once(u) == false, more: none_once(us) == true): none_once(Cons(u, us)) == true { mapped(|b: Bool| Bool::and(Bool::not(b), none_once(us)), one).trans(more) }
+
+            theorem cell_plain(c: Cell): used_once(cell_ty(c)) == false {
+                match c {
+                    word(_) => Refl(),
+                    ref(r) => ref_plain(r)
+                }
+            }
+
+            theorem read_plain(r: Bool, c: Cell): used_once(read_ty(r, c)) == false {
+                match c {
+                    word(_) => Refl(),
+                    ref(q) => ref_plain(Bool::or(r, q))
+                }
+            }
+
+            theorem hows_plain(ways: List<How>): none_once(map(ways, how_ty)) == true {
+                match ways {
+                    Nil => Refl(),
+                    Cons(h, _) with (ih) => none_cons(how_ty(h), _, ref_plain(is_look(h)), ih)
+                }
+            }
+
+            theorem op_plain(o: Native::Op): is_block_op(o) == false → Pair<none_once(native::op::Native::takes(o)) == true, used_once(native::op::Native::gives(o)) == false> {
+                match o {
+                    owning(o) => match o {
+                        nowhere(r) => |_| (Refl(), ref_plain(r)),
+                        filled(r) => |_| (none_cons(_, _, ref_plain(r), Refl()), Refl()),
+                        share => |_| (Refl(), Refl()),
+                        full(r) => |_| (none_cons(_, _, ref_plain(r), Refl()), Refl()),
+                        step(r, _, _, _, _) => |_| (none_cons(_, _, ref_plain(r), Refl()), ref_plain(r)),
+                        get(r, c) => |_| (none_cons(_, _, ref_plain(r), Refl()), read_plain(r, c)),
+                        put(c) => |_| (none_cons(_, _, Refl(), none_cons(_, _, cell_plain(c), Refl())), Refl()),
+                        swap => |_| (Refl(), Refl()),
+                        surely_apart(a, b) => |_| (none_cons(_, _, ref_plain(a), none_cons(_, _, ref_plain(b), Refl())), Refl()),
+                        lend(ways) => |_| (none_cons(_, _, Refl(), hows_plain(ways)), Refl()),
+                        named(r, _) => |_| (none_cons(_, _, ref_plain(r), Refl()), ref_plain(r)),
+                        into(r, ways) => |_| (none_cons(_, _, ref_plain(r), hows_plain(ways)), ref_plain(r)),
+                        take_back(ways) => |_| (none_cons(_, _, Refl(), none_cons(_, _, Refl(), hows_plain(ways))), Refl()),
+                        out_of(r, ways) => |_| (none_cons(_, _, ref_plain(r), hows_plain(ways)), ref_plain(r)),
+                        _ => |no| impossible_tf(no)
+                    },
+                    lanes(n, o) => match o { _ => |_| (Refl(), Refl()) },
+                    _ => |_| (Refl(), Refl())
+                }
+            }
+
+            theorem not_block(u: Ty): used_once(u) == false → is_block(u) == false {
+                match u {
+                    thing(_) => |no| impossible_tf(no),
+                    _ => |is| is
+                }
+            }
+
+            theorem not_thing(x: Value, k: Lent): used_once(x.ty) == false → thing_in(x, k) == None {
+                match x {
+                    mk(u, x) => match u generalizing (x) {
+                        thing(_) => |no| impossible_tf(no),
+                        _ => |_| Refl()
+                    }
+                }
+            }
+
+            // Without blocks both codes have the same values.
+            theorem kept_same({ bs: Contents() }, { zs, new: List<Value> }, { blocks: List<Option<Nat>> }, k: Kept(bs, zs, new, blocks)): none_once(types(zs)) == true → new == zs {
+                match k {
+                    none => |_| Refl(),
+                    same_value(z, old, _, _, _, _) with (ih) => |is| mapped(|zs: List<Value>| Cons(z, zs), ih((and_both(Bool::not(used_once(z.ty)), none_once(types(old)), is)).snd)),
+                    block(_, _, _, _, _, _, _, _, _, _) => |no| impossible_tf(no.symm),
+                    no_places(_, _, _, _, _) => |no| impossible_tf(no.symm)
+                }
+            }
+
+            // # What comes after an operation
+            // `o` was allowed for `v`, and the new code is in step again, with the result. Then the rest gets on, and what is due there
+            // is due here.
+            theorem after_op<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), o: Native::Op, xs: Native::Places(ts, native::op::Native::takes(o)), rest: Code(outs, Table::push(ts, native::op::Native::gives(o))), b: Right_for(A, outs, Table::push(ts, native::op::Native::gives(o)), rest),
+                ls: List<Label>, long: len(ls) == len(outs), now: Now, e: Env(ts), t: Table<Value>, m: X, s: In_step(C, A.K.is_, A.was, A.given, now, e.vals, t, m), fits: Labels_fit(ls, e.vals, t), gets: Gets_there(outs, Native::Goes(A.does_, outs, ts, Code::set(outs, ts, o, xs, rest))(e), Asks(A.does_, A.asks, outs, ts, Code::set(outs, ts, o, xs, rest))(e)),
+                fine: native::op::Native::Fine(o)(Native::read(native::op::Native::takes(o), e)(xs)), few: (n: Nat) → asks_here(o)(Native::read(native::op::Native::takes(o), e)(xs))(n) → n < pow(2, 64),
+                next: Now, d: Raw, went: place(C, A.plans, A.mine, outs, Table::push(ts, native::op::Native::gives(o)), rest)(ls, next) == Out::ok(d), u: Table<Value>, m2: X, g: Grows(t, u), s2: In_step(C, A.K.is_, A.was, A.given, next, Table::push(e.vals, Value::mk(native::op::Native::gives(o), native::op::Native::compute(o)(Native::read(native::op::Native::takes(o), e)(xs)))), u, m2), stayed: Stayed(now, next, s.who, s2.who, s.bs, s2.bs, e.vals.size)):
+                Ends(D, d, u, Good_end(A, now, t, s.who, s.bs, ls, outs, Native::Goes(A.does_, outs, ts, Code::set(outs, ts, o, xs, rest))(e), Asks(A.does_, A.asks, outs, ts, Code::set(outs, ts, o, xs, rest))(e))) {
+                let v = Native::read(native::op::Native::takes(o), e)(xs);
+                let e2 = Native::push(e, native::op::Native::compute(o)(v));
+                have gets2: Gets_there(outs, Native::Goes(A.does_, outs, Table::push(ts, native::op::Native::gives(o)), rest)(e2), Asks(A.does_, A.asks, outs, Table::push(ts, native::op::Native::gives(o)), rest)(e2)) = match gets {
+                    Inl(left) => Inl(⟨left.witness, left.proof.snd⟩),
+                    Inr(out) => match out.proof.proof.snd {
+                        Inl(here) => false_elim(not_both(_, few(_, here.fst), out.proof.proof.fst)),
+                        Inr(later) => Inr(⟨out.witness, ⟨out.proof.witness, (out.proof.proof.fst, later.snd)⟩⟩)
+                    }
+                };
+                let run = b(ls, long, next, d, went, e2, u, m2, s2, labels_later(fits, more_all([Value::mk(native::op::Native::gives(o), native::op::Native::compute(o)(v))], e.vals), g), gets2);
+                ends_as(run, |k, ys, good| good_back(g, fits, stayed, k, ys, good_as(|r, h| (fine, h), |n, w, h| Inr((fine, h)), k, ys, good)))
+            }
+
+            theorem set_ordinary(C: Heap_code, o: Native::Op, n: Nat, ns: List<Nat>, ls: List<Label>, mine: List<Lent>, now: Now, more: Now → Out): is_block_op(o) == false → set_out(C, o, n, ns, ls, mine, now, more) == ordinary(o, n, ns, now, more) {
+                match o {
+                    owning(o) => match o {
+                        take_block(_) => |no| impossible_tf(no),
+                        write_block(_) => |no| impossible_tf(no),
+                        read_block(_) => |no| impossible_tf(no),
+                        size_of_block(_) => |no| impossible_tf(no),
+                        part_of_block(_) => |no| impossible_tf(no),
+                        _ => |_| Refl()
+                    },
+                    _ => |_| Refl()
+                }
+            }
+
+            theorem asks_nothing(o: Native::Op, no_take: (w: Width) → o == Native::Op::owning(Op::take_block(w)) → Empty): (v: Vals(native::op::Native::takes(o))) → (n: Nat) → asks_here(o)(v)(n) → Empty {
+                match o {
+                    owning(o) => match o {
+                        take_block(w) => |_, _, _| no_take(w, Refl()),
+                        _ => |_, _, no| no
+                    },
+                    _ => |_, _, no| no
+                }
+            }
+
+            // An operation that doesn't ask for memory is allowed, since the old code gets on.
+            theorem is_fine(D: Does(), C: Comes(), outs: Ways(), ts: Scope(), o: Native::Op, xs: Native::Places(ts, native::op::Native::takes(o)), rest: Code(outs, Table::push(ts, native::op::Native::gives(o))), e: Env(ts), never: (n: Nat) → asks_here(o)(Native::read(native::op::Native::takes(o), e)(xs))(n) → Empty, gets: Gets_there(outs, Native::Goes(D, outs, ts, Code::set(outs, ts, o, xs, rest))(e), Asks(D, C, outs, ts, Code::set(outs, ts, o, xs, rest))(e))): native::op::Native::Fine(o)(Native::read(native::op::Native::takes(o), e)(xs)) {
+                match gets {
+                    Inl(left) => left.proof.fst,
+                    Inr(out) => match out.proof.proof.snd {
+                        Inl(here) => false_elim(never(_, here.fst)),
+                        Inr(later) => later.fst
+                    }
+                }
+            }
+
+            theorem not_take(o: Native::Op, plain: is_block_op(o) == false, w: Width, is: o == Native::Op::owning(Op::take_block(w))): Empty { impossible_tf((mapped(is_block_op, is)).symm.trans(plain)) }
+
+            theorem ordinary_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), o: Native::Op, xs: Native::Places(ts, native::op::Native::takes(o)), rest: Code(outs, Table::push(ts, native::op::Native::gives(o))), b: Right_for(A, outs, Table::push(ts, native::op::Native::gives(o)), rest), plain: is_block_op(o) == false): Right_for(A, outs, ts, Code::set(outs, ts, o, xs, rest)) {
+                |ls, long, now, d, is, e, t, m, s, fits, gets| {
+                    let now1 = at_value(ts.size, now);
+                    let s1 = at_step(s, ts.size);
+                    let us = native::op::Native::takes(o);
+                    let v = Native::read(us, e)(xs);
+                    let y = native::op::Native::compute(o)(v);
+                    let z = Value::mk(native::op::Native::gives(o), y);
+                    let p = op_plain(o)(plain);
+                    have never: (n: Nat) → asks_here(o)(v)(n) → Empty = asks_nothing(o, not_take(o, plain))(v);
+                    let fine = is_fine(A.does_, A.asks, outs, ts, o, xs, rest, e, never, gets);
+                    let on = place(C, A.plans, A.mine, outs, Table::push(ts, native::op::Native::gives(o)), rest)(ls);
+                    have is1: set_out(C, o, ts.size, number_in(us, xs), ls, A.mine, now1, on) == Out::ok(d) = is;
+                    have is2: ordinary(o, ts.size, number_in(us, xs), now1, on) == Out::ok(d) = (set_ordinary(C, o, ts.size, number_in(us, xs), ls, A.mine, now1, on)(plain)).symm.trans(is1);
+                    let f = with_found_ok(_, _, d, is2);
+                    let c = on_code_ok(_, _, d, f.went);
+                    let g = find_right(s1, number_in(us, xs))(_, numbers_there(e, us)(xs), f.ns, f.found);
+                    let args = g.there.trans(mapped(|xs: List<Value>| Some(xs), kept_same(g.kept)((mapped(none_once, types_listed(us)(v))).trans(p.fst))));
+                    let u = Table::push(t, z);
+                    let next = |n: Nat| now_with(now1, now1.size + 1, now1.heap, now1.ours, put_at(now1.places, n, Where::here(now1.size)));
+                    let s2 = plain_new(s1, z, not_block(_)(p.snd), |k| not_thing(z, k)(p.snd), u, grows_one(t, z), now1.size + 1, mapped(|n: Nat| n + 1, s1.size), now1.size, (mapped(Table::get(u), s1.size)).symm.trans(Table::get_newest(t, z)));
+                    let went = carry(|n: Nat| on(next(n)) == Out::ok(c.inner), _, _, (env_size(e)).symm, c.went);
+                    let run = after_op(A, outs, ts, o, xs, rest, b, ls, long, now1, e, t, m, s1, fits, gets, fine, |n, asks| false_elim(never(n, asks)), next(e.vals.size), c.inner, went, u, m, grows_one(t, z), s2, stayed_same(now1, next(e.vals.size), s1.who, s1.bs, e.vals.size, |_, _, is| is));
+                    let q = Code::set(outs, ts, o, xs, rest);
+                    carry(|d: Raw| Ends(D, d, t, Good_end(A, now, t, s.who, s.bs, ls, outs, Native::Goes(A.does_, outs, ts, q)(e), Asks(A.does_, A.asks, outs, ts, q)(e))), _, _, c.is_, ends_as(ends_set(D, o, f.ns, v, args, fine, run), loop_from_value(ts.size, fits)))
+                }
+            }
+        }
+    }
+}
