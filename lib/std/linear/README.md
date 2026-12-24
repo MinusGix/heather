@@ -23,10 +23,12 @@ theorem four_at_once<K: Semiring>({ m, n, p, q, r: ℕ }, A: Matrix<m, n, K>, B:
 
 `matmul_32` in [bench/programs/matmul](../../../bench/programs/matmul/matmul.hthr) is a program on `Rows` with the theorem that it computes the product.
 
-
 - Write `A ≈ B`, not `A = B`. It says that all entries are the same.
-- `A.at(i, j)` and `x[i]` ask for a position inside. In a sum, write `A.entry(i, k)`: there, nothing knows yet that `k < n`
-  ([issue](../../../issues/sum-body-knows-its-range.md)).
+- `Matrix::of([[1, 2], [3, 4]])` and `Vector::of([5, 6])` write down numbers.
+- `x[i]` asks for a position inside, and a sum over `i < n` knows that it is. `A.at(i, j)` asks too, but leaves its proofs in the term, so in a
+  sum write `A.entry(i, k)`. `A[i, j]` will replace both ([issue](../../../issues/matrix-symbols.md)).
+- `rw(h)` with `h: A ≈ B` goes through products, transposes and `dot`, and `rw(Matrix::mul_assoc)` finds its place. For a function of your own, prove
+  `f_congr` and write `register rw f_congr;`.
 - For square matrices, `A * B` and `A ^ k` work too. In all other cases the product is `A.mul(B)`, until `*` can stand for it
   ([issue](../../../issues/matrix-symbols.md)).
 - `(solve(A, b)).is(x) = true` is proved by `Refl()` for matrices that are written down, and `A ≈ B` by
