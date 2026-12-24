@@ -236,6 +236,16 @@ The first three heaps are models. The real one is a program in Heather. It hands
 - *An `attempt` in the middle of a program,* and with it the theorem that joins the two files.
 - References, vectors in vectors, recursion, and threads. Nothing was compiled.
 
+**As machine code.** `take` and `give` of the real heap compile, with the proof about their bytes. That needs the reader of `claude/reader`, which returns `Some` and `None` next to a changed `&mut`. [heap_for_c.hthr](../../examples/compiler-sketch/heap_for_c.hthr) is built and [run from C](../../examples/compiler-sketch/heap_for_c.c): it gives the same blocks as in the checker. For blocks of 3 words:
+
+| | Instructions |
+| --- | --- |
+| `take`, with an open page | 213 |
+| `give` | 143 |
+| both, measured | 27 to 31 ns, where `malloc` and `free` of glibc take 8 to 10 |
+
+So it is about three times as slow, on a machine that was doing other work too. Most of it is reading and writing the table again for each block. `Pages::new` is too large to be built today: the kernel reaches its nesting limit.
+
 **It fits the ownership prototype.** There, memory is numbered blocks of words too, a block is in use or not, and there is always a free one. `new_block` says what our heap's *yes* means in those words: the block wasn't in use, now it is, and no word outside of it has changed. What changes for them is only that the answer can be *no*, and that a new block isn't full of zeros.
 
 ## 4. Traps
@@ -802,7 +812,7 @@ Each step is useful if the next one never comes.
 
 **What would help with a heap in one's own hands,** and is small: `v.push(&mut a, 1) && w.push(&mut b, 2)` is [refused today](../../issues/lending-after-and-or.md), since the second call may not run. It could be read as the `if` that it is.
 
-**Least tested:** that "ran out" costs as little as I think, how fast the heap is, and whether "take first, then change" is comfortable in a program of a few thousand lines. The import of §11 is a first answer to the last one, on paper.
+**Least tested:** that "ran out" costs as little as I think, and whether "take first, then change" is comfortable in a program of a few thousand lines. The import of §11 is a first answer to the last one, on paper.
 
 ## 16. Questions for Minus
 
