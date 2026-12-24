@@ -194,7 +194,7 @@ struct Unit<'a> {
     tokens: Hash,
     derives: Vec<derive_wire::Request>,
     /// The declarations whose calls can run a tactic, by the last part of
-    /// their names, and which.
+    /// their names, and which. Also fields of classes, and their operators.
     runs: Vec<(&'a str, Vec<String>)>,
 }
 
@@ -202,7 +202,8 @@ struct Unit<'a> {
 fn implied<'a>(ast: &s::Ast<'_>, deps: &'a [Import<'_>]) -> HashSet<&'a str> {
     let mut found = HashSet::default();
     if deps.iter().all(|d| d.unit.runs.is_empty()) { return found }
-    let names: HashSet<_> = ast.symbols.iter().copied().collect();
+    let mut names: HashSet<_> = ast.symbols.iter().copied().collect();
+    if ast.exprs.iter().any(|e| matches!(e.kind, s::Expr::Binary(s::Binary::Div, ..))) { names.insert("/"); }
     for (_, tactics) in deps.iter().flat_map(|d| &d.unit.runs).filter(|r| names.contains(r.0)) {
         found.extend(tactics.iter().map(String::as_str));
     }
@@ -323,6 +324,14 @@ impl<'a> Unit<'a> {
                     let start = ast.tokens.partition_point(|t| t.span.start < decl.span.start);
                     let end = ast.tokens.partition_point(|t| t.span.start < decl.span.end);
                     let tokens = &ast.tokens[start..end];
+                    if let Item::Struct(_, _, fields) = &decl.kind.item {
+                        for (field, tactics) in Module::field_tactics(&ast, fields) {
+                            let op = ast.syntax.iter().find_map(|s| if let s::Surface::Alias(n, op) = s && n.span == field.span { Some(ast[op.kind]) } else { None });
+                            // `x / y` is `x * y⁻¹`.
+                            let names = [Some(ast[field.kind]), op, (op == Some("⁻¹")).then_some("/")];
+                            for name in names.into_iter().flatten() { runs.push((name, tactics.clone())); }
+                        }
+                    }
                     let path = Module::qualifier(&ast, id);
                     let facts = if let Some(first) = path.first() {
                         // The scope is already part of each slot name. Exclude
@@ -877,7 +886,7 @@ fn canonical_hash(slots: &[Symbol],
 
 /// Part of every key in the cache. It changes when the elaborator may
 /// produce something else for the same text.
-const KEY: &[u8] = b"K1DB/modules11/goals-speed-1";
+const KEY: &[u8] = b"K1DB/modules12/division-6";
 
 /// The files of a project. Each is parsed when it is first needed.
 struct Project<'a>(BTreeMap<String, File<'a>>);

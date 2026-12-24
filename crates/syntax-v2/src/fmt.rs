@@ -26,6 +26,7 @@ struct Annotations<'a> {
     worlds: HashSet<ExprId>,
     qualifiers: HashMap<u32, &'a Path>,
     aliases: HashMap<u32, Name>,
+    signatures: HashSet<u32>,
     outputs: HashSet<u32>,
     methods: HashMap<u32, &'a Surface>,
     specs: HashSet<u32>,
@@ -48,6 +49,7 @@ impl<'a> From<&'a [Surface]> for Annotations<'a> {
                 Action(id, value) => { a.actions.insert(id, value); }
                 RunFirst(id, alone) => { a.first.insert(id, alone); }
                 Alias(n, op) => { a.aliases.insert(n.span.start, op); }
+                Signature(n) => { a.signatures.insert(n.span.start); }
                 Output(n) => { a.outputs.insert(n.span.start); }
                 Method(n, _, _) => { a.methods.insert(n.span.start, entry); }
                 SpecField(n) => { a.specs.insert(n.span.start); }
@@ -383,7 +385,10 @@ impl<'a> Printer<'a> {
             if !p.method(f.kind.name) {
                 p.name(f.kind.name);
                 if let Some(&op) = p.notes.aliases.get(&f.kind.name.span.start) { p.text(" as "); p.name(op); }
-                p.text(sep); p.expr(f.kind.value);
+                if p.notes.signatures.contains(&f.kind.name.span.start) && let Expr::Call(_, args) = &p.ast[f.kind.value].kind
+                    && let Expr::Lambda(params, ty) = &p.ast[args[0].kind.value].kind {
+                    p.params(params, false); p.annotation(Some(*ty));
+                } else { p.text(sep); p.expr(f.kind.value); }
             }
             if let Some(&e) = p.defaults.get(&f.kind.value) { p.text(" := "); p.expr(e); }
             p.text(",");

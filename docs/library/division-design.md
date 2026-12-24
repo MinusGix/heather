@@ -1,5 +1,8 @@
 # Division: `a / b` at a searched nonzero divisor
 
+> This is about the toolchain before K1. For what there is now, see
+> [Division](../language/division-design.md).
+
 Status: landed at `Rat` and `CReal` (issues/rat-division-symbol.md) and over
 the ordered-field classes (issues/ordered-field-division-symbol.md, §6).
 Builds on docs/library/inverse-power-notation-design.md, whose decision this extends.
