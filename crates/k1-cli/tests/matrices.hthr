@@ -94,27 +94,41 @@ fn example_b → Matrix<3, 2, Int> { Matrix { entry: λ i j => OfNat(2 * i + j +
 
 theorem computed: ((example_a * example_b)[0, 0], (example_a * example_b)[1, 1]) = (22, 64) { Refl() }
 
-// # A type that asks for the proofs that a place is inside
-//
-// Each half of `i < m ∧ j < n` is proved for itself, and from what is known before `omega` is asked. So the entry in a theorem about
-// all sizes is the same term as the one in a goal about `n + 1` or 3 columns.
+// `A[i, j]` has a proof for each of its numbers, and takes both from what is around. So a theorem about any size fits
+// one whose sizes are written another way.
 struct Table(m, n: ℕ) {
-    item: ℕ → ℕ → ℕ
+    entry: ℕ → ℕ → ℕ
 }
 
-fn Table::at({ m, n: ℕ }, T: Table(m, n), i, j: ℕ, row: ∥i < m∥, column: ∥j < n∥) → ℕ { T.item(i, j) }
+fn Table::at({ m, n: ℕ }, T: Table(m, n), i, j: ℕ, row: ∥i < m∥, column: ∥j < n∥) → ℕ { T.entry(i, j) }
 
-instance<m: ℕ, n: ℕ> Operator::Index<Table(m, n), ℕ × ℕ, ℕ> {
+instance<m: ℕ, n: ℕ> Operator::Index<Table(m, n), Pair<ℕ, ℕ>, ℕ> {
     within := λ T at => at.fst < m ∧ at.snd < n,
     get := λ T at inside => T.at(at.fst, at.snd, Squash::mk(inside.left), Squash::mk(inside.right))
 }
 
-theorem Table::at_is({ m, n: ℕ }, { T: Table(m, n) }, { i, j: ℕ }, { row: i < m }, { column: j < n }): T[i, j] = T.item(i, j) { Refl() }
+theorem at_is({ m, n: ℕ }, { T: Table(m, n) }, { i, j: ℕ }, { row: i < m }, { column: j < n }): T[i, j] = T.entry(i, j) { Refl() }
 
-theorem Table::any_size({ m, n: ℕ }, T: Table(m, n), i, j: ℕ, row: i < m, column: j < n): T[i, j] = T.item(i, j) { Table::at_is }
+theorem any_size({ m, n: ℕ }, T: Table(m, n), i, j: ℕ, row: i < m, column: j < n): T[i, j] = T.entry(i, j) { at_is }
 
-theorem Table::three_columns({ m: ℕ }, T: Table(m, 3), i, j: ℕ, row: i < m, column: j < 3): T[i, j] = T.item(i, j) { Table::at_is }
+theorem three_columns({ m: ℕ }, T: Table(m, 3), i, j: ℕ, row: i < m, column: j < 3): T[i, j] = T.entry(i, j) { at_is }
 
-theorem Table::one_more({ m, n: ℕ }, T: Table(m, Succ(n)), i, j: ℕ, row: i < m, column: j < Succ(n)): T[i, j] = T.item(i, j) { Table::at_is }
+theorem one_more({ m, n: ℕ }, T: Table(m, Succ(n)), i, j: ℕ, row: i < m, column: j < Succ(n)): T[i, j] = T.entry(i, j) { at_is }
 
-theorem Table::first({ m, n: ℕ }, T: Table(Succ(m), Succ(n))): T[0, 0] = T.item(0, 0) { Table::at_is }
+theorem first({ m, n: ℕ }, T: Table(Succ(m), Succ(n))): T[0, 0] = T.entry(0, 0) { at_is }
+
+theorem two_columns({ m: ℕ }, T: Table(m, 3), i: ℕ, row: i < m): T[i, 2] = T.entry(i, 2) { Refl() }
+
+// Here the entry takes both proofs as one.
+struct Grid(m, n: ℕ) {
+    cell: ℕ → ℕ → ℕ
+}
+
+fn Grid::at({ m, n: ℕ }, T: Grid(m, n), place: Pair<ℕ, ℕ>, inside: place.fst < m ∧ place.snd < n) → ℕ { T.cell(place.fst, place.snd) }
+
+instance<m: ℕ, n: ℕ> Operator::Index<Grid(m, n), Pair<ℕ, ℕ>, ℕ> {
+    within := λ T at => at.fst < m ∧ at.snd < n,
+    get := λ T at inside => T.at(at, inside)
+}
+
+theorem own_proofs({ m, n: ℕ }, T: Grid(m, n), i, j: ℕ, row: i < m, column: j < n, again: j < n): T[i, j] = T.at((i, j), ⟨row, column⟩) { Refl() }

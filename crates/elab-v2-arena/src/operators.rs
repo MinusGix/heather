@@ -567,7 +567,8 @@ impl Elab<'_, '_> {
     /// A proof that there is such a place. It becomes a part of the value, and
     /// goals show it, so a hypothesis that says this comes before `omega`. It
     /// is the one that `xs.at(i)` finds for an argument that is left out: the
-    /// oldest, so that one that is added later changes nothing.
+    /// oldest, so that one that is added later changes nothing. A place in a
+    /// matrix is two numbers, and each half of `i < m ∧ j < n` has its own proof.
     fn inside(&mut self, bound: E, i: Index, d: usize) -> Result<E> {
         let mut bound = self.a.zonk(bound)?;
         if matches!(self.ast[i].kind, X::Tuple(_)) { bound = self.a.plain(self.module, bound, d)?; }

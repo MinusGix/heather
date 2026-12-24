@@ -1,0 +1,35 @@
+// `primes.hthr` with the memory at hand: any `M: Memory` will do.
+import std::std;
+import std::word;
+import std::num;
+import std::memory::memory;
+import std::memory::vec::at;
+import std::world::output;
+import std::memory::examples::primes;
+
+// Whether one of `ps` divides `n`.
+fn divided_in(ps: List<u64>, n: u64) → Bool {
+    let mut found := false;
+    for p in ps {
+        if n % p == 0 {
+            found := true;
+        }
+    }
+    found
+}
+
+// `false`: there was no room. Nothing is printed from then on.
+fn print_primes_on<M: Memory>(h: &mut M, out: &mut Output, limit: u64) → Bool {
+    let mut primes := VecAt::none;
+    let mut fine := true;
+    for n in limit {
+        if fine && 2 <= n && ! primes.see(h, λ ps => divided_in(ps, n)) {
+            if primes.push(&mut h, n) {
+                out.number(n);
+            } else {
+                fine := false;
+            }
+        }
+    }
+    fine
+}

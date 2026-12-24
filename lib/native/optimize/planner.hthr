@@ -75,7 +75,9 @@ namespace Native {
             found: List<Early>,
             next: Nat,
             // The tests of branches.
-            tests: List<Nat>
+            tests: List<Nat>,
+            // Nothing was tested so far, so every loop that begins does this in its first round.
+            certain: Bool
         }
 
         // Worth computing before a loop: a word that takes an instruction, lanes, or the place of a table. A constant or a test is
@@ -107,6 +109,8 @@ namespace Native {
                 _ => false
             }
         }
+
+        fn after_test(s: Same) → Same { s with { certain = false } }
 
         // What the search knows of a place in the loop.
         inductive Holding {
@@ -184,13 +188,24 @@ namespace Native {
                 Some(x) => match y {
                     None => s,
                     Some(y) => match y {
-                        less(n) => Same::mk(Cons(Early::mk(Op::arith(Arith::minus, w), [n, x]), s.found), s.next + 1, s.tests),
+                        less(n) => s with { found = Cons(Early::mk(Op::arith(Arith::minus, w), [n, x]), s.found), next = s.next + 1 },
                         _ => s
                     }
                 }
             }
         }
 
+        fn those_before(xs: List<Option<Holding>>) → List<Nat> {
+            match xs {
+                Nil => Nil,
+                Cons(x, _) with (ih) => match is_before(x) {
+                    None => ih,
+                    Some(n) => Cons(n, ih)
+                }
+            }
+        }
+
+        // In `a && b`, `a` may be the same in every round. That is a test of its own.
         fn asks_before(o: Op, xs: List<Option<Holding>>, s: Same) → Same {
             match o {
                 compare(k, w) => match k {
@@ -204,21 +219,22 @@ namespace Native {
                         }
                     }
                 },
+                logic(_) => s with { tests = append(those_before(xs), s.tests) },
                 _ => s
             }
         }
 
         fn same_set(o: Op, xs: Option<List<Nat>>, hs: List<Option<Holding>>, rest: Table<Holding> → Same → Same, inside: Table<Holding>, s: Same) → Same {
-            match one_of(moves_out(o), xs, None) {
+            match one_of(Bool::or(moves_out(o), Bool::and(s.certain, is_length(o))), xs, None) {
                 None => rest(Table::push(inside, still_holds(o, hs)), asks_before(o, hs, s)),
-                Some(xs) => rest(Table::push(inside, Holding::before(s.next)), Same::mk(Cons(Early::mk(o, xs), s.found), s.next + 1, s.tests))
+                Some(xs) => rest(Table::push(inside, Holding::before(s.next)), s with { found = Cons(Early::mk(o, xs), s.found), next = s.next + 1 })
             }
         }
 
         fn same_test(c: Option<List<Nat>>, s: Same) → Same {
             match c {
                 None => s,
-                Some(cs) => Same::mk(s.found, s.next, append(cs, s.tests))
+                Some(cs) => s with { tests = append(cs, s.tests) }
             }
         }
 
@@ -229,9 +245,9 @@ namespace Native {
                     let xs = numbers(us, takes(o))(xs);
                     same_set(o, all_before(base, inside, xs), map(xs, holding_at(base, inside)), rest(base), inside, s)
                 },
-                branch(_, _, c, _, _) with (yes, no) => |base, inside, s| no(base, inside, yes(base, inside, same_test(all_before(base, inside, [c.n]), s))),
-                block(_, _, vs, _, _) with (first, then) => |base, inside, s| then(base, changing(vs)(inside), first(base, inside, s)),
-                repeat(_, _, vs, _, _) with (body) => |base, inside, s| body(base, changing(vs)(inside), s),
+                branch(_, _, c, _, _) with (yes, no) => |base, inside, s| no(base, inside, yes(base, inside, after_test(same_test(all_before(base, inside, [c.n]), s)))),
+                block(_, _, vs, _, _) with (first, then) => |base, inside, s| then(base, changing(vs)(inside), after_test(first(base, inside, s))),
+                repeat(_, _, vs, _, _) with (body) => |base, inside, s| body(base, changing(vs)(inside), after_test(s)),
                 call(_, _, _, _, _) => |_, _, s| s
             }
         }
@@ -239,8 +255,8 @@ namespace Native {
         // The operations of a loop's body that compute the same in every round, and the tests, both
         // in the order of the program.
         fn same_each_round(outs: Ways(), us: Scope(), vs: List<Ty>, body: Code(outs, Table::push_all(vs)(us))) → Same {
-            let s = same_in(outs, _, body)(us.size, changing(vs)(Table::empty()), Same::mk(Nil, us.size, Nil));
-            Same::mk(rev_acc(s.found, Nil), s.next, rev_acc(s.tests, Nil))
+            let s = same_in(outs, _, body)(us.size, changing(vs)(Table::empty()), Same::mk(Nil, us.size, Nil, true));
+            s with { found = rev_acc(s.found, Nil), tests = rev_acc(s.tests, Nil) }
         }
 
         // How many operations may stand in place of a loop, when it is split or its rounds are written

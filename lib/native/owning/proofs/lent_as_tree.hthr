@@ -44,7 +44,7 @@ namespace Native {
         theorem find_renamed(f: Places::Path() → Place(), rest: Places::Path(), t: Thing): find(rest)(renamed(f, t)) == Option::map(find(rest)(t), renamed(f)) {
             match rest {
                 Nil => Refl(),
-                Cons(i, rest) with (ih) => chain(Places::mapped(|o: Option<Thing>| Option::bind(o, |t| go(t, i)), ih), map_then(f, find(rest)(t), i))
+                Cons(i, rest) with (ih) => Places::mapped(|o: Option<Thing>| Option::bind(o, |t| go(t, i)), ih).trans(map_then(f, find(rest)(t), i))
             }
         }
 
@@ -182,7 +182,7 @@ namespace Native {
                 Cons(p, ps) with (ih) => |j, h| {
                     let ⟨at, e⟩ = h.fst;
                     have here: Option::bind(p.at, |at| Option::map(Places::strip(at, q), |further| append(further, [j]))) == Option::map(Places::strip(at, q), |further| append(further, [j])) := Places::mapped(|a: Place()| Option::bind(a, |at| Option::map(Places::strip(at, q), |further| append(further, [j]))), e.fst);
-                    chain(Places::mapped(|n: Nat| Places::inner(n, S, q), next_sum(j, len(ps))), chain(ih(Succ(j), h.snd), chain(Places::mapped(or_place(inward_from(ps)(Succ(j), q)), chain(one_inner(S, j, at, q, e.snd), Places::mapped(|a: Place()| or_place(a, Places::inner(j, S, q)), flip(here)))), flip(or_place_twice(_, _, _)))))
+                    Eq::trans(Places::mapped(|n: Nat| Places::inner(n, S, q), next_sum(j, len(ps))), Eq::trans(ih(Succ(j), h.snd), Eq::trans(Places::mapped(or_place(inward_from(ps)(Succ(j), q)), Eq::trans(one_inner(S, j, at, q, e.snd), Places::mapped(|a: Place()| or_place(a, Places::inner(j, S, q)), here))), or_place_twice(_, _, _).symm)))
                 }
             }
         }
@@ -424,7 +424,7 @@ namespace Native {
             |i, l, q, e, at_, w| {
                 let was = all_(Succ(i), l, q, e, at_, w);
                 match r: p.reads {
-                    true => Places::along(|o: Thing| Option::IsSome(find(q)(o)), flip(read_back(f, now, p, j, o, r)), was),
+                    true => Places::along(|o: Thing| Option::IsSome(find(q)(o)), read_back(f, now, p, j, o, r), was),
                     false => {
                         let on: (a: Place()) → p.at == a → Option::IsSome(find(q)(one_back(f, now, p, j, o))) = |a| match a {
                             None => |a| Places::along(|o: Thing| Option::IsSome(find(q)(o)), Places::side_false(p.reads, _, _, r).trans(Places::mapped(|a: Place()| with_thing(o, a, renamed(f, there(now, Some([j])))), a)), was),

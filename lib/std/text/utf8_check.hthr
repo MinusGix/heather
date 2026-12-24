@@ -171,9 +171,9 @@ namespace Utf8 {
     fn SoFar(xs: List<u8>, n, i: u64, good: Bool) → Sort { i <= n ∧ IsText(take(xs, i.toNat())) ∧ good = true ∨ i = n ∧ ¬IsText(take(xs, n.toNat())) ∧ good = false }
 
     // One round of the loop.
-    fn round(xs: List<u8>, n, i: u64, good: Bool, fits: n.toNat() <= len(xs), b: u8) → Sigma(λ(_: u64) => Bool) { if 0 < width_here(xs, n, i, fits, b) && width_here(xs, n, i, fits, b) <= n - i { (i + width_here(xs, n, i, fits, b), good) } else { (n, false) } }
+    fn round(xs: List<u8>, n, i: u64, good: Bool, fits: n.toNat() <= len(xs), b: u8) → (i: u64, good: Bool) { if 0 < width_here(xs, n, i, fits, b) && width_here(xs, n, i, fits, b) <= n - i { (i + width_here(xs, n, i, fits, b), good) } else { (n, false) } }
 
-    theorem round_so_far(xs: List<u8>, n, i: u64, good: Bool, fits: n.toNat() <= len(xs), h: i < n, so_far: SoFar(xs, n, i, good), { next: Sigma(λ(_: u64) => Bool) }, is_round: ∃ b: u8, next = round(xs, n, i, good, fits, b) ∧ nth(xs, i.toNat()) = Some(b)): SoFar(xs, n, next.fst, next.snd) {
+    theorem round_so_far(xs: List<u8>, n, i: u64, good: Bool, fits: n.toNat() <= len(xs), h: i < n, so_far: SoFar(xs, n, i, good), { next: (i: u64, good: Bool) }, is_round: ∃ b: u8, next = round(xs, n, i, good, fits, b) ∧ nth(xs, i.toNat()) = Some(b)): SoFar(xs, n, next.i, next.good) {
         let ⟨b, same, is_b⟩ := is_round;
         rw(same);
         match so_far {
@@ -205,9 +205,9 @@ namespace Utf8 {
     }
 
     theorem valid_iff(xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)): valid(xs, n, fits) = true ↔ IsText(take(xs, n.toNat())) {
-        Loop::repeat_rule(valid::loop(xs, n, fits), Refl(), λ s => SoFar(xs, n, s.fst, s.snd), λ s => s.snd = true ↔ IsText(take(xs, n.toNat())),
-            λ s h so_far => round_so_far(xs, n, s.fst, s.snd, fits, h, so_far, ⟨_, Refl(), (read_index(xs, s.fst.toNat(), _)).found⟩),
-            λ s stop so_far => at_the_end(xs, n, s.fst, s.snd, stop, so_far),
+        Loop::repeat_rule(valid::loop(xs, n, fits), Refl(), λ s => SoFar(xs, n, s.i, s.good), λ s => s.good = true ↔ IsText(take(xs, n.toNat())),
+            λ s h so_far => round_so_far(xs, n, s.i, s.good, fits, h, so_far, ⟨_, Refl(), (read_index(xs, s.i.toNat(), _)).found⟩),
+            λ s stop so_far => at_the_end(xs, n, s.i, s.good, stop, so_far),
             (0, true), starts_so_far(xs, n))
     }
 
@@ -221,9 +221,9 @@ namespace Utf8 {
 
     fn FarSoFar(xs: List<u8>, n, i, end: u64) → Sort { i <= n ∧ IsText(take(xs, i.toNat())) ∧ end = n ∨ i = n ∧ GoodUpTo(xs, n.toNat(), end.toNat()) }
 
-    fn far_round(xs: List<u8>, n, i, end: u64, fits: n.toNat() <= len(xs), b: u8) → Sigma(λ(_: u64) => u64) { if 0 < width_here(xs, n, i, fits, b) && width_here(xs, n, i, fits, b) <= n - i { (i + width_here(xs, n, i, fits, b), end) } else { (n, i) } }
+    fn far_round(xs: List<u8>, n, i, end: u64, fits: n.toNat() <= len(xs), b: u8) → (i: u64, end: u64) { if 0 < width_here(xs, n, i, fits, b) && width_here(xs, n, i, fits, b) <= n - i { (i + width_here(xs, n, i, fits, b), end) } else { (n, i) } }
 
-    theorem far_round_so_far(xs: List<u8>, n, i, end: u64, fits: n.toNat() <= len(xs), h: i < n, so_far: FarSoFar(xs, n, i, end), { next: Sigma(λ(_: u64) => u64) }, is_round: ∃ b: u8, next = far_round(xs, n, i, end, fits, b) ∧ nth(xs, i.toNat()) = Some(b)): FarSoFar(xs, n, next.fst, next.snd) {
+    theorem far_round_so_far(xs: List<u8>, n, i, end: u64, fits: n.toNat() <= len(xs), h: i < n, so_far: FarSoFar(xs, n, i, end), { next: (i: u64, end: u64) }, is_round: ∃ b: u8, next = far_round(xs, n, i, end, fits, b) ∧ nth(xs, i.toNat()) = Some(b)): FarSoFar(xs, n, next.i, next.end) {
         let ⟨b, same, is_b⟩ := is_round;
         rw(same);
         match so_far {
@@ -252,9 +252,9 @@ namespace Utf8 {
     }
 
     theorem valid_up_to_is(xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)): GoodUpTo(xs, n.toNat(), (valid_up_to(xs, n, fits)).toNat()) {
-        Loop::repeat_rule(valid_up_to::loop(xs, n, fits), Refl(), λ s => FarSoFar(xs, n, s.fst, s.snd), λ s => GoodUpTo(xs, n.toNat(), s.snd.toNat()),
-            λ s h so_far => far_round_so_far(xs, n, s.fst, s.snd, fits, h, so_far, ⟨_, Refl(), (read_index(xs, s.fst.toNat(), _)).found⟩),
-            λ s stop so_far => far_at_the_end(xs, n, s.fst, s.snd, stop, so_far),
+        Loop::repeat_rule(valid_up_to::loop(xs, n, fits), Refl(), λ s => FarSoFar(xs, n, s.i, s.end), λ s => GoodUpTo(xs, n.toNat(), s.end.toNat()),
+            λ s h so_far => far_round_so_far(xs, n, s.i, s.end, fits, h, so_far, ⟨_, Refl(), (read_index(xs, s.i.toNat(), _)).found⟩),
+            λ s stop so_far => far_at_the_end(xs, n, s.i, s.end, stop, so_far),
             (0, n), far_at_the_start(xs, n))
     }
 }

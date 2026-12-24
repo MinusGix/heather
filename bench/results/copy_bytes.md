@@ -1,6 +1,6 @@
 # copy_bytes: is a loop recognised as a copy?
 
-2026-12-24 16:43 UTC, commit 5bda407bb  
+2026-12-24 18:23 UTC, commit c1fe25bd7  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 0.66 (0.66) | 0.02 (0.02) | 0.02 (0.02) | 0.02 (0.02) |
-| 524,288 | 0.68 (0.78) | 0.07 (0.07) | 0.07 (0.07) | 0.07 (0.07) |
-| 16,777,216 | 1.28 (1.37) | 0.23 (0.26) | 0.25 (0.27) | 0.24 (0.26) |
+| 16,384 | 0.66 (0.68) | 0.02 (0.02) | 0.02 (0.02) | 0.02 (0.02) |
+| 524,288 | 0.71 (0.77) | 0.07 (0.07) | 0.07 (0.07) | 0.07 (0.07) |
+| 16,777,216 | 0.88 (1.99) | 0.26 (0.27) | 0.24 (0.26) | 0.24 (0.26) |
 | instructions | 5.13 | 0.10 | 0.10 | 0.09 |
 | bytes of code | 177 | 17 | 17 | 12 |
 

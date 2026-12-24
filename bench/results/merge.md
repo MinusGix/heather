@@ -1,18 +1,18 @@
 # merge: three buffers, and two places that move by turns
 
-2026-12-24 16:43 UTC, commit 5bda407bb  
+2026-12-24 18:23 UTC, commit c1fe25bd7  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-Faster than gcc -O2 here, with nearly the same instructions. Both choose the smaller word with a jump, and add up the place in the result in each round. That is right for this data: [by hand, without the jump](../what-if/steers/merge.s), it takes 10 cycles here, and no less than with it when the words don't fit in the cache. **This was written for older machine code, with 12.91 instructions.**
+About as fast as gcc -O2, with nearly the same instructions. How well the processor learns the data decides here, from run to run. Both choose the smaller word with a jump, and add up the place in the result in each round. That is right for this data: [by hand, without the jump](../what-if/steers/merge.s), it takes 10 cycles here, and no less than with it when the words don't fit in the cache. **This was written for older machine code, with 12.91 instructions.**
 
 Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 2.61 (2.77) | 3.01 (3.03) | 2.07 (2.08) | 2.69 (3.30) |
-| 131,072 | 10.73 (10.75) | 10.42 (10.48) | 9.38 (9.76) | 11.87 (14.15) |
-| 2,097,152 | 11.90 (11.95) | 11.63 (11.76) | 10.76 (11.33) | 13.08 (16.56) |
+| 4,096 | 2.84 (2.84) | 2.19 (2.20) | 1.93 (1.93) | 2.99 (3.06) |
+| 131,072 | 10.91 (11.08) | 10.31 (10.49) | 9.99 (10.28) | 12.99 (13.25) |
+| 2,097,152 | 12.21 (12.32) | 11.53 (11.82) | 11.53 (11.67) | 14.33 (14.35) |
 | instructions | 11.34 | 12.58 | 11.61 | 13.12 |
 | bytes of code | 679 | 193 | 217 | 581 |
 

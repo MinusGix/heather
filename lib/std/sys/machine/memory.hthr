@@ -475,7 +475,7 @@ namespace Memory {
     theorem read_write_le<A>(m: Memory<A, BitVec(8)>, laws: SpaceLaws<A>(m.space), a: A, k: Nat, w: BitVec(byte_width(k)), distinct: Space::Distinct(m.space, a, k), readable: Allows(m, Perm::reads, a, k), writable: Allows(m, Perm::writes, a, k)): Result::bind(write_le(m, a, k, w), |n: Memory<A, BitVec(8)>| read_le(n, a, k)) == Ok(w) {
         let after := set_le(m, a, k, w);
         let first := cong(|r: Result<Memory<A, BitVec(8)>, Fault<A>>| Result::bind(r, |n: Memory<A, BitVec(8)>| read_le(n, a, k)), write_le(m, a, k, w), Ok<Memory<A, BitVec(8)>, Fault<A>>(after), write_le_allowed(m, a, k, w, writable));
-        chain(first, chain(read_le_allowed(after, a, k, readable), cong(Ok<BitVec(byte_width(k)), Fault<A>>, get_le(after, a, k), w, get_set_le(m, laws, a, k, w, distinct))))
+        first.trans(read_le_allowed(after, a, k, readable).trans(cong(Ok<BitVec(byte_width(k)), Fault<A>>, get_le(after, a, k), w, get_set_le(m, laws, a, k, w, distinct))))
     }
 }
 

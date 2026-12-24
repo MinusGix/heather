@@ -134,8 +134,8 @@ theorem lower_bound_finds<N: Natural, A, F: Operation<Pair<A, A>, Bool>>(
     rw(lower_bound);
     // while lo < hi && hi <= n
     apply Loop::keeps(
-        lower_bound::loop(before, xs, n, key, fits), λ now => Answers(now.fst, less) ∧ Between(less, xs, key, n.toNat(), now.snd.fst.toNat(), now.snd.snd.toNat()), _,
-        Q = λ end => Between(less, xs, key, n.toNat(), end.snd.fst.toNat(), end.snd.fst.toNat()), start = ⟨answers, start⟩
+        lower_bound::loop(before, xs, n, key, fits), λ now => Answers(now.before, less) ∧ Between(less, xs, key, n.toNat(), now.lo.toNat(), now.hi.toNat()), _,
+        Q = λ end => Between(less, xs, key, n.toNat(), end.lo.toNat(), end.lo.toNat()), start = ⟨answers, start⟩
     );
     ?round := λ now more so_far => {
         let (asked, (lo, hi)) := now;
@@ -143,9 +143,7 @@ theorem lower_bound_finds<N: Natural, A, F: Operation<Pair<A, A>, Bool>>(
         let ⟨agree, after⟩ := Answers::next(answers, _);
         let mid := middle(lo, hi, more.left);
         let here := at_nth(xs, (lo + (hi - lo) / 2).toNat(), _);
-        apply either_branch(_, λ(then: Sigma(λ(_: F) => Sigma(λ(_: N) => N))) => Answers(then.fst, less) ∧ Between(less, xs, key, n.toNat(), then.snd.fst.toNat(), then.snd.snd.toNat()));
-        ?yes := λ yes => ⟨after, Between::above(order, sorted, known, mid, here, chain(flip(agree), yes))⟩;
-        ?no := λ no => ⟨after, Between::below(order, sorted, known, mid, here, chain(flip(agree), no))⟩;
+        if yes: _ { ⟨after, Between::above(order, sorted, known, mid, here, agree.symm.trans(yes))⟩ } else { ⟨after, Between::below(order, sorted, known, mid, here, agree.symm.trans(yes))⟩ }
     };
     ?end := λ now over so_far => {
         let (asked, (lo, hi)) := now;
@@ -179,18 +177,16 @@ theorem lower_bound_cost<N: Natural, A, F: Operation<Pair<A, A>, Bool>, K: Order
     rw(lower_bound);
     // while lo < hi && hi <= n
     apply Loop::keeps(
-        lower_bound::loop(before, xs, n, key, fits), λ now => spent(now.fst) + K.of_nat(width(now.snd.snd.toNat() - now.snd.fst.toNat())) * price <= most, _,
-        Q = λ end => spent(end.fst) <= most, start = start
+        lower_bound::loop(before, xs, n, key, fits), λ now => spent(now.before) + K.of_nat(width(now.hi.toNat() - now.lo.toNat())) * price <= most, _,
+        Q = λ end => spent(end.before) <= most, start = start
     );
     ?round := λ now more so_far => {
         let (asked, (lo, hi)) := now;
         let mid := middle(lo, hi, more.left);
         have some: 0 < hi.toNat() - lo.toNat() := by omega;
-        apply either_branch(_, λ(then: Sigma(λ(_: F) => Sigma(λ(_: N) => N))) => spent(then.fst) + K.of_nat(width(then.snd.snd.toNat() - then.snd.fst.toNat())) * price <= most);
-        ?yes := λ _ => by linarith(so_far, meter.each(asked, _), digit_pays(nonneg, some, mid.above));
-        ?no := λ _ => by linarith(so_far, meter.each(asked, _), digit_pays(nonneg, some, mid.below));
+        if _ { by linarith(so_far, meter.each(asked, _), digit_pays(nonneg, some, mid.above)) } else { by linarith(so_far, meter.each(asked, _), digit_pays(nonneg, some, mid.below)) }
     };
-    ?end := λ now over so_far => by linarith(so_far, K.mul_nonneg(K.of_nat_nonneg(width(now.snd.snd.toNat() - now.snd.fst.toNat())), nonneg));
+    ?end := λ now over so_far => by linarith(so_far, K.mul_nonneg(K.of_nat_nonneg(width(now.hi.toNat() - now.lo.toNat())), nonneg));
 }
 
 // An operation that counts its calls. The width of `n` is `log₂ n + 1`.

@@ -1,6 +1,5 @@
-// What a thread and the kernel say to each other: which system calls the thread makes, and what each
-// answer leads to. The machine is in Thread/Conversation. For a program, prove `Proceeds` (Thread/Proceeds):
-// `Talks` is what it means for one run. This file is ours.
+// What a thread and the kernel say to each other. The machine is in Thread/Conversation, and what one proves of a
+// program is `Proceeds` (Thread/Proceeds). This file is ours.
 import std::core::loop::{ chain };
 import std::num;
 import x86::Base::Bits;
@@ -37,17 +36,3 @@ record Answered {
 
 // The calls of a run so far, the last one first.
 fn History → Sort { List<Answered> }
-
-// What is known of the kernel: the calls that it knows, and with which views a thread may be back from one.
-record Kernel {
-    knows: Views,
-    answers: View → View → Sort,
-}
-
-// From view `v`, after the calls `h`, the thread only makes calls that `Says` allows, and whatever the
-// kernel answers, it goes on that way. If it stops asking, it gets to `Q`.
-inductive Talks(own: Rights, kernel: Kernel, Says: History → Sight → Sort, Q: History → Views): History → View → Sort(1) {
-    done(h: History, v: View, holds: Q(h, v)): Talks(own, kernel, Says, Q, h, v),
-    runs(h: History, v: View, K: Views, gets: Eventually(own, K, v), next: (w: View) → K(w) → Talks(own, kernel, Says, Q, h, w)): Talks(own, kernel, Says, Q, h, v),
-    asks(h: History, v: View, here: SysCall::Here(own, v), known: kernel.knows(v), says: (s: Sight) → Sight::Of(own, v, s) → Says(h, s), next: (w: View, s, s': Sight) → kernel.answers(v, w) → Sight::Of(own, v, s) → Sight::Of(own, w, s') → Talks(own, kernel, Says, Q, Cons(Answered(asked = s, answer = s'), h), w)): Talks(own, kernel, Says, Q, h, v),
-}

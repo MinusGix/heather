@@ -185,6 +185,7 @@ def main():
                 if s.name in SYMM: s.least = s.level = 1
     now = {f: render(old[f], t) for f, t in tops.items()}
     print(f"{sum(len(n[1]) for n in now.values())} calls in {len(tops)} files", flush=True)
+    if not tops: return
     # Only proofs change, so each file is checked by itself, and what it imports is as it was. The
     # files don't wait for each other then.
     given_up, reasons = [], {}

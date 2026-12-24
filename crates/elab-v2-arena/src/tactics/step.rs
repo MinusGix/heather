@@ -181,7 +181,7 @@ impl crate::Arena {
     }
 
     /// The parts that mention no variable of a binder inside, from the outside in.
-    fn places(&mut self, x: Local, out: &mut Vec<Local>) -> Result<()> {
+    pub(in super::super) fn places(&mut self, x: Local, out: &mut Vec<Local>) -> Result<()> {
         let mut todo = vec![(x, 0)];
         let mut seen = heather_k1::hash::HashSet::default();
         while let Some((x, depth)) = todo.pop() {
@@ -367,11 +367,11 @@ impl Elab<'_, '_> {
     }
 
     /// The equation of a function with `decreases`, whose body isn't of use.
-    fn own_equation(&self, id: u32) -> Option<u32> { self.module.equations.get(&id).copied() }
+    pub(in super::super) fn own_equation(&self, id: u32) -> Option<u32> { self.module.equations.get(&id).copied() }
 
     /// `x` with the body of a function in the place of each call that can take
     /// a step. A recursive function can if it knows what it takes apart.
-    fn with_body(&mut self, id: u32, x: Local, d: usize) -> Result<Option<Local>> {
+    pub(in super::super) fn with_body(&mut self, id: u32, x: Local, d: usize) -> Result<Option<Local>> {
         let mut places = vec![];
         self.a.places(x, &mut places)?;
         let mut now = x;
@@ -463,7 +463,7 @@ impl Elab<'_, '_> {
 
     /// Something in the goal whose type mentions the old value, and that stays
     /// the same when the value changes, such as the proof in `x⁻¹`.
-    fn about_old(&mut self, ty: Local, from: Local, goal: Local) -> Result<Option<String>> {
+    pub(in super::super) fn about_old(&mut self, ty: Local, from: Local, goal: Local) -> Result<Option<String>> {
         let ctx = self.ctx.len();
         let mut seen = heather_k1::hash::HashSet::default();
         // The goal for any value in place of `from`. What a binder in it is about
@@ -569,7 +569,7 @@ impl Elab<'_, '_> {
     }
 
     /// The text of a rule's left side, with `_` for what it takes.
-    fn with_blanks(&mut self, x: Local) -> Result<String> {
+    pub(in super::super) fn with_blanks(&mut self, x: Local) -> Result<String> {
         let text = self.format_local(x, self.ctx.len());
         let mut out = String::new();
         let mut rest = text.chars().peekable();

@@ -59,6 +59,8 @@ namespace Native {
             Made::mk(fine_append(f, xs, ys)(s, h.fine, g.fine), le_trans(_, _, _, h.le, g.le), eq_subst_l(Before(n, s), run_append(xs, ys)(s), Before::mk(λ k less => g.before.words(k, le_trans(_, _, _, less, h.le)).trans(h.before.words(k, less)), g.before.mem.trans(h.before.mem))))
         }
 
+        theorem made_more({ own: Rights }, { f: Frame(own) }, { n, m, k: Nat }, { is_: List<WordIns> }, { s: Mach }, h: Made(own, f, n, is_, m, s), le: m <= k): Made(own, f, n, is_, k, s) { Made::mk(h.fine, le_trans(_, _, _, h.le, le), h.before) }
+
         // One new value of 128 bits.
         theorem made_one({ own: Rights }, f: Frame(own), n, m: Nat, le: n + 2 <= m, o: VecOp, s: Mach, can: VecFine(f, VecIns::vec_def(n, o), s)): Made(own, f, n, [WordIns::vector(VecIns::vec_def(n, o))], m, s) {
             Made::mk((can, ()), by omega, Before::mk(λ k less => Wide::below_both(s, n, n, k, vec_value(o, s), le_refl(n), less), Refl()))
@@ -67,6 +69,17 @@ namespace Native {
         // One new word.
         theorem made_word({ own: Rights }, f: Frame(own), n: Nat, v: VecIns, x: Bits(64), s: Mach, can: VecFine(f, v, s), is_: vec_after(v, s) = Mach::set(s, n, x)): Made(own, f, n, [WordIns::vector(v)], Succ(n), s) {
             Made::mk((can, ()), by omega, eq_subst_l(Before(n, s), is_, Before::mk(λ k less => put_other(s.at, n, k, x, above(k, n, less)), Refl())))
+        }
+
+        // One register after another goes onto the first one.
+        theorem join_code_made({ own: Rights }, f: Frame(own), o: VecTwo, real: two_real(o) = true, a: Registers, count: Nat): (q, acc, d: Nat) → (s: Mach) → Made(own, f, d, join_code(o, a, count)(q)(acc)(d), d + 2 * count, s) {
+            match count {
+                Zero => λ q acc d s => made_more(made_nothing(f, d, s), by omega),
+                Succ(count) with (ih) => λ q acc d s => {
+                    let i := VecOp::vec_two(o, acc, register(a, q));
+                    made_more(made_then(made_one(f, d, d + 2, le_refl(_), i, s, real), ih(Succ(q), d, d + 2, put_both(s, d, vec_value(i, s)))), by omega)
+                }
+            }
         }
 
         // ## One instruction for each register

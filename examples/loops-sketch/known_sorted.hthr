@@ -1,0 +1,135 @@
+// A search that becomes a binary search where the list is known to be sorted.
+//
+// `contains` goes through the list. In a sorted list `contains_sorted` gives the same, and `contains_sorted_is` proves it.
+// As a rule for the compiler, it would read `contains` as the binary search wherever a proof of `Sorted(xs)` is in scope, as
+// in `known`, and leave it as it is in `unknown`. docs/native/compiler-design.md, "Rules on whole functions", has the design.
+//
+// A trial of the reader did just that for these two. It isn't built, so here is only what it needs: the functions and the proof.
+import std::core;
+import std::core::condition;
+import std::core::loop;
+import std::num;
+import std::num::facts;
+import std::word;
+import std::data::list::buffer;
+import std::tactic::ground;
+import loops;
+import search;
+
+// Is `c` among the first `n`?
+fn contains(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= len(xs)) → Bool {
+    let mut found = false;
+    for i in n {
+        if xs[i] == c {
+            found := true;
+        }
+    }
+    found
+}
+
+// The first word that isn't smaller is `c`, or `c` isn't there.
+fn contains_sorted(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= len(xs)) → Bool {
+    let first = lower_bound(xs, c, n, fits);
+    if first < n { xs[first] == c } else { false }
+}
+
+// # Both answer the same question
+fn Has(xs: List<u32>, c: u32, n: ℕ) → Sort { ∃ i: ℕ, i < n ∧ num(xs, i) = c.toNat() }
+
+fn Answers(b: Bool, P: Sort) → Sort {
+    match b {
+        true => P,
+        false => ¬P
+    }
+}
+
+theorem one_answer({ P: Sort }, a, b: Bool, x: Answers(a, P), y: Answers(b, P)): a = b {
+    match a generalizing (x) {
+        true => match b generalizing (y) {
+            true => Refl(),
+            false => false_elim(y(x))
+        },
+        false => match b generalizing (y) {
+            true => false_elim(x(y)),
+            false => Refl()
+        }
+    }
+}
+
+// `x == y`, and `if x == y { true } else { rest }`.
+theorem same_answers({ P: Sort }, { x, y: u32 }, yes: x = y → P, no: ¬x = y → ¬P): Answers(x == y, P) {
+    have go: ∀ b: Bool, (x == y: Bool) = b → Answers(b, P) := λ b => match b {
+        true => λ e => if h: x == y { yes(h) } else { impossible_ft(e) },
+        false => λ e => if h: x == y { impossible_tf(e) } else { no(h) }
+    };
+    go(_, Refl())
+}
+
+theorem or_same_answers({ P: Sort }, { x, y: u32 }, rest: Bool, yes: x = y → P, no: ¬x = y → Answers(rest, P)): Answers(if x == y { true } else { rest }, P) {
+    apply Bool::either(_, Refl(), λ b => Answers(b, P));
+    ?taken := λ e => if h: x == y { yes(h) } else { impossible_ft(e) };
+    ?skipped := λ e => if h: x == y { impossible_tf(e) } else { no(h) };
+}
+
+theorem contains_answers(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= len(xs)): Answers(contains(xs, c, n, fits), Has(xs, c, n.toNat())) {
+    // for i in n
+    apply Loop::keeps(contains::loop(xs, c, n, fits), λ i found => Answers(found, Has(xs, c, i)), _, Q = λ found => Answers(found, Has(xs, c, n.toNat())));
+    ?start := λ has => {
+        let ⟨i, less, _⟩ := has;
+        match (by omega: Empty) {}
+    };
+    ?round := λ i now h so_far => {
+        have at_i: (xs[i]).toNat() = num(xs, i.toNat()) := num_is(_);
+        apply or_same_answers(now);
+        ?yes := λ here => ⟨i.toNat(), by omega, by omega⟩;
+        ?no := λ here => {
+            have other: ¬num(xs, i.toNat()) = c.toNat() := by omega;
+            match now generalizing (so_far) {
+                true => {
+                    let ⟨k, less, same⟩ := so_far;
+                    ⟨k, by omega, same⟩
+                },
+                false => λ has => {
+                    let ⟨k, less, same⟩ := has;
+                    if last: k = i.toNat() { other(chain(cong(num(xs), _, _, flip(last)), same)) } else { so_far(⟨k, by omega, same⟩) }
+                }
+            }
+        };
+    };
+}
+
+theorem contains_sorted_answers(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= len(xs), sorted: Sorted(xs)): Answers(contains_sorted(xs, c, n, fits), Has(xs, c, n.toNat())) {
+    let ⟨inside, smaller, others⟩ := lower_bound_is(xs, c, n, fits, sorted);
+    if there: lower_bound(xs, c, n, fits) < n {
+        have least := others(_, le_refl(_), there);
+        apply same_answers;
+        ?yes := λ here => ⟨(lower_bound(xs, c, n, fits)).toNat(), there, chain(flip(num_is(_)), cong(λ(x: u32) => x.toNat(), _, _, here))⟩;
+        ?no := λ here has => {
+            let ⟨k, less, same⟩ := has;
+            if before: k < (lower_bound(xs, c, n, fits)).toNat() {
+                have low := smaller(k, before);
+                by omega
+            } else {
+                have up := sorted((lower_bound(xs, c, n, fits)).toNat(), k, by omega, by omega);
+                have met: num(xs, (lower_bound(xs, c, n, fits)).toNat()) = c.toNat() := by omega;
+                here(BitVec::toNat_inj(_, _, chain(num_is(_), met)))
+            }
+        };
+    } else {
+        λ has => {
+            let ⟨k, less, same⟩ := has;
+            have low := smaller(k, by omega);
+            by omega
+        }
+    }
+}
+
+theorem contains_sorted_is(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= len(xs), sorted: Sorted(xs)): contains(xs, c, n, fits) = contains_sorted(xs, c, n, fits) {
+    one_answer(_, _, contains_answers(xs, c, n, fits), contains_sorted_answers(xs, c, n, fits, sorted))
+}
+
+// # Two programs that ask
+// The first would get the binary search, and the second goes through the list. Neither says so.
+fn known(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= len(xs), sorted: Sorted(xs)) → u64 { if contains(xs, c, n, fits) { 1 } else { 0 } }
+
+fn unknown(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= len(xs)) → u64 { if contains(xs, c, n, fits) { 1 } else { 0 } }

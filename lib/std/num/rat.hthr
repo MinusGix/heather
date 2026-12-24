@@ -2,7 +2,7 @@ import self::int;
 import std::core::relation::laws;
 
 // Unreduced signed fractions. The denominator is one plus the stored index.
-struct Rat {
+struct Rat as ℚ {
     num: Int,
     denominator_index: Nat
 }
