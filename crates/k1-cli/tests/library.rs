@@ -117,9 +117,10 @@ fn category_theory_in_the_small_kernel() { check("category", &["std/category"], 
 
 /// Most of the unfinished ones rest on seven equations that Heather writes for
 /// functions with several `&mut` (issues/small-kernel-repeats-shared-terms.md).
-/// The others are examples that count in unary.
+/// The others are examples that count in unary. `std/cost/native` is about the code
+/// that the compiler makes, and `lib/native` isn't checked here either.
 #[test]
-fn costs_in_the_small_kernel() { check("cost", &["std/cost"], &[], 20_000_000, 29) }
+fn costs_in_the_small_kernel() { check("cost", &["std/cost"], &["std/cost/native"], 20_000_000, 29) }
 
 #[test]
 fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEPS, 0) }
