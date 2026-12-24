@@ -1272,16 +1272,17 @@ times as many. `Width` has to stay in `value.hthr`: the reader asks for it by it
 
 > If a routine of the program returns in some way with some values, then its outline returns too. Register 0 says which way it was, the results are in the registers behind it, and at each place the tree has what the owners have there.
 
-This is proved for whole programs, with branches, blocks, loops, calls to any depth, and every operation but `swap` and `into` (`code_follows`, `routine_right` and `program_answers`, in [`outline_right.hthr`](../../lib/native/owning/proofs/outline_right.hthr)). [`followed.hthr`](../../lib/native/owning/examples/followed.hthr) uses it on a run that makes 42 out of 41.
+This is proved for whole programs, with branches, blocks, loops, calls to any depth, and every operation but `into`, which the outline refuses (`code_follows` and `program_answers`, in [`outline_right.hthr`](../../lib/native/owning/proofs/outline_right.hthr)).
 
-**It has one condition: a call means the same in both languages only if what is lent for writing is apart from everything else that is lent.** The code gives back one thing after another, and the small language all at once. The code doesn't know that they are apart. The check does. So the theorem asks for `Allowed`: this holds at each call that the run gets to, and each place that is copied is there.
+Together with the check and `references_right` this gives what the part is for, `passes_so_runs` in [`check_allows.hthr`](../../lib/native/owning/proofs/check_allows.hthr):
 
-**Two things are missing:**
+> **If a program passes the check, each run of it is a run of the machine**, with the same results, and memory holds what the owners hold.
 
-1. *Whatever passes the check is `Allowed`.* Until this is proved, the theorem says nothing about a program that only passed the check. `call_tests` in `calls_right` has the main step.
-2. *`swap`,* which is a call in the outline.
+**Between the two lies one condition: a call means the same in both languages only if what is lent for writing is apart from everything else that is lent.** The code gives back one thing after another, and the small language all at once. The code doesn't know that they are apart. The check does. So the theorem about the outline asks for `Allowed`: this holds at each call that the run gets to, and each place that is copied is there. `all_sure` says that whatever passes the check is `Allowed`, however deep the calls go.
 
-Programs that ask something from outside, such as a system call, aren't covered either.
+[`whole.hthr`](../../lib/native/owning/examples/whole.hthr) uses all of it on a program with two routines, a memory with two lists, and a run: the lists are exchanged by the routine that is called, and exchanged back.
+
+**What isn't covered:** a program that asks something from outside, such as a system call. Each routine that is called has to be in the program.
 
 What a register shows depends on what the outline knows of the value (`Right`, in [`shown.hthr`](../../lib/native/owning/proofs/shown.hthr)):
 
@@ -1302,6 +1303,8 @@ Each was in the outline or in the operations, and no example had shown it. The p
 | What goes along was lent "for writing", though nobody writes there | `next(it, xs)` for two iterators over one list. The two lists that go along are the same one, and are given back one over the other | a third way, `along`. Lending it for writing is refused: `along_not_written` |
 | `take_back` asked only for the sizes | a routine gives back a list whose stored `&mut` leads to nothing that the caller lent. In the code it is `None` then, and in the outline a hole | `Fine` asks that each reference leads to something lent, and that what wasn't lent for writing is as it was |
 | `step` didn't look at its index, and a branch not at its bit | none that a reader would make. They are words, and words are always there | the outline looks at every argument |
+
+**One mistake was in the theorem itself, and an example found it.** For whole programs it asked at first that a routine that isn't in the program does nothing. But a system call is such a routine, and it does something. So no ordinary program met the condition, and the theorem said nothing about any of them. It was proved without a hole, and it stood in the branch for a few hours. It came out when I wanted to use it on a real program. So from now on, a theorem with conditions gets an example in the same commit that meets them all.
 
 ##### The size
 
