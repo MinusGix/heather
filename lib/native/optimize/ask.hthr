@@ -52,7 +52,7 @@ namespace Native {
                     let i = h.each(n, c, r);
                     let go: (q: Option<c.ty == t>) → p.Is(t, Graph::known_at(p, t, c, q), v) = |q| match q {
                         None => p.unknown_right(t, v),
-                        Some(q) => known_moved(p, c.ty, c.known, i.v, i.known, t, q)(v, Option::some_inj(_, _, chain(flip(i.here), x)))
+                        Some(q) => known_moved(p, c.ty, c.known, i.v, i.known, t, q)(v, Option::some_inj(_, _, Eq::trans(i.here, x)))
                     };
                     go(same_ty(c.ty, t))
                 }
@@ -226,7 +226,7 @@ namespace Native {
                     let go: (m: Option<Nat>) → Graph::find(p, G, o, Graph::roots(p, G, ns)) == m → At(g, m, Value::mk(gives(o), compute(o)(v))) = |m| match m {
                         None => |_| (),
                         Some(m) => |q| match find_is(p, g, vals, G, h, o, Graph::roots(p, G, ns), m, q) {
-                            ⟨u, (y, j)⟩ => chain(y, mapped(Some::<Value>, node_gives(g, o, _, u, j, v, roots_are(p, g, vals, G, h, takes(o))(ns, v, a))))
+                            ⟨u, (y, j)⟩ => y.trans(mapped(Some::<Value>, node_gives(g, o, _, u, j, v, roots_are(p, g, vals, G, h, takes(o))(ns, v, a))))
                         }
                     };
                     go(_, Refl())
@@ -249,7 +249,7 @@ namespace Native {
         theorem stricter_right(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), o: Op): (v: Vals(takes(o))) → (ns: Option<List<Nat>>) → Perhaps(|ns: List<Nat>| HeldAll(g, takes(o))(ns, v), ns) → Graph::stricter(p, G, o, ns) == true → p.Is(gives(o), Graph::certain(p, o), compute(o)(v)) {
             match o {
                 compare(k, w) => match k {
-                    at_most => |v, ns, a, y| carry(|b: Bool| p.Is(Ty::bit, p.exactly(Ty::bit, true), b), _, _, flip(below_so_at_most(bits(w), v.fst, v.snd.fst, known_true_right(p, g, vals, G, h, _, _)(find_all_is(p, g, vals, G, h, Op::compare(Compare::below, w), v, ns)(a), y))), p.exactly_right(Ty::bit, true)),
+                    at_most => |v, ns, a, y| carry(|b: Bool| p.Is(Ty::bit, p.exactly(Ty::bit, true), b), _, _, below_so_at_most(bits(w), v.fst, v.snd.fst, known_true_right(p, g, vals, G, h, _, _)(find_all_is(p, g, vals, G, h, Op::compare(Compare::below, w), v, ns)(a), y)), p.exactly_right(Ty::bit, true)),
                     _ => |_, _, _, no| impossible_ft(no)
                 },
                 _ => |_, _, _, no| impossible_ft(no)

@@ -79,7 +79,7 @@ namespace Convert {
 
     theorem float_steady({ n: Nat }, src, dst: Precision, c: Mxcsr, x: Bits(n)): convertFloat(src, dst, Mxcsr::settings(c), x) == convertFloat(src, dst, c, x) {
         let of = |d: Mxcsr| Ieee::convert(Precision::format(src), Precision::format(dst), d, Bits::zext(FloatFormat::width(Precision::format(src)), x));
-        chain(map_eq(of, _, _, between_steady(src, dst, c)), Ieee::convert_steady(Precision::format(src), Precision::format(dst), between(src, dst, c), Bits::zext(FloatFormat::width(Precision::format(src)), x)))
+        map_eq(of, _, _, between_steady(src, dst, c)).trans(Ieee::convert_steady(Precision::format(src), Precision::format(dst), between(src, dst, c), Bits::zext(FloatFormat::width(Precision::format(src)), x)))
     }
 
     theorem int_steady({ n: Nat }, t: FloatFormat, c: Mxcsr, m: Nat, x: Bits(n), sign: Sign): floatToInt(t, Mxcsr::settings(c), m, x, sign) == floatToInt(t, c, m, x, sign) {
@@ -93,7 +93,7 @@ namespace Convert {
 
 theorem Conversion::steady({ n: Nat }, k: Conversion, c: Mxcsr, m: Nat, x: Bits(n)): Conversion::apply(Mxcsr::settings(c), m, x, k) == Conversion::apply(c, m, x, k) {
     let whole = |src: Precision, fraction: Fraction, c: Mxcsr| Fraction::control(Precision::control(c, src), fraction);
-    have whole_steady: (src: Precision, fraction: Fraction) → whole(src, fraction, Mxcsr::settings(c)) == Mxcsr::settings(whole(src, fraction, c)) = |src, fraction| chain(map_eq(|c: Mxcsr| Fraction::control(c, fraction), _, _, Precision::steady(c, src)), Fraction::steady(Precision::control(c, src), fraction));
+    have whole_steady: (src: Precision, fraction: Fraction) → whole(src, fraction, Mxcsr::settings(c)) == Mxcsr::settings(whole(src, fraction, c)) = |src, fraction| map_eq(|c: Mxcsr| Fraction::control(c, fraction), _, _, Precision::steady(c, src)).trans(Fraction::steady(Precision::control(c, src), fraction));
     match k {
         float(src, dst) => map_eq(FloatResult::resize(m), _, _, Convert::float_steady(IeeePrecision::precision(src), IeeePrecision::precision(dst), c, x)),
         fromInt(sign, _, dst) => {
@@ -102,12 +102,12 @@ theorem Conversion::steady({ n: Nat }, k: Conversion, c: Mxcsr, m: Nat, x: Bits(
         },
         toInt(fraction, src, sign, _) => {
             let p = IeeePrecision::precision(src);
-            chain(map_eq(|d: Mxcsr| Convert::floatToInt(Precision::format(p), d, m, x, sign), _, _, whole_steady(p, fraction)), Convert::int_steady(Precision::format(p), whole(p, fraction, c), m, x, sign))
+            map_eq(|d: Mxcsr| Convert::floatToInt(Precision::format(p), d, m, x, sign), _, _, whole_steady(p, fraction)).trans(Convert::int_steady(Precision::format(p), whole(p, fraction, c), m, x, sign))
         },
         toSaturated(src, sign, _) => {
             let p = SsePrecision::precision(src);
-            chain(map_eq(|d: Mxcsr| Convert::floatToSaturated(Precision::format(p), d, m, x, sign), _, _, Fraction::steady(c, Fraction::truncated)), Convert::saturated_steady(Precision::format(p), Fraction::control(c, Fraction::truncated), m, x, sign))
+            map_eq(|d: Mxcsr| Convert::floatToSaturated(Precision::format(p), d, m, x, sign), _, _, Fraction::steady(c, Fraction::truncated)).trans(Convert::saturated_steady(Precision::format(p), Fraction::control(c, Fraction::truncated), m, x, sign))
         },
-        toByte(fraction, p, sign) => map_eq(FloatResult::resize(m), _, _, chain(map_eq(|d: Mxcsr| Convert::floatToSaturated(Precision::format(p), d, 8, x, sign), _, _, whole_steady(p, fraction)), Convert::saturated_steady(Precision::format(p), whole(p, fraction, c), 8, x, sign)))
+        toByte(fraction, p, sign) => map_eq(FloatResult::resize(m), _, _, map_eq(|d: Mxcsr| Convert::floatToSaturated(Precision::format(p), d, 8, x, sign), _, _, whole_steady(p, fraction)).trans(Convert::saturated_steady(Precision::format(p), whole(p, fraction, c), 8, x, sign)))
     }
 }

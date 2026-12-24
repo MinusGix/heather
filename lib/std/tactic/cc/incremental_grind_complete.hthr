@@ -27,14 +27,14 @@ theorem inc_connected(f: UnionFind, a, b: Nat, live: both(uf_inside(f, a), uf_in
 theorem inc_map_miss<A, B>(o: Option<A>, f: A → B): Option::map(o, f) == None<B> → o == None<A> {
     match o {
         None => |h: _| Refl(),
-        Some(x) => |h: _| Option::none_ne_some(f(x), sym(Some(f(x)), None<B>, h), Some(x) == None<A>),
+        Some(x) => |h: _| Option::none_ne_some(f(x), h, Some(x) == None<A>),
     }
 }
 
 theorem inc_missed_all(g: CCGraph, u: IncrementalCC<ProofEdge>, q: IncClosed(g, u), miss: inc_clash(g.neqs, u.forest) == None<UfConflict<ProofEdge, HGNeq>>): IncApart(g, uf_find(u.forest.current.forest)) {
     let f := u.forest.current.forest;
     let no := inc_map_miss(find(g.neqs, inc_violated(f)), |d: HGNeq| UfConflict::mk(UfEdge::mk(d.lhs, d.rhs, d), uf_path(buf_proof(u.forest.current, d.lhs), d.lhs, d.rhs, Nil)), miss);
-    |d: HGNeq, m: Mem(d, g.neqs), eq: uf_find(f, d.lhs) == uf_find(f, d.rhs)| impossible(trans(false, inc_violated(f, d), true, sym(inc_violated(f, d), false, list_find_none(g.neqs, inc_violated(f), no, d, m)), inc_connected(f, d.lhs, d.rhs, q.live(d, m), eq)))
+    |d: HGNeq, m: Mem(d, g.neqs), eq: uf_find(f, d.lhs) == uf_find(f, d.rhs)| impossible(Eq::trans(list_find_none(g.neqs, inc_violated(f), no, d, m), inc_connected(f, d.lhs, d.rhs, q.live(d, m), eq)))
 }
 
 theorem incremental_model(g: CCGraph, u: IncrementalCC<ProofEdge>, q: IncClosed(g, u), miss: inc_clash(g.neqs, u.forest) == None<UfConflict<ProofEdge, HGNeq>>): IncModel(g, uf_find(u.forest.current.forest), cc_operation(u.tables, u.forest.current.forest)) { IncModel::mk(q.given, |i: Nat, n: HGNode, at: node_at(g, i) == Some(n), app: n.kind == 1| q.indexed(i, CCApp::mk(n.left, n.right), q.nodes(i, n, at, app)), inc_missed_all(g, u, q, miss)) }

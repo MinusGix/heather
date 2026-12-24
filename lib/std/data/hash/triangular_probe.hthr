@@ -9,7 +9,7 @@ fn tri(k: Nat) → Nat {
 
 theorem tri_step_arith(j, a, b, c: Nat, h: a == b, p: c == Succ(j) + (Succ(j) + b)): a + (Succ(j) + Succ(j)) == c { by omega }
 
-theorem tri_product_step(j, t: Nat, h: nat_twice(t) == mul(j, Succ(j))): nat_twice(t + Succ(j)) == mul(Succ(j), Succ(Succ(j))) { trans(nat_twice(t + Succ(j)), nat_twice(t) + nat_twice(Succ(j)), mul(Succ(j), Succ(Succ(j))), twice_add(t, Succ(j)), tri_step_arith(j, nat_twice(t), mul(j, Succ(j)), mul(Succ(j), Succ(Succ(j))), h, mul_succ(Succ(j), Succ(j)))) }
+theorem tri_product_step(j, t: Nat, h: nat_twice(t) == mul(j, Succ(j))): nat_twice(t + Succ(j)) == mul(Succ(j), Succ(Succ(j))) { twice_add(t, Succ(j)).trans(tri_step_arith(j, nat_twice(t), mul(j, Succ(j)), mul(Succ(j), Succ(Succ(j))), h, mul_succ(Succ(j), Succ(j)))) }
 
 theorem two_mul_tri(k: Nat): nat_twice(tri(k)) == mul(k, Succ(k)) {
     match k {
@@ -22,6 +22,6 @@ fn probe_group(m, h, step: Nat) → Nat { mod(h + tri(step), pow(2, m)) }
 
 theorem probe_group_lt(m, h, step: Nat): probe_group(m, h, step) < pow(2, m) { mod_lt(h + tri(step), pow(2, m), pow_two_pos(m)) }
 
-theorem probe_group_init(m, h: Nat): probe_group(m, h, 0) == mod(h, pow(2, m)) { cong(|n: Nat| mod(n, pow(2, m)), h + 0, h, trans(h + 0, 0 + h, h, add_comm(h, 0), add_left_zero(h))) }
+theorem probe_group_init(m, h: Nat): probe_group(m, h, 0) == mod(h, pow(2, m)) { cong(|n: Nat| mod(n, pow(2, m)), h + 0, h, add_comm(h, 0).trans(add_left_zero(h))) }
 
-theorem probe_group_step(m, h, k: Nat): mod(probe_group(m, h, k) + Succ(k), pow(2, m)) == probe_group(m, h, Succ(k)) { trans(mod(probe_group(m, h, k) + Succ(k), pow(2, m)), mod(h + tri(k) + Succ(k), pow(2, m)), probe_group(m, h, Succ(k)), mod_add_mod(h + tri(k), Succ(k), pow(2, m), pow_two_pos(m)), cong(|n: Nat| mod(n, pow(2, m)), h + tri(k) + Succ(k), h + (tri(k) + Succ(k)), add_assoc(h, tri(k), Succ(k)))) }
+theorem probe_group_step(m, h, k: Nat): mod(probe_group(m, h, k) + Succ(k), pow(2, m)) == probe_group(m, h, Succ(k)) { mod_add_mod(h + tri(k), Succ(k), pow(2, m), pow_two_pos(m)).trans(cong(|n: Nat| mod(n, pow(2, m)), h + tri(k) + Succ(k), h + (tri(k) + Succ(k)), add_assoc(h, tri(k), Succ(k)))) }

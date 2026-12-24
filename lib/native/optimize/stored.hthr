@@ -43,7 +43,7 @@ namespace Native {
             fn chosen(w: Width) → Terms(choice(w), takes(Op::select(w))) { three(choice(w), Ty::bit, Ty::word(w), Ty::word(w), first(Ty::bit, _), second(_, Ty::word(w), _), third(_, _, Ty::word(w), _)) }
 
             // The first word, if the test is known to be true.
-            fn choose_first(w: Width) → Equation { Equation::plain(Nil, choice(w), Op::select(w), chosen(w), 1, one(choice(w), Ty::bit, first(Ty::bit, _)), one(choice(w), Ty::word(w), second(_, Ty::word(w), _)), |v, h, _| ((), mapped(|b: Bool| (Bool::select(b, v.snd.fst, v.snd.snd.fst), ()), flip(h.fst)))) }
+            fn choose_first(w: Width) → Equation { Equation::plain(Nil, choice(w), Op::select(w), chosen(w), 1, one(choice(w), Ty::bit, first(Ty::bit, _)), one(choice(w), Ty::word(w), second(_, Ty::word(w), _)), |v, h, _| ((), mapped(|b: Bool| (Bool::select(b, v.snd.fst, v.snd.snd.fst), ()), h.fst.symm))) }
 
             theorem is_false(b: Bool, h: Bool::not(b) == true): b == false {
                 match b generalizing (h) {
@@ -52,7 +52,7 @@ namespace Native {
                 }
             }
 
-            fn choose_second(w: Width) → Equation { Equation::plain(Nil, choice(w), Op::select(w), chosen(w), 1, only(choice(w), Op::invert, one(choice(w), Ty::bit, first(Ty::bit, _))), one(choice(w), Ty::word(w), third(_, _, Ty::word(w), _)), |v, h, _| ((), mapped(|b: Bool| (Bool::select(b, v.snd.fst, v.snd.snd.fst), ()), flip(is_false(v.fst, h.fst))))) }
+            fn choose_second(w: Width) → Equation { Equation::plain(Nil, choice(w), Op::select(w), chosen(w), 1, only(choice(w), Op::invert, one(choice(w), Ty::bit, first(Ty::bit, _))), one(choice(w), Ty::word(w), third(_, _, Ty::word(w), _)), |v, h, _| ((), mapped(|b: Bool| (Bool::select(b, v.snd.fst, v.snd.snd.fst), ()), is_false(v.fst, h.fst).symm))) }
 
             // ## Reading after a store
             fn places(w: Width) → List<Ty> { [Ty::buffer(w), Ty::word(Width::w64), Ty::word(w), Ty::word(Width::w64)] }
@@ -66,7 +66,7 @@ namespace Native {
                         let e = same_sound(i, k, q);
                         J(|k: Nat, _: i == k| k < len(xs) → word_at(replace(xs, i, v), k) == v, |h| mapped(or_zero::<n>, written(xs, i, v, h)), e)(h)
                     },
-                    false => |q| mapped(or_zero::<n>, unchanged(xs, i, k, v, |e: k == i| ne_of_same(i, k, q, flip(e))))
+                    false => |q| mapped(or_zero::<n>, unchanged(xs, i, k, v, |e: k == i| ne_of_same(i, k, q, e.symm)))
                 };
                 go(_, Refl())
             }
@@ -84,7 +84,7 @@ namespace Native {
             fn load_stored(w: Width) → Equation {
                 Equation::plain(Nil, places(w), Op::load(w), old(w), 0, Terms::none, new(w), |v, _, a| {
                     have inside: BitVec::toNat(v.snd.snd.snd.fst) < len(v.fst) := along(|n: Nat| BitVec::toNat(v.snd.snd.snd.fst) < n, length_replace(v.fst, _, _), a.fst.snd);
-                    ((((((), ()), (((), inside), ())), ()), ()), mapped(|x: Val(Ty::word(w))| (x, ()), flip(read_replaced(v.fst, _, _, _, inside))))
+                    ((((((), ()), (((), inside), ())), ()), ()), mapped(|x: Val(Ty::word(w))| (x, ()), read_replaced(v.fst, _, _, _, inside).symm))
                 })
             }
 
@@ -93,7 +93,7 @@ namespace Native {
                 let vars: List<Ty> = [Ty::buffer(w), Ty::word(Width::w64), Ty::word(w)];
                 Equation::plain(Nil, vars, Op::size(w), only(vars, Op::store(w), three(vars, Ty::buffer(w), Ty::word(Width::w64), Ty::word(w), first(Ty::buffer(w), _), second(_, Ty::word(Width::w64), _), third(_, _, Ty::word(w), _))), 0, Terms::none, only(vars, Op::size(w), one(vars, Ty::buffer(w), first(Ty::buffer(w), _))), |v, _, a| {
                     let same_size = length_replace(v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst);
-                    ((((), along(|n: Nat| n < pow(2, 64), same_size, a.fst.snd)), ()), mapped(|n: Nat| (BitVec::ofNat(n, n := 64), ()), flip(same_size)))
+                    ((((), along(|n: Nat| n < pow(2, 64), same_size, a.fst.snd)), ()), mapped(|n: Nat| (BitVec::ofNat(n, n := 64), ()), same_size.symm))
                 })
             }
 

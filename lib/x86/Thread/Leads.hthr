@@ -33,7 +33,7 @@ namespace Path {
     // A jump, by the address that the processor computes.
     theorem hop(own: Rights, sound: Rights::Sound(own), base: Linear, lines: Code, whole: Code::Set(own, base, 0, lines), stops: List<Nat>, Q: Views, More: (Nat → Undefined) → Nat → Code → View → Sort, more: Rest(own, base, Q, More), to: Nat, w: View, la: Linear, there: la == base + bv(to, 64), h: (us: Nat → Undefined) → Jump(own, lines, stops, base, Q, More(us), to, w)): Pair<Need::Met(own, Need::lands(la)), Eventually(own, Q, View::at(w, la))> {
         let r = jump(own, sound, base, lines, whole, stops, Q, More, more, to, w, h);
-        (eq_subst_r(|a: Linear| Lt(Bits::toNat(a), pow(2, 47)), flip(there), r.fst), Eventually::along(own := own, Q := Q, map_eq(View::at(w), _, _, flip(there)), r.snd))
+        (eq_subst_r(|a: Linear| Lt(Bits::toNat(a), pow(2, 47)), there, r.fst), Eventually::along(own := own, Q := Q, map_eq(View::at(w), _, _, there), r.snd))
     }
 
     fn hopTo(by': Bits(64)) → Act(Unit) { Act::bind(Act::rip, |pc| Act::jump(pc + by')) }
@@ -49,7 +49,7 @@ namespace Path {
                 let r = hop(own, sound, base, lines, a.whole, stops, Q, More, more, target(end, by'), v, pc + by', target_at(base, end, pc, by', a.ends), |us| (h(us)).fst(e));
                 ((r.fst, ()), r.snd)
             },
-            false => |e| ((), Eventually::along(own := own, Q := Q, map_eq(View::at(v), _, _, flip(a.ends)), onward(own, stops, base, Q, More, more, end, rest, a.rest, v, |us| (h(us)).snd(e))))
+            false => |e| ((), Eventually::along(own := own, Q := Q, map_eq(View::at(v), _, _, a.ends), onward(own, stops, base, Q, More, more, end, rest, a.rest, v, |us| (h(us)).snd(e))))
         };
         AsmLine::step_with(own := own, sound, Q := Q, v, l, a.here, |u| either(Cond::holds(v.flags, cond), Refl()))
     }
@@ -67,7 +67,7 @@ namespace Path {
         let All = |pc: Linear| Pair<Pair<Meets(own, (o(pc)).needs), Need::Met(own, Need::lands(pc + by'))>, Eventually(own, Q, View::at((o(pc)).view, pc + by'))>;
         let parts = |us: Nat → Undefined| Needing::split(own, (o(here)).needs, P := Jump(own, lines, stops, base, Q, More(us), target(end, by'), (o(here)).view), h(us));
         let r = hop(own, sound, base, lines, a.whole, stops, Q, More, more, target(end, by'), (o(here)).view, here + by', target_at(base, end, here, by', Refl()), |us| (parts(us)).snd);
-        have all: All(pc) = J(|pc: Linear, q: here == pc| All(pc), (((parts(|_| Undefined::zeros)).fst, r.fst), r.snd), flip(a.ends));
+        have all: All(pc) = J(|pc: Linear, q: here == pc| All(pc), (((parts(|_| Undefined::zeros)).fst, r.fst), r.snd), a.ends.symm);
         AsmLine::step_with(own := own, sound, Q := Q, v, AsmLine::mk(bytes, Instr::branch(Branch::call(Size16Up::b64, by'))), a.here, |u| ((all.fst.fst.fst, (all.fst.snd, ())), all.snd))
     }
 

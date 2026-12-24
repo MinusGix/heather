@@ -27,7 +27,7 @@ namespace Native {
                 None => None,
                 Some(p) => match q {
                     None => None,
-                    Some(q) => Some(chain(mapped(|b: List<Ty>| Routine::mk(name, b, u), p), mapped(|w: Ways()| Routine::mk(name, b, w), q)))
+                    Some(q) => Some(mapped(|b: List<Ty>| Routine::mk(name, b, u), p).trans(mapped(|w: Ways()| Routine::mk(name, b, w), q)))
                 }
             }
         }
@@ -38,7 +38,7 @@ namespace Native {
                     Routine::mk(m, b, w) => {
                         let by_name: (z: Bool) → same(n, m) == z → Option<Routine::mk(n, a, u) == Routine::mk(m, b, w)> = |z| match z {
                             false => |_| None,
-                            true => |yes| Option::map(as_routine(n, a, b, u, w, same_all(same_ty, a)(b), same_all(same_all(same_ty), u)(w)), |r: Routine::mk(n, a, u) == Routine::mk(n, b, w)| chain(r, mapped(|n: Nat| Routine::mk(n, b, w), same_sound(n, m, yes))))
+                            true => |yes| Option::map(as_routine(n, a, b, u, w, same_all(same_ty, a)(b), same_all(same_all(same_ty), u)(w)), |r: Routine::mk(n, a, u) == Routine::mk(n, b, w)| r.trans(mapped(|n: Nat| Routine::mk(n, b, w), same_sound(n, m, yes))))
                         };
                         by_name(same(n, m), Refl())
                     }
@@ -73,7 +73,7 @@ namespace Native {
                 Cons(g, fs) with (rest) => match is_member(g, gs) {
                     None => None,
                     Some(first) => Option::map(rest, |rest: AllIn(fs, gs)| |f, h| match first_or_later(f, Cons(g, fs), h) {
-                        Inl(p) => carry(|f: Routine| Member(f, gs), g, f, flip(p), first),
+                        Inl(p) => carry(|f: Routine| Member(f, gs), g, f, p, first),
                         Inr(h) => rest(f, h)
                     })
                 }
@@ -125,7 +125,7 @@ namespace Native {
                 None => |_| |_, h| h,
                 Some(c) => |found| what_is_there(_, tested(f, c, found))
             };
-            carry(|x: Option<Code(f.ways, Table::of_list(f.params))>| AllIn(calls_of(f, x), callees(parts)(f)), _, _, flip(program_improved(t, f, parts)), by_code(program_of(parts)(f), Refl()))
+            carry(|x: Option<Code(f.ways, Table::of_list(f.params))>| AllIn(calls_of(f, x), callees(parts)(f)), _, _, program_improved(t, f, parts).symm, by_code(program_of(parts)(f), Refl()))
         }
     }
 }

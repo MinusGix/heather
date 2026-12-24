@@ -516,15 +516,15 @@ theorem fin_or_negative(F: Format, r: Float(F), d: Finite(F)): fin_or(F, float_n
     }
 }
 
-theorem sat_down_fin(F: Format, sat: Saturation): fin_or(F, sat_down(F, sat), fneg(F, max_finite(F))) == fneg(F, max_finite(F)) = trans(fin_or(F, sat_down(F, sat), fneg(F, max_finite(F))), fneg(F, fin_or(F, sat_up(F, sat), max_finite(F))), fneg(F, max_finite(F)), fin_or_negative(F, sat_up(F, sat), max_finite(F)), eq_subst_r(|v: Finite(F)| fneg(F, fin_or(F, sat_up(F, sat), max_finite(F))) == fneg(F, v), sat_up_fin(F, sat), Refl()));
+theorem sat_down_fin(F: Format, sat: Saturation): fin_or(F, sat_down(F, sat), fneg(F, max_finite(F))) == fneg(F, max_finite(F)) = fin_or_negative(F, sat_up(F, sat), max_finite(F)).trans(eq_subst_r(|v: Finite(F)| fneg(F, fin_or(F, sat_up(F, sat), max_finite(F))) == fneg(F, v), sat_up_fin(F, sat), Refl()));
 
-theorem sat_fin_eq(F: Format, f, d: Finite(F), r: Float(F), h: FFin(f) == r, p: fin_or(F, r, d) == d): f == d = trans(f, fin_or(F, r, d), d, fin_or_cong(F, FFin(f), r, h, d), p);
+theorem sat_fin_eq(F: Format, f, d: Finite(F), r: Float(F), h: FFin(f) == r, p: fin_or(F, r, d) == d): f == d = fin_or_cong(F, FFin(f), r, h, d).trans(p);
 
 theorem project_faithful(F: Format, mode: Mode, sat: Saturation, x: Rat, f: Finite(F), h: Projects(F, mode, sat, x, FFin(f))): Or::<fBelow(F, x, f), fAbove(F, x, f)> {
     match h {
-        Inl(u) => Inl(eq_subst_r(fBelow(F, x), sym(f, max_finite(F), sat_fin_eq(F, f, max_finite(F), sat_up(F, sat), u.right, sat_up_fin(F, sat))), max_below_of_over(F, mode, x, u.left))),
+        Inl(u) => Inl(eq_subst_r(fBelow(F, x), sat_fin_eq(F, f, max_finite(F), sat_up(F, sat), u.right, sat_up_fin(F, sat)), max_below_of_over(F, mode, x, u.left))),
         Inr(r) => match r {
-            Inl(d) => Inr(eq_subst_r(fAbove(F, x), sym(f, fneg(F, max_finite(F)), sat_fin_eq(F, f, fneg(F, max_finite(F)), sat_down(F, sat), d.right, sat_down_fin(F, sat))), min_above_of_over(F, mode, x, d.left))),
+            Inl(d) => Inr(eq_subst_r(fAbove(F, x), sat_fin_eq(F, f, fneg(F, max_finite(F)), sat_down(F, sat), d.right, sat_down_fin(F, sat)), min_above_of_over(F, mode, x, d.left))),
             Inr(p) => rounds_faithful(F, mode, x, f, p.right.right),
         },
     }

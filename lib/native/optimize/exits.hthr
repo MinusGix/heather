@@ -66,7 +66,7 @@ namespace Native {
             }
         }
 
-        theorem through_both(qs, ps, os: Ways(), ks: Routes(qs, ps), ls: Routes(ps, os), Q: Left(os) → Sort, r: Left(qs), h: Through(qs, os, both_routes(qs, ps, ks, os)(ls), Q)(r)): Through(qs, ps, ks, Through(ps, os, ls, Q))(r) { ⟨route(ps, os)(ls, h.witness), (chain(flip(route_both(qs, ps, ks, os)(ls, h.witness)), h.proof.fst), ⟨h.witness, (Refl(), h.proof.snd)⟩)⟩ }
+        theorem through_both(qs, ps, os: Ways(), ks: Routes(qs, ps), ls: Routes(ps, os), Q: Left(os) → Sort, r: Left(qs), h: Through(qs, os, both_routes(qs, ps, ks, os)(ls), Q)(r)): Through(qs, ps, ks, Through(ps, os, ls, Q))(r) { ⟨route(ps, os)(ls, h.witness), (Eq::trans(route_both(qs, ps, ks, os)(ls, h.witness), h.proof.fst), ⟨h.witness, (Refl(), h.proof.snd)⟩)⟩ }
 
         // The exits seen from inside more blocks, where `P` accepts what `Q` did.
         theorem exits_inside_end(p: Property, D: Does(), os, ps: Ways(), ls: Routes(ps, os), g: Table<Value>, Q: Left(os) → Sort, P: Left(ps) → Sort, f: (r: Left(ps)) → Through(ps, os, ls, Q)(r) → P(r), outs: Ways()): (xs: Exits(p, outs, os)) → (r: Left(outs)) → ExitsEnd(p, D, os, g, Q, outs)(xs, r) → ExitsEnd(p, D, ps, g, P, outs)(exits_inside(p, outs, os, ps, ls)(xs), r) {
@@ -96,7 +96,7 @@ namespace Native {
         // An exit that is used where it was made.
         fn exit_now(p: Property, os: Ways(), x: Exit(p, os), ts: Scope(), G: Graph(p), ns: List<Nat>) → Code(os, ts) { x(os, own(os), ts, G, ns) }
 
-        theorem exit_now_ends(p: Property, D: Does(), os: Ways(), g: Table<Value>, Q: Left(os) → Sort, us: List<Ty>, x: Exit(p, os), v: Vals(us), a: ExitEnds(p, D, os, g, Q, us, x, v), ts: Scope(), e: Env(ts), G: Graph(p), ns: List<Nat>, h: Holds(p, g, e.vals, G), b: HeldAll(g, us)(ns, v)): Ends(D, os, ts, exit_now(p, os, x, ts, G, ns))(e, Q) { ends_map(D, os, ts, _, e, Through(os, os, own(os), Q), Q, |r, t| carry(Q, t.witness, r, chain(flip(route_own(os)(t.witness)), t.proof.fst), t.proof.snd))(a(os, own(os), g, ts, e, G, ns, grows_self(g), h, b)) }
+        theorem exit_now_ends(p: Property, D: Does(), os: Ways(), g: Table<Value>, Q: Left(os) → Sort, us: List<Ty>, x: Exit(p, os), v: Vals(us), a: ExitEnds(p, D, os, g, Q, us, x, v), ts: Scope(), e: Env(ts), G: Graph(p), ns: List<Nat>, h: Holds(p, g, e.vals, G), b: HeldAll(g, us)(ns, v)): Ends(D, os, ts, exit_now(p, os, x, ts, G, ns))(e, Q) { ends_map(D, os, ts, _, e, Through(os, os, own(os), Q), Q, |r, t| carry(Q, t.witness, r, Eq::trans(route_own(os)(t.witness), t.proof.fst), t.proof.snd))(a(os, own(os), g, ts, e, G, ns, grows_self(g), h, b)) }
 
         // One of two exits. What the graph knows at the jump decides.
         fn exit_if(p: Property, os: Ways(), test: Graph(p) → List<Nat> → Bool, x, y: Exit(p, os)) → Exit(p, os) {
@@ -122,7 +122,7 @@ namespace Native {
         // ## Leaving to a label of the new code
         fn exit_to(p: Property, os: Ways(), us: List<Ty>, l: In<List<Ty>>(os, us)) → Exit(p, os) { |ps, ls, ts, G, ns| need_all(p, ps, ns)(ts, G, |ts, G, ms| jump_at(ps, ts, us, pick(ps, os, us, l)(ls), ms)) }
 
-        theorem exit_to_ends(p: Property, D: Does(), os: Ways(), g: Table<Value>, Q: Left(os) → Sort, us: List<Ty>, l: In<List<Ty>>(os, us), v: Vals(us), k: Q(leave(os, us, l)(v))): ExitEnds(p, D, os, g, Q, us, exit_to(p, os, us, l), v) { |ps, ls, h, ts, e, G, ns, _, i, a| need_all_ends(p, D, ps, h, Through(ps, os, ls, Q), us, ns, v, a, ts, e, G, _, i, |ts2, e2, G2, ms, _, _, b| jump_ends(D, ps, ts2, us, _, ms, e2, _, v, b, ⟨leave(os, us, l)(v), (flip(route_leave(ps, os, us, l)(ls, v)), k)⟩)) }
+        theorem exit_to_ends(p: Property, D: Does(), os: Ways(), g: Table<Value>, Q: Left(os) → Sort, us: List<Ty>, l: In<List<Ty>>(os, us), v: Vals(us), k: Q(leave(os, us, l)(v))): ExitEnds(p, D, os, g, Q, us, exit_to(p, os, us, l), v) { |ps, ls, h, ts, e, G, ns, _, i, a| need_all_ends(p, D, ps, h, Through(ps, os, ls, Q), us, ns, v, a, ts, e, G, _, i, |ts2, e2, G2, ms, _, _, b| jump_ends(D, ps, ts2, us, _, ms, e2, _, v, b, ⟨leave(os, us, l)(v), (route_leave(ps, os, us, l)(ls, v), k)⟩)) }
 
         // Each label of the old code is one of the new code.
         fn exits_to(p: Property, os, outs: Ways()) → Routes(os, outs) → Exits(p, outs, os) {

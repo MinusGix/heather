@@ -12,7 +12,7 @@ inst fn Nat::semiring → Semiring<Nat> {
         mul,
         same: λ m n => m = n,
         refl: λ n => Refl(),
-        symm: λ m n h => sym(m, n, h),
+        symm: λ m n h => h.symm,
         trans: λ m n k h g => trans(m, n, k, h, g),
         of_nat: λ n => n,
         of_nat_zero: Refl(),

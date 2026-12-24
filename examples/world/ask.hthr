@@ -43,7 +43,7 @@ theorem next_year_says<T: Talks>(terminal: T): {
     ⟨(ask_until(terminal, question, number, again)).fst, happened, asked, {
         rw(next_year);
         match ask_until(terminal, question, number, again) generalizing (then) {
-            (None, _) => chain(then, map_eq(λ later => T.said(terminal) ++ later, _, _, flip(append_nil(happened)))),
+            (None, _) => then.trans(map_eq(λ later => T.said(terminal) ++ later, _, _, append_nil(happened).symm)),
             (Some(n), after) => {
                 rw(T.shows(_, _), then);
                 by ground(append_assoc)

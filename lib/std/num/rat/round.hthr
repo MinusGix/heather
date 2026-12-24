@@ -18,7 +18,7 @@ theorem Rat::round_bound<K: OrderedField>({ q, num, d, p, i, a, r: K }, hd: 0 < 
 }
 
 theorem Rat::times_den(q: Rat): q * Rat::of_nat(den(q)) ≈ ofInt(q.num) {
-    have parts: q ≈ ofInt(q.num) * inv_succ(q.denominator_index) := same_of_parts(_, _, int_flip(std::num::int::mul_one(q.num)), (by omega: Succ(q.denominator_index) = Succ(q.denominator_index + 0)));
+    have parts: q ≈ ofInt(q.num) * inv_succ(q.denominator_index) := same_of_parts(_, _, std::num::int::mul_one(q.num).symm, (by omega: Succ(q.denominator_index) = Succ(q.denominator_index + 0)));
     by ring(parts, succ_mul_inv_succ(q.denominator_index))
 }
 

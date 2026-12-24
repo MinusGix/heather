@@ -44,7 +44,7 @@ namespace Bytes {
                 Cons(y, ys) => false_elim(nil_cons(l))
             },
             Cons(x, xs) => match ys generalizing (l, v) {
-                Nil => false_elim(nil_cons(flip(l))),
+                Nil => false_elim(nil_cons(l.symm)),
                 Cons(y, ys) => same_cons(same_pair(x, y, cons_head(l), cons_head(v)), same_parts(xs, ys, cons_tail(l), cons_tail(v)))
             }
         }
@@ -58,8 +58,8 @@ namespace Bytes {
                 Cons(y, s) => false_elim(nil_cons(l))
             },
             Cons(x, xs) => match s generalizing (l, code) {
-                Nil => false_elim(nil_cons(flip(l))),
-                Cons(y, s) => same_cons(right(x.fst, x.snd, y.fst, y.snd, Member::here(xs, pair_parts(x)), code.fst, flip(cons_head(l))), code_values(xs, s, cons_tail(l), code.snd, |a, b, la, c, held| right(a, b, la, c, Member::tail(x, xs, held))))
+                Nil => false_elim(nil_cons(l.symm)),
+                Cons(y, s) => same_cons(right(x.fst, x.snd, y.fst, y.snd, Member::here(xs, pair_parts(x)), code.fst, cons_head(l)), code_values(xs, s, cons_tail(l), code.snd, |a, b, la, c, held| right(a, b, la, c, Member::tail(x, xs, held))))
             }
         }
     }
@@ -75,8 +75,8 @@ namespace Holding {
         List::filter_none(|x: Prefetched| beq(x.addr, a) && bne(x.val, Table::get(Memory::view(m, Agent::processor(j)), a)), Table::get(m.prefetched, Agent::processor(j)), |x, held| match Bool::decide(beq(x.addr, a)) {
             Inr(other) => and_first(other),
             Inl(here) => {
-                have right: x.val == c = h.copies(x, x.addr, x.val, la, c, held, Member::head(x.below), code, flip(same_nat(x.addr, a, here)));
-                and_second(beq(x.addr, a), same_differs(chain(right, flip(h.code(la, c, code)))))
+                have right: x.val == c = h.copies(x, x.addr, x.val, la, c, held, Member::head(x.below), code, same_nat(x.addr, a, here));
+                and_second(beq(x.addr, a), same_differs(right.trans(h.code(la, c, code).symm)))
             }
         })
     }
@@ -110,7 +110,7 @@ namespace Holding {
     theorem fetched_code({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), s: Stored, code: Each(|x| own.code(x.fst) == Some(x.snd), s)): Memory::fetched(m, Agent::processor(j), Bytes::loc(Stored::at(Frames::place(f), s))) == Some(List::map(|x| x.snd, s)) {
         let loc = Bytes::loc(Stored::at(Frames::place(f), s));
         have fresh: List::any(List::flatMap(Memory::stale(m, Agent::processor(j)), loc), |x| x.missed) == false = eq_subst_l(|xs: List<Prefetched>| List::any(xs, |x| x.missed) == false, none_stale(h, s, code), Refl());
-        chain(same_image(|b: Bool| if b { None } else { Some(List::map(Table::get(Memory::view(m, Agent::processor(j))), loc)) }, fresh), same_image(|v: List<Byte>| Some(v), seen_code(h, s, code)))
+        Eq::trans(same_image(|b: Bool| if b { None } else { Some(List::map(Table::get(Memory::view(m, Agent::processor(j))), loc)) }, fresh), same_image(|v: List<Byte>| Some(v), seen_code(h, s, code)))
     }
 
     theorem if_some<A>(b: Bool, { x, y: A }, h: (if b { None } else { Some(x) }) == Some(y)): x == y {
@@ -124,7 +124,7 @@ namespace Holding {
         match bs generalizing (h, held) {
             Nil => Member::none(held),
             Cons(x, rest) => match Member::cases(held) {
-                Inl(first) => chain(same_image(|z: Pair<PAddr, Byte>| view(z.fst), first), chain(cons_head(h), flip(same_image(|z: Pair<PAddr, Byte>| z.snd, first)))),
+                Inl(first) => same_image(|z: Pair<PAddr, Byte>| view(z.fst), first).trans(cons_head(h).trans(same_image(|z: Pair<PAddr, Byte>| z.snd, first).symm)),
                 Inr(later) => seen_at(view, rest, cons_tail(h), a, b, later)
             }
         }
@@ -134,6 +134,6 @@ namespace Holding {
     theorem fetched_right({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), bs: Bytes, v: Memory::fetched(m, Agent::processor(j), Bytes::loc(bs)) == Some(List::map(|y| y.snd, bs))): RightCode(own, f, bs) {
         let view = Table::get(Memory::view(m, Agent::processor(j)));
         have values: List::map(view, Bytes::loc(bs)) == List::map(|y| y.snd, bs) = if_some(List::any(List::flatMap(Memory::stale(m, Agent::processor(j)), Bytes::loc(bs)), |x| x.missed), v);
-        |a, b, la, c, held, code, here| chain(flip(seen_at(view, bs, values, a, b, held)), eq_subst_r(|a: PAddr| view(a) == c, here, h.code(la, c, code)))
+        |a, b, la, c, held, code, here| Eq::trans(seen_at(view, bs, values, a, b, held), eq_subst_r(|a: PAddr| view(a) == c, here, h.code(la, c, code)))
     }
 }

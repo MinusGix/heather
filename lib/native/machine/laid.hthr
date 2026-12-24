@@ -153,7 +153,7 @@ namespace Native {
     theorem tests_some<S>({ own: Rights }, shown: Shown<S>(own), s: S, v: View, to: Linear, c: Cond, b: Bool): Exists<View>(λ w => Pair<Pair<shown.holds(s, w), w.rip = to>, Cond::holds(w.flags, c) = b>) {
         let g := some_flags(c, b);
         let some := shown.some(s, View::at(v, to) with { flags = g.witness });
-        ⟨some.witness, ((some.proof.fst, some.proof.snd.fst), chain(some.proof.snd.snd(c), g.proof))⟩
+        ⟨some.witness, ((some.proof.fst, some.proof.snd.fst), some.proof.snd.snd(c).trans(g.proof))⟩
     }
 
     // The code at `la` goes on at `to`: it is there already, or a jump is.
@@ -203,9 +203,9 @@ namespace Native {
 
     theorem joins_right<S>(own: Rights, sound: Rights::Sound(own), shown: Shown<S>(own), s: S, v: View, la, to: Linear, at_: v.rip = la, low: Low(to), h: Joins(own, la, to), now: shown.holds(s, v)): Gets(own, shown, v, to, s) {
         match h {
-            here(p) => Eventually::now(v, (now, chain(at_, p))),
+            here(p) => Eventually::now(v, (now, at_.trans(p))),
             jump(bytes, by_, there, p) => {
-                have goes: BitVec::add(past_line(v.rip, bytes), by_) = to := chain(map_eq(λ(a: Linear) => BitVec::add(past_line(a, bytes), by_), _, _, at_), p);
+                have goes: BitVec::add(past_line(v.rip, bytes), by_) = to := map_eq(λ(a: Linear) => BitVec::add(past_line(a, bytes), by_), _, _, at_).trans(p);
                 step_lines(own, sound, _, v, la, bytes, Asm::jmp(by_), at_, there, λ u => ((low_at(_, _, goes, low), ()), Eventually::now(_, (shown.moved(s, v, _, now), goes))))
             }
         }
@@ -253,7 +253,7 @@ namespace Native {
             less => twice(_),
             greaterOrEqual => Refl(),
             lessOrEqual => not_greater(f.zf, _),
-            greater => chain(twice(_), mapped_not(flip(not_greater(f.zf, _))))
+            greater => Eq::trans(twice(_), mapped_not(not_greater(f.zf, _)))
         }
     }
 
@@ -276,7 +276,7 @@ namespace Native {
     theorem way_false<A>(b: Bool, x, y: A, h: b = false): way(b, x, y) = y { map_eq(λ(b: Bool) => way(b, x, y), _, _, h) }
 
     theorem forks_right<S>(own: Rights, sound: Rights::Sound(own), shown: Shown<S>(own), s: S, v: View, la: Linear, c: Cond, yes, no: Linear, at_: v.rip = la, low_yes: Low(yes), low_no: Low(no), h: Forks(own, la, c, yes, no), now: shown.holds(s, v)): Gets(own, shown, v, way(Cond::holds(v.flags, c), yes, no), s) {
-        have goes: BitVec::add(past_line(v.rip, h.bytes), h.by_) = yes := chain(map_eq(λ(a: Linear) => BitVec::add(past_line(a, h.bytes), h.by_), _, _, at_), h.p);
+        have goes: BitVec::add(past_line(v.rip, h.bytes), h.by_) = yes := map_eq(λ(a: Linear) => BitVec::add(past_line(a, h.bytes), h.by_), _, _, at_).trans(h.p);
         have after: past_line(v.rip, h.bytes) = past_line(la, h.bytes) := map_eq(λ(a: Linear) => past_line(a, h.bytes), _, _, at_);
         let pc := past_line(v.rip, h.bytes);
         let o := λ(b: Bool) => (Act::bind(Act::flags, λ _ => Path::turn(h.by_, b)))(View::at(v, pc));
@@ -298,7 +298,7 @@ namespace Native {
         }
     }
 
-    theorem gets_same<S>(own: Rights, shown: Shown<S>(own), s: S, v: View, a, b: Linear, p: a = b, h: Gets(own, shown, v, a, s)): Gets(own, shown, v, b, s) { Eventually::weaken(h, λ w g => (g.fst, chain(g.snd, p))) }
+    theorem gets_same<S>(own: Rights, shown: Shown<S>(own), s: S, v: View, a, b: Linear, p: a = b, h: Gets(own, shown, v, a, s)): Gets(own, shown, v, b, s) { Eventually::weaken(h, λ w g => (g.fst, g.snd.trans(p))) }
 
     // Both ways to write a branch go where the test says.
     theorem branch_right<S>(own: Rights, sound: Rights::Sound(own), shown: Shown<S>(own), s: S, v: View, la: Linear, c: Cond, a, b: Linear, taken: Bool, at_: v.rip = la, low_a: Low(a), low_b: Low(b), h: Or::<Forks(own, la, c, a, b), Forks(own, la, opposite(c), b, a)>, now: shown.holds(s, v), is_: Cond::holds(v.flags, c) = taken): Gets(own, shown, v, way(taken, a, b), s) {
@@ -308,7 +308,7 @@ namespace Native {
         };
         have goal: Gets(own, shown, v, way(Cond::holds(v.flags, c), a, b), s) := match h {
             Inl(h) => forks_right(own, sound, shown, s, v, la, c, a, b, at_, low_a, low_b, h, now),
-            Inr(h) => gets_same(own, shown, s, v, _, _, chain(map_eq(λ(x: Bool) => way(x, b, a), _, _, opposite_right(v.flags, c)), turned(_)), forks_right(own, sound, shown, s, v, la, opposite(c), b, a, at_, low_b, low_a, h, now))
+            Inr(h) => gets_same(own, shown, s, v, _, _, map_eq(λ(x: Bool) => way(x, b, a), _, _, opposite_right(v.flags, c)).trans(turned(_)), forks_right(own, sound, shown, s, v, la, opposite(c), b, a, at_, low_b, low_a, h, now))
         };
         gets_same(own, shown, s, v, _, _, map_eq(λ(x: Bool) => way(x, a, b), _, _, is_), goal)
     }

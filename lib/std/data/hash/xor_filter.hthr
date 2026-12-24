@@ -74,17 +74,17 @@ namespace XorFilter {
             BlockA => {
                 let bit = three(e.fp, t.b(e.j), t.c(e.k));
                 let recover = |x: Bool| three(x, t.b(e.j), t.c(e.k));
-                trans(recover(override(t.a, e.i, bit, e.i)), recover(bit), e.fp, cong_fn(recover, override_same(t.a, e.i, bit)), solve_a(e.fp, t.b(e.j), t.c(e.k)))
+                cong_fn(recover, override_same(t.a, e.i, bit)).trans(solve_a(e.fp, t.b(e.j), t.c(e.k)))
             },
             BlockB => {
                 let bit = three(e.fp, t.a(e.i), t.c(e.k));
                 let recover = |x: Bool| three(t.a(e.i), x, t.c(e.k));
-                trans(recover(override(t.b, e.j, bit, e.j)), recover(bit), e.fp, cong_fn(recover, override_same(t.b, e.j, bit)), solve_b(e.fp, t.a(e.i), t.c(e.k)))
+                cong_fn(recover, override_same(t.b, e.j, bit)).trans(solve_b(e.fp, t.a(e.i), t.c(e.k)))
             },
             BlockC => {
                 let bit = three(e.fp, t.a(e.i), t.b(e.j));
                 let recover = |x: Bool| three(t.a(e.i), t.b(e.j), x);
-                trans(recover(override(t.c, e.k, bit, e.k)), recover(bit), e.fp, cong_fn(recover, override_same(t.c, e.k, bit)), solve_c(e.fp, t.a(e.i), t.b(e.j)))
+                cong_fn(recover, override_same(t.c, e.k, bit)).trans(solve_c(e.fp, t.a(e.i), t.b(e.j)))
             },
         }
     }
@@ -100,7 +100,7 @@ namespace XorFilter {
         match edges {
             Nil => |h: true == true, m: False| false_elim(m),
             Cons(a, r) with (ih) => |h: t.has(a).and(t.accepts(r)) == true, m: Mem(e, Cons(a, r))| match m {
-                Inl(p) => trans(has(t, e), has(t, a), true, cong(has(t), e, a, p), both_parts(has(t, a), accepts(t, r), h).fst),
+                Inl(p) => cong(has(t), e, a, p).trans(both_parts(has(t, a), accepts(t, r), h).fst),
                 Inr(q) => ih(both_parts(has(t, a), accepts(t, r), h).snd, q),
             },
         }

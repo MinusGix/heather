@@ -82,7 +82,7 @@ namespace Native {
         have moved: Goes(D, [[Ty::bit], Nil, [Ty::bit]], ts, move([[Ty::bit]], Table::of_list(words(6)), clear_code.code)([[Ty::bit], Nil, [Ty::bit]], ts, (In::here(_, _), ()), onto(words(6), xs)))(e, Inl((c, ()))) := move_goes(D, [[Ty::bit]], Table::of_list(words(6)), clear_code.code)([[Ty::bit], Nil, [Ty::bit]], ts, (In::here(_, _), ()), onto(words(6), xs), e, start(words(6), v), same_onto(words(6), e, xs), answered(c), clear_goes(D, v));
         have new: look(push(e, c), newest()) == c := look_newest(e, c);
         have no: Inr::<Vals(Nil), Left([[Ty::bit]])>(answered(look(push(e, c), newest()))) == Inr(answered(c)) := cong(λ(b: Bool) => Inr::<Vals(Nil), Left([[Ty::bit]])>(answered(b)), _, _, new);
-        go_on(D, e, c, rest, b, _, λ x t => ⟨Inl((c, ())), (moved, taken_maps(c, _, _, _, _, _, new, λ(h: Inl::<Vals(Nil), Left([[Ty::bit]])>(()) == x) => h, λ(h: Inr::<Vals(Nil), Left([[Ty::bit]])>(answered(c)) == x) => chain(no, h))(t))⟩, h)
+        go_on(D, e, c, rest, b, _, λ x t => ⟨Inl((c, ())), (moved, taken_maps(c, _, _, _, _, _, new, λ(h: Inl::<Vals(Nil), Left([[Ty::bit]])>(()) == x) => h, λ(h: Inr::<Vals(Nil), Left([[Ty::bit]])>(answered(c)) == x) => no.trans(h))(t))⟩, h)
     }
 
     theorem all_clear_goes(D: Does(), { ts: Scope() }, e: Env(ts), tests: List<Places(ts, words(6))>): Goes(D, [[Ty::bit]], ts, all_clear_code(tests))(e, answered(all_cleared(e, tests))) {

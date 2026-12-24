@@ -255,7 +255,7 @@ namespace Prog {
         match xs generalizing (each, wrote) {
             Nil => |_, i| Member::none(i),
             Cons(x, rest) => fills_then(|_| forM(g, rest), g(x), wrote, each(x, Member::head(rest), wrote), |_, now, did| fills_mono(|_, end, k| |y, i| match Member::cases(i) {
-                Inl(e) => eq_subst_r(|z: α| Did(z, end), flip(e), rises(x, now, end, k.snd, did)),
+                Inl(e) => eq_subst_r(|z: α| Did(z, end), e, rises(x, now, end, k.snd, did)),
                 Inr(i) => k.fst(y, i)
             }, |_, h| h, forM(g, rest), now, fills_grows(now, forM(g, rest), now, Among::refl(now), fills_forM(rises, g, rest, |y, i| each(y, Member::tail(x, rest, i)), now))))
         }
@@ -282,7 +282,7 @@ namespace Filling {
     theorem ends({ old, want: Bytewise }, { wrote: List<Linear> }, { m: Bytewise }, h: Filling(old, want, wrote, m), full: Full(old, want, wrote)): (a: Linear) → m(a) == want(a) {
         |a| match full(a) {
             Inl(same) => match h.torn(a) {
-                Inl(e) => chain(e, same),
+                Inl(e) => e.trans(same),
                 Inr(e) => e
             },
             Inr(i) => h.wrote(a, i)
@@ -293,8 +293,8 @@ namespace Filling {
         Filling(torn = |a| match Stored::put_either(want, s, m(a), a, agrees) {
             Inl(e) => Inr(e),
             Inr(k) => match h.torn(a) {
-                Inl(e) => Inl(chain(k.fst, e)),
-                Inr(e) => Inr(chain(k.fst, e))
+                Inl(e) => Inl(k.fst.trans(e)),
+                Inr(e) => Inr(k.fst.trans(e))
             }
         }, wrote = |a, i| match Stored::put_either(want, s, m(a), a, agrees) {
             Inl(e) => e,
@@ -303,7 +303,7 @@ namespace Filling {
                     let y = Stored::has_byte(s, a, i);
                     false_elim(k.snd(y.fst, y.snd))
                 },
-                Inr(i) => chain(k.fst, h.wrote(a, i))
+                Inr(i) => k.fst.trans(h.wrote(a, i))
             }
         })
     }
@@ -311,8 +311,8 @@ namespace Filling {
     // Where a program may load, nothing changes.
     theorem seen({ see: Seen }, { want: Bytewise }, { wrote: List<Linear> }, { m: Bytewise }, steady: (a: Linear) → see.sure(a) → see.mem(a) == want(a), h: Filling(see.mem, want, wrote, m), a: Linear, sure: see.sure(a)): see.mem(a) == m(a) {
         match h.torn(a) {
-            Inl(e) => flip(e),
-            Inr(e) => chain(steady(a, sure), flip(e))
+            Inl(e) => e,
+            Inr(e) => steady(a, sure).trans(e.symm)
         }
     }
 }

@@ -35,16 +35,16 @@ namespace Bytewise {
         either(blt(Bits::toNat(a - to), n), Refl())
     }
 
-    theorem copy_inside(m: Bytewise, to, from: Linear, n: Nat, a: Linear, h: Range::Has(Range::mk(to, n), a)): copy(m, to, from, n)(a) == m(from + (a - to)) { eq_subst_r(|c: Bool| (if c { m(from + (a - to)) } else { m(a) }) == m(from + (a - to)), flip(leb_true(Succ(Bits::toNat(a - to)), n, h)), Refl()) }
+    theorem copy_inside(m: Bytewise, to, from: Linear, n: Nat, a: Linear, h: Range::Has(Range::mk(to, n), a)): copy(m, to, from, n)(a) == m(from + (a - to)) { eq_subst_r(|c: Bool| (if c { m(from + (a - to)) } else { m(a) }) == m(from + (a - to)), leb_true(Succ(Bits::toNat(a - to)), n, h).symm, Refl()) }
 
     // Writing one byte is a matter of one address.
-    theorem write_here(m: Bytewise, la: Linear, x: Byte): write(m, 1, la, x)(la) == x { chain(flip(one_byte(write(m, 1, la, x), la)), word_written(m, 8, 1, la, x, Refl(), one_fits())) }
+    theorem write_here(m: Bytewise, la: Linear, x: Byte): write(m, 1, la, x)(la) == x { Eq::trans(one_byte(write(m, 1, la, x), la), word_written(m, 8, 1, la, x, Refl(), one_fits())) }
 
     theorem write_there(m: Bytewise, la: Linear, x: Byte, a: Linear, h: a == la → Empty): write(m, 1, la, x)(a) == m(a) {
         have either: (c: Bool) → blt(Bits::toNat(a - la), 1) == c → (if c { Bits::lane(x, 8, Bits::toNat(a - la)) } else { m(a) }) == m(a) = |c| match c {
             true => |e| {
                 have none: Bits::toNat(a - la) == 0 = below_one(_, le_of_leb(Succ(Bits::toNat(a - la)), 1, e));
-                false_elim(h(chain(flip(Linear::reach(la, a)), chain(map_eq(|k: Nat| la + bv(k, 64), _, _, none), Linear::plus_zero(la)))))
+                false_elim(h(Eq::trans(Linear::reach(la, a), map_eq(|k: Nat| la + bv(k, 64), _, _, none).trans(Linear::plus_zero(la)))))
             },
             false => |_| Refl()
         };
@@ -64,26 +64,26 @@ namespace Bytewise {
     theorem copy_next(m: Bytewise, to, from: Linear, i: Nat, small: Bits::toNat(bv(i, 64)) == i, a: Linear): write(copy(m, to, from, i), 1, to + bv(i, 64), m(from + bv(i, 64)))(a) == copy(m, to, from, Succ(i))(a) {
         let here = to + bv(i, 64);
         let x = m(from + bv(i, 64));
-        have at: here - to == bv(i, 64) = chain(map_eq(|x: Linear| x - to, _, _, BitVec::add_comm(to, bv(i, 64))), BitVec::add_sub_cancel(bv(i, 64), to));
+        have at: here - to == bv(i, 64) = map_eq(|x: Linear| x - to, _, _, BitVec::add_comm(to, bv(i, 64))).trans(BitVec::add_sub_cancel(bv(i, 64), to));
         have either: (c: Bool) → same(Bits::toNat(a - to), i) == c → write(copy(m, to, from, i), 1, here, x)(a) == copy(m, to, from, Succ(i))(a) = |c| match c {
             true => |e| {
-                have is: a == here = chain(flip(Linear::reach(to, a)), map_eq(|k: Nat| to + bv(k, 64), _, _, same_sound(_, _, e)));
-                have there: copy(m, to, from, Succ(i))(here) == x = chain(copy_inside(m, to, from, Succ(i), here, Range::at(to, Succ(i), i, below_next(i))), map_eq(|d: Linear| m(from + d), _, _, at));
-                eq_subst_r(|a: Linear| write(copy(m, to, from, i), 1, here, x)(a) == copy(m, to, from, Succ(i))(a), flip(is), chain(write_here(copy(m, to, from, i), here, x), flip(there)))
+                have is: a == here = Eq::trans(Linear::reach(to, a), map_eq(|k: Nat| to + bv(k, 64), _, _, same_sound(_, _, e)));
+                have there: copy(m, to, from, Succ(i))(here) == x = copy_inside(m, to, from, Succ(i), here, Range::at(to, Succ(i), i, below_next(i))).trans(map_eq(|d: Linear| m(from + d), _, _, at));
+                eq_subst_r(|a: Linear| write(copy(m, to, from, i), 1, here, x)(a) == copy(m, to, from, Succ(i))(a), is, Eq::trans(write_here(copy(m, to, from, i), here, x), there))
             },
             false => |e| {
-                have other: Bits::toNat(a - to) == i → Empty = |q| impossible_ft(chain(flip(e), eq_subst_r(|k: Nat| same(k, i) == true, flip(q), self_nat(i))));
+                have other: Bits::toNat(a - to) == i → Empty = |q| impossible_ft(Eq::trans(e, eq_subst_r(|k: Nat| same(k, i) == true, q.symm, self_nat(i))));
                 have near: (c: Bool) → blt(Bits::toNat(a - to), i) == c → copy(m, to, from, i)(a) == copy(m, to, from, Succ(i))(a) = |c| match c {
                     true => |b| {
                         have in_: Range::Has(Range::mk(to, i), a) = le_of_leb(_, _, b);
-                        chain(copy_inside(m, to, from, i, a, in_), flip(copy_inside(m, to, from, Succ(i), a, one_later(_, i, in_))))
+                        Eq::trans(copy_inside(m, to, from, i, a, in_), copy_inside(m, to, from, Succ(i), a, one_later(_, i, in_)))
                     },
                     false => |b| {
-                        have out: Range::Has(Range::mk(to, i), a) → Empty = |in_| impossible_ft(chain(flip(b), leb_true(_, _, in_)));
-                        chain(copy_outside(m, to, from, i, a, out), flip(copy_outside(m, to, from, Succ(i), a, |in_| out(last_or_before(_, i, in_, other)))))
+                        have out: Range::Has(Range::mk(to, i), a) → Empty = |in_| impossible_ft(Eq::trans(b, leb_true(_, _, in_)));
+                        Eq::trans(copy_outside(m, to, from, i, a, out), copy_outside(m, to, from, Succ(i), a, |in_| out(last_or_before(_, i, in_, other))))
                     }
                 };
-                chain(write_there(copy(m, to, from, i), here, x, a, |q| other(chain(map_eq(|a: Linear| Bits::toNat(a - to), _, _, q), chain(map_eq(|x: Linear| Bits::toNat(x), _, _, at), small)))), near(blt(Bits::toNat(a - to), i), Refl()))
+                write_there(copy(m, to, from, i), here, x, a, |q| other(map_eq(|a: Linear| Bits::toNat(a - to), _, _, q).trans(map_eq(|x: Linear| Bits::toNat(x), _, _, at).trans(small)))).trans(near(blt(Bits::toNat(a - to), i), Refl()))
             }
         };
         either(same(Bits::toNat(a - to), i), Refl())

@@ -1958,15 +1958,15 @@ fn decode_step_form(bytes: List<BitVec(8)>) → Option<StepForm> {
     }
 }
 
-theorem step_form_unique(bytes: List<BitVec(8)>, a, b: StepForm, left: decode_step_form(bytes) == Some(a), right: decode_step_form(bytes) == Some(b)): a == b { Option::some_inj(a, b, chain(flip(left), right)) }
+theorem step_form_unique(bytes: List<BitVec(8)>, a, b: StepForm, left: decode_step_form(bytes) == Some(a), right: decode_step_form(bytes) == Some(b)): a == b { Option::some_inj(a, b, Eq::trans(left, right)) }
 
 theorem rm_of_fields(a, b: Gpr, x, y: Bool): rm_of(rex_from_extensions(gpr_extended(a), gpr_extended(b)), byte_from_fields(gpr_bit0(a), gpr_bit1(a), gpr_bit2(a), gpr_bit0(b), gpr_bit1(b), gpr_bit2(b), x, y)) == a { step_gpr_fields(a) }
 
 theorem reg_of_fields(a, b: Gpr, x, y: Bool): reg_of(rex_from_extensions(gpr_extended(a), gpr_extended(b)), byte_from_fields(gpr_bit0(a), gpr_bit1(a), gpr_bit2(a), gpr_bit0(b), gpr_bit1(b), gpr_bit2(b), x, y)) == b { step_gpr_fields(b) }
 
-theorem rr_check_complete(u, v: Bool, classified: Option<RrOpcode>, form: RrOpcode, rm, reg: Gpr, x: u == true, y: v == true, c: classified == Some(form)): finish_rr_decode(Bool::and(u, v), classified, rm, reg) == Some(decoded_canonical(rr_opcode_instruction(form, rm, reg))) { chain(cong_fn(|valid: Bool| finish_rr_decode(valid, classified, rm, reg), Bool::and_cong(x, y)), cong_fn(|op: Option<RrOpcode>| finish_rr_decode(true, op, rm, reg), c)) }
+theorem rr_check_complete(u, v: Bool, classified: Option<RrOpcode>, form: RrOpcode, rm, reg: Gpr, x: u == true, y: v == true, c: classified == Some(form)): finish_rr_decode(Bool::and(u, v), classified, rm, reg) == Some(decoded_canonical(rr_opcode_instruction(form, rm, reg))) { cong_fn(|valid: Bool| finish_rr_decode(valid, classified, rm, reg), Bool::and_cong(x, y)).trans(cong_fn(|op: Option<RrOpcode>| finish_rr_decode(true, op, rm, reg), c)) }
 
-theorem rr_fields_decode(rex: BitVec(8), opcode: Option<RrOpcode>, modrm: BitVec(8), form: RrOpcode, rm, reg, x0, y0: Gpr, a: x0 == rm, b: y0 == reg, done: check_rr_fields(rex, opcode, modrm, rm, reg) == Some(decoded_canonical(rr_opcode_instruction(form, rm, reg)))): check_rr_fields(rex, opcode, modrm, x0, y0) == Some(decoded_canonical(rr_opcode_instruction(form, rm, reg))) { chain(cong_fn(|x: Gpr| check_rr_fields(rex, opcode, modrm, x, y0), a), chain(cong_fn(|y: Gpr| check_rr_fields(rex, opcode, modrm, rm, y), b), done)) }
+theorem rr_fields_decode(rex: BitVec(8), opcode: Option<RrOpcode>, modrm: BitVec(8), form: RrOpcode, rm, reg, x0, y0: Gpr, a: x0 == rm, b: y0 == reg, done: check_rr_fields(rex, opcode, modrm, rm, reg) == Some(decoded_canonical(rr_opcode_instruction(form, rm, reg)))): check_rr_fields(rex, opcode, modrm, x0, y0) == Some(decoded_canonical(rr_opcode_instruction(form, rm, reg))) { cong_fn(|x: Gpr| check_rr_fields(rex, opcode, modrm, x, y0), a).trans(cong_fn(|y: Gpr| check_rr_fields(rex, opcode, modrm, rm, y), b).trans(done)) }
 
 theorem decode_rr_complete(opcode: BitVec(8), form: RrOpcode, rm, reg: Gpr, classified: classify_rr_opcode(opcode) == Some(form)): decode_rr_bytes([rex_w_rr(rm, reg), opcode, modrm_rr(rm, reg)]) == Some(decoded_canonical(rr_opcode_instruction(form, rm, reg))) { rr_fields_decode(rex_w_rr(rm, reg), classify_rr_opcode(opcode), modrm_rr(rm, reg), form, rm, reg, modrm_rm(rex_w_rr(rm, reg), modrm_rr(rm, reg)), modrm_reg(rex_w_rr(rm, reg), modrm_rr(rm, reg)), modrm_rm_roundtrip(rm, reg), modrm_reg_roundtrip(rm, reg), rr_check_complete(BitVec::eq_bit(rex_w_rr(rm, reg), rex_w_rr(rm, reg)), BitVec::eq_bit(modrm_rr(rm, reg), modrm_rr(rm, reg)), classify_rr_opcode(opcode), form, rm, reg, same_self(BitVec::toNat(rex_w_rr(rm, reg))), same_self(BitVec::toNat(modrm_rr(rm, reg))), classified)) }
 
@@ -1977,5 +1977,5 @@ theorem decode_add_reverse_complete(rm, reg: Gpr): decode_rr_bytes(rr_bytes(3, r
 // Equal-length spans at the same address also determine the same step form.
 theorem fetched_step_form_unique<M>(access: X86FetchAccess<M>, memory: M, start: BitVec(64), left, right: List<BitVec(8)>, a, b: StepForm, first: X86FetchedFrom<M>(access, memory, X86InstructionBytes::mk(start, left)), second: X86FetchedFrom<M>(access, memory, X86InstructionBytes::mk(start, right)), size: len(left) == len(right), da: decode_step_form(left) == Some(a), db: decode_step_form(right) == Some(b)): a == b {
     let eq := fetched_bytes_same_length(access, memory, start, left, right, first, second, size);
-    step_form_unique(left, a, b, da, chain(cong_fn(decode_step_form, eq), db))
+    step_form_unique(left, a, b, da, cong_fn(decode_step_form, eq).trans(db))
 }

@@ -195,7 +195,7 @@ theorem index_head(i: Nat, t: List<Nat>): atom_index_of(Cons(i, t), i) == Some(0
             Some(k) => Some(Succ(k)),
             None => None<Nat>,
         },
-    }) == Some(0), Refl(), sym(same(i, i), true, same_self(i)))
+    }) == Some(0), Refl(), same_self(i).symm)
 }
 
 theorem first_atom(s: SnapInfo, i: Nat): intern(empty_atoms(), s, i).id == 0 = Refl();

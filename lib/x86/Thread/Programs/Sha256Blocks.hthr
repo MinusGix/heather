@@ -233,9 +233,9 @@ namespace Sha256Blocks {
         have whole: Succ(sub(blocks(v), 1)) == blocks(v) := by omega;
         have same: Sha256::hashed(v.mem, v.gpr.rsi, Succ(sub(blocks(v), 1)), state.state()) = Sha256::hashed(v.mem, v.gpr.rsi, blocks(v), Sha256::in_memory(v.mem, v.gpr.rdi)) := cong_fn(λ n => Sha256::hashed(v.mem, v.gpr.rsi, n, state.state()), whole);
         let taken := Sha256::taken(v.mem, v.gpr.rdi);
-        Program::run(own := Rights::using(own, features), base := base, lines := code, p, [39], Hashing(v, base, sub(blocks(v), 1)), 0, v, chain(start, flip(Linear::plus_zero(base))), |us|
+        Program::run(own := Rights::using(own, features), base := base, lines := code, p, [39], Hashing(v, base, sub(blocks(v), 1)), 0, v, start.trans(Linear::plus_zero(base).symm), |us|
             (Rights::reading(v.gpr.rdi, 16, |a, at| Inr(g.state(a, Bytewise::front(v.gpr.rdi, 32, 16, le_of_leb(16, 32, Refl()), a, at)))), (Rights::reading(v.gpr.rdi + bv(16, 64), 16, |a, at| Inr(g.state(a, Range::part(v.gpr.rdi, 32, 16, 16, le_of_leb(32, 32, Refl()), a, at)))), (Rights::reading(v.gpr.rcx, 16, |a, at| g.table(a, Bytewise::front(v.gpr.rcx, 272, 16, le_of_leb(16, 272, Refl()), a, at))),
-                Hashing(s = _, at = Refl(), up = chain(Refl(), g.call.up), state = state, position = Position(i = 0, left = all, count = Bits::cleared(v.gpr.r8), place = flip(Linear::plus_zero(v.gpr.rsi)), table = Refl(), same = same), first = taken.first, second = taken.second)))))
+                Hashing(s = _, at = Refl(), up = Eq::trans(Refl(), g.call.up), state = state, position = Position(i = 0, left = all, count = Bits::cleared(v.gpr.r8), place = Linear::plus_zero(v.gpr.rsi), table = Refl(), same = same), first = taken.first, second = taken.second)))))
     }
 
     // ## A block
@@ -252,7 +252,7 @@ namespace Sha256Blocks {
         let here := h.position;
         have left: Succ(here.i) + k == blocks(v) := here.left;
         have readable: Rights::Reads(own, Range::mk(s.rsi, 64)) := eq_subst_l(λ p => Rights::Reads(own, Range::mk(p, 64)), here.place, g.blocks(here.i, by omega));
-        have order: Ymm::low(s.y8) == Sha256::order := chain(here.table, g.order);
+        have order: Ymm::low(s.y8) == Sha256::order := here.table.trans(g.order);
         let words := Sha256::block(v.mem, s.rsi);
         let now := Sha2::begin(Sha256::spec, h.state, words);
         have first: Rights::Reads(own, Range::mk(s.rsi, 16)) := λ a at => readable(a, Bytewise::front(s.rsi, 64, 16, le_of_leb(16, 64, Refl()), a, at));
@@ -261,9 +261,9 @@ namespace Sha256Blocks {
         let turned := λ(y: Ymm)(a: Linear) => over(y, BigEndian::shuffled(Sha256::load(v.mem, a), Ymm::low(s.y8)));
         Program::run(own := Rights::using(own, features), base := base, lines := code, p, [94], Turning(v, base, k, 15), 39, standing(v, base, 39, s), Refl(), |us|
             (Rights::reading(s.rsi, 16, first), (Rights::reading(s.rsi + bv(16, 64), 16, part_of(s.rsi, 16, by omega, readable)), (Rights::reading(s.rsi + bv(32, 64), 16, part_of(s.rsi, 32, by omega, readable)), (Rights::reading(s.rsi + bv(48, 64), 16, part_of(s.rsi, 48, by omega, readable)),
-                Turning(s = Mess(rax = _, rsi = s.rsi, r8 = s.r8, y0 = s.y0, y1 = s.y1, y2 = s.y2, y3 = turned(s.y3, s.rsi), y4 = turned(s.y4, s.rsi + bv(16, 64)), y5 = turned(s.y5, s.rsi + bv(32, 64)), y6 = turned(s.y6, s.rsi + bv(48, 64)), y7 = s.y7, y8 = s.y8, y9 = over(s.y9, Ymm::low(s.y1)), y10 = over(s.y10, Ymm::low(s.y2)), flags = _), at = Refl(), up = chain(Refl(), h.up), state = h.state, position = here, first = h.first, second = h.second, n = 0, left = Refl(), offset = Bits::cleared(s.rax), now = now, turned = rounds, held = Sha256::InRegisters(
+                Turning(s = Mess(rax = _, rsi = s.rsi, r8 = s.r8, y0 = s.y0, y1 = s.y1, y2 = s.y2, y3 = turned(s.y3, s.rsi), y4 = turned(s.y4, s.rsi + bv(16, 64)), y5 = turned(s.y5, s.rsi + bv(32, 64)), y6 = turned(s.y6, s.rsi + bv(48, 64)), y7 = s.y7, y8 = s.y8, y9 = over(s.y9, Ymm::low(s.y1)), y10 = over(s.y10, Ymm::low(s.y2)), flags = _), at = Refl(), up = Eq::trans(Refl(), h.up), state = h.state, position = here, first = h.first, second = h.second, n = 0, left = Refl(), offset = Bits::cleared(s.rax), now = now, turned = rounds, held = Sha256::InRegisters(
                     first = h.first, second = h.second,
-                    words0 = word(0, 0, s.rsi, flip(Linear::plus_zero(s.rsi)), order, Refl(), _), words1 = word(1, 4, _, Refl(), order, Refl(), _), words2 = word(2, 8, _, Refl(), order, Refl(), _), words3 = word(3, 12, _, Refl(), order, Refl(), _)
+                    words0 = word(0, 0, s.rsi, Linear::plus_zero(s.rsi), order, Refl(), _), words1 = word(1, 4, _, Refl(), order, Refl(), _), words2 = word(2, 8, _, Refl(), order, Refl(), _), words3 = word(3, 12, _, Refl(), order, Refl(), _)
                 )))))))
     }
 
@@ -276,34 +276,34 @@ namespace Sha256Blocks {
             have inside: 4 * n + 4 <= 64 := by omega;
             have loaded: Bits::lane(Sha256::load(v.mem, a), 32, j) == Sha2::word(Sha256::spec, (Sha256::spec).k, 4 * n + j) := calc {
                 Bits::lane(Sha256::load(v.mem, a), 32, j) = Bytewise::word(v.mem, 32, 4, a + bv(4 * j, 64)) := Bytewise::lane_there(v.mem, 128, 16, a, 4, j, Refl(), by omega),
-                = Quad::word(v.mem, constants(v), 4 * n + j) := cong_fn(Bytewise::word(v.mem, 32, 4), chain(cong_fn(λ a => a + bv(4 * j, 64), at), chain(Linear::plus_plus(constants(v), 16 * n, 4 * j), cong_fn(λ d => constants(v) + bv(d, 64), by omega)))),
+                = Quad::word(v.mem, constants(v), 4 * n + j) := cong_fn(Bytewise::word(v.mem, 32, 4), Eq::trans(cong_fn(λ a => a + bv(4 * j, 64), at), Eq::trans(Linear::plus_plus(constants(v), 16 * n, 4 * j), cong_fn(λ d => constants(v) + bv(d, 64), by omega)))),
                 = Sha2::word(Sha256::spec, (Sha256::spec).k, 4 * n + j) := g.constants(4 * n + j, by omega),
             };
-            chain(loaded, flip(at_of_nth(_, j, _, _, chain(Lanes::nth_load(Sha2::constants(Sha256::spec), 4 * n, 4, inside, j, less), Sha2::constant_at(Sha256::spec, 4 * n + j, (by omega: 4 * n + j < 64))))))
+            loaded.trans(at_of_nth(_, j, _, _, Lanes::nth_load(Sha2::constants(Sha256::spec), 4 * n, 4, inside, j, less).trans(Sha2::constant_at(Sha256::spec, 4 * n + j, (by omega: 4 * n + j < 64)))).symm)
         };
         Quad(first = lane(0, _), second = lane(1, _), third = lane(2, _), fourth = lane(3, _))
     }
 
-    theorem offset_on(n: Nat): bv(16 * n, 64) + bv(16, 64) == bv(16 * Succ(n), 64) { chain(flip(BitVec::ofNat_add(64, 16 * n, 16)), cong_fn(λ k => bv(k, 64), by omega)) }
+    theorem offset_on(n: Nat): bv(16 * n, 64) + bv(16, 64) == bv(16 * Succ(n), 64) { Eq::trans(BitVec::ofNat_add(64, 16 * n, 16).symm, cong_fn(λ k => bv(k, 64), by omega)) }
 
     theorem once(x: Bits(64)): (x << 0) == x { by bv_decide }
 
     // Where the constants of these rounds are.
     theorem constants_at(v: View, rax: Bits(64), n: Nat, offset: rax == bv(16 * n, 64)): v.gpr.rcx + Act::scaled(rax, Scale::x1) + bv(16, 64) == constants(v) + bv(16 * n, 64) {
-        have moved: Act::scaled(rax, Scale::x1) == bv(16 * n, 64) := chain(once(rax), offset);
-        chain(cong_fn(λ d => v.gpr.rcx + d + bv(16, 64), moved), chain(Linear::plus_plus(v.gpr.rcx, 16 * n, 16), chain(cong_fn(λ d => v.gpr.rcx + bv(d, 64), by omega), flip(Linear::plus_plus(v.gpr.rcx, 16, 16 * n)))))
+        have moved: Act::scaled(rax, Scale::x1) == bv(16 * n, 64) := once(rax).trans(offset);
+        cong_fn(λ d => v.gpr.rcx + d + bv(16, 64), moved).trans(Linear::plus_plus(v.gpr.rcx, 16 * n, 16).trans(Eq::trans(cong_fn(λ d => v.gpr.rcx + bv(d, 64), by omega), Linear::plus_plus(v.gpr.rcx, 16, 16 * n).symm)))
     }
 
     theorem constants_read({ own: Rights }, v: View, g: Given(own, v), n: Nat, there: n < 16, a: Linear, at: a == constants(v) + bv(16 * n, 64)): Rights::Reads(own, Range::mk(a, 16)) {
-        eq_subst_l(λ a => Rights::Reads(own, Range::mk(a, 16)), chain(at, Linear::plus_plus(v.gpr.rcx, 16, 16 * n)), λ b here => g.table(b, Range::part(v.gpr.rcx, 272, 16 + 16 * n, 16, by omega, b, here)))
+        eq_subst_l(λ a => Rights::Reads(own, Range::mk(a, 16)), at.trans(Linear::plus_plus(v.gpr.rcx, 16, 16 * n)), λ b here => g.table(b, Range::part(v.gpr.rcx, 272, 16 + 16 * n, 16, by omega, b, here)))
     }
 
     // After the last round, the state before the block is added: that is `compress`.
     theorem compressed(state: Sha2Halves(32), block: Lanes<Bits(32), 16>, n: Nat, now: Sha2Turn(32), all: 4 * n = 64, h: Sha2::Turned(Sha256::spec, block.items, state.state(), 4 * n, now)): (Sha2::add_halves(state, now.state)).state() = Sha2::compress(Sha256::spec, state.state(), block.items) {
-        chain(Sha2::add_halves_is(state, now.state), cong_fn(Sha2State::plus(state.state()), (Sha2::Turned::counted(h, all)).state))
+        Sha2::add_halves_is(state, now.state).trans(cong_fn(Sha2State::plus(state.state()), (Sha2::Turned::counted(h, all)).state))
     }
 
-    theorem next_place(p: Linear, i: Nat, here: Linear, at: here == p + bv(64 * i, 64)): here + bv(64, 64) == p + bv(64 * Succ(i), 64) { chain(cong_fn(λ p => p + bv(64, 64), at), chain(Linear::plus_plus(p, 64 * i, 64), cong_fn(λ k => p + bv(k, 64), chain(add_comm(64 * i, 64), flip(mul_succ(64, i)))))) }
+    theorem next_place(p: Linear, i: Nat, here: Linear, at: here == p + bv(64 * i, 64)): here + bv(64, 64) == p + bv(64 * Succ(i), 64) { cong_fn(λ p => p + bv(64, 64), at).trans(Linear::plus_plus(p, 64 * i, 64).trans(cong_fn(λ k => p + bv(k, 64), add_comm(64 * i, 64).trans(mul_succ(64, i).symm)))) }
 
     // What a block leads to: the next one, or the end.
     fn Block(v: View, base: Linear, k: Nat) → Views { Eventually::Around(Hashing(v, base), Done(v), k) }
@@ -315,7 +315,7 @@ namespace Sha256Blocks {
         have left: Succ(n) + j == 16 := h.left;
         have there: n < 16 := by omega;
         have place: a == constants(v) + bv(16 * n, 64) := constants_at(v, s.rax, n, h.offset);
-        have offset: s.rax + bv(16, 64) == bv(16 * Succ(n), 64) := chain(cong_fn(λ x => x + bv(16, 64), h.offset), offset_on(n));
+        have offset: s.rax + bv(16, 64) == bv(16 * Succ(n), 64) := cong_fn(λ x => x + bv(16, 64), h.offset).trans(offset_on(n));
         have readable: Rights::Reads(own, Range::mk(a, 16)) := constants_read(v, g, n, there, a, place);
         let block := Sha256::block(v.mem, s.rsi);
         // The registers after the turn.
@@ -327,13 +327,13 @@ namespace Sha256Blocks {
         have held: Sha256::InRegisters(now, abef, cdgh, Ymm::low(s.y4), Ymm::low(s.y5), Ymm::low(s.y6), new) := Sha256::turned_in_registers(h.held, known_there(v, g, n, there, a, place));
         have turned: Sha2::Turned(Sha256::spec, block.items, (h.state).state(), 4 * Succ(n), now) := Sha2::Turned::counted(Sha2::turn_is(Sha256::spec, block.items, block.full, (by omega: 16 <= 64), _, 4 * n, _, h.now, h.turned), by omega);
         Program::run(own := Rights::using(own, features), base := base, lines := code, p, [39, 94], Eventually::Around(Turning(v, base, k), Block(v, base, k), j), 94, standing(v, base, 94, s), Refl(), |us| (Rights::reading(a, 16, readable), (|more| {
-            have some: Succ(n) < 16 := turns_left(Succ(n), j, 16, left, λ all => Compare::unequal(s.rax + bv(16, 64), bv(256, 64), Compare::negated(_, true, more), chain(offset, cong_fn(λ n => bv(16 * n, 64), all))));
+            have some: Succ(n) < 16 := turns_left(Succ(n), j, 16, left, λ all => Compare::unequal(s.rax + bv(16, 64), bv(256, 64), Compare::negated(_, true, more), offset.trans(cong_fn(λ n => bv(16 * n, 64), all))));
             Eventually::Around::turned(sub(j, 1), turn_down(Succ(n), j, 16, left, some), Turning(
-                s = Mess(rax = s.rax + bv(16, 64), rsi = s.rsi, r8 = s.r8, y0 = _, y1 = over(s.y1, abef), y2 = over(s.y2, cdgh), y3 = over(s.y3, Ymm::low(s.y4)), y4 = over(s.y4, Ymm::low(s.y5)), y5 = over(s.y5, Ymm::low(s.y6)), y6 = over(s.y6, new), y7 = _, y8 = s.y8, y9 = s.y9, y10 = s.y10, flags = _), at = Refl(), up = chain(Refl(), h.up),
+                s = Mess(rax = s.rax + bv(16, 64), rsi = s.rsi, r8 = s.r8, y0 = _, y1 = over(s.y1, abef), y2 = over(s.y2, cdgh), y3 = over(s.y3, Ymm::low(s.y4)), y4 = over(s.y4, Ymm::low(s.y5)), y5 = over(s.y5, Ymm::low(s.y6)), y6 = over(s.y6, new), y7 = _, y8 = s.y8, y9 = s.y9, y10 = s.y10, flags = _), at = Refl(), up = Eq::trans(Refl(), h.up),
                 state = h.state, position = h.position, first = h.first, second = h.second, n = Succ(n), left = turn_kept(Succ(n), j, 16, left, some), offset = offset, now = now, turned = turned, held = held
             ))
         }, |end| {
-            have all: 16 * Succ(n) == 256 := Bits::counted(16 * Succ(n), bv(256, 64), by omega, chain(flip(offset), Compare::equal(s.rax + bv(16, 64), bv(256, 64), Compare::negated(_, false, end))));
+            have all: 16 * Succ(n) == 256 := Bits::counted(16 * Succ(n), bv(256, 64), by omega, offset.symm.trans(Compare::equal(s.rax + bv(16, 64), bv(256, 64), Compare::negated(_, false, end))));
             let here := h.position;
             let i := here.i;
             have left: Succ(i) + k == blocks(v) := here.left;
@@ -342,27 +342,27 @@ namespace Sha256Blocks {
             let first := Sha256::sum(abef, Ymm::low(s.y9));
             let second := Sha256::sum(cdgh, Ymm::low(s.y10));
             let sums := Sha256::added_up(h.first, h.second, held.first, held.second);
-            have counted: s.r8 + bv(1, 64) == bv(Succ(i), 64) := chain(cong_fn(λ x => x + bv(1, 64), here.count), Bits::count_up(i));
+            have counted: s.r8 + bv(1, 64) == bv(Succ(i), 64) := cong_fn(λ x => x + bv(1, 64), here.count).trans(Bits::count_up(i));
             // One block less, with the hash one further.
-            have on: Sha256::hashed(v.mem, next, k, state.state()) = Sha256::hashed(v.mem, v.gpr.rsi, blocks(v), Sha256::in_memory(v.mem, v.gpr.rdi)) := chain(cong_fn(Sha256::hashed(v.mem, next, k), compressed(h.state, block, Succ(n), now, by omega, turned)), here.same);
+            have on: Sha256::hashed(v.mem, next, k, state.state()) = Sha256::hashed(v.mem, v.gpr.rsi, blocks(v), Sha256::in_memory(v.mem, v.gpr.rdi)) := cong_fn(Sha256::hashed(v.mem, next, k), compressed(h.state, block, Succ(n), now, by omega, turned)).trans(here.same);
             (|again| {
-                have some: Succ(i) < blocks(v) := turns_left(Succ(i), k, blocks(v), left, |e| Compare::unequal(s.r8 + bv(1, 64), v.gpr.rdx, Compare::negated(_, true, again), chain(counted, chain(cong_fn(λ j => bv(j, 64), e), BitVec::ofNat_toNat(v.gpr.rdx)))));
+                have some: Succ(i) < blocks(v) := turns_left(Succ(i), k, blocks(v), left, |e| Compare::unequal(s.r8 + bv(1, 64), v.gpr.rdx, Compare::negated(_, true, again), counted.trans(cong_fn(λ j => bv(j, 64), e).trans(BitVec::ofNat_toNat(v.gpr.rdx)))));
                 have fewer: Succ(sub(k, 1)) == k := turn_again(Succ(i), k, blocks(v), left, some);
-                have same: Sha256::hashed(v.mem, next, Succ(sub(k, 1)), state.state()) = Sha256::hashed(v.mem, v.gpr.rsi, blocks(v), Sha256::in_memory(v.mem, v.gpr.rdi)) := chain(cong_fn(λ n => Sha256::hashed(v.mem, next, n, state.state()), fewer), on);
+                have same: Sha256::hashed(v.mem, next, Succ(sub(k, 1)), state.state()) = Sha256::hashed(v.mem, v.gpr.rsi, blocks(v), Sha256::in_memory(v.mem, v.gpr.rdi)) := cong_fn(λ n => Sha256::hashed(v.mem, next, n, state.state()), fewer).trans(on);
                 Eventually::Around::left(Eventually::Around::turned(sub(k, 1), turn_down(Succ(i), k, blocks(v), left, some), Hashing(
-                    s = Mess(rax = _, rsi = next, r8 = s.r8 + bv(1, 64), y0 = _, y1 = over(s.y1, first), y2 = over(s.y2, second), y3 = _, y4 = _, y5 = _, y6 = _, y7 = _, y8 = s.y8, y9 = s.y9, y10 = s.y10, flags = _), at = Refl(), up = chain(Refl(), h.up),
+                    s = Mess(rax = _, rsi = next, r8 = s.r8 + bv(1, 64), y0 = _, y1 = over(s.y1, first), y2 = over(s.y2, second), y3 = _, y4 = _, y5 = _, y6 = _, y7 = _, y8 = s.y8, y9 = s.y9, y10 = s.y10, flags = _), at = Refl(), up = Eq::trans(Refl(), h.up),
                     state = state, position = Position(i = Succ(i), left = turn_kept(Succ(i), k, blocks(v), left, some), count = counted, place = next_place(v.gpr.rsi, i, s.rsi, here.place), table = here.table, same = same), first = sums.left, second = sums.right
                 )))
             }, |done| {
-                have every: Succ(i) == blocks(v) := Bits::counted(Succ(i), v.gpr.rdx, turns_done(Succ(i), k, blocks(v), left), chain(flip(counted), Compare::equal(s.r8 + bv(1, 64), v.gpr.rdx, Compare::negated(_, false, done))));
+                have every: Succ(i) == blocks(v) := Bits::counted(Succ(i), v.gpr.rdx, turns_done(Succ(i), k, blocks(v), left), counted.symm.trans(Compare::equal(s.r8 + bv(1, 64), v.gpr.rdx, Compare::negated(_, false, done))));
                 have none: k == 0 := turns_over(Succ(i), k, blocks(v), left, every);
-                have value: state.state() = Sha256::hashed(v.mem, v.gpr.rsi, blocks(v), Sha256::in_memory(v.mem, v.gpr.rdi)) := chain(flip(cong_fn(λ n => Sha256::hashed(v.mem, next, n, state.state()), none)), on);
+                have value: state.state() = Sha256::hashed(v.mem, v.gpr.rsi, blocks(v), Sha256::in_memory(v.mem, v.gpr.rdi)) := cong_fn(λ n => Sha256::hashed(v.mem, next, n, state.state()), none).symm.trans(on);
                 let after := Sha256::put_back(v.mem, v.gpr.rdi, first, second);
                 have elsewhere: ∀ r: Range, Range::Apart(target(v), r) → Bytewise::Agree(after, v.mem, r) := λ r apart => Sha256::stored_elsewhere(v.mem, v.gpr.rdi, _, _, r, apart);
                 have back: Bytewise::word(after, 64, 8, v.gpr.rsp) == View::returnTo(v) := Bytewise::same_word(after, v.mem, 64, 8, v.gpr.rsp, elsewhere(View::top(v), g.below));
                 have stored: Sha256::in_memory(after, v.gpr.rdi) == state.state() := Sha256::put_back_is(v.mem, v.gpr.rdi, first, second, state.state(), Sha256::Held(first = sums.left, second = sums.right));
-                (Rights::writing(v.gpr.rdi, 16, |a, at| g.state(a, Bytewise::front(v.gpr.rdi, 32, 16, le_of_leb(16, 32, Refl()), a, at))), (Rights::writing(v.gpr.rdi + bv(16, 64), 16, |a, at| g.state(a, Range::part(v.gpr.rdi, 32, 16, 16, le_of_leb(32, 32, Refl()), a, at))), (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(|a: Linear| Lt(Bits::toNat(a), pow(2, 47)), flip(back), g.call.lands),
-                    Eventually::Around::left(Eventually::Around::left(Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl(), up = chain(Refl(), h.up)), state = chain(stored, value), rest = |a, no| elsewhere(Range::mk(a, 1), |b, at, here| no(eq_subst_r(|b: Linear| Range::Has(target(v), b), Range::only(a, b, here), at)), a, Range::itself(a)))))))))
+                (Rights::writing(v.gpr.rdi, 16, |a, at| g.state(a, Bytewise::front(v.gpr.rdi, 32, 16, le_of_leb(16, 32, Refl()), a, at))), (Rights::writing(v.gpr.rdi + bv(16, 64), 16, |a, at| g.state(a, Range::part(v.gpr.rdi, 32, 16, 16, le_of_leb(32, 32, Refl()), a, at))), (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(|a: Linear| Lt(Bits::toNat(a), pow(2, 47)), back.symm, g.call.lands),
+                    Eventually::Around::left(Eventually::Around::left(Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl(), up = Eq::trans(Refl(), h.up)), state = stored.trans(value), rest = |a, no| elsewhere(Range::mk(a, 1), |b, at, here| no(eq_subst_r(|b: Linear| Range::Has(target(v), b), Range::only(a, b, here), at)), a, Range::itself(a)))))))))
             })
         })))
     }
@@ -372,8 +372,8 @@ namespace Sha256Blocks {
         let mine := Rights::using(own, features);
         let Inv := Turning(v, base, k);
         let Q := Block(v, base, k);
-        Eventually::along(own := mine, Q := Q, flip(h.at), Eventually::then(own := mine, P := Inv(15), Q := Q, v := _, enters(p, v, g, k, w, h), |w, h|
-            Eventually::loop(own := mine, Inv, Q := Q, |j, w, h| Eventually::along(own := mine, Q := Eventually::Around(Inv, Q, j), flip(h.at), turn(p, v, g, k, j, w, h)), 15, w, h)))
+        Eventually::along(own := mine, Q := Q, h.at, Eventually::then(own := mine, P := Inv(15), Q := Q, v := _, enters(p, v, g, k, w, h), |w, h|
+            Eventually::loop(own := mine, Inv, Q := Q, |j, w, h| Eventually::along(own := mine, Q := Eventually::Around(Inv, Q, j), h.at, turn(p, v, g, k, j, w, h)), 15, w, h)))
     }
 
     // From its first byte the code returns, with the state after all blocks in the place of the one before them.
@@ -387,6 +387,6 @@ namespace Sha256Blocks {
     // ## In the words of the standard
     // If the blocks are a padded message and the state is the one that SHA-256 starts with, that is the hash of the message.
     theorem hashes(v, w: View, message: List<Byte>, padded: BigEndian::bytes(v.mem, v.gpr.rsi, mul(64, blocks(v))) = Sha2::pad(Sha256::spec, message), fresh: Sha256::in_memory(v.mem, v.gpr.rdi) == Sha2::start(Sha256::spec), h: Done(v, w)): Sha256::in_memory(w.mem, v.gpr.rdi) = Sha2::hash(Sha256::spec, message) {
-        chain(h.state, chain(cong_fn(Sha256::hashed(v.mem, v.gpr.rsi, blocks(v)), fresh), Sha256::hashed_message(v.mem, v.gpr.rsi, blocks(v), message, padded)))
+        h.state.trans(cong_fn(Sha256::hashed(v.mem, v.gpr.rsi, blocks(v)), fresh).trans(Sha256::hashed_message(v.mem, v.gpr.rsi, blocks(v), message, padded)))
     }
 }

@@ -22,7 +22,7 @@ fn Stack::Unchanged<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }
 
 theorem Stack::unchanged_refl<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), start: Nat, m: M): Stack::Unchanged(s, start, m, m) { λ k above fits => Refl() }
 
-theorem Stack::unchanged_trans<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), start: Nat, a, b, c: M, ab: Stack::Unchanged(s, start, a, b), bc: Stack::Unchanged(s, start, b, c)): Stack::Unchanged(s, start, a, c) { λ k above fits => chain(bc(k, above, fits), ab(k, above, fits)) }
+theorem Stack::unchanged_trans<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), start: Nat, a, b, c: M, ab: Stack::Unchanged(s, start, a, b), bc: Stack::Unchanged(s, start, b, c)): Stack::Unchanged(s, start, a, c) { λ k above fits => bc(k, above, fits).trans(ab(k, above, fits)) }
 
 theorem Stack::unchanged_above<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), start, higher: Nat, le: start <= higher, a, b: M, kept: Stack::Unchanged(s, start, a, b)): Stack::Unchanged(s, higher, a, b) { λ k above fits => kept(k, le_trans(start, higher, k, le, above), fits) }
 
@@ -35,12 +35,12 @@ struct Views {
 
 fn Views::spans(views: Views, spans: Spans) → Spans { Spans::mk(|v: Nat| Spans::byte(spans, views.of(v), views.start(v)), views.size, views.written, None) }
 
-theorem span_plus_succ(k, t: Nat): Succ(k + t) == k + Succ(t) { chain(nat_cong(|i: Nat| Succ(i), k + t, t + k, add_comm(k, t)), add_comm(Succ(t), k)) }
+theorem span_plus_succ(k, t: Nat): Succ(k + t) == k + Succ(t) { nat_cong(|i: Nat| Succ(i), k + t, t + k, add_comm(k, t)).trans(add_comm(Succ(t), k)) }
 
 theorem Spans::byte_offset(spans: Spans, b, k, t: Nat): advance_rip(Spans::byte(spans, b, k), t) == Spans::byte(spans, b, k + t) {
     match t {
-        Zero => cong(|j: Nat| Spans::byte(spans, b, j), k, k + 0, flip(chain(add_comm(k, 0), add_left_zero(k)))),
-        Succ(i) with (ih) => chain(cong(|x: BitVec(64)| BitVec::increment(x), advance_rip(Spans::byte(spans, b, k), i), Spans::byte(spans, b, k + i), ih), cong(|j: Nat| Spans::byte(spans, b, j), Succ(k + i), k + Succ(i), span_plus_succ(k, i))),
+        Zero => cong(|j: Nat| Spans::byte(spans, b, j), k, k + 0, add_comm(k, 0).trans(add_left_zero(k))),
+        Succ(i) with (ih) => cong(|x: BitVec(64)| BitVec::increment(x), advance_rip(Spans::byte(spans, b, k), i), Spans::byte(spans, b, k + i), ih).trans(cong(|j: Nat| Spans::byte(spans, b, j), Succ(k + i), k + Succ(i), span_plus_succ(k, i))),
     }
 }
 
@@ -59,9 +59,9 @@ theorem span_word_reads<M>(data: ByteReadAccess<M>, before, after: M, a: BitVec(
 theorem span_word_agree<M>(data: ByteReadAccess<M>, spans: Spans, before, after: M, same: Spans::agree(data, spans, before, after), b, k: Nat, fits: k + 8 <= spans.size(b)): read_word(data, after, Spans::byte(spans, b, k)) == read_word(data, before, Spans::byte(spans, b, k)) { span_word_reads(data, before, after, Spans::byte(spans, b, k), λ t short => eq_subst_l(|x: BitVec(64)| data.read(after, x) == data.read(before, x), Spans::byte_offset(spans, b, k, t), same(b, k + t, span_offset_bound(k, t, 8, spans.size(b), short, fits)))) }
 
 theorem Injected::kept<M>(data: ByteReadAccess<M>, spans: Spans, heap: Heap, before, after: M, inj: Injected<M>(data, spans, heap, before), same: Spans::agree(data, spans, before, after)): Injected<M>(data, spans, heap, after) {
-    Injected::mk(inj.sizes, λ b k inside none defined => chain(same(b, k, lt_of_lt_of_le(k, len(Heap::bytes(heap, b)), spans.size(b), inside, inj.sizes(b))), inj.bytes(b, k, inside, none, defined)), λ e member => {
+    Injected::mk(inj.sizes, λ b k inside none defined => same(b, k, lt_of_lt_of_le(k, len(Heap::bytes(heap, b)), spans.size(b), inside, inj.sizes(b))).trans(inj.bytes(b, k, inside, none, defined)), λ e member => {
         let held := inj.refs(e, member);
-        ⟨held.left, chain(span_word_agree(data, spans, before, after, same, e.block, e.at, held.left), held.right)⟩
+        ⟨held.left, span_word_agree(data, spans, before, after, same, e.block, e.at, held.left).trans(held.right)⟩
     }, ArenaIn::kept(data, spans, spans.arena, heap, before, after, same, inj.arena))
 }
 

@@ -244,7 +244,7 @@ namespace Native {
         }
     }
 
-    theorem more_pushed({ ts: Scope() }, { t: Ty }, e: Env(ts), v: Val(t)): More(e, push(e, v)) { λ n a h => chain(held_older(e, v, n, held_below(e, n, a, h)), h) }
+    theorem more_pushed({ ts: Scope() }, { t: Ty }, e: Env(ts), v: Val(t)): More(e, push(e, v)) { λ n a h => held_older(e, v, n, held_below(e, n, a, h)).trans(h) }
 
     theorem more_pushed_all(us: List<Ty>): ∀ ts: Scope(), ∀ e: Env(ts), ∀ v: Vals(us), More(e, push_vals(us)(ts, e, v)) {
         match us {
