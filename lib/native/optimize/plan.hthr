@@ -1,0 +1,149 @@
+// What to do with the shape of a program: which blocks go away, what goes through a
+// label, how often a round of a loop is copied. A plan runs beside the code. Nothing is
+// proved of it, and where it says nothing, everything stays as it is.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import self::terms;
+import self::pieces;
+import self::door;
+
+namespace Native {
+    inductive Plan {
+        simple,
+        // An operation. `wanted` says whether anything needs its result.
+        step(wanted: Bool, rest: Plan),
+        sides(yes, no: Plan),
+        // The second part stands where the first jumps to it.
+        inline(first, then: Plan),
+        // The second part is a label. Before that, the values `needs` are computed.
+        label(us: List<Ty>, needs: List<Nat>, door: Door(us), first, then: Plan),
+        // `peel` rounds stand before the loop, and one round of the new loop is `turns` more
+        // than one of the old.
+        loop(us: List<Ty>, needs: List<Nat>, door: Door(us), peel, turns: Nat, body: Plan)
+    }
+
+    // ## Everything as it is
+    // `us` more variables in front.
+    fn In::after<A>(us: List<A>, ts: List<A>, t: A, x: In<A>(ts, t)) → In<A>(append(us, ts), t) {
+        match us {
+            Nil => x,
+            Cons(u, us) with (ih) => In::there(append(us, ts), t, u, ih)
+        }
+    }
+
+    // The first variables, one by one.
+    fn first_vars(us, cs: List<Ty>) → (all: List<Ty>) → ((t: Ty) → In<Ty>(append(us, cs), t) → In<Ty>(all, t)) → Terms(all, us) {
+        match us {
+            Nil => |_, _| Terms::none,
+            Cons(u, us) with (ih) => |all, up| Terms::var(u, us, up(u, In::here(append(us, cs), u)), ih(all, |t, x| up(t, In::there(append(us, cs), t, u, x))))
+        }
+    }
+
+    theorem first_vars_allowed(us, cs: List<Ty>): (all: List<Ty>) → (up: (t: Ty) → In<Ty>(append(us, cs), t) → In<Ty>(all, t)) → (v: Vals(all)) → Allowed(first_vars(us, cs)(all, up), v) {
+        match us {
+            Nil => |_, _, _| (),
+            Cons(_, _) with (ih) => |all, _, v| ih(all, _, v)
+        }
+    }
+
+    fn open_door(us: List<Ty>) → Door(us) { Door::mk(Nil, Nil, Nil, us, first_vars(us, Nil)(append(us, Nil), |_, x| x), 0, Terms::none, |v| ((), |_| first_vars_allowed(us, Nil)(_, _, v))) }
+
+    // ## Reading a plan
+    fn same_tys(us: List<Ty>) → (vs: List<Ty>) → Option<us == vs> {
+        match us {
+            Nil => |vs| match vs {
+                Nil => Some(Refl()),
+                Cons(_, _) => None
+            },
+            Cons(u, _) with (ih) => |vs| match vs {
+                Nil => None,
+                Cons(v, vs) => match same_ty(u, v) {
+                    None => None,
+                    Some(p) => match ih(vs) {
+                        None => None,
+                        Some(q) => Some(cong_args(|t: Ty, ts: List<Ty>| Cons(t, ts), p, q))
+                    }
+                }
+            }
+        }
+    }
+
+    fn door_as(us, vs: List<Ty>, d: Door(vs), q: Option<vs == us>) → Door(us) {
+        match q {
+            None => open_door(us),
+            Some(q) => carry(Door, vs, us, q, d)
+        }
+    }
+
+    namespace Plan {
+        fn wanted(p: Plan) → Bool {
+            match p {
+                step(b, _) => b,
+                _ => true
+            }
+        }
+
+        fn is_inline(p: Plan) → Bool {
+            match p {
+                inline(_, _) => true,
+                _ => false
+            }
+        }
+
+        fn first(p: Plan) → Plan {
+            match p {
+                step(_, a) => a,
+                sides(a, _) => a,
+                inline(a, _) => a,
+                label(_, _, _, a, _) => a,
+                loop(_, _, _, _, _, a) => a,
+                simple => Plan::simple
+            }
+        }
+
+        fn second(p: Plan) → Plan {
+            match p {
+                sides(_, b) => b,
+                inline(_, b) => b,
+                label(_, _, _, _, b) => b,
+                _ => Plan::simple
+            }
+        }
+
+        fn needs(p: Plan) → List<Nat> {
+            match p {
+                label(_, ns, _, _, _) => ns,
+                loop(_, ns, _, _, _, _) => ns,
+                _ => Nil
+            }
+        }
+
+        fn door(p: Plan, us: List<Ty>) → Door(us) {
+            match p {
+                label(vs, _, d, _, _) => door_as(us, vs, d, same_tys(vs)(us)),
+                loop(vs, _, d, _, _, _) => door_as(us, vs, d, same_tys(vs)(us)),
+                _ => open_door(us)
+            }
+        }
+
+        fn peel(p: Plan) → Nat {
+            match p {
+                loop(_, _, _, n, _, _) => n,
+                _ => 0
+            }
+        }
+
+        fn turns(p: Plan) → Nat {
+            match p {
+                loop(_, _, _, _, n, _) => n,
+                _ => 0
+            }
+        }
+    }
+}

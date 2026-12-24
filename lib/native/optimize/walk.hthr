@@ -1,0 +1,192 @@
+// The optimizer: one walk over a program, from the first operation to the last. What the
+// program computes goes into the graph, and code is written where something is needed.
+//
+// The theorem at the end is about all of it: if the old code leaves in some way, the new
+// code does too. Whoever adds a rule, a fact or a plan doesn't touch this file.
+// docs/native/compiler-design.md, section 9, explains it.
+import std::core;
+import std::core::bool::{ impossible_ft };
+import std::core::loop;
+import std::num::nat;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::move;
+import native::read::{ Native::look_held };
+import self::same;
+import self::terms;
+import self::pieces;
+import self::graph;
+import self::find;
+import self::join;
+import self::matching;
+import self::ask;
+import self::grow;
+import self::tell;
+import self::emit;
+import self::exits;
+import self::door;
+import self::plan;
+
+namespace Native {
+    // ## Where the old values are
+    // The class of each place of the old scope.
+    struct Named(to: Table<Nat>, g, old: Table<Value>) {
+        size: to.size == old.size,
+        each: (n: Nat) → (w: Value) → Table::get(old, n) == Some(w) → Table::get(g, number_in(to, n)) == Some(w)
+    }
+
+    theorem named_later(to: Table<Nat>, g, h, old: Table<Value>, m: Grows(g, h), a: Named(to, g, old)): Named(to, h, old) { Named::mk(a.size, |n, w, q| m(_, w, a.each(n, w, q))) }
+
+    theorem named_push(to: Table<Nat>, g, old: Table<Value>, a: Named(to, g, old), n: Nat, w: Value, x: Table::get(g, n) == Some(w)): Named(Table::push(to, n), g, Table::push(old, w)) {
+        Named::mk(mapped(|n: Nat| n + 1, a.size), |m, u, q| match split(m, old.size, Table::get_below(Table::push(old, w), m, u, q)) {
+            before(low) => chain(mapped(Table::get(g), number_older(to, n, m, carry(|k: Nat| m < k, old.size, to.size, flip(a.size), low))), a.each(m, u, chain(flip(Table::get_older(old, w, m, low)), q))),
+            last(e) => chain(mapped(Table::get(g), number_newest(to, n, m, chain(e, flip(a.size)))), chain(x, chain(flip(Table::get_newest(old, w)), chain(mapped(Table::get(Table::push(old, w)), flip(e)), q))))
+        })
+    }
+
+    theorem named_all(g: Table<Value>, us: List<Ty>): (ns: List<Nat>) → (to: Table<Nat>) → (ts: Scope()) → (d: Env(ts)) → (v: Vals(us)) → Named(to, g, d.vals) → HeldAll(g, us)(ns, v) → Named(Table::push_all(ns)(to), g, push_vals(us)(ts, d, v).vals) {
+        match us {
+            Nil => |ns, to, ts, d, v, a| match ns {
+                Nil => |_| a,
+                Cons(_, _) => |b| false_elim(b)
+            },
+            Cons(u, _) with (ih) => |ns, to, ts, d, v, a| match ns {
+                Nil => |b| false_elim(b),
+                Cons(n, ns) => |b| ih(ns, Table::push(to, n), Table::push(ts, u), push(d, v.fst), v.snd, named_push(to, g, d.vals, a, n, _, b.fst), b.snd)
+            }
+        }
+    }
+
+    // The classes of some old places.
+    fn args(us: List<Ty>, ts: Scope(), to: Table<Nat>) → Places(ts, us) → List<Nat> {
+        match us {
+            Nil => |_| Nil,
+            Cons(_, _) with (ih) => |xs| Cons(number_in(to, xs.fst.n), ih(xs.snd))
+        }
+    }
+
+    theorem args_are(us: List<Ty>, ts: Scope(), to: Table<Nat>, g: Table<Value>, d: Env(ts), a: Named(to, g, d.vals)): (xs: Places(ts, us)) → HeldAll(g, us)(args(us, ts, to)(xs), read(us, d)(xs)) {
+        match us {
+            Nil => |_| (),
+            Cons(_, _) with (ih) => |xs| (a.each(xs.fst.n, _, look_held(d, xs.fst)), ih(xs.snd))
+        }
+    }
+
+    // ## The parts of the walk
+    // Code for an old program of which the scope has these classes.
+    fn Walk(p: Property, outs: Ways()) → Sort { Table<Nat> → (os: Ways()) → Exits(p, outs, os) → (ts: Scope()) → Graph(p) → Option<Code(os, ts)> }
+
+    // It ends as the old program does, whatever `Goes` says of that.
+    fn WalkEnds(p: Property, D: Does(), outs: Ways(), us: Scope(), old: Env(us) → Left(outs) → Sort, walk: Walk(p, outs)) → Sort(1) { (to: Table<Nat>) → (os: Ways()) → (L: Exits(p, outs, os)) → (ts: Scope()) → (e: Env(ts)) → (G: Graph(p)) → (g: Table<Value>) → (d: Env(us)) → (x: Left(outs)) → (Q: Left(os) → Sort) → Holds(p, g, e.vals, G) → Named(to, g, d.vals) → old(d, x) → ExitsEnd(p, D, os, g, Q, outs)(L, x) → Ends(D, os, ts, walk(to, os, L, ts, G))(e, Q) }
+
+    // More of the graph is known, and more is in scope.
+    theorem named_now(to: Table<Nat>, g, h, old: Table<Value>, a: Named(to, g, old), m: Grows(g, h)): Named(to, h, old) { named_later(to, g, h, old, m, a) }
+
+    namespace Graph {
+        // There is a place with the value, or a way to compute it.
+        fn at_hand(p: Property, G: Graph(p), n: Nat) → Bool {
+            match Table::get(G.classes, root(p, G, n)) {
+                None => false,
+                Some(c) => Bool::or(is_found(c.held), is_found(c.cheap))
+            }
+        }
+
+        fn known_bit(p: Property, G: Graph(p), n: Nat) → Option<Bool> { p.only(Ty::bit, known_of(p, Ty::bit, Table::get(G.classes, root(p, G, n)))) }
+    }
+
+    // ## Operations
+    // An operation is written here if it has to stand here and its result isn't at hand.
+    fn walk_set(p: Property, w: Worker(p), outs: Ways(), us: Scope(), o: Op, xs: Places(us, takes(o)), wanted: Bool, rest: Walk(p, outs)) → Walk(p, outs) {
+        |to, os, L, ts, G| {
+            let ns = args(takes(o), us, to)(xs);
+            let m = w.make(o, ns, G);
+            let then = rest(Table::push(to, m.n), os, L);
+            match one_of(Bool::and(wanted, in_order(o)), Bool::not(Graph::at_hand(p, m.graph, m.n)), false) {
+                false => then(ts, m.graph),
+                true => find_each(p, os, need(p, os, 1000), ns)(ts, m.graph, |ts, G, ms| set_at(os, ts, o, places_at(ts, takes(o))(ms), then(Table::push(ts, gives(o)), Graph::hold(p, G, m.n, ts.size))))
+            }
+        }
+    }
+
+    theorem walk_set_ends(p: Property, D: Does(), w: Worker(p), works: (vals: Table<Value>) → Works(p, vals, w), outs: Ways(), us: Scope(), o: Op, xs: Places(us, takes(o)), wanted: Bool, rest: Walk(p, outs), then: Env(Table::push(us, gives(o))) → Left(outs) → Sort, ih: WalkEnds(p, D, outs, Table::push(us, gives(o)), then, rest)): WalkEnds(p, D, outs, us, |d, x| Pair<Fine(o)(read(takes(o), d)(xs)), then(push(d, compute(o)(read(takes(o), d)(xs))), x)>, walk_set(p, w, outs, us, o, xs, wanted, rest)) {
+        |to, os, L, ts, e, G, g, d, x, Q, h, a, old, exits| {
+            let ns = args(takes(o), us, to)(xs);
+            let vs = read(takes(o), d)(xs);
+            let held = args_are(takes(o), us, to, g, d, a)(xs);
+            let m = w.make(o, ns, G);
+            let i = works(e.vals).make(o, ns, vs, g, G, h, held, old.fst);
+            let named = named_push(to, i.later.now, d.vals, named_now(to, g, _, d.vals, a, i.later.more), m.n, _, i.here);
+            let further = exits_later(p, D, os, g, i.later.now, i.later.more, Q, outs)(L, x, exits);
+            let go: (b: Bool) → Ends(D, os, ts, match b {
+                false => rest(Table::push(to, m.n), os, L)(ts, m.graph),
+                true => find_each(p, os, need(p, os, 1000), ns)(ts, m.graph, |ts, G, ms| set_at(os, ts, o, places_at(ts, takes(o))(ms), rest(Table::push(to, m.n), os, L)(Table::push(ts, gives(o)), Graph::hold(p, G, m.n, ts.size))))
+            })(e, Q) = |b| match b {
+                false => ih(Table::push(to, m.n), os, L, ts, e, m.graph, i.later.now, push(d, compute(o)(vs)), x, Q, i.later.holds, named, old.snd, further),
+                true => find_each_ends(p, D, os, i.later.now, Q, need(p, os, 1000), need_finds(p, D, os, i.later.now, Q, 1000), takes(o))(ns, vs, all_grows(g, _, i.later.more, takes(o))(ns, vs, held), ts, e, m.graph, _, i.later.holds, |ts2, e2, G2, ms, _, h2, b| {
+                    let new = push(e2, compute(o)(vs));
+                    let grown = grows_with(e2, gives(o), compute(o)(vs));
+                    set_ends(D, os, ts2, o, ms, _, e2, Q, vs, b, old.fst, ih(Table::push(to, m.n), os, L, _, new, _, i.later.now, push(d, compute(o)(vs)), x, Q, hold_holds(p, i.later.now, new.vals, G2, holds_later(p, i.later.now, e2.vals, new.vals, grown, G2, h2), m.n, ts2.size, _, i.here, get_pushed(e2, compute(o)(vs))), named, old.snd, further))
+                })
+            };
+            go(_)
+        }
+    }
+
+    // ## Tests
+    // If the graph knows how the test comes out, only that side is left.
+    fn walk_branch(p: Property, t: Tools(p), w: Worker(p), outs: Ways(), c: Nat, yes, no: Walk(p, outs)) → Walk(p, outs) {
+        |to, os, L, ts, G| {
+            let n = number_in(to, c);
+            match Graph::known_bit(p, G, n) {
+                Some(b) => match b {
+                    true => yes(to, os, L, ts, G),
+                    false => no(to, os, L, ts, G)
+                },
+                None => need(p, os, 1000)(ts, G, n, |ts, G, m| branch_at(os, ts, place_at(ts, Ty::bit, m), yes(to, os, L, ts, Graph::tell(p, t, w.again, Graph::deep())(n, Ty::bit, p.exactly(Ty::bit, true))(G)), no(to, os, L, ts, Graph::tell(p, t, w.again, Graph::deep())(n, Ty::bit, p.exactly(Ty::bit, false))(G))))
+            }
+        }
+    }
+
+    theorem walk_branch_ends(p: Property, D: Does(), t: Tools(p), w: Worker(p), works: (vals: Table<Value>) → Works(p, vals, w), outs: Ways(), us: Scope(), c: Place(us, Ty::bit), yes, no: Walk(p, outs), oldyes, oldno: Env(us) → Left(outs) → Sort, a: WalkEnds(p, D, outs, us, oldyes, yes), b: WalkEnds(p, D, outs, us, oldno, no)): WalkEnds(p, D, outs, us, |d, x| Taken(look(d, c), oldyes(d, x), oldno(d, x)), walk_branch(p, t, w, outs, c.n, yes, no)) {
+        |to, os, L, ts, e, G, g, d, x, Q, h, named, old, exits| {
+            let n = number_in(to, c.n);
+            let y = named.each(c.n, _, look_held(d, c));
+            // What happens on the side that the test says.
+            let side: (k: Bool) → look(d, c) == k → (ts2: Scope()) → (e2: Env(ts2)) → (G2: Graph(p)) → (g2: Table<Value>) → Grows(g, g2) → Holds(p, g2, e2.vals, G2) → Taken(k, Ends(D, os, ts2, yes(to, os, L, ts2, G2))(e2, Q), Ends(D, os, ts2, no(to, os, L, ts2, G2))(e2, Q)) = |k| match k {
+                true => |q, ts2, e2, G2, g2, more, h2| a(to, os, L, ts2, e2, G2, g2, d, x, Q, h2, named_now(to, g, g2, d.vals, named, more), carry(|k: Bool| Taken(k, oldyes(d, x), oldno(d, x)), look(d, c), true, q, old), exits_later(p, D, os, g, g2, more, Q, outs)(L, x, exits)),
+                false => |q, ts2, e2, G2, g2, more, h2| b(to, os, L, ts2, e2, G2, g2, d, x, Q, h2, named_now(to, g, g2, d.vals, named, more), carry(|k: Bool| Taken(k, oldyes(d, x), oldno(d, x)), look(d, c), false, q, old), exits_later(p, D, os, g, g2, more, Q, outs)(L, x, exits))
+            };
+            let known = p.only_right(Ty::bit, _, look(d, c), known_of_is(p, g, e.vals, G, h, Ty::bit, _, _, root_is(p, g, e.vals, G, h, n, _, y), _)(Refl()));
+            let go: (o: Option<Bool>) → Agrees(o, look(d, c)) → Ends(D, os, ts, match o {
+                Some(b) => match b {
+                    true => yes(to, os, L, ts, G),
+                    false => no(to, os, L, ts, G)
+                },
+                None => need(p, os, 1000)(ts, G, n, |ts, G, m| branch_at(os, ts, place_at(ts, Ty::bit, m), yes(to, os, L, ts, Graph::tell(p, t, w.again, Graph::deep())(n, Ty::bit, p.exactly(Ty::bit, true))(G)), no(to, os, L, ts, Graph::tell(p, t, w.again, Graph::deep())(n, Ty::bit, p.exactly(Ty::bit, false))(G))))
+            })(e, Q) = |o| match o {
+                Some(b) => match b {
+                    true => |q| side(true, q, ts, e, G, g, grows_self(g), h),
+                    false => |q| side(false, q, ts, e, G, g, grows_self(g), h)
+                },
+                None => |_| need_finds(p, D, os, g, Q, 1000)(ts, e, G, n, _, _, h, y, |ts2, e2, G2, m, _, h2, z| {
+                    let told: (k: Bool) → look(d, c) == k → Later(p, g, e2.vals, Graph::tell(p, t, w.again, Graph::deep())(n, Ty::bit, p.exactly(Ty::bit, k))(G2)) = |k, q| tell_tells(p, t, e2.vals, w.again, works(e2.vals).again, Graph::deep())(n, Ty::bit, p.exactly(Ty::bit, k), k, p.exactly_right(Ty::bit, k), g, G2, h2, chain(y, mapped(|b: Bool| Some(Value::mk(Ty::bit, b)), q)));
+                    let on: (k: Bool) → look(d, c) == k → Ends(D, os, ts2, branch_at(os, ts2, place_at(ts2, Ty::bit, m), yes(to, os, L, ts2, Graph::tell(p, t, w.again, Graph::deep())(n, Ty::bit, p.exactly(Ty::bit, true))(G2)), no(to, os, L, ts2, Graph::tell(p, t, w.again, Graph::deep())(n, Ty::bit, p.exactly(Ty::bit, false))(G2))))(e2, Q) = |k| match k {
+                        true => |q| {
+                            let l = told(true, q);
+                            branch_ends(D, os, ts2, m, _, _, e2, Q, true, chain(z, mapped(|b: Bool| Some(Value::mk(Ty::bit, b)), q)), side(true, q, ts2, e2, _, l.now, l.more, l.holds))
+                        },
+                        false => |q| {
+                            let l = told(false, q);
+                            branch_ends(D, os, ts2, m, _, _, e2, Q, false, chain(z, mapped(|b: Bool| Some(Value::mk(Ty::bit, b)), q)), side(false, q, ts2, e2, _, l.now, l.more, l.holds))
+                        }
+                    };
+                    on(look(d, c), Refl())
+                })
+            };
+            go(_, known)
+        }
+    }
+}
