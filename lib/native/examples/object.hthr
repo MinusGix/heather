@@ -1,0 +1,83 @@
+// Object files with two small functions: what the format says about the right file, and what it
+// says about wrong ones.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::list::list;
+import x86::Base::Prelude;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Thread::Tree;
+import native::object::format;
+import native::object::write;
+import native::object::linked;
+
+namespace Elf {
+    // `one` returns its first argument, and `zero` returns 0.
+    fn two_functions → List<Function> { [Function::mk(b"one", b"\x48\x89\xf8\xc3"), Function::mk(b"zero", b"\x31\xc0\xc3")] }
+
+    fn two_file → List<u8> { file_of(3, parts_of(two_functions)) }
+
+    theorem two_written: object(two_functions) = Some(two_file) { Refl() }
+
+    theorem two_size: len(two_file) = 511 { Refl() }
+
+    fn with_byte(file: List<u8>, place, b: Nat) → List<u8> { append(take(file, place), Cons(BitVec::ofNat(b), drop(file, Succ(place)))) }
+
+    theorem two_read: read(two_file) = Some(object_of(two_functions)) { Refl() }
+
+    // ## Refused files
+    theorem cut_short: read(take(two_file, 510)) = None { Refl() }
+
+    // The machine is number 62 for x86-64, and 183 for 64-bit ARM.
+    theorem other_machine: read(with_byte(two_file, 18, 183)) = None { Refl() }
+
+    // `.text` is the row at 192, its kind is at 196 and its flags are at 200. A section with
+    // relocations has kind 4. The format has them, but `read` doesn't know what they say yet.
+    theorem relocations: read(with_byte(two_file, 196, 4)) = None { Refl() }
+
+    theorem writable_code: read(with_byte(two_file, 200, 7)) = None { Refl() }
+
+    // `zero` has its row at 432: its value is at 440, and its size at 448.
+    theorem past_the_end: read(with_byte(two_file, 448, 4)) = None { Refl() }
+
+    // 195 is `ret`, and 144 is `nop`.
+    theorem same_names: object([Function::mk(b"one", [195]), Function::mk(b"one", [144, 195])]) = None { Refl() }
+
+    theorem zero_in_name: object([Function::mk(b"on\0e", [195])]) = None { Refl() }
+
+    // ## A symbol at the wrong place
+    // The format allows this file. `zero` is at the start of `one` in it.
+    fn crossed_file → List<u8> { with_byte(two_file, 440, 0) }
+
+    fn crossed → Object { Object::mk([Section::mk(b".symtab", Use::none, take(drop(crossed_file, 384), 72)), Section::mk(b".text", Use::code, all_code(two_functions)), Section::mk(b".strtab", Use::none, append(section_names, all_names(two_functions))), Section::mk(b".note.GNU-stack", Use::none, Nil)], [Symbol::mk(b"one", 2, 0, 4), Symbol::mk(b"zero", 2, 0, 3)]) }
+
+    theorem crossed_read: read(crossed_file) = Some(crossed) { Refl() }
+
+    fn page → Linear { BitVec::ofNat(4096) }
+
+    fn crossed_rights → Rights { rights_at(page, all_code(two_functions)) }
+
+    theorem crossed_symbols(y: Symbol, in_: Mem(y, crossed.symbols)): page = BitVec::add(page, BitVec::ofNat(y.value)) {
+        match in_ {
+            Inl(same_) => eq_subst_l(λ(y: Symbol) => page = BitVec::add(page, BitVec::ofNat(y.value)), same_, Refl()),
+            Inr(Inl(same_)) => eq_subst_l(λ(y: Symbol) => page = BitVec::add(page, BitVec::ofNat(y.value)), same_, Refl()),
+            Inr(Inr(no)) => false_elim(no)
+        }
+    }
+
+    theorem crossed_linked: Linked(crossed_file, crossed_rights, λ _ => page) { Linked::mk(crossed, crossed_read, λ _ => page, λ k s is_ use_ => eq_subst_l(λ(b: List<u8>) => Loaded(crossed_rights, page, b), code_section(all_code(two_functions), _, _, k)(s, is_, use_), loaded_at(page, all_code(two_functions), le_of_leb(4104, pow(2, 47), Refl()))), crossed_symbols) }
+
+    // So what `function_there` says isn't true of every file that has the code in it.
+    theorem crossed_is_wrong: ((own: Rights) → (address: List<u8> → Linear) → Linked(crossed_file, own, address) → Loaded(own, address(b"zero"), [49, 192, 195])) → Empty {
+        λ claim => {
+            have first: crossed_rights.code(page) = Some(BitVec::ofNat(0x31)) := ((claim(crossed_rights, λ _ => page, crossed_linked)).there).fst;
+            have number: 0x48 = 0x31 := map_eq(λ(b: Option<u8>) => match b {
+                None => 0,
+                Some(b) => BitVec::toNat(b)
+            }, _, _, first);
+            by omega
+        }
+    }
+}
