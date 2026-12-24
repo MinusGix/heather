@@ -705,19 +705,16 @@ namespace Native {
             }
         }
 
-        theorem sign_of_lane(w: Width, { n, p: Nat }, { x: Lanes<Bool, n> }, { a: Bits(128) }, h: Masks(bits(w), x, 0, p, a), i, r: Nat, less: i < p, inside: 0 + i < n, few: r < bytes_of(w), room: mul(bytes_of(w), i) + r < 16): Bits::bit(byte_signs(a), mul(bytes_of(w), i) + r) = x.lane(0 + i, inside) {
-            chain(Packed::signs_of(8, a, mul(bytes_of(w), i) + r, by omega, room), chain(cong_fn(λ(y: Bits(8)) => Bits::msb(y), chain(flip(Lanes::inner(a, bits(w), 8, bytes_of(w), i, r, eight_bits(w), few)), cong_fn(λ(y: Bits(bits(w))) => Bits::lane(y, 8, r), h(i, less, inside)))), filled_byte(w, x.lane(0 + i, inside), r, few)))
+        // Lane `j` is full if `f(j)` is true, and empty if not.
+        fn Flags(w: Width, f: Nat → Bool, p: Nat, a: Bits(128)) → Sort { ∀ j: Nat, j < p → Bits::lane(a, bits(w), j) = Packed::filled(bits(w), f(j)) }
+
+        theorem sign_of_lane(w: Width, { f: Nat → Bool }, { p: Nat }, { a: Bits(128) }, h: Flags(w, f, p, a), i, r: Nat, less: i < p, few: r < bytes_of(w), room: mul(bytes_of(w), i) + r < 16): Bits::bit(byte_signs(a), mul(bytes_of(w), i) + r) = f(i) {
+            chain(Packed::signs_of(8, a, mul(bytes_of(w), i) + r, by omega, room), chain(cong_fn(λ(y: Bits(8)) => Bits::msb(y), chain(flip(Lanes::inner(a, bits(w), 8, bytes_of(w), i, r, eight_bits(w), few)), cong_fn(λ(y: Bits(bits(w))) => Bits::lane(y, 8, r), h(i, less)))), filled_byte(w, f(i), r, few)))
         }
-
-        theorem from_zero(i: Nat): 0 + i = i { by omega }
-
-        theorem from_start(i, n: Nat, h: i < n): 0 + i < n { by omega }
 
         theorem still_below(k, m: Nat, some: 0 < k, h: k + m <= 16): m + 0 < 16 { by omega }
 
-        theorem first_bit(k, i, n: Nat, some: 0 < k, full: mul(k, n) = 16, there: i < n): mul(k, i) + 0 < 16 {
-            still_below(k, mul(k, i), some, eq_subst_r(λ(a: Nat) => a <= 16, mul_succ(k, i), eq_subst_r(λ(b: Nat) => mul(k, Succ(i)) <= b, full, mul_le_mono_l(k, Succ(i), n, there))))
-        }
+        theorem first_bit(k, i, n: Nat, some: 0 < k, full: mul(k, n) = 16, there: i < n): mul(k, i) + 0 < 16 { still_below(k, mul(k, i), some, eq_subst_r(λ(a: Nat) => a <= 16, mul_succ(k, i), eq_subst_r(λ(b: Nat) => mul(k, Succ(i)) <= b, full, mul_le_mono_l(k, Succ(i), n, there)))) }
 
         theorem in_register(k, i, n, r: Nat, h: mul(k, i) + r < mul(k, n)): i < n {
             match lt_or_ge(i, n) {
@@ -729,47 +726,221 @@ namespace Native {
             }
         }
 
-        // **`none` is a test for zero.**
-        theorem none_shows(w: Width, { n: Nat }, { x: Lanes<Bool, n> }, { a: Bits(128) }, h: Masks(bits(w), x, 0, n, a), full: mul(bytes_of(w), n) = 16): BitVec::eq_bit(byte_signs(a), bv(0, 64)) = Bool::not(Lanes::any(x)) {
-            let k := bytes_of(w);
-            have some: 0 < k := match w {
+        theorem some_bytes(w: Width): 0 < bytes_of(w) {
+            match w {
                 _ => le_of_leb(_, _, Refl())
+            }
+        }
+
+        // PMOVMSKB gives zero if no lane is full, and something else if one is.
+        theorem none_full(w: Width, { f: Nat → Bool }, { p: Nat }, { a: Bits(128) }, h: Flags(w, f, p, a), full: mul(bytes_of(w), p) = 16, none: ∀ j: Nat, j < p → f(j) = false): byte_signs(a) = bv(0, 64) {
+            let k := bytes_of(w);
+            BitVec::ext_bit_at(64, _, _, λ q less => chain(match lt_or_ge(q, 16) {
+                Inl(small) => {
+                    let i := std::num::nat::div(q, k);
+                    let r := std::num::nat::mod(q, k);
+                    have turned: mul(k, i) + r = q := chain(cong_fn(λ a => a + r, mul_comm(k, i)), std::num::nat::div_mul_add_mod(q, k));
+                    have few: r < k := std::num::nat::mod_lt(q, k, some_bytes(w));
+                    have there: i < p := in_register(k, i, p, r, by omega);
+                    have room: mul(k, i) + r < 16 := eq_subst_l(λ(q: Nat) => q < 16, turned, small);
+                    chain(cong_fn(Bits::bit(byte_signs(a)), flip(turned)), chain(sign_of_lane(w, h, i, r, there, few, room), none(i, there)))
+                },
+                Inr(past) => Packed::signs_none(8, a, q, less, past)
+            }, flip(BitVec::bit_at_ofNat_zero(64, q))))
+        }
+
+        theorem one_full(w: Width, { f: Nat → Bool }, { p: Nat }, { a: Bits(128) }, h: Flags(w, f, p, a), full: mul(bytes_of(w), p) = 16, i: Nat, there: i < p, passes: f(i) = true, zero: byte_signs(a) = bv(0, 64)): Empty {
+            let k := bytes_of(w);
+            have set: Bits::bit(byte_signs(a), mul(k, i) + 0) = true := chain(sign_of_lane(w, h, i, 0, there, some_bytes(w), first_bit(k, i, p, some_bytes(w), full, there)), passes);
+            have clear: Bits::bit(byte_signs(a), mul(k, i) + 0) = false := chain(cong_fn(λ(y: Bits(64)) => Bits::bit(y, mul(k, i) + 0), zero), BitVec::bit_at_ofNat_zero(64, mul(k, i) + 0));
+            impossible_tf(chain(flip(set), clear))
+        }
+
+        // ## Several registers at once
+        // They go on top of each other with POR, and a lane is full if it was in one of them.
+        theorem filled_or(w: Width, x, y: Bool): BitVec::bor(Packed::filled(bits(w), x), Packed::filled(bits(w), y)) = Packed::filled(bits(w), Bool::or(x, y)) {
+            match w {
+                _ => match x {
+                    _ => match y {
+                        _ => Refl()
+                    }
+                }
+            }
+        }
+
+        fn joined_to() → VecTwo { VecTwo::two_lanes(PackedOp::por, Size::b64) }
+
+        theorem or_flags(w: Width, { f, g: Nat → Bool }, { p: Nat }, { a, b: Bits(128) }, h: Flags(w, f, p, a), e: Flags(w, g, p, b), room: p <= 128 / bits(w)): Flags(w, λ j => Bool::or(f(j), g(j)), p, two_value(joined_to(), a, b)) {
+            λ j less => chain(lane_op_right(Arith::either, w, joined_to(), Refl())(a, b, j, by omega), chain(cong_args(λ(x, y: Bits(bits(w))) => BitVec::bor(x, y), h(j, less), e(j, less)), filled_or(w, f(j), g(j))))
+        }
+
+        fn join_code(a, count: Nat) → Nat → Nat → Nat → List<WordIns> {
+            match count {
+                Zero => λ _ _ _ => Nil,
+                Succ(_) with (rest) => λ q acc d => Cons(WordIns::vector(VecIns::vec_def(d, VecOp::vec_two(joined_to(), acc, a + 2 * q))), rest(Succ(q))(d)(d + 2))
+            }
+        }
+
+        fn join_place(count: Nat) → Nat → Nat → Nat {
+            match count {
+                Zero => λ acc _ => acc,
+                Succ(_) with (rest) => λ _ d => rest(d)(d + 2)
+            }
+        }
+
+        // The bits of `count` registers from register `q` on, on top of `g`.
+        fn on_top(F: Nat → Nat → Bool, count: Nat) → Nat → (Nat → Bool) → Nat → Bool {
+            match count {
+                Zero => λ _ g => g,
+                Succ(_) with (rest) => λ q g => rest(Succ(q))(λ j => Bool::or(g(j), F(q, j)))
+            }
+        }
+
+        theorem join_code_shows(w: Width, F: Nat → Nat → Bool, a, p, m: Nat, room: p <= 128 / bits(w), count: Nat): (q: Nat) → q + count <= m → (acc, d: Nat) → Succ(acc) < d → a + 2 * m <= d → (g: Nat → Bool) → (s: Mach) → Flags(w, g, p, both_at(s.at, acc)) → (∀ i: Nat, i < m → Flags(w, F(i), p, both_at(s.at, a + 2 * i))) → Flags(w, on_top(F, count)(q)(g), p, both_at((run_all(join_code(a, count)(q)(acc)(d))(s)).at, join_place(count)(acc)(d))) {
+            match count {
+                Zero => λ _ _ _ _ _ _ _ _ h _ => h,
+                Succ(count) with (ih) => λ q inside acc d free above_ g s h all => {
+                    let x := vec_value(VecOp::vec_two(joined_to(), acc, a + 2 * q), s);
+                    let t := put_both(s, d, x);
+                    have now: Flags(w, λ j => Bool::or(g(j), F(q, j)), p, both_at(t.at, d)) := eq_subst_l(λ(y: Bits(128)) => Flags(w, λ j => Bool::or(g(j), F(q, j)), p, y), Wide::both_there(s, d, x), or_flags(w, h, all(q, by omega), room));
+                    have old: ∀ i: Nat, i < m → Flags(w, F(i), p, both_at(t.at, a + 2 * i)) := λ i less => eq_subst_l(λ(y: Bits(128)) => Flags(w, F(i), p, y), eq_congr(cong_fn(TwoWords::joined, Wide::below_both(s, d, d, a + 2 * i, x, le_refl(d), by omega)), Wide::below_both(s, d, d, Succ(a + 2 * i), x, le_refl(d), by omega)), all(i, less));
+                    ih(Succ(q), by omega, d, d + 2, by omega, by omega, _, t, now, old)
+                }
+            }
+        }
+
+        theorem on_top_empty(F: Nat → Nat → Bool, j: Nat, none: ∀ i: Nat, F(i, j) = false, count: Nat): (q: Nat) → (g: Nat → Bool) → g(j) = false → on_top(F, count)(q)(g)(j) = false {
+            match count {
+                Zero => λ _ _ h => h,
+                Succ(_) with (ih) => λ q g h => ih(Succ(q), _, cong_args(Bool::or, h, none(q)))
+            }
+        }
+
+        // It stays full.
+        theorem on_top_stays(F: Nat → Nat → Bool, j, count: Nat): (q: Nat) → (g: Nat → Bool) → g(j) = true → on_top(F, count)(q)(g)(j) = true {
+            match count {
+                Zero => λ _ _ h => h,
+                Succ(_) with (ih) => λ q g h => ih(Succ(q), _, cong_fn(λ b => Bool::or(b, F(q, j)), h))
+            }
+        }
+
+        theorem or_true(b: Bool): Bool::or(b, true) = true {
+            match b {
+                true => Refl(),
+                false => Refl()
+            }
+        }
+
+        theorem on_top_full(F: Nat → Nat → Bool, i, j: Nat, passes: F(i, j) = true, count: Nat): (q: Nat) → (g: Nat → Bool) → q <= i → i < q + count → on_top(F, count)(q)(g)(j) = true {
+            match count {
+                Zero => λ _ _ _ _ => false_elim(by omega),
+                Succ(count) with (ih) => λ q g from few => match lt_or_ge(q, i) {
+                    Inl(later) => ih(Succ(q), _, later, by omega),
+                    Inr(past) => {
+                        have here: i = q := by omega;
+                        on_top_stays(F, j, count)(Succ(q), _, chain(cong_fn(λ b => Bool::or(g(j), b), eq_subst_r(λ(i: Nat) => F(i, j) = true, here, passes)), or_true(g(j))))
+                    }
+                }
+            }
+        }
+
+        fn bit_in({ n: Nat }, x: Lanes<Bool, n>, i: Nat) → Bool {
+            match nth(x.items, i) {
+                Some(b) => b,
+                None => false
+            }
+        }
+
+        theorem lane_is_bit({ n: Nat }, x: Lanes<Bool, n>, i: Nat, inside: i < n): x.lane(i, inside) = bit_in(x, i) {
+            flip(cong_fn(λ(o: Option<Bool>) => match o {
+                Some(b) => b,
+                None => false
+            }, at_nth(x.items, i, _)))
+        }
+
+        theorem bit_of_nth({ n: Nat }, x: Lanes<Bool, n>, i: Nat, { b: Bool }, h: nth(x.items, i) = Some(b)): bit_in(x, i) = b {
+            cong_fn(λ(o: Option<Bool>) => match o {
+                Some(b) => b,
+                None => false
+            }, h)
+        }
+
+        theorem no_bit({ n: Nat }, x: Lanes<Bool, n>, i: Nat, none: Lanes::any(x) = false): bit_in(x, i) = false {
+            match o: nth(x.items, i) {
+                Some(b) => chain(bit_of_nth(x, i, o), any_bit_refute(x.items, λ b => b, none)(b, nth_mem(x.items, i, b)(o))),
+                None => cong_fn(λ(o: Option<Bool>) => match o {
+                    Some(b) => b,
+                    None => false
+                }, o)
+            }
+        }
+
+        theorem in_value(q, more, p, j, n: Nat, whole: mul(Succ(more), p) = n, less: q < Succ(more), small: j < p): mul(q, p) + j < n {
+            have next: mul(Succ(q), p) <= mul(Succ(more), p) := mul_le_mono_r(p, Succ(q), Succ(more), less);
+            have one: mul(Succ(q), p) = p + mul(q, p) := Refl();
+            by omega
+        }
+
+        theorem has_lanes(k, p: Nat, full: mul(k, p) = 16): 0 < p {
+            match p generalizing (full) {
+                Zero => {
+                    have none: mul(k, 0) = 0 := mul_zero(k);
+                    false_elim(by omega)
+                },
+                Succ(p) => { by omega }
+            }
+        }
+
+        theorem which_register(q, more, p, j, i, n: Nat, parts: mul(q, p) + j = i, whole: mul(Succ(more), p) = n, there: i < n): q < Succ(more) {
+            match lt_or_ge(q, Succ(more)) {
+                Inl(yes) => yes,
+                Inr(past) => {
+                    have back: mul(Succ(more), p) <= mul(q, p) := mul_le_mono_r(p, Succ(more), q, past);
+                    false_elim(by omega)
+                }
+            }
+        }
+
+        // The first register is what the others go on top of.
+        theorem top_of_all(F: Nat → Nat → Bool, q, j, more: Nat, passes: F(q, j) = true, less: q < Succ(more)): on_top(F, more)(1)(F(0))(j) = true {
+            match q generalizing (passes, less) {
+                Zero => on_top_stays(F, j, more)(1, F(0), passes),
+                Succ(q) => on_top_full(F, Succ(q), j, passes, more)(1, F(0), by omega, by omega)
+            }
+        }
+
+        fn joined(a, more, d: Nat, s: Mach) → Bits(128) { both_at((run_all(join_code(a, more)(1)(a + 2 * 0)(d))(s)).at, join_place(more)(a + 2 * 0)(d)) }
+
+        // **`none` for a value of several registers,** `more` instructions besides PMOVMSKB and the test.
+        theorem none_code_shows(w: Width, { n: Nat }, { x: Lanes<Bool, n> }, a, more, p, d: Nat, s: Mach, h: ShowsMasks(n, bits(w), p, Succ(more), x, from_(a), s), whole: mul(Succ(more), p) = n, full: mul(bytes_of(w), p) = 16, room: p <= 128 / bits(w), free: a + 2 * Succ(more) <= d): BitVec::eq_bit(byte_signs(joined(a, more, d, s)), bv(0, 64)) = Bool::not(Lanes::any(x)) {
+            let F: Nat → Nat → Bool = λ q j => bit_in(x, mul(q, p) + j);
+            have each_: ∀ q: Nat, q < Succ(more) → Flags(w, F(q), p, both_at(s.at, a + 2 * q)) := λ q less j small => {
+                have inside: mul(q, p) + j < n := in_value(q, more, p, j, n, whole, less, small);
+                chain(h(q, less)(j, small, inside), cong_fn(Packed::filled(bits(w)), lane_is_bit(x, mul(q, p) + j, inside)))
             };
+            have all: Flags(w, on_top(F, more)(1)(F(0)), p, joined(a, more, d, s)) := join_code_shows(w, F, a, p, Succ(more), room, more)(1, by omega, a + 2 * 0, d, by omega, free, F(0), s, each_(0, by omega), each_);
             match e: Lanes::any(x) {
                 false => {
-                    have none: Everywhere(x.items, λ(b: Bool) => b, false) := any_bit_refute(x.items, λ b => b, e);
-                    have zero: byte_signs(a) = bv(0, 64) := BitVec::ext_bit_at(64, _, _, λ q less => chain(match lt_or_ge(q, 16) {
-                        Inl(small) => {
-                            let i := std::num::nat::div(q, k);
-                            let r := std::num::nat::mod(q, k);
-                            have place: mul(i, k) + r = q := std::num::nat::div_mul_add_mod(q, k);
-                            have turned: mul(k, i) + r = q := chain(cong_fn(λ a => a + r, mul_comm(k, i)), place);
-                            have few: r < k := std::num::nat::mod_lt(q, k, some);
-                            have there: i < n := in_register(k, i, n, r, by omega);
-                            have inside: 0 + i < n := from_start(i, n, there);
-                            have room: mul(k, i) + r < 16 := eq_subst_l(λ(q: Nat) => q < 16, turned, small);
-                            chain(cong_fn(Bits::bit(byte_signs(a)), flip(turned)), chain(sign_of_lane(w, h, i, r, there, inside, few, room), none(_, nth_mem(x.items, 0 + i, _)(at_nth(x.items, 0 + i, _)))))
-                        },
-                        Inr(past) => Packed::signs_none(8, a, q, less, past)
-                    }, flip(BitVec::bit_at_ofNat_zero(64, q))));
-                    cong_fn(λ(y: Bits(64)) => BitVec::eq_bit(y, bv(0, 64)), zero)
+                    have none: ∀ i: Nat, bit_in(x, i) = false := λ i => no_bit(x, i, e);
+                    cong_fn(λ(y: Bits(64)) => BitVec::eq_bit(y, bv(0, 64)), none_full(w, all, full, λ j _ => on_top_empty(F, j, λ q => none(mul(q, p) + j), more)(1, F(0), none(mul(0, p) + j))))
                 },
                 true => {
                     let one := any_bit_sound(x.items, λ b => b, e);
                     let place := mem_to_nth(x.items, one.witness, one.proof.fst);
                     let i := place.witness;
                     have there: i < n := eq_subst_r(λ(n: Nat) => i < n, x.full, place.proof.fst);
-                    have inside: 0 + i < n := from_start(i, n, there);
-                    have room: mul(k, i) + 0 < 16 := first_bit(k, i, n, some, full, there);
-                    have passes: x.lane(0 + i, inside) = true := chain(Option::some_inj(_, _, chain(flip(at_nth(x.items, 0 + i, _)), chain(cong_fn(nth(x.items), from_zero(i)), place.proof.snd))), one.proof.snd);
-                    have set: Bits::bit(byte_signs(a), mul(k, i) + 0) = true := chain(sign_of_lane(w, h, i, 0, there, inside, some, room), passes);
-                    match z: BitVec::eq_bit(byte_signs(a), bv(0, 64)) {
+                    have set: bit_in(x, i) = true := chain(bit_of_nth(x, i, place.proof.snd), one.proof.snd);
+                    have some: 0 < p := has_lanes(bytes_of(w), p, full);
+                    let q := std::num::nat::div(i, p);
+                    let j := std::num::nat::mod(i, p);
+                    have parts: mul(q, p) + j = i := std::num::nat::div_mul_add_mod(i, p);
+                    have small: j < p := std::num::nat::mod_lt(i, p, some);
+                    have less: q < Succ(more) := which_register(q, more, p, j, i, n, parts, whole, there);
+                    have passes: F(q, j) = true := chain(cong_fn(bit_in(x), parts), set);
+                    have still: on_top(F, more)(1)(F(0))(j) = true := top_of_all(F, q, j, more, passes, less);
+                    match z: BitVec::eq_bit(byte_signs(joined(a, more, d, s)), bv(0, 64)) {
                         false => Refl(),
-                        true => {
-                            have zero: byte_signs(a) = bv(0, 64) := BitVec::toNat_inj(byte_signs(a), bv(0, 64), same_sound(BitVec::toNat(byte_signs(a)), BitVec::toNat(bv(0, 64)), z));
-                            have clear: Bits::bit(byte_signs(a), mul(k, i) + 0) = false := chain(cong_fn(λ(y: Bits(64)) => Bits::bit(y, mul(k, i) + 0), zero), BitVec::bit_at_ofNat_zero(64, mul(k, i) + 0));
-                            impossible_tf(chain(flip(set), clear))
-                        }
+                        true => false_elim(one_full(w, all, full, j, small, still, BitVec::toNat_inj(byte_signs(joined(a, more, d, s)), bv(0, 64), same_sound(BitVec::toNat(byte_signs(joined(a, more, d, s))), BitVec::toNat(bv(0, 64)), z))))
                     }
                 }
             }
