@@ -1,0 +1,45 @@
+// Reads numbers, one on each line, and prints them again with the last one first. It has to keep
+// all of them, and nobody says how many there are. The memory asks Linux for more when it is needed.
+//
+//     heather build lib/native/examples/backwards.hthr --out backwards
+//     seq 1 2000000 | ./backwards
+import std::std;
+import std::word;
+import std::num;
+import std::world::read;
+import std::world::input;
+import std::world::linux;
+import std::world::output;
+import std::memory::memory;
+import std::memory::memory::growing;
+import std::memory::vec::at;
+import std::memory::examples::primes;
+import native::growing;
+import native::examples::primes::on_linux;
+
+fn main(input: &mut Input<File<StandardInput>>, memory: &mut Growing, out: &mut Output, errors: &mut Errors) → u8 {
+    let mut all := VecAt::none;
+    let mut n: u64 := 0;
+    let mut fine := true;
+    for piece in &mut input {
+        for b in piece {
+            if b = 10 {
+                if fine {
+                    fine := all.push(&mut memory, n);
+                }
+                n := 0;
+            } else {
+                n := n * 10 + BitVec::resize(b - 48, 64);
+            }
+        }
+    }
+    if fine {
+        for i in all.len {
+            out.number(all.at(memory, all.len - 1 - i));
+        }
+        0
+    } else {
+        let _ := errors.write(b"out of memory\n");
+        71
+    }
+}

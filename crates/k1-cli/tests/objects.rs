@@ -1231,18 +1231,22 @@ fn a_program_reads_its_input_to_the_end() {
 #[test]
 fn a_program_gets_its_memory_from_linux() {
     let at = Place::new("memory");
-    at.ok(&["build", &format!("{ROOT}/lib/native/examples/primes/on_linux.hthr"), "--out", "primes", "--proof", "proof.hthr"]);
+    at.ok(&["build", &format!("{ROOT}/lib/native/examples/backwards.hthr"), "--out", "backwards", "--proof", "proof.hthr"]);
     assert!(at.read("proof.hthr").contains("theorem made: whole.Made(main, file)"));
-    let all: String = (2..500).filter(|n| (2..*n).all(|p| n % p != 0)).map(|n| format!("{n}\n")).collect();
-    let run = |limit: &str| Command::new("sh").current_dir(&at.0).args(["-c", &format!("{limit} exec ./primes")]).output().unwrap();
-    let ran = |out: std::process::Output| (out.status.code(), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap());
-    assert_eq!(ran(run("")), (Some(0), all.clone(), String::new()));
-    // With less and less room Linux refuses at some point. What it printed until then is right.
+    let lines = |numbers: &mut dyn Iterator<Item = u32>| numbers.map(|n| format!("{n}\n")).collect::<String>();
+    let run = |count: u32, limit: &str| {
+        at.write("in", &lines(&mut (1..=count)));
+        let out = Command::new("sh").current_dir(&at.0).args(["-c", &format!("{limit} exec ./backwards < in")]).output().unwrap();
+        (out.status.code(), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())
+    };
+    // It keeps all of them, and nothing says how many there are.
+    for count in [0, 1, 5, 40_000] { assert!(run(count, "") == (Some(0), lines(&mut (1..=count).rev()), String::new()), "{count}") }
+    // With less and less room Linux refuses at some point. Then it says so.
     let (mut enough, mut refused) = (0, 0);
-    for size in (160..=260).step_by(10) {
-        match ran(run(&format!("ulimit -v {size};"))) {
-            (Some(0), out, errors) => { enough += 1; assert_eq!((out, errors), (all.clone(), String::new())) }
-            (Some(71), out, errors) => { refused += 1; assert!(all.starts_with(&out) && out.len() < all.len() && errors == "out of memory\n", "{size}: {out} {errors}") }
+    for size in [200, 400, 800, 1600, 3200, 6400] {
+        match run(40_000, &format!("ulimit -v {size};")) {
+            (Some(0), out, errors) => { enough += 1; assert!(out == lines(&mut (1..=40_000).rev()) && errors.is_empty(), "{size}") }
+            (Some(71), out, errors) => { refused += 1; assert_eq!((out.as_str(), errors.as_str()), ("", "out of memory\n"), "{size}") }
             other => panic!("{size}: {other:?}"),
         }
     }

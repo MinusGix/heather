@@ -39,7 +39,7 @@ If it has run out, the program writes `out of memory` to its errors and ends wit
 ## A program that reads a file of any size
 
 - **It looks at the file piece by piece,** for example to count its lines. Then it needs one page for reading, however large the file is. This runs today: 3 GB went through 4096 bytes, and the count was right.
-- **It keeps what it reads,** for example to sort the lines. Then it needs about as much as the file has, and nobody has to say so. The memory grows with the list, as above, and it stops only if Linux refuses.
+- **It keeps what it reads,** for example to sort the lines. Then it needs about as much as the file has, and nobody has to say so. The memory grows with the list, as above, and it stops only if Linux refuses. This runs today too, with an input and the memory in its hands: [backwards.hthr](../../lib/native/examples/backwards.hthr) reads numbers and prints them with the last one first. Two million of them took 12 requests to Linux, and nothing in the source says how many there may be.
 
 **Are there really no limits?** Two that you never see. There are addresses for 32 TiB, and that can be made more. And the memory can come in 255 pieces, each as large as all before it, so a program only gets there if Linux keeps refusing the large ones. I want to get rid of that one.
 
@@ -112,7 +112,7 @@ The last one comes first. So the list had a block of 4 words, then one of 8, and
 | For any limit: 4, 8, 16 and so on, up to the first that has room for all primes, and nothing else | `primes_ask_for` |
 | **`squares(n)` asks once,** in any memory and for any `n`. Its length is known from the start | [`squares_ask_once`](../../lib/std/memory/examples/squares.hthr) |
 
-*Six questions to the memory are two to Linux.* The first one brings 16 pages, and the other five blocks fit in there too.
+*Six questions to the memory are two to Linux.* The first one brings 16 pages, and the other five blocks fit in there too. That is what `strace` shows above, and no theorem.
 
 These theorems speak of the program with the memory in its hands, `print_primes_on`. *And in a program that knows of no memory?* `print_primes` has only a `Vec`, and that shows its items and not its room. With a list whose room one can see, a theorem says it there too. The [sketch](../../examples/compiler-sketch/raw_vec.hthr) from ownership has one, and its theorem is short:
 
