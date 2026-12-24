@@ -592,7 +592,7 @@ impl<'a> Printer<'a> {
                 (ATOM, self.applied(name, &args.iter().map(|&x| (x, false)).collect::<Vec<_>>()))
             }
             Global(id, ls) => {
-                if let Some(found) = self.record(id, &args).or_else(|| self.list(id, &args, known)) { return found }
+                if let Some(found) = self.record(id, &args).or_else(|| self.list(id, &args, known)).or_else(|| self.array(id, &args)) { return found }
                 if let [p] = args[..] && self.is(id, "std::core::logic", "Not") { 
                     let text = self.term(p, COMPARE + 1, false);
                     // `¬¬P` needs no brackets.
@@ -696,7 +696,7 @@ impl<'a> Printer<'a> {
                 let types = types.join(", ");
                 // Without `::` the parser takes only a list of plain types.
                 let plain = |c: char| c.is_alphanumeric() || "_:,.()[]<>".contains(c);
-                let open = if types.replace(" -> ", "").replace(", ", "").chars().all(plain) { "<" } else { "::<" };
+                let open = if types.replace(" -> ", "").replace(", ", "").replace("; ", "").chars().all(plain) { "<" } else { "::<" };
                 self.applied(format!("{name}{open}{types}>"), &rest.into_iter().map(|(i, known)| (args[i], known)).collect::<Vec<_>>())
             }
         }
@@ -1261,6 +1261,14 @@ impl<'a> Printer<'a> {
         }
         if !closed { parts.push(format!("..{}", self.term(rest, 0, true))) }
         Some((ATOM, format!("[{}]", parts.join(", "))))
+    }
+
+    /// `[A; n]` stands for `Array<A, n>`, whatever `Array` means here.
+    fn array(&mut self, id: u32, args: &[E]) -> Option<(u8, String)> {
+        let &[item, length] = args else { return None };
+        if self.full || !self.is(id, "std::data::vec::vector", "Array") { return None }
+        if self.m.spelling(id, "Array", self.scope.iter().any(|x| **x == *"Array")) != "Array" { return None }
+        Some((ATOM, format!("[{}; {}]", self.term(item, 0, true), self.term(length, 0, true))))
     }
 
     // Choices

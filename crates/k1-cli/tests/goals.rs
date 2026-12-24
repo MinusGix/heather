@@ -72,6 +72,14 @@ const REFUSED: &[(&str, &[&str])] = &[
     ("class One<A> { get: A → Nat }\nclass Two<A> { get: A → Nat }\nstruct U { n: Nat }\ninstance One<U> { get := λ _ => 0 }\ninstance Two<U> { get := λ _ => 1 }
         fn read(u: U) → Nat { u.get }", &["`get` could be from `One` or from `Two` here, since `U` has an instance of both. In a function for any `A: One`, `A.get` is the one of `One`"]),
     ("class Has<A> { get: A → Nat }\nstruct U { n: Nat }\nfn read(u: U) → Nat { u.get }", &["unknown field or method `get` on `U`"]),
+    // `[A; n]` is an `Array<A, n>`, where that name means the one of the library.
+    ("import std::data::vec::vector;\ntheorem t({ n: Nat }, v: [[Bool; 2]; n + 1], ws: List<[Nat; 3]>): v = v { ?g }",
+        &["\n  v: [[Bool; 2]; n + 1]\n  ws: List<[Nat; 3]>\n"]),
+    ("import std::data::vec::vector;\nstruct Array<A> { items: List<A> }\ntheorem t(a: Array<Nat>, v: std::data::vec::vector::Array<Nat, 3>): v = v { ?g }",
+        &["\n  a: Array<Nat>\n  v: std::data::vec::vector::Array<Nat, 3>\n"]),
+    ("fn f(v: [Nat; 3]) → Nat { 0 }", &["error: `[A; n]` is an `Array<A, n>`. `import std::data::vec::vector;` has it\n"]),
+    // A name that nothing has, whatever it is given.
+    ("fn f(xs: Lst<Nat, 3>) → Nat { 0 }", &[":4:10: error: unknown name `Lst`\n"]),
     // A chain of an order has no sums, so the message doesn't mention them.
     ("theorem t<K: Order>(x, y, z: K, h: x <= y, g: y <= z): x < z { by linarith }",
         &["linarith failed: no chain of these gives x < z\n", "\n  x <= y\n  y <= z\n"]),
