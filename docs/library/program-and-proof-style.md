@@ -227,3 +227,35 @@ to do; they close as the code is fixed, and this section shrinks with them.
 - [[k1-anonymous-constructor-literals]]: `(a, b, c)` doesn't work yet.
 - [[unknown-tactic-reported-as-fuel]]: a file's first tactic can fail because of
   what was loaded before it.
+
+## 5. What a finished file reads like
+
+Minus on `lib/std/text/regex`, 2026-12-24: "There's various stylistic issues in the regex files", and on names such as `mem_append_r(_, _, _, m)`:
+"horrendously ugly, things should be implicit or something". The model is [regex.hthr](../../examples/compiler-sketch/regex.hthr), which checks today:
+
+```heather
+Seq(a, b) with (x, y) => Bool::select(Regex::nullable(a), Alt(Seq(x, b), y), Seq(x, b)),   // before
+Seq(a, b) => if a.nullable { Alt(Seq(a.deriv(c), b), b.deriv(c)) } else { Seq(a.deriv(c), b) },   // after
+
+theorem Regex::matches_iff(r: Regex, w: List<Nat>): Iff::<Regex::matches(r, w) == true, Regex::Denotes(r, w)>   // before
+theorem Regex::matches_iff(r: Regex, w: List<ℕ>): r.matches(w) ↔ r.Denotes(w)   // after
+```
+
+| Instead of | Write | Today |
+| --- | --- | --- |
+| `Regex::deriv(r, c)`, `map(line, f)`, `filter(lines(text), p)` | `r.deriv(c)`, `line.map(f)`, `text.lines.filter(p)` | works for a type's own functions, also inside of a recursion. `map`, `filter` and the folds have to move into `List`, and `lines` into `Text` |
+| `Iff<A, B>`, `iff_refl()`, `iff_trans(h, k)` | `A ↔ B`, `Iff::refl`, `h.trans(k)` | works, but for `Iff::refl`, which has to be declared |
+| `f(x) == true`, `Bool::or(a, b)`, `Bool::select(c, a, b)` | `f(x)`, `a \|\| b`, `if c { a } else { b }` | works |
+| `Cons(x, xs)`, `Nil` | `[x, ..xs]`, `[]` | works in terms. As [patterns](../../issues/list-patterns.md) not yet |
+| `with (x, y)` for the results of the recursion | the call itself, `a.nullable` | works. Where a parameter changes on the way, it stands behind the arrow: `fn Denotes(r: Regex) → List<ℕ> → Type` |
+
+**A fact about a relation is one `↔`, and its parameters are implicit.** Not `mem_append_l`, `mem_append_r`, `mem_append` and `mem_append_iff` with three `_` each, but
+
+```heather
+theorem Mem::append<A>({ xs, ys: List<A> }, { x: A }): x ∈ xs ++ ys ↔ x ∈ xs ∨ x ∈ ys
+theorem Mem::filter<A>({ xs: List<A> }, { x: A }, { p: A → Bool }): x ∈ xs.filter(p) ↔ x ∈ xs ∧ p(x)
+```
+
+used by `rw`, or as `h.left` for a step that is frequent. A proof that has to write `_` for a parameter shows that it should be implicit.
+
+**A function lives where its type does.** `lines` takes a `Text`, so it is `Text::lines` in the file of `Text`, and not a function of its own in a file for input.

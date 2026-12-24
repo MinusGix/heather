@@ -21,6 +21,7 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Thread::Ends::{ Views };
 import x86::Thread::Linux;
+import std::world::answer::{ Answer };
 import x86::Thread::More;
 import x86::Thread::Proceeds;
 import x86::Thread::Rules;
@@ -58,11 +59,118 @@ namespace Native {
     fn Unlent(i: About) → Sort { (k: Lent) → i = Lent::about(k) → Empty }
 
     // The three files that are open from the start still have their numbers. A program that the
-    // compiler makes never closes them, and Linux gives their numbers to no other file.
+    // compiler makes never closes them, and Linux gives their numbers to no other file. All other
+    // numbers belong to the disk, whether a file has them now or not.
     struct Standing(o: World) {
         input: o.numbers.file(BitVec::ofNat(0)) = Some(0),
         output: o.numbers.file(BitVec::ofNat(1)) = Some(1),
-        errors: o.numbers.file(BitVec::ofNat(2)) = Some(2)
+        errors: o.numbers.file(BitVec::ofNat(2)) = Some(2),
+        sorts: o.numbers.sorts = About::together,
+        count: 3 <= o.numbers.count,
+        others: (x: Bits(64)) → 3 <= Bits::toNat(x) → About::together(o.numbers.file(x)) = About::disk
+    }
+
+    theorem same_bits(x, y: Bits(64), h: beq(x, y) = true): x = y { BitVec::toNat_inj(x, y, same_sound(_, _, h)) }
+
+    theorem together_large(n: Nat, h: 3 <= n): About::together(Some(n)) = About::disk {
+        match n generalizing (h) {
+            Succ(Succ(Succ(_))) => Refl(),
+            _ => false_elim(by omega)
+        }
+    }
+
+    namespace Standing {
+        theorem start(answers: About → List<Linux::Reply>): Standing(World::start(About::together, answers)) {
+            Standing::mk(Refl(), Refl(), Refl(), Refl(), le_refl(3), λ x large => {
+                have no: blt(Bits::toNat(x), 3) = false := leb_false(Succ(Bits::toNat(x)), 3, by omega);
+                map_eq(λ(b: Bool) => About::together(if b { Some(Bits::toNat(x)) } else { None }), _, _, no)
+            })
+        }
+
+        // A call that opens and closes nothing.
+        theorem same({ o: World }, { p: World }, numbers: p.numbers = o.numbers, stand: Standing(o)): Standing(p) {
+            Standing::mk(
+                map_eq(λ(n: Numbers) => n.file(BitVec::ofNat(0)), _, _, numbers).trans(stand.input),
+                map_eq(λ(n: Numbers) => n.file(BitVec::ofNat(1)), _, _, numbers).trans(stand.output),
+                map_eq(λ(n: Numbers) => n.file(BitVec::ofNat(2)), _, _, numbers).trans(stand.errors),
+                map_eq(λ(n: Numbers) => n.sorts, _, _, numbers).trans(stand.sorts),
+                J(λ(n: Numbers) _ => 3 <= n.count, stand.count, numbers.symm),
+                J(λ(n: Numbers) _ => (x: Bits(64)) → 3 <= Bits::toNat(x) → About::together(n.file(x)) = About::disk, stand.others, numbers.symm)
+            )
+        }
+
+        theorem about({ o: World }, stand: Standing(o), x: Bits(64), large: 3 <= Bits::toNat(x)): o.numbers.sorts(o.numbers.file(x)) = About::disk { map_eq(λ(sorts: Option<Nat> → About) => sorts(o.numbers.file(x)), _, _, stand.sorts).trans(stand.others(x, large)) }
+
+        theorem known({ o: World }, stand: Standing(o), x: Bits(64), { k: Nat }, has: o.numbers.file(x) = Some(k)): o.numbers.sorts(o.numbers.file(x)) = About::together(Some(k)) { map_eq(o.numbers.sorts, _, _, has).trans(map_eq(λ(sorts: Option<Nat> → About) => sorts(Some(k)), _, _, stand.sorts)) }
+
+        // `x` has no file, so it isn't one of the first three.
+        theorem still(n: Numbers, x, y: Bits(64), new: Option<Nat>, { k: Nat }, has: n.file(y) = Some(k), free: n.file(x) = None): (if beq(y, x) { new } else { n.file(y) }) = Some(k) {
+            match same_: beq(y, x) {
+                true => none_some(free.symm.trans(Eq::trans(map_eq(n.file, _, _, same_bits(y, x, same_)), has))),
+                false => has
+            }
+        }
+
+        // The numbers when the number `x` was given to one more file, and when Linux answered `got`.
+        fn with_file(n: Numbers, x: Bits(64)) → Numbers { Numbers { file: λ y => if beq(y, x) { Some(n.count) } else { n.file(y) }, count: Succ(n.count), sorts: n.sorts } }
+
+        fn answered(n: Numbers, x: Bits(64), got: Answer<Bits(64)>) → Numbers {
+            match got {
+                did(_) => with_file(n, x),
+                _ => n
+            }
+        }
+
+        fn free_for(n: Numbers, x: Bits(64), got: Answer<Bits(64)>) → Sort {
+            match got {
+                did(_) => n.file(x) = None,
+                _ => Unit
+            }
+        }
+
+        theorem with_more({ o: World }, x: Bits(64), stand: Standing(o), free: o.numbers.file(x) = None): Standing(o with { numbers = with_file(o.numbers, x) }) {
+            let n := o.numbers;
+            Standing::mk(still(n, x, _, _, stand.input, free), still(n, x, _, _, stand.output, free), still(n, x, _, _, stand.errors, free), stand.sorts, le_succ_r(3, n.count, stand.count), λ y large => {
+                let of := λ(b: Bool) => About::together(if b { Some(n.count) } else { n.file(y) });
+                match is: beq(y, x) {
+                    true => Eq::trans(map_eq(of, _, _, is), together_large(n.count, stand.count)),
+                    false => Eq::trans(map_eq(of, _, _, is), stand.others(y, large))
+                }
+            })
+        }
+
+        theorem answers({ o: World }, x: Bits(64), got: Answer<Bits(64)>, stand: Standing(o), free: free_for(o.numbers, x, got)): Standing(o with { numbers = answered(o.numbers, x, got) }) {
+            match got generalizing (free) {
+                did(_) => with_more(x, stand, free),
+                interrupted => stand,
+                failed(_) => stand
+            }
+        }
+
+        // Linux gives a file that it opens a number that no open file has.
+        theorem opens({ o: World }, name: List<Byte>, i: About, stand: Standing(o), free: o.numbers.Free(Linux::Request::open(name), (Thing::ask(o.thing(i), Linux::Request::open(name))).fst)): Standing(World::ask(o, i, Linux::Request::open(name))) {
+            let x := ((Thing::ask(o.thing(i), Linux::Request::open(name))).fst).word;
+            Standing::same(Refl(), answers(x, Answer::of(x), stand, free))
+        }
+
+        theorem closes({ o: World }, x: Bits(64), large: 3 <= Bits::toNat(x), i: About, stand: Standing(o)): Standing(World::ask(o, i, Linux::Request::close(x))) {
+            have other: (k: Nat) → (k < 3) → (beq((BitVec::ofNat(k): Bits(64)), x) = false) := λ k small => match same_: beq((BitVec::ofNat(k): Bits(64)), x) {
+                true => {
+                    have is_: (BitVec::ofNat(k): Bits(64)) = x := same_bits(BitVec::ofNat(k), x, same_);
+                    have same_: k = Bits::toNat(x) := Eq::trans(BitVec::toNat_ofNat(64, k, lt_trans(_, _, _, small, le_of_leb(4, pow(2, 64), Refl()))), map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, is_));
+                    false_elim(by omega)
+                },
+                false => Refl()
+            };
+            have kept: (k: Nat) → (k < 3) → ((if beq((BitVec::ofNat(k): Bits(64)), x) { None } else { o.numbers.file(BitVec::ofNat(k)) }) = o.numbers.file(BitVec::ofNat(k))) := λ k small => map_eq(λ(b: Bool) => if b { None } else { o.numbers.file(BitVec::ofNat(k)) }, _, _, other(k, small));
+            Standing::mk(kept(0, le_of_leb(_, _, Refl())).trans(stand.input), kept(1, le_of_leb(_, _, Refl())).trans(stand.output), kept(2, le_of_leb(_, _, Refl())).trans(stand.errors), stand.sorts, stand.count, λ y large => {
+                let of := λ(b: Bool) => About::together(if b { None } else { o.numbers.file(y) });
+                match is: beq(y, x) {
+                    true => map_eq(of, _, _, is),
+                    false => Eq::trans(map_eq(of, _, _, is), stand.others(y, large))
+                }
+            })
+        }
     }
 
     // With `asks = false` the program has no code that asks the outside.

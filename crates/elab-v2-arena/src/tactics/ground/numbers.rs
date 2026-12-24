@@ -17,12 +17,12 @@ impl Ground<'_, '_, '_> {
         let mut proof = self.el.a.put(N::Refl(ty, x))?;
         for (a, b, e) in parts {
             // `x` itself keeps its form.
-            let z = self.place(nat)?;
-            let open = self.swapped(from, a, z)?;
-            let open = self.equal(ty, x, open)?;
-            let motive = self.motive(nat, z, a, open)?;
+            let motive = self.motive_of(nat, a, |g, z, path| {
+                let open = g.swapped_along(from, a, z, nat, path)?;
+                g.equal(ty, x, open)
+            })?;
             proof = self.el.a.put(N::J(motive, proof, e))?;
-            from = self.swapped(from, a, b)?;
+            from = self.swapped_along(from, a, b, nat, e)?;
         }
         Ok((from == y).then_some(proof))
     }

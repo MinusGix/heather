@@ -74,9 +74,9 @@ namespace World {
     }
 
     // Which file has which number after these calls.
-    fn numbers(h: History) → Numbers {
+    fn numbers(sorts: Option<Nat> → About, h: History) → Numbers {
         match h {
-            Nil => Numbers::start,
+            Nil => Numbers::start(sorts),
             Cons(c, _) with (before) => before.after(Linux::Sight::request(c.asked), Linux::reply(c))
         }
     }
@@ -85,9 +85,19 @@ namespace World {
     fn Fresh(h: History) → Sort {
         match h {
             Nil => Unit,
-            Cons(c, h) with (Before) => Pair<Before, (numbers(h)).Free(Linux::Sight::request(c.asked), Linux::reply(c))>
+            Cons(c, h) with (Before) => Pair<Before, (numbers(About::apart, h)).Free(Linux::Sight::request(c.asked), Linux::reply(c))>
         }
     }
+
+    // Which number is free doesn't depend on how the calls are sorted.
+    theorem numbers_sorted(sorts: Option<Nat> → About, h: History): numbers(sorts, h) = numbers(About::apart, h) with { sorts = sorts } {
+        match h {
+            Nil => Refl(),
+            Cons(c, _) with (before) => map_eq(λ(n: Numbers) => n.after(Linux::Sight::request(c.asked), Linux::reply(c)), _, _, before).trans(Numbers::after_sorted(_, sorts, _, _))
+        }
+    }
+
+    theorem free_sorted(sorts: Option<Nat> → About, h: History, r: Linux::Request, a: Linux::Reply, free: (numbers(About::apart, h)).Free(r, a)): (numbers(sorts, h)).Free(r, a) { eq_subst_r(λ(n: Numbers) => n.Free(r, a), numbers_sorted(sorts, h), Numbers::free_as_before(_, sorts, r, a, free)) }
 
     // The memory that these calls brought. The last one is the first here.
     fn given(h: History) → List<Range> {
@@ -101,17 +111,17 @@ namespace World {
     fn mine<A>(j, i: About, x: A) → List<A> { if About::same(i, j) { [x] } else { Nil } }
 
     // The answers to these calls and what they asked for, for each thing. The first call is the first here.
-    fn answers(h: History, i: About) → List<Linux::Reply> {
+    fn answers(sorts: Option<Nat> → About, h: History, i: About) → List<Linux::Reply> {
         match h {
             Nil => Nil,
-            Cons(c, h) with (before) => before ++ mine((numbers(h)).about(Linux::Sight::request(c.asked)), i, Linux::reply(c))
+            Cons(c, h) with (before) => before ++ mine((numbers(sorts, h)).about(Linux::Sight::request(c.asked)), i, Linux::reply(c))
         }
     }
 
-    fn requests(h: History, i: About) → List<Linux::Request> {
+    fn requests(sorts: Option<Nat> → About, h: History, i: About) → List<Linux::Request> {
         match h {
             Nil => Nil,
-            Cons(c, h) with (before) => before ++ mine((numbers(h)).about(Linux::Sight::request(c.asked)), i, Linux::Sight::request(c.asked))
+            Cons(c, h) with (before) => before ++ mine((numbers(sorts, h)).about(Linux::Sight::request(c.asked)), i, Linux::Sight::request(c.asked))
         }
     }
 
@@ -206,33 +216,33 @@ namespace World {
 
     // If the lists begin with what these calls were answered, then the calls go along with them. The rest is left
     // after them, and each thing knows what it was asked.
-    record Went(o: World, h: History, more: About → List<Linux::Reply>) {
+    record Went(sorts: Option<Nat> → About, o: World, h: History, more: About → List<Linux::Reply>) {
         along: Along(o, h),
         left: (i: About) → ((after(o, h)).thing(i)).answers = more(i),
-        numbers: (after(o, h)).numbers = numbers(h),
+        numbers: (after(o, h)).numbers = numbers(sorts, h),
         given: (after(o, h)).given = World::given(h),
-        asked: (i: About) → ((after(o, h)).thing(i)).asked = (o.thing(i)).asked ++ requests(h, i),
+        asked: (i: About) → ((after(o, h)).thing(i)).asked = (o.thing(i)).asked ++ requests(sorts, h, i),
     }
 
-    theorem goes_along(o: World, first: o.numbers = Numbers::start, none: o.given = Nil, h: History, fresh: Fresh(h), more: About → List<Linux::Reply>, starts: (i: About) → (o.thing(i)).answers = answers(h, i) ++ more(i)): Went(o, h, more) {
+    theorem goes_along(sorts: Option<Nat> → About, o: World, first: o.numbers = Numbers::start(sorts), none: o.given = Nil, h: History, fresh: Fresh(h), more: About → List<Linux::Reply>, starts: (i: About) → (o.thing(i)).answers = answers(sorts, h, i) ++ more(i)): Went(sorts, o, h, more) {
         match h generalizing (fresh, more, starts) {
             Nil => Went(along = (), left = starts, numbers = first, given = none, asked = λ i => append_nil((o.thing(i)).asked)),
             Cons(c, h) with (before) => {
                 let r := Linux::Sight::request(c.asked);
                 let a := Linux::reply(c);
-                let j := (numbers(h)).about(r);
+                let j := (numbers(sorts, h)).about(r);
                 let one := λ(i: About) => mine(j, i, a);
-                let had := before(fresh.fst, λ i => one(i) ++ more(i), λ i => starts(i).trans(append_assoc(answers(h, i), one(i), more(i))));
+                let had := before(fresh.fst, λ i => one(i) ++ more(i), λ i => starts(i).trans(append_assoc(answers(sorts, h, i), one(i), more(i))));
                 let now := after(o, h);
                 have about: now.numbers.about(r) = j := map_eq(λ(n: Numbers) => n.about(r), _, _, had.numbers);
                 have next: (now.thing(j)).answers = Cons(a, more(j)) := had.left(j).trans(map_eq(λ(l: List<Linux::Reply>) => l ++ more(j), _, _, mine_same(j, a)));
                 have given: (Thing::ask(now.thing(j), r)).fst = a := gives_one(_, r, a, _, next);
                 Went(
-                    along = (had.along, (eq_subst_l(λ(j: About) => List::get_opt((now.thing(j)).answers, 0) = Some(a), about, map_eq(λ(l: List<Linux::Reply>) => List::get_opt(l, 0), _, _, next)), eq_subst_l(λ(n: Numbers) => n.Free(r, a), had.numbers, fresh.snd))),
+                    along = (had.along, (eq_subst_l(λ(j: About) => List::get_opt((now.thing(j)).answers, 0) = Some(a), about, map_eq(λ(l: List<Linux::Reply>) => List::get_opt(l, 0), _, _, next)), eq_subst_l(λ(n: Numbers) => n.Free(r, a), had.numbers, free_sorted(sorts, h, r, a, fresh.snd)))),
                     left = λ i => eq_subst_l(λ(j: About) => ((ask(now, j, r)).thing(i)).answers = more(i), about, one_less(now, j, r, a, more, had.left, i)),
-                    numbers = eq_subst_l(λ(j: About) => (ask(now, j, r)).numbers = (numbers(h)).after(r, a), about, map_eq(λ(n: Numbers) => n.after(r, (Thing::ask(now.thing(j), r)).fst), _, _, had.numbers).trans(map_eq((numbers(h)).after(r), _, _, given))),
+                    numbers = eq_subst_l(λ(j: About) => (ask(now, j, r)).numbers = (numbers(sorts, h)).after(r, a), about, map_eq(λ(n: Numbers) => n.after(r, (Thing::ask(now.thing(j), r)).fst), _, _, had.numbers).trans(map_eq((numbers(sorts, h)).after(r), _, _, given))),
                     given = eq_subst_l(λ(j: About) => (ask(now, j, r)).given = Linux::gained(r, a.word) ++ World::given(h), about, cong_args(λ(a: Linux::Reply)(before: List<Range>) => Linux::gained(r, a.word) ++ before, given, had.given)),
-                    asked = λ i => eq_subst_l(λ(j': About) => ((ask(now, j', r)).thing(i)).asked = (o.thing(i)).asked ++ (requests(h, i) ++ mine(j, i, r)), about, one_more(now, j, r, i).trans(map_eq(λ(l: List<Linux::Request>) => l ++ mine(j, i, r), _, _, had.asked(i)).trans(append_assoc((o.thing(i)).asked, requests(h, i), mine(j, i, r))))),
+                    asked = λ i => eq_subst_l(λ(j': About) => ((ask(now, j', r)).thing(i)).asked = (o.thing(i)).asked ++ (requests(sorts, h, i) ++ mine(j, i, r)), about, one_more(now, j, r, i).trans(map_eq(λ(l: List<Linux::Request>) => l ++ mine(j, i, r), _, _, had.asked(i)).trans(append_assoc((o.thing(i)).asked, requests(sorts, h, i), mine(j, i, r))))),
                 )
             }
         }
@@ -266,18 +276,18 @@ namespace World {
     // After the calls `h` the thread makes the call `s`, and what the program says of its calls holds. The
     // answers are those that it got, and then any others. Nobody knows these yet, so the thread can't ask for
     // anything that depends on them. Only the thing that it asks now has no more of them.
-    fn Follows(Stopped: (About → List<Linux::Reply>) → World → Sort, h: History, s: Sight) → Sort {
+    fn Follows(sorts: Option<Nat> → About, Stopped: (About → List<Linux::Reply>) → World → Sort, h: History, s: Sight) → Sort {
         let r := Linux::Sight::request(s);
-        (more: About → List<Linux::Reply>) → more((numbers(h)).about(r)) = Nil → {
-            let lists := λ(i: About) => answers(h, i) ++ more(i);
-            Stopped(lists, ask(after(start(lists), h), (numbers(h)).about(r), r))
+        (more: About → List<Linux::Reply>) → more((numbers(sorts, h)).about(r)) = Nil → {
+            let lists := λ(i: About) => answers(sorts, h, i) ++ more(i);
+            Stopped(lists, ask(after(start(sorts, lists), h), (numbers(sorts, h)).about(r), r))
         }
     }
 
     // What each thing was asked then.
-    theorem so_far(h: History, fresh: Fresh(h), more: About → List<Linux::Reply>, j: About, r: Linux::Request, i: About): ((ask(after(start(λ i => answers(h, i) ++ more(i)), h), j, r)).thing(i)).asked = requests(h, i) ++ mine(j, i, r) {
-        let start := start(λ i => answers(h, i) ++ more(i));
-        let went := goes_along(start, Refl(), Refl(), h, fresh, more, λ _ => Refl());
+    theorem so_far(sorts: Option<Nat> → About, h: History, fresh: Fresh(h), more: About → List<Linux::Reply>, j: About, r: Linux::Request, i: About): ((ask(after(start(sorts, λ i => answers(sorts, h, i) ++ more(i)), h), j, r)).thing(i)).asked = requests(sorts, h, i) ++ mine(j, i, r) {
+        let start := start(sorts, λ i => answers(sorts, h, i) ++ more(i));
+        let went := goes_along(sorts, start, Refl(), Refl(), h, fresh, more, λ _ => Refl());
         one_more(after(start, h), j, r, i).trans(map_eq(λ(l: List<Linux::Request>) => l ++ mine(j, i, r), _, _, went.asked(i)))
     }
 
@@ -286,6 +296,8 @@ namespace World {
     struct Plan {
         asks: (About → List<Linux::Reply>) → About → List<Linux::Request>,
         last: About,
+        // Whether each file that it opens is a thing of its own.
+        sorts: Option<Nat> → About,
     }
 
     // What the things were asked is what the plan asks of them first, in this order.
@@ -299,18 +311,18 @@ namespace World {
     // The same about the calls of a run up to `s`.
     fn Planned(plan: Plan, h: History, s: Sight) → Sort {
         let r := Linux::Sight::request(s);
-        (more: About → List<Linux::Reply>) → more((numbers(h)).about(r)) = Nil → Within(plan, λ i => answers(h, i) ++ more(i), λ i => requests(h, i) ++ mine((numbers(h)).about(r), i, r))
+        (more: About → List<Linux::Reply>) → more((numbers(plan.sorts, h)).about(r)) = Nil → Within(plan, λ i => answers(plan.sorts, h, i) ++ more(i), λ i => requests(plan.sorts, h, i) ++ mine((numbers(plan.sorts, h)).about(r), i, r))
     }
 
-    theorem planned(plan: Plan, h: History, fresh: Fresh(h), s: Sight, follows: Follows(λ answers o => Within(plan, answers, all_asked(o)), h, s)): Planned(plan, h, s) {
+    theorem planned(plan: Plan, h: History, fresh: Fresh(h), s: Sight, follows: Follows(plan.sorts, λ answers o => Within(plan, answers, all_asked(o)), h, s)): Planned(plan, h, s) {
         λ more none => {
             let r := Linux::Sight::request(s);
-            let j := (numbers(h)).about(r);
-            let lists := λ(i: About) => answers(h, i) ++ more(i);
+            let j := (numbers(plan.sorts, h)).about(r);
+            let lists := λ(i: About) => answers(plan.sorts, h, i) ++ more(i);
             have w := follows(more, none);
             Within(
-                first = λ i => eq_subst_r(λ(l: List<Linux::Request>) => Begins(l, plan.asks(lists, i)), so_far(h, fresh, more, j, r, i), w.first(i)),
-                whole = λ some i => Eq::trans(so_far(h, fresh, more, j, r, i), w.whole(λ nothing => some(Eq::trans(so_far(h, fresh, more, j, r, plan.last), nothing)), i))
+                first = λ i => eq_subst_r(λ(l: List<Linux::Request>) => Begins(l, plan.asks(lists, i)), so_far(plan.sorts, h, fresh, more, j, r, i), w.first(i)),
+                whole = λ some i => Eq::trans(so_far(plan.sorts, h, fresh, more, j, r, i), w.whole(λ nothing => some(Eq::trans(so_far(plan.sorts, h, fresh, more, j, r, plan.last), nothing)), i))
             )
         }
     }
@@ -585,18 +597,18 @@ theorem calls_of_a_program(
     calm: Undisturbed(_, Isa::x86Isa, cfg, own, run),
     t: Nat, linux: Heeds(n, cfg, own, run, calm, t),
     uses: List::contains(own.features, Feature::syscall) = true,
-    Stopped: (About → List<Linux::Reply>) → World → Sort,
+    sorts: Option<Nat> → About, Stopped: (About → List<Linux::Reply>) → World → Sort,
     v: View, at: Stands(n, cfg, own, run, calm, t, v),
-    program: (answers: About → List<Linux::Reply>) → Proceeds(own, λ _ _ => Empty, Stopped(answers), World::start(answers), v),
+    program: (answers: About → List<Linux::Reply>) → Proceeds(own, λ _ _ => Empty, Stopped(answers), World::start(sorts, answers), v),
     calls: History, fresh: World::Fresh(calls), u: Nat, made: Made(n, cfg, own, run, calm, t, calls, u),
 ):
-    AsksNext(n, cfg, own, run, calm, World::Follows(Stopped), calls, u)
+    AsksNext(n, cfg, own, run, calm, World::Follows(sorts, Stopped), calls, u)
 {
-    let lists := λ(more: About → List<Linux::Reply>)(i: About) => World::answers(calls, i) ++ more(i);
-    let Says := λ(more: About → List<Linux::Reply>) => World::Says(Stopped(lists(more)), World::start(lists(more)));
+    let lists := λ(more: About → List<Linux::Reply>)(i: About) => World::answers(sorts, calls, i) ++ more(i);
+    let Says := λ(more: About → List<Linux::Reply>) => World::Says(Stopped(lists(more)), World::start(sorts, lists(more)));
     have with_more: (more: About → List<Linux::Reply>) → AsksNext(n, cfg, own, run, calm, Says(more), calls, u) := λ more => {
-        let start := World::start(lists(more));
-        let along := World::goes_along(start, Refl(), Refl(), calls, fresh, more, λ _ => Refl());
+        let start := World::start(sorts, lists(more));
+        let along := World::goes_along(sorts, start, Refl(), Refl(), calls, fresh, more, λ _ => Refl());
         let now := Now::still(uses, Now::begins(linux, start, at, program(lists(more))), Refl(), made, along.along);
         let a := Now::asks(uses, now, along.given);
         let same := linux.same(calls, u, made);
@@ -613,15 +625,15 @@ theorem calls_of_a_program(
     };
     // The next call is the same one, whatever answers would still come.
     let next := with_more(λ _ => Nil);
-    have follows: World::Follows(Stopped, calls, Sight::asked(run, next.time, next.home, next.regs)) := λ more => {
+    have follows: World::Follows(sorts, Stopped, calls, Sight::asked(run, next.time, next.home, next.regs)) := λ more => {
         let other := with_more(more);
         let same := Undisturbed::one_call(calm, other.call, next.call);
-        let P := λ(x: Nat)(j: Home(n))(r: Regs) => World::Says(Stopped(lists(more)), World::start(lists(more)), calls, Sight::asked(run, x, j, r));
+        let P := λ(x: Nat)(j: Home(n))(r: Regs) => World::Says(Stopped(lists(more)), World::start(sorts, lists(more)), calls, Sight::asked(run, x, j, r));
         have time: P(next.time, other.home, other.regs) := J(λ(x: Nat) _ => P(x, other.home, other.regs), other.says, same.left);
         have home: P(next.time, next.home, other.regs) := J(λ(j: Home(n)) _ => P(next.time, j, other.regs), time, same.right.left);
         have says: P(next.time, next.home, next.regs) := J(λ(r: Regs) _ => P(next.time, next.home, r), home, same.right.right);
         λ none => {
-            let along := World::goes_along(World::start(lists(more)), Refl(), Refl(), calls, fresh, more, λ _ => Refl());
+            let along := World::goes_along(sorts, World::start(sorts, lists(more)), Refl(), Refl(), calls, fresh, more, λ _ => Refl());
             {
                 have it := says(along.along);
                 rw(along.numbers) in it;

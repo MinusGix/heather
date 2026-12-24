@@ -116,7 +116,7 @@ pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_
         let names: Vec<_> = shape.lent.iter().map(|k| k.written()).collect();
         let definitions = format!("{rules}\n{}    // The program: all its routines, and what `main` is lent.
     fn whole → Native::Standalone {{ Native::Standalone::in_pieces(all, main::native.routine.name, {}, [{}], {}) }}\n\n", routines(&functions, &code), shape.room(), names.join(", "), shape.status, rules = questions.rules);
-        let mut trial = client.elaborate(&questions.question(&format!("{definitions}    fn outcome → Nat {{ whole.outcome }}\n")))?;
+        let mut trial = ask(client, "compile the program", &questions.question(&format!("{definitions}    fn outcome → Nat {{ whole.outcome }}\n")))?;
         let last = trial.len() - 1;
         let file = match &text(&mut trial, last).map_err(|e| refuse(&e))?[..] {
             [1, file @ ..] if !file.is_empty() => file.to_vec(),
@@ -125,8 +125,7 @@ pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_
             _ => return Err(refuse("the compiler gave no answer")),
         };
         let proof = proof(&questions.head, &definitions, function, &shape, &code, &file);
-        std::fs::write("/tmp/claude-0/s/839523575312/scratchpad/linux/proof_try.hthr", &proof)?;
-        client.elaborate(&proof).map_err(|e| code.unproved(exports, &e))?;
+        ask(client, "check the proof", &proof).map_err(|e| code.unproved(exports, &e))?;
         Ok(Program { file, proof })
     })
 }
@@ -155,7 +154,7 @@ impl Questions {
         let shape = Shape { lent, status };
         let (before, path) = shape.starts(&path);
         let said = |e: io::Error| e.to_string().replace(&format!("{module}::"), "");
-        let mut trial = client.elaborate(&self.question(&format!("{before}    fn code → Native({path}) {{ by read }}\n"))).map_err(|e| refuse(&said(e)))?;
+        let mut trial = ask(client, "read the function", &self.question(&format!("{before}    fn code → Native({path}) {{ by read }}\n"))).map_err(|e| refuse(&said(e)))?;
         let last = trial.len() - 1;
         let calls = code.callees(&mut trial, last, NEEDS).ok_or_else(|| refuse("the reader's answer isn't code"))?;
         let number = trial.body(last).and_then(number);

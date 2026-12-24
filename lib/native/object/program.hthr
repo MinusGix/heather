@@ -33,6 +33,7 @@ import native::machine::room;
 import native::machine::room::{ Native::Room };
 import self::linked;
 import self::placed;
+import native::object::placed::{ Native::jumps };
 
 namespace Native {
     // What Linux starts may ask it for things. `ok` is what is tested of all routines together.

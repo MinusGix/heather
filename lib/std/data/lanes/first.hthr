@@ -164,7 +164,7 @@ namespace Lanes {
 
 namespace Lanes({ n: Nat }) {
     // Neighbours from a word on, read at once.
-    theorem of_load_at<A>(xs: List<A>, m: Nat, fits: m < pow(2, 64), within: m <= len(xs), i: u64, there: i.toNat() + n <= m, { one: ∀ j: Nat, j < n → (i + BitVec::ofNat(j)).toNat() < len(xs) }): of(n, λ j h => at(xs, (i + BitVec::ofNat(j)).toNat(), one(j, h))) = load(xs, i.toNat(), n, le_trans(_, _, _, there, within)) {
+    theorem of_load_at<A>(xs: List<A>, m: Nat, fits: m < pow(2, 64), within: m <= len(xs), i: u64, there: i.toNat() + n <= m, { one: ∀ j: Nat, j < n → ∥(i + BitVec::ofNat(j)).toNat() < len(xs)∥ }): of(n, λ j h => at(xs, (i + BitVec::ofNat(j)).toNat(), one(j, h))) = load(xs, i.toNat(), n, le_trans(_, _, _, there, within)) {
         of_is(_, _, λ j h => {
             have place: i.toNat() + j = (i + BitVec::ofNat(j)).toNat() := by omega;
             nth_load(xs, i.toNat(), n, le_trans(_, _, _, there, within), j, h).trans(cong_fn(nth(xs), place).trans(at_nth(xs, _, one(j, h))))

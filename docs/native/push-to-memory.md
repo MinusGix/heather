@@ -96,7 +96,7 @@ What the step needs from a heap is then the same for all three: the types of its
 | | |
 | --- | --- |
 | [`owning/op.hthr`](../../lib/native/owning/op.hthr) | the five operations of the compiler's language |
-| [`owning/memory.hthr`](../../lib/native/owning/memory.hthr) | the step, 583 lines. It gives new code, or says why not |
+| [`owning/memory.hthr`](../../lib/native/owning/memory.hthr) | the step, 633 lines. It gives new code, or says why not |
 | [`owning/memory_says.hthr`](../../lib/native/owning/memory_says.hthr) | **the statement: `Step_right` and `Prints_a_beginning`.** Not proved |
 | [`owning/heap_in_code.hthr`](../../lib/native/owning/heap_in_code.hthr) | *proved:* every memory that keeps the class `Remembers` does what the statement asks of a heap, once its four routines are compiled |
 | [`owning/fixed_code.hthr`](../../lib/native/owning/fixed_code.hthr) | *proved:* these four for a room of a size that never changes, blocks of several pages included |
@@ -164,6 +164,7 @@ Writing the statement down and looking for a program that meets it found these. 
 | The condition "the buffer has fewer than 2⁶⁴ words" was asked of every heap there is | each heap says itself what it needs (`Holds`), and every operation keeps it |
 | **The step let a program run out after it had dropped its output.** Then the new code returned the one from before | refused now: `dropped_output` |
 | A heap was allowed to say yes to more words than a word can count. Then the size of the block is wrong | `Took` says that the size is a word. Every `Remembers` memory keeps it |
+| A routine was allowed to return a block that still belongs to its caller, if it doesn't change it. Then two would own it | `Rest_stays`: none of the blocks that come back was there and not given away |
 | The condition "after a no nothing has changed" was false for the heap that asks Linux | the heap may be another one with the same blocks |
 | The condition "a routine with a plan has code" was false for a routine with the same number and other types | |
 | The conclusion spoke of *some* block with the same content, and not of the one that was given | |
@@ -180,8 +181,13 @@ So three of the conditions couldn't be met by any program. `blocks_met.hthr` can
 | **done** | [`in_step.hthr`](../../lib/native/owning/proofs/in_step.hthr), [`five_in_step.hthr`](../../lib/native/owning/proofs/five_in_step.hthr) | Which number of the new code has which value of the old one (`In_step`). Every operation keeps it, with one theorem for all, `go_on` |
 | **done** | [`five_ends.hthr`](../../lib/native/owning/proofs/five_ends.hthr) | The calls that the step writes for the five. If what comes after them ends well, so do they |
 | **done** | [`giving_back.hthr`](../../lib/native/owning/proofs/giving_back.hthr) | Any number of blocks goes back, while others are on their way to somebody and still lie there |
-| next | control | The step at each kind of code. A label is what is in step behind it |
-| | calls, whole programs | `Step_right`, and `Prints_a_beginning` |
+| **done** | [`labels.hthr`](../../lib/native/owning/proofs/labels.hthr), [`handing_on.hthr`](../../lib/native/owning/proofs/handing_on.hthr), [`leaving.hthr`](../../lib/native/owning/proofs/leaving.hthr) | A jump: some values go to the label, the blocks that nobody needs go back, and what the label keeps stays |
+| **done** | [`coming.hthr`](../../lib/native/owning/proofs/coming.hthr), [`arriving.hthr`](../../lib/native/owning/proofs/arriving.hthr) | Behind the label the new code is in step again |
+| **done** | [`asks_right.hthr`](../../lib/native/owning/proofs/asks_right.hthr) | A program that comes to its end never asks for more than a word can count |
+| **done** | [`control_says.hthr`](../../lib/native/owning/proofs/control_says.hthr), [`control_right.hthr`](../../lib/native/owning/proofs/control_right.hthr), [`loops_right.hthr`](../../lib/native/owning/proofs/loops_right.hthr) | The step is right for a jump, a branch, a sequence and a loop, if it is right for their parts |
+| **done** | [`ops_right.hthr`](../../lib/native/owning/proofs/ops_right.hthr), [`blocks_right.hthr`](../../lib/native/owning/proofs/blocks_right.hthr), [`take_right.hthr`](../../lib/native/owning/proofs/take_right.hthr) | It is right for every operation, and for running out. **`code_right`: for all code, if it is right for calls** |
+| next | calls | A call gets some blocks for good, and what comes back is handed on like values at a label |
+| | whole programs | `Step_right` for any depth of calls, and `Prints_a_beginning` |
 
 - **A block's name is the number of the value that has it.** `who(c)` is the name of the block at `c`. So two values can't have the same block, and no theorem has to say it.
 - **One theorem has all changes of the heap in it,** `tidy_put`: something is put at one place that belongs to nobody else, or taken from there. Take, write and give are three uses of it.
