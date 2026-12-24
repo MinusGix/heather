@@ -1,6 +1,6 @@
 # find_byte: a loop with two ways out
 
-2026-12-24 04:33 UTC, commit 0d0b992e7  
+2026-12-24 05:18 UTC, commit d72afa70e with changes  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 0.99 (0.99) | 0.99 (0.99) | 0.99 (0.99) | 0.99 (0.99) |
-| 524,288 | 0.98 (0.98) | 0.98 (0.98) | 0.97 (0.98) | 0.98 (0.98) |
-| 16,777,216 | 0.97 (2.09) | 1.03 (1.99) | 0.96 (2.02) | 1.87 (4.53) |
+| 16,384 | 0.99 (0.99) | 0.96 (0.99) | 0.93 (0.99) | 0.99 (0.99) |
+| 524,288 | 0.98 (0.98) | 0.98 (0.98) | 0.98 (0.98) | 0.95 (0.98) |
+| 16,777,216 | 0.98 (1.98) | 0.97 (1.05) | 0.96 (1.02) | 0.97 (1.01) |
 | instructions | 7.03 | 5.01 | 5.01 | 5.01 |
 | bytes of code | 69 | 34 | 33 | 33 |
 
@@ -62,28 +62,30 @@ In front of each instruction is how often it runs for one byte. A dot stands for
 
 ```
 Heather                                      gcc -O2
-       ·  call 4021b7 <find_byte+0x37>              ·  mov rax,rsi
-       ·  cmp eax,0x0                               ·  xor ecx,ecx
-       ·  jne L1                                    ·  test rsi,rsi
-          ud2                                       ·  jne L2
-L1:                                                    ret
-       ·  mov rax,0x0                                  nop DWORD PTR [rax+rax*1+0x0]
-L2:                                          L1:
-    1.00  cmp rax,rdx                            1.00  add rcx,0x1
-    1.00  jae L3                                 1.00  cmp rax,rcx
-    1.00  movzx esi,BYTE PTR [rdi+rax*1]         1.00  je L3
-    1.00  cmp sil,cl                         L2:
-    1.00  je L3                                  1.00  cmp BYTE PTR [rdi+rcx*1],dl
-    1.00  add rax,0x1                            1.00  jne L1
-    1.00  jmp L2                                    ·  mov rax,rcx
-L3:                                          L3:
-       ·  ret                                       ·  ret
-       ·  mov rax,0x0                                  cs nop WORD PTR [rax+rax*1+0x0]
-       ·  cmp rdx,rsi                                  nop DWORD PTR [rax+0x0]
-       ·  setbe al
-       ·  ret
+L1:                                                 ·  mov rax,rsi
+       ·  mov rax,0x0                               ·  xor ecx,ecx
+L2:                                                 ·  test rsi,rsi
+    1.00  cmp rax,rdx                               ·  jne L2
+    1.00  jae L3                                       ret
+    1.00  movzx esi,BYTE PTR [rdi+rax*1]               nop DWORD PTR [rax+rax*1+0x0]
+    1.00  cmp sil,cl                         L1:
+    1.00  je L3                                  1.00  add rcx,0x1
+    1.00  add rax,0x1                            1.00  cmp rax,rcx
+    1.00  jmp L2                                 1.00  je L3
+L3:                                          L2:
+       ·  ret                                    1.00  cmp BYTE PTR [rdi+rcx*1],dl
+L4:                                              1.00  jne L1
+       ·  mov rax,0x0                               ·  mov rax,rcx
+       ·  cmp rdx,rsi                        L3:
+       ·  setbe al                                  ·  ret
+       ·  ret                                          cs nop WORD PTR [rax+rax*1+0x0]
+a call starts here:                                    nop DWORD PTR [rax+0x0]
+       ·  call L4
+       ·  cmp eax,0x0
+       ·  jne L1
+          ud2
           cs nop WORD PTR [rax+rax*1+0x0]
           nop
 ```
 
-`code` in bench/programs.toml is `d45bc6f619b01bc7` for this machine code.
+`code` in bench/programs.toml is `c0a2cfb67483fa21` for this machine code.

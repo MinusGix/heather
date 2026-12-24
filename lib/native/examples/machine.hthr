@@ -89,7 +89,7 @@ namespace Native {
     theorem ctz_8_compiles: (compile_native(Target::usual, usual_rules, [part(ctz_8_native)])).ok = true { Refl() }
 
     // ## One routine
-    theorem sum_alone: no_recursion(compile_native(Target::usual, usual_rules, sum_only), sum_only) = true { Refl() }
+    theorem sum_alone: no_recursion(compile_native(Target::usual, usual_rules, sum_only), sum_only, sum_native.routine) = true { Refl() }
 
     theorem sum_room: room(compile_native(Target::usual, usual_rules, sum_only), 1)(sum_native.routine) = 0 { Refl() }
 
@@ -100,7 +100,7 @@ namespace Native {
 
     theorem twice_compiles: (compile_native(Target::usual, usual_rules, twice_parts)).ok = true { Refl() }
 
-    theorem twice_ends: no_recursion(compile_native(Target::usual, usual_rules, twice_parts), twice_parts) = true { Refl() }
+    theorem twice_ends: no_recursion(compile_native(Target::usual, usual_rules, twice_parts), twice_parts, twice_native().routine) = true { Refl() }
 
     theorem twice_room: room(compile_native(Target::usual, usual_rules, twice_parts), 2)(twice_native().routine) = 1 { Refl() }
 

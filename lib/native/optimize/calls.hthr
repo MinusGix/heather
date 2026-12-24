@@ -1,0 +1,131 @@
+// Improved code calls only what the code before called. This isn't proved of the optimizer: the
+// compiler tests it of each routine. So the stack that calls need is worked out from the code
+// before, and nobody has to run the optimizer again.
+import std::core;
+import std::core::bool::{ impossible_ft };
+import std::core::option::{ Option::map };
+import std::num::nat;
+import std::data::list::list::{ map };
+import x86::Std::List;
+import native::table;
+import native::value;
+import native::scope;
+import native::code;
+import native::program;
+import native::native;
+import native::machine::parts;
+import self::pieces;
+import self::facts;
+import self::tools;
+import self::program;
+
+namespace Native {
+    namespace Optimize {
+        // ## The test
+        fn as_routine(name: Nat, a, b: List<Ty>, u, w: Ways(), p: Option<a == b>, q: Option<u == w>) → Option<Routine::mk(name, a, u) == Routine::mk(name, b, w)> {
+            match p {
+                None => None,
+                Some(p) => match q {
+                    None => None,
+                    Some(q) => Some(chain(mapped(|b: List<Ty>| Routine::mk(name, b, u), p), mapped(|w: Ways()| Routine::mk(name, b, w), q)))
+                }
+            }
+        }
+
+        fn same_routine(f, g: Routine) → Option<f == g> {
+            match f {
+                Routine::mk(n, a, u) => match g {
+                    Routine::mk(m, b, w) => {
+                        let by_name: (z: Bool) → same(n, m) == z → Option<Routine::mk(n, a, u) == Routine::mk(m, b, w)> = |z| match z {
+                            false => |_| None,
+                            true => |yes| Option::map(as_routine(n, a, b, u, w, same_all(same_ty, a)(b), same_all(same_all(same_ty), u)(w)), |r: Routine::mk(n, a, u) == Routine::mk(n, b, w)| chain(r, mapped(|n: Nat| Routine::mk(n, b, w), same_sound(n, m, yes))))
+                        };
+                        by_name(same(n, m), Refl())
+                    }
+                }
+            }
+        }
+
+        fn is_member(f: Routine, gs: List<Routine>) → Option<Member(f, gs)> {
+            match gs {
+                Nil => None,
+                Cons(g, gs) with (rest) => match same_routine(f, g) {
+                    Some(p) => Some(carry(|g: Routine| Member(f, Cons(g, gs)), f, g, p, Member::head(gs))),
+                    None => Option::map(rest, |h: Member(f, gs)| Member::tail(g, gs, h))
+                }
+            }
+        }
+
+        theorem first_or_later(f: Routine, fs: List<Routine>, h: Member(f, fs)): match fs {
+            Nil => Empty,
+            Cons(g, gs) => Or<f == g, Member(f, gs)>
+        } {
+            match h {
+                Member::head(_) => Inl(Refl()),
+                Member::tail(_, _, h) => Inr(h)
+            }
+        }
+
+        // `Some` with the proof if all of `fs` are in `gs`.
+        fn all_in(fs, gs: List<Routine>) → Option<AllIn(fs, gs)> {
+            match fs {
+                Nil => Some(|f, no| false_elim(first_or_later(f, Nil, no))),
+                Cons(g, fs) with (rest) => match is_member(g, gs) {
+                    None => None,
+                    Some(first) => Option::map(rest, |rest: AllIn(fs, gs)| |f, h| match first_or_later(f, Cons(g, fs), h) {
+                        Inl(p) => carry(|f: Routine| Member(f, gs), g, f, flip(p), first),
+                        Inr(h) => rest(f, h)
+                    })
+                }
+            }
+        }
+
+        fn is_there<A: Sort>(x: Option<A>) → Bool {
+            match x {
+                None => false,
+                Some(_) => true
+            }
+        }
+
+        theorem what_is_there<A: Sort>(x: Option<A>, h: is_there(x) == true): A {
+            match x generalizing (h) {
+                None => impossible_ft(h),
+                Some(a) => a
+            }
+        }
+
+        fn calls_no_more(t: Tools(facts()), x: Part) → Bool { is_there(all_in(calls_in((improved_part(t, x)).code), calls_in(x.code))) }
+
+        // ## The stack
+        theorem most_under(fs: List<Routine>, room: Routine → Nat, n: Nat): ((f: Routine) → Member(f, fs) → room(f) <= n) → most(fs, room) <= n {
+            match fs {
+                Nil => |_| at_least_0(n),
+                Cons(f, fs) with (rest) => |h| way_most(n, _, h(f, Member::head(fs)), rest(|g, there| h(g, Member::tail(f, fs, there))))
+            }
+        }
+
+        // Who calls less needs no more stack.
+        theorem less_room(calls, before: Routine → List<Routine>, slots: Routine → Nat, less: (f: Routine) → AllIn(calls(f), before(f)), depth: Nat): (f: Routine) → room_below(calls, slots, depth)(f) <= room_below(before, slots, depth)(f) {
+            match depth {
+                Zero => |_| le_refl(0),
+                Succ(depth) with (ih) => |f| most_under(calls(f), _, _, |g, there| le_trans(_, _, _, level_grows(slots(g), _, _, ih(g)), most_right(before(f), |g: Routine| Succ(slots(g)) + room_below(before, slots, depth)(g), g, less(f, g, there))))
+            }
+        }
+
+        fn calls_of(f: Routine, x: Option<Code(f.ways, Table::of_list(f.params))>) → List<Routine> {
+            match x {
+                None => Nil,
+                Some(c) => calls_in(c)
+            }
+        }
+
+        // What passed the test calls less, in every routine of the program.
+        theorem callees_improved(t: Tools(facts()), parts: List<Part>, tested: (f: Routine) → (c: Code(f.ways, Table::of_list(f.params))) → program_of(parts)(f) == Some(c) → calls_no_more(t, Part::mk(f, c)) == true, f: Routine): AllIn(callees(map(parts, improved_part(t)))(f), callees(parts)(f)) {
+            have by_code: (x: Option<Code(f.ways, Table::of_list(f.params))>) → program_of(parts)(f) == x → AllIn(calls_of(f, then_some(improved_code(t, f), x)), calls_of(f, x)) := |x| match x {
+                None => |_| |_, h| h,
+                Some(c) => |found| what_is_there(_, tested(f, c, found))
+            };
+            carry(|x: Option<Code(f.ways, Table::of_list(f.params))>| AllIn(calls_of(f, x), callees(parts)(f)), _, _, flip(program_improved(t, f, parts)), by_code(program_of(parts)(f), Refl()))
+        }
+    }
+}

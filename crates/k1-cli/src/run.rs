@@ -1,7 +1,7 @@
 //! `heather run` compiles one function, calls it and prints the answer.
 mod start;
 
-use super::{Workspace, build::{Export, native::{self, Compiled, Type}}, project};
+use super::{Workspace, build::{Export, native::{self, Made, Type}}, project};
 use start::{Answer, Argument};
 
 pub fn run(function: &str, args: &[&str]) -> Result<(), String> {
@@ -25,7 +25,7 @@ pub fn run(function: &str, args: &[&str]) -> Result<(), String> {
     };
     let workspace = Workspace::new(None, work.cache())?;
     let made = native::make(&workspace, &work.roots, std::slice::from_ref(&export), false, false)?;
-    println!("{}", answer(function, &made.functions[0], args)?);
+    println!("{}", answer(function, &made, args)?);
     Ok(())
 }
 
@@ -85,7 +85,8 @@ impl Type {
 }
 
 /// Call the function, and write the result as Heather would.
-fn answer(function: &str, compiled: &Compiled<'_>, args: &[&str]) -> Result<String, String> {
+fn answer(function: &str, made: &Made<'_>, args: &[&str]) -> Result<String, String> {
+    let compiled = &made.functions[0];
     if let Some(p) = compiled.params.iter().find(|p| !p.sure) {
         let what = if p.passed.is_empty() { format!("a proof, `{}`", p.text) } else { format!("`{}`, which has a proof in it", p.text) };
         return Err(format!("{function} needs {what}. The command line has no way to give one, and the code can't test it.\nWrite a function that takes the other arguments and calls it."))
@@ -96,7 +97,7 @@ fn answer(function: &str, compiled: &Compiled<'_>, args: &[&str]) -> Result<Stri
     let passed = types.iter().zip(args).enumerate()
         .map(|(i, (ty, text))| ty.argument(text).ok_or_else(|| wrong(function, text, &wants[i], i, args.len())))
         .collect::<Result<Vec<_>, _>>()?;
-    let answer = start::call(&compiled.answer.code, &passed).map_err(|e| format!("cannot run {function}: {e}"))?;
+    let answer = start::call(&made.code, compiled.answer.start, &passed).map_err(|e| format!("cannot run {function}: {e}"))?;
     let Some(answer) = answer else {
         let tested: Vec<_> = compiled.params.iter().filter(|p| p.passed.is_empty()).map(|p| format!("`{}`", p.text)).collect();
         return Err(format!("{function} stopped, because {} not hold for these arguments.", match &tested[..] { [one] => format!("{one} does"), all => format!("one of {} does", all.join(", ")) }))

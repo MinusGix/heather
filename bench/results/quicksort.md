@@ -1,6 +1,6 @@
 # quicksort: recursion, and a partition
 
-2026-12-24 04:33 UTC, commit 0d0b992e7  
+2026-12-24 05:18 UTC, commit d72afa70e with changes  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,16 +10,16 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|
-| 4,096 | 148.97 (150.35) | 148.87 (149.98) | 137.66 (138.24) |
-| 131,072 | 220.93 (222.42) | 213.33 (215.28) | 199.50 (201.72) |
-| 1,048,576 | 260.17 (261.61) | 250.29 (252.75) | 235.49 (237.23) |
+| 4,096 | 149.09 (149.90) | 149.26 (149.82) | 137.93 (138.15) |
+| 131,072 | 218.71 (220.40) | 213.63 (215.83) | 199.55 (200.75) |
+| 1,048,576 | 259.98 (261.86) | 250.68 (258.94) | 235.08 (237.93) |
 | instructions | 89.41 | 90.86 | 94.60 |
 | bytes of code | 10 | 134 | 5 |
 
 The compiler refuses `quicksort`:
 
 ```
-it needs a buffer as it was before it changed, in a loop or after a call
+it calls a function without machine code: it needs a buffer as it was before it changed, in a loop or after a call
 ```
 
 ## Heather

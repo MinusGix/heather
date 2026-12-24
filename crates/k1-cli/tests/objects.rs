@@ -121,7 +121,7 @@ fn a_c_program_links_and_calls_proved_code() {
     // Anyone can check the proof again. It holds for these bytes only.
     assert!(at.ok(&["check", "--deny-axioms", "found.hthr"]).contains("found.hthr: checked "));
     let proof = at.read("found.hthr");
-    let (start, end) = (proof.find("fn file").unwrap(), proof.find("theorem written").unwrap());
+    let (start, end) = (proof.find("fn file").unwrap(), proof.find("theorem file_right").unwrap());
     let bytes: Vec<_> = proof[start..end].match_indices("\\x").map(|(i, _)| start + i + 2).collect();
     let object: Vec<_> = bytes.iter().map(|&i| u8::from_str_radix(&proof[i..i + 2], 16).unwrap()).collect();
     assert_eq!(object, fs::read(at.0.join("found.o")).unwrap());
@@ -130,7 +130,7 @@ fn a_c_program_links_and_calls_proved_code() {
     assert_eq!(&proof[byte..byte + 2], "00");
     at.write("wrong.hthr", &format!("{}01{}", &proof[..byte], &proof[byte + 2..]));
     let (good, said) = at.heather(&["check", "wrong.hthr"]);
-    assert!(!good && said.contains("theorem written: "), "{said}");
+    assert!(!good && said.contains("theorem file_right: "), "{said}");
 }
 
 /// One function for each form that a header can have.
@@ -257,6 +257,11 @@ fn copied(to, from: List<u32>, n: u64, room: n.toNat() <= len(to), fits: n.toNat
     for i in n { out[i] := from[i]; }
     out.items
 }
+fn doubled(to, from: List<u32>, n: u64, room: n.toNat() <= len(to), fits: n.toNat() <= len(from)) → List<u32> {
+    let mut out = Buffer::mk(to, room);
+    for i in n { out[i] := from[i] + from[i]; }
+    out.items
+}
 struct Digit { value: u64, small: value < 10 }
 fn digit(d: Digit, low: d.value < 5) → u64 { d.value }
 fn listed(xs: List<u8>, h: xs == [1, 2]) → u64 { 7 }
@@ -305,6 +310,11 @@ int main(void) {
     STOPS(copied(a, 8, (const uint32_t *)(const void *)((const char *)(a + 8) - 1), 7, 7));
     STOPS(copied(a, 16, a + 4, 1, 0));
     CHECK(a[0] == 8 && a[7] == 15 && a[8] == 8 && a[15] == 15);
+    /* The same test is there for a function with the same buffers. */
+    STOPS(doubled(a, 8, a + 7, 8, 8));
+    doubled(a, 1, a + 8, 1, 1);
+    CHECK(a[0] == 16);
+    a[0] = 8;
     /* No bytes, so none in common, wherever the pointer goes. */
     copied(a, 16, a + 4, 0, 0);
     copied(a, 16, NULL, 0, 0);
@@ -325,7 +335,7 @@ int main(void) {
 fn preconditions_are_tested_before_anything_else() {
     let at = Place::new("tested");
     at.write("tested.hthr", &format!("{IMPORTS}{TESTED}"));
-    let exports = ["joined", "halved", "fibonacci", "filled", "widened", "copied", "digit", "listed"].map(|name| ["--export", name]).concat();
+    let exports = ["joined", "halved", "fibonacci", "filled", "widened", "copied", "doubled", "digit", "listed"].map(|name| ["--export", name]).concat();
     let said = at.ok(&[&["build", "tested.hthr", "--obj", "tested.o", "--header", "tested.h"], &exports[..]].concat());
     for part in ["\n  joined: a: i.toNat() < len(xs); b: j.toNat() < len(ys)\n", "\n  digit: d: Digit, with a proof in it that isn't passed; low: d.value < 5\n", "xs_length is 0; h: xs == [1, 2]\n",
         "c: 3 <= len(ys); to has no byte in common with xs or ys\n"] {
@@ -338,7 +348,8 @@ fn preconditions_are_tested_before_anything_else() {
     }
 }
 
-/// Two files have native code of the same name, and a file calls both.
+/// Two files have native code of the same name, and a file calls both. Several functions
+/// call the same ones, and one of those is exported, too.
 const HELPER: &str = "
 fn mix(a, b: u64) → u64 { (a * b) ⊕ (a + b) }
 fn mix_native → Native(mix) { by read }
@@ -379,7 +390,7 @@ int main(void) {
 "#;
 
 #[test]
-fn functions_that_call_others_have_them_in_their_code() {
+fn a_file_has_each_function_once() {
     let at = Place::new("calls");
     at.write("helper.hthr", &format!("{IMPORTS}{HELPER}"));
     at.write("other.hthr", &format!("{IMPORTS}{OTHER}"));
@@ -387,9 +398,12 @@ fn functions_that_call_others_have_them_in_their_code() {
     at.write("caller.c", CALLS_CALLER);
     let library = format!("{ROOT}/lib");
     let built = Command::new(env!("CARGO_BIN_EXE_heather"))
-        .args(["build", "calls.hthr", "--export", "both", "--export", "four", "--export", "fibonacci", "--export", "far", "--obj", "calls.o", "--header", "calls.h", "--root", ".", "--cache", &format!("{ROOT}/target/k1-cache")])
+        .args(["build", "calls.hthr", "--export", "both", "--export", "four", "--export", "fibonacci", "--export", "far", "--obj", "calls.o", "--header", "calls.h", "--proof", "proof.hthr", "--root", ".", "--cache", &format!("{ROOT}/target/k1-cache")])
         .env("HEATHER_LIB_DIR", library).current_dir(&at.0).output().unwrap();
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let proof = at.read("proof.hthr");
+    let parts: Vec<_> = proof.split("Placed::mk(").skip(1).map(|rest| &rest[..rest.find(", ").unwrap()]).collect();
+    assert_eq!(parts, ["helper::mix_native", "other::mix_native", "calls::fibonacci_native", "both_native", "helper::twice_native", "four_native", "far_native"].map(|n| format!("Native::part({n})")));
     let header = at.read("calls.h");
     assert!(header.contains("Uses 48 bytes of stack") && header.contains("the stack that it uses depends on the arguments"), "{header}");
     at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "-O2", "caller.c", "calls.o", "-o", "caller"]);

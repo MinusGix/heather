@@ -1,6 +1,6 @@
 # bubble_pass: a swap that happens half of the time
 
-2026-12-24 04:33 UTC, commit 0d0b992e7  
+2026-12-24 05:18 UTC, commit d72afa70e with changes  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 4.92 (4.93) | 1.26 (1.27) | 1.25 (1.27) | 4.86 (4.93) |
-| 131,072 | 4.90 (4.90) | 1.17 (1.21) | 1.13 (1.20) | 4.85 (4.91) |
-| 2,097,152 | 5.09 (6.27) | 1.67 (4.50) | 2.26 (5.09) | 5.27 (6.57) |
+| 4,096 | 4.92 (4.93) | 1.24 (1.27) | 1.25 (1.27) | 4.87 (4.93) |
+| 131,072 | 4.90 (4.91) | 1.16 (1.17) | 1.20 (1.21) | 4.79 (4.91) |
+| 2,097,152 | 4.97 (5.18) | 1.67 (1.86) | 1.64 (1.78) | 5.07 (5.17) |
 | instructions | 11.97 | 8.93 | 8.93 | 8.47 |
 | bytes of code | 128 | 40 | 40 | 136 |
 
@@ -71,34 +71,31 @@ void bubble_pass(uint32_t *xs, size_t n) {
 In front of each instruction is how often it runs for one word. A dot stands for a few times in all, and nothing for never.
 
 ```
-Heather                                     gcc -O2
-       ·  call 4021da <bubble_pass+0x5a>           ·  cmp rsi,0x1
-       ·  cmp eax,0x0                              ·  jbe L3
-       ·  jne L1                                   ·  lea rcx,[rdi+rsi*4-0x4]
-          ud2                                      ·  nop DWORD PTR [rax+rax*1+0x0]
-L1:                                         L1:
-       ·  sub rdx,0x1                           1.00  mov eax,DWORD PTR [rdi]
-       ·  mov rax,0x0                           1.00  mov edx,DWORD PTR [rdi+0x4]
-L2:                                             1.00  cmp edx,eax
-    1.00  cmp rax,rdx                           1.00  jae L2
-    1.00  jae L4                                0.97  mov DWORD PTR [rdi],edx
-    1.00  mov ecx,DWORD PTR [rdi+rax*4]         0.97  mov DWORD PTR [rdi+0x4],eax
-    1.00  mov r8,rax                        L2:
-    1.00  add r8,0x1                            1.00  add rdi,0x4
-    1.00  mov r9d,DWORD PTR [rdi+r8*4]          1.00  cmp rdi,rcx
-    1.00  cmp r9d,ecx                           1.00  jne L1
-    1.00  jae L3                            L3:
-    0.97  mov DWORD PTR [rdi+rax*4],r9d            ·  ret
-    0.97  mov DWORD PTR [rdi+r8*4],ecx                nop DWORD PTR [rax+rax*1+0x0]
-    0.97  mov rax,r8
-    0.97  jmp L2
-L3:
-    0.03  mov rax,r8
+Heather                                    gcc -O2
+L1:                                               ·  cmp rsi,0x1
+       ·  sub rdx,0x1                             ·  jbe L3
+       ·  mov rax,0x0                             ·  lea rcx,[rdi+rsi*4-0x4]
+L2:                                               ·  nop DWORD PTR [rax+rax*1+0x0]
+    1.00  cmp rax,rdx                      L1:
+    1.00  jae L4                               1.00  mov eax,DWORD PTR [rdi]
+    1.00  mov ecx,DWORD PTR [rdi+rax*4]        1.00  mov edx,DWORD PTR [rdi+0x4]
+    1.00  mov r8,rax                           1.00  cmp edx,eax
+    1.00  add r8,0x1                           1.00  jae L2
+    1.00  mov r9d,DWORD PTR [rdi+r8*4]         0.97  mov DWORD PTR [rdi],edx
+    1.00  cmp r9d,ecx                          0.97  mov DWORD PTR [rdi+0x4],eax
+    1.00  jae L3                           L2:
+    0.97  mov DWORD PTR [rdi+rax*4],r9d        1.00  add rdi,0x4
+    0.97  mov DWORD PTR [rdi+r8*4],ecx         1.00  cmp rdi,rcx
+    0.97  mov rax,r8                           1.00  jne L1
+    0.97  jmp L2                           L3:
+L3:                                               ·  ret
+    0.03  mov rax,r8                                 nop DWORD PTR [rax+rax*1+0x0]
     0.03  jmp L2
 L4:
        ·  mov rax,rdi
        ·  mov rdx,rsi
        ·  ret
+L5:
        ·  mov rax,0x0
        ·  cmp rdx,rsi
        ·  setbe al
@@ -108,6 +105,11 @@ L4:
        ·  setb r11b
        ·  and eax,r11d
        ·  ret
+a call starts here:
+       ·  call L5
+       ·  cmp eax,0x0
+       ·  jne L1
+          ud2
 ```
 
-`code` in bench/programs.toml is `11e7ec41ccb1584a` for this machine code.
+`code` in bench/programs.toml is `57592f557274b730` for this machine code.
