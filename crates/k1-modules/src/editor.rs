@@ -945,8 +945,6 @@ fn detect_unused_imports(source: &str, ast: &s::Ast<'_>, build: &Build, imports:
     let syms: BTreeSet<&str> = ast.symbols.iter().copied().collect();
     let uses_tactics = Module::uses_tactics(ast, s::Span { start: 0, end: u32::MAX });
     let uses_loops_or_mut = ["while", "for", "decreases", "mut"].iter().any(|k| tokens.contains(k));
-    // The class of the values in an `f"…"`, and the instances for them, have no name in it.
-    let uses_text = ast.exprs.iter().any(|e| matches!(e.kind, s::Expr::Format(..)));
     let uses_arith = ast.exprs.iter().any(|e| {
         matches!(
             e.kind,
@@ -1013,10 +1011,6 @@ fn detect_unused_imports(source: &str, ast: &s::Ast<'_>, build: &Build, imports:
                 break;
             }
             if !delta.entries.is_empty() && uses_tactics {
-                used = true;
-                break;
-            }
-            if uses_text && delta.instances.iter().any(|row| row.class_sym.ends_with("Show")) {
                 used = true;
                 break;
             }

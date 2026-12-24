@@ -165,7 +165,8 @@ namespace Native {
                     logic_lanes(k) => between(logic_sign(k), xs),
                     invert_lanes => append(b"!", nth_text(xs, 0)),
                     any_lane => called(b"Lanes::any", xs),
-                    lane_bits(_) => called(b"Lanes::bits", xs)
+                    lane_bits(_) => called(b"Lanes::bits", xs),
+                    store_lanes(_) => called(b"Lanes::store", xs)
                 }
             }
 
@@ -261,6 +262,10 @@ namespace Native {
                             None => n,
                             Some(f) => match f.op {
                                 store(_) => ih(Graph::head_or(n, f.args)),
+                                lanes(_, o) => match o {
+                                    store_lanes(_) => ih(Graph::head_or(n, f.args)),
+                                    _ => n
+                                },
                                 _ => n
                             }
                         }

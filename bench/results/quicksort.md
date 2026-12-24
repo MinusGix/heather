@@ -1,20 +1,20 @@
 # quicksort: recursion, and a partition
 
-2026-12-24 16:35 UTC, commit e9e690d24 with changes  
+2026-12-24 17:58 UTC, commit 43e999a7d with changes  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-One loop for the buffer and the place. Two of its three tests, `lo <= i` and `i <= j`, are only there for the proof. They always hold, and the optimizer leaves them out. What is left are calls: gcc writes `partition` into `sort`, and turns the last call into a loop.
+One loop for the buffer and the place. Two of its three tests, `lo <= i` and `i <= j`, are only there for the proof. They always hold, and the optimizer leaves them out. What is left are calls: gcc writes `partition` into `sort`, and turns the last call into a loop. **This was written for older machine code, with 117.23 instructions.**
 
 Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 150.89 (152.25) | 149.56 (169.63) | 142.64 (169.61) | 137.53 (138.78) |
-| 131,072 | 214.05 (219.79) | 222.56 (263.41) | 218.08 (265.92) | 199.61 (201.55) |
-| 1,048,576 | 254.22 (278.43) | 263.42 (317.78) | 254.91 (263.70) | 238.93 (249.23) |
-| instructions | 117.23 | 89.41 | 90.86 | 94.60 |
-| bytes of code | 558 | 10 | 134 | 5 |
+| 4,096 | 154.67 (173.52) | 149.52 (163.55) | 149.79 (188.11) | 138.10 (152.19) |
+| 131,072 | 222.54 (282.49) | 222.09 (260.66) | 217.40 (285.28) | 200.29 (243.72) |
+| 1,048,576 | 261.19 (331.93) | 262.99 (269.09) | 254.13 (260.89) | 244.51 (294.34) |
+| instructions | 113.23 | 89.41 | 90.86 | 94.60 |
+| bytes of code | 542 | 10 | 134 | 5 |
 
 ## Heather
 
@@ -122,12 +122,10 @@ In front of each instruction is how often it runs for one word. A dot stands for
 ```
 Heather                                     gcc -O2
 L1:                                                ·  mov rdx,rsi
-    1.00  sub rsp,0x8                              ·  xor esi,esi
-    1.00  lea rax,[rcx-0x1]                        ·  jmp <sort>
-    1.00  mov r8d,DWORD PTR [rdi+rax*4]               nop WORD PTR [rax+rax*1+0x0]
-    1.00  mov QWORD PTR [rsp],r15              89.39  in sort
-    1.00  mov r9,rdx
-    1.00  cmp rdx,rax
+    1.00  lea rax,[rcx-0x1]                        ·  xor esi,esi
+    1.00  mov r8d,DWORD PTR [rdi+rax*4]            ·  jmp <sort>
+    1.00  mov r9,rdx                                  nop WORD PTR [rax+rax*1+0x0]
+    1.00  cmp rdx,rax                          89.39  in sort
     1.00  jae L4
 L2:
     7.82  mov r10d,DWORD PTR [rdi+rdx*4]
@@ -147,7 +145,6 @@ L3:
     3.82  jb L2
 L4:
     1.00  mov rdx,r9
-    1.00  mov r15,QWORD PTR [rsp]
     1.00  mov r9,rsi
     1.00  mov rsi,rdi
     1.00  mov rdi,r9
@@ -165,7 +162,6 @@ L5:
           mov rdx,rsi
           mov rcx,rdi
 L6:
-    1.00  add rsp,0x8
     1.00  ret
 L7:
        ·  mov eax,0x0
@@ -288,4 +284,4 @@ a call starts here:
           xchg ax,ax
 ```
 
-`instructions` in bench/programs.toml is 117.23 for this machine code.
+`instructions` in bench/programs.toml is 113.23 for this machine code.

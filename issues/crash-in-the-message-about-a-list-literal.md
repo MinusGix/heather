@@ -1,6 +1,6 @@
 ---
 title: "The checker crashes while it looks for the type that a list literal should become"
-status: open
+status: closed
 labels: [bug, frontend]
 area: language
 milestone: [none]
@@ -32,3 +32,11 @@ The way there: `made_from_list` → `tried` → `instance_in_from` → `instance
 ## Done when
 
 The program above gives its one message about the instance, and none of the other callers of `tried` can print a term that was taken back.
+
+## Closed 2026-12-24
+
+The search for an instance found two for a `Semiring` that it needed on the way, and said so with an error that only means "this one doesn't fit". So it went on, took back its terms, and at the end wrote the message about the two with one of them. Now such an error ends the search, which is what [instance.rs](../crates/elab-v2-arena/src/instance.rs) always said about it.
+
+- **The other callers of `tried`** can't do this: an error holds text and no terms. What else outlives a failure is cleared before it is used again (`Reader`), knows which terms last (`Walk`), or doesn't hold terms of a failed try (`Ways`).
+- **The program above showed another mistake:** an instance whose `from_list` is written out as `λ xs => …` gave "expected type" at the literal. Such literals work now.
+- The [test](../crates/k1-cli/tests/matrices.rs) has the program, with the literal as the body of `orders` too. That way it crashes in the version before.

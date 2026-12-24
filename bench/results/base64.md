@@ -1,6 +1,6 @@
 # base64: bytes cut into pieces, and four stores in a round
 
-2026-12-24 16:35 UTC, commit e9e690d24 with changes  
+2026-12-24 17:58 UTC, commit 43e999a7d with changes  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,11 +10,11 @@ Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 2.02 (2.08) | 1.96 (1.97) | 1.97 (2.17) | 1.26 (1.29) |
-| 131,072 | 2.06 (2.07) | 1.96 (1.96) | 1.96 (2.67) | 1.28 (1.67) |
-| 4,194,304 | 2.63 (2.69) | 2.69 (2.90) | 2.79 (2.96) | 1.95 (2.18) |
-| instructions | 13.17 | 12.35 | 12.35 | 9.04 |
-| bytes of code | 524 | 161 | 161 | 178 |
+| 4,096 | 2.01 (2.02) | 1.97 (2.20) | 1.96 (2.11) | 1.31 (1.38) |
+| 131,072 | 2.00 (2.01) | 1.96 (2.82) | 1.96 (2.83) | 1.63 (1.69) |
+| 4,194,304 | 2.46 (2.61) | 2.68 (3.76) | 2.69 (3.68) | 1.96 (2.74) |
+| instructions | 13.16 | 12.35 | 12.35 | 9.04 |
+| bytes of code | 514 | 161 | 161 | 178 |
 
 ## Heather, `base64` is measured
 
@@ -157,64 +157,62 @@ L2:
        ·  add rsp,0x10
        ·  ret
 L3:
-       ·  sub rsp,0x20
+       ·  sub rsp,0x18
        ·  lea rax,[rip+0xffffffffffffff43]
        ·  mov ecx,0x0
        ·  mov r9d,0x0
-       ·  mov QWORD PTR [rsp],r12
-       ·  mov QWORD PTR [rsp+0x8],r13
-       ·  mov QWORD PTR [rsp+0x10],r14
-       ·  mov QWORD PTR [rsp+0x18],r15
+       ·  mov QWORD PTR [rsp],r13
+       ·  mov QWORD PTR [rsp+0x8],r14
+       ·  mov QWORD PTR [rsp+0x10],r15
        ·  cmp rcx,r8
        ·  jae L5
 L4:
     0.33  movzx r10d,BYTE PTR [rdx+r9*1]
     0.33  lea r11,[r9+0x1]
     0.33  movzx r11d,BYTE PTR [rdx+r11*1]
-    0.33  lea r12,[r9+0x2]
-    0.33  movzx r12d,BYTE PTR [rdx+r12*1]
-    0.33  mov r13,r10
-    0.33  shr r13b,0x2
-    0.33  movzx r13d,r13b
-    0.33  movzx r13d,BYTE PTR [rax+r13*1]
-    0.33  mov r14,rcx
-    0.33  shl r14,0x2
-    0.33  mov BYTE PTR [rdi+r14*1],r13b
+    0.33  lea r13,[r9+0x2]
+    0.33  movzx r13d,BYTE PTR [rdx+r13*1]
+    0.33  mov r14,r10
+    0.33  shr r14b,0x2
+    0.33  movzx r14d,r14b
+    0.33  movzx r14d,BYTE PTR [rax+r14*1]
+    0.33  mov r15,rcx
+    0.33  shl r15,0x2
+    0.33  mov BYTE PTR [rdi+r15*1],r14b
     0.33  and r10d,0x3
     0.33  shl r10b,0x4
-    0.33  mov r13,r11
-    0.33  shr r13b,0x4
-    0.33  or r10d,r13d
+    0.33  mov r14,r11
+    0.33  shr r14b,0x4
+    0.33  or r10d,r14d
     0.33  movzx r10d,r10b
     0.33  movzx r10d,BYTE PTR [rax+r10*1]
-    0.33  lea r13,[r14+0x1]
-    0.33  mov BYTE PTR [rdi+r13*1],r10b
+    0.33  lea r14,[r15+0x1]
+    0.33  mov BYTE PTR [rdi+r14*1],r10b
     0.33  and r11d,0xf
     0.33  shl r11b,0x2
-    0.33  mov r10,r12
+    0.33  mov r10,r13
     0.33  shr r10b,0x6
     0.33  or r11d,r10d
     0.33  movzx r11d,r11b
     0.33  movzx r10d,BYTE PTR [rax+r11*1]
-    0.33  lea r11,[r14+0x2]
+    0.33  lea r11,[r15+0x2]
     0.33  mov BYTE PTR [rdi+r11*1],r10b
-    0.33  and r12d,0x3f
-    0.33  movzx r12d,r12b
-    0.33  movzx r10d,BYTE PTR [rax+r12*1]
-    0.33  add r14,0x3
-    0.33  mov BYTE PTR [rdi+r14*1],r10b
+    0.33  and r13d,0x3f
+    0.33  movzx r13d,r13b
+    0.33  movzx r10d,BYTE PTR [rax+r13*1]
+    0.33  add r15,0x3
+    0.33  mov BYTE PTR [rdi+r15*1],r10b
     0.33  add rcx,0x1
     0.33  add r9,0x3
     0.33  cmp rcx,r8
     0.33  jb L4
 L5:
-       ·  mov r12,QWORD PTR [rsp]
-       ·  mov r13,QWORD PTR [rsp+0x8]
-       ·  mov r14,QWORD PTR [rsp+0x10]
-       ·  mov r15,QWORD PTR [rsp+0x18]
+       ·  mov r13,QWORD PTR [rsp]
+       ·  mov r14,QWORD PTR [rsp+0x8]
+       ·  mov r15,QWORD PTR [rsp+0x10]
        ·  mov rax,rdi
        ·  mov rdx,rsi
-       ·  add rsp,0x20
+       ·  add rsp,0x18
        ·  ret
 L6:
        ·  cmp rsi,0x0
@@ -248,7 +246,8 @@ L10:
        ·  cmp eax,0x0
        ·  jne L3
           ud2
+          cs nop WORD PTR [rax+rax*1+0x0]
           nop DWORD PTR [rax+0x0]
 ```
 
-`instructions` in bench/programs.toml is 13.17 for this machine code.
+`instructions` in bench/programs.toml is 13.16 for this machine code.

@@ -20,8 +20,22 @@ instructions = 5.02
 asks = "What do the vector registers bring?"
 item = "word"
 forms = ["checksum"]
-why = """The sum again, written with `Lanes<u32, 16>`: 16 words in a round, in four vector registers, with a theorem that this is what the loop of `sum` gives. gcc and rustc have the plain loop. rustc takes 8 words in a round at `-O`, and gcc none at `-O2`."""
-instructions = 0.80
+why = """The sum again, with the library's loop for `Lanes<u32, 16>`: 16 words in a round, in four vector registers. The program and its proof are a line each. gcc and rustc have the plain loop: gcc makes no vectors for it at `-O2`, and rustc takes 8 words in a round at `-O`."""
+instructions = 1.05
+
+[checksum_by_hand]
+asks = "Does the library's loop cost anything?"
+item = "word"
+forms = ["checksum_by_hand"]
+why = """`checksum` with its two loops written in the program. There the length is known before the loop, which saves one instruction in a round and no time."""
+instructions = 0.98
+
+[xor_into]
+asks = "Two buffers, and a store in each round"
+item = "byte"
+forms = ["xor_into"]
+why = """64 bytes in a round, with the library's loop for writing. gcc has one byte in a round at `-O2`. With `-O3` and AVX2 it is faster by a half while everything is in the cache, and rustc is as fast as Heather. That the two buffers have nothing in common is tested at the start, where C and Rust trust the caller."""
+instructions = 0.51
 
 [dot]
 asks = "Two lists in step, and a multiplication"
@@ -77,7 +91,7 @@ asks = "An instruction that not every processor has"
 item = "word"
 forms = ["count_bits", "count_bits_by_hand"]
 why = """Each word is counted with masks and a multiplication, in place. gcc calls a function that does the same, since not every processor has `popcnt`. With that instruction it would take 1.2 cycles for a word."""
-instructions = 24.03
+instructions = 25.02
 
 [fnv1a]
 asks = "A chain in which each round waits for the last"
@@ -154,7 +168,7 @@ asks = "Recursion, and a partition"
 item = "word"
 forms = ["quicksort"]
 why = """One loop for the buffer and the place. Two of its three tests, `lo <= i` and `i <= j`, are only there for the proof. They always hold, and the optimizer leaves them out. What is left are calls: gcc writes `partition` into `sort`, and turns the last call into a loop."""
-instructions = 117.23
+instructions = 113.23
 
 [heapsort]
 asks = "Places that double in each round, so no test may wrap"

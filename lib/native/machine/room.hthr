@@ -1,12 +1,15 @@
-// The buffer that a program starts with. It is on the stack, right above the frames of all
-// routines, and nobody knows what is in it.
+// The memory that a program starts with: a row of words, or none. Nobody knows what is in it.
 //
-//   setup         the instructions that make room for it, in front of the call of the routine
-//   WithRoom         the thread behind them
-//   below_apart   the frames don't touch it
-//   lies_bytes    what is in it, as a list of bytes. A program is right for any such list
+// The file only says how large it is, and Linux puts it at a fixed address, `room_at`. It has it
+// ready before the first instruction, or the program doesn't start. It takes no memory of the
+// machine before somebody writes to it.
 //
-// docs/native/compiler-design.md, section 10, "System calls", explains it.
+//   Room          how wide the words are, and how many
+//   setup         the instructions that tell the routine where they are, in front of its call
+//   WithRoom      the thread behind them
+//   lies_items    what is in the row, as a list. A program is right for any such list
+//
+// docs/native/compiler-design.md, section 10, "A whole program", explains it.
 import std::core;
 import std::core::loop;
 import std::data::bitvec::core;
@@ -56,6 +59,8 @@ import self::encoded;
 import self::finished;
 import self::frame;
 import self::given_right;
+import self::facts;
+import self::handed;
 import self::handed;
 import self::ins;
 import self::laid;
@@ -68,93 +73,102 @@ import self::shows;
 import self::x86;
 
 namespace Native {
+    struct Room {
+        width: Width,
+        count: Nat
+    }
+
+    fn Room::none → Room { Room::mk(Width::w8, 0) }
+
+    fn Room::bytes(r: Room) → Nat { r.count * bytes_of(r.width) }
+
+    // In front of it there are 252 MiB for the program itself.
+    fn room_at → Nat { 0x1000_0000 }
+
+    fn room_start → Linear { BitVec::ofNat(room_at) }
+
     // ## In front of the call
-    // RSP goes down, and the routine gets the buffer as a C function would: its address and
-    // its length are the first two arguments.
-    fn setup(room: Nat) → List<Instr> {
-        match room {
+    // The routine gets the row as a C function would: its address and its length are the first
+    // two arguments.
+    fn setup(r: Room) → List<Instr> {
+        match r.count {
             Zero => Nil,
-            Succ(_) => [Instr::move(Move::lea(Size16Up::b64, Gpr::rsp, Address(seg = Seg::ss, origin = AddrOrigin::regs(Some(Gpr::rsp), None), disp = Asm::back(room), addressSize = Size16Up::b64))), Asm::mov(Size::b64, Gpr::rdi, Gpr::rsp), Asm::movImm(Size::b32, Gpr::rsi, room)]
+            Succ(_) => [Asm::movImm(Size::b32, Gpr::rdi, room_at), Asm::movImm(Size::b32, Gpr::rsi, r.count)]
         }
     }
 
-    // The buffer is in the arguments, if there is one.
-    fn Passed(room: Nat, w: View) → Sort {
-        match room {
+    // The row is in the arguments, if there is one.
+    fn Passed(r: Room, w: View) → Sort {
+        match r.count {
             Zero => Unit,
-            Succ(_) => Pair<w.gpr.rdi = w.gpr.rsp, w.gpr.rsi = BitVec::ofNat(room)>
+            Succ(_) => Pair<w.gpr.rdi = room_start, w.gpr.rsi = BitVec::ofNat(r.count)>
         }
     }
 
     // The thread is behind these instructions.
-    struct WithRoom(room: Nat, v, w: View, there: Linear) {
+    struct WithRoom(r: Room, v, w: View, there: Linear) {
         rip: w.rip = there,
-        sp: w.gpr.rsp = v.gpr.rsp + Asm::back(room),
+        sp: w.gpr.rsp = v.gpr.rsp,
         mem: w.mem = v.mem,
-        passed: Passed(room, w)
+        passed: Passed(r, w)
     }
 
-    theorem back_nothing(a: Bits(64)): a = a + Asm::back(0) { by bv_decide }
+    theorem small_word(n: Nat, small: n < pow(2, 32)): Bits::zext(64, BitVec::ofNat(n, n := 32)) = BitVec::ofNat(n) { map_eq(λ(n: Nat) => BitVec::ofNat(n, n := 64), _, _, BitVec::toNat_ofNat(32, n, small)) }
 
-    theorem small_word(room: Nat, small: room < pow(2, 32)): Bits::zext(64, BitVec::ofNat(room, n := 32)) = BitVec::ofNat(room) { map_eq(λ(n: Nat) => BitVec::ofNat(n, n := 64), _, _, BitVec::toNat_ofNat(32, room, small)) }
-
-    theorem ready_some(room: Nat, v: View, there: Linear): Exists<View>(λ w => WithRoom(room, v, w, there)) {
-        let sp := v.gpr.rsp + Asm::back(room);
-        ⟨v with { rip = there, gpr = v.gpr with { rsp = sp, rdi = sp, rsi = BitVec::ofNat(room) } }, WithRoom::mk(Refl(), Refl(), Refl(), match room {
-            Zero => (),
-            Succ(_) => (Refl(), Refl())
-        })⟩
-    }
-
-    theorem setup_runs(own: Rights, sound: Rights::Sound(own), room: Nat, small: room < pow(2, 32), v: View, la: Linear, at_: v.rip = la, there: Lines(own, la, lines_of(setup(room)))): Eventually(own, λ w => WithRoom(room, v, w, past_lines(la, lines_of(setup(room)))), v) {
-        match room generalizing (small, there) {
-            Zero => Eventually::now(v, WithRoom::mk(at_, back_nothing(_), Refl(), ())),
-            Succ(r) => {
-                let room := Succ(r);
-                let i := Instr::move(Move::lea(Size16Up::b64, Gpr::rsp, Address(seg = Seg::ss, origin = AddrOrigin::regs(Some(Gpr::rsp), None), disp = Asm::back(room), addressSize = Size16Up::b64)));
-                let j := Asm::mov(Size::b64, Gpr::rdi, Gpr::rsp);
-                let k := Asm::movImm(Size::b32, Gpr::rsi, room);
-                let sp := v.gpr.rsp + Asm::back(room);
-                let one := two_parts(own, la, [i], [j, k], there);
-                let two := two_parts(own, past_lines(la, lines_of([i])), [j], [k], one.snd);
-                let P1 := λ(w: View) => Pair<w.gpr.rsp = sp, w.mem = v.mem>;
-                let P2 := λ(w: View) => Pair<w.gpr.rsp = sp, Pair<w.gpr.rdi = sp, w.mem = v.mem>>;
-                let P3 := λ(w: View) => Pair<w.gpr.rsp = sp, Pair<w.gpr.rdi = sp, Pair<w.gpr.rsi = Bits::zext(64, BitVec::ofNat(room, n := 32)), w.mem = v.mem>>>;
-                Eventually::then(line_does(own, sound, P1, v, la, _, i, Refl(), at_, one.fst, λ u => ((), (Does::moved_is(v.gpr.rsp, Asm::back(room)), Refl()))), λ x h => Eventually::then(line_does(own, sound, P2, x, _, _, j, Refl(), h.snd, two.fst, λ u => ((), (h.fst.fst, (h.fst.fst, h.fst.snd)))), λ y g => Eventually::weaken(line_does(own, sound, P3, y, _, _, k, Refl(), g.snd, two.snd, λ u => ((), (g.fst.fst, (g.fst.snd.fst, (Refl(), g.fst.snd.snd))))), λ z e => WithRoom::mk(e.snd, e.fst.fst, e.fst.snd.snd.snd, (chain(e.fst.snd.fst, flip(e.fst.fst)), chain(e.fst.snd.snd.fst, small_word(room, small)))))))
+    theorem setup_runs(own: Rights, sound: Rights::Sound(own), r: Room, small: r.count < pow(2, 32), v: View, la: Linear, at_: v.rip = la, there: Lines(own, la, lines_of(setup(r)))): Eventually(own, λ w => WithRoom(r, v, w, past_lines(la, lines_of(setup(r)))), v) {
+        match r generalizing (small, there) {
+            Room::mk(width, count) => match count generalizing (small, there) {
+                Zero => Eventually::now(v, WithRoom::mk(at_, Refl(), Refl(), ())),
+                Succ(n) => {
+                    let count := Succ(n);
+                    let i := Asm::movImm(Size::b32, Gpr::rdi, room_at);
+                    let j := Asm::movImm(Size::b32, Gpr::rsi, count);
+                    let one := two_parts(own, la, [i], [j], there);
+                    let P1 := λ(w: View) => Pair<w.gpr.rsp = v.gpr.rsp, Pair<w.gpr.rdi = room_start, w.mem = v.mem>>;
+                    let P2 := λ(w: View) => Pair<w.gpr.rsp = v.gpr.rsp, Pair<w.gpr.rdi = room_start, Pair<w.gpr.rsi = Bits::zext(64, BitVec::ofNat(count, n := 32)), w.mem = v.mem>>>;
+                    Eventually::then(line_does(own, sound, P1, v, la, _, i, Refl(), at_, one.fst, λ u => ((), (Refl(), (small_word(room_at, le_of_leb(_, _, Refl())), Refl())))), λ x h => Eventually::weaken(line_does(own, sound, P2, x, _, _, j, Refl(), h.snd, one.snd, λ u => ((), (h.fst.fst, (h.fst.snd.fst, (Refl(), h.fst.snd.snd))))), λ z e => WithRoom::mk(e.snd, e.fst.fst, e.fst.snd.snd.snd, (e.fst.snd.fst, chain(e.fst.snd.snd.fst, small_word(count, small))))))
+                }
             }
         }
     }
 
-    // ## Where it is
-    theorem two_sums(a, b, c: Nat): (a + b) + c = a + (b + c) { by omega }
-
-    theorem more_below(n, k, room, m: Nat, h: k < room, small: n + room <= m): n + k < m { by omega }
-
-    theorem not_both(n, k: Nat, h: n + k < n): Empty { by omega }
-
-    // A range that ends where another starts has nothing in common with it.
-    theorem below_apart(low, sp: Linear, n, room: Nat, top: BitVec::add(low, BitVec::ofNat(n)) = sp, small: n + room <= pow(2, 64)): Range::Apart(Range::mk(low, n), Range::mk(sp, room)) {
-        λ a below above => {
-            let k := Bits::toNat(BitVec::sub(a, sp));
-            have a_is: a = BitVec::add(low, BitVec::ofNat(n + k)) := chain(flip(Linear::reach(sp, a)), chain(map_eq(λ(s: Linear) => BitVec::add(s, BitVec::ofNat(k)), _, _, flip(top)), Linear::plus_plus(low, n, k)));
-            have far: Bits::toNat(BitVec::sub(a, low)) = n + k := chain(map_eq(λ(a: Linear) => Bits::toNat(BitVec::sub(a, low)), _, _, a_is), chain(map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, Linux::offset(low, BitVec::ofNat(n + k))), BitVec::toNat_ofNat(64, n + k, more_below(n, k, room, _, above, small))));
-            not_both(n, k, eq_subst_r(λ(d: Nat) => d < n, far, below))
+    // ## What is in it
+    fn items_at(w: Width, m: Bytewise, p: Linear, n: Nat) → List<BitVec(bits(w))> {
+        match n generalizing (p) {
+            Zero => Nil,
+            Succ(_) with (rest) => Cons(Bytewise::word(m, bits(w), bytes_of(w), p), rest(BitVec::add(p, BitVec::ofNat(bytes_of(w)))))
         }
     }
 
-    // ## What is in it
-    theorem bytes_count(m: Bytewise, p: Linear, n: Nat): len(Linux::bytes(m, p, n)) = n {
+    theorem items_count(w: Width, m: Bytewise, p: Linear, n: Nat): len(items_at(w, m, p, n)) = n {
         match n generalizing (p) {
             Zero => Refl(),
-            Succ(_) with (ih) => map_eq(λ(n: Nat) => Succ(n), _, _, ih(p + bv(1, 64)))
+            Succ(_) with (ih) => map_eq(λ(n: Nat) => Succ(n), _, _, ih(_))
         }
     }
 
-    theorem lies_bytes(m: Bytewise, p: Linear, n: Nat, small: n < pow(2, 64)): Lies(Width::w8, m, Range::mk(p, n), p, Linux::bytes(m, p, n)) {
-        have long := bytes_count(m, p, n);
-        Lies::mk(eq_subst_l(λ(k: Nat) => 1 * k < pow(2, 64), long, (by omega: 1 * n < pow(2, 64))), λ i low => eq_subst_r(λ(k: Nat) => Range::Inside(element(Width::w8, p, i), Range::mk(p, k)), as_bytes(n), item_in(Width::w8, p, n, i, eq_subst_r(λ(k: Nat) => i < k, long, low))), λ i low => {
-            have here: BitVec::add(p, BitVec::ofNat(1 * i)) = BitVec::add(p, BitVec::ofNat(i)) := map_eq(λ(n: Nat) => BitVec::add(p, BitVec::ofNat(n)), _, _, (by omega: 1 * i = i));
-            chain(map_eq(λ(a: Linear) => Bytewise::word(m, 8, 1, a), _, _, here), chain(byte_word(m, _), chain(flip(Linux::bytes_at(m, p, n, i, eq_subst_r(λ(k: Nat) => i < k, long, low), BitVec::ofNat(0))), flip(word_get(_, i)))))
-        })
+    theorem none_there(i: Nat, h: i < 0): Empty { by omega }
+
+    theorem one_down({ i, n: Nat }, h: Succ(i) < Succ(n)): i < n { by omega }
+
+    theorem times_next(b, i: Nat): b + b * i = b * Succ(i) { by ring }
+
+    theorem item_there(w: Width, m: Bytewise, n: Nat): (p: Linear) → (i: Nat) → i < n → Bytewise::word(m, bits(w), bytes_of(w), (element(w, p, i)).start) = word_at(items_at(w, m, p, n), i) {
+        match n {
+            Zero => λ _ i low => false_elim(none_there(i, low)),
+            Succ(n) with (ih) => λ p i low => match i generalizing (low) {
+                Zero => map_eq(λ(a: Linear) => Bytewise::word(m, bits(w), bytes_of(w), a), _, _, chain(map_eq(λ(k: Nat) => BitVec::add(p, BitVec::ofNat(k)), _, _, mul_zero(bytes_of(w))), Linear::plus_zero(p))),
+                Succ(i) => chain(map_eq(λ(a: Linear) => Bytewise::word(m, bits(w), bytes_of(w), a), _, _, flip(chain(Linear::plus_plus(p, bytes_of(w), bytes_of(w) * i), map_eq(λ(k: Nat) => BitVec::add(p, BitVec::ofNat(k)), _, _, times_next(bytes_of(w), i))))), ih(_, i, one_down(low)))
+            }
+        }
+    }
+
+    theorem lies_items(w: Width, m: Bytewise, p: Linear, n: Nat, small: n * bytes_of(w) < pow(2, 64)): Lies(w, m, Range::mk(p, n * bytes_of(w)), p, items_at(w, m, p, n)) {
+        have long := items_count(w, m, p, n);
+        have swap: bytes_of(w) * n = n * bytes_of(w) := mul_comm(_, _);
+        Lies::mk({
+            rw(long, swap);
+            small
+        }, λ i low => item_in(w, p, n, i, eq_subst_r(λ(k: Nat) => i < k, long, low)), λ i low => item_there(w, m, n)(p, i, eq_subst_r(λ(k: Nat) => i < k, long, low)))
     }
 }

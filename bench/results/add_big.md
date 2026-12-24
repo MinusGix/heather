@@ -1,6 +1,6 @@
 # add_big: a carry from one word to the next
 
-2026-12-24 16:35 UTC, commit e9e690d24 with changes  
+2026-12-24 17:58 UTC, commit 43e999a7d with changes  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 1,024 | 3.68 (4.00) | 3.76 (4.01) | 3.76 (3.95) | 3.48 (3.49) |
-| 65,536 | 3.92 (4.18) | 3.64 (3.92) | 3.86 (4.00) | 3.40 (3.41) |
-| 1,048,576 | 4.30 (6.41) | 6.16 (11.86) | 5.26 (14.60) | 3.45 (3.73) |
+| 1,024 | 3.39 (4.02) | 3.98 (4.01) | 3.80 (4.01) | 3.47 (3.52) |
+| 65,536 | 3.59 (3.92) | 3.32 (3.92) | 3.90 (3.94) | 3.41 (3.42) |
+| 1,048,576 | 3.92 (4.24) | 3.97 (4.18) | 3.82 (4.40) | 3.59 (3.66) |
 | instructions | 16.29 | 12.02 | 12.02 | 5.05 |
 | bytes of code | 494 | 67 | 67 | 91 |
 
