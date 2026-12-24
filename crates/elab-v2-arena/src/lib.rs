@@ -1028,7 +1028,7 @@ impl Module {
         }
         if let Decl::Def(_, body) = decl { self.unfolds(id, body); }
         // An axiom can be a theorem that another thread proves, so it has what a theorem has.
-        let modes = decreases::modes(ast, h, !function || instance);
+        let modes = decreases::modes(ast, h);
         if let Some(key) = key {
             self.add_instance(key, id, modes.iter().map(|p|p.mode).collect());
         }
@@ -1173,6 +1173,8 @@ struct Elab<'a, 'b> {
     signs: Vec<(&'static str, usize)>,
     // What decides the types of names bound to numbers.
     guessed: Vec<guess::Guess>,
+    /// The types of what stands below an `apply`, with the depth of their context.
+    below: Vec<(s::StmtId, (E, usize))>,
     /// The next term to check is an argument, and what it leaves open can wait
     /// for the arguments after it.
     leaves: bool,
@@ -1233,6 +1235,7 @@ impl<'a, 'b> Elab<'a, 'b> {
             arms: vec![],
             vars: vec![],
             guessed: vec![],
+            below: vec![],
             leaves: false,
             passed: vec![],
             starts: vec![],

@@ -1532,6 +1532,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         let head = self.head(self.ast[TokId(self.pos.0-1)].span, ":apply");
         let value = self.expr()?;
         self.need(Semi, "; after apply")?;
+        let below = (self.ast.exprs.len(), self.ast.stmts.len());
         let mut args = vec![self.node(self.ast[value].span.start, Arg { name: None, value })];
         let mut fills = Vec::new();
         while let Some((fill, proof)) = self.fill(0)? {
@@ -1546,9 +1547,34 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
             let value = self.nested(|p| p.statements(p.start()))?;
             args.push(self.node(self.ast[value].span.start, Arg { name: None, value }));
         }
+        let first = self.named_first(start, head, &args, below);
         let id = self.push(start, Expr::Call(head, args));
+        if let Some(first) = first { self.ast.named_first.push((id, first)); }
         self.ast.syntax.push(Surface::Fills(id, fills));
         Ok(id)
+    }
+
+    /// `apply f; let m := o?; m + 1` can leave the function. So it is `let x := { let m := o?; m + 1 };
+    /// apply f; x`, for a name `x` that no source text can have.
+    fn named_first(&mut self, start: u32, head: ExprId, args: &[Node<Arg>], (exprs, stmts): (usize, usize)) -> Option<ExprId> {
+        let leaves = self.ast.stmts[stmts..].iter().any(|s| matches!(s.kind, Stmt::Return(_)))
+            || self.ast.exprs[exprs..].iter().any(|x| match &x.kind {
+                Expr::Try(_) => true,
+                Expr::Path(p) => matches!(&p[..], [n] if matches!(self.ast[n.kind], "break" | "continue")),
+                _ => false,
+            });
+        if !leaves { return None }
+        let (mut binds, mut again) = (vec![], vec![args[0].clone()]);
+        for arg in &args[1..] {
+            let name = Node { span: arg.span, kind: SymId(self.ast.symbols.len() as u32) };
+            self.ast.symbols.push(PART);
+            self.ast.stmts.push(Node { span: arg.span, kind: Stmt::Bind { binding: Binding::Let, name, ty: None, value: arg.kind.value } });
+            binds.push(StmtId(self.ast.stmts.len() as u32 - 1));
+            let value = self.push_node(Node { span: arg.span, kind: Expr::Path(vec![name]) });
+            again.push(Node { span: arg.span, kind: Arg { name: arg.kind.name, value } });
+        }
+        let call = self.push(start, Expr::Call(head, again));
+        Some(self.push(start, Expr::Block(binds, Some(call))))
     }
 
     /// `?name := proof;` or `?name: T := proof;`, with the proof as it is checked.

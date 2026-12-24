@@ -140,6 +140,9 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
 - `apply f(…); rest` ends the call early, and `rest` proves the one thing it still needs. If it needs
   more, prove them by name: `apply f; ?up := …; ?down := …;`. The names are those of the parameters.
   `apply f;` alone prints what `f` needs. A proof that you write counts, also if `f` has a default for it.
+  A value is left in the same way if neither the goal nor a proof says what it is. So `apply Some; rest` is
+  `Some(rest)`, in functions too, and `e?` and `return` in `rest` leave the whole function. That is for a `rest` with
+  several ends. For one line, `Some(n + 1)` reads better.
 - `if h: _ { … } else { … }` is about the next test that the goal takes, so a proof doesn't repeat a test of the program.
   In each branch, `h` says it, and the goal has taken its step. If the test is inside of a function, `rw(f);` first.
 - If `f` ends in `Q(t)` for a `Q` that it takes, as an induction does, `apply` finds `t` in the goal, and `Q` is the

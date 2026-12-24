@@ -497,7 +497,7 @@ impl Elab<'_, '_> {
                     }
                     global = Some(id);
                     // `mul(a, b)` is `a * b`. Alone, `mul` keeps its name.
-                    let operator = if args.len() == 2 { self.module.operator_named(id) } else { None };
+                    let operator = if args.len() == 2 && !named { self.module.operator_named(id) } else { None };
                     self.global(operator.unwrap_or(id), levels)?
                 } else if let Some(e) = self.module.ambiguity(&name).or_else(|| self.module.withheld(&name)) {
                     return Err(e.at(head_span));

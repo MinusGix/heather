@@ -496,3 +496,67 @@ theorem copy_until_next<R: Read, W: Write>(from: R, to: W, stop: Text): copy_unt
 } {
     by ground(copy_until, Source::round(copy_until::loop<R, W>(stop), Refl(), from, _))
 }
+
+// # Below an `apply`
+//
+// What stands there is an argument. `?` and `return` leave the whole function, as if the
+// call came last.
+fn small(n: ℕ) → Option<ℕ> { if n < 5 { Some(n) } else { None } }
+
+fn one_more(n: ℕ) → Option<ℕ> {
+    apply Some;
+    if n = 0 {
+        return Some(100);
+    }
+    let m := small(n)?;
+    m + 1
+}
+
+theorem one_more_is: one_more(0) = Some(100) ∧ one_more(2) = Some(3) ∧ one_more(7) = None { ⟨Refl(), Refl(), Refl()⟩ }
+
+struct Corner {
+    x: ℕ,
+    y: ℕ
+}
+
+fn corner(n: ℕ) → Result<Corner, Text> {
+    apply Ok;
+    apply Corner::mk;
+    ?
+    x := small(n).ok_or(b"large")?;
+    ?
+    y := {
+        if n = 1 {
+            return Err(b"one");
+        }
+        n * 2
+    };
+}
+
+theorem corner_is: corner(3) = Ok(Corner { x: 3, y: 6 }) ∧ corner(1) = Err(b"one") ∧ corner(9) = Err(b"large") { ⟨Refl(), Refl(), Refl()⟩ }
+
+// With variables from before it, and a loop that leaves.
+fn sum_small(xs: List<ℕ>) → Option<ℕ> {
+    let mut sum := 1;
+    apply Some;
+    for x in xs {
+        if x = 9 {
+            return None;
+        }
+        sum := sum + small(x)?;
+    }
+    sum
+}
+
+theorem sum_small_is: sum_small([1, 2]) = Some(4) ∧ sum_small([1, 9, 2]) = None ∧ sum_small([7]) = None { ⟨Refl(), Refl(), Refl()⟩ }
+
+// The value of a `let` with its type.
+fn in_a_let(n: ℕ) → Option<ℕ> {
+    let found: Option<ℕ> := {
+        apply Some;
+        small(n)? * 2
+    };
+    found
+}
+
+theorem in_a_let_is: in_a_let(4) = Some(8) ∧ in_a_let(5) = None { ⟨Refl(), Refl()⟩ }
