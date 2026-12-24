@@ -674,7 +674,7 @@ Operations without the constants, which are mostly part of an instruction. The f
 | `memcpy` | 0 + 4 | 0 + 4 | 47 | 39 |
 | `lower_bound` | 0 + 36 | 0 + 8 | 454 | 77 |
 | `sort` | 0 + 56 | 0 + 12 | *refused* | 106 |
-| `crc32` | 2 + 9 | 1 + 10 | *refused* | *refused: no tables of constants yet* |
+| `crc32` | 2 + 9 | 1 + 10 | | 73, and the table |
 | `fill_sum`, with `a * b + 7` in its loop | 0 + 14 | 2 + 5 | | |
 | `table_sum`, with `y * w + x` in the inner loop | 0 + 36 | 0 + 9 | | |
 | `scaled`, which divides `a / b` in its loop | 0 + 14, with 2 divisions | 2 + 10, one division, before the loop | | |
@@ -684,6 +684,7 @@ Operations without the constants, which are mostly part of an instruction. The f
 | `digit`, which is `(x / 10, x % 10)` | 2, both divisions | 6, no division | | |
 
 What a loop does once when it ends counts as inside where it stands there. That is why `crc32` seems to get worse: its last operation has moved to the exit.
+A table of constants isn't counted here. Its place is computed once, before the loop.
 
 `sort` had no code because the reader writes a loop once for each of its results, and the copies used an old buffer. The copies compute the same values, so they are the same classes, and all but one go away.
 
@@ -701,7 +702,7 @@ Time against `gcc -O2`, version 13, without vectors, on one Xeon of a cloud mach
 | `scaled` | 25 and 21 | 0.12 | | gcc divides in every round. With `-O3` it splits the loop as we do |
 | `four_products` | 16 and 10 | 0.75 | | gcc keeps the loop at `-O2` |
 
-What is left is in the machine stage: the order of blocks (question 33), which address to use, and which register a value goes to. CRC-32 can't be measured until that stage has tables of constants.
+What is left is in the machine stage: the order of blocks (question 33), which address to use, and which register a value goes to. CRC-32 is as fast as gcc's, since each byte waits for the load before it.
 
 [The race](../../bench/results/README.md) has more programs, with the machine code of each, and `scripts/race` measures them again. In the middle our code took 4 times as long as that of `gcc -O2` before the optimizer. Now it
 is less than 2, and half of the programs that compile are as fast.

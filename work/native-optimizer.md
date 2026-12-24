@@ -18,7 +18,8 @@ On the test programs, compiled code does everything that `gcc -O2` does without 
 - 64-bit divisions by a constant stay divisions (question 30).
 - Overwritten stores stay ([[bytes-level-passes]]).
 - The report doesn't name rules, or the place in the source ([[optimizer-rules-as-theorems]]).
-- CRC-32 is optimized and has no machine code, since that stage has no tables of constants.
+- Two equal loops, one after the other, don't become one (`parse_decimal`).
+- The planner keeps eight values in a loop. Inside another loop it would pay to save a register for more (`matmul`).
 - Tests on one value inside each other are the most expensive thing to optimize. `utf8_valid` needs half of the steps that a build may use.
 
 ## Decision
