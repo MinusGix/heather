@@ -162,3 +162,6 @@ theorem list_total_one<K: CommRing>(x: K): list_total([x]) ≈ x {
     rw(list_total);
     K.zero_add(x)
 }
+
+// A sum needs a commutative `+` and no product.
+theorem last_term<V: AddCommMonoid>(n: ℕ, v: ℕ → V): ∑ i < Succ(n), v(i) ≈ (∑ i < n, v(i)) + v(n) { V.refl(_) }

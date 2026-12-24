@@ -38,7 +38,7 @@ const REFUSED: &[(&str, &str)] = &[
     ("fn t<K: Semiring>(xs: List<K>) → K { ∑ i <= len(xs), xs[i] }",
         ":2:57: error: nothing here shows that this position is in range: counterexample to i < len(xs) [len(xs) = 0, i = 0]\n"),
     ("theorem t<K: Order>(n: Nat, f: Nat → K): ∑ i < n, f(i) ≈ f(0) { by ring }",
-        "`∑` needs a type with an instance of `Semiring`, and `K` has none here\n"),
+        "`∑` needs a type with an instance of `AddCommMonoid`, and `K` has none here\n"),
     ("theorem t(x: Rat): x ⊕ 3 = x { Refl() }",
         "`⊕` has no meaning on `Rat`. Give it one with an instance of `Operator::Bits`"),
     // A symbol belongs to one function, of the right shape.
