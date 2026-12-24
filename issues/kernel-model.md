@@ -28,4 +28,6 @@ Not in the model: arenas and the tables of remembered results. [[kernel-soundnes
 
 The theorem of point 2 is proved for one number function and one word function, in Heather or in Lean.
 
+For evaluation that may run forever, `CoTree::rec` and its theorems in `lib/std/codata/coitree/rec.hthr` are a base to start from.
+
 The text before the move to K1: `git show legacy-final-2026-12:issues/kernel-model.md`.

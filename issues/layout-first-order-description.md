@@ -21,6 +21,20 @@ Today that says "expected declaration after generator, found `record`". The libr
 builds the list of fields by hand from functions, gives the conversion to and from the
 record, and proves that they undo each other.
 
+By hand it is short, since each proof is `Refl()` (checked 2026-12-24, with the size 8 and the place 6 of `len`):
+
+```heather
+struct Header { magic: u32, flags: u16, len: u16 }
+fn header() → LaidFields<Header, LaidIndex<LaidIndex<Unit>>> {
+    laid(AsWritten, laid_extend(laid_extend(laid_first(Stored::u32_le()), Stored::u16_le()), Stored::u16_le()),
+        λ f => Header::mk(f.fst.fst, f.fst.snd, f.snd), λ h => Pair::mk(Pair::mk(h.magic, h.flags), h.len), λ r => Refl(), λ f => Refl())
+}
+```
+
+An array whose length is a parameter works too (`Stored::array(Stored::u64_le(), n)`). So what is missing is the
+declaration that writes this. **`laid struct Header { … }` is accepted and does nothing** ([[forms-that-are-read-and-ignored]]).
+The old one was used for 43 records, 40 of them in tests. The others were an arena, a map and the state of the compiled SHA-256. It also took a byte order for the record (`endian := BigEndian`), a codec for each field, and records inside records.
+
 ## What should happen
 
 A layout is **data**, and everything else is computed from it:

@@ -22,6 +22,7 @@ it says. Tried with the checker of 2026-12-24:
 | `pkg fn` | public |
 | `theorem t: P unfolding f { … }` | nothing is unfolded |
 | `spec fn`, `csimp theorem`, `laid struct` | the first word is ignored |
+| any other word: `nonsense fn a(n: Nat) → Nat { n }`, `nonsense(3, foo) fn …` | the same |
 
 The notation session makes each of these an error, and that is what this issue is about. A form that is
 wanted back has an issue of its own, linked above.

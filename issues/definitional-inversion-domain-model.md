@@ -28,4 +28,8 @@ It gives no normalisation, no decidable conversion and no consistency.
 
 Injectivity of function types, and that a step of computation keeps the type, are theorems in `lib/` again for K0.
 
+The plan for the move (`docs/kernel/k1-cutover-plan.md`, Tier 3) wants K1 checked in K1 "instead of carrying legacy DeLaM/W-type
+proofs". So whether this model comes back, or the effort goes into K1's own rules, is a question to Minus. It was 23 files with
+1,773 theorems.
+
 The text before the move to K1: `git show legacy-final-2026-12:issues/definitional-inversion-domain-model.md`.
