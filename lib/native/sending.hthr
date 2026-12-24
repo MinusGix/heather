@@ -3,6 +3,7 @@
 import std::core::loop;
 import std::core::result;
 import std::world::linux;
+import std::world::read;
 import std::world::text;
 import self::read;
 import self::native;
@@ -78,6 +79,21 @@ theorem File::send_all_loops<F: Send>(file: F, t: Text): File::send_all(file, t)
     }, Succ(len(t)), t, below_next(len(t)), file)
 }
 
+// # What was read
+// No bytes mean the end, and a buffer is asked for its length.
+theorem Got::tests<F>(answer: Pair<Result<Text, Error>, F>): Got::of(answer) = match answer {
+    (Ok(t), after) => if t = b"" { (Got::end, after) } else { (Got::some(t), after) },
+    (Err(why), after) => (Got::failed(why), after),
+} {
+    match answer {
+        (Ok(Nil), _) => Refl(),
+        (Ok(Cons(_, _)), _) => Refl(),
+        (Err(_), _) => Refl(),
+    }
+}
+
 register native insist_loops;
 
 register native File::send_all_loops;
+
+register native Got::tests;

@@ -1708,14 +1708,20 @@ about `main` has to hold for whatever is in it (`Standalone::Does`). `ok` tests 
 
 `heather build main.hthr` writes such a program from its source, with this proof (`crates/k1-cli/src/build/native/program.rs`). `Standalone::Made` is the theorem about the file, and [`hello`](../../lib/native/examples/hello.hthr) shows the steps in one place. *Example:* `fn main() → u8 { 42 }` ends with 42.
 
-The smallest program that reads is a `cat` with one buffer, `Pass::main` of [`Programs/Pass`](../../lib/x86/Thread/Programs/Pass.hthr). [`examples/pass`](../../lib/native/examples/pass.hthr) has it in the compiler's language, and two theorems about it:
+The smallest program that reads is a `cat` from its input to its output, [`examples/pass`](../../lib/native/examples/pass.hthr). It is an ordinary loop, and there are two theorems about it:
 
 ```heather
+fn pass<R: Read>(input: &mut R, out: &mut Output) { for piece in &mut input { let _ := File::send_all(&mut out, piece); } }
 theorem pass_right: pass_program.Does(pass_main)      // the program does what the function says
 theorem pass_on_machine(…, did: started.Did(calls, u)): started.Next(World::Planned(pass_program.plan(pass_main)), calls, u)
 ```
 
-The second says: Linux started the file, whatever the arguments, and the program has made the calls `calls` by now. Then the next thing that it does is what the function says for the answers that it got. The file has 370 bytes, and on Linux it copied 100,000 random bytes.
+The second says: Linux started the file, whatever the arguments, and the program has made the calls `calls` by now. Then the next thing that it does is what the function says for the answers that it got.
+
+*An input has a page.* The bytes that come need a place, and `StandardInput` ([`input`](../../lib/std/world/input.hthr)) has one for 4096 of them. Each `receive` fills it anew, and the piece that it gives is the first part of it, so nothing is copied. Linux gives a program memory with unknown bytes in it, and what `main` does may not depend on them.
+So `heather build` puts a function in front of `main` that fills the page with zeros and makes the `Input`. The proof shows that this gives the same for whatever was there. *Example:* `main(input, out)` becomes `started(copy_over(page, zero_page), …)`, and `copy_over(page, zero_page) = zero_page`. The zeros are a table in the file, so it has 4096 bytes more than its code.
+
+*A loop over what comes.* `for piece in &mut input { … }` is a loop over the list of all pieces that will come, and afterwards `input` is what is left. No program has that list. [`source_in_turns`](../../lib/native/forms.hthr) proves that asking for one piece at a time gives the same loop and the same input afterwards, and it is registered as a pair: `(the loop, the input afterwards) == one loop that gives both`. The reader computes both when it comes to the first.
 
 *A part of a buffer.* `read` says how many bytes came, and the next `write` sends that many. For that there are two operations, `prefix` (the first `n`) and `suffix` (all but the first `n`). They make no new buffer: the part has the number and the version of the whole one, so a store
 into the whole one makes the part old. Both are allowed only if `n` is at most the length. So `prefix` is no instruction at all, since `n` is the new length, and `suffix` is an addition and a subtraction, with a shift before them if the items are wider than a byte ([`part_of_buffer`](../../lib/native/machine/part_of_buffer.hthr)).
@@ -1726,7 +1732,7 @@ In Heather these are `take(xs, n)` and `drop(xs, n)`, with a test in front unles
 
 *A text to its end.* Linux may take a part of a text, and a signal can come first. `File::send_all` deals with both and calls itself after each. [`sending`](../../lib/native/sending.hthr) proves that it is two loops, one inside the other, and the reader reads those in its place. So it needs no stack.
 
-**What is left.** The reader makes the calls that write. It doesn't make those that read or that lend a buffer, so the code of `pass` is written by hand ([what it needs](../../issues/native-reader-calls-to-the-outside.md)). A program that calls itself is refused, because no number says how much stack is enough for it. And the code around a call moves words that could stay where they are ([measured](../../issues/native-moves-around-given-calls.md)).
+**What is left.** Files, arguments and an output with a buffer ([in this order](../../issues/executables-without-a-linker.md)). A program that calls itself is refused, because no number says how much stack is enough for it. And the code around a call moves words that could stay where they are ([measured](../../issues/native-moves-around-given-calls.md)).
 
 ### What isn't compiled yet
 

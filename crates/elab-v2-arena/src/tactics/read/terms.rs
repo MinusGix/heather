@@ -9,7 +9,7 @@ use super::*;
 const PLACES: Listed = &[
     ("native::table", &["Table::mk", "Tree::one", "Tree::node", "Items::none", "Items::more", "Table::empty", "Table::of_list", "Table::push_all"]),
     ("native::value", &["Width::w8", "Width::w16", "Width::w32", "Width::w64", "Ty", "Ty::word", "Ty::bit", "Ty::buffer", "Ty::thing", "Val", "Value", "Value::mk", "Vals", "bits"]),
-    ("native::outside", &["Lent::output", "Lent::errors"]),
+    ("native::outside", &["Lent::output", "Lent::errors", "Lent::input"]),
     ("native::scope", &["Place", "Places", "Place::mk", "Env", "no_values", "push_vals"]),
     ("native::op", &["Op::word", "Op::flag", "Op::data", "gives"]),
     ("native::code", &["In::here", "In::there", "Left", "route", "Routine::mk", "Code::jump", "Code::set", "Code::branch", "Code::block",
@@ -86,7 +86,7 @@ pub(super) enum Ty { Word(Width), Bit, Buffer(Width), Thing(Lent) }
 /// Something of the outside world that a program is lent. It takes no register, and its type
 /// says which one it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) enum Lent { Output, Errors }
+pub(super) enum Lent { Output, Errors, Input }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum Width { W8, W16, W32, W64 }
 
@@ -233,6 +233,13 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
         let zero = vec![0; self.el.module.arity(id).into()];
         let levels = self.el.a.levels.list(zero)?;
         self.put(N::Global(id, levels))
+    }
+
+    /// The types of `(x, y)` and its parts, if it is written like that.
+    pub fn pair(&self, x: Local) -> Option<[Local; 4]> {
+        let (N::Global(id, _), args) = self.el.a.head_args(x) else { return None };
+        let family = self.el.module.library("std::core::pair", "Pair")?;
+        if self.el.module.built_by(id) == Some(family) { args.try_into().ok() } else { None }
     }
 
     pub fn call(&mut self, name: &'static str, args: &[Local]) -> Result<Local> {
@@ -514,7 +521,7 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
             Ty::Bit => self.global("Ty::bit"),
             Ty::Word(w) => { let w = self.width(w)?; self.call("Ty::word", &[w]) }
             Ty::Buffer(w) => { let w = self.width(w)?; self.call("Ty::buffer", &[w]) }
-            Ty::Thing(k) => { let k = self.global(match k { Lent::Output => "Lent::output", Lent::Errors => "Lent::errors" })?; self.call("Ty::thing", &[k]) }
+            Ty::Thing(k) => { let k = self.global(match k { Lent::Output => "Lent::output", Lent::Errors => "Lent::errors", Lent::Input => "Lent::input" })?; self.call("Ty::thing", &[k]) }
         }
     }
 

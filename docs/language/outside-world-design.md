@@ -781,9 +781,9 @@ A write to a pipe that nobody reads any more ends the process with SIGPIPE. For 
 - a piece that `read` gave is gone after the next `read`, as its buffer is used again. What a program keeps of it has to be a copy;
 - until ownership is there, a check that no old value of a file is used.
 
-**An order of work that shows something early:** `out.send(b"Hello!\n")` as a whole program, then `File::send_all`, which is a loop with short writes and signals, then `run` with `greet`, then `cat`. By hand the first two and `cat` are done. The compiler does the first, and a `cat` from its input to its output ([a whole program](../native/compiler-design.md#a-whole-program)). Its theorems have the same form.
+**An order of work that shows something early:** `out.send(b"Hello!\n")` as a whole program, then `File::send_all`, which is a loop with short writes and signals, then `run` with `greet`, then `cat`. By hand the first two and `cat` are done. The compiler does the first two, and a `cat` from its input to its output ([a whole program](../native/compiler-design.md#a-whole-program)). Its theorems have the same form.
 
-**There are two programs called `cat`, and both are worth keeping for now.** The compiler's ([`examples/pass`](../../lib/native/examples/pass.hthr), 370 bytes) copies its input to its output, and shows that the way from a function in Heather to the running file is proved. [`Cat`](../../lib/x86/Thread/Programs/Cat.hthr) (824 bytes) opens files by name, tells what went wrong and has a status, but its machine code is by hand.
+**There are two programs called `cat`, and both are worth keeping for now.** The compiler's ([`examples/pass`](../../lib/native/examples/pass.hthr)) copies its input to its output, and shows that the way from a function in Heather to the running file is proved. [`Cat`](../../lib/x86/Thread/Programs/Cat.hthr) (824 bytes) opens files by name, tells what went wrong and has a status, but its machine code is by hand.
 When the compiler can make `Cat::main`, the code by hand and its proofs (`Programs/Cat/`) can go, and the program and its theorem stay. For `Pass` that is so already: only the code by hand in [`Pass`](../../lib/x86/Thread/Programs/Pass.hthr) is no longer needed.
 
 **What is left on this side:**

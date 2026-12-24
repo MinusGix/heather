@@ -18,13 +18,14 @@ reviewed: 2026-12-24
 - There is one way to load imports, on demand, and a module is elaborated once. So an error is the error of the file: [[loading-on-demand-misses-facts]]. A file with one mistake that imports all 502 modules of `lib/std`, in three orders, gives that mistake each time. Wrong arguments of `heather run` are refused before anything is compiled.
 - Small wrong files are refused, and a file with a symbol at the wrong place is proved to break the claim (`lib/native/examples/object.hthr`).
 - `fn main(out: &mut Output) → u8` becomes a program without a linker: `heather build main.hthr` writes it, `heather run main.hthr` starts it, and its proof goes from the first instruction to the exit status. A test starts one with an output that is full, and it ends with the status that `main` gives for that.
+- `fn main<R: Read>(input: &mut R, out: &mut Output)` with `for piece in &mut input { … }` becomes a program too, a small `cat`. Tests give it an empty input, a page, several pages, a slow pipe and a directory.
 
 ## Remaining
 - A file has one section, the code, with the tables of constants in front of it. There are no relocations.
 - A debugger shows the names of all routines, but no lines of the source. There are no tables for unwinding (`.eh_frame`), so it guesses who called one.
 - A called function needs `register native` in Heather first, as the reader says.
 - `heather run` takes 1.5 seconds and a build of five functions 4. Most of it is opening all modules and loading the model of x86: [[proof-loads-what-it-mentions]]. The first one of a user takes about a minute.
-- When `heather run` calls a function, the theorem ends at the system call that writes the answer. A `main` has the whole way, but no arguments, no input and no files yet: [[executables-without-a-linker]].
+- When `heather run` calls a function, the theorem ends at the system call that writes the answer. A `main` has the whole way, but no arguments and no files yet: [[executables-without-a-linker]].
 - `heather build` compiles a program in one step, so a long one may take more steps than a proof may. An object file is made routine by routine (`object/placed`).
 - Heather can't call C yet: [[c-functions-are-axioms]].
 
@@ -32,7 +33,8 @@ reviewed: 2026-12-24
 Questions 25, 26 and 29 to 31 at the end of [section 12 of the design](../docs/native/compiler-design.md#questions-about-object-files), and 27 and 28 in [representations](../docs/native/representations-design.md#questions-for-minus), each with a recommendation. The answers to 20 to 24 are there too.
 
 ## Resume
-Tables of constants in a section that nobody may run: describe it in `Elf::read` first, then add it to `Linked`.
+`examples/world/cat.hthr` as a program of its own: [[executables-without-a-linker]] lists what is missing, in order. The first is `Buffered`.
+After that, tables of constants in a section that nobody may run: describe it in `Elf::read` first, then add it to `Linked`.
 
 ## Handoff
 - `lib/native/object/`: `format` (what a file means), `write`, `linked` (what is assumed about the linker), `placed` (the routines of a file, each once, and that they are a program in memory), `exported` (the claim), `guarded` (the tests in front of the code, and the theorem), `outcome` (what the command asks the kernel). [What it rests on](../docs/trust-base.md#object-files).

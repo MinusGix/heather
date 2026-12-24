@@ -111,7 +111,7 @@ struct Reader<'e, 'a, 'b> {
     word: u32,
     to_nat: u32,
     /// The types of what a program is lent, where they are in scope.
-    lent: [(Option<u32>, Lent); 2],
+    lent: [(Option<u32>, Lent); 4],
     /// The type inside of them.
     thing: Option<u32>,
     /// `false_elim`, which is a theorem and so has no definition to open.
@@ -164,7 +164,8 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let mut t = Terms::new(el, d)?;
         let (boolean, list, word, to_nat) = (t.known("Bool")?, t.known("List")?, t.known("BitVec")?, t.known("BitVec::toNat")?);
         let no_case = t.known("false_elim")?;
-        let lent = [("Output", Lent::Output), ("Errors", Lent::Errors)].map(|(name, k)| (t.el.module.library("std::world::output", name), k));
+        let lent = [("std::world::output", "Output", Lent::Output), ("std::world::output", "Errors", Lent::Errors), ("std::world::input", "StandardInput", Lent::Input), ("native::lent", "Native::Unread", Lent::Input)]
+            .map(|(home, name, k)| (t.el.module.library(home, name), k));
         let thing = t.el.module.library("std::world::thing", "Thing");
         let mut reader = Self { t, known: HashMap::default(), log: vec![], placed: vec![], rules: HashMap::default(), natives: HashMap::default(),
             called: vec![], facts: vec![], recursion: None, choices_kept: HashMap::default(), root: None, spot: None, deep: 0, boolean, list, word, to_nat, lent, thing, no_case };
@@ -303,10 +304,13 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     /// The parts of a value that are there at run time.
     fn parts(&mut self, ty: Local, x: Local) -> Result<Vec<(Local, Ty)>> {
         if let Some(t) = self.machine(ty)? { return Ok(vec![(x, t)]) }
-        if let Some(t) = self.lent(ty)? { return Ok(vec![(self.fields(ty, x)?.unwrap()[0].0, t)]) }
         if let Some(kept) = self.kept(ty)? { return self.kept_parts(&kept, x) }
         let mut out = vec![];
-        for (x, ty) in self.fields(ty, x)?.unwrap_or_default() { out.extend(self.parts(ty, x)?); }
+        // The thing comes first, and its type doesn't say which one it is.
+        let mut lent = self.lent(ty)?;
+        for (x, ty) in self.fields(ty, x)?.unwrap_or_default() {
+            match lent.take() { Some(t) => out.push((x, t)), None => out.extend(self.parts(ty, x)?) }
+        }
         Ok(out)
     }
 
@@ -435,9 +439,14 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             // Its fields are looked up as fields of what it is held as.
             let x = self.held(key)?;
             let mut from = 0;
+            let mut lent = self.lent(ty)?;
             for (x, ty) in self.fields(ty, x)?.unwrap_or_default() {
-                let count = self.parts(ty, x)?.len();
-                if count > 0 { self.hold(x, ty, &at[from..from + count])?; }
+                // The type of the thing itself says nothing.
+                let count = if lent.take().is_some() { let key = self.key(x)?; self.note(key, Held { term: key, at: vec![at[0]] }); 1 } else {
+                    let count = self.parts(ty, x)?.len();
+                    if count > 0 { self.hold(x, ty, &at[from..from + count])?; }
+                    count
+                };
                 from += count;
             }
         }
@@ -1150,14 +1159,25 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         Ok((self.held(held.term)?, held.at))
     }
 
+    /// The thing `t`, taken out of what was lent.
+    fn thing_of(&mut self, f: &Src, t: Ty, line: &mut Line) -> Result<(Local, Vec<(usize, Ty)>)> {
+        match self.view(Exp { head: f.clone(), args: vec![] }, line)? {
+            View::Held(held) if held.at.len() == 1 && held.at[0].1 == t => Ok((self.held(held.term)?, held.at)),
+            other => { let x = self.view_term(&other)?; self.refuse(x, "what a program is lent can only come from outside") }
+        }
+    }
+
     /// A constructor with its run-time fields in scope.
     fn made(&mut self, id: u32, ls: u32, head: Local, params: Vec<Local>, fields: &[Src], line: &mut Line) -> Result<(Local, Vec<(usize, Ty)>)> {
+        let family = self.t.put(N::Global(self.t.el.module.built_by(id).unwrap(), ls))?;
+        let family = self.t.apply(family, &params)?;
+        let mut lent = self.lent(family)?;
         let (mut x, mut at, mut inputs) = (self.t.apply(head, &params)?, vec![], params);
         for f in fields {
             let rest = self.t.el.a.fields(self.t.el.module, id, ls, &inputs)?;
             let N::Pi(dom, _) = self.t.el.a.get(rest) else { return Err(err("missing field")) };
             let dom = self.t.copy(dom)?;
-            let (arg, more) = self.field_value(f, dom, line)?;
+            let (arg, more) = match lent.take() { Some(t) => self.thing_of(f, t, line)?, None => self.field_value(f, dom, line)? };
             at.extend(more);
             x = self.t.apply(x, &[arg])?;
             inputs.push(arg);

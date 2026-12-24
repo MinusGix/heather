@@ -989,13 +989,66 @@ fn a_text_is_sent_to_its_end_or_the_program_knows_why() {
     assert!(cut.code() == Some(27) && [512, 1024].contains(&there.len()) && text.starts_with(&there), "{cut} {}", there.len());
 }
 
+/// A small `cat`, with the page of the input. It ends with the number of what went wrong.
+const PASSES: &str = r#"import std::std;
+import std::world::input;
+import std::world::linux;
+import std::world::output;
+import std::world::read;
+
+fn pass<R: Read>(input: &mut R, out: &mut Output) {
+    for piece in &mut input {
+        let _ := File::send_all(&mut out, piece);
+    }
+}
+
+fn main(errors: &mut Errors, input: &mut Input<File<StandardInput>>, out: &mut Output) → u8 {
+    pass(&mut input, &mut out);
+    match input.trouble {
+        None => 0,
+        Some(why) => {
+            let _ := errors.write(b"can't read\n");
+            BitVec::resize(why.number, 8)
+        },
+    }
+}
+"#;
+
+#[test]
+fn a_program_reads_its_input_to_the_end() {
+    let at = Place::new("reads");
+    at.write("passes.hthr", PASSES);
+    at.beside(&["build", "passes.hthr", "--proof", "proof.hthr"]);
+    at.beside(&["check", "proof.hthr", "--deny-axioms"]);
+    let start = |program: &str, input: Stdio| Command::new(at.0.join(program)).stdin(input).output().unwrap();
+    // One byte, exactly a page, one more, and several pages.
+    for size in [0, 1, 4096, 4097, 50_000] {
+        let text: Vec<u8> = (0..size).map(|i: u32| (i * i % 251) as u8).collect();
+        fs::write(at.0.join("text"), &text).unwrap();
+        let out = start("passes", fs::File::open(at.0.join("text")).unwrap().into());
+        assert!(out.status.code() == Some(0) && out.stdout == text && out.stderr.is_empty(), "{size}: {}", out.status);
+    }
+    // Linux can't read a directory like a file. That is the error 21.
+    let out = start("passes", fs::File::open(&at.0).unwrap().into());
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(21), &b""[..], &b"can't read\n"[..]));
+    // Pieces come as they are written, and not when there is a whole page.
+    let slow = Command::new("sh").current_dir(&at.0).args(["-c", "(printf one; sleep 0.2; printf two) | ./passes"]).output().unwrap();
+    assert_eq!((slow.status.code(), &*slow.stdout), (Some(0), &b"onetwo"[..]));
+    // Any `R: Read` will do, and nothing else is needed.
+    at.write("lines.hthr", "import std::std;\nimport std::word;\nimport std::world::read;\n\nfn main<R: Read>(input: &mut R) → u8 {\n    let mut n: u64 := 0;\n    for piece in &mut input { for b in piece { if b = 10 { n := n + 1; } } }\n    BitVec::resize(n, 8)\n}\n");
+    at.beside(&["build", "lines.hthr"]);
+    fs::write(at.0.join("text"), "a line\n".repeat(1234)).unwrap();
+    assert_eq!(start("lines", fs::File::open(at.0.join("text")).unwrap().into()).status.code(), Some(1234 % 256));
+}
+
 #[test]
 fn a_main_that_no_program_can_start_is_refused_with_the_reason() {
     let at = Place::new("mains");
     let again = "fn again(out: &mut Output, n: u64) → Unit decreases n.toNat() { if n = 0 { () } else { let _ := out.send(b\".\"); again(&mut out, n - 1) } }\nfn again_native → Native(again) { by read }\nregister native again_native;\n";
     for (before, main, args, why) in [
-        ("", "fn main(n: u64) {}", &[][..], "a program has nothing to pass for `n: u64`. It can lend `out: &mut Output` and `errors: &mut Errors`"),
+        ("", "fn main(n: u64) {}", &[][..], "a program has nothing to pass for `n: u64`. It can lend `input: &mut Input<File<StandardInput>>`, `out: &mut Output` and `errors: &mut Errors`"),
         ("", "fn main(a: &mut Output, b: &mut Output) { let _ := a.send(b\"a\"); }", &[], "it takes `&mut Output` twice"),
+        ("import std::world::read;\n", "fn main<R: Read>(a: &mut R, b: &mut R) { let _ := a.next(); }", &[], "it takes `&mut Input<File<StandardInput>>` twice"),
         ("", "fn main() → u64 { 42 }", &[], "it returns `u64`, and a program can only return its exit status, a `u8`"),
         (again, "fn main(out: &mut Output) { again(&mut out, 5) }", &[], "it calls itself, or a function that it calls does. So no number says how much stack is enough"),
         ("", "fn other(n: u64) → u64 { n }", &[], "f.hthr has no `fn main`"),
