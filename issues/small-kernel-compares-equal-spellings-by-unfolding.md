@@ -30,3 +30,7 @@ Related: [[small-kernel-repeats-shared-terms]].
 ## Log
 
 - 2026-12-24: found while `*` on `ℕ` became one product.
+- 2026-12-24: two proofs of the heap are lost to the small kernel by this, since `*` computes: `second_part` in `lib/std/memory/heap/same.hthr` and `three` in
+  `examples.hthr`. With 5 million steps they don't finish, and before they did. The limit in `crates/k1-cli/tests/library.rs` went from 695 to 697. Each part of `second_part` finishes
+  alone. All of them together in one `∃ … ∧ … ∧ …` have more than 32 nodes, and `64 * w` in it is then unfolded. `three` compares `512 * (3: u64).toNat()`, and I didn't find
+  out more about it. When this is repaired, the limit should go back to 695 or lower.
