@@ -1,6 +1,6 @@
 ---
 title: The small kernel evaluates a term in order to compare it with itself
-status: open
+status: closed
 labels: [kernel,performance]
 area: kernel
 milestone: [none]
@@ -30,106 +30,13 @@ Measured on master 888c01e0d with `claude/next` of 24 December, all of `the_rest
 | with the exception of [question 101](../docs/questions.md) alone | 722 | 249 | 700 | 209 s |
 | with both, and the next section | 439 | 120 | 674 | 100 s |
 
-Three proofs finish today and don't with the change: `Nat::hash_eq`, `Utf8::decode_chars_eq` and `Utf8::decode_chars#agrees`. I haven't looked why.
+Three proofs finish without the change and not with it: `Nat::hash_eq`, `Utf8::decode_chars_eq` and `Utf8::decode_chars#agrees`. They aren't harder than before. When a *definition* doesn't
+finish, `heather replay` goes on with it as an axiom, so nothing after it can open it. That is so for `Nat::hash#step` and `Utf8::decode_char` without the change, and the three proofs compared them unopened. With
+the change the two definitions finish and are opened. With every definition opened, the three don't finish in 100 million steps, neither with the change nor without it.
 
-**Tests with the change.** Of the tests of `heather-k1`, `heather-k1-corpus` and `heather-k1-omega`, 112 pass and one fails, `growth`, because it got better:
+## Is it right?
 
-- No case of `growth.tsv` costs the small kernel more than before. `rw inside a sum` and `signs in a sum` take a fifth or a sixth, `ground, calls` and `statements in a loop` a quarter or a fifth.
-- `omega` now takes 3.2 times the steps for twice the size, so the test asks to take [[small-kernel-repeats-shared-terms]] out of that line.
-- `signs of quotients` took all of the 10 million steps at each size, so nobody saw how it grows. Now it finishes with 2.4 million, and twice the size takes 6.2 times the steps. The test allows 4.5.
-
-All six tests of `library.rs` pass, with the limits as they are.
-
-<details><summary>The whole change</summary>
-
-```diff
---- a/crates/k1/src/check.rs
-+++ b/crates/k1/src/check.rs
-@@ -224,7 +224,7 @@ impl Checker<'_> {
-     }
-     fn equal_inner(&mut self, a: &Expr, b: &Expr, ty: &Expr) -> Result<bool> {
-         self.f.charge(1 + a.bulk() + b.bulk())?;
--        if same_atom(a, b) {
-+        if self.same(a, b)? {
-             return Ok(true);
-         }
-         let ty = self.whnf(ty)?;
-@@ -283,38 +283,33 @@ impl Checker<'_> {
-         let u = self.infer(b)?;
-         Ok(self.types(&t, &u)? && self.equal(a, b, &t)?)
-     }
--    // Hashes only reject. Confirm small argument trees exactly before
--    // re-inferring them on dependent neutral spines. Limit speculative
--    // work even for shared DAGs and fall back to ordinary conversion.
--    fn same_argument(&mut self, a: &Expr, b: &Expr) -> Result<bool> {
-+    /// Whether both are written the same. Then they are equal, and evaluating
-+    /// them would do the same work twice, if it ends at all. A no means nothing.
-+    /// Hashes only reject. Shared parts are walked again each time, so there
-+    /// is a limit.
-+    fn same(&mut self, a: &Expr, b: &Expr) -> Result<bool> {
-+        if a.structural_hash() != b.structural_hash() { return Ok(false); }
-         let mut todo = vec![(a, b)];
--        for _ in 0..32 {
--            let Some((x, y)) = todo.pop() else {
--                return Ok(true);
--            };
-+        for _ in 0..4096 {
-+            let Some((x, y)) = todo.pop() else { return Ok(true) };
-             self.f.charge(1 + x.bulk() + y.bulk())?;
--            if same_atom(x, y) {
--                continue;
--            }
-+            if same_atom(x, y) { continue; }
-             match (&**x, &**y) {
--                (App(f, x), App(g, y)) | (Lam(f, x), Lam(g, y)) | (Pi(f, x), Pi(g, y)) => {
--                    todo.extend([(f, g), (x, y)])
--                }
-+                (App(a, b), App(c, d)) | (Lam(a, b), Lam(c, d)) | (Pi(a, b), Pi(c, d)) | (Sigma(a, b), Sigma(c, d))
-+                | (Refl(a, b), Refl(c, d)) | (ElimEmpty(a, b), ElimEmpty(c, d)) | (MkSquash(a, b), MkSquash(c, d)) => todo.extend([(a, c), (b, d)]),
-+                (Succ(a), Succ(b)) | (Fst(a), Fst(b)) | (Snd(a), Snd(b)) | (Squash(a), Squash(b)) => todo.push((a, b)),
-+                (Pair(a, b, c), Pair(d, e, f)) | (Id(a, b, c), Id(d, e, f)) | (J(a, b, c), J(d, e, f))
-+                | (SEq(a, b, c), SEq(d, e, f)) | (ElimSquash(a, b, c), ElimSquash(d, e, f)) => todo.extend([(a, d), (b, e), (c, f)]),
-+                (ElimNat(a, b, c, d), ElimNat(e, f, g, h)) => todo.extend([(a, e), (b, f), (c, g), (d, h)]),
-+                (Sort(l), Sort(r)) | (Unit(l), Unit(r)) | (Triv(l), Triv(r)) | (Empty(l), Empty(r)) if l == r => {}
-                 (Const(i, l), Const(j, r)) if i == j && l == r => {}
-                 _ => return Ok(false),
-             }
-         }
-         Ok(todo.is_empty())
-     }
--    /// Ends of an identity type, whose type is known. Like arguments, equal
--    /// spellings need no evaluation.
--    fn end(&mut self, a: &Expr, b: &Expr, ty: &Expr) -> Result<bool> {
--        Ok(a.structural_hash() == b.structural_hash() && self.same_argument(a, b)? || self.equal(a, b, ty)?)
--    }
-     fn term(&mut self, a: &Expr, b: &Expr) -> Result<bool> {
--        if a.structural_hash() == b.structural_hash() && self.same_argument(a, b)? {
--            return Ok(true);
--        }
-+        if self.same(a, b)? { return Ok(true); }
-         let t = self.infer(a)?;
-         self.equal(a, b, &t)
-     }
-@@ -330,6 +325,7 @@ impl Checker<'_> {
-     fn rigid_inner(&mut self, a: &Expr, b: &Expr) -> Result<bool> {
-         // Computed successors can greatly outnumber the input syntax.
-         // Charge each predecessor comparison without nesting Rust calls.
-+        if self.same(a, b)? { return Ok(true); }
-         let (mut left, mut right) = (a.clone(), b.clone());
-         let (x, y) = loop {
-             self.f.charge(1 + left.bulk() + right.bulk())?;
-@@ -386,7 +382,7 @@ impl Checker<'_> {
-             (Fst(a), Fst(b)) | (Snd(a), Snd(b)) => self.rigid(a, b)?,
-             (Squash(a), Squash(b)) => self.types(a, b)?,
-             (Id(t, a, b), Id(u, c, d)) | (SEq(t, a, b), SEq(u, c, d)) => {
--                self.types(t, u)? && self.end(a, c, t)? && self.end(b, d, t)?
-+                self.types(t, u)? && self.equal(a, c, t)? && self.equal(b, d, t)?
-             }
-             (Refl(t, a), Refl(u, b)) => self.types(t, u)? && self.equal(a, b, t)?,
-             (ElimEmpty(m, _), ElimEmpty(n, _)) | (ElimSEmpty(m, _), ElimSEmpty(n, _)) => {
-```
-
-</details>
+Yes, as far as I could find out. What I read and tried is in the log, and the tests are in `crates/k1/src/tests.rs`. [Trust in Heather](../docs/trust-base.md#the-shortcut-in-the-small-kernel) says what one has to trust.
 
 ## Three examples
 
@@ -150,23 +57,16 @@ A larger one is `State::take` in [state.hthr](../lib/std/memory/heap/state.hthr)
 
 ## What is left then
 
-Of the 191 in the heap and its table, some 70 go away if two calls are compared like this, before either is evaluated:
-
-- The same function on both sides: compare the arguments first. That is the exception of question 101.
-- Otherwise unfold only one side, the function that was defined later. Its definition may use the other one, and then both sides start with the same name. An example is `pattern_at(a, b, c)` against its own body.
-  Today both sides are evaluated to the end.
-
-This is about the order of work, too, and a yes still comes from the ordinary rules. My version has 50 lines more, and I'd wait with it until the first change is in.
-
-Most of the 120 that are left even then compute with numbers in words, which is a shape of its own: [[small-kernel-doubles-its-work-with-each-bit]].
-
-## Done when
-
-`in_page` and `in_memory` stand in [shifts.hthr](../crates/k1-cli/tests/shifts.hthr) and finish in 200 thousand steps, and the list in [unfinished](../crates/k1-cli/tests/unfinished/README.md) is written again, which takes out what finishes then.
-
-The kernels belong to the kernel review ([parallel-work.md](../docs/infrastructure/parallel-work.md)), so the change isn't in any branch. Related: [[small-kernel-compares-equal-spellings-by-unfolding]] has two of the three
-gaps, [[small-kernel-opens-structures-first]] is the same for structures.
+[[small-kernel-evaluates-calls-before-it-compares-them]], and numbers in words: [[small-kernel-doubles-its-work-with-each-bit]]. [[small-kernel-opens-structures-first]] is the same for structures.
 
 ## Log
 
 - 2026-12-24: First written about `Succ` alone. One line for it takes the unfinished ones in `std/memory` and what it imports from 471 to 372. Looking at types too: 356. All kinds of terms: 342. 4096 nodes in place of 32: 208.
+- 2026-12-24: Review by the kernel session.
+  - Read: `equal`, `term` and `rigid` only get two terms that were typed before, in the one context that the checker has at that moment, with the same universes. So the same text is the same term with the same type.
+  - 600,000 damaged declarations of `std`, each with one part changed, by both kernels: no contradiction. The change accepts 27 that the kernel without it doesn't finish in 200 thousand steps. It accepts 26 of them with more steps, and the fast kernel and the checker in Lean accept the last one.
+  - Every single mistake that I made on purpose in `same` (21 of them, such as leaving out the third part of an equation) fails one of the new tests. The tests that `crates/k1` had before notice 3 of the 21.
+  - Two numbers with the same hash take 5 seconds to find. So the hash doesn't protect from a mistake in the comparison.
+  - On `claude/next` e05823856, the list in [unfinished](../crates/k1-cli/tests/unfinished/README.md) goes from 1158 names to 611 for `std`, and from 31 to 14 for `cost`. The three from above are the only new ones.
+  - The growth test: `omega` no longer grows too fast. `signs of quotients` had reached the limit of 10 million steps, which hid that twice the size takes 6 times the steps. It takes 2.4 million now.
+  - Of the 84 declarations of `std` that neither this kernel nor the checker in Lean finishes, 83 are left at 20 million steps, with the change and without it, if every definition is opened. They compute.

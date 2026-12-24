@@ -1294,6 +1294,154 @@ fn equal_spellings_with_universes_are_not_evaluated() {
     assert_eq!(env.def_eq(0, &at(z()), &at(L::constant(1)), 200), Err(Error::Fuel));
 }
 
+/// Two numbers that give a node of this kind the same hash, where the number is
+/// what it starts with. Such a pair takes a few seconds to find, so whoever
+/// writes a false proof can have one.
+fn collision(kind: Node) -> (u64, u64) {
+    let mut h = crate::hash::Fixed::default();
+    std::hash::Hash::hash(&std::mem::discriminant(&kind), &mut h);
+    let s = std::hash::Hasher::finish(&h) ^ 0x2d35_8dcc_aa6c_78a5;
+    (s ^ 0x6c36_1271_f6cc_ee7c, s ^ 0x4aae_7ae8_d866_38a2)
+}
+
+/// Equal hashes decide nothing. Every kind of term is compared part by part,
+/// each part with its own counterpart. Here all hashes are the same.
+#[test]
+fn terms_with_equal_hashes_are_told_apart() {
+    let expr = |node: Node| Expr::forged(node, 0);
+    let one: [fn(Expr) -> Node; 5] = [Fst, Snd, Squash, UnsquashEmpty, Succ];
+    let two: [fn(Expr, Expr) -> Node; 9] = [Pi, Lam, Sigma, App, Refl, SRefl, MkSquash, ElimEmpty, ElimSEmpty];
+    let three: [fn(Expr, Expr, Expr) -> Node; 5] = [Pair, Id, SEq, J, ElimSquash];
+    // Each place of each kind holds one of two terms.
+    let pick = |bits: usize, i: usize| lit((bits >> i & 1) as u64);
+    let mut terms = vec![];
+    for f in one { terms.extend((0..2).map(|k| expr(f(pick(k, 0))))) }
+    for f in two { terms.extend((0..4).map(|k| expr(f(pick(k, 0), pick(k, 1))))) }
+    for f in three { terms.extend((0..8).map(|k| expr(f(pick(k, 0), pick(k, 1), pick(k, 2))))) }
+    terms.extend((0..16).map(|k| expr(ElimNat(pick(k, 0), pick(k, 1), pick(k, 2), pick(k, 3)))));
+    let levels = [z(), L::constant(1), L::param(0), L::param(1), L::param(0).succ().unwrap()];
+    for l in &levels {
+        terms.extend([Sort, Unit, Triv, Empty, SEmpty].map(|f| expr(f(l.clone()))));
+        for r in &levels { terms.extend((0..2).map(|i| expr(Const(i, vec![l.clone(), r.clone()])))) }
+        terms.extend((0..2).map(|i| expr(Const(i, vec![l.clone()]))));
+    }
+    terms.extend([Var(0), Var(1), Nat, Zero, NatLit(1), NatBig(vec![0, 1]), NatBig(vec![1, 1])].map(expr));
+    let env = Env::default();
+    let same = |x: &Expr, y: &Expr| env.checker(9, GAS).same(x, y).unwrap();
+    for (i, x) in terms.iter().enumerate() {
+        for (j, y) in terms.iter().enumerate() {
+            if i == j { continue }
+            assert!(!same(x, y), "{x:?} and {y:?}");
+            // As a part of another term, too.
+            assert!(!same(&expr(App(nat(), x.clone())), &expr(App(nat(), y.clone()))), "{x:?} and {y:?}");
+        }
+    }
+}
+
+/// Terms with more parts than the kernel looks at are not taken for equal,
+/// wherever they differ.
+#[test]
+fn a_long_term_is_not_cut_short() {
+    let (m, n) = collision(NatLit(0));
+    let env = Env::default();
+    let grow: [fn(Expr) -> Expr; 3] = [|e| App(e, Zero.expr()).expr(), |e| App(Zero.expr(), e).expr(), |e| Succ(e).expr()];
+    for f in grow {
+        let long = |k: u64, size: usize| (0..size).fold(lit(k), |e, _| f(e));
+        for size in [10, 1000, 2047, 2048, 2049, 4094, 4095, 4096, 4097, 9000] {
+            let mut c = env.checker(0, GAS);
+            assert_eq!(long(m, size).structural_hash(), long(n, size).structural_hash());
+            assert_eq!(c.same(&long(m, size), &long(n, size)), Ok(false), "{size}");
+            // A yes may be missed there. A no costs no more than the limit.
+            if size < 2000 { assert_eq!(c.same(&long(m, size), &long(m, size)), Ok(true)) }
+            assert!(c.f.remaining() >= GAS - 2 * 4096);
+        }
+    }
+}
+
+/// Statements about two numbers that are true if the numbers are equal, in each
+/// place where the kernel compares. Two numbers with the same hash prove none.
+#[test]
+fn equal_hashes_prove_nothing_false() {
+    let mut env = Env::default();
+    add(&mut env, axiom(pi(nat(), ty()))); // 0: P
+    let p = |n: u64| con(0).app(lit(n));
+    let equation = |t: Expr, x: Expr, y: Expr| def(Id(t.clone(), x.clone(), y).expr(), Refl(t, x).expr());
+    let into = |x: Expr, y: Expr| def(pi(x.clone(), y), lam(x, var(0)));
+    let pair = |m: u64, n: u64| Pair(Sigma(nat(), nat()).expr(), lit(m), lit(n)).expr();
+    let sort = |n: u64| Sort(L::constant(n)).expr();
+    type Claim<'a> = &'a dyn Fn(u64, u64) -> Decl;
+    let claims: [(Node, Claim); 9] = [
+        (NatLit(0), &|m, n| equation(nat(), lit(m), lit(n))),
+        (NatLit(0), &|m, n| equation(nat(), succ(lit(m)), succ(lit(n)))),
+        (NatLit(0), &|m, n| equation(Sigma(nat(), nat()).expr(), pair(m, n), pair(n, m))),
+        (NatLit(0), &|m, n| equation(ty(), Id(nat(), lit(m), lit(m)).expr(), Id(nat(), lit(m), lit(n)).expr())),
+        (NatLit(0), &|m, n| equation(pi(nat(), nat()), lam(nat(), lit(m)), lam(nat(), lit(n)))),
+        (NatLit(0), &|m, n| into(p(m), p(n))),
+        (NatLit(0), &|m, n| into(Squash(p(m)).expr(), Squash(p(n)).expr())),
+        (NatLit(0), &|m, n| into(pi(p(m), nat()), pi(p(n), nat()))),
+        (Sort(z()), &|m, n| into(sort(m), sort(n))),
+    ];
+    for (i, (kind, claim)) in claims.into_iter().enumerate() {
+        let node = if matches!(kind, Sort(_)) { sort } else { lit };
+        let (m, n) = collision(kind);
+        assert!(m != n && node(m).structural_hash() == node(n).structural_hash());
+        assert!(env.check_decl(&claim(m, m), GAS).is_ok(), "{i}");
+        assert_eq!(env.check_decl(&claim(m, n), GAS).err(), Some(Error::Mismatch), "{i}");
+    }
+}
+
+/// Equal spellings are equal only where they mean the same: the same variables,
+/// and universes. And a term is typed before it is compared.
+#[test]
+fn equal_spellings_need_the_same_variables_and_types() {
+    let mut env = Env::default();
+    add(&mut env, axiom(pi(nat(), ty()))); // 0: P
+    let p = |i: usize| con(0).app(var(i));
+    // `λ x y (h: P x). h : ∀ x y, P x → P y`. Both types are `P` of a variable.
+    let ty_of = |i, j| pi(nat(), pi(nat(), pi(p(i), p(j))));
+    let proof = |i| lam(nat(), lam(nat(), lam(p(i), var(0))));
+    assert!(env.check_decl(&def(ty_of(1, 2), proof(1)), GAS).is_ok());
+    assert_eq!(env.check_decl(&def(ty_of(1, 1), proof(1)), GAS).err(), Some(Error::Mismatch));
+    // `h: P x` under one more binder is written `P (var 1)`, which is another `x` there.
+    let bad = pi(nat(), pi(p(0), pi(nat(), p(0))));
+    assert_eq!(env.check_decl(&def(bad, lam(nat(), lam(p(0), lam(nat(), var(1))))), GAS).err(), Some(Error::Mismatch));
+    // Not typed, but the same on both sides.
+    let wrong = nat().app(zero());
+    assert!(env.check_decl(&def(Id(nat(), wrong.clone(), wrong.clone()).expr(), Refl(nat(), wrong).expr()), GAS).is_err());
+    // `Unit.{0}` and `Unit.{1}` are different types, also below a pair.
+    let units = |l| Sigma(nat(), Unit(L::constant(l)).expr()).expr();
+    let empty = |l| Sigma(nat(), Empty(L::constant(l)).expr()).expr();
+    let at = |t: Expr, u: Expr| def(pi(t.clone(), u), lam(t, var(0)));
+    for f in [units as fn(u64) -> Expr, empty] {
+        assert!(env.check_decl(&at(f(1), f(1)), GAS).is_ok());
+        assert_eq!(env.check_decl(&at(f(0), f(1)), GAS).err(), Some(Error::Mismatch));
+    }
+}
+
+/// Every kind of term is found to be the same as a copy of itself, without
+/// evaluating the count to 100,000 in it.
+#[test]
+fn a_term_is_compared_with_itself_without_evaluating_it() {
+    let mut env = Env::default();
+    let count = lam(nat(), ElimNat(lam(nat(), nat()), zero(), lam(nat(), lam(nat(), succ(var(0)))), var(0)).expr());
+    add(&mut env, def(pi(nat(), nat()), count));
+    add(&mut env, axiom(pi(nat(), ty())));
+    let slow = |more: u64| con(0).app(lit(100_000 + more));
+    let family = |x: Expr| con(1).app(x);
+    let terms: Vec<Box<dyn Fn(u64) -> Expr>> = vec![
+        Box::new(|k| succ(slow(k))),
+        Box::new(|k| family(succ(succ(slow(k))))),
+        Box::new(|k| Pair(Sigma(nat(), nat()).expr(), slow(k), zero()).expr()),
+        Box::new(|k| Id(nat(), succ(slow(k)), zero()).expr()),
+        Box::new(|k| Squash(family(succ(slow(k)))).expr()),
+        Box::new(|k| Sigma(nat(), family(succ(slow(k)))).expr()),
+        Box::new(|k| ElimNat(lam(nat(), nat()), succ(slow(k)), lam(nat(), lam(nat(), var(0))), zero()).expr()),
+    ];
+    for t in &terms { assert_eq!(env.def_eq(0, &t(0), &t(0), 300), Ok(true), "{:?}", t(0)) }
+    // Where they differ, it has to count.
+    for t in &terms[..4] { assert_eq!(env.def_eq(0, &t(0), &t(1), 300), Err(Error::Fuel)) }
+}
+
 /// A step that reads or copies a large number or level pays by its size. A
 /// file of 2 MB with one number could otherwise keep a replay busy for hours.
 #[test]

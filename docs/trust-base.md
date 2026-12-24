@@ -47,7 +47,7 @@ matter for point 3.
 | Purpose | small and easy to audit | fast |
 | Size, without tests and command-line tools | 2,366 lines of Rust | 5,827 lines of Rust |
 | Used by | `heather replay` | `heather check`, `heather replay --arena` |
-| Shortcuts | none | [listed below](#shortcuts-in-the-fast-kernel) |
+| Shortcuts | [one](#the-shortcut-in-the-small-kernel) | [listed below](#shortcuts-in-the-fast-kernel) |
 
 Neither uses `unsafe` Rust or any outside library.
 
@@ -222,6 +222,19 @@ what you trust, and every one belongs in this table.
    [proof of `False`](../issues/fold-probe-nested-probe-variable-collision.md).
 4. It goes in this table in the same change, with a test that tries to misuse it.
 5. The small kernel doesn't get it.
+
+### The shortcut in the small kernel
+
+Two terms that are written the same are equal. The small kernel says so without
+evaluating them. The rule behind it is that a term is equal to itself. It needs no
+type and no other rule, and the kernel only compares what it has already typed in
+one context, so the same text means the same there.
+
+It is the function `same` in `crates/k1/src/check.rs`, about 20 lines. If it took two different
+terms for the same, the kernel would accept a false proof, so you do trust it. A
+"no" decides nothing. The hashes in it are there for speed: two numbers with the same
+hash can be found in a few seconds, so equal hashes never decide either. The tests in
+`crates/k1/src/tests.rs` give every kind of term the same hash and change one part at a time.
 
 ### How fast arithmetic is checked
 
