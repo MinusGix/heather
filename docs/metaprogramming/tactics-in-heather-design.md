@@ -484,7 +484,7 @@ Each step is useful if the next one never comes.
 | 3 | **`by name` for a theorem,** where the unknowns are collected and not listed: `monoid(letters xs: List<M>, …)` | `by monoid` | reader, instance search |
 | 4 | **A fast reader,** that also goes under binders and [through `→`](../../issues/instances-for-function-types.md) | `by sets`, sums | instance search |
 | 5 | **What is left becomes goals:** an argument `rest: Each(…)` is evaluated and then shown as goals. The facts in scope are read too | `by sets { … }` for the rest | goals |
-| 6 | **`Described` for each type,** written by the elaborator. `decidable_eq` and `ext` move from Rust to the library. Today [`--deny-axioms` refuses both](../../issues/generate-counts-as-an-axiom.md) | generators without generated code | `crates/k1-derive` |
+| 6 | **`Described` for each type,** written by the elaborator. `decidable_eq` and `ext` move from Rust to the library. | generators without generated code | `crates/k1-derive` |
 | 7 | **`Ask<P>`** with patterns and quotations, when a tactic needs it | tactics for any goal | the requests of today are replaced |
 | 8 | **Compiled finders** | large problems | needs trees in the compiler |
 

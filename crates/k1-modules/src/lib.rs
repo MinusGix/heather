@@ -48,10 +48,12 @@ pub struct Declared {
 impl Declared {
     fn of(ast: &s::Ast<'_>) -> Self {
         let mut found = Self::default();
-        for decl in &ast.decls {
+        for (i, decl) in ast.decls.iter().enumerate() {
             match &decl.kind.item {
                 Item::Import(_) | Item::Namespace(..) | Item::Mutual(_) | Item::Register(..)
                 | Item::LinkedDesignation(..) => continue,
+                // `generate ext(P);` has the syntax of an axiom. The kernel checks what it makes.
+                Item::Axiom(..) if !matches!(derive_wire::request(ast, s::DeclId(i as u32)), Ok(None)) => {}
                 Item::Axiom(h, _) => found.axioms.push(ast[h.name.kind].to_owned()),
                 _ => {}
             }
@@ -902,7 +904,7 @@ fn canonical_hash(slots: &[Symbol],
 
 /// Part of every key in the cache. It changes when the elaborator may
 /// produce something else for the same text.
-const KEY: &[u8] = b"K1DB/modules12/division-6";
+const KEY: &[u8] = b"K1DB/modules15/generate-assumes-nothing";
 
 /// The files of a project. Each is parsed when it is first needed.
 struct Project<'a>(BTreeMap<String, File<'a>>);
