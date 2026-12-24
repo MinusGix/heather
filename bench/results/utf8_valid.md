@@ -1,7 +1,7 @@
 # utf8_valid: many tests in a row
 
-2026-12-24 14:16 UTC, commit 53cc62933  
-Intel(R) Xeon(R) Processor @ 2.80GHz, family 6 model 85, 4 processors  
+2026-12-24 16:25 UTC, commit f5219e863 with changes  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 One loop that asks first whether a byte is a letter by itself, as gcc does. What is left for a letter is a second jump: it goes to the test at the end of the round, and that goes back. With a copy of this test in its place, made by hand, it is 2.0 cycles in the first cache. **This was written for older machine code, with 8.64 instructions.**
@@ -10,11 +10,11 @@ Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 1.69 (2.73) | 1.15 (1.30) | 1.30 (1.31) | 1.36 (1.40) |
-| 524,288 | 5.22 (5.87) | 4.44 (5.07) | 5.30 (5.38) | 4.08 (5.37) |
-| 16,777,216 | 5.58 (5.90) | 5.41 (5.94) | 5.59 (5.67) | 5.22 (5.70) |
+| 16,384 | 1.67 (2.13) | 1.33 (1.57) | 1.27 (2.20) | 1.29 (1.56) |
+| 524,288 | 4.92 (5.73) | 4.92 (5.22) | 5.21 (5.82) | 4.84 (5.12) |
+| 16,777,216 | 5.82 (6.74) | 5.34 (5.73) | 5.57 (6.36) | 5.33 (5.59) |
 | instructions | 7.77 | 6.74 | 6.74 | 7.25 |
-| bytes of code | 982 | 303 | 303 | 244 |
+| bytes of code | 972 | 303 | 303 | 244 |
 
 ## Heather
 
@@ -214,9 +214,8 @@ L13:
           jb L2
           jmp L27
 L14:
-          mov eax,0x9f
           mov ecx,0x0
-          cmp al,r8b
+          cmp r10b,r8b
           setb cl
           mov rax,rdx
           cmp rax,rdx
@@ -298,9 +297,8 @@ L21:
           jb L2
           jmp L27
 L22:
-          mov eax,0x8f
           mov ecx,0x0
-          cmp al,r8b
+          cmp r10b,r8b
           setb cl
           mov rax,rdx
           cmp rax,rdx
@@ -345,7 +343,7 @@ a call starts here:
        ·  cmp eax,0x0
        ·  jne L1
           ud2
-          cs nop WORD PTR [rax+rax*1+0x0]
+          nop DWORD PTR [rax+0x0]
 ```
 
 `instructions` in bench/programs.toml is 7.77 for this machine code.

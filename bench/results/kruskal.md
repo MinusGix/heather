@@ -1,7 +1,7 @@
 # kruskal: a whole algorithm: a sort, a union-find, and a buffer that nobody gets back
 
-2026-12-24 14:16 UTC, commit 53cc62933  
-Intel(R) Xeon(R) Processor @ 2.80GHz, family 6 model 85, 4 processors  
+2026-12-24 16:25 UTC, commit f5219e863 with changes  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 As fast as gcc within the noise, with 140 instructions more for a road. The heap has the most, 197 of the 350, and tests `2 * i + 1 < m` in three parts, as in heapsort. The walks to the root have 71, with two tests for places and one that ends the walk, which C does without. 30 of the 64 in the loop save words around its two calls. The first form is a list of roads, which the reader can't take yet, and gives back three words, and C can receive two.
@@ -10,9 +10,9 @@ Cycles for one road: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 1,024 | 254.48 (256.32) | 218.86 (284.80) | 218.66 (290.34) | 176.85 (220.47) |
-| 32,768 | 383.77 (393.02) | 341.37 (457.70) | 332.45 (482.32) | 307.34 (392.96) |
-| 1,048,576 | 763.41 (1145.32) | 710.84 (973.99) | 889.50 (1122.03) | 678.56 (868.88) |
+| 1,024 | 242.99 (261.31) | 224.40 (226.67) | 219.45 (271.76) | 203.47 (211.54) |
+| 32,768 | 369.42 (371.39) | 343.19 (348.97) | 347.87 (428.25) | 312.93 (394.66) |
+| 1,048,576 | 1018.47 (1089.40) | 787.14 (974.25) | 771.32 (987.60) | 774.92 (1148.13) |
 | instructions | 350.11 | 210.73 | 196.91 | 186.11 |
 | bytes of code | 3067 | 415 | 1166 | 911 |
 

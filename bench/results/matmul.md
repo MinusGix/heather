@@ -1,7 +1,7 @@
 # matmul: three loops, and places that are computed from two counters
 
-2026-12-24 14:16 UTC, commit 53cc62933  
-Intel(R) Xeon(R) Processor @ 2.80GHz, family 6 model 85, 4 processors  
+2026-12-24 16:25 UTC, commit f5219e863 with changes  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 All three loops are ours. The place in the column is stepped, and the place in the row is added up again in each round, since the loop keeps its counter: ten instructions for a product. gcc and Rust use vectors here even with -O2 and -O, since they know that there are 32 rounds.
@@ -10,9 +10,9 @@ Cycles for one product: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 1,024 | 1.99 (2.14) | 0.80 (0.80) | 0.26 (0.26) | 0.69 (0.69) |
+| 1,024 | 1.59 (1.94) | 0.76 (0.89) | 0.31 (0.31) | 0.66 (0.69) |
 | instructions | 10.35 | 4.08 | 0.92 | 2.53 |
-| bytes of code | 590 | 151 | 131 | 2189 |
+| bytes of code | 580 | 151 | 131 | 2189 |
 
 ## Heather, `matmul_32` is measured
 
@@ -69,53 +69,53 @@ void matmul_32(uint32_t *restrict to, const uint32_t *a, const uint32_t *b) {
 In front of each instruction is how often it runs for one product. A dot stands for a few times in all, and nothing for never.
 
 ```
-Heather                                     gcc -O2
-L1:                                                ·  push rbp
-       ·  sub rsp,0x20                             ·  mov r10,rdx
-       ·  mov eax,0x0                              ·  xor r11d,r11d
-       ·  mov QWORD PTR [rsp],r12                  ·  lea rbp,[rdx+0x1000]
-       ·  mov QWORD PTR [rsp+0x8],r13              ·  push rbx
-       ·  mov QWORD PTR [rsp+0x10],r14             ·  mov rbx,rsi
-       ·  mov QWORD PTR [rsp+0x18],r15             ·  mov rsi,rdi
-       ·  cmp rax,0x20                      L1:
-       ·  jae L7                                   ·  mov rdi,r10
-L2:                                                ·  mov rcx,rbp
-       ·  mov rcx,rax                              ·  lea r9,[rbx+r11*4]
-       ·  shl rcx,0x5                              ·  lea r8,[rsi+0x80]
-       ·  mov r9d,0x0                       L2:
-       ·  cmp r9,0x20                           0.01  mov rdx,r9
-       ·  jae L6                                0.01  mov rax,rdi
-L3:                                             0.01  pxor xmm3,xmm3
-    0.03  mov r10d,0x0                      L3:
-    0.03  mov r11d,0x0                          0.25  movd xmm4,DWORD PTR [rdx]
-    0.03  mov r12,r9                            0.25  movdqu xmm1,XMMWORD PTR [rax]
-    0.03  cmp r10,0x20                          0.25  sub rax,0xffffffffffffff80
-    0.03  jae L5                                0.25  add rdx,0x4
-L4:                                             0.25  movdqu xmm0,XMMWORD PTR [rax-0x80]
-    1.00  mov r13,rcx                           0.25  pshufd xmm2,xmm4,0x0
-    1.00  add r13,r10                           0.25  pmuludq xmm1,xmm2
-    1.00  mov r13d,DWORD PTR [rdx+r13*4]        0.25  psrlq xmm0,0x20
-    1.00  mov r14d,DWORD PTR [r8+r12*4]         0.25  psrlq xmm2,0x20
-    1.00  add r10,0x1                           0.25  pmuludq xmm0,xmm2
-    1.00  imul r13d,r14d                        0.25  pshufd xmm1,xmm1,0x8
-    1.00  add r11d,r13d                         0.25  pshufd xmm0,xmm0,0x8
-    1.00  add r12,0x20                          0.25  punpckldq xmm1,xmm0
-    1.00  cmp r10,0x20                          0.25  paddd xmm3,xmm1
-    1.00  jb L4                                 0.25  cmp rcx,rax
-L5:                                             0.25  jne L3
-    0.03  mov r10,rcx                           0.01  movups XMMWORD PTR [rsi],xmm3
-    0.03  add r10,r9                            0.01  add rsi,0x10
-    0.03  mov DWORD PTR [rdi+r10*4],r11d        0.01  add rdi,0x10
-    0.03  add r9,0x1                            0.01  add rcx,0x10
-    0.03  cmp r9,0x20                           0.01  cmp rsi,r8
-    0.03  jb L3                                 0.01  jne L2
-L6:                                                ·  add r11,0x20
-       ·  add rax,0x1                              ·  cmp r11,0x400
-       ·  cmp rax,0x20                             ·  jne L1
-       ·  jb L2                                    ·  pop rbx
-L7:                                                ·  pop rbp
-       ·  mov r12,QWORD PTR [rsp]                  ·  ret
-       ·  mov r13,QWORD PTR [rsp+0x8]                 nop WORD PTR [rax+rax*1+0x0]
+Heather                                      gcc -O2
+L1:                                                 ·  push rbp
+       ·  sub rsp,0x20                              ·  mov r10,rdx
+       ·  mov eax,0x0                               ·  xor r11d,r11d
+       ·  mov QWORD PTR [rsp],r12                   ·  lea rbp,[rdx+0x1000]
+       ·  mov QWORD PTR [rsp+0x8],r13               ·  push rbx
+       ·  mov QWORD PTR [rsp+0x10],r14              ·  mov rbx,rsi
+       ·  mov QWORD PTR [rsp+0x18],r15              ·  mov rsi,rdi
+       ·  cmp rax,0x20                       L1:
+       ·  jae L7                                    ·  mov rdi,r10
+L2:                                                 ·  mov rcx,rbp
+       ·  mov rcx,rax                               ·  lea r9,[rbx+r11*4]
+       ·  shl rcx,0x5                               ·  lea r8,[rsi+0x80]
+       ·  mov r9d,0x0                        L2:
+       ·  cmp r9,0x20                            0.01  mov rdx,r9
+       ·  jae L6                                 0.01  mov rax,rdi
+L3:                                              0.01  pxor xmm3,xmm3
+    0.03  mov r10d,0x0                       L3:
+    0.03  mov r11d,0x0                           0.25  movd xmm4,DWORD PTR [rdx]
+    0.03  mov r12,r9                             0.25  movdqu xmm1,XMMWORD PTR [rax]
+    0.03  cmp r10,0x20                           0.25  sub rax,0xffffffffffffff80
+    0.03  jae L5                                 0.25  add rdx,0x4
+L4:                                              0.25  movdqu xmm0,XMMWORD PTR [rax-0x80]
+    1.00  mov r13,rcx                            0.25  pshufd xmm2,xmm4,0x0
+    1.00  add r13,r10                            0.25  pmuludq xmm1,xmm2
+    1.00  mov r13d,DWORD PTR [rdx+r13*4]         0.25  psrlq xmm0,0x20
+    1.00  mov r14d,DWORD PTR [r8+r12*4]          0.25  psrlq xmm2,0x20
+    1.00  add r10,0x1                            0.25  pmuludq xmm0,xmm2
+    1.00  imul r13d,r14d                         0.25  pshufd xmm1,xmm1,0x8
+    1.00  add r11d,r13d                          0.25  pshufd xmm0,xmm0,0x8
+    1.00  add r12,0x20                           0.25  punpckldq xmm1,xmm0
+    1.00  cmp r10,0x20                           0.25  paddd xmm3,xmm1
+    1.00  jb L4                                  0.25  cmp rcx,rax
+L5:                                              0.25  jne L3
+    0.03  mov r10,rcx                            0.01  movups XMMWORD PTR [rsi],xmm3
+    0.03  add r10,r9                             0.01  add rsi,0x10
+    0.03  mov DWORD PTR [rdi+r10*4],r11d         0.01  add rdi,0x10
+    0.03  add r9,0x1                             0.01  add rcx,0x10
+    0.03  cmp r9,0x20                            0.01  cmp rsi,r8
+    0.03  jb L3                                  0.01  jne L2
+L6:                                                 ·  add r11,0x20
+       ·  add rax,0x1                               ·  cmp r11,0x400
+       ·  cmp rax,0x20                              ·  jne L1
+       ·  jb L2                                     ·  pop rbx
+L7:                                                 ·  pop rbp
+       ·  mov r12,QWORD PTR [rsp]                   ·  ret
+       ·  mov r13,QWORD PTR [rsp+0x8]                  nop WORD PTR [rax+rax*1+0x0]
        ·  mov r14,QWORD PTR [rsp+0x10]
        ·  mov r15,QWORD PTR [rsp+0x18]
        ·  mov rax,rdi
@@ -127,12 +127,10 @@ L8:
        ·  mov r10d,0x0
        ·  cmp rax,rcx
        ·  setb r10b
-       ·  mov eax,0x3ff
        ·  mov r11d,0x0
        ·  cmp rax,r9
        ·  setb r11b
        ·  and r10d,r11d
-       ·  mov eax,0x3ff
        ·  mov r11d,0x0
        ·  cmp rax,rsi
        ·  setb r11b
@@ -236,6 +234,7 @@ L19:
        ·  cmp eax,0x0
        ·  jne L1
           ud2
+          cs nop WORD PTR [rax+rax*1+0x0]
           xchg ax,ax
 ```
 

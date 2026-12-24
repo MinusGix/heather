@@ -1,7 +1,7 @@
 # insertion_sort: a short loop inside a loop, on one buffer
 
-2026-12-24 14:16 UTC, commit 53cc62933  
-Intel(R) Xeon(R) Processor @ 2.80GHz, family 6 model 85, 4 processors  
+2026-12-24 16:25 UTC, commit f5219e863 with changes  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 The inner loop has 8 instructions, as many as gcc's, and the test `j <= i` of the source, which is only there for the proof, is gone. gcc steps a pointer where we have an index.
@@ -10,8 +10,8 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 64 | 44.59 (50.42) | 43.16 (44.65) | 43.11 (44.19) | 46.74 (47.34) |
-| 1,024 | 284.02 (547.07) | 316.30 (318.38) | 313.78 (318.39) | 423.74 (424.67) |
+| 64 | 43.91 (47.74) | 41.98 (44.62) | 41.25 (45.31) | 49.65 (50.93) |
+| 1,024 | 300.10 (440.66) | 269.67 (315.04) | 265.92 (331.25) | 372.70 (384.66) |
 | instructions | 138.48 | 136.55 | 136.55 | 107.39 |
 | bytes of code | 164 | 81 | 81 | 84 |
 

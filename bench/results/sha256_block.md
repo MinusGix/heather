@@ -1,7 +1,7 @@
 # sha256_block: eight values that change places, rotations, and too few registers
 
-2026-12-24 14:16 UTC, commit 53cc62933  
-Intel(R) Xeon(R) Processor @ 2.80GHz, family 6 model 85, 4 processors  
+2026-12-24 16:25 UTC, commit f5219e863 with changes  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 There are more values than registers, so [six moves in a round](../../issues/native-moves-in-sha256-rounds.md) go to the stack and eight reads come back. A rotation is one instruction, as with gcc. The round itself is one loop. The constants come from the caller, and could be a table now.
@@ -10,11 +10,11 @@ Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 256 | 16.24 (16.84) | 13.06 (13.10) | 12.21 (16.24) | 13.89 (22.69) |
-| 8,192 | 17.90 (36.23) | 13.36 (13.63) | 12.54 (23.90) | 15.15 (28.12) |
-| 262,144 | 20.71 (26.70) | 13.53 (23.18) | 15.25 (20.01) | 15.48 (29.23) |
-| instructions | 83.98 | 61.50 | 50.19 | 62.38 |
-| bytes of code | 1104 | 568 | 479 | 493 |
+| 256 | 13.21 (13.77) | 10.76 (14.04) | 11.29 (11.59) | 12.31 (12.98) |
+| 8,192 | 14.63 (21.06) | 11.36 (17.52) | 11.56 (11.69) | 13.21 (16.19) |
+| 262,144 | 14.98 (15.65) | 12.30 (18.21) | 12.42 (13.13) | 14.56 (18.80) |
+| instructions | 83.97 | 61.50 | 50.19 | 62.38 |
+| bytes of code | 1099 | 568 | 479 | 493 |
 
 ## Heather
 
@@ -278,11 +278,10 @@ L6:                                             0.02  add rsp,0xb0
     0.02  mov r10d,0x0                          0.02  pop rbp
     0.02  cmp rax,rcx                           0.02  pop r12
     0.02  setb r10b                             0.02  pop r13
-    0.02  mov eax,0x3f                          0.02  pop r14
-    0.02  mov r11d,0x0                          0.02  pop r15
-    0.02  cmp rax,r9                            0.02  ret
-    0.02  setb r11b                                   nop DWORD PTR [rax+rax*1+0x0]
-    0.02  and r10d,r11d
+    0.02  mov r11d,0x0                          0.02  pop r14
+    0.02  cmp rax,r9                            0.02  pop r15
+    0.02  setb r11b                             0.02  ret
+    0.02  and r10d,r11d                               nop DWORD PTR [rax+rax*1+0x0]
     0.02  mov eax,0x7
     0.02  mov r11d,0x0
     0.02  cmp rax,rsi
@@ -431,6 +430,7 @@ L20:
     0.02  cmp eax,0x0
     0.02  jne L1
           ud2
+          nop DWORD PTR [rax+rax*1+0x0]
 ```
 
-`instructions` in bench/programs.toml is 83.98 for this machine code.
+`instructions` in bench/programs.toml is 83.97 for this machine code.

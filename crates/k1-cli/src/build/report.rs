@@ -5,9 +5,10 @@
 //! them, or JSON.
 use std::collections::BTreeSet;
 
-/// What the innermost loop does in a round, the dearest way. Without a loop, all of the function.
+/// What the innermost loop does in a round, the dearest way, and what that costs by the prices of the
+/// optimizer. Without a loop, all of the function.
 #[derive(Default)]
-struct Round { loops: usize, operations: usize, loads: usize, stores: usize, tests: usize }
+struct Round { loops: usize, cost: usize, operations: usize, loads: usize, stores: usize, tests: usize }
 
 struct Line {
     /// `step`, `known`, `loop`, `mark`, `fact`, `test` or `left`.
@@ -28,41 +29,43 @@ struct Line {
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Place { pub file: String, pub line: usize, pub column: usize }
 
-pub(super) struct Report { pub name: String, pub path: String, before: Round, after: Round, lines: Vec<Line> }
+pub(super) struct Report { pub name: String, pub path: String, before: Round, after: Round, rules: Vec<String>, lines: Vec<Line> }
 
-/// What the source says of a value: where it is, how it is written there, and the names of the variables in it.
-pub(super) struct Found { pub place: Place, pub text: String, pub names: Vec<(String, String)> }
+/// What the source says of a value: where it is and how it is written there, if that is clear, and the names
+/// of the variables in it.
+pub(super) struct Found { pub at: Option<(Place, String)>, pub names: Vec<(String, String)> }
 
 /// The longest expression that a line shows whole.
 const SHOWN: usize = 60;
 
 impl Report {
-    pub(super) fn read(path: &str, text: &str, find: impl Fn(&str) -> Option<Found>) -> Option<Self> {
+    pub(super) fn read(path: &str, text: &str, find: impl Fn(&str, usize) -> Option<Found>) -> Option<Self> {
         // The places of parameters are the same everywhere, so a name for one is good for each line.
         let params = text.lines().next()?.strip_prefix("params\t")?.parse::<usize>().ok()?;
         let is_param = |v: &str| v.strip_prefix('v').and_then(|n| n.parse::<usize>().ok()).is_some_and(|n| n < params);
-        let mut everywhere: Vec<(String, String)> = text.lines().filter_map(|l| find(l.split('\t').nth(4)?)).flat_map(|f| f.names).filter(|n| is_param(&n.0)).collect();
+        let mut everywhere: Vec<(String, String)> = text.lines().filter_map(|l| find(l.split('\t').nth(4)?, params)).flat_map(|f| f.names).filter(|n| is_param(&n.0)).collect();
         everywhere.sort();
         everywhere.dedup();
         let twice: Vec<_> = everywhere.windows(2).filter(|w| w[0].0 == w[1].0).map(|w| w[0].0.clone()).collect();
         everywhere.retain(|n| !twice.contains(&n.0));
         let (mut before, mut after, mut lines, mut said) = (Round::default(), Round::default(), vec![], BTreeSet::new());
-        for line in text.lines().skip(1) {
+        let rules = text.lines().nth(1)?.strip_prefix("rules")?.split('\t').filter(|r| !r.is_empty()).map(str::to_owned).collect();
+        for line in text.lines().skip(2) {
             let fields: Vec<_> = line.split('\t').collect();
             let number = |i: usize| fields.get(i)?.parse::<usize>().ok();
             if let "before" | "after" = fields[0] {
-                let round = Round { loops: number(1)?, operations: number(2)?, loads: number(3)?, stores: number(4)?, tests: number(5)? };
+                let round = Round { loops: number(1)?, cost: number(2)?, operations: number(3)?, loads: number(4)?, stores: number(5)?, tests: number(6)? };
                 if fields[0] == "before" { before = round } else { after = round }
                 continue
             }
             let &[kind, _, _, data, what, says, rule, needs] = &fields[..] else { return None };
-            let found = find(what);
+            let found = find(what, params);
             let names = &[found.as_ref().map_or(&[][..], |f| &f.names), &everywhere].concat()[..];
-            let what = found.as_ref().map(|f| &f.text).filter(|t| !t.contains('\n') && t.chars().count() <= SHOWN).cloned().unwrap_or_else(|| renamed(what, names));
-            let line = Line { kind: kind.into(), loops: number(1)?, saves: number(2)?, data: data == "data", what, says: renamed(says, names), rule: rule.into(), needs: renamed(needs, names), place: found.map(|f| f.place) };
+            let what = found.as_ref().and_then(|f| Some(&f.at.as_ref()?.1)).filter(|t| !t.contains('\n') && t.chars().count() <= SHOWN).cloned().unwrap_or_else(|| renamed(what, names));
+            let line = Line { kind: kind.into(), loops: number(1)?, saves: number(2)?, data: data == "data", what, says: renamed(says, names), rule: rule.into(), needs: renamed(needs, names), place: found.and_then(|f| Some(f.at?.0)) };
             if said.insert((line.kind.clone(), line.what.clone(), line.says.clone(), line.needs.clone(), line.place.clone())) { lines.push(line) }
         }
-        Some(Self { name: short_name(path).into(), path: path.into(), before, after, lines })
+        Some(Self { name: short_name(path).into(), path: path.into(), before, after, rules, lines })
     }
 
     fn of(&self, kinds: &[&str]) -> impl Iterator<Item = &Line> { self.lines.iter().filter(move |l| kinds.contains(&l.kind.as_str())) }
@@ -153,10 +156,10 @@ pub(super) fn short(reports: &[Report]) -> String {
 }
 
 pub(super) fn json(reports: &[Report]) -> String {
-    let round = |r: &Round| format!(r#"{{"loops_deep":{},"operations":{},"loads":{},"stores":{},"tests":{}}}"#, r.loops, r.operations, r.loads, r.stores, r.tests);
+    let round = |r: &Round| format!(r#"{{"loops_deep":{},"cost":{},"operations":{},"loads":{},"stores":{},"tests":{}}}"#, r.loops, r.cost, r.operations, r.loads, r.stores, r.tests);
     let all: Vec<_> = reports.iter().map(|r| {
         let lines: Vec<_> = r.lines.iter().map(Line::json).collect();
-        format!(r#"{{"function":{},"before":{},"after":{},"lines":[{}]}}"#, quoted(&r.path), round(&r.before), round(&r.after), lines.join(","))
+        format!(r#"{{"function":{},"before":{},"after":{},"rules":[{}],"lines":[{}]}}"#, quoted(&r.path), round(&r.before), round(&r.after), r.rules.iter().map(|r| quoted(r)).collect::<Vec<_>>().join(","), lines.join(","))
     }).collect();
     format!("[{}]\n", all.join(",\n"))
 }

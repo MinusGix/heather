@@ -805,6 +805,10 @@ And `--report --json` prints the long form of every function for a script, and n
 **What comes first.** Nobody knows how many rounds a loop makes, so a deeper loop comes first, and in the same loop the larger gain, by [the prices](../../lib/native/optimize/price.hthr) that the optimizer chooses by. *The gain is that of the use, and not of the rule:* the price of the operation less that of the rule's
 new side, where whatever is computed from constants costs nothing. So `x % 10` as `x - x / 10 * 10` saves nothing, and the product in place of its division saves 20. *Where this is wrong:* a price is about one operation. It doesn't know what runs side by side, or that a load is far away. So the report says "about".
 
+**Do the promises hold?** `scripts/race --gains` leaves out each rule in turn, `heather build --without=RULE`, and measures ([gains.md](../../bench/results/gains.md)). Of 76 pairs of a program and a rule it uses, 49 have the same code without the rule, since another rule does the same or the value isn't needed. Of the other 27 no rule makes a program measurably slower. The
+prices are right about dear operations: they promise 24 cycles for a division by 2, and 17 are saved. They are wrong in both directions about cheap ones: 2 to 5 cycles in `base64`, `add_big` and `heapsort` don't show on the clock, as the processor does them side by side, and where they promise nothing, simpler tests save up to 2.8 cycles in `utf8_valid`.
+The page's column for the model is one number for a round, so a better model can fill it.
+
 **What is said, and how it knows:**
 
 - **Each use of a rule.** The graph writes it down: the name, the operation before, the form that it got and the operations that this brought. That is a list beside the classes, and nothing that is proved is about it. The report goes the way of the optimizer once more ([through.hthr](../../lib/native/optimize/through.hthr)) and
@@ -821,7 +825,7 @@ All of it is a function on code, so examples state it ([steps](../../lib/native/
 **A rule has the name of its theorem.** `by rules` writes it into the rules, so nobody states it, and code can ask for it too. The name isn't a part of any proof.
 
 **The place is found from the words.** The code has no positions, and giving it some would mean that every pass has to keep them. But the words of the report are an expression again. So `heather build` looks for one like it in the
-function's source, where a name counts as the value that it stands for, and a changed variable or a value of a loop fits any of the report's `v5`. If two different expressions fit as well, it names no place, since a wrong one is worse than none.
+function's source, where a name counts as the value that it stands for, and a changed variable or a value of a loop fits any of the report's `v5`. If two different expressions fit as well, it names no place, since a wrong one is worse than none. The body counts, and not the signature: a precondition isn't computed. `v1` is a parameter by its number, and `v7` can't be one unless it changes, so `v1 <= v7` is `lo <= i` and not `i <= j`.
 
 The same comparison says what the report's `v5` is there, so a line with a place has the names of the source.
 
@@ -1124,6 +1128,11 @@ with "and the facts hold" added to the relation. A loop without facts is the cas
 
 Whether a round keeps a fact is a question about its steps, so rules answer it, for example `x + 1 <= z` if `x < z`, and `x + ((y - x) >> k) <= z` if `x < y` and `y <= z`, for the middle in a binary search. Anyone can add
 such rules. [loops.hthr](../../lib/native/examples/loops.hthr) has `both_ends`, where two places come closer to each other, and `wanders`, where the guess holds at the start only and the test stays.
+
+*What it needs to know of sums:* `partition` in `quicksort` steps `i` and `j`, and its loop tests `lo <= i && i <= j && j < hi - 1`. The first two always hold. For that, `i <= j` has to give `i + 1 <= j + 1`, where neither wraps around (rules such as `at_most_sums`). That `i` can grow follows from `i <= j` and from what bounds `j`, which comes later. So when more is known
+of a word, the tests that it is in and whose answer is known say what follows for their other side ([tell.hthr](../../lib/native/optimize/tell.hthr)). Tests against constants have no such side, so a long row of them costs nothing more. `quicksort` went from 156 to 117 instructions for a word.
+
+**A part of a test that is the same in each round** is tested once, before the loop. In `16 <= n && i <= n - 16` that is the first part.
 
 *What it costs:* a look through the body for each candidate that is known before the loop. In this look, loops inside don't try guesses of their own, so the work grows with the depth of the loops and doesn't double with each.
 

@@ -1,7 +1,7 @@
 # merge: three buffers, and two places that move by turns
 
-2026-12-24 14:16 UTC, commit 53cc62933  
-Intel(R) Xeon(R) Processor @ 2.80GHz, family 6 model 85, 4 processors  
+2026-12-24 16:25 UTC, commit f5219e863 with changes  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 Faster than gcc -O2 here, with nearly the same instructions. Both choose the smaller word with a jump, and add up the place in the result in each round. That is right for this data: [by hand, without the jump](../what-if/steers/merge.s), it takes 10 cycles here, and no less than with it when the words don't fit in the cache. **This was written for older machine code, with 12.91 instructions.**
@@ -10,10 +10,10 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 2.68 (4.01) | 2.88 (3.38) | 2.14 (2.55) | 3.38 (3.40) |
-| 131,072 | 11.34 (13.21) | 11.02 (14.39) | 10.71 (11.88) | 12.27 (12.44) |
-| 2,097,152 | 12.87 (14.56) | 13.27 (15.48) | 12.68 (14.22) | 13.49 (13.75) |
-| instructions | 12.37 | 12.57 | 11.60 | 13.12 |
+| 4,096 | 2.36 (2.78) | 3.02 (3.05) | 2.04 (2.18) | 2.71 (2.83) |
+| 131,072 | 10.90 (12.36) | 10.42 (11.50) | 9.38 (10.93) | 11.78 (12.92) |
+| 2,097,152 | 12.34 (13.07) | 11.59 (13.30) | 10.68 (12.77) | 13.09 (15.54) |
+| instructions | 12.37 | 12.58 | 11.61 | 13.12 |
 | bytes of code | 730 | 193 | 217 | 581 |
 
 ## Heather
@@ -151,7 +151,7 @@ L9:                                                ·  pop rbp
        ·  mov rdx,rdi                                 cs nop WORD PTR [rax+rax*1+0x0]
        ·  mov rdi,r10                                 nop DWORD PTR [rax+rax*1+0x0]
 L10:                                               ·  in .plt
-       ·  mov QWORD PTR [rsp],r15               0.05  in __memcpy_evex_unaligned_erms
+       ·  mov QWORD PTR [rsp],r15               0.06  in __memcpy_avx512_unaligned_erms
        ·  cmp rsi,r9
        ·  jae L13
 L11:

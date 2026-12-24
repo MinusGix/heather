@@ -25,7 +25,7 @@ pub fn run(function: &str, args: &[&str]) -> Result<(), String> {
     };
     let workspace = Workspace::new(None, work.cache())?;
     let call = |compiled: &Compiled<'_>| passed(function, compiled, args);
-    let made = native::make(&workspace, &work.roots, std::slice::from_ref(&export), false, false, Some(&call))?;
+    let made = native::make(&workspace, &work.roots, std::slice::from_ref(&export), native::Wishes::default(), Some(&call))?;
     let answer = start::start(&made.program.expect("there are arguments")).map_err(|e| format!("cannot run {function}: {e}"))?;
     println!("{}", shown(function, &made.functions[0], answer)?);
     Ok(())

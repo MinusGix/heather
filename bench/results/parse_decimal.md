@@ -1,20 +1,20 @@
 # parse_decimal: short inputs, and an answer with two shapes
 
-2026-12-24 14:16 UTC, commit 53cc62933  
-Intel(R) Xeon(R) Processor @ 2.80GHz, family 6 model 85, 4 processors  
+2026-12-24 16:25 UTC, commit f5219e863 with changes  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-One loop with one load, and 14 instructions for a digit, where gcc has 16. The second part of the test for a number that is too large is behind a jump of its own, since only the largest numbers need it.
+One loop with one load, and 14 instructions for a digit, where gcc has 16. The second part of the test for a number that is too large is behind a jump of its own, since only the largest numbers need it. **This was written for older machine code, with 169.59 instructions.**
 
 Cycles for one number: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 600 | 42.22 (54.41) | 39.39 (44.39) | 39.16 (44.55) | 30.26 (39.82) |
-| 20,000 | 67.43 (82.10) | 64.00 (82.12) | 58.17 (71.20) | 55.02 (78.25) |
-| 600,000 | 81.47 (102.07) | 73.21 (98.41) | 74.96 (86.58) | 62.83 (84.69) |
-| instructions | 170.59 | 176.17 | 176.17 | 141.14 |
-| bytes of code | 182 | 113 | 113 | 78 |
+| 600 | 38.83 (49.15) | 32.00 (33.74) | 35.12 (36.28) | 23.67 (32.45) |
+| 20,000 | 68.09 (80.55) | 57.12 (74.43) | 66.73 (71.63) | 51.66 (64.20) |
+| 600,000 | 74.34 (90.23) | 70.96 (77.78) | 86.01 (89.80) | 63.44 (74.52) |
+| instructions | 159.83 | 176.17 | 176.17 | 141.14 |
+| bytes of code | 166 | 113 | 113 | 78 |
 
 ## Heather
 
@@ -75,38 +75,36 @@ L2:                                              1.00  cmp cl,0x9
    10.77  movabs r8,0x1999999999999999           1.00  xor esi,esi
    10.77  cmp rcx,r8                             1.00  nop DWORD PTR [rax]
    10.77  jb L3                              L1:
-    0.02  movabs r8,0x1999999999999999          10.75  lea rax,[rsi+rsi*4]
-    0.02  cmp rcx,r8                            10.75  movzx ecx,cl
-    0.02  jne L5                                10.75  lea rsi,[rcx+rax*2]
-    0.02  cmp sil,0x6                           10.75  cmp rdi,r8
-    0.02  jae L5                                10.75  je L4
-L3:                                              9.77  movzx eax,BYTE PTR [r8]
-   10.75  add rax,0x1                            9.77  cmp r10,rsi
-   10.75  mov r8d,0xa                            9.77  lea ecx,[rax-0x30]
-   10.75  imul rcx,r8                            9.77  setb al
-   10.75  movzx esi,sil                          9.77  cmp cl,0x9
-   10.75  add rcx,rsi                            9.77  seta r9b
-   10.75  cmp rax,rdx                            9.77  or al,r9b
-   10.75  jb L2                                  9.77  jne L3
-L4:                                              9.77  add r8,0x1
-    0.98  cmp rdx,0x0                            9.77  cmp rsi,r10
-    0.98  je L5                                  9.77  jne L1
-    0.98  cmp rax,rdx                            0.02  cmp cl,0x5
-    0.98  jne L5                                 0.02  jbe L1
-    0.98  mov rdx,rcx                        L2:
-    0.98  jmp L6                                 0.02  ret
-L5:                                          L3:
-    0.02  mov eax,0x0                                  xor eax,eax
-    0.02  ret                                          ret
-L6:                                                    nop DWORD PTR [rax+rax*1+0x0]
-    0.98  mov eax,0x1                        L4:
-    0.98  ret                                    0.98  mov QWORD PTR [rdx],rsi
-L7:                                              0.98  mov eax,0x1
-    1.00  mov eax,0x0                            0.98  ret
-    1.00  cmp rdx,rsi                                  cs nop WORD PTR [rax+rax*1+0x0]
-    1.00  setbe al                                     nop DWORD PTR [rax+rax*1+0x0]
-    1.00  ret
-a call starts here:
+    0.02  cmp rcx,r8                            10.75  lea rax,[rsi+rsi*4]
+    0.02  jne L5                                10.75  movzx ecx,cl
+    0.02  cmp sil,0x6                           10.75  lea rsi,[rcx+rax*2]
+    0.02  jae L5                                10.75  cmp rdi,r8
+L3:                                             10.75  je L4
+   10.75  add rax,0x1                            9.77  movzx eax,BYTE PTR [r8]
+   10.75  imul rcx,rcx,0xa                       9.77  cmp r10,rsi
+   10.75  movzx esi,sil                          9.77  lea ecx,[rax-0x30]
+   10.75  add rcx,rsi                            9.77  setb al
+   10.75  cmp rax,rdx                            9.77  cmp cl,0x9
+   10.75  jb L2                                  9.77  seta r9b
+L4:                                              9.77  or al,r9b
+    0.98  cmp rdx,0x0                            9.77  jne L3
+    0.98  je L5                                  9.77  add r8,0x1
+    0.98  cmp rax,rdx                            9.77  cmp rsi,r10
+    0.98  jne L5                                 9.77  jne L1
+    0.98  mov rdx,rcx                            0.02  cmp cl,0x5
+    0.98  jmp L6                                 0.02  jbe L1
+L5:                                          L2:
+    0.02  mov eax,0x0                            0.02  ret
+    0.02  ret                                L3:
+L6:                                                    xor eax,eax
+    0.98  mov eax,0x1                                  ret
+    0.98  ret                                          nop DWORD PTR [rax+rax*1+0x0]
+L7:                                          L4:
+    1.00  mov eax,0x0                            0.98  mov QWORD PTR [rdx],rsi
+    1.00  cmp rdx,rsi                            0.98  mov eax,0x1
+    1.00  setbe al                               0.98  ret
+    1.00  ret                                          cs nop WORD PTR [rax+rax*1+0x0]
+a call starts here:                                    nop DWORD PTR [rax+rax*1+0x0]
     1.00  cld
     1.00  call L7
     1.00  cmp eax,0x0
@@ -115,4 +113,4 @@ a call starts here:
           cs nop WORD PTR [rax+rax*1+0x0]
 ```
 
-`instructions` in bench/programs.toml is 170.59 for this machine code.
+`instructions` in bench/programs.toml is 159.83 for this machine code.

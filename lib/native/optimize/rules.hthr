@@ -71,6 +71,27 @@ namespace Native {
             }
         }
 
+        fn same_name(xs: List<u8>) → List<u8> → Bool {
+            match xs {
+                Nil => |ys| match ys {
+                    Nil => true,
+                    Cons(_, _) => false
+                },
+                Cons(x, _) with (ih) => |ys| match ys {
+                    Nil => false,
+                    Cons(y, ys) => one_of(BitVec::eq_bit(x, y), ih(ys), false)
+                }
+            }
+        }
+
+        // The rules but for those with this name, to see what one brings.
+        fn rules_without(name: List<u8>, xs: Rules()) → Rules() {
+            match xs {
+                Nil => Nil,
+                Cons(x, _) with (ih) => one_of(same_name(name)(x.name), ih, Cons(x, ih))
+            }
+        }
+
         // ## An expression for each value in scope
         inductive Source(vars: List<Ty>): Ty → Sort {
             given(t: Ty, x: In<Ty>(vars, t)): Source(vars, t),

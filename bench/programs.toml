@@ -21,7 +21,7 @@ asks = "What do the vector registers bring?"
 item = "word"
 forms = ["checksum"]
 why = """The sum again, written with `Lanes<u32, 16>`: 16 words in a round, in four vector registers, with a theorem that this is what the loop of `sum` gives. gcc and rustc have the plain loop. rustc takes 8 words in a round at `-O`, and gcc none at `-O2`."""
-instructions = 0.99
+instructions = 0.80
 
 [dot]
 asks = "Two lists in step, and a multiplication"
@@ -70,7 +70,7 @@ asks = "An instruction that not every processor has"
 item = "word"
 forms = ["count_bits", "count_bits_by_hand"]
 why = """Each word is counted with masks and a multiplication, in place. gcc calls a function that does the same, since not every processor has `popcnt`. With that instruction it would take 1.2 cycles for a word."""
-instructions = 25.02
+instructions = 24.03
 
 [fnv1a]
 asks = "A chain in which each round waits for the last"
@@ -112,7 +112,7 @@ asks = "Short inputs, and an answer with two shapes"
 item = "number"
 forms = ["parse_decimal"]
 why = """One loop with one load, and 14 instructions for a digit, where gcc has 16. The second part of the test for a number that is too large is behind a jump of its own, since only the largest numbers need it."""
-instructions = 169.59
+instructions = 159.83
 
 [utf8_valid]
 asks = "Many tests in a row"
@@ -146,8 +146,8 @@ instructions = 139.45
 asks = "Recursion, and a partition"
 item = "word"
 forms = ["quicksort"]
-why = """One loop for the buffer and the place. Two of its three tests, `lo <= i` and `i <= j`, are always true and only there for the proof."""
-instructions = 160.26
+why = """One loop for the buffer and the place. Two of its three tests, `lo <= i` and `i <= j`, are only there for the proof. They always hold, and the optimizer leaves them out. What is left are calls: gcc writes `partition` into `sort`, and turns the last call into a loop."""
+instructions = 117.23
 
 [heapsort]
 asks = "Places that double in each round, so no test may wrap"
