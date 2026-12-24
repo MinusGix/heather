@@ -34,7 +34,7 @@ its user would want. They use [`std::world`](../lib/std/world), which is explain
 | [`copy.hthr`](world/copy.hthr) | A copy that is never half written, and why writing over the old file is no such copy |
 | [`timed.hthr`](world/timed.hthr) | How long the copying took, and that the number is about the copying |
 | [`world/shop.hthr`](world/shop.hthr) | Confirms orders, and has each one in its log before |
-| [`unheard.hthr`](world/unheard.hthr) | Refused: it writes to a file, and nobody would hear that something went wrong |
+| [`unheard.hthr`](world/unheard.hthr) | Refused: it writes, and nobody would hear that something went wrong |
 
 [`mathematics/matrices.hthr`](mathematics/matrices.hthr) computes with matrices: the prices behind two bills, a parabola through three points,
 the weather in the long run, flights, and a puzzle with nine lights. [What the library has](../lib/std/linear/README.md) is listed there.

@@ -1,0 +1,113 @@
+// The code of the three calls that a program makes for files: open, read and close (`LinuxDisk`).
+//
+// As in `lent`, each is one call of a routine that is written by hand (`given`). What Linux gets has to
+// make sense, so the routine tests it first, and `LinuxDisk` says the same.
+import std::core;
+import std::core::loop;
+import std::data::bitvec::core;
+import std::data::list::list;
+import std::num::nat;
+import std::tactic::ground;
+import std::word;
+import std::world::disk;
+import std::world::text;
+import std::world::thing;
+import self::table;
+import self::value;
+import self::outside;
+import self::scope;
+import self::op;
+import self::code;
+import self::given;
+import self::program;
+import self::read;
+import self::native;
+import self::copies;
+
+namespace Native {
+    // Their numbers come after those of `lent`.
+    fn asking(number: Nat, k: LinuxCall) → Routine { Routine::mk(number, Given::params(Given::asks(k)), Given::ways(Given::asks(k))) }
+
+    // What comes back goes on as it is.
+    theorem routed(us: List<Ty>, { x: Left([us]) }, { r: Vals(us) }, is: x = Inl(r)): route([us], [us], (In::here(Nil, us), ()), x) = Inl(r) {
+        rw(is);
+        Refl()
+    }
+
+    // The test of a call, and both ways.
+    theorem either(k: LinuxCall, v: Vals(LinuxCall::params(k)), { r: Left(LinuxCall::ways(k)) }, asked: LinuxCall::allowed(k)(v) = true → LinuxCall::answered(k)(v) = r, not_asked: LinuxCall::allowed(k)(v) = false → LinuxCall::refused(k)(v) = r): Given::does(Given::asks(k))(v) = r {
+        have both: ∀ b: Bool, LinuxCall::allowed(k)(v) = b → (match b {
+            true => LinuxCall::answered(k)(v),
+            false => LinuxCall::refused(k)(v)
+        }) = r := λ b => match b {
+            true => asked,
+            false => not_asked,
+        };
+        both(LinuxCall::allowed(k)(v), Refl())
+    }
+
+    // # Opening
+    // It passes the thing and the page with the name.
+    fn opens → Routine { asking(20, LinuxCall::open) }
+
+    fn opens_code → Code(opens.ways, Table::of_list(opens.params)) { Code::call(_, _, Given::routine(Given::asks(LinuxCall::open)), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), ())), (In::here(Nil, _), ())) }
+
+    fn passes_name → Passing(LinuxDisk → List<BitVec(8)> → Pair<u64, LinuxDisk>, opens.params, opens.ways) { Passing::takes(LinuxDisk, [Ty::thing(Lent::disk)], λ disk => (disk.thing, ()), _, _, _, λ _ => Passing::takes(List<BitVec(8)>, [Ty::buffer(Width::w8)], λ t => (t, ()), _, _, _, λ _ => Passing::gives(Pair<u64, LinuxDisk>, _, λ r => Inl((r.fst, (r.snd.thing, ())))))) }
+
+    theorem open_is(disk: LinuxDisk, page: Text): Given::does(Given::asks(LinuxCall::open))((disk.thing, (page, ()))) = Inl(((LinuxDisk::open(disk, page)).fst, ((LinuxDisk::open(disk, page)).snd.thing, ()))) {
+        either(LinuxCall::open, _, λ yes => by ground(LinuxDisk::open, yes), λ no => by ground(LinuxDisk::open, no))
+    }
+
+    fn open::native → Native(LinuxDisk::open) {
+        let k := Given::asks(LinuxCall::open);
+        NativeCode::mk(opens, passes_name, opens_code, λ p => Leaves(p, k), λ p found left disk _ page _ => {
+            let v := (disk.thing, (page, ()));
+            returns_right(p, opens, opens_code, found, v, _, ⟨Given::does(k)(v), (given_returns(k, p, left, v), routed(_, open_is(disk, page)))⟩)
+        })
+    }
+
+    // # Reading
+    // The page goes in, and comes back with what is in it then.
+    fn reads → Routine { asking(21, LinuxCall::fetch) }
+
+    fn reads_code → Code(reads.ways, Table::of_list(reads.params)) { Code::call(_, _, Given::routine(Given::asks(LinuxCall::fetch)), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), (Place::mk(2, Squash::mk(Refl())), ()))), (In::here(Nil, _), ())) }
+
+    fn passes_page → Passing(LinuxDisk → u64 → List<BitVec(8)> → Pair<u64, Pair<LinuxDisk, List<BitVec(8)>>>, reads.params, reads.ways) { Passing::takes(LinuxDisk, [Ty::thing(Lent::disk)], λ disk => (disk.thing, ()), _, _, _, λ _ => Passing::takes(u64, [Ty::word(Width::w64)], λ n => (n, ()), _, _, _, λ _ => Passing::takes(List<BitVec(8)>, [Ty::buffer(Width::w8)], λ t => (t, ()), _, _, _, λ _ => Passing::gives(Pair<u64, Pair<LinuxDisk, List<BitVec(8)>>>, _, λ r => Inl((r.fst, (r.snd.fst.thing, (r.snd.snd, ())))))))) }
+
+    theorem read_is(disk: LinuxDisk, number: u64, page: Text): Given::does(Given::asks(LinuxCall::fetch))((disk.thing, (number, (page, ())))) = Inl(((LinuxDisk::read(disk, number, page)).fst, ((LinuxDisk::read(disk, number, page)).snd.fst.thing, ((LinuxDisk::read(disk, number, page)).snd.snd, ())))) {
+        either(LinuxCall::fetch, _, λ yes => by ground(LinuxDisk::read, yes), λ no => by ground(LinuxDisk::read, no))
+    }
+
+    fn read::native → Native(LinuxDisk::read) {
+        let k := Given::asks(LinuxCall::fetch);
+        NativeCode::mk(reads, passes_page, reads_code, λ p => Leaves(p, k), λ p found left disk _ number _ page _ => {
+            let v := (disk.thing, (number, (page, ())));
+            returns_right(p, reads, reads_code, found, v, _, ⟨Given::does(k)(v), (given_returns(k, p, left, v), routed(_, read_is(disk, number, page)))⟩)
+        })
+    }
+
+    // # Closing
+    fn closes → Routine { asking(22, LinuxCall::close) }
+
+    fn closes_code → Code(closes.ways, Table::of_list(closes.params)) { Code::call(_, _, Given::routine(Given::asks(LinuxCall::close)), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), ())), (In::here(Nil, _), ())) }
+
+    fn passes_number → Passing(LinuxDisk → u64 → Pair<u64, LinuxDisk>, closes.params, closes.ways) { Passing::takes(LinuxDisk, [Ty::thing(Lent::disk)], λ disk => (disk.thing, ()), _, _, _, λ _ => Passing::takes(u64, [Ty::word(Width::w64)], λ n => (n, ()), _, _, _, λ _ => Passing::gives(Pair<u64, LinuxDisk>, _, λ r => Inl((r.fst, (r.snd.thing, ())))))) }
+
+    theorem close_is(disk: LinuxDisk, number: u64): Given::does(Given::asks(LinuxCall::close))((disk.thing, (number, ()))) = Inl(((LinuxDisk::close(disk, number)).fst, ((LinuxDisk::close(disk, number)).snd.thing, ()))) {
+        either(LinuxCall::close, _, λ yes => by ground(LinuxDisk::close, yes), λ no => by ground(LinuxDisk::close, no))
+    }
+
+    fn close::native → Native(LinuxDisk::close) {
+        let k := Given::asks(LinuxCall::close);
+        NativeCode::mk(closes, passes_number, closes_code, λ p => Leaves(p, k), λ p found left disk _ number _ => {
+            let v := (disk.thing, (number, ()));
+            returns_right(p, closes, closes_code, found, v, _, ⟨Given::does(k)(v), (given_returns(k, p, left, v), routed(_, close_is(disk, number)))⟩)
+        })
+    }
+
+    register native open::native;
+
+    register native read::native;
+
+    register native close::native;
+}

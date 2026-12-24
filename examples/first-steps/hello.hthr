@@ -2,5 +2,5 @@ import std::std;
 import std::world::output;
 
 fn main(out: &mut Output) {
-    let _ := out.send(b"Hello!\n");
+    let _ := out.write(b"Hello!\n");
 }

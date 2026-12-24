@@ -14,22 +14,20 @@ import std::word;
 
 namespace File {
     // The digit of `n` at `place`, which is 1, 10, 100 and so on. Zeros in front are left out, and after a trouble nothing is sent.
-    fn send_digit<F: Send>(file: &mut F, n, place: u64, trouble: Option<Error>) → Option<Error> {
-        match trouble {
-            Some(_) => trouble,
-            None => if place <= n || place = 1 { send_all(&mut file, take(drop(b"0123456789", (n / place % 10).toNat()), 1)) } else { None },
-        }
+    fn send_digit<F: Send>(file: &mut F, n, place: u64, before: Result<Unit, Error>) → Result<Unit, Error> {
+        before?;
+        if place <= n || place = 1 { send_all(&mut file, take(drop(b"0123456789", (n / place % 10).toNat()), 1)) } else { Ok(()) }
     }
 
     // All of `n`, as `show` writes it.
-    fn send_number<F: Send>(file: &mut F, n: u64) → Option<Error> {
+    fn send_number<F: Send>(file: &mut F, n: u64) → Result<Unit, Error> {
         let mut place: u64 := 10_000_000_000_000_000_000;
-        let mut trouble: Option<Error> := None;
+        let mut answer: Result<Unit, Error> := Ok(());
         while place != 0 {
-            trouble := send_digit(&mut file, n, place, trouble);
+            answer := send_digit(&mut file, n, place, answer);
             place := place / 10;
         }
-        trouble
+        answer
     }
 
     // The words for an error, or none if it is told with its number (`Error::told`).
@@ -37,23 +35,21 @@ namespace File {
         if number = 0 { b"impossible answer" } else if number = 2 { b"no such file" } else if number = 13 { b"permission denied" } else if number = 17 { b"exists already" } else if number = 21 { b"is a directory" } else if number = 28 { b"no space left" } else { b"" }
     }
 
+    fn send_numbered<F: Send>(file: &mut F, number: u64) → Result<Unit, Error> {
+        send_all(&mut file, b"error ")?;
+        send_number(&mut file, number)
+    }
+
+    fn end_line<F: Send>(file: &mut F, before: Result<Unit, Error>) → Result<Unit, Error> {
+        before?;
+        send_all(&mut file, b"\n")
+    }
+
     // One line that says what went wrong.
-    fn send_error<F: Send>(file: &mut F, why: Error) → Option<Error> {
+    fn send_error<F: Send>(file: &mut F, why: Error) → Result<Unit, Error> {
         let words := words(why.number);
-        if words = b"" {
-            match send_all(&mut file, b"error ") {
-                Some(trouble) => Some(trouble),
-                None => match send_number(&mut file, why.number) {
-                    Some(trouble) => Some(trouble),
-                    None => send_all(&mut file, b"\n"),
-                },
-            }
-        } else {
-            match send_all(&mut file, words) {
-                Some(trouble) => Some(trouble),
-                None => send_all(&mut file, b"\n"),
-            }
-        }
+        let said: Result<Unit, Error> := if words = b"" { send_numbered(&mut file, why.number) } else { send_all(&mut file, words) };
+        end_line(&mut file, said)
     }
 }
 
@@ -82,7 +78,7 @@ fn Errors::status_of(self: &mut Errors, answer: Result<Unit, Error>) → u8 {
 // # A program with a heap
 // If there is no more memory, it ends with this line and this status.
 fn Errors::out_of_memory(self: &mut Errors) → u8 {
-    let _ := File::send_all(&mut self, b"out of memory\n");
+    let _ := self.write(b"out of memory\n");
     71
 }
 

@@ -118,9 +118,9 @@ import std::std;
 import std::world::output;
 
 fn main(out: &mut Output) → u8 {
-    match out.send(b"Hello!\n") {
-        Answer::did(_) => 0,
-        _ => 1,
+    match out.write(b"Hello!\n") {
+        Ok(_) => 0,
+        Err(_) => 1,
     }
 }
 ```
@@ -132,15 +132,16 @@ heather build hello.hthr && ./hello
 
 In a project, `heather run` starts `main` of `src/main.hthr`, and `heather build` writes `target/<name>`.
 
-- `main` is lent what it takes, and the type says which one it is: `out: &mut Output`, `errors: &mut Errors`, and `input: &mut Input<File<StandardInput>>` from `std::world::input`, each once at most.
-- `for piece in &mut input { … }` gets what comes, in pieces of up to 4096 bytes, until there is no more. If that is all `main` does with it, any `R: Read` will do: `fn main<R: Read>(input: &mut R, …)`. Otherwise `input.trouble` says afterwards whether reading failed.
+- `main` is lent what it takes, and the type says which one it is: `out: &mut Output`, `errors: &mut Errors`, `input: &mut Input<File<StandardInput>>` from `std::world::input` and `disk: &mut StandardDisk` from `std::world::disk`, each once at most.
+- `disk.open(name)` opens a file to read it, and `disk.close(file)` gives it back. `main` can also be written for any disk: `fn main<R: Read, D: Files<R>>(disk: &mut D, …)`. One file can be open at a time, and a program that forgets to close one is refused. A program has memory for one page, so it can't have an input and a disk yet.
+- `for piece in &mut input { … }` gets what comes, in pieces of up to 4096 bytes, until there is no more. If that is all `main` does with it, any `R: Read` will do: `fn main<R: Read>(input: &mut R, …)`. A piece is a `Result<Text, Error>`, so `out.write(piece?)?` copies it, or leaves the function with what went wrong. The loop has to stand in a function that returns a `Result`, and `main` can't yet.
 - If it returns a `u8`, that is the exit status. Otherwise the status is 0.
-- It can return a `Result<Unit, Error>`, or a `Result<u8, Error>` with a status. An `Err` is written to the errors as one line, such as `no space left`, and the status is 1. *Example:* `fn main(out: &mut Output) → Result<Unit, Error> { ok_unless(File::send_all(&mut out, b"Hello!\n")) }`. `Error` and `ok_unless` are in `std::world::error`.
-- It decides what happens if Linux can't write. The program above ends with 1 if its disk is full.
+- It can return a `Result<Unit, Error>`, or a `Result<u8, Error>` with a status. An `Err` is written to the errors as one line, such as `no space left`, and the status is 1. *Example:* `fn main(out: &mut Output) → Result<Unit, Error> { out.write(b"Hello!\n") }`. `Error` is in `std::world::error`.
+- `out.write(text)` writes all of the text or says why it couldn't. The program above ends with 1 if its disk is full.
 - The proof (`--proof <file>` keeps it) covers the whole file: when Linux starts it, the program asks for exactly what `main` asks for and then for its end, whatever Linux answers.
   [What it rests on](../../docs/trust-base.md#programs-that-heather-run-starts) is what is written down about Linux and the processor.
-- `args: List<Text>` has the arguments of the command line, without the name of the program. *Example:* `fn main(args: List<Text>, out: &mut Output) { for a in args { let _ := File::send_all(&mut out, a); } }`.
-- Not there yet: files. A function that calls itself is refused, since no number says how much stack it needs.
+- `args: List<Text>` has the arguments of the command line, without the name of the program. *Example:* `fn main(args: List<Text>, out: &mut Output) { for a in args { let _ := out.write(a); } }`.
+- Not there yet: files to write to. A function that calls itself is refused, since no number says how much stack it needs.
 
 ## Building a C-callable object
 

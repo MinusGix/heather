@@ -87,6 +87,13 @@ namespace Native {
                 }
             }
 
+            theorem words_plain(w: Width, n: Nat): none_once(replicate(n, Ty::word(w))) == true {
+                match n {
+                    Zero => Refl(),
+                    Succ(_) with (ih) => none_cons(Ty::word(w), _, Refl(), ih)
+                }
+            }
+
             theorem op_plain(o: Native::Op): is_block_op(o) == false → Pair<none_once(native::op::Native::takes(o)) == true, used_once(native::op::Native::gives(o)) == false> {
                 match o {
                     owning(o) => match o {
@@ -107,6 +114,7 @@ namespace Native {
                         _ => |no| impossible_tf(no)
                     },
                     lanes(n, o) => match o {
+                        gather_lanes(w) => |_| (words_plain(w, n), Refl()),
                         _ => |_| (Refl(), Refl())
                     },
                     _ => |_| (Refl(), Refl())

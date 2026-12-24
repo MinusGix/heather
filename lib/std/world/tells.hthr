@@ -172,20 +172,20 @@ theorem Digits::left_out(n, place: u64, k: ℕ, there: place.toNat() = 10 ^ k, h
     }
 }
 
-theorem File::sends_digit<F: Takes>(file: F, n, place: u64, trouble: Option<Error>, k: ℕ, there: place.toNat() = 10 ^ k, all: Text, before: Arrived(F.sent(file), all, trouble)): {
+theorem File::sends_digit<F: TakesPart>(file: F, n, place: u64, before_it: Result<Unit, Error>, k: ℕ, there: place.toNat() = 10 ^ k, all: Text, before: Told(F.sent(file), all, before_it)): {
     let mut out := file;
-    let trouble := File::send_digit(&mut out, n, place, trouble);
-    Arrived(F.sent(out), all ++ Digits::at(k, n.toNat()), trouble)
+    let answer := File::send_digit(&mut out, n, place, before_it);
+    Told(F.sent(out), all ++ Digits::at(k, n.toNat()), answer)
 } {
-    match trouble generalizing (before) {
-        Some(why) => Begins::more(before, _),
-        None => {
+    match before_it generalizing (before) {
+        Err(_) => Begins::more(before, _),
+        Ok(()) => {
             if h: place <= n || place = 1 {
                 have sent := File::sends_all(take(drop(b"0123456789", (n / place % 10).toNat()), 1), file);
                 have before: F.sent(file) = all := before;
                 have text := Digits::written(n, place, k, there, h);
                 rw(before) in sent;
-                eq_subst_r(λ t => Arrived(F.sent((File::send_all(file, take(drop(b"0123456789", (n / place % 10).toNat()), 1))).snd), all ++ t, (File::send_all(file, take(drop(b"0123456789", (n / place % 10).toNat()), 1))).fst), text, sent)
+                eq_subst_r(λ t => Told(F.sent((File::send_all(file, take(drop(b"0123456789", (n / place % 10).toNat()), 1))).snd), all ++ t, (File::send_all(file, take(drop(b"0123456789", (n / place % 10).toNat()), 1))).fst), text, sent)
             } else {
                 have before: F.sent(file) = all := before;
                 rw(Digits::left_out(n, place, k, there, h));
@@ -195,27 +195,27 @@ theorem File::sends_digit<F: Takes>(file: F, n, place: u64, trouble: Option<Erro
     }
 }
 
-theorem File::sends_from<F: Takes>(n: u64, k: ℕ): ∀ file: F, ∀ place: u64, ∀ trouble: Option<Error>, ∀ all: Text, place.toNat() = 10 ^ k → Arrived(F.sent(file), all, trouble) → {
-    let end := Loop::run(File::send_number::loop(F := F, n), (file, (place, trouble)));
-    Arrived(F.sent(end.fst), all ++ Digits::from(k, n.toNat()), end.snd.snd)
+theorem File::sends_from<F: TakesPart>(n: u64, k: ℕ): ∀ file: F, ∀ place: u64, ∀ answer: Result<Unit, Error>, ∀ all: Text, place.toNat() = 10 ^ k → Told(F.sent(file), all, answer) → {
+    let end := Loop::run(File::send_number::loop(F := F, n), (file, (place, answer)));
+    Told(F.sent(end.fst), all ++ Digits::from(k, n.toNat()), end.snd.snd)
 } {
     match k {
-        0 => λ file place trouble all there before => {
+        0 => λ file place answer all there before => {
             have one: place = 1 := Digits::first(there);
-            rw(File::send_number::loop_eq(F := F, n, file, place, trouble), one, File::send_number::loop_eq(F := F, n, _, 1 / 10, _));
-            have next := File::sends_digit(file, n, 1, trouble, 0, Refl(), all, before);
+            rw(File::send_number::loop_eq(F := F, n, file, place, answer), one, File::send_number::loop_eq(F := F, n, _, 1 / 10, _));
+            have next := File::sends_digit(file, n, 1, answer, 0, Refl(), all, before);
             next
         },
-        Succ(j) with (ih) => λ file place trouble all there before => {
-            rw(File::send_number::loop_eq(F := F, n, file, place, trouble));
+        Succ(j) with (ih) => λ file place answer all there before => {
+            rw(File::send_number::loop_eq(F := F, n, file, place, answer));
             have some: place != 0 := λ none => {
                 have more := tenfold(j);
                 have some := ten_pow_positive(j);
                 by omega
             };
             if h: place != 0 {
-                have next := File::sends_digit(file, n, place, trouble, Succ(j), there, all, before);
-                have rest := ih((File::send_digit(file, n, place, trouble)).snd, place / 10, (File::send_digit(file, n, place, trouble)).fst, all ++ Digits::at(Succ(j), n.toNat()), Digits::tenth(j, there), next);
+                have next := File::sends_digit(file, n, place, answer, Succ(j), there, all, before);
+                have rest := ih((File::send_digit(file, n, place, answer)).snd, place / 10, (File::send_digit(file, n, place, answer)).fst, all ++ Digits::at(Succ(j), n.toNat()), Digits::tenth(j, there), next);
                 rw(append_assoc(all, Digits::at(Succ(j), n.toNat()), Digits::from(j, n.toNat())), -Digits::at_next(j, n.toNat())) in rest;
                 rest
             } else { false_elim(h(some)) }
@@ -223,16 +223,16 @@ theorem File::sends_from<F: Takes>(n: u64, k: ℕ): ∀ file: F, ∀ place: u64,
     }
 }
 
-theorem File::sends_number<F: Takes>(file: F, n: u64): {
+theorem File::sends_number<F: TakesPart>(file: F, n: u64): {
     let mut out := file;
-    let trouble := File::send_number(&mut out, n);
-    Arrived(F.sent(out), F.sent(file) ++ n.shown, trouble)
+    let answer := File::send_number(&mut out, n);
+    Told(F.sent(out), F.sent(file) ++ n.shown, answer)
 } {
     have start: (10_000_000_000_000_000_000: u64).toNat() = 10 ^ 19 := {
         have here: (10_000_000_000_000_000_000: u64).toNat() = 10_000_000_000_000_000_000 := by omega;
         here.trans(Refl())
     };
-    have all := File::sends_from(n, 19, file, 10_000_000_000_000_000_000, None, F.sent(file), start, Refl());
+    have all := File::sends_from(n, 19, file, 10_000_000_000_000_000_000, Ok(()), F.sent(file), start, Refl());
     rw(Digits::whole(19, n.toNat(), le_trans(_, _, _, BitVec::toNat_lt_pow(n), le_of_leb(2 ^ 64, 10 ^ 20, Refl())))) in all;
     all
 }
@@ -270,53 +270,54 @@ theorem File::words_are(number: u64): {
     }
 }
 
-// A step after another one, which is left out if that one had trouble.
-theorem File::goes_on<F: Takes>(got: Pair<Option<Error>, F>, next: F → Pair<Option<Error>, F>, all, more: Text, before: Arrived(F.sent(got.snd), all, got.fst), after: ∀ file: F, F.sent(file) = all → Arrived(F.sent((next(file)).snd), all ++ more, (next(file)).fst)): {
-    let end := match got.fst {
-        Some(trouble) => (Some(trouble), got.snd),
-        None => next(got.snd),
-    };
-    Arrived(F.sent(end.snd), all ++ more, end.fst)
-} {
-    match got {
-        (Some(_), _) => Begins::more(before, more),
-        (None, file) => after(file, before),
-    }
-}
-
-theorem File::sends_after<F: Takes>(t: Text, all: Text, file: F, h: F.sent(file) = all): Arrived(F.sent((File::send_all(file, t)).snd), all ++ t, (File::send_all(file, t)).fst) {
-    have sent := File::sends_all(t, file);
-    rw(h) in sent;
-    sent
-}
-
-fn File::rest_of_line<F: Send>(number: u64, file: F) → Pair<Option<Error>, F> {
-    match (File::send_number(file, number)).fst {
-        Some(trouble) => (Some(trouble), (File::send_number(file, number)).snd),
-        None => File::send_all((File::send_number(file, number)).snd, b"\n"),
-    }
-}
-
-theorem File::sends_error<F: Takes>(file: F, why: Error): {
+theorem File::sends_numbered<F: TakesPart>(file: F, number: u64): {
     let mut out := file;
-    let trouble := File::send_error(&mut out, why);
-    Arrived(F.sent(out), F.sent(file) ++ why.text ++ b"\n", trouble)
+    let answer := File::send_numbered(&mut out, number);
+    Told(F.sent(out), F.sent(file) ++ b"error " ++ number.shown, answer)
+} {
+    have first := File::sends_all(b"error ", file);
+    rw(File::send_numbered, -append_assoc(F.sent(file), b"error ", number.shown));
+    match File::send_all(file, b"error ") generalizing (first) {
+        (Err(_), _) => Begins::more(first, _),
+        (Ok(_), out) => {
+            have second := File::sends_number(out, number);
+            rw(first) in second;
+            second
+        },
+    }
+}
+
+// The end comes if all before it has arrived.
+theorem File::ends_line<F: TakesPart>(file: F, before: Result<Unit, Error>, all: Text, there: Told(F.sent(file), all, before)): {
+    let mut out := file;
+    let answer := File::end_line(&mut out, before);
+    Told(F.sent(out), all ++ b"\n", answer)
+} {
+    match before {
+        Err(_) => Begins::more(there, _),
+        Ok(_) => {
+            have sent := File::sends_all(b"\n", file);
+            rw(there) in sent;
+            sent
+        },
+    }
+}
+
+theorem File::sends_error<F: TakesPart>(file: F, why: Error): {
+    let mut out := file;
+    let answer := File::send_error(&mut out, why);
+    Told(F.sent(out), F.sent(file) ++ why.text ++ b"\n", answer)
 } {
     have words := File::words_are(why.number);
     let was := F.sent(file);
+    rw(File::send_error, -append_assoc(was, why.text, b"\n"));
     if none: File::words(why.number) = b"" {
-        let number := why.number.shown;
-        have words: why.text = b"error " ++ number := words;
-        rw(words, append_assoc(b"error ", number, b"\n"), -append_assoc(was, b"error ", number ++ b"\n"));
-        File::goes_on(File::send_all(file, b"error "), File::rest_of_line(why.number), was ++ b"error ", number ++ b"\n", File::sends_all(b"error ", file), λ file h => {
-            have sent := File::sends_number(file, why.number);
-            rw(h) in sent;
-            rw(-append_assoc(was ++ b"error ", number, b"\n"));
-            File::goes_on(File::send_number(file, why.number), λ file => File::send_all(file, b"\n"), (was ++ b"error ") ++ number, b"\n", sent, File::sends_after(b"\n", _))
-        })
+        have words: why.text = b"error " ++ why.number.shown := words;
+        rw(words);
+        File::ends_line(_, _, _, File::sends_numbered(file, why.number))
     } else {
         have words: why.text = File::words(why.number) := words;
-        rw(words, -append_assoc(was, File::words(why.number), b"\n"));
-        File::goes_on(File::send_all(file, File::words(why.number)), λ file => File::send_all(file, b"\n"), was ++ File::words(why.number), b"\n", File::sends_all(File::words(why.number), file), File::sends_after(b"\n", _))
+        rw(words);
+        File::ends_line(_, _, _, File::sends_all(File::words(why.number), file))
     }
 }

@@ -83,8 +83,9 @@ impl Demand {
 /// checked type.
 #[derive(Debug, Clone, Default)]
 pub struct Form {
-    /// The parameters as written, unless all of them are explicit and none has
-    /// a default. A theorem always has them, since its goals are named after them.
+    /// The parameters as written. A function whose parameters are all explicit
+    /// and have no default has none here. A theorem or an axiom always has them,
+    /// since its goals are named after them.
     pub params: Vec<(Mode, String)>,
     /// How many of them are generic. Dictionaries for bounds follow those.
     pub generic: usize,

@@ -1,0 +1,165 @@
+// **A recipe runs, and leaves what its steps say.** That is the same proof for all of them.
+// docs/native/vectors-in-the-source.md explains it.
+import std::num::nat::{ mul };
+import self::recipe;
+import self::registers;
+import self::all;
+
+namespace Native {
+    namespace Spread {
+        // ## What it computes
+        fn input_value<A>(u, old: Nat → A, x: Input) → A {
+            match x {
+                given(i) => u(i),
+                from_step(i) => old(i)
+            }
+        }
+
+        // `two` and `turn` say what the instructions do.
+        fn step_with<A>(two: VecTwo → A → A → A, turn: Nat → A → A, t: Step, value: Input → A) → A {
+            match t {
+                step_two(o, x, y) => two(o)(value(x))(value(y)),
+                step_turn(which, x) => turn(which)(value(x))
+            }
+        }
+
+        fn turned({ n: Nat }, which: Nat, v: Bits(n)) → Bits(n) { ShuffleOp::apply(BitVec::ofNat(which), v, ShuffleOp::pshufd) }
+
+        fn step_value(t: Step, value: Input → Bits(128)) → Bits(128) { step_with(two_value, turned, t, value) }
+
+        // What each step made, once all are done. `does` says what one step does, and `u` has the given values.
+        fn recipe_values<A>(does: Step → (Input → A) → A, u: Nat → A, ts: List<Step>) → Nat → (Nat → A) → Nat → A {
+            match ts {
+                Nil => λ _ old => old,
+                Cons(t, _) with (rest) => λ i old => rest(Succ(i))(λ j => way(same(j, i), does(t, input_value(u, old)), old(j)))
+            }
+        }
+
+        fn recipe_out<A>(two: VecTwo → A → A → A, turn: Nat → A → A, ts: List<Step>, u: Nat → A) → A { recipe_values(step_with(two, turn), u, ts)(0)(u)(std::num::nat::sub(len(ts), 1)) }
+
+        fn recipe_gives(ts: List<Step>, u: Nat → Bits(128)) → Bits(128) { recipe_out(two_value, turned, ts, u) }
+
+        // ## The registers
+        // The first `takes` values lie before word `d`.
+        fn AllLow(have_: Nat → Registers, takes, count, d: Nat) → Sort { ∀ i: Nat, i < takes → Low(have_(i), count, d) }
+
+        // The registers have what the first `i` steps say.
+        struct Cooking(have_: Nat → Registers, takes, d, count, i: Nat, u, old: Nat → Nat → Bits(128), s: Mach) {
+            given_: ∀ q: Nat, q < count → ∀ j: Nat, j < takes → both_at(s.at, register(have_(j), q)) = u(q)(j),
+            steps: ∀ q: Nat, q < count → ∀ j: Nat, j < i → both_at(s.at, step_base(d, count, j) + 2 * q) = old(q)(j)
+        }
+
+        theorem step_before(d, count, i, j, q: Nat, less: j < i, inside: q < count): Succ(step_base(d, count, j) + 2 * q) < step_base(d, count, i) {
+            have next: 2 * count + mul(j, 2 * count) <= mul(i, 2 * count) := mul_le_mono_r(2 * count, Succ(j), i, less);
+            by omega
+        }
+
+        theorem base_after(d, count, i: Nat): d <= step_base(d, count, i) { by omega }
+
+        theorem base_next(d, count, i: Nat): step_base(d, count, i) + 2 * count = step_base(d, count, Succ(i)) {
+            have next: mul(Succ(i), 2 * count) = 2 * count + mul(i, 2 * count) := Refl();
+            by omega
+        }
+
+        section({ have_: Nat → Registers }, { takes, d, count: Nat }, low: AllLow(have_, takes, count, d)) {
+            theorem input_low(i: Nat, x: Input, ok: input_ok(takes, i, x) = true): Low(input_in(have_, d, count, x), count, step_base(d, count, i)) {
+                match x generalizing (ok) {
+                    given(j) => low_more(low(j, le_of_leb(_, _, ok)), base_after(d, count, i)),
+                    from_step(j) => λ q less => step_before(d, count, i, j, q, le_of_leb(_, _, ok), less)
+                }
+            }
+
+            theorem step_looks(i: Nat, t: Step, ok: step_ok(takes, i, t) = true): ∀ q: Nat, q < count → Looks(step_base(d, count, i), step_makes(have_, d, count, t, q)) {
+                match t generalizing (ok) {
+                    step_two(o, x, y) => {
+                        let both := both_true(_, _, (both_true(_, _, ok)).snd);
+                        λ q less s t e => cong_args(two_value(o), same_both(e, input_low(low, i, x, both.fst)(q, less)), same_both(e, input_low(low, i, y, both.snd)(q, less)))
+                    },
+                    step_turn(which, x) => λ q less s t e => cong_fn(λ(v: Bits(128)) => turned(which, v), same_both(e, input_low(low, i, x, ok)(q, less)))
+                }
+            }
+        }
+
+        theorem step_can({ own: Rights }, f: Frame(own), have_: Nat → Registers, takes, d, count, i: Nat, t: Step, ok: step_ok(takes, i, t) = true, q, e: Nat, s: Mach): VecFine(f, VecIns::vec_def(e, step_makes(have_, d, count, t, q)), s) {
+            match t generalizing (ok) {
+                step_two(o, x, y) => (both_true(_, _, ok)).fst,
+                step_turn(which, x) => ()
+            }
+        }
+
+        section({ have_: Nat → Registers }, { takes, d, count, i: Nat }, { u, old: Nat → Nat → Bits(128) }, { s: Mach }, h: Cooking(have_, takes, d, count, i, u, old, s)) {
+            theorem input_right(x: Input, ok: input_ok(takes, i, x) = true, q: Nat, less: q < count): both_at(s.at, register(input_in(have_, d, count, x), q)) = input_value(u(q), old(q), x) {
+                match x generalizing (ok) {
+                    given(j) => h.given_(q, less, j, le_of_leb(_, _, ok)),
+                    from_step(j) => h.steps(q, less, j, le_of_leb(_, _, ok))
+                }
+            }
+
+            theorem step_gives(t: Step, ok: step_ok(takes, i, t) = true, q: Nat, less: q < count): vec_value(step_makes(have_, d, count, t, q), s) = step_value(t, input_value(u(q), old(q))) {
+                match t generalizing (ok) {
+                    step_two(o, x, y) => {
+                        let both := both_true(_, _, (both_true(_, _, ok)).snd);
+                        cong_args(two_value(o), input_right(h, x, both.fst, q, less), input_right(h, y, both.snd, q, less))
+                    },
+                    step_turn(which, x) => cong_fn(λ(v: Bits(128)) => turned(which, v), input_right(h, x, ok, q, less))
+                }
+            }
+        }
+
+        // ## All steps
+        struct Cooked(own: Rights, f: Frame(own), have_: Nat → Registers, takes, d, count, i, m: Nat, u, old: Nat → Nat → Bits(128), is_: List<WordIns>, s: Mach) {
+            made: Made(own, f, step_base(d, count, i), is_, step_base(d, count, m), s),
+            all: Cooking(have_, takes, d, count, m, u, old, run_all(is_)(s))
+        }
+
+        theorem recipe_runs({ own: Rights }, f: Frame(own), { have_: Nat → Registers }, { takes, d, count: Nat }, low: AllLow(have_, takes, count, d), u: Nat → Nat → Bits(128), ts: List<Step>): (i: Nat) → recipe_ok(takes, ts)(i) = true → (old: Nat → Nat → Bits(128)) → (s: Mach) → Cooking(have_, takes, d, count, i, u, old, s) → Cooked(own, f, have_, takes, d, count, i, i + len(ts), u, λ q => recipe_values(step_value, u(q), ts)(i)(old(q)), recipe_code(have_, d, count, ts)(i), s) {
+            match ts {
+                Nil => λ i _ old s h => eq_subst_l(λ(m: Nat) => Cooked(own, f, have_, takes, d, count, i, m, u, old, Nil, s), (by omega: i + 0 = i), Cooked::mk(made_nothing(f, _, s), h)),
+                Cons(t, ts) with (ih) => λ i ok old s h => {
+                    let now := both_true(_, _, ok);
+                    let base := step_base(d, count, i);
+                    let make := step_makes(have_, d, count, t);
+                    let first := code_for(make, base, count);
+                    let s1 := run_all(first)(s);
+                    let looks := step_looks(low, i, t, now.fst);
+                    let r := code_fills(make, base, count, looks, s);
+                    have made: Made(own, f, base, first, step_base(d, count, Succ(i)), s) := eq_subst_r(λ(m: Nat) => Made(own, f, base, first, m, s), base_next(d, count, i), code_made(f, make, base, count, looks, s, λ q less s _ => step_can(f, have_, takes, d, count, i, t, now.fst, q, _, s)));
+                    let e := made.before;
+                    let old1 := λ(q: Nat)(j: Nat) => way(same(j, i), step_value(t, input_value(u(q), old(q))), old(q)(j));
+                    have next: Cooking(have_, takes, d, count, Succ(i), u, old1, s1) := Cooking::mk(
+                        λ q less j there => same_both(e, low_more(low(j, there), base_after(d, count, i))(q, less)).trans(h.given_(q, less, j, there)),
+                        λ q less j under => match e_: same(j, i) {
+                            true => {
+                                have here: j = i := same_sound(j, i, e_);
+                                eq_subst_l(λ(j: Nat) => both_at(s1.at, step_base(d, count, j) + 2 * q) = step_value(t, input_value(u(q), old(q))), here, made_at(r, q, less).trans(step_gives(h, t, now.fst, q, less)))
+                            },
+                            false => {
+                                have other: j = i → Empty := λ p => impossible_tf(cong_fn(λ(k: Nat) => same(j, k), p.symm).trans(same_self(j)).symm.trans(e_));
+                                have earlier: j < i := by omega;
+                                same_both(e, step_before(d, count, i, j, q, earlier, less)).trans(h.steps(q, less, j, earlier))
+                            }
+                        }
+                    );
+                    let rest := ih(Succ(i), now.snd, old1, s1, next);
+                    let code := recipe_code(have_, d, count, ts)(Succ(i));
+                    have ends: Succ(i) + len(ts) = i + Succ(len(ts)) := by omega;
+                    eq_subst_r(λ(m: Nat) => Cooked(own, f, have_, takes, d, count, i, m, u, λ q => recipe_values(step_value, u(q), Cons(t, ts))(i)(old(q)), append(first, code), s), ends, Cooked::mk(made_then(made, rest.made), eq_subst_l(λ(t: Mach) => Cooking(have_, takes, d, count, Succ(i) + len(ts), u, λ q => recipe_values(step_value, u(q), ts)(Succ(i))(old1(q)), t), run_append(first, code)(s), rest.all)))
+                }
+            }
+        }
+
+        // **A recipe runs, and register `q` of the result is what its steps make of register `q` of each value.**
+        struct Follows(own: Rights, f: Frame(own), have_: Nat → Registers, d, count: Nat, ts: List<Step>, s: Mach) {
+            made: Made(own, f, d, recipe_code(have_, d, count, ts)(0), step_base(d, count, len(ts)), s),
+            gives: ∀ q: Nat, q < count → both_at((run_all(recipe_code(have_, d, count, ts)(0))(s)).at, register(recipe_place(d, count, ts), q)) = recipe_gives(ts, λ i => both_at(s.at, register(have_(i), q))),
+            low: Low(recipe_place(d, count, ts), count, step_base(d, count, len(ts)))
+        }
+
+        theorem recipe_right({ own: Rights }, f: Frame(own), have_: Nat → Registers, takes, d, count: Nat, low: AllLow(have_, takes, count, d), ts: List<Step>, ok: recipe_ok(takes, ts)(0) = true, some: 0 < len(ts), s: Mach): Follows(own, f, have_, d, count, ts, s) {
+            let u := λ(q: Nat)(i: Nat) => both_at(s.at, register(have_(i), q));
+            let r := recipe_runs(f, low, u, ts)(0, ok, u, s, Cooking::mk(λ _ _ _ _ => Refl(), λ q less j under => false_elim(by omega)));
+            have last: std::num::nat::sub(len(ts), 1) < len(ts) := by omega;
+            Follows::mk(eq_subst_l(λ(n: Nat) => Made(own, f, n, recipe_code(have_, d, count, ts)(0), step_base(d, count, len(ts)), s), (by omega: step_base(d, count, 0) = d), r.made), λ q less => r.all.steps(q, less, _, last), λ q less => step_before(d, count, _, _, q, last, less))
+        }
+    }
+}

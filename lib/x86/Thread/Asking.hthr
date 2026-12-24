@@ -4,11 +4,12 @@ import std::core::loop::{ chain, flip };
 import std::core::result::{ Result };
 import std::data::list::list;
 import std::num;
-import std::world;
+import std::core::option_result;
+import std::world::text;
 import std::world::answer::{ Answer };
 import std::world::error::{ Error };
-import std::world::read::{ copy };
-import std::world::linux::{ File, Open, Receive, receive_some, Received::Less, Send, settled, Takes };
+import std::world::linux::{ File, Got::of, insist, Open, Receive, receive_some, Received::Less, Received::signals, Send, settled, TakesPart, Took };
+import std::world::read::{ Got };
 import x86::Base::Bits;
 import x86::Std::BitVec;
 import x86::Std::List;
@@ -17,6 +18,8 @@ import x86::Thread::Exchanges::{ Reads };
 import x86::Thread::Linux;
 import x86::Thread::Outside;
 import x86::Thread::Proceeds;
+import x86::Thread::Quietly;
+import x86::Thread::Quietly::{ copy };
 import x86::Thread::SendAll;
 
 // # What an output took
@@ -67,7 +70,7 @@ theorem Counted::took<F: Send>(c: Counted<F>, t: List<Byte>): Took(λ c => c.sen
     }
 }
 
-instance<F: Send> Takes<Counted<F>> {
+instance<F: Send> TakesPart<Counted<F>> {
     sent := λ c => c.sent,
     took := Counted::took
 }
@@ -97,16 +100,16 @@ namespace Told {
     }
 
     // What came of writing all of a text to a file with these answers.
-    record Sent(number: Bits(64), answers: List<Linux::Reply>, asked: List<Linux::Request>, t: List<Byte>, got: Pair<Option<Error>, Counted<Out>>) {
-        sink: sink_of(got.fst, got.snd) = Sink::sent(number, answers, t),
+    record Sent(number: Bits(64), answers: List<Linux::Reply>, asked: List<Linux::Request>, t: List<Byte>, got: Pair<Result<Unit, Error>, Counted<Out>>) {
+        sink: sink_of(got.fst.err, got.snd) = Sink::sent(number, answers, t),
         asked: got.snd.raw.thing.asked = asked ++ SendAll::calls(number, answers, t),
     }
 
     fn out(number: Bits(64), answers: List<Linux::Reply>, asked: List<Linux::Request>, sent: List<Byte>) → Counted<Out> { Counted { raw: Out { number: number, thing: Thing { answers: answers, asked: asked } }, sent: sent } }
 
     // The same behind the first answer, where `rest` are the others.
-    record Goes(number: Bits(64), rest: List<Linux::Reply>, asked: List<Linux::Request>, t: List<Byte>, answer: Answer<Bits(64)>, got: Pair<Option<Error>, Counted<Out>>) {
-        sink: sink_of(got.fst, got.snd) = (if ends(answer, t) { Sink { number: number, answers: rest, broken: true } } else { Sink::sent(number, rest, SendAll::rest(answer, t)) }),
+    record Goes(number: Bits(64), rest: List<Linux::Reply>, asked: List<Linux::Request>, t: List<Byte>, answer: Answer<Bits(64)>, got: Pair<Result<Unit, Error>, Counted<Out>>) {
+        sink: sink_of(got.fst.err, got.snd) = (if ends(answer, t) { Sink { number: number, answers: rest, broken: true } } else { Sink::sent(number, rest, SendAll::rest(answer, t)) }),
         asked: got.snd.raw.thing.asked = asked ++ Cons(Linux::Request::write(number, t), SendAll::calls(number, rest, SendAll::rest(answer, t))),
     }
 

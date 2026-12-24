@@ -74,6 +74,10 @@ namespace Native {
                     b16 => Or::Inr(Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(d), vec_there(l)))),
                     _ => impossible_ft(real)
                 },
+                pmuldq(unsigned) => match lane generalizing (real) {
+                    b64 => Or::Inr(Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(d), vec_there(l)))),
+                    _ => impossible_ft(real)
+                },
                 pavg => match lane generalizing (real) {
                     b8 => Or::Inr(Or::Inr(Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(d), vec_there(l))))),
                     b16 => Or::Inr(Or::Inr(Or::Inl(register_form(_, _, Refl(), Refl(), vec_there(d), vec_there(l))))),
