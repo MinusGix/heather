@@ -71,3 +71,17 @@ theorem of_have(a, b: ℕ, e: a = b): b = a ∧ a = b {
     have both: b = a ∧ a = b := ⟨turn(e), e⟩;
     both
 }
+
+// An `if` or a `match` can be a side of the equation too.
+theorem sides(i: ℕ): i = i {
+    have h: i + 0 = if i = 5 { i } else { i } := if c: i = 5 { by omega } else { by omega };
+    have k: i + 0 = (if i = 5 { i } else { i }) := h;
+    have m: i = match i {
+        0 => 0,
+        k + 1 => Succ(k)
+    } := match i {
+        0 => Refl(),
+        _ + 1 => Refl()
+    };
+    Refl()
+}

@@ -1,0 +1,68 @@
+// Functions that `return`, `e?` and `break` leave early.
+import std::word;
+import native::native;
+import native::forms;
+
+fn next(o: Option<u64>) → Option<u64> {
+    let x := o?;
+    Some(x + 1)
+}
+
+fn next_native → Native(next) { by read }
+
+fn twice(a: Result<u64, u8>, b: Result<u64, u8>, limit: u64) → Result<u64, u8> {
+    let x := a?;
+    if x > limit {
+        return Err(7);
+    }
+    let y := b?;
+    Ok(x + y)
+}
+
+fn twice_native → Native(twice) { by read }
+
+// The loop ends with the function.
+fn find(xs: List<u8>, n: u64, c: u8, fits: n.toNat() = len(xs)) → Option<u64> {
+    let mut i: u64 := 0;
+    for x in xs {
+        if x == c {
+            return Some(i);
+        }
+        i + = 1;
+    }
+    None
+}
+
+fn find_native → Native(find) { by read }
+
+// `break` goes on after the loop, and `continue` with the next number.
+fn sum_until(n, stop: u64) → u64 {
+    let mut sum: u64 := 0;
+    for i in n {
+        if i == stop {
+            break;
+        }
+        if i == 1 {
+            continue;
+        }
+        sum + = i;
+    }
+    sum
+}
+
+fn sum_until_native → Native(sum_until) { by read }
+
+fn steps(n, limit: u64) → Option<u64> {
+    let mut left := n;
+    let mut count: u64 := 0;
+    while left > 0 {
+        if count == limit {
+            return None;
+        }
+        left := left / 2;
+        count + = 1;
+    }
+    Some(count)
+}
+
+fn steps_native → Native(steps) { by read }
