@@ -3405,6 +3405,9 @@ namespace Places {
     }
 
     // The same for two places that are stored in one owner, like a list of `&mut`.
+    // The same for two places that are stored in one owner, like a list of `&mut`.
+    theorem two_stored({ k: Nat }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path() → Adr }, w: World(k, s0, f, s, m, at_), kind: Name → Kind, T: Turn, i: Nat, one: may(f, kind, T, Name::root(i)) == true, writes: only_reads(kind(Name::root(i))) == false, c, e, p, q: Path(), differ: c == e → Empty, a: Under(c, [i]), b: Under(e, [i]), h: s.tree(c) == Cell::ref(p), g: s.tree(e) == Cell::ref(q)): Apart(p, q) { w.split(i, i, c, e, p, q, or_right(_, _, writes, (and_parts_(_, _, one)).snd), differ, a, b, h, g) }
+
     // # Knowing less
     // `f` says no more than `g`.
     struct Weaker(f, g: Facts) {
