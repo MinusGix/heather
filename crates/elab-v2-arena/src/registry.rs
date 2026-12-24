@@ -45,7 +45,7 @@ pub struct DesignationRow {
 }
 
 /// The tactics that take rules by `register tactic name;`.
-pub const LAWS: &[&str] = &["rw"];
+pub const LAWS: &[&str] = &["rw", "positivity"];
 
 /// Declarative tactic/deriver/reflection metadata row.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]

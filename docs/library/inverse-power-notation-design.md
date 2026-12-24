@@ -1,5 +1,9 @@
 # Inverse and power notation: `x⁻¹` and `x ^ n`
 
+> This is about the toolchain before K1. For what there is now, see
+> [Division](../language/division-design.md) and
+> [Numerals and powers](../language/class-notation-design.md).
+
 Status: landed with `Rat` and `CReal` as the carriers.
 
 ## 1. The decision: a searched hypothesis, not a junk value

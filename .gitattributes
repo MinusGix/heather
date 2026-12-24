@@ -6,7 +6,7 @@
 # so the library isn't counted as Rust.
 *.hthr linguist-language=Rust linguist-detectable=false
 
-# Generated ISA models (scripts/hol-import): one long line per definition, so
+# Generated ISA models: one long line per definition, so
 # collapse them in diffs; the dumps they come from are compressed.
 vendor/sequent-isa/*.hthr linguist-generated=true
 vendor/sequent-isa/dump/*.xz binary

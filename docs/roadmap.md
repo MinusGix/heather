@@ -219,7 +219,7 @@ other areas, and what is ready to be worked on now.
 > original October 2026 snapshots (see `issues/area-notes-and-roadmap-map.md`).
 > For the current capability state across Heather-in-Heather, Verified Linux /
 > drop-in `.o` replacement, Tactics, and downstream horizons, read
-> [`docs/research-tree-map.md`](research-tree-map.md),
+> `git show legacy-final-2026-12:docs/research-tree-map.md`,
 > [`docs/native/architecture.md`](native/architecture.md), and
 > [`docs/kernel/type-theory-ledger.md`](kernel/type-theory-ledger.md).
 

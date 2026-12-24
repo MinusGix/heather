@@ -1,5 +1,8 @@
 # One instrumentation layer
 
+> **History.** This describes the toolchain before 19 December 2026 (tag `legacy-final-2026-12`).
+> Measuring goes through `scripts/perf` now ([`perf/README.md`](../../perf/README.md)).
+
 Where a check's time and work went, per module and per declaration, from one
 registry, through one flag. Replaces the five hand-rolled roll-up printers and
 the four ad-hoc environment switches surveyed in
