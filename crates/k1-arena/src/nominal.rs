@@ -379,11 +379,13 @@ impl Checker<'_> {
             self.f.charge(d.sort.offsets().len())?;
             let sort = self.universe(d.sort.clone())?;
             let ty = self.signature_ty(&b.params, &d.indices, sort)?;
-            self.signature(ty, eta_fields.map_or(Kind::Ind, |fields| Kind::Struct { params: p, fields }))?;
+            self.signature(ty, Kind::Ind)?;
         }
         let first = id(self.next()?, count)?;
         self.ctx = params;
         let mut constructors = vec![];
+        // No constructor mentions another one, so they are checked without each other.
+        let mut checked = vec![];
         for (i, d) in b.members.iter().enumerate() {
             for ctor in &d.ctors {
                 if ctor.result_indices.len() != d.indices.len() {
@@ -411,20 +413,23 @@ impl Checker<'_> {
                 self.sort_id(ty)?;
                 self.ctx.truncate(p);
                 let ty = self.signature_ty(&b.params, &fields, ty)?;
-                self.push(
+                checked.push((
                     ty,
                     Kind::Ctor {
                         rec: if b.eta { base } else { id(first, i)? },
                         minor: p + m + constructors.len(),
                         fields: ctor.fields.clone(),
                     },
-                )?;
+                ));
                 constructors.push((i, ctor, fields));
             }
         }
+        for (ty, kind) in checked { self.push(ty, kind)? }
         self.ctx.clear();
 
-        if b.eta {
+        if let Some(fields) = eta_fields {
+            // η starts here, when the constructor is there.
+            self.db.kinds.insert(base, Kind::Struct { params: p, fields });
             // Replace the preceding fields simultaneously. Parameters now
             // sit under one extra binder for the projection target.
             let ctor = id(base, 1)?;
@@ -551,6 +556,8 @@ impl Checker<'_> {
         let family = self.global(base, b.univ_params)?;
         let target = self.apply_vars(family, n, 0, n)?;
         self.ctx = ctx;
+        // No projection's type mentions another one, so they are checked without each other.
+        let mut checked = vec![];
         for (j, field) in b.fields.iter().enumerate() {
             if let FieldDecl::Rec {
                 member, indices, ..
@@ -564,7 +571,7 @@ impl Checker<'_> {
             let cod = self.shift(ty, 1, 0)?;
             let proj = self.pi(&[target], cod)?;
             let ty = self.signature_ty(&b.params, &b.indices, proj)?;
-            self.push(
+            checked.push((
                 ty,
                 Kind::Proj {
                     corec,
@@ -572,8 +579,9 @@ impl Checker<'_> {
                     field: j,
                     shape: field.clone(),
                 },
-            )?;
+            ));
         }
+        for (ty, kind) in checked { self.push(ty, kind)? }
         self.ctx.clear();
         self.params = b.univ_params.checked_add(1).ok_or(Error::Overflow)?;
         let mut prefix = b.params.clone();

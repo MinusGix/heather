@@ -250,3 +250,6 @@ namespace EditRow {
         answer
     }
 }
+
+// # Examples
+theorem kitten(): b"kitten".distance(b"sitting") = 3 { Refl() }
