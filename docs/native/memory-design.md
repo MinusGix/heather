@@ -236,17 +236,15 @@ The first three heaps are models. The real one is a program in Heather. It hands
 - *An `attempt` in the middle of a program,* and with it the theorem that joins the two files.
 - References, vectors in vectors, recursion, and threads. Nothing was compiled.
 
-**As machine code.** `take` and `give` of the real heap compiled on 2026-12-24, with the proof about their bytes, with the reader of `claude/reader`, which returns `Some` and `None` next to a changed `&mut`. [heap_for_c.hthr](../../examples/compiler-sketch/heap_for_c.hthr) is built and [run from C](../../examples/compiler-sketch/heap_for_c.c): it gives the same blocks as in the checker. For blocks of 3 words:
+**As machine code.** `Pages::new`, `take` and `give` of the real heap become machine code with a proof about its bytes, once the optimizer has [a change of 20 lines](../../issues/optimizer-sums-with-constants.md). The compiler of `master` still says that the proof takes too many steps. [heap_for_c.hthr](../../examples/compiler-sketch/heap_for_c.hthr), built with that change on 2026-12-24 and [run from C](../../examples/compiler-sketch/heap_for_c.c), gives the same blocks as in the checker. For blocks of 3 words:
 
 | | Instructions |
 | --- | --- |
-| `take`, with an open page | 213 |
-| `give` | 143 |
-| both, measured | 27 to 31 ns, where `malloc` and `free` of glibc take 8 to 10 |
+| `take`, with an open page | 179 |
+| `give` | 128 |
+| both, measured | 34 to 40 ns, where `malloc` and `free` of glibc take 10 to 17 |
 
-So it is about three times as slow, on a machine that was doing other work too. Most of it is reading and writing the table again for each block.
-
-With the compiler that `master` has now, both are refused: the proof takes too many steps. Most of them come from two rules of the optimizer, which write down every order of the constants in an address. `Pages::new` never compiled. [What is in the way](../../issues/heap-functions-too-large-to-compile.md), part by part.
+So it is two to four times as slow, on a machine that was doing other work too. Most of it is reading and writing the table again for each block. Making an empty heap of 32 pages takes 27,000 instructions, since each bit is written alone.
 
 **It fits the ownership prototype.** There, memory is numbered blocks of words too, a block is in use or not, and there is always a free one. `new_block` says what our heap's *yes* means in those words: the block wasn't in use, now it is, and no word outside of it has changed. What changes for them is only that the answer can be *no*, and that a new block isn't full of zeros.
 

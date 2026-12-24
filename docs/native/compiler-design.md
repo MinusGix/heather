@@ -1928,7 +1928,8 @@ addresses, and a global symbol's address is the start of its section plus the sy
 **What the theorem says.** `Exported(file, tables, name, n, facts, tested, stack)`: whoever links and loads this file and calls the address of `name` with any arguments in place gets one of two things.
 
 - The call returns the function's result, as in `Answers` (§10).
-- The call stops the program, because a tested precondition doesn't hold, or a buffer that changes has a byte in common with another one. `tested` says which preconditions are tested, and `facts` which buffers change and which ones come back.
+- The call stops the program, because a tested precondition doesn't hold, the values that are passed make no argument of the function's type, or a buffer that changes has a byte in common with another one.
+  `tested` says which parameters are tested, and `facts` which buffers change and which ones come back.
 
 `tables` are the bytes of the [tables of constants](#tables-of-constants), with which the code starts.
 
@@ -1955,12 +1956,18 @@ next:    call  small         is n <= len(to) and n <= len(from)?
 | Can be decided from the arguments | `n.toNat() <= len(xs)`, `even(n) == true` | tested |
 | A buffer that changes has no byte in common with another one | `to` and `from` in `memcpy` | tested: the addresses and lengths are known |
 | Can't be decided by code that we can compile | `h: xs == [1, 2]` | assumed, and listed |
-| A proof inside of an argument | the `small` of `struct Digit { value: u64, small: value < 10 }` | assumed, and listed |
+| A proof inside of an argument | the `small` of `struct Digit { value: u64, small: value < 10 }`, or the size of `Rows<32, 32, u32>` | tested, if code can decide all proofs in it |
+| An argument with several constructors | `o: Option<u64>`, which is passed as a `Bool` and a word | [assumed](../../issues/choices-as-arguments-untested.md), and listed |
 | What nobody can test | `xs` points to as many items as the length says, the stack is large enough | assumed, and listed |
 
 **The tests are compiled Heather code.** `by read` finds a test for each precondition whose type has a `Decidable` instance that it can read, and puts them in one function that returns a `Bool` (`Guard` in
 [guard.hthr](../../lib/native/guard.hthr)). `clear` in [clear.hthr](../../lib/native/clear.hthr) tests two buffers. It computes with words that can wrap around, and is proved right for all of them. Buffers that touch are fine, and so is an empty buffer anywhere,
 also at `NULL`. Two buffers that are only read may be the same memory.
+
+**A struct with a proof inside is tested as a whole.** C passes the fields that a register or a buffer can hold, and `struct Rows<m: ℕ, n: ℕ, K> { items: List<K>, full: len(items) = m * n }` becomes a pointer and a length.
+Not every length is one of a `Rows<32, 32, u32>`. So the guard decides each proof in it from the fields that are passed. If all hold, there is an argument with these fields, and the theorem speaks of that one. If one doesn't, there is none
+(`¬Exists<T>(|x| put(x) == u)` in `Fails`), and the program stops. If one of several proofs can't be decided, the others alone don't make an argument. Then nothing about it is tested, and the output names the field.
+A later precondition can mention the struct, such as `i.toNat() < len(R.items)`, as long as it doesn't need the proof itself.
 
 **Which test it is doesn't depend on imports.** Another module can say how to decide the same thing, and `heather build` imports the whole compiler besides the file. So for a guard the ways to decide a precondition are tried in a fixed order until one
 has code: first those from `std::core` and from the modules that declare what the precondition is about, then the rest of `std`, then all others by name. A decision that another one needs, such as each side of `a < b ∧ c < d`, is chosen for itself. If no way
@@ -2027,8 +2034,8 @@ arguments. Then the theorem says only that some number is enough. The header has
 
 A theorem that evaluates a program may take 100 million steps, ten times as many as others. So there is room for about 2,500 bytes of code in one function. A long
 row of operations is dearer, at about a million steps for each, so [about 100 of them](../../issues/native-reader-long-functions.md) fit. The reader itself takes 500. A longer function is refused, with that reason. A file can have many functions, since each has its own theorem.
-A build of five functions takes 7 seconds. Most of it is [loading what each question to the compiler needs](../../issues/compiler-questions-load-the-rules-again.md),
-and [`lib/native`](../../issues/many-imports-rescope-names.md).
+A build of five functions takes 4 seconds. Most of it is [opening the modules of `lib/native`](../../issues/many-imports-rescope-names.md)
+and [loading what the proofs mention](../../issues/proof-loads-what-it-mentions.md).
 
 So there is one kind of file, and none whose bytes were only computed by a program that nobody checked. When the compiled compiler
 runs (stage 3 below), that will be a second kind, and the output must say which one it is.
@@ -2110,13 +2117,15 @@ For Minus. Each works in the recommended way today.
 25. **Where are the library's checked modules kept?** The first `heather run` or `heather build` checks this compiler's proofs, 41 seconds on four cores. They are kept in `~/.cache/heather` for all projects of a user. On
    2026-12-23 you agreed that each project keeps everything in its own `target/cache`, before the compiler was among it, and then each new project would start with that wait. *Recommended:* the library's modules in one
    place, a project's own in its `target/cache`. [Decision 1 of the projects](../infrastructure/projects-and-packaging-design.md#6-decisions-for-minus) has the reasons on both sides.
-26. **Does `heather run` check the proof about the bytes that it runs?** *Example:* `heather run main::sum 10,20,12` takes about 3 seconds ([it can come down further](../../issues/compiler-questions-load-the-rules-again.md)), and most of that is loading the compiler and checking. *Recommended:* yes, and it does since 2026-12-24. Before,
+26. **Does `heather run` check the proof about the bytes that it runs?** *Example:* `heather run main::sum 10,20,12` takes 1.7 seconds, and most of that is [loading the compiler and what the proof mentions](../../issues/proof-loads-what-it-mentions.md). *Recommended:* yes, and it does since 2026-12-24. Before,
    the recommendation was no. Answer 23 speaks for it, and without C nothing else stands behind the answer on the screen. The other way is faster, and then the output has to say that nothing was checked.
 29. **What happens when a test at the entry fails?** *Example:* C calls `memcpy(to, 4, from, 4, 9)`. The program stops at a `ud2`, and the shell says "Illegal instruction". *Recommended:* leave it so. The C signature is the same as without
    tests, nobody can overlook it, and nothing was changed. The other way is one more way to return, which C has to look at and can forget. `memcpy` has no room for it: its result already takes both registers that C reads.
    Someone who wants an answer writes a Heather function that tests and returns `None`, and exports that one. What a message could say is a question for when Heather programs can write one.
 30. **Is a file with an axiom refused as a whole?** *Example:* `parse.hthr` has `axiom fermat: …` for something else and a function `digits`, which doesn't use it. `heather build parse.hthr --export digits` is refused, and so is a file that
    imports `parse.hthr`. *Recommended:* leave it so for now. It is simple, and too strict in the safe direction. Later the kernel could say which axioms a proof uses, and only those would count.
+31. **Is one proof of a struct tested if code can't decide another one?** *Example:* `struct Known { value: u64, small: value < 10, xs: List<u8>, all: xs == [1, 2] }`, where only `small` can be tested. *Recommended:* no, and the output names
+   `all`. Half of the proofs don't make a `Known`, so the theorem couldn't say what the test is good for. The other way finds some mistakes of a caller, and the assumption stays in the list all the same.
 
 ## 13. Ownership
 

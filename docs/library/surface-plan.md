@@ -46,10 +46,11 @@ theorem Deriv::sub<K: OrderedField>(hf: Deriv(d, f, p), hg: Deriv(d, g, q)): Der
 | Names | `Trunc::exit`, not `Trunc_exit`. What belongs to a type or a construction is in its namespace. |
 | Calls | A function that is called has its `()`: `it.next()`, `xs.partition()`, `xs.len()`. A field has none: `p.fst`. A proof has none either: `h.symm`, `hf.neg` ("Proofs are effectively non-data/non-computed", Minus, 2026-12-24). With nothing before the dot it is the same: `Vec::new()`. |
 | Before the dot | What a function is mostly about: `xs.map(f)`, `n.range()`, `x.dot(y)`. `gcd(a, b)` and `a.gcd(b)` are both fine. `max(a, b, c)` stays flat if it takes any number of them. What makes a value is named after its type: `Matrix::of(rows)`. |
-| Turning and joining equations | `h.symm` and `h.trans(g)`, one name each. |
+| Turning and joining equations | `h.symm` and `h.trans(g)`, one name each. Where `b = a` is expected and both sides are known, a proof of `a = b` is enough: the elaborator writes the `h.symm` (Minus, 2026-12-24, [[equality-orientation-ergonomics]]). |
 | "For all `i` below `m`" | `∀ i < m, …` ([[bounded-forall]]). |
 | A test in a statement | `g.edge(a, b)` where a proposition is expected means that it is true ([[bool-as-proposition]]). |
-| Parameters of a type | What it holds comes before the sizes, all in `<…>`: `Matrix<K, m, n>`, `Buffer<A, n>`, `Lanes<u32, 4>`, `Vector<A, n>`. Round brackets are for a type that only has a number, `BitVec(8)`, and for one that says something, `Distance(g, s, a, d)`. |
+| Parameters of a type | What it holds comes before the sizes, all in `<…>`: `Matrix<K, m, n>`, `Buffer<A, n>`, `Lanes<u32, 4>`, `Array<A, n>`. Round brackets are for a type that only has a number, `BitVec(8)`, and for one that says something, `Distance(g, s, a, d)`. |
+| Lists with a length | A `Vec<A>` grows. An `Array<A, n>` has exactly `n` items, and `[A; n]` is its short form, as in Rust. A `Vector<K, n>` belongs to linear algebra, with `x + y` and `x.dot(y)` (Minus, 2026-12-24). |
 | An entry | `A[i, j]`, and `x[i]` in a vector. |
 | Code in documents | Follows the same rules as the library, also in sketches: `a * b` and `1`, not `M.mul(a, b)` and `M.one`. |
 
@@ -165,7 +166,7 @@ is the whole list, in three parts.
 
 - Before: [matrix.hthr](../../lib/std/linear/matrix.hthr), as Minus read it.
 - After: [5-after.hthr](matrices/5-after.hthr), the whole file as it would look by these rules. What is open is in
-  [questions 404, 408 and 409](../questions.md#404-408-and-409-how-library-code-is-written). It is a trial. Nothing in `lib/` has changed, and it is **not checked yet**.
+  [question 404](../questions.md#404-how-library-code-is-written). It is a trial. Nothing in `lib/` has changed, and it is **not checked yet**.
 
 Three pieces of it:
 
@@ -240,12 +241,12 @@ name means, and "try" needs types, so a script changes it and the check decides.
 | `s.has(a) = true`, `g.edge(a, b) = true` in a statement | about 840 of 1,970 `= true` | `a ∈ s`, and `g.edge(a, b)` | by a script, since it is the same term | Needs [[bool-as-proposition]], which sorts the rest |
 | `(f(x)).left` | 654 in 119 | `f(x).left` | `fmt` | Yes |
 | `K.add_assoc(_, _, _)` | about 700 with two or more `_` | `K.add_assoc` | try | Yes for theorems, where a proof is expected |
-| `sym(_, _, h)`, `flip(h)` | 1,103 and 229 | `h.symm`, or nothing (question 408) | `rename` | Both work, for one thing |
+| `sym(_, _, h)`, `flip(h)` | 1,103 and 229 | `h.symm`, or nothing where both sides are known | `rename` | Both work, for one thing |
 | `trans(_, _, _, h, g)`, `chain(h, g)` | 1,920 and 566 | `h.trans(g)` | `rename` | The same |
 | `cong(f, _, _, h)`, `cong_fn(f, h)` | 827 and 714 | one name, and `rw(h)` where that does it | `rename` | The same |
 | `inst fn` around a dictionary | 253 | `instance`, unless its name is used | `rename` | Yes, the style guide says so already |
 
-`Buffer<A>(n)`, `Lanes(n, A)` and `Matrix<K, m, n>` are three ways to give a type its size, and an older type named `Buffer` has a fourth, `Buffer(A, n)`. All become `Buffer<A, n>`, `Lanes<A, n>` and `Vector<A, n>` (Minus, 2026-12-24).
+`Buffer<A>(n)`, `Lanes(n, A)` and `Matrix<K, m, n>` are three ways to give a type its size, and an older type named `Buffer` has a fourth, `Buffer(A, n)`. All become `Buffer<A, n>` and `Lanes<A, n>` (Minus, 2026-12-24). The list `Vector<A>(n)` becomes `Array<A, n>`.
 
 The newer files have less of this, but not none. What the "files that show the style" have of it:
 
@@ -273,7 +274,7 @@ The newer files have less of this, but not none. What the "files that show the s
 
 ### What comes next
 
-1. The answers to 404 and 408. The others came on 2026-12-24 and are in the table of what is decided.
+1. The answer to 404. The others came on 2026-12-24 and are in the table of what is decided.
 2. A cloud session checks the trial.
 3. The repair of `lib/std/linear`, after `claude/matrices` is merged: that branch changes the same lines and has four more files in the same style.
 4. The other files that show the style, then lists as a whole with `rename`, a folder at a time.

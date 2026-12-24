@@ -24,9 +24,9 @@ theorem lower_bound_time(…): lower_bound_native.time(xs, n, c) <= 9 * (n.log2(
 
 Waits: more programs with a cost, such as hash tables and Dijkstra's algorithm.
 
-### 404, 408 and 409. How library code is written
+### 404. How library code is written
 
-You read [matrix.hthr](../lib/std/linear/matrix.hthr) on 24 December. [The whole list](library/surface-plan.md#minuss-reading-of-matrixhthr-2026-12-24) has counts and your answers to 400 to 407, and [this file](library/matrices/5-after.hthr) shows most of it.
+You read [matrix.hthr](../lib/std/linear/matrix.hthr) on 24 December. [The whole list](library/surface-plan.md#minuss-reading-of-matrixhthr-2026-12-24) has counts and your answers to 400 to 409, and [this file](library/matrices/5-after.hthr) shows most of it.
 
 #### 404. No values for places outside a matrix
 
@@ -51,38 +51,6 @@ The second form was tried on 24 December and lost, for three reasons. Two are we
 A new trial does the same proofs with one kind of sum and with the bars. It is a guess that this is enough. *Recommended:* if `mul_assoc`, `solve` and the determinant don't get longer, the library changes. Nothing waits for you here, except if you see it differently.
 
 For lists where nobody can know that an item is there, it is `rows.get(i).unwrap_or([])`.
-
-#### 408. May `a = b` stand for `b = a`?
-
-You thought about it on 24 December. `h.symm` turns an equation around. With this, one leaves it out:
-
-```heather
-theorem t(h: a = b): b = a { h.symm }      // today
-theorem t(h: a = b): b = a { h }           // proposed
-```
-
-- (a) The elaborator does it ([the issue](../issues/equality-orientation-ergonomics.md)), and writes `h.symm` into the proof. It tries this only where a whole equation is expected, both types are known, and the straight way fails. The kernel doesn't change. `omega`, `linarith` and `ground` take both directions already, and in `rw(h)` the direction keeps its meaning. *Recommended,* after a count of how many of the 1,600 lines in `lib/std` with `flip`, `sym` or `symm` get shorter.
-- (b) The kernel treats both as the same. No: this is trusted code, and the proofs `h` and `h.symm` are different things there.
-- (c) No. One sees each turn.
-
-What it doesn't do: an equation inside of something, as in `∀ x, f(x) = g(x)` or `p ∧ a = b`, still has to be turned by hand.
-
-#### 409. What is a list of exactly `n` items called?
-
-The library has two types with the name `Vector`. Today they look different. With sizes in `<…>` (400) they would look the same:
-
-```heather
-Vector<u8>(4)      Vector<u8, 4>       // a list of exactly 4 items, such as the bytes of a word. 188 uses, in lib/std/data/vec
-Vector<3, Int>     Vector<Int, 3>      // a column of a matrix, with x + y and x.dot(y), in lib/std/linear
-// today           with 400
-```
-
-No file uses both yet. The first one that does gets "ambiguous name".
-
-- (a) The list becomes `Array<A, n>`, with the short form `[A; n]`, as in Rust. `Vector` is the one of mathematics. Then `Vec` grows, an `Array` has a fixed length, and a `Vector` can be added. *Recommended.* There is an old `Array<A>` in `data/vec/array_dense.hthr`, which only one other file uses. It gets another name or goes.
-- (b) The list keeps `Vector`, and the column gets another name, such as `Column<K, n>`.
-
-Nothing changes until you say which. `Buffer` and `Lanes` don't wait for this.
 
 ### Needs some thought, and holds up little
 
@@ -160,16 +128,17 @@ A *fast kernel* checks everything that you write. A *small kernel* is written to
 
 ### Libraries for C, and running programs
 
-A file can be built so that C calls its functions. C knows nothing of our proofs, so the code tests at the border what a theorem needs. [Why, 25 to 30](native/compiler-design.md#questions-about-object-files), and [27 and 28](native/representations-design.md#questions-for-minus).
+A file can be built so that C calls its functions. C knows nothing of our proofs, so the code tests at the border what a theorem needs. [Why, 25 to 31](native/compiler-design.md#questions-about-object-files), and [27 and 28](native/representations-design.md#questions-for-minus).
 
 | | Question | Recommended | Waits |
 | --- | --- | --- | --- |
 | **25** | Where are the library's checked modules kept? The first `heather build` checks the compiler's proofs, 41 seconds. With a cache in each project, each new project would wait that long | The library's in one place for all projects, a project's own in its `target/cache` | |
-| **26** | `heather run` checks the proof about the bytes before it starts them, as `heather build` does. Is that worth its time? A run takes about 3 seconds, and [can take less](../issues/compiler-questions-load-the-rules-again.md) | Yes. You want to refuse whatever isn't sure (answer 23) | |
+| **26** | `heather run` checks the proof about the bytes before it starts them, as `heather build` does. Is that worth its time? A run takes about 1.6 seconds | Yes. You want to refuse whatever isn't sure (answer 23) | |
 | **27** | A library can say how a type is kept in words, such as `Option<Handle>` as one pointer where `None` is null. Does a type have one such way, or can each function choose? | One for a type | The first such type |
 | **28** | Who may say it for a type that isn't theirs? Two libraries could both do it for `Option<Handle>` | Only the module that declares one of the types in it, here `Handle` | The first such type |
 | **29** | C calls `memcpy(to, 4, from, 4, 9)`. The code tests `n <= len(to)` first. What happens when that fails? | The program stops there, with "Illegal instruction". Nothing was changed, and nobody can overlook it. An error result would have no room in `memcpy`, and C can forget to look | |
 | **30** | `parse.hthr` has an axiom that `digits` doesn't use. May `digits` be built? | Not for now: a file with an axiom, or one that imports it, is refused. Later the kernel could say which axioms a proof uses | |
+| **31** | A struct has two proofs inside, and code can decide only one of them: `struct Known { value: u64, small: value < 10, xs: List<u8>, all: xs == [1, 2] }`. Is `small` tested when C passes one? | No: half of the proofs don't make a `Known`, so the theorem couldn't say what the test is good for. The output names `all` as the field that is in the way | |
 
 ### What a proof says about the processor
 

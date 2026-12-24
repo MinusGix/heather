@@ -522,3 +522,21 @@ theorem last: 1 == 1 { Refl() }
     }
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// The same if the spaces there changed before the error was there.
+#[test]
+fn an_error_can_come_after_an_edit_elsewhere() { heather_k1::nesting::deep(|| {
+    let dir = temp_dir("later");
+    let (cache, path) = (repo_root().join("target/k1-cache"), dir.join("main.hthr"));
+    let roots = Roots::new(&dir, &Ok(repo_root().join("lib"))).unwrap();
+    let (overlays, skip, control) = (BTreeMap::new(), BTreeSet::new(), CheckControl::default());
+    let mut session = EditorSession::default();
+    let (fine, wrong) = ("fn code → Nat { 1 }", "fn code → Native(counts) { by read }");
+    for (space, code) in [("", fine), ("  ", fine), ("  ", wrong), ("", wrong)] {
+        let text = format!("import native::native;\nimport native::forms;\nfn counts(n: Nat) → {space}Nat {{ n }}\n{code}\n");
+        let found = session.check(&cache, &path, &text, &roots, &overlays, &skip, &control, &mut |_| {}).diagnostics;
+        assert_eq!(found.len(), (code == wrong) as usize, "{found:?}");
+        for d in found { assert!(text[d.span.start as usize..].starts_with("Nat {"), "{:?}", &text[d.span.start as usize..]); }
+    }
+    let _ = fs::remove_dir_all(&dir);
+}) }

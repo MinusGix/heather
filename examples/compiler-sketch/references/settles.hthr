@@ -262,7 +262,7 @@ namespace Places {
             }
         }
 
-        theorem within_call({ P: Source → Sort }, { t: Rows() }, W: Within(P, t), k: Nat, c: Call, open, steady: Nat → Bool, end: Rows()): Within(P, after_call(k, t, c, open, steady, end)) { within_back(W, k, c, _, c.back)(_, _, within_puts(within_dims(within_uses(within_uses(W, k, along_of, _), k, use_of, _), k, t, c, steady, _), k, _, _, |j| within_came(W, k, c, row_at(believed(k, t, c, end), j)), _)) }
+        theorem within_call({ P: Source → Sort }, { t: Rows() }, W: Within(P, t), k: Nat, c: Call, how: Nat → Way, steady: Nat → Bool, end: Rows()): Within(P, after_call(k, t, c, how, steady, end)) { within_back(W, k, c, _, c.back)(_, _, within_puts(within_dims(within_uses(within_uses(W, k, along_of, _), k, use_of, _), k, t, c, steady, _), k, _, _, |j| within_came(W, k, c, row_at(believed(k, t, c, end), j)), _)) }
 
         // ## Two ways that meet
         theorem within_lessen({ P: Source → Sort }, r, q: Row, h: From_all(P, from_of(r))): From_all(P, from_of(lessen(r, q))) {
@@ -358,8 +358,8 @@ namespace Places {
         fn kind_left(a: Kind) → Nat {
             match a {
                 none => 2,
-                reads => 1,
-                writes => 0
+                writes => 1,
+                reads => 0
             }
         }
 
@@ -367,18 +367,18 @@ namespace Places {
             match a {
                 none => match b {
                     none => |h| Level::stays(Refl(), h),
-                    reads => |h| impossible_ft(h),
-                    writes => |h| impossible_ft(h)
-                },
-                reads => match b {
-                    none => |_| Level::falls(by omega),
-                    reads => |h| Level::stays(Refl(), h),
-                    writes => |h| impossible_ft(h)
+                    writes => |h| impossible_ft(h),
+                    reads => |h| impossible_ft(h)
                 },
                 writes => match b {
                     none => |_| Level::falls(by omega),
-                    reads => |_| Level::falls(by omega),
-                    writes => |h| Level::stays(Refl(), h)
+                    writes => |h| Level::stays(Refl(), h),
+                    reads => |h| impossible_ft(h)
+                },
+                reads => match b {
+                    none => |_| Level::falls(by omega),
+                    writes => |_| Level::falls(by omega),
+                    reads => |h| Level::stays(Refl(), h)
                 }
             }
         }
@@ -1214,6 +1214,7 @@ namespace Places {
                 read => match w {
                     along => (),
                     behind => (),
+                    unwritten => (),
                     _ => ()
                 },
                 write => match w {

@@ -9,13 +9,8 @@ import std::memory::heap::table;
 // 32 pages, which are 128 KiB.
 fn region → Region(32) { Region::mk(by omega, by omega) }
 
-// All pages are free, whatever was in the memory.
-fn fresh_heap(mem: List<u64>, size: u64, is: size.toNat() <= len(mem)) → List<u64> {
-    if room: 16384 <= size {
-        let h: Pages(32) = Pages::new(mem, by omega, region());
-        h.words
-    } else { mem }
-}
+// All pages but those of the table are free.
+fn empty_heap(mem: List<u64>, size: u64, is: size.toNat() <= len(mem)) → List<u64> { if room: 16384 <= size { (Pages::new(mem, by omega, region())).words } else { mem } }
 
 // C can receive two words, and the memory is two already. So the answer goes behind the
 // region, and 0 is "no", since the first page has the table.

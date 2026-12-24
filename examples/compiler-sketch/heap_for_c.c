@@ -1,6 +1,6 @@
 /* Runs the compiled heap, counts its instructions, and times it next to malloc.
  *
- *   heather build heap_for_c.hthr --export fresh_heap --export take --export give --obj heap.o --header heap.h
+ *   heather build heap_for_c.hthr --export empty_heap --export take --export give --obj heap.o --header heap.h
  *   gcc -O2 -I. -o heap heap_for_c.c heap.o && ./heap
  *
  * `./heap check` only looks whether the blocks are the right ones.
@@ -20,8 +20,11 @@
 enum { COUNT = 32, WORDS = 512 * COUNT };
 static uint64_t mem[WORDS + 1];
 
-/* Junk first, since the heap promises nothing about what was there. */
-static void new_heap(void) { memset(mem, 0x99, sizeof mem); fresh_heap(mem, WORDS + 1, WORDS + 1); }
+/* What was there before doesn't matter. */
+static void new_heap(void) {
+    memset(mem, 0x99, sizeof mem);
+    empty_heap(mem, WORDS + 1, WORDS + 1);
+}
 
 static uint64_t get(uint64_t n) { take(mem, WORDS + 1, WORDS + 1, n); return mem[WORDS]; }
 static void back(uint64_t b, uint64_t n) { give(mem, WORDS + 1, WORDS + 1, b, n); }
@@ -29,6 +32,7 @@ static void back(uint64_t b, uint64_t n) { give(mem, WORDS + 1, WORDS + 1, b, n)
 static uint64_t n = 3, block;
 static void one_get(void) { get(n); }
 static void one_back(void) { back(block, n); }
+static void make(void) { empty_heap(mem, WORDS + 1, WORDS + 1); }
 static void nothing(void) { }
 
 /* The instructions of `f`, one step at a time. */
@@ -65,6 +69,8 @@ int main(int count, char **args) {
     if (count > 1) return !right;
 
     long call = steps(nothing);
+    memset(mem, 0x99, sizeof mem);
+    printf("an empty heap of 32 pages: %ld instructions\n", steps(make) - call);
     const int tried[] = {3, 100, 512};
     for (int i = 0; i < 3; i++) {
         n = tried[i];
