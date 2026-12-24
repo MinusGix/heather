@@ -158,24 +158,16 @@ namespace Native {
     theorem start_low(own: Rights, sound: Rights::Sound(own), base: Linear, to: Routine → Nat, at_: Nat, m: Built, h: RoutineAt(own, base, to, at_, m)): Low(after_bytes(base, at_)) { low_start(own, sound, _, _, h.there, low_at(_, _, chain(map_eq(after_bytes(after_bytes(base, at_)), _, _, routine_sized(Site::mk(at_, to), m.done, m.f.ways)), after_two(base, at_, built_size(m))), h.end)) }
 
     // ## One routine
-    fn built(conv: Routine → Convention, sums: Routine → Summary, plans: Part → Picked → Plan, parts: List<Part>) → List<Built> { map(parts, build(conv, sums, plans)) }
-
-    fn layout_with(conv: Routine → Convention, sums: Routine → Summary, plans: Part → Picked → Plan, parts: List<Part>) → Layout { layout_of(conv, sums, parts, built(conv, sums, plans, parts)) }
-
-    // The program is in memory from `base` on, and the tests passed.
-    struct InMemory(own: Rights, base: Linear, conv: Routine → Convention, sums: Routine → Summary, plans: Part → Picked → Plan, parts: List<Part>) {
-        there: Lines(own, after_bytes(base, 0), lines_from((layout_with(conv, sums, plans, parts)).start, built(conv, sums, plans, parts))(0)),
-        low: Low(after_bytes(base, 0 + code_size(lines_from((layout_with(conv, sums, plans, parts)).start, built(conv, sums, plans, parts))(0)))),
-        ok: all_built(built(conv, sums, plans, parts)) = true
+    // The routine `x` was compiled for the layout `o`: its tests passed, and it is in memory
+    // where the layout says, with as many slots.
+    struct RoutineThere(own: Rights, base: Linear, o: Layout, plans: Part → Picked → Plan, x: Part) {
+        ok: built_ok(o.conv, o.sums, plans, x) = true,
+        slots: o.slots(x.f) = (finish(o.conv, o.sums, plans, x)).slots,
+        code: RoutineAt(own, base, o.start, o.start(x.f), build(o.conv, o.sums, plans, x))
     }
 
-    theorem built_there(conv: Routine → Convention, sums: Routine → Summary, plans: Part → Picked → Plan, parts: List<Part>, f: Routine, c: Native::Code(f.ways, Table::of_list(f.params)), found: program_of(parts)(f) = Some(c)): nth(built(conv, sums, plans, parts), part_number(parts)(f)) = Some(build(conv, sums, plans, Part::mk(f, c))) { nth_map_some(parts, build(conv, sums, plans), part_number(parts)(f), Part::mk(f, c), part_right(parts, f, c, found)) }
-
-    theorem built_is(conv: Routine → Convention, sums: Routine → Summary, plans: Part → Picked → Plan, parts: List<Part>, f: Routine, c: Native::Code(f.ways, Table::of_list(f.params)), found: program_of(parts)(f) = Some(c)): built_at(parts, built(conv, sums, plans, parts), f) = build(conv, sums, plans, Part::mk(f, c)) { map_eq(λ(o: Option<Built>) => if_there(o, not_built), _, _, built_there(conv, sums, plans, parts, f, c, found)) }
-
-    theorem built_right(own: Rights, base: Linear, conv: Routine → Convention, sums: Routine → Summary, plans: Part → Picked → Plan, parts: List<Part>, h: InMemory(own, base, conv, sums, plans, parts), f: Routine, c: Native::Code(f.ways, Table::of_list(f.params)), found: program_of(parts)(f) = Some(c)): built_ok(conv, sums, plans, Part::mk(f, c)) = true { all_built_right(_, h.ok)(_, _, built_there(conv, sums, plans, parts, f, c, found)) }
-
-    theorem found_there(own: Rights, sound: Rights::Sound(own), base: Linear, conv: Routine → Convention, sums: Routine → Summary, plans: Part → Picked → Plan, parts: List<Part>, h: InMemory(own, base, conv, sums, plans, parts), f: Routine, c: Native::Code(f.ways, Table::of_list(f.params)), found: program_of(parts)(f) = Some(c)): RoutineAt(own, base, (layout_with(conv, sums, plans, parts)).start, (layout_with(conv, sums, plans, parts)).start(f), build(conv, sums, plans, Part::mk(f, c))) { routine_at(own, sound, base, _, _)(0, h.there, h.low, part_number(parts)(f), _, built_there(conv, sums, plans, parts, f, c, found)) }
+    // So is every routine of the program. How they came together doesn't matter.
+    fn InMemory(own: Rights, base: Linear, o: Layout, plans: Part → Picked → Plan, parts: List<Part>) → Sort { (f: Routine) → (c: Native::Code(f.ways, Table::of_list(f.params))) → program_of(parts)(f) = Some(c) → RoutineThere(own, base, o, plans, Part::mk(f, c)) }
 
     theorem at_label_same({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), s: Mach, outs: Ways()): (r: Left(outs)) → (a, b: Nat → Way) → (l: Nat) → a(l) = b(l) → AtLabel(A, outs)(r)(a)(l)(s) → AtLabel(A, outs)(r)(b)(l)(s) {
         match outs {
@@ -197,23 +189,25 @@ namespace Native {
     theorem came_as_told({ own: Rights }, f: Frame(own), { may: Nat → Bool }, A: Areas(own, f, may), v: Convention, ways: Ways(), told, back: Nat → List<Nat>, all, wrote: List<Nat>, r: Left(ways), s: Mach, to: Linear, w: View, l: Nat, t: Mach, same_: (l: Nat) → l < len(ways) → back(l) = told(l), only: (i: Nat) → within(i, wrote) = true → within(i, all) = true, h: Came(own, f, may, A, v, ways, back, wrote, r, s, to, w, l, t)): Came(own, f, may, A, v, ways, told, all, r, s, to, w, l, t) { Came::mk(h.home, at_label_same(A, _, ways)(r, _, _, l, map_eq(λ(xs: List<Nat>) => Way::mk(0, xs), _, _, same_(l, label_small(A, _, ways)(r, _, l, h.results))), h.results), h.way_, h.kept, λ a out => h.mem(a, λ i on has => out(i, only(i, on), has))) }
 
     // If the routines that `f` calls serve their callers, `f` serves its own.
-    theorem routine_serves(own: Rights, base: Linear, conv: Routine → Convention, sums: Routine → Summary, plans: Part → Picked → Plan, parts: List<Part>, h: InMemory(own, base, conv, sums, plans, parts), D: native::code::Native::Does(), below: Routine → Nat, known: (g: Routine) → (vs: Vals(g.params)) → (r: Left(g.ways)) → D(g, vs, r) → Exists<Native::Code(g.ways, Table::of_list(g.params))>(λ c => program_of(parts)(g) = Some(c)), serves: (g: Routine) → (vs: Vals(g.params)) → (r: Left(g.ways)) → D(g, vs, r) → Serves(own, layout_with(conv, sums, plans, parts), below(g), after_bytes(base, (layout_with(conv, sums, plans, parts)).start(g)), g, vs, r), f: Routine, c: Native::Code(f.ways, Table::of_list(f.params)), found: program_of(parts)(f) = Some(c), words: Nat, fits: (g: Routine) → Member(g, calls_in(c)) → (vs: Vals(g.params)) → (r: Left(g.ways)) → D(g, vs, r) → Succ((layout_with(conv, sums, plans, parts)).slots(g)) + below(g) <= words, vs: Vals(f.params), r: Left(f.ways), goes: Goes(D, f.ways, Table::of_list(f.params), c)(start(f.params, vs), r)): Serves(own, layout_with(conv, sums, plans, parts), words, after_bytes(base, (layout_with(conv, sums, plans, parts)).start(f)), f, vs, r) {
+    theorem routine_serves(own: Rights, base: Linear, o: Layout, plans: Part → Picked → Plan, parts: List<Part>, h: InMemory(own, base, o, plans, parts), D: native::code::Native::Does(), below: Routine → Nat, known: (g: Routine) → (vs: Vals(g.params)) → (r: Left(g.ways)) → D(g, vs, r) → Exists<Native::Code(g.ways, Table::of_list(g.params))>(λ c => program_of(parts)(g) = Some(c)), serves: (g: Routine) → (vs: Vals(g.params)) → (r: Left(g.ways)) → D(g, vs, r) → Serves(own, o, below(g), after_bytes(base, o.start(g)), g, vs, r), f: Routine, c: Native::Code(f.ways, Table::of_list(f.params)), found: program_of(parts)(f) = Some(c), words: Nat, fits: (g: Routine) → Member(g, calls_in(c)) → (vs: Vals(g.params)) → (r: Left(g.ways)) → D(g, vs, r) → Succ(o.slots(g)) + below(g) <= words, vs: Vals(f.params), r: Left(f.ways), goes: Goes(D, f.ways, Table::of_list(f.params), c)(start(f.params, vs), r)): Serves(own, o, words, after_bytes(base, o.start(f)), f, vs, r) {
         λ fr slots enough A to regs x arr given => {
-            let o := layout_with(conv, sums, plans, parts);
+            let conv := o.conv;
+            let sums := o.sums;
             let me := Part::mk(f, c);
             let m := build(conv, sums, plans, me);
             let D' := Among(D, calls_in(c));
-            let ok := both_true(_, _, built_right(own, base, conv, sums, plans, parts, h, f, c, found));
+            let it := h(f, c, found);
+            let mine := it.code;
+            let ok := both_true(_, _, it.ok);
             let ok2 := both_true(_, _, ok.snd);
             let ok3 := both_true(_, _, ok2.snd);
             let ok4 := both_true(_, _, ok3.snd);
-            let mine := found_there(own, fr.sound, base, conv, sums, plans, parts, h, f, c, found);
             let ready := λ(g: Routine)(vs: Vals(g.params))(r: Left(g.ways))(d: D'(g, vs, r)) => {
                 let code := known(g, vs, r, d.fst);
-                let ok := both_true(_, _, built_right(own, base, conv, sums, plans, parts, h, g, code.witness, code.proof));
-                Callable::mk(serves(g, vs, r, d.fst), le_trans(_, _, _, fits(g, d.snd, vs, r, d.fst), enough), start_low(own, fr.sound, base, _, _, _, found_there(own, fr.sound, base, conv, sums, plans, parts, h, g, code.witness, code.proof)), (both_true(_, _, ok.snd)).fst)
+                let it := h(g, code.witness, code.proof);
+                Callable::mk(serves(g, vs, r, d.fst), le_trans(_, _, _, fits(g, d.snd, vs, r, d.fst), enough), start_low(own, fr.sound, base, _, _, _, it.code), (both_true(_, _, (both_true(_, _, it.ok)).snd)).fst)
             };
-            have slots': fr.slots = m.done.slots := chain(slots, map_eq(λ(m: Built) => m.done.slots, _, _, built_is(conv, sums, plans, parts, f, c, found)));
+            have slots': fr.slots = m.done.slots := chain(slots, it.slots);
             have entry: Entry(own, fr, changing((sums(f)).wrote), A, after_bytes(base, o.start(f)), to, routine_lines(Site::mk(o.start(f), o.start), m.done, f.ways), regs, x) := Entry::mk(arr.at_, mine.there, low_at(_, _, chain(map_eq(after_bytes(after_bytes(base, o.start(f))), _, _, routine_sized(_, m.done, f.ways)), after_two(base, o.start(f), built_size(m))), mine.end), arr.sp, arr.regs, arr.kept, arr.caller, arr.back, arr.apart);
             Eventually::weaken(routine_right(fr, A, D', conv, sums, Site::mk(o.start(f), o.start), conv(f), f.params, f.ways, c, plans(me, pick_code(conv, sums, me)), vs, r, after_bytes(base, o.start(f)), to, calls_run(fr, A, D', o, below, base, o.start(f), ready), regs, x, slots', ok.fst, entry, given, goes_among(D, calls_in(c), _, _, c)(λ _ in_ => in_, _, r, goes)), λ w g => match g {
                 ⟨l, t, came⟩ => ⟨l, t, came_as_told(fr, A, conv(f), f.ways, (sums(f)).back, _, (sums(f)).wrote, _, r, _, to, w, l, t, same_backs_right(len(f.ways))(_, _, ok4.fst), all_may_right(_, _, ok3.fst), came)⟩
@@ -221,9 +215,10 @@ namespace Native {
         }
     }
 
-    // ## All routines
-    fn calls_of_built(conv: Routine → Convention, sums: Routine → Summary, plans: Part → Picked → Plan, parts: List<Part>) → Routine → List<Routine> { λ f => (built_at(parts, built(conv, sums, plans, parts), f)).calls }
+    // More room does no harm.
+    theorem serves_more(own: Rights, o: Layout, words, more: Nat, at_: Linear, g: Routine, vs: Vals(g.params), r: Left(g.ways), h: words <= more, s: Serves(own, o, words, at_, g, vs, r)): Serves(own, o, more, at_, g, vs, r) { λ f slots enough => s(f, slots, le_trans(_, _, _, h, enough)) }
 
+    // ## All routines
     theorem ran_once(D: native::code::Native::Does(), f: Routine, body: Option<Native::Code(f.ways, Table::of_list(f.params))>, vs: Vals(f.params), r: Left(f.ways), h: RunsOnce(D, f, body, vs, r)): Exists<Native::Code(f.ways, Table::of_list(f.params))>(λ c => Pair<body = Some(c), Goes(D, f.ways, Table::of_list(f.params), c)(start(f.params, vs), r)>) {
         match body generalizing (h) {
             None => false_elim(h),
@@ -231,26 +226,42 @@ namespace Native {
         }
     }
 
+    // The words of stack that a routine of the program needs below its own slots.
+    fn room_in(o: Layout, parts: List<Part>, depth: Nat) → Routine → Nat { room_below(callees(parts), o.slots, depth) }
+
+    theorem callees_are(parts: List<Part>, f: Routine, c: Native::Code(f.ways, Table::of_list(f.params)), found: program_of(parts)(f) = Some(c)): callees(parts)(f) = calls_in(c) {
+        map_eq(λ(o: Option<Native::Code(f.ways, Table::of_list(f.params))>) => match o {
+            None => Nil,
+            Some(c) => calls_in(c)
+        }, _, _, found)
+    }
+
     // By how deep the calls go. The routines that are called go one level less deep.
-    theorem serves_to(own: Rights, base: Linear, conv: Routine → Convention, sums: Routine → Summary, plans: Part → Picked → Plan, parts: List<Part>, h: InMemory(own, base, conv, sums, plans, parts), depth: Nat): (f: Routine) → (vs: Vals(f.params)) → (r: Left(f.ways)) → RunsTo(program_of(parts), Succ(depth))(f, vs, r) → Serves(own, layout_with(conv, sums, plans, parts), room_below(calls_of_built(conv, sums, plans, parts), (layout_with(conv, sums, plans, parts)).slots, depth)(f), after_bytes(base, (layout_with(conv, sums, plans, parts)).start(f)), f, vs, r) {
+    theorem serves_to(own: Rights, base: Linear, o: Layout, plans: Part → Picked → Plan, parts: List<Part>, h: InMemory(own, base, o, plans, parts), depth: Nat): (f: Routine) → (vs: Vals(f.params)) → (r: Left(f.ways)) → RunsTo(program_of(parts), Succ(depth))(f, vs, r) → Serves(own, o, room_in(o, parts, depth)(f), after_bytes(base, o.start(f)), f, vs, r) {
         match depth {
             Zero => λ f vs r runs_ => {
                 let c := ran_once(RunsTo(program_of(parts), 0), f, program_of(parts)(f), vs, r, runs_);
-                routine_serves(own, base, conv, sums, plans, parts, h, RunsTo(program_of(parts), 0), λ _ => 0, λ _ _ _ bad => false_elim(bad), λ _ _ _ bad => match bad {}, f, c.witness, c.proof.fst, 0, λ _ _ _ _ bad => false_elim(bad), vs, r, c.proof.snd)
+                routine_serves(own, base, o, plans, parts, h, RunsTo(program_of(parts), 0), λ _ => 0, λ _ _ _ bad => false_elim(bad), λ _ _ _ bad => match bad {}, f, c.witness, c.proof.fst, 0, λ _ _ _ _ bad => false_elim(bad), vs, r, c.proof.snd)
             },
             Succ(depth) with (ih) => λ f vs r runs_ => {
                 let p := program_of(parts);
-                let slots := (layout_with(conv, sums, plans, parts)).slots;
-                let calls := calls_of_built(conv, sums, plans, parts);
-                let below := room_below(calls, slots, depth);
+                let calls := callees(parts);
+                let below := room_in(o, parts, depth);
                 let c := ran_once(RunsTo(p, Succ(depth)), f, p(f), vs, r, runs_);
-                have calls_are: calls(f) = calls_in(c.witness) := map_eq(λ(m: Built) => m.calls, _, _, built_is(conv, sums, plans, parts, f, c.witness, c.proof.fst));
-                routine_serves(own, base, conv, sums, plans, parts, h, RunsTo(p, Succ(depth)), below, λ g vs r d => {
+                routine_serves(own, base, o, plans, parts, h, RunsTo(p, Succ(depth)), below, λ g vs r d => {
                     let c := ran_once(RunsTo(p, depth), g, p(g), vs, r, d);
                     ⟨c.witness, c.proof.fst⟩
-                }, ih, f, c.witness, c.proof.fst, most(calls(f), λ g => Succ(slots(g)) + below(g)), λ g in_ _ _ _ => most_right(calls(f), λ g => Succ(slots(g)) + below(g), g, eq_subst_l(λ(gs: List<Routine>) => Member(g, gs), calls_are, in_)), vs, r, c.proof.snd)
+                }, ih, f, c.witness, c.proof.fst, most(calls(f), λ g => Succ(o.slots(g)) + below(g)), λ g in_ _ _ _ => most_right(calls(f), λ g => Succ(o.slots(g)) + below(g), g, eq_subst_l(λ(gs: List<Routine>) => Member(g, gs), callees_are(parts, f, c.witness, c.proof.fst), in_)), vs, r, c.proof.snd)
             }
         }
+    }
+
+    // What a routine of the program returns, a call of it comes back with, if there is stack
+    // for as many levels as the calls go. Without recursion that is a number that the program
+    // decides alone.
+    theorem answers_there(own: Rights, base: Linear, o: Layout, plans: Part → Picked → Plan, parts: List<Part>, h: InMemory(own, base, o, plans, parts), f: Routine, ends: calls_end(callees(parts), len(parts))(f) = true, vs: Vals(f.params), r: Left(f.ways), goes: Returns(program_of(parts))(f, vs, r)): Serves(own, o, room_in(o, parts, len(parts))(f), after_bytes(base, o.start(f)), f, vs, r) {
+        let depth := goes.witness;
+        serves_more(own, o, _, _, _, f, vs, r, room_ends(callees(parts), o.slots, len(parts))(f, ends, depth), serves_to(own, base, o, plans, parts, h, depth)(f, vs, r, runs_next(program_of(parts), depth)(f, vs, r, goes.proof)))
     }
 
     // ## The compiler is right
@@ -258,62 +269,33 @@ namespace Native {
     // `r`. It needs `below` words of stack below the routine's own slots.
     fn Answers(c: Compiled, below: Nat, f: Routine, vs: Vals(f.params), r: Left(f.ways)) → Sort(1) { (own: Rights) → (base: Linear) → Rights::Sound(own) → Loaded(own, base, c.bytes) → Serves(own, c.layout, below, after_bytes(base, c.layout.start(f)), f, vs, r) }
 
+    // The compiler's program is in memory if its bytes are.
+    theorem compiled_there(target: Target, conv: Routine → Convention, plans: Part → Picked → Plan, parts: List<Part>, ok: (compile_with(target, conv, plans, parts)).ok = true, own: Rights, base: Linear, sound: Rights::Sound(own), h: Loaded(own, base, (compile_with(target, conv, plans, parts)).bytes)): InMemory(own, base, (compile_with(target, conv, plans, parts)).layout, plans, parts) {
+        let sums := sums_from(parts, summaries(conv, parts));
+        let ms := map(parts, build(conv, sums, plans));
+        let o := layout_of(conv, sums, parts, ms);
+        let both := both_true(_, _, ok);
+        let lines := lines_from(o.start, ms)(0);
+        have there: Lines(own, after_bytes(base, 0), lines) := eq_subst_r(λ(a: Linear) => Lines(own, a, lines), flip(after_none(base)), code_there(own, target, base, _, both.snd, h.there));
+        have low: Low(after_bytes(base, 0 + code_size(lines))) := low_at(_, _, map_eq(after_bytes(base), _, _, chain(zero_first(_), flip(size_bytes(lines)))), h.low);
+        λ f c found => {
+            have nth_: nth(ms, part_number(parts)(f)) = Some(build(conv, sums, plans, Part::mk(f, c))) := nth_map_some(parts, build(conv, sums, plans), part_number(parts)(f), Part::mk(f, c), part_right(parts, f, c, found));
+            RoutineThere::mk(all_built_right(_, both.fst)(_, _, nth_), map_eq(λ(o: Option<Built>) => (if_there(o, not_built)).done.slots, _, _, nth_), routine_at(own, sound, base, _, _)(0, there, low, part_number(parts)(f), _, nth_))
+        }
+    }
+
     // The central theorem of the way down: if a routine of the program returns `r`, with calls
     // that go at most `depth` levels deep, a call of its bytes comes back with `r`. How much
     // stack it needs can be computed: for each level a routine's slots and one word more.
-    theorem compiled_right(target: Target, conv: Routine → Convention, plans: Part → Picked → Plan, parts: List<Part>, ok: (compile_with(target, conv, plans, parts)).ok = true, depth: Nat, f: Routine, vs: Vals(f.params), r: Left(f.ways), runs_: RunsTo(program_of(parts), Succ(depth))(f, vs, r)): Answers(compile_with(target, conv, plans, parts), room(compile_with(target, conv, plans, parts), depth)(f), f, vs, r) {
-        λ own base sound h => {
-            let sums := sums_from(parts, summaries(conv, parts));
-            let both := both_true(_, _, ok);
-            let lines := lines_from((layout_with(conv, sums, plans, parts)).start, built(conv, sums, plans, parts))(0);
-            have there: Lines(own, base, lines) := code_there(own, target, base, _, both.snd, h.there);
-            serves_to(own, base, conv, sums, plans, parts, InMemory::mk(eq_subst_r(λ(a: Linear) => Lines(own, a, lines), flip(after_none(base)), there), low_at(_, _, map_eq(after_bytes(base), _, _, chain(zero_first(_), flip(size_bytes(lines)))), h.low), both.fst), depth)(f, vs, r, runs_)
-        }
-    }
-
-    // More room does no harm.
-    theorem more_room(c: Compiled, a, b: Nat, le: a <= b, f: Routine, vs: Vals(f.params), r: Left(f.ways), h: Answers(c, a, f, vs, r)): Answers(c, b, f, vs, r) { λ own base sound l fr slots enough => h(own, base, sound, l, fr, slots, le_trans(_, _, _, le, enough)) }
-
-    theorem all_leb_right(parts: List<Part>, a, b: Routine → Nat, h: all_leb(parts, a, b) = true): (i: Nat) → (x: Part) → nth(parts, i) = Some(x) → a(x.f) <= b(x.f) {
-        match parts generalizing (h) {
-            Nil => λ i x no => false_elim(none_is_some(_, no)),
-            Cons(y, parts) with (ih) => {
-                let two := both_true(_, _, h);
-                λ i x is_ => match i generalizing (is_) {
-                    Zero => eq_subst_r(λ(x: Part) => a(x.f) <= b(x.f), some_same(_, _, is_), le_of_leb(_, _, two.fst)),
-                    Succ(i) => ih(two.snd)(i, x, is_)
-                }
-            }
-        }
-    }
-
-    theorem no_part_built(conv: Routine → Convention, sums: Routine → Summary, plans: Part → Picked → Plan, parts: List<Part>, f: Routine, h: program_of(parts)(f) = None): nth(built(conv, sums, plans, parts), part_number(parts)(f)) = None { chain(nth_map(parts, build(conv, sums, plans), _), map_eq(map_option(build(conv, sums, plans)), _, _, no_such_part(parts, f, h))) }
-
-    // Without recursion the room is the same number for all arguments.
-    theorem room_enough(target: Target, conv: Routine → Convention, plans: Part → Picked → Plan, parts: List<Part>, none: no_recursion(compile_with(target, conv, plans, parts), parts) = true, depth: Nat, f: Routine): room(compile_with(target, conv, plans, parts), depth)(f) <= room(compile_with(target, conv, plans, parts), len(parts))(f) {
-        let c := compile_with(target, conv, plans, parts);
-        let sums := sums_from(parts, summaries(conv, parts));
-        room_fixed(c.calls, c.layout.slots, len(parts), λ f => {
-            have by_body: ((o: Option<Native::Code(f.ways, Table::of_list(f.params))>) → program_of(parts)(f) = o → room(c, Succ(len(parts)))(f) <= room(c, len(parts))(f)) := λ o => match o {
-                None => λ p => {
-                    have no_calls: c.calls(f) = Nil := map_eq(λ(o: Option<Built>) => (if_there(o, not_built)).calls, _, _, no_part_built(conv, sums, plans, parts, f, p));
-                    eq_subst_l(λ(gs: List<Routine>) => most(gs, λ g => Succ(c.layout.slots(g)) + room(c, len(parts))(g)) <= room(c, len(parts))(f), no_calls, at_least_0(_))
-                },
-                Some(code) => λ p => all_leb_right(parts, _, _, none)(part_number(parts)(f), Part::mk(f, code), part_right(parts, f, code, p))
-            };
-            by_body(_, Refl())
-        }, depth, f)
-    }
-
-    theorem compiled_returns(target: Target, conv: Routine → Convention, plans: Part → Picked → Plan, parts: List<Part>, ok: (compile_with(target, conv, plans, parts)).ok = true, none: no_recursion(compile_with(target, conv, plans, parts), parts) = true, f: Routine, vs: Vals(f.params), r: Left(f.ways), h: Returns(program_of(parts))(f, vs, r)): Answers(compile_with(target, conv, plans, parts), room(compile_with(target, conv, plans, parts), len(parts))(f), f, vs, r) {
-        let depth := h.witness;
-        more_room(_, _, _, room_enough(target, conv, plans, parts, none, depth, f), f, vs, r, compiled_right(target, conv, plans, parts, ok, depth, f, vs, r, runs_next(program_of(parts), depth)(f, vs, r, h.proof)))
-    }
+    theorem compiled_right(target: Target, conv: Routine → Convention, plans: Part → Picked → Plan, parts: List<Part>, ok: (compile_with(target, conv, plans, parts)).ok = true, depth: Nat, f: Routine, vs: Vals(f.params), r: Left(f.ways), runs_: RunsTo(program_of(parts), Succ(depth))(f, vs, r)): Answers(compile_with(target, conv, plans, parts), room(compile_with(target, conv, plans, parts), depth)(f), f, vs, r) { λ own base sound h => serves_to(own, base, _, plans, parts, compiled_there(target, conv, plans, parts, ok, own, base, sound, h), depth)(f, vs, r, runs_) }
 
     theorem le_same(a, b: Nat, h: a = b): a <= b { eq_subst_r(λ(b: Nat) => a <= b, h, le_refl(a)) }
 
     // What a function returns, its bytes return, with this many words of stack for the
     // routines that it calls. For a recursive function `compiled_right` says it, with the
     // depth.
-    theorem native_answers(target: Target, parts: List<Part>, { A: Sort }, { f: A }, n: NativeCode(A, f), words: Nat, ok: (compile_native(target, parts)).ok = true, none: no_recursion(compile_native(target, parts), parts) = true, need: room(compile_native(target, parts), len(parts))(n.routine) = words, vs: Vals(n.routine.params), r: Left(n.routine.ways), h: Returns(program_of(parts))(n.routine, vs, r)): Answers(compile_native(target, parts), words, n.routine, vs, r) { more_room(_, _, _, le_same(_, _, need), n.routine, vs, r, compiled_returns(target, usual_convention, choose_plan(usual_convention), parts, ok, none, n.routine, vs, r, h)) }
+    theorem native_answers(target: Target, parts: List<Part>, { A: Sort }, { f: A }, n: NativeCode(A, f), words: Nat, ok: (compile_native(target, parts)).ok = true, none: no_recursion(compile_native(target, parts), parts, n.routine) = true, need: room(compile_native(target, parts), len(parts))(n.routine) = words, vs: Vals(n.routine.params), r: Left(n.routine.ways), h: Returns(program_of(parts))(n.routine, vs, r)): Answers(compile_native(target, parts), words, n.routine, vs, r) {
+        let plans := choose_plan(usual_convention);
+        λ own base sound l => serves_more(own, _, _, _, _, n.routine, vs, r, le_same(_, _, need), answers_there(own, base, _, plans, parts, compiled_there(target, usual_convention, plans, parts, ok, own, base, sound, l), n.routine, none, vs, r, h))
+    }
 }
