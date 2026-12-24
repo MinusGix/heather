@@ -9,6 +9,9 @@ fn proofs_name_and_change_their_goals() {
     assert!(ok, "{text}");
 }
 
+/// An induction, as a theorem.
+macro_rules! BY_STEPS { () => { "theorem by_steps({ n: Nat }, { Q: Nat → Sort }, zero: Q(0), next: ∀ m: Nat, Q(m) → Q(Succ(m))): Q(n) { match n { Zero => zero, Succ(m) with (ih) => next(m, ih) } }\n" } }
+
 /// Each source, and everything its message has to say.
 const REFUSED: &[(&str, &[&str])] = &[
     // Only one goal can do without its name, and each one is shown.
@@ -21,6 +24,27 @@ const REFUSED: &[(&str, &[&str])] = &[
     // A goal without a proof is shown as it is where it was written.
     ("theorem t<K: Order>(x, y, z: K, h: x <= y, g: y <= z): x <= z { K.le_trans(?low, g); }", &["unsolved hole `?low`\n", "\ngoal: x <= y\ncontext:", "\n  g: y <= z"]),
     ("theorem t<K: OrderedField>(x, y, c: K, h: 0 < c): Bound(x, y) { Bound::of_either(x, y, ?below, λ yx => ?above); ?below := λ xy => ?here; }", &["unsolved hole `?here`\n", "\ngoal: |x| <= y\n", "\n  xy: x <= y"]),
+    // `apply` finds in the goal what the theorem is about, and says so if it can't.
+    (concat!(BY_STEPS!(), "theorem t(n: Nat): n + 0 = n { apply by_steps; }"), &["`by_steps` leaves 2 goals", "\n  ?zero: 0 + 0 == 0\n  ?next: (m: Nat) -> m + 0 == m -> Succ(m) + 0 == Succ(m)\n"]),
+    (concat!(BY_STEPS!(), "theorem t(n, k: Nat): n + k = k + n { apply by_steps; ?zero := ?a; ?next := ?b; }"),
+        &["`by_steps` proves something about a `Nat`, and the goal has several. Say which one it is, with the argument that tells it:\n", "\n  n\n  k\n"]),
+    (concat!(BY_STEPS!(), "theorem t(n, k: Nat): n = n { apply by_steps(n = k * 2); ?zero := ?a; ?next := ?b; }"),
+        &["`by_steps` proves something about `k * 2`, and the goal says nothing about that\n", "\n  n == n\n"]),
+    (concat!(BY_STEPS!(), "fn half(n: Nat) → Nat { n / 2 }\ntheorem t(n: Nat): half(n) <= n { apply by_steps(n = n / 2); ?zero := ?a; ?next := ?b; }"),
+        &["the goal says nothing about that\n", "\n  half(n) <= n\n", "\nIt is inside of `half`, which `rw(half);` opens\n"]),
+    (concat!(BY_STEPS!(), "theorem t(n: Nat, P: (k: Nat) → k = 2 * n → Sort, h: 2 * n = 2 * n): P(2 * n, h) { apply by_steps(n = 2 * n); ?zero := ?a; ?next := ?b; }"),
+        &["`by_steps` proves something for any value in the place of `2 * n`, and `h` in the goal is only right for this one\n"]),
+    // What a known instance says, and not `Shape(0).Round(…)`. A field with a sign keeps it.
+    ("class Shape(n: Nat) { Round: (Nat → Nat) → Sort }\ninstance Shape(0) { Round := λ f => ∀ x: Nat, x < f(x) }
+        theorem about(n: Nat, inst shape: Shape(n), f: Nat → Nat, round: shape.Round(f)): 0 = 0 { Refl() }
+        theorem t: 0 = 0 { about(0, λ x => x + 1, ?round) }", &["unsolved hole `?round`\n", "\ngoal: (n: Nat) -> n < n + 1\n"]),
+    ("class Shape(n: Nat) { Round: (Nat → Nat) → Sort }\ninstance Shape(0) { Round := λ f => ∀ x: Nat, x < f(x) }
+        theorem about(n: Nat, inst shape: Shape(n), f: Nat → Nat, round: shape.Round(f)): 0 = 0 { Refl() }
+        theorem t: 0 = 0 { apply about(0, λ x => x + 1); }", &["`about` leaves a goal.", "\n  ?round: (n: Nat) -> n < n + 1\n"]),
+    ("class Shape(n: Nat) { Round: (Nat → Nat) → Sort }
+        theorem t(n: Nat, inst shape: Shape(n), h: shape.Round(λ x => x)): shape.Round(λ x => x + 0) { ?g }", &["\ngoal: shape.Round("]),
+    ("struct U { n: Nat }\ninstance Setoid<U> { same := λ x y => x.n = y.n, refl := λ _ => Refl(), symm := λ _ _ h => h.symm, trans := λ _ _ _ h g => h.trans(g) }
+        theorem t(x, y: U, h: x ≈ y): y ≈ x { ?g }", &["\ngoal: y ≈ x\n", "\n  h: x ≈ y\n"]),
     // Each has one place and one proof.
     ("theorem t<K: Order>(x, y, z: K, h: x <= y, g: y <= z): x <= z { K.le_trans(?p, g); ?p := h; ?p := h; }", &["expected a goal that has no proof yet, found `p`"]),
     ("theorem t<K: Order>(x, y, z: K, h: x <= y, g: y <= z): x <= z { K.le_trans(?p, g); ?p := h; ?q := h; }", &["expected the name of a `?goal` above in this block, found `q`"]),

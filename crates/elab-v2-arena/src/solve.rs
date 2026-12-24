@@ -1613,6 +1613,19 @@ impl Arena {
         equal
     }
 
+    /// Leave an eighth of the steps to a search that may find nothing, and keep
+    /// the rest for what comes after it. [Self::give_back] gives them back.
+    pub(super) fn hold_back(&mut self) -> usize {
+        let rest = self.levels.fuel - self.levels.fuel / 8;
+        self.levels.fuel -= rest;
+        self.next_ask = self.next_ask.saturating_sub(rest);
+        rest
+    }
+    pub(super) fn give_back(&mut self, rest: usize) {
+        self.levels.fuel += rest;
+        self.next_ask = self.next_ask.saturating_add(rest);
+    }
+
     fn within(&mut self, f: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
         let rest = self.levels.fuel.saturating_sub(super::calls::TRIAL);
         self.levels.fuel -= rest;

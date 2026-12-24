@@ -25,13 +25,27 @@ impl Elab<'_, '_> {
     }
 
     fn with_goals(&mut self, call: Index, proofs: &[s::Node<s::Arg>], goal: E, d: usize) -> Result<E> {
-        let x = self.while_waiting(false, |el| el.check(call, goal, d))?;
+        let x = self.while_waiting(false, |el| el.call_for(call, goal, d))?;
         let mut open = vec![];
         for left in std::mem::take(&mut self.unfilled) { open.push((self.argument_at(x, &left), left)); }
         open.sort_by_key(|g| g.0.unwrap_or(usize::MAX));
         self.unfilled = open.into_iter().map(|g| g.1).collect();
+        // What has a proof below is not looked for.
+        let named: Vec<_> = proofs.iter().filter_map(|p| Some(self.ast[p.kind.name?.kind])).collect();
+        let mut later = vec![];
+        for left in std::mem::take(&mut self.unfilled) {
+            let name = self.argument_at(x, &left).and_then(|at| self.label(self.a.head_args(x).0, at));
+            if name.is_some_and(|n| named.contains(&&*n)) { later.push(left) } else { self.unfilled.push(left) }
+        }
         // The same search as without a body, but what it can't decide is left.
-        for group in self.groups()? { self.fill(&group, true)?; }
+        let rest = self.a.hold_back();
+        let found = self.groups().and_then(|groups| groups.iter().try_for_each(|group| match self.fill(group, true) {
+            Err(e) if e.wants_more() || !e.is_resource_error() => Err(e),
+            _ => Ok(()),
+        }));
+        self.a.give_back(rest);
+        found?;
+        self.unfilled.extend(later);
         let mut goals = vec![];
         for left in std::mem::take(&mut self.unfilled) {
             let found = self.a.whnf(self.module, left.hole, 0)?;
@@ -60,6 +74,167 @@ impl Elab<'_, '_> {
             self.goal_by(&goal, proof.kind.value, d)?;
         }
         if goals.is_empty() { Ok(x) } else { Err(self.goals_left(call, &goals)?) }
+    }
+
+    /// The call that `apply` begins with, as a proof of the goal.
+    fn call_for(&mut self, call: Index, goal: E, d: usize) -> Result<E> {
+        if self.ends_in_its_own(call)? { return self.call_alone(call, goal, d) }
+        match self.tried(|el| el.check(call, goal, d))? {
+            // Without its last arguments, a theorem is a function, and that is
+            // what an implication asks for. If it isn't this one, they are goals.
+            Err(e) if e.message == "type mismatch" && matches!(self.a.whnf(self.module, goal, d).map(|t| self.a.get(t)), Ok(Pi(..))) =>
+                self.tried(|el| el.call_alone(call, goal, d))?.map_err(|_| e),
+            found => found,
+        }
+    }
+
+    /// Whether this theorem ends in `Q(t)` for a `Q` that it takes, as an
+    /// induction does.
+    fn ends_in_its_own(&mut self, call: Index) -> Result<bool> {
+        let mut h = call;
+        while let X::Call(f, _) | X::Generic(f, ..) | X::Universes(f, _) | X::Unary(s::Unary::Explicit, f) | X::Group(f) = &self.ast[h].kind { h = *f; }
+        let X::Path(path) = &self.ast[h].kind else { return Ok(false) };
+        if self.local(path[0].kind).is_some() || self.lets.iter().any(|l| l.0 == Some(path[0].kind)) || self.is_own(path) { return Ok(false) }
+        let name = path.iter().map(|n| self.ast[n.kind]).collect::<Vec<_>>().join("::");
+        let Some(id) = self.module.lookup(&name) else { return Ok(false) };
+        self.peeked(|el| {
+            let (_, mut ty) = el.global(id, None)?;
+            let mut own = 0;
+            while let Pi(_, rest) = el.a.get(ty) { (ty, own) = (rest, own + 1); }
+            Ok(matches!(el.a.get(ty), App(..)) && matches!(el.a.head_of(ty), Var(i) if i < own))
+        })
+    }
+
+    /// Read a call without its goal. What it leaves out up to the result that
+    /// it declares is open then.
+    fn call_alone(&mut self, call: Index, goal: E, d: usize) -> Result<E> {
+        let base = (self.late.len(), self.guesses.len());
+        let found = self.infer_open(call, d + 1).and_then(|found| {
+            let (x, ty) = self.fill_rest(call, found)?;
+            let ty = self.a.beta(ty)?;
+            let (head, args) = self.a.head_args(ty);
+            if let Meta(m) = head && let own = self.a.hole_scope(m) && args.len() > own {
+                let q = self.a.put(head)?;
+                let q = self.a.apply(q, &args[..own])?;
+                self.claim_about(call, q, &args[own..], goal, d)?;
+                return Ok(x)
+            }
+            self.fits_goal(call, (x, ty), goal, d, false)
+        });
+        self.close(base, found, d).map_err(|e| e.at(self.ast[call].span))
+    }
+
+    /// `Q` for `Q(t, …) = goal`: the goal, for any other values in their place.
+    fn claim_about(&mut self, call: Index, q: E, values: &[E], goal: E, d: usize) -> Result<()> {
+        if !self.pending.is_empty() { self.resolve_known()?; }
+        let goal = self.a.zonk(goal)?;
+        let goal = self.a.beta(goal)?;
+        let mut ty = self.neutral_type(q, d + 1)?;
+        let (mut domains, mut own) = (vec![], vec![]);
+        for &t in values {
+            let now = self.a.whnf(self.module, ty, d)?;
+            let Pi(dom, rest) = self.a.get(now) else { return Err("expected function".into()) };
+            let t = self.place_in_goal(call, t, dom, goal, d)?;
+            // A type in the goal can need that this is `t`, and nothing else.
+            if values.len() == 1 && !matches!(self.a.get(t), Var(_)) && let Some(part) = self.about_old(dom, t, goal)? {
+                let [name, t] = [self.head_text(call), self.format_local(t, self.ctx.len())];
+                return Err(tactics::err(format!("`{name}` proves something for any value in the place of `{t}`, and `{part}` in the goal is only right for this one")))
+            }
+            domains.push(dom);
+            own.push(t);
+            ty = self.a.sub(rest, t)?;
+        }
+        // The last one first, since it can have the others in it.
+        let (n, mut body) = (own.len() as u32, goal);
+        for (i, &t) in own.iter().rev().enumerate() {
+            let t = self.a.shift(t, i as u32)?;
+            body = self.a.abstracted(body, t)?;
+        }
+        // Now the first is the innermost variable, and should be the outermost.
+        for _ in 0..n { body = self.a.put(Lam(E::NAT, body))?; }
+        body = self.a.shift(body, n)?;
+        let variables = (0..n).map(|i| self.a.put(Var(i))).collect::<Result<Vec<_>>>()?;
+        body = self.a.apply(body, &variables)?;
+        body = self.a.beta(body)?;
+        let mut ty = self.neutral_type(q, d + 1)?;
+        let mut binders = vec![];
+        for _ in 0..n {
+            let now = self.a.whnf(self.module, ty, d)?;
+            let Pi(dom, rest) = self.a.get(now) else { return Err("expected function".into()) };
+            binders.push(dom);
+            ty = rest;
+        }
+        for dom in binders.into_iter().rev() { body = self.a.put(Lam(dom, body))?; }
+        self.equate(q, body)
+    }
+
+    /// Find `t` in the goal, and fill what is open in it. If several places fit,
+    /// it is the one that has no other inside: of two loops, the first to run.
+    fn place_in_goal(&mut self, call: Index, t: E, ty: E, goal: E, d: usize) -> Result<E> {
+        let t = self.a.zonk(t)?;
+        if matches!(self.a.get(t), Var(_)) || self.a.unsolved(t)? == 0 && self.a.has_part(t, goal)? { return Ok(t) }
+        let fits = self.places_for(t, ty, goal)?;
+        let [found] = fits[..] else { return Err(self.no_one_place(call, t, ty, goal, &fits, d)?) };
+        self.equate(t, found)?;
+        self.a.zonk(found)
+    }
+
+    fn places_for(&mut self, t: E, ty: E, goal: E) -> Result<Vec<E>> {
+        let open = self.a.open_head(t);
+        let mut places = vec![];
+        self.a.places(goal, &mut places)?;
+        let mut fits: Vec<E> = vec![];
+        for x in places {
+            if open {
+                // Nothing is known of it, so it is a variable of this type.
+                let Var(i) = self.a.get(x) else { continue };
+                let own = self.a.shift(self.ctx[self.ctx.len() - 1 - i as usize].1, i + 1)?;
+                if self.peeked(|el| Ok(el.equate(ty, own).is_err()))? { continue }
+            } else {
+                // The parts one after the other, from the types on. The two loops
+                // of a program aren't unfolded then only to see that they differ.
+                let (own, parts) = (self.a.head_args(t).1, self.a.head_args(x).1);
+                if !self.same_relation(x, t) || parts.len() != own.len() { continue }
+                if self.peeked(|el| Ok(own.iter().zip(&parts).any(|(&a, &b)| el.equate(a, b).is_err())))? { continue }
+            }
+            let mut known = false;
+            for &y in &fits { known |= self.a.alike(x, y)?; }
+            if !known { fits.push(x); }
+        }
+        let mut inner = vec![];
+        for &x in &fits {
+            let mut last = true;
+            for &y in &fits { last &= x == y || !self.a.has_part(y, x)?; }
+            if last { inner.push(x); }
+        }
+        Ok(inner)
+    }
+
+    /// The goal says nothing about `t`, or in several ways.
+    #[cold]
+    fn no_one_place(&mut self, call: Index, t: E, ty: E, goal: E, fits: &[E], d: usize) -> Result<Box<Error>> {
+        let (name, depth) = (self.head_text(call), self.ctx.len());
+        let about = if self.a.open_head(t) { format!("a `{}`", self.format_local(ty, depth)) } else { format!("`{}`", self.with_blanks(t)?) };
+        if !fits.is_empty() {
+            let fits: Vec<_> = fits.iter().map(|&x| format!("\n  {}", self.format_local(x, depth))).collect();
+            return Ok(tactics::err(format!("`{name}` proves something about {about}, and the goal has several. Say which one it is, with the argument that tells it:{}", fits.concat())))
+        }
+        let mut text = format!("`{name}` proves something about {about}, and the goal says nothing about that\n  {}", self.format_local(goal, depth));
+        // A function that has it inside.
+        let mut places = vec![];
+        self.a.places(goal, &mut places)?;
+        let mut seen = vec![];
+        for x in places {
+            let Global(id, _) = self.a.head_of(x) else { continue };
+            if seen.contains(&id) || self.own_equation(id).is_none() && !matches!(self.module.definitions.get(id as usize), Some(Some(_))) { continue }
+            seen.push(id);
+            let Ok(Some(next)) = self.with_body(id, goal, d) else { continue };
+            if self.places_for(t, ty, next).is_ok_and(|fits| !fits.is_empty()) {
+                text += &format!("\nIt is inside of `{0}`, which `rw({0});` opens", self.module.display_name(id).unwrap_or_default());
+                break
+            }
+        }
+        Ok(tactics::err(text))
     }
 
     /// Where the proof of `?name` was put, so not a pair of parentheses. That

@@ -2,13 +2,16 @@
 // most of these theorems too, with the proof that the design starts from.
 import std::algebra::order;
 import std::algebra::ordered_ring;
+import std::algebra::ring::naturals;
 import std::algebra::ring::sums;
 import std::analysis::calculus::integral;
 import std::analysis::calculus::mean_value;
 import std::analysis::supremum;
 import std::data::bitvec::bits;
+import std::data::bitvec::ring;
 import std::data::map::nat_map;
 import std::num;
+import std::tactic::ground;
 
 // A goal has a name where it is used, and its proof comes later in the block.
 // That proof sees what is in scope at the use.
@@ -641,3 +644,110 @@ theorem theorem_about_the_class(box: Box): 0 < box.size + box.size { Box.twice(b
 fn Box::some(box: Box) → Nat { box.width }
 
 theorem its_own_first(box: Box): box.some = box.width ∧ 0 < box.size { ⟨Refl(), Box.some(box)⟩ }
+
+// A class can have a claim as a field. Where the instance is known, the goal is what it says.
+class Shape(n: Nat) {
+    Claim: Sort(1),
+    Start: (Nat → Nat) → Sort,
+    Round: (Nat → Nat) → Sort,
+}
+
+instance Shape(0) {
+    Claim := Nat → Sort,
+    Start := λ f => f(0) = 1,
+    Round := λ f => ∀ x: Nat, x < f(x),
+}
+
+theorem shaped(n: Nat, inst shape: Shape(n), f: Nat → Nat, start: shape.Start(f), round: shape.Round(f)): f = f { Refl() }
+
+theorem shaped_in_place: (λ(x: Nat) => x + 1) = λ x => x + 1 { shaped(0, λ x => x + 1, by omega, λ x => by omega) }
+
+theorem shaped_by_goals: (λ(x: Nat) => x + 1) = λ x => x + 1 {
+    apply shaped(0, λ x => x + 1);
+    ?start := by omega;
+    ?round := λ x => by omega;
+}
+
+// Where it isn't known, the claim stays what it is called.
+theorem shaped_by_any(n: Nat, inst shape: Shape(n), f: Nat → Nat, start: shape.Start(f), round: shape.Round(f)): f = f { shaped(n, f, start, round) }
+
+// An instance can also say what a lambda takes, before anything else is known about the call.
+fn claimed(n: Nat, inst shape: Shape(n), claim: shape.Claim) → Nat { n }
+
+theorem no_type_beside_it: 0 = 0 {
+    have x := claimed(0, λ a => a = a);
+    let y := claimed(0, λ a => a = 3);
+    Refl()
+}
+
+// And it can fill a hole in the goal of a tactic: `n` says what `body` is.
+class Steps(n: Nat, body: Nat → Nat) {}
+
+instance Steps(0, λ x => x + 1) {}
+
+theorem stepped(n: Nat, { body: Nat → Nat }, inst steps: Steps(n, body), grows: ∀ x: Nat, x < body(x)): 0 = 0 { Refl() }
+
+theorem stepped_by_omega: 0 = 0 { stepped(0, grows = λ x => by omega) }
+
+theorem stepped_by_ground: 0 = 0 { stepped(0, grows = λ x => by ground) }
+
+theorem stepped_by_goals: 0 = 0 { apply stepped(0); ?grows := λ x => by ground; }
+
+// A theorem that ends in `Q(n)`, for a `Q` that it takes. `apply` reads `Q` from the goal.
+theorem by_steps({ n: Nat }, { Q: Nat → Sort }, zero: Q(0), next: ∀ m: Nat, Q(m) → Q(Succ(m))): Q(n) {
+    match n {
+        Zero => zero,
+        Succ(m) with (ih) => next(m, ih),
+    }
+}
+
+theorem of_any_two({ n, k: Nat }, { Q: Nat → Nat → Sort }, all: ∀ a: Nat, ∀ b: Nat, Q(a, b)): Q(n, k) { all(n, k) }
+
+// About the only number in the goal, or about the one that is named, which can be any term.
+theorem plus_zero(n: Nat): n + 0 = n { apply by_steps; ?zero := Refl(); ?next := λ m ih => by omega; }
+
+theorem plus_a_term(n, k: Nat): n * k + 0 = n * k { apply by_steps(n = n * k); ?zero := Refl(); ?next := λ m ih => by omega; }
+
+// What it says about the number can have an arrow, or a `∀`.
+theorem plus_with_an_arrow(n, a: Nat): n = a → n + 0 = a { apply by_steps(n = n); ?zero := λ h => h; ?next := λ m ih h => by omega; }
+
+theorem plus_under_a_binder(n: Nat): ∀ k: Nat, k + n = n + k { apply by_steps(n = n); ?zero := λ k => by omega; ?next := λ m ih k => by omega; }
+
+// Two values, where the second has the first inside.
+theorem two_values(n: Nat): n + (n + 1) = (n + 1) + n { apply of_any_two(n = n, k = n + 1); λ a b => by omega }
+
+// A goal with an arrow, for a theorem about any claim.
+theorem either_way({ P: Sort }, one: P, two: P): P { one }
+
+theorem to_an_arrow(a: Nat, h: a = 1): a = 2 → a = 1 { apply either_way; ?one := λ _ => h; ?two := λ _ => h; }
+
+theorem to_all(a: Nat, h: a = 1): ∀ b: Nat, a = 1 { apply either_way; ?one := λ _ => h; ?two := λ _ => h; }
+
+// It is also there if a proof could be found, or a default would prove it.
+theorem with_default({ P: Sort }, p: P, zero: 0 = 0 := by omega): P { p }
+
+theorem default_by_hand(a: Nat, h: a = 1): a = 1 { apply with_default; ?p := h; ?zero := Refl(); }
+
+theorem default_left_out(a: Nat, h: a = 1): a = 1 { apply with_default; ?p := h; }
+
+// Only the goal says which type `≈` is about here, and for any type the same way.
+theorem alike<A: Setoid>({ x: A }): x ≈ x { A.refl(x) }
+
+struct Tagged {
+    tag: Nat
+}
+
+instance Setoid<Tagged> {
+    same := λ x y => x = y,
+    refl := λ _ => Refl(),
+    symm := λ _ _ h => h.symm,
+    trans := λ _ _ _ h g => h.trans(g)
+}
+
+theorem alike_numbers(n: Nat): n = n { alike() }
+
+theorem alike_words(w: BitVec(32)): w = w { alike() }
+
+theorem alike_tagged(x: Tagged): x = x { alike() }
+
+theorem alike_inside(x: Tagged): 0 = 0 ∧ x = x { ⟨alike(), alike()⟩ }

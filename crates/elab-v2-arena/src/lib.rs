@@ -1904,7 +1904,12 @@ impl<'a> Elab<'a, '_> {
     fn check_inferred(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
         if self.module.forward && matches!(self.ast[i].kind, X::Call(..)) { self.aim = Some(t); }
         let found = self.infer_open(i, d + 1)?;
-        let (x, u) = self.with_rest(i, t, found, d)?;
+        let found = self.with_rest(i, t, found, d)?;
+        self.fits_goal(i, found, t, d, body)
+    }
+
+    /// Compare what this is with what is expected.
+    fn fits_goal(&mut self, i: Index, (x, u): (E, E), t: E, d: usize, body: bool) -> Result<E> {
         if self.crossed(u, t)? && let Some(x) = self.turned_to((x, u), t, d)? { return Ok(x) }
         // A solved declaration body is checked against this exact signature
         // by K1. Avoid normalizing both equality endpoints twice. Nested
