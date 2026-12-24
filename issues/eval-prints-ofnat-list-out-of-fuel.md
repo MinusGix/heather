@@ -1,11 +1,11 @@
 ---
 title: heather eval runs out of fuel printing a computed list mapped through BitVec::ofNat
-status: open
+status: closed
 labels: [eval,bitvec]
 area: infrastructure
 milestone: [none]
 created: 2026-12-12
-updated: 2026-12-12
+updated: 2026-12-23
 ---
 
 Found by [[regex-dfa-compiler]] (2026-12-12), getting a table's layout out
@@ -39,3 +39,7 @@ and convert outside.
   thunks, and force each element's argument once.
 - A regression probe in `crates/cli/tests/eval.rs` at a computed list of a
   few dozen words.
+
+## Log
+
+- 2026-12-23: Closed: merged into [[heather-eval]]. The command is gone; the lesson about sharing is kept

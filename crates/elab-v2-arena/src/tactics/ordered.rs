@@ -29,30 +29,30 @@ const LAWS: &[(&str, &str)] = &[
 ];
 
 /// A type with its order.
-struct Order {
-    carrier: Local,
+pub(super) struct Order {
+    pub carrier: Local,
     /// The instances with their classes: an ordered ring, or a `Setoid` and an
     /// `Order` for a type without `+`.
     classes: Vec<(Local, Local)>,
-    lt: Local, le: Local, same: Local,
+    lt: Local, le: Local, pub same: Local,
     /// Which of these a relation is, for those seen so far.
-    seen: HashMap<Local, Option<Relation>>,
+    pub seen: HashMap<Local, Option<Relation>>,
 }
 
 impl Order {
-    fn has_sums(&self) -> bool { self.classes.len() == 1 }
+    pub fn has_sums(&self) -> bool { self.classes.len() == 1 }
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Relation { Lt, Le, Same }
+pub(super) enum Relation { Lt, Le, Same }
 
 /// `left < right` or `left <= right`.
 #[derive(Clone)]
-struct Fact { left: Local, right: Local, strict: bool, proof: Local }
+pub(super) struct Fact { pub left: Local, pub right: Local, pub strict: bool, pub proof: Local }
 
 /// `x < y`, `x <= y`, or a contradiction.
 #[derive(Clone, Copy)]
-enum Goal { Lt(Local, Local), Le(Local, Local), Never }
+pub(super) enum Goal { Lt(Local, Local), Le(Local, Local), Never }
 
 impl crate::Module {
     pub(crate) fn has_orders(&self) -> bool { self.library(ORDER, "Order::le_of_lt").is_some() }
@@ -101,7 +101,7 @@ impl Elab<'_, '_> {
     }
 
     /// The order that a goal is about.
-    fn goal_order(&mut self, goal: Local, depth: usize) -> Result<Option<Order>> {
+    pub(super) fn goal_order(&mut self, goal: Local, depth: usize) -> Result<Option<Order>> {
         self.a.tick(depth)?;
         let goal = self.a.beta(goal)?;
         if matches!(self.a.get(goal), S::Id(..)) { return Ok(None) }
@@ -159,23 +159,28 @@ impl Elab<'_, '_> {
 
     /// Everything in scope, with its type.
     fn known_facts(&mut self) -> Result<Vec<(Local, Local)>> {
+        Ok(self.aged_facts()?.into_iter().map(|(x, ty, _)| (x, ty)).collect())
+    }
+
+    /// The same, with a number that is greater for what came later.
+    pub(super) fn aged_facts(&mut self) -> Result<Vec<(Local, Local, u64)>> {
         let mut found = vec![];
         for id in 0..self.lets.len() {
             let (_, depth, x, ty) = self.lets[id];
-            if self.shown(id) { found.push((x, ty, self.ctx.len() - depth)); }
+            if self.shown(id) { found.push((x, ty, self.ctx.len() - depth, ((depth as u64) << 32) + id as u64 + 1)); }
         }
         for i in 0..self.ctx.len() {
             // Its type speaks about what comes before it.
             let x = self.a.put(S::Var((self.ctx.len() - i - 1) as u32))?;
             let ty = self.a.shift(self.ctx[i].1, (self.ctx.len() - i) as u32)?;
-            found.push((x, ty, 0));
+            found.push((x, ty, 0, (i as u64 + 1) << 32));
         }
         let mut out = vec![];
-        for (x, ty, by) in found {
+        for (x, ty, by, age) in found {
             if self.a.unsolved(x)? + self.a.unsolved(ty)? > 0 { continue }
             let ty = self.a.zonk(ty)?;
             let (x, ty) = (self.a.zonk(x)?, self.a.beta(ty)?);
-            out.push((self.a.shift(x, by as u32)?, self.a.shift(ty, by as u32)?));
+            out.push((self.a.shift(x, by as u32)?, self.a.shift(ty, by as u32)?, age));
         }
         Ok(out)
     }
@@ -214,7 +219,7 @@ impl Elab<'_, '_> {
         Ok(None)
     }
 
-    fn relation(&mut self, o: &mut Order, x: Local) -> Result<Option<Relation>> {
+    pub(super) fn relation(&mut self, o: &mut Order, x: Local) -> Result<Option<Relation>> {
         if let Some(&found) = o.seen.get(&x) { return Ok(found) }
         let mut found = None;
         for (own, relation) in [(o.lt, Relation::Lt), (o.le, Relation::Le), (o.same, Relation::Same)] {
@@ -226,7 +231,7 @@ impl Elab<'_, '_> {
 
     /// Add what a proof says about the order: an inequality or an equation,
     /// `¬(x < y)`, several of them joined by `∧`, or a name for these.
-    fn facts_in(&mut self, o: &mut Order, proof: Local, ty: Local, depth: usize, out: &mut Vec<Fact>) -> Result<()> {
+    pub(super) fn facts_in(&mut self, o: &mut Order, proof: Local, ty: Local, depth: usize, out: &mut Vec<Fact>) -> Result<()> {
         self.a.tick(depth)?;
         let ty = self.a.beta(ty)?;
         if let S::Pi(less, never) = self.a.get(ty) {
@@ -376,7 +381,7 @@ impl Elab<'_, '_> {
         err(text)
     }
 
-    fn sum(&mut self, o: &Order, r: &mut Reader, goal: Goal, facts: &[Fact], d: usize) -> Result<Option<Local>> {
+    pub(super) fn sum(&mut self, o: &Order, r: &mut Reader, goal: Goal, facts: &[Fact], d: usize) -> Result<Option<Local>> {
         let mut rows = vec![];
         for f in facts { rows.push((self.difference(r, f.left, f.right, d)?, f.strict)); }
         // The goal's opposite, and `0 < 1`.
@@ -386,7 +391,22 @@ impl Elab<'_, '_> {
             Goal::Never => (Poly::default(), false),
         });
         rows.push((Poly::constant(1), true));
-        let Some(times) = contradiction(&columns(&rows)) else { return Ok(None) };
+        // `x / 2` is half of `x`: count in halves, so that all is whole again.
+        let mut scales = vec![1; rows.len()];
+        let numerals = self.numeral_inverses(r, d)?;
+        if !numerals.is_empty() {
+            for ((row, _), scale) in rows.iter_mut().zip(&mut scales) {
+                (*row, *scale) = scaled(row, &numerals).ok_or_else(|| err("linarith failed: a coefficient is too large"))?;
+            }
+        }
+        let Some(mut times) = contradiction(&columns(&rows)) else { return Ok(None) };
+        if !numerals.is_empty() {
+            for (n, scale) in times.iter_mut().zip(scales) {
+                *n = n.checked_mul(scale).ok_or_else(|| err("linarith failed: a multiple is too large"))?;
+            }
+            let gcd = times.iter().fold(0, |mut a, &b| { let mut b = b; while b != 0 { (a, b) = (b, a % b); } a });
+            if gcd > 1 { for n in &mut times { *n /= gcd; } }
+        }
         let (own, one) = (times[facts.len()], times[facts.len() + 1]);
         let mut used: Vec<_> = facts.iter().cloned().zip(times).filter(|u| u.1 > 0).collect();
         if one > 0 {
@@ -482,14 +502,14 @@ impl Elab<'_, '_> {
         Ok(Fact { left, right, strict: f, proof })
     }
 
-    fn order_field(&mut self, o: &Order, name: &str) -> Result<(Local, Local)> {
+    pub(super) fn order_field(&mut self, o: &Order, name: &str) -> Result<(Local, Local)> {
         let (&last, others) = o.classes.split_last().unwrap();
         for &class in others { if let Ok(found) = self.class_field(class, name) { return Ok(found) } }
         self.class_field(last, name)
     }
 
     /// A theorem about any order or ordered ring, used at this one.
-    fn order_law(&mut self, o: &Order, name: &str, args: &[Local]) -> Result<(Local, Local)> {
+    pub(super) fn order_law(&mut self, o: &Order, name: &str, args: &[Local]) -> Result<(Local, Local)> {
         let law = LAWS.iter().find(|(_, own)| own.rsplit("::").next() == Some(name)).unwrap();
         let (mut f, mut ty) = self.law_at(*law, o.carrier)?;
         let id = self.module.library(law.0, law.1).unwrap();
@@ -520,6 +540,23 @@ impl Elab<'_, '_> {
         let rest = self.a.sub(rest, carrier)?;
         Ok((self.a.put(S::App(f, carrier))?, self.a.whnf(self.module, rest, 0)?))
     }
+}
+
+/// A polynomial times the least number that leaves none of these inverses in it.
+fn scaled(p: &Poly, inverses: &[(usize, i128)]) -> Option<(Poly, i128)> {
+    let power = |powers: &[u32], i: usize| powers.get(i).copied().unwrap_or(0);
+    let most: Vec<_> = inverses.iter().map(|&(i, _)| p.terms().map(|(_, powers)| power(powers, i)).max().unwrap_or(0)).collect();
+    let scale = inverses.iter().zip(&most).try_fold(1i128, |s, (&(_, n), &k)| s.checked_mul(n.checked_pow(k)?))?;
+    let mut sum = Poly::default();
+    for (mut c, powers) in p.terms() {
+        for (&(i, n), &k) in inverses.iter().zip(&most) { c = c.checked_mul(n.checked_pow(k - power(powers, i))?)?; }
+        let mut term = Poly::constant(c);
+        for (i, &k) in powers.iter().enumerate().filter(|(i, _)| !inverses.iter().any(|x| x.0 == *i)) {
+            for _ in 0..k { term = term.mul(&Poly::atom(i))?; }
+        }
+        sum = sum.add(&term)?;
+    }
+    Some((sum, scale))
 }
 
 /// The coefficients, with a column for each product of unknowns.

@@ -1,10 +1,10 @@
 ---
 title: Cloning a prelude'd elaborator went 300 ns -> 6.9 us; the fixture argument that rests on it should be re-checked
-status: open
+status: closed
 labels: [elaboration,performance,tooling]
 area: language
 created: 2026-08-17
-updated: 2026-09-11
+updated: 2026-12-24
 ---
 
 ## Log
@@ -22,3 +22,4 @@ So: (1) re-check what a clone actually copies now (is 23x explained by the prelu
   justification is the build/clone ratio.
 - 2026-09-11: 2026-09-11: docs/infrastructure/frontend-benchmarking.md's fixture-rule paragraph no longer quotes the 90 us / 108 ns figures (it now states the shape claim and points here); the dated baseline table further down still carries the 2026-08-05 row by design, labelled as a recorded baseline. The re-measure of corpus/prelude against the current elaborator, and the decision whether the generated families' clone rule still holds at the narrowed ratio, remain this issue's open items.
 - 2026-11-05: gardener: cites a file it shares with [[cloud-bench-bands-out-of-range]] (`docs/infrastructure/frontend-benchmarking.md`); [[parallel-checking-and-caching]] (`docs/infrastructure/frontend-benchmarking.md`); [[std-api-waves]] (`lib/std/core/logic.hthr`).
+- 2026-12-24: Closed: this can't come up any more. Nothing clones an elaborator with a loaded prelude any more. crates/k1-modules/README.md: a module starts from the interfaces of its imports

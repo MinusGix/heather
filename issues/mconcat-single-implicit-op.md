@@ -1,10 +1,10 @@
 ---
 title: Let proof lemmas take their operation implicitly: mconcat_single(x)
-status: open
+status: closed
 labels: [design,frontend,ergonomics,traits]
 area: language
 created: 2026-08-11
-updated: 2026-08-11
+updated: 2026-12-24
 ---
 
 `mconcat_single<A: Monoid(op)>(op: A -> A -> A, x: A): mconcat(op, Cons(x, Nil)) = x`
@@ -33,3 +33,4 @@ implicitness later touches every caller.
 ## Log
 
 - 2026-08-11: bare-symbol-checking-carrier landed 2026-08-11; the policy-split lean (computational explicit, lemmas may infer) reads the same but the computational side's explicitness is now often a symbol rather than a positional name. Not decided here.
+- 2026-12-24: Closed: merged into [[operation-indexed-classes]]. It is one of the three points there.

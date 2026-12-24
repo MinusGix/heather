@@ -1,23 +1,20 @@
 ---
-title: ITree::sized of a Program's trees is a Program
+title: A size-free Linux specification for whole programs, not only for one tree
 status: open
 labels: [itree,semantics,proofs]
 area: heather-in-heather
-milestone: [hih-pl-spec]
+milestone: [none]
 created: 2026-10-21
-updated: 2026-10-21
+updated: 2026-12-24
 ---
 
-`ITree::sized(max, t)` (`lib/std/os/linux/linux_trees.hthr`) turns a size-free spec tree
-into one that asks for `max` bytes at every read, and
-`ITree::implements_sized` proves it implements the spec, tree by tree. A
-`Program` also carries growth (`Below` from one fuel to the next), so
-`Program::Implements` for `sized` needs translate to preserve `Below`
-(`ITree::translate` in `lib/std/itree/itree.hthr`). The lemma is general: any event
-map preserves `Below` and `Same`. It belongs in `itree_trace`, beside
-translate's other laws.
+A specification of a Linux program says "read some bytes" without a number, and the program asks for a certain number each time. `ITree::sized(max, t)` (`lib/std/sys/os/linux/trees/core.hthr`) turns the first into the second for one tree, and `ITree::implements_sized` proves that the result implements the specification.
 
-## What it assumes from elsewhere
+For whole programs this step is missing. A `Program` is a family of trees, one for each amount of fuel, and carries a proof that more fuel only extends a tree (`ITree::Below`). So one needs:
 
-- **[[native-linux-spec]]** owns `Implements` and `sized`. Assumed here: only
-  that `sized` is `translate` over `EventMap::linux_sized`.
+- `ITree::translate` keeps `ITree::Below` and `ITree::Same`, for any map of events. It belongs in `lib/std/codata/itree/trace.hthr`. The facts about `Below` there (`below_bind`, `iter_below`) have the same shape of proof.
+- With it, `Program::sized` and `Program::implements_sized`, beside `Program::implements_of_trees`.
+
+It is worth doing if the new compiler's theorem about `main` uses these trees. [[linux-syscall-trace-model]] owns that question.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/linux-sized-program.md`.

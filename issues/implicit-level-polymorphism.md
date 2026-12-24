@@ -1,10 +1,10 @@
 ---
 title: Type parameters implicitly polymorphic in their level
-status: open
+status: closed
 labels: [frontend,elaboration,design]
 area: language
 created: 2026-07-27
-updated: 2026-10-23
+updated: 2026-12-24
 ---
 
 Deferred from [[surface-universe]], which makes `<A: Type<n>>` spellable with `Type<0>` as the default.
@@ -33,3 +33,4 @@ exactly this feature.
 ## Log
 
 - 2026-10-23: Evidence from Arend (docs/surveys/arend-survey.md §4): Arend removed its explicit level-declaration syntax (\plevels, \levels) in favour of per-definition implicit level parameters with inference, and a definition (NatTrans) that once needed four explicitly ordered levels needs none. Supports the 90% claim; does not change the layer-m blocker.
+- 2026-12-24: Closed: done. Levels are found at each use. Program checked 2026-12-24: one `idd<A>(x: A)` used as `idd(3)` and as `idd(Nat)` in one file; crates/elab-v2-arena/src/levels.rs

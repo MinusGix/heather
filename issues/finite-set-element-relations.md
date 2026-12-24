@@ -1,10 +1,10 @@
 ---
 title: Compose finite-set semantics with an equivalence on elements
-status: open
+status: closed
 labels: [setoids,design,backlog]
 area: mathematics
 created: 2026-09-05
-updated: 2026-09-05
+updated: 2026-12-23
 ---
 
 Both implemented finite-set backends currently compare elements by native identity. Test the next layer explicitly: collections whose elements have different representations of the same mathematical value.
@@ -21,3 +21,7 @@ Choose the actual element domain when a driver needs it; unreduced rationals are
 ## Scheduling
 
 Captured for a future concrete driver; not scheduled by this filing. See [[setoid-roadmap-and-resumption]].
+
+## Log
+
+- 2026-12-23: Closed: merged into [[finite-set-enumeration-and-folds]]. Elements with their own equality are one section of the target

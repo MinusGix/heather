@@ -1,0 +1,141 @@
+// Fixed sequences of operations, for what the processor has no single instruction for.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop;
+import std::num::nat;
+import std::num::nat::{ mul };
+import std::data::bitvec::core;
+import std::data::bitvec::resize;
+import x86::Arith::Scalar;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Std::BitVec;
+import x86::Syntax::General;
+import x86::Syntax::General::{ Sign };
+import x86::Syntax::Operand;
+import x86::Thread::Act;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Tree;
+import x86::Thread::View;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import self::flow;
+import self::laid;
+import self::frame;
+import self::convention;
+import self::does;
+import self::ins;
+import self::words;
+import self::facts;
+import self::divide;
+
+namespace Native {
+    // ## A sequence
+    // The words of a sequence are numbered from its input on, which is word 0, so the first
+    // operation gives word 1. In a routine the input is `x`, and the others are the words from
+    // `n` on.
+    fn placed_arg(x: Arg, n: Nat, a: Arg) → Arg {
+        match a {
+            at_(i) => match i {
+                Zero => x,
+                Succ(i) => Arg::at_(n + i)
+            },
+            imm(c) => Arg::imm(c)
+        }
+    }
+
+    fn placed_op(x: Arg, n: Nat, o: WordOp) → WordOp { op_with(o, λ j => placed_arg(x, n, nth_arg(op_args(o))(j))) }
+
+    fn sequence(x: Arg, n: Nat, os: List<WordOp>) → Nat → List<WordIns> {
+        match os {
+            Nil => λ _ => Nil,
+            Cons(o, _) with (rest) => λ m => Cons(WordIns::def(m, placed_op(x, n, o)), rest(Succ(m)))
+        }
+    }
+
+    // The number after those of `os`, from `k` on.
+    fn past(os: List<WordOp>) → Nat → Nat {
+        match os {
+            Nil => λ k => k,
+            Cons(_, _) with (rest) => λ k => rest(Succ(k))
+        }
+    }
+
+    // What the words of a sequence are, when word `k` was the last one.
+    fn outcomes(m: Bytewise, os: List<WordOp>) → Nat → (Nat → Bits(64)) → Nat → Bits(64) {
+        match os {
+            Nil => λ _ xs => xs,
+            Cons(o, _) with (rest) => λ k xs => rest(Succ(k))(put(xs, Succ(k), op_value(o, Mach::mk(xs, m))))
+        }
+    }
+
+    // Each operation uses only words before it, and no memory.
+    fn no_memory(o: WordOp) → Bool {
+        match o {
+            load(_, _) => false,
+            _ => true
+        }
+    }
+
+    fn all_below(xs: List<Arg>, n: Nat) → Bool {
+        match xs {
+            Nil => true,
+            Cons(x, _) with (rest) => and_then(arg_below(x, n), rest)
+        }
+    }
+
+    fn in_order(os: List<WordOp>) → Nat → Bool {
+        match os {
+            Nil => λ _ => true,
+            Cons(o, _) with (rest) => λ k => and_then(and_then(no_memory(o), all_below(op_args(o), Succ(k))), rest(Succ(k)))
+        }
+    }
+
+    // What the sequence gives for `x`.
+    fn outcome_of(m: Bytewise, os: List<WordOp>, x: Bits(64)) → Bits(64) { outcomes(m, os)(0)(λ _ => x)(past(os)(0)) }
+
+    // ## Counting bits
+    fn long_op(o: AluOp, i: Nat, c: BitVec(64)) → WordOp { WordOp::alu(o, Size::b64, Arg::at_(i), Arg::imm(c)) }
+
+    fn long_ops(o: AluOp, i, j: Nat) → WordOp { WordOp::alu(o, Size::b64, Arg::at_(i), Arg::at_(j)) }
+
+    fn long_right(i, k: Nat) → WordOp { WordOp::shift(ShiftOp::shr, Size::b64, Arg::at_(i), BitVec::ofNat(k)) }
+
+    // Each pair of bits becomes the number of its ones, then each half byte, and then each
+    // byte. The product has the sum of the bytes in its highest byte.
+    fn all_pairs → BitVec(64) { BitVec::ofNat(0x5555555555555555) }
+
+    fn all_halves → BitVec(64) { BitVec::ofNat(0x3333333333333333) }
+
+    fn all_bytes → BitVec(64) { BitVec::ofNat(0x0f0f0f0f0f0f0f0f) }
+
+    fn each_byte → BitVec(64) { BitVec::ofNat(0x0101010101010101) }
+
+    fn ones_code → List<WordOp> {
+        [
+            long_right(0, 1),
+            long_op(AluOp::and, 1, all_pairs),
+            long_ops(AluOp::sub, 0, 2),
+            long_right(3, 2),
+            long_op(AluOp::and, 4, all_halves),
+            long_op(AluOp::and, 3, all_halves),
+            long_ops(AluOp::add, 6, 5),
+            long_right(7, 4),
+            long_ops(AluOp::add, 7, 8),
+            long_op(AluOp::and, 9, all_bytes),
+            WordOp::times(Size16Up::b64, Arg::at_(10), Arg::imm(each_byte)),
+            long_right(11, 56)
+        ]
+    }
+
+    // A scan of zero gives the number that is there before it: the width, as asked.
+    fn low_zeros_code(w: Width) → List<WordOp> { [WordOp::scan(Half::low, Arg::imm(BitVec::ofNat(bits(w))), Arg::at_(0))] }
+
+    // For the highest one at `r` there are `bits(w) - 1 - r` zeros above it, which is what
+    // `xor` gives.
+    fn high_zeros_code(w: Width) → List<WordOp> { [WordOp::scan(Half::high, Arg::imm(BitVec::ofNat(2 * bits(w) - 1)), Arg::at_(0)), long_op(AluOp::xor, 1, BitVec::ofNat(bits(w) - 1))] }
+}

@@ -1,10 +1,10 @@
 ---
 title: "Meta: frontend roadmap and current focus"
-status: open
+status: closed
 labels: [frontend,meta]
 area: language
 created: 2026-07-23
-updated: 2026-09-15
+updated: 2026-12-24
 ---
 
 Organizing issue for the frontend push (the frontend-first route,
@@ -382,3 +382,4 @@ date; the originals are in `git log --follow issues/frontend-roadmap.md`.
 - 2026-09-15: [[parser-grammar-soundness]] establishes the independent consumed-span and whole-input calculator success theorems; full suite 2672 passed. [[parser-certified-composition-cost]] and [[parser-certificate-ergonomics]] own the next improvements.
 - 2026-09-15: 2026-09-15: parser-library sequence item 4's cost follow-up: [[parser-certified-composition-cost]] attributed and its first slice landed (named projections for telescoped dependent records, docs/elaborator/telescoped-record-projections-design.md; uncovered [[type-code-fn-template-stale]], fixed in the same slice). Next in this line: the two spelling slices on [[elaborator-canonical-type-spelling]], before [[parser-certificate-ergonomics]] is measured against a cost baseline.
 - 2026-11-05: gardener: cites a file it shares with [[class-parent-names-resolve-in-client-scope]] (`docs/elaborator/instance-resolved-key-design.md`); [[elabcode-abstraction-layer]] (`docs/metaprogramming/opaque-globals-analysis-design.md`); [[fn-recursion-means-the-function]] (`docs/language/recursion/termination-measures-design.md`); [[inner-column-diagnostic-span]] (`docs/language/matching/nested-match-patterns-design.md`); [[kernel-arena-terms-frozen-prefix]] (`crates/elab/src/certgen.rs`); [[meta-body-statement-loop]] (`docs/metaprogramming/in-language-map-design.md`); [[omega-guard-reads-nat-match]] (`docs/tactics/omega-measure-reduction-design.md`); [[unnameable-generated-names]] (`docs/native/repr-access-spellings-design.md`).
+- 2026-12-24: Closed: this can't come up any more. The order of work for the first elaborator, which is gone. docs/library/surface-plan.md and docs/roadmap.md have the order now

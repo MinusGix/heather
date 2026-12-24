@@ -1,25 +1,45 @@
 ---
-title: The bytes level's typed copy and two-byte accesses lowered
+title: Read, write and copy bytes a word at a time
 status: open
-labels: [native,x86,memory]
+labels: [native, x86, memory, lost-in-cutover]
 area: heather-in-heather
-milestone: [nh-ownership]
+milestone: [nc-optimizer, nc-way-down]
 created: 2026-11-25
-updated: 2026-12-16
+updated: 2026-12-24
 ---
 
-The bytes level now lowers two-byte loads and stores. The remaining node is `Instr::Copy`. A typed copy must preserve reference metadata as well as bytes. See [[contract-put-of-a-piece-injected]] for the injection lemma. `Heap::copy` takes the whole source piece before writing, so overlapping regions require memmove semantics. A forward-only loop or `REP MOVSB` needs proof that earlier writes cannot clobber later reads.
+A buffer of bytes should be read and written a word at a time where the program treats it as words:
 
-A piece may also contain undefined bytes. `Injected.bytes` promises a successful read only for defined, non-reference bytes. The lowering proof needs evidence that every byte it loads is physically readable, even if its value need not agree with the logical heap.
+```
+fn word_at(xs: List<u8>, i: u64, h: i.toNat() + 3 < len(xs)) → u32 {
+    (xs[i].resize(32) << 24) | (xs[i + 1].resize(32) << 16) | (xs[i + 2].resize(32) << 8) | xs[i + 3].resize(32)
+}
+fn word_at_native → Native(word_at) { by read }
+```
+
+This is read today and becomes four loads, three shifts and three `or`s. It should be one load and a `bswap`. SHA-256 does this 16 times for
+each block. The compiler has loads of 1, 2, 4 and 8 bytes, but only from a list whose elements have that size: `load` on a list of
+bytes is a byte.
+
+## What should happen
+
+- **An operation** that reads 2, 4 or 8 bytes from a buffer of bytes, and one that writes them. The meaning is
+  the library's (`lib/std/data/bitvec/bytes.hthr`), little-endian. The other order is a byte swap after it
+  ([[x86-narrow-and-rotate-forms]]).
+- **A rule** that joins byte loads next to each other into one, and stores in the same way. It must see through `i + 3` and `(i + 2) + 1`.
+- **Copying a range.** `memcpy` in `lib/native/examples` moves one byte in each round, 0.64 ticks for a byte against gcc's 0.43. Words first and
+  the last bytes one by one is several times better, for any length.
+- **Areas that overlap.** The meaning of a copy is that all bytes are read first. A copy forwards by words is
+  right only when the areas are apart, or the target lies before the source. Otherwise it goes backwards.
+- **Filling** a range with one byte is the same loop with a constant.
 
 ## Done when
 
-`Instr::emit` lowers both, `Instr::emit_emits` covers them, and a probe copies a record holding a reference.
+`word_at` has one load, `memcpy` moves eight bytes in each round, and a copy inside one buffer that overlaps is right in both directions.
 
-## Log
+## Worth reusing
 
-- 2026-12-15: A scratch array filled from a u16 input reproduces the missing access independently of System V. List::on_stack(h, 65) followed by t.nth(64) reaches load2 (view 64) and t[0] := 1 reaches store2 (view 64). The IR accepts both widths. emit_load and emit_store only cover 1, 4 and 8 bytes. The mixed-width stack frame regression keeps a u16 argument and uses byte and dword arrays until halfword memory operations are available.
-- 2026-12-16: Added checked halfword accesses to `bytes_level_lower`. Loads use `MOVZX r64, word [base]` and stores use `MOV word [base], r16` with the same base restrictions as dword stores. `x86_64_halfword_tests` checks exact encodings, truncated accesses, zero extension and neighboring bytes. `bytes_level_lower_tests` covers both 32- and 64-bit views. `owned_halfword_tests.half_table` exercises the 65-element stack array above.
-- 2026-12-16: The generic `pin_replace` and `pin_scratch_fill` proofs connect `half_replace` and `half_table` to their public System V entries. The latter ranges over every incoming 65-element array. Both use `SpecTotal`. The proof tests also check byte elements and reject a wrong fallback, a wrong write and a wrong scratch extent.
-- 2026-12-16: Added `SpanCopy::injected` in `lib/std/arch/x86_64/x86_64_copy_contract.hthr` for any successful `Heap::copy`, including overlap, conditional on matching the old source at the destination and framing other spans. See [[contract-put-of-a-piece-injected]]. `x86_64_copy_word.hthr` proves the concrete eight-byte load then store when the source snapshot is readable. The tests cover a one-byte shift, a pointer transfer, damaged forward overlap, and a missing machine read. The emitter still refuses `Instr::Copy`.
-- 2026-12-16: The checked one- and two-word transfers allow overlap. checked_copy_leaf_emits derives the 16-byte transfer from the scoped compute and copy run, checking the actual source window. The regression moves two pointer words from offset 0 to 8. Stale scope, missing source, unreadable input and read-only destinations have separate refusals. General Instr::emit still rejects Copy.
+`git show legacy-final-2026-12:lib/native/bytes_level/bytes_level_copy_run.hthr` (copies that may overlap) and `bytes_level_fill.hthr`,
+`bytes_level_copy_pair.hthr` beside it.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/bytes-level-copy-and-halfwords.md`.

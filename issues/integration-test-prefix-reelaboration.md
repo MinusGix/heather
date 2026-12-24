@@ -1,10 +1,10 @@
 ---
 title: Stop rebuilding the same prelude and library state in every integration test
-status: open
+status: closed
 labels: [testing,elaboration,performance,caching]
 area: infrastructure
 created: 2026-08-25
-updated: 2026-12-14
+updated: 2026-12-24
 ---
 
 Many elaborator integration tests construct `Elaborator::with_prelude()` and
@@ -133,3 +133,4 @@ on a cached verdict.
     - `binder_symbol_notation` (9 tests, 6-module prefix): **0.84 s → 0.11 s warm (7.6× faster)**
     - `lib_std_bounded_list` (1 test, 12-module prefix): **1.35 s → 0.58 s extending warm `list` / 0.22 s warm (6.1× faster)**
     - Combined 7-target serial reported time: **12.58 s → 2.37 s warm (5.3× faster)**.
+- 2026-12-24: Closed: done. Tests over the library share a cache of checked modules, and nothing has a prelude to rebuild. crates/k1-cli/tests/diagnostics.rs passes --cache target/k1-cache, which scripts/test fills first; heather_k1_modules::Build::with_client in crates/k1-modules/src/lazy.rs checks many sources against imports loaded once

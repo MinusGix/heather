@@ -1,10 +1,10 @@
 ---
 title: runtime_tests' own build passes the library gate's CPU rail on a cold store
-status: open
+status: closed
 labels: [testing,performance]
 area: infrastructure
 created: 2026-11-08
-updated: 2026-11-13
+updated: 2026-12-24
 ---
 
 `lib/_tests/native/runtime/runtime_tests.hthr` costs about 370 CPU-s of its
@@ -49,3 +49,4 @@ agreement proofs (see [[runtime-fn-caller-agreement-fuel]]).
 - 2026-11-13: PR #551: the linked-assembly gate met the same cost. With `sha256_stream` over the context's functions, an export's closure is four generator-heavy modules (`sha256_schedule`, `sha256_working`, `sha256_compression`, `sha256_stream`), and `native_linked.rs`'s first `compile-x86` children built them all cold under one rail each: three were killed at it. `scripts/test`'s `native_closure_warmup` now also builds the modules `EXPORTS.tsv` names, a module per process. Over an empty store under the test profile's binary each is inside the rail; the heaviest is `sha256_schedule`, at about five sixths of it, which is the margin to watch (a caller's generation carries its callee's program, issues/runtime-record-function-limits.md).
 - 2026-11-13: PR #551: the stream's methods of `Sha256` as one module (`put`, `push`, `zero`, `pad`, `close`) ran at the library gate's rail under the test profile's binary (the lane passed with the process at the rail's last second), so the padding is `sha256_padding.hthr` beside `sha256_filling.hthr`. A caller of `Sha256::run` carries the compression's whole program in its generation, and three do (`push`, `pad`, `close`): that is what a module of them costs. After the split the heaviest of the SHA-256 modules is still `sha256_schedule`, at about five sixths of the rail.
 - 2026-11-13: The ratio between the two binaries on a generator's run is the kernel's sampled self-check, not optimisation: `sha256_schedule` elaborates in 195 s with the sample and 8.7 s without it under the same test-profile binary ([[kernel-self-check-cost-on-skipped-terms]]). The stale-image lanes now run the binary with the checks off, and no module of the gate's cold build step passes a sixth of the rail there.
+- 2026-12-24: Closed: this can't come up any more. The module and the limit per child process are gone. crates/k1-modules/src/schedule.rs: the library is checked by threads of one process, under the one limit in scripts/test; the runtime it tested is replaced by docs/native/compiler-design.md §15 and docs/language/outside-world-design.md

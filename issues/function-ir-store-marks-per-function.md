@@ -1,11 +1,11 @@
 ---
 title: Store marks a function, not one list for the program
-status: open
+status: closed
 labels: [native,function-ir,memory]
 area: heather-in-heather
 milestone: [nh-library]
 created: 2026-11-12
-updated: 2026-11-12
+updated: 2026-12-24
 ---
 
 What a program may store is one list of marks for the whole program
@@ -51,3 +51,4 @@ moved to a buffer lent to read is refused.
   - Probes: `function_ir_writes_tests.hthr` (rows of a caller and its callee, the rows that leave a need out, a reader beside a storer), `function_ir_views_tests.hthr` (the rows of `lending` and of `halving`; no rows are right for a view lent to read whose callee stores through it), `function_ir_lower_reads_tests.hthr` (`beside`: lowered, the reader meets its contract under a lending to read and the storer under one to write, and the storer under the lending to read is refused).
 
   What is left of this issue: the done-when program needs a call over views to lower (V4c), and the generated certificate still states one list (`{prefix}_marks`, `compiled_returns_written`), which is right for every export there is, none of which lends views. The certificate takes rows when an export does.
+- 2026-12-24: Closed: done. Each routine says itself which of its buffers it writes. lib/native/machine/chosen.hthr, wrote_none and Areas

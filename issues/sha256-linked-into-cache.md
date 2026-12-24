@@ -1,12 +1,12 @@
 ---
 title: Link the proved SHA-256 into crates/cache in place of the scalar path
-status: open
+status: closed
 labels: [cryptography,native,caching,design]
 area: heather-in-heather
 milestone: [crypto-hash,nh-library]
 blocked-by: [native-library-exports-design, sha2-compress-native]
 created: 2026-11-10
-updated: 2026-11-14
+updated: 2026-12-24
 ---
 
 Stage C2 of `docs/native/native-lexer-crypto-roadmap.md` §4: the compiled, proved
@@ -62,3 +62,4 @@ regeneration gate holds the checked-in artifact to its source.
 - 2026-11-14: The seam is closed: `Sha256::linked_digest` states the agreement on the span, that the thirty-two bytes at `SHA256_DIGEST_AT` after the code of `init`, `update` and `finish` are `Sha2::digest(message)` ([[stored-record-bytes-from-held-value]]). What the Rust wrapper adds is lending the spans and copying those bytes out.
 - 2026-11-14: Speed measured for the first time: [[linked-sha256-speed]]. About 6.5 MB/s against about 1,400 MB/s for a hash using the CPU's SHA instructions, nine tenths of it in the compression. Not switchable at this speed; the issue names what to fix.
 - 2026-11-14: The small language gaps the proof met are listed in [[surface-gaps-from-sha256-proof]].
+- 2026-12-24: Closed: merged into [[sha2-compress-native]]. Using the proved hash in heather is the next step after having it

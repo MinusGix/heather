@@ -1,11 +1,11 @@
 ---
 title: Keep cat's native test under the CPU rail when its certificate is not cached
-status: open
+status: closed
 labels: [native,tests,perf]
 area: heather-in-heather
 milestone: [nh-effects]
 created: 2026-10-28
-updated: 2026-10-31
+updated: 2026-12-24
 ---
 
 `compiled_cat_files_runs_as_gnu_cat` (`crates/cli/tests/native_tools.rs`)
@@ -59,3 +59,4 @@ rails on a cloud box.
 - 2026-10-29: `piece_#_is` cut by the packed vector literal (2026-10-29, [[packed-vector-literal-term]]): `cert/yes-pieces` 607,244 → 488,749 steps, kernel gate 852 → 557 ms in a same-box debug-binary pair (−35 %); the whole yes certificate measured with `--only` 1.147M → 1.030M steps. The rest of a piece is the encoder's `ofNat`, [[native-encoder-ofnat-cost]].
 - 2026-10-31: 2026-10-31: hih-tools closed (docs/native/compiler-milestones-proposal.md §8). Retagged nh-effects: [[effects-uniqueness-surface]] rewrites the tools, which must check under the suite's rail.
 - 2026-11-05: gardener: cites a file it shares with [[native-sort-gate-rail]] (`crates/cli/tests/native_tools.rs`); [[runtime-fn-arena-lists]] (`crates/cli/tests/native_tools.rs`); [[theorem-witness-unfolding]] (`crates/elab/src/sealing.rs`, `docs/kernel/theorem-witness-unfolding-design.md`).
+- 2026-12-24: Closed: this can't come up any more. The certificate of cat, checked by the kernel for each program, is gone. docs/native/compiler-design.md §8 and §12: proved passes instead of a certificate per program; programs like cat are §16, part G

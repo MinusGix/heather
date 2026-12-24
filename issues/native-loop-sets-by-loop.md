@@ -1,10 +1,10 @@
 ---
 title: Give each loop its own live set, not one per tested word
-status: open
+status: closed
 labels: [native,x86]
 area: heather-in-heather
 created: 2026-10-28
-updated: 2026-10-28
+updated: 2026-12-24
 ---
 
 `Homes.loops` is indexed by the word a `Repeat` tests
@@ -23,3 +23,7 @@ a register.
   a checked annotation.
 - A probe in `lib/_tests/native` with two loops on one word, whose homes
   improve once each loop has its own set.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[function-ir-values-in-kept-registers]]. The old allocator's shared sets are a warning there

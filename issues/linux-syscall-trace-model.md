@@ -1,50 +1,68 @@
 ---
-title: Flesh out the Linux syscall trace beyond read-once and exit
+title: A model of a Linux process on the new x86 model
 status: open
-labels: [x86,semantics,runtime,design]
+labels: [x86, semantics, runtime, design, lost-in-cutover]
 area: heather-in-heather
-milestone: [hih-program-logic]
+milestone: [nc-programs]
 created: 2026-09-24
-updated: 2026-10-20
+updated: 2026-12-24
 ---
 
-## Scope
+A theorem about a whole program has to say what Linux does: how the process starts, what is on its
+stack, what each system call returns and which registers it destroys, and how the process ends. The
+new x86 model (`lib/x86`) has the `SYSCALL` instruction and nothing about Linux.
 
-The first program ([[native-first-program]]) uses a deliberately basic Linux
-trace: `LinuxRuns` with a `Read` rule (success only, bytes quantified) and an
-`Exit` rule, over fetched steps. This issue owns making it a real model of a
-process's interaction with Linux.
+There is such a model in `lib/std/sys/os/linux`, and it still checks. But it stands on the old
+hand-written x86 model in `lib/std/sys/arch/x86_64`, which nothing else uses and which
+`docs/native/rattle-x86-model-design.md` §7 wants removed. Before that, its content has to move onto
+the views of `lib/x86/Thread`.
 
-## Open questions, roughly in order of need
+## What the model has to say
 
-- **Error returns.** A failed read currently has no rule, so theorems are
-  silent about it. Model negative `rax` returns (at least `EBADF`, `EFAULT`,
-  `EINTR`) so a program can be proven to handle them.
-- **write** as an event, with the partial-write return.
-- **Syscalls inside loops.** Read-until-EOF needs a loop whose body is a
-  syscall, not a `LoopReadable` buffer loop.
-- ~~**Determinism.**~~ Landed 2026-09-28 as a theorem about the step
-  relation ([[fetched-step-deterministic]]); the trace relation is unchanged.
-- **Partial runs.** Claims compare complete runs (ending at an exit). A
-  relation for a run cut off anywhere would let a claim say no run of the
-  file diverges or stops between syscalls; `linux_steps_meet` is the
-  ingredient.
-- **RCX/R11 and the rest of the syscall ABI's register effects.**
-- **Shape.** An event list over a relation, or an interaction tree, which
-  [[effects-direction]] has open for the surface language. The machine-level
-  trace is what a surface effects model will eventually be proven against,
-  so the two should be decided with each other in view.
-- Signals, other file descriptors, `mmap`/`brk` when a program allocates
-  ([[memory-bound-certificates]]).
+- **Start.** The file is loaded as its headers say. The stack pointer, the arguments and the
+  environment are where the ABI puts them. Every other register can be anything.
+- **System calls.** `SYSCALL` leaves any value in RCX, R11 and the flags. A failed read may have
+  written to the buffer. A read or write can be short, and can fail with `EINTR`.
+- **The stack.** Linux extends it page by page. A program that needs more than a page either touches
+  its pages at the start, or brings its own stack in its data segment.
+- **The end.** `exit` ends the run, and so can a signal such as SIGPIPE. A claim should cover runs
+  that haven't ended: which calls they made so far.
 
-## Log
+The move to K1 also thinned the old model: nine files of it had 220 theorems and have 111 now. What didn't
+come along was mostly the link to a real process: the run of the code that touches the stack at the start (`stack_touches_run`), that two
+runs with the same answers ask for the same next call (now a premise, `meets`), and that a loaded file has its code at the entry
+(now a premise, `ImageWindow`). All of it was about the old x86 model, so prove it once, on the new one, and don't
+port it twice. Until then, `import std::sys::os::linux` leaves out `elf64::load`, which works with its own path.
 
-- 2026-09-24: On the "Shape" bullet: `docs/itrees/interaction-trees-fit.md` §6.1 sketches the trace as the `is_trace_of` set of a machine denotation over a syscall event container. That makes determinism structural (one tree, a function of the responses), turns error returns into response types, and models the world as a history-indexed oracle with no coinduction. Owned by [[interaction-trees-container-model]]; the boundary-as-interface view is [[open-component-refinement]].
-- 2026-09-25: Took over from [[native-first-program]] (closed): the read size is fixed at 4096, one RW page. Reading until end of input in a syscall loop, under 'Syscalls inside loops' above, makes the input size independent of the buffer, so the bound is not turned into an argument first.
-- 2026-09-27: Syscalls inside loops: read-until-EOF needs no new rule. The loop is an induction over the chunks in the process proof ([[native-read-until-eof]]).
-- 2026-09-27: 2026-09-27: Decisions for the failure-paths round (with the user): (1) **shape**: keep `LinuxRuns` as a relation over an event list, not tier-2 plus container ITrees first. Each event becomes a command with its response (read: bytes or errno; write: count or errno), so a later move to Cmd/Resp is mechanical. (2) **wc -l's policy**: EINTR on read or write retries the call; any other error exits with status 1; a short write loops until the rest is written. (3) **Determinism** is its own later round (a FetchedStep uniqueness theorem), not part of this one. Motivation found while scoping: the built binary tests only RAX = 0, so a negative read return is counted as a huge byte count. The certificate is silent there, and the program is wrong there.
-- 2026-09-27: 2026-09-27: Landed (docs/archive/native-syscall-failures-design.md, §9 amendments, §10 probes). Read and write events carry Linux's response (`ReadResult`, `WriteResult`); a failed read's buffer is quantified junk. wc -l retries EINTR on read and write, exits 1 on any other failure, and loops over short writes. Both claims are universal over the histories (read steps + ending, write steps + ending); `prints_the_line` gives stdout on a run that ends well. New x86 form `JumpSignNear`. Still open here: determinism (filed [[fetched-step-deterministic]]), the syscall ABI's other register effects, the shape question (ITrees need tier-2 inductives), other syscalls and signals beyond EINTR.
-- 2026-09-28: Determinism landed ([[fetched-step-deterministic]]): claims are universal over complete runs with the same responses (linux_x86_64_determinism). New open item owned here: a relation for partial runs, so that 'no run of the file diverges or stops between syscalls' can be stated; linux_steps_meet is the ingredient.
-- 2026-10-03: Open, close and stat events (openat with AT_FDCWD and O_RDONLY, close, newfstatat/fstat with the stored 144 bytes quantified) are designed in docs/archive/native-wc-command-design.md §4.3 and owned by [[native-wc-as-a-command]]. Neither EINTR on open nor EINTR on close is retried, because GNU retries neither.
-- 2026-10-21: The Shape bullet has a design: docs/native/native-program-logic-design.md §4–5 splits LinuxEvent into a call/answer container for interaction trees and states claims as `Sim` against a tree, bridged both ways to LinuxRuns ([[native-linux-spec]]). Partial runs and divergence stay here (design §10).
-- 2026-11-05: gardener: cites a file it shares with [[cost-aware-semantics]] (`docs/itrees/interaction-trees-fit.md`); [[native-proven-formatting-api]] (`docs/archive/native-wc-command-design.md`).
+One description of a call (its number, where its arguments and its result go, what it may change)
+should give one theorem for all calls. The old code proved it separately for read, write, open and
+close.
+
+## Decided before (Minus)
+
+- `EINTR` on read or write means: try again. Any other error ends the program with status 1. A short
+  write continues with the rest. (2026-09-27, for `wc -l`)
+- A program that carries its own stack is an option and not the default, because the size is fixed
+  when the file is written and there is no guard page. (2026-11-17)
+- Wanted, and not urgent: a target that assumes almost nothing but that the file is loaded and that
+  the calls it makes are answered. (2026-11-16)
+
+`docs/native/system-contract-design.md` has the reasons and a list of what can go wrong with the
+stack.
+
+## Done when
+
+A program that reads its input to the end and writes it back has a theorem on the new x86 model that
+starts at the loaded file and covers failed and short calls. `lib/std/sys/arch/x86_64` can then go.
+
+[[io-program-whole-theorem]] is about what the theorem says in terms of the program's source.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/linux-syscall-trace-model.md`.
+
+## From merged issues
+
+- [[elf-touched-runs-exact]]: The theorem has two directions. One says that the process does what the program says. The other says that every run of the process, with answers that Linux may give, is one that the program allows. The second was only proved for a process whose stack was assumed to be there, and not for one that touches its stack at the start.
+- [[stack-touch-entry-loop]]: The code that touches the stack at the start should be a loop. The old one was written out, 16 bytes for each page, so one megabyte of stack took four kilobytes of code.
+- [[native-target-minimal-system-assumptions]]: With few assumptions, a theorem asks only for these: the file is loaded at its addresses, it starts at its entry, and the calls that this program makes are answered as Linux documents. The command line is an assumption only for programs that read it. Signals are either assumed not to come, or their default action is modelled. A program with its own stack needs no limit from outside the file, but has no guard page.
+- [[native-syscall-model]]: The old code had a first version of such a description: a record with the places for the number, the first three arguments and the result, and one record for each call with arguments named as in its manual page (git show legacy-final-2026-12:lib/native/native_compile.hthr, Abi).
+- [[native-compile-stat]]: The calls should include stat and fstat. GNU's cat needs them to refuse an input that is also its output, and wc for the width of its columns. Whether Linux may have written part of the record when the call fails has to be settled.

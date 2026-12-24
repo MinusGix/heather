@@ -1,10 +1,10 @@
 ---
 title: Make equality orientation matter only at explicit elimination boundaries
-status: open
+status: closed
 labels: [frontend,proofs,elaboration,ergonomics,research,design]
 area: language
 created: 2026-08-19
-updated: 2026-08-19
+updated: 2026-12-24
 ---
 
 Equality is symmetric as a proposition, but proof APIs often make the writer
@@ -43,3 +43,6 @@ convention in the meantime ([[let-else-sugar]]).
   ambiguity is diagnosed.
 - Preserve an explicit, stable route to oriented `j`/transport.
 
+## Log
+
+- 2026-12-24: Closed: merged into [[special-forms-as-declarations]]. It gives `sym(h)` its short form, which is most of this

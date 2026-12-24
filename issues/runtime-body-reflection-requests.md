@@ -1,11 +1,11 @@
 ---
 title: Host requests for reading a definition's body: Body, λ and match-arm views, shared subterms
-status: open
+status: closed
 labels: [native,metaprogramming,host-interface]
 area: heather-in-heather
 milestone: [nh-front]
 created: 2026-10-31
-updated: 2026-11-01
+updated: 2026-12-24
 ---
 
 Slice R5a of `docs/native/runtime-fn-setups-design.md` (§3.2, §13): the host
@@ -76,3 +76,4 @@ library, and each reflection is a few hundred requests.
 Note for merging: the facts-on-demand round appends `Synth` to `Req` as
 tag 22 too; whichever lands second renumbers.
 - 2026-11-05: gardener: cites a file it shares with [[host-elaboration-interface]] (`lib/std/tactic/tactic.hthr`); [[runtime-reflect-list-match]] (`lib/native/runtime/rt_reflect.hthr`).
+- 2026-12-24: Closed: this can't come up any more. How the old tactic asked for a function's body. lib/native/read.hthr, docs/native/compiler-design.md §7: the reader gets the elaborated function

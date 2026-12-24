@@ -1,11 +1,11 @@
 ---
 title: port_fib's loop is refused by the register planner (it carried the whole context until 3c)
-status: open
+status: closed
 thread: Rebuild loops on one combinator
 labels: [native,runtime-fn]
 area: heather-in-heather
 created: 2026-11-20
-updated: 2026-11-25
+updated: 2026-12-24
 ---
 
 A `runtime fn` loop (`Tm::Iterate`, docs/language/loop-combinator-design.md
@@ -47,3 +47,4 @@ loop (constants inlined), but that only moves the limit.
   b := t`) while one that only adds compiles. Left open for that, which is the
   planner's (`StructuredRegion::plan_in`, the branch's meet).
 - 2026-11-25: `Tm::lower_iterate` is deleted (docs/language/loop-combinator-design.md §6.9): a `runtime fn`'s loop is a loop node now, whose state is its own words and the captures it reads, nothing else of the context. Whether `port_fib` reaches x86 through the node is not re-checked yet.
+- 2026-12-24: Closed: this can't come up any more. How an old loop node carried its variables; a loop is now a label with parameters. docs/native/compiler-design.md §6 and §9

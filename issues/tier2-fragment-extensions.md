@@ -1,10 +1,10 @@
 ---
 title: Tier 2: the parts of the W lowering left out of round one
-status: open
+status: closed
 labels: [inductives,elaboration]
 area: language
 created: 2026-10-20
-updated: 2026-10-21
+updated: 2026-12-24
 ---
 
 `docs/inductives/inductive-tier2-w-lowering.md` §1 lowers a fragment and refuses the
@@ -63,3 +63,4 @@ declined with its reason.
   falling in proportion; `scripts/perf ab` numbers are on the PR. Counts
   move by design here (the terms are smaller); verdicts do not.
 - 2026-11-05: gardener: cites a file it shares with [[kernel-coinductive-types]] (`docs/itrees/itree-core-round.md`).
+- 2026-12-24: Closed: done. The shapes it lists are ordinary inductive types now. Programs checked 2026-12-24: function fields beside several recursive ones, `F(k: Nat → Bool → T)`, a recursive field `Fin(n) → T` after its length; crates/elab-v2-arena/src/nominal.rs

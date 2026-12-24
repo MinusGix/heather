@@ -1,10 +1,10 @@
 ---
 title: The calculator showcase's repeated shapes name two gaps in the parser client API
-status: open
+status: closed
 labels: [frontend,parsing,stdlib,proofs,ergonomics]
 area: heather-in-heather
 created: 2026-09-16
-updated: 2026-09-16
+updated: 2026-12-24
 ---
 
 `docs/showcase/calc_parser.hthr` is the checked parser library's most complete
@@ -52,3 +52,4 @@ now rather than rediscovered.
 
 - 2026-09-16: Filed from the `calc_parser.hthr` readability pass, alongside
   [[result-eliminator-explicit-type-arguments]].
+- 2026-12-24: Closed: merged into [[sequence-parser-source]]. The repeated proof per kind of token is on the target's list

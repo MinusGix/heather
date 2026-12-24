@@ -1,10 +1,10 @@
 ---
 title: Make the value memo independent of the evaluator's mode
-status: open
+status: closed
 labels: [kernel,state-machine,determinism,conversion]
 area: kernel
 created: 2026-11-08
-updated: 2026-11-08
+updated: 2026-12-24
 ---
 
 Make the value memo independent of the mode a value was first forced in, so a conversion verdict cannot depend on which query ran first.
@@ -34,3 +34,4 @@ Completeness and determinism, not soundness: a transparent value is δ-equal to 
 
 - 2026-11-08: first attempt, not landed (`docs/kernel/kernel-implicit-state-review.md` §1 has the details; patches in `/mnt/project-files/value-memo-unfolding/`). Reproduced by reverting #459's look-ahead: 5 `NotConvertible` in `interval_tactic_tests`. A level tag on memo entries, with transparent readers rejecting lazy values, fixes them at under 1% cost on calc_parser (shared-application memo left untagged). But it makes `creal_tests::half_terms` and `rt_lower_tests::spread_agrees` run out of fuel, because re-evaluating loses the lazy run's sharing. Resuming stuck spines instead keeps those passing but does not fix the 5. The level belongs to values (`TmClo::Val`, conversion's `wa`/`wb` handed between stages), not to memo entries. Next: find the exact #459 path; or give `Val` a level byte.
 - 2026-11-08: the exact #459 path found and fixed narrowly (`docs/kernel/kernel-implicit-state-review.md` §1, second attempt). A withheld (`interface fn`) call is glued only at closed arguments, and closedness was decided by forcing in the run's mode: a δ-lazy force leaves a closed argument as an eliminator stuck on a glued scrutinee, which the walk called open, so the call was memoized unglued and the transparent run could not unfold it. `Eval::closed` now forces transparently and walks into such a glued neutral's unfolding; regression test `a_withheld_call_at_a_lazily_stuck_closed_argument_is_glued`. The five interval verdicts pass under the lazy look-ahead too, but #459's transparent look-ahead stays (the lazy one runs `spread_agrees` out of fuel). Still open: proposal 1 (bind the arena to its `Defs`), and the memo's general mode-blindness, which is now a cost question with no known refusal.
+- 2026-12-24: Closed: this can't come up any more. The evaluator has no modes that a remembered value could depend on: a delayed argument is replaced by its value once. docs/kernel/k1-fast-kernel-design.md §6. The general rule about keys is in issues/kernel-soundness-review.md

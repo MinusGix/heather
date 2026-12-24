@@ -1,11 +1,11 @@
 ---
 title: One landing check for label jumps, forward and back
-status: open
+status: closed
 labels: [native,x86,proofs]
 area: heather-in-heather
 milestone: [hih-pl-wp]
 created: 2026-10-21
-updated: 2026-11-26
+updated: 2026-12-24
 ---
 
 `Prog::laid_out` (`lib/std/arch/x86_64/x86_64_asm_runs.hthr`) asks every
@@ -42,3 +42,4 @@ this in after it merges, so there is one landing notion for jumps and calls.
     - `test_by_steps`, `moves_test_by`, `claims_test_by` and `runs_branch_on` (std);
     - the structured lowering's branch and loop proofs (`function_ir_lower_structured`, `function_ir_lower_calls`), `native_compile_steps`, and bytes_level_lower.
   - An improvement for after the switch to the bytes level: it changes a model the old pipeline's proofs lean on.
+- 2026-12-24: Closed: done. The new layout has one theorem for jumps forward and back. lib/native/machine/place.hthr (place_joined) and lib/native/machine/laid.hthr (laid_runs)

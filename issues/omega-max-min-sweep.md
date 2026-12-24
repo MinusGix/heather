@@ -1,28 +1,21 @@
 ---
-title: Drop hand-fed le_max/max_le/le_min chains next to omega now that it splits max and min
+title: Let omega replace the max and min lemma chains in the library
 status: open
 labels: [omega,tactics,cleanup]
 area: tactics
 milestone: [tac-arith]
 created: 2026-11-09
-updated: 2026-11-09
+updated: 2026-12-24
 ---
 
-omega splits `a.max(b)` and `a.min(b)` at Nat and Int since
-[[omega-reads-min-max]] (docs/tactics/omega-measure-reduction-design.md §20), so a
-`le_max_l`/`le_max_r`/`max_le`/`le_min`/`min_le_*` chain whose only job is
-to feed an index or bound to the next step is now one `omega`.
-sequence.hthr's `Converges::le`, `unique`, `add` and `squeeze` were dropped
-in the landing round. About seventy calls remain outside nat.hthr/int.hthr:
-creal.hthr (most), float `dyadic`, `interval`, `eft`, `error`, `series`,
-`window`, analysis `supremum`, `closed_interval`, and algebra `lattice`
-(the last is probably a lattice's own `⊔`, not Nat/Int `max`: check before
-touching it).
+`omega` splits `max(a, b)` and `min(a, b)` on `Nat` by itself:
 
-Sweep module by module: replace the chain, check the module with
-`--cache`, keep the drop when it closes. A chain stays when its terms are
-ones omega cannot spell (`Converges::mul`'s witnesses projected through the
-ordered-field dictionary; "Omega could not spell a natural expression" in
-the refusal), when it feeds something other than an order goal, or when
-the goal stacks enough reads that the split's branches cost more than the
-chain: compare with `scripts/perf ab --source-patch` if a module slows.
+```heather
+theorem t(a, b, c: Nat, h: max(a, b) < c): a < c { by omega }
+```
+
+So chains of `le_max_left`, `le_max_right`, `max_le` and the like, which only feed a bound to the next step, are one
+`omega` now. Replace them module by module in `lib/std` where the result checks and isn't slower. A chain stays
+when it is about a class with its own order, since `omega` knows only numbers.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/omega-max-min-sweep.md`.

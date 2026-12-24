@@ -1,25 +1,30 @@
 ---
-title: List::split_by and its lemmas in std
+title: "One List::split_by, with its lemmas"
 status: open
 labels: [stdlib]
 area: heather-in-heather
 created: 2026-10-02
-updated: 2026-10-02
+updated: 2026-12-24
 ---
 
-lib/std/data/list.hthr has `filter`, `map` and folds, but no split. wc's word spec
-is a bespoke `wc_split` with an `onto_first` helper
-(examples/x86-native/wc.hthr), where a reader would expect
-`bytes.split_by(space_byte).filter(non_empty).len()`.
+Splitting a list at separators is in the library twice, with the same meaning:
+`split_by` in `lib/std/data/list/pointwise.hthr` and `list_split_by` in
+`lib/std/data/list/list.hthr`. `n` separators give `n + 1` pieces, some of them empty.
 
-Wanted: `List::split_by<A>(self xs: List<A>, sep: A → Bool) → List<List<A>>`.
-`n` separators cut a list into `n + 1` pieces, some of them empty, matching
-Rust's `split` and Haskell's `splitWhen`. Add the lemmas a client reaches for:
-append, the count of pieces, and concatenation with the separators restoring
-the list. Also `non_empty` or `is_empty` on lists, if they are missing.
+The only theorems say that the answer depends on the values of the test alone
+(`split_by_ext`, `split_by_pointwise`).
 
-Related: [[fold-count-lemmas]], whose run-count lemma is stated over it.
+## What should happen
 
-## Log
+- One function, `List::split_by`. The other name goes.
+- `len(xs.split_by(sep)) = len(xs.filter(sep)) + 1`.
+- Splitting `xs ++ [s] ++ ys` at a separator `s` gives the pieces of `xs` followed by
+  the pieces of `ys`.
+- Joining the pieces with a fixed separator gives the list back, when `sep`
+  accepts only that separator.
 
-- 2026-10-02: 2026-10-02: List::split_by (via split_onto/onto_first), List::non_empty, List::len_filter_cons landed in std. Still wanted: piece count (len = filter(sep).len + 1), append, concat-with-separators lemmas.
+Counting words is the example: `len(text.split_by(is_space).filter(non_empty))`.
+
+Related: [[names-into-namespaces]].
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/list-split-by.md`.

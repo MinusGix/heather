@@ -1,11 +1,11 @@
 ---
 title: Prove the generated model's float rounding satisfies RoundsTo
-status: open
+status: closed
 labels: [mathematics,floating-point,x86,native]
 area: mathematics
 milestone: [math-float]
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-23
 ---
 
 The first concrete step of the bridge in
@@ -114,3 +114,4 @@ those.
 ## Log
 
 - 2026-12-11: Minus: yes to the bridge, after [[float-ops-evaluate-at-binary64]]. That issue replaces the library's rounding function; the bridge's lemmas are stated against `RoundsTo`, `Finite::Below`, `Above` and `NearestEven`, which do not change, so nothing here moves except that the library side becomes computable for checking instances.
+- 2026-12-23: Closed: merged into [[float-ops-agree-with-sse-model]]. The generated Sequent model it analyses is gone; its proof plan is now the first half of the bridge issue.

@@ -1,11 +1,11 @@
 ---
 title: A constructor's result index cannot read the declaration's value parameters
-status: open
+status: closed
 labels: [elaboration,inductives,indexed-families]
 area: language
 milestone: [none]
 created: 2026-11-25
-updated: 2026-11-25
+updated: 2026-12-24
 ---
 
 Found by [[reflected-languages-typed-by-construction]] (2026-11-25). A constructor's result index cannot read the declaration's value parameters:
@@ -22,3 +22,7 @@ is refused with "unbound name `elem`" at `elem(t)`. The value parameters are in 
 ## Done when
 
 A result index reads the declaration's value parameters, on the routes that admit value parameters, with a probe at an open index type; or the refusal names the reason.
+
+## Log
+
+- 2026-12-24: Closed: done. A value parameter can stand in the result index, and `match` uses it. Programs checked 2026-12-24: `inductive At(n: Nat): Nat → Sort { Here: At(n, n) }` and a proof of `m = n` by `match`

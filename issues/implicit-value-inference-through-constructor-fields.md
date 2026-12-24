@@ -1,10 +1,10 @@
 ---
 title: Infer implicit values through nominal constructor fields
-status: open
+status: closed
 labels: [frontend,elaboration,inference,inductives,proofs]
 area: language
 created: 2026-08-28
-updated: 2026-08-28
+updated: 2026-12-24
 ---
 
 An explicit proof field can determine a hidden value even when that value occurs
@@ -82,3 +82,4 @@ that elaborated witnesses are unchanged.
   reverted. Three oracle failures discovered during validation reproduce with
   the experiment absent, so they are recorded separately rather than falsely
   attributed to this change.
+- 2026-12-24: Closed: done. The hidden argument is found through the constructor. Program checked 2026-12-24: `theorem si<A>({l, r: A}, h: Some(l) = Some(r)): l = r` used as `si(h)` with `h: look(Some(k)) = Some(v)`, where `look` has to be unfolded first

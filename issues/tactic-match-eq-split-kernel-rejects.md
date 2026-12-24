@@ -1,10 +1,10 @@
 ---
 title: A tactic's split of an arm's hidden __match_eq is accepted by the host, refused by the kernel
-status: open
+status: closed
 labels: [elaboration,tactics,motives,bug]
 area: language
 created: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-24
 ---
 
 Found while dogfooding `cs_grind` on `swiss_table::swiss_update_valid`
@@ -56,3 +56,7 @@ Expected: either the host refuses the `refl` (so the tactic backtracks and
 the elaborator reports at the `by`), or `z` is what the host thinks it is
 in the term the kernel checks. Workaround in `swiss_update_valid`: the
 `Inr` arm keeps its manual `slot_at_put_other` proof.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. The step that split a hidden equation of a `match` is gone. crates/elab-v2-arena/src/tactics/ground.rs and grind.rs have no step that reverts a hidden equation. The need for the equation is in match-arm-equation-k1

@@ -1,11 +1,11 @@
 ---
 title: Make Rat's and CReal's division the ordered-field class's
-status: open
+status: closed
 labels: [stdlib,mathematics,notation]
 area: mathematics
 milestone: [math-classes]
 created: 2026-11-06
-updated: 2026-11-06
+updated: 2026-12-24
 ---
 
 `/` and `⁻¹` are stated once over `OrderedField` (lib/std/algebra/field_division.hthr,
@@ -29,3 +29,7 @@ one search at `Invertible` serves every field. What stands in the way:
   aliases of the class's.
 
 Not urgent: nothing is missing at either carrier, only duplicated.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[k1-math-notation]]. The one division over a field replaces the copies at each number type.

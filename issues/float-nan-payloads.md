@@ -5,7 +5,7 @@ labels: [floating-point,semantics,native,design]
 area: mathematics
 milestone: [math-float]
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-24
 ---
 
 The float library has one NaN. A processor has many: a sign, a quiet bit and
@@ -60,10 +60,10 @@ asked; the sign and payload otherwise unconstrained.
 
 ## Proposal
 
-1. **Model it where the hardware is modelled.** The generated x86-64 model
-   already has the SSE rule (`sq_ss_lane` quiets and returns the first NaN
-   operand), and the A64 model has its own. They stay as they are and the
-   replay checks them.
+1. **Model it where the hardware is modelled.** The x86 model
+   already has the SSE rule (`Ieee::operate` in `lib/x86/Arith/Ieee.hthr` quiets and
+   returns the first NaN operand), and it is compared with recorded runs of real
+   processors. An A64 model would have its own.
 2. **Promise none of it above.** The library's `Float` keeps one NaN. The
    relation between library values and bit patterns
    ([[float-ieee-interchange-encoding]]) relates the NaN to every NaN
@@ -85,6 +85,8 @@ asked; the sign and payload otherwise unconstrained.
 - Whether "result is a NaN whenever the library's is" should also promise a
   *quiet* NaN. Processors all give one; it costs nothing to state and lets a
   later operation's invalid flag be reasoned about.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/float-nan-payloads.md`.
 
 ## Log
 

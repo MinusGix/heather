@@ -1,10 +1,10 @@
 ---
 title: Intro-by-type stage 3, deferred: does checking against descriptions carry over to the elaborator's transient reduct?
-status: open
+status: closed
 labels: [elaboration,performance,design,deferred]
 area: language
 created: 2026-09-22
-updated: 2026-09-22
+updated: 2026-12-24
 ---
 
 Stage 3 of `docs/elaborator/intro-by-type-design.md` — the elaborator's **transient
@@ -38,3 +38,7 @@ re-run the curve at more layers (six to eight) and read the elaborator's
 phases (`elab_whnf`, `decl_body`, `unify`) per layer, not the kernel gate.
 
 Owning line: [[elab-emits-normal-form-of-matched-type-argument]].
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. It is about encoding inductive types into pairs and trees, which the kernel now has itself. docs/kernel/k1-spec.md: inductive types with recursors are kernel rules; the measured case takes 0.3 to 0.6 s at 1 to 6 layers
