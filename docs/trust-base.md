@@ -269,7 +269,7 @@ the same thing depends on how you built it.
 
 `heather build` and `heather run` have one compiler, which is written and proved in Heather. It makes code for functions
 on machine words, `Bool` and lists of words, and refuses all others. No C compiler takes part.
-[What the proof rests on](#object-files) is below.
+What the proof rests on is below, for [object files](#object-files) and for [`heather run`](#programs-that-heather-run-starts).
 
 The previous toolchain had a proved optimizing compiler. It's archived under the tag
 `legacy-final-2026-12` and doesn't run on K1. The
@@ -299,6 +299,16 @@ processor and the system, and on these:
 
 A test links the four functions `sum`, `memchr`, `memcmp` and `lower_bound` into C programs in three ways and compares their answers with
 plain C. It is there to check these assumptions.
+
+### Programs that `heather run` starts
+
+`heather run` writes a program that calls the function and starts it, without a linker. The theorem (`Elf::Runs` in [`lib/native/executable`](../lib/native/executable/runs.hthr)) says: when Linux has started this
+file, the program gets to the system call that writes the function's result, or it stops because a precondition doesn't hold. It uses no axioms. Instead of a linker, a caller and a header, it rests on these:
+
+- **Linux starts a program as the format says** (`Elf::Started`). Our description of the format is [`Elf::read_program`](../lib/native/executable/format.hthr). Linux puts each segment in memory at its address
+  and with its rights, starts at the entry, and `rsp` points to the end of a stack that is apart from the segments. Nothing is assumed about the other registers. That this *can* hold for each such program is proved (`can_be_started`).
+- **There is enough stack.** The theorem names the number of words, except for functions that call themselves.
+- **Linux writes the bytes that it is asked to write**, and the command shows them as the right value. The theorem ends at the system call, and Rust code does the rest.
 
 ### Proofs about machine code in `lib/x86/Thread`
 
