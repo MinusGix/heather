@@ -34,35 +34,35 @@ import self::right;
 namespace Native {
     fn heap_words → Room { Room::mk(Width::w64, 8192) }
 
-    fn primes_program → Standalone { Standalone { target: Target::usual, rules: usual_rules, parts: [part(write_native), part(write_errors_native), part(heap_mark_native), part(heap_take_native), part(heap_give_native), part(new_heap_native), part(new16_native), part(heap_push_native), part(divided_on_native), part(digit_native), part(number_native), part(print_primes_native), part(main_on_native)], name: main_on_native.routine.name, room: heap_words, lent: [Lent::output, Lent::errors], status: true } }
+    fn primes_program → Standalone { Standalone { target: Target::usual, rules: usual_rules, parts: [part(write::native), part(write_errors::native), part(heap_mark::native), part(heap_take::native), part(heap_give::native), part(new_heap::native), part(new16::native), part(heap_push::native), part(divided_on::native), part(digit::native), part(number::native), part(print_primes::native), part(main_on::native)], name: main_on::native.routine.name, room: heap_words, lent: [Lent::output, Lent::errors], status: true } }
 
     fn program → Program() { program_of(primes_program.parts) }
 
-    theorem has_write: LinkedCode(_, _, write_native, program) { link(write_native, program, Refl(), Refl()) }
+    theorem has_write: LinkedCode(_, _, write::native, program) { link(write::native, program, Refl(), Refl()) }
 
-    theorem has_errors: LinkedCode(_, _, write_errors_native, program) { link(write_errors_native, program, Refl(), Refl()) }
+    theorem has_errors: LinkedCode(_, _, write_errors::native, program) { link(write_errors::native, program, Refl(), Refl()) }
 
-    theorem has_mark: LinkedCode(_, _, heap_mark_native, program) { link(heap_mark_native, program, Refl(), ()) }
+    theorem has_mark: LinkedCode(_, _, heap_mark::native, program) { link(heap_mark::native, program, Refl(), ()) }
 
-    theorem has_take: LinkedCode(_, _, heap_take_native, program) { link(heap_take_native, program, Refl(), (has_mark, ())) }
+    theorem has_take: LinkedCode(_, _, heap_take::native, program) { link(heap_take::native, program, Refl(), (has_mark, ())) }
 
-    theorem has_give: LinkedCode(_, _, heap_give_native, program) { link(heap_give_native, program, Refl(), (has_mark, ())) }
+    theorem has_give: LinkedCode(_, _, heap_give::native, program) { link(heap_give::native, program, Refl(), (has_mark, ())) }
 
-    theorem has_new: LinkedCode(_, _, new_heap_native, program) { link(new_heap_native, program, Refl(), ()) }
+    theorem has_new: LinkedCode(_, _, new_heap::native, program) { link(new_heap::native, program, Refl(), ()) }
 
-    theorem has_new16: LinkedCode(_, _, new16_native, program) { link(new16_native, program, Refl(), (has_new, ())) }
+    theorem has_new16: LinkedCode(_, _, new16::native, program) { link(new16::native, program, Refl(), (has_new, ())) }
 
-    theorem has_push: LinkedCode(_, _, heap_push_native, program) { link(heap_push_native, program, Refl(), (has_take, (has_give, ()))) }
+    theorem has_push: LinkedCode(_, _, heap_push::native, program) { link(heap_push::native, program, Refl(), (has_take, (has_give, ()))) }
 
-    theorem has_divided: LinkedCode(_, _, divided_on_native, program) { link(divided_on_native, program, Refl(), ()) }
+    theorem has_divided: LinkedCode(_, _, divided_on::native, program) { link(divided_on::native, program, Refl(), ()) }
 
-    theorem has_digit: LinkedCode(_, _, digit_native, program) { link(digit_native, program, Refl(), (has_write, ())) }
+    theorem has_digit: LinkedCode(_, _, digit::native, program) { link(digit::native, program, Refl(), (has_write, ())) }
 
-    theorem has_number: LinkedCode(_, _, number_native, program) { link(number_native, program, Refl(), (has_digit, (has_write, ()))) }
+    theorem has_number: LinkedCode(_, _, number::native, program) { link(number::native, program, Refl(), (has_digit, (has_write, ()))) }
 
-    theorem has_print: LinkedCode(_, _, print_primes_native, program) { link(print_primes_native, program, Refl(), (has_divided, (has_push, (has_number, ())))) }
+    theorem has_print: LinkedCode(_, _, print_primes::native, program) { link(print_primes::native, program, Refl(), (has_divided, (has_push, (has_number, ())))) }
 
-    theorem has_main: LinkedCode(_, _, main_on_native, program) { link(main_on_native, program, Refl(), (has_new16, (has_print, (has_errors, ())))) }
+    theorem has_main: LinkedCode(_, _, main_on::native, program) { link(main_on::native, program, Refl(), (has_new16, (has_print, (has_errors, ())))) }
 
     // How the routine returns for the function's result `r`.
     fn Comes(xs: List<u64>, o: World, r: Pair<u8, Pair<Output, Errors>>) → Sort { Returns(program)(primes_program.routine, (xs, (o.thing(About::output), (o.thing(About::errors), ()))), Inl((r.fst, (r.snd.fst.thing, (r.snd.snd.thing, ()))))) }
@@ -72,7 +72,7 @@ namespace Native {
             rw(long);
             le_of_leb(8193, pow(2, 64), Refl())
         };
-        runs(main_on_native, program, has_main)(xs, (small, ()), long, Output::mk(o.thing(About::output)), ((), ()), Errors::mk(o.thing(About::errors)), ((), ()))
+        runs(main_on::native, program, has_main)(xs, (small, ()), long, Output::mk(o.thing(About::output)), ((), ()), Errors::mk(o.thing(About::errors)), ((), ()))
     }
 
     // For any function `f` on the output. So nobody tries to run `main` here.

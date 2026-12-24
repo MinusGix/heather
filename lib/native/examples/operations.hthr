@@ -5,135 +5,135 @@ import native::forms;
 
 fn add_8(x, y: u8) → u8 { x + y }
 
-fn add_8_native → Native(add_8) { by read }
+fn add_8::native → Native(add_8) { by read }
 
 fn sub_16(x, y: u16) → u16 { x - y }
 
-fn sub_16_native → Native(sub_16) { by read }
+fn sub_16::native → Native(sub_16) { by read }
 
 fn mul_32(x, y: u32) → u32 { x * y }
 
-fn mul_32_native → Native(mul_32) { by read }
+fn mul_32::native → Native(mul_32) { by read }
 
 fn band_64(x, y: u64) → u64 { x & y }
 
-fn band_64_native → Native(band_64) { by read }
+fn band_64::native → Native(band_64) { by read }
 
 fn bor_8(x, y: u8) → u8 { x | y }
 
-fn bor_8_native → Native(bor_8) { by read }
+fn bor_8::native → Native(bor_8) { by read }
 
 fn bxor_16(x, y: u16) → u16 { x ⊕ y }
 
-fn bxor_16_native → Native(bxor_16) { by read }
+fn bxor_16::native → Native(bxor_16) { by read }
 
 fn udiv_32(x, y: u32) → u32 { x / y }
 
-fn udiv_32_native → Native(udiv_32) { by read }
+fn udiv_32::native → Native(udiv_32) { by read }
 
 fn urem_64(x, y: u64) → u64 { x % y }
 
-fn urem_64_native → Native(urem_64) { by read }
+fn urem_64::native → Native(urem_64) { by read }
 
 fn complement_8(x: u8) → u8 { x.complement() }
 
-fn complement_8_native → Native(complement_8) { by read }
+fn complement_8::native → Native(complement_8) { by read }
 
 fn neg_16(x: u16) → u16 { -x }
 
-fn neg_16_native → Native(neg_16) { by read }
+fn neg_16::native → Native(neg_16) { by read }
 
 fn popcount_32(x: u32) → u32 { x.popcount() }
 
-fn popcount_32_native → Native(popcount_32) { by read }
+fn popcount_32::native → Native(popcount_32) { by read }
 
 fn clz_64(x: u64) → u64 { x.clz() }
 
-fn clz_64_native → Native(clz_64) { by read }
+fn clz_64::native → Native(clz_64) { by read }
 
 fn ctz_8(x: u8) → u8 { x.ctz() }
 
-fn ctz_8_native → Native(ctz_8) { by read }
+fn ctz_8::native → Native(ctz_8) { by read }
 
 fn eq_bit_8(x, y: u8) → Bool { x == y }
 
-fn eq_bit_8_native → Native(eq_bit_8) { by read }
+fn eq_bit_8::native → Native(eq_bit_8) { by read }
 
 fn unsigned_lt_bit_16(x, y: u16) → Bool { x < y }
 
-fn unsigned_lt_bit_16_native → Native(unsigned_lt_bit_16) { by read }
+fn unsigned_lt_bit_16::native → Native(unsigned_lt_bit_16) { by read }
 
 fn unsigned_le_bit_32(x, y: u32) → Bool { x <= y }
 
-fn unsigned_le_bit_32_native → Native(unsigned_le_bit_32) { by read }
+fn unsigned_le_bit_32::native → Native(unsigned_le_bit_32) { by read }
 
 fn signed_lt_bit_64(x, y: u64) → Bool { BitVec::signed_lt_bit(x, y) }
 
-fn signed_lt_bit_64_native → Native(signed_lt_bit_64) { by read }
+fn signed_lt_bit_64::native → Native(signed_lt_bit_64) { by read }
 
 fn widen(x: u8) → u64 { x.resize(64) }
 
-fn widen_native → Native(widen) { by read }
+fn widen::native → Native(widen) { by read }
 
 fn narrow(x: u64) → u16 { x.resize(16) }
 
-fn narrow_native → Native(narrow) { by read }
+fn narrow::native → Native(narrow) { by read }
 
 fn widen_signed(x: u16) → u32 { x.sresize(32) }
 
-fn widen_signed_native → Native(widen_signed) { by read }
+fn widen_signed::native → Native(widen_signed) { by read }
 
 fn number_below(x, y: u16) → Bool { x.toNat() < y.toNat() }
 
-fn number_below_native → Native(number_below) { by read }
+fn number_below::native → Native(number_below) { by read }
 
 fn number_at_most(x: u32) → Bool { x.toNat() <= 1000 }
 
-fn number_at_most_native → Native(number_at_most) { by read }
+fn number_at_most::native → Native(number_at_most) { by read }
 
 fn number_same(x: u8, y: u8) → Bool { x.toNat() == y.toNat() }
 
-fn number_same_native → Native(number_same) { by read }
+fn number_same::native → Native(number_same) { by read }
 
 fn bits_of(a, b, c: Bool) → Bool { Bool::xor(Bool::and(a, b), Bool::or(Bool::not(b), c)) }
 
-fn bits_of_native → Native(bits_of) { by read }
+fn bits_of::native → Native(bits_of) { by read }
 
 fn shift_left_by_three(x: u8) → u8 { x << 3 }
 
-fn shift_left_by_three_native → Native(shift_left_by_three) { by read }
+fn shift_left_by_three::native → Native(shift_left_by_three) { by read }
 
 fn shift_right_by_word(x, k: u16) → u16 { x >> k }
 
-fn shift_right_by_word_native → Native(shift_right_by_word) { by read }
+fn shift_right_by_word::native → Native(shift_right_by_word) { by read }
 
 fn shift_left_by_word(x, k: u64) → u64 { x << k }
 
-fn shift_left_by_word_native → Native(shift_left_by_word) { by read }
+fn shift_left_by_word::native → Native(shift_left_by_word) { by read }
 
 fn shift_signed(x: u32) → u32 { BitVec::arithmetic_shift_right(x, 31) }
 
-fn shift_signed_native → Native(shift_signed) { by read }
+fn shift_signed::native → Native(shift_signed) { by read }
 
 fn top_bit(x: u64) → Bool { BitVec::bit_at(x, 63) }
 
-fn top_bit_native → Native(top_bit) { by read }
+fn top_bit::native → Native(top_bit) { by read }
 
 fn words(x: u8) → u8 { 200 + (x + 200) }
 
-fn words_native → Native(words) { by read }
+fn words::native → Native(words) { by read }
 
 fn size(xs: List<u16>) → u64 { BitVec::ofNat(len(xs)) }
 
-fn size_native → Native(size) { by read }
+fn size::native → Native(size) { by read }
 
 fn load(xs: List<u32>, i: u64, h: i.toNat() < len(xs)) → u32 { xs[i] }
 
-fn load_native → Native(load) { by read }
+fn load::native → Native(load) { by read }
 
 fn load_narrow(xs: List<u8>, i: u16, h: i.toNat() < len(xs)) → u8 { xs[i] }
 
-fn load_narrow_native → Native(load_narrow) { by read }
+fn load_narrow::native → Native(load_narrow) { by read }
 
 fn store(xs: List<u64>, i, v: u64, h: i.toNat() < len(xs)) → List<u64> {
     let mut ys = xs;
@@ -141,7 +141,7 @@ fn store(xs: List<u64>, i, v: u64, h: i.toNat() < len(xs)) → List<u64> {
     ys
 }
 
-fn store_native → Native(store) { by read }
+fn store::native → Native(store) { by read }
 
 fn store_first(xs: List<u16>, v: u16, h: 0 < len(xs)) → List<u16> {
     let mut ys = xs;
@@ -149,10 +149,10 @@ fn store_first(xs: List<u16>, v: u16, h: 0 < len(xs)) → List<u16> {
     ys
 }
 
-fn store_first_native → Native(store_first) { by read }
+fn store_first::native → Native(store_first) { by read }
 
 fn small_table → List<u16> { [5, 6, 65535] }
 
 fn table(i: u64, h: i.toNat() < 3) → u16 { small_table()[i] }
 
-fn table_native → Native(table) { by read }
+fn table::native → Native(table) { by read }

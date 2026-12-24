@@ -18,9 +18,9 @@ fn heap_mark(count: u64, h: &mut Pages(count), c, b: u64, on: Bool, small: c.toN
     h.mark(c, b, on, small, k);
 }
 
-fn heap_mark_native → Native(heap_mark) { by read }
+fn heap_mark::native → Native(heap_mark) { by read }
 
-register native heap_mark_native;
+register native heap_mark::native;
 
 theorem calls_mark(count: u64, h: Pages(count), c, b: u64, on: Bool, small: c.toNat() < 17, k: b.toNat() < 512 * count.toNat()): Pages::mark(h, c, b, on, small, k) = heap_mark(count, h, c, b, on, small, k) { Refl() }
 
@@ -28,9 +28,9 @@ register native calls_mark;
 
 fn heap_take(count: u64, h: &mut Pages(count), n: u64) → Option<u64> { h.take(n) }
 
-fn heap_take_native → Native(heap_take) { by read }
+fn heap_take::native → Native(heap_take) { by read }
 
-register native heap_take_native;
+register native heap_take::native;
 
 theorem calls_take(count: u64, h: Pages(count), n: u64): Pages::take(h, n) = heap_take(count, h, n) { Refl() }
 
@@ -40,9 +40,9 @@ fn heap_give(count: u64, h: &mut Pages(count), b, n: u64) {
     h.give(b, n);
 }
 
-fn heap_give_native → Native(heap_give) { by read }
+fn heap_give::native → Native(heap_give) { by read }
 
-register native heap_give_native;
+register native heap_give::native;
 
 theorem calls_give(count: u64, h: Pages(count), b, n: u64): Pages::give(h, b, n) = heap_give(count, h, b, n) { Refl() }
 
@@ -50,9 +50,9 @@ register native calls_give;
 
 fn new_heap(count: u64, mem: List<u64>, room: 512 * count.toNat() <= len(mem), region: Region(count)) → Pages(count) { Pages::new(mem, room, region) }
 
-fn new_heap_native → Native(new_heap) { by read }
+fn new_heap::native → Native(new_heap) { by read }
 
-register native new_heap_native;
+register native new_heap::native;
 
 theorem calls_new(count: u64, mem: List<u64>, room: 512 * count.toNat() <= len(mem), region: Region(count)): Pages::new(mem, room, region) = new_heap(count, mem, room, region) { Refl() }
 
@@ -60,9 +60,9 @@ register native calls_new;
 
 fn heap_push(count: u64, v: &mut VecAt, h: &mut Pages(count), x: u64) → Bool { v.push(&mut h, x) }
 
-fn heap_push_native → Native(heap_push) { by read }
+fn heap_push::native → Native(heap_push) { by read }
 
-register native heap_push_native;
+register native heap_push::native;
 
 theorem calls_push(count: u64, v: VecAt, h: Pages(count), x: u64): VecAt::push(v, h, x) = heap_push(count, v, h, x) { Refl() }
 

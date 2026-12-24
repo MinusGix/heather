@@ -18,7 +18,7 @@ fn filled(xs: List<u64>, n, a, b: u64, room: n.toNat() <= len(xs), fits: 4 <= n.
     ys.items
 }
 
-fn filled_native → Native(filled) { by read }
+fn filled::native → Native(filled) { by read }
 
 // What is read in between is at another place, so the first store can go.
 fn between(xs: List<u64>, n, i, a: u64, room: n.toNat() <= len(xs), fits: i.toNat() + 1 < n.toNat()) → List<u64> {
@@ -29,7 +29,7 @@ fn between(xs: List<u64>, n, i, a: u64, room: n.toNat() <= len(xs), fits: i.toNa
     ys.items
 }
 
-fn between_native → Native(between) { by read }
+fn between::native → Native(between) { by read }
 
 // Both sides of the test write there.
 fn chosen(xs: List<u64>, n, i, a: u64, room: n.toNat() <= len(xs), fits: i < n) → List<u64> {
@@ -43,7 +43,7 @@ fn chosen(xs: List<u64>, n, i, a: u64, room: n.toNat() <= len(xs), fits: i < n) 
     ys.items
 }
 
-fn chosen_native → Native(chosen) { by read }
+fn chosen::native → Native(chosen) { by read }
 
 // `i` and `j` can be the same. Then the first store is seen by the load.
 fn seen(xs: List<u64>, n, i, j, a: u64, room: n.toNat() <= len(xs), fits: i < n, also: j < n) → List<u64> {
@@ -54,4 +54,4 @@ fn seen(xs: List<u64>, n, i, j, a: u64, room: n.toNat() <= len(xs), fits: i < n,
     ys.items
 }
 
-fn seen_native → Native(seen) { by read }
+fn seen::native → Native(seen) { by read }

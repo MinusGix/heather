@@ -103,7 +103,7 @@ pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_
             target: Native::Target::usual,
             rules: rules,
             parts: [{}],
-            name: main_native.routine.name,
+            name: main::native.routine.name,
             room: {},
             lent: [{}],
             status: {},
@@ -177,7 +177,7 @@ fn proof(head: &str, definitions: &str, main: &Compiled<'_>, shape: &Shape, code
     let back = format!("{back}(){}", ")".repeat(count));
     let page = shape.page() > 0;
     let call = |page: &str| if given.is_empty() { main.path.clone() } else if page.is_empty() { format!("{}({})", main.path, given.join(", ")) } else { format!("started({page}, {})", given.join(", ")) };
-    let runs = format!("Native::runs(main_native, program, Native::link(main_native, program, Refl(), {}))", linked(&main.calls));
+    let runs = format!("Native::runs(main::native, program, Native::link(main::native, program, Refl(), {}))", linked(&main.calls));
     let passed: Vec<_> = page.then(|| "xs, (Native::page_small(xs, long), ())".to_owned()).into_iter().chain(given.iter().map(|g| format!("{g}, ((), ())"))).collect();
     let runs = if passed.is_empty() { runs } else { format!("{runs}({})", passed.join(", ")) };
     // With zeros in the page it does the same, whatever was there.

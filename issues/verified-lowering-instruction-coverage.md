@@ -12,10 +12,10 @@ Some operations can be written and read, and then there is no machine code for t
 
 ```
 fn ones(x: u32) → u32 { x.popcount() }
-fn ones_native → Native(ones) { by read }
+fn ones::native → Native(ones) { by read }
 ```
 
-`Native::compile_native(ones_native)` has `ok = false`, without a word about why. The same holds for `clz` and `ctz`, for the table in `lib/native/examples/crc32.hthr`, and for
+`Native::compile_native(ones::native)` has `ok = false`, without a word about why. The same holds for `clz` and `ctz`, for the table in `lib/native/examples/crc32.hthr`, and for
 a function with more than six words of arguments (a list is two of them) or more than eight of results.
 
 ## What is missing, by who needs it

@@ -66,24 +66,24 @@ fn main_until(mem: List<u64>, long: len(mem) = words, out: &mut Output, errors: 
 
 fn main_on(mem: List<u64>, long: len(mem) = words, out: &mut Output, errors: &mut Errors) → u8 { main_until(mem, long, &mut out, &mut errors, 500) }
 
-fn new16_native → Native(new16) { by read }
+fn new16::native → Native(new16) { by read }
 
-register native new16_native;
+register native new16::native;
 
-fn divided_on_native → Native(divided_on) { by read }
+fn divided_on::native → Native(divided_on) { by read }
 
-register native divided_on_native;
+register native divided_on::native;
 
-fn digit_native → Native(Output::digit) { by read }
+fn digit::native → Native(Output::digit) { by read }
 
-register native digit_native;
+register native digit::native;
 
-fn number_native → Native(Output::number) { by read }
+fn number::native → Native(Output::number) { by read }
 
-register native number_native;
+register native number::native;
 
-fn print_primes_native → Native(print_primes_on) { by read }
+fn print_primes::native → Native(print_primes_on) { by read }
 
-register native print_primes_native;
+register native print_primes::native;
 
-fn main_on_native → Native(main_on) { by read }
+fn main_on::native → Native(main_on) { by read }

@@ -5,24 +5,24 @@ import native::forms;
 
 fn mix(a, b: u64) → u64 { (a * b) ⊕ (a + b) }
 
-fn mix_native → Native(mix) { by read }
+fn mix::native → Native(mix) { by read }
 
-register native mix_native;
+register native mix::native;
 
 fn twice(a, b: u64) → u64 {
     let c = mix(a, b);
     mix(c, c - a)
 }
 
-fn twice_native → Native(twice) { by read }
+fn twice::native → Native(twice) { by read }
 
-fn both_of → Native::Program() { Native::Program::with_native(Native::Program::with_native(Native::Program::empty(), mix_native()), twice_native()) }
+fn both_of → Native::Program() { Native::Program::with_native(Native::Program::with_native(Native::Program::empty(), mix::native()), twice::native()) }
 
-theorem has_twice: Linked(twice_native(), both_of()) { Native::link(twice_native(), both_of(), Refl(), (Native::link(mix_native(), both_of(), Refl(), ()), ())) }
+theorem has_twice: Linked(twice::native(), both_of()) { Native::link(twice::native(), both_of(), Refl(), (Native::link(mix::native(), both_of(), Refl(), ()), ())) }
 
-theorem twice_runs: Native::Runs(twice_native(), both_of()) { Native::runs(twice_native(), both_of(), has_twice) }
+theorem twice_runs: Native::Runs(twice::native(), both_of()) { Native::runs(twice::native(), both_of(), has_twice) }
 
-theorem on_words(a, b: u64): Native::Returns(both_of())(twice_native().routine, (a, (b, ())), Inl((twice(a, b), ()))) { twice_runs(a, ((), ()), b, ((), ())) }
+theorem on_words(a, b: u64): Native::Returns(both_of())(twice::native().routine, (a, (b, ())), Inl((twice(a, b), ()))) { twice_runs(a, ((), ()), b, ((), ())) }
 
 fn word_of(x: Native::Left(Cons(Cons(Native::Ty::word(Native::Width::w64), Nil), Nil))) → u64 {
     match x {
@@ -32,4 +32,4 @@ fn word_of(x: Native::Left(Cons(Cons(Native::Ty::word(Native::Width::w64), Nil),
 }
 
 // A routine has one result, so this is the only word that comes back.
-theorem nothing_else(a, b, c: u64, h: Native::Returns(both_of())(twice_native().routine, (a, (b, ())), Inl((c, ())))): c == twice(a, b) { cong(word_of, _, _, Native::returns_one_way(both_of())(twice_native().routine, _, _, _, h, on_words(a, b))) }
+theorem nothing_else(a, b, c: u64, h: Native::Returns(both_of())(twice::native().routine, (a, (b, ())), Inl((c, ())))): c == twice(a, b) { cong(word_of, _, _, Native::returns_one_way(both_of())(twice::native().routine, _, _, _, h, on_words(a, b))) }

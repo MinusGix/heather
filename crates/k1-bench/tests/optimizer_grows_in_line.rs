@@ -54,8 +54,8 @@ fn module() -> String {
         for length in LENGTHS {
             let vars = ['y', 'z', 'u', 'v'];
             let row = (0..length).fold("x".to_owned(), |e, i| more(&e, 2 * i as u32 + 3, vars[i % 4], vars[(i + 1) % 4]));
-            writeln!(out, "fn {name}_{length}(x, y, z, u, v: u64) → u64 {{ {row} }}\nfn {name}_{length}_native → Native({name}_{length}) {{ by read }}").unwrap();
-            writeln!(counts, "    fn {name}_{length} → Nat {{ left({name}_{length}_native) }}").unwrap();
+            writeln!(out, "fn {name}_{length}(x, y, z, u, v: u64) → u64 {{ {row} }}\nfn {name}_{length}::native → Native({name}_{length}) {{ by read }}").unwrap();
+            writeln!(counts, "    fn {name}_{length} → Nat {{ left({name}_{length}::native) }}").unwrap();
         }
     }
     out + "

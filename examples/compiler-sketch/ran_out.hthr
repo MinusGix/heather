@@ -35,9 +35,9 @@ fn new_box(end: u64, mem: Buffer(u64, end.toNat()), top, x: u64) → NewBox(end)
     } else { NewBox::ran_out(mem, top) }
 }
 
-fn new_box_native → Native(new_box) { by read }
+fn new_box::native → Native(new_box) { by read }
 
-register native new_box_native;
+register native new_box::native;
 
 // # What the compiler writes for `both`
 inductive Both(end: u64) {
@@ -56,7 +56,7 @@ fn both_code(end: u64, mem: Buffer(u64, end.toNat()), top, x, y: u64) → Both(e
     }
 }
 
-fn both_native → Native(both_code) { by read }
+fn both_code::native → Native(both_code) { by read }
 
 // # Why it is right
 // What memory holds at `i`.
