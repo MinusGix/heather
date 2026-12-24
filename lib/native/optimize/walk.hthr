@@ -94,7 +94,7 @@ namespace Native {
             fn at_hand(p: Property, G: Graph(p), n, price: Nat) → Bool {
                 match cost(p, G, root(p, G, n)) {
                     None => false,
-                    Some(c) => leb(c, price)
+                    Some(c) => leb(c.work, price)
                 }
             }
         }
