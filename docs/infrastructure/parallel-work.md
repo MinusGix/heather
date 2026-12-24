@@ -35,15 +35,14 @@ A small change in another area is fine if you say so in the commit. For a large 
   ownership share. Say in the first line of the commit message if you change one, and why.
 - **`docs/native/compiler-design.md`**: change only the section of your part. Longer text goes into a document of its own, with a link.
 - **`work/native-way-down.md`** belongs to machine code. The others keep a note of their own.
-- **The cache key** in `crates/k1-modules/src/lib.rs`: two branches can choose the same one without a conflict. Take a new one after merging `master`.
-  `claude/cache-key` will compute it from the sources, and then nobody chooses one.
+- **The cache key** is computed from the checker's sources (`crates/k1-modules/README.md`), so nobody chooses one. A branch that still changes `KEY` by hand takes `master`'s line when it merges.
 
 ## Order
 
 Object files, the kernel review, the scripts, the third step of the notation, and the designs of ownership and memory are in.
-`claude/next` holds what is being tested together before it goes to `master`: the last step of finite sets and graphs.
+`claude/next` holds what is being tested together before it goes to `master`: the last step of finite sets and graphs, the cache key from the sources, and faster checking.
 
-1. The cache key from the sources, then reader and optimizer. Object files without C are on `master`.
+1. Reader, then machine code and optimizer. Object files without C are on `master`, and the cache key from the sources is on `claude/next`.
 2. The editor (in), then repairs to language features that the change of kernels lost.
 3. The spelling pass over `lib/`. No other branch may have open changes there.
 4. Library work, many threads at once, one folder each.

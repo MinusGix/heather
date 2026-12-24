@@ -46,7 +46,7 @@ fn sample(root: &Path, dir: &Path, all: bool) -> ([u128; 5], [u64; 2]) {
     assert_eq!(cold.modules.len(), count);
     assert_eq!(cold.checked.len(), count);
     let mut bytes = [0; 2];
-    for item in fs::read_dir(dir.join("cache/segments")).unwrap() {
+    for item in fs::read_dir(heather_k1_modules::folder(&dir.join("cache")).join("segments")).unwrap() {
         let file = item.unwrap();
         let idx = match file.path().extension().and_then(|s| s.to_str()) {
             Some("k1s") => 0,

@@ -462,3 +462,28 @@ fn goals_follow_an_edit_above_them() {
     assert_eq!(kind_of_y(&text("Nat { 1 }"), false), "Nat");
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Another version of the checker deletes the folder in the cache only if it
+/// gets the exclusive lock (`src/folder.rs`).
+#[cfg(unix)]
+#[test]
+fn an_open_file_keeps_its_folder_in_the_cache() {
+    let dir = temp_dir("lock");
+    let (cache, path) = (dir.join("cache"), dir.join("main.hthr"));
+    fs::write(dir.join("other.hthr"), "fn one -> Nat { 1 }\n").unwrap();
+    let roots = Roots::new(&dir, &Ok(repo_root().join("lib"))).unwrap();
+    let mut session = EditorSession::default();
+    let mut check = |text: &str| {
+        let found = session.check(&cache, &path, text, &roots, &BTreeMap::new(), &BTreeSet::new(), &CheckControl::default(), &mut |_| {});
+        assert!(found.diagnostics.is_empty(), "{:?}", found.diagnostics);
+    };
+    let lock = || fs::File::options().write(true).open(heather_k1_modules::folder(&cache).join("lock")).unwrap();
+    check("import other;\ntheorem right: one == 1 { Refl() }\n");
+    assert!(lock().try_lock().is_err());
+    // It goes on from the last check here, without opening the cache again.
+    check("import other;\ntheorem right: 1 == one { Refl() }\n");
+    assert!(lock().try_lock().is_err());
+    drop(session);
+    lock().try_lock().unwrap();
+    fs::remove_dir_all(dir).unwrap();
+}
