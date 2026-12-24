@@ -9,9 +9,10 @@ On the test programs, compiled code does everything that `gcc -O2` does without 
 - `compile_native` runs the optimizer on every routine, and its theorem is about the bytes. There is no way around it.
 - `sum`, `memchr` and `memcmp` take the same time as with `gcc -O2`. The table is in [section 9 of the design](../docs/native/compiler-design.md#next-to-gcc).
 - `lib/native/examples/optimized.hthr` states how many operations are left of each example. `rules.hthr` beside it has a rule of a user, and wrong ones that are refused.
-- In [the race](../bench/results/README.md) our code takes less than twice the time of `gcc -O2` in the middle. It took four times as long before.
+- In [the race](../bench/results/README.md) 16 of 23 programs compile, and take less than twice the time of `gcc -O2` in the middle. It was 14 and four times before.
 - The work grows in proportion to the program, up to 200 operations in a row.
 - `heather build --missing-facts` says which facts would have helped.
+- Checked in full on fff4ceeae, with master 8170ef8b8 and machine code 7a5e19f64: 1164 tests passed and none failed.
 
 ## Remaining
 - Facts that are proved in the source don't reach the optimizer (question 31), and nothing is known at the start of a loop's round ([[dataflow-checked-fixpoints]]).
