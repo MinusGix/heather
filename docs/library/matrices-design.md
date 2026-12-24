@@ -220,7 +220,7 @@ In the order in which I would like them.
 3. [[sum-body-knows-its-range]]: `∑ k < n, A[i, k]` has to know that `k < n`. **Done**, and there is one kind of sum, whose terms always get the proof.
 4. [[omega-proves-and]]: the bound of `A[i, j]` is `i < m ∧ j < n`. **Done.**
 5. [[calc-along-an-instance-of-setoid]]: `calc` chains `A ≈ B ≈ C` for matrices. **Done.**
-6. [[any-two-proofs-in-bars]]: `f(k, p)` and `f(k, q)` are the same if `p` and `q` prove the same thing in bars. **Done** for the proofs in `A[i, j]`, together with [[matrix-index-asks-omega-for-what-is-known]]. Two variables `p, q: ∥P∥` are still two things.
+6. [[any-two-proofs-in-bars]]: `f(k, p)` and `f(k, q)` are the same if `p` and `q` prove the same thing in bars. **Done** for every tactic, and `rw(same)` takes the proof along with the number. Together with [[matrix-index-asks-omega-for-what-is-known]], no proof here has a detour for it any more.
 7. [[rw-computes-before-it-says-no]]: see [what it costs](#what-it-costs).
 8. [[ring-without-commutativity]]: `by ring` for `n × n` matrices.
 9. [[numbers-in-a-factor-of-another-type]]: `A * [3, 4]`, where nobody says yet that the list is a vector.
