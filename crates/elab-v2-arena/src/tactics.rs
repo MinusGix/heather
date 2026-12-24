@@ -94,7 +94,7 @@ impl Elab<'_, '_> {
             "bv_decide" => return self.bv_decide(args, goal, d),
             "ground" => return self.ground(args, goal, d),
             "read" => return self.read(args, goal, d),
-            "rule" => return self.optimizer_rules(args, d),
+            "rule" => return self.optimizer_rules(args, goal, d),
             "rules" => return self.every_rule(args, d),
             "positivity" => {
                 if let Some(a) = args.first() { return Err(err("positivity takes no arguments. It uses what is in scope").at(a.span)) }

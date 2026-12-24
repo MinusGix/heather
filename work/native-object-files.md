@@ -23,7 +23,7 @@ reviewed: 2026-12-24
 - A file has one section, the code, with the tables of constants in front of it. There are no relocations.
 - A debugger shows the names of all routines, but no lines of the source. There are no tables for unwinding (`.eh_frame`), so it guesses who called one.
 - A called function needs `register native` in Heather first, as the reader says.
-- A build of five functions takes 13 seconds, and `heather run` 6. Before the optimizer it was 5.5 and 1.8. Most of it is loading, and the optimizer's rules are loaded for each question: [[compiler-questions-load-the-rules-again]], [[proof-loads-what-it-mentions]]. The first one of a user takes about a minute.
+- A build of five functions takes 7 seconds, and `heather run` 3. Most of it is loading, for each question to the compiler again: [[compiler-questions-load-the-rules-again]], [[proof-loads-what-it-mentions]]. The first one of a user takes about a minute.
 - The theorem about the program of `heather run` ends at its first system call. [[executables-without-a-linker]] says what is missing for programs of one's own.
 - Heather can't call C yet: [[c-functions-are-axioms]].
 
