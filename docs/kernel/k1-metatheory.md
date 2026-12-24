@@ -207,8 +207,10 @@ Projₐ p z (Corec p' S g z' w)
   → λ d:D. Corec p' S g q(d) (gₐ z' w d)             (recursive)
 ```
 
-Require the recorded Corec ID. D,q use projection levels and actual
-p',z' from the producer. Reuse the producer head with its state level.
+Require the recorded Corec ID. D,q use the levels of the producer and its
+actual p',z'. Reuse the producer head with its state level. No check
+compares levels, p' or z' with those of the projection. Levels of the
+projection together with p' would need that comparison.
 Spine injectivity again converts p',z' to p,z. The step supplies exactly
 the next state at q(d), so the recursive result has the required type.
 No bound by s on v, no standalone Corec unfolding, no η or bisimulation

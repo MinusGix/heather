@@ -246,12 +246,17 @@ def corecTy (v : Level) : Expr :=
       stack 0 (d.fields.map fun f => pis d.inputs (d.stepTy f.1)))
     ((pis d.inputs (((d.self base ls).shift 1 r).shift 1 0)).shift d.fields.length 0)
 
-def observe (levels i : Nat) (ls : List Level) (x : Expr) : Option Expr :=
+/-- A projection of a `Corec`. The levels and parameters are those of the `Corec`, and
+nothing compares them with those of the projection. -/
+def observe (levels i : Nat) (x : Expr) : Option Expr :=
   let p := d.params.length
   let r := d.indices.length
   let pre := p + 1 + d.fields.length
-  match x.spine, (d.inst ls).fields[i]? with
-  | (.Const c us, vals), some (f, _) =>
+  match x.spine with
+  | (.Const c us, vals) =>
+    match (d.inst (us.take levels)).fields[i]? with
+    | none => none
+    | some (f, _) =>
     if c = base + 1 + d.fields.length ∧ us.length = levels + 1 ∧ vals.length = pre + r + 1 then
       let next := apps (vals.getD (p + 1 + i) .Zero) (vals.drop pre)
       match f with
@@ -259,7 +264,7 @@ def observe (levels i : Nat) (ls : List Level) (x : Expr) : Option Expr :=
       | .Rec _ ts is => some (recursive ts is (vals.take p ++ (vals.drop pre).take r)
           (apps (.Const c us) (vals.take pre)) next)
     else none
-  | _, _ => none
+  | _ => none
 
 end CoIndDecl
 
@@ -325,7 +330,7 @@ def CoIndDecl.added (d : CoIndDecl) (base k : Nat) : Added :=
         | some f => e.projTy base (ls.take k) f.1
         | none => e.corecTy base (ls.take k) (at' ls k)
     target i := if 0 < i ∧ i ≤ n then some (d.params.length + d.indices.length) else none
-    rule i ls _ x := d.observe base k (i - 1) ls x
+    rule i _ _ x := d.observe base k (i - 1) x
     struct _ _ _ := none }
 
 end Nominal
