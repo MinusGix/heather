@@ -134,3 +134,13 @@ namespace List<K: Compare, V> {
         }
     }
 }
+
+theorem List::lookup_tabulate<K: Compare, V>(xs: List<K>, f: K → V, a: K): (map(xs, λ k => (k, f(k)))).lookup(a) = (if xs.has(a) { Some(f(a)) } else { None }) {
+    match xs {
+        Nil => Refl(),
+        Cons(x, t) with (ih) => if same: a = x {
+            rw(same);
+            by ground(K.eq_bit(x, x))
+        } else { by ground(ih, same) }
+    }
+}

@@ -88,6 +88,14 @@ namespace FinMap<K: Compare, V> {
         trans(_, _, _, FinMap::get_of(_, a), List::lookup_map(m.entries, f, a))
     }
 
+    // The map with `f(k)` at every key `k` in `s`.
+    fn tabulate(s: FinSet<K>, f: K → V) → FinMap<K, V> { of(map(s.elems, λ k => (k, f(k)))) }
+
+    theorem get_tabulate(s: FinSet<K>, f: K → V, a: K): tabulate(s, f).get(a) = (if s.has(a) { Some(f(a)) } else { None }) {
+        rw(get_of(map(s.elems, λ k => (k, f(k))), a));
+        List::lookup_tabulate(s.elems, f, a)
+    }
+
     fn size(m: FinMap<K, V>) → Nat { len(m.entries) }
 }
 

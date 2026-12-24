@@ -150,6 +150,8 @@ namespace FinSet<A: Compare> {
         ext(λ a => by ground(has_union(s - t, s & t, a), has_diff(s, t, a), has_inter(s, t, a)))
     }
 
+    theorem diff_empty(s: FinSet<A>): s - empty = s { ext(λ a => by ground(has_diff(s, empty, a), has_empty(a))) }
+
     theorem empty_le(s: FinSet<A>): empty <= s { λ a none => by ground() }
 
     theorem le_refl(s: FinSet<A>): s <= s { λ a h => h }
@@ -165,6 +167,8 @@ namespace FinSet<A: Compare> {
     theorem union_le({ s, t, u: FinSet<A> }, h: s <= u, g: t <= u): s | t <= u { λ a m => by ground(has_union(s, t, a), h(a), g(a)) }
 
     theorem union_mono({ s, t, u, w: FinSet<A> }, h: s <= u, g: t <= w): s | t <= u | w { λ a m => by ground(has_union(s, t, a), has_union(u, w, a), h(a), g(a)) }
+
+    theorem diff_mono({ s, t: FinSet<A> }, h: s <= t, u: FinSet<A>): s - u <= t - u { λ a m => by ground(has_diff(s, u, a), has_diff(t, u, a), h(a)) }
 
     theorem inter_le_left(s, t: FinSet<A>): s & t <= s { λ a h => by ground(has_inter(s, t, a)) }
 
@@ -210,6 +214,19 @@ namespace FinSet<A: Compare> {
             let ⟨a, m, yes⟩ := h;
             list.mpr(⟨a, (List::has_iff_mem(_, a)).mp(m), yes⟩)
         }⟩
+    }
+
+    // An element with `P`, or the certainty that there is none.
+    fn find(s: FinSet<A>, P: A → Sort, test: ∀ a: A, Decide<P(a)>) → (∃ a: A, s.has(a) = true ∧ P(a)) ∨ (∀ a: A, s.has(a) = true → ¬P(a)) {
+        let some := any_iff(s, λ a => (test(a)).bit);
+        if h: s.any(λ a => (test(a)).bit) = true {
+            Inl({
+                let ⟨a, m, yes⟩ := some.mp(h);
+                ⟨a, m, (test(a)).reflects.left(yes)⟩
+            })
+        } else {
+            Inr(λ a m p => h(some.mpr(⟨a, m, if yes: (test(a)).bit = true { yes } else { match (test(a)).reflects.right(Condition::is_false(_, yes), p) {} }⟩)))
+        }
     }
 
     fn le_dec(s, t: FinSet<A>) → s <= t ∨ ¬(s <= t) {

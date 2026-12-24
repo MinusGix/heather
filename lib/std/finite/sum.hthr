@@ -141,3 +141,51 @@ fn CommRing::product_monoid<K: CommRing> → AddCommMonoid<K> {
 }
 
 fn FinSet::prod<A: Compare, K: CommRing>(s: FinSet<A>, f: A → K) → K { @FinSet::sum(A, K, _, _, _, _, CommRing::product_monoid, s, f) }
+
+// Sums of numbers grow with what is added up.
+namespace List<A> {
+    theorem sum_le(xs: List<A>, f, g: A → ℕ): (∀ a: A, Mem(a, xs) → f(a) <= g(a)) → xs.sum(f) <= xs.sum(g) {
+        match xs {
+            Nil => λ _ => by omega,
+            Cons(x, t) with (ih) => λ h => {
+                have first: f(x) <= g(x) := h(x, Inl(Refl()));
+                have rest: t.sum(f) <= t.sum(g) := ih(λ a m => h(a, Inr(m)));
+                have both: f(x) + t.sum(f) <= g(x) + t.sum(g) := by omega;
+                both
+            }
+        }
+    }
+
+    theorem sum_lt(xs: List<A>, f, g: A → ℕ, a: A, less: f(a) < g(a)): (∀ a: A, Mem(a, xs) → f(a) <= g(a)) → Mem(a, xs) → xs.sum(f) < xs.sum(g) {
+        match xs {
+            Nil => λ _ none => match none {},
+            Cons(x, t) with (ih) => λ h m => {
+                have first: f(x) <= g(x) := h(x, Inl(Refl()));
+                have rest: t.sum(f) <= t.sum(g) := sum_le(t, f, g, λ a m => h(a, Inr(m)));
+                have more: f(x) < g(x) ∨ t.sum(f) < t.sum(g) := match m {
+                    Inl(e) => Inl({
+                        rw(-e);
+                        less
+                    }),
+                    Inr(m) => Inr(ih(λ a m => h(a, Inr(m)), m)),
+                };
+                have both: f(x) + t.sum(f) < g(x) + t.sum(g) := by omega;
+                both
+            }
+        }
+    }
+
+    theorem sum_const(xs: List<A>, n: ℕ): xs.sum(λ _ => n) = len(xs) * n {
+        match xs {
+            Nil => {
+                have zero: 0 = 0 * n := by ring;
+                zero
+            },
+            Cons(_, t) with (ih) => {
+                have step: (∀ k: ℕ, n + k * n = Succ(k) * n) := λ k => by ring;
+                have both: n + t.sum(λ _ => n) = Succ(len(t)) * n := trans(_, _, _, by rw(ih), step(len(t)));
+                both
+            }
+        }
+    }
+}
