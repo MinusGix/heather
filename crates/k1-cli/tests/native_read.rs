@@ -60,7 +60,7 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
     ("fn f(g: BitVec(8) → BitVec(8), x: BitVec(8)) → BitVec(8) { g(x) }", "g(x)", "g(x)", "the function that is called here isn't known"),
     // Buffers and words are read whole.
     ("fn f(xs: List<BitVec(8)>) → BitVec(8) {\n    match xs {\n        Nil => BitVec::zero(),\n        Cons(x, _) with (rest) => BitVec::add(x, rest)\n    }\n}", "xs", "xs {", "Use a loop over its places"),
-    ("fn f(x: BitVec(8), xs: List<BitVec(8)>) → List<BitVec(8)> { Cons(x, xs) }", "Cons(x, xs)", "Cons(x, xs)", "one piece at a time"),
+    ("fn f(x: BitVec(8), xs: List<BitVec(8)>) → List<BitVec(8)> { Cons(x, xs) }", "[x, ..xs]", "Cons(x, xs)", "one piece at a time"),
     ("fn f(x: BitVec(24)) → Bool { BitVec::eq_bit(x, x) }", "24", "BitVec::eq_bit(x, x)", "a word of this width has no register"),
     // Lanes are in vector registers, all together.
     ("import std::data::lanes;\nfn f(x: Lanes<u32, 4>) → u32 { Lanes::together(λ x y => x + y, 0, x) }", "Lanes<u32>(4)", "u32 {", "a function that is called can't take or give lanes yet"),

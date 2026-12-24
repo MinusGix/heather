@@ -178,7 +178,7 @@ theorem err_nonneg(m, n: Nat): NonNeg(errsum(m, n)) = add_nonneg(inv_pow2(m), in
 
 theorem fixed_regular(q: Rat, m, n: Nat): rLe(rabs(rsub(q, q)), errsum(m, n)) = le_of_same_of_le(rabs(rsub(q, q)), rzero(), errsum(m, n), abs_sub_self(q), err_nonneg(m, n));
 
-fn ofRat(q: Rat) → CReal { CReal::mk(fixed(q), fixed_regular(q)) }
+fn ofRat as ↑(q: Rat) → CReal { CReal::mk(fixed(q), fixed_regular(q)) }
 
 theorem sub_to_sum(a, b, e: Rat, h: rLe(rsub(a, b), e)): rLe(a, radd(b, e)) = le_of_same_of_le(a, radd(rsub(a, b), b), radd(b, e), same_sym(radd(rsub(a, b), b), a, rsub_add_cancel(a, b)), le_of_le_of_same(radd(rsub(a, b), b), radd(e, b), radd(b, e), radd_le_mono_r(rsub(a, b), e, b, h), radd_comm(e, b)));
 

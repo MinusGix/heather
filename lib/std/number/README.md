@@ -81,7 +81,7 @@ theorem square({ n: ℕ }, x, y: Mod(n)): (x + y) ^ 2 = x ^ 2 + 2 * x * y + y ^ 
 theorem difference({ n: ℕ }, x, y, z: Mod(n), h: x = y + z): x - z = y { by ring(h) }
 ```
 
-`Mod::of_nat(a)` is `a` mod `n`, and `Mod::of_nat_eq` and `Mod::of_nat_inj` go between `a % n = b % n` and an equation in `Mod(n)`.
+`(↑a: Mod(n))` is `a` mod `n`, and `Mod::of_nat_eq` and `Mod::of_nat_inj` go between `a % n = b % n` and an equation in `Mod(n)`.
 
 **Inverses.** `Invertible(x)` says that there is a `y` with `x * y = 1`, and `x.inverse` computes it.
 
