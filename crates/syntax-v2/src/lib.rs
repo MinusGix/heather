@@ -10,6 +10,7 @@ pub mod rules;
 mod section;
 mod readers;
 mod recursion;
+mod together;
 pub use fmt::{format_ast, format_source, format_width};
 pub use lex::{Token, Kind, lex};
 pub use parser::{parse_decl, parse_file, parse_imports};
@@ -216,6 +217,8 @@ pub enum Surface {
     Calculation(ExprId),
     Within(ExprId),
     Qualifier(Name, Path),
+    /// The type of the arguments of these functions, which call each other.
+    Arguments(DeclId, Vec<DeclId>),
     Alias(Name, Name),
     Output(Name),
     SpecField(Name),

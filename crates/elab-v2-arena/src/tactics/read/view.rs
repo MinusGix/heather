@@ -516,7 +516,12 @@ impl Reader<'_, '_, '_> {
             return Ok(Some(View::Never(h, self.t.whole(e)?)))
         }
         if self.unfolding(id)?.is_some() {
-            let x = self.t.global_id(id)?;
+            let mut x = self.t.global_id(id)?;
+            // Functions that call each other are one function, and nobody wrote that one.
+            if self.t.el.module.display_name(id).is_some_and(|name| name.ends_with("#all")) {
+                if let Some(member) = self.spot.as_ref().and_then(|at| at.of.as_ref()) { x = self.t.global_id(member.id)?; }
+                return self.refuse(x, "it and the functions next to it call each other, and there is no machine code for that yet. One function that calls itself can be read")
+            }
             return self.refuse(x, "this function calls itself. Read it on its own, and `register native` the result")
         }
         let Some(body) = self.definition(id, ls)? else {

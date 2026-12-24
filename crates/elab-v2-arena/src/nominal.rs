@@ -505,7 +505,7 @@ impl Module {
             headers.push(Header { item, h, indices: index_syntax, sort: level });
         }
         let first = headers[0].h;
-        a.levels.bind(ast, first)?;
+        a.levels.bind(ast, &[first])?;
         let mut block = IndBlock { eta: matches!(item, Item::Struct(..)), univ_params: first.universes.len() as u16, params: vec![], members: vec![] };
         let mut metadata = vec![];
         let mut field_lends = vec![];

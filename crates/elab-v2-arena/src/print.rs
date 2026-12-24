@@ -83,7 +83,7 @@ impl Module {
         self.arith_op(op).map(|_| op)
     }
 
-    pub(super) fn kernel_term(&self, t: &k::Expr, params: u16, ast: Option<&s::Ast<'_>>, names: Vec<String>, itself: Option<(String, usize)>) -> String {
+    pub(super) fn kernel_term(&self, t: &k::Expr, params: u16, ast: Option<&s::Ast<'_>>, names: Vec<String>, itself: Option<Itself>) -> String {
         let mut a = Arena::default();
         a.reset();
         a.itself = itself;
@@ -703,9 +703,9 @@ impl<'a> Printer<'a> {
                 while let App(f, _) = self.a.get(head) { head = f; }
                 let head = self.term(head, ATOM, false);
                 // The proof that a measure goes down isn't written either.
-                let args = match &self.a.itself {
-                    Some((name, arity)) if !self.full && *name == head && args.len() == arity + 1 => &args[..*arity],
-                    _ => &args[..],
+                let (head, args) = match self.a.itself.as_ref().filter(|_| !self.full).and_then(|own| own.written(self.a, &head, &args)) {
+                    Some(call) => call,
+                    None => (head, args),
                 };
                 (ATOM, self.applied(head, &args.iter().map(|&x| (x, true)).collect::<Vec<_>>()))
             }
@@ -1644,6 +1644,27 @@ fn escaped(codes: &[u32], quote: char, bytes: bool, most: usize) -> String {
     text.push(quote);
     if codes.len() > most { text += " ++ …" }
     text
+}
+
+/// The functions being defined by a measure, with how many parameters each has.
+#[derive(Clone)]
+pub(super) struct Itself {
+    pub names: Vec<(String, usize)>,
+    /// They have one callback if they call each other. It takes the arguments of
+    /// one of them in a constructor, and this is the first.
+    pub together: Option<u32>,
+}
+
+impl Itself {
+    /// A call as it is in the text, without the proof that a number gets smaller.
+    fn written(&self, a: &Arena, head: &str, args: &[E]) -> Option<(String, Vec<E>)> {
+        let &(ref name, arity) = self.names.iter().find(|n| n.0 == head)?;
+        let Some(first) = self.together else { return (args.len() == arity + 1).then(|| (name.clone(), args[..arity].to_vec())) };
+        let &[w, _] = args else { return None };
+        let (Global(ctor, _), given) = a.head_args(w) else { return None };
+        let &(ref name, arity) = self.names.get(ctor.checked_sub(first)? as usize)?;
+        (given.len() == arity).then(|| (name.clone(), given))
+    }
 }
 
 impl Arena {
