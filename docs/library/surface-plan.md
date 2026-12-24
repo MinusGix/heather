@@ -90,7 +90,7 @@ started) or **discuss**.
 | `d ∣ n` for "divides", on any type with an instance of `Divisibility`. `a ≡ b (mod n)` is open | done | [[divides-and-congruence-notation]] |
 | `λ => e` for a function of `Unit` | done | |
 | `A * B` for two types, `Aᵀ` and `A[i, j]`, as a library declares them | done, see [the design](../language/class-notation-design.md). The matrices themselves are [planned](matrices-design.md) | [[matrix-symbols]] |
-| The body of `∑ i < n` knows that `i < n` | done. Whether `∑ i < len(xs), xs[i]` should write its own `else 0` is a question for Minus | [[sum-body-knows-its-range]] |
+| The body of `∑ i < n` knows that `i < n` | done. Where `∑` is declared with terms `(i: ℕ) → i < n → K`, they get the proof, so `∑ i < len(xs), xs[i]` works. `Semiring::sum` isn't declared that way yet | [[sum-body-knows-its-range]] |
 | `(a, b)` for `Pair<A, B>` | open | [[k1-anonymous-constructor-literals]] |
 | `∃ x, P(x)` without writing the type | open | [[proposition-operators]] |
 

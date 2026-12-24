@@ -74,7 +74,7 @@ impl Module {
 /// The expressions directly inside an expression, and its statements.
 pub(super) fn parts(ast: &s::Ast<'_>, i: Index, out: &mut Vec<Index>, stmts: &mut Vec<s::StmtId>) {
     match &ast[i].kind {
-        X::Group(x) | X::Unary(_, x) | X::Project(x, _) | X::Try(x) | X::By(x) | X::Lambda(_, x) => out.push(*x),
+        X::Group(x) | X::Unary(_, x) | X::Project(x, _) | X::Try(x) | X::By(x) | X::Lambda(_, x) | X::Within(x) => out.push(*x),
         X::Binary(_, a, b) => out.extend([*a, *b]),
         X::Tuple(xs) => out.extend(xs),
         X::Generic(f, args, _) | X::Call(f, args) => {

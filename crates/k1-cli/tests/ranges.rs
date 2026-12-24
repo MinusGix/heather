@@ -10,6 +10,27 @@ fn a_bound_variable_can_have_a_range() {
     assert!(ok, "{text}");
 }
 
+/// `∑` hands the proof to the terms if the function behind it is declared that way.
+#[test]
+fn the_terms_of_a_sum_can_get_the_proof() {
+    let library = include_str!("sums_that_know.hthr");
+    let with = |text: &str| format!("{library}\n{text}\n");
+    let refused: [(&str, &[&str]); 3] = [
+        ("theorem t(xs: List<ℕ>): ∑ i < len(xs), xs[i + 1] = 0 { ?goal }", &["nothing here shows that this position is in range: counterexample to i + 1 < len(xs)"]),
+        ("theorem t(xs: List<ℕ>, f: (i: ℕ) → i < len(xs) → ℕ): ∑ i < len(xs), ∑ j < i, xs[j] = ∑ i <= 2, i + ∑ i < len(xs), f(i, _) { ?goal }",
+            &["\ngoal: (∑ i < len(xs), (∑ j < i, xs[j])) == (∑ i < 3, i + (∑ i < len(xs), f(i, _)))\n"]),
+        ("fn t(n: ℕ, f: (i: ℕ) → BitVec(i)) → ℕ { ∑ i < n, f(i) }", &["the terms of `∑` have one type, and this one has the type `BitVec(i)`, which depends on `i`"]),
+    ];
+    let sources: Vec<_> = std::iter::once(library.to_owned()).chain(refused.iter().map(|x| with(x.0))).collect();
+    let mut found = check("sums_that_know", &sources);
+    let (ok, text) = found.remove(0);
+    assert!(ok, "{text}");
+    for ((source, reasons), (ok, text)) in refused.iter().zip(found) {
+        assert!(!ok, "accepted: {source}");
+        for reason in *reasons { assert!(text.contains(reason), "{source}\nexpected {reason:?} in\n{text}"); }
+    }
+}
+
 /// Only what the sign itself needs is there.
 #[test]
 fn it_loads_what_it_stands_for() {
@@ -29,8 +50,11 @@ const REFUSED: &[(&str, &[&str])] = &[
     ("theorem t(n: ℕ): ∀ i, j < n, i = j { ?goal }", &["expected `:`, or one name before the range, as in `∀ i < n, ∀ j < n, …`, found `<`\n"]),
     ("theorem t(n: ℕ): ∀ x ∈ n, x = x { ?goal }", &["`∈` has no meaning on `Nat`"]),
     ("theorem t(b: Bool): ∀ x < b, x = x { ?goal }", &["`<` has no meaning on `Bool`"]),
-    // The other half of an `∧` doesn't know the first, so `∃` can't tell that `i` is inside.
-    ("theorem t(xs: List<ℕ>): ∃ i < len(xs), xs[i] = 1 { ?goal }", &["i < len(xs)"]),
+    // Goals show both kinds of `∃` as they were written, and `_` for a proof that has no name.
+    ("theorem t(xs: List<ℕ>, n: ℕ): ∃ i < len(xs), ∃ j <= i, ∀ k < j, ∃ l < n, xs[k] = xs[j] ∧ l = i { ?goal }",
+        &["\ngoal: ∃ i < len(xs), ∃ j <= i, ∀ k < j, ∃ l < n, xs[k] == xs[j] ∧ l == i\n"]),
+    ("theorem t(n: ℕ, f: (i: ℕ) → i < n → ℕ): ∃ i < n, f(i, _) = 1 { ?goal }", &["\ngoal: ∃ i < n, f(i, _) == 1\n", "\n  f: (i: Nat) -> i < n -> Nat"]),
+    ("theorem t(xs: List<ℕ>): ∃ i < len(xs), xs[i + 1] = 1 { ?goal }", &["nothing here shows that this position is in range: counterexample to i + 1 < len(xs)"]),
 ];
 
 #[test]

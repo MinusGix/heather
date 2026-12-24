@@ -620,7 +620,7 @@ impl<'a> Printer<'a> {
                 Hole(None) => self.text("_"),
                 Hole(Some(n)) => { self.text("?"); self.name(*n); }
                 InferredSort => self.text("Sort(_)"),
-                Ranged(_) => self.text("_"),
+                Ranged(_) | Within(_) => self.text("_"),
                 Known(_) => self.text("_"),
                 Sort(None) => self.text("Sort"),
                 Sort(Some(x)) => todo.extend([S("Sort("), E(*x), S(")")]),
@@ -699,15 +699,13 @@ impl<'a> Printer<'a> {
                         Surface::Index(_) => todo.extend([first, S("["), E(args[1].kind.value), S("]")]),
                         Surface::Each(_, all) => {
                             let Lambda(_, inner) = &self.ast[args[0].kind.value].kind else { unreachable!() };
-                            let (test, body) = match &self.ast[*inner].kind {
-                                Binary(_, test, body) => (*test, *body),
-                                Call(_, family) => {
-                                    let Lambda(params, body) = &self.ast[family[0].kind.value].kind else { unreachable!() };
-                                    (params[0].kind.ty, *body)
-                                }
+                            let family = match &self.ast[*inner].kind {
+                                Within(family) => *family,
+                                Call(_, family) => family[0].kind.value,
                                 _ => unreachable!(),
                             };
-                            todo.extend([S(if *all { "∀ " } else { "∃ " }), E(test), S(", "), E(body)]);
+                            let Lambda(params, body) = &self.ast[family].kind else { unreachable!() };
+                            todo.extend([S(if *all { "∀ " } else { "∃ " }), E(params[0].kind.ty), S(", "), E(*body)]);
                         }
                         Surface::Over(_, op) => {
                             let Project(from, _) = &self.ast[*f].kind else { unreachable!() };

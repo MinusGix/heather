@@ -31,18 +31,22 @@ pub(super) struct Unfilled {
     pub name: Option<String>,
 }
 
-/// A name in scope, with what it stands for and its type.
+/// A name in scope, with what it stands for and its type. `None` is what has
+/// no name, as the proof of `i < n` after `∀ i < n`.
 #[derive(Clone, Copy)]
 struct Known {
-    name: SymId,
+    name: Option<SymId>,
     value: E,
     ty: E,
 }
 
+/// The name of a hypothesis, and what it stands for.
+type Picked = (Option<SymId>, E);
+
 struct Search<'s> {
     open: &'s [Unfilled],
     /// The hypothesis that each of them got.
-    picked: Vec<Option<SymId>>,
+    picked: Vec<Option<Picked>>,
     tries: usize,
     /// Whether the statements matter, and not only the values in functions.
     stated: bool,
@@ -61,7 +65,7 @@ pub(super) enum Found {
     One,
     None(Option<(usize, String)>),
     /// Two hypotheses for one of the holes, which say different things.
-    Many(usize, SymId, SymId),
+    Many(usize, Option<SymId>, Option<SymId>),
 }
 
 /// What a tactic has to do without.
@@ -134,6 +138,13 @@ impl Elab<'_, '_> {
             }
         }
         self.unfilled.clear();
+        Ok(())
+    }
+
+    /// Fill what a statement leaves out, where that is certain before its proof
+    /// begins. So a goal shows `f(i, _)` with its proof, and not an open hole.
+    pub(super) fn fill_statement(&mut self) -> Result<()> {
+        for group in self.groups()? { self.fill(&group, true)?; }
         Ok(())
     }
 
@@ -239,7 +250,7 @@ impl Elab<'_, '_> {
             if self.peeked(|el| el.search(&mut second))? {
                 let differs = |i: &usize| first.picked[*i].is_some() && second.picked[*i].is_some() && first.picked[*i] != second.picked[*i];
                 if let Some(i) = (0..open.len()).find(differs) && let (Some(a), Some(b)) = (first.picked[i], second.picked[i]) {
-                    return Ok(Found::Many(i, a, b))
+                    return Ok(Found::Many(i, a.0, b.0))
                 }
             }
             first = start();
@@ -302,7 +313,7 @@ impl Elab<'_, '_> {
                     el.equate(k.ty, goal)?;
                     el.equate(x.hole, k.value)?;
                     fits = true;
-                    s.picked[i] = Some(k.name);
+                    s.picked[i] = Some((k.name, k.value));
                     ensure(el.search(s)?, "type mismatch")
                 })?;
                 if result.is_ok() { return Ok(true) }
@@ -353,23 +364,27 @@ impl Elab<'_, '_> {
         let n = x.ctx.len();
         let kept = std::mem::replace(self.ctx, x.ctx.clone());
         let lets = std::mem::replace(&mut self.lets, x.lets.clone());
-        let mut found = vec![];
+        let (mut found, mut unnamed) = (vec![], vec![]);
         for depth in (0..=n).rev() {
             for id in (0..x.lets.len()).rev() {
                 let (Some(name), at, value, ty) = x.lets[id] else { continue };
-                if at == depth && self.visible(name) == Some(id) { found.push((name, value, ty, (n - depth) as u32)); }
+                if at == depth && self.visible(name) == Some(id) { found.push((Some(name), value, ty, (n - depth) as u32)); }
             }
             if depth == 0 { break }
-            let (Some(name), ty) = x.ctx[depth - 1] else { continue };
-            let hidden = x.ctx[depth..].iter().any(|c| c.0 == Some(name)) || self.visible(name).is_some_and(|id| x.lets[id].1 >= depth);
-            let text = self.ast[name];
-            if hidden || text == "_" || text.starts_with('$') { continue }
+            let (name, ty) = x.ctx[depth - 1];
             let by = (n - depth) as u32;
-            found.push((name, self.a.put(Var(0))?, self.a.shift(ty, 1)?, by));
+            let Some(name) = name.filter(|&name| self.ast[name] != "_") else {
+                unnamed.push((None, self.a.put(Var(0))?, self.a.shift(ty, 1)?, by));
+                continue
+            };
+            let hidden = x.ctx[depth..].iter().any(|c| c.0 == Some(name)) || self.visible(name).is_some_and(|id| x.lets[id].1 >= depth);
+            if hidden || self.ast[name].starts_with('$') { continue }
+            found.push((Some(name), self.a.put(Var(0))?, self.a.shift(ty, 1)?, by));
         }
         (*self.ctx, self.lets) = (kept, lets);
-        if !x.proof { found.reverse(); }
-        found.into_iter().map(|(name, value, ty, by)| {
+        if !x.proof { found.reverse(); unnamed.reverse(); }
+        // A name was given to be used, so those come first.
+        found.into_iter().chain(unnamed).map(|(name, value, ty, by)| {
             // What comes out of `∃ m, P(m)` has the type `(λ m => P(m))(m)`.
             let ty = self.a.shift(ty, by)?;
             Ok(Known { name, value: self.a.shift(value, by)?, ty: self.a.beta(ty)? })
@@ -617,7 +632,7 @@ impl Elab<'_, '_> {
         if !near.is_empty() { text += "\nin scope:"; }
         for (_, _, k) in near {
             let ty = self.format_local(k.ty, x.ctx.len());
-            text += &format!("\n  {}: {ty}", self.ast[k.name]);
+            text += &format!("\n  {}: {ty}", k.name.map_or("_", |name| self.ast[name]));
         }
         Ok(tactics::err(text).at(span))
     }
@@ -654,11 +669,11 @@ impl Elab<'_, '_> {
         Ok(false)
     }
 
-    fn both_fit(&mut self, x: &Unfilled, a: SymId, b: SymId) -> Box<Error> {
-        let (a, b) = (self.ast[a], self.ast[b]);
+    fn both_fit(&mut self, x: &Unfilled, a: Option<SymId>, b: Option<SymId>) -> Box<Error> {
+        let [a, b] = [a, b].map(|x| x.map_or("a hypothesis without a name".to_owned(), |x| format!("`{}`", self.ast[x])));
         let what = if matches!(self.ast[x.source].kind, X::Hole(_)) { "`_`".to_owned() } else { format!("what `{}` leaves out", self.head_text(x.source)) };
         let why = if x.proof { "what follows depends on which it is" } else { "they say different things, which changes this value" };
-        tactics::err(format!("both `{a}` and `{b}` fit {what}, and {why}. Write the one that you mean")).at(self.ast[x.source].span)
+        tactics::err(format!("both {a} and {b} fit {what}, and {why}. Write the one that you mean")).at(self.ast[x.source].span)
     }
 
     /// A callee as it is written.

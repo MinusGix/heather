@@ -826,6 +826,7 @@ impl Module {
                 ty = el.returned(ty, lends.answers(), &el.lent_params(&h.params))?;
                 el.own = Some((h.name.kind, lends.clone()));
             }
+            if !el.unfilled.is_empty() { el.fill_statement()?; }
             el.a.finish_statement(el.module)?;
             if let Some((_, what)) = &mut el.naming { *what = if function { "function" } else { "theorem" }; }
             if el.module.record_info { el.note_header(h, ty); }
@@ -2136,6 +2137,7 @@ impl<'a> Elab<'a, '_> {
                 let (b, r) = self.ty(*b, d)?;
                 (Pi(a, self.a.shift(b, 1)?), Sort(self.a.levels.max(l, r)?))
             }
+            &X::Within(family) => return self.within_range(family, d),
             X::Binary(op @ (Binary::Conj | Binary::Disj | Binary::Iff), a, b)
                 if let Some(term) = self.connective(*op, *a, *b, d)? => return Ok(term),
             X::Binary(Binary::Iff, a, b) => {

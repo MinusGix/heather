@@ -159,7 +159,8 @@ impl Elab<'_, '_> {
 
     /// A proof as a step, unless what it proves is an implication.
     fn a_step(&mut self, (proof, ty): (E, E), d: usize) -> Result<Option<Step>> {
-        let ty = self.a.zonk(ty)?;
+        // What was taken out of an `∃` has a function of the value as its type.
+        let ty = self.a.beta(ty)?;
         if matches!(self.a.get(ty), Pi(_, b) if !matches!(self.a.get(b), Empty(_))) { return Ok(None) }
         Ok(self.related(ty, d)?.map(|s| Step { proof, ..s }))
     }

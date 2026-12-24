@@ -338,6 +338,8 @@ pub enum Expr {
     InferredSort,
     /// The type of `i` in `i < n` or `i ∈ s`, for `∀ i < n, …`.
     Ranged(ExprId),
+    /// What `∃ i < n, P` says of `i`, as a function from `i < n` to `P`.
+    Within(ExprId),
     /// A declaration by its number. Only the elaborator writes this.
     Known(u32),
     Sort(Option<ExprId>),

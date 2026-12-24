@@ -1845,15 +1845,15 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 let body = self.run_first(inside, lhs);
                 let ty = self.push_node(Node { span: self.ast[test].span, kind: Expr::Ranged(test) });
                 let param = |name: Name, ty| Node { span: name.span, kind: Param { generic: false, braced: false, mode: Mode::Explicit, name, ty } };
+                let known = self.intern_name(self.ast[test].span, "_");
+                let family = self.push(at.start, Expr::Lambda(vec![param(known, test)], body));
                 let (head, inner) = if all {
                     let pi = self.head(at, "Pi");
-                    let known = self.intern_name(self.ast[test].span, "_");
-                    let family = self.push(at.start, Expr::Lambda(vec![param(known, test)], body));
                     (pi, self.call(at.start, pi, &[family]))
                 } else {
                     let head = self.head(at, "Exists");
                     let arg = Node { span: self.ast[ty].span, kind: Arg { name: None, value: ty } };
-                    (self.push(at.start, Expr::Generic(head, vec![arg], false)), self.push(at.start, Expr::Binary(Binary::Conj, test, body)))
+                    (self.push(at.start, Expr::Generic(head, vec![arg], false)), self.push(at.start, Expr::Within(family)))
                 };
                 let family = self.push(at.start, Expr::Lambda(vec![param(name, ty)], inner));
                 let id = self.call(at.start, head, &[family]);
