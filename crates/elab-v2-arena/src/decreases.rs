@@ -318,6 +318,11 @@ fn err_at(span: Span, message: impl Into<String>) -> Box<Error> {
 }
 
 impl Module {
+    /// Whether this is the recursor of `Acc`, which functions with a measure use.
+    pub(super) fn recurses_along_proof(&self, id: u32) -> bool {
+        self.tactics.as_ref().and_then(|s| s.decreases).is_some_and(|d| d.rec == id)
+    }
+
     #[cold]
     #[allow(clippy::too_many_arguments)]
     pub(super) fn decreases_fn(
@@ -383,11 +388,11 @@ impl Module {
             self.settled()?;
             let mut db = self.replica()?;
             for decl in &self.tactics.as_ref().unwrap().pending {
-                omega::replay(&mut db, decl)?;
+                omega::replay(&mut db, decl, crate::CERTIFICATE_GAS)?;
             }
             let (eq, others) = batch.decls.split_last().unwrap();
-            for decl in others { omega::replay(&mut db, decl)?; }
-            omega::replay(&mut db, eq).map_err(|e|
+            for decl in others { omega::replay(&mut db, decl, crate::CERTIFICATE_GAS)?; }
+            omega::replay(&mut db, eq, crate::CERTIFICATE_GAS).map_err(|e|
                 err_at(ast[body_expr].span, format!("arena rejected {eq_name}: {e:?}")))?;
             Ok(batch)
         });

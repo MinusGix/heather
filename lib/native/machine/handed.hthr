@@ -230,7 +230,7 @@ namespace Native {
 
     theorem exact_arrived({ own: Rights }, { f: Frame(own) }, { o: Layout }, { g: Routine }, { home, at_: Linear }, { vs: Vals(g.params) }, { to: Linear }, { regs: Nat → Bits(64) }, { x: View }, h: HandedOver(own, f, o, g, home, at_, vs, to, regs, x), apart: HandedSeparate(f, o, g, regs, x.mem)): Arrived(own, f, o.slots(g), changing((o.sums(g)).wrote), exact_areas(h, apart), at_, to, regs, x) {
         let a := h.arrived;
-        Arrived::mk(a.at_, a.sp, a.regs, a.kept, a.to_low, a.back, a.stocked)
+        Arrived::mk(a.at_, a.sp, a.row, a.regs, a.kept, a.to_low, a.back, a.stocked)
     }
 
     // ## The two kinds of entry

@@ -43,10 +43,10 @@ namespace Places {
 
     theorem alike_holds({ s, t: State }, a: Alike(s, t), x: Name, p: Path()): Holds(t, x, p) → Holds(s, x, p) {
         match x {
-            reg(r) => |h| chain(a.regs_(r), h),
+            reg(r) => |h| along(|v: Cell| Points(v, p), flip(a.regs_(r)), h),
             root(_) => |h| {
                 let ⟨c, under, is_⟩ = h;
-                ⟨c, (under, chain(a.tree_(c), is_))⟩
+                ⟨c, (under, along(|v: Cell| Points(v, p), flip(a.tree_(c)), is_))⟩
             }
         }
     }
@@ -68,19 +68,37 @@ namespace Places {
         }
     }
 
+    // The cells of an array or of a slice are the same ones.
+    theorem alike_row({ s, t: State }, a: Alike(s, t), slice: Bool, v: Cell, q: Path(), x, len: Nat, of: Row(s.tree, slice, v, q, x, len)): Row(t.tree, slice, v, q, x, len) {
+        match of {
+            node(p, last, is_) => Row::node(p, last, chain(flip(a.tree_(p)), is_)),
+            part(q, x, n) => Row::part(q, x, n)
+        }
+    }
+
+    theorem alike_long({ s, t: State }, a: Alike(s, t), long: Option<Nat>, m: Nat): Long(s.regs, long, m) → Long(t.regs, long, m) {
+        match long {
+            None => |h| h,
+            Some(l) => |h| chain(flip(a.regs_(l)), h)
+        }
+    }
+
     theorem op_alike(o: Op): Goes_alike(Does(o)) {
         |s, t, a, u, does| match does generalizing (a) {
             word(d, f, xs, ns, s, args) => Also::mk(_, Does::word(d, f, xs, ns, t, alike_numbers(a, xs, ns, args)), alike_set(a, d, _)),
             lend(d, j, way, s, there) => Also::mk(_, Does::lend(d, j, way, t, |e| there(chain(a.tree_(_), e))), alike_set(a, d, _)),
             same(d, r, reads, p, s, at_) => Also::mk(_, Does::same(d, r, reads, p, t, chain(flip(a.regs_(r)), at_)), alike_set(a, d, _)),
-            step(d, r, i, n, last, p, s, at_, node, index, fits, far, far_) => Also::mk(_, Does::step(d, r, i, n, last, p, t, chain(flip(a.regs_(r)), at_), chain(flip(a.tree_(p)), node), chain(flip(a.regs_(i)), index), fits, far, alike_far(alike_set(a, d, _), far, _, far_)), alike_set(a, d, _)),
+            step(d, r, i, n, x, len, m, cut, q, s, of, index, long, fits, far, far_) => {
+                let b = alike_set(a, d, cut_at(cut.long, q, x + n, m));
+                Also::mk(_, Does::step(d, r, i, n, x, len, m, cut, q, t, along(|v: Cell| Row(t.tree, cut.slice, v, q, x, len), a.regs_(r), alike_row(a, cut.slice, _, q, x, len, of)), chain(flip(a.regs_(i)), index), alike_long(a, cut.long, m, long), fits, far, |p, h| alike_far(b, far, p, far_(p, h))), b)
+            },
             full(d, r, b, p, s, at_, is_) => Also::mk(_, Does::full(d, r, b, p, t, chain(flip(a.regs_(r)), at_), along(|c: Cell| Fullness(c)(b), a.tree_(p), is_)), alike_set(a, d, _)),
             filled(d, r, b, s, is_) => Also::mk(_, Does::filled(d, r, b, t, along(|c: Cell| Filled(c)(b), a.regs_(r), is_)), alike_set(a, d, _)),
             load_word(d, r, n, p, s, at_, is_) => Also::mk(_, Does::load_word(d, r, n, p, t, chain(flip(a.regs_(r)), at_), chain(flip(a.tree_(p)), is_)), alike_set(a, d, _)),
-            load_ref(d, r, p, q, s, at_, is_, far, far_) => Also::mk(_, Does::load_ref(d, r, p, q, t, chain(flip(a.regs_(r)), at_), chain(flip(a.tree_(p)), is_), far, alike_far(alike_set(a, d, _), far, _, far_)), alike_set(a, d, _)),
+            load_ref(d, r, p, v, s, at_, is_, place, far, far_) => Also::mk(_, Does::load_ref(d, r, p, v, t, chain(flip(a.regs_(r)), at_), chain(flip(a.tree_(p)), is_), place, far, |q, h| alike_far(alike_set(a, d, v), far, q, far_(q, h))), alike_set(a, d, _)),
             load_none(d, r, p, s, at_, is_, far) => Also::mk(_, Does::load_none(d, r, p, t, chain(flip(a.regs_(r)), at_), chain(flip(a.tree_(p)), is_), far), alike_set(a, d, _)),
             store_word(r, x, n, p, s, at_, is_, over) => Also::mk(_, Does::store_word(r, x, n, p, t, chain(flip(a.regs_(r)), at_), chain(flip(a.regs_(x)), is_), along(Plain, a.tree_(p), over)), alike_put(a, p, _)),
-            store_ref(r, x, p, q, s, at_, is_, over) => Also::mk(_, Does::store_ref(r, x, p, q, t, chain(flip(a.regs_(r)), at_), chain(flip(a.regs_(x)), is_), along(Plain, a.tree_(p), over)), alike_put(a, p, _)),
+            store_ref(r, x, p, v, s, at_, is_, place, over) => Also::mk(_, Does::store_ref(r, x, p, v, t, chain(flip(a.regs_(r)), at_), chain(flip(a.regs_(x)), is_), place, along(Plain, a.tree_(p), over)), alike_put(a, p, _)),
             store_none(r, x, p, s, at_, is_, over) => Also::mk(_, Does::store_none(r, x, p, t, chain(flip(a.regs_(r)), at_), chain(flip(a.regs_(x)), is_), along(Plain, a.tree_(p), over)), alike_put(a, p, _))
         }
     }
@@ -111,6 +129,7 @@ namespace Places {
     theorem code_alike(L: Language(State), S: Alike_steps(L), c: Code): Runs_alike(Runs(L, c)) {
         match c {
             skip => |_, s, t, a, u, h| Also::mk(t, (h.fst, Refl()), along(|s: State| Alike(s, t), h.snd, a)),
+            only(_) => |_, s, t, a, u, h| Also::mk(t, (h.fst, Refl()), along(|s: State| Alike(s, t), h.snd, a)),
             op(o) => |_, s, t, a, u, h| {
                 let U = S.op(o)(s, t, a, u, h.snd);
                 Also::mk(U.end, (h.fst, U.does), U.alike)
@@ -172,56 +191,96 @@ namespace Places {
 
     // # Calls
     // The lent places are the same ones, and so are their names inside the routine.
-    fn Same_places(ps, qs: Nat → Path()) → Sort { (j: Nat) → ps(j) == qs(j) }
+    fn Same_places(ps, qs: Nat → Cell) → Sort { (j: Nat) → ps(j) == qs(j) }
 
     theorem spots_alike({ s, t: State }, a: Alike(s, t), c: Call): Same_places(spots(s, c), spots(t, c)) {
-        let go: (o: Option<Nat>) → lent_place(s.regs, o) == lent_place(t.regs, o) = |o| match o {
+        let go: (o: Option<Nat>) → lent_value(s.regs, o) == lent_value(t.regs, o) = |o| match o {
             None => Refl(),
-            Some(r) => mapped(place_of, a.regs_(r))
+            Some(r) => a.regs_(r)
         };
         |j| go(arg(c.lent, j))
     }
 
-    theorem outer_alike({ ps, qs: Nat → Path() }, h: Same_places(ps, qs), c: Path()): outer(ps)(c) == outer(qs)(c) {
+    theorem outer_alike({ ps, qs: Nat → Cell }, h: Same_places(ps, qs), c: Path()): outer(ps)(c) == outer(qs)(c) {
         match c {
             Nil => Refl(),
             Cons(i, c) with (ih) => match c generalizing (ih) {
-                Nil => h(i),
+                Nil => mapped(place_of, h(i)),
                 Cons(_, _) => mapped(|p: Path()| Cons(i, p), ih)
             }
         }
     }
 
-    theorem inner_alike({ ps, qs: Nat → Path() }, h: Same_places(ps, qs), n: Nat, q: Path()): inner(n, ps, q) == inner(n, qs, q) {
-        match n {
-            Zero => Refl(),
-            Succ(j) with (ih) => {
-                let step_ = |p: Path(), o: Option<Path()>| match strip(p, q) {
-                    None => o,
-                    Some(rest) => Some(append(rest, [j]))
-                };
-                chain(mapped(|p: Path()| step_(p, inner(j, ps, q)), h(j)), mapped(step_(qs(j)), ih))
+    // What was lent depends only on which are places, and on the numbers of the cells in the slices.
+    fn Same_shape(v, w: Cell) → Sort { Pair<is_ref(v) == is_ref(w), (i: Nat) → has_cell(v, i) == has_cell(w, i)> }
+
+    theorem was_lent_shape({ ps, qs: Nat → Cell }, h: (j: Nat) → Same_shape(ps(j), qs(j)), c: Path()): was_lent(ps)(c) == was_lent(qs)(c) {
+        match c {
+            Nil => Refl(),
+            Cons(i, c) with (ih) => match c generalizing (ih) {
+                Nil => (h(i)).fst,
+                Cons(j, c) => match c generalizing (ih) {
+                    Nil => chain(mapped(|b: Bool| Bool::or(b, has_cell(ps(j), i)), ih), mapped(Bool::or(was_lent(qs)([j])), (h(j)).snd(i))),
+                    Cons(_, _) => ih
+                }
             }
         }
     }
 
-    theorem into_alike({ ps, qs: Nat → Path() }, h: Same_places(ps, qs), n: Nat, v: Cell): into(n, ps, v) == into(n, qs, v) {
+    theorem was_lent_alike({ ps, qs: Nat → Cell }, h: Same_places(ps, qs), c: Path()): was_lent(ps)(c) == was_lent(qs)(c) { was_lent_shape(|j| (mapped(is_ref, h(j)), |i| mapped(|v: Cell| has_cell(v, i), h(j))), c) }
+
+    theorem inner_alike({ ps, qs: Nat → Cell }, h: Same_places(ps, qs), n: Nat, q: Path()): inner(n, ps, q) == inner(n, qs, q) {
+        match n {
+            Zero => Refl(),
+            Succ(j) with (ih) => {
+                let step_: (ps: Nat → Cell) → Cell → Option<Path()> → Option<Path()> = |ps, v, o| match strip(place_of(v), q) {
+                    None => o,
+                    Some(rest) => on_side(was_lent(ps)(append(rest, [j])), Some(append(rest, [j])), o)
+                };
+                let lent_: (x: Option<Path()>) → (match x {
+                    None => inner(j, qs, q),
+                    Some(rest) => on_side(was_lent(ps)(append(rest, [j])), Some(append(rest, [j])), inner(j, qs, q))
+                }) == match x {
+                    None => inner(j, qs, q),
+                    Some(rest) => on_side(was_lent(qs)(append(rest, [j])), Some(append(rest, [j])), inner(j, qs, q))
+                } = |x| match x {
+                    None => Refl(),
+                    Some(rest) => mapped(|b: Bool| on_side(b, Some(append(rest, [j])), inner(j, qs, q)), was_lent_alike(h, append(rest, [j])))
+                };
+                chain(mapped(|v: Cell| step_(ps, v, inner(j, ps, q)), h(j)), chain(mapped(step_(ps, qs(j)), ih), lent_(_)))
+            }
+        }
+    }
+
+    theorem inner_part_alike({ ps, qs: Nat → Cell }, h: Same_places(ps, qs), n: Nat, q: Path(), a, m: Nat): inner_part(n, ps, q, a, m) == inner_part(n, qs, q, a, m) {
+        match n {
+            Zero => Refl(),
+            Succ(j) with (ih) => chain(mapped(|v: Cell| on_side(is_part(v, q, a, m), Cell::part([j], a, m), inner_part(j, ps, q, a, m)), h(j)), mapped(on_side(is_part(qs(j), q, a, m), Cell::part([j], a, m)), ih))
+        }
+    }
+
+    theorem into_part_alike({ ps, qs: Nat → Cell }, h: Same_places(ps, qs), n: Nat, q: Path(), a, m: Nat): into_part(n, ps, q, a, m) == into_part(n, qs, q, a, m) { mapped(on_side(same(m, 0), Cell::part(q, a, m)), chain(mapped(|v: Cell| or_else(v, node_part(inner(n, ps, q), a, m)), inner_part_alike(h, n, q, a, m)), mapped(|o: Option<Path()>| or_else(inner_part(n, qs, q, a, m), node_part(o, a, m)), inner_alike(h, n, q)))) }
+
+    theorem into_alike({ ps, qs: Nat → Cell }, h: Same_places(ps, qs), n: Nat, v: Cell): into(n, ps, v) == into(n, qs, v) {
         match v {
             ref(p) => mapped(inner_ref, inner_alike(h, n, p)),
+            part(q, a, m) => into_part_alike(h, n, q, a, m),
             _ => Refl()
         }
     }
 
-    theorem outward_alike({ ps, qs: Nat → Path() }, h: Same_places(ps, qs), v: Cell): outward(ps, v) == outward(qs, v) {
+    theorem outward_alike({ ps, qs: Nat → Cell }, h: Same_places(ps, qs), v: Cell): outward(ps, v) == outward(qs, v) {
         match v {
             ref(p) => mapped(|p: Path()| Cell::ref(p), outer_alike(h, p)),
+            part(q, a, m) => mapped(|p: Path()| on_side(same(m, 0), Cell::part(q, a, m), Cell::part(p, a, m)), outer_alike(h, q)),
             _ => Refl()
         }
     }
 
-    theorem covered_alike({ ps, qs: Nat → Path() }, h: Same_places(ps, qs), n: Nat, v: Cell): Covered(n, ps, v) → Covered(n, qs, v) {
+    theorem covered_alike({ ps, qs: Nat → Cell }, h: Same_places(ps, qs), n: Nat, v: Cell): Covered(n, ps, v) → Covered(n, qs, v) {
         match v {
             ref(p) => |c| ⟨c.witness, chain(flip(inner_alike(h, n, p)), c.proof)⟩,
+            part(q, a, m) => |c, e| c(chain(into_part_alike(h, n, q, a, m), e)),
             none => |c| c,
             num(_) => |c| c,
             node(_) => |c| c
@@ -235,7 +294,7 @@ namespace Places {
             None => Refl(),
             Some(r) => chain(mapped(into(n, spots(s, c)), a.regs_(r)), into_alike(h, n, _))
         };
-        Alike::mk(|r| go(arg(c.passed, r)), |z| on_sides(rooted(n, z), chain(mapped(into(n, spots(s, c)), chain(mapped(s.tree, outer_alike(h, z)), a.tree_(_))), into_alike(h, n, _)), Refl()))
+        Alike::mk(|r| go(arg(c.passed, r)), |z| chain(on_sides(Bool::and(rooted(n, z), was_lent(spots(s, c))(z)), chain(mapped(into(n, spots(s, c)), chain(mapped(s.tree, outer_alike(h, z)), a.tree_(_))), into_alike(h, n, _)), Refl()), mapped(|b: Bool| on_side(Bool::and(rooted(n, z), b), into(n, spots(t, c), t.tree(outer(spots(t, c))(z))), Cell::none), was_lent_alike(h, z))))
     }
 
     theorem leave_alike({ s, t, u, v: State }, a: Alike(s, t), b: Alike(u, v), c: Call): Alike(leave(c, s, u), leave(c, t, v)) {
@@ -256,13 +315,10 @@ namespace Places {
     theorem sent_alike({ s, t: State }, a: Alike(s, t), c: Call, empty: Bool): Sent(empty, c, s) → Sent(empty, c, t) {
         let h = spots_alike(a, c);
         let n = count(c);
-        let places: Lends(c, s) → Lends(c, t) = |l, j, b, is_| {
-            let ⟨p, at_⟩ = l(j, b, is_);
-            ⟨p, chain(flip(a.regs_(b)), at_)⟩
-        };
+        let places: ((j, b: Nat) → arg(c.lent, j) == Some(b) → Lent_as(c, j, s.regs(b))) → (j, b: Nat) → arg(c.lent, j) == Some(b) → Lent_as(c, j, t.regs(b)) = |l, j, b, is_| along(Lent_as(c, j), a.regs_(b), l(j, b, is_));
         match empty {
-            false => places,
-            true => |fit| Fit::mk(places(fit.places), |r, b, is_| covered_alike(h, n, _, along(Covered(n, spots(s, c)), a.regs_(b), fit.passed(r, b, is_))), |q, in_| covered_alike(h, n, _, along(Covered(n, spots(s, c)), chain(mapped(s.tree, outer_alike(h, q)), a.tree_(_)), fit.stored(q, in_))))
+            false => |l| Lends::mk(places(l.places)),
+            true => |fit| Fit::mk(places(fit.places), |r, b, is_| covered_alike(h, n, _, along(Covered(n, spots(s, c)), a.regs_(b), fit.passed(r, b, is_))), |q, in_| covered_alike(h, n, _, along(Covered(n, spots(s, c)), chain(mapped(s.tree, outer_alike(h, q)), a.tree_(_)), fit.stored(q, Ours::mk(in_.j, in_.rest, in_.low, in_.is_, chain(was_lent_alike(h, q), in_.lent))))))
         }
     }
 
@@ -276,7 +332,10 @@ namespace Places {
                 Also::mk(without_own(n, V.end), ⟨V.end, (V.does, Refl())⟩, along(|u: State| Alike(u, without_own(n, V.end)), flip(is_), Alike::mk(|r| mapped(still_ours(n), V.alike.regs_(r)), |c| on_sides(rooted(n, c), V.alike.tree_(c), Refl()))))
             },
             fresh(last) => |s, t, a, u, h| Also::mk(State::mk(t.regs, built(last)), (along(Plain, a.tree_([0]), h.fst), Refl()), along(|u: State| Alike(u, State::mk(t.regs, built(last))), flip(h.snd), Alike::mk(a.regs_, |_| Refl()))),
-            swap => |s, t, a, u, h| Also::mk(State::mk(t.regs, |c| t.tree(crossed(c))), Refl(), along(|u: State| Alike(u, State::mk(t.regs, |c| t.tree(crossed(c)))), flip(h), Alike::mk(a.regs_, |c| a.tree_(crossed(c)))))
+            swap => |s, t, a, u, h| {
+                let there: (j: Nat) → There(s.tree, [j]) → There(t.tree, [j]) = |j, h, e| h(chain(a.tree_([j]), e));
+                Also::mk(State::mk(t.regs, |c| t.tree(crossed(c))), ((there(0, h.fst.fst), there(1, h.fst.snd)), Refl()), along(|u: State| Alike(u, State::mk(t.regs, |c| t.tree(crossed(c)))), flip(h.snd), Alike::mk(a.regs_, |c| a.tree_(crossed(c)))))
+            }
         };
         g(r.body)
     }
@@ -300,6 +359,7 @@ namespace Places {
     theorem empty_is(c: Cell, b: Nat): Filled(c)(b) → same(b, 0) == true → c == Cell::num(0) {
         match c {
             none => |h, _| false_elim(h),
+            part(_, _, _) => |h, e| impossible_ft(chain(mapped(|b: Nat| same(b, 0), flip(h)), e)),
             num(_) => |h, _| mapped(|n: Nat| Cell::num(n), h.fst),
             ref(_) => |h, e| impossible_ft(chain(mapped(|b: Nat| same(b, 0), flip(h)), e)),
             node(_) => |h, _| false_elim(h)

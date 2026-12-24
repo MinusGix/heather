@@ -35,7 +35,7 @@ fn project(bench: bool) {
         }
         ast.roots.drain(..file.imports.len());
         if file.name == "std::num::numbers" {
-            assert_eq!(file.imports, ["std::num::nat", "std::num::int", "std::num::rat"]);
+            assert_eq!(file.imports, ["std::num::nat", "std::num::int", "std::num::rat", "std::tactic::arith::ring"]);
         }
         if is_num(&file.name) {
             library::count(&ast, &mut counts);
@@ -49,7 +49,7 @@ fn project(bench: bool) {
                 )
             });
     }
-    assert_eq!(counts, (1447, 1117));
+    assert_eq!(counts, (1455, 1122));
     assert!(!decls.iter().any(|d| matches!(d, Decl::Axiom { .. })));
     let bytes = wire::encode(&decls).unwrap();
     let env = wire::replay(&bytes, wire::Limits::default()).unwrap();

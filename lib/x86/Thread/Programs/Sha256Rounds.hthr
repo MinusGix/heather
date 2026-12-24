@@ -33,6 +33,8 @@ import x86::Thread::Quads;
 import x86::Thread::Ranges;
 import x86::Thread::Rules;
 import x86::Thread::ShaRounds;
+import x86::Thread::ShaState;
+import x86::Thread::ShaWords;
 import x86::Thread::Steps::{ Eventually };
 import x86::Thread::Tree;
 import x86::Thread::VecRecipe;
@@ -74,9 +76,6 @@ namespace Sha256Rounds {
 
     theorem right: Code::RightWith(features, code) { Code::encoded(features, code, Refl()) }
 
-    // The state in memory: `a` to `h`, and four words of 32 bits.
-    fn state(m: Bytewise, p: Linear) → Sha256::State { Sha2State::mk(Quad::word(m, p, 0), Quad::word(m, p, 1), Quad::word(m, p, 2), Quad::word(m, p, 3), Quad::word(m, p + bv(16, 64), 0), Quad::word(m, p + bv(16, 64), 1), Quad::word(m, p + bv(16, 64), 2), Quad::word(m, p + bv(16, 64), 3)) }
-
     // Four rounds of the specification, with the constants at `k` and the words at `w`.
     fn four(m: Bytewise, w, k: Linear, s: Sha256::State) → Sha256::State { Sha256::round(Sha256::round(Sha256::round(Sha256::round(s, Quad::word(m, k, 0), Quad::word(m, w, 0)), Quad::word(m, k, 1), Quad::word(m, w, 1)), Quad::word(m, k, 2), Quad::word(m, w, 2)), Quad::word(m, k, 3), Quad::word(m, w, 3)) }
 
@@ -93,88 +92,36 @@ namespace Sha256Rounds {
 
     record Done(v, w: View) {
         returned: HasReturned(v, w),
-        state: state(w.mem, v.gpr.rdi) == four(v.mem, v.gpr.rsi, v.gpr.rdx, state(v.mem, v.gpr.rdi)),
+        state: Sha256::in_memory(w.mem, v.gpr.rdi) == four(v.mem, v.gpr.rsi, v.gpr.rdx, Sha256::in_memory(v.mem, v.gpr.rdi)),
         rest: (a: Linear) → (Range::Has(target(v), a) → Empty) → w.mem(a) == v.mem(a)
     }
 
-    // The two registers, stored.
-    fn after(v: View, x, y: Bits(128)) → Bytewise { Bytewise::write(Bytewise::write(v.mem, 16, v.gpr.rdi, x), 16, v.gpr.rdi + bv(16, 64), y) }
-
-    theorem second_apart(p: Linear, r: Range, h: Range::Apart(Range::mk(p, 32), r)): Range::Apart(Range::mk(p + bv(16, 64), 16), r) { |a, x, y| h(a, Range::part(p, 32, 16, 16, le_of_leb(32, 32, Refl()), a, x), y) }
-
-    theorem first_apart(p: Linear, r: Range, h: Range::Apart(Range::mk(p, 32), r)): Range::Apart(Range::mk(p, 16), r) { |a, x, y| h(a, Bytewise::front(p, 32, 16, le_of_leb(16, 32, Refl()), a, x), y) }
-
-    theorem elsewhere(v: View, x, y: Bits(128), r: Range, h: Range::Apart(target(v), r)): Bytewise::Agree(after(v, x, y), v.mem, r) { |a, at| chain(Bytewise::write_elsewhere(Bytewise::write(v.mem, 16, v.gpr.rdi, x), 16, v.gpr.rdi + bv(16, 64), y, r, second_apart(v.gpr.rdi, r, h), a, at), Bytewise::write_elsewhere(v.mem, 16, v.gpr.rdi, x, r, first_apart(v.gpr.rdi, r, h), a, at)) }
-
-    theorem back16(p: Linear): p - (p + bv(16, 64)) == bv(18446744073709551600, 64) { by bv_decide }
-
-    theorem on16(p: Linear): (p + bv(16, 64)) - p == bv(16, 64) { by bv_decide }
-
-    theorem halves_apart(p: Linear): Range::Apart(Range::mk(p + bv(16, 64), 16), Range::mk(p, 16)) { Range::apart(Range::mk(p + bv(16, 64), 16), Range::mk(p, 16), eq_subst_r(|x: Linear| Le(16, Bits::toNat(x)), flip(back16(p)), le_of_leb(16, _, Refl())), eq_subst_r(|x: Linear| Le(16, Bits::toNat(x)), flip(on16(p)), le_of_leb(16, _, Refl()))) }
-
-    // The state that lies in memory after the two stores.
-    theorem stored(v: View, x, y: Bits(128), t: Sha256::State, first: Quad(x, t.a, t.b, t.c, t.d), second: Quad(y, t.e, t.f, t.g, t.h)): state(after(v, x, y), v.gpr.rdi) == t {
-        let p = v.gpr.rdi;
-        let m = Bytewise::write(v.mem, 16, p, x);
-        have low: Bytewise::word(after(v, x, y), 128, 16, p) == x = chain(Bytewise::same_word(after(v, x, y), m, 128, 16, p, Bytewise::write_elsewhere(m, 16, p + bv(16, 64), y, Range::mk(p, 16), halves_apart(p))), Bytewise::word_written(v.mem, 128, 16, p, x, Refl(), le_of_leb(16, pow(2, 64), Refl())));
-        have high: Bytewise::word(after(v, x, y), 128, 16, p + bv(16, 64)) == y = Bytewise::word_written(m, 128, 16, p + bv(16, 64), y, Refl(), le_of_leb(16, pow(2, 64), Refl()));
-        let a = Quad::same_words(Quad::loaded(after(v, x, y), p), Quad::same(low, first));
-        let e = Quad::same_words(Quad::loaded(after(v, x, y), p + bv(16, 64)), Quad::same(high, second));
-        chain(Sha256::same_state(a.first, a.second, a.third, a.fourth, e.first, e.second, e.third, e.fourth), Sha256::of_parts(t))
-    }
-
     // ## The values in the registers
-    // Each instruction here writes one of its operands.
-    fn turned(x: Bits(128)) → Bits(128) { Made::by (Operands::applied(Quad::swizzled(27), 128, 128), (x, (x, (x, ())))) }
-
-    fn upper(x: Bits(128)) → Bits(128) { Made::by (Operands::applied(Quad::swizzled(14), 128, 128), (x, (x, (x, ())))) }
-
-    fn lows(x, y: Bits(128)) → Bits(128) { Made::by (Operands::applied(Quad::unpacked(Half::low), 128, 128), (x, (x, (y, ())))) }
-
-    fn highs(x, y: Bits(128)) → Bits(128) { Made::by (Operands::applied(Quad::unpacked(Half::high), 128, 128), (x, (x, (y, ())))) }
-
-    fn sum(x, y: Bits(128)) → Bits(128) { Made::by (Operands::applied(|_, _| Lanes::zipLanes(32, |a, b| PackedOp::apply(a, b, PackedOp::padd)), 128, 128), (x, (x, (y, ())))) }
-
-    fn load(v: View, la: Linear) → Bits(128) { Bytewise::word(v.mem, 128, 16, la) }
-
-    fn abef(v: View) → Bits(128) { turned(lows(load(v, v.gpr.rdi), load(v, v.gpr.rdi + bv(16, 64)))) }
-
-    fn cdgh(v: View) → Bits(128) { turned(highs(load(v, v.gpr.rdi), load(v, v.gpr.rdi + bv(16, 64)))) }
-
-    fn words(v: View) → Bits(128) { sum(load(v, v.gpr.rsi), load(v, v.gpr.rdx)) }
+    fn words(v: View) → Bits(128) { Sha256::sum(Sha256::load(v.mem, v.gpr.rsi), Sha256::load(v.mem, v.gpr.rdx)) }
 
     // ABEF after two rounds, and after four.
-    fn abef2(v: View) → Bits(128) { Sha256::twice(cdgh(v), abef(v), words(v)) }
+    fn abef2(v: View) → Bits(128) { Sha256::twice(Sha256::cdgh(v.mem, v.gpr.rdi), Sha256::abef(v.mem, v.gpr.rdi), words(v)) }
 
-    fn abef4(v: View) → Bits(128) { Sha256::twice(abef(v), abef2(v), upper(words(v))) }
+    fn abef4(v: View) → Bits(128) { Sha256::twice(Sha256::abef(v.mem, v.gpr.rdi), abef2(v), Sha256::upper(words(v))) }
 
-    theorem rounds(v: View): Sha256::Held(four(v.mem, v.gpr.rsi, v.gpr.rdx, state(v.mem, v.gpr.rdi)), abef4(v), abef2(v)) {
-        let p = v.gpr.rdi;
-        let first = Quad::loaded(v.mem, p);
-        let second = Quad::loaded(v.mem, p + bv(16, 64));
-        have start: Sha256::Held(state(v.mem, p), abef(v), cdgh(v)) = Sha256::Held(first = Quad::reversed(Quad::lows(first, second)), second = Quad::reversed(Quad::highs(first, second)));
-        let added = Quad::sum(old := load(v, v.gpr.rsi), Quad::loaded(v.mem, v.gpr.rsi), Quad::loaded(v.mem, v.gpr.rdx));
-        let two = Sha256::two_rounds(_, _, _, _, start, _, _, _, _, _, _, added);
+    theorem rounds(v: View): Sha256::Held(four(v.mem, v.gpr.rsi, v.gpr.rdx, Sha256::in_memory(v.mem, v.gpr.rdi)), abef4(v), abef2(v)) {
+        let added = Quad::sum(old := Sha256::load(v.mem, v.gpr.rsi), Quad::loaded(v.mem, v.gpr.rsi), Quad::loaded(v.mem, v.gpr.rdx));
+        let two = Sha256::two_rounds(_, _, _, _, Sha256::taken(v.mem, v.gpr.rdi), _, _, _, _, _, _, added);
         Sha256::two_rounds(_, _, _, _, two, _, _, _, _, _, _, Quad::upper(old := words(v), left := words(v), added))
     }
 
-    theorem state_is(v: View): state(after(v, lows(turned(abef4(v)), turned(abef2(v))), highs(turned(abef4(v)), turned(abef2(v)))), v.gpr.rdi) == four(v.mem, v.gpr.rsi, v.gpr.rdx, state(v.mem, v.gpr.rdi)) {
-        let r = rounds(v);
-        let one = Quad::reversed(old := abef4(v), left := abef4(v), r.first);
-        let two = Quad::reversed(old := abef2(v), left := abef2(v), r.second);
-        stored(v, _, _, _, Quad::lows(old := turned(abef4(v)), one, two), Quad::highs(old := turned(abef4(v)), one, two))
-    }
+    fn after(v: View) → Bytewise { Sha256::put_back(v.mem, v.gpr.rdi, abef4(v), abef2(v)) }
+
+    theorem elsewhere(v: View, r: Range, h: Range::Apart(target(v), r)): Bytewise::Agree(after(v), v.mem, r) { Sha256::stored_elsewhere(v.mem, v.gpr.rdi, _, _, r, h) }
 
     theorem works({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), v: View, g: Given(own, v), start: v.rip == base): Eventually(Rights::using(own, features), Done(v), v) {
         let mine = Rights::using(own, features);
-        let x = lows(turned(abef4(v)), turned(abef2(v)));
-        let y = highs(turned(abef4(v)), turned(abef2(v)));
         let p' = v.gpr.rdi;
         have load0: Need::Met(mine, Need::reads(p', 16)) = Rights::reading(p', 16, |a, at| Inr(g.state(a, Bytewise::front(p', 32, 16, le_of_leb(16, 32, Refl()), a, at))));
         have load16: Need::Met(mine, Need::reads(p' + bv(16, 64), 16)) = Rights::reading(p' + bv(16, 64), 16, |a, at| Inr(g.state(a, Range::part(p', 32, 16, 16, le_of_leb(32, 32, Refl()), a, at))));
         have put0: Need::Met(mine, Need::writes(p', 16)) = Rights::writing(p', 16, |a, at| g.state(a, Bytewise::front(p', 32, 16, le_of_leb(16, 32, Refl()), a, at)));
         have put16: Need::Met(mine, Need::writes(p' + bv(16, 64), 16)) = Rights::writing(p' + bv(16, 64), 16, |a, at| g.state(a, Range::part(p', 32, 16, 16, le_of_leb(32, 32, Refl()), a, at)));
-        have back: Bytewise::word(after(v, x, y), 64, 8, v.gpr.rsp) == View::returnTo(v) = Bytewise::same_word(after(v, x, y), v.mem, 64, 8, v.gpr.rsp, elsewhere(v, x, y, View::top(v), g.below));
-        Program::run(own := mine, base := base, lines := code, p, [], Done(v), 0, v, chain(start, flip(Linear::plus_zero(base))), |us| (load0, (load16, (Rights::reading(v.gpr.rsi, 16, g.words), (Rights::reading(v.gpr.rdx, 16, g.constants), (put0, (put16, (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(|a: Linear| Lt(Bits::toNat(a), pow(2, 47)), flip(back), g.call.lands), Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl()), state = state_is(v), rest = |a, no| elsewhere(v, x, y, Range::mk(a, 1), |b, at, here| no(eq_subst_r(|b: Linear| Range::Has(target(v), b), Range::only(a, b, here), at)), a, Range::itself(a))))))))))))
+        have back: Bytewise::word(after(v), 64, 8, v.gpr.rsp) == View::returnTo(v) = Bytewise::same_word(after(v), v.mem, 64, 8, v.gpr.rsp, elsewhere(v, View::top(v), g.below));
+        Program::run(own := mine, base := base, lines := code, p, [], Done(v), 0, v, chain(start, flip(Linear::plus_zero(base))), |us| (load0, (load16, (Rights::reading(v.gpr.rsi, 16, g.words), (Rights::reading(v.gpr.rdx, 16, g.constants), (put0, (put16, (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(|a: Linear| Lt(Bits::toNat(a), pow(2, 47)), flip(back), g.call.lands), Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl()), state = Sha256::put_back_is(v.mem, v.gpr.rdi, abef4(v), abef2(v), _, rounds(v)), rest = |a, no| elsewhere(v, Range::mk(a, 1), |b, at, here| no(eq_subst_r(|b: Linear| Range::Has(target(v), b), Range::only(a, b, here), at)), a, Range::itself(a))))))))))))
     }
 }

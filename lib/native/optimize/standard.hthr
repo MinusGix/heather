@@ -194,6 +194,21 @@ namespace Native {
 
             rule theorem down_and_up(w: Width, x, k: BitVec(bits(w)), kk: Constant(k), h: BitVec::toNat(k) < bits(w)): (x >> BitVec::toNat(k)) << BitVec::toNat(k) == x & BitVec::complement((1 << BitVec::toNat(k)) - 1) { chain(BitVec::shift_right_shift_left(_, _, x), mapped(|m: BitVec(bits(w))| x & BitVec::complement(m), low_bits(bits(w), _, h))) }
 
+            // One `&` for two.
+            rule theorem and_shared(w: Width, x, y, z: BitVec(bits(w))): (x & y) ⊕ (x & z) == x & (y ⊕ z) { flip(BitVec::band_bxor_distrib(bits(w), x, y, z)) }
+
+            rule theorem and_shared_or(w: Width, x, y, z: BitVec(bits(w))): (x & y) | (x & z) == x & (y | z) { flip(BitVec::band_bor_distrib(bits(w), x, y, z)) }
+
+            // The bits of `y` where `x` has a 1, and those of `z` elsewhere.
+            rule theorem mixed(w: Width, x, y, z: BitVec(bits(w))): (x & y) ⊕ (BitVec::complement(x) & z) == z ⊕ (x & (y ⊕ z)) { mixed_bits(bits(w), BitVec::bxor, Bool::xor, BitVec::bit_at_bxor(bits(w)), mixed_xor, x, y, z) }
+
+            rule theorem mixed_with_or(w: Width, x, y, z: BitVec(bits(w))): (x & y) | (BitVec::complement(x) & z) == z ⊕ (x & (y ⊕ z)) { mixed_bits(bits(w), BitVec::bor, Bool::or, BitVec::bit_at_bor(bits(w)), mixed_or, x, y, z) }
+
+            // Both parts of a word change places.
+            rule theorem rotate(w: Width, x, k, m: BitVec(bits(w)), kk: Constant(k), km: Constant(m), h: BitVec::toNat(k) < bits(w), l: BitVec::toNat(m) < bits(w), whole: k + m == BitVec::ofNat(bits(w))): (x >> BitVec::toNat(k)) | (x << BitVec::toNat(m)) == BitVec::rotr(x, BitVec::toNat(k)) { rotates(w, x, k, m, h, l, whole) }
+
+            rule theorem rotate_xor(w: Width, x, k, m: BitVec(bits(w)), kk: Constant(k), km: Constant(m), h: BitVec::toNat(k) < bits(w), l: BitVec::toNat(m) < bits(w), whole: k + m == BitVec::ofNat(bits(w))): (x >> BitVec::toNat(k)) ⊕ (x << BitVec::toNat(m)) == BitVec::rotr(x, BitVec::toNat(k)) { chain(parts_apart(bits(w), x, _, _, whole_width(w, k, m, h, l, whole)), rotates(w, x, k, m, h, l, whole)) }
+
             // ## Tests
             // Two tests give the same if one holds where the other does. With this, a rule about `==` is
             // proved for all widths at once. `bv_decide` would make a large proof for each width.
@@ -284,6 +299,83 @@ namespace Native {
                 }
             }
 
+            // ## Tests with tests
+            rule theorem and_true(a: Bool): Bool::and(a, true) == a {
+                match a {
+                    _ => Refl()
+                }
+            }
+
+            rule theorem and_false(a: Bool): Bool::and(a, false) == false {
+                match a {
+                    _ => Refl()
+                }
+            }
+
+            rule theorem or_true(a: Bool): Bool::or(a, true) == true {
+                match a {
+                    _ => Refl()
+                }
+            }
+
+            rule theorem or_false(a: Bool): Bool::or(a, false) == a {
+                match a {
+                    _ => Refl()
+                }
+            }
+
+            rule theorem not_not(a: Bool): Bool::not(Bool::not(a)) == a {
+                match a {
+                    _ => Refl()
+                }
+            }
+
+            // What is left of `if a { b } else { c }` if `b` is true, or `c`.
+            rule theorem or_else(a, b: Bool): Bool::or(a, Bool::and(Bool::not(a), b)) == Bool::or(a, b) {
+                match a {
+                    _ => match b {
+                        _ => Refl()
+                    }
+                }
+            }
+
+            rule theorem and_or_not(a, b: Bool): Bool::or(Bool::and(a, b), Bool::not(a)) == Bool::or(b, Bool::not(a)) {
+                match a {
+                    _ => match b {
+                        _ => Refl()
+                    }
+                }
+            }
+
+            // ## Choices
+            rule theorem choose_same(w: Width, c: Bool, x: BitVec(bits(w))): Bool::select(c, x, x) == x {
+                match c {
+                    _ => Refl()
+                }
+            }
+
+            rule theorem choose_not(w: Width, c: Bool, x, y: BitVec(bits(w))): Bool::select(Bool::not(c), x, y) == Bool::select(c, y, x) {
+                match c {
+                    _ => Refl()
+                }
+            }
+
+            rule theorem choose_one(w: Width, c: Bool): Bool::select(c, BitVec::one(), BitVec::zero()) == word_of::<bits(w)>(c) {
+                match c {
+                    _ => match w {
+                        _ => Refl()
+                    }
+                }
+            }
+
+            rule theorem choose_zero(w: Width, c: Bool): Bool::select(c, BitVec::zero(), BitVec::one()) == word_of::<bits(w)>(Bool::not(c)) {
+                match c {
+                    _ => match w {
+                        _ => Refl()
+                    }
+                }
+            }
+
             // Steps that keep a value below another.
             rule theorem next_at_most(w: Width, x, z: BitVec(bits(w)), h: x < z): BitVec::unsigned_le_bit(x + 1, z) == true { leb_true(_, _, next_low(bits(w), x, z, h)) }
 
@@ -294,6 +386,15 @@ namespace Native {
             // A place in the middle of two, as a binary search has it. It is below what the upper one
             // is below.
             rule theorem middle_at_most(w: Width, x, y, z, k: BitVec(bits(w)), hk: BitVec::toNat(k) < bits(w), h: x < y, b: y <= z): BitVec::unsigned_le_bit(x + ((y - x) >> BitVec::toNat(k)), z) == true { leb_true(_, _, le_trans(_, _, _, middle_low(bits(w), x, y, _, h), b)) }
+
+            // The test that a step doesn't wrap, and what it says about the next value.
+            rule theorem step_below(w: Width, x, y, z: BitVec(bits(w)), h: x < z - y, b: y < z): BitVec::unsigned_lt_bit(y + x, z) == true { leb_true(_, _, step_low(bits(w), x, y, z, h, b)) }
+
+            rule theorem step_at_most(w: Width, x, y, z: BitVec(bits(w)), h: x <= z - y, b: y <= z): BitVec::unsigned_le_bit(y + x, z) == true { leb_true(_, _, step_high(bits(w), x, y, z, h, b)) }
+
+            rule theorem below_the_rest(w: Width, x, y, z: BitVec(bits(w)), h: x <= z, b: y <= z): BitVec::unsigned_lt_bit(x, z - y) == BitVec::unsigned_lt_bit(y, z - x) { same_yes(_, _, |l| leb_true(_, _, rest_below(bits(w), x, y, z, h, b, le_of_leb(_, _, l))), |l| leb_true(_, _, rest_below(bits(w), y, x, z, b, h, le_of_leb(_, _, l)))) }
+
+            rule theorem at_most_the_rest(w: Width, x, y, z: BitVec(bits(w)), h: x <= z, b: y <= z): BitVec::unsigned_le_bit(x, z - y) == BitVec::unsigned_le_bit(y, z - x) { same_yes(_, _, |l| leb_true(_, _, rest_at_most(bits(w), x, y, z, h, b, le_of_leb(_, _, l))), |l| leb_true(_, _, rest_at_most(bits(w), y, x, z, b, h, le_of_leb(_, _, l)))) }
 
             rule theorem signed_below(w: Width, x, y: BitVec(bits(w)), hx: x <= BitVec::all_ones() >> 1, hy: y <= BitVec::all_ones() >> 1): BitVec::signed_lt_bit(x, y) == BitVec::unsigned_lt_bit(x, y) {
                 match w generalizing (x, y, hx, hy) {

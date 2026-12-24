@@ -321,6 +321,7 @@ namespace Places {
             let N = |way: Way| turn_new(E(way), R, d, size, takes_turn(way), |_| true, |h| h, |n, _, _| flip(mapped(Bool::not, (cells_silent(k, j, xs, n)).fst)), |n| (cells_silent(k, j, xs, n)).snd);
             match way {
                 along => N(Way::along),
+                behind => N(Way::behind),
                 read => turn_taken(E(Way::read), N(Way::read), d, size, _, lend_right_(k, t, d, j, Way::read, G, size, low), Refl()),
                 write => turn_taken(E(Way::write), N(Way::write), d, size, _, lend_right_(k, t, d, j, Way::write, G, size, low), Refl())
             }
@@ -438,7 +439,7 @@ namespace Places {
             let free2: Name → Bool = |y| every(k, |j| Bool::or(not_in(f, r, j), free_from(S, Name::root(j), y)));
             let one: (j, n: Nat) → j < k → Here(row_at(v, n)) → free_from(S, Name::root(j), name(k, n)) == Bool::not(about(of_(j), n).up) = |j, n, low, l| chain(along(|x: Name| free_from(S, x, name(k, n)) == Bool::not(pair_of(v, j, n).up), root_(j, low), from_right(U.good, V.free, j, n, in_v(j, low), l)), mapped(Bool::not, flip(stored_up(k, j, near_of(row_at(v, j)), n, |p| along(|n: Nat| pair_of(v, j, n).up == true, p, ((U.good).self_(j, in_v(j, low))).up)))));
             let all: (n: Nat) → Here(row_at(v, n)) → free2(name(k, n)) == Bool::not(about(ys, n).up) = |n, l| chain(homes_every(k, js, not_in(f, r), |j| Bool::not(about(of_(j), n).up), |j| free_from(S, Name::root(j), name(k, n)), home, away, |j, low| one(j, n, low, l)), merged_up(of_, n, js));
-            let a_ = kind_all(t, js);
+            let a_ = seen_as(kind_in(row_at(t, up(k, r))), kind_all(t, js));
             let E = entered_right(k, v, use_of(a_), all_homes(|j| usable(row_at(v, j)), js), all_homes(mine_, js), a_, except(k, numbers(k, far), ys), joined(|j| from_of(row_at(v, j)), js), U.good);
             turn_taken(E, turn_new(E, V, d, chain(U.size, size), every(k, |j| Bool::or(not_in(f, r, j), may(f, kinds(k, t), S, Name::root(j)))), |y| Bool::or(shown(far, y), free2(y)), |yes| all_every(k, _)(|j, low| match told_bool(not_in(f, r, j)) {
                 Inl(out) => or_left_(_, _, out),
@@ -665,7 +666,7 @@ namespace Places {
                 filled(d, _) => turn_plain(k, t, T, d, G, R, fits.fst),
                 lend(d, j, way) => turn_lend(k, t, T, _, d, j, way, G, R, fits.fst, fits.snd),
                 same(d, r, _) => turn_below(k, t, T, d, r, _, Nil, G, R, fits.fst, fits.snd),
-                step(d, r, _, far) => turn_below(k, t, T, d, r, _, far, G, R, fits.fst, fits.snd),
+                step(d, r, _, _, far) => turn_below(k, t, T, d, r, _, far, G, R, fits.fst, fits.snd),
                 full(d, r) => {
                     let U = used_right(k, t, up(k, r), Use::read, G, fits.snd);
                     turn_plain(k, _, _, d, U.good, turn_use_reg(r, Use::read, G, fits.snd, R, kinds_right(k, t), _, weaker_self(_)), chain(U.size, fits.fst))

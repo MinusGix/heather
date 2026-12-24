@@ -2,6 +2,7 @@
 import std::core;
 import std::num;
 import std::word;
+import std::data::bitvec::rotate;
 import std::data::bitvec::core;
 import std::data::bitvec::nat;
 import std::data::bitvec::bits;
@@ -74,6 +75,100 @@ namespace Native {
         theorem less_low(n: Nat, x, c: BitVec(n), h: c <= x): (x - c).toNat() <= x.toNat() { by omega }
 
         theorem middle_low(n: Nat, x, y: BitVec(n), k: Nat, h: x < y): (x + ((y - x) >> k)).toNat() <= y.toNat() { by omega }
+
+        theorem mixed_xor(a, b, c: Bool): Bool::xor(Bool::and(a, b), Bool::and(Bool::not(a), c)) == Bool::xor(c, Bool::and(a, Bool::xor(b, c))) {
+            match a {
+                _ => match b {
+                    _ => match c {
+                        _ => Refl()
+                    }
+                }
+            }
+        }
+
+        theorem mixed_or(a, b, c: Bool): Bool::or(Bool::and(a, b), Bool::and(Bool::not(a), c)) == Bool::xor(c, Bool::and(a, Bool::xor(b, c))) {
+            match a {
+                _ => match b {
+                    _ => match c {
+                        _ => Refl()
+                    }
+                }
+            }
+        }
+
+        // The bits of `y` where `x` has a 1, and those of `z` elsewhere, with `|` or `⊕` for `both`.
+        theorem mixed_bits(n: Nat, both: BitVec(n) → BitVec(n) → BitVec(n), join: Bool → Bool → Bool, joined: (x, y: BitVec(n)) → (i: Nat) → BitVec::bit_at(both(x, y), i) == join(BitVec::bit_at(x, i), BitVec::bit_at(y, i)), each: (a, b, c: Bool) → join(Bool::and(a, b), Bool::and(Bool::not(a), c)) == Bool::xor(c, Bool::and(a, Bool::xor(b, c))), x, y, z: BitVec(n)): both(x & y, BitVec::complement(x) & z) == z ⊕ (x & (y ⊕ z)) {
+            BitVec::ext_bit_at(n, _, _, |i, low| {
+                let a = BitVec::bit_at(x, i);
+                let b = BitVec::bit_at(y, i);
+                let c = BitVec::bit_at(z, i);
+                let other = chain(BitVec::bit_at_band(n, BitVec::complement(x), z, i), mapped(|a: Bool| Bool::and(a, c), BitVec::bit_at_complement(n, x, i)(low)));
+                let left = chain(joined(x & y, BitVec::complement(x) & z, i), cong_args(join, BitVec::bit_at_band(n, x, y, i), other));
+                let inside = chain(BitVec::bit_at_band(n, x, y ⊕ z, i), mapped(Bool::and(a), BitVec::bit_at_bxor(n, y, z, i)));
+                let right = chain(BitVec::bit_at_bxor(n, z, x & (y ⊕ z), i), mapped(Bool::xor(c), inside));
+                chain(left, chain(each(a, b, c), flip(right)))
+            })
+        }
+
+        // Two counts that make up the width.
+        theorem rest_of_width(w: Width, k, m: BitVec(bits(w)), h: k.toNat() < bits(w), l: m.toNat() < bits(w), whole: k + m == BitVec::ofNat(bits(w))): m.toNat() == sub(bits(w), k.toNat()) {
+            match w generalizing (k, m, h, l, whole) {
+                _ => by omega
+            }
+        }
+
+        theorem past_width(n, k, m, i: Nat, whole: k + m == n, h: m <= i): n <= k + i { by omega }
+
+        theorem one_is_false(a, b: Bool, h: Or<b == false, a == false>): Bool::xor(a, b) == Bool::or(a, b) {
+            match h {
+                Inl(q) => J(|b: Bool, _: false == b| Bool::xor(a, b) == Bool::or(a, b), match a {
+                    _ => Refl()
+                }, flip(q)),
+                Inr(q) => J(|a: Bool, _: false == a| Bool::xor(a, b) == Bool::or(a, b), match b {
+                    _ => Refl()
+                }, flip(q))
+            }
+        }
+
+        // Each bit of the result comes from one of the two parts only, so `⊕` puts them together as
+        // `|` does.
+        theorem parts_apart(n: Nat, x: BitVec(n), k, m: Nat, whole: k + m == n): (x >> k) ⊕ (x << m) == (x >> k) | (x << m) {
+            BitVec::ext_bit_at(n, _, _, |i, low| {
+                let a = BitVec::bit_at(x >> k, i);
+                let one: Or<BitVec::bit_at(x << m, i) == false, a == false> = match lt_or_ge(i, m) {
+                    Inl(h) => Inl(BitVec::bit_at_shift_left_lt(n, x, m, i, low, h)),
+                    Inr(h) => Inr(chain(BitVec::bit_at_shift_right(n, x, k, i), BitVec::bit_at_ge(n, x, k + i, past_width(n, k, m, i, whole, h))))
+                };
+                chain(BitVec::bit_at_bxor(n, x >> k, x << m, i), chain(one_is_false(a, BitVec::bit_at(x << m, i), one), flip(BitVec::bit_at_bor(n, x >> k, x << m, i))))
+            })
+        }
+
+        theorem whole_width(w: Width, k, m: BitVec(bits(w)), h: k.toNat() < bits(w), l: m.toNat() < bits(w), whole: k + m == BitVec::ofNat(bits(w))): k.toNat() + m.toNat() == bits(w) {
+            match w generalizing (k, m, h, l, whole) {
+                _ => by omega
+            }
+        }
+
+        theorem rotates(w: Width, x, k, m: BitVec(bits(w)), h: k.toNat() < bits(w), l: m.toNat() < bits(w), whole: k + m == BitVec::ofNat(bits(w))): (x >> k.toNat()) | (x << m.toNat()) == BitVec::rotr(x, k.toNat()) { mapped(|m: Nat| (x >> k.toNat()) | (x << m), rest_of_width(w, k, m, h, l, whole)) }
+
+        // Steps that stop before they wrap.
+        theorem step_low(n: Nat, x, y, z: BitVec(n), h: x < z - y, b: y < z): Succ((y + x).toNat()) <= z.toNat() { by omega }
+
+        theorem step_high(n: Nat, x, y, z: BitVec(n), h: x <= z - y, b: y <= z): (y + x).toNat() <= z.toNat() { by omega }
+
+        theorem same_yes(a, b: Bool, f: a == true → b == true, g: b == true → a == true): a == b {
+            match a generalizing (f, g) {
+                true => flip(f(Refl())),
+                false => match b generalizing (f, g) {
+                    true => g(Refl()),
+                    false => Refl()
+                }
+            }
+        }
+
+        theorem rest_below(n: Nat, x, y, z: BitVec(n), h: x <= z, b: y <= z, l: x < z - y): Succ(y.toNat()) <= (z - x).toNat() { by omega }
+
+        theorem rest_at_most(n: Nat, x, y, z: BitVec(n), h: x <= z, b: y <= z, l: x <= z - y): y.toNat() <= (z - x).toNat() { by omega }
 
         // A word with one bit is one of these. The number of zeros below the bit is `k`.
         theorem one_bit_value(n: Nat, x: BitVec(n)): BitVec::count_ones(x) == 1 → BitVec::toNat(x) == pow(2, BitVec::trailing_zeros(x)) {

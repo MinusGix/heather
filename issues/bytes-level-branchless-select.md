@@ -16,8 +16,16 @@ fn step(i, v, x: u64) → u64 { (i << 1) + (if v < x { 1 } else { 0 }) }
 fn step_native → Native(step) { by read }
 ```
 
-This compiles today, but `if` always becomes a branch. The compiler has an operation `select` (`Op::select`, in `lib/native/op.hthr`),
-and the way down can turn it into `cmov`. Nothing in a source function leads there.
+**Built on 2026-12-24** ([how](../docs/native/compiler-design.md#a-choice-in-place-of-a-jump)): `step` is a comparison and `setb`. `if c { a } else { b }` becomes `cmov` where both sides are cheap and can't go wrong, and where the chosen word doesn't decide a later
+jump or from where a word is loaded. `Bool::select(c, a, b)` is always a choice.
+
+**What is left:**
+
+- **The search itself.** In `lower_bound` the chosen words steer, so it keeps its jump, and a choice would be [four times as fast](../bench/what-if/steers/lower_bound.s) for random keys. The compiler can't know that, and `omega` can't look into
+  `Bool::select`, so the loop can't be written that way. Question 305 is a mark on the test that means nothing.
+- **A load that is allowed in both cases** may also move out of its arm. Today none does.
+- **A hint to fetch memory early**, below.
+- **Finding out by itself** which test can't be guessed: [[optimizer-infers-from-a-processor-model]]. The mark is agreed since 2026-12-24.
 
 Measured with the old compiler, on a search in 4,096 entries (Eytzinger order), nanoseconds for a lookup:
 

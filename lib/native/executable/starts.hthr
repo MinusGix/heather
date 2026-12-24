@@ -184,26 +184,26 @@ namespace Elf {
         }, λ no => false_elim(not_same(_, may, no)), λ _ => can, λ no => false_elim(no(may)))
     }
 
-    theorem text_mapped({ features: List<Feature> }, d, t: Segment, stack: Range, p: Parted(d, t, stack), may: t.may = May::run, low: t.address + len(t.content) < pow(2, 47)): Mapped(rights_for(d, t, stack, features), memory_of(d, t), t) {
+    theorem text_mapped({ features: List<Feature> }, d, t: Segment, stack: Range, p: Parted(d, t, stack), may: t.may = May::run, offers: Native::Target::Offered(Native::Target::usual, features), low: t.address + len(t.content) < pow(2, 47)): Mapped(rights_for(d, t, stack, features), memory_of(d, t), t) {
         let own := rights_for(d, t, stack, features);
         have each: (i: Nat) → i < len(t.content) → item(t, BitVec::add(t.start, BitVec::ofNat(i))) = nth(t.content, i) := λ i small => item_at(t, i, size_low(_, _, _, _, p.t_low.size, p.t_low.low, small));
         Mapped::mk(λ a h => Inl(is_in_true(_, _, h)), λ i small => {
             let a := BitVec::add(t.start, BitVec::ofNat(i));
             have out: is_in(d.range, a) = false := not_in(d.range, a, λ h => p.d_t(a, h, Range::at(t.start, len(t.content), i, small)));
             chain(not_past(t.content)(i, small), map_eq(λ(o: Option<u8>) => Some(native::op::Native::or_zero(o)), _, _, flip(chain(map_eq(λ(b: Bool) => if b { item(d, a) } else { item(t, a) }, _, _, out), each(i, small)))))
-        }, λ _ => Loaded::mk(eq_subst_r(λ(a: Linear) => Rights::Holds(own, a, t.content), Linear::plus_zero(t.start), holds_from(own, t.start, t.content)(0, λ i below => chain(map_eq(λ(n: Nat) => item(t, BitVec::add(t.start, BitVec::ofNat(n))), _, _, Native::zero_first(i)), each(i, below)))), eq_subst_l(λ(n: Nat) => n + len(t.content) < pow(2, 47), p.t_low.start, low)), λ no => false_elim(not_same(_, no, may)), λ _ a h can => writes_out(features, d, t, stack, p, a, can, h))
+        }, λ _ => Loaded::mk(offers, eq_subst_r(λ(a: Linear) => Rights::Holds(own, a, t.content), Linear::plus_zero(t.start), holds_from(own, t.start, t.content)(0, λ i below => chain(map_eq(λ(n: Nat) => item(t, BitVec::add(t.start, BitVec::ofNat(n))), _, _, Native::zero_first(i)), each(i, below)))), eq_subst_l(λ(n: Nat) => n + len(t.content) < pow(2, 47), p.t_low.start, low)), λ no => false_elim(not_same(_, no, may)), λ _ a h can => writes_out(features, d, t, stack, p, a, can, h))
     }
 
     // What the first thread has. `v` says what is in the registers that nothing is assumed of.
     fn first_view(entry: Nat, d, t: Segment, top: Linear, v: View) → View { v with { rip = BitVec::ofNat(entry), gpr = v.gpr with { rsp = top }, mem = memory_of(d, t) } }
 
     // Every program of two such segments can be started like this, with the stack anywhere after them.
-    theorem two_started(features: List<Feature>, { file: List<u8> }, entry: Nat, d, t: Segment, reads: read_program(file) = Some(Program::mk(entry, [d, t])), d_may: d.may = May::write, t_may: t.may = May::run, low: Linear, room: Nat, order: InOrder(d, t, low, room), v: View): Started(file, room, rights_for(d, t, Range::mk(low, 8 * room), features), first_view(entry, d, t, BitVec::add(low, BitVec::ofNat(8 * room)), v)) {
+    theorem two_started(features: List<Feature>, offers: Native::Target::Offered(Native::Target::usual, features), { file: List<u8> }, entry: Nat, d, t: Segment, reads: read_program(file) = Some(Program::mk(entry, [d, t])), d_may: d.may = May::write, t_may: t.may = May::run, low: Linear, room: Nat, order: InOrder(d, t, low, room), v: View): Started(file, room, rights_for(d, t, Range::mk(low, 8 * room), features), first_view(entry, d, t, BitVec::add(low, BitVec::ofNat(8 * room)), v)) {
         let stack := Range::mk(low, 8 * room);
         let p := parted(d, t, low, room, order);
         Started::mk(Program::mk(entry, [d, t]), reads, rights_sound(d, t, stack, p), Refl(), λ s in_ => match in_ {
             Inl(same_) => eq_subst_l(Mapped(rights_for(d, t, stack, features), memory_of(d, t)), same_, data_mapped(d, t, stack, p, d_may)),
-            Inr(Inl(same_)) => eq_subst_l(Mapped(rights_for(d, t, stack, features), memory_of(d, t)), same_, text_mapped(d, t, stack, p, t_may, then_top(_, _, _, _, order.then, order.last))),
+            Inr(Inl(same_)) => eq_subst_l(Mapped(rights_for(d, t, stack, features), memory_of(d, t)), same_, text_mapped(d, t, stack, p, t_may, offers, then_top(_, _, _, _, order.then, order.last))),
             Inr(Inr(no)) => false_elim(no)
         }, low, Refl(), λ a h => or_true(_, _, is_in_true(_, _, h)), λ s in_ => match in_ {
             Inl(same_) => eq_subst_l(λ(s: Segment) => Range::Apart(stack, s.range), same_, p.stack_d),
@@ -223,12 +223,13 @@ namespace Elf {
     }
 
     // **The assumption can hold for every program that calls a function**, wherever the stack is after it, and
-    // whatever features of the processor it may use, such as system calls.
-    theorem can_be_started({ code: List<u8> }, { start: Nat }, { o: Native::Layout }, { g: Native::Routine }, { vs: Native::Vals(g.params) }, { file: List<u8> }, written: call_file(code, start, o, g, vs) = Some(file), low: Linear, room: Nat, after: text_at(data_of(g, vs)) + len(append(Native::bytes_of_lines(lines_for(start, g, vs)), code)) <= BitVec::toNat(low), below: BitVec::toNat(low) + 8 * room < pow(2, 47), v: View, features: List<Feature>): SomeStart(file, room, features) {
+    // whatever features of the processor it may use, such as system calls. It needs those of the
+    // target.
+    theorem can_be_started({ code: List<u8> }, { start: Nat }, { o: Native::Layout }, { g: Native::Routine }, { vs: Native::Vals(g.params) }, { file: List<u8> }, written: call_file(code, start, o, g, vs) = Some(file), low: Linear, room: Nat, after: text_at(data_of(g, vs)) + len(append(Native::bytes_of_lines(lines_for(start, g, vs)), code)) <= BitVec::toNat(low), below: BitVec::toNat(low) + 8 * room < pow(2, 47), v: View, features: List<Feature>, offers: Native::Target::Offered(Native::Target::usual, features)): SomeStart(file, room, features) {
         let data := data_of(g, vs);
         let d := Segment::mk(data_at, May::write, data);
         let t := Segment::mk(text_at(data), May::run, append(Native::bytes_of_lines(lines_for(start, g, vs)), code));
         have order: InOrder(d, t, low, room) := InOrder::mk(text_after(0x40_0000, 0x1_0000_0000, before_segments(2), len(data), le_of_leb(0x40_0000, 0x1_0000_0000, Refl())), after, below);
-        SomeStart::mk(rights_for(d, t, Range::mk(low, 8 * room), features), Refl(), _, two_started(features, text_at(data), d, t, (is_written(code, o, g, vs, start, file, written)).reads, Refl(), Refl(), low, room, order, v))
+        SomeStart::mk(rights_for(d, t, Range::mk(low, 8 * room), features), Refl(), _, two_started(features, offers, text_at(data), d, t, (is_written(code, o, g, vs, start, file, written)).reads, Refl(), Refl(), low, room, order, v))
     }
 }

@@ -1,18 +1,18 @@
 # quicksort: recursion, and a partition
 
-2026-12-24 09:24 UTC, commit 1297548e1  
+2026-12-24 11:13 UTC, commit 50e2567f4  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-One loop for the buffer and the place. Two of its three tests, `lo <= i` and `i <= j`, are always true and only there for the proof. **This was written for older machine code.**
+One loop for the buffer and the place. Two of its three tests, `lo <= i` and `i <= j`, are always true and only there for the proof.
 
 Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 171.06 (191.55) | 146.34 (149.36) | 148.65 (150.62) | 137.57 (149.56) |
-| 131,072 | 243.94 (312.56) | 220.79 (221.99) | 215.33 (216.56) | 200.42 (201.84) |
-| 1,048,576 | 283.46 (313.49) | 260.17 (261.99) | 250.78 (253.98) | 235.33 (237.10) |
+| 4,096 | 171.42 (190.81) | 148.75 (162.54) | 148.05 (172.58) | 137.98 (138.27) |
+| 131,072 | 242.12 (244.51) | 219.67 (257.23) | 215.13 (265.33) | 199.07 (204.77) |
+| 1,048,576 | 272.80 (287.61) | 260.59 (309.70) | 252.15 (256.48) | 238.56 (258.02) |
 | instructions | 160.26 | 89.41 | 90.86 | 94.60 |
 | bytes of code | 637 | 10 | 134 | 5 |
 
@@ -312,4 +312,4 @@ a call starts here:
           nop DWORD PTR [rax]
 ```
 
-`code` in bench/programs.toml is `88de986e8161dd93` for this machine code.
+`instructions` in bench/programs.toml is 160.26 for this machine code.

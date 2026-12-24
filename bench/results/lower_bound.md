@@ -1,18 +1,18 @@
 # lower_bound: branches that nobody can predict
 
-2026-12-24 09:24 UTC, commit 1297548e1  
+2026-12-24 11:13 UTC, commit 50e2567f4  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-One loop with one load and one division by 2, which is a shift. It has a test more than gcc's: the source asks in each round whether `hi <= n`, and nothing says yet that this holds in every round. **This was written for older machine code.**
+The same steps as gcc's, and the test `hi <= n` of the source is gone, since the optimizer finds that it holds in every round. Both jump on the comparison, and nobody can predict that. [By hand, without this jump](../what-if/steers/lower_bound.s), a search in the first cache takes 50 cycles, but in other programs such a choice makes it slower. The compiler can't see which it is.
 
 Cycles for one search: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 199.11 (200.00) | 212.31 (212.89) | 212.40 (214.03) | 204.83 (207.00) |
-| 131,072 | 323.74 (347.78) | 356.09 (359.59) | 356.50 (358.07) | 355.18 (363.28) |
-| 4,194,304 | 1000.39 (1384.66) | 1138.91 (1218.05) | 1129.06 (1212.72) | 1119.71 (1183.29) |
+| 4,096 | 198.59 (200.33) | 205.98 (213.23) | 210.23 (212.92) | 201.47 (207.25) |
+| 131,072 | 341.92 (342.80) | 352.56 (359.10) | 346.91 (359.45) | 337.51 (361.79) |
+| 4,194,304 | 1027.83 (1074.28) | 1102.40 (1158.75) | 1073.70 (1136.02) | 1138.42 (1149.53) |
 | instructions | 125.91 | 100.91 | 100.91 | 120.91 |
 | bytes of code | 91 | 46 | 46 | 72 |
 
@@ -95,4 +95,4 @@ a call starts here:
           nop DWORD PTR [rax+rax*1+0x0]
 ```
 
-`code` in bench/programs.toml is `890df2a50dcf034e` for this machine code.
+`instructions` in bench/programs.toml is 125.91 for this machine code.

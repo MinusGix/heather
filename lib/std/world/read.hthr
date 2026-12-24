@@ -13,7 +13,7 @@ import self::error;
 import self::write;
 import std::tactic::ground;
 
-class Read<R> extends Operator::Source<R, Text> {}
+class Read<R: Type> extends Operator::Source<R, Text> {}
 
 // All that will come. Only proofs look at it.
 fn contents<R: Read>(from: R) → Text { joined(coming(from)) }
