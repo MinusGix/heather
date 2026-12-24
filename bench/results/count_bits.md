@@ -1,7 +1,7 @@
 # count_bits: an instruction that not every processor has
 
-2026-12-24 02:13 UTC, commit c6a199d86  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 04:50 UTC, commit 23cbfd8b1  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 The loop is there twice, and each counts with masks and a multiplication. gcc does the same once, since not every processor has `popcnt`. With that instruction it would take 1.2 cycles for a word.
@@ -10,9 +10,9 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 2,048 | 8.09 (8.31) | 4.69 (4.70) | 0.27 (0.30) | 2.04 (2.13) |
-| 65,536 | 7.90 (8.40) | 4.39 (4.67) | 0.28 (0.33) | 2.09 (2.36) |
-| 2,097,152 | 8.46 (9.00) | 5.45 (5.75) | 0.79 (0.88) | 2.09 (2.30) |
+| 2,048 | 8.62 (8.87) | 4.58 (5.02) | 0.29 (0.30) | 2.16 (2.23) |
+| 65,536 | 8.58 (15.17) | 4.53 (8.07) | 0.28 (0.28) | 2.18 (2.33) |
+| 2,097,152 | 32.33 (37.09) | 15.26 (19.15) | 1.01 (1.15) | 5.33 (9.60) |
 | instructions | 56.04 | 28.05 | 1.34 | 8.83 |
 | bytes of code | 292 | 74 | 193 | 386 |
 
@@ -89,7 +89,7 @@ L1:                                                 ·  push rbx
     1.00  shr r8,1                           L1:
     1.00  movabs r9,0x5555555555555555           1.00  mov rdi,QWORD PTR [rbx]
     1.00  and r8,r9                              1.00  add rbx,0x8
-    1.00  sub rax,r8                             1.00  call 402130 <__popcountdi2>
+    1.00  sub rax,r8                             1.00  call <__popcountdi2>
     1.00  mov r8,rax                             1.00  cdqe
     1.00  shr r8,0x2                             1.00  add rbp,rax
     1.00  movabs r9,0x3333333333333333           1.00  cmp r12,rbx
