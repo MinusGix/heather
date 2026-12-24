@@ -6,6 +6,7 @@
 // multisets, sets and maps.
 import self::list;
 export import std::algebra::ring::naturals;
+import std::core::loop;
 import std::core::perm;
 
 fn List::sum<A, B: AddCommMonoid>(xs: List<A>, f: A → B) → B {
@@ -16,11 +17,11 @@ fn List::sum<A, B: AddCommMonoid>(xs: List<A>, f: A → B) → B {
 }
 
 namespace List<A, B: AddCommMonoid> {
-    theorem sum_append(xs, ys: List<A>, f: A → B): append(xs, ys).sum(f) ≈ xs.sum(f) + ys.sum(f) {
+    theorem sum_append(xs, ys: List<A>, f: A → B): (xs ++ ys).sum(f) ≈ xs.sum(f) + ys.sum(f) {
         match xs {
             Nil => B.symm(B.zero_add(_)),
             Cons(x, t) with (ih) => calc {
-                f(x) + append(t, ys).sum(f) ≈ f(x) + (t.sum(f) + ys.sum(f)) := B.add_congr(B.refl(_), ih),
+                f(x) + (t ++ ys).sum(f) ≈ f(x) + (t.sum(f) + ys.sum(f)) := B.add_congr(B.refl(_), ih),
                 ≈ (f(x) + t.sum(f)) + ys.sum(f) := B.symm(B.add_assoc(_, _, _)),
             }
         }
@@ -133,7 +134,7 @@ namespace List<A> {
             },
             Cons(_, t) with (ih) => {
                 have step: (∀ k: ℕ, n + k * n = Succ(k) * n) := λ k => by ring;
-                have both: n + t.sum(λ _ => n) = Succ(len(t)) * n := trans(_, _, _, by rw(ih), step(len(t)));
+                have both: n + t.sum(λ _ => n) = Succ(len(t)) * n := chain(by rw(ih), step(len(t)));
                 both
             }
         }

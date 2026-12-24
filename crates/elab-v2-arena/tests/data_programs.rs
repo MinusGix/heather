@@ -423,7 +423,8 @@ fn connectives_join_propositions() {
         fn there(P, Q: Sort, h: P ↔ Q, p: P) -> Q {{ h.mp(p) }}
         fn weaker(P, Q, R: Sort, h: P ∨ Q ↔ R) -> Iff<Or<P, Q>, R> {{ h }}"));
     accept(&format!("{LOGIC}inductive Bool {{ false, true }} fn f(a, b: Bool) -> Sort {{ a = b ∧ b = a }}"));
-    refuse(&format!("{LOGIC}inductive Bool {{ false, true }} fn f(a, b: Bool) -> Sort {{ a ∧ b }}"), "joins propositions");
+    accept(&format!("{LOGIC}inductive Bool {{ false, true }} fn f(a, b: Bool) -> Sort {{ a ∧ b }} fn g(a: Bool, h: f(a, a)) -> a = true {{ h.left }}"));
+    refuse(&format!("{LOGIC}fn f(a, b: Nat) -> Sort {{ a ∧ b }}"), "joins propositions");
     refuse("fn f(P, Q: Sort) -> Sort { P ∧ Q }", "needs `And`");
 }
 
@@ -700,7 +701,7 @@ fn iff_is_a_pair_of_implications() {
     accept("fn Same(a: Nat) -> Sort { a == 1 ↔ 1 == a }
         fn there(a: Nat, h: Same(a), x: a == 1) -> 1 == a { h.fst(x) }
         fn back(a: Nat, h: Same(a), x: 1 == a) -> a == 1 { h.snd(x) }");
-    refuse("fn there(a: Nat, h: a == 1 ↔ 1 == a, x: 1 == a) -> a == 1 { h.fst(x) }", "type mismatch");
+    refuse("fn there(a: Nat, h: a == 1 ↔ 2 == a, x: 2 == a) -> a == 1 { h.fst(x) }", "type mismatch");
 }
 
 #[test]

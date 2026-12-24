@@ -12,6 +12,7 @@
 // `count_add`, `count_sub` and the others.
 export import self::sorted;
 import std::core::condition;
+import std::core::loop;
 import std::num::operators;
 import std::tactic::ground;
 

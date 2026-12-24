@@ -42,6 +42,7 @@ replaces the products of series in the previous library.
   theorem log::deriv: HasDeriv(λ x => log(x), λ x => 1 / x, on = λ x => 0 < x)
   ```
 
+  What the elaborator needs for this is in [[functions-on-a-domain]].
   `positivity` finds the proofs of `0 < x`, as it does in `log(x)`. The rules for sums, products and compositions are then proved once. An interval
   is worth a short way to write it, such as `on = Interval(a, b)`.
 - The older `lib/std/analysis/real/{exp,log,log_law}.hthr` prove a part of this for `exp_series`

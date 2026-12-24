@@ -12,9 +12,9 @@ fn walk → Graph<ℕ> {
     Graph::of(FinSet::of([0, 1, 2, 3]), λ a b => edges.has((a, b)))
 }
 
-theorem there: Reaches(walk, 0, 3) { (walk.has_reach(0, 3)).mp(Refl()) }
+theorem there: Reaches(walk, 0, 3) { walk.has_reach(0, 3).mp(Refl()) }
 
-theorem not_back: ¬Reaches(walk, 3, 0) { λ way => impossible_ft((walk.has_reach(3, 0)).mpr(way)) }
+theorem not_back: ¬Reaches(walk, 3, 0) { λ way => impossible_ft(walk.has_reach(3, 0).mpr(way)) }
 
 theorem around: walk.loop(0, 1) = FinSet::of([1, 2]) { Refl() }
 ```
@@ -76,8 +76,8 @@ head, and `g.loop(s, h)` doesn't see them. `g.component(a)` does. `Graph::nested
 
 - **Dijkstra's algorithm** finds distances and not the paths. It asks for `g.next(a)`, which looks at every node of the graph, where a list of edges for
   each node would be read at once.
-- **Kruskal's algorithm** asks for the labels of both ends of each edge, and a label is found by going through all chosen edges. A union-find answers the same question in a few steps.
-  `way_iff` says that its answers agree with the labels, so it could stand in for them.
+- **Kruskal's algorithm** asks for the labels of both ends of each edge, and a label is found by going through all chosen edges. With a union-find it takes a few steps for each edge, and
+  [std::cost::kruskal](../cost/kruskal.hthr) proves that it finds the same edges, for nodes that are numbers. [Machine code](../../../issues/spanning-forest-as-machine-code.md) is one step more.
 
 These algorithms are written to be proved. `reach` looks at every pair of nodes in each step, and `search` keeps what it has seen in a list. A fast one,
 with bit sets and arrays, is right if it gives the same result.

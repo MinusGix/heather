@@ -104,6 +104,7 @@ namespace Native {
                 word(_) => (),
                 ref(s) => small_ref(Bool::or(r, s), v)
             },
+            named(r, _) => small_ref(r, v),
             into(r, _) => small_ref(r, v),
             out_of(r, _) => small_ref(r, v),
             _ => ()

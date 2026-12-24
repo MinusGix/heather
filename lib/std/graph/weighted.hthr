@@ -23,7 +23,7 @@ fn Costs<V: Compare>(g: Weighted<V>, a, b: V, d: ℕ) → Sort { ∃ via: List<V
 // And none costs less.
 fn Distance<V: Compare>(g: Weighted<V>, a, b: V, d: ℕ) → Sort { Costs(g, a, b, d) ∧ (∀ c: ℕ, Costs(g, a, b, c) → d <= c) }
 
-theorem Weighted::cost_append<V: Compare>(g: Weighted<V>, a, b: V, xs, ys: List<V>): Path(g.graph, a, xs, b) → g.cost(a, append(xs, ys)) = g.cost(a, xs) + g.cost(b, ys) {
+theorem Weighted::cost_append<V: Compare>(g: Weighted<V>, a, b: V, xs, ys: List<V>): Path(g.graph, a, xs, b) → g.cost(a, xs ++ ys) = g.cost(a, xs) + g.cost(b, ys) {
     match xs generalizing (a) {
         Nil => λ p => by ground(Weighted::cost, append, p),
         Cons(x, _) with (ih) => λ p => by ground(Weighted::cost, append, ih(x, p.right))
@@ -38,7 +38,7 @@ namespace Costs<V: Compare> {
     theorem trans({ g: Weighted<V> }, { a, b, c: V }, { d, e: ℕ }, h: Costs(g, a, b, d), k: Costs(g, b, c, e)): Costs(g, a, c, d + e) {
         let ⟨xs, p, first⟩ := h;
         let ⟨ys, q, second⟩ := k;
-        ⟨append(xs, ys), Path::join(g.graph, a, b, c, xs, ys, p, q), by rw(g.cost_append(a, b, xs, ys, p), first, second)⟩
+        ⟨xs ++ ys, Path::join(g.graph, a, b, c, xs, ys, p, q), by rw(g.cost_append(a, b, xs, ys, p), first, second)⟩
     }
 }
 

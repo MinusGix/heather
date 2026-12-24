@@ -2,6 +2,7 @@
 // `put` changes it and keeps the keys in order. Finite maps are such lists.
 export import self::distinct;
 import std::core::condition;
+import std::core::loop;
 import std::tactic::ground;
 
 // The first of the two that is there.
@@ -34,7 +35,7 @@ theorem Option::of_map<A, B>({ o: Option<A> }, { f: A → B }, { b: B }, h: o.ma
 theorem Option::of_map_none<A, B>({ o: Option<A> }, { f: A → B }, h: o.map(f) = None): o = None {
     match o generalizing (h) {
         None => Refl(),
-        Some(a) => Option::none_ne_some(f(a), sym(_, _, h), _),
+        Some(a) => Option::none_ne_some(f(a), flip(h), _),
     }
 }
 
@@ -83,7 +84,7 @@ namespace List<K: Compare, V> {
         }
     }
 
-    theorem lookup_append(xs, ys: List<Pair<K, V>>, a: K): append(xs, ys).lookup(a) = xs.lookup(a).or(ys.lookup(a)) {
+    theorem lookup_append(xs, ys: List<Pair<K, V>>, a: K): (xs ++ ys).lookup(a) = xs.lookup(a).or(ys.lookup(a)) {
         match xs {
             Nil => Refl(),
             Cons(e, t) with (ih) => by ground(ih)
@@ -161,7 +162,7 @@ namespace List<K: Compare, V> {
     }
 }
 
-theorem List::lookup_tabulate<K: Compare, V>(xs: List<K>, f: K → V, a: K): (map(xs, λ k => (k, f(k)))).lookup(a) = (if xs.has(a) { Some(f(a)) } else { None }) {
+theorem List::lookup_tabulate<K: Compare, V>(xs: List<K>, f: K → V, a: K): map(xs, λ k => (k, f(k))).lookup(a) = (if xs.has(a) { Some(f(a)) } else { None }) {
     match xs {
         Nil => Refl(),
         Cons(x, t) with (ih) => if same: a = x {

@@ -4,22 +4,23 @@
 export import self::product;
 export import self::sum;
 import std::core::condition;
+import std::core::loop;
 import std::tactic::ground;
 
 // Sets and maps compute.
 theorem small_set: FinSet::of([3, 1, 2, 3]) | FinSet::of([5, 1]) = FinSet::of([1, 2, 3, 5]) { Refl() }
 
-theorem small_map: (FinMap::of([(1, true), (2, false)])).insert(2, true).get(2) = Some(true) { Refl() }
+theorem small_map: FinMap::of([(1, true), (2, false)]).insert(2, true).get(2) = Some(true) { Refl() }
 
 // A sort gives a list in order with the same multiset.
 fn Sorts<A: Compare>(f: List<A> → List<A>) → Sort { ∀ xs: List<A>, Sorted(f(xs)) ∧ Multiset::of(f(xs)) = Multiset::of(xs) }
 
-theorem insertion_sort_sorts<A: Compare>: Sorts(List::sort<A>) { λ xs => ⟨List::sorted_sort(xs), sym(_, _, Multiset::of_perm(List::perm_sort(xs)))⟩ }
+theorem insertion_sort_sorts<A: Compare>: Sorts(List::sort<A>) { λ xs => ⟨List::sorted_sort(xs), flip(Multiset::of_perm(List::perm_sort(xs)))⟩ }
 
 // So there is only one, whatever the program.
 theorem sort_is_unique<A: Compare>({ f: List<A> → List<A> }, h: Sorts(f), xs: List<A>): f(xs) = xs.sort() {
     let ⟨sorted, same⟩ := h(xs);
-    sym(_, _, List::sort_unique((Multiset::of_eq_iff_perm(xs, f(xs))).mp(sym(_, _, same)), sorted))
+    flip(List::sort_unique(Multiset::of_eq_iff_perm(xs, f(xs)).mp(flip(same)), sorted))
 }
 
 // A heap: each element is at most the ones below it.
@@ -203,7 +204,7 @@ namespace Tree<K: Compare, V> {
                 let both := l.map().merge(r.map());
                 if same: a = k {
                     rw(-same);
-                    sym(_, _, FinMap::insert_insert(both, a, v, w))
+                    flip(FinMap::insert_insert(both, a, v, w))
                 } else {
                     if le: a <= k {
                         calc {
@@ -241,7 +242,7 @@ namespace Tree<K: Compare, V> {
                                 same(K.eq_of_le(le, up))
                             };
                             rw(map_insert(l, a, w, in_left), FinMap::get_insert(l.map(), a, w, b));
-                            trans(_, _, _, Condition::skipped(other), below(b, up))
+                            chain(Condition::skipped(other), below(b, up))
                         }, above, left(in_left), in_right⟩
                     } else {
                         ⟨below, λ b down => {
@@ -250,7 +251,7 @@ namespace Tree<K: Compare, V> {
                                 le(down)
                             };
                             rw(map_insert(r, a, w, in_right), FinMap::get_insert(r.map(), a, w, b));
-                            trans(_, _, _, Condition::skipped(other), above(b, down))
+                            chain(Condition::skipped(other), above(b, down))
                         }, in_left, right(in_right)⟩
                     }
                 }
@@ -258,3 +259,8 @@ namespace Tree<K: Compare, V> {
         }
     }
 }
+
+// `if x < y` works for whatever can be compared, such as pairs: the first number decides, and then the second.
+fn smaller<A: Compare>(x, y: A) → A { if x < y { x } else { y } }
+
+theorem smaller_pair: smaller((2, 5), (2, 3)) = (2, 3) { Refl() }

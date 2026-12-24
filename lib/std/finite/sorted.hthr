@@ -24,7 +24,7 @@ namespace List<A: Compare> {
 
     theorem count_self(x: A, t: List<A>): [x, ..t].count(x) = 1 + t.count(x) { by ground(A.eq_bit(x, x)) }
 
-    theorem count_append(xs, ys: List<A>, a: A): append(xs, ys).count(a) = xs.count(a) + ys.count(a) {
+    theorem count_append(xs, ys: List<A>, a: A): (xs ++ ys).count(a) = xs.count(a) + ys.count(a) {
         match xs {
             Nil => Refl(),
             Cons(x, t) with (ih) => by ground(ih)
@@ -104,8 +104,8 @@ namespace Sorted<A: Compare> {
             (Nil, Cons(y, t)) => λ _ _ same => by ground(same(y), List::count_self(y, t)),
             (Cons(x, s), Nil) => λ _ _ same => by ground(same(x), List::count_self(x, s)),
             (Cons(x, s), Cons(y, t)) => λ hx hy same => {
-                have x_in: Mem(x, [y, ..t]) := (List::mem_iff_count([y, ..t], x)).mpr(by ground(same(x), List::count_self(x, s)));
-                have y_in: Mem(y, [x, ..s]) := (List::mem_iff_count([x, ..s], y)).mpr(by ground(same(y), List::count_self(y, t)));
+                have x_in: Mem(x, [y, ..t]) := List::mem_iff_count([y, ..t], x).mpr(by ground(same(x), List::count_self(x, s)));
+                have y_in: Mem(y, [x, ..s]) := List::mem_iff_count([x, ..s], y).mpr(by ground(same(y), List::count_self(y, t)));
                 have e: x = y := A.eq_of_le(head_le(hx, y_in), head_le(hy, x_in));
                 rw(e) in same;
                 rw(e, unique(s, t, hx.snd, hy.snd, λ a => by ground(same(a))));
@@ -239,7 +239,7 @@ namespace List<A: Compare> {
             (Nil, Nil) => Inl(Refl()),
             (Nil, Cons(y, t)) => Inr(λ e => by ground()),
             (Cons(x, s), Nil) => Inr(λ e => by ground()),
-            (Cons(x, s), Cons(y, t)) => match ((A.eq_decide(x, y)).dec, eq_dec(s, t)) {
+            (Cons(x, s), Cons(y, t)) => match (A.eq_decide(x, y).dec, eq_dec(s, t)) {
                 (Inl(e), Inl(h)) => Inl(by rw(e, h)),
                 (Inr(no), _) => Inr(λ h => by ground()),
                 (_, Inr(no)) => Inr(λ h => by ground()),

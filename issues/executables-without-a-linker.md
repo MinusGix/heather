@@ -22,7 +22,7 @@ proved from that list (`Started::of`). So there is one assumption for both.
 2. The command. `heather build` knows how to ask the compiler and to check the proof (`crates/k1-cli/src/build/native.rs`). For a program the question ends with `Standalone::ok` and `elf`, and the proof with `on_machine`. `heather build main.hthr` could write it whenever the file has a `main`
    and nothing is exported.
 3. The exit status. `Standalone` always ends with 0, and `fn main → u8 { 42 }` should end with 42. The routine then returns a word beside what it was lent (`main_routine`), and `end_code` takes it.
-4. The arguments of the command line, `args: List<Text>`. `Linux::Begins` says where they are, and `cat` reads them with code written by hand (`lib/x86/Thread/Programs/Cat` on `claude/outside-world`).
+4. The arguments of the command line, `args: List<Text>`. `Linux::Begins` says where they are, and `cat` reads them with code written by hand (`lib/x86/Thread/Programs/Cat`).
 5. Tables of constants are in the segment that may be run. They could have one that may only be read. The format already describes it.
 
 The first and the second make a program that one can use, and the second can begin as soon as `Standalone` is on master.
