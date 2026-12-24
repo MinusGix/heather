@@ -1,3 +1,4 @@
+export import self::crypto::aes;
 export import self::crypto::sha2;
 export import self::crypto::sha2_lanes;
 export import self::crypto::sha2_stream;
