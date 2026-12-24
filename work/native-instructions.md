@@ -12,7 +12,7 @@ The compiler can use any instruction that makes ordinary code fast, and a proof 
 - 13,396 cases from real processors agree with the model, and none differs.
 - AES and GCM are in `lib/std/crypto` as the standards write them, with their examples, and decrypting gives the message back for every key. They say what the result is, and take a time that depends on the key, so they aren't for real use.
 - A plain loop with `for` equals one that takes `n` places in a round and counts with a `u64`. Heather finds the operation and what is added in the loop, for sums, products, counts of bits, `⊕`, `|` and the largest one, and says for a hash that there is no such law. Loops that write have the same, without a law, and so has a search with `while i < n && xs[i] != c`. All of them follow from one theorem (`lib/std/data/lanes/rounds.hthr`), which also covers two totals in one loop, a copy that adds up, and a copy that stops at a byte.
-- The full test passed on 24 December at bf35d648, with `master` 2671eb1b merged in: 1,181 passed, 0 failed, 17 ignored, 117 of 117 test programs. That commit is merged into `claude/next`. `lib/native` of the machine-code branch, as it was that day, checks over the new `lib/x86` without a change.
+- The full test passed on 24 December at 005ddb67, with `master` db6b9db4 merged in: 1,186 passed, 0 failed, 17 ignored, 118 of 118 test programs. That commit has the second row of registers in the compiler's proofs, and no instruction that uses it. The 29 programs of `scripts/race` that compile have the same code as before, byte for byte.
 
 ## Remaining
 - No locked forms, AVX-512, x87, FS or GS. [[x86-view-more-instructions]] has the list.
