@@ -232,8 +232,8 @@ heather build lib/native/owning/examples/squares_in_memory.hthr --root lib --exp
 | **the reader** | **1.** `Slots<u64, n>` is a value of type `Ty::owning(block)`, and that is its `slots`. `Slots::new` is `take_block`, `s[i] := x` is `write_block`, and `s.get(i, _)` is `read_block`. Its types are fixed in `tactics/read.rs`, so no `register native` can add one | then `by read` makes what I wrote by hand in `squares.hthr` |
 | | **2.** The function with a `Vec` becomes the one with a block by [the rule](#one-program-all-the-way), before it is read | nobody writes blocks |
 | | **3.** `heather build` compiles `memory_parts(…)` in place of its own list of routines, if one of them has a block. [What it has to write](#one-theorem-for-a-whole-program) | then no function needs a text of its own |
-| **the start of a program** | **4.** `Standalone::Does` asks for one result, whatever is in the room at first. A program with a heap does one of two things, and which one can depend on the room. It is enough to ask it for a room of zeros: the file says that there are zeros (`only_zeros`), so `main_works` can know it. Then `main` is what the code does with that room | otherwise a program that can run out has no `main` that one could name |
-| | **5.** `out of memory` and status 71: done here, in the start that comes with `memory_parts`. What is left is that `main` is lent the errors, as for a `main` that returns a `Result`, and gives a `u8` | the start writes to them if there is no room left |
+| **the start of a program** | **4.** *Done.* `Filled` says that the room is zeros (`m.zeros`), and `Standalone::Does` is only asked about that. So `main` is what the code does with a room of zeros | [`pass.hthr`](../../lib/native/examples/pass.hthr) shows how a proof uses it, with its page: `along(…, m.zeros, …)` |
+| | **5.** *Done.* `errors.out_of_memory()` writes the line and gives the status 71. `AllOrOutOfMemory(main, ran)` is the promise: the program does what `main` says, or it has written a beginning of it, then `out of memory`, and the status is 71 | [`ends.hthr`](../../lib/std/memory/examples/primes/ends.hthr) proves it for the primes with a heap that asks Linux. Your last function calls it on the way "ran out" |
 
 ### One theorem for a whole program
 
@@ -368,7 +368,7 @@ That was my first proposal: a type for lists that grow, with `push` as an operat
 | **Memory** | `RawVec` with `push`, `get` and `grow` as a loop, the theorems `push_fits` and `get_items` for it, and the heap that asks Linux, with its contract. Done: the contract, the heap in the source, and its theorems for many vectors at a time |
 | **Ownership** (this session) | the type and the operations of the block, step 3 with its theorem, what is refused |
 | **Optimizer** | nothing for the first program. For lanes over `part`: that a buffer made before a loop stays outside of it |
-| **Machine code** | nothing for the first program, and no objection. [Which form of the code is fast](compiler-design.md#what-blocks-will-need): `push` in place and only `grow` as a routine, `part` before a loop that reads, one heap in the whole program. **Please say early** if the heap has to get longer while the program runs, or if a `Vec<u8>` lies in a heap of words. Neither works today |
+| **Machine code** | nothing for the first program, and no objection. [Which form of the code is fast](compiler-design.md#what-blocks-will-need): `push` in place and only `grow` as a routine, `part` before a loop that reads, one heap in the whole program. For the memory that asks Linux I propose two operations for one word in place, so that `v[i]` is no call. **Please say early** if a `Vec<u8>` lies in a heap of words, which doesn't work yet |
 
 ## The order
 

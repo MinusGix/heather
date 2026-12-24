@@ -1,0 +1,99 @@
+// How a compiled program says a number, and what went wrong.
+//
+// Nothing here collects a text in memory first: a number goes out digit by digit. So a program without memory of its own can say
+// it too. What arrives is the same as with `show`.
+import self::error;
+import self::linux;
+import self::output;
+import self::text;
+import std::core::result;
+import std::text::decimal;
+import std::text::show;
+import std::num;
+import std::word;
+
+namespace File {
+    // The digit of `n` at `place`, which is 1, 10, 100 and so on. Zeros in front are left out, and after a trouble nothing is sent.
+    fn send_digit<F: Send>(file: &mut F, n, place: u64, trouble: Option<Error>) → Option<Error> {
+        match trouble {
+            Some(_) => trouble,
+            None => if place <= n || place = 1 { send_all(&mut file, take(drop(b"0123456789", (n / place % 10).toNat()), 1)) } else { None },
+        }
+    }
+
+    // All of `n`, as `show` writes it.
+    fn send_number<F: Send>(file: &mut F, n: u64) → Option<Error> {
+        let mut place: u64 := 10_000_000_000_000_000_000;
+        let mut trouble: Option<Error> := None;
+        while place != 0 {
+            trouble := send_digit(&mut file, n, place, trouble);
+            place := place / 10;
+        }
+        trouble
+    }
+
+    // The words for an error, or none if it is told with its number (`Error::told`).
+    fn words(number: u64) → Text {
+        if number = 0 { b"impossible answer" } else if number = 2 { b"no such file" } else if number = 13 { b"permission denied" } else if number = 17 { b"exists already" } else if number = 21 { b"is a directory" } else if number = 28 { b"no space left" } else { b"" }
+    }
+
+    // One line that says what went wrong.
+    fn send_error<F: Send>(file: &mut F, why: Error) → Option<Error> {
+        let words := words(why.number);
+        if words = b"" {
+            match send_all(&mut file, b"error ") {
+                Some(trouble) => Some(trouble),
+                None => match send_number(&mut file, why.number) {
+                    Some(trouble) => Some(trouble),
+                    None => send_all(&mut file, b"\n"),
+                },
+            }
+        } else {
+            match send_all(&mut file, words) {
+                Some(trouble) => Some(trouble),
+                None => send_all(&mut file, b"\n"),
+            }
+        }
+    }
+}
+
+// The exit status of a `main` that may fail. If `errors` can't be written either, there is nobody left to tell.
+fn Errors::status(self: &mut Errors, answer: Result<u8, Error>) → u8 {
+    match answer {
+        Ok(status) => status,
+        Err(why) => {
+            let _ := File::send_error(&mut self, why);
+            1
+        },
+    }
+}
+
+// The same for one that has no status of its own.
+fn Errors::status_of(self: &mut Errors, answer: Result<Unit, Error>) → u8 {
+    match answer {
+        Ok(_) => 0,
+        Err(why) => {
+            let _ := File::send_error(&mut self, why);
+            1
+        },
+    }
+}
+
+// # A program with a heap
+// If there is no more memory, it ends with this line and this status.
+fn Errors::out_of_memory(self: &mut Errors) → u8 {
+    let _ := File::send_all(&mut self, b"out of memory\n");
+    71
+}
+
+// `some` was asked for a beginning of what `all` was asked for.
+fn Thing::Begins(some, all: Thing) → Sort { ∃ rest: List<Linux::Request>, all.asked = some.asked ++ rest }
+
+// **What a program with a heap promises.** `main` is what the source says, as if memory had no end: the exit status, and the
+// output and the errors afterwards. `ran` is what the program does.
+//
+// Either that is the same. Or it has written a beginning of it, then `out of memory` on the errors, and the status is 71.
+fn AllOrOutOfMemory(main, ran: Pair<u8, Pair<Output, Errors>>) → Sort {
+    ran = main ∨ ∃ out: Output, ∃ errors: Errors,
+        Thing::Begins(out.thing, main.snd.fst.thing) ∧ Thing::Begins(errors.thing, main.snd.snd.thing) ∧ ran = (71, (out, (Errors::out_of_memory(errors)).snd))
+}

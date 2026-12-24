@@ -1,6 +1,7 @@
 // **Where a program with a heap starts.** It gets a room and the things that `main` is lent. It makes a heap of the room and calls the
 // new `main`. If that ran out, it writes `out of memory` to the errors and ends with 71.
 // docs/native/push-to-memory.md
+import self::parts_in_memory;
 import self::in_program;
 import self::proofs::start_ends;
 import native::machine::main;

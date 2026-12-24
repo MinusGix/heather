@@ -2,7 +2,6 @@
 // at a time. `heather build` writes all but the first function by itself, for any `main`.
 import std::core;
 import std::num::nat;
-import std::data::list::copied;
 import std::world::input;
 import std::world::linux;
 import std::world::output;
@@ -19,7 +18,6 @@ import native::value;
 import native::outside;
 import native::code;
 import native::compile;
-import native::copies;
 import native::given;
 import native::program;
 import native::native;
@@ -51,15 +49,12 @@ fn pass_with(page: Text, input: Native::Unread, out: Output) → Pair<Native::Un
     (Native::Unread { thing: from.inner.raw.thing }, out)
 }
 
-// Linux gives the page with unknown bytes in it, so zeros come first.
-fn pass_start(page: Text, input: Native::Unread, out: Output) → Pair<Native::Unread, Output> { pass_with(copy_over(page, Native::zero_page), input, out) }
-
-fn pass::native → Native(pass_start) { by read }
+fn pass::native → Native(pass_with) { by read }
 
 namespace Native {
-    fn pass_parts → List<Part> { [part(copy_over::native), part(fill::native), part(write::native), part(pass::native)] }
+    fn pass_parts → List<Part> { [part(fill::native), part(write::native), part(Output::send_all::native), part(pass::native)] }
 
-    fn pass_program → Standalone { Standalone::in_one(Target::usual, usual_rules, pass_parts, pass::native.routine.name, Room::mk(Width::w8, 4096), [Lent::input, Lent::output], false) }
+    fn pass_program → Standalone { Standalone::in_one(Target::usual, usual_rules, pass_parts, pass::native.routine.name, Room::mk(Width::w8, 4096, false), [Lent::input, Lent::output], false) }
 
     // The kernel runs the compiler for this. With one `Refl()` the elaborator would do it first,
     // and it may take a tenth of the steps.
@@ -75,20 +70,20 @@ namespace Native {
     }
 
     // How the things are after `pass`.
-    fn pass_main → pass_program.Main { pass_after(zero_page) }
+    fn pass_main → pass_program.Main { λ _ => pass_after(zero_page) }
 
-    // The code does that, whatever is in the page at first.
+    // The code does that. The page is zeros at first.
     theorem pass_right: pass_program.Does(pass_main) {
         let program := program_of(pass_program.parts);
-        have copies: LinkedCode(_, _, copy_over::native, program) := link(copy_over::native, program, Refl(), Refl());
         have fills: LinkedCode(_, _, fill::native, program) := link(fill::native, program, Refl(), Refl());
         have writes: LinkedCode(_, _, write::native, program) := link(write::native, program, Refl(), Refl());
-        have linked: LinkedCode(_, _, pass::native, program) := link(pass::native, program, Refl(), (copies, (fills, (writes, ()))));
-        Standalone::Does::mk(⟨_, Refl()⟩, λ o xs long => along(λ(page: Text) => Returns(program)(pass_program.routine, main_given(pass_program.room, pass_program.lent, xs, o), Inl(pass_after(page, o))), zeros_over(xs, long), runs(pass::native, program, linked)(xs, (page_small(xs, long), ()), input_of(o), ((), ()), output_of(o), ((), ()))))
+        have sends: LinkedCode(_, _, Output::send_all::native, program) := link(Output::send_all::native, program, Refl(), (writes, ()));
+        have linked: LinkedCode(_, _, pass::native, program) := link(pass::native, program, Refl(), (fills, (sends, ())));
+        Standalone::Does::mk(⟨_, Refl()⟩, λ o _ m => along(λ(page: Text) => Returns(program)(pass_program.routine, main_given(pass_program.room, pass_program.lent, m, o), Inl(pass_after(page, o))), m.zeros, runs(pass::native, program, linked)(m.xs, (page_small(m.xs, m.long), ()), input_of(o), ((), ()), output_of(o), ((), ()))))
     }
 
     // **From `pass` to the machine.** Linux started the file with whatever arguments, and gives
     // whatever answers. Then the program makes the calls that `pass` makes, with the answers of
     // this run, and it gets to each of them. It ends when the function does.
-    theorem pass_on_machine({ n: Nat }, { cfg: Config(n) }, { command: Command }, started: Process(n, cfg, pass_program.file, command), { calls: History }, { u: Nat }, did: started.Did(calls, u)): started.Next(World::Planned(pass_program.plan(pass_main)), calls, u) { pass_program.on_machine(Standalone::in_one_right(_, _, _, _, _, _, _), pass_main, pass_right, pass_ok, started, did) }
+    theorem pass_on_machine({ n: Nat }, { cfg: Config(n) }, { command: Command }, started: Process(n, cfg, pass_program.file, command), { calls: History }, { u: Nat }, did: started.Did(calls, u)): started.Next(World::Planned(pass_program.plan(pass_main, command.args)), calls, u) { pass_program.on_machine(Standalone::in_one_right(_, _, _, _, _, _, _), pass_main, pass_right, pass_ok, started, did) }
 }

@@ -318,11 +318,13 @@ namespace Native {
             // What there is to say about a stretch and about a loop: `found` could be before it, `plan`
             // says what becomes of it, `known` are the tests that hold at the start of each round, and
             // `inner` has the graph there. That gives the lines, and the graph for the body. `turn` is about
-            // a test, with how the plan writes it, its place and its two arms.
+            // a test, with what the plan does with it, its place and its two arms. `asks` is about
+            // the questions that a plan puts before a test or a jump.
             struct Say {
                 stretch: Graph(facts()) → Stretch → List<Hint>,
                 around: (us: Scope()) → (vs: List<Ty>) → (found: List<Early>) → Plan → (to: Table<Nat>) → Graph(facts()) → (known: List<Nat>) → (inner: Pair<Table<Nat>, Graph(facts())>) → Entering,
-                turn: Graph(facts()) → Marks() → (how: Apart) → (outs: Ways()) → (us: Scope()) → (k, n: Nat) → (yes, no: Code(outs, us)) → List<Hint>
+                turn: Graph(facts()) → Marks() → Plan → (outs: Ways()) → (us: Scope()) → (k, n: Nat) → (yes, no: Code(outs, us)) → List<Hint>,
+                asks: Graph(facts()) → Plan → (to: Table<Nat>) → List<Hint>
             }
 
             fn no_stretch → Stretch() { Stretch::mk(Nil, Nil) }
@@ -374,8 +376,8 @@ namespace Native {
                 }
             }
 
-            fn jumps(say: Say, G: Graph(facts()), s: Stretch, l: Label, ns: List<Nat>) → Seen() {
-                let here = say.stretch(G, s with { last = ns });
+            fn jumps(say: Say, asks: List<Hint>, G: Graph(facts()), s: Stretch, l: Label, ns: List<Nat>) → Seen() {
+                let here = append(say.stretch(G, s with { last = ns }), asks);
                 match l.goes {
                     None => seen(l.rounds, here),
                     Some(f) => {
@@ -416,7 +418,7 @@ namespace Native {
 
             fn in_code(say: Say, t: Tools(facts()), w: Worker(facts()), outs: Ways(), us: Scope(), c: Code(outs, us)) → Around() → Plan → Table<Nat> → Graph(facts()) → Stretch() → Seen() {
                 match c {
-                    jump(outs, us, vs, l, xs) => |here, _, to, G, s| jumps(say, G, s, at_label(outs, vs, l)(here.labels), args(vs, us, to)(xs)),
+                    jump(outs, us, vs, l, xs) => |here, plan, to, G, s| jumps(say, say.asks(G, plan, to), G, s, at_label(outs, vs, l)(here.labels), args(vs, us, to)(xs)),
                     set(_, us, o, xs, _) with (rest) => |here, plan, to, G, s| {
                         let ns = args(takes(o), us, to)(xs);
                         let m = w.make(o, ns, G);
@@ -427,7 +429,7 @@ namespace Native {
                         let side: Bool → Graph(facts()) = |b| Graph::tell(facts(), t, w.again, deep())(n, Ty::bit, (facts()).exactly(Ty::bit, b))(G);
                         let y = one_of(is_answer(G, n, false), Seen::mk(Nil, Nil), yes(first_part(here), Plan::first(plan), to, side(true), no_stretch()));
                         let z = one_of(is_answer(G, n, true), Seen::mk(Nil, Nil), no(second_part(here), Plan::second(plan), to, side(false), no_stretch()));
-                        let both = seen(either(y.rounds)(z.rounds), append(say.stretch(G, s with { last = [n] }), ending(here.loops, y.rounds, z.rounds, say.turn(G, here.marks, Plan::how(plan), outs, us, c.n, n, a, b))));
+                        let both = seen(either(y.rounds)(z.rounds), append(append(say.stretch(G, s with { last = [n] }), say.asks(G, plan, to)), ending(here.loops, y.rounds, z.rounds, say.turn(G, here.marks, plan, outs, us, c.n, n, a, b))));
                         Seen::mk(append(both.hints, append(y.hints, z.hints)), both.rounds)
                     },
                     block(_, _, vs, _, _) with (first, then) => |here, plan, to, G, s| match Plan::is_inline(plan) {
@@ -443,7 +445,7 @@ namespace Native {
                         let k = here.loops;
                         let ns = args(vs, us, to)(start);
                         // What the first round is certain to ask is known before the loop.
-                        let G = Graph::leading(facts(), t, w, _, _, body)(Table::push_all(ns)(to), G);
+                        let G = one_of(some_condition(Plan::early(plan)), Graph::leading(facts(), t, w, _, _, body)(Graph::conditions_until(_, _, body), Table::push_all(ns)(to), G), G);
                         let F = known_there(t, w, outs, us, vs, ns, body, plan, to, G);
                         let A = Graph::incoming(facts(), vs)(bound_in(here.path, to.size), G);
                         let B = F.place(A.ns, A.graph);

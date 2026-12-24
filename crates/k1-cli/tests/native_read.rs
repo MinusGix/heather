@@ -91,6 +91,8 @@ const GOALS: &[(&str, &str)] = &[
     ("fn again<A>(x: A, n: Nat, f: A → A) → A decreases n { match n { Zero => x, Succ(m) => again(f(x), m, f) } }\nfn f(x: u64, n: u64) → u64 { again(x, n.toNat(), λ x => x + 1) }\nfn t → Native(f) { by read }", "this function calls itself. Read it on its own, and `register native` the result"),
     ("fn IsZero(x: u8) → Sort { x = 0 }\nfn t → Native(IsZero) { by read }", "can't make code for `IsZero`: it takes or gives types, and there are none at run time"),
     ("fn first(A: Type, x: A, y: u8) → u8 { y }\nfn t → Native(first) { by read }", "write one for the type that you want, and let it call `first`"),
+    // Nobody could find `h` by looking at a term. Written as `h: ∥0 < len(xs)∥` it is fine.
+    ("theorem first(xs: List<u8>, h: 0 < len(xs)): std::data::list::words::at(xs, 0, h) = std::data::list::words::at(xs, 0, h) { Refl() }\nregister native first;", "nothing says what its parameter 2 is"),
 ];
 
 /// A `rule theorem` that can't be a rule for the optimizer, and what the message says.
